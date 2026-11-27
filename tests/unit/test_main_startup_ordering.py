@@ -585,6 +585,7 @@ def boot_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """외부 요청·사용자 설정 없이 실제 기동을 IPC 서버 바인드 실패로 끝낸다."""
     import aiohttp
 
+    import ante.core.log as core_log
     import ante.ipc.server as ipc_server
     import ante.main as main_module
     import ante.notification as notification_mod
@@ -625,6 +626,7 @@ def boot_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         update_checker, "check_update_on_startup", fake_check_update_on_startup
     )
+    monkeypatch.setattr(core_log, "setup_logging", lambda config: None)
     monkeypatch.setattr(
         RuleEngineManager,
         "rules_unavailable_accounts",
