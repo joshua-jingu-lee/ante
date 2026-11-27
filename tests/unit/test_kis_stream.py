@@ -785,7 +785,7 @@ class TestDisconnectLog:
             )
         message = record.getMessage()
         assert record.levelno == logging.WARNING
-        assert record.exc_info is None
+        assert not record.exc_info
         assert expected in message
         assert len(message) <= 200
 
@@ -800,7 +800,7 @@ class TestDisconnectLog:
         record = await self._first_warning_against(
             live_client, first_warning, f"ws://127.0.0.1:{port}"
         )
-        assert record.exc_info is None
+        assert not record.exc_info
         assert "ConnectionRefusedError" in record.getMessage()
 
     @pytest.mark.parametrize("error", ["runtime", "concurrency"])

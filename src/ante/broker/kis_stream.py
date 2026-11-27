@@ -9,6 +9,8 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, cast
 
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
+
 from ante.broker.kis import DEFAULT_TIMEOUT_AUTH
 from ante.core import clock
 
@@ -29,6 +31,8 @@ MAX_SUBSCRIPTIONS = 40
 DEFAULT_RECONNECT_DELAY = 1.0
 DEFAULT_MAX_RECONNECT_DELAY = 60.0
 DEFAULT_PING_INTERVAL = 30.0
+
+_EXPECTED_DISCONNECTS = (ConnectionClosed, InvalidHandshake, OSError)
 
 
 PriceCallback = Callable[[str, float], Coroutine[Any, Any, None]]
@@ -208,13 +212,15 @@ class KISStreamClient:
                 await self._connect_and_recv()
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 if not self._running:
                     break
                 logger.warning(
-                    "KIS WebSocket 연결 끊김, %.1f초 후 재연결",
+                    "KIS WebSocket 연결 끊김(%s: %s), %.1f초 후 재연결",
+                    type(exc).__name__,
+                    str(exc)[:80],
                     self._reconnect_delay,
-                    exc_info=True,
+                    exc_info=not isinstance(exc, _EXPECTED_DISCONNECTS),
                 )
                 await self._publish_disconnected("connection_lost")
                 await asyncio.sleep(self._reconnect_delay)
@@ -355,7 +361,7 @@ class KISStreamClient:
             level,
             "KIS 시세 프레임의 값 %d개가 건수 %r × %d와 맞지 않아 첫 레코드만 처리한다",
             len(fields),
-            count_str,
+            count_str[:80],
             PRICE_RECORD_FIELDS,
         )
         return [fields]
