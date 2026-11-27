@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -502,3 +503,245 @@ async def test_sync_instruments_all_fail_keeps_warning(
         "종목 동기화 실패 — 기존 캐시 데이터로 운영" in rec.message
         for rec in caplog.records
     ), "전 계좌 실패 시 기존 경고가 보존되어야 한다"
+
+
+# ── #3146: 기동 실패 시 쌓인 알림의 전송 시도 ─────────────────────────────
+
+_RULES_TITLE = "계좌 규칙을 읽지 못함 — 주문 차단"
+
+
+class _BootFailureAdapter:
+    """보낸 제목을 기록하는 알림 어댑터 대역. ``block`` 이면 전송이 끝나지 않는다."""
+
+    block = False
+    instances: list[_BootFailureAdapter]
+
+    def __init__(self, bot_token: str, chat_id: str) -> None:
+        self.titles: list[str] = []
+        self._never = asyncio.Event()
+        self.instances.append(self)
+
+    async def send(self, level: Any, message: str) -> bool:
+        if self.block:
+            await self._never.wait()
+        self.titles.append(message)
+        return True
+
+    async def send_rich(
+        self, level: Any, title: str, body: str, metadata: Any = None
+    ) -> bool:
+        if self.block:
+            await self._never.wait()
+        self.titles.append(title)
+        return True
+
+
+class _BootFailureReceiver:
+    """실제 폴링 대신 시작·정지만 기록하는 수신기 대역."""
+
+    calls: list[str]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def start(self) -> None:
+        self.calls.append("receiver.start")
+
+    async def stop(self) -> None:
+        self.calls.append("receiver.stop")
+
+
+class _BootFailureEnv:
+    """실제 ``main()``을 IPC 서버 기동 실패까지 돌리는 환경."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.adapters: list[_BootFailureAdapter] = []
+        self.stop_args: list[tuple[Any, ...]] = []
+        self.services: list[Any] = []
+        self.network_calls: list[str] = []
+        self.boot_error: BaseException = OSError("AF_UNIX path too long")
+        self.stop_error: BaseException | None = None
+        self.adapter_cls: type[_BootFailureAdapter] = _BootFailureAdapter
+
+    async def run_main(self) -> None:
+        import ante.main as main_module
+
+        try:
+            await main_module.main()
+        finally:
+            current = asyncio.current_task()
+            leftovers = [t for t in asyncio.all_tasks() if t is not current]
+            for task in leftovers:
+                task.cancel()
+            await asyncio.gather(*leftovers, return_exceptions=True)
+            for s in self.services:
+                if s.db is not None:
+                    await s.db.close()
+
+
+@pytest.fixture
+def boot_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """외부 요청·사용자 설정 없이 실제 기동을 IPC 서버 바인드 실패로 끝낸다."""
+    import aiohttp
+
+    import ante.ipc.server as ipc_server
+    import ante.main as main_module
+    import ante.notification as notification_mod
+    import ante.update.checker as update_checker
+    from ante.notification.service import NotificationService
+    from ante.rule.manager import RuleEngineManager
+
+    env = _BootFailureEnv()
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy" / "ante.pid"
+    )
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:fake")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    async def no_network(self: Any, method: str, url: Any, **kwargs: Any) -> Any:
+        env.network_calls.append(f"{method} {url}")
+        raise AssertionError(f"외부 요청 금지: {method} {url}")
+
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", no_network)
+
+    class Adapter(_BootFailureAdapter):
+        instances = env.adapters
+
+    class Receiver(_BootFailureReceiver):
+        calls = env.calls
+
+    env.adapter_cls = Adapter
+    monkeypatch.setattr(notification_mod, "TelegramAdapter", Adapter)
+    monkeypatch.setattr(notification_mod, "TelegramCommandReceiver", Receiver)
+
+    async def fake_check_update_on_startup() -> None:
+        return None
+
+    monkeypatch.setattr(
+        update_checker, "check_update_on_startup", fake_check_update_on_startup
+    )
+    monkeypatch.setattr(
+        RuleEngineManager,
+        "rules_unavailable_accounts",
+        lambda self: {"test": "not_list"},
+    )
+
+    async def failing_ipc_start(self: Any) -> None:
+        raise env.boot_error
+
+    monkeypatch.setattr(ipc_server.IPCServer, "start", failing_ipc_start)
+
+    original_release = NotificationService.release
+    original_stop = NotificationService.stop
+
+    def tracked_release(self: Any) -> None:
+        env.calls.append("release")
+        original_release(self)
+
+    async def tracked_stop(self: Any, *args: Any, **kwargs: Any) -> None:
+        env.calls.append("stop")
+        env.stop_args.append((args, kwargs))
+        if env.stop_error is not None:
+            raise env.stop_error
+        await original_stop(self, grace=0.2)
+
+    monkeypatch.setattr(NotificationService, "release", tracked_release)
+    monkeypatch.setattr(NotificationService, "stop", tracked_stop)
+
+    class CapturingServices(main_module.Services):
+        def __init__(self) -> None:
+            super().__init__()
+            env.services.append(self)
+
+    monkeypatch.setattr(main_module, "Services", CapturingServices)
+    yield env
+    assert env.network_calls == []
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_sends_deferred_notifications(
+    boot_failure: _BootFailureEnv,
+) -> None:
+    """IPC 서버 기동이 실패해도 기동 중 쌓인 규칙 차단 알림이 전송된다."""
+    with pytest.raises(OSError) as excinfo:
+        await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    assert len(boot_failure.adapters) == 1
+    assert _RULES_TITLE in boot_failure.adapters[0].titles
+    assert boot_failure.calls[-3:] == ["receiver.stop", "release", "stop"]
+    assert boot_failure.stop_args == [((), {})]
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_with_blocked_adapter_ends_within_grace(
+    boot_failure: _BootFailureEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    """전송이 끝나지 않아도 유예 뒤 남은 알림을 버린다는 경고와 함께 끝난다."""
+    import logging
+
+    boot_failure.adapter_cls.block = True
+
+    with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
+        with pytest.raises(OSError) as excinfo:
+            await asyncio.wait_for(boot_failure.run_main(), timeout=10.0)
+
+    assert excinfo.value is boot_failure.boot_error
+    assert boot_failure.adapters[0].titles == []
+    assert any(
+        "보내지 못한 알림" in rec.message and "건을 버림" in rec.message
+        for rec in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_cleanup_error_does_not_mask_original(
+    boot_failure: _BootFailureEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    """정리 중의 예외는 로그로 남고 원래의 기동 예외가 그대로 올라간다."""
+    import logging
+
+    boot_failure.stop_error = RuntimeError("stop failed")
+
+    with caplog.at_level(logging.WARNING, logger="ante.main"):
+        with pytest.raises(OSError) as excinfo:
+            await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    logged = [rec for rec in caplog.records if rec.exc_info]
+    assert any(rec.exc_info[1] is boot_failure.stop_error for rec in logged)
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_without_notification_service_is_unchanged(
+    boot_failure: _BootFailureEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """텔레그램 시크릿이 없으면 같은 실패에서 정리 호출 없이 같은 예외가 올라간다."""
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID")
+
+    with pytest.raises(OSError) as excinfo:
+        await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    assert boot_failure.adapters == []
+    assert boot_failure.calls == []
+
+
+@pytest.mark.asyncio
+async def test_boot_cancelled_does_not_wait_for_notifications(
+    boot_failure: _BootFailureEnv,
+) -> None:
+    """취소로 끝나는 기동은 쌓인 알림의 전송을 기다리지 않는다."""
+    boot_failure.boot_error = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await boot_failure.run_main()
+
+    assert "release" not in boot_failure.calls
+    assert "stop" not in boot_failure.calls
