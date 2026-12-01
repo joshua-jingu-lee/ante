@@ -7,6 +7,8 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from ante.core.price import is_valid_price
+
 if TYPE_CHECKING:
     from ante.broker.kis_stream import KISStreamClient
     from ante.eventbus.bus import EventBus
@@ -62,6 +64,7 @@ class StreamIntegration:
         self._fallback_task: asyncio.Task[None] | None = None
         self._sync_task: asyncio.Task[None] | None = None
         self._fallback_active = False
+        self._invalid_price_warned = False
 
     @property
     def is_stream_connected(self) -> bool:
@@ -124,6 +127,8 @@ class StreamIntegration:
 
     async def _on_price(self, symbol: str, price: float) -> None:
         """실시간 시세 수신 콜백."""
+        if not self._usable_price(symbol, price):
+            return
         cache_key = f"{self._account_id}:price:{symbol}"
         self._cache.set(cache_key, price, ttl=5)
 
@@ -137,6 +142,15 @@ class StreamIntegration:
                 )
             except Exception:
                 logger.exception("StopOrderManager 시세 전달 오류: %s", symbol)
+
+    def _usable_price(self, symbol: str, price: float) -> bool:
+        """``price`` 가 유효하면 참, 아니면 연동마다 처음 한 번만 경고하고 거짓."""
+        if is_valid_price(price):
+            return True
+        level = logging.DEBUG if self._invalid_price_warned else logging.WARNING
+        self._invalid_price_warned = True
+        logger.log(level, "유효하지 않은 시세를 버린다: %r %r", symbol[:80], price)
+        return False
 
     async def _on_execution(self, execution: dict[str, Any]) -> None:
         """실시간 체결 통보 콜백 (빠른 경로)."""
@@ -254,6 +268,8 @@ class StreamIntegration:
                         price = await gateway.get_current_price(
                             symbol, account_id=self._account_id
                         )
+                        if not self._usable_price(symbol, price):
+                            continue
                         cache_key = f"{self._account_id}:price:{symbol}"
                         self._cache.set(cache_key, price, ttl=5)
 
