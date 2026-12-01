@@ -101,14 +101,6 @@ def gateway_mock() -> MagicMock:
     return gw
 
 
-@pytest.fixture
-def bot_manager_mock() -> MagicMock:
-    bm = MagicMock()
-    bm.list_bots.return_value = []
-    bm.get_bot.return_value = None
-    return bm
-
-
 class FakeFillApplier:
     """테스트용 FillApplier 대체 — apply_stream_increment 호출을 기록 (#1946).
 
@@ -137,7 +129,6 @@ def integration(
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
     gateway_mock: MagicMock,
-    bot_manager_mock: MagicMock,
     fill_applier: FakeFillApplier,
 ) -> StreamIntegration:
     return StreamIntegration(
@@ -147,7 +138,6 @@ def integration(
         account_id="acc-001",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fill_applier=fill_applier,  # type: ignore[arg-type]
         fallback_poll_interval=0.1,
         sync_interval=0.1,
@@ -305,7 +295,6 @@ async def test_execution_messages_reach_no_handler_after_start(
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
     gateway_mock: MagicMock,
-    bot_manager_mock: MagicMock,
     fill_applier: FakeFillApplier,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -327,7 +316,6 @@ async def test_execution_messages_reach_no_handler_after_start(
         account_id="acc-001",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fill_applier=fill_applier,  # type: ignore[arg-type]
         sync_interval=60.0,
     )
@@ -553,33 +541,40 @@ async def test_subscription_sync_adds_stop_order_symbols(
         await integration.stop()
 
 
+async def _register_stop(
+    stop_order_manager: StopOrderManager,
+    order_id: str,
+    symbol: str,
+    account_id: str = "acc-001",
+) -> str:
+    return await stop_order_manager.register(
+        order_id=order_id,
+        bot_id="bot-1",
+        strategy_id="stg-1",
+        symbol=symbol,
+        side="sell",
+        quantity=5.0,
+        order_type="stop",
+        stop_price=90000.0,
+        account_id=account_id,
+    )
+
+
 @pytest.mark.asyncio
 async def test_subscription_sync_on_bot_event(
     integration: StreamIntegration,
     stream_client: FakeStreamClient,
     eventbus: EventBus,
-    bot_manager_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
 ) -> None:
-    """봇 시작/종료 이벤트 시 종목 구독이 즉시 동기화된다.
-
-    SPLIT-3 (#1242): bot.config.account_id 가 integration._account_id 와
-    동일한 봇만 모니터링 대상에 포함된다.
-    """
-    # 봇이 모니터링 종목을 가지도록 설정 — integration._account_id="acc-001" 와 동일
-    mock_bot = MagicMock()
-    mock_bot.monitored_symbols = {"005930", "035720"}
-    mock_bot.config.account_id = "acc-001"
-    bot_manager_mock.list_bots.return_value = [{"bot_id": "bot-1", "status": "running"}]
-    bot_manager_mock.get_bot.return_value = mock_bot
-
+    """봇 시작 이벤트 시 활성 스탑 주문 종목의 구독이 즉시 동기화된다."""
     await integration.start()
     try:
-        # 봇 시작 이벤트 발행
+        await _register_stop(stop_order_manager, "ord-1", "005930")
+        await _register_stop(stop_order_manager, "ord-2", "035720")
         await eventbus.publish(BotStartedEvent(bot_id="bot-1", account_id="acc-001"))
-        await asyncio.sleep(0.05)
 
-        assert "005930" in stream_client.subscribed_symbols
-        assert "035720" in stream_client.subscribed_symbols
+        assert stream_client.subscribed_symbols == {"005930", "035720"}
     finally:
         await integration.stop()
 
@@ -589,30 +584,19 @@ async def test_subscription_sync_removes_symbols(
     integration: StreamIntegration,
     stream_client: FakeStreamClient,
     eventbus: EventBus,
-    bot_manager_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
 ) -> None:
-    """봇 종료 후 해당 종목이 스트림에서 구독 해제된다."""
-    # 먼저 봇이 있는 상태
-    mock_bot = MagicMock()
-    mock_bot.monitored_symbols = {"005930"}
-    mock_bot.config.account_id = "acc-001"
-    bot_manager_mock.list_bots.return_value = [{"bot_id": "bot-1", "status": "running"}]
-    bot_manager_mock.get_bot.return_value = mock_bot
-
+    """스탑 주문이 취소된 뒤 봇 종료 이벤트가 오면 그 종목의 구독이 풀린다."""
     await integration.start()
     try:
+        stop_id = await _register_stop(stop_order_manager, "ord-1", "005930")
         await eventbus.publish(BotStartedEvent(bot_id="bot-1", account_id="acc-001"))
-        await asyncio.sleep(0.05)
-        assert "005930" in stream_client.subscribed_symbols
+        assert stream_client.subscribed_symbols == {"005930"}
 
-        # 봇이 없어진 상태로 변경
-        bot_manager_mock.list_bots.return_value = []
-        bot_manager_mock.get_bot.return_value = None
-
+        assert stop_order_manager.cancel(stop_id) is True
         await eventbus.publish(BotStoppedEvent(bot_id="bot-1", account_id="acc-001"))
-        await asyncio.sleep(0.05)
 
-        assert "005930" not in stream_client.subscribed_symbols
+        assert stream_client.subscribed_symbols == set()
     finally:
         await integration.stop()
 
@@ -788,7 +772,6 @@ async def test_multi_account_pool_disconnect_does_not_cross_fallback(
     cache: ResponseCache,
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
-    bot_manager_mock: MagicMock,
     gateway_mock: MagicMock,
 ) -> None:
     """SPLIT-3 (#1242): multi-account StreamIntegration pool 에서 한 계좌의
@@ -804,7 +787,6 @@ async def test_multi_account_pool_disconnect_does_not_cross_fallback(
         account_id="acc-a",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fallback_poll_interval=0.1,
         sync_interval=0.1,
     )
@@ -815,7 +797,6 @@ async def test_multi_account_pool_disconnect_does_not_cross_fallback(
         account_id="acc-b",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fallback_poll_interval=0.1,
         sync_interval=0.1,
     )
@@ -855,29 +836,15 @@ async def test_multi_account_pool_monitored_symbols_are_isolated(
     cache: ResponseCache,
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
-    bot_manager_mock: MagicMock,
     gateway_mock: MagicMock,
 ) -> None:
-    """SPLIT-3 (#1242): 각 StreamIntegration 은 자기 account 의 봇 +
-    StopOrder 만 모니터링 종목으로 수집한다."""
+    """SPLIT-3 (#1242): 각 StreamIntegration 은 자기 account 의 StopOrder
+    종목만 모니터링 종목으로 수집한다."""
     client_a = FakeStreamClient()
     client_b = FakeStreamClient()
 
-    bot_a = MagicMock()
-    bot_a.monitored_symbols = {"005930"}
-    bot_a.config.account_id = "acc-a"
-    bot_b = MagicMock()
-    bot_b.monitored_symbols = {"000660"}
-    bot_b.config.account_id = "acc-b"
-
-    bot_manager_mock.list_bots.return_value = [
-        {"bot_id": "bot-a", "status": "running"},
-        {"bot_id": "bot-b", "status": "running"},
-    ]
-    bot_manager_mock.get_bot.side_effect = lambda bot_id: {
-        "bot-a": bot_a,
-        "bot-b": bot_b,
-    }.get(bot_id)
+    await _register_stop(stop_order_manager, "ord-a", "005930", account_id="acc-a")
+    await _register_stop(stop_order_manager, "ord-b", "000660", account_id="acc-b")
 
     integration_a = StreamIntegration(
         stream_client=client_a,
@@ -886,7 +853,6 @@ async def test_multi_account_pool_monitored_symbols_are_isolated(
         account_id="acc-a",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fallback_poll_interval=0.1,
         sync_interval=0.1,
     )
@@ -897,12 +863,11 @@ async def test_multi_account_pool_monitored_symbols_are_isolated(
         account_id="acc-b",
         stop_order_manager=stop_order_manager,
         gateway=gateway_mock,
-        bot_manager=bot_manager_mock,
         fallback_poll_interval=0.1,
         sync_interval=0.1,
     )
 
-    # 각 instance 가 자기 account 의 봇 종목만 수집해야 한다.
+    # 각 instance 가 자기 account 의 스탑 주문 종목만 수집해야 한다.
     symbols_a = integration_a._get_monitored_symbols()
     symbols_b = integration_b._get_monitored_symbols()
 
@@ -1040,40 +1005,11 @@ async def test_subscription_sync_excludes_triggered_and_expired_stop_orders(
         await integration.stop()
 
 
-async def test_subscription_targets_only_active_stop_orders_with_real_bot(
+async def test_subscription_targets_only_active_stop_orders(
     integration: StreamIntegration,
     stop_order_manager: StopOrderManager,
-    eventbus: EventBus,
-    bot_manager_mock: MagicMock,
 ) -> None:
-    """실제 running 봇이 있어도 구독 대상은 활성 스탑 주문의 종목뿐이다 (#3107)."""
-    from ante.bot import Bot, BotConfig
-    from ante.strategy import Strategy, StrategyContext, StrategyMeta
-
-    class _DeclaredSymbolsStrategy(Strategy):
-        meta = StrategyMeta(
-            name="declared", version="1.0.0", description="t", symbols=["005930"]
-        )
-
-        async def on_step(self, context: Any) -> list:
-            return []
-
-    bot = Bot(
-        config=BotConfig(
-            bot_id="bot-1", strategy_id="declared_v1.0.0", account_id="acc-001"
-        ),
-        strategy_cls=_DeclaredSymbolsStrategy,
-        ctx=StrategyContext(
-            bot_id="bot-1",
-            data_provider=MagicMock(),
-            portfolio=MagicMock(),
-            order_view=MagicMock(),
-        ),
-        eventbus=eventbus,
-    )
-    bot_manager_mock.list_bots.return_value = [{"bot_id": "bot-1", "status": "running"}]
-    bot_manager_mock.get_bot.return_value = bot
-
+    """구독 대상은 이 계좌의 활성 스탑 주문의 종목뿐이다 (#3107)."""
     assert integration._get_monitored_symbols() == set()
 
     await stop_order_manager.register(
@@ -1104,7 +1040,6 @@ async def test_multi_record_frame_triggers_sell_stop_through_real_stream(
     cache: ResponseCache,
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
-    bot_manager_mock: MagicMock,
 ) -> None:
     """100 → 95 → 89가 묶인 한 프레임에서 매도 스탑(발동가 90)이 89로 한 번 발동한다."""
     from ante.broker.kis_stream import KISStreamClient
@@ -1176,7 +1111,6 @@ async def test_multi_record_frame_triggers_sell_stop_through_real_stream(
         eventbus=eventbus,
         account_id="acc-001",
         stop_order_manager=stop_order_manager,
-        bot_manager=bot_manager_mock,
         sync_interval=60.0,
     )
     await integration.start()
