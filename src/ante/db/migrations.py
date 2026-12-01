@@ -140,11 +140,18 @@ if __name__ == "__main__":
     async def main() -> None:
         db = Database(args.db_path)
         await db.connect()
-        applied = await run_migrations(db, data_path=Path(args.data_path))
-        if applied:
-            print(f"마이그레이션 적용: {', '.join(applied)}")
-        else:
-            print("적용할 마이그레이션이 없습니다")
-        await db.close()
+        try:
+            applied = await run_migrations(db, data_path=Path(args.data_path))
+            if applied:
+                print(f"마이그레이션 적용: {', '.join(applied)}")
+            else:
+                print("적용할 마이그레이션이 없습니다")
+        finally:
+            try:
+                await db.close()
+            except Exception:
+                logger.warning(
+                    "DB 연결 닫기 실패 — 원래 결과를 유지한다", exc_info=True
+                )
 
     asyncio.run(main())
