@@ -118,7 +118,7 @@ class NotificationService:
             try:
                 await self._dispatch(lane[0])
             except Exception:
-                logger.exception("쌓인 알림 전송 실패 — 다음 알림으로 넘어감")
+                logger.exception("알림 전송 실패 — 다음 알림으로 넘어감")
             lane.popleft()
 
     async def _on_config_changed(self, event: object) -> None:
@@ -278,13 +278,13 @@ class NotificationService:
             return False
 
     async def _on_notification(self, event: object) -> None:
-        """NotificationEvent 핸들러 — 줄에 붙이고 돌아오며, 정지 뒤에는 바로 보낸다."""
+        """줄에 붙이고 돌아온다. 정지 중 작업자가 없거나 끝났으면 바로 보낸다."""
         from ante.eventbus.events import NotificationEvent
 
         if not isinstance(event, NotificationEvent):
             return
 
-        if self._stopping:
+        if self._stopping and (self._drain_task is None or self._drain_task.done()):
             await self._dispatch(event)
             return
         if event.level == NotificationLevel.CRITICAL:

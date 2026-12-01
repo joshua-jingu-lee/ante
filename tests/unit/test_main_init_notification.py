@@ -560,13 +560,12 @@ async def test_shutdown_with_empty_queue_sends_system_stop_in_stop_grace() -> No
     from ante.main import _shutdown
 
     adapter = _RecordingAdapter()
-    s, seen = _shutdown_services(adapter)
+    s, _ = _shutdown_services(adapter)
     s.notification_service.release()
     await asyncio.sleep(0)
 
     await _shutdown(s)
 
-    assert seen == []
     assert adapter.titles == ["시스템 종료"]
 
 

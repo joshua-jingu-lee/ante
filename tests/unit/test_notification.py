@@ -852,7 +852,7 @@ class TestDeferredDelivery:
             await _until(lambda: svc._drain_task.done())
 
         assert adapter.delivered == ["A"]
-        assert any("쌓인 알림 전송 실패" in r.message for r in caplog.records)
+        assert any("알림 전송 실패" in r.message for r in caplog.records)
 
     async def test_stop_waits_for_drain(self):
         """정지는 큐를 다 비울 때까지 기다린다."""
@@ -996,7 +996,7 @@ class TestAlwaysQueue:
             await _drained(svc)
 
         assert adapter.delivered == ["A"]
-        assert any("쌓인 알림 전송 실패" in r.message for r in caplog.records)
+        assert any("알림 전송 실패" in r.message for r in caplog.records)
 
     async def test_stop_counts_and_drops_both_lanes(self, caplog):
         """정지의 유예가 지나면 두 줄에 남은 건수를 함께 남기고 버린다."""
@@ -1057,3 +1057,48 @@ class TestAlwaysQueue:
 
         assert adapter.delivered == ["A", "B"]
         assert not any("버림" in r.message for r in caplog.records)
+
+    async def test_event_during_stop_grace_keeps_queue_order(self):
+        """정지의 유예 동안 낸 알림은 살아 있는 작업자의 줄 뒤에 붙어 순서대로 나간다.
+
+        줄에 붙이는 것과 핸들러의 반환 사이에 기다림이 없으므로, 작업자는 그
+        알림을 붙인 뒤에야 반복 조건을 다시 본다 — 붙인 알림을 두고 끝나는 틈은 없다.
+        """
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+
+        stopping = asyncio.create_task(svc.stop(grace=5.0))
+        await asyncio.sleep(0)
+        await asyncio.wait_for(bus.publish(_event("C")), timeout=1.0)
+        await asyncio.wait_for(bus.publish(_event("K", level="critical")), timeout=1.0)
+        assert adapter.started == ["A"]
+
+        adapter.gate.set()
+        await stopping
+        assert adapter.delivered == ["A", "K", "B", "C"]
+
+        await bus.publish(_event("D"))
+        assert adapter.delivered == ["A", "K", "B", "C", "D"]
+
+    async def test_event_during_stop_grace_counts_as_dropped(self, caplog):
+        """유예가 지나면 유예 동안 붙은 알림도 버린 건수에 들어간다."""
+        import logging
+
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+
+        with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
+            stopping = asyncio.create_task(svc.stop(grace=0.05))
+            await asyncio.sleep(0)
+            await asyncio.wait_for(bus.publish(_event("C")), timeout=1.0)
+            await asyncio.wait_for(stopping, timeout=2.0)
+
+        assert adapter.delivered == []
+        assert any("3건" in r.message for r in caplog.records)
+        assert not svc._critical and not svc._queue

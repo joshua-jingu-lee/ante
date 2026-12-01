@@ -433,7 +433,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 18. 승인 서비스 초기화                     # ApprovalService + 만료 스케줄러
 19. Telegram 명령 수신기 시작              # 승인 서비스 초기화 뒤, 필요한 서비스 주입
 20. IPC 서버 시작                          # CommandRegistry + ServiceRegistry 주입
-21. 쌓인 알림 전송 시작                    # IPC 서버가 뜬 뒤 백그라운드로 쌓인 순서대로 전송
+21. 쌓인 알림 전송 시작                    # IPC 서버가 뜬 뒤 백그라운드로 전송 (순서는 notification.md의 전달 규칙)
 ```
 
 봇 복원(16단계)은 APIGateway·컨텍스트 팩토리가 준비된 뒤, 승인·알림 수신기·IPC가 요청을 받기 전에 돈다. IPC보다 먼저 복원해야 복원 전의 틈에 같은 id의 `bot create`가 DB의 옛 행을 덮지 않는다. 복원은 봇을 시작하지 않는다(자동 시작은 후속 이슈).

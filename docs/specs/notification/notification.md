@@ -81,7 +81,7 @@ NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 
 | `subscribe` | defer: bool = False | None | `NotificationEvent`와 `ConfigChangedEvent` 구독 등록. `defer=True`이면 `release` 전까지 알림을 큐에 쌓기만 하고 보내지 않는다 |
 | `release` | — | None | 쌓기를 끝내고, 큐의 알림을 보내는 백그라운드 작업자를 시작한다(쌓인 것이 CRITICAL뿐이어도) |
 | `stop` | grace: float = 5.0 | None | 먼저 작업자를 다시 띄우지 않게 막고, 작업자가 두 줄을 비우기를 최대 `grace`초 기다린 뒤 취소한다. 남은 건수는 경고 로그로 남기고 버린다 |
-| `_on_notification` | event: NotificationEvent | None | CRITICAL이면 CRITICAL 줄에, 아니면 그 밖의 줄에 붙이고 돌아온다. 쌓는 중이 아니면 작업자가 없거나 끝났을 때 다시 띄운다. `stop`이 시작된 뒤에는 큐에 넣지 않고 그 자리에서 필터링 → 중복 억제 → 발송 |
+| `_on_notification` | event: NotificationEvent | None | CRITICAL이면 CRITICAL 줄에, 아니면 그 밖의 줄에 붙이고 돌아온다. 쌓는 중이 아니면 작업자가 없거나 끝났을 때 다시 띄운다. `stop`이 시작된 뒤 작업자가 없거나 끝났으면 큐에 넣지 않고 그 자리에서 필터링 → 중복 억제 → 발송 |
 | `_on_config_changed` | event: ConfigChangedEvent | None | `notification.telegram_enabled`, `notification.min_level`, `notification.quiet_hours` 런타임 반영 |
 | `_should_send` | level: NotificationLevel | bool | 발송 여부 판단. CRITICAL은 always-send |
 | `parse_quiet_hours` | value: str | tuple[time, time] \| None | `HH:MM-HH:MM` 형식 파싱. invalid이면 None |
@@ -108,7 +108,7 @@ NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 
 CRITICAL 알림은 `telegram_enabled=false`, `min_level`, `quiet_hours`, dedup을 모두
 우회하여 항상 발송한다.
 
-NotificationService가 구독한 뒤 `stop`이 시작되기 전에 발행된 알림은 큐에 들어가고, 발행자는
+NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤를 빼고) 큐에 들어가고, 발행자는
 전송을 기다리지 않고 돌아온다. 전송은 백그라운드 작업자 하나가 하므로 알림이 발행 시점보다 늦게
 나갈 수 있다. 큐는 CRITICAL 줄과 그 밖의 줄 둘이다. 작업자는 CRITICAL 줄이 비어 있지 않으면 그
 맨 앞을, 비어 있으면 그 밖의 줄의 맨 앞을 보내고, 보낸 뒤 그 줄에서 꺼낸다. 그래서 CRITICAL은
@@ -116,8 +116,10 @@ NotificationService가 구독한 뒤 `stop`이 시작되기 전에 발행된 알
 나간다. 작업자는 보내는 중인 한 건이 끝난 뒤에 다음 것을 고르므로 CRITICAL도 그 한 건을
 앞지르지 않는다. 서버 기동 중에는 IPC 서버가 뜰 때까지 큐에 쌓기만 하고, 그 뒤 같은 규칙으로 보낸다.
 레벨·무음 시간대·중복 억제 판정은 큐에 넣을 때가 아니라 전송할 때 평소대로 한다. 종료 시에는
-남은 알림의 전송을 최대 5초 기다리고, 그때까지 보내지 못한 알림은 버린다. `stop`이 시작된 뒤
-발행된 알림은 큐에 넣지 않고 그 자리에서 보내며, 이때는 발행자가 전송을 기다린다. 기동이 예외로
+남은 알림의 전송을 최대 5초 기다리고, 그때까지 보내지 못한 알림은 버린다. 그 유예 동안 작업자가
+살아 있을 때 발행된 알림은 줄의 뒤에 붙어 유예 안에 보내지거나 버려진다. `stop`이 시작된 뒤
+작업자가 없거나 끝났을 때 발행된 알림은 큐에 넣지 않고 그 자리에서 보내며, 이때는 발행자가
+전송을 기다린다. 기동이 예외로
 끝나면(취소는 제외) 쌓인 알림의 전송을 시작해 종료 시와
 같은 최대 5초 안에서 전송을 시도하고, 그때까지 보내지 못한 알림은 버린 뒤 원래의 예외로 끝난다.
 알려진 한계: CRITICAL이 잇달아 들어오면 그 밖의 알림은 그만큼 밀린다. 큐에는 길이 상한이 없어,
