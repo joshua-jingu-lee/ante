@@ -29,7 +29,7 @@ class StreamIntegration:
 
     - 시세 콜백: cache.set + stop_order.on_price_update
     - 체결 통보: 구독하지 않고 처리기도 등록하지 않는다(체결은 백스톱 폴)
-    - 활성 스탑 주문 종목 구독/해제
+    - 활성 스탑 주문 종목 구독/해제: 봇 이벤트·스탑 주문 이벤트·주기마다
     - 스트림 해제 시 REST 폴백
     """
 
@@ -63,6 +63,8 @@ class StreamIntegration:
         self._running = False
         self._fallback_task: asyncio.Task[None] | None = None
         self._sync_task: asyncio.Task[None] | None = None
+        self._sync_lock = asyncio.Lock()
+        self._event_sync_tasks: set[asyncio.Task[None]] = set()
         self._fallback_active = False
         self._invalid_price_warned = False
 
@@ -90,10 +92,19 @@ class StreamIntegration:
         self._eventbus.subscribe(StreamConnectedEvent, self._on_stream_connected)
         self._eventbus.subscribe(StreamDisconnectedEvent, self._on_stream_disconnected)
 
-        from ante.eventbus.events import BotStartedEvent, BotStoppedEvent
+        from ante.eventbus.events import (
+            BotStartedEvent,
+            BotStoppedEvent,
+            StopOrderExpiredEvent,
+            StopOrderRegisteredEvent,
+            StopOrderTriggeredEvent,
+        )
 
         self._eventbus.subscribe(BotStartedEvent, self._on_bot_changed)
         self._eventbus.subscribe(BotStoppedEvent, self._on_bot_changed)
+        self._eventbus.subscribe(StopOrderRegisteredEvent, self._on_stop_order_changed)
+        self._eventbus.subscribe(StopOrderTriggeredEvent, self._on_stop_order_changed)
+        self._eventbus.subscribe(StopOrderExpiredEvent, self._on_stop_order_changed)
 
         await self._stream.connect()
 
@@ -120,6 +131,12 @@ class StreamIntegration:
             except asyncio.CancelledError:
                 pass
             self._sync_task = None
+
+        pending = list(self._event_sync_tasks)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self._event_sync_tasks.clear()
 
         await self._stream.disconnect()
 
@@ -294,6 +311,23 @@ class StreamIntegration:
         """봇 시작/종료 시 종목 구독 즉시 동기화."""
         await self._sync_subscriptions()
 
+    async def _on_stop_order_changed(self, event: object) -> None:
+        """자기 계좌의 스탑 주문 등록·발동·만료 시 동기화 작업만 띄우고 돌아간다."""
+        if not self._running or getattr(event, "account_id", "") != self._account_id:
+            return
+        task = asyncio.create_task(
+            self._run_event_sync(), name="stream-subscription-event-sync"
+        )
+        self._event_sync_tasks.add(task)
+        task.add_done_callback(self._event_sync_tasks.discard)
+
+    async def _run_event_sync(self) -> None:
+        """이벤트로 띄운 동기화 한 번 — 예외는 로그로 남긴다."""
+        try:
+            await self._sync_subscriptions()
+        except Exception:
+            logger.exception("스탑 주문 이벤트의 종목 구독 동기화 오류")
+
     async def _subscription_sync_loop(self) -> None:
         """주기적으로 활성 스탑 주문 종목과 스트림 구독 동기화."""
         while self._running:
@@ -306,21 +340,22 @@ class StreamIntegration:
                 logger.exception("종목 구독 동기화 오류")
 
     async def _sync_subscriptions(self) -> None:
-        """활성 스탑 주문 종목을 스트림에 구독/해제."""
-        desired = self._get_monitored_symbols()
-        current = self._stream.subscribed_symbols
+        """활성 스탑 주문 종목을 스트림에 구독/해제(한 번에 하나씩)."""
+        async with self._sync_lock:
+            desired = self._get_monitored_symbols()
+            current = self._stream.subscribed_symbols
 
-        to_subscribe = desired - current
-        to_unsubscribe = current - desired
+            to_subscribe = desired - current
+            to_unsubscribe = current - desired
 
-        for symbol in to_subscribe:
-            success = await self._stream.subscribe(symbol)
-            if success:
-                logger.debug("종목 구독 추가: %s", symbol)
+            for symbol in to_subscribe:
+                success = await self._stream.subscribe(symbol)
+                if success:
+                    logger.debug("종목 구독 추가: %s", symbol)
 
-        for symbol in to_unsubscribe:
-            await self._stream.unsubscribe(symbol)
-            logger.debug("종목 구독 해제: %s", symbol)
+            for symbol in to_unsubscribe:
+                await self._stream.unsubscribe(symbol)
+                logger.debug("종목 구독 해제: %s", symbol)
 
     def _get_monitored_symbols(self) -> set[str]:
         """자기 계좌의 활성 스탑 주문 종목 수집."""
