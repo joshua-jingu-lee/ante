@@ -1090,3 +1090,23 @@ def test_acquire_lock_dead_or_malformed_removed_mocked(
     assert FeedOrchestrator._acquire_lock(feed_dir) is True
     assert calls == ([(12345, 0)] if value == "12345" else [])
     assert (feed_dir / "lock").read_text() == str(os.getpid())
+
+
+def test_acquire_lock_dangling_symlink_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """가리키는 파일이 없는 심볼릭 링크 lock 은 지우고 정상 파일로 획득한다."""
+    import os
+
+    calls = _install_kill_recorder(monkeypatch)
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    lock_path.symlink_to(tmp_path / "missing-target")
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is True
+    assert calls == []
+    assert not lock_path.is_symlink()
+    assert lock_path.is_file()
+    assert lock_path.read_text() == str(os.getpid())
+    assert not (tmp_path / "missing-target").exists()

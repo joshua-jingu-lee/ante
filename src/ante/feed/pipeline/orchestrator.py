@@ -226,6 +226,11 @@ class FeedOrchestrator:
         try:
             raw = lock_path.read_bytes()
         except FileNotFoundError:
+            if os.path.lexists(lock_path):
+                logger.warning(
+                    "lock이 없는 대상을 가리킴(%s), 제거 후 재시도", lock_path
+                )
+                return FeedOrchestrator._remove_lock(lock_path)
             return True
         except OSError as exc:
             logger.error(
