@@ -961,14 +961,14 @@ def test_acquire_lock_unreadable_is_refused_and_kept(
     feed_dir.mkdir()
     lock_path = feed_dir / "lock"
     lock_path.write_text("12345")
-    original_read_text = Path.read_text
+    original_read_bytes = Path.read_bytes
 
-    def _deny(self: Path, *args: object, **kwargs: object) -> str:
+    def _deny(self: Path) -> bytes:
         if self == lock_path:
             raise PermissionError(13, "Permission denied", str(self))
-        return original_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return original_read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", _deny)
+    monkeypatch.setattr(Path, "read_bytes", _deny)
 
     assert FeedOrchestrator._acquire_lock(feed_dir) is False
     assert calls == []
@@ -1026,17 +1026,17 @@ def test_acquire_lock_vanished_during_read_retries(
     feed_dir.mkdir()
     lock_path = feed_dir / "lock"
     lock_path.write_text("12345")
-    original_read_text = Path.read_text
+    original_read_bytes = Path.read_bytes
     reads: list[Path] = []
 
-    def _vanish(self: Path, *args: object, **kwargs: object) -> str:
+    def _vanish(self: Path) -> bytes:
         if self == lock_path:
             reads.append(self)
             os.unlink(self)
             raise FileNotFoundError(2, "No such file or directory", str(self))
-        return original_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return original_read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", _vanish)
+    monkeypatch.setattr(Path, "read_bytes", _vanish)
 
     assert FeedOrchestrator._acquire_lock(feed_dir) is True
     assert len(reads) == 1
@@ -1075,17 +1075,17 @@ def test_acquire_lock_positive_alive_or_eperm_refused_mocked(
     assert (feed_dir / "lock").read_text() == "12345"
 
 
-@pytest.mark.parametrize("value", ["12345", "notapid", ""])
+@pytest.mark.parametrize("value", ["12345", "notapid", "", "\udcff"])
 def test_acquire_lock_dead_or_malformed_removed_mocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    """없는 프로세스·파싱 불가·빈 파일은 제거 후 획득한다(모의)."""
+    """없는 프로세스·파싱 불가·빈 파일·디코딩 불가 바이트는 제거 후 획득한다(모의)."""
     import os
 
     calls = _install_kill_recorder(monkeypatch)
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
-    (feed_dir / "lock").write_text(value)
+    (feed_dir / "lock").write_bytes(value.encode("utf-8", "surrogateescape"))
 
     assert FeedOrchestrator._acquire_lock(feed_dir) is True
     assert calls == ([(12345, 0)] if value == "12345" else [])
