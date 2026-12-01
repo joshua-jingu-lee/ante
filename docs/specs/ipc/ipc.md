@@ -268,6 +268,8 @@ BrokerAdapter disconnect와 DB close가 시작되는 구간이므로 read-only�
 `stop_accepting()`은 새 연결 수락만 중지하고 소켓 파일을 유지한다. cold-path guard는
 `PID alive AND socket exists`를 active runtime으로 판정하므로, `unlink_socket()`은
 BotManager/DB 종료 이후 lifecycle 마지막 단계에서만 호출된다.
+PID 신호 확인(신호 0)이 권한 오류를 내면 PID가 살아 있는 것으로 본다(프로세스가 있다는
+뜻이다). `system start`·`system stop`·`update`의 서버 실행 판정도 같은 규칙을 쓴다.
 
 상태는 앞으로만 바뀐다. 허용 전이는 `STOPPED`→`RUNNING`,
 `RUNNING`→`SHUTTING_DOWN`·`DRAINING`·`STOPPED`, `SHUTTING_DOWN`→`DRAINING`·`STOPPED`,
