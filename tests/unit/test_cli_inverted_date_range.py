@@ -550,9 +550,9 @@ async def _seed_adjustment_via_recorder(db_path: str, *, account_id: str) -> str
 
     #2371: 보정 행 timestamp 가 ``save_trade`` 와 동일한 UTC-aware isoformat 으로
     저장됨을 CLI 실경로로 검증하기 위해, raw INSERT 가 아니라 실제 서비스 메서드를
-    경유한다. wall-clock 비결정(UTC 자정 경계)은 호출자가 **저장된 timestamp 에서
-    날짜를 읽어** 동일 날짜로 조회하므로 제거된다. 저장 날짜(``YYYY-MM-DD``)를
-    반환한다.
+    경유한다. wall-clock 비결정(KST 자정 경계)은 호출자가 **저장된 timestamp 의
+    KST 날짜를 읽어** 동일 날짜로 조회하므로 제거된다(#3134: ``trade list`` 의
+    날짜 인자는 KST 달력 날짜). 저장 시각의 KST 날짜(``YYYY-MM-DD``)를 반환한다.
     """
     from ante.core.database import Database
     from ante.trade.position import PositionHistory
@@ -578,8 +578,9 @@ async def _seed_adjustment_via_recorder(db_path: str, *, account_id: str) -> str
         )
         assert row is not None
         ts: str = row["timestamp"]
-        # 저장 날짜(달력일)만 추출 — isoformat 의 'T' 앞 날짜 부분.
-        return ts[:10]
+        # 저장 시각(UTC)의 KST 달력 날짜 — trade list 날짜 인자와 같은 뜻.
+        kst = timezone(timedelta(hours=9))
+        return datetime.fromisoformat(ts).astimezone(kst).date().isoformat()
     finally:
         await db.close()
 
@@ -736,7 +737,10 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_from_keeps_naive_midnight_row(self, runner, tmp_path, _seed_db_path):
-        """``--from D`` 하한은 naive 라 tz 없이 저장된 당일 자정 행을 포함한다."""
+        """tz 없이 저장된 당일 자정 행은 ``--from D`` 하한(KST D 00:00, aware)에 든다.
+
+        하한은 ``D-1T15:00:00+00:00`` 이라 lexical 비교에서 이 행이 그보다 크다.
+        """
         asyncio.run(
             _seed_trades_db(
                 _seed_db_path,
