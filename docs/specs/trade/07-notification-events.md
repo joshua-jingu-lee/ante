@@ -138,6 +138,8 @@ DailyReportScheduler가 이벤트 발행 시 아래 산식으로 성과 필드�
 > DailyReportScheduler는 전일 스냅샷을 Treasury에서 조회하여 `어제 ante_eval_amount`를 참조한다.
 > Virtual 모드에서의 `ante_eval_amount` 갱신 정책: [treasury.md — D-TRS-01](../treasury/treasury.md#virtual-모드-자산-평가-동기화-d-trs-01)
 
+**알려진 한계 — 자정을 넘겨 도는 보고 (#3142)**: `오늘 ante_eval_amount`는 마감 시각이 아니라 스케줄러가 실행된 시각의 값이다. 실행 시각(마감 + 30분)이 자정을 넘는 계좌 — 프리셋 중에는 23:59에 마감하는 test·mock(가상 전용, 다음 날 00:29 실행)이고, 15:30에 마감하는 kis-domestic은 해당하지 않는다 — 에서는 보고 날짜 다음 날 00:00부터 실행 시각까지의 체결이 평가액에는 들어가고(그 전에 잔고 동기화가 반영했다면) 그날의 순매수금액에는 들어가지 않는다. 그래서 그 체결 금액이 보고 날짜의 `daily_pnl`·`daily_return`에 손익으로 잡히고(매수는 이익 쪽, 매도는 손실 쪽), 그 체결이 순매수금액에 들어가는 다음 날의 `daily_pnl`에서 반대 부호로 빠진다. 같은 행의 `ante_eval_amount`·`total_asset`도 실행 시각의 값이다. 일일 손실 한도의 분자(그날의 실현 손익)는 `daily_pnl`을 읽지 않는다. 분모인 전일 스냅샷의 `total_asset`([rule-engine 06 「용어 산식」](../rule-engine/06-rule-catalog.md))도 실행 시각의 값이어서, 가상 계좌에서는 체결이 예수금을 바꾸지 않으므로 그 사이에 매수한 몫의 평가액만큼 보고 날짜의 행을 분모로 읽는 다음 날의 분모가 커져 한도가 그만큼 느슨해진다(매도는 반대). 고치지 않기로 했다.
+
 #### 퍼블릭 메서드
 
 | 메서드 | 파라미터 | 반환값 | 설명 |
