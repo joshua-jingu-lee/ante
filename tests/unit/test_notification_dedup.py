@@ -355,7 +355,8 @@ class TestFailedSendDoesNotCountAsSent:
         for _ in range(3):
             await asyncio.wait_for(bus.publish(_alert()), timeout=0.5)
             manual_clock.advance(10)
-        assert adapter.started == 1
+        await _until(lambda: adapter.started == 1)
+        assert len(svc._queue) == 3
 
         gate.set()
         await _drained(svc)
