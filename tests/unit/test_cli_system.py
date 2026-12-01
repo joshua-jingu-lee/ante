@@ -347,6 +347,32 @@ class TestPidFileManagement:
         canonical.write_text("not-a-number")
         assert read_pid_file(config) is None
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("0", None),
+            ("-0", None),
+            ("-1", None),
+            ("-12345", None),
+            ("42", 42),
+            (" 42\n", 42),
+            ("+5", 5),
+            ("1_000", 1000),
+            ("", None),
+            ("abc", None),
+        ],
+    )
+    def test_read_pid_file_by_content(self, tmp_path, text, expected):
+        """0·음수는 깨진 파일과 같이 None, 양수는 그대로 읽는다."""
+        from ante.config import Config
+        from ante.main import read_pid_file
+
+        config = Config.load(config_dir=tmp_path)
+        canonical = tmp_path / "run" / "ante.pid"
+        canonical.parent.mkdir(parents=True, exist_ok=True)
+        canonical.write_text(text)
+        assert read_pid_file(config) == expected
+
     def test_remove_pid_file(self, tmp_path):
         """canonical PID 파일 삭제."""
         from ante.config import Config
