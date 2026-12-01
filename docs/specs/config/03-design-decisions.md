@@ -179,8 +179,20 @@ Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime serv
 `runtime.pid_path` / `runtime.socket_path` 도입에 따라 legacy cwd-relative
 `db/ante.pid` 경로의 read-fallback은 두지 않는다 (#1157). canonical PID 파일이
 부재하면 server는 "running" 판정을 받지 않으며, 기존 환경에서 업그레이드는
-`ante system stop` 후 PR을 적용하는 흐름을 표준 시나리오로 한다. legacy 파일이
-잔존하면 `_remove_pid_file`이 canonical 정리 시 best-effort로 함께 unlink한다.
+`ante system stop` 후 PR을 적용하는 흐름을 표준 시나리오로 한다. 서버가 끝날 때의
+정리는 canonical PID 파일의 값이 자기 PID일 때만 canonical을 지우고 legacy 파일이
+잔존하면 함께 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
+`ante system stop`이 PID가 죽은 것을 확인한 뒤 하는 정리는 canonical과 legacy를 함께 지운다.
+
+서버 프로세스는 시작 표식·PID 파일을 쓰고 DB를 열기 전에, PID 파일 이름에 `.lock`을 붙인
+파일(기본 `run/ante.pid.lock`)에 배타 OS 파일 잠금을 걸고 끝날 때까지 쥔다. 다른 프로세스가
+그 잠금을 쥐고 있으면 「시스템이 이미 실행 중입니다」를 로그에 남기고 종료 코드 1로 끝나며,
+시작 표식·PID 파일·소켓을 건드리지 않는다. 잠금을 잡은 직후 소켓 경로에 접속해 보고, 접속이
+성공하거나 1초 안에 끝나지 않으면 같은 문구·종료 코드 1로 끝난다(잠금이 없는 이전 버전의
+서버와 겹칠 때). 잠금 파일을 만들거나 잠그지 못해도 기동하지 않고 종료 코드 1로 끝난다.
+잠금 파일은 지우지 않는다. 이 잠금이 막는 것은 같은 PID 파일 경로를 쓰는 둘째 기동이다.
+`deploy/ante.service`는 그대로이며, 거부된 서비스는 `RestartSec`마다 다시 시도하다가 앞선
+서버가 끝나면 이어받는다.
 
 ### Ante instance/path contract
 
