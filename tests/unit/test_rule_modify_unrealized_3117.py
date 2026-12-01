@@ -244,6 +244,27 @@ async def test_t6_buy_modify_raising_amount_rejected_by_gateway(
     assert m.broker.modify_order.await_count == 0
 
 
+@TIERS
+async def test_t6b_lowered_buy_raised_back_up_to_original_price_only(
+    m: _M, account: bool
+) -> None:
+    await m.fill(A, 10, 60_000.0)
+    await m.sync({A: 50_000.0})
+    m.ul(0.05, account=account)
+    await m.open_order("o-a", A, price=55_000.0)
+
+    await m.modify("o-a", 45_000.0)
+    await m.modify("o-a", 55_000.0)
+
+    assert m.modify_reasons() == []
+    assert m.broker.modify_order.await_count == 2
+
+    await m.modify("o-a", 56_000.0)
+
+    assert m.modify_reasons() == ["modify_budget_increase_unsupported"]
+    assert m.broker.modify_order.await_count == 2
+
+
 async def test_t7_unknown_direction_modify(m: _M) -> None:
     await m.fill(A, 10, 60_000.0)
     await m.sync({A: 50_000.0})
