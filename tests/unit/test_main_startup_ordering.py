@@ -138,9 +138,13 @@ async def test_main_writes_marker_before_pid_and_removes_after_init_ipc(
     )
     monkeypatch.setattr(migrations, "run_migrations", fake_run_migrations)
 
+    class _RecordingDb:
+        async def close(self) -> None:
+            calls.append("db_close")
+
     async def fake_init_core(s: main_module.Services) -> None:
         calls.append("init_core")
-        s.db = object()
+        s.db = _RecordingDb()  # type: ignore[assignment]
 
     async def fake_init_ipc(s: main_module.Services) -> None:
         assert s.config is not None
@@ -201,7 +205,8 @@ async def test_main_writes_marker_before_pid_and_removes_after_init_ipc(
     assert calls[:4] == ["write_marker", "write_pid", "init_core", "init_ipc"]
     assert calls[calls.index("init_ipc") + 1] == "release"
     assert calls[calls.index("release") + 1] == "remove_marker"
-    assert calls[-1] == "remove_marker"
+    assert calls[-2] == "remove_marker"
+    assert calls[-1] == "db_close"
     assert steps == [
         "_init_notification_service",
         *step_names,
@@ -565,6 +570,18 @@ class _BootFailureEnv:
         self.boot_error: BaseException = OSError("AF_UNIX path too long")
         self.stop_error: BaseException | None = None
         self.adapter_cls: type[_BootFailureAdapter] = _BootFailureAdapter
+        self.db_closed_at_exit: list[bool] = []
+
+    async def _record_db_state(self) -> None:
+        for s in self.services:
+            if s.db is None:
+                continue
+            try:
+                await s.db.fetch_one("SELECT 1")
+            except Exception:
+                self.db_closed_at_exit.append(True)
+            else:
+                self.db_closed_at_exit.append(False)
 
     async def run_main(self) -> None:
         import ante.main as main_module
@@ -572,6 +589,7 @@ class _BootFailureEnv:
         try:
             await main_module.main()
         finally:
+            await self._record_db_state()
             current = asyncio.current_task()
             leftovers = [t for t in asyncio.all_tasks() if t is not current]
             for task in leftovers:
@@ -758,3 +776,101 @@ async def test_boot_cancelled_does_not_wait_for_notifications(
 
     assert "release" not in boot_failure.calls
     assert "stop" not in boot_failure.calls
+
+
+# ── #3148: 기동이 DB 연결 뒤에서 실패하면 DB 연결을 닫는다 ──────────────────
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_closes_db(boot_failure: _BootFailureEnv) -> None:
+    """IPC 서버 기동이 실패하면 원래 예외가 올라가고 DB 연결은 닫혀 있다."""
+    with pytest.raises(OSError) as excinfo:
+        await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    assert boot_failure.db_closed_at_exit == [True]
+
+
+@pytest.mark.asyncio
+async def test_boot_failure_db_close_error_does_not_mask_original(
+    boot_failure: _BootFailureEnv,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """DB 닫기가 예외를 내도 로그로 남고 원래의 기동 예외가 그대로 올라간다."""
+    from ante.core.database import Database
+
+    close_error = RuntimeError("close failed")
+    original_close = Database.close
+    attempts: list[int] = []
+
+    async def failing_once_close(self: Database) -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise close_error
+        await original_close(self)
+
+    monkeypatch.setattr(Database, "close", failing_once_close)
+
+    with caplog.at_level(logging.WARNING, logger="ante.main"):
+        with pytest.raises(OSError) as excinfo:
+            await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    logged = [rec for rec in caplog.records if rec.exc_info]
+    assert any(rec.exc_info[1] is close_error for rec in logged)
+    assert attempts
+
+
+@pytest.mark.asyncio
+async def test_boot_cancelled_closes_db(boot_failure: _BootFailureEnv) -> None:
+    """취소로 끝나는 기동도 DB 연결을 닫는다."""
+    boot_failure.boot_error = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await boot_failure.run_main()
+
+    assert boot_failure.db_closed_at_exit == [True]
+
+
+@pytest.mark.asyncio
+async def test_migration_failure_closes_db(
+    boot_failure: _BootFailureEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """알림 정리의 범위 밖인 마이그레이션 실패에서도 DB 연결을 닫는다."""
+    import ante.db.migrations as migrations
+
+    migration_error = RuntimeError("migration failed")
+
+    async def failing_run_migrations(db: object, data_path: Path) -> list[str]:
+        raise migration_error
+
+    monkeypatch.setattr(migrations, "run_migrations", failing_run_migrations)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await boot_failure.run_main()
+
+    assert excinfo.value is migration_error
+    assert boot_failure.db_closed_at_exit == [True]
+
+
+@pytest.mark.asyncio
+async def test_close_db_on_exit_after_shutdown_close_is_harmless(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """종료 절차가 이미 닫은 DB를 다시 닫아도 경고 없이 끝난다."""
+    import ante.main as main_module
+    from ante.core.database import Database
+
+    s = main_module.Services()
+    s.db = Database(str(tmp_path / "ante.db"))
+    await s.db.connect()
+    await s.db.close()
+
+    with caplog.at_level(logging.WARNING, logger="ante.main"):
+        await main_module._close_db_on_exit(s)
+        await main_module._close_db_on_exit(main_module.Services())
+
+    assert caplog.records == []
+    with pytest.raises(RuntimeError):
+        await s.db.fetch_one("SELECT 1")
