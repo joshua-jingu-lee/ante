@@ -223,7 +223,10 @@ def update(
         if not fmt.is_json:
             click.echo("마이그레이션 실패. 자동 롤백 시도 중...", err=True)
         backup_path = db_path.parent / f"{db_path.name}.bak.v{current}"
-        if rollback_update(current, backup_path, str(db_path)):
+        server_running = check_server_running()
+        restore_from = None if server_running else backup_path
+        rolled_back = rollback_update(current, restore_from, str(db_path))
+        if rolled_back and not server_running:
             if not fmt.is_json:
                 click.echo(f"롤백 완료: {current}으로 복원됨")
                 if snapshot_path:
@@ -232,11 +235,14 @@ def update(
         restore_hint = f"  pip install ante=={current}"
         if snapshot_path:
             restore_hint += f"\n  pip install -r {snapshot_path}"
+        manual_head = (
+            "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:"
+            if server_running
+            else "자동 롤백 실패. 수동 복구 필요:"
+        )
         if not fmt.is_json:
             click.echo(
-                f"자동 롤백 실패. 수동 복구 필요:\n"
-                f"{restore_hint}\n"
-                f"  cp {backup_path} {db_path}",
+                f"{manual_head}\n{restore_hint}\n  cp {backup_path} {db_path}",
                 err=True,
             )
         raise UpdateRollbackFailedError("마이그레이션 실패. 자동 롤백 실패.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -317,3 +318,69 @@ class TestUpdateMigrationFailureRollback:
         assert result.exit_code == 1
         payload = json.loads(result.output)
         assert payload["code"] == "UPDATE_ROLLBACK_FAILED"
+
+
+class TestUpdateMigrationFailureServerRunning:
+    """Refs #3162 — 실패 분기에서 서버가 살아 있으면 DB 백업을 덮어쓰지 않는다."""
+
+    _SERVER_STATES = {
+        "running_from_start_with_force": (True, ["--force"]),
+        "started_during_update": ([False, True], []),
+    }
+
+    def _invoke(
+        self, runner: CliRunner, server: object, args: list[str]
+    ) -> tuple[object, MagicMock]:
+        target = "ante.cli.commands.update.check_server_running"
+        server_patch = (
+            patch(target, side_effect=server)
+            if isinstance(server, list)
+            else patch(target, return_value=server)
+        )
+        patches = TestUpdateMigrationFailureRollback()._make_patches(
+            migration_ok=False, rollback_ok=True
+        )
+        with ExitStack() as stack:
+            stack.enter_context(server_patch)
+            mocks = [stack.enter_context(p) for p in patches[1:]]
+            result = runner.invoke(cli, args)
+        return result, mocks[4]
+
+    @pytest.mark.parametrize("state", sorted(_SERVER_STATES))
+    def test_running_server_skips_db_restore(
+        self, runner: CliRunner, state: str
+    ) -> None:
+        """서버가 살아 있으면 백업 경로 없이 롤백하고 롤백 완료로 보고하지 않는다."""
+        server, extra = self._SERVER_STATES[state]
+        result, mock_rollback = self._invoke(runner, server, ["update", "-y", *extra])
+
+        assert result.exit_code == 1
+        mock_rollback.assert_called_once()
+        assert mock_rollback.call_args[0][1] is None
+        assert "롤백 완료" not in result.output
+        assert "DB를 복원하지 않았습니다" in result.output
+        assert "pip install ante==1.0.0" in result.output
+        assert "  cp " in result.output
+
+    @pytest.mark.parametrize("state", sorted(_SERVER_STATES))
+    def test_running_server_json_code_is_rollback_failed(
+        self, runner: CliRunner, state: str
+    ) -> None:
+        """JSON 모드의 오류 코드는 기존 ``UPDATE_ROLLBACK_FAILED`` 그대로다."""
+        server, extra = self._SERVER_STATES[state]
+        result, mock_rollback = self._invoke(
+            runner, server, ["--format", "json", "update", "-y", *extra]
+        )
+
+        assert result.exit_code == 1
+        assert mock_rollback.call_args[0][1] is None
+        assert json.loads(result.output)["code"] == "UPDATE_ROLLBACK_FAILED"
+
+    def test_stopped_server_restores_db_as_before(self, runner: CliRunner) -> None:
+        """서버가 멈춰 있으면 지금처럼 백업 경로를 넘겨 복원한다."""
+        result, mock_rollback = self._invoke(runner, False, ["update", "-y"])
+
+        assert result.exit_code == 1
+        assert mock_rollback.call_args[0][1] == Path("db") / "ante.db.bak.v1.0.0"
+        assert "롤백 완료" in result.output
+        assert "DB를 복원하지 않았습니다" not in result.output
