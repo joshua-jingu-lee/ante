@@ -461,6 +461,27 @@ class TestAccountCreate:
         assert "ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER" in result.output
         mock_account_service.create.assert_not_called()
 
+    def test_create_blocked_when_pid_signal_permission_denied(
+        self, mock_account_service: AsyncMock, tmp_path, monkeypatch
+    ) -> None:
+        """PID 신호 확인이 권한 오류를 내면 실행 중으로 보고 차단한다."""
+        import errno
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        (run_dir / "ante.pid").write_text("2147483646")
+        (run_dir / "ante.sock").write_text("")
+        monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+        with patch(
+            "ante.cli.commands.account.os.kill",
+            side_effect=PermissionError(errno.EPERM, "Operation not permitted"),
+        ) as kill:
+            result = _invoke(_create_args_test_broker())
+        assert result.exit_code == 1
+        assert "ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER" in result.output
+        kill.assert_called_once_with(2147483646, 0)
+        mock_account_service.create.assert_not_called()
+
     def test_create_offline_succeeds(self, mock_account_service: AsyncMock) -> None:
         """PID 파일 부재(offline) 시 guard 통과."""
         created = _mock_account("test2", "테스트2", "TEST", "KRW", "test")

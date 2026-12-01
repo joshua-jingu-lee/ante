@@ -8,6 +8,7 @@ from pathlib import Path
 
 import click
 
+from ante.cli.cold_path import is_pid_running
 from ante.cli.formatter import format_option
 from ante.cli.main import get_formatter
 from ante.contracts.cli_errors import (
@@ -71,11 +72,7 @@ def check_server_running() -> bool:
     pid = read_pid_file(config)
     if pid is None:
         return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except (ProcessLookupError, PermissionError):
-        return False
+    return is_pid_running(pid, kill=os.kill)
 
 
 @click.command()
