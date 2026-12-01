@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
 from ante.account.scoping import require_account_id
 from ante.core import clock
-from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE
+from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.treasury.exceptions import DuplicateReservationError
 from ante.treasury.models import BotBudget
 
@@ -144,6 +144,14 @@ _SNAPSHOT_RETENTION_DAYS = 365 * 5
 _PURCHASABLE_PROBE_SYMBOL = "005930"
 
 
+def _safe_repr(value: object) -> str:
+    """거부 사유에 싣는 ``repr`` — 문자열 변환 상한을 넘는 정수는 고정 문구로."""
+    try:
+        return repr(value)
+    except ValueError:
+        return f"<unrenderable {type(value).__name__}>"
+
+
 def _is_positive_finite(value: object) -> TypeGuard[int | float]:
     """bool이 아닌 int·float이고 유한한 양수인지 예외 없이 판정한다."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -151,6 +159,16 @@ def _is_positive_finite(value: object) -> TypeGuard[int | float]:
     if isinstance(value, int):
         return 0 < value <= sys.float_info.max
     return math.isfinite(value) and value > 0
+
+
+def _is_finite_number(value: object) -> TypeGuard[int | float]:
+    """bool이 아닌 int·float이고 유한한지 예외 없이 판정한다."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
@@ -885,9 +903,7 @@ class Treasury:
                 )
                 return
 
-            if not (
-                isinstance(quote, int | float) and math.isfinite(quote) and quote > 0
-            ):
+            if not is_valid_price(quote):
                 await self._eventbus.publish(
                     OrderRejectedEvent(
                         order_id=event.order_id,
@@ -901,7 +917,7 @@ class Treasury:
                         account_id=self._account_id,
                         reason=(
                             f"market_buy_quote_unavailable: "
-                            f"non-finite or non-positive quote {quote!r}"
+                            f"non-finite or non-positive quote {_safe_repr(quote)}"
                         ),
                         exchange=event.exchange,
                     )
@@ -1664,21 +1680,33 @@ class Treasury:
         for pos in positions:
             handled_symbols.add(pos.symbol)
             purchase_amount += pos.avg_entry_price * pos.quantity
+            current_price: float = pos.avg_entry_price
             if price_resolver:
                 try:
-                    current_price = await price_resolver(pos.symbol)
+                    quote: object = await price_resolver(pos.symbol)
                 except Exception:
                     logger.debug(
                         "Virtual 시세 조회 실패: %s — avg_entry_price 사용",
                         pos.symbol,
                     )
-                    current_price = pos.avg_entry_price
                 else:
-                    self._record_synced_price(pos.symbol, current_price)
-            else:
-                current_price = pos.avg_entry_price
+                    if _is_finite_number(quote):
+                        current_price = quote
+                        self._record_synced_price(pos.symbol, quote)
+                    else:
+                        logger.debug(
+                            "Virtual 시세가 유한한 실수가 아님: %s (%s)"
+                            " — avg_entry_price 사용",
+                            pos.symbol,
+                            type(quote).__name__,
+                        )
             eval_amount += current_price * pos.quantity
 
+        if not (math.isfinite(eval_amount) and math.isfinite(purchase_amount)):
+            raise ValueError(
+                "Virtual 잔고 합계가 유한하지 않음 "
+                f"(account={self._account_id}, positions={len(positions)})"
+            )
         self._purchase_amount = purchase_amount
         self._eval_amount = eval_amount
         self._external_purchase_amount = 0.0

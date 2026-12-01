@@ -56,7 +56,7 @@ NotificationEvent(
 
 구현: `src/ante/notification/base.py`, `src/ante/notification/telegram.py`
 
-TelegramAdapter와 TelegramCommandReceiver가 텔레그램으로 보내는 모든 HTTP 요청(sendMessage·answerCallbackQuery·getUpdates)은 전체 5초 제한을 쓰며, 넘으면 재시도 없이 실패로 끝난다. 알림 전송이면 텔레그램에 실제로 전달됐는지는 알 수 없고 실패로 보아 False를 반환하며, 로그에 보낸 본문의 첫 줄(제목 줄 — 이모지·강조 기호 포함) 앞 80자가 남는다.
+TelegramAdapter와 TelegramCommandReceiver가 텔레그램으로 보내는 모든 HTTP 요청(sendMessage·answerCallbackQuery·getUpdates)은 전체 5초 제한을 쓰며, 넘으면 재시도 없이 실패로 끝난다. 알림 전송이면 텔레그램에 실제로 전달됐는지는 알 수 없고 실패로 보아 False를 반환하며, 로그에 보낸 본문의 첫 줄(제목 줄 — 이모지·강조 기호 포함) 앞 80자가 남는다. 요청 실패 로그에는 예외의 종류와 봇 토큰을 가린 메시지가 남는다(로깅 §민감값 취급). TelegramAdapter·TelegramCommandReceiver 모듈의 로그에서 가리는 것은 요청 주소 꼴(`/bot<토큰>`)에 든 봇 토큰과, 요청을 보내는 네 자리(sendMessage·answerCallbackQuery·getUpdates·수신기 회신)가 직접 아는 토큰 값이다. 그 밖의 자리에서 주소 꼴 없이 토큰 값만 든 예외는 가리지 않는다(알려진 한계). 로거는 가린 것이 있는 메시지와 예외만 가린 텍스트로 바꿔 넘기므로, 예외를 가린 레코드에 한해 JSONL 로그 파일에 `exc` 필드(트레이스백·fingerprint)가 실리지 않는다.
 
 ### NotificationService — 발송 + 필터링 + 이력
 
@@ -188,6 +188,8 @@ CRITICAL은 큐를 기다리지 않고 바로 전송된다. 레벨·무음 시�
 
 **업데이트 단위 격리**: 한 번의 `getUpdates`로 받은 업데이트는 하나씩 처리하며, 한 업데이트의 처리가 예외로 끝나도(작업 취소는 제외) 같은 묶음의 나머지 업데이트는 계속 처리한다. 예외로 끝난 업데이트가 허용 사용자의 것이면 원인을 싣지 않은 실패 답을 보낸다 — chat을 알 수 있으면 그 chat에, 버튼 콜백이면 콜백 응답으로도. 원인은 로그에 남긴다. offset은 처리 전에 묶음의 끝으로 올리므로 예외로 끝난 업데이트는 다시 처리하지 않는다. 확인 대기 항목은 `/confirm` 실행 전에 소비되므로 예외로 끝난 `/confirm`이 다시 실행되지 않는다.
 
+**작업자**: 결재 콜백(승인·거절)과 `/stop`의 확인은 폴링 루프가 줄에 넣고, 작업자 하나가 도착 순서대로 실행해 결과는 실행이 끝난 뒤 그 chat에 메시지로 회신한다. 결재 콜백을 줄에 넣기 전의 검사(인가, 결재 서비스 연결, 콜백 데이터의 형식과 동작 이름)는 결재 상태를 바꾸지 않으며, 거절 답은 그 자리에서 보낸다. 결재 상태는 작업자가 승인·거절을 실행할 때 처음 바뀐다. 작업자가 실행하는 동안에도 루프는 다음 업데이트를 받고, `/halt`·`/clear_halt`와 그 확인, 확인 요청, 조회 명령은 작업자를 기다리지 않고 루프에서 처리한다. 승인끼리의 순서는 도착 순서 그대로이고, 킬 스위치는 대기 중인 작업보다 앞선다. `/halt`의 확인으로 전체 정지를 실행하면, 대기 중인 결재 작업은 정지의 결과와 상관없이 실행하지 않고 버린다(결재는 대기 상태로 남는다). 버린 결재마다 그 chat에 실행하지 않았다는 안내를 보낸다(정지 도중 수신기가 멈추면 안내 없이 버린다). `/stop`의 확인은 버리지 않고 전체 정지 뒤에 원래 순서대로 실행한다. 작업자가 이미 실행 중인 한 건은 취소하지 않으므로 정지와 겹쳐 돌 수 있다. 작업 하나가 예외로 끝나면 그 chat에 실패 답을 보내고 다음 작업으로 넘어간다. 수신기가 멈출 때 남은 작업은 실행하지 않고 버리며 그 건수를 경고 로그로 남긴다.
+
 **보안**: `TELEGRAM_CHAT_ID`와 일치하지 않는 사용자의 명령은 무시하고 로그에 기록한다.
 
 ### 결재 인라인 버튼
@@ -207,8 +209,9 @@ Approval 모듈이 NotificationEvent 발행 (buttons 포함)
 사용자가 버튼 탭
   → Telegram callback_query 수신
     → TelegramCommandReceiver._handle_callback_query()
-      → ApprovalService.approve(id) 또는 reject(id)
-      → answerCallbackQuery + 결과 메시지 발송
+      → 작업자의 줄에 넣고 answerCallbackQuery("⏳ 처리 중입니다")
+        → 작업자: ApprovalService.approve(id) 또는 reject(id)
+        → 결과 메시지 발송
 ```
 
 **거절 사유 입력:** 인라인 버튼으로 거절 시 기본 사유("사용자 거절")를 사용한다. 상세 사유가 필요하면 CLI(`ante approval reject <id> --reason <reason>`)로 처리한다.
