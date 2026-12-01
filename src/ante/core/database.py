@@ -181,11 +181,23 @@ class Database:
             raise
 
     async def close(self) -> None:
-        """연결 종료."""
+        """두 연결을 각각 닫고 먼저 난 예외를 올린다(취소 우선)."""
+        first: BaseException | None = None
         for conn in (self._writer, self._reader):
-            if conn:
+            if not conn:
+                continue
+            try:
                 await conn.close()
+            except BaseException as exc:
+                if first is None:
+                    first = exc
+                    continue
+                if isinstance(first, Exception) and not isinstance(exc, Exception):
+                    first, exc = exc, first
+                logger.warning("DB 연결 닫기 중 추가 예외", exc_info=exc)
         self._writer = self._reader = None
+        if first is not None:
+            raise first
 
     def _get_writer(self) -> aiosqlite.Connection:
         if self._read_only:
