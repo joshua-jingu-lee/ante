@@ -301,6 +301,28 @@ class TestFailedSendDoesNotCountAsSent:
         assert len(adapter.calls) == 2
         assert adapter.calls[1][2].endswith(" (1건 억제됨)")
 
+    async def test_suppressed_while_failing_resend_after_success_is_carried(
+        self, manual_clock
+    ):
+        gate = asyncio.Event()
+        adapter = ScriptedAdapter([(True, None), (False, gate)])
+        svc, bus = _live(adapter)
+        await svc.stop()
+
+        await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
+        manual_clock.advance(61)
+        resend = asyncio.create_task(bus.publish(_alert()))
+        await _until(lambda: adapter.started == 2)
+        await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
+        assert adapter.started == 2
+
+        gate.set()
+        await asyncio.wait_for(resend, timeout=1.0)
+        await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
+
+        assert len(adapter.calls) == 3
+        assert adapter.calls[2][2] == BODY + " (1건 억제됨)"
+
     async def test_failure_restores_prior_suppressed_count(self, manual_clock):
         adapter = ScriptedAdapter([(True, None), (False, None)])
         svc, bus = _live(adapter)
