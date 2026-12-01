@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -626,7 +628,9 @@ def boot_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         update_checker, "check_update_on_startup", fake_check_update_on_startup
     )
-    monkeypatch.setattr(core_log, "setup_logging", lambda config: None)
+    monkeypatch.setattr(
+        sys.modules[core_log.__name__], "setup_logging", lambda config: None
+    )
     monkeypatch.setattr(
         RuleEngineManager,
         "rules_unavailable_accounts",
@@ -661,7 +665,14 @@ def boot_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             env.services.append(self)
 
     monkeypatch.setattr(main_module, "Services", CapturingServices)
+    root = logging.getLogger()
+    root_handlers = list(root.handlers)
+    root_level = root.level
     yield env
+    leaked = (list(root.handlers), root.level) != (root_handlers, root_level)
+    root.handlers[:] = root_handlers
+    root.setLevel(root_level)
+    assert not leaked, "기동이 루트 로그의 핸들러·수준을 바꿨다"
     assert env.network_calls == []
 
 
