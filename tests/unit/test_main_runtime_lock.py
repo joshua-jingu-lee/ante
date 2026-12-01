@@ -339,6 +339,74 @@ async def test_main_takes_lock_and_probe_before_starting_marker(
     assert calls == ["lock", "probe", "write_marker"]
 
 
+@pytest.mark.asyncio
+async def test_bind_time_refusal_ends_through_boot_failure_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_dir: Path
+) -> None:
+    """바인드 직전 확인의 실패는 기동 실패로 끝나 자기 PID 파일만 지우고 잠금을 푼다."""
+    from unittest.mock import MagicMock
+
+    import ante.db.migrations as migrations
+    import ante.main as main_module
+    import ante.update.checker as update_checker
+    from ante.ipc.registry import CommandRegistry
+    from ante.ipc.server import IPCServer
+
+    config_dir = tmp_path / "config"
+    socket_path = short_dir / "a.sock"
+    config = _config_with_socket(config_dir, socket_path)
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(config_dir))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy.pid")
+
+    async def passing_probe(cfg: Config) -> None:
+        return None
+
+    async def nothing(*args: Any, **kwargs: Any) -> Any:
+        return []
+
+    async def fake_init_core(s: Any) -> None:
+        s.db = MagicMock()
+
+    async def real_ipc_start(s: Any) -> None:
+        await IPCServer(str(socket_path), MagicMock(), CommandRegistry()).start()
+
+    monkeypatch.setattr(main_module, "_refuse_if_socket_answers", passing_probe)
+    monkeypatch.setattr(update_checker, "check_update_on_startup", nothing)
+    monkeypatch.setattr(migrations, "run_migrations", nothing)
+    monkeypatch.setattr(main_module, "_init_core", fake_init_core)
+    monkeypatch.setattr(main_module, "_close_db_on_exit", nothing)
+    for name in (
+        "_init_notification_service",
+        "_init_services",
+        "_init_account",
+        "_init_trading",
+        "_init_gateway",
+        "_restore_bots",
+        "_init_feed",
+        "_init_approval",
+        "_init_telegram_receiver",
+        "_notify_rules_unavailable",
+    ):
+        monkeypatch.setattr(main_module, name, nothing)
+    monkeypatch.setattr(main_module, "_init_ipc", real_ipc_start)
+    other = await asyncio.start_unix_server(_noop_handler, path=str(socket_path))
+    try:
+        socket_id = os.stat(socket_path).st_ino
+
+        with pytest.raises(OSError) as excinfo:
+            await main_module.main()
+
+        assert excinfo.value.errno == errno.EADDRINUSE
+        assert os.stat(socket_path).st_ino == socket_id
+        assert not config.runtime_pid_path().exists()
+        assert not main_module._starting_marker_path(config).exists()
+    finally:
+        other.close()
+        await other.wait_closed()
+    fd = main_module._acquire_runtime_lock(config)
+    main_module._release_runtime_lock(fd)
+
+
 @pytest.mark.parametrize("recorded", ["own", "424242", "abc", "absent", "directory"])
 def test_remove_own_pid_file_only_removes_own_value(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: str
