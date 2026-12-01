@@ -770,7 +770,7 @@ def test_update_confirmation_required() -> None:
 
 
 def test_update_server_running() -> None:
-    message = "서버가 실행 중입니다. 먼저 서버를 중지하거나 --force 옵션을 사용하세요."
+    message = "서버가 실행 중입니다. 먼저 서버를 중지하세요."
     for mode in ("json", "text"):
         result = _invoke(
             ["update", "--yes", "--format", mode],

@@ -86,7 +86,6 @@ def check_server_running() -> bool:
     is_flag=True,
     help="실제 업데이트 실행 확인 (위험 명령). 누락 시 prompt 없이 에러로 실패",
 )
-@click.option("--force", is_flag=True, help="서버 실행 중이면 자동 중지")
 @format_option
 @click.pass_context
 def update(
@@ -94,14 +93,13 @@ def update(
     check: bool,
     target_version: str | None,
     yes: bool,
-    force: bool,
 ) -> None:
     """ante를 최신 버전으로 업데이트합니다.
 
     게이트 평가 우선순위 (SSOT: docs/specs/cli/02-design-decisions.md
     "위험 명령 확인 방식"):
     ``--check`` → ``--yes`` confirmation(``CLI_CONFIRMATION_REQUIRED``)
-    → server-running/``--force``(``UPDATE_SERVER_RUNNING``) → 실제 update.
+    → server-running(``UPDATE_SERVER_RUNNING``) → 실제 update.
 
     `--check`은 PyPI 버전 조회만 수행하는 dry-run이다 (`--yes`/server-running
     무관, 최우선). `--check`이 아닌 실제 업데이트 실행은 `--yes`가 반드시
@@ -149,14 +147,7 @@ def update(
         )
 
     if check_server_running():
-        if force:
-            if not fmt.is_json:
-                click.echo("서버를 중지합니다...")
-        else:
-            raise UpdateServerRunningError(
-                "서버가 실행 중입니다. "
-                "먼저 서버를 중지하거나 --force 옵션을 사용하세요."
-            )
+        raise UpdateServerRunningError("서버가 실행 중입니다. 먼저 서버를 중지하세요.")
 
     if not fmt.is_json:
         click.echo(f"현재 버전: {current}")
