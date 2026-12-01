@@ -2094,6 +2094,16 @@ async def _flush_notifications_on_startup_failure(s: Services) -> None:
         logger.warning("기동 실패 정리 중 오류 — 원래 예외를 올린다", exc_info=True)
 
 
+async def _close_db_on_exit(s: Services) -> None:
+    """기동 함수의 출구에서 DB 연결을 닫고 닫기의 예외는 로그로 남긴다."""
+    if s.db is None:
+        return
+    try:
+        await s.db.close()
+    except Exception:
+        logger.warning("DB 연결 닫기 실패 — 원래 결과를 유지한다", exc_info=True)
+
+
 async def main() -> None:
     """Main asyncio entrypoint."""
     s = Services()
@@ -2139,6 +2149,7 @@ async def main() -> None:
     finally:
         _remove_starting_marker(s.config)
         _remove_pid_file(s.config)
+        await _close_db_on_exit(s)
 
 
 if __name__ == "__main__":

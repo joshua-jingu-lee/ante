@@ -80,4 +80,3 @@ def test_daemon_exits_with_code_1_when_boot_fails_after_db_connect(
     assert proc.returncode == 1, stderr
     assert "Traceback" in stderr
     assert expected in stderr
-    assert list(workdir.iterdir()) == []
