@@ -62,8 +62,10 @@ class NotificationService:
         self._dedup_window = dedup_window
         self._telegram_enabled = telegram_enabled
         self._dedup_cache: dict[str, tuple[float, int]] = {}
+        self._critical: deque[NotificationEvent] = deque()
         self._queue: deque[NotificationEvent] = deque()
         self._deferring = False
+        self._stopping = False
         self._drain_task: asyncio.Task[None] | None = None
 
     @property
@@ -72,7 +74,7 @@ class NotificationService:
         return self._adapter
 
     def subscribe(self, *, defer: bool = False) -> None:
-        """이벤트 구독 등록. ``defer=True``이면 ``release`` 전까지 알림을 쌓는다."""
+        """이벤트 구독 등록. ``defer=True``이면 ``release`` 전까지 쌓기만 한다."""
         from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
 
         self._deferring = defer
@@ -80,34 +82,44 @@ class NotificationService:
         self._eventbus.subscribe(ConfigChangedEvent, self._on_config_changed)
 
     def release(self) -> None:
-        """쌓인 알림을 보내는 작업자를 시작하고 쌓기를 끝낸다."""
-        if self._drain_task is None or self._drain_task.done():
-            self._drain_task = asyncio.create_task(self._drain())
+        """쌓기를 끝내고 큐의 알림을 보내는 작업자를 시작한다."""
         self._deferring = False
+        self._ensure_worker()
 
     async def stop(self, grace: float = 5.0) -> None:
-        """쌓인 알림 전송을 최대 ``grace``초 기다린 뒤 작업자를 멈춘다."""
+        """작업자 재기동을 막고 큐 전송을 최대 ``grace``초 기다린 뒤 작업자를 멈춘다."""
+        self._stopping = True
         task = self._drain_task
         if task is not None and not task.done():
             done, _ = await asyncio.wait({task}, timeout=grace)
             if not done:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        if self._queue:
+        dropped = len(self._critical) + len(self._queue)
+        if dropped:
             logger.warning(
                 "NotificationService 정지 — 보내지 못한 알림 %d건을 버림",
-                len(self._queue),
+                dropped,
             )
+            self._critical.clear()
             self._queue.clear()
 
+    def _ensure_worker(self) -> None:
+        """정지 중이 아니고 작업자가 없거나 끝났으면 띄운다."""
+        if self._stopping:
+            return
+        if self._drain_task is None or self._drain_task.done():
+            self._drain_task = asyncio.create_task(self._drain())
+
     async def _drain(self) -> None:
-        """큐의 맨 앞을 보낸 뒤에 꺼내기를 큐가 빌 때까지 반복한다."""
-        while self._queue:
+        """CRITICAL 줄부터 맨 앞을 보내고 그 줄에서 꺼내기를 두 줄이 빌 때까지 한다."""
+        while self._critical or self._queue:
+            lane = self._critical or self._queue
             try:
-                await self._dispatch(self._queue[0])
+                await self._dispatch(lane[0])
             except Exception:
                 logger.exception("쌓인 알림 전송 실패 — 다음 알림으로 넘어감")
-            self._queue.popleft()
+            lane.popleft()
 
     async def _on_config_changed(self, event: object) -> None:
         """``notification.*`` 키 변경 시 설정을 갱신한다."""
@@ -266,18 +278,21 @@ class NotificationService:
             return False
 
     async def _on_notification(self, event: object) -> None:
-        """NotificationEvent 단일 핸들러 — 큐에 붙이거나 바로 보낸다."""
+        """NotificationEvent 핸들러 — 줄에 붙이고 돌아오며, 정지 뒤에는 바로 보낸다."""
         from ante.eventbus.events import NotificationEvent
 
         if not isinstance(event, NotificationEvent):
             return
 
-        if self._deferring or (
-            self._queue and event.level != NotificationLevel.CRITICAL
-        ):
-            self._queue.append(event)
+        if self._stopping:
+            await self._dispatch(event)
             return
-        await self._dispatch(event)
+        if event.level == NotificationLevel.CRITICAL:
+            self._critical.append(event)
+        else:
+            self._queue.append(event)
+        if not self._deferring:
+            self._ensure_worker()
 
     async def _dispatch(self, event: NotificationEvent) -> None:
         """필터 → 중복 억제 → 전송."""
