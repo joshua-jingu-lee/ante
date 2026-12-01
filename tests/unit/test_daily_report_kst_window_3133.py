@@ -272,7 +272,7 @@ async def test_calculate_kst_bounds_equal_utc_bounds(stack: _Stack) -> None:
     assert everything.total_trades == 5
 
 
-# ── CLI 거래 목록의 날짜 인자는 결과가 그대로다 ─────────────────────────────
+# ── CLI 거래 목록의 날짜 인자는 KST 하루다 (#3134) ─────────────────────────
 
 _MASTER = Member(
     member_id="test-master",
@@ -331,7 +331,7 @@ async def _seed_cli_db(path: str) -> dict[str, str]:
         await db.close()
 
 
-def test_cli_trade_list_same_day_range_is_the_utc_day(tmp_path) -> None:
+def test_cli_trade_list_same_day_range_is_the_kst_day(tmp_path) -> None:
     (tmp_path / "db").mkdir()
     order_of = asyncio.run(_seed_cli_db(str(tmp_path / "db" / "ante.db")))
 
@@ -340,5 +340,6 @@ def test_cli_trade_list_same_day_range_is_the_utc_day(tmp_path) -> None:
     assert sorted(order_of[t] for t in trade_ids) == [
         "utc-day-0000",
         "utc-day-1000",
-        "utc-day-2359",
+        "utc-prev-1600",
+        "utc-prev-2350",
     ]

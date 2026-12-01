@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import statistics
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 from ante.account.errors import InvalidAccountIdError
 from ante.core.database import OperationalError, is_missing_table
+from ante.trade.daily_report import KST
 from ante.trade.models import (
     DailySummary,
     MonthlySummary,
@@ -33,6 +34,13 @@ def _stored_form(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+def kst_date(ts: datetime) -> date:
+    """체결 시각의 KST 달력 날짜. 시간대 없는 값은 UTC로 본다."""
+    aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
+    return aware.astimezone(KST).date()
+
+
+_KST_DATE = "date(t.timestamp, '+9 hours')"
 _COND_STATUS_FILLED = "t.status = ?"
 _COND_SIDE_SELL = "t.side = 'sell'"
 _COND_BOT_ID = "t.bot_id = ?"
@@ -106,7 +114,7 @@ class PerformanceTracker:
             sharpe_ratio=self._calculate_sharpe(pnl_list),
             first_trade_at=trades[0].timestamp,
             last_trade_at=trades[-1].timestamp,
-            active_days=len({t.timestamp.date() for t in trades if t.timestamp}),
+            active_days=len({kst_date(t.timestamp) for t in trades if t.timestamp}),
         )
 
     async def get_daily_summary(
@@ -144,16 +152,16 @@ class PerformanceTracker:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
         if start_date:
-            conditions.append("date(t.timestamp) >= ?")
+            conditions.append(f"{_KST_DATE} >= ?")
             params.append(start_date)
         if end_date:
-            conditions.append("date(t.timestamp) <= ?")
+            conditions.append(f"{_KST_DATE} <= ?")
             params.append(end_date)
 
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                date(t.timestamp) AS trade_date,
+                {_KST_DATE} AS trade_date,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
@@ -266,8 +274,8 @@ class PerformanceTracker:
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                date(t.timestamp, 'weekday 0', '-6 days') AS week_start,
-                date(t.timestamp, 'weekday 0') AS week_end,
+                date(t.timestamp, '+9 hours', 'weekday 0', '-6 days') AS week_start,
+                date(t.timestamp, '+9 hours', 'weekday 0') AS week_end,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
@@ -329,14 +337,14 @@ class PerformanceTracker:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
         if year:
-            conditions.append("strftime('%Y', t.timestamp) = ?")
+            conditions.append("strftime('%Y', t.timestamp, '+9 hours') = ?")
             params.append(str(year))
 
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                CAST(strftime('%Y', t.timestamp) AS INTEGER) AS yr,
-                CAST(strftime('%m', t.timestamp) AS INTEGER) AS mo,
+                CAST(strftime('%Y', t.timestamp, '+9 hours') AS INTEGER) AS yr,
+                CAST(strftime('%m', t.timestamp, '+9 hours') AS INTEGER) AS mo,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count

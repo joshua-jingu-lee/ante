@@ -78,6 +78,14 @@
 | `get_monthly_summary` | `bot_id: str \| None`, `year: int \| None` | `list[MonthlySummary]` | 월별 성과 집계 |
 | `get_weekly_summary` | `bot_id: str \| None` | `list[WeeklySummary]` | 주별 성과 집계. ISO 주 단위(월요일 시작) |
 
+#### 날짜의 시간대
+
+- 일별 요약의 `date`와 `start_date`/`end_date`, 주별 요약의 주(월요일 시작), 월별 요약의 `year`/`month`와 `year` 필터, `active_days`, 성과 피드백(`PerformanceFeedback`)의 일별 자산 곡선의 날짜는 KST 달력 날짜다. 일일 보고·일일 자산 스냅샷·일일 손실 한도와 같은 하루다.
+- 체결 시각은 UTC로 저장된 그대로이고, 날짜를 정할 때만 KST로 옮긴다. 시간대 없이 저장된 시각은 UTC로 본다(서버의 시간대에 기대지 않는다).
+- `calculate`의 `from_date`/`to_date`는 날짜가 아니라 시각이라 이 규칙 밖이다.
+- 알려진 한계: 계좌의 `timezone`을 읽지 않는다. 다른 시간대의 계좌는 그 계좌가 생길 때 다룬다.
+- 알려진 한계: 일·주·월 요약은 SQLite 날짜 함수로 묶고, 그 함수는 시각을 밀리초 정밀도로 다룬다. KST 하루의 마지막 1밀리초 안의 체결은 SQLite 빌드에 따라(3.49.0 전에는 밀리초 아래를 반올림) 요약에서 다음 날로 묶일 수 있다. `active_days`·자산 곡선과 `trade list`의 날짜 경계는 이 한계 밖이다.
+
 **설계 근거**:
 
 1. **조회 시 계산 (캐싱 없음)**

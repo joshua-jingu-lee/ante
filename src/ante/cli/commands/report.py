@@ -245,15 +245,15 @@ def report_list(
     "--start",
     default=None,
     callback=validate_iso_date,
-    help="시작일 (YYYY-MM-DD, daily 전용)",
+    help="시작일 (YYYY-MM-DD, KST, daily 전용)",
 )
 @click.option(
     "--end",
     default=None,
     callback=validate_iso_date,
-    help="종료일 (YYYY-MM-DD, daily 전용)",
+    help="종료일 (YYYY-MM-DD, KST, daily 전용)",
 )
-@click.option("--year", default=None, type=int, help="연도 필터 (monthly 전용)")
+@click.option("--year", default=None, type=int, help="연도 필터 (KST, monthly 전용)")
 @click.pass_context
 @require_auth
 @require_scope("report:read")
