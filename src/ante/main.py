@@ -76,7 +76,7 @@ def _remove_pid_file(config: Config) -> None:
 
 
 def read_pid_file(config: Config | None = None) -> int | None:
-    """PID 파일에서 PID 읽기. canonical 부재/파싱 실패 시 None.
+    """PID 파일에서 PID 읽기. canonical 부재/파싱 실패/양수 아님이면 None.
 
     docs/specs/config/03-design-decisions.md (1.0 단일 active runtime
     정책). 1.0은 single-canonical resolver 모델을 따르므로 legacy cwd-relative
@@ -88,9 +88,10 @@ def read_pid_file(config: Config | None = None) -> int | None:
 
     canonical = config.runtime_pid_path()
     try:
-        return int(canonical.read_text().strip())
+        pid = int(canonical.read_text().strip())
     except (FileNotFoundError, ValueError):
         return None
+    return pid if pid > 0 else None
 
 
 @dataclass
