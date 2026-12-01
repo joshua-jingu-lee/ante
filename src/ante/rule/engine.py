@@ -1581,7 +1581,12 @@ class RuleEngine:
         )
 
         try:
-            result = self.evaluate(context, skip=(TradeFrequencyRule,))
+            skip: tuple[type[Rule], ...] = (
+                (TradeFrequencyRule, UnrealizedLossLimitRule)
+                if event.side == "buy"
+                else (TradeFrequencyRule,)
+            )
+            result = self.evaluate(context, skip=skip)
 
             if result.overall_result in (
                 RuleResult.BLOCK,

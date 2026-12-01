@@ -312,7 +312,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 > 소스: [`src/ante/gateway/stream_integration.py`](../../../src/ante/gateway/stream_integration.py)
 
-KISStreamClient로부터 수신된 실시간 시세를 ResponseCache에 반영한다. 캐시 키는 `account_id` 기반 네임스페이스를 사용한다.
+KISStreamClient로부터 수신된 실시간 시세를 ResponseCache에 반영한다. 캐시 키는 `account_id` 기반 네임스페이스를 사용한다. 스트림이 구독하는 종목은 이 계좌의 활성 스탑 주문(트리거·만료되지 않은 것)의 종목이다(#3107).
 
 지금은 웹소켓이 끊긴 동안의 REST fallback poll이 꺼져 있다. 데몬의 조립이 연동에 게이트웨이를 넘기지 않기 때문이다. 웹소켓이 끊긴 동안 스탑 주문은 가격을 받지 못하고, 다시 연결되면 틱으로 평가된다. 폴링은 주문 제출·취소와 같은 계좌별 호출 한도를 써서, 켜면 주문이 늦어진다(#2804).
 
