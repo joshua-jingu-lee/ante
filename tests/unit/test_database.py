@@ -1,7 +1,9 @@
 """Database 래퍼 단위 테스트."""
 
 import asyncio
+import logging
 import sqlite3
+import threading
 from unittest.mock import patch
 
 import aiosqlite
@@ -181,6 +183,142 @@ async def test_connect_partial_failure_closes_writer(tmp_path):
     assert not leaked, (
         f"reader 실패 후 writer worker thread 가 누수됨: {leaked} (#1965)"
     )
+
+
+# --- close 가 한쪽 연결의 닫기 실패에도 두 연결을 모두 닫는다 (#3176) ---
+
+
+def _new_worker_threads(before: set[threading.Thread]) -> list[threading.Thread]:
+    """``before`` 이후 새로 생긴 aiosqlite worker thread 목록."""
+    return [
+        t
+        for t in threading.enumerate()
+        if t not in before and "_connection_worker_thread" in t.name
+    ]
+
+
+def _failing_close(real_close, exc: BaseException):  # noqa: ANN001, ANN202
+    """실제로 닫은 뒤 ``exc`` 를 내는 가짜 ``close``."""
+
+    async def fake_close() -> None:
+        await real_close()
+        raise exc
+
+    return fake_close
+
+
+async def _open_with_failing_close(tmp_path, writer_exc, reader_exc=None):  # noqa: ANN001, ANN202
+    """두 연결을 열고 지정한 연결의 ``close`` 를 실패하는 가짜로 바꾼다."""
+    before = set(threading.enumerate())
+    db = Database(str(tmp_path / "close.db"))
+    await db.connect()
+    threads = _new_worker_threads(before)
+    assert len(threads) == 2, threads
+    originals = [db._writer.close, db._reader.close]
+    for conn, exc in ((db._writer, writer_exc), (db._reader, reader_exc)):
+        if exc is not None:
+            conn.close = _failing_close(conn.close, exc)
+    return db, originals, threads
+
+
+async def _release(originals) -> None:  # noqa: ANN001
+    """테스트 실패 시에도 worker thread 를 남기지 않도록 원래 close 를 부른다."""
+    for real_close in originals:
+        await real_close()
+
+
+def _assert_fully_closed(db, threads) -> None:  # noqa: ANN001
+    for t in threads:
+        t.join(5)
+    alive = [t.name for t in threads if t.is_alive()]
+    assert not alive, f"close 뒤 worker thread 가 살아 있음: {alive}"
+    assert db._writer is None
+    assert db._reader is None
+
+
+async def test_close_writer_error_still_closes_reader(tmp_path):
+    """쓰기 연결 닫기가 예외를 내도 읽기 연결이 닫히고 같은 예외가 올라온다."""
+    boom = RuntimeError("writer close failed")
+    db, originals, threads = await _open_with_failing_close(tmp_path, boom)
+    try:
+        with pytest.raises(RuntimeError) as exc_info:
+            await db.close()
+        assert exc_info.value is boom
+        _assert_fully_closed(db, threads)
+    finally:
+        await _release(originals)
+
+
+async def test_close_writer_cancelled_still_closes_reader(tmp_path):
+    """쓰기 연결 닫기가 취소돼도 읽기 연결이 닫히고 취소가 올라온다."""
+    cancel = asyncio.CancelledError()
+    db, originals, threads = await _open_with_failing_close(tmp_path, cancel)
+    try:
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await db.close()
+        assert exc_info.value is cancel
+        _assert_fully_closed(db, threads)
+    finally:
+        await _release(originals)
+
+
+async def test_close_both_errors_raises_writer_and_logs_reader(tmp_path, caplog):
+    """두 연결이 모두 예외를 내면 쓰기 쪽이 올라오고 읽기 쪽은 warning 로그로 남는다."""
+    writer_boom = RuntimeError("writer close failed")
+    reader_boom = RuntimeError("reader close failed")
+    db, originals, threads = await _open_with_failing_close(
+        tmp_path, writer_boom, reader_boom
+    )
+    try:
+        with caplog.at_level(logging.WARNING, logger="ante.core.database"):
+            with pytest.raises(RuntimeError) as exc_info:
+                await db.close()
+        assert exc_info.value is writer_boom
+        logged = [
+            r.exc_info[1]
+            for r in caplog.records
+            if r.levelno == logging.WARNING and r.exc_info
+        ]
+        assert reader_boom in logged
+        _assert_fully_closed(db, threads)
+    finally:
+        await _release(originals)
+
+
+async def test_close_cancel_wins_over_error(tmp_path, caplog):
+    """쓰기 쪽 예외와 읽기 쪽 취소가 함께 나면 취소가 올라오고 예외는 로그로 남는다."""
+    writer_boom = RuntimeError("writer close failed")
+    cancel = asyncio.CancelledError()
+    db, originals, threads = await _open_with_failing_close(
+        tmp_path, writer_boom, cancel
+    )
+    try:
+        with caplog.at_level(logging.WARNING, logger="ante.core.database"):
+            with pytest.raises(asyncio.CancelledError) as exc_info:
+                await db.close()
+        assert exc_info.value is cancel
+        logged = [
+            r.exc_info[1]
+            for r in caplog.records
+            if r.levelno == logging.WARNING and r.exc_info
+        ]
+        assert writer_boom in logged
+        _assert_fully_closed(db, threads)
+    finally:
+        await _release(originals)
+
+
+async def test_close_again_after_failed_close_is_noop(tmp_path):
+    """닫기 실패 뒤 재호출은 가짜 close 가 남아 있어도 예외 없이 무동작이다."""
+    boom = RuntimeError("writer close failed")
+    db, originals, threads = await _open_with_failing_close(tmp_path, boom)
+    try:
+        with pytest.raises(RuntimeError):
+            await db.close()
+        await db.close()
+        _assert_fully_closed(db, threads)
+    finally:
+        await _release(originals)
 
 
 # --- 트랜잭션 컨텍스트 매니저 테스트 ---
