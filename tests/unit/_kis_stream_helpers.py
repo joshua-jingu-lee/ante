@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from collections.abc import Callable
 from typing import Any
 
 from websockets.exceptions import ProtocolError
@@ -45,8 +46,10 @@ class FakeSocket:
         *,
         block_at_end: bool = True,
         pong_error: BaseException | None = None,
+        on_end: Callable[[], None] | None = None,
     ) -> None:
         self.script = list(script or [])
+        self.on_end = on_end
         self.block_at_end = block_at_end
         self.pong_error = pong_error
         self.sent: list[str] = []
@@ -79,6 +82,8 @@ class FakeSocket:
     async def _messages(self) -> Any:
         for message in self.script:
             yield message
+        if self.on_end is not None:
+            self.on_end()
         self.drained.set()
         if self.block_at_end:
             await self._closed.wait()

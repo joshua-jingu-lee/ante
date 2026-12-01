@@ -111,8 +111,8 @@ class TestGetDailySummary:
         call_args = db.fetch_all.call_args
         query = call_args[0][0]
         params = call_args[0][1]
-        assert "date(t.timestamp) >= ?" in query
-        assert "date(t.timestamp) <= ?" in query
+        assert "date(t.timestamp, '+9 hours') >= ?" in query
+        assert "date(t.timestamp, '+9 hours') <= ?" in query
         assert "2026-03-01" in params
         assert "2026-03-31" in params
 
@@ -249,7 +249,7 @@ class TestGetMonthlySummary:
         call_args = db.fetch_all.call_args
         query = call_args[0][0]
         params = call_args[0][1]
-        assert "strftime('%Y', t.timestamp) = ?" in query
+        assert "strftime('%Y', t.timestamp, '+9 hours') = ?" in query
         assert "2026" in params
 
     @pytest.mark.asyncio
@@ -441,7 +441,7 @@ class TestSummaryStrategyIdFilter:
         await tracker.get_monthly_summary(year=2026, strategy_id="strat-1")
 
         query, params = db.fetch_all.call_args[0]
-        assert "strftime('%Y', t.timestamp) = ?" in query
+        assert "strftime('%Y', t.timestamp, '+9 hours') = ?" in query
         assert "t.strategy_id = ?" in query
         assert "2026" in params
         assert "strat-1" in params

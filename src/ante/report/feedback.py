@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ante.trade.performance import kst_date
+
 if TYPE_CHECKING:
     from ante.bot.manager import BotManager
     from ante.trade.service import TradeService
@@ -140,7 +142,7 @@ class PerformanceFeedback:
         for t in trades:
             if not t.timestamp:
                 continue
-            date_str = t.timestamp.strftime("%Y-%m-%d")
+            date_str = kst_date(t.timestamp).isoformat()
             pnl = t.quantity * t.price * (1 if t.side == "sell" else -1)
             pnl -= t.commission
             daily_pnl[date_str] = daily_pnl.get(date_str, 0.0) + pnl

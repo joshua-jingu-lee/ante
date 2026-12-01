@@ -400,10 +400,13 @@ ante trade info <trade_id>         # 거래 상세
 exit code 1로 거부한다(빈 결과 반환 금지). 한쪽만 지정·둘 다 미지정·동일
 날짜는 정상 처리한다.
 
-`--from`은 시작일 `00:00:00`부터, `--to`는 종료일 당일 끝(end-of-day,
-`23:59:59.999999` 포함)까지를 경계로 조회한다. 따라서 `--from 2026-06-12
---to 2026-06-12`처럼 같은 날짜를 지정하면 그 날 발생한 거래가 모두 포함된다
-(`treasury transactions`·`bot logs`·`audit list`의 날짜 필터 경계 동작과 일치).
+`--from`/`--to`는 KST 달력 날짜다. `--from`은 시작일 KST `00:00:00`부터, `--to`는
+종료일 KST 당일 끝(end-of-day, `23:59:59.999999` 포함)까지를 경계로 조회한다(저장은
+UTC 그대로이고, 읽을 때 경계만 KST 하루를 UTC로 바꾼 값이다). 따라서 `--from 2026-06-12
+--to 2026-06-12`처럼 같은 날짜를 지정하면 그 날(KST) 발생한 거래가 모두 포함된다.
+포함 규칙(시작일의 첫 순간과 종료일의 마지막 순간을 포함)은 `treasury transactions`·`bot logs`·`audit list`의
+날짜 필터와 같지만, 그 세 명령의 날짜는 UTC 하루로 해석된다. `treasury snapshot`·`treasury portfolio history`·`broker order-history`의
+날짜는 이미 KST다. 출력의 `timestamp`는 저장값(UTC) 표기 그대로다.
 
 대사 보정(`adjustment`) 행을 포함한 모든 거래 행은 `timestamp`를 UTC-aware
 ISO 8601 isoformat(`YYYY-MM-DDTHH:MM:SS[.ffffff]+00:00`) 단일 포맷으로 저장하므로
@@ -445,6 +448,7 @@ ante strategy summary <strategy_id> --period daily|weekly|monthly  # 전략 기�
 달리 account-scoped가 아니므로 여러 계좌·통화의 거래가 섞일 수 있고, 다중 통화
 운용 시 `realized_pnl`은 통화가 혼합될 수 있다. 응답에는 단일 `bot_id`가
 포함되지 않는다(전략 전체 집계라 첫 봇만 가리키는 필드는 의미가 없다).
+일별·주별(월요일 시작)·월별 묶음은 KST 달력 날짜 기준이다(`trade/03-04-performance-tracker.md`).
 
 ### `ante treasury` — 자금 관리
 
@@ -646,6 +650,9 @@ ante report performance [--period daily|monthly] [--bot-id <봇ID>] [--start <�
 검증 순서는 period-exclusive(`CLI_OPTION_CONFLICT`)가 먼저이므로
 `--period daily --year 0`/`--year -1`은 여전히 `CLI_OPTION_CONFLICT`로 거부되며
 (`--year`는 monthly 전용) `REPORT_VALIDATION_ERROR`에 도달하지 않는다.
+
+`--start`/`--end`와 일별 `date`, `--year`와 월별 `year`/`month`는 KST 달력 기준이다
+(`trade/03-04-performance-tracker.md`).
 
 ### `ante feed` — 데이터 피드 (DataFeed)
 
