@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -19,6 +19,7 @@ from ante.contracts.cli_errors import TradeError, TradeNotFoundError
 from ante.contracts.error_registry import EXECUTION_ERROR_SPEC
 from ante.contracts.helpers import error_spec_for_exception
 from ante.core.database import OperationalError, is_missing_table
+from ante.trade.daily_report import KST
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -69,14 +70,14 @@ async def _create_trade_service(
     "from_date",
     default=None,
     callback=validate_iso_date,
-    help="시작일 (YYYY-MM-DD)",
+    help="시작일 (YYYY-MM-DD, KST)",
 )
 @click.option(
     "--to",
     "to_date",
     default=None,
     callback=validate_iso_date,
-    help="종료일 (YYYY-MM-DD)",
+    help="종료일 (YYYY-MM-DD, KST)",
 )
 @click.option("--limit", default=50, type=click.IntRange(min=1), help="최대 조회 수")
 @format_option
@@ -104,9 +105,13 @@ def trade_list(
 
     async def _run_list() -> list[dict[str, Any]]:
         async with _create_trade_service(ctx=ctx) as (service, _):
-            fd = datetime.fromisoformat(from_date) if from_date else None
+            fd = (
+                datetime.combine(date.fromisoformat(from_date), time.min, tzinfo=KST)
+                if from_date
+                else None
+            )
             td = (
-                datetime.combine(date.fromisoformat(to_date), time.max, tzinfo=UTC)
+                datetime.combine(date.fromisoformat(to_date), time.max, tzinfo=KST)
                 if to_date
                 else None
             )
