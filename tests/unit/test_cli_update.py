@@ -7,13 +7,32 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
+from contextlib import ExitStack
+from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from ante.cli.commands.update import check_server_running
 from ante.cli.main import cli
+
+
+def _update_side_effect_mocks() -> dict[str, MagicMock]:
+    """실제 업데이트 단계(버전 조회·디스크·백업·설치·마이그레이션) 모의."""
+    return {
+        "ante.update.checker.get_latest_version": MagicMock(return_value="2.0.0"),
+        "ante.cli.commands.update.check_disk_space": MagicMock(return_value=(True, "")),
+        "ante.db.backup.backup_db": MagicMock(),
+        "ante.update.executor.snapshot_dependencies": MagicMock(return_value=None),
+        "ante.update.executor.pip_upgrade": MagicMock(return_value=True),
+        "ante.update.executor.run_post_update_migrations": MagicMock(return_value=True),
+        "ante.update.executor.rollback_update": MagicMock(return_value=True),
+    }
+
+
+def _assert_side_effects_not_called(mocks: dict[str, MagicMock]) -> None:
+    for target, mock in mocks.items():
+        assert not mock.called, f"{target} called while server is running"
 
 
 class TestCheckServerRunning:
@@ -229,14 +248,23 @@ class TestUpdateFormatJsonError:
         #1626 D2: server-running JSON 에러는 ``code`` 가 null 이 아닌
         ``UPDATE_SERVER_RUNNING`` 이어야 한다 (이전 buggy 동작은 code=null).
         """
-        with (
-            patch("ante.cli.commands.update.check_server_running", return_value=True),
-            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
-        ):
+        side_effects = _update_side_effect_mocks()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running", return_value=True
+                )
+            )
+            stack.enter_context(
+                patch("ante.update.checker.get_current_version", return_value="1.0.0")
+            )
+            for target, mock in side_effects.items():
+                stack.enter_context(patch(target, mock))
             result = runner.invoke(
                 cli, ["update", "--yes", "--format", "json"], input=None
             )
 
+        _assert_side_effects_not_called(side_effects)
         assert result.exit_code == 1
         data = json.loads(result.output)
         assert "message" in data
@@ -702,15 +730,24 @@ class TestUpdateGatePrecedence:
 
         JSON: ``{status, code, message}`` 구조. text: 사람이 읽는 메시지.
         """
-        with (
-            patch("ante.cli.commands.update.check_server_running", return_value=True),
-            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
-        ):
+        side_effects = _update_side_effect_mocks()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running", return_value=True
+                )
+            )
+            stack.enter_context(
+                patch("ante.update.checker.get_current_version", return_value="1.0.0")
+            )
+            for target, mock in side_effects.items():
+                stack.enter_context(patch(target, mock))
             json_result = runner.invoke(
                 cli, ["--format", "json", "update", "--yes"], input=None
             )
             text_result = runner.invoke(cli, ["update", "--yes"], input=None)
 
+        _assert_side_effects_not_called(side_effects)
         assert json_result.exit_code != 0
         jdata = json.loads(json_result.output)
         assert jdata["status"] == "error"
