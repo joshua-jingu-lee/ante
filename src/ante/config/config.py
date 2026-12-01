@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tomllib
 from pathlib import Path
@@ -12,6 +13,17 @@ from ante.config.defaults import DEFAULTS
 from ante.config.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
+
+
+def _is_positive_finite_number(value: object) -> bool:
+    """불리언이 아닌 정수·실수이면서 유한한 양수인지 판정한다."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number > 0
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
@@ -214,6 +226,12 @@ class Config:
                 errors.append(
                     f"Invalid type for {key}: expected {expected_type.__name__}"
                 )
+
+        if not _is_positive_finite_number(self.get("treasury.sync_interval_seconds")):
+            errors.append(
+                "Invalid value for treasury.sync_interval_seconds: "
+                "expected positive finite number"
+            )
 
         if errors:
             raise ConfigError(

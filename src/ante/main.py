@@ -2080,6 +2080,19 @@ async def _shutdown(s: Services) -> None:
     logger.info("Ante 종료 완료")
 
 
+async def _flush_notifications_on_startup_failure(s: Services) -> None:
+    """기동 실패 시 수신기를 멈추고 쌓인 알림의 전송을 종료 유예 안에서 시도한다."""
+    if s.notification_service is None:
+        return
+    try:
+        if s.telegram_receiver:
+            await s.telegram_receiver.stop()
+        s.notification_service.release()
+        await s.notification_service.stop()
+    except Exception:
+        logger.warning("기동 실패 정리 중 오류 — 원래 예외를 올린다", exc_info=True)
+
+
 async def main() -> None:
     """Main asyncio entrypoint."""
     s = Services()
@@ -2103,17 +2116,21 @@ async def main() -> None:
         if applied:
             logger.info("DB 마이그레이션 적용: %s", ", ".join(applied))
 
-        await _init_notification_service(s)
-        await _init_services(s)
-        await _init_account(s)
-        await _init_trading(s)
-        await _init_gateway(s)
-        await _restore_bots(s)
-        await _init_feed(s)
-        await _init_approval(s)
-        await _init_telegram_receiver(s)
-        await _notify_rules_unavailable(s)
-        await _init_ipc(s)
+        try:
+            await _init_notification_service(s)
+            await _init_services(s)
+            await _init_account(s)
+            await _init_trading(s)
+            await _init_gateway(s)
+            await _restore_bots(s)
+            await _init_feed(s)
+            await _init_approval(s)
+            await _init_telegram_receiver(s)
+            await _notify_rules_unavailable(s)
+            await _init_ipc(s)
+        except Exception:
+            await _flush_notifications_on_startup_failure(s)
+            raise
         if s.notification_service is not None:
             s.notification_service.release()
         _remove_starting_marker(s.config)
