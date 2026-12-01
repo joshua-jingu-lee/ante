@@ -216,7 +216,7 @@ class KISStreamClient:
                 if not self._running:
                     break
                 logger.warning(
-                    "KIS WebSocket 연결 끊김(%s: %s), %.1f초 후 재연결",
+                    "KIS WebSocket 연결 끊김(%s: %r), %.1f초 후 재연결",
                     type(exc).__name__,
                     str(exc)[:80],
                     self._reconnect_delay,

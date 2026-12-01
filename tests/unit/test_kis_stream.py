@@ -728,6 +728,10 @@ async def _close_1011(ws) -> None:
     await ws.close(1011, "x" * 120)
 
 
+async def _close_1011_newline(ws) -> None:
+    await ws.close(1011, "a\nERROR fake line")
+
+
 async def _abort(ws) -> None:
     ws.transport.abort()
     await ws.wait_closed()
@@ -761,10 +765,11 @@ class TestDisconnectLog:
         [
             (_close_1000, None, "ConnectionError"),
             (_close_1011, None, "ConnectionClosedError"),
+            (_close_1011_newline, None, "ConnectionClosedError"),
             (_abort, None, "ConnectionClosedError"),
             (_close_1000, _forbid, "InvalidStatus"),
         ],
-        ids=["close-1000", "close-1011", "abort", "handshake-403"],
+        ids=["close-1000", "close-1011", "close-newline", "abort", "handshake-403"],
     )
     async def test_expected_disconnect_has_no_traceback(
         self,
@@ -787,6 +792,7 @@ class TestDisconnectLog:
         assert record.levelno == logging.WARNING
         assert not record.exc_info
         assert expected in message
+        assert "\n" not in message
         assert len(message) <= 200
 
     async def test_refused_connection_has_no_traceback(
