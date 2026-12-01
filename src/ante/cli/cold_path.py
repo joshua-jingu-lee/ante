@@ -10,6 +10,27 @@ ACCOUNT_COLD_PATH_BLOCKED_CODE = "ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SER
 BOT_COLD_PATH_REMOVE_BLOCKED_CODE = "BOT_COLD_PATH_REMOVE_REQUIRES_STOPPED_SERVER"
 
 
+def is_pid_running(
+    pid: int,
+    *,
+    kill: Callable[[int, int], None] | None = None,
+) -> bool:
+    """Return True when signal 0 reaches ``pid`` or is refused for permission.
+
+    ``PermissionError`` means the process exists under another account, so it
+    counts as running. Any other ``OSError`` counts as stopped. ``kill``
+    defaults to ``os.kill`` looked up at call time.
+    """
+    kill_fn = kill or os.kill
+    try:
+        kill_fn(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def is_active_runtime(
     *,
     kill: Callable[[int, int], None] | None = None,
@@ -32,10 +53,7 @@ def is_active_runtime(
     if pid is None:
         return False
 
-    kill_fn = kill or os.kill
-    try:
-        kill_fn(pid, 0)
-    except OSError:
+    if not is_pid_running(pid, kill=kill):
         return False
 
     from ante.cli.commands.ipc_helpers import get_socket_path

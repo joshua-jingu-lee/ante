@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
+from ante.cli.cold_path import is_pid_running
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, format_option
 from ante.cli.main import get_formatter
@@ -42,11 +43,7 @@ def _run(coro: Coroutine[Any, Any, Any]) -> Any:
 
 def _is_process_alive(pid: int) -> bool:
     """프로세스가 살아있는지 확인."""
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+    return is_pid_running(pid)
 
 
 @system.command()
