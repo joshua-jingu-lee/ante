@@ -166,6 +166,69 @@ class TestConfigValidate:
             config.validate()
 
 
+_SYNC_INTERVAL_ERROR = (
+    "Invalid value for treasury.sync_interval_seconds: expected positive finite number"
+)
+
+
+class TestSyncIntervalValidate:
+    """treasury.sync_interval_seconds 검증 (Refs #3136)."""
+
+    @pytest.mark.parametrize(
+        "value",
+        ["300", 0, -5, -0.5, float("nan"), float("inf"), float("-inf"), True, 2**1024],
+    )
+    def test_rejects_invalid_interval(self, value: object) -> None:
+        """유한한 양수가 아니면 ConfigError로 거부한다."""
+        config = Config(
+            static={"treasury": {"sync_interval_seconds": value}}, secrets={}
+        )
+        with pytest.raises(ConfigError) as exc_info:
+            config.validate()
+        assert _SYNC_INTERVAL_ERROR in str(exc_info.value)
+
+    @pytest.mark.parametrize("value", [300, 300.5, 2**63 - 1])
+    def test_accepts_valid_interval(self, value: object) -> None:
+        """정수·실수의 유한한 양수는 통과한다."""
+        config = Config(
+            static={"treasury": {"sync_interval_seconds": value}}, secrets={}
+        )
+        config.validate()
+        assert config.get("treasury.sync_interval_seconds") == value
+
+    @pytest.mark.parametrize(
+        "static",
+        [{}, {"treasury": {}}, {"treasury": {"sync_interval_seconds": None}}],
+    )
+    def test_missing_key_uses_default(self, static: dict) -> None:
+        """키가 없거나 None이면 기본값 300으로 통과한다."""
+        config = Config(static=static, secrets={})
+        config.validate()
+        assert config.get("treasury.sync_interval_seconds") == 300
+
+    @pytest.mark.parametrize("literal", ["nan", "inf", "-inf", "true", '"300"', "0"])
+    def test_rejects_invalid_interval_from_toml(
+        self, tmp_path: Path, literal: str
+    ) -> None:
+        """TOML이 실제로 내는 불량 값도 거부한다."""
+        (tmp_path / "system.toml").write_text(
+            f"[treasury]\nsync_interval_seconds = {literal}\n"
+        )
+        config = Config.load(config_dir=tmp_path)
+        with pytest.raises(ConfigError) as exc_info:
+            config.validate()
+        assert _SYNC_INTERVAL_ERROR in str(exc_info.value)
+
+    def test_example_config_passes(self) -> None:
+        """예제 설정의 주기 값은 검사를 지난다."""
+        import tomllib
+
+        example = Path(__file__).resolve().parents[2] / "config" / "system.toml.example"
+        static = tomllib.loads(example.read_text(encoding="utf-8"))
+        config = Config(static={"treasury": static["treasury"]}, secrets={})
+        config.validate()
+
+
 # ── path-like 정규화 (Refs #1158) ─────────────────
 
 
