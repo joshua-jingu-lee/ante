@@ -269,6 +269,8 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 `Config.validate()`는 시스템 시작 시 호출되며, 필수 정적 설정(`db.path`, `data.path`, `runtime.socket_path`)의 존재 여부와 타입을 검증한다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
 
+`treasury.sync_interval_seconds`가 불리언이 아닌 유한한 양수(정수·실수)가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `300`이다.
+
 **근거**:
 - 시작 시 전체 검증으로 런타임 에러 방지
 - Pydantic Settings 도입은 현재 불필요 (설정 항목이 적고, 의존성 추가 대비 이점 부족)

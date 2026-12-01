@@ -39,6 +39,8 @@ Account 모듈의 `trading_hours_end` + 여유 시간(30분)을 기준으로 한
 
 `snapshot_date`는 보고 날짜, 곧 마감 시각의 날짜다. 스냅샷 시각이 자정을 넘어도 전날 행에 쓴다.
 
+스냅샷 시각이 자정을 넘는 계좌(23:59 마감)에서는 그 행의 자산 값(`ante_eval_amount`·`total_asset` 등)과 `daily_pnl`·`daily_return`이 실행 시각의 값으로 계산되어, 자정부터 실행 시각까지의 체결이 그 행의 `daily_pnl`에 잡히고 다음 날 행에서 반대 부호로 빠진다 — 알려진 한계, [07 「일별 성과 산식」](../trade/07-notification-events.md#일별-성과-산식).
+
 ```
 DailyReportScheduler (Trade, account.trading_hours_end + 30min)
   → DailyReportEvent 발행 (성과 필드 포함: daily_pnl, daily_return, net_trade_amount, unrealized_pnl)
