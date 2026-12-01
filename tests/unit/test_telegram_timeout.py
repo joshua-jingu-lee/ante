@@ -36,7 +36,7 @@ _NOTIFICATION_DIR = (
 class _FakeResponse:
     status = 200
 
-    async def json(self) -> dict[str, Any]:
+    async def json(self, **kwargs: Any) -> dict[str, Any]:
         return {"ok": True, "result": []}
 
     async def __aenter__(self) -> _FakeResponse:

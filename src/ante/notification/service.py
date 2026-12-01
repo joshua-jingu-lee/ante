@@ -113,14 +113,32 @@ class NotificationService:
             self._drain_task = asyncio.create_task(self._drain())
 
     async def _drain(self) -> None:
-        """CRITICAL 줄부터 맨 앞을 보내고 그 줄에서 꺼내기를 두 줄이 빌 때까지 한다."""
+        """대기 뒤 CRITICAL 줄부터 맨 앞을 보내고 새 대기가 없으면 꺼내기를 반복한다."""
         while self._critical or self._queue:
+            await self._wait_for_adapter()
             lane = self._critical or self._queue
+            before = self._resume_at()
             try:
                 await self._dispatch(lane[0])
             except Exception:
                 logger.exception("알림 전송 실패 — 다음 알림으로 넘어감")
+            after = self._resume_at()
+            if after is not None and after != before:
+                continue
             lane.popleft()
+
+    def _resume_at(self) -> float | None:
+        """어댑터가 알린 속도 제한 재개 시각이 float이면 그 값, 아니면 None."""
+        value = getattr(self._adapter, "resume_at", None)
+        return value if isinstance(value, float) else None
+
+    async def _wait_for_adapter(self) -> None:
+        """어댑터가 알린 속도 제한 재개 시각이 지날 때까지 되풀이해 잔다."""
+        while (resume_at := self._resume_at()) is not None:
+            now = clock.monotonic()
+            if not now < resume_at:
+                return
+            await asyncio.sleep(resume_at - now)
 
     async def _on_config_changed(self, event: object) -> None:
         """``notification.*`` 키 변경 시 설정을 갱신한다."""

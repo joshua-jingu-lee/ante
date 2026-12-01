@@ -30,7 +30,7 @@ Ante CLI는 stdin 대화형 입력을 제공하지 않는다.
 필수 입력이 없으면 prompt하지 않고 구조화된 에러로 실패한다.
 모든 입력은 인자, 옵션, 환경변수 참조, 파일 경로 중 하나로 전달한다.
 비밀값은 직접 값 옵션보다 --*-env 또는 --*-file 경로를 우선한다.
-위험 명령은 confirm prompt 대신 --yes 또는 --force를 명시적으로 요구한다.
+위험 명령은 confirm prompt 대신 --yes를 명시적으로 요구한다.
 ```
 
 **stdin prompt 금지**:
@@ -63,7 +63,7 @@ CLI 코드에서 다음 API 사용을 금지한다.
 
 **위험 명령 확인 방식**:
 
-다음 명령은 prompt 대신 `--yes` 또는 `--force` 옵션을 명시적으로 요구한다.
+다음 명령은 prompt 대신 `--yes` 옵션을 명시적으로 요구한다.
 
 | 명령 | 옵션 | 누락 시 에러 |
 |------|------|--------------|
@@ -71,11 +71,10 @@ CLI 코드에서 다음 API 사용을 금지한다.
 | `ante bot remove <bot_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
 | `ante member revoke <member_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
 | `ante update [실제 실행]` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
-| `ante update` (서버 실행 중 자동 중지) | `--force` | `UPDATE_SERVER_RUNNING` |
 
 `ante update --check`는 PyPI 버전 조회만 수행하는 dry-run이므로 `--yes`가 필요하지 않다.
 
-`ante update`의 게이트 평가 우선순위는 **`--check` → `--yes` confirmation(`CLI_CONFIRMATION_REQUIRED`) → server-running/`--force`(`UPDATE_SERVER_RUNNING`) → 실제 update** 순서다. `--check`은 dry-run으로 `--yes`/server-running과 무관하며(`--check` 우선), 그 외 실제 update 호출은 server 상태·side-effect 검사 이전에 `--yes` 누락을 먼저 거부한다. 이 우선순위는 위 표 행 순서(`--yes` 행이 `--force` 행 앞)와 "누락 입력 처리: 즉시 종료" 해석에 의존하지 않는 normative 규칙이다. 위 표에서 `ante update [실제 실행]`(`--yes`/`CLI_CONFIRMATION_REQUIRED`)이 `ante update`(서버 실행 중)(`--force`/`UPDATE_SERVER_RUNNING`)보다 **앞에** 나열된 것은 이 우선순위와 일치한다.
+`ante update`의 게이트 평가 우선순위는 **`--check` → `--yes` confirmation(`CLI_CONFIRMATION_REQUIRED`) → server-running(`UPDATE_SERVER_RUNNING`) → 실제 update** 순서다. `--check`은 dry-run으로 `--yes`/server-running과 무관하며(`--check` 우선), 그 외 실제 update 호출은 server 상태·side-effect 검사 이전에 `--yes` 누락을 먼저 거부한다. 이 우선순위는 "누락 입력 처리: 즉시 종료" 해석에 의존하지 않는 normative 규칙이다. `--yes`를 준 실제 update 호출도 서버가 실행 중으로 판정되면 `UPDATE_SERVER_RUNNING`으로 거부한다. `ante update`는 서버를 멈추거나 다시 띄우지 않는다 — 정지·재시작은 운영자가 서비스 관리자로 한다.
 
 **누락 입력 처리**:
 

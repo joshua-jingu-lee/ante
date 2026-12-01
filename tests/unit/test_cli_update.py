@@ -7,13 +7,32 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
+from contextlib import ExitStack
+from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from ante.cli.commands.update import check_server_running
 from ante.cli.main import cli
+
+
+def _update_side_effect_mocks() -> dict[str, MagicMock]:
+    """실제 업데이트 단계(버전 조회·디스크·백업·설치·마이그레이션) 모의."""
+    return {
+        "ante.update.checker.get_latest_version": MagicMock(return_value="2.0.0"),
+        "ante.cli.commands.update.check_disk_space": MagicMock(return_value=(True, "")),
+        "ante.db.backup.backup_db": MagicMock(),
+        "ante.update.executor.snapshot_dependencies": MagicMock(return_value=None),
+        "ante.update.executor.pip_upgrade": MagicMock(return_value=True),
+        "ante.update.executor.run_post_update_migrations": MagicMock(return_value=True),
+        "ante.update.executor.rollback_update": MagicMock(return_value=True),
+    }
+
+
+def _assert_side_effects_not_called(mocks: dict[str, MagicMock]) -> None:
+    for target, mock in mocks.items():
+        assert not mock.called, f"{target} called while server is running"
 
 
 class TestCheckServerRunning:
@@ -229,14 +248,23 @@ class TestUpdateFormatJsonError:
         #1626 D2: server-running JSON 에러는 ``code`` 가 null 이 아닌
         ``UPDATE_SERVER_RUNNING`` 이어야 한다 (이전 buggy 동작은 code=null).
         """
-        with (
-            patch("ante.cli.commands.update.check_server_running", return_value=True),
-            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
-        ):
+        side_effects = _update_side_effect_mocks()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running", return_value=True
+                )
+            )
+            stack.enter_context(
+                patch("ante.update.checker.get_current_version", return_value="1.0.0")
+            )
+            for target, mock in side_effects.items():
+                stack.enter_context(patch(target, mock))
             result = runner.invoke(
                 cli, ["update", "--yes", "--format", "json"], input=None
             )
 
+        _assert_side_effects_not_called(side_effects)
         assert result.exit_code == 1
         data = json.loads(result.output)
         assert "message" in data
@@ -263,7 +291,7 @@ class TestUpdateFormatJsonError:
 class TestUpdateNonInteractive:
     """비대화형 업데이트 계약 검증 (#1176).
 
-    `click.confirm`을 제거하고 `--yes`/`--check`/`--force` 의미를 분리한
+    `click.confirm`을 제거하고 `--yes`/`--check` 의미를 분리한
     이후의 동작을 검증한다.
     """
 
@@ -478,7 +506,7 @@ class TestUpdateGatePrecedence:
     SSOT: ``docs/specs/cli/02-design-decisions.md`` "위험 명령 확인 방식"
     precedence normative 규칙 —
     ``--check`` → ``--yes`` confirmation(``CLI_CONFIRMATION_REQUIRED``)
-    → server-running/``--force``(``UPDATE_SERVER_RUNNING``) → 실제 update.
+    → server-running(``UPDATE_SERVER_RUNNING``) → 실제 update.
 
     이전 buggy 순서(server-running 가드가 ``--yes`` 게이트보다 선행, 그리고
     server-running ``fmt.error``에 ``code=`` 누락)를 정상으로 단언하던
@@ -648,60 +676,78 @@ class TestUpdateGatePrecedence:
         assert "업데이트 가능: 1.0.0" in result.output
         mock_pip_upgrade.assert_not_called()
 
-    def test_server_running_with_yes_and_force_bypasses_server_guard(
-        self, runner: CliRunner
+    @pytest.mark.parametrize(
+        ("args", "is_json"),
+        [
+            (["update", "--yes", "--force"], False),
+            (["--format", "json", "update", "--yes", "--force"], True),
+            (["update", "--yes", "--force", "--format", "json"], True),
+        ],
+        ids=["text", "json-before", "json-after"],
+    )
+    def test_force_option_removed_is_usage_error(
+        self, runner: CliRunner, args: list[str], is_json: bool
     ) -> None:
-        """서버 실행 + ``--yes`` + ``--force`` → ``UPDATE_SERVER_RUNNING`` 우회.
+        """#3167: ``--force``는 없는 옵션 — 서버 실행 중이어도 사용법 오류.
 
-        #1626 (Codex r1 [medium]): 본 케이스는 **``UPDATE_SERVER_RUNNING``
-        가드가 우회됨**(server-running으로 거절되지 **않음**)만 검증한다.
-        update 성공/실제 진행을 성공 의미로 단언하지 않는다 — graceful
-        shutdown 미구현은 본 acceptance 범위 밖(Non-Goal). 검증 방법:
-        server-running 거부 코드가 아니고, ``--yes`` 게이트도 통과하여
-        실제 update 경로(여기서는 PyPI 조회)로 진입함을 확인한다.
+        서버 실행 판정·버전 조회·``pip_upgrade``·마이그레이션에 닿지 않는다.
         """
         with (
-            patch("ante.cli.commands.update.check_server_running", return_value=True),
+            patch(
+                "ante.cli.commands.update.check_server_running", return_value=True
+            ) as mock_srv,
             patch("ante.update.checker.get_current_version", return_value="1.0.0"),
             patch(
                 "ante.update.checker.get_latest_version", return_value="2.0.0"
             ) as mock_latest,
             patch("ante.cli.commands.update.check_disk_space", return_value=(True, "")),
-            patch("ante.db.backup.backup_db"),
+            patch("ante.db.backup.backup_db") as mock_backup,
             patch("ante.update.executor.snapshot_dependencies", return_value=None),
-            patch("ante.update.executor.pip_upgrade", return_value=True),
-            patch("ante.update.executor.run_post_update_migrations", return_value=True),
-            patch("pathlib.Path.exists", return_value=False),
+            patch("ante.update.executor.pip_upgrade", return_value=True) as mock_pip,
+            patch(
+                "ante.update.executor.run_post_update_migrations", return_value=True
+            ) as mock_migrate,
         ):
-            result = runner.invoke(
-                cli, ["--format", "json", "update", "--yes", "--force"], input=None
-            )
+            result = runner.invoke(cli, args, input=None)
 
-        # server-running 거부가 아님 — 가드 우회 검증 (성공 의미 단언 아님).
-        if result.output.strip():
-            try:
-                data = json.loads(result.output)
-            except json.JSONDecodeError:
-                data = {}
-            assert data.get("code") != "UPDATE_SERVER_RUNNING"
-            assert data.get("code") != "CLI_CONFIRMATION_REQUIRED"
-        # `--yes`+`--force` 게이트 통과 → 실제 update 경로(PyPI 조회) 진입.
-        mock_latest.assert_called_once()
+        if is_json:
+            assert result.exit_code == 1, result.output
+            data = json.loads(result.output)
+            assert data["status"] == "error"
+            assert data["code"] == "CLI_USAGE_ERROR"
+            assert data["message"].startswith("No such option: --force")
+        else:
+            assert result.exit_code == 2, result.output
+            assert "No such option: --force" in result.output
+        mock_srv.assert_not_called()
+        mock_latest.assert_not_called()
+        mock_backup.assert_not_called()
+        mock_pip.assert_not_called()
+        mock_migrate.assert_not_called()
 
     def test_output_shape_json_vs_text(self, runner: CliRunner) -> None:
         """JSON/text 양쪽 출력 shape 1케이스 (server-running 거부).
 
         JSON: ``{status, code, message}`` 구조. text: 사람이 읽는 메시지.
         """
-        with (
-            patch("ante.cli.commands.update.check_server_running", return_value=True),
-            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
-        ):
+        side_effects = _update_side_effect_mocks()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running", return_value=True
+                )
+            )
+            stack.enter_context(
+                patch("ante.update.checker.get_current_version", return_value="1.0.0")
+            )
+            for target, mock in side_effects.items():
+                stack.enter_context(patch(target, mock))
             json_result = runner.invoke(
                 cli, ["--format", "json", "update", "--yes"], input=None
             )
             text_result = runner.invoke(cli, ["update", "--yes"], input=None)
 
+        _assert_side_effects_not_called(side_effects)
         assert json_result.exit_code != 0
         jdata = json.loads(json_result.output)
         assert jdata["status"] == "error"
