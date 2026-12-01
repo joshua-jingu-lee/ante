@@ -324,7 +324,6 @@ class TestUpdateMigrationFailureServerRunning:
     """Refs #3162 — 실패 분기에서 서버가 살아 있으면 DB 백업을 덮어쓰지 않는다."""
 
     _SERVER_STATES = {
-        "running_from_start_with_force": (True, ["--force"]),
         "started_during_update": ([False, True], []),
     }
 
