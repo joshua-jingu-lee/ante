@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ante.bot.manager import BotManager
     from ante.broker.kis_stream import KISStreamClient
     from ante.eventbus.bus import EventBus
     from ante.gateway.cache import ResponseCache
@@ -28,7 +27,7 @@ class StreamIntegration:
 
     - 시세 콜백: cache.set + stop_order.on_price_update
     - 체결 통보: 구독하지 않고 처리기도 등록하지 않는다(체결은 백스톱 폴)
-    - 활성 봇 종목 구독/해제 메커니즘
+    - 활성 스탑 주문 종목 구독/해제
     - 스트림 해제 시 REST 폴백
     """
 
@@ -41,7 +40,6 @@ class StreamIntegration:
         account_id: str,
         stop_order_manager: StopOrderManager | None = None,
         gateway: APIGateway | None = None,
-        bot_manager: BotManager | None = None,
         fill_applier: FillApplier | None = None,
         fallback_poll_interval: float = DEFAULT_FALLBACK_POLL_INTERVAL,
         sync_interval: float = DEFAULT_SYNC_INTERVAL,
@@ -56,7 +54,6 @@ class StreamIntegration:
         self._account_id = account_id
         self._stop_order_manager = stop_order_manager
         self._gateway = gateway
-        self._bot_manager = bot_manager
         self._fill_applier = fill_applier
         self._fallback_poll_interval = fallback_poll_interval
         self._sync_interval = sync_interval
@@ -282,7 +279,7 @@ class StreamIntegration:
         await self._sync_subscriptions()
 
     async def _subscription_sync_loop(self) -> None:
-        """주기적으로 활성 봇 종목과 스트림 구독 동기화."""
+        """주기적으로 활성 스탑 주문 종목과 스트림 구독 동기화."""
         while self._running:
             try:
                 await asyncio.sleep(self._sync_interval)
@@ -293,7 +290,7 @@ class StreamIntegration:
                 logger.exception("종목 구독 동기화 오류")
 
     async def _sync_subscriptions(self) -> None:
-        """활성 봇 모니터링 종목을 스트림에 구독/해제."""
+        """활성 스탑 주문 종목을 스트림에 구독/해제."""
         desired = self._get_monitored_symbols()
         current = self._stream.subscribed_symbols
 
@@ -310,24 +307,8 @@ class StreamIntegration:
             logger.debug("종목 구독 해제: %s", symbol)
 
     def _get_monitored_symbols(self) -> set[str]:
-        """자기 계좌의 모니터링 대상 종목 수집 (running 봇 + StopOrderManager)."""
+        """자기 계좌의 활성 스탑 주문 종목 수집."""
         symbols: set[str] = set()
-
-        if self._bot_manager:
-            for bot_info in self._bot_manager.list_bots():
-                if bot_info.get("status") != "running":
-                    continue
-                bot = self._bot_manager.get_bot(bot_info["bot_id"])
-                if bot is None:
-                    continue
-                bot_account_id = ""
-                bot_config = getattr(bot, "config", None)
-                if bot_config is not None:
-                    bot_account_id = getattr(bot_config, "account_id", "")
-                if bot_account_id != self._account_id:
-                    continue
-                if hasattr(bot, "monitored_symbols"):
-                    symbols.update(bot.monitored_symbols)
 
         if self._stop_order_manager:
             for order in self._stop_order_manager.active_orders:
