@@ -406,7 +406,8 @@ class TestNotificationEvent:
 
         trade_recorder.get_trades.return_value = [_make_trade("buy")]
         adapter = _Recording()
-        NotificationService(adapter=adapter, eventbus=eventbus).subscribe()
+        notifier = NotificationService(adapter=adapter, eventbus=eventbus)
+        notifier.subscribe()
         for account_id in ("kis-a", "kis-b"):
             await DailyReportScheduler(
                 performance_tracker=performance_tracker,
@@ -415,6 +416,7 @@ class TestNotificationEvent:
                 eventbus=eventbus,
                 account_id=account_id,
             ).run_once(target_date=date(2026, 3, 19))
+        await notifier.stop()
 
         assert [body.split("\n")[0] for _, body in adapter.sent] == [
             "계좌 `kis-a`",
