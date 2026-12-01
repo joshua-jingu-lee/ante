@@ -19,8 +19,10 @@ def is_pid_running(
 
     ``PermissionError`` means the process exists under another account, so it
     counts as running. Any other ``OSError`` counts as stopped. ``kill``
-    defaults to ``os.kill`` looked up at call time.
+    defaults to ``os.kill`` looked up at call time. ``pid <= 0`` is stopped.
     """
+    if pid <= 0:
+        return False
     kill_fn = kill or os.kill
     try:
         kill_fn(pid, 0)
