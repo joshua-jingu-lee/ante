@@ -1040,6 +1040,57 @@ async def test_subscription_sync_excludes_triggered_and_expired_stop_orders(
         await integration.stop()
 
 
+async def test_subscription_targets_only_active_stop_orders_with_real_bot(
+    integration: StreamIntegration,
+    stop_order_manager: StopOrderManager,
+    eventbus: EventBus,
+    bot_manager_mock: MagicMock,
+) -> None:
+    """실제 running 봇이 있어도 구독 대상은 활성 스탑 주문의 종목뿐이다 (#3107)."""
+    from ante.bot import Bot, BotConfig
+    from ante.strategy import Strategy, StrategyContext, StrategyMeta
+
+    class _DeclaredSymbolsStrategy(Strategy):
+        meta = StrategyMeta(
+            name="declared", version="1.0.0", description="t", symbols=["005930"]
+        )
+
+        async def on_step(self, context: Any) -> list:
+            return []
+
+    bot = Bot(
+        config=BotConfig(
+            bot_id="bot-1", strategy_id="declared_v1.0.0", account_id="acc-001"
+        ),
+        strategy_cls=_DeclaredSymbolsStrategy,
+        ctx=StrategyContext(
+            bot_id="bot-1",
+            data_provider=MagicMock(),
+            portfolio=MagicMock(),
+            order_view=MagicMock(),
+        ),
+        eventbus=eventbus,
+    )
+    bot_manager_mock.list_bots.return_value = [{"bot_id": "bot-1", "status": "running"}]
+    bot_manager_mock.get_bot.return_value = bot
+
+    assert integration._get_monitored_symbols() == set()
+
+    await stop_order_manager.register(
+        order_id="ord-1",
+        bot_id="bot-1",
+        strategy_id="stg-1",
+        symbol="035720",
+        side="sell",
+        quantity=5.0,
+        order_type="stop",
+        stop_price=90000.0,
+        account_id="acc-001",
+    )
+
+    assert integration._get_monitored_symbols() == {"035720"}
+
+
 # ── 실제 스트림 클라이언트의 여러 건 프레임 (#3106) ──────────
 
 
