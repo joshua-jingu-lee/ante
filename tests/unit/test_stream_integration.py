@@ -1567,7 +1567,7 @@ async def test_overlapping_syncs_send_one_subscribe(
     await slow_integration.start()
     try:
         gated_client.gate.clear()
-        await _register_bot_stop(stop_order_manager, "ord-1")
+        await asyncio.wait_for(_register_bot_stop(stop_order_manager, "ord-1"), 1.0)
         direct = asyncio.create_task(slow_integration._sync_subscriptions())
         await asyncio.wait_for(gated_client.entered.wait(), 1.0)
 
@@ -1635,7 +1635,7 @@ async def test_stop_cancels_pending_event_syncs(
     """정지는 막힌 이벤트 동기화 작업을 정리하고, 그 뒤 구독 요청은 나가지 않는다."""
     await slow_integration.start()
     gated_client.gate.clear()
-    await _register_bot_stop(stop_order_manager, "ord-1")
+    await asyncio.wait_for(_register_bot_stop(stop_order_manager, "ord-1"), 1.0)
     await asyncio.wait_for(gated_client.entered.wait(), 1.0)
     pending = set(getattr(slow_integration, "_event_sync_tasks", set()))
     assert pending
