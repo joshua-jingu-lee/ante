@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any
 from urllib.parse import quote
 
+from ante.core import clock
 from ante.notification.base import NotificationAdapter, NotificationLevel
 
 logger = logging.getLogger(__name__)
@@ -86,6 +88,48 @@ class TelegramLogRedactFilter(logging.Filter):
 
 logger.addFilter(TelegramLogRedactFilter())
 
+_PARSE_ERROR_MARK = "can't parse entities"
+
+
+def _retry_after(params: object) -> float | None:
+    """``parameters.retry_after``가 양의 유한 숫자(bool 제외)이면 그 초, 아니면 None."""
+    if not isinstance(params, dict):
+        return None
+    value = params.get("retry_after")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
+def _failure_info(body: object) -> tuple[str, object, float | None]:
+    """응답 본문에서 오류 설명, 로그용 retry_after 원값, 대기할 초를 꺼낸다."""
+    if not isinstance(body, dict):
+        return "", None, None
+    description = body.get("description")
+    params = body.get("parameters")
+    raw = params.get("retry_after") if isinstance(params, dict) else None
+    text = description if isinstance(description, str) else ""
+    return text, raw, _retry_after(params)
+
+
+def _is_parse_error(status: int, parse_mode: str, description: str) -> bool:
+    """``parse_mode``를 붙여 보낸 요청이 서식 오류로 거절됐는지 판정한다."""
+    return (
+        status == 400 and bool(parse_mode) and _PARSE_ERROR_MARK in description.lower()
+    )
+
+
+async def _read_body(resp: Any) -> object:
+    """응답 본문을 JSON으로 읽고, JSON이 아니면 None을 돌려준다."""
+    try:
+        return await resp.json(content_type=None)
+    except (ValueError, TypeError):
+        return None
+
 
 class TelegramAdapter(NotificationAdapter):
     """텔레그램 봇 API 기반 알림."""
@@ -94,6 +138,17 @@ class TelegramAdapter(NotificationAdapter):
         self._bot_token = bot_token
         self._chat_id = chat_id
         self._api_base = f"https://api.telegram.org/bot{bot_token}"
+        self._resume_at: float | None = None
+
+    @property
+    def resume_at(self) -> float | None:
+        """속도 제한(429)이 알린 sendMessage 재개 시각.
+
+        ``ante.core.clock.monotonic()`` 기준이며, 429와 양의 ``retry_after``를
+        받은 적이 없으면 None이다. 이 시각 전의 알림 전송은 요청 없이 False를
+        돌려준다.
+        """
+        return self._resume_at
 
     async def send(self, level: NotificationLevel, message: str) -> bool:
         """알림 발송."""
@@ -184,6 +239,10 @@ class TelegramAdapter(NotificationAdapter):
             )
             return False
 
+        title = text.split("\n", 1)[0][:80]
+        if self._waiting(title):
+            return False
+
         url = f"{self._api_base}/sendMessage"
         payload: dict[str, Any] = {
             "chat_id": self._chat_id,
@@ -194,7 +253,6 @@ class TelegramAdapter(NotificationAdapter):
         if reply_markup:
             payload["reply_markup"] = reply_markup
 
-        title = text.split("\n", 1)[0][:80]
         try:
             async with aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=TELEGRAM_REQUEST_TIMEOUT)
@@ -202,10 +260,8 @@ class TelegramAdapter(NotificationAdapter):
                 async with session.post(url, json=payload) as resp:
                     if resp.status == 200:
                         return True
-                    logger.warning(
-                        "텔레그램 발송 실패: status=%d, 알림=%s", resp.status, title
-                    )
-                    return False
+                    status = resp.status
+                    body = await _read_body(resp)
         except Exception as e:
             logger.error(
                 "텔레그램 발송 오류: %s, 알림=%s",
@@ -213,3 +269,35 @@ class TelegramAdapter(NotificationAdapter):
                 title,
             )
             return False
+        description = self._record_failure(status, body, title)
+        if _is_parse_error(status, parse_mode, description):
+            return await self._send_message(text, reply_markup=reply_markup)
+        return False
+
+    def _waiting(self, title: str) -> bool:
+        """속도 제한 대기 시각 전이면 경고를 남기고 True를 돌려준다."""
+        resume_at = self._resume_at
+        if resume_at is None:
+            return False
+        now = clock.monotonic()
+        if not now < resume_at:
+            return False
+        logger.warning(
+            "텔레그램 속도 제한 대기 중 — 요청하지 않음: 남은 %.1f초, 알림=%s",
+            resume_at - now,
+            title,
+        )
+        return True
+
+    def _record_failure(self, status: int, body: object, title: str) -> str:
+        """실패 응답을 로그로 남기고 429면 대기 시각을 기록해 오류 설명을 돌려준다."""
+        description, raw, wait = _failure_info(body)
+        if status == 429 and wait is not None:
+            self._resume_at = clock.monotonic() + wait
+        message = "텔레그램 발송 실패: status=%d, 알림=%s, 설명=%s"
+        args: list[object] = [status, title, description]
+        if raw is not None:
+            message += ", retry_after=%s"
+            args.append(raw)
+        logger.warning(message, *args, extra={TELEGRAM_SECRET_ATTR: self._bot_token})
+        return description
