@@ -171,6 +171,7 @@ class TestNotificationService:
                 message="상세 내용",
             )
         )
+        await _drained(service)
         assert len(adapter.sent_rich) == 1
         assert adapter.sent_rich[0]["title"] == "테스트 알림"
         assert adapter.sent_rich[0]["body"] == "상세 내용"
@@ -185,6 +186,7 @@ class TestNotificationService:
                 category="broker",
             )
         )
+        await _drained(service)
         assert len(adapter.sent_rich) == 1
         assert adapter.sent_rich[0]["title"] == "대사 불일치"
         assert adapter.sent_rich[0]["body"] == "3건 보정"
@@ -206,10 +208,12 @@ class TestNotificationService:
                 buttons=buttons,
             )
         )
+        await _drained(service)
         assert len(adapter.sent_buttons) == 1
         assert adapter.sent_buttons[0]["buttons"] == buttons
         assert "결재 요청" in adapter.sent_buttons[0]["message"]
         # send_rich는 호출되지 않음
+        await _drained(service)
         assert len(adapter.sent_rich) == 0
 
     async def test_notification_buttons_fallback_to_send_rich(self, eventbus):
@@ -228,6 +232,7 @@ class TestNotificationService:
             )
         )
         # send_with_buttons 없으므로 send_rich fallback
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
         assert adapter.sent_rich[0]["title"] == "테스트"
 
@@ -241,6 +246,7 @@ class TestNotificationService:
                 category="bot",
             )
         )
+        await _drained(service)
         assert len(adapter.sent_rich) == 1
         assert adapter.sent_rich[0]["level"] == NotificationLevel.ERROR
         assert adapter.sent_rich[0]["title"] == "봇 에러"
@@ -255,6 +261,7 @@ class TestNotificationService:
                 category="system",
             )
         )
+        await _drained(service)
         assert len(adapter.sent_rich) == 1
         assert adapter.sent_rich[0]["level"] == NotificationLevel.CRITICAL
 
@@ -274,6 +281,7 @@ class TestNotificationService:
                 title="필터 테스트",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
         # ERROR 레벨 알림 — 발송됨
@@ -283,6 +291,7 @@ class TestNotificationService:
                 title="에러 알림",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     async def test_critical_always_sent(self, adapter, eventbus):
@@ -300,6 +309,7 @@ class TestNotificationService:
                 title="긴급",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     @pytest.mark.parametrize("manual_clock", [_local(12, 0)], indirect=True)
@@ -319,6 +329,7 @@ class TestNotificationService:
                 title="조용한 시간",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
     @pytest.mark.parametrize("manual_clock", [_local(12, 0)], indirect=True)
@@ -338,6 +349,7 @@ class TestNotificationService:
                 title="긴급 알림",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     @pytest.mark.parametrize(
@@ -371,6 +383,7 @@ class TestNotificationService:
         svc.subscribe()
 
         await eventbus.publish(NotificationEvent(level="info", title="무음 판정"))
+        await _drained(svc)
         assert len(adapter.sent_rich) == expected_sent
 
     async def test_subscribe_registers_events(self, adapter, eventbus):
@@ -407,6 +420,7 @@ class TestNotificationService:
                 message="발송되지 않아야 함",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
     async def test_telegram_disabled_allows_critical(self, adapter, eventbus):
@@ -425,6 +439,7 @@ class TestNotificationService:
                 message="이것은 발송되어야 함",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     async def test_telegram_enabled_config_change(self, adapter, eventbus):
@@ -457,6 +472,7 @@ class TestNotificationService:
                 title="차단될 알림",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
         # 다시 true로 변경
@@ -478,6 +494,7 @@ class TestNotificationService:
                 title="발송될 알림",
             )
         )
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     async def test_min_level_config_change(self, adapter, eventbus):
@@ -503,9 +520,11 @@ class TestNotificationService:
         assert svc._min_level == NotificationLevel.ERROR
 
         await eventbus.publish(NotificationEvent(level="warning", title="차단"))
+        await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
         await eventbus.publish(NotificationEvent(level="error", title="발송"))
+        await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
     async def test_invalid_min_level_config_change_ignored(self, adapter, eventbus):
@@ -700,6 +719,17 @@ async def _until(predicate, *, guard: float = 5.0) -> None:
     await asyncio.wait_for(_poll(), timeout=guard)
 
 
+async def _drained(svc: NotificationService) -> None:
+    """두 줄이 비고 작업자가 끝날 때까지 기다린다."""
+    await _until(
+        lambda: (
+            not svc._critical
+            and not svc._queue
+            and (svc._drain_task is None or svc._drain_task.done())
+        )
+    )
+
+
 def _deferred(adapter: NotificationAdapter, **kwargs) -> tuple:
     bus = EventBus()
     svc = NotificationService(adapter=adapter, eventbus=bus, **kwargs)
@@ -708,8 +738,8 @@ def _deferred(adapter: NotificationAdapter, **kwargs) -> tuple:
 
 
 class TestDeferredDelivery:
-    async def test_events_wait_until_release_then_go_in_publish_order(self):
-        """쌓는 중의 알림은 CRITICAL을 포함해 해제 뒤 발행 순서대로 나간다."""
+    async def test_events_wait_until_release_then_critical_goes_first(self):
+        """쌓는 중의 알림은 해제 뒤 CRITICAL이 먼저, 나머지는 발행 순서대로 나간다."""
         adapter = GatedAdapter()
         svc, bus = _deferred(adapter)
 
@@ -721,7 +751,7 @@ class TestDeferredDelivery:
         svc.release()
         await _until(lambda: len(adapter.delivered) == 3)
 
-        assert adapter.delivered == ["A", "K", "B"]
+        assert adapter.delivered == ["K", "A", "B"]
 
     async def test_non_critical_published_during_drain_goes_after_queue(self):
         """해제 뒤 큐를 비우는 중에 낸 CRITICAL이 아닌 알림은 큐 뒤에 붙는다."""
@@ -754,8 +784,8 @@ class TestDeferredDelivery:
         await _until(lambda: len(adapter.delivered) == 2)
         assert adapter.delivered == ["A", "C"]
 
-    async def test_critical_during_drain_is_sent_before_queue(self):
-        """해제 뒤 큐를 비우는 중에 낸 CRITICAL은 큐를 기다리지 않고 바로 나간다."""
+    async def test_critical_during_drain_goes_after_sending_item_before_queue(self):
+        """큐를 비우는 중에 낸 CRITICAL은 보내는 중인 건 다음, 남은 큐 앞에 나간다."""
         adapter = GatedAdapter(blocked={"A"})
         svc, bus = _deferred(adapter)
         await bus.publish(_event("A"))
@@ -764,14 +794,14 @@ class TestDeferredDelivery:
         svc.release()
         await _until(lambda: adapter.started == ["A"])
         await bus.publish(_event("K", level="critical"))
-        assert adapter.delivered == ["K"]
+        assert adapter.started == ["A"]
 
         adapter.gate.set()
         await _until(lambda: len(adapter.delivered) == 3)
-        assert adapter.delivered == ["K", "A", "B"]
+        assert adapter.delivered == ["A", "K", "B"]
 
-    async def test_after_drain_sends_immediately(self):
-        """큐가 비면 바로 보내는 평소 방식으로 돌아간다."""
+    async def test_after_drain_next_event_is_sent(self):
+        """큐가 빈 뒤 낸 알림은 작업자가 다시 떠서 보낸다."""
         adapter = GatedAdapter()
         svc, bus = _deferred(adapter)
         await bus.publish(_event("A"))
@@ -779,6 +809,7 @@ class TestDeferredDelivery:
         await _until(lambda: adapter.delivered == ["A"])
 
         await bus.publish(_event("B"))
+        await _drained(svc)
 
         assert adapter.delivered == ["A", "B"]
 
@@ -821,7 +852,7 @@ class TestDeferredDelivery:
             await _until(lambda: svc._drain_task.done())
 
         assert adapter.delivered == ["A"]
-        assert any("쌓인 알림 전송 실패" in r.message for r in caplog.records)
+        assert any("알림 전송 실패" in r.message for r in caplog.records)
 
     async def test_stop_waits_for_drain(self):
         """정지는 큐를 다 비울 때까지 기다린다."""
@@ -869,3 +900,205 @@ class TestDeferredDelivery:
         adapter = GatedAdapter()
         svc = NotificationService(adapter=adapter, eventbus=EventBus())
         assert svc.adapter is adapter
+
+
+# ── 항상 큐 · CRITICAL 줄 · 작업자 수명 · 정지 (#3112) ─────────
+
+
+def _released(adapter: NotificationAdapter, **kwargs) -> tuple:
+    bus = EventBus()
+    svc = NotificationService(adapter=adapter, eventbus=bus, **kwargs)
+    svc.subscribe()
+    return svc, bus
+
+
+class TestAlwaysQueue:
+    async def test_publish_returns_while_send_is_blocked(self):
+        """해제된 서비스에서 발행은 막힌 전송을 기다리지 않고 돌아온다."""
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+
+        await asyncio.wait_for(bus.publish(_event("A")), timeout=1.0)
+        await _until(lambda: adapter.started == ["A"])
+        await asyncio.wait_for(bus.publish(_event("K", level="critical")), timeout=1.0)
+        assert adapter.delivered == []
+
+        adapter.gate.set()
+        await _drained(svc)
+        assert adapter.delivered == ["A", "K"]
+
+    async def test_criticals_jump_queue_in_order_after_sending_item(self):
+        """CRITICAL은 앞선 CRITICAL 뒤·나머지 앞에, 보내는 중인 건은 앞지르지 않는다."""
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+        await bus.publish(_event("K1", level="critical"))
+        await bus.publish(_event("C", level="warning"))
+        await bus.publish(_event("K2", level="critical"))
+        assert adapter.started == ["A"]
+
+        adapter.gate.set()
+        await _drained(svc)
+        assert adapter.delivered == ["A", "K1", "K2", "B", "C"]
+
+    async def test_critical_arriving_mid_send_is_not_lost_nor_resends_item(self):
+        """보내는 중에 CRITICAL이 오면 보낸 건은 한 번만, CRITICAL은 그다음에 나간다."""
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("K", level="critical"))
+
+        adapter.gate.set()
+        await _drained(svc)
+        assert adapter.started == ["A", "K"]
+        assert adapter.delivered == ["A", "K"]
+
+    async def test_release_with_only_critical_queued_sends_it(self):
+        """쌓는 중에 CRITICAL만 넣고 해제해도 나간다."""
+        adapter = GatedAdapter()
+        svc, bus = _deferred(adapter)
+        await bus.publish(_event("K", level="critical"))
+        assert adapter.started == []
+
+        svc.release()
+        await _drained(svc)
+        assert adapter.delivered == ["K"]
+
+    async def test_worker_cancelled_from_outside_is_restarted_by_next_event(self):
+        """작업자가 밖에서 취소돼 끝나도 다음 알림이 작업자를 다시 띄운다."""
+        adapter = GatedAdapter()
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _drained(svc)
+        dead = asyncio.create_task(asyncio.sleep(3600))
+        dead.cancel()
+        await asyncio.gather(dead, return_exceptions=True)
+        svc._drain_task = dead
+
+        await bus.publish(_event("B"))
+        await _drained(svc)
+        assert adapter.delivered == ["A", "B"]
+
+    async def test_failing_item_does_not_stop_next_one_after_release(self, caplog):
+        """해제 뒤에도 한 건의 처리 예외가 다음 건의 전송을 막지 않는다."""
+        import logging
+
+        adapter = GatedAdapter()
+        svc, bus = _released(adapter)
+        with caplog.at_level(logging.ERROR, logger="ante.notification.service"):
+            await bus.publish(_event("bad", level="bogus"))
+            await bus.publish(_event("A"))
+            await _drained(svc)
+
+        assert adapter.delivered == ["A"]
+        assert any("알림 전송 실패" in r.message for r in caplog.records)
+
+    async def test_stop_counts_and_drops_both_lanes(self, caplog):
+        """정지의 유예가 지나면 두 줄에 남은 건수를 함께 남기고 버린다."""
+        import logging
+
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+        await bus.publish(_event("K", level="critical"))
+
+        with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
+            await asyncio.wait_for(svc.stop(grace=0.05), timeout=2.0)
+
+        assert adapter.delivered == []
+        assert any("3건" in r.message for r in caplog.records)
+        assert not svc._critical and not svc._queue
+
+    async def test_event_after_stop_is_sent_in_place(self):
+        """정지 뒤의 알림은 큐에 넣지 않고 그 자리에서 보낸다."""
+        adapter = GatedAdapter()
+        svc, bus = _released(adapter)
+        await svc.stop()
+
+        await bus.publish(_event("A"))
+
+        assert adapter.delivered == ["A"]
+        assert svc._drain_task is None or svc._drain_task.done()
+
+    async def test_event_racing_stop_wait_is_sent_not_dropped(self, caplog):
+        """정지가 작업자를 기다리는 틈에 낸 알림이 정지 모르게 버려지지 않는다."""
+        import logging
+
+        bus = EventBus()
+
+        class _RaceAdapter(GatedAdapter):
+            async def send_rich(self, level, title, body, metadata=None):
+                sent = await super().send_rich(level, title, body, metadata)
+                if title == "A":
+                    asyncio.get_running_loop().call_soon(
+                        lambda: asyncio.ensure_future(bus.publish(_event("B")))
+                    )
+                return sent
+
+        adapter = _RaceAdapter(blocked={"A"})
+        svc = NotificationService(adapter=adapter, eventbus=bus)
+        svc.subscribe()
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+
+        with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
+            stopping = asyncio.create_task(svc.stop(grace=5.0))
+            await asyncio.sleep(0)
+            adapter.gate.set()
+            await stopping
+            await _until(lambda: "B" in adapter.delivered)
+
+        assert adapter.delivered == ["A", "B"]
+        assert not any("버림" in r.message for r in caplog.records)
+
+    async def test_event_during_stop_grace_keeps_queue_order(self):
+        """정지의 유예 동안 낸 알림은 살아 있는 작업자의 줄 뒤에 붙어 순서대로 나간다.
+
+        줄에 붙이는 것과 핸들러의 반환 사이에 기다림이 없으므로, 작업자는 그
+        알림을 붙인 뒤에야 반복 조건을 다시 본다 — 붙인 알림을 두고 끝나는 틈은 없다.
+        """
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+
+        stopping = asyncio.create_task(svc.stop(grace=5.0))
+        await asyncio.sleep(0)
+        await asyncio.wait_for(bus.publish(_event("C")), timeout=1.0)
+        await asyncio.wait_for(bus.publish(_event("K", level="critical")), timeout=1.0)
+        assert adapter.started == ["A"]
+
+        adapter.gate.set()
+        await stopping
+        assert adapter.delivered == ["A", "K", "B", "C"]
+
+        await bus.publish(_event("D"))
+        assert adapter.delivered == ["A", "K", "B", "C", "D"]
+
+    async def test_event_during_stop_grace_counts_as_dropped(self, caplog):
+        """유예가 지나면 유예 동안 붙은 알림도 버린 건수에 들어간다."""
+        import logging
+
+        adapter = GatedAdapter(blocked={"A"})
+        svc, bus = _released(adapter)
+        await bus.publish(_event("A"))
+        await _until(lambda: adapter.started == ["A"])
+        await bus.publish(_event("B"))
+
+        with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
+            stopping = asyncio.create_task(svc.stop(grace=0.05))
+            await asyncio.sleep(0)
+            await asyncio.wait_for(bus.publish(_event("C")), timeout=1.0)
+            await asyncio.wait_for(stopping, timeout=2.0)
+
+        assert adapter.delivered == []
+        assert any("3건" in r.message for r in caplog.records)
+        assert not svc._critical and not svc._queue
