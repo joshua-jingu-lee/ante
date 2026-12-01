@@ -550,9 +550,9 @@ async def _seed_adjustment_via_recorder(db_path: str, *, account_id: str) -> str
 
     #2371: 보정 행 timestamp 가 ``save_trade`` 와 동일한 UTC-aware isoformat 으로
     저장됨을 CLI 실경로로 검증하기 위해, raw INSERT 가 아니라 실제 서비스 메서드를
-    경유한다. wall-clock 비결정(UTC 자정 경계)은 호출자가 **저장된 timestamp 에서
-    날짜를 읽어** 동일 날짜로 조회하므로 제거된다. 저장 날짜(``YYYY-MM-DD``)를
-    반환한다.
+    경유한다. wall-clock 비결정(KST 자정 경계)은 호출자가 **저장된 timestamp 의
+    KST 날짜를 읽어** 동일 날짜로 조회하므로 제거된다(#3134: ``trade list`` 의
+    날짜 인자는 KST 달력 날짜). 저장 시각의 KST 날짜(``YYYY-MM-DD``)를 반환한다.
     """
     from ante.core.database import Database
     from ante.trade.position import PositionHistory
@@ -578,8 +578,9 @@ async def _seed_adjustment_via_recorder(db_path: str, *, account_id: str) -> str
         )
         assert row is not None
         ts: str = row["timestamp"]
-        # 저장 날짜(달력일)만 추출 — isoformat 의 'T' 앞 날짜 부분.
-        return ts[:10]
+        # 저장 시각(UTC)의 KST 달력 날짜 — trade list 날짜 인자와 같은 뜻.
+        kst = timezone(timedelta(hours=9))
+        return datetime.fromisoformat(ts).astimezone(kst).date().isoformat()
     finally:
         await db.close()
 
@@ -621,7 +622,7 @@ def _seed_db_path(tmp_path):
 
 
 class TestTradeListToEndOfDayBoundary:
-    """#2367: ``--to D`` 가 당일 end-of-day(``23:59:59.999999+00:00``) 포함 경계."""
+    """#2367·#3134: ``--to D`` 가 KST 당일 끝(``D 14:59:59.999999+00:00``) 포함."""
 
     def test_same_day_intraday_isoformat_row_returned(
         self, runner, tmp_path, _seed_db_path
@@ -651,12 +652,12 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_end_of_day_boundary_row_included(self, runner, tmp_path, _seed_db_path):
-        """당일 ``23:59:59.999999+00:00`` 행 포함 (naive ``time.max`` 반례).
+        """KST 당일 마지막 순간 ``14:59:59.999999+00:00`` 행 포함 (#3134).
 
-        ``--to`` 상한이 UTC-aware ``23:59:59.999999+00:00`` 여야 동일 포맷의
-        당일 마지막 microsecond 행이 equal 포함된다. 만약 상한이 naive
-        ``time.max`` (``...T23:59:59.999999`` tz 없음)였다면 aware 저장값과의
-        lexical 비교에서 제외되는 반례 — 본 케이스가 그 회귀를 고정한다.
+        ``--to`` 상한이 KST ``23:59:59.999999`` 를 UTC로 바꾼
+        ``14:59:59.999999+00:00`` 여야 동일 포맷의 KST 당일 마지막 microsecond
+        행이 equal 포함된다. 상한이 naive 이거나 KST로 바꾸지 않은 값이면
+        lexical 비교가 어긋난다 — 본 케이스가 그 회귀를 고정한다.
         """
         asyncio.run(
             _seed_trades_db(
@@ -664,7 +665,7 @@ class TestTradeListToEndOfDayBoundary:
                 [
                     {
                         "trade_id": "22222222-2222-2222-2222-222222222222",
-                        "timestamp": "2026-06-12T23:59:59.999999+00:00",
+                        "timestamp": "2026-06-12T14:59:59.999999+00:00",
                     }
                 ],
             )
@@ -677,7 +678,7 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_next_day_midnight_row_excluded(self, runner, tmp_path, _seed_db_path):
-        """다음날 자정 ``2026-06-13T00:00:00+00:00`` 행은 ``--to 2026-06-12`` 제외."""
+        """KST 다음날 자정(``2026-06-12T15:00:00+00:00``)은 ``--to 2026-06-12`` 제외."""
         asyncio.run(
             _seed_trades_db(
                 _seed_db_path,
@@ -688,7 +689,7 @@ class TestTradeListToEndOfDayBoundary:
                     },
                     {
                         "trade_id": "44444444-4444-4444-4444-444444444444",
-                        "timestamp": "2026-06-13T00:00:00+00:00",
+                        "timestamp": "2026-06-12T15:00:00+00:00",
                     },
                 ],
             )
@@ -736,7 +737,10 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_from_keeps_naive_midnight_row(self, runner, tmp_path, _seed_db_path):
-        """``--from D`` 하한은 naive 라 tz 없이 저장된 당일 자정 행을 포함한다."""
+        """tz 없이 저장된 당일 자정 행은 ``--from D`` 하한(KST D 00:00, aware)에 든다.
+
+        하한은 ``D-1T15:00:00+00:00`` 이라 lexical 비교에서 이 행이 그보다 크다.
+        """
         asyncio.run(
             _seed_trades_db(
                 _seed_db_path,
