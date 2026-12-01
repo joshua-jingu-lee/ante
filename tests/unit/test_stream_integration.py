@@ -569,10 +569,10 @@ async def test_subscription_sync_on_bot_event(
     stop_order_manager: StopOrderManager,
 ) -> None:
     """봇 시작 이벤트 시 활성 스탑 주문 종목의 구독이 즉시 동기화된다."""
+    await _register_stop(stop_order_manager, "ord-1", "005930")
+    await _register_stop(stop_order_manager, "ord-2", "035720")
     await integration.start()
     try:
-        await _register_stop(stop_order_manager, "ord-1", "005930")
-        await _register_stop(stop_order_manager, "ord-2", "035720")
         await eventbus.publish(BotStartedEvent(bot_id="bot-1", account_id="acc-001"))
 
         assert stream_client.subscribed_symbols == {"005930", "035720"}
@@ -588,9 +588,9 @@ async def test_subscription_sync_removes_symbols(
     stop_order_manager: StopOrderManager,
 ) -> None:
     """스탑 주문이 취소된 뒤 봇 종료 이벤트가 오면 그 종목의 구독이 풀린다."""
+    stop_id = await _register_stop(stop_order_manager, "ord-1", "005930")
     await integration.start()
     try:
-        stop_id = await _register_stop(stop_order_manager, "ord-1", "005930")
         await eventbus.publish(BotStartedEvent(bot_id="bot-1", account_id="acc-001"))
         assert stream_client.subscribed_symbols == {"005930"}
 
@@ -1383,3 +1383,354 @@ async def test_zero_price_record_through_real_stream_does_not_trigger_sell_stop(
     assert [e.trigger_price for e in triggered] == [69900.0]
     assert len(requests) == 1
     assert cache.get("acc-001:price:005930") == 69900.0
+
+
+# ── 스탑 주문의 등록·발동·만료 때 곧바로 구독 동기화 (#3161) ──────────
+
+
+class GatedStreamClient(FakeStreamClient):
+    """전송을 문(``gate``)에서 기다린 뒤 집합을 고치는 대역 — 실제 클라이언트의 순서."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.entered = asyncio.Event()
+        self.sent: list[tuple[str, str]] = []
+        self.fail_next_subscribe = False
+
+    async def subscribe(self, symbol: str) -> bool:
+        if symbol in self._subscribed:
+            return True
+        if self.fail_next_subscribe:
+            self.fail_next_subscribe = False
+            raise ConnectionError("send failed")
+        self.entered.set()
+        await self.gate.wait()
+        self.sent.append(("sub", symbol))
+        self._subscribed.add(symbol)
+        return True
+
+    async def unsubscribe(self, symbol: str) -> None:
+        if symbol not in self._subscribed:
+            return
+        self.entered.set()
+        await self.gate.wait()
+        self.sent.append(("unsub", symbol))
+        self._subscribed.discard(symbol)
+
+
+@pytest.fixture
+def gated_client() -> GatedStreamClient:
+    return GatedStreamClient()
+
+
+@pytest.fixture
+def slow_integration(
+    gated_client: GatedStreamClient,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> StreamIntegration:
+    return StreamIntegration(
+        stream_client=gated_client,  # type: ignore[arg-type]
+        cache=cache,
+        eventbus=eventbus,
+        account_id="acc-001",
+        stop_order_manager=stop_order_manager,
+        sync_interval=60.0,
+    )
+
+
+async def _drain_event_syncs(integration: StreamIntegration) -> None:
+    tasks = getattr(integration, "_event_sync_tasks", set())
+    while pending := [t for t in tasks if not t.done()]:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def _register_bot_stop(
+    stop_order_manager: StopOrderManager,
+    order_id: str,
+    *,
+    bot_id: str = "bot-1",
+    account_id: str = "acc-001",
+    stop_price: float = 70000.0,
+) -> str:
+    return await stop_order_manager.register(
+        order_id=order_id,
+        bot_id=bot_id,
+        strategy_id="stg-1",
+        symbol="005930",
+        side="sell",
+        quantity=10.0,
+        order_type="stop",
+        stop_price=stop_price,
+        account_id=account_id,
+    )
+
+
+async def test_register_subscribes_without_waiting_for_periodic_sync(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """주기가 60초여도 등록 직후 그 종목의 구독 요청이 한 번 나간다."""
+    await slow_integration.start()
+    try:
+        await _register_bot_stop(stop_order_manager, "ord-1")
+        await _drain_event_syncs(slow_integration)
+
+        assert gated_client.sent == [("sub", "005930")]
+    finally:
+        await slow_integration.stop()
+
+
+async def test_other_account_register_does_not_sync(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """다른 계좌의 스탑 주문 이벤트로는 동기화 작업을 띄우지 않는다."""
+    await slow_integration.start()
+    try:
+        await _register_bot_stop(stop_order_manager, "ord-1", account_id="acc-other")
+
+        assert not getattr(slow_integration, "_event_sync_tasks", set())
+        await _drain_event_syncs(slow_integration)
+        assert gated_client.sent == []
+    finally:
+        await slow_integration.stop()
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+@pytest.mark.parametrize("other_active", [False, True])
+async def test_trigger_unsubscribes_unless_other_stop_remains(
+    manual_clock,
+    other_active: bool,
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """발동 뒤 같은 종목에 다른 활성 스탑이 없으면 구독이 곧바로 풀린다."""
+    await slow_integration.start()
+    try:
+        await _register_bot_stop(stop_order_manager, "ord-1", stop_price=70000.0)
+        if other_active:
+            await _register_bot_stop(stop_order_manager, "ord-2", stop_price=60000.0)
+        await _drain_event_syncs(slow_integration)
+
+        await stop_order_manager.on_price_update(
+            "005930", 69000.0, account_id="acc-001", is_exchange_tick=True
+        )
+        await _drain_event_syncs(slow_integration)
+
+        expected = [("sub", "005930")]
+        if not other_active:
+            expected.append(("unsub", "005930"))
+        assert gated_client.sent == expected
+    finally:
+        await slow_integration.stop()
+
+
+@pytest.mark.parametrize("other_active", [False, True])
+async def test_expire_unsubscribes_unless_other_stop_remains(
+    other_active: bool,
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """만료 뒤 같은 종목에 다른 활성 스탑이 없으면 구독이 곧바로 풀린다."""
+    await slow_integration.start()
+    try:
+        await _register_bot_stop(stop_order_manager, "ord-1")
+        if other_active:
+            await _register_bot_stop(stop_order_manager, "ord-2", bot_id="bot-2")
+        await _drain_event_syncs(slow_integration)
+
+        await stop_order_manager.expire_for_bot("bot-1", "bot_stopped")
+        await _drain_event_syncs(slow_integration)
+
+        expected = [("sub", "005930")]
+        if not other_active:
+            expected.append(("unsub", "005930"))
+        assert gated_client.sent == expected
+    finally:
+        await slow_integration.stop()
+
+
+async def test_overlapping_syncs_send_one_subscribe(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """이벤트 동기화와 직접 동기화가 겹쳐도 같은 구독 요청은 한 번이다."""
+    await slow_integration.start()
+    try:
+        gated_client.gate.clear()
+        await asyncio.wait_for(_register_bot_stop(stop_order_manager, "ord-1"), 1.0)
+        direct = asyncio.create_task(slow_integration._sync_subscriptions())
+        await asyncio.wait_for(gated_client.entered.wait(), 1.0)
+
+        gated_client.gate.set()
+        await _drain_event_syncs(slow_integration)
+        await direct
+
+        assert gated_client.sent == [("sub", "005930")]
+    finally:
+        await slow_integration.stop()
+
+
+async def test_register_returns_while_send_is_blocked(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """구독 전송이 막혀 있어도 스탑 주문의 등록은 곧 돌아온다."""
+    await slow_integration.start()
+    try:
+        gated_client.gate.clear()
+        await asyncio.wait_for(_register_bot_stop(stop_order_manager, "ord-1"), 1.0)
+        assert gated_client.sent == []
+    finally:
+        gated_client.gate.set()
+        await slow_integration.stop()
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+async def test_triggered_order_request_does_not_wait_for_send(
+    manual_clock,
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+    eventbus: EventBus,
+) -> None:
+    """발동한 스탑의 주문 요청은 구독 해제의 전송을 기다리지 않고 나온다."""
+    _, requests = _collect_stop_events(eventbus)
+    await slow_integration.start()
+    try:
+        await _register_bot_stop(stop_order_manager, "ord-1")
+        await _drain_event_syncs(slow_integration)
+        assert gated_client.sent == [("sub", "005930")]
+
+        gated_client.gate.clear()
+        await asyncio.wait_for(
+            stop_order_manager.on_price_update(
+                "005930", 69000.0, account_id="acc-001", is_exchange_tick=True
+            ),
+            1.0,
+        )
+
+        assert len(requests) == 1
+        assert gated_client.sent == [("sub", "005930")]
+    finally:
+        gated_client.gate.set()
+        await slow_integration.stop()
+
+
+async def test_stop_cancels_pending_event_syncs(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """정지는 막힌 이벤트 동기화 작업을 정리하고, 그 뒤 구독 요청은 나가지 않는다."""
+    await slow_integration.start()
+    gated_client.gate.clear()
+    await asyncio.wait_for(_register_bot_stop(stop_order_manager, "ord-1"), 1.0)
+    await asyncio.wait_for(gated_client.entered.wait(), 1.0)
+    pending = set(getattr(slow_integration, "_event_sync_tasks", set()))
+    assert pending
+
+    await asyncio.wait_for(slow_integration.stop(), 1.0)
+
+    assert all(t.done() for t in pending)
+    assert not slow_integration._event_sync_tasks
+    gated_client.gate.set()
+    await asyncio.sleep(0)
+    assert gated_client.sent == []
+
+
+async def test_event_sync_error_is_logged_and_next_event_syncs(
+    slow_integration: StreamIntegration,
+    gated_client: GatedStreamClient,
+    stop_order_manager: StopOrderManager,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """작업 안의 예외는 로그로 남고, 다음 이벤트의 동기화는 다시 돈다."""
+    await slow_integration.start()
+    try:
+        gated_client.fail_next_subscribe = True
+        with caplog.at_level(logging.ERROR, logger="ante.gateway.stream_integration"):
+            await _register_bot_stop(stop_order_manager, "ord-1")
+            await _drain_event_syncs(slow_integration)
+        assert any(
+            r.exc_info and isinstance(r.exc_info[1], ConnectionError)
+            for r in caplog.records
+        )
+        assert gated_client.sent == []
+
+        await _register_bot_stop(stop_order_manager, "ord-2", bot_id="bot-2")
+        await _drain_event_syncs(slow_integration)
+        assert gated_client.sent == [("sub", "005930")]
+    finally:
+        await slow_integration.stop()
+
+
+async def test_register_sends_one_subscribe_frame_through_real_stream(
+    monkeypatch: pytest.MonkeyPatch,
+    kis_stream_external_guard,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """실제 스트림 클라이언트로도 연결 뒤 등록하면 구독 프레임이 한 번 나간다."""
+    import json
+
+    from ante.broker.kis_stream import CHANNEL_PRICE, KISStreamClient
+    from tests.unit._kis_stream_helpers import FakeSocket, FakeWebsockets
+
+    monkeypatch.setattr(
+        KISStreamClient,
+        "_connect_and_recv",
+        kis_stream_external_guard.original_connect_and_recv,
+    )
+    client = KISStreamClient(
+        websocket_url="ws://ops.koreainvestment.com:31000",
+        app_key="key",
+        app_secret="secret",
+        approval_key="approval",
+        eventbus=eventbus,
+        account_id="acc-001",
+    )
+    sock = FakeSocket([])
+    FakeWebsockets([sock], []).install(monkeypatch)
+    connected = asyncio.Event()
+
+    async def _on_connected(event: StreamConnectedEvent) -> None:
+        connected.set()
+
+    eventbus.subscribe(StreamConnectedEvent, _on_connected)
+    integration = StreamIntegration(
+        stream_client=client,
+        cache=cache,
+        eventbus=eventbus,
+        account_id="acc-001",
+        stop_order_manager=stop_order_manager,
+        sync_interval=60.0,
+    )
+    await integration.start()
+    try:
+        await asyncio.wait_for(connected.wait(), 2.0)
+        await asyncio.wait_for(sock.drained.wait(), 2.0)
+        await _register_bot_stop(stop_order_manager, "ord-1")
+        await _drain_event_syncs(integration)
+    finally:
+        await integration.stop()
+
+    frames = [json.loads(m) for m in sock.sent]
+    subscribes = [
+        f
+        for f in frames
+        if f["header"]["tr_type"] == "1"
+        and f["body"]["input"] == {"tr_id": CHANNEL_PRICE, "tr_key": "005930"}
+    ]
+    assert len(subscribes) == 1
