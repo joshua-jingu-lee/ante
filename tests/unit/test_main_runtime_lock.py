@@ -389,6 +389,11 @@ async def test_bind_time_refusal_ends_through_boot_failure_cleanup(
     ):
         monkeypatch.setattr(main_module, name, nothing)
     monkeypatch.setattr(main_module, "_init_ipc", real_ipc_start)
+
+    async def must_not_run(s: Any) -> None:
+        raise AssertionError("_run must not be reached")
+
+    monkeypatch.setattr(main_module, "_run", must_not_run)
     other = await asyncio.start_unix_server(_noop_handler, path=str(socket_path))
     try:
         socket_id = os.stat(socket_path).st_ino

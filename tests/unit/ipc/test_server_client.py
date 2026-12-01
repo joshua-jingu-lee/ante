@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import os
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -849,12 +850,15 @@ async def test_start_replaces_stale_leftover(
         _leave_stale_socket(socket_path)
     else:
         Path(socket_path).write_bytes(b"not a socket")
+    held = Path(socket_path).with_name("held")
+    os.link(socket_path, held)
     before = _file_id(socket_path)
     server = IPCServer(socket_path, service_registry, CommandRegistry())
 
     await server.start()
     try:
         assert server.state is IPCServerState.RUNNING
+        assert _file_id(str(held)) == before
         assert _file_id(socket_path) != before
     finally:
         await server.stop()
@@ -936,8 +940,11 @@ async def test_unlink_socket_keeps_file_replaced_after_bind(
     await server.start()
     await server.stop_accepting()
     await server.drain_connections()
+    held = Path(socket_path).with_name("held")
+    os.link(socket_path, held)
     Path(socket_path).unlink()
     Path(socket_path).write_bytes(b"someone else")
+    assert _file_id(str(held)) != _file_id(socket_path)
 
     server.unlink_socket()
 
