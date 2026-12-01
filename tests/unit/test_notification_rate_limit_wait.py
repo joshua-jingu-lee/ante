@@ -27,9 +27,15 @@ _GUARD = 5.0
 class _ScriptedAdapter(NotificationAdapter):
     """정해 둔 호출 차례에 429를 흉내 내 ``resume_at`` 을 세우고 False를 돌려준다."""
 
-    def __init__(self, clock_ref: Any, rate_limited: dict[int, float]) -> None:
+    def __init__(
+        self,
+        clock_ref: Any,
+        rate_limited: dict[int, float],
+        elapsed_after_429: float = 0.0,
+    ) -> None:
         self._clock = clock_ref
         self._rate_limited = rate_limited
+        self._elapsed_after_429 = elapsed_after_429
         self.resume_at: float | None = None
         self.calls: list[tuple[float, str, str]] = []
         self.delivered: list[tuple[str, str]] = []
@@ -51,6 +57,7 @@ class _ScriptedAdapter(NotificationAdapter):
         wait = self._rate_limited.get(index)
         if wait is not None:
             self.resume_at = now + wait
+            self._clock.advance(self._elapsed_after_429)
             return False
         self.delivered.append((title, body))
         return True
@@ -162,6 +169,25 @@ async def test_repeated_rate_limit_sleeps_twice(manual_clock, sleeps):
     assert sleeps == [30.0, 10.0]
     assert [c[1] for c in adapter.calls] == ["W0", "W0", "W0"]
     assert adapter.delivered == [("W0", "W0")]
+
+
+# ── 전송이 끝나기 전에 재개 시각이 이미 지나도 429를 받은 알림은 남는다 ──
+
+
+async def test_rate_limited_alert_stays_when_resume_passed_during_send(
+    manual_clock, sleeps
+):
+    adapter = _ScriptedAdapter(manual_clock, {0: 1e-6}, elapsed_after_429=1.0)
+    service = _service(adapter)
+    await _publish(service, _event("W0", NotificationLevel.WARNING))
+    await _publish(service, _event("W1", NotificationLevel.WARNING))
+    service.release()
+    await _drained(service)
+
+    assert sleeps == []
+    assert [c[1] for c in adapter.calls] == ["W0", "W0", "W1"]
+    assert [t for t, _ in adapter.delivered] == ["W0", "W1"]
+    assert not service._queue
 
 
 # ── S4: 대기 중에 쌓인 같은 알림은 재전송 뒤 억제되고 그 수가 병기된다 ──

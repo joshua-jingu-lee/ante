@@ -282,6 +282,17 @@ async def test_parse_error_without_parse_mode_is_not_resent(sessions, manual_clo
     assert len(sessions.payloads) == 1
 
 
+@pytest.mark.parametrize("status", [429, 500])
+async def test_parse_error_text_on_other_status_is_not_resent(
+    sessions, manual_clock, status
+):
+    adapter = TelegramAdapter(_TOKEN, _CHAT_ID)
+    sessions.responses = [(status, {"ok": False, "description": _PARSE_ERROR})]
+
+    assert await adapter.send_rich(NotificationLevel.INFO, "제목", "본문") is False
+    assert len(sessions.payloads) == 1
+
+
 # ── A6: 실패 로그에 설명과 대기 시간, 토큰은 가린다 ──────────────
 
 

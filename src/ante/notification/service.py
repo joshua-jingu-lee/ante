@@ -117,11 +117,13 @@ class NotificationService:
         while self._critical or self._queue:
             await self._wait_for_adapter()
             lane = self._critical or self._queue
+            before = self._resume_at()
             try:
                 await self._dispatch(lane[0])
             except Exception:
                 logger.exception("알림 전송 실패 — 다음 알림으로 넘어감")
-            if self._adapter_waiting():
+            after = self._resume_at()
+            if after is not None and after != before:
                 continue
             lane.popleft()
 
@@ -129,11 +131,6 @@ class NotificationService:
         """어댑터가 알린 속도 제한 재개 시각이 float이면 그 값, 아니면 None."""
         value = getattr(self._adapter, "resume_at", None)
         return value if isinstance(value, float) else None
-
-    def _adapter_waiting(self) -> bool:
-        """지금이 어댑터가 알린 속도 제한 재개 시각 전이면 True."""
-        resume_at = self._resume_at()
-        return resume_at is not None and clock.monotonic() < resume_at
 
     async def _wait_for_adapter(self) -> None:
         """어댑터가 알린 속도 제한 재개 시각이 지날 때까지 되풀이해 잔다."""
