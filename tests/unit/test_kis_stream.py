@@ -694,3 +694,176 @@ class TestMultiRecordPriceFrame:
         three = [price_record("005930", p) for p in (100, 95, 89)]
         await stream_client._handle_message(price_frame(*three, count=count))
         assert received == [("005930", 100.0)]
+
+
+class _FirstWarning(logging.Handler):
+    """``ante.broker.kis_stream``의 첫 WARNING 레코드를 잡고 신호를 올린다."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.records: list[logging.LogRecord] = []
+        self.seen = asyncio.Event()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+        self.seen.set()
+
+
+@pytest.fixture
+def first_warning():
+    handler = _FirstWarning()
+    stream_logger = logging.getLogger("ante.broker.kis_stream")
+    stream_logger.addHandler(handler)
+    try:
+        yield handler
+    finally:
+        stream_logger.removeHandler(handler)
+
+
+async def _close_1000(ws) -> None:
+    await ws.close(1000)
+
+
+async def _close_1011(ws) -> None:
+    await ws.close(1011, "x" * 120)
+
+
+async def _close_1011_newline(ws) -> None:
+    await ws.close(1011, "a\nERROR fake line")
+
+
+async def _abort(ws) -> None:
+    ws.transport.abort()
+    await ws.wait_closed()
+
+
+def _forbid(connection, request):
+    from http import HTTPStatus
+
+    return connection.respond(HTTPStatus.FORBIDDEN, "no\n")
+
+
+class TestDisconnectLog:
+    """예상되는 끊김은 트레이스백 없이 한 줄, 그 밖의 예외는 트레이스백 (#3147)."""
+
+    async def _first_warning_against(
+        self,
+        live_client: KISStreamClient,
+        first_warning: _FirstWarning,
+        url: str,
+    ) -> logging.LogRecord:
+        live_client._url = url
+        try:
+            await live_client.connect()
+            await asyncio.wait_for(first_warning.seen.wait(), 5)
+        finally:
+            await live_client.disconnect()
+        return first_warning.records[0]
+
+    @pytest.mark.parametrize(
+        ("handler", "process_request", "expected"),
+        [
+            (_close_1000, None, "ConnectionError"),
+            (_close_1011, None, "ConnectionClosedError"),
+            (_close_1011_newline, None, "ConnectionClosedError"),
+            (_abort, None, "ConnectionClosedError"),
+            (_close_1000, _forbid, "InvalidStatus"),
+        ],
+        ids=["close-1000", "close-1011", "close-newline", "abort", "handshake-403"],
+    )
+    async def test_expected_disconnect_has_no_traceback(
+        self,
+        live_client: KISStreamClient,
+        first_warning: _FirstWarning,
+        handler,
+        process_request,
+        expected: str,
+    ) -> None:
+        from websockets.asyncio.server import serve
+
+        async with serve(
+            handler, "127.0.0.1", 0, process_request=process_request
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            record = await self._first_warning_against(
+                live_client, first_warning, f"ws://127.0.0.1:{port}"
+            )
+        message = record.getMessage()
+        assert record.levelno == logging.WARNING
+        assert not record.exc_info
+        assert expected in message
+        assert "\n" not in message
+        assert len(message) <= 200
+
+    async def test_refused_connection_has_no_traceback(
+        self, live_client: KISStreamClient, first_warning: _FirstWarning
+    ) -> None:
+        import socket
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        record = await self._first_warning_against(
+            live_client, first_warning, f"ws://127.0.0.1:{port}"
+        )
+        assert not record.exc_info
+        assert "ConnectionRefusedError" in record.getMessage()
+
+    @pytest.mark.parametrize("error", ["runtime", "concurrency"])
+    async def test_unexpected_error_keeps_traceback(
+        self,
+        live_client: KISStreamClient,
+        first_warning: _FirstWarning,
+        loop_log: list[str],
+        monkeypatch,
+        error: str,
+    ) -> None:
+        from websockets.exceptions import ConcurrencyError
+
+        raised = RuntimeError("bug") if error == "runtime" else ConcurrencyError("x")
+
+        async def _broken_resubscribe() -> None:
+            raise raised
+
+        monkeypatch.setattr(live_client, "_resubscribe_all", _broken_resubscribe)
+        ws = FakeWebsockets([FakeSocket([])], loop_log)
+
+        def _stop_on_second(n: int) -> None:
+            if n == 2:
+                live_client._running = False
+
+        ws.on_connect = _stop_on_second
+        ws.install(monkeypatch)
+        try:
+            await live_client.connect()
+            await asyncio.wait_for(first_warning.seen.wait(), 2)
+        finally:
+            await live_client.disconnect()
+        record = first_warning.records[0]
+        assert record.exc_info is not None
+        assert record.exc_info[1] is raised
+        assert type(raised).__name__ in record.getMessage()
+
+    @pytest.mark.parametrize("filler", ["9", "x"])
+    async def test_long_count_is_truncated_in_warning(
+        self,
+        stream_client: KISStreamClient,
+        caplog: pytest.LogCaptureFixture,
+        filler: str,
+    ) -> None:
+        got: list[tuple[str, float]] = []
+
+        async def on_price(symbol: str, price: float) -> None:
+            got.append((symbol, price))
+
+        stream_client.on_price(on_price)
+        caplog.set_level(logging.WARNING, logger="ante.broker.kis_stream")
+        count = filler * 100000
+        record = price_record("005930", 100)
+        await stream_client._handle_message(price_frame(record, count=count))
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert len(message) <= 200
+        assert repr(filler * 80) in message
+        assert got == [("005930", 100.0)]
