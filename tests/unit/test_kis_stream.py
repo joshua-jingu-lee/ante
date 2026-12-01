@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,7 @@ from ante.broker.kis_stream import (
     KISStreamClient,
 )
 from ante.eventbus.events import StreamDisconnectedEvent
+from tests.conftest import ManualClock
 from tests.unit._kis_stream_helpers import (
     FakeSocket,
     FakeWebsockets,
@@ -604,7 +606,7 @@ class TestServerCloseReconnect:
                 "connect",
                 "sleep 1.0",
                 "connect",
-                "sleep 1.0",
+                "sleep 2.0",
                 "connect",
             ]
             events = _disconnected_events(eventbus)
@@ -867,3 +869,161 @@ class TestDisconnectLog:
         assert len(message) <= 200
         assert repr(filler * 80) in message
         assert got == [("005930", 100.0)]
+
+
+# ── 재접속 간격의 되돌림 (#3143) ─────────────────────────────
+
+SUBSCRIBE_ERROR = json.dumps(
+    {
+        "header": {"tr_id": CHANNEL_PRICE, "tr_key": "005930", "encrypt": "N"},
+        "body": {"rt_cd": "1", "msg_cd": "OPSP0011", "msg1": "invalid approval"},
+    }
+)
+EXECUTION_FRAME = f"0|{CHANNEL_EXECUTION}|001|" + "^".join(
+    ["005930", "ORD001", "", "", "02", "10", "50000", "", "", "", ""]
+)
+PRICE_FRAME = price_frame(price_record("005930", 70000))
+
+
+def _sleeps(log: list[str]) -> list[float]:
+    return [float(entry.split()[1]) for entry in log if entry.startswith("sleep ")]
+
+
+def _advance(manual_clock: ManualClock, seconds: float) -> Callable[[], None]:
+    return lambda: manual_clock.advance(seconds)
+
+
+def _closing(*script: str, on_end: Callable[[], None] | None = None) -> FakeSocket:
+    return FakeSocket(list(script), block_at_end=False, on_end=on_end)
+
+
+async def _run_connects(
+    client: KISStreamClient,
+    monkeypatch: pytest.MonkeyPatch,
+    log: list[str],
+    sockets: list[FakeSocket | None],
+) -> list[float]:
+    """``None``은 핸드셰이크 실패다. 소켓을 모두 쓴 다음 접속에서 멈춘다."""
+    ws = FakeWebsockets([s for s in sockets if s is not None], log)
+
+    def _on_connect(n: int) -> None:
+        if n == len(sockets) + 1:
+            client._running = False
+        elif sockets[n - 1] is None:
+            raise OSError("connection refused")
+
+    ws.on_connect = _on_connect
+    ws.install(monkeypatch)
+    try:
+        await client.connect()
+        task = client._recv_task
+        assert task is not None
+        await asyncio.wait_for(task, 2.0)
+    finally:
+        await client.disconnect()
+    assert ws.connect_calls == len(sockets) + 1
+    return _sleeps(log)
+
+
+class TestReconnectBackoff:
+    """시세를 받았거나 60초 이상 유지된 접속만 간격을 1초로 되돌린다 (#3143)."""
+
+    async def test_close_right_after_accept_grows_to_cap(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets = [_closing() for _ in range(8)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            [SUBSCRIBE_OK, SUBSCRIBE_ERROR],
+            [PINGPONG],
+            [EXECUTION_FRAME],
+            [price_frame(price_record("005930", "N/A"))],
+            [f"0|{CHANNEL_PRICE}|001|005930^100000"],
+        ],
+        ids=["subscribe-error", "pingpong", "execution", "non-numeric", "short"],
+    )
+    async def test_connection_without_price_grows(
+        self, live_client, loop_log, monkeypatch, manual_clock, script
+    ) -> None:
+        sockets = [_closing(*script) for _ in range(3)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0]
+
+    async def test_short_connection_without_price_grows(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets = [_closing(on_end=_advance(manual_clock, 0.5)) for _ in range(3)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0]
+
+    @pytest.mark.parametrize("held", [0.0, 30.0])
+    async def test_connection_with_price_restarts_at_one_second(
+        self, live_client, loop_log, monkeypatch, manual_clock, held
+    ) -> None:
+        received: list[tuple[str, float]] = []
+
+        async def _on_price(symbol: str, price: float) -> None:
+            received.append((symbol, price))
+
+        live_client.on_price(_on_price)
+        sockets = [
+            _closing(PRICE_FRAME, on_end=_advance(manual_clock, held)) for _ in range(3)
+        ]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 1.0, 1.0]
+        assert received == [("005930", 70000.0)] * 3
+
+    async def test_price_counts_even_when_callback_fails(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        live_client.on_price(AsyncMock(side_effect=RuntimeError("boom")))
+        sockets = [_closing(PRICE_FRAME) for _ in range(2)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 1.0]
+
+    @pytest.mark.parametrize(
+        ("held", "expected"),
+        [(60.0, [1.0, 1.0]), (59.9, [1.0, 2.0])],
+        ids=["at-cap", "below-cap"],
+    )
+    async def test_held_without_price_boundary(
+        self, live_client, loop_log, monkeypatch, manual_clock, held, expected
+    ) -> None:
+        sockets = [_closing(on_end=_advance(manual_clock, held)) for _ in range(2)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == expected
+
+    async def test_handshake_failure_grows(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets: list[FakeSocket | None] = [None, None, None]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0]
+
+    async def test_handshake_failure_does_not_inherit_previous_connection(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets = [_closing(PRICE_FRAME), None, None, None]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0, 8.0]
+
+    async def test_price_after_failures_restarts_at_one_second(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets = [_closing(), _closing(), _closing(), _closing(PRICE_FRAME)]
+        sleeps = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert sleeps == [1.0, 2.0, 4.0, 1.0]
+
+    async def test_restart_begins_at_one_second(
+        self, live_client, loop_log, monkeypatch, manual_clock
+    ) -> None:
+        sockets = [_closing() for _ in range(3)]
+        first = await _run_connects(live_client, monkeypatch, loop_log, sockets)
+        assert first == [1.0, 2.0, 4.0]
+        loop_log.clear()
+        second = await _run_connects(live_client, monkeypatch, loop_log, [None])
+        assert second == [1.0]

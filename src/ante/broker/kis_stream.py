@@ -99,6 +99,8 @@ class KISStreamClient:
         self._execution_callbacks: list[ExecutionCallback] = []
 
         self._reconnect_delay = DEFAULT_RECONNECT_DELAY
+        self._connected_at: float | None = None
+        self._price_delivered = False
         self._pong_too_long_warned = False
         self._record_count_warned = False
 
@@ -130,6 +132,7 @@ class KISStreamClient:
             self._approval_key = await self._get_approval_key()
 
         self._running = True
+        self._reconnect_delay = DEFAULT_RECONNECT_DELAY
         self._recv_task = asyncio.create_task(
             self._connection_loop(), name="kis-stream"
         )
@@ -208,6 +211,7 @@ class KISStreamClient:
     async def _connection_loop(self) -> None:
         """WebSocket 연결 유지 루프 (자동 재연결)."""
         while self._running:
+            self._connected_at = None
             try:
                 await self._connect_and_recv()
             except asyncio.CancelledError:
@@ -215,6 +219,7 @@ class KISStreamClient:
             except Exception as exc:
                 if not self._running:
                     break
+                self._restart_backoff_if_healthy()
                 logger.warning(
                     "KIS WebSocket 연결 끊김(%s: %r), %.1f초 후 재연결",
                     type(exc).__name__,
@@ -227,6 +232,14 @@ class KISStreamClient:
                 self._reconnect_delay = min(
                     self._reconnect_delay * 2, DEFAULT_MAX_RECONNECT_DELAY
                 )
+
+    def _restart_backoff_if_healthy(self) -> None:
+        """시세를 받았거나 상한 시간 이상 유지된 접속이면 간격을 처음 값으로 둔다."""
+        if self._connected_at is None:
+            return
+        held = clock.monotonic() - self._connected_at
+        if self._price_delivered or held >= DEFAULT_MAX_RECONNECT_DELAY:
+            self._reconnect_delay = DEFAULT_RECONNECT_DELAY
 
     async def _connect_and_recv(self) -> None:
         """WebSocket 연결 후 메시지 수신."""
@@ -242,7 +255,8 @@ class KISStreamClient:
             ping_interval=self._ping_interval,
         ) as ws:
             self._ws = ws
-            self._reconnect_delay = DEFAULT_RECONNECT_DELAY
+            self._connected_at = clock.monotonic()
+            self._price_delivered = False
             logger.info("KIS WebSocket 연결 완료")
             await self._publish_connected()
 
@@ -368,6 +382,7 @@ class KISStreamClient:
 
     async def _dispatch_price(self, symbol: str, price: float) -> None:
         """가격 콜백을 차례로 부르고, 콜백의 오류는 남기고 넘어간다."""
+        self._price_delivered = True
         for callback in self._price_callbacks:
             try:
                 await callback(symbol, price)
