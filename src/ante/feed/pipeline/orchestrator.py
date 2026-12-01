@@ -207,27 +207,9 @@ class FeedOrchestrator:
             try:
                 fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             except FileExistsError:
-                try:
-                    pid = int(lock_path.read_text().strip())
-                except (ValueError, OSError):
-                    logger.warning("비정상 lock 파일(PID 파싱 불가), 제거 후 재시도")
-                    lock_path.unlink(missing_ok=True)
-                    continue
-
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    logger.warning("stale lock 감지(PID=%d 없음), 제거 후 재시도", pid)
-                    lock_path.unlink(missing_ok=True)
-                    continue
-                except PermissionError:
-                    logger.error(
-                        "다른 수집 프로세스가 실행 중 (PID=%d, signal 권한 없음)", pid
-                    )
+                if not FeedOrchestrator._clear_stale_lock(lock_path):
                     return False
-                else:
-                    logger.error("다른 수집 프로세스가 실행 중 (PID=%d)", pid)
-                    return False
+                continue
             else:
                 try:
                     os.write(fd, str(os.getpid()).encode())
@@ -237,6 +219,61 @@ class FeedOrchestrator:
 
         logger.error("lock 획득 실패(반복 race)")
         return False
+
+    @staticmethod
+    def _clear_stale_lock(lock_path: Path) -> bool:
+        """보유 프로세스가 없는 lock을 지우면 True, 거부해야 하면 False."""
+        try:
+            raw = lock_path.read_bytes()
+        except FileNotFoundError:
+            if os.path.lexists(lock_path):
+                logger.warning(
+                    "lock이 없는 대상을 가리킴(%s), 제거 후 재시도", lock_path
+                )
+                return FeedOrchestrator._remove_lock(lock_path)
+            return True
+        except OSError as exc:
+            logger.error(
+                "lock 파일을 읽을 수 없음(%s): %s — 보유 프로세스가 없으면 직접 제거",
+                lock_path,
+                exc,
+            )
+            return False
+        try:
+            pid = int(raw.strip())
+        except ValueError:
+            logger.warning("비정상 lock 파일(PID 파싱 불가), 제거 후 재시도")
+            return FeedOrchestrator._remove_lock(lock_path)
+        if pid <= 0:
+            logger.warning("비정상 lock 파일(PID=%d), 제거 후 재시도", pid)
+            return FeedOrchestrator._remove_lock(lock_path)
+        try:
+            os.kill(pid, 0)
+        except (ProcessLookupError, OverflowError):
+            logger.warning("stale lock 감지(PID=%d 없음), 제거 후 재시도", pid)
+            return FeedOrchestrator._remove_lock(lock_path)
+        except PermissionError:
+            logger.error("다른 수집 프로세스가 실행 중 (PID=%d, signal 권한 없음)", pid)
+            return False
+        except OSError as exc:
+            logger.error("lock 보유 프로세스를 확인할 수 없음 (PID=%d): %s", pid, exc)
+            return False
+        logger.error("다른 수집 프로세스가 실행 중 (PID=%d)", pid)
+        return False
+
+    @staticmethod
+    def _remove_lock(lock_path: Path) -> bool:
+        """깨진 lock을 지우고, 지우지 못하면 로그를 남기고 False."""
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.error(
+                "lock 파일을 제거할 수 없음(%s): %s — 보유 프로세스가 없으면 직접 제거",
+                lock_path,
+                exc,
+            )
+            return False
+        return True
 
     @staticmethod
     def _release_lock(feed_dir: Path) -> None:
