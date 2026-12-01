@@ -555,18 +555,17 @@ def _shutdown_services(adapter: _RecordingAdapter) -> tuple[Services, list[str]]
 
 
 @pytest.mark.asyncio
-async def test_shutdown_with_empty_queue_sends_system_stop_right_away() -> None:
-    """큐가 빈 평소 종료에서 「시스템 종료」는 정지 전에 바로 닿는다."""
+async def test_shutdown_with_empty_queue_sends_system_stop_in_stop_grace() -> None:
+    """큐가 빈 평소 종료에서 「시스템 종료」는 큐에 들어가 정지의 유예 안에 닿는다."""
     from ante.main import _shutdown
 
     adapter = _RecordingAdapter()
-    s, seen = _shutdown_services(adapter)
+    s, _ = _shutdown_services(adapter)
     s.notification_service.release()
     await asyncio.sleep(0)
 
     await _shutdown(s)
 
-    assert seen == ["시스템 종료"]
     assert adapter.titles == ["시스템 종료"]
 
 
