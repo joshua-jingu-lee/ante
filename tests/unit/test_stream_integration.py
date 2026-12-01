@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1125,3 +1126,260 @@ async def test_multi_record_frame_triggers_sell_stop_through_real_stream(
     assert requests[0].side == "sell"
     assert stop_order_manager.active_orders == []
     assert cache.get("acc-001:price:005930") == 89.0
+
+
+# ── 유효하지 않은 시세 버리기 (#3160) ──────────
+
+_IN_SESSION = [datetime(2026, 11, 27, 1, 0, tzinfo=UTC)]
+_BAD_PRICES = [0.0, -100.0, float("nan"), float("inf"), float("-inf")]
+
+
+async def _register_side_stop(
+    stop_order_manager: StopOrderManager, side: str, symbol: str = "005930"
+) -> None:
+    await stop_order_manager.register(
+        order_id=f"ord-{side}-{symbol}",
+        bot_id="bot-1",
+        strategy_id="stg-1",
+        symbol=symbol,
+        side=side,
+        quantity=10.0,
+        order_type="stop",
+        stop_price=70000.0,
+        account_id="acc-001",
+    )
+
+
+def _collect_stop_events(eventbus: EventBus) -> tuple[list, list]:
+    from ante.eventbus.events import OrderRequestEvent, StopOrderTriggeredEvent
+
+    triggered: list = []
+    requests: list = []
+
+    async def _on_triggered(event: StopOrderTriggeredEvent) -> None:
+        triggered.append(event)
+
+    async def _on_request(event: OrderRequestEvent) -> None:
+        requests.append(event)
+
+    eventbus.subscribe(StopOrderTriggeredEvent, _on_triggered)
+    eventbus.subscribe(OrderRequestEvent, _on_request)
+    return triggered, requests
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+@pytest.mark.parametrize("side", ["sell", "buy"])
+@pytest.mark.parametrize("bad", _BAD_PRICES, ids=repr)
+async def test_invalid_stream_price_is_dropped(
+    manual_clock,
+    side: str,
+    bad: float,
+    integration: StreamIntegration,
+    stream_client: FakeStreamClient,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """불량 시세는 스탑을 발동하지 않고 캐시·거래일 표시에 닿지 않는다."""
+    triggered, requests = _collect_stop_events(eventbus)
+    await _register_side_stop(stop_order_manager, side)
+    cache.set("acc-001:price:005930", 70500.0, ttl=5)
+
+    await integration.start()
+    try:
+        await stream_client.fire_price("005930", bad)
+    finally:
+        await integration.stop()
+
+    assert triggered == []
+    assert requests == []
+    [order] = stop_order_manager.active_orders
+    assert order.entered_session is False
+    assert stop_order_manager._session_tick_marked == set()
+    assert cache.get("acc-001:price:005930") == 70500.0
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+@pytest.mark.parametrize(
+    ("side", "price"), [("sell", 69000.0), ("buy", 71000.0), ("buy", 1e300)]
+)
+async def test_valid_stream_price_still_triggers_same_stop(
+    manual_clock,
+    side: str,
+    price: float,
+    integration: StreamIntegration,
+    stream_client: FakeStreamClient,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """유효한 시세(아주 큰 유한값 포함)는 같은 스탑을 지금처럼 발동시킨다."""
+    triggered, requests = _collect_stop_events(eventbus)
+    await _register_side_stop(stop_order_manager, side)
+
+    await integration.start()
+    try:
+        await stream_client.fire_price("005930", price)
+    finally:
+        await integration.stop()
+
+    assert [e.trigger_price for e in triggered] == [price]
+    assert [r.side for r in requests] == [side]
+    assert stop_order_manager.active_orders == []
+    assert cache.get("acc-001:price:005930") == price
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+async def test_valid_tick_after_invalid_tick_is_processed(
+    manual_clock,
+    integration: StreamIntegration,
+    stream_client: FakeStreamClient,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """불량 틱 뒤의 정상 틱은 거래일을 표시하고 정상으로 처리된다."""
+    triggered, requests = _collect_stop_events(eventbus)
+    await _register_side_stop(stop_order_manager, "sell")
+
+    await integration.start()
+    try:
+        await stream_client.fire_price("005930", 0.0)
+        await stream_client.fire_price("005930", 70500.0)
+        [order] = stop_order_manager.active_orders
+        assert order.entered_session is True
+        await stream_client.fire_price("005930", 69500.0)
+    finally:
+        await integration.stop()
+
+    assert [e.trigger_price for e in triggered] == [69500.0]
+    assert [r.side for r in requests] == ["sell"]
+    assert cache.get("acc-001:price:005930") == 69500.0
+
+
+async def test_invalid_price_warns_once_per_integration(
+    integration: StreamIntegration,
+    stream_client: FakeStreamClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """불량 시세의 경고는 연동마다 한 번이고, 싣는 종목은 한 줄로 80자까지다."""
+    long_symbol = "A\n" * 100
+    caplog.set_level(logging.DEBUG, logger="ante.gateway.stream_integration")
+
+    await integration.start()
+    try:
+        await stream_client.fire_price(long_symbol, 0.0)
+        await stream_client.fire_price("005930", float("nan"))
+        await stream_client.fire_price("000660", -1.0)
+    finally:
+        await integration.stop()
+
+    dropped = [r for r in caplog.records if "버린다" in r.getMessage()]
+    assert [r.levelno for r in dropped] == [
+        logging.WARNING,
+        logging.DEBUG,
+        logging.DEBUG,
+    ]
+    first = dropped[0].getMessage()
+    assert "\n" not in first
+    assert repr(long_symbol[:80]) in first
+    assert repr(long_symbol[:81]) not in first
+
+
+@pytest.mark.parametrize("bad", _BAD_PRICES, ids=repr)
+async def test_fallback_poll_does_not_pass_invalid_price_to_stop_orders(
+    bad: float,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """REST 폴백이 받은 불량 가격은 스탑 주문에 넘기지 않는다."""
+    await _register_side_stop(stop_order_manager, "sell")
+    gateway_mock.get_current_price = AsyncMock(return_value=bad)
+
+    spy = AsyncMock()
+    with patch.object(stop_order_manager, "on_price_update", spy):
+        await integration.start()
+        try:
+            await eventbus.publish(
+                StreamDisconnectedEvent(
+                    account_id="acc-001", broker="kis", reason="test"
+                )
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await integration.stop()
+
+    gateway_mock.get_current_price.assert_awaited()
+    spy.assert_not_awaited()
+
+
+@pytest.mark.parametrize("manual_clock", _IN_SESSION, indirect=True)
+async def test_zero_price_record_through_real_stream_does_not_trigger_sell_stop(
+    manual_clock,
+    monkeypatch: pytest.MonkeyPatch,
+    kis_stream_external_guard,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """실제 스트림 클라이언트의 0원·-inf 레코드는 버리고 뒤의 정상 레코드로 발동한다."""
+    from ante.broker.kis_stream import KISStreamClient
+    from tests.unit._kis_stream_helpers import (
+        FakeSocket,
+        FakeWebsockets,
+        price_frame,
+        price_record,
+    )
+
+    monkeypatch.setattr(
+        KISStreamClient,
+        "_connect_and_recv",
+        kis_stream_external_guard.original_connect_and_recv,
+    )
+    client = KISStreamClient(
+        websocket_url="ws://ops.koreainvestment.com:31000",
+        app_key="key",
+        app_secret="secret",
+        approval_key="approval",
+        eventbus=eventbus,
+        account_id="acc-001",
+    )
+    frame = price_frame(
+        price_record("005930", 0),
+        price_record("005930", "-inf"),
+        price_record("005930", 69900),
+    )
+    sock = FakeSocket([frame])
+    FakeWebsockets([sock], []).install(monkeypatch)
+    triggered, requests = _collect_stop_events(eventbus)
+
+    seen: list[float] = []
+    original_update = stop_order_manager.on_price_update
+
+    async def _spy(symbol: str, price: float, **kwargs: Any) -> None:
+        seen.append(price)
+        await original_update(symbol, price, **kwargs)
+
+    monkeypatch.setattr(stop_order_manager, "on_price_update", _spy)
+    await _register_side_stop(stop_order_manager, "sell")
+
+    integration = StreamIntegration(
+        stream_client=client,
+        cache=cache,
+        eventbus=eventbus,
+        account_id="acc-001",
+        stop_order_manager=stop_order_manager,
+        sync_interval=60.0,
+    )
+    await integration.start()
+    try:
+        await asyncio.wait_for(sock.drained.wait(), 2.0)
+    finally:
+        await integration.stop()
+
+    assert seen == [69900.0]
+    assert [e.trigger_price for e in triggered] == [69900.0]
+    assert len(requests) == 1
+    assert cache.get("acc-001:price:005930") == 69900.0
