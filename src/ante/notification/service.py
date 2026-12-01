@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
+from collections.abc import Awaitable, Callable
 from datetime import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -201,25 +202,60 @@ class NotificationService:
         self._dedup_cache[key] = (now, 0)
         return suffix
 
+    def _undo_record(
+        self, key: str, prior: tuple[float, int] | None, stamp: float
+    ) -> None:
+        """이번 기록이 남아 있으면 이전 항목으로 되돌리고 그 사이 억제 수는 남긴다."""
+        current = self._dedup_cache.get(key)
+        if current is None or current[0] != stamp:
+            return
+        inflight = current[1]
+        if prior is not None:
+            self._dedup_cache[key] = (prior[0], prior[1] + inflight)
+        elif inflight > 0:
+            self._dedup_cache[key] = (float("-inf"), inflight)
+        else:
+            del self._dedup_cache[key]
+
+    async def _deliver(
+        self,
+        level: NotificationLevel,
+        dedup_text: str,
+        attempt: Callable[[str], Awaitable[bool]],
+    ) -> bool:
+        """중복 억제 뒤 ``attempt``로 보내고, 성공하지 못하면 이번 기록을 되돌린다."""
+        key = self._make_dedup_key(level, dedup_text)
+        prior = self._dedup_cache.get(key)
+        dedup_result = self._check_dedup(level, dedup_text)
+        if dedup_result is _SUPPRESSED:
+            logger.debug("알림 억제 (중복): %s", dedup_text[:50])
+            return False
+
+        recorded = self._dedup_cache.get(key)
+        stamp = (
+            recorded[0] if level != NotificationLevel.CRITICAL and recorded else None
+        )
+        result = False
+        try:
+            result = await attempt(str(dedup_result))
+        except Exception as e:
+            logger.warning("알림 발송 실패: %s", e)
+        finally:
+            if not result and stamp is not None:
+                self._undo_record(key, prior, stamp)
+        return result
+
     async def _send(
         self,
         level: NotificationLevel,
         message: str,
     ) -> bool:
         """send() 호출."""
-        dedup_result = self._check_dedup(level, message)
-        if dedup_result is _SUPPRESSED:
-            logger.debug("알림 억제 (중복): %s", message[:50])
-            return False
 
-        if dedup_result:
-            message = message + str(dedup_result)
+        async def attempt(suffix: str) -> bool:
+            return await self._adapter.send(level, message + suffix)
 
-        try:
-            return await self._adapter.send(level, message)
-        except Exception as e:
-            logger.warning("알림 발송 실패: %s", e)
-            return False
+        return await self._deliver(level, message, attempt)
 
     async def _send_rich(
         self,
@@ -230,21 +266,14 @@ class NotificationService:
         metadata: dict[str, Any] | None = None,
     ) -> bool:
         """send_rich() 호출."""
-        dedup_result = self._check_dedup(level, body or title)
-        if dedup_result is _SUPPRESSED:
-            logger.debug("알림 억제 (중복): %s", (body or title)[:50])
-            return False
 
-        if dedup_result:
-            body = (body or "") + str(dedup_result)
-
-        try:
+        async def attempt(suffix: str) -> bool:
+            text = (body or "") + suffix if suffix else body
             return await self._adapter.send_rich(
-                level=level, title=title, body=body, metadata=metadata
+                level=level, title=title, body=text, metadata=metadata
             )
-        except Exception as e:
-            logger.warning("알림 발송 실패: %s", e)
-            return False
+
+        return await self._deliver(level, body or title, attempt)
 
     async def _send_with_buttons(
         self,
@@ -254,28 +283,18 @@ class NotificationService:
         buttons: list[Any],
     ) -> bool:
         """send_with_buttons() 호출."""
-        dedup_result = self._check_dedup(level, body or title)
-        if dedup_result is _SUPPRESSED:
-            logger.debug("알림 억제 (중복): %s", (body or title)[:50])
-            return False
 
-        if dedup_result:
-            body = (body or "") + str(dedup_result)
-
-        try:
+        async def attempt(suffix: str) -> bool:
+            text = (body or "") + suffix if suffix else body
             if hasattr(self._adapter, "send_with_buttons"):
-                message = f"*{title}*\n{body}" if body else f"*{title}*"
+                message = f"*{title}*\n{text}" if text else f"*{title}*"
                 return cast(
                     "bool",
                     await self._adapter.send_with_buttons(level, message, buttons),
                 )
-            else:
-                return await self._adapter.send_rich(
-                    level=level, title=title, body=body
-                )
-        except Exception as e:
-            logger.warning("알림 발송 실패: %s", e)
-            return False
+            return await self._adapter.send_rich(level=level, title=title, body=text)
+
+        return await self._deliver(level, body or title, attempt)
 
     async def _on_notification(self, event: object) -> None:
         """줄에 붙이고 돌아온다. 정지 중 작업자가 없거나 끝났으면 바로 보낸다."""
