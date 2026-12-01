@@ -22,7 +22,7 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 ### 이벤트 구독
 
 - `OrderRequestEvent` (priority=100): 주문 평가 — `event.account_id` 필터링 → **OrderRequestEvent preflight** (아래 소절 참조) → RuleContext 생성 → 계좌/전략별 룰 평가 → 결과 이벤트 발행
-- `OrderModifyEvent` (priority=100): 주문 정정 평가 — `event.account_id` 필터링 → symbol/side enrich → **v1 가격 preflight**(finite `price>0` 아니면 `modify_invalid_args` 거부 + `_consumed` 설정; #2391 — 기존 `event.price or 0.0` 추론 제거, 정정은 항상 지정가이므로 `order_type="limit"` 고정) → RuleContext 생성 → 계좌/전략별 룰 평가(`TradeFrequencyRule`은 빼고 평가한다, #3099) → 결과 이벤트 발행. 룰 거부 시 `OrderModifyRejectedEvent` + `_consumed`. **룰 통과 시**: broker-level 정정 v1(price-only)이 지원되므로 Gateway(priority=50)가 fail-closed 게이트 후 broker 위임 → `OrderModifyExecutedEvent`(성공) 또는 사유별 `OrderModifyRejectedEvent`. 고급 케이스(수량변경 등)=#2393.
+- `OrderModifyEvent` (priority=100): 주문 정정 평가 — `event.account_id` 필터링 → symbol/side enrich → **v1 가격 preflight**(finite `price>0` 아니면 `modify_invalid_args` 거부 + `_consumed` 설정; #2391 — 기존 `event.price or 0.0` 추론 제거, 정정은 항상 지정가이므로 `order_type="limit"` 고정) → RuleContext 생성 → 계좌/전략별 룰 평가(`TradeFrequencyRule`은 빼고 평가한다, #3099. 엔진이 방향을 채운 뒤의 방향이 매수면 `UnrealizedLossLimitRule`도 계좌 룰·전략 룰 모두에서 빼고 평가한다, #3117 — v1 게이트웨이가 매수 정정을 수량 불변·원주문 가격 이하로만 받으므로 원주문의 금액을 넘지 않고, 그 주문은 접수 때의 룰 평가를 지났다. 게이트웨이는 정정가를 주문 추적 기록의 원주문 가격과 비교하고 그 값은 정정 뒤에도 바뀌지 않으므로, 가격을 낮춘 주문을 원주문 가격까지 다시 올리는 정정도 미실현 손실 룰 없이 통과한다(원주문이 접수 때 승인받은 금액 안이다). 포지션 크기·총 노출 룰의 정정 입력(보유 0)이 판정을 느슨하게 하는 것도 이 전제에 기댄다. 원주문의 금액을 넘는 정정이 열리면(#2393) 이 제외를 다시 본다) → 결과 이벤트 발행. 룰 거부 시 `OrderModifyRejectedEvent` + `_consumed`. **룰 통과 시**: broker-level 정정 v1(price-only)이 지원되므로 Gateway(priority=50)가 fail-closed 게이트 후 broker 위임 → `OrderModifyExecutedEvent`(성공) 또는 사유별 `OrderModifyRejectedEvent`. 고급 케이스(수량변경 등)=#2393.
 - `ConfigChangedEvent`: 룰 설정 변경 감지. `category="rule"` + `key="accounts.{account_id}.rules"`이면 해당 계좌 엔진만 계좌 룰을 재로드하고, `category="strategy_rule"`이면 해당 전략 룰을 재로드한다. `rules_unavailable` 엔진은 `category="rule"`·자기 key의 리스트 재로드가 성공하면 그 상태를 푼다. 재로드가 실패하면 해제하지 않는다.
 
 ### 룰 레지스트리
@@ -183,7 +183,8 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 
 - **방금 바뀜**: `get_last_sync_coverage()`가 `(진입 시각, 다룬 종목)`을 내주고, 그 종목이 다룬 종목에 없고, 포지션의 `updated_at`이 진입 시각보다 뒤(`>`)이고 지금(`clock.now(UTC)`)보다 뒤가 아닐 때만 참이다.
 - **시계**: `updated_at`은 SQLite `datetime('now')`가 찍은 UTC 문자열이다. `datetime.fromisoformat`으로 읽고 시간대가 없으면 UTC로 본다. 빈 값·읽지 못하는 값·미래의 값이면 방금 바뀐 것이 아니다. 초 단위로 내려가므로 진입과 같은 초에 바뀐 포지션은 거부 쪽으로 틀린다.
-- **실패**: 하나라도 거부 칸이면 룰 평가 없이 `holding_quote_unavailable: <종목>: <상세>`로 거부한다. 종목은 정렬 순서에서 첫 실패이고, 상세는 `SYNCED_PRICE_STALE` 또는 `SYNCED_PRICE_MISSING`의 값이다. 값이 유한한 양수가 아니면 그 종목은 `SYNCED_PRICE_MISSING`이다. 알림은 내지 않는다. Treasury의 두 조회가 예외를 내면 그 매수는 preflight 오류의 거부(`OrderRequest preflight error (see logs)`)가 된다.
+- **실패**: 하나라도 거부 칸이거나, 종목을 정렬 순서로 더하다가 누적 미실현 손익이 유한하지 않게 되면(`+inf`·`-inf`·`NaN`) 룰 평가 없이 `holding_quote_unavailable: <종목>: <상세>`로 거부한다. 종목은 정렬 순서에서 첫 실패이고, 상세는 `SYNCED_PRICE_STALE`·`SYNCED_PRICE_MISSING`·`SYNCED_PRICE_NON_FINITE_VALUATION` 중 하나의 값이다. 값이 유한한 양수가 아니면 그 종목은 `SYNCED_PRICE_MISSING`이다. 누적이 유한하지 않게 되면 그것을 처음 만든 종목에서 `SYNCED_PRICE_NON_FINITE_VALUATION`이다(#3140). 알림은 내지 않는다. Treasury의 두 조회가 예외를 내면 그 매수는 preflight 오류의 거부(`OrderRequest preflight error (see logs)`)가 된다.
+- **알려진 한계**: 유한하지만 터무니없이 큰 시세(예: 항이 `1e301`)는 거부하지 않는다. 그 항이 다른 종목의 손실을 상쇄할 수 있다(#3140).
 - **판정 순서**: 최근 체결 주문 수(#3099) 뒤에 판정한다. #3047의 거부가 이기고, 그다음 `market_buy_quote_unavailable`, 그다음 이 거부다.
 - **사유**: `account_not_ready:` 토큰이 아니고 `market_buy_quote_unavailable`과도 다르다. 거부되면 `OrderValidatedEvent`가 나가지 않으므로 사유는 전략에 한 번만 보인다.
 - **평단으로 치는 창**: 마지막으로 성공한 동기화가 내부 포지션을 읽은 뒤에 처음 생긴 포지션은 다음 성공한 동기화가 그 종목을 다룰 때까지 평단이다. 동기화가 실패하면 직전 성공의 진입에서 `2 × 동기화 주기`까지다.
