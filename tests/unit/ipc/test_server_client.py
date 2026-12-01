@@ -792,3 +792,169 @@ async def test_start_sets_runtime_dir_mode_0o700(
         if run_dir.exists():
             os.chmod(run_dir, 0o700)
         shutil.rmtree(base, ignore_errors=True)
+
+
+async def _noop_handler(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    writer.close()
+
+
+def _file_id(path: str) -> tuple[int, int]:
+    import os
+
+    st = os.stat(path)
+    return (st.st_dev, st.st_ino)
+
+
+def _leave_stale_socket(path: str) -> None:
+    import socket
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(path)
+    sock.close()
+
+
+@pytest.mark.asyncio
+async def test_start_refuses_path_with_live_listener(
+    socket_path: str, service_registry: ServiceRegistry
+) -> None:
+    """같은 경로에서 듣는 서버가 있으면 start()는 그 파일을 지우지 않고 실패한다."""
+    other = await asyncio.start_unix_server(_noop_handler, path=socket_path)
+    try:
+        before = _file_id(socket_path)
+        server = IPCServer(socket_path, service_registry, CommandRegistry())
+
+        with pytest.raises(OSError) as info:
+            await server.start()
+
+        assert info.value.errno == errno.EADDRINUSE
+        assert server.state is IPCServerState.STOPPED
+        assert _file_id(socket_path) == before
+        reader, writer = await asyncio.open_unix_connection(socket_path)
+        writer.close()
+        await writer.wait_closed()
+    finally:
+        other.close()
+        await other.wait_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leftover", ["stale_socket", "regular_file"])
+async def test_start_replaces_stale_leftover(
+    socket_path: str, service_registry: ServiceRegistry, leftover: str
+) -> None:
+    """접속이 거부되는 낡은 소켓·소켓이 아닌 파일은 지우고 바인드한다."""
+    if leftover == "stale_socket":
+        _leave_stale_socket(socket_path)
+    else:
+        Path(socket_path).write_bytes(b"not a socket")
+    before = _file_id(socket_path)
+    server = IPCServer(socket_path, service_registry, CommandRegistry())
+
+    await server.start()
+    try:
+        assert server.state is IPCServerState.RUNNING
+        assert _file_id(socket_path) != before
+    finally:
+        await server.stop()
+    assert not Path(socket_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_start_refuses_when_probe_does_not_finish(
+    socket_path: str, service_registry: ServiceRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """접속 확인이 제한 시간 안에 끝나지 않으면 응답이 있는 것으로 보고 실패한다."""
+    import ante.ipc.server as server_module
+
+    Path(socket_path).write_bytes(b"placeholder")
+    monkeypatch.setattr(server_module, "_SOCKET_PROBE_SECONDS", 0.05)
+    monkeypatch.setattr("ante.ipc.server.asyncio.open_unix_connection", _never_connects)
+    server = IPCServer(socket_path, service_registry, CommandRegistry())
+
+    with pytest.raises(OSError) as info:
+        await server.start()
+
+    assert info.value.errno == errno.EADDRINUSE
+    assert Path(socket_path).read_bytes() == b"placeholder"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(PermissionError(errno.EACCES, "권한 거부"), id="eacces"),
+        pytest.param(OSError(errno.EIO, "입출력 오류"), id="eio"),
+    ],
+)
+async def test_start_raises_unjudgeable_probe_error_and_keeps_file(
+    socket_path: str,
+    service_registry: ServiceRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    exc: OSError,
+) -> None:
+    """접속 확인이 판정할 수 없는 오류를 내면 파일을 지우지 않고 그 오류로 실패한다."""
+    Path(socket_path).write_bytes(b"placeholder")
+    monkeypatch.setattr("ante.ipc.server.asyncio.open_unix_connection", _raises(exc))
+    server = IPCServer(socket_path, service_registry, CommandRegistry())
+
+    with pytest.raises(OSError) as info:
+        await server.start()
+
+    assert info.value is exc
+    assert server.state is IPCServerState.STOPPED
+    assert Path(socket_path).read_bytes() == b"placeholder"
+
+
+@pytest.mark.asyncio
+async def test_socket_answers_classifies_results(socket_path: str) -> None:
+    """듣는 서버는 True, 낡은 소켓·소켓 아님·파일 없음은 False다."""
+    from ante.ipc.server import socket_answers
+
+    assert await socket_answers(socket_path) is False
+    _leave_stale_socket(socket_path)
+    assert await socket_answers(socket_path) is False
+    Path(socket_path).unlink()
+    Path(socket_path).write_bytes(b"x")
+    assert await socket_answers(socket_path) is False
+    Path(socket_path).unlink()
+    other = await asyncio.start_unix_server(_noop_handler, path=socket_path)
+    try:
+        assert await socket_answers(socket_path) is True
+    finally:
+        other.close()
+        await other.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_unlink_socket_keeps_file_replaced_after_bind(
+    socket_path: str, service_registry: ServiceRegistry
+) -> None:
+    """바인드 뒤 파일이 바뀌었으면 unlink_socket()은 지우지 않고 STOPPED로 간다."""
+    server = IPCServer(socket_path, service_registry, CommandRegistry())
+    await server.start()
+    await server.stop_accepting()
+    await server.drain_connections()
+    Path(socket_path).unlink()
+    Path(socket_path).write_bytes(b"someone else")
+
+    server.unlink_socket()
+
+    assert server.state is IPCServerState.STOPPED
+    assert Path(socket_path).read_bytes() == b"someone else"
+
+
+@pytest.mark.asyncio
+async def test_unlink_socket_without_bind_keeps_file(
+    socket_path: str, service_registry: ServiceRegistry
+) -> None:
+    """바인드한 적이 없는 서버의 unlink_socket()은 경로의 파일을 지우지 않는다."""
+    Path(socket_path).write_bytes(b"someone else")
+    server = IPCServer(socket_path, service_registry, CommandRegistry())
+    server._state = IPCServerState.RUNNING
+
+    server.unlink_socket()
+
+    assert server.state is IPCServerState.STOPPED
+    assert Path(socket_path).read_bytes() == b"someone else"
