@@ -621,7 +621,7 @@ def _seed_db_path(tmp_path):
 
 
 class TestTradeListToEndOfDayBoundary:
-    """#2367: ``--to D`` 가 당일 end-of-day(``23:59:59.999999+00:00``) 포함 경계."""
+    """#2367·#3134: ``--to D`` 가 KST 당일 끝(``D 14:59:59.999999+00:00``) 포함."""
 
     def test_same_day_intraday_isoformat_row_returned(
         self, runner, tmp_path, _seed_db_path
@@ -651,12 +651,12 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_end_of_day_boundary_row_included(self, runner, tmp_path, _seed_db_path):
-        """당일 ``23:59:59.999999+00:00`` 행 포함 (naive ``time.max`` 반례).
+        """KST 당일 마지막 순간 ``14:59:59.999999+00:00`` 행 포함 (#3134).
 
-        ``--to`` 상한이 UTC-aware ``23:59:59.999999+00:00`` 여야 동일 포맷의
-        당일 마지막 microsecond 행이 equal 포함된다. 만약 상한이 naive
-        ``time.max`` (``...T23:59:59.999999`` tz 없음)였다면 aware 저장값과의
-        lexical 비교에서 제외되는 반례 — 본 케이스가 그 회귀를 고정한다.
+        ``--to`` 상한이 KST ``23:59:59.999999`` 를 UTC로 바꾼
+        ``14:59:59.999999+00:00`` 여야 동일 포맷의 KST 당일 마지막 microsecond
+        행이 equal 포함된다. 상한이 naive 이거나 KST로 바꾸지 않은 값이면
+        lexical 비교가 어긋난다 — 본 케이스가 그 회귀를 고정한다.
         """
         asyncio.run(
             _seed_trades_db(
@@ -664,7 +664,7 @@ class TestTradeListToEndOfDayBoundary:
                 [
                     {
                         "trade_id": "22222222-2222-2222-2222-222222222222",
-                        "timestamp": "2026-06-12T23:59:59.999999+00:00",
+                        "timestamp": "2026-06-12T14:59:59.999999+00:00",
                     }
                 ],
             )
@@ -677,7 +677,7 @@ class TestTradeListToEndOfDayBoundary:
         )
 
     def test_next_day_midnight_row_excluded(self, runner, tmp_path, _seed_db_path):
-        """다음날 자정 ``2026-06-13T00:00:00+00:00`` 행은 ``--to 2026-06-12`` 제외."""
+        """KST 다음날 자정(``2026-06-12T15:00:00+00:00``)은 ``--to 2026-06-12`` 제외."""
         asyncio.run(
             _seed_trades_db(
                 _seed_db_path,
@@ -688,7 +688,7 @@ class TestTradeListToEndOfDayBoundary:
                     },
                     {
                         "trade_id": "44444444-4444-4444-4444-444444444444",
-                        "timestamp": "2026-06-13T00:00:00+00:00",
+                        "timestamp": "2026-06-12T15:00:00+00:00",
                     },
                 ],
             )
