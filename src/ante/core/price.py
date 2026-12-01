@@ -7,6 +7,7 @@ from typing import TypeGuard
 
 SYNCED_PRICE_MISSING = "no synced price"
 SYNCED_PRICE_STALE = "synced price stale"
+SYNCED_PRICE_NON_FINITE_VALUATION = "non-finite valuation"
 
 
 def is_valid_price(value: object) -> TypeGuard[int | float]:

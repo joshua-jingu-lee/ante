@@ -22,6 +22,7 @@ from ante.account.models import TradingMode
 from ante.broker.kis import KISDomesticAdapter
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.price import SYNCED_PRICE_NON_FINITE_VALUATION
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -277,17 +278,22 @@ class _H:
         """진입을 실제 시각의 60초 앞으로 두고 동기화한 뒤, 지금을 120초 뒤로 둔다."""
         real = await self.db_now()
         self.clk.at = real - timedelta(seconds=60)
-        if self.live:
-            held = await self.position_history.get_all_positions(account_id=ACCT)
-            qty = {p.symbol: p.quantity for p in held}
-            self.http.rows = [
-                _kis_row(s, qty.get(s, 1.0), p) for s, p in {**prices, **extra}.items()
-            ]
-            await self.treasury._do_sync(self.adapter, self.position_history)
-        else:
-            self.virtual_prices = dict(prices)
-            await self.treasury._do_sync_virtual(self.position_history, self._virtual)
-        self.clk.at = real + timedelta(seconds=120)
+        try:
+            if self.live:
+                held = await self.position_history.get_all_positions(account_id=ACCT)
+                qty = {p.symbol: p.quantity for p in held}
+                self.http.rows = [
+                    _kis_row(s, qty.get(s, 1.0), p)
+                    for s, p in {**prices, **extra}.items()
+                ]
+                await self.treasury._do_sync(self.adapter, self.position_history)
+            else:
+                self.virtual_prices = dict(prices)
+                await self.treasury._do_sync_virtual(
+                    self.position_history, self._virtual
+                )
+        finally:
+            self.clk.at = real + timedelta(seconds=120)
 
     async def order(
         self,
@@ -904,3 +910,171 @@ async def test_start_sync_clears_coverage(virtual: _H) -> None:
         assert virtual.treasury.get_last_sync_coverage() is None
     finally:
         await virtual.treasury.stop_sync()
+
+
+# ── #3140 누적 미실현 손익이 유한하지 않으면 매수 거부 ─────────────────────
+#
+# 정렬 순서: B(000660) < A(005930) < C(035420) < D(105560).
+
+D = "105560"
+HUGE = 1e308
+NON_FINITE = SYNCED_PRICE_NON_FINITE_VALUATION
+
+
+async def _sync_overflowing(h: _H, prices: dict[str, float]) -> None:
+    """가상 동기화는 합계가 넘치면 그 회차가 실패하지만 기록한 시세는 남는다(#3135)."""
+    if h.live:
+        await h.sync(prices)
+        return
+    with pytest.raises(ValueError, match="유한하지 않음"):
+        await h.sync(prices)
+
+
+async def _hold_huge_average(h: _H, symbol: str, qty: float) -> None:
+    await h.fill(symbol, qty, 1_000.0)
+    await h.db.execute(
+        "UPDATE positions SET avg_entry_price = ? WHERE bot_id = ? AND symbol = ?",
+        (HUGE, BOT, symbol),
+    )
+
+
+async def _avg(h: _H, symbol: str) -> float:
+    held = await h.position_history.get_all_positions(account_id=ACCT)
+    return next(p.avg_entry_price for p in held if p.symbol == symbol)
+
+
+async def _loss_and_overflow(h: _H) -> None:
+    await h.fill(B, 10, 60_000.0)
+    await h.fill(A, 10, 1_000.0)
+    await _sync_overflowing(h, {B: 30_000.0, A: HUGE})
+
+
+async def test_3140_huge_average_survives_both_syncs(h: _H) -> None:
+    await _hold_huge_average(h, D, 2)
+
+    await _sync_overflowing(h, {D: 1.0})
+
+    assert await _avg(h, D) == HUGE
+    assert h.treasury.get_synced_price(D) == (1.0, None)
+
+
+async def test_3140_overflowing_term_rejects_buy(h: _H) -> None:
+    await _loss_and_overflow(h)
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert h.validated == []
+    assert h.reasons() == [f"{PREFIX}: {A}: {NON_FINITE}"]
+    assert h.notifications == []
+
+
+@pytest.mark.parametrize("first", [A, B])
+async def test_3140_only_the_sum_overflows(h: _H, first: str) -> None:
+    for symbol in (first, A if first == B else B):
+        await h.fill(symbol, 1, 1_000.0)
+    await _sync_overflowing(h, {B: HUGE, A: HUGE})
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert h.validated == []
+    assert h.reasons() == [f"{PREFIX}: {A}: {NON_FINITE}"]
+
+
+@pytest.mark.parametrize("first", [A, D])
+async def test_3140_nan_sum_names_first_non_finite_symbol(h: _H, first: str) -> None:
+    """+inf 항(A) 뒤에 -inf 항(D)이 오면 합계는 NaN — 사유의 종목은 먼저 넘친 A."""
+    if first == A:
+        await h.fill(A, 10, 1_000.0)
+        await _hold_huge_average(h, D, 2)
+    else:
+        await _hold_huge_average(h, D, 2)
+        await h.fill(A, 10, 1_000.0)
+    await _sync_overflowing(h, {A: HUGE, D: 1.0})
+    assert await _avg(h, D) == HUGE
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert h.validated == []
+    assert h.reasons() == [f"{PREFIX}: {A}: {NON_FINITE}"]
+
+
+async def test_3140_negative_infinite_sum_rejects_with_new_reason(h: _H) -> None:
+    """합계 -inf의 매수 거부.
+
+    지금: 미실현 손실 룰이 일반 사유로 거부하고 알림을 낸다.
+    고친 뒤: 룰 평가 없이 새 사유로 거부하고 알림이 없다.
+    """
+    await _hold_huge_average(h, D, 2)
+    await _sync_overflowing(h, {D: 1.0})
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert h.validated == []
+    assert h.reasons() == [f"{PREFIX}: {D}: {NON_FINITE}"]
+    assert h.notifications == []
+    assert h.rec.contexts == []
+
+
+async def test_3140_sell_still_passes(h: _H) -> None:
+    await _loss_and_overflow(h)
+    h.ul(0.05)
+
+    await h.order(B, side="sell")
+
+    assert len(h.validated) == 1
+    assert h.rejected == []
+
+
+@pytest.mark.parametrize("tier", ["none", "disabled"])
+async def test_3140_tiers_without_the_limit_unchanged(h: _H, tier: str) -> None:
+    await _loss_and_overflow(h)
+    if tier == "disabled":
+        h.ul(0.05, enabled=False)
+        h.ul(0.05, account=True, enabled=False)
+
+    await h.order(C)
+
+    assert len(h.validated) == 1
+    assert h.reads == {"price": 0, "coverage": 0}
+
+
+async def test_3140_zero_budget_unchanged(db: Database, clk: _Clock) -> None:
+    h = _H(db, clk, live=False)
+    await h.start(budget=None)
+    await _loss_and_overflow(h)
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert len(h.validated) == 1
+    assert h.reads == {"price": 0, "coverage": 0}
+
+
+async def test_3140_finite_but_absurd_quote_passes(h: _H) -> None:
+    """알려진 한계: 항이 1e301로 유한하면 다른 종목의 손실을 상쇄한다."""
+    await h.fill(B, 10, 60_000.0)
+    await h.fill(A, 10, 1_000.0)
+    await h.sync({B: 30_000.0, A: 1e300})
+    h.ul(0.05)
+
+    await h.order(C)
+
+    assert len(h.validated) == 1
+    assert h.rec.contexts[-1].unrealized_pnl > 0
+
+
+async def test_3140_market_buy_quote_overflows_order_symbol(h: _H) -> None:
+    await h.fill(B, 10, 60_000.0)
+    await h.fill(A, 10, 1_000.0)
+    await h.sync({B: 30_000.0, A: 1_000.0})
+    h.market_price = HUGE
+    h.ul(0.05)
+
+    await h.order(A, order_type="market")
+
+    assert h.validated == []
+    assert h.reasons() == [f"{PREFIX}: {A}: {NON_FINITE}"]

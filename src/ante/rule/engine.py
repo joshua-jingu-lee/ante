@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.core import clock
 from ante.core.market_data_vocab import is_krx_symbol
-from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE
+from ante.core.price import (
+    SYNCED_PRICE_MISSING,
+    SYNCED_PRICE_NON_FINITE_VALUATION,
+    SYNCED_PRICE_STALE,
+)
 from ante.rule.base import (
     EvaluationResult,
     Rule,
@@ -769,6 +773,8 @@ class RuleEngine:
                     continue
                 return 0.0, f"{pos.symbol}: {detail}"
             total += (price - pos.avg_entry_price) * pos.quantity
+            if not math.isfinite(total):
+                return 0.0, f"{pos.symbol}: {SYNCED_PRICE_NON_FINITE_VALUATION}"
         return total, None
 
     @staticmethod
