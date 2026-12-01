@@ -770,13 +770,32 @@ def test_update_confirmation_required() -> None:
 
 
 def test_update_server_running() -> None:
-    message = "서버가 실행 중입니다. 먼저 서버를 중지하거나 --force 옵션을 사용하세요."
+    message = "서버가 실행 중입니다. 먼저 서버를 중지하세요."
     for mode in ("json", "text"):
+        latest = MagicMock(return_value="0.7.0")
+        side_effects = {
+            "ante.cli.commands.update.check_disk_space": MagicMock(
+                return_value=(True, "")
+            ),
+            "ante.db.backup.backup_db": MagicMock(),
+            "ante.update.executor.snapshot_dependencies": MagicMock(return_value=None),
+            "ante.update.executor.pip_upgrade": MagicMock(return_value=True),
+            "ante.update.executor.run_post_update_migrations": MagicMock(
+                return_value=True
+            ),
+            "ante.update.executor.rollback_update": MagicMock(return_value=True),
+        }
         result = _invoke(
             ["update", "--yes", "--format", mode],
-            *_versions("0.7.0"),
+            patch("ante.update.checker.get_current_version", return_value="0.6.1"),
+            patch("ante.update.checker.get_latest_version", latest),
             _server_running(True),
+            *_paths(),
+            *(patch(target, mock) for target, mock in side_effects.items()),
         )
+        latest.assert_not_called()
+        for target, mock in side_effects.items():
+            assert not mock.called, f"{target} called while server is running"
         if mode == "json":
             _assert_json(result, _envelope("UPDATE_SERVER_RUNNING", message))
         else:

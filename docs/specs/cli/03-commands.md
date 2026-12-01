@@ -151,7 +151,7 @@ allowlist 후보에서 제거한다.
 | `ante instrument list/search/sync/import ...` | `offline` | InstrumentService 및 외부 master data 작업 |
 | `ante audit list ...` | `offline` | 감사 로그 조회 |
 | `ante signal connect --key <sk_...>` | `external process` | signal key 기반 장기 실행 JSON Lines 채널 |
-| `ante update [--check] [--version <version>] [--yes] [--force]` | `external process` | pip update + post-update migration |
+| `ante update [--check] [--version <version>] [--yes]` | `external process` | pip update + post-update migration |
 | `ante notification` | — | public leaf command 없음 |
 
 ### `ante system` — 시스템 제어
@@ -276,9 +276,9 @@ ante account set-credentials <account_id> \
   충족해야 한다(부분 갱신 허용 안 함).
 - 그 외 검증 규칙(중복 key, env/file 해석 실패, unknown key)은 `account create`와 동일하다.
 
-#### 위험 명령 — `--yes`/`--force` 필수
+#### 위험 명령 — `--yes` 필수
 
-다음 명령은 prompt confirm을 제거하고 `--yes` 또는 `--force` 없이는 실패한다.
+다음 명령은 prompt confirm을 제거하고 `--yes` 없이는 실패한다.
 
 ```bash
 ante account delete <account_id> --yes
@@ -288,7 +288,7 @@ ante member revoke <member_id> --yes
 
 `--yes` 누락 시 `CLI_CONFIRMATION_REQUIRED`로 실패한다.
 
-`ante update`의 `--check`/`--yes`/`--force` 의미 분리는 [`ante update`](#ante-update--업데이트) 절을 참조한다.
+`ante update`의 `--check`/`--yes` 의미 분리는 [`ante update`](#ante-update--업데이트) 절을 참조한다.
 
 #### `ante bot create`의 `--account` 생략 정책
 
@@ -852,7 +852,7 @@ ante signal connect --key <sk_...>   # 양방향 JSON Lines 시그널 채널 수
 ### `ante update` — 업데이트
 
 ```bash
-ante update [--check] [--version <version>] [--yes] [--force]
+ante update [--check] [--version <version>] [--yes]
 ```
 
 **옵션 의미 분리** (비대화형 입력 계약):
@@ -861,12 +861,13 @@ ante update [--check] [--version <version>] [--yes] [--force]
 |------|------|--------------|
 | `--check` | PyPI 버전 조회만 수행 (dry-run, 확인 불필요) | 단독 사용 가능 |
 | `--yes` (`-y`) | 확인 우회 — `--check`이 아닌 모든 실제 업데이트 실행에 필수 | 미사용 + `--check` 미사용 → `CLI_CONFIRMATION_REQUIRED` |
-| `--force` | 서버 실행 중이면 자동 중지 후 업데이트 | 미사용 + 서버 실행 중 → `UPDATE_SERVER_RUNNING` |
 
-- `--check`은 단순 조회이므로 `--yes`/`--force` 영향 없음. `--check`과 `--yes`를 동시에 사용해도
+- `--check`은 단순 조회이므로 `--yes` 영향 없음. `--check`과 `--yes`를 동시에 사용해도
   `--check`이 우선한다(충돌 정책: `--check` 우선).
 - 게이트 평가 우선순위는 **`--check` → `--yes` confirmation(`CLI_CONFIRMATION_REQUIRED`) →
-  server-running/`--force`(`UPDATE_SERVER_RUNNING`) → 실제 update** 순서다. 즉 실제 update 호출은
+  server-running(`UPDATE_SERVER_RUNNING`) → 실제 update** 순서다. 즉 실제 update 호출은
   server 상태·side-effect 검사 이전에 `--yes` 누락을 먼저 거부한다(상세 normative 규칙은
   `02-design-decisions.md` "위험 명령 확인 방식" 참조).
+- `--yes`를 준 실제 update 호출도 서버가 실행 중으로 판정되면 `UPDATE_SERVER_RUNNING`으로 거부한다.
+  서버를 멈추거나 다시 띄우지 않는다 — 정지·재시작은 운영자가 서비스 관리자로 한다.
 - prompt 기반 확인 경로(`click.confirm`)는 제거되었다. 모든 확인은 옵션으로 명시한다.

@@ -664,7 +664,7 @@ _BACKTEST_INVALID_TIMEFRAME_SPEC: Final[ErrorSpec] = ErrorSpec(
 _CLI_CONFIRMATION_REQUIRED_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="CLI_CONFIRMATION_REQUIRED",
     category="validation",
-    description="위험 명령에 `--yes`/`--force` 누락",
+    description="위험 명령에 `--yes` 누락",
 )
 
 _DATASET_NOT_FOUND_SPEC: Final[ErrorSpec] = ErrorSpec(
@@ -900,7 +900,7 @@ _UPDATE_ROLLBACK_FAILED_SPEC: Final[ErrorSpec] = ErrorSpec(
 _UPDATE_SERVER_RUNNING_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="UPDATE_SERVER_RUNNING",
     category="state_conflict",
-    description="`ante update --force` 없이 서버가 실행 중",
+    description="`ante update` 실행 시 서버가 실행 중",
 )
 
 _APPROVAL_INVALID_STATUS_SPEC: Final[ErrorSpec] = ErrorSpec(

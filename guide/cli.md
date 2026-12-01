@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-01
+> 마지막 갱신: 2026-12-02
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -2607,7 +2607,7 @@ ante를 최신 버전으로 업데이트합니다.
 게이트 평가 우선순위 (SSOT: docs/specs/cli/02-design-decisions.md
 "위험 명령 확인 방식"):
 ``--check`` → ``--yes`` confirmation(``CLI_CONFIRMATION_REQUIRED``)
-→ server-running/``--force``(``UPDATE_SERVER_RUNNING``) → 실제 update.
+→ server-running(``UPDATE_SERVER_RUNNING``) → 실제 update.
 
 `--check`은 PyPI 버전 조회만 수행하는 dry-run이다 (`--yes`/server-running
 무관, 최우선). `--check`이 아닌 실제 업데이트 실행은 `--yes`가 반드시
@@ -2631,7 +2631,6 @@ ante update [OPTIONS]
 | `--check` | - | BOOLEAN | false | 업데이트 가능 여부만 확인 |
 | `--version` | - | TEXT | — | 특정 버전으로 업데이트 |
 | `--yes`, `-y` | - | BOOLEAN | false | 실제 업데이트 실행 확인 (위험 명령). 누락 시 prompt 없이 에러로 실패 |
-| `--force` | - | BOOLEAN | false | 서버 실행 중이면 자동 중지 |
 | `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
 
 
