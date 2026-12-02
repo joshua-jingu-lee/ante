@@ -232,9 +232,8 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 `--db-path` 같은 명시적 작업 DB override 계약을 가져야 한다.
 
 `data.path`는 ParquetStore와 DataFeed가 공유하는 canonical data root이다.
-과거 `parquet.base_path`는 legacy alias로만 취급한다. `data.path`가 없고
-`parquet.base_path`만 있는 기존 설정은 `data.path`로 이관해 해석할 수 있지만, 둘이
-동시에 있으면 `data.path`가 우선하며 검증 경고를 낸다.
+과거 `parquet.base_path`는 읽지 않는다 — `data.path`로 이관되지 않으며 경고도 없다.
+`validate()`가 타입만 검사한다.
 
 ### Config 클래스
 
@@ -244,7 +243,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 | `get` | key: str, default: Any | Any | 정적 설정 조회. 점(.) 구분자로 중첩 접근 |
 | `resolve_path` | key: str, default: str \| None = None | Path | path-like 정적 설정을 `config_dir` 기준의 절대 경로로 정규화 |
 | `secret` | key: str | str | 비밀값 조회. 환경변수 우선, 없으면 .env. 미존재 시 ConfigError |
-| `validate` | — | None | 필수 설정 존재 여부 및 타입 검증 (Fail-fast) |
+| `validate` | — | None | 경로·주기 설정의 타입·값 검증 (Fail-fast) |
 
 ### resolve_config_dir()
 
@@ -285,7 +284,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 **접근 방식**: 로드 시점에 검증 (Fail-fast)
 
-`Config.validate()`는 시스템 시작 시 호출되며, 필수 정적 설정(`db.path`, `data.path`, `runtime.socket_path`)의 존재 여부와 타입을 검증한다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
+`Config.validate()`는 시스템 시작 시 호출되며, 경로 설정 `db.path`·`data.path`·`runtime.socket_path`·`parquet.base_path`의 값이 문자열이 아니면 `Invalid type for <키>: expected str`로 보고한다. 키가 없으면 기본값을 쓰므로 오류가 아니다(`ante init`이 만드는 `system.toml`에는 `[data]`가 없다). 빈 문자열과 경로의 존재·종류·쓰기 권한은 검사하지 않는다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
 
 `treasury.sync_interval_seconds`가 불리언이 아닌 유한한 양수(정수·실수)가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `300`이다.
 
@@ -294,7 +293,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 `reconcile.interval_seconds`는 대사가 켜져 있을 때만 같은 규칙으로 검사한다. `[reconcile]`이 표가 아니면 빈 표로 보고, `reconcile.enabled`는 값의 참거짓으로 판정하며 키가 없으면 켜짐이다(문자열 `"false"`도 켜짐). 키가 없으면 기본값 `1800`이다.
 
 **근거**:
-- 시작 시 전체 검증으로 런타임 에러 방지
+- 시작 시 검증으로 런타임 에러 방지
 - Pydantic Settings 도입은 현재 불필요 (설정 항목이 적고, 의존성 추가 대비 이점 부족)
 - 향후 설정 항목이 크게 늘어나면 Pydantic 전환 검토
 

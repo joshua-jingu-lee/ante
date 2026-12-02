@@ -38,6 +38,7 @@ _POSITIVE_NUMBER_KEYS = (
     "readiness.self_healing_backoff_max_seconds",
 )
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
+_OPTIONAL_STR_KEYS = ("data.path", "runtime.socket_path")
 
 
 def _reconcile_interval(section: object) -> tuple[bool, object]:
@@ -254,8 +255,16 @@ class Config:
             if not ok
         ]
 
+    def _optional_str_errors(self) -> list[str]:
+        """값이 있는 선택 경로 설정이 문자열이 아니면 오류 문구를 모은다."""
+        return [
+            f"Invalid type for {key}: expected str"
+            for key in _OPTIONAL_STR_KEYS
+            if (value := self.get(key)) is not None and not isinstance(value, str)
+        ]
+
     def validate(self) -> None:
-        """필수 설정 존재 여부 및 타입 검증. 시스템 시작 시 호출."""
+        """경로 설정의 타입과 주기 설정의 값을 검증. 시스템 시작 시 호출."""
         errors: list[str] = []
 
         required_static: list[tuple[str, type]] = [
@@ -271,6 +280,7 @@ class Config:
                     f"Invalid type for {key}: expected {expected_type.__name__}"
                 )
 
+        errors.extend(self._optional_str_errors())
         errors.extend(self._interval_errors())
 
         if errors:

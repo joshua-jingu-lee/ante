@@ -5,5 +5,5 @@
 # 타 모듈 설계 시 참고
 
 - **Path-like 설정**: DB·data·PID·IPC socket·logs·secrets 경로는 [03-design-decisions.md](03-design-decisions.md)의 Ante instance/path contract를 SSOT로 삼는다. 다른 모듈은 CWD 기준 경로 조합을 문서화하지 않는다.
-- **DataStore/DataFeed 스펙 작성 시**: canonical data root는 `data.path`이다. `parquet.base_path`는 legacy alias로만 언급한다.
+- **DataStore/DataFeed 스펙 작성 시**: canonical data root는 `data.path`이다. `parquet.base_path`는 읽지 않는 과거 키로만 언급한다(`data.path`로 이관되지 않는다).
 - **CLI/IPC 스펙 작성 시**: 인스턴스 전환은 `--config-dir`/`ANTE_CONFIG_DIR`로 수행한다. `--db-path`와 `--data-path`는 개별 작업 대상 override이며 서버 인스턴스 경계를 바꾸지 않는다.
