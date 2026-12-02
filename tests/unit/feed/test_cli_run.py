@@ -199,10 +199,12 @@ class TestRunBackfill:
         self, runner: CliRunner, uninitialized_data_path: str
     ) -> None:
         """초기화되지 않은 상태에서 실행하면 에러."""
-        result = runner.invoke(
-            cli,
-            ["feed", "run", "backfill", "--data-path", uninitialized_data_path],
-        )
+        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+            result = runner.invoke(
+                cli,
+                ["feed", "run", "backfill", "--data-path", uninitialized_data_path],
+            )
+        mock_build.assert_not_called()
         assert result.exit_code != 0
 
     def test_json_output(self, runner: CliRunner, initialized_data_path: str) -> None:
@@ -323,10 +325,12 @@ class TestRunDaily:
         self, runner: CliRunner, uninitialized_data_path: str
     ) -> None:
         """초기화되지 않은 상태에서 실행하면 에러."""
-        result = runner.invoke(
-            cli,
-            ["feed", "run", "daily", "--data-path", uninitialized_data_path],
-        )
+        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+            result = runner.invoke(
+                cli,
+                ["feed", "run", "daily", "--data-path", uninitialized_data_path],
+            )
+        mock_build.assert_not_called()
         assert result.exit_code != 0
 
     def test_json_output(self, runner: CliRunner, initialized_data_path: str) -> None:
@@ -366,10 +370,20 @@ class TestFeedStart:
         self, runner: CliRunner, uninitialized_data_path: str
     ) -> None:
         """초기화되지 않은 상태에서 실행하면 에러."""
-        result = runner.invoke(
-            cli,
-            ["feed", "start", "--data-path", uninitialized_data_path],
-        )
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
+            result = runner.invoke(
+                cli,
+                ["feed", "start", "--data-path", uninitialized_data_path],
+            )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
 
     def test_help_shows_description(self, runner: CliRunner) -> None:
@@ -413,12 +427,21 @@ class TestFeedStart:
             backfill_at="01:00",
             blocked_hours='"09:00-15:30"',
         )
-        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
             mock_build.return_value = AsyncMock()
             result = runner.invoke(
                 cli,
                 ["feed", "start", "--data-path", data_path],
             )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         assert "daily_at" in result.output
 
@@ -432,12 +455,21 @@ class TestFeedStart:
             backfill_at="01:00",
             blocked_hours='"16:00-9:00"',
         )
-        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
             mock_build.return_value = AsyncMock()
             result = runner.invoke(
                 cli,
                 ["feed", "start", "--data-path", data_path],
             )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         assert "blocked_hours" in result.output
 
@@ -451,12 +483,21 @@ class TestFeedStart:
             backfill_at="01:00",
             blocked_hours='"09:00-15:30"',
         )
-        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
             mock_build.return_value = AsyncMock()
             result = runner.invoke(
                 cli,
                 ["--format", "json", "feed", "start", "--data-path", data_path],
             )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         assert "CLI_INVALID_SCHEDULE_TIME" in result.output
 

@@ -103,20 +103,22 @@ class TestBackfillUntilRemoved:
         - 별 Ante 구조화 에러 코드(예: CLI_UNSUPPORTED_OPTION)를 신설하지
           않으며, CLI_INVALID_DATE도 발생하지 않는다 (Click이 먼저 차단).
         """
-        result = runner.invoke(
-            cli,
-            [
-                "feed",
-                "run",
-                "backfill",
-                "--data-path",
-                initialized_data_path,
-                "--until",
-                "2024-01-05",
-            ],
-            catch_exceptions=False,
-        )
+        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+            result = runner.invoke(
+                cli,
+                [
+                    "feed",
+                    "run",
+                    "backfill",
+                    "--data-path",
+                    initialized_data_path,
+                    "--until",
+                    "2024-01-05",
+                ],
+                catch_exceptions=False,
+            )
 
+        mock_build.assert_not_called()
         assert result.exit_code != 0
         combined = (result.stdout or "") + (result.stderr or "")
         assert "--until" in combined
