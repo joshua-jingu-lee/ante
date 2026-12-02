@@ -5,6 +5,7 @@ mock 소스로 전체 ETL 흐름, 체크포인트 재개, 에러 처리, 파생 
 
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -1257,31 +1258,27 @@ def test_acquire_lock_directory_is_refused(tmp_path: Path, no_kill: None) -> Non
     assert (feed_dir / "lock").is_dir()
 
 
-def test_acquire_lock_dangling_symlink_locks_target(
+def test_acquire_lock_dangling_symlink_is_refused_without_creating_target(
     tmp_path: Path, no_kill: None
 ) -> None:
-    """없는 대상을 가리키는 링크는 대상을 만들어 잠그고 링크를 남긴다."""
-    import os
-
+    """없는 대상을 가리키는 링크는 거부하고 대상을 만들지 않으며 링크를 남긴다."""
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
     lock_path = feed_dir / "lock"
     target = tmp_path / "missing-target"
     lock_path.symlink_to(target)
 
-    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
 
-    assert _held(fd)
-    assert isinstance(fd, int)
+    assert not target.exists()
+    assert not os.path.lexists(target)
     assert lock_path.is_symlink()
-    assert target.read_text() == str(os.getpid())
-    FeedOrchestrator._release_lock(fd)
 
 
 def test_acquire_lock_symlink_into_missing_dir_is_refused(
     tmp_path: Path, no_kill: None
 ) -> None:
-    """대상의 디렉터리가 없는 링크는 예외 없이 거부하고 링크를 남긴다."""
+    """마지막 구성 요소가 링크이면 대상의 디렉터리가 없어도 거부하고 링크를 남긴다."""
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
     lock_path = feed_dir / "lock"
@@ -1289,6 +1286,78 @@ def test_acquire_lock_symlink_into_missing_dir_is_refused(
 
     assert FeedOrchestrator._acquire_lock(feed_dir) is None
     assert lock_path.is_symlink()
+    assert not (tmp_path / "missing-dir").exists()
+
+
+def test_acquire_lock_symlink_to_file_keeps_target_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """내용 있는 파일로의 링크는 재열기 없이 거부하고 대상을 그대로 둔다."""
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"important line 1\nimportant line 2\n")
+    lock_path.symlink_to(victim)
+    real_open = os.open
+    flags_seen: list[int] = []
+
+    def _open(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        flags_seen.append(flags)
+        return real_open(path, flags, mode)
+
+    with monkeypatch.context() as m:
+        m.setattr(orch_mod.os, "open", _open)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+
+    assert victim.read_bytes() == b"important line 1\nimportant line 2\n"
+    assert lock_path.is_symlink()
+    assert len(flags_seen) == 1
+    assert flags_seen[0] & os.O_RDWR
+
+
+def test_acquire_lock_read_only_reopen_refuses_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """쓰기 열기가 권한으로 막혀 읽기로 다시 열 때도 링크는 따라가지 않고 거부한다."""
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"12345")
+    lock_path.symlink_to(victim)
+    real_open = os.open
+
+    def _open(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        if flags & os.O_RDWR:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, mode)
+
+    with monkeypatch.context() as m:
+        m.setattr(orch_mod.os, "open", _open)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+
+    assert victim.read_bytes() == b"12345"
+    assert lock_path.is_symlink()
+
+
+def test_acquire_lock_follows_symlinked_feed_dir(tmp_path: Path, no_kill: None) -> None:
+    """``.feed`` 자체가 디렉터리를 가리키는 링크이면 지금처럼 획득하고 PID를 쓴다."""
+    real_dir = tmp_path / "real-feed"
+    real_dir.mkdir()
+    feed_dir = tmp_path / ".feed"
+    feed_dir.symlink_to(real_dir, target_is_directory=True)
+
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+
+    assert _held(fd)
+    assert isinstance(fd, int)
+    assert (real_dir / "lock").read_text() == str(os.getpid())
+    FeedOrchestrator._release_lock(fd)
 
 
 @pytest.mark.asyncio

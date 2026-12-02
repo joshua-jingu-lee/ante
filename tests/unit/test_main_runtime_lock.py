@@ -77,6 +77,63 @@ def test_acquire_lock_creates_missing_run_dir_and_refuses_second(
     assert _lock_path(config).is_file()
 
 
+def test_acquire_lock_refuses_symlink_to_file_and_keeps_target(tmp_path: Path) -> None:
+    """내용 있는 파일로의 링크이면 OSError로 실패하고 대상을 그대로 둔다."""
+    import ante.main as main_module
+
+    config = Config.load(config_dir=tmp_path)
+    lock_path = _lock_path(config)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep me\n")
+    lock_path.symlink_to(victim)
+
+    with pytest.raises(OSError) as excinfo:
+        main_module._acquire_runtime_lock(config)
+
+    assert not isinstance(excinfo.value, SystemExit)
+    assert victim.read_bytes() == b"keep me\n"
+    assert lock_path.is_symlink()
+
+
+def test_acquire_lock_refuses_dangling_symlink_without_creating_target(
+    tmp_path: Path,
+) -> None:
+    """없는 대상으로의 링크이면 OSError로 실패하고 대상을 만들지 않는다."""
+    import ante.main as main_module
+
+    config = Config.load(config_dir=tmp_path)
+    lock_path = _lock_path(config)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "missing-target"
+    lock_path.symlink_to(target)
+
+    with pytest.raises(OSError) as excinfo:
+        main_module._acquire_runtime_lock(config)
+
+    assert not isinstance(excinfo.value, SystemExit)
+    assert not os.path.lexists(target)
+    assert lock_path.is_symlink()
+
+
+def test_acquire_lock_follows_symlinked_run_dir(tmp_path: Path) -> None:
+    """잠금 파일의 상위 디렉터리가 링크이면 지금처럼 따라가 잠금을 잡는다."""
+    import ante.main as main_module
+
+    config = Config.load(config_dir=tmp_path)
+    run_dir = _lock_path(config).parent
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    real_dir = tmp_path / "real-run"
+    real_dir.mkdir()
+    run_dir.symlink_to(real_dir, target_is_directory=True)
+
+    fd = main_module._acquire_runtime_lock(config)
+    try:
+        assert (real_dir / _lock_path(config).name).is_file()
+    finally:
+        main_module._release_runtime_lock(fd)
+
+
 def _patch_boot_to_fail(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
     import ante.main as main_module
 
