@@ -49,8 +49,10 @@ class TestSystemStart:
         with (
             patch("ante.main.read_pid_file", return_value=os.getpid()),
             patch("ante.cli.commands.system._is_process_alive", return_value=True),
+            patch("ante.cli.commands.system.subprocess.run") as mock_run,
         ):
             result = runner.invoke(cli, ["system", "start"])
+            mock_run.assert_not_called()
             assert result.exit_code == 1
             assert "이미 실행 중" in result.output
 
@@ -59,8 +61,10 @@ class TestSystemStart:
         with (
             patch("ante.main.read_pid_file", return_value=12345),
             patch("ante.cli.commands.system._is_process_alive", return_value=True),
+            patch("ante.cli.commands.system.subprocess.run") as mock_run,
         ):
             result = runner.invoke(cli, ["--format", "json", "system", "start"])
+            mock_run.assert_not_called()
             assert result.exit_code == 1
             data = json.loads(result.output)
             assert data["code"] == "ALREADY_RUNNING"
@@ -157,8 +161,10 @@ class TestSystemStop:
         with (
             patch("ante.main.read_pid_file", return_value=99999),
             patch("ante.cli.commands.system._is_process_alive", return_value=False),
+            patch("ante.cli.commands.system.os.kill") as mock_kill,
         ):
             result = runner.invoke(cli, ["system", "stop"])
+            mock_kill.assert_not_called()
             assert result.exit_code == 1
             assert "프로세스가 존재하지 않습니다" in result.output
             assert not canonical.exists()
@@ -300,9 +306,13 @@ class TestSystemStop:
         legacy.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_text("88888")
 
-        with patch("ante.cli.commands.system._is_process_alive", return_value=False):
+        with (
+            patch("ante.cli.commands.system._is_process_alive", return_value=False),
+            patch("ante.cli.commands.system.os.kill") as mock_kill,
+        ):
             result = runner.invoke(cli, ["system", "stop"])
 
+        mock_kill.assert_not_called()
         assert result.exit_code == 1
         assert "프로세스가 존재하지 않습니다" in result.output
         # _remove_pid_file이 canonical + legacy 양쪽 unlink

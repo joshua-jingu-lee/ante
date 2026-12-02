@@ -191,10 +191,26 @@ class TestCommandsUnderPermissionError:
         with (
             patch("os.kill", side_effect=_eperm),
             patch("ante.update.checker.get_current_version", return_value="1.0.0"),
+            patch(
+                "ante.update.checker.get_latest_version", return_value="2.0.0"
+            ) as latest,
+            patch(
+                "ante.cli.commands.update.check_disk_space", return_value=(True, "")
+            ) as disk,
+            patch("ante.db.backup.backup_db") as backup,
+            patch(
+                "ante.update.executor.snapshot_dependencies", return_value=None
+            ) as snapshot,
             patch("ante.update.executor.pip_upgrade") as pip_upgrade,
+            patch(
+                "ante.update.executor.run_post_update_migrations", return_value=True
+            ) as migrate,
+            patch("ante.update.executor.rollback_update", return_value=True) as rb,
         ):
             result = runner.invoke(cli, ["--format", "json", "update", "--yes"])
 
+        for mock in (latest, disk, backup, snapshot, pip_upgrade, migrate, rb):
+            mock.assert_not_called()
         assert result.exit_code == 1
         assert json.loads(result.output)["code"] == "UPDATE_SERVER_RUNNING"
         pip_upgrade.assert_not_called()
