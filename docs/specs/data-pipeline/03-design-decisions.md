@@ -140,8 +140,8 @@ DataStore의 canonical root는 Config의 `data.path`이다. 기본값은
 정규화한다. 모든 DataStore 소비자(DataFeed, Backtest, Strategy, CLI)는 명시적
 override가 없으면 이 root를 사용한다.
 
-과거 `parquet.base_path`는 legacy alias이며 신규 스펙과 예시는 `data.path`를
-SSOT로 삼는다.
+과거 `parquet.base_path`는 읽지 않는 키이며(`data.path`로 이관되지 않는다) 신규 스펙과
+예시는 `data.path`를 SSOT로 삼는다.
 
 ### Parquet 파일 구조
 
