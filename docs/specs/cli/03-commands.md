@@ -610,7 +610,7 @@ ante data info <dataset_id> [--data-path <경로>] [--format text|json]  # 데�
 ante data schema [--data-path <경로>]                             # OHLCV 데이터 스키마 조회 (scope: data:read)
 ante data storage [--data-path <경로>]                            # 저장 용량 현황 (MB 단위, timeframe별) (scope: data:read)
 ante data validate [--symbol <종목>] [--timeframe <주기>] [--fix] [--data-path <경로>]  # Parquet 파일 무결성 검증 (scope: data:read, --fix 시 data:write 추가)
-ante data delete <dataset_id> --type ohlcv|fundamental --yes [--data-path <경로>] [--format text|json]  # 데이터셋 삭제 (위험 명령, --yes 필수) (scope: data:write)
+ante data delete <dataset_id> [--type ohlcv|fundamental] --yes [--data-path <경로>] [--format text|json]  # 데이터셋 삭제 (위험 명령, --yes 필수) (scope: data:write)
 ```
 
 ### `ante backtest` — 백테스트
