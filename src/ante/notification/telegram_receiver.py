@@ -18,7 +18,9 @@ from ante.notification.telegram import (
     TELEGRAM_REQUEST_TIMEOUT,
     TELEGRAM_SECRET_ATTR,
     TelegramLogRedactFilter,
+    _read_body,
     describe_telegram_error,
+    log_failure_response,
 )
 
 if TYPE_CHECKING:
@@ -209,9 +211,15 @@ class TelegramCommandReceiver:
             ) as session:
                 async with session.get(url, params=params) as resp:
                     if resp.status != 200:
+                        self._log_failure(
+                            "텔레그램 getUpdates 실패",
+                            resp.status,
+                            await _read_body(resp),
+                        )
                         return []
                     data = await resp.json()
                     if not data.get("ok"):
+                        self._log_failure("텔레그램 getUpdates 실패", resp.status, data)
                         return []
                     results: list[dict[str, Any]] = data.get("result", [])
                     if results:
@@ -225,6 +233,10 @@ class TelegramCommandReceiver:
                 extra={TELEGRAM_SECRET_ATTR: self._bot_token()},
             )
             return []
+
+    def _log_failure(self, label: str, status: int, body: object) -> None:
+        """텔레그램 실패 응답을 수신기 로거에 봇 토큰을 가려 경고로 남긴다."""
+        log_failure_response(logger, label, status, body, self._bot_token())
 
     def _bot_token(self) -> str:
         """어댑터의 봇 토큰(문자열이 아니면 빈 문자열)."""
@@ -765,7 +777,9 @@ class TelegramCommandReceiver:
             ) as session:
                 async with session.post(url, json=payload) as resp:
                     if resp.status != 200:
-                        logger.warning("텔레그램 회신 실패: status=%d", resp.status)
+                        self._log_failure(
+                            "텔레그램 회신 실패", resp.status, await _read_body(resp)
+                        )
         except Exception as e:
             logger.warning(
                 "텔레그램 회신 오류: %s",
