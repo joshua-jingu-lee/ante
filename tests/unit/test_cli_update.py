@@ -32,7 +32,7 @@ def _update_side_effect_mocks() -> dict[str, MagicMock]:
 
 def _assert_side_effects_not_called(mocks: dict[str, MagicMock]) -> None:
     for target, mock in mocks.items():
-        assert not mock.called, f"{target} called while server is running"
+        assert not mock.called, f"{target} called after the refusal"
 
 
 class TestCheckServerRunning:
@@ -595,20 +595,25 @@ class TestUpdateGatePrecedence:
 
         server 상태와 무관하게 ``--yes`` 누락은 confirmation gate로 거절.
         """
-        with (
-            patch("ante.cli.commands.update.check_server_running", return_value=False),
-            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
-            patch(
-                "ante.update.checker.get_latest_version", return_value="2.0.0"
-            ) as mock_latest,
-        ):
+        side_effects = _update_side_effect_mocks()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running", return_value=False
+                )
+            )
+            stack.enter_context(
+                patch("ante.update.checker.get_current_version", return_value="1.0.0")
+            )
+            for target, mock in side_effects.items():
+                stack.enter_context(patch(target, mock))
             result = runner.invoke(cli, ["--format", "json", "update"], input=None)
 
+        _assert_side_effects_not_called(side_effects)
         assert result.exit_code != 0
         data = json.loads(result.output)
         assert data["code"] == "CLI_CONFIRMATION_REQUIRED"
         assert "--yes" in data["message"]
-        mock_latest.assert_not_called()
 
     def test_check_with_server_running_dry_run_succeeds(
         self, runner: CliRunner
