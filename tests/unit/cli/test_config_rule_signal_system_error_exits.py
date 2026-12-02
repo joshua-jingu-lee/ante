@@ -967,22 +967,38 @@ def test_update_migration_failed_rollback_failed() -> None:
             )
 
 
-_MANUAL_TAIL = [
-    "  pip install ante==0.6.1",
+_ROLLBACK_FAILED_ERROR = (
+    "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패."
+)
+_MANUAL_TAIL_ROLLED_BACK = [
     "  pip install -r /ante-test/db/snap.txt",
     f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
-    "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패.",
 ]
+_MANUAL_TAIL_NOT_ROLLED_BACK = ["  pip install ante==0.6.1", *_MANUAL_TAIL_ROLLED_BACK]
+_PACKAGE_ROLLED_BACK = "패키지는 0.6.1으로 되돌렸습니다. "
+_PACKAGE_NOT_ROLLED_BACK = (
+    "패키지를 0.6.1으로 되돌리지 못했습니다(새 버전이 남아 있을 수 있습니다). "
+)
+_RUNNING_HEAD = "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:"
+_UNKNOWN_ERROR = PermissionError(13, "Permission denied", "run/ante.pid")
+_UNKNOWN_HEAD = (
+    "서버 실행 여부를 확인할 수 없어(PermissionError: [Errno 13] Permission "
+    "denied: 'run/ante.pid') DB를 복원하지 않았습니다. "
+    "서버가 멈춘 것을 확인한 뒤 수동 복구:"
+)
 
 
-def _assert_migration_failed_manual(second: Any, head: str) -> None:
+def _assert_migration_failed_manual(
+    second: Any, rollback_ok: bool, guidance: list[str]
+) -> str:
+    stderr = ""
     for mode in ("json", "text"):
         guards = {
             "subprocess.run": MagicMock(),
             "subprocess.Popen": MagicMock(),
             "os.kill": MagicMock(),
         }
-        rollback = MagicMock(return_value=True)
+        rollback = MagicMock(return_value=rollback_ok)
         result = _invoke(
             ["update", "--yes", "--format", mode],
             *_versions("0.7.0"),
@@ -1009,25 +1025,69 @@ def _assert_migration_failed_manual(second: Any, head: str) -> None:
         else:
             _assert_text(
                 result,
-                ["마이그레이션 실패. 자동 롤백 시도 중...", head, *_MANUAL_TAIL],
+                [
+                    "마이그레이션 실패. 자동 롤백 시도 중...",
+                    *guidance,
+                    _ROLLBACK_FAILED_ERROR,
+                ],
                 stdout_lines=[*_PROGRESS, "DB 마이그레이션 실행 중..."],
             )
+            stderr = result.stderr
+    return stderr
 
 
 def test_update_migration_failed_server_running() -> None:
     _assert_migration_failed_manual(
         True,
-        "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:",
+        True,
+        [_PACKAGE_ROLLED_BACK + _RUNNING_HEAD, *_MANUAL_TAIL_ROLLED_BACK],
+    )
+
+
+def test_update_migration_failed_server_running_package_not_rolled_back() -> None:
+    _assert_migration_failed_manual(
+        True,
+        False,
+        [_PACKAGE_NOT_ROLLED_BACK + _RUNNING_HEAD, *_MANUAL_TAIL_NOT_ROLLED_BACK],
     )
 
 
 def test_update_migration_failed_server_unknown() -> None:
     _assert_migration_failed_manual(
-        PermissionError(13, "Permission denied", "run/ante.pid"),
-        "서버 실행 여부를 확인할 수 없어(PermissionError: [Errno 13] Permission "
-        "denied: 'run/ante.pid') DB를 복원하지 않았습니다. "
-        "서버가 멈춘 것을 확인한 뒤 수동 복구:",
+        _UNKNOWN_ERROR,
+        True,
+        [_PACKAGE_ROLLED_BACK + _UNKNOWN_HEAD, *_MANUAL_TAIL_ROLLED_BACK],
     )
+
+
+def test_update_migration_failed_server_unknown_package_not_rolled_back() -> None:
+    _assert_migration_failed_manual(
+        _UNKNOWN_ERROR,
+        False,
+        [_PACKAGE_NOT_ROLLED_BACK + _UNKNOWN_HEAD, *_MANUAL_TAIL_NOT_ROLLED_BACK],
+    )
+
+
+def test_update_migration_failed_manual_guidance_distinct() -> None:
+    cells = [
+        (second, rollback_ok, head)
+        for second, head in ((True, _RUNNING_HEAD), (_UNKNOWN_ERROR, _UNKNOWN_HEAD))
+        for rollback_ok in (True, False)
+    ]
+    outputs = {
+        _assert_migration_failed_manual(
+            second,
+            rollback_ok,
+            [_PACKAGE_ROLLED_BACK + head, *_MANUAL_TAIL_ROLLED_BACK]
+            if rollback_ok
+            else [_PACKAGE_NOT_ROLLED_BACK + head, *_MANUAL_TAIL_NOT_ROLLED_BACK],
+        )
+        for second, rollback_ok, head in cells
+    }
+    assert len(outputs) == 4
+    for output in outputs:
+        restored = _PACKAGE_ROLLED_BACK in output
+        assert ("pip install ante==0.6.1" in output) is not restored
 
 
 # ---------------------------------------------------------------- instrument sync
