@@ -108,7 +108,7 @@ def _acquire_runtime_lock(config: Config) -> int:
     """실행 잠금을 잡아 fd를 돌려주고, 남이 쥐고 있으면 종료 코드 1로 끝낸다."""
     path = _runtime_lock_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -11,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from ante.cli.main import cli
+from ante.config import ConfigError
 from ante.update.executor import rollback_update
 
 
@@ -325,6 +328,23 @@ class TestUpdateMigrationFailureServerRunning:
 
     _SERVER_STATES = {
         "started_during_update": ([False, True], []),
+        "unknown_permission": (
+            [False, PermissionError(13, "Permission denied", "run/ante.pid")],
+            [],
+        ),
+        "unknown_is_a_directory": (
+            [False, IsADirectoryError(21, "Is a directory", "run/ante.pid")],
+            [],
+        ),
+        "unknown_not_a_directory": (
+            [False, NotADirectoryError(20, "Not a directory", "run/ante.pid")],
+            [],
+        ),
+        "unknown_overflow": (
+            [False, OverflowError("Python int too large to convert to C long")],
+            [],
+        ),
+        "unknown_config_error": ([False, ConfigError("system.toml 파싱 실패")], []),
     }
 
     def _invoke(
@@ -383,3 +403,94 @@ class TestUpdateMigrationFailureServerRunning:
         assert mock_rollback.call_args[0][1] == Path("db") / "ante.db.bak.v1.0.0"
         assert "롤백 완료" in result.output
         assert "DB를 복원하지 않았습니다" not in result.output
+
+
+class TestUpdateMigrationFailureServerUnknown:
+    """Refs #3195 — 실패 분기의 재판정이 예외면 실행 중으로 보고 롤백한다."""
+
+    _UNKNOWN = PermissionError(13, "Permission denied", "run/ante.pid")
+
+    def _invoke(
+        self, runner: CliRunner, second: BaseException, args: list[str]
+    ) -> tuple[object, MagicMock, dict[str, MagicMock]]:
+        guards = {
+            "subprocess.run": MagicMock(),
+            "subprocess.Popen": MagicMock(),
+            "os.kill": MagicMock(),
+        }
+        patches = TestUpdateMigrationFailureRollback()._make_patches(
+            migration_ok=False, rollback_ok=True
+        )
+        with ExitStack() as stack:
+            for target, guard in guards.items():
+                stack.enter_context(patch(target, guard))
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running",
+                    side_effect=[False, second],
+                )
+            )
+            mocks = [stack.enter_context(p) for p in patches[1:]]
+            try:
+                result: object = runner.invoke(cli, args)
+            except asyncio.CancelledError as exc:
+                result = exc
+        return result, mocks[4], guards
+
+    @staticmethod
+    def _assert_guards_untouched(guards: dict[str, MagicMock]) -> None:
+        for target, guard in guards.items():
+            assert not guard.called, f"{target} called"
+
+    def test_unknown_state_keeps_original_failure_visible(
+        self, runner: CliRunner
+    ) -> None:
+        """판정 불가를 사실대로 알리고 원래의 실패와 롤백 코드가 남는다."""
+        result, mock_rollback, guards = self._invoke(
+            runner, self._UNKNOWN, ["update", "-y"]
+        )
+
+        self._assert_guards_untouched(guards)
+        assert result.exit_code == 1
+        mock_rollback.assert_called_once()
+        assert mock_rollback.call_args[0][1] is None
+        assert "마이그레이션 실패. 자동 롤백 시도 중" in result.output
+        assert (
+            "서버 실행 여부를 확인할 수 없어(PermissionError: [Errno 13] "
+            "Permission denied: 'run/ante.pid') DB를 복원하지 않았습니다."
+        ) in result.output
+        assert "서버가 실행 중이라" not in result.output
+        assert "UPDATE_ROLLBACK_FAILED" in result.output
+        assert "EXECUTION_ERROR" not in result.output
+
+    def test_unknown_state_logs_below_warning(
+        self, runner: CliRunner, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """판정 예외는 debug로만 남고 WARNING 이상은 사용자 stderr로 새지 않는다."""
+        caplog.set_level(logging.DEBUG, logger="ante.cli.commands.update")
+        result, mock_rollback, guards = self._invoke(
+            runner, self._UNKNOWN, ["update", "-y"]
+        )
+
+        self._assert_guards_untouched(guards)
+        assert result.exit_code == 1
+        mock_rollback.assert_called_once()
+        records = [r for r in caplog.records if r.name == "ante.cli.commands.update"]
+        assert [r for r in records if r.levelno >= logging.WARNING] == []
+        assert any(r.levelno == logging.DEBUG and r.exc_info for r in records)
+        assert "Traceback" not in result.output
+
+    @pytest.mark.parametrize(
+        "interrupt", [KeyboardInterrupt(), asyncio.CancelledError()]
+    )
+    def test_interrupt_is_not_swallowed(
+        self, runner: CliRunner, interrupt: BaseException
+    ) -> None:
+        """취소·키보드 인터럽트는 판정 불가로 삼키지 않는다."""
+        result, mock_rollback, guards = self._invoke(
+            runner, interrupt, ["update", "-y"]
+        )
+
+        self._assert_guards_untouched(guards)
+        assert result is interrupt or result.exit_code != 0
+        mock_rollback.assert_not_called()

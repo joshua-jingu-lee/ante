@@ -9,8 +9,9 @@ import errno
 import json
 import signal
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
@@ -185,7 +186,7 @@ class TestCommandsUnderPermissionError:
         assert (config_dir / "run" / "ante.pid").read_text() == str(_PID)
         assert kill.call_args_list[-1].args == (_PID, signal.SIGTERM)
 
-    def test_update_refuses_without_force(
+    def test_update_refuses_when_server_running_under_eperm(
         self, config_dir: Path, runner: CliRunner
     ) -> None:
         with (
@@ -242,6 +243,70 @@ class TestCommandsUnderPermissionError:
         rb.assert_called_once()
         assert rb.call_args[0][1] is None
         assert "DB를 복원하지 않았습니다" in result.output
+
+    @pytest.mark.parametrize(
+        ("kill_effects", "pid_effects", "expected"),
+        [
+            (
+                [
+                    ProcessLookupError(errno.ESRCH, "No such process"),
+                    OverflowError("Python int too large to convert to C long"),
+                ],
+                None,
+                "OverflowError: Python int too large to convert to C long",
+            ),
+            (
+                [ProcessLookupError(errno.ESRCH, "No such process")],
+                [_PID, IsADirectoryError(errno.EISDIR, "Is a directory")],
+                "IsADirectoryError: [Errno 21] Is a directory",
+            ),
+        ],
+        ids=["kill_overflow", "pid_file_is_directory"],
+    )
+    def test_update_rollback_unknown_state_does_not_restore_db(
+        self,
+        config_dir: Path,
+        runner: CliRunner,
+        kill_effects: list[BaseException],
+        pid_effects: list[object] | None,
+        expected: str,
+    ) -> None:
+        """Refs #3195 — 실제 판정 경로의 예외도 실행 중으로 보고 롤백한다."""
+        kill = MagicMock(side_effect=kill_effects)
+        guards = {"subprocess.run": MagicMock(), "subprocess.Popen": MagicMock()}
+        with ExitStack() as stack:
+            for target, guard in guards.items():
+                stack.enter_context(patch(target, guard))
+            stack.enter_context(patch("os.kill", kill))
+            if pid_effects is not None:
+                stack.enter_context(
+                    patch("ante.main.read_pid_file", side_effect=pid_effects)
+                )
+            for target, value in {
+                "ante.update.checker.get_current_version": "1.0.0",
+                "ante.update.checker.get_latest_version": "2.0.0",
+                "ante.update.executor.pip_upgrade": True,
+                "ante.update.executor.run_post_update_migrations": False,
+                "ante.update.executor.snapshot_dependencies": None,
+                "ante.cli.commands.update.check_disk_space": (True, ""),
+                "ante.cli.main.get_data_path": "data/",
+                "ante.cli.main.get_db_path": "db/ante.db",
+            }.items():
+                stack.enter_context(patch(target, return_value=value))
+            rb = stack.enter_context(
+                patch("ante.update.executor.rollback_update", return_value=True)
+            )
+            result = runner.invoke(cli, ["update", "--yes"])
+
+        for target, guard in guards.items():
+            assert not guard.called, f"{target} called"
+        assert kill.call_count == len(kill_effects)
+        assert all(c.args[1] == 0 for c in kill.call_args_list)
+        assert result.exit_code == 1
+        rb.assert_called_once()
+        assert rb.call_args[0][1] is None
+        assert f"서버 실행 여부를 확인할 수 없어({expected}" in result.output
+        assert "EXECUTION_ERROR" not in result.output
 
     def test_bot_remove_delegates_to_ipc(
         self, config_dir: Path, runner: CliRunner

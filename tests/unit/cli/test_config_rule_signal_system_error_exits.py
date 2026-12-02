@@ -967,6 +967,69 @@ def test_update_migration_failed_rollback_failed() -> None:
             )
 
 
+_MANUAL_TAIL = [
+    "  pip install ante==0.6.1",
+    "  pip install -r /ante-test/db/snap.txt",
+    f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
+    "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패.",
+]
+
+
+def _assert_migration_failed_manual(second: Any, head: str) -> None:
+    for mode in ("json", "text"):
+        guards = {
+            "subprocess.run": MagicMock(),
+            "subprocess.Popen": MagicMock(),
+            "os.kill": MagicMock(),
+        }
+        rollback = MagicMock(return_value=True)
+        result = _invoke(
+            ["update", "--yes", "--format", mode],
+            *_versions("0.7.0"),
+            patch(
+                "ante.cli.commands.update.check_server_running",
+                side_effect=[False, second],
+            ),
+            *_paths(),
+            _disk(True),
+            *_executor(migrate=False)[:-1],
+            patch("ante.update.executor.rollback_update", rollback),
+            *(patch(target, guard) for target, guard in guards.items()),
+        )
+        for target, guard in guards.items():
+            assert not guard.called, f"{target} called"
+        assert rollback.call_args[0][1] is None
+        if mode == "json":
+            _assert_json(
+                result,
+                _envelope(
+                    "UPDATE_ROLLBACK_FAILED", "마이그레이션 실패. 자동 롤백 실패."
+                ),
+            )
+        else:
+            _assert_text(
+                result,
+                ["마이그레이션 실패. 자동 롤백 시도 중...", head, *_MANUAL_TAIL],
+                stdout_lines=[*_PROGRESS, "DB 마이그레이션 실행 중..."],
+            )
+
+
+def test_update_migration_failed_server_running() -> None:
+    _assert_migration_failed_manual(
+        True,
+        "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:",
+    )
+
+
+def test_update_migration_failed_server_unknown() -> None:
+    _assert_migration_failed_manual(
+        PermissionError(13, "Permission denied", "run/ante.pid"),
+        "서버 실행 여부를 확인할 수 없어(PermissionError: [Errno 13] Permission "
+        "denied: 'run/ante.pid') DB를 복원하지 않았습니다. "
+        "서버가 멈춘 것을 확인한 뒤 수동 복구:",
+    )
+
+
 # ---------------------------------------------------------------- instrument sync
 
 
