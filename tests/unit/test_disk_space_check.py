@@ -142,9 +142,26 @@ class TestUpdateDiskSpaceIntegration:
                     "디스크 공간 부족",
                 ),
             ),
+            patch("ante.db.backup.backup_db") as mock_backup,
+            patch(
+                "ante.update.executor.snapshot_dependencies", return_value=None
+            ) as mock_snapshot,
+            patch("ante.update.executor.pip_upgrade", return_value=True) as mock_pip,
+            patch(
+                "ante.update.executor.run_post_update_migrations",
+                return_value=True,
+            ) as mock_migrate,
+            patch(
+                "ante.update.executor.rollback_update", return_value=True
+            ) as mock_rollback,
         ):
             result = runner.invoke(cli, ["update", "-y"])
 
+        mock_backup.assert_not_called()
+        mock_snapshot.assert_not_called()
+        mock_pip.assert_not_called()
+        mock_migrate.assert_not_called()
+        mock_rollback.assert_not_called()
         assert result.exit_code == 1
         assert "디스크 공간 부족" in result.output
 
