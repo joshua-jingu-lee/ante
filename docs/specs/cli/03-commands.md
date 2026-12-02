@@ -871,4 +871,7 @@ ante update [--check] [--version <version>] [--yes]
   `02-design-decisions.md` "위험 명령 확인 방식" 참조).
 - `--yes`를 준 실제 update 호출도 서버가 실행 중으로 판정되면 `UPDATE_SERVER_RUNNING`으로 거부한다.
   서버를 멈추거나 다시 띄우지 않는다 — 정지·재시작은 운영자가 서비스 관리자로 한다.
+- 마이그레이션이 실패하면 패키지를 이전 버전으로 되돌리기를 시도한다. 서버가 실행 중이거나
+  실행 여부를 확인할 수 없으면 DB 백업을 복원하지 않고 수동 복구 안내와 함께
+  `UPDATE_ROLLBACK_FAILED`로 끝난다.
 - prompt 기반 확인 경로(`click.confirm`)는 제거되었다. 모든 확인은 옵션으로 명시한다.
