@@ -251,9 +251,9 @@ class FeedOrchestrator:
 def _open_lock(lock_path: Path) -> tuple[int, bool]:
     """Lock 파일을 쓰기로, 쓸 권한이 없으면 읽기 전용으로 연다."""
     try:
-        return os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644), True
+        return os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644), True
     except PermissionError:
-        return os.open(lock_path, os.O_RDONLY), False
+        return os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW), False
 
 
 def _holder_pid(fd: int) -> str:
