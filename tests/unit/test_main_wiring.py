@@ -1386,9 +1386,9 @@ async def test_account_down_at_startup_recovers_after_broker_returns(
         [_kis_account("live-a")],
         static={
             "readiness": {
-                "self_healing_interval_seconds": 0,
-                "self_healing_backoff_base_seconds": 0,
-                "self_healing_backoff_max_seconds": 0,
+                "self_healing_interval_seconds": 0.01,
+                "self_healing_backoff_base_seconds": 0.01,
+                "self_healing_backoff_max_seconds": 0.01,
             }
         },
         connect_errors={"live-a": RuntimeError("connect refused")},

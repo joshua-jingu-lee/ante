@@ -2066,3 +2066,187 @@ async def test_init_treasury_sync_binds_each_virtual_resolver_to_its_account() -
     await resolvers["kv-2"]("005930")
 
     assert asked == ["kv-1", "kv-2"]
+
+
+# ── reconcile 주기 기동 검사 ↔ 읽는 자리의 켜짐 판정 일치 ─────────────────
+
+
+_NOT_READ = object()
+
+_RECONCILE_SECTIONS: list[object] = [
+    5,
+    "on",
+    [],
+    {},
+    {"interval_seconds": 0},
+    {"interval_seconds": None},
+    {"interval_seconds": "60"},
+    {"enabled": True},
+    {"enabled": True, "interval_seconds": 0},
+    {"enabled": "false", "interval_seconds": 0},
+    {"enabled": "yes", "interval_seconds": 0},
+    {"enabled": 1, "interval_seconds": -5},
+    {"enabled": False, "interval_seconds": 0},
+    {"enabled": False, "interval_seconds": "abc"},
+    {"enabled": 0, "interval_seconds": 0},
+    {"enabled": "", "interval_seconds": 0},
+    {"enabled": None, "interval_seconds": 0},
+    {"enabled": False},
+    {"enabled": True, "interval_seconds": 60},
+]
+
+
+def _reconcile_services(
+    monkeypatch: pytest.MonkeyPatch, section: object
+) -> tuple[Any, Any, list[Any]]:
+    from ante.config.config import Config
+
+    s = _services()
+    s.config = Config(static={"reconcile": section}, secrets={})
+    account = _account("live-1")
+    s.account_service.list = AsyncMock(return_value=[account])
+    s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
+    seen: list[Any] = []
+
+    async def _register(
+        _s: Any, _account: Any, _reconciler: Any, interval: Any
+    ) -> bool:
+        seen.append(interval)
+        return True
+
+    monkeypatch.setattr(
+        main_module, "_register_reconcile_scheduler_for_account", _register
+    )
+    return s, account, seen
+
+
+async def _interval_read_at_startup(
+    monkeypatch: pytest.MonkeyPatch, section: object
+) -> object:
+    s, _unused, seen = _reconcile_services(monkeypatch, section)
+    await main_module._init_reconcile_scheduler(s)
+    return seen[0] if seen else _NOT_READ
+
+
+async def _interval_read_at_self_healing(
+    monkeypatch: pytest.MonkeyPatch, section: object
+) -> object:
+    s, account, seen = _reconcile_services(monkeypatch, section)
+    _mark(s, "live-1", ReadinessFlag.FILL_RECONCILE, ReadinessFlag.TREASURY_SYNC)
+    await main_module._self_healing_recover_account(s, account)
+    return seen[0] if seen else _NOT_READ
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section", _RECONCILE_SECTIONS, ids=repr)
+async def test_reconcile_interval_validation_matches_both_reading_sites(
+    monkeypatch: pytest.MonkeyPatch, section: object
+) -> None:
+    """기동 검사가 reconcile.interval_seconds 를 거부하는 설정은 기동·자가 복구가
+    그 값을 실제로 읽고 그 값이 불량인 설정과 한 칸도 어긋나지 않는다."""
+    from ante.config.config import Config, _is_positive_finite_number
+    from ante.config.exceptions import ConfigError
+
+    at_startup = await _interval_read_at_startup(monkeypatch, section)
+    at_self_healing = await _interval_read_at_self_healing(monkeypatch, section)
+    assert at_startup is at_self_healing or at_startup == at_self_healing
+
+    try:
+        Config(static={"reconcile": section}, secrets={}).validate()
+    except ConfigError as exc:
+        rejected = "reconcile.interval_seconds" in str(exc)
+    else:
+        rejected = False
+
+    read_bad_value = at_startup is not _NOT_READ and not _is_positive_finite_number(
+        at_startup
+    )
+    assert rejected is read_bad_value, (section, at_startup)
+
+
+# ── 자가 복구 루프는 초 단위 값을 자르지 않는다 ──────────────────────────
+
+
+def _record_sleeps(monkeypatch: pytest.MonkeyPatch, *, limit: int) -> list[float]:
+    """asyncio.sleep 을 기록하는 가짜로 바꾸고 ``limit`` 번째 호출에서 루프를 끝낸다."""
+    delays: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def _fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) >= limit:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr(main_module.asyncio, "sleep", _fake_sleep)
+    return delays
+
+
+@pytest.mark.asyncio
+async def test_self_healing_sub_second_interval_waits_when_all_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """모든 계좌가 준비된 평시에 0.5초 주기는 0.5초를 기다린다(0으로 잘려 바쁜
+    반복이 되지 않는다)."""
+    from ante.config.config import Config
+
+    s = _services()
+    s.config = Config(
+        static={"readiness": {"self_healing_interval_seconds": 0.5}}, secrets={}
+    )
+    s.runtime_readiness = SimpleNamespace(active_trading_ready=lambda *a, **k: True)
+    delays = _record_sleeps(monkeypatch, limit=3)
+
+    with pytest.raises(asyncio.CancelledError):
+        await main_module._readiness_self_healing_loop(s, [_account("live-1")])
+
+    assert delays == [0.5, 0.5, 0.5]
+
+
+@pytest.mark.asyncio
+async def test_self_healing_sub_second_backoff_is_not_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """버스트 안의 1초 미만 백오프와 주기도 그대로 기다린다."""
+    from ante.config.config import Config
+
+    s = _services(brokers={"live-1": RuntimeError("connect refused")})
+    s.config = Config(
+        static={
+            "readiness": {
+                "self_healing_interval_seconds": 0.5,
+                "self_healing_backoff_base_seconds": 0.25,
+                "self_healing_backoff_max_seconds": 0.75,
+                "self_healing_max_attempts_per_burst": 3,
+            }
+        },
+        secrets={},
+    )
+    s.runtime_readiness.mark_not_ready("live-1", ReadinessFlag.BROKER, "connect_failed")
+    delays = _record_sleeps(monkeypatch, limit=3)
+
+    with pytest.raises(asyncio.CancelledError):
+        await main_module._readiness_self_healing_loop(s, [_account("live-1")])
+
+    assert s.account_service.get_broker.await_count == 3
+    assert delays == [0.25, 0.5, 0.5]
+
+
+@pytest.mark.asyncio
+async def test_self_healing_default_config_waits_are_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """기본 설정의 대기 순서(백오프 5·10·20·40, 주기 60)는 그대로다."""
+    from ante.config.config import Config
+
+    s = _services(brokers={"live-1": RuntimeError("connect refused")})
+    s.config = Config(static={}, secrets={})
+    s.runtime_readiness.mark_not_ready("live-1", ReadinessFlag.BROKER, "connect_failed")
+    delays = _record_sleeps(monkeypatch, limit=5)
+
+    with pytest.raises(asyncio.CancelledError):
+        await main_module._readiness_self_healing_loop(s, [_account("live-1")])
+
+    assert s.account_service.get_broker.await_count == 5
+    assert delays == [5, 10, 20, 40, 60]
+    assert all(type(d) is int for d in delays)

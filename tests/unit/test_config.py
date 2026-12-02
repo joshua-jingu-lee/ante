@@ -229,6 +229,183 @@ class TestSyncIntervalValidate:
         config.validate()
 
 
+_SECONDS_KEYS = [
+    "readiness.self_healing_interval_seconds",
+    "readiness.self_healing_backoff_base_seconds",
+    "readiness.self_healing_backoff_max_seconds",
+    "reconcile.interval_seconds",
+]
+_BURST_KEY = "readiness.self_healing_max_attempts_per_burst"
+_SIBLING_DEFAULTS = {
+    "readiness.self_healing_interval_seconds": 60,
+    "readiness.self_healing_backoff_base_seconds": 5,
+    "readiness.self_healing_backoff_max_seconds": 60,
+    _BURST_KEY: 5,
+}
+
+
+def _static_for(key: str, value: object) -> dict:
+    section, name = key.split(".")
+    return {section: {name: value}}
+
+
+def _number_error(key: str) -> str:
+    return f"Invalid value for {key}: expected positive finite number"
+
+
+def _integer_error(key: str) -> str:
+    return f"Invalid value for {key}: expected positive integer"
+
+
+def _validation_message(static: dict) -> str | None:
+    try:
+        Config(static=static, secrets={}).validate()
+    except ConfigError as exc:
+        return str(exc)
+    return None
+
+
+class TestSiblingIntervalValidate:
+    """자가 복구·대사 주기 다섯 키의 기동 검사 (Refs #3194)."""
+
+    @pytest.mark.parametrize("key", _SECONDS_KEYS)
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "60",
+            "abc",
+            0,
+            -5,
+            -0.5,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            True,
+            False,
+            2**1024,
+        ],
+        ids=repr,
+    )
+    def test_seconds_key_rejects(self, key: str, value: object) -> None:
+        """유한한 양수가 아니면 ConfigError로 거부한다."""
+        message = _validation_message(_static_for(key, value))
+        assert message is not None
+        assert _number_error(key) in message
+
+    @pytest.mark.parametrize("key", _SECONDS_KEYS)
+    @pytest.mark.parametrize("value", [60, 1, 0.5, 1e-9, 2**63 - 1], ids=repr)
+    def test_seconds_key_accepts(self, key: str, value: object) -> None:
+        """정수·실수의 유한한 양수는 통과한다."""
+        assert _validation_message(_static_for(key, value)) is None
+
+    @pytest.mark.parametrize(
+        "value",
+        ["5", "abc", 0, -1, 5.0, 0.5, 2.7, float("nan"), float("inf"), True, False],
+        ids=repr,
+    )
+    def test_burst_rejects(self, value: object) -> None:
+        """불리언이 아닌 양의 정수가 아니면 ConfigError로 거부한다."""
+        message = _validation_message(_static_for(_BURST_KEY, value))
+        assert message is not None
+        assert _integer_error(_BURST_KEY) in message
+        assert _number_error(_BURST_KEY) not in message
+
+    @pytest.mark.parametrize("value", [1, 5, 2**63 - 1], ids=repr)
+    def test_burst_accepts(self, value: object) -> None:
+        """양의 정수는 통과한다."""
+        assert _validation_message(_static_for(_BURST_KEY, value)) is None
+
+    @pytest.mark.parametrize("key", [*_SIBLING_DEFAULTS, "reconcile.interval_seconds"])
+    def test_missing_key_passes(self, key: str) -> None:
+        """키가 없거나 절이 비어 있으면 기본값으로 통과한다."""
+        section = key.split(".")[0]
+        assert _validation_message({}) is None
+        assert _validation_message({section: {}}) is None
+        if key in _SIBLING_DEFAULTS:
+            assert Config(static={}, secrets={}).get(key) == _SIBLING_DEFAULTS[key]
+
+    @pytest.mark.parametrize(
+        "section",
+        [
+            {"enabled": False, "interval_seconds": 0},
+            {"enabled": 0, "interval_seconds": "abc"},
+            {"enabled": False, "interval_seconds": float("nan")},
+            5,
+            {},
+        ],
+        ids=repr,
+    )
+    def test_reconcile_skipped_or_default_passes(self, section: object) -> None:
+        """대사가 꺼져 있으면 주기를 검사하지 않고, 절이 표가 아니면 빈 표로 본다."""
+        assert _validation_message({"reconcile": section}) is None
+
+    @pytest.mark.parametrize(
+        "section",
+        [
+            {"enabled": True, "interval_seconds": 0},
+            {"interval_seconds": "60"},
+            {"enabled": "false", "interval_seconds": 0},
+            {"interval_seconds": None},
+        ],
+        ids=repr,
+    )
+    def test_reconcile_enabled_rejects(self, section: object) -> None:
+        """대사가 켜져 있으면(키 없음·문자열 포함) 불량 주기를 거부한다."""
+        message = _validation_message({"reconcile": section})
+        assert message is not None
+        assert _number_error("reconcile.interval_seconds") in message
+
+    @pytest.mark.parametrize("key", [*_SECONDS_KEYS, _BURST_KEY])
+    @pytest.mark.parametrize("literal", ["nan", "inf", "true", '"60"', "0", "-5"])
+    def test_rejects_from_toml(self, tmp_path: Path, key: str, literal: str) -> None:
+        """TOML이 실제로 내는 불량 값도 거부한다."""
+        section, name = key.split(".")
+        (tmp_path / "system.toml").write_text(f"[{section}]\n{name} = {literal}\n")
+        config = Config.load(config_dir=tmp_path)
+        with pytest.raises(ConfigError) as exc_info:
+            config.validate()
+        expected = _integer_error(key) if key == _BURST_KEY else _number_error(key)
+        assert expected in str(exc_info.value)
+
+    @pytest.mark.parametrize("key", [*_SECONDS_KEYS, _BURST_KEY])
+    @pytest.mark.parametrize("literal", ["60", "1"])
+    def test_accepts_from_toml(self, tmp_path: Path, key: str, literal: str) -> None:
+        """TOML의 양의 정수는 통과한다."""
+        section, name = key.split(".")
+        (tmp_path / "system.toml").write_text(f"[{section}]\n{name} = {literal}\n")
+        Config.load(config_dir=tmp_path).validate()
+
+    def test_all_invalid_keys_collect_into_one_error(self) -> None:
+        """여러 키가 불량이면 한 ConfigError에 모두 모인다."""
+        static = {
+            "treasury": {"sync_interval_seconds": 0},
+            "readiness": {
+                "self_healing_interval_seconds": "60",
+                "self_healing_backoff_base_seconds": -1,
+                "self_healing_backoff_max_seconds": float("nan"),
+                "self_healing_max_attempts_per_burst": 5.0,
+            },
+            "reconcile": {"interval_seconds": True},
+        }
+        message = _validation_message(static)
+        assert message is not None
+        for key in [
+            "treasury.sync_interval_seconds",
+            *_SECONDS_KEYS,
+        ]:
+            assert _number_error(key) in message
+        assert _integer_error(_BURST_KEY) in message
+
+    def test_sync_interval_message_unchanged(self) -> None:
+        """잔고 동기화 주기의 오류 문구는 글자 그대로다."""
+        message = _validation_message({"treasury": {"sync_interval_seconds": 0}})
+        assert message == (
+            "Configuration validation failed:\n"
+            "  - Invalid value for treasury.sync_interval_seconds: "
+            "expected positive finite number"
+        )
+
+
 # ── path-like 정규화 (Refs #1158) ─────────────────
 
 
