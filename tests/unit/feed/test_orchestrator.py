@@ -450,154 +450,6 @@ def test_is_blocked_is_or_composition() -> None:
     assert FeedOrchestrator._is_blocked(neither, "2024-01-01") is False
 
 
-# ── Lock 파일 테스트 ─────────────────────────────────────
-
-
-def test_acquire_and_release_lock(tmp_path: Path) -> None:
-    """Lock 획득 후 해제가 정상 동작한다."""
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert (feed_dir / "lock").exists()
-
-    FeedOrchestrator._release_lock(feed_dir)
-    assert not (feed_dir / "lock").exists()
-
-
-def test_acquire_lock_stale(tmp_path: Path) -> None:
-    """비정상 종료된 lock 파일은 제거 후 획득한다."""
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    # 존재하지 않는 PID로 lock 파일 생성
-    (feed_dir / "lock").write_text("999999999")
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-
-
-def test_acquire_lock_records_current_pid(tmp_path: Path) -> None:
-    """정상 획득 시 lock 파일에 현재 PID가 십진 문자열로 기록된다.
-
-    기존 ``write_text(str(pid))`` 와 동일한 형식이어야
-    release/다른 reader 호환이 유지된다(#2007).
-    """
-    import os
-
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-
-def test_acquire_lock_blocked_when_alive(tmp_path: Path) -> None:
-    """살아있는 프로세스(현재 PID)의 lock 보유 중에는 재획득이 차단된다.
-
-    원자성/이중 획득 차단: 현재 PID는 ``os.kill(pid, 0)`` 성공=alive 이므로
-    이미 lock 을 점유 중이면 두 번째 획득 시도는 ``False`` 이고 lock 파일도
-    보존된다(#2007/#2057).
-    """
-    import os
-
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    # 첫 번째 획득(현재 PID 점유)
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-    # 두 번째 획득 시도 → alive 로 판정되어 차단, lock 보존
-    assert FeedOrchestrator._acquire_lock(feed_dir) is False
-    assert (feed_dir / "lock").exists()
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-
-def test_acquire_lock_permission_error_is_alive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``os.kill`` PermissionError(EPERM)는 alive 로 보고 차단한다 (#2006).
-
-    EPERM 은 프로세스가 존재하나 signal 권한이 없을 때 발생한다.
-    기존엔 stale 제거 except 에 묶여 lock 을 삭제하고 획득하던 오판이었다.
-    수정 후에는 차단(``False``)하고 lock 파일을 보존해야 한다.
-    """
-    import ante.feed.pipeline.orchestrator as orch_mod
-
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    # 임의 PID 로 lock 파일 생성
-    (feed_dir / "lock").write_text("12345")
-
-    def _raise_permission(pid: int, sig: int) -> None:
-        raise PermissionError
-
-    monkeypatch.setattr(orch_mod.os, "kill", _raise_permission)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is False
-    # alive 판정 → lock 파일을 삭제하지 않고 보존
-    assert (feed_dir / "lock").exists()
-    assert (feed_dir / "lock").read_text() == "12345"
-
-
-def test_acquire_lock_stale_process_lookup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``os.kill`` ProcessLookupError(ESRCH)는 stale 로 보고 제거 후 획득한다."""
-    import os
-
-    import ante.feed.pipeline.orchestrator as orch_mod
-
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    (feed_dir / "lock").write_text("12345")
-
-    def _raise_lookup(pid: int, sig: int) -> None:
-        raise ProcessLookupError
-
-    monkeypatch.setattr(orch_mod.os, "kill", _raise_lookup)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    # stale 제거 후 현재 PID 로 재획득
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-
-def test_acquire_lock_malformed_pid(tmp_path: Path) -> None:
-    """PID 파싱이 불가능한 malformed lock 은 제거 후 획득한다."""
-    import os
-
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-
-    (feed_dir / "lock").write_text("notapid")
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-
-@pytest.mark.asyncio
-async def test_concurrent_run_blocked(
-    tmp_data_path: Path,
-    basic_config: dict,
-) -> None:
-    """동시 실행 시 두 번째 실행이 차단된다."""
-    feed_dir = tmp_data_path / ".feed"
-    import os
-
-    # 현재 프로세스 PID로 lock 파일 생성 (실행 중인 것처럼)
-    (feed_dir / "lock").write_text(str(os.getpid()))
-
-    orchestrator = FeedOrchestrator()
-    result = await orchestrator.run_backfill(tmp_data_path, basic_config)
-
-    assert any("실행 중" in str(e) for e in result.config_errors)
-
-    # lock 파일 정리
-    (feed_dir / "lock").unlink(missing_ok=True)
-
-
 # ── 파생 지표 계산 테스트 ────────────────────────────────
 
 
@@ -894,219 +746,544 @@ async def test_fundamental_written_to_store(
         assert len(symbol_dirs) > 0
 
 
-# ── Lock 값·읽기 오류 (#3174): 신호 함수는 모두 기록하는 모의 ──────────
+# ── Lock: OS 파일 잠금 (#3181·#3182) — 실제 신호를 보내지 않는다 ──────────
+#
+# 쥔 수집은 같은 프로세스의 다른 fd 로 흉내 낸다(커널 잠금은 열린 파일 기술
+# 단위라 두 fd 가 두 프로세스와 같은 판정이다). 「죽음」은 fd 닫기로 대신한다.
 
-_PID_T_OVERFLOW = 99999999999999999999
+_PID_T_OVERFLOW = "99999999999999999999"
 
 
-def _install_kill_recorder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> list[tuple[int, int]]:
-    """``os.kill`` 을 POSIX 의미를 흉내 내는 기록 모의로 바꾼다(실제 신호 없음)."""
+@pytest.fixture
+def no_kill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``os.kill`` 이 불리면 실패하는 모의(실제 신호 없음)."""
     import ante.feed.pipeline.orchestrator as orch_mod
 
-    calls: list[tuple[int, int]] = []
+    def _forbidden(pid: int, sig: int) -> None:
+        raise AssertionError(f"os.kill({pid}, {sig}) 호출 금지")
 
-    def _fake_kill(pid: int, sig: int) -> None:
-        calls.append((pid, sig))
-        if pid > 2**31 - 1:
-            raise OverflowError("signed integer is greater than maximum")
-        if pid in (0, -1):
-            return
-        raise ProcessLookupError
-
-    monkeypatch.setattr(orch_mod.os, "kill", _fake_kill)
-    return calls
+    monkeypatch.setattr(orch_mod.os, "kill", _forbidden)
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "-5"])
-def test_acquire_lock_non_positive_pid_is_broken(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
-) -> None:
-    """0·음수는 신호 확인 없이 깨진 lock 으로 보고 제거 후 획득한다."""
+def _held(fd: object) -> bool:
+    """획득 결과가 fd(정수, bool 아님)인지."""
+    return type(fd) is int
+
+
+def _hold(lock_path: Path, content: bytes | None = None) -> int:
+    """다른 수집이 잠금을 쥔 것처럼 fd 를 열어 배타 잠금을 건다."""
+    import fcntl
     import os
 
-    calls = _install_kill_recorder(monkeypatch)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if content is not None:
+        os.ftruncate(fd, 0)
+        os.write(fd, content)
+    return fd
+
+
+def _record_fds(monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[int]]:
+    """모듈의 ``os.open``·``os.close`` 를 감싸 연 fd 와 닫은 fd 를 기록한다."""
+    import os
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    opened: list[int] = []
+    closed: list[int] = []
+    real_open = os.open
+    real_close = os.close
+
+    def _open(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        fd = real_open(path, flags, mode)
+        opened.append(fd)
+        return fd
+
+    def _close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(orch_mod.os, "open", _open)
+    monkeypatch.setattr(orch_mod.os, "close", _close)
+    return opened, closed
+
+
+def test_acquire_and_release_lock(tmp_path: Path, no_kill: None) -> None:
+    """해제 뒤에도 lock 파일은 남고 다시 획득된다."""
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
-    (feed_dir / "lock").write_text(value)
 
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert calls == []
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(fd)
+    assert (feed_dir / "lock").exists()
+
+    FeedOrchestrator._release_lock(fd)
+    assert (feed_dir / "lock").exists()
+
+    again = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(again)
+    FeedOrchestrator._release_lock(again)
+
+
+def test_acquire_lock_records_current_pid(tmp_path: Path, no_kill: None) -> None:
+    """획득하면 fd 를 돌려주고 lock 파일의 값은 자기 PID(십진 문자열)다."""
+    import os
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(fd)
+    assert (feed_dir / "lock").read_text() == str(os.getpid())
+    FeedOrchestrator._release_lock(fd)
+
+
+def test_acquire_lock_blocked_when_alive(tmp_path: Path, no_kill: None) -> None:
+    """같은 프로세스가 쥔 동안 둘째 획득은 거부되고, 첫 fd 를 닫으면 획득된다."""
+    import os
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+
+    first = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(first)
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
     assert (feed_dir / "lock").read_text() == str(os.getpid())
 
-
-def test_acquire_lock_overflow_pid_is_broken(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """pid_t 를 넘는 값은 예외 없이 제거 후 획득한다."""
-    import os
-
-    calls = _install_kill_recorder(monkeypatch)
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-    (feed_dir / "lock").write_text(str(_PID_T_OVERFLOW))
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert calls == [(_PID_T_OVERFLOW, 0)]
-    assert (feed_dir / "lock").read_text() == str(os.getpid())
-
-
-def test_acquire_lock_unreadable_is_refused_and_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """lock 파일을 읽을 권한이 없으면 지우지 않고 거부한다."""
-    calls = _install_kill_recorder(monkeypatch)
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-    lock_path = feed_dir / "lock"
-    lock_path.write_text("12345")
-    original_read_bytes = Path.read_bytes
-
-    def _deny(self: Path) -> bytes:
-        if self == lock_path:
-            raise PermissionError(13, "Permission denied", str(self))
-        return original_read_bytes(self)
-
-    monkeypatch.setattr(Path, "read_bytes", _deny)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is False
-    assert calls == []
-    monkeypatch.undo()
-    assert lock_path.exists()
-    assert lock_path.read_text() == "12345"
-
-
-def test_acquire_lock_directory_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """lock 경로가 디렉터리이면 예외 없이 거부하고 디렉터리를 남긴다."""
-    calls = _install_kill_recorder(monkeypatch)
-    feed_dir = tmp_path / ".feed"
-    (feed_dir / "lock").mkdir(parents=True)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is False
-    assert calls == []
-    assert (feed_dir / "lock").is_dir()
-
-
-def test_acquire_lock_stale_unlink_failure_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """죽은 프로세스의 lock 을 지우다 실패하면 예외 없이 거부한다."""
-    calls = _install_kill_recorder(monkeypatch)
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-    lock_path = feed_dir / "lock"
-    lock_path.write_text("12345")
-
-    def _fail_unlink(self: Path, missing_ok: bool = False) -> None:
-        raise PermissionError(1, "Operation not permitted", str(self))
-
-    monkeypatch.setattr(Path, "unlink", _fail_unlink)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is False
-    assert calls == [(12345, 0)]
-    monkeypatch.undo()
-    assert lock_path.read_text() == "12345"
-
-
-def test_acquire_lock_vanished_during_read_retries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """읽는 사이에 lock 이 사라지면 재시도해 획득한다.
-
-    모의는 첫 읽기에서 파일을 실제로 지운 뒤 FileNotFoundError 를 내므로,
-    재시도의 ``O_EXCL`` 생성이 성공하는 것이 참이 나오는 유일한 이유다.
-    """
-    import os
-
-    calls = _install_kill_recorder(monkeypatch)
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-    lock_path = feed_dir / "lock"
-    lock_path.write_text("12345")
-    original_read_bytes = Path.read_bytes
-    reads: list[Path] = []
-
-    def _vanish(self: Path) -> bytes:
-        if self == lock_path:
-            reads.append(self)
-            os.unlink(self)
-            raise FileNotFoundError(2, "No such file or directory", str(self))
-        return original_read_bytes(self)
-
-    monkeypatch.setattr(Path, "read_bytes", _vanish)
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert len(reads) == 1
-    assert calls == []
-    monkeypatch.undo()
-    assert lock_path.read_text() == str(os.getpid())
+    FeedOrchestrator._release_lock(first)
+    again = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(again)
+    FeedOrchestrator._release_lock(again)
 
 
 @pytest.mark.parametrize(
-    ("exc", "expected"),
-    [(None, False), (PermissionError, False)],
+    "value",
+    [
+        "SELF",
+        "PARENT",
+        b"0",
+        b"-1",
+        b"",
+        b"notapid",
+        b"\xff\xfe",
+        _PID_T_OVERFLOW.encode(),
+    ],
 )
-def test_acquire_lock_positive_alive_or_eperm_refused_mocked(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    exc: type[BaseException] | None,
-    expected: bool,
+def test_acquire_lock_ignores_leftover_value(
+    tmp_path: Path, no_kill: None, value: str | bytes
 ) -> None:
-    """양수 PID 의 신호 확인 성공·권한 오류는 거부하고 lock 을 남긴다(모의)."""
-    import ante.feed.pipeline.orchestrator as orch_mod
-
-    calls: list[tuple[int, int]] = []
-
-    def _fake_kill(pid: int, sig: int) -> None:
-        calls.append((pid, sig))
-        if exc is not None:
-            raise exc
-
-    monkeypatch.setattr(orch_mod.os, "kill", _fake_kill)
-    feed_dir = tmp_path / ".feed"
-    feed_dir.mkdir()
-    (feed_dir / "lock").write_text("12345")
-
-    assert FeedOrchestrator._acquire_lock(feed_dir) is expected
-    assert calls == [(12345, 0)]
-    assert (feed_dir / "lock").read_text() == "12345"
-
-
-@pytest.mark.parametrize("value", ["12345", "notapid", "", "\udcff"])
-def test_acquire_lock_dead_or_malformed_removed_mocked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
-) -> None:
-    """없는 프로세스·파싱 불가·빈 파일·디코딩 불가 바이트는 제거 후 획득한다(모의)."""
+    """쥔 수집이 없으면 남은 값(자기 PID 포함)과 무관하게 신호 없이 획득한다."""
     import os
 
-    calls = _install_kill_recorder(monkeypatch)
+    if value == "SELF":
+        raw = str(os.getpid()).encode()
+    elif value == "PARENT":
+        raw = str(os.getppid()).encode()
+    else:
+        assert isinstance(value, bytes)
+        raw = value
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
-    (feed_dir / "lock").write_bytes(value.encode("utf-8", "surrogateescape"))
+    (feed_dir / "lock").write_bytes(raw)
 
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert calls == ([(12345, 0)] if value == "12345" else [])
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+
+    assert _held(fd)
     assert (feed_dir / "lock").read_text() == str(os.getpid())
+    FeedOrchestrator._release_lock(fd)
 
 
-def test_acquire_lock_dangling_symlink_is_removed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_acquire_lock_read_only_and_write_fds_block_each_other(
+    tmp_path: Path, no_kill: None
 ) -> None:
-    """가리키는 파일이 없는 심볼릭 링크 lock 은 지우고 정상 파일로 획득한다."""
+    """읽기 전용 fd 의 배타 잠금과 쓰기 fd 의 잠금은 서로 막는다."""
+    import fcntl
     import os
 
-    calls = _install_kill_recorder(monkeypatch)
     feed_dir = tmp_path / ".feed"
     feed_dir.mkdir()
     lock_path = feed_dir / "lock"
-    lock_path.symlink_to(tmp_path / "missing-target")
+    lock_path.write_bytes(b"")
 
-    assert FeedOrchestrator._acquire_lock(feed_dir) is True
-    assert calls == []
-    assert not lock_path.is_symlink()
-    assert lock_path.is_file()
-    assert lock_path.read_text() == str(os.getpid())
-    assert not (tmp_path / "missing-target").exists()
+    reader = os.open(lock_path, os.O_RDONLY)
+    try:
+        fcntl.flock(reader, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    finally:
+        os.close(reader)
+
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(fd)
+    reader = os.open(lock_path, os.O_RDONLY)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(reader, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(reader)
+        FeedOrchestrator._release_lock(fd)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_run_blocked(
+    tmp_data_path: Path,
+    basic_config: dict,
+    no_kill: None,
+) -> None:
+    """다른 fd 가 쥔 동안 run_backfill 은 거부되고 쥔 쪽 파일 바이트는 그대로다."""
+    import os
+
+    lock_path = tmp_data_path / ".feed" / "lock"
+    holder = _hold(lock_path, b"4242")
+    try:
+        orchestrator = FeedOrchestrator()
+        result = await orchestrator.run_backfill(tmp_data_path, basic_config)
+
+        assert result.config_errors == [{"error": "다른 수집 프로세스가 이미 실행 중"}]
+        assert lock_path.read_bytes() == b"4242"
+    finally:
+        os.close(holder)
+
+
+def test_acquire_lock_race_between_open_and_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """A 가 연 직후·잠그기 전에 B 가 획득하면 둘 중 정확히 하나만 fd 를 받는다."""
+    import os
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    real_open = os.open
+    started: list[bool] = []
+    inner: list[int | None] = []
+
+    def _open(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        fd = real_open(path, flags, mode)
+        if not started:
+            started.append(True)
+            inner.append(FeedOrchestrator._acquire_lock(feed_dir))
+        return fd
+
+    with monkeypatch.context() as m:
+        m.setattr(orch_mod.os, "open", _open)
+        outer = FeedOrchestrator._acquire_lock(feed_dir)
+
+    results = [outer, inner[0]]
+    assert sum(_held(r) for r in results) == 1
+    for r in results:
+        if _held(r):
+            assert isinstance(r, int)
+            FeedOrchestrator._release_lock(r)
+
+
+def test_acquire_lock_refused_after_lock_before_pid_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """A 가 잠근 뒤·PID 를 쓰기 전(빈 파일)에 B 가 획득하면 B 는 거부된다."""
+    import os
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    real_write = os.write
+    inner: list[object] = []
+
+    def _write(fd: int, data: bytes) -> int:
+        if not inner:
+            inner.append((feed_dir / "lock").read_bytes())
+            inner.append(FeedOrchestrator._acquire_lock(feed_dir))
+        return real_write(fd, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(orch_mod.os, "write", _write)
+        outer = FeedOrchestrator._acquire_lock(feed_dir)
+
+    assert inner == [b"", None]
+    assert _held(outer)
+    assert (feed_dir / "lock").read_text() == str(os.getpid())
+    assert isinstance(outer, int)
+    FeedOrchestrator._release_lock(outer)
+
+
+@pytest.mark.asyncio
+async def test_refused_run_keeps_holder_lock(
+    tmp_data_path: Path, basic_config: dict, no_kill: None
+) -> None:
+    """거부된 run_daily 뒤에도 쥔 쪽 잠금은 유지되고 파일 바이트는 그대로다."""
+    feed_dir = tmp_data_path / ".feed"
+    holder = FeedOrchestrator._acquire_lock(feed_dir)
+    assert isinstance(holder, int)
+    before = (feed_dir / "lock").read_bytes()
+    try:
+        result = await FeedOrchestrator().run_daily(tmp_data_path, basic_config)
+
+        assert result.config_errors == [{"error": "다른 수집 프로세스가 이미 실행 중"}]
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+        assert (feed_dir / "lock").read_bytes() == before
+    finally:
+        FeedOrchestrator._release_lock(holder)
+
+
+def test_release_closes_only_given_fd(tmp_path: Path, no_kill: None) -> None:
+    """같은 파일을 연 다른 fd 를 해제해도 쥔 쪽의 잠금은 풀리지 않는다."""
+    import os
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    holder = FeedOrchestrator._acquire_lock(feed_dir)
+    assert isinstance(holder, int)
+    before = (feed_dir / "lock").read_bytes()
+
+    other = os.open(feed_dir / "lock", os.O_RDONLY)
+    FeedOrchestrator._release_lock(other)
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert (feed_dir / "lock").read_bytes() == before
+    FeedOrchestrator._release_lock(holder)
+
+
+def test_acquire_lock_flock_error_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """잠금을 지원하지 않는 파일 시스템(ENOLCK)이면 예외 없이 거부하고 fd 를 닫는다."""
+    import errno
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    opened, closed = _record_fds(monkeypatch)
+
+    def _enolck(fd: int, op: int) -> None:
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(orch_mod.fcntl, "flock", _enolck)
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert len(opened) == 1
+    assert opened[0] in closed
+
+
+def test_acquire_lock_mkdir_error_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """``.feed`` 디렉터리를 만들지 못하면 예외 없이 거부한다."""
+
+    def _deny(self: Path, *args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", _deny)
+
+    assert FeedOrchestrator._acquire_lock(tmp_path / ".feed") is None
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("boom"), None])
+@pytest.mark.asyncio
+async def test_lock_released_when_runner_fails(
+    tmp_data_path: Path,
+    basic_config: dict,
+    no_kill: None,
+    exc: BaseException | None,
+) -> None:
+    """러너가 예외·취소로 끝나도 잠금이 풀려 다시 획득된다."""
+    import asyncio
+
+    raised: BaseException = exc if exc is not None else asyncio.CancelledError()
+    orchestrator = FeedOrchestrator()
+    orchestrator._daily_runner.run = AsyncMock(side_effect=raised)  # type: ignore[method-assign]
+
+    with pytest.raises(type(raised)):
+        await orchestrator.run_daily(tmp_data_path, basic_config)
+
+    fd = FeedOrchestrator._acquire_lock(tmp_data_path / ".feed")
+    assert _held(fd)
+    assert isinstance(fd, int)
+    FeedOrchestrator._release_lock(fd)
+
+
+def test_lock_fd_is_not_inheritable(tmp_path: Path, no_kill: None) -> None:
+    """잠금 fd 는 하위 프로세스에 상속되지 않는다."""
+    import os
+
+    fd = FeedOrchestrator._acquire_lock(tmp_path / ".feed")
+    assert isinstance(fd, int)
+    try:
+        assert os.get_inheritable(fd) is False
+    finally:
+        FeedOrchestrator._release_lock(fd)
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [(b"4242", "PID=4242"), (b"garbage", "PID=알 수 없음"), (b"", "PID=알 수 없음")],
+)
+def test_refusal_log_names_holder_pid(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    no_kill: None,
+    content: bytes,
+    expected: str,
+) -> None:
+    """거부 로그에 쥔 쪽의 PID 를, 값이 10진수가 아니면 「알 수 없음」을 남긴다."""
+    import logging
+    import os
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    holder = _hold(feed_dir / "lock", content)
+    try:
+        with caplog.at_level(logging.ERROR):
+            assert FeedOrchestrator._acquire_lock(feed_dir) is None
+        messages = [r.getMessage() for r in caplog.records]
+        refusal = "다른 수집 프로세스가 실행 중"
+        assert any(refusal in m and expected in m for m in messages)
+    finally:
+        os.close(holder)
+
+
+def test_acquire_lock_unwritable_file_locks_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """쓸 수 없는 기존 파일은 읽기 전용으로 잠그고 값을 바꾸지 않는다."""
+    import os
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    lock_path.write_bytes(b"12345")
+    real_open = os.open
+
+    def _open(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        if flags & os.O_RDWR:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(orch_mod.os, "open", _open)
+
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert _held(fd)
+    assert isinstance(fd, int)
+    assert lock_path.read_bytes() == b"12345"
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    FeedOrchestrator._release_lock(fd)
+
+
+def test_acquire_lock_unreadable_is_refused_and_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """쓰기로도 읽기로도 열 수 없으면 예외 없이 거부하고 파일 바이트를 남긴다."""
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    lock_path.write_bytes(b"12345")
+
+    def _deny(path, flags, mode=0o777):  # type: ignore[no-untyped-def]
+        raise PermissionError(13, "Permission denied", str(path))
+
+    with monkeypatch.context() as m:
+        m.setattr(orch_mod.os, "open", _deny)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert lock_path.read_bytes() == b"12345"
+
+
+@pytest.mark.parametrize("failing", ["ftruncate", "write"])
+def test_acquire_lock_pid_write_error_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None, failing: str
+) -> None:
+    """PID 를 쓰다 실패하면 예외 없이 거부하고 fd 를 닫는다."""
+    import errno
+
+    import ante.feed.pipeline.orchestrator as orch_mod
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+
+    def _fail(*args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as m:
+        opened, closed = _record_fds(m)
+        m.setattr(orch_mod.os, failing, _fail)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert len(opened) == 1
+    assert opened[0] in closed
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+    assert isinstance(fd, int)
+    FeedOrchestrator._release_lock(fd)
+
+
+def test_acquire_lock_directory_is_refused(tmp_path: Path, no_kill: None) -> None:
+    """lock 경로가 디렉터리이면(EISDIR) 예외 없이 거부하고 디렉터리를 남긴다."""
+    feed_dir = tmp_path / ".feed"
+    (feed_dir / "lock").mkdir(parents=True)
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert (feed_dir / "lock").is_dir()
+
+
+def test_acquire_lock_dangling_symlink_locks_target(
+    tmp_path: Path, no_kill: None
+) -> None:
+    """없는 대상을 가리키는 링크는 대상을 만들어 잠그고 링크를 남긴다."""
+    import os
+
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    target = tmp_path / "missing-target"
+    lock_path.symlink_to(target)
+
+    fd = FeedOrchestrator._acquire_lock(feed_dir)
+
+    assert _held(fd)
+    assert isinstance(fd, int)
+    assert lock_path.is_symlink()
+    assert target.read_text() == str(os.getpid())
+    FeedOrchestrator._release_lock(fd)
+
+
+def test_acquire_lock_symlink_into_missing_dir_is_refused(
+    tmp_path: Path, no_kill: None
+) -> None:
+    """대상의 디렉터리가 없는 링크는 예외 없이 거부하고 링크를 남긴다."""
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    lock_path = feed_dir / "lock"
+    lock_path.symlink_to(tmp_path / "missing-dir" / "lock")
+
+    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert lock_path.is_symlink()
+
+
+@pytest.mark.asyncio
+async def test_run_daily_treats_fd_zero_as_acquired(
+    tmp_data_path: Path,
+    basic_config: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kill: None,
+) -> None:
+    """획득이 fd 0 을 돌려줘도 run_daily 는 러너까지 진행하고 0 을 해제한다."""
+    released: list[int] = []
+    monkeypatch.setattr(
+        FeedOrchestrator, "_acquire_lock", staticmethod(lambda feed_dir: 0)
+    )
+    monkeypatch.setattr(
+        FeedOrchestrator, "_release_lock", staticmethod(released.append)
+    )
+    orchestrator = FeedOrchestrator()
+    sentinel = MagicMock(spec=CollectionResult)
+    orchestrator._daily_runner.run = AsyncMock(return_value=sentinel)  # type: ignore[method-assign]
+    monkeypatch.setattr(orchestrator, "_save_report", MagicMock())
+
+    result = await orchestrator.run_daily(tmp_data_path, basic_config)
+
+    assert result is sentinel
+    orchestrator._daily_runner.run.assert_awaited_once()
+    assert released == [0]
