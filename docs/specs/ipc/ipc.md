@@ -279,6 +279,13 @@ PID 신호 확인(신호 0)이 권한 오류를 내면 PID가 살아 있는 것�
 따라서 `STOPPED`에서의 `stop()`은 그 경로의 소켓 파일을 지우지 않는다. `stop_accepting()`만은
 상태와 관계없이 남은 listener가 있으면 닫는다.
 
+`start()`는 소켓 경로에 파일이 있으면 바인드하기 전에 접속해 본다. 접속이 성공하거나 1초 안에
+끝나지 않으면 파일을 지우지 않고 기동에 실패하고, 접속이 거부되거나 그 파일이 소켓이 아니면
+낡은 파일로 보고 지운 뒤 바인드하며, 그 밖의 접속 오류이면 파일을 지우지 않고 기동에 실패한다.
+`unlink_socket()`은 지금 그 경로의 파일이 `start()`가 바인드했을 때의 장치·inode와 같을 때만
+지우고, 이 인스턴스가 바인드한 적이 없으면 지우지 않는다. 파일을 지우지 않을 때도 상태 전이는
+지울 때와 같다.
+
 ## Handler taxonomy
 
 `CommandRegistry`는 각 등록 명령을 `CommandSpec`으로 보관하며, `is_mutating` taxonomy를
@@ -495,11 +502,11 @@ DRAINING 전이로 `draining`을 발화한다. teardown trigger 메커니즘의 
 | 메서드 | 시그니처 | 설명 |
 |--------|---------|------|
 | `__init__` | `(self, socket_path: str, service_registry: ServiceRegistry, command_registry: CommandRegistry)` | 소켓 경로와 서비스/커맨드 레지스트리 |
-| `start` | `async (self) -> None` | 소켓 서버 시작, `asyncio.start_unix_server` 사용, state를 `RUNNING`으로 전환 |
+| `start` | `async (self) -> None` | 남은 소켓 파일에 접속해 응답이 있으면 기동 실패, 낡았으면 지운 뒤 `asyncio.start_unix_server`로 시작, state를 `RUNNING`으로 전환 |
 | `stop_accepting` | `async (self) -> None` | state를 `SHUTTING_DOWN`으로 전환한 뒤 새 연결 수락 중지, 소켓 파일 유지 |
 | `stop_dispatching` | `(self) -> None` | state를 `DRAINING`으로 전환하여 active connection의 추가 dispatch를 모두 거부 |
 | `drain_connections` | `async (self, timeout: float = 5.0) -> None` | active 연결 drain 대기, timeout 시 경고 후 진행 |
-| `unlink_socket` | `(self) -> None` | 소켓 파일 삭제, state를 `STOPPED`로 전환 |
+| `unlink_socket` | `(self) -> None` | 자기가 바인드한 소켓 파일(장치·inode 일치)일 때만 삭제, state를 `STOPPED`로 전환 |
 | `stop` | `async (self) -> None` | 호환 facade: `stop_accepting()` → `stop_dispatching()` → `drain_connections()` → `unlink_socket()` |
 | `_handle_connection` | `async (self, reader, writer) -> None` | 커넥션별 요청 처리 |
 | `_dispatch` | `async (self, request: dict) -> dict` | lifecycle state/taxonomy 검사 → `CommandRegistry`에서 핸들러 조회 → 실행 → 결과 반환 |

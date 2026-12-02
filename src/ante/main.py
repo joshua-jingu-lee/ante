@@ -1,6 +1,7 @@
 """Ante - AI-Native Trading Engine entrypoint."""
 
 import asyncio
+import fcntl
 import logging
 import os
 import signal
@@ -19,6 +20,7 @@ from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
+from ante.ipc.server import socket_answers
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,67 @@ def _remove_pid_file(config: Config) -> None:
             logger.info("PID 파일 삭제: %s", path)
         except OSError:
             logger.warning("PID 파일 삭제 실패: %s", path, exc_info=True)
+
+
+def _remove_own_pid_file(config: Config) -> None:
+    """PID 파일의 값이 자기 PID일 때만 PID 파일을 정리한다."""
+    canonical = config.runtime_pid_path()
+    try:
+        recorded = canonical.read_text().strip()
+    except FileNotFoundError:
+        return
+    except OSError:
+        logger.warning("PID 파일을 읽지 못해 남겨 둔다: %s", canonical, exc_info=True)
+        return
+    if recorded != str(os.getpid()):
+        logger.warning(
+            "PID 파일의 값(%r)이 자기 PID(%d)가 아니라 남겨 둔다: %s",
+            recorded,
+            os.getpid(),
+            canonical,
+        )
+        return
+    _remove_pid_file(config)
+
+
+def _runtime_lock_path(config: Config) -> Path:
+    """PID 파일 이름에 ``.lock``을 붙인 실행 잠금 파일 경로를 반환한다."""
+    pid_path = config.runtime_pid_path()
+    return pid_path.with_name(pid_path.name + ".lock")
+
+
+def _acquire_runtime_lock(config: Config) -> int:
+    """실행 잠금을 잡아 fd를 돌려주고, 남이 쥐고 있으면 종료 코드 1로 끝낸다."""
+    path = _runtime_lock_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        logger.error("시스템이 이미 실행 중입니다 (lock=%s)", path)
+        raise SystemExit(1) from None
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _release_runtime_lock(fd: int) -> None:
+    """실행 잠금 fd를 닫아 잠금을 푼다."""
+    os.close(fd)
+
+
+async def _refuse_if_socket_answers(config: Config) -> None:
+    """소켓 경로에 응답하는 서버가 있으면 종료 코드 1로 끝낸다."""
+    socket_path = str(config.runtime_socket_path())
+    try:
+        answers = await socket_answers(socket_path)
+    except OSError:
+        return
+    if answers:
+        logger.error("시스템이 이미 실행 중입니다 (socket=%s)", socket_path)
+        raise SystemExit(1)
 
 
 def read_pid_file(config: Config | None = None) -> int | None:
@@ -2076,7 +2139,6 @@ async def _shutdown(s: Services) -> None:
     if s.ipc_server:
         await s.ipc_server.drain_connections(timeout=5.0)
         s.ipc_server.unlink_socket()
-        logger.info("IPCServer 소켓 파일 제거")
 
     logger.info("Ante 종료 완료")
 
@@ -2108,48 +2170,53 @@ async def main() -> None:
     """Main asyncio entrypoint."""
     s = Services()
     s.config = Config.load()
-
+    lock_fd = _acquire_runtime_lock(s.config)
     try:
-        _write_starting_marker(s.config)
-        _write_pid_file(s.config)
-
-        await _init_core(s)
-
-        from ante.update.checker import check_update_on_startup
-
-        asyncio.create_task(check_update_on_startup())
-
-        from ante.db.migrations import run_migrations
-
-        assert s.db is not None
-        data_path = Path(s.config.get("data.path", "data/"))
-        applied = await run_migrations(s.db, data_path=data_path)
-        if applied:
-            logger.info("DB 마이그레이션 적용: %s", ", ".join(applied))
-
+        await _refuse_if_socket_answers(s.config)
         try:
-            await _init_notification_service(s)
-            await _init_services(s)
-            await _init_account(s)
-            await _init_trading(s)
-            await _init_gateway(s)
-            await _restore_bots(s)
-            await _init_feed(s)
-            await _init_approval(s)
-            await _init_telegram_receiver(s)
-            await _notify_rules_unavailable(s)
-            await _init_ipc(s)
-        except Exception:
-            await _flush_notifications_on_startup_failure(s)
-            raise
-        if s.notification_service is not None:
-            s.notification_service.release()
-        _remove_starting_marker(s.config)
-        await _run(s)
+            _write_starting_marker(s.config)
+            _write_pid_file(s.config)
+
+            await _init_core(s)
+
+            from ante.update.checker import check_update_on_startup
+
+            asyncio.create_task(check_update_on_startup())
+
+            from ante.db.migrations import run_migrations
+
+            assert s.db is not None
+            data_path = Path(s.config.get("data.path", "data/"))
+            applied = await run_migrations(s.db, data_path=data_path)
+            if applied:
+                logger.info("DB 마이그레이션 적용: %s", ", ".join(applied))
+
+            try:
+                await _init_notification_service(s)
+                await _init_services(s)
+                await _init_account(s)
+                await _init_trading(s)
+                await _init_gateway(s)
+                await _restore_bots(s)
+                await _init_feed(s)
+                await _init_approval(s)
+                await _init_telegram_receiver(s)
+                await _notify_rules_unavailable(s)
+                await _init_ipc(s)
+            except Exception:
+                await _flush_notifications_on_startup_failure(s)
+                raise
+            if s.notification_service is not None:
+                s.notification_service.release()
+            _remove_starting_marker(s.config)
+            await _run(s)
+        finally:
+            _remove_starting_marker(s.config)
+            _remove_own_pid_file(s.config)
+            await _close_db_on_exit(s)
+
     finally:
-        _remove_starting_marker(s.config)
-        _remove_pid_file(s.config)
-        await _close_db_on_exit(s)
+        _release_runtime_lock(lock_fd)
 
 
 if __name__ == "__main__":

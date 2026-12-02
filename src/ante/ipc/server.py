@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_SOCKET_PROBE_SECONDS = 1.0
 SIGNAL_OUT_QUEUE_MAX = 512
 SIGNAL_INFLIGHT_GRACE = 2.0
 _EXPECTED_DISPATCH_REJECT_CODES = frozenset(
@@ -129,6 +131,60 @@ def _encode_signal_frame(frame: dict[str, Any]) -> bytes:
     return struct.pack("!I", len(payload)) + payload
 
 
+async def socket_answers(path: str) -> bool:
+    """소켓 경로에 접속해 듣고 있는 서버가 있는지 본다.
+
+    접속이 성공하거나 ``_SOCKET_PROBE_SECONDS`` 안에 끝나지 않으면 ``True``,
+    접속 거부·소켓 아님·파일 없음이면 ``False``다. 그 밖의 ``OSError``는
+    판정할 수 없으므로 그대로 올린다.
+    """
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_unix_connection(path), _SOCKET_PROBE_SECONDS
+        )
+    except TimeoutError:
+        return True
+    except (ConnectionRefusedError, FileNotFoundError):
+        return False
+    except OSError as exc:
+        if exc.errno == errno.ENOTSOCK:
+            return False
+        raise
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+    return True
+
+
+def _remove_stale_socket(path: Path) -> None:
+    """응답하지 않는 낡은 소켓 파일을 지운다."""
+    path.unlink(missing_ok=True)
+
+
+def _socket_file_id(path: str) -> tuple[int, int]:
+    """경로에 있는 파일의 (장치, inode)를 돌려준다."""
+    st = os.stat(path)
+    return (st.st_dev, st.st_ino)
+
+
+def _unlink_if_bound(path: str, bound_id: tuple[int, int] | None) -> bool:
+    """경로의 파일이 바인드했던 소켓과 같을 때만 지우고 지웠는지를 돌려준다."""
+    if bound_id is None:
+        return False
+    try:
+        current = _socket_file_id(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        logger.warning("IPCServer 소켓 파일을 확인하지 못해 남겨 둔다: %s", path)
+        return False
+    if current != bound_id:
+        logger.warning("IPCServer 소켓 파일이 바인드한 것과 달라 남겨 둔다: %s", path)
+        return False
+    Path(path).unlink(missing_ok=True)
+    return True
+
+
 class IPCServerState(Enum):
     """IPCServer lifecycle state. 표에 없는 전이는 상태를 바꾸지 않는다.
 
@@ -180,6 +236,7 @@ class IPCServer:
         self._server: asyncio.AbstractServer | None = None
         self._closing_server: asyncio.AbstractServer | None = None
         self._state: IPCServerState = IPCServerState.STOPPED
+        self._bound_id: tuple[int, int] | None = None
 
     @property
     def socket_path(self) -> str:
@@ -191,7 +248,7 @@ class IPCServer:
         return self._state
 
     async def start(self) -> None:
-        """서버 시작(STOPPED에서만). 기존 소켓 파일이 있으면 삭제 후 재생성.
+        """서버 시작(STOPPED에서만). 남은 소켓 파일에 응답이 있으면 실패, 낡았으면 교체.
 
         Python 3.13의 ``asyncio.start_unix_server``는 ``cleanup_socket`` 인자를
         받으며 기본값이 ``True``이다. 본 메서드는 ``cleanup_socket=False``를
@@ -206,14 +263,19 @@ class IPCServer:
         path.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(path.parent, 0o700)
 
-        if path.exists():
-            path.unlink()
+        if await socket_answers(self._socket_path):
+            raise OSError(
+                errno.EADDRINUSE,
+                f"IPC 소켓에 응답하는 서버가 있다: {self._socket_path}",
+            )
+        _remove_stale_socket(path)
 
         self._server = await asyncio.start_unix_server(
             self._handle_connection,
             path=self._socket_path,
             cleanup_socket=False,
         )
+        self._bound_id = _socket_file_id(self._socket_path)
 
         os.chmod(self._socket_path, 0o600)
 
@@ -276,17 +338,21 @@ class IPCServer:
         logger.info("IPCServer dispatch 거부 시작: %s", self._socket_path)
 
     def unlink_socket(self) -> None:
-        """소켓 파일 제거. lifecycle 마지막 단계에서 호출.
+        """자기가 바인드한 소켓 파일만 제거. lifecycle 마지막 단계에서 호출.
 
-        메서드 종료 시 state를 ``STOPPED``으로 전환한다.
+        지금 경로의 파일이 바인드 때의 장치·inode와 같을 때만 지우고, 바인드한
+        적이 없으면 지우지 않는다. 메서드 종료 시 state를 ``STOPPED``으로 전환한다.
         """
         if IPCServerState.STOPPED not in IPC_SERVER_STATE_TRANSITIONS[self._state]:
             return
-        path = Path(self._socket_path)
-        if path.exists():
-            path.unlink()
+        bound_id, self._bound_id = self._bound_id, None
+        removed = _unlink_if_bound(self._socket_path, bound_id)
         self._state = IPCServerState.STOPPED
-        logger.info("IPCServer 소켓 파일 제거: %s", self._socket_path)
+        logger.info(
+            "IPCServer 소켓 파일 %s: %s",
+            "제거" if removed else "유지",
+            self._socket_path,
+        )
 
     async def stop(self) -> None:
         """기존 호출자 호환 facade. listener close → drain → unlink.
