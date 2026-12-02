@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import click
 import pytest
@@ -107,6 +107,21 @@ def _scheduler(exc: BaseException) -> Any:
     )
 
 
+def _downstream() -> tuple[list[Any], list[Any]]:
+    build, nice, loop = MagicMock(), MagicMock(), AsyncMock()
+    patches = [
+        patch("ante.cli.commands.feed._build_orchestrator", build),
+        patch("ante.cli.commands.feed._apply_process_nice", nice),
+        patch("ante.feed.cli_scheduler.run_scheduler_loop", loop),
+    ]
+    return patches, [build, nice, loop]
+
+
+def _assert_untouched(mocks: list[Any]) -> None:
+    for mock in mocks:
+        mock.assert_not_called()
+
+
 def _expected_text(code: str, message: str) -> str:
     return f"Error: {code}: {message}\n"
 
@@ -146,7 +161,9 @@ _NOT_INIT = "DataFeed가 초기화되지 않았습니다. 먼저 실행: ante fe
     ],
 )
 def test_not_initialized(mode: str, args: list[str]) -> None:
-    result = _invoke(mode, [*args, "--data-path", _DATA], _no_nice())
+    patches, mocks = _downstream()
+    result = _invoke(mode, [*args, "--data-path", _DATA], *patches)
+    _assert_untouched(mocks)
     _check(mode, result, "NOT_INITIALIZED", _NOT_INIT)
 
 
@@ -178,16 +195,26 @@ def test_not_initialized(mode: str, args: list[str]) -> None:
 )
 def test_invalid_date_option(mode: str, args: list[str], message: str) -> None:
     _init()
-    result = _invoke(mode, [*args, "--data-path", _DATA])
+    build = MagicMock()
+    result = _invoke(
+        mode,
+        [*args, "--data-path", _DATA],
+        patch("ante.cli.commands.feed._build_orchestrator", build),
+    )
+    build.assert_not_called()
     _check(mode, result, "CLI_INVALID_DATE", message)
 
 
 @_MODES
 def test_backfill_since_in_future(mode: str) -> None:
     _init()
+    build = MagicMock()
     result = _invoke(
-        mode, ["feed", "run", "backfill", "--since", "2026-01-02", "--data-path", _DATA]
+        mode,
+        ["feed", "run", "backfill", "--since", "2026-01-02", "--data-path", _DATA],
+        patch("ante.cli.commands.feed._build_orchestrator", build),
     )
+    build.assert_not_called()
     _check(
         mode,
         result,
@@ -240,7 +267,9 @@ def test_invalid_feed_config(
     mode: str, args: list[str], config: str, code: str, message: str
 ) -> None:
     _init(config)
-    result = _invoke(mode, [*args, "--data-path", _DATA], _no_nice())
+    patches, mocks = _downstream()
+    result = _invoke(mode, [*args, "--data-path", _DATA], *patches)
+    _assert_untouched(mocks)
     _check(mode, result, code, message)
 
 
@@ -278,12 +307,14 @@ def test_start_invalid_nice_value(
     mode: str, config: str, code: str, message: str
 ) -> None:
     _init(config)
+    patches, mocks = _downstream()
     result = _invoke(
         mode,
         ["feed", "start", "--data-path", _DATA],
-        _no_nice(),
+        *patches,
         patch("ante.cli.commands.feed._apply_log_level"),
     )
+    _assert_untouched(mocks)
     _check(mode, result, code, message)
 
 

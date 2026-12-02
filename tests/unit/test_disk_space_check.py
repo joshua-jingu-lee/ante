@@ -187,6 +187,11 @@ class TestUpdateDiskSpaceIntegration:
                 return_value=(True, ""),
             ),
             patch("ante.db.backup.backup_db"),
+            patch(
+                "ante.update.executor.snapshot_dependencies",
+                return_value=Path("pip_freeze_v1.0.0.txt"),
+            ) as mock_snapshot,
+            patch("ante.update.executor.subprocess.run") as mock_subprocess_run,
             patch("ante.update.executor.pip_upgrade", return_value=True),
             patch(
                 "ante.update.executor.run_post_update_migrations",
@@ -196,5 +201,8 @@ class TestUpdateDiskSpaceIntegration:
         ):
             result = runner.invoke(cli, ["update", "-y"])
 
+        mock_snapshot.assert_called_once()
+        mock_subprocess_run.assert_not_called()
+        assert "스냅샷 저장 완료" in result.output
         assert result.exit_code == 0
         assert "업데이트 완료" in result.output

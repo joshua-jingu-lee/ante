@@ -161,7 +161,10 @@ class TestInvalidNiceRejected:
         import json
 
         data_path = _init_with_config(tmp_path, nice_value="25")
-        result, _ = _invoke_start(runner, data_path, json_fmt=True)
+        with patch("os.setpriority") as mock_sp:
+            result, mock_loop = _invoke_start(runner, data_path, json_fmt=True)
+        mock_sp.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         data = json.loads(result.output)
         assert data["status"] == "error"

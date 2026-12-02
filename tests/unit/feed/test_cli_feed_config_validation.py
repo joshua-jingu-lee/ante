@@ -344,12 +344,21 @@ class TestFeedStartCallsHelper:
     ) -> None:
         """feed start 도 진입 시 무효 log_level 을 거부한다."""
         data_path = _init_with_config(tmp_path, _config(log_level="VERBOSE"))
-        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
             mock_build.return_value = AsyncMock()
             result = runner.invoke(
                 cli,
                 ["feed", "start", "--data-path", data_path],
             )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         assert "log_level" in result.output
 
@@ -365,11 +374,20 @@ class TestFeedStartCallsHelper:
                 )
             ),
         )
-        with patch("ante.cli.commands.feed._build_orchestrator") as mock_build:
+        with (
+            patch("ante.cli.commands.feed._build_orchestrator") as mock_build,
+            patch("ante.cli.commands.feed._apply_process_nice") as mock_nice,
+            patch(
+                "ante.feed.cli_scheduler.run_scheduler_loop", new_callable=AsyncMock
+            ) as mock_loop,
+        ):
             mock_build.return_value = AsyncMock()
             result = runner.invoke(
                 cli,
                 ["feed", "start", "--data-path", data_path],
             )
+        mock_build.assert_not_called()
+        mock_nice.assert_not_called()
+        mock_loop.assert_not_called()
         assert result.exit_code != 0
         assert "blocked_days" in result.output
