@@ -146,10 +146,10 @@ class TestServerRunningBlock:
         assert data["code"] == "CLI_CONFIRMATION_REQUIRED"
         assert "--yes" in data["message"]
 
-    def test_server_running_with_yes_without_force_returns_server_running(
+    def test_server_running_with_yes_returns_server_running(
         self, runner: CliRunner
     ) -> None:
-        """서버 실행 + ``--yes`` + ``--force`` 없음 → ``UPDATE_SERVER_RUNNING``.
+        """서버 실행 + ``--yes`` → ``UPDATE_SERVER_RUNNING``.
 
         #1626 D2: server-running 에러 코드는 ``UPDATE_SERVER_RUNNING``이며
         ``code`` 가 null 이 아니어야 한다 (이전 buggy 동작은 code=null).

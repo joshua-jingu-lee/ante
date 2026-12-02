@@ -243,7 +243,7 @@ class TestUpdateFormatJsonError:
     def test_server_running_json_error_has_update_server_running_code(
         self, runner: CliRunner
     ) -> None:
-        """서버 실행 + ``--yes`` + ``--force`` 없음 → JSON ``UPDATE_SERVER_RUNNING``.
+        """서버 실행 + ``--yes`` → JSON ``UPDATE_SERVER_RUNNING``.
 
         #1626 D2: server-running JSON 에러는 ``code`` 가 null 이 아닌
         ``UPDATE_SERVER_RUNNING`` 이어야 한다 (이전 buggy 동작은 code=null).
@@ -552,10 +552,10 @@ class TestUpdateGatePrecedence:
         mock_snapshot.assert_not_called()
         mock_migrate.assert_not_called()
 
-    def test_server_running_with_yes_no_force_yields_update_server_running(
+    def test_server_running_with_yes_yields_update_server_running(
         self, runner: CliRunner
     ) -> None:
-        """서버 실행 + ``--yes`` + ``--force`` 없음 → ``UPDATE_SERVER_RUNNING``.
+        """서버 실행 + ``--yes`` → ``UPDATE_SERVER_RUNNING``.
 
         #1626 D2: 이전 buggy 동작은 ``code=null`` 이었다. 이 회귀는 code 가
         null 이 아닌 ``UPDATE_SERVER_RUNNING`` 임을 직접 단언한다. update
