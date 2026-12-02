@@ -131,6 +131,19 @@ async def _read_body(resp: Any) -> object:
         return None
 
 
+def log_failure_response(
+    log: logging.Logger, label: str, status: int, body: object, token: str
+) -> None:
+    """실패 응답의 상태·오류 설명·retry_after 원값을 봇 토큰을 가려 경고로 남긴다."""
+    description, raw, _wait = _failure_info(body)
+    message = "%s: status=%d, 설명=%s"
+    args: list[object] = [label, status, description]
+    if raw is not None:
+        message += ", retry_after=%s"
+        args.append(raw)
+    log.warning(message, *args, extra={TELEGRAM_SECRET_ATTR: token})
+
+
 class TelegramAdapter(NotificationAdapter):
     """텔레그램 봇 API 기반 알림."""
 
@@ -216,7 +229,16 @@ class TelegramAdapter(NotificationAdapter):
                 timeout=aiohttp.ClientTimeout(total=TELEGRAM_REQUEST_TIMEOUT)
             ) as session:
                 async with session.post(url, json=payload) as resp:
-                    return resp.status == 200
+                    if resp.status == 200:
+                        return True
+                    log_failure_response(
+                        logger,
+                        "텔레그램 answerCallbackQuery 실패",
+                        resp.status,
+                        await _read_body(resp),
+                        self._bot_token,
+                    )
+                    return False
         except Exception as e:
             logger.warning(
                 "answerCallbackQuery 오류: %s",
