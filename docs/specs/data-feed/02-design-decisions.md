@@ -78,7 +78,7 @@ API 키가 없으면 수집 시작 시 해당 소스를 스킵하고 리포트�
 │   ├── .env                             # API 키 저장 (ante feed config set으로 관리)
 │   ├── instruments.parquet              # 종목 메타데이터 (symbol ↔ name ↔ exchange)
 │   ├── dart_corp_codes.json             # DART 고유번호 매핑 (corp_code ↔ stock_code)
-│   ├── lock                             # 실행 중 lock (동시 실행 방지, PID 기록)
+│   ├── lock                             # 수집이 실행하는 동안 OS 파일 잠금을 거는 파일 (동시 실행 방지, 진단용 PID)
 │   ├── checkpoints/                     # 체크포인트 (소스별/데이터유형별)
 │   └── reports/                         # 수집/품질 리포트 이력
 │       └── {YYYY-MM-DDTHHMMSS}-{mode}.json  # started_at 초까지 포함(같은 날 rerun 보존)

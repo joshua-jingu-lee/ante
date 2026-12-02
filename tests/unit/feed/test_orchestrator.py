@@ -838,8 +838,13 @@ def test_acquire_lock_records_current_pid(tmp_path: Path, no_kill: None) -> None
     FeedOrchestrator._release_lock(fd)
 
 
-def test_acquire_lock_blocked_when_alive(tmp_path: Path, no_kill: None) -> None:
-    """같은 프로세스가 쥔 동안 둘째 획득은 거부되고, 첫 fd 를 닫으면 획득된다."""
+def test_acquire_lock_blocked_when_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_kill: None
+) -> None:
+    """같은 프로세스가 쥔 동안 둘째 획득은 거부되고, 첫 fd 를 닫으면 획득된다.
+
+    거부된 획득은 자기가 연 fd 를 닫는다.
+    """
     import os
 
     feed_dir = tmp_path / ".feed"
@@ -848,7 +853,11 @@ def test_acquire_lock_blocked_when_alive(tmp_path: Path, no_kill: None) -> None:
     first = FeedOrchestrator._acquire_lock(feed_dir)
     assert _held(first)
 
-    assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    with monkeypatch.context() as m:
+        opened, closed = _record_fds(m)
+        assert FeedOrchestrator._acquire_lock(feed_dir) is None
+    assert len(opened) == 1
+    assert opened[0] in closed
     assert (feed_dir / "lock").read_text() == str(os.getpid())
 
     FeedOrchestrator._release_lock(first)
@@ -1080,24 +1089,44 @@ def test_acquire_lock_mkdir_error_is_refused(
     assert FeedOrchestrator._acquire_lock(tmp_path / ".feed") is None
 
 
-@pytest.mark.parametrize("exc", [RuntimeError("boom"), None])
+@pytest.mark.parametrize("mode", ["daily", "backfill"])
+@pytest.mark.parametrize("outcome", ["ok", "error", "cancel"])
 @pytest.mark.asyncio
-async def test_lock_released_when_runner_fails(
+async def test_lock_file_kept_and_reacquired_after_run(
     tmp_data_path: Path,
     basic_config: dict,
+    monkeypatch: pytest.MonkeyPatch,
     no_kill: None,
-    exc: BaseException | None,
+    mode: str,
+    outcome: str,
 ) -> None:
-    """러너가 예외·취소로 끝나도 잠금이 풀려 다시 획득된다."""
+    """실행이 정상·예외·취소로 끝나도 lock 파일은 남고 다시 획득된다."""
     import asyncio
 
-    raised: BaseException = exc if exc is not None else asyncio.CancelledError()
     orchestrator = FeedOrchestrator()
-    orchestrator._daily_runner.run = AsyncMock(side_effect=raised)  # type: ignore[method-assign]
+    runner = (
+        orchestrator._daily_runner if mode == "daily" else orchestrator._backfill_runner
+    )
+    raised: BaseException | None = {
+        "ok": None,
+        "error": RuntimeError("boom"),
+        "cancel": asyncio.CancelledError(),
+    }[outcome]
+    if raised is None:
+        runner.run = AsyncMock(return_value=MagicMock(spec=CollectionResult))  # type: ignore[method-assign]
+    else:
+        runner.run = AsyncMock(side_effect=raised)  # type: ignore[method-assign]
+    monkeypatch.setattr(orchestrator, "_save_report", MagicMock())
+    run = orchestrator.run_daily if mode == "daily" else orchestrator.run_backfill
 
-    with pytest.raises(type(raised)):
-        await orchestrator.run_daily(tmp_data_path, basic_config)
+    if raised is None:
+        await run(tmp_data_path, basic_config)
+    else:
+        with pytest.raises(type(raised)):
+            await run(tmp_data_path, basic_config)
 
+    runner.run.assert_awaited_once()
+    assert (tmp_data_path / ".feed" / "lock").exists()
     fd = FeedOrchestrator._acquire_lock(tmp_data_path / ".feed")
     assert _held(fd)
     assert isinstance(fd, int)
