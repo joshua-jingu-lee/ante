@@ -1224,16 +1224,12 @@ async def _readiness_self_healing_loop(s: Services, targets: list[Any]) -> None:
     backoff_base = 5
     backoff_max = 60
     if s.config is not None:
-        interval = int(s.config.get("readiness.self_healing_interval_seconds", 60))
+        interval = s.config.get("readiness.self_healing_interval_seconds", 60)
         max_per_burst = int(
             s.config.get("readiness.self_healing_max_attempts_per_burst", 5)
         )
-        backoff_base = int(
-            s.config.get("readiness.self_healing_backoff_base_seconds", 5)
-        )
-        backoff_max = int(
-            s.config.get("readiness.self_healing_backoff_max_seconds", 60)
-        )
+        backoff_base = s.config.get("readiness.self_healing_backoff_base_seconds", 5)
+        backoff_max = s.config.get("readiness.self_healing_backoff_max_seconds", 60)
 
     try:
         while True:
