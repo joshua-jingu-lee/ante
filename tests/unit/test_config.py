@@ -406,6 +406,108 @@ class TestSiblingIntervalValidate:
         )
 
 
+_PATH_KEYS = ["data.path", "runtime.socket_path"]
+
+
+def _type_error(key: str) -> str:
+    return f"Invalid type for {key}: expected str"
+
+
+class TestPathKeyTypeValidate:
+    """경로 설정의 값이 있을 때 문자열인지 검사 (Refs #3196)."""
+
+    @pytest.mark.parametrize("key", _PATH_KEYS)
+    @pytest.mark.parametrize(
+        "value", [5, 1.5, True, False, {}, [], {"a": "b"}, ["x"]], ids=repr
+    )
+    def test_rejects_non_str(self, key: str, value: object) -> None:
+        """문자열이 아니면 ConfigError로 거부한다."""
+        message = _validation_message(_static_for(key, value))
+        assert message is not None
+        assert _type_error(key) in message
+
+    @pytest.mark.parametrize("key", _PATH_KEYS)
+    @pytest.mark.parametrize(
+        "value", ["data", "", "/abs/path", "run/x.sock", None], ids=repr
+    )
+    def test_accepts_str_or_none(self, key: str, value: object) -> None:
+        """문자열(빈 문자열 포함)과 None은 통과한다."""
+        assert _validation_message(_static_for(key, value)) is None
+
+    @pytest.mark.parametrize("key", _PATH_KEYS)
+    def test_missing_key_passes(self, key: str) -> None:
+        """키·절이 없으면 기본값으로 통과한다."""
+        section = key.split(".")[0]
+        assert _validation_message({}) is None
+        assert _validation_message({section: {}}) is None
+
+    @pytest.mark.parametrize(
+        ("section", "line", "key"),
+        [
+            ("data", "path = 5", "data.path"),
+            ("data", "path = true", "data.path"),
+            ("data", "path = 2026-01-01", "data.path"),
+            ("runtime", "socket_path = 5", "runtime.socket_path"),
+            ("runtime", "socket_path = true", "runtime.socket_path"),
+            ("runtime", "socket_path = [1]", "runtime.socket_path"),
+        ],
+    )
+    def test_rejects_from_toml(
+        self, tmp_path: Path, section: str, line: str, key: str
+    ) -> None:
+        """TOML이 실제로 내는 비문자열 값도 거부한다."""
+        (tmp_path / "system.toml").write_text(f"[{section}]\n{line}\n")
+        config = Config.load(config_dir=tmp_path)
+        with pytest.raises(ConfigError) as exc_info:
+            config.validate()
+        assert _type_error(key) in str(exc_info.value)
+
+    def test_parquet_base_path_check_kept(self) -> None:
+        """쓰이지 않는 parquet.base_path의 타입 검사는 남는다."""
+        message = _validation_message({"parquet": {"base_path": 5}})
+        assert message == (
+            "Configuration validation failed:\n"
+            "  - Invalid type for parquet.base_path: expected str"
+        )
+        assert _validation_message({"parquet": {"base_path": "/elsewhere"}}) is None
+
+    def test_db_path_message_unchanged(self) -> None:
+        """db.path의 오류 문구는 글자 그대로다."""
+        message = _validation_message({"db": {"path": 5}})
+        assert message == (
+            "Configuration validation failed:\n"
+            "  - Invalid type for db.path: expected str"
+        )
+
+    def test_path_and_interval_errors_collect_into_one(self) -> None:
+        """경로 오류와 주기 오류가 한 ConfigError에 모인다."""
+        static = {
+            "db": {"path": 1},
+            "data": {"path": 5},
+            "runtime": {"socket_path": True},
+            "treasury": {"sync_interval_seconds": 0},
+        }
+        message = _validation_message(static)
+        assert message is not None
+        for key in ["db.path", *_PATH_KEYS]:
+            assert _type_error(key) in message
+        assert _SYNC_INTERVAL_ERROR in message
+
+    def test_shipped_configs_pass(self) -> None:
+        """예제 설정과 ante init 템플릿은 검사를 지난다."""
+        import tomllib
+
+        from ante.cli.commands.init import SYSTEM_TOML_TEMPLATE
+
+        example = Path(__file__).resolve().parents[2] / "config" / "system.toml.example"
+        templates = [
+            example.read_text(encoding="utf-8"),
+            SYSTEM_TOML_TEMPLATE.format(db_path="db/ante.db"),
+        ]
+        for text in templates:
+            Config(static=tomllib.loads(text), secrets={}).validate()
+
+
 # ── path-like 정규화 (Refs #1158) ─────────────────
 
 
