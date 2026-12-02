@@ -27,11 +27,18 @@ logger = logging.getLogger(__name__)
 _LEGACY_PID_FALLBACK = Path("db/ante.pid")
 
 
+def _write_own_pid_nofollow(path: Path) -> None:
+    """링크를 따라가지 않고 ``path``를 비운 뒤 자기 PID를 쓴다."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o666)
+    with os.fdopen(fd, "w") as f:
+        f.write(str(os.getpid()))
+
+
 def _write_pid_file(config: Config) -> None:
     """PID 파일을 ``config.runtime_pid_path()`` canonical 위치에 기록한다."""
     path = config.runtime_pid_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(str(os.getpid()))
+    _write_own_pid_nofollow(path)
     logger.info("PID 파일 기록: %s (pid=%d)", path, os.getpid())
 
 
@@ -44,7 +51,7 @@ def _write_starting_marker(config: Config) -> None:
     """booting marker에 현재 PID를 기록한다."""
     path = _starting_marker_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(str(os.getpid()))
+    _write_own_pid_nofollow(path)
     logger.info("Booting marker 기록: %s (pid=%d)", path, os.getpid())
 
 
@@ -2169,8 +2176,8 @@ async def main() -> None:
     lock_fd = _acquire_runtime_lock(s.config)
     try:
         await _refuse_if_socket_answers(s.config)
+        _write_starting_marker(s.config)
         try:
-            _write_starting_marker(s.config)
             _write_pid_file(s.config)
 
             await _init_core(s)
