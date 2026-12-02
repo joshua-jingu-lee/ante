@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
 import os
 from datetime import UTC, date, timedelta, timezone
@@ -97,7 +98,8 @@ class FeedOrchestrator:
                 config_errors=[coded_date_error],
             )
 
-        if not self._acquire_lock(feed_dir):
+        lock_fd = self._acquire_lock(feed_dir)
+        if lock_fd is None:
             return _make_result(
                 "backfill",
                 started_at,
@@ -117,7 +119,7 @@ class FeedOrchestrator:
             self._save_report(data_path, feed_dir, result, "backfill")
             return result
         finally:
-            self._release_lock(feed_dir)
+            self._release_lock(lock_fd)
 
     async def run_daily(
         self,
@@ -134,7 +136,8 @@ class FeedOrchestrator:
         feed_dir = data_path / ".feed"
         started_at = clock.now(UTC)
 
-        if not self._acquire_lock(feed_dir):
+        lock_fd = self._acquire_lock(feed_dir)
+        if lock_fd is None:
             return _make_result(
                 "daily",
                 started_at,
@@ -153,7 +156,7 @@ class FeedOrchestrator:
             self._save_report(data_path, feed_dir, result, "daily")
             return result
         finally:
-            self._release_lock(feed_dir)
+            self._release_lock(lock_fd)
 
     @staticmethod
     def _is_blocked_day(config: dict[str, Any], target_date: str) -> bool:
@@ -198,88 +201,39 @@ class FeedOrchestrator:
         )
 
     @staticmethod
-    def _acquire_lock(feed_dir: Path) -> bool:
-        """Lock 파일을 원자적으로 생성하여 동시 실행을 방지한다."""
+    def _acquire_lock(feed_dir: Path) -> int | None:
+        """Lock 파일에 배타 OS 파일 잠금을 걸어 fd를, 잡지 못하면 None을 돌려준다."""
         lock_path = feed_dir / LOCK_FILE
-        feed_dir.mkdir(parents=True, exist_ok=True)
-
-        for _ in range(3):
+        try:
+            feed_dir.mkdir(parents=True, exist_ok=True)
+            fd, writable = _open_lock(lock_path)
+        except OSError as exc:
+            _log_lock_failure(lock_path, exc)
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.error("다른 수집 프로세스가 실행 중 (PID=%s)", _holder_pid(fd))
+            os.close(fd)
+            return None
+        except OSError as exc:
+            os.close(fd)
+            _log_lock_failure(lock_path, exc)
+            return None
+        if writable:
             try:
-                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            except FileExistsError:
-                if not FeedOrchestrator._clear_stale_lock(lock_path):
-                    return False
-                continue
-            else:
-                try:
-                    os.write(fd, str(os.getpid()).encode())
-                finally:
-                    os.close(fd)
-                return True
-
-        logger.error("lock 획득 실패(반복 race)")
-        return False
+                os.ftruncate(fd, 0)
+                os.write(fd, str(os.getpid()).encode())
+            except OSError as exc:
+                os.close(fd)
+                _log_lock_failure(lock_path, exc)
+                return None
+        return fd
 
     @staticmethod
-    def _clear_stale_lock(lock_path: Path) -> bool:
-        """보유 프로세스가 없는 lock을 지우면 True, 거부해야 하면 False."""
-        try:
-            raw = lock_path.read_bytes()
-        except FileNotFoundError:
-            if os.path.lexists(lock_path):
-                logger.warning(
-                    "lock이 없는 대상을 가리킴(%s), 제거 후 재시도", lock_path
-                )
-                return FeedOrchestrator._remove_lock(lock_path)
-            return True
-        except OSError as exc:
-            logger.error(
-                "lock 파일을 읽을 수 없음(%s): %s — 보유 프로세스가 없으면 직접 제거",
-                lock_path,
-                exc,
-            )
-            return False
-        try:
-            pid = int(raw.strip())
-        except ValueError:
-            logger.warning("비정상 lock 파일(PID 파싱 불가), 제거 후 재시도")
-            return FeedOrchestrator._remove_lock(lock_path)
-        if pid <= 0:
-            logger.warning("비정상 lock 파일(PID=%d), 제거 후 재시도", pid)
-            return FeedOrchestrator._remove_lock(lock_path)
-        try:
-            os.kill(pid, 0)
-        except (ProcessLookupError, OverflowError):
-            logger.warning("stale lock 감지(PID=%d 없음), 제거 후 재시도", pid)
-            return FeedOrchestrator._remove_lock(lock_path)
-        except PermissionError:
-            logger.error("다른 수집 프로세스가 실행 중 (PID=%d, signal 권한 없음)", pid)
-            return False
-        except OSError as exc:
-            logger.error("lock 보유 프로세스를 확인할 수 없음 (PID=%d): %s", pid, exc)
-            return False
-        logger.error("다른 수집 프로세스가 실행 중 (PID=%d)", pid)
-        return False
-
-    @staticmethod
-    def _remove_lock(lock_path: Path) -> bool:
-        """깨진 lock을 지우고, 지우지 못하면 로그를 남기고 False."""
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.error(
-                "lock 파일을 제거할 수 없음(%s): %s — 보유 프로세스가 없으면 직접 제거",
-                lock_path,
-                exc,
-            )
-            return False
-        return True
-
-    @staticmethod
-    def _release_lock(feed_dir: Path) -> None:
-        """Lock 파일을 제거한다."""
-        lock_path = feed_dir / LOCK_FILE
-        lock_path.unlink(missing_ok=True)
+    def _release_lock(fd: int) -> None:
+        """잠금 fd를 닫아 잠금을 푼다(lock 파일은 남긴다)."""
+        os.close(fd)
 
     def _save_report(
         self,
@@ -292,3 +246,29 @@ class FeedOrchestrator:
         generator = self._report_generator or ReportGenerator(feed_dir)
         report = generator.generate(result)
         generator.save(data_path, report, mode)
+
+
+def _open_lock(lock_path: Path) -> tuple[int, bool]:
+    """Lock 파일을 쓰기로, 쓸 권한이 없으면 읽기 전용으로 연다."""
+    try:
+        return os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644), True
+    except PermissionError:
+        return os.open(lock_path, os.O_RDONLY), False
+
+
+def _holder_pid(fd: int) -> str:
+    """잠금 파일의 PID를, 10진수가 아니거나 읽지 못하면 「알 수 없음」을 돌려준다."""
+    try:
+        raw = os.pread(fd, 32, 0).strip()
+    except OSError:
+        return "알 수 없음"
+    return raw.decode() if raw.isdigit() else "알 수 없음"
+
+
+def _log_lock_failure(lock_path: Path, exc: OSError) -> None:
+    """Lock을 열거나 잠그거나 PID를 쓰지 못한 원인을 남긴다."""
+    logger.error(
+        "lock 파일을 열거나 잠글 수 없음(%s): %s — 권한과 파일 시스템을 확인",
+        lock_path,
+        exc,
+    )
