@@ -239,7 +239,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 | `get` | key: str, default: Any | Any | 정적 설정 조회. 점(.) 구분자로 중첩 접근 |
 | `resolve_path` | key: str, default: str \| None = None | Path | path-like 정적 설정을 `config_dir` 기준의 절대 경로로 정규화 |
 | `secret` | key: str | str | 비밀값 조회. 환경변수 우선, 없으면 .env. 미존재 시 ConfigError |
-| `validate` | — | None | 정적 설정의 타입·값 검증 (Fail-fast) |
+| `validate` | — | None | 경로·주기 설정의 타입·값 검증 (Fail-fast) |
 
 ### resolve_config_dir()
 
@@ -289,7 +289,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 `reconcile.interval_seconds`는 대사가 켜져 있을 때만 같은 규칙으로 검사한다. `[reconcile]`이 표가 아니면 빈 표로 보고, `reconcile.enabled`는 값의 참거짓으로 판정하며 키가 없으면 켜짐이다(문자열 `"false"`도 켜짐). 키가 없으면 기본값 `1800`이다.
 
 **근거**:
-- 시작 시 전체 검증으로 런타임 에러 방지
+- 시작 시 검증으로 런타임 에러 방지
 - Pydantic Settings 도입은 현재 불필요 (설정 항목이 적고, 의존성 추가 대비 이점 부족)
 - 향후 설정 항목이 크게 늘어나면 Pydantic 전환 검토
 
