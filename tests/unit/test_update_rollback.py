@@ -378,7 +378,8 @@ class TestUpdateMigrationFailureServerRunning:
         assert mock_rollback.call_args[0][1] is None
         assert "롤백 완료" not in result.output
         assert "DB를 복원하지 않았습니다" in result.output
-        assert "pip install ante==1.0.0" in result.output
+        assert "패키지는 1.0.0으로 되돌렸습니다" in result.output
+        assert "pip install ante==1.0.0" not in result.output
         assert "  cp " in result.output
 
     @pytest.mark.parametrize("state", sorted(_SERVER_STATES))
