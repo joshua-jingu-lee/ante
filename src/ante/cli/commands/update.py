@@ -78,6 +78,42 @@ def check_server_running() -> bool:
     return is_pid_running(pid, kill=os.kill)
 
 
+def _manual_recovery_text(
+    current: str,
+    rolled_back: bool,
+    server_running: bool,
+    unknown: Exception | None,
+    snapshot_path: Path | None,
+    backup_path: Path,
+    db_path: Path,
+) -> str:
+    """마이그레이션 실패 뒤의 수동 복구 안내를 패키지·DB의 실제 결과대로 고른다."""
+    head = (
+        "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:"
+        if server_running
+        else "자동 롤백 실패. 수동 복구 필요:"
+    )
+    if unknown is not None:
+        head = (
+            f"서버 실행 여부를 확인할 수 없어({type(unknown).__name__}: "
+            f"{unknown}) DB를 복원하지 않았습니다. "
+            "서버가 멈춘 것을 확인한 뒤 수동 복구:"
+        )
+    package_hint = [f"  pip install ante=={current}"]
+    if server_running and rolled_back:
+        head = f"패키지는 {current}으로 되돌렸습니다. {head}"
+        package_hint = []
+    elif server_running:
+        head = (
+            f"패키지를 {current}으로 되돌리지 못했습니다"
+            f"(새 버전이 남아 있을 수 있습니다). {head}"
+        )
+    snapshot_hint = [f"  pip install -r {snapshot_path}"] if snapshot_path else []
+    return "\n".join(
+        [head, *package_hint, *snapshot_hint, f"  cp {backup_path} {db_path}"]
+    )
+
+
 @click.command()
 @click.option("--check", is_flag=True, help="업데이트 가능 여부만 확인")
 @click.option(
@@ -228,23 +264,17 @@ def update(
                 if snapshot_path:
                     click.echo(f"의존성 복원: pip install -r {snapshot_path}")
             raise UpdateMigrationFailedError("마이그레이션 실패. 롤백 완료.")
-        restore_hint = f"  pip install ante=={current}"
-        if snapshot_path:
-            restore_hint += f"\n  pip install -r {snapshot_path}"
-        manual_head = (
-            "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:"
-            if server_running
-            else "자동 롤백 실패. 수동 복구 필요:"
-        )
-        if unknown is not None:
-            manual_head = (
-                f"서버 실행 여부를 확인할 수 없어({type(unknown).__name__}: "
-                f"{unknown}) DB를 복원하지 않았습니다. "
-                "서버가 멈춘 것을 확인한 뒤 수동 복구:"
-            )
         if not fmt.is_json:
             click.echo(
-                f"{manual_head}\n{restore_hint}\n  cp {backup_path} {db_path}",
+                _manual_recovery_text(
+                    current,
+                    rolled_back,
+                    server_running,
+                    unknown,
+                    snapshot_path,
+                    backup_path,
+                    db_path,
+                ),
                 err=True,
             )
         raise UpdateRollbackFailedError("마이그레이션 실패. 자동 롤백 실패.")
