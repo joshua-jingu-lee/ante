@@ -538,13 +538,15 @@ def test_system_stop_process_not_found() -> None:
     message = "프로세스가 존재하지 않습니다 (pid=4242). PID 파일을 정리했습니다."
     for mode in ("json", "text"):
         remove = patch("ante.main._remove_pid_file")
-        with remove as mock_remove:
+        kill = patch("ante.cli.commands.system.os.kill")
+        with remove as mock_remove, kill as mock_kill:
             result = _invoke(
                 ["--format", mode, "system", "stop"],
                 _static_config(),
                 _pid(4242),
                 _alive(False),
             )
+        mock_kill.assert_not_called()
         mock_remove.assert_called_once()
         if mode == "json":
             _assert_json(result, _envelope("PROCESS_NOT_FOUND", message))
@@ -762,7 +764,32 @@ def test_update_confirmation_required() -> None:
         "업데이트 실행에는 --yes가 필요합니다 (현재 0.6.1). 재실행: ante update --yes"
     )
     for mode in ("json", "text"):
-        result = _invoke(["update", "--format", mode], *_versions("0.7.0"))
+        latest = MagicMock(return_value="0.7.0")
+        side_effects = {
+            "ante.cli.commands.update.check_server_running": MagicMock(
+                return_value=False
+            ),
+            "ante.cli.commands.update.check_disk_space": MagicMock(
+                return_value=(True, "")
+            ),
+            "ante.db.backup.backup_db": MagicMock(),
+            "ante.update.executor.snapshot_dependencies": MagicMock(return_value=None),
+            "ante.update.executor.pip_upgrade": MagicMock(return_value=True),
+            "ante.update.executor.run_post_update_migrations": MagicMock(
+                return_value=True
+            ),
+            "ante.update.executor.rollback_update": MagicMock(return_value=True),
+        }
+        result = _invoke(
+            ["update", "--format", mode],
+            patch("ante.update.checker.get_current_version", return_value="0.6.1"),
+            patch("ante.update.checker.get_latest_version", latest),
+            *_paths(),
+            *(patch(target, mock) for target, mock in side_effects.items()),
+        )
+        latest.assert_not_called()
+        for target, mock in side_effects.items():
+            assert not mock.called, f"{target} called after the refusal"
         if mode == "json":
             _assert_json(result, _envelope("CLI_CONFIRMATION_REQUIRED", message))
         else:
