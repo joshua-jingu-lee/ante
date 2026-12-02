@@ -185,7 +185,7 @@ class TestCommandsUnderPermissionError:
         assert (config_dir / "run" / "ante.pid").read_text() == str(_PID)
         assert kill.call_args_list[-1].args == (_PID, signal.SIGTERM)
 
-    def test_update_refuses_without_force(
+    def test_update_refuses_when_server_running_under_eperm(
         self, config_dir: Path, runner: CliRunner
     ) -> None:
         with (
