@@ -284,6 +284,7 @@ ante account set-credentials <account_id> \
 ante account delete <account_id> --yes
 ante bot remove <bot_id> --yes
 ante member revoke <member_id> --yes
+ante data delete <dataset_id> --yes
 ```
 
 `--yes` 누락 시 `CLI_CONFIRMATION_REQUIRED`로 실패한다.
