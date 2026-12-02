@@ -71,6 +71,7 @@ CLI 코드에서 다음 API 사용을 금지한다.
 | `ante bot remove <bot_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
 | `ante member revoke <member_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
 | `ante update [실제 실행]` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
+| `ante data delete <dataset_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
 
 `ante update --check`는 PyPI 버전 조회만 수행하는 dry-run이므로 `--yes`가 필요하지 않다.
 
