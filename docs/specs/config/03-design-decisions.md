@@ -283,6 +283,10 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 `treasury.sync_interval_seconds`가 불리언이 아닌 유한한 양수(정수·실수)가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `300`이다.
 
+`readiness.self_healing_interval_seconds`·`readiness.self_healing_backoff_base_seconds`·`readiness.self_healing_backoff_max_seconds`도 같은 규칙이다. 키가 없으면 기본값 `60`·`5`·`60`이다. `readiness.self_healing_max_attempts_per_burst`는 불리언이 아닌 양의 정수가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `5`다.
+
+`reconcile.interval_seconds`는 대사가 켜져 있을 때만 같은 규칙으로 검사한다. `[reconcile]`이 표가 아니면 빈 표로 보고, `reconcile.enabled`는 값의 참거짓으로 판정하며 키가 없으면 켜짐이다(문자열 `"false"`도 켜짐). 키가 없으면 기본값 `1800`이다.
+
 **근거**:
 - 시작 시 전체 검증으로 런타임 에러 방지
 - Pydantic Settings 도입은 현재 불필요 (설정 항목이 적고, 의존성 추가 대비 이점 부족)
@@ -317,6 +321,10 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 | `broker.timeout.query` | `5` |
 | `broker.timeout.auth` | `10` |
 | `treasury.sync_interval_seconds` | `300` |
+| `readiness.self_healing_interval_seconds` | `60` |
+| `readiness.self_healing_backoff_base_seconds` | `5` |
+| `readiness.self_healing_backoff_max_seconds` | `60` |
+| `readiness.self_healing_max_attempts_per_burst` | `5` |
 | `notification.telegram_enabled` | `"true"` |
 | `notification.min_level` | `"info"` |
 
