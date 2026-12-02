@@ -26,6 +26,29 @@ def _is_positive_finite_number(value: object) -> bool:
     return math.isfinite(number) and number > 0
 
 
+def _is_positive_int(value: object) -> bool:
+    """불리언이 아닌 양의 정수인지 판정한다."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+_POSITIVE_NUMBER_KEYS = (
+    "treasury.sync_interval_seconds",
+    "readiness.self_healing_interval_seconds",
+    "readiness.self_healing_backoff_base_seconds",
+    "readiness.self_healing_backoff_max_seconds",
+)
+_POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
+
+
+def _reconcile_interval(section: object) -> tuple[bool, object]:
+    """대사가 켜져 있는지와 대사 주기를 기동 경로와 같은 판정으로 돌려준다."""
+    if not isinstance(section, dict):
+        section = {}
+    if not section.get("enabled", True):
+        return False, None
+    return True, section.get("interval_seconds", 1800)
+
+
 def _load_toml(path: Path) -> dict[str, Any]:
     """TOML 파일 로드. 파일 없으면 빈 dict 반환."""
     if not path.exists():
@@ -210,6 +233,27 @@ class Config:
             raise ConfigError(f"Secret not found: {key}")
         return value
 
+    def _interval_errors(self) -> list[str]:
+        """백그라운드 루프의 주기·횟수 설정에서 불량 값의 오류 문구를 모은다."""
+        number = "positive finite number"
+        checks = [
+            (key, _is_positive_finite_number(self.get(key)), number)
+            for key in _POSITIVE_NUMBER_KEYS
+        ]
+        checks += [
+            (key, _is_positive_int(self.get(key)), "positive integer")
+            for key in _POSITIVE_INT_KEYS
+        ]
+        enabled, interval = _reconcile_interval(self.get("reconcile", {}))
+        if enabled:
+            valid = _is_positive_finite_number(interval)
+            checks.append(("reconcile.interval_seconds", valid, number))
+        return [
+            f"Invalid value for {key}: expected {expected}"
+            for key, ok, expected in checks
+            if not ok
+        ]
+
     def validate(self) -> None:
         """필수 설정 존재 여부 및 타입 검증. 시스템 시작 시 호출."""
         errors: list[str] = []
@@ -227,11 +271,7 @@ class Config:
                     f"Invalid type for {key}: expected {expected_type.__name__}"
                 )
 
-        if not _is_positive_finite_number(self.get("treasury.sync_interval_seconds")):
-            errors.append(
-                "Invalid value for treasury.sync_interval_seconds: "
-                "expected positive finite number"
-            )
+        errors.extend(self._interval_errors())
 
         if errors:
             raise ConfigError(
