@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from pathlib import Path
@@ -20,6 +21,8 @@ from ante.contracts.cli_errors import (
     UpdateRollbackFailedError,
     UpdateServerRunningError,
 )
+
+logger = logging.getLogger(__name__)
 
 _MIN_FREE_MB = 100
 
@@ -211,7 +214,12 @@ def update(
         if not fmt.is_json:
             click.echo("마이그레이션 실패. 자동 롤백 시도 중...", err=True)
         backup_path = db_path.parent / f"{db_path.name}.bak.v{current}"
-        server_running = check_server_running()
+        unknown: Exception | None = None
+        try:
+            server_running = check_server_running()
+        except Exception as exc:
+            logger.debug("롤백 전 서버 실행 판정 실패", exc_info=True)
+            server_running, unknown = True, exc
         restore_from = None if server_running else backup_path
         rolled_back = rollback_update(current, restore_from, str(db_path))
         if rolled_back and not server_running:
@@ -228,6 +236,12 @@ def update(
             if server_running
             else "자동 롤백 실패. 수동 복구 필요:"
         )
+        if unknown is not None:
+            manual_head = (
+                f"서버 실행 여부를 확인할 수 없어({type(unknown).__name__}: "
+                f"{unknown}) DB를 복원하지 않았습니다. "
+                "서버가 멈춘 것을 확인한 뒤 수동 복구:"
+            )
         if not fmt.is_json:
             click.echo(
                 f"{manual_head}\n{restore_hint}\n  cp {backup_path} {db_path}",
