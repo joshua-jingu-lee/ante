@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
 from pathlib import Path
 
@@ -108,11 +109,15 @@ def _manual_recovery_text(
             f"패키지를 이전 버전({current})으로 되돌리지 못했습니다"
             f"(새 버전이 남아 있을 수 있습니다). {head}"
         )
-    snapshot_hint = [f"  pip install -r {snapshot_path}"] if snapshot_path else []
+    db = shlex.quote(str(db_path))
+    wal, shm = shlex.quote(f"{db_path}-wal"), shlex.quote(f"{db_path}-shm")
+    snapshot_hint = (
+        [f"  pip install -r {shlex.quote(str(snapshot_path))}"] if snapshot_path else []
+    )
     db_hint = (
-        [f"  rm -f {db_path}-wal {db_path}-shm", f"  cp {backup_path} {db_path}"]
+        [f"  rm -f {wal} {shm}", f"  cp {shlex.quote(str(backup_path))} {db}"]
         if backup_path is not None
-        else [f"  rm -f {db_path} {db_path}-wal {db_path}-shm"]
+        else [f"  rm -f {db} {wal} {shm}"]
     )
     return "\n".join([head, *package_hint, *snapshot_hint, *db_hint])
 
@@ -281,7 +286,9 @@ def update(
             if not fmt.is_json:
                 click.echo(f"롤백 완료: 이전 버전({current})으로 복원됨")
                 if snapshot_path:
-                    click.echo(f"의존성 복원: pip install -r {snapshot_path}")
+                    click.echo(
+                        f"의존성 복원: pip install -r {shlex.quote(str(snapshot_path))}"
+                    )
             raise UpdateMigrationFailedError("마이그레이션 실패. 롤백 완료.")
         if not fmt.is_json:
             click.echo(
