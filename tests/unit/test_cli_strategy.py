@@ -930,7 +930,7 @@ class TestStrategyPerformance:
     # ── read-family follow-up: provided invalid account_id ingress 거부 ──
     # (#1657, cli_strategy_performance_invalid_account_id)
     #
-    # docs/specs/account/14-account-id-contract.md L295: ``ante strategy
+    # docs/specs/account/14-account-id-contract.md §결정표: ``ante strategy
     # performance <name> --account-id <id>`` = read-family follow-up,
     # 목표 에러코드 = ``VALIDATION_ERROR``. provided invalid account_id
     # (``default``/``""``/패턴 위반)가 ``SELECT 1 FROM accounts`` 존재

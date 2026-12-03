@@ -8,7 +8,7 @@ account-scoped **non-broker mutating IPC** CLI 표면 —
 ``treasury deallocate <bot_id> <amount> --account <id>``,
 ``bot create --account <id>`` — 이 제공된 runtime-invalid ``account_id``
 (``"default"``/패턴 위반/``""``)를 ``docs/specs/account/14-account-id-contract.md``
-E row(L249) "Runtime invalid (어떤 시점에도 거부)" 계약대로
+§분류 bucket 의 E 행 · §Runtime invalid (어떤 시점에도 거부) 계약대로
 ``ipc_send``(→ ``_handle_treasury_allocate``/``_handle_treasury_deallocate``/
 ``_handle_bot_create``) **이전** ingress 에서 거부하지 않고
 ``ipc_send``→``InvalidAccountIdError``(non-Click ``AccountError``) 미catch

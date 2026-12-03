@@ -944,10 +944,10 @@ class TestHandleBrokerReconcileAccountLevel:
 class TestHandleBrokerReconcileConditionalAudit:
     """``broker.reconcile`` 의 handler-level 조건부 audit (#2109).
 
-    audit 원칙은 **상태변경만 기록**(audit.md:122 → action ``broker.reconcile``,
-    resource ``account:{account_id}``). 따라서 ``--fix`` intent 만으로는 부족하고,
-    실제 correction(1봇 + ``adjustments`` 비어있지 않음) 이 발생한 경우에만
-    ``svc.audit_logger.log`` 가 1회 발화한다.
+    audit 원칙은 **상태변경만 기록**(audit.md §기록 원칙·§CLI/IPC 기록 대상
+    → action ``broker.reconcile``, resource ``account:{account_id}``). 따라서
+    ``--fix`` intent 만으로는 부족하고, 실제 correction(1봇 + ``adjustments``
+    비어있지 않음) 이 발생한 경우에만 ``svc.audit_logger.log`` 가 1회 발화한다.
 
     ``register`` 에 ``audit_action`` 을 부여하지 않으므로 ``_dispatch`` wrapper 의
     무조건 auto-fire 는 일어나지 않고, 조건부 발화 책임은 handler 가 소유한다
@@ -1501,13 +1501,14 @@ class TestRegisteredCommandsMetadataCompleteness:
         (9→10 commands).
 
         Refs #2111: ``bot.signal_key.rotate`` 가 audit_action 부여
-        (action="bot.signal_key.rotate", audit.md:121 SSOT) (10→11 commands).
+        (action="bot.signal_key.rotate", audit.md §CLI/IPC 기록 대상 SSOT)
+        (10→11 commands).
 
         Refs #2110: audit.md 가 audit 대상으로 정의했으나 누락돼 있던 상태변경
         명령 7개에 audit_action wiring (11→18 commands):
         ``system.halt`` / ``system.clear_halt`` / ``bot.create`` /
         ``bot.remove``(action ``bot.delete``) / ``approval.approve`` /
-        ``approval.reject`` / ``approval.cancel`` — audit.md:112-120 SSOT.
+        ``approval.reject`` / ``approval.cancel`` — audit.md §CLI/IPC 기록 대상 SSOT.
 
         Refs #2113: member admin mutation 8건이 audit_action 부여
         (18→26 commands): ``member.register`` / ``member.set_emoji`` /

@@ -2,9 +2,10 @@
 
 `backtest run` 이 ``--symbols``/``--timeframe`` 를 생략하면 ``StrategyMeta.symbols``/
 ``StrategyMeta.timeframe`` 로 fallback 하지 않아, 종목을 가진 전략도 데이터셋
-0개·0-step·0% 성공으로 끝났다(#2060). ``guide/strategy.md`` L172/174 는 이미
-기본값을 "전략 meta" 로 안내하므로, 코드를 meta fallback 하도록 고치면 가이드
-주장이 참이 되어 #2096 도 동시 해결된다.
+0개·0-step·0% 성공으로 끝났다(#2060). ``guide/strategy.md`` §실행 의
+``--symbols``·``--timeframe`` 행은 이미 기본값을 "전략 meta" 로 안내하므로,
+코드를 meta fallback 하도록 고치면 가이드 주장이 참이 되어 #2096 도 동시
+해결된다.
 
 설계(effective-only):
 - ``_validate_config`` 는 load 전이라 meta 를 모름 → ``timeframe=None`` (CLI 생략
