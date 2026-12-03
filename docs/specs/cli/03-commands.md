@@ -431,6 +431,8 @@ ante strategy summary <strategy_id> --period daily|weekly|monthly  # 전략 기�
 
 `strategy submit`은 전략 파일을 `StrategyRegistry`에 등록하고 `strategy_id`를 생성한다.
 이후 봇 생성은 이 `strategy_id`를 참조한다.
+제출한 내용은 관리 사본으로 고정되며, 제출 뒤 원본 파일의 편집은 등록된 전략에 영향이 없다 — 바꾸려면 새 버전으로
+제출한다([strategy/03-10](../strategy/03-10-strategy-registry.md#관리-사본)). 출력의 `filepath`는 제출한 원본 경로다.
 
 `strategy list`의 `--status` 값이 `StrategyStatus`의 값에 없으면 DB 접근 이전에
 `STRATEGY_VALIDATION_ERROR` 에러 코드와 exit code 1로 거부한다.
