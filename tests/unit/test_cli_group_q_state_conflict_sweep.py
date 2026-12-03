@@ -270,8 +270,7 @@ class TestTypedExceptionCodeAttributes:
         """#1813: ``ApprovalStatusConflictError.code == "APPROVAL_STATUS_CONFLICT"``.
 
         ``ApprovalError`` + ``ValueError`` 다중상속 보존 — 기존
-        ``except ValueError`` caller (CLI ``approval approve`` line 629
-        generic fallback) 회귀 없음.
+        ``except ValueError`` caller 회귀 없음.
         """
         from ante.approval.errors import ApprovalError, ApprovalStatusConflictError
 

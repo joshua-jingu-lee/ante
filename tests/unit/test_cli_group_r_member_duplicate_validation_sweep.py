@@ -196,8 +196,7 @@ class TestTypedExceptionCodeAttributes:
         """#1807: ``MemberAlreadyExistsError.code == "MEMBER_ALREADY_EXISTS"``.
 
         ``MemberError`` + ``ValueError`` 다중상속 보존 — #1805
-        ``MemberNotFoundError`` 패턴 1:1 미러. 기존 ``except ValueError``
-        caller (CLI ``register`` line 521 generic fallback) 회귀 없음.
+        ``MemberNotFoundError`` 패턴 1:1 미러.
         """
         from ante.member.errors import MemberAlreadyExistsError, MemberError
 
@@ -254,9 +253,6 @@ class TestServiceLayerTypedRaise:
     async def test_r1_register_duplicate_raises_typed(self, tmp_path: Path) -> None:
         """#1807: ``MemberService.register(<existing>)`` →
         ``MemberAlreadyExistsError`` (code ``"MEMBER_ALREADY_EXISTS"``).
-
-        ValueError 다중상속이라 기존 ``except ValueError`` caller (CLI
-        ``register`` line 521 generic fallback) 가 동일하게 잡힌다.
         """
         from ante.core.database import Database
         from ante.eventbus import EventBus
