@@ -2371,7 +2371,7 @@ class TestGetTradeHistory:
 
 
 class TestGetPositionsSchema:
-    """BacktestExecutor.get_positions가 PortfolioView 스키마의 백테스트 키
+    """BacktestExecutor.get_positions가 PortfolioView 스키마의 평가 키
     (current_price/unrealized_pnl)를 제공하는지 검증(#2074). 라이브/가상과의
     키 parity 는 아래 절이 known-limitation 으로 두므로 재지 않는다.
 

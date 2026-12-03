@@ -45,14 +45,14 @@ _IPC_COMMAND_PREFIXES = (
 )
 
 # docs 표에는 등장하지만 IPC ``CommandRegistry`` 등록 대상이 아닌 토큰.
-# ipc.md §Account 아래 문단·§Cold-path structural 커맨드: cold-path 전용이라
+# ipc.md §Account 표 아래 문단·§Cold-path structural 커맨드: cold-path 전용이라
 # 레지스트리에 등록하지 않는 명령.
 _DOCS_NON_REGISTRY_TOKENS = frozenset(
     {
         # Refs #2113: member.* 8 (register/set_emoji/suspend/reactivate/revoke/
         # rotate_token/reset_password/regenerate_recovery_key) 이 모두
         # ``register_all_handlers()`` 에 wiring 되어 화이트리스트에서 제거됨.
-        # cold-path 전용 — ipc.md §Account 아래 문단·§Cold-path structural 커맨드
+        # cold-path 전용 — ipc.md §Account 표 아래 문단·§Cold-path structural 커맨드
         "account.delete",
         "account.create",
         "account.set_credentials",
