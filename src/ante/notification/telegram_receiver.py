@@ -38,6 +38,8 @@ logger.addFilter(TelegramLogRedactFilter())
 
 _DANGEROUS_COMMANDS = {"halt", "clear_halt", "stop"}
 
+_STOP_USAGE = "봇 ID를 지정해 주세요. 예: /stop bot-1"
+
 _UPDATE_FAILURE_REPLY = (
     "⚠️ 처리 중 오류가 발생했습니다. "
     "명령이 일부 실행되었을 수 있으니 /status·/bots로 상태를 확인해 주세요."
@@ -412,6 +414,8 @@ class TelegramCommandReceiver:
             return await self._handle_confirm(user_id, chat_id)
 
         if command in _DANGEROUS_COMMANDS:
+            if command == "stop" and not args:
+                return _STOP_USAGE
             if command == "halt" and self._account_service:
                 all_suspended = await self._all_accounts_suspended()
                 if all_suspended:
@@ -454,7 +458,7 @@ class TelegramCommandReceiver:
                 "재시작되지 않음). 확인하려면 /confirm 을 입력해 주세요."
             )
         if command == "stop":
-            bot_id = args[0] if args else "?"
+            bot_id = args[0]
             return f"봇을 중지합니다: {bot_id}. 확인하려면 /confirm 을 입력해 주세요."
 
         return "확인하려면 /confirm 을 입력해 주세요."
@@ -703,7 +707,7 @@ class TelegramCommandReceiver:
             return "BotManager가 연결되지 않았습니다."
 
         if not args:
-            return "봇 ID를 지정해 주세요. 예: /stop bot-1"
+            return _STOP_USAGE
 
         bot_id = args[0]
         bot = self._bot_manager.get_bot(bot_id)
