@@ -2173,6 +2173,7 @@ async def main() -> None:
     """Main asyncio entrypoint."""
     s = Services()
     s.config = Config.load()
+    s.config.validate()
     lock_fd = _acquire_runtime_lock(s.config)
     try:
         await _refuse_if_socket_answers(s.config)
