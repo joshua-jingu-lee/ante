@@ -285,7 +285,8 @@ class TestAppendFailureRetryPreserved:
 
 class TestProductionConfigPathRegression:
     def test_main_py_style_init_and_event_driven_add_data(self):
-        """main.py:978 스타일 구성(exchange 기본 KRX) + 이벤트 기반 add_data.
+        """``ante.main._init_feed`` 스타일 구성(exchange 기본 KRX) + 이벤트 기반
+        add_data.
 
         프로덕션은 KRX 6자리 종목·canonical timeframe 이벤트를 직접
         `add_data` 로 흘린다. 본 경로가 기존대로 버퍼링·flush 되는지 +
@@ -293,7 +294,7 @@ class TestProductionConfigPathRegression:
         """
         store = MagicMock()
         eventbus = AsyncMock()
-        # main.py:978 구성 형태 (기본 exchange="KRX")
+        # ``ante.main._init_feed`` 구성 형태 (기본 exchange="KRX")
         collector = DataCollector(
             store=store,
             eventbus=eventbus,

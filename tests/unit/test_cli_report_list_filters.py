@@ -9,7 +9,7 @@ flat JSON error (`REPORT_INVALID_STATUS`)로 종료하고, DB 접속
 
 SSOT:
 - enum: ``src/ante/report/models.py::ReportStatus``
-- 패턴: ``src/ante/cli/commands/strategy.py:204-210``
+- 패턴: ``ante.cli.commands.strategy.strategy_list``
 - 계약: ``docs/specs/cli/02-design-decisions.md`` (structured error)
 """
 

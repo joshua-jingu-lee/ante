@@ -2,7 +2,7 @@
 
 이 테스트의 회귀 가드는 ``error_drift`` 스캐너가 아니라 **category 정확성**이다:
 ``helpers.error_spec_for_exception`` 은 ``EXCEPTION_TO_SPEC`` registry miss 시
-bare ``.code`` 를 ``category="internal"`` 로 보수적 wrap 한다(helpers.py:74-76).
+bare ``.code`` 를 ``category="internal"`` 로 보수적 wrap 한다.
 따라서 typed exception(``InvalidSignalKey``/``BotNotRunning``) 은 class-level
 ``.code`` (server.py getattr 경로) **그리고** ``EXCEPTION_TO_SPEC`` entry
 (category) 둘 다 필요하다 — entry 가 빠지면 코드는 맞지만 category 가

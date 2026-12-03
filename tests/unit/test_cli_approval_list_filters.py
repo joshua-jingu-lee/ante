@@ -8,7 +8,7 @@ DB 접속(`ante.core.database.Database`)이 일어나기 전에 차단되는지 
 SSOT:
 - enum: ``src/ante/approval/models.py::ApprovalStatus``,
   ``src/ante/approval/models.py::ApprovalType``
-- 패턴: ``src/ante/cli/commands/strategy.py:204-210``
+- 패턴: ``ante.cli.commands.strategy.strategy_list``
 - 계약: ``docs/specs/cli/02-design-decisions.md`` (structured error)
 """
 

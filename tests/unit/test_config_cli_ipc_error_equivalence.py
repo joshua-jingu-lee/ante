@@ -10,9 +10,8 @@ lock 한다. #1842/#1843 sub-PR 1-5 의 1:1 동형 패턴.
   #1673. ``ValueError`` 다중상속을 보존하며 helper registry-first
   lookup 이 동일 안정 코드를 surface)
 
-IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322 의
-``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 — 실측 ``.code``
-가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로 직접 직렬화한다.
+IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+(``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화한다.
 
 CLI ``config set`` 직접 경로의 ``ClickException`` text-mode prefix UX lock 은
 별도 follow-up 책임 (allowlist 의 ``config.py 176/179`` deferred entries) —
@@ -28,9 +27,9 @@ from ante.contracts import ipc_error_payload
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     """
 
     payload = ipc_error_payload(exc)
@@ -44,8 +43,8 @@ class TestConfigValidationErrorEquivalence:
     """``ConfigValidationError`` 는 양쪽에서 ``CONFIG_VALIDATION_ERROR``.
 
     #1673 의 invalid log_level 같은 서비스 경계 입력 오류는
-    server.py:322 의 ``getattr(e, "code", "EXECUTION_ERROR")`` 가
-    ``CONFIG_VALIDATION_ERROR`` 안정 코드를 envelope 에 노출한다.
+    IPC 서버가 부르는 ``ipc_error_payload`` 가 registry 우선으로
+    ``CONFIG_VALIDATION_ERROR`` 를 envelope 에 노출한다.
     helper registry-first lookup 도 동일 코드를 resolve 한다.
 
     ``ValueError`` 다중상속은 보존되므로 기존 service-boundary 테스트의
@@ -59,8 +58,7 @@ class TestConfigValidationErrorEquivalence:
         assert _ipc_envelope_code(exc) == "CONFIG_VALIDATION_ERROR"
 
     def test_class_level_code(self) -> None:
-        """``getattr(e, "code")`` 가 typed 코드를 반환 — server.py:322 fallback
-        과 helper registry-first 가 동일 코드를 생성하는 invariant."""
+        """``getattr(e, "code")`` 가 typed 코드를 반환."""
         exc = ConfigValidationError("invalid value")
         assert getattr(exc, "code", None) == "CONFIG_VALIDATION_ERROR"
 

@@ -694,7 +694,8 @@ def test_is_db_corruption_matches_only_corruption_signatures():
     ``sqlite3.DatabaseError`` 타입 게이트 + 메시지 substring 매칭을 모두 락한다
     (타입만으로 손상을 판정하지 않는다).
     """
-    # database.py:20-23 SSOT 손상 시그니처 → True (대소문자/표현 변형 견고).
+    # 손상 시그니처(``ante.trade.fill_outbox._DB_CORRUPTION_SIGNATURES``) → True
+    # (대소문자/표현 변형 견고).
     assert _is_db_corruption(
         sqlite3.OperationalError("database disk image is malformed")
     )
@@ -715,9 +716,10 @@ def test_is_db_corruption_matches_only_corruption_signatures():
 def test_db_corruption_signatures_align_with_database_ssot():
     """손상 시그니처가 database.py SSOT 재전파 문구(소문자)와 정합한다.
 
-    database.py:20-23 은 ``database disk image is malformed`` / ``file is not a
-    database`` 를 무결성 문제로 재전파한다. 본 predicate 시그니처가 그 문구의
-    부분집합(소문자)이어야 손상을 정확히 좁혀 잡는다.
+    ``ante.core.database._RO_IMMUTABLE_FALLBACK_SIGNATURES``(읽기 전용 fallback
+    서명 목록)에는 ``database disk image is malformed`` / ``file is not a
+    database`` 가 없어, 이 둘은 fallback 하지 않고 재전파된다. 본 predicate
+    시그니처가 그 문구의 부분집합(소문자)이어야 손상을 정확히 좁혀 잡는다.
     """
     assert "malformed" in _DB_CORRUPTION_SIGNATURES
     assert "file is not a database" in _DB_CORRUPTION_SIGNATURES

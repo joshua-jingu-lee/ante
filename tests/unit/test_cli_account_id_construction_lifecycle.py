@@ -23,7 +23,8 @@ account-scoped **construction-lifecycle** CLI 표면 —
 - Layer 1 (CLI ingress, 4 표면): 각 ``_create_*`` 호출 **이전**
   ``ante.cli._validators.reject_invalid_account_id`` 공유 가드로 거부.
 - Layer 2 (``_create_rule_engine`` 누수 구조 제거): ``require_account_id``를
-  ``db.connect()`` **이전**으로 이동(``treasury.py:37`` 패턴 1:1 미러) —
+  ``db.connect()`` **이전**으로 이동
+  (``ante.cli.commands.treasury._create_treasury`` 패턴 1:1 미러) —
   resource 획득 전 raise라 정리 대상 0, 누수 구조 자체를 제거한다.
 
 에러 코드 SSOT는 #1633 선결정으로 고정된

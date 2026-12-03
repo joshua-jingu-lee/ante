@@ -892,7 +892,7 @@ class TestRuleEngineEventBus:
         fallback("OrderRequest preflight error (see logs)")이 아니라 명시적인
         TradingHoursRule reject reason(timezone/account_id/bot_id/repair 명령
         포함)을 ``OrderRejectedEvent.reason`` 으로 propagate해야 한다.
-        engine.py:1036-1061 경로 회귀.
+        ``ante.rule.engine.RuleEngine._on_order_request`` 경로 회귀.
         """
         engine.clear_rules()
         engine.add_account_rule(

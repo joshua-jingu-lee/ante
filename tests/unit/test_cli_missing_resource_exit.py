@@ -281,7 +281,8 @@ class TestConfigGetMissingExit:
 class TestBotInfoMissingExit:
     """``ante bot info <missing>`` 은 exit 1.
 
-    target 경로는 DB 직접 조회 (`bot.py:128`) — IPC 분기 미경유.
+    대상 경로는 IPC 서버가 없을 때의 DB 조회 폴백
+    (``ante.cli.commands.bot.bot_info``)이다.
     """
 
     def test_missing_exits_nonzero_json(self, runner: CliRunner) -> None:
@@ -837,14 +838,14 @@ class TestBotSignalKeySoftDeletedBotExit:
     """soft-deleted bot 은 운영상 미존재로 거부 (#1596 attempt2).
 
     ``bot remove`` 는 키 폐기 후 ``UPDATE bots SET status = 'deleted'``
-    (soft delete, manager.py:826) 하므로 ``bots`` row 가 남는다. row
-    존재만 확인하던 ``SELECT 1 FROM bots WHERE bot_id = ?`` 는 이를
-    통과시켜 ``--rotate`` 가 삭제된 봇에 orphan credential 을 재발급했다
-    (#1596가 막으려는 버그류).
+    (soft delete, ``ante.bot.manager.BotManager.delete_bot``) 하므로
+    ``bots`` row 가 남는다. row 존재만 확인하던
+    ``SELECT 1 FROM bots WHERE bot_id = ?`` 는 이를 통과시켜 ``--rotate`` 가
+    삭제된 봇에 orphan credential 을 재발급했다 (#1596가 막으려는 버그류).
 
     수정: 존재확인에 ``AND status != 'deleted'`` 추가 →
-    ``BotManager.load_from_db`` 의 운영 bot 정의(manager.py:212
-    ``FROM bots WHERE status != 'deleted'``)와 정렬. soft-deleted bot 은
+    ``BotManager.load_from_db`` 의 운영 bot 정의
+    (``FROM bots WHERE status != 'deleted'``)와 정렬. soft-deleted bot 은
     row 없는 미존재 bot 과 동일한 missing sentinel → 동일 거부
     ("봇을 찾을 수 없습니다" + exit 1 + ``BOT_NOT_FOUND``), orphan 미발급.
 
