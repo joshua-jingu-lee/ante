@@ -92,6 +92,8 @@ def rollback_update(
     previous_version: str,
     backup_path: Path | None = None,
     db_path: str | None = None,
+    *,
+    created_db: Path | None = None,
 ) -> bool:
     """업데이트 실패 시 롤백. pip 다운그레이드 + DB 복원.
 
@@ -101,6 +103,7 @@ def rollback_update(
         db_path: 백업을 복사해 덮어쓸 실제 DB 파일 경로. ``get_db_path(ctx)``
             결과를 그대로 전달해야 한다. None 이면 과거 동작과 동일한
             ``db/ante.db`` 폴백을 사용한다 (하위 호환).
+        created_db: backup_path 가 없을 때만 그 경로와 -wal·-shm 을 지운다.
     """
     success = True
 
@@ -127,6 +130,15 @@ def rollback_update(
         except OSError as exc:
             logger.warning("DB 복원 실패: %s → %s: %s", backup_path, target, exc)
             logger.debug("DB 복원 실패 원인", exc_info=True)
+            success = False
+    elif created_db is not None:
+        try:
+            for suffix in ("-wal", "-shm", ""):
+                Path(f"{created_db}{suffix}").unlink(missing_ok=True)
+            logger.info("새로 생긴 DB 삭제 완료: %s", created_db)
+        except OSError as exc:
+            logger.warning("DB 삭제 실패: %s: %s", created_db, exc)
+            logger.debug("DB 삭제 실패 원인", exc_info=True)
             success = False
 
     return success
