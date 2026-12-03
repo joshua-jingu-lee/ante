@@ -272,7 +272,7 @@ class Config:
         return errors
 
     def validate(self) -> None:
-        """경로 설정의 타입과 주기 설정의 값을 검증. 시스템 시작 시 호출."""
+        """경로 설정의 타입·PID 경로의 빈 값과 주기 설정의 값을 검증. 시작 시 호출."""
         errors: list[str] = []
 
         required_static: list[tuple[str, type]] = [
