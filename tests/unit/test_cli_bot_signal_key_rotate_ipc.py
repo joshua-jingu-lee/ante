@@ -2,7 +2,7 @@
 
 ## 배경
 
-``bot signal-key --rotate`` 는 스펙(ipc.md:86)상 runtime IPC
+``bot signal-key --rotate`` 는 스펙(ipc.md §Bot 의 ``--rotate`` 행)상 runtime IPC
 (``bot.signal_key.rotate`` → ``BotManager.rotate_signal_key()``) 로 정의되어
 있으나, CLI 가 ``SignalKeyManager.rotate()`` 를 직접 호출(cold-path DB
 mutation)해 runtime 경계 / audit / live 상태 정합성을 깼다. #2111 은 rotate 를

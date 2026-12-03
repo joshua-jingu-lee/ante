@@ -34,8 +34,9 @@ from ante.ipc.registry import CommandRegistry, register_all_handlers
 # 되지 않은 commands. CLI registry 의 ``ipc_command`` stub 값은 후속 wiring
 # 이슈로 점진 제거된다.
 #
-# Refs #2113: member.* 8 (ipc.md:160-168 표) 이 모두 wiring 완료되어 baseline
-# 이 비었다 (8→0). bot.* 4 는 #2112 에서, member.* 8 은 #2113 에서 제거.
+# Refs #2113: ipc.md §Member 표의 member.* 가운데 baseline 에 남아 있던
+# 8(``member.update_scopes`` 외)이 모두 wiring 완료되어 baseline 이 비었다
+# (8→0). bot.* 4 는 #2112 에서, member.* 8 은 #2113 에서 제거.
 EXPECTED_MISSING_IPC_COMMANDS: frozenset[str] = frozenset()
 
 
