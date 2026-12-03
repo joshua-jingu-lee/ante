@@ -639,8 +639,8 @@ async def test_bot_signal_key_rotate_audit_action_fires(socket_path: str) -> Non
 
     register_all_handlers 가 ``audit_action="bot.signal_key.rotate"`` 를
     부여하므로 handler 정상 종료 후 wrapper 가 ``audit_logger.log`` 를 1회
-    호출하고 ``_audit_detail`` 의 ``resource="bot:{bot_id}"`` (audit.md:121)
-    를 전달한다.
+    호출하고 ``_audit_detail`` 의 ``resource="bot:{bot_id}"``
+    (audit.md §CLI/IPC 기록 대상) 를 전달한다.
     """
     from ante.ipc.registry import register_all_handlers
 
@@ -674,7 +674,8 @@ async def test_bot_signal_key_rotate_audit_action_fires(socket_path: str) -> Non
             "rotated": True,
         }
         assert "_audit_detail" not in response["result"]
-        # audit.md:121 SSOT: action=bot.signal_key.rotate, resource=bot:{bot_id}.
+        # audit.md §CLI/IPC 기록 대상 SSOT: action=bot.signal_key.rotate,
+        # resource=bot:{bot_id}.
         audit_logger.log.assert_awaited_once_with(
             member_id="alice",
             action="bot.signal_key.rotate",
@@ -780,7 +781,8 @@ async def test_audit_action_without_audit_logger_no_crash(socket_path: str) -> N
 
 @pytest.mark.asyncio
 async def test_system_halt_audit_action_fires(socket_path: str) -> None:
-    """Refs #2110 (audit.md:115): ``system.halt`` 가 wrapper 자동 audit 발화.
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``system.halt`` 가 wrapper
+    자동 audit 발화.
 
     resource 는 ``system:kill_switch`` (audit.md SSOT). handler 성공 후
     ``audit_logger.log`` 1회 호출 + ``_audit_detail`` strip.
@@ -836,7 +838,8 @@ async def test_system_halt_audit_action_fires(socket_path: str) -> None:
 async def test_system_clear_halt_audit_action_fires(
     socket_path: str, args: dict[str, Any], detail: str
 ) -> None:
-    """Refs #2110 (audit.md:116): ``system.clear_halt`` 자동 audit 발화."""
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``system.clear_halt``
+    자동 audit 발화."""
     from ante.ipc.registry import register_all_handlers
 
     cmd_registry = CommandRegistry()
@@ -912,7 +915,7 @@ async def test_system_halt_audit_not_fired_on_failure(socket_path: str) -> None:
 async def test_bot_create_audit_action_fires_with_result_bot_id(
     socket_path: str,
 ) -> None:
-    """Refs #2110 (audit.md:117): ``bot.create`` 자동 audit 발화.
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``bot.create`` 자동 audit 발화.
 
     resource 는 **생성 결과** ``bot.bot_id`` 를 쓴다 — 요청 args 의 ``bot_id``
     가 비어 있어도(서버가 채움) result 의 bot_id 로 audit 한다.
@@ -975,8 +978,8 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
 
 @pytest.mark.asyncio
 async def test_bot_remove_audit_action_is_bot_delete(socket_path: str) -> None:
-    """Refs #2110 (audit.md:120): ``bot.remove`` command 의 audit action 은
-    audit.md SSOT 에 따라 ``bot.delete`` (command 이름과 다름)."""
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``bot.remove`` command 의
+    audit action 은 audit.md SSOT 에 따라 ``bot.delete`` (command 이름과 다름)."""
     from ante.ipc.registry import register_all_handlers
 
     cmd_registry = CommandRegistry()
@@ -1053,7 +1056,7 @@ async def test_bot_remove_audit_not_fired_on_failure(socket_path: str) -> None:
 
 @pytest.mark.asyncio
 async def test_approval_approve_audit_action_fires(socket_path: str) -> None:
-    """Refs #2110 (audit.md:112): ``approval.approve`` 자동 audit 발화.
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``approval.approve`` 자동 audit 발화.
 
     resource 는 ``approval:{id}`` (요청 args 의 id).
     """
@@ -1100,7 +1103,7 @@ async def test_approval_approve_audit_action_fires(socket_path: str) -> None:
 
 @pytest.mark.asyncio
 async def test_approval_reject_audit_action_fires(socket_path: str) -> None:
-    """Refs #2110 (audit.md:113): ``approval.reject`` 자동 audit 발화."""
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``approval.reject`` 자동 audit 발화."""
     from ante.ipc.registry import register_all_handlers
 
     cmd_registry = CommandRegistry()
@@ -1146,7 +1149,7 @@ async def test_approval_reject_audit_action_fires(socket_path: str) -> None:
 
 @pytest.mark.asyncio
 async def test_approval_cancel_audit_action_fires(socket_path: str) -> None:
-    """Refs #2110 (audit.md:114): ``approval.cancel`` 자동 audit 발화."""
+    """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``approval.cancel`` 자동 audit 발화."""
     from ante.ipc.registry import register_all_handlers
 
     cmd_registry = CommandRegistry()

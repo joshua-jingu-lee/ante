@@ -2371,10 +2371,12 @@ class TestGetTradeHistory:
 
 
 class TestGetPositionsSchema:
-    """BacktestExecutor.get_positions가 PortfolioView 스키마(current_price/
-    unrealized_pnl)를 라이브와 parity로 제공하는지 검증(#2074).
+    """BacktestExecutor.get_positions가 PortfolioView 스키마의 백테스트 키
+    (current_price/unrealized_pnl)를 제공하는지 검증(#2074). 라이브/가상과의
+    키 parity 는 아래 절이 known-limitation 으로 두므로 재지 않는다.
 
-    spec docs/specs/strategy/03-04-provider-and-views.md L29:
+    spec docs/specs/strategy/03-04-provider-and-views.md
+    §PortfolioView 메서드 시그니처 (get_positions 행, Backtest):
       get_positions → {symbol: {quantity, avg_price, current_price, unrealized_pnl}}
     """
 
@@ -2445,7 +2447,7 @@ class TestGetPositionsSchema:
             assert pos["unrealized_pnl"] == pytest.approx(expected["unrealized_pnl"]), (
                 path
             )
-            # 스키마 키 정확성(라이브 PortfolioView parity)
+            # 스키마 키 정확성(스펙 §PortfolioView 메서드 시그니처의 Backtest 키)
             assert set(pos.keys()) == {
                 "quantity",
                 "avg_price",

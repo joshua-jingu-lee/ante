@@ -7,8 +7,14 @@ invariant G1–G9 (이슈 #2398 Implementation Plan rev5 / D-ACC-09 축 ii):
 - G8 virtual 0원 체결 금지 / G9 virtual 경로 backstop
 
 SSOT: docs/specs/account/02-design-decisions.md(D-ACC-09),
-rule-engine/07-rule-engine-core.md:80-106, treasury/05-treasury-manager.md:62-76,
-broker-adapter/11-order-flow.md:61-82, api-gateway/api-gateway.md:155-164.
+docs/specs/rule-engine/07-rule-engine-core.md
+§Account readiness gate (계층 1, #2396),
+docs/specs/treasury/05-treasury-manager.md
+§Active-order readiness gate (계층 2, #2396),
+docs/specs/broker-adapter/11-order-flow.md
+§Active-order readiness gate (계층 3, 최후보루, #2396),
+docs/specs/api-gateway/api-gateway.md
+§Virtual 주문 라우팅 — broker 미경유 (#2396 R1, normative).
 """
 
 from __future__ import annotations
