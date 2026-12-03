@@ -78,6 +78,7 @@ class ReportGenerator:
         reports_dir = data_path / ".feed" / REPORTS_DIR
         reports_dir.mkdir(parents=True, exist_ok=True)
 
+        content = json.dumps(report, ensure_ascii=False, indent=2)
         file_path = reports_dir / f"{timestamp}-{mode}.json"
         collision = 0
         while True:
@@ -90,7 +91,7 @@ class ReportGenerator:
             break
 
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(report, ensure_ascii=False, indent=2))
+            f.write(content)
 
         logger.info("리포트 저장 완료: %s", file_path)
         return file_path

@@ -440,6 +440,22 @@ class TestReportSave:
 
         assert (real_dir / path.name).is_file()
 
+    def test_unserializable_report_leaves_no_file(
+        self,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """직렬화할 수 없는 값이 있으면 예외가 올라오고 보고서 파일을 만들지 않는다."""
+        gen = ReportGenerator(feed_dir)
+        report = gen.generate(sample_result)
+        report["unserializable"] = object()
+
+        with pytest.raises(TypeError):
+            gen.save(data_path, report, "daily")
+
+        assert list((data_path / ".feed" / REPORTS_DIR).iterdir()) == []
+
     def test_saved_content_matches_report(
         self,
         feed_dir: Path,
