@@ -10,7 +10,10 @@ MAX_BACKUPS = 3
 
 
 def backup_db(src_path: Path, version: str) -> Path:
-    """sqlite3.backup()으로 안전한 DB 백업. 최근 MAX_BACKUPS개만 유지."""
+    """sqlite3.backup()으로 안전한 DB 백업.
+
+    방금 만든 백업보다 수정 시각이 이른 백업은 최신 MAX_BACKUPS-1개만 남긴다.
+    """
     if not src_path.exists():
         raise FileNotFoundError(f"원본 DB 파일이 존재하지 않습니다: {src_path}")
 
