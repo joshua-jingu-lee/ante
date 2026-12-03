@@ -9,13 +9,14 @@ from types import CodeType
 
 from ante.strategy.base import Strategy
 from ante.strategy.exceptions import StrategyLoadError
+from ante.strategy.validator import read_strategy_source
 
 
 class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
     """바이트코드 캐시를 읽지도 쓰지도 않고 매번 소스를 컴파일하는 로더."""
 
     def get_code(self, fullname: str) -> CodeType:
-        return self.source_to_code(self.get_data(self.path), self.path)
+        return self.source_to_code(read_strategy_source(Path(self.path)), self.path)
 
 
 class StrategyLoader:

@@ -16,6 +16,11 @@ _NOT_TEXT_SOURCE = "전략 파일을 텍스트 전략 소스로 읽을 수 없�
 _FILE_NOT_READABLE = "전략 파일에 접근할 수 없습니다."
 
 
+def read_strategy_source(path: Path) -> str:
+    """전략 소스를 엄격한 UTF-8 텍스트로 읽는다 — 검증과 로드가 함께 쓰는 읽기."""
+    return path.read_text(encoding="utf-8")
+
+
 def _syntax_msg(e: SyntaxError) -> str:
     """`SyntaxError` 를 정수 line/offset 만 노출하는 content-free 메시지로 정규화."""
     return f"Syntax error (line {e.lineno or 0}, offset {e.offset or 0})"
@@ -103,7 +108,7 @@ class StrategyValidator:
         warnings: list[str] = []
 
         try:
-            source = filepath.read_text(encoding="utf-8")
+            source = read_strategy_source(filepath)
             tree = ast.parse(source, filename=str(filepath))
         except SyntaxError as e:
             return ValidationResult(valid=False, errors=[_syntax_msg(e)])
