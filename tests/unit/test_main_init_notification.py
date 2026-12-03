@@ -513,6 +513,57 @@ async def test_receiver_skip_branches_keep_log_phrases(
     ), [r.getMessage() for r in caplog.records]
 
 
+_GROUP_CHAT_ID = "-100111"
+_GROUP_SKIP_PHRASE = (
+    "TelegramCommandReceiver 건너뜀 — TELEGRAM_CHAT_ID(-100111)가 그룹 ID입니다: "
+    "그룹 ID는 사용자 ID가 아니어서 명령 수신을 끕니다(알림은 그대로 보냅니다)"
+)
+
+
+@pytest.mark.asyncio
+async def test_group_chat_id_skips_receiver_with_one_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3243: 채팅 ID가 그룹(음수)이면 알림은 그대로 두고 수신기만 경고와 함께 끈다."""
+    captured = _receiver_stub(monkeypatch)
+    s = _real_service_services(chat_id=_GROUP_CHAT_ID)
+
+    with caplog.at_level(logging.INFO, logger="ante.main"):
+        await _init_notification_service(s)
+        await _init_telegram_receiver(s)
+
+    assert s.notification_service is not None
+    assert s.notification_service.adapter._chat_id == _GROUP_CHAT_ID
+    assert s.telegram_receiver is None
+    assert captured == []
+    messages = [r.getMessage() for r in caplog.records]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [_GROUP_SKIP_PHRASE], messages
+    assert not any("TelegramCommandReceiver 시작" in m for m in messages), messages
+
+
+@pytest.mark.asyncio
+async def test_group_chat_id_with_telegram_disabled_keeps_disabled_log(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3243: 텔레그램이 꺼져 있으면 부호와 무관하게 기존 건너뜀 로그만 남긴다."""
+    captured = _receiver_stub(monkeypatch)
+    s = _real_service_services(chat_id=_GROUP_CHAT_ID, telegram_enabled="false")
+
+    with caplog.at_level(logging.INFO, logger="ante.main"):
+        await _init_notification_service(s)
+        await _init_telegram_receiver(s)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert s.telegram_receiver is None
+    assert captured == []
+    assert "TelegramCommandReceiver 건너뜀 — telegram_enabled=false" in messages
+    assert _GROUP_SKIP_PHRASE not in messages
+    assert not any(r.levelno == logging.WARNING for r in caplog.records), messages
+
+
 @pytest.mark.asyncio
 async def test_rules_unavailable_notice_is_sent_exactly_once() -> None:
     """뒤로 늦춘 규칙 차단 알림은 쌓였다가 해제 뒤 정확히 한 번 나간다."""
