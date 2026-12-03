@@ -134,7 +134,7 @@ self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 전략 파일 (.py)
   ↓ ante strategy submit — 검증 후 Registry에 등록
   ↓
-봇 생성 (ante bot create --strategy <strategy_id>)
+봇 생성 (ante bot create --id <bot_id> --name <name> --strategy <strategy_id>)
   ↓ 봇 가동 — `ante bot start <bot_id>`
   ↓
 주기적 루프 (interval_seconds마다)
@@ -449,6 +449,8 @@ ante bot create \
 
 | 옵션 | 설명 |
 |------|------|
+| `--id` | 봇 ID (필수). 영문·숫자·밑줄·하이픈 3~30자. 생략하거나 형식을 어기면 서버가 `VALIDATION_ERROR`로 거부한다(자동 생성하지 않는다) |
+| `--name` | 봇 이름 (필수) |
 | `--strategy` | 등록된 전략 ID |
 | `--account` | 연결할 계좌 ID. 활성 계좌가 1개면 자동 선택. 0개면 `BOT_MISSING_REQUIRED_ACCOUNT` 에러로 실패. 2개 이상이면 `--account <id>`로 명시 지정 필수 |
 | `--interval` | `on_step()` 호출 주기 (초, 10~3600) |
