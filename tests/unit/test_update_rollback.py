@@ -211,7 +211,7 @@ class TestUpdateMigrationFailureRollback:
 
         assert result.exit_code == 1
         mock_rollback.assert_called_once()
-        assert "롤백 완료" in result.output
+        assert "롤백 완료: 이전 버전(1.0.0)으로 복원됨" in result.output
 
     def test_migration_failure_rollback_fails_shows_manual(
         self, runner: CliRunner
