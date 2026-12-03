@@ -67,7 +67,7 @@ class TestEventImport:
         assert hasattr(events_module, name)
 
     def test_event_fields(self):
-        """필드명이 스펙(eventbus.md L194~196)과 일치한다."""
+        """필드명이 스펙(eventbus.md §멤버 (Member) 표)과 일치한다."""
         rotated = MemberTokenRotatedEvent(member_id="m1", rotated_by="owner")
         assert rotated.member_id == "m1"
         assert rotated.rotated_by == "owner"

@@ -616,8 +616,8 @@ class TestRuleCommands:
                 assert data["status"] == "error"
                 assert data["code"] == "ACCOUNT_NOT_FOUND"
                 assert "찾을 수 없습니다" in data["message"]
-                # 미존재 account: 메시지는 AccountService.get과 동일 문자열을
-                # 그대로 보존한다(동일 envelope/message, #1559).
+                # 미존재 account: mock 이 던진 AccountNotFoundError 의 메시지를
+                # 바꾸지 않고 그대로 낸다(동일 envelope/message, #1559).
                 assert (
                     "계좌 'sample-missing-account'를 찾을 수 없습니다."
                     == data["message"]
