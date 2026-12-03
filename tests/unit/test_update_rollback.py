@@ -6,6 +6,7 @@ import asyncio
 import errno
 import json
 import logging
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner, Result
 
+from ante.cli.commands.update import _manual_recovery_text
 from ante.cli.main import cli
 from ante.config import ConfigError
 from ante.db.backup import backup_db
@@ -1251,3 +1253,216 @@ class TestUpdateAbsentDbRollback:
             assert "롤백 완료: 이전 버전(1.0.0)으로 복원됨" in result.stdout
             assert db.read_text() == "original"
             assert not Path(f"{db}-wal").exists()
+
+
+_HEAD = "자동 롤백 실패. 수동 복구 필요:"
+_ODD_DIRS = (
+    "/x/My Ante",
+    "/x/설정",
+    "/x/it's",
+    "/x/$HOME",
+    "/x/`id`",
+    "/x/a;b",
+    "/x/a\nb",
+    "~/ante",
+)
+
+
+def _commands(text: str) -> list[list[str]]:
+    """안내의 머리말 뒤를 따옴표가 닫히는 줄 단위로 모아 명령마다 쪼갠다."""
+    out: list[list[str]] = []
+    pending = ""
+    for line in text.split("\n")[1:]:
+        pending = f"{pending}\n{line}" if pending else line
+        try:
+            out.append(shlex.split(pending))
+        except ValueError:
+            continue
+        pending = ""
+    assert pending == ""
+    return out
+
+
+class TestManualRecoveryQuotesPaths:
+    """Refs #3226 — 수동 복구 안내의 경로는 붙여 넣어도 한 인자로 남는다."""
+
+    @staticmethod
+    def _paths(base: str) -> tuple[str, str, str]:
+        db = f"{base}/db/ante.db"
+        return db, f"{base}/db/ante.db.bak.v1.0.0", f"{base}/db/pip_freeze_v1.0.0.txt"
+
+    @pytest.mark.parametrize("with_backup", [True, False], ids=["backup", "absent"])
+    @pytest.mark.parametrize("base", _ODD_DIRS)
+    def test_each_path_is_one_argument(self, base: str, with_backup: bool) -> None:
+        """줄마다 쪼갠 결과가 의도한 인자 목록과 같고 전체가 셸 인용 꼴이다."""
+        db, bak, snap = self._paths(base)
+        text = _manual_recovery_text(
+            "1.0.0",
+            False,
+            False,
+            None,
+            Path(snap),
+            Path(bak) if with_backup else None,
+            Path(db),
+        )
+        db_cmds = (
+            [["rm", "-f", f"{db}-wal", f"{db}-shm"], ["cp", bak, db]]
+            if with_backup
+            else [["rm", "-f", db, f"{db}-wal", f"{db}-shm"]]
+        )
+        expected = [
+            ["pip", "install", "ante==1.0.0"],
+            ["pip", "install", "-r", snap],
+            *db_cmds,
+        ]
+        assert _commands(text) == expected
+        assert text == "\n".join([_HEAD, *("  " + shlex.join(cmd) for cmd in expected)])
+
+    def test_space_path_literal(self) -> None:
+        """공백이 든 경로는 작은따옴표로 감싼 꼴로 나온다."""
+        db, bak, snap = self._paths("/x/My Ante")
+        text = _manual_recovery_text(
+            "1.0.0", False, False, None, Path(snap), Path(bak), Path(db)
+        )
+        assert text == (
+            "자동 롤백 실패. 수동 복구 필요:\n"
+            "  pip install ante==1.0.0\n"
+            "  pip install -r '/x/My Ante/db/pip_freeze_v1.0.0.txt'\n"
+            "  rm -f '/x/My Ante/db/ante.db-wal' '/x/My Ante/db/ante.db-shm'\n"
+            "  cp '/x/My Ante/db/ante.db.bak.v1.0.0' '/x/My Ante/db/ante.db'"
+        )
+
+    def test_single_quote_path_literal(self) -> None:
+        """작은따옴표가 든 경로는 따옴표를 끊고 잇는 꼴로 나온다."""
+        db, _bak, _snap = self._paths("/x/it's")
+        text = _manual_recovery_text("1.0.0", False, False, None, None, None, Path(db))
+        assert text == (
+            "자동 롤백 실패. 수동 복구 필요:\n"
+            "  pip install ante==1.0.0\n"
+            "  rm -f '/x/it'\"'\"'s/db/ante.db' '/x/it'\"'\"'s/db/ante.db-wal'"
+            " '/x/it'\"'\"'s/db/ante.db-shm'"
+        )
+
+    def test_plain_ascii_path_unchanged(self) -> None:
+        """공백 없는 ASCII 경로의 안내는 인용 전과 글자 그대로 같다."""
+        db, bak, snap = self._paths("/home/u/.config/ante")
+        text = _manual_recovery_text(
+            "1.0.0", False, False, None, Path(snap), Path(bak), Path(db)
+        )
+        assert text == (
+            "자동 롤백 실패. 수동 복구 필요:\n"
+            "  pip install ante==1.0.0\n"
+            "  pip install -r /home/u/.config/ante/db/pip_freeze_v1.0.0.txt\n"
+            "  rm -f /home/u/.config/ante/db/ante.db-wal"
+            " /home/u/.config/ante/db/ante.db-shm\n"
+            "  cp /home/u/.config/ante/db/ante.db.bak.v1.0.0"
+            " /home/u/.config/ante/db/ante.db"
+        )
+
+
+class TestUpdateGuidanceQuotesPaths:
+    """Refs #3226 — ``ante update``의 텍스트 안내는 공백·따옴표 경로를 인용한다."""
+
+    @pytest.fixture()
+    def split_runner(self, runner: CliRunner) -> CliRunner:
+        runner.mix_stderr = False
+        return runner
+
+    def _invoke(
+        self, runner: CliRunner, base: Path, args: list[str], *, copy_fails: bool
+    ) -> tuple[Result, Path, Path, Path]:
+        db = base / "db" / "ante.db"
+        db.parent.mkdir(parents=True)
+        db.write_text("migrated")
+        backup = db.parent / "ante.db.bak.v1.0.0"
+        backup.write_text("backup-data")
+        snap = db.parent / "pip_freeze_v1.0.0.txt"
+        patches = [
+            patch(
+                "ante.update.executor.subprocess.run",
+                MagicMock(return_value=MagicMock(returncode=0)),
+            ),
+            patch("subprocess.Popen", MagicMock()),
+            patch("os.kill", MagicMock()),
+            patch("ante.cli.commands.update.check_server_running", return_value=False),
+            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
+            patch("ante.update.checker.get_latest_version", return_value="2.0.0"),
+            patch("ante.update.executor.pip_upgrade", return_value=True),
+            patch(
+                "ante.update.executor.run_post_update_migrations", return_value=False
+            ),
+            patch("ante.db.backup.backup_db"),
+            patch("ante.cli.commands.update.check_disk_space", return_value=(True, "")),
+            patch("ante.update.executor.snapshot_dependencies", return_value=snap),
+            patch("ante.cli.main.get_data_path", return_value=str(base / "data")),
+            patch("ante.cli.main.get_db_path", return_value=str(db)),
+        ]
+        if copy_fails:
+            patches.append(
+                patch(
+                    "ante.update.executor.shutil.copy2",
+                    side_effect=PermissionError("denied"),
+                )
+            )
+        with ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            result = runner.invoke(cli, args)
+        return result, db, backup, snap
+
+    @pytest.mark.parametrize("name", ["My Ante", "설정 디렉터리", "it's ante"])
+    def test_rollback_failed_lines(
+        self, split_runner: CliRunner, tmp_path: Path, name: str
+    ) -> None:
+        """롤백 실패의 pip·rm·cp 줄은 경로마다 한 인자로 쪼개진다."""
+        result, db, backup, snap = self._invoke(
+            split_runner, tmp_path / name, ["update", "-y"], copy_fails=True
+        )
+
+        assert result.exit_code == 1
+        guide = result.stderr[result.stderr.index(_HEAD) :].split("\nError:")[0]
+        assert _commands(guide.rstrip("\n")) == [
+            ["pip", "install", "ante==1.0.0"],
+            ["pip", "install", "-r", str(snap)],
+            ["rm", "-f", f"{db}-wal", f"{db}-shm"],
+            ["cp", str(backup), str(db)],
+        ]
+
+    @pytest.mark.parametrize("name", ["My Ante", "설정 디렉터리", "it's ante"])
+    def test_rollback_succeeded_line(
+        self, split_runner: CliRunner, tmp_path: Path, name: str
+    ) -> None:
+        """롤백 성공의 의존성 복원 줄은 스냅샷 경로를 한 인자로 준다."""
+        result, _db, _backup, snap = self._invoke(
+            split_runner, tmp_path / name, ["update", "-y"], copy_fails=False
+        )
+
+        assert result.exit_code == 1
+        prefix = "의존성 복원: "
+        lines = [ln for ln in result.stdout.splitlines() if ln.startswith(prefix)]
+        assert len(lines) == 1
+        assert shlex.split(lines[0][len(prefix) :]) == [
+            "pip",
+            "install",
+            "-r",
+            str(snap),
+        ]
+
+    @pytest.mark.parametrize("copy_fails", [True, False])
+    def test_json_envelope_has_no_path(
+        self, split_runner: CliRunner, tmp_path: Path, copy_fails: bool
+    ) -> None:
+        """JSON 봉투는 경로 없이 같은 코드로 끝난다."""
+        result, _db, _backup, _snap = self._invoke(
+            split_runner,
+            tmp_path / "My Ante",
+            ["--format", "json", "update", "-y"],
+            copy_fails=copy_fails,
+        )
+
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["code"] == (
+            "UPDATE_ROLLBACK_FAILED" if copy_fails else "UPDATE_MIGRATION_FAILED"
+        )
+        assert "My Ante" not in result.stdout + result.stderr
