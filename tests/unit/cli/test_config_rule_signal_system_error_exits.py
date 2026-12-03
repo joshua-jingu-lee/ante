@@ -960,6 +960,7 @@ def test_update_migration_failed_rollback_failed() -> None:
                     "자동 롤백 실패. 수동 복구 필요:",
                     "  pip install ante==0.6.1",
                     "  pip install -r /ante-test/db/snap.txt",
+                    f"  rm -f {_DB_PATH}-wal {_DB_PATH}-shm",
                     f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
                     "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패.",
                 ],
@@ -972,6 +973,7 @@ _ROLLBACK_FAILED_ERROR = (
 )
 _MANUAL_TAIL_ROLLED_BACK = [
     "  pip install -r /ante-test/db/snap.txt",
+    f"  rm -f {_DB_PATH}-wal {_DB_PATH}-shm",
     f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
 ]
 _MANUAL_TAIL_NOT_ROLLED_BACK = ["  pip install ante==0.6.1", *_MANUAL_TAIL_ROLLED_BACK]

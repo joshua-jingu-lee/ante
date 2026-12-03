@@ -110,7 +110,13 @@ def _manual_recovery_text(
         )
     snapshot_hint = [f"  pip install -r {snapshot_path}"] if snapshot_path else []
     return "\n".join(
-        [head, *package_hint, *snapshot_hint, f"  cp {backup_path} {db_path}"]
+        [
+            head,
+            *package_hint,
+            *snapshot_hint,
+            f"  rm -f {db_path}-wal {db_path}-shm",
+            f"  cp {backup_path} {db_path}",
+        ]
     )
 
 

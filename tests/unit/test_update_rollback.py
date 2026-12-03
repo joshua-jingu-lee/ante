@@ -776,13 +776,32 @@ class TestUpdateRestoreCopyOSError:
         return runner
 
     def _invoke(
-        self, runner: CliRunner, tmp_path: Path, exc: OSError, args: list[str]
+        self,
+        runner: CliRunner,
+        tmp_path: Path,
+        exc: OSError,
+        args: list[str],
+        fault: str = "copy",
     ) -> tuple[Result, Path, Path, dict[str, MagicMock]]:
         db_path = tmp_path / "db" / "ante.db"
         db_path.parent.mkdir()
         db_path.write_text("migrated")
         backup = db_path.parent / "ante.db.bak.v1.0.0"
         backup.write_text("backup-data")
+        wal = Path(f"{db_path}-wal")
+        wal.write_text("wal")
+        real_unlink = Path.unlink
+
+        def _unlink(self: Path, *a: object, **kw: object) -> None:
+            if self == wal:
+                raise exc
+            real_unlink(self, *a, **kw)  # type: ignore[arg-type]
+
+        fault_patch = (
+            patch.object(Path, "unlink", _unlink)
+            if fault == "unlink"
+            else patch("ante.update.executor.shutil.copy2", side_effect=exc)
+        )
         guards = {
             "ante.update.executor.subprocess.run": MagicMock(
                 return_value=MagicMock(returncode=0)
@@ -803,7 +822,7 @@ class TestUpdateRestoreCopyOSError:
             patch("ante.update.executor.snapshot_dependencies", return_value=None),
             patch("ante.cli.main.get_data_path", return_value=str(tmp_path / "data")),
             patch("ante.cli.main.get_db_path", return_value=str(db_path)),
-            patch("ante.update.executor.shutil.copy2", side_effect=exc),
+            fault_patch,
         ]
         with ExitStack() as stack:
             for target, guard in guards.items():
@@ -821,28 +840,33 @@ class TestUpdateRestoreCopyOSError:
         assert not guards["subprocess.Popen"].called
         assert not guards["os.kill"].called
 
+    @pytest.mark.parametrize("fault", ["copy", "unlink"])
     @pytest.mark.parametrize("kind", sorted(_COPY_ERRORS))
     def test_text_shows_manual_recovery(
-        self, split_runner: CliRunner, tmp_path: Path, kind: str
+        self, split_runner: CliRunner, tmp_path: Path, kind: str, fault: str
     ) -> None:
         """텍스트 모드는 수동 복구 안내와 롤백 실패 코드로 끝난다."""
         result, backup, db_path, guards = self._invoke(
-            split_runner, tmp_path, _COPY_ERRORS[kind], ["update", "-y"]
+            split_runner, tmp_path, _COPY_ERRORS[kind], ["update", "-y"], fault
         )
 
         self._assert_rollback_once(guards)
         assert result.exit_code == 1
         assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
-        assert f"  cp {backup} {db_path}" in result.stderr
+        assert (
+            f"  rm -f {db_path}-wal {db_path}-shm\n  cp {backup} {db_path}\n"
+            in result.stderr
+        )
         both = result.stdout + result.stderr
         assert "Error: UPDATE_ROLLBACK_FAILED" in both
         assert "EXECUTION_ERROR" not in both
         assert "Traceback" not in both
         assert backup.read_text() == "backup-data"
 
+    @pytest.mark.parametrize("fault", ["copy", "unlink"])
     @pytest.mark.parametrize("kind", sorted(_COPY_ERRORS))
     def test_json_code_is_rollback_failed(
-        self, split_runner: CliRunner, tmp_path: Path, kind: str
+        self, split_runner: CliRunner, tmp_path: Path, kind: str, fault: str
     ) -> None:
         """JSON 모드는 stdout 한 줄의 롤백 실패 봉투로 끝난다."""
         result, backup, _db_path, guards = self._invoke(
@@ -850,6 +874,7 @@ class TestUpdateRestoreCopyOSError:
             tmp_path,
             _COPY_ERRORS[kind],
             ["--format", "json", "update", "-y"],
+            fault,
         )
 
         self._assert_rollback_once(guards)
