@@ -172,8 +172,7 @@ class TestBotCreateIPCExceptionExitCode:
         # 의 ``EXECUTION_ERROR`` fallback 으로 surface 한다. 이전 ad-hoc
         # ``code=""`` 동작은 의도된 taxonomy 정렬 (#1840 helper SSOT) 로
         # 교체된 결과다. CLI direct ↔ IPC envelope 동일 코드 surface 의
-        # 의도된 결과 — IPC server.py:322 도 ``getattr(e, "code",
-        # "EXECUTION_ERROR")`` 로 동일 fallback 을 사용한다.
+        # 의도된 결과다.
         assert payload["code"] == "EXECUTION_ERROR", payload
         assert "IPC 연결 실패" in str(payload["message"]), payload
         # text fallback 이 stderr 로 동시에 새지 않아야 한다.

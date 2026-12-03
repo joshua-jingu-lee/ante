@@ -26,9 +26,8 @@ mock 으로 server-side envelope 을 ``IPCRemoteError`` 로
 주입한 뒤 CLI 진입점 훅이 동일 코드를 surface 함을
 확인한다 (#1843 sub-PR 3 bot 1:1 동형).
 
-IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322 의
-``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 — 실측 ``.code``
-가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로 직접 직렬화한다.
+IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+(``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화한다.
 """
 
 from __future__ import annotations
@@ -91,9 +90,9 @@ def runner() -> CliRunner:
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     본 helper 는 helper 경로를 그대로 사용해 contract 동등성을 단언한다.
     """
 

@@ -11,9 +11,8 @@ finding:
 수정 후 invariant:
     1. ``Treasury.allocate``/``Treasury.deallocate`` 는 reject 시 reject
        reason 별 typed exception 을 raise 한다 (``bool=False`` 폐기).
-    2. IPC server.py:322 ``getattr(e, "code", "EXECUTION_ERROR")`` 가 각
-       typed exception 의 ``.code`` 클래스 속성을 envelope ``error.code`` 로
-       매핑한다 (``TREASURY_INVALID_AMOUNT`` /
+    2. 각 typed exception 이 envelope ``error.code`` 로 매핑된다
+       (``TREASURY_INVALID_AMOUNT`` /
        ``TREASURY_INSUFFICIENT_BALANCE`` /
        ``TREASURY_DEALLOCATE_EXCEEDS_AVAILABLE`` /
        ``TREASURY_BUDGET_NOT_FOUND``).
@@ -66,7 +65,8 @@ def _invoke_cli(args: list[str]):
 
 
 def _ipc_error_envelope(code: str, message: str) -> dict:
-    """IPC server.py:322 의 typed exception envelope 응답을 모사한다."""
+    """``ante.ipc.server.IPCServer._dispatch`` 의 typed exception envelope
+    응답을 모사한다."""
     return {
         "id": "req-1",
         "status": "error",

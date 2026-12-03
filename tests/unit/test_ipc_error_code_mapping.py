@@ -423,8 +423,7 @@ async def test_ipc_dispatch_treasury_allocate_invalid_account_validation_error(
         이전에는 ``_handle_treasury_allocate`` 가 ``account_id =
         args["account_id"]`` raw 인덱싱 후 ``svc.treasury_manager.get`` 으로
         흘려, invalid account_id 는 manager 오류로 / account_id 키 생략은
-        ``KeyError`` 로 → server.py:323 ``getattr(e, "code",
-        "EXECUTION_ERROR")`` → ``EXECUTION_ERROR`` 로 오분류되었다.
+        ``KeyError`` 로 → ``EXECUTION_ERROR`` 로 오분류되었다.
         #1656 이 ``require_account_id(args.get("account_id"), ...)`` 를 함수
         첫 문장으로 옮겨, invalid/missing 모두 ``InvalidAccountIdError``
         (code="VALIDATION_ERROR", #1633 SSOT)로 먼저 raise → VALIDATION_ERROR
@@ -611,10 +610,9 @@ async def test_ipc_dispatch_broker_reconcile_invalid_account_only_validation_err
     회귀 모델:
         이전에는 ``_handle_broker_reconcile``이 ``bot_id = args["bot_id"]`` 를
         ``require_account_id`` **이전**에 읽어, bot_id 없는 invalid-account-only
-        direct-IPC probe가 ``KeyError`` → server.py:323 ``getattr(e, "code",
-        "EXECUTION_ERROR")`` → ``EXECUTION_ERROR``로 잘못 노출되었다 (#1633
-        finding). #1636이 ``require_account_id``를 ``args["bot_id"]`` 이전으로
-        옮겨, invalid account_id가 ``InvalidAccountIdError``
+        direct-IPC probe가 ``KeyError`` → ``EXECUTION_ERROR``로 잘못 노출되었다
+        (#1633 finding). #1636이 ``require_account_id``를 ``args["bot_id"]``
+        이전으로 옮겨, invalid account_id가 ``InvalidAccountIdError``
         (code="VALIDATION_ERROR", #1633 SSOT)로 먼저 raise되어
         ``VALIDATION_ERROR`` envelope이 되도록 한다.
 

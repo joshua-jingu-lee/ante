@@ -23,9 +23,8 @@ CLI direct path 는 ``CliRunner`` 로 ``ante --format json member ...`` 를
 실행해 ``OutputFormatter`` 의 JSON envelope code 를 단언한다 (subprocess
 오버헤드 없이 동일 dispatch).
 
-IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322 의
-``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 — 실측
-``.code`` 가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로 직접 직렬화
+IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+(``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화
 하거나, ``InvalidScopeError`` 의 경우 실제 ``member.update_scopes`` IPC
 handler 를 ``IPCServer`` 위에서 실행해 envelope code 를 확인한다.
 """
@@ -98,9 +97,9 @@ def runner() -> CliRunner:
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     본 helper 는 helper 경로를 그대로 사용해 contract 동등성을 단언한다.
     """
 
@@ -446,9 +445,8 @@ class TestMemberPermissionDeniedEquivalence:
     message 에 한국어 친화 문구 (``_MASTER_REQUIRED_MESSAGE``) 를 surface
     하는 책임 — code 는 동일하게 ``PERMISSION_DENIED``.
 
-    IPC path: server.py:322 의 ``getattr(e, "code", ...)`` 는 본 PR 에서
-    추가한 class-level ``.code = "PERMISSION_DENIED"`` 를 그대로 surface
-    한다 (helper-direct ``ipc_error_payload`` 와 동일 결과).
+    IPC path: ``IPCServer._dispatch`` 가 부르는 ``ipc_error_payload`` 가
+    ``PERMISSION_DENIED`` 를 surface 한다.
     """
 
     def test_cli_direct_permission_denied_via_suspend(self, runner: CliRunner) -> None:
@@ -480,8 +478,8 @@ class TestMemberPermissionDeniedEquivalence:
 
     def test_ipc_envelope_permission_denied(self) -> None:
         exc = PermissionDeniedError("master 권한이 필요합니다")
-        # server.py:322 ``getattr(e, "code", ...)`` 와 helper ``ipc_error_payload``
-        # 가 동일 코드를 produce 함을 verify (CLI/IPC contract 동등성).
+        # IPC 서버가 쓰는 helper ``ipc_error_payload`` 가 CLI 와 같은 코드를
+        # produce 함을 verify.
         assert _ipc_envelope_code(exc) == "PERMISSION_DENIED"
 
 
