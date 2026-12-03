@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 from contextlib import ExitStack
@@ -10,7 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from ante.cli.main import cli
 from ante.config import ConfigError
@@ -146,6 +147,104 @@ class TestRollbackUpdate:
         assert custom_db.read_text() == "backup-data", (
             "db_path 로 전달한 경로가 복원 대상이어야 합니다"
         )
+
+
+_COPY_ERRORS = {
+    "permission": PermissionError(13, "Permission denied"),
+    "disk_full": OSError(errno.ENOSPC, "No space left on device"),
+    "vanished": FileNotFoundError(2, "No such file or directory"),
+}
+
+
+class TestRollbackRestoreOSError:
+    """Refs #3210 — DB 복원의 운영체제 오류는 롤백 실패(False)로 돌려준다."""
+
+    _LOGGER = "ante.update.executor"
+
+    def _files(self, tmp_path: Path) -> tuple[Path, Path]:
+        backup = tmp_path / "ante.db.bak.v1.0.0"
+        backup.write_text("backup-data")
+        target = tmp_path / "ante.db"
+        target.write_text("migrated")
+        return backup, target
+
+    @pytest.mark.parametrize("kind", sorted(_COPY_ERRORS))
+    def test_copy_os_error_returns_false(self, tmp_path: Path, kind: str) -> None:
+        """복사가 OS 오류를 내면 예외 없이 False이고 패키지 롤백은 한 번이다."""
+        backup, target = self._files(tmp_path)
+        with (
+            patch("ante.update.executor.subprocess.run") as mock_run,
+            patch("ante.update.executor.shutil.copy2", side_effect=_COPY_ERRORS[kind]),
+        ):
+            mock_run.return_value = MagicMock(returncode=0)
+            result = rollback_update("1.0.0", backup, db_path=str(target))
+
+        assert result is False
+        mock_run.assert_called_once()
+        assert "ante==1.0.0" in mock_run.call_args[0][0]
+        assert backup.read_text() == "backup-data"
+
+    def test_exists_os_error_returns_false(self, tmp_path: Path) -> None:
+        """백업의 존재 확인이 OS 오류를 내도 False다."""
+        backup, target = self._files(tmp_path)
+        real_exists = Path.exists
+
+        def _exists(self: Path, *args: object, **kwargs: object) -> bool:
+            if self == backup:
+                raise PermissionError(13, "Permission denied", str(backup))
+            return real_exists(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            patch("ante.update.executor.subprocess.run") as mock_run,
+            patch("ante.update.executor.shutil.copy2") as mock_copy,
+            patch.object(Path, "exists", _exists),
+        ):
+            mock_run.return_value = MagicMock(returncode=0)
+            result = rollback_update("1.0.0", backup, db_path=str(target))
+
+        assert result is False
+        mock_run.assert_called_once()
+        mock_copy.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "exc", [KeyboardInterrupt(), RuntimeError("bug")], ids=["interrupt", "bug"]
+    )
+    def test_non_os_error_propagates(self, tmp_path: Path, exc: BaseException) -> None:
+        """OS 오류가 아닌 예외는 삼키지 않는다."""
+        backup, target = self._files(tmp_path)
+        with (
+            patch("ante.update.executor.subprocess.run") as mock_run,
+            patch("ante.update.executor.shutil.copy2", side_effect=exc),
+        ):
+            mock_run.return_value = MagicMock(returncode=0)
+            with pytest.raises(type(exc)):
+                rollback_update("1.0.0", backup, db_path=str(target))
+
+    def test_logs_one_warning_without_traceback(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """경고는 트레이스백 없이 한 줄, 원인 트레이스백은 debug에 남는다."""
+        backup, target = self._files(tmp_path)
+        caplog.set_level(logging.DEBUG, logger=self._LOGGER)
+        with (
+            patch("ante.update.executor.subprocess.run") as mock_run,
+            patch(
+                "ante.update.executor.shutil.copy2",
+                side_effect=_COPY_ERRORS["disk_full"],
+            ),
+        ):
+            mock_run.return_value = MagicMock(returncode=0)
+            rollback_update("1.0.0", backup, db_path=str(target))
+
+        records = [r for r in caplog.records if r.name == self._LOGGER]
+        warnings = [r for r in records if r.levelno >= logging.WARNING]
+        assert len(warnings) == 1
+        assert warnings[0].exc_info is None
+        message = warnings[0].getMessage()
+        assert str(backup) in message
+        assert str(target) in message
+        assert "No space left on device" in message
+        assert any(r.levelno == logging.DEBUG and r.exc_info for r in records)
 
 
 # ---------------------------------------------------------------------------
@@ -495,3 +594,99 @@ class TestUpdateMigrationFailureServerUnknown:
         self._assert_guards_untouched(guards)
         assert result is interrupt or result.exit_code != 0
         mock_rollback.assert_not_called()
+
+
+class TestUpdateRestoreCopyOSError:
+    """Refs #3210 — 복사 OS 오류는 실행 오류가 아니라 롤백 실패로 끝난다."""
+
+    @pytest.fixture()
+    def split_runner(self, runner: CliRunner) -> CliRunner:
+        runner.mix_stderr = False
+        return runner
+
+    def _invoke(
+        self, runner: CliRunner, tmp_path: Path, exc: OSError, args: list[str]
+    ) -> tuple[Result, Path, Path, dict[str, MagicMock]]:
+        db_path = tmp_path / "db" / "ante.db"
+        db_path.parent.mkdir()
+        db_path.write_text("migrated")
+        backup = db_path.parent / "ante.db.bak.v1.0.0"
+        backup.write_text("backup-data")
+        guards = {
+            "ante.update.executor.subprocess.run": MagicMock(
+                return_value=MagicMock(returncode=0)
+            ),
+            "subprocess.Popen": MagicMock(),
+            "os.kill": MagicMock(),
+        }
+        cli_patches = [
+            patch("ante.cli.commands.update.check_server_running", return_value=False),
+            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
+            patch("ante.update.checker.get_latest_version", return_value="2.0.0"),
+            patch("ante.update.executor.pip_upgrade", return_value=True),
+            patch(
+                "ante.update.executor.run_post_update_migrations", return_value=False
+            ),
+            patch("ante.db.backup.backup_db"),
+            patch("ante.cli.commands.update.check_disk_space", return_value=(True, "")),
+            patch("ante.update.executor.snapshot_dependencies", return_value=None),
+            patch("ante.cli.main.get_data_path", return_value=str(tmp_path / "data")),
+            patch("ante.cli.main.get_db_path", return_value=str(db_path)),
+            patch("ante.update.executor.shutil.copy2", side_effect=exc),
+        ]
+        with ExitStack() as stack:
+            for target, guard in guards.items():
+                stack.enter_context(patch(target, guard))
+            for p in cli_patches:
+                stack.enter_context(p)
+            result = runner.invoke(cli, args)
+        return result, backup, db_path, guards
+
+    @staticmethod
+    def _assert_rollback_once(guards: dict[str, MagicMock]) -> None:
+        run = guards["ante.update.executor.subprocess.run"]
+        run.assert_called_once()
+        assert "ante==1.0.0" in run.call_args[0][0]
+        assert not guards["subprocess.Popen"].called
+        assert not guards["os.kill"].called
+
+    @pytest.mark.parametrize("kind", sorted(_COPY_ERRORS))
+    def test_text_shows_manual_recovery(
+        self, split_runner: CliRunner, tmp_path: Path, kind: str
+    ) -> None:
+        """텍스트 모드는 수동 복구 안내와 롤백 실패 코드로 끝난다."""
+        result, backup, db_path, guards = self._invoke(
+            split_runner, tmp_path, _COPY_ERRORS[kind], ["update", "-y"]
+        )
+
+        self._assert_rollback_once(guards)
+        assert result.exit_code == 1
+        assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
+        assert f"  cp {backup} {db_path}" in result.stderr
+        both = result.stdout + result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in both
+        assert "EXECUTION_ERROR" not in both
+        assert "Traceback" not in both
+        assert backup.read_text() == "backup-data"
+
+    @pytest.mark.parametrize("kind", sorted(_COPY_ERRORS))
+    def test_json_code_is_rollback_failed(
+        self, split_runner: CliRunner, tmp_path: Path, kind: str
+    ) -> None:
+        """JSON 모드는 stdout 한 줄의 롤백 실패 봉투로 끝난다."""
+        result, backup, _db_path, guards = self._invoke(
+            split_runner,
+            tmp_path,
+            _COPY_ERRORS[kind],
+            ["--format", "json", "update", "-y"],
+        )
+
+        self._assert_rollback_once(guards)
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["code"] == "UPDATE_ROLLBACK_FAILED"
+        assert payload["message"] == "마이그레이션 실패. 자동 롤백 실패."
+        both = result.stdout + result.stderr
+        assert "EXECUTION_ERROR" not in both
+        assert "Traceback" not in both
+        assert backup.read_text() == "backup-data"
