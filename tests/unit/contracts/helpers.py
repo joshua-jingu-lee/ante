@@ -145,18 +145,21 @@ class AuthMetadata:
 
     추출 규칙 (`src/ante/cli/middleware.py` 정의 기준):
 
-    - ``is_public``: ``path in _AUTH_EXEMPT_COMMAND_PATHS`` (line 29).
+    - ``is_public``: ``path in _AUTH_EXEMPT_COMMAND_PATHS``.
       ``init`` / ``member reset-password`` / ``member regenerate-recovery-key``
       3 path 가 등재되어 있다.
     - ``is_master``: callback 의 ``_require_master_applied == True``
-      attribute (line 257, ``@require_master`` 가 부착).
+      attribute (``@require_master`` 가 부착).
     - ``scopes``: callback 의 ``_required_scopes`` tuple
-      (line 300, ``@require_scope(*scopes)`` 가 부착). ``frozenset`` 으로
+      (``@require_scope(*scopes)`` 가 부착). ``frozenset`` 으로
       정규화한다. 없으면 빈 frozenset.
     - ``requires_auth``: callback 이 ``_require_auth_applied == True``
-      (line 188) **또는** ``_wrapped_by_authenticated_group == True``
-      (line 866). 후자는 :class:`AuthenticatedGroup.add_command` 가 leaf
-      callback 을 자동 wrap 할 때 부착한다.
+      (``require_auth``·``require_master``·``require_scope``·
+      ``_wrap_callback_with_auth`` 가 부착) **또는**
+      ``_wrapped_by_authenticated_group == True``
+      (``ante.cli.middleware._wrap_callback_with_auth`` 가 부착). 후자는
+      :class:`AuthenticatedGroup.add_command` 가 leaf callback 을 자동 wrap 할
+      때 부착한다.
 
     분류 우선순위 (Family A → D):
 
