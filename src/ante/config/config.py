@@ -38,7 +38,7 @@ _POSITIVE_NUMBER_KEYS = (
     "readiness.self_healing_backoff_max_seconds",
 )
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
-_OPTIONAL_STR_KEYS = ("data.path", "runtime.socket_path")
+_OPTIONAL_STR_KEYS = ("data.path", "runtime.pid_path", "runtime.socket_path")
 
 
 def _reconcile_interval(section: object) -> tuple[bool, object]:

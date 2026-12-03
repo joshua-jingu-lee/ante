@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from ante.config import Config
+from ante.config import Config, ConfigError
 
 _REFUSAL = "시스템이 이미 실행 중입니다"
 
@@ -394,6 +394,98 @@ async def test_main_takes_lock_and_probe_before_starting_marker(
         await main_module.main()
 
     assert calls == ["lock", "probe", "write_marker"]
+
+
+def _track_boot_writes(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
+    import ante.main as main_module
+
+    real_acquire = main_module._acquire_runtime_lock
+    real_probe = main_module._refuse_if_socket_answers
+    real_marker = main_module._write_starting_marker
+    real_pid = main_module._write_pid_file
+
+    def tracked_acquire(cfg: Config) -> int:
+        calls.append("lock")
+        return real_acquire(cfg)
+
+    async def tracked_probe(cfg: Config) -> None:
+        calls.append("probe")
+        await real_probe(cfg)
+
+    def tracked_marker(cfg: Config) -> None:
+        calls.append("write_marker")
+        real_marker(cfg)
+
+    def tracked_pid(cfg: Config) -> None:
+        calls.append("write_pid")
+        real_pid(cfg)
+
+    monkeypatch.setattr(main_module, "_acquire_runtime_lock", tracked_acquire)
+    monkeypatch.setattr(main_module, "_refuse_if_socket_answers", tracked_probe)
+    monkeypatch.setattr(main_module, "_write_starting_marker", tracked_marker)
+    monkeypatch.setattr(main_module, "_write_pid_file", tracked_pid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runtime_lines",
+    [
+        "pid_path = 5\nsocket_path = true",
+        "socket_path = 7",
+        "pid_path = 5",
+        "pid_path = true\nsocket_path = 7",
+    ],
+)
+async def test_main_rejects_invalid_config_before_lock_and_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime_lines: str
+) -> None:
+    """설정 검증이 실패하면 잠금·접속 확인·표식·PID 파일 없이 ConfigError로 끝난다."""
+    import ante.main as main_module
+
+    (tmp_path / "system.toml").write_text(f"[runtime]\n{runtime_lines}\n")
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+    legacy = tmp_path / "legacy.pid"
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", legacy)
+    calls: list[str] = []
+    _track_boot_writes(monkeypatch, calls)
+    _patch_boot_to_fail(monkeypatch, calls)
+
+    with pytest.raises(ConfigError, match="Invalid type for runtime"):
+        await main_module.main()
+
+    assert calls == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["system.toml"]
+
+
+@pytest.mark.asyncio
+async def test_main_validates_config_before_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """올바른 설정이면 검증 → 잠금 → 접속 확인 → 시작 표식 순서로 간다."""
+    import ante.main as main_module
+
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy.pid")
+    calls: list[str] = []
+    _track_boot_writes(monkeypatch, calls)
+    _patch_boot_to_fail(monkeypatch, calls)
+    real_validate = Config.validate
+
+    def tracked_validate(self: Config) -> None:
+        calls.append("validate")
+        real_validate(self)
+
+    def stop_at_marker(cfg: Config) -> None:
+        calls.append("write_marker")
+        raise RuntimeError("stop after marker")
+
+    monkeypatch.setattr(Config, "validate", tracked_validate)
+    monkeypatch.setattr(main_module, "_write_starting_marker", stop_at_marker)
+
+    with pytest.raises(RuntimeError, match="stop after marker"):
+        await main_module.main()
+
+    assert calls == ["validate", "lock", "probe", "write_marker"]
 
 
 @pytest.mark.asyncio
