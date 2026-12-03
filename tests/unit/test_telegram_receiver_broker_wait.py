@@ -178,7 +178,7 @@ class Stack:
         self.broker = GatedBroker()
         self.replies: list[tuple[int | None, str]] = []
         self.adapter = SimpleNamespace(
-            _api_base="https://api.telegram.org/botTEST",
+            _api_base="http://127.0.0.1:9/botTEST",
             answer_callback_query=AsyncMock(return_value=True),
         )
 
@@ -319,6 +319,9 @@ class Stack:
 
     async def run(self, batches: list[list[dict]], free: int = 1) -> Script:
         script = Script(batches, self.broker.entered, free)
+        self.receiver._request_updates = AsyncMock(  # type: ignore[method-assign]
+            return_value=[]
+        )
         self.receiver._get_updates = script  # type: ignore[method-assign]
         self.receiver.start()
         return script

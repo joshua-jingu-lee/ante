@@ -11,7 +11,7 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
@@ -288,6 +288,9 @@ async def test_reply_timeout_does_not_kill_poll_loop(silent_server, short_timeou
         receiver._running = False
         return []
 
+    receiver._request_updates = AsyncMock(  # type: ignore[method-assign]
+        return_value=[]
+    )
     receiver._get_updates = fake_get_updates  # type: ignore[method-assign]
     receiver._running = True
 

@@ -19,12 +19,14 @@ from tests.conftest import DEFAULT_MANUAL_CLOCK_AT, ManualClock
 
 # ── Fixtures ──────────────────────────────────────
 
+_CLOSED_API_BASE = "http://127.0.0.1:9/botTEST"
+
 
 @pytest.fixture
 def adapter():
-    """TelegramAdapter mock."""
+    """TelegramAdapter mock — 대체가 빠져도 닫힌 로컬 주소로만 나간다."""
     mock = MagicMock()
-    mock._api_base = "https://api.telegram.org/botTEST"
+    mock._api_base = _CLOSED_API_BASE
     return mock
 
 
@@ -1167,11 +1169,11 @@ _SECRET = "SECRET-CAUSE-3012"
 
 
 class _FakeResponse:
-    def __init__(self, data: dict | None = None) -> None:
-        self.status = 200
+    def __init__(self, data: object = None, status: int = 200) -> None:
+        self.status = status
         self._data = data
 
-    async def json(self) -> dict | None:
+    async def json(self, **_: object) -> object:
         return self._data
 
     async def __aenter__(self) -> _FakeResponse:
@@ -1182,11 +1184,21 @@ class _FakeResponse:
 
 
 class _FakeTelegramSession:
-    """첫 getUpdates에 묶음을, 두 번째에 빈 결과를 주고 루프를 멈추는 가짜 세션."""
+    """getUpdates마다 ``responses``를 차례로 주고 마지막 응답에서 루프를 멈춘다.
 
-    def __init__(self, receiver: TelegramCommandReceiver, batch: list) -> None:
+    응답의 꼴: 리스트 = ``{"ok": True, "result": 리스트}``, dict = 200 본문,
+    int = 그 상태 코드, 예외 = 그 예외를 낸다.
+    기본은 ``[[], batch, []]``(기동 때의 첫 호출은 빈 결과).
+    """
+
+    def __init__(
+        self,
+        receiver: TelegramCommandReceiver,
+        batch: list | None = None,
+        responses: list | None = None,
+    ) -> None:
         self._receiver = receiver
-        self._batch = batch
+        self._responses = list(responses if responses is not None else [[], batch, []])
         self.get_params: list[dict] = []
         self.posts: list[tuple[str, dict]] = []
 
@@ -1198,10 +1210,16 @@ class _FakeTelegramSession:
 
     def get(self, url: str, params: dict | None = None, timeout: object = None):
         self.get_params.append(dict(params or {}))
-        if len(self.get_params) == 1:
-            return _FakeResponse({"ok": True, "result": self._batch})
-        self._receiver._running = False
-        return _FakeResponse({"ok": True, "result": []})
+        if len(self._responses) <= 1:
+            self._receiver._running = False
+        response = self._responses.pop(0) if self._responses else []
+        if isinstance(response, BaseException):
+            raise response
+        if isinstance(response, int):
+            return _FakeResponse({"ok": False}, status=response)
+        if isinstance(response, dict):
+            return _FakeResponse(response)
+        return _FakeResponse({"ok": True, "result": response})
 
     def post(self, url: str, json: dict | None = None):
         self.posts.append((url.rsplit("/", 1)[-1], dict(json or {})))
@@ -1225,8 +1243,10 @@ class TestPollingBatchIsolation:
     async def poll_receiver(self, bot_manager, treasury_manager, account_service):
         from ante.notification.telegram import TelegramAdapter
 
+        telegram_adapter = TelegramAdapter(bot_token="TEST", chat_id="0")
+        telegram_adapter._api_base = _CLOSED_API_BASE
         r = TelegramCommandReceiver(
-            adapter=TelegramAdapter(bot_token="TEST", chat_id="0"),
+            adapter=telegram_adapter,
             allowed_user_ids=[12345, 67890],
             polling_interval=0,
             confirm_timeout=30.0,
@@ -1320,7 +1340,7 @@ class TestPollingBatchIsolation:
             [_msg(7, 12345, 100, "/bots"), _msg(8, 12345, 100, "/help")],
         )
 
-        assert [p["offset"] for p in session.get_params] == [0, 9]
+        assert [p["offset"] for p in session.get_params] == [0, 0, 9]
         assert handled == [7, 8]
         assert len(session.sent()) == 2
 
