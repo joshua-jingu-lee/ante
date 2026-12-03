@@ -1,5 +1,10 @@
 """Strategy 모듈 단위 테스트."""
 
+import importlib.util
+import os
+import py_compile
+import sys
+import traceback
 from pathlib import Path
 
 import pytest
@@ -1264,6 +1269,178 @@ class MyStrategy(Strategy):
 
         with pytest.raises(StrategyLoadError, match="Failed to execute"):
             StrategyLoader.load(filepath)
+
+    def test_load_syntax_error_message(self, tmp_path):
+        """문법 오류는 원래 SyntaxError를 원인으로 단 StrategyLoadError다."""
+        filepath = tmp_path / "broken.py"
+        filepath.write_text("def broken(\n")
+
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(filepath)
+        assert str(excinfo.value).startswith(f"Failed to execute module {filepath}: ")
+        assert isinstance(excinfo.value.__cause__, SyntaxError)
+
+    def test_load_import_error_message(self, tmp_path):
+        """전략 안의 import 오류는 원래 예외를 원인으로 단 StrategyLoadError다."""
+        filepath = tmp_path / "bad_import.py"
+        filepath.write_text("import no_such_module_3269\n")
+
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(filepath)
+        assert str(excinfo.value) == (
+            f"Failed to execute module {filepath}: "
+            "No module named 'no_such_module_3269'"
+        )
+        assert isinstance(excinfo.value.__cause__, ModuleNotFoundError)
+
+    def test_load_no_strategy_message(self, tmp_path):
+        """Strategy 하위 클래스가 없으면 경로를 담은 메시지다."""
+        filepath = tmp_path / "empty.py"
+        filepath.write_text("x = 1\n")
+
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(filepath)
+        assert str(excinfo.value) == f"No Strategy subclass found in {filepath}"
+
+
+_VALUE_SOURCE = """
+from ante.strategy import Strategy, StrategyMeta
+
+
+class Probe(Strategy):
+    meta = StrategyMeta(name="probe", version="1.0.0", description="x")
+    V = {value}
+
+    async def on_step(self, context):
+        return []
+"""
+
+
+@pytest.fixture
+def bytecode_writes_on(monkeypatch):
+    """바이트코드 쓰기를 켜고 캐시 위치 설정을 끈다(헛통과 차단)."""
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+
+
+def _set_mtime(path: Path, ns: int) -> None:
+    os.utime(path, ns=(ns, ns))
+
+
+class TestStrategyLoaderNoBytecodeCache:
+    """전략 로더는 바이트코드 캐시를 읽지도 쓰지도 않는다 (#3269)."""
+
+    _BASE_NS = 1_700_000_000 * 1_000_000_000
+
+    @pytest.mark.parametrize("delta_ns", [0, 500_000_000])
+    def test_stale_cache_is_not_executed(self, tmp_path, bytecode_writes_on, delta_ns):
+        """같은 크기·같은 초의 새 소스는 미리 만든 낡은 캐시가 있어도 새 값이다."""
+        path = tmp_path / "s.py"
+        path.write_text(_VALUE_SOURCE.format(value=1), encoding="utf-8")
+        _set_mtime(path, self._BASE_NS)
+        cache = importlib.util.cache_from_source(str(path))
+        py_compile.compile(
+            str(path),
+            cfile=cache,
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+        )
+        new_source = _VALUE_SOURCE.format(value=2)
+        assert len(new_source) == path.stat().st_size
+        path.write_text(new_source, encoding="utf-8")
+        _set_mtime(path, self._BASE_NS + delta_ns)
+
+        assert StrategyLoader.load(path).V == 2
+
+    def test_load_does_not_write_cache(self, tmp_path, bytecode_writes_on):
+        """로드 뒤 그 소스의 캐시 경로가 존재하지 않는다."""
+        path = tmp_path / "s.py"
+        path.write_text(_VALUE_SOURCE.format(value=1), encoding="utf-8")
+
+        StrategyLoader.load(path)
+
+        assert not Path(importlib.util.cache_from_source(str(path))).exists()
+
+    @pytest.mark.parametrize("delta_ns", [0, 500_000_000])
+    def test_reload_in_same_process_returns_new_value(
+        self, tmp_path, bytecode_writes_on, delta_ns
+    ):
+        """같은 프로세스에서 두 번 로드하면 둘째의 값이 나온다."""
+        path = tmp_path / "s.py"
+        path.write_text(_VALUE_SOURCE.format(value=1), encoding="utf-8")
+        _set_mtime(path, self._BASE_NS)
+        assert StrategyLoader.load(path).V == 1
+
+        path.write_text(_VALUE_SOURCE.format(value=2), encoding="utf-8")
+        _set_mtime(path, self._BASE_NS + delta_ns)
+
+        assert StrategyLoader.load(path).V == 2
+
+    def test_module_attributes_and_not_in_sys_modules(self, tmp_path):
+        """모듈 이름·파일은 그대로이고 전역 모듈 표에 들어가지 않는다."""
+        path = tmp_path / "attr_probe.py"
+        path.write_text(_VALUE_SOURCE.format(value=1), encoding="utf-8")
+
+        cls = StrategyLoader.load(path)
+
+        assert cls.__module__ == "strategy_attr_probe"
+        module = sys.modules.get(cls.__module__)
+        assert module is None
+        assert cls.on_step.__globals__["__file__"] == str(path)
+        assert cls.on_step.__globals__["__name__"] == "strategy_attr_probe"
+
+    def test_traceback_points_to_strategy_source(self, tmp_path):
+        """전략 안에서 난 예외의 트레이스백 마지막 프레임이 그 소스의 파일·줄이다."""
+        path = tmp_path / "tb_probe.py"
+        path.write_text(
+            _VALUE_SOURCE.format(value=1)
+            + "\n    def boom(self):\n        raise ValueError('boom')\n",
+            encoding="utf-8",
+        )
+        cls = StrategyLoader.load(path)
+
+        with pytest.raises(ValueError) as excinfo:
+            cls.boom(None)
+        last = traceback.extract_tb(excinfo.value.__traceback__)[-1]
+        assert last.filename == str(path)
+        assert (
+            last.lineno
+            == path.read_text(encoding="utf-8")
+            .splitlines()
+            .index("        raise ValueError('boom')")
+            + 1
+        )
+        assert last.line == "raise ValueError('boom')"
+
+    def test_future_annotations_do_not_leak_into_strategy(self, tmp_path):
+        """로더 파일의 미래 플래그가 전략으로 새지 않는다(주석이 문자열이 아니다)."""
+        path = tmp_path / "ann_probe.py"
+        path.write_text(
+            _VALUE_SOURCE.format(value=1) + "\n\ndef g(x: int):\n    return x\n",
+            encoding="utf-8",
+        )
+        cls = StrategyLoader.load(path)
+
+        g = cls.on_step.__globals__["g"]
+        assert g.__annotations__["x"] is int
+
+    def test_encoding_declaration_source(self, tmp_path):
+        """인코딩 선언(latin-1)이 든 소스를 그 인코딩으로 읽는다."""
+        path = tmp_path / "latin_probe.py"
+        source = "# -*- coding: latin-1 -*-\n" + _VALUE_SOURCE.format(value=1)
+        source += "\nLABEL = 'caf\u00e9'\n"
+        path.write_bytes(source.encode("latin-1"))
+
+        cls = StrategyLoader.load(path)
+
+        assert cls.on_step.__globals__["LABEL"] == "caf\u00e9"
+
+    def test_bom_source(self, tmp_path):
+        """BOM이 든 소스를 로드한다."""
+        path = tmp_path / "bom_probe.py"
+        path.write_bytes(b"\xef\xbb\xbf" + _VALUE_SOURCE.format(value=7).encode())
+
+        assert StrategyLoader.load(path).V == 7
 
 
 # ── StrategyRegistry ──────────────────────────────
