@@ -178,3 +178,168 @@ class TestMissingSourceDb:
 
         with pytest.raises(Exception):
             backup_db(missing, "001")
+
+
+def _listing(directory: Path) -> set[str]:
+    return {p.name for p in directory.iterdir()}
+
+
+def _touch(directory: Path, name: str, mtime: float) -> Path:
+    path = directory / name
+    path.write_bytes(b"x")
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def _workdir(tmp_path: Path) -> tuple[Path, float]:
+    now = _reference_mtime(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    return work, now
+
+
+class TestCleanupCountsOnlyRealBackups:
+    """#3259: 부속 파일은 백업으로 세지도 지우지도 않는다."""
+
+    def test_sidecars_beside_older_backup_do_not_take_slots(
+        self, tmp_path: Path
+    ) -> None:
+        work, now = _workdir(tmp_path)
+        _touch(work, "ante.db.bak.v1.0.0", now - 3 * DAY)
+        _touch(work, "ante.db.bak.v1.0.0-wal", now - 2 * DAY)
+        _touch(work, "ante.db.bak.v1.0.0-shm", now - 2 * DAY + 1)
+        newest = _touch(work, "ante.db.bak.v1.1.0", now)
+
+        _cleanup_old_backups(work / "ante.db", newest)
+
+        assert _listing(work) == {
+            "ante.db.bak.v1.0.0",
+            "ante.db.bak.v1.0.0-wal",
+            "ante.db.bak.v1.0.0-shm",
+            "ante.db.bak.v1.1.0",
+        }
+
+    def test_backup_db_keeps_three_real_backups_beside_wal(self, wal_db: Path) -> None:
+        now = _reference_mtime(wal_db.parent)
+        (wal_db.parent / "probe").unlink()
+        _make_backup(wal_db, "1.0", now - 4 * DAY)
+        _make_backup(wal_db, "1.1", now - 3 * DAY)
+        _touch(wal_db.parent, "ante.db.bak.v1.1-wal", now - 3 * DAY + 1)
+        _make_backup(wal_db, "1.2", now - 2 * DAY)
+
+        backup_db(wal_db, "1.3")
+
+        assert _listing(wal_db.parent) == {
+            "ante.db",
+            "ante.db.bak.v1.1",
+            "ante.db.bak.v1.1-wal",
+            "ante.db.bak.v1.2",
+            "ante.db.bak.v1.3",
+        }
+
+    def test_oldest_sidecar_is_not_deleted_in_place_of_backup(
+        self, tmp_path: Path
+    ) -> None:
+        work, now = _workdir(tmp_path)
+        _touch(work, "ante.db.bak.v0.0.9-wal", now - 5 * DAY)
+        _touch(work, "ante.db.bak.v0.1", now - 4 * DAY)
+        _touch(work, "ante.db.bak.v0.2", now - 3 * DAY)
+        _touch(work, "ante.db.bak.v0.3", now - 2 * DAY)
+        newest = _touch(work, "ante.db.bak.v0.4", now)
+
+        _cleanup_old_backups(work / "ante.db", newest)
+
+        assert _listing(work) == {
+            "ante.db.bak.v0.0.9-wal",
+            "ante.db.bak.v0.2",
+            "ante.db.bak.v0.3",
+            "ante.db.bak.v0.4",
+        }
+
+    @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+    def test_single_sidecar_is_not_counted(self, tmp_path: Path, suffix: str) -> None:
+        work, now = _workdir(tmp_path)
+        _touch(work, "ante.db.bak.v1.0", now - 3 * DAY)
+        _touch(work, f"ante.db.bak.v1.0{suffix}", now - 2 * DAY)
+        _touch(work, "ante.db.bak.v1.1", now - DAY)
+        newest = _touch(work, "ante.db.bak.v1.2", now)
+
+        _cleanup_old_backups(work / "ante.db", newest)
+
+        assert _listing(work) == {
+            "ante.db.bak.v1.0",
+            f"ante.db.bak.v1.0{suffix}",
+            "ante.db.bak.v1.1",
+            "ante.db.bak.v1.2",
+        }
+
+    def test_hyphenated_version_is_a_backup(self, tmp_path: Path) -> None:
+        work, now = _workdir(tmp_path)
+        _touch(work, "ante.db.bak.v1.0.0-rc1", now - 4 * DAY)
+        _touch(work, "ante.db.bak.v1.0.0", now - 3 * DAY)
+        _touch(work, "ante.db.bak.v1.0.1", now - 2 * DAY)
+        newest = _touch(work, "ante.db.bak.v1.1.0", now)
+
+        _cleanup_old_backups(work / "ante.db", newest)
+
+        assert _listing(work) == {
+            "ante.db.bak.v1.0.0",
+            "ante.db.bak.v1.0.1",
+            "ante.db.bak.v1.1.0",
+        }
+
+
+class TestCleanupMatchesLiteralName:
+    """#3259: DB 파일 이름은 glob 패턴이 아니라 리터럴로 비교한다."""
+
+    def test_bracket_name_cleans_own_backups_only(self, tmp_path: Path) -> None:
+        work, now = _workdir(tmp_path)
+        _touch(work, "an1.db.bak.v1", now - 10 * DAY)
+        for i in range(1, 5):
+            _touch(work, f"an[1].db.bak.v{i}", now - (5 - i) * DAY)
+        newest = _touch(work, "an[1].db.bak.v5", now)
+
+        _cleanup_old_backups(work / "an[1].db", newest)
+
+        assert _listing(work) == {
+            "an1.db.bak.v1",
+            "an[1].db.bak.v3",
+            "an[1].db.bak.v4",
+            "an[1].db.bak.v5",
+        }
+
+    @pytest.mark.parametrize("db_name", ["a[b].db", "a?.db", "a*.db"])
+    def test_glob_char_name_keeps_other_db_backups(
+        self, tmp_path: Path, db_name: str
+    ) -> None:
+        work, now = _workdir(tmp_path)
+        for i in range(1, 4):
+            _touch(work, f"ab.db.bak.v{i}", now - (4 - i) * DAY)
+        newest = _touch(work, f"{db_name}.bak.v9", now)
+
+        _cleanup_old_backups(work / db_name, newest)
+
+        assert _listing(work) == {
+            "ab.db.bak.v1",
+            "ab.db.bak.v2",
+            "ab.db.bak.v3",
+            f"{db_name}.bak.v9",
+        }
+
+    def test_prefix_boundary(self, tmp_path: Path) -> None:
+        work, now = _workdir(tmp_path)
+        others = {"ab.db.bak.v1", "a.db2.bak.v1", "xa.db.bak.v1", "A.DB.bak.v1"}
+        for name in others:
+            _touch(work, name, now - 10 * DAY)
+        _touch(work, "a.db.bak.v0.1", now - 3 * DAY)
+        _touch(work, "a.db.bak.v0.2", now - 2 * DAY)
+        _touch(work, "a.db.bak.v0.3", now - DAY)
+        newest = _touch(work, "a.db.bak.v0.4", now)
+
+        _cleanup_old_backups(work / "a.db", newest)
+
+        assert _listing(work) == others | {
+            "a.db.bak.v0.2",
+            "a.db.bak.v0.3",
+            "a.db.bak.v0.4",
+        }
