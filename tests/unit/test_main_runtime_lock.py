@@ -499,6 +499,190 @@ def test_remove_own_pid_file_only_removes_own_value(
         assert _snapshot(tmp_path) == before
 
 
+_RUNTIME_WRITERS = ["pid", "marker"]
+
+
+def _runtime_write_target(config: Config, writer: str) -> tuple[Path, Any]:
+    import ante.main as main_module
+
+    if writer == "pid":
+        return config.runtime_pid_path(), main_module._write_pid_file
+    return main_module._starting_marker_path(config), main_module._write_starting_marker
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_refuses_symlink_to_file_and_keeps_target(
+    tmp_path: Path, writer: str
+) -> None:
+    """내용 있는 파일로의 링크이면 OSError로 실패하고 대상의 바이트를 그대로 둔다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    path.parent.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep\n")
+    path.symlink_to(victim)
+
+    with pytest.raises(OSError) as excinfo:
+        write(config)
+
+    assert excinfo.value.errno == errno.ELOOP
+    assert victim.read_bytes() == b"keep\n"
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_refuses_dangling_symlink_without_creating_target(
+    tmp_path: Path, writer: str
+) -> None:
+    """없는 대상으로의 링크이면 OSError로 실패하고 대상을 만들지 않는다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    path.parent.mkdir(parents=True)
+    target = tmp_path / "elsewhere" / "missing-target"
+    target.parent.mkdir()
+    path.symlink_to(target)
+
+    with pytest.raises(OSError) as excinfo:
+        write(config)
+
+    assert excinfo.value.errno == errno.ELOOP
+    assert not os.path.lexists(target)
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_refuses_symlink_to_directory(
+    tmp_path: Path, writer: str
+) -> None:
+    """디렉터리로의 링크이면 OSError로 실패하고 디렉터리에 아무것도 만들지 않는다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    path.parent.mkdir(parents=True)
+    target_dir = tmp_path / "target-dir"
+    target_dir.mkdir()
+    path.symlink_to(target_dir, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        write(config)
+
+    assert list(target_dir.iterdir()) == []
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_truncates_stale_regular_file(
+    tmp_path: Path, writer: str
+) -> None:
+    """정규 파일에 낡은 긴 값이 있으면 자기 PID로 정확히 바꾼다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    path.parent.mkdir(parents=True)
+    path.write_text("12345678901234")
+
+    write(config)
+
+    assert not path.is_symlink()
+    assert path.read_text() == str(os.getpid())
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_creates_missing_file_with_umask_mode(
+    tmp_path: Path, writer: str
+) -> None:
+    """없으면 새로 만들고 권한은 umask를 적용한 0o666이다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    old_umask = os.umask(0o002)
+    try:
+        write(config)
+    finally:
+        os.umask(old_umask)
+
+    assert path.read_text() == str(os.getpid())
+    assert path.stat().st_mode & 0o777 == 0o664
+
+
+@pytest.mark.parametrize("writer", _RUNTIME_WRITERS)
+def test_runtime_write_follows_symlinked_run_dir(tmp_path: Path, writer: str) -> None:
+    """상위 디렉터리가 링크이면 지금처럼 따라가 그 너머에 쓴다."""
+    config = Config.load(config_dir=tmp_path)
+    path, write = _runtime_write_target(config, writer)
+    path.parent.parent.mkdir(parents=True, exist_ok=True)
+    real_dir = tmp_path / "real-run"
+    real_dir.mkdir()
+    path.parent.symlink_to(real_dir, target_is_directory=True)
+
+    write(config)
+
+    assert (real_dir / path.name).read_text() == str(os.getpid())
+
+
+def _assert_runtime_lock_free(config: Config) -> None:
+    fd = os.open(_lock_path(config), os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.asyncio
+async def test_main_refuses_symlinked_marker_and_keeps_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """시작 표식이 링크이면 기동하지 않고 링크·대상을 그대로 두며 잠금을 푼다."""
+    import ante.main as main_module
+
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy.pid")
+    config = Config.load(config_dir=tmp_path)
+    marker = main_module._starting_marker_path(config)
+    marker.parent.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep\n")
+    marker.symlink_to(victim)
+    calls: list[str] = []
+    _patch_boot_to_fail(monkeypatch, calls)
+
+    with pytest.raises(OSError) as excinfo:
+        await main_module.main()
+
+    assert excinfo.value.errno == errno.ELOOP
+    assert calls == []
+    assert marker.is_symlink()
+    assert victim.read_bytes() == b"keep\n"
+    assert not os.path.lexists(config.runtime_pid_path())
+    _assert_runtime_lock_free(config)
+
+
+@pytest.mark.asyncio
+async def test_main_refuses_symlinked_pid_file_and_removes_own_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PID 파일이 링크이면 기동하지 않고 자기 표식은 지우며 링크·대상을 그대로 둔다."""
+    import ante.main as main_module
+
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy.pid")
+    config = Config.load(config_dir=tmp_path)
+    pid_path = config.runtime_pid_path()
+    pid_path.parent.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep\n")
+    pid_path.symlink_to(victim)
+    calls: list[str] = []
+    _patch_boot_to_fail(monkeypatch, calls)
+
+    with pytest.raises(OSError) as excinfo:
+        await main_module.main()
+
+    assert excinfo.value.errno == errno.ELOOP
+    assert calls == []
+    assert not os.path.lexists(main_module._starting_marker_path(config))
+    assert pid_path.is_symlink()
+    assert victim.read_bytes() == b"keep\n"
+    _assert_runtime_lock_free(config)
+
+
 _READY = "Ante 준비 완료"
 _SUBPROCESS_TIMEOUT = 60
 _UNREACHABLE_PROXY = "http://127.0.0.1:9"
