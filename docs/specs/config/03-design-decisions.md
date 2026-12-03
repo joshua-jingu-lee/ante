@@ -184,7 +184,7 @@ Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime serv
 잔존하면 함께 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
 `ante system stop`이 PID가 죽은 것을 확인한 뒤 하는 정리는 canonical과 legacy를 함께 지운다.
 
-서버 프로세스는 설정 검증(`Config.validate()`)을 이 잠금보다 먼저 하며, 검증이 실패하면 잠금 파일·시작 표식·
+서버 프로세스는 설정 검증(`Config.validate()`)을 아래의 실행 잠금보다 먼저 하며, 검증이 실패하면 잠금 파일·시작 표식·
 PID 파일을 만들지 않고 소켓에 접속하지 않은 채 `ConfigError`(종료 코드 1)로 끝난다(다른 서버가 잠금을 쥐고 있어도 같다).
 서버 프로세스는 시작 표식·PID 파일을 쓰고 DB를 열기 전에, PID 파일 이름에 `.lock`을 붙인
 파일(기본 `run/ante.pid.lock`)에 배타 OS 파일 잠금을 걸고 끝날 때까지 쥔다. 다른 프로세스가

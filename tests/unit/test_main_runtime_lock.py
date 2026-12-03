@@ -448,6 +448,7 @@ async def test_main_rejects_invalid_config_before_lock_and_writes(
     monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", legacy)
     calls: list[str] = []
     _track_boot_writes(monkeypatch, calls)
+    _patch_boot_to_fail(monkeypatch, calls)
 
     with pytest.raises(ConfigError, match="Invalid type for runtime"):
         await main_module.main()
@@ -467,6 +468,7 @@ async def test_main_validates_config_before_lock(
     monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "legacy.pid")
     calls: list[str] = []
     _track_boot_writes(monkeypatch, calls)
+    _patch_boot_to_fail(monkeypatch, calls)
     real_validate = Config.validate
 
     def tracked_validate(self: Config) -> None:
@@ -483,7 +485,7 @@ async def test_main_validates_config_before_lock(
     with pytest.raises(RuntimeError, match="stop after marker"):
         await main_module.main()
 
-    assert calls[:4] == ["validate", "lock", "probe", "write_marker"]
+    assert calls == ["validate", "lock", "probe", "write_marker"]
 
 
 @pytest.mark.asyncio
