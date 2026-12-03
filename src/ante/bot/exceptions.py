@@ -179,3 +179,9 @@ class SignalChannelRegistryFrozen(BotError):  # noqa: N818
     안정 코드를 발명하지 않는다). adopt-time generation re-check 의 즉시
     self-close 분기와 동형 — 외부 표면에 stable code 를 노출할 계약이 없다.
     """
+
+
+class InvalidBotIdError(BotError):
+    """새 봇 ID가 형식(``BOT_ID_PATTERN``)을 어김 — ``VALIDATION_ERROR``."""
+
+    code: str = "VALIDATION_ERROR"

@@ -40,6 +40,7 @@ from ante.bot.exceptions import (
     BotSignalChannelBusy,
     BotStateConflict,
     BotStrategyAlreadyRunningError,
+    InvalidBotIdError,
     InvalidSignalKey,
     SignalKeyManagerNotConfigured,
 )
@@ -190,6 +191,11 @@ __all__ = [
 
 
 _INVALID_ACCOUNT_ID_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="VALIDATION_ERROR",
+    category="validation",
+)
+
+_INVALID_BOT_ID_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="VALIDATION_ERROR",
     category="validation",
 )
@@ -1089,6 +1095,7 @@ EXECUTION_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
 
 EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     InvalidAccountIdError: _INVALID_ACCOUNT_ID_SPEC,
+    InvalidBotIdError: _INVALID_BOT_ID_SPEC,
     BotNotFoundError: _BOT_NOT_FOUND_SPEC,
     ApprovalNotFoundError: _APPROVAL_NOT_FOUND_SPEC,
     InvalidScopeError: _MEMBER_INVALID_SCOPE_SPEC,
