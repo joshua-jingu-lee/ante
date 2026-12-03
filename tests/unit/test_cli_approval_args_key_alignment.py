@@ -1,16 +1,16 @@
 """``ante approval`` CLI ↔ IPC handler args 키 정렬 회귀 (#1794).
 
-CLI 표면 ``approval approve``/``reject``/``cancel``/``reopen`` 4 명령은
-IPC handler ``_handle_approval_approve``/``_handle_approval_reject``/
-``_handle_approval_cancel``/``_handle_approval_reopen``
-(src/ante/ipc/registry.py:515/523/533/569) 가 모두 ``args["id"]`` 를 기대
-하지만, CLI 가 과거에 ``{"approval_id": id}`` 를 전송하여 handler 에서
-``KeyError: 'id'`` 가 발생하던 contract drift 가 있었다. 이 테스트는
-``ipc_send`` 를 spy 로 패치하여 CLI 가 보내는 ``args`` dict 에 ``"id"`` 키
+CLI 표면 ``approval approve``/``reject``/``cancel``/``reopen`` 4 명령의
+IPC 요청 모델 ``ante.ipc.requests.ApprovalApproveRequest``
+(``ApprovalRejectRequest``/``ApprovalCancelRequest``/``ApprovalReopenRequest``)
+가 ``id`` 필드를 요구하지만, CLI 가 과거에 ``{"approval_id": id}`` 를
+전송하여 handler 에서 ``KeyError: 'id'`` 가 발생하던 contract drift 가 있었다.
+이 테스트는 ``ipc_send`` 를 spy 로 패치하여 CLI 가 보내는 ``args`` dict 에 ``"id"`` 키
 가 포함되고 ``"approval_id"`` 키가 사용되지 않음을 락한다.
 
-``approval cancel-invalid`` 는 별도 계약 (``args["approval_id"]``,
-registry.py:548) 이므로 이 테스트의 sweep 대상이 아니며 회귀에서 제외한다
+``approval cancel-invalid`` 는 별도 계약
+(``ante.ipc.requests.ApprovalCancelInvalidRequest`` 의 ``approval_id`` 필드
+계약) 이므로 이 테스트의 sweep 대상이 아니며 회귀에서 제외한다
 (별도 contract).
 """
 
@@ -174,6 +174,7 @@ class TestApprovalCancelInvalidKeptApprovalIdContract:
             )
         assert result.exit_code == 0, result.output
         args = _extract_args(spy)
-        # cancel-invalid 는 registry.py:548 의 ``args["approval_id"]`` 계약.
+        # cancel-invalid 는 ``ante.ipc.requests.ApprovalCancelInvalidRequest`` 의
+        # ``approval_id`` 필드 계약.
         assert args.get("approval_id") == "appr-1", args
         assert "id" not in args, args

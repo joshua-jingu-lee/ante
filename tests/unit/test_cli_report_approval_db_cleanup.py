@@ -9,7 +9,8 @@
 - R3: ``ante approval review <missing>`` → 동일.
 - R4: in-process cleanup spy — ``approval info <missing>`` 경로에서
   ``_find_request`` 가 raise 하면 ``Database.close`` 가 1회 await 된다.
-  ``#1722 R3`` 동형 패턴 (``tests/unit/test_cli_account_crypto_error.py:204``).
+  ``#1722 R3`` 동형 패턴 (``test_cli_account_crypto_error.py`` 의
+  ``TestCreateAccountServiceCleanup.test_initialize_failure_calls_db_close``).
 - R5: in-process cleanup spy — ``report list`` 정상 경로에서 ``Database.close``
   가 1회 await 된다 (성공 경로 cleanup 회귀).
 

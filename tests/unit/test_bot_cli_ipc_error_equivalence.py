@@ -151,7 +151,8 @@ class TestBotNotFoundEquivalence:
             raise click_exc
 
         # #2309: ``bot remove`` 는 ``if is_active_runtime(): ipc_send(...) else:
-        # cold-path`` 분기(bot.py:492)를 가진다. ``is_active_runtime`` 은
+        # cold-path`` 분기(``ante.cli.commands.bot.bot_remove``)를 가진다.
+        # ``is_active_runtime`` 은
         # ``get_config_dir()`` 의 PID/socket 파일 존재로 판정하므로, mock 하지
         # 않으면 xdist 워커에서 선행 테스트가 남긴 runtime-state 에 따라 분기가
         # 비결정적이 된다(False → cold-path → 미설정 DB → code 없는 예외 →

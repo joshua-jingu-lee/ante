@@ -549,8 +549,8 @@ class TestWrapCallbackAuthFallbackJsonFormat:
     단계에서 ``_enforce_invoke_auth_gate`` 가 먼저 발화하고
     ``ctx.obj["_auth_gate_invoked"] = True`` marker 를 남긴다. 결과적으로
     callback 단계 wrapper 는 marker 를 보고 조기 반환하며, fallback emit
-    경로 (``middleware.py`` line 642 부근) 는 정상 호출 경로에서 도달하지
-    않는다.
+    경로 (``ante.cli.middleware._wrap_callback_with_auth``) 는 정상 호출
+    경로에서 도달하지 않는다.
 
     그러나 이중 방어(secondary guard) 정책상, root 가 일반 ``click.Group``
     이거나 invoke 단계 가드가 어떤 이유로든 발화하지 못한 경우에도 callback

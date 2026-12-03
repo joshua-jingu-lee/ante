@@ -130,7 +130,7 @@ class TestR1AllocateInsufficientBalance:
         §비대화형 입력 계약 (CLI Non-Interactive Input Contract)
         — 에러 코드 명명 규칙 (SSOT) 의 stable SCREAMING_SNAKE_CASE ``code``
         계약은 JSON envelope 전용이다.
-        text 모드는 ``Error: {message}`` 만 노출한다 (``cli/formatter.py:78-85``).
+        text 모드는 ``Error: {message}`` 만 노출한다.
         """
         mock_client = AsyncMock()
         mock_client.send.return_value = _ipc_error_envelope(

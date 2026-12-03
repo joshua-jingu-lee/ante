@@ -427,7 +427,7 @@ class TestAbortPreserved:
     """``click.exceptions.Abort`` 발생 시 ``Aborted!`` stderr + exit 1 보존.
 
     ``standalone_mode=False`` 로 호출한 click 은 Abort 를 re-raise 한다
-    (click core.py:1121-1125). 우리 main override 가 이를 catch 해
+    (``click.core.BaseCommand.main``). 우리 main override 가 이를 catch 해
     standalone_mode=True 호출자에 한해 ``Aborted!`` 출력 + ``sys.exit(1)``.
     """
 
@@ -437,7 +437,7 @@ class TestAbortPreserved:
         """``raise click.exceptions.Abort()`` 시 stderr ``Aborted!`` + exit 1.
 
         click ``BaseCommand.main`` 은 ``standalone_mode=False`` 일 때 ``Abort``
-        를 re-raise 한다 (click core.py:1121-1125). 우리 main override 가
+        를 re-raise 한다. 우리 main override 가
         이를 catch 해 ``standalone_mode=True`` 호출자에게 click 기본 Abort
         동작 (``Aborted!`` stderr + ``sys.exit(1)``) 을 그대로 보존해야 한다.
 

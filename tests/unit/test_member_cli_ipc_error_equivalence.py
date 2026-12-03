@@ -492,7 +492,9 @@ class TestMemberInvalidEmojiEquivalence:
     CLI direct path: ``member set-emoji`` 표면 — 예외가 전파되어
     ``AuthenticatedGroup.main`` 이 ``error_spec_for_exception`` 의
     registry-first lookup 으로 typed code 를 surface 한다. typed exception
-    이 ``ValueError`` 다중상속이라 기존 caller (test_member.py:602/606 의
+    이 ``ValueError`` 다중상속이라 기존 caller (``test_member.py`` 의
+    ``TestEmojiValidation.test_invalid_emoji_text``/
+    ``TestEmojiValidation.test_invalid_emoji_multiple`` 의
     ``pytest.raises(ValueError, match=...)``) 도 회귀 없이 동일하게 잡힌다.
 
     이전 (#1915 이전): ``_validate_emoji_format`` 이 단순 ``ValueError`` 를
@@ -541,7 +543,9 @@ class TestMemberMasterProtectedEquivalence:
     전파되어 ``AuthenticatedGroup.main`` 이 ``error_spec_for_exception`` 의
     registry-first lookup 으로 typed code 를 surface 한다. typed exception 이
     ``PermissionError`` 다중상속이라 기존 caller
-    (test_member_service_master_guard.py:239/245 의
+    (``test_member_service_master_guard.py`` 의
+    ``TestMasterCallerOnMasterTarget.test_master_cannot_suspend_master``/
+    ``TestMasterCallerOnMasterTarget.test_master_cannot_revoke_master`` 의
     ``pytest.raises(PermissionError, match="master는 ...")``) 도 회귀 없이
     동일하게 잡힌다.
 

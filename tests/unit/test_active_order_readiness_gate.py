@@ -1704,9 +1704,10 @@ class TestVirtualRoutingMarkerP2:
         """VirtualExecutor + gateway 를 같은 EventBus 에 배선한다.
 
         EventBus 는 priority 내림차순(높은 priority 먼저)으로 핸들러를 디스패치하고
-        (bus.py:46 reverse=True), VirtualExecutor 의 OrderApprovedEvent 구독
-        priority(=60)는 gateway(=50)보다 높다(Fix C). 따라서 **subscribe 삽입
-        순서와 무관하게** VirtualExecutor 가 먼저 실행돼 마커를 set 한다.
+        (``ante.eventbus.bus.EventBus.subscribe`` reverse=True), VirtualExecutor 의
+        OrderApprovedEvent 구독 priority(=60)는 gateway(=50)보다 높다(Fix C).
+        따라서 **subscribe 삽입 순서와 무관하게** VirtualExecutor 가 먼저 실행돼
+        마커를 set 한다.
 
         ``gateway_first=True`` 면 gateway 를 먼저 subscribe 해(프로덕션 배선의 역순)
         구독 순서 비의존성을 회귀 검증한다 — priority 정렬로 VirtualExecutor 가 여전히

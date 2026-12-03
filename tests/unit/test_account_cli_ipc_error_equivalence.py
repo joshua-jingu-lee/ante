@@ -202,8 +202,7 @@ class TestInvalidAccountIdEquivalence:
 class TestInvalidExchangeEquivalence:
     """``InvalidExchangeError`` 는 양쪽에서 ``VALIDATION_ERROR``.
 
-    ``InvalidAccountIdError`` 와 코드를 공유한다 (account 검증 SSOT —
-    errors.py:54-57 보강 정렬).
+    ``InvalidAccountIdError`` 와 코드를 공유한다 (account 검증 SSOT).
     """
 
     def test_cli_direct_invalid_exchange_validation_error(
@@ -575,7 +574,7 @@ class TestAccountDeleteSurfaceOverride:
     registry default 는 ``ACCOUNT_DELETED`` (state_conflict) 이지만,
     ``account delete`` 표면은 already-deleted UX 의미를 명시 surface 하기
     위해 typed except 로 ``ACCOUNT_ALREADY_DELETED`` 코드를 surface 한다
-    (errors.py:96-100 NOTE / #1812 sweep).
+    (``ante.account.errors.AccountDeletedError`` NOTE / #1812 sweep).
 
     에러 출구가 ``AuthenticatedGroup.main`` 으로 모인 뒤에도 typed except 가
     ``AccountAlreadyDeletedError`` 로 바꿔 올리므로 override 가 보존됨을 lock

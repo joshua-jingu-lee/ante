@@ -4,7 +4,7 @@ Refs #1759: 중복 start/stop 이 성공으로 끝나던 silent-success 결함 �
 ``BotManager.start_bot`` / ``stop_bot`` 는
 ``Bot.start`` / ``Bot.stop`` 위에 strict state machine 을 적용해 중복
 호출을 ``BotStateConflict`` (code=``BOT_STATE_CONFLICT``) 로 거부한다.
-``resume_bot`` (manager.py:699-718) 의 status 체크 + raise 패턴과 동형.
+``resume_bot`` 의 status 체크 + raise 패턴과 동형.
 
 회귀 매트릭스:
 

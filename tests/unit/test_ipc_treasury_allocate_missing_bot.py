@@ -6,10 +6,11 @@
 할당/회수할 수 있었다.
 
 #1792 fix: IPC handler ``_handle_treasury_allocate``/``_handle_treasury_deallocate``
-(src/ante/ipc/registry.py:348/372) 에 ``bot.start``/``bot.stop``/``bot.status``/
-``bot.update`` (registry.py:212/256/297/326) 와 동형의 ``svc.bot_manager.get_bot``
-+ ``BotNotFoundError`` (code="BOT_NOT_FOUND") 가드를 ``Treasury`` 호출 이전에
-배치한다.
+에 ``bot.start``/``bot.stop``/``bot.status``/``bot.update``
+(``ante.ipc.registry._handle_bot_start``/``_handle_bot_stop``/
+``_handle_bot_status``/``_handle_bot_update``) 와 동형의
+``svc.bot_manager.get_bot`` + ``BotNotFoundError`` (code="BOT_NOT_FOUND") 가드를
+``Treasury`` 호출 이전에 배치한다.
 
 검증축:
 

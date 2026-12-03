@@ -8,13 +8,12 @@ signal-key`` 조회가 "시그널 키가 없습니다" 로 실패하는 invarian
 위반을 보고했다.
 
 Root cause: ``BotManager.__init__`` 의 ``signal_key_manager`` 인자가
-optional 이고, ``BotManager.create_bot`` 의 자동 발급 분기
-(``manager.py:427-431``) 가 ``self._signal_key_manager`` truthy 일 때만
-``generate(bot_id)`` 를 호출한다. 그러나 server-side composition root
-``ante.main._init_trading`` (``main.py:424``) 가 ``BotManager`` 생성 시
-``signal_key_manager`` 를 주입하지 않아 ``_signal_key_manager=None`` 으로
-남고 자동 발급이 항상 skip 됐다 (CLI ``bot create`` 는 IPC 경유 →
-server-side BotManager 사용).
+optional 이고, ``BotManager.create_bot`` 의 자동 발급 분기가
+``self._signal_key_manager`` truthy 일 때만 ``generate(bot_id)`` 를 호출한다.
+그러나 server-side composition root ``ante.main._init_trading`` 가
+``BotManager`` 생성 시 ``signal_key_manager`` 를 주입하지 않아
+``_signal_key_manager=None`` 으로 남고 자동 발급이 항상 skip 됐다 (CLI
+``bot create`` 는 IPC 경유 → server-side BotManager 사용).
 
 ## 회귀 lock
 
@@ -117,7 +116,7 @@ class TestServerSideInitTradingInjectsSignalKeyManager:
         assert "signal_key_manager=signal_key_manager" in source, (
             "Refs #1760: BotManager 생성 시 signal_key_manager kwarg 가 누락되면"
             " BotManager._signal_key_manager=None 으로 남아 create_bot 자동"
-            " 발급 분기 (manager.py:427-431) 가 영원히 skip 된다."
+            " 발급 분기가 영원히 skip 된다."
         )
 
 

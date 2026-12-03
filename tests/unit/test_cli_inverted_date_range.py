@@ -5,8 +5,7 @@
 ``treasury snapshot --from/--to``, ``report performance --period daily
 --start/--end`` — 이 inverted date range를 non-zero가 아니라 exit 0 빈
 결과로 처리하던 ingress drift를 닫는다. ``backtest run``
-(``src/ante/cli/commands/backtest.py:72-77``)은 이미
-``INVALID_DATE_RANGE`` + ``SystemExit(1)``로 거부 중이며, 본 테스트는
+(``ante.cli.commands.backtest.run``)은 이미 거부 중이며, 본 테스트는
 공유 헬퍼 ``reject_inverted_date_range``가 나머지 4곳에 동형으로 적용된
 결과를 검증한다.
 

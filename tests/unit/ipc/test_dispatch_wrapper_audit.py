@@ -11,7 +11,7 @@ invariant:
 - ``audit_action=None`` (default) → audit log 호출 없음.
 - ``_audit_detail`` 은 public envelope ``result`` 에 절대 포함되지 않는다.
 - ``audit_logger.log`` 시그니처는 ``member_id, action, resource, detail, ip``
-  keyword-only 5 인자 (``AuditLogger.log``, ``src/ante/audit/logger.py:39``).
+  keyword-only 5 인자 (``ante.audit.logger.AuditLogger.log``).
 - handler 가 ``_audit_detail`` 을 누락해도 wrapper 가 default ("") 로 호출.
 """
 
@@ -270,7 +270,7 @@ async def test_audit_logger_signature_uses_member_id_action_resource_detail_ip(
 ) -> None:
     """wrapper 는 AuditLogger.log 의 실제 시그니처를 따른다.
 
-    ``AuditLogger.log`` (``src/ante/audit/logger.py:39``) 시그니처:
+    ``AuditLogger.log`` 시그니처:
     ``log(*, member_id, action, resource="", detail="", ip="")``.
 
     wrapper 는 ``member_id=actor`` (request.actor) + ``action=spec.audit_action``

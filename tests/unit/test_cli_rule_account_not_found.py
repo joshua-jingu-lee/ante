@@ -77,9 +77,9 @@ def initialized_config(tmp_path: Path) -> tuple[Path, str, str]:
     """ante init을 완료한 (config_dir, token, encryption_key) 튜플을 만든다.
 
     init은 ``create_default_test_account()`` 경로로 ``account_id='test'`` 시드
-    계좌를 자동 생성한다 (``scoping.py:36`` 참조). R3/R4 sanity가 이 시드
-    계좌를 재사용한다. token/key는 후속 subprocess 호출에서 인증/암복호화에
-    쓰인다.
+    계좌를 자동 생성한다 (``ante.core.account_id.RESTRICTED_NEW_ACCOUNT_IDS`` 참조).
+    R3/R4 sanity가 이 시드 계좌를 재사용한다. token/key는 후속 subprocess
+    호출에서 인증/암복호화에 쓰인다.
     """
     config_dir = tmp_path / "config"
     key = Fernet.generate_key().decode()
