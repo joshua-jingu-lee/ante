@@ -1,5 +1,6 @@
 """Strategy 모듈 단위 테스트."""
 
+import importlib.machinery
 import importlib.util
 import os
 import py_compile
@@ -1292,6 +1293,18 @@ class MyStrategy(Strategy):
             "No module named 'no_such_module_3269'"
         )
         assert isinstance(excinfo.value.__cause__, ModuleNotFoundError)
+
+    @pytest.mark.parametrize("filename", ["s.txt", "s.bak", "s", "s.pyw", "s.PY"])
+    def test_load_rejects_non_source_suffix(self, tmp_path, filename):
+        """소스 확장자가 아닌 파일은 내용과 무관하게 로드를 거부한다."""
+        if Path(filename).suffix in importlib.machinery.SOURCE_SUFFIXES:
+            pytest.skip("이 플랫폼에서는 소스 확장자다")
+        filepath = tmp_path / filename
+        filepath.write_text(_VALUE_SOURCE.format(value=1), encoding="utf-8")
+
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(filepath)
+        assert str(excinfo.value) == f"Cannot load module: {filepath}"
 
     def test_load_no_strategy_message(self, tmp_path):
         """Strategy 하위 클래스가 없으면 경로를 담은 메시지다."""
