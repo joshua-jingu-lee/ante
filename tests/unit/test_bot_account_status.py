@@ -273,18 +273,18 @@ class TestSuspendedAccountNoAutoRestart:
     async def test_suspend_cancels_scheduled_restart(
         self, manager, account_service, eventbus, monkeypatch
     ):
-        bot = await self._error_bot(manager, account_service, "b1", "acc-a")
+        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
         wake, entered = self._gate_cooldown(monkeypatch)
         started = self._started(eventbus)
-        await self._error(eventbus, "b1", "acc-a")
-        task = manager._restart_tasks["b1"]
+        await self._error(eventbus, "bot-1", "acc-a")
+        task = manager._restart_tasks["bot-1"]
         await entered.acquire()
 
         await account_service.suspend("acc-a", reason="test", suspended_by="test")
         await asyncio.wait([task], timeout=5.0)
 
         assert task.cancelled()
-        assert "b1" not in manager._restart_tasks
+        assert "bot-1" not in manager._restart_tasks
 
         await account_service.activate("acc-a", activated_by="test")
         wake.set()
@@ -296,15 +296,15 @@ class TestSuspendedAccountNoAutoRestart:
     async def test_error_after_suspend_does_not_restart(
         self, manager, account_service, eventbus, monkeypatch
     ):
-        bot = await self._error_bot(manager, account_service, "b1", "acc-a")
+        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
         wake, _ = self._gate_cooldown(monkeypatch)
         wake.set()
         started = self._started(eventbus)
 
         await account_service.suspend("acc-a", reason="test", suspended_by="test")
         notifications = self._notifications(eventbus)
-        await self._error(eventbus, "b1", "acc-a")
-        task = manager._restart_tasks["b1"]
+        await self._error(eventbus, "bot-1", "acc-a")
+        task = manager._restart_tasks["bot-1"]
         await asyncio.wait([task], timeout=5.0)
 
         assert task.done() and not task.cancelled()
@@ -316,12 +316,12 @@ class TestSuspendedAccountNoAutoRestart:
     async def test_account_lookup_failure_does_not_restart(
         self, manager, account_service, eventbus, monkeypatch
     ):
-        bot = await self._error_bot(manager, account_service, "b1", "acc-a")
+        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
         wake, entered = self._gate_cooldown(monkeypatch)
         started = self._started(eventbus)
         notifications = self._notifications(eventbus)
-        await self._error(eventbus, "b1", "acc-a")
-        task = manager._restart_tasks["b1"]
+        await self._error(eventbus, "bot-1", "acc-a")
+        task = manager._restart_tasks["bot-1"]
         await entered.acquire()
 
         async def _fail_get(account_id):  # noqa: ARG001
@@ -339,7 +339,7 @@ class TestSuspendedAccountNoAutoRestart:
         assert len(given_up) == 1
         assert given_up[0].level == "error"
         assert given_up[0].category == "bot"
-        assert "b1" in given_up[0].message
+        assert "bot-1" in given_up[0].message
         assert "acc-a" in given_up[0].message
         assert "lookup failed" not in given_up[0].message
         assert "RuntimeError" not in given_up[0].message
@@ -348,18 +348,18 @@ class TestSuspendedAccountNoAutoRestart:
     async def test_lookup_failure_after_manual_action_does_not_notify(
         self, manager, account_service, eventbus, monkeypatch, manual
     ):
-        bot = await self._error_bot(manager, account_service, "b1", "acc-a")
+        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
         wake, entered = self._gate_cooldown(monkeypatch)
         notifications = self._notifications(eventbus)
-        await self._error(eventbus, "b1", "acc-a")
-        task = manager._restart_tasks["b1"]
+        await self._error(eventbus, "bot-1", "acc-a")
+        task = manager._restart_tasks["bot-1"]
         await entered.acquire()
 
         if manual == "start":
-            await manager.start_bot("b1")
+            await manager.start_bot("bot-1")
             expected = BotStatus.RUNNING
         else:
-            await manager.stop_bot("b1")
+            await manager.stop_bot("bot-1")
             expected = BotStatus.STOPPED
         assert bot.status == expected
 
@@ -377,23 +377,23 @@ class TestSuspendedAccountNoAutoRestart:
     async def test_active_account_restarts_and_other_account_kept(
         self, manager, account_service, eventbus, monkeypatch
     ):
-        bot_a = await self._error_bot(manager, account_service, "b1", "acc-a")
-        bot_b = await self._error_bot(manager, account_service, "b2", "acc-b")
+        bot_a = await self._error_bot(manager, account_service, "bot-1", "acc-a")
+        bot_b = await self._error_bot(manager, account_service, "bot-2", "acc-b")
         wake, entered = self._gate_cooldown(monkeypatch)
         started = self._started(eventbus)
-        await self._error(eventbus, "b1", "acc-a")
-        await self._error(eventbus, "b2", "acc-b")
-        task_b = manager._restart_tasks["b2"]
+        await self._error(eventbus, "bot-1", "acc-a")
+        await self._error(eventbus, "bot-2", "acc-b")
+        task_b = manager._restart_tasks["bot-2"]
         await entered.acquire()
         await entered.acquire()
 
         await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        assert manager._restart_tasks.get("b2") is task_b
+        assert manager._restart_tasks.get("bot-2") is task_b
         assert not task_b.done()
 
         wake.set()
         await asyncio.wait([task_b], timeout=5.0)
 
-        assert [e.bot_id for e in started] == ["b2"]
+        assert [e.bot_id for e in started] == ["bot-2"]
         assert bot_b.status == BotStatus.RUNNING
         assert bot_a.status == BotStatus.ERROR
