@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -77,16 +78,20 @@ class ReportGenerator:
         reports_dir = data_path / ".feed" / REPORTS_DIR
         reports_dir.mkdir(parents=True, exist_ok=True)
 
+        content = json.dumps(report, ensure_ascii=False, indent=2)
         file_path = reports_dir / f"{timestamp}-{mode}.json"
         collision = 0
-        while file_path.exists():
-            collision += 1
-            file_path = reports_dir / f"{timestamp}-{mode}-{collision}.json"
+        while True:
+            try:
+                fd = os.open(file_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            except FileExistsError:
+                collision += 1
+                file_path = reports_dir / f"{timestamp}-{mode}-{collision}.json"
+                continue
+            break
 
-        file_path.write_text(
-            json.dumps(report, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
 
         logger.info("리포트 저장 완료: %s", file_path)
         return file_path

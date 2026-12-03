@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -358,6 +359,102 @@ class TestReportSave:
         assert path3.exists()
         reports_dir = data_path / ".feed" / REPORTS_DIR
         assert len(list(reports_dir.glob("*.json"))) == 3
+
+    def test_dangling_symlink_name_skipped_without_creating_target(
+        self,
+        tmp_path: Path,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """첫 이름이 대상 없는 링크이면 -1에 저장하고 링크 너머에 만들지 않는다."""
+        reports_dir = data_path / ".feed" / REPORTS_DIR
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        target = tmp_path / "elsewhere" / "missing-target.json"
+        target.parent.mkdir()
+        link = reports_dir / "2026-03-17T160012-daily.json"
+        link.symlink_to(target)
+        gen = ReportGenerator(feed_dir)
+
+        path = gen.save(data_path, gen.generate(sample_result), "daily")
+
+        assert path.name == "2026-03-17T160012-daily-1.json"
+        assert not os.path.lexists(target)
+        assert link.is_symlink()
+
+    def test_symlink_to_file_name_skipped_and_target_kept(
+        self,
+        tmp_path: Path,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """첫 이름이 내용 있는 파일로의 링크이면 -1에 저장하고 대상을 그대로 둔다."""
+        reports_dir = data_path / ".feed" / REPORTS_DIR
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        victim = tmp_path / "victim.txt"
+        victim.write_bytes(b"keep\n")
+        link = reports_dir / "2026-03-17T160012-daily.json"
+        link.symlink_to(victim)
+        gen = ReportGenerator(feed_dir)
+
+        path = gen.save(data_path, gen.generate(sample_result), "daily")
+
+        assert path.name == "2026-03-17T160012-daily-1.json"
+        assert victim.read_bytes() == b"keep\n"
+        assert link.is_symlink()
+
+    def test_directory_at_name_skipped(
+        self,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """첫 이름의 자리에 디렉터리가 있으면 -1에 저장한다."""
+        reports_dir = data_path / ".feed" / REPORTS_DIR
+        (reports_dir / "2026-03-17T160012-daily.json").mkdir(parents=True)
+        gen = ReportGenerator(feed_dir)
+
+        path = gen.save(data_path, gen.generate(sample_result), "daily")
+
+        assert path.name == "2026-03-17T160012-daily-1.json"
+        assert path.is_file()
+
+    def test_follows_symlinked_reports_dir(
+        self,
+        tmp_path: Path,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """reports 디렉터리 자체가 링크이면 지금처럼 그 너머에 저장한다."""
+        real_dir = tmp_path / "real-reports"
+        real_dir.mkdir()
+        (data_path / ".feed").mkdir(parents=True, exist_ok=True)
+        (data_path / ".feed" / REPORTS_DIR).symlink_to(
+            real_dir, target_is_directory=True
+        )
+        gen = ReportGenerator(feed_dir)
+
+        path = gen.save(data_path, gen.generate(sample_result), "daily")
+
+        assert (real_dir / path.name).is_file()
+
+    def test_unserializable_report_leaves_no_file(
+        self,
+        feed_dir: Path,
+        data_path: Path,
+        sample_result: CollectionResult,
+    ) -> None:
+        """직렬화할 수 없는 값이 있으면 예외가 올라오고 보고서 파일을 만들지 않는다."""
+        gen = ReportGenerator(feed_dir)
+        report = gen.generate(sample_result)
+        report["unserializable"] = object()
+
+        with pytest.raises(TypeError):
+            gen.save(data_path, report, "daily")
+
+        assert list((data_path / ".feed" / REPORTS_DIR).iterdir()) == []
 
     def test_saved_content_matches_report(
         self,
