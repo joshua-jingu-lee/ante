@@ -7,11 +7,11 @@ envelope 을 정상 출력한 뒤 ``SystemExit(1)`` 을 raise 하지만,
 asyncio event loop 가 dangling 상태로 남고 CLI 프로세스가 종료되지 않은
 채 외부 timeout (probe exit 124, wall-clock 8s) 으로만 죽는 hang 이었다.
 
-#1799 fix: ``_list_accounts()`` 내부에 ``try/finally + await db.close()``
-cleanup 을 추가 — ``bot_list`` (L107-122) / ``bot_info`` (L149-154) /
-``account.py`` (#1722) 와 동형 패턴. resolver SystemExit 은
-``_run(_list_accounts())`` 완료 후 (close 이후) 발생하므로 cleanup 이
-항상 보장된다.
+#1799 fix: ``_list_accounts()`` 가 연결을 닫고 끝난다 — 지금은
+``bot_list``·``bot_info`` 와 같이 ``ante.cli.commands.bot._create_services``
+(async context manager, #1857) 안에서 계정을 읽어 나올 때 연결이 닫힌다.
+resolver SystemExit 은 ``_run(_list_accounts())`` 완료 후 (close 이후)
+발생하므로 cleanup 이 항상 보장된다.
 
 검증축:
 

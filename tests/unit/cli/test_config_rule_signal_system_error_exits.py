@@ -753,10 +753,14 @@ def _disk(ok: bool, msg: str = "") -> Any:
     return patch("ante.cli.commands.update.check_disk_space", return_value=(ok, msg))
 
 
+_PY = "/venv/bin/python"
+
+
 def _executor(
     *, upgrade: bool = True, migrate: bool = True, rollback: bool = True
 ) -> list[Any]:
     return [
+        patch("sys.executable", _PY),
         patch("ante.db.backup.backup_db"),
         patch(
             "ante.update.executor.snapshot_dependencies",
@@ -964,7 +968,7 @@ def test_update_migration_failed_rollback_done(existed: bool) -> None:
                     *_progress(existed),
                     "DB 마이그레이션 실행 중...",
                     "롤백 완료: 이전 버전(0.6.1)으로 복원됨",
-                    "의존성 복원: pip install -r /ante-test/db/snap.txt",
+                    f"의존성 복원: {_PY} -m pip install -r /ante-test/db/snap.txt",
                 ],
             )
 
@@ -1003,8 +1007,8 @@ def test_update_migration_failed_rollback_failed(existed: bool) -> None:
                 [
                     "마이그레이션 실패. 자동 롤백 시도 중...",
                     "자동 롤백 실패. 수동 복구 필요:",
-                    "  pip install ante==0.6.1",
-                    "  pip install -r /ante-test/db/snap.txt",
+                    f"  {_PY} -m pip install ante==0.6.1",
+                    f"  {_PY} -m pip install -r /ante-test/db/snap.txt",
                     *_DB_TAIL[existed],
                     "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패.",
                 ],
@@ -1018,8 +1022,12 @@ _ROLLBACK_FAILED_ERROR = (
 
 
 def _manual_tail(rolled_back: bool, existed: bool) -> list[str]:
-    package = [] if rolled_back else ["  pip install ante==0.6.1"]
-    return [*package, "  pip install -r /ante-test/db/snap.txt", *_DB_TAIL[existed]]
+    package = [] if rolled_back else [f"  {_PY} -m pip install ante==0.6.1"]
+    return [
+        *package,
+        f"  {_PY} -m pip install -r /ante-test/db/snap.txt",
+        *_DB_TAIL[existed],
+    ]
 
 
 _PACKAGE_ROLLED_BACK = "패키지는 이전 버전(0.6.1)으로 되돌렸습니다. "

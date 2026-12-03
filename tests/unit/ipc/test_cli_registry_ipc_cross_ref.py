@@ -48,8 +48,8 @@ def loaded_registry() -> CommandRegistry:
 
 
 def test_baseline_size_locked() -> None:
-    """baseline 크기를 8 로 lock — 후속 wiring 이슈가 줄여나갈 때 본 lock 도
-    함께 갱신해야 한다 (SSOT 동기화 강제).
+    """baseline 이 비어 있음(크기 0)을 lock — baseline 에 항목을 다시 넣으면
+    본 lock 도 함께 갱신해야 한다 (SSOT 동기화 강제).
 
     Refs #2112: bot.* read 4건 wiring 완료로 12→8.
     Refs #2113: member.* 8건 wiring 완료로 8→0 (baseline 비었음)."""

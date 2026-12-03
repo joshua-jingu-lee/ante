@@ -10,7 +10,7 @@ account-scoped **construction-lifecycle** CLI 표면 —
 (``"default"``/패턴 위반/``""``)를 resource acquisition **이전** ingress에서
 거부하지 않아 다음 두 drift가 있었다 (#1623 Codex finding):
 
-- ``treasury status/snapshot``: ``_create_treasury:37`` ``require_account_id``
+- ``treasury status/snapshot``: ``_create_treasury`` ``require_account_id``
   가 ``db.connect()`` 이전에 raise하지만 CLI 콜백이 non-Click
   ``InvalidAccountIdError``를 명시적으로 catch하지 않아 **traceback**으로 누수.
 - ``rule list/info``: 기존 ``_create_rule_engine``이 ``db.connect()`` **후**
