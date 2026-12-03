@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -342,4 +344,173 @@ class TestCleanupMatchesLiteralName:
             "a.db.bak.v0.2",
             "a.db.bak.v0.3",
             "a.db.bak.v0.4",
+        }
+
+
+def _backups(db_path: Path) -> set[str]:
+    prefix = f"{db_path.name}.bak.v"
+    return {p.name for p in db_path.parent.iterdir() if p.name.startswith(prefix)}
+
+
+def _fail_unlink(
+    monkeypatch: pytest.MonkeyPatch, target: Path, exc: OSError, *, vanish: bool
+) -> None:
+    original = Path.unlink
+
+    def fake(self: Path, missing_ok: bool = False) -> None:
+        if self == target:
+            if vanish:
+                original(self)
+            raise exc
+        original(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fake)
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "ante.db.backup" and r.levelno >= logging.WARNING
+    ]
+
+
+def _assert_one_plain_warning(caplog: pytest.LogCaptureFixture, path: Path) -> None:
+    records = _warnings(caplog)
+    assert len(records) == 1
+    assert str(path) in records[0].getMessage()
+    assert records[0].exc_info is None
+
+
+def _four_old_backups(db_path: Path) -> tuple[Path, float]:
+    now = _reference_mtime(db_path.parent)
+    oldest = _make_backup(db_path, "0.1", now - 4 * DAY)
+    for i, version in enumerate(("0.2", "0.3", "0.4"), start=1):
+        _make_backup(db_path, version, now - (4 - i) * DAY)
+    return oldest, now
+
+
+class TestCleanupToleratesOsError:
+    """#3260: 오래된 백업 하나의 운영체제 오류가 백업을 실패로 만들지 않는다."""
+
+    @pytest.mark.parametrize(
+        ("exc", "vanish"),
+        [
+            (PermissionError(13, "Permission denied"), False),
+            (FileNotFoundError(2, "No such file or directory"), True),
+        ],
+    )
+    def test_unlink_failure_skips_and_continues(
+        self,
+        wal_db: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        exc: OSError,
+        vanish: bool,
+    ) -> None:
+        caplog.set_level(logging.DEBUG, logger="ante.db.backup")
+        oldest, _ = _four_old_backups(wal_db)
+        _fail_unlink(monkeypatch, oldest, exc, vanish=vanish)
+
+        bak_path = backup_db(wal_db, "0.5")
+
+        assert bak_path == wal_db.parent / "ante.db.bak.v0.5"
+        kept = {"ante.db.bak.v0.3", "ante.db.bak.v0.4", "ante.db.bak.v0.5"}
+        expected = kept if vanish else kept | {"ante.db.bak.v0.1"}
+        assert _backups(wal_db) == expected
+        _assert_one_plain_warning(caplog, oldest)
+
+    def test_backup_named_directory_is_skipped(
+        self, wal_db: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        oldest, now = _four_old_backups(wal_db)
+        oldest.unlink()
+        oldest.mkdir()
+        os.utime(oldest, (now - 10 * DAY, now - 10 * DAY))
+
+        bak_path = backup_db(wal_db, "0.5")
+
+        assert bak_path.exists()
+        assert oldest.is_dir()
+        assert _backups(wal_db) == {
+            "ante.db.bak.v0.1",
+            "ante.db.bak.v0.3",
+            "ante.db.bak.v0.4",
+            "ante.db.bak.v0.5",
+        }
+        _assert_one_plain_warning(caplog, oldest)
+
+    def test_unreadable_mtime_is_neither_counted_nor_deleted(
+        self, wal_db: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _four_old_backups(wal_db)
+        link = wal_db.parent / "ante.db.bak.v0.0-dangling"
+        link.symlink_to(wal_db.parent / "missing-target")
+
+        bak_path = backup_db(wal_db, "0.5")
+
+        assert bak_path.exists()
+        assert link.is_symlink()
+        assert _backups(wal_db) == {
+            "ante.db.bak.v0.0-dangling",
+            "ante.db.bak.v0.3",
+            "ante.db.bak.v0.4",
+            "ante.db.bak.v0.5",
+        }
+        _assert_one_plain_warning(caplog, link)
+
+    def test_newest_stat_failure_still_raises(
+        self,
+        wal_db: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _four_old_backups(wal_db)
+        newest = wal_db.parent / "ante.db.bak.v0.5"
+        original = Path.stat
+
+        def fake(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            if self == newest:
+                raise FileNotFoundError(2, "No such file or directory")
+            return original(self, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "stat", fake)
+
+        with pytest.raises(OSError):
+            backup_db(wal_db, "0.5")
+
+        monkeypatch.undo()
+        assert _backups(wal_db) == {
+            "ante.db.bak.v0.1",
+            "ante.db.bak.v0.2",
+            "ante.db.bak.v0.3",
+            "ante.db.bak.v0.4",
+            "ante.db.bak.v0.5",
+        }
+        assert _warnings(caplog) == []
+
+    def test_listing_failure_still_raises(
+        self, wal_db: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _four_old_backups(wal_db)
+        directory = wal_db.parent
+        original = Path.iterdir
+
+        def fake(self: Path) -> Iterator[Path]:
+            if self == directory:
+                raise PermissionError(13, "Permission denied")
+            return original(self)
+
+        monkeypatch.setattr(Path, "iterdir", fake)
+
+        with pytest.raises(OSError):
+            backup_db(wal_db, "0.5")
+
+        monkeypatch.undo()
+        assert _backups(wal_db) == {
+            "ante.db.bak.v0.1",
+            "ante.db.bak.v0.2",
+            "ante.db.bak.v0.3",
+            "ante.db.bak.v0.4",
+            "ante.db.bak.v0.5",
         }
