@@ -109,8 +109,9 @@ def _reject_virtual_only_broker_in_live(account: Account) -> None:
         and account.trading_mode != TradingMode.VIRTUAL
     ):
         raise InvalidBrokerTypeError(
-            f"broker_type '{account.broker_type}'은 가상 전용이라 "
-            f"trading_mode '{account.trading_mode.value}'와 함께 쓸 수 없습니다. "
+            "가상 전용 broker_type은 virtual이 아닌 trading_mode와 함께 쓸 수 "
+            f"없습니다: broker_type '{account.broker_type}', "
+            f"trading_mode '{account.trading_mode.value}'. "
             "trading_mode 'virtual'로 만드세요."
         )
 
@@ -321,7 +322,7 @@ class AccountService:
         """``account_id`` 검증 이후 공통 검증 + DB insert (private helper)."""
         if account.account_id in self._accounts:
             raise AccountAlreadyExistsError(
-                f"계좌 '{account.account_id}'가 이미 존재합니다."
+                f"계좌가 이미 존재합니다: '{account.account_id}'"
             )
 
         deleted = await self._db.fetch_one(
@@ -330,7 +331,7 @@ class AccountService:
         )
         if deleted:
             raise AccountAlreadyExistsError(
-                f"계좌 '{account.account_id}'가 이미 존재합니다 (삭제 상태)."
+                f"계좌가 이미 존재합니다 (삭제 상태): '{account.account_id}'"
             )
 
         if not is_canonical(account.exchange):
@@ -406,7 +407,7 @@ class AccountService:
             (account_id,),
         )
         if row is None:
-            raise AccountNotFoundError(f"계좌 '{account_id}'를 찾을 수 없습니다.")
+            raise AccountNotFoundError(f"계좌를 찾을 수 없습니다: {account_id}")
         return _row_to_account(row)
 
     def get_sync(self, account_id: str) -> Account | None:
@@ -452,7 +453,7 @@ class AccountService:
         account = await self.get(account_id)
         if account.status == AccountStatus.DELETED:
             raise AccountDeletedException(
-                f"삭제된 계좌 '{account_id}'는 수정할 수 없습니다."
+                f"삭제된 계좌는 수정할 수 없습니다: '{account_id}'"
             )
 
         attempted_immutable = set(fields.keys()) & self.IMMUTABLE_FIELDS
@@ -596,7 +597,7 @@ class AccountService:
         account = await self.get(account_id)
         if account.status == AccountStatus.DELETED:
             raise AccountDeletedException(
-                f"삭제된 계좌 '{account_id}'는 정지할 수 없습니다."
+                f"삭제된 계좌는 정지할 수 없습니다: '{account_id}'"
             )
         if (
             account.status == AccountStatus.SUSPENDED
@@ -695,7 +696,7 @@ class AccountService:
         account = await self.get(account_id)
         if account.status == AccountStatus.DELETED:
             raise AccountDeletedException(
-                f"삭제된 계좌 '{account_id}'는 활성화할 수 없습니다."
+                f"삭제된 계좌는 활성화할 수 없습니다: '{account_id}'"
             )
         if account.status == AccountStatus.ACTIVE:
             return
@@ -943,7 +944,7 @@ class AccountService:
             trading_mode=account.trading_mode,
         ):
             raise AccountReconcileNotApplicableError(
-                f"계좌 '{account_id}'는 가상 계좌라 브로커와 대사하지 않습니다. "
+                f"가상 계좌는 브로커와 대사하지 않습니다: '{account_id}'. "
                 "가상 계좌의 포지션은 내부 기록이 기준입니다."
             )
 
@@ -970,8 +971,9 @@ class AccountService:
         broker_cls = _BROKER_REGISTRY.get(account.broker_type)
         if broker_cls is None:
             raise InvalidBrokerTypeError(
-                f"broker_type '{account.broker_type}'은 BROKER_REGISTRY에 "
-                f"등록되지 않았습니다. 등록된 타입: {list(_BROKER_REGISTRY.keys())}"
+                "broker_type이 BROKER_REGISTRY에 등록되지 않았습니다: "
+                f"'{account.broker_type}'. "
+                f"등록된 타입: {list(_BROKER_REGISTRY.keys())}"
             )
 
         config: dict[str, Any] = {

@@ -482,8 +482,8 @@ def test_account_create_credential_file_secret_stays_out(
         patch(_ACTIVE, return_value=False),
     )
     message = (
-        "ACCOUNT_DUPLICATE_CREDENTIAL_KEY: credential key 'app_key'가 "
-        "둘 이상 채널로 중복 입력되었습니다."
+        "ACCOUNT_DUPLICATE_CREDENTIAL_KEY: credential key가 "
+        "둘 이상 채널로 중복 입력되었습니다: 'app_key'"
     )
     _assert_plain(mode, result, "ACCOUNT_DUPLICATE_CREDENTIAL_KEY", message)
     _assert_no_secret(result, _SECRET, "fake-k2")

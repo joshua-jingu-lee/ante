@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 _SIGNAL_KEY_UNKNOWN_OUTCOME = (
     "시그널 키 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 키는 무효일 수 "
-    "있으니 'ante bot signal-key {bot_id}'로 지금 키를 확인하세요."
+    "있으니 'ante bot signal-key {bot_id}' 명령으로 지금 키를 확인하세요."
 )
 
 
@@ -591,7 +591,7 @@ def _parse_log_datetime(
         parsed_dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as e:
         raise click.BadParameter(
-            f"{field}는 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다"
+            f"{field} 값은 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다"
         ) from e
     if parsed_dt.tzinfo is None:
         return parsed_dt.replace(tzinfo=UTC)

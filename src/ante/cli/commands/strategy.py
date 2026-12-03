@@ -626,11 +626,11 @@ def strategy_performance(
             except OperationalError as e:
                 if is_missing_table(e):
                     raise AccountNotFoundError(
-                        f"계좌 '{account_id}'를 찾을 수 없습니다."
+                        f"계좌를 찾을 수 없습니다: {account_id}"
                     ) from e
                 raise
             if account_row is None:
-                raise AccountNotFoundError(f"계좌 '{account_id}'를 찾을 수 없습니다.")
+                raise AccountNotFoundError(f"계좌를 찾을 수 없습니다: {account_id}")
 
             tracker = PerformanceTracker(db)
             record = records[0]

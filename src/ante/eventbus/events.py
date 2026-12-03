@@ -31,8 +31,9 @@ class Event:
             account_id = getattr(self, "account_id", None)
             if is_invalid_account_id(account_id):
                 raise InvalidAccountIdError(
-                    f"AccountScopedEvent {type(self).__name__}는 valid account_id가 "
-                    f"필수입니다: {account_id!r}. fallback ('', None, 'default') 또는 "
+                    "AccountScopedEvent에는 valid account_id가 필수입니다: "
+                    f"{type(self).__name__} account_id={account_id!r}. "
+                    "fallback ('', None, 'default') 또는 "
                     "형식 위반 값은 사용할 수 없습니다."
                 )
 

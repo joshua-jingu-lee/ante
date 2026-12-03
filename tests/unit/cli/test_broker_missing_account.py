@@ -1017,7 +1017,7 @@ class TestBrokerBalanceSubprocessNoHang:
             from ante.contracts.ipc_client_errors import IPCServerNotRunningError
             from ante.member.models import Member, MemberRole, MemberType
 
-            _NOT_FOUND = "계좌 'sample-missing-account'를 찾을 수 없습니다."
+            _NOT_FOUND = "계좌를 찾을 수 없습니다: sample-missing-account"
 
             mock_db = MagicMock()
             mock_db.close = AsyncMock()

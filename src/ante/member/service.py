@@ -259,7 +259,9 @@ class MemberService:
             (emoji,),
         )
         if row and row["member_id"] != exclude_member_id:
-            msg = f"emoji '{emoji}'는 이미 {row['member_id']}가 사용 중입니다"
+            msg = (
+                f"emoji가 이미 사용 중입니다: '{emoji}' (사용 멤버: {row['member_id']})"
+            )
             raise ValueError(msg)
 
     @staticmethod

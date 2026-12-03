@@ -45,7 +45,7 @@ def _load_prices_file(config: dict[str, Any]) -> tuple[dict[str, float], float |
     conflicting = sorted(_PRICES_FILE_KEYS & config.keys())
     if conflicting:
         raise BrokerError(
-            f"prices_file과 {conflicting}를 함께 줄 수 없음. 가격은 파일에만 둔다"
+            f"prices_file과 함께 줄 수 없음: {conflicting}. 가격은 파일에만 둔다"
         )
     prices_file = config["prices_file"]
     if not isinstance(prices_file, str) or not Path(prices_file).is_absolute():
