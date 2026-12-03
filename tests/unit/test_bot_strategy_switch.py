@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -354,6 +356,42 @@ class TestSwitchRunsNewStrategy:
 
         with pytest.raises(BotNotAcceptingSignals):
             await manager.rotate_signal_key("bot1")
+
+
+class TestSwitchIgnoresBytecodeCache:
+    """이름·크기·수정 시각(초)이 같은 전략으로 바꿔도 새 코드가 묶인다 (#3269)."""
+
+    _BASE_NS = 1_700_000_000 * 1_000_000_000
+
+    @pytest.mark.parametrize("delta_ns", [0, 500_000_000])
+    async def test_change_strategy_same_name_size_second_binds_new_code(
+        self, manager, ctx, db, tmp_path, monkeypatch, delta_ns
+    ):
+        monkeypatch.setattr(sys, "dont_write_bytecode", False)
+        monkeypatch.setattr(sys, "pycache_prefix", None)
+        registry = StrategyRegistry(db)
+        await registry.initialize()
+        ids = []
+        for folder, (cls, name, symbol), delta in (
+            ("d1", ("ProbeA", "strat_a", "AAA"), 0),
+            ("d2", ("ProbeB", "strat_b", "BBB"), delta_ns),
+        ):
+            path = tmp_path / folder / "s.py"
+            path.parent.mkdir()
+            path.write_text(_probe_source(cls, name, symbol), encoding="utf-8")
+            os.utime(path, ns=(self._BASE_NS + delta, self._BASE_NS + delta))
+            record = await registry.register(
+                path, StrategyMeta(name=name, version="1.0.0", description="probe")
+            )
+            ids.append(record.strategy_id)
+        first, second = (tmp_path / d / "s.py" for d in ("d1", "d2"))
+        assert first.stat().st_size == second.stat().st_size
+
+        bot = await _create(manager, ctx, db, ids[0])
+        await manager.change_strategy("bot1", ids[1])
+
+        assert bot.config.strategy_id == ids[1]
+        assert bot._strategy_cls.meta.name == "strat_b"
 
 
 class TestBotStartRefusesUnboundStrategy:

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 from pathlib import Path
+from types import CodeType
 
 from ante.strategy.base import Strategy
 from ante.strategy.exceptions import StrategyLoadError
+
+
+class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """바이트코드 캐시를 읽지도 쓰지도 않고 매번 소스를 컴파일하는 로더."""
+
+    def get_code(self, fullname: str) -> CodeType:
+        return self.source_to_code(self.get_data(self.path), self.path)
 
 
 class StrategyLoader:
@@ -25,12 +34,11 @@ class StrategyLoader:
         if not filepath.exists():
             raise StrategyLoadError(f"File not found: {filepath}")
 
-        spec = importlib.util.spec_from_file_location(
-            f"strategy_{filepath.stem}",
-            filepath,
-        )
+        name = f"strategy_{filepath.stem}"
+        spec = importlib.util.spec_from_file_location(name, filepath)
         if spec is None or spec.loader is None:
             raise StrategyLoadError(f"Cannot load module: {filepath}")
+        spec.loader = _SourceOnlyLoader(name, str(filepath))
 
         module = importlib.util.module_from_spec(spec)
         try:
