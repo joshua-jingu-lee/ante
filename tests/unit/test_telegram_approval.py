@@ -38,7 +38,7 @@ def _make_approval_request(
 def adapter():
     """TelegramAdapter mock."""
     mock = MagicMock(spec=TelegramAdapter)
-    mock._api_base = "https://api.telegram.org/botTEST"
+    mock._api_base = "http://127.0.0.1:9/botTEST"
     mock._bot_token = "TEST"
     mock._chat_id = "123"
     mock.send = AsyncMock(return_value=True)
