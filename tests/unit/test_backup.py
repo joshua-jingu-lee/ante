@@ -256,10 +256,11 @@ class TestCleanupCountsOnlyRealBackups:
             "ante.db.bak.v0.4",
         }
 
-    def test_journal_sidecar_is_not_counted(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+    def test_single_sidecar_is_not_counted(self, tmp_path: Path, suffix: str) -> None:
         work, now = _workdir(tmp_path)
         _touch(work, "ante.db.bak.v1.0", now - 3 * DAY)
-        _touch(work, "ante.db.bak.v1.0-journal", now - 2 * DAY)
+        _touch(work, f"ante.db.bak.v1.0{suffix}", now - 2 * DAY)
         _touch(work, "ante.db.bak.v1.1", now - DAY)
         newest = _touch(work, "ante.db.bak.v1.2", now)
 
@@ -267,7 +268,7 @@ class TestCleanupCountsOnlyRealBackups:
 
         assert _listing(work) == {
             "ante.db.bak.v1.0",
-            "ante.db.bak.v1.0-journal",
+            f"ante.db.bak.v1.0{suffix}",
             "ante.db.bak.v1.1",
             "ante.db.bak.v1.2",
         }
