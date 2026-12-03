@@ -6,6 +6,9 @@ import asyncio
 import errno
 import json
 import logging
+import sqlite3
+import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -15,6 +18,7 @@ from click.testing import CliRunner, Result
 
 from ante.cli.main import cli
 from ante.config import ConfigError
+from ante.db.backup import backup_db
 from ante.update.executor import rollback_update
 
 
@@ -62,8 +66,11 @@ def runner() -> CliRunner:
 class TestRollbackUpdate:
     """rollback_update 함수 단위 테스트."""
 
-    def test_pip_downgrade_called(self, tmp_path: Path) -> None:
+    def test_pip_downgrade_called(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """pip 다운그레이드 명령이 올바르게 호출된다."""
+        monkeypatch.chdir(tmp_path)
         backup = tmp_path / "ante.db.bak.v1.0.0"
         backup.write_text("backup-data")
 
@@ -79,8 +86,11 @@ class TestRollbackUpdate:
         cmd = call_args[0][0]
         assert "ante==1.0.0" in cmd
 
-    def test_db_restored_from_backup(self, tmp_path: Path) -> None:
+    def test_db_restored_from_backup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """백업 파일이 있으면 DB가 복원된다."""
+        monkeypatch.chdir(tmp_path)
         backup = tmp_path / "ante.db.bak.v1.0.0"
         backup.write_text("backup-data")
 
@@ -245,6 +255,167 @@ class TestRollbackRestoreOSError:
         assert str(target) in message
         assert "No space left on device" in message
         assert any(r.levelno == logging.DEBUG and r.exc_info for r in records)
+
+
+_CRASHING_MIGRATION = """
+import os, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], isolation_level=None)
+conn.execute("BEGIN")
+conn.execute("INSERT INTO t(v) VALUES ('migrated-1')")
+conn.execute("CREATE TABLE new_tbl(x INTEGER)")
+conn.execute("COMMIT")
+conn.execute("BEGIN")
+conn.execute("INSERT INTO t(v) VALUES ('migrated-2')")
+os._exit(1)
+"""
+
+_SIDECARS = ("-wal", "-shm")
+
+
+def _sidecars(db: Path) -> list[Path]:
+    return [Path(f"{db}{suffix}") for suffix in _SIDECARS]
+
+
+def _snapshot(db: Path) -> tuple[int, str, list[str], str]:
+    conn = sqlite3.connect(str(db))
+    try:
+        count = conn.execute("SELECT COUNT(*) FROM t").fetchone()[0]
+        last = conn.execute("SELECT v FROM t ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+        tables = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+            )
+        ]
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        conn.close()
+    return count, last, tables, integrity
+
+
+class TestRollbackRestoreWalSidecars:
+    """Refs #3214 — 복원은 대상 DB의 -wal·-shm을 복사 전에 지운다."""
+
+    _LOGGER = "ante.update.executor"
+
+    def _wal_db(self, tmp_path: Path) -> tuple[Path, Path]:
+        db = tmp_path / "db" / "ante.db"
+        db.parent.mkdir()
+        conn = sqlite3.connect(str(db))
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE t(v TEXT)")
+            conn.executemany(
+                "INSERT INTO t(v) VALUES (?)", [(f"orig-{i}",) for i in range(200)]
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        backup = backup_db(db, "1.0.0")
+        return db, backup
+
+    def _crash_migration(self, db: Path) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-c", _CRASHING_MIGRATION, str(db)],
+            capture_output=True,
+            timeout=60,
+        )
+        assert proc.returncode == 1
+        assert all(p.exists() for p in _sidecars(db))
+
+    def _rollback(self, backup: Path | None, db: Path) -> bool:
+        with patch("ante.update.executor.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0)
+            return rollback_update("1.0.0", backup, db_path=str(db))
+
+    def test_crashed_migration_wal_is_not_replayed(self, tmp_path: Path) -> None:
+        """정리 없이 끝난 마이그레이션의 WAL이 복원한 DB에 적용되지 않는다."""
+        db, backup = self._wal_db(tmp_path)
+        expected = _snapshot(backup)
+        assert expected == (200, "orig-199", ["t"], "ok")
+        self._crash_migration(db)
+
+        assert self._rollback(backup, db) is True
+        sidecars_before_reopen = [p.exists() for p in _sidecars(db)]
+        assert _snapshot(db) == expected
+        assert sidecars_before_reopen == [False, False]
+
+    def test_restores_without_sidecars(self, tmp_path: Path) -> None:
+        """부속 파일이 처음부터 없으면 지금처럼 복원한다."""
+        db, backup = self._wal_db(tmp_path)
+        assert not any(p.exists() for p in _sidecars(db))
+
+        assert self._rollback(backup, db) is True
+        assert db.read_bytes() == backup.read_bytes()
+
+    def test_unlink_os_error_returns_false_before_copy(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """삭제가 OS 오류를 내면 복사 없이 False이고 경고는 기존 한 줄이다."""
+        db, backup = self._wal_db(tmp_path)
+        self._crash_migration(db)
+        before = db.read_bytes()
+        wal = _sidecars(db)[0]
+        real_unlink = Path.unlink
+
+        def _unlink(self: Path, *args: object, **kwargs: object) -> None:
+            if self == wal:
+                raise PermissionError(13, "Permission denied", str(wal))
+            real_unlink(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        caplog.set_level(logging.DEBUG, logger=self._LOGGER)
+        with patch.object(Path, "unlink", _unlink):
+            result = self._rollback(backup, db)
+
+        assert result is False
+        assert db.read_bytes() == before
+        assert wal.exists()
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == self._LOGGER and r.levelno >= logging.WARNING
+        ]
+        assert len(warnings) == 1
+        assert warnings[0].getMessage().startswith("DB 복원 실패: ")
+        assert "Permission denied" in warnings[0].getMessage()
+
+    def test_copy_os_error_after_unlink_returns_false(self, tmp_path: Path) -> None:
+        """부속 파일을 지운 뒤 복사가 실패하면 False다."""
+        db, backup = self._wal_db(tmp_path)
+        self._crash_migration(db)
+        with patch(
+            "ante.update.executor.shutil.copy2",
+            side_effect=OSError(errno.ENOSPC, "No space left on device"),
+        ):
+            result = self._rollback(backup, db)
+
+        assert result is False
+        assert not any(p.exists() for p in _sidecars(db))
+
+    @pytest.mark.parametrize("case", ["missing_backup", "no_backup_path"])
+    def test_sidecars_untouched_without_restore(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+    ) -> None:
+        """복원하지 않으면(백업 없음·서버 실행 중·판정 불가) 부속 파일을 둔다."""
+        monkeypatch.chdir(tmp_path)
+        db = tmp_path / "db" / "ante.db"
+        db.parent.mkdir()
+        db.write_text("migrated")
+        for sidecar in _sidecars(db):
+            sidecar.write_text(f"keep{sidecar.name}")
+        backup = None if case == "no_backup_path" else tmp_path / "missing.bak"
+
+        with patch("ante.update.executor.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0)
+            result = rollback_update("1.0.0", backup, db_path=str(db))
+            default_result = rollback_update("1.0.0", backup)
+
+        assert result is (case == "no_backup_path")
+        assert default_result is result
+        assert db.read_text() == "migrated"
+        assert [p.read_text() for p in _sidecars(db)] == [
+            f"keep{p.name}" for p in _sidecars(db)
+        ]
 
 
 # ---------------------------------------------------------------------------
