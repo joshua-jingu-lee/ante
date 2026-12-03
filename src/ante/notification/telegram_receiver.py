@@ -49,6 +49,11 @@ _UPDATE_FAILURE_REPLY = (
 
 _PROCESSING_ANSWER = "⏳ 처리 중입니다"
 
+_BACKLOG_NOTICE = (
+    "ℹ️ 기동 전에 받은 메시지·버튼 입력 등 {count}건은 실행하지 않았습니다 — "
+    "필요하면 /status로 상태를 확인하고 다시 보내 주세요"
+)
+
 
 @dataclass(frozen=True)
 class _Job:
@@ -174,6 +179,7 @@ class TelegramCommandReceiver:
 
     async def _poll_loop(self) -> None:
         """getUpdates 폴링 루프."""
+        await self._discard_backlog()
         while self._running:
             try:
                 updates = await self._get_updates()
@@ -195,17 +201,38 @@ class TelegramCommandReceiver:
 
             await asyncio.sleep(self._polling_interval)
 
+    async def _discard_backlog(self) -> None:
+        """기동 때 쌓인 업데이트를 빈 결과가 올 때까지 받아 버리고 건수를 알린다."""
+        discarded = 0
+        while self._running:
+            batch = await self._request_updates(0)
+            if batch is None:
+                await asyncio.sleep(self._polling_interval)
+            elif batch:
+                discarded += len(batch)
+            else:
+                if discarded:
+                    await self._reply(
+                        self._adapter._chat_id,
+                        _BACKLOG_NOTICE.format(count=discarded),
+                    )
+                return
+
     async def _get_updates(self) -> list[dict[str, Any]]:
-        """Telegram Bot API getUpdates 호출."""
+        """Telegram Bot API getUpdates 호출(실패하면 빈 목록)."""
+        return await self._request_updates(1) or []
+
+    async def _request_updates(self, poll_seconds: int) -> list[dict[str, Any]] | None:
+        """getUpdates를 한 번 부르고 받은 목록을, 실패하면 None을 돌려준다."""
         try:
             import aiohttp
         except ImportError:
-            return []
+            return None
 
         url = f"{self._adapter._api_base}/getUpdates"
         params: dict[str, Any] = {
             "offset": self._offset,
-            "timeout": 1,
+            "timeout": poll_seconds,
         }
 
         try:
@@ -219,12 +246,12 @@ class TelegramCommandReceiver:
                             resp.status,
                             await _read_body(resp),
                         )
-                        return []
+                        return None
                     data = await resp.json()
-                    if not data.get("ok"):
+                    results = data.get("result") if data.get("ok") else None
+                    if not isinstance(results, list):
                         self._log_failure("텔레그램 getUpdates 실패", resp.status, data)
-                        return []
-                    results: list[dict[str, Any]] = data.get("result", [])
+                        return None
                     if results:
                         self._offset = results[-1]["update_id"] + 1
                     return results
@@ -235,7 +262,7 @@ class TelegramCommandReceiver:
                 exc_info=True,
                 extra={TELEGRAM_SECRET_ATTR: self._bot_token()},
             )
-            return []
+            return None
 
     def _log_failure(self, label: str, status: int, body: object) -> None:
         """텔레그램 실패 응답을 수신기 로거에 봇 토큰을 가려 경고로 남긴다."""
@@ -782,7 +809,7 @@ class TelegramCommandReceiver:
             for symbol in symbols
         )
 
-    async def _reply(self, chat_id: int | None, text: str) -> None:
+    async def _reply(self, chat_id: int | str | None, text: str) -> None:
         """메시지 회신."""
         if not chat_id:
             return
