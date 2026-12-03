@@ -509,7 +509,8 @@ def test_decorator_stack_multiple_patches_body_assignment_mapped_correctly(
 ) -> None:
     """다중 ``@patch(...)`` decorator stack — innermost-first 함수 인자 매핑.
 
-    test_cli_bot_treasury_ipc.py:168 의 실제 패턴을 재현::
+    ``test_cli_bot_treasury_ipc.py`` 의 ``TestBotCreateIpc.test_bot_create_ipc``
+    의 실제 패턴을 재현::
 
         @patch("ante.cli.commands.bot._create_services")     # 위 (outer)
         @patch("ante.cli.commands.ipc_helpers.get_socket_path", return_value="/tmp")
@@ -545,9 +546,9 @@ def test_decorator_patch_arg_body_no_assignment_not_violation(
 ) -> None:
     """mock arg 가 함수 body 에서 사용되지 않으면 위반 아님 — false positive 방지.
 
-    실제 ``test_cli_bot_treasury_ipc.py:168`` 패턴: ``@patch(...)`` 으로 mock
-    을 주입했지만 body 에서 ``mock_services`` 를 참조하지 않는다 (mock 객체가
-    호출되지 않아 사실상 noop patch).
+    실제 ``test_cli_bot_treasury_ipc.py`` 의 ``TestBotCreateIpc.test_bot_create_ipc``
+    패턴: ``@patch(...)`` 으로 mock 을 주입했지만 body 에서 ``mock_services`` 를
+    참조하지 않는다 (mock 객체가 호출되지 않아 사실상 noop patch).
     """
     src = f"""
         from unittest.mock import patch

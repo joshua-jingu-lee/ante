@@ -226,8 +226,8 @@ class TestApprovalApproveIPC:
 
         assert result.exit_code == 0, result.output
         assert "결재 승인" in result.output
-        # #1794: IPC handler ``_handle_approval_approve`` (registry.py:515) 가
-        # ``args["id"]`` 를 기대 — CLI 가 동일 키로 정렬.
+        # #1794: IPC 요청 모델 ``ante.ipc.requests.ApprovalApproveRequest`` 가
+        # ``id`` 필드를 요구 — CLI 가 동일 키로 정렬.
         mock_client.send.assert_called_once_with(
             "approval.approve", {"id": "apr-abc"}, "test-master"
         )
@@ -251,8 +251,8 @@ class TestApprovalRejectIPC:
 
         assert result.exit_code == 0, result.output
         assert "결재 거절" in result.output
-        # #1794: handler ``_handle_approval_reject`` (registry.py:523) 가
-        # ``args["id"]`` 를 기대.
+        # #1794: IPC 요청 모델 ``ante.ipc.requests.ApprovalRejectRequest`` 가
+        # ``id`` 필드를 요구.
         mock_client.send.assert_called_once_with(
             "approval.reject",
             {"id": "apr-abc", "reason": "부적절"},
@@ -275,8 +275,8 @@ class TestApprovalCancelIPC:
 
         assert result.exit_code == 0, result.output
         assert "결재 철회" in result.output
-        # #1794: handler ``_handle_approval_cancel`` (registry.py:533) 가
-        # ``args["id"]`` 를 기대. ``cancel-invalid`` 만 별도 계약(approval_id).
+        # #1794: IPC 요청 모델 ``ante.ipc.requests.ApprovalCancelRequest`` 가
+        # ``id`` 필드를 요구. ``cancel-invalid`` 만 별도 계약(approval_id).
         mock_client.send.assert_called_once_with(
             "approval.cancel", {"id": "apr-abc"}, "test-master"
         )
@@ -302,8 +302,8 @@ class TestApprovalReopenIPC:
 
         assert result.exit_code == 0, result.output
         assert "결재 재상신" in result.output
-        # #1794: handler ``_handle_approval_reopen`` (registry.py:569) 가
-        # ``args["id"]`` 를 기대 (body/params optional).
+        # #1794: IPC 요청 모델 ``ante.ipc.requests.ApprovalReopenRequest`` 가
+        # ``id`` 필드를 요구 (body/params optional).
         mock_client.send.assert_called_once_with(
             "approval.reopen", {"id": "apr-abc"}, "test-master"
         )

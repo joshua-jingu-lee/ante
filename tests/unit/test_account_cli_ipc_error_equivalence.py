@@ -93,9 +93,9 @@ def runner() -> CliRunner:
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     본 helper 는 helper 경로를 그대로 사용해 contract 동등성을 단언한다.
     """
 
@@ -202,8 +202,7 @@ class TestInvalidAccountIdEquivalence:
 class TestInvalidExchangeEquivalence:
     """``InvalidExchangeError`` 는 양쪽에서 ``VALIDATION_ERROR``.
 
-    ``InvalidAccountIdError`` 와 코드를 공유한다 (account 검증 SSOT —
-    errors.py:54-57 보강 정렬).
+    ``InvalidAccountIdError`` 와 코드를 공유한다 (account 검증 SSOT).
     """
 
     def test_cli_direct_invalid_exchange_validation_error(
@@ -575,7 +574,7 @@ class TestAccountDeleteSurfaceOverride:
     registry default 는 ``ACCOUNT_DELETED`` (state_conflict) 이지만,
     ``account delete`` 표면은 already-deleted UX 의미를 명시 surface 하기
     위해 typed except 로 ``ACCOUNT_ALREADY_DELETED`` 코드를 surface 한다
-    (errors.py:96-100 NOTE / #1812 sweep).
+    (``ante.account.errors.AccountDeletedError`` NOTE / #1812 sweep).
 
     에러 출구가 ``AuthenticatedGroup.main`` 으로 모인 뒤에도 typed except 가
     ``AccountAlreadyDeletedError`` 로 바꿔 올리므로 override 가 보존됨을 lock

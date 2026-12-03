@@ -31,9 +31,8 @@ mock 으로 server-side envelope 을 ``IPCRemoteError`` 로
 한다. ``signal-key --rotate`` 는 CLI 안에서 직접 sentinel (``code`` 키) 을
 반환하므로 별도 분기.
 
-IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322 의
-``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 — 실측 ``.code``
-가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로 직접 직렬화하거나,
+IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+(``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화하거나,
 ``BotAlreadyExistsError`` 의 경우 실제 ``bot.create`` IPC handler 를
 ``IPCServer`` 위에서 실행해 envelope code 를 확인한다 (#1842 ``account.suspend``
 1:1 동형 회귀 lock).
@@ -106,9 +105,9 @@ def runner() -> CliRunner:
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     본 helper 는 helper 경로를 그대로 사용해 contract 동등성을 단언한다.
     """
 
@@ -152,7 +151,8 @@ class TestBotNotFoundEquivalence:
             raise click_exc
 
         # #2309: ``bot remove`` 는 ``if is_active_runtime(): ipc_send(...) else:
-        # cold-path`` 분기(bot.py:492)를 가진다. ``is_active_runtime`` 은
+        # cold-path`` 분기(``ante.cli.commands.bot.bot_remove``)를 가진다.
+        # ``is_active_runtime`` 은
         # ``get_config_dir()`` 의 PID/socket 파일 존재로 판정하므로, mock 하지
         # 않으면 xdist 워커에서 선행 테스트가 남긴 runtime-state 에 따라 분기가
         # 비결정적이 된다(False → cold-path → 미설정 DB → code 없는 예외 →

@@ -3,8 +3,8 @@
 배경:
     ``ante --format json bot create --param invalid_no_equals_sign`` 같은
     호출은 stdout 으로 error JSON envelope 를 출력하지만 exit code 가 0 으로
-    끝나는 결함이 있었다 (``src/ante/cli/commands/bot.py:237-239`` 의
-    BadParameter 분기, ``:272-276`` 의 generic Exception 분기 모두 ``return``
+    끝나는 결함이 있었다 (``ante.cli.commands.bot.bot_create`` 의
+    BadParameter 분기, generic Exception 분기 모두 ``return``
     으로 끝나서 SystemExit 가 발화하지 않음).
 
     자동화 호출자(특히 CI / agent 파이프라인)는 stdout JSON 만으로 분기하지
@@ -25,9 +25,10 @@ Coverage map:
     구분되지 않는 결함이 있었다 (``bot_positions`` 가 ``get_positions`` 호출
     전 bot 존재 확인을 하지 않고 빈 list 를 성공 메시지로 정규화).
 
-    형제 명령(``bot info`` ``bot.py:138-140`` / ``bot remove``
-    ``bot.py:329-330``)과 동일하게 미존재 bot 만 code 없는
-    ``봇을 찾을 수 없습니다: <id>`` 에러 + exit 1 로 분기되고, **실재 bot 의
+    형제 명령(``bot info`` ``ante.cli.commands.bot.bot_info`` / ``bot remove``
+    ``ante.cli.commands.bot.bot_remove``)과 동일하게 미존재 bot 만
+    ``BOT_NOT_FOUND`` 코드의 ``봇을 찾을 수 없습니다: <id>`` 에러 + exit 1 로
+    분기되고, **실재 bot 의
     0 포지션은 기존 계약(exit 0 + "보유 포지션 없음")을 그대로 유지**함을
     회귀 보장한다 (contract-drift 가드).
 
@@ -172,8 +173,7 @@ class TestBotCreateIPCExceptionExitCode:
         # 의 ``EXECUTION_ERROR`` fallback 으로 surface 한다. 이전 ad-hoc
         # ``code=""`` 동작은 의도된 taxonomy 정렬 (#1840 helper SSOT) 로
         # 교체된 결과다. CLI direct ↔ IPC envelope 동일 코드 surface 의
-        # 의도된 결과 — IPC server.py:322 도 ``getattr(e, "code",
-        # "EXECUTION_ERROR")`` 로 동일 fallback 을 사용한다.
+        # 의도된 결과다.
         assert payload["code"] == "EXECUTION_ERROR", payload
         assert "IPC 연결 실패" in str(payload["message"]), payload
         # text fallback 이 stderr 로 동시에 새지 않아야 한다.

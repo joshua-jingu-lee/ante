@@ -17,7 +17,7 @@ drift를 닫는다.
   finite invariant 강조; subnormal float이지만 ``math.isfinite`` 통과).
 
 invalid 케이스는 click ``BadParameter`` 경로를 타고 ``AuthenticatedGroup.main``
-middleware(``src/ante/cli/middleware.py:561-581``)가 ``CLI_USAGE_ERROR`` JSON
+middleware가 ``CLI_USAGE_ERROR`` JSON
 envelope + exit 1로 변환한다. R1~R3은 그 envelope을 단정한다. 정상 케이스
 R4~R6은 ``_create_account_service`` mock으로 DB 접근을 차단하고 ``Account.
 market_order_reserve_buffer_rate``가 정확한 ``Decimal``로 전달되는지를 단정한다.

@@ -4,9 +4,8 @@
 로 감싸지지 않아, DB 연결/조회 실패 시 예외가 그대로 전파되어 Python
 traceback 이 노출되던 결함을 닫는다.
 
-형제 ``report list`` (report.py L255-260) 은 동일 read 경로를
-``try: ... except Exception as e: fmt.error(str(e), code="REPORT_ERROR");
-raise SystemExit(1) from e`` 로 처리하나 ``report view`` 만 누락되어 있었다.
+형제 ``report list`` (``ante.cli.commands.report.report_list``) 은 동일 read
+경로를 try/except 로 처리하나 ``report view`` 만 누락되어 있었다.
 본 모듈은 ``report list`` 와 동형으로 다음 invariant 를 lock 한다:
 
 - R1: DB 연결/조회 예외 → ``REPORT_ERROR`` JSON envelope + exit 1, stdout/
@@ -115,9 +114,9 @@ def _make_report(
 class TestReportViewDbErrorEnvelope:
     """``report view`` DB 연결/조회 실패 → ``REPORT_ERROR`` + exit 1, no traceback.
 
-    ``report list`` (report.py L255-260) 와 동형. 결함 시점에는
-    ``result = asyncio.run(_view())`` 가 try/except 밖이라 예외가 전파되어
-    Python traceback 이 노출됐다.
+    ``report list`` (``ante.cli.commands.report.report_list``) 와 동형.
+    결함 시점에는 ``result = asyncio.run(_view())`` 가 try/except 밖이라 예외가
+    전파되어 Python traceback 이 노출됐다.
     """
 
     def test_db_connect_error_surfaces_report_error_json(self, tmp_path) -> None:

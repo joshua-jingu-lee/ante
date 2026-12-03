@@ -13,9 +13,8 @@ prepared contract lock 이다 (정의만 존재하며 향후 Rule Engine config 
 검증에서 raise 될 예정). 본 test 는 raise 시 helper / IPC server 가 동일
 안정 코드를 surface 하도록 lock 한다.
 
-IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322 의
-``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 — 실측 ``.code``
-가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로 직접 직렬화한다.
+IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+(``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화한다.
 """
 
 from __future__ import annotations
@@ -27,9 +26,9 @@ from ante.rule.exceptions import RuleConfigError
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     """
 
     payload = ipc_error_payload(exc)
@@ -43,8 +42,8 @@ class TestRuleConfigErrorEquivalence:
     """``RuleConfigError`` 는 IPC envelope 에서 ``RULE_CONFIG_ERROR``.
 
     Rule Engine config 입력 invariant 위반 (rule_type/params 등) 의 안정
-    코드. helper registry-first lookup 과 server.py:322 ``getattr(e, "code",
-    ...)`` 가 동일 코드를 surface 한다.
+    코드. IPC 서버가 부르는 ``ipc_error_payload`` 가 registry 우선으로
+    ``RULE_CONFIG_ERROR`` 를 envelope 에 노출한다.
     """
 
     def test_ipc_envelope_rule_config_error(self) -> None:
@@ -52,7 +51,6 @@ class TestRuleConfigErrorEquivalence:
         assert _ipc_envelope_code(exc) == "RULE_CONFIG_ERROR"
 
     def test_class_level_code(self) -> None:
-        """``getattr(e, "code")`` 가 typed 코드를 반환 — server.py:322 fallback
-        과 helper registry-first 가 동일 코드를 생성하는 invariant."""
+        """``getattr(e, "code")`` 가 typed 코드를 반환."""
         exc = RuleConfigError("invalid config")
         assert getattr(exc, "code", None) == "RULE_CONFIG_ERROR"

@@ -1109,7 +1109,8 @@ class TestHandleBrokerReconcileConditionalAudit:
 
 
 class TestHandleBrokerReconcileUnattributedHolding:
-    """``broker.reconcile`` 수동 대사(IPC, registry.py:1545 단일봇 경로)에서
+    """``broker.reconcile`` 수동 대사(IPC,
+    ``ante.ipc.registry._handle_broker_reconcile`` 단일봇 경로)에서
     미귀속 보유(carryover)가 ``--fix`` 에도 보정되지 않고 ``mismatches`` 에는
     그대로 보고되는지 **실제** PositionReconciler 로 검증한다(#2352).
 
