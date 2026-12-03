@@ -127,10 +127,10 @@ class TestSymbolsOmittedFallbackToMeta:
     """CLI ``--symbols`` 생략(=[]) → StrategyMeta.symbols 로 fallback."""
 
     @pytest.mark.asyncio
-    async def test_symbols_empty_falls_back_to_meta_symbols(self):
+    async def test_symbols_empty_falls_back_to_meta_symbols(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"])
         with _run_env(strategy_cls) as (provider, _pcls, mock_executor_cls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             # CLI 생략은 symbols=[] (현행 유지). timeframe 도 생략(None).
             await svc.run(_cfg(symbols=[], timeframe=None))
 
@@ -140,11 +140,11 @@ class TestSymbolsOmittedFallbackToMeta:
         assert mock_executor_cls.call_args.kwargs["symbols"] == ["005930"]
 
     @pytest.mark.asyncio
-    async def test_symbols_missing_key_falls_back_to_meta_symbols(self):
+    async def test_symbols_missing_key_falls_back_to_meta_symbols(self, tmp_path):
         """``symbols`` 키 자체 누락도 [] 정규화 → meta fallback."""
         strategy_cls = _strategy_cls_with_meta(symbols=["005930", "000660"])
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(_cfg(timeframe=None))
 
         assert provider.load.call_count == 2
@@ -159,10 +159,10 @@ class TestTimeframeOmittedFallbackToMeta:
     """CLI ``--timeframe`` 생략(None) → StrategyMeta.timeframe 로 fallback."""
 
     @pytest.mark.asyncio
-    async def test_timeframe_none_uses_meta_timeframe(self):
+    async def test_timeframe_none_uses_meta_timeframe(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"], timeframe="1m")
         with _run_env(strategy_cls) as (provider, mock_provider_cls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(_cfg(symbols=["005930"], timeframe=None))
 
         # provider 캐시 키 timeframe 이 meta 의 1m 으로 흘러야 한다.
@@ -170,7 +170,7 @@ class TestTimeframeOmittedFallbackToMeta:
         assert mock_provider_cls.call_args.kwargs["timeframe"] == "1m"
 
     @pytest.mark.asyncio
-    async def test_timeframe_missing_key_uses_meta_timeframe(self):
+    async def test_timeframe_missing_key_uses_meta_timeframe(self, tmp_path):
         """``timeframe`` 키 누락 시에는 _validate_config 기본 1d 가 쓰인다.
 
         CLI 는 항상 키를 None 으로 넣으므로 이 경로는 programmatic 호환 회귀.
@@ -178,7 +178,7 @@ class TestTimeframeOmittedFallbackToMeta:
         """
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"], timeframe="1m")
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(_cfg(symbols=["005930"]))  # timeframe 키 없음
 
         provider.load.assert_called_once_with("005930", "1d")
@@ -191,10 +191,10 @@ class TestExplicitValuesOverrideMeta:
     """명시된 symbols/timeframe 은 meta 를 무시하고 우선한다."""
 
     @pytest.mark.asyncio
-    async def test_explicit_symbols_override_meta(self):
+    async def test_explicit_symbols_override_meta(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"], timeframe="1m")
         with _run_env(strategy_cls) as (provider, mock_provider_cls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(_cfg(symbols=["000660"], timeframe="5m"))
 
         # 명시 000660/5m 이 meta(005930/1m)를 덮어쓴다.
@@ -202,11 +202,11 @@ class TestExplicitValuesOverrideMeta:
         assert mock_provider_cls.call_args.kwargs["timeframe"] == "5m"
 
     @pytest.mark.asyncio
-    async def test_explicit_timeframe_with_meta_symbols(self):
+    async def test_explicit_timeframe_with_meta_symbols(self, tmp_path):
         """timeframe 명시 + symbols 생략 → 명시 tf + meta symbols 혼합."""
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"], timeframe="1m")
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(_cfg(symbols=[], timeframe="15m"))
 
         provider.load.assert_called_once_with("005930", "15m")
@@ -219,10 +219,10 @@ class TestNoSymbolsAtAllWarns:
     """CLI 생략 + meta.symbols 미설정 → warning 기록 + 0 load (에러 아님)."""
 
     @pytest.mark.asyncio
-    async def test_no_symbols_warns_and_zero_load(self, caplog):
+    async def test_no_symbols_warns_and_zero_load(self, caplog, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=None, timeframe="1d")
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with caplog.at_level(logging.WARNING, logger="ante.backtest.service"):
                 result = await svc.run(_cfg(symbols=[], timeframe=None))
 
@@ -242,12 +242,12 @@ class TestMetaInvalidVocabRejected:
     """전략 meta 가 invalid timeframe/symbol 선언 시 effective 재검증으로 차단."""
 
     @pytest.mark.asyncio
-    async def test_meta_invalid_timeframe_rejected(self):
+    async def test_meta_invalid_timeframe_rejected(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(
             symbols=["005930"], timeframe="sample-invalid"
         )
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with pytest.raises(BacktestConfigError, match="Invalid timeframe"):
                 await svc.run(_cfg(symbols=["005930"], timeframe=None))
 
@@ -255,10 +255,10 @@ class TestMetaInvalidVocabRejected:
         provider.load.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_meta_invalid_krx_symbol_rejected(self):
+    async def test_meta_invalid_krx_symbol_rejected(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=["ABCDEF"], timeframe="1d")
         with _run_env(strategy_cls) as (provider, _pcls, _ecls):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with pytest.raises(BacktestConfigError, match="Invalid KRX symbol"):
                 await svc.run(_cfg(symbols=[], timeframe=None))
 
@@ -272,7 +272,7 @@ class TestEffectiveConfigNoNoneLeak:
     """result.config 가 None 이 아닌 effective BacktestConfig 인지 확인."""
 
     @pytest.mark.asyncio
-    async def test_result_config_holds_effective_values(self):
+    async def test_result_config_holds_effective_values(self, tmp_path):
         strategy_cls = _strategy_cls_with_meta(symbols=["005930"], timeframe="1m")
         provider_instance, executor_instance = _patched_run_components()
         captured: dict = {}
@@ -304,7 +304,7 @@ class TestEffectiveConfigNoNoneLeak:
             ),
         ):
             mock_loader.load.return_value = strategy_cls
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             result = await svc.run(_cfg(symbols=[], timeframe=None))
             captured["config"] = result.config
 

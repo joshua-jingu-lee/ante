@@ -333,10 +333,11 @@ def test_treasury_entries_registered_after_1847_sub_pr_4() -> None:
     책임진다.
 
     이슈 #1847 본문은 treasury "8 leaf" 로 추정했지만 실측 Click leaf
-    iterator 는 9 leaf 를 반환한다 (spec 표 408-427 가 ``portfolio
-    value/history`` 를 한 줄로 묶어 표현하지만 Click subgroup ``treasury
-    portfolio`` 아래 ``value`` / ``history`` 두 leaf 가 별도로 존재). 본
-    test 는 9 leaf 모두를 단언한다.
+    iterator 는 9 leaf 를 반환한다 (Click subgroup ``treasury portfolio``
+    아래 ``value`` / ``history`` 두 leaf 가 별도로 존재하고, spec
+    ``docs/specs/cli/03-commands.md`` §`ante treasury` — 자금 관리
+    의 시그니처도 두 줄로 따로 적는다 — 실행 분류 표는 한 줄로 묶는다).
+    본 test 는 9 leaf 모두를 단언한다.
     """
     expected_treasury_paths = {
         ("treasury", "status"),
@@ -390,12 +391,11 @@ def test_data_entries_registered_after_1847_sub_pr_6() -> None:
     (Family B) 와 :mod:`tests.unit.test_data_cli_output_bytes` 가
     책임진다.
 
-    spec 표 (``docs/specs/cli/03-commands.md:487-492``) 는 4 leaf
-    (``list`` / ``schema`` / ``storage`` / ``validate``) 만 명시하지만
-    ``info`` / ``delete`` 는 실제 ``data.py`` 에 존재하는 leaf 로 Click
-    subgroup iteration 이 6 leaf 를 반환한다. registry 는 canonical Click
-    tree (leaf coverage helper SSOT) 기준이므로 6 entries 를 모두 등록한다
-    (treasury sub-PR 4 ``portfolio value/history`` 동형).
+    spec (``docs/specs/cli/03-commands.md`` §`ante data` — 데이터 관리,
+    §실행 분류 전수 표) 은 6 leaf (``list`` / ``info`` / ``delete`` /
+    ``schema`` / ``storage`` / ``validate``) 를 모두 적고, Click subgroup
+    iteration 도 6 leaf 를 반환한다. registry 는 canonical Click tree
+    (leaf coverage helper SSOT) 기준이므로 6 entries 를 모두 등록한다.
     """
     expected_data_paths = {
         ("data", "list"),
@@ -466,8 +466,8 @@ def test_system_entries_registered_after_1847_sub_pr_7() -> None:
     (Family B) 와 :mod:`tests.unit.test_system_cli_output_bytes` 가
     책임진다.
 
-    spec 표 (``docs/specs/cli/03-commands.md:77-78``) 는 ``start`` /
-    ``stop`` 을 ``external process`` 로 분류하지만 본 registry 의
+    spec 표 (``docs/specs/cli/03-commands.md`` §실행 분류 전수 표) 는
+    ``start`` / ``stop`` 을 ``external process`` 로 분류하지만 본 registry 의
     ``ExecutionClass`` vocab 매핑 (spec 분류 표의 execution 값 열) 에 따라
     ``"long_running"`` 에 흡수된다 (#1815 5 값 결정).
     """

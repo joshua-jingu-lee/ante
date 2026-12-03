@@ -215,7 +215,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
     """service.run(): invalid config → BacktestConfigError, data load 미도달."""
 
     @pytest.mark.asyncio
-    async def test_invalid_timeframe_no_data_load(self):
+    async def test_invalid_timeframe_no_data_load(self, tmp_path):
         provider_instance, executor_instance = _patched_run_components()
         with (
             patch("ante.backtest.service.StrategyLoader") as mock_loader,
@@ -229,7 +229,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
                 return_value=executor_instance,
             ),
         ):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with pytest.raises(BacktestConfigError):
                 await svc.run(_cfg(timeframe="sample-invalid"))
 
@@ -237,7 +237,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
         provider_instance.load.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_malformed_symbols_str_no_data_load(self):
+    async def test_malformed_symbols_str_no_data_load(self, tmp_path):
         provider_instance, executor_instance = _patched_run_components()
         with (
             patch("ante.backtest.service.StrategyLoader") as mock_loader,
@@ -251,7 +251,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
                 return_value=executor_instance,
             ),
         ):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with pytest.raises(BacktestConfigError):
                 await svc.run(_cfg(symbols="005930"))
 
@@ -259,7 +259,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
         provider_instance.load.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_malformed_symbols_int_element_no_data_load(self):
+    async def test_malformed_symbols_int_element_no_data_load(self, tmp_path):
         provider_instance, executor_instance = _patched_run_components()
         with (
             patch("ante.backtest.service.StrategyLoader") as mock_loader,
@@ -273,7 +273,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
                 return_value=executor_instance,
             ),
         ):
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             with pytest.raises(BacktestConfigError):
                 await svc.run(_cfg(symbols=[593000]))
 
@@ -281,7 +281,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
         provider_instance.load.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_valid_config_reaches_data_load(self):
+    async def test_valid_config_reaches_data_load(self, tmp_path):
         """유효 config 회귀: run()이 정상적으로 data load까지 진행."""
         provider_instance, executor_instance = _patched_run_components()
         with (
@@ -298,14 +298,14 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
             ),
         ):
             mock_loader.load.return_value = MagicMock()
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             result = await svc.run(_cfg(timeframe="1d", symbols=["005930"]))
 
         assert isinstance(result, BacktestResult)
         provider_instance.load.assert_called_once_with("005930", "1d")
 
     @pytest.mark.asyncio
-    async def test_symbols_none_run_no_symbols_ok(self):
+    async def test_symbols_none_run_no_symbols_ok(self, tmp_path):
         """[R2-F1] {"symbols": None} → run() no-symbols 정상, data load 0."""
         provider_instance, executor_instance = _patched_run_components()
         with (
@@ -322,7 +322,7 @@ class TestServiceRunEarlyFailsBeforeDataLoad:
             ),
         ):
             mock_loader.load.return_value = MagicMock()
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             result = await svc.run(_cfg(symbols=None))
 
         assert isinstance(result, BacktestResult)

@@ -163,7 +163,8 @@ def test_get_db_path_env_used_when_ctx_has_no_override(
 # ---------------------------------------------------------------------------
 # get_db_path × system.toml `db.path` (Refs #1158)
 #
-# Spec: docs/specs/cli/02-design-decisions.md:62-70.
+# Spec: docs/specs/cli/02-design-decisions.md
+# §인스턴스 경로 일관성 (`config_dir` 기반).
 # `get_db_path` 는 server runtime과 동일한 resolver(`Config.resolve_path`)
 # 를 통해 `db.path` 를 해석해야 한다. 이로써 cold-path CLI(account create
 # /delete/set-credentials)가 보는 DB와 server runtime이 보는 DB가 항상
@@ -203,7 +204,8 @@ def test_explicit_db_path_arg_takes_precedence_over_get_db_path(
 ) -> None:
     """`--db-path` 옵션을 가진 커맨드는 자체 인자가 우선이며 get_db_path는 폴백.
 
-    spec: docs/specs/cli/02-design-decisions.md:69 (`--db-path` 가진 커맨드
+    spec: docs/specs/cli/02-design-decisions.md
+    §인스턴스 경로 일관성 (`config_dir` 기반) (`--db-path` 가진 커맨드
     들은 기본값을 None으로 두고, 값이 없을 때 `get_db_path(ctx)`로 폴백).
     이 테스트는 헬퍼가 system.toml을 읽되, 호출자(서브커맨드 옵션 핸들러)
     가 명시적 값을 제공하면 헬퍼 결과를 무시할 수 있는 단순 폴백임을 명확히

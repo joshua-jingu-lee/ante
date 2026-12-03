@@ -3,8 +3,10 @@
 finding:
     ``ante --format json treasury allocate``/``treasury deallocate`` 가 기존
     bot 의 예산 작업을 정상적으로 거부하지만 JSON envelope ``code`` 가 빈
-    문자열로 surface 되어 ``docs/specs/cli/02-design-decisions.md:83-89`` 의
-    stable ``SCREAMING_SNAKE_CASE`` 계약을 위반한다.
+    문자열로 surface 되어 ``docs/specs/cli/02-design-decisions.md``
+    §비대화형 입력 계약 (CLI Non-Interactive Input Contract)
+    — 에러 코드 명명 규칙 (SSOT) 의 stable ``SCREAMING_SNAKE_CASE`` 계약을
+    위반한다.
 
 수정 후 invariant:
     1. ``Treasury.allocate``/``Treasury.deallocate`` 는 reject 시 reject
@@ -124,9 +126,11 @@ class TestR1AllocateInsufficientBalance:
     ) -> None:
         """text 모드: exit 1 + 사용자 메시지 노출 (code 는 JSON 전용 contract).
 
-        ``docs/specs/cli/02-design-decisions.md:83-89`` 의 stable
-        SCREAMING_SNAKE_CASE ``code`` 계약은 JSON envelope 전용이다. text
-        모드는 ``Error: {message}`` 만 노출한다 (``cli/formatter.py:78-85``).
+        ``docs/specs/cli/02-design-decisions.md``
+        §비대화형 입력 계약 (CLI Non-Interactive Input Contract)
+        — 에러 코드 명명 규칙 (SSOT) 의 stable SCREAMING_SNAKE_CASE ``code``
+        계약은 JSON envelope 전용이다.
+        text 모드는 ``Error: {message}`` 만 노출한다 (``cli/formatter.py:78-85``).
         """
         mock_client = AsyncMock()
         mock_client.send.return_value = _ipc_error_envelope(
