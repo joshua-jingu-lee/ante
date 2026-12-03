@@ -23,9 +23,10 @@ DB의 persisted state를 직접 정리한다. 서버 실행 중 조회는 IPC로
 # 전략 등록 후 봇 생성 — --account 필수 옵션 (active 계좌가 정확히 1개일 때만 생략 가능, 자동 선택)
 # active 계좌가 0개 또는 2개 이상이면 prompt 없이 BOT_MISSING_REQUIRED_ACCOUNT로 실패한다.
 ante strategy submit strategies/momentum_breakout.py
-ante bot create --name "Momentum Bot" --strategy momentum_breakout_v1.0.0 --account domestic --interval 60
-ante bot create --name "Agent Relay" --strategy agent_relay_v1.0.0 --account us-stock
-# → bot_id: bot_002, signal_key: sk_a1b2c3d4 (외부 시그널 수신 가능)
+# --id 필수(영문·숫자·밑줄·하이픈 3~30자) — 생략하거나 형식을 어기면 VALIDATION_ERROR
+ante bot create --name "Momentum Bot" --strategy momentum_breakout_v1.0.0 --id bot_001 --account domestic --interval 60
+ante bot create --name "Agent Relay" --strategy agent_relay_v1.0.0 --id bot_002 --account us-stock
+# → signal_key: sk_a1b2c3d4 (외부 시그널 수신 가능)
 
 # 봇 시작 — 계좌 프리셋의 필수 인증정보 사전 검증 + audit bot.start
 ante bot start bot_001

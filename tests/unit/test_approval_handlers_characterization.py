@@ -22,7 +22,7 @@ import pytest
 from ante.account.errors import InvalidAccountIdError
 from ante.approval.models import ValidationResult
 from ante.bot.config import BotConfig, BotStatus
-from ante.bot.exceptions import BotStateConflict
+from ante.bot.exceptions import BotStateConflict, InvalidBotIdError
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import NotificationEvent
@@ -746,7 +746,7 @@ class TestBotValidators:
                 ],
             ),
             (
-                _create_params("", "s-registered"),
+                _create_params("b-registered", "s-registered"),
                 [
                     (
                         "fail",
@@ -754,7 +754,10 @@ class TestBotValidators:
                         "system:strategy_registry",
                     )
                 ],
-                [("strategy_registry.get", ("s-registered",), {})],
+                [
+                    ("bot_manager.is_bot_id_taken", ("b-registered",), {}),
+                    ("strategy_registry.get", ("s-registered",), {}),
+                ],
             ),
         ],
     )
@@ -763,6 +766,15 @@ class TestBotValidators:
     ) -> None:
         assert await _validate(env, "bot_create", params) == expected
         assert env.log.calls == calls
+
+    async def test_create_empty_bot_id_raises_before_any_call(self, env: _Env) -> None:
+        with pytest.raises(InvalidBotIdError) as ei:
+            await _validate(env, "bot_create", _create_params("", "s-registered"))
+        assert str(ei.value) == (
+            "(approval.bot_create.config) bot_id 형식이 올바르지 않습니다: ''. "
+            "영문, 숫자, 밑줄, 하이픈만 허용하며 3~30자여야 합니다."
+        )
+        assert env.log.calls == []
 
     async def test_create_rejects_deleted_bot_id(self, env: _Env) -> None:
         env.s.bot_manager.deleted_ids.add("b-deleted")

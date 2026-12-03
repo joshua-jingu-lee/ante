@@ -52,7 +52,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 | 필드 | 타입 | 기본값 | 설명 |
 |------|------|--------|------|
-| `bot_id` | `str` | (필수) | 고유 ID |
+| `bot_id` | `str` | (필수) | 고유 ID. 새로 만들 때만 형식을 검사한다(아래 `create_bot` 항목) |
 | `strategy_id` | `str` | (필수) | 등록된 전략 ID (또는 파일 경로) |
 | `account_id` | `str` | (필수) | 소속 계좌 ID. **생성 후 불변** — `update_bot`으로 변경할 수 없다(아래 `update_bot` 항목 참조) |
 | `name` | `str` | `""` | 봇 표시 이름 |
@@ -120,7 +120,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 | 메서드명 | 파라미터 | 반환값 | 설명 |
 |----------|----------|--------|------|
-| `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 이벤트 구독 등록 + DB 저장. `accepts_external_signals=True`이면 시그널 키 자동 발급. `bot_id`가 메모리에 있거나 `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속) |
+| `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 이벤트 구독 등록 + DB 저장. `accepts_external_signals=True`이면 시그널 키 자동 발급. `bot_id`가 메모리에 있거나 `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
 | `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출 |
 | `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
 | `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. BotConfig는 frozen dataclass이므로 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
@@ -142,6 +142,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 **부팅 복원 (#2813)**: 서버 부팅 때 `restore_bots`가 `deleted`가 아닌 봇 행을 메모리에 읽어 들인다. `load_from_db`는 테스트용(가짜 전략, DB의 상태 그대로)이라 부팅에 쓰지 않는다.
 - 복원된 봇의 상태는 DB의 `status`와 관계없이 `created`다(시작하지 않은 봇 — 서버가 정지된 동안의 `running`·`stopping`은 stale이다).
 - 전략은 `create_bot`과 같은 순서로 준비한다(레지스트리 조회 → 등록된 파일에서 로드 → 계좌 exchange 검증 → 스냅샷 생성 → 스냅샷에서 로드). 삭제된 계좌의 행은 건너뛰고, 정지된 계좌의 행은 복원한다.
+- 형식 규칙(#3270) 이전에 저장된 봇 ID도 그대로 복원한다. 다만 스냅샷 경로가 `strategies/.running/` 바로 아래가 아닌 ID(빈 값·`.`·`..`·경로 구분자 포함)는 스냅샷 생성이 실패하므로 아래처럼 그 행만 건너뛴다(03-07).
 - 한 행의 준비가 실패하면(전략 없음·로드 실패·계좌 없음·설정 손상 등) 그 행만 경고 로그를 남기고 건너뛴다. 건너뛴 행은 스냅샷·이벤트 구독·봇 목록에 흔적을 남기지 않는다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 그 밖의 예외는 부팅을 멈춘다.
 - 복원은 봇을 시작하지 않고, 전략별 룰 적재·시그널 키 발급·예산 변경·`bots` 행 쓰기를 하지 않는다. `auto_start`는 읽지 않는다(자동 시작은 후속 이슈).
 

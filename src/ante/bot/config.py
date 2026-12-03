@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
 from ante.account.scoping import require_account_id
+from ante.bot.exceptions import InvalidBotIdError
 
 
 class BotStatus(StrEnum):
@@ -53,6 +55,22 @@ BOT_STATUS_TRANSITIONS: dict[BotStatus, set[BotStatus]] = {
         BotStatus.DELETED,
     },
 }
+
+BOT_ID_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z0-9_\-]{3,30}$")
+
+
+def validate_new_bot_id(bot_id: str, *, context: str) -> str:
+    """새 봇 ID가 ``BOT_ID_PATTERN`` 을 어기면 :class:`InvalidBotIdError`.
+
+    봇을 새로 만드는 진입점만 부른다. 이미 저장된 봇(복원·수정)은 지나지 않는다.
+    """
+    if not BOT_ID_PATTERN.fullmatch(bot_id):
+        raise InvalidBotIdError(
+            f"({context}) bot_id 형식이 올바르지 않습니다: {bot_id!r}. "
+            "영문, 숫자, 밑줄, 하이픈만 허용하며 3~30자여야 합니다."
+        )
+    return bot_id
+
 
 MIN_INTERVAL_SECONDS = 10
 MAX_INTERVAL_SECONDS = 3600

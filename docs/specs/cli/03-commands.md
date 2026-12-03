@@ -93,7 +93,7 @@ allowlist 후보에서 제거한다.
 | `ante bot status <bot_id>` | `runtime IPC` | live `BotManager.get_bot()` 조회. read-only. 응답 payload는 `{bot: ...}`(CLI `--format json`에서는 `data.bot`) |
 | `ante bot positions <bot_id>` | `runtime IPC + snapshot fallback` | live 포지션 조회 우선 |
 | `ante bot signal-key <bot_id>` | `runtime IPC + snapshot fallback` | live signal key 상태 조회 우선 |
-| `ante bot create --name <name> --strategy <strategy_id> ...` | `runtime IPC` | 서버 BotManager 생성 |
+| `ante bot create --name <name> --strategy <strategy_id> --id <bot_id> ...` | `runtime IPC` | 서버 BotManager 생성 |
 | `ante bot start <bot_id>` | `runtime IPC` | `BotManager.start_bot()` 실행 task 생성. 계좌 프리셋의 필수 인증정보 사전 검증 + audit `bot.start` |
 | `ante bot stop <bot_id>` | `runtime IPC` | `BotManager.stop_bot()` 실행 task 중지. audit `bot.stop` |
 | `ante bot update <bot_id> ...` | `runtime IPC` | 중지 상태 봇 설정 수정 |
@@ -294,7 +294,7 @@ ante data delete <dataset_id> --yes
 #### `ante bot create`의 `--account` 생략 정책
 
 ```bash
-ante bot create --name <name> --strategy <strategy_id> [--account <account_id>] ...
+ante bot create --name <name> --strategy <strategy_id> --id <bot_id> [--account <account_id>] ...
 ```
 
 - active 계좌가 정확히 1개일 때만 `--account` 생략을 허용하고, 그 단일 active 계좌가 자동 선택된다.
@@ -335,7 +335,7 @@ JSON 출력이 필요하면 root 전역 옵션을 사용한다:
 
 ```bash
 ante bot list [--account <account_id>]  # 봇 목록 (계좌별 필터링)
-ante bot create --name <name> --strategy <strategy_id> [--account <account_id>] [--id <bot_id>] [--interval <초>]
+ante bot create --name <name> --strategy <strategy_id> --id <bot_id> [--account <account_id>] [--interval <초>]
 ante bot update <bot_id> [--name <name>] [--strategy <strategy_id>] [--interval 10-3600] [--budget <float>] [--auto-restart|--no-auto-restart] [--max-restart-attempts 1-10] [--restart-cooldown-seconds 10-600] [--step-timeout-seconds 5-120] [--max-signals-per-step 1-200]  # 중지 상태 봇 설정 수정
 ante bot start <bot_id>            # 봇 시작
 ante bot stop <bot_id>             # 봇 중지
@@ -348,6 +348,7 @@ ante bot signal-key <bot_id> [--rotate]  # 외부 시그널 키 조회·갱신
 ```
 
 `bot create`의 `--account` 생략 시 동작은 [위 절](#ante-bot-create의---account-생략-정책)을 따른다.
+`--id`는 필수다 — 봇 ID는 영문·숫자·밑줄·하이픈 3~30자이고, 생략하거나 형식을 어기면 서버가 `VALIDATION_ERROR`로 거부한다(자동 생성하지 않는다, [bot/03-design-decisions.md](../bot/03-design-decisions.md)의 `create_bot`).
 
 `bot create/start/stop`과 `bot signal-key --rotate`는 서버 BotManager의 인메모리
 `_bots`, 실행 task, EventBus 구독, signal key 연결 상태를 바꾸므로 런타임 IPC 커맨드다.

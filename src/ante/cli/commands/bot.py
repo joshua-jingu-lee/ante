@@ -230,7 +230,12 @@ def _resolve_account_non_interactive(accounts: list[Any]) -> str:
     type=click.IntRange(10, 3600),
     help="실행 주기 (초, 10-3600)",
 )
-@click.option("--id", "bot_id", default="", help="봇 ID (미지정 시 자동 생성)")
+@click.option(
+    "--id",
+    "bot_id",
+    default="",
+    help="봇 ID (영문·숫자·밑줄·하이픈 3~30자, 필수 — 생략하면 VALIDATION_ERROR)",
+)
 @click.pass_context
 @require_auth
 @require_scope("bot:admin")

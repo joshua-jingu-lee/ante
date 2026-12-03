@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ante.approval.models import ValidationResult
-from ante.bot.config import BotStatus
+from ante.bot.config import BotStatus, validate_new_bot_id
+from ante.bot.exceptions import InvalidBotIdError
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
 
@@ -49,7 +50,9 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
     if not strategy_id:
         raise ValueError("bot_create config.strategy_id가 누락되었습니다")
 
-    bot_id = str(config_params.get("bot_id") or "")
+    bot_id = validate_new_bot_id(
+        str(config_params.get("bot_id") or ""), context="approval.bot_create.config"
+    )
     account_id = require_account_id(
         config_params.get("account_id"), context="approval.bot_create.config"
     )
@@ -242,6 +245,8 @@ async def _validate_bot_create(
     results: list[ValidationResult] = []
     try:
         config = _approval_bot_create_config(params)
+    except InvalidBotIdError:
+        raise
     except Exception as e:
         return [ValidationResult("fail", str(e), "system:bot_manager")]
 

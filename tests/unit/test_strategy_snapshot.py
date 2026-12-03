@@ -276,3 +276,76 @@ class TestCleanupToleratesOSError:
         assert path.read_text("utf-8") == _PROBE.format(x=2)
         assert [p.name for p in path.parent.iterdir()] == ["probe.py"]
         assert StrategyLoader.load(path).X == 2
+
+
+def _escaping_ids(tmp_path: Path, running: Path) -> list[str]:
+    """기준 디렉터리 바로 아래가 아닌 봇 ID. 가리키는 곳은 모두 ``tmp_path`` 안."""
+    ids = ["", ".", "..", "../x", "../../victim", "a/b", "a/", str(tmp_path / "abs")]
+    for bot_id in ids:
+        assert (running / bot_id).resolve().is_relative_to(tmp_path.resolve())
+    return ids
+
+
+class TestPathContainment:
+    """#3270 — ``.running/`` 바로 아래가 아닌 경로에는 쓰지도 지우지도 않는다."""
+
+    @pytest.fixture
+    def deep(self, tmp_path):
+        root = tmp_path / "a" / "b" / "c" / "strategies"
+        root.mkdir(parents=True)
+        source = root / "s.py"
+        source.write_text("x = 1\n", "utf-8")
+        victim = tmp_path / "a" / "b" / "c" / "victim"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("keep", "utf-8")
+        (tmp_path / "abs").mkdir()
+        (tmp_path / "abs" / "keep.txt").write_text("keep", "utf-8")
+        return StrategySnapshot(root), root, source
+
+    def _tree(self, tmp_path: Path) -> list[str]:
+        return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+
+    def test_create_refuses_and_writes_nothing(self, deep, tmp_path, monkeypatch):
+        snapshot, root, source = deep
+        guard_rmtree(monkeypatch, tmp_path, set())
+        before = self._tree(tmp_path)
+        for bot_id in _escaping_ids(tmp_path, root / ".running"):
+            with pytest.raises(ValueError, match="바로 아래"):
+                snapshot.create(bot_id, source)
+        assert self._tree(tmp_path) == before
+
+    def test_cleanup_deletes_nothing_and_warns(
+        self, deep, tmp_path, monkeypatch, caplog
+    ):
+        snapshot, root, source = deep
+        snapshot.create("bot-a", source)
+        calls = guard_rmtree(monkeypatch, tmp_path, set())
+        before = self._tree(tmp_path)
+        ids = _escaping_ids(tmp_path, root / ".running")
+        with caplog.at_level(logging.DEBUG, logger="ante.strategy.snapshot"):
+            for bot_id in ids:
+                snapshot.cleanup(bot_id)
+        assert calls == []
+        assert self._tree(tmp_path) == before
+        warned = _records(caplog, logging.WARNING)
+        assert [r.args[0] for r in warned] == ids
+        assert all(r.exc_info is None for r in caplog.records)
+
+    def test_get_snapshot_path_is_none(self, deep, tmp_path):
+        snapshot, root, source = deep
+        (root / ".running").mkdir()
+        (root / ".running" / "s.py").write_text("x = 1\n", "utf-8")
+        (root / "x").mkdir()
+        (root / "x" / "s.py").write_text("x = 1\n", "utf-8")
+        for bot_id in _escaping_ids(tmp_path, root / ".running"):
+            assert snapshot.get_snapshot_path(bot_id) is None
+
+    @pytest.mark.parametrize("bot_id", ["a.b", "..a", "봇", "bot-1", "a..b"])
+    def test_names_directly_below_still_work(self, deep, tmp_path, bot_id):
+        snapshot, root, source = deep
+        path = snapshot.create(bot_id, source)
+        assert path == root / ".running" / bot_id / "s.py"
+        assert snapshot.get_snapshot_path(bot_id) == path
+        snapshot.cleanup(bot_id)
+        assert not path.parent.exists()
+        assert (root / ".running").is_dir()

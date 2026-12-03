@@ -245,7 +245,7 @@ class TestRestore:
         strategy = await _register(db, tmp_path, "s1")
         await _create(
             before,
-            "b1",
+            "bot-1",
             strategy,
             interval_seconds=120,
             auto_restart=False,
@@ -254,16 +254,16 @@ class TestRestore:
             step_timeout_seconds=20,
             max_signals_per_step=7,
         )
-        await before.start_bot("b1")
-        await before.stop_bot("b1")
+        await before.start_bot("bot-1")
+        await before.stop_bot("bot-1")
 
         after = await _restart(db, tmp_path / "strategies")
 
-        bot = after.manager.get_bot("b1")
+        bot = after.manager.get_bot("bot-1")
         assert bot is not None
         assert bot.status == BotStatus.CREATED
         assert bot._strategy_cls.__name__ == "Probe_s1"
-        assert bot.config.name == "이름-b1"
+        assert bot.config.name == "이름-bot-1"
         assert bot.config.account_id == "acc-test"
         assert bot.config.strategy_id == strategy[0]
         assert (
@@ -275,10 +275,10 @@ class TestRestore:
             bot.config.max_signals_per_step,
         ) == (120, False, 5, 30, 20, 7)
         assert bot.exchange == "KRX" and bot.currency == "KRW"
-        snap = tmp_path / "strategies" / ".running" / "b1" / "s1.py"
+        snap = tmp_path / "strategies" / ".running" / "bot-1" / "s1.py"
         assert snap.exists()
-        assert after.factory.created == ["b1"]
-        assert [i["bot_id"] for i in after.manager.list_bots()] == ["b1"]
+        assert after.factory.created == ["bot-1"]
+        assert [i["bot_id"] for i in after.manager.list_bots()] == ["bot-1"]
 
     @pytest.mark.parametrize(
         "db_status", ["running", "stopping", "stopped", "error", "legacy-value"]
@@ -287,37 +287,39 @@ class TestRestore:
         self, db, tmp_path, before, db_status
     ):
         strategy = await _register(db, tmp_path, "s1")
-        await _create(before, "b1", strategy)
-        await db.execute("UPDATE bots SET status = ? WHERE bot_id = 'b1'", (db_status,))
+        await _create(before, "bot-1", strategy)
+        await db.execute(
+            "UPDATE bots SET status = ? WHERE bot_id = 'bot-1'", (db_status,)
+        )
 
         after = await _restart(db, tmp_path / "strategies")
 
-        assert after.manager.get_bot("b1").status == BotStatus.CREATED
+        assert after.manager.get_bot("bot-1").status == BotStatus.CREATED
 
     async def test_deleted_bot_is_not_restored(self, db, tmp_path, before):
         strategy = await _register(db, tmp_path, "s1")
-        await _create(before, "b1", strategy)
-        await _create(before, "b2", await _register(db, tmp_path, "s2"))
-        await before.delete_bot("b1")
+        await _create(before, "bot-1", strategy)
+        await _create(before, "bot-2", await _register(db, tmp_path, "s2"))
+        await before.delete_bot("bot-1")
 
         after = await _restart(db, tmp_path / "strategies")
 
-        assert after.manager.get_bot("b1") is None
-        assert after.manager.get_bot("b2") is not None
+        assert after.manager.get_bot("bot-1") is None
+        assert after.manager.get_bot("bot-2") is not None
 
     async def test_same_id_create_after_restore_is_rejected(self, db, tmp_path, before):
         strategy = await _register(db, tmp_path, "s1")
-        await _create(before, "b1", strategy)
+        await _create(before, "bot-1", strategy)
 
         after = await _restart(db, tmp_path / "strategies")
 
         with pytest.raises(BotAlreadyExistsError):
-            await _create(after.manager, "b1", strategy)
+            await _create(after.manager, "bot-1", strategy)
 
     async def test_suspended_account_row_is_restored(self, db, tmp_path, before):
-        await _create(before, "b1", await _register(db, tmp_path, "s1"))
+        await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
         await _create(
-            before, "b2", await _register(db, tmp_path, "s2"), account_id="acc-susp"
+            before, "bot-2", await _register(db, tmp_path, "s2"), account_id="acc-susp"
         )
         await db.execute(
             "UPDATE accounts SET status = 'suspended' WHERE account_id = 'acc-susp'"
@@ -325,45 +327,45 @@ class TestRestore:
 
         after = await _restart(db, tmp_path / "strategies")
 
-        assert after.manager.get_bot("b2").status == BotStatus.CREATED
+        assert after.manager.get_bot("bot-2").status == BotStatus.CREATED
 
 
 class TestRestoreHasNoSideEffects:
     async def test_no_start_rules_keys_budget_or_row_writes(self, db, tmp_path, before):
         strategy = await _register(db, tmp_path, "s1")
-        await _create(before, "b1", strategy)
-        key_before = await before._signal_key_manager.get_key("b1")
+        await _create(before, "bot-1", strategy)
+        key_before = await before._signal_key_manager.get_key("bot-1")
         assert key_before
         rows_before = await _bot_rows(db)
 
         after = await _restart(db, tmp_path / "strategies")
 
-        bot = after.manager.get_bot("b1")
+        bot = after.manager.get_bot("bot-1")
         assert bot.strategy is None
         assert bot._task is None
         assert after.manager._restart_tasks == {}
         assert after.manager._restart_reset_tasks == {}
         assert after.rule_engine.method_calls == []
         assert after.treasury.method_calls == []
-        assert await after.manager._signal_key_manager.get_key("b1") == key_before
+        assert await after.manager._signal_key_manager.get_key("bot-1") == key_before
         assert await _bot_rows(db) == rows_before
 
     async def test_initialize_completes_when_leftover_snapshot_rmtree_fails(
         self, db, tmp_path, before, monkeypatch
     ):
         """#3263 — 지울 수 없는 잔존 스냅샷이 있어도 기동 경로가 끝난다."""
-        await _create(before, "b1", await _register(db, tmp_path, "s1"))
-        await _create(before, "b2", await _register(db, tmp_path, "s2"))
+        await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
+        await _create(before, "bot-2", await _register(db, tmp_path, "s2"))
         running = tmp_path / "strategies" / ".running"
-        guard_rmtree(monkeypatch, tmp_path, {"b1"})
+        guard_rmtree(monkeypatch, tmp_path, {"bot-1"})
 
         manager = BotManager(
             eventbus=EventBus(), db=db, snapshot=StrategySnapshot(running.parent)
         )
         await manager.initialize()
 
-        assert (running / "b1").exists()
-        assert not (running / "b2").exists()
+        assert (running / "bot-1").exists()
+        assert not (running / "bot-2").exists()
 
     async def test_restore_skip_logs_original_reason_when_cleanup_fails(
         self, db, tmp_path, before, monkeypatch, caplog
@@ -389,19 +391,19 @@ class TestRestoreHasNoSideEffects:
         assert (running / "ctxfail").exists()
 
     async def test_events_after_restore_send_no_order(self, db, tmp_path, before):
-        await _create(before, "b1", await _register(db, tmp_path, "s1"))
+        await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
 
         after = await _restart(db, tmp_path / "strategies")
         await after.eventbus.publish(
             ExternalSignalEvent(
-                account_id="acc-test", bot_id="b1", symbol="AAA", action="buy"
+                account_id="acc-test", bot_id="bot-1", symbol="AAA", action="buy"
             )
         )
         await after.eventbus.publish(
             OrderFilledEvent(
                 account_id="acc-test",
                 order_id="o1",
-                bot_id="b1",
+                bot_id="bot-1",
                 symbol="AAA",
                 side="buy",
                 quantity=1.0,
@@ -411,14 +413,14 @@ class TestRestoreHasNoSideEffects:
         await asyncio.sleep(0.05)
 
         assert after.orders == []
-        assert after.manager.get_bot("b1").status == BotStatus.CREATED
+        assert after.manager.get_bot("bot-1").status == BotStatus.CREATED
 
 
 class TestBrokenRowIsSkipped:
     async def test_each_broken_row_is_skipped_and_others_restored(
         self, db, tmp_path, before, caplog
     ):
-        await _create(before, "ok", await _register(db, tmp_path, "s_ok"))
+        await _create(before, "bot-ok", await _register(db, tmp_path, "s_ok"))
         await _create(before, "nostrat", await _register(db, tmp_path, "s_gone"))
         await db.execute("DELETE FROM strategies WHERE name = 's_gone'")
         _, missing_file = await _register(db, tmp_path, "s_nofile")
@@ -458,7 +460,7 @@ class TestBrokenRowIsSkipped:
         with caplog.at_level(logging.WARNING, logger="ante.bot.manager"):
             after = await _restart(db, tmp_path / "strategies", fail_ctx={"ctxfail"})
 
-        assert [i["bot_id"] for i in after.manager.list_bots()] == ["ok"]
+        assert [i["bot_id"] for i in after.manager.list_bots()] == ["bot-ok"]
         warned = " ".join(r.getMessage() for r in caplog.records)
         for bot_id in broken:
             assert bot_id in warned
@@ -467,7 +469,7 @@ class TestBrokenRowIsSkipped:
         assert len(handlers) == 1
 
     async def test_unexpected_error_stops_restore(self, db, tmp_path, before):
-        await _create(before, "b1", await _register(db, tmp_path, "s1"))
+        await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
 
         class _Boom(_ContextFactory):
             def create(self, config: BotConfig) -> StrategyContext:
@@ -490,9 +492,9 @@ class TestBrokenRowIsSkipped:
 
 
 async def test_restore_returns_count_and_row_json_is_unchanged(db, tmp_path, before):
-    await _create(before, "b1", await _register(db, tmp_path, "s1"))
-    row = await db.fetch_one("SELECT config_json FROM bots WHERE bot_id = 'b1'")
-    assert json.loads(row["config_json"])["bot_id"] == "b1"
+    await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
+    row = await db.fetch_one("SELECT config_json FROM bots WHERE bot_id = 'bot-1'")
+    assert json.loads(row["config_json"])["bot_id"] == "bot-1"
 
     eventbus = EventBus()
     accounts = AccountService(db=db, eventbus=eventbus)
@@ -510,11 +512,11 @@ async def test_restore_returns_count_and_row_json_is_unchanged(db, tmp_path, bef
 
 
 async def test_second_restore_does_not_replace_restored_bot(db, tmp_path, before):
-    await _create(before, "b1", await _register(db, tmp_path, "s1"))
+    await _create(before, "bot-1", await _register(db, tmp_path, "s1"))
     after = await _restart(db, tmp_path / "strategies")
-    bot = after.manager.get_bot("b1")
+    bot = after.manager.get_bot("bot-1")
 
     assert await after.manager.restore_bots() == 0
 
-    assert after.manager.get_bot("b1") is bot
+    assert after.manager.get_bot("bot-1") is bot
     assert len(after.eventbus.get_handlers(OrderFilledEvent)) == 1

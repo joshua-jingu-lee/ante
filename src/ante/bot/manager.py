@@ -17,6 +17,7 @@ from ante.bot.config import (
     BotConfig,
     BotStatus,
     validate_interval,
+    validate_new_bot_id,
     validate_runtime_controls,
 )
 from ante.bot.exceptions import (
@@ -457,6 +458,7 @@ class BotManager:
         ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성한다.
         source_path가 주어지면 전략 파일을 스냅샷으로 복사하여 보호한다.
         """
+        validate_new_bot_id(config.bot_id, context="BotManager.create_bot")
         config.account_id = require_account_id(
             config.account_id, context="BotManager.create_bot"
         )
