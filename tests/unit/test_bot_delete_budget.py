@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from ante.bot import BotConfig, BotManager
+from ante.bot.signal_key import SignalKeyManager
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.strategy import (
@@ -18,7 +19,9 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from ante.strategy.snapshot import StrategySnapshot
 from ante.treasury.treasury import Treasury
+from tests.unit.test_strategy_snapshot import guard_rmtree
 
 # -- Fake 구현체 --
 
@@ -247,6 +250,47 @@ class TestDeleteBotBudgetRelease:
         budget = treasury.get_budget("bot1")
         assert budget.allocated == 100_000  # 이전 200_000이 누적되지 않음
         assert treasury.unallocated == 900_000
+
+
+class TestDeleteBotSnapshotCleanupFailure:
+    """#3263 — 스냅샷 삭제가 실패해도 봇 삭제는 끝까지 간다."""
+
+    @pytest.mark.parametrize("hard", [False, True])
+    async def test_delete_completes_when_snapshot_rmtree_fails(
+        self, eventbus, db, treasury_manager, treasury, ctx, tmp_path, monkeypatch, hard
+    ):
+        strategies_dir = tmp_path / "strategies"
+        strategies_dir.mkdir()
+        source = strategies_dir / "simple.py"
+        source.write_text("x = 1\n")
+        snapshot = StrategySnapshot(strategies_dir)
+        keys = SignalKeyManager(db)
+        await keys.initialize()
+        m = BotManager(
+            eventbus=eventbus,
+            db=db,
+            treasury_manager=treasury_manager,
+            snapshot=snapshot,
+            signal_key_manager=keys,
+        )
+        await m.initialize()
+        config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="test")
+        await m.create_bot(config, SimpleStrategy, ctx)
+        await keys.generate("bot1")
+        bot_dir = snapshot.create("bot1", source).parent
+        await treasury.allocate("bot1", 200_000)
+        calls = guard_rmtree(monkeypatch, tmp_path, {"bot1"})
+
+        await m.delete_bot("bot1", hard=hard)
+
+        assert calls == [bot_dir]
+        assert bot_dir.exists()
+        assert m.get_bot("bot1") is None
+        assert await keys.get_key("bot1") is None
+        assert treasury.get_budget("bot1") is None
+        assert treasury.unallocated == 1_000_000
+        row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = 'bot1'")
+        assert row == (None if hard else {"status": "deleted"})
 
 
 class TestDeleteBotBudgetReleaseFallback:

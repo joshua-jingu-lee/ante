@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -38,6 +39,7 @@ from ante.strategy import (
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.registry import StrategyRegistry
 from ante.strategy.snapshot import StrategySnapshot
+from tests.unit.test_strategy_snapshot import guard_rmtree
 
 _SOURCE = """
 from ante.strategy import Signal, Strategy, StrategyMeta
@@ -345,6 +347,46 @@ class TestRestoreHasNoSideEffects:
         assert after.treasury.method_calls == []
         assert await after.manager._signal_key_manager.get_key("b1") == key_before
         assert await _bot_rows(db) == rows_before
+
+    async def test_initialize_completes_when_leftover_snapshot_rmtree_fails(
+        self, db, tmp_path, before, monkeypatch
+    ):
+        """#3263 — 지울 수 없는 잔존 스냅샷이 있어도 기동 경로가 끝난다."""
+        await _create(before, "b1", await _register(db, tmp_path, "s1"))
+        await _create(before, "b2", await _register(db, tmp_path, "s2"))
+        running = tmp_path / "strategies" / ".running"
+        guard_rmtree(monkeypatch, tmp_path, {"b1"})
+
+        manager = BotManager(
+            eventbus=EventBus(), db=db, snapshot=StrategySnapshot(running.parent)
+        )
+        await manager.initialize()
+
+        assert (running / "b1").exists()
+        assert not (running / "b2").exists()
+
+    async def test_restore_skip_logs_original_reason_when_cleanup_fails(
+        self, db, tmp_path, before, monkeypatch, caplog
+    ):
+        """#3263 — 복원 건너뜀의 사유는 정리 실패가 아니라 원래 예외다."""
+        await _create(before, "ctxfail", await _register(db, tmp_path, "s_ctx"))
+        running = tmp_path / "strategies" / ".running"
+        shutil.rmtree(running / "ctxfail")
+        guard_rmtree(monkeypatch, tmp_path, {"ctxfail"})
+
+        with caplog.at_level(logging.WARNING, logger="ante.bot.manager"):
+            after = await _restart(db, tmp_path / "strategies", fail_ctx={"ctxfail"})
+
+        assert after.manager.list_bots() == []
+        skipped = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "ante.bot.manager" and "ctxfail" in r.getMessage()
+        ]
+        assert len(skipped) == 1
+        assert "ValueError" in skipped[0]
+        assert "PermissionError" not in skipped[0]
+        assert (running / "ctxfail").exists()
 
     async def test_events_after_restore_send_no_order(self, db, tmp_path, before):
         await _create(before, "b1", await _register(db, tmp_path, "s1"))

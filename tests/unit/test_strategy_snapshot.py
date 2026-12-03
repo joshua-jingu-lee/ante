@@ -1,8 +1,25 @@
 """StrategySnapshot 단위 테스트."""
 
+import logging
+import shutil
+from pathlib import Path
+
 import pytest
 
+from ante.strategy.loader import StrategyLoader
 from ante.strategy.snapshot import StrategySnapshot
+
+_PROBE = """
+from ante.strategy import Strategy, StrategyMeta
+
+
+class Probe(Strategy):
+    meta = StrategyMeta(name="probe", version="1.0.0", description="probe")
+    X = {x}
+
+    async def on_step(self, context):
+        return []
+"""
 
 
 @pytest.fixture
@@ -112,3 +129,148 @@ def test_multiple_bots_isolated(snapshot, strategy_file):
     snapshot.cleanup("bot-1")
     assert not path1.exists()
     assert path2.exists()
+
+
+_REAL_RMTREE = shutil.rmtree
+
+
+def guard_rmtree(monkeypatch, root: Path, failing: set[str]) -> list[Path]:
+    """임시 디렉터리 밖 삭제는 실패, ``failing`` 이름의 디렉터리는 권한 오류."""
+    calls: list[Path] = []
+
+    def fake(path, *args, **kwargs):
+        target = Path(path)
+        assert target.resolve().is_relative_to(root.resolve()), target
+        calls.append(target)
+        if target.name in failing:
+            raise PermissionError(13, "Permission denied", str(target))
+        return _REAL_RMTREE(target, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", fake)
+    return calls
+
+
+def _fail_check(monkeypatch, method: str, bad: Path) -> None:
+    """``bad`` 경로에서만 ``Path.<method>`` 가 권한 오류를 낸다."""
+    real = getattr(Path, method)
+
+    def fake(self, *args, **kwargs):
+        if self == bad:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, fake)
+
+
+def _records(caplog, level: int) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.levelno == level and r.name == "ante.strategy.snapshot"
+    ]
+
+
+class TestCleanupToleratesOSError:
+    """#3263 — 정리의 운영체제 오류는 경고 뒤 진행한다."""
+
+    def test_cleanup_rmtree_failure_warns_once(
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+    ):
+        bot_dir = snapshot.create("bot-a", strategy_file).parent
+        guard_rmtree(monkeypatch, tmp_path, {"bot-a"})
+
+        with caplog.at_level(logging.DEBUG, logger="ante.strategy.snapshot"):
+            snapshot.cleanup("bot-a")
+
+        warned = _records(caplog, logging.WARNING)
+        assert len(warned) == 1
+        assert str(bot_dir) in warned[0].getMessage()
+        assert "Permission denied" in warned[0].getMessage()
+        assert warned[0].exc_info is None
+        assert any(r.exc_info for r in _records(caplog, logging.DEBUG))
+        assert bot_dir.exists()
+
+    def test_cleanup_exists_check_failure_warns(
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+    ):
+        bot_dir = snapshot.create("bot-a", strategy_file).parent
+        calls = guard_rmtree(monkeypatch, tmp_path, set())
+        _fail_check(monkeypatch, "exists", bot_dir)
+
+        with caplog.at_level(logging.WARNING, logger="ante.strategy.snapshot"):
+            snapshot.cleanup("bot-a")
+
+        warned = _records(caplog, logging.WARNING)
+        assert len(warned) == 1
+        assert str(bot_dir) in warned[0].getMessage()
+        assert warned[0].exc_info is None
+        assert calls == []
+
+    def test_cleanup_all_continues_past_rmtree_failure(
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+    ):
+        dir_a = snapshot.create("bot-a", strategy_file).parent
+        dir_b = snapshot.create("bot-b", strategy_file).parent
+        guard_rmtree(monkeypatch, tmp_path, {"bot-a"})
+
+        with caplog.at_level(logging.DEBUG, logger="ante.strategy.snapshot"):
+            count = snapshot.cleanup_all()
+
+        assert count == 1
+        assert dir_a.exists()
+        assert not dir_b.exists()
+        warned = _records(caplog, logging.WARNING)
+        assert len(warned) == 1
+        assert str(dir_a) in warned[0].getMessage()
+        assert warned[0].exc_info is None
+        assert any(r.exc_info for r in _records(caplog, logging.DEBUG))
+
+    def test_cleanup_all_continues_past_is_dir_failure(
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+    ):
+        dir_a = snapshot.create("bot-a", strategy_file).parent
+        dir_b = snapshot.create("bot-b", strategy_file).parent
+        guard_rmtree(monkeypatch, tmp_path, set())
+        _fail_check(monkeypatch, "is_dir", dir_a)
+
+        with caplog.at_level(logging.WARNING, logger="ante.strategy.snapshot"):
+            count = snapshot.cleanup_all()
+
+        assert count == 1
+        assert dir_a.exists()
+        assert not dir_b.exists()
+        warned = _records(caplog, logging.WARNING)
+        assert len(warned) == 1
+        assert str(dir_a) in warned[0].getMessage()
+
+    def test_cleanup_all_listing_failure_still_raises(
+        self, snapshot, strategy_file, tmp_path, monkeypatch
+    ):
+        snapshot.create("bot-a", strategy_file)
+        calls = guard_rmtree(monkeypatch, tmp_path, set())
+
+        def boom(self):
+            raise PermissionError(13, "Permission denied", str(self))
+
+        monkeypatch.setattr(Path, "iterdir", boom)
+
+        with pytest.raises(PermissionError):
+            snapshot.cleanup_all()
+        assert calls == []
+
+    def test_create_after_failed_cleanup_uses_new_source(
+        self, snapshot, strategies_dir, tmp_path, monkeypatch
+    ):
+        source = strategies_dir / "probe.py"
+        source.write_text(_PROBE.format(x=1), "utf-8")
+        snapshot.create("bot-a", source)
+        guard_rmtree(monkeypatch, tmp_path, {"bot-a"})
+        snapshot.cleanup("bot-a")
+        monkeypatch.undo()
+
+        source.write_text(_PROBE.format(x=2), "utf-8")
+        path = snapshot.create("bot-a", source)
+
+        assert path.read_text("utf-8") == _PROBE.format(x=2)
+        assert [p.name for p in path.parent.iterdir()] == ["probe.py"]
+        assert StrategyLoader.load(path).X == 2

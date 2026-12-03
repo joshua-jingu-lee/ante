@@ -86,6 +86,47 @@ async def test_cold_path_remove_cleans_persisted_state(
     assert len(release_rows) == 1
 
 
+async def test_cold_path_remove_completes_when_snapshot_rmtree_fails(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3263 — 스냅샷 삭제가 실패해도 예산 환수·deleted 갱신까지 간다."""
+    from ante.bot.cold_path import cold_path_remove_bot
+    from ante.bot.signal_key import SignalKeyManager
+    from ante.eventbus import EventBus
+    from ante.treasury.treasury import Treasury
+    from tests.unit.test_strategy_snapshot import guard_rmtree
+
+    await _insert_bot(db, status="created")
+    signal_keys = SignalKeyManager(db)
+    await signal_keys.initialize()
+    await signal_keys.generate("bot-1")
+    strategies_dir = tmp_path / "strategies"
+    snapshot_dir = strategies_dir / ".running" / "bot-1"
+    snapshot_dir.mkdir(parents=True)
+    (snapshot_dir / "strategy.py").write_text("x = 1\n")
+    treasury = Treasury(db=db, eventbus=EventBus(), account_id="test")
+    await treasury.initialize()
+    await treasury.set_account_balance(1_000_000)
+    await treasury.allocate("bot-1", 250_000)
+    calls = guard_rmtree(monkeypatch, tmp_path, {"bot-1"})
+
+    result = await cold_path_remove_bot(db, "bot-1", strategies_dir=strategies_dir)
+
+    assert calls == [snapshot_dir]
+    assert snapshot_dir.exists()
+    assert result["removed"] is True
+    assert result["signal_key_revoked"] is True
+    assert result["budget_released"] == 250_000
+    bot_row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", ("bot-1",))
+    assert bot_row == {"status": "deleted"}
+    assert (
+        await db.fetch_one("SELECT * FROM bot_budgets WHERE bot_id = ?", ("bot-1",))
+        is None
+    )
+
+
 async def test_cold_path_remove_releases_cross_account_budget(
     db: Database,
     tmp_path: Path,
