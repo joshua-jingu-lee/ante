@@ -13,7 +13,8 @@
   검증 (#1722 R3 동형).
 - R4 sanity (status, valid existing): ``--account test`` → exit 0, status
   payload. ``test`` 계좌는 ``ante init``이 ``create_default_test_account()``
-  로 자동 생성한다 (``scoping.py:36`` "test는 ante init 경로 전용 예약어").
+  로 자동 생성한다 (``ante.core.account_id.RESTRICTED_NEW_ACCOUNT_IDS``
+  "test는 ante init 경로 전용 예약어").
 - R5 sanity (status, invalid `default`): ``--account default`` → exit 1,
   ``code="VALIDATION_ERROR"`` (기존 ``reject_invalid_account_id`` 동작 보존).
 
@@ -70,8 +71,9 @@ def initialized_config(tmp_path: Path) -> tuple[Path, str, str]:
     """ante init을 완료한 (config_dir, token, encryption_key) 튜플을 만든다.
 
     init은 ``create_default_test_account()`` 경로로 ``account_id='test'`` 시드
-    계좌를 자동 생성한다 (``scoping.py:36`` 참조). R4 sanity가 이 시드 계좌를
-    재사용한다. token/key는 후속 subprocess 호출에서 인증/암복호화에 쓰인다.
+    계좌를 자동 생성한다 (``ante.core.account_id.RESTRICTED_NEW_ACCOUNT_IDS`` 참조).
+    R4 sanity가 이 시드 계좌를 재사용한다. token/key는 후속 subprocess 호출에서
+    인증/암복호화에 쓰인다.
     """
     config_dir = tmp_path / "config"
     key = Fernet.generate_key().decode()
@@ -204,7 +206,9 @@ class TestCreateTreasuryCleanup:
 
         내부 필드(``_writer`` / ``_reader``)는 들여다보지 않고 public lifecycle
         method ``Database.close`` 호출 사실로 검증한다 (#1722 R3 동형,
-        ``test_cli_account_crypto_error.py:204`` 참조).
+        ``test_cli_account_crypto_error.py`` 의
+        ``TestCreateAccountServiceCleanup.test_initialize_failure_calls_db_close``
+        참조).
         """
         from ante.account.errors import AccountNotFoundError
         from ante.account.service import AccountService
@@ -263,7 +267,8 @@ class TestTreasuryStatusValidExistingAccount:
         """R4: status --account test → exit 0, status payload.
 
         ``test`` 계좌는 ``ante init`` 이 ``create_default_test_account()`` 경로로
-        자동 생성한다 (``scoping.py:36`` "test는 ante init 경로 전용 예약어").
+        자동 생성한다 (``ante.core.account_id.RESTRICTED_NEW_ACCOUNT_IDS``
+        "test는 ante init 경로 전용 예약어").
         """
         config_dir, token, key = initialized_config
 

@@ -56,7 +56,8 @@ Refs #2412 (범위 확장):
 SSOT 참조:
     - ``src/ante/cli/commands/broker.py`` (``_get_broker``, ``balance``,
       ``positions`` 의 except 분기).
-    - ``src/ante/account/service.py:461`` (``AccountNotFoundError`` 메시지 포맷).
+    - ``ante.account.service.AccountService.get`` (``AccountNotFoundError``
+      메시지 포맷).
     - ``src/ante/cli/formatter.py`` (``OutputFormatter.error`` 스키마).
 """
 

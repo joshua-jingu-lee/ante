@@ -11,9 +11,8 @@ finding:
 수정 후 invariant:
     1. ``Treasury.allocate``/``Treasury.deallocate`` 는 reject 시 reject
        reason 별 typed exception 을 raise 한다 (``bool=False`` 폐기).
-    2. IPC server.py:322 ``getattr(e, "code", "EXECUTION_ERROR")`` 가 각
-       typed exception 의 ``.code`` 클래스 속성을 envelope ``error.code`` 로
-       매핑한다 (``TREASURY_INVALID_AMOUNT`` /
+    2. 각 typed exception 이 envelope ``error.code`` 로 매핑된다
+       (``TREASURY_INVALID_AMOUNT`` /
        ``TREASURY_INSUFFICIENT_BALANCE`` /
        ``TREASURY_DEALLOCATE_EXCEEDS_AVAILABLE`` /
        ``TREASURY_BUDGET_NOT_FOUND``).
@@ -66,7 +65,8 @@ def _invoke_cli(args: list[str]):
 
 
 def _ipc_error_envelope(code: str, message: str) -> dict:
-    """IPC server.py:322 의 typed exception envelope 응답을 모사한다."""
+    """``ante.ipc.server.IPCServer._dispatch`` 의 typed exception envelope
+    응답을 모사한다."""
     return {
         "id": "req-1",
         "status": "error",
@@ -124,14 +124,7 @@ class TestR1AllocateInsufficientBalance:
     def test_allocate_insufficient_balance_text_mode_exits_with_error_message(
         self, mock_ipc_cls, mock_socket
     ) -> None:
-        """text 모드: exit 1 + 사용자 메시지 노출 (code 는 JSON 전용 contract).
-
-        ``docs/specs/cli/02-design-decisions.md``
-        §비대화형 입력 계약 (CLI Non-Interactive Input Contract)
-        — 에러 코드 명명 규칙 (SSOT) 의 stable SCREAMING_SNAKE_CASE ``code``
-        계약은 JSON envelope 전용이다.
-        text 모드는 ``Error: {message}`` 만 노출한다 (``cli/formatter.py:78-85``).
-        """
+        """text 모드: typed reject 응답이면 exit 1 로 끝난다(종료 코드만 단언)."""
         mock_client = AsyncMock()
         mock_client.send.return_value = _ipc_error_envelope(
             "TREASURY_INSUFFICIENT_BALANCE",

@@ -17,8 +17,8 @@ account_id contract-drift를 잠근다.
 - R3 (portfolio history): ``ante treasury portfolio history --account acc-9999``
   → 동일.
 - R4 (set-balance): ``ante treasury set-balance acc-9999 100`` → 동일.
-  (요청 본문 작업 #2, ``treasury.py:337-356`` 호출 표면이 이미 generic except
-  를 가지고 있어 typed ``AccountNotFoundError`` 를 분기에 추가했다.)
+  (요청 본문 작업 #2, ``ante.cli.commands.treasury.set_balance`` 호출 표면이
+  이미 generic except 를 가지고 있어 typed ``AccountNotFoundError`` 를 분기에 추가했다.)
 - R5 sanity (valid existing `test` 계좌): 위 4개 명령 모두 ``exit 0`` +
   정상 payload (#1725 와 동형 sanity 회귀 보존).
 
@@ -73,8 +73,8 @@ def initialized_config(tmp_path: Path) -> tuple[Path, str, str]:
     """ante init을 완료한 (config_dir, token, encryption_key) 튜플을 만든다.
 
     init은 ``create_default_test_account()`` 경로로 ``account_id='test'`` 시드
-    계좌를 자동 생성한다 (``scoping.py:36`` 참조). R5 sanity가 이 시드 계좌를
-    재사용한다.
+    계좌를 자동 생성한다 (``ante.core.account_id.RESTRICTED_NEW_ACCOUNT_IDS`` 참조).
+    R5 sanity가 이 시드 계좌를 재사용한다.
     """
     config_dir = tmp_path / "config"
     key = Fernet.generate_key().decode()

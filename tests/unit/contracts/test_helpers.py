@@ -158,7 +158,7 @@ class TestIterCommandAuthMetadata:
         """``@require_scope(*scopes)`` 부착 leaf 는 ``scopes`` 추출."""
         meta_by_path = {m.path: m for m in iter_command_auth_metadata()}
         # ``bot list`` 는 ``@require_scope("bot:read")`` 로 부착되어 있다
-        # (src/ante/cli/commands/bot.py:90).
+        # (``ante.cli.commands.bot.bot_list``).
         meta = meta_by_path.get(("bot", "list"))
         assert meta is not None
         assert meta.scopes == frozenset({"bot:read"})
@@ -169,7 +169,7 @@ class TestIterCommandAuthMetadata:
         """``@require_master`` 부착 leaf 는 ``is_master=True``."""
         meta_by_path = {m.path: m for m in iter_command_auth_metadata()}
         # ``member register`` 는 ``@require_master`` 로 부착되어 있다
-        # (src/ante/cli/commands/member.py:477).
+        # (``ante.cli.commands.member.member_register``).
         meta = meta_by_path.get(("member", "register"))
         assert meta is not None
         assert meta.is_master is True

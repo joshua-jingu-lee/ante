@@ -24,9 +24,8 @@ service) 이므로 CLI direct path equivalence 는 다음 두 axis 로 검증한
 2. ``info`` / ``review`` 처럼 ``_find_request`` 가 CLI 안에서 직접
    ``ApprovalNotFoundError`` 를 raise 하는 경우는 typed except 매핑으로
    동일 코드를 surface 함을 확인.
-3. IPC path 는 ``ante.contracts.ipc_error_payload`` helper (server.py:322
-   의 ``getattr(e, "code", "EXECUTION_ERROR")`` 와 동일 코드를 생성 —
-   실측 ``.code`` 가 일치하는 한 contract 동등성, #1842 plan v2 #6) 로
+3. IPC path 는 ``ante.contracts.ipc_error_payload`` helper
+   (``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로
    직접 직렬화하거나, ``ApprovalStatusConflictError`` 의 경우 실제
    ``approval.approve`` IPC handler 를 ``IPCServer`` 위에서 실행해 envelope
    code 를 확인한다 (#1842 ``account.suspend`` 1:1 동형 회귀 lock).
@@ -92,9 +91,9 @@ def runner() -> CliRunner:
 def _ipc_envelope_code(exc: BaseException) -> str:
     """주어진 exception 을 IPC envelope 으로 직렬화했을 때의 ``code``.
 
-    IPC server.py:322 가 적용하는 ``getattr(e, "code", "EXECUTION_ERROR")``
-    fallback 과 helper(``ipc_error_payload``)의 registry-first resolution 은
-    실측 ``.code`` 가 일치하는 한 동일 코드를 생성한다 (#1842 plan v2 #6).
+    IPC 서버(``ante.ipc.server.IPCServer._dispatch``)는 이 helper
+    (``ipc_error_payload``)로 코드를 정한다 — registry 우선, 그다음 예외의
+    ``.code``.
     본 helper 는 helper 경로를 그대로 사용해 contract 동등성을 단언한다.
     """
 

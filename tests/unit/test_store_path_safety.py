@@ -209,7 +209,8 @@ class TestResolvePathSymlinkContainment:
 
 
 class TestLegacyMigrationUnaffected:
-    """legacy migration(store.py:73-101)이 _resolve_path 미경유 — 무영향."""
+    """legacy migration(``ante.data.store.migrate_parquet_paths``)이
+    _resolve_path 미경유 — 무영향."""
 
     def test_migration_still_moves_legacy_dirs(self, tmp_path):
         """`migrate_parquet_paths`가 6자리 legacy dir을 KRX/로 이동 (회귀 0)."""
