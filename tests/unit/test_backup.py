@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from pathlib import Path
 
 import pytest
 
-from ante.db.backup import backup_db
+from ante.db.backup import _cleanup_old_backups, backup_db
+
+DAY = 86400.0
 
 
 @pytest.fixture()
@@ -68,6 +71,103 @@ class TestOldBackupCleanup:
 
         assert len(remaining) == 3
         assert not (wal_db.parent / "ante.db.bak.v001").exists()
+
+
+def _reference_mtime(tmp_path: Path) -> float:
+    probe = tmp_path / "probe"
+    probe.write_bytes(b"")
+    return probe.stat().st_mtime
+
+
+def _make_backup(db_path: Path, version: str, mtime: float) -> Path:
+    path = db_path.parent / f"{db_path.name}.bak.v{version}"
+    path.write_bytes(b"old")
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def _remaining(db_path: Path) -> set[str]:
+    return {p.name for p in db_path.parent.glob(f"{db_path.name}.bak.v*")}
+
+
+class TestCleanupWithFutureMtime:
+    """#3245: 다른 백업의 수정 시각이 미래여도 방금 만든 백업은 지워지지 않는다."""
+
+    def test_returned_backup_exists_when_others_are_in_future(
+        self, wal_db: Path
+    ) -> None:
+        now = _reference_mtime(wal_db.parent)
+        for version in ("0.1.0", "0.2.0", "0.3.0"):
+            _make_backup(wal_db, version, now + DAY)
+
+        bak_path = backup_db(wal_db, "0.4.0")
+
+        assert bak_path.exists()
+
+    def test_future_backups_are_not_deleted(self, wal_db: Path) -> None:
+        now = _reference_mtime(wal_db.parent)
+        for version in ("0.1.0", "0.2.0", "0.3.0"):
+            _make_backup(wal_db, version, now + DAY)
+
+        backup_db(wal_db, "0.4.0")
+
+        assert _remaining(wal_db) == {
+            "ante.db.bak.v0.1.0",
+            "ante.db.bak.v0.2.0",
+            "ante.db.bak.v0.3.0",
+            "ante.db.bak.v0.4.0",
+        }
+
+    def test_update_then_migration_backups_both_survive(self, wal_db: Path) -> None:
+        now = _reference_mtime(wal_db.parent)
+        for version in ("0.1.0", "0.2.0", "0.3.0"):
+            _make_backup(wal_db, version, now + DAY)
+
+        update_backup = backup_db(wal_db, "0.4.0")
+        migration_backup = backup_db(wal_db, "0.5.0")
+
+        assert update_backup.exists()
+        assert migration_backup.exists()
+        assert {
+            "ante.db.bak.v0.1.0",
+            "ante.db.bak.v0.2.0",
+            "ante.db.bak.v0.3.0",
+        } <= _remaining(wal_db)
+
+    def test_past_backups_keep_latest_three(self, wal_db: Path) -> None:
+        now = _reference_mtime(wal_db.parent)
+        _make_backup(wal_db, "0.1.0", now - 3 * DAY)
+        _make_backup(wal_db, "0.2.0", now - 2 * DAY)
+        _make_backup(wal_db, "0.3.0", now - DAY)
+
+        backup_db(wal_db, "0.4.0")
+
+        assert _remaining(wal_db) == {
+            "ante.db.bak.v0.2.0",
+            "ante.db.bak.v0.3.0",
+            "ante.db.bak.v0.4.0",
+        }
+
+    def test_same_mtime_backup_is_neither_deleted_nor_counted(
+        self, wal_db: Path
+    ) -> None:
+        now = _reference_mtime(wal_db.parent)
+        newest = _make_backup(wal_db, "0.5.0", now)
+        tie = _make_backup(wal_db, "0.4.0", now)
+        newest_stat = newest.stat()
+        os.utime(tie, ns=(newest_stat.st_atime_ns, newest_stat.st_mtime_ns))
+        _make_backup(wal_db, "0.1.0", now - 3 * DAY)
+        _make_backup(wal_db, "0.2.0", now - 2 * DAY)
+        _make_backup(wal_db, "0.3.0", now - DAY)
+
+        _cleanup_old_backups(wal_db, newest)
+
+        assert _remaining(wal_db) == {
+            "ante.db.bak.v0.2.0",
+            "ante.db.bak.v0.3.0",
+            "ante.db.bak.v0.4.0",
+            "ante.db.bak.v0.5.0",
+        }
 
 
 class TestMissingSourceDb:

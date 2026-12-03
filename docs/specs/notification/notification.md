@@ -204,7 +204,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | `/stop <bot_id>` | 특정 봇 중지. 응답에 취소한 미체결 주문 수·취소에 실패한 주문 수·만료한 스탑 주문을 적는다(「봇 중지」 알림과 같은 내용 — [bot/05-notification-events.md](../bot/05-notification-events.md)) | 2단계 확인 |
 | `/confirm` | 위험 명령 확인 | - |
 
-**2단계 확인**: `halt`, `clear_halt`, `stop` 명령은 `_DANGEROUS_COMMANDS`로 분류되며, `/confirm` 입력 후 `confirm_timeout` 내에서만 실행된다. `/clear_halt`는 계좌 상태만 ACTIVE로 복구하며 봇을 자동 재시작하지 않는다.
+**2단계 확인**: `halt`, `clear_halt`, `stop` 명령은 `_DANGEROUS_COMMANDS`로 분류되며, `/confirm` 입력 후 `confirm_timeout` 내에서만 실행된다. `/clear_halt`는 계좌 상태만 ACTIVE로 복구하며 봇을 자동 재시작하지 않는다. 확인 대기는 사용자마다 하나이며, 확인을 요청한 위험 명령은 그 사용자의 앞선 대기를 덮어쓴다. 다음 경우에는 확인을 요청하지 않고 그 자리에서 회신하며 앞선 대기를 그대로 둔다: 계좌 서비스가 연결되어 있을 때 `/halt`에서 계좌가 하나 이상이고 모든 계좌가 이미 정지되어 있고 DB에 기록되지 않은 정지가 없는 경우, `/clear_halt`에서 계좌가 하나 이상이고 모두 활성인 경우, `/stop`에 봇 ID가 없거나, 봇 관리자가 연결되지 않았거나, 그 봇이 없거나 실행 중이 아닌 경우. `/stop`의 봇 검사는 확인 뒤 실행할 때 한 번 더 한다.
 
 **`/stop` 보유종목 출력 (#2385)**: 봇 중지 후 유지되는 보유종목을 표기할 때 종목코드만 나열하지 않고 `InstrumentService.format_label` SSOT(`docs/specs/instrument/instrument.md` 참조)를 따라 `{symbol} (종목명)`을 병기한다. `_reply()`는 `parse_mode`를 설정하지 않는 **plain transport**이므로 `format_label(symbol, exchange, markdown=False)`로 호출한다. exchange는 `bot.config.account_id` → `account_service.get(...).exchange`로 해석하되 실패/미주입 시 `KRX`로 폴백한다. `instrument_service` 미주입 시 종목코드만 표기하는 기존 경로를 유지한다(graceful fallback). plain 모드도 종목명을 escape하므로 특수문자를 포함한 종목명은 백슬래시가 리터럴로 보일 수 있으나, 이는 bounded known-limitation으로 수용한다(`_reply` transport 및 `format_label` escape 계약은 multi-consumer 표면이라 본 범위 비목표).
 
