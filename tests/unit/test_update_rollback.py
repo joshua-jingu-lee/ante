@@ -661,8 +661,8 @@ class TestUpdateRestoreCopyOSError:
 
         self._assert_rollback_once(guards)
         assert result.exit_code == 1
-        assert "자동 롤백 실패. 수동 복구 필요:" in result.stdout
-        assert f"  cp {backup} {db_path}" in result.stdout
+        assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
+        assert f"  cp {backup} {db_path}" in result.stderr
         both = result.stdout + result.stderr
         assert "Error: UPDATE_ROLLBACK_FAILED" in both
         assert "EXECUTION_ERROR" not in both

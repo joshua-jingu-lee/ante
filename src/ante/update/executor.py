@@ -113,12 +113,18 @@ def rollback_update(
         logger.error("pip 롤백 실패: %s", result.stderr)
         success = False
 
-    if backup_path and backup_path.exists():
+    if backup_path:
         target = Path(db_path) if db_path else Path("db/ante.db")
-        shutil.copy2(str(backup_path), str(target))
-        logger.info("DB 복원 완료: %s → %s", backup_path, target)
-    elif backup_path:
-        logger.warning("백업 파일 없음: %s", backup_path)
-        success = False
+        try:
+            if backup_path.exists():
+                shutil.copy2(str(backup_path), str(target))
+                logger.info("DB 복원 완료: %s → %s", backup_path, target)
+            else:
+                logger.warning("백업 파일 없음: %s", backup_path)
+                success = False
+        except OSError as exc:
+            logger.warning("DB 복원 실패: %s → %s: %s", backup_path, target, exc)
+            logger.debug("DB 복원 실패 원인", exc_info=True)
+            success = False
 
     return success
