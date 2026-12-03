@@ -737,6 +737,11 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 `system.toml`은 `db.path = "db/ante.db"`, `data.path = "data"`,
 `runtime.socket_path = "run/ante.sock"`, `runtime.pid_path = "run/ante.pid"`,
 `logging.directory = "logs"`처럼 `config_dir` 기준 상대 경로를 기록한다.
+
+현재 구현: 이 절의 `data.path`·`logging.directory` 기록과 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/` 디렉토리의 생성·재생성은 아직 구현되지 않았다.
+지금의 `ante init`은 `system.toml`에 `system.log_level`·`system.timezone`·`db.path`·`runtime.pid_path`·`runtime.socket_path`만 기록하고,
+디렉토리는 `<dir>/`와 `<dir>/db/`만 만든다. `<dir>/run/`은 서버가 PID·소켓 파일을 쓸 때 만든다.
+
 1.0 정책상 `config_dir`은 데이터/설정 프로필 경계이며, 단일 active runtime
 정책 하에서 동시 namespace로 사용하지 않는다.
 
