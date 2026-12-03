@@ -166,8 +166,8 @@ def delete_dataset(
     symbol, timeframe, derived_type, tf_for_store = parse_dataset_id(dataset_id)
     if data_type is not None and data_type != derived_type:
         raise ValueError(
-            f"data_type='{data_type}'가 dataset_id에서 파생된 유형 "
-            f"'{derived_type}'와 일치하지 않습니다"
+            "data_type이 dataset_id에서 파생된 유형과 일치하지 않습니다: "
+            f"data_type='{data_type}', 파생 유형='{derived_type}'"
         )
     path = store.resolve_path(symbol, tf_for_store, data_type=derived_type)
     if not path.exists():

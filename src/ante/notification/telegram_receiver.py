@@ -455,7 +455,7 @@ class TelegramCommandReceiver:
             )
         if command == "stop":
             bot_id = args[0] if args else "?"
-            return f"{bot_id}을 중지합니다. 확인하려면 /confirm 을 입력해 주세요."
+            return f"봇을 중지합니다: {bot_id}. 확인하려면 /confirm 을 입력해 주세요."
 
         return "확인하려면 /confirm 을 입력해 주세요."
 

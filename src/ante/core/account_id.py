@@ -88,13 +88,13 @@ def validate_new_account_id(account_id: str | None, *, context: str = "") -> str
         )
     if account_id in RESTRICTED_NEW_ACCOUNT_IDS:
         raise InvalidAccountIdError(
-            f"{prefix}account_id '{account_id}'는 ante init이 생성하는 시드 계좌로 "
-            "예약되어 있어 신규 생성이 불가합니다."
+            f"{prefix}account_id가 ante init이 생성하는 시드 계좌로 "
+            f"예약되어 있어 신규 생성이 불가합니다: '{account_id}'."
         )
     if account_id in INVALID_RUNTIME_ACCOUNT_IDS:
         raise InvalidAccountIdError(
-            f"{prefix}account_id '{account_id}'는 fallback 예약어로 "
-            "신규 생성이 불가합니다."
+            f"{prefix}account_id가 fallback 예약어로 "
+            f"신규 생성이 불가합니다: '{account_id}'."
         )
     if not ACCOUNT_ID_PATTERN.fullmatch(account_id):
         raise InvalidAccountIdError(

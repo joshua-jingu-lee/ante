@@ -176,7 +176,7 @@ def test_offline_reconcile_of_a_virtual_account_is_rejected(
     assert json.loads(result.stdout) == {
         "status": "error",
         "code": _CODE,
-        "message": "계좌 'acc-1'는 가상 계좌라 브로커와 대사하지 않습니다. "
+        "message": "가상 계좌는 브로커와 대사하지 않습니다: 'acc-1'. "
         "가상 계좌의 포지션은 내부 기록이 기준입니다.",
     }
     build.assert_not_awaited()

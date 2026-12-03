@@ -325,7 +325,7 @@ class TestStrategyExecutors:
                 (
                     "info",
                     "전략 채택",
-                    "전략 'Momo' (v1.2)이 채택되었습니다. 봇에 배정할 수 있습니다.",
+                    "전략이 채택되었습니다: 'Momo' (v1.2). 봇에 배정할 수 있습니다.",
                     "strategy",
                 ),
                 {},
@@ -343,7 +343,7 @@ class TestStrategyExecutors:
                 (
                     "info",
                     "전략 채택",
-                    "전략 's-x' (vunknown)이 채택되었습니다. 봇에 배정할 수 있습니다.",
+                    "전략이 채택되었습니다: 's-x' (vunknown). 봇에 배정할 수 있습니다.",
                     "strategy",
                 ),
                 {},
@@ -382,7 +382,7 @@ class TestStrategyExecutors:
                 (
                     "info",
                     "전략 폐기",
-                    "전략 'Momo' (v1.2)이 보관 처리되었습니다.",
+                    "전략이 보관 처리되었습니다: 'Momo' (v1.2).",
                     "strategy",
                 ),
                 {},
@@ -402,7 +402,7 @@ class TestStrategyExecutors:
                 (
                     "info",
                     "전략 폐기",
-                    "전략 's-x' (vunknown)이 보관 처리되었습니다.",
+                    "전략이 보관 처리되었습니다: 's-x' (vunknown).",
                     "strategy",
                 ),
                 {},

@@ -664,6 +664,9 @@ class TestConfirmation:
         result = await receiver._execute("stop", ["bot-1"], 12345, 100)
         assert "/confirm" in result
         assert "bot-1" in result
+        assert result == (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
 
     async def test_confirm_executes_halt(self, receiver, account_service):
         """confirm으로 halt가 실행된다."""

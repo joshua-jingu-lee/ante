@@ -175,7 +175,7 @@ def _resolve_credentials(
         if key in seen:
             raise AccountDuplicateCredentialKeyError(
                 "ACCOUNT_DUPLICATE_CREDENTIAL_KEY: "
-                f"credential key {key!r}가 둘 이상 채널로 중복 입력되었습니다."
+                f"credential key가 둘 이상 채널로 중복 입력되었습니다: {key!r}"
             )
         seen[key] = value
 
@@ -738,8 +738,8 @@ def account_set_credentials(
                 if any_input:
                     raise AccountUnknownCredentialKeyError(
                         "ACCOUNT_UNKNOWN_CREDENTIAL_KEY: "
-                        f"브로커 '{acct.broker_type}'은 "
-                        "credentials를 요구하지 않습니다."
+                        "브로커가 credentials를 요구하지 않습니다: "
+                        f"'{acct.broker_type}'"
                     )
                 msg = f"브로커 '{acct.broker_type}'에는 인증 정보가 필요하지 않습니다."
                 payload = {"message": msg}
@@ -751,7 +751,7 @@ def account_set_credentials(
                     "ACCOUNT_MISSING_REQUIRED_CREDENTIAL: "
                     "credential 옵션이 누락되었습니다. "
                     "--credential / --credential-env / --credential-file "
-                    f"중 하나로 required keys {required}를 모두 제공해야 합니다."
+                    f"중 하나로 required keys를 모두 제공해야 합니다: {required}"
                 )
 
             new_credentials = _resolve_credentials(

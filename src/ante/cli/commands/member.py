@@ -40,12 +40,12 @@ logger = logging.getLogger(__name__)
 _MASTER_REQUIRED_MESSAGE = "권한이 없습니다: master만 수행할 수 있습니다."
 _REGISTER_UNKNOWN_OUTCOME = (
     "멤버 등록이 서버에서 이미 처리됐을 수 있습니다. "
-    "'ante member info {member_id}'로 확인하고, 등록돼 있으면 "
-    "'ante member rotate-token {member_id}'로 토큰을 다시 발급하세요."
+    "'ante member info {member_id}' 명령으로 확인하고, 등록돼 있으면 "
+    "'ante member rotate-token {member_id}' 명령으로 토큰을 다시 발급하세요."
 )
 _ROTATE_TOKEN_UNKNOWN_OUTCOME = (
     "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
-    "있으니 'ante member rotate-token {member_id}'로 다시 재발급하세요."
+    "있으니 'ante member rotate-token {member_id}' 명령으로 다시 재발급하세요."
 )
 _RECOVERY_KEY_UNKNOWN_OUTCOME = (
     "복구 키 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 복구 키는 무효일 "
@@ -81,17 +81,17 @@ def _resolve_secret_non_interactive(
 
     if env_name is not None and file_path is not None:
         raise CliMissingRequiredInputError(
-            f"{env_option_label}와 {file_option_label}는 동시에 지정할 수 없습니다."
-            " 둘 중 하나만 사용하세요."
+            f"{env_option_label} 옵션과 {file_option_label} 옵션은 "
+            "동시에 지정할 수 없습니다. 둘 중 하나만 사용하세요."
         )
 
     if env_name is not None:
         value = os.environ.get(env_name)
         if value is None or value.strip() == "":
             raise MemberPasswordEnvNotSetError(
-                f"{env_option_label}가 가리키는 환경변수가 "
+                f"{env_option_label} 옵션이 가리키는 환경변수가 "
                 "설정되어 있지 않거나 공란입니다."
-                f" {env_option_label}는 비밀값이 든 환경변수의 *이름*만 받습니다."
+                f" {env_option_label} 옵션은 비밀값이 든 환경변수의 *이름*만 받습니다."
             )
         return value.strip()
 

@@ -309,8 +309,9 @@ class TestColdPathFallback:
 
 
 _REGISTER_HINT = (
-    "멤버 등록이 서버에서 이미 처리됐을 수 있습니다. 'ante member info dup'로 "
-    "확인하고, 등록돼 있으면 'ante member rotate-token dup'로 토큰을 다시 발급하세요."
+    "멤버 등록이 서버에서 이미 처리됐을 수 있습니다. "
+    "'ante member info dup' 명령으로 확인하고, 등록돼 있으면 "
+    "'ante member rotate-token dup' 명령으로 토큰을 다시 발급하세요."
 )
 
 
@@ -389,8 +390,8 @@ _SECRET_MISSING = [
         {"member_id": "new-agent", "type": "agent", "role": "default"},
         ("토큰:",),
         "멤버 등록이 서버에서 이미 처리됐을 수 있습니다. "
-        "'ante member info new-agent'로 확인하고, 등록돼 있으면 "
-        "'ante member rotate-token new-agent'로 토큰을 다시 발급하세요.",
+        "'ante member info new-agent' 명령으로 확인하고, 등록돼 있으면 "
+        "'ante member rotate-token new-agent' 명령으로 토큰을 다시 발급하세요.",
         id="register-token",
     ),
     pytest.param(
@@ -398,7 +399,7 @@ _SECRET_MISSING = [
         {"member_id": "target"},
         ("새 토큰:",),
         "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
-        "있으니 'ante member rotate-token target'로 다시 재발급하세요.",
+        "있으니 'ante member rotate-token target' 명령으로 다시 재발급하세요.",
         id="rotate-token",
     ),
     pytest.param(
@@ -414,7 +415,7 @@ _SECRET_MISSING = [
         {"bot_id": "b1"},
         ("재발급 완료",),
         "시그널 키 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 키는 무효일 수 "
-        "있으니 'ante bot signal-key b1'로 지금 키를 확인하세요.",
+        "있으니 'ante bot signal-key b1' 명령으로 지금 키를 확인하세요.",
         id="bot-signal-key-rotate",
     ),
 ]

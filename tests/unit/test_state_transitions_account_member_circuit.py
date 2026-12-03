@@ -161,7 +161,7 @@ async def test_account_deleted_is_read_from_db_not_cache(db, eventbus):
         (
             "deleted",
             AccountDeletedError,
-            "삭제된 계좌 'acct-2657'는 정지할 수 없습니다.",
+            "삭제된 계좌는 정지할 수 없습니다: 'acct-2657'",
         ),
         (
             "suspended",
@@ -189,7 +189,7 @@ async def test_account_activate_rejects_deleted(db, eventbus, published):
     _assert_exact(
         exc_info,
         AccountDeletedError,
-        "삭제된 계좌 'acct-2657'는 활성화할 수 없습니다.",
+        "삭제된 계좌는 활성화할 수 없습니다: 'acct-2657'",
     )
     assert await _account_row(db) == {
         "status": "deleted",

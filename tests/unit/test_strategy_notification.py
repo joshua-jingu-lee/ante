@@ -45,7 +45,8 @@ def _build_adopt_retire_executors(eventbus: EventBus, registry_records: dict):
                 level="info",
                 title="전략 채택",
                 message=(
-                    f"전략 '{name}' (v{ver})이 채택되었습니다. 봇에 배정할 수 있습니다."
+                    f"전략이 채택되었습니다: '{name}' (v{ver}). "
+                    "봇에 배정할 수 있습니다."
                 ),
                 category="strategy",
             )
@@ -61,7 +62,7 @@ def _build_adopt_retire_executors(eventbus: EventBus, registry_records: dict):
             NotificationEvent(
                 level="info",
                 title="전략 폐기",
-                message=f"전략 '{name}' (v{ver})이 보관 처리되었습니다.",
+                message=f"전략이 보관 처리되었습니다: '{name}' (v{ver}).",
                 category="strategy",
             )
         )

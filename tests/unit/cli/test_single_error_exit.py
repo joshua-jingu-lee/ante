@@ -559,7 +559,7 @@ class TestIssue2571:
             ["--format", mode, "rule", "list", "--account", "acc-1"],
             patches=(patch("ante.cli.commands.rule.open_cli_db", new=_db_cm(db)),),
         )
-        message = "계좌 'acc-1'를 찾을 수 없습니다."
+        message = "계좌를 찾을 수 없습니다: acc-1"
         if mode == "json":
             _assert_json_exit(result, "ACCOUNT_NOT_FOUND", message)
         else:

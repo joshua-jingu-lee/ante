@@ -71,12 +71,12 @@ async def _create_rule_engine(
         except OperationalError as e:
             if is_missing_table(e):
                 raise AccountNotFoundError(
-                    f"계좌 '{validated_account_id}'를 찾을 수 없습니다."
+                    f"계좌를 찾을 수 없습니다: {validated_account_id}"
                 ) from e
             raise
         if account_row is None:
             raise AccountNotFoundError(
-                f"계좌 '{validated_account_id}'를 찾을 수 없습니다."
+                f"계좌를 찾을 수 없습니다: {validated_account_id}"
             )
         eventbus = EventBus()
         engine = RuleEngine(eventbus=eventbus, account_id=validated_account_id)

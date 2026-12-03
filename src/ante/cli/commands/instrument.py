@@ -128,8 +128,8 @@ def sync(
     if exchange not in _SYNC_SUPPORTED_EXCHANGES:
         supported = ", ".join(sorted(_SYNC_SUPPORTED_EXCHANGES))
         raise InstrumentSyncSourceUnsupportedError(
-            f"거래소 {exchange!r}는 canonical이나 현재 sync source"
-            f"(KIS domestic/KRX)가 미지원합니다 — invalid exchange 아님. "
+            "canonical 거래소이나 현재 sync source(KIS domestic/KRX)가 "
+            f"미지원합니다: {exchange!r} — invalid exchange 아님. "
             f"sync 지원 거래소: {supported}"
         )
 

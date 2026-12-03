@@ -722,13 +722,13 @@ def test_bot_remove_without_yes(mode: str) -> None:
         pytest.param(
             ["--from", "2026-13-01"],
             "VALIDATION_ERROR",
-            "--from는 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다",
+            "--from 값은 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다",
             id="bad-from",
         ),
         pytest.param(
             ["--to", "어제"],
             "VALIDATION_ERROR",
-            "--to는 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다",
+            "--to 값은 YYYY-MM-DD 또는 ISO 8601 datetime이어야 합니다",
             id="bad-to",
         ),
         pytest.param(

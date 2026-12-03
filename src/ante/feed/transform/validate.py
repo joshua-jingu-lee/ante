@@ -126,7 +126,7 @@ def validate_schema(
                 float(value)
             except (ValueError, TypeError):
                 errors.append(
-                    f"레코드 {i}: 필드 '{field_name}' 값 '{value}'를 숫자로 변환 불가"
+                    f"레코드 {i}: 필드 '{field_name}' 값을 숫자로 변환 불가: '{value}'"
                 )
 
     return ValidationResult(
