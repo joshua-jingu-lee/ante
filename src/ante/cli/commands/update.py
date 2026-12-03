@@ -101,11 +101,11 @@ def _manual_recovery_text(
         )
     package_hint = [f"  pip install ante=={current}"]
     if server_running and rolled_back:
-        head = f"패키지는 {current}으로 되돌렸습니다. {head}"
+        head = f"패키지는 이전 버전({current})으로 되돌렸습니다. {head}"
         package_hint = []
     elif server_running:
         head = (
-            f"패키지를 {current}으로 되돌리지 못했습니다"
+            f"패키지를 이전 버전({current})으로 되돌리지 못했습니다"
             f"(새 버전이 남아 있을 수 있습니다). {head}"
         )
     snapshot_hint = [f"  pip install -r {snapshot_path}"] if snapshot_path else []
@@ -260,7 +260,7 @@ def update(
         rolled_back = rollback_update(current, restore_from, str(db_path))
         if rolled_back and not server_running:
             if not fmt.is_json:
-                click.echo(f"롤백 완료: {current}으로 복원됨")
+                click.echo(f"롤백 완료: 이전 버전({current})으로 복원됨")
                 if snapshot_path:
                     click.echo(f"의존성 복원: pip install -r {snapshot_path}")
             raise UpdateMigrationFailedError("마이그레이션 실패. 롤백 완료.")

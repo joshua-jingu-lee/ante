@@ -406,7 +406,7 @@ class TestSiblingIntervalValidate:
         )
 
 
-_PATH_KEYS = ["data.path", "runtime.socket_path"]
+_PATH_KEYS = ["data.path", "runtime.pid_path", "runtime.socket_path"]
 
 
 def _type_error(key: str) -> str:
@@ -450,6 +450,10 @@ class TestPathKeyTypeValidate:
             ("runtime", "socket_path = 5", "runtime.socket_path"),
             ("runtime", "socket_path = true", "runtime.socket_path"),
             ("runtime", "socket_path = [1]", "runtime.socket_path"),
+            ("runtime", "pid_path = 5", "runtime.pid_path"),
+            ("runtime", "pid_path = true", "runtime.pid_path"),
+            ("runtime", "pid_path = 2026-01-01", "runtime.pid_path"),
+            ("runtime", "pid_path = {a = 1}", "runtime.pid_path"),
         ],
     )
     def test_rejects_from_toml(
@@ -484,7 +488,7 @@ class TestPathKeyTypeValidate:
         static = {
             "db": {"path": 1},
             "data": {"path": 5},
-            "runtime": {"socket_path": True},
+            "runtime": {"pid_path": 5, "socket_path": True},
             "treasury": {"sync_interval_seconds": 0},
         }
         message = _validation_message(static)

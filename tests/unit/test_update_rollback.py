@@ -310,7 +310,7 @@ class TestUpdateMigrationFailureRollback:
 
         assert result.exit_code == 1
         mock_rollback.assert_called_once()
-        assert "롤백 완료" in result.output
+        assert "롤백 완료: 이전 버전(1.0.0)으로 복원됨" in result.output
 
     def test_migration_failure_rollback_fails_shows_manual(
         self, runner: CliRunner
@@ -477,7 +477,7 @@ class TestUpdateMigrationFailureServerRunning:
         assert mock_rollback.call_args[0][1] is None
         assert "롤백 완료" not in result.output
         assert "DB를 복원하지 않았습니다" in result.output
-        assert "패키지는 1.0.0으로 되돌렸습니다" in result.output
+        assert "패키지는 이전 버전(1.0.0)으로 되돌렸습니다" in result.output
         assert "pip install ante==1.0.0" not in result.output
         assert "  cp " in result.output
 

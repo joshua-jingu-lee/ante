@@ -929,7 +929,7 @@ def test_update_migration_failed_rollback_done() -> None:
                 stdout_lines=[
                     *_PROGRESS,
                     "DB 마이그레이션 실행 중...",
-                    "롤백 완료: 0.6.1으로 복원됨",
+                    "롤백 완료: 이전 버전(0.6.1)으로 복원됨",
                     "의존성 복원: pip install -r /ante-test/db/snap.txt",
                 ],
             )
@@ -975,9 +975,10 @@ _MANUAL_TAIL_ROLLED_BACK = [
     f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
 ]
 _MANUAL_TAIL_NOT_ROLLED_BACK = ["  pip install ante==0.6.1", *_MANUAL_TAIL_ROLLED_BACK]
-_PACKAGE_ROLLED_BACK = "패키지는 0.6.1으로 되돌렸습니다. "
+_PACKAGE_ROLLED_BACK = "패키지는 이전 버전(0.6.1)으로 되돌렸습니다. "
 _PACKAGE_NOT_ROLLED_BACK = (
-    "패키지를 0.6.1으로 되돌리지 못했습니다(새 버전이 남아 있을 수 있습니다). "
+    "패키지를 이전 버전(0.6.1)으로 되돌리지 못했습니다"
+    "(새 버전이 남아 있을 수 있습니다). "
 )
 _RUNNING_HEAD = "서버가 실행 중이라 DB를 복원하지 않았습니다. 서버를 멈춘 뒤 수동 복구:"
 _UNKNOWN_ERROR = PermissionError(13, "Permission denied", "run/ante.pid")
