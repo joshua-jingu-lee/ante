@@ -19,7 +19,7 @@ import sqlite3
 
 import pytest
 
-from ante.core.database import Database
+from ante.core.database import Database, _is_ro_fallback_error
 from ante.eventbus import EventBus
 from ante.eventbus.events import NotificationEvent, OrderFilledEvent
 from ante.trade.fill_applier import FillApplier
@@ -714,18 +714,21 @@ def test_is_db_corruption_matches_only_corruption_signatures():
 
 
 def test_db_corruption_signatures_align_with_database_ssot():
-    """손상 시그니처가 database.py SSOT 재전파 문구(소문자)와 정합한다.
+    """SQLite 손상 문구 두 개는 손상으로 판정되고 읽기 전용 fallback 대상이 아니다.
 
-    ``ante.core.database._RO_IMMUTABLE_FALLBACK_SIGNATURES``(읽기 전용 fallback
-    서명 목록)에는 ``database disk image is malformed`` / ``file is not a
-    database`` 가 없어, 이 둘은 fallback 하지 않고 재전파된다. 본 predicate
-    시그니처가 그 문구의 부분집합(소문자)이어야 손상을 정확히 좁혀 잡는다.
+    SQLite는 ``database disk image is malformed`` / ``file is not a database``
+    를 ``sqlite3.DatabaseError`` 로 내므로, 읽기 전용 연결의 초기화에서 나더라도
+    초기화가 잡는 ``sqlite3.OperationalError`` 에 걸리지 않고 재전파된다. 이
+    테스트는 그다음 층을 잰다 — 같은 문구가 ``OperationalError`` 로 와도
+    ``ante.core.database._is_ro_fallback_error`` 는 거짓이고 ``_is_db_corruption``
+    은 참이다.
     """
     assert "malformed" in _DB_CORRUPTION_SIGNATURES
     assert "file is not a database" in _DB_CORRUPTION_SIGNATURES
-    # database.py SSOT 재전파 문구가 각 시그니처를 포함한다(정합 락).
-    assert "malformed" in "database disk image is malformed".lower()
-    assert "file is not a database" in "file is not a database".lower()
+    for message in ("database disk image is malformed", "file is not a database"):
+        exc = sqlite3.OperationalError(message)
+        assert _is_db_corruption(exc), message
+        assert not _is_ro_fallback_error(exc), message
 
 
 async def test_loop_transient_locked_not_treated_as_corruption(

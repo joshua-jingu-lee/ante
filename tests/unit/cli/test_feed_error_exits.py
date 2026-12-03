@@ -9,6 +9,7 @@ stdout 바이트 전체를, text는 stdout·stderr 전체를 비교한다. 실�
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import date
@@ -405,6 +406,53 @@ def test_status_not_initialized_is_not_an_error(mode: str) -> None:
             "DataFeed가 초기화되지 않았습니다.\n초기화: ante feed init data\n"
         )
     assert result.stderr == ""
+
+
+_QUOTED_PATHS = [
+    pytest.param("My Data", "'My Data'", id="space"),
+    pytest.param("한글 데이터", "'한글 데이터'", id="hangul-space"),
+    pytest.param("it's", "'it'\"'\"'s'", id="single-quote"),
+    pytest.param("sub/data_1.d", "sub/data_1.d", id="safe"),
+]
+
+
+def _assert_init_args(command: str, path: str) -> None:
+    assert shlex.split(command) == ["ante", "feed", "init", path]
+
+
+@_MODES
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["feed", "run", "backfill"], id="backfill"),
+        pytest.param(["feed", "run", "daily"], id="daily"),
+        pytest.param(["feed", "start"], id="start"),
+    ],
+)
+@pytest.mark.parametrize(("path", "shown"), _QUOTED_PATHS)
+def test_not_initialized_quotes_data_path(
+    mode: str, args: list[str], path: str, shown: str
+) -> None:
+    patches, mocks = _downstream()
+    result = _invoke(mode, [*args, "--data-path", path], *patches)
+    _assert_untouched(mocks)
+    prefix = "DataFeed가 초기화되지 않았습니다. 먼저 실행: "
+    message = prefix + "ante feed init " + shown
+    _check(mode, result, "NOT_INITIALIZED", message)
+    _assert_init_args(message.removeprefix(prefix), path)
+    if mode == "json":
+        assert list(json.loads(result.stdout)) == ["status", "code", "message"]
+
+
+@pytest.mark.parametrize(("path", "shown"), _QUOTED_PATHS)
+def test_status_not_initialized_quotes_data_path(path: str, shown: str) -> None:
+    result = _invoke("text", ["feed", "status", "--data-path", path])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert result.stdout == (
+        f"DataFeed가 초기화되지 않았습니다.\n초기화: ante feed init {shown}\n"
+    )
+    assert result.stderr == ""
+    _assert_init_args(result.stdout.splitlines()[1].removeprefix("초기화: "), path)
 
 
 _BACKFILL_CODES = [
