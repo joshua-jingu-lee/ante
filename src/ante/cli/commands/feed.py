@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import pathlib
 import re
+import shlex
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -359,6 +360,11 @@ _BACKFILL_DATE_ERRORS: dict[str, type[Exception]] = {
 }
 
 
+def _init_command(data_path: str) -> str:
+    """데이터 경로를 셸 인용한 ``ante feed init`` 명령 줄을 만든다."""
+    return f"ante feed init {shlex.quote(data_path)}"
+
+
 def _ensure_initialized(
     cfg: Any,
     data_path: str,
@@ -366,7 +372,7 @@ def _ensure_initialized(
     """초기화 상태를 확인하고 미초기화 시 예외를 던진다."""
     if not cfg.is_initialized():
         raise FeedNotInitializedError(
-            f"DataFeed가 초기화되지 않았습니다. 먼저 실행: ante feed init {data_path}"
+            f"DataFeed가 초기화되지 않았습니다. 먼저 실행: {_init_command(data_path)}"
         )
 
 
@@ -579,7 +585,7 @@ def feed_status(ctx: click.Context, data_path: str | None) -> None:
             fmt.output({"initialized": False, "message": "init 필요"})
         else:
             click.echo("DataFeed가 초기화되지 않았습니다.")
-            click.echo(f"초기화: ante feed init {data_path}")
+            click.echo(f"초기화: {_init_command(data_path)}")
         return
 
     checkpoints = _load_checkpoints(cfg.feed_dir)
