@@ -97,7 +97,7 @@ class TestProgressCallback:
 
 class TestBacktestServiceProgress:
     @pytest.mark.asyncio
-    async def test_service_passes_callback(self):
+    async def test_service_passes_callback(self, tmp_path):
         """BacktestService가 progress_callback을 전달한다."""
         with (
             _bypass_validator(),
@@ -117,7 +117,7 @@ class TestBacktestServiceProgress:
 
             from ante.backtest.service import BacktestService
 
-            service = BacktestService()
+            service = BacktestService(data_path=str(tmp_path / "data"))
             cb = MagicMock()
             config = {
                 "strategy_path": "test.py",
