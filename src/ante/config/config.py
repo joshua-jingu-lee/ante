@@ -39,6 +39,7 @@ _POSITIVE_NUMBER_KEYS = (
 )
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
 _OPTIONAL_STR_KEYS = ("data.path", "runtime.pid_path", "runtime.socket_path")
+_NON_EMPTY_STR_KEYS = ("runtime.pid_path",)
 
 
 def _reconcile_interval(section: object) -> tuple[bool, object]:
@@ -257,15 +258,21 @@ class Config:
         ]
 
     def _optional_str_errors(self) -> list[str]:
-        """값이 있는 선택 경로 설정이 문자열이 아니면 오류 문구를 모은다."""
-        return [
+        """선택 경로 설정의 타입 오류와 PID 경로의 빈 값 오류 문구를 모은다."""
+        errors = [
             f"Invalid type for {key}: expected str"
             for key in _OPTIONAL_STR_KEYS
             if (value := self.get(key)) is not None and not isinstance(value, str)
         ]
+        errors += [
+            f"Invalid value for {key}: expected non-empty str"
+            for key in _NON_EMPTY_STR_KEYS
+            if self.get(key) == ""
+        ]
+        return errors
 
     def validate(self) -> None:
-        """경로 설정의 타입과 주기 설정의 값을 검증. 시스템 시작 시 호출."""
+        """경로 설정의 타입·PID 경로의 빈 값과 주기 설정의 값을 검증. 시작 시 호출."""
         errors: list[str] = []
 
         required_static: list[tuple[str, type]] = [

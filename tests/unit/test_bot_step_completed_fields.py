@@ -1,6 +1,6 @@
 """BotStepCompletedEvent 의 signal_count/duration_ms 발행 검증 (#2155).
 
-spec(`docs/specs/bot/04-eventbus-integration.md:14,27-34`)이 계약한
+spec(`docs/specs/bot/04-eventbus-integration.md` §BotStepCompletedEvent)이 계약한
 `signal_count`/`duration_ms` 가 4 result(success/timeout/signal_overflow/
 error) 발행 경로 모두에서 채워지는지 검증한다.
 

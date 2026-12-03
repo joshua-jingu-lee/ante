@@ -428,11 +428,36 @@ class TestPathKeyTypeValidate:
 
     @pytest.mark.parametrize("key", _PATH_KEYS)
     @pytest.mark.parametrize(
-        "value", ["data", "", "/abs/path", "run/x.sock", None], ids=repr
+        "value", ["data", "/abs/path", "run/x.sock", None], ids=repr
     )
     def test_accepts_str_or_none(self, key: str, value: object) -> None:
-        """문자열(빈 문자열 포함)과 None은 통과한다."""
+        """문자열과 None은 통과한다."""
         assert _validation_message(_static_for(key, value)) is None
+
+    @pytest.mark.parametrize(
+        "key", ["data.path", "runtime.socket_path", "db.path", "parquet.base_path"]
+    )
+    def test_accepts_empty_str_except_pid_path(self, key: str) -> None:
+        """PID 경로가 아닌 경로 설정의 빈 문자열은 통과한다."""
+        assert _validation_message(_static_for(key, "")) is None
+
+    def test_rejects_empty_pid_path(self) -> None:
+        """PID 경로의 빈 문자열은 값 오류로 거부한다 (Refs #3216)."""
+        message = _validation_message({"runtime": {"pid_path": ""}})
+        assert message == (
+            "Configuration validation failed:\n"
+            "  - Invalid value for runtime.pid_path: expected non-empty str"
+        )
+
+    def test_rejects_empty_pid_path_from_toml(self, tmp_path: Path) -> None:
+        """TOML에서 읽은 빈 PID 경로도 값 오류로 거부한다."""
+        (tmp_path / "system.toml").write_text('[runtime]\npid_path = ""\n')
+        config = Config.load(config_dir=tmp_path)
+        with pytest.raises(ConfigError) as exc_info:
+            config.validate()
+        assert "Invalid value for runtime.pid_path: expected non-empty str" in str(
+            exc_info.value
+        )
 
     @pytest.mark.parametrize("key", _PATH_KEYS)
     def test_missing_key_passes(self, key: str) -> None:
