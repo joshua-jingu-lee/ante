@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from ante.account.service import AccountService
     from ante.approval.service import ApprovalService
+    from ante.bot.bot import Bot
     from ante.bot.manager import BotManager
     from ante.instrument.service import InstrumentService
     from ante.notification.telegram import TelegramAdapter
@@ -414,8 +415,8 @@ class TelegramCommandReceiver:
             return await self._handle_confirm(user_id, chat_id)
 
         if command in _DANGEROUS_COMMANDS:
-            if command == "stop" and not args:
-                return _STOP_USAGE
+            if command == "stop" and (refusal := self._stop_refusal(args)):
+                return refusal
             if command == "halt" and self._account_service:
                 all_suspended = await self._all_accounts_suspended()
                 if all_suspended:
@@ -699,8 +700,15 @@ class TelegramCommandReceiver:
             "계좌 상태만 ACTIVE로 복구되며 봇은 자동 재시작되지 않습니다."
         )
 
-    async def _cmd_stop(self, args: list[str]) -> str:
-        """특정 봇 중지."""
+    def _stop_refusal(self, args: list[str]) -> str | None:
+        """확인을 요청하지 않고 돌려줄 /stop의 회신, 없으면 None."""
+        if not args:
+            return _STOP_USAGE
+        target = self._stop_target(args)
+        return target if isinstance(target, str) else None
+
+    def _stop_target(self, args: list[str]) -> Bot | str:
+        """중지할 실행 중인 봇, 아니면 회신 문구."""
         from ante.bot.config import BotStatus
 
         if not self._bot_manager:
@@ -716,6 +724,17 @@ class TelegramCommandReceiver:
 
         if bot.status != BotStatus.RUNNING:
             return f"이미 중지된 봇입니다: {bot_id}"
+
+        return bot
+
+    async def _cmd_stop(self, args: list[str]) -> str:
+        """특정 봇 중지."""
+        target = self._stop_target(args)
+        if isinstance(target, str):
+            return target
+        assert self._bot_manager is not None
+        bot = target
+        bot_id = args[0]
 
         positions = bot._ctx.get_positions()
 
