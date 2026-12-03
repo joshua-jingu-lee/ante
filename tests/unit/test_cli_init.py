@@ -1265,10 +1265,10 @@ class TestInitConfigDirContract:
 class TestInitSystemTomlRelocatableDbPath:
     """init이 생성하는 system.toml의 db.path가 **상대 경로**여야 한다 (#1965).
 
-    스펙 SSOT: ``docs/specs/config/03-design-decisions.md:203`` — "ante init은
-    상대 경로 기본값을 기록하고, resolver가 절대 경로로 정규화한다." 같은 문서
-    :213 표는 ``db.path`` 기본값을 ``db/ante.db`` → ``<config_dir>/db/ante.db``로
-    규정한다.
+    스펙 SSOT: ``docs/specs/config/03-design-decisions.md`` §Ante instance/path
+    contract — 경로 해석 규칙 3 "ante init은 상대 경로 기본값을 기록하고,
+    resolver가 절대 경로로 정규화한다." 같은 절의 Canonical resource table은
+    ``db.path`` 기본값을 ``db/ante.db`` → ``<config_dir>/db/ante.db``로 규정한다.
 
     절대 경로를 baking하면 config 디렉토리를 다른 위치로 복사·마운트
     (``--config-dir``/``ANTE_CONFIG_DIR``)했을 때 baked된 원본 절대 경로를
@@ -1401,6 +1401,7 @@ class TestInitSystemTomlRuntimeSection:
         assert "[runtime]" in SYSTEM_TOML_TEMPLATE
         assert 'pid_path = "run/ante.pid"' in SYSTEM_TOML_TEMPLATE
         assert 'socket_path = "run/ante.sock"' in SYSTEM_TOML_TEMPLATE
+        assert "§Ante instance/path contract" in SYSTEM_TOML_TEMPLATE
 
         # 2) 실제 init이 만든 system.toml에도 같은 섹션이 보존된다.
         target = tmp_path / "init-runtime"

@@ -203,7 +203,8 @@ class Config:
     def runtime_pid_path(self) -> Path:
         """``runtime.pid_path``를 ``config_dir`` 기준 절대 경로로 반환한다.
 
-        Spec: ``docs/specs/config/03-design-decisions.md`` 200-202, 280-281.
+        Spec: ``docs/specs/config/03-design-decisions.md`` §Ante instance/path
+        contract, §기본값 전략.
         Default: ``<config_dir>/run/ante.pid``. ``[runtime] pid_path``를
         ``system.toml``에 두면 사용자 override가 우선한다.
         """
@@ -212,8 +213,8 @@ class Config:
     def runtime_socket_path(self) -> Path:
         """``runtime.socket_path``를 ``config_dir`` 기준 절대 경로로 반환한다.
 
-        Spec: ``docs/specs/ipc/ipc.md`` 181-186,
-        ``docs/specs/config/03-design-decisions.md`` 200-202.
+        Spec: ``docs/specs/ipc/ipc.md`` §전송 계층,
+        ``docs/specs/config/03-design-decisions.md`` §Ante instance/path contract.
         Default: ``<config_dir>/run/ante.sock``.
         """
         return self.resolve_path("runtime.socket_path", "run/ante.sock")

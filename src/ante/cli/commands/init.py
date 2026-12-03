@@ -41,7 +41,7 @@ path = "{db_path}"
 
 [runtime]
 # `config_dir` 기준 상대 경로. PID/IPC socket 위치
-# (docs/specs/config/03-design-decisions.md 200-202).
+# (docs/specs/config/03-design-decisions.md §Ante instance/path contract).
 pid_path = "run/ante.pid"
 socket_path = "run/ante.sock"
 """
