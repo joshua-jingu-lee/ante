@@ -457,6 +457,33 @@ async def test_main_rejects_invalid_config_before_lock_and_writes(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["system.toml"]
 
 
+_EMPTY_PID_ERROR = "Invalid value for runtime.pid_path: expected non-empty str"
+
+
+@pytest.mark.asyncio
+async def test_main_rejects_empty_pid_path_before_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """빈 PID 경로이면 설정 디렉터리의 부모에 아무것도 만들지 않는다 (Refs #3216)."""
+    import ante.main as main_module
+
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / "system.toml").write_text('[runtime]\npid_path = ""\n')
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(config_dir))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", config_dir / "legacy.pid")
+    calls: list[str] = []
+    _track_boot_writes(monkeypatch, calls)
+    _patch_boot_to_fail(monkeypatch, calls)
+
+    with pytest.raises(ConfigError, match="Invalid value for runtime.pid_path"):
+        await main_module.main()
+
+    assert calls == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cfg"]
+    assert sorted(p.name for p in config_dir.iterdir()) == ["system.toml"]
+
+
 @pytest.mark.asyncio
 async def test_main_validates_config_before_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -875,3 +902,41 @@ def test_second_daemon_is_refused_and_takes_over_after_first_dies(
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
+
+
+def test_daemon_with_empty_pid_path_exits_with_config_error(tmp_path: Path) -> None:
+    """빈 PID 경로의 데몬은 설정 오류로 1을 내고 부모에 잠금을 남기지 않는다."""
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "system.toml").write_text('[runtime]\npid_path = ""\n')
+    home = tmp_path / "home"
+    home.mkdir()
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    log = tmp_path / "daemon.log"
+    with log.open("wb") as out:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "ante.main"],
+            cwd=workdir,
+            env=_daemon_env(config_dir, home),
+            stdout=out,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        code = proc.wait(timeout=_SUBPROCESS_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+    output = log.read_text(errors="replace")
+    assert code == 1, output
+    assert "ConfigError" in output
+    assert _EMPTY_PID_ERROR in output
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "config",
+        "daemon.log",
+        "home",
+        "work",
+    ]
+    assert sorted(p.name for p in config_dir.iterdir()) == ["system.toml"]

@@ -286,7 +286,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 **접근 방식**: 로드 시점에 검증 (Fail-fast)
 
-`Config.validate()`는 시스템 시작 시 호출되며, 경로 설정 `db.path`·`data.path`·`runtime.pid_path`·`runtime.socket_path`·`parquet.base_path`의 값이 문자열이 아니면 `Invalid type for <키>: expected str`로 보고한다. 키가 없으면 기본값을 쓰므로 오류가 아니다(`ante init`이 만드는 `system.toml`에는 `[data]`가 없다). 빈 문자열과 경로의 존재·종류·쓰기 권한은 검사하지 않는다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
+`Config.validate()`는 시스템 시작 시 호출되며, 경로 설정 `db.path`·`data.path`·`runtime.pid_path`·`runtime.socket_path`·`parquet.base_path`의 값이 문자열이 아니면 `Invalid type for <키>: expected str`로 보고한다. 키가 없으면 기본값을 쓰므로 오류가 아니다(`ante init`이 만드는 `system.toml`에는 `[data]`가 없다). `runtime.pid_path`가 빈 문자열이면 `Invalid value for runtime.pid_path: expected non-empty str`로 보고한다(빈 값은 설정 디렉터리 자체로 풀려 실행 잠금 파일이 설정 디렉터리 바깥에 생기기 때문이다). 그 밖의 경로 설정의 빈 문자열과 경로의 존재·종류·쓰기 권한은 검사하지 않는다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
 
 `treasury.sync_interval_seconds`가 불리언이 아닌 유한한 양수(정수·실수)가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `300`이다.
 
