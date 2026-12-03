@@ -206,42 +206,44 @@ class TestCleanupToleratesOSError:
         assert warned[0].exc_info is None
         assert calls == []
 
+    @pytest.mark.parametrize(("bad", "good"), [("bot-a", "bot-b"), ("bot-b", "bot-a")])
     def test_cleanup_all_continues_past_rmtree_failure(
-        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog, bad, good
     ):
-        dir_a = snapshot.create("bot-a", strategy_file).parent
-        dir_b = snapshot.create("bot-b", strategy_file).parent
-        guard_rmtree(monkeypatch, tmp_path, {"bot-a"})
+        bad_dir = snapshot.create(bad, strategy_file).parent
+        good_dir = snapshot.create(good, strategy_file).parent
+        guard_rmtree(monkeypatch, tmp_path, {bad})
 
         with caplog.at_level(logging.DEBUG, logger="ante.strategy.snapshot"):
             count = snapshot.cleanup_all()
 
         assert count == 1
-        assert dir_a.exists()
-        assert not dir_b.exists()
+        assert bad_dir.exists()
+        assert not good_dir.exists()
         warned = _records(caplog, logging.WARNING)
         assert len(warned) == 1
-        assert str(dir_a) in warned[0].getMessage()
+        assert str(bad_dir) in warned[0].getMessage()
         assert warned[0].exc_info is None
         assert any(r.exc_info for r in _records(caplog, logging.DEBUG))
 
+    @pytest.mark.parametrize(("bad", "good"), [("bot-a", "bot-b"), ("bot-b", "bot-a")])
     def test_cleanup_all_continues_past_is_dir_failure(
-        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog
+        self, snapshot, strategy_file, tmp_path, monkeypatch, caplog, bad, good
     ):
-        dir_a = snapshot.create("bot-a", strategy_file).parent
-        dir_b = snapshot.create("bot-b", strategy_file).parent
+        bad_dir = snapshot.create(bad, strategy_file).parent
+        good_dir = snapshot.create(good, strategy_file).parent
         guard_rmtree(monkeypatch, tmp_path, set())
-        _fail_check(monkeypatch, "is_dir", dir_a)
+        _fail_check(monkeypatch, "is_dir", bad_dir)
 
         with caplog.at_level(logging.WARNING, logger="ante.strategy.snapshot"):
             count = snapshot.cleanup_all()
 
         assert count == 1
-        assert dir_a.exists()
-        assert not dir_b.exists()
+        assert bad_dir.exists()
+        assert not good_dir.exists()
         warned = _records(caplog, logging.WARNING)
         assert len(warned) == 1
-        assert str(dir_a) in warned[0].getMessage()
+        assert str(bad_dir) in warned[0].getMessage()
 
     def test_cleanup_all_listing_failure_still_raises(
         self, snapshot, strategy_file, tmp_path, monkeypatch

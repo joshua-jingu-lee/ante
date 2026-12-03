@@ -11,6 +11,12 @@ logger = logging.getLogger(__name__)
 _RUNNING_DIR_NAME = ".running"
 
 
+def _warn_cleanup_failed(bot_dir: Path, exc: OSError) -> None:
+    """정리 실패를 트레이스백 없는 경고 한 줄과 debug 원인으로 남긴다."""
+    logger.warning("전략 스냅샷 정리 실패: %s: %s", bot_dir, exc)
+    logger.debug("전략 스냅샷 정리 실패 원인", exc_info=True)
+
+
 class StrategySnapshot:
     """전략 파일 스냅샷 관리.
 
@@ -42,27 +48,37 @@ class StrategySnapshot:
         return snapshot_path
 
     def cleanup(self, bot_id: str) -> None:
-        """봇의 스냅샷 디렉토리 삭제."""
+        """봇의 스냅샷 디렉토리 삭제. 검사·삭제의 OSError는 경고 뒤 반환."""
         bot_dir = self._running_dir / bot_id
-        if bot_dir.exists():
-            shutil.rmtree(bot_dir)
-            logger.info("전략 스냅샷 정리: %s", bot_dir)
+        try:
+            if bot_dir.exists():
+                shutil.rmtree(bot_dir)
+                logger.info("전략 스냅샷 정리: %s", bot_dir)
+        except OSError as exc:
+            _warn_cleanup_failed(bot_dir, exc)
 
     def cleanup_all(self) -> int:
         """잔존 스냅샷 전체 정리. 시스템 시작 시 호출.
 
+        봇 디렉토리마다 따로 정리하며, 한 디렉토리의 검사·삭제에서 난
+        OSError는 경고 뒤 다음 디렉토리로 넘어간다. 기준 디렉토리의
+        존재 검사·나열에서 난 오류는 그대로 올라간다.
+
         Returns:
-            정리된 봇 디렉토리 수
+            삭제에 성공한 봇 디렉토리 수
         """
         if not self._running_dir.exists():
             return 0
 
         count = 0
         for bot_dir in self._running_dir.iterdir():
-            if bot_dir.is_dir():
-                shutil.rmtree(bot_dir)
-                logger.info("잔존 스냅샷 정리: %s", bot_dir)
-                count += 1
+            try:
+                if bot_dir.is_dir():
+                    shutil.rmtree(bot_dir)
+                    logger.info("잔존 스냅샷 정리: %s", bot_dir)
+                    count += 1
+            except OSError as exc:
+                _warn_cleanup_failed(bot_dir, exc)
 
         return count
 
