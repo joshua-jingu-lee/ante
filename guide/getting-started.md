@@ -205,7 +205,7 @@ TELEGRAM_CHAT_ID=987654321
 ```
 
 - **BOT_TOKEN**: [BotFather](https://core.telegram.org/bots/tutorial)에서 봇 생성 시 발급받은 토큰
-- **CHAT_ID**: 알림을 받을 채팅방 ID (개인 DM 또는 그룹)
+- **CHAT_ID**: 알림을 받을 채팅 ID. 알림만 쓰려면 그룹 ID도 되지만, 텔레그램 명령(`/halt` 전체 정지와 결재 버튼 포함)은 개인 대화의 ID일 때만 동작합니다. 그룹 ID(음수)이면 알림만 가고 명령 수신은 꺼집니다(기동 때 경고 로그를 남깁니다).
 
 > Docker 환경에서는 `secrets.env` 대신 셸 환경변수로 전달할 수도 있습니다. 양쪽에 같은 키가 있으면 환경변수가 우선합니다.
 

@@ -1819,6 +1819,13 @@ async def _init_telegram_receiver(s: Services) -> None:
                 "TELEGRAM_CHAT_ID 값이 올바른 정수가 아닙니다: %r — 무시합니다",
                 chat_id_str,
             )
+    if telegram_enabled_bool and chat_id is not None and chat_id < 0:
+        logger.warning(
+            "TelegramCommandReceiver 건너뜀 — TELEGRAM_CHAT_ID(%s)가 그룹 ID입니다: "
+            "그룹 ID는 사용자 ID가 아니어서 명령 수신을 끕니다(알림은 그대로 보냅니다)",
+            chat_id,
+        )
+        return
     if telegram_enabled_bool and chat_id is not None:
         s.telegram_receiver = TelegramCommandReceiver(
             adapter=s.notification_service.adapter,

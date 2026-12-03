@@ -854,3 +854,86 @@ class TestUpdateFailureCodesAndPaths:
         migrate_db = mock_migrate.call_args.args[0]
         assert migrate_db is not None
         assert Path(migrate_db).resolve() == expected_db
+
+
+class TestUpdateBackupCleanupFailure:
+    """#3260: 오래된 백업을 지우지 못해도 업데이트는 설치로 넘어간다."""
+
+    @pytest.mark.parametrize("output_format", ["text", "json"])
+    def test_cleanup_unlink_failure_does_not_stop_update(
+        self,
+        runner: CliRunner,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        output_format: str,
+    ) -> None:
+        import logging
+        import os
+        import sqlite3
+        from pathlib import Path
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+        db_dir = tmp_path / "db"
+        db_dir.mkdir()
+        db_path = db_dir / "ante.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+        conn.commit()
+        conn.close()
+        base = db_path.stat().st_mtime
+        for age, version in enumerate(("0.9.0", "0.8.0", "0.7.0"), start=1):
+            old = db_dir / f"ante.db.bak.v{version}"
+            old.write_bytes(b"old")
+            os.utime(old, (base - age * 86400, base - age * 86400))
+
+        original_unlink = Path.unlink
+
+        def refusing_unlink(self: Path, missing_ok: bool = False) -> None:
+            if self.name.startswith("ante.db.bak.v"):
+                raise PermissionError(13, "Permission denied", str(self))
+            original_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", refusing_unlink)
+
+        with (
+            patch("ante.cli.commands.update.check_server_running", return_value=False),
+            patch("ante.update.checker.get_current_version", return_value="1.0.0"),
+            patch("ante.update.checker.get_latest_version", return_value="2.0.0"),
+            patch("ante.cli.commands.update.check_disk_space", return_value=(True, "")),
+            patch("ante.update.executor.snapshot_dependencies", return_value=None),
+            patch(
+                "ante.update.executor.pip_upgrade", return_value=True
+            ) as mock_pip_upgrade,
+            patch(
+                "ante.update.executor.run_post_update_migrations", return_value=True
+            ) as mock_migrate,
+            patch("ante.update.executor.rollback_update") as mock_rollback,
+        ):
+            result = runner.invoke(
+                cli,
+                [
+                    "--format",
+                    output_format,
+                    "--config-dir",
+                    str(tmp_path),
+                    "update",
+                    "--yes",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        mock_pip_upgrade.assert_called_once()
+        mock_migrate.assert_called_once()
+        mock_rollback.assert_not_called()
+        assert (db_dir / "ante.db.bak.v1.0.0").exists()
+        assert (db_dir / "ante.db.bak.v0.7.0").exists()
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == "ante.db.backup" and r.levelno >= logging.WARNING
+        ]
+        assert len(warnings) == 1
+        assert "ante.db.bak.v0.7.0" in warnings[0].getMessage()
+        assert warnings[0].exc_info is None
