@@ -675,6 +675,36 @@ async def test_read_only_malformed_not_fallback(tmp_path):
     assert connect_count["n"] == 1, connect_count
 
 
+async def test_read_only_not_a_database_file_reraises_without_fallback(tmp_path):
+    """SQLite 파일이 아닌 실제 파일은 immutable fallback 없이 재전파한다.
+
+    실제 SQLite는 ``file is not a database`` 를 ``OperationalError`` 가 아니라
+    ``sqlite3.DatabaseError`` 로 낸다. 확인 읽기를 모의하지 않고 실제 파일로
+    그 예외를 낸다. 잠그는 것은 결과(재전파·연결 1회·immutable 없음·worker
+    thread 누수 없음)이지 ``except`` 절의 모양이 아니다.
+    """
+    db_path = tmp_path / "not-sqlite.db"
+    db_path.write_bytes(b"this is not a sqlite file" * 200)
+
+    before = set(_live_worker_threads())
+    uris: list[str] = []
+    real_connect = aiosqlite.connect
+
+    def _spy_connect(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        uris.append(args[0])
+        return real_connect(*args, **kwargs)
+
+    ro = Database(str(db_path), read_only=True)
+    with patch("ante.core.database.aiosqlite.connect", side_effect=_spy_connect):
+        with pytest.raises(sqlite3.DatabaseError, match="file is not a database"):
+            await ro.connect()
+
+    assert len(uris) == 1, uris
+    assert "immutable=1" not in uris[0], uris
+    leaked = set(_live_worker_threads()) - before
+    assert not leaked, f"not-a-database 재전파 후 worker thread 누수: {leaked}"
+
+
 async def test_read_only_connect_failure_drains_worker_thread(tmp_path):
     """ro 연결 자체가 실패해도 aiosqlite worker thread 가 누수되지 않는다(#1965)."""
     bad_path = str(tmp_path / "no-such-dir" / "ro.db")
