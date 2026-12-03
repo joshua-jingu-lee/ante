@@ -184,6 +184,8 @@ Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime serv
 잔존하면 함께 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
 `ante system stop`이 PID가 죽은 것을 확인한 뒤 하는 정리는 canonical과 legacy를 함께 지운다.
 
+서버 프로세스는 설정 검증(`Config.validate()`)을 이 잠금보다 먼저 하며, 검증이 실패하면 잠금 파일·시작 표식·
+PID 파일을 만들지 않고 소켓에 접속하지 않은 채 `ConfigError`(종료 코드 1)로 끝난다(다른 서버가 잠금을 쥐고 있어도 같다).
 서버 프로세스는 시작 표식·PID 파일을 쓰고 DB를 열기 전에, PID 파일 이름에 `.lock`을 붙인
 파일(기본 `run/ante.pid.lock`)에 배타 OS 파일 잠금을 걸고 끝날 때까지 쥔다. 다른 프로세스가
 그 잠금을 쥐고 있으면 「시스템이 이미 실행 중입니다」를 로그에 남기고 종료 코드 1로 끝나며,
@@ -284,7 +286,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 **접근 방식**: 로드 시점에 검증 (Fail-fast)
 
-`Config.validate()`는 시스템 시작 시 호출되며, 경로 설정 `db.path`·`data.path`·`runtime.socket_path`·`parquet.base_path`의 값이 문자열이 아니면 `Invalid type for <키>: expected str`로 보고한다. 키가 없으면 기본값을 쓰므로 오류가 아니다(`ante init`이 만드는 `system.toml`에는 `[data]`가 없다). 빈 문자열과 경로의 존재·종류·쓰기 권한은 검사하지 않는다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
+`Config.validate()`는 시스템 시작 시 호출되며, 경로 설정 `db.path`·`data.path`·`runtime.pid_path`·`runtime.socket_path`·`parquet.base_path`의 값이 문자열이 아니면 `Invalid type for <키>: expected str`로 보고한다. 키가 없으면 기본값을 쓰므로 오류가 아니다(`ante init`이 만드는 `system.toml`에는 `[data]`가 없다). 빈 문자열과 경로의 존재·종류·쓰기 권한은 검사하지 않는다. 검증 실패 시 모든 에러를 수집하여 `ConfigError`로 일괄 보고한다.
 
 `treasury.sync_interval_seconds`가 불리언이 아닌 유한한 양수(정수·실수)가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `300`이다.
 
