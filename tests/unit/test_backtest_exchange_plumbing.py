@@ -101,7 +101,7 @@ class TestServicePassesExchangeToProvider:
     """BacktestService.run() → BacktestDataProvider(exchange=...) ctor 전달."""
 
     @pytest.mark.asyncio
-    async def test_run_constructs_provider_with_config_exchange(self):
+    async def test_run_constructs_provider_with_config_exchange(self, tmp_path):
         config = {
             "strategy_path": "s.py",
             "start_date": "2026-01-01",
@@ -143,14 +143,14 @@ class TestServicePassesExchangeToProvider:
         ):
             mock_loader.load.return_value = MagicMock()
             mock_store_cls.return_value = MagicMock()
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(config)
 
         _, kwargs = mock_provider_cls.call_args
         assert kwargs["exchange"] == "NYSE"
 
     @pytest.mark.asyncio
-    async def test_run_defaults_provider_exchange_to_krx(self):
+    async def test_run_defaults_provider_exchange_to_krx(self, tmp_path):
         config = {
             "strategy_path": "s.py",
             "start_date": "2026-01-01",
@@ -189,7 +189,7 @@ class TestServicePassesExchangeToProvider:
             ),
         ):
             mock_loader.load.return_value = MagicMock()
-            svc = BacktestService()
+            svc = BacktestService(data_path=str(tmp_path / "data"))
             await svc.run(config)
 
         _, kwargs = mock_provider_cls.call_args
@@ -327,7 +327,7 @@ class TestServicePassesExchangeToExecutor:
     `validated.exchange`가 executor 생성 인자로 흐르는지 고정.
     """
 
-    async def _run_capture_executor_kwargs(self, config: dict) -> dict:
+    async def _run_capture_executor_kwargs(self, config: dict, data_path: str) -> dict:
         provider_instance = MagicMock()
         provider_instance.loaded_datasets = []
         executor_instance = MagicMock()
@@ -359,14 +359,14 @@ class TestServicePassesExchangeToExecutor:
             ) as mock_executor_cls,
         ):
             mock_loader.load.return_value = MagicMock()
-            svc = BacktestService()
+            svc = BacktestService(data_path=data_path)
             await svc.run(config)
 
         _, kwargs = mock_executor_cls.call_args
         return kwargs
 
     @pytest.mark.asyncio
-    async def test_run_constructs_executor_with_config_exchange(self):
+    async def test_run_constructs_executor_with_config_exchange(self, tmp_path):
         kwargs = await self._run_capture_executor_kwargs(
             {
                 "strategy_path": "s.py",
@@ -374,19 +374,21 @@ class TestServicePassesExchangeToExecutor:
                 "end_date": "2026-01-02",
                 "symbols": [],
                 "exchange": "NYSE",
-            }
+            },
+            str(tmp_path / "data"),
         )
         assert kwargs["exchange"] == "NYSE"
 
     @pytest.mark.asyncio
-    async def test_run_defaults_executor_exchange_to_krx(self):
+    async def test_run_defaults_executor_exchange_to_krx(self, tmp_path):
         kwargs = await self._run_capture_executor_kwargs(
             {
                 "strategy_path": "s.py",
                 "start_date": "2026-01-01",
                 "end_date": "2026-01-02",
                 "symbols": [],
-            }
+            },
+            str(tmp_path / "data"),
         )
         assert kwargs["exchange"] == "KRX"
 
