@@ -216,6 +216,8 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 **보안**: `TELEGRAM_CHAT_ID`와 일치하지 않는 사용자의 명령은 무시하고 로그에 기록한다.
 
+**지원 범위**: 명령 수신은 `TELEGRAM_CHAT_ID`가 개인 대화의 채팅 ID일 때만 동작한다. 허용 사용자가 `TELEGRAM_CHAT_ID`이고, 개인 대화의 채팅 ID는 사용자 ID와 같기 때문이다. `TELEGRAM_CHAT_ID`가 음수(그룹·슈퍼그룹·채널)이면 기동 때 수신기를 시작하지 않고 경고 로그를 남긴다. 알림 발송은 그대로이고, 텍스트 명령과 결재 알림의 [승인]/[거절] 버튼은 응답하지 않는다. 그때의 전체 정지·해제는 `ante system halt`·`ante system clear-halt`로, 결재는 `ante approval approve`·`ante approval reject`로 처리한다. 명령 이름의 봇 이름 접미사(`/halt@봇이름`)는 떼지 않는다.
+
 ### 결재 인라인 버튼
 
 결재 요청 알림 발송 시 Telegram `InlineKeyboardButton`으로 [승인] [거절] 버튼을 메시지에 첨부한다. 사용자가 버튼을 탭하면 `callback_query`로 수신되어 `ApprovalService.approve()` / `reject()`를 호출한다.
