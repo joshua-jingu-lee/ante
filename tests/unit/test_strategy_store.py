@@ -19,7 +19,7 @@ import pytest
 from ante.core import Database
 from ante.strategy.base import StrategyMeta
 from ante.strategy.loader import StrategyLoader
-from ante.strategy.registry import StrategyRegistry
+from ante.strategy.registry import STRATEGY_REGISTRY_SCHEMA, StrategyRegistry
 from ante.strategy.store import discard_copy, store_root, write_copy
 from ante.strategy.validator import StrategyValidator
 from tests.unit.test_bot_id_containment import _manager
@@ -35,22 +35,9 @@ from tests.unit.test_strategy_registered_copy import (
     _write,
 )
 
-_OLD_DDL = """
-CREATE TABLE strategies (
-    strategy_id          TEXT PRIMARY KEY,
-    name                 TEXT NOT NULL,
-    version              TEXT NOT NULL,
-    filepath             TEXT NOT NULL,
-    status               TEXT NOT NULL DEFAULT 'registered',
-    registered_at        TEXT NOT NULL,
-    description          TEXT DEFAULT '',
-    author_name          TEXT DEFAULT 'agent',
-    author_id            TEXT DEFAULT 'agent',
-    validation_warnings  TEXT DEFAULT '[]',
-    rationale            TEXT DEFAULT '',
-    risks                TEXT DEFAULT '[]'
-);
-"""
+_NEW_COLUMN = ",\n    source_filepath      TEXT NOT NULL DEFAULT ''"
+assert STRATEGY_REGISTRY_SCHEMA.count(_NEW_COLUMN) == 1
+_OLD_DDL = STRATEGY_REGISTRY_SCHEMA.replace(_NEW_COLUMN, "")
 
 _AUTHOR_DDL = """
 CREATE TABLE strategies (
