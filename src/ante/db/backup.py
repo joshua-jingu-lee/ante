@@ -7,6 +7,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 MAX_BACKUPS = 3
+_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 
 
 def backup_db(src_path: Path, version: str) -> Path:
@@ -34,9 +35,14 @@ def backup_db(src_path: Path, version: str) -> Path:
 
 def _cleanup_old_backups(src_path: Path, newest: Path, keep: int = MAX_BACKUPS) -> None:
     """newest보다 수정 시각이 엄격히 이른 백업만 최신 keep-1개를 남기고 삭제."""
-    pattern = f"{src_path.name}.bak.v*"
+    prefix = f"{src_path.name}.bak.v"
+    candidates = (
+        p
+        for p in src_path.parent.iterdir()
+        if p.name.startswith(prefix) and not p.name.endswith(_SIDECAR_SUFFIXES)
+    )
     stamped = sorted(
-        ((p.stat().st_mtime, p) for p in src_path.parent.glob(pattern)),
+        ((p.stat().st_mtime, p) for p in candidates),
         key=lambda item: item[0],
     )
     cutoff = newest.stat().st_mtime
