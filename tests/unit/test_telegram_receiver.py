@@ -668,6 +668,74 @@ class TestConfirmation:
             "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
         )
 
+    async def test_stop_without_bot_id_replies_usage_without_pending(
+        self, receiver, bot_manager
+    ):
+        """봇 ID 없는 stop은 확인 대기 없이 사용법을 답한다 (#3235)."""
+        receiver._reply = AsyncMock()
+
+        result = await receiver._execute("stop", [], 12345, 100)
+
+        assert result == "봇 ID를 지정해 주세요. 예: /stop bot-1"
+        assert 12345 not in receiver._pending_confirm
+        assert await receiver._handle_confirm(12345, 100) == (
+            "확인 대기 중인 명령이 없습니다."
+        )
+        await receiver._jobs.join()
+        receiver._reply.assert_not_called()
+        bot_manager.get_bot.assert_not_called()
+        bot_manager.stop_bot.assert_not_called()
+
+    async def test_stop_without_bot_id_keeps_pending_halt(
+        self, receiver, account_service, bot_manager
+    ):
+        """halt 대기 뒤 봇 ID 없는 stop이 와도 confirm은 halt를 실행한다 (#3235)."""
+        receiver._reply = AsyncMock()
+        await receiver._execute("halt", ["점검"], 12345, 100)
+
+        usage = await receiver._execute("stop", [], 12345, 100)
+
+        assert usage == "봇 ID를 지정해 주세요. 예: /stop bot-1"
+        assert receiver._pending_confirm[12345][:2] == ("halt", ["점검"])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "\U0001f6a8 전체 거래가 중지되었습니다.\n"
+            "사유: 점검\n"
+            "해제하려면 /clear_halt 를 입력하세요."
+        )
+        account_service.suspend_all.assert_called_once_with(
+            reason="점검", suspended_by="telegram"
+        )
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    async def test_stop_without_bot_id_keeps_pending_clear_halt(
+        self, receiver, account_service, bot_manager
+    ):
+        """clear_halt 대기 뒤 봇 ID 없는 stop이 와도 confirm은 해제한다 (#3235)."""
+        from ante.account.models import AccountStatus
+
+        account_service.list.return_value = [
+            SimpleNamespace(account_id="test", status=AccountStatus.SUSPENDED)
+        ]
+        receiver._reply = AsyncMock()
+        await receiver._execute("clear_halt", [], 12345, 100)
+
+        usage = await receiver._execute("stop", [], 12345, 100)
+
+        assert usage == "봇 ID를 지정해 주세요. 예: /stop bot-1"
+        assert receiver._pending_confirm[12345][:2] == ("clear_halt", [])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "✅ 전역 정지가 해제되었습니다.\n"
+            "계좌 상태만 ACTIVE로 복구되며 봇은 자동 재시작되지 않습니다."
+        )
+        account_service.activate_all.assert_called_once_with(activated_by="telegram")
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
     async def test_confirm_executes_halt(self, receiver, account_service):
         """confirm으로 halt가 실행된다."""
         # 먼저 halt 요청
