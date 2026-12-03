@@ -255,8 +255,9 @@ class TestStrategyListInvalidStatus:
         분기가 보존되어 strategy 도메인 formatter (``STRATEGY_*`` code) 가 거치지
         않는다. JSON 모드에서는 root ``AuthenticatedGroup.main`` override 가
         catch 해 :class:`OutputFormatter` 의 ``CLI_USAGE_ERROR`` envelope 로 변환
-        (#1539, 스펙 ``docs/specs/cli/02-design-decisions.md:78-81``: 필수 입력
-        누락은 exit 1 + 구조화 에러 envelope).
+        (#1539, 스펙 ``docs/specs/cli/02-design-decisions.md``
+        §비대화형 입력 계약 (CLI Non-Interactive Input Contract) — 누락 입력 처리:
+        필수 입력 누락은 exit 1 + 구조화 에러 envelope).
         """
         db = _mock_db()
         registry = MagicMock()
