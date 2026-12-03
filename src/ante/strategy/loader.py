@@ -35,13 +35,10 @@ class StrategyLoader:
             raise StrategyLoadError(f"File not found: {filepath}")
 
         name = f"strategy_{filepath.stem}"
-        spec = importlib.util.spec_from_file_location(
-            name,
-            filepath,
-            loader=_SourceOnlyLoader(name, str(filepath)),
-        )
+        spec = importlib.util.spec_from_file_location(name, filepath)
         if spec is None or spec.loader is None:
             raise StrategyLoadError(f"Cannot load module: {filepath}")
+        spec.loader = _SourceOnlyLoader(name, str(filepath))
 
         module = importlib.util.module_from_spec(spec)
         try:
