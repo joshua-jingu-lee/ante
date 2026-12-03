@@ -7,11 +7,12 @@
 무관하게 동일한 절대 경로를 보는지 검증한다.
 
 SSOT:
-- ``docs/specs/config/03-design-decisions.md`` (canonical resource table 200-202,
-  default 표 280-281)
-- ``docs/specs/cli/02-design-decisions.md`` 62-70 (resolver 우선순위)
-- ``docs/specs/cli/03-commands.md`` 300-302 (init이 기록하는 키)
-- ``docs/specs/ipc/ipc.md`` 181-186 (socket 경로 정의)
+- ``docs/specs/config/03-design-decisions.md`` §Ante instance/path contract
+  (canonical resource table), §기본값 전략 (default 표)
+- ``docs/specs/cli/02-design-decisions.md`` §인스턴스 경로 일관성 (`config_dir` 기반)
+  (resolver 우선순위)
+- ``docs/specs/cli/03-commands.md`` §`ante init` — 시스템 초기 설정 (init이 기록하는 키)
+- ``docs/specs/ipc/ipc.md`` §전송 계층 (socket 경로 정의)
 """
 
 from __future__ import annotations
