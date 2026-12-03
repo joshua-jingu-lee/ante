@@ -1,5 +1,6 @@
 """schema_version 테이블 + 중앙 마이그레이션 러너 테스트."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -301,6 +302,33 @@ class TestMigrationAutoBackup:
         # 예외 발생 시 마이그레이션이 적용되지 않아야 한다.
         applied = await get_applied_seqs(db)
         assert applied == set()
+
+    async def test_backup_cleanup_unlink_failure_does_not_stop_migrations(
+        self, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """#3260: 오래된 백업을 지우지 못해도 마이그레이션은 적용된다."""
+        db_file = tmp_path / "test.db"
+        base = db_file.stat().st_mtime
+        for age in (1, 2, 3):
+            old = tmp_path / f"test.db.bak.vold{age}"
+            old.write_bytes(b"old")
+            os.utime(old, (base - age * 86400, base - age * 86400))
+        original_unlink = Path.unlink
+
+        def refusing_unlink(self: Path, missing_ok: bool = False) -> None:
+            if self.name.startswith("test.db.bak.v"):
+                raise PermissionError(13, "Permission denied", str(self))
+            original_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", refusing_unlink)
+
+        await run_migrations(db)
+
+        applied = await get_applied_seqs(db)
+        assert applied == {seq for seq, _, _ in MIGRATIONS}
+        first_version = sorted(MIGRATIONS, key=lambda x: x[0])[0][1]
+        assert (tmp_path / f"test.db.bak.v{first_version}").exists()
+        assert (tmp_path / "test.db.bak.vold3").exists()
 
 
 class TestMigrationsCliDbPath:
