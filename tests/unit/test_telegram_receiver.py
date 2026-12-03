@@ -736,6 +736,163 @@ class TestConfirmation:
         bot_manager.stop_bot.assert_not_called()
         receiver._reply.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("bot_status", "expected"),
+        [
+            (None, "봇을 찾을 수 없습니다: bot-9"),
+            ("stopped", "이미 중지된 봇입니다: bot-9"),
+        ],
+    )
+    async def test_stop_of_idle_bot_keeps_pending_halt(
+        self, receiver, account_service, bot_manager, bot_status, expected
+    ):
+        """halt 대기 뒤 없는·멈춘 봇의 stop이 와도 confirm은 halt를 실행한다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        receiver._reply = AsyncMock()
+        await receiver._execute("halt", ["점검"], 12345, 100)
+        if bot_status is None:
+            bot_manager.get_bot.return_value = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus(bot_status)
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == expected
+        assert receiver._pending_confirm[12345][:2] == ("halt", ["점검"])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "\U0001f6a8 전체 거래가 중지되었습니다.\n"
+            "사유: 점검\n"
+            "해제하려면 /clear_halt 를 입력하세요."
+        )
+        account_service.suspend_all.assert_called_once_with(
+            reason="점검", suspended_by="telegram"
+        )
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    async def test_stop_of_missing_bot_keeps_pending_clear_halt(
+        self, receiver, account_service, bot_manager
+    ):
+        """clear_halt 대기 뒤 없는 봇의 stop이 와도 confirm은 해제한다 (#3244)."""
+        from ante.account.models import AccountStatus
+
+        account_service.list.return_value = [
+            SimpleNamespace(account_id="test", status=AccountStatus.SUSPENDED)
+        ]
+        receiver._reply = AsyncMock()
+        await receiver._execute("clear_halt", [], 12345, 100)
+        bot_manager.get_bot.return_value = None
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == "봇을 찾을 수 없습니다: bot-9"
+        assert receiver._pending_confirm[12345][:2] == ("clear_halt", [])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "✅ 전역 정지가 해제되었습니다.\n"
+            "계좌 상태만 ACTIVE로 복구되며 봇은 자동 재시작되지 않습니다."
+        )
+        account_service.activate_all.assert_called_once_with(activated_by="telegram")
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    @pytest.mark.parametrize("other_status", [None, "stopped"])
+    async def test_stop_of_idle_bot_keeps_pending_stop_of_running_bot(
+        self, receiver, bot_manager, other_status
+    ):
+        """봇 A의 stop 대기 뒤 없는·멈춘 봇 B의 stop이 와도 A를 멈춘다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        running = _make_running_bot("bot-1")
+        idle = None
+        if other_status is not None:
+            idle = _make_running_bot("bot-9")
+            idle.status = BotStatus(other_status)
+        bot_manager.get_bot.side_effect = lambda bot_id: {
+            "bot-1": running,
+            "bot-9": idle,
+        }.get(bot_id)
+        receiver._reply = AsyncMock()
+        await receiver._execute("stop", ["bot-1"], 12345, 100)
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == (
+            "봇을 찾을 수 없습니다: bot-9"
+            if other_status is None
+            else "이미 중지된 봇입니다: bot-9"
+        )
+        assert receiver._pending_confirm[12345][:2] == ("stop", ["bot-1"])
+        assert await receiver._handle_confirm(12345, 100) == ""
+        await receiver._jobs.join()
+        chat_id, result = receiver._reply.call_args.args
+        assert chat_id == 100
+        assert "실행 중 → 중지됨" in result
+        bot_manager.stop_bot.assert_called_once_with(
+            "bot-1", suppress_notification=True
+        )
+
+    @pytest.mark.parametrize(
+        "case",
+        ["missing", "created", "stopping", "stopped", "error", "deleted", "no_manager"],
+    )
+    async def test_stop_of_idle_bot_replies_without_pending(
+        self, receiver, bot_manager, case
+    ):
+        """없는·실행 중이 아닌 봇·관리자 미연결은 대기 없이 회신한다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        if case == "missing":
+            bot_manager.get_bot.return_value = None
+        elif case == "no_manager":
+            receiver._bot_manager = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus(case)
+        expected = await receiver._cmd_stop(["bot-1"])
+        receiver._reply = AsyncMock()
+
+        reply = await receiver._execute("stop", ["bot-1"], 12345, 100)
+
+        assert reply == expected
+        assert reply != (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
+        assert 12345 not in receiver._pending_confirm
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ("stopped", "이미 중지된 봇입니다: bot-1"),
+            ("missing", "봇을 찾을 수 없습니다: bot-1"),
+        ],
+    )
+    async def test_confirm_rechecks_bot_after_pending(
+        self, receiver, bot_manager, change, expected
+    ):
+        """대기 뒤 봇이 멈추거나 사라지면 confirm이 그 회신으로 끝난다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        receiver._reply = AsyncMock()
+        assert await receiver._execute("stop", ["bot-1"], 12345, 100) == (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
+        if change == "missing":
+            bot_manager.get_bot.return_value = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus.STOPPED
+
+        assert await receiver._handle_confirm(12345, 100) == ""
+        await receiver._jobs.join()
+
+        receiver._reply.assert_called_once_with(100, expected)
+        bot_manager.stop_bot.assert_not_called()
+
     async def test_confirm_executes_halt(self, receiver, account_service):
         """confirm으로 halt가 실행된다."""
         # 먼저 halt 요청
