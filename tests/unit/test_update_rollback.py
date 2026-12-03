@@ -1012,6 +1012,7 @@ class TestRollbackCreatedDb:
 
 
 _DELETE_LINE = "  rm -f {db} {db}-wal {db}-shm\n"
+_UNDECIDABLE = "DB 경로를 판정할 수 없어 DB를 복원하지 않았습니다: "
 
 
 class TestUpdateAbsentDbRollback:
@@ -1200,13 +1201,15 @@ class TestUpdateAbsentDbRollback:
         assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
 
     @pytest.mark.parametrize("shape", ["broken_symlink", "parent_is_file"])
-    def test_undecidable_path_keeps_current_behavior(
+    def test_undecidable_path_leaves_db_untouched(
         self, split_runner: CliRunner, tmp_path: Path, shape: str
     ) -> None:
-        """판정할 수 없는 경로는 지우지 않고 지금처럼 백업 복원을 시도한다."""
+        """판정할 수 없는 경로는 복원도 삭제도 하지 않고 그 사실을 한 줄로 알린다."""
         if shape == "broken_symlink":
             db = self._db(tmp_path)
             db.symlink_to(tmp_path / "elsewhere" / "target.db")
+            for side in (f"{db}-wal", f"{db}-shm"):
+                Path(side).write_text("marker")
         else:
             (tmp_path / "db").write_text("a file, not a directory")
             db = tmp_path / "db" / "ante.db"
@@ -1215,16 +1218,83 @@ class TestUpdateAbsentDbRollback:
         assert result.exit_code == 1
         if shape == "broken_symlink":
             assert db.is_symlink()
+            assert Path(f"{db}-wal").read_text() == "marker"
+            assert Path(f"{db}-shm").read_text() == "marker"
         else:
             assert (tmp_path / "db").read_text() == "a file, not a directory"
         rollback = mocks["ante.update.executor.rollback_update"]
-        assert rollback.call_args[0][1] == db.parent / "ante.db.bak.v1.0.0"
+        assert rollback.call_args[0][1] is None
         assert rollback.call_args.kwargs.get("created_db") is None
         assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
-        assert f"  rm -f {db}-wal {db}-shm\n  cp {db}.bak.v1.0.0 {db}\n" in (
-            result.stderr
-        )
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert f"  rm -f {db}-wal" not in result.stderr
         assert _DELETE_LINE.format(db=db) not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+        assert "롤백 완료" not in result.stdout
+
+    @pytest.mark.parametrize("stale", [True, False], ids=["stale", "no_stale"])
+    @pytest.mark.parametrize("mode", ["text", "json"])
+    def test_broken_symlink_ignores_stale_backup(
+        self, split_runner: CliRunner, tmp_path: Path, mode: str, stale: bool
+    ) -> None:
+        """끊어진 링크면 같은 이름의 오래된 백업으로 링크 대상을 덮어쓰지 않는다."""
+        db = self._db(tmp_path)
+        (tmp_path / "elsewhere").mkdir()
+        target = tmp_path / "elsewhere" / "target.db"
+        db.symlink_to(target)
+        old = db.parent / "ante.db.bak.v1.0.0"
+        if stale:
+            old.write_text("STALE")
+        for side in (f"{db}-wal", f"{db}-shm"):
+            Path(side).write_text("marker")
+        result, mocks = self._invoke(
+            split_runner, db, ["--format", mode, "update", "-y"], create=False
+        )
+
+        assert result.exit_code == 1
+        assert not target.exists()
+        assert db.is_symlink()
+        assert (old.read_text() == "STALE") if stale else (not old.exists())
+        assert Path(f"{db}-wal").read_text() == "marker"
+        assert Path(f"{db}-shm").read_text() == "marker"
+        mocks["ante.db.backup.backup_db"].assert_not_called()
+        if mode == "json":
+            assert json.loads(result.stdout) == {
+                "status": "error",
+                "code": "UPDATE_ROLLBACK_FAILED",
+                "message": "마이그레이션 실패. 자동 롤백 실패.",
+            }
+            return
+        assert "롤백 완료" not in result.stdout
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+
+    @pytest.mark.parametrize(
+        "second",
+        [True, PermissionError(13, "Permission denied", "run/ante.pid")],
+        ids=["running", "unknown"],
+    )
+    def test_undecidable_server_running_or_unknown(
+        self, split_runner: CliRunner, tmp_path: Path, second: object
+    ) -> None:
+        """판정할 수 없는 경로는 서버 실행 중·판정 불가에서도 새 한 줄을 낸다."""
+        db = self._db(tmp_path)
+        db.symlink_to(tmp_path / "elsewhere" / "target.db")
+        result, mocks = self._invoke(
+            split_runner, db, ["update", "-y"], server=[False, second], create=False
+        )
+
+        assert result.exit_code == 1
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args[0][1] is None
+        assert rollback.call_args.kwargs.get("created_db") is None
+        assert "DB를 복원하지 않았습니다. " in result.stderr
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert _DELETE_LINE.format(db=db) not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
 
     @pytest.mark.parametrize("server", [False, True], ids=["stopped", "running"])
     def test_existing_db_unchanged(
@@ -1341,6 +1411,18 @@ class TestManualRecoveryQuotesPaths:
             "  pip install ante==1.0.0\n"
             "  rm -f '/x/it'\"'\"'s/db/ante.db' '/x/it'\"'\"'s/db/ante.db-wal'"
             " '/x/it'\"'\"'s/db/ante.db-shm'"
+        )
+
+    def test_undecidable_line_replaces_db_commands(self) -> None:
+        """판정할 수 없으면 DB 명령 줄 대신 인용 없는 문장 한 줄을 낸다."""
+        db, _bak, _snap = self._paths("/x/My Ante")
+        text = _manual_recovery_text(
+            "1.0.0", False, False, None, None, None, Path(db), undecidable=True
+        )
+        assert text == (
+            "자동 롤백 실패. 수동 복구 필요:\n"
+            "  pip install ante==1.0.0\n"
+            "DB 경로를 판정할 수 없어 DB를 복원하지 않았습니다: /x/My Ante/db/ante.db"
         )
 
     def test_plain_ascii_path_unchanged(self) -> None:
