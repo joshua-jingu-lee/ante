@@ -14,14 +14,18 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import click
 import pytest
+from click.testing import CliRunner
 
+from ante.cli.main import cli
 from ante.core import Database
 from ante.strategy.base import StrategyMeta
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.registry import STRATEGY_REGISTRY_SCHEMA, StrategyRegistry
 from ante.strategy.store import discard_copy, store_root, write_copy
 from ante.strategy.validator import StrategyValidator
+from tests.unit.ipc.test_bot_signal_commands import _set_member
 from tests.unit.test_bot_id_containment import _manager
 from tests.unit.test_bot_restore import _ctx, _restart
 from tests.unit.test_strategy_registered_copy import (
@@ -211,6 +215,23 @@ class TestSubmitAtomicity:
             result = _cli(["--format", "json", "strategy", "submit", str(source)])
         assert result.exit_code != 0
         assert _dirs(_store()) == []
+
+    def test_interrupt_while_writing_the_row_keeps_the_copy(self, tmp_path):
+        source = _write(tmp_path / "keep.py", "keep")
+        _db_path().parent.mkdir(parents=True, exist_ok=True)
+        argv = ["strategy", "submit", str(source)]
+        with (
+            patch.object(StrategyRegistry, "register", side_effect=KeyboardInterrupt()),
+            patch("ante.cli.main.authenticate_member", side_effect=_set_member),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(
+                cli, argv, standalone_mode=False
+            )
+        assert isinstance(result.exception, click.exceptions.Abort)
+        assert isinstance(result.exception.__cause__, KeyboardInterrupt)
+        copies = _dirs(_store())
+        assert len(copies) == 1
+        assert (_store() / copies[0] / "keep.py").read_bytes() == source.read_bytes()
 
     async def test_validator_and_loader_see_the_registered_bytes(self, tmp_path):
         source = _write(tmp_path / "once.py", "once")
