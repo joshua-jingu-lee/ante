@@ -235,13 +235,17 @@ class TestCommandsUnderPermissionError:
             patch("ante.update.executor.snapshot_dependencies", return_value=None),
             patch("ante.cli.commands.update.check_disk_space", return_value=(True, "")),
             patch("ante.cli.main.get_data_path", return_value="data/"),
-            patch("ante.cli.main.get_db_path", return_value="db/ante.db"),
+            patch(
+                "ante.cli.main.get_db_path",
+                return_value=str(config_dir / "db" / "ante.db"),
+            ),
         ):
             result = runner.invoke(cli, ["update", "--yes"])
 
         assert result.exit_code == 1
         rb.assert_called_once()
         assert rb.call_args[0][1] is None
+        assert rb.call_args.kwargs.get("created_db") is None
         assert "DB를 복원하지 않았습니다" in result.output
 
     @pytest.mark.parametrize(
@@ -290,7 +294,7 @@ class TestCommandsUnderPermissionError:
                 "ante.update.executor.snapshot_dependencies": None,
                 "ante.cli.commands.update.check_disk_space": (True, ""),
                 "ante.cli.main.get_data_path": "data/",
-                "ante.cli.main.get_db_path": "db/ante.db",
+                "ante.cli.main.get_db_path": str(config_dir / "db" / "ante.db"),
             }.items():
                 stack.enter_context(patch(target, return_value=value))
             rb = stack.enter_context(
@@ -305,6 +309,7 @@ class TestCommandsUnderPermissionError:
         assert result.exit_code == 1
         rb.assert_called_once()
         assert rb.call_args[0][1] is None
+        assert rb.call_args.kwargs.get("created_db") is None
         assert f"서버 실행 여부를 확인할 수 없어({expected}" in result.output
         assert "EXECUTION_ERROR" not in result.output
 

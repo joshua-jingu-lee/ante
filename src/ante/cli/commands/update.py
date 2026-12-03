@@ -84,7 +84,7 @@ def _manual_recovery_text(
     server_running: bool,
     unknown: Exception | None,
     snapshot_path: Path | None,
-    backup_path: Path,
+    backup_path: Path | None,
     db_path: Path,
 ) -> str:
     """마이그레이션 실패 뒤의 수동 복구 안내를 패키지·DB의 실제 결과대로 고른다."""
@@ -109,15 +109,23 @@ def _manual_recovery_text(
             f"(새 버전이 남아 있을 수 있습니다). {head}"
         )
     snapshot_hint = [f"  pip install -r {snapshot_path}"] if snapshot_path else []
-    return "\n".join(
-        [
-            head,
-            *package_hint,
-            *snapshot_hint,
-            f"  rm -f {db_path}-wal {db_path}-shm",
-            f"  cp {backup_path} {db_path}",
-        ]
+    db_hint = (
+        [f"  rm -f {db_path}-wal {db_path}-shm", f"  cp {backup_path} {db_path}"]
+        if backup_path is not None
+        else [f"  rm -f {db_path} {db_path}-wal {db_path}-shm"]
     )
+    return "\n".join([head, *package_hint, *snapshot_hint, *db_hint])
+
+
+def _nothing_at(path: Path) -> bool:
+    """링크를 따라가지 않는 확인이 「파일 없음」일 때만 참이다."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 @click.command()
@@ -230,7 +238,9 @@ def update(
         snapshot_dependencies,
     )
 
-    if db_path.exists():
+    existed = db_path.exists()
+    absent = not existed and _nothing_at(db_path)
+    if existed:
         if not fmt.is_json:
             click.echo("DB 백업 중...")
         backup_db(db_path, current)
@@ -262,8 +272,11 @@ def update(
         except Exception as exc:
             logger.debug("롤백 전 서버 실행 판정 실패", exc_info=True)
             server_running, unknown = True, exc
-        restore_from = None if server_running else backup_path
-        rolled_back = rollback_update(current, restore_from, str(db_path))
+        restore_from = None if server_running or absent else backup_path
+        created_db = db_path if absent and not server_running else None
+        rolled_back = rollback_update(
+            current, restore_from, str(db_path), created_db=created_db
+        )
         if rolled_back and not server_running:
             if not fmt.is_json:
                 click.echo(f"롤백 완료: 이전 버전({current})으로 복원됨")
@@ -278,7 +291,7 @@ def update(
                     server_running,
                     unknown,
                     snapshot_path,
-                    backup_path,
+                    None if absent else backup_path,
                     db_path,
                 ),
                 err=True,

@@ -725,6 +725,30 @@ def _paths() -> list[Any]:
     ]
 
 
+def _observed(existed: bool) -> list[Any]:
+    """업데이트 전 DB 경로의 관측을 ``_DB_PATH``에 한해 고정한다(#3215)."""
+    target = Path(_DB_PATH)
+    real_exists = Path.exists
+    real_lstat = Path.lstat
+
+    def _exists(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if self == target:
+            return existed
+        return real_exists(self, *args, **kwargs)
+
+    def _lstat(self: Path) -> Any:
+        if self == target and not existed:
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_lstat(self)
+
+    return [patch.object(Path, "exists", _exists), patch.object(Path, "lstat", _lstat)]
+
+
+def _progress(existed: bool) -> list[str]:
+    backup = ["DB 백업 중..."] if existed else []
+    return [_PROGRESS[0], *backup, *_PROGRESS[1:]]
+
+
 def _disk(ok: bool, msg: str = "") -> Any:
     return patch("ante.cli.commands.update.check_disk_space", return_value=(ok, msg))
 
@@ -904,15 +928,25 @@ def test_update_install_failed() -> None:
             )
 
 
-def test_update_migration_failed_rollback_done() -> None:
+@pytest.mark.parametrize("existed", [True, False], ids=["existed", "absent"])
+def test_update_migration_failed_rollback_done(existed: bool) -> None:
     for mode in ("json", "text"):
+        rollback = MagicMock(return_value=True)
         result = _invoke(
             ["update", "--yes", "--format", mode],
             *_versions("0.7.0"),
             _server_running(False),
             *_paths(),
+            *_observed(existed),
             _disk(True),
-            *_executor(migrate=False, rollback=True),
+            *_executor(migrate=False)[:-1],
+            patch("ante.update.executor.rollback_update", rollback),
+        )
+        assert rollback.call_args[0][1] == (
+            Path(f"{_DB_PATH}.bak.v0.6.1") if existed else None
+        )
+        assert rollback.call_args.kwargs["created_db"] == (
+            None if existed else Path(_DB_PATH)
         )
         if mode == "json":
             _assert_json(
@@ -927,7 +961,7 @@ def test_update_migration_failed_rollback_done() -> None:
                     "Error: UPDATE_MIGRATION_FAILED: 마이그레이션 실패. 롤백 완료.",
                 ],
                 stdout_lines=[
-                    *_PROGRESS,
+                    *_progress(existed),
                     "DB 마이그레이션 실행 중...",
                     "롤백 완료: 이전 버전(0.6.1)으로 복원됨",
                     "의존성 복원: pip install -r /ante-test/db/snap.txt",
@@ -935,13 +969,24 @@ def test_update_migration_failed_rollback_done() -> None:
             )
 
 
-def test_update_migration_failed_rollback_failed() -> None:
+_DB_TAIL = {
+    True: [
+        f"  rm -f {_DB_PATH}-wal {_DB_PATH}-shm",
+        f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
+    ],
+    False: [f"  rm -f {_DB_PATH} {_DB_PATH}-wal {_DB_PATH}-shm"],
+}
+
+
+@pytest.mark.parametrize("existed", [True, False], ids=["existed", "absent"])
+def test_update_migration_failed_rollback_failed(existed: bool) -> None:
     for mode in ("json", "text"):
         result = _invoke(
             ["update", "--yes", "--format", mode],
             *_versions("0.7.0"),
             _server_running(False),
             *_paths(),
+            *_observed(existed),
             _disk(True),
             *_executor(migrate=False, rollback=False),
         )
@@ -960,23 +1005,23 @@ def test_update_migration_failed_rollback_failed() -> None:
                     "자동 롤백 실패. 수동 복구 필요:",
                     "  pip install ante==0.6.1",
                     "  pip install -r /ante-test/db/snap.txt",
-                    f"  rm -f {_DB_PATH}-wal {_DB_PATH}-shm",
-                    f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
+                    *_DB_TAIL[existed],
                     "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패.",
                 ],
-                stdout_lines=[*_PROGRESS, "DB 마이그레이션 실행 중..."],
+                stdout_lines=[*_progress(existed), "DB 마이그레이션 실행 중..."],
             )
 
 
 _ROLLBACK_FAILED_ERROR = (
     "Error: UPDATE_ROLLBACK_FAILED: 마이그레이션 실패. 자동 롤백 실패."
 )
-_MANUAL_TAIL_ROLLED_BACK = [
-    "  pip install -r /ante-test/db/snap.txt",
-    f"  rm -f {_DB_PATH}-wal {_DB_PATH}-shm",
-    f"  cp {_DB_PATH}.bak.v0.6.1 {_DB_PATH}",
-]
-_MANUAL_TAIL_NOT_ROLLED_BACK = ["  pip install ante==0.6.1", *_MANUAL_TAIL_ROLLED_BACK]
+
+
+def _manual_tail(rolled_back: bool, existed: bool) -> list[str]:
+    package = [] if rolled_back else ["  pip install ante==0.6.1"]
+    return [*package, "  pip install -r /ante-test/db/snap.txt", *_DB_TAIL[existed]]
+
+
 _PACKAGE_ROLLED_BACK = "패키지는 이전 버전(0.6.1)으로 되돌렸습니다. "
 _PACKAGE_NOT_ROLLED_BACK = (
     "패키지를 이전 버전(0.6.1)으로 되돌리지 못했습니다"
@@ -992,7 +1037,7 @@ _UNKNOWN_HEAD = (
 
 
 def _assert_migration_failed_manual(
-    second: Any, rollback_ok: bool, guidance: list[str]
+    second: Any, rollback_ok: bool, guidance: list[str], existed: bool
 ) -> str:
     stderr = ""
     for mode in ("json", "text"):
@@ -1010,6 +1055,7 @@ def _assert_migration_failed_manual(
                 side_effect=[False, second],
             ),
             *_paths(),
+            *_observed(existed),
             _disk(True),
             *_executor(migrate=False)[:-1],
             patch("ante.update.executor.rollback_update", rollback),
@@ -1018,6 +1064,7 @@ def _assert_migration_failed_manual(
         for target, guard in guards.items():
             assert not guard.called, f"{target} called"
         assert rollback.call_args[0][1] is None
+        assert rollback.call_args.kwargs["created_db"] is None
         if mode == "json":
             _assert_json(
                 result,
@@ -1033,45 +1080,61 @@ def _assert_migration_failed_manual(
                     *guidance,
                     _ROLLBACK_FAILED_ERROR,
                 ],
-                stdout_lines=[*_PROGRESS, "DB 마이그레이션 실행 중..."],
+                stdout_lines=[*_progress(existed), "DB 마이그레이션 실행 중..."],
             )
             stderr = result.stderr
     return stderr
 
 
-def test_update_migration_failed_server_running() -> None:
+_OBSERVED = pytest.mark.parametrize("existed", [True, False], ids=["existed", "absent"])
+
+
+@_OBSERVED
+def test_update_migration_failed_server_running(existed: bool) -> None:
     _assert_migration_failed_manual(
         True,
         True,
-        [_PACKAGE_ROLLED_BACK + _RUNNING_HEAD, *_MANUAL_TAIL_ROLLED_BACK],
+        [_PACKAGE_ROLLED_BACK + _RUNNING_HEAD, *_manual_tail(True, existed)],
+        existed,
     )
 
 
-def test_update_migration_failed_server_running_package_not_rolled_back() -> None:
+@_OBSERVED
+def test_update_migration_failed_server_running_package_not_rolled_back(
+    existed: bool,
+) -> None:
     _assert_migration_failed_manual(
         True,
         False,
-        [_PACKAGE_NOT_ROLLED_BACK + _RUNNING_HEAD, *_MANUAL_TAIL_NOT_ROLLED_BACK],
+        [_PACKAGE_NOT_ROLLED_BACK + _RUNNING_HEAD, *_manual_tail(False, existed)],
+        existed,
     )
 
 
-def test_update_migration_failed_server_unknown() -> None:
+@_OBSERVED
+def test_update_migration_failed_server_unknown(existed: bool) -> None:
     _assert_migration_failed_manual(
         _UNKNOWN_ERROR,
         True,
-        [_PACKAGE_ROLLED_BACK + _UNKNOWN_HEAD, *_MANUAL_TAIL_ROLLED_BACK],
+        [_PACKAGE_ROLLED_BACK + _UNKNOWN_HEAD, *_manual_tail(True, existed)],
+        existed,
     )
 
 
-def test_update_migration_failed_server_unknown_package_not_rolled_back() -> None:
+@_OBSERVED
+def test_update_migration_failed_server_unknown_package_not_rolled_back(
+    existed: bool,
+) -> None:
     _assert_migration_failed_manual(
         _UNKNOWN_ERROR,
         False,
-        [_PACKAGE_NOT_ROLLED_BACK + _UNKNOWN_HEAD, *_MANUAL_TAIL_NOT_ROLLED_BACK],
+        [_PACKAGE_NOT_ROLLED_BACK + _UNKNOWN_HEAD, *_manual_tail(False, existed)],
+        existed,
     )
 
 
-def test_update_migration_failed_manual_guidance_distinct() -> None:
+@_OBSERVED
+def test_update_migration_failed_manual_guidance_distinct(existed: bool) -> None:
     cells = [
         (second, rollback_ok, head)
         for second, head in ((True, _RUNNING_HEAD), (_UNKNOWN_ERROR, _UNKNOWN_HEAD))
@@ -1081,9 +1144,10 @@ def test_update_migration_failed_manual_guidance_distinct() -> None:
         _assert_migration_failed_manual(
             second,
             rollback_ok,
-            [_PACKAGE_ROLLED_BACK + head, *_MANUAL_TAIL_ROLLED_BACK]
+            [_PACKAGE_ROLLED_BACK + head, *_manual_tail(True, existed)]
             if rollback_ok
-            else [_PACKAGE_NOT_ROLLED_BACK + head, *_MANUAL_TAIL_NOT_ROLLED_BACK],
+            else [_PACKAGE_NOT_ROLLED_BACK + head, *_manual_tail(False, existed)],
+            existed,
         )
         for second, rollback_ok, head in cells
     }
@@ -1091,6 +1155,8 @@ def test_update_migration_failed_manual_guidance_distinct() -> None:
     for output in outputs:
         restored = _PACKAGE_ROLLED_BACK in output
         assert ("pip install ante==0.6.1" in output) is not restored
+        assert ("  cp " in output) is existed
+        assert (f"  rm -f {_DB_PATH} " in output) is not existed
 
 
 # ---------------------------------------------------------------- instrument sync

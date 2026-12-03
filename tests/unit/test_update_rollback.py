@@ -886,3 +886,368 @@ class TestUpdateRestoreCopyOSError:
         assert "EXECUTION_ERROR" not in both
         assert "Traceback" not in both
         assert backup.read_text() == "backup-data"
+
+
+_DB_NAMES = ("", "-wal", "-shm")
+
+
+def _db_files(db: Path) -> list[Path]:
+    return [Path(f"{db}{suffix}") for suffix in _DB_NAMES]
+
+
+class TestRollbackCreatedDb:
+    """Refs #3215 — ``created_db``는 백업이 없을 때만 그 경로의 세 이름을 지운다."""
+
+    _LOGGER = "ante.update.executor"
+
+    def _created(self, tmp_path: Path) -> Path:
+        db = tmp_path / "db" / "ante.db"
+        db.parent.mkdir()
+        for path in _db_files(db):
+            path.write_text(f"new{path.name}")
+        return db
+
+    def _others(self, db: Path) -> list[Path]:
+        others = [
+            db.parent / "ante.db.bak.v2.0.0",
+            Path(f"{db}-journal"),
+            db.parent / "sentinel",
+        ]
+        for path in others:
+            path.write_text(f"keep{path.name}")
+        return others
+
+    def _rollback(self, pip_rc: int = 0, **kwargs: object) -> bool:
+        with patch("ante.update.executor.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=pip_rc, stderr="")
+            return rollback_update("1.0.0", **kwargs)  # type: ignore[arg-type]
+
+    def test_default_deletes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``created_db``가 없으면 대체 경로(``db/ante.db``)도 지우지 않는다."""
+        monkeypatch.chdir(tmp_path)
+        db = self._created(tmp_path)
+
+        assert self._rollback() is True
+        assert self._rollback(backup_path=None, db_path=str(db)) is True
+        assert [p.read_text() for p in _db_files(db)] == [
+            f"new{p.name}" for p in _db_files(db)
+        ]
+
+    def test_deletes_exactly_three_names(self, tmp_path: Path) -> None:
+        """본체와 -wal·-shm만 지우고 같은 디렉터리의 다른 파일은 둔다."""
+        db = self._created(tmp_path)
+        others = self._others(db)
+
+        assert self._rollback(db_path=str(db), created_db=db) is True
+        assert [p.exists() for p in _db_files(db)] == [False, False, False]
+        assert [p.read_text() for p in others] == [f"keep{p.name}" for p in others]
+
+    def test_nothing_to_delete_is_success(self, tmp_path: Path) -> None:
+        """지울 것이 없으면 성공이다."""
+        db = tmp_path / "db" / "ante.db"
+        assert self._rollback(db_path=str(db), created_db=db) is True
+
+    def test_pip_failure_still_deletes(self, tmp_path: Path) -> None:
+        """패키지 롤백이 실패해도 지울 수 있는 것은 지우고 False다."""
+        db = self._created(tmp_path)
+        assert self._rollback(1, db_path=str(db), created_db=db) is False
+        assert not any(p.exists() for p in _db_files(db))
+
+    def test_sidecar_unlink_error_keeps_body(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """-wal 삭제가 실패하면 본체가 남고 False, 경고는 트레이스백 없이 한 줄이다."""
+        db = self._created(tmp_path)
+        wal = Path(f"{db}-wal")
+        real_unlink = Path.unlink
+
+        def _unlink(self: Path, *args: object, **kwargs: object) -> None:
+            if self == wal:
+                raise PermissionError(13, "Permission denied", str(wal))
+            real_unlink(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        caplog.set_level(logging.DEBUG, logger=self._LOGGER)
+        with patch.object(Path, "unlink", _unlink):
+            result = self._rollback(db_path=str(db), created_db=db)
+
+        assert result is False
+        assert db.read_text() == "newante.db"
+        assert wal.exists()
+        records = [r for r in caplog.records if r.name == self._LOGGER]
+        warnings = [r for r in records if r.levelno >= logging.WARNING]
+        assert len(warnings) == 1
+        assert warnings[0].exc_info is None
+        assert str(db) in warnings[0].getMessage()
+        assert "Permission denied" in warnings[0].getMessage()
+        assert any(r.levelno == logging.DEBUG and r.exc_info for r in records)
+
+    def test_non_os_error_propagates(self, tmp_path: Path) -> None:
+        """OS 오류가 아닌 예외는 삼키지 않는다."""
+        db = self._created(tmp_path)
+        with (
+            patch.object(Path, "unlink", side_effect=RuntimeError("bug")),
+            pytest.raises(RuntimeError),
+        ):
+            self._rollback(db_path=str(db), created_db=db)
+
+    def test_backup_and_created_db_together_restores_only(self, tmp_path: Path) -> None:
+        """두 인자가 함께 오면 복원만 하고 지울 경로의 세 파일은 그대로다."""
+        target = tmp_path / "target.db"
+        target.write_text("migrated")
+        backup = tmp_path / "target.db.bak.v1.0.0"
+        backup.write_text("backup-data")
+        db = self._created(tmp_path)
+
+        result = self._rollback(backup_path=backup, db_path=str(target), created_db=db)
+
+        assert result is True
+        assert target.read_text() == "backup-data"
+        assert [p.read_text() for p in _db_files(db)] == [
+            f"new{p.name}" for p in _db_files(db)
+        ]
+
+
+_DELETE_LINE = "  rm -f {db} {db}-wal {db}-shm\n"
+
+
+class TestUpdateAbsentDbRollback:
+    """Refs #3215 — 업데이트 전 DB 경로가 비어 있었으면 롤백은 새 DB를 지운다."""
+
+    @pytest.fixture()
+    def split_runner(self, runner: CliRunner) -> CliRunner:
+        runner.mix_stderr = False
+        return runner
+
+    def _invoke(
+        self,
+        runner: CliRunner,
+        db: Path,
+        args: list[str],
+        *,
+        server: list[object] | None = None,
+        pip_rc: int = 0,
+        create: bool = True,
+        extra: list[object] | None = None,
+    ) -> tuple[Result, dict[str, MagicMock]]:
+        def _migrate(*_a: object, **_kw: object) -> bool:
+            if create:
+                for path in _db_files(db):
+                    path.write_text(f"migrated{path.name}")
+            return False
+
+        mocks = {
+            "ante.update.executor.subprocess.run": MagicMock(
+                return_value=MagicMock(returncode=pip_rc, stderr="")
+            ),
+            "subprocess.Popen": MagicMock(),
+            "os.kill": MagicMock(),
+            "ante.db.backup.backup_db": MagicMock(),
+            "ante.update.executor.rollback_update": MagicMock(wraps=rollback_update),
+        }
+        values = {
+            "ante.update.checker.get_current_version": "1.0.0",
+            "ante.update.checker.get_latest_version": "2.0.0",
+            "ante.update.executor.pip_upgrade": True,
+            "ante.cli.commands.update.check_disk_space": (True, ""),
+            "ante.update.executor.snapshot_dependencies": None,
+            "ante.cli.main.get_data_path": str(db.parent.parent / "data"),
+            "ante.cli.main.get_db_path": str(db),
+        }
+        with ExitStack() as stack:
+            for target, mock in mocks.items():
+                stack.enter_context(patch(target, mock))
+            for target, value in values.items():
+                stack.enter_context(patch(target, return_value=value))
+            stack.enter_context(
+                patch(
+                    "ante.cli.commands.update.check_server_running",
+                    side_effect=server or [False, False],
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "ante.update.executor.run_post_update_migrations",
+                    side_effect=_migrate,
+                )
+            )
+            for p in extra or []:
+                stack.enter_context(p)  # type: ignore[call-overload]
+            result = runner.invoke(cli, args)
+        assert not mocks["subprocess.Popen"].called
+        assert not mocks["os.kill"].called
+        return result, mocks
+
+    @staticmethod
+    def _db(tmp_path: Path) -> Path:
+        db = tmp_path / "db" / "ante.db"
+        db.parent.mkdir()
+        (db.parent / "sentinel").write_text("keep")
+        return db
+
+    @pytest.mark.parametrize("create", [True, False], ids=["created", "nothing"])
+    def test_stopped_rollback_done_and_files_gone(
+        self, split_runner: CliRunner, tmp_path: Path, create: bool
+    ) -> None:
+        """멈춤 + 패키지 성공 + 지우기 성공 → 롤백 완료, 세 파일 없음."""
+        db = self._db(tmp_path)
+        result, mocks = self._invoke(split_runner, db, ["update", "-y"], create=create)
+
+        assert result.exit_code == 1
+        mocks["ante.db.backup.backup_db"].assert_not_called()
+        assert "롤백 완료: 이전 버전(1.0.0)으로 복원됨" in result.stdout
+        assert "Error: UPDATE_MIGRATION_FAILED" in result.stderr
+        assert "  cp " not in result.stderr
+        assert not any(p.exists() for p in _db_files(db))
+        assert (db.parent / "sentinel").read_text() == "keep"
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args[0][1] is None
+        assert rollback.call_args.kwargs["created_db"] == db
+        run = mocks["ante.update.executor.subprocess.run"]
+        run.assert_called_once()
+        assert "ante==1.0.0" in run.call_args[0][0]
+
+    def test_stopped_json_code_is_migration_failed(
+        self, split_runner: CliRunner, tmp_path: Path
+    ) -> None:
+        """JSON 모드는 ``UPDATE_MIGRATION_FAILED`` 봉투로 끝난다."""
+        db = self._db(tmp_path)
+        result, _ = self._invoke(split_runner, db, ["--format", "json", "update", "-y"])
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == {
+            "status": "error",
+            "code": "UPDATE_MIGRATION_FAILED",
+            "message": "마이그레이션 실패. 롤백 완료.",
+        }
+        assert not any(p.exists() for p in _db_files(db))
+
+    @pytest.mark.parametrize("mode", ["text", "json"])
+    def test_delete_failure_is_rollback_failed(
+        self, split_runner: CliRunner, tmp_path: Path, mode: str
+    ) -> None:
+        """본체 삭제가 실패하면 롤백 실패와 DB 삭제 안내로 끝난다."""
+        db = self._db(tmp_path)
+        real_unlink = Path.unlink
+
+        def _unlink(self: Path, *a: object, **kw: object) -> None:
+            if self == db:
+                raise PermissionError(13, "Permission denied", str(db))
+            real_unlink(self, *a, **kw)  # type: ignore[arg-type]
+
+        result, _ = self._invoke(
+            split_runner,
+            db,
+            ["--format", mode, "update", "-y"],
+            extra=[patch.object(Path, "unlink", _unlink)],
+        )
+
+        assert result.exit_code == 1
+        both = result.stdout + result.stderr
+        assert "Traceback" not in both
+        assert "EXECUTION_ERROR" not in both
+        assert db.exists()
+        assert not Path(f"{db}-wal").exists()
+        if mode == "json":
+            assert json.loads(result.stdout)["code"] == "UPDATE_ROLLBACK_FAILED"
+            return
+        assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
+        assert "  pip install ante==1.0.0\n" in result.stderr
+        assert _DELETE_LINE.format(db=db) in result.stderr
+        assert "  cp " not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+
+    def test_pip_failure_is_rollback_failed_and_deletes(
+        self, split_runner: CliRunner, tmp_path: Path
+    ) -> None:
+        """패키지 롤백이 실패하면 롤백 실패이고 파일은 지운다."""
+        db = self._db(tmp_path)
+        result, _ = self._invoke(split_runner, db, ["update", "-y"], pip_rc=1)
+
+        assert result.exit_code == 1
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+        assert _DELETE_LINE.format(db=db) in result.stderr
+        assert "  cp " not in result.stderr
+        assert not any(p.exists() for p in _db_files(db))
+
+    @pytest.mark.parametrize(
+        "second",
+        [True, PermissionError(13, "Permission denied", "run/ante.pid")],
+        ids=["running", "unknown"],
+    )
+    def test_server_running_or_unknown_keeps_files(
+        self, split_runner: CliRunner, tmp_path: Path, second: object
+    ) -> None:
+        """서버 실행 중·판정 불가면 지우지 않고 DB 삭제 안내를 낸다."""
+        db = self._db(tmp_path)
+        result, mocks = self._invoke(
+            split_runner, db, ["update", "-y"], server=[False, second]
+        )
+
+        assert result.exit_code == 1
+        assert [p.read_text() for p in _db_files(db)] == [
+            f"migrated{p.name}" for p in _db_files(db)
+        ]
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args[0][1] is None
+        assert rollback.call_args.kwargs.get("created_db") is None
+        assert "DB를 복원하지 않았습니다" in result.stderr
+        assert _DELETE_LINE.format(db=db) in result.stderr
+        assert "  cp " not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+
+    @pytest.mark.parametrize("shape", ["broken_symlink", "parent_is_file"])
+    def test_undecidable_path_keeps_current_behavior(
+        self, split_runner: CliRunner, tmp_path: Path, shape: str
+    ) -> None:
+        """판정할 수 없는 경로는 지우지 않고 지금처럼 백업 복원을 시도한다."""
+        if shape == "broken_symlink":
+            db = self._db(tmp_path)
+            db.symlink_to(tmp_path / "elsewhere" / "target.db")
+        else:
+            (tmp_path / "db").write_text("a file, not a directory")
+            db = tmp_path / "db" / "ante.db"
+        result, mocks = self._invoke(split_runner, db, ["update", "-y"], create=False)
+
+        assert result.exit_code == 1
+        if shape == "broken_symlink":
+            assert db.is_symlink()
+        else:
+            assert (tmp_path / "db").read_text() == "a file, not a directory"
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args[0][1] == db.parent / "ante.db.bak.v1.0.0"
+        assert rollback.call_args.kwargs.get("created_db") is None
+        assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
+        assert f"  rm -f {db}-wal {db}-shm\n  cp {db}.bak.v1.0.0 {db}\n" in (
+            result.stderr
+        )
+        assert _DELETE_LINE.format(db=db) not in result.stderr
+
+    @pytest.mark.parametrize("server", [False, True], ids=["stopped", "running"])
+    def test_existing_db_unchanged(
+        self, split_runner: CliRunner, tmp_path: Path, server: bool
+    ) -> None:
+        """DB가 있었으면 지금처럼 백업에서 복원하고 DB 삭제 안내는 나오지 않는다."""
+        db = self._db(tmp_path)
+        db.write_text("original")
+        backup = db.parent / "ante.db.bak.v1.0.0"
+        backup.write_text("original")
+        result, mocks = self._invoke(
+            split_runner, db, ["update", "-y"], server=[False, server]
+        )
+
+        mocks["ante.db.backup.backup_db"].assert_called_once_with(db, "1.0.0")
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args.kwargs.get("created_db") is None
+        assert _DELETE_LINE.format(db=db) not in result.stderr
+        assert result.exit_code == 1
+        if server:
+            assert rollback.call_args[0][1] is None
+            assert f"  rm -f {db}-wal {db}-shm\n  cp {backup} {db}\n" in (result.stderr)
+            assert db.read_text() == "migratedante.db"
+        else:
+            assert rollback.call_args[0][1] == backup
+            assert "롤백 완료: 이전 버전(1.0.0)으로 복원됨" in result.stdout
+            assert db.read_text() == "original"
+            assert not Path(f"{db}-wal").exists()
