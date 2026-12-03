@@ -1,7 +1,7 @@
 """Scope vocabulary spec ↔ code drift 검증 (#1439).
 
 ``docs/specs/member/02-design-decisions.md`` 의 "권한 범위 (Scope)" 매트릭스
-(L177-194) 와 ``src/ante/member/scopes.py`` 의 ``SCOPE_VOCABULARY`` 가 어긋나지
+와 ``src/ante/member/scopes.py`` 의 ``SCOPE_VOCABULARY`` 가 어긋나지
 않도록 정적으로 잠근다.
 
 본 테스트가 잠그는 invariant:
