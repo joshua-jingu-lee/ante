@@ -606,7 +606,7 @@ class TestChokepointConfigLoadFallback:
         assert result.exit_code == 1, result.output
         payload = _parse_json_error_envelope(result.output)
         # invalid file_key 는 Config.load 가 export 하지 않으므로 env 가 빈 상태로
-        # 유지되어 MISSING 으로 종료한다 (Config.load:128-139 게이트).
+        # 유지되어 MISSING 으로 종료한다 (Config.load 게이트).
         assert payload.get("code") == "DB_ENCRYPTION_KEY_MISSING", payload
 
 

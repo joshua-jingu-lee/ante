@@ -24,8 +24,8 @@ SSOT:
 - 구현 사이트: ``src/ante/cli/commands/approval.py::request`` (``params``
   파싱 직후), ``::reopen`` (``params_json is not None`` 분기 내 ``json.loads``
   직후).
-- 동형 패턴: 같은 파일 line 57-58 (INVALID_JSON), line 62-66
-  (APPROVAL_VALIDATION_ERROR for approval_type).
+- 동형 패턴: 같은 파일의 ``InvalidJsonError`` (INVALID_JSON),
+  ``ApprovalValidationError`` (APPROVAL_VALIDATION_ERROR for approval_type).
 """
 
 from __future__ import annotations
