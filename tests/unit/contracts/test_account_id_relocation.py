@@ -211,13 +211,13 @@ def test_validate_new_account_id_returns_valid(account_id: str) -> None:
         (
             "test",
             "",
-            "account_id 'test'는 ante init이 생성하는 시드 계좌로 "
-            "예약되어 있어 신규 생성이 불가합니다.",
+            "account_id가 ante init이 생성하는 시드 계좌로 "
+            "예약되어 있어 신규 생성이 불가합니다: 'test'.",
         ),
         (
             "default",
             "",
-            "account_id 'default'는 fallback 예약어로 신규 생성이 불가합니다.",
+            "account_id가 fallback 예약어로 신규 생성이 불가합니다: 'default'.",
         ),
         (
             "ab",

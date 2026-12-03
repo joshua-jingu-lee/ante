@@ -22,7 +22,7 @@
       ``db.close()`` 가 정확히 한 번 호출되고 예외가 전파됨을 확인.
     - ``balance``/``positions`` × {json,text} × CliRunner 4건: missing account
       입력에서 exit code 가 1 이고 envelope/stderr 메시지가 ``AccountNotFoundError``
-      포맷("계좌 '<id>'를 찾을 수 없습니다.") 으로 노출됨을 확인.
+      포맷("계좌를 찾을 수 없습니다: <id>") 으로 노출됨을 확인.
     - subprocess hang 회귀 1건: ``-m ante --format json broker balance --account
       missing`` 이 timeout 없이 종료하고 stdout 에 JSON envelope 를 남기는지를
       mock 환경에서 검증. CI 시간 영향을 최소화하기 위해 timeout=5 로 짧게 잡는다.
@@ -84,7 +84,7 @@ from ante.contracts.ipc_client_errors import (
 from ante.member.models import Member, MemberRole, MemberType
 
 _MISSING_ACCOUNT_ID = "sample-missing-account"
-_NOT_FOUND_MESSAGE = f"계좌 '{_MISSING_ACCOUNT_ID}'를 찾을 수 없습니다."
+_NOT_FOUND_MESSAGE = f"계좌를 찾을 수 없습니다: {_MISSING_ACCOUNT_ID}"
 
 
 _MOCK_MASTER = Member(

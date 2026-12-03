@@ -696,7 +696,7 @@ class TestStrategyPerformance:
                 ],
             )
         assert result.exit_code == 1
-        assert "계좌 'sample-missing-account'를 찾을 수 없습니다." in result.output
+        assert "계좌를 찾을 수 없습니다: sample-missing-account" in result.output
         tracker.calculate.assert_not_called()
 
     def test_performance_real_account_regression(self, runner):

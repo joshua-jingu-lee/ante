@@ -434,7 +434,8 @@ class TestDataInfo:
 
 _CONFIRM = "위험 명령입니다. --yes를 명시해야 데이터셋을 삭제합니다."
 _TYPE_MISMATCH = (
-    "data_type='fundamental'가 dataset_id에서 파생된 유형 'ohlcv'와 일치하지 않습니다"
+    "data_type이 dataset_id에서 파생된 유형과 일치하지 않습니다: "
+    "data_type='fundamental', 파생 유형='ohlcv'"
 )
 
 
@@ -526,8 +527,8 @@ class TestDataValidate:
 
 _INST_EXCHANGE = f"유효하지 않은 거래소: 'KOSPI'. 허용 값: {_EXCHANGES}"
 _SYNC_UNSUPPORTED = (
-    "거래소 'NYSE'는 canonical이나 현재 sync source(KIS domestic/KRX)가 "
-    "미지원합니다 — invalid exchange 아님. sync 지원 거래소: KRX"
+    "canonical 거래소이나 현재 sync source(KIS domestic/KRX)가 미지원합니다: "
+    "'NYSE' — invalid exchange 아님. sync 지원 거래소: KRX"
 )
 
 

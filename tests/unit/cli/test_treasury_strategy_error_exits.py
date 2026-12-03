@@ -50,7 +50,7 @@ _MASTER = Member(
 )
 
 _ACCOUNT = "acct-9"
-_ACCOUNT_MISSING = "계좌 'acct-9'를 찾을 수 없습니다."
+_ACCOUNT_MISSING = "계좌를 찾을 수 없습니다: acct-9"
 _SERVER_DOWN = "서버가 실행 중이 아닙니다. 'ante system start'로 시작하세요."
 _TIMEOUT = "서버 응답 시간 초과"
 _IPC_SEND = "ante.cli.commands.ipc_helpers.ipc_send"

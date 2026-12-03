@@ -330,7 +330,7 @@ async def test_reconcile_of_a_virtual_account_is_rejected_before_the_broker(
     )
     assert response == _error(
         "ACCOUNT_RECONCILE_NOT_APPLICABLE",
-        f"계좌 '{ACCOUNT}'는 가상 계좌라 브로커와 대사하지 않습니다. "
+        f"가상 계좌는 브로커와 대사하지 않습니다: '{ACCOUNT}'. "
         "가상 계좌의 포지션은 내부 기록이 기준입니다.",
     )
     harness.account.ensure_reconcile_applicable.assert_awaited_once_with(ACCOUNT)

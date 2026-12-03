@@ -290,7 +290,7 @@ _CREATE_INPUT_EXITS = [
             "app_key=FAKE_ENV_A",
         ],
         "ACCOUNT_DUPLICATE_CREDENTIAL_KEY",
-        "credential key 'app_key'가 둘 이상 채널로 중복 입력되었습니다.",
+        "credential key가 둘 이상 채널로 중복 입력되었습니다: 'app_key'",
         "credential-duplicate",
     ),
     _create_case(
@@ -742,7 +742,7 @@ def test_account_delete_service_error(
             "mock",
             ["--credential", f"app_key={_SECRET}"],
             "ACCOUNT_UNKNOWN_CREDENTIAL_KEY",
-            "브로커 'mock'은 credentials를 요구하지 않습니다.",
+            "브로커가 credentials를 요구하지 않습니다: 'mock'",
             id="no-credentials-broker",
         ),
         pytest.param(
@@ -750,8 +750,8 @@ def test_account_delete_service_error(
             [],
             "ACCOUNT_MISSING_REQUIRED_CREDENTIAL",
             "credential 옵션이 누락되었습니다. --credential / --credential-env / "
-            "--credential-file 중 하나로 required keys ['app_key', 'app_secret']를 "
-            "모두 제공해야 합니다.",
+            "--credential-file 중 하나로 required keys를 모두 제공해야 합니다: "
+            "['app_key', 'app_secret']",
             id="no-input",
         ),
         pytest.param(
@@ -1006,7 +1006,8 @@ def test_member_secret_input_both(
         env={"FAKE_PW_ENV": _PASSWORD},
     )
     message = (
-        f"{env_opt}와 {file_opt}는 동시에 지정할 수 없습니다. 둘 중 하나만 사용하세요."
+        f"{env_opt} 옵션과 {file_opt} 옵션은 동시에 지정할 수 없습니다. "
+        "둘 중 하나만 사용하세요."
     )
     _assert_coded(mode, result, "CLI_MISSING_REQUIRED_INPUT", message)
     _assert_no_secret(result, _PASSWORD, _RECOVERY)
@@ -1024,8 +1025,8 @@ def test_member_secret_env_not_set(
         env={"FAKE_PW_ENV": "   "},
     )
     message = (
-        f"{env_opt}가 가리키는 환경변수가 설정되어 있지 않거나 공란입니다. "
-        f"{env_opt}는 비밀값이 든 환경변수의 *이름*만 받습니다."
+        f"{env_opt} 옵션이 가리키는 환경변수가 설정되어 있지 않거나 공란입니다. "
+        f"{env_opt} 옵션은 비밀값이 든 환경변수의 *이름*만 받습니다."
     )
     _assert_coded(mode, result, "MEMBER_PASSWORD_ENV_NOT_SET", message)
     _assert_no_secret(result, _RECOVERY, name)

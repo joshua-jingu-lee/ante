@@ -116,8 +116,8 @@ def test_cold_path_guard_text(args: list[str]) -> None:
 _NEW_IDS = [
     pytest.param(
         "default",
-        "(cli.account.create) account_id 'default'는 fallback 예약어로 신규 생성이 "
-        "불가합니다.",
+        "(cli.account.create) account_id가 fallback 예약어로 신규 생성이 "
+        "불가합니다: 'default'.",
         id="default",
     ),
     pytest.param(
@@ -128,8 +128,8 @@ _NEW_IDS = [
     ),
     pytest.param(
         "test",
-        "(cli.account.create) account_id 'test'는 ante init이 생성하는 시드 계좌로 "
-        "예약되어 있어 신규 생성이 불가합니다.",
+        "(cli.account.create) account_id가 ante init이 생성하는 시드 계좌로 "
+        "예약되어 있어 신규 생성이 불가합니다: 'test'.",
         id="test",
     ),
 ]

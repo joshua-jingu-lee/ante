@@ -299,8 +299,9 @@ async def test_get_account(service):
 @pytest.mark.asyncio
 async def test_get_not_found_raises(service):
     """존재하지 않는 계좌 조회 시 에러."""
-    with pytest.raises(AccountNotFoundError):
+    with pytest.raises(AccountNotFoundError) as exc_info:
         await service.get("nonexistent")
+    assert str(exc_info.value) == "계좌를 찾을 수 없습니다: nonexistent"
 
 
 @pytest.mark.asyncio
