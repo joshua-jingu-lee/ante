@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import click
 
@@ -21,7 +21,7 @@ from ante.cli.formatter import (
     table_lines,
     with_cli_details,
 )
-from ante.cli.main import get_formatter
+from ante.cli.main import get_db_path, get_formatter
 from ante.cli.middleware import get_member_id, require_auth, require_scope
 from ante.contracts.cli_errors import (
     CliStrategyError,
@@ -44,10 +44,12 @@ from ante.strategy.exceptions import (
     StrategyValidationError,
 )
 from ante.strategy.registry import StrategyStatus
+from ante.strategy.store import discard_copy, store_root, write_copy
 
 if TYPE_CHECKING:
     from ante.core.database import Database
     from ante.strategy.registry import StrategyRegistry
+    from ante.strategy.validator import StrategyValidator
 
 logger = logging.getLogger(__name__)
 
@@ -118,32 +120,61 @@ def validate(ctx: click.Context, path: str) -> CommandResult:
 @require_scope("strategy:write")
 def submit(ctx: click.Context, path: str) -> CommandResult:
     """전략 제출 (검증 -> 로드 테스트 -> Registry 등록)."""
+    from ante.strategy.validator import _FILE_NOT_READABLE, StrategyValidator
+
+    filepath = Path(path)
+    try:
+        data = filepath.read_bytes()
+    except OSError:
+        _raise_validation_failed(path, [_FILE_NOT_READABLE])
+    try:
+        copy = write_copy(store_root(get_db_path(ctx)), filepath.name, data)
+    except (OSError, ValueError) as e:
+        raise with_cli_details(CliStrategyError(str(e)), {"stage": "register"}) from e
+    stage = {"writing": False, "done": False}
+    try:
+        return _submit_copy(ctx, path, copy, stage, StrategyValidator())
+    except BaseException as e:
+        if not stage["done"] and (isinstance(e, Exception) or not stage["writing"]):
+            discard_copy(copy)
+        raise
+
+
+def _raise_validation_failed(path: str, errors: list[str]) -> NoReturn:
+    """제출의 검증 실패를 지금의 오류 모양으로 올린다."""
+    raise with_cli_details(
+        StrategyValidationError(f"Validation failed: {path}"),
+        {"stage": "validate", "errors": errors},
+        tuple(f"  - {err}" for err in errors),
+    )
+
+
+def _submit_copy(
+    ctx: click.Context,
+    path: str,
+    copy: Path,
+    stage: dict[str, bool],
+    validator: StrategyValidator,
+) -> CommandResult:
+    """관리 사본을 검증·로드 테스트하고 등록한다. 행을 쓰는 단계는 ``stage`` 에."""
     from ante.strategy.base import StrategyMeta
     from ante.strategy.loader import StrategyLoader
-    from ante.strategy.validator import StrategyValidator
 
     fmt = get_formatter(ctx)
-    filepath = Path(path)
-
-    validator = StrategyValidator()
-    validation = validator.validate(filepath)
-
+    validation = validator.validate(copy)
     if not validation.valid:
-        raise with_cli_details(
-            StrategyValidationError(f"Validation failed: {path}"),
-            {"stage": "validate", "errors": validation.errors},
-            tuple(f"  - {err}" for err in validation.errors),
-        )
+        _raise_validation_failed(path, validation.errors)
 
     if validation.warnings and not fmt.is_json:
         for warn in validation.warnings:
             click.echo(f"  [warn] {warn}", err=True)
 
     try:
-        strategy_cls = StrategyLoader.load(filepath)
+        strategy_cls = StrategyLoader.load(copy)
     except StrategyLoadError as e:
+        message = str(e).replace(str(copy), str(Path(path)))
         raise with_cli_details(
-            StrategyLoadError(f"Load test failed: {e}"), {"stage": "load"}
+            StrategyLoadError(f"Load test failed: {message}"), {"stage": "load"}
         ) from e
 
     meta = strategy_cls.meta
@@ -168,13 +199,16 @@ def submit(ctx: click.Context, path: str) -> CommandResult:
     async def _register() -> dict[str, Any]:
         async with _create_registry(ctx=ctx) as (registry, _):
             await registry.initialize()
+            stage["writing"] = True
             record = await registry.register(
-                filepath=filepath,
+                filepath=copy,
                 meta=meta,
                 warnings=validation.warnings,
                 rationale=rationale,
                 risks=risks,
+                source_filepath=str(Path(path)),
             )
+            stage["done"] = True
             return {
                 "submitted": True,
                 "strategy_id": record.strategy_id,
@@ -183,7 +217,7 @@ def submit(ctx: click.Context, path: str) -> CommandResult:
                 "description": record.description,
                 "author_name": record.author_name,
                 "author_id": record.author_id,
-                "filepath": str(record.filepath),
+                "filepath": record.source_filepath or str(record.filepath),
                 "registered_at": record.registered_at.isoformat(),
                 "validation_warnings": record.validation_warnings,
             }
@@ -343,7 +377,7 @@ def strategy_info(ctx: click.Context, name: str) -> CommandResult:
                 "description": record.description,
                 "author_name": record.author_name,
                 "author_id": record.author_id,
-                "filepath": record.filepath,
+                "filepath": record.source_filepath or record.filepath,
                 "registered_at": record.registered_at.isoformat(),
                 "validation_warnings": record.validation_warnings,
             }
