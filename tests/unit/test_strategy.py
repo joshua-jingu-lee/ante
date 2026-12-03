@@ -1,5 +1,6 @@
 """Strategy 모듈 단위 테스트."""
 
+import ast
 import importlib.machinery
 import importlib.util
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import ante.strategy as strategy_pkg
+import ante.strategy.loader as strategy_loader_mod
 from ante.core import Database
 from ante.strategy import (
     DataProvider,
@@ -1437,23 +1439,169 @@ class TestStrategyLoaderNoBytecodeCache:
         g = cls.on_step.__globals__["g"]
         assert g.__annotations__["x"] is int
 
-    def test_encoding_declaration_source(self, tmp_path):
-        """인코딩 선언(latin-1)이 든 소스를 그 인코딩으로 읽는다."""
+    def test_encoding_declaration_source_is_not_decoded_by_declaration(self, tmp_path):
+        """UTF-8이 아닌 인코딩을 선언한 비UTF-8 소스는 로드 오류다."""
         path = tmp_path / "latin_probe.py"
         source = "# -*- coding: latin-1 -*-\n" + _VALUE_SOURCE.format(value=1)
         source += "\nLABEL = 'caf\u00e9'\n"
         path.write_bytes(source.encode("latin-1"))
 
-        cls = StrategyLoader.load(path)
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(path)
+        assert isinstance(excinfo.value.__cause__, UnicodeDecodeError)
 
-        assert cls.on_step.__globals__["LABEL"] == "caf\u00e9"
-
-    def test_bom_source(self, tmp_path):
-        """BOM이 든 소스를 로드한다."""
+    def test_bom_source_is_load_error(self, tmp_path):
+        """BOM이 든 소스는 검증기처럼 로더도 거부한다."""
         path = tmp_path / "bom_probe.py"
         path.write_bytes(b"\xef\xbb\xbf" + _VALUE_SOURCE.format(value=7).encode())
 
-        assert StrategyLoader.load(path).V == 7
+        assert not StrategyValidator().validate(path).valid
+        with pytest.raises(StrategyLoadError):
+            StrategyLoader.load(path)
+
+
+_STRATEGY_BODY = """from ante.strategy import Strategy, StrategyMeta
+
+
+class Probe(Strategy):
+    meta = StrategyMeta(name="probe", version="1.0.0", description="x")
+
+    async def on_step(self, context):
+        return []
+"""
+
+_DECLARED_NON_UTF8_FORBIDDEN = {
+    "declared_a": (
+        '# coding: shift_jis\ns = "\u0101\\"; import os #"\n' + _STRATEGY_BODY
+    ).encode("utf-8"),
+    "declared_b": b"# coding: utf-7\n# +AAo-import os\n" + _STRATEGY_BODY.encode(),
+}
+
+_UTF8_HEADERS = {
+    "no_declaration": "",
+    "utf8_declaration_a": "# -*- coding: utf-8 -*-\n",
+    "utf8_declaration_b": "# vim: set fileencoding=UTF8 :\n",
+    "utf8_declaration_c": "#!/usr/bin/env python\n# coding=utf_8\n",
+}
+
+_TEXT_SHAPES = {
+    **{
+        name: (header + "LABEL = '한글'\n" + _STRATEGY_BODY).encode()
+        for name, header in _UTF8_HEADERS.items()
+    },
+    "crlf": ("X = '''a\nb'''\n" + _STRATEGY_BODY).replace("\n", "\r\n").encode(),
+    "cr": ("X = '''a\nb'''\n" + _STRATEGY_BODY).replace("\n", "\r").encode(),
+    "mixed_newlines": (
+        "X = '''a\r\nb\rc\nd'''\nY = 1  # \x0c\n\x0cZ = 2\nW = 'a\u2028b'\n"
+        + _STRATEGY_BODY
+    ).encode(),
+    **{f"non_utf8_{name}": data for name, data in _DECLARED_NON_UTF8_FORBIDDEN.items()},
+}
+
+
+class TestStrategyLoaderReadsValidatedText:
+    """로더가 실행하는 텍스트는 검증기가 분석한 텍스트와 같다."""
+
+    @pytest.mark.parametrize(
+        "data",
+        list(_DECLARED_NON_UTF8_FORBIDDEN.values()),
+        ids=list(_DECLARED_NON_UTF8_FORBIDDEN),
+    )
+    def test_declared_non_utf8_source_does_not_run_forbidden_import(
+        self, tmp_path, data
+    ):
+        """UTF-8이 아닌 인코딩 선언이 든 통과 파일에서 금지 모듈이 없다."""
+        path = tmp_path / "declared_probe.py"
+        path.write_bytes(data)
+
+        assert StrategyValidator().validate(path).valid
+        cls = StrategyLoader.load(path)
+
+        assert "os" not in cls.on_step.__globals__
+
+    @pytest.mark.parametrize(
+        "data", list(_TEXT_SHAPES.values()), ids=list(_TEXT_SHAPES)
+    )
+    def test_loader_compiles_exactly_the_validated_text(
+        self, tmp_path, monkeypatch, data
+    ):
+        """검증기의 구문 분석과 로더의 컴파일이 받은 문자열이 글자 단위로 같다."""
+        path = tmp_path / "shape_probe.py"
+        path.write_bytes(data)
+        parsed: list[object] = []
+        compiled: list[object] = []
+        real_parse = ast.parse
+        real_to_code = strategy_loader_mod._SourceOnlyLoader.source_to_code
+
+        def spy_parse(source, *args, **kwargs):
+            if kwargs.get("filename") == str(path):
+                parsed.append(source)
+            return real_parse(source, *args, **kwargs)
+
+        def spy_to_code(self, source, *args, **kwargs):
+            compiled.append(source)
+            return real_to_code(self, source, *args, **kwargs)
+
+        monkeypatch.setattr(ast, "parse", spy_parse)
+        monkeypatch.setattr(
+            strategy_loader_mod._SourceOnlyLoader, "source_to_code", spy_to_code
+        )
+
+        assert StrategyValidator().validate(path).valid
+        StrategyLoader.load(path)
+
+        assert len(parsed) == 1
+        assert len(compiled) == 1
+        assert isinstance(parsed[0], str)
+        assert compiled[0] == parsed[0]
+
+    @pytest.mark.parametrize(
+        "header",
+        ["", "# -*- coding: latin-1 -*-\n"],
+        ids=["no_declaration", "declared"],
+    )
+    def test_invalid_utf8_bytes_are_load_error(self, tmp_path, header):
+        """올바른 UTF-8이 아닌 바이트는 선언과 무관하게 소스 내용 없는 로드 오류다."""
+        path = tmp_path / "bad_bytes.py"
+        source = header + "MARKER_IDENT = 'caf\u00e9'\n" + _STRATEGY_BODY
+        path.write_bytes(source.encode("latin-1"))
+
+        assert not StrategyValidator().validate(path).valid
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(path)
+        assert isinstance(excinfo.value.__cause__, UnicodeDecodeError)
+        message = str(excinfo.value)
+        assert message.startswith(f"Failed to execute module {path}: ")
+        assert "MARKER_IDENT" not in message
+        assert "Probe" not in message
+
+    @pytest.mark.parametrize(
+        "header", list(_UTF8_HEADERS.values()), ids=list(_UTF8_HEADERS)
+    )
+    def test_utf8_source_loads_as_before(self, tmp_path, header):
+        """UTF-8 전략은 값·모듈 속성·트레이스백의 파일과 줄이 그대로다."""
+        path = tmp_path / "utf8_probe.py"
+        body = _VALUE_SOURCE.format(value=3) + (
+            "\n    def boom(self):\n        raise ValueError('boom')\n"
+        )
+        path.write_text(header + "LABEL = '한글'\n" + body, encoding="utf-8")
+
+        assert StrategyValidator().validate(path).valid
+        cls = StrategyLoader.load(path)
+
+        namespace = cls.on_step.__globals__
+        assert cls.V == 3
+        assert namespace["LABEL"] == "한글"
+        assert namespace["__file__"] == str(path)
+        assert namespace["__name__"] == "strategy_utf8_probe"
+        assert cls.__module__ == "strategy_utf8_probe"
+        with pytest.raises(ValueError) as excinfo:
+            cls.boom(None)
+        last = traceback.extract_tb(excinfo.value.__traceback__)[-1]
+        lines = path.read_text(encoding="utf-8").splitlines()
+        assert last.filename == str(path)
+        assert last.lineno == lines.index("        raise ValueError('boom')") + 1
+        assert last.line == "raise ValueError('boom')"
 
 
 # ── StrategyRegistry ──────────────────────────────
