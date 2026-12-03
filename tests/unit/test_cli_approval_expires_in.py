@@ -17,8 +17,8 @@ Non-Goals (본 PR 미포함):
 SSOT:
 - 구현 사이트: ``src/ante/cli/commands/approval.py::request`` (``expires_at``
   계산 분기).
-- 동형 패턴: 같은 함수 line 57-58 (INVALID_JSON), line 62-66
-  (APPROVAL_VALIDATION_ERROR for approval_type), line 92-94 (APPROVAL_ERROR).
+- 동형 패턴: 같은 함수의 ``InvalidJsonError`` (INVALID_JSON),
+  ``ApprovalValidationError`` (APPROVAL_VALIDATION_ERROR for approval_type).
 """
 
 from __future__ import annotations

@@ -13,8 +13,6 @@ lock 한다. #1842/#1843 sub-PR 1-5 의 1:1 동형 패턴.
 IPC path 는 ``ante.contracts.ipc_error_payload`` helper
 (``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화한다.
 
-CLI ``config set`` 직접 경로의 ``ClickException`` text-mode prefix UX lock 은
-별도 follow-up 책임 (allowlist 의 ``config.py 176/179`` deferred entries) —
 본 test 는 IPC envelope + class-level ``.code`` invariant 만 단언한다.
 """
 

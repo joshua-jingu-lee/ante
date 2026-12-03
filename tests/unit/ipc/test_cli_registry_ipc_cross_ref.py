@@ -34,8 +34,9 @@ from ante.ipc.registry import CommandRegistry, register_all_handlers
 # 되지 않은 commands. CLI registry 의 ``ipc_command`` stub 값은 후속 wiring
 # 이슈로 점진 제거된다.
 #
-# Refs #2113: member.* 8 (ipc.md:160-168 표) 이 모두 wiring 완료되어 baseline
-# 이 비었다 (8→0). bot.* 4 는 #2112 에서, member.* 8 은 #2113 에서 제거.
+# Refs #2113: ipc.md §Member 표의 member.* 가운데 baseline 에 남아 있던
+# 8(``member.update_scopes`` 외)이 모두 wiring 완료되어 baseline 이 비었다
+# (8→0). bot.* 4 는 #2112 에서, member.* 8 은 #2113 에서 제거.
 EXPECTED_MISSING_IPC_COMMANDS: frozenset[str] = frozenset()
 
 
@@ -47,8 +48,8 @@ def loaded_registry() -> CommandRegistry:
 
 
 def test_baseline_size_locked() -> None:
-    """baseline 크기를 8 로 lock — 후속 wiring 이슈가 줄여나갈 때 본 lock 도
-    함께 갱신해야 한다 (SSOT 동기화 강제).
+    """baseline 이 비어 있음(크기 0)을 lock — baseline 에 항목을 다시 넣으면
+    본 lock 도 함께 갱신해야 한다 (SSOT 동기화 강제).
 
     Refs #2112: bot.* read 4건 wiring 완료로 12→8.
     Refs #2113: member.* 8건 wiring 완료로 8→0 (baseline 비었음)."""

@@ -124,7 +124,7 @@ class TestR1AllocateInsufficientBalance:
     def test_allocate_insufficient_balance_text_mode_exits_with_error_message(
         self, mock_ipc_cls, mock_socket
     ) -> None:
-        """text 모드: typed reject 응답이면 exit 1 로 끝난다(종료 코드만 단언)."""
+        """text 모드: typed reject면 ``Error: <code>: <message>`` 줄과 exit 1."""
         mock_client = AsyncMock()
         mock_client.send.return_value = _ipc_error_envelope(
             "TREASURY_INSUFFICIENT_BALANCE",
@@ -144,6 +144,10 @@ class TestR1AllocateInsufficientBalance:
         )
 
         assert result.exit_code == 1, result.output
+        assert (
+            "Error: TREASURY_INSUFFICIENT_BALANCE: treasury.allocate: 미할당 잔액 부족"
+            in result.output.splitlines()
+        ), result.output
 
 
 # ----------------------------------------------------------------------------

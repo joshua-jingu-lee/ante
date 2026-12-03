@@ -6,6 +6,7 @@ import logging
 import os
 import shlex
 import shutil
+import sys
 from pathlib import Path
 
 import click
@@ -79,6 +80,11 @@ def check_server_running() -> bool:
     return is_pid_running(pid, kill=os.kill)
 
 
+def _pip() -> str:
+    """지금 실행 중인 인터프리터를 셸 인용해 ``-m pip`` 명령 머리를 만든다."""
+    return f"{shlex.quote(sys.executable)} -m pip"
+
+
 def _manual_recovery_text(
     current: str,
     rolled_back: bool,
@@ -87,6 +93,8 @@ def _manual_recovery_text(
     snapshot_path: Path | None,
     backup_path: Path | None,
     db_path: Path,
+    *,
+    undecidable: bool = False,
 ) -> str:
     """마이그레이션 실패 뒤의 수동 복구 안내를 패키지·DB의 실제 결과대로 고른다."""
     head = (
@@ -100,7 +108,7 @@ def _manual_recovery_text(
             f"{unknown}) DB를 복원하지 않았습니다. "
             "서버가 멈춘 것을 확인한 뒤 수동 복구:"
         )
-    package_hint = [f"  pip install ante=={current}"]
+    package_hint = [f"  {_pip()} install ante=={current}"]
     if server_running and rolled_back:
         head = f"패키지는 이전 버전({current})으로 되돌렸습니다. {head}"
         package_hint = []
@@ -112,13 +120,16 @@ def _manual_recovery_text(
     db = shlex.quote(str(db_path))
     wal, shm = shlex.quote(f"{db_path}-wal"), shlex.quote(f"{db_path}-shm")
     snapshot_hint = (
-        [f"  pip install -r {shlex.quote(str(snapshot_path))}"] if snapshot_path else []
+        [f"  {_pip()} install -r {shlex.quote(str(snapshot_path))}"]
+        if snapshot_path
+        else []
     )
-    db_hint = (
-        [f"  rm -f {wal} {shm}", f"  cp {shlex.quote(str(backup_path))} {db}"]
-        if backup_path is not None
-        else [f"  rm -f {db} {wal} {shm}"]
-    )
+    if backup_path is not None:
+        db_hint = [f"  rm -f {wal} {shm}", f"  cp {shlex.quote(str(backup_path))} {db}"]
+    elif undecidable:
+        db_hint = [f"DB 경로를 판정할 수 없어 DB를 복원하지 않았습니다: {db_path}"]
+    else:
+        db_hint = [f"  rm -f {db} {wal} {shm}"]
     return "\n".join([head, *package_hint, *snapshot_hint, *db_hint])
 
 
@@ -277,18 +288,17 @@ def update(
         except Exception as exc:
             logger.debug("롤백 전 서버 실행 판정 실패", exc_info=True)
             server_running, unknown = True, exc
-        restore_from = None if server_running or absent else backup_path
+        restore_from = backup_path if existed and not server_running else None
         created_db = db_path if absent and not server_running else None
         rolled_back = rollback_update(
             current, restore_from, str(db_path), created_db=created_db
         )
-        if rolled_back and not server_running:
+        if rolled_back and not server_running and (existed or absent):
             if not fmt.is_json:
                 click.echo(f"롤백 완료: 이전 버전({current})으로 복원됨")
                 if snapshot_path:
-                    click.echo(
-                        f"의존성 복원: pip install -r {shlex.quote(str(snapshot_path))}"
-                    )
+                    snapshot = shlex.quote(str(snapshot_path))
+                    click.echo(f"의존성 복원: {_pip()} install -r {snapshot}")
             raise UpdateMigrationFailedError("마이그레이션 실패. 롤백 완료.")
         if not fmt.is_json:
             click.echo(
@@ -298,8 +308,9 @@ def update(
                     server_running,
                     unknown,
                     snapshot_path,
-                    None if absent else backup_path,
+                    backup_path if existed else None,
                     db_path,
+                    undecidable=not (existed or absent),
                 ),
                 err=True,
             )

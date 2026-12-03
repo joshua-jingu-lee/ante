@@ -1012,6 +1012,7 @@ class TestRollbackCreatedDb:
 
 
 _DELETE_LINE = "  rm -f {db} {db}-wal {db}-shm\n"
+_UNDECIDABLE = "DB 경로를 판정할 수 없어 DB를 복원하지 않았습니다: "
 
 
 class TestUpdateAbsentDbRollback:
@@ -1127,9 +1128,14 @@ class TestUpdateAbsentDbRollback:
 
     @pytest.mark.parametrize("mode", ["text", "json"])
     def test_delete_failure_is_rollback_failed(
-        self, split_runner: CliRunner, tmp_path: Path, mode: str
+        self,
+        split_runner: CliRunner,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mode: str,
     ) -> None:
         """본체 삭제가 실패하면 롤백 실패와 DB 삭제 안내로 끝난다."""
+        monkeypatch.setattr(sys, "executable", "/venv/bin/python")
         db = self._db(tmp_path)
         real_unlink = Path.unlink
 
@@ -1155,7 +1161,7 @@ class TestUpdateAbsentDbRollback:
             assert json.loads(result.stdout)["code"] == "UPDATE_ROLLBACK_FAILED"
             return
         assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
-        assert "  pip install ante==1.0.0\n" in result.stderr
+        assert "  /venv/bin/python -m pip install ante==1.0.0\n" in result.stderr
         assert _DELETE_LINE.format(db=db) in result.stderr
         assert "  cp " not in result.stderr
         assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
@@ -1200,13 +1206,15 @@ class TestUpdateAbsentDbRollback:
         assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
 
     @pytest.mark.parametrize("shape", ["broken_symlink", "parent_is_file"])
-    def test_undecidable_path_keeps_current_behavior(
+    def test_undecidable_path_leaves_db_untouched(
         self, split_runner: CliRunner, tmp_path: Path, shape: str
     ) -> None:
-        """판정할 수 없는 경로는 지우지 않고 지금처럼 백업 복원을 시도한다."""
+        """판정할 수 없는 경로는 복원도 삭제도 하지 않고 그 사실을 한 줄로 알린다."""
         if shape == "broken_symlink":
             db = self._db(tmp_path)
             db.symlink_to(tmp_path / "elsewhere" / "target.db")
+            for side in (f"{db}-wal", f"{db}-shm"):
+                Path(side).write_text("marker")
         else:
             (tmp_path / "db").write_text("a file, not a directory")
             db = tmp_path / "db" / "ante.db"
@@ -1215,16 +1223,83 @@ class TestUpdateAbsentDbRollback:
         assert result.exit_code == 1
         if shape == "broken_symlink":
             assert db.is_symlink()
+            assert Path(f"{db}-wal").read_text() == "marker"
+            assert Path(f"{db}-shm").read_text() == "marker"
         else:
             assert (tmp_path / "db").read_text() == "a file, not a directory"
         rollback = mocks["ante.update.executor.rollback_update"]
-        assert rollback.call_args[0][1] == db.parent / "ante.db.bak.v1.0.0"
+        assert rollback.call_args[0][1] is None
         assert rollback.call_args.kwargs.get("created_db") is None
         assert "자동 롤백 실패. 수동 복구 필요:" in result.stderr
-        assert f"  rm -f {db}-wal {db}-shm\n  cp {db}.bak.v1.0.0 {db}\n" in (
-            result.stderr
-        )
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert f"  rm -f {db}-wal" not in result.stderr
         assert _DELETE_LINE.format(db=db) not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+        assert "롤백 완료" not in result.stdout
+
+    @pytest.mark.parametrize("stale", [True, False], ids=["stale", "no_stale"])
+    @pytest.mark.parametrize("mode", ["text", "json"])
+    def test_broken_symlink_ignores_stale_backup(
+        self, split_runner: CliRunner, tmp_path: Path, mode: str, stale: bool
+    ) -> None:
+        """끊어진 링크면 같은 이름의 오래된 백업으로 링크 대상을 덮어쓰지 않는다."""
+        db = self._db(tmp_path)
+        (tmp_path / "elsewhere").mkdir()
+        target = tmp_path / "elsewhere" / "target.db"
+        db.symlink_to(target)
+        old = db.parent / "ante.db.bak.v1.0.0"
+        if stale:
+            old.write_text("STALE")
+        for side in (f"{db}-wal", f"{db}-shm"):
+            Path(side).write_text("marker")
+        result, mocks = self._invoke(
+            split_runner, db, ["--format", mode, "update", "-y"], create=False
+        )
+
+        assert result.exit_code == 1
+        assert not target.exists()
+        assert db.is_symlink()
+        assert (old.read_text() == "STALE") if stale else (not old.exists())
+        assert Path(f"{db}-wal").read_text() == "marker"
+        assert Path(f"{db}-shm").read_text() == "marker"
+        mocks["ante.db.backup.backup_db"].assert_not_called()
+        if mode == "json":
+            assert json.loads(result.stdout) == {
+                "status": "error",
+                "code": "UPDATE_ROLLBACK_FAILED",
+                "message": "마이그레이션 실패. 자동 롤백 실패.",
+            }
+            return
+        assert "롤백 완료" not in result.stdout
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
+
+    @pytest.mark.parametrize(
+        "second",
+        [True, PermissionError(13, "Permission denied", "run/ante.pid")],
+        ids=["running", "unknown"],
+    )
+    def test_undecidable_server_running_or_unknown(
+        self, split_runner: CliRunner, tmp_path: Path, second: object
+    ) -> None:
+        """판정할 수 없는 경로는 서버 실행 중·판정 불가에서도 새 한 줄을 낸다."""
+        db = self._db(tmp_path)
+        db.symlink_to(tmp_path / "elsewhere" / "target.db")
+        result, mocks = self._invoke(
+            split_runner, db, ["update", "-y"], server=[False, second], create=False
+        )
+
+        assert result.exit_code == 1
+        rollback = mocks["ante.update.executor.rollback_update"]
+        assert rollback.call_args[0][1] is None
+        assert rollback.call_args.kwargs.get("created_db") is None
+        assert "DB를 복원하지 않았습니다. " in result.stderr
+        assert f"{_UNDECIDABLE}{db}\n" in result.stderr
+        assert "  cp " not in result.stderr
+        assert _DELETE_LINE.format(db=db) not in result.stderr
+        assert "Error: UPDATE_ROLLBACK_FAILED" in result.stderr
 
     @pytest.mark.parametrize("server", [False, True], ids=["stopped", "running"])
     def test_existing_db_unchanged(
@@ -1256,6 +1331,8 @@ class TestUpdateAbsentDbRollback:
 
 
 _HEAD = "자동 롤백 실패. 수동 복구 필요:"
+_PY = "/venv/bin/python"
+_ODD_PYTHONS = ("/x/My venv/bin/python", "/x/it's/bin/python")
 _ODD_DIRS = (
     "/x/My Ante",
     "/x/설정",
@@ -1286,6 +1363,10 @@ def _commands(text: str) -> list[list[str]]:
 class TestManualRecoveryQuotesPaths:
     """Refs #3226 — 수동 복구 안내의 경로는 붙여 넣어도 한 인자로 남는다."""
 
+    @pytest.fixture(autouse=True)
+    def _python(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "executable", _PY)
+
     @staticmethod
     def _paths(base: str) -> tuple[str, str, str]:
         db = f"{base}/db/ante.db"
@@ -1311,12 +1392,29 @@ class TestManualRecoveryQuotesPaths:
             else [["rm", "-f", db, f"{db}-wal", f"{db}-shm"]]
         )
         expected = [
-            ["pip", "install", "ante==1.0.0"],
-            ["pip", "install", "-r", snap],
+            [_PY, "-m", "pip", "install", "ante==1.0.0"],
+            [_PY, "-m", "pip", "install", "-r", snap],
             *db_cmds,
         ]
         assert _commands(text) == expected
         assert text == "\n".join([_HEAD, *("  " + shlex.join(cmd) for cmd in expected)])
+
+    @pytest.mark.parametrize("python", _ODD_PYTHONS)
+    def test_interpreter_is_one_argument(
+        self, monkeypatch: pytest.MonkeyPatch, python: str
+    ) -> None:
+        """Refs #3239 — 패키지 줄 둘의 첫 인자는 인용한 인터프리터 경로 하나다."""
+        monkeypatch.setattr(sys, "executable", python)
+        db, bak, snap = self._paths("/x/My Ante")
+        text = _manual_recovery_text(
+            "1.0.0", False, False, None, Path(snap), Path(bak), Path(db)
+        )
+        lines = text.split("\n")
+        assert [shlex.split(line) for line in lines[1:3]] == [
+            [python, "-m", "pip", "install", "ante==1.0.0"],
+            [python, "-m", "pip", "install", "-r", snap],
+        ]
+        assert lines[1] == f"  {shlex.quote(python)} -m pip install ante==1.0.0"
 
     def test_space_path_literal(self) -> None:
         """공백이 든 경로는 작은따옴표로 감싼 꼴로 나온다."""
@@ -1326,8 +1424,8 @@ class TestManualRecoveryQuotesPaths:
         )
         assert text == (
             "자동 롤백 실패. 수동 복구 필요:\n"
-            "  pip install ante==1.0.0\n"
-            "  pip install -r '/x/My Ante/db/pip_freeze_v1.0.0.txt'\n"
+            f"  {_PY} -m pip install ante==1.0.0\n"
+            f"  {_PY} -m pip install -r '/x/My Ante/db/pip_freeze_v1.0.0.txt'\n"
             "  rm -f '/x/My Ante/db/ante.db-wal' '/x/My Ante/db/ante.db-shm'\n"
             "  cp '/x/My Ante/db/ante.db.bak.v1.0.0' '/x/My Ante/db/ante.db'"
         )
@@ -1338,9 +1436,21 @@ class TestManualRecoveryQuotesPaths:
         text = _manual_recovery_text("1.0.0", False, False, None, None, None, Path(db))
         assert text == (
             "자동 롤백 실패. 수동 복구 필요:\n"
-            "  pip install ante==1.0.0\n"
+            f"  {_PY} -m pip install ante==1.0.0\n"
             "  rm -f '/x/it'\"'\"'s/db/ante.db' '/x/it'\"'\"'s/db/ante.db-wal'"
             " '/x/it'\"'\"'s/db/ante.db-shm'"
+        )
+
+    def test_undecidable_line_replaces_db_commands(self) -> None:
+        """판정할 수 없으면 DB 명령 줄 대신 인용 없는 문장 한 줄을 낸다."""
+        db, _bak, _snap = self._paths("/x/My Ante")
+        text = _manual_recovery_text(
+            "1.0.0", False, False, None, None, None, Path(db), undecidable=True
+        )
+        assert text == (
+            "자동 롤백 실패. 수동 복구 필요:\n"
+            f"  {_PY} -m pip install ante==1.0.0\n"
+            "DB 경로를 판정할 수 없어 DB를 복원하지 않았습니다: /x/My Ante/db/ante.db"
         )
 
     def test_plain_ascii_path_unchanged(self) -> None:
@@ -1351,8 +1461,8 @@ class TestManualRecoveryQuotesPaths:
         )
         assert text == (
             "자동 롤백 실패. 수동 복구 필요:\n"
-            "  pip install ante==1.0.0\n"
-            "  pip install -r /home/u/.config/ante/db/pip_freeze_v1.0.0.txt\n"
+            f"  {_PY} -m pip install ante==1.0.0\n"
+            f"  {_PY} -m pip install -r /home/u/.config/ante/db/pip_freeze_v1.0.0.txt\n"
             "  rm -f /home/u/.config/ante/db/ante.db-wal"
             " /home/u/.config/ante/db/ante.db-shm\n"
             "  cp /home/u/.config/ante/db/ante.db.bak.v1.0.0"
@@ -1362,6 +1472,10 @@ class TestManualRecoveryQuotesPaths:
 
 class TestUpdateGuidanceQuotesPaths:
     """Refs #3226 — ``ante update``의 텍스트 안내는 공백·따옴표 경로를 인용한다."""
+
+    @pytest.fixture(autouse=True)
+    def _python(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "executable", _PY)
 
     @pytest.fixture()
     def split_runner(self, runner: CliRunner) -> CliRunner:
@@ -1422,8 +1536,8 @@ class TestUpdateGuidanceQuotesPaths:
         assert result.exit_code == 1
         guide = result.stderr[result.stderr.index(_HEAD) :].split("\nError:")[0]
         assert _commands(guide.rstrip("\n")) == [
-            ["pip", "install", "ante==1.0.0"],
-            ["pip", "install", "-r", str(snap)],
+            [_PY, "-m", "pip", "install", "ante==1.0.0"],
+            [_PY, "-m", "pip", "install", "-r", str(snap)],
             ["rm", "-f", f"{db}-wal", f"{db}-shm"],
             ["cp", str(backup), str(db)],
         ]
@@ -1442,10 +1556,40 @@ class TestUpdateGuidanceQuotesPaths:
         lines = [ln for ln in result.stdout.splitlines() if ln.startswith(prefix)]
         assert len(lines) == 1
         assert shlex.split(lines[0][len(prefix) :]) == [
+            _PY,
+            "-m",
             "pip",
             "install",
             "-r",
             str(snap),
+        ]
+
+    @pytest.mark.parametrize("python", _ODD_PYTHONS)
+    def test_interpreter_is_one_argument(
+        self,
+        split_runner: CliRunner,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        python: str,
+    ) -> None:
+        """Refs #3239 — CLI 안내 세 줄의 첫 인자는 인용한 인터프리터 경로 하나다."""
+        monkeypatch.setattr(sys, "executable", python)
+        failed, _db, _backup, snap = self._invoke(
+            split_runner, tmp_path / "failed", ["update", "-y"], copy_fails=True
+        )
+        done, _db, _backup, done_snap = self._invoke(
+            split_runner, tmp_path / "done", ["update", "-y"], copy_fails=False
+        )
+
+        guide = failed.stderr[failed.stderr.index(_HEAD) :].split("\nError:")[0]
+        assert _commands(guide.rstrip("\n"))[:2] == [
+            [python, "-m", "pip", "install", "ante==1.0.0"],
+            [python, "-m", "pip", "install", "-r", str(snap)],
+        ]
+        prefix = "의존성 복원: "
+        lines = [ln for ln in done.stdout.splitlines() if ln.startswith(prefix)]
+        assert [shlex.split(ln[len(prefix) :]) for ln in lines] == [
+            [python, "-m", "pip", "install", "-r", str(done_snap)]
         ]
 
     @pytest.mark.parametrize("copy_fails", [True, False])

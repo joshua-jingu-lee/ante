@@ -19,12 +19,14 @@ from tests.conftest import DEFAULT_MANUAL_CLOCK_AT, ManualClock
 
 # ── Fixtures ──────────────────────────────────────
 
+_CLOSED_API_BASE = "http://127.0.0.1:9/botTEST"
+
 
 @pytest.fixture
 def adapter():
-    """TelegramAdapter mock."""
+    """TelegramAdapter mock — 대체가 빠져도 닫힌 로컬 주소로만 나간다."""
     mock = MagicMock()
-    mock._api_base = "https://api.telegram.org/botTEST"
+    mock._api_base = _CLOSED_API_BASE
     return mock
 
 
@@ -736,6 +738,163 @@ class TestConfirmation:
         bot_manager.stop_bot.assert_not_called()
         receiver._reply.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("bot_status", "expected"),
+        [
+            (None, "봇을 찾을 수 없습니다: bot-9"),
+            ("stopped", "이미 중지된 봇입니다: bot-9"),
+        ],
+    )
+    async def test_stop_of_idle_bot_keeps_pending_halt(
+        self, receiver, account_service, bot_manager, bot_status, expected
+    ):
+        """halt 대기 뒤 없는·멈춘 봇의 stop이 와도 confirm은 halt를 실행한다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        receiver._reply = AsyncMock()
+        await receiver._execute("halt", ["점검"], 12345, 100)
+        if bot_status is None:
+            bot_manager.get_bot.return_value = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus(bot_status)
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == expected
+        assert receiver._pending_confirm[12345][:2] == ("halt", ["점검"])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "\U0001f6a8 전체 거래가 중지되었습니다.\n"
+            "사유: 점검\n"
+            "해제하려면 /clear_halt 를 입력하세요."
+        )
+        account_service.suspend_all.assert_called_once_with(
+            reason="점검", suspended_by="telegram"
+        )
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    async def test_stop_of_missing_bot_keeps_pending_clear_halt(
+        self, receiver, account_service, bot_manager
+    ):
+        """clear_halt 대기 뒤 없는 봇의 stop이 와도 confirm은 해제한다 (#3244)."""
+        from ante.account.models import AccountStatus
+
+        account_service.list.return_value = [
+            SimpleNamespace(account_id="test", status=AccountStatus.SUSPENDED)
+        ]
+        receiver._reply = AsyncMock()
+        await receiver._execute("clear_halt", [], 12345, 100)
+        bot_manager.get_bot.return_value = None
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == "봇을 찾을 수 없습니다: bot-9"
+        assert receiver._pending_confirm[12345][:2] == ("clear_halt", [])
+        result = await receiver._handle_confirm(12345, 100)
+        await receiver._jobs.join()
+        assert result == (
+            "✅ 전역 정지가 해제되었습니다.\n"
+            "계좌 상태만 ACTIVE로 복구되며 봇은 자동 재시작되지 않습니다."
+        )
+        account_service.activate_all.assert_called_once_with(activated_by="telegram")
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    @pytest.mark.parametrize("other_status", [None, "stopped"])
+    async def test_stop_of_idle_bot_keeps_pending_stop_of_running_bot(
+        self, receiver, bot_manager, other_status
+    ):
+        """봇 A의 stop 대기 뒤 없는·멈춘 봇 B의 stop이 와도 A를 멈춘다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        running = _make_running_bot("bot-1")
+        idle = None
+        if other_status is not None:
+            idle = _make_running_bot("bot-9")
+            idle.status = BotStatus(other_status)
+        bot_manager.get_bot.side_effect = lambda bot_id: {
+            "bot-1": running,
+            "bot-9": idle,
+        }.get(bot_id)
+        receiver._reply = AsyncMock()
+        await receiver._execute("stop", ["bot-1"], 12345, 100)
+
+        reply = await receiver._execute("stop", ["bot-9"], 12345, 100)
+
+        assert reply == (
+            "봇을 찾을 수 없습니다: bot-9"
+            if other_status is None
+            else "이미 중지된 봇입니다: bot-9"
+        )
+        assert receiver._pending_confirm[12345][:2] == ("stop", ["bot-1"])
+        assert await receiver._handle_confirm(12345, 100) == ""
+        await receiver._jobs.join()
+        chat_id, result = receiver._reply.call_args.args
+        assert chat_id == 100
+        assert "실행 중 → 중지됨" in result
+        bot_manager.stop_bot.assert_called_once_with(
+            "bot-1", suppress_notification=True
+        )
+
+    @pytest.mark.parametrize(
+        "case",
+        ["missing", "created", "stopping", "stopped", "error", "deleted", "no_manager"],
+    )
+    async def test_stop_of_idle_bot_replies_without_pending(
+        self, receiver, bot_manager, case
+    ):
+        """없는·실행 중이 아닌 봇·관리자 미연결은 대기 없이 회신한다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        if case == "missing":
+            bot_manager.get_bot.return_value = None
+        elif case == "no_manager":
+            receiver._bot_manager = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus(case)
+        expected = await receiver._cmd_stop(["bot-1"])
+        receiver._reply = AsyncMock()
+
+        reply = await receiver._execute("stop", ["bot-1"], 12345, 100)
+
+        assert reply == expected
+        assert reply != (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
+        assert 12345 not in receiver._pending_confirm
+        bot_manager.stop_bot.assert_not_called()
+        receiver._reply.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ("stopped", "이미 중지된 봇입니다: bot-1"),
+            ("missing", "봇을 찾을 수 없습니다: bot-1"),
+        ],
+    )
+    async def test_confirm_rechecks_bot_after_pending(
+        self, receiver, bot_manager, change, expected
+    ):
+        """대기 뒤 봇이 멈추거나 사라지면 confirm이 그 회신으로 끝난다 (#3244)."""
+        from ante.bot.config import BotStatus
+
+        receiver._reply = AsyncMock()
+        assert await receiver._execute("stop", ["bot-1"], 12345, 100) == (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
+        if change == "missing":
+            bot_manager.get_bot.return_value = None
+        else:
+            bot_manager.get_bot.return_value.status = BotStatus.STOPPED
+
+        assert await receiver._handle_confirm(12345, 100) == ""
+        await receiver._jobs.join()
+
+        receiver._reply.assert_called_once_with(100, expected)
+        bot_manager.stop_bot.assert_not_called()
+
     async def test_confirm_executes_halt(self, receiver, account_service):
         """confirm으로 halt가 실행된다."""
         # 먼저 halt 요청
@@ -1010,11 +1169,11 @@ _SECRET = "SECRET-CAUSE-3012"
 
 
 class _FakeResponse:
-    def __init__(self, data: dict | None = None) -> None:
-        self.status = 200
+    def __init__(self, data: object = None, status: int = 200) -> None:
+        self.status = status
         self._data = data
 
-    async def json(self) -> dict | None:
+    async def json(self, **_: object) -> object:
         return self._data
 
     async def __aenter__(self) -> _FakeResponse:
@@ -1025,13 +1184,24 @@ class _FakeResponse:
 
 
 class _FakeTelegramSession:
-    """첫 getUpdates에 묶음을, 두 번째에 빈 결과를 주고 루프를 멈추는 가짜 세션."""
+    """getUpdates마다 ``responses``를 차례로 주고 마지막 응답에서 루프를 멈춘다.
 
-    def __init__(self, receiver: TelegramCommandReceiver, batch: list) -> None:
+    응답의 꼴: 리스트 = ``{"ok": True, "result": 리스트}``, dict = 200 본문,
+    int = 그 상태 코드, 예외 = 그 예외를 낸다.
+    기본은 ``[[], batch, []]``(기동 때의 첫 호출은 빈 결과).
+    """
+
+    def __init__(
+        self,
+        receiver: TelegramCommandReceiver,
+        batch: list | None = None,
+        responses: list | None = None,
+    ) -> None:
         self._receiver = receiver
-        self._batch = batch
+        self._responses = list(responses if responses is not None else [[], batch, []])
         self.get_params: list[dict] = []
         self.posts: list[tuple[str, dict]] = []
+        self.fail_posts = False
 
     async def __aenter__(self) -> _FakeTelegramSession:
         return self
@@ -1041,13 +1211,21 @@ class _FakeTelegramSession:
 
     def get(self, url: str, params: dict | None = None, timeout: object = None):
         self.get_params.append(dict(params or {}))
-        if len(self.get_params) == 1:
-            return _FakeResponse({"ok": True, "result": self._batch})
-        self._receiver._running = False
-        return _FakeResponse({"ok": True, "result": []})
+        if len(self._responses) <= 1:
+            self._receiver._running = False
+        response = self._responses.pop(0) if self._responses else []
+        if isinstance(response, BaseException):
+            raise response
+        if isinstance(response, int):
+            return _FakeResponse({"ok": False}, status=response)
+        if isinstance(response, dict):
+            return _FakeResponse(response)
+        return _FakeResponse({"ok": True, "result": response})
 
     def post(self, url: str, json: dict | None = None):
         self.posts.append((url.rsplit("/", 1)[-1], dict(json or {})))
+        if self.fail_posts:
+            raise RuntimeError("post failed")
         return _FakeResponse({"ok": True})
 
     def sent(self, method: str = "sendMessage") -> list[dict]:
@@ -1068,8 +1246,10 @@ class TestPollingBatchIsolation:
     async def poll_receiver(self, bot_manager, treasury_manager, account_service):
         from ante.notification.telegram import TelegramAdapter
 
+        telegram_adapter = TelegramAdapter(bot_token="TEST", chat_id="0")
+        telegram_adapter._api_base = _CLOSED_API_BASE
         r = TelegramCommandReceiver(
-            adapter=TelegramAdapter(bot_token="TEST", chat_id="0"),
+            adapter=telegram_adapter,
             allowed_user_ids=[12345, 67890],
             polling_interval=0,
             confirm_timeout=30.0,
@@ -1163,7 +1343,7 @@ class TestPollingBatchIsolation:
             [_msg(7, 12345, 100, "/bots"), _msg(8, 12345, 100, "/help")],
         )
 
-        assert [p["offset"] for p in session.get_params] == [0, 9]
+        assert [p["offset"] for p in session.get_params] == [0, 0, 9]
         assert handled == [7, 8]
         assert len(session.sent()) == 2
 
@@ -1301,6 +1481,299 @@ class TestPollingBatchIsolation:
         assert poll_receiver._task is None
         assert calls == [1]
         assert session.sent() == []
+
+
+# ── 기동 때 쌓인 업데이트 (#3247) ──────────────────
+
+
+_BACKLOG_CHAT_ID = "777"
+_SENT_HOURS_AGO = 1_700_000_000
+
+
+def _backlog_notice(count: int) -> str:
+    return (
+        f"ℹ️ 기동 전에 받은 메시지·버튼 입력 등 {count}건은 실행하지 않았습니다 — "
+        "필요하면 /status로 상태를 확인하고 다시 보내 주세요"
+    )
+
+
+def _old_msg(update_id: int, text: str, user_id: int = 12345) -> dict:
+    """몇 시간 전에 보낸(``date``가 과거인) 허용 사용자의 메시지."""
+    update = _msg(update_id, user_id, 100, text)
+    update["message"]["date"] = _SENT_HOURS_AGO + update_id
+    return update
+
+
+def _approve_callback(update_id: int) -> dict:
+    return {
+        "update_id": update_id,
+        "callback_query": {
+            "id": f"cb{update_id}",
+            "from": {"id": 12345},
+            "message": {"chat": {"id": 100}, "date": _SENT_HOURS_AGO},
+            "data": "approve:apr-1",
+        },
+    }
+
+
+def _suspend(account_service) -> None:
+    from ante.account.models import AccountStatus
+
+    account_service.list.return_value = [
+        SimpleNamespace(account_id="test", status=AccountStatus.SUSPENDED)
+    ]
+
+
+class TestStartupBacklog:
+    """기동 때 텔레그램에 쌓여 있던 업데이트는 실행하지 않고 버린다 (#3247)."""
+
+    @pytest.fixture
+    def approval_service(self):
+        mock = MagicMock()
+        mock.approve = AsyncMock(
+            return_value=SimpleNamespace(status="approved", title="t", history=[])
+        )
+        mock.reject = AsyncMock()
+        return mock
+
+    @pytest.fixture
+    async def make_receiver(self, bot_manager, account_service, approval_service):
+        from ante.notification.telegram import TelegramAdapter
+
+        made: list[TelegramCommandReceiver] = []
+
+        def _make() -> TelegramCommandReceiver:
+            telegram_adapter = TelegramAdapter(
+                bot_token="TEST", chat_id=_BACKLOG_CHAT_ID
+            )
+            telegram_adapter._api_base = _CLOSED_API_BASE
+            r = TelegramCommandReceiver(
+                adapter=telegram_adapter,
+                allowed_user_ids=[12345],
+                polling_interval=0,
+                confirm_timeout=30.0,
+                bot_manager=bot_manager,
+                account_service=account_service,
+                approval_service=approval_service,
+            )
+            made.append(r)
+            return r
+
+        yield _make
+        for r in made:
+            await r.stop()
+
+    async def _run(
+        self, receiver: TelegramCommandReceiver, responses: list
+    ) -> _FakeTelegramSession:
+        session = _FakeTelegramSession(receiver, responses=responses)
+        receiver._running = True
+        with patch("aiohttp.ClientSession", return_value=session):
+            await asyncio.wait_for(receiver._poll_loop(), timeout=5)
+            await asyncio.wait_for(receiver._jobs.join(), timeout=5)
+        return session
+
+    async def test_old_clear_halt_confirm_does_not_lift_halt(
+        self, make_receiver, account_service
+    ):
+        """몇 시간 전의 [/clear_halt, /confirm]은 정지를 풀지 않는다."""
+        _suspend(account_service)
+        batch = [_old_msg(1, "/clear_halt"), _old_msg(2, "/confirm")]
+        session = await self._run(make_receiver(), [batch, []])
+
+        account_service.activate_all.assert_not_awaited()
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(2)]
+
+    async def test_old_halt_confirm_does_not_suspend(
+        self, make_receiver, account_service
+    ):
+        """몇 시간 전의 [/halt, /confirm]은 전체 정지를 실행하지 않는다."""
+        batch = [_old_msg(1, "/halt"), _old_msg(2, "/confirm")]
+        session = await self._run(make_receiver(), [batch, []])
+
+        account_service.suspend_all.assert_not_awaited()
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(2)]
+
+    async def test_old_stop_confirm_does_not_stop_bot(self, make_receiver, bot_manager):
+        """몇 시간 전의 [/stop bot-1, /confirm]은 봇을 멈추지 않는다."""
+        batch = [_old_msg(1, "/stop bot-1"), _old_msg(2, "/confirm")]
+        session = await self._run(make_receiver(), [batch, []])
+
+        bot_manager.stop_bot.assert_not_awaited()
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(2)]
+
+    async def test_old_approve_callback_is_not_resolved(
+        self, make_receiver, approval_service
+    ):
+        """버린 결재 [승인] 버튼 입력은 결재 서비스를 부르지 않고 응답도 없다."""
+        session = await self._run(make_receiver(), [[_approve_callback(1)], []])
+
+        approval_service.approve.assert_not_awaited()
+        approval_service.reject.assert_not_awaited()
+        assert session.sent("answerCallbackQuery") == []
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(1)]
+
+    async def test_discarded_updates_are_confirmed_by_offset(self, make_receiver):
+        """비움은 timeout 0으로 받고, 버린 것의 다음 offset으로 받았다고 확인한다."""
+        batch = [_old_msg(5, "/help"), _old_msg(6, "/help"), _old_msg(7, "/help")]
+        session = await self._run(make_receiver(), [batch, [], []])
+
+        assert session.get_params[0] == {"offset": 0, "timeout": 0}
+        assert session.get_params[1] == {"offset": 8, "timeout": 0}
+        assert session.get_params[2]["offset"] == 8
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(3)]
+
+    async def test_restart_does_not_rerun_unconfirmed_last_batch(
+        self, make_receiver, account_service
+    ):
+        """처리 뒤 다음 폴링 전에 멈춘 묶음은 재기동한 수신기가 다시 실행하지 않는다."""
+        _suspend(account_service)
+        batch = [_old_msg(1, "/clear_halt"), _old_msg(2, "/confirm")]
+
+        first = await self._run(make_receiver(), [[], batch])
+        assert account_service.activate_all.await_count == 1
+        assert [p["offset"] for p in first.get_params] == [0, 0]
+
+        second = await self._run(make_receiver(), [batch, []])
+
+        assert account_service.activate_all.await_count == 1
+        assert [p["text"] for p in second.sent()] == [_backlog_notice(2)]
+
+    async def test_notice_goes_once_to_adapter_chat(self, make_receiver):
+        """버린 것이 있으면 어댑터의 chat에 건수를 정확히 한 번 알린다."""
+        batch = [_old_msg(1, "/help"), _old_msg(2, "hello"), _approve_callback(3)]
+        session = await self._run(make_receiver(), [batch, [], []])
+
+        sent = session.sent()
+        assert sent == [{"chat_id": _BACKLOG_CHAT_ID, "text": _backlog_notice(3)}]
+
+    async def test_no_notice_when_nothing_discarded(self, make_receiver):
+        """버린 것이 없으면 알리지 않는다."""
+        session = await self._run(make_receiver(), [[], []])
+
+        assert session.sent() == []
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            500,
+            RuntimeError("network down"),
+            {"ok": False, "description": "Conflict"},
+            {"ok": True},
+            {"ok": True, "result": "not-a-list"},
+        ],
+        ids=["status-500", "exception", "ok-false", "ok-no-result", "result-not-list"],
+    )
+    async def test_failed_discard_retries_and_drops_what_follows(
+        self, make_receiver, account_service, failure
+    ):
+        """비움이 실패하면 다시 비우고, 그 뒤에 받은 것도 실행하지 않는다."""
+        _suspend(account_service)
+        batch = [_old_msg(1, "/clear_halt"), _old_msg(2, "/confirm")]
+        session = await self._run(make_receiver(), [failure, batch, [], []])
+
+        account_service.activate_all.assert_not_awaited()
+        assert [p["timeout"] for p in session.get_params[:3]] == [0, 0, 0]
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(2)]
+
+    async def test_failures_between_batches_add_up(
+        self, make_receiver, account_service
+    ):
+        """실패 사이에 받은 묶음은 모두 버리고 건수를 합친다."""
+        _suspend(account_service)
+        session = await self._run(
+            make_receiver(),
+            [
+                500,
+                [_old_msg(1, "/clear_halt")],
+                RuntimeError("network down"),
+                {"ok": False},
+                [_old_msg(2, "/confirm")],
+                {"ok": True},
+                [],
+                [],
+            ],
+        )
+
+        account_service.activate_all.assert_not_awaited()
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(2)]
+
+    async def test_backlog_over_one_fetch_is_dropped_entirely(
+        self, make_receiver, account_service
+    ):
+        """한 번에 다 못 받는 백로그(100건 + 30건)를 모두 버리고 건수를 합친다."""
+        _suspend(account_service)
+        first = [_old_msg(i, "/help") for i in range(1, 101)]
+        second = [_old_msg(101, "/clear_halt"), _old_msg(102, "/confirm")] + [
+            _old_msg(i, "/help") for i in range(103, 131)
+        ]
+        session = await self._run(make_receiver(), [first, second, [], []])
+
+        account_service.activate_all.assert_not_awaited()
+        assert [p["offset"] for p in session.get_params] == [0, 101, 131, 131]
+        assert [p["text"] for p in session.sent()] == [_backlog_notice(130)]
+
+    async def test_notice_failure_does_not_block_receiving(
+        self, make_receiver, account_service
+    ):
+        """알림 전송이 실패해도 기동 뒤의 명령은 처리된다."""
+        receiver = make_receiver()
+        session = _FakeTelegramSession(
+            receiver,
+            responses=[
+                [_old_msg(1, "/help")],
+                [],
+                [_msg(2, 12345, 100, "/halt"), _msg(3, 12345, 100, "/confirm")],
+                [],
+            ],
+        )
+        session.fail_posts = True
+        receiver._running = True
+        with patch("aiohttp.ClientSession", return_value=session):
+            await asyncio.wait_for(receiver._poll_loop(), timeout=5)
+
+        account_service.suspend_all.assert_awaited_once()
+        assert session.sent()[0]["text"] == _backlog_notice(1)
+
+    async def test_stop_during_discard_runs_nothing(
+        self, make_receiver, account_service
+    ):
+        """비움이 실패를 거듭하는 사이 stop()하면 아무것도 실행하지 않고 끝난다."""
+        _suspend(account_service)
+        receiver = make_receiver()
+        receiver._polling_interval = 0.001
+        batch = [_old_msg(1, "/clear_halt"), _old_msg(2, "/confirm")]
+        session = _FakeTelegramSession(
+            receiver, responses=[batch] + [500] * 100_000 + [[]]
+        )
+        with patch("aiohttp.ClientSession", return_value=session):
+            receiver.start()
+            for _ in range(500):
+                if len(session.get_params) >= 3:
+                    break
+                await asyncio.sleep(0.001)
+            await asyncio.wait_for(receiver.stop(), timeout=5)
+
+        assert len(session.get_params) >= 3
+        assert receiver._task is None
+        account_service.activate_all.assert_not_awaited()
+        assert session.sent() == []
+
+    @pytest.mark.parametrize(
+        ("command", "method", "suspended"),
+        [("/halt", "suspend_all", False), ("/clear_halt", "activate_all", True)],
+    )
+    async def test_commands_after_startup_still_run(
+        self, make_receiver, account_service, command, method, suspended
+    ):
+        """대조군: 비움 뒤에 받은 [위험 명령, /confirm]은 지금처럼 실행된다."""
+        if suspended:
+            _suspend(account_service)
+        batch = [_msg(1, 12345, 100, command), _msg(2, 12345, 100, "/confirm")]
+        session = await self._run(make_receiver(), [[], batch, []])
+
+        getattr(account_service, method).assert_awaited_once()
+        assert all("기동 전에 받은" not in p["text"] for p in session.sent())
 
 
 # ── 통합 흐름 ─────────────────────────────────────

@@ -883,4 +883,7 @@ ante update [--check] [--version <version>] [--yes]
   복원하지 않고, 마이그레이션이 만든 DB 파일과 `-wal`·`-shm`을 지운다. 패키지를 되돌리고 지우기도
   성공하면 `UPDATE_MIGRATION_FAILED`, 아니면 `UPDATE_ROLLBACK_FAILED`로 끝난다. 서버가 실행 중이거나
   실행 여부를 확인할 수 없으면 지우지 않는다.
+- 업데이트 명령이 DB를 백업하지 않았고 DB 경로에 아무것도 없음도 확인하지 못했으면(끊어진 심볼릭 링크 등)
+  롤백은 DB를 복원하지도 지우지도 않고 — 같은 이름의 백업 파일이 남아 있어도 — `UPDATE_ROLLBACK_FAILED`로
+  끝난다. 텍스트 출력의 수동 복구 안내는 DB 복사·삭제 줄 대신 DB를 복원하지 않았다는 한 줄을 낸다.
 - prompt 기반 확인 경로(`click.confirm`)는 제거되었다. 모든 확인은 옵션으로 명시한다.
