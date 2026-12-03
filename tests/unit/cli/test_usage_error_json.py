@@ -6,8 +6,9 @@
     ``BadArgumentUsage``, ``NoSuchOption``) 를 발화하는데, click 기본 동작은
     stderr 에 ``Usage: ... Error: Missing argument 'VALUE'.`` 텍스트를 출력하고
     exit 2 로 종료한다. 이는 비대화형 CLI 입력 계약 (스펙
-    ``docs/specs/cli/02-design-decisions.md:78-81``) 의 JSON envelope + exit 1
-    요구와 어긋난다.
+    ``docs/specs/cli/02-design-decisions.md``
+    §비대화형 입력 계약 (CLI Non-Interactive Input Contract) — 누락 입력 처리)
+    의 JSON envelope + exit 1 요구와 어긋난다.
 
     fix: :meth:`AuthenticatedGroup.main` 오버라이드가 raw args 토큰열에서
     ``--format`` 마지막 값을 sniff 해 json 일 때 ``standalone_mode=False`` 로
@@ -30,7 +31,9 @@ SSOT 참조:
     - ``src/ante/cli/middleware.py`` (:class:`AuthenticatedGroup`,
       ``main`` override + ``_sniff_output_format``)
     - ``src/ante/cli/formatter.py`` (:meth:`OutputFormatter.error`)
-    - ``docs/specs/cli/02-design-decisions.md:78-81`` (JSON envelope + exit 1 계약)
+    - ``docs/specs/cli/02-design-decisions.md``
+      §비대화형 입력 계약 (CLI Non-Interactive Input Contract) — 누락 입력 처리
+      (JSON envelope + exit 1 계약)
 """
 
 from __future__ import annotations
@@ -123,7 +126,11 @@ class TestMissingArgument:
     def test_missing_argument_json_mode_emits_envelope_and_exits_1(
         self, runner: CliRunner
     ) -> None:
-        """JSON 모드: stdout JSON envelope + exit 1 (스펙 02-design-decisions.md:78)."""
+        """JSON 모드: stdout JSON envelope + exit 1.
+
+        스펙: ``docs/specs/cli/02-design-decisions.md``
+        §비대화형 입력 계약 (CLI Non-Interactive Input Contract) — 누락 입력 처리.
+        """
         result = runner.invoke(
             cli,
             [

@@ -117,6 +117,8 @@ def rollback_update(
         target = Path(db_path) if db_path else Path("db/ante.db")
         try:
             if backup_path.exists():
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{target}{suffix}").unlink(missing_ok=True)
                 shutil.copy2(str(backup_path), str(target))
                 logger.info("DB 복원 완료: %s → %s", backup_path, target)
             else:
