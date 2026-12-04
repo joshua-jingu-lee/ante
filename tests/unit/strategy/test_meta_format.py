@@ -20,7 +20,7 @@ import pytest
 from ante.backtest.service import BacktestService
 from ante.core import Database
 from ante.strategy.loader import StrategyLoader
-from ante.strategy.validator import StrategyValidator
+from ante.strategy.validator import StrategyValidator, meta_format_errors
 from tests.unit.strategy.test_validator_deep_nesting import _TOO_DEEP, _deep_file
 from tests.unit.test_strategy_registered_copy import _cli, _store, _submit
 from tests.unit.test_strategy_store import (
@@ -96,7 +96,7 @@ _GOOD = [
 
 
 def _check(path: Path) -> Any:
-    return StrategyValidator().validate(path, check_meta_format=True)
+    return StrategyValidator(check_meta_format=True).validate(path)
 
 
 class TestValidatorStatic:
@@ -167,9 +167,7 @@ class TestValidatorStatic:
 
     def test_read_and_validate_takes_the_keyword(self, tmp_path):
         path = _write(tmp_path, _source(_kw("a/b")))
-        result, text = StrategyValidator().read_and_validate(
-            path, check_meta_format=True
-        )
+        result, text = StrategyValidator(check_meta_format=True).read_and_validate(path)
         assert (result.valid, result.errors, text) == (False, [_NAME_ERROR], "")
 
     def test_existing_failures_keep_their_place(self, tmp_path):
@@ -189,25 +187,25 @@ class TestValidatorStatic:
 class TestMetaFormatErrors:
     @pytest.mark.parametrize(("name", "version"), _GOOD)
     def test_accepts(self, name, version):
-        assert StrategyValidator().meta_format_errors(name, version) == []
+        assert meta_format_errors(name, version) == []
 
     @pytest.mark.parametrize("name", _BAD_NAMES)
     def test_rejects_names(self, name):
-        errors = StrategyValidator().meta_format_errors(name, "1.0.0")
+        errors = meta_format_errors(name, "1.0.0")
         assert errors == [_NAME_ERROR]
 
     @pytest.mark.parametrize("version", _BAD_VERSIONS)
     def test_rejects_versions(self, version):
-        errors = StrategyValidator().meta_format_errors("probe", version)
+        errors = meta_format_errors("probe", version)
         assert errors == [_VERSION_ERROR]
 
     def test_the_string_type_is_strict(self):
         class Text(str):
             pass
 
-        errors = StrategyValidator().meta_format_errors(Text("probe"), Text("1.0"))
+        errors = meta_format_errors(Text("probe"), Text("1.0"))
         assert errors == [_NAME_ERROR, _VERSION_ERROR]
-        assert StrategyValidator().meta_format_errors(None, 1) == [
+        assert meta_format_errors(None, 1) == [
             _NAME_ERROR,
             _VERSION_ERROR,
         ]
@@ -269,7 +267,7 @@ class TestCliSubmit:
         body = (
             "    def __init__(self, ctx):\n"
             "        super().__init__(ctx)\n"
-            '        self.meta.name = "a" + "/b"\n'
+            '        object.__setattr__(self.meta, "name", "a" + "/b")\n'
         )
         path = _write(tmp_path, _source(_kw("probe"), body=body))
         assert _check(path).valid
@@ -278,7 +276,7 @@ class TestCliSubmit:
     def test_checks_the_value_right_before_registering_after_the_risks(self, tmp_path):
         body = (
             "    def get_risks(self):\n"
-            '        self.meta.version = "1" + "/x"\n'
+            '        object.__setattr__(self.meta, "version", "1" + "/x")\n'
             "        return []\n"
         )
         path = _write(tmp_path, _source(_kw("probe"), body=body))
@@ -375,9 +373,11 @@ class TestBacktestResultFile:
             result, data = await _backtest(tmp_path, _source(args))
         assert result.result_path == ""
         assert _json_files(tmp_path) == []
-        warnings = [r.getMessage() for r in caplog.records]
-        assert any("artifact 저장 실패" in m for m in warnings)
-        assert all("probe" not in m and "abs" not in m for m in warnings)
+        warnings = [
+            r.getMessage() for r in caplog.records if "artifact 저장" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert all(token not in warnings[0] for token in ("probe", "abs", "/", "q_v"))
 
     async def test_an_unwritable_name_is_skipped_without_an_exception(self, tmp_path):
         result, data = await _backtest(tmp_path, _source(_kw("a\x00b")))
@@ -421,7 +421,7 @@ class TestRepositoryStrategiesPass:
         result = _check(path)
         assert (result.valid, result.errors) == (True, [])
         meta = StrategyLoader.load(path).meta
-        assert StrategyValidator().meta_format_errors(meta.name, meta.version) == []
+        assert meta_format_errors(meta.name, meta.version) == []
 
 
 def _meta_constants(tree: ast.AST) -> list[tuple[str, object]]:
@@ -486,11 +486,10 @@ def _census() -> list[tuple[str, str, object]]:
 def test_repository_meta_constants_pass():
     rows = _census()
     assert len(rows) >= 200
-    validator = StrategyValidator()
     bad = [
         row
         for row in rows
-        if validator.meta_format_errors(
+        if meta_format_errors(
             row[2] if row[1] == "name" else "probe",
             row[2] if row[1] == "version" else "1",
         )

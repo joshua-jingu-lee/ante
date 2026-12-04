@@ -45,6 +45,7 @@ from ante.strategy.exceptions import (
 )
 from ante.strategy.registry import StrategyStatus
 from ante.strategy.store import discard_copy, store_root, write_copy
+from ante.strategy.validator import meta_format_errors
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -92,7 +93,7 @@ def validate(ctx: click.Context, path: str) -> CommandResult:
     """전략 파일 정적 검증 (AST 기반)."""
     from ante.strategy.validator import StrategyValidator
 
-    validator = StrategyValidator()
+    validator = StrategyValidator(check_meta_format=True)
     result = validator.validate(Path(path))
 
     data = {
@@ -133,7 +134,9 @@ def submit(ctx: click.Context, path: str) -> CommandResult:
         raise with_cli_details(CliStrategyError(str(e)), {"stage": "register"}) from e
     stage = {"writing": False, "done": False}
     try:
-        return _submit_copy(ctx, path, copy, stage, StrategyValidator())
+        return _submit_copy(
+            ctx, path, copy, stage, StrategyValidator(check_meta_format=True)
+        )
     except BaseException as e:
         if not stage["done"] and (isinstance(e, Exception) or not stage["writing"]):
             discard_copy(copy)
@@ -195,6 +198,10 @@ def _submit_copy(
         risks = instance.get_risks()
     except Exception:
         pass
+
+    format_errors = meta_format_errors(meta.name, meta.version)
+    if format_errors:
+        _raise_validation_failed(path, format_errors)
 
     async def _register() -> dict[str, Any]:
         async with _create_registry(ctx=ctx) as (registry, _):
