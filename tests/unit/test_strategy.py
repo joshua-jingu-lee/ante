@@ -1604,6 +1604,54 @@ class TestStrategyLoaderReadsValidatedText:
         assert last.line == "raise ValueError('boom')"
 
 
+class TestStrategyLoaderGivenSource:
+    """로더가 넘겨받은 텍스트를 그 경로의 이름으로 컴파일한다."""
+
+    _RAISING = (
+        _VALUE_SOURCE.format(value="{value}")
+        + "\n    def boom(self):\n        raise ValueError('boom')\n"
+    )
+
+    def test_given_text_runs_with_the_same_module_identity(self, tmp_path, monkeypatch):
+        """넘겨받은 텍스트를 실행하고 모듈 이름·__file__·트레이스백은 경로를 따른다."""
+        path = tmp_path / "given_probe.py"
+        path.write_text(self._RAISING.format(value=1), encoding="utf-8")
+        baseline = StrategyLoader.load(path)
+        reads: list[object] = []
+        real_read = strategy_loader_mod.read_strategy_source
+
+        def counting_read(p):
+            reads.append(p)
+            return real_read(p)
+
+        monkeypatch.setattr(strategy_loader_mod, "read_strategy_source", counting_read)
+
+        cls = StrategyLoader.load(path, source=self._RAISING.format(value=2))
+
+        assert reads == []
+        assert baseline.V == 1
+        assert cls.V == 2
+        namespace = cls.on_step.__globals__
+        assert namespace["__file__"] == baseline.on_step.__globals__["__file__"]
+        assert namespace["__file__"] == str(path)
+        assert namespace["__name__"] == "strategy_given_probe"
+        assert cls.__module__ == baseline.__module__
+        with pytest.raises(ValueError) as excinfo:
+            cls.boom(None)
+        last = traceback.extract_tb(excinfo.value.__traceback__)[-1]
+        lines = self._RAISING.format(value=2).splitlines()
+        assert last.filename == str(path)
+        assert last.lineno == lines.index("        raise ValueError('boom')") + 1
+
+    def test_given_text_still_requires_the_file(self, tmp_path):
+        """텍스트를 넘겨받아도 파일이 없으면 지금과 같은 로드 오류다."""
+        path = tmp_path / "gone_probe.py"
+
+        with pytest.raises(StrategyLoadError) as excinfo:
+            StrategyLoader.load(path, source=_VALUE_SOURCE.format(value=1))
+        assert str(excinfo.value) == f"File not found: {path}"
+
+
 # ── StrategyRegistry ──────────────────────────────
 
 
