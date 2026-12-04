@@ -180,7 +180,15 @@ class BacktestService:
                 )
                 return ""
             path = artifact_dir / name
-            path.write_text(json.dumps(result.to_dict(), default=str))
+            text = json.dumps(result.to_dict(), default=str)
+            try:
+                path.write_text(text)
+            except ValueError:
+                logger.warning(
+                    "백테스트 결과 artifact 저장 실패(자동 리포트 초안 skip): "
+                    "전략 이름·버전으로 만든 파일 이름을 쓸 수 없습니다",
+                )
+                return ""
         except OSError as e:
             logger.warning(
                 "백테스트 결과 artifact 저장 실패(자동 리포트 초안 skip): %s",

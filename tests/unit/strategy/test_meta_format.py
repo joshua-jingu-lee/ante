@@ -14,6 +14,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -390,10 +391,31 @@ class TestBacktestResultFile:
         assert len(warnings) == 1
         assert all(token not in warnings[0] for token in ("probe", "abs", "/", "q_v"))
 
-    async def test_an_unwritable_name_is_skipped_without_an_exception(self, tmp_path):
-        result, data = await _backtest(tmp_path, _source(_kw("a\x00b")))
+    @pytest.mark.parametrize(
+        ("name", "version"), [("a\x00b", "1"), ("probe", "1\ud800")], ids=["0", "1"]
+    )
+    async def test_an_unwritable_name_is_skipped_without_an_exception(
+        self, tmp_path, caplog, name, version
+    ):
+        with caplog.at_level(logging.WARNING, logger="ante.backtest.service"):
+            result, data = await _backtest(tmp_path, _source(_kw(name, version)))
         assert result.result_path == ""
         assert _json_files(tmp_path) == []
+        warnings = [
+            r.getMessage() for r in caplog.records if "artifact 저장" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert name not in warnings[0] and version not in warnings[0]
+
+    async def test_a_serialization_error_is_not_hidden(self, tmp_path):
+        with (
+            patch(
+                "ante.backtest.result.BacktestResult.to_dict",
+                side_effect=ValueError("serialization"),
+            ),
+            pytest.raises(ValueError, match="serialization"),
+        ):
+            await _backtest(tmp_path, _source(_kw("momentum")))
 
     @pytest.mark.parametrize(
         ("name", "version"),
