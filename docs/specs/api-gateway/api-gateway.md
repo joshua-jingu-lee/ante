@@ -139,7 +139,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | `submit_order(bot_id, symbol, side, quantity, order_type, price, account_id) → str` | 주문 제출. 캐시 미사용, rate limit만 적용 |
 | `cancel_order(order_id, account_id) → bool` | 주문 취소. account_id로 브로커 라우팅 |
 
-**주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다 — 제출이 성공하면 `OrderSubmittedEvent`, 예외로 끝나면 `OrderFailedEvent`를 발행한다(아래 "이벤트 연동").
+**주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다 — 발행하는 이벤트는 아래 "이벤트 연동"의 표를 따른다.
 
 정의: `ante.gateway.gateway.APIGateway._on_order_approved` (코드가 정본이다).
 
