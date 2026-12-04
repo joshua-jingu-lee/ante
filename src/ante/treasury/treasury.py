@@ -1495,7 +1495,9 @@ class Treasury:
                 None이면 avg_entry_price를 fallback으로 사용.
         """
         if self._sync_task and not self._sync_task.done():
-            logger.warning("이미 동기화 루프가 실행 중입니다")
+            logger.warning(
+                "이미 동기화 루프가 실행 중입니다 (account=%s)", self._account_id
+            )
             return
 
         self._sync_interval_seconds = interval_seconds
@@ -1526,7 +1528,7 @@ class Treasury:
             except asyncio.CancelledError:
                 pass
             self._sync_task = None
-            logger.info("잔고 동기화 중지")
+            logger.info("잔고 동기화 중지 (account=%s)", self._account_id)
         self._sync_coverage = None
 
     async def _sync_loop(
@@ -1549,7 +1551,11 @@ class Treasury:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    logger.warning("잔고 동기화 실패 -- 이전 값 유지", exc_info=True)
+                    logger.warning(
+                        "잔고 동기화 실패 -- 이전 값 유지 (account=%s)",
+                        self._account_id,
+                        exc_info=True,
+                    )
                 await asyncio.sleep(interval_seconds)
         except asyncio.CancelledError:
             raise
@@ -1686,8 +1692,10 @@ class Treasury:
                     quote: object = await price_resolver(pos.symbol)
                 except Exception:
                     logger.debug(
-                        "Virtual 시세 조회 실패: %s — avg_entry_price 사용",
+                        "Virtual 시세 조회 실패: %s"
+                        " — avg_entry_price 사용 (account=%s)",
                         pos.symbol,
+                        self._account_id,
                     )
                 else:
                     if _is_finite_number(quote):
@@ -1696,9 +1704,10 @@ class Treasury:
                     else:
                         logger.debug(
                             "Virtual 시세가 유한한 실수가 아님: %s (%s)"
-                            " — avg_entry_price 사용",
+                            " — avg_entry_price 사용 (account=%s)",
                             pos.symbol,
                             type(quote).__name__,
+                            self._account_id,
                         )
             eval_amount += current_price * pos.quantity
 
