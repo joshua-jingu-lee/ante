@@ -105,12 +105,19 @@ class StrategyValidator:
 
     def validate(self, filepath: Path) -> ValidationResult:
         """전략 파일 정적 검증."""
+        return self.read_and_validate(filepath)[0]
+
+    def read_and_validate(self, filepath: Path) -> tuple[ValidationResult, str]:
+        """전략 파일을 한 번 읽어 검증하고 판정과 읽은 텍스트를 함께 돌려준다.
+
+        판정은 ``validate()`` 와 같다. 판정이 거짓이면 텍스트는 빈 문자열이다.
+        """
         try:
             return self._validate(filepath)
         except RecursionError:
-            return ValidationResult(valid=False, errors=[_TOO_DEEP])
+            return ValidationResult(valid=False, errors=[_TOO_DEEP]), ""
 
-    def _validate(self, filepath: Path) -> ValidationResult:
+    def _validate(self, filepath: Path) -> tuple[ValidationResult, str]:
         """검증 본문."""
         errors: list[str] = []
         warnings: list[str] = []
@@ -119,13 +126,13 @@ class StrategyValidator:
             source = read_strategy_source(filepath)
             tree = ast.parse(source, filename=str(filepath))
         except SyntaxError as e:
-            return ValidationResult(valid=False, errors=[_syntax_msg(e)])
+            return ValidationResult(valid=False, errors=[_syntax_msg(e)]), ""
         except OSError:
-            return ValidationResult(valid=False, errors=[_FILE_NOT_READABLE])
+            return ValidationResult(valid=False, errors=[_FILE_NOT_READABLE]), ""
         except (UnicodeDecodeError, ValueError):
-            return ValidationResult(valid=False, errors=[_NOT_TEXT_SOURCE])
+            return ValidationResult(valid=False, errors=[_NOT_TEXT_SOURCE]), ""
         except MemoryError:
-            return ValidationResult(valid=False, errors=[_TOO_DEEP])
+            return ValidationResult(valid=False, errors=[_TOO_DEEP]), ""
 
         strategy_classes = self._find_strategy_classes(tree)
         if len(strategy_classes) == 0:
@@ -191,11 +198,12 @@ class StrategyValidator:
 
         warnings.extend(self._find_dangerous_patterns(tree))
 
-        return ValidationResult(
+        result = ValidationResult(
             valid=len(errors) == 0,
             errors=errors,
             warnings=warnings,
         )
+        return result, source if result.valid else ""
 
     _STRATEGY_MODULES: set[str] = {"ante.strategy", "ante.strategy.base"}
 
