@@ -1288,7 +1288,7 @@ async def test_failed_reclaim_keeps_sync_and_retries_next_round(
         node.treasury.start_sync(broker, NoPositions(), interval_seconds=0)
         try:
             await until(lambda: len(calls) >= 1)
-            assert node.treasury.get_last_sync_coverage() is not None
+            assert node.treasury._sync_coverage is not None
             assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
             await until(lambda: not node.treasury.get_reservations(BOT))
             calls_at_release = broker.call_count
