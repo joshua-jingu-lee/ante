@@ -304,12 +304,17 @@ def instrument_import(
         raise InstrumentEmptyFileError("파일에 데이터가 없습니다.")
 
     first = records[0]
-    if "symbol" not in first or "exchange" not in first:
+    if not isinstance(first, dict) or "symbol" not in first or "exchange" not in first:
         raise InstrumentMissingColumnsError(
             "필수 컬럼 누락: symbol, exchange가 필요합니다."
         )
 
     for idx, r in enumerate(records):
+        if not isinstance(r, dict):
+            raise InstrumentMissingColumnsError(
+                f"필수 컬럼 누락: 객체가 아닌 행 "
+                f"(행 {idx + 1}, type={type(r).__name__!r})."
+            )
         row_exchange = r.get("exchange", "")
         if not isinstance(row_exchange, str) or not is_canonical(row_exchange):
             row_symbol = r.get("symbol", "")
@@ -327,6 +332,13 @@ def instrument_import(
                     f"(행 {idx + 1}, exchange={row_exchange!r}, "
                     f"KRX 6자리 숫자)."
                 )
+
+    for idx, r in enumerate(records):
+        if r.get("symbol") is None:
+            raise InstrumentMissingColumnsError(
+                f"필수 컬럼 누락: symbol 값이 없습니다 "
+                f"(행 {idx + 1}, exchange={r['exchange']!r})."
+            )
 
     instruments = [
         Instrument(
