@@ -11,11 +11,11 @@ from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ante.bot import BotConfig, BotManager, BotStatus
+from ante.bot import BotConfig, BotManager, BotNotFoundError, BotStatus
 from ante.bot.manager import StopCleanup
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
@@ -438,6 +438,8 @@ async def test_delete_bot_cancels_before_liquidation(rig: Rig, state: str) -> No
         assert names.index("cancelled") < names.index("request")
         assert await rig.status("ord-1") == "cancelled"
     assert BOT not in rig.manager._bots
+    with pytest.raises(BotNotFoundError):
+        await rig.manager.delete_bot(BOT)
 
 
 async def test_delete_created_bot_without_orders_cleans_nothing(rig: Rig) -> None:
@@ -1773,3 +1775,123 @@ async def test_system_halt_resend_retries_unpersisted_account_cancel(
     assert [e.order_id for e in rig.events("cancel")] == ["ord-1", "ord-1"]
     assert {e.reason for e in rig.events("cancel")} == {"account_suspended"}
     assert await rig.status("ord-1") == "cancelled"
+
+
+# ── 겹친 삭제: 둘째는 BOT_NOT_FOUND (#3290) ─────────
+
+
+class HoldsStop(Strategy):
+    """스텝이 끝나지 않고, 취소를 받으면 ``release``까지 기다렸다가 다시 올린다."""
+
+    meta = StrategyMeta(name="holds-stop", version="1.0.0", description="test")
+    entered: asyncio.Event
+    release: asyncio.Event
+
+    async def on_step(self, context):
+        type(self).entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await type(self).release.wait()
+            raise
+        return []
+
+
+async def _assert_rejected(coro: Any) -> None:
+    task = asyncio.create_task(coro)
+    done, _ = await asyncio.wait({task}, timeout=0.5)
+    if not done:
+        task.cancel()
+        raise AssertionError("겹친 둘째 삭제가 거부되지 않고 첫째와 나란히 돌고 있다")
+    assert isinstance(task.exception(), BotNotFoundError), task.exception()
+
+
+def _with_positions(rig: Rig) -> None:
+    rig.trade_service.get_positions.return_value = [
+        SimpleNamespace(symbol="005930", quantity=3.0, account_id=ACCT, exchange="KRX")
+    ]
+
+
+async def test_second_delete_during_stopping_is_rejected(rig: Rig) -> None:
+    HoldsStop.entered = asyncio.Event()
+    HoldsStop.release = asyncio.Event()
+    bot = await _running(rig, HoldsStop, step_timeout_seconds=120)
+    await asyncio.wait_for(HoldsStop.entered.wait(), timeout=5.0)
+    await rig.seed("ord-1")
+    _with_positions(rig)
+    rig.log.clear()
+
+    first = asyncio.create_task(
+        rig.manager.delete_bot(BOT, handle_positions="liquidate")
+    )
+    await _wait_status(bot, BotStatus.STOPPING)
+
+    await _assert_rejected(rig.manager.delete_bot(BOT))
+    assert bot.status == BotStatus.STOPPING
+    assert rig.manager._bots.get(BOT) is bot
+    with pytest.raises(BotNotFoundError):
+        await rig.manager.start_bot(BOT)
+    assert not first.done()
+    HoldsStop.release.set()
+    assert await asyncio.wait_for(first, timeout=5.0) is None
+
+    assert [e.order_id for e in rig.events("cancel")] == ["ord-1"]
+    assert rig.broker.completed == ["bk-ord-1"]
+    assert await rig.status("ord-1") == "cancelled"
+    assert len(rig.events("request")) == 1
+    assert BOT not in rig.manager._bots
+    assert rig.manager._deleting_bots == set()
+
+
+@pytest.mark.parametrize("state", ["running", "stopped", "created", "error"])
+async def test_second_delete_during_broker_cancel_is_rejected(
+    rig: Rig, state: str
+) -> None:
+    treasury = await _treasury(rig)
+    await _bot_in(rig, BOT, state)
+    _use_treasury(rig, treasury)
+    keys = AsyncMock()
+    snapshot = MagicMock()
+    rig.manager._signal_key_manager = keys
+    rig.manager._snapshot = snapshot
+    await rig.seed("ord-1")
+    rig.broker.gate = asyncio.Event()
+    rig.log.clear()
+
+    first = asyncio.create_task(rig.manager.delete_bot(BOT))
+    await _wait_calls(rig)
+
+    await _assert_rejected(rig.manager.delete_bot(BOT))
+    with pytest.raises(BotNotFoundError):
+        await rig.manager.start_bot(BOT)
+    assert not first.done()
+    rig.broker.gate.set()
+    assert await asyncio.wait_for(first, timeout=5.0) is None
+
+    assert rig.broker.calls == ["bk-ord-1"]
+    assert await rig.status("ord-1") == "cancelled"
+    assert keys.revoke.await_count == 1
+    assert snapshot.cleanup.call_count == 1
+    assert treasury.get_budget(BOT) is None
+    assert BOT not in rig.manager._bots
+    assert rig.manager._deleting_bots == set()
+    row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
+    assert row is not None
+    assert row["status"] == "deleted"
+
+
+async def test_delete_after_failed_delete_succeeds(rig: Rig) -> None:
+    await rig.make_bot()
+    keys = AsyncMock()
+    keys.revoke.side_effect = [RuntimeError("revoke down"), None]
+    rig.manager._signal_key_manager = keys
+
+    with pytest.raises(RuntimeError, match="revoke down"):
+        await rig.manager.delete_bot(BOT)
+    assert BOT in rig.manager._bots
+    assert rig.manager._deleting_bots == set()
+
+    await rig.manager.delete_bot(BOT)
+
+    assert BOT not in rig.manager._bots
+    assert keys.revoke.await_count == 2
