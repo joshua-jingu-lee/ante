@@ -62,11 +62,15 @@ def _load_toml(path: Path) -> dict[str, Any]:
 
 def _read_secrets_env_text(path: Path) -> str:
     """secrets.env를 UTF-8로 읽고, 디코딩 실패는 바이트 없는 ``ConfigError``로."""
+    text: str | None
     try:
         with open(path, encoding="utf-8") as f:
-            return f.read()
+            text = f.read()
     except UnicodeDecodeError:
+        text = None
+    if text is None:
         raise ConfigError("secrets.env 파일을 UTF-8로 읽을 수 없습니다.") from None
+    return text
 
 
 def _load_dotenv(path: Path) -> dict[str, str]:

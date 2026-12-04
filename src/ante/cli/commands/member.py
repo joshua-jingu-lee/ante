@@ -97,12 +97,15 @@ def _resolve_secret_non_interactive(
 
     assert file_path is not None
     path = Path(file_path)
+    raw: str | None
     try:
         raw = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as e:
+    except (OSError, UnicodeDecodeError):
+        raw = None
+    if raw is None:
         raise MemberPasswordFileNotFoundError(
             f"{file_option_label} 파일을 읽을 수 없습니다."
-        ) from e
+        ) from None
     value = raw.strip()
     if value == "":
         raise MemberPasswordFileNotFoundError(

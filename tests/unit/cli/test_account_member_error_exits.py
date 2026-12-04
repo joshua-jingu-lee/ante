@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import traceback
 from collections.abc import AsyncIterator
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
@@ -28,7 +29,13 @@ from ante.account.errors import (
     AccountStructuralChangeRequiresStoppedServerError,
 )
 from ante.account.models import Account, TradingMode
+from ante.cli.commands.account import _resolve_credentials
+from ante.cli.commands.member import _resolve_secret_non_interactive
 from ante.cli.main import cli
+from ante.contracts.cli_errors import (
+    AccountCredentialFileNotFoundError,
+    MemberPasswordFileNotFoundError,
+)
 from ante.contracts.ipc_client_errors import (
     IPCClientTimeoutError,
     IPCRemoteError,
@@ -431,6 +438,55 @@ def test_account_create_credential_file_unreadable(mode: str, tmp_path: Path) ->
 
 _UNDECODABLE = b"fake-sec\xff\xfe-tail\n"
 _DECODE_TRACES = ("0xff", "0xfe", "codec", "position", "fake-sec")
+
+_CHAIN_FAKE = "TEST0CHAIN0FAKE"
+_CHAIN_UNDECODABLE = f"{_CHAIN_FAKE}\xff\n".encode("latin-1")
+
+
+def _assert_chain_free(exc: BaseException) -> None:
+    assert exc.__context__ is None
+    assert exc.__cause__ is None
+    surfaces = [
+        str(exc),
+        repr(exc),
+        *(repr(arg) for arg in exc.args),
+        "".join(traceback.format_exception(exc)),
+    ]
+    for surface in surfaces:
+        assert _CHAIN_FAKE not in surface
+
+
+def test_account_credential_file_undecodable_has_no_codec_chain(
+    tmp_path: Path,
+) -> None:
+    secret_file = tmp_path / "cred.bin"
+    secret_file.write_bytes(_CHAIN_UNDECODABLE)
+    with pytest.raises(AccountCredentialFileNotFoundError) as exc_info:
+        _resolve_credentials(
+            fmt=MagicMock(),
+            required_keys=["app_key"],
+            direct_pairs=(),
+            env_pairs=(),
+            file_pairs=(f"app_key={secret_file}",),
+        )
+    _assert_chain_free(exc_info.value)
+
+
+def test_member_password_file_undecodable_has_no_codec_chain(
+    tmp_path: Path,
+) -> None:
+    secret_file = tmp_path / "pw.bin"
+    secret_file.write_bytes(_CHAIN_UNDECODABLE)
+    with pytest.raises(MemberPasswordFileNotFoundError) as exc_info:
+        _resolve_secret_non_interactive(
+            MagicMock(),
+            env_name=None,
+            file_path=str(secret_file),
+            env_option_label="--password-env",
+            file_option_label="--password-file",
+            missing_input_message="missing",
+        )
+    _assert_chain_free(exc_info.value)
 
 
 @pytest.mark.parametrize("mode", _MODES)
