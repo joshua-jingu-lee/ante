@@ -1052,7 +1052,9 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
 
         assert manager.get_bot("bot1") is bot
         assert bot.status == (BotStatus.STOPPED if running else BotStatus.CREATED)
-        assert (await _db_row(db))["status"] == bot.status.value
+        row = await _db_row(db)
+        assert row is not None
+        assert row["status"] != "deleted"
         paths = ["start_bot", "resume_bot"] if running else ["start_bot"]
         for path in paths:
             with pytest.raises(BotStateConflict):

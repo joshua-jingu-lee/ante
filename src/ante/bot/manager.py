@@ -227,6 +227,7 @@ class BotManager:
         self._bot_update_locks: dict[str, asyncio.Lock] = {}
         self._bot_signal_locks: dict[str, asyncio.Lock] = {}
         self._deleting_bots: set[Bot] = set()
+        self._unfinished_deletes: set[Bot] = set()
         self._order_tracker = order_tracker
         self._stop_order_manager: StopOrderManager | None = None
         self._shutting_down = False
@@ -710,6 +711,7 @@ class BotManager:
 
         if was_running:
             self._require_registered(bot)
+            self._refuse_unfinished_delete(bot)
             self._load_strategy_rules(strategy_id)
             await bot.start()
 
@@ -748,6 +750,7 @@ class BotManager:
         """
         bot = self._get_bot(bot_id)
         self._require_registered(bot)
+        self._refuse_unfinished_delete(bot)
         if bot.status == BotStatus.RUNNING:
             raise BotError(f"이미 실행 중인 봇입니다: {bot_id}")
 
@@ -777,6 +780,7 @@ class BotManager:
             raise BotStateConflict(
                 f"이미 실행 중인 봇입니다: {bot_id} (상태: {bot.status.value})"
             )
+        self._refuse_unfinished_delete(bot)
         self._load_strategy_rules(bot.config.strategy_id)
         await bot.start()
 
@@ -839,6 +843,7 @@ class BotManager:
             if handle_positions == "liquidate":
                 await self._liquidate_positions(bot)
 
+            self._unfinished_deletes.add(bot)
             self._unregister_bot_events(bot)
 
             if self._context_factory and self._context_factory._virtual_executor:
@@ -869,8 +874,6 @@ class BotManager:
                         f"{released:,.0f}",
                     )
 
-            deleted = _transition_status(bot, BotStatus.DELETED)
-            del self._bots[bot_id]
             if hard:
                 await self._db.execute(
                     "DELETE FROM bots WHERE bot_id = ?",
@@ -881,9 +884,12 @@ class BotManager:
                 await self._db.execute(
                     "UPDATE bots SET status = ?, updated_at = datetime('now')"
                     " WHERE bot_id = ?",
-                    (deleted.value, bot_id),
+                    (BotStatus.DELETED.value, bot_id),
                 )
                 logger.info("봇 삭제 (soft delete): %s", bot_id)
+            _transition_status(bot, BotStatus.DELETED)
+            del self._bots[bot_id]
+            self._unfinished_deletes.discard(bot)
             self._cancel_restart_tasks(bot_id)
             self._restart_counts.pop(bot_id, None)
         finally:
@@ -1008,6 +1014,13 @@ class BotManager:
         """삭제 중이거나 목록에서 빠진 봇이면 ``BotNotFoundError``를 올린다."""
         if not self._is_registered(bot):
             raise BotNotFoundError(bot.bot_id)
+
+    def _refuse_unfinished_delete(self, bot: Bot) -> None:
+        """끝나지 않은 삭제의 봇이면 ``BotStateConflict``를 올린다."""
+        if bot in self._unfinished_deletes:
+            raise BotStateConflict(
+                f"삭제가 끝나지 않은 봇입니다 — 다시 삭제하세요: {bot.bot_id}"
+            )
 
     def _cancel_restart_tasks(self, bot_id: str) -> None:
         """봇의 예약된 재시작·카운터 리셋 태스크를 취소하고 목록에서 뺀다."""
@@ -1558,6 +1571,8 @@ class BotManager:
         except asyncio.CancelledError:
             raise
 
+        if bot in self._unfinished_deletes:
+            return
         if not await self._account_allows_restart(bot):
             return
         if bot.status != BotStatus.ERROR or not self._is_registered(bot):
