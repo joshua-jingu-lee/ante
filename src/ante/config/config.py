@@ -14,6 +14,8 @@ from ante.config.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
 
+_warned_missing_paths: set[Path] = set()
+
 
 def _is_positive_finite_number(value: object) -> bool:
     """불리언이 아닌 정수·실수이면서 유한한 양수인지 판정한다."""
@@ -54,7 +56,9 @@ def _reconcile_interval(section: object) -> tuple[bool, object]:
 def _load_toml(path: Path) -> dict[str, Any]:
     """TOML 파일 로드. 파일 없으면 빈 dict 반환."""
     if not path.exists():
-        logger.warning("TOML 설정 파일 없음: %s — 기본값 사용", path)
+        if path not in _warned_missing_paths:
+            _warned_missing_paths.add(path)
+            logger.warning("TOML 설정 파일 없음: %s — 기본값 사용", path)
         return {}
     with open(path, "rb") as f:
         return tomllib.load(f)
@@ -76,7 +80,9 @@ def _read_secrets_env_text(path: Path) -> str:
 def _load_dotenv(path: Path) -> dict[str, str]:
     """간단한 .env 파일 파서. KEY=VALUE 형식."""
     if not path.exists():
-        logger.warning(".env 파일 없음: %s", path)
+        if path not in _warned_missing_paths:
+            _warned_missing_paths.add(path)
+            logger.warning(".env 파일 없음: %s", path)
         return {}
     result: dict[str, str] = {}
     for line in _read_secrets_env_text(path).split("\n"):

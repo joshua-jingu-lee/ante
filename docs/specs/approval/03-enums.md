@@ -28,5 +28,5 @@
 | `BOT_STOP` | 봇 중지 | `BotManager.stop_bot(bot_id)` → 봇의 전략 루프가 중지되고, 스탑 주문이 만료되고 미체결 주문이 취소된다. 보유 포지션은 유지된다 |
 | `BOT_RESUME` | 봇 재개 | `BotManager.resume_bot(bot_id)` → 중지 또는 에러 상태의 봇을 재시작한다. Agent가 재개 사유(에러 해소, 시장 안정화 등)를 판단하여 요청한다 |
 | `BOT_DELETE` | 봇 삭제 | `BotManager.delete_bot(bot_id)` → 중지 상태의 봇을 완전히 제거한다. 보유 포지션이 있으면 거부된다. 할당 예산은 Treasury 미할당으로 반환된다 |
-| `BUDGET_CHANGE` | 봇 예산 변경 | `Treasury.update_budget(bot_id, amount)` → 해당 봇의 할당 예산이 변경되고, 미할당 잔액이 재계산된다 |
-| `RULE_CHANGE` | 전략별 규칙 변경 | `RuleEngine.update_rules(bot_id, rules)` → 해당 봇의 거래 규칙(최대 포지션 비율, 손절선 등)이 즉시 갱신된다 |
+| `BUDGET_CHANGE` | 봇 예산 변경 | `params.account_id`의 계좌의 Treasury(`TreasuryManager.get`)에서 `update_budget(bot_id, amount)`(`ante.approval.handlers._exec_budget_change`) → 해당 봇의 할당 예산이 변경되고, 미할당 잔액이 재계산된다 |
+| `RULE_CHANGE` | 전략별 규칙 변경 | `params.account_id`의 계좌의 RuleEngine(`RuleEngineManager.get`)에서 `update_rules(bot_id, rules)`(`ante.approval.handlers._exec_rule_change`) → 해당 봇의 거래 규칙(최대 포지션 비율, 손절선 등)이 즉시 갱신된다 |
