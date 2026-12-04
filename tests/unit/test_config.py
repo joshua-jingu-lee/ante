@@ -1,5 +1,6 @@
 """Config 모듈 단위 테스트."""
 
+import traceback
 from pathlib import Path
 
 import pytest
@@ -632,6 +633,23 @@ class TestNonUtf8SecretsEnv:
             assert trace not in message
         assert exc_info.value.__cause__ is None
         assert exc_info.value.__suppress_context__ is True
+
+    def test_load_error_has_no_codec_chain(self, tmp_path: Path) -> None:
+        fake = "TEST0CHAIN0FAKE"
+        (tmp_path / "secrets.env").write_bytes(f"ANTE_X={fake}\xff\n".encode("latin-1"))
+        with pytest.raises(ConfigError) as exc_info:
+            Config.load(config_dir=tmp_path)
+        exc = exc_info.value
+        assert exc.__context__ is None
+        assert exc.__cause__ is None
+        surfaces = [
+            str(exc),
+            repr(exc),
+            *(repr(arg) for arg in exc.args),
+            "".join(traceback.format_exception(exc)),
+        ]
+        for surface in surfaces:
+            assert fake not in surface
 
     def test_utf8_value_is_read_as_utf8(self, tmp_path: Path) -> None:
         (tmp_path / "secrets.env").write_bytes("KEY=가나다\n".encode())
