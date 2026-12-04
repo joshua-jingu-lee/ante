@@ -1336,6 +1336,8 @@ async def test_init_gateway_stream_connect_timeout_leaves_only_that_account_rest
         ]
         assert len(notifications) == 1
         assert "live-a" in notifications[0].message
+        assert "스탑 주문은 발동하지 않" in notifications[0].message
+        assert "1분마다 다시 시도" in notifications[0].message
     finally:
         await _stop_stream_integrations(s)
 
