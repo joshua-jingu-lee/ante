@@ -30,7 +30,7 @@
 
     예외 순서는 `SyntaxError → OSError → (UnicodeDecodeError, ValueError) → MemoryError` 로 고정한다. `UnicodeDecodeError` 는 `ValueError` 서브이므로 그 묶음에서 잡히고, `IsADirectoryError`/`PermissionError`/`FileNotFoundError` 는 `OSError` 에서 잡힌다. `MemoryError` 는 이 source-read + AST-parse 단계에서만 잡는다 — 그 뒤 단계의 `MemoryError` 는 잡지 않고 올라간다. `RecursionError` 는 `validate()` 전체를 감싸는 수렴점에서 잡아, 그 뒤 검사 단계(아래 2~9)에서 나도 `_TOO_DEEP` 하나로 수렴한다 — 그때까지 모은 에러·경고는 버린다. 이 `RecursionError` 를 빼면 본 정규화는 `validate()` source-read + AST-parse 단계로 **한정**한다 — semantic 단계의 actionable 메시지(아래 2~9 항목)는 별도 계약이다.
 
-    로더도 이 source-read와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증한 텍스트와 실행하는 텍스트가 같다([03-08](03-08-dynamic-loading.md)).
+    로더도 이 source-read와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증한 텍스트와 실행하는 텍스트가 같다([03-08](03-08-dynamic-loading.md)). `read_and_validate()` 는 같은 source-read로 읽어 같은 수렴점을 지나 판정하고 그 판정과 읽은 텍스트를 함께 돌려준다(판정이 거짓이면 빈 텍스트) — `validate()` 는 그 판정만 돌려준다.
 
 2. **Strategy 상속 클래스 존재 여부** — 파일 내 정확히 1개의 Strategy 하위 클래스 필요 (에러). 메시지(`"No class inheriting from Strategy found"`, `"Multiple Strategy subclasses found: ..."`)는 사용자가 제출한 식별자(클래스명)를 의도적으로 노출하는 **actionable 계약**이다 (#1675 no-reflection 매트릭스 OUT-OF-SCOPE).
 3. **필수 요소 검사** — `meta` 클래스 변수, `on_step()` 메서드 존재 확인 (에러). `accepts_external_signals=True`인데 `on_data()` 미구현 시 경고. 메시지의 멤버명·키워드는 actionable 계약이다.

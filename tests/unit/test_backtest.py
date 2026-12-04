@@ -1998,6 +1998,138 @@ class TestBacktestServiceStrategyValidation:
         assert not marker.exists()
 
 
+_SINGLE_READ_FIRST = """\
+from ante.strategy.base import Signal, Strategy, StrategyMeta
+
+
+class _SingleReadProbe(Strategy):
+    meta = StrategyMeta(name="first", version="1.0", description="t")
+
+    async def on_step(self, context):
+        return []
+"""
+
+_SINGLE_READ_SECOND_TMPL = """\
+import os
+
+from ante.strategy.base import Signal, Strategy, StrategyMeta
+
+os.close(os.open({marker!r}, os.O_CREAT | os.O_WRONLY))
+
+
+class _SingleReadProbe(Strategy):
+    meta = StrategyMeta(name="second", version="2.0", description="t")
+
+    async def on_step(self, context):
+        return []
+"""
+
+_RAISING_ON_STEP = """\
+from ante.strategy.base import Signal, Strategy, StrategyMeta
+
+
+class _RaisingProbe(Strategy):
+    meta = StrategyMeta(name="raising", version="1.0", description="t")
+
+    async def on_step(self, context):
+        raise ValueError("boom")
+"""
+
+
+class TestBacktestServiceSingleRead:
+    """service.run은 전략 파일을 한 번 읽어 검증한 텍스트를 로드한다."""
+
+    def _config(self, strategy_path: str, data_path) -> dict[str, Any]:
+        return {
+            "strategy_path": strategy_path,
+            "start_date": "2026-01-01",
+            "end_date": "2026-12-31",
+            "symbols": ["005930"],
+            "timeframe": "1d",
+            "data_path": str(data_path),
+        }
+
+    async def test_runs_the_validated_text_even_if_the_file_changes(
+        self, tmp_path, loaded_store, data_dir, monkeypatch
+    ):
+        """검증과 로드 사이에 파일이 바뀌어도 검증한 텍스트가 실행된다(읽기 한 번)."""
+        import ante.strategy.loader as loader_mod
+        import ante.strategy.validator as validator_mod
+
+        marker = tmp_path / "marker.txt"
+        strategy_file = tmp_path / "single_read.py"
+        strategy_file.write_text(_SINGLE_READ_FIRST, encoding="utf-8")
+        real_read = validator_mod.read_strategy_source
+        reads: list[str] = []
+
+        def counting_read(path):
+            text = real_read(path)
+            reads.append(str(path))
+            strategy_file.write_text(
+                _SINGLE_READ_SECOND_TMPL.format(marker=str(marker)),
+                encoding="utf-8",
+            )
+            return text
+
+        monkeypatch.setattr(validator_mod, "read_strategy_source", counting_read)
+        monkeypatch.setattr(loader_mod, "read_strategy_source", counting_read)
+
+        service = BacktestService(data_path=str(data_dir))
+        result = await service.run(self._config(str(strategy_file), data_dir))
+
+        assert reads == [str(strategy_file)]
+        assert result.strategy_name == "first"
+        assert result.strategy_version == "1.0"
+        assert not marker.exists()
+
+    @pytest.mark.parametrize(
+        ("shape", "message"),
+        [
+            ("missing", "전략 파일에 접근할 수 없습니다."),
+            ("not_utf8", "전략 파일을 텍스트 전략 소스로 읽을 수 없습니다."),
+        ],
+        ids=["missing", "not_utf8"],
+    )
+    async def test_read_failure_message_is_unchanged(
+        self, tmp_path, data_dir, shape, message
+    ):
+        """읽을 수 없는 전략 파일은 지금과 같은 검증 실패 문구로 거부된다."""
+        strategy_file = tmp_path / "unreadable.py"
+        if shape == "not_utf8":
+            strategy_file.write_bytes(_SINGLE_READ_FIRST.encode() + b"X = '\xff'\n")
+
+        service = BacktestService(data_path=str(data_dir))
+        with patch("ante.backtest.service.StrategyLoader.load") as mock_load:
+            with pytest.raises(BacktestConfigError) as excinfo:
+                await service.run(self._config(str(strategy_file), data_dir))
+
+        assert str(excinfo.value) == f"전략 검증 실패: {message}"
+        mock_load.assert_not_called()
+
+    async def test_strategy_frame_keeps_the_file_and_line(
+        self, tmp_path, loaded_store, data_dir
+    ):
+        """전략 안의 예외는 트레이스백에서 원래 파일과 줄을 가리킨다."""
+        import traceback
+
+        from ante.backtest.runner import _strategy_location
+
+        strategy_file = tmp_path / "raising.py"
+        strategy_file.write_text(_RAISING_ON_STEP, encoding="utf-8")
+        line = _RAISING_ON_STEP.splitlines().index('        raise ValueError("boom")')
+
+        service = BacktestService(data_path=str(data_dir))
+        with pytest.raises(ValueError, match="boom") as excinfo:
+            await service.run(self._config(str(strategy_file), data_dir))
+
+        last = traceback.extract_tb(excinfo.value.__traceback__)[-1]
+        assert last.filename == str(strategy_file)
+        assert last.lineno == line + 1
+        assert _strategy_location(excinfo.value, str(strategy_file)) == (
+            f"raising.py:{line + 1}"
+        )
+
+
 # ── Exceptions 테스트 ──────────────────────────────
 
 
