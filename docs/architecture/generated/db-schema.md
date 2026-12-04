@@ -4,7 +4,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-11-23
+> 마지막 갱신: 2026-12-04
 
 - 테이블: **25**개
 - 인덱스: **33**개
@@ -55,7 +55,7 @@ erDiagram
 | 11 | [instruments](#instruments) | `instrument` | 종목 메타데이터 | 8 |
 | 12 | [members](#members) | `member` | 멤버 (사용자/에이전트) 등록 정보 | 17 |
 | 13 | [reports](#reports) | `report` | 전략 리포트 | 21 |
-| 14 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 12 |
+| 14 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
 | 15 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
 | 16 | [order_tracker](#order_tracker) | `trade` |  | 18 |
 | 17 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
@@ -386,7 +386,8 @@ CREATE TABLE IF NOT EXISTS strategies (
     author_id            TEXT DEFAULT 'agent',
     validation_warnings  TEXT DEFAULT '[]',
     rationale            TEXT DEFAULT '',
-    risks                TEXT DEFAULT '[]'
+    risks                TEXT DEFAULT '[]',
+    source_filepath      TEXT NOT NULL DEFAULT ''
 );
 ```
 
