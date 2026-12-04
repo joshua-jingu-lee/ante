@@ -61,7 +61,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 ### 자동 실행 (Executor)
 
-`approve()` 호출 시 `executors[request.type]`을 호출하여 즉시 실행한다. Executor는 시스템 초기화 시 등록된다.
+승인되면 그 유형의 executor로 즉시 실행한다(실행 단계와 그 결과의 기록은 아래 "Executor 이중 검증"의 **실행 결과 기록**). Executor는 시스템 초기화 시 등록된다.
 
 유형별 Executor는 `ante.approval.handlers.build_executors`가 만들고, 초기화 때 `ante.main._init_approval`이 `ApprovalService`의 `executors`로 넘긴다. 유형별 실행 내용은 [05-approval-types.md](05-approval-types.md)의 표를 따른다.
 
