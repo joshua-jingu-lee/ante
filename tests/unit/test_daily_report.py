@@ -856,3 +856,92 @@ class TestLoopDate:
         assert [e.report_date for e in events] == ["2026-11-24"]
         treasury.get_daily_snapshot.assert_awaited_once_with("2026-11-23")
         treasury.save_daily_snapshot.assert_awaited_once_with("2026-11-24")
+
+
+# ── log lines carry the account (#3280) ──────────────
+
+
+class TestLogsCarryAccount:
+    """Every scheduler log line names the scheduler's account (#3280)."""
+
+    _LOGGER = "ante.trade.daily_report"
+
+    def _make(self, account_id, trade_recorder, eventbus, treasury):
+        return DailyReportScheduler(
+            performance_tracker=AsyncMock(get_realized_pnl=AsyncMock(return_value=0)),
+            trade_recorder=trade_recorder,
+            position_history=AsyncMock(get_all_positions=AsyncMock(return_value=[])),
+            eventbus=eventbus,
+            account_id=account_id,
+            report_time=time(16, 0),
+            currency="KRW",
+            treasury=treasury,
+        )
+
+    async def _run_loop_once(self, sched):
+        original_sleep = asyncio.sleep
+        calls = 0
+
+        async def fake_sleep(delay, *args, **kwargs):
+            nonlocal calls
+            if delay <= 0:
+                return await original_sleep(delay, *args, **kwargs)
+            calls += 1
+            if calls > 1:
+                raise asyncio.CancelledError
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("ante.trade.daily_report.asyncio.sleep", fake_sleep)
+            with pytest.raises(asyncio.CancelledError):
+                await sched._loop()
+
+    async def test_error_record_names_only_the_failing_account(
+        self, caplog, eventbus, treasury
+    ):
+        """With two accounts, the error record carries only the failing one."""
+        failing = AsyncMock()
+        failing.get_trades = AsyncMock(side_effect=RuntimeError("boom"))
+        empty = AsyncMock()
+        empty.get_trades = AsyncMock(return_value=[])
+        domestic = self._make("domestic", failing, eventbus, treasury)
+        us_stock = self._make("us-stock", empty, eventbus, treasury)
+
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+        await self._run_loop_once(domestic)
+        await self._run_loop_once(us_stock)
+
+        errors = [
+            r
+            for r in caplog.records
+            if r.name == self._LOGGER and r.levelname == "ERROR"
+        ]
+        assert len(errors) == 1
+        message = errors[0].getMessage()
+        assert "account=domestic" in message
+        assert "us-stock" not in message
+        assert errors[0].exc_info is not None
+
+    async def test_every_log_line_carries_the_account(
+        self, caplog, trade_recorder, eventbus, treasury
+    ):
+        """All seven log templates appear and each names the account."""
+        sched = self._make("acc-x", trade_recorder, eventbus, treasury)
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+
+        trade_recorder.get_trades = AsyncMock(return_value=[])
+        await sched.run_once(target_date=date(2026, 3, 19))
+        trade_recorder.get_trades = AsyncMock(return_value=[_make_trade()])
+        await sched.run_once(target_date=date(2026, 3, 19))
+        trade_recorder.get_trades = AsyncMock(side_effect=RuntimeError("boom"))
+        await self._run_loop_once(sched)
+        trade_recorder.get_trades = AsyncMock(return_value=[])
+
+        await sched.start()
+        await sched.start()
+        await sched.stop()
+
+        records = [r for r in caplog.records if r.name == self._LOGGER]
+        assert len({r.msg for r in records}) == 7
+        for record in records:
+            message = record.getMessage()
+            assert "account=acc-x" in message or "account: acc-x" in message, message
