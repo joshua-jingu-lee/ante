@@ -185,6 +185,22 @@ class TestConfigHistoryLimitInvalid:
         _assert_range_rejected(result, hint_keywords=("limit", "-1"))
 
 
+class TestReportListPaginationInvalid:
+    """`report list`의 범위 밖 `--limit`·`--offset` 거부 (`audit list`와 같은 범위)."""
+
+    def test_zero_limit_rejected(self, runner: CliRunner) -> None:
+        result = runner.invoke(cli, ["report", "list", "--limit", "0"])
+        _assert_range_rejected(result, hint_keywords=("limit", "0"))
+
+    def test_over_max_limit_rejected(self, runner: CliRunner) -> None:
+        result = runner.invoke(cli, ["report", "list", "--limit", "201"])
+        _assert_range_rejected(result, hint_keywords=("limit", "201"))
+
+    def test_negative_offset_rejected(self, runner: CliRunner) -> None:
+        result = runner.invoke(cli, ["report", "list", "--offset", "-1"])
+        _assert_range_rejected(result, hint_keywords=("offset", "-1"))
+
+
 # ── valid range 회귀 보존 ─────────────────────────────────────────
 
 
