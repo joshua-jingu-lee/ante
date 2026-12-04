@@ -251,10 +251,14 @@ class StreamIntegration:
         event_account_id = getattr(event, "account_id", "")
         if event_account_id != self._account_id:
             return
+        was_active = self._fallback_active
         await self._stop_fallback()
-        logger.info(
-            "스트림 연결됨 — REST 폴링 폴백 중지 (account=%s)", self._account_id
-        )
+        if was_active:
+            logger.info(
+                "스트림 연결됨 — REST 폴링 폴백 중지 (account=%s)", self._account_id
+            )
+        else:
+            logger.info("스트림 연결됨 (account=%s)", self._account_id)
 
     async def _on_stream_disconnected(self, event: object) -> None:
         """자기 계좌의 스트림 연결 해제 시 REST 폴링 폴백 시작(``_running`` 일 때만)."""
@@ -263,20 +267,28 @@ class StreamIntegration:
         event_account_id = getattr(event, "account_id", "")
         if event_account_id != self._account_id:
             return
+        was_active = self._fallback_active
         await self._start_fallback()
-        logger.warning(
-            "스트림 연결 해제 — REST 폴링 폴백 시작 (account=%s)", self._account_id
-        )
+        if was_active:
+            logger.warning(
+                "스트림 연결 해제 — REST 폴링 폴백 계속 (account=%s)", self._account_id
+            )
+        elif self._fallback_active:
+            logger.warning(
+                "스트림 연결 해제 — REST 폴링 폴백 시작 (account=%s)", self._account_id
+            )
+        else:
+            logger.warning(
+                "스트림 연결 해제 — APIGateway 미설정으로 REST 폴링 폴백 없음, "
+                "재연결까지 스탑 주문 시세 없음 (account=%s)",
+                self._account_id,
+            )
 
     async def _start_fallback(self) -> None:
         """REST 폴링 폴백 시작."""
         if self._fallback_active:
             return
         if not self._gateway:
-            logger.warning(
-                "APIGateway 미설정 — REST 폴링 폴백 불가 (account=%s)",
-                self._account_id,
-            )
             return
 
         self._fallback_active = True
