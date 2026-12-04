@@ -1604,6 +1604,38 @@ class TestStrategyLoaderReadsValidatedText:
         assert last.line == "raise ValueError('boom')"
 
 
+class TestStrategyValidatorReadAndValidate:
+    """검증기가 판정과 함께 돌려주는 텍스트는 판정이 참일 때만 읽은 텍스트다."""
+
+    def test_valid_file_returns_the_read_text(self, tmp_path):
+        """통과한 파일은 validate()와 같은 판정과 파일의 텍스트를 돌려준다."""
+        path = tmp_path / "ok_probe.py"
+        path.write_text("LABEL = '한글'\n" + _VALUE_SOURCE.format(value=1), "utf-8")
+
+        result, text = StrategyValidator().read_and_validate(path)
+
+        assert result == StrategyValidator().validate(path)
+        assert result.valid
+        assert text == path.read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize(
+        "content",
+        [None, b"import os\n", b"def (:\n", b"X = '\xff'\n"],
+        ids=["missing", "forbidden", "syntax", "not_utf8"],
+    )
+    def test_invalid_file_returns_no_text(self, tmp_path, content):
+        """거짓 판정은 validate()와 같고 텍스트는 빈 문자열이다."""
+        path = tmp_path / "bad_probe.py"
+        if content is not None:
+            path.write_bytes(_VALUE_SOURCE.format(value=1).encode() + content)
+
+        result, text = StrategyValidator().read_and_validate(path)
+
+        assert result == StrategyValidator().validate(path)
+        assert not result.valid
+        assert text == ""
+
+
 class TestStrategyLoaderGivenSource:
     """로더가 넘겨받은 텍스트를 그 경로의 이름으로 컴파일한다."""
 

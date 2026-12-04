@@ -213,3 +213,15 @@ class TestBacktest:
         ):
             await service.run(config)
         load.assert_not_called()
+
+
+class TestReadAndValidate:
+    def test_is_the_same_failure_without_text(self, tmp_path, site):
+        path = _deep_file(tmp_path, site)
+        result, text = StrategyValidator().read_and_validate(path)
+        assert (result.valid, result.errors, result.warnings) == (
+            False,
+            [_TOO_DEEP],
+            [],
+        )
+        assert text == ""

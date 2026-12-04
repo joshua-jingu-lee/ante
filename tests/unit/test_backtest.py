@@ -2088,6 +2088,7 @@ class TestBacktestServiceSingleRead:
             ("missing", "전략 파일에 접근할 수 없습니다."),
             ("not_utf8", "전략 파일을 텍스트 전략 소스로 읽을 수 없습니다."),
         ],
+        ids=["missing", "not_utf8"],
     )
     async def test_read_failure_message_is_unchanged(
         self, tmp_path, data_dir, shape, message

@@ -45,8 +45,8 @@ def _bypass_validator():
     단계에서 더 일찍 raise되므로 이 우회의 영향을 받지 않는다.
     """
     return patch(
-        "ante.backtest.service.StrategyValidator.validate",
-        return_value=ValidationResult(valid=True),
+        "ante.backtest.service.StrategyValidator.read_and_validate",
+        return_value=(ValidationResult(valid=True), ""),
     )
 
 

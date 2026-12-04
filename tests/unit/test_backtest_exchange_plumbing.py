@@ -41,8 +41,8 @@ def _bypass_validator():
     정적 검증이 실제 파일을 읽지 않도록 valid 결과로 대체한다.
     """
     return patch(
-        "ante.backtest.service.StrategyValidator.validate",
-        return_value=ValidationResult(valid=True),
+        "ante.backtest.service.StrategyValidator.read_and_validate",
+        return_value=(ValidationResult(valid=True), ""),
     )
 
 
