@@ -501,6 +501,84 @@ class TestDeleteStopsRestart:
         assert exhausted[0].restart_attempts == 3
         assert "bot-1" not in manager._restart_tasks
 
+    @staticmethod
+    def _fail_revoke(manager) -> None:
+        keys = MagicMock()
+        keys.revoke = AsyncMock(side_effect=RuntimeError("revoke down"))
+        manager._signal_key_manager = keys
+
+    async def test_scheduled_restart_skips_bot_whose_delete_failed_after_unsubscribe(
+        self, manager, eventbus, monkeypatch
+    ):
+        bot = await self._error_bot(manager)
+        wake, entered = self._gate_cooldown(monkeypatch)
+        started = self._started(eventbus)
+        await eventbus.publish(
+            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
+        )
+        restart = manager._restart_tasks["bot-1"]
+        await entered.acquire()
+        generation = bot._generation
+        self._fail_revoke(manager)
+        try:
+            with pytest.raises(RuntimeError, match="revoke down"):
+                await manager.delete_bot("bot-1")
+            assert manager._restart_tasks.get("bot-1") is restart
+
+            wake.set()
+            await asyncio.wait([restart], timeout=5.0)
+
+            assert restart.done() and not restart.cancelled()
+            assert restart.exception() is None
+            assert started == []
+            assert bot._generation == generation
+            assert bot.status == BotStatus.ERROR
+            assert manager.get_bot("bot-1") is bot
+
+            manager._signal_key_manager = None
+            await manager.delete_bot("bot-1")
+        finally:
+            await manager.stop_all()
+            if bot._task and not bot._task.done():
+                bot._task.cancel()
+
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot-1") is None
+        assert manager.get_restart_count("bot-1") == 0
+        assert manager._unfinished_deletes == set()
+
+    async def test_scheduled_restart_of_unfinished_delete_skips_account_alert(
+        self, manager, eventbus, monkeypatch
+    ):
+        bot = await self._error_bot(manager)
+        wake, entered = self._gate_cooldown(monkeypatch)
+        started = self._started(eventbus)
+        notified: list[NotificationEvent] = []
+        eventbus.subscribe(NotificationEvent, notified.append)
+        await eventbus.publish(
+            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
+        )
+        restart = manager._restart_tasks["bot-1"]
+        await entered.acquire()
+        self._fail_revoke(manager)
+        accounts = MagicMock()
+        accounts.get = AsyncMock(side_effect=RuntimeError("account down"))
+        manager._account_service = accounts
+        try:
+            with pytest.raises(RuntimeError, match="revoke down"):
+                await manager.delete_bot("bot-1")
+            wake.set()
+            await asyncio.wait([restart], timeout=5.0)
+        finally:
+            await manager.stop_all()
+            if bot._task and not bot._task.done():
+                bot._task.cancel()
+
+        assert restart.done() and restart.exception() is None
+        assert started == []
+        assert [n for n in notified if n.title == "봇 자동 재시작 중단"] == []
+        assert bot.status == BotStatus.ERROR
+
     @pytest.mark.parametrize("hard", [False, True], ids=["soft", "hard"])
     async def test_delete_clears_restart_count(self, manager, hard):
         await self._error_bot(manager)

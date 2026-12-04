@@ -950,3 +950,208 @@ class TestStartRacingDelete:
 
         assert bot.status == BotStatus.RUNNING
         assert len(started) == 1
+
+
+def _fail_bot_row_write(db, monkeypatch) -> None:
+    original = db.execute
+
+    async def _execute(sql, params=()):
+        text = " ".join(sql.split()).upper()
+        if text.startswith("DELETE FROM BOTS") or (
+            text.startswith("UPDATE BOTS SET STATUS") and "deleted" in params
+        ):
+            raise RuntimeError("db write down")
+        return await original(sql, params)
+
+    monkeypatch.setattr(db, "execute", _execute)
+
+
+class _FailingTreasuryManager:
+    class _Treasury:
+        async def release_budget(self, bot_id):
+            raise RuntimeError("release_budget down")
+
+    def get(self, account_id):
+        return self._Treasury()
+
+    def list_all(self):
+        return []
+
+
+async def _fail_after_unsubscribe(manager, signal_keys, monkeypatch, stage):
+    async def _fail_async(*args, **kwargs):
+        raise RuntimeError(f"{stage} down")
+
+    def _fail_sync(*args, **kwargs):
+        raise RuntimeError(f"{stage} down")
+
+    if stage == "unregister_events":
+        monkeypatch.setattr(manager, "_unregister_bot_events", _fail_sync)
+    elif stage == "revoke":
+        monkeypatch.setattr(signal_keys, "revoke", _fail_async)
+    elif stage == "snapshot":
+        monkeypatch.setattr(manager._snapshot, "cleanup", _fail_sync)
+    else:
+        monkeypatch.setattr(manager, "_treasury_manager", _FailingTreasuryManager())
+
+
+class TestUnfinishedDeleteAcceptsOnlyDelete:
+    """구독 해제에 들어선 뒤 실패한 삭제의 봇은 다시 삭제만 받는다 (#2701)."""
+
+    @pytest.mark.parametrize("hard", [False, True])
+    @pytest.mark.parametrize("running", [False, True])
+    async def test_redelete_after_db_write_failure_completes(
+        self, manager, ctx, db, orders, strategies, monkeypatch, hard, running
+    ):
+        a, _ = strategies
+        if running:
+            bot = await _running_on_a(manager, ctx, db, orders, a)
+        else:
+            bot = await _create(manager, ctx, db, a)
+        _fail_bot_row_write(db, monkeypatch)
+        with pytest.raises(RuntimeError, match="db write down"):
+            await manager.delete_bot("bot1", hard=hard)
+        monkeypatch.undo()
+
+        await manager.delete_bot("bot1", hard=hard)
+
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot1") is None
+        row = await _db_row(db)
+        if hard:
+            assert row is None
+        else:
+            assert row["status"] == "deleted"
+        assert manager._unfinished_deletes == set()
+        assert manager._deleting_bots == set()
+
+    @pytest.mark.parametrize("hard", [False, True])
+    @pytest.mark.parametrize("running", [False, True])
+    async def test_db_write_failure_leaves_bot_listed_and_refuses_start(
+        self,
+        manager,
+        ctx,
+        db,
+        orders,
+        eventbus,
+        strategies,
+        monkeypatch,
+        hard,
+        running,
+    ):
+        a, _ = strategies
+        if running:
+            bot = await _running_on_a(manager, ctx, db, orders, a)
+        else:
+            bot = await _create(manager, ctx, db, a)
+        _fail_bot_row_write(db, monkeypatch)
+        with pytest.raises(RuntimeError, match="db write down"):
+            await manager.delete_bot("bot1", hard=hard)
+        monkeypatch.undo()
+        started = _started_events(eventbus)
+
+        assert manager.get_bot("bot1") is bot
+        assert bot.status == (BotStatus.STOPPED if running else BotStatus.CREATED)
+        assert (await _db_row(db))["status"] == bot.status.value
+        paths = ["start_bot", "resume_bot"] if running else ["start_bot"]
+        for path in paths:
+            with pytest.raises(BotStateConflict):
+                await getattr(manager, path)("bot1")
+        assert started == []
+
+    @pytest.mark.parametrize(
+        "stage", ["unregister_events", "revoke", "snapshot", "release_budget"]
+    )
+    async def test_failure_after_unsubscribe_refuses_start_until_redelete(
+        self,
+        manager,
+        ctx,
+        db,
+        orders,
+        eventbus,
+        strategies,
+        monkeypatch,
+        signal_keys,
+        stage,
+    ):
+        a, _ = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        await _fail_after_unsubscribe(manager, signal_keys, monkeypatch, stage)
+        with pytest.raises(RuntimeError, match=f"{stage} down"):
+            await manager.delete_bot("bot1")
+        monkeypatch.undo()
+        started = _started_events(eventbus)
+
+        assert manager.get_bot("bot1") is bot
+        assert bot.status == BotStatus.STOPPED
+        for path in ("start_bot", "resume_bot"):
+            with pytest.raises(BotStateConflict, match="다시 삭제"):
+                await getattr(manager, path)("bot1")
+        assert started == []
+
+        await manager.delete_bot("bot1")
+
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot1") is None
+        assert (await _db_row(db))["status"] == "deleted"
+        assert manager._unfinished_deletes == set()
+
+    async def test_assign_does_not_restart_bot_whose_delete_failed_during_save(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, signal_keys
+    ):
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        started = _started_events(eventbus)
+
+        async def _fail_revoke(bot_id):
+            raise RuntimeError("revoke down")
+
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+        original_save = manager._save_bot_config
+        failures: list[BaseException] = []
+
+        async def _save_then_failed_delete(config):
+            await original_save(config)
+            try:
+                await manager.delete_bot("bot1")
+            except RuntimeError as exc:
+                failures.append(exc)
+
+        monkeypatch.setattr(manager, "_save_bot_config", _save_then_failed_delete)
+        with pytest.raises(Exception) as exc_info:
+            await manager.assign_strategy("bot1", b)
+
+        assert [str(e) for e in failures] == ["revoke down"]
+        assert type(exc_info.value) is BotStateConflict
+        assert started == []
+        assert bot.status == BotStatus.STOPPED
+        assert bot._task is None or bot._task.done()
+        assert manager.get_bot("bot1") is bot
+
+    async def test_redelete_failing_before_unsubscribe_keeps_refusing_start(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, signal_keys
+    ):
+        a, _ = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+
+        async def _fail_revoke(bot_id):
+            raise RuntimeError("revoke down")
+
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+        with pytest.raises(RuntimeError, match="revoke down"):
+            await manager.delete_bot("bot1")
+        monkeypatch.undo()
+
+        async def _fail_liquidate(target):
+            raise RuntimeError("liquidate down")
+
+        monkeypatch.setattr(manager, "_liquidate_positions", _fail_liquidate)
+        with pytest.raises(RuntimeError, match="liquidate down"):
+            await manager.delete_bot("bot1", handle_positions="liquidate")
+        monkeypatch.undo()
+        started = _started_events(eventbus)
+
+        with pytest.raises(BotStateConflict):
+            await manager.start_bot("bot1")
+        assert started == []
+        assert manager.get_bot("bot1") is bot
