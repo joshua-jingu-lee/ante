@@ -30,6 +30,7 @@ exchange per-row 검증 루프(#1577)에 동형 확장한다. 비-KRX canonical
 from __future__ import annotations
 
 import json
+import sqlite3
 from unittest.mock import patch
 
 import pytest
@@ -625,3 +626,218 @@ class TestExchangeInvalidRegressionUnbroken:
         # exchange 검증이 먼저 차단 — symbol 검증 코드가 아님.
         assert payload["code"] == "INSTRUMENT_INVALID_EXCHANGE"
         assert payload["code"] != "INSTRUMENT_INVALID_SYMBOL"
+
+
+# ── 11. 둘째 행부터의 행 모양 검사와 일괄 쓰기의 원자성 (#3332) ──
+
+_NASDAQ = "NASDAQ"
+_FIRST_ROW_MESSAGE = "필수 컬럼 누락: symbol, exchange가 필요합니다."
+
+
+def _invoke_import(
+    runner: CliRunner, tmp_path, content: str, *, ext: str, dry_run: bool
+):
+    src = tmp_path / f"rows{ext}"
+    src.write_text(content, encoding="utf-8")
+    db_file = tmp_path / "import.db"
+    args = [
+        "--format",
+        "json",
+        "instrument",
+        "import",
+        str(src),
+        "--db-path",
+        str(db_file),
+    ]
+    if dry_run:
+        args.append("--dry-run")
+    return runner.invoke(cli, args), db_file
+
+
+def _instrument_rows(db_file) -> list[tuple[str, str]]:
+    conn = sqlite3.connect(db_file)
+    try:
+        return conn.execute(
+            "SELECT symbol, exchange FROM instruments ORDER BY symbol"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+_REJECTED_ROWS = [
+    pytest.param(
+        [
+            {"symbol": "AAPL", "exchange": _NASDAQ},
+            {"symbol": "MSFT", "exchange": _NASDAQ},
+            {"symbol": None, "exchange": _NASDAQ},
+            {"symbol": "TSLA", "exchange": _NASDAQ},
+        ],
+        "필수 컬럼 누락: symbol 값이 없습니다 (행 3, exchange='NASDAQ').",
+        id="null-symbol-row3",
+    ),
+    pytest.param(
+        [{"symbol": "AAPL", "exchange": _NASDAQ}, {"exchange": _NASDAQ}],
+        "필수 컬럼 누락: symbol 값이 없습니다 (행 2, exchange='NASDAQ').",
+        id="missing-symbol-key-row2",
+    ),
+    pytest.param(
+        [{"symbol": "005930", "exchange": "KRX"}, "oops"],
+        "필수 컬럼 누락: 객체가 아닌 행 (행 2, type='str').",
+        id="non-object-row2",
+    ),
+    pytest.param(
+        [{"symbol": "AAPL", "exchange": _NASDAQ}, "oops", {"symbol": "X"}],
+        "필수 컬럼 누락: 객체가 아닌 행 (행 2, type='str').",
+        id="non-object-before-invalid-exchange",
+    ),
+    pytest.param([5], _FIRST_ROW_MESSAGE, id="first-row-int"),
+    pytest.param([None], _FIRST_ROW_MESSAGE, id="first-row-null"),
+    pytest.param(
+        [["symbol", "exchange"]], _FIRST_ROW_MESSAGE, id="first-row-list-of-keys"
+    ),
+    pytest.param(
+        ["symbol exchange"], _FIRST_ROW_MESSAGE, id="first-row-string-of-keys"
+    ),
+]
+
+
+class TestRowShapeRejectedBeforeDb:
+    """둘째 행부터의 객체 아닌 행·``symbol`` 값 없음도 DB 접근 전에 거부한다."""
+
+    @pytest.mark.parametrize("dry_run", [False, True], ids=["import", "dry-run"])
+    @pytest.mark.parametrize(("rows", "message"), _REJECTED_ROWS)
+    def test_json_rows_rejected_with_missing_columns(
+        self, runner: CliRunner, tmp_path, rows, message: str, dry_run: bool
+    ) -> None:
+        result, db_file = _invoke_import(
+            runner, tmp_path, json.dumps(rows), ext=".json", dry_run=dry_run
+        )
+
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["code"] == "INSTRUMENT_MISSING_COLUMNS"
+        assert payload["message"] == message
+        assert not db_file.exists()
+
+    @pytest.mark.parametrize("dry_run", [False, True], ids=["import", "dry-run"])
+    def test_csv_short_row_rejected_with_missing_columns(
+        self, runner: CliRunner, tmp_path, dry_run: bool
+    ) -> None:
+        result, db_file = _invoke_import(
+            runner,
+            tmp_path,
+            "exchange,symbol\nNASDAQ,AAPL\nNASDAQ\n",
+            ext=".csv",
+            dry_run=dry_run,
+        )
+
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["code"] == "INSTRUMENT_MISSING_COLUMNS"
+        assert payload["message"] == (
+            "필수 컬럼 누락: symbol 값이 없습니다 (행 2, exchange='NASDAQ')."
+        )
+        assert not db_file.exists()
+
+
+_REGISTERED_CODE_UNCHANGED = [
+    pytest.param(
+        [
+            {"symbol": "AAPL", "exchange": _NASDAQ},
+            {"exchange": _NASDAQ},
+            {"symbol": "X", "exchange": "KOSPI"},
+        ],
+        "INSTRUMENT_INVALID_EXCHANGE",
+        "유효하지 않은 거래소: 'KOSPI' (행 3, symbol='X'). "
+        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST",
+        id="missing-symbol-then-invalid-exchange",
+    ),
+    pytest.param(
+        [
+            {"symbol": "AAPL", "exchange": _NASDAQ},
+            {"symbol": None, "exchange": _NASDAQ},
+            {"symbol": "1", "exchange": "KRX"},
+        ],
+        "INSTRUMENT_INVALID_SYMBOL",
+        "유효하지 않은 종목 코드: '1' (행 3, exchange='KRX', KRX 6자리 숫자).",
+        id="null-symbol-then-invalid-krx-symbol",
+    ),
+    pytest.param(
+        [{"symbol": "AAPL", "exchange": _NASDAQ}, {"symbol": "MSFT"}],
+        "INSTRUMENT_INVALID_EXCHANGE",
+        "유효하지 않은 거래소: '' (행 2, symbol='MSFT'). "
+        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST",
+        id="missing-exchange-row2",
+    ),
+    pytest.param(
+        [{"symbol": "005930", "exchange": "KRX"}, {"symbol": None, "exchange": "KRX"}],
+        "INSTRUMENT_INVALID_SYMBOL",
+        "유효하지 않은 종목 코드: None (행 2, exchange='KRX', KRX 6자리 숫자).",
+        id="krx-null-symbol-row2",
+    ),
+    pytest.param(
+        ["oops"],
+        "INSTRUMENT_MISSING_COLUMNS",
+        _FIRST_ROW_MESSAGE,
+        id="first-row-string",
+    ),
+]
+
+
+class TestRegisteredCodeOutputUnchanged:
+    """이미 등록된 코드로 끝나던 입력은 코드·메시지·보고되는 행이 그대로다."""
+
+    @pytest.mark.parametrize("dry_run", [False, True], ids=["import", "dry-run"])
+    @pytest.mark.parametrize(("rows", "code", "message"), _REGISTERED_CODE_UNCHANGED)
+    def test_registered_code_output_unchanged(
+        self,
+        runner: CliRunner,
+        tmp_path,
+        rows,
+        code: str,
+        message: str,
+        dry_run: bool,
+    ) -> None:
+        result, db_file = _invoke_import(
+            runner, tmp_path, json.dumps(rows), ext=".json", dry_run=dry_run
+        )
+
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["code"] == code
+        assert payload["message"] == message
+        assert not db_file.exists()
+
+
+class TestImportWritesAtomically:
+    """일괄 쓰기의 실패는 앞 행도 남기지 않고, 지금 성공하는 입력은 그대로다."""
+
+    def test_bind_failure_mid_file_leaves_no_rows(
+        self, runner: CliRunner, tmp_path
+    ) -> None:
+        rows = [
+            {"symbol": "AAPL", "exchange": _NASDAQ},
+            {"symbol": ["x"], "exchange": _NASDAQ},
+        ]
+        result, db_file = _invoke_import(
+            runner, tmp_path, json.dumps(rows), ext=".json", dry_run=False
+        )
+
+        assert result.exit_code == 1, result.stdout
+        assert json.loads(result.stdout)["code"] == "EXECUTION_ERROR"
+        assert _instrument_rows(db_file) == []
+
+    @pytest.mark.parametrize(
+        ("symbol", "stored"), [(123, "123"), ("", "")], ids=["int", "empty"]
+    )
+    def test_non_krx_symbol_without_shape_still_imported(
+        self, runner: CliRunner, tmp_path, symbol, stored: str
+    ) -> None:
+        rows = [{"symbol": symbol, "exchange": _NASDAQ}]
+        result, db_file = _invoke_import(
+            runner, tmp_path, json.dumps(rows), ext=".json", dry_run=False
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert json.loads(result.stdout)["data"]["count"] == 1
+        assert _instrument_rows(db_file) == [(stored, _NASDAQ)]

@@ -130,6 +130,8 @@ ante instrument import <filepath> [--dry-run] [--db-path db/ante.db]
 
 CSV/JSON 파일에서 종목 데이터를 일괄 등록/갱신한다. 파일 확장자로 형식을 자동 감지한다. `--dry-run` 옵션으로 실제 반영 없이 미리 확인 가능.
 
+DB에 접근하기 전에(`--dry-run`에서도) 모든 행을 검사해, 거부할 행이 있으면 아무것도 쓰지 않고 실패한다. 첫 행에 `symbol`·`exchange` 키가 없는 경우, 객체가 아닌 행, KRX가 아닌 정본 거래소의 행에 `symbol` 값이 없는 경우(키 없음·`null`·CSV의 빠진 칸)의 거부 코드는 `INSTRUMENT_MISSING_COLUMNS`이고, 거부할 행이 여럿이면 그 가운데 하나만 보고한다. 쓰기는 한 트랜잭션이라, 쓰는 도중에 실패하면 이 가져오기의 어떤 행도 반영되지 않는다.
+
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 
 ## 타 모듈 설계 시 참고

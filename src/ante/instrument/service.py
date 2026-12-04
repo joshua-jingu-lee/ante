@@ -157,30 +157,31 @@ class InstrumentService:
 
     async def bulk_upsert(self, instruments: list[Instrument]) -> int:
         """대량 등록/갱신. 캐시도 갱신."""
-        count = 0
+        async with self._db.transaction():
+            for inst in instruments:
+                await self._db.execute(
+                    "INSERT INTO instruments "
+                    "(symbol, exchange, name, name_en, "
+                    "instrument_type, logo_url, listed, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now')) "
+                    "ON CONFLICT(symbol, exchange) DO UPDATE SET "
+                    "name=excluded.name, name_en=excluded.name_en, "
+                    "instrument_type=excluded.instrument_type, "
+                    "logo_url=excluded.logo_url, listed=excluded.listed, "
+                    "updated_at=datetime('now')",
+                    (
+                        inst.symbol,
+                        inst.exchange,
+                        inst.name,
+                        inst.name_en,
+                        inst.instrument_type,
+                        inst.logo_url,
+                        1 if inst.listed else 0,
+                    ),
+                )
         for inst in instruments:
-            await self._db.execute(
-                "INSERT INTO instruments "
-                "(symbol, exchange, name, name_en, "
-                "instrument_type, logo_url, listed, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now')) "
-                "ON CONFLICT(symbol, exchange) DO UPDATE SET "
-                "name=excluded.name, name_en=excluded.name_en, "
-                "instrument_type=excluded.instrument_type, "
-                "logo_url=excluded.logo_url, listed=excluded.listed, "
-                "updated_at=datetime('now')",
-                (
-                    inst.symbol,
-                    inst.exchange,
-                    inst.name,
-                    inst.name_en,
-                    inst.instrument_type,
-                    inst.logo_url,
-                    1 if inst.listed else 0,
-                ),
-            )
             self._cache[(inst.symbol, inst.exchange)] = inst
-            count += 1
+        count = len(instruments)
         logger.info("종목 bulk_upsert 완료: %d건", count)
         return count
 

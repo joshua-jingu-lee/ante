@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 import pytest_asyncio
 
@@ -457,3 +459,53 @@ class TestExchangeDefaults:
             account_id="acc-test",
         )
         assert ctx.exchange == "KRX"
+
+
+class TestBulkUpsertAtomic:
+    """중간 행의 실패는 앞 행의 쓰기와 캐시 갱신을 남기지 않는다."""
+
+    @pytest.mark.asyncio
+    async def test_failure_mid_batch_leaves_db_and_cache_unchanged(self, service, db):
+        await service.bulk_upsert(
+            [Instrument(symbol="AAPL", exchange="NASDAQ", name="Apple")]
+        )
+
+        batch = [
+            Instrument(symbol="AAPL", exchange="NASDAQ", name="Renamed"),
+            Instrument(symbol="MSFT", exchange="NASDAQ", name="Microsoft"),
+            Instrument(symbol=None, exchange="NASDAQ"),  # type: ignore[arg-type]
+            Instrument(symbol="TSLA", exchange="NASDAQ", name="Tesla"),
+        ]
+        with pytest.raises(sqlite3.IntegrityError):
+            await service.bulk_upsert(batch)
+
+        rows = await db.fetch_all(
+            "SELECT symbol, name FROM instruments ORDER BY symbol"
+        )
+        assert [(r["symbol"], r["name"]) for r in rows] == [("AAPL", "Apple")]
+        assert service.format_label("AAPL", "NASDAQ") == "AAPL (Apple)"
+        assert service.format_label("MSFT", "NASDAQ") == "MSFT"
+
+    @pytest.mark.asyncio
+    async def test_success_after_failure_returns_count_and_fills_cache(
+        self, service, db
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            await service.bulk_upsert(
+                [
+                    Instrument(symbol="AAPL", exchange="NASDAQ", name="Apple"),
+                    Instrument(symbol=None, exchange="NASDAQ"),  # type: ignore[arg-type]
+                ]
+            )
+
+        count = await service.bulk_upsert(
+            [
+                Instrument(symbol="AAPL", exchange="NASDAQ", name="Apple"),
+                Instrument(symbol="MSFT", exchange="NASDAQ", name="Microsoft"),
+            ]
+        )
+
+        assert count == 2
+        rows = await db.fetch_all("SELECT symbol FROM instruments ORDER BY symbol")
+        assert [r["symbol"] for r in rows] == ["AAPL", "MSFT"]
+        assert service.format_label("MSFT", "NASDAQ") == "MSFT (Microsoft)"
