@@ -438,6 +438,119 @@ class TestSyncLoop:
         await treasury.stop_sync()  # 예외 없이 통과
 
 
+class TestSyncLogsCarryAccount:
+    """잔고 동기화 경로의 로그가 모두 그 Treasury의 계좌를 싣는다 (#3285)."""
+
+    _LOGGER = "ante.treasury.treasury"
+    _FAILED = "잔고 동기화 실패"
+    _DUPLICATE = "이미 동기화 루프가 실행 중"
+    _STOPPED = "잔고 동기화 중지"
+
+    def _records(self, caplog, fragment: str | None = None) -> list:
+        return [
+            r
+            for r in caplog.records
+            if r.name == self._LOGGER
+            and (fragment is None or r.getMessage().startswith(fragment))
+        ]
+
+    async def test_failure_records_name_only_the_failing_account(
+        self, caplog, db, eventbus
+    ):
+        """계좌 둘 중 하나가 실패하면 실패·중복 시작·중지 레코드가 그 계좌로 갈린다."""
+        acc_a = Treasury(db=db, eventbus=eventbus, account_id="acc-A")
+        acc_b = Treasury(db=db, eventbus=eventbus, account_id="acc-B")
+        await acc_a.initialize()
+        await acc_b.initialize()
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+        caplog.clear()
+
+        acc_a.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
+        acc_b.start_sync(FailingBroker(), FakePositionHistory(), interval_seconds=100)
+        acc_b.start_sync(FailingBroker(), FakePositionHistory(), interval_seconds=100)
+        await _until(
+            lambda: (
+                acc_a.get_last_sync_coverage() is not None
+                and bool(self._records(caplog, self._FAILED))
+            )
+        )
+        await acc_a.stop_sync()
+        await acc_b.stop_sync()
+
+        failed = self._records(caplog, self._FAILED)
+        assert len(failed) == 1
+        assert failed[0].levelname == "WARNING"
+        assert failed[0].exc_info is not None
+        assert failed[0].exc_info[0] is ConnectionError
+        assert "account=acc-B" in failed[0].getMessage()
+        assert "acc-A" not in failed[0].getMessage()
+
+        duplicate = self._records(caplog, self._DUPLICATE)
+        assert len(duplicate) == 1
+        assert duplicate[0].levelname == "WARNING"
+        assert duplicate[0].exc_info is None
+        assert "account=acc-B" in duplicate[0].getMessage()
+        assert "acc-A" not in duplicate[0].getMessage()
+
+        stopped = sorted(r.getMessage() for r in self._records(caplog, self._STOPPED))
+        assert len(stopped) == 2
+        assert "account=acc-A" in stopped[0] and "acc-B" not in stopped[0]
+        assert "account=acc-B" in stopped[1] and "acc-A" not in stopped[1]
+
+    async def test_every_sync_log_line_carries_the_account(self, caplog, db, eventbus):
+        """동기화 경로의 여덟 템플릿이 모두 나오고 각각 계좌를 싣는다."""
+        treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-x")
+        await treasury.initialize()
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+        caplog.clear()
+
+        async def resolver(symbol: str) -> float:
+            if symbol == "005930":
+                raise ConnectionError("시세 조회 실패")
+            return float("nan")
+
+        positions = FakePositionHistory(
+            positions=[
+                PositionSnapshot(
+                    bot_id="bot1",
+                    symbol=symbol,
+                    quantity=10.0,
+                    avg_entry_price=70000.0,
+                    account_id="acc-x",
+                )
+                for symbol in ("005930", "000660")
+            ]
+        )
+        treasury.start_sync(
+            broker=None,
+            position_history=positions,
+            interval_seconds=100,
+            trading_mode="virtual",
+            price_resolver=resolver,
+        )
+        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await treasury.stop_sync()
+
+        treasury.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
+        treasury.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
+        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await treasury.stop_sync()
+
+        treasury.start_sync(
+            FailingBroker(), FakePositionHistory(), interval_seconds=100
+        )
+        await _until(lambda: bool(self._records(caplog, self._FAILED)))
+        await treasury.stop_sync()
+
+        records = self._records(caplog)
+        assert len({r.msg for r in records}) == 8
+        for record in records:
+            assert "account=acc-x" in record.getMessage(), record.getMessage()
+        debug = [r for r in records if r.levelname == "DEBUG"]
+        assert len(debug) == 2
+        assert all(r.exc_info is None for r in debug)
+
+
 # ── US-3: 외부 종목 분리 산출 ─────────────────────
 
 
