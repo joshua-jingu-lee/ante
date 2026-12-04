@@ -227,6 +227,7 @@ class BotManager:
         self._bot_update_locks: dict[str, asyncio.Lock] = {}
         self._bot_signal_locks: dict[str, asyncio.Lock] = {}
         self._deleting_bots: set[Bot] = set()
+        self._creating_bot_ids: set[str] = set()
         self._unfinished_deletes: set[Bot] = set()
         self._order_tracker = order_tracker
         self._stop_order_manager: StopOrderManager | None = None
@@ -471,8 +472,22 @@ class BotManager:
             max_signals_per_step=config.max_signals_per_step,
         )
 
-        if config.bot_id in self._bots:
+        if config.bot_id in self._bots or config.bot_id in self._creating_bot_ids:
             raise BotAlreadyExistsError(f"Bot already exists: {config.bot_id}")
+        self._creating_bot_ids.add(config.bot_id)
+        try:
+            return await self._create_bot(config, strategy_cls, ctx, source_path)
+        finally:
+            self._creating_bot_ids.discard(config.bot_id)
+
+    async def _create_bot(
+        self,
+        config: BotConfig,
+        strategy_cls: type[Strategy],
+        ctx: StrategyContext | None,
+        source_path: Path | None,
+    ) -> Bot:
+        """중복 검사를 지난 생성. 저장까지 실패하면 이 호출이 만든 것을 치운다."""
         if await self._is_deleted_bot_id(config.bot_id):
             raise BotAlreadyExistsError(
                 f"Bot already exists (deleted): {config.bot_id}"
@@ -522,25 +537,33 @@ class BotManager:
                 account_name=account.name,
             )
 
-        if self._snapshot and source_path:
-            from ante.strategy.loader import StrategyLoader
+        made_snapshot = made_ctx = False
+        try:
+            if self._snapshot and source_path:
+                from ante.strategy.loader import StrategyLoader
 
-            snapshot_path = self._snapshot.create(config.bot_id, source_path)
-            strategy_cls = StrategyLoader.load(snapshot_path)
-            logger.info(
-                "스냅샷에서 전략 로드: %s → %s",
-                source_path,
-                snapshot_path,
-            )
+                made_snapshot = True
+                snapshot_path = self._snapshot.create(config.bot_id, source_path)
+                strategy_cls = StrategyLoader.load(snapshot_path)
+                logger.info(
+                    "스냅샷에서 전략 로드: %s → %s",
+                    source_path,
+                    snapshot_path,
+                )
 
-        if ctx is None:
-            if self._context_factory is None:
-                msg = "ctx 또는 context_factory 중 하나는 필수입니다"
-                raise BotError(msg)
-            ctx = self._context_factory.create(config)
+            if ctx is None:
+                if self._context_factory is None:
+                    msg = "ctx 또는 context_factory 중 하나는 필수입니다"
+                    raise BotError(msg)
+                made_ctx = True
+                ctx = self._context_factory.create(config)
+
+            await self._save_bot_config(config)
+        except BaseException:
+            self._undo_create(config.bot_id, made_snapshot, made_ctx)
+            raise
 
         bot = self._register_new_bot(config, strategy_cls, ctx, account)
-        await self._save_bot_config(config)
 
         if (
             self._signal_key_manager
@@ -556,6 +579,14 @@ class BotManager:
 
         logger.info("봇 생성: %s (전략: %s)", config.bot_id, config.strategy_id)
         return bot
+
+    def _undo_create(self, bot_id: str, snapshot: bool, virtual: bool) -> None:
+        """실패한 생성이 만든 스냅샷과 가상 실행기 등록을 치운다."""
+        if snapshot and self._snapshot is not None:
+            self._snapshot.cleanup(bot_id)
+        executor = getattr(self._context_factory, "_virtual_executor", None)
+        if virtual and executor:
+            executor.unregister_bot(bot_id)
 
     async def update_bot(self, bot_id: str, **kwargs: Any) -> Bot:
         """봇 설정 수정. 중지 상태에서만 허용.
