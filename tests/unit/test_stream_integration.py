@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import importlib
+import inspect
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1734,3 +1738,163 @@ async def test_register_sends_one_subscribe_frame_through_real_stream(
         and f["body"]["input"] == {"tr_id": CHANNEL_PRICE, "tr_key": "005930"}
     ]
     assert len(subscribes) == 1
+
+
+_LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical", "log"}
+_SPECIFIER = re.compile(r"%(?:%|[-#0 +]*\d*(?:\.\d+)?[sdrf])")
+_ACCOUNT_ARGS = {"self._account_id", "account_id"}
+
+
+def _placeholders(template: str) -> list[re.Match[str]]:
+    rest = _SPECIFIER.sub("", template)
+    assert "%" not in rest, f"세지 못하는 서식 자리: {template!r}"
+    return [m for m in _SPECIFIER.finditer(template) if m.group() != "%%"]
+
+
+@pytest.mark.parametrize(
+    "module_name", ["ante.gateway.stream_integration", "ante.broker.kis_stream"]
+)
+def test_every_stream_log_call_carries_the_account(module_name: str) -> None:
+    """#3289: 두 모듈의 모든 로그 호출이 ``account=%s`` 자리에 계좌를 싣는다."""
+    tree = ast.parse(inspect.getsource(importlib.import_module(module_name)))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _LOG_METHODS
+    ]
+    assert calls
+    for call in calls:
+        where = f"{module_name}:{call.lineno}"
+        assert isinstance(call.func, ast.Attribute)
+        assert ast.unparse(call.func.value) == "logger", where
+        assert not any(isinstance(a, ast.Starred) for a in call.args), where
+        args = call.args[1:] if call.func.attr == "log" else call.args
+        template_node, values = args[0], args[1:]
+        assert isinstance(template_node, ast.Constant), where
+        assert isinstance(template_node.value, str), where
+        template = template_node.value
+        found = _placeholders(template)
+        assert len(found) == len(values), where
+        assert template.count("account=%s") == 1, where
+        start = template.index("account=%s") + len("account=")
+        index = [m.start() for m in found].index(start)
+        assert ast.unparse(values[index]) in _ACCOUNT_ARGS, where
+
+
+def _two_integrations(
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+    gateways: dict[str, Any],
+) -> dict[str, StreamIntegration]:
+    return {
+        account: StreamIntegration(
+            stream_client=FakeStreamClient(),
+            cache=ResponseCache(),
+            eventbus=eventbus,
+            account_id=account,
+            stop_order_manager=stop_order_manager,
+            gateway=gateways.get(account),
+            fallback_poll_interval=0.01,
+            sync_interval=60.0,
+        )
+        for account in ("acc-A", "acc-B")
+    }
+
+
+def _records(caplog: pytest.LogCaptureFixture, text: str) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "ante.gateway.stream_integration" and text in r.getMessage()
+    ]
+
+
+async def test_disconnect_records_name_only_that_account(
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3289: 한 계좌의 끊김·재연결 레코드는 그 계좌만 싣는다."""
+    caplog.set_level(logging.DEBUG, logger="ante.gateway.stream_integration")
+    pair = _two_integrations(eventbus, stop_order_manager, {})
+    for integration in pair.values():
+        await integration.start()
+    try:
+        await eventbus.publish(
+            StreamDisconnectedEvent(account_id="acc-B", broker="kis", reason="test")
+        )
+        await asyncio.sleep(0.03)
+        await eventbus.publish(
+            StreamConnectedEvent(account_id="acc-B", broker="kis", url="ws://b")
+        )
+    finally:
+        for integration in pair.values():
+            await integration.stop()
+
+    for text, level in (
+        ("스트림 연결 해제", logging.WARNING),
+        ("APIGateway 미설정", logging.WARNING),
+        ("스트림 연결됨", logging.INFO),
+    ):
+        (record,) = _records(caplog, text)
+        assert record.levelno == level
+        assert "account=acc-B" in record.getMessage()
+        assert "acc-A" not in record.getMessage()
+    for text in ("StreamIntegration 시작", "StreamIntegration 중지"):
+        messages = sorted(r.getMessage() for r in _records(caplog, text))
+        assert len(messages) == 2
+        assert "account=acc-A" in messages[0]
+        assert "account=acc-B" in messages[1]
+
+
+async def test_fallback_poll_failure_names_only_that_account(
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3289: 한 계좌의 REST 폴링 실패 레코드는 그 계좌만 싣고 트레이스백을 둔다."""
+    caplog.set_level(logging.DEBUG, logger="ante.gateway.stream_integration")
+    healthy = MagicMock()
+    healthy.get_current_price = AsyncMock(return_value=50000.0)
+    broken = MagicMock()
+    broken.get_current_price = AsyncMock(side_effect=ConnectionError("boom"))
+    for account in ("acc-A", "acc-B"):
+        await stop_order_manager.register(
+            order_id=f"ord-{account}",
+            bot_id="bot-1",
+            strategy_id="stg-1",
+            symbol="005930",
+            side="sell",
+            quantity=10.0,
+            order_type="stop",
+            stop_price=60000.0,
+            account_id=account,
+        )
+    pair = _two_integrations(
+        eventbus, stop_order_manager, {"acc-A": healthy, "acc-B": broken}
+    )
+    for integration in pair.values():
+        await integration.start()
+    try:
+        await eventbus.publish(
+            StreamDisconnectedEvent(account_id="acc-B", broker="kis", reason="test")
+        )
+
+        async def _failure_logged() -> None:
+            while not _records(caplog, "REST 폴링 실패"):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(_failure_logged(), 2.0)
+    finally:
+        for integration in pair.values():
+            await integration.stop()
+
+    failures = _records(caplog, "REST 폴링 실패")
+    assert failures
+    for record in failures:
+        assert record.levelno == logging.WARNING
+        assert record.exc_info is not None
+        assert "account=acc-B" in record.getMessage()
+        assert "acc-A" not in record.getMessage()

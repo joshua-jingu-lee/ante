@@ -811,6 +811,22 @@ class TestDisconnectLog:
         assert not record.exc_info
         assert "ConnectionRefusedError" in record.getMessage()
 
+    async def test_disconnect_warning_names_the_account(
+        self, live_client: KISStreamClient, first_warning: _FirstWarning
+    ) -> None:
+        """#3289: 끊김 경고가 그 클라이언트의 계좌를 싣는다."""
+        from websockets.asyncio.server import serve
+
+        async with serve(_close_1000, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            record = await self._first_warning_against(
+                live_client, first_warning, f"ws://127.0.0.1:{port}"
+            )
+        assert record.levelno == logging.WARNING
+        assert not record.exc_info
+        assert "연결 끊김" in record.getMessage()
+        assert "account=acc-001" in record.getMessage()
+
     @pytest.mark.parametrize("error", ["runtime", "concurrency"])
     async def test_unexpected_error_keeps_traceback(
         self,
