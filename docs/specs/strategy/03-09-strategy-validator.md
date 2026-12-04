@@ -18,7 +18,7 @@
 
 검증 항목은 다음과 같다:
 
-1. **파싱 가능 여부** — source-read + AST-parse 단계 (에러). 아래 매트릭스의 4클래스 중 하나라도 발생하면 `validate()` 수렴점에서 `ValidationResult(valid=False, errors=[content-free 안정 메시지], warnings=[])` 를 반환한다. 어떤 경우에도 `str(exception)`/예외 repr/codec명/byte/문자/토큰/소스 라인 텍스트를 `errors[]`에 포함하지 않는다 (#1675 input-reflection invariant).
+1. **파싱 가능 여부** — source-read + AST-parse 단계 (에러). 아래 매트릭스의 5클래스 중 하나라도 발생하면 `validate()` 수렴점에서 `ValidationResult(valid=False, errors=[content-free 안정 메시지], warnings=[])` 를 반환한다. 어떤 경우에도 `str(exception)`/예외 repr/codec명/byte/문자/토큰/소스 라인 텍스트를 `errors[]`에 포함하지 않는다 (#1675 input-reflection invariant).
 
     | 클래스 | 표면 | `errors[0]` 정규화 |
     |---|---|---|
@@ -26,8 +26,9 @@
     | `OSError` 계열 (`IsADirectoryError`, `PermissionError`, race-delete 후 `FileNotFoundError` 등) | `filepath.read_text(...)` 의 파일 접근 실패 | `"전략 파일에 접근할 수 없습니다."` (`_FILE_NOT_READABLE`, 고정 상수) |
     | `SyntaxError` | `ast.parse(...)` 문법 오류 | `f"Syntax error (line {e.lineno or 0}, offset {e.offset or 0})"` — **정수 line/offset 만** 노출 (`_syntax_msg(e)`). `str(e)`/`{e}` 금지 |
     | `ValueError` (`UnicodeDecodeError` 외, source-read/parse 단계의 드문 잔여) | `filepath.read_text(...)` 또는 `ast.parse(...)` | `_NOT_TEXT_SOURCE` |
+    | 아주 깊게 중첩된 소스 — `RecursionError`, 파서가 소스가 너무 복잡하다고 알리는 `MemoryError` | `RecursionError`: `ast.parse(...)` 와 그 뒤 검사 단계(아래 2~9) / `MemoryError`: `filepath.read_text(...)` 또는 `ast.parse(...)` | `"전략 소스가 너무 깊게 중첩되어 분석할 수 없습니다."` (`_TOO_DEEP`, 고정 상수) |
 
-    예외 순서는 `SyntaxError → OSError → (UnicodeDecodeError, ValueError)` 로 고정한다. `UnicodeDecodeError` 는 `ValueError` 서브이므로 마지막 묶음에서 잡히고, `IsADirectoryError`/`PermissionError`/`FileNotFoundError` 는 `OSError` 에서 잡힌다. 본 정규화는 `validate()` source-read + AST-parse 단계로 **한정**한다 — semantic 단계의 actionable 메시지(아래 2~9 항목)는 별도 계약이다.
+    예외 순서는 `SyntaxError → OSError → (UnicodeDecodeError, ValueError) → MemoryError` 로 고정한다. `UnicodeDecodeError` 는 `ValueError` 서브이므로 그 묶음에서 잡히고, `IsADirectoryError`/`PermissionError`/`FileNotFoundError` 는 `OSError` 에서 잡힌다. `MemoryError` 는 이 source-read + AST-parse 단계에서만 잡는다 — 그 뒤 단계의 `MemoryError` 는 잡지 않고 올라간다. `RecursionError` 는 `validate()` 전체를 감싸는 수렴점에서 잡아, 그 뒤 검사 단계(아래 2~9)에서 나도 `_TOO_DEEP` 하나로 수렴한다 — 그때까지 모은 에러·경고는 버린다. 이 `RecursionError` 를 빼면 본 정규화는 `validate()` source-read + AST-parse 단계로 **한정**한다 — semantic 단계의 actionable 메시지(아래 2~9 항목)는 별도 계약이다.
 
     로더도 이 source-read와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증한 텍스트와 실행하는 텍스트가 같다([03-08](03-08-dynamic-loading.md)).
 
