@@ -139,15 +139,9 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | `submit_order(bot_id, symbol, side, quantity, order_type, price, account_id) → str` | 주문 제출. 캐시 미사용, rate limit만 적용 |
 | `cancel_order(order_id, account_id) → bool` | 주문 취소. account_id로 브로커 라우팅 |
 
-**주문 처리 라우팅**: `OrderApprovedEvent` 수신 시 `event.account_id`로 올바른 BrokerAdapter를 조회한 뒤 주문을 실행한다. 단 **LIVE 계좌만** broker.place_order 경로를 탄다(아래 "Virtual 주문 라우팅" 참조).
+**주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다 — 발행하는 이벤트는 아래 "이벤트 연동"의 표를 따른다.
 
-```python
-async def _on_order_approved(self, event: OrderApprovedEvent) -> None:
-    broker = self._get_broker(event.account_id)
-    rate_limiter = self._get_rate_limiter(event.account_id)
-    await rate_limiter.acquire()
-    order_id = await broker.place_order(...)
-```
+정의: `ante.gateway.gateway.APIGateway._on_order_approved` (코드가 정본이다).
 
 ### Virtual 주문 라우팅 — broker 미경유 (#2396 R1, normative)
 
@@ -269,7 +263,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 **발행 이벤트**: `StopOrderRegisteredEvent`, `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`. 트리거 시 변환된 `OrderRequestEvent`를 발행하여 기존 주문 흐름에 주입. 세 이벤트 모두 account-scoped (`account_id` 필드 + `_requires_account_id` 마커, #1336) 이며, 발행 시 `StopOrderManager`가 `account_id`를 명시 채운다.
 
-**등록 거부 (Fix A, #2405)**: 매니저가 stopped(`_running=False`, shutdown 진행 중 또는 start 전) 상태에서 `register`가 호출되면 `StopOrderManagerStoppedError`를 raise 한다(이전의 빈 문자열 반환은 호출자가 인지하지 못하는 silent loss 였다). 호출자(`APIGateway._on_order_approved`)는 이 예외를 잡아 `OrderFailedEvent`(`bot_id`/`order_id`/`account_id` 보존)로 terminal 종결하므로(:187 참조), in-flight 주문이 terminal 이벤트 없이 inert 로 남지 않는다. `account_id` invalid 거부(`InvalidAccountIdError`)는 이 가드보다 **먼저** 적용된다.
+**등록 거부 (Fix A, #2405)**: 매니저가 stopped(`_running=False`, shutdown 진행 중 또는 start 전) 상태에서 `register`가 호출되면 `StopOrderManagerStoppedError`를 raise 한다(이전의 빈 문자열 반환은 호출자가 인지하지 못하는 silent loss 였다). 호출자(`APIGateway._on_order_approved`)는 이 예외를 잡아 `OrderFailedEvent`(`bot_id`/`order_id`/`account_id` 보존)로 terminal 종결하므로(위 "이벤트 연동"의 발행 표의 `OrderFailedEvent` 행 참조), in-flight 주문이 terminal 이벤트 없이 inert 로 남지 않는다. `account_id` invalid 거부(`InvalidAccountIdError`)는 이 가드보다 **먼저** 적용된다.
 
 ### StopOrderManager — 전략 통보 정책 (#1336)
 
