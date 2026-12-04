@@ -15,7 +15,7 @@ ante approval request \
   --type budget_change \
   --title "전략 A 예산 증액 요청" \
   --body "최근 3개월 수익률 15%. 현재 비중 10%에서 25%로 확대 요청. 시장 변동성 낮은 구간이므로 리스크 허용 범위 내로 판단." \
-  --params '{"bot_id": "bot-1", "amount": 25000000, "current": 10000000}' \
+  --params '{"bot_id": "bot-1", "account_id": "domestic-demo", "amount": 25000000, "current": 10000000}' \
   [--reference-id <report_id>] \
   [--expires-in 72h] \
   [--format json]
@@ -61,7 +61,7 @@ ante approval cancel <id> \
 ```
 ante approval reopen <id> \
   [--body "거절 사유를 반영하여 예산을 축소 조정함"] \
-  [--params '{"bot_id": "bot-1", "amount": 15000000, "current": 10000000}'] \
+  [--params '{"bot_id": "bot-1", "account_id": "domestic-demo", "amount": 15000000, "current": 10000000}'] \
   [--format json]
 ```
 

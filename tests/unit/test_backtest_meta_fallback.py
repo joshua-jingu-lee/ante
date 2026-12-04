@@ -53,8 +53,8 @@ def _cfg(**overrides) -> dict:
 def _bypass_validator():
     """service.run 의 StrategyValidator 게이트(#2039)를 우회한다."""
     return patch(
-        "ante.backtest.service.StrategyValidator.validate",
-        return_value=ValidationResult(valid=True),
+        "ante.backtest.service.StrategyValidator.read_and_validate",
+        return_value=(ValidationResult(valid=True), ""),
     )
 
 

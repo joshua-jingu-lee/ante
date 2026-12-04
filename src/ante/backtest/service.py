@@ -93,12 +93,12 @@ class BacktestService:
         validated = self._validate_config(config)
 
         strategy_path = Path(validated.strategy_path)
-        val_result = StrategyValidator().validate(strategy_path)
+        val_result, source = StrategyValidator().read_and_validate(strategy_path)
         if not val_result.valid:
             msg = f"전략 검증 실패: {'; '.join(val_result.errors)}"
             raise BacktestConfigError(msg)
 
-        strategy_cls = StrategyLoader.load(strategy_path)
+        strategy_cls = StrategyLoader.load(strategy_path, source=source)
 
         meta = strategy_cls.meta
         eff_symbols = validated.symbols or list(meta.symbols or [])

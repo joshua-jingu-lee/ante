@@ -1916,6 +1916,180 @@ class TestVirtualRoutingMarkerP2:
         assert cap.failed == []  # non-LIVE terminal 중복 없음(finding 1).
         assert cap.submitted == []
 
+    @staticmethod
+    def _recording_fill_applier() -> MagicMock:
+        class _InsufficientError(Exception):
+            pass
+
+        fill_applier = MagicMock()
+        fill_applier.InsufficientHoldingsError = _InsufficientError
+        fill_applier.apply_direct_fill = AsyncMock(return_value=True)
+        return fill_applier
+
+    @staticmethod
+    def _approved_of(order_type: str) -> OrderApprovedEvent:
+        return OrderApprovedEvent(
+            account_id=ACCOUNT,
+            order_id="ord-1",
+            bot_id=BOT,
+            strategy_id="s1",
+            symbol=SYMBOL,
+            side="buy",
+            quantity=10.0,
+            price=50000.0 if order_type == "limit" else None,
+            order_type=order_type,
+            reserved_amount=500000.0,
+        )
+
+    @pytest.mark.parametrize("order_type", ["limit", "market"])
+    @pytest.mark.parametrize("gateway_first", [False, True])
+    async def test_live_order_of_registered_bot_is_only_submitted(
+        self, gateway_first: bool, order_type: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """등록이 남은 봇 ID라도 실전으로 확인된 계좌의 주문은 가상 실행기가
+        표시를 세우지 않고 경고만 남겨, 게이트웨이의 제출 하나로 끝난다."""
+        bus = EventBus()
+        cap = _capture(bus)
+        broker = self._broker()
+        live_account = make_account(ACCOUNT, trading_mode=TradingMode.LIVE)
+        executor, _, vexec_svc = self._wire(
+            bus,
+            account=live_account,
+            registry=ready_registry(ACCOUNT),
+            broker=broker,
+            gateway_first=gateway_first,
+        )
+        fill_applier = self._recording_fill_applier()
+        executor._fill_applier = fill_applier
+        ev = self._approved_of(order_type)
+
+        with caplog.at_level("WARNING", logger="ante.bot.providers.virtual"):
+            await bus.publish(ev)
+
+        broker.place_order.assert_called_once()
+        assert len(cap.submitted) == 1
+        assert cap.filled == []
+        assert cap.failed == []
+        fill_applier.apply_direct_fill.assert_not_called()
+        assert getattr(ev, "_virtual_handled", False) is False
+        vexec_svc.get.assert_awaited_once_with(ACCOUNT)
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "ante.bot.providers.virtual" and r.levelname == "WARNING"
+        ]
+        assert len(warnings) == 1
+        assert ACCOUNT in warnings[0] and BOT in warnings[0]
+        assert BOT in executor._bot_ids
+
+    def _direct_executor(
+        self,
+        bus: EventBus,
+        *,
+        account_service: MagicMock | None,
+        registry: RuntimeReadinessRegistry | None,
+    ):
+        from ante.bot.providers.virtual import VirtualExecutor
+
+        executor = VirtualExecutor(
+            eventbus=bus,
+            gateway=None,
+            runtime_readiness=registry,
+            account_service=account_service,
+            fill_applier=self._recording_fill_applier(),
+        )
+        executor.register_bot(BOT)
+        return executor
+
+    async def test_registered_order_with_failed_lookup_is_marked_and_failed(
+        self,
+    ) -> None:
+        """가상 실행기만 부를 때도 계좌 조회가 실패한 등록 봇의 주문은 표시를 세우고
+        ``account_status_unavailable`` 실패 하나로 끝난다."""
+        bus = EventBus()
+        cap = _capture(bus)
+        svc = MagicMock()
+        svc.get = AsyncMock(side_effect=RuntimeError("meta boom"))
+        executor = self._direct_executor(
+            bus,
+            account_service=svc,
+            registry=ready_registry(ACCOUNT, trading_mode=TradingMode.VIRTUAL),
+        )
+        ev = self._approved_of("limit")
+
+        await executor._on_order_approved(ev)
+
+        assert getattr(ev, "_virtual_handled", False) is True
+        assert [e.error_code for e in cap.failed] == ["account_status_unavailable"]
+        assert cap.filled == []
+        executor._fill_applier.apply_direct_fill.assert_not_called()
+        svc.get.assert_awaited_once_with(ACCOUNT)
+
+    @pytest.mark.parametrize("registry_injected", [False, True])
+    async def test_registered_order_without_account_service_is_marked_and_failed(
+        self, registry_injected: bool
+    ) -> None:
+        """계좌 서비스가 주입되지 않은 가상 실행기는 등록 봇의 주문에 표시를 세우고
+        ``account_not_ready`` 실패 하나로 끝낸다."""
+        bus = EventBus()
+        cap = _capture(bus)
+        executor = self._direct_executor(
+            bus,
+            account_service=None,
+            registry=(
+                ready_registry(ACCOUNT, trading_mode=TradingMode.VIRTUAL)
+                if registry_injected
+                else None
+            ),
+        )
+        ev = self._approved_of("limit")
+
+        await executor._on_order_approved(ev)
+
+        assert getattr(ev, "_virtual_handled", False) is True
+        assert [e.error_code for e in cap.failed] == ["account_not_ready"]
+        assert cap.filled == []
+
+    @pytest.mark.parametrize("mode", [TradingMode.LIVE, TradingMode.VIRTUAL])
+    @pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
+    async def test_stop_orders_are_ignored_without_lookup(
+        self, mode: TradingMode, order_type: str
+    ) -> None:
+        """스탑 계열 승인은 계좌의 거래 모드와 무관하게 가상 실행기가 조회 없이
+        무시한다."""
+        bus = EventBus()
+        cap = _capture(bus)
+        svc = _account_service(make_account(ACCOUNT, trading_mode=mode))
+        executor = self._direct_executor(
+            bus,
+            account_service=svc,
+            registry=ready_registry(ACCOUNT, trading_mode=mode),
+        )
+        ev = self._approved_of(order_type)
+
+        await executor._on_order_approved(ev)
+
+        assert getattr(ev, "_virtual_handled", False) is False
+        svc.get.assert_not_awaited()
+        assert cap.failed == [] and cap.filled == []
+
+    async def test_unregistered_bot_order_is_ignored_without_lookup(self) -> None:
+        """등록되지 않은 봇의 주문은 계좌를 조회하지 않고 돌아간다."""
+        bus = EventBus()
+        cap = _capture(bus)
+        svc = _account_service(make_account(ACCOUNT, trading_mode=TradingMode.LIVE))
+        executor = self._direct_executor(
+            bus, account_service=svc, registry=ready_registry(ACCOUNT)
+        )
+        executor.unregister_bot(BOT)
+        ev = self._approved_of("limit")
+
+        await executor._on_order_approved(ev)
+
+        assert getattr(ev, "_virtual_handled", False) is False
+        svc.get.assert_not_awaited()
+        assert cap.failed == [] and cap.filled == []
+
     async def test_unmarked_non_live_silent_skip_and_direct_submit_blocked(
         self,
     ) -> None:
