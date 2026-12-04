@@ -728,6 +728,147 @@ class TestUnattributedHoldingRouting:
         assert notif_events[0].category == "broker"
 
 
+# ── #3286: 로그 줄이 계좌를 싣는다 ──
+
+
+def _bots_for(*pairs: tuple[str, str]) -> MagicMock:
+    mock = MagicMock()
+    mock.list_bots = MagicMock(
+        return_value=[
+            {"bot_id": bot_id, "status": "running", "account_id": account_id}
+            for bot_id, account_id in pairs
+        ]
+    )
+    return mock
+
+
+class TestLogsCarryAccount:
+    """계좌도 봇도 싣지 않던 여덟 줄이 스케줄러의 계좌를 싣는다 (#3286)."""
+
+    _LOGGER = ReconcileScheduler.__module__
+
+    @staticmethod
+    def _template(msg: str) -> str:
+        return msg.replace("account=%s, ", "").replace(" (account=%s)", "")
+
+    def _make(self, reconciler, broker, bot_manager, eventbus, account_id):
+        return ReconcileScheduler(
+            reconciler=reconciler,
+            broker=broker,
+            bot_manager=bot_manager,
+            eventbus=eventbus,
+            broker_account_id=account_id,
+            interval_seconds=3600,
+        )
+
+    async def _run_loop_once(self, sched):
+        original_sleep = asyncio.sleep
+        calls = 0
+
+        async def fake_sleep(delay, *args, **kwargs):
+            nonlocal calls
+            if delay <= 0:
+                return await original_sleep(delay, *args, **kwargs)
+            calls += 1
+            if calls > 1:
+                raise asyncio.CancelledError
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("ante.bot.reconcile_scheduler.asyncio.sleep", fake_sleep)
+            with pytest.raises(asyncio.CancelledError):
+                await sched._loop()
+
+    async def test_broker_failure_record_names_only_its_account(
+        self, caplog, reconciler, broker, eventbus
+    ):
+        """계좌 둘 중 하나의 브로커 조회가 실패하면 실패 레코드는 그 계좌만 싣는다."""
+        bots = _bots_for(("bot-a", "acc-A"), ("bot-b", "acc-B"))
+        failing = AsyncMock()
+        failing.get_account_positions = AsyncMock(
+            side_effect=ConnectionError("연결 실패")
+        )
+        sched_a = self._make(reconciler, broker, bots, eventbus, "acc-A")
+        sched_b = self._make(reconciler, failing, bots, eventbus, "acc-B")
+
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+        await sched_a.run_once()
+        await sched_b.run_once()
+
+        failures = [
+            r
+            for r in caplog.records
+            if r.name == self._LOGGER
+            and self._template(r.msg) == "대사 중 브로커 포지션 조회 실패"
+        ]
+        assert len(failures) == 1
+        message = failures[0].getMessage()
+        assert "account=acc-B" in message
+        assert "acc-A" not in message
+        assert failures[0].levelname == "ERROR"
+        assert failures[0].exc_info is not None
+
+    async def test_every_unattributed_line_carries_the_account(
+        self, caplog, reconciler, broker, eventbus
+    ):
+        """나머지 일곱 줄이 각각 나타나고 모두 계좌를 싣는다."""
+        expected = {
+            ("WARNING", "ReconcileScheduler 이미 실행 중"): 1,
+            ("INFO", "ReconcileScheduler 시작 (주기: %d초)"): 2,
+            ("INFO", "ReconcileScheduler 시작 중 정지 요청 — 루프를 만들지 않음"): 1,
+            ("INFO", "ReconcileScheduler 종료"): 1,
+            ("INFO", "주기 대사 완료: 계좌 봇 %d개, 보정 %d건"): 1,
+            ("DEBUG", "주기 대사 완료: 계좌 봇 %d개, 보정 없음"): 1,
+            ("ERROR", "ReconcileScheduler 루프 오류"): 1,
+        }
+        sched = self._make(
+            reconciler, broker, _bots_for(("bot-x", "acc-x")), eventbus, "acc-x"
+        )
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _blocking_reconcile(**kwargs):
+            entered.set()
+            await release.wait()
+            return []
+
+        caplog.set_level("DEBUG", logger=self._LOGGER)
+        try:
+            reconciler.reconcile.side_effect = _blocking_reconcile
+            starting = asyncio.create_task(sched.start())
+            await entered.wait()
+            await sched.stop()
+            release.set()
+            await starting
+
+            reconciler.reconcile.side_effect = None
+            reconciler.reconcile.return_value = [
+                {"symbol": "005930", "old_quantity": 50, "new_quantity": 100}
+            ]
+            await sched.start()
+            await sched.start()
+            await sched.stop()
+        finally:
+            await _cancel_live_loops()
+
+        failing_bots = _bots_for(("bot-x", "acc-x"))
+        failing_bots.list_bots.side_effect = RuntimeError("boom")
+        looping = self._make(reconciler, broker, failing_bots, eventbus, "acc-x")
+        await self._run_loop_once(looping)
+
+        records = [r for r in caplog.records if r.name == self._LOGGER]
+        for (level, template), count in expected.items():
+            matched = [
+                r
+                for r in records
+                if r.levelname == level and self._template(r.msg) == template
+            ]
+            assert len(matched) == count, (level, template)
+            for rec in matched:
+                assert "account=acc-x" in rec.getMessage(), rec.getMessage()
+                if level == "ERROR":
+                    assert rec.exc_info is not None
+
+
 # ── #2673: 스케줄러의 자리 ──
 
 
