@@ -1334,17 +1334,18 @@ async def test_failed_boot_reclaim_still_initializes(
     assert_budget(budget_of(node), ALLOCATED, 0.0)
 
 
+@pytest.mark.parametrize("failing_order", [ORDER, OTHER])
 async def test_tracker_lookup_failure_releases_nothing_that_round(
-    db: Database,
+    db: Database, failing_order: str
 ) -> None:
     node = await funded(db)
     await reserve(node, tracked=True)
     await reserve(node, tracked=True, order_id=OTHER, amount=OTHER_AMOUNT)
-    await expire(node)
+    assert await node.tracker.expire_stale(ACCOUNT_ID, before_date=EXPIRE_BEFORE) == 2
     original_get = OrderTracker.get
 
     async def failing_get(self, order_id: str):
-        if order_id == ORDER:
+        if order_id == failing_order:
             raise RuntimeError("io")
         return await original_get(self, order_id)
 
