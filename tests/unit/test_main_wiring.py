@@ -520,6 +520,30 @@ async def test_virtual_fill_is_recorded_through_main_fill_applier(
     assert positions == [{"account_id": "test", "quantity": 10.0}]
 
 
+async def test_live_order_of_leaked_virtual_registration_is_only_submitted(
+    assemble: AssembleFn,
+) -> None:
+    """가상 실행기의 등록이 남은 봇 ID라도 실전 계좌의 주문은 가상으로 체결되지 않고
+    증권사에만 접수된다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    assert s.virtual_executor._account_service is s.account_service
+    await _fund(s, "live-a", "bot-1")
+    s.virtual_executor.register_bot("bot-1")
+    cap = _capture(
+        s, OrderSubmittedEvent, OrderFilledEvent, OrderRejectedEvent, OrderFailedEvent
+    )
+
+    await s.eventbus.publish(_request("live-a"))
+
+    assert cap.of(OrderRejectedEvent) == []
+    assert cap.of(OrderFailedEvent) == []
+    assert cap.of(OrderFilledEvent) == []
+    assert [e.account_id for e in cap.of(OrderSubmittedEvent)] == ["live-a"]
+    placed = [b for b in asm.brokers["live-a"].built if b.placed]
+    assert len(placed) == 1
+
+
 async def _submit_live_buy(
     asm: _Assembly, account_id: str, *, quantity: float = 10.0
 ) -> OrderSubmittedEvent:
