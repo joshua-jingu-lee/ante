@@ -630,7 +630,7 @@ ante backtest history <strategy_name> [--limit N] [--db-path <경로>]  # 전략
 ```bash
 ante report schema                 # 리포트 제출 스키마 조회 (Agent용)
 ante report submit <json_path> [--run <run_id>] [--db-path <경로>]  # 리포트 제출
-ante report list [--status <상태>] [--db-path <경로>]  # 리포트 목록 조회
+ante report list [--status <상태>] [--limit N] [--offset N] [--db-path <경로>]  # 리포트 목록 조회
 ante report view <report_id> [--db-path <경로>]        # 리포트 상세 조회
 ante report performance [--period daily|monthly] [--bot-id <봇ID>] [--start <날짜>] [--end <날짜>] [--year <연도>]  # 기간별 성과 집계
 ```
