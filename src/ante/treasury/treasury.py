@@ -172,6 +172,7 @@ def _is_finite_number(value: object) -> TypeGuard[int | float]:
 
 
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
+_EXPIRED_ORDER_STATUS = "expired"
 
 
 class Treasury:
@@ -246,6 +247,7 @@ class Treasury:
         await self._ensure_schema()
         await self._load_from_db()
         self._subscribe_events()
+        await self._release_expired_reservations()
         logger.info(
             "Treasury 초기화 완료: account_id=%s, currency=%s",
             self._account_id,
@@ -1413,6 +1415,44 @@ class Treasury:
             return True
         return record is not None and record.status in _OPEN_ORDER_STATUSES
 
+    async def _release_expired_reservations(self) -> None:
+        """추적기가 이 계좌에서 만료로 표기한 주문의 잔여 예약을 회수한다."""
+        tracker = self._order_tracker
+        if tracker is None:
+            return
+        count = 0
+        total = 0.0
+        try:
+            expired: list[str] = []
+            for order_id in list(self._reservations):
+                record = await tracker.get(order_id)
+                if (
+                    record is not None
+                    and record.status == _EXPIRED_ORDER_STATUS
+                    and record.account_id == self._account_id
+                ):
+                    expired.append(order_id)
+            for order_id in expired:
+                entry = self._reservations.get(order_id)
+                if entry is None:
+                    continue
+                await self.release_reservation(entry[0], order_id)
+                count += 1
+                total += entry[1]
+        except Exception:
+            logger.warning(
+                "만료 주문 예약 회수 실패 -- 다음 회차에 다시 본다 (account=%s)",
+                self._account_id,
+                exc_info=True,
+            )
+        if count:
+            logger.info(
+                "만료 주문 예약 회수: %d건, %s원 (account=%s)",
+                count,
+                f"{total:,.0f}",
+                self._account_id,
+            )
+
     async def _release_bot_reservations(
         self, bot_id: str, pending: dict[str, float]
     ) -> float:
@@ -1556,6 +1596,7 @@ class Treasury:
                         self._account_id,
                         exc_info=True,
                     )
+                await self._release_expired_reservations()
                 await asyncio.sleep(interval_seconds)
         except asyncio.CancelledError:
             raise
