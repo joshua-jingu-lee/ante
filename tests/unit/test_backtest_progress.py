@@ -17,8 +17,8 @@ def _bypass_validator():
     경로로 run을 구동하므로, load 직전 정적 검증도 valid 결과로 대체한다.
     """
     return patch(
-        "ante.backtest.service.StrategyValidator.validate",
-        return_value=ValidationResult(valid=True),
+        "ante.backtest.service.StrategyValidator.read_and_validate",
+        return_value=(ValidationResult(valid=True), ""),
     )
 
 
