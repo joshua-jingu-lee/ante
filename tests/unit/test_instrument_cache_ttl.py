@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time as time_mod
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -109,6 +109,7 @@ class TestCacheTTL:
         db.execute_script = AsyncMock()
         db.execute = AsyncMock()
         db.fetch_all = AsyncMock(return_value=[])
+        db.transaction = MagicMock()
 
         svc = InstrumentService(db, cache_ttl_seconds=3600.0)
         await svc.initialize()
