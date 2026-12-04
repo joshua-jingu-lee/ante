@@ -96,7 +96,7 @@
   를 발행한다. EventBus handler 예외로 삼키면 안 된다.
 - `market_order_reserve_buffer_rate` 는 Account-level 정책 (`Account` 필드,
   cold-path) 이며 broker_config 에 들어가지 않는다. 기본값은 BrokerPreset 이
-  제공한다 (`kis-domestic=0.005`, `test=0`).
+  제공한다 (`kis-domestic=0.005`, `test=0`, `mock=0`).
 
 **시장가 매수 shortfall 정산 invariant (#1333)**:
 
