@@ -170,12 +170,18 @@ def submit(
     "--status",
     help="상태 필터 (draft/submitted/reviewed/adopted/rejected/archived)",
 )
+@click.option("--limit", default=20, type=click.IntRange(1, 200), help="조회 건수")
+@click.option("--offset", default=0, type=click.IntRange(min=0), help="오프셋")
 @click.option("--db-path", default=None, help="DB 경로 (미지정 시 config_dir 기반)")
 @click.pass_context
 @require_auth
 @require_scope("report:read")
 def report_list(
-    ctx: click.Context, status: str | None, db_path: str | None
+    ctx: click.Context,
+    status: str | None,
+    limit: int,
+    offset: int,
+    db_path: str | None,
 ) -> CommandResult:
     """리포트 목록 조회."""
     from ante.cli.main import get_db_path
@@ -196,7 +202,9 @@ def report_list(
             store = ReportStore(db=db)
             report_status = ReportStatus(status) if status else None
             try:
-                reports = await store.list_reports(status=report_status)
+                reports = await store.list_reports(
+                    status=report_status, limit=limit, offset=offset
+                )
             except OperationalError as exc:
                 if not is_missing_table(exc):
                     raise
