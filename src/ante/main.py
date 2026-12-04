@@ -544,6 +544,9 @@ async def _init_trading(s: Services) -> None:
 
     s.strategy_registry = StrategyRegistry(db=s.db)
     await s.strategy_registry.initialize()
+    await s.strategy_registry.pin_legacy_records(
+        s.config.resolve_path("db.path", "db/ante.db")
+    )
     logger.info("StrategyRegistry 초기화 완료")
 
     from ante.trade import (
