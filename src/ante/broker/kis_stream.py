@@ -327,6 +327,7 @@ class KISStreamClient:
 
         if raw.startswith("{"):
             data = json.loads(raw)
+            self._warn_if_rejected(data)
             header = data.get("header", {})
             tr_id = header.get("tr_id", "")
             if tr_id == CHANNEL_EXECUTION:
@@ -334,6 +335,36 @@ class KISStreamClient:
             return
 
         await self._handle_pipe_data(raw)
+
+    def _warn_if_rejected(self, data: object) -> None:
+        """구독·해제 응답의 거부(rt_cd가 비지 않고 "0"이 아님)를 경고로 남긴다."""
+        if not isinstance(data, dict):
+            return
+        body = data.get("body")
+        if not isinstance(body, dict):
+            return
+        rt_cd = body.get("rt_cd")
+        if not isinstance(rt_cd, str) or rt_cd in ("", "0"):
+            return
+        header = data.get("header")
+        if not isinstance(header, dict):
+            header = {}
+        logger.warning(
+            "KIS 실시간 구독·해제 응답의 거부(account=%s): "
+            "tr_id=%r tr_key=%r msg_cd=%r msg1=%r",
+            self._account_id,
+            self._server_text(header.get("tr_id", "")),
+            self._server_text(header.get("tr_key", "")),
+            self._server_text(body.get("msg_cd", "")),
+            self._server_text(body.get("msg1", "")),
+        )
+
+    def _server_text(self, value: object) -> str:
+        """서버가 준 값에서 접속 승인 키를 가린 뒤 80자까지만 남긴다."""
+        text = str(value)
+        if self._approval_key:
+            text = text.replace(self._approval_key, "***")
+        return text[:80]
 
     async def _handle_pipe_data(self, raw: str) -> None:
         """파이프(|) 구분 실시간 데이터 처리(시세 H0STCNT0·체결 통보 H0STCNI0)."""
