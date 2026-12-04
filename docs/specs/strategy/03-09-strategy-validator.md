@@ -26,9 +26,9 @@
     | `OSError` 계열 (`IsADirectoryError`, `PermissionError`, race-delete 후 `FileNotFoundError` 등) | `filepath.read_text(...)` 의 파일 접근 실패 | `"전략 파일에 접근할 수 없습니다."` (`_FILE_NOT_READABLE`, 고정 상수) |
     | `SyntaxError` | `ast.parse(...)` 문법 오류 | `f"Syntax error (line {e.lineno or 0}, offset {e.offset or 0})"` — **정수 line/offset 만** 노출 (`_syntax_msg(e)`). `str(e)`/`{e}` 금지 |
     | `ValueError` (`UnicodeDecodeError` 외, source-read/parse 단계의 드문 잔여) | `filepath.read_text(...)` 또는 `ast.parse(...)` | `_NOT_TEXT_SOURCE` |
-    | 아주 깊게 중첩된 소스 — `RecursionError`, 이 단계의 `MemoryError`(파서가 소스가 너무 복잡하다고 알리는 경우를 포함한다) | `RecursionError`: `ast.parse(...)` 와 그 뒤 검사 단계(아래 2~9) / `MemoryError`: `filepath.read_text(...)` 또는 `ast.parse(...)` | `"전략 소스가 너무 깊게 중첩되어 분석할 수 없습니다."` (`_TOO_DEEP`, 고정 상수) |
+    | 아주 깊게 중첩된 소스 — `RecursionError`, 이 단계의 `MemoryError`(파서가 소스가 너무 복잡하다고 알리는 경우를 포함한다) | `RecursionError`: `ast.parse(...)` 와 그 뒤 검사 단계(아래 2~10) / `MemoryError`: `filepath.read_text(...)` 또는 `ast.parse(...)` | `"전략 소스가 너무 깊게 중첩되어 분석할 수 없습니다."` (`_TOO_DEEP`, 고정 상수) |
 
-    예외 순서는 `SyntaxError → OSError → (UnicodeDecodeError, ValueError) → MemoryError` 로 고정한다. `UnicodeDecodeError` 는 `ValueError` 서브이므로 그 묶음에서 잡히고, `IsADirectoryError`/`PermissionError`/`FileNotFoundError` 는 `OSError` 에서 잡힌다. `MemoryError` 는 이 source-read + AST-parse 단계에서만 잡는다 — 그 뒤 단계의 `MemoryError` 는 잡지 않고 올라간다. `RecursionError` 는 `validate()` 전체를 감싸는 수렴점에서 잡아, 그 뒤 검사 단계(아래 2~9)에서 나도 `_TOO_DEEP` 하나로 수렴한다 — 그때까지 모은 에러·경고는 버린다. 이 `RecursionError` 를 빼면 본 정규화는 `validate()` source-read + AST-parse 단계로 **한정**한다 — semantic 단계의 actionable 메시지(아래 2~9 항목)는 별도 계약이다.
+    예외 순서는 `SyntaxError → OSError → (UnicodeDecodeError, ValueError) → MemoryError` 로 고정한다. `UnicodeDecodeError` 는 `ValueError` 서브이므로 그 묶음에서 잡히고, `IsADirectoryError`/`PermissionError`/`FileNotFoundError` 는 `OSError` 에서 잡힌다. `MemoryError` 는 이 source-read + AST-parse 단계에서만 잡는다 — 그 뒤 단계의 `MemoryError` 는 잡지 않고 올라간다. `RecursionError` 는 `validate()` 전체를 감싸는 수렴점에서 잡아, 그 뒤 검사 단계(아래 2~10)에서 나도 `_TOO_DEEP` 하나로 수렴한다 — 그때까지 모은 에러·경고는 버린다. 이 `RecursionError` 를 빼면 본 정규화는 `validate()` source-read + AST-parse 단계로 **한정**한다 — semantic 단계의 actionable 메시지(아래 2~10 항목)는 별도 계약이다.
 
     로더도 이 source-read와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증한 텍스트와 실행하는 텍스트가 같다([03-08](03-08-dynamic-loading.md)). `read_and_validate()` 는 같은 source-read로 읽어 같은 수렴점을 지나 판정하고 그 판정과 읽은 텍스트를 함께 돌려준다(판정이 거짓이면 빈 텍스트) — `validate()` 는 그 판정만 돌려준다.
 
@@ -40,6 +40,7 @@
 7. **위험 패턴 경고** — 현재 경고로 분류되는 위험 패턴 없음. `open()` 파일 접근 호출은 보안 강화 결정에 따라 #5(금지된 내장 함수 호출)로 승격되어 **에러**로 차단한다. `_find_dangerous_patterns()`는 현재 빈 경고 목록을 반환하며, 향후 로드는 허용하되 알릴 위험 패턴이 생기면 이 항목에 추가한다.
 8. **exchange 유효성 검증** — `meta.exchange` 값이 유효한 거래소 코드인지 검증 (에러). 유효 값: `VALID_EXCHANGES = {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "*"}`. `"Invalid exchange value: '{value}'. Valid values: ..."` 의 exchange 식별자는 actionable 계약이다.
 9. **symbols와 exchange 일관성 경고** — `symbols`가 명시된 경우, 심볼 형식이 exchange와 맞는지 경고 표시. 예: KRX 전략에 `"AAPL"`은 KRX 종목코드 형식이 아님 (경고)
+10. **이름·버전 형식** — `validate(..., check_meta_format=True)` 일 때만 본다(기본 거짓 — `validate()`·`read_and_validate()` 모두 같은 키워드를 받는다). 켜는 곳은 `ante strategy validate`·`ante strategy submit` 둘이다 — 백테스트(`BacktestService.run`)와 기존 등록의 이행은 켜지 않고, 봇 복원·결재·배정은 검증기를 부르지 않는다. 이미 등록된 전략(이행·복원·배정)과 백테스트에는 이 형식 검사를 적용하지 않는다. `meta` 의 마지막 `StrategyMeta(...)` 할당에서 이름(위치 인자 0 또는 `name=`)·버전(위치 인자 1 또는 `version=`)을 리터럴 상수나 모듈 문자열 상수로 읽을 수 있을 때만 [03-01](03-01-strategy-interface.md#strategymeta-핵심-필드) 의 형식으로 본다(에러). 정적으로 읽지 못한 값(식·변수)은 이 검사가 건너뛴다 — `validate` 는 그 값을 보지 못하고, `submit` 은 로드 뒤 등록 직전의 값으로 한 번 더 본다([03-11](03-11-registration-flow.md)). 값은 문자열 타입 그 자체(`str` 의 하위 클래스가 아닌 것)만 받는다. 메시지는 어느 필드(이름·버전)인지만 알리는 고정 문구이고 값을 싣지 않는다.
 
 > canonical exchange 계약 SSOT: [core.md `## Canonical Exchange Vocabulary`](../core/core.md#canonical-exchange-vocabulary).
 > `VALID_EXCHANGES`는 canonical 5종 + `*`(StrategyMeta 전용 wildcard)다. 표면별 거부 계약·코드 SSOT 정렬은 #1576/#1578에서 다룬다(현재 코드/스펙 drift).

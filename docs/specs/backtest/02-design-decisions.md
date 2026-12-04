@@ -221,7 +221,7 @@ strategy.on_stop()
 
 | 메서드 | 설명 |
 |--------|------|
-| `run(config, progress_callback=None) → BacktestResult` | 백테스트를 in-process로 실행. 진행률 콜백은 in-process 임베드 호출 한정 (CLI subprocess 경로는 미지원) |
+| `run(config, progress_callback=None) → BacktestResult` | 백테스트를 in-process로 실행. 진행률 콜백은 in-process 임베드 호출 한정 (CLI subprocess 경로는 미지원). 전략 검증은 이름·버전 형식 검사 없이 한다([strategy 03-09](../strategy/03-09-strategy-validator.md) 항목 10). 결과 JSON은 `<data_paths[0]>/.backtest/results/` 아래에 `{전략 이름}_v{버전}_{uuid}.json` 으로 쓴다 — 그 파일 이름이 결과 디렉터리 바로 아래의 한 파일 이름이 아니거나 파일 이름으로 쓸 수 없는 문자를 담으면 쓰지 않고 값을 싣지 않는 경고를 남긴 뒤 `result_path` 를 빈 문자열로 둔다(저장 실패 `OSError` 와 같은 꼴 — 결과는 그대로 돌려준다). 파일 이름은 고쳐 쓰지 않는다 |
 | `run_subprocess(config) → dict` | 백테스트를 subprocess로 격리 실행 (D-004). `ante backtest run` CLI 의 격리 경로. `runner.run_backtest` 가 emit 하는 additive envelope(`to_dict()` superset + 런타임 `result_path`/`strategy_name`/`strategy_version`)를 반환해 `result_path` 를 `backtest_runs` 이력으로 전파한다 (#1998/#2001) |
 
 **설정 필수 키**: `strategy_path`, `start_date`, `end_date`
