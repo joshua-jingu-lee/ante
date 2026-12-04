@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+import traceback
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -447,6 +448,42 @@ class TestNonUtf8EnvFile:
         cfg.set_api_key("ANTE_DATAGOKR_API_KEY", "가나다abc")
         expected = "ANTE_DATAGOKR_API_KEY=가나다abc\n".encode()
         assert cfg.env_path.read_bytes() == expected
+
+
+# ── 고정 문구 예외의 원인 사슬에 파일 내용이 남지 않는다 (#3308) ──────────────
+
+_CHAIN_FAKE = "TEST0CHAIN0FAKE"
+
+
+def _assert_chain_free(exc: BaseException) -> None:
+    assert exc.__context__ is None
+    assert exc.__cause__ is None
+    surfaces = [
+        str(exc),
+        repr(exc),
+        *(repr(arg) for arg in exc.args),
+        "".join(traceback.format_exception(exc)),
+    ]
+    for surface in surfaces:
+        assert _CHAIN_FAKE not in surface
+
+
+class TestSecretFileExceptionChain:
+    def test_read_error_has_no_codec_chain(self, cfg: FeedConfig) -> None:
+        cfg.feed_dir.mkdir(parents=True, exist_ok=True)
+        cfg.env_path.write_bytes(
+            f"ANTE_DART_API_KEY={_CHAIN_FAKE}\xff\n".encode("latin-1")
+        )
+        with pytest.raises(OSError) as exc_info:
+            cfg.list_api_keys()
+        _assert_chain_free(exc_info.value)
+
+    def test_write_error_has_no_codec_chain(self, cfg: FeedConfig) -> None:
+        cfg.feed_dir.mkdir(parents=True, exist_ok=True)
+        cfg.env_path.write_bytes(f"ANTE_DART_API_KEY={_CHAIN_FAKE}\n".encode())
+        with pytest.raises(ValueError) as exc_info:
+            cfg.set_api_key("ANTE_DATAGOKR_API_KEY", "x\udcffy")
+        _assert_chain_free(exc_info.value)
 
 
 _TWO_KEYS = b"ANTE_DATAGOKR_API_KEY=aaa111\nANTE_DART_API_KEY=bbb222\n"
