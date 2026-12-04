@@ -215,6 +215,7 @@ def _resolve_credentials(
                 f"--credential-file {key}의 파일 경로가 비어 있습니다."
             )
         path = Path(path_clean)
+        content: str | None
         try:
             content = path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -224,11 +225,13 @@ def _resolve_credentials(
                 "파일을 찾을 수 없습니다."
             )
         except (OSError, UnicodeDecodeError):
+            content = None
+        if content is None:
             raise AccountCredentialFileNotFoundError(
                 "ACCOUNT_CREDENTIAL_FILE_NOT_FOUND: "
                 f"--credential-file 옵션의 {position}번째 인자({key})가 가리키는 "
                 "파일을 읽을 수 없습니다."
-            )
+            ) from None
         value = content.rstrip("\r\n")
         if is_blank_credential(value):
             raise AccountCredentialFileNotFoundError(

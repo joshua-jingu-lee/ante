@@ -134,9 +134,12 @@ class FeedConfig:
         env_values[key] = value
 
         lines = [f"{k}={v}\n" for k, v in env_values.items()]
+        data: bytes | None
         try:
             data = "".join(lines).encode("utf-8")
         except UnicodeEncodeError:
+            data = None
+        if data is None:
             raise ValueError("API 키 값을 UTF-8로 인코딩할 수 없습니다") from None
         fd, tmp = tempfile.mkstemp(prefix=".env.", dir=self._feed_dir)
         try:
@@ -259,9 +262,12 @@ class FeedConfig:
         if not self.env_path.exists():
             return {}
         values: dict[str, str] = {}
+        text: str | None
         try:
             text = self.env_path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
+            text = None
+        if text is None:
             raise OSError("feed .env 파일을 UTF-8로 읽을 수 없습니다.") from None
         for line in text.splitlines():
             line = line.strip()
