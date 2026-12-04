@@ -1575,7 +1575,11 @@ class BotManager:
             return
         if not await self._account_allows_restart(bot):
             return
-        if bot.status != BotStatus.ERROR or not self._is_registered(bot):
+        if (
+            bot.status != BotStatus.ERROR
+            or not self._is_registered(bot)
+            or bot in self._unfinished_deletes
+        ):
             return
 
         try:

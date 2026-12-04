@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ante.account.models import AccountStatus
 from ante.bot import manager as bot_manager_module
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.manager import BotManager
@@ -577,6 +578,45 @@ class TestDeleteStopsRestart:
         assert restart.done() and restart.exception() is None
         assert started == []
         assert [n for n in notified if n.title == "봇 자동 재시작 중단"] == []
+        assert bot.status == BotStatus.ERROR
+
+    async def test_restart_waiting_on_account_skips_delete_failed_meanwhile(
+        self, manager, eventbus, monkeypatch
+    ):
+        bot = await self._error_bot(manager)
+        wake, entered = self._gate_cooldown(monkeypatch)
+        started = self._started(eventbus)
+        looked_up = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _held_account(account_id):
+            looked_up.set()
+            await release.wait()
+            return MagicMock(status=AccountStatus.ACTIVE)
+
+        accounts = MagicMock()
+        accounts.get = _held_account
+        manager._account_service = accounts
+        await eventbus.publish(
+            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
+        )
+        restart = manager._restart_tasks["bot-1"]
+        await entered.acquire()
+        wake.set()
+        await asyncio.wait_for(looked_up.wait(), timeout=5.0)
+        self._fail_revoke(manager)
+        try:
+            with pytest.raises(RuntimeError, match="revoke down"):
+                await manager.delete_bot("bot-1")
+            release.set()
+            await asyncio.wait([restart], timeout=5.0)
+        finally:
+            await manager.stop_all()
+            if bot._task and not bot._task.done():
+                bot._task.cancel()
+
+        assert restart.done() and restart.exception() is None
+        assert started == []
         assert bot.status == BotStatus.ERROR
 
     @pytest.mark.parametrize("hard", [False, True], ids=["soft", "hard"])
