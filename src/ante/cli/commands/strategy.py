@@ -152,6 +152,19 @@ def _raise_validation_failed(path: str, errors: list[str]) -> NoReturn:
     )
 
 
+def _rationale_and_risks(strategy_cls: Any) -> tuple[str, list[str]]:
+    """전략 인스턴스를 만들어 근거·리스크를 읽는다. 실패하면 빈 값."""
+    rationale = ""
+    risks: list[str] = []
+    try:
+        instance = strategy_cls(ctx=None)
+        rationale = instance.get_rationale()
+        risks = instance.get_risks()
+    except Exception:
+        pass
+    return rationale, risks
+
+
 def _submit_copy(
     ctx: click.Context,
     path: str,
@@ -190,14 +203,7 @@ def _submit_copy(
             {"stage": "meta_validation"},
         )
 
-    rationale = ""
-    risks: list[str] = []
-    try:
-        instance = strategy_cls(ctx=None)
-        rationale = instance.get_rationale()
-        risks = instance.get_risks()
-    except Exception:
-        pass
+    rationale, risks = _rationale_and_risks(strategy_cls)
 
     format_errors = meta_format_errors(meta.name, meta.version)
     if format_errors:
