@@ -30,9 +30,15 @@ from ante.trade.fill_applier import FillApplier
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.conftest import DEFAULT_MANUAL_CLOCK_AT
 
 ACCT = "acct-A"
-DATE = business_date_kst()
+DATE = business_date_kst(DEFAULT_MANUAL_CLOCK_AT)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_now(manual_clock):
+    """「지금」을 ``DATE``의 KST 정오로 고정한다 (#3329)."""
 
 
 class FakeBroker:
