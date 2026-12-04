@@ -1906,3 +1906,92 @@ async def test_fallback_poll_failure_names_only_that_account(
         assert record.exc_info is not None
         assert "account=acc-B" in record.getMessage()
         assert "acc-A" not in record.getMessage()
+
+
+def _transition_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [
+        (r.levelno, r.getMessage())
+        for r in caplog.records
+        if r.name == "ante.gateway.stream_integration"
+        and r.levelno >= logging.INFO
+        and not r.getMessage().startswith("StreamIntegration ")
+    ]
+
+
+async def _publish_sequence(eventbus: EventBus, kinds: list[str]) -> None:
+    for kind in kinds:
+        if kind == "connect":
+            event: Any = StreamConnectedEvent(
+                account_id="acc-001", broker="kis", url="ws://test"
+            )
+        else:
+            event = StreamDisconnectedEvent(
+                account_id="acc-001", broker="kis", reason="test"
+            )
+        await eventbus.publish(event)
+        await asyncio.sleep(0.03)
+
+
+_NO_FALLBACK = (
+    "스트림 연결 해제 — APIGateway 미설정으로 REST 폴링 폴백 없음, "
+    "재연결까지 스탑 주문 시세 없음 (account=acc-001)"
+)
+
+
+async def test_without_gateway_logs_follow_actual_fallback_state(
+    stream_client: FakeStreamClient,
+    cache: ResponseCache,
+    eventbus: EventBus,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3292: 게이트웨이 없이 끊기면 폴백 없음 경고 한 줄, 연결은 「연결됨」만."""
+    caplog.set_level(logging.DEBUG, logger="ante.gateway.stream_integration")
+    integration = StreamIntegration(
+        stream_client=stream_client,
+        cache=cache,
+        eventbus=eventbus,
+        account_id="acc-001",
+        gateway=None,
+        sync_interval=60.0,
+    )
+    await integration.start()
+    try:
+        await _publish_sequence(
+            eventbus, ["connect", "disconnect", "disconnect", "connect"]
+        )
+        assert not integration.is_fallback_active
+    finally:
+        await integration.stop()
+
+    assert _transition_lines(caplog) == [
+        (logging.INFO, "스트림 연결됨 (account=acc-001)"),
+        (logging.WARNING, _NO_FALLBACK),
+        (logging.WARNING, _NO_FALLBACK),
+        (logging.INFO, "스트림 연결됨 (account=acc-001)"),
+    ]
+    for text in ("폴백 시작", "폴백 중지", "폴백 불가"):
+        assert not [r for r in caplog.records if text in r.getMessage()], text
+
+
+async def test_with_gateway_logs_start_continue_and_stop(
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3292: 폴백이 돌 때만 「시작」·「중지」, 이미 돌던 중의 끊김은 「계속」."""
+    caplog.set_level(logging.DEBUG, logger="ante.gateway.stream_integration")
+    await integration.start()
+    try:
+        await _publish_sequence(
+            eventbus, ["connect", "disconnect", "disconnect", "connect"]
+        )
+        assert not integration.is_fallback_active
+    finally:
+        await integration.stop()
+
+    assert _transition_lines(caplog) == [
+        (logging.INFO, "스트림 연결됨 (account=acc-001)"),
+        (logging.WARNING, "스트림 연결 해제 — REST 폴링 폴백 시작 (account=acc-001)"),
+        (logging.WARNING, "스트림 연결 해제 — REST 폴링 폴백 계속 (account=acc-001)"),
+        (logging.INFO, "스트림 연결됨 — REST 폴링 폴백 중지 (account=acc-001)"),
+    ]
