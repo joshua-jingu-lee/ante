@@ -130,7 +130,7 @@ if validator:
 
 **실행 결과 기록**: executor 성공 시 `APPROVED` 상태를 유지하고, 실패 시 `EXECUTION_FAILED`로 전환한다. 결과와 에러 메시지는 감사 이력(`history`)에 기록된다.
 
-실행 단계는 그 유형의 executor에 결재의 `params`를 넘겨 끝나기를 기다린다 — `approve()`와 전결의 `create()`가 같은 단계를 쓴다. 그 유형의 executor가 등록돼 있지 않으면 실패와 같은 전환(`EXECUTION_FAILED`)으로 다루고 이력의 `action`은 `no_executor`다(다른 처리가 먼저 결재의 상태를 바꿨으면 이 전환과 기록은 건너뛴다).
+실행 단계는 그 유형의 executor에 결재의 `params`를 넘겨 끝나기를 기다린다 — `approve()`와 전결의 `create()`가 같은 단계를 쓴다. 그 유형의 executor가 등록돼 있지 않으면 실패와 같은 전환(`EXECUTION_FAILED`)으로 다루고 이력의 `action`은 `no_executor`다(다른 처리가 먼저 결재의 상태를 바꿨으면 이 전환과 기록은 저장하지 않는다).
 
 정의: `ante.approval.service.ApprovalService._execute_approved` (코드가 정본이다).
 
