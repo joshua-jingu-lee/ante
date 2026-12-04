@@ -314,17 +314,28 @@ async def tdb(tmp_path):
 
 
 class TestExistingRegistrations:
-    async def test_pinning_does_not_check_the_format(self, tdb, tmp_path, caplog):
-        path = _write(tmp_path, _source(_kw("한글 전략", "1.0.0-rc1")))
-        registry = await _legacy(tdb, [("legacy_v1", str(path))])
+    @pytest.mark.parametrize(
+        ("strategy_id", "name"),
+        [("legacy_v1", "한글 전략"), ("../../evil_v1", "../../evil")],
+    )
+    async def test_pinning_does_not_check_the_format(
+        self, tdb, tmp_path, caplog, strategy_id, name
+    ):
+        path = _write(tmp_path, _source(_kw(name, "1.0.0-rc1")))
+        registry = await _legacy(tdb, [(strategy_id, str(path))])
+        before = set(tmp_path.rglob("*"))
         with caplog.at_level(logging.WARNING, logger="ante.strategy.registry"):
             await _pin(registry, tmp_path / "db" / "ante.db")
         row = await tdb.fetch_one(
-            "SELECT filepath FROM strategies WHERE strategy_id = ?", ("legacy_v1",)
+            "SELECT filepath FROM strategies WHERE strategy_id = ?", (strategy_id,)
         )
-        assert row is not None and Path(row["filepath"]).read_bytes() == (
-            path.read_bytes()
-        )
+        assert row is not None
+        copy = Path(row["filepath"])
+        assert copy.read_bytes() == path.read_bytes()
+        assert copy.parent.parent == tmp_path / "db" / "strategy_store"
+        assert copy.name == path.name
+        new = set(tmp_path.rglob("*")) - before
+        assert all(p.is_relative_to(tmp_path / "db") for p in new), new
         messages = " ".join(r.getMessage() for r in caplog.records)
         assert "정적 검증에 실패한 채 고정한 전략" not in messages
 
