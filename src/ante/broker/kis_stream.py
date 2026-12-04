@@ -125,7 +125,7 @@ class KISStreamClient:
     async def connect(self) -> None:
         """WebSocket 연결 및 수신 루프 시작."""
         if self._running:
-            logger.warning("KIS WebSocket 이미 연결됨")
+            logger.warning("KIS WebSocket 이미 연결됨 (account=%s)", self._account_id)
             return
 
         if not self._approval_key:
@@ -136,7 +136,9 @@ class KISStreamClient:
         self._recv_task = asyncio.create_task(
             self._connection_loop(), name="kis-stream"
         )
-        logger.info("KIS WebSocket 연결 시작: %s", self._url)
+        logger.info(
+            "KIS WebSocket 연결 시작: %s (account=%s)", self._url, self._account_id
+        )
 
     async def disconnect(self) -> None:
         """WebSocket 연결 해제."""
@@ -152,7 +154,7 @@ class KISStreamClient:
 
         await self._close_ws()
         self._subscribed_symbols.clear()
-        logger.info("KIS WebSocket 연결 해제")
+        logger.info("KIS WebSocket 연결 해제 (account=%s)", self._account_id)
 
     async def subscribe(self, symbol: str) -> bool:
         """종목 시세 구독."""
@@ -161,17 +163,23 @@ class KISStreamClient:
 
         if len(self._subscribed_symbols) >= MAX_SUBSCRIPTIONS:
             logger.warning(
-                "최대 구독 한도 초과 (%d/%d): %s",
+                "최대 구독 한도 초과 (%d/%d): %s (account=%s)",
                 len(self._subscribed_symbols),
                 MAX_SUBSCRIPTIONS,
                 symbol,
+                self._account_id,
             )
             return False
 
         if self._ws:
             await self._send_subscribe(symbol, CHANNEL_PRICE, "1")
             self._subscribed_symbols.add(symbol)
-            logger.info("종목 구독: %s (총 %d)", symbol, len(self._subscribed_symbols))
+            logger.info(
+                "종목 구독: %s (총 %d) (account=%s)",
+                symbol,
+                len(self._subscribed_symbols),
+                self._account_id,
+            )
             return True
 
         self._subscribed_symbols.add(symbol)
@@ -186,7 +194,7 @@ class KISStreamClient:
             await self._send_subscribe(symbol, CHANNEL_PRICE, "2")
 
         self._subscribed_symbols.discard(symbol)
-        logger.info("종목 구독 해제: %s", symbol)
+        logger.info("종목 구독 해제: %s (account=%s)", symbol, self._account_id)
 
     async def subscribe_execution(self) -> None:
         """체결 통보 구독."""
@@ -206,7 +214,7 @@ class KISStreamClient:
                 },
             }
             await self._ws.send(json.dumps(msg))
-            logger.info("체결 통보 구독 시작")
+            logger.info("체결 통보 구독 시작 (account=%s)", self._account_id)
 
     async def _connection_loop(self) -> None:
         """WebSocket 연결 유지 루프 (자동 재연결)."""
@@ -221,10 +229,11 @@ class KISStreamClient:
                     break
                 self._restart_backoff_if_healthy()
                 logger.warning(
-                    "KIS WebSocket 연결 끊김(%s: %r), %.1f초 후 재연결",
+                    "KIS WebSocket 연결 끊김(%s: %r), %.1f초 후 재연결 (account=%s)",
                     type(exc).__name__,
                     str(exc)[:80],
                     self._reconnect_delay,
+                    self._account_id,
                     exc_info=not isinstance(exc, _EXPECTED_DISCONNECTS),
                 )
                 await self._publish_disconnected("connection_lost")
@@ -257,7 +266,7 @@ class KISStreamClient:
             self._ws = ws
             self._connected_at = clock.monotonic()
             self._price_delivered = False
-            logger.info("KIS WebSocket 연결 완료")
+            logger.info("KIS WebSocket 연결 완료 (account=%s)", self._account_id)
             await self._publish_connected()
 
             await self._resubscribe_all()
@@ -271,7 +280,9 @@ class KISStreamClient:
                 try:
                     await self._handle_message(message)
                 except Exception:
-                    logger.exception("WebSocket 메시지 처리 오류")
+                    logger.exception(
+                        "WebSocket 메시지 처리 오류 (account=%s)", self._account_id
+                    )
 
         self._ws = None
         if self._running:
@@ -285,9 +296,11 @@ class KISStreamClient:
             self._pong_too_long_warned = True
             logger.log(
                 level,
-                "KIS PINGPONG 원문이 %d바이트라 pong(최대 %d바이트)을 보내지 않는다",
+                "KIS PINGPONG 원문이 %d바이트라 pong(최대 %d바이트)을 보내지 않는다"
+                " (account=%s)",
                 len(payload),
                 MAX_CONTROL_FRAME_PAYLOAD,
+                self._account_id,
             )
             return
         await ws.pong(message)
@@ -404,10 +417,12 @@ class KISStreamClient:
         self._record_count_warned = True
         logger.log(
             level,
-            "KIS 시세 프레임의 값 %d개가 건수 %r × %d와 맞지 않아 첫 레코드만 처리한다",
+            "KIS 시세 프레임의 값 %d개가 건수 %r × %d와 맞지 않아 첫 레코드만 처리한다"
+            " (account=%s)",
             len(fields),
             count_str[:80],
             PRICE_RECORD_FIELDS,
+            self._account_id,
         )
         return [fields]
 
@@ -418,7 +433,9 @@ class KISStreamClient:
             try:
                 await callback(symbol, price)
             except Exception:
-                logger.exception("시세 콜백 오류: %s", symbol)
+                logger.exception(
+                    "시세 콜백 오류: %s (account=%s)", symbol, self._account_id
+                )
 
     async def _handle_execution_data(self, data_str: str) -> None:
         """실시간 체결 통보 데이터 파싱."""
@@ -439,7 +456,7 @@ class KISStreamClient:
             try:
                 await callback(execution)
             except Exception:
-                logger.exception("체결 통보 콜백 오류")
+                logger.exception("체결 통보 콜백 오류 (account=%s)", self._account_id)
 
     async def _handle_execution_json(self, data: dict[str, Any]) -> None:
         """JSON 형식 체결 통보 처리."""
@@ -461,7 +478,7 @@ class KISStreamClient:
             try:
                 await callback(execution)
             except Exception:
-                logger.exception("체결 통보 콜백 오류")
+                logger.exception("체결 통보 콜백 오류 (account=%s)", self._account_id)
 
     async def _get_approval_key(self) -> str:
         """WebSocket 접속키 발급."""
@@ -497,7 +514,9 @@ class KISStreamClient:
             try:
                 await self._ws.close()
             except Exception as e:
-                logger.warning("WebSocket 종료 실패: %s", e)
+                logger.warning(
+                    "WebSocket 종료 실패: %s (account=%s)", e, self._account_id
+                )
             self._ws = None
 
     async def _publish_connected(self) -> None:

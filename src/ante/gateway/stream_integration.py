@@ -113,7 +113,7 @@ class StreamIntegration:
             name="stream-subscription-sync",
         )
 
-        logger.info("StreamIntegration 시작")
+        logger.info("StreamIntegration 시작 (account=%s)", self._account_id)
 
     async def stop(self) -> None:
         """연동 중지: 폴백 중지 → 동기화 중지 → 스트림 해제."""
@@ -140,7 +140,7 @@ class StreamIntegration:
 
         await self._stream.disconnect()
 
-        logger.info("StreamIntegration 중지")
+        logger.info("StreamIntegration 중지 (account=%s)", self._account_id)
 
     async def _on_price(self, symbol: str, price: float) -> None:
         """실시간 시세 수신 콜백."""
@@ -158,7 +158,11 @@ class StreamIntegration:
                     is_exchange_tick=True,
                 )
             except Exception:
-                logger.exception("StopOrderManager 시세 전달 오류: %s", symbol)
+                logger.exception(
+                    "StopOrderManager 시세 전달 오류: %s (account=%s)",
+                    symbol,
+                    self._account_id,
+                )
 
     def _usable_price(self, symbol: str, price: float) -> bool:
         """``price`` 가 유효하면 참, 아니면 연동마다 처음 한 번만 경고하고 거짓."""
@@ -166,7 +170,13 @@ class StreamIntegration:
             return True
         level = logging.DEBUG if self._invalid_price_warned else logging.WARNING
         self._invalid_price_warned = True
-        logger.log(level, "유효하지 않은 시세를 버린다: %r %r", symbol[:80], price)
+        logger.log(
+            level,
+            "유효하지 않은 시세를 버린다: %r %r (account=%s)",
+            symbol[:80],
+            price,
+            self._account_id,
+        )
         return False
 
     async def _on_execution(self, execution: dict[str, Any]) -> None:
@@ -185,18 +195,21 @@ class StreamIntegration:
         if not account_id:
             logger.warning(
                 "체결 통보에 account_id가 없어 FillApplier 라우팅을 skip합니다: "
-                "symbol=%s order_id=%s side=%s",
+                "symbol=%s order_id=%s side=%s (account=%s)",
                 symbol,
                 execution.get("order_id", ""),
                 execution.get("side", ""),
+                account_id,
             )
             return
 
         if self._fill_applier is None:
             logger.debug(
-                "FillApplier 미설정 — 스트림 체결은 백스톱 폴이 복구: %s %s",
+                "FillApplier 미설정 — 스트림 체결은 백스톱 폴이 복구: "
+                "%s %s (account=%s)",
                 symbol,
                 execution.get("order_id", ""),
+                account_id,
             )
             return
 
@@ -220,12 +233,18 @@ class StreamIntegration:
             )
         except Exception:
             logger.exception(
-                "스트림 체결 FillApplier 라우팅 실패: %s %s",
+                "스트림 체결 FillApplier 라우팅 실패: %s %s (account=%s)",
                 symbol,
                 broker_order_id,
+                account_id,
             )
 
-        logger.debug("체결 통보 처리: %s %s", symbol, execution.get("side", ""))
+        logger.debug(
+            "체결 통보 처리: %s %s (account=%s)",
+            symbol,
+            execution.get("side", ""),
+            account_id,
+        )
 
     async def _on_stream_connected(self, event: object) -> None:
         """자기 계좌(``self._account_id``)의 스트림 연결 성공 시 폴백 중지."""
@@ -233,7 +252,9 @@ class StreamIntegration:
         if event_account_id != self._account_id:
             return
         await self._stop_fallback()
-        logger.info("스트림 연결됨 — REST 폴링 폴백 중지")
+        logger.info(
+            "스트림 연결됨 — REST 폴링 폴백 중지 (account=%s)", self._account_id
+        )
 
     async def _on_stream_disconnected(self, event: object) -> None:
         """자기 계좌의 스트림 연결 해제 시 REST 폴링 폴백 시작(``_running`` 일 때만)."""
@@ -243,14 +264,19 @@ class StreamIntegration:
         if event_account_id != self._account_id:
             return
         await self._start_fallback()
-        logger.warning("스트림 연결 해제 — REST 폴링 폴백 시작")
+        logger.warning(
+            "스트림 연결 해제 — REST 폴링 폴백 시작 (account=%s)", self._account_id
+        )
 
     async def _start_fallback(self) -> None:
         """REST 폴링 폴백 시작."""
         if self._fallback_active:
             return
         if not self._gateway:
-            logger.warning("APIGateway 미설정 — REST 폴링 폴백 불가")
+            logger.warning(
+                "APIGateway 미설정 — REST 폴링 폴백 불가 (account=%s)",
+                self._account_id,
+            )
             return
 
         self._fallback_active = True
@@ -298,13 +324,20 @@ class StreamIntegration:
                                 is_exchange_tick=False,
                             )
                     except Exception:
-                        logger.warning("REST 폴링 실패: %s", symbol, exc_info=True)
+                        logger.warning(
+                            "REST 폴링 실패: %s (account=%s)",
+                            symbol,
+                            self._account_id,
+                            exc_info=True,
+                        )
 
                 await asyncio.sleep(self._fallback_poll_interval)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("REST 폴링 폴백 루프 오류")
+                logger.exception(
+                    "REST 폴링 폴백 루프 오류 (account=%s)", self._account_id
+                )
                 await asyncio.sleep(self._fallback_poll_interval)
 
     async def _on_bot_changed(self, event: object) -> None:
@@ -326,7 +359,10 @@ class StreamIntegration:
         try:
             await self._sync_subscriptions()
         except Exception:
-            logger.exception("스탑 주문 이벤트의 종목 구독 동기화 오류")
+            logger.exception(
+                "스탑 주문 이벤트의 종목 구독 동기화 오류 (account=%s)",
+                self._account_id,
+            )
 
     async def _subscription_sync_loop(self) -> None:
         """주기적으로 활성 스탑 주문 종목과 스트림 구독 동기화."""
@@ -337,7 +373,7 @@ class StreamIntegration:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("종목 구독 동기화 오류")
+                logger.exception("종목 구독 동기화 오류 (account=%s)", self._account_id)
 
     async def _sync_subscriptions(self) -> None:
         """활성 스탑 주문 종목을 스트림에 구독/해제(한 번에 하나씩)."""
@@ -351,11 +387,15 @@ class StreamIntegration:
             for symbol in to_subscribe:
                 success = await self._stream.subscribe(symbol)
                 if success:
-                    logger.debug("종목 구독 추가: %s", symbol)
+                    logger.debug(
+                        "종목 구독 추가: %s (account=%s)", symbol, self._account_id
+                    )
 
             for symbol in to_unsubscribe:
                 await self._stream.unsubscribe(symbol)
-                logger.debug("종목 구독 해제: %s", symbol)
+                logger.debug(
+                    "종목 구독 해제: %s (account=%s)", symbol, self._account_id
+                )
 
     def _get_monitored_symbols(self) -> set[str]:
         """자기 계좌의 활성 스탑 주문 종목 수집."""
