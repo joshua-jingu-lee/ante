@@ -36,8 +36,8 @@ class MyStrategy(Strategy):
 
 | 필드 | 필수 | 기본값 | 설명 |
 |------|------|--------|------|
-| `name` | O | — | 전략 고유 이름 |
-| `version` | O | — | 시맨틱 버전 (예: `1.0.0`) |
+| `name` | O | — | 전략 고유 이름. 영문 대소문자·숫자·`_`·`-` 1~30자 |
+| `version` | O | — | 점으로 나눈 숫자 1~3마디 버전, 마디당 1~6자리 (예: `1.0.0`). 꼬리표(`-rc` 등)는 붙이지 않는다 |
 | `description` | O | — | 전략 설명 |
 | `author` | - | `"agent"` | 작성자 |
 | `symbols` | - | `None` | 대상 종목 코드 (`None`이면 봇 설정에서 지정) |
@@ -411,6 +411,7 @@ ante strategy validate strategies/my_strategy.py
 - 금지된 모듈을 import하지 않는가 (`os`, `sys`, `subprocess`, `socket`, `requests` 등)
 - `eval()`, `exec()` 같은 위험한 함수를 호출하지 않는가
 - import·클래스·함수 정의 외의 최상위 실행 코드가 없는가
+- `meta`의 `name`·`version`이 [전략 메타데이터](#전략-메타데이터)의 형식을 지키는가 (문자열 상수로 적은 값만 봅니다. 식으로 만든 값은 제출할 때 확인합니다)
 
 금지 모듈 목록은 시스템 접근(`os`, `sys`, `subprocess`), 네트워크(`socket`, `requests`, `aiohttp`), DB 직접 접근(`sqlite3`, `sqlalchemy`) 등을 포함합니다. 반면 `numpy`, `polars`, `pandas-ta` 같은 데이터 분석 라이브러리는 자유롭게 사용할 수 있습니다.
 
@@ -422,7 +423,7 @@ ante strategy validate strategies/my_strategy.py
 ante strategy submit strategies/my_strategy.py
 ```
 
-제출 시 검증이 자동으로 다시 실행되고, 이어서 실제 import 테스트까지 수행합니다. 모두 통과하면 `{name}_v{version}` 형식의 ID로 등록됩니다.
+제출 시 검증이 자동으로 다시 실행되고, 이어서 실제 import 테스트까지 수행합니다. import 테스트 뒤 `name`·`version`의 형식을 한 번 더 확인합니다. 모두 통과하면 `{name}_v{version}` 형식의 ID로 등록됩니다.
 
 ```
 ✅ 전략 등록 완료

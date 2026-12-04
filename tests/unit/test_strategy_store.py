@@ -270,12 +270,11 @@ class TestSubmitAtomicity:
             "utf-8",
         )
         before = sorted(p for p in _db_path().parent.parent.rglob("*"))
-        data = await asyncio.to_thread(_submit, source)
-        assert data["strategy_id"] == "../../evil_v1.0.0"
-        rows = await _rows_in_cli_db()
-        copy = Path(rows[0]["filepath"])
-        assert copy.parent.parent == _store()
-        assert copy.name == "evil.py"
+        payload = await asyncio.to_thread(_submit_fail, source)
+        assert payload["code"] == "STRATEGY_VALIDATION_ERROR"
+        assert payload["details"]["stage"] == "validate"
+        assert await _rows_in_cli_db() == []
+        assert _dirs(_store()) == []
         after = sorted(p for p in _db_path().parent.parent.rglob("*"))
         new = [p for p in after if p not in before]
         assert all(p.is_relative_to(_db_path().parent) for p in new), new
