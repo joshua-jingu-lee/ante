@@ -40,7 +40,7 @@ StrategyValidator.validate(사본)
 0. **관리 사본** ([03-10](03-10-strategy-registry.md#관리-사본)): 원본을 한 번만 읽고, 그 바이트를 사본으로 쓴다. 이후 단계는 모두 사본을 읽으므로 검증한 내용과 등록되는 내용이 같다
 1. **정적 검증** (StrategyValidator): 코드 실행 없이 AST 분석
 2. **로드 테스트** (StrategyLoader): 실제 import하여 런타임 오류 확인
-3. **메타 추출 + 등록** (StrategyRegistry): meta 정보로 레코드 생성
+3. **메타 추출 + 등록** (StrategyRegistry): meta 정보로 레코드 생성. 등록 직전에 `meta.name`·`meta.version` 을 [03-01](03-01-strategy-interface.md#strategymeta-핵심-필드) 의 형식으로 한 번 더 본다 — 로드 테스트가 전략 인스턴스를 만들고 `get_rationale()`·`get_risks()` 를 부른 뒤의 값이다(정적 검증이 읽지 못한 값을 위한 검사). 어기면 정적 검증의 실패와 같은 꼴(`stage: validate`, 새 오류 코드 없음)로 거부하고, 행을 쓰는 단계 전의 실패이므로 사본을 지운다. 이 형식 검사는 새 제출에만 한다 — 이미 등록된 전략(이행·복원·배정)에는 적용하지 않는다([03-09](03-09-strategy-validator.md) 항목 10)
 
 **등록된 전략의 내용은 바뀌지 않는다 — 바꾸려면 새 버전으로 제출한다.** 제출 뒤 원본 파일을
 편집하거나 지워도 등록된 전략에는 영향이 없다. 봇 생성·서버 기동의 복원·전략 배정/교체는
