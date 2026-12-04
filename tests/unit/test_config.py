@@ -1,11 +1,13 @@
 """Config 모듈 단위 테스트."""
 
+import logging
 import traceback
 from pathlib import Path
 
 import pytest
 
 from ante.config import DEFAULTS, Config, ConfigError
+from ante.config import config as config_module
 
 # ── Config 로드 ──────────────────────────────────
 
@@ -688,3 +690,68 @@ class TestNonUtf8SecretsEnv:
         assert "secrets.env 파일을 UTF-8로 읽을 수 없습니다." in proc.stderr
         for trace in (*_DECODE_TRACES, str(config_dir), "UnicodeDecodeError"):
             assert trace not in proc.stderr, proc.stderr
+
+
+# ── 「설정 파일 없음」 경고는 경로마다 한 번 ──────────────────
+
+
+def _missing_warnings(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [
+        (r.levelno, r.getMessage())
+        for r in caplog.records
+        if r.name == "ante.config.config"
+    ]
+
+
+def _expected_missing(config_dir: Path) -> list[tuple[int, str]]:
+    return [
+        (
+            logging.WARNING,
+            f"TOML 설정 파일 없음: {config_dir / 'system.toml'} — 기본값 사용",
+        ),
+        (logging.WARNING, f".env 파일 없음: {config_dir / 'secrets.env'}"),
+    ]
+
+
+class TestMissingFileWarningOnce:
+    """같은 프로세스에서 같은 경로의 「파일 없음」 경고는 한 번만 남는다."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_warned(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setattr(
+            config_module, "_warned_missing_paths", set(), raising=False
+        )
+        caplog.set_level(logging.WARNING, logger="ante.config.config")
+
+    def test_repeated_load_warns_each_path_once(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        for _ in range(3):
+            Config.load(config_dir=tmp_path)
+        assert _missing_warnings(caplog) == _expected_missing(tmp_path)
+
+    def test_other_directory_warns_separately(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        first = tmp_path / "a"
+        second = tmp_path / "b"
+        first.mkdir()
+        second.mkdir()
+        for _ in range(2):
+            Config.load(config_dir=first)
+            Config.load(config_dir=second)
+        assert _missing_warnings(caplog) == [
+            *_expected_missing(first),
+            *_expected_missing(second),
+        ]
+
+    def test_present_files_do_not_warn(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (tmp_path / "system.toml").write_text("")
+        (tmp_path / "secrets.env").write_text("")
+        Config.load(config_dir=tmp_path)
+        Config.load(config_dir=tmp_path)
+        assert _missing_warnings(caplog) == []
