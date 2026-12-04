@@ -7,6 +7,7 @@ import math
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
+from ante.account.models import TradingMode
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
 from ante.core import clock
@@ -107,7 +108,18 @@ class VirtualExecutor:
         )
         logger.info("VirtualExecutor 구독 완료")
 
-    async def _gate_blocked_reason(self, account_id: str) -> str | None:
+    async def _fetch_account(self, account_id: str) -> tuple[Any | None, bool]:
+        """계좌 메타 조회 — ``(account, fetch_failed)``(서비스 미주입은 미조회)."""
+        if self._account_service is None:
+            return None, False
+        try:
+            return await self._account_service.get(account_id), False
+        except Exception:
+            return None, True
+
+    async def _gate_blocked_reason(
+        self, account_id: str, fetched: Any | None, *, fetch_failed: bool
+    ) -> str | None:
         """G9 + G7 backstop — virtual 경로 최종 차단 사유 토큰(fail-closed)."""
         from ante.account.gate import (
             ACCOUNT_NOT_READY_REASON,
@@ -121,13 +133,6 @@ class VirtualExecutor:
 
         if self._runtime_readiness is None or self._account_service is None:
             return ACCOUNT_NOT_READY_REASON
-
-        fetched: Any | None = None
-        fetch_failed = False
-        try:
-            fetched = await self._account_service.get(account_id)
-        except Exception:
-            fetch_failed = True
 
         status = derive_account_status(
             self._account_service, fetched, fetch_failed=fetch_failed
@@ -209,6 +214,17 @@ class VirtualExecutor:
         if event.bot_id not in self._bot_ids:
             return
 
+        fetched, fetch_failed = await self._fetch_account(event.account_id)
+        if getattr(fetched, "trading_mode", None) == TradingMode.LIVE:
+            logger.warning(
+                "VirtualExecutor: 실전 계좌의 주문은 가상 체결하지 않는다 — "
+                "게이트웨이가 처리 (account=%s, bot=%s, order_id=%s)",
+                event.account_id,
+                event.bot_id,
+                event.order_id,
+            )
+            return
+
         object.__setattr__(event, "_virtual_handled", True)
 
         order_id = event.order_id
@@ -218,7 +234,9 @@ class VirtualExecutor:
         quantity = event.quantity
         order_type = event.order_type
 
-        blocked_reason = await self._gate_blocked_reason(account_id)
+        blocked_reason = await self._gate_blocked_reason(
+            account_id, fetched, fetch_failed=fetch_failed
+        )
         if blocked_reason is not None:
             await self._fail_order(event, error_message=blocked_reason)
             return
