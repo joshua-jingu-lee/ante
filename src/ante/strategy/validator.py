@@ -14,6 +14,7 @@ VALID_EXCHANGES: set[str] = set(STRATEGY_EXCHANGES)
 
 _NOT_TEXT_SOURCE = "전략 파일을 텍스트 전략 소스로 읽을 수 없습니다."
 _FILE_NOT_READABLE = "전략 파일에 접근할 수 없습니다."
+_TOO_DEEP = "전략 소스가 너무 깊게 중첩되어 분석할 수 없습니다."
 
 
 def read_strategy_source(path: Path) -> str:
@@ -104,6 +105,13 @@ class StrategyValidator:
 
     def validate(self, filepath: Path) -> ValidationResult:
         """전략 파일 정적 검증."""
+        try:
+            return self._validate(filepath)
+        except RecursionError:
+            return ValidationResult(valid=False, errors=[_TOO_DEEP])
+
+    def _validate(self, filepath: Path) -> ValidationResult:
+        """검증 본문."""
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -116,6 +124,8 @@ class StrategyValidator:
             return ValidationResult(valid=False, errors=[_FILE_NOT_READABLE])
         except (UnicodeDecodeError, ValueError):
             return ValidationResult(valid=False, errors=[_NOT_TEXT_SOURCE])
+        except MemoryError:
+            return ValidationResult(valid=False, errors=[_TOO_DEEP])
 
         strategy_classes = self._find_strategy_classes(tree)
         if len(strategy_classes) == 0:
