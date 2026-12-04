@@ -63,16 +63,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 `approve()` 호출 시 `executors[request.type]`을 호출하여 즉시 실행한다. Executor는 시스템 초기화 시 등록된다.
 
-```python
-# main.py 초기화 예시
-executors = {
-    "strategy_adopt": lambda params: report_store.adopt(params["report_id"]),
-    "budget_change": lambda params: treasury.update_budget(params["bot_id"], params["amount"]),
-    "bot_create": exec_bot_create,  # params["config"] -> BotConfig + StrategyLoader
-    "bot_stop": lambda params: bot_manager.stop_bot(params["bot_id"]),
-    "rule_change": lambda params: rule_engine.update_rules(params["bot_id"], params["rules"]),
-}
-```
+유형별 Executor는 `ante.approval.handlers.build_executors`가 만들고, 초기화 때 `ante.main._init_approval`이 `ApprovalService`의 `executors`로 넘긴다. 유형별 실행 내용은 [05-approval-types.md](05-approval-types.md)의 표를 따른다.
 
 ### Executor 이중 검증
 
