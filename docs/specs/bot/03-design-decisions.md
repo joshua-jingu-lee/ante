@@ -120,7 +120,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 | 메서드명 | 파라미터 | 반환값 | 설명 |
 |----------|----------|--------|------|
-| `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 이벤트 구독 등록 + DB 저장. `accepts_external_signals=True`이면 시그널 키 자동 발급. `bot_id`가 메모리에 있거나 `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
+| `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
 | `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출 |
 | `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
 | `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. BotConfig는 frozen dataclass이므로 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
@@ -207,9 +207,9 @@ BotManager.create_bot(config, strategy_cls, ctx?)
   → Strategy.meta.exchange와 Account.exchange 호환성 검증
   → ctx가 None이면 context_factory로 StrategyContext 자동 생성
     (ContextFactory가 Account.trading_mode로 LIVE/VIRTUAL 분기)
+  → DB에 봇 설정 저장 (account_id 포함)
   → Bot 인스턴스 생성 + 이벤트 구독 등록 (체결/주문상태/외부시그널)
   → accepts_external_signals=True이면 시그널 키 자동 발급
-  → DB에 봇 설정 저장 (account_id 포함)
   ↓
 BotManager.start_bot(bot_id)
   → bot.start()
