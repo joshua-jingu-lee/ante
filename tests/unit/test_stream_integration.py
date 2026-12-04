@@ -1751,6 +1751,14 @@ def _placeholders(template: str) -> list[re.Match[str]]:
     return [m for m in _SPECIFIER.finditer(template) if m.group() != "%%"]
 
 
+def test_placeholder_counter_skips_literal_percent_and_rejects_uncountable() -> None:
+    """#3289: ``%%``는 자리가 아니고, 이름 붙은 자리·별표 폭은 세지 않고 실패한다."""
+    assert len(_placeholders("100%% %5.1f %r (account=%s)")) == 3
+    for template in ("%(name)s (account=%s)", "%*d (account=%s)"):
+        with pytest.raises(AssertionError):
+            _placeholders(template)
+
+
 @pytest.mark.parametrize(
     "module_name", ["ante.gateway.stream_integration", "ante.broker.kis_stream"]
 )
