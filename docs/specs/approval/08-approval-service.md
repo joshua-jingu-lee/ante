@@ -100,16 +100,9 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
 
-```python
-# ApprovalService.create() 내부 흐름
-validator = self._validators.get(request_type)
-if validator:
-    result = validator(params)          # ValidationResult(grade, detail)
-    if result.grade == "fail":
-        raise ApprovalValidationError(result.detail)
-    elif result.grade == "warn":
-        reviews.append({"reviewer": result.reviewer, "result": "warn", "detail": result.detail})
-```
+검증기는 결과의 목록을 돌려준다. 그 가운데 `fail`이 있으면 `ApprovalValidationError`로 요청을 거부하고, `warn`은 `reviews`에 첨부한다.
+
+정의: `ante.approval.service.ApprovalService._validate_params` (코드가 정본이다).
 
 **2단계 — 실행 시 검증 (승인 후 executor 내부)**
 
