@@ -2319,7 +2319,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for NaN quantity"
+                "_query_order_symbol_position must not run for NaN quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2388,7 +2388,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for inf quantity"
+                "_query_order_symbol_position must not run for inf quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2453,7 +2453,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for non-number quantity"
+                "_query_order_symbol_position must not run for non-number quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2556,7 +2556,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for overflow int quantity"
+                "_query_order_symbol_position must not run for overflow int quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2627,7 +2627,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for NaN price"
+                "_query_order_symbol_position must not run for NaN price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2696,7 +2696,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for inf price"
+                "_query_order_symbol_position must not run for inf price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2765,7 +2765,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for non-number price"
+                "_query_order_symbol_position must not run for non-number price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -2930,7 +2930,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for negative price"
+                "_query_order_symbol_position must not run for negative price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3003,7 +3003,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for "
+                "_query_order_symbol_position must not run for "
                 "negative stop_limit price"
             )
 
@@ -3110,7 +3110,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for zero price"
+                "_query_order_symbol_position must not run for zero price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3186,7 +3186,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for zero stop_limit price"
+                "_query_order_symbol_position must not run for zero stop_limit price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3415,7 +3415,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for negative stop_price"
+                "_query_order_symbol_position must not run for negative stop_price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3492,7 +3492,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for "
+                "_query_order_symbol_position must not run for "
                 "negative stop_limit stop_price"
             )
 
@@ -3559,7 +3559,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for NaN stop_price"
+                "_query_order_symbol_position must not run for NaN stop_price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3622,7 +3622,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for inf stop_price"
+                "_query_order_symbol_position must not run for inf stop_price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3691,7 +3691,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for non-number stop_price"
+                "_query_order_symbol_position must not run for non-number stop_price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3808,7 +3808,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for zero stop_price"
+                "_query_order_symbol_position must not run for zero stop_price"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -3885,7 +3885,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for "
+                "_query_order_symbol_position must not run for "
                 "zero stop_limit stop_price"
             )
 
@@ -3997,7 +3997,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for "
+                "_query_order_symbol_position must not run for "
                 "zero stop_price + negative quantity"
             )
 
@@ -4070,7 +4070,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for negative quantity"
+                "_query_order_symbol_position must not run for negative quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
@@ -4156,7 +4156,7 @@ class TestRuleEngineEventBus:
         Treasury까지 진행되어 ``reserve_amount_invalid``(total_reserve=0.0)
         거부가 발생했다. 0 quantity는 no-op 주문이므로 Treasury 예약 호출
         이전에 fail-closed로 거부한다. evaluate/_query_treasury_data/
-        _calculate_bot_unrealized_pnl 모두 호출되지 않아야 한다.
+        _query_order_symbol_position 모두 호출되지 않아야 한다.
         """
         rejected: list[OrderRejectedEvent] = []
         validated: list[OrderValidatedEvent] = []
@@ -4178,7 +4178,7 @@ class TestRuleEngineEventBus:
         async def _spy_unrealized(bot_id, current_price, order_symbol):
             unrealized_calls.append((bot_id, current_price, order_symbol))
             raise AssertionError(
-                "_calculate_bot_unrealized_pnl must not run for zero quantity"
+                "_query_order_symbol_position must not run for zero quantity"
             )
 
         monkeypatch.setattr(engine, "evaluate", _spy_evaluate)
