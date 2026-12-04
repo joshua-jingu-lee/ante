@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -11,8 +12,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
+from ante.core.database import OperationalError
 from ante.strategy.base import StrategyMeta
 from ante.strategy.exceptions import StrategyError, StrategyNotFoundError
+from ante.strategy.store import discard_copy, store_root, write_copy
+from ante.strategy.validator import StrategyValidator
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -32,9 +36,14 @@ CREATE TABLE IF NOT EXISTS strategies (
     author_id            TEXT DEFAULT 'agent',
     validation_warnings  TEXT DEFAULT '[]',
     rationale            TEXT DEFAULT '',
-    risks                TEXT DEFAULT '[]'
+    risks                TEXT DEFAULT '[]',
+    source_filepath      TEXT NOT NULL DEFAULT ''
 );
 """
+
+_SOURCE_FILEPATH_COLUMN = (
+    "ALTER TABLE strategies ADD COLUMN source_filepath TEXT NOT NULL DEFAULT ''"
+)
 
 STRATEGY_REGISTRY_MIGRATION_AUTHOR_SPLIT = """
 -- author → author_name + author_id 분리 마이그레이션
@@ -95,6 +104,7 @@ class StrategyRecord:
     validation_warnings: list[str] = field(default_factory=list)
     rationale: str = ""
     risks: list[str] = field(default_factory=list)
+    source_filepath: str = ""
 
 
 class StrategyRegistry:
@@ -112,6 +122,18 @@ class StrategyRegistry:
             await self._db.execute_script(STRATEGY_REGISTRY_MIGRATION_AUTHOR_SPLIT)
         else:
             await self._db.execute_script(STRATEGY_REGISTRY_SCHEMA)
+        await self._ensure_source_filepath_column()
+
+    async def _ensure_source_filepath_column(self) -> None:
+        """``source_filepath`` 열이 없으면 더한다 — 동시 초기화의 중복 추가는 삼킨다."""
+        rows = await self._db.fetch_all("PRAGMA table_info(strategies)")
+        if any(row.get("name") == "source_filepath" for row in rows):
+            return
+        try:
+            await self._db.execute(_SOURCE_FILEPATH_COLUMN)
+        except OperationalError as exc:
+            if "duplicate column name" not in str(exc).lower():
+                raise
 
     async def _needs_author_migration(self) -> bool:
         """기존 strategies 테이블에 author 컬럼이 있는지 확인."""
@@ -134,8 +156,9 @@ class StrategyRegistry:
         *,
         rationale: str = "",
         risks: list[str] | None = None,
+        source_filepath: str = "",
     ) -> StrategyRecord:
-        """전략 등록."""
+        """전략 등록. ``filepath`` 는 관리 사본, ``source_filepath`` 는 원본 경로."""
         strategy_id = f"{meta.name}_v{meta.version}"
 
         if await self.exists(strategy_id):
@@ -155,14 +178,15 @@ class StrategyRegistry:
             validation_warnings=warnings or [],
             rationale=rationale,
             risks=risks or [],
+            source_filepath=source_filepath,
         )
 
         await self._db.execute(
             """INSERT INTO strategies
                (strategy_id, name, version, filepath, status,
                 registered_at, description, author_name, author_id,
-                validation_warnings, rationale, risks)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                validation_warnings, rationale, risks, source_filepath)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 record.strategy_id,
                 record.name,
@@ -176,10 +200,73 @@ class StrategyRegistry:
                 json.dumps(record.validation_warnings),
                 record.rationale,
                 json.dumps(record.risks),
+                record.source_filepath,
             ),
         )
         logger.info("전략 등록: %s", strategy_id)
         return record
+
+    async def pin_legacy_records(self, db_path: str | Path) -> None:
+        """관리 사본 이전의 등록을 지금 원본의 사본으로 고정한다 — 서버 기동 전용.
+
+        행마다 best-effort 이고 예외를 올리지 않는다(취소·인터럽트는 올린다). 원본을
+        읽지 못한 행은 그대로 두어 다음 기동에 다시 시도한다. 전략 모듈은 실행하지
+        않고 정적 검증만 한다.
+        """
+        try:
+            rows = await self._db.fetch_all(
+                "SELECT strategy_id, filepath FROM strategies "
+                "WHERE source_filepath = '' ORDER BY strategy_id"
+            )
+            root = store_root(db_path)
+            pinned: dict[str, list[str]] = {}
+            invalid: list[str] = []
+            unreadable: list[str] = []
+            for row in rows:
+                strategy_id, old = row["strategy_id"], row["filepath"]
+                try:
+                    outcome = await self._pin_one(root, strategy_id, old)
+                except Exception as exc:
+                    logger.warning(
+                        "전략 관리 사본 이행 실패: %s: %r",
+                        strategy_id,
+                        exc,
+                        exc_info=True,
+                    )
+                    continue
+                if outcome is None:
+                    unreadable.append(strategy_id)
+                    continue
+                if not outcome[0]:
+                    continue
+                pinned.setdefault(outcome[0], []).append(strategy_id)
+                if not outcome[1]:
+                    invalid.append(strategy_id)
+            _log_pin_result(pinned, invalid, unreadable)
+        except Exception as exc:
+            logger.warning("전략 관리 사본 이행을 건너뛴다: %r", exc, exc_info=True)
+
+    async def _pin_one(
+        self, root: Path, strategy_id: str, old: str
+    ) -> tuple[str, bool] | None:
+        """행 하나를 고정해 (원본 키, 검증 통과)를 돌려준다. 못 읽으면 None."""
+        copied = await asyncio.to_thread(_copy_and_validate, root, old)
+        if copied is None:
+            return None
+        copy, valid, key = copied
+        try:
+            row = await self._db.execute_fetch_one(
+                "UPDATE strategies SET filepath = ?, source_filepath = ? "
+                "WHERE strategy_id = ? AND source_filepath = '' RETURNING strategy_id",
+                (str(copy), old, strategy_id),
+            )
+        except Exception:
+            await asyncio.to_thread(discard_copy, copy)
+            raise
+        if row is None:
+            await asyncio.to_thread(discard_copy, copy)
+            return "", valid
+        return key, valid
 
     async def get(self, strategy_id: str) -> StrategyRecord | None:
         """전략 레코드 조회."""
@@ -265,4 +352,40 @@ class StrategyRegistry:
             validation_warnings=json.loads(row["validation_warnings"]),
             rationale=row.get("rationale", ""),
             risks=json.loads(row["risks"]) if row.get("risks") else [],
+            source_filepath=row.get("source_filepath") or "",
+        )
+
+
+def _copy_and_validate(root: Path, old: str) -> tuple[Path, bool, str] | None:
+    """원본을 한 번 읽어 사본을 쓰고 사본을 정적 검증한다. 못 읽으면 None."""
+    source = Path(old)
+    try:
+        data = source.read_bytes()
+    except OSError:
+        return None
+    copy = write_copy(root, source.name, data)
+    try:
+        valid = StrategyValidator().validate(copy).valid
+    except BaseException:
+        discard_copy(copy)
+        raise
+    return copy, valid, str(source.absolute())
+
+
+def _log_pin_result(
+    pinned: dict[str, list[str]], invalid: list[str], unreadable: list[str]
+) -> None:
+    """이행 결과를 경고로 남긴다 — 전략 ID 만, 경로 없이."""
+    count = sum(len(ids) for ids in pinned.values())
+    if count:
+        logger.info("기존 전략 등록 %d건을 관리 사본으로 고정했다", count)
+    shared = sorted(i for ids in pinned.values() if len(ids) > 1 for i in ids)
+    if shared:
+        logger.warning("같은 원본 파일을 지금의 내용으로 함께 고정한 전략: %s", shared)
+    if invalid:
+        logger.warning("정적 검증에 실패한 채 고정한 전략: %s", sorted(invalid))
+    if unreadable:
+        logger.warning(
+            "원본을 읽지 못해 고정하지 못한 전략(다음 기동에 다시 시도): %s",
+            sorted(unreadable),
         )
