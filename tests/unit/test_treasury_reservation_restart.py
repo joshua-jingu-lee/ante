@@ -926,3 +926,450 @@ async def test_bot_stop_releases_amount_settled_during_tracker_lookup(
     assert await full_row(db) == pytest.approx((ALLOCATED - first, 0.0, first))
     assert node.treasury.get_reservations(BOT) == {}
     assert await stop_releases(db) == [RESERVED - first]
+
+
+EXPIRE_BEFORE = "2026-11-24"
+OTHER_ACCOUNT = "overseas"
+BOT_B = "bot-b"
+RECLAIM_LOG = "만료 주문 예약 회수"
+
+
+class SyncBroker:
+    """잔고 동기화가 성공하는 가짜 증권사."""
+
+    def __init__(self) -> None:
+        self.call_count = 0
+
+    async def get_account_balance(self) -> dict:
+        self.call_count += 1
+        return {
+            "cash": ALLOCATED,
+            "total_assets": ALLOCATED,
+            "purchase_amount": 0.0,
+            "eval_amount": 0.0,
+            "total_profit_loss": 0.0,
+            "substitute_amount": 0.0,
+        }
+
+    async def get_buyable(
+        self, symbol: str, price: float | None = None, order_type: str = "market"
+    ) -> dict:
+        return {
+            "order_buyable_amount": ALLOCATED,
+            "max_buyable_amount": ALLOCATED,
+            "order_cash": ALLOCATED,
+            "order_buyable_qty": 0.0,
+            "max_buyable_qty": 0.0,
+        }
+
+    async def get_positions(self) -> list:
+        return []
+
+
+class FailingSyncBroker(SyncBroker):
+    """잔고 조회가 늘 실패하는 가짜 증권사."""
+
+    async def get_account_balance(self) -> dict:
+        self.call_count += 1
+        raise ConnectionError("API 연결 실패")
+
+
+class NoPositions:
+    async def get_all_positions(self, *, account_id: str | None = None) -> list:
+        return []
+
+
+async def until(predicate, *, guard: float = 2.0) -> None:
+    async def poll() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), timeout=guard)
+
+
+async def sync_rounds(node: Node, broker: SyncBroker, rounds: int = 2) -> None:
+    node.treasury.start_sync(broker, NoPositions(), interval_seconds=0)
+    try:
+        await until(lambda: broker.call_count > rounds)
+    finally:
+        await node.treasury.stop_sync()
+
+
+async def expire(node: Node, account_id: str = ACCOUNT_ID) -> None:
+    assert await node.tracker.expire_stale(account_id, before_date=EXPIRE_BEFORE) > 0
+
+
+def reclaim_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and RECLAIM_LOG in r.getMessage()
+    ]
+
+
+def test_expired_order_status_matches_tracker() -> None:
+    from ante.trade.order_tracker import OrderStatus
+    from ante.treasury.treasury import _EXPIRED_ORDER_STATUS
+
+    assert _EXPIRED_ORDER_STATUS == OrderStatus.EXPIRED
+
+
+async def test_restart_releases_expired_reservation(db: Database) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    node = await boot(db)
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+    assert await full_row(db) == pytest.approx((ALLOCATED, 0.0, 0.0))
+
+
+async def test_sync_round_releases_expired_reservation(db: Database) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    await sync_rounds(node, SyncBroker())
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+
+
+async def test_restart_releases_rest_of_partially_filled_expired(
+    db: Database,
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+    first = 4 * PRICE
+    await fill(node, 4, 4, PRICE)
+    record = await node.tracker.get(ORDER)
+    assert record is not None and record.status == "expired"
+    assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED - first}
+
+    node = await boot(db)
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
+    assert_budget(budget_of(node), ALLOCATED - first, 0.0, first)
+
+
+async def _open_elsewhere(node: Node) -> None:
+    await reserve(node)
+    await node.tracker.open(
+        order_id=ORDER,
+        account_id=OTHER_ACCOUNT,
+        bot_id=BOT,
+        strategy_id="s1",
+        broker_order_id=f"bk-{ORDER}",
+        symbol="005930",
+        side="buy",
+        order_type="limit",
+        ordered_qty=float(QTY),
+        submitted_date="2026-11-23",
+        order_price=PRICE,
+    )
+    await expire(node, OTHER_ACCOUNT)
+
+
+async def _arrange_control(node: Node, case: str) -> float:
+    if case == "untracked":
+        await reserve(node)
+        return RESERVED
+    if case == "other_account":
+        await _open_elsewhere(node)
+        return RESERVED
+    await reserve(node, tracked=True)
+    if case == "partially_filled":
+        await fill(node, 4, 4, PRICE)
+        await node.tracker.expire_stale(ACCOUNT_ID, before_date=EXPIRE_BEFORE)
+        return RESERVED - 4 * PRICE
+    if case == "filled":
+        await node.tracker.record_fill(ORDER, float(QTY), PRICE)
+    elif case == "cancelled":
+        await node.tracker.mark_terminal(ORDER, "cancelled")
+    return RESERVED
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["open", "partially_filled", "untracked", "cancelled", "filled", "other_account"],
+)
+async def test_reclaim_keeps_reservation_not_expired_here(
+    db: Database, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    node = await funded(db)
+    kept = await _arrange_control(node, case)
+    if case not in ("untracked", "other_account"):
+        record = await node.tracker.get(ORDER)
+        assert record is not None and record.status == case
+
+    with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
+        node = await boot(db)
+        await sync_rounds(node, SyncBroker())
+
+    assert node.treasury.get_reservations(BOT) == {ORDER: kept}
+    assert await stored(db) == {ORDER: kept}
+    assert budget_of(node).reserved == pytest.approx(kept)
+    assert reclaim_logs(caplog) == []
+
+
+async def test_reclaim_takes_only_expired_order_among_bots(db: Database) -> None:
+    node = await boot(db)
+    await node.treasury.set_account_balance(2 * ALLOCATED)
+    await node.treasury.allocate(BOT, ALLOCATED)
+    await node.treasury.allocate(BOT_B, ALLOCATED)
+    await reserve(node, tracked=True)
+    await expire(node)
+    assert await node.treasury.reserve_for_order(BOT_B, OTHER, OTHER_AMOUNT)
+    await node.tracker.open(
+        order_id=OTHER,
+        account_id=ACCOUNT_ID,
+        bot_id=BOT_B,
+        strategy_id="s1",
+        broker_order_id=f"bk-{OTHER}",
+        symbol="005930",
+        side="buy",
+        order_type="limit",
+        ordered_qty=3.0,
+        submitted_date="2026-11-24",
+        order_price=PRICE,
+    )
+
+    node = await boot(db)
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert node.treasury.get_reservations(BOT_B) == {OTHER: OTHER_AMOUNT}
+    assert await stored(db) == {OTHER: OTHER_AMOUNT}
+    other = node.treasury.get_budget(BOT_B)
+    assert other is not None
+    assert other.reserved == OTHER_AMOUNT
+    assert other.available == ALLOCATED - OTHER_AMOUNT
+
+
+async def test_reclaim_without_tracker_does_nothing(db: Database) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    node = await boot(db, with_tracker=False)
+    await sync_rounds(node, SyncBroker())
+
+    assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
+    assert await stored(db) == {ORDER: RESERVED}
+
+
+@pytest.mark.parametrize(
+    ("qty", "price"), [(QTY, 9_000.0), (4, PRICE)], ids=["full", "partial"]
+)
+async def test_late_fill_after_reclaim_settles_like_no_reclaim(
+    db: Database, qty: int, price: float
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+    cost = qty * price
+
+    node = await boot(db)
+    assert node.treasury.get_reservations(BOT) == {}
+    await fill(node, qty, qty, price)
+
+    assert_budget(budget_of(node), ALLOCATED - cost, 0.0, cost)
+    assert await stored(db) == {}
+
+
+async def test_reclaim_twice_releases_once(db: Database) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    node = await boot(db)
+    node = await boot(db)
+    await sync_rounds(node, SyncBroker())
+
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+    assert await full_row(db) == pytest.approx((ALLOCATED, 0.0, 0.0))
+
+
+async def _overlap_cancel(node: Node) -> None:
+    await node.bus.publish(
+        OrderCancelledEvent(account_id=ACCOUNT_ID, order_id=ORDER, bot_id=BOT)
+    )
+
+
+async def _overlap_partial_fill(node: Node) -> None:
+    await node.treasury._on_order_filled(buy_fill_event(4, 4))
+
+
+@pytest.mark.parametrize(
+    ("overlap", "spent", "logged"),
+    [
+        (_overlap_cancel, 0.0, []),
+        (stop, 0.0, []),
+        (_overlap_partial_fill, 4 * PRICE, ["1건, 60,000원"]),
+    ],
+    ids=["cancel", "bot_stop", "partial_fill"],
+)
+async def test_reclaim_overlapping_settlement_releases_once(
+    db: Database,
+    caplog: pytest.LogCaptureFixture,
+    overlap,
+    spent: float,
+    logged: list[str],
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+    if spent:
+        await node.tracker.record_fill(ORDER, spent / PRICE, PRICE)
+    reached, gate = asyncio.Event(), asyncio.Event()
+    original_get = node.tracker.get
+
+    async def gated_get(order_id: str):
+        if not reached.is_set():
+            reached.set()
+            await gate.wait()
+        return await original_get(order_id)
+
+    with (
+        caplog.at_level(logging.INFO, logger="ante.treasury.treasury"),
+        patch.object(node.tracker, "get", gated_get),
+    ):
+        reclaim = asyncio.create_task(node.treasury._release_expired_reservations())
+        await asyncio.wait_for(reached.wait(), timeout=5)
+        await overlap(node)
+        gate.set()
+        await reclaim
+
+    assert_budget(budget_of(node), ALLOCATED - spent, 0.0, spent)
+    assert await full_row(db) == pytest.approx((ALLOCATED - spent, 0.0, spent))
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
+    assert [m.split(": ", 1)[1].split(" (")[0] for m in reclaim_logs(caplog)] == (
+        logged
+    )
+
+
+async def test_failed_sync_still_reclaims(db: Database) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    await sync_rounds(node, FailingSyncBroker(), rounds=1)
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+
+
+async def test_failed_reclaim_keeps_sync_and_retries_next_round(
+    db: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+    original = node.treasury.release_reservation
+    calls: list[str] = []
+
+    async def failing_once(bot_id: str, order_id: str) -> None:
+        calls.append(order_id)
+        if len(calls) == 1:
+            raise RuntimeError("io")
+        await original(bot_id, order_id)
+
+    broker = SyncBroker()
+    with (
+        caplog.at_level(logging.INFO, logger="ante.treasury.treasury"),
+        patch.object(node.treasury, "release_reservation", failing_once),
+    ):
+        node.treasury.start_sync(broker, NoPositions(), interval_seconds=0)
+        try:
+            await until(lambda: len(calls) >= 1)
+            assert node.treasury._sync_coverage is not None
+            assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
+            await until(lambda: not node.treasury.get_reservations(BOT))
+            calls_at_release = broker.call_count
+            await until(lambda: broker.call_count > calls_at_release)
+        finally:
+            await node.treasury.stop_sync()
+
+    assert calls == [ORDER, ORDER]
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(r.exc_info and f"account={ACCOUNT_ID}" in r.getMessage() for r in warned)
+    assert reclaim_logs(caplog) == [
+        f"{RECLAIM_LOG}: 1건, 100,000원 (account={ACCOUNT_ID})"
+    ]
+
+
+async def test_failed_boot_reclaim_still_initializes(
+    db: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await expire(node)
+
+    async def failing(self, bot_id: str, order_id: str) -> None:
+        raise RuntimeError("io")
+
+    with (
+        caplog.at_level(logging.WARNING, logger="ante.treasury.treasury"),
+        patch.object(Treasury, "release_reservation", failing),
+    ):
+        node = await boot(db)
+
+    assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
+    assert await stored(db) == {ORDER: RESERVED}
+    assert any(
+        r.exc_info and f"account={ACCOUNT_ID}" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )
+    await node.bus.publish(
+        OrderCancelledEvent(account_id=ACCOUNT_ID, order_id=ORDER, bot_id=BOT)
+    )
+    assert_budget(budget_of(node), ALLOCATED, 0.0)
+
+
+async def test_tracker_lookup_failure_releases_nothing_that_round(
+    db: Database,
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await reserve(node, tracked=True, order_id=OTHER, amount=OTHER_AMOUNT)
+    await expire(node)
+    original_get = OrderTracker.get
+
+    async def failing_get(self, order_id: str):
+        if order_id == ORDER:
+            raise RuntimeError("io")
+        return await original_get(self, order_id)
+
+    with patch.object(OrderTracker, "get", failing_get):
+        node = await boot(db)
+
+    reservations = {ORDER: RESERVED, OTHER: OTHER_AMOUNT}
+    assert node.treasury.get_reservations(BOT) == reservations
+    assert await stored(db) == reservations
+    assert_budget(
+        budget_of(node), ALLOCATED - RESERVED - OTHER_AMOUNT, RESERVED + OTHER_AMOUNT
+    )
+
+
+async def test_reclaim_logs_one_info_line(
+    db: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    node = await funded(db)
+    await reserve(node, tracked=True)
+    await reserve(node, tracked=True, order_id=OTHER, amount=OTHER_AMOUNT)
+    await expire(node)
+
+    with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
+        node = await boot(db)
+
+    assert reclaim_logs(caplog) == [
+        f"{RECLAIM_LOG}: 2건, 130,000원 (account={ACCOUNT_ID})"
+    ]
