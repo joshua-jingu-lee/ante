@@ -102,7 +102,9 @@ class DailyReportScheduler:
     async def start(self) -> None:
         """Start the scheduler."""
         if self._task and not self._task.done():
-            logger.warning("DailyReportScheduler already running")
+            logger.warning(
+                "DailyReportScheduler already running (account=%s)", self._account_id
+            )
             return
 
         logger.info(
@@ -124,7 +126,7 @@ class DailyReportScheduler:
             except asyncio.CancelledError:
                 pass
             self._task = None
-            logger.info("DailyReportScheduler stopped")
+            logger.info("DailyReportScheduler stopped (account=%s)", self._account_id)
 
     async def run_once(self, target_date: date | None = None) -> bool:
         """Execute daily report for the given date.
@@ -202,8 +204,9 @@ class DailyReportScheduler:
 
         if not has_trades:
             logger.debug(
-                "DailyReport: no trades on %s — DailyReportEvent only",
+                "DailyReport: no trades on %s — DailyReportEvent only (account=%s)",
                 today_str,
+                self._account_id,
             )
             return False
 
@@ -238,7 +241,12 @@ class DailyReportScheduler:
             )
         )
 
-        logger.info("DailyReport published (%s): %d trades", today_str, total_count)
+        logger.info(
+            "DailyReport published (%s): %d trades (account=%s)",
+            today_str,
+            total_count,
+            self._account_id,
+        )
         return True
 
     async def _loop(self) -> None:
@@ -251,8 +259,9 @@ class DailyReportScheduler:
 
             delay = (target - now).total_seconds()
             logger.debug(
-                "DailyReportScheduler next run in %.0f seconds",
+                "DailyReportScheduler next run in %.0f seconds (account=%s)",
                 delay,
+                self._account_id,
             )
             await asyncio.sleep(delay)
 
@@ -261,4 +270,7 @@ class DailyReportScheduler:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("DailyReportScheduler execution error")
+                logger.exception(
+                    "DailyReportScheduler execution error (account=%s)",
+                    self._account_id,
+                )
