@@ -824,6 +824,7 @@ class BotManager:
             )
 
         bot = self._get_bot(bot_id)
+        self._require_registered(bot)
         self._deleting_bots.add(bot)
         try:
             reg = self._signal_channel_registry
