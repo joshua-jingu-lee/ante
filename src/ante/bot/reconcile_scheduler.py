@@ -57,13 +57,16 @@ class ReconcileScheduler:
     async def start(self) -> None:
         """대사 스케줄러를 시작한다. 시작 즉시 1회 대사를 수행한다."""
         if self._starting or (self._task and not self._task.done()):
-            logger.warning("ReconcileScheduler 이미 실행 중")
+            logger.warning(
+                "ReconcileScheduler 이미 실행 중 (account=%s)", self._broker_account_id
+            )
             return
 
         self._starting = True
         self._stop_requested = False
         logger.info(
-            "ReconcileScheduler 시작 (주기: %d초)",
+            "ReconcileScheduler 시작 (account=%s, 주기: %d초)",
+            self._broker_account_id,
             int(self._interval),
         )
         try:
@@ -72,7 +75,11 @@ class ReconcileScheduler:
             self._starting = False
         if self._stop_requested:
             self._stop_requested = False
-            logger.info("ReconcileScheduler 시작 중 정지 요청 — 루프를 만들지 않음")
+            logger.info(
+                "ReconcileScheduler 시작 중 정지 요청 — "
+                "루프를 만들지 않음 (account=%s)",
+                self._broker_account_id,
+            )
             return
         self._task = asyncio.create_task(
             self._loop(),
@@ -90,7 +97,7 @@ class ReconcileScheduler:
             except asyncio.CancelledError:
                 pass
             self._task = None
-            logger.info("ReconcileScheduler 종료")
+            logger.info("ReconcileScheduler 종료 (account=%s)", self._broker_account_id)
 
     async def run_once(
         self, *, skip_external_buy: bool = False
@@ -138,7 +145,7 @@ class ReconcileScheduler:
         try:
             broker_positions = await self._broker.get_account_positions()
         except Exception:
-            logger.exception("대사 중 브로커 포지션 조회 실패")
+            logger.exception("대사 중 브로커 포지션 조회 실패 (account=%s)", account_id)
             return all_corrections
 
         bot_count = len(account_bots)
@@ -174,14 +181,16 @@ class ReconcileScheduler:
 
         if all_corrections:
             logger.info(
-                "주기 대사 완료: 계좌 봇 %d개, 보정 %d건",
+                "주기 대사 완료: 계좌 봇 %d개, 보정 %d건 (account=%s)",
                 bot_count,
                 len(all_corrections),
+                account_id,
             )
         else:
             logger.debug(
-                "주기 대사 완료: 계좌 봇 %d개, 보정 없음",
+                "주기 대사 완료: 계좌 봇 %d개, 보정 없음 (account=%s)",
                 bot_count,
+                account_id,
             )
 
         return all_corrections
@@ -195,4 +204,6 @@ class ReconcileScheduler:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("ReconcileScheduler 루프 오류")
+                logger.exception(
+                    "ReconcileScheduler 루프 오류 (account=%s)", self._broker_account_id
+                )
