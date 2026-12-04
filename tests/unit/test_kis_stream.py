@@ -1027,3 +1027,240 @@ class TestReconnectBackoff:
         loop_log.clear()
         second = await _run_connects(live_client, monkeypatch, loop_log, [None])
         assert second == [1.0]
+
+
+# ── 구독·해제 응답의 거부 (#3279) ─────────────────────────────
+
+FAKE_APPROVAL = "TESTAPPROVALFAKE"
+FAKE_SECRETS = ("TESTDECRYPTKEYFAKE", "TESTDECRYPTIVFAKE", FAKE_APPROVAL)
+
+
+def _response(
+    body: object,
+    *,
+    tr_id: str = CHANNEL_PRICE,
+    tr_key: str = "005930",
+    header: object = None,
+) -> str:
+    head = header if header is not None else {"tr_id": tr_id, "tr_key": tr_key}
+    return json.dumps({"header": head, "body": body})
+
+
+def _rejected(msg_cd: str, msg1: str, **kwargs: str) -> str:
+    return _response({"rt_cd": "1", "msg_cd": msg_cd, "msg1": msg1}, **kwargs)
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+class TestSubscribeRejectionLog:
+    """``rt_cd``가 비지 않고 ``"0"``이 아닌 JSON 응답마다 경고 한 줄 (#3279)."""
+
+    @pytest.fixture
+    def client(self, eventbus: MagicMock) -> KISStreamClient:
+        return KISStreamClient(
+            websocket_url="ws://ops.koreainvestment.com:31000",
+            app_key="TESTAPPKEYFAKE",
+            app_secret="TESTAPPSECRETFAKE",
+            approval_key=FAKE_APPROVAL,
+            eventbus=eventbus,
+            account_id="acc-001",
+        )
+
+    @pytest.fixture
+    def logs(self, caplog: pytest.LogCaptureFixture) -> pytest.LogCaptureFixture:
+        caplog.set_level(logging.DEBUG, logger="ante.broker.kis_stream")
+        return caplog
+
+    @staticmethod
+    def _warnings(logs: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+        return [r for r in logs.records if r.levelno >= logging.WARNING]
+
+    @pytest.mark.parametrize(
+        ("msg_cd", "msg1"),
+        [("OPSP0011", "invalid approval"), ("OPSP0008", "MAX SUBSCRIBE OVER")],
+    )
+    async def test_each_rejection_warns_with_five_fields(
+        self,
+        client: KISStreamClient,
+        logs: pytest.LogCaptureFixture,
+        msg_cd: str,
+        msg1: str,
+    ) -> None:
+        raw = _rejected(msg_cd, msg1)
+        await client._handle_message(raw)
+        warnings = self._warnings(logs)
+        assert len(warnings) == 1
+        assert warnings[0].levelno == logging.WARNING
+        message = warnings[0].getMessage()
+        for value in ("acc-001", CHANNEL_PRICE, "005930", msg_cd, msg1):
+            assert value in message
+        await client._handle_message(raw)
+        assert [r.levelno for r in self._warnings(logs)] == [logging.WARNING] * 2
+
+    async def test_unsubscribe_rejection_warns(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        await client._handle_message(
+            _rejected("OPSP0003", "UNSUBSCRIBE ERROR(not found!)")
+        )
+        warnings = self._warnings(logs)
+        assert len(warnings) == 1
+        assert "UNSUBSCRIBE ERROR(not found!)" in warnings[0].getMessage()
+
+    async def test_execution_channel_rejection_warns_without_callback(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        executions: list[dict] = []
+
+        async def on_exec(data: dict) -> None:
+            executions.append(data)
+
+        client.on_execution(on_exec)
+        await client._handle_message(
+            _rejected("OPSP0011", "invalid approval", tr_id=CHANNEL_EXECUTION)
+        )
+        warnings = self._warnings(logs)
+        assert len(warnings) == 1
+        assert CHANNEL_EXECUTION in warnings[0].getMessage()
+        assert executions == []
+
+    async def test_long_values_are_truncated(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        raw = _response(
+            {"rt_cd": "1", "msg_cd": "c" * 100000, "msg1": "x" * 100000},
+            tr_id="i" * 100000,
+            tr_key="k" * 100000,
+        )
+        await client._handle_message(raw)
+        warnings = self._warnings(logs)
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert len(message) <= 600
+        for filler in "cxik":
+            assert repr(filler * 80) in message
+            assert filler * 81 not in message
+
+    async def test_secrets_are_not_logged(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        raw = _response(
+            {
+                "rt_cd": "1",
+                "msg_cd": "OPSP0011",
+                "msg1": f"invalid approval {FAKE_APPROVAL}",
+                "output": {"key": FAKE_SECRETS[0], "iv": FAKE_SECRETS[1]},
+            },
+            header={
+                "tr_id": CHANNEL_EXECUTION,
+                "tr_key": FAKE_APPROVAL,
+                "approval_key": FAKE_APPROVAL,
+            },
+        )
+        await client._handle_message(raw)
+        warnings = self._warnings(logs)
+        assert len(warnings) == 1
+        assert "invalid approval" in warnings[0].getMessage()
+        for record in logs.records:
+            for secret in FAKE_SECRETS:
+                assert secret not in record.getMessage()
+
+    async def test_approval_key_across_truncation_is_masked(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        await client._handle_message(_rejected("OPSP0011", "y" * 70 + FAKE_APPROVAL))
+        message = self._warnings(logs)[0].getMessage()
+        assert FAKE_APPROVAL[:10] not in message
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            SUBSCRIBE_OK,
+            _response(
+                {
+                    "rt_cd": "0",
+                    "msg_cd": "OPSP0000",
+                    "msg1": "SUBSCRIBE SUCCESS",
+                    "output": {"key": FAKE_SECRETS[0], "iv": FAKE_SECRETS[1]},
+                },
+                tr_id=CHANNEL_EXECUTION,
+                tr_key="",
+            ),
+            _response({"rt_cd": "", "msg_cd": "OPSPEMPTY", "msg1": "EMPTY RTCD"}),
+            _response({"msg_cd": "OPSPNONE", "msg1": "NO RTCD"}),
+            _response({"rt_cd": 1, "msg_cd": "OPSPINT", "msg1": "INT RTCD"}),
+            _response({"rt_cd": None, "msg_cd": "OPSPNULL", "msg1": "NULL RTCD"}),
+            _response(["1", "OPSPLIST", "LIST BODY"]),
+            _response("STRING BODY"),
+            json.dumps({"header": {"tr_id": CHANNEL_PRICE}}),
+            PINGPONG,
+        ],
+        ids=[
+            "ok",
+            "execution-ok-with-keys",
+            "empty",
+            "missing",
+            "int",
+            "null",
+            "list-body",
+            "str-body",
+            "no-body",
+            "pingpong",
+        ],
+    )
+    async def test_no_warning_and_no_body_value_logged(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture, raw: str
+    ) -> None:
+        await client._handle_message(raw)
+        assert self._warnings(logs) == []
+        values = [s for s in _strings(json.loads(raw).get("body")) if len(s) > 1]
+        for record in logs.records:
+            message = record.getMessage()
+            for value in (*values, *FAKE_SECRETS):
+                assert value not in message
+
+    async def test_rejection_with_missing_or_non_dict_header(
+        self, client: KISStreamClient, logs: pytest.LogCaptureFixture
+    ) -> None:
+        await client._handle_message(
+            json.dumps({"body": {"rt_cd": "1", "msg1": "NO HEADER"}})
+        )
+        # 헤더가 dict가 아닌 JSON은 기존처럼 _handle_message가 예외를 내고
+        # 수신 루프가 잡는다(불변) — 판정 함수만 직접 부른다.
+        client._warn_if_rejected({"header": "HEADER STRING", "body": {"rt_cd": "1"}})
+        warnings = self._warnings(logs)
+        assert len(warnings) == 2
+        assert "NO HEADER" in warnings[0].getMessage()
+        assert "HEADER STRING" not in warnings[1].getMessage()
+
+    async def test_receive_loop_continues_after_rejection(
+        self,
+        live_client: KISStreamClient,
+        loop_log: list[str],
+        monkeypatch,
+        logs: pytest.LogCaptureFixture,
+    ) -> None:
+        got: list[tuple[str, float]] = []
+
+        async def on_price(symbol: str, price: float) -> None:
+            got.append((symbol, price))
+
+        live_client.on_price(on_price)
+        sock = FakeSocket([SUBSCRIBE_ERROR, SUBSCRIBE_ERROR, PRICE_FRAME])
+        ws = FakeWebsockets([sock], loop_log)
+        ws.install(monkeypatch)
+        try:
+            await _run_until_drained(live_client, sock)
+        finally:
+            await live_client.disconnect()
+        assert got == [("005930", 70000.0)]
+        assert len(self._warnings(logs)) == 2
+        assert not any("메시지 처리 오류" in r.getMessage() for r in logs.records)
