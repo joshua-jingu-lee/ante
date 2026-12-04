@@ -432,7 +432,12 @@ class RuleEngine:
         """특정 전략의 룰 제거."""
         removed = self._strategy_rules.pop(strategy_id, None)
         if removed:
-            logger.info("전략별 룰 제거: strategy=%s (%d건)", strategy_id, len(removed))
+            logger.info(
+                "전략별 룰 제거: strategy=%s (%d건) (account=%s)",
+                strategy_id,
+                len(removed),
+                self._account_id,
+            )
 
     def clear_rules(self) -> None:
         """모든 룰 제거."""
@@ -1399,8 +1404,11 @@ class RuleEngine:
 
         except Exception:
             logger.exception(
-                "OrderRequest preflight unexpected failure: event_id=%s",
+                "OrderRequest preflight unexpected failure: event_id=%s bot=%s "
+                "(account=%s)",
                 getattr(event, "event_id", "<unknown>"),
+                _safe_str(getattr(event, "bot_id", "")),
+                self._account_id,
             )
             try:
                 await self._eventbus.publish(
@@ -1412,8 +1420,11 @@ class RuleEngine:
                 )
             except Exception:
                 logger.exception(
-                    "Failed to publish safe-fallback OrderRejectedEvent: event_id=%s",
+                    "Failed to publish safe-fallback OrderRejectedEvent: "
+                    "event_id=%s bot=%s (account=%s)",
                     getattr(event, "event_id", "<unknown>"),
+                    _safe_str(getattr(event, "bot_id", "")),
+                    self._account_id,
                 )
 
     async def _execute_actions(self, actions: list[RuleAction], event: object) -> None:
@@ -1664,7 +1675,11 @@ class RuleEngine:
             )
             return type(exc).__name__
         self._account_rules = rules
-        logger.info("계좌 룰 재로드 완료: %d건", len(self._account_rules))
+        logger.info(
+            "계좌 룰 재로드 완료: %d건 (account=%s)",
+            len(self._account_rules),
+            self._account_id,
+        )
         return None
 
     def _reload_failed_message(self, error: str) -> str:
@@ -1697,16 +1712,28 @@ class RuleEngine:
             if event.key != expected_key:
                 return
 
-        logger.info("룰 설정 변경 감지, 재로딩 시작: %s", event.key)
+        logger.info(
+            "룰 설정 변경 감지, 재로딩 시작: %s (account=%s)",
+            event.key,
+            self._account_id,
+        )
 
         try:
             new_rules: list[dict[str, Any]] = json.loads(event.new_value)
         except (json.JSONDecodeError, TypeError):
-            logger.warning("룰 설정 파싱 실패 — 재로딩 건너뜀: %s", event.key)
+            logger.warning(
+                "룰 설정 파싱 실패 — 재로딩 건너뜀: %s (account=%s)",
+                event.key,
+                self._account_id,
+            )
             return
 
         if not isinstance(new_rules, list):
-            logger.warning("룰 설정이 list가 아님 — 재로딩 건너뜀: %s", event.key)
+            logger.warning(
+                "룰 설정이 list가 아님 — 재로딩 건너뜀: %s (account=%s)",
+                event.key,
+                self._account_id,
+            )
             return
 
         if event.category == "rule":
@@ -1727,7 +1754,8 @@ class RuleEngine:
             strategy_id = parts[-1] if len(parts) > 1 else event.key
             self.load_strategy_rules_from_config(strategy_id, new_rules)
             logger.info(
-                "전략 룰 재로드 완료: strategy=%s, %d건",
+                "전략 룰 재로드 완료: strategy=%s, %d건 (account=%s)",
                 strategy_id,
                 len(self._strategy_rules.get(strategy_id, [])),
+                self._account_id,
             )
