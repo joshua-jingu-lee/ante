@@ -23,6 +23,7 @@ from ante.broker.fill_scheduler import (
     _normalize_history_date,
     business_date_kst,
 )
+from ante.core import clock
 from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
@@ -30,9 +31,19 @@ from ante.trade.fill_applier import FillApplier
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.conftest import ManualClock
 
 ACCT = "acct-A"
-DATE = business_date_kst()
+# 이 파일의 어떤 날짜 리터럴과도 겹치지 않는 날의 KST 정오 (#3329).
+FIXED_NOW = datetime(2026, 3, 4, 3, 0, 0, tzinfo=UTC)
+DATE = business_date_kst(FIXED_NOW)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_now():
+    """「지금」을 ``FIXED_NOW``로 둔다(``manual_clock``이 그 안쪽에 걸린다)."""
+    with clock.use_clock(ManualClock(FIXED_NOW)):
+        yield
 
 
 class FakeBroker:

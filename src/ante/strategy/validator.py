@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,39 @@ VALID_EXCHANGES: set[str] = set(STRATEGY_EXCHANGES)
 _NOT_TEXT_SOURCE = "전략 파일을 텍스트 전략 소스로 읽을 수 없습니다."
 _FILE_NOT_READABLE = "전략 파일에 접근할 수 없습니다."
 _TOO_DEEP = "전략 소스가 너무 깊게 중첩되어 분석할 수 없습니다."
+_META_NAME_FORMAT = (
+    "Invalid meta name: use 1-30 characters of letters, digits, '_' or '-'"
+)
+_META_VERSION_FORMAT = (
+    "Invalid meta version: use 1-3 dot-separated numbers of 1-6 digits each"
+)
+
+META_NAME_PATTERN: re.Pattern[str] = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
+META_VERSION_PATTERN: re.Pattern[str] = re.compile(r"^[0-9]{1,6}(\.[0-9]{1,6}){0,2}$")
+_UNREAD = object()
+
+
+def _name_ok(value: object) -> bool:
+    """``str`` 그 자체이고 이름 형식에 맞는가."""
+    return type(value) is str and META_NAME_PATTERN.fullmatch(value) is not None
+
+
+def _version_ok(value: object) -> bool:
+    """``str`` 그 자체이고 버전 형식에 맞는가."""
+    return type(value) is str and META_VERSION_PATTERN.fullmatch(value) is not None
+
+
+def meta_format_errors(name: object, version: object) -> list[str]:
+    """이름·버전이 형식을 어기면 필드마다 값을 싣지 않는 고정 문구 하나씩.
+
+    값은 ``str`` 그 자체만 받는다(하위 클래스는 형식 밖이다).
+    """
+    errors: list[str] = []
+    if not _name_ok(name):
+        errors.append(_META_NAME_FORMAT)
+    if not _version_ok(version):
+        errors.append(_META_VERSION_FORMAT)
+    return errors
 
 
 def read_strategy_source(path: Path) -> str:
@@ -103,6 +137,14 @@ class StrategyValidator:
         "open",
     }
 
+    def __init__(self, *, check_meta_format: bool = False) -> None:
+        """``check_meta_format`` 이 참이면 ``meta`` 의 이름·버전 형식도 본다.
+
+        정적으로 읽은 값만 보고, 이 검증기의 ``validate()``·``read_and_validate()``
+        모두에 적용된다.
+        """
+        self._check_meta_format = check_meta_format
+
     def validate(self, filepath: Path) -> ValidationResult:
         """전략 파일 정적 검증."""
         return self.read_and_validate(filepath)[0]
@@ -187,6 +229,17 @@ class StrategyValidator:
                                 f"Symbol '{symbol}' does not match KRX symbol "
                                 f"format (exchange=KRX)"
                             )
+
+            if self._check_meta_format and self._meta_is_strategy_meta_call(
+                strategy_classes[0].node,
+                strategy_classes[0].strategymeta_binding,
+                strategy_classes[0].module_aliases,
+            ):
+                errors.extend(
+                    self._static_meta_format_errors(
+                        strategy_classes[0].node, module_consts
+                    )
+                )
 
         forbidden = self._find_forbidden_imports(tree)
         for module in forbidden:
@@ -356,21 +409,7 @@ class StrategyValidator:
         module_aliases: frozenset[str],
     ) -> bool:
         """``meta`` 의 마지막 값-할당이 **ante** ``StrategyMeta(...)`` 호출인지 검사."""
-        last_value: ast.expr | None = None
-        for node in cls.body:
-            if isinstance(node, ast.Assign):
-                if any(
-                    isinstance(t, ast.Name) and t.id == "meta" for t in node.targets
-                ):
-                    last_value = node.value
-            elif isinstance(node, ast.AnnAssign):
-                target = node.target
-                if (
-                    isinstance(target, ast.Name)
-                    and target.id == "meta"
-                    and node.value is not None
-                ):
-                    last_value = node.value
+        last_value = self._last_meta_value(cls)
         if last_value is None:
             return False
         if not isinstance(last_value, ast.Call):
@@ -457,6 +496,66 @@ class StrategyValidator:
                             else:
                                 return None
                         return symbols
+        return None
+
+    def _static_meta_format_errors(
+        self, cls: ast.ClassDef, module_consts: dict[str, str]
+    ) -> list[str]:
+        """마지막 ``meta`` 할당에서 정적으로 읽은 이름·버전만 형식으로 본다."""
+        call = self._last_meta_value(cls)
+        if not isinstance(call, ast.Call):
+            return []
+        name = self._static_meta_value(call, 0, "name", module_consts)
+        version = self._static_meta_value(call, 1, "version", module_consts)
+        errors: list[str] = []
+        if name is not _UNREAD and not _name_ok(name):
+            errors.append(_META_NAME_FORMAT)
+        if version is not _UNREAD and not _version_ok(version):
+            errors.append(_META_VERSION_FORMAT)
+        return errors
+
+    def _static_meta_value(
+        self, call: ast.Call, index: int, keyword: str, module_consts: dict[str, str]
+    ) -> object:
+        """인자를 상수·모듈 문자열 상수로만 읽고, 못 읽으면 ``_UNREAD``."""
+        node = self._meta_argument(call, index, keyword)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name) and node.id in module_consts:
+            return module_consts[node.id]
+        return _UNREAD
+
+    @staticmethod
+    def _last_meta_value(cls: ast.ClassDef) -> ast.expr | None:
+        """클래스 body 에서 ``meta`` 의 마지막 값-할당 식."""
+        last_value: ast.expr | None = None
+        for node in cls.body:
+            if isinstance(node, ast.Assign):
+                if any(
+                    isinstance(t, ast.Name) and t.id == "meta" for t in node.targets
+                ):
+                    last_value = node.value
+            elif isinstance(node, ast.AnnAssign):
+                target = node.target
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "meta"
+                    and node.value is not None
+                ):
+                    last_value = node.value
+        return last_value
+
+    @staticmethod
+    def _meta_argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
+        """``StrategyMeta(...)`` 의 위치 인자 ``index`` 또는 키워드 인자의 식."""
+        for position, arg in enumerate(call.args):
+            if isinstance(arg, ast.Starred):
+                return None
+            if position == index:
+                return arg
+        for kw in call.keywords:
+            if kw.arg == keyword:
+                return kw.value
         return None
 
     def _has_accepts_external_signals(self, cls: ast.ClassDef) -> bool:
