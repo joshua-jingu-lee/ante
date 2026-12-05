@@ -73,7 +73,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 **1단계 — 사전 검증 (요청 생성 시)**
 
 `create()` 호출 시 유형별로 등록된 `validators`가 현 시점의 상태를 검증한다.
-검증 결과는 `fail` 또는 `warn` 등급으로 구분되며, `reviews`에 첨부된다.
+검증기는 `pass`·`warn`·`fail` 등급을 돌려준다. `pass`는 아무것도 남기지 않고, `reviews`에 첨부되는 것은 `warn`뿐이며, `fail`은 요청을 만들지 않는다(`reopen`에서는 재상신되지 않고 rejected로 남는다). `warn`·`fail`의 동작은 아래 표와 같다.
 
 | 등급 | 동작 | 성격 |
 |------|------|------|
