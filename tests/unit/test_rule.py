@@ -5397,14 +5397,25 @@ class TestRuleEngineConfigReload:
         await eventbus.publish(
             ConfigChangedEvent(
                 category="strategy_rule",
-                key="rules.strategy.momentum_v1",
-                new_value=json.dumps(new_rules),
+                key="accounts.domestic.strategy_rules",
+                new_value=json.dumps({"momentum_v1.0.0": new_rules}),
             )
         )
 
-        assert len(engine._strategy_rules["momentum_v1"]) == 2
-        rule_ids = {r.rule_id for r in engine._strategy_rules["momentum_v1"]}
+        assert list(engine._strategy_rules) == ["momentum_v1.0.0"]
+        assert len(engine._strategy_rules["momentum_v1.0.0"]) == 2
+        rule_ids = {r.rule_id for r in engine._strategy_rules["momentum_v1.0.0"]}
         assert rule_ids == {"freq", "ul"}
+
+        await eventbus.publish(
+            ConfigChangedEvent(
+                category="strategy_rule",
+                key="accounts.other.strategy_rules",
+                new_value=json.dumps({"momentum_v1.0.0": []}),
+            )
+        )
+
+        assert len(engine._strategy_rules["momentum_v1.0.0"]) == 2
 
     async def test_config_changed_invalid_json_ignored(self, engine, eventbus):
         """잘못된 JSON new_value는 무시한다."""

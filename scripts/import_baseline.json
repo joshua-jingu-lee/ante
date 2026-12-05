@@ -111,6 +111,7 @@
     "report->eventbus",
     "report->trade",
     "rule->account",
+    "rule->config",
     "rule->core",
     "rule->eventbus",
     "strategy->core",

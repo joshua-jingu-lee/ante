@@ -6,9 +6,19 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from ante.rule.config_update import account_rules_config_key
+from ante.rule.config_update import (
+    account_rules_config_key,
+    store_strategy_rule_config,
+    strategy_rules_config_key,
+)
 from ante.rule.defaults import resolve_effective_rules
-from ante.rule.engine import RuleEngine
+from ante.rule.engine import (
+    STORED_APPLIED_ON_RESTART,
+    RuleEngine,
+    build_rules,
+    build_strategy_rules,
+)
+from ante.rule.exceptions import RuleError
 
 if TYPE_CHECKING:
     from ante.account.models import Account
@@ -201,6 +211,87 @@ class RuleEngineManager:
             for account_id, engine in self._engines.items()
             if engine.rules_unavailable_cause is not None
         }
+
+    async def load_stored_strategy_rules(self, dynamic_config: Any) -> None:
+        """저장된 전략별 룰을 계좌 엔진마다 싣고, 실패한 계좌는 막는다."""
+        for engine in self._engines.values():
+            cause = await self._apply_stored_strategy_rules(engine, dynamic_config)
+            if cause is not None:
+                engine.mark_strategy_rules_unavailable(cause)
+
+    async def _apply_stored_strategy_rules(
+        self, engine: RuleEngine, dynamic_config: Any
+    ) -> str | None:
+        """저장된 전략별 룰을 엔진에 싣는다. 싣지 못하면 차단 원인을 돌려준다."""
+        message = "전략 룰을 로드하지 못해 주문 차단: account=%s, cause=%s"
+        key = strategy_rules_config_key(engine.account_id)
+        try:
+            value = await dynamic_config.get(key, default=_ABSENT)
+        except Exception:
+            logger.error(message, engine.account_id, "read_error", exc_info=True)
+            return "read_error"
+        if value is _ABSENT:
+            return None
+        if not isinstance(value, dict):
+            logger.error(message, engine.account_id, f"not_dict:{type(value).__name__}")
+            return "not_dict"
+        try:
+            engine.apply_stored_strategy_rules(value)
+        except Exception:
+            logger.error(message, engine.account_id, "invalid_item", exc_info=True)
+            return "invalid_item"
+        return None
+
+    def strategy_rules_unavailable_accounts(self) -> dict[str, str]:
+        """전략별 룰이 원인으로 막힌 계좌 ID → 원인."""
+        return {
+            account_id: cause
+            for account_id, engine in self._engines.items()
+            if (cause := engine.strategy_rules_unavailable_cause) is not None
+        }
+
+    def strategy_rules_error(self, account_id: str, rules: object) -> str | None:
+        """그 계좌에 전략 룰로 저장할 수 없는 사유. 저장할 수 있으면 ``None``."""
+        if account_id not in self._engines:
+            return f"계좌 '{account_id}'의 RuleEngine이 없습니다"
+        try:
+            build_rules(rules)
+        except Exception as exc:
+            logger.debug("전략 룰 검증 거부: account=%s", account_id, exc_info=True)
+            return f"전략 규칙으로 만들 수 없습니다: {exc}"
+        return None
+
+    async def store_strategy_rules(
+        self,
+        *,
+        dynamic_config: Any,
+        account_id: str,
+        strategy_id: str,
+        rules: list[Any],
+        changed_by: str,
+    ) -> None:
+        """전략 룰 리스트를 저장하고 그 계좌 엔진이 같은 룰을 실었는지 확인한다.
+
+        Raises:
+            RuleError: 저장 뒤 엔진이 같은 룰을 싣지 못함(저장은 남는다).
+        """
+        engine = self.get(account_id)
+        await store_strategy_rule_config(
+            dynamic_config=dynamic_config,
+            account_id=account_id,
+            strategy_id=strategy_id,
+            rules=rules,
+            changed_by=changed_by,
+            build_strategy_rules=build_strategy_rules,
+            build_rules=build_rules,
+            eventbus=self._eventbus,
+        )
+        expected = [rule.config for rule in build_rules(rules)]
+        if engine.strategy_rule_configs(strategy_id) != expected:
+            raise RuleError(
+                f"계좌 {account_id} 의 엔진이 전략 {strategy_id} 의 새 규칙을 싣지 "
+                f"못했습니다. 이 규칙은 {STORED_APPLIED_ON_RESTART}."
+            )
 
     @property
     def engines(self) -> dict[str, RuleEngine]:

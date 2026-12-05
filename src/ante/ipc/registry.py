@@ -61,7 +61,10 @@ from ante.ipc.requests import (
     TreasuryDeallocateRequest,
     TreasurySetBalanceRequest,
 )
-from ante.rule.config_update import is_account_rules_config_key
+from ante.rule.config_update import (
+    is_account_rules_config_key,
+    is_strategy_rules_config_key,
+)
 
 if TYPE_CHECKING:
     from ante.core.registry import ServiceRegistry
@@ -951,6 +954,11 @@ async def _handle_config_set(
             "계좌 규칙 key(accounts.<account_id>.rules)는 config set으로 바꿀 수 "
             "없습니다. ante rule update <rule_type> --account <account_id>를 "
             "사용하세요."
+        )
+    if is_strategy_rules_config_key(request.key):
+        raise ConfigUnsupportedKeyError(
+            "전략 규칙 key(accounts.<account_id>.strategy_rules)는 config set으로 "
+            "바꿀 수 없습니다. rule_change 결재를 사용하세요."
         )
     key = request.key
     value = request.value

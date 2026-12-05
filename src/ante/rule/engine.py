@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import functools
+import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
@@ -18,6 +19,7 @@ from ante.core.price import (
     SYNCED_PRICE_NON_FINITE_VALUATION,
     SYNCED_PRICE_STALE,
 )
+from ante.eventbus.events import NotificationEvent
 from ante.rule.base import (
     EvaluationResult,
     Rule,
@@ -26,7 +28,10 @@ from ante.rule.base import (
     RuleEvaluation,
     RuleResult,
 )
-from ante.rule.config_update import account_rules_config_key
+from ante.rule.config_update import (
+    account_rules_config_key,
+    strategy_rules_config_key,
+)
 from ante.rule.exceptions import RuleConfigError
 from ante.rule.global_rules import (
     DailyLossLimitRule,
@@ -59,6 +64,8 @@ _MARKET_PRICE_TIMEOUT_SECONDS = 10.0
 _TRADE_FREQUENCY_WINDOW = timedelta(minutes=60)
 
 HOLDING_QUOTE_UNAVAILABLE_REASON = "holding_quote_unavailable"
+
+STORED_APPLIED_ON_RESTART = "저장됐고 재기동 때 적용된다"
 
 _VALID_ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
@@ -246,6 +253,7 @@ class RuleEngine:
         self._account_rules: list[Rule] = []
         self._strategy_rules: dict[str, list[Rule]] = {}
         self._rules_unavailable_cause: str | None = None
+        self._strategy_rules_unavailable_cause: str | None = None
 
         self._market_price_resolver: Callable[[str], Awaitable[float]] | None = None
         self._market_price_inflight: dict[str, tuple[asyncio.Task[Any], float]] = {}
@@ -258,8 +266,11 @@ class RuleEngine:
 
     @property
     def rules_unavailable(self) -> bool:
-        """저장된 계좌 룰을 읽지 못해 주문·정정을 막는 상태인지."""
-        return self._rules_unavailable_cause is not None
+        """저장된 계좌 룰이나 전략별 룰을 읽지 못해 주문·정정을 막는 상태인지."""
+        return (
+            self._rules_unavailable_cause is not None
+            or self._strategy_rules_unavailable_cause is not None
+        )
 
     @property
     def rules_unavailable_cause(self) -> str | None:
@@ -269,6 +280,27 @@ class RuleEngine:
     def mark_rules_unavailable(self, cause: str) -> None:
         """저장된 계좌 룰을 읽지 못한 상태로 둔다."""
         self._rules_unavailable_cause = cause
+
+    @property
+    def strategy_rules_unavailable_cause(self) -> str | None:
+        """전략별 룰 쪽 차단 원인(``not_dict``|``read_error``|``invalid_item``)."""
+        return self._strategy_rules_unavailable_cause
+
+    def mark_strategy_rules_unavailable(self, cause: str) -> None:
+        """저장된 전략별 룰을 읽지 못한 상태로 둔다."""
+        self._strategy_rules_unavailable_cause = cause
+
+    def strategy_rule_configs(self, strategy_id: str) -> list[dict[str, Any]]:
+        """그 전략에 실린 룰의 설정 목록(우선순위 순서)."""
+        return [rule.config for rule in self._strategy_rules.get(strategy_id, [])]
+
+    def apply_stored_strategy_rules(self, value: object) -> None:
+        """전략별 룰 저장값 전체를 만든 뒤에만 바꿔 끼우고 전략 쪽 차단을 푼다."""
+        self._strategy_rules = build_strategy_rules(value)
+        if self._strategy_rules_unavailable_cause is None:
+            return
+        self._strategy_rules_unavailable_cause = None
+        logger.info("전략 룰 로드 실패 상태 해제: account=%s", self._account_id)
 
     def start(self) -> None:
         """EventBus 구독 등록."""
@@ -1649,7 +1681,7 @@ class RuleEngine:
 
     def _release_rules_unavailable(self, category: str) -> None:
         """``rule`` category 재로드가 성공했으면 룰 로드 실패 상태를 푼다."""
-        if category != "rule" or not self.rules_unavailable:
+        if category != "rule" or self._rules_unavailable_cause is None:
             return
         self._rules_unavailable_cause = None
         logger.info(
@@ -1696,15 +1728,63 @@ class RuleEngine:
             "확인하세요."
         )
 
+    def _strategy_reload_failed_message(self, error: str) -> str:
+        """실행 중 전략별 룰 재로드 실패 알림 본문(저장값 원문 없음)."""
+        return (
+            f"계좌 {self._account_id} 의 새 전략 규칙 저장값으로 규칙을 만들지 못해 "
+            f"({error}) 바꾸지 않았습니다. 이전 전략 규칙으로 계속 검증합니다. "
+            f"새 값은 {STORED_APPLIED_ON_RESTART} — 재기동 때 그 값으로 규칙을 "
+            "만들지 못하면 이 계좌의 주문이 막힙니다. 오류 로그에서 원인을 확인하세요."
+        )
+
+    async def _on_strategy_rules_changed(self, key: str, raw: str) -> None:
+        """자기 키의 전략별 룰을 다시 싣고, 실패하면 운영자 알림을 낸다."""
+        error = self._reload_strategy_rules(key, raw)
+        if error is None:
+            return
+        await self._eventbus.publish(
+            NotificationEvent(
+                level="error",
+                title="전략 규칙을 다시 읽지 못함 — 이전 규칙 유지",
+                message=self._strategy_reload_failed_message(error),
+                category="system",
+            )
+        )
+
+    def _reload_strategy_rules(self, key: str, raw: str) -> str | None:
+        """자기 키면 전략별 룰을 다시 싣는다. 실패하면 예외 타입 이름을 돌려준다."""
+        if key != strategy_rules_config_key(self._account_id):
+            return None
+        logger.info(
+            "룰 설정 변경 감지, 재로딩 시작: %s (account=%s)", key, self._account_id
+        )
+        try:
+            self.apply_stored_strategy_rules(json.loads(raw))
+        except Exception as exc:
+            logger.error(
+                "전략 룰 재로드 실패 — 이전 룰 유지: account=%s",
+                self._account_id,
+                exc_info=True,
+            )
+            return type(exc).__name__
+        logger.info(
+            "전략 룰 재로드 완료: 전략 %d개 (account=%s)",
+            len(self._strategy_rules),
+            self._account_id,
+        )
+        return None
+
     async def _on_config_changed(self, event: object) -> None:
         """설정 변경 시 룰 재로딩."""
-        import json
-
         from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
 
         if not isinstance(event, ConfigChangedEvent):
             return
         if event.category not in ("rule", "strategy_rule"):
+            return
+
+        if event.category == "strategy_rule":
+            await self._on_strategy_rules_changed(event.key, event.new_value)
             return
 
         if event.category == "rule":
@@ -1749,13 +1829,25 @@ class RuleEngine:
                 )
                 return
             self._release_rules_unavailable(event.category)
-        elif event.category == "strategy_rule":
-            parts = event.key.rsplit(".", 1)
-            strategy_id = parts[-1] if len(parts) > 1 else event.key
-            self.load_strategy_rules_from_config(strategy_id, new_rules)
-            logger.info(
-                "전략 룰 재로드 완료: strategy=%s, %d건 (account=%s)",
-                strategy_id,
-                len(self._strategy_rules.get(strategy_id, [])),
-                self._account_id,
-            )
+
+
+def build_rules(rule_configs: object) -> list[Rule]:
+    """리스트의 항목마다 룰을 만들고 priority로 정렬한다. 만들지 못하면 예외를 낸다."""
+    if not isinstance(rule_configs, list):
+        raise RuleConfigError(f"룰 설정이 리스트가 아님: {type(rule_configs).__name__}")
+    rules: list[Rule] = []
+    for index, cfg in enumerate(rule_configs):
+        if not isinstance(cfg, dict):
+            raise RuleConfigError(f"항목 {index}이 사전이 아님: {type(cfg).__name__}")
+        priority = cfg.get("priority", 0)
+        if isinstance(priority, bool) or not isinstance(priority, (int, float)):
+            raise RuleConfigError(f"항목 {index}의 priority가 수가 아님")
+        rules.append(RuleEngine._create_rule(cfg))
+    return sorted(rules, key=lambda r: r.priority)
+
+
+def build_strategy_rules(value: object) -> dict[str, list[Rule]]:
+    """전략 ID별 룰 리스트의 사전 전체를 룰로 만든다. 만들지 못하면 예외를 낸다."""
+    if not isinstance(value, dict):
+        raise RuleConfigError(f"전략 룰 저장값이 사전이 아님: {type(value).__name__}")
+    return {strategy_id: build_rules(cfgs) for strategy_id, cfgs in value.items()}

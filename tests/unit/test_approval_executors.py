@@ -389,17 +389,44 @@ class TestBudgetChangeExecutor:
 class TestRuleChangeExecutor:
     """rule_change executor 테스트."""
 
-    async def test_approve_calls_update_rules(self, service_with_executors):
-        svc, mocks = service_with_executors
-        rules = [{"type": "max_position_pct", "value": 0.2}]
+    async def test_approve_stores_the_strategy_rules(self, db, eventbus, monkeypatch):
+        from ante.config.dynamic import DynamicConfigService
+        from ante.rule.manager import RuleEngineManager
+
+        deps, mocks = _build_deps(monkeypatch)
+        mocks["bots"]["bot-1"].config = SimpleNamespace(
+            account_id="acc-test", strategy_id="momentum_v1.0"
+        )
+        dynamic_config = DynamicConfigService(db, eventbus)
+        await dynamic_config.initialize()
+        manager = RuleEngineManager(eventbus=eventbus, account_service=MagicMock())
+        manager.create_engine("acc-test")
+        deps.rule_engine_manager = manager
+        deps.dynamic_config = dynamic_config
+        svc = ApprovalService(
+            db=db,
+            eventbus=eventbus,
+            executors=build_executors(deps),
+            validators=build_validators(deps),
+        )
+        await svc.initialize()
+        rules = [{"type": "position_size", "max_position_percent": 0.2}]
         req = await svc.create(
             type="rule_change",
             requester="agent",
             title="규칙 변경",
             params={"account_id": "acc-test", "bot_id": "bot-1", "rules": rules},
         )
+
         await svc.approve(req.id)
-        mocks["rule_engine"].update_rules.assert_called_once_with("bot-1", rules)
+
+        stored = await svc.get(req.id)
+        assert stored is not None
+        assert stored.status == ApprovalStatus.APPROVED, stored.history
+        assert await dynamic_config.get("accounts.acc-test.strategy_rules") == {
+            "momentum_v1.0": rules
+        }
+        assert manager.get("acc-test").strategy_rule_configs("momentum_v1.0") == rules
 
 
 class TestAllExecutorsRegistered:

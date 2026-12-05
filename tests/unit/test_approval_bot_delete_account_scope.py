@@ -203,11 +203,15 @@ _INVALID_ACCOUNT_PARAMS = [
 ]
 
 
-async def _approval_services_with_accounts(db, eventbus):  # noqa: ANN001, ANN202
+async def _approval_services_with_accounts(  # noqa: ANN202
+    db,  # noqa: ANN001
+    eventbus,  # noqa: ANN001
+    bot_account_id: str = _ACCOUNT_A,
+):
     s, _ = _make_services(
         db,
         eventbus,
-        bot_account_id=_ACCOUNT_A,
+        bot_account_id=bot_account_id,
         bot_status=BotStatus.STOPPED,
         positions_by_account={},
     )
@@ -217,6 +221,7 @@ async def _approval_services_with_accounts(db, eventbus):  # noqa: ANN001, ANN20
     engine = MagicMock()
     s.rule_engine_manager = MagicMock()
     s.rule_engine_manager.get = MagicMock(return_value=engine)
+    s.rule_engine_manager.store_strategy_rules = AsyncMock()
     await _init_approval(s)
     return s, treasury, engine
 
@@ -248,12 +253,14 @@ class TestApprovalAccountIdRevalidation:
             s.treasury_manager.get.assert_not_called()
             s.rule_engine_manager.get.assert_not_called()
             treasury.update_budget.assert_not_awaited()
-            engine.update_rules.assert_not_called()
+            s.rule_engine_manager.store_strategy_rules.assert_not_awaited()
         finally:
             await _stop_expire_task(s)
 
     async def test_executors_use_the_given_account_id(self, db, eventbus):
-        s, treasury, engine = await _approval_services_with_accounts(db, eventbus)
+        s, treasury, engine = await _approval_services_with_accounts(
+            db, eventbus, bot_account_id=_ACCOUNT_B
+        )
         try:
             await s.approval_service._executors["budget_change"](
                 {"bot_id": _BOT_ID, "amount": 10.0, "account_id": _ACCOUNT_B}
@@ -262,9 +269,14 @@ class TestApprovalAccountIdRevalidation:
                 {"bot_id": _BOT_ID, "rules": [], "account_id": _ACCOUNT_B}
             )
             s.treasury_manager.get.assert_called_once_with(_ACCOUNT_B)
-            s.rule_engine_manager.get.assert_called_once_with(_ACCOUNT_B)
             treasury.update_budget.assert_awaited_once_with(_BOT_ID, 10.0)
-            engine.update_rules.assert_called_once_with(_BOT_ID, [])
+            s.rule_engine_manager.store_strategy_rules.assert_awaited_once_with(
+                dynamic_config=s.dynamic_config,
+                account_id=_ACCOUNT_B,
+                strategy_id="strat-1",
+                rules=[],
+                changed_by="approval:rule_change",
+            )
         finally:
             await _stop_expire_task(s)
 

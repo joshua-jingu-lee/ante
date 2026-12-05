@@ -628,6 +628,7 @@ async def _init_trading(s: Services) -> None:
     await s.rule_engine_manager.initialize_all(
         accounts, config=s.config, dynamic_config=s.dynamic_config
     )
+    await s.rule_engine_manager.load_stored_strategy_rules(s.dynamic_config)
     logger.info("RuleEngineManager 초기화 완료: %d개 계좌", len(accounts))
 
     from ante.bot import BotManager
@@ -1896,6 +1897,48 @@ async def _notify_rules_unavailable(s: Services) -> None:
         )
 
 
+_STRATEGY_RULES_UNAVAILABLE_HINT = (
+    " 그 계좌의 봇에 대한 rule_change 결재를 한 번 승인하면 쓸 수 없는 항목이 "
+    "저장값에서 버려지고 재기동 없이 풀립니다(봇이 없으면 봇을 만든 뒤). 계좌 규칙의 "
+    "rule update로는 풀리지 않습니다. 원문은 ante config history "
+    "accounts.{id}.strategy_rules 의 이전 값에서 확인하세요."
+)
+
+_STRATEGY_RULES_UNAVAILABLE_MESSAGES = {
+    "not_dict": (
+        "계좌 {id} 의 전략 규칙 저장값이 전략별 규칙 사전 형식이 아니어서 이 계좌의 "
+        "주문을 막았습니다." + _STRATEGY_RULES_UNAVAILABLE_HINT
+    ),
+    "read_error": (
+        "계좌 {id} 의 전략 규칙 저장값을 읽는 중 오류가 나 이 계좌의 주문을 "
+        "막았습니다. 저장값은 멀쩡할 수 있으며 재기동으로 풀릴 수 있습니다."
+        + _STRATEGY_RULES_UNAVAILABLE_HINT
+    ),
+    "invalid_item": (
+        "계좌 {id} 의 전략 규칙 저장값에 규칙으로 만들 수 없는 항목이 있어 이 계좌의 "
+        "주문을 막았습니다. 오류 로그에서 원인을 확인하세요."
+        + _STRATEGY_RULES_UNAVAILABLE_HINT
+    ),
+}
+
+
+async def _notify_strategy_rules_unavailable(s: Services) -> None:
+    """저장된 전략별 룰을 읽지 못해 막힌 계좌마다 운영자 알림을 한 번 낸다."""
+    if s.rule_engine_manager is None or s.eventbus is None:
+        return
+    blocked = s.rule_engine_manager.strategy_rules_unavailable_accounts()
+    for account_id, cause in blocked.items():
+        message = _STRATEGY_RULES_UNAVAILABLE_MESSAGES[cause]
+        await s.eventbus.publish(
+            NotificationEvent(
+                level="error",
+                title="전략 규칙을 읽지 못함 — 주문 차단",
+                message=message.format(id=account_id),
+                category="system",
+            )
+        )
+
+
 async def _init_ipc(s: Services) -> None:
     """IPC 서버 초기화 — Unix 도메인 소켓 기반 프로세스 간 통신."""
     assert s.eventbus is not None
@@ -2216,6 +2259,7 @@ async def main() -> None:
                 await _init_approval(s)
                 await _init_telegram_receiver(s)
                 await _notify_rules_unavailable(s)
+                await _notify_strategy_rules_unavailable(s)
                 await _init_ipc(s)
             except Exception:
                 await _flush_notifications_on_startup_failure(s)
