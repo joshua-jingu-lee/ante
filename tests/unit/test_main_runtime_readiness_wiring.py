@@ -589,6 +589,53 @@ async def test_sync_instruments_retries_exchange_whose_upsert_failed() -> None:
     assert called == ["live-a", "live-b"]
 
 
+@pytest.mark.asyncio
+async def test_sync_instruments_skip_log_states_self_healing_does_not_sync(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3351: 준비되지 않은 실전 계좌의 skip 로그는 자가 회복 위임을 적지 않는다."""
+    import logging
+
+    s = _services()
+    s.runtime_readiness.mark_ready("live-up", ReadinessFlag.BROKER)
+    s.runtime_readiness.mark_not_ready("live-down", ReadinessFlag.BROKER, "conn")
+    upserts: list[int] = []
+
+    async def _get_broker(account_id: str) -> Any:
+        broker = AsyncMock()
+        broker.get_instruments = AsyncMock(
+            return_value=[{"symbol": "005930", "name": "삼성전자"}]
+        )
+        return broker
+
+    async def _bulk_upsert(instruments: list[Any]) -> int:
+        upserts.append(len(instruments))
+        return len(instruments)
+
+    s.account_service.get_broker = AsyncMock(side_effect=_get_broker)
+    s.instrument_service = SimpleNamespace(bulk_upsert=_bulk_upsert)
+
+    with caplog.at_level(logging.INFO, logger="ante.main"):
+        await main_module._sync_instruments(
+            s,
+            [_account("live-down"), _account("live-up", exchange="NYSE")],
+        )
+
+    skips = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("종목 동기화 skip")
+    ]
+    assert len(skips) == 1
+    assert "account=live-down" in skips[0]
+    assert "self-healing 위임" not in skips[0]
+    assert "자가 회복은 종목 마스터를 받지 않는다" in skips[0]
+    assert "서버는 기동 때만 받는다" in skips[0]
+    called = [c.args[0] for c in s.account_service.get_broker.call_args_list]
+    assert called == ["live-up"]
+    assert upserts == [1]
+
+
 def test_init_context_factory_falls_back_to_null_data_provider() -> None:
     """data_provider 가 없으면 빈 결과를 돌려주는 대체 provider 로 factory 를 만든다."""
     s = main_module.Services()
