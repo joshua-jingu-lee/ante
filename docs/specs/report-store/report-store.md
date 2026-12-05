@@ -96,7 +96,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 | `initialize` | — | None | 스키마(reports 테이블) 생성 |
 | `submit` | report: StrategyReport | str | 리포트 제출. report_id 반환 |
 | `get` | report_id: str | StrategyReport \| None | 리포트 조회 |
-| `list_reports` | strategy_name?: str, status?: ReportStatus, limit: int = 20, offset: int = 0 | list[StrategyReport] | 리포트 목록 조회 (필터링) |
+| `list_reports` | strategy_name?: str, status?: ReportStatus, limit: int = 20, offset: int = 0 | list[StrategyReport] | 리포트 목록 조회 (필터링). 제출 시각 최신순, 같은 시각은 저장 순서 |
 | `update_status` | report_id: str, status: ReportStatus, user_notes: str = "" | None | 리포트 상태 변경 (채택/미채택) |
 | `delete` | report_id: str | None | 리포트 삭제 |
 | `get_schema` | — | dict | 리포트 제출 스키마 반환 (Agent용, 정적 메서드) |

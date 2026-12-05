@@ -150,7 +150,9 @@ def _invoke_case(
         async def submit(self, report: Any) -> str:
             return str(report.report_id)
 
-        async def list_reports(self, status: Any = None) -> list[Any]:
+        async def list_reports(
+            self, status: Any = None, limit: int = 20, offset: int = 0
+        ) -> list[Any]:
             return records
 
         async def get(self, report_id: str) -> Any:

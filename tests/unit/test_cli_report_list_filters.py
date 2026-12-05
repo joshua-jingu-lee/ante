@@ -142,7 +142,7 @@ class TestReportListValidStatus:
         # read-only 조회는 schema DDL 부트스트랩(initialize)을 발화하지 않는다.
         store.initialize.assert_not_called()
         store.list_reports.assert_awaited_once_with(
-            status=ReportStatus.SUBMITTED,
+            status=ReportStatus.SUBMITTED, limit=20, offset=0
         )
 
     def test_report_list_no_status_still_works(self, runner, tmp_path) -> None:
@@ -159,7 +159,7 @@ class TestReportListValidStatus:
                 ["--format", "json", "report", "list"],
             )
         assert result.exit_code == 0, result.output
-        store.list_reports.assert_awaited_once_with(status=None)
+        store.list_reports.assert_awaited_once_with(status=None, limit=20, offset=0)
 
 
 class TestReportListHelpString:

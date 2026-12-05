@@ -138,6 +138,21 @@ class TestReportStore:
         assert len(page1) == 2
         assert len(page2) == 2
 
+    async def test_list_reports_same_time_follows_insertion_order(self, store):
+        """같은 submitted_at은 저장 순서로 나오고 페이지 경계에서 중복·누락이 없다."""
+        same_time = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
+        ids = [f"rpt-{(i * 7) % 12:02d}" for i in range(12)]
+        for rid in ids:
+            report = _make_report(report_id=rid)
+            report.submitted_at = same_time
+            await store.submit(report)
+
+        pages = [
+            await store.list_reports(limit=5, offset=offset) for offset in (0, 5, 10)
+        ]
+        collected = [r.report_id for page in pages for r in page]
+        assert collected == ids
+
     async def test_update_status(self, store):
         """리포트 상태 변경."""
         await store.submit(_make_report())
