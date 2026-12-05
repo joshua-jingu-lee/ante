@@ -120,7 +120,7 @@ ante instrument search <keyword> [--limit 20] [--listed-only] [--db-path db/ante
 ante instrument sync [--exchange KRX] [--db-path db/ante.db]
 ```
 
-KIS API에서 종목 마스터 데이터를 조회하여 DB에 동기화한다.
+증권사의 공개 종목 마스터 파일(코스피·코스닥)에서 종목 마스터 데이터를 받아 DB에 동기화한다.
 
 증권사의 공개 종목 마스터 파일을 인증(토큰 발급) 없이 내려받으며, 설정 파일의 `[broker]` 절과 계좌의 인증값을 쓰지 않는다. 받은 목록이 비면 `INSTRUMENT_SYNC_FAILED`다. 코스피·코스닥 중 한 시장이라도 받지 못하면(그 시장이 0건인 경우 포함) 받은 목록 전체를 버리고 같은 `INSTRUMENT_SYNC_FAILED`(종료 1)로 끝나며, 상폐 표시와 등록·갱신을 하지 않는다(서버 기동의 종목 적재는 받은 시장만 적재한다).
 
