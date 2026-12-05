@@ -1995,3 +1995,103 @@ async def test_with_gateway_logs_start_continue_and_stop(
         (logging.WARNING, "스트림 연결 해제 — REST 폴링 폴백 계속 (account=acc-001)"),
         (logging.INFO, "스트림 연결됨 — REST 폴링 폴백 중지 (account=acc-001)"),
     ]
+
+
+# ── 시작이 끝까지 가지 못한 연동의 되돌리기 (#3337) ─────────────────────────────
+
+
+def _bus_handlers_of(eventbus: EventBus, owner: object) -> dict[type, int]:
+    """이벤트 버스에 ``owner`` 의 메서드로 걸린 처리기 수(이벤트 종류별)."""
+    counts: dict[type, int] = {}
+    for event_type, handlers in eventbus._handlers.items():
+        n = sum(1 for _, h in handlers if getattr(h, "__self__", None) is owner)
+        if n:
+            counts[event_type] = n
+    return counts
+
+
+class _FailingConnectClient(FakeStreamClient):
+    async def connect(self) -> None:
+        raise RuntimeError("접속 승인 키 요청 실패 (가짜)")
+
+
+class _BlockingConnectClient(FakeStreamClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.entered.set()
+        await asyncio.Event().wait()
+
+
+def _bare_integration(client: FakeStreamClient, eventbus: EventBus) -> Any:
+    return StreamIntegration(
+        stream_client=client,  # type: ignore[arg-type]
+        cache=ResponseCache(),
+        eventbus=eventbus,
+        account_id="acc-001",
+    )
+
+
+async def test_failed_start_leaves_no_handler_on_bus(eventbus: EventBus) -> None:
+    """접속이 실패한 시작은 처리기를 남기지 않고 실행 중으로 남지 않는다."""
+    integration = _bare_integration(_FailingConnectClient(), eventbus)
+
+    with pytest.raises(RuntimeError):
+        await integration.start()
+
+    assert _bus_handlers_of(eventbus, integration) == {}
+    assert integration._running is False
+
+
+async def test_cancelled_start_leaves_no_handler_on_bus(eventbus: EventBus) -> None:
+    """접속 중에 취소된 시작도 처리기를 남기지 않는다."""
+    client = _BlockingConnectClient()
+    integration = _bare_integration(client, eventbus)
+    task = asyncio.create_task(integration.start())
+    await asyncio.wait_for(client.entered.wait(), timeout=5.0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5.0)
+
+    assert _bus_handlers_of(eventbus, integration) == {}
+    assert integration._running is False
+
+
+async def test_start_failing_after_connect_disconnects_client(
+    eventbus: EventBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """접속이 돌아온 뒤 시작이 끝나지 못하면 처리기를 풀고 클라이언트를 끊는다."""
+    client = FakeStreamClient()
+    integration = _bare_integration(client, eventbus)
+
+    def _broken_sync_loop() -> Any:
+        raise RuntimeError("동기화 시작 실패 (가짜)")
+
+    monkeypatch.setattr(integration, "_subscription_sync_loop", _broken_sync_loop)
+
+    with pytest.raises(RuntimeError):
+        await integration.start()
+
+    assert _bus_handlers_of(eventbus, integration) == {}
+    assert integration._running is False
+    assert not client.is_connected
+
+
+async def test_started_integration_holds_one_handler_per_event_and_stop_frees_them(
+    eventbus: EventBus,
+) -> None:
+    """성공한 시작은 이벤트 종류마다 처리기 하나, 멈추면 모두 풀린다."""
+    integration = _bare_integration(FakeStreamClient(), eventbus)
+
+    await integration.start()
+    try:
+        counts = _bus_handlers_of(eventbus, integration)
+        assert len(counts) == 7
+        assert set(counts.values()) == {1}
+    finally:
+        await integration.stop()
+
+    assert _bus_handlers_of(eventbus, integration) == {}
