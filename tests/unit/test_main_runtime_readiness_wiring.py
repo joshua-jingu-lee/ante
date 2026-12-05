@@ -1056,6 +1056,7 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(main_module, "_init_reconcile_scheduler", _noop)
     monkeypatch.setattr(main_module, "_init_daily_report_scheduler", _noop)
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
+    monkeypatch.setattr(main_module, "_start_stream_retry", _noop_sync)
     # #2405: _init_gateway 가 create_task 로 띄우는 세션 만료 루프를 중립화한다.
     # 실루프는 ``while True: await asyncio.sleep(60)`` 이라 prod 에선 정상이나,
     # EGW00133 backoff 검증을 위해 asyncio.sleep 을 patch 하는 테스트에서는
@@ -1336,6 +1337,8 @@ async def test_init_gateway_stream_connect_timeout_leaves_only_that_account_rest
         ]
         assert len(notifications) == 1
         assert "live-a" in notifications[0].message
+        assert "스탑 주문은 발동하지 않" in notifications[0].message
+        assert "1분마다 다시 시도" in notifications[0].message
     finally:
         await _stop_stream_integrations(s)
 
@@ -1441,6 +1444,7 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(main_module, "_init_fill_outbox_publisher", _noop)
     monkeypatch.setattr(main_module, "_init_daily_report_scheduler", _noop)
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
+    monkeypatch.setattr(main_module, "_start_stream_retry", _noop_sync)
     # #2405: _init_gateway 가 create_task 로 띄우는 세션 만료 루프를 중립화한다.
     # 실루프는 ``while True: await asyncio.sleep(60)`` 이라 prod 에선 정상이나,
     # EGW00133 backoff 검증을 위해 asyncio.sleep 을 patch 하는 테스트에서는
@@ -2250,3 +2254,81 @@ async def test_self_healing_default_config_waits_are_unchanged(
     assert s.account_service.get_broker.await_count == 5
     assert delays == [5, 10, 20, 40, 60]
     assert all(type(d) is int for d in delays)
+
+
+# ── #3337: 시세 연동 재시도의 대상과 태스크 ─────────────────────────────────
+
+
+def _retry_services(monkeypatch: pytest.MonkeyPatch) -> Any:
+    import ante.broker.kis_stream as kis_stream_mod
+    from ante.eventbus.bus import EventBus
+    from ante.gateway.cache import ResponseCache
+
+    s = _services(brokers={"live-1": _ws_broker("ws://ops.koreainvestment.com:31000")})
+    s.eventbus = EventBus()
+    s.api_gateway = SimpleNamespace(_cache=ResponseCache())
+    _FakeKISStreamClient.instances = []
+    _FakeKISStreamClient.connect_errors = {}
+    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _FakeKISStreamClient)
+    return s
+
+
+@pytest.mark.asyncio
+async def test_stream_retry_skips_account_whose_broker_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """캐시된 어댑터가 있어도 증권사가 준비되지 않은 계좌는 재시도가 연동을 만들지
+    않고, 준비되면 만든다."""
+    s = _retry_services(monkeypatch)
+    await s.account_service.get_broker("live-1")
+    s.runtime_readiness.mark_not_ready("live-1", ReadinessFlag.BROKER, "reconnect")
+
+    await main_module._retry_stream_integrations(s, [_account("live-1")])
+
+    assert _FakeKISStreamClient.instances == []
+    assert s.stream_integrations == {}
+
+    s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
+    await main_module._retry_stream_integrations(s, [_account("live-1")])
+    try:
+        assert list(s.stream_integrations) == ["live-1"]
+        assert len(_FakeKISStreamClient.instances) == 1
+    finally:
+        await _stop_stream_integrations(s)
+
+
+@pytest.mark.asyncio
+async def test_stream_retry_skips_account_without_cached_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """캐시된 어댑터가 없으면 재시도는 어댑터를 만들지 않고 건너뛴다."""
+    s = _retry_services(monkeypatch)
+    s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
+
+    await main_module._retry_stream_integrations(s, [_account("live-1")])
+
+    assert s.account_service.get_broker.await_count == 0
+    assert _FakeKISStreamClient.instances == []
+    assert s.stream_integrations == {}
+
+
+@pytest.mark.asyncio
+async def test_stream_retry_task_starts_once_and_only_for_non_exempt_accounts() -> None:
+    """재시도 태스크는 비면제 계좌가 있을 때만 뜨고, 떠 있으면 다시 띄우지 않는다."""
+    s = _services()
+    virtual = _account("kv", trading_mode=TradingMode.VIRTUAL)
+
+    main_module._start_stream_retry(s, [virtual])
+    assert s.stream_retry_task is None
+
+    main_module._start_stream_retry(s, [virtual, _account("live-1")])
+    task = s.stream_retry_task
+    try:
+        assert task is not None
+        assert task.get_name() == "stream-integration-retry"
+        main_module._start_stream_retry(s, [_account("live-1")])
+        assert s.stream_retry_task is task
+    finally:
+        assert task is not None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
