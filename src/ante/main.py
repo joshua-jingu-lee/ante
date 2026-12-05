@@ -814,6 +814,11 @@ async def _init_gateway(s: Services) -> None:
 
     if connected_count:
         await _sync_instruments(s, accounts)
+    else:
+        logger.info(
+            "종목 동기화 skip: 연결된 증권사 계좌 없음 — "
+            "이번 기동에서는 종목 마스터를 받지 않는다"
+        )
 
     _init_context_factory(s)
 

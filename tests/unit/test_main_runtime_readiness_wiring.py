@@ -1181,6 +1181,90 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
     assert "test" not in connect_ids
 
 
+# ── #3361: 연결된 증권사 계좌 0 → 종목 동기화 skip 로그 ─────────────────────
+
+
+def _no_broker_sync_skip_lines(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    import logging
+
+    return [
+        r
+        for r in caplog.records
+        if r.name == "ante.main"
+        and r.levelno == logging.INFO
+        and r.getMessage().startswith("종목 동기화 skip")
+        and "연결된 증권사 계좌 없음" in r.getMessage()
+    ]
+
+
+async def _init_gateway_recording_sync(
+    accounts: list[Any],
+    brokers: dict[str, Any] | None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> list[Any]:
+    import logging
+
+    s = _services(brokers=brokers)
+    s.account_service.list = AsyncMock(return_value=accounts)
+    _stub_init_gateway_followups(s, monkeypatch)
+    sync_calls: list[Any] = []
+
+    async def _record_sync(*a: Any, **k: Any) -> None:
+        sync_calls.append(a)
+
+    monkeypatch.setattr(main_module, "_sync_instruments", _record_sync)
+    with caplog.at_level(logging.INFO, logger="ante.main"):
+        await asyncio.wait_for(main_module._init_gateway(s), timeout=10)
+    return sync_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("accounts", "brokers"),
+    [
+        pytest.param([], None, id="no-accounts"),
+        pytest.param(
+            [_account("kv", broker_type="test", trading_mode=TradingMode.VIRTUAL)],
+            None,
+            id="virtual-only",
+        ),
+        pytest.param(
+            [_account("live-fail")],
+            {"live-fail": RuntimeError("conn refused")},
+            id="live-connect-failed",
+        ),
+    ],
+)
+async def test_init_gateway_logs_instrument_sync_skip_when_no_broker_connected(
+    accounts: list[Any],
+    brokers: dict[str, Any] | None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3361: 연결된 계좌가 0이면 종목 동기화를 부르지 않고 skip INFO 를 남긴다."""
+    sync_calls = await _init_gateway_recording_sync(
+        accounts, brokers, monkeypatch, caplog
+    )
+
+    assert sync_calls == []
+    assert len(_no_broker_sync_skip_lines(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_init_gateway_no_instrument_sync_skip_log_when_broker_connected(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3361 대조군: 실전 계좌 하나가 연결되면 동기화를 1회 부르고 skip 줄은 없다."""
+    sync_calls = await _init_gateway_recording_sync(
+        [_account("live-ok")], None, monkeypatch, caplog
+    )
+
+    assert len(sync_calls) == 1
+    assert _no_broker_sync_skip_lines(caplog) == []
+
+
 # ── #2399 Codex P1: startup get_broker EGW00133 bounded retry 회귀 락 ────────
 
 
