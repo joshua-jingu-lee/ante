@@ -601,8 +601,12 @@ class TestInstrumentSync:
                 str(tmp_path / "i.db"),
             ],
             _no_broker_config(),
+            patch(
+                "ante.broker.kis.KISAdapter.fetch_public_instruments",
+                new=AsyncMock(return_value=[]),
+            ),
         )
-        message = "브로커 설정이 없습니다."
+        message = "종목 데이터를 가져오지 못했습니다."
         if mode == "json":
             _assert_json(result, _envelope("INSTRUMENT_SYNC_FAILED", message))
         else:

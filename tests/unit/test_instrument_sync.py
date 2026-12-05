@@ -456,16 +456,8 @@ _FAIL_ON_COMMIT = (
 
 
 class _SyncFakeAdapter:
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
-
-    async def connect(self) -> None:
-        return None
-
-    async def disconnect(self) -> None:
-        return None
-
-    async def get_instruments(self, exchange: str) -> list[dict[str, Any]]:
+    @classmethod
+    async def fetch_public_instruments(cls) -> list[dict[str, Any]]:
         return [dict(item) for item in _SYNC_RAW]
 
 
@@ -574,3 +566,162 @@ class TestSyncCommandAtomic:
         assert rows["D1"]["updated_at"] == _SYNC_SEED_UPDATED_AT
         for symbol in ("A1", "A2", "A3", "N1"):
             assert rows[symbol]["updated_at"] != _SYNC_SEED_UPDATED_AT
+
+
+_PUBLIC_MASTER_ROWS: dict[str, tuple[int, list[tuple[str, str, str]]]] = {
+    "kospi_code.mst": (
+        228,
+        [
+            ("005930", "KR7005930003", "삼성전자"),
+            ("069500", "KR7069500007", "KODEX 200"),
+        ],
+    ),
+    "kosdaq_code.mst": (222, [("035720", "KR7035720002", "카카오")]),
+}
+
+
+class _FakePublicSession:
+    """``aiohttp.ClientSession`` 대체 — 받은 요청과 닫힘을 기록한다."""
+
+    instances: list["_FakePublicSession"] = []
+    fail_with: BaseException | None = None
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.init_args = (args, kwargs)
+        self.get_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.closed = False
+        type(self).instances.append(self)
+
+    async def __aenter__(self) -> "_FakePublicSession":
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        self.closed = True
+
+    def get(self, *args: object, **kwargs: object) -> _AsyncCtx:
+        self.get_calls.append((args, kwargs))
+        if type(self).fail_with is not None:
+            raise type(self).fail_with
+        filename = str(args[0]).rsplit("/", 1)[-1].removesuffix(".zip")
+        tail_len, rows = _PUBLIC_MASTER_ROWS[filename]
+        resp = AsyncMock()
+        resp.raise_for_status = MagicMock()
+        resp.read = AsyncMock(return_value=_build_master_zip(filename, tail_len, rows))
+        return _AsyncCtx(resp)
+
+
+@pytest.fixture()
+def fake_public_session() -> Any:
+    _FakePublicSession.instances = []
+    _FakePublicSession.fail_with = None
+    with patch("aiohttp.ClientSession", new=_FakePublicSession):
+        yield _FakePublicSession
+    _FakePublicSession.instances = []
+    _FakePublicSession.fail_with = None
+
+
+def _invoke_sync_without_broker(tmp_path: Path, db_path: str, mode: str) -> Result:
+    from ante.cli.main import cli
+
+    config = SimpleNamespace(
+        get=lambda key, default=None: {} if key == "broker" else default
+    )
+    authenticate = AsyncMock(side_effect=AssertionError("토큰 발급 금지"))
+    connect = AsyncMock(side_effect=AssertionError("연결 금지"))
+    with ExitStack() as stack:
+        for target, value in (
+            (
+                "ante.cli.main.authenticate_member",
+                lambda ctx: ctx.obj.update({"member": _SYNC_MASTER}),
+            ),
+            ("ante.config.Config.load", lambda **_: config),
+            ("ante.broker.kis.KISBaseAdapter._authenticate", authenticate),
+            ("ante.broker.kis.KISBaseAdapter.connect", connect),
+        ):
+            stack.enter_context(patch(target, new=value))
+        result = CliRunner(mix_stderr=False).invoke(
+            cli,
+            ["--format", mode, "instrument", "sync", "--db-path", db_path],
+            env={"ANTE_MEMBER_TOKEN": "", "ANTE_CONFIG_DIR": str(tmp_path / "cfg")},
+            catch_exceptions=False,
+        )
+    authenticate.assert_not_called()
+    connect.assert_not_called()
+    return result
+
+
+class TestSyncPublicMasterWithoutBroker:
+    def test_saves_rows_without_broker_config(
+        self, tmp_path: Path, fake_public_session: Any
+    ) -> None:
+        """설정에 앱 키가 없어도 공개 마스터 파일을 받아 저장하고 sync_result를 낸다."""
+        db_path = str(tmp_path / "sync.db")
+
+        result = _invoke_sync_without_broker(tmp_path, db_path, "json")
+
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        assert payload["data"]["sync_result"] == {
+            "total": 3,
+            "new": 3,
+            "updated": 0,
+            "delisted": 0,
+        }
+        rows = asyncio.run(_read_sync_rows(db_path))
+        assert [(r["symbol"], r["exchange"], r["name"], r["listed"]) for r in rows] == [
+            ("005930", "KRX", "삼성전자", 1),
+            ("035720", "KRX", "카카오", 1),
+            ("069500", "KRX", "KODEX 200", 1),
+        ]
+
+    def test_no_auth_and_no_headers(
+        self, tmp_path: Path, fake_public_session: Any
+    ) -> None:
+        """토큰 발급·연결 없이, 헤더 없는 요청으로 받고 세션을 닫는다."""
+        result = _invoke_sync_without_broker(tmp_path, str(tmp_path / "s.db"), "json")
+
+        assert result.exit_code == 0, result.output
+        [session] = fake_public_session.instances
+        assert session.init_args == ((), {})
+        assert session.closed
+        assert [args for args, _ in session.get_calls] == [
+            (KISAdapter._MASTER_FILES["J"]["url"],),
+            (KISAdapter._MASTER_FILES["Q"]["url"],),
+        ]
+        for _, kwargs in session.get_calls:
+            assert "headers" not in kwargs
+
+    @pytest.mark.parametrize("mode", ["json", "text"])
+    def test_all_markets_fail_reports_sync_failed(
+        self, tmp_path: Path, fake_public_session: Any, mode: str
+    ) -> None:
+        """두 시장의 받기가 모두 실패하면 INSTRUMENT_SYNC_FAILED이고 세션은 닫힌다."""
+        fake_public_session.fail_with = OSError("down")
+
+        result = _invoke_sync_without_broker(tmp_path, str(tmp_path / "s.db"), mode)
+
+        assert result.exit_code == 1
+        message = "종목 데이터를 가져오지 못했습니다."
+        if mode == "json":
+            payload = json.loads(result.stdout)
+            assert payload["status"] == "error"
+            assert payload["code"] == "INSTRUMENT_SYNC_FAILED"
+            assert payload["message"] == message
+        else:
+            assert f"Error: INSTRUMENT_SYNC_FAILED: {message}" in result.stderr
+        [session] = fake_public_session.instances
+        assert len(session.get_calls) == 2
+        assert session.closed
+
+    async def test_cancelled_closes_session(self, fake_public_session: Any) -> None:
+        """받기 중 취소돼도 세션을 닫는다."""
+        fake_public_session.fail_with = asyncio.CancelledError()
+
+        with pytest.raises(asyncio.CancelledError):
+            await KISAdapter.fetch_public_instruments()
+
+        [session] = fake_public_session.instances
+        assert session.closed
