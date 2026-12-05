@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ante.config.dynamic import StoredValue
 from ante.rule.config_update import update_account_rule_config
 
 KEY = "accounts.domestic.rules"
@@ -29,7 +30,9 @@ async def _update(
     **enabled: Any,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     dynamic_config = MagicMock()
-    dynamic_config.get = AsyncMock(return_value=[dict(item) for item in stored])
+    dynamic_config.read = AsyncMock(
+        return_value=StoredValue("value", [dict(item) for item in stored])
+    )
     dynamic_config.set = AsyncMock(return_value=None)
     audit_logger = MagicMock()
     audit_logger.log = AsyncMock(return_value=None)

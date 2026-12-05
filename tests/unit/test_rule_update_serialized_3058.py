@@ -40,7 +40,7 @@ class _Gate:
         self._a_gated = False
         self._b_seen = False
         real_account_get = world.account_service.get
-        real_dyn_get = world.dyn.get
+        real_dyn_read = world.dyn.read
 
         async def account_get(account_id: str) -> Any:
             result = await real_account_get(account_id)
@@ -49,7 +49,7 @@ class _Gate:
                 self.b_entered.set()
             return result
 
-        async def dyn_get(key: str, *args: Any) -> Any:
+        async def dyn_read(key: str, *args: Any) -> Any:
             task = asyncio.current_task()
             is_b = len(self._tasks) >= 2 and task is self._tasks[1]
             first_b = is_b and not self._b_seen
@@ -57,7 +57,7 @@ class _Gate:
                 self._b_seen = True
                 self.b_called.set()
             try:
-                return await real_dyn_get(key, *args)
+                return await real_dyn_read(key, *args)
             finally:
                 if first_b:
                     self.b_read.set()
@@ -67,7 +67,7 @@ class _Gate:
                     await self.release.wait()
 
         world.account_service.get = account_get
-        world.dyn.get = dyn_get  # type: ignore[method-assign]
+        world.dyn.read = dyn_read  # type: ignore[method-assign]
 
     async def release_after_b_parks(self) -> None:
         await self.b_entered.wait()
