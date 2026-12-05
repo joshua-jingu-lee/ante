@@ -1425,6 +1425,28 @@ class TestPositionCacheDeferral:
 # ── PerformanceTracker ───────────────────────────────
 
 
+def _weekday_sells(count: int) -> list[TradeRecord]:
+    """2026-11-02(월)부터 평일마다 한 건씩의 체결 매도."""
+    start = datetime(2026, 11, 2, 1, 0, tzinfo=UTC)
+    days = [start + timedelta(days=i) for i in range(count * 2)]
+    return [
+        TradeRecord(
+            trade_id=uuid4(),
+            bot_id="bot1",
+            strategy_id="s1",
+            symbol="005930",
+            side="sell",
+            quantity=1,
+            price=1000,
+            status=TradeStatus.FILLED,
+            timestamp=ts,
+            account_id="acc-test",
+        )
+        for ts in days
+        if ts.weekday() < 5
+    ][:count]
+
+
 class TestPerformanceTracker:
     async def test_empty_trades_returns_empty_metrics(self, performance):
         """거래 없으면 빈 지표."""
@@ -1670,19 +1692,27 @@ class TestPerformanceTracker:
 
     async def test_sharpe_under_30_returns_none(self, performance):
         """30건 미만이면 None."""
-        assert performance._calculate_sharpe([100, 200]) is None
+        sells = _weekday_sells(2)
+        assert (
+            performance._calculate_sharpe(sells, [100.0, 200.0], sells, 1_000_000.0)
+            is None
+        )
 
     async def test_sharpe_30_or_more(self, performance):
         """30건 이상이면 샤프 비율 계산."""
+        sells = _weekday_sells(30)
         pnl_list = [100.0 + i * 10 for i in range(30)]
-        result = performance._calculate_sharpe(pnl_list)
+        result = performance._calculate_sharpe(sells, pnl_list, sells, 1_000_000.0)
         assert result is not None
         assert isinstance(result, float)
 
     async def test_sharpe_zero_std_returns_none(self, performance):
-        """표준편차 0이면 None."""
-        pnl_list = [100.0] * 30
-        assert performance._calculate_sharpe(pnl_list) is None
+        """모든 날 손익이 0이라 표준편차 0이면 None."""
+        sells = _weekday_sells(30)
+        pnl_list = [0.0] * 30
+        assert (
+            performance._calculate_sharpe(sells, pnl_list, sells, 1_000_000.0) is None
+        )
 
     async def test_profit_factor_no_loss(
         self, fill_applier, order_tracker, performance

@@ -712,6 +712,14 @@ def strategy_performance(
 
     sharpe = metrics["sharpe_ratio"]
     mdd = metrics["max_drawdown"]
+    if sharpe is not None:
+        sharpe_text = f"{sharpe:.2f}"
+    elif metrics["total_trades"] < 30:
+        sharpe_text = "N/A (거래 30건 미만)"
+    elif mdd is None:
+        sharpe_text = "N/A (할당 예산 없음)"
+    else:
+        sharpe_text = "N/A"
     lines = [
         f"전략 성과: {result['strategy_name']} ({result['strategy_id']})",
         f"  {'총 거래':15s}: {metrics['total_trades']}",
@@ -728,9 +736,7 @@ def strategy_performance(
         if mdd is not None
         else f"  {'MDD':15s}: N/A (할당 예산 없음)",
         f"  {'MDD 금액':15s}: {metrics['max_drawdown_amount']:,.0f}",
-        f"  {'샤프 비율':15s}: {sharpe:.2f}"
-        if sharpe is not None
-        else f"  {'샤프 비율':15s}: N/A (거래 30건 미만)",
+        f"  {'샤프 비율':15s}: {sharpe_text}",
         f"  {'활성 일수':15s}: {metrics['active_days']}",
     ]
     if metrics.get("first_trade_at"):
