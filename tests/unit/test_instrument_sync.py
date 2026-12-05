@@ -877,3 +877,20 @@ class TestSyncPartialMarketFailure:
             ("INFO", "KIS 종목 조회 완료: KOSPI 1건"),
             ("INFO", "KIS 종목 조회 완료: KOSDAQ 0건"),
         ]
+
+
+def test_sync_help_names_public_master_file(tmp_path: Path) -> None:
+    """sync 도움말은 공개 종목 마스터 파일로 받는다고 적고 KIS API를 말하지 않는다."""
+    from ante.cli.main import cli
+
+    result = CliRunner(mix_stderr=False).invoke(
+        cli,
+        ["instrument", "sync", "--help"],
+        env={"ANTE_MEMBER_TOKEN": "", "ANTE_CONFIG_DIR": str(tmp_path / "cfg")},
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    help_line = "증권사의 공개 종목 마스터 파일로 종목 마스터 데이터를 동기화."
+    assert help_line in result.stdout
+    assert "KIS API" not in result.stdout
