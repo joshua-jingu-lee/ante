@@ -50,3 +50,4 @@
 - `reason` 필드: AI Agent가 생성한 전략의 판단 근거가 체결까지 전달되어 추후 분석 가능
 - `commission`: 수수료 포함으로 정확한 순수익 계산
 - CANCELLED, REJECTED, FAILED 상태도 기록 — "주문했으나 체결되지 않은" 이력도 분석 대상
+- 증권사 어댑터를 거치는 주문(가상 계좌의 주문이 아닌 것)은 관측된 체결의 증분마다 거래 행을 하나 만든다 — 그 행의 `quantity`는 증분이고 `status`는 `filled`다. 주문의 부분 체결 상태(`partially_filled`)는 주문 추적의 것이며 거래 행의 상태에는 없다([03-08-fill-recovery.md](03-08-fill-recovery.md)).
