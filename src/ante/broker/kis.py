@@ -1282,7 +1282,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         """공개 종목 마스터 파일로 종목 목록 조회 (코스피 + 코스닥).
 
         인스턴스·인증(토큰 발급) 없이 자체 세션을 열고 닫는다.
-        반환 형식과 시장별 실패 처리는 ``get_instruments``와 같다.
+        반환 형식은 ``get_instruments``와 같고, 한 시장이라도 실패·0건이면 빈 목록이다.
         """
         import functools
 
@@ -1290,15 +1290,19 @@ class KISDomesticAdapter(KISBaseAdapter):
 
         async with aiohttp.ClientSession() as session:
             return await cls._collect_instruments(
-                functools.partial(cls._download_master, session)
+                functools.partial(cls._download_master, session), all_markets=True
             )
 
     @classmethod
     async def _collect_instruments(
-        cls, fetch: Callable[[str], Awaitable[list[dict[str, Any]]]]
+        cls,
+        fetch: Callable[[str], Awaitable[list[dict[str, Any]]]],
+        *,
+        all_markets: bool = False,
     ) -> list[dict[str, Any]]:
         """시장별 받기 결과를 종목 dict 목록으로 변환."""
         instruments: list[dict[str, Any]] = []
+        missing = False
 
         market_codes = [("J", "KOSPI"), ("Q", "KOSDAQ")]
         for mrkt_code, market_name in market_codes:
@@ -1320,9 +1324,15 @@ class KISDomesticAdapter(KISBaseAdapter):
                         }
                     )
                 logger.info("KIS 종목 조회 완료: %s %d건", market_name, len(items))
+                if all_markets and not items:
+                    logger.warning("KIS %s 종목 0건", market_name)
+                    missing = True
             except Exception:
                 logger.warning("KIS %s 종목 조회 실패", market_name, exc_info=True)
+                missing = True
 
+        if all_markets and missing:
+            return []
         return instruments
 
     _MASTER_FILES: dict[str, dict[str, str | int]] = {
