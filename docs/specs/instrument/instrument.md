@@ -122,6 +122,8 @@ ante instrument sync [--exchange KRX] [--db-path db/ante.db]
 
 KIS API에서 종목 마스터 데이터를 조회하여 DB에 동기화한다.
 
+증권사의 공개 종목 마스터 파일을 인증(토큰 발급) 없이 내려받으며, 설정 파일의 `[broker]` 절과 계좌의 인증값을 쓰지 않는다. 받은 목록이 비면 `INSTRUMENT_SYNC_FAILED`다.
+
 이번 목록에 없는 상장 종목의 상폐 표시와 목록의 등록·갱신은 한 트랜잭션이라, 쓰는 도중에 실패하면 이 동기화의 상폐 표시와 등록·갱신은 어느 것도 반영되지 않는다.
 
 ### `ante instrument import <filepath>`
