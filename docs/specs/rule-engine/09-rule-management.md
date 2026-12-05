@@ -14,7 +14,7 @@ fallback으로만 사용한다. 웹/API에서 룰을 수정하면 `dynamic_confi
 | 범위 | key | category | value |
 |------|-----|----------|-------|
 | 계좌별 룰 | `accounts.{account_id}.rules` | `rule` | `list[RuleConfig]` |
-| 전략별 룰 | `rules.strategy.{strategy_id}` | `strategy_rule` | `list[RuleConfig]` |
+| 전략별 룰 | `accounts.{account_id}.strategy_rules` | `strategy_rule` | `dict[strategy_id, list[RuleConfig]]` |
 
 계좌별 룰 value는 rule config 객체의 리스트다. 개별 rule REST API는 특정 rule을 수정해도
 저장 시 같은 `accounts.{account_id}.rules` 리스트 전체를 갱신한다. 따라서
@@ -125,25 +125,50 @@ rules = [
 겹친 두 갱신이 모두 저장값에 남는다. 다른 계좌의 갱신은 서로 기다리지 않는다.
 데몬이 꺼진 채 CLI 프로세스 둘이 같은 계좌를 동시에 갱신하는 경우는 직렬화하지 않는다(알려진 한계).
 런타임 수정은 항상 dynamic_config에 기록한다.
+전략별 룰 저장값을 읽지 못한 계좌도 같은 사유로 막힌다(원인과 해제는 아래 「전략별 룰」).
 
 ### 전략별 룰
 
-전략별 룰은 계좌 설정 하위가 아니라 전략 key 하위에 정의한다:
+전략별 룰은 계좌마다 key 하나(`accounts.{account_id}.strategy_rules`)에 전략 ID별 룰 리스트의 사전으로 저장한다:
 
 ```json
 {
-  "key": "rules.strategy.my_strategy",
+  "key": "accounts.domestic.strategy_rules",
   "category": "strategy_rule",
-  "value": [
-    {
-      "type": "position_size",
-      "enabled": true,
-      "max_position_percent": 0.10,
-      "max_position_amount": 1000.0
-    }
-  ]
+  "value": {
+    "momentum_v1.0.0": [
+      {
+        "type": "position_size",
+        "enabled": true,
+        "max_position_percent": 0.10,
+        "max_position_amount": 1000.0
+      }
+    ]
+  }
 }
 ```
+
+- **단위와 수명**: 단위는 전략이다. 한 봇에 대한 `rule_change` 결재는 그 계좌에서 같은 전략을 쓰는 봇 모두에 적용되고,
+  저장값은 봇 정지·재시작·삭제와 무관하게 남는다. 다른 계좌의 엔진은 이 key를 싣지 않는다.
+- **쓰는 길**: 승인된 `rule_change` 결재의 실행뿐이다(`ante config set`은 이 key를 거부한다 — [config 03](../config/03-design-decisions.md)).
+  한 프로세스 안에서 같은 key의 쓰기는 저장값 읽기부터 저장까지 한 번에 하나씩 진행한다(프로세스 사이는 직렬화하지 않는다).
+  저장값 읽기가 값을 해석하지 못하는 것 밖의 오류로 끝나면 저장하지 않는다. 저장값이 없으면 빈 사전에서 시작하고,
+  사전이 아니거나 해석할 수 없는 값이면 빈 사전에서 시작하며 그것을 버림으로 알린다. 같은 계좌의 다른 전략의 항목
+  가운데 사전이 아니거나 룰로 만들 수 없는 것(정수·실수가 아닌 `priority` 포함)은 저장값에서 버린다. 저장할 사전 전체를
+  룰로 만들 수 있을 때만 저장한다. 버린 것은 위치·전략 ID·유형 이름만 담은 경고 로그와 운영자 알림
+  (`NotificationEvent(level="warning", category="system")`)으로 드러나고, 원문은
+  `ante config history accounts.<account_id>.strategy_rules`의 이전 값에 남는다(결재 이력에는 남지 않는다).
+- **기동**: 모든 계좌의 RuleEngine을 만든 뒤 계좌마다 이 key를 읽어 그 계좌 엔진에 싣는다. 행이 없으면 전략별 룰 없이 뜬다.
+  값이 사전이 아니거나(`not_dict`) 읽지 못했거나(`read_error`) 룰로 만들 수 없는 항목이 있으면(`invalid_item`) 그 계좌의
+  전략별 룰을 싣지 않고, 계좌 룰을 읽지 못했을 때와 같은 사유(`account_not_ready: rules_unavailable`)로 그 계좌의 신규 주문과
+  정정을 거부하며, 알림 서비스가 켜져 있으면 기동 뒤 운영자 알림(제목 「전략 규칙을 읽지 못함 — 주문 차단」)을 한 번 보낸다.
+  다른 계좌와 데몬은 정상으로 뜬다. 이 차단은 그 계좌의 봇에 대한 `rule_change` 결재의 실행이 성공하면 풀린다 — 위의 버림으로
+  쓸 수 없는 항목과 해석할 수 없는 값이 저장값에서 빠지고 엔진이 다시 싣는다. 엔진이 다시 싣지 못해 이 차단이 남으면
+  그 결재는 실행 실패로 끝난다. 계좌 룰의 차단과 원인을 따로 두므로, `rule update`는 이 차단을
+  풀지 않고 이 key의 재로드는 계좌 룰의 차단을 풀지 않는다. 봇이 없는 계좌는 봇을 만든 뒤 결재로 푼다.
+- **정적 seed 없음**: 정적 TOML의 `rules.strategy.*`와 옛 `rules.strategy.{strategy_id}` 동적 설정 행은 서버가 읽지 않는다.
+  `ante rule list`·`rule info`는 이 저장값을 아직 보이지 않는다(표시는 별도로 정한다). 저장값은 `ante config get`과
+  결재 이력으로 볼 수 있다.
 
 API 응답에서는 rule type, enabled, params를 분리해 반환하지만 저장 value는
 RuleEngine이 로드하는 flat rule config list를 유지한다.

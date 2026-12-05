@@ -106,13 +106,17 @@ TELEGRAM_CHAT_ID=987654321
 정적 TOML의 `accounts.{account_id}.rules`는 초기 seed/fallback으로만 사용한다.
 `ante config set`(IPC `config.set`)은 `accounts.<account_id>.rules` 형태의 key를 category와 무관하게
 `CONFIG_UNSUPPORTED_KEY`로 거부하고 `ante rule update`를 안내한다. 계좌별 룰은 `rule update`로만 쓴다.
+`accounts.<account_id>.strategy_rules` 형태의 key도 category와 무관하게 `CONFIG_UNSUPPORTED_KEY`로 거부한다.
+전략별 룰은 `rule_change` 결재로만 쓴다.
 다른 key의 `config set` 동작은 바뀌지 않는다.
 
-*전략별 룰 (RuleEngine/BotManager가 참조)*:
+*전략별 룰 (RuleEngine이 참조)*:
 
 | 키 | 카테고리 | 설명 | 예시 값 |
 |----|---------|------|--------|
-| `rules.strategy.{strategy_id}` | strategy_rule | 전략별 룰 리스트. 봇 시작/전략 룰 갱신 시 로드 | `[{"type":"position_size","enabled":true,"max_position_percent":0.1}]` |
+| `accounts.{account_id}.strategy_rules` | strategy_rule | 그 계좌의 전략별 룰(전략 ID → 룰 리스트의 사전). 승인된 `rule_change` 결재가 쓰고, 서버 기동 때와 변경 때 그 계좌의 RuleEngine이 읽는다. 봇 정지·재시작과 무관하게 남는다([rule-engine 09](../rule-engine/09-rule-management.md#전략별-룰)) | `{"momentum_v1.0.0":[{"type":"position_size","enabled":true,"max_position_percent":0.1}]}` |
+
+정적 TOML의 `rules.strategy.*`와 옛 `rules.strategy.{strategy_id}` 동적 설정 행은 서버가 읽지 않는다.
 
 *자금 관리 (Treasury가 참조)*:
 
@@ -271,6 +275,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 |--------|----------|--------|------|
 | `initialize` | — | None | 스키마 생성 |
 | `get` | key: str, default: Any = None | Any | 동적 설정 값 조회 (JSON 역직렬화). default가 None이고 키 미존재 시 ConfigError |
+| `read` | key: str | StoredValue | 저장값을 세 갈래로 조회: 행 없음 `absent`, 값 `value`(`value` 필드에 값), JSON으로 해석할 수 없거나 비유한 수가 든 값 `unreadable`. 조회 자체의 오류는 그대로 낸다 |
 | `set` | key: str, value: Any, category: str, changed_by: str = "system" | None | 동적 설정 값 변경 + ConfigChangedEvent 발행. changed_by로 변경 주체 기록 |
 | `delete` | key: str | bool | 동적 설정 삭제. 삭제 성공 시 True, 미존재 시 False |
 | `get_all` | — | list[dict[str, Any]] | 모든 동적 설정 조회 (key, value, category, updated_at) |

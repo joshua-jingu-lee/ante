@@ -99,6 +99,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
+| `rule_change` | `params.account_id`가 계좌 ID 형식이고 그 계좌의 RuleEngine이 있는가, `bot_id`의 봇이 있고 그 계좌의 봇인가, `rules`가 리스트이고 모든 항목을 룰로 만들 수 있는가(빈 리스트 허용, 봇 상태는 보지 않는다) | `fail` | RuleEngineManager·BotManager |
 
 검증기는 결과의 목록을 돌려준다. 그 가운데 `fail`이 있으면 `ApprovalValidationError`로 요청을 거부하고, `warn`은 `reviews`에 첨부한다.
 
@@ -119,7 +120,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_change_strategy` | 봇이 stopped 상태, 전략이 adopted 상태 | 거부 — running 중에는 전략 변경 불가 또는 전략 미채택 |
 | `bot_resume` | 봇이 stopped 또는 error 상태 | 거부 — 이미 running 상태 |
 | `bot_assign_strategy` | 봇이 존재, 전략이 adopted 상태 | 거부 — 봇 미존재 또는 전략 미채택 |
-| `rule_change` | 봇이 존재하고 running 또는 stopped 상태 | 거부 — 봇 미존재 |
+| `rule_change` | 봇이 존재하고 그 계좌의 봇, `rules`가 리스트, 전략별 룰 저장값을 읽을 수 있음, 저장할 사전 전체를 룰로 만들 수 있음 | 거부 — 봇 미존재·계좌 불일치·잘못된 규칙·저장값 읽기 오류(저장하지 않는다). 저장한 뒤 그 계좌의 RuleEngine이 같은 룰을 싣지 못했거나 전략별 룰 원인의 차단이 남았으면 실행 실패로 끝나되 저장은 남아 재기동 때 적용된다(이력의 사유에 그렇게 적는다) |
 
 **실행 결과 기록**: executor 성공 시 `APPROVED` 상태를 유지하고, 실패 시 `EXECUTION_FAILED`로 전환한다. 결과와 에러 메시지는 감사 이력(`history`)에 기록된다.
 
