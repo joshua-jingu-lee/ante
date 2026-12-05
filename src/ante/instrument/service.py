@@ -155,9 +155,25 @@ class InstrumentService:
         rows = await self._db.fetch_all(query, tuple(params))
         return [self._row_to_instrument(row) for row in rows]
 
-    async def bulk_upsert(self, instruments: list[Instrument]) -> int:
-        """대량 등록/갱신. 캐시도 갱신."""
+    async def bulk_upsert(
+        self,
+        instruments: list[Instrument],
+        *,
+        delisted: list[tuple[str, str]] | None = None,
+    ) -> int:
+        """대량 등록/갱신. 캐시도 갱신.
+
+        ``delisted``의 (symbol, exchange)는 같은 트랜잭션에서 먼저
+        ``listed=0``으로 쓴다(캐시는 갱신하지 않음).
+        """
         async with self._db.transaction():
+            for symbol, exchange in delisted or ():
+                await self._db.execute(
+                    "UPDATE instruments SET listed = 0, "
+                    "updated_at = datetime('now') "
+                    "WHERE symbol = ? AND exchange = ?",
+                    (symbol, exchange),
+                )
             for inst in instruments:
                 await self._db.execute(
                     "INSERT INTO instruments "

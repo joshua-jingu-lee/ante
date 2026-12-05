@@ -175,15 +175,9 @@ def sync(
             ]
 
             delisted = old_listed - new_symbols
-            for sym in delisted:
-                await db.execute(
-                    "UPDATE instruments SET listed = 0, "
-                    "updated_at = datetime('now') "
-                    "WHERE symbol = ? AND exchange = ?",
-                    (sym, exchange),
-                )
-
-            count = await svc.bulk_upsert(instruments)
+            count = await svc.bulk_upsert(
+                instruments, delisted=[(sym, exchange) for sym in delisted]
+            )
 
             new_count = len(new_symbols - old_symbols)
             updated_count = count - new_count

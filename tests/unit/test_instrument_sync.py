@@ -1,13 +1,21 @@
 """종목 마스터 데이터 자동 수집 테스트."""
 
-from unittest.mock import AsyncMock, MagicMock
+import asyncio
+import json
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from click.testing import CliRunner, Result
 
 from ante.broker.kis import KISAdapter
 from ante.core import Database
 from ante.instrument.models import Instrument
 from ante.instrument.service import InstrumentService
+from ante.member.models import Member
 
 
 @pytest.fixture
@@ -407,3 +415,162 @@ class _AsyncCtx:
 
     async def __aexit__(self, *args: object) -> None:
         pass
+
+
+_SYNC_SEED = [
+    ("A1", "옛이름1", 1),
+    ("A2", "이름2", 1),
+    ("A3", "이름3", 1),
+    ("D1", "상폐1", 0),
+]
+_SYNC_SEED_UPDATED_AT = "2000-01-01 00:00:00"
+_SYNC_RAW = [
+    {"symbol": "A1", "name": "새이름1", "instrument_type": "stock"},
+    {"symbol": "N1", "name": "신규1", "instrument_type": "stock"},
+]
+_SYNC_MASTER = Member(
+    member_id="test-master",
+    type="human",
+    role="master",
+    org="default",
+    name="Test Master",
+    status="active",
+)
+_FAIL_ON_NEW_INSERT = (
+    "CREATE TRIGGER inject_fail BEFORE INSERT ON instruments "
+    "WHEN NEW.symbol = 'N1' BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+)
+_FAIL_ON_SECOND_DELIST = (
+    "CREATE TRIGGER inject_fail BEFORE UPDATE OF listed ON instruments "
+    "WHEN NEW.listed = 0 AND (SELECT count(*) FROM instruments "
+    "WHERE listed = 0 AND symbol LIKE 'A%') >= 1 "
+    "BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+)
+_FAIL_ON_COMMIT = (
+    "CREATE TABLE inject_parent (id INTEGER PRIMARY KEY);"
+    "CREATE TABLE inject_child (pid INTEGER "
+    "REFERENCES inject_parent(id) DEFERRABLE INITIALLY DEFERRED);"
+    "CREATE TRIGGER inject_fail AFTER INSERT ON instruments "
+    "WHEN NEW.symbol = 'N1' BEGIN INSERT INTO inject_child (pid) VALUES (999); END;"
+)
+
+
+class _SyncFakeAdapter:
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.config = config
+
+    async def connect(self) -> None:
+        return None
+
+    async def disconnect(self) -> None:
+        return None
+
+    async def get_instruments(self, exchange: str) -> list[dict[str, Any]]:
+        return [dict(item) for item in _SYNC_RAW]
+
+
+async def _seed_sync_db(db_path: str, inject_sql: str | None) -> None:
+    database = Database(db_path)
+    await database.connect()
+    try:
+        await InstrumentService(database).initialize()
+        for symbol, name, listed in _SYNC_SEED:
+            await database.execute(
+                "INSERT INTO instruments "
+                "(symbol, exchange, name, name_en, instrument_type, "
+                "logo_url, listed, updated_at) "
+                "VALUES (?, 'KRX', ?, '', 'stock', '', ?, ?)",
+                (symbol, name, listed, _SYNC_SEED_UPDATED_AT),
+            )
+        if inject_sql is not None:
+            await database.execute_script(inject_sql)
+    finally:
+        await database.close()
+
+
+async def _read_sync_rows(db_path: str) -> list[dict[str, Any]]:
+    database = Database(db_path)
+    await database.connect()
+    try:
+        return await database.fetch_all(
+            "SELECT symbol, exchange, name, listed, updated_at "
+            "FROM instruments ORDER BY symbol"
+        )
+    finally:
+        await database.close()
+
+
+def _invoke_sync(tmp_path: Path, db_path: str) -> Result:
+    from ante.cli.main import cli
+
+    config = SimpleNamespace(
+        get=lambda key, default=None: (
+            {"app_key": "FAKE", "app_secret": "FAKE", "account_no": "FAKE"}
+            if key == "broker"
+            else default
+        )
+    )
+    with ExitStack() as stack:
+        for target, value in (
+            (
+                "ante.cli.main.authenticate_member",
+                lambda ctx: ctx.obj.update({"member": _SYNC_MASTER}),
+            ),
+            ("ante.config.Config.load", lambda **_: config),
+            ("ante.broker.kis.KISAdapter", _SyncFakeAdapter),
+        ):
+            stack.enter_context(patch(target, new=value))
+        return CliRunner(mix_stderr=False).invoke(
+            cli,
+            ["--format", "json", "instrument", "sync", "--db-path", db_path],
+            env={"ANTE_MEMBER_TOKEN": "", "ANTE_CONFIG_DIR": str(tmp_path / "cfg")},
+            catch_exceptions=False,
+        )
+
+
+class TestSyncCommandAtomic:
+    @pytest.mark.parametrize(
+        "inject_sql",
+        [_FAIL_ON_NEW_INSERT, _FAIL_ON_SECOND_DELIST, _FAIL_ON_COMMIT],
+        ids=["upsert_insert", "second_delist", "commit_deferred_fk"],
+    )
+    def test_failure_leaves_no_write(self, tmp_path: Path, inject_sql: str) -> None:
+        """상폐 표시·등록·갱신 중 어디서 실패해도 이 동기화의 쓰기가 남지 않는다."""
+        db_path = str(tmp_path / "sync.db")
+        asyncio.run(_seed_sync_db(db_path, inject_sql))
+        before = asyncio.run(_read_sync_rows(db_path))
+
+        result = _invoke_sync(tmp_path, db_path)
+
+        assert result.exit_code == 1, result.output
+        payload = json.loads(result.stdout)
+        assert payload["status"] == "error"
+        assert payload["code"] == "EXECUTION_ERROR"
+        assert asyncio.run(_read_sync_rows(db_path)) == before
+
+    def test_success_writes_delist_and_upsert(self, tmp_path: Path) -> None:
+        """성공하면 상폐 표시·신규·이름 갱신이 쓰이고 기존 상폐 행은 그대로다."""
+        db_path = str(tmp_path / "sync.db")
+        asyncio.run(_seed_sync_db(db_path, None))
+
+        result = _invoke_sync(tmp_path, db_path)
+
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        assert payload["data"]["sync_result"] == {
+            "total": 2,
+            "new": 1,
+            "updated": 1,
+            "delisted": 2,
+        }
+        rows = {r["symbol"]: r for r in asyncio.run(_read_sync_rows(db_path))}
+        assert {s: (r["name"], r["listed"]) for s, r in rows.items()} == {
+            "A1": ("새이름1", 1),
+            "A2": ("이름2", 0),
+            "A3": ("이름3", 0),
+            "D1": ("상폐1", 0),
+            "N1": ("신규1", 1),
+        }
+        assert rows["D1"]["updated_at"] == _SYNC_SEED_UPDATED_AT
+        for symbol in ("A1", "A2", "A3", "N1"):
+            assert rows[symbol]["updated_at"] != _SYNC_SEED_UPDATED_AT
