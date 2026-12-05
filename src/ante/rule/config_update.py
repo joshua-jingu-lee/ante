@@ -383,14 +383,16 @@ async def store_strategy_rule_config(
     changed_by: str,
     build_strategy_rules: Callable[[object], Any],
     build_rules: Callable[[object], Any],
+    snapshot: Callable[[], tuple[list[dict[str, Any]], str | None]],
     eventbus: Any | None = None,
-) -> None:
+) -> tuple[list[dict[str, Any]], str | None]:
     """Persist one strategy's rule list in the account's stored strategy rules.
 
     A read failing other than by an undecodable value stores nothing and
     propagates. An undecodable or non-dict value, a non-list strategy value and
     unbuildable items of other strategies are dropped and reported. Nothing is
-    stored unless the whole dict builds.
+    stored unless the whole dict builds. ``snapshot`` is called right after the
+    write, still under the key lock, and its result is returned.
     """
     key = strategy_rules_config_key(account_id)
     locks = _STRATEGY_LOCKS.setdefault(dynamic_config, {})
@@ -411,5 +413,7 @@ async def store_strategy_rule_config(
         await dynamic_config.set(
             key, current, category="strategy_rule", changed_by=changed_by
         )
+        loaded = snapshot()
     if dropped:
         await _report_dropped_strategy_items(account_id, key, dropped, eventbus)
+    return loaded

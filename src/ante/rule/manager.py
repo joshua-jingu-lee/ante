@@ -281,7 +281,7 @@ class RuleEngineManager:
                 남음(저장은 남는다).
         """
         engine = self.get(account_id)
-        await store_strategy_rule_config(
+        loaded, cause = await store_strategy_rule_config(
             dynamic_config=dynamic_config,
             account_id=account_id,
             strategy_id=strategy_id,
@@ -289,11 +289,14 @@ class RuleEngineManager:
             changed_by=changed_by,
             build_strategy_rules=build_strategy_rules,
             build_rules=build_rules,
+            snapshot=lambda: (
+                engine.strategy_rule_configs(strategy_id),
+                engine.strategy_rules_unavailable_cause,
+            ),
             eventbus=self._eventbus,
         )
         expected = [rule.config for rule in build_rules(rules)]
-        loaded = engine.strategy_rule_configs(strategy_id)
-        if loaded != expected or engine.strategy_rules_unavailable_cause is not None:
+        if loaded != expected or cause is not None:
             raise RuleError(
                 f"계좌 {account_id} 의 엔진이 전략 {strategy_id} 의 새 규칙을 싣지 "
                 f"못했습니다. 이 규칙은 {STORED_APPLIED_ON_RESTART}."
