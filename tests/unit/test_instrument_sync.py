@@ -585,6 +585,7 @@ class _FakePublicSession:
 
     instances: list["_FakePublicSession"] = []
     fail_with: BaseException | None = None
+    market_fail: dict[str, str] = {}
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         self.init_args = (args, kwargs)
@@ -607,9 +608,22 @@ class _FakePublicSession:
             raise type(self).fail_with
         filename = str(args[0]).rsplit("/", 1)[-1].removesuffix(".zip")
         tail_len, rows = _PUBLIC_MASTER_ROWS[filename]
+        mode = type(self).market_fail.get(filename)
+        if mode == "oserror":
+            raise OSError("down")
         resp = AsyncMock()
         resp.raise_for_status = MagicMock()
-        resp.read = AsyncMock(return_value=_build_master_zip(filename, tail_len, rows))
+        if mode == "http":
+            resp.raise_for_status.side_effect = RuntimeError("HTTP 503")
+        if mode == "badzip":
+            body = b"not a zip"
+        elif mode == "empty":
+            body = _build_master_zip(filename, tail_len, [])
+        elif mode == "zero":
+            body = _build_master_zip(filename, tail_len, [("ABCDEF", "X", "헤더")])
+        else:
+            body = _build_master_zip(filename, tail_len, rows)
+        resp.read = AsyncMock(return_value=body)
         return _AsyncCtx(resp)
 
 
@@ -617,10 +631,12 @@ class _FakePublicSession:
 def fake_public_session() -> Any:
     _FakePublicSession.instances = []
     _FakePublicSession.fail_with = None
+    _FakePublicSession.market_fail = {}
     with patch("aiohttp.ClientSession", new=_FakePublicSession):
         yield _FakePublicSession
     _FakePublicSession.instances = []
     _FakePublicSession.fail_with = None
+    _FakePublicSession.market_fail = {}
 
 
 def _invoke_sync_without_broker(tmp_path: Path, db_path: str, mode: str) -> Result:
@@ -725,3 +741,139 @@ class TestSyncPublicMasterWithoutBroker:
 
         [session] = fake_public_session.instances
         assert session.closed
+
+
+_PARTIAL_SEED = [
+    ("005930", "옛삼성전자", 1),
+    ("069500", "옛KODEX 200", 1),
+    ("035720", "옛카카오", 1),
+    ("999999", "옛상폐", 0),
+]
+_PARTIAL_FAIL_MODES = ["http", "badzip", "empty", "zero", "oserror"]
+_PARTIAL_MARKETS = {"kospi_code.mst": "KOSPI", "kosdaq_code.mst": "KOSDAQ"}
+
+
+async def _seed_partial_db(db_path: str) -> None:
+    database = Database(db_path)
+    await database.connect()
+    try:
+        await InstrumentService(database).initialize()
+        for symbol, name, listed in _PARTIAL_SEED:
+            await database.execute(
+                "INSERT INTO instruments "
+                "(symbol, exchange, name, name_en, instrument_type, "
+                "logo_url, listed, updated_at) "
+                "VALUES (?, 'KRX', ?, '', 'stock', '', ?, ?)",
+                (symbol, name, listed, _SYNC_SEED_UPDATED_AT),
+            )
+    finally:
+        await database.close()
+
+
+class TestSyncPartialMarketFailure:
+    @pytest.mark.parametrize("mode", ["json", "text"])
+    @pytest.mark.parametrize("fail_mode", _PARTIAL_FAIL_MODES)
+    @pytest.mark.parametrize("failed_file", list(_PARTIAL_MARKETS))
+    def test_one_market_fails_reports_sync_failed_without_write(
+        self,
+        tmp_path: Path,
+        fake_public_session: Any,
+        failed_file: str,
+        fail_mode: str,
+        mode: str,
+    ) -> None:
+        """한 시장만 받지 못해도 INSTRUMENT_SYNC_FAILED·종료 1이고 행은 그대로다."""
+        db_path = str(tmp_path / "sync.db")
+        asyncio.run(_seed_partial_db(db_path))
+        before = asyncio.run(_read_sync_rows(db_path))
+        fake_public_session.market_fail = {failed_file: fail_mode}
+
+        result = _invoke_sync_without_broker(tmp_path, db_path, mode)
+
+        assert result.exit_code == 1, result.output
+        message = "종목 데이터를 가져오지 못했습니다."
+        if mode == "json":
+            payload = json.loads(result.stdout)
+            assert payload["status"] == "error"
+            assert payload["code"] == "INSTRUMENT_SYNC_FAILED"
+            assert payload["message"] == message
+        else:
+            assert f"Error: INSTRUMENT_SYNC_FAILED: {message}" in result.stderr
+        assert asyncio.run(_read_sync_rows(db_path)) == before
+        [session] = fake_public_session.instances
+        assert len(session.get_calls) == 2
+        assert session.closed
+
+    @pytest.mark.parametrize("fail_mode", _PARTIAL_FAIL_MODES)
+    @pytest.mark.parametrize("failed_file", list(_PARTIAL_MARKETS))
+    async def test_public_fetch_returns_empty_on_partial_failure(
+        self,
+        fake_public_session: Any,
+        caplog: pytest.LogCaptureFixture,
+        failed_file: str,
+        fail_mode: str,
+    ) -> None:
+        """공개 받기는 한 시장이라도 받지 못하면 빈 목록이고 0건이면 경고 한 줄이다."""
+        fake_public_session.market_fail = {failed_file: fail_mode}
+
+        with caplog.at_level("INFO", logger="ante.broker.kis"):
+            result = await KISAdapter.fetch_public_instruments()
+
+        assert result == []
+        market = _PARTIAL_MARKETS[failed_file]
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        if fail_mode in ("empty", "zero"):
+            assert warnings[0].getMessage() == f"KIS {market} 종목 0건"
+            assert warnings[0].exc_info is None
+        else:
+            assert warnings[0].getMessage() == f"KIS {market} 종목 조회 실패"
+            assert warnings[0].exc_info is not None
+        [session] = fake_public_session.instances
+        assert len(session.get_calls) == 2
+        assert session.closed
+
+    async def test_public_fetch_all_markets_unchanged(
+        self, fake_public_session: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """두 시장을 모두 받으면 공개 받기는 두 시장의 목록이고 경고가 없다."""
+        with caplog.at_level("INFO", logger="ante.broker.kis"):
+            result = await KISAdapter.fetch_public_instruments()
+
+        assert [item["symbol"] for item in result] == ["005930", "069500", "035720"]
+        assert [r.levelname for r in caplog.records] == ["INFO", "INFO"]
+
+    async def test_get_instruments_keeps_received_market_on_zero_rows(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """서버 기동 경로는 한 시장이 0건이어도 받은 시장의 목록이고 경고가 없다."""
+        adapter = KISAdapter(
+            config={
+                "app_key": "test",
+                "app_secret": "test",
+                "account_no": "1234567890",
+                "is_paper": True,
+            }
+        )
+        adapter._fetch_stock_list = AsyncMock(  # type: ignore[method-assign]
+            side_effect=[
+                [
+                    {
+                        "std_pdno": "005930",
+                        "prdt_name": "삼성전자",
+                        "prdt_eng_name": "",
+                        "rprs_mrkt_kor_name": "KOSPI",
+                    }
+                ],
+                [],
+            ]
+        )
+
+        with caplog.at_level("INFO", logger="ante.broker.kis"):
+            result = await adapter.get_instruments()
+
+        assert [item["symbol"] for item in result] == ["005930"]
+        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+            ("INFO", "KIS 종목 조회 완료: KOSPI 1건"),
+            ("INFO", "KIS 종목 조회 완료: KOSDAQ 0건"),
+        ]
