@@ -44,7 +44,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 | ~~`realtime_order_stream()`~~ | — | — | *스펙 아웃* — 오픈 시점 미포함 |
 | `get_account_positions()` | — | `List[Dict]` | 증권사 실제 보유 잔고 조회 (대사용) |
 | `get_order_history()` | `from_date: Optional[str] = None`, `to_date: Optional[str] = None` | `List[Dict]` | 주문/체결 이력 조회 (대사용). **날짜 인자 어휘는 압축 `YYYYMMDD` 단일**이며 ISO `YYYY-MM-DD`를 받지 않는다 (#2412, 아래 참조) |
-| `get_instruments()` | `exchange: str = "KRX"` | `List[Dict]` | 종목 마스터 데이터 조회. KIS API `CTPF1702R` 사용 (KOSPI: J, KOSDAQ: Q) |
+| `get_instruments()` | `exchange: str = "KRX"` | `List[Dict]` | 종목 마스터 데이터 조회. KIS는 공개 종목 마스터 파일(코스피 J·코스닥 Q)을 내려받아 파싱한다 |
 | `get_commission_info()` | — | `CommissionInfo` | 수수료 정보 반환 |
 
 **헬퍼 메서드** (구현 제공, 오버라이드 가능):

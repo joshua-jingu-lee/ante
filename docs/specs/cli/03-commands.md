@@ -826,7 +826,7 @@ cleanup한다. `token_hash`는 모든 출력 모드에서 표시되지 않으며
 
 ```bash
 ante instrument list [--exchange <거래소>] [--type <유형>] [--listed-only] [--db-path <경로>]  # 종목 목록
-ante instrument sync [--exchange <거래소>]                  # KIS API에서 종목 마스터 동기화
+ante instrument sync [--exchange <거래소>]                  # 공개 종목 마스터 파일로 종목 마스터 동기화
 ante instrument search <query> [--limit N] [--listed-only] [--db-path <경로>]  # 종목 검색
 ante instrument import <filepath> [--dry-run] [--db-path <경로>]  # CSV/JSON 종목 데이터 주입
 ```
