@@ -517,52 +517,26 @@ class TestAssignChangeConsistency:
         assert col == s2 == cfg
 
 
-# ── (f) lifecycle 순서 보존 (stop→unload→persist→load→start) ──────
-
-
-class _RuleEngineSpy:
-    """rule load/unload 호출을 기록하는 최소 spy."""
-
-    def __init__(self, events: list[str]) -> None:
-        self._events = events
-
-    def load_strategy_rules_from_config(self, strategy_id, rule_configs):
-        self._events.append(f"load_rules:{strategy_id}")
-
-    def remove_strategy_rules(self, strategy_id):
-        self._events.append(f"unload_rules:{strategy_id}")
+# ── (f) lifecycle 순서 보존 (stop→persist→start) ──────
 
 
 class TestLifecycleOrderPreserved:
-    async def test_assign_running_preserves_stop_unload_persist_load_start_order(
+    async def test_assign_running_preserves_stop_persist_start_order(
         self, eventbus, db, ctx, s2
     ):
-        """#2130 (f): running 봇 assign 순서 = stop→unload→persist→load→start.
+        """#2130 (f): running 봇 assign 순서 = stop→persist→start.
 
-        rule load/unload 와 persist(``_save_bot_config``) 호출 시퀀스를
-        기록해, Codex Plan Review 가 보존을 요구한 lifecycle 순서를 회귀
-        보호한다.
+        persist(``_save_bot_config``)와 정지·시작의 호출 시퀀스를 기록해
+        lifecycle 순서를 회귀 보호한다.
         """
         events: list[str] = []
-        spy = _RuleEngineSpy(events)
-        # rule_configs 가 있어야 _load_strategy_rules 가 실제 호출을 한다.
-        m = BotManager(
-            eventbus=eventbus,
-            db=db,
-            rule_engine=spy,  # type: ignore[arg-type]
-            strategy_rule_configs={
-                "s1": [{"type": "x"}],
-                s2: [{"type": "y"}],
-            },
-        )
+        m = BotManager(eventbus=eventbus, db=db)
         await m.initialize()
         config = BotConfig(
             bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
         )
         await m.create_bot(config, SimpleStrategy, ctx)
         await m.start_bot("bot1")
-        # start_bot 도 _load_strategy_rules 를 호출하므로 이전 이벤트 비운다.
-        events.clear()
 
         # persist 시점 기록을 위해 _save_bot_config 를 wrapping.
         original_save = m._save_bot_config
@@ -591,13 +565,9 @@ class TestLifecycleOrderPreserved:
 
         await m.assign_strategy("bot1", s2)
 
-        # 핵심 순서: stop → old rule unload(s1) → persist(s2) → new rule load(s2)
-        # → start.
         assert events == [
             "stop",
-            "unload_rules:s1",
             f"persist:{s2}",
-            f"load_rules:{s2}",
             "start",
         ]
 

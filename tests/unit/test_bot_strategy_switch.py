@@ -559,22 +559,10 @@ class TestFailureAfterStopRollsBack:
         assert (await _next_order(orders, 1)).symbol == "AAA"
 
 
-class _RecordingRules:
-    def __init__(self) -> None:
-        self.removed: list[str] = []
-        self.loaded: list[str] = []
-
-    def remove_strategy_rules(self, strategy_id: str) -> None:
-        self.removed.append(strategy_id)
-
-    def load_strategy_rules_from_config(self, strategy_id: str, configs) -> None:
-        self.loaded.append(strategy_id)
-
-
 class TestAssignWhenOldOnStopFails:
     """옛 전략의 on_stop 이 실패하면 배정은 중단되고 봇은 정지한다 (#2697)."""
 
-    async def test_assign_stops_bot_removes_old_rules_and_raises(
+    async def test_assign_stops_bot_and_raises(
         self, manager, ctx, db, orders, strategies, tmp_path
     ):
         _, b = strategies
@@ -584,8 +572,6 @@ class TestAssignWhenOldOnStopFails:
             '        raise RuntimeError("on_stop failed")\n',
         )
         f = await _register(db, tmp_path, failing_source, "f")
-        rules = _RecordingRules()
-        manager._rule_engine = rules
         bot = await _running_on_a(manager, ctx, db, orders, f)
         old = bot.strategy
 
@@ -598,7 +584,6 @@ class TestAssignWhenOldOnStopFails:
         assert bot.status == BotStatus.STOPPED
         _assert_bound(bot, f, "strat_f")
         assert bot.strategy is old
-        assert rules.removed == [f]
         assert await _db_strategy_ids(db) == (f, f)
 
 

@@ -676,17 +676,7 @@ async def test_restart_after_signal_overflow_stop_counts_failures_from_zero(
 # ── 정지의 on_stop 실패 (#2697) ─────────────────────────────────
 
 
-class _RecordingRules:
-    def __init__(self) -> None:
-        self.removed: list[str] = []
-
-    def remove_strategy_rules(self, strategy_id: str) -> None:
-        self.removed.append(strategy_id)
-
-
 async def test_stop_bot_finishes_stop_when_on_stop_fails(manager, ctx, events, db):
-    rules = _RecordingRules()
-    manager._rule_engine = rules
     bot = await _create(manager, ctx, _FailingStop)
     await manager.start_bot(BOT_ID)
     before = len(events)
@@ -702,14 +692,12 @@ async def test_stop_bot_finishes_stop_when_on_stop_fails(manager, ctx, events, d
     assert bot.strategy is not None
     assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
     assert events[before:] == ["BotStoppedEvent"]
-    assert rules.removed == ["strat-bot-2699"]
     assert await _db_status(db) == "created"
 
     with pytest.raises(BotStateConflict) as again:
         await manager.stop_bot(BOT_ID)
     assert type(again.value) is BotStateConflict
     assert str(again.value) == "중지할 수 없는 상태입니다: bot-2699 (현재: stopped)"
-    assert rules.removed == ["strat-bot-2699"]
 
     assert await manager.resume_bot(BOT_ID) is None
     assert bot.status.value == "running"
