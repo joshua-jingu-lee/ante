@@ -181,9 +181,6 @@
     "src/ante/report/store.py": {
       "S608": 1
     },
-    "src/ante/rule/config_update.py": {
-      "BLE001": 1
-    },
     "src/ante/rule/engine.py": {
       "BLE001": 13,
       "C901": 2

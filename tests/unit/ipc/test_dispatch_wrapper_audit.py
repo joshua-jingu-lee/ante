@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ante.config.dynamic import StoredValue
 from ante.core.registry import ServiceRegistry
 from ante.ipc.registry import CommandRegistry
 from ante.ipc.server import IPCServer
@@ -1315,7 +1316,7 @@ async def test_rule_update_audits_exactly_once(socket_path: str) -> None:
     fake_account = MagicMock()
     fake_account.get = AsyncMock(return_value=MagicMock())
     fake_dynamic_config = MagicMock()
-    fake_dynamic_config.get = AsyncMock(return_value=[])
+    fake_dynamic_config.read = AsyncMock(return_value=StoredValue("absent"))
     fake_dynamic_config.set = AsyncMock(return_value=None)
     audit_logger = _make_audit_logger_mock()
     svc_registry = _make_service_registry(
@@ -1516,6 +1517,7 @@ async def test_rule_update_rejects_invalid_account_id_before_handler(
     fake_account.get = AsyncMock(return_value=MagicMock())
     fake_dynamic_config = MagicMock()
     fake_dynamic_config.get = AsyncMock(return_value=[])
+    fake_dynamic_config.read = AsyncMock(return_value=StoredValue("absent"))
     fake_dynamic_config.set = AsyncMock(return_value=None)
     audit_logger = _make_audit_logger_mock()
     svc_registry = _make_service_registry(
@@ -1554,6 +1556,7 @@ async def test_rule_update_rejects_invalid_account_id_before_handler(
 
         fake_account.get.assert_not_awaited()
         fake_dynamic_config.get.assert_not_awaited()
+        fake_dynamic_config.read.assert_not_awaited()
         fake_dynamic_config.set.assert_not_awaited()
         assert audit_logger.log.await_count == 0
     finally:

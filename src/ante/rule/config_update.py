@@ -199,6 +199,15 @@ async def _report_dropped(
     )
 
 
+def _discarded_value(stored: Any) -> str | None:
+    """Describe a stored value that is rewritten whole, or ``None`` if it is kept."""
+    if stored.state == "unreadable":
+        return "unreadable"
+    if stored.state == "value" and not isinstance(stored.value, list):
+        return type(stored.value).__name__
+    return None
+
+
 def _put_rule_config(
     raw_rules: list[dict[str, Any]],
     rule_type: str,
@@ -233,9 +242,10 @@ async def update_account_rule_config(
     """Validate and persist one account-scoped stored rule override.
 
     It stores the full ``accounts.{account_id}.rules`` list through
-    ``DynamicConfigService`` so
-    ``ConfigChangedEvent`` and dynamic config history remain the single mutation
-    path.
+    ``DynamicConfigService`` so ``ConfigChangedEvent`` and dynamic config history
+    remain the single mutation path. A read failing other than by a value
+    ``read()`` reports as unreadable stores nothing and propagates; an unreadable
+    or non-list value is rewritten whole with a warning.
     """
     from ante.rule.engine import RULE_REGISTRY, RuleEngine
 
@@ -257,14 +267,11 @@ async def update_account_rule_config(
 
     async with _account_lock(dynamic_config, account_id):
         key = account_rules_config_key(account_id)
+        stored = await dynamic_config.read(key)
+        discarded = _discarded_value(stored)
         raw_rules: list[dict[str, Any]] = []
-
-        try:
-            value = await dynamic_config.get(key)
-            if isinstance(value, list):
-                raw_rules = value
-        except Exception:
-            raw_rules = []
+        if discarded is None and stored.state == "value":
+            raw_rules = stored.value
 
         if not raw_rules and config is not None and hasattr(config, "get"):
             value = config.get(key)
@@ -278,6 +285,14 @@ async def update_account_rule_config(
         enabled = new_config["enabled"]
 
         await dynamic_config.set(key, raw_rules, category="rule", changed_by=changed_by)
+    if discarded is not None:
+        logger.warning(
+            "계좌 규칙 저장값 전체를 쓰지 않고 다시 썼다: "
+            "account=%s, key=%s, stored=%s",
+            account_id,
+            key,
+            discarded,
+        )
     if dropped:
         await _report_dropped(account_id, key, dropped, eventbus)
 
