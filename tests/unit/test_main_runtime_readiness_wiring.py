@@ -630,7 +630,7 @@ async def test_sync_instruments_skip_log_states_self_healing_does_not_sync(
     assert "account=live-down" in skips[0]
     assert "self-healing 위임" not in skips[0]
     assert "자가 회복은 종목 마스터를 받지 않는다" in skips[0]
-    assert "다음 기동 때 다시 시도한다" in skips[0]
+    assert "서버는 기동 때만 받는다" in skips[0]
     called = [c.args[0] for c in s.account_service.get_broker.call_args_list]
     assert called == ["live-up"]
     assert upserts == [1]

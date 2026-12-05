@@ -1449,7 +1449,7 @@ async def _sync_instruments(s: Services, accounts: list[Any]) -> None:
         if _broker_not_ready_live(s, account):
             logger.info(
                 "종목 동기화 skip: account=%s — broker not_ready"
-                "(자가 회복은 종목 마스터를 받지 않는다 — 다음 기동 때 다시 시도한다)",
+                "(자가 회복은 종목 마스터를 받지 않는다 — 서버는 기동 때만 받는다)",
                 account.account_id,
             )
             continue
