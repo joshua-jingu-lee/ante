@@ -209,40 +209,42 @@ class TestSyncKrxSourcePasses:
     """``sync --exchange KRX``는 canonical+source 검증 통과 (기존 동작 보존).
 
     KIS 호출은 mock — exchange 검증이 KISAdapter 호출 전에 차단하지
-    않음을 확인한다 (broker 설정 부재 시 기존 ``브로커 설정이 없습니다``
-    경로로 진입).
+    않음을 확인한다 (빈 목록을 내는 가짜로 ``종목 데이터를 가져오지
+    못했습니다`` 경로에 진입).
     """
 
     def test_krx_passes_exchange_validation(self, runner: CliRunner, tmp_path) -> None:
-        # broker 설정 부재 → 기존 "브로커 설정이 없습니다" 경로.
+        # 가짜 공개 받기가 빈 목록 → "종목 데이터를 가져오지 못했습니다" 경로.
         # exchange 검증을 통과해야 이 경로에 도달한다 (검증이 먼저
         # 차단하면 INSTRUMENT_INVALID/SOURCE 에러가 났을 것).
-        result = runner.invoke(
-            cli,
-            [
-                "instrument",
-                "sync",
-                "--exchange",
-                "KRX",
-                "--db-path",
-                str(tmp_path / "krx.db"),
-            ],
-        )
+        with patch(
+            "ante.broker.kis.KISAdapter.fetch_public_instruments",
+            new=AsyncMock(return_value=[]),
+        ):
+            result = runner.invoke(
+                cli,
+                [
+                    "instrument",
+                    "sync",
+                    "--exchange",
+                    "KRX",
+                    "--db-path",
+                    str(tmp_path / "krx.db"),
+                ],
+            )
 
         assert result.exit_code == 1, result.stderr
-        # exchange 검증이 아닌 broker 설정 부재로 실패해야 한다.
+        # exchange 검증이 아닌 빈 받기 결과로 실패해야 한다.
         assert "유효하지 않은 거래소" not in result.stderr
         assert "sync source" not in result.stderr
-        assert "브로커 설정이 없습니다" in result.stderr
+        assert "종목 데이터를 가져오지 못했습니다" in result.stderr
 
     def test_krx_reaches_adapter_when_broker_configured(
         self, runner: CliRunner, tmp_path
     ) -> None:
         """broker 설정이 있으면 KRX는 검증 통과 후 KISAdapter 호출 도달."""
         fake_adapter = AsyncMock()
-        fake_adapter.connect = AsyncMock()
-        fake_adapter.disconnect = AsyncMock()
-        fake_adapter.get_instruments = AsyncMock(
+        fake_adapter.fetch_public_instruments = AsyncMock(
             return_value=[
                 {
                     "symbol": "005930",
@@ -257,7 +259,7 @@ class TestSyncKrxSourcePasses:
         with (
             patch(
                 "ante.broker.kis.KISAdapter",
-                return_value=fake_adapter,
+                new=fake_adapter,
             ),
             patch(
                 "ante.config.Config.load",
@@ -279,7 +281,7 @@ class TestSyncKrxSourcePasses:
             )
 
         assert result.exit_code == 0, result.stdout
-        fake_adapter.get_instruments.assert_awaited_once()
+        fake_adapter.fetch_public_instruments.assert_awaited_once()
         payload = json.loads(result.stdout)["data"]
         assert payload["sync_result"]["total"] == 1
 

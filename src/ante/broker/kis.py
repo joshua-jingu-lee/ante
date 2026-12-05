@@ -38,6 +38,10 @@ from ante.core import clock
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    import aiohttp
+
     from ante.eventbus.bus import EventBus
 
 logger = logging.getLogger(__name__)
@@ -1271,14 +1275,37 @@ class KISDomesticAdapter(KISBaseAdapter):
 
     async def get_instruments(self, exchange: str = "KRX") -> list[dict[str, Any]]:
         """KIS API에서 종목 마스터 데이터 조회 (코스피 + 코스닥)."""
+        return await self._collect_instruments(self._fetch_stock_list)
+
+    @classmethod
+    async def fetch_public_instruments(cls) -> list[dict[str, Any]]:
+        """공개 종목 마스터 파일로 종목 목록 조회 (코스피 + 코스닥).
+
+        인스턴스·인증(토큰 발급) 없이 자체 세션을 열고 닫는다.
+        반환 형식과 시장별 실패 처리는 ``get_instruments``와 같다.
+        """
+        import functools
+
+        import aiohttp
+
+        async with aiohttp.ClientSession() as session:
+            return await cls._collect_instruments(
+                functools.partial(cls._download_master, session)
+            )
+
+    @classmethod
+    async def _collect_instruments(
+        cls, fetch: Callable[[str], Awaitable[list[dict[str, Any]]]]
+    ) -> list[dict[str, Any]]:
+        """시장별 받기 결과를 종목 dict 목록으로 변환."""
         instruments: list[dict[str, Any]] = []
 
         market_codes = [("J", "KOSPI"), ("Q", "KOSDAQ")]
         for mrkt_code, market_name in market_codes:
             try:
-                items = await self._fetch_stock_list(mrkt_code)
+                items = await fetch(mrkt_code)
                 for item in items:
-                    inst_type = self._classify_instrument_type(
+                    inst_type = cls._classify_instrument_type(
                         item.get("std_pdno", ""),
                         item.get("prdt_name", ""),
                         item.get("rprs_mrkt_kor_name", market_name),
@@ -1313,10 +1340,17 @@ class KISDomesticAdapter(KISBaseAdapter):
 
     async def _fetch_stock_list(self, mrkt_code: str) -> list[dict[str, Any]]:
         """KIS 마스터 파일 다운로드로 종목 목록 조회."""
+        return await self._download_master(self._session, mrkt_code)
+
+    @classmethod
+    async def _download_master(
+        cls, session: aiohttp.ClientSession, mrkt_code: str
+    ) -> list[dict[str, Any]]:
+        """세션으로 시장의 마스터 파일을 내려받아 파싱."""
         import io
         import zipfile
 
-        config = self._MASTER_FILES.get(mrkt_code)
+        config = cls._MASTER_FILES.get(mrkt_code)
         if config is None:
             raise ValueError(f"지원하지 않는 시장 코드: {mrkt_code}")
 
@@ -1324,7 +1358,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         filename = str(config["filename"])
         tail_len = int(config["tail_len"])
 
-        async with self._session.get(url) as resp:
+        async with session.get(url) as resp:
             resp.raise_for_status()
             zip_data = await resp.read()
 

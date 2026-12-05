@@ -1190,14 +1190,22 @@ def test_instrument_sync_without_broker_config(tmp_path: Path) -> None:
                 str(tmp_path / "i.db"),
             ],
             _sync_config({}),
+            patch(
+                "ante.broker.kis.KISAdapter.fetch_public_instruments",
+                new=AsyncMock(return_value=[]),
+            ),
         )
         if mode == "json":
             _assert_json(
-                result, _envelope("INSTRUMENT_SYNC_FAILED", "브로커 설정이 없습니다.")
+                result,
+                _envelope(
+                    "INSTRUMENT_SYNC_FAILED", "종목 데이터를 가져오지 못했습니다."
+                ),
             )
         else:
             _assert_text(
-                result, ["Error: INSTRUMENT_SYNC_FAILED: 브로커 설정이 없습니다."]
+                result,
+                ["Error: INSTRUMENT_SYNC_FAILED: 종목 데이터를 가져오지 못했습니다."],
             )
 
 
@@ -1205,15 +1213,13 @@ def test_instrument_sync_empty_result(tmp_path: Path) -> None:
     db = AsyncMock()
     db.fetch_all = AsyncMock(return_value=[])
     adapter = MagicMock()
-    adapter.connect = AsyncMock()
-    adapter.disconnect = AsyncMock()
-    adapter.get_instruments = AsyncMock(return_value=[])
+    adapter.fetch_public_instruments = AsyncMock(return_value=[])
     service = MagicMock()
     service.return_value.initialize = AsyncMock()
     patches = [
         _sync_config({"app_key": "k"}),
         patch("ante.cli.commands.instrument.open_cli_db", new=_yielding_cm(db)),
-        patch("ante.broker.kis.KISAdapter", return_value=adapter),
+        patch("ante.broker.kis.KISAdapter", new=adapter),
         patch("ante.instrument.service.InstrumentService", new=service),
     ]
     for mode in ("json", "text"):
@@ -1240,4 +1246,4 @@ def test_instrument_sync_empty_result(tmp_path: Path) -> None:
                 result,
                 ["Error: INSTRUMENT_SYNC_FAILED: 종목 데이터를 가져오지 못했습니다."],
             )
-    adapter.disconnect.assert_awaited()
+    adapter.fetch_public_instruments.assert_awaited()

@@ -142,16 +142,8 @@ def _fake_db(branch: str) -> AsyncMock:
 
 
 class _FakeAdapter:
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
-
-    async def connect(self) -> None:
-        return None
-
-    async def disconnect(self) -> None:
-        return None
-
-    async def get_instruments(self, exchange: str) -> list[dict[str, Any]]:
+    @classmethod
+    async def fetch_public_instruments(cls) -> list[dict[str, Any]]:
         return [dict(item) for item in _SYNC_RAW]
 
 

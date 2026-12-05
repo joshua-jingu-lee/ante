@@ -81,9 +81,8 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     모든 CLI invoke)가 기본 ``get_config_dir()``(``~/.config/ante`` 또는
     repo ``config/``)·``config/db/ante.db`` 를 사용한다. CI ``pytest -n
     auto`` 다중 워커가 동일 SQLite db 를 공유해 lock/dirty tree flaky 가
-    되고, dev 환경에 broker 설정이 있으면 ``sync --exchange KRX`` 가 실제
-    KIS 어댑터까지 도달할 수 있다(이슈 Non-Goal "실 broker/API 호출 금지"
-    위반).
+    되고, ``sync --exchange KRX`` 가 실제 KIS 종목 마스터 내려받기까지
+    도달할 수 있다(이슈 Non-Goal "실 broker/API 호출 금지" 위반).
 
     격리 방식은 per-surface 테스트
     (``tests/unit/cli/test_instrument_exchange_validation.py`` 의
@@ -92,8 +91,7 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     것)와 **동일한 격리**를 ``ante.cli.main`` 의 경로 resolver patch 로
     모든 invoke 에 일괄 적용한 것이다(명시 옵션 누락 없음):
 
-      * ``get_config_dir`` → tmp config-dir (broker 설정 부재 →
-        ``sync KRX`` 는 "브로커 설정이 없습니다" 경로, 어댑터 호출 전 단계).
+      * ``get_config_dir`` → tmp config-dir (사용자 설정 미참조).
       * ``get_db_path`` → tmp SQLite (워커별 ``tmp_path`` 격리, 공유 db 0).
       * ``get_data_path`` → tmp data dir (``data/`` cwd 상대 경로 격리).
 
@@ -102,10 +100,11 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ``ante.cli.main`` 심볼 patch 가 그대로 전파된다(명시 옵션 미전달 시
     ``resolved_* = opt or get_*(ctx)`` 폴백이 tmp 로 고정).
 
-    추가 안전망으로 ``ante.broker.kis.KISAdapter`` 를 stub 으로 교체해
-    (격리가 어떤 경로로든 우회되어도) 실 네트워크/broker 호출이 0 임을
-    이중 보장한다(canonical-sync 는 어댑터 도달 전 단계 단언이라 stub 으로
-    충분 — 테스트 의미 불변).
+    ``sync KRX`` 는 설정과 무관하게 공개 종목 마스터 받기에 도달하므로
+    ``ante.broker.kis.KISAdapter`` 를 stub 으로 교체해 그 받기
+    (``fetch_public_instruments``)가 ``RuntimeError`` 로 실패하게 한다 —
+    실 네트워크/broker 호출 0(canonical-sync 는 "invalid 로 분류되지
+    않음"만 단언하므로 stub 으로 충분 — 테스트 의미 불변).
     """
     cfg_dir = tmp_path / "cli_config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -119,13 +118,16 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("ante.cli.main.get_data_path", lambda ctx=None: str(data_dir))
 
     class _StubKISAdapter:
-        """실 KIS 호출 차단용 stub (canonical-sync 어댑터 도달 전 단계 단언)."""
+        """실 KIS 호출 차단용 stub (공개 종목 마스터 받기를 실패시킨다)."""
 
         def __init__(self, *args, **kwargs):  # noqa: ANN002, ANN003
             raise RuntimeError(
-                "KIS 어댑터는 contract 테스트에서 호출되지 않아야 한다 "
-                "(broker 미설정 격리로 어댑터 도달 전 차단)."
+                "KIS 어댑터 인스턴스는 contract 테스트에서 만들어지지 않아야 한다."
             )
+
+        @classmethod
+        async def fetch_public_instruments(cls):  # noqa: ANN206
+            raise RuntimeError("contract 테스트는 실제 종목 마스터를 내려받지 않는다.")
 
     monkeypatch.setattr("ante.broker.kis.KISAdapter", _StubKISAdapter)
     yield
@@ -272,9 +274,9 @@ def _assert_not_classified_invalid_exchange(result) -> None:  # noqa: ANN001
     """instrument CLI 결과가 INSTRUMENT_INVALID_EXCHANGE 로 분류되지 않았음.
 
     canonical 은 vocabulary 게이트를 통과하므로 invalid-exchange envelope 가
-    나오면 안 된다. 게이트 통과 후 source-bound(``sync``)·broker 설정 부재
+    나오면 안 된다. 게이트 통과 후 source-bound(``sync``) 받기 실패
     등 downstream 실패는 비-JSON stderr 경로일 수 있으므로(예: ``sync KRX``
-    → "브로커 설정이 없습니다"), stdout 이 JSON 이면 ``code`` 가
+    → stub 받기의 실행 오류), stdout 이 JSON 이면 ``code`` 가
     ``INSTRUMENT_INVALID_EXCHANGE`` 가 아님을, 비-JSON 이면 그 자체로
     invalid-exchange 미분류임을 확인한다(축 A; 전체 success·표면별 후속
     거동은 비목표).

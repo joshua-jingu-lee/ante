@@ -113,12 +113,8 @@ def sync(
 ) -> CommandResult:
     """KIS API에서 종목 마스터 데이터를 동기화."""
     from ante.broker.kis import KISAdapter
-    from ante.cli.main import get_config_dir
-    from ante.config import Config
     from ante.instrument.models import Instrument
     from ante.instrument.service import InstrumentService
-
-    resolved_config_dir = get_config_dir(ctx)
 
     if not is_canonical(exchange):
         raise InstrumentInvalidExchangeError(
@@ -134,11 +130,6 @@ def sync(
         )
 
     async def _run() -> dict[str, Any]:
-        config = Config.load(config_dir=resolved_config_dir)
-        broker_config = config.get("broker", {})
-        if not broker_config.get("app_key"):
-            return {"error": "브로커 설정이 없습니다."}
-
         async with open_cli_db(ctx, db_path_override=db_path) as db:
             svc = InstrumentService(db)
             await svc.initialize()
@@ -150,12 +141,7 @@ def sync(
             old_symbols = {r["symbol"] for r in old_rows}
             old_listed = {r["symbol"] for r in old_rows if r["listed"]}
 
-            adapter = KISAdapter(config=broker_config)
-            await adapter.connect()
-            try:
-                raw = await adapter.get_instruments(exchange=exchange)
-            finally:
-                await adapter.disconnect()
+            raw = await KISAdapter.fetch_public_instruments()
 
             if not raw:
                 return {"error": "종목 데이터를 가져오지 못했습니다."}
