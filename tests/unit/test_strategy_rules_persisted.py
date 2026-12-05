@@ -740,6 +740,24 @@ async def test_load_check_failure_keeps_store_and_says_so(
     assert APPLIED_LATER in alerts[0].message
 
 
+async def test_blocked_account_stays_blocked_and_fails_when_not_reloaded(
+    daemon: _Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await _boot_with_raw(daemon, "[1]")
+    engine = s.rule_engine_manager.get("test")
+
+    def _broken(value: Any) -> None:
+        raise RuntimeError("reload handler broken")
+
+    monkeypatch.setattr(engine, "apply_stored_strategy_rules", _broken)
+    stored = await _approve(s, [])
+
+    assert stored.status == ApprovalStatus.EXECUTION_FAILED
+    assert APPLIED_LATER in _failed_detail(stored)
+    assert json.loads(await _raw(s) or "null") == {daemon.strategy_id: []}
+    assert await _order(s, daemon.strategy_id) == [NOT_READY]
+
+
 # ── ⑰ 입력 순서와 우선순위 순서가 달라도 성공 ─────────────────────────────────
 
 

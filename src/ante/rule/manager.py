@@ -273,7 +273,8 @@ class RuleEngineManager:
         """전략 룰 리스트를 저장하고 그 계좌 엔진이 같은 룰을 실었는지 확인한다.
 
         Raises:
-            RuleError: 저장 뒤 엔진이 같은 룰을 싣지 못함(저장은 남는다).
+            RuleError: 저장 뒤 엔진이 같은 룰을 싣지 못했거나 전략 쪽 차단이
+                남음(저장은 남는다).
         """
         engine = self.get(account_id)
         await store_strategy_rule_config(
@@ -287,7 +288,8 @@ class RuleEngineManager:
             eventbus=self._eventbus,
         )
         expected = [rule.config for rule in build_rules(rules)]
-        if engine.strategy_rule_configs(strategy_id) != expected:
+        loaded = engine.strategy_rule_configs(strategy_id)
+        if loaded != expected or engine.strategy_rules_unavailable_cause is not None:
             raise RuleError(
                 f"계좌 {account_id} 의 엔진이 전략 {strategy_id} 의 새 규칙을 싣지 "
                 f"못했습니다. 이 규칙은 {STORED_APPLIED_ON_RESTART}."

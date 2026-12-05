@@ -22,7 +22,7 @@
 | `load_stored_strategy_rules` | `async (self, dynamic_config) -> None` | 만든 계좌 엔진마다 `accounts.{account_id}.strategy_rules`를 읽어 싣는다. 읽지 못하거나 만들 수 없으면 그 계좌를 전략별 룰 원인으로 막는다 |
 | `strategy_rules_unavailable_accounts` | `(self) -> dict[str, str]` | 전략별 룰이 원인으로 막힌 계좌 ID → 원인(`not_dict`·`read_error`·`invalid_item`). `rules_unavailable_accounts`는 계좌 룰의 원인만 돌려준다 |
 | `strategy_rules_error` | `(self, account_id: str, rules: object) -> str \| None` | `rule_change` 생성 검증용. 그 계좌의 엔진이 없거나 `rules`가 리스트가 아니거나 룰로 만들 수 없는 항목이 있으면 사유, 아니면 `None` |
-| `store_strategy_rules` | `async (self, *, dynamic_config, account_id, strategy_id, rules, changed_by) -> None` | `rule_change` 실행용. 전략별 룰 저장값에 그 전략의 리스트를 저장하고, 그 계좌 엔진이 같은 룰을 실었는지 확인한다. 싣지 못했으면 저장을 남긴 채 예외를 낸다 |
+| `store_strategy_rules` | `async (self, *, dynamic_config, account_id, strategy_id, rules, changed_by) -> None` | `rule_change` 실행용. 전략별 룰 저장값에 그 전략의 리스트를 저장하고, 그 계좌 엔진이 같은 룰을 실었고 전략별 룰 원인의 차단이 남지 않았는지 확인한다. 아니면 저장을 남긴 채 예외를 낸다 |
 
 ### initialize_all 동작
 
