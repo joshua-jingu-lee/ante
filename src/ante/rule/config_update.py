@@ -242,10 +242,10 @@ async def update_account_rule_config(
     """Validate and persist one account-scoped stored rule override.
 
     It stores the full ``accounts.{account_id}.rules`` list through
-    ``DynamicConfigService`` so
-    ``ConfigChangedEvent`` and dynamic config history remain the single mutation
-    path. A read failing other than by an undecodable value stores nothing and
-    propagates; an undecodable or non-list value is rewritten whole with a warning.
+    ``DynamicConfigService`` so ``ConfigChangedEvent`` and dynamic config history
+    remain the single mutation path. A read failing other than by a value
+    ``read()`` reports as unreadable stores nothing and propagates; an unreadable
+    or non-list value is rewritten whole with a warning.
     """
     from ante.rule.engine import RULE_REGISTRY, RuleEngine
 
