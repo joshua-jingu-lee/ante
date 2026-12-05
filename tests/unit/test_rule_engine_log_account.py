@@ -37,7 +37,6 @@ _PLACEHOLDER = re.compile(r"%(?:%|[-#0 +]*\d*(?:\.\d+)?[sdrf])")
 _UNSUPPORTED = re.compile(r"%(?:\(|[-#0 +]*\*)")
 
 _EXEMPT: set[tuple[str, str]] = {
-    ("update_rules", "bot_id"),
     ("_query_order_symbol_position", "bot_id"),
     ("_query_treasury_data", "bot_id"),
     ("_on_order_modify", "event.order_id"),

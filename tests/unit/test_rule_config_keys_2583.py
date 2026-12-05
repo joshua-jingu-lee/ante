@@ -505,9 +505,7 @@ async def test_ipc_rejects_like_nan(world: _World) -> None:
 
 
 def _engine() -> RuleEngine:
-    engine = RuleEngine(eventbus=EventBus(), account_id="acc1")
-    engine.set_bot_strategy_resolver(lambda bot_id: "s1")
-    return engine
+    return RuleEngine(eventbus=EventBus(), account_id="acc1")
 
 
 def _evaluate_strategy(engine: RuleEngine) -> RuleResult:
@@ -531,7 +529,7 @@ def test_non_finite_limit_is_rejected_at_creation(
     with pytest.raises(RuleConfigError):
         engine.load_strategy_rules_from_config("s1", [item])
     with pytest.raises(RuleConfigError):
-        engine.update_rules("bot1", [item])
+        build_rules([item])
 
     assert engine._account_rules == account_before
     assert engine._strategy_rules["s1"] == strategy_before

@@ -221,7 +221,6 @@ class RuleEngine:
         *,
         account_id: str,
         account_service: AccountService | None = None,
-        bot_strategy_resolver: Callable[[str], str | None] | None = None,
         treasury: Treasury | None = None,
         trade_service: TradeService | None = None,
         account: Account | None = None,
@@ -238,7 +237,6 @@ class RuleEngine:
             account_id, context="rule_engine.__init__"
         )
         self._account_service = account_service
-        self._bot_strategy_resolver = bot_strategy_resolver
         self._treasury = treasury
         self._trade_service = trade_service
         self._order_tracker = order_tracker
@@ -333,10 +331,6 @@ class RuleEngine:
         self._strategy_rules[strategy_id].append(rule)
         self._strategy_rules[strategy_id].sort(key=lambda r: r.priority)
 
-    def set_bot_strategy_resolver(self, resolver: Callable[[str], str | None]) -> None:
-        """봇 ID → 전략 ID 변환 콜백 설정 (초기화 후 BotManager 연결 시 호출)."""
-        self._bot_strategy_resolver = resolver
-
     def set_market_price_resolver(
         self, resolver: Callable[[str], Awaitable[float]]
     ) -> None:
@@ -430,35 +424,6 @@ class RuleEngine:
         따른다.
         """
         self._allow_unrecovered_buy_overlap_by_bot[bot_id] = allow
-
-    def update_rules(self, bot_id: str, rules: list[dict[str, Any]]) -> None:
-        """봇의 거래 규칙을 갱신.
-
-        bot_id에 연결된 strategy_id를 조회한 뒤
-        load_strategy_rules_from_config(strategy_id, rules)로 기존 룰을 교체한다.
-
-        Raises:
-            RuleError: resolver 미설정 또는 strategy_id 조회 실패.
-        """
-        from ante.rule.exceptions import RuleError
-
-        if not self._bot_strategy_resolver:
-            raise RuleError(
-                "bot_strategy_resolver가 설정되지 않았습니다. "
-                "set_bot_strategy_resolver()를 먼저 호출하세요."
-            )
-
-        strategy_id = self._bot_strategy_resolver(bot_id)
-        if not strategy_id:
-            raise RuleError(f"봇 '{bot_id}'에 연결된 전략을 찾을 수 없습니다.")
-
-        self.load_strategy_rules_from_config(strategy_id, rules)
-        logger.info(
-            "룰 갱신: bot=%s, strategy=%s, 룰 %d건",
-            bot_id,
-            strategy_id,
-            len(rules),
-        )
 
     def remove_strategy_rules(self, strategy_id: str) -> None:
         """특정 전략의 룰 제거."""

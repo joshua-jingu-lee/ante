@@ -91,7 +91,6 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
     treasury_manager.get = MagicMock(return_value=treasury)
 
     rule_engine = MagicMock()
-    rule_engine.update_rules = MagicMock()  # sync
     rule_engine_manager = MagicMock()
     rule_engine_manager.get = MagicMock(return_value=rule_engine)
 
