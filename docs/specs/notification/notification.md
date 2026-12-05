@@ -153,7 +153,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 주문 접수 여부 미상 (매수·매도 주문의 응답 없음) | gateway (APIGateway) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
-| 실시간 시세 연결 실패 (기동 시) | core (main) | ERROR | system |
+| 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동·브로커 연결 회복 시) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |

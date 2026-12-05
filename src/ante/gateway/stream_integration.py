@@ -84,43 +84,64 @@ class StreamIntegration:
             return
 
         self._running = True
+        started = False
+        connected = False
+        try:
+            self._stream.on_price(self._on_price)
+            for event_type, handler in self._event_handlers():
+                self._eventbus.subscribe(event_type, handler)
 
-        self._stream.on_price(self._on_price)
+            await self._stream.connect()
+            connected = True
 
-        from ante.eventbus.events import StreamConnectedEvent, StreamDisconnectedEvent
+            self._sync_task = asyncio.create_task(
+                self._subscription_sync_loop(),
+                name="stream-subscription-sync",
+            )
+            started = True
+        finally:
+            if not started:
+                self._running = False
+                self._unsubscribe_handlers()
+                if connected:
+                    await self._stream.disconnect()
 
-        self._eventbus.subscribe(StreamConnectedEvent, self._on_stream_connected)
-        self._eventbus.subscribe(StreamDisconnectedEvent, self._on_stream_disconnected)
+        logger.info("StreamIntegration 시작 (account=%s)", self._account_id)
 
+    def _event_handlers(self) -> list[tuple[type[Any], Any]]:
+        """이 연동이 이벤트 버스에 거는 (이벤트 종류, 처리기) 목록."""
         from ante.eventbus.events import (
             BotStartedEvent,
             BotStoppedEvent,
             StopOrderExpiredEvent,
             StopOrderRegisteredEvent,
             StopOrderTriggeredEvent,
+            StreamConnectedEvent,
+            StreamDisconnectedEvent,
         )
 
-        self._eventbus.subscribe(BotStartedEvent, self._on_bot_changed)
-        self._eventbus.subscribe(BotStoppedEvent, self._on_bot_changed)
-        self._eventbus.subscribe(StopOrderRegisteredEvent, self._on_stop_order_changed)
-        self._eventbus.subscribe(StopOrderTriggeredEvent, self._on_stop_order_changed)
-        self._eventbus.subscribe(StopOrderExpiredEvent, self._on_stop_order_changed)
+        return [
+            (StreamConnectedEvent, self._on_stream_connected),
+            (StreamDisconnectedEvent, self._on_stream_disconnected),
+            (BotStartedEvent, self._on_bot_changed),
+            (BotStoppedEvent, self._on_bot_changed),
+            (StopOrderRegisteredEvent, self._on_stop_order_changed),
+            (StopOrderTriggeredEvent, self._on_stop_order_changed),
+            (StopOrderExpiredEvent, self._on_stop_order_changed),
+        ]
 
-        await self._stream.connect()
-
-        self._sync_task = asyncio.create_task(
-            self._subscription_sync_loop(),
-            name="stream-subscription-sync",
-        )
-
-        logger.info("StreamIntegration 시작 (account=%s)", self._account_id)
+    def _unsubscribe_handlers(self) -> None:
+        """``_event_handlers`` 의 처리기를 이벤트 버스에서 모두 푼다."""
+        for event_type, handler in self._event_handlers():
+            self._eventbus.unsubscribe(event_type, handler)
 
     async def stop(self) -> None:
-        """연동 중지: 폴백 중지 → 동기화 중지 → 스트림 해제."""
+        """연동 중지: 처리기 해제 → 폴백 중지 → 동기화 중지 → 스트림 해제."""
         if not self._running:
             return
 
         self._running = False
+        self._unsubscribe_handlers()
 
         await self._stop_fallback()
 

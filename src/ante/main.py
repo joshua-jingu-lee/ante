@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 _LEGACY_PID_FALLBACK = Path("db/ante.pid")
 
+STREAM_RETRY_INTERVAL_SECONDS = 60.0
+
 
 def _write_own_pid_nofollow(path: Path) -> None:
     """링크를 따라가지 않고 ``path``를 비운 뒤 자기 PID를 쓴다."""
@@ -223,6 +225,7 @@ class Services:
     approval_expire_task: asyncio.Task | None = None  # type: ignore[type-arg]
     audit_cleanup_task: asyncio.Task | None = None  # type: ignore[type-arg]
     stop_session_expiry_task: asyncio.Task | None = None  # type: ignore[type-arg]
+    stream_retry_task: asyncio.Task | None = None  # type: ignore[type-arg]
     stop_order_manager: Any = None
     _cleanup_tasks: list[str] = field(default_factory=list)
 
@@ -800,42 +803,13 @@ async def _init_gateway(s: Services) -> None:
         if _broker_not_ready_live(s, account):
             logger.info(
                 "StreamIntegration 초기화 skip: account=%s — broker not_ready"
-                "(self-healing 위임)",
+                "(증권사 회복 뒤 시세 연동 재시도 태스크가 세운다)",
                 account.account_id,
             )
+            await _publish_stream_failure(s, account.account_id, broker_down=True)
             continue
-        broker = await s.account_service.get_cached_broker(account.account_id)
-        if broker is None or broker.websocket_url is None:
-            continue
-        try:
-            broker_config = {**account.credentials, **account.broker_config}
-            await _init_stream_integration(
-                s,
-                broker_config,
-                stop_order_manager,
-                account_id=account.account_id,
-                websocket_url=broker.websocket_url,
-            )
-        except Exception:
-            logger.warning(
-                "StreamIntegration 초기화 실패: account=%s",
-                account.account_id,
-                exc_info=True,
-            )
-            from ante.eventbus.events import NotificationEvent
-
-            if s.eventbus is not None:
-                await s.eventbus.publish(
-                    NotificationEvent(
-                        level="error",
-                        title="실시간 시세 연결 실패",
-                        message=(
-                            f"계좌 {account.account_id} StreamIntegration 초기화에"
-                            " 실패했습니다. 실시간 시세가 수신되지 않습니다."
-                        ),
-                        category="system",
-                    )
-                )
+        if not await _start_account_stream(s, account, stop_order_manager):
+            await _publish_stream_failure(s, account.account_id, broker_down=False)
 
     if connected_count:
         await _sync_instruments(s, accounts)
@@ -895,6 +869,7 @@ async def _init_gateway(s: Services) -> None:
         _mark_reconcile_global_skip(s, accounts)
 
     _start_readiness_self_healing(s, accounts)
+    _start_stream_retry(s, accounts)
 
     if s.performance_tracker and s.trade_recorder and s.position_history:
         await _init_daily_report_scheduler(s)
@@ -1372,6 +1347,96 @@ async def _init_stream_integration(
         account_id,
         websocket_url,
     )
+
+
+async def _start_account_stream(
+    s: Services, account: Any, stop_order_manager: Any
+) -> bool:
+    """캐시된 어댑터로 계좌의 시세 연동을 세운다(등록돼 있으면 그대로); 실패면 거짓."""
+    account_id = account.account_id
+    if account_id in s.stream_integrations:
+        return True
+    try:
+        broker = await s.account_service.get_cached_broker(account_id)
+        if broker is None or broker.websocket_url is None:
+            logger.debug("StreamIntegration 대상 아님: account=%s", account_id)
+            return True
+        broker_config = {**account.credentials, **account.broker_config}
+        await _init_stream_integration(
+            s,
+            broker_config,
+            stop_order_manager,
+            account_id=account_id,
+            websocket_url=broker.websocket_url,
+        )
+    except Exception:
+        logger.warning(
+            "StreamIntegration 초기화 실패: account=%s", account_id, exc_info=True
+        )
+        return False
+    return True
+
+
+async def _publish_stream_failure(
+    s: Services, account_id: str, *, broker_down: bool
+) -> None:
+    """기동 때 시세 연동이 서지 못한 계좌의 「실시간 시세 연결 실패」 알림."""
+    from ante.eventbus.events import NotificationEvent
+
+    if s.eventbus is None:
+        return
+    if broker_down:
+        cause = "증권사 연결 실패로 실시간 시세 연동을 시작하지 못했습니다."
+        retry = "증권사 연결이 회복된 뒤 1분마다 다시 시도합니다."
+    else:
+        cause = "실시간 시세 연동을 시작하지 못했습니다."
+        retry = "1분마다 다시 시도합니다."
+    await s.eventbus.publish(
+        NotificationEvent(
+            level="error",
+            title="실시간 시세 연결 실패",
+            message=(
+                f"계좌 {account_id} {cause}"
+                f" 회복 전까지 이 계좌의 스탑 주문은 발동하지 않습니다. {retry}"
+            ),
+            category="system",
+        )
+    )
+
+
+def _start_stream_retry(s: Services, accounts: list[Any]) -> None:
+    """비면제 계좌의 시세 연동 재시도 태스크를 띄운다(이미 떠 있으면 그대로)."""
+    if s.stream_retry_task is not None:
+        return
+    targets = [a for a in accounts if not _broker_ready_exempt(a)]
+    if not targets:
+        return
+    s.stream_retry_task = asyncio.create_task(
+        _stream_retry_loop(s, targets), name="stream-integration-retry"
+    )
+    logger.info(
+        "시세 연동 재시도 태스크 시작: 대상 계좌 %d개 (주기: %.0f초)",
+        len(targets),
+        STREAM_RETRY_INTERVAL_SECONDS,
+    )
+
+
+async def _stream_retry_loop(s: Services, accounts: list[Any]) -> None:
+    """``STREAM_RETRY_INTERVAL_SECONDS`` 마다 서지 못한 시세 연동을 다시 세운다."""
+    while True:
+        await asyncio.sleep(STREAM_RETRY_INTERVAL_SECONDS)
+        await _retry_stream_integrations(s, accounts)
+
+
+async def _retry_stream_integrations(s: Services, accounts: list[Any]) -> None:
+    """증권사가 준비된 계좌마다 시세 연동을 한 번 세워 본다."""
+    for account in accounts:
+        if _broker_not_ready_live(s, account):
+            continue
+        was_registered = account.account_id in s.stream_integrations
+        await _start_account_stream(s, account, s.stop_order_manager)
+        if not was_registered and account.account_id in s.stream_integrations:
+            logger.info("시세 연동 회복: account=%s", account.account_id)
 
 
 async def _sync_instruments(s: Services, accounts: list[Any]) -> None:
@@ -2019,6 +2084,14 @@ async def _shutdown(s: Services) -> None:
         except asyncio.CancelledError:
             pass
         logger.info("스탑 주문 세션 만료 스케줄러 종료")
+
+    if s.stream_retry_task is not None and not s.stream_retry_task.done():
+        s.stream_retry_task.cancel()
+        try:
+            await s.stream_retry_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("시세 연동 재시도 태스크 종료")
 
     if s.ipc_server:
         await s.ipc_server.stop_accepting()

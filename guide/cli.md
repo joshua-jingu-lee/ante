@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-03
+> 마지막 갱신: 2026-12-05
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -1735,6 +1735,8 @@ ante report list [OPTIONS]
 | 옵션 | 필수 | 타입 | 기본값 | 설명 |
 |------|------|------|--------|------|
 | `--status` | - | TEXT | — | 상태 필터 (draft/submitted/reviewed/adopted/rejected/archived) |
+| `--limit` | - | INT (1~200) | 20 | 조회 건수 |
+| `--offset` | - | INT (0~) | 0 | 오프셋 |
 | `--db-path` | - | TEXT | — | DB 경로 (미지정 시 config_dir 기반) |
 
 

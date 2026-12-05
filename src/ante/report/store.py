@@ -219,7 +219,7 @@ class ReportStore:
         where = " AND ".join(conditions) if conditions else "1=1"
         query = (
             f"SELECT * FROM reports WHERE {where}"
-            " ORDER BY submitted_at DESC"
+            " ORDER BY submitted_at DESC, rowid ASC"
             " LIMIT ? OFFSET ?"
         )
         params.extend([limit, offset])
