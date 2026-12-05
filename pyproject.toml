@@ -23,6 +23,7 @@ dependencies = [
     "pydantic-core",
     "numpy",
     "pandas",
+    "packaging",
 ]
 
 [project.scripts]
