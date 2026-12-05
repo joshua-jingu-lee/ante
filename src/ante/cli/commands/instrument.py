@@ -111,7 +111,7 @@ def sync(
     exchange: str,
     db_path: str | None,
 ) -> CommandResult:
-    """KIS API에서 종목 마스터 데이터를 동기화."""
+    """증권사의 공개 종목 마스터 파일로 종목 마스터 데이터를 동기화."""
     from ante.broker.kis import KISAdapter
     from ante.instrument.models import Instrument
     from ante.instrument.service import InstrumentService
