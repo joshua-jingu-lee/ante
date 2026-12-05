@@ -37,7 +37,6 @@ _PLACEHOLDER = re.compile(r"%(?:%|[-#0 +]*\d*(?:\.\d+)?[sdrf])")
 _UNSUPPORTED = re.compile(r"%(?:\(|[-#0 +]*\*)")
 
 _EXEMPT: set[tuple[str, str]] = {
-    ("update_rules", "bot_id"),
     ("_query_order_symbol_position", "bot_id"),
     ("_query_treasury_data", "bot_id"),
     ("_on_order_modify", "event.order_id"),
@@ -299,7 +298,7 @@ def _messages(caplog: pytest.LogCaptureFixture, prefix: str) -> list[str]:
 async def test_strategy_rule_change_logs_carry_each_engine_account(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """모든 엔진이 받는 전략 규칙 변경의 두 줄은 계좌마다 자기 계좌를 싣는다."""
+    """전략 규칙 변경의 두 줄은 그 키의 계좌 엔진만 자기 계좌를 실어 남긴다."""
     bus = EventBus()
     registry = _registry("acc-A", "acc-B")
     engines = [_engine(bus, a, registry) for a in ("acc-A", "acc-B")]
@@ -308,20 +307,17 @@ async def test_strategy_rule_change_logs_carry_each_engine_account(
 
     caplog.set_level(logging.DEBUG, logger=_LOGGER)
     await bus.publish(
-        _changed("strategy_rule", "strategy_rules.s1", [{"type": "trading_hours"}])
+        _changed(
+            "strategy_rule",
+            "accounts.acc-A.strategy_rules",
+            {"s1": [{"type": "trading_hours"}]},
+        )
     )
 
     for prefix in ("룰 설정 변경 감지", "전략 룰 재로드 완료"):
         messages = _messages(caplog, prefix)
-        assert len(messages) == 2
-        assert sorted(m.endswith("(account=acc-A)") for m in messages) == [
-            False,
-            True,
-        ]
-        assert sorted(m.endswith("(account=acc-B)") for m in messages) == [
-            False,
-            True,
-        ]
+        assert len(messages) == 1
+        assert messages[0].endswith("(account=acc-A)")
 
 
 @pytest.mark.parametrize(

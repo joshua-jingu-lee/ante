@@ -14,8 +14,12 @@ logger = logging.getLogger(__name__)
 
 _ACCOUNT_RULES_KEY_PREFIX = "accounts."
 _ACCOUNT_RULES_KEY_SUFFIX = ".rules"
+_STRATEGY_RULES_KEY_SUFFIX = ".strategy_rules"
 RULE_ITEM_KEYS: frozenset[str] = frozenset({"type", "id", "enabled"})
 _ACCOUNT_LOCKS: weakref.WeakKeyDictionary[Any, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+_STRATEGY_LOCKS: weakref.WeakKeyDictionary[Any, dict[str, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
 )
 
@@ -37,6 +41,20 @@ def is_account_rules_config_key(key: str) -> bool:
         key.startswith(_ACCOUNT_RULES_KEY_PREFIX)
         and key.endswith(_ACCOUNT_RULES_KEY_SUFFIX)
         and len(key) >= len(_ACCOUNT_RULES_KEY_PREFIX) + len(_ACCOUNT_RULES_KEY_SUFFIX)
+    )
+
+
+def strategy_rules_config_key(account_id: str) -> str:
+    """Return the dynamic config key for account-scoped stored strategy rules."""
+    return f"{_ACCOUNT_RULES_KEY_PREFIX}{account_id}{_STRATEGY_RULES_KEY_SUFFIX}"
+
+
+def is_strategy_rules_config_key(key: str) -> bool:
+    """Return whether ``key`` has the ``accounts.<id>.strategy_rules`` shape."""
+    return (
+        key.startswith(_ACCOUNT_RULES_KEY_PREFIX)
+        and key.endswith(_STRATEGY_RULES_KEY_SUFFIX)
+        and len(key) >= len(_ACCOUNT_RULES_KEY_PREFIX) + len(_STRATEGY_RULES_KEY_SUFFIX)
     )
 
 
@@ -278,3 +296,105 @@ async def update_account_rule_config(
         "rule": rule_config_to_item(new_config),
         "dropped_items": _dropped_summary(dropped),
     }
+
+
+def _rule_type_name(item: Any) -> str | None:
+    """Return the item's ``type`` when it is a string, else ``None``."""
+    field = item.get("type") if isinstance(item, dict) else None
+    return field if isinstance(field, str) else None
+
+
+def _drop_unbuildable_strategy_items(
+    stored: dict[Any, Any], build_rules: Callable[[object], Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Keep buildable items of each stored strategy and describe dropped ones."""
+    kept: dict[str, Any] = {}
+    dropped: list[str] = []
+    for strategy_id, items in stored.items():
+        if not isinstance(items, list):
+            dropped.append(
+                f"strategy={strategy_id!r} value={type(items).__name__} index=-"
+            )
+            continue
+        kept[strategy_id] = []
+        for index, item in enumerate(items):
+            try:
+                build_rules([item])
+            except Exception:
+                described = (
+                    f"strategy={strategy_id!r} index={index} "
+                    f"item={type(item).__name__} rule_type={_rule_type_name(item)}"
+                )
+                logger.debug(
+                    "전략 규칙 항목을 만들 수 없음: %s", described, exc_info=True
+                )
+                dropped.append(described)
+                continue
+            kept[strategy_id].append(item)
+    return kept, dropped
+
+
+async def _report_dropped_strategy_items(
+    account_id: str, key: str, dropped: list[str], eventbus: Any | None
+) -> None:
+    """Log and notify dropped stored strategy rule items, never their values."""
+    logger.warning(
+        "전략 규칙 저장값에서 쓸 수 없는 항목을 버림: account=%s, dropped=[%s]",
+        account_id,
+        "; ".join(dropped),
+    )
+    if eventbus is None:
+        return
+    await eventbus.publish(
+        NotificationEvent(
+            level="warning",
+            title="전략 규칙 저장값에서 쓸 수 없는 항목을 버림",
+            message=(
+                f"계좌 {account_id} 의 전략 규칙을 저장하면서 규칙으로 만들 수 없는 "
+                f"항목 {len(dropped)}건을 버렸습니다. 경고 로그에서 위치를 확인하고, "
+                f"원문은 ante config history {key} 의 이전 값에서 확인하세요."
+            ),
+            category="system",
+        )
+    )
+
+
+async def store_strategy_rule_config(
+    *,
+    dynamic_config: Any,
+    account_id: str,
+    strategy_id: str,
+    rules: list[Any],
+    changed_by: str,
+    build_strategy_rules: Callable[[object], Any],
+    build_rules: Callable[[object], Any],
+    eventbus: Any | None = None,
+) -> None:
+    """Persist one strategy's rule list in the account's stored strategy rules.
+
+    A read failing other than by an undecodable value stores nothing and
+    propagates. An undecodable or non-dict value, a non-list strategy value and
+    unbuildable items of other strategies are dropped and reported. Nothing is
+    stored unless the whole dict builds.
+    """
+    key = strategy_rules_config_key(account_id)
+    locks = _STRATEGY_LOCKS.setdefault(dynamic_config, {})
+    async with locks.setdefault(key, asyncio.Lock()):
+        stored = await dynamic_config.read(key)
+        current: dict[str, Any] = {}
+        dropped: list[str] = []
+        if stored.state == "unreadable":
+            dropped = ["value=unreadable"]
+        elif isinstance(stored.value, dict):
+            current, dropped = _drop_unbuildable_strategy_items(
+                stored.value, build_rules
+            )
+        elif stored.state == "value":
+            dropped = [f"value={type(stored.value).__name__}"]
+        current[strategy_id] = rules
+        build_strategy_rules(current)
+        await dynamic_config.set(
+            key, current, category="strategy_rule", changed_by=changed_by
+        )
+    if dropped:
+        await _report_dropped_strategy_items(account_id, key, dropped, eventbus)

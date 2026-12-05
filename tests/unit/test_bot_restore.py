@@ -192,10 +192,9 @@ async def _create(manager: BotManager, bot_id: str, strategy: tuple[str, Path], 
 
 
 class _Restarted:
-    def __init__(self, manager, eventbus, rule_engine, treasury, factory, orders):
+    def __init__(self, manager, eventbus, treasury, factory, orders):
         self.manager = manager
         self.eventbus = eventbus
-        self.rule_engine = rule_engine
         self.treasury = treasury
         self.factory = factory
         self.orders = orders
@@ -210,15 +209,8 @@ async def _restart(db, snapshot_root, *, fail_ctx: set[str] | None = None):
     await accounts.initialize()
     keys = SignalKeyManager(db)
     await keys.initialize()
-    rule_engine = MagicMock()
     treasury = MagicMock()
     factory = _ContextFactory(fail_ctx)
-    registry = StrategyRegistry(db)
-    await registry.initialize()
-    rule_configs = {
-        r.strategy_id: [{"type": "max_position", "enabled": True}]
-        for r in await registry.list_strategies()
-    }
     manager = BotManager(
         eventbus=eventbus,
         db=db,
@@ -226,13 +218,11 @@ async def _restart(db, snapshot_root, *, fail_ctx: set[str] | None = None):
         account_service=accounts,
         snapshot=StrategySnapshot(snapshot_root),
         signal_key_manager=keys,
-        rule_engine=rule_engine,
-        strategy_rule_configs=rule_configs,
         treasury_manager=treasury,
     )
     await manager.initialize()
     await manager.restore_bots()
-    return _Restarted(manager, eventbus, rule_engine, treasury, factory, orders)
+    return _Restarted(manager, eventbus, treasury, factory, orders)
 
 
 async def _bot_rows(db) -> list[dict[str, Any]]:
@@ -345,7 +335,6 @@ class TestRestoreHasNoSideEffects:
         assert bot._task is None
         assert after.manager._restart_tasks == {}
         assert after.manager._restart_reset_tasks == {}
-        assert after.rule_engine.method_calls == []
         assert after.treasury.method_calls == []
         assert await after.manager._signal_key_manager.get_key("bot-1") == key_before
         assert await _bot_rows(db) == rows_before

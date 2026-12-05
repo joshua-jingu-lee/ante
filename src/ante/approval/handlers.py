@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 from ante.approval.models import ValidationResult
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
+from ante.core.account_id import InvalidAccountIdError
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
 
 if TYPE_CHECKING:
     from ante.bot.manager import BotManager
+    from ante.config.dynamic import DynamicConfigService
     from ante.eventbus.bus import EventBus
     from ante.report.store import ReportStore
     from ante.rule.manager import RuleEngineManager
@@ -28,6 +30,7 @@ class ApprovalDeps(Protocol):
     rule_engine_manager: RuleEngineManager
     position_history: PositionHistory
     eventbus: EventBus | None
+    dynamic_config: DynamicConfigService | None
 
 
 def _approval_account_id(params: dict[str, Any], *, context: str) -> str:
@@ -104,10 +107,34 @@ async def _require_adopted_strategy(
     return record
 
 
+def _rule_change_target(
+    s: ApprovalDeps, params: dict[str, Any], *, context: str
+) -> tuple[str, str]:
+    """rule_change의 (계좌, 전략). 봇이 없거나 그 계좌의 봇이 아니면 ValueError."""
+    account_id = _approval_account_id(params, context=context)
+    bot_id = params.get("bot_id")
+    bot = s.bot_manager.get_bot(bot_id) if isinstance(bot_id, str) else None
+    if bot is None:
+        raise ValueError(f"봇이 존재하지 않음: {bot_id!r}")
+    if bot.config.account_id != account_id:
+        raise ValueError(f"봇 {bot_id!r}은 계좌 {account_id!r}의 봇이 아닙니다")
+    return account_id, bot.config.strategy_id
+
+
 async def _exec_rule_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    account_id = _approval_account_id(params, context="approval.rule_change.exec")
-    engine = s.rule_engine_manager.get(account_id)
-    engine.update_rules(params["bot_id"], params["rules"])
+    account_id, strategy_id = _rule_change_target(
+        s, params, context="approval.rule_change.exec"
+    )
+    rules = params.get("rules")
+    if not isinstance(rules, list):
+        raise ValueError("rule_change params.rules는 규칙 리스트여야 합니다")
+    await s.rule_engine_manager.store_strategy_rules(
+        dynamic_config=s.dynamic_config,
+        account_id=account_id,
+        strategy_id=strategy_id,
+        rules=rules,
+        changed_by="approval:rule_change",
+    )
 
 
 async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
@@ -384,6 +411,22 @@ def _validate_budget_change(
     return [ValidationResult("pass", "", "system:treasury")]
 
 
+def _validate_rule_change(
+    s: ApprovalDeps, params: dict[str, Any]
+) -> list[ValidationResult]:
+    """규칙 변경 사전 검증: 봇·계좌 일치, 그 계좌의 엔진, 규칙 리스트의 생성."""
+    try:
+        account_id, _ = _rule_change_target(
+            s, params, context="approval.rule_change.validate"
+        )
+    except (ValueError, InvalidAccountIdError) as e:
+        return [ValidationResult("fail", str(e), "system:bot_manager")]
+    error = s.rule_engine_manager.strategy_rules_error(account_id, params.get("rules"))
+    if error is not None:
+        return [ValidationResult("fail", error, "system:rule_engine")]
+    return [ValidationResult("pass", "", "system:rule_engine")]
+
+
 def build_executors(s: ApprovalDeps) -> dict[str, Any]:
     return {
         "strategy_adopt": partial(_exec_strategy_adopt, s),
@@ -409,4 +452,5 @@ def build_validators(s: ApprovalDeps) -> dict[str, Any]:
         "bot_assign_strategy": partial(_validate_bot_assign_strategy, s),
         "bot_resume": partial(_validate_bot_resume, s),
         "budget_change": partial(_validate_budget_change, s),
+        "rule_change": partial(_validate_rule_change, s),
     }

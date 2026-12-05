@@ -49,13 +49,14 @@ from ante.rule import base as rule_base
 from ante.rule import engine as rule_engine_module
 from ante.rule.base import RuleContext, RuleResult
 from ante.rule.config_update import RULE_ITEM_KEYS, update_account_rule_config
-from ante.rule.engine import RULE_REGISTRY, RuleEngine
+from ante.rule.engine import RULE_REGISTRY, RuleEngine, build_rules
 from ante.rule.exceptions import RuleConfigError
 from ante.rule.global_rules import DailyLossLimitRule
 from ante.rule.manager import RuleEngineManager
 from tests.unit._readiness_gate_helpers import make_account
 
 KEY1 = "accounts.acc1.rules"
+STRATEGY_KEY1 = "accounts.acc1.strategy_rules"
 LIMIT = {"max_daily_loss_percent": 0.01}
 MARK = 0.0371
 DEAD_KEY_PARAMS = [
@@ -504,9 +505,7 @@ async def test_ipc_rejects_like_nan(world: _World) -> None:
 
 
 def _engine() -> RuleEngine:
-    engine = RuleEngine(eventbus=EventBus(), account_id="acc1")
-    engine.set_bot_strategy_resolver(lambda bot_id: "s1")
-    return engine
+    return RuleEngine(eventbus=EventBus(), account_id="acc1")
 
 
 def _evaluate_strategy(engine: RuleEngine) -> RuleResult:
@@ -530,7 +529,7 @@ def test_non_finite_limit_is_rejected_at_creation(
     with pytest.raises(RuleConfigError):
         engine.load_strategy_rules_from_config("s1", [item])
     with pytest.raises(RuleConfigError):
-        engine.update_rules("bot1", [item])
+        build_rules([item])
 
     assert engine._account_rules == account_before
     assert engine._strategy_rules["s1"] == strategy_before
@@ -647,14 +646,29 @@ def test_unregistered_type_is_rejected_at_creation(
     ],
 )
 async def test_approval_rule_change_fails_execution(db, rules: list[Any]) -> None:
-    engine = _engine()
-    engine.load_strategy_rules_from_config(
-        "s1", [{"type": "position_size", "max_position_percent": 0.1}]
+    bus = EventBus()
+    dyn = DynamicConfigService(db, bus)
+    await dyn.initialize()
+    manager = RuleEngineManager(eventbus=bus, account_service=MagicMock())
+    engine = manager.create_engine("acc1")
+    seed = [{"type": "position_size", "max_position_percent": 0.1}]
+    await dyn.set(
+        STRATEGY_KEY1, {"s1": seed}, category="strategy_rule", changed_by="test"
     )
     before = list(engine._strategy_rules["s1"])
-    deps = SimpleNamespace(rule_engine_manager=SimpleNamespace(get=lambda a: engine))
-    svc = ApprovalService(db=db, eventbus=EventBus(), executors=build_executors(deps))
+    raw_before = await db.fetch_one(
+        "SELECT value FROM dynamic_config WHERE key = ?", (STRATEGY_KEY1,)
+    )
+    bot = SimpleNamespace(config=SimpleNamespace(account_id="acc1", strategy_id="s1"))
+    deps = SimpleNamespace(
+        rule_engine_manager=manager,
+        dynamic_config=dyn,
+        bot_manager=SimpleNamespace(get_bot={"bot1": bot}.get),
+    )
+    svc = ApprovalService(db=db, eventbus=bus, executors=build_executors(deps))
     await svc.initialize()
+    with pytest.raises(RuleConfigError) as refused:
+        build_rules(rules)
     req = await svc.create(
         type="rule_change",
         requester="agent",
@@ -669,7 +683,13 @@ async def test_approval_rule_change_fails_execution(db, rules: list[Any]) -> Non
     assert stored.status == ApprovalStatus.EXECUTION_FAILED
     failed = [h for h in stored.history if h["action"] == "execution_failed"]
     assert len(failed) == 1
-    assert failed[0]["detail"]
+    assert failed[0]["detail"] == str(refused.value)
+    assert (
+        await db.fetch_one(
+            "SELECT value FROM dynamic_config WHERE key = ?", (STRATEGY_KEY1,)
+        )
+        == raw_before
+    )
     assert len(engine._strategy_rules["s1"]) == 1
     assert engine._strategy_rules["s1"][0] is before[0]
 

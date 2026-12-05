@@ -50,6 +50,7 @@ VALIDATOR_KEYS = [
     "bot_assign_strategy",
     "bot_resume",
     "budget_change",
+    "rule_change",
 ]
 
 EXECUTOR_IS_COROUTINE_FUNCTION = {
@@ -74,6 +75,7 @@ VALIDATOR_IS_COROUTINE_FUNCTION = {
     "bot_assign_strategy": True,
     "bot_resume": False,
     "budget_change": False,
+    "rule_change": False,
 }
 
 
@@ -166,21 +168,17 @@ class _TreasuryManager:
         return self.treasuries[account_id]
 
 
-class _RuleEngine:
-    def __init__(self, log: _Log) -> None:
-        self._log = log
-
-    def update_rules(self, bot_id: Any, rules: Any) -> None:
-        self._log.add("rule_engine.update_rules", bot_id, rules)
-
-
 class _RuleEngineManager:
     def __init__(self, log: _Log) -> None:
         self._log = log
+        self.error: str | None = None
 
-    def get(self, account_id: Any) -> _RuleEngine:
-        self._log.add("rule_engine_manager.get", account_id)
-        return _RuleEngine(self._log)
+    def strategy_rules_error(self, account_id: Any, rules: Any) -> str | None:
+        self._log.add("rule_engine_manager.strategy_rules_error", account_id, rules)
+        return self.error
+
+    async def store_strategy_rules(self, **kwargs: Any) -> None:
+        self._log.add("rule_engine_manager.store_strategy_rules", **kwargs)
 
 
 class _PositionHistory:
@@ -600,12 +598,47 @@ class TestAccountExecutors:
 
     async def test_rule_change(self, env: _Env) -> None:
         await env.executor("rule_change")(
-            {"bot_id": "b-1", "rules": [{"type": "x"}], "account_id": "acc-a"}
+            {"bot_id": "b-stopped", "rules": [{"type": "x"}], "account_id": "acc-a"}
         )
         assert env.log.calls == [
-            ("rule_engine_manager.get", ("acc-a",), {}),
-            ("rule_engine.update_rules", ("b-1", [{"type": "x"}]), {}),
+            ("bot_manager.get_bot", ("b-stopped",), {}),
+            (
+                "rule_engine_manager.store_strategy_rules",
+                (),
+                {
+                    "dynamic_config": None,
+                    "account_id": "acc-a",
+                    "strategy_id": "s-old",
+                    "rules": [{"type": "x"}],
+                    "changed_by": "approval:rule_change",
+                },
+            ),
         ]
+
+    @pytest.mark.parametrize(
+        ("params", "message"),
+        [
+            (
+                {"bot_id": "b-x", "rules": [], "account_id": "acc-a"},
+                "봇이 존재하지 않음: 'b-x'",
+            ),
+            (
+                {"bot_id": "b-stopped", "rules": [], "account_id": "acc-b"},
+                "봇 'b-stopped'은 계좌 'acc-b'의 봇이 아닙니다",
+            ),
+            (
+                {"bot_id": "b-stopped", "rules": {}, "account_id": "acc-a"},
+                "rule_change params.rules는 규칙 리스트여야 합니다",
+            ),
+        ],
+    )
+    async def test_rule_change_refuses_before_storing(
+        self, env: _Env, params: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(ValueError) as ei:
+            await env.executor("rule_change")(params)
+        assert str(ei.value) == message
+        assert [c[0] for c in env.log.calls] == ["bot_manager.get_bot"]
 
     @pytest.mark.parametrize("approval_type", ["budget_change", "rule_change"])
     async def test_invalid_account_raises_before_any_call(
@@ -1030,6 +1063,58 @@ class TestBudgetValidator:
             )
         ]
         assert env.log.calls == []
+
+
+class TestRuleChangeValidator:
+    async def test_pass(self, env: _Env) -> None:
+        params = {"bot_id": "b-stopped", "rules": [], "account_id": "acc-a"}
+        assert await _validate(env, "rule_change", params) == [
+            ("pass", "", "system:rule_engine")
+        ]
+        assert env.log.calls == [
+            ("bot_manager.get_bot", ("b-stopped",), {}),
+            ("rule_engine_manager.strategy_rules_error", ("acc-a", []), {}),
+        ]
+
+    async def test_rule_error_fails(self, env: _Env) -> None:
+        env.s.rule_engine_manager.error = "전략 규칙으로 만들 수 없습니다: x"
+        params = {"bot_id": "b-stopped", "rules": [5], "account_id": "acc-a"}
+        assert await _validate(env, "rule_change", params) == [
+            ("fail", "전략 규칙으로 만들 수 없습니다: x", "system:rule_engine")
+        ]
+
+    @pytest.mark.parametrize(
+        ("params", "detail"),
+        [
+            (
+                {"bot_id": "b-x", "rules": [], "account_id": "acc-a"},
+                "봇이 존재하지 않음: 'b-x'",
+            ),
+            (
+                {"bot_id": ["b"], "rules": [], "account_id": "acc-a"},
+                "봇이 존재하지 않음: ['b']",
+            ),
+            (
+                {"bot_id": "b-stopped", "rules": [], "account_id": "acc-b"},
+                "봇 'b-stopped'은 계좌 'acc-b'의 봇이 아닙니다",
+            ),
+            (
+                {"bot_id": "b-stopped", "rules": []},
+                "(approval.rule_change.validate) "
+                "유효한 account_id가 필요합니다: None. "
+                "fallback (default, '', None) 또는 형식 위반 값은 사용할 수 없습니다.",
+            ),
+        ],
+    )
+    async def test_target_fails_before_rule_check(
+        self, env: _Env, params: dict[str, Any], detail: str
+    ) -> None:
+        assert await _validate(env, "rule_change", params) == [
+            ("fail", detail, "system:bot_manager")
+        ]
+        assert all(
+            c[0] != "rule_engine_manager.strategy_rules_error" for c in env.log.calls
+        )
 
 
 class TestLateBinding:

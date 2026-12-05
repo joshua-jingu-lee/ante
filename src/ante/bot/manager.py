@@ -44,7 +44,6 @@ if TYPE_CHECKING:
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
     from ante.gateway.stop_order import StopOrder, StopOrderManager
-    from ante.rule.engine import RuleEngine
     from ante.strategy.base import Strategy
     from ante.strategy.context import StrategyContext
     from ante.strategy.snapshot import StrategySnapshot
@@ -200,8 +199,6 @@ class BotManager:
         context_factory: StrategyContextFactory | None = None,
         signal_key_manager: SignalKeyManager | None = None,
         snapshot: StrategySnapshot | None = None,
-        rule_engine: RuleEngine | None = None,
-        strategy_rule_configs: dict[str, list[dict[str, Any]]] | None = None,
         account_service: AccountService | None = None,
         treasury_manager: TreasuryManager | None = None,
         trade_service: TradeService | None = None,
@@ -213,8 +210,6 @@ class BotManager:
         self._context_factory = context_factory
         self._signal_key_manager = signal_key_manager
         self._snapshot = snapshot
-        self._rule_engine = rule_engine
-        self._strategy_rule_configs = strategy_rule_configs or {}
         self._account_service = account_service
         self._treasury_manager = treasury_manager
         self._trade_service = trade_service
@@ -726,8 +721,8 @@ class BotManager:
         전략 ID 를 ``bot.config`` (런타임) 와 DB 에 동시에 반영한다. DB
         저장은 ``_save_bot_config(bot.config)`` 로 수행하여 ``bots.strategy_id``
         컬럼과 ``config_json.strategy_id`` 를 항상 일관되게 갱신한다.
-        running 봇의 lifecycle 순서 (stop → old rule unload →
-        persist → new rule load → start) 는 그대로 보존한다.
+        running 봇의 lifecycle 순서 (stop → persist → start) 는 그대로
+        보존한다.
         """
         bot = self._get_bot(bot_id)
         strategy_cls = await self._prepare_strategy(
@@ -736,14 +731,13 @@ class BotManager:
         was_running = bot.status == BotStatus.RUNNING
 
         if was_running:
-            await self._stop_and_remove_rules(bot)
+            await bot.stop()
 
         await self._rebind_and_save(bot, strategy_id, strategy_cls)
 
         if was_running:
             self._require_registered(bot)
             self._refuse_unfinished_delete(bot)
-            self._load_strategy_rules(strategy_id)
             await bot.start()
 
         logger.info(
@@ -791,12 +785,11 @@ class BotManager:
         self._restart_counts.pop(bot_id, None)
         bot.error_message = None
 
-        self._load_strategy_rules(bot.config.strategy_id)
         await bot.start()
         logger.info("봇 재개: %s", bot_id)
 
     async def start_bot(self, bot_id: str) -> None:
-        """봇 시작. 전략별 룰이 설정되어 있으면 RuleEngine에 로드.
+        """봇 시작.
 
         이미 ``RUNNING`` 상태인 봇에 대한 중복 호출은 ``BotStateConflict`` 로
         거부한다 (IPC envelope: ``BOT_STATE_CONFLICT``). ``resume_bot`` 의
@@ -812,13 +805,12 @@ class BotManager:
                 f"이미 실행 중인 봇입니다: {bot_id} (상태: {bot.status.value})"
             )
         self._refuse_unfinished_delete(bot)
-        self._load_strategy_rules(bot.config.strategy_id)
         await bot.start()
 
     async def stop_bot(
         self, bot_id: str, *, suppress_notification: bool = False
     ) -> StopCleanup | None:
-        """봇 중지. 전략별 룰을 RuleEngine에서 제거하고 주문 정리 결과를 돌려준다.
+        """봇 중지. 주문 정리 결과를 돌려준다.
 
         suppress_notification이 True이면 BotStoppedEvent에 의한
         NotificationEvent 발행을 1회 억제한다(주문 정리는 그대로 한다).
@@ -833,7 +825,7 @@ class BotManager:
         if suppress_notification:
             self._suppress_notification_bot_ids.add(bot_id)
         self._last_cleanup.pop(bot_id, None)
-        await self._stop_and_remove_rules(bot)
+        await bot.stop()
         return self._last_cleanup.pop(bot_id, None)
 
     async def delete_bot(
@@ -1150,30 +1142,6 @@ class BotManager:
             )
             return False
         return True
-
-    def _load_strategy_rules(self, strategy_id: str) -> None:
-        """설정에서 전략별 룰을 RuleEngine에 로드."""
-        if not self._rule_engine:
-            return
-        rule_configs = self._strategy_rule_configs.get(strategy_id)
-        if rule_configs:
-            self._rule_engine.load_strategy_rules_from_config(strategy_id, rule_configs)
-            logger.info(
-                "전략별 룰 로드: strategy=%s (%d건)", strategy_id, len(rule_configs)
-            )
-
-    def _remove_strategy_rules(self, strategy_id: str) -> None:
-        """RuleEngine에서 전략별 룰 제거."""
-        if not self._rule_engine:
-            return
-        self._rule_engine.remove_strategy_rules(strategy_id)
-
-    async def _stop_and_remove_rules(self, bot: Bot) -> None:
-        """봇을 중지하고, 중지가 예외를 내도 전략별 룰을 제거한다."""
-        try:
-            await bot.stop()
-        finally:
-            self._remove_strategy_rules(bot.config.strategy_id)
 
     async def _on_bot_stop_request(self, event: object) -> None:
         """BotStopEvent 수신 시 해당 봇 중지."""
@@ -1614,7 +1582,6 @@ class BotManager:
             return
 
         try:
-            self._load_strategy_rules(bot.config.strategy_id)
             await bot.start()
             logger.info("봇 재시작 성공: %s", bot_id)
             self._schedule_restart_reset(bot_id)
