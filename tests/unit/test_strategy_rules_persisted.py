@@ -38,6 +38,10 @@ from ante.eventbus.events import (
 )
 from ante.ipc.registry import ConfigUnsupportedKeyError, _handle_config_set
 from ante.rule.config_update import update_account_rule_config
+from tests.unit.test_main_startup_ordering import (  # noqa: F401
+    _BootFailureEnv,
+    boot_failure,
+)
 from tests.unit.test_main_wiring import (
     _BrokerFactory,
     _fill_scheduler_cls,
@@ -832,3 +836,83 @@ async def test_account_rules_are_untouched(daemon: _Daemon) -> None:
     assert engine._account_rules == rules_before
     assert await _raw(s, "accounts.test.rules") == raw_before
     assert s.rule_engine_manager.rules_unavailable_accounts() == {}
+
+
+# ── 알림의 호출과 문구 ───────────────────────────────────────────────────────
+
+
+async def test_boot_failure_sends_strategy_rules_notice(
+    boot_failure: _BootFailureEnv,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ante.rule.manager import RuleEngineManager
+
+    monkeypatch.setattr(
+        RuleEngineManager,
+        "strategy_rules_unavailable_accounts",
+        lambda self: {"test": "invalid_item"},
+    )
+    with pytest.raises(OSError) as excinfo:
+        await boot_failure.run_main()
+
+    assert excinfo.value is boot_failure.boot_error
+    assert STRATEGY_TITLE in boot_failure.adapters[0].titles
+
+
+async def test_read_error_notice_separates_query_error_and_broken_value() -> None:
+    from types import SimpleNamespace
+
+    from ante.eventbus.bus import EventBus
+
+    bus = EventBus()
+    notices: list[Any] = []
+    bus.subscribe(NotificationEvent, notices.append, priority=-1000)
+    s = SimpleNamespace(
+        eventbus=bus,
+        rule_engine_manager=SimpleNamespace(
+            strategy_rules_unavailable_accounts=lambda: {"acc": "read_error"}
+        ),
+    )
+
+    await main_module._notify_strategy_rules_unavailable(s)
+
+    assert len(notices) == 1
+    message = notices[0].message
+    assert "조회 오류였다면 저장값은 멀쩡할 수 있으며 재기동으로 풀릴 수" in message
+    assert "해석할 수 없는 값은 재기동으로 풀리지 않고" in message
+
+
+@pytest.mark.parametrize(
+    ("blocked", "expected", "absent"),
+    [
+        (True, "이 계좌는 계속 주문이 막혀 있습니다.", "이전 전략 규칙으로 계속 검증"),
+        (False, "이전 전략 규칙으로 계속 검증합니다.", "계속 주문이 막혀"),
+    ],
+)
+async def test_strategy_reload_failure_notice_states_the_block(
+    blocked: bool, expected: str, absent: str
+) -> None:
+    from ante.eventbus.bus import EventBus
+    from ante.eventbus.events import ConfigChangedEvent
+    from ante.rule.engine import RuleEngine
+
+    bus = EventBus()
+    engine = RuleEngine(eventbus=bus, account_id="acc")
+    engine.start()
+    if blocked:
+        engine.mark_strategy_rules_unavailable("not_dict")
+    notices: list[Any] = []
+    bus.subscribe(NotificationEvent, notices.append, priority=-1000)
+
+    await bus.publish(
+        ConfigChangedEvent(
+            category="strategy_rule",
+            key="accounts.acc.strategy_rules",
+            new_value=json.dumps({"s": [{"type": "nope"}]}),
+        )
+    )
+
+    assert len(notices) == 1
+    assert expected in notices[0].message
+    assert absent not in notices[0].message
+    assert engine.rules_unavailable is blocked

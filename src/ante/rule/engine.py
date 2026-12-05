@@ -1695,9 +1695,14 @@ class RuleEngine:
 
     def _strategy_reload_failed_message(self, error: str) -> str:
         """실행 중 전략별 룰 재로드 실패 알림 본문(저장값 원문 없음)."""
+        state = (
+            "이 계좌는 계속 주문이 막혀 있습니다."
+            if self.rules_unavailable
+            else "이전 전략 규칙으로 계속 검증합니다."
+        )
         return (
             f"계좌 {self._account_id} 의 새 전략 규칙 저장값으로 규칙을 만들지 못해 "
-            f"({error}) 바꾸지 않았습니다. 이전 전략 규칙으로 계속 검증합니다. "
+            f"({error}) 바꾸지 않았습니다. {state} "
             f"새 값은 {STORED_APPLIED_ON_RESTART} — 재기동 때 그 값으로 규칙을 "
             "만들지 못하면 이 계좌의 주문이 막힙니다. 오류 로그에서 원인을 확인하세요."
         )
