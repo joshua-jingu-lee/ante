@@ -133,6 +133,10 @@ _METRICS_FULL = PerformanceMetrics(
 )
 _METRICS_MIN = PerformanceMetrics(total_trades=3, winning_trades=1, losing_trades=2)
 _METRICS_NO_CAPITAL = dataclasses.replace(_METRICS_MIN, max_drawdown=None)
+_METRICS_NO_CAPITAL_MANY = dataclasses.replace(
+    _METRICS_FULL, max_drawdown=None, sharpe_ratio=None
+)
+_METRICS_SHARPE_NONE = dataclasses.replace(_METRICS_FULL, sharpe_ratio=None)
 
 _DAILY = [
     DailySummary(
@@ -181,6 +185,8 @@ _CASES: dict[str, list[str]] = {
     "performance_full": list(_PERF),
     "performance_minimal": list(_PERF),
     "performance_no_capital": list(_PERF),
+    "performance_no_capital_many_trades": list(_PERF),
+    "performance_sharpe_none": list(_PERF),
 }
 
 _FAILURE_CASES: dict[str, list[str]] = {
@@ -275,6 +281,8 @@ def _tracker(branch: str) -> MagicMock:
     metrics = {
         "performance_minimal": _METRICS_MIN,
         "performance_no_capital": _METRICS_NO_CAPITAL,
+        "performance_no_capital_many_trades": _METRICS_NO_CAPITAL_MANY,
+        "performance_sharpe_none": _METRICS_SHARPE_NONE,
     }.get(branch, _METRICS_FULL)
     tracker.calculate = AsyncMock(return_value=metrics)
     return tracker
@@ -910,6 +918,100 @@ _STRATEGY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '      "first_trade_at": null,\n'
         '      "last_trade_at": null,\n'
         '      "active_days": 0\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+    ),
+    ("performance_no_capital_many_trades", "text"): (
+        "전략 성과: my_strategy (strat-1)\n"
+        "  총 거래           : 40\n"
+        "  승률             : 60.0%\n"
+        "  승리             : 24\n"
+        "  패배             : 16\n"
+        "  총 손익           : 1,250,000\n"
+        "  순 손익           : 1,237,500\n"
+        "  총 수수료          : 12,500\n"
+        "  평균 수익          : 80,000\n"
+        "  평균 손실          : -41,875\n"
+        "  수익 팩터          : 2.87\n"
+        "  MDD            : N/A (할당 예산 없음)\n"
+        "  MDD 금액         : 415,000\n"
+        "  샤프 비율          : N/A (할당 예산 없음)\n"
+        "  활성 일수          : 58\n"
+        "  첫 거래           : 2026-01-02 09:05:00+00:00\n"
+        "  마지막 거래         : 2026-03-31 15:10:00+00:00\n"
+    ),
+    ("performance_no_capital_many_trades", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "strategy_name": "my_strategy",\n'
+        '    "strategy_id": "strat-1",\n'
+        '    "metrics": {\n'
+        '      "total_trades": 40,\n'
+        '      "winning_trades": 24,\n'
+        '      "losing_trades": 16,\n'
+        '      "win_rate": 0.6,\n'
+        '      "total_pnl": 1250000.0,\n'
+        '      "total_commission": 12500.0,\n'
+        '      "net_pnl": 1237500.0,\n'
+        '      "avg_profit": 80000.0,\n'
+        '      "avg_loss": -41875.0,\n'
+        '      "profit_factor": 2.87,\n'
+        '      "max_drawdown": null,\n'
+        '      "max_drawdown_amount": 415000.0,\n'
+        '      "sharpe_ratio": null,\n'
+        '      "first_trade_at": "2026-01-02 09:05:00+00:00",\n'
+        '      "last_trade_at": "2026-03-31 15:10:00+00:00",\n'
+        '      "active_days": 58\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+    ),
+    ("performance_sharpe_none", "text"): (
+        "전략 성과: my_strategy (strat-1)\n"
+        "  총 거래           : 40\n"
+        "  승률             : 60.0%\n"
+        "  승리             : 24\n"
+        "  패배             : 16\n"
+        "  총 손익           : 1,250,000\n"
+        "  순 손익           : 1,237,500\n"
+        "  총 수수료          : 12,500\n"
+        "  평균 수익          : 80,000\n"
+        "  평균 손실          : -41,875\n"
+        "  수익 팩터          : 2.87\n"
+        "  MDD            : 8.3%\n"
+        "  MDD 금액         : 415,000\n"
+        "  샤프 비율          : N/A\n"
+        "  활성 일수          : 58\n"
+        "  첫 거래           : 2026-01-02 09:05:00+00:00\n"
+        "  마지막 거래         : 2026-03-31 15:10:00+00:00\n"
+    ),
+    ("performance_sharpe_none", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "strategy_name": "my_strategy",\n'
+        '    "strategy_id": "strat-1",\n'
+        '    "metrics": {\n'
+        '      "total_trades": 40,\n'
+        '      "winning_trades": 24,\n'
+        '      "losing_trades": 16,\n'
+        '      "win_rate": 0.6,\n'
+        '      "total_pnl": 1250000.0,\n'
+        '      "total_commission": 12500.0,\n'
+        '      "net_pnl": 1237500.0,\n'
+        '      "avg_profit": 80000.0,\n'
+        '      "avg_loss": -41875.0,\n'
+        '      "profit_factor": 2.87,\n'
+        '      "max_drawdown": 0.083,\n'
+        '      "max_drawdown_amount": 415000.0,\n'
+        '      "sharpe_ratio": null,\n'
+        '      "first_trade_at": "2026-01-02 09:05:00+00:00",\n'
+        '      "last_trade_at": "2026-03-31 15:10:00+00:00",\n'
+        '      "active_days": 58\n'
         "    }\n"
         "  }\n"
         "}\n"
