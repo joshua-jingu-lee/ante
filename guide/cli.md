@@ -220,7 +220,7 @@ ante [OPTIONS] <command>
 | `ante report performance` | 기간별 성과 집계 조회. | `report:read` | H·A |
 | `ante report view` | 리포트 상세 조회. | `report:read` | H·A |
 | `ante instrument list` | 등록된 종목 목록 조회. | `data:read` | H·A |
-| `ante instrument sync` | KIS API에서 종목 마스터 데이터를 동기화. | `data:write` | H·A |
+| `ante instrument sync` | 증권사의 공개 종목 마스터 파일로 종목 마스터 데이터를 동기화. | `data:write` | H·A |
 | `ante instrument search` | 키워드로 종목 검색 (종목코드, 한글명, 영문명). | `data:read` | H·A |
 | `ante instrument import` | CSV/JSON 파일에서 종목 데이터 import. | `data:write` | H·A |
 | `ante member list` | 멤버 목록 조회. | `member:read` | H·A |
@@ -1813,7 +1813,7 @@ ante instrument list [OPTIONS]
 
 ### ante instrument sync
 
-KIS API에서 종목 마스터 데이터를 동기화.
+증권사의 공개 종목 마스터 파일로 종목 마스터 데이터를 동기화.
 
 - **필요 scope**: `data:write`
 - **토큰**: 🔑 Human(무제한) / Agent(scope 필요)

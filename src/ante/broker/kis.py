@@ -1274,7 +1274,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         return orders
 
     async def get_instruments(self, exchange: str = "KRX") -> list[dict[str, Any]]:
-        """KIS API에서 종목 마스터 데이터 조회 (코스피 + 코스닥)."""
+        """공개 종목 마스터 파일로 종목 마스터 데이터 조회 (코스피 + 코스닥)."""
         return await self._collect_instruments(self._fetch_stock_list)
 
     @classmethod
