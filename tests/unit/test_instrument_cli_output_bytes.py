@@ -173,7 +173,7 @@ def _invoke_case(
         )
     )
 
-    async def _bulk_upsert(self: Any, instruments: list[Instrument]) -> int:
+    async def _bulk_upsert(self: Any, instruments: list[Instrument], **_: Any) -> int:
         return len(instruments)
 
     ipc_send = AsyncMock(side_effect=AssertionError("IPC를 부르면 안 된다"))
