@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-import statistics
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ante.account.errors import InvalidAccountIdError
 from ante.core.database import OperationalError, is_missing_table
+from ante.core.sharpe import daily_sharpe_ratio
 from ante.trade.daily_report import KST
 from ante.trade.models import (
     DailySummary,
@@ -67,7 +67,7 @@ class PerformanceTracker:
     ) -> PerformanceMetrics:
         """성과 지표 계산.
 
-        account_id는 필수. allocated_budgets(봇별 할당 예산)는 MDD의 시작 자본이다.
+        account_id는 필수. allocated_budgets(봇별 할당 예산)는 MDD·샤프의 시작 자본이다.
         """
         trades = await self._get_filled_trades(
             account_id=account_id,
@@ -94,8 +94,9 @@ class PerformanceTracker:
         total_loss = abs(sum(losing)) if losing else 0.0
         total_commission = sum(t.commission for t in trades)
 
+        starting_capital = self._starting_capital(trades, allocated_budgets)
         max_drawdown, max_drawdown_amount = self._calculate_mdd(
-            pnl_list, self._starting_capital(trades, allocated_budgets)
+            pnl_list, starting_capital
         )
 
         return PerformanceMetrics(
@@ -111,7 +112,9 @@ class PerformanceTracker:
             profit_factor=total_profit / total_loss if total_loss > 0 else float("inf"),
             max_drawdown=max_drawdown,
             max_drawdown_amount=max_drawdown_amount,
-            sharpe_ratio=self._calculate_sharpe(pnl_list),
+            sharpe_ratio=self._calculate_sharpe(
+                sell_trades, pnl_list, trades, starting_capital
+            ),
             first_trade_at=trades[0].timestamp,
             last_trade_at=trades[-1].timestamp,
             active_days=len({kst_date(t.timestamp) for t in trades if t.timestamp}),
@@ -418,20 +421,32 @@ class PerformanceTracker:
 
     @staticmethod
     def _calculate_sharpe(
+        sell_trades: list[TradeRecord],
         pnl_list: list[float],
-        risk_free_rate: float = 0.035,
+        trades: list[TradeRecord],
+        starting_capital: float | None,
     ) -> float | None:
-        """샤프 비율 계산. 거래 30건 미만이면 None."""
-        if len(pnl_list) < 30:
+        """시작 자본에서 출발한 KST 일별 실현 손익 곡선의 샤프 비율."""
+        if len(pnl_list) < 30 or starting_capital is None:
             return None
 
-        mean_return = statistics.mean(pnl_list)
-        std_return = statistics.stdev(pnl_list)
+        pnl_by_day: dict[date, float] = {}
+        for trade, pnl in zip(sell_trades, pnl_list, strict=True):
+            if trade.timestamp is None:
+                return None
+            day = kst_date(trade.timestamp)
+            pnl_by_day[day] = pnl_by_day.get(day, 0.0) + pnl
 
-        if std_return == 0:
-            return None
-
-        return (mean_return - risk_free_rate / 252) / std_return
+        trade_days = {kst_date(t.timestamp) for t in trades if t.timestamp}
+        equities = [starting_capital]
+        cumulative = 0.0
+        day, last_day = min(trade_days), max(trade_days)
+        while day <= last_day:
+            if day.weekday() < 5 or day in trade_days:
+                cumulative += pnl_by_day.get(day, 0.0)
+                equities.append(starting_capital + cumulative)
+            day += timedelta(days=1)
+        return daily_sharpe_ratio(equities)
 
     async def _get_filled_trades(
         self,

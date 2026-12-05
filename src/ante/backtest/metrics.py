@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from ante.backtest.result import resample_equity_curve_daily
+from ante.core.sharpe import daily_sharpe_ratio as _sharpe_ratio
 
 
 def calculate_metrics(
@@ -97,29 +97,6 @@ def _annual_return(equity_curve: list[dict[str, Any]], total_return: float) -> f
 
     annual: float = ((1 + r) ** (252 / days) - 1) * 100
     return annual
-
-
-def _sharpe_ratio(equities: list[float]) -> float | None:
-    """Sharpe ratio (일간 수익률 기준, 무위험 이자율 0)."""
-    if len(equities) < 2:
-        return None
-
-    daily_returns: list[float] = []
-    for i in range(1, len(equities)):
-        if equities[i - 1] > 0:
-            daily_returns.append((equities[i] - equities[i - 1]) / equities[i - 1])
-
-    if len(daily_returns) < 2:
-        return None
-
-    mean_r = sum(daily_returns) / len(daily_returns)
-    variance = sum((r - mean_r) ** 2 for r in daily_returns) / (len(daily_returns) - 1)
-    std_r = math.sqrt(variance)
-
-    if std_r == 0:
-        return None
-
-    return (mean_r / std_r) * math.sqrt(252)
 
 
 def _max_drawdown(

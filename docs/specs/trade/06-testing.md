@@ -13,6 +13,6 @@
 - PerformanceTracker: 빈 거래 → 빈 지표 반환 확인
 - PerformanceTracker: 수익/손실 거래 혼합 시 승률, 수익팩터 정확성 확인
 - PerformanceTracker: MDD 계산 정확성 확인 (고점 후 하락 → 회복 → 재하락 시나리오)
-- PerformanceTracker: 샤프 비율 — 30건 미만 시 None, 30건 이상 시 계산 확인
+- PerformanceTracker: 샤프 비율 — 같은 일별 실현 손익에서 백테스트의 계산과 같은 값, 매도 30건 미만·시작 자본 없음·시각 없는 매도 시 None 확인
 - TradeService: get_summary() — 포지션 + 성과 + 최근 거래 통합 반환 확인
 - 필터 조합: bot_id + strategy_id + symbol + 기간 동시 필터링 확인
