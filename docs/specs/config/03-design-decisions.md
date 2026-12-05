@@ -275,6 +275,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 |--------|----------|--------|------|
 | `initialize` | — | None | 스키마 생성 |
 | `get` | key: str, default: Any = None | Any | 동적 설정 값 조회 (JSON 역직렬화). default가 None이고 키 미존재 시 ConfigError |
+| `read` | key: str | StoredValue | 저장값을 세 갈래로 조회: 행 없음 `absent`, 값 `value`(`value` 필드에 값), JSON으로 해석할 수 없거나 비유한 수가 든 값 `unreadable`. 조회 자체의 오류는 그대로 낸다 |
 | `set` | key: str, value: Any, category: str, changed_by: str = "system" | None | 동적 설정 값 변경 + ConfigChangedEvent 발행. changed_by로 변경 주체 기록 |
 | `delete` | key: str | bool | 동적 설정 삭제. 삭제 성공 시 True, 미존재 시 False |
 | `get_all` | — | list[dict[str, Any]] | 모든 동적 설정 조회 (key, value, category, updated_at) |

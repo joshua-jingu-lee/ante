@@ -226,12 +226,16 @@ class RuleEngineManager:
         message = "전략 룰을 로드하지 못해 주문 차단: account=%s, cause=%s"
         key = strategy_rules_config_key(engine.account_id)
         try:
-            value = await dynamic_config.get(key, default=_ABSENT)
+            stored = await dynamic_config.read(key)
         except Exception:
             logger.error(message, engine.account_id, "read_error", exc_info=True)
             return "read_error"
-        if value is _ABSENT:
+        if stored.state == "absent":
             return None
+        if stored.state == "unreadable":
+            logger.error(message, engine.account_id, "read_error:unreadable")
+            return "read_error"
+        value = stored.value
         if not isinstance(value, dict):
             logger.error(message, engine.account_id, f"not_dict:{type(value).__name__}")
             return "not_dict"

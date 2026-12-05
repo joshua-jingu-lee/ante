@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import weakref
 from collections.abc import Callable
 from typing import Any
 
-from ante.config.exceptions import ConfigError
 from ante.eventbus.events import NotificationEvent
 
 logger = logging.getLogger(__name__)
@@ -17,8 +15,6 @@ logger = logging.getLogger(__name__)
 _ACCOUNT_RULES_KEY_PREFIX = "accounts."
 _ACCOUNT_RULES_KEY_SUFFIX = ".rules"
 _STRATEGY_RULES_KEY_SUFFIX = ".strategy_rules"
-_ABSENT = object()
-_UNREADABLE = object()
 RULE_ITEM_KEYS: frozenset[str] = frozenset({"type", "id", "enabled"})
 _ACCOUNT_LOCKS: weakref.WeakKeyDictionary[Any, dict[str, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
@@ -384,18 +380,17 @@ async def store_strategy_rule_config(
     key = strategy_rules_config_key(account_id)
     locks = _STRATEGY_LOCKS.setdefault(dynamic_config, {})
     async with locks.setdefault(key, asyncio.Lock()):
-        try:
-            stored = await dynamic_config.get(key, default=_ABSENT)
-        except (ConfigError, json.JSONDecodeError):
-            stored = _UNREADABLE
+        stored = await dynamic_config.read(key)
         current: dict[str, Any] = {}
         dropped: list[str] = []
-        if isinstance(stored, dict):
-            current, dropped = _drop_unbuildable_strategy_items(stored, build_rules)
-        elif stored is _UNREADABLE:
+        if stored.state == "unreadable":
             dropped = ["value=unreadable"]
-        elif stored is not _ABSENT:
-            dropped = [f"value={type(stored).__name__}"]
+        elif isinstance(stored.value, dict):
+            current, dropped = _drop_unbuildable_strategy_items(
+                stored.value, build_rules
+            )
+        elif stored.state == "value":
+            dropped = [f"value={type(stored.value).__name__}"]
         current[strategy_id] = rules
         build_strategy_rules(current)
         await dynamic_config.set(

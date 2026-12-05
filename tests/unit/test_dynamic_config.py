@@ -843,3 +843,33 @@ class TestValidateValueTupleFinite:
         assert not ok
         # NaN != NaN 이므로 math.isnan 으로 확인.
         assert _is_nan_float(bad)
+
+
+class TestRead:
+    """read는 없음·값·해석할 수 없음의 세 갈래로 돌려주고 조회 오류는 그대로 낸다."""
+
+    async def test_absent(self, service):
+        result = await service.read("x.y")
+        assert (result.state, result.value) == ("absent", None)
+
+    async def test_value(self, service):
+        await service.set("x.y", {"a": [1]}, category="c")
+        result = await service.read("x.y")
+        assert (result.state, result.value) == ("value", {"a": [1]})
+
+    @pytest.mark.parametrize("raw", ["{bad", '{"v": NaN}'])
+    async def test_unreadable(self, service, db, raw):
+        await db.execute(
+            "INSERT INTO dynamic_config (key, value, category) VALUES (?, ?, ?)",
+            ("x.y", raw, "c"),
+        )
+        result = await service.read("x.y")
+        assert (result.state, result.value) == ("unreadable", None)
+
+    async def test_query_error_propagates(self, service, monkeypatch):
+        async def _fail(*args, **kwargs):
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(service._db, "fetch_one", _fail)
+        with pytest.raises(RuntimeError, match="database is locked"):
+            await service.read("x.y")

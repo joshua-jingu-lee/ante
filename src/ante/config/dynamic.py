@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
 
 from ante.config.exceptions import ConfigError, ConfigValidationError
 
@@ -109,6 +110,14 @@ CREATE INDEX IF NOT EXISTS idx_config_history_changed_at
 """
 
 
+@dataclass(frozen=True)
+class StoredValue:
+    """``read``의 결과. ``state``가 ``"value"``일 때만 ``value``가 저장값이다."""
+
+    state: Literal["absent", "value", "unreadable"]
+    value: Any = None
+
+
 class DynamicConfigService:
     """동적 설정 CRUD + 변경 알림.
 
@@ -140,6 +149,19 @@ class DynamicConfigService:
                 return default
             raise ConfigError(f"Dynamic config not found: {key}")
         return _ensure_loaded_value_finite(key, json.loads(row["value"]))
+
+    async def read(self, key: str) -> StoredValue:
+        """저장값을 없음·값·해석 불가로 읽는다. 조회 자체의 오류는 그대로 낸다."""
+        row = await self._db.fetch_one(
+            "SELECT value FROM dynamic_config WHERE key = ?", (key,)
+        )
+        if row is None:
+            return StoredValue("absent")
+        try:
+            value = _ensure_loaded_value_finite(key, json.loads(row["value"]))
+        except (ConfigError, json.JSONDecodeError):
+            return StoredValue("unreadable")
+        return StoredValue("value", value)
 
     async def set(
         self, key: str, value: Any, category: str, changed_by: str = "system"

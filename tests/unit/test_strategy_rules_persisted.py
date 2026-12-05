@@ -790,17 +790,17 @@ async def test_store_read_error_fails_without_writing(
     before = await _raw(s)
     engine = s.rule_engine_manager.get("test")
     loaded = dict(engine._strategy_rules)
-    original = s.dynamic_config.get
+    original = s.dynamic_config.read
 
     failures: list[str] = []
 
-    async def _failing(key: str, *args: Any, **kwargs: Any) -> Any:
+    async def _failing(key: str) -> Any:
         if key == KEY and not failures:
             failures.append(key)
             raise RuntimeError("database is locked")
-        return await original(key, *args, **kwargs)
+        return await original(key)
 
-    monkeypatch.setattr(s.dynamic_config, "get", _failing)
+    monkeypatch.setattr(s.dynamic_config, "read", _failing)
     stored = await _approve(s, BLOCK)
 
     assert failures == [KEY]
