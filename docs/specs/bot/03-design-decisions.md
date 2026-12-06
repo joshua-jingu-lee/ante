@@ -16,6 +16,8 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 **RUNNING 이탈과 잠금을 기다리던 작업**: 봇이 RUNNING을 떠나면(정지, ERROR, 삭제, 계좌 정지) `_signal_lock`을 기다리던 외부 시그널은 잠금을 얻은 뒤 버려지고 `on_data`가 불리지 않는다. 시그널이 봇의 핸들러(`on_external_signal`)에 들어온 뒤 봇이 다시 시작됐으면(재개, `assign_strategy`, 자동 재시작) 상태가 RUNNING이어도 버려진다. `start()`는 봇을 RUNNING으로 바꿀 때마다 세대 번호를 올린다. 외부 시그널은 봇의 핸들러에 들어올 때, 실행 루프는 시작할 때의 세대를 적어 둔다. 이전 세대의 실행 루프는 간격 대기에서 깨어나거나 잠금을 얻었을 때 스텝을 실행하지 않고 끝난다. 이렇게 끝날 때와 이전 세대의 루프가 예외로 끝날 때에는 봇의 상태와 실행 태스크를 바꾸지 않고 이벤트도 발행하지 않는다(예외는 경고 로그로만 남긴다). 옛 실행 루프에 대한 이 서술은 루프가 끝나는 지점만 다룬다.
 
+**정지 중의 시작 (#2921)**: STOPPING인 봇은 시작·재개를 받지 않는다. `start()`는 지금 상태에서 RUNNING으로 가는 전이를 상태 전이표가 허용하지 않으면(STOPPING·DELETED) 전략 인스턴스를 만들거나 세대 번호를 올리거나 주문을 다시 열기 전에 `BotStateConflict`로 거부한다. 메시지는 다른 거부된 전이와 같다. 그래서 `start_bot`(IPC `bot.start`의 응답은 `BOT_STATE_CONFLICT`)과 `assign_strategy`의 재시작(결재의 실행 실패로 남는다)이 STOPPING인 봇을 시작하지 않는다. 정지가 끝난 뒤(STOPPED)의 시작은 받는다. 알려진 한계: 정지가 도중에 끊겨 STOPPING에 남는 봇은 시작·재개로 되살릴 수 없다 — 삭제나 서버 재시작(복원은 `created`)으로 풀린다. 일반적인 예외로는 그 상태에 닿지 않는다(정지는 실행 루프의 취소를 삼키고, `on_stop`의 예외는 상태를 STOPPED로 바꾼 뒤에 올린다). 계좌 정지는 그런 봇의 스탑 주문을 만료시키고 열린 주문을 취소한다. 삭제는 STOPPING인 봇의 주문 취소와 스탑 주문 만료를 건너뛴다.
+
 **정지 뒤의 주문**: `stop()`이 불리면, 그리고 실행 루프가 예외나 연속 시간 초과로 봇을 ERROR로 바꾸면 그 봇의 주문이 닫힌다. 주문은 다음 `start()`에서만 다시 열린다. 주문이 닫힌 뒤에는 `on_step`과 `on_data`가 돌려준 시그널을 `OrderRequestEvent`로 발행하지 않는다. 시그널마다 발행 직전에 확인하므로, 실행 중이던 콜백이 돌려준 시그널과 같은 목록에서 아직 발행되지 않은 시그널이 모두 버려진다. 콜백이 시작된 뒤 봇이 다시 시작됐으면(세대 번호가 다르면) 새 세대에서 주문이 열려 있어도 그 콜백의 시그널은 버려진다. 버린 건수는 경고 로그로만 남는다. 실행 루프가 한 스텝의 시그널을 발행한 뒤 세대가 바뀌었으면, 그 옛 루프는 대기 액션을 발행하지 않고 `BotStepCompletedEvent`도 내지 않고 끝난다. 실행 루프가 예외로 끝날 때 봇의 정지가 이미 끝났으면(STOPPED·DELETED) 상태를 ERROR로 바꾸지 않고 `BotErrorEvent`와 실패의 `BotStepCompletedEvent`도 발행하지 않는다(예외는 경고 로그로만 남긴다). 그래서 정지된 봇이 이 경로로 자동 재시작되지 않는다. 다음은 이 규칙의 대상이 아니다: 체결 통보로 불린 `on_fill`의 후속 주문, 남은 스탑 주문의 트리거가 내는 주문 요청(ERROR 전이 뒤의 스탑 주문과, 아래 정리가 끝난 뒤 `on_fill` 후속으로 등록된 스탑 주문), 청산을 동반한 삭제의 청산 주문, 취소·정정 액션, 주문이 닫히기 전에 이미 발행된 `OrderRequestEvent`.
 
 **정지 때의 미체결 주문 (#3049)**: `BotManager`가 `BotStoppedEvent`를 받아 그 봇의 활성 스탑 주문을 만료시키고 미체결 주문에 취소를 요청한다. 그래서 정리는 봇이 STOPPED가 된 뒤에 일어난다. 정지 종류별 처리는 다음과 같다.
@@ -121,7 +123,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | 메서드명 | 파라미터 | 반환값 | 설명 |
 |----------|----------|--------|------|
 | `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
-| `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출 |
+| `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출. RUNNING이거나 STOPPING이면 `BotStateConflict`(IPC `BOT_STATE_CONFLICT`) — 정지가 끝난 뒤의 시작은 받는다(「정지 중의 시작」) |
 | `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
 | `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. BotConfig는 frozen dataclass이므로 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
 
@@ -130,12 +132,12 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | `stop_all` | — | `None` | 모든 실행 중 봇 중지 + 재시작 태스크 취소. 미체결 주문을 취소하지 않는다. 시스템 셧다운 시 호출 |
 | `list_bots` | — | `list[dict[str, Any]]` | 봇 목록 조회 |
 | `get_bot` | `bot_id: str` | `Bot \| None` | 봇 조회. 없으면 None |
-| `rotate_signal_key` | `bot_id: str` | `str` | 기존 시그널 키 폐기 + 새 키 발급. DB rotate 커밋 직후 해당 봇의 활성 시그널 채널을 teardown한다 — **커밋 후 NEW signal은 admit되지 않으며, 옛 키로 이미 진입한 in-flight signal은 최대 1개까지 정상 완료**(in-flight abort 아님). enforcement 메커니즘은 아래 `### 채널 teardown enforcement (#2334)` 참조. 구현 PR 머지 후 적용(동기 버그 #2333 unblock) |
+| `rotate_signal_key` | `bot_id: str` | `str` | 기존 시그널 키 폐기 + 새 키 발급. DB rotate 커밋 직후 해당 봇의 활성 시그널 채널을 teardown한다 — **커밋 후 NEW signal은 admit되지 않으며, 옛 키로 이미 진입한 in-flight signal은 최대 1개까지 정상 완료**(in-flight abort 아님). enforcement 메커니즘은 아래 `### 채널 teardown enforcement (#2334)` 참조. 구현 PR 머지 후 적용(동기 버그 #2333 unblock). 같은 봇의 삭제가 진행 중이면 `BotNotFoundError`(`BOT_NOT_FOUND`)로 거부하고 키를 쓰지 않는다 — 봇을 찾은 직후와 키를 저장하기 직전에 본다(`delete_bot`의 겹친 삭제 거부와 같은 기준, #2921). 끝나지 않은 삭제의 봇은 이 규칙 전과 같다. 알려진 한계: 삭제의 키 폐기는 옛 키가 있을 때만 재발급의 쓰기 뒤로 줄 세워진다 — 키가 없는 봇의 재발급과 삭제가 겹치면 새 키가 남을 수 있다 |
 | `get_signal_key` | `bot_id: str` | `str \| None` | 봇의 시그널 키 조회. `accepts_external_signals=False`이면 `None` |
 | `get_restart_count` | `bot_id: str` | `int` | 봇의 현재 재시작 시도 횟수 |
 | `assign_strategy` | `bot_id: str, strategy_id: str` | `None` | 봇에 전략 배정. RUNNING이면 중지→전략 교체→재시작. STOPPED/CREATED/ERROR이면 전략 ID와 실행 코드만 교체(아래 「전략 교체」). STOPPING이면 `BotError` 발생 |
 | `change_strategy` | `bot_id: str, strategy_id: str` | `None` | 중지 상태 봇의 전략 ID와 실행 코드 교체(아래 「전략 교체」). RUNNING·STOPPING이면 `BotError` 발생 |
-| `resume_bot` | `bot_id: str` | `None` | STOPPED/ERROR 상태 봇 재시작. 에러 카운터 리셋 후 `start()` 호출. RUNNING이면 `BotError` 발생 |
+| `resume_bot` | `bot_id: str` | `None` | STOPPED/ERROR 상태 봇 재시작. 에러 카운터 리셋 후 `start()` 호출. RUNNING이면 `BotError` 발생. STOPPING이면 `BotStateConflict`(「정지 중의 시작」), CREATED면 `BotError` — 둘 다 메시지는 「재개할 수 없는 상태입니다」 |
 | `load_from_db` | — | `int` | DB에서 봇 설정을 읽어 메모리에 로드. deleted 제외. 반환값은 로드된 봇 수 |
 | `restore_bots` | — | `int` | 서버 부팅 때 DB의 봇을 메모리에 복원(아래 「부팅 복원」). 반환값은 복원된 봇 수 |
 

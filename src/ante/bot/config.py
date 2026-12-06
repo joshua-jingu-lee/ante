@@ -31,7 +31,6 @@ BOT_STATUS_TRANSITIONS: dict[BotStatus, set[BotStatus]] = {
         BotStatus.DELETED,
     },
     BotStatus.STOPPING: {
-        BotStatus.RUNNING,
         BotStatus.STOPPED,
         BotStatus.ERROR,
         BotStatus.DELETED,
