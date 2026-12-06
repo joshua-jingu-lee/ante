@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from ante.account.errors import AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.bot import BotConfig, BotManager, BotStatus
 from ante.bot.exceptions import (
@@ -27,7 +28,7 @@ from ante.bot.exceptions import (
 from ante.bot.signal_key import SignalKeyManager
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import BotStartedEvent, OrderRequestEvent
+from ante.eventbus.events import BotStartedEvent, BotStoppedEvent, OrderRequestEvent
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -1142,3 +1143,35 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
             await manager.start_bot("bot1")
         assert started == []
         assert manager.get_bot("bot1") is bot
+
+
+class TestAssignRacingAccountSuspend:
+    """배정의 정지 도중 계좌가 정지되면 배정은 봇을 다시 시작하지 않는다 (#3369)."""
+
+    async def test_assign_does_not_restart_on_suspended_account(
+        self, manager, ctx, db, orders, eventbus, strategies, account_service
+    ):
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        stopped = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _hold_stop(event):
+            stopped.set()
+            await release.wait()
+
+        eventbus.subscribe(BotStoppedEvent, _hold_stop)
+        assign = asyncio.create_task(manager.assign_strategy("bot1", b))
+        await asyncio.wait_for(stopped.wait(), timeout=5.0)
+
+        await account_service.suspend("acc-test", reason="test", suspended_by="test")
+        started = _started_events(eventbus)
+        release.set()
+        done, _ = await asyncio.wait([assign], timeout=5.0)
+
+        assert assign in done
+        assert isinstance(assign.exception(), AccountSuspendedError)
+        assert bot.status == BotStatus.STOPPED
+        _assert_bound(bot, b, "strat_b")
+        assert await _db_strategy_ids(db) == (b, b)
+        assert started == []
