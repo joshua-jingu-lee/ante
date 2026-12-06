@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ante.account.errors import AccountDeletedError
+from ante.account.errors import AccountDeletedError, AccountSuspendedError
 from ante.account.models import AccountStatus
 from ante.account.scoping import require_account_id
 from ante.bot.bot import Bot, _transition_status
@@ -738,6 +738,7 @@ class BotManager:
         if was_running:
             self._require_registered(bot)
             self._refuse_unfinished_delete(bot)
+            await self._refuse_suspended_account(bot)
             await bot.start()
 
         logger.info(
@@ -785,6 +786,7 @@ class BotManager:
             )
             raise rejection(f"재개할 수 없는 상태입니다: {bot_id} (현재: {bot.status})")
 
+        await self._refuse_suspended_account(bot)
         self._restart_counts.pop(bot_id, None)
         bot.error_message = None
 
@@ -808,7 +810,19 @@ class BotManager:
                 f"이미 실행 중인 봇입니다: {bot_id} (상태: {bot.status.value})"
             )
         self._refuse_unfinished_delete(bot)
+        await self._refuse_suspended_account(bot)
         await bot.start()
+
+    async def _refuse_suspended_account(self, bot: Bot) -> None:
+        """계좌 서비스가 있고 봇의 계좌가 정지면 ``AccountSuspendedError``."""
+        if self._account_service is None:
+            return
+        account = await self._account_service.get(bot.config.account_id)
+        if account.status == AccountStatus.SUSPENDED:
+            raise AccountSuspendedError(
+                f"정지된 계좌 '{bot.config.account_id}'의 봇은 시작할 수 없습니다: "
+                f"{bot.bot_id}"
+            )
 
     async def stop_bot(
         self, bot_id: str, *, suppress_notification: bool = False
