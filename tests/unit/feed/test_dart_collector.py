@@ -771,8 +771,8 @@ class TestDailyLatestQuarter:
     수정 전 ``feed run daily``는 ``collect()``를 daily 구분 없이 호출해
     ``_resolve_year_range``로 backfill_since(예 2015)부터 전 분기를 순회했다
     (사실상 DART backfill 동작). daily=True는 today(KST) 기준 최신 collectable
-    분기 1개만 ``_fetch_quarter``하고, checkpoint/SKIP_EMPTY/HALT 로직(#2028/
-    #2054)은 backfill 경로와 동일하게 보존한다.
+    분기 1개만 ``_fetch_quarter``하고, SKIP_EMPTY/HALT 판정(#2028/#2054)은 backfill
+    경로와 같다. #2844 이후 daily는 진행 기록을 읽지도 쓰지도 않는다.
     """
 
     async def test_daily_collects_only_latest_quarter_ignoring_backfill_since(
@@ -1563,10 +1563,9 @@ class TestDartStoreMergeFailureBlocksCheckpoint:
     ) -> None:
         """daily 경로: 최신 분기 merge 실패 → checkpoint 미전진(QuarterStatus OK).
 
-        ``_collect_latest_quarter`` 도 backfill과 동일하게 store_merge_failed를
-        게이트한다. today=2026-05-29 → 최신 2026-Q1(period_end 3/31, 파티션
-        2026-03). 그 파티션을 결합-불가로 배치해 merge 실패를 유발하면 checkpoint
-        미전진.
+        #2844 이후 ``_collect_latest_quarter`` 는 진행 기록을 쓰지 않는다 — merge
+        실패여도 기록은 없다. today=2026-05-29 → 최신 2026-Q1(period_end 3/31, 파티션
+        2026-03). 그 파티션을 결합-불가로 배치해 merge 실패를 유발한다.
         """
         import ante.feed.pipeline.dart_collector as dc
 
