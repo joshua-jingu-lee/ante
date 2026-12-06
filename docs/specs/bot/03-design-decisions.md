@@ -278,10 +278,13 @@ create_bot(config)
   ↓
 [운영 중]
   → rotate_signal_key(bot_id) — 키 갱신 (커밋 후 NEW signal 미admit; in-flight at-most-one 완료, abort 아님 — ↓ 채널 teardown enforcement)
+  → assign_strategy / change_strategy / update_bot(strategy_id) — 새 전략이 받지 않으면 signal_key 폐기, 받으면 그대로 (발급 없음 — ↓ 전략 교체와 시그널 키)
   ↓
 remove_bot(bot_id)
   → signal_key 폐기
 ```
+
+**전략 교체와 시그널 키 (#2873)**: `assign_strategy`·`change_strategy`·`update_bot`(`strategy_id` 변경)은 새로 묶은 전략 클래스의 `meta.accepts_external_signals`가 참이 아니면(`meta`나 그 속성이 없어도) 그 봇의 시그널 키를 폐기한다 — `create_bot`·`rotate_signal_key`와 같은 판정이다. 받는 전략으로 바꿀 때는 키를 발급하지도 지우지도 않는다. 키가 없는 봇은 `rotate_signal_key`(CLI `bot signal-key --rotate`)로 키를 받는다. 폐기는 교체의 저장이 끝난 뒤에 한다 — `update_bot`은 예산 갱신까지 끝난 뒤, `assign_strategy`는 재시작 단계의 뒤이고 재시작이 거부되거나 실패해도 폐기한다. 그래서 저장이나 예산 갱신이 실패해 되돌린 교체는 키를 그대로 둔다. 폐기가 실패하면 그 예외를 올린다. 이때 봇은 새 전략에 묶인 채(DB 포함, 배정의 재시작이 성공했으면 실행 중) 남고 키도 남는다 — 남은 키는 `signal.connect` 핸드셰이크가 봇의 전략이 외부 시그널을 받는지 다시 보므로 연결에 쓰이지 않는다. `assign_strategy`의 재시작이 이미 예외로 끝났으면 재시작의 예외를 올리고, 폐기의 실패는 경고 로그로만 남긴다(키의 값은 찍지 않는다). 교체 도중 같은 봇의 삭제가 시작됐으면 폐기를 건너뛴다(삭제가 폐기한다). 이 폐기는 시그널 채널을 끊지 않는다 — `change_strategy`·`update_bot`은 실행 중인 봇을 거부하고 `assign_strategy`는 먼저 봇을 중지해 채널이 `bot_stopped`로 끊긴다. 교체의 응답·결재의 실행 결과·이벤트에 더하는 것은 없다. 알려진 한계: 이 규칙 전에 받지 않는 전략으로 바뀐 봇에는 옛 키가 남아 있어, 받는 전략으로 다시 바꾸면 그 키가 다시 통한다 — 받는 전략으로 바꾼 뒤 `bot signal-key --rotate`로 옛 키를 대체하거나, 받지 않는 전략으로 한 번 더 바꿔 폐기한다. 교체와 겹친 삭제가 키 폐기 앞에서 실패해도 받지 않는 전략의 봇에 키가 남을 수 있다(같은 대처).
 
 **시그널 키 SQLite 스키마**:
 테이블 정의: [`signal_keys`](../../architecture/generated/db-schema.md#signal_keys) (코드의 DDL에서 생성된다).
