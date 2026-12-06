@@ -879,7 +879,7 @@ class TestDailyLatestQuarter:
         """(e-1) daily 최신 분기 빈 응답(미공시) → SKIP_EMPTY: 미전진(checkpoint None).
 
         분기종료 직후·공시 전 빈 응답은 SKIP_EMPTY로 처리해 checkpoint를
-        전진시키지 않는다(#2028 보존). 다음 daily run에서 재시도된다.
+        전진시키지 않는다(#2028 보존). daily는 진행 기록을 읽지도 쓰지도 않는다.
         """
         import ante.feed.pipeline.dart_collector as dc
 
@@ -1604,7 +1604,7 @@ class TestDartStoreMergeFailureBlocksCheckpoint:
         # storable_rows>0이라 QuarterStatus는 OK → stored_ok=True(의미 무변경).
         assert stored_ok is True
         assert syms == {"005930"}
-        # store_merge 게이트로 checkpoint는 전진하지 않는다(다음 daily run 재시도).
+        # daily는 진행 기록을 쓰지 않는다 — 병합 실패는 store 경고로 드러난다.
         assert checkpoint.get_last_date() is None
         # collector는 store_merge를 warns에 넣지 않고 store 버퍼에 남긴다.
         assert all(w.get("type") != "store_merge" for w in warns)
