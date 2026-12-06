@@ -103,12 +103,10 @@ class DARTCollector:
         """DART 재무제표를 분기별로 수집한다.
 
         Args:
-            daily: ``True``면 daily-incremental 모드로, ``backfill_since`` 범위를
-                순회하지 않고 **최신 collectable 분기 1개만** 수집한다.
-                spec 07-execution-modes의 Daily Incremental("날짜 1개")에 대응하는
-                DART daily-equivalent다. DART는 분기 단위 공시이므로 daily 실행은
-                "오늘 기준 가장 최근에 공시 가능한 분기"만 확인한다. ``False``(기본,
-                backfill 모드)면 ``_resolve_year_range``의 전 분기를 순회한다.
+            daily: ``True``면 spec 07 Daily Incremental에 대응해 오늘 기준 가장
+                최근에 공시 가능한 분기 1개만 매번 다시 받으며, 진행 기록
+                ``checkpoint``를 읽지도 쓰지도 않는다. ``False``(기본, backfill
+                모드)면 ``_resolve_year_range``의 전 분기를 순회한다.
         """
         corp_code_map = await self._load_corp_codes(feed_dir)
         if not corp_code_map:
@@ -124,16 +122,11 @@ class DARTCollector:
             ]
             return 0, False, set(), warns
 
+        if daily:
+            return await self._collect_latest_quarter(corp_code_map, store)
+
         last_checkpoint = checkpoint.get_last_date()
         last_checkpoint = self._migrate_checkpoint_key(last_checkpoint)
-
-        if daily:
-            return await self._collect_latest_quarter(
-                corp_code_map,
-                store,
-                checkpoint,
-                last_checkpoint,
-            )
 
         start_year, end_year = self._resolve_year_range(config)
         return await self._collect_quarters(
@@ -261,10 +254,8 @@ class DARTCollector:
         self,
         corp_code_map: dict[str, str],
         store: ParquetStore,
-        checkpoint: Checkpoint,
-        last_checkpoint: str | None,
     ) -> tuple[int, bool, set[str], list[dict[str, Any]]]:
-        """daily 모드: 최신 collectable 분기 1개만 수집한다."""
+        """daily 모드: 최신 collectable 분기 1개를 진행 기록 없이 매번 다시 받는다."""
         corp_codes_list = list(corp_code_map.keys())
         warns: list[dict[str, Any]] = []
 
@@ -277,15 +268,7 @@ class DARTCollector:
         year, reprt_code = latest
         quarter_key = f"{year}-{REPRT_TO_QUARTER[reprt_code]}"
 
-        if last_checkpoint and quarter_key <= last_checkpoint:
-            logger.info(
-                "DART daily: 최신 분기 %s 이미 수집됨(checkpoint=%s), skip",
-                quarter_key,
-                last_checkpoint,
-            )
-            return 0, False, set(), warns
-
-        written, syms, status, store_merge_failed = await self._fetch_quarter(
+        written, syms, status, _store_merge_failed = await self._fetch_quarter(
             corp_codes_list,
             corp_code_map,
             store,
@@ -294,8 +277,6 @@ class DARTCollector:
             warns,
         )
         stored_ok = status is QuarterStatus.OK
-        if stored_ok and not store_merge_failed:
-            checkpoint.save(quarter_key)
 
         logger.info(
             "DART daily 수집 완료: quarter=%s symbols=%d rows=%d status=%s",
