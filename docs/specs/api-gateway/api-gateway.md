@@ -13,10 +13,9 @@ API 호출을 최적화하고 안정적인 거래 실행을 보장한다.
 Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService를 통해 계좌별 BrokerAdapter를 라우팅**한다. 모든 주문·조회 요청은 `account_id`를 기반으로 올바른 브로커 인스턴스를 선택한다.
 
 **주요 기능**:
-- **Rate Limiter**: 계좌(어댑터)별 호출 제한 준수 (KIS: 분당 20회 실전, 초당 5회 모의)
-- **Request Queue**: 복수 봇의 요청을 중앙 큐에서 스케줄링
+- **Rate Limiter**: 계좌마다 하나의 공통 상한(기본 60초 창에 20회, 증권사·실전·모의를 가리지 않는다). 증권사별 한도는 브로커 어댑터가 따로 지킨다([07](../broker-adapter/07-kis-base-adapter.md))
 - **Response Cache**: 계좌별 네임스페이스로 동일 데이터 요청 중복 호출 방지 (시세 데이터 등)
-- **요청 우선순위**: 주문 > 잔고 조회 > 시세 조회 순서
+- 주문과 조회는 계좌의 한도 앞에서 도착 순으로 같은 줄을 선다(우선순위 없음)
 - **계좌별 라우팅**: `account_id` 기반 BrokerAdapter 선택
 
 ## 설계 결정
@@ -25,7 +24,7 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 
 > 소스: [`src/ante/gateway/rate_limiter.py`](../../../src/ante/gateway/rate_limiter.py)
 
-슬라이딩 윈도우 기반 토큰 버킷 방식. `asyncio.Lock`으로 복수 봇의 동시 요청을 직렬화한다. **계좌(어댑터) 단위로 독립 인스턴스를 유지**하여, KIS 국내와 해외 등 서로 다른 rate limit 정책을 안전하게 분리한다.
+슬라이딩 윈도우 방식. `asyncio.Lock`으로 복수 봇의 동시 요청을 직렬화한다. 계좌마다 독립 인스턴스를 두되 설정은 모든 계좌에 같다(`rate_config`, 서버는 기본값을 쓴다). 캐시에 맞은 조회는 한도를 쓰지 않는다. 게이트웨이를 거치지 않는 호출(자금 동기화·체결 폴링·대사·자동 복구·종목 동기화·IPC `broker.*`·데몬 없이 도는 CLI의 직접 연결 등)은 어댑터의 한도만 지난다.
 
 | 클래스 | 메서드 | 설명 |
 |--------|--------|------|
@@ -37,20 +36,21 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 ```python
 def _get_rate_limiter(self, account_id: str) -> RateLimiter:
     if account_id not in self._rate_limiters:
-        broker = self._account_service.get_broker(account_id)
-        self._rate_limiters[account_id] = broker.rate_limiter
+        self._rate_limiters[account_id] = RateLimiter(self._default_rate_config)
     return self._rate_limiters[account_id]
 ```
 
 **근거**:
 - 슬라이딩 윈도우 방식으로 정확한 rate limit 준수
 - asyncio.Lock으로 복수 봇의 동시 요청 직렬화
-- KIS 실전(분당 20회)과 모의(초당 5회)에 동일 로직 적용
-- 계좌별 독립 rate limiter로 서로 다른 증권사/시장의 제한 정책 분리
+- 한 계좌의 호출 폭주가 다른 계좌를 막지 않는다
+- 증권사별 한도는 어댑터가 소유한다(게이트웨이의 한도는 증권사·거래 모드를 보지 않는다)
 
 ### Request Queue — 우선순위 기반 요청 스케줄링
 
 > 소스: [`src/ante/gateway/queue.py`](../../../src/ante/gateway/queue.py)
+
+`APIGateway`는 이 큐를 쓰지 않는다(내보내기만 한다).
 
 `asyncio.PriorityQueue` 기반. 동일 우선순위 시 FIFO 보장.
 
@@ -120,7 +120,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 **생성자 파라미터**:
 - `account_service: AccountService` — 계좌 서비스 (계좌별 BrokerAdapter 조회)
 - `eventbus: EventBus` — 이벤트 버스
-- `rate_config: RateLimitConfig | None` — rate limit 설정 (기본: max_requests=20, window_seconds=60)
+- `rate_config: RateLimitConfig | None` — rate limit 설정 (기본: max_requests=20, window_seconds=60). 모든 계좌에 같이 쓴다
 - `stop_order_manager: Any | None` — 스탑 주문 매니저 (선택)
 
 **브로커 라우팅**:
