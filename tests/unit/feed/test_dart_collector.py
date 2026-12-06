@@ -818,18 +818,20 @@ class TestDailyLatestQuarter:
         assert rows > 0
         assert syms == {"005930"}
         assert warns == []
-        # 최신 분기 성공 → checkpoint가 2026-Q1로 전진.
-        assert checkpoint.get_last_date() == "2026-Q1"
+        # #2844: daily는 진행 기록을 쓰지 않는다 — 최신 분기 성공이어도 기록 없음.
+        assert not checkpoint.file_path.exists()
+        assert checkpoint.get_last_date() is None
 
-    async def test_daily_latest_quarter_already_done_zero_fetch(
+    async def test_daily_refetches_latest_quarter_even_if_checkpoint_has_it(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """(b) daily=True + 최신 분기 checkpoint done → 0 fetch(skip).
+        """(b) #2844: 기록이 이미 최신 분기여도 daily는 최신 분기 1개를 다시 받는다.
 
-        today=2026-05-29 → 최신 collectable = 2026-Q1. checkpoint가 이미 2026-Q1이면
-        재수집하지 않는다(fetch 0회).
+        today=2026-05-29 → 최신 collectable = 2026-Q1. 예전의 「이미 받았으면 요청하지
+        않는다」(요청 절약)는 #2844 결정에 따라 버린다 — daily는 기록을 읽지 않는다.
+        기록 파일은 바이트 그대로 남는다(쓰지도 않는다).
         """
         import ante.feed.pipeline.dart_collector as dc
 
@@ -839,13 +841,20 @@ class TestDailyLatestQuarter:
         feed_dir.mkdir()
         store = ParquetStore(base_path=tmp_path / "data")
         checkpoint = Checkpoint(feed_dir, "dart", "fundamental")
-        checkpoint.save("2026-Q1")  # 최신 분기 이미 완료
+        checkpoint.save("2026-Q1")
+        before = checkpoint.file_path.read_bytes()
 
-        source = _ScriptedDARTSource({"00126380": "005930"}, {})
-        collector = DARTCollector(source=source)
+        behaviors: dict[tuple[str, str], object] = {
+            ("2026", "11013"): [_raw_item("2026", "11013")],
+        }
+        source = _ScriptedDARTSource({"00126380": "005930"}, behaviors)
+        normalizer = _ScriptedNormalizer(
+            {("2026", "11013"): _stored_df_quarter("2026", 3)}
+        )
+        collector = DARTCollector(source=source, normalizer=normalizer)
 
         config = {"schedule": {"backfill_since": "2015-01-01"}}
-        rows, _stored_ok, syms, warns = await collector.collect(
+        rows, stored_ok, syms, warns = await collector.collect(
             data_path=tmp_path / "data",
             feed_dir=feed_dir,
             checkpoint=checkpoint,
@@ -854,12 +863,13 @@ class TestDailyLatestQuarter:
             daily=True,
         )
 
-        assert source.fetched == []  # fetch 0회
-        assert rows == 0
-        assert syms == set()
+        assert source.fetched == [("2026", "11013")]
+        assert rows == 1
+        assert stored_ok is True
+        assert syms == {"005930"}
         assert warns == []
-        # checkpoint는 변하지 않음(이미 최신).
         assert checkpoint.get_last_date() == "2026-Q1"
+        assert checkpoint.file_path.read_bytes() == before
 
     async def test_daily_latest_quarter_empty_response_skip_empty(
         self,
@@ -1601,12 +1611,13 @@ class TestDartStoreMergeFailureBlocksCheckpoint:
         assert all(w.get("type") != "store_merge" for w in warns)
         assert store.pending_merge_failure_count() >= 1
 
-    async def test_daily_clean_recollect_quarter_still_advances(
+    async def test_daily_clean_recollect_quarter_ok_without_checkpoint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """회귀 가드: daily 재수집(net_delta=0, store_merge 없음)은 전진.
+        """회귀 가드: daily 재수집(net_delta=0, store_merge 없음)은 실패로 보지 않는다.
 
-        #1993 무회귀.
+        #1993 무회귀(저장 성공·병합 경고 없음). #2844: daily는 매번 최신 분기를 다시
+        받고 진행 기록은 쓰지 않는다 — 두 번 모두 요청하고 기록 파일은 생기지 않는다.
         """
         import ante.feed.pipeline.dart_collector as dc
 
@@ -1625,9 +1636,8 @@ class TestDartStoreMergeFailureBlocksCheckpoint:
         collector = DARTCollector(source=source, normalizer=normalizer)
         config = {"schedule": {"backfill_since": "2015-01-01"}}
 
-        # 1차: 정상 저장 → 2026-Q1 전진.
         checkpoint = Checkpoint(feed_dir, "dart", "fundamental")
-        await collector.collect(
+        rows1, stored_ok1, _syms1, _warns1 = await collector.collect(
             data_path=tmp_path / "data",
             feed_dir=feed_dir,
             checkpoint=checkpoint,
@@ -1635,22 +1645,25 @@ class TestDartStoreMergeFailureBlocksCheckpoint:
             store=store,
             daily=True,
         )
-        assert checkpoint.get_last_date() == "2026-Q1"
+        assert rows1 == 1
+        assert stored_ok1 is True
+        assert not checkpoint.file_path.exists()
 
-        # 2차(fresh checkpoint): 재수집 net_delta=0, store_merge 없음 → 전진.
-        checkpoint2 = Checkpoint(feed_dir, "dart", "fundamental")
-        rows2, _stored_ok2, _syms2, warns2 = await collector.collect(
+        rows2, stored_ok2, syms2, warns2 = await collector.collect(
             data_path=tmp_path / "data",
             feed_dir=feed_dir,
-            checkpoint=checkpoint2,
+            checkpoint=checkpoint,
             config=config,
             store=store,
             daily=True,
         )
-        assert rows2 == 0  # 재수집 → net-new 0
-        assert checkpoint2.get_last_date() == "2026-Q1"  # store_merge 없음 → 전진
+        assert source.fetched == [("2026", "11013"), ("2026", "11013")]
+        assert rows2 == 0
+        assert stored_ok2 is True
+        assert syms2 == {"005930"}
         assert all(w.get("type") != "store_merge" for w in warns2)
         assert store.pending_merge_failure_count() == 0
+        assert not checkpoint.file_path.exists()
 
 
 class TestDartZeroByteRecoveryVsCorruptBlock:
@@ -1894,3 +1907,147 @@ class TestNullListHaltsCollector:
         assert calls.count("11012") == 1
         assert [w["reprt_code"] for w in warns] == ["11012"]
         assert "NoneType" not in warns[0]["message"]
+
+
+class _ExplodingCheckpoint:
+    """어떤 메서드·속성을 건드려도 예외를 내는 가짜 진행 기록(#2844)."""
+
+    def __getattr__(self, name: str) -> object:
+        raise AssertionError(f"daily가 진행 기록에 닿았다: {name}")
+
+
+def _daily_env(
+    tmp_path: Path,
+    behaviors: dict[tuple[str, str], object],
+) -> tuple[DARTCollector, ParquetStore, _ScriptedDARTSource, Path]:
+    """today=2026-05-29 기준 최신 분기(2026-Q1)용 daily 환경을 만든다."""
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir()
+    store = ParquetStore(base_path=tmp_path / "data")
+    source = _ScriptedDARTSource({"00126380": "005930"}, behaviors)
+    normalizer = _ScriptedNormalizer({("2026", "11013"): _stored_df_quarter("2026", 3)})
+    collector = DARTCollector(source=source, normalizer=normalizer)
+    return collector, store, source, feed_dir
+
+
+class TestDailyDoesNotTouchCheckpoint:
+    """#2844: daily는 진행 기록을 읽지도 쓰지도 않는다 — 기록은 backfill만 올린다."""
+
+    async def test_backfill_halt_then_daily_then_backfill_retries_halted_quarter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """재현: backfill이 2025-Q3에서 멈춘 날 daily가 돌아도 다음 backfill은 Q3부터.
+
+        수정 전에는 daily가 기록을 2026-Q1로 올려 다음 backfill이 Q3을 건너뛰었다.
+        """
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2026, 5, 29))
+
+        behaviors: dict[tuple[str, str], object] = {
+            ("2025", "11013"): [_raw_item("2025", "11013")],
+            ("2025", "11012"): [_raw_item("2025", "11012")],
+            ("2025", "11014"): RuntimeError("temporary upstream error"),
+            ("2025", "11011"): [_raw_item("2025", "11011")],
+            ("2026", "11013"): [_raw_item("2026", "11013")],
+        }
+        collector, store, source, feed_dir = _daily_env(tmp_path, behaviors)
+        checkpoint = Checkpoint(feed_dir, "dart", "fundamental")
+        config = {"schedule": {"backfill_since": "2025-01-01"}}
+
+        async def run(daily: bool) -> None:
+            await collector.collect(
+                data_path=tmp_path / "data",
+                feed_dir=feed_dir,
+                checkpoint=checkpoint,
+                config=config,
+                store=store,
+                daily=daily,
+            )
+
+        await run(daily=False)
+        assert checkpoint.get_last_date() == "2025-Q2"
+
+        source.fetched.clear()
+        await run(daily=True)
+        assert source.fetched == [("2026", "11013")]
+        assert checkpoint.get_last_date() == "2025-Q2"
+
+        source._behaviors[("2025", "11014")] = [_raw_item("2025", "11014")]
+        source.fetched.clear()
+        await run(daily=False)
+        assert source.fetched == [
+            ("2025", "11014"),
+            ("2025", "11011"),
+            ("2026", "11013"),
+        ]
+        assert checkpoint.get_last_date() == "2026-Q1"
+
+    @pytest.mark.parametrize("branch", ["ok", "empty", "halt", "merge_fail"])
+    async def test_daily_never_reads_or_writes_checkpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, branch: str
+    ) -> None:
+        """성공·빈 응답·HALT·병합 실패 네 갈래 모두 진행 기록에 닿지 않고 끝난다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2026, 5, 29))
+
+        behaviors: dict[tuple[str, str], object] = {}
+        if branch in ("ok", "merge_fail"):
+            behaviors[("2026", "11013")] = [_raw_item("2026", "11013")]
+        elif branch == "halt":
+            behaviors[("2026", "11013")] = RuntimeError("transient upstream")
+        collector, store, source, feed_dir = _daily_env(tmp_path, behaviors)
+        if branch == "merge_fail":
+            _merge_fail_partition(store, "005930", "2026-03")
+
+        rows, stored_ok, _syms, warns = await collector.collect(
+            data_path=tmp_path / "data",
+            feed_dir=feed_dir,
+            checkpoint=_ExplodingCheckpoint(),  # type: ignore[arg-type]
+            config={"schedule": {"backfill_since": "2015-01-01"}},
+            store=store,
+            daily=True,
+        )
+
+        assert source.fetched == [("2026", "11013")]
+        assert stored_ok is (branch in ("ok", "merge_fail"))
+        assert rows == (1 if branch == "ok" else 0)
+        assert len(warns) == (1 if branch == "halt" else 0)
+        assert store.pending_merge_failure_count() == (
+            1 if branch == "merge_fail" else 0
+        )
+        assert not (feed_dir / "checkpoints").exists()
+
+    async def test_daily_runner_does_not_create_dart_checkpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DailyRunner 1회 뒤에도 checkpoints/dart_fundamental.json이 생기지 않는다."""
+        from datetime import UTC, datetime
+
+        import ante.feed.pipeline.dart_collector as dc
+        from ante.feed.pipeline.daily_runner import DailyRunner
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2026, 5, 29))
+
+        behaviors: dict[tuple[str, str], object] = {
+            ("2026", "11013"): [_raw_item("2026", "11013")],
+        }
+        collector, store, source, feed_dir = _daily_env(tmp_path, behaviors)
+
+        runner = DailyRunner(
+            data_go_kr_collector=None,
+            dart_collector=collector,
+            store=store,
+        )
+        await runner.run(
+            data_path=tmp_path / "data",
+            config={"schedule": {"backfill_since": "2015-01-01"}},
+            feed_dir=feed_dir,
+            started_at=datetime(2026, 5, 29, tzinfo=UTC),
+            is_blocked=lambda config, target_date: False,
+            target_date="2026-05-28",
+        )
+
+        assert source.fetched == [("2026", "11013")]
+        assert not (feed_dir / "checkpoints" / "dart_fundamental.json").exists()
