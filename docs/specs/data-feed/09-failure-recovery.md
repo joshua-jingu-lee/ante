@@ -22,7 +22,7 @@ delay = random(0, min(cap, base * 2^attempt))
 |------|------|------|
 | 재시도 가능 | HTTP 408, 429, 500, 502, 503, 504, 연결 타임아웃 | backoff 후 재시도 |
 | 재시도 불가 | HTTP 400, 401, 403, 404, 422 | 즉시 스킵, 실패 로그 |
-| 조건부 재시도 | HTTP 200이지만 body 파싱 실패, 빈 응답 | 1회 재시도 후 그 단위(DART 분기·data.go.kr 날짜) 실패 |
+| 조건부 재시도 | HTTP 200이지만 body 파싱 실패, 빈 응답 | 1회 재시도 후 data.go.kr은 그 날짜 실패, DART는 경고를 남기고 그 분기 중단(HALT) |
 | API 레벨 에러 | data.go.kr `resultCode` ≠ `00`, DART `status` ≠ `000` | 에러 코드별 분기 (§각 소스 에러 코드 참조) |
 | 수집 중단 | 일일 한도 초과 (data.go.kr 코드 22, DART 코드 020) | 체크포인트 저장 후 즉시 종료 |
 | CRITICAL | 키 미등록/만료 (data.go.kr 30/31, DART 010/901) | 수집 전체 중단, CRITICAL 로그 |

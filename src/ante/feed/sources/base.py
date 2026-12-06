@@ -21,8 +21,6 @@ _KST = timezone(timedelta(hours=9))
 
 _KEY_PARAM_PATTERN = re.compile(r"(?i)(crtfc_key|servicekey)(=|%3D)[^&'\"\s]*")
 
-KEY_CHECK_FORMAT_UNKNOWN = "검증 불가 (응답 형식)"
-
 
 def describe_unreadable_response(data: Any, decode_error: str | None) -> str | None:
     """키 검증이 읽을 수 없는 응답의 종류를 돌려준다(객체인 응답이면 None).

@@ -15,8 +15,8 @@ from xml.etree import ElementTree
 
 import aiohttp
 
+from ante.feed.config import KEY_CHECK_FORMAT_UNKNOWN
 from ante.feed.sources.base import (
-    KEY_CHECK_FORMAT_UNKNOWN,
     RateLimiter,
     describe_source_error,
     describe_unreadable_response,

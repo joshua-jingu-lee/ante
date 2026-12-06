@@ -31,7 +31,6 @@ from ante.contracts.cli_errors import (
     GuardPermanentlyBlockedError,
     InvalidDateRangeError,
 )
-from ante.feed.sources.base import KEY_CHECK_FORMAT_UNKNOWN
 
 if TYPE_CHECKING:
     from ante.feed.report.generator import ReportGenerator
@@ -284,7 +283,7 @@ def config_check(ctx: click.Context, data_path: str | None) -> None:
     """
     import asyncio
 
-    from ante.feed.config import FeedConfig
+    from ante.feed.config import KEY_CHECK_FORMAT_UNKNOWN, FeedConfig
 
     data_path = resolve_data_path(ctx, data_path)
     fmt = get_formatter(ctx)
