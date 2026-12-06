@@ -218,10 +218,6 @@ def _rule_engine(error: BaseException | None = None) -> Any:
     )
 
 
-def _no_rule_config() -> Any:
-    return patch("ante.cli.commands.rule._load_rules_from_config")
-
-
 def test_rule_list_account_not_found() -> None:
     for mode in ("json", "text"):
         result = _invoke(
@@ -252,7 +248,6 @@ def test_rule_info_rule_not_found() -> None:
         result = _invoke(
             ["--format", mode, "rule", "info", "r-7", "--account", "acc9"],
             _rule_engine(),
-            _no_rule_config(),
         )
         if mode == "json":
             _assert_json(result, _envelope("RULE_NOT_FOUND", message))

@@ -370,8 +370,7 @@ class TestBlockedAccounts:
         assert result.exit_code == 1, (result.stdout, result.exception)
         payload = _payload(result)
         assert payload["code"] == "RULE_CONFIG_ERROR"
-        assert scope in payload["message"]
-        assert cause in payload["message"]
+        assert f"{scope} 규칙={cause}" in payload["message"]
         assert _MARKER not in result.stdout + result.stderr
 
     def test_deleted_account_has_no_rules(self, config_dir: Path) -> None:
