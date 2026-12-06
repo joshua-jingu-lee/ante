@@ -15,6 +15,7 @@
 - 예외 발생 시 해당 봇만 ERROR, 다른 봇 영향 없음 확인
 - stop() → Task 취소 + on_stop() 호출 + BotStoppedEvent 발행 확인
 - on_stop() 예외 시 stop()이 STOPPED 전이 + BotStoppedEvent 발행 뒤 예외를 다시 올림, stop_bot·실행 중 assign_strategy도 같은 예외를 올림, 계좌 정지는 나머지 봇을 계속 중지 확인
+- 오류 뒤의 자동 재시작·재개·전략 교체가 옛 전략 인스턴스의 on_stop()을 한 번 부름(정상 정지 뒤에는 다시 부르지 않음, 거부되는 시작·재개에서는 부르지 않음, 예외는 로그만, on_stop이 더한 대기 액션은 버리고 앞에 있던 것은 남김) 확인
 - OrderFilledEvent 수신 → 해당 bot_id만 on_fill() 호출 확인
 - VIRTUAL 계좌 봇: VirtualPortfolioView의 보유·잔고가 재시작·재조립 뒤에도 포지션 표·봇 예산과 같음 확인
 - BotManager: 복수 봇 동시 운영 + 개별 시작/중지 확인

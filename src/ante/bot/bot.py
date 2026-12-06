@@ -76,6 +76,7 @@ class Bot:
         self._fill_dedup_guard = FillDedupGuard()
         self._generation: int = 0
         self._orders_closed: bool = False
+        self._strategy_stopped: bool = False
 
     async def start(self) -> None:
         """봇 시작. 전략 인스턴스화 + 실행 루프 Task 생성."""
@@ -88,7 +89,9 @@ class Bot:
                 f"설정: {self.config.strategy_id})"
             )
         _require_transition(self, BotStatus.RUNNING)
+        self._discard_strategy()
         self.strategy = self._strategy_cls(ctx=self._ctx)
+        self._strategy_stopped = False
         self.strategy.on_start()
 
         self._generation += 1
@@ -115,7 +118,30 @@ class Bot:
             )
         self._strategy_cls = strategy_cls
         self._bound_strategy_id = strategy_id
+        self._discard_strategy()
         self.strategy = None
+
+    def _discard_strategy(self) -> None:
+        """버리는 전략의 ``on_stop`` 을 한 번 부르고 그것이 더한 대기 액션은 버린다."""
+        if self.strategy is None or self._strategy_stopped:
+            return
+        self._strategy_stopped = True
+        kept = self._ctx._drain_actions()
+        try:
+            self.strategy.on_stop()
+        except Exception:
+            logger.exception(
+                "on_stop 실패 — 옛 전략 인스턴스를 버린다: %s", self.bot_id
+            )
+        finally:
+            dropped = self._ctx._drain_actions()
+            if dropped:
+                logger.warning(
+                    "옛 전략 인스턴스 버림 — on_stop 대기 액션 %d건 버림: %s",
+                    len(dropped),
+                    self.bot_id,
+                )
+            self._ctx._pending_actions.extend(kept)
 
     async def stop(self) -> None:
         """봇 중지. 실행 루프 취소 + 전략 정리."""
@@ -135,7 +161,8 @@ class Bot:
                 pass
 
         on_stop_error: Exception | None = None
-        if self.strategy:
+        if self.strategy is not None and not self._strategy_stopped:
+            self._strategy_stopped = True
             try:
                 self.strategy.on_stop()
             except Exception as e:
