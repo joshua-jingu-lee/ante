@@ -258,6 +258,8 @@ async def env(tmp_path: Path) -> Any:
             "b-stopped": _bot("b-stopped", BotStatus.STOPPED),
             "b-error": _bot("b-error", BotStatus.ERROR),
             "b-running": _bot("b-running", BotStatus.RUNNING),
+            "b-created": _bot("b-created", BotStatus.CREATED),
+            "b-stopping": _bot("b-stopping", BotStatus.STOPPING),
         },
     )
     s.treasury_manager = _TreasuryManager(
@@ -867,15 +869,29 @@ class TestBotValidators:
         ("bot_id", "strategy_id", "expected"),
         [
             ("b-stopped", "s-adopted", [("pass", "", "system:bot_manager")]),
-            (
-                "b-error",
-                "s-adopted",
-                [("fail", "봇이 error 상태 (stopped 필요)", "system:bot_manager")],
-            ),
+            ("b-error", "s-adopted", [("pass", "", "system:bot_manager")]),
+            ("b-created", "s-adopted", [("pass", "", "system:bot_manager")]),
             (
                 "b-running",
                 "s-adopted",
-                [("fail", "봇이 running 상태 (stopped 필요)", "system:bot_manager")],
+                [
+                    (
+                        "fail",
+                        "봇이 running 상태 (created/stopped/error 필요)",
+                        "system:bot_manager",
+                    )
+                ],
+            ),
+            (
+                "b-stopping",
+                "s-adopted",
+                [
+                    (
+                        "fail",
+                        "봇이 stopping 상태 (created/stopped/error 필요)",
+                        "system:bot_manager",
+                    )
+                ],
             ),
             (
                 "b-stopped",
@@ -897,7 +913,11 @@ class TestBotValidators:
                 "b-running",
                 "s-registered",
                 [
-                    ("fail", "봇이 running 상태 (stopped 필요)", "system:bot_manager"),
+                    (
+                        "fail",
+                        "봇이 running 상태 (created/stopped/error 필요)",
+                        "system:bot_manager",
+                    ),
                     (
                         "fail",
                         "전략이 adopted 상태가 아닙니다: s-registered",
