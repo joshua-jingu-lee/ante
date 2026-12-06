@@ -397,3 +397,129 @@ class TestSuspendedAccountNoAutoRestart:
         assert [e.bot_id for e in started] == ["bot-2"]
         assert bot_b.status == BotStatus.RUNNING
         assert bot_a.status == BotStatus.ERROR
+
+
+def _mock_ctx() -> MagicMock:
+    ctx = MagicMock()
+    ctx.get_positions.return_value = []
+    ctx.get_balance.return_value = 0.0
+    ctx._drain_actions.return_value = []
+    return ctx
+
+
+def _config() -> BotConfig:
+    return BotConfig(
+        bot_id="bot-1", strategy_id="s1", account_id="acc-a", interval_seconds=999
+    )
+
+
+class TestSuspendedAccountRefusesStart:
+    """정지된 계좌의 봇은 시작·재개되지 않는다 (#3369)."""
+
+    @staticmethod
+    async def _bot(manager, account_service, status: BotStatus):
+        await account_service.create(
+            Account(
+                account_id="acc-a",
+                name="acc-a",
+                exchange="KRX",
+                currency="KRW",
+                broker_type="test",
+                status=AccountStatus.ACTIVE,
+                credentials={"app_key": "test", "app_secret": "test"},
+            )
+        )
+        bot = await manager.create_bot(_config(), SimpleStrategy, ctx=_mock_ctx())
+        if status == BotStatus.STOPPED:
+            await manager.start_bot("bot-1")
+            await manager.stop_bot("bot-1")
+        elif status == BotStatus.ERROR:
+            bot.status = BotStatus.ERROR
+            bot.error_message = "boom"
+            manager._restart_counts["bot-1"] = 2
+        assert bot.status == status
+        return bot
+
+    @staticmethod
+    def _started(eventbus) -> list[BotStartedEvent]:
+        seen: list[BotStartedEvent] = []
+        eventbus.subscribe(BotStartedEvent, seen.append)
+        return seen
+
+    @pytest.mark.parametrize(
+        ("action", "status"),
+        [
+            ("start", BotStatus.CREATED),
+            ("start", BotStatus.STOPPED),
+            ("resume", BotStatus.STOPPED),
+            ("resume", BotStatus.ERROR),
+        ],
+    )
+    async def test_suspended_account_refuses_then_activate_starts(
+        self, manager, account_service, eventbus, action, status
+    ):
+        bot = await self._bot(manager, account_service, status)
+        await account_service.suspend("acc-a", reason="test", suspended_by="test")
+        error_before = bot.error_message
+        count_before = manager.get_restart_count("bot-1")
+        started = self._started(eventbus)
+        call = manager.start_bot if action == "start" else manager.resume_bot
+
+        with pytest.raises(AccountSuspendedError) as exc:
+            await call("bot-1")
+
+        assert exc.value.code == "ACCOUNT_SUSPENDED"
+        assert str(exc.value) == "정지된 계좌 'acc-a'의 봇은 시작할 수 없습니다: bot-1"
+        assert bot.status == status
+        assert bot.error_message == error_before
+        assert manager.get_restart_count("bot-1") == count_before
+        assert started == []
+
+        await account_service.activate("acc-a", activated_by="test")
+        await call("bot-1")
+
+        assert bot.status == BotStatus.RUNNING
+        assert [e.bot_id for e in started] == ["bot-1"]
+
+    @pytest.mark.parametrize(
+        ("action", "status"),
+        [("start", BotStatus.CREATED), ("resume", BotStatus.ERROR)],
+    )
+    async def test_active_account_starts(
+        self, manager, account_service, eventbus, action, status
+    ):
+        bot = await self._bot(manager, account_service, status)
+        started = self._started(eventbus)
+        call = manager.start_bot if action == "start" else manager.resume_bot
+
+        await call("bot-1")
+
+        assert bot.status == BotStatus.RUNNING
+        assert [e.bot_id for e in started] == ["bot-1"]
+        if action == "resume":
+            assert bot.error_message is None
+            assert manager.get_restart_count("bot-1") == 0
+
+    async def test_stopping_bot_on_suspended_account_answers_suspended(
+        self, manager, account_service, eventbus
+    ):
+        bot = await self._bot(manager, account_service, BotStatus.STOPPED)
+        await account_service.suspend("acc-a", reason="test", suspended_by="test")
+        bot.status = BotStatus.STOPPING
+        started = self._started(eventbus)
+
+        with pytest.raises(AccountSuspendedError):
+            await manager.start_bot("bot-1")
+
+        assert bot.status == BotStatus.STOPPING
+        assert started == []
+
+    async def test_no_account_service_does_not_check(self, eventbus, db):
+        manager = BotManager(eventbus=eventbus, db=db)
+        await manager.initialize()
+        bot = await manager.create_bot(_config(), SimpleStrategy, ctx=_mock_ctx())
+        try:
+            await manager.start_bot("bot-1")
+            assert bot.status == BotStatus.RUNNING
+        finally:
+            await asyncio.wait_for(manager.stop_all(), timeout=5.0)
