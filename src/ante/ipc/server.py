@@ -518,27 +518,6 @@ class IPCServer:
         try:
             args = _validated_args(spec, args, request_id)
             result = await spec.handler(self._service_registry, args, actor)
-            audit_detail: dict[str, Any] | None = None
-            if isinstance(result, dict):
-                audit_detail = result.pop("_audit_detail", None)
-            if spec.audit_action is not None:
-                audit_logger = getattr(self._service_registry, "audit_logger", None)
-                if audit_logger is not None:
-                    if audit_detail is None:
-                        audit_detail = {}
-                    audit_member_id = audit_detail.get("member_id") or actor
-                    await audit_logger.log(
-                        member_id=audit_member_id,
-                        action=spec.audit_action,
-                        resource=audit_detail.get("resource") or "",
-                        detail=audit_detail.get("detail") or "",
-                        ip=audit_detail.get("ip") or "",
-                    )
-            return {
-                "id": request_id,
-                "status": "ok",
-                "result": result,
-            }
         except Exception as e:
             error = ipc_error_payload(e)
             if not _logged_expected_reject(command, e, error):
@@ -548,6 +527,52 @@ class IPCServer:
                 "status": "error",
                 "error": error,
             }
+        detail = result.pop("_audit_detail", None) if isinstance(result, dict) else None
+        await self._record_audit(spec, command, actor, detail)
+        return {
+            "id": request_id,
+            "status": "ok",
+            "result": result,
+        }
+
+    async def _record_audit(
+        self, spec: CommandSpec, command: str, actor: str, detail: Any
+    ) -> None:
+        """성공한 명령의 감사를 남기고, 실패하면 오류 로그와 운영자 알림만 남긴다."""
+        if spec.audit_action is None:
+            return
+        audit_logger = getattr(self._service_registry, "audit_logger", None)
+        if audit_logger is None:
+            return
+        if not isinstance(detail, dict):
+            detail = {}
+        try:
+            await audit_logger.log(
+                member_id=detail.get("member_id") or actor,
+                action=spec.audit_action,
+                resource=detail.get("resource") or "",
+                detail=detail.get("detail") or "",
+                ip=detail.get("ip") or "",
+            )
+        except Exception:
+            logger.exception(
+                "IPC 명령은 성공했으나 감사 기록 실패: %s (actor=%s)", command, actor
+            )
+            await self._notify_audit_failure(command)
+
+    async def _notify_audit_failure(self, command: str) -> None:
+        """감사 기록 실패를 운영자 알림으로 내고, 알림의 실패는 로그만 남긴다."""
+        notify = getattr(self._service_registry, "notify_operator", None)
+        if notify is None:
+            return
+        try:
+            await notify(
+                "감사 기록 실패",
+                f"IPC 명령 {command} 는 실행됐지만 감사 기록을 남기지 못했습니다. "
+                "서버 오류 로그를 확인하세요.",
+            )
+        except Exception:
+            logger.exception("감사 기록 실패 알림 발행 실패: %s", command)
 
     async def _run_signal_stream(
         self,

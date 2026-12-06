@@ -158,7 +158,7 @@
     "src/ante/ipc/server.py": {
       "ASYNC109": 1,
       "BLE001": 2,
-      "C901": 3
+      "C901": 2
     },
     "src/ante/main.py": {
       "ASYNC240": 1,

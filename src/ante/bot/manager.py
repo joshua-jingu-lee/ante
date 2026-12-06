@@ -780,7 +780,10 @@ class BotManager:
             raise BotError(f"이미 실행 중인 봇입니다: {bot_id}")
 
         if bot.status not in (BotStatus.STOPPED, BotStatus.ERROR):
-            raise BotError(f"재개할 수 없는 상태입니다: {bot_id} (현재: {bot.status})")
+            rejection = (
+                BotStateConflict if bot.status == BotStatus.STOPPING else BotError
+            )
+            raise rejection(f"재개할 수 없는 상태입니다: {bot_id} (현재: {bot.status})")
 
         self._restart_counts.pop(bot_id, None)
         bot.error_message = None
@@ -1730,6 +1733,7 @@ class BotManager:
         if not self._signal_key_manager:
             raise BotError("SignalKeyManager가 설정되지 않았습니다")
         bot = self._get_bot(bot_id)
+        self._require_registered(bot)
         meta = await self._strategy_meta(bot)
         if not getattr(meta, "accepts_external_signals", False):
             raise BotNotAcceptingSignals(
@@ -1737,6 +1741,7 @@ class BotManager:
                 f"bot_id={bot_id}, strategy_id={bot.config.strategy_id}"
             )
 
+        self._require_registered(bot)
         new_key = await self._signal_key_manager.rotate(bot_id)
         reg = self._signal_channel_registry
         if reg is not None:
