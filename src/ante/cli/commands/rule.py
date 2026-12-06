@@ -15,7 +15,7 @@ from ante.account.errors import AccountNotFoundError
 from ante.cli._validators import reject_invalid_account_id
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, format_option, table_lines
-from ante.cli.main import get_formatter
+from ante.cli.main import get_config_dir, get_formatter
 from ante.cli.middleware import get_member_id, require_auth, require_scope
 from ante.contracts.cli_errors import RuleNotFoundError, RuleUpdateError
 from ante.contracts.error_registry import EXECUTION_ERROR_SPEC
@@ -48,10 +48,11 @@ def _run(coro: Coroutine[Any, Any, Any]) -> Any:
 async def _create_rule_engine(
     account_id: str, *, ctx: click.Context | None = None
 ) -> AsyncIterator[tuple[RuleEngine, Database]]:
-    """CLI용 RuleEngine async context manager."""
-    from ante.account.scoping import require_account_id
+    """서버 기동과 같은 해석으로 그 계좌의 RuleEngine을 만든다(복호화·DDL 없음)."""
+    from ante.account import Account, AccountService, AccountStatus, require_account_id
+    from ante.config import Config, DynamicConfigService
     from ante.eventbus.bus import EventBus
-    from ante.rule.engine import RuleEngine
+    from ante.rule import RuleConfigError, RuleEngine, RuleEngineManager
 
     validated_account_id = require_account_id(account_id, context="cli.rule")
 
@@ -64,8 +65,8 @@ async def _create_rule_engine(
 
     async with open_cli_db(resolved_ctx) as db:
         try:
-            account_row = await db.fetch_one(
-                "SELECT 1 FROM accounts WHERE account_id = ?",
+            status_row = await db.fetch_one(
+                "SELECT status FROM accounts WHERE account_id = ?",
                 (validated_account_id,),
             )
         except OperationalError as e:
@@ -74,29 +75,63 @@ async def _create_rule_engine(
                     f"계좌를 찾을 수 없습니다: {validated_account_id}"
                 ) from e
             raise
-        if account_row is None:
+        if status_row is None:
             raise AccountNotFoundError(
                 f"계좌를 찾을 수 없습니다: {validated_account_id}"
             )
         eventbus = EventBus()
-        engine = RuleEngine(eventbus=eventbus, account_id=validated_account_id)
+        if status_row["status"] == AccountStatus.DELETED:
+            yield RuleEngine(eventbus=eventbus, account_id=validated_account_id), db
+            return
+        row = await db.fetch_one(
+            "SELECT name, exchange, currency, broker_type FROM accounts "
+            "WHERE account_id = ?",
+            (validated_account_id,),
+        )
+        if row is None:
+            raise AccountNotFoundError(
+                f"계좌를 찾을 수 없습니다: {validated_account_id}"
+            )
+        account = Account(
+            account_id=validated_account_id,
+            name=row["name"],
+            exchange=row["exchange"],
+            currency=row["currency"],
+            broker_type=row["broker_type"],
+        )
+        table_row = await db.fetch_one(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("dynamic_config",),
+        )
+        dynamic_config = (
+            DynamicConfigService(db=db, eventbus=eventbus) if table_row else None
+        )
+        manager = RuleEngineManager(
+            eventbus=eventbus,
+            account_service=AccountService(db=db, eventbus=eventbus),
+        )
+        await manager.initialize_all(
+            [account],
+            config=Config.load(config_dir=get_config_dir(resolved_ctx)),
+            dynamic_config=dynamic_config,
+        )
+        if dynamic_config is not None:
+            await manager.load_stored_strategy_rules(dynamic_config)
+        engine = manager.get(validated_account_id)
+        causes = [
+            f"{label}={cause}"
+            for label, cause in (
+                ("계좌 규칙", engine.rules_unavailable_cause),
+                ("전략 규칙", engine.strategy_rules_unavailable_cause),
+            )
+            if cause is not None
+        ]
+        if causes:
+            raise RuleConfigError(
+                f"규칙을 싣지 못해 주문이 막힌 계좌입니다: "
+                f"{validated_account_id} ({', '.join(causes)})"
+            )
         yield engine, db
-
-
-def _load_rules_from_config(engine: RuleEngine) -> None:
-    """설정 파일에서 룰을 로딩."""
-    from ante.cli.main import get_config_dir
-    from ante.config.config import Config
-
-    config = Config.load(config_dir=get_config_dir())
-    global_rules = config.get("rules.global")
-    if isinstance(global_rules, list):
-        engine.load_rules_from_config(global_rules)
-
-    strategy_rules = config.get("rules.strategy")
-    if isinstance(strategy_rules, dict):
-        for strategy_id, rules in strategy_rules.items():
-            engine.load_strategy_rules_from_config(strategy_id, rules)
 
 
 def _collect_rules(engine: RuleEngine) -> list[dict[str, Any]]:
@@ -150,10 +185,6 @@ def rule_list(
 
     async def _run_list() -> list[dict[str, Any]]:
         async with _create_rule_engine(account_id, ctx=ctx) as (engine, _):
-            try:
-                _load_rules_from_config(engine)
-            except Exception as e:
-                logger.warning("룰 설정 로드 실패: %s", e)
             rules = _collect_rules(engine)
             if scope_filter:
                 rules = [
@@ -194,10 +225,6 @@ def rule_info(ctx: click.Context, rule_id: str, account_id: str) -> CommandResul
 
     async def _run_info() -> dict[str, Any] | None:
         async with _create_rule_engine(account_id, ctx=ctx) as (engine, _):
-            try:
-                _load_rules_from_config(engine)
-            except Exception as e:
-                logger.warning("룰 설정 로드 실패: %s", e)
             rules = _collect_rules(engine)
             return next((r for r in rules if r["rule_id"] == rule_id), None)
 

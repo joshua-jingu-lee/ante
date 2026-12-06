@@ -162,7 +162,6 @@ def _invoke_case(
     with ExitStack() as stack:
         for target, value in (
             ("ante.cli.commands.rule._create_rule_engine", _create_rule_engine),
-            ("ante.cli.commands.rule._load_rules_from_config", lambda engine: None),
             ("ante.cli.commands.rule.open_cli_db", _open_cli_db),
             ("ante.cli.cold_path.is_active_runtime", lambda: active),
             ("ante.cli.commands.ipc_helpers.ipc_send", ipc_send),

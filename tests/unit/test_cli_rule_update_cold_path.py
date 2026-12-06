@@ -52,9 +52,8 @@ def _load_json_payload(output: str) -> Any:
 def _seed_account(config_dir: Path, account_id: str = "acct-001") -> Path:
     """rule list/info 가 요구하는 account 가 존재하는 DB 를 생성한다.
 
-    ``_create_rule_engine`` 은 ``SELECT 1 FROM accounts``
-    로 lightweight 존재 검증을 수행하며 미존재 시 ``AccountNotFoundError``
-    를 raise 한다. ``AccountService.initialize()`` 를 한 번 호출해 schema
+    ``_create_rule_engine`` 은 ``SELECT status`` 로 존재를 확인하고 계좌 열 넷을 읽는다.
+    ``AccountService.initialize()`` 를 한 번 호출해 schema
     DDL 만 적용하고, 직접 INSERT 로 account_id 단일 row 를 시드한다
     (``AccountService.create`` 는 cold-path guard 와 credentials 정책
     검증을 수반하므로 본 fixture 의 minimal seeding 에는 적합하지 않다).

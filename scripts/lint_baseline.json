@@ -86,9 +86,6 @@
     "src/ante/cli/commands/instrument.py": {
       "C901": 1
     },
-    "src/ante/cli/commands/rule.py": {
-      "BLE001": 2
-    },
     "src/ante/cli/commands/signal.py": {
       "ASYNC240": 1
     },

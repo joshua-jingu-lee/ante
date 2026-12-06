@@ -647,7 +647,16 @@ class TestRuleEngineFactoryClosesDb:
             return None
 
         async def existing_account_row(self: Database, sql: str, params: tuple = ()):
-            return {"1": 1}
+            if sql.startswith("SELECT status "):
+                return {"status": "active"}
+            if sql.startswith("SELECT name, exchange, currency, broker_type "):
+                return {
+                    "name": "acc-1",
+                    "exchange": "KRX",
+                    "currency": "KRW",
+                    "broker_type": "test",
+                }
+            return None
 
         monkeypatch.setattr(Database, "connect", noop_connect)
         monkeypatch.setattr(Database, "fetch_one", existing_account_row)

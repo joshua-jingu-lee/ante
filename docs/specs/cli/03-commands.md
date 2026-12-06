@@ -117,8 +117,8 @@ allowlist 후보에서 제거한다.
 | `ante treasury set-balance <amount> --account <account_id>` | `runtime IPC` | 계좌 총 잔고 수동 설정 |
 | `ante treasury portfolio value/history [--account <account_id>]` | `offline` | 포트폴리오 가치 조회 |
 | `ante treasury snapshot --account <account_id> ...` | `offline` | 일별 snapshot 조회 (`--account` 필수) |
-| `ante rule list --account <account_id> [--scope global|strategy]` | `offline` | rule 설정 조회 (`--account` 필수) |
-| `ante rule info <rule_id> --account <account_id>` | `offline` | rule 설정 조회 (`--account` 필수) |
+| `ante rule list --account <account_id> [--scope global|strategy]` | `offline` | 적용되는 rule 조회 (`--account` 필수) |
+| `ante rule info <rule_id> --account <account_id>` | `offline` | 적용되는 rule 조회 (`--account` 필수) |
 | `ante rule update <rule_type> --account <account_id> ...` | `runtime IPC` | 계좌별 stored rule 수정 |
 | `ante broker status --account <account_id>` | `runtime IPC` | 서버 BrokerAdapter live 상태 (`--account` 필수) |
 | `ante broker balance --account <account_id>` | `runtime IPC` | 서버 BrokerAdapter live 조회 (`--account` 필수) |
@@ -485,7 +485,7 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 ### `ante rule` — 거래 룰 관리
 
 ```bash
-ante rule list --account <account_id> [--scope global|strategy]  # 전역 + 전략별 룰 목록
+ante rule list --account <account_id> [--scope global|strategy]  # 적용되는 계좌 룰 + 전략별 룰 목록
 ante rule info <rule_id> --account <account_id>           # 룰 상세
 ante rule update <rule_type> --account <account_id> [--enabled|--disabled] [--param key=value ...] [--params-json '{...}']  # 룰 설정 수정
 ```
