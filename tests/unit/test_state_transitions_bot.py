@@ -35,10 +35,13 @@ import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import polars as pl
 import pytest
 
+from ante.account.errors import AccountSuspendedError
+from ante.account.models import AccountStatus
 from ante.bot import BotConfig, BotManager
 from ante.bot.bot import Bot, _transition_status
 from ante.bot.cold_path import cold_path_remove_bot
@@ -53,6 +56,7 @@ from ante.eventbus.events import (
     BotStartedEvent,
     BotStepCompletedEvent,
     BotStoppedEvent,
+    OrderCancelEvent,
 )
 from ante.strategy import (
     DataProvider,
@@ -748,6 +752,246 @@ async def test_account_suspension_stops_every_bot_when_one_on_stop_fails(
     assert failing.status.value == "stopped"
     assert steady.status.value == "stopped"
     assert events[before:] == ["BotStoppedEvent", "BotStoppedEvent"]
+
+
+# ── 버려지는 전략 인스턴스의 on_stop (#2596) ──────────────────────
+
+
+def _family(
+    *, fail_first: bool = True, stop_raises: bool = False, stop_cancels: bool = False
+) -> Any:
+    instances: list[Any] = []
+
+    class _Family(_Steady):
+        ctor_fails = False
+        start_fails = False
+
+        def __init__(self, ctx: Any) -> None:
+            if type(self).ctor_fails:
+                raise RuntimeError("ctor failed")
+            super().__init__(ctx)
+            instances.append(self)
+
+        def on_start(self) -> None:
+            if type(self).start_fails:
+                raise RuntimeError("on_start failed")
+
+        async def on_step(self, context):  # type: ignore[override]
+            if fail_first and self is instances[0]:
+                self.ctx.cancel_order("ord-before", reason="before")
+                raise RuntimeError("on_step failed")
+            return []
+
+        def on_stop(self) -> None:
+            self.stop_calls += 1
+            if stop_cancels:
+                self.ctx.cancel_order("ord-on-stop", reason="on_stop")
+            if stop_raises:
+                raise RuntimeError("on_stop failed")
+
+    _Family.instances = instances  # type: ignore[attr-defined]
+    return _Family
+
+
+async def _error_bot(manager: BotManager, ctx: StrategyContext, cls: Any) -> Bot:
+    bot = await _create(manager, ctx, cls)
+    await manager.start_bot(BOT_ID)
+    await _wait_loop(bot)
+    assert bot.status.value == "error"
+    return bot
+
+
+async def _discard(manager: BotManager, db: Database, tmp_path: Path, path: str):
+    if path == "resume":
+        await manager.resume_bot(BOT_ID)
+    elif path == "auto_restart":
+        await manager._restart_after_cooldown(BOT_ID)
+    elif path == "change_strategy":
+        await manager.change_strategy(BOT_ID, await _register_other(db, tmp_path))
+    elif path == "assign_strategy":
+        await manager.assign_strategy(BOT_ID, await _register_other(db, tmp_path))
+    else:
+        raise AssertionError(path)
+
+
+_DISCARD_PATHS = ["resume", "auto_restart", "change_strategy", "assign_strategy"]
+_DISCARD_END = {
+    "resume": "running",
+    "auto_restart": "running",
+    "change_strategy": "error",
+    "assign_strategy": "error",
+}
+
+
+@pytest.mark.parametrize("path", _DISCARD_PATHS)
+async def test_discarding_error_instance_calls_on_stop_once(
+    manager, ctx, db, tmp_path, path
+):
+    cls = _family()
+    bot = await _error_bot(manager, ctx, cls)
+    old = cls.instances[0]
+
+    await _discard(manager, db, tmp_path, path)
+
+    assert old.stop_calls == 1
+    assert bot.status.value == _DISCARD_END[path]
+    if path in ("resume", "auto_restart"):
+        assert bot.strategy is cls.instances[1]
+        await manager.stop_bot(BOT_ID)
+        assert [i.stop_calls for i in cls.instances] == [1, 1]
+    else:
+        assert bot.strategy is None
+        assert bot.config.strategy_id != f"strat-{BOT_ID}"
+
+
+@pytest.mark.parametrize("path", _DISCARD_PATHS)
+async def test_failing_on_stop_does_not_block_discard(
+    manager, ctx, db, tmp_path, caplog, path
+):
+    cls = _family(stop_raises=True)
+    bot = await _error_bot(manager, ctx, cls)
+    old = cls.instances[0]
+
+    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
+        await _discard(manager, db, tmp_path, path)
+
+    assert old.stop_calls == 1
+    assert bot.status.value == _DISCARD_END[path]
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert ("ERROR", "on_stop 실패 — 옛 전략 인스턴스를 버린다: bot-2699") in logged
+    failed = [r for r in caplog.records if "옛 전략 인스턴스" in r.getMessage()]
+    assert failed[0].exc_info is not None
+
+
+async def test_stopped_instance_is_not_stopped_again(manager, ctx, db, tmp_path):
+    cls = _family(fail_first=False)
+    bot = await _create(manager, ctx, cls)
+    await manager.start_bot(BOT_ID)
+    await manager.stop_bot(BOT_ID)
+    await manager.start_bot(BOT_ID)
+    await manager.stop_bot(BOT_ID)
+    assert [i.stop_calls for i in cls.instances] == [1, 1]
+
+    await manager.change_strategy(BOT_ID, await _register_other(db, tmp_path))
+
+    assert [i.stop_calls for i in cls.instances] == [1, 1]
+    assert bot.strategy is None
+
+
+async def test_failed_constructor_after_discard_keeps_single_on_stop(manager, ctx):
+    cls = _family()
+    bot = await _error_bot(manager, ctx, cls)
+    old = cls.instances[0]
+    cls.ctor_fails = True
+
+    with pytest.raises(RuntimeError, match="ctor failed"):
+        await manager.resume_bot(BOT_ID)
+    assert bot.strategy is old
+    assert old.stop_calls == 1
+
+    await manager.stop_bot(BOT_ID)
+
+    assert bot.status.value == "stopped"
+    assert old.stop_calls == 1
+
+
+async def test_resume_after_failed_auto_restart_keeps_single_on_stop(manager, ctx):
+    cls = _family()
+    bot = await _error_bot(manager, ctx, cls)
+    old = cls.instances[0]
+    cls.ctor_fails = True
+
+    await manager._restart_after_cooldown(BOT_ID)
+    assert bot.strategy is old
+    assert old.stop_calls == 1
+
+    cls.ctor_fails = False
+    await manager.resume_bot(BOT_ID)
+
+    assert bot.status.value == "running"
+    assert bot.strategy is cls.instances[1]
+    assert old.stop_calls == 1
+
+
+async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(manager, ctx):
+    cls = _family(fail_first=False)
+    bot = await _create(manager, ctx, cls)
+    cls.start_fails = True
+    with pytest.raises(RuntimeError, match="on_start failed"):
+        await manager.start_bot(BOT_ID)
+    assert bot.strategy is cls.instances[0]
+
+    cls.start_fails = False
+    await manager.start_bot(BOT_ID)
+
+    assert bot.status.value == "running"
+    assert [i.stop_calls for i in cls.instances] == [1, 0]
+
+
+@pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
+async def test_rejected_start_on_suspended_account_does_not_call_on_stop(
+    manager, ctx, method
+):
+    cls = _family()
+    bot = await _error_bot(manager, ctx, cls)
+    account = type("_Account", (), {"status": AccountStatus.SUSPENDED})()
+    manager._account_service = type(
+        "_Accounts", (), {"get": AsyncMock(return_value=account)}
+    )()
+
+    with pytest.raises(AccountSuspendedError):
+        await getattr(manager, method)(BOT_ID)
+
+    assert bot.status.value == "error"
+    assert bot.strategy is cls.instances[0]
+    assert cls.instances[0].stop_calls == 0
+
+
+@pytest.mark.parametrize("call", ["start_bot", "resume_bot", "rebind"])
+async def test_rejected_start_while_stopping_does_not_call_on_stop(manager, ctx, call):
+    bot = await _enter(manager, ctx, "stopping")
+    strategy = bot.strategy
+
+    with pytest.raises(BotStateConflict):
+        if call == "rebind":
+            bot.rebind_strategy("strat-other", _Steady)
+        else:
+            await getattr(manager, call)(BOT_ID)
+
+    assert bot.strategy is strategy
+    assert strategy.stop_calls == 0  # type: ignore[union-attr]
+
+
+async def test_on_stop_actions_are_dropped_and_earlier_actions_kept(
+    manager, ctx, eventbus, caplog
+):
+    cancelled: list[str] = []
+
+    async def record(event: OrderCancelEvent) -> None:
+        cancelled.append(event.order_id)
+
+    eventbus.subscribe(OrderCancelEvent, record)
+    cls = _family(stop_cancels=True)
+    bot = await _error_bot(manager, ctx, cls)
+    assert [a.order_id for a in ctx._pending_actions] == ["ord-before"]
+
+    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
+        await manager.resume_bot(BOT_ID)
+        for _ in range(100):
+            if cancelled:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+
+    assert bot.status.value == "running"
+    assert cls.instances[0].stop_calls == 1
+    assert cancelled == ["ord-before"]
+    assert ctx._pending_actions == []
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert (
+        "WARNING",
+        "옛 전략 인스턴스 버림 — on_stop 대기 액션 1건 버림: bot-2699",
+    ) in logged
 
 
 # ── 복원과 cold-path ────────────────────────────────────────────
