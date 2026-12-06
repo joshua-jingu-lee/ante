@@ -93,7 +93,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_create` | 동일 ID의 봇이 이미 존재하는가(삭제한 봇의 ID 포함) | `fail` | BotManager |
 | `bot_delete` | 보유 포지션이 있는가 | `fail` | Trade |
 | `bot_delete` | 봇이 stopped 상태인가 | `fail` | BotManager |
-| `bot_change_strategy` | 봇이 stopped 상태인가 | `fail` | BotManager |
+| `bot_change_strategy` | 봇이 실행 중·정지 중이 아닌가 | `fail` | BotManager |
 | `bot_change_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_assign_strategy` | 봇이 존재하는가 | `fail` | BotManager |
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
@@ -117,10 +117,14 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `budget_change` | Treasury 미할당 잔액 ≥ 증액분 | 거부 — 자금 부족 |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
 | `bot_delete` | 봇이 stopped 상태, 보유 포지션 없음 | 거부 — 봇 중지 및 포지션 청산 필요 |
-| `bot_change_strategy` | 봇이 stopped 상태, 전략이 adopted 상태 | 거부 — running 중에는 전략 변경 불가 또는 전략 미채택 |
+| `bot_change_strategy` | 봇이 실행 중·정지 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중에는 전략 변경 불가 또는 전략 미채택 |
 | `bot_resume` | 봇이 stopped 또는 error 상태 | 거부 — 이미 running 상태 |
 | `bot_assign_strategy` | 봇이 존재, 전략이 adopted 상태 | 거부 — 봇 미존재 또는 전략 미채택 |
 | `rule_change` | 봇이 존재하고 그 계좌의 봇, `rules`가 리스트, 전략별 룰 저장값을 읽을 수 있음, 저장할 사전 전체를 룰로 만들 수 있음 | 거부 — 봇 미존재·계좌 불일치·잘못된 규칙·저장값 읽기 오류(저장하지 않는다). 저장한 뒤 그 계좌의 RuleEngine이 같은 룰을 싣지 못했거나 전략별 룰 원인의 차단이 남았으면 실행 실패로 끝나되 저장은 남아 재기동 때 적용된다(이력의 사유에 그렇게 적는다) |
+
+알려진 한계(`bot_assign_strategy`·`bot_change_strategy`):
+- 배정·교체 결재의 요청 단계는 전략의 로드와 계좌 거래소 일치를 보지 않는다. 실행 단계의 전략 준비(`BotManager`의 「전략 교체」 순서)가 막아 결재는 실행 실패(`execution_failed`)로 끝나고 봇은 바뀌지 않는다.
+- 실행 단계의 채택 확인과 봇 설정 저장 사이(전략 준비 동안, 배정 결재는 실행 중인 봇을 멈추는 동안도)에 다른 결재가 그 전략을 폐기하면 폐기된 전략이 배정될 수 있다.
 
 **실행 결과 기록**: executor 성공 시 `APPROVED` 상태를 유지하고, 실패 시 `EXECUTION_FAILED`로 전환한다. 결과와 에러 메시지는 감사 이력(`history`)에 기록된다.
 

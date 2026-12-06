@@ -324,17 +324,17 @@ def _validate_bot_delete(
 async def _validate_bot_change_strategy(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """봇 전략 변경 사전 검증: stopped 상태, 전략 adopted 상태 확인."""
+    """봇 전략 변경 사전 검증: 실행 중·정지 중이 아닌 봇, 전략 adopted 상태 확인."""
     results: list[ValidationResult] = []
     bot_id = params.get("bot_id", "")
     bot = s.bot_manager.get_bot(bot_id)
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
-    if bot.status != BotStatus.STOPPED:
+    if bot.status in (BotStatus.RUNNING, BotStatus.STOPPING):
         results.append(
             ValidationResult(
                 "fail",
-                f"봇이 {bot.status} 상태 (stopped 필요)",
+                f"봇이 {bot.status} 상태 (created/stopped/error 필요)",
                 "system:bot_manager",
             )
         )
