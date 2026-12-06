@@ -20,12 +20,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _transition_status(bot: Bot, target: BotStatus) -> BotStatus:
+def _require_transition(bot: Bot, target: BotStatus) -> None:
+    """전이표가 지금 상태에서 ``target`` 으로의 전이를 막으면 ``BotStateConflict``."""
     if target not in BOT_STATUS_TRANSITIONS.get(bot.status, set()):
         raise BotStateConflict(
             f"봇 상태를 바꿀 수 없습니다: {bot.bot_id} "
             f"({bot.status.value} → {target.value})"
         )
+
+
+def _transition_status(bot: Bot, target: BotStatus) -> BotStatus:
+    _require_transition(bot, target)
     bot.status = target
     return target
 
@@ -82,6 +87,7 @@ class Bot:
                 f"(묶인 전략: {self._bound_strategy_id}, "
                 f"설정: {self.config.strategy_id})"
             )
+        _require_transition(self, BotStatus.RUNNING)
         self.strategy = self._strategy_cls(ctx=self._ctx)
         self.strategy.on_start()
 

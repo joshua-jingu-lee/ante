@@ -24,7 +24,7 @@
 기대값은 모두 리터럴(상태 문자열, 예외 종류와 전체 메시지, 이벤트 이름과
 건수)이다.
 
-뒤쪽은 전이표가 리터럴로 적은 23쌍과 같은지, 전이 함수가 6×6=36쌍 전부에서
+뒤쪽은 전이표가 리터럴로 적은 22쌍과 같은지, 전이 함수가 6×6=36쌍 전부에서
 표대로 바꾸거나 거부하는지 본다.
 """
 
@@ -318,7 +318,6 @@ async def test_start_bot_rejects_running(manager, ctx, events):
     [
         ("running", "이미 실행 중인 봇입니다: bot-2699"),
         ("created", "재개할 수 없는 상태입니다: bot-2699 (현재: created)"),
-        ("stopping", "재개할 수 없는 상태입니다: bot-2699 (현재: stopping)"),
     ],
 )
 async def test_resume_bot_rejects(manager, ctx, events, prior, message):
@@ -329,6 +328,38 @@ async def test_resume_bot_rejects(manager, ctx, events, prior, message):
     assert type(exc.value) is BotError
     assert str(exc.value) == message
     assert bot.status.value == prior
+    assert events == before
+
+
+async def test_resume_bot_rejects_stopping(manager, ctx, events):
+    bot = await _enter(manager, ctx, "stopping")
+    strategy = bot.strategy
+    generation = bot._generation
+    before = list(events)
+    with pytest.raises(BotError) as exc:
+        await manager.resume_bot(BOT_ID)
+    assert type(exc.value) is BotStateConflict
+    assert exc.value.code == "BOT_STATE_CONFLICT"
+    assert str(exc.value) == "재개할 수 없는 상태입니다: bot-2699 (현재: stopping)"
+    assert bot.status.value == "stopping"
+    assert bot.strategy is strategy
+    assert bot._generation == generation
+    assert events == before
+
+
+async def test_start_bot_rejects_stopping(manager, ctx, events):
+    bot = await _enter(manager, ctx, "stopping")
+    strategy = bot.strategy
+    generation = bot._generation
+    before = list(events)
+    with pytest.raises(BotStateConflict) as exc:
+        await manager.start_bot(BOT_ID)
+    assert type(exc.value) is BotStateConflict
+    assert exc.value.code == "BOT_STATE_CONFLICT"
+    assert str(exc.value) == "봇 상태를 바꿀 수 없습니다: bot-2699 (stopping → running)"
+    assert bot.status.value == "stopping"
+    assert bot.strategy is strategy
+    assert bot._generation == generation
     assert events == before
 
 
@@ -413,7 +444,7 @@ async def test_restart_after_cooldown_starts_error_bot(manager, ctx, events):
 # ── 허용 경로: 관리자 메서드 ────────────────────────────────────
 
 
-@pytest.mark.parametrize("prior", ["created", "stopped", "error", "stopping"])
+@pytest.mark.parametrize("prior", ["created", "stopped", "error"])
 async def test_start_bot_moves_to_running(manager, ctx, events, db, prior):
     bot = await _enter(manager, ctx, prior)
     before = len(events)
@@ -784,7 +815,6 @@ BOT_ALLOWED_PAIRS = {
     ("running", "stopped"),
     ("running", "error"),
     ("running", "deleted"),
-    ("stopping", "running"),
     ("stopping", "stopped"),
     ("stopping", "error"),
     ("stopping", "deleted"),
@@ -805,7 +835,7 @@ BOT_ALLOWED_PAIRS = {
 BOT_ALL_PAIRS = [(c, t) for c in BOT_STATUSES for t in BOT_STATUSES]
 
 
-def test_bot_transition_table_equals_the_23_literal_pairs():
+def test_bot_transition_table_equals_the_22_literal_pairs():
     assert sorted(str(k) for k in BOT_STATUS_TRANSITIONS) == sorted(BOT_STATUSES)
     assert all(type(v) is set for v in BOT_STATUS_TRANSITIONS.values())
     pairs = {
@@ -814,7 +844,7 @@ def test_bot_transition_table_equals_the_23_literal_pairs():
         for target in targets
     }
     assert pairs == BOT_ALLOWED_PAIRS
-    assert len(BOT_ALLOWED_PAIRS) == 23
+    assert len(BOT_ALLOWED_PAIRS) == 22
     assert len(BOT_ALL_PAIRS) == 36
 
 
