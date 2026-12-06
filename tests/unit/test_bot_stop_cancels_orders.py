@@ -15,7 +15,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ante.bot import BotConfig, BotManager, BotNotFoundError, BotStatus
+from ante.bot import (
+    BotConfig,
+    BotManager,
+    BotNotFoundError,
+    BotStateConflict,
+    BotStatus,
+    SignalKeyManager,
+)
 from ante.bot.manager import StopCleanup
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
@@ -1895,3 +1902,148 @@ async def test_delete_after_failed_delete_succeeds(rig: Rig) -> None:
 
     assert BOT not in rig.manager._bots
     assert keys.revoke.await_count == 2
+
+
+# ── 정지 중의 시작·삭제 중의 재발급 (#2921) ─────────
+
+
+@pytest.mark.parametrize("path", ["manager", "bot"])
+async def test_start_while_stopping_is_rejected(rig: Rig, path: str) -> None:
+    HoldsStop.entered = asyncio.Event()
+    HoldsStop.release = asyncio.Event()
+    bot = await _running(rig, HoldsStop, step_timeout_seconds=120)
+    await asyncio.wait_for(HoldsStop.entered.wait(), timeout=5.0)
+    strategy = bot.strategy
+    generation = bot._generation
+    task = bot._task
+    started = len(rig.events("started"))
+
+    stopping = asyncio.create_task(rig.manager.stop_bot(BOT))
+    await _wait_status(bot, BotStatus.STOPPING)
+
+    start = rig.manager.start_bot(BOT) if path == "manager" else bot.start()
+    with pytest.raises(BotStateConflict) as exc:
+        await asyncio.wait_for(start, timeout=5.0)
+    assert type(exc.value) is BotStateConflict
+    assert exc.value.code == "BOT_STATE_CONFLICT"
+    assert str(exc.value) == "봇 상태를 바꿀 수 없습니다: bot-a (stopping → running)"
+    assert bot.status == BotStatus.STOPPING
+    assert bot.strategy is strategy
+    assert bot._generation == generation
+    assert bot._orders_closed is True
+    assert bot._task is task
+    assert len(rig.events("started")) == started
+    assert not stopping.done()
+
+    HoldsStop.release.set()
+    await asyncio.wait_for(stopping, timeout=5.0)
+    assert bot.status == BotStatus.STOPPED
+    assert bot._task is not None and bot._task.done()
+    assert bot._orders_closed is True
+    assert rig.events("request") == []
+
+    HoldsStop.entered = asyncio.Event()
+    await asyncio.wait_for(rig.manager.start_bot(BOT), timeout=5.0)
+    assert bot.status == BotStatus.RUNNING
+    assert bot._generation == generation + 1
+    assert bot._orders_closed is False
+    assert len(rig.events("started")) == started + 1
+    await asyncio.wait_for(HoldsStop.entered.wait(), timeout=5.0)
+
+
+class ExternalIdle(Strategy):
+    meta = StrategyMeta(
+        name="external-idle",
+        version="1.0.0",
+        description="test",
+        accepts_external_signals=True,
+    )
+
+    async def on_step(self, context):
+        return []
+
+
+async def _signal_keys(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
+    keys = SignalKeyManager(rig.db)
+    await keys.initialize()
+    rig.manager._signal_key_manager = keys
+    rotate = keys.rotate
+    keys.rotations = []
+
+    async def counting_rotate(bot_id: str) -> str:
+        keys.rotations.append(bot_id)
+        return await rotate(bot_id)
+
+    monkeypatch.setattr(keys, "rotate", counting_rotate)
+    return keys
+
+
+async def _hold_delete(rig: Rig) -> asyncio.Task[None]:
+    await rig.seed("ord-1")
+    rig.broker.gate = asyncio.Event()
+    deleting = asyncio.create_task(rig.manager.delete_bot(BOT))
+    await _wait_calls(rig)
+    assert not deleting.done()
+    return deleting
+
+
+@pytest.mark.parametrize("strategy_cls", [ExternalIdle, Idle])
+async def test_rotate_signal_key_during_delete_is_rejected(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, strategy_cls: type[Strategy]
+) -> None:
+    keys = await _signal_keys(rig, monkeypatch)
+    await rig.make_bot(strategy_cls=strategy_cls)
+    deleting = await _hold_delete(rig)
+
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.rotate_signal_key(BOT), timeout=5.0)
+    assert keys.rotations == []
+
+    rig.broker.gate.set()
+    assert await asyncio.wait_for(deleting, timeout=5.0) is None
+    assert BOT not in rig.manager._bots
+    assert await keys.get_key(BOT) is None
+
+
+async def test_rotate_signal_key_rejects_delete_started_during_meta_load(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = await _signal_keys(rig, monkeypatch)
+    await rig.make_bot(strategy_cls=ExternalIdle)
+    assert await keys.get_key(BOT) is not None
+    started: list[asyncio.Task[None]] = []
+
+    async def meta_while_delete_starts(bot: Any) -> Any:
+        started.append(await _hold_delete(rig))
+        return ExternalIdle.meta
+
+    monkeypatch.setattr(rig.manager, "_strategy_meta", meta_while_delete_starts)
+
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.rotate_signal_key(BOT), timeout=5.0)
+    assert len(started) == 1
+    assert keys.rotations == []
+
+    rig.broker.gate.set()
+    assert await asyncio.wait_for(started[0], timeout=5.0) is None
+    assert BOT not in rig.manager._bots
+    assert await keys.get_key(BOT) is None
+
+
+async def test_rotate_signal_key_after_failed_delete_is_accepted(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = await _signal_keys(rig, monkeypatch)
+    await rig.make_bot(strategy_cls=ExternalIdle)
+    old = await keys.get_key(BOT)
+    assert old is not None
+    monkeypatch.setattr(keys, "revoke", AsyncMock(side_effect=RuntimeError("down")))
+
+    with pytest.raises(RuntimeError, match="down"):
+        await rig.manager.delete_bot(BOT)
+    assert rig.manager._deleting_bots == set()
+
+    new = await asyncio.wait_for(rig.manager.rotate_signal_key(BOT), timeout=5.0)
+    assert new != old
+    assert keys.rotations == [BOT]
+    assert await keys.get_key(BOT) == new
