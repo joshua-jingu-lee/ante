@@ -1136,3 +1136,102 @@ class TestCorpCodeNonObjectBody:
 
         assert exc_info.type is DARTError
         assert call_count == 2
+
+
+# -- 키 검증: JSON이 아닌 응답은 검증 불가 (응답 형식) (#2906) ----------------
+
+_FMT_KEY = "TESTKEYFAKE"
+_FMT_BODY = "<html>점검 중 TESTKEYFAKE</html>"
+_FMT_PREFIX = "검증 불가 (응답 형식): "
+
+_FORMAT_OUTCOMES: list[tuple[str, object, str]] = [
+    (
+        "json",
+        json.JSONDecodeError("Expecting value", _FMT_BODY, 0),
+        _FMT_PREFIX + "JSON이 아닌 응답",
+    ),
+    (
+        "unicode",
+        UnicodeDecodeError("utf-8", _FMT_BODY.encode(), 0, 1, "invalid"),
+        _FMT_PREFIX + "JSON이 아닌 응답",
+    ),
+    ("none", None, _FMT_PREFIX + "객체가 아닌 응답: NoneType"),
+    ("list", [], _FMT_PREFIX + "객체가 아닌 응답: list"),
+    ("str", _FMT_KEY, _FMT_PREFIX + "객체가 아닌 응답: str"),
+    ("int", 1, _FMT_PREFIX + "객체가 아닌 응답: int"),
+    ("float", 1.5, _FMT_PREFIX + "객체가 아닌 응답: float"),
+    ("bool", True, _FMT_PREFIX + "객체가 아닌 응답: bool"),
+]
+
+
+class TestValidateCredentialsResponseFormat:
+    """#2906: 해석 실패·객체가 아닌 응답은 예외 없이 검증 불가 (응답 형식)이다."""
+
+    @pytest.mark.parametrize(
+        ("outcome", "expected"),
+        [(o, e) for _, o, e in _FORMAT_OUTCOMES],
+        ids=[i for i, _, _ in _FORMAT_OUTCOMES],
+    )
+    async def test_non_object_response_is_format_unknown(
+        self,
+        rate_limiter: RateLimiter,
+        outcome: object,
+        expected: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level("DEBUG")
+        source = DARTSource(api_key=_FMT_KEY, rate_limiter=rate_limiter)
+
+        async def mock_request(session, url, params):
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(source, "_do_request", side_effect=mock_request):
+            valid, detail = await source.validate_credentials()
+
+        assert valid is None
+        assert detail == expected
+        assert _FMT_KEY not in caplog.text
+        assert "점검 중" not in caplog.text
+        assert "Expecting value" not in caplog.text
+        assert "invalid" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("response", "expected"),
+        [
+            ({}, (True, None)),
+            ({"status": "000", "message": "정상"}, (True, None)),
+            ({"status": "013", "message": "없음"}, (True, None)),
+            ({"status": "800", "message": "점검"}, (True, None)),
+            ({"status": "900", "message": "?"}, (True, None)),
+            (
+                {"status": "010", "message": "미등록"},
+                (False, "인증 실패 (status=010): 미등록"),
+            ),
+            (
+                {"status": "901", "message": "만료"},
+                (False, "인증 실패 (status=901): 만료"),
+            ),
+        ],
+        ids=["empty", "000", "013", "800", "900", "010", "901"],
+    )
+    async def test_object_response_result_is_unchanged(
+        self, source: DARTSource, response: dict, expected: tuple
+    ) -> None:
+        with patch.object(
+            source, "_do_request", new_callable=AsyncMock, return_value=response
+        ):
+            assert await source.validate_credentials() == expected
+
+    async def test_http_error_status_stays_network(self, source: DARTSource) -> None:
+        with patch.object(
+            source,
+            "_do_request",
+            new_callable=AsyncMock,
+            side_effect=_client_response_error(503),
+        ):
+            valid, detail = await source.validate_credentials()
+        assert valid is None
+        assert detail is not None
+        assert detail.startswith("검증 불가 (네트워크): ")

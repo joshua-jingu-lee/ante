@@ -590,12 +590,7 @@ def _nothing_to_hide(behavior: str, entry: str) -> bool:
     return (behavior, entry) == ("echo-nodata", "dart.fetch_financial")
 
 
-_ECHO_CELLS = [
-    (b, e)
-    for b in _ECHO_BEHAVIORS
-    for e in _ENTRIES
-    if not (b in _NON_JSON and e.endswith("validate_credentials"))
-]
+_ECHO_CELLS = [(b, e) for b in _ECHO_BEHAVIORS for e in _ENTRIES]
 
 
 @pytest.mark.parametrize("key", _KEYS)
@@ -629,9 +624,22 @@ async def test_server_echo_never_leaks_key(
 
 
 def test_echo_matrix_size() -> None:
-    assert len(_ECHO_CELLS) == 46
-    assert len(_ECHO_CELLS) * len(_KEYS) == 138
-    assert sum(_nothing_to_hide(b, e) for b, e in _ECHO_CELLS) == 19
+    assert len(_ECHO_CELLS) == 50
+    assert len(_ECHO_CELLS) * len(_KEYS) == 150
+    assert sum(_nothing_to_hide(b, e) for b, e in _ECHO_CELLS) == 23
+
+
+@pytest.mark.parametrize("key", _KEYS)
+@pytest.mark.parametrize(
+    "entry", ["dart.validate_credentials", "dg.validate_credentials"]
+)
+@pytest.mark.parametrize("behavior", _NON_JSON)
+async def test_key_check_non_json_echo_is_format_unknown(
+    behavior: str, entry: str, key: str, server: _ServerThread
+) -> None:
+    """#2906: 키를 되울린 비JSON 본문은 본문 없이 검증 불가 (응답 형식)이다."""
+    result = await _run_entry(entry, key, server.url(behavior), None)
+    assert result == (None, "검증 불가 (응답 형식): JSON이 아닌 응답")
 
 
 async def test_total_count_error_keeps_type_and_prefix(server: _ServerThread) -> None:
