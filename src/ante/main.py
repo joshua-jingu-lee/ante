@@ -2012,6 +2012,19 @@ async def _notify_strategy_rules_unavailable(s: Services) -> None:
         )
 
 
+def _operator_notifier(eventbus: Any) -> Callable[[str, str], Awaitable[None]]:
+    """제목과 문구를 error·system 운영자 알림으로 발행하는 함수를 만든다."""
+
+    async def notify(title: str, message: str) -> None:
+        await eventbus.publish(
+            NotificationEvent(
+                level="error", title=title, message=message, category="system"
+            )
+        )
+
+    return notify
+
+
 async def _init_ipc(s: Services) -> None:
     """IPC 서버 초기화 — Unix 도메인 소켓 기반 프로세스 간 통신."""
     assert s.eventbus is not None
@@ -2042,6 +2055,7 @@ async def _init_ipc(s: Services) -> None:
         trade_service=s.trade_service,
         signal_channel_registry=s.signal_channel_registry,
         config=s.config,
+        notify_operator=_operator_notifier(s.eventbus),
     )
 
     command_registry = CommandRegistry()

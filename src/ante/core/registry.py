@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from ante.account.service import AccountService
     from ante.approval.service import ApprovalService
     from ante.audit.logger import AuditLogger
@@ -44,3 +46,4 @@ class ServiceRegistry:
     member_service: MemberService | Any = field(default=None)
     signal_channel_registry: SignalChannelRegistry | Any = field(default=None)
     config: Config | Any = field(default=None)
+    notify_operator: Callable[[str, str], Awaitable[None]] | None = field(default=None)

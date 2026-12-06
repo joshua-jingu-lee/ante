@@ -17,6 +17,8 @@ invariant:
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,8 +29,10 @@ import pytest
 
 from ante.config.dynamic import StoredValue
 from ante.core.registry import ServiceRegistry
+from ante.eventbus.events import NotificationEvent
 from ante.ipc.registry import CommandRegistry
 from ante.ipc.server import IPCServer
+from ante.main import _operator_notifier
 from tests.unit.ipc.request_fixtures import NoArgsRequest
 from tests.unit.ipc.validation_messages import validation_message
 
@@ -1645,3 +1649,267 @@ async def test_kill_switch_changed_at_parses_as_zero_offset_aware_time(
     parsed = datetime.fromisoformat(changed_at)
     assert parsed.tzinfo is not None
     assert parsed.utcoffset() == timedelta(0)
+
+
+# ── 핸들러 성공 뒤 감사 기록 실패: 성공 응답·오류 로그·운영자 알림 ──────────────
+
+_AUDIT_FAILURE_TITLE = "감사 기록 실패"
+_AUDIT_EXC_TEXT = "audit store unavailable at /var/secret/db"
+
+
+def _register_success_handler(
+    cmd_registry: CommandRegistry, command: str, audit_detail: Any = None
+) -> None:
+    """``audit_action`` 이 있고 성공하는 핸들러를 등록한다."""
+
+    async def handler(svc: ServiceRegistry, args: dict, actor: str) -> dict:
+        result: dict[str, Any] = {"ok": True, "value": 7}
+        if audit_detail is not None:
+            result["_audit_detail"] = audit_detail
+        return result
+
+    cmd_registry.register(
+        command,
+        handler,
+        is_mutating=True,
+        required_services=frozenset({"audit_logger"}),
+        audit_action=command,
+        request_model=NoArgsRequest,
+    )
+
+
+def _server_errors(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "ante.ipc.server" and r.levelno >= logging.ERROR
+    ]
+
+
+_OK_RESPONSE = {"id": "1", "status": "ok", "result": {"ok": True, "value": 7}}
+
+
+@pytest.mark.asyncio
+async def test_audit_failure_after_success_returns_handler_result(
+    socket_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """감사 기록이 실패해도 응답은 핸들러의 성공 결과이고 오류 로그·알림이 1건씩."""
+    cmd_registry = CommandRegistry()
+    _register_success_handler(
+        cmd_registry, "test.audit_broken", {"resource": "bot:b1", "detail": "d"}
+    )
+    audit_logger = _make_audit_logger_mock()
+    audit_logger.log.side_effect = RuntimeError(_AUDIT_EXC_TEXT)
+    notify = AsyncMock()
+    svc_registry = _make_service_registry(
+        audit_logger=audit_logger, notify_operator=notify
+    )
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {"id": "1", "command": "test.audit_broken", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    assert response == _OK_RESPONSE
+    assert audit_logger.log.await_count == 1
+    notify.assert_awaited_once()
+    title, message = notify.await_args.args
+    assert title == _AUDIT_FAILURE_TITLE
+    assert "test.audit_broken" in message
+    assert _AUDIT_EXC_TEXT not in message
+    errors = _server_errors(caplog)
+    assert len(errors) == 1
+    assert "test.audit_broken" in errors[0].getMessage()
+    assert _AUDIT_EXC_TEXT not in errors[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_audit_failure_with_notify_failure_still_ok(
+    socket_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """알림의 호출까지 실패해도 응답은 성공 그대로이고 오류 로그가 2건이다."""
+    cmd_registry = CommandRegistry()
+    _register_success_handler(cmd_registry, "test.audit_broken", {"resource": "x"})
+    audit_logger = _make_audit_logger_mock()
+    audit_logger.log.side_effect = RuntimeError(_AUDIT_EXC_TEXT)
+    notify = AsyncMock(side_effect=RuntimeError("notify down"))
+    svc_registry = _make_service_registry(
+        audit_logger=audit_logger, notify_operator=notify
+    )
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {"id": "1", "command": "test.audit_broken", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    assert response == _OK_RESPONSE
+    notify.assert_awaited_once()
+    assert len(_server_errors(caplog)) == 2
+
+
+@pytest.mark.asyncio
+async def test_audit_failure_without_notifier_logs_only(
+    socket_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """알림 필드가 None이면 응답은 성공이고 오류 로그만 1건 남는다."""
+    cmd_registry = CommandRegistry()
+    _register_success_handler(cmd_registry, "test.audit_broken")
+    audit_logger = _make_audit_logger_mock()
+    audit_logger.log.side_effect = RuntimeError(_AUDIT_EXC_TEXT)
+    svc_registry = _make_service_registry(audit_logger=audit_logger)
+    assert svc_registry.notify_operator is None
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {"id": "1", "command": "test.audit_broken", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    assert response == _OK_RESPONSE
+    assert len(_server_errors(caplog)) == 1
+
+
+@pytest.mark.parametrize(
+    "audit_detail", ["resource=bot:b1", ["bot:b1"], 3], ids=["str", "list", "int"]
+)
+@pytest.mark.asyncio
+async def test_non_dict_audit_detail_is_recorded_as_empty(
+    socket_path: str, caplog: pytest.LogCaptureFixture, audit_detail: Any
+) -> None:
+    """감사 상세가 사전이 아니면 빈 상세로 기록하고 응답은 성공이다."""
+    cmd_registry = CommandRegistry()
+    _register_success_handler(cmd_registry, "test.audit_odd", audit_detail)
+    audit_logger = _make_audit_logger_mock()
+    notify = AsyncMock()
+    svc_registry = _make_service_registry(
+        audit_logger=audit_logger, notify_operator=notify
+    )
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {"id": "1", "command": "test.audit_odd", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    assert response == _OK_RESPONSE
+    audit_logger.log.assert_awaited_once_with(
+        member_id="al", action="test.audit_odd", resource="", detail="", ip=""
+    )
+    notify.assert_not_awaited()
+    assert _server_errors(caplog) == []
+
+
+@pytest.mark.parametrize("where", ["audit", "notify"])
+@pytest.mark.asyncio
+async def test_audit_or_notify_cancellation_propagates(
+    socket_path: str, where: str
+) -> None:
+    """감사 기록이나 알림의 취소는 삼키지 않고 위로 전파한다."""
+    cmd_registry = CommandRegistry()
+    _register_success_handler(cmd_registry, "test.audit_cancel")
+    audit_logger = _make_audit_logger_mock()
+    notify = AsyncMock()
+    if where == "audit":
+        audit_logger.log.side_effect = asyncio.CancelledError()
+    else:
+        audit_logger.log.side_effect = RuntimeError(_AUDIT_EXC_TEXT)
+        notify.side_effect = asyncio.CancelledError()
+    svc_registry = _make_service_registry(
+        audit_logger=audit_logger, notify_operator=notify
+    )
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await server._dispatch(
+                {"id": "1", "command": "test.audit_cancel", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    if where == "audit":
+        notify.assert_not_awaited()
+    else:
+        notify.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_handler_failure_unchanged_with_notifier(
+    socket_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """핸들러가 실패하면 오류 응답·감사 0건·알림 0건·오류 로그 1건 그대로다."""
+    cmd_registry = CommandRegistry()
+
+    async def handler(svc: ServiceRegistry, args: dict, actor: str) -> dict:
+        raise RuntimeError("boom")
+
+    cmd_registry.register(
+        "test.handler_fail",
+        handler,
+        is_mutating=True,
+        required_services=frozenset({"audit_logger"}),
+        audit_action="test.handler_fail",
+        request_model=NoArgsRequest,
+    )
+    audit_logger = _make_audit_logger_mock()
+    notify = AsyncMock()
+    svc_registry = _make_service_registry(
+        audit_logger=audit_logger, notify_operator=notify
+    )
+
+    server = IPCServer(socket_path, svc_registry, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {"id": "1", "command": "test.handler_fail", "args": {}, "actor": "al"}
+            )
+    finally:
+        await server.stop()
+
+    assert response == {
+        "id": "1",
+        "status": "error",
+        "error": {"code": "EXECUTION_ERROR", "message": "boom"},
+    }
+    assert audit_logger.log.await_count == 0
+    notify.assert_not_awaited()
+    assert len(_server_errors(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_operator_notifier_publishes_error_system_notification() -> None:
+    """조립된 알림 함수는 error·system 알림 한 건을 이벤트 버스에 발행한다."""
+    bus = MagicMock()
+    bus.publish = AsyncMock()
+
+    await _operator_notifier(bus)("제목", "문구")
+
+    bus.publish.assert_awaited_once()
+    event = bus.publish.await_args.args[0]
+    assert isinstance(event, NotificationEvent)
+    assert (event.level, event.category, event.title, event.message) == (
+        "error",
+        "system",
+        "제목",
+        "문구",
+    )

@@ -310,6 +310,23 @@ async def test_halt_partial_failure_audit_error_does_not_mask_code(
     )
 
 
+@pytest.mark.asyncio
+async def test_halt_success_with_audit_failure_returns_same_ok(
+    harness: _Harness,
+) -> None:
+    """킬 스위치가 성공한 뒤 감사 기록이 실패해도 감사 성공 때와 같은 ok다."""
+    expected = await harness.send("system.halt", {"reason": "r"})
+    harness.audit_logger.log = AsyncMock(side_effect=RuntimeError("감사 저장 실패"))
+    harness.server._service_registry.notify_operator = AsyncMock()
+
+    response = await harness.send("system.halt", {"reason": "r"})
+
+    assert expected["status"] == "ok"
+    assert response == expected
+    harness.audit_logger.log.assert_awaited_once()
+    harness.server._service_registry.notify_operator.assert_awaited_once()
+
+
 @pytest.mark.parametrize("mode", ["text", "json"])
 def test_halt_cli_partial_failure_exits_with_remote_code(mode: str) -> None:
     send = AsyncMock(

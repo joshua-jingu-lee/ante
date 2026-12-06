@@ -743,6 +743,8 @@ async def test_member_secret_absent_on_every_ending_path(
     svc = _make_service_registry(
         member_service=member_service, audit_logger=audit_logger
     )
+    notify_operator = AsyncMock()
+    svc.notify_operator = notify_operator
     cmd_registry = CommandRegistry()
     register_all_handlers(cmd_registry)
     server = IPCServer(socket_path, svc, cmd_registry)
@@ -757,7 +759,12 @@ async def test_member_secret_absent_on_every_ending_path(
         await server.stop()
 
     assert any(r.getMessage() == "capture probe" for r in caplog.records)
-    if ending == "ok":
+    server_errors = [
+        r
+        for r in caplog.records
+        if r.name == "ante.ipc.server" and r.levelno >= logging.ERROR
+    ]
+    if ending in ("ok", "audit_raises"):
         assert response["status"] == "ok", response
         service_call.assert_awaited_once()
         audit_logger.log.assert_awaited_once()
@@ -765,28 +772,29 @@ async def test_member_secret_absent_on_every_ending_path(
         envelope["result"] = dict(response["result"])
         if result_field is not None:
             assert envelope["result"].pop(result_field) in _ALL_SECRETS
+        if ending == "audit_raises":
+            assert len(server_errors) == 1
+            notify_operator.assert_awaited_once()
+        else:
+            notify_operator.assert_not_awaited()
     else:
         assert response["status"] == "error", response
         envelope = response
-        server_errors = [
-            r
-            for r in caplog.records
-            if r.name == "ante.ipc.server" and r.levelno >= logging.ERROR
-        ]
         assert len(server_errors) == 1
         if ending == "master_lookup_raises":
             service_call.assert_not_awaited()
         else:
             service_call.assert_awaited_once()
-        if ending == "audit_raises":
-            audit_logger.log.assert_awaited_once()
-        else:
-            audit_logger.log.assert_not_awaited()
+        audit_logger.log.assert_not_awaited()
+        notify_operator.assert_not_awaited()
     _assert_no_secret(json.dumps(envelope, ensure_ascii=False, default=repr))
     _assert_no_secret(_log_records_blob(caplog))
     audit_parts: list[str] = []
     _collect_text(audit_logger.log.await_args_list, audit_parts)
     _assert_no_secret("\n".join(audit_parts))
+    notify_parts: list[str] = []
+    _collect_text(notify_operator.await_args_list, notify_parts)
+    _assert_no_secret("\n".join(notify_parts))
 
 
 @pytest.mark.parametrize(
