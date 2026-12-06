@@ -764,12 +764,17 @@ def _family(
 
     class _Family(_Steady):
         ctor_fails = False
+        start_fails = False
 
         def __init__(self, ctx: Any) -> None:
             if type(self).ctor_fails:
                 raise RuntimeError("ctor failed")
             super().__init__(ctx)
             instances.append(self)
+
+        def on_start(self) -> None:
+            if type(self).start_fails:
+                raise RuntimeError("on_start failed")
 
         async def on_step(self, context):  # type: ignore[override]
             if fail_first and self is instances[0]:
@@ -906,6 +911,21 @@ async def test_resume_after_failed_auto_restart_keeps_single_on_stop(manager, ct
     assert bot.status.value == "running"
     assert bot.strategy is cls.instances[1]
     assert old.stop_calls == 1
+
+
+async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(manager, ctx):
+    cls = _family(fail_first=False)
+    bot = await _create(manager, ctx, cls)
+    cls.start_fails = True
+    with pytest.raises(RuntimeError, match="on_start failed"):
+        await manager.start_bot(BOT_ID)
+    assert bot.strategy is cls.instances[0]
+
+    cls.start_fails = False
+    await manager.start_bot(BOT_ID)
+
+    assert bot.status.value == "running"
+    assert [i.stop_calls for i in cls.instances] == [1, 0]
 
 
 @pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
