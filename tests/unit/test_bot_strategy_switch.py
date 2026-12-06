@@ -1172,6 +1172,9 @@ class TestAssignRacingAccountSuspend:
         assert assign in done
         assert isinstance(assign.exception(), AccountSuspendedError)
         assert bot.status == BotStatus.STOPPED
-        _assert_bound(bot, b, "strat_b")
+        assert bot.config.strategy_id == b
+        assert bot._bound_strategy_id == b
+        assert bot._strategy_cls.meta.name == "strat_b"
+        assert bot.strategy is None
         assert await _db_strategy_ids(db) == (b, b)
         assert started == []
