@@ -391,7 +391,20 @@ class TestCreateRuleEngineLifecycleRegression:
         mock_db_instance = AsyncMock()
         mock_db_instance.connect = AsyncMock()
         mock_db_instance.close = AsyncMock()
-        mock_db_instance.fetch_one = AsyncMock(return_value={"1": 1})
+
+        async def _fetch_one(sql: str, params: tuple = ()) -> dict | None:
+            if sql.startswith("SELECT status "):
+                return {"status": "active"}
+            if sql.startswith("SELECT name, exchange, currency, broker_type "):
+                return {
+                    "name": _VALID_PRESENT,
+                    "exchange": "KRX",
+                    "currency": "KRW",
+                    "broker_type": "test",
+                }
+            return None
+
+        mock_db_instance.fetch_one = AsyncMock(side_effect=_fetch_one)
 
         async def _enter():
             ctx = click.Context(click.Command("dummy"))
