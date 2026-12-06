@@ -278,12 +278,12 @@ def config_check(ctx: click.Context, data_path: str | None) -> None:
     """API 키 존재 여부와 유효성을 확인한다.
 
     설정된 키는 해당 API에 경량 요청을 보내 3-state로 검증한다:
-    ✓ 유효 / ✗ 인증 실패 / ? 검증 불가(네트워크). offline/타임아웃은
-    검증 불가(unknown)로 graceful 처리한다.
+    ✓ 유효 / ✗ 인증 실패 / ? 검증 불가(네트워크·응답 형식). offline/타임아웃과
+    해석할 수 없는 응답은 검증 불가(unknown)로 graceful 처리한다.
     """
     import asyncio
 
-    from ante.feed.config import FeedConfig
+    from ante.feed.config import KEY_CHECK_FORMAT_UNKNOWN, FeedConfig
 
     data_path = resolve_data_path(ctx, data_path)
     fmt = get_formatter(ctx)
@@ -305,6 +305,8 @@ def config_check(ctx: click.Context, data_path: str | None) -> None:
                     verdict = "✓ 유효"
                 elif valid is False:
                     verdict = "✗ 인증 실패"
+                elif str(entry["detail"] or "").startswith(KEY_CHECK_FORMAT_UNKNOWN):
+                    verdict = f"? {KEY_CHECK_FORMAT_UNKNOWN}"
                 else:
                     verdict = "? 검증 불가 (네트워크)"
                 click.echo(f"  {entry['key']:<30} ✓ 설정됨 {source_info}  {verdict}")

@@ -15,9 +15,11 @@ from xml.etree import ElementTree
 
 import aiohttp
 
+from ante.feed.config import KEY_CHECK_FORMAT_UNKNOWN
 from ante.feed.sources.base import (
     RateLimiter,
     describe_source_error,
+    describe_unreadable_response,
     redact_source_text,
 )
 
@@ -254,9 +256,9 @@ class DARTSource:
     async def validate_credentials(self) -> tuple[bool | None, str | None]:
         """API 키 유효성을 경량 요청 1회로 검증한다.
 
-        offline·타임아웃 등 네트워크 예외는 unknown으로 흡수하며 예외를
-        전파하지 않는다. config check가 오프라인에서도 hang/실패 없이
-        graceful하게 동작하도록 보장한다.
+        네트워크 예외·타임아웃과 해석할 수 없거나 객체가 아닌 응답은
+        unknown으로 흡수하며 예외를 전파하지 않는다. config check가
+        오프라인에서도 hang/실패 없이 graceful하게 동작하도록 보장한다.
 
         Returns:
             (valid, reason) 튜플. valid는 True/False/None.
@@ -275,10 +277,7 @@ class DARTSource:
         try:
             await self._rate_limiter.acquire()
             self._rate_limiter.increment_daily()
-            data = await asyncio.wait_for(
-                self._do_request(session, url, params),
-                timeout=REQUEST_TIMEOUT,
-            )
+            data, decode_error = await self._request_decoded(session, url, params)
         except (TimeoutError, aiohttp.ClientError) as exc:
             reason = describe_source_error(exc, self._api_key)
             logger.info("DART 키 검증 불가 (네트워크): %s", reason)
@@ -286,6 +285,11 @@ class DARTSource:
         finally:
             if own_session:
                 await session.close()
+
+        unreadable = describe_unreadable_response(data, decode_error)
+        if unreadable is not None:
+            logger.info("DART 키 검증 불가 (응답 형식): %s", unreadable)
+            return None, f"{KEY_CHECK_FORMAT_UNKNOWN}: {unreadable}"
 
         status = str(data.get("status", "900"))
         message = str(data.get("message", ""))

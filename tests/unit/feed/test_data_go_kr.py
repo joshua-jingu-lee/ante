@@ -2344,3 +2344,117 @@ class TestNonJsonResponseRetryOnce:
                 await source.fetch_by_date("2024-03-01")
 
         assert call_count == 1
+
+
+# ── 키 검증: JSON이 아닌 응답은 검증 불가 (응답 형식) (#2906) ───────────────
+
+_FMT_KEY = "TESTKEYFAKE"
+_FMT_BODY = "<OpenAPI_ServiceResponse>TESTKEYFAKE 점검 중</OpenAPI_ServiceResponse>"
+_FMT_PREFIX = "검증 불가 (응답 형식): "
+
+_FORMAT_OUTCOMES: list[tuple[str, object, str]] = [
+    (
+        "json",
+        json.JSONDecodeError("Expecting value", _FMT_BODY, 0),
+        _FMT_PREFIX + "JSON이 아닌 응답",
+    ),
+    (
+        "unicode",
+        UnicodeDecodeError("utf-8", _FMT_BODY.encode(), 0, 1, "invalid"),
+        _FMT_PREFIX + "JSON이 아닌 응답",
+    ),
+    ("none", None, _FMT_PREFIX + "객체가 아닌 응답: NoneType"),
+    ("list", [], _FMT_PREFIX + "객체가 아닌 응답: list"),
+    ("str", _FMT_KEY, _FMT_PREFIX + "객체가 아닌 응답: str"),
+    ("int", 1, _FMT_PREFIX + "객체가 아닌 응답: int"),
+    ("float", 1.5, _FMT_PREFIX + "객체가 아닌 응답: float"),
+    ("bool", True, _FMT_PREFIX + "객체가 아닌 응답: bool"),
+]
+
+
+def _header(code: str, msg: str) -> dict:
+    return {"response": {"header": {"resultCode": code, "resultMsg": msg}}}
+
+
+class TestValidateCredentialsResponseFormat:
+    """#2906: 해석 실패·객체가 아닌 응답은 예외 없이 검증 불가 (응답 형식)이다."""
+
+    @pytest.mark.parametrize(
+        ("outcome", "expected"),
+        [(o, e) for _, o, e in _FORMAT_OUTCOMES],
+        ids=[i for i, _, _ in _FORMAT_OUTCOMES],
+    )
+    async def test_non_object_response_is_format_unknown(
+        self,
+        rate_limiter: RateLimiter,
+        outcome: object,
+        expected: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level("DEBUG")
+        source = DataGoKrSource(api_key=_FMT_KEY, rate_limiter=rate_limiter)
+
+        async def mock_request(session, params):
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(source, "_do_request", side_effect=mock_request):
+            valid, detail = await source.validate_credentials()
+
+        assert valid is None
+        assert detail == expected
+        assert _FMT_KEY not in caplog.text
+        assert "점검 중" not in caplog.text
+        assert "Expecting value" not in caplog.text
+        assert "invalid" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("response", "expected"),
+        [
+            ({}, (True, None)),
+            ({"response": {}}, (True, None)),
+            (_header("00", "NORMAL"), (True, None)),
+            (_header("22", "LIMIT"), (True, None)),
+            (_header("99", "UNKNOWN"), (True, None)),
+            (_header("30", "NOKEY"), (False, "인증 실패 (code=30): NOKEY")),
+            (_header("31", "EXPIRED"), (False, "인증 실패 (code=31): EXPIRED")),
+        ],
+        ids=["empty", "no-header", "00", "22", "99", "30", "31"],
+    )
+    async def test_object_response_result_is_unchanged(
+        self, source: DataGoKrSource, response: dict, expected: tuple
+    ) -> None:
+        with patch.object(
+            source, "_do_request", new_callable=AsyncMock, return_value=response
+        ):
+            assert await source.validate_credentials() == expected
+
+    @pytest.mark.parametrize(
+        "response",
+        [{"response": []}, {"response": {"header": None}}],
+        ids=["response-list", "header-null"],
+    )
+    async def test_nested_shape_is_out_of_scope(
+        self, source: DataGoKrSource, response: dict
+    ) -> None:
+        """객체인 응답의 안쪽 모양은 이 검사의 범위 밖이다(지금 동작 그대로)."""
+        with patch.object(
+            source, "_do_request", new_callable=AsyncMock, return_value=response
+        ):
+            with pytest.raises(AttributeError):
+                await source.validate_credentials()
+
+    async def test_http_error_status_stays_network(
+        self, source: DataGoKrSource
+    ) -> None:
+        with patch.object(
+            source,
+            "_do_request",
+            new_callable=AsyncMock,
+            side_effect=_client_response_error(503),
+        ):
+            valid, detail = await source.validate_credentials()
+        assert valid is None
+        assert detail is not None
+        assert detail.startswith("검증 불가 (네트워크): ")

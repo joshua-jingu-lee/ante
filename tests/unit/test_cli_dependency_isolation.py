@@ -67,6 +67,7 @@ HEAVY_MODULES: tuple[str, ...] = (
     "polars",
     "sklearn",
     "talib",
+    "aiohttp",
 )
 
 

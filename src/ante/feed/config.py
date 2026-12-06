@@ -9,6 +9,7 @@ from pathlib import Path
 FEED_DIR = ".feed"
 ENV_FILE = ".env"
 CONFIG_FILE = "config.toml"
+KEY_CHECK_FORMAT_UNKNOWN = "검증 불가 (응답 형식)"
 
 API_KEYS = [
     "ANTE_DATAGOKR_API_KEY",
@@ -219,8 +220,8 @@ class FeedConfig:
               ``None``(검증 불가 또는 미설정 → 검증 생략).
             * ``detail`` — 인증 실패/검증 불가 시의 사유 문자열, 그 외 None.
 
-        네트워크 예외/타임아웃(offline 포함)은 source 단에서 unknown으로
-        흡수되어 예외가 전파되지 않는다.
+        네트워크 예외·타임아웃(offline 포함)과 해석할 수 없거나 객체가 아닌 응답은
+        source 단에서 unknown이 된다. 안쪽 모양이 다른 객체 응답은 예외일 수 있다.
         """
         keys = self.load_api_keys()
         result: list[dict[str, str | bool | None]] = []

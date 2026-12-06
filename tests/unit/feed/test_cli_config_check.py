@@ -221,3 +221,70 @@ class TestConfigCheckOfflineGraceful:
         )
         assert result.exit_code == 0
         assert result.exception is None
+
+
+_FMT_KEYS = ("key", "set", "source", "valid", "detail")
+
+
+class TestConfigCheckResponseFormat:
+    """#2906: JSON이 아닌 응답은 실행 오류가 아니라 검증 불가 (응답 형식)이다."""
+
+    @staticmethod
+    def _set_both_keys(data_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        from ante.feed.config import FeedConfig
+        from ante.feed.sources import dart as dart_mod
+        from ante.feed.sources import data_go_kr as dg_mod
+
+        cfg = FeedConfig(data_path)
+        cfg.set_api_key("ANTE_DART_API_KEY", "TESTKEYFAKE")
+        cfg.set_api_key("ANTE_DATAGOKR_API_KEY", "TESTKEYFAKE2")
+
+        async def _non_json(self: object, *args: object) -> object:
+            raise json.JSONDecodeError("Expecting value", "<html>TESTKEYFAKE</html>", 0)
+
+        async def _dg_ok(self: object, *args: object) -> object:
+            return {"response": {"header": {"resultCode": "00", "resultMsg": "OK"}}}
+
+        monkeypatch.setattr(dart_mod.DARTSource, "_do_request", _non_json)
+        monkeypatch.setattr(dg_mod.DataGoKrSource, "_do_request", _dg_ok)
+
+    def test_text_shows_format_unknown(
+        self, runner: CliRunner, data_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._set_both_keys(data_path, monkeypatch)
+        result = runner.invoke(
+            cli, ["feed", "config", "check", "--data-path", data_path]
+        )
+        assert result.exit_code == 0, result.output
+        assert result.exception is None
+        lines = {
+            line.split()[0]: line
+            for line in result.stdout.splitlines()
+            if line.strip().startswith("ANTE_")
+        }
+        assert lines["ANTE_DART_API_KEY"].endswith("? 검증 불가 (응답 형식)")
+        assert lines["ANTE_DATAGOKR_API_KEY"].endswith("✓ 유효")
+        assert "(네트워크)" not in result.stdout
+        assert "TESTKEYFAKE" not in result.stdout + result.stderr
+
+    def test_json_shows_format_unknown(
+        self, runner: CliRunner, data_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._set_both_keys(data_path, monkeypatch)
+        result = runner.invoke(
+            cli,
+            ["--format", "json", "feed", "config", "check", "--data-path", data_path],
+        )
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        keys = {k["key"]: k for k in payload["keys"]}
+        dart = keys["ANTE_DART_API_KEY"]
+        assert sorted(dart) == sorted(_FMT_KEYS)
+        assert dart["set"] is True
+        assert dart["valid"] is None
+        assert dart["detail"] == "검증 불가 (응답 형식): JSON이 아닌 응답"
+        dg = keys["ANTE_DATAGOKR_API_KEY"]
+        assert sorted(dg) == sorted(_FMT_KEYS)
+        assert dg["valid"] is True
+        assert dg["detail"] is None
+        assert "TESTKEYFAKE" not in result.stdout + result.stderr
