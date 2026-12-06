@@ -14,7 +14,7 @@ KISBaseAdapter는 한국투자증권 Open API의 국내/해외 공통 로직을 
 |------|------|
 | OAuth2 인증 | 토큰 발급·갱신·만료 관리 (동일 APP KEY) |
 | HTTP 클라이언트 | aiohttp 세션, 헤더 구성, 에러 파싱 |
-| Rate Limiter 연동 | APIGateway의 rate limiter 사용 |
+| 요청 창 | 한 프로세스 안에서 계좌마다(계좌마다 어댑터가 하나) 단조 시계 60초 창. 모의 5회·실전 20회(`_rate_limit_per_minute`). 넘치면 기다린다. 요청 함수(`_request_with_cont`)를 지나는 요청만 센다(첫 시도와 연속조회의 쪽마다 하나) — 그 함수를 지나지 않는 것(토큰 발급·웹소켓·종목 마스터 파일의 내려받기)과 재시도는 세지 않는다. 데몬 없이 도는 CLI의 직접 연결은 별도 프로세스의 별도 어댑터라 창도 따로다. 주문과 조회는 도착 순으로 같은 줄을 선다. 같은 앱 키를 쓰는 계좌가 둘이면 창도 둘이다. 게이트웨이의 계좌별 공통 상한과 따로 걸린다 |
 | CircuitBreaker | 장애 감지·차단·복구 상태 머신. **어댑터 전역 단일**(주문 경로 보호 우선)이며 주문·조회 모든 경로가 공유한다. **late-ccld(`get_order_history`) `TimeoutError`는 회계에서 제외**(호출측 opt-out)되어 체결이력 폴 타임아웃이 무관한 treasury 동기화·주문 경로를 broker-wide 로 차단하지 않는다(#2350, [10-commission-info.md](10-commission-info.md)). |
 | 재시도 로직 | 지수 백오프 + 에러 분류 기반 재시도. 매수·매도 주문 TR은 접수 여부를 알 수 없는 실패(시간 초과·연결 오류·등록된 KIS 코드가 없는 HTTP 500·502·503·504·해석하지 못한 HTTP 200 본문·결과 코드(`rt_cd`)가 없거나 빈 값(`null`·빈 문자열)인 HTTP 200 본문)에서 다시 보내지 않고 `order_outcome_unknown`으로 끝낸다([10-commission-info.md](10-commission-info.md) 「에러 처리 및 재시도」) |
 | Base URL 결정 | `broker_config.is_paper`에 따라 실전/모의 도메인 분기 |
@@ -28,10 +28,12 @@ KISBaseAdapter는 한국투자증권 Open API의 국내/해외 공통 로직을 
 |------|----------|----------|
 | REST Base URL | `https://openapi.koreainvestment.com:9443` | `https://openapivts.koreainvestment.com:29443` |
 | WebSocket URL | `ws://ops.koreainvestment.com:21000` | `ws://ops.koreainvestment.com:31000` |
-| Rate Limit | 분당 20회 | 초당 5회 |
+| 어댑터의 요청 한도 | 60초 창에 20회 | 60초 창에 5회 |
 | 인증 방식 | OAuth2 (`client_credentials` grant) | 동일 |
 | 토큰 유효기간 | 24시간 | 동일 |
 | 인증 엔드포인트 | `/oauth2/tokenP` | 동일 |
+
+증권사의 공개 한도는 초 단위로 알려져 있다(공식 문서로 확인하지 못함). 어댑터의 값은 그보다 엄격하다(값의 변경은 별도 결정).
 
 > WebSocket 포트의 근거: KIS 공식 `open-trading-api` 저장소의 `kis_devlp.yaml`이 `ops`(실전)를 `:21000`, `vops`(모의)를 `:31000`으로 적는다.
 

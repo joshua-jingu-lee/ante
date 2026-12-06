@@ -210,6 +210,45 @@ async def test_ipc_bot_lifecycle_state_conflict_maps_to_bot_state_conflict(
 
 
 @pytest.mark.asyncio
+async def test_ipc_bot_start_on_suspended_account_maps_to_account_suspended(
+    socket_path: str, service_registry: ServiceRegistry
+) -> None:
+    """정지된 계좌의 봇 시작은 ACCOUNT_SUSPENDED 로 나간다 (#3369)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ante.account.errors import AccountSuspendedError
+    from ante.ipc.registry import register_all_handlers
+
+    bot = MagicMock()
+    bot.config.account_id = "acc-test"
+    service_registry.bot_manager.get_bot.return_value = bot
+    message = "정지된 계좌 'acc-test'의 봇은 시작할 수 없습니다: bot-1"
+    service_registry.bot_manager.start_bot = AsyncMock(
+        side_effect=AccountSuspendedError(message)
+    )
+    service_registry.account.get = AsyncMock(
+        return_value=SimpleNamespace(
+            broker_type="test", credentials={"app_key": "k", "app_secret": "s"}
+        )
+    )
+    cmd_registry = CommandRegistry()
+    register_all_handlers(cmd_registry)
+
+    server = IPCServer(socket_path, service_registry, cmd_registry)
+    await server.start()
+    try:
+        client = IPCClient(socket_path, timeout=5.0)
+        response = await client.send("bot.start", {"bot_id": "bot-1"}, actor="tester")
+    finally:
+        await server.stop()
+
+    assert response["status"] == "error"
+    assert response["error"]["code"] == "ACCOUNT_SUSPENDED"
+    assert message in response["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_ipc_server_falls_back_to_execution_error_when_no_code(
     socket_path: str, service_registry: ServiceRegistry
 ) -> None:
