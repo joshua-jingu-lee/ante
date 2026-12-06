@@ -550,6 +550,7 @@ CLI 프로세스에서 서버의 Unix socket에 연결하여 커맨드를 전달
 정의: `ante.core.registry.ServiceRegistry` (코드가 정본이다).
 
 - `audit_logger`: #1472: approval.cancel_invalid audit
+- `notify_operator`: 운영자 알림 함수(제목, 문구). 데몬 조립이 error·system 알림 발행으로 채우고, None이면 알림 없이 로그만 남긴다
 
 `audit_logger` 는 administrative mutation IPC (`approval.cancel_invalid`) 가
 정상 환경에서 `audit_log` 테이블에 기록을 남기기 위한 optional 필드다.
@@ -579,6 +580,7 @@ drift다.
 | 인자 검증 실패 | 모든 명령은 요청 모델을 가진다. 인자가 모델을 통과하지 못하면 핸들러를 부르지 않고 `VALIDATION_ERROR` 에러 응답. 메시지는 명령 이름과 필드 경로·검증 종류만 싣는다(`<명령> 인자 검증 실패: <필드 경로>(<검증 종류>), …`). 모르는 키의 이름은 필드 경로로 실리고(인쇄 가능하지 않은 문자는 이스케이프한다), 키 이름 외의 입력값은 싣지 않는다. 전체 응답이 메시지 최대 크기(1MB)를 넘게 되면 앞에서부터 들어가는 필드만 싣고 나머지는 `외 N건`으로 줄인다 |
 | 뒤집힌 날짜 범위 (`broker.order_history`) | 요청 모델은 두 날짜의 형식만 본다. 순서는 핸들러가 브로커를 부르기 전에 빈 쪽을 기본 구간으로 채운 실효 구간으로 검사해 `INVALID_DATE_RANGE` 에러 응답을 낸다(#2736, #3057). |
 | 킬 스위치의 일부 계좌 실패 (`system.halt`·`system.clear_halt`) | `ACCOUNT_SUSPEND_ALL_FAILED`·`ACCOUNT_ACTIVATE_ALL_FAILED` 에러 응답. 메시지는 실패한 계좌 id와 바뀐 계좌 수만 싣고 원인 예외의 문자열은 싣지 않는다. 성공 응답의 `accounts` 목록은 오지 않는다. 감사는 남는다([audit.md](../audit/audit.md#cliipc-기록-대상)) |
+| 변경 명령의 성공 뒤 감사 기록 실패 | 핸들러의 성공 응답 그대로. 오류 로그와 운영자 알림([audit.md](../audit/audit.md#cliipc-기록-대상)) |
 | shutdown 중 mutating 명령 | `SHUTTING_DOWN` 상태의 mutating 명령은 `SERVICE_UNAVAILABLE` 에러 응답 |
 | 리소스 drain 중 dispatch | `DRAINING` 상태의 모든 명령은 `SERVICE_UNAVAILABLE` 에러 응답 |
 | 서버 종료 후 dispatch | `STOPPED` 상태의 모든 명령은 `SERVICE_UNAVAILABLE` 에러 응답 |

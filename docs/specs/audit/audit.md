@@ -117,6 +117,8 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 `system.halt`·`system.clear_halt`는 `ACCOUNT_SUSPEND_ALL_FAILED`·`ACCOUNT_ACTIVATE_ALL_FAILED`로 끝나도 같은 action·resource로 한 건을 남긴다(이미 상태가 바뀐 계좌가 있을 수 있다). detail은 `failed=<계좌 id,…>; changed=<수>; reason=<사유>`다.
 
+`_dispatch`가 남기는 감사는 핸들러가 성공한 뒤에 쓴다. 기록이 실패해도 응답은 핸들러의 성공 결과 그대로다(출력 키·오류 코드 변화 없음). 실패는 오류 로그(명령·호출자만)와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「감사 기록 실패」, 본문은 명령 이름만, 예외 문자열 없음)으로 남긴다. 알림 채널이 꺼져 있으면 오류 로그만 남는다. 알림이 실패해도 응답은 바뀌지 않는다. 그래서 감사 기록 없는 변경이 남을 수 있고 그것을 알림과 로그가 알린다. 핸들러가 넘긴 감사 상세가 사전이 아니면 빈 상세로 기록한다. 핸들러가 실패한 명령은 `_dispatch`가 감사를 남기지 않는다(킬 스위치의 일부 실패는 위 문단대로 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다). 이 정책 밖: `broker.reconcile --fix`는 핸들러가 직접 감사를 쓰고 그 실패가 오류 응답이 된다 / `signal.connect`는 연결을 세우기 전에 감사를 쓰므로, 감사 기록이 실패하면 오류 응답이 되고 연결하지 않는다 / 데몬 없이 도는 CLI의 경로는 이 정책 밖이다.
+
 `ante bot start`/`ante bot stop`은 audit action(`bot.start`/`bot.stop`) 이름을
 사용한다. 봇 생애주기 변경은 단일 audit action namespace로 모인다.
 `ante bot status`는 read-only live 조회이므로 audit 대상이 아니다
