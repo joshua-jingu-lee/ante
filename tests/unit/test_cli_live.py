@@ -672,8 +672,8 @@ class TestRuleCommands:
 
         #1726 SSOT consolidation 후: SELECT 1 은 ``_create_rule_engine``
         helper 안에서 직접 수행된다. 따라서 helper를 in-process로 직접
-        호출해 동일한 invariant를 보존한다(AccountService 미호출 + SELECT 1
-        호출).
+        호출해 동일한 invariant를 보존한다(#2814 뒤: 계좌 테이블은 상태 열과
+        네 열의 두 조회뿐, 복호화 없음).
 
         #1900: ``_create_rule_engine`` 은 ``@asynccontextmanager`` 이므로
         ``async with`` 로 진입한다 (이전 ``asyncio.run(...)`` 은 ctxmgr 객체를
@@ -683,17 +683,42 @@ class TestRuleCommands:
 
         import click
 
+        from ante.account.service import AccountService
         from ante.cli.commands.rule import _create_rule_engine
 
+        status_sql = "SELECT status FROM accounts WHERE account_id = ?"
+        columns_sql = (
+            "SELECT name, exchange, currency, broker_type FROM accounts "
+            "WHERE account_id = ?"
+        )
+
+        async def _fetch_one(sql: str, params: tuple = ()) -> dict | None:
+            if sql == status_sql:
+                return {"status": "active"}
+            if sql == columns_sql:
+                return {
+                    "name": "acc-1",
+                    "exchange": "KRX",
+                    "currency": "KRW",
+                    "broker_type": "kis-domestic",
+                }
+            if "sqlite_master" in sql:
+                return {"1": 1}
+            return None
+
         mock_db = self._make_mock_db(account_exists=True)
+        mock_db.fetch_one = AsyncMock(side_effect=_fetch_one)
         # connect/close 는 helper lifecycle 내부에서 호출된다.
         mock_db.connect = AsyncMock()
+        decrypt = MagicMock(side_effect=AssertionError("decrypt called"))
 
         with (
             patch("ante.core.database.Database", return_value=mock_db),
             patch("ante.cli.main.get_db_path", return_value=":memory:"),
-            patch("ante.account.service.AccountService") as mock_account_cls,
+            patch.object(AccountService, "initialize") as mock_initialize,
             patch("ante.account.service._row_to_account") as mock_row_to_account,
+            patch("ante.account.service.decrypt_credentials", decrypt),
+            patch("ante.account.crypto.decrypt_credentials", decrypt),
         ):
 
             async def _drive() -> tuple:
@@ -704,15 +729,27 @@ class TestRuleCommands:
             engine, db = asyncio.run(_drive())
 
             assert db is mock_db
-            # AccountService 자체를 생성/초기화하지 않으므로 전체
-            # materialize/복호화 경로(_row_to_account)가 호출되지 않는다.
-            mock_account_cls.assert_not_called()
+            # 계좌 서비스의 전체 materialize/복호화 경로를 타지 않는다.
+            mock_initialize.assert_not_called()
             mock_row_to_account.assert_not_called()
-            # 존재 확인은 lightweight 단건 SELECT 1로만 수행한다.
-            mock_db.fetch_one.assert_awaited_once_with(
-                "SELECT 1 FROM accounts WHERE account_id = ?",
-                ("acc-1",),
-            )
+            decrypt.assert_not_called()
+            # 실행된 SQL 전수: 계좌 테이블은 상태 열 하나와 네 열의 두 조회뿐이고,
+            # 인증값 열을 읽는 조회는 없다.
+            executed = [
+                c.args[0]
+                for c in mock_db.method_calls
+                if c.args and isinstance(c.args[0], str)
+            ]
+            assert [sql for sql in executed if "accounts" in sql] == [
+                status_sql,
+                columns_sql,
+            ]
+            assert not [sql for sql in executed if "credentials" in sql]
+            assert {c[0] for c in mock_db.method_calls} <= {
+                "connect",
+                "close",
+                "fetch_one",
+            }
 
     def test_rule_list_missing_accounts_table_json_exit_1(self, runner):
         """accounts 테이블 부재 DB: JSON envelope + ACCOUNT_NOT_FOUND + exit 1.
