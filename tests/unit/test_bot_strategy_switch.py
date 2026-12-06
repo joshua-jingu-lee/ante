@@ -1090,9 +1090,12 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
         started = _started_events(eventbus)
+        original_revoke = signal_keys.revoke
 
         async def _fail_revoke(bot_id):
-            raise RuntimeError("revoke down")
+            if bot in manager._deleting_bots:
+                raise RuntimeError("revoke down")
+            return await original_revoke(bot_id)
 
         monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
         original_save = manager._save_bot_config
@@ -1178,3 +1181,322 @@ class TestAssignRacingAccountSuspend:
         assert bot.strategy is None
         assert await _db_strategy_ids(db) == (b, b)
         assert started == []
+
+
+_PATHS = ["change", "assign_stopped", "assign_running", "update"]
+
+
+@pytest.fixture
+async def receivers(db, tmp_path):
+    s = await _register(
+        db, tmp_path, _probe_source("ProbeS", "strat_s", "SSS", accepts=True), "s"
+    )
+    t = await _register(
+        db, tmp_path, _probe_source("ProbeT", "strat_t", "TTT", accepts=True), "t"
+    )
+    return s, t
+
+
+async def _bot_for(manager, ctx, db, path: str, strategy_id: str):
+    bot = await _create(manager, ctx, db, strategy_id)
+    if path == "assign_running":
+        await manager.start_bot("bot1")
+    return bot
+
+
+async def _switch(manager, path: str, strategy_id: str) -> None:
+    if path == "change":
+        await manager.change_strategy("bot1", strategy_id)
+    elif path == "update":
+        await manager.update_bot("bot1", strategy_id=strategy_id)
+    else:
+        await manager.assign_strategy("bot1", strategy_id)
+
+
+async def _key_rows(db) -> int:
+    row = await db.fetch_one("SELECT COUNT(*) AS n FROM signal_keys")
+    return row["n"]
+
+
+async def _fail_revoke(bot_id):
+    raise RuntimeError("revoke down")
+
+
+class TestSwitchRevokesSignalKey:
+    """받지 않는 전략으로 바꾸면 봇의 시그널 키를 폐기한다 (#2873)."""
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_switch_to_non_receiver_revokes_and_old_key_stays_dead(
+        self, manager, ctx, db, signal_keys, strategies, receivers, path
+    ):
+        a, _ = strategies
+        s, t = receivers
+        await _bot_for(manager, ctx, db, path, s)
+        old_key = await signal_keys.get_key("bot1")
+        assert old_key is not None
+
+        await _switch(manager, path, a)
+
+        assert await signal_keys.get_key("bot1") is None
+
+        await _switch(manager, path, t)
+
+        assert await manager.validate_signal_key(old_key) is None
+        assert await manager.get_signal_key("bot1") is None
+        assert await _key_rows(db) == 0
+        assert await _db_strategy_ids(db) == (t, t)
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_switch_between_receivers_keeps_key(
+        self, manager, ctx, db, signal_keys, receivers, path
+    ):
+        s, t = receivers
+        await _bot_for(manager, ctx, db, path, s)
+        key = await signal_keys.get_key("bot1")
+
+        await _switch(manager, path, t)
+
+        assert await manager.get_signal_key("bot1") == key
+        assert await manager.validate_signal_key(key) == "bot1"
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_switch_between_non_receivers_issues_nothing(
+        self, manager, ctx, db, strategies, path
+    ):
+        a, b = strategies
+        await _bot_for(manager, ctx, db, path, a)
+
+        await _switch(manager, path, b)
+
+        assert await _key_rows(db) == 0
+        assert await _db_strategy_ids(db) == (b, b)
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_rolled_back_save_keeps_key(
+        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch, path
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _bot_for(manager, ctx, db, path, s)
+        key = await signal_keys.get_key("bot1")
+
+        async def _fail(config):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(manager, "_save_bot_config", _fail)
+        with pytest.raises(RuntimeError, match="db down"):
+            await _switch(manager, path, a)
+        monkeypatch.undo()
+
+        assert await signal_keys.get_key("bot1") == key
+        assert await _db_strategy_ids(db) == (s, s)
+
+    async def test_rolled_back_update_budget_keeps_key(
+        self, manager, ctx, db, signal_keys, strategies, receivers
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _create(manager, ctx, db, s)
+        key = await signal_keys.get_key("bot1")
+
+        with pytest.raises(Exception, match="treasury"):
+            await manager.update_bot("bot1", strategy_id=a, budget=1000)
+
+        assert await signal_keys.get_key("bot1") == key
+        assert await _db_strategy_ids(db) == (s, s)
+
+    async def test_running_assign_restarts_even_when_revoke_fails(
+        self,
+        manager,
+        ctx,
+        db,
+        eventbus,
+        signal_keys,
+        strategies,
+        receivers,
+        monkeypatch,
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot = await _bot_for(manager, ctx, db, "assign_running", s)
+        key = await signal_keys.get_key("bot1")
+        started = _started_events(eventbus)
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+
+        with pytest.raises(RuntimeError, match="revoke down"):
+            await manager.assign_strategy("bot1", a)
+        monkeypatch.undo()
+
+        assert len(started) == 1
+        assert bot.status == BotStatus.RUNNING
+        assert await signal_keys.get_key("bot1") == key
+        assert await _db_strategy_ids(db) == (a, a)
+
+    @pytest.mark.parametrize("path", ["change", "assign_stopped", "update"])
+    async def test_stopped_switch_raises_when_revoke_fails(
+        self,
+        manager,
+        ctx,
+        db,
+        signal_keys,
+        strategies,
+        receivers,
+        monkeypatch,
+        path,
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _bot_for(manager, ctx, db, path, s)
+        key = await signal_keys.get_key("bot1")
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+
+        with pytest.raises(RuntimeError, match="revoke down"):
+            await _switch(manager, path, a)
+        monkeypatch.undo()
+
+        assert await signal_keys.get_key("bot1") == key
+        assert await _db_strategy_ids(db) == (a, a)
+
+    @pytest.mark.parametrize("revoke_fails", [False, True])
+    async def test_refused_restart_still_revokes_and_its_error_wins(
+        self,
+        manager,
+        ctx,
+        db,
+        eventbus,
+        signal_keys,
+        strategies,
+        receivers,
+        account_service,
+        monkeypatch,
+        caplog,
+        revoke_fails,
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot = await _bot_for(manager, ctx, db, "assign_running", s)
+        key = await signal_keys.get_key("bot1")
+        if revoke_fails:
+            monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+        stopped = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _hold_stop(event):
+            stopped.set()
+            await release.wait()
+
+        eventbus.subscribe(BotStoppedEvent, _hold_stop)
+        assign = asyncio.create_task(manager.assign_strategy("bot1", a))
+        await asyncio.wait_for(stopped.wait(), timeout=5.0)
+        await account_service.suspend("acc-test", reason="test", suspended_by="test")
+        caplog.set_level("WARNING", logger="ante.bot.manager")
+        release.set()
+        done, _ = await asyncio.wait([assign], timeout=5.0)
+        monkeypatch.undo()
+
+        assert assign in done
+        assert isinstance(assign.exception(), AccountSuspendedError)
+        assert bot.status == BotStatus.STOPPED
+        assert await _db_strategy_ids(db) == (a, a)
+        warned = [
+            r
+            for r in caplog.records
+            if r.name == "ante.bot.manager"
+            and r.exc_info is not None
+            and isinstance(r.exc_info[1], RuntimeError)
+        ]
+        if revoke_fails:
+            assert await signal_keys.get_key("bot1") == key
+            assert len(warned) == 1
+            assert key not in caplog.text
+        else:
+            assert await signal_keys.get_key("bot1") is None
+            assert warned == []
+
+    async def test_cancelled_restart_still_revokes_and_stays_cancelled(
+        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _bot_for(manager, ctx, db, "assign_running", s)
+        entered = asyncio.Event()
+
+        async def _hang(bot):
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(manager, "_refuse_suspended_account", _hang)
+        assign = asyncio.create_task(manager.assign_strategy("bot1", a))
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+        assign.cancel()
+        done, _ = await asyncio.wait([assign], timeout=5.0)
+
+        assert assign in done
+        assert assign.cancelled()
+        assert await signal_keys.get_key("bot1") is None
+
+    async def test_switch_during_delete_leaves_revoke_to_delete(
+        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _create(manager, ctx, db, s)
+        entered = asyncio.Event()
+        gate = asyncio.Event()
+        calls: list[str] = []
+        original_revoke = signal_keys.revoke
+
+        async def _paused_revoke(bot_id):
+            calls.append(bot_id)
+            entered.set()
+            await gate.wait()
+            return await original_revoke(bot_id)
+
+        monkeypatch.setattr(signal_keys, "revoke", _paused_revoke)
+        original_save = manager._save_bot_config
+        deleting: list[asyncio.Task[None]] = []
+
+        async def _save_then_start_delete(config):
+            await original_save(config)
+            deleting.append(asyncio.create_task(manager.delete_bot("bot1")))
+            await entered.wait()
+
+        monkeypatch.setattr(manager, "_save_bot_config", _save_then_start_delete)
+        try:
+            await asyncio.wait_for(manager.change_strategy("bot1", a), timeout=5.0)
+        finally:
+            gate.set()
+            await asyncio.wait_for(deleting[0], timeout=5.0)
+
+        assert calls == ["bot1"]
+        assert await signal_keys.get_key("bot1") is None
+        assert manager.get_bot("bot1") is None
+
+
+def test_every_public_switch_revokes_signal_key():
+    import ast
+    import inspect
+
+    import ante.bot.manager as module
+
+    tree = ast.parse(inspect.getsource(module))
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "BotManager"
+    )
+    rebinding = {"rebind_strategy", "_rebind_and_save"}
+    targets = []
+    for fn in cls.body:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if fn.name.startswith("_"):
+            continue
+        called = {
+            n.func.attr
+            for n in ast.walk(fn)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        }
+        if called & rebinding:
+            targets.append(fn.name)
+            assert "_revoke_key_unless_receiving" in called, fn.name
+
+    assert len(targets) >= 3, targets
