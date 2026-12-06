@@ -53,12 +53,20 @@ broker_type별 defaults와 stored overrides의 merge다.
 - merge 정책: type-key 기반. stored 항목이 default와 같은 `type`이면 stored가
   default를 override한다. 사용자/Agent는 `enabled: false`로 default를 명시
   비활성화할 수 있으며, audit/CLI 응답에서 그 결정이 드러나야 한다
-  (effective view는 후속 이슈).
+  (`rule list`에는 `enabled: false` 행으로 나온다).
 - reload: `ConfigChangedEvent` 처리 시에도 같은 merge 정책이 적용되어, update
   이후 reload 결과가 default를 잃지 않는다.
 
-CLI `rule update`는 stored rules만 갱신한다. effective rules의 별도 노출은 본
-스펙의 후속 이슈에서 다룬다.
+CLI `rule update`는 stored rules만 갱신한다. `rule list`·`rule info`는 서버 기동과
+같은 해석으로 만든 effective rules를 보인다 — 계좌 룰은 동적 저장값(없으면 정적 seed)
+위에 broker_type별 defaults를 merge한 것이고(scope `global`), 이어서 저장된 전략별 룰이다
+(scope `strategy:<strategy_id>`). 값의 출처(저장값·seed·default)는 보이지 않는다. 정적
+TOML의 `rules.global`·`rules.strategy`는 읽지 않는다. 계좌 룰이나 전략별 룰을 싣지 못해
+막힌 계좌는 `RULE_CONFIG_ERROR`로 끝나고(메시지에는 범위와 원인 이름만 싣는다), 삭제된
+계좌는 룰이 없다. 두 명령은 데몬이 떠 있어도 DB와 설정 파일에서 다시 푼다. 알려진 한계:
+실행 중 재적재가 실패했거나 목록이 아닌 값이 저장돼 데몬이 재적재를 건너뛰고 이전 규칙을
+쓰는 동안, 또는 기동 뒤 설정 파일을 고친 동안에는 명령의 화면 또는 오류가 다음 기동의
+결과다.
 `enabled`(CLI `--enabled/--disabled`, IPC `rule.update.enabled`)를 생략하거나
 `null`로 보내면 동적 설정(`accounts.{id}.rules`)에 저장된 같은 type의 항목의 값을
 유지하고, 그 항목이 없으면 `true`다(동적 설정이 비어 있으면 정적 TOML seed에 있는 같은
@@ -170,8 +178,8 @@ rules = [
   그 결재는 실행 실패로 끝난다. 계좌 룰의 차단과 원인을 따로 두므로, `rule update`는 이 차단을
   풀지 않고 이 key의 재로드는 계좌 룰의 차단을 풀지 않는다. 봇이 없는 계좌는 봇을 만든 뒤 결재로 푼다.
 - **정적 seed 없음**: 정적 TOML의 `rules.strategy.*`와 옛 `rules.strategy.{strategy_id}` 동적 설정 행은 서버가 읽지 않는다.
-  `ante rule list`·`rule info`는 이 저장값을 아직 보이지 않는다(표시는 별도로 정한다). 저장값은 `ante config get`과
-  결재 이력으로 볼 수 있다.
+  `ante rule list`·`rule info`는 이 저장값으로 푼 전략별 룰을 보인다([Stored rules vs effective rules](#stored-rules-vs-effective-rules)).
+  저장값 원문은 `ante config get`과 결재 이력으로 볼 수 있다.
 
 API 응답에서는 rule type, enabled, params를 분리해 반환하지만 저장 value는
 RuleEngine이 로드하는 flat rule config list를 유지한다.
