@@ -27,6 +27,7 @@
 - 시그널 키: accepts_external_signals=True 전략의 봇 생성 시 키 발급 확인
 - 시그널 키: accepts_external_signals=False 전략의 봇 생성 시 키 미발급 확인
 - 시그널 키: rotate 시 기존 키 무효화 + 새 키 발급 확인
+- 시그널 키: 받지 않는 전략으로 교체(세 경로) 시 키 폐기 — 다시 받는 전략으로 바꿔도 옛 키 검증 실패·자동 발급 없음, 받는 전략끼리의 교체와 되돌린 교체는 키 유지 확인
 - 시그널 채널: 유효한 키로 connect 시 양방향 스트림 수립 확인
 - 시그널 채널: 무효한 키로 connect 시 거부 확인
 - 시그널 채널: signal 메시지 수신 → ExternalSignalEvent 발행 → on_data() 호출 확인
