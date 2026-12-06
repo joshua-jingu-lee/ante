@@ -13,9 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "ante"
 
 # 아직 선언하지 않은 배포 -> 사유. 선언되면 이 항목은 실패로 드러난다.
-UNDECLARED_ALLOWLIST: dict[str, str] = {
-    "packaging": "런타임 설치 폐포에 새 패키지를 더하므로 따로 정한다 (#2978)",
-}
+UNDECLARED_ALLOWLIST: dict[str, str] = {}
 
 
 def _normalize(name: str) -> str:
