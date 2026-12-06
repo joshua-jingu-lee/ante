@@ -19,6 +19,7 @@ import pytest
 
 from ante.approval import ApprovalValidationError
 from ante.bot import BotConfig, BotManager, BotStatus
+from ante.bot.bot import _transition_status
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.main import Services, _init_approval
@@ -261,3 +262,74 @@ async def test_bot_create_with_registered_strategy_fails_validation(env):
             },
         )
     assert str(exc_info.value) == f"전략이 adopted 상태가 아닙니다: {REGISTERED}"
+
+
+async def _error_bot1(env: _Env) -> None:
+    if env.manager.get_bot("bot1").status != BotStatus.RUNNING:
+        await env.manager.start_bot("bot1")
+    bot = env.manager.get_bot("bot1")
+    assert bot._task is not None
+    bot._task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await bot._task
+    _transition_status(bot, BotStatus.ERROR)
+    bot.error_message = "boom"
+    env.manager._restart_counts["bot1"] = 2
+
+
+_RUNNING_REJECT = "봇이 running 상태 (created/stopped/error 필요)"
+
+
+@pytest.mark.parametrize("status", [BotStatus.CREATED, BotStatus.ERROR])
+async def test_change_strategy_accepts_created_and_error_bot(env, status):
+    """생성 직후·오류 상태의 봇도 교체 결재가 요청·승인·실행까지 간다."""
+    if status == BotStatus.ERROR:
+        await _error_bot1(env)
+    assert env.manager.get_bot("bot1").status == status
+    request = await _create(env, "bot_change_strategy", ADOPTED)
+    assert request.status == "pending"
+    await env.s.approval_service.approve(request.id)
+    stored = await env.s.approval_service.get(request.id)
+    assert stored.status == "approved"
+    assert [h["action"] for h in stored.history] == [
+        "created",
+        "approved",
+        "executed",
+    ]
+    bot = env.manager.get_bot("bot1")
+    assert bot.status == status
+    assert bot.config.strategy_id == ADOPTED
+    assert await _db_strategy(env) == (ADOPTED, ADOPTED)
+    if status == BotStatus.ERROR:
+        assert bot.error_message == "boom"
+        assert env.manager._restart_counts["bot1"] == 2
+
+
+async def test_change_strategy_rejects_running_bot(env):
+    """실행 중인 봇의 교체 요청은 새 문구로 거부된다."""
+    await env.manager.start_bot("bot1")
+    with pytest.raises(ApprovalValidationError) as exc_info:
+        await _create(env, "bot_change_strategy", ADOPTED)
+    assert str(exc_info.value) == _RUNNING_REJECT
+    await _assert_unchanged(env)
+
+
+async def test_change_strategy_rejects_deleted_bot(env):
+    """삭제된 봇의 교체 요청은 봇이 없다는 이유로 거부된다."""
+    await env.manager.delete_bot("bot1")
+    with pytest.raises(ApprovalValidationError) as exc_info:
+        await _create(env, "bot_change_strategy", ADOPTED)
+    assert str(exc_info.value) == "봇이 존재하지 않음"
+
+
+async def test_change_strategy_reopen_uses_same_rule(env):
+    """재상신도 요청과 같은 상태 규칙으로 검증한다."""
+    request = await _create(env, "bot_change_strategy", ADOPTED)
+    await env.s.approval_service.reject(request.id, reject_reason="r")
+    await env.manager.start_bot("bot1")
+    with pytest.raises(ApprovalValidationError) as exc_info:
+        await env.s.approval_service.reopen(request.id, requester="agent")
+    assert str(exc_info.value) == _RUNNING_REJECT
+    await _error_bot1(env)
+    reopened = await env.s.approval_service.reopen(request.id, requester="agent")
+    assert reopened.status == "pending"
