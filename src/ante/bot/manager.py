@@ -710,6 +710,8 @@ class BotManager:
                         )
                     raise
 
+            if new_strategy_cls is not None:
+                await self._revoke_key_unless_receiving(bot, new_strategy_cls)
             logger.info("봇 설정 수정: %s (변경: %s)", bot_id, list(updates.keys()))
             return bot
 
@@ -735,11 +737,21 @@ class BotManager:
 
         await self._rebind_and_save(bot, strategy_id, strategy_cls)
 
-        if was_running:
-            self._require_registered(bot)
-            self._refuse_unfinished_delete(bot)
-            await self._refuse_suspended_account(bot)
-            await bot.start()
+        try:
+            if was_running:
+                self._require_registered(bot)
+                self._refuse_unfinished_delete(bot)
+                await self._refuse_suspended_account(bot)
+                await bot.start()
+        except BaseException:
+            try:
+                await self._revoke_key_unless_receiving(bot, strategy_cls)
+            except Exception:
+                logger.warning(
+                    "전략 배정 뒤 시그널 키 폐기 실패: bot=%s", bot_id, exc_info=True
+                )
+            raise
+        await self._revoke_key_unless_receiving(bot, strategy_cls)
 
         logger.info(
             "전략 배정: bot=%s strategy=%s (재시작=%s)",
@@ -765,6 +777,7 @@ class BotManager:
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
         await self._rebind_and_save(bot, strategy_id, strategy_cls)
+        await self._revoke_key_unless_receiving(bot, strategy_cls)
 
         logger.info("전략 교체: bot=%s strategy=%s", bot_id, strategy_id)
 
@@ -1123,6 +1136,17 @@ class BotManager:
             if self._restore_strategy(bot, old_strategy_id, old_strategy_cls):
                 bot.config.strategy_id = old_strategy_id
             raise
+
+    async def _revoke_key_unless_receiving(
+        self, bot: Bot, strategy_cls: type[Strategy]
+    ) -> None:
+        """교체로 묶은 전략이 외부 시그널을 받지 않으면 봇의 시그널 키를 폐기한다."""
+        if self._signal_key_manager is None or not self._is_registered(bot):
+            return
+        meta = getattr(strategy_cls, "meta", None)
+        if getattr(meta, "accepts_external_signals", False):
+            return
+        await self._signal_key_manager.revoke(bot.bot_id)
 
     async def _rollback_update(self, bot: Bot, old_config: BotConfig) -> None:
         """``update_bot``의 메모리 설정을 되돌리고 DB에도 옛 설정을 저장한다."""
