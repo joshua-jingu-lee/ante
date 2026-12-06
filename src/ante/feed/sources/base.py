@@ -21,6 +21,20 @@ _KST = timezone(timedelta(hours=9))
 
 _KEY_PARAM_PATTERN = re.compile(r"(?i)(crtfc_key|servicekey)(=|%3D)[^&'\"\s]*")
 
+KEY_CHECK_FORMAT_UNKNOWN = "검증 불가 (응답 형식)"
+
+
+def describe_unreadable_response(data: Any, decode_error: str | None) -> str | None:
+    """키 검증이 읽을 수 없는 응답의 종류를 돌려준다(객체인 응답이면 None).
+
+    응답 본문과 해석 실패의 문자열은 싣지 않는다.
+    """
+    if decode_error is not None:
+        return "JSON이 아닌 응답"
+    if not isinstance(data, dict):
+        return f"객체가 아닌 응답: {type(data).__name__}"
+    return None
+
 
 def redact_source_text(text: str, api_key: str) -> str:
     """문자열에서 API 키와 키를 싣는 쿼리 파라미터의 값을 가린다.
