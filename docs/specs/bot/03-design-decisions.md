@@ -300,6 +300,7 @@ ante signal connect --key sk_a1b2c3d4
 3. 봇이 RUNNING 상태인지 확인
 4. 양방향 JSON Lines 스트림 수립 (stdin/stdout)
    - 표준 입력에 리다이렉트한 파일(`< signals.jsonl`)은 파이프와 같이 읽고, 파일이 끝나면 송신 쪽을 닫는다.
+   - 표준 입력을 읽을 수 없으면(닫혀 있거나 `/dev/null`) 입력을 중계하지 않고 받기 전용으로 남는다 — 송신 쪽을 닫지 않고, 그동안 표준 출력으로의 전달은 계속되며, 채널은 데몬이 닫거나 프로세스가 끝날 때까지 열려 있다. `/dev/null`에서는 표준 오류에 이벤트 루프의 예외 기록이 남을 수 있다.
 
 **채널이 봇에 전달하는 이벤트**:
 - 외부 → Ante: `{"type": "signal", ...}` → ExternalSignalEvent 발행 → `on_data()` 호출
