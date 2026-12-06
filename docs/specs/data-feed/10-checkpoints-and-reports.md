@@ -8,6 +8,9 @@
 
 수집 중단/재개를 위한 내부 상태. `{data.path}/.feed/checkpoints/`에 소스별로 저장.
 **원자적 기록**: 임시 파일에 쓴 후 rename (write-then-rename).
+체크포인트는 backfill만 올린다 — daily는 읽지도 쓰지도 않는다([07-execution-modes.md](07-execution-modes.md)의 Daily Incremental).
+
+- 알려진 한계(#3381): DART backfill은 한 회사의 공시만 잡혀도 그 분기를 완료로 기록한다.
 
 ```json
 // checkpoints/data_go_kr_ohlcv.json
