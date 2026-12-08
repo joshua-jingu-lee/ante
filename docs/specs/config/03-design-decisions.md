@@ -231,6 +231,7 @@ Ante 인스턴스의 루트는 `config_dir`이다. `system.toml`이 있는 디�
 | PID file | `runtime.pid_path` | `run/ante.pid` | `<config_dir>/run/ante.pid` |
 | IPC socket | `runtime.socket_path` | `run/ante.sock` | `<config_dir>/run/ante.sock` |
 | System logs | `logging.directory` | `logs` | `<config_dir>/logs` |
+| Strategy dir | `strategy.dir` | `strategies` | `<config_dir>/strategies` |
 | DataFeed workspace | derived from `data.path` | `.feed/` | `<config_dir>/data/.feed/` |
 
 `db.path`는 서버 DB, CLI 인증 DB, CLI 작업 DB의 기본값, migration DB, EventHistoryStore,
@@ -241,6 +242,20 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 과거 `parquet.base_path`는 읽지 않는다 — `data.path`로 이관되지 않으며 경고도 없다.
 `validate()`가 타입만 검사한다.
 
+서버는 데이터 루트·전략 디렉터리·로그 디렉터리를 `Config.data_root()`·`strategy_dir()`·`log_dir()`로
+얻는다. 세 접근자는 `resolve_path()`와 같은 규칙으로 위 표의 키를 푼다(절대 경로면 그 경로).
+`ante data`·`ante feed`·`ante backtest`의 데이터 루트, `ante update`가 마이그레이션에 넘기는 데이터 루트,
+`ante bot remove`의 서버 없는 경로가 정리하는 전략 디렉터리도 같은 값이다. 전략 디렉터리에는 봇의 실행
+스냅샷(`.running/`)만 쓰인다. 실행 중인 전략이 읽을 수 있는 파일의 범위(`strategy/file_access.py`의
+`STRATEGIES_ROOT`)는 이 키를 따르지 않고 서버의 작업 디렉터리 기준 `strategies`이므로, 작업 디렉터리가
+`config_dir`과 다르면 두 디렉터리가 갈린다.
+
+서버는 기동 때 로그를 설정한 직후, 데이터 루트를 만들기 전에 한 번 옛 자리를 본다. `data.path`의 값(기본값
+포함)이 상대 경로이고, 작업 디렉터리 기준의 옛 자리와 `data_root()`가 다른 경로이며, 옛 자리가 항목이 하나
+이상 있는 디렉터리이고, `data_root()`가 없거나 빈 디렉터리일 때만 WARNING 한 줄에 두 경로와
+`[data] path`에 옛 자리의 절대 경로를 적는 방법을 남긴다. 판정 중의 파일 시스템 오류는 건너뛰고, 경고는
+기동을 막지 않는다. 새 자리에 항목이 하나라도 생기면 다음 기동부터 경고가 뜨지 않는다.
+
 ### Config 클래스
 
 | 메서드 | 파라미터 | 반환값 | 설명 |
@@ -248,6 +263,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 | `load` (classmethod) | config_dir: Path \| None | Config | 설정 파일 로드 및 인스턴스 생성. config_dir이 None이면 `resolve_config_dir()`로 자동 탐색 |
 | `get` | key: str, default: Any | Any | 정적 설정 조회. 점(.) 구분자로 중첩 접근 |
 | `resolve_path` | key: str, default: str \| None = None | Path | path-like 정적 설정을 `config_dir` 기준의 절대 경로로 정규화 |
+| `data_root` · `strategy_dir` · `log_dir` | — | Path | `data.path`·`strategy.dir`·`logging.directory`를 `resolve_path`로 푼 값 (기본 `data`·`strategies`·`logs`) |
 | `secret` | key: str | str | 비밀값 조회. 환경변수 우선, 없으면 .env. 미존재 시 ConfigError |
 | `validate` | — | None | 경로·주기 설정의 타입·값 검증 (Fail-fast) |
 
