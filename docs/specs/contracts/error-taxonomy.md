@@ -65,7 +65,7 @@
    `TREASURY_INSUFFICIENT_FUNDS`). 접두를 열거하지 않는다 — 접두는 등록된 코드에서
    도출한다: 같은 도메인의 등록된 코드가 쓰는 접두를 따른다. 등록된 코드 전부는 생성
    문서 [error-codes.md](../../architecture/generated/error-codes.md)의 표(코드 순)에서
-   본다. 도메인이 없는 CLI 입력 계약 위반에는 `CLI_*`가 쓰인다(예:
+   본다. 도메인이 없는 CLI 입력 계약 위반을 새로 정의하면 `CLI_*` 접두를 쓴다(예:
    `CLI_MISSING_REQUIRED_INPUT`).
 3. **접두 없는 코드**: 등록된 코드에는 도메인 접두가 없는 코드도 있다 — 여러 도메인이
    함께 쓰거나 특정 도메인에 묶지 않은 공통 코드(예: `VALIDATION_ERROR`,
