@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+from ante.broker.error_codes import describe_error_body
 from ante.broker.kis import DEFAULT_TIMEOUT_AUTH
 from ante.core import clock
 
@@ -504,7 +505,17 @@ class KISStreamClient:
             async with session.post(url, json=data) as resp:
                 if resp.status != 200:
                     text = await resp.text()
-                    raise RuntimeError(f"WebSocket 접속키 발급 실패: {text}")
+                    parsed: Any = None
+                    try:
+                        parsed = json.loads(text) if text else None
+                    except (ValueError, TypeError):
+                        pass
+                    summary = describe_error_body(
+                        parsed if isinstance(parsed, dict) else text
+                    )
+                    raise RuntimeError(
+                        f"WebSocket 접속키 발급 실패: HTTP {resp.status}: {summary}"
+                    )
                 result = await resp.json()
                 return cast("str", result["approval_key"])
 
