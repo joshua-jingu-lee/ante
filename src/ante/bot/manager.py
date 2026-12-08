@@ -636,6 +636,7 @@ class BotManager:
                     account_id=effective_account_id,
                     strategy_id=new_strategy_id,
                 )
+                await self._revoke_stale_key_before_receiving(bot, new_strategy_cls)
 
             config_fields = {
                 "bot_id": old_config.bot_id,
@@ -730,6 +731,7 @@ class BotManager:
         strategy_cls = await self._prepare_strategy(
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
+        await self._revoke_stale_key_before_receiving(bot, strategy_cls)
         was_running = bot.status == BotStatus.RUNNING
 
         if was_running:
@@ -776,6 +778,7 @@ class BotManager:
         strategy_cls = await self._prepare_strategy(
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
+        await self._revoke_stale_key_before_receiving(bot, strategy_cls)
         await self._rebind_and_save(bot, strategy_id, strategy_cls)
         await self._revoke_key_unless_receiving(bot, strategy_cls)
 
@@ -1147,6 +1150,21 @@ class BotManager:
         if getattr(meta, "accepts_external_signals", False):
             return
         await self._signal_key_manager.revoke(bot.bot_id)
+
+    async def _revoke_stale_key_before_receiving(
+        self, bot: Bot, strategy_cls: type[Strategy]
+    ) -> None:
+        """새 전략이 받고 지금 묶인 전략이 받지 않으면 봇에 남은 낡은 키를 폐기한다."""
+        if self._signal_key_manager is None or not self._is_registered(bot):
+            return
+        new_meta = getattr(strategy_cls, "meta", None)
+        if not getattr(new_meta, "accepts_external_signals", False):
+            return
+        old_meta = getattr(bot._strategy_cls, "meta", None)
+        if getattr(old_meta, "accepts_external_signals", False):
+            return
+        if await self._signal_key_manager.revoke(bot.bot_id):
+            logger.info("받는 전략으로 교체 전 낡은 시그널 키 폐기: bot=%s", bot.bot_id)
 
     async def _rollback_update(self, bot: Bot, old_config: BotConfig) -> None:
         """``update_bot``의 메모리 설정을 되돌리고 DB에도 옛 설정을 저장한다."""
