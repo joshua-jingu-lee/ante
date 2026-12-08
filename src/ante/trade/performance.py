@@ -81,7 +81,13 @@ class PerformanceTracker:
             return self._empty_metrics()
 
         sell_trades = [t for t in trades if t.side == "sell"]
-        pnl_list = await self._calculate_pnl_per_trade(sell_trades, bot_id)
+        history_pnls = await self._history_pnl_per_trade(sell_trades)
+        pnl_list = [0.0 if p is None else p for p in history_pnls]
+        embedded_commission = sum(
+            t.commission
+            for t, p in zip(sell_trades, history_pnls, strict=True)
+            if p is not None
+        )
 
         winning = [p for p in pnl_list if p > 0]
         losing = [p for p in pnl_list if p < 0]
@@ -106,7 +112,9 @@ class PerformanceTracker:
             win_rate=winning_trades / total_trades if total_trades > 0 else 0.0,
             total_pnl=total_profit - total_loss,
             total_commission=total_commission,
-            net_pnl=total_profit - total_loss - total_commission,
+            net_pnl=total_profit
+            - total_loss
+            - (total_commission - embedded_commission),
             avg_profit=total_profit / winning_trades if winning_trades > 0 else 0.0,
             avg_loss=total_loss / losing_trades if losing_trades > 0 else 0.0,
             profit_factor=total_profit / total_loss if total_loss > 0 else float("inf"),
@@ -499,7 +507,16 @@ class PerformanceTracker:
         bot_id: str | None,
     ) -> list[float]:
         """매도 거래별 실현 손익(position_history pnl, 행이 없으면 0.0)."""
-        pnl_list: list[float] = []
+        return [
+            0.0 if p is None else p
+            for p in await self._history_pnl_per_trade(sell_trades)
+        ]
+
+    async def _history_pnl_per_trade(
+        self, sell_trades: list[TradeRecord]
+    ) -> list[float | None]:
+        """매도 거래별 position_history 매도 행의 pnl, 행이 없으면 None."""
+        pnl_list: list[float | None] = []
         for trade in sell_trades:
             try:
                 row = await self._db.fetch_one(
@@ -512,10 +529,7 @@ class PerformanceTracker:
                 if not is_missing_table(exc):
                     raise
                 row = None
-            if row:
-                pnl_list.append(float(row["pnl"]))
-            else:
-                pnl_list.append(0.0)
+            pnl_list.append(float(row["pnl"]) if row else None)
         return pnl_list
 
     @classmethod
