@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-05 (KST)
+> 마지막 생성 시점: 2026-12-08 (KST)
 
 ## 최상위 구조
 
@@ -330,6 +330,7 @@ tests/
 ├── integration/
 └── unit/                             # 단위 테스트 (pytest + pytest-asyncio)
     ├── cli/
+    ├── config/
     ├── contracts/
     ├── feed/                         # DataFeed 모듈 단위 테스트
     ├── ipc/
