@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from ante.core.database import Database
+from ante.trade.fill_outbox import FillOutbox, make_fill_dedup_key
 from ante.trade.order_tracker import OrderTracker
 
 # ── Fixtures ─────────────────────────────────────────
@@ -321,14 +322,8 @@ async def test_expire_stale_no_open(tracker):
     assert count == 0
 
 
-async def test_expire_stale_excludes_partially_filled(tracker):
-    """spec §8 (I2): EOD 경과해도 부분 체결(partially_filled)은 만료하지 않는다.
-
-    체결이 관측·진행 중인 주문은 genuinely-dead 가 아니다. ``open`` 상태만
-    만료 대상이다 (poll-first 복구로 partially_filled 가 된 다운타임 체결분이
-    이어서 만료/오분류되지 않게 보장).
-    """
-    # 전일 seed 후 부분 체결로 partially_filled 전이.
+async def test_expire_stale_expires_prior_day_partially_filled(tracker):
+    """#2706: 날을 넘긴 부분 체결은 체결분을 남긴 채 만료되고 같은 날의 것은 남는다."""
     await _seed(
         tracker,
         order_id="ord-partial",
@@ -336,20 +331,107 @@ async def test_expire_stale_excludes_partially_filled(tracker):
         submitted_date="20260528",
         ordered_qty=100.0,
     )
-    result = await tracker.record_fill("ord-partial", 40.0, 1000.0)
-    assert result.delta == 40.0
-    assert (await tracker.get("ord-partial")).status == "partially_filled"
-
-    # 전일 genuinely-dead open (체결 없음) 도 함께 둔다.
+    await tracker.record_fill("ord-partial", 40.0, 1000.0)
+    tracker.mirror_fill_to_cache("ord-partial", 40.0, "partially_filled")
     await _seed(
-        tracker, order_id="ord-dead", broker_order_id="0002", submitted_date="20260528"
+        tracker,
+        order_id="ord-today",
+        broker_order_id="0002",
+        submitted_date="20260529",
+    )
+    await tracker.record_fill("ord-today", 30.0, 1000.0)
+    tracker.mirror_fill_to_cache("ord-today", 30.0, "partially_filled")
+    await _seed(
+        tracker, order_id="ord-dead", broker_order_id="0003", submitted_date="20260528"
     )
 
     count = await tracker.expire_stale("acct-A", before_date="20260529")
-    # open 인 ord-dead 만 만료. partially_filled 는 제외.
-    assert count == 1
-    assert (await tracker.get("ord-partial")).status == "partially_filled"
+
+    assert count == 2
+    partial = await tracker.get("ord-partial")
+    assert partial is not None
+    assert (partial.status, partial.recorded_filled_qty, partial.avg_fill_price) == (
+        "expired",
+        40.0,
+        1000.0,
+    )
+    assert partial.terminal_at is not None
+    today = await tracker.get("ord-today")
+    assert today is not None
+    assert (today.status, today.recorded_filled_qty) == ("partially_filled", 30.0)
     assert (await tracker.get("ord-dead")).status == "expired"
+    assert _open_ids(tracker) == ["ord-today"]
+
+
+@pytest.fixture
+async def outbox(db):
+    box = FillOutbox(db)
+    await box.initialize()
+    return box
+
+
+@pytest.fixture
+async def guarded(db, outbox):
+    t = OrderTracker(db, outbox=outbox)
+    await t.initialize()
+    return t
+
+
+async def _enqueue_fill(outbox, order_id: str, cumulative: float) -> int:
+    key = make_fill_dedup_key(order_id, cumulative)
+    await outbox.enqueue(fill_dedup_key=key, payload={"order_id": order_id})
+    rows = await outbox.fetch_unpublished()
+    return next(int(r["id"]) for r in rows if r["fill_dedup_key"] == key)
+
+
+async def _prior_day_partial(tracker, order_id: str, broker_order_id: str) -> None:
+    await _seed(
+        tracker,
+        order_id=order_id,
+        broker_order_id=broker_order_id,
+        submitted_date="20260528",
+    )
+    await tracker.record_fill(order_id, 40.0, 1000.0)
+
+
+async def test_expire_stale_holds_order_with_unpublished_fill(guarded, outbox):
+    """#2706: 미발행 체결이 있는 주문은 빠지고, 발행 뒤의 폴에서 만료된다."""
+    await _prior_day_partial(guarded, "ord-1", "0001")
+    row_id = await _enqueue_fill(outbox, "ord-1", 40.0)
+    await _seed(
+        guarded, order_id="ord-dead", broker_order_id="0002", submitted_date="20260528"
+    )
+
+    assert await guarded.expire_stale("acct-A", before_date="20260529") == 1
+    assert (await guarded.get("ord-1")).status == "partially_filled"
+    assert (await guarded.get("ord-dead")).status == "expired"
+
+    await outbox.mark_published(row_id)
+    assert await guarded.expire_stale("acct-A", before_date="20260529") == 1
+    held = await guarded.get("ord-1")
+    assert (held.status, held.recorded_filled_qty) == ("expired", 40.0)
+
+
+async def test_expire_stale_hold_matches_only_that_order(guarded, outbox):
+    """다른 주문의 미발행 행(앞부분이 같은 ID 포함)은 그 주문을 붙잡지 않는다."""
+    await _prior_day_partial(guarded, "ord-1", "0001")
+    await _prior_day_partial(guarded, "ord-10", "0002")
+    await _prior_day_partial(guarded, "ord", "0003")
+    await _enqueue_fill(outbox, "ord-10", 40.0)
+
+    assert await guarded.expire_stale("acct-A", before_date="20260529") == 2
+    assert (await guarded.get("ord-1")).status == "expired"
+    assert (await guarded.get("ord")).status == "expired"
+    assert (await guarded.get("ord-10")).status == "partially_filled"
+
+
+async def test_expire_stale_without_outbox_does_not_hold(tracker, outbox):
+    """outbox 가 주입되지 않은 구성(즉시 발행)에서는 미발행 행과 무관하게 만료한다."""
+    await _prior_day_partial(tracker, "ord-1", "0001")
+    await _enqueue_fill(outbox, "ord-1", 40.0)
+
+    assert await tracker.expire_stale("acct-A", before_date="20260529") == 1
+    assert (await tracker.get("ord-1")).status == "expired"
 
 
 # ── #1948: sync open 캐시 + LIVE get_open_orders 백엔드 ──────
@@ -447,28 +529,15 @@ async def test_expire_stale_evicts_cache(tracker):
     assert _open_ids(tracker) == ["ord-new"]
 
 
-async def test_expire_stale_returning_does_not_evict_non_open(tracker):
-    """#1948 회귀: expire_stale 은 실제 open→expired 된 주문만 evict 한다.
+async def test_expire_stale_returning_evicts_only_expired_rows(tracker):
+    """#1948 회귀: expire_stale 은 RETURNING 으로 실제 만료된 주문만 evict 한다.
 
-    pre-SELECT→별도 UPDATE 구조였을 때는 SELECT↔UPDATE 사이에 fill 이 commit 돼
-    open→partially_filled 로 전이되면, ``UPDATE … WHERE status='open'`` 은 그
-    주문을 건드리지 않는데도 pre-SELECT 결과로 캐시에서 evict 되어 여전히 open(
-    partial)인 주문이 sync 캐시에서 사라지는 TOCTOU race 가 있었다(캐시=commit 된
-    DB open 미러 invariant 위반). UPDATE … RETURNING 단일 원자 연산으로 바꿔
-    실제 expired 된 order_id 만 evict 하므로, 비-open 주문은 evict 후보에 구조적으로
-    들어갈 수 없다.
-
-    검증: 전일 ``open`` 1건 + 전일 ``partially_filled`` 1건(캐시에 미러)을 두고
-    expire_stale 호출 시 — (a) count 는 open→expired 된 건수만, (b) partially_filled
-    는 evict 되지 않고 sync 에 계속 노출(partially_filled ∈ OPEN_STATUSES), (c)
-    expired 된 open 만 sync 에서 사라진다.
+    전일 ``open``·``partially_filled`` 는 둘 다 만료돼 캐시에서 빠지고(#2706),
+    같은 날의 ``partially_filled`` 는 만료되지 않아 미러값과 함께 남는다.
     """
-    # 전일 open (genuinely-dead — 체결 없음).
     await _seed(
         tracker, order_id="ord-open", broker_order_id="0101", submitted_date="20260528"
     )
-    # 전일 partially_filled — fill 이 관측·commit 되어 비-open 으로 전이된 주문.
-    # record_fill(DB advance) 후 mirror_fill_to_cache(commit 직후 캐시 미러).
     await _seed(
         tracker,
         order_id="ord-partial",
@@ -479,24 +548,28 @@ async def test_expire_stale_returning_does_not_evict_non_open(tracker):
     result = await tracker.record_fill("ord-partial", 40.0, 1000.0)
     assert result.new_status == "partially_filled"
     tracker.mirror_fill_to_cache("ord-partial", 40.0, "partially_filled")
+    await _seed(
+        tracker,
+        order_id="ord-today",
+        broker_order_id="0103",
+        submitted_date="20260529",
+        ordered_qty=100.0,
+    )
+    await tracker.record_fill("ord-today", 30.0, 1000.0)
+    tracker.mirror_fill_to_cache("ord-today", 30.0, "partially_filled")
 
-    # 사전: 두 주문 모두 sync 캐시에 노출(open + partially_filled).
-    assert sorted(_open_ids(tracker)) == ["ord-open", "ord-partial"]
+    assert sorted(_open_ids(tracker)) == ["ord-open", "ord-partial", "ord-today"]
 
     count = await tracker.expire_stale("acct-A", before_date="20260529")
 
-    # (a) open → expired 된 1건만 count.
-    assert count == 1
-    # DB 상태: open 만 expired, partially_filled 는 보존.
+    assert count == 2
     assert (await tracker.get("ord-open")).status == "expired"
-    assert (await tracker.get("ord-partial")).status == "partially_filled"
-    # (b)+(c) partially_filled 는 캐시 잔존(sync 노출), expired open 만 사라짐.
-    assert _open_ids(tracker) == ["ord-partial"]
-    # partially_filled 미러값(recorded=40)도 보존 — blind evict 흔적 없음.
+    assert (await tracker.get("ord-partial")).status == "expired"
+    assert _open_ids(tracker) == ["ord-today"]
     recs = tracker.get_open_orders_for_bot_sync("acct-A", "bot-1")
     assert len(recs) == 1
-    assert recs[0].order_id == "ord-partial"
-    assert recs[0].recorded_filled_qty == 40.0
+    assert recs[0].order_id == "ord-today"
+    assert recs[0].recorded_filled_qty == 30.0
 
 
 async def test_sync_cache_account_bot_scope(tracker):
