@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
-from datetime import time
+from datetime import time, timedelta, timezone
 from typing import TYPE_CHECKING, Any, cast
 
 from ante.core import clock
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from ante.eventbus.events import NotificationEvent
 
 logger = logging.getLogger(__name__)
+
+_KST = timezone(timedelta(hours=9))
 
 
 def parse_quiet_hours(value: str) -> tuple[time, time] | None:
@@ -369,7 +371,7 @@ class NotificationService:
             return False
 
         if self._quiet_start and self._quiet_end:
-            now = clock.now(None).time()
+            now = clock.now(_KST).time()
             if self._quiet_start <= self._quiet_end:
                 if self._quiet_start <= now <= self._quiet_end:
                     return False
