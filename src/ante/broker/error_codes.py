@@ -99,7 +99,7 @@ _ERROR_BODY_OMITTED = "응답 본문 생략"
 
 
 def describe_error_body(body: object) -> str:
-    """오류 응답 본문을 메시지에 실을 요약으로 바꾼다 (#2782).
+    """오류 응답 본문을 메시지에 실을 요약으로 바꾼다.
 
     사전의 메시지 필드(``msg1``, 없으면 ``error_description``)가 있으면 그 값,
     코드 필드(``msg_cd``, 없으면 ``error_code``)만 있으면 ``응답 코드 <code>``,
