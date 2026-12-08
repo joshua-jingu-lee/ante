@@ -13,13 +13,17 @@ REGISTERED ──결재 승인──▷ ADOPTED ──폐기──▷ ARCHIVED
      └──────────────────폐기──────────────▷ ARCHIVED
 ```
 
-- `REGISTERED`: 검증 통과, 등록됨 (결재 대기)
-- `ADOPTED`: 결재 승인, 봇 배정 가능
-- `ARCHIVED`: 보관 (더 이상 사용하지 않음)
+- `REGISTERED`: 검증 통과, 등록됨 (결재 대기). 가상 계좌의 봇에만 배정할 수 있다
+- `ADOPTED`: 결재 승인, 모든 계좌의 봇에 배정 가능
+- `ARCHIVED`: 보관 (더 이상 사용하지 않음). 어느 계좌의 봇에도 새로 배정할 수 없다
+
+> **채택은 결재로만**: `ADOPTED`로의 전이는 `strategy_adopt` 결재의 실행(`StrategyRegistry.adopt_via_approval`)만 한다. 상태 변경 함수 `update_status`는 목표가 `ADOPTED`면 대표 계정의 요청도 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`가 먼저) — CLI·IPC `strategy set-status`가 이 함수를 쓴다. `ARCHIVED`로의 전이는 상태 변경과 `strategy_retire` 결재가 둘 다 한다.
+>
+> **봇 배정 규칙**: 봇에 전략을 새로 묶는 시점(봇 생성·전략 변경·결재의 배정/교체)에 실전 계좌는 `ADOPTED`만, 가상 계좌는 `REGISTERED`·`ADOPTED`를 받고, `ARCHIVED`는 어느 계좌에서도 `STRATEGY_NOT_ADOPTED`로 거부한다. 서버 기동의 복원은 이미 묶인 전략을 다시 검사하지 않는다 — [Bot 설계 결정](../bot/03-design-decisions.md) 참조.
 
 > **봇과 전략의 분리**: 봇은 전략을 배정받을 때 전략 파일을 복제(snapshot)하여 독립 관리한다. 따라서 봇의 실행·중지가 전략 상태에 영향을 주지 않으며, 전략이 ARCHIVED되어도 운영 중인 봇에는 영향이 없다.
 
-> **버전 업그레이드 정책**: 동일 name의 새 version 등록 시 이전 version의 상태를 자동 변경하지 않는다. 상태 전환은 사용자가 명시적으로 수행한다.
+> **버전 업그레이드 정책**: 동일 name의 새 version 등록 시 이전 version의 상태를 자동 변경하지 않는다. 상태 전환은 사용자가 명시적으로 수행한다(채택은 결재, 보관은 상태 변경 또는 결재).
 
 **SQLite 스키마**:
 
@@ -35,9 +39,9 @@ REGISTERED ──결재 승인──▷ ADOPTED ──폐기──▷ ARCHIVED
 
 | 값 | 설명 |
 |----|------|
-| `REGISTERED` | 검증 통과, 등록됨 (결재 대기) |
-| `ADOPTED` | 결재 승인, 봇 배정 가능 |
-| `ARCHIVED` | 보관 (폐기) |
+| `REGISTERED` | 검증 통과, 등록됨 (결재 대기). 가상 계좌의 봇에만 배정 가능 |
+| `ADOPTED` | 결재 승인, 모든 계좌의 봇에 배정 가능 |
+| `ARCHIVED` | 보관 (폐기). 봇에 새로 배정 불가 |
 
 #### StrategyRecord 필드
 

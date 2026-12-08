@@ -454,7 +454,7 @@ ante bot create \
 |------|------|
 | `--id` | 봇 ID (필수). 영문·숫자·밑줄·하이픈 3~30자. 생략하거나 형식을 어기면 서버가 `VALIDATION_ERROR`로 거부한다(자동 생성하지 않는다) |
 | `--name` | 봇 이름 (필수) |
-| `--strategy` | 등록된 전략 ID |
+| `--strategy` | 등록된 전략 ID. VIRTUAL 계좌는 등록된(`registered`)·채택된(`adopted`) 전략을, LIVE 계좌는 채택된 전략만 받는다. 폐기된(`archived`) 전략은 어느 계좌에서도 `STRATEGY_NOT_ADOPTED`로 거부된다 |
 | `--account` | 연결할 계좌 ID. 활성 계좌가 1개면 자동 선택. 0개면 `BOT_MISSING_REQUIRED_ACCOUNT` 에러로 실패. 2개 이상이면 `--account <id>`로 명시 지정 필수 |
 | `--interval` | `on_step()` 호출 주기 (초, 10~3600) |
 
@@ -481,14 +481,15 @@ ante approval approve <approval_id>
 
 | 상태 | 설명 |
 |------|------|
-| `REGISTERED` | 검증 통과, Registry에 등록됨 |
-| `ACTIVE` | 봇에 배정되어 운영 중 |
-| `INACTIVE` | 비활성화 |
-| `ARCHIVED` | 보관 (더 이상 사용 안 함) |
+| `REGISTERED` | 검증 통과, Registry에 등록됨. VIRTUAL 계좌의 봇에만 배정 가능 |
+| `ADOPTED` | `strategy_adopt` 결재로 채택됨. LIVE 계좌의 봇에도 배정 가능 |
+| `ARCHIVED` | 보관 (더 이상 사용 안 함). 봇에 새로 배정 불가 |
+
+채택은 `strategy_adopt` 결재로만 합니다. `ante strategy set-status --status adopted`는 거부되며(`STRATEGY_INVALID_STATUS_TRANSITION`), `set-status`로는 보관(`archived`)만 할 수 있습니다. 이미 봇에 묶인 전략을 보관해도 그 봇은 그대로 운영됩니다.
 
 ```bash
 # 전략 목록 조회
-ante strategy list --status active
+ante strategy list --status adopted
 
 # 전략 상세 정보
 ante strategy info momentum_breakout

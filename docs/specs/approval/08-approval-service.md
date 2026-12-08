@@ -113,6 +113,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 | 유형 | 실행 시 사전조건 | 실패 시 |
 |------|-----------------|--------|
+| `strategy_adopt` | 전략이 REGISTERED 상태 — `StrategyRegistry.adopt_via_approval`(채택 전용, 전이표 검사)로 바꾼다 | 거부 — 전략 미발견 또는 전이 불가(이미 ADOPTED·ARCHIVED) |
 | `strategy_retire` | 전략이 REGISTERED 또는 ADOPTED 상태 | 거부 — 이미 ARCHIVED 상태 |
 | `budget_change` | Treasury 미할당 잔액 ≥ 증액분 | 거부 — 자금 부족 |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
