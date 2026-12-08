@@ -392,6 +392,7 @@ _REPORT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "",\n'
         '  "data": {\n'
         '    "message": "집계 데이터가 없습니다.",\n'
+        '    "period": "daily",\n'
         '    "summaries": []\n'
         "  }\n"
         "}\n"
@@ -514,3 +515,17 @@ class TestReportOutputBytes:
         assert result.exit_code == 0, result.output
         assert result.stdout == _REPORT_OUTPUT_BYTES[(branch, mode)]
         assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("empty", "rows"),
+    [
+        ("performance_empty", "performance_daily"),
+        ("performance_empty", "performance_monthly"),
+    ],
+)
+def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:
+    """빈 결과의 data 키에서 안내 키 message를 빼면 행의 키와 같다 (#2795)."""
+    empty_data = json.loads(_REPORT_OUTPUT_BYTES[(empty, "json")])["data"]
+    rows_data = json.loads(_REPORT_OUTPUT_BYTES[(rows, "json")])["data"]
+    assert set(empty_data) - {"message"} == set(rows_data)

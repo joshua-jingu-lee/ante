@@ -426,7 +426,11 @@ class TestReportPerformance:
         assert json.loads(result.stdout) == {
             "status": "ok",
             "message": "",
-            "data": {"message": "집계 데이터가 없습니다.", "summaries": []},
+            "data": {
+                "message": "집계 데이터가 없습니다.",
+                "period": options[1],
+                "summaries": [],
+            },
         }
         assert result.stderr == ""
 
