@@ -53,7 +53,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 | recommendations | str | 권장 사항 |
 | detail_json | str | 전체 백테스트 결과 (JSON, 아래 내부 구조 참조) |
 | user_notes | str | 사용자 피드백 메모 |
-| reviewed_at | datetime \| None | 검토 시각 |
+| reviewed_at | datetime \| None | 검토 시각. UTC 시각으로 저장한다. 이 규칙 이전에 저장된 값은 시간대 없이 저장돼 있고 한국 시간(KST)으로 읽는다. 그 옛 값은 기록한 호스트의 로컬 시각이므로 호스트가 한국 시간이 아니던 설치에서는 읽은 값이 실제 시각과 다르다(이 값은 출력되지 않는다) |
 
 구현: `src/ante/report/models.py` 참조
 
