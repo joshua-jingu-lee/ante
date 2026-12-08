@@ -28,6 +28,7 @@ ante --format json report submit report_draft.json
 
 # 5. (채택 후) 실전 성과 확인 — Agent 피드백 루프
 ante trade list --bot bot_001 --from 2026-03-01 --to 2026-03-31 --format json
+ante trade list --account domestic --from 2026-03-01 --to 2026-03-31 --format json
 ante --format json bot positions bot_001
 ante --format json strategy performance my_strategy --account-id domestic
 ```
