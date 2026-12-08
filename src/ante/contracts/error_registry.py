@@ -350,7 +350,10 @@ _APPROVAL_STATUS_CONFLICT_SPEC: Final[ErrorSpec] = ErrorSpec(
 _APPROVAL_VALIDATION_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="APPROVAL_VALIDATION_ERROR",
     category="validation",
-    description="`approval request --type` 값이 SSOT enum에 없음",
+    description=(
+        "결재 요청·재요청의 입력(`--type`·`--params`·`--expires-in`)이 계약에 맞지 "
+        "않거나 유형별 사전 검증이 fail을 냄"
+    ),
 )
 
 
@@ -504,7 +507,10 @@ _STRATEGY_LOAD_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
 _STRATEGY_VALIDATION_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="STRATEGY_VALIDATION_ERROR",
     category="validation",
-    description="strategy 명령 인자(예: `--status`) 값이 SSOT enum에 없음",
+    description=(
+        "`strategy submit`의 검증 실패(파일 읽기·정적 검증·meta) 또는 "
+        "`strategy list --status` 값이 enum에 없음"
+    ),
 )
 
 _STRATEGY_FILE_ACCESS_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(

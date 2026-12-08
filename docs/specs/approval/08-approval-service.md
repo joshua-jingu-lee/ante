@@ -85,9 +85,9 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | 유형 | 검증 내용 | 등급 | 검증 주체 |
 |------|----------|------|----------|
 | `strategy_adopt` | `params.strategy_id`의 전략이 있는가 | `fail` | StrategyRegistry |
-| `strategy_adopt` | `params.report_id`의 리포트가 있는가 | `fail` | ReportStore |
 | `strategy_retire` | `params.report_id`가 누락되었는가 | `fail` | ApprovalService(검증기) |
 | `strategy_retire` | 전략이 이미 ARCHIVED 상태인가 | `fail` | StrategyRegistry |
+| `strategy_adopt`·`strategy_retire` | `params.report_id`의 리포트가 있고 그 리포트의 전략 이름·버전(`strategy_name`·`strategy_version`)이 전략의 `name`·`version`과 문자열로 같은가(정규화 없음). 전략의 확인(폐기는 ARCHIVED 검사까지) 뒤에 본다. 어긋남의 문구에는 전략의 이름과 버전을 싣고 리포트의 내용은 싣지 않는다 | `fail` | ReportStore |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능한가 | `fail` | BotManager |
 | `bot_create` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_create` | 동일 ID의 봇이 이미 존재하는가(삭제한 봇의 ID 포함) | `fail` | BotManager |
@@ -121,6 +121,8 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_resume` | 봇이 stopped 또는 error 상태 | 거부 — 이미 running 상태 |
 | `bot_assign_strategy` | 봇이 존재, 전략이 adopted 상태 | 거부 — 봇 미존재 또는 전략 미채택 |
 | `rule_change` | 봇이 존재하고 그 계좌의 봇, `rules`가 리스트, 전략별 룰 저장값을 읽을 수 있음, 저장할 사전 전체를 룰로 만들 수 있음 | 거부 — 봇 미존재·계좌 불일치·잘못된 규칙·저장값 읽기 오류(저장하지 않는다). 저장한 뒤 그 계좌의 RuleEngine이 같은 룰을 싣지 못했거나 전략별 룰 원인의 차단이 남았으면 실행 실패로 끝나되 저장은 남아 재기동 때 적용된다(이력의 사유에 그렇게 적는다) |
+
+알려진 한계(`strategy_adopt`·`strategy_retire`): 실행 단계는 리포트를 다시 보지 않는다 — 요청과 승인 사이에 리포트가 바뀌어도, 리포트의 대조가 생기기 전에 만들어진 대기 중인 결재여도 승인 때 리포트를 확인하지 않는다.
 
 알려진 한계(`bot_assign_strategy`·`bot_change_strategy`):
 - 배정·교체 결재의 요청 단계는 전략의 로드와 계좌 거래소 일치를 보지 않는다. 실행 단계의 전략 준비(`BotManager`의 「전략 교체」 순서)가 막아 결재는 실행 실패(`execution_failed`)로 끝나고 봇은 바뀌지 않는다.

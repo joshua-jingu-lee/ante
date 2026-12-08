@@ -31,6 +31,7 @@ from ante.contracts.cli_errors import (
     GuardPermanentlyBlockedError,
     InvalidDateRangeError,
 )
+from ante.feed.cli_scheduler import validate_blocked_hours
 
 if TYPE_CHECKING:
     from ante.feed.report.generator import ReportGenerator
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ante.feed.cli")
 
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+_SCHEDULE_TIME_ERROR_HEAD = "스케줄 시간 설정이 올바르지 않습니다: "
 
 
 def _validate_iso_date(value: str, option: str) -> None:
@@ -136,6 +139,14 @@ def _validate_and_apply_feed_config(config: dict[str, object]) -> None:
 _NICE_VALUE_MIN = 0
 _NICE_VALUE_MAX = 19
 _NICE_VALUE_DEFAULT = 10
+
+
+def _validate_blocked_hours(config: dict[str, object]) -> None:
+    """수집 차단 시간대가 틀리면 ``feed start`` 와 같은 코드·문구로 거부한다."""
+    try:
+        validate_blocked_hours(config)
+    except ValueError as exc:
+        raise CliInvalidScheduleTimeError(f"{_SCHEDULE_TIME_ERROR_HEAD}{exc}") from exc
 
 
 def _validate_nice_value(config: dict[str, object]) -> int:
@@ -421,6 +432,7 @@ def run_backfill(
 
     config = cfg.load_config()
     _validate_and_apply_feed_config(config)
+    _validate_blocked_hours(config)
 
     if since is not None:
         schedule = config.setdefault("schedule", {})
@@ -477,6 +489,7 @@ def run_daily(
 
     config = cfg.load_config()
     _validate_and_apply_feed_config(config)
+    _validate_blocked_hours(config)
 
     orchestrator = _build_orchestrator(cfg)
 
@@ -521,9 +534,7 @@ def feed_start(ctx: click.Context, data_path: str | None) -> None:
     try:
         validate_schedule(config, daily_at, backfill_at)
     except ValueError as exc:
-        raise CliInvalidScheduleTimeError(
-            f"스케줄 시간 설정이 올바르지 않습니다: {exc}"
-        ) from exc
+        raise CliInvalidScheduleTimeError(f"{_SCHEDULE_TIME_ERROR_HEAD}{exc}") from exc
 
     orchestrator = _build_orchestrator(cfg)
 

@@ -109,10 +109,10 @@ def get_data_path(ctx: click.Context | None = None) -> str:
     v002 Parquet 마이그레이션이 런타임이 보는 동일한 트리에 적용된다.
 
     Returns:
-        `data.path` 설정값(절대/상대) 문자열. 미설정이면 `"data/"`.
+        `data.path`를 `config_dir` 기준으로 푼 절대 경로 문자열.
     """
     cfg = Config.load(config_dir=get_config_dir(ctx))
-    return str(cfg.get("data.path", "data/"))
+    return str(cfg.data_root().resolve())
 
 
 from ante.cli.commands.account import account  # noqa: E402

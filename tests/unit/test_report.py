@@ -66,6 +66,15 @@ def _make_report(
     )
 
 
+async def _review_row(db: Database) -> dict:
+    row = await db.fetch_one(
+        "SELECT status, user_notes, reviewed_at FROM reports WHERE report_id = ?",
+        ("rpt-001",),
+    )
+    assert row is not None
+    return dict(row)
+
+
 # ── ReportStore ──────────────────────────────────────
 
 
@@ -179,6 +188,90 @@ class TestReportStore:
         assert report is not None
         assert report.status == ReportStatus.ARCHIVED
         assert report.reviewed_at is None
+
+    @pytest.mark.parametrize(
+        "target",
+        [ReportStatus.ARCHIVED, ReportStatus.DRAFT, ReportStatus.SUBMITTED],
+    )
+    async def test_update_status_outside_review_keeps_review_record(
+        self, store, db, target
+    ):
+        """검토 상태가 아닌 곳으로 가도 검토 시각과 메모가 남는다 (#2900)."""
+        await store.submit(_make_report())
+        await store.update_status("rpt-001", ReportStatus.REVIEWED, user_notes="검토")
+        before = await _review_row(db)
+
+        await store.update_status("rpt-001", target)
+
+        assert await _review_row(db) == {
+            "status": target.value,
+            "user_notes": "검토",
+            "reviewed_at": before["reviewed_at"],
+        }
+        assert before["reviewed_at"] is not None
+
+    async def test_update_status_archived_with_notes_writes_notes(self, store, db):
+        """보관에 메모 인자를 주면 그 메모를 쓰고 검토 시각은 남는다 (#2900)."""
+        await store.submit(_make_report())
+        await store.update_status("rpt-001", ReportStatus.REVIEWED, user_notes="검토")
+        before = await _review_row(db)
+
+        await store.update_status(
+            "rpt-001", ReportStatus.ARCHIVED, user_notes="보관 사유"
+        )
+
+        assert await _review_row(db) == {
+            "status": "archived",
+            "user_notes": "보관 사유",
+            "reviewed_at": before["reviewed_at"],
+        }
+
+    @pytest.mark.parametrize(
+        "manual_clock",
+        [datetime(2026, 12, 6, 7, 45, 55, 123456, tzinfo=UTC)],
+        indirect=True,
+    )
+    async def test_archive_after_adopt_keeps_adopt_reviewed_at(
+        self, store, db, manual_clock
+    ):
+        """채택 때 쓴 검토 시각이 보관 뒤에도 남는다 (#2900)."""
+        await store.submit(_make_report())
+        await store.update_status("rpt-001", ReportStatus.ADOPTED)
+
+        await store.update_status("rpt-001", ReportStatus.ARCHIVED)
+
+        assert await _review_row(db) == {
+            "status": "archived",
+            "user_notes": "",
+            "reviewed_at": "2026-12-06T07:45:55.123456+00:00",
+        }
+
+    @pytest.mark.parametrize(
+        "target",
+        [ReportStatus.REVIEWED, ReportStatus.ADOPTED, ReportStatus.REJECTED],
+    )
+    @pytest.mark.parametrize(
+        "manual_clock",
+        [datetime(2026, 12, 7, 1, 2, 3, 456789, tzinfo=UTC)],
+        indirect=True,
+    )
+    async def test_update_status_to_review_without_notes_clears_notes(
+        self, store, db, manual_clock, target
+    ):
+        """검토 상태로 가면 메모 생략 시 빈 문자열, 시각은 지금 UTC다 (#2900)."""
+        await store.submit(_make_report())
+        await db.execute(
+            "UPDATE reports SET user_notes = ?, reviewed_at = ? WHERE report_id = ?",
+            ("이전", "2026-01-01T00:00:00+00:00", "rpt-001"),
+        )
+
+        await store.update_status("rpt-001", target)
+
+        assert await _review_row(db) == {
+            "status": target.value,
+            "user_notes": "",
+            "reviewed_at": "2026-12-07T01:02:03.456789+00:00",
+        }
 
     @pytest.mark.parametrize(
         "manual_clock",

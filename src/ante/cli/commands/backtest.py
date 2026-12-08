@@ -252,7 +252,11 @@ def history(
         rows = asyncio.run(_list())
         if not rows:
             message = f"'{strategy_name}' 백테스트 이력이 없습니다."
-            empty: dict[str, Any] = {"message": message, "runs": []}
+            empty: dict[str, Any] = {
+                "message": message,
+                "strategy_name": strategy_name,
+                "runs": [],
+            }
             return CommandResult(data=empty, text=(message,))
 
         columns = [

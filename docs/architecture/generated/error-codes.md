@@ -44,7 +44,7 @@
 | `APPROVAL_INVALID_TYPE` | `validation` | 1 | `ante.contracts.cli_errors.ApprovalInvalidTypeError` | — |
 | `APPROVAL_NOT_FOUND` | `not_found` | 1 | `ante.approval.errors.ApprovalNotFoundError` | — |
 | `APPROVAL_STATUS_CONFLICT` | `state_conflict` | 1 | `ante.approval.errors.ApprovalStatusConflictError` | — |
-| `APPROVAL_VALIDATION_ERROR` | `validation` | 1 | `ante.approval.models.ApprovalValidationError` | `approval request --type` 값이 SSOT enum에 없음 |
+| `APPROVAL_VALIDATION_ERROR` | `validation` | 1 | `ante.approval.models.ApprovalValidationError` | 결재 요청·재요청의 입력(`--type`·`--params`·`--expires-in`)이 계약에 맞지 않거나 유형별 사전 검증이 fail을 냄 |
 | `BACKFILL_STOP_REQUESTED` | `state_conflict` | 1 | `ante.contracts.cli_errors.BackfillStopRequestedError` | — |
 | `BACKTEST_DATA_NOT_FOUND` | `not_found` | 1 | `ante.contracts.cli_errors.BacktestDataNotFoundError` | — |
 | `BACKTEST_ERROR` | `internal` | 1 | `ante.contracts.cli_errors.BacktestError` | — |
@@ -149,7 +149,7 @@
 | `STRATEGY_LOAD_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyLoadError` | — |
 | `STRATEGY_MISSING_REQUIRED_ACCOUNT` | `validation` | 1 | `ante.contracts.cli_errors.StrategyMissingRequiredAccountError` | — |
 | `STRATEGY_NOT_FOUND` | `not_found` | 1 | `ante.strategy.exceptions.StrategyNotFoundError` | — |
-| `STRATEGY_VALIDATION_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyValidationError` | strategy 명령 인자(예: `--status`) 값이 SSOT enum에 없음 |
+| `STRATEGY_VALIDATION_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyValidationError` | `strategy submit`의 검증 실패(파일 읽기·정적 검증·meta) 또는 `strategy list --status` 값이 enum에 없음 |
 | `STRATEGY_VALIDATION_FAILED` | `validation` | 1 | `ante.contracts.cli_errors.StrategyValidationFailedError` | — |
 | `TRADE_ERROR` | `internal` | 1 | `ante.contracts.cli_errors.TradeError` | — |
 | `TRADE_NOT_FOUND` | `not_found` | 1 | `ante.contracts.cli_errors.TradeNotFoundError` | — |
