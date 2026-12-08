@@ -174,6 +174,17 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 
 > 출처: [KIS open-trading-api `inquire_psbl_order.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_psbl_order/inquire_psbl_order.py) — 매수가능조회[v1_국내주식-007]. `nrcvb_buy_amt`(미수 미사용 매수가능금액)·`max_buy_amt`(최대)·요청 파라미터(CANO/ACNT_PRDT_CD/PDNO/ORD_UNPR/ORD_DVSN/CMA_EVLU_AMT_ICLD_YN/OVRS_ICLD_YN) 확인. **공식 샘플이 `pdno="005930"`, `ord_unpr="55000"`, `ord_dvsn="01"`로 호출하므로 시장가 probe의 `ORD_DVSN='01'` + `ORD_UNPR=실가(대표종목 현재가)`를 확정한다('0'/빈값 아님)** — 잠정 `ORD_UNPR='0'` 문구를 supersede(#2384 G0). + 이슈 #2384 KIS 모의 direct preflight 실측 1건(`nrcvb_buy_amt=9998235.0`, `nrcvb_buy_qty=59.0` — 단일종목 단일관측, 종목무관성 미입증). **남은 경험적 항목인 `nrcvb_buy_amt` 종목 불변성은 구현 후 사용자 oracle A/B로 검증**한다(검증 실패 시 `ord_psbl_cash` 폴백).
 
+### inquire-balance 현금 필드 (#3092)
+
+잔고 조회(`inquire-balance`, `get_account_balance`)는 output2의 현금 필드 둘을 낸다.
+
+| KIS 필드 | 반환 키 | 뜻 |
+|---|---|---|
+| `dnca_tot_amt` | `cash` | 예수금총금액. 체결된 매매는 결제일에 반영된다 |
+| `prvs_rcdl_excc_amt` | `cash_d2` | D+2 예수금(가수도정산금액). 체결된 매매가 곧바로 반영된다 |
+
+`cash_d2`의 누락 규칙은 [04 「`cash_d2` 키」](04-broker-adapter-interface.md)를 따른다 — 필드 없음·빈 값·숫자 아님·유한하지 않음이면 키를 빼고, 0과 음수는 그대로 넣는다. `cash`의 변환은 그대로다. 체결 시점의 반영은 공개 관측(모의 확정·실전 유력)에 근거하고, 미체결 매수 주문이 `prvs_rcdl_excc_amt`에서 미리 빠지는지는 확인되지 않았다.
+
 ### KIS 주문 유형 매핑
 
 KISDomesticAdapter는 `order_type` 문자열을 KIS ORD_DVSN 코드로 매핑한다. `stop`/`stop_limit`이 전달되면 `ValueError`를 발생시킨다 (상위 계층에서 변환 후 호출해야 함). 표에 없는 값(대소문자가 다른 값·문자열이 아닌 값 포함)은 증권사 요청 전에 `BrokerError`로 거부한다(#3082). 주문 접수에서는 `stop`/`stop_limit`의 `ValueError`가 먼저다.
