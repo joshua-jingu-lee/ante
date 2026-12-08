@@ -85,6 +85,9 @@ CLI 계약이 있고 그 `kind`가 `stream`이 아닌 커맨드가 `--format jso
   envelope을 내지 않고 `TypeError`를 낸다. `data_key`의 이름은 배열의 행이 나타내는
   자원의 복수형 snake_case 명사다(예: 결재 요청 행의 배열은 `approvals`). envelope의
   `message`는 결과 값의 `message`이며, payload 객체 안의 `message` 키는 `data`에 남는다.
+- 같은 명령의 `data`는 결과의 유무와 무관하게 같은 키를 낸다. 빈 결과에는 안내 키
+  `message`를 덧붙일 수 있다 — 덧붙이는 명령(예: `report performance`)과 덧붙이지 않는
+  명령(예: `instrument list`)이 있다.
 - CLI 성공 출력 형태를 바꾸는 변경의 버전 정책은
   [D-021](../../decisions/D-021-trust-pyramid-governance.md)을 따른다.
 
