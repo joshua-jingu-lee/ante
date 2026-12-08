@@ -318,7 +318,11 @@ def validate(
 
     if not symbols:
         message = "검증할 데이터가 없습니다."
-        empty: dict[str, Any] = {"message": message, "results": []}
+        empty: dict[str, Any] = {
+            "message": message,
+            "results": [],
+            "summary": {"total_files": 0, "valid": 0, "corrupted": 0, "fixed": False},
+        }
         return CommandResult(data=empty, text=(message,))
 
     results = []
