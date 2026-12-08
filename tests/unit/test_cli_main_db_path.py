@@ -266,21 +266,21 @@ def test_server_runtime_and_cli_resolve_same_db_path_under_chdir(
 # get_data_path — Codex 13차 review Finding 1
 #
 # `ante update` 서브프로세스가 v002 Parquet 마이그레이션을 적용할 때
-# 런타임이 보는 동일한 데이터 트리를 사용해야 한다. 헬퍼는 system.toml
-# 의 ``data.path`` 키(런타임 `s.config.get("data.path", "data/")` 와 동일)
-# 를 그대로 노출한다.
+# 런타임이 보는 동일한 데이터 트리를 사용해야 한다. 헬퍼는 런타임과 같은
+# ``Config.data_root()`` (``data.path`` 를 config_dir 기준으로 푼 값)를
+# 절대 경로로 노출한다(#2628).
 # ---------------------------------------------------------------------------
 
 
 def test_get_data_path_default_when_no_config(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """system.toml 이 없거나 [data].path 설정이 없으면 `data/` 기본값."""
+    """system.toml 이 없거나 [data].path 설정이 없으면 `<config_dir>/data`."""
     monkeypatch.delenv("ANTE_CONFIG_DIR", raising=False)
     custom_dir = tmp_path / "no-data-path"
     custom_dir.mkdir()
     ctx = click.Context(cli, obj={"config_dir": custom_dir})
-    assert get_data_path(ctx) == "data/"
+    assert get_data_path(ctx) == str((custom_dir / "data").resolve())
 
 
 def test_get_data_path_reads_system_toml(

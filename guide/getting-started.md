@@ -261,6 +261,20 @@ ante system start
 
 시스템이 시작되면 AI 에이전트를 등록하여 전략 개발, 모니터링 등의 업무를 맡길 수 있습니다.
 
+### Docker로 실행할 때의 데이터·로그 경로
+
+데이터 루트와 로그 디렉터리는 설정 디렉터리 기준입니다. 저장소의 `docker-compose.yml`로 쓰던 설치는 업그레이드 전에 `config/system.toml`에 아래 두 줄을 적어야 `ante-data`·`ante-logs` 볼륨을 계속 씁니다(이미 있는 `[data]`·`[logging]` 표에는 그 줄만 고칩니다). 적지 않으면 데이터가 `config/data`에 새로 쌓이고 기동 로그에 경고가 남습니다.
+
+```toml
+[data]
+path = "/app/data"
+
+[logging]
+directory = "/app/logs"
+```
+
+경고는 새 자리(`config/data`)에 항목이 하나라도 생기면 다음 기동부터 뜨지 않습니다. 안내를 읽지 않고 한 번 띄우면 경고는 첫 기동에만 보입니다.
+
 ---
 
 ## ⚠️ 주의
