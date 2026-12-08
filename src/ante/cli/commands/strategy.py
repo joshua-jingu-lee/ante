@@ -531,12 +531,13 @@ def _load_strategy_params(filepath: str) -> dict[str, Any] | None:
     type=click.Choice(["daily", "weekly", "monthly"]),
     help="집계 기간",
 )
+@click.option("--account", "account_id", default=None, help="계좌 ID 필터")
 @format_option
 @click.pass_context
 @require_auth
 @require_scope("strategy:read")
 def strategy_summary(
-    ctx: click.Context, strategy_id: str, period: str
+    ctx: click.Context, strategy_id: str, period: str, account_id: str | None
 ) -> CommandResult:
     """전략 기간별 성과 집계 (전략 전체 거래, absolute 지표).
 
@@ -547,9 +548,13 @@ def strategy_summary(
 
     지표는 ``realized_pnl``/``trade_count``/``win_rate`` 의 **기간별 절대
     집계**다. ``strategy performance`` (계좌별 portfolio-relative) 와 달리
-    account-scoped 가 아니므로 여러 계좌·통화의 거래가 섞일 수 있다
-    (다중 통화 운용 시 ``realized_pnl`` 은 통화가 혼합될 수 있다).
+    기본이 모든 계좌이고 ``--account`` 로 한 계좌로 좁힌다. 모든 계좌로
+    낸 요약은 통화가 섞일 수 있다 (``realized_pnl`` 의 통화가 혼합된다).
     """
+    if account_id is not None:
+        account_id = reject_invalid_account_id(
+            account_id, get_formatter(ctx), context="cli.strategy.summary"
+        )
 
     async def _summary() -> dict[str, Any] | None:
         from ante.trade.performance import PerformanceTracker
@@ -563,19 +568,19 @@ def strategy_summary(
             tracker = PerformanceTracker(db)
             if period == "daily":
                 daily_summaries = await tracker.get_daily_summary(
-                    strategy_id=strategy_id
+                    strategy_id=strategy_id, account_id=account_id
                 )
                 items = [asdict(s) for s in daily_summaries]
             elif period == "weekly":
                 weekly_summaries = await tracker.get_weekly_summary(
-                    strategy_id=strategy_id
+                    strategy_id=strategy_id, account_id=account_id
                 )
                 items = [
                     {**asdict(s), "week_label": s.week_label} for s in weekly_summaries
                 ]
             else:
                 monthly_summaries = await tracker.get_monthly_summary(
-                    strategy_id=strategy_id
+                    strategy_id=strategy_id, account_id=account_id
                 )
                 items = [asdict(s) for s in monthly_summaries]
 
