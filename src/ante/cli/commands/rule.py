@@ -284,7 +284,7 @@ def _parse_key_value(value: str) -> tuple[str, object]:
     "--param",
     "params",
     multiple=True,
-    help="룰 파라미터 (key=value, 복수 지정 가능)",
+    help="룰 파라미터 (key=value, 복수 지정 가능, 생략한 key는 저장된 값을 유지)",
 )
 @click.option("--params-json", default=None, help="룰 파라미터 JSON object")
 @format_option
