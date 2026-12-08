@@ -318,10 +318,25 @@ class Treasury:
                 f"account balance must be finite and >= 0, got {balance!r}"
             )
         self._account_balance = balance
-        total_allocated = sum(b.allocated for b in self._budgets.values())
-        self._unallocated = balance - total_allocated
+        self._recalculate_unallocated()
         await self._save_state()
         logger.info("계좌 잔고 설정: %s (account=%s)", balance, self._account_id)
+
+    def _is_live(self) -> bool:
+        """실전 계좌인지(거래 모드를 받지 않았으면 가상)."""
+        return self._gate_trading_mode == "live"
+
+    def _held_by_bots(self) -> float:
+        """모든 봇의 가용과 예약의 합."""
+        return sum(b.available + b.reserved for b in self._budgets.values())
+
+    def _recalculate_unallocated(self) -> None:
+        """미할당을 계좌 잔고와 거래 모드의 산식으로 다시 계산한다."""
+        if self._is_live():
+            self._unallocated = self._account_balance - self._held_by_bots()
+        else:
+            total_allocated = sum(b.allocated for b in self._budgets.values())
+            self._unallocated = self._account_balance - total_allocated
 
     @property
     def account_balance(self) -> float:
@@ -518,13 +533,14 @@ class Treasury:
         )
 
     async def release_budget(self, bot_id: str) -> float:
-        """봇의 할당액 전액을 미할당으로 환수하고 budget 레코드를 삭제한다.
+        """봇 예산을 환수하고 budget 레코드를 삭제한다.
 
+        미할당에는 가상은 할당액, 실전은 가용과 예약의 합을 더한다.
         봇 삭제 시 호출된다. bot_status_checker를 우회하여 어떤 상태에서든
         환수가 가능하다 (delete_bot에서 이미 봇을 중지한 뒤 호출하므로).
 
         Returns:
-            환수된 금액. budget이 없으면 0.0.
+            그 봇의 할당액(``allocated``). budget이 없으면 0.0.
         """
         budget = self._budgets.pop(bot_id, None)
         from_memory = budget is not None
@@ -548,7 +564,8 @@ class Treasury:
                 return 0.0
 
         released = budget.allocated
-        self._unallocated += released
+        credited = budget.available + budget.reserved if self._is_live() else released
+        self._unallocated += credited
 
         try:
             async with self._db.transaction():
@@ -562,7 +579,7 @@ class Treasury:
                     (bot_id, self._account_id),
                 )
         except BaseException:
-            self._unallocated -= released
+            self._unallocated -= credited
             if from_memory and bot_id not in self._budgets:
                 self._budgets[bot_id] = budget
             raise
@@ -1791,9 +1808,23 @@ class Treasury:
         (``inquire-balance``)가 산출할 수 없어 반환 dict에 없으므로,
         ``sync_balance``는 이를 **읽지 않는다**. 주문가능액은 ``_do_sync``가
         ``BrokerAdapter.get_buyable`` 결과로 별도 주입한다(매수가능액 동기화 규약,
-        treasury/04-treasury-interface 참조).
+        treasury/04-treasury-interface 참조). 실전은 계좌 잔고를 ``cash_d2``로
+        읽고, 없거나 0이면 미할당을 유지한다(treasury/03 「미할당의 산식」).
         """
-        self._account_balance = balance_data.get("cash", self._account_balance)
+        if not self._is_live():
+            self._account_balance = balance_data.get("cash", self._account_balance)
+            self._recalculate_unallocated()
+        elif _is_finite_number(cash_d2 := balance_data.get("cash_d2")) and cash_d2:
+            self._account_balance = float(cash_d2)
+            self._recalculate_unallocated()
+        else:
+            self._account_balance = self._unallocated + self._held_by_bots()
+            logger.warning(
+                "잔고 동기화: cash_d2(D+2 예수금)를 판단할 수 없어 미할당을 유지한다"
+                " — 계좌 잔고를 %s로 맞춤 (account=%s)",
+                f"{self._account_balance:,.0f}",
+                self._account_id,
+            )
         self._total_evaluation = balance_data.get(
             "total_assets", self._total_evaluation
         )
@@ -1804,9 +1835,6 @@ class Treasury:
         self._total_profit_loss = balance_data.get(
             "total_profit_loss", self._total_profit_loss
         )
-
-        total_allocated = sum(b.allocated for b in self._budgets.values())
-        self._unallocated = self._account_balance - total_allocated
 
         await self._save_state()
 
@@ -1907,8 +1935,7 @@ class Treasury:
             self._reservations[r["order_id"]] = (r["bot_id"], float(r["remaining"]))
         self._warn_unattributed_reserved()
 
-        total_allocated = sum(b.allocated for b in self._budgets.values())
-        self._unallocated = self._account_balance - total_allocated
+        self._recalculate_unallocated()
 
     def _warn_unattributed_reserved(self) -> None:
         """봇의 ``reserved``와 그 봇 잔여 예약 합의 차이를 경고만 한다(값은 그대로)."""

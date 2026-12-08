@@ -90,6 +90,7 @@ async def _create_treasury(
             currency=account.currency,
             buy_commission_rate=float(account.buy_commission_rate),
             sell_commission_rate=float(account.sell_commission_rate),
+            trading_mode=account.trading_mode,
         )
         await t.initialize()
         yield t, db

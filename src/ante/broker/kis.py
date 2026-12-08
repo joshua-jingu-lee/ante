@@ -6,6 +6,7 @@ import asyncio
 import calendar
 import json
 import logging
+import math
 from abc import abstractmethod
 from collections import OrderedDict, deque
 from datetime import UTC, datetime, timedelta
@@ -218,6 +219,15 @@ def _parse_psbl_amount(
         except (TypeError, ValueError):
             pass
     return _to_float(output.get(fallback_field))
+
+
+def _parse_finite_amount(value: Any) -> float | None:
+    """응답 금액을 float로 읽는다(못 읽거나 유한하지 않으면 None)."""
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) else None
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -937,8 +947,11 @@ class KISDomesticAdapter(KISBaseAdapter):
         result = await self._request("GET", url, tr_id, params=self._balance_params())
 
         info = result["output2"][0] if result.get("output2") else {}
-        return {
-            "cash": float(info.get("dnca_tot_amt", 0)),
+        balance = {"cash": float(info.get("dnca_tot_amt", 0))}
+        cash_d2 = _parse_finite_amount(info.get("prvs_rcdl_excc_amt"))
+        if cash_d2 is not None:
+            balance["cash_d2"] = cash_d2
+        return balance | {
             "total_assets": float(info.get("tot_evlu_amt", 0)),
             "purchase_amount": float(info.get("pchs_amt_smtl_amt", 0)),
             "eval_amount": float(info.get("evlu_amt_smtl_amt", 0)),

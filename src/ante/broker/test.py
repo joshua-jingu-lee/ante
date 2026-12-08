@@ -243,6 +243,7 @@ class TestBrokerAdapter(BrokerAdapter):
         )
         return {
             "cash": self._cash,
+            "cash_d2": self._cash,
             "total_assets": self._cash + total_stock_value,
             "stock_value": total_stock_value,
         }

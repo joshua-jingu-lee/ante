@@ -113,7 +113,7 @@ class _FakeBroker:
         return []
 
     async def get_account_balance(self) -> dict[str, float]:
-        return {"cash": 10_000_000.0}
+        return {"cash": 10_000_000.0, "cash_d2": 10_000_000.0}
 
     async def get_buyable(self, symbol: str, *args: Any, **kwargs: Any) -> Any:
         return {"order_buyable_amount": 10_000_000.0}

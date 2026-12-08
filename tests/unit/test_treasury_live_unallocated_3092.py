@@ -22,7 +22,7 @@ from click.testing import CliRunner
 from ante.account.models import TradingMode
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
-from ante.broker.test import TestBrokerAdapter
+from ante.broker.test import TestBrokerAdapter as FakeTickBroker
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import Database
 from ante.eventbus import EventBus
@@ -546,12 +546,13 @@ async def test_mock_adapter_cash_d2_tracks_cash() -> None:
 
 
 async def test_test_adapter_cash_d2_tracks_cash() -> None:
-    adapter = TestBrokerAdapter({"initial_cash": CASH, "seed": 1})
+    adapter = FakeTickBroker({"initial_cash": CASH, "seed": 1})
     await adapter.connect()
     before = await adapter.get_account_balance()
     assert before["cash_d2"] == before["cash"] == CASH
-    await adapter.place_order(SYMBOL, "buy", 1, order_type="market")
+    await adapter.place_order("000001", "buy", 10)
     after = await adapter.get_account_balance()
+    assert after["cash"] < CASH
     assert after["cash_d2"] == after["cash"]
 
 
