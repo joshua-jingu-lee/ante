@@ -32,7 +32,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | 서버 종료(`stop_all`) | 취소하지 않는다 | 그보다 먼저 `StopOrderManager.stop()`이 `manager_stopped`로 만료시킨다 |
 | ERROR 전이 | 취소하지 않는다(자동 재시작이 이어받는다) | 만료하지 않는다 |
 
-- 대상은 정리를 시작할 때 주문 추적기의 DB에서 그 봇의 `open`·`partially_filled` 주문이다. 주문마다 `OrderCancelEvent(reason="bot_stopped")`(계좌 정지는 `"account_suspended"`)를 발행해 게이트웨이의 취소 경로를 탄다. 부분 체결 주문은 잔량만 취소된다. 가상 계좌의 주문은 추적 기록이 없어 스탑 주문만 대상이다. 승인과 제출 사이에 있던 주문도 추적 기록이 없어 빠진다(알려진 한계).
+- 대상은 정리를 시작할 때 주문 추적기의 DB에서 그 봇의 `open`·`partially_filled` 주문이다. 주문마다 `OrderCancelEvent(reason="bot_stopped")`(계좌 정지는 `"account_suspended"`)를 발행해 게이트웨이의 취소 경로를 탄다. 부분 체결 주문은 잔량만 취소된다. 가상 계좌의 주문은 추적 기록이 없어 스탑 주문만 대상이다. 승인과 제출 사이에 있던 주문도 추적 기록이 없어 빠진다(알려진 한계). 그중 증권사 제출 호출 도중에 정지된 주문은 게이트웨이가 「주문 접수 여부 미상」의 실패 이벤트와 알림을 내고 예약을 풀며, 접수 여부는 사람이 증권사의 주문 내역에서 확인한다(#2598). 증권사 응답을 받은 뒤 추적 기록이 끝나기 전에 정지된 주문은 실패 이벤트도 알림도 남지 않고, 그 예약은 정지의 회수가 푼다(알려진 한계).
 - 스탑 주문은 첫 await 전에 모두 만료로 표시되어 그 뒤의 시세에 발동하지 않고, 주문마다 `StopOrderExpiredEvent(reason="bot_stopped")`(계좌 정지는 `"account_suspended"`)를 한 번 낸다.
 - 취소 요청이 돌아온 뒤 추적기의 상태가 `cancelled`면 취소, 아니면 실패로 센다. 실패(브로커가 `False`를 돌려주거나 예외를 낸 경우)는 정지를 실패시키지 않는다. 그 주문은 열린 채 남고 체결은 폴링이 반영한다. 취소한 주문에 취소 접수 전의 체결이 있으면 늦은 체결로 반영된다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §6.3).
 - 정지 명령은 취소 요청과 브로커의 응답까지 마친 뒤 돌아온다. 체결 확인은 기다리지 않는다. 계좌 정지는 예외다(아래 「계좌 정지」).
