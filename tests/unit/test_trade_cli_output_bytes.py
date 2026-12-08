@@ -39,6 +39,7 @@ _TRADES = [
         price=71000.0,
         status="filled",
         timestamp=datetime(2026, 1, 2, 9, 0, tzinfo=UTC),
+        account_id="domestic",
     ),
     SimpleNamespace(
         trade_id=uuid.UUID("00000000-0000-4000-8000-000000000002"),
@@ -50,6 +51,7 @@ _TRADES = [
         price=128500.5,
         status="partial",
         timestamp=None,
+        account_id="virtual-1",
     ),
 ]
 
@@ -170,7 +172,8 @@ _TRADE_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "quantity": 10.0,\n'
         '        "price": 71000.0,\n'
         '        "status": "filled",\n'
-        '        "timestamp": "2026-01-02 09:00:00+00:00"\n'
+        '        "timestamp": "2026-01-02 09:00:00+00:00",\n'
+        '        "account_id": "domestic"\n'
         "      },\n"
         "      {\n"
         '        "trade_id": "00000000-0000-4000-8000-000000000002",\n'
@@ -181,7 +184,8 @@ _TRADE_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "quantity": 3.0,\n'
         '        "price": 128500.5,\n'
         '        "status": "partial",\n'
-        '        "timestamp": ""\n'
+        '        "timestamp": "",\n'
+        '        "account_id": "virtual-1"\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -212,7 +216,8 @@ _TRADE_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "quantity": 10.0,\n'
         '        "price": 71000.0,\n'
         '        "status": "filled",\n'
-        '        "timestamp": "2026-01-02 09:00:00+00:00"\n'
+        '        "timestamp": "2026-01-02 09:00:00+00:00",\n'
+        '        "account_id": "domestic"\n'
         "      },\n"
         "      {\n"
         '        "trade_id": "00000000-0000-4000-8000-000000000002",\n'
@@ -223,7 +228,8 @@ _TRADE_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "quantity": 3.0,\n'
         '        "price": 128500.5,\n'
         '        "status": "partial",\n'
-        '        "timestamp": ""\n'
+        '        "timestamp": "",\n'
+        '        "account_id": "virtual-1"\n'
         "      }\n"
         "    ]\n"
         "  }\n"
