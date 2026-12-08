@@ -394,6 +394,9 @@ def _emit_master_credentials_json_stderr(
     )
 
 
+_INSTANCE_DIR_NAMES = ("data", "run", "logs")
+
+
 @click.command("init")
 @click.option("--member-id", default="owner", show_default=True, help="master 멤버 ID")
 @click.option("--name", default="Owner", show_default=True, help="master 표시 이름")
@@ -453,6 +456,8 @@ def init(
     if not _validate_fernet_key(os.environ.get(_ENCRYPTION_KEY_NAME)):
         os.environ[_ENCRYPTION_KEY_NAME] = effective_key
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    for dir_name in _INSTANCE_DIR_NAMES:
+        (config_path / dir_name).mkdir(parents=True, exist_ok=True)
 
     token = ""
     recovery_key = ""
