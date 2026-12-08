@@ -7,7 +7,9 @@
 리포트는 실제 DB의 ``ReportStore`` 로 6개 이전 상태 × 6개 대상을 지난다.
 이전 상태는 ``submit`` 으로 그 상태의 행을 넣어 만든다. 이전 행에
 ``reviewed_at``·``user_notes`` 가 있는 사례는 ``submit`` 뒤
-``update_status(..., REVIEWED, user_notes="이전")`` 로 만든다.
+``update_status(..., REVIEWED, user_notes="이전")`` 로 만든다. 검토 상태가
+아닌 곳으로 가면 이전의 검토 시각을 그대로 두고 메모는 인자가 있을 때만
+바꾼다(#2900).
 
 IPC 서버의 수명주기 메서드는 전이표가 허용하는 전이만 한다(#2687). 공개
 메서드만으로 4개 이전 상태를 만들고, 네 수명주기 메서드, ``drain_connections``,
@@ -143,10 +145,29 @@ async def test_report_update_status_passes_every_pair(
     assert await _row_count(store) == 1
 
 
-@pytest.mark.parametrize(("notes", "expected_notes"), NOTES)
-@pytest.mark.parametrize(("target", "reviewed"), REPORT_TARGETS)
-async def test_report_update_status_overwrites_prior_review_fields(
-    store, target, reviewed, notes, expected_notes
+PRIOR_REVIEW_CASES = (
+    ("draft", None, "이전", True),
+    ("draft", "결정 메모", "결정 메모", True),
+    ("submitted", None, "이전", True),
+    ("submitted", "결정 메모", "결정 메모", True),
+    ("reviewed", None, "", False),
+    ("reviewed", "결정 메모", "결정 메모", False),
+    ("adopted", None, "", False),
+    ("adopted", "결정 메모", "결정 메모", False),
+    ("rejected", None, "", False),
+    ("rejected", "결정 메모", "결정 메모", False),
+    ("archived", None, "이전", True),
+    ("archived", "결정 메모", "결정 메모", True),
+)
+
+
+@pytest.mark.parametrize(
+    ("target", "notes", "expected_notes", "keeps_reviewed_at"),
+    PRIOR_REVIEW_CASES,
+    ids=[f"{c[0]}-{'notes' if c[1] else 'no_notes'}" for c in PRIOR_REVIEW_CASES],
+)
+async def test_report_update_status_on_prior_review_fields(
+    store, target, notes, expected_notes, keeps_reviewed_at
 ):
     await store.submit(_report(REPORT_ID, "submitted"))
     await store.update_status(REPORT_ID, ReportStatus.REVIEWED, user_notes="이전")
@@ -162,9 +183,9 @@ async def test_report_update_status_overwrites_prior_review_fields(
     assert after is not None
     assert after["status"] == target
     assert after["user_notes"] == expected_notes
-    assert (after["reviewed_at"] is not None) is reviewed
-    if not reviewed:
-        assert after["reviewed_at"] is None
+    assert after["reviewed_at"] is not None
+    if keeps_reviewed_at:
+        assert after["reviewed_at"] == before["reviewed_at"]
 
 
 @pytest.mark.parametrize(("target", "reviewed"), REPORT_TARGETS)

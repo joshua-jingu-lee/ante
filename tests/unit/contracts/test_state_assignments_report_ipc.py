@@ -389,8 +389,8 @@ def test_control_extra_status_update_is_caught():
 def test_control_missing_status_update_is_caught():
     sources = _with(
         _REPORT_STORE,
-        "               SET status = ?, user_notes = ?, reviewed_at = ?\n",
-        "               SET user_notes = ?, reviewed_at = ?\n",
+        "               SET status = ?, user_notes = COALESCE(?, user_notes),\n",
+        "               SET user_notes = COALESCE(?, user_notes),\n",
     )
     assert report_status_updates(sources) == []
 
