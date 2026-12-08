@@ -481,7 +481,7 @@ ante approval approve <approval_id>
 
 | 상태 | 설명 |
 |------|------|
-| `REGISTERED` | 검증 통과, Registry에 등록됨. VIRTUAL 계좌의 봇에만 배정 가능 |
+| `REGISTERED` | 검증 통과, Registry에 등록됨. `bot create`·`bot update --strategy`로 VIRTUAL 계좌의 봇에만 배정 가능(결재로 하는 봇 생성·전략 배정은 채택된 전략만) |
 | `ADOPTED` | `strategy_adopt` 결재로 채택됨. LIVE 계좌의 봇에도 배정 가능 |
 | `ARCHIVED` | 보관 (더 이상 사용 안 함). 봇에 새로 배정 불가 |
 

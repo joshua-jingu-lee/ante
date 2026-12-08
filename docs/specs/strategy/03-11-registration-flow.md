@@ -33,8 +33,8 @@ StrategyValidator.validate(사본)
 행을 쓰는 단계의 인터럽트·취소는 커밋 여부를 알 수 없으므로 사본을 남긴다. 등록 행의 INSERT가 커밋 지점이다.
 이렇게 남은 사본과 프로세스가 죽어 남은 사본 가운데 어떤 행도 가리키지 않는 것은 로드되지 않는다(청소하지 않는다).
 
-`submit` 결과로 생성된 `strategy_id`가 봇 생성의 입력이다. 등록만 된(`registered`) 전략은 가상 계좌의
-봇에만 묶을 수 있고, 실전 계좌의 봇에는 `strategy_adopt` 결재로 채택된 뒤에 묶는다
+`submit` 결과로 생성된 `strategy_id`가 봇 생성의 입력이다. 등록만 된(`registered`) 전략은 직접 경로(`bot create`·`bot update --strategy`)로
+가상 계좌의 봇에만 묶을 수 있고, 실전 계좌의 봇과 결재 경로에는 `strategy_adopt` 결재로 채택된 뒤에 묶는다
 ([03-10](03-10-strategy-registry.md)). `ante bot create`는 전략 파일 경로를 직접 받지 않는다.
 
 **단계별 설명**:
