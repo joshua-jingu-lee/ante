@@ -27,6 +27,26 @@ def _code_span(value: object, limit: int = _NOTIFY_REASON_MAX) -> str:
     return f"`{text}`"
 
 
+def _log_submitted(
+    bot_id: str,
+    side: str,
+    symbol: str,
+    quantity: float,
+    broker_order_id: str,
+    account_id: str,
+) -> None:
+    """증권사가 주문번호를 돌려준 주문을 정보 로그로 남긴다."""
+    logger.info(
+        "주문 제출: %s %s %s %.0f주 → %s (account=%s)",
+        bot_id,
+        side,
+        symbol,
+        quantity,
+        broker_order_id,
+        account_id,
+    )
+
+
 class APIGateway:
     """증권사 API 호출 중앙 관리.
 
@@ -284,6 +304,19 @@ class APIGateway:
 
         ``account_id`` required (``require_account_id``).
         """
+        broker = await self._prepare_submit(side, account_id=account_id)
+        broker_order_id = await broker.place_order(
+            symbol=symbol,
+            side=side,
+            quantity=quantity,
+            order_type=order_type,
+            price=price,
+        )
+        _log_submitted(bot_id, side, symbol, quantity, broker_order_id, account_id)
+        return broker_order_id
+
+    async def _prepare_submit(self, side: str, *, account_id: str) -> BrokerAdapter:
+        """계좌 ID 검사·한도 대기·브로커 획득·준비 관문을 차례로 거친 브로커를 준다."""
         from ante.account.scoping import require_account_id
 
         require_account_id(account_id, context="gateway.submit_order")
@@ -292,23 +325,7 @@ class APIGateway:
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
         await self._readiness_gate(account_id, side=side)
-        broker_order_id = await broker.place_order(
-            symbol=symbol,
-            side=side,
-            quantity=quantity,
-            order_type=order_type,
-            price=price,
-        )
-        logger.info(
-            "주문 제출: %s %s %s %.0f주 → %s (account=%s)",
-            bot_id,
-            side,
-            symbol,
-            quantity,
-            broker_order_id,
-            account_id,
-        )
-        return broker_order_id
+        return broker
 
     async def cancel_order(self, order_id: str, *, account_id: str) -> bool:
         """주문 취소. account_id로 브로커 라우팅.
@@ -420,14 +437,21 @@ class APIGateway:
             return
 
         try:
-            broker_order_id = await self.submit_order(
-                bot_id=event.bot_id,
+            broker = await self._prepare_submit(event.side, account_id=event.account_id)
+            broker_order_id = await broker.place_order(
                 symbol=event.symbol,
                 side=event.side,
                 quantity=event.quantity,
                 order_type=event.order_type,
                 price=event.price,
-                account_id=event.account_id,
+            )
+            _log_submitted(
+                event.bot_id,
+                event.side,
+                event.symbol,
+                event.quantity,
+                broker_order_id,
+                event.account_id,
             )
             await self._eventbus.publish(
                 OrderSubmittedEvent(
