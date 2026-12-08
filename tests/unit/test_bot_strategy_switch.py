@@ -1500,3 +1500,221 @@ def test_every_public_switch_revokes_signal_key():
             assert "_revoke_key_unless_receiving" in called, fn.name
 
     assert len(targets) >= 3, targets
+
+
+async def _bot_with_stale_key(manager, ctx, db, signal_keys, path, strategy_id):
+    bot = await _bot_for(manager, ctx, db, path, strategy_id)
+    stale = await signal_keys.generate("bot1")
+    return bot, stale
+
+
+def _stopped_events(eventbus) -> list[BotStoppedEvent]:
+    seen: list[BotStoppedEvent] = []
+    eventbus.subscribe(BotStoppedEvent, seen.append)
+    return seen
+
+
+class TestSwitchToReceiverRevokesStaleKey:
+    """받지 않는 전략의 봇에 남은 키는 받는 전략으로 바꿀 때 폐기된다 (#3384)."""
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_switch_to_receiver_revokes_stale_key(
+        self, manager, ctx, db, signal_keys, strategies, receivers, path
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
+
+        await _switch(manager, path, s)
+
+        assert await _key_rows(db) == 0
+        assert await manager.get_signal_key("bot1") is None
+        assert await _db_strategy_ids(db) == (s, s)
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_stale_key_fails_validation_after_switch(
+        self, manager, ctx, db, signal_keys, strategies, receivers, path
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        _, stale = await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
+
+        await _switch(manager, path, s)
+
+        assert await manager.validate_signal_key(stale) is None
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_switch_between_receivers_never_revokes(
+        self, manager, ctx, db, signal_keys, receivers, monkeypatch, path
+    ):
+        s, t = receivers
+        await _bot_for(manager, ctx, db, path, s)
+        key = await signal_keys.get_key("bot1")
+        calls: list[str] = []
+        original_revoke = signal_keys.revoke
+
+        async def _spy(bot_id):
+            calls.append(bot_id)
+            return await original_revoke(bot_id)
+
+        monkeypatch.setattr(signal_keys, "revoke", _spy)
+
+        await _switch(manager, path, t)
+
+        assert calls == []
+        assert await signal_keys.get_key("bot1") == key
+        assert await manager.validate_signal_key(key) == "bot1"
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_rolled_back_save_still_revokes_stale_key(
+        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch, path
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
+
+        async def _fail(config):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(manager, "_save_bot_config", _fail)
+        with pytest.raises(RuntimeError, match="db down"):
+            await _switch(manager, path, s)
+        monkeypatch.undo()
+
+        assert await _key_rows(db) == 0
+        assert await _db_strategy_ids(db) == (a, a)
+        assert bot.config.strategy_id == a
+        assert bot._strategy_cls.meta.name == "strat_a"
+
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_revoke_failure_does_not_start_switch(
+        self,
+        manager,
+        ctx,
+        db,
+        eventbus,
+        signal_keys,
+        strategies,
+        receivers,
+        monkeypatch,
+        path,
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
+        status = bot.status
+        started = _started_events(eventbus)
+        stopped = _stopped_events(eventbus)
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+
+        with pytest.raises(RuntimeError, match="revoke down"):
+            await _switch(manager, path, s)
+        monkeypatch.undo()
+
+        assert bot.status == status
+        assert started == []
+        assert stopped == []
+        assert bot.config.strategy_id == a
+        assert bot._strategy_cls.meta.name == "strat_a"
+        assert await _db_strategy_ids(db) == (a, a)
+        assert await _key_rows(db) == 1
+        assert await manager.get_signal_key("bot1") is None
+
+    async def test_running_assign_revoke_failure_keeps_bot_running(
+        self,
+        manager,
+        ctx,
+        db,
+        signal_keys,
+        strategies,
+        receivers,
+        monkeypatch,
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot, _ = await _bot_with_stale_key(
+            manager, ctx, db, signal_keys, "assign_running", a
+        )
+        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+
+        with pytest.raises(RuntimeError, match="revoke down"):
+            await manager.assign_strategy("bot1", s)
+        monkeypatch.undo()
+
+        assert bot.status == BotStatus.RUNNING
+        assert type(bot.strategy).meta.name == "strat_a"
+
+    async def test_deleting_bot_skips_stale_revoke(
+        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch
+    ):
+        a, _ = strategies
+        s, _ = receivers
+        bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, "change", a)
+        calls: list[str] = []
+
+        async def _spy(bot_id):
+            calls.append(bot_id)
+            return True
+
+        monkeypatch.setattr(signal_keys, "revoke", _spy)
+        manager._deleting_bots.add(bot)
+        try:
+            with pytest.raises(BotNotFoundError):
+                await manager.change_strategy("bot1", s)
+        finally:
+            manager._deleting_bots.discard(bot)
+
+        assert calls == []
+        assert await _key_rows(db) == 1
+
+    @pytest.mark.parametrize("failure", sorted(_FAILURES))
+    @pytest.mark.parametrize("path", _PATHS)
+    async def test_failed_preparation_keeps_stale_key(
+        self, manager, ctx, db, tmp_path, signal_keys, strategies, path, failure
+    ):
+        a, _ = strategies
+        make, error = _FAILURES[failure]
+        await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
+        target = await make(db, tmp_path)
+
+        with pytest.raises(error):
+            await _switch(manager, path, target)
+
+        assert await _key_rows(db) == 1
+
+
+def test_every_public_switch_revokes_stale_key_before_rebinding():
+    import ast
+    import inspect
+
+    import ante.bot.manager as module
+
+    tree = ast.parse(inspect.getsource(module))
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "BotManager"
+    )
+    rebinding = {"rebind_strategy", "_rebind_and_save"}
+    targets = []
+    for fn in cls.body:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if fn.name.startswith("_"):
+            continue
+        calls = [
+            n
+            for n in ast.walk(fn)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        ]
+        if not {c.func.attr for c in calls} & rebinding:
+            continue
+        targets.append(fn.name)
+        revokes = [
+            c.lineno
+            for c in calls
+            if c.func.attr == "_revoke_stale_key_before_receiving"
+        ]
+        assert revokes, fn.name
+        later = [c.lineno for c in calls if c.func.attr in rebinding | {"stop"}]
+        assert min(revokes) < min(later), fn.name
+
+    assert len(targets) >= 3, targets

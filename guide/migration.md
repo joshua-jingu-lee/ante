@@ -111,10 +111,7 @@ ante member register --id agent-2 --type agent --name "새 에이전트" --forma
 | `report list` | `.data.reports` |
 | `treasury snapshot` (`--from`/`--to`) | `.data.snapshots` |
 
-빈 결과의 모양이 다른 명령이 둘 있습니다. 이 명령들은 빈 결과일 때 전부터 배열이 아니라 객체를 냈고, 그 객체가 키 그대로 `data`에 들어갑니다.
-
-- `instrument list`의 빈 결과: `.data.instruments`(빈 배열)와 `.data.count`.
-- `instrument search`의 빈 결과: `.data.results`(빈 배열)와 `.data.count`. 행이 있을 때(`.data.instruments`)와 키가 다릅니다.
+`instrument list`와 `instrument search`는 빈 결과도 행이 있을 때와 같이 `.data.instruments`(빈 배열) 하나를 냅니다. 전에는 빈 결과일 때 배열이 아니라 객체를 냈습니다(`instrument list`는 `instruments`·`count`, `instrument search`는 `results`·`count`).
 
 `treasury snapshot`은 옵션에 따라 모양이 다릅니다. `--from`/`--to`는 배열이라 `.data.snapshots` 아래에 들어갑니다. 날짜 하나를 조회하면(`--date` 또는 생략 시 가장 최근 스냅샷) 전부터 객체를 냈고, 그 객체가 `.data` 아래에 키 그대로 들어갑니다.
 
@@ -129,7 +126,7 @@ ante approval list --format json | jq '.data.approvals[] | .id'
 
 ## 📦 명령군별 전 → 뒤
 
-일반 규칙은 하나입니다. 옛 객체는 키 하나 바뀌지 않고 `.data` 아래에 들어가며, 옛 객체 안의 `message` 키도 `.data` 안에 남습니다. 배열은 `.data.<키>` 아래에 들어갑니다(키는 위 표). 「전」 칸의 `/`는 분기(빈 결과, 서버 가동 여부 등)마다 다른 모양을 나눕니다.
+일반 규칙은 하나입니다. 옛 객체는 키 하나 바뀌지 않고 `.data` 아래에 들어가며, 옛 객체 안의 `message` 키도 `.data` 안에 남습니다. 예외로, 빈 결과가 행이 있을 때와 다른 키를 내던 명령은 빈 결과에도 행의 키를 냅니다(「뒤」 칸에 적었습니다). 배열은 `.data.<키>` 아래에 들어갑니다(키는 위 표). 「전」 칸의 `/`는 분기(빈 결과, 서버 가동 여부 등)마다 다른 모양을 나눕니다.
 
 ```bash
 # 전
@@ -149,7 +146,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 |------|----------------|-----|------|
 | `account list` | {`accounts`} / {`message`·`accounts`} | `.data` 아래 같은 키 | 빈 결과일 때 `.message` → `.data.message` |
 | `account info` | {`account_id`·`name`·`exchange`·`currency`·`broker_type`·`trading_mode` 외 7개} | `.data` 아래 같은 키 | `.status` → `.data.status` |
-| `account credentials` | {`account_id`·`credentials`} / {`message`·`credentials`} | `.data` 아래 같은 키 | 인증 정보가 없을 때 `.message` → `.data.message` |
+| `account credentials` | {`account_id`·`credentials`} / {`message`·`credentials`} | `.data` 아래 같은 키. 인증 정보가 없을 때도 `account_id`가 있다 | 인증 정보가 없을 때 `.message` → `.data.message` |
 | `account set-credentials` | {`message`} | `.data` 아래 같은 키 | 인증 정보가 필요 없는 브로커일 때만 바뀜(`.message` → `.data.message`). 재설정 성공은 전부터 봉투 |
 
 ### member 7개
@@ -228,15 +225,15 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 | `data delete` | {`dataset_id`·`symbol`·`timeframe`·`data_type`·`path`·`deleted`} | `.data` 아래 같은 키 |  |
 | `data schema` | {`timestamp`·`symbol`·`open`·`high`·`low`·`close` 외 3개} | `.data` 아래 같은 키 |  |
 | `data storage` | {`total_bytes`·`total_mb`·`by_timeframe`} | `.data` 아래 같은 키 |  |
-| `data validate` | {`message`·`results`} / {`results`·`summary`} | `.data` 아래 같은 키 | 검증할 데이터가 없을 때 `.message` → `.data.message` |
+| `data validate` | {`message`·`results`} / {`results`·`summary`} | `.data` 아래 같은 키. 검증할 데이터가 없을 때도 `summary`(값은 0과 `false`)가 있다 | 검증할 데이터가 없을 때 `.message` → `.data.message` |
 
 ### instrument 4개
 
 | 명령 | 전 (최상위 키) | 뒤 | 주의 |
 |------|----------------|-----|------|
-| `instrument list` | {`instruments`·`count`} / 배열 | `.data` 아래 같은 키 / `data.instruments` | 행이 있으면 배열 → `data.instruments`(`count` 없음). 빈 결과는 객체였다 |
+| `instrument list` | {`instruments`·`count`} / 배열 | `data.instruments` | 빈 결과도 `data.instruments`(빈 배열). `count` 없음 |
 | `instrument sync` | {`sync_result`·`message`} | `.data` 아래 같은 키 | `.message` → `.data.message` |
-| `instrument search` | {`results`·`count`} / 배열 | `.data` 아래 같은 키 / `data.instruments` | 행이 있으면 배열 → `data.instruments`. 빈 결과는 `data.results`·`data.count` |
+| `instrument search` | {`results`·`count`} / 배열 | `data.instruments` | 빈 결과도 `data.instruments`(빈 배열). `results`·`count` 없음 |
 | `instrument import` | {`dry_run`·`total`·`preview`} | `.data` 아래 같은 키 | `--dry-run`만 바뀜. 실제 import는 전부터 봉투 |
 
 ### trade 2개
@@ -251,7 +248,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 | 명령 | 전 (최상위 키) | 뒤 | 주의 |
 |------|----------------|-----|------|
 | `backtest run` | {`strategy`·`period`·`initial_balance`·`final_balance`·`total_return_pct`·`total_trades` 외 9개} | `.data` 아래 같은 키 |  |
-| `backtest history` | {`message`·`runs`} / {`strategy_name`·`runs`} | `.data` 아래 같은 키 | 빈 결과일 때 `.message` → `.data.message` |
+| `backtest history` | {`message`·`runs`} / {`strategy_name`·`runs`} | `.data` 아래 같은 키. 빈 결과일 때도 `strategy_name`이 있다 | 빈 결과일 때 `.message` → `.data.message` |
 
 ### report 4개
 
@@ -259,7 +256,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 |------|----------------|-----|------|
 | `report schema` | {`required_fields`·`optional_fields`·`format`·`example`} | `.data` 아래 같은 키 |  |
 | `report list` | 배열 | `data.reports` |  |
-| `report performance` | {`message`·`summaries`} / {`period`·`summaries`} | `.data` 아래 같은 키 | 빈 결과일 때 `.message` → `.data.message` |
+| `report performance` | {`message`·`summaries`} / {`period`·`summaries`} | `.data` 아래 같은 키. 빈 결과일 때도 `period`가 있다 | 빈 결과일 때 `.message` → `.data.message` |
 | `report view` | {`report_id`·`strategy`·`status`·`submitted_at`·`submitted_by`·`backtest_period` 외 10개} | `.data` 아래 같은 키 | `.status` → `.data.status` |
 
 ### system 1개

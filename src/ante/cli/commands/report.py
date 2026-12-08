@@ -324,7 +324,7 @@ def report_performance(
 
     if not result:
         message = "집계 데이터가 없습니다."
-        empty: dict[str, Any] = {"message": message, "summaries": []}
+        empty: dict[str, Any] = {"message": message, "period": period, "summaries": []}
         return CommandResult(data=empty, text=(message,))
 
     if period == "daily":

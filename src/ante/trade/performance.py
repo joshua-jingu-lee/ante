@@ -490,7 +490,7 @@ class PerformanceTracker:
         sell_trades: list[TradeRecord],
         bot_id: str | None,
     ) -> list[float]:
-        """매도 거래별 실현 손익(position_history pnl, 행이 없으면 -수수료 또는 0.0)."""
+        """매도 거래별 실현 손익(position_history pnl, 행이 없으면 0.0)."""
         pnl_list: list[float] = []
         for trade in sell_trades:
             try:
@@ -507,7 +507,7 @@ class PerformanceTracker:
             if row:
                 pnl_list.append(float(row["pnl"]))
             else:
-                pnl_list.append(-trade.commission if trade.commission else 0.0)
+                pnl_list.append(0.0)
         return pnl_list
 
     @classmethod

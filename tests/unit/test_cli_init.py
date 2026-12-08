@@ -1124,8 +1124,7 @@ class TestInitTestAccountDetectionNarrowed:
 class TestInitTestAccountInactiveJsonEnvelope:
     """#1911 — inactive test account 경로의 JSON envelope code SSOT 정합 회귀.
 
-    `docs/specs/contracts/error-taxonomy.md` §명명 규칙 1·2는 envelope `code`를
-    SCREAMING_SNAKE_CASE + 허용 prefix로 lock한다(legacy alias는 auth-3에 한정).
+    envelope `code`는 error-taxonomy.md §명명 규칙의 모양과 도메인 접두를 따른다.
     inactive test account 경로의 code는 `ACCOUNT_TEST_INACTIVE`여야 한다.
     """
 

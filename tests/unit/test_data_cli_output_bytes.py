@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack, asynccontextmanager
 from typing import Any
@@ -501,7 +502,13 @@ _DATA_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "",\n'
         '  "data": {\n'
         '    "message": "검증할 데이터가 없습니다.",\n'
-        '    "results": []\n'
+        '    "results": [],\n'
+        '    "summary": {\n'
+        '      "total_files": 0,\n'
+        '      "valid": 0,\n'
+        '      "corrupted": 0,\n'
+        '      "fixed": false\n'
+        "    }\n"
         "  }\n"
         "}\n"
     ),
@@ -700,3 +707,17 @@ def test_validate_corrupted_paths_appear_once_in_stdout(mode: str) -> None:
     assert result.exit_code == 0, result.output
     assert result.stdout.count(_MARKER) == 2
     assert _MARKER not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("empty", "rows"),
+    [
+        ("validate_empty", "validate_symbol_clean"),
+        ("validate_empty", "validate_fix"),
+    ],
+)
+def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:
+    """빈 결과의 data 키에서 안내 키 message를 빼면 행의 키와 같다 (#2795)."""
+    empty_data = json.loads(_DATA_OUTPUT_BYTES[(empty, "json")])["data"]
+    rows_data = json.loads(_DATA_OUTPUT_BYTES[(rows, "json")])["data"]
+    assert set(empty_data) - {"message"} == set(rows_data)

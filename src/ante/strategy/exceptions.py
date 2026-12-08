@@ -35,7 +35,7 @@ class StrategyLoadError(StrategyError):
 class StrategyValidationError(StrategyError):
     """전략 검증 실패.
 
-    클래스 레벨 ``code`` 는 CLI ``strategy submit``/``validate`` /
+    클래스 레벨 ``code`` 는 CLI ``strategy submit`` /
     ``strategy list --status`` 의 ``STRATEGY_VALIDATION_ERROR`` surface 와
     동일 안정 코드 SSOT. 진입점 훅의 레지스트리 조회
     (``error_spec_for_exception``)가 본 typed 코드를 envelope 에 노출한다.
