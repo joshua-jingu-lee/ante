@@ -665,7 +665,7 @@ def account_credentials(ctx: click.Context, account_id: str) -> CommandResult:
 
     if not masked:
         message = "등록된 인증 정보가 없습니다."
-        empty = {"message": message, "credentials": {}}
+        empty = {"message": message, "account_id": account_id, "credentials": {}}
         return CommandResult(data=empty, text=(message,))
 
     return CommandResult(

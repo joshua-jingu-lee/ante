@@ -1732,6 +1732,7 @@ _ACCOUNT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "",\n'
         '  "data": {\n'
         '    "message": "등록된 인증 정보가 없습니다.",\n'
+        '    "account_id": "test",\n'
         '    "credentials": {}\n'
         "  }\n"
         "}\n"
@@ -1990,3 +1991,16 @@ class TestWhitespaceOnlyCredentialRejected:
         assert result.exit_code == 0, result.output
         account_arg = mock_account_service.create.call_args[0][0]
         assert account_arg.credentials == {"app_key": " K ", "app_secret": "S"}
+
+
+@pytest.mark.parametrize(
+    ("empty", "rows"),
+    [
+        ("credentials_empty", "credentials_rows"),
+    ],
+)
+def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:
+    """빈 결과의 data 키에서 안내 키 message를 빼면 행의 키와 같다 (#2795)."""
+    empty_data = json.loads(_ACCOUNT_OUTPUT_BYTES[(empty, "json")])["data"]
+    rows_data = json.loads(_ACCOUNT_OUTPUT_BYTES[(rows, "json")])["data"]
+    assert set(empty_data) - {"message"} == set(rows_data)
