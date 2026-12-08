@@ -249,6 +249,7 @@ class PerformanceTracker:
         self,
         bot_id: str | None = None,
         *,
+        account_id: str | None = None,
         strategy_id: str | None = None,
     ) -> list[WeeklySummary]:
         """주별 성과 집계.
@@ -270,6 +271,9 @@ class PerformanceTracker:
         if bot_id:
             conditions.append(_COND_BOT_ID)
             params.append(bot_id)
+        if account_id:
+            conditions.append("t.account_id = ?")
+            params.append(account_id)
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
@@ -315,6 +319,7 @@ class PerformanceTracker:
         bot_id: str | None = None,
         year: int | None = None,
         *,
+        account_id: str | None = None,
         strategy_id: str | None = None,
     ) -> list[MonthlySummary]:
         """월별 성과 집계.
@@ -336,6 +341,9 @@ class PerformanceTracker:
         if bot_id:
             conditions.append(_COND_BOT_ID)
             params.append(bot_id)
+        if account_id:
+            conditions.append("t.account_id = ?")
+            params.append(account_id)
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
