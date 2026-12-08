@@ -13,7 +13,7 @@ Ante와 같은 홈서버(인텔 N100, 4코어, TDP 6W)에서 구동된다.
 
 - 가드는 각 실행이 확인한다(실행 모드별 동작의 정본: [07-execution-modes.md](07-execution-modes.md))
 - `blocked_days`: 수집 대상 날짜의 요일이 해당하면 backfill은 data.go.kr 날짜 루프에서 그 날짜를 건너뛰고, daily는 그 실행을 건너뛴다(대기하지 않는다)
-- `pause_during_trading = true`이고 현재 시각이 `blocked_hours` 내이면 backfill은 data.go.kr 날짜 루프에서 대기하고, daily는 그 실행을 건너뛴다. backfill의 DART 수집과 지표 계산에는 이 두 가드가 걸리지 않는다. `blocked_hours`의 각 구간은 시작 ≤ 끝이어야 한다. 자정을 넘는 구간은 `23:00-23:59`와 `00:00-02:00`처럼 둘로 나눠 적는다(`ante feed start`가 시작할 때 거부한다)
+- `pause_during_trading = true`이고 현재 시각이 `blocked_hours` 내이면 backfill은 data.go.kr 날짜 루프에서 대기하고, daily는 그 실행을 건너뛴다. backfill의 DART 수집과 지표 계산에는 이 두 가드가 걸리지 않는다. `blocked_hours`의 각 구간은 시작 ≤ 끝이어야 한다. 자정을 넘는 구간은 `23:00-23:59`와 `00:00-02:00`처럼 둘로 나눠 적는다(`ante feed start`와 `ante feed run backfill`·`ante feed run daily`가 시작할 때 형식(zero-padded `HH:MM-HH:MM`)과 순서를 검증해 `CLI_INVALID_SCHEDULE_TIME`으로 거부한다 — 수집을 시작하기 전)
 - 설정으로 비활성화 가능 (`pause_during_trading = false`)
 
 ### 2. 프로세스 우선순위 (Nice)
