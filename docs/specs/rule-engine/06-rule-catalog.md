@@ -40,3 +40,5 @@
 
 > **설계 의도 (UnrealizedLossLimitRule)**: 미실현 손익 기반 리스크 모니터링은 Treasury가 아닌 Rule Engine에서 담당한다.
 > 이를 통해 공격적 전략에는 넓은 손실 허용(-20%), 보수적 전략에는 좁은 허용(-5%)을 전략별로 설정할 수 있어 AI 전략의 자유도를 극대화한다.
+
+> **조치의 범위**: 내장 룰은 위반한 주문을 거부한다. 알림(`NOTIFY`)은 `DailyLossLimitRule`·`TotalExposureLimitRule`·`PositionSizeRule`·`UnrealizedLossLimitRule`이 내고, `TradingHoursRule`·`TradeFrequencyRule`은 로그만 남긴다. 내장 룰 가운데 `STOP_BOT`·`HALT_ACCOUNT`를 내는 것은 없다 — 한도를 넘어도 봇·계좌를 자동으로 정지하지 않는다(엔진은 두 조치를 실행할 수 있다 — [04](04-rule-interface.md)·[07](07-rule-engine-core.md)). 정지는 사용자가 수동으로 한다(예: `ante bot stop`, `ante account suspend`, 전 계좌는 `ante system halt`). 봇·계좌의 정지는 그 봇·계좌의 활성 스탑 주문을 만료시키고 미체결 주문에 취소를 요청한다(계좌 정지의 취소는 백그라운드로 한다 — [bot/03](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」).
