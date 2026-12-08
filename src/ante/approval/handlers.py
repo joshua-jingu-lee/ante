@@ -226,10 +226,33 @@ async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> 
         return
 
 
+async def _report_mismatch(
+    s: ApprovalDeps, report_id: str, record: StrategyRecord
+) -> list[ValidationResult]:
+    """리포트가 없거나 전략 이름·버전이 record와 다르면 fail 결과를 돌려준다."""
+    report = await s.report_store.get(report_id)
+    if report is None:
+        return [
+            ValidationResult(
+                "fail", f"리포트를 찾을 수 없습니다: {report_id}", "system"
+            )
+        ]
+    if report.strategy_name != record.name or report.strategy_version != record.version:
+        return [
+            ValidationResult(
+                "fail",
+                f"리포트가 전략과 맞지 않습니다: {report_id} "
+                f"(전략 이름 {record.name!r}, 버전 {record.version!r})",
+                "system",
+            )
+        ]
+    return []
+
+
 async def _validate_strategy_adopt(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """전략 채택 사전 검증: report_id·strategy_id 존재 확인."""
+    """전략 채택 사전 검증: 전략 존재, 리포트 존재와 전략 이름·버전 일치."""
     strategy_id = params.get("strategy_id", "")
     if not strategy_id:
         return [ValidationResult("fail", "strategy_id가 누락되었습니다", "system")]
@@ -239,29 +262,30 @@ async def _validate_strategy_adopt(
     record = await s.strategy_registry.get(strategy_id)
     if record is None:
         return [ValidationResult("fail", "전략을 찾을 수 없습니다", "system")]
-    if await s.report_store.get(report_id) is None:
-        return [
-            ValidationResult(
-                "fail", f"리포트를 찾을 수 없습니다: {report_id}", "system"
-            )
-        ]
+    mismatch = await _report_mismatch(s, report_id, record)
+    if mismatch:
+        return mismatch
     return [ValidationResult("pass", "", "system")]
 
 
 async def _validate_strategy_retire(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """전략 폐기 사전 검증: report_id 누락·전략 상태 확인."""
+    """전략 폐기 사전 검증: 전략 존재·미보관, 리포트 존재와 전략 이름·버전 일치."""
     strategy_id = params.get("strategy_id", "")
     if not strategy_id:
         return [ValidationResult("fail", "strategy_id가 누락되었습니다", "system")]
-    if not params.get("report_id", ""):
+    report_id = params.get("report_id", "")
+    if not report_id:
         return [ValidationResult("fail", "report_id가 누락되었습니다", "system")]
     record = await s.strategy_registry.get(strategy_id)
     if record is None:
         return [ValidationResult("fail", "전략을 찾을 수 없습니다", "system")]
     if record.status == StrategyStatus.ARCHIVED:
         return [ValidationResult("fail", "이미 보관된 전략입니다", "system")]
+    mismatch = await _report_mismatch(s, report_id, record)
+    if mismatch:
+        return mismatch
     return [ValidationResult("pass", "", "system")]
 
 

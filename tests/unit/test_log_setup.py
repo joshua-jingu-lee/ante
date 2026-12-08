@@ -56,9 +56,14 @@ def _restore_root_logger():
 
 @pytest.fixture(autouse=True)
 def _cwd_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """``logs/`` 디렉토리 생성이 현재 작업 디렉토리 기준이므로 격리."""
+    """작업 디렉토리를 임시 디렉토리로 격리한다(로그는 ``<config_dir>/logs``)."""
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+def _real_config(tmp_path: Path) -> Config:
+    """작업 디렉터리와 다른 ``config_dir`` 을 가진 실제 Config 를 만든다."""
+    return Config(static={}, secrets={}, config_dir=tmp_path / "cfg")
 
 
 # ── 1. ANTE_LOG_JSONL 미설정 시 stdout 핸들러 1개만 추가 ───────
@@ -100,7 +105,7 @@ def test_dual_handlers_when_jsonl_gate_enabled(
 ):
     monkeypatch.setenv("ANTE_LOG_JSONL", "1")
 
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
 
     root = logging.getLogger()
     assert len(root.handlers) == 2
@@ -129,8 +134,8 @@ def test_dual_handlers_when_jsonl_gate_enabled(
     assert re.match(r"^ante-\d{4}-\d{2}-\d{2}\.jsonl$", name), (
         f"활성 파일명이 스펙과 불일치: {name!r}"
     )
-    # logs/ 디렉토리 아래에 위치
-    assert Path(file_handler.baseFilename).parent.name == "logs"
+    # config_dir 의 logs/ 디렉토리 아래에 위치
+    assert Path(file_handler.baseFilename).parent == _cwd_tmp / "cfg" / "logs"
 
 
 # ── 3. system.log_level 이 루트 로거 레벨에 반영 ──────────────
@@ -170,10 +175,10 @@ def test_log_level_defaults_to_info(monkeypatch: pytest.MonkeyPatch):
 
 def test_logs_directory_auto_created(monkeypatch: pytest.MonkeyPatch, _cwd_tmp: Path):
     monkeypatch.setenv("ANTE_LOG_JSONL", "1")
-    log_dir = _cwd_tmp / "logs"
+    log_dir = _cwd_tmp / "cfg" / "logs"
     assert not log_dir.exists()
 
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
 
     assert log_dir.exists()
     assert log_dir.is_dir()
@@ -199,9 +204,9 @@ def test_idempotent_on_repeated_calls_with_jsonl(
 ):
     monkeypatch.setenv("ANTE_LOG_JSONL", "1")
 
-    setup_logging(_StubConfig())
-    setup_logging(_StubConfig())
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
+    setup_logging(_real_config(_cwd_tmp))
+    setup_logging(_real_config(_cwd_tmp))
 
     assert len(logging.getLogger().handlers) == 2
 
@@ -227,7 +232,7 @@ def test_file_handler_failure_does_not_break_stdout(
     monkeypatch.setattr(handlers_mod, "DateNamedTimedRotatingFileHandler", _raise)
 
     # 예외가 전파되지 않아야 한다
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
 
     root = logging.getLogger()
     # stdout 핸들러 1개만 살아있다
@@ -253,7 +258,7 @@ def test_file_handler_mkdir_failure_does_not_break_stdout(
     monkeypatch.setattr(Path, "mkdir", _raise_for_logs)
 
     # 예외가 전파되지 않아야 한다
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
 
     root = logging.getLogger()
     assert len(root.handlers) == 1
@@ -281,7 +286,7 @@ def test_file_handler_unrelated_exception_does_not_break_stdout(
 
     monkeypatch.setattr(handlers_mod, "DateNamedTimedRotatingFileHandler", _raise)
 
-    setup_logging(_StubConfig())
+    setup_logging(_real_config(_cwd_tmp))
 
     assert len(calls) == 1
     root = logging.getLogger()

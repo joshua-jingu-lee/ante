@@ -4,12 +4,16 @@ services:
     build: .
     volumes:
       - ./config:/app/config
+      # 데이터·로그 경로는 설정 디렉터리(/app/config) 기준이다. 아래 두 볼륨을 쓰려면
+      # config/system.toml에 [data] path = "/app/data", [logging] directory = "/app/logs"를
+      # 적는다(guide/getting-started.md).
       - ante-data:/app/data
       - ante-db:/app/db
       # JSONL 로그 보존용 named volume.
       # 스펙: docs/specs/logging/05-handlers-and-rotation.md §볼륨 마운트.
-      # ANTE_LOG_JSONL=1 게이트가 켜진 경우 컨테이너가 /app/logs 에
-      # ante-YYYY-MM-DD.jsonl 파일을 일일 회전 기록하며, 재시작 시 보존된다.
+      # ANTE_LOG_JSONL=1 게이트가 켜지고 logging.directory 가 /app/logs 이면
+      # 컨테이너가 이 볼륨에 ante-YYYY-MM-DD.jsonl 파일을 일일 회전 기록하며,
+      # 재시작 시 보존된다.
       - ante-logs:/app/logs
     environment:
       # 관측성 TZ 일관성 (Dockerfile ENV 와 동일).

@@ -14,7 +14,12 @@ fill_position_fallback_enabled = true
 path = "db/ante.db"
 
 [data]
+# 상대 경로는 설정 디렉터리 기준이다. 저장소의 docker-compose.yml로 띄우면
+# "/app/data"로 적어야 ante-data 볼륨을 쓴다(guide/getting-started.md).
 path = "data/"
+
+# [logging]
+# directory = "logs"  # 설정 디렉터리 기준. docker-compose.yml에서는 "/app/logs"(ante-logs 볼륨)
 
 [eventbus]
 history_size = 1000

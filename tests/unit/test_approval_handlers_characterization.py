@@ -96,7 +96,22 @@ class _ReportStore:
 
     async def get(self, report_id: Any) -> Any:
         self._log.add("report_store.get", report_id)
-        return SimpleNamespace(report_id=report_id) if report_id == "r-1" else None
+        found = _REPORTS.get(report_id)
+        if found is None:
+            return None
+        name, version = found
+        return SimpleNamespace(
+            report_id=report_id, strategy_name=name, strategy_version=version
+        )
+
+
+_REPORTS = {
+    "r-1": ("Momo", "1.2"),
+    "r-other-name": ("Other", "1.2"),
+    "r-other-version": ("Momo", "1.3"),
+}
+
+_MISMATCH = "리포트가 전략과 맞지 않습니다: {} (전략 이름 'Momo', 버전 '1.2')"
 
 
 class _StrategyRegistry:
@@ -689,6 +704,24 @@ class TestStrategyValidators:
                     ("report_store.get", ("r-1",), {}),
                 ],
             ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-other-name"},
+                [("fail", _MISMATCH.format("r-other-name"), "system")],
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-other-name",), {}),
+                ],
+                id="other_name_report_fails-issue_2900",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-other-version"},
+                [("fail", _MISMATCH.format("r-other-version"), "system")],
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-other-version",), {}),
+                ],
+                id="other_version_report_fails-issue_2900",
+            ),
         ],
     )
     async def test_adopt(
@@ -719,9 +752,39 @@ class TestStrategyValidators:
             ),
             pytest.param(
                 {"strategy_id": "s-adopted", "report_id": "r-does-not-exist"},
+                [("fail", "리포트를 찾을 수 없습니다: r-does-not-exist", "system")],
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-does-not-exist",), {}),
+                ],
+                id="unknown_report_fails-issue_2900",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-other-name"},
+                [("fail", _MISMATCH.format("r-other-name"), "system")],
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-other-name",), {}),
+                ],
+                id="other_name_report_fails-issue_2900",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-other-version"},
+                [("fail", _MISMATCH.format("r-other-version"), "system")],
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-other-version",), {}),
+                ],
+                id="other_version_report_fails-issue_2900",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-1"},
                 [("pass", "", "system")],
-                [("strategy_registry.get", ("s-adopted",), {})],
-                id="unknown_report_not_looked_up-issue_2900",
+                [
+                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("report_store.get", ("r-1",), {}),
+                ],
+                id="matching_report_passes-issue_2900",
             ),
         ],
     )

@@ -97,9 +97,11 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 | `submit` | report: StrategyReport | str | 리포트 제출. report_id 반환 |
 | `get` | report_id: str | StrategyReport \| None | 리포트 조회 |
 | `list_reports` | strategy_name?: str, status?: ReportStatus, limit: int = 20, offset: int = 0 | list[StrategyReport] | 리포트 목록 조회 (필터링). 제출 시각 최신순, 같은 시각은 저장 순서 |
-| `update_status` | report_id: str, status: ReportStatus, user_notes: str = "" | None | 리포트 상태 변경 (채택/미채택) |
+| `update_status` | report_id: str, status: ReportStatus, user_notes: str \| None = None | None | 리포트 상태 변경. 검토 상태(`reviewed`·`adopted`·`rejected`)로 바꾸면 검토 시각을 지금 시각으로, 메모를 인자(생략 시 빈 문자열)로 쓴다. 그 밖의 상태로 바꾸면 검토 시각은 그대로 두고 메모는 인자가 주어질 때만 쓴다 |
 | `delete` | report_id: str | None | 리포트 삭제 |
 | `get_schema` | — | dict | 리포트 제출 스키마 반환 (Agent용, 정적 메서드) |
+
+기존 리포트의 상태를 바꾸는 자리는 채택·폐기 결재의 실행기 둘뿐이다(채택은 `adopted`, 폐기는 `archived`). 상태 사이의 전이는 제한하지 않는다.
 
 구현: `src/ante/report/store.py` 참조
 
