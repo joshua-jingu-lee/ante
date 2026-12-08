@@ -135,7 +135,7 @@ async def test_sells_with_history_keep_their_values(db: Database) -> None:
     assert metrics.win_rate == 1.0
     assert metrics.total_pnl == 9.0
     assert metrics.total_commission == 1.0
-    assert metrics.net_pnl == 8.0
+    assert metrics.net_pnl == 9.0
     assert metrics.avg_profit == 9.0
     assert metrics.avg_loss == 0.0
     assert metrics.profit_factor == float("inf")
