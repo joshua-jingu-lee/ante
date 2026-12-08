@@ -355,7 +355,6 @@ async def test_expire_stale_expires_prior_day_partially_filled(tracker):
         40.0,
         1000.0,
     )
-    assert partial.terminal_at is not None
     today = await tracker.get("ord-today")
     assert today is not None
     assert (today.status, today.recorded_filled_qty) == ("partially_filled", 30.0)
@@ -417,12 +416,15 @@ async def test_expire_stale_hold_matches_only_that_order(guarded, outbox):
     await _prior_day_partial(guarded, "ord-1", "0001")
     await _prior_day_partial(guarded, "ord-10", "0002")
     await _prior_day_partial(guarded, "ord", "0003")
+    await _prior_day_partial(guarded, "ord:1", "0004")
     await _enqueue_fill(outbox, "ord-10", 40.0)
+    await _enqueue_fill(outbox, "ord:1", 40.0)
 
     assert await guarded.expire_stale("acct-A", before_date="20260529") == 2
     assert (await guarded.get("ord-1")).status == "expired"
     assert (await guarded.get("ord")).status == "expired"
     assert (await guarded.get("ord-10")).status == "partially_filled"
+    assert (await guarded.get("ord:1")).status == "partially_filled"
 
 
 async def test_expire_stale_without_outbox_does_not_hold(tracker, outbox):

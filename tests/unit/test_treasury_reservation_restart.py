@@ -1115,6 +1115,7 @@ async def test_reclaim_keeps_reservation_not_expired_here(
 
 
 PARTIAL_QTY = 100
+PARTIAL_ALLOCATED = 2_000_000.0
 PARTIAL_RESERVED = 1_000_150.0
 FIRST_COST = 400_000.0
 FIRST_FEE = 60.0
@@ -1143,7 +1144,9 @@ async def test_expired_partial_fill_releases_only_remaining_share(
     db: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
     """#2706: 100주 중 40주 체결 뒤 만료되면 남은 몫만 돌아오고 늦은 체결도 반영된다."""
-    node = await funded(db)
+    node = await boot(db)
+    await node.treasury.set_account_balance(PARTIAL_ALLOCATED)
+    await node.treasury.allocate(BOT, PARTIAL_ALLOCATED)
     await reserve(node, amount=PARTIAL_RESERVED)
     await node.tracker.open(
         order_id=ORDER,
@@ -1163,7 +1166,7 @@ async def test_expired_partial_fill_releases_only_remaining_share(
     spent = FIRST_COST + FIRST_FEE
     rest = PARTIAL_RESERVED - spent
     assert node.treasury.get_reservations(BOT) == {ORDER: pytest.approx(rest)}
-    assert rest == pytest.approx(600_090.0)
+    assert (spent, rest) == pytest.approx((400_060.0, 600_090.0))
 
     assert await node.tracker.expire_stale(ACCOUNT_ID, EXPIRE_BEFORE) == 1
     record = await node.tracker.get(ORDER)
@@ -1175,8 +1178,8 @@ async def test_expired_partial_fill_releases_only_remaining_share(
 
     assert node.treasury.get_reservations(BOT) == {}
     assert await stored(db) == {}
-    assert_budget(budget_of(node), ALLOCATED - spent, 0.0, spent)
-    assert await full_row(db) == pytest.approx((ALLOCATED - spent, 0.0, spent))
+    assert_budget(budget_of(node), PARTIAL_ALLOCATED - spent, 0.0, spent)
+    assert await full_row(db) == pytest.approx((PARTIAL_ALLOCATED - spent, 0.0, spent))
     assert reclaim_logs(caplog) == [
         f"{RECLAIM_LOG}: 1건, 600,090원 (account={ACCOUNT_ID})"
     ]
@@ -1185,11 +1188,12 @@ async def test_expired_partial_fill_releases_only_remaining_share(
     await node.bus.publish(commissioned_fill(10, 50, LATE_FEE))
 
     total = spent + LATE_COST + LATE_FEE
+    assert total == pytest.approx(500_075.0)
     record = await node.tracker.get(ORDER)
     assert record is not None
     assert (record.status, record.recorded_filled_qty) == ("expired", 50.0)
-    assert_budget(budget_of(node), ALLOCATED - total, 0.0, total)
-    assert await full_row(db) == pytest.approx((ALLOCATED - total, 0.0, total))
+    assert_budget(budget_of(node), PARTIAL_ALLOCATED - total, 0.0, total)
+    assert await full_row(db) == pytest.approx((PARTIAL_ALLOCATED - total, 0.0, total))
 
 
 async def test_reclaim_takes_only_expired_order_among_bots(db: Database) -> None:

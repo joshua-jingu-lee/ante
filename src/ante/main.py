@@ -585,9 +585,9 @@ async def _init_trading(s: Services) -> None:
         OrderTracker,
     )
 
-    s.order_tracker = OrderTracker(db=s.db)
-    await s.order_tracker.initialize()
     s.fill_outbox = FillOutbox(db=s.db)
+    s.order_tracker = OrderTracker(db=s.db, outbox=s.fill_outbox)
+    await s.order_tracker.initialize()
     await s.fill_outbox.initialize()
     s.fill_outbox_publisher = FillOutboxPublisher(
         outbox=s.fill_outbox,
