@@ -18,7 +18,7 @@
 | **수익 지표** | | |
 | `total_pnl` | `float` | 총 실현 손익 |
 | `total_commission` | `float` | 총 수수료 |
-| `net_pnl` | `float` | 순 손익 (total_pnl - total_commission) |
+| `net_pnl` | `float` | 순 손익 — 수수료를 거래마다 한 번 뺀 값 (total_pnl - (total_commission - 이력 행이 있는 매도의 수수료의 합)). 이력 행이 있는 매도의 수수료는 그 `pnl`에 이미 빠져 있으므로 다시 빼지 않는다 |
 | `avg_profit` | `float` | 평균 수익 (수익 거래만) |
 | `avg_loss` | `float` | 평균 손실 (손실 거래만) |
 | `profit_factor` | `float` | 수익 팩터 (총 수익 / 총 손실) |
@@ -34,6 +34,7 @@
 #### 매도의 실현 손익
 
 - 매도 거래의 실현 손익은 그 거래 번호(`trade_id`)의 포지션 이력 매도 행의 `pnl`이다.
+- 이력 행이 있는 매도의 `pnl`에는 그 매도의 수수료가 빠져 있다(매수 수수료는 평단에 들지 않아 빠져 있지 않다). `net_pnl`의 식은 이 규칙에 기대므로, 이력 `pnl`의 수수료 규칙이 바뀌면 그 식도 함께 바꾼다.
 - 이력 행이 없는 매도(포지션 이력에 거래 번호가 실리기 전에 쌓인 매도)는 손익 0으로 센다. 그 매도는 `total_trades`에 들고 `winning_trades`·`losing_trades`에는 들지 않으며, 수수료는 `total_commission`에 든다. 일·주·월 요약도 이력 행이 없는 매도를 같은 규칙으로 센다(손익 0, 거래 수에 듦, 승 아님).
 - 포지션 이력 테이블이 없으면 `calculate`는 매도를 모두 위와 같이 손익 0으로 세고, 일·주·월 요약은 빈 목록을 돌려준다.
 
