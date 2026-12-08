@@ -100,7 +100,7 @@ allowlist 후보에서 제거한다.
 | `ante bot remove <bot_id> --yes` | `runtime IPC + cold-path fallback` | 실행 중이면 서버 BotManager 정리, 정지 중이면 persisted bot cleanup |
 | `ante bot logs <bot_id> ...` | `offline` | 봇 로그 조회 |
 | `ante bot signal-key <bot_id> --rotate` | `runtime IPC` | 기존 signal channel 무효화 |
-| `ante trade list [--bot <bot_id>] [--strategy <strategy_id>] [--from <date>] [--to <date>] [--limit N]` | `offline` | canonical DB 조회 |
+| `ante trade list [--bot <bot_id>] [--strategy <strategy_id>] [--account <account_id>] [--from <date>] [--to <date>] [--limit N]` | `offline` | canonical DB 조회 |
 | `ante trade info <trade_id>` | `offline` | canonical DB 조회 |
 | `ante strategy validate <path>` | `offline` | AST 정적 검증 |
 | `ante strategy submit <path>` | `offline` | 검증 + 로드 테스트 + StrategyRegistry 등록 |
@@ -108,7 +108,7 @@ allowlist 후보에서 제거한다.
 | `ante strategy info <name>` | `offline` | StrategyRegistry 조회 |
 | `ante strategy performance <name> --account-id <account_id>` | `offline` | 성과 DB 집계 (account-scoped, semantic-required) |
 | `ante strategy set-status <strategy_id> --status adopted\|archived` | `runtime IPC` | 전략 상태 변경 (보관만 — `adopted`는 거부, 채택은 결재) |
-| `ante strategy summary <strategy_id> --period daily\|weekly\|monthly` | `offline` | 전략 전체 거래의 기간별 절대 집계 (cross-account, `trades.strategy_id`) |
+| `ante strategy summary <strategy_id> --period daily\|weekly\|monthly [--account <account_id>]` | `offline` | 전략 전체 거래의 기간별 절대 집계 (기본 모든 계좌, `--account`로 한 계좌, `trades.strategy_id`) |
 | `ante treasury status --account <account_id>` | `offline` | persisted treasury 상태 조회 (`--account` 필수) |
 | `ante treasury allocate <bot_id> <amount> --account <account_id>` | `runtime IPC` | 서버 TreasuryManager 캐시 갱신 |
 | `ante treasury deallocate <bot_id> <amount> --account <account_id>` | `runtime IPC` | 서버 TreasuryManager 캐시 갱신 |
@@ -393,7 +393,7 @@ IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
 ### `ante trade` — 거래 이력
 
 ```bash
-ante trade list [--bot <bot_id>] [--from <날짜>] [--to <날짜>] [--limit N]
+ante trade list [--bot <bot_id>] [--strategy <strategy_id>] [--account <account_id>] [--from <날짜>] [--to <날짜>] [--limit N]
 ante trade info <trade_id>         # 거래 상세
 ```
 
@@ -426,7 +426,7 @@ ante strategy list [--status registered|adopted|archived] [--format text|json]  
 ante strategy info <name>          # 전략 상세 (메타데이터, 파라미터)
 ante strategy set-status <strategy_id> --status adopted|archived  # 전략 상태 변경 (adopted는 거부)
 ante strategy performance <name> --account-id <account_id>  # 전략 전체 성과 (계좌별, 모든 봇 집계, Agent 피드백용)
-ante strategy summary <strategy_id> --period daily|weekly|monthly  # 전략 기간별 성과 집계
+ante strategy summary <strategy_id> --period daily|weekly|monthly [--account <account_id>]  # 전략 기간별 성과 집계
 ```
 
 `strategy submit`은 전략 파일을 `StrategyRegistry`에 등록하고 `strategy_id`를 생성한다.
@@ -453,9 +453,12 @@ exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략
 운용해도 전체가 합산되며, 삭제된 봇의 과거 거래도 포함되고, 봇이 이후 다른
 전략으로 바뀌어 발생시킨 거래는 오염되지 않는다. 지표는
 `realized_pnl`/`trade_count`/`win_rate`의 **기간별 절대(absolute) 집계**다.
-`strategy performance`(계좌별 portfolio-relative, `--account-id` semantic-required)와
-달리 account-scoped가 아니므로 여러 계좌·통화의 거래가 섞일 수 있고, 다중 통화
-운용 시 `realized_pnl`은 통화가 혼합될 수 있다. 응답에는 단일 `bot_id`가
+`strategy performance`(계좌별 portfolio-relative, `--account-id` semantic-required)는
+단일 계좌다. 기간 요약(`report performance`·`strategy summary`)과 거래 목록(`trade list`)은
+기본이 모든 계좌이고 `--account`로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화가 섞일 수
+있다(다중 통화 운용 시 `realized_pnl`은 통화가 혼합된다). 없는 계좌는 빈 결과이고, 형식이 틀린 계좌 값은
+`VALIDATION_ERROR`로 거부한다. `--bot`(`report performance`는 `--bot-id`)과 함께 주면 둘 다 맞는
+거래만 센다. `trade list`의 JSON 행은 맨 끝에 `account_id`를 낸다. 응답에는 단일 `bot_id`가
 포함되지 않는다(전략 전체 집계라 첫 봇만 가리키는 필드는 의미가 없다).
 일별·주별(월요일 시작)·월별 묶음은 KST 달력 날짜 기준이다(`trade/03-04-performance-tracker.md`).
 
@@ -637,7 +640,7 @@ ante report schema                 # 리포트 제출 스키마 조회 (Agent용
 ante report submit <json_path> [--run <run_id>] [--db-path <경로>]  # 리포트 제출
 ante report list [--status <상태>] [--limit N] [--offset N] [--db-path <경로>]  # 리포트 목록 조회
 ante report view <report_id> [--db-path <경로>]        # 리포트 상세 조회
-ante report performance [--period daily|monthly] [--bot-id <봇ID>] [--start <날짜>] [--end <날짜>] [--year <연도>]  # 기간별 성과 집계
+ante report performance [--period daily|monthly] [--bot-id <봇ID>] [--account <계좌ID>] [--start <날짜>] [--end <날짜>] [--year <연도>]  # 기간별 성과 집계
 ```
 
 `report performance`의 기간 옵션은 `--period`별로 배타적이다. `--start`/`--end`는
@@ -742,13 +745,10 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 - 디렉토리: `<dir>/data/`, `<dir>/run/`, `<dir>/logs/`
 - DB 레코드: master member 1개, default test account (`broker_type="test"`) 1개
 
-`system.toml`은 `db.path = "db/ante.db"`, `data.path = "data"`,
-`runtime.socket_path = "run/ante.sock"`, `runtime.pid_path = "run/ante.pid"`,
-`logging.directory = "logs"`처럼 `config_dir` 기준 상대 경로를 기록한다.
-
-현재 구현: 이 절의 `data.path`·`logging.directory` 기록과 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/` 디렉토리의 생성·재생성은 아직 구현되지 않았다.
-지금의 `ante init`은 `system.toml`에 `system.log_level`·`system.timezone`·`db.path`·`runtime.pid_path`·`runtime.socket_path`만 기록하고,
-디렉토리는 `<dir>/`와 `<dir>/db/`만 만든다. `runtime.pid_path`·`runtime.socket_path`가 기본값이면 `<dir>/run/`은 서버가 PID·소켓 파일을 쓸 때 만든다.
+`system.toml`에는 `system.log_level`·`system.timezone`과 `config_dir` 기준 상대 경로 `db.path = "db/ante.db"`,
+`runtime.pid_path = "run/ante.pid"`, `runtime.socket_path = "run/ante.sock"`를 기록한다.
+`data.path`·`logging.directory`는 기록하지 않는다 — 기본값(`data`·`logs`)이 `config_dir` 기준으로 풀린다.
+디렉토리 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/`는 설정을 읽지 않고 이 고정 이름으로 만들며, 이미 있는 디렉토리와 그 안의 파일·권한은 그대로 둔다.
 
 1.0 정책상 `config_dir`은 데이터/설정 프로필 경계이며, 단일 active runtime
 정책 하에서 동시 namespace로 사용하지 않는다.
@@ -764,7 +764,7 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 - 3개 파일 + master row + test account row가 **모두 존재**하면 거부 (`"init이 이미 완료된 상태입니다"`, exit code 1)
 - 그 외 경로에서는 **누락된 것만** 생성. 즉:
   - 파일 누락 → 누락 파일 재생성
-  - `data/`, `run/`, `logs/` 디렉토리 누락 → 누락 디렉토리 재생성
+  - `data/`, `run/`, `logs/` 디렉토리 누락 → 거부되지 않은 실행에서 없는 디렉토리를 만든다 (디렉토리 누락만으로는 거부가 풀리지 않는다)
   - master row 없음 → master bootstrap 실행 (비밀값 즉시 출력하여 후속 단계 실패 시에도 복구 가능)
   - test account row 없음 → test account 생성
 
