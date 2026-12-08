@@ -29,7 +29,7 @@ MemberService는 내부적으로 책임을 분리하여 `AuthService`(인증), `
 | `reactivate` | member_id, reactivated_by | Member | 재활성화. **권한: master-only** (`_assert_master` 강제) |
 | `revoke` | member_id, revoked_by | Member | 영구 폐기. 토큰 해시 삭제. master는 폐기 불가. **권한: master-only** (`_assert_master` 강제) |
 | `rotate_token` | member_id, rotated_by | tuple[Member, str] | 토큰 재발급 (기존 토큰 즉시 무효화). **권한: master-only** (`_assert_master` 강제) |
-| `change_password` | member_id, old_password, new_password | None | 패스워드 변경 (human만). **권한: master-only** (`_assert_master` 강제) |
+| `change_password` | member_id, old_password, new_password | None | 패스워드 변경 (human만). 호출자 인자가 없다 — 본인의 현재 패스워드 확인이 인증 수단이고 `_assert_master`를 거치지 않는다. CLI·IPC 진입점은 없다 |
 | `reset_password` | member_id, recovery_key, new_password | None | recovery key로 패스워드 리셋 (human만). 인증 수단이 recovery key 자체이므로 `_assert_master`를 우회한다(공개 명령 allowlist) |
 | `regenerate_recovery_key` | member_id, password | str | 복구 키 재발급. 현재 패스워드 확인 필수. 인증 수단이 현재 패스워드 자체이므로 `_assert_master`를 우회한다(공개 명령 allowlist) |
 | `update_emoji` | member_id, emoji, updated_by | Member | 멤버 이모지 변경. 단일 이모지 검증 + 중복 체크 |
@@ -74,9 +74,8 @@ def _assert_invariants(self, member: Member, action: str) -> None:
 
 권한 모델 SSOT는 [02-design-decisions.md — Member admin mutation 권한 모델](02-design-decisions.md#권한-범위-scope)이며, MemberService는 다음을 일관 보장한다.
 
-- `register`, `suspend`, `reactivate`, `revoke`, `rotate_token`, `update_scopes`,
-  `change_password` 등 member admin mutation은 **master-only**다. service layer
-  진입 시점에 `_assert_master(actor)`가 호출자 principal을 검사하고, master가 아니면
+- `register`, `suspend`, `reactivate`, `revoke`, `rotate_token`, `update_scopes`
+  member admin mutation은 **master-only**다. service layer 진입 시점에 `_assert_master(actor)`가 호출자 principal을 검사하고, master가 아니면
   `PermissionError`를 발생시킨다. 매핑 책임은 표면(CLI/IPC)이 진다.
 - `member:admin` scope는 vocabulary에 정의되어 있으나 1.0 계약에서는 **reserved
   (현재 미사용)**다. agent token에 `member:admin`이 부여되어 있어도 mutation은
@@ -85,6 +84,9 @@ def _assert_invariants(self, member: Member, action: str) -> None:
 - `reset_password`와 `regenerate_recovery_key`는 인증 수단이 recovery key/현재
   패스워드 자체이므로 master 토큰을 요구하지 않는 공개 명령 allowlist 경로다
   ([cli/03-commands.md — 공개 명령 allowlist](../cli/03-commands.md#공개-명령-allowlist--인증-면제) 참조).
+- `change_password`는 호출자 인자 없이 본인의 현재 패스워드를 확인하는 서비스
+  메서드이고 `_assert_master`를 거치지 않는다. CLI·IPC 진입점이 없다 — 진입점을
+  만들 때 권한 모델을 정한다.
 
 > #1542 (결정 SSOT) 기준의 CLI 표면 가드 master-only 정렬은 #1543 완료
 > (`require_master`가 `src/ante/cli/middleware.py`에 정의되고 member admin
