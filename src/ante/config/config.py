@@ -42,6 +42,16 @@ _POSITIVE_NUMBER_KEYS = (
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
 _OPTIONAL_STR_KEYS = ("data.path", "runtime.pid_path", "runtime.socket_path")
 _NON_EMPTY_STR_KEYS = ("runtime.pid_path",)
+_PATH_KEYS = frozenset(
+    {
+        "db.path",
+        "data.path",
+        "strategy.dir",
+        "logging.directory",
+        "runtime.pid_path",
+        "runtime.socket_path",
+    }
+)
 
 
 def _reconcile_interval(section: object) -> tuple[bool, object]:
@@ -98,6 +108,11 @@ def _load_dotenv(path: Path) -> dict[str, str]:
             value = value[1:-1]
         result[key] = value
     return result
+
+
+def _has_entries(path: Path) -> bool:
+    """디렉터리이고 항목이 하나 이상 있는지 본다."""
+    return path.is_dir() and next(path.iterdir(), None) is not None
 
 
 def _nested_get(data: dict[str, Any], key: str, default: Any = None) -> Any:
@@ -210,6 +225,39 @@ class Config:
             return p
         base = self._config_dir if self._config_dir is not None else Path.cwd()
         return base / p
+
+    def data_root(self) -> Path:
+        """``data.path``를 ``config_dir`` 기준 경로로 반환한다(기본 ``data``)."""
+        return self.resolve_path("data.path", "data")
+
+    def strategy_dir(self) -> Path:
+        """``strategy.dir``을 ``config_dir`` 기준으로 반환한다(기본 ``strategies``)."""
+        return self.resolve_path("strategy.dir", "strategies")
+
+    def log_dir(self) -> Path:
+        """``logging.directory``를 ``config_dir`` 기준으로 반환한다(기본 ``logs``)."""
+        return self.resolve_path("logging.directory", "logs")
+
+    def legacy_data_root(self) -> tuple[Path, Path] | None:
+        """작업 디렉터리 기준의 옛 데이터 루트에만 데이터가 있으면 (새, 옛) 경로를 낸다.
+
+        ``data.path``가 상대 경로이고, 두 자리를 ``resolve()``한 값이 다르며, 옛 자리가
+        항목이 있는 디렉터리이고, 새 자리가 없거나 빈 디렉터리일 때만 값을 낸다.
+        판정 중의 ``OSError``는 ``None``으로 흡수한다.
+        """
+        raw = Path(str(self.get("data.path", "data")))
+        if raw.is_absolute():
+            return None
+        try:
+            new = self.data_root().resolve()
+            old = (Path.cwd() / raw).resolve()
+            if new == old or not _has_entries(old):
+                return None
+            if new.exists() and not (new.is_dir() and not _has_entries(new)):
+                return None
+        except OSError:
+            return None
+        return new, old
 
     def runtime_pid_path(self) -> Path:
         """``runtime.pid_path``를 ``config_dir`` 기준 절대 경로로 반환한다.

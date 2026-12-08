@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 from .safe_logger import install_safe_logger
@@ -15,7 +14,7 @@ def setup_logging(config: Any) -> None:
     """stdout 평문 + (게이트 시) 파일 JSONL 이중 핸들러 구성.
 
     - 파일 JSONL: ``ANTE_LOG_JSONL=1`` 이 설정된 경우에만 활성화,
-      ``logs/ante-YYYY-MM-DD.jsonl`` 에 일일 자정 회전.
+      ``<logging.directory>/ante-YYYY-MM-DD.jsonl`` 에 일일 자정 회전.
     - 예약 키(``ts``, ``level``, ``logger``, ``msg``, ``env``, ``exc`` 및
       기타 LogRecord 속성)가 ``extra=`` 로 주입되어도 KeyError 없이 무시되도록
       ``AnteLogger`` 를 전역 Logger 클래스로 설치한다
@@ -41,7 +40,7 @@ def setup_logging(config: Any) -> None:
             from .formatter import JsonFormatter
             from .handlers import DateNamedTimedRotatingFileHandler
 
-            log_dir = Path("logs")
+            log_dir = config.log_dir()
             log_dir.mkdir(parents=True, exist_ok=True)
             file_handler = DateNamedTimedRotatingFileHandler(
                 log_dir,
