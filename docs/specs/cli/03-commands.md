@@ -737,13 +737,10 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 - 디렉토리: `<dir>/data/`, `<dir>/run/`, `<dir>/logs/`
 - DB 레코드: master member 1개, default test account (`broker_type="test"`) 1개
 
-`system.toml`은 `db.path = "db/ante.db"`, `data.path = "data"`,
-`runtime.socket_path = "run/ante.sock"`, `runtime.pid_path = "run/ante.pid"`,
-`logging.directory = "logs"`처럼 `config_dir` 기준 상대 경로를 기록한다.
-
-현재 구현: 이 절의 `data.path`·`logging.directory` 기록과 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/` 디렉토리의 생성·재생성은 아직 구현되지 않았다.
-지금의 `ante init`은 `system.toml`에 `system.log_level`·`system.timezone`·`db.path`·`runtime.pid_path`·`runtime.socket_path`만 기록하고,
-디렉토리는 `<dir>/`와 `<dir>/db/`만 만든다. `runtime.pid_path`·`runtime.socket_path`가 기본값이면 `<dir>/run/`은 서버가 PID·소켓 파일을 쓸 때 만든다.
+`system.toml`에는 `system.log_level`·`system.timezone`과 `config_dir` 기준 상대 경로 `db.path = "db/ante.db"`,
+`runtime.pid_path = "run/ante.pid"`, `runtime.socket_path = "run/ante.sock"`를 기록한다.
+`data.path`·`logging.directory`는 기록하지 않는다 — 기본값(`data`·`logs`)이 `config_dir` 기준으로 풀린다.
+디렉토리 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/`는 설정을 읽지 않고 이 고정 이름으로 만들며, 이미 있는 디렉토리와 그 안의 파일·권한은 그대로 둔다.
 
 1.0 정책상 `config_dir`은 데이터/설정 프로필 경계이며, 단일 active runtime
 정책 하에서 동시 namespace로 사용하지 않는다.
@@ -759,7 +756,7 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 - 3개 파일 + master row + test account row가 **모두 존재**하면 거부 (`"init이 이미 완료된 상태입니다"`, exit code 1)
 - 그 외 경로에서는 **누락된 것만** 생성. 즉:
   - 파일 누락 → 누락 파일 재생성
-  - `data/`, `run/`, `logs/` 디렉토리 누락 → 누락 디렉토리 재생성
+  - `data/`, `run/`, `logs/` 디렉토리 누락 → 거부되지 않은 실행에서 없는 디렉토리를 만든다 (디렉토리 누락만으로는 거부가 풀리지 않는다)
   - master row 없음 → master bootstrap 실행 (비밀값 즉시 출력하여 후속 단계 실패 시에도 복구 가능)
   - test account row 없음 → test account 생성
 

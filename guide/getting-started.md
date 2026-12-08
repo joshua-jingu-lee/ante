@@ -93,6 +93,8 @@ ante init --member-id owner --name "홈트레이더"
 - **DB 레코드 2개**: master 계정 1개, default 테스트 계좌(`broker_type="test"`) 1개
 - **민감값 3개(1회만 표시)**: 자동 생성된 패스워드, master 토큰(`ante_hk_*`), Recovery Key(`ANTE-RK-*`)
 
+산출물과 함께 빈 디렉터리 `data/`·`run/`·`logs/`도 설정 디렉터리 안에 만듭니다(위 산출물 개수에는 세지 않습니다).
+
 테스트 계좌만으로 시스템 전체를 가상으로 체험할 수 있습니다. 실거래는 아래 "선택 설정"에서 별도로 추가합니다.
 
 ### 완료 화면
