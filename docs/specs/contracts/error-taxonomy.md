@@ -31,7 +31,7 @@
 
 | 필드 | 규칙 |
 |------|------|
-| `code` | SCREAMING_SNAKE_CASE 문자열. 도메인 prefix(`ACCOUNT_*`, `BOT_*`, `APPROVAL_*`, `MEMBER_*`, `BROKER_*`, `CONFIG_*`, `STRATEGY_*`, `REPORT_*`, `UPDATE_*`) 또는 도메인이 명확하지 않으면 `CLI_*` prefix. envelope의 `code`/`error.code`에 그대로 들어간다. |
+| `code` | SCREAMING_SNAKE_CASE 문자열(예외: [Legacy alias](#legacy-alias)의 소문자 셋). 이름은 [명명 규칙](#명명-규칙)을 따른다. envelope의 `code`/`error.code`에 그대로 들어간다. |
 | `category` | 아래 [Category 의미](#category-의미) 표의 8종 중 하나(`ErrorCategory` Literal). 본 문서가 enumerate한 값만 normative. 새 카테고리 도입은 본 문서를 갱신하는 contract change다. |
 | `exit_code` | 기본 `1`. click 기본 usage exit 2 전면 정렬은 본 SSOT 범위 밖(별도 이슈). 0(success) + error envelope는 [envelopes.md](envelopes.md)에 의해 금지된다. |
 | `retryable` | 기본 `False`. **reserved** — 본 1.0 시점에서 소비자가 정해지지 않았다. CLI/IPC envelope에 직렬화하지 않는다. |
@@ -60,25 +60,20 @@
 
 1. **모양**: SCREAMING_SNAKE_CASE만 허용. lowercase/CamelCase/dot.separated는 본
    1.0 vocabulary에서 normative가 아니다. 예외는 [Legacy alias](#legacy-alias)
-   섹션에서만 등록된다.
-2. **도메인 prefix**: 도메인이 명확하면 도메인 prefix를 사용한다(`ACCOUNT_*`,
-   `BOT_*`, `APPROVAL_*`, `MEMBER_*`, `BROKER_*`, `CONFIG_*`, `STRATEGY_*`,
-   `REPORT_*`, `UPDATE_*`). 도메인이 없으면 `CLI_*` prefix(예:
-   `CLI_MISSING_REQUIRED_INPUT`, `CLI_OPTION_CONFLICT`, `CLI_CONFIRMATION_REQUIRED`).
-3. **공통 코드**: `VALIDATION_ERROR`, `EXECUTION_ERROR`, `SERVICE_UNAVAILABLE`,
-   `SERVICE_NOT_CONFIGURED`, `UNKNOWN_COMMAND`, `INVALID_SIGNAL_KEY`,
-   `MALFORMED_REQUEST`는 도메인 prefix 없이 공통 vocabulary로 유지한다.
-   `INVALID_SIGNAL_KEY`/`MALFORMED_REQUEST`는 #2334 `signal.connect` 데이터-플레인
-   입력 계약 위반 코드로, 키 비노출(redaction) 대상이자 transport-level 형식 위반이라
-   특정 도메인으로 specialize하지 않는 도메인-non-prefix common code다(`signal.py`가 이미
-   `INVALID_SIGNAL_KEY`를 string literal로 노출, #1705 byte-lock 정합). 도메인이 명확한
-   위반은 도메인 prefix specialize를 권장한다.
-
-> **MAJOR 해소**: 신규 prefix-less 코드 2건을 명명 규칙 공통 코드 화이트리스트(rule 3)에 명시 추가하여 SSOT 자기모순을 제거했다. `signal.py`가 이미 `INVALID_SIGNAL_KEY` literal을 노출·#1705 byte-lock 대상이므로 재명명(option B) 대신 화이트리스트 확장(option A)을 채택했다.
-4. **명명 규칙 예외 (legacy date-range)**: `INVALID_DATE_RANGE` / `INVALID_DATE`는
-   `backtest run` CLI가 이미 사용 중인 호환 유지용 legacy/common date-range
-   코드로 `CLI_*` prefix 예외다(SSOT: `docs/specs/cli/02-design-decisions.md` —
-   본 문서가 reference하는 cli 입력 계약 예외 박스).
+   섹션의 소문자 옛 별칭 셋이다.
+2. **도메인 접두 + 뜻**: 새 코드는 도메인 접두 뒤에 뜻을 이어 짓는다(예:
+   `TREASURY_INSUFFICIENT_FUNDS`). 접두를 열거하지 않는다 — 접두는 등록된 코드에서
+   도출한다: 같은 도메인의 등록된 코드가 쓰는 접두를 따른다. 등록된 코드 전부는 생성
+   문서 [error-codes.md](../../architecture/generated/error-codes.md)의 표(코드 순)에서
+   본다. 도메인이 없는 CLI 입력 계약 위반에는 `CLI_*`가 쓰인다(예:
+   `CLI_MISSING_REQUIRED_INPUT`).
+3. **접두 없는 코드**: 등록된 코드에는 도메인 접두가 없는 코드도 있다 — 여러 도메인이
+   함께 쓰거나 특정 도메인에 묶지 않은 공통 코드(예: `VALIDATION_ERROR`,
+   `EXECUTION_ERROR`, `INVALID_DATE_RANGE`·`INVALID_DATE` — 재사용 규칙은
+   `docs/specs/cli/02-design-decisions.md`), `signal.connect` 데이터-플레인의
+   `INVALID_SIGNAL_KEY`, IPC 클라이언트의 `UNKNOWN`, 접두 없이 등록된 도메인
+   코드(예: `FILE_NOT_FOUND`, `NOT_INITIALIZED`). 코드 문자열은 출력 계약이라 이름을
+   바꾸지 않는다.
 
 ## `EXECUTION_ERROR` 허용 범위
 
@@ -285,7 +280,6 @@ envelope `message`(CLI error의 `message`, IPC error의 `error.message`)는 사�
 | 항목 | 본 SSOT(#1839) | 후속 책임 |
 |------|----------------|-----------|
 | Taxonomy 명명/category/대표 lock | normative | — |
-| auth lowercase legacy alias 정책 | normative (유지 + alias 등록) | #1815 auth registry migration |
 | `SERVICE_NOT_CONFIGURED` 등록 | normative | — |
 | `EXECUTION_ERROR` 허용 범위 | normative | — |
 | broker external code 분리 (public taxonomy 분리 invariant) | normative | broker 원천 노출 구현 — 별도 이슈 |
@@ -293,7 +287,6 @@ envelope `message`(CLI error의 `message`, IPC error의 `error.message`)는 사�
 | redaction 정책 | normative (규칙만) | 구현 전면화 — 후속 이슈 |
 | account domain 정렬 + CLI direct↔IPC 동등성 | 대표 lock만 | — |
 | Click usage exit code 2 정렬 | — | 별도 이슈 |
-| Success JSON output 표준화 | — | [#1815](https://github.com/joshua-jingu-lee/ante/issues/1815) |
 | `signal.connect` 스트리밍 신규 코드 분류 (`INVALID_SIGNAL_KEY`/`BOT_NOT_RUNNING`/`MALFORMED_REQUEST`/`BOT_SIGNAL_CHANNEL_BUSY`) | normative (분류만) | — |
 
 ## 변경 정책
