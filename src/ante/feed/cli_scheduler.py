@@ -26,24 +26,9 @@ def _is_valid_hhmm(s: str) -> bool:
     return isinstance(s, str) and _HHMM_RE.fullmatch(s) is not None
 
 
-def _validate_schedule_times(
-    daily_at: str,
-    backfill_at: str,
-    blocked_hours: list[Any] | None = None,
-) -> None:
-    """스케줄러 진입 시 시간 설정을 1회 fail-fast 검증한다."""
+def _blocked_hours_errors(blocked_hours: list[Any] | None) -> list[str]:
+    """``blocked_hours`` 의 각 구간의 형식·순서 오류 문구를 모은다."""
     errors: list[str] = []
-
-    if not _is_valid_hhmm(daily_at):
-        errors.append(
-            f"잘못된 daily_at 형식: '{daily_at}' (zero-padded HH:MM 필요, 예: 16:00)"
-        )
-    if not _is_valid_hhmm(backfill_at):
-        errors.append(
-            f"잘못된 backfill_at 형식: '{backfill_at}' "
-            "(zero-padded HH:MM 필요, 예: 01:00)"
-        )
-
     for window in blocked_hours or []:
         if not isinstance(window, str) or "-" not in window:
             errors.append(
@@ -63,16 +48,49 @@ def _validate_schedule_times(
                 "(시작이 끝보다 늦은 구간은 받지 않습니다 — 자정을 넘으면 "
                 "두 구간으로 나눠 적으세요, 예: 23:00-23:59, 00:00-02:00)"
             )
+    return errors
+
+
+def _validate_schedule_times(
+    daily_at: str,
+    backfill_at: str,
+    blocked_hours: list[Any] | None = None,
+) -> None:
+    """스케줄러 진입 시 시간 설정을 1회 fail-fast 검증한다."""
+    errors: list[str] = []
+
+    if not _is_valid_hhmm(daily_at):
+        errors.append(
+            f"잘못된 daily_at 형식: '{daily_at}' (zero-padded HH:MM 필요, 예: 16:00)"
+        )
+    if not _is_valid_hhmm(backfill_at):
+        errors.append(
+            f"잘못된 backfill_at 형식: '{backfill_at}' "
+            "(zero-padded HH:MM 필요, 예: 01:00)"
+        )
+
+    errors.extend(_blocked_hours_errors(blocked_hours))
 
     if errors:
         raise ValueError("; ".join(errors))
 
 
+def _config_blocked_hours(config: dict[str, Any]) -> list[Any] | None:
+    """Config 의 ``guard.blocked_hours`` 를 읽는다(guard 가 table 이 아니면 None)."""
+    guard = config.get("guard") if isinstance(config, dict) else None
+    return guard.get("blocked_hours") if isinstance(guard, dict) else None
+
+
 def validate_schedule(config: dict[str, Any], daily_at: str, backfill_at: str) -> None:
     """스케줄 시각과 ``guard.blocked_hours`` 를 검증한다(실패 시 ValueError)."""
-    guard = config.get("guard") if isinstance(config, dict) else None
-    blocked_hours = guard.get("blocked_hours") if isinstance(guard, dict) else None
-    _validate_schedule_times(daily_at, backfill_at, blocked_hours)
+    _validate_schedule_times(daily_at, backfill_at, _config_blocked_hours(config))
+
+
+def validate_blocked_hours(config: dict[str, Any]) -> None:
+    """``guard.blocked_hours`` 만 ``validate_schedule`` 과 같은 문구로 검증한다."""
+    errors = _blocked_hours_errors(_config_blocked_hours(config))
+    if errors:
+        raise ValueError("; ".join(errors))
 
 
 async def run_scheduler_loop(
