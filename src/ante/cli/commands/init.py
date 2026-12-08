@@ -28,7 +28,6 @@ from ante.core import clock
 _SYSTEM_TOML_FILENAME = "system.toml"
 _SECRETS_ENV_FILENAME = "secrets.env"
 _DB_FILENAME = "db/ante.db"
-_INSTANCE_DIR_NAMES = ("data", "run", "logs")
 
 SYSTEM_TOML_TEMPLATE = """\
 # Ante 시스템 설정
@@ -393,6 +392,9 @@ def _emit_master_credentials_json_stderr(
         ),
         err=True,
     )
+
+
+_INSTANCE_DIR_NAMES = ("data", "run", "logs")
 
 
 @click.command("init")
