@@ -28,6 +28,7 @@ from ante.core import clock
 _SYSTEM_TOML_FILENAME = "system.toml"
 _SECRETS_ENV_FILENAME = "secrets.env"
 _DB_FILENAME = "db/ante.db"
+_INSTANCE_DIR_NAMES = ("data", "run", "logs")
 
 SYSTEM_TOML_TEMPLATE = """\
 # Ante 시스템 설정
@@ -453,6 +454,8 @@ def init(
     if not _validate_fernet_key(os.environ.get(_ENCRYPTION_KEY_NAME)):
         os.environ[_ENCRYPTION_KEY_NAME] = effective_key
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    for dir_name in _INSTANCE_DIR_NAMES:
+        (config_path / dir_name).mkdir(parents=True, exist_ok=True)
 
     token = ""
     recovery_key = ""
