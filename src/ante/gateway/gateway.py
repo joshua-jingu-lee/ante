@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -13,10 +14,14 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
     from ante.eventbus.bus import EventBus
+    from ante.eventbus.events import OrderApprovedEvent
 
 logger = logging.getLogger(__name__)
 
 _NOTIFY_REASON_MAX = 200
+_SUBMIT_CANCELLED_REASON = (
+    "증권사 주문 제출 도중에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
+)
 
 
 def _code_span(value: object, limit: int = _NOTIFY_REASON_MAX) -> str:
@@ -375,6 +380,19 @@ class APIGateway:
         broker = await self._get_broker(account_id)
         return await broker.cancel_order(record.broker_order_id)
 
+    async def _skips_broker_submit(self, event: OrderApprovedEvent) -> bool:
+        """계좌가 LIVE가 아니거나 계좌를 모르는데 가상 실행기가 처리했으면 참이다."""
+        from ante.account.models import TradingMode
+
+        account, _ = await self._get_account(event.account_id)
+        if account is not None:
+            trading_mode = getattr(account, "trading_mode", None)
+            return (
+                isinstance(trading_mode, TradingMode)
+                and trading_mode != TradingMode.LIVE
+            )
+        return bool(getattr(event, "_virtual_handled", False))
+
     async def _on_order_approved(self, event: object) -> None:
         """stop 계열은 StopOrderManager에 등록, 그 밖은 non-LIVE·virtual 아니면 제출."""
         from ante.eventbus.events import (
@@ -422,29 +440,68 @@ class APIGateway:
                 )
                 return
 
-        from ante.account.models import TradingMode
-
-        account, _ = await self._get_account(event.account_id)
-        if account is not None:
-            trading_mode = getattr(account, "trading_mode", None)
-            is_non_live = (
-                isinstance(trading_mode, TradingMode)
-                and trading_mode != TradingMode.LIVE
-            )
-            if is_non_live:
-                return
-        elif getattr(event, "_virtual_handled", False):
+        if await self._skips_broker_submit(event):
             return
+
+        from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
+
+        async def _publish_failed(error_code: str, reason: str) -> None:
+            """실패 이벤트를 내고 접수 여부 미상이면 ERROR 알림도 낸다."""
+            await self._eventbus.publish(
+                OrderFailedEvent(
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    bot_id=event.bot_id,
+                    strategy_id=event.strategy_id,
+                    symbol=event.symbol,
+                    side=event.side,
+                    quantity=event.quantity,
+                    price=event.price or 0.0,
+                    order_type=event.order_type,
+                    error_message=reason,
+                    error_code=error_code,
+                    exchange=event.exchange,
+                )
+            )
+            if error_code == ORDER_OUTCOME_UNKNOWN:
+                side = "매수" if event.side == "buy" else "매도"
+                await self._eventbus.publish(
+                    NotificationEvent(
+                        level="error",
+                        title="주문 접수 여부 미상",
+                        message=(
+                            f"계좌 {_code_span(event.account_id)} · "
+                            f"봇 {_code_span(event.bot_id)} · "
+                            f"주문 {_code_span(event.order_id)}\n"
+                            f"{side} {_code_span(event.symbol)} "
+                            f"{event.quantity:g}주\n"
+                            "증권사 응답을 받지 못해 다시 보내지 않았습니다. "
+                            "증권사의 미체결·당일 주문 내역에서 접수 여부를 "
+                            "확인하세요.\n"
+                            f"사유: {_code_span(reason)}"
+                        ),
+                        category="trade",
+                    )
+                )
 
         try:
             broker = await self._prepare_submit(event.side, account_id=event.account_id)
-            broker_order_id = await broker.place_order(
-                symbol=event.symbol,
-                side=event.side,
-                quantity=event.quantity,
-                order_type=event.order_type,
-                price=event.price,
-            )
+            try:
+                broker_order_id = await broker.place_order(
+                    symbol=event.symbol,
+                    side=event.side,
+                    quantity=event.quantity,
+                    order_type=event.order_type,
+                    price=event.price,
+                )
+            except asyncio.CancelledError as cancelled:
+                logger.error("주문 제출 도중 취소 — 접수 여부 미상: %s", event.order_id)
+                try:
+                    await _publish_failed(
+                        ORDER_OUTCOME_UNKNOWN, _SUBMIT_CANCELLED_REASON
+                    )
+                finally:
+                    raise cancelled
             _log_submitted(
                 event.bot_id,
                 event.side,
@@ -469,49 +526,12 @@ class APIGateway:
                 )
             )
         except Exception as e:
-            from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
-
             error_code = ""
             if isinstance(e, APIError):
                 error_code = e.error_code
 
             logger.error("주문 제출 실패: %s — %s", event.order_id, e)
-            await self._eventbus.publish(
-                OrderFailedEvent(
-                    account_id=event.account_id,
-                    order_id=event.order_id,
-                    bot_id=event.bot_id,
-                    strategy_id=event.strategy_id,
-                    symbol=event.symbol,
-                    side=event.side,
-                    quantity=event.quantity,
-                    price=event.price or 0.0,
-                    order_type=event.order_type,
-                    error_message=str(e),
-                    error_code=error_code,
-                    exchange=event.exchange,
-                )
-            )
-            if error_code == ORDER_OUTCOME_UNKNOWN:
-                side = "매수" if event.side == "buy" else "매도"
-                await self._eventbus.publish(
-                    NotificationEvent(
-                        level="error",
-                        title="주문 접수 여부 미상",
-                        message=(
-                            f"계좌 {_code_span(event.account_id)} · "
-                            f"봇 {_code_span(event.bot_id)} · "
-                            f"주문 {_code_span(event.order_id)}\n"
-                            f"{side} {_code_span(event.symbol)} "
-                            f"{event.quantity:g}주\n"
-                            "증권사 응답을 받지 못해 다시 보내지 않았습니다. "
-                            "증권사의 미체결·당일 주문 내역에서 접수 여부를 "
-                            "확인하세요.\n"
-                            f"사유: {_code_span(e)}"
-                        ),
-                        category="trade",
-                    )
-                )
+            await _publish_failed(error_code, str(e))
 
     async def _on_order_cancel(self, event: object) -> None:
         """주문 취소 요청 → BrokerAdapter 전달 (룰 검증 생략)."""
