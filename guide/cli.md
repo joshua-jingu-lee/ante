@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-06
+> 마지막 갱신: 2026-12-08
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -1423,8 +1423,8 @@ ante strategy info <NAME> [OPTIONS]
 
 지표는 ``realized_pnl``/``trade_count``/``win_rate`` 의 **기간별 절대
 집계**다. ``strategy performance`` (계좌별 portfolio-relative) 와 달리
-account-scoped 가 아니므로 여러 계좌·통화의 거래가 섞일 수 있다
-(다중 통화 운용 시 ``realized_pnl`` 은 통화가 혼합될 수 있다).
+기본이 모든 계좌이고 ``--account`` 로 한 계좌로 좁힌다. 모든 계좌로
+낸 요약은 통화가 섞일 수 있다 (``realized_pnl`` 의 통화가 혼합된다).
 
 - **필요 scope**: `strategy:read`
 - **토큰**: 🔑 Human(무제한) / Agent(scope 필요)
@@ -1444,6 +1444,7 @@ ante strategy summary <STRATEGY_ID> --period <PERIOD> [OPTIONS]
 | 옵션 | 필수 | 타입 | 기본값 | 설명 |
 |------|------|------|--------|------|
 | `--period` | O | daily / weekly / monthly | — | 집계 기간 |
+| `--account` | - | TEXT | — | 계좌 ID 필터 |
 | `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
 
 
@@ -1757,6 +1758,7 @@ ante report performance [OPTIONS]
 |------|------|------|--------|------|
 | `--period` | - | daily / monthly | daily | 집계 기간 (daily 또는 monthly) |
 | `--bot-id` | - | TEXT | — | 봇 ID 필터 |
+| `--account` | - | TEXT | — | 계좌 ID 필터 |
 | `--start` | - | TEXT | — | 시작일 (YYYY-MM-DD, KST, daily 전용) |
 | `--end` | - | TEXT | — | 종료일 (YYYY-MM-DD, KST, daily 전용) |
 | `--year` | - | INTEGER | — | 연도 필터 (KST, monthly 전용) |
@@ -2364,6 +2366,7 @@ ante trade list [OPTIONS]
 |------|------|------|--------|------|
 | `--bot` | - | TEXT | — | 봇 ID 필터 |
 | `--strategy` | - | TEXT | — | 전략 ID 필터 |
+| `--account` | - | TEXT | — | 계좌 ID 필터 |
 | `--from` | - | TEXT | — | 시작일 (YYYY-MM-DD, KST) |
 | `--to` | - | TEXT | — | 종료일 (YYYY-MM-DD, KST) |
 | `--limit` | - | INT (1~) | 50 | 최대 조회 수 |

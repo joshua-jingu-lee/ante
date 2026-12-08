@@ -10,7 +10,11 @@ from typing import Any
 import click
 from pydantic import ValidationError
 
-from ante.cli._validators import reject_inverted_date_range, validate_iso_date
+from ante.cli._validators import (
+    reject_invalid_account_id,
+    reject_inverted_date_range,
+    validate_iso_date,
+)
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, detail_lines, format_option, table_lines
 from ante.cli.main import get_formatter
@@ -249,6 +253,7 @@ def report_list(
     help="집계 기간 (daily 또는 monthly)",
 )
 @click.option("--bot-id", default=None, help="봇 ID 필터")
+@click.option("--account", "account_id", default=None, help="계좌 ID 필터")
 @click.option(
     "--start",
     default=None,
@@ -269,6 +274,7 @@ def report_performance(
     ctx: click.Context,
     period: str,
     bot_id: str | None,
+    account_id: str | None,
     start: str | None,
     end: str | None,
     year: int | None,
@@ -300,6 +306,10 @@ def report_performance(
         from_label="시작일",
         to_label="종료일",
     )
+    if account_id is not None:
+        account_id = reject_invalid_account_id(
+            account_id, fmt, context="cli.report.performance"
+        )
 
     async def _run_performance() -> list[dict[str, Any]]:
         from ante.trade.performance import PerformanceTracker
@@ -311,12 +321,14 @@ def report_performance(
                     bot_id=bot_id,
                     start_date=start,
                     end_date=end,
+                    account_id=account_id,
                 )
                 return [asdict(s) for s in daily_summaries]
             else:
                 monthly_summaries = await tracker.get_monthly_summary(
                     bot_id=bot_id,
                     year=year,
+                    account_id=account_id,
                 )
                 return [asdict(s) for s in monthly_summaries]
 
