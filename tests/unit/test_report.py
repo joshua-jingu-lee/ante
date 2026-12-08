@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -179,6 +179,62 @@ class TestReportStore:
         assert report is not None
         assert report.status == ReportStatus.ARCHIVED
         assert report.reviewed_at is None
+
+    @pytest.mark.parametrize(
+        "manual_clock",
+        [datetime(2026, 12, 6, 7, 45, 55, 123456, tzinfo=UTC)],
+        indirect=True,
+    )
+    async def test_update_status_writes_reviewed_at_in_utc(
+        self, store, db, manual_clock
+    ):
+        """새 검토 시각은 submitted_at과 같은 꼴의 UTC 문자열로 저장된다 (#2791)."""
+        await store.submit(_make_report())
+
+        await store.update_status("rpt-001", ReportStatus.ADOPTED)
+
+        row = await db.fetch_one(
+            "SELECT reviewed_at FROM reports WHERE report_id = ?", ("rpt-001",)
+        )
+        assert row is not None
+        assert row["reviewed_at"] == "2026-12-06T07:45:55.123456+00:00"
+        report = await store.get("rpt-001")
+        assert report is not None
+        assert report.reviewed_at == datetime(
+            2026, 12, 6, 7, 45, 55, 123456, tzinfo=UTC
+        )
+        assert report.reviewed_at.utcoffset() == timedelta(0)
+
+    async def test_legacy_naive_reviewed_at_read_as_kst(self, store, db):
+        """시간대 없이 저장된 옛 검토 시각은 KST로 읽는다. 저장값은 그대로다 (#2791)."""
+        kst = timezone(timedelta(hours=9))
+        await store.submit(_make_report(report_id="rpt-old"))
+        await store.submit(_make_report(report_id="rpt-new"))
+        await db.execute(
+            "UPDATE reports SET reviewed_at = ? WHERE report_id = ?",
+            ("2026-01-02T16:30:00.500000", "rpt-old"),
+        )
+        await db.execute(
+            "UPDATE reports SET reviewed_at = ? WHERE report_id = ?",
+            ("2026-01-02T08:00:00+00:00", "rpt-new"),
+        )
+
+        old = await store.get("rpt-old")
+        new = await store.get("rpt-new")
+        assert old is not None and old.reviewed_at is not None
+        assert new is not None and new.reviewed_at is not None
+        assert old.reviewed_at.utcoffset() == timedelta(hours=9)
+        assert old.reviewed_at == datetime(2026, 1, 2, 16, 30, 0, 500000, tzinfo=kst)
+        assert new.reviewed_at.utcoffset() == timedelta(0)
+        assert sorted([old.reviewed_at, new.reviewed_at]) == [
+            old.reviewed_at,
+            new.reviewed_at,
+        ]
+        row = await db.fetch_one(
+            "SELECT reviewed_at FROM reports WHERE report_id = ?", ("rpt-old",)
+        )
+        assert row is not None
+        assert row["reviewed_at"] == "2026-01-02T16:30:00.500000"
 
     async def test_delete(self, store):
         """리포트 삭제."""
