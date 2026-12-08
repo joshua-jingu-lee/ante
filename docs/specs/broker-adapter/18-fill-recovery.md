@@ -161,7 +161,7 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 - `lookup_order_id(account_id, broker_order_id, submitted_date) → order_id | None`:
   관측 → 내부 주문 매핑(§4.1의 조회 규칙. 같은 영업일이면 종결된 행도 고른다).
 - `expire_stale(...)`: 제출일이 오늘보다 앞선 열린 주문(`open`·`partially_filled`)을
-  `expired`로 표기한다. 미발행 체결이 있는 주문은 빠진다(§8).
+  `expired`로 표기한다. 체결 이벤트 outbox가 주입되면 미발행 체결이 있는 주문은 빠진다(§8).
 
 ### 4.4 멱등 불변식
 
