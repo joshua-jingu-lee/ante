@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
@@ -18,6 +18,19 @@ if TYPE_CHECKING:
     from ante.core.database import Database
 
 logger = logging.getLogger(__name__)
+
+_KST = timezone(timedelta(hours=9))
+
+
+def _read_reviewed_at(value: str | None) -> datetime | None:
+    """검토 시각을 읽는다. 시간대 없는 옛 값은 KST로 본다."""
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=_KST)
+    return parsed
+
 
 REPORT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports (
@@ -235,7 +248,7 @@ class ReportStore:
     ) -> None:
         """리포트 상태 변경."""
         reviewed_at = (
-            clock.now(None).isoformat()
+            clock.now(UTC).isoformat()
             if status
             in (
                 ReportStatus.REVIEWED,
@@ -339,5 +352,5 @@ class ReportStore:
             recommendations=row.get("recommendations", ""),
             detail_json=row.get("detail_json", "{}"),
             user_notes=row.get("user_notes", ""),
-            reviewed_at=(datetime.fromisoformat(reviewed_at) if reviewed_at else None),
+            reviewed_at=_read_reviewed_at(reviewed_at),
         )
