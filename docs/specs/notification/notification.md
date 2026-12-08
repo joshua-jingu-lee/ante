@@ -99,7 +99,11 @@ NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 
 |----|----|------|
 | `notification.telegram_enabled` | `"true"` / `"false"` | `false`이면 CRITICAL 외 알림을 발송하지 않는다. Telegram 시크릿이 존재하면 서비스는 계속 살아 있어 런타임 재활성화와 CRITICAL 발송 경로를 유지한다 |
 | `notification.min_level` | `"critical"` / `"error"` / `"warning"` / `"info"` | 최소 발송 레벨. 낮은 우선순위 알림은 발송하지 않는다 |
-| `notification.quiet_hours` | `"23:00-07:00"` 또는 빈 값 | 지정 시간대에는 CRITICAL 외 알림을 발송하지 않는다. 빈 값은 비활성화, invalid 형식은 경고 후 비활성화로 처리한다 |
+| `notification.quiet_hours` | `"23:00-07:00"` 또는 빈 값 | 지정 시간대에는 CRITICAL 외 알림을 발송하지 않는다. 시각은 호스트의 시간대와 무관하게 한국 시간(KST)으로 판정한다. 이 시간대에 막힌 알림은 나중에 보내지 않는다. 빈 값은 비활성화, invalid 형식은 경고 후 비활성화로 처리한다 |
+
+배포 메모: Docker 이미지는 `TZ=Asia/Seoul`을 정하지만 네이티브 서비스 파일(`deploy/ante.service`,
+`deploy/com.ante.plist`) 자체는 시간대를 정하지 않으므로 프로세스의 시간대는 환경 파일이나 호스트의
+설정을 따른다. 그 시간대가 한국 시간이 아니던 설치에서는 무음 시간대의 판정이 이 규칙으로 옮겨 간다.
 
 세부 알림 정책 키(`notification.telegram_level`, `notification.on_fill`,
 `notification.fill_alert`, `notification.daily_report`)는 1.0 계약에 포함하지 않는다.
