@@ -140,7 +140,7 @@ D-005에서 정의한 EventBus 대상 이벤트. 모든 이벤트는 `Event`를 
 | `BotErrorEvent` | BotManager | Notification | `account_id`, `bot_id`, `error_message` |
 | `BotStepCompletedEvent` | Bot | — | `account_id`, `bot_id`, `result`, `message`, `signal_count`, `duration_ms` |
 | `BotRestartExhaustedEvent` | BotManager | Notification | `account_id`, `bot_id`, `restart_attempts`, `last_error` |
-| `SystemStartedEvent` | Main | — | `auto_started_bots` |
+| `SystemStartedEvent` | Main | — | `auto_started_bots`(늘 0 — 서버 재시작 뒤 봇을 자동으로 시작하지 않는다) |
 | `SystemShutdownEvent` | Main | 전체 | `reason` |
 
 `TradingStateChangedEvent`는 legacy 이벤트이며 1.0 런타임 계약에서는 사용하지 않는다.
