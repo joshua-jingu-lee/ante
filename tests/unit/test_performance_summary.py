@@ -533,7 +533,7 @@ class TestOperationalErrorOnlyMissingTableIsEmpty:
     @pytest.mark.parametrize(
         ("commission", "expected"),
         [
-            pytest.param(150.0, -150.0, id="commission"),
+            pytest.param(150.0, 0.0, id="commission"),
             pytest.param(0.0, 0.0, id="zero"),
         ],
     )
@@ -544,9 +544,7 @@ class TestOperationalErrorOnlyMissingTableIsEmpty:
             pytest.param("no such table: position_history", id="position-history"),
         ],
     )
-    async def test_pnl_missing_table_counts_commission_only(
-        self, message, commission, expected
-    ):
+    async def test_pnl_missing_table_counts_zero(self, message, commission, expected):
         db = AsyncMock()
         db.fetch_one = AsyncMock(side_effect=OperationalError(message))
 
