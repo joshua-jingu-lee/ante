@@ -130,7 +130,7 @@ TELEGRAM_CHAT_ID=987654321
 |----|---------|------|--------|
 | `notification.telegram_enabled` | notification | 텔레그램 알림 발송 활성화 여부. `false`이면 CRITICAL 외 알림을 발송하지 않음 | `"true"` |
 | `notification.min_level` | notification | 최소 발송 레벨. 허용 값: `critical`, `error`, `warning`, `info` | `"info"` |
-| `notification.quiet_hours` | notification | `HH:MM-HH:MM` 형식의 알림 무음 시간대. 이 시간에는 CRITICAL 외 알림을 발송하지 않음 | `"23:00-07:00"` |
+| `notification.quiet_hours` | notification | `HH:MM-HH:MM` 형식의 알림 무음 시간대. 이 시간에는 CRITICAL 외 알림을 발송하지 않음. 시각은 호스트의 시간대와 무관하게 한국 시간(KST)으로 판정하고, 막힌 알림은 나중에 보내지 않음 | `"23:00-07:00"` |
 
 `notification.enabled`는 사용하지 않는다. 1.0의 알림 채널은 Telegram 단일 채널이므로
 런타임 토글 키는 `notification.telegram_enabled`로 고정한다.
