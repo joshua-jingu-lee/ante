@@ -12,7 +12,7 @@ import json
 import shlex
 from collections.abc import Iterator
 from contextlib import ExitStack
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,6 +23,7 @@ from click.testing import CliRunner, Result
 
 from ante.cli.main import cli
 from ante.feed.models.result import CollectionResult
+from ante.feed.pipeline.orchestrator import FeedOrchestrator
 from ante.member.models import Member, MemberRole, MemberType
 
 _MASTER = Member(
@@ -225,6 +226,69 @@ def test_backfill_since_in_future(mode: str) -> None:
     )
 
 
+_SCHEDULE_HEAD = "스케줄 시간 설정이 올바르지 않습니다: "
+_SHAPE_HINT = "(HH:MM-HH:MM 형식 필요, 예: 09:00-15:30)"
+_ENDS_HINT = "(양 끝점 모두 zero-padded HH:MM 필요, 예: 09:00-15:30)"
+_ORDER_HINT = (
+    "(시작이 끝보다 늦은 구간은 받지 않습니다 — 자정을 넘으면 "
+    "두 구간으로 나눠 적으세요, 예: 23:00-23:59, 00:00-02:00)"
+)
+
+
+def _blocked_hours_config(window: str, *, pause: bool = True) -> str:
+    flag = "true" if pause else "false"
+    return f"[guard]\npause_during_trading = {flag}\nblocked_hours = [{window}]\n"
+
+
+def _blocked_hours_message(window: str, hint: str) -> str:
+    return f"{_SCHEDULE_HEAD}잘못된 blocked_hours 항목: '{window}' {hint}"
+
+
+_BLOCKED_HOURS_CELLS = [
+    pytest.param(
+        _blocked_hours_config('"23:00-02:00"'),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("23:00-02:00", _ORDER_HINT),
+        id="blocked-hours-cross-midnight",
+    ),
+    pytest.param(
+        _blocked_hours_config('"23:00-02:00"', pause=False),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("23:00-02:00", _ORDER_HINT),
+        id="blocked-hours-cross-midnight-pause-off",
+    ),
+    pytest.param(
+        _blocked_hours_config('"9:00-15:30"'),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("9:00-15:30", _ENDS_HINT),
+        id="blocked-hours-single-digit-hour",
+    ),
+    pytest.param(
+        _blocked_hours_config('"0900-1530"'),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("0900-1530", _ENDS_HINT),
+        id="blocked-hours-no-colon",
+    ),
+    pytest.param(
+        _blocked_hours_config('"09:00 15:30"'),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("09:00 15:30", _SHAPE_HINT),
+        id="blocked-hours-no-dash",
+    ),
+    pytest.param(
+        _blocked_hours_config("930"),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("930", _SHAPE_HINT),
+        id="blocked-hours-not-string",
+    ),
+    pytest.param(
+        _blocked_hours_config('"09:00-10:00-11:00"'),
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("09:00-10:00-11:00", _ENDS_HINT),
+        id="blocked-hours-two-dashes",
+    ),
+]
+
 _CONFIG_CELLS = [
     pytest.param(
         "general = 1\n",
@@ -251,6 +315,7 @@ _CONFIG_CELLS = [
         "pause_during_trading 는 bool 이어야 합니다 (현재: int)",
         id="guard-fields",
     ),
+    *_BLOCKED_HOURS_CELLS,
 ]
 
 
@@ -272,6 +337,102 @@ def test_invalid_feed_config(
     result = _invoke(mode, [*args, "--data-path", _DATA], *patches)
     _assert_untouched(mocks)
     _check(mode, result, code, message)
+
+
+class _EmptySource:
+    async def fetch(self, target_date: str) -> list[dict[str, Any]]:
+        return []
+
+
+def _real_orchestrator() -> Any:
+    orch = FeedOrchestrator(data_go_kr_source=_EmptySource())  # type: ignore[arg-type]
+    return patch("ante.cli.commands.feed._build_orchestrator", return_value=orch)
+
+
+def _feed_files() -> list[str]:
+    feed_dir = Path(_DATA) / ".feed"
+    names = [p.name for p in feed_dir.iterdir() if p.is_file()]
+    names += [f"reports/{p.name}" for p in (feed_dir / "reports").iterdir()]
+    return sorted(names)
+
+
+_RUN_ARGS = pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["feed", "run", "backfill"], id="backfill"),
+        pytest.param(["feed", "run", "daily"], id="daily"),
+    ],
+)
+_KST_2330 = datetime(2026, 1, 1, 23, 30, tzinfo=timezone(timedelta(hours=9)))
+
+
+@_MODES
+@_RUN_ARGS
+@pytest.mark.parametrize("manual_clock", [_KST_2330], indirect=True)
+def test_run_rejects_blocked_hours_before_collection_starts(
+    mode: str, args: list[str], manual_clock: Any
+) -> None:
+    _init(
+        '[schedule]\nbackfill_since = "2025-12-31"\n'
+        + _blocked_hours_config('"23:00-02:00"')
+    )
+    result = _invoke(mode, [*args, "--data-path", _DATA], _real_orchestrator())
+    assert _feed_files() == ["config.toml"]
+    _check(
+        mode,
+        result,
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("23:00-02:00", _ORDER_HINT),
+    )
+
+
+@_MODES
+def test_backfill_blocked_hours_wins_over_config_since_error(mode: str) -> None:
+    _init(
+        '[schedule]\nbackfill_since = "2024-1-01"\n'
+        + _blocked_hours_config('"23:00-02:00"')
+    )
+    result = _invoke(
+        mode, ["feed", "run", "backfill", "--data-path", _DATA], _real_orchestrator()
+    )
+    assert _feed_files() == ["config.toml"]
+    _check(
+        mode,
+        result,
+        "CLI_INVALID_SCHEDULE_TIME",
+        _blocked_hours_message("23:00-02:00", _ORDER_HINT),
+    )
+
+
+@_RUN_ARGS
+def test_run_ignores_schedule_times(args: list[str]) -> None:
+    _init(
+        '[schedule]\nbackfill_since = "2024-01-01"\n'
+        'daily_at = "25:00"\nbackfill_at = "9:00"\n'
+        + _blocked_hours_config('"09:00-15:30"')
+    )
+    orch = _orchestrator(_result([]))
+    with orch as build:
+        result = _invoke("json", [*args, "--data-path", _DATA])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    getattr(build.return_value, f"run_{args[-1]}").assert_awaited_once()
+
+
+@_RUN_ARGS
+def test_run_accepts_valid_blocked_hours(args: list[str]) -> None:
+    windows = [
+        '" 09:00 - 15:30 "',
+        '"00:00-23:59"',
+        '"09:00-09:00"',
+        '"23:00-23:59"',
+        '"00:00-02:00"',
+    ]
+    _init(_BASE_CONFIG + _blocked_hours_config(", ".join(windows)))
+    orch = _orchestrator(_result([]))
+    with orch as build:
+        result = _invoke("json", [*args, "--data-path", _DATA])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    getattr(build.return_value, f"run_{args[-1]}").assert_awaited_once()
 
 
 @_MODES

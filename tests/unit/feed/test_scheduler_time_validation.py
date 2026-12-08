@@ -185,6 +185,65 @@ class TestValidateSchedule:
         assert str(exc_info.value) == _cross_midnight_error("23:00-02:00")
 
 
+class TestValidateBlockedHours:
+    """``feed run`` 이 쓰는 시간대 검사는 ``validate_schedule`` 의 그 부분과 같다."""
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {},
+            {"guard": "x"},
+            {"guard": {}},
+            {"guard": {"blocked_hours": []}},
+            {"guard": {"blocked_hours": [" 09:00 - 15:30 "]}},
+            {"guard": {"blocked_hours": ["00:00-23:59"]}},
+            {"guard": {"blocked_hours": ["09:00-09:00"]}},
+            {"guard": {"blocked_hours": ["23:00-23:59", "00:00-02:00"]}},
+        ],
+    )
+    def test_accepts(self, config: dict[str, Any]) -> None:
+        cli_scheduler.validate_blocked_hours(config)
+        validate_schedule(config, "16:00", "01:00")
+
+    @pytest.mark.parametrize(
+        "windows",
+        [
+            ["23:00-02:00"],
+            ["9:00-15:30"],
+            ["0900-1530"],
+            ["09:00 15:30"],
+            [930],
+            ["09:00-10:00-11:00"],
+            ["09:00-24:00"],
+            ["25:00-15:30", "23:00-02:00"],
+        ],
+    )
+    def test_rejects_with_same_message(self, windows: list[Any]) -> None:
+        config = {"guard": {"blocked_hours": windows}}
+        with pytest.raises(ValueError) as run_exc:
+            cli_scheduler.validate_blocked_hours(config)
+        with pytest.raises(ValueError) as start_exc:
+            validate_schedule(config, "16:00", "01:00")
+        assert str(run_exc.value) == str(start_exc.value)
+
+    def test_ignores_schedule_times(self) -> None:
+        config = {
+            "schedule": {"daily_at": "25:00", "backfill_at": "9:00"},
+            "guard": {"blocked_hours": ["09:00-15:30"]},
+        }
+        cli_scheduler.validate_blocked_hours(config)
+
+    def test_schedule_errors_come_before_blocked_hours_errors(self) -> None:
+        with pytest.raises(ValueError) as exc_info:
+            validate_schedule(
+                {"guard": {"blocked_hours": ["23:00-02:00"]}}, "25:00", "01:00"
+            )
+        assert str(exc_info.value) == (
+            "잘못된 daily_at 형식: '25:00' (zero-padded HH:MM 필요, 예: 16:00); "
+            + _cross_midnight_error("23:00-02:00")
+        )
+
+
 # ── run_scheduler_loop 진입 fail-fast ────────────────────────────────────
 
 
