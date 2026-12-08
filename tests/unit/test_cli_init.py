@@ -1816,3 +1816,180 @@ class TestInitNonUtf8SecretsEnv:
         assert (target / "secrets.env").read_bytes() == before
         assert not list(target.glob("secrets.env.bak.*"))
         assert not list(target.glob(".secrets.env*"))
+
+
+# ── Issue #3395: init이 data·run·logs 디렉터리를 만들고 경로 키는 기록하지 않는다 ──
+
+
+_INSTANCE_DIR_NAMES = ("data", "run", "logs")
+
+
+def _invoke_init_with(runner, args, patches):
+    """패치 세트를 켠 채 init을 호출한다."""
+    for p in patches:
+        p.start()
+    try:
+        return runner.invoke(cli, args)
+    finally:
+        for p in patches:
+            p.stop()
+
+
+def _last_json_object(output: str) -> dict:
+    """출력의 마지막 멀티라인 JSON 오브젝트를 읽는다."""
+    lines = output.strip().splitlines()
+    starts = [i for i, line in enumerate(lines) if line.strip() == "{"]
+    assert starts, f"JSON 출력 없음: {output}"
+    return json.loads("\n".join(lines[starts[-1] :]))
+
+
+class TestInitCreatesInstanceDirectories:
+    """#3395 — data·run·logs 생성, 기록 키·재진입·출력 불변."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_key_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ANTE_DB_ENCRYPTION_KEY", raising=False)
+
+    def test_fresh_init_creates_three_directories(self, runner, tmp_path):
+        target = tmp_path / "config"
+
+        result = _invoke_init_with(
+            runner, ["init", "--dir", str(target)], _patch_init()
+        )
+
+        assert result.exit_code == 0, result.output
+        for name in _INSTANCE_DIR_NAMES:
+            assert (target / name).is_dir(), name
+        for name in _INSTANCE_DIR_NAMES:
+            assert str(target / name) not in result.output
+
+    def test_directory_mode_matches_db_dir(self, runner, tmp_path):
+        target = tmp_path / "config"
+
+        result = _invoke_init_with(
+            runner, ["init", "--dir", str(target)], _patch_init()
+        )
+
+        assert result.exit_code == 0, result.output
+        db_mode = stat.S_IMODE((target / "db").stat().st_mode)
+        for name in _INSTANCE_DIR_NAMES:
+            assert stat.S_IMODE((target / name).stat().st_mode) == db_mode, name
+
+    def test_directories_match_config_resolved_paths(self, runner, tmp_path):
+        from ante.config import Config
+
+        target = tmp_path / "config"
+
+        result = _invoke_init_with(
+            runner, ["init", "--dir", str(target)], _patch_init()
+        )
+
+        assert result.exit_code == 0, result.output
+        config = Config.load(config_dir=target)
+        assert config.data_root() == target / "data"
+        assert config.log_dir() == target / "logs"
+        assert config.runtime_pid_path().parent == target / "run"
+        assert config.data_root().is_dir()
+        assert config.log_dir().is_dir()
+        assert config.runtime_pid_path().parent.is_dir()
+
+    def test_system_toml_keys_unchanged_and_no_path_keys(self, runner, tmp_path):
+        import tomllib
+
+        target = tmp_path / "config"
+
+        result = _invoke_init_with(
+            runner, ["init", "--dir", str(target)], _patch_init()
+        )
+
+        assert result.exit_code == 0, result.output
+        data = tomllib.loads((target / "system.toml").read_text(encoding="utf-8"))
+        assert "data" not in data
+        assert "logging" not in data
+        assert data == {
+            "system": {"log_level": "INFO", "timezone": "Asia/Seoul"},
+            "db": {"path": "db/ante.db"},
+            "runtime": {"pid_path": "run/ante.pid", "socket_path": "run/ante.sock"},
+        }
+
+    def test_completed_state_refused_without_creating_directories(
+        self, runner, tmp_path
+    ):
+        target = tmp_path / "config"
+        target.mkdir()
+        (target / "system.toml").write_text("# custom\n")
+        (target / "secrets.env").write_text("CUSTOM=1\n")
+        (target / "db").mkdir()
+        (target / "db" / "ante.db").write_bytes(b"")
+
+        result = _invoke_init_with(
+            runner,
+            ["init", "--dir", str(target)],
+            _patch_init(master_exists=True, test_account_exists=True),
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "init이 이미 완료된 상태입니다" in result.output
+        for name in _INSTANCE_DIR_NAMES:
+            assert not (target / name).exists(), name
+
+    def test_existing_data_kept_when_test_account_creation_fails(
+        self, runner, tmp_path
+    ):
+        target = tmp_path / "config"
+        (target / "data").mkdir(parents=True)
+        (target / "data" / "keep.parquet").write_bytes(b"payload")
+        (target / "data").chmod(0o700)
+        patches = _patch_init()
+        patches[1] = patch(
+            "ante.cli.commands.init._create_test_account",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        )
+
+        result = _invoke_init_with(runner, ["init", "--dir", str(target)], patches)
+
+        assert result.exit_code == 1, result.output
+        assert "테스트 계좌 생성 실패" in result.output
+        assert (target / "data" / "keep.parquet").read_bytes() == b"payload"
+        assert stat.S_IMODE((target / "data").stat().st_mode) == 0o700
+
+    def test_existing_logs_dir_file_and_mode_preserved(self, runner, tmp_path):
+        target = tmp_path / "config"
+        (target / "logs").mkdir(parents=True)
+        (target / "logs" / "ante.log").write_text("old line\n")
+        (target / "logs").chmod(0o750)
+
+        result = _invoke_init_with(
+            runner, ["init", "--dir", str(target)], _patch_init()
+        )
+
+        assert result.exit_code == 0, result.output
+        assert (target / "logs" / "ante.log").read_text() == "old line\n"
+        assert stat.S_IMODE((target / "logs").stat().st_mode) == 0o750
+        assert (target / "data").is_dir()
+        assert (target / "run").is_dir()
+
+    def test_json_payload_keys_unchanged(self, runner, tmp_path):
+        target = tmp_path / "config"
+
+        result = _invoke_init_with(
+            runner,
+            ["--format", "json", "init", "--dir", str(target)],
+            _patch_init(),
+        )
+
+        assert result.exit_code == 0, result.output
+        payload = _last_json_object(result.output)
+        assert set(payload) == {
+            "config_dir",
+            "member_id",
+            "name",
+            "role",
+            "emoji",
+            "token",
+            "recovery_key",
+            "password",
+            "test_account",
+        }
+        for name in _INSTANCE_DIR_NAMES:
+            assert (target / name).is_dir(), name
