@@ -145,9 +145,7 @@ async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 async def _exec_strategy_adopt(s: ApprovalDeps, params: dict[str, Any]) -> None:
     await s.report_store.update_status(params["report_id"], ReportStatus.ADOPTED)
-    await s.strategy_registry.update_status(
-        params["strategy_id"], StrategyStatus.ADOPTED
-    )
+    await s.strategy_registry.adopt_via_approval(params["strategy_id"])
     from ante.eventbus.events import NotificationEvent
 
     rec = await s.strategy_registry.get(params["strategy_id"])

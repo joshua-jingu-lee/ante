@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from tests.e2e.harness import DaemonHarness, wait_until
+from tests.e2e.harness import DaemonHarness, adopt_strategy, wait_until
 
 STRATEGIES = Path(__file__).resolve().parent / "strategies"
 BOT_ID = "e2e-switch"
@@ -43,8 +43,7 @@ def test_assign_and_update_switch_running_code(daemon: DaemonHarness) -> None:
     two = _submit(daemon, "market_buy_two.py")
     daemon.start()
     assert daemon.daemon_pid in daemon.guarded_pids()
-    adopted = daemon.cli("strategy", "set-status", two, "--status", "adopted")
-    assert adopted["data"]["status"] == "adopted"
+    adopt_strategy(daemon, two)
 
     daemon.cli(
         "bot",

@@ -24,7 +24,7 @@ from ante.approval.handlers import build_executors
 from ante.bot import BotConfig
 from ante.cli.main import cli, get_db_path
 from ante.core import Database
-from ante.strategy.registry import StrategyRegistry, StrategyStatus
+from ante.strategy.registry import StrategyRegistry
 from ante.strategy.validator import StrategyValidator
 from tests.unit.ipc.test_bot_signal_commands import _set_member
 from tests.unit.test_bot_id_containment import _manager, _server
@@ -200,7 +200,7 @@ class TestEveryLoadPathUsesTheCopy:
         manager = await _manager(db, tmp_path / "strategies")
         strategy_id, _ = await self._submitted(tmp_path, "appr")
         registry, _ = await _record(db, strategy_id)
-        await registry.update_status(strategy_id, StrategyStatus.ADOPTED)
+        await registry.adopt_via_approval(strategy_id)
         deps = SimpleNamespace(bot_manager=manager, strategy_registry=registry)
         config = {"bot_id": "b-appr", "strategy_id": strategy_id}
         await build_executors(deps)["bot_create"](

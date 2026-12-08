@@ -26,7 +26,12 @@ from typing import Any
 import pytest
 
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
-from tests.e2e.harness import DaemonHarness, run_json_command, wait_until
+from tests.e2e.harness import (
+    DaemonHarness,
+    adopt_strategy,
+    run_json_command,
+    wait_until,
+)
 
 SYMBOL = "000001"
 PRICE = 10000
@@ -217,6 +222,8 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
 
     daemon.start()
     assert daemon.daemon_pid in daemon.mock_live_pids()
+    for case in CASES:
+        adopt_strategy(daemon, strategy_ids[case.account_id])
 
     for case in CASES:
         balance = wait_until(

@@ -99,13 +99,35 @@ async def test_set_status_updates_the_registry_and_audits() -> None:
 @pytest.mark.asyncio
 async def test_set_status_transition_reject_keeps_the_service_message() -> None:
     harness = _Harness(StrategyStatus.ARCHIVED)
-    response = await harness.send({"strategy_id": "s-9", "status": "adopted"})
+    response = await harness.send({"strategy_id": "s-9", "status": "archived"})
     assert response == {
         "id": "req-1",
         "status": "error",
         "error": {
             "code": "EXECUTION_ERROR",
-            "message": "전환 불가: archived → adopted (허용: )",
+            "message": "전환 불가: archived → archived (허용: )",
+        },
+    }
+    harness.db.execute.assert_not_awaited()
+    harness.audit_logger.log.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "current", [StrategyStatus.REGISTERED, StrategyStatus.ARCHIVED]
+)
+async def test_set_status_refuses_adoption(current: StrategyStatus) -> None:
+    harness = _Harness(current)
+    response = await harness.send({"strategy_id": "s-9", "status": "adopted"})
+    assert response == {
+        "id": "req-1",
+        "status": "error",
+        "error": {
+            "code": "STRATEGY_INVALID_STATUS_TRANSITION",
+            "message": (
+                "전략 채택은 strategy_adopt 결재로만 할 수 있습니다: s-9 "
+                f"({current.value})"
+            ),
         },
     }
     harness.db.execute.assert_not_awaited()
