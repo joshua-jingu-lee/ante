@@ -93,3 +93,25 @@ def is_insufficient_deposit(msg_cd: str) -> bool:
 def get_error_message(msg_cd: str, fallback: str = "") -> str:
     """KIS msg_cd에 대한 한글 에러 메시지 반환."""
     return KIS_ERROR_MESSAGES.get(msg_cd, fallback or f"알 수 없는 에러 ({msg_cd})")
+
+
+_ERROR_BODY_OMITTED = "응답 본문 생략"
+
+
+def describe_error_body(body: object) -> str:
+    """오류 응답 본문을 메시지에 실을 요약으로 바꾼다 (#2782).
+
+    사전의 메시지 필드(``msg1``, 없으면 ``error_description``)가 있으면 그 값,
+    코드 필드(``msg_cd``, 없으면 ``error_code``)만 있으면 ``응답 코드 <code>``,
+    그 밖에는 고정 요약을 돌려준다. 본문의 원문은 돌려주지 않는다.
+    """
+    if isinstance(body, dict):
+        for key in ("msg1", "error_description"):
+            value = body.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        for key in ("msg_cd", "error_code"):
+            value = body.get(key)
+            if isinstance(value, str) and value.strip():
+                return f"응답 코드 {value}"
+    return _ERROR_BODY_OMITTED
