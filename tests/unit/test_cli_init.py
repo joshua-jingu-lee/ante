@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import os
@@ -1826,13 +1827,10 @@ _INSTANCE_DIR_NAMES = ("data", "run", "logs")
 
 def _invoke_init_with(runner, args, patches):
     """패치 세트를 켠 채 init을 호출한다."""
-    for p in patches:
-        p.start()
-    try:
-        return runner.invoke(cli, args)
-    finally:
+    with contextlib.ExitStack() as stack:
         for p in patches:
-            p.stop()
+            stack.enter_context(p)
+        return runner.invoke(cli, args)
 
 
 def _last_json_object(output: str) -> dict:

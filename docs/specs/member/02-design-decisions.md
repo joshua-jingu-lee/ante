@@ -262,7 +262,7 @@ scopes: bot:read, bot:admin, approval:read, approval:write, config:read
 
 ```
 $ ante init --member-id owner --name "홈트레이더"
-  1. config_dir 생성 + system.toml / secrets.env / db / data / run / logs 골격 생성 (data·run·logs는 아직 구현되지 않음 — CLI 스펙 ante init 절 참조)
+  1. config_dir 생성 + system.toml / secrets.env / db / data / run / logs 골격 생성 (없는 것만 만든다 — CLI 스펙 ante init 절 참조)
   2. members 테이블 생성 (없으면)
   3. master 멤버 생성 (type=human, role=master, org=default)
   4. 패스워드 자동 생성 + 화면 출력 (원문은 저장하지 않음)
