@@ -198,8 +198,7 @@ _INSTRUMENT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "status": "ok",\n'
         '  "message": "",\n'
         '  "data": {\n'
-        '    "instruments": [],\n'
-        '    "count": 0\n'
+        '    "instruments": []\n'
         "  }\n"
         "}\n"
     ),
@@ -271,8 +270,7 @@ _INSTRUMENT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "status": "ok",\n'
         '  "message": "",\n'
         '  "data": {\n'
-        '    "results": [],\n'
-        '    "count": 0\n'
+        '    "instruments": []\n'
         "  }\n"
         "}\n"
     ),
@@ -547,3 +545,17 @@ def test_import_path_appears_only_in_json_stdout(tmp_path: Path, mode: str) -> N
     assert result.exit_code == 0, result.output
     assert result.stdout.count(marker) == (1 if mode == "json" else 0)
     assert marker not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("empty", "rows"),
+    [
+        ("list_empty", "list_rows"),
+        ("search_empty", "search_rows"),
+    ],
+)
+def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:
+    """빈 결과의 data 키에서 안내 키 message를 빼면 행의 키와 같다 (#2795)."""
+    empty_data = json.loads(_INSTRUMENT_OUTPUT_BYTES[(empty, "json")])["data"]
+    rows_data = json.loads(_INSTRUMENT_OUTPUT_BYTES[(rows, "json")])["data"]
+    assert set(empty_data) - {"message"} == set(rows_data)

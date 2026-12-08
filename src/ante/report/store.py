@@ -244,22 +244,24 @@ class ReportStore:
         self,
         report_id: str,
         status: ReportStatus,
-        user_notes: str = "",
+        user_notes: str | None = None,
     ) -> None:
-        """리포트 상태 변경."""
-        reviewed_at = (
-            clock.now(UTC).isoformat()
-            if status
-            in (
-                ReportStatus.REVIEWED,
-                ReportStatus.ADOPTED,
-                ReportStatus.REJECTED,
-            )
-            else None
-        )
+        """리포트 상태 변경.
+
+        검토 상태가 아니면 검토 시각을 그대로 두고 메모는 인자가 있을 때만 쓴다.
+        """
+        reviewed_at: str | None = None
+        if status in (
+            ReportStatus.REVIEWED,
+            ReportStatus.ADOPTED,
+            ReportStatus.REJECTED,
+        ):
+            reviewed_at = clock.now(UTC).isoformat()
+            user_notes = user_notes or ""
         await self._db.execute(
             """UPDATE reports
-               SET status = ?, user_notes = ?, reviewed_at = ?
+               SET status = ?, user_notes = COALESCE(?, user_notes),
+                   reviewed_at = COALESCE(?, reviewed_at)
                WHERE report_id = ?""",
             (status.value, user_notes, reviewed_at, report_id),
         )

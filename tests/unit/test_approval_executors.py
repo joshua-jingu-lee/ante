@@ -51,7 +51,11 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
         pass
 
     report_store = MagicMock()
-    report_store.get = AsyncMock(return_value=SimpleNamespace(report_id="rpt"))
+    report_store.get = AsyncMock(
+        return_value=SimpleNamespace(
+            report_id="rpt", strategy_name="momentum", strategy_version="1.0"
+        )
+    )
     report_store.update_status = AsyncMock()
 
     strategy_registry = MagicMock()
@@ -186,6 +190,137 @@ class TestStrategyRetireExecutor:
         mocks["strategy_registry"].update_status.assert_awaited_once_with(
             "strat-002", StrategyStatus.ARCHIVED
         )
+
+
+class TestStrategyReportCheck:
+    """채택·폐기 결재의 리포트 대조 (#2900)."""
+
+    @pytest.mark.parametrize("approval_type", ["strategy_adopt", "strategy_retire"])
+    @pytest.mark.parametrize(
+        ("report", "message"),
+        [
+            pytest.param(None, "리포트를 찾을 수 없습니다: rpt-x", id="missing"),
+            pytest.param(
+                SimpleNamespace(strategy_name="other", strategy_version="1.0"),
+                "리포트가 전략과 맞지 않습니다: rpt-x "
+                "(전략 이름 'momentum', 버전 '1.0')",
+                id="other_name",
+            ),
+            pytest.param(
+                SimpleNamespace(strategy_name="momentum", strategy_version="v1.0"),
+                "리포트가 전략과 맞지 않습니다: rpt-x "
+                "(전략 이름 'momentum', 버전 '1.0')",
+                id="other_version",
+            ),
+        ],
+    )
+    async def test_create_and_reopen_refuse_mismatched_report(
+        self, service_with_executors, approval_type, report, message
+    ):
+        svc, mocks = service_with_executors
+        params = {"report_id": "rpt-x", "strategy_id": "strat-1"}
+        mocks["report_store"].get.return_value = report
+
+        with pytest.raises(ApprovalValidationError) as ei:
+            await svc.create(
+                type=approval_type, requester="agent", title="t", params=params
+            )
+        assert str(ei.value) == message
+        assert await svc.list_approvals() == []
+
+        mocks["report_store"].get.return_value = SimpleNamespace(
+            strategy_name="momentum", strategy_version="1.0"
+        )
+        req = await svc.create(
+            type=approval_type, requester="agent", title="t", params=params
+        )
+        await svc.reject(req.id, reject_reason="수정")
+        mocks["report_store"].get.return_value = report
+
+        with pytest.raises(ApprovalValidationError) as ei:
+            await svc.reopen(req.id, requester="agent", params=params)
+        assert str(ei.value) == message
+        reloaded = await svc.get(req.id)
+        assert reloaded is not None
+        assert reloaded.status == ApprovalStatus.REJECTED
+        mocks["report_store"].update_status.assert_not_awaited()
+        mocks["strategy_registry"].update_status.assert_not_awaited()
+
+
+async def test_adopt_then_retire_with_matching_report_runs_to_end(
+    db, eventbus, tmp_path
+):
+    """맞는 리포트로 채택·폐기 결재가 요청·승인·실행을 끝까지 간다 (#2900)."""
+    from datetime import UTC, datetime
+
+    from ante.report.models import StrategyReport
+    from ante.report.store import ReportStore
+    from ante.strategy.base import StrategyMeta
+    from ante.strategy.registry import StrategyRegistry, StrategyStatus
+
+    reports = ReportStore(db)
+    await reports.initialize()
+    registry = StrategyRegistry(db)
+    await registry.initialize()
+    record = await registry.register(
+        tmp_path / "momentum.py", StrategyMeta("momentum", "1.0", "모멘텀")
+    )
+    await reports.submit(
+        StrategyReport(
+            report_id="rpt-2900",
+            strategy_name="momentum",
+            strategy_version="1.0",
+            strategy_path="strategies/momentum.py",
+            status=ReportStatus.SUBMITTED,
+            submitted_at=datetime(2026, 12, 8, tzinfo=UTC),
+            submitted_by="agent",
+            backtest_period="2025-01 ~ 2026-01",
+            total_return_pct=1.0,
+            total_trades=3,
+            sharpe_ratio=0.5,
+            max_drawdown_pct=-2.0,
+            win_rate=0.5,
+            summary="요약",
+            rationale="근거",
+            risks="위험",
+            recommendations="권고",
+            detail_json="{}",
+        )
+    )
+    deps = SimpleNamespace(
+        report_store=reports,
+        strategy_registry=registry,
+        bot_manager=MagicMock(),
+        treasury_manager=MagicMock(),
+        rule_engine_manager=MagicMock(),
+        position_history=MagicMock(),
+        eventbus=None,
+    )
+    svc = ApprovalService(
+        db=db,
+        eventbus=eventbus,
+        executors=build_executors(deps),
+        validators=build_validators(deps),
+    )
+    await svc.initialize()
+    params = {"report_id": "rpt-2900", "strategy_id": record.strategy_id}
+
+    for approval_type, strategy_status, report_status in (
+        ("strategy_adopt", StrategyStatus.ADOPTED, ReportStatus.ADOPTED),
+        ("strategy_retire", StrategyStatus.ARCHIVED, ReportStatus.ARCHIVED),
+    ):
+        req = await svc.create(
+            type=approval_type, requester="agent", title="t", params=params
+        )
+        approved = await svc.approve(req.id)
+        assert approved.status == ApprovalStatus.APPROVED
+        stored = await registry.get(record.strategy_id)
+        assert stored is not None
+        assert stored.status == strategy_status
+        report = await reports.get("rpt-2900")
+        assert report is not None
+        assert report.status == report_status
+        assert report.reviewed_at is not None
 
 
 class TestBotCreateExecutor:

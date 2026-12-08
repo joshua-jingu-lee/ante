@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack, asynccontextmanager
@@ -392,6 +393,7 @@ _BACKTEST_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "",\n'
         '  "data": {\n'
         '    "message": "\'momentum\' 백테스트 이력이 없습니다.",\n'
+        '    "strategy_name": "momentum",\n'
         '    "runs": []\n'
         "  }\n"
         "}\n"
@@ -403,6 +405,7 @@ _BACKTEST_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "",\n'
         '  "data": {\n'
         '    "message": "\'momentum\' 백테스트 이력이 없습니다.",\n'
+        '    "strategy_name": "momentum",\n'
         '    "runs": []\n'
         "  }\n"
         "}\n"
@@ -568,6 +571,7 @@ _BRACE_JSON: str = (
     '  "message": "",\n'
     '  "data": {\n'
     '    "message": "\'mo{men}tum\' 백테스트 이력이 없습니다.",\n'
+    '    "strategy_name": "mo{men}tum",\n'
     '    "runs": []\n'
     "  }\n"
     "}\n"
@@ -624,3 +628,17 @@ def test_run_text_fails_on_text_only_fields() -> None:
         "run_metrics", "text", mix_stderr=False, run_result=dict(_PARTIAL_RESULT)
     )
     assert (result.stdout, result.stderr, result.exit_code) == _PARTIAL_TEXT
+
+
+@pytest.mark.parametrize(
+    ("empty", "rows"),
+    [
+        ("history_empty", "history_rows"),
+        ("history_no_table", "history_rows"),
+    ],
+)
+def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:
+    """빈 결과의 data 키에서 안내 키 message를 빼면 행의 키와 같다 (#2795)."""
+    empty_data = json.loads(_BACKTEST_OUTPUT_BYTES[(empty, "json")])["data"]
+    rows_data = json.loads(_BACKTEST_OUTPUT_BYTES[(rows, "json")])["data"]
+    assert set(empty_data) - {"message"} == set(rows_data)
