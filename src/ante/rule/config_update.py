@@ -99,12 +99,8 @@ def _priority_errors(params: dict[str, Any]) -> list[str]:
     return ["priority must be an integer"]
 
 
-def _is_unwritable(
-    index: int, item: Any, is_first: bool, create_rule: Callable[..., Any]
-) -> bool:
-    """Return whether a stored dict item blocks and ``rule update`` cannot fix it."""
-    if is_first:
-        return False
+def _is_unbuildable(index: int, item: Any, create_rule: Callable[..., Any]) -> bool:
+    """Return whether a stored dict item cannot be built or has a bad priority."""
     try:
         create_rule(item)
     except Exception:
@@ -120,6 +116,15 @@ def _is_unwritable(
     if "priority" not in item:
         return False
     return not isinstance(item["priority"], (int, float))
+
+
+def _is_unwritable(
+    index: int, item: Any, is_first: bool, create_rule: Callable[..., Any]
+) -> bool:
+    """Return whether a stored dict item blocks and ``rule update`` cannot fix it."""
+    if is_first:
+        return False
+    return _is_unbuildable(index, item, create_rule)
 
 
 def _drop_unwritable_items(
