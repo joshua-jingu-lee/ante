@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
-from ante.cli._validators import reject_inverted_date_range, validate_iso_date
+from ante.cli._validators import (
+    reject_invalid_account_id,
+    reject_inverted_date_range,
+    validate_iso_date,
+)
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, format_option, table_lines
 from ante.cli.main import get_formatter
@@ -65,6 +69,7 @@ async def _create_trade_service(
 @trade.command("list")
 @click.option("--bot", "bot_id", default=None, help="봇 ID 필터")
 @click.option("--strategy", "strategy_id", default=None, help="전략 ID 필터")
+@click.option("--account", "account_id", default=None, help="계좌 ID 필터")
 @click.option(
     "--from",
     "from_date",
@@ -88,6 +93,7 @@ def trade_list(
     ctx: click.Context,
     bot_id: str | None,
     strategy_id: str | None,
+    account_id: str | None,
     from_date: str | None,
     to_date: str | None,
     limit: int,
@@ -102,6 +108,10 @@ def trade_list(
         from_label="시작일",
         to_label="종료일",
     )
+    if account_id is not None:
+        account_id = reject_invalid_account_id(
+            account_id, fmt, context="cli.trade.list"
+        )
 
     async def _run_list() -> list[dict[str, Any]]:
         async with _create_trade_service(ctx=ctx) as (service, _):
@@ -116,6 +126,7 @@ def trade_list(
                 else None
             )
             trades = await service.get_trades(
+                account_id=account_id,
                 bot_id=bot_id,
                 strategy_id=strategy_id,
                 from_date=fd,
@@ -133,6 +144,7 @@ def trade_list(
                     "price": t.price,
                     "status": t.status,
                     "timestamp": str(t.timestamp) if t.timestamp else "",
+                    "account_id": t.account_id,
                 }
                 for t in trades
             ]

@@ -216,7 +216,7 @@ Ante 인스턴스의 루트는 `config_dir`이다. `system.toml`이 있는 디�
 
 1. `system.toml` 안의 상대 경로는 모두 `config_dir` 기준으로 해석한다.
 2. 호출 시점의 CWD는 인스턴스 경계나 정적 설정 경로의 기준이 아니다.
-3. `ante init`은 상대 경로 기본값을 기록하고, resolver가 절대 경로로 정규화한다.
+3. `ante init`은 `db.path`·`runtime.pid_path`·`runtime.socket_path`만 상대 경로로 기록하고 `data.path`·`logging.directory`는 기록하지 않는다 — 기록하지 않은 키는 기본값이 `config_dir` 기준으로 풀린다. resolver가 절대 경로로 정규화한다.
 4. 명시적 CLI override(`--db-path`, `--data-path`)는 해당 커맨드의 작업 대상만 바꾸며, 인스턴스 인증 DB나 서버 프로세스 경계를 바꾸지 않는다. 인스턴스를 바꾸려면 `--config-dir` 또는 `ANTE_CONFIG_DIR`을 사용한다.
 
 **Canonical resource table**:
