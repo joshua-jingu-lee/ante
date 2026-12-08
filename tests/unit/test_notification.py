@@ -7,7 +7,7 @@ NotificationService는 NotificationEvent 단일 구독으로 동작한다.
 
 import asyncio
 import inspect
-from datetime import datetime, time
+from datetime import datetime, time, timedelta, timezone
 
 import pytest
 
@@ -18,9 +18,9 @@ from ante.notification.service import NotificationService
 from ante.notification.telegram import LEVEL_EMOJI, TelegramAdapter
 
 
-def _local(hour: int, minute: int) -> datetime:
-    """실행 머신의 로컬 시간대로 그 시각을 aware 값으로 만든다."""
-    return datetime(2026, 1, 2, hour, minute).astimezone()
+def _kst(hour: int, minute: int) -> datetime:
+    """그 시각을 KST aware 값으로 만든다. 무음 시간대는 KST로 판정한다(#2791)."""
+    return datetime(2026, 1, 2, hour, minute, tzinfo=timezone(timedelta(hours=9)))
 
 
 # ── NotificationLevel ────────────────────────────────
@@ -312,7 +312,7 @@ class TestNotificationService:
         await _drained(svc)
         assert len(adapter.sent_rich) == 1
 
-    @pytest.mark.parametrize("manual_clock", [_local(12, 0)], indirect=True)
+    @pytest.mark.parametrize("manual_clock", [_kst(12, 0)], indirect=True)
     async def test_quiet_hours_blocks(self, adapter, eventbus, manual_clock):
         """quiet_hours 동안 비긴급 알림 차단."""
         svc = NotificationService(
@@ -332,7 +332,7 @@ class TestNotificationService:
         await _drained(svc)
         assert len(adapter.sent_rich) == 0
 
-    @pytest.mark.parametrize("manual_clock", [_local(12, 0)], indirect=True)
+    @pytest.mark.parametrize("manual_clock", [_kst(12, 0)], indirect=True)
     async def test_quiet_hours_allows_critical(self, adapter, eventbus, manual_clock):
         """quiet_hours 중에도 CRITICAL은 발송."""
         svc = NotificationService(
@@ -355,11 +355,11 @@ class TestNotificationService:
     @pytest.mark.parametrize(
         ("manual_clock", "quiet_start", "quiet_end", "expected_sent"),
         [
-            (_local(12, 0), time(0, 0), time(23, 59), 0),
-            (_local(20, 0), time(9, 0), time(18, 0), 1),
-            (_local(23, 30), time(22, 0), time(7, 0), 0),
-            (_local(3, 0), time(22, 0), time(7, 0), 0),
-            (_local(12, 0), time(22, 0), time(7, 0), 1),
+            (_kst(12, 0), time(0, 0), time(23, 59), 0),
+            (_kst(20, 0), time(9, 0), time(18, 0), 1),
+            (_kst(23, 30), time(22, 0), time(7, 0), 0),
+            (_kst(3, 0), time(22, 0), time(7, 0), 0),
+            (_kst(12, 0), time(22, 0), time(7, 0), 1),
         ],
         indirect=["manual_clock"],
         ids=[

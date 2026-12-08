@@ -86,23 +86,18 @@ SSOT는 [contracts/envelopes.md](../contracts/envelopes.md#cli-error-envelope)�
 
 **에러 코드 명명 규칙 (SSOT)**:
 
-도메인 prefix를 사용하며 `SCREAMING_SNAKE_CASE`로 작성한다. 입력 계약 위반은 도메인이
-명확하면 도메인 prefix를 사용하고(`ACCOUNT_*`, `MEMBER_*`, `BOT_*`, `UPDATE_*`),
-도메인이 없으면 `CLI_*` prefix를 사용한다.
+`SCREAMING_SNAKE_CASE`, 도메인 접두 + 뜻. 규칙과 접두 없는 코드는
+[error-taxonomy.md §명명 규칙](../contracts/error-taxonomy.md#명명-규칙)이 적는다.
 
 `code` 값의 vocabulary와 분류(category, `EXECUTION_ERROR` 허용 범위, auth lowercase
 legacy alias, `SERVICE_NOT_CONFIGURED` 등 공통 코드)는 본 절이 아닌
 [`docs/specs/contracts/error-taxonomy.md`](../contracts/error-taxonomy.md) SSOT가
 lock 한다. 새 공통 vocabulary나 category 추가는 error-taxonomy.md를 우선 갱신한다.
 
-> **명명 규칙 예외 (legacy/common date-range 코드)**: 위 규칙은 domainless
-> 입력 계약 위반에 `CLI_*` prefix를 요구하지만, `INVALID_DATE_RANGE`(시작일 >
-> 종료일)와 `INVALID_DATE`(달력 날짜 형식 오류)는 기존 `backtest run` CLI가
-> 이미 사용 중인 호환 유지용
-> legacy/common date-range 코드로 `CLI_*` prefix 예외다. 신규 코드를 신설하지
-> 않고 동일 의미를 갖는 다른 read/report 명령에도 이 코드를 그대로 재사용한다
-> (#1597). 신규 입력 계약 위반은 이 예외를 따르지 않고 위 표준 명명 규칙을
-> 적용한다.
+> **날짜 코드의 재사용 (#1597)**: `INVALID_DATE_RANGE`(시작일 > 종료일)와
+> `INVALID_DATE`(달력 날짜 형식 오류)는 `backtest run` CLI가 먼저 쓴 공통 날짜
+> 코드다. 같은 뜻을 갖는 다른 read/report 명령에도 코드를 신설하지 않고 이 두
+> 코드를 그대로 재사용한다.
 
 입력 계약 위반 코드를 포함한 에러 코드 전부의 category·종료 코드·예외 클래스·의미는
 에러 레지스트리(`src/ante/contracts/error_registry.py`)가 정본이고, 생성 문서
