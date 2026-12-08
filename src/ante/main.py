@@ -344,6 +344,14 @@ async def _init_core(s: Services) -> None:
     setup_logging(s.config)
     log_level = s.config.get("system.log_level", "INFO")
     logger.info("Ante 시작")
+    legacy = await asyncio.to_thread(s.config.legacy_data_root)
+    if legacy is not None:
+        logger.warning(
+            "데이터 루트가 설정 디렉터리 기준으로 바뀌었다: 새 자리 %s 가 비어 있고"
+            " 옛 자리 %s 에 데이터가 있다 — 옛 자리를 계속 쓰려면 system.toml의"
+            " [data] path 에 그 절대 경로를 적는다",
+            *legacy,
+        )
 
     db_path = str(s.config.resolve_path("db.path", "db/ante.db"))
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -391,7 +399,7 @@ async def _init_core(s: Services) -> None:
 
     from ante.data import ParquetStore
 
-    s.parquet_store = ParquetStore(base_path=Path(s.config.get("data.path", "data/")))
+    s.parquet_store = ParquetStore(base_path=s.config.data_root())
 
 
 async def _init_services(s: Services) -> None:
@@ -648,7 +656,7 @@ async def _init_trading(s: Services) -> None:
     )
     s.virtual_executor.subscribe()
 
-    strategies_dir = Path(s.config.get("strategy.dir", "strategies"))
+    strategies_dir = s.config.strategy_dir()
     s.strategy_snapshot = StrategySnapshot(strategies_dir)
 
     signal_key_manager = SignalKeyManager(db=s.db)
@@ -1670,7 +1678,7 @@ async def _init_feed(s: Services) -> None:
 
     from ante.data import DataCollector
 
-    data_path = s.config.get("data.path", "data/")
+    data_path = str(s.config.data_root())
     Path(data_path).mkdir(parents=True, exist_ok=True)
 
     if s.api_gateway:
@@ -2338,7 +2346,7 @@ async def main() -> None:
             from ante.db.migrations import run_migrations
 
             assert s.db is not None
-            data_path = Path(s.config.get("data.path", "data/"))
+            data_path = s.config.data_root()
             applied = await run_migrations(s.db, data_path=data_path)
             if applied:
                 logger.info("DB 마이그레이션 적용: %s", ", ".join(applied))

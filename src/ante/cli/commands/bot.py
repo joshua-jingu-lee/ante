@@ -96,7 +96,7 @@ async def _run_bot_remove_cold_path(
 
     async with open_cli_db(resolved_ctx) as db:
         config = Config.load(config_dir=get_config_dir())
-        strategies_dir = Path(str(config.get("strategy.dir", "strategies")))
+        strategies_dir: Path = config.strategy_dir()
         return await cold_path_remove_bot(
             db,
             bot_id,

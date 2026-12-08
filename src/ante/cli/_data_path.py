@@ -19,4 +19,4 @@ def resolve_data_path(ctx: click.Context | None, override: str | None) -> str:
     from ante.cli.main import get_config_dir
 
     cfg = Config.load(config_dir=get_config_dir(ctx))
-    return str(cfg.resolve_path("data.path", "data").resolve())
+    return str(cfg.data_root().resolve())
