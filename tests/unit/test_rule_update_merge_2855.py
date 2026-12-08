@@ -83,11 +83,12 @@ async def test_enabled_only_update_keeps_params_and_id(enabled: bool) -> None:
 
 @pytest.mark.asyncio
 async def test_one_key_update_keeps_the_other_keys_of_the_item() -> None:
-    dyn, result = await _update(
-        [STORED_EXPOSURE], EXPOSURE, {"max_exposure_percent": 0.4}
-    )
+    stored = {**STORED_EXPOSURE, "enabled": False}
 
-    assert _saved(dyn) == [{**STORED_EXPOSURE, "max_exposure_percent": 0.4}]
+    dyn, result = await _update([stored], EXPOSURE, {"max_exposure_percent": 0.4})
+
+    assert _saved(dyn) == [{**stored, "max_exposure_percent": 0.4}]
+    assert result["rule"]["enabled"] is False
     assert result["rule"]["params"] == {
         "max_exposure_percent": 0.4,
         "max_exposure_amount": 1000,
