@@ -16,6 +16,7 @@ from ante.ipc.requests import (
     BrokerOrderHistoryRequest,
     BrokerReconcileRequest,
 )
+from ante.strategy.exceptions import StrategyNotFoundError
 from tests.unit.ipc.request_fixtures import NoArgsRequest
 
 
@@ -310,7 +311,7 @@ class TestHandleBotCreate:
         assert call_kwargs["config"].interval_seconds == 30
 
     async def test_raises_when_strategy_not_found(self):
-        """미등록 strategy_id → ValueError.
+        """미등록 strategy_id → StrategyNotFoundError(문구는 그대로).
 
         ``BotCreateRequest`` 의 ``account_id`` 는 계좌 ID 타입이라 요청은
         **valid** account_id 를 담는다(모델 검증을 통과한 뒤 strategy lookup
@@ -326,12 +327,14 @@ class TestHandleBotCreate:
         svc = MagicMock()
         svc.strategy_registry = fake_registry
 
-        with pytest.raises(ValueError, match="전략을 찾을 수 없습니다"):
+        with pytest.raises(StrategyNotFoundError) as excinfo:
             await _handle_bot_create(
                 svc,
                 BotCreateRequest(strategy_id="nonexistent", account_id="acct-1"),
                 "cli-user",
             )
+        assert type(excinfo.value) is StrategyNotFoundError
+        assert str(excinfo.value) == "전략을 찾을 수 없습니다: nonexistent"
 
     @pytest.mark.parametrize(
         ("args", "kind"),

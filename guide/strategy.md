@@ -475,7 +475,7 @@ ante approval request \
 ante approval approve <approval_id>
 ```
 
-`strategy_adopt` 결재는 자동 승인이 불가능하며, 반드시 사용자가 직접 판단해야 합니다.
+`strategy_adopt` 결재는 자동 승인이 불가능하며, 반드시 사용자가 직접 판단해야 합니다. 채택 결재는 등록(`REGISTERED`) 상태의 전략에만 요청할 수 있으며, 이미 채택됐거나 보관된 전략에 대한 요청은 요청 단계에서 거부됩니다.
 
 ### 전략 상태
 
