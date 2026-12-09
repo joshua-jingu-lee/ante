@@ -810,7 +810,10 @@ async def test_stop_order_expires_before_cancel_wait(
     assert await rig.status("ord-1") == "cancelled"
 
 
-async def test_restart_during_cleanup_leaves_new_generation(rig: Rig) -> None:
+async def test_restart_during_cleanup_leaves_new_generation(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("WARNING", logger="ante.bot.manager")
     await _running(rig)
     await rig.seed("ord-1")
     await rig.seed("ord-2")
@@ -838,6 +841,12 @@ async def test_restart_during_cleanup_leaves_new_generation(rig: Rig) -> None:
     assert await rig.status("ord-new") == "open"
     assert cleanup is not None
     assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    [interrupted] = [
+        w for w in _manager_warnings(caplog) if "봇 정지 주문 정리 중단" in w
+    ]
+    assert BOT in interrupted
+    assert "(상태 running)" in interrupted
+    assert "재시작" not in interrupted
 
 
 async def test_open_order_lookup_failure_is_reported(
