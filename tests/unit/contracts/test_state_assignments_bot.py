@@ -331,9 +331,9 @@ def test_control_extra_status_assignment_is_caught():
 def test_control_tuple_status_assignment_is_caught():
     sources = _with(
         _BOT,
-        "        self._orders_closed = True\n\n        if self._task",
-        "        self.status, x = BotStatus.STOPPING, 1\n"
-        "        self._orders_closed = True\n\n        if self._task",
+        "            self._orders_closed = True\n\n            if self._task",
+        "            self.status, x = BotStatus.STOPPING, 1\n"
+        "            self._orders_closed = True\n\n            if self._task",
     )
     assert (_BOT, "stop", "(BotStatus.STOPPING, 1)") in status_assignments(sources)
 

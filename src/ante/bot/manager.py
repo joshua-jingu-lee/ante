@@ -128,6 +128,12 @@ _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 
 _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
 
+_STOP_WAIT_SECONDS = 10.0
+
+_DELETE_CLEANS_STATUSES: frozenset[BotStatus] = frozenset(
+    {BotStatus.CREATED, BotStatus.STOPPED, BotStatus.ERROR, BotStatus.STOPPING}
+)
+
 
 async def _cooldown_sleep(seconds: float) -> None:
     """BotManager 재시작/리셋 cooldown 전용 sleep."""
@@ -901,7 +907,9 @@ class BotManager:
                 reg.close_bot(bot_id, "deleted")
             if bot.status == BotStatus.RUNNING:
                 await bot.stop()
-            elif bot.status in (BotStatus.CREATED, BotStatus.STOPPED, BotStatus.ERROR):
+            elif bot.status in _DELETE_CLEANS_STATUSES:
+                if bot.status == BotStatus.STOPPING:
+                    await self._wait_stop_finished(bot)
                 await self._cancel_bot_orders(bot)
             self._last_cleanup.pop(bot_id, None)
 
@@ -959,6 +967,20 @@ class BotManager:
             self._restart_counts.pop(bot_id, None)
         finally:
             self._deleting_bots.discard(bot)
+
+    async def _wait_stop_finished(self, bot: Bot) -> None:
+        """진행 중인 정지가 끝나기를 제한 시간까지 기다린다(넘기면 경고만 남긴다)."""
+        finished = bot._stop_finished
+        if finished is None:
+            return
+        try:
+            await asyncio.wait_for(finished.wait(), _STOP_WAIT_SECONDS)
+        except TimeoutError:
+            logger.warning(
+                "봇 삭제 — 정지가 %s초 안에 끝나지 않아 주문을 직접 정리한다: %s",
+                _STOP_WAIT_SECONDS,
+                bot.bot_id,
+            )
 
     async def remove_bot(
         self,
