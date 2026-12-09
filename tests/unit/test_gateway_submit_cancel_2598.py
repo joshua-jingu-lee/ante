@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -14,12 +17,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ante.bot import BotStatus
+from ante.broker import business_date_kst
 from ante.broker.exceptions import APIError
 from ante.core import Database
-from ante.eventbus import EventBus
+from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import (
     BotStoppedEvent,
     NotificationEvent,
+    OrderCancelEvent,
     OrderFailedEvent,
     OrderRequestEvent,
     OrderSubmittedEvent,
@@ -31,7 +36,7 @@ from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from ante.strategy import Strategy, StrategyMeta
 from ante.strategy.base import Signal
-from ante.trade.order_tracker import OrderTracker
+from ante.trade.order_tracker import OrderTracker, _business_date_kst
 from ante.treasury import Treasury
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_bot_stop_cancels_orders import ACCT, BOT, Rig
@@ -49,6 +54,7 @@ class HoldingBroker:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.cancels: list[str] = []
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
@@ -59,6 +65,7 @@ class HoldingBroker:
         return "BRK-1"
 
     async def cancel_order(self, broker_order_id: str) -> bool:
+        self.cancels.append(broker_order_id)
         return True
 
 
@@ -106,8 +113,20 @@ class Chain:
         self.broker = HoldingBroker()
         self.tracker = OrderTracker(db=db)
         self.seen = Collector(self.bus)
+        self.submitted: list[OrderSubmittedEvent] = []
+        self.late: list[OrderSubmittedEvent] = []
+        self.bus.use(self._capture)
+        self.bus.subscribe(OrderSubmittedEvent, self._late, priority=0)
 
-    async def setup(self) -> None:
+    def _capture(self, event: object) -> None:
+        if isinstance(event, OrderSubmittedEvent):
+            self.submitted.append(event)
+
+    async def _late(self, event: object) -> None:
+        assert isinstance(event, OrderSubmittedEvent)
+        self.late.append(event)
+
+    async def setup(self, *, with_tracker: bool = True) -> None:
         await self.tracker.initialize()
         _subscribe_order_tracker(self.bus, self.tracker)
         self.treasury = Treasury(
@@ -124,7 +143,7 @@ class Chain:
             account_service=_account_service(self.broker),
             eventbus=self.bus,
             rate_config=RateLimitConfig(max_requests=100, window_seconds=60),
-            order_tracker=self.tracker,
+            order_tracker=self.tracker if with_tracker else None,
             runtime_readiness=ready_registry(ACCT),
         )
         self.gateway.start()
@@ -235,41 +254,296 @@ async def test_cancel_before_submit_call_emits_nothing(db: Database) -> None:
     assert c.budget() == (BUDGET, 0.0)
 
 
-@pytest.mark.parametrize(
-    ("priority", "tracked"),
-    [(10, False), (1, True)],
-    ids=["before-tracker", "after-tracker"],
-)
-async def test_cancel_after_response_is_unchanged(
-    chain: Chain, priority: int, tracked: bool
+# ── 증권사 응답을 받은 뒤의 취소 (#3406) ─────────────────────────
+
+
+def _row_values(record: Any) -> tuple[Any, ...]:
+    return (
+        record.order_id,
+        record.account_id,
+        record.bot_id,
+        record.strategy_id,
+        record.broker_order_id,
+        record.symbol,
+        record.side,
+        record.order_type,
+        record.ordered_qty,
+        record.order_price,
+        record.exchange,
+        record.submitted_date,
+        record.status,
+        record.recorded_filled_qty,
+    )
+
+
+async def _tracker_rows(db: Database) -> int:
+    row = await db.fetch_one("SELECT COUNT(*) AS n FROM order_tracker")
+    assert row is not None
+    return int(row["n"])
+
+
+def _spy_open_submitted(tracker: OrderTracker) -> list[OrderSubmittedEvent]:
+    seen: list[OrderSubmittedEvent] = []
+    original = tracker.open_submitted
+
+    async def _spy(event: OrderSubmittedEvent) -> None:
+        seen.append(event)
+        await original(event)
+
+    tracker.open_submitted = _spy  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.fixture
+async def normal_row(tmp_path: Path) -> tuple[Any, ...]:
+    """끊김 없는 정상 경로가 남기는 추적 기록의 값."""
+    database = Database(str(tmp_path / "normal.db"))
+    await database.connect()
+    try:
+        c = Chain(database)
+        await c.setup()
+        c.broker.release.set()
+        await c.bus.publish(c.validated())
+        record = await c.tracker.get("ord-1")
+        assert record is not None
+        assert record.submitted_at == c.submitted[0].timestamp.isoformat()
+        return _row_values(record)
+    finally:
+        await asyncio.wait_for(database.close(), timeout=5.0)
+
+
+class Cut:
+    """제출 이벤트의 처리 안의 한 지점에서 멈춰 세우는 장치."""
+
+    def __init__(self, chain: Chain, point: str) -> None:
+        self.chain = chain
+        self.point = point
+        self.reached = asyncio.Event()
+        self.lock = chain.db._write_lock
+        self.holds_lock = point in ("history", "tracker")
+
+    async def install(self) -> None:
+        c = self.chain
+        if self.point == "history":
+            store = EventHistoryStore(db=c.db)
+            await store.initialize()
+
+            async def _record(event: object) -> None:
+                if isinstance(event, OrderSubmittedEvent):
+                    self.reached.set()
+                await store.record(event)  # type: ignore[arg-type]
+
+            c.bus.use(_record)
+        elif self.point == "tracker":
+            original = c.tracker.open
+
+            async def _open(**kwargs: Any) -> None:
+                self.reached.set()
+                await original(**kwargs)
+
+            c.tracker.open = _open  # type: ignore[method-assign]
+        else:
+            priority = {"before-tracker": 10, "after-tracker": 1}[self.point]
+
+            async def _block(event: object) -> None:
+                self.reached.set()
+                await asyncio.Event().wait()
+
+            c.bus.subscribe(OrderSubmittedEvent, _block, priority=priority)
+
+    async def run_and_cut(self) -> asyncio.Task[Any]:
+        c = self.chain
+        task = asyncio.create_task(c.bus.publish(c.validated()))
+        await _until(c.broker.entered)
+        if self.holds_lock:
+            await self.lock.acquire()
+        c.broker.release.set()
+        await _until(self.reached)
+        if self.holds_lock:
+            assert len(self.lock._waiters or ()) == 1
+        task.cancel()
+        if self.holds_lock:
+            self.lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5.0)
+        assert task.cancelled()
+        return task
+
+
+CUT_POINTS = ["history", "tracker", "before-tracker", "after-tracker"]
+
+
+@pytest.mark.parametrize("point", CUT_POINTS)
+async def test_cancel_after_response_keeps_tracked_order(
+    chain: Chain, normal_row: tuple[Any, ...], point: str
 ) -> None:
-    hold = asyncio.Event()
-    held = asyncio.Event()
+    """응답을 받은 뒤 어느 지점에서 끊겨도 추적 기록이 한 행 남고 취소는 올라간다."""
+    calls = _spy_open_submitted(chain.tracker)
+    cut = Cut(chain, point)
+    await cut.install()
 
-    async def _block(event: object) -> None:
-        held.set()
-        await hold.wait()
-
-    chain.bus.subscribe(OrderSubmittedEvent, _block, priority=priority)
-    chain.broker.release.set()
-    task = asyncio.create_task(chain.bus.publish(chain.validated()))
-    await _until(held)
-
-    await _cancelled(task)
+    await cut.run_and_cut()
 
     assert len(chain.broker.calls) == 1
     assert chain.seen.failed == []
     assert chain.seen.notes == []
+    assert chain.late == []
+    assert len(chain.submitted) == 1
+    event = chain.submitted[0]
+    assert all(call is event for call in calls)
+    subscriber_ran = point in ("tracker", "after-tracker")
+    assert len(calls) == (2 if subscriber_ran else 1)
+    assert await _tracker_rows(chain.db) == 1
     record = await chain.tracker.get("ord-1")
-    assert (record is not None) is tracked
+    assert record is not None
+    assert _row_values(record) == normal_row
+    assert record.submitted_at == event.timestamp.isoformat()
+    assert [
+        r.order_id for r in chain.tracker.get_open_orders_for_bot_sync(ACCT, BOT)
+    ] == ["ord-1"]
+    reserved = chain.budget()[1]
+    assert reserved > 0
 
     await chain.stopped()
 
-    if tracked:
-        assert record is not None and record.status == "open"
-        assert chain.budget()[1] > 0
+    assert chain.budget()[1] == reserved
+    await chain.bus.publish(
+        OrderCancelEvent(
+            account_id=ACCT,
+            order_id="ord-1",
+            bot_id=BOT,
+            strategy_id="s1",
+            reason="bot_stopped",
+        )
+    )
+
+    assert chain.broker.cancels == ["BRK-1"]
+    assert chain.budget() == (BUDGET, 0.0)
+    assert chain.treasury.get_reservations(BOT) == {}
+    record = await chain.tracker.get("ord-1")
+    assert record is not None and record.status == "cancelled"
+
+
+async def test_subscriber_records_through_open_submitted(chain: Chain) -> None:
+    """정상 경로의 추적 기록은 발행된 이벤트 객체로 공개 메서드를 한 번 부른다."""
+    calls = _spy_open_submitted(chain.tracker)
+    chain.broker.release.set()
+
+    await chain.bus.publish(chain.validated())
+
+    assert len(chain.submitted) == 1
+    assert len(calls) == 1 and calls[0] is chain.submitted[0]
+    assert len(chain.late) == 1
+    assert await _tracker_rows(chain.db) == 1
+
+
+@pytest.mark.parametrize("change", ["partial-fill", "terminal"])
+async def test_recording_again_keeps_changed_row(chain: Chain, change: str) -> None:
+    """끊긴 사이에 바뀐 추적 기록은 다시 부른 기록이 되돌리지 않는다."""
+    cut = Cut(chain, "after-tracker")
+    await cut.install()
+    task = asyncio.create_task(chain.bus.publish(chain.validated()))
+    await _until(chain.broker.entered)
+    chain.broker.release.set()
+    await _until(cut.reached)
+    if change == "partial-fill":
+        async with chain.db.transaction():
+            await chain.tracker.record_fill("ord-1", 4.0, PRICE)
     else:
-        assert chain.budget() == (BUDGET, 0.0)
+        await chain.tracker.mark_terminal("ord-1", "cancelled")
+    before = await chain.tracker.get("ord-1")
+    assert before is not None
+
+    await _cancelled(task)
+
+    after = await chain.tracker.get("ord-1")
+    assert after is not None
+    assert (after.status, after.recorded_filled_qty, after.avg_fill_price) == (
+        before.status,
+        before.recorded_filled_qty,
+        before.avg_fill_price,
+    )
+    assert await _tracker_rows(chain.db) == 1
+    open_ids = [
+        r.order_id for r in chain.tracker.get_open_orders_for_bot_sync(ACCT, BOT)
+    ]
+    assert open_ids == ([] if change == "terminal" else ["ord-1"])
+
+
+async def test_cancel_after_response_without_tracker_is_unchanged(
+    db: Database,
+) -> None:
+    """추적기를 받지 않은 게이트웨이는 지금처럼 취소만 올린다."""
+    c = Chain(db)
+    await c.setup(with_tracker=False)
+    calls = _spy_open_submitted(c.tracker)
+    cut = Cut(c, "before-tracker")
+    await cut.install()
+
+    await cut.run_and_cut()
+
+    assert calls == []
+    assert await c.tracker.get("ord-1") is None
+    assert c.seen.failed == []
+    assert c.seen.notes == []
+
+    await c.stopped()
+
+    assert c.budget() == (BUDGET, 0.0)
+
+
+async def test_second_cancel_while_recording_still_cancels(chain: Chain) -> None:
+    """기록 도중에 한 번 더 취소되어도 처리는 취소로 끝나고 실패 이벤트가 없다."""
+    lock = chain.db._write_lock
+    recording = asyncio.Event()
+    original = chain.tracker.open_submitted
+
+    async def _open_submitted(event: OrderSubmittedEvent) -> None:
+        recording.set()
+        await original(event)
+
+    chain.tracker.open_submitted = _open_submitted  # type: ignore[method-assign]
+    cut = Cut(chain, "before-tracker")
+    await cut.install()
+    task = asyncio.create_task(chain.bus.publish(chain.validated()))
+    await _until(chain.broker.entered)
+    await lock.acquire()
+    chain.broker.release.set()
+    await _until(cut.reached)
+    task.cancel()
+    await _until(recording)
+    assert len(lock._waiters or ()) == 1
+    task.cancel()
+    lock.release()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5.0)
+
+    assert task.cancelled()
+    assert chain.seen.failed == []
+    assert chain.seen.notes == []
+
+
+async def test_recording_error_still_reraises_cancel(
+    chain: Chain, caplog: pytest.LogCaptureFixture
+) -> None:
+    """추적 기록이 오류로 끝나도 원래의 취소가 올라간다."""
+
+    async def _broken(event: OrderSubmittedEvent) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    cut = Cut(chain, "before-tracker")
+    await cut.install()
+    chain.tracker.open_submitted = _broken  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.ERROR, logger="ante.gateway.gateway"):
+        await cut.run_and_cut()
+
+    assert chain.seen.failed == []
+    assert chain.seen.notes == []
+    assert any(
+        "ord-1" in r.getMessage() and r.levelno >= logging.ERROR for r in caplog.records
+    )
 
 
 async def test_second_cancel_while_reporting_still_cancels(chain: Chain) -> None:
@@ -469,3 +743,48 @@ async def test_shutdown_during_submit_sends_directly(bot_chain: BotChain) -> Non
     assert sent[0].splitlines()[-1] == f"사유: `{CANCEL_REASON}`"
     assert len(bot_chain.seen.failed) == 1
     assert bot_chain.budget() == (BUDGET, 0.0)
+
+
+async def test_bot_stop_after_response_cancels_tracked_order(
+    bot_chain: BotChain,
+) -> None:
+    """응답을 받은 뒤 정지된 주문은 정지의 정리가 찾아 증권사에 취소를 요청한다."""
+    held = asyncio.Event()
+
+    async def _block(event: object) -> None:
+        held.set()
+        await asyncio.Event().wait()
+
+    bot_chain.rig.bus.subscribe(OrderSubmittedEvent, _block, priority=10)
+    bot = await bot_chain.running()
+    bot_chain.broker.release.set()
+    await _until(held)
+    task = bot._task
+
+    cleanup = await asyncio.wait_for(bot_chain.rig.manager.stop_bot(BOT), timeout=5.0)
+
+    assert bot.status == BotStatus.STOPPED
+    assert task is not None and task.cancelled()
+    assert len(bot_chain.broker.calls) == 1
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    assert bot_chain.broker.cancels == ["BRK-1"]
+    assert bot_chain.seen.failed == []
+    assert bot_chain.seen.notes == []
+    assert bot_chain.budget() == (BUDGET, 0.0)
+    assert bot_chain.treasury.get_reservations(BOT) == {}
+    orders = await bot_chain.rig.tracker.get_open_orders(ACCT)
+    assert orders == []
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(2026, 12, 9, 14, 59, 59, tzinfo=UTC),
+        datetime(2026, 12, 9, 15, 0, 0, tzinfo=UTC),
+        datetime(2026, 12, 31, 23, 30, 0, tzinfo=UTC),
+    ],
+)
+def test_tracker_business_date_matches_broker(moment: datetime) -> None:
+    """추적 기록의 제출일은 증권사 모듈의 KST 영업일과 같은 값이다."""
+    assert _business_date_kst(moment) == business_date_kst(moment)
