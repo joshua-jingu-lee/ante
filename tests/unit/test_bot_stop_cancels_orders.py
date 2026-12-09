@@ -2368,6 +2368,7 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
 
     assert ("deleted", BotStatus.STOPPING) in channels.closed
     assert sorted(rig.broker.calls) == [f"bk-{i}" for i in ids]
+    assert [e.reason for e in rig.events("cancel")] == ["bot_stopped"] * 3
     for order_id in ids:
         assert await rig.status(order_id) == "cancelled"
     assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
