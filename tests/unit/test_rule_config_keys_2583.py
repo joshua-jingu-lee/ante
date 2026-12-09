@@ -481,7 +481,31 @@ def test_cli_empty_params_json_is_rejected_without_saving(tmp_path: Path) -> Non
     assert _history_count_cli(db_path) == history
 
     assert _cli(config_dir).exit_code == 0
+    assert _stored_cli(db_path) == before
     assert _cli(config_dir, "--params-json", "{}").exit_code == 0
+    assert _stored_cli(db_path) == before
+
+
+def test_cli_empty_params_json_with_param_is_rejected_without_saving(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "config"
+    db_path = _seed_cli(config_dir)
+    ok = _cli(config_dir, "--param", "max_daily_loss_percent=0.01")
+    assert ok.exit_code == 0, ok.output
+    before = _stored_cli(db_path)
+    history = _history_count_cli(db_path)
+
+    result = _cli(
+        config_dir, "--params-json", "", "--param", "max_daily_loss_percent=0.03"
+    )
+
+    assert _stored_cli(db_path) == before
+    assert _history_count_cli(db_path) == history
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.output)
+    assert payload["code"] == "VALIDATION_ERROR"
+    assert payload["message"] == "--params-json 값은 JSON object여야 합니다"
 
 
 async def _dispatch(world: _World, args: dict[str, Any]) -> dict[str, Any]:
