@@ -43,11 +43,15 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
+from ante.audit import AuditLogger
+from ante.bot import BotManager
+from ante.bot.config import BotStatus
 from ante.bot.exceptions import (
     BotAccountCredentialsNotConfigured,
     BotAlreadyExistsError,
@@ -59,12 +63,22 @@ from ante.bot.exceptions import (
 )
 from ante.cli.main import cli
 from ante.contracts import ipc_error_payload
+from ante.contracts.helpers import error_spec_for_exception
 from ante.contracts.ipc_client_errors import IPCRemoteError
+from ante.core import Database
 from ante.core.registry import ServiceRegistry
+from ante.eventbus import EventBus
 from ante.ipc.client import IPCClient
-from ante.ipc.registry import CommandRegistry, register_all_handlers
-from ante.ipc.server import IPCServer
+from ante.ipc.registry import (
+    CommandRegistry,
+    _handle_bot_create,
+    register_all_handlers,
+)
+from ante.ipc.requests import BotCreateRequest
+from ante.ipc.server import IPCServer, IPCServerState
 from ante.member.models import Member, MemberRole, MemberType
+from ante.strategy.exceptions import StrategyNotFoundError
+from ante.strategy.registry import StrategyRegistry
 
 _MOCK_MASTER = Member(
     member_id="test-master",
@@ -549,3 +563,167 @@ class TestBotImmutableFieldEquivalence:
             assert response["error"]["code"] == "BOT_IMMUTABLE_FIELD"
         finally:
             await server.stop()
+
+
+# ── (8) StrategyNotFoundError ↔ STRATEGY_NOT_FOUND (create / update) ────────
+
+
+class TestBotStrategyNotFoundEquivalence:
+    """없는 전략 ID는 create·update 양쪽에서 ``STRATEGY_NOT_FOUND`` (#3440).
+
+    IPC path: 임시 DB 의 실제 ``StrategyRegistry``·``AuditLogger``·``BotManager``
+    와 실제 핸들러를 ``IPCServer._dispatch`` 로 부른다. ``bot.create`` 의 메시지는
+    핸들러의 문구 그대로이고, 봇과 감사 기록은 남지 않는다.
+    """
+
+    @staticmethod
+    async def _real_services(db: Database) -> tuple[IPCServer, BotManager]:
+        strategy_registry = StrategyRegistry(db)
+        await strategy_registry.initialize()
+        audit_logger = AuditLogger(db)
+        await audit_logger.initialize()
+        bot_manager = BotManager(eventbus=EventBus(), db=db)
+        await bot_manager.initialize()
+        services = ServiceRegistry(
+            account=MagicMock(),
+            bot_manager=bot_manager,
+            treasury_manager=MagicMock(),
+            dynamic_config=MagicMock(),
+            approval=MagicMock(),
+            reconciler=MagicMock(),
+            eventbus=MagicMock(),
+            member_service=MagicMock(),
+            strategy_registry=strategy_registry,
+            audit_logger=audit_logger,
+        )
+        cmd_registry = CommandRegistry()
+        register_all_handlers(cmd_registry)
+        server = IPCServer("/tmp/unused-3440.sock", services, cmd_registry)
+        server._state = IPCServerState.RUNNING
+        return server, bot_manager
+
+    @staticmethod
+    async def _row_counts(db: Database) -> tuple[int, int]:
+        bots = await db.fetch_one("SELECT COUNT(*) AS n FROM bots")
+        audits = await db.fetch_one("SELECT COUNT(*) AS n FROM audit_log")
+        assert bots is not None and audits is not None
+        return bots["n"], audits["n"]
+
+    @pytest.mark.asyncio
+    async def test_create_and_update_reject_unknown_strategy_alike(
+        self, tmp_path: Path
+    ) -> None:
+        db = Database(str(tmp_path / "ante.db"))
+        await db.connect()
+        try:
+            server, bot_manager = await self._real_services(db)
+            create = await server._dispatch(
+                {
+                    "id": "req-1",
+                    "command": "bot.create",
+                    "args": {
+                        "account_id": "acc1",
+                        "strategy_id": "nope",
+                        "name": "test",
+                        "bot_id": "bot-new",
+                    },
+                    "actor": "tester",
+                }
+            )
+            assert create == {
+                "id": "req-1",
+                "status": "error",
+                "error": {
+                    "code": "STRATEGY_NOT_FOUND",
+                    "message": "전략을 찾을 수 없습니다: nope",
+                },
+            }
+            assert bot_manager.get_bot("bot-new") is None
+
+            bot_manager._bots["bot-1"] = SimpleNamespace(  # type: ignore[assignment]
+                bot_id="bot-1",
+                status=BotStatus.STOPPED,
+                config=SimpleNamespace(account_id="acc1", strategy_id="old"),
+            )
+            update = await server._dispatch(
+                {
+                    "id": "req-2",
+                    "command": "bot.update",
+                    "args": {"bot_id": "bot-1", "updates": {"strategy_id": "nope"}},
+                    "actor": "tester",
+                }
+            )
+            assert update["status"] == "error"
+            assert update["error"]["code"] == "STRATEGY_NOT_FOUND"
+
+            assert await self._row_counts(db) == (0, 0)
+        finally:
+            await db.close()
+
+    @pytest.mark.asyncio
+    async def test_handler_error_is_not_found_category(self, tmp_path: Path) -> None:
+        db = Database(str(tmp_path / "ante.db"))
+        await db.connect()
+        try:
+            server, _ = await self._real_services(db)
+            with pytest.raises(StrategyNotFoundError) as excinfo:
+                await _handle_bot_create(
+                    server._service_registry,
+                    BotCreateRequest(strategy_id="nope", account_id="acc1"),
+                    "tester",
+                )
+            spec = error_spec_for_exception(excinfo.value)
+            assert (spec.code, spec.category, spec.exit_code) == (
+                "STRATEGY_NOT_FOUND",
+                "not_found",
+                1,
+            )
+            assert ipc_error_payload(excinfo.value) == {
+                "code": "STRATEGY_NOT_FOUND",
+                "message": "전략을 찾을 수 없습니다: nope",
+            }
+        finally:
+            await db.close()
+
+    @pytest.mark.parametrize(
+        ("fmt", "expected"),
+        [
+            ("json", None),
+            ("text", "Error: STRATEGY_NOT_FOUND: 전략을 찾을 수 없습니다: s-x"),
+        ],
+    )
+    def test_cli_create_surfaces_strategy_not_found(
+        self, runner: CliRunner, fmt: str, expected: str | None
+    ) -> None:
+        click_exc = _make_click_exc(
+            "STRATEGY_NOT_FOUND", "전략을 찾을 수 없습니다: s-x"
+        )
+
+        async def _raise(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            raise click_exc
+
+        with patch("ante.cli.commands.ipc_helpers.ipc_send", new=_raise):
+            result = runner.invoke(
+                cli,
+                [
+                    "--format",
+                    fmt,
+                    "bot",
+                    "create",
+                    "--name",
+                    "test",
+                    "--strategy",
+                    "s-x",
+                    "--account",
+                    "acc1",
+                ],
+            )
+
+        assert result.exit_code == 1, result.output
+        if expected is None:
+            payload = _cli_envelope_payload(result.output)
+            assert payload["status"] == "error"
+            assert payload["code"] == "STRATEGY_NOT_FOUND"
+            assert payload["message"] == "전략을 찾을 수 없습니다: s-x"
+        else:
+            assert expected in result.output
