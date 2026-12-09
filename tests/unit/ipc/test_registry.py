@@ -282,6 +282,7 @@ class TestHandleBotCreate:
                 svc,
                 BotCreateRequest(
                     strategy_id="strat-1",
+                    bot_id="new-bot",
                     name="테스트봇",
                     account_id="acct-1",
                     interval_seconds=30,
@@ -330,7 +331,9 @@ class TestHandleBotCreate:
         with pytest.raises(StrategyNotFoundError) as excinfo:
             await _handle_bot_create(
                 svc,
-                BotCreateRequest(strategy_id="nonexistent", account_id="acct-1"),
+                BotCreateRequest(
+                    strategy_id="nonexistent", account_id="acct-1", bot_id="bot-1"
+                ),
                 "cli-user",
             )
         assert type(excinfo.value) is StrategyNotFoundError

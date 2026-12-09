@@ -51,7 +51,7 @@ from click.testing import CliRunner
 
 from ante.audit import AuditLogger
 from ante.bot import BotManager
-from ante.bot.config import BotStatus
+from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import (
     BotAccountCredentialsNotConfigured,
     BotAlreadyExistsError,
@@ -77,7 +77,7 @@ from ante.ipc.registry import (
 from ante.ipc.requests import BotCreateRequest
 from ante.ipc.server import IPCServer, IPCServerState
 from ante.member.models import Member, MemberRole, MemberType
-from ante.strategy.exceptions import StrategyNotFoundError
+from ante.strategy.exceptions import StrategyLoadError, StrategyNotFoundError
 from ante.strategy.registry import StrategyRegistry
 
 _MOCK_MASTER = Member(
@@ -669,7 +669,9 @@ class TestBotStrategyNotFoundEquivalence:
             with pytest.raises(StrategyNotFoundError) as excinfo:
                 await _handle_bot_create(
                     server._service_registry,
-                    BotCreateRequest(strategy_id="nope", account_id="acc1"),
+                    BotCreateRequest(
+                        strategy_id="nope", account_id="acc1", bot_id="bot-new"
+                    ),
                     "tester",
                 )
             spec = error_spec_for_exception(excinfo.value)
@@ -727,3 +729,175 @@ class TestBotStrategyNotFoundEquivalence:
             assert payload["message"] == "전략을 찾을 수 없습니다: s-x"
         else:
             assert expected in result.output
+
+
+# ── (9) bot.create 는 전략보다 봇 ID 를 먼저 검사한다 (#3450) ────────────────
+
+
+def _bot_id_message(bot_id: str) -> str:
+    return (
+        f"(ipc.bot.create) bot_id 형식이 올바르지 않습니다: {bot_id!r}. "
+        "영문, 숫자, 밑줄, 하이픈만 허용하며 3~30자여야 합니다."
+    )
+
+
+class _CreateScene:
+    """실제 ``register_all_handlers``·``IPCServer._dispatch`` 위의 ``bot.create``.
+
+    전략 레지스트리·봇 관리자·감사 기록기는 호출을 기록하는 대역이다. 대역의
+    ``create_bot`` 은 실제 ``BotManager.create_bot`` 의 첫 줄과 같은 검사를 부른다.
+    """
+
+    def __init__(self, strategy: str, *, duplicate: bool = False) -> None:
+        self.strategy_registry = MagicMock()
+        self.strategy_registry.get = AsyncMock(
+            return_value=None
+            if strategy == "missing"
+            else SimpleNamespace(filepath="/tmp/_fake_strategy_3450.py")
+        )
+        self.load = MagicMock(return_value=MagicMock())
+        if strategy == "load_error":
+            self.load.side_effect = StrategyLoadError("Cannot load module: x")
+
+        async def _create_bot(config, strategy_cls, source_path):  # noqa: ANN001, ANN202
+            validate_new_bot_id(config.bot_id, context="BotManager.create_bot")
+            if duplicate:
+                raise BotAlreadyExistsError(f"Bot already exists: {config.bot_id}")
+            return SimpleNamespace(bot_id=config.bot_id)
+
+        self.bot_manager = MagicMock()
+        self.bot_manager.create_bot = AsyncMock(side_effect=_create_bot)
+        self.audit_logger = MagicMock()
+        self.audit_logger.log = AsyncMock(return_value=None)
+        services = ServiceRegistry(
+            account=MagicMock(),
+            bot_manager=self.bot_manager,
+            treasury_manager=MagicMock(),
+            dynamic_config=MagicMock(),
+            approval=MagicMock(),
+            reconciler=MagicMock(),
+            eventbus=MagicMock(),
+            member_service=MagicMock(),
+            strategy_registry=self.strategy_registry,
+            audit_logger=self.audit_logger,
+        )
+        cmd_registry = CommandRegistry()
+        register_all_handlers(cmd_registry)
+        self.server = IPCServer("/tmp/unused-3450.sock", services, cmd_registry)
+        self.server._state = IPCServerState.RUNNING
+
+    async def send(self, args: dict) -> dict:
+        with patch("ante.strategy.loader.StrategyLoader.load", new=self.load):
+            return await self.server._dispatch(
+                {
+                    "id": "req-1",
+                    "command": "bot.create",
+                    "args": args,
+                    "actor": "tester",
+                }
+            )
+
+
+_BASE_CREATE_ARGS = {"account_id": "acc1", "strategy_id": "s1", "name": "test"}
+
+
+class TestBotCreateChecksBotIdFirst:
+    """봇 ID 가 없거나 형식을 어긴 ``bot.create`` 는 전략과 무관하게
+    ``VALIDATION_ERROR`` 이고 전략을 조회·적재하지 않는다(#3450). 봇 ID 가 맞는
+    요청의 결과와 감사 기록은 그대로다.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("strategy", ["missing", "load_error", "present"])
+    @pytest.mark.parametrize("bot_id", [None, "", "!!", "ab", "a" * 31])
+    async def test_bad_bot_id_is_validation_error_before_strategy(
+        self, strategy: str, bot_id: str | None
+    ) -> None:
+        scene = _CreateScene(strategy)
+        args = dict(_BASE_CREATE_ARGS)
+        if bot_id is not None:
+            args["bot_id"] = bot_id
+        response = await scene.send(args)
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _bot_id_message(bot_id or ""),
+            },
+        }
+        scene.strategy_registry.get.assert_not_awaited()
+        scene.load.assert_not_called()
+        scene.bot_manager.create_bot.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_valid_bot_id_succeeds_and_audits(self) -> None:
+        scene = _CreateScene("present")
+        response = await scene.send({**_BASE_CREATE_ARGS, "bot_id": "bot-ok"})
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot_id": "bot-ok"},
+        }
+        scene.strategy_registry.get.assert_awaited_once_with("s1")
+        scene.load.assert_called_once_with(Path("/tmp/_fake_strategy_3450.py"))
+        scene.bot_manager.create_bot.assert_awaited_once()
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.create",
+            resource="bot:bot-ok",
+            detail="",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("strategy", "duplicate", "code", "message", "loads", "creates"),
+        [
+            (
+                "missing",
+                False,
+                "STRATEGY_NOT_FOUND",
+                "전략을 찾을 수 없습니다: s1",
+                0,
+                0,
+            ),
+            (
+                "load_error",
+                False,
+                "STRATEGY_LOAD_ERROR",
+                "Cannot load module: x",
+                1,
+                0,
+            ),
+            (
+                "present",
+                True,
+                "BOT_ALREADY_EXISTS",
+                "Bot already exists: bot-ok",
+                1,
+                1,
+            ),
+        ],
+    )
+    async def test_valid_bot_id_keeps_existing_errors(
+        self,
+        strategy: str,
+        duplicate: bool,
+        code: str,
+        message: str,
+        loads: int,
+        creates: int,
+    ) -> None:
+        scene = _CreateScene(strategy, duplicate=duplicate)
+        response = await scene.send({**_BASE_CREATE_ARGS, "bot_id": "bot-ok"})
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {"code": code, "message": message},
+        }
+        scene.strategy_registry.get.assert_awaited_once_with("s1")
+        assert scene.load.call_count == loads
+        assert scene.bot_manager.create_bot.await_count == creates
+        scene.audit_logger.log.assert_not_awaited()
