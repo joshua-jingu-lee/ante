@@ -5,7 +5,18 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 from pydantic_core import PydanticCustomError
 
-from ante.bot.config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
+from ante.bot.config import (
+    MAX_INTERVAL_SECONDS,
+    MAX_MAX_RESTART_ATTEMPTS,
+    MAX_MAX_SIGNALS_PER_STEP,
+    MAX_RESTART_COOLDOWN_SECONDS,
+    MAX_STEP_TIMEOUT_SECONDS,
+    MIN_INTERVAL_SECONDS,
+    MIN_MAX_RESTART_ATTEMPTS,
+    MIN_MAX_SIGNALS_PER_STEP,
+    MIN_RESTART_COOLDOWN_SECONDS,
+    MIN_STEP_TIMEOUT_SECONDS,
+)
 from ante.core.account_id import is_invalid_account_id
 from ante.core.time import InvalidIsoDateError, iso_to_kis_date
 
@@ -215,13 +226,23 @@ class BotStopRequest(IPCRequest):
 class BotUpdateFields(IPCRequest):
     name: str | None = None
     strategy_id: str | None = None
-    interval_seconds: int | None = None
+    interval_seconds: int | None = Field(
+        default=None, ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS
+    )
     budget: float | None = Field(default=None, gt=0)
     auto_restart: bool | None = None
-    max_restart_attempts: int | None = None
-    restart_cooldown_seconds: int | None = None
-    step_timeout_seconds: int | None = None
-    max_signals_per_step: int | None = None
+    max_restart_attempts: int | None = Field(
+        default=None, ge=MIN_MAX_RESTART_ATTEMPTS, le=MAX_MAX_RESTART_ATTEMPTS
+    )
+    restart_cooldown_seconds: int | None = Field(
+        default=None, ge=MIN_RESTART_COOLDOWN_SECONDS, le=MAX_RESTART_COOLDOWN_SECONDS
+    )
+    step_timeout_seconds: int | None = Field(
+        default=None, ge=MIN_STEP_TIMEOUT_SECONDS, le=MAX_STEP_TIMEOUT_SECONDS
+    )
+    max_signals_per_step: int | None = Field(
+        default=None, ge=MIN_MAX_SIGNALS_PER_STEP, le=MAX_MAX_SIGNALS_PER_STEP
+    )
     account_id: str | None = None
 
 
