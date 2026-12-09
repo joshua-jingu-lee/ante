@@ -169,8 +169,7 @@ invalid ``account_id`` 에 ``VALIDATION_ERROR`` 재사용이 불가능하다는
 
 ## account-scoped CLI inventory 결정표 (SSOT — #1623/#1633)
 
-이 표는 6개 CLI command 파일( ``account`` / ``bot`` / ``broker`` /
-``rule`` / ``strategy`` / ``treasury`` )에서 ``account_id`` 를 입력받는
+이 표는 ``ante`` CLI 명령 트리( ``src/ante/cli/commands/`` )에서 ``account_id`` 를 입력받는
 **모든 Click 입력 표면** ( ``@click.argument("account_id")`` positional
 + account 관련 ``@click.option`` )의 전수 inventory이자 #1623 split
 분류 SSOT다. 표 본체는 본 문서에 고정하며,
@@ -271,16 +270,26 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 | `ante bot create --account <account_id>` | option | `VALIDATION_ERROR` | match | **IPC 요청 모델의 계좌 ID 필드** (#2683) |
 | `ante treasury snapshot --account <account_id>` | option | `VALIDATION_ERROR` | match | **B — #1635** (`treasury status` (`src/ante/cli/commands/treasury.py:64`) 와 **동일** `_create_treasury(account_id)` construction-lifecycle 경로 — snapshot 콜백 `src/ante/cli/commands/treasury.py:229` 가 `t, db = await _create_treasury(account_id)` 로, status 콜백 `:69` 와 동일 `_create_treasury`→`require_account_id` (`:37`) 경계를 공유하는 **구조**. ∴ B(#1635) construction-lifecycle 범위 (mutating IPC E 아님). 목표=`VALIDATION_ERROR`, 정렬·산출 확정은 #1635 probe 책임) |
 | `ante strategy performance <name> --account-id <account_id>` | option | `VALIDATION_ERROR` | match | **read-family — #1657 (비-#1623-probe)** (읽기 표면 — `strategy_performance` CLI 콜백 (`src/ante/cli/commands/strategy.py`) 자체가 `account_id` 를 처리 (`account_id is None` → `STRATEGY_MISSING_REQUIRED_ACCOUNT`) 하고 `PerformanceTracker` + 자체 `SELECT 1 FROM accounts` 단건 read 를 수행하는 **구조**. `_create_treasury`/`_create_rule_engine` construction(B) 도, broker/non-broker mutating IPC dispatch(C/E) 도 아니며, #1623-probe(`account info`/`bot list`) 비동형 → mutating IPC E 와 구분되는 **read-family**. 목표=`VALIDATION_ERROR`, 정렬·산출 확정은 #1657 책임) |
+| `ante rule update <rule_type> --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante treasury set-balance <amount> --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante treasury transactions --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante treasury budgets --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante treasury portfolio value --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante treasury portfolio history --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #1718 표면) |
+| `ante strategy summary <strategy_id> --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #2817 표면) |
+| `ante trade list --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #2817 표면) |
+| `ante report performance --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #2817 표면) |
 
-> row-count 동치 검증 (정적): 위 표 결정 row 21개 = code 표면
-> 21개( 등재 상태 ``match`` ; ``spec-only`` 0 / ``code-only`` 0).
-> enumerate된 unique CLI command path 수 21개와 동치(누락 0).
-> ``treasury snapshot`` · ``strategy performance`` 포함. **이 동치는
+> row-count 동치 검증 (정적): 위 표 결정 row 31개 = code 표면
+> 31개( 등재 상태 ``match`` ; ``spec-only`` 0 / ``code-only`` 0).
+> enumerate된 unique CLI command path 수 31개와 동치(누락 0).
+> ``treasury snapshot`` · ``strategy performance`` 포함.
+> #2412( ``broker order-history`` )와 #3420(9행)으로 31. **이 동치는
 > Click decorator 산출 목록 vs 03-commands 기재의 정적 비교만으로
 > 검증하며, 런타임 trace 와 무관하다.**
 >
-> match/spec-only/code-only 집계( **정적** ): ``match`` 21 /
-> ``spec-only`` 0 / ``code-only`` 0. ``rule list`` · ``rule info``
+> match/spec-only/code-only 집계( **정적** ): 위와 같다(
+> ``spec-only`` 0 / ``code-only`` 0 ). ``rule list`` · ``rule info``
 > 는 코드 ( ``src/ante/cli/commands/rule.py:93``/``:189`` 의
 > ``@click.option("--account","account_id",required=True)`` )에는
 > 존재하나 03-commands.md rule 섹션·offline 명령 표에는 미기재였으므로
@@ -295,8 +304,9 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 > 이후 #1659 가 ``broker health`` / ``broker price`` spec-only 2행을
 > 결정표에서 제거(코드·스펙 모두 부재로 확정 — 아래 [Resolved
 > (#1659)](#resolved-1659--broker-healthprice-분류-종결) 참조)하여
-> 현재형 정적 동치는 **21/21/0**( 결정 row 21 = code 표면 21,
-> ``spec-only`` 0 / ``code-only`` 0 )이다. ``rule`` 행의
+> 그 시점 정적 동치는 **21/21/0**( 결정 row 21 = code 표면 21,
+> ``spec-only`` 0 / ``code-only`` 0 )이었다(지금의 수는 위 row-count
+> 동치 문단). ``rule`` 행의
 > ``등재 상태`` 정정은 **정적 사실의 정정**일
 > 뿐이며 그 표면이 지금 무엇을 내는지는 단정하지 않는다(목표
 > ``VALIDATION_ERROR`` 도달 정렬은 except/변환 **구조**상 **#1635**
@@ -328,7 +338,7 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 > **#1659 문서수정 완료 — ``broker health`` / ``broker price`` 는
 > 코드·스펙 모두 부재.** 본 절은 과거 분류 사실의 보존 기록이며 위
 > [결정표](#결정표)의 현재형 정적 inventory 집계에는 포함되지
-> 않는다(현재형 동치 = 21/21/0).
+> 않는다(그 시점 동치 = 21/21/0; 지금의 수는 위 row-count 동치 문단).
 >
 > #1633 시점에는 ``broker health`` · ``broker price <symbol>``
 > 가 03-commands.md 등 CLI/런타임-IPC 스펙에 공개 명령으로
