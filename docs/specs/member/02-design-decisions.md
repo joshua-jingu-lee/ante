@@ -208,7 +208,7 @@ agent에게 위임하지 않으며, 향후 agent 위임 정책(target 제한, se
 
 **Member admin mutation 권한 모델 (1.0 — master-only)**: member admin
 mutation(`register`, `suspend`, `reactivate`, `revoke`, `rotate-token`,
-`update_scopes`, `password`)은 1.0 계약에서 **master-only**다. 모든 호출
+`update_scopes`)은 1.0 계약에서 **master-only**다. 모든 호출
 경로(CLI, IPC)에서 service layer `MemberService._assert_master`가
 master 외 호출자를 `PermissionError`로 거부하며, 표면 계약(CLI command)도
 이 invariant에 정합한다. `member:admin`
