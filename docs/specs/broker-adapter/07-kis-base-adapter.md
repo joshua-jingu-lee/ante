@@ -78,7 +78,7 @@ HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `err
 
 #### (3) `_authenticate` msg_cd 파싱 ([must_fix K])
 
-scope 정정: 일반 `_request` 경로는 이미 `msg_cd`를 파싱한다(위 `_handle_response`). **`_authenticate`(토큰 발급 경로)만** `msg_cd`를 미파싱한다(원래는 `access_token`만 읽고 실패 시 raw text로 `AuthenticationError`를 냈다. 지금 그 메시지는 `인증 실패 (HTTP <status>): <요약>`이다 — `<요약>`은 위 3번과 같다). 토큰 발급 응답에서 `msg_cd`를 파싱하도록 보강한다.
+scope 정정: 일반 `_request` 경로는 이미 `msg_cd`를 파싱한다(위 `_handle_response`). **`_authenticate`(토큰 발급 경로)만** `msg_cd`를 미파싱한다(원래는 `access_token`만 읽고 실패 시 raw text로 `AuthenticationError`를 냈다. 지금 그 메시지는 `인증 실패 (HTTP <status>): <요약>`이다 — `<요약>`은 위 3번과 같다). 토큰 발급 응답에서 `msg_cd`를 파싱하도록 보강한다. 200인데 본문을 해석하지 못하거나 객체가 아니거나 `access_token`이 비어 있지 않은 문자열이 아니어도 같은 오류로 끝나고 토큰을 캐시하지 않는다(#3449).
 
 - 토큰 응답 형태 가정을 명시한다: HTTP 200 + error 바디 vs non-200. `status != 200` 분기 위치를 결정해 파싱 위치를 고정한다(구현 왕복 방지).
 
