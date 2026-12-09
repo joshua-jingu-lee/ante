@@ -8,7 +8,7 @@ import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from ante.core import clock
 from ante.member.auth import (
@@ -590,10 +590,13 @@ class MemberService:
 
         now = _now()
         status = _transition_status(member, MemberStatus.SUSPENDED, "suspend")
-        await self._db.execute(
-            "UPDATE members SET status = ?, suspended_at = ? WHERE member_id = ?",
-            (status, now, member_id),
+        won = await self._db.execute_fetch_one(
+            "UPDATE members SET status = ?, suspended_at = ? "
+            "WHERE member_id = ? AND status = ? RETURNING member_id",
+            (status, now, member_id, MemberStatus.ACTIVE),
         )
+        if won is None:
+            await self._raise_lost(member_id, "suspend")
 
         from ante.eventbus.events import MemberSuspendedEvent, NotificationEvent
 
@@ -635,10 +638,13 @@ class MemberService:
             )
 
         status = _transition_status(member, MemberStatus.ACTIVE, "reactivate")
-        await self._db.execute(
-            "UPDATE members SET status = ? WHERE member_id = ?",
-            (status, member_id),
+        won = await self._db.execute_fetch_one(
+            "UPDATE members SET status = ? "
+            "WHERE member_id = ? AND status = ? RETURNING member_id",
+            (status, member_id, MemberStatus.SUSPENDED),
         )
+        if won is None:
+            await self._raise_lost(member_id, "reactivate")
 
         from ante.eventbus.events import MemberReactivatedEvent
 
@@ -669,12 +675,15 @@ class MemberService:
 
         now = _now()
         status = _transition_status(member, MemberStatus.REVOKED, "revoke")
-        await self._db.execute(
+        won = await self._db.execute_fetch_one(
             """UPDATE members
                SET status = ?, token_hash = '', revoked_at = ?
-               WHERE member_id = ?""",
-            (status, now, member_id),
+               WHERE member_id = ? AND status IN (?, ?)
+               RETURNING member_id""",
+            (status, now, member_id, MemberStatus.ACTIVE, MemberStatus.SUSPENDED),
         )
+        if won is None:
+            await self._raise_lost(member_id, "revoke")
 
         from ante.eventbus.events import MemberRevokedEvent, NotificationEvent
 
@@ -709,6 +718,8 @@ class MemberService:
         await self._assert_master(rotated_by, "rotate_token")
         member = await self._get_or_raise(member_id)
         result = await self._token_manager.rotate_token(member, rotated_by)
+        if result is None:
+            await self._raise_lost(member_id, "rotate_token")
 
         from ante.eventbus.events import MemberTokenRotatedEvent
 
@@ -808,6 +819,15 @@ class MemberService:
             raise PermissionDeniedError(
                 f"'{action}'은(는) master만 수행할 수 있습니다."
             )
+
+    async def _raise_lost(self, member_id: str, action: str) -> NoReturn:
+        """조건이 맞지 않은 쓰기 뒤 다시 읽은 상태로 상태 충돌을 낸다."""
+        member = await self._get_or_raise(member_id)
+        raise MemberStateConflictError(
+            member_id,
+            current_status=str(member.status),
+            requested_action=action,
+        )
 
     async def _get_or_raise(self, member_id: str) -> Member:
         """멤버 조회. 없으면 ``MemberNotFoundError``."""
