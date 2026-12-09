@@ -655,6 +655,8 @@ class KISBaseAdapter(BrokerAdapter):
             decoded = False
         if not decoded:
             raise json.JSONDecodeError("응답 본문을 디코드하지 못했다", "", 0)
+        if not isinstance(result, dict):
+            raise json.JSONDecodeError("응답 본문이 JSON 객체가 아니다", "", 0)
         rt_cd = result.get("rt_cd", "")
         if rt_cd != "0":
             msg_cd = result.get("msg_cd", "")

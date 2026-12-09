@@ -100,23 +100,27 @@ ante init --member-id owner --name "홈트레이더"
 ### 완료 화면
 
 ```
-── 완료 ────────────────────────────────────────
-  설정 디렉토리: ~/.config/ante/
+── Master 계정 생성 완료 ──────────────────────
   Member ID   : owner
+  이름        : Owner
   이모지      : 🦊
-  테스트 계좌 : test (TEST)
 
   패스워드     : gX7mKq2nPvR8sT4uWxYzA3bF
   토큰         : ante_hk_8k2m9p4q...
   Recovery Key : ANTE-RK-7F3X-9K2M-P4QW-8J5N-R6TV-2Y1H
 
-  위 3개 값은 이 화면에만 표시됩니다. 안전한 곳에 보관하세요.
+  ⚠ 위 3개 값은 이 화면에만 표시됩니다. 안전한 곳에 보관하세요.
 
-  셸에 토큰 등록:
-   export ANTE_MEMBER_TOKEN=ante_hk_8k2m9p4q...
+── 완료 ────────────────────────────────────────
+  설정 디렉토리: ~/.config/ante/
+  Member ID   : owner
+  테스트 계좌 : test (TEST)
+
+  위에 출력된 토큰을 환경변수로 등록하세요:
+    export ANTE_MEMBER_TOKEN=<위 토큰>
 
   이제 시스템을 시작할 수 있습니다:
-   ante system start
+    ante system start
 ```
 
 **패스워드 / 토큰 / Recovery Key** 3개는 DB에 해시로만 저장되며 **1회만** 화면에 표시됩니다. 반드시 안전한 곳에 복사해 두세요.
