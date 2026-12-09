@@ -1,6 +1,6 @@
 """Bot CLI direct path ↔ IPC path error code equivalence lock (#1843 sub-PR 3).
 
-본 모듈은 #1816 의 4차 migration domain (bot) 의 대표 fault 6 건이 CLI path
+본 모듈은 #1816 의 4차 migration domain (bot) 의 대표 fault 8 건이 CLI path
 와 IPC envelope path 양쪽에서 **동일한 public code** 를 노출함을 lock 한다.
 #1842 (account) / #1843 sub-PR 1 (member) / sub-PR 2 (approval) 의 1:1 동형
 패턴.
@@ -23,6 +23,8 @@
   ``bot.update`` 표면 ``account_id`` 변경 거부 — treasury 예산·broker
   credential·포지션이 account-bound 라 생성 후 불변. 실제 ``bot.update`` IPC
   handler 회귀로 envelope code surface 확인)
+- ``StrategyNotFoundError`` → ``STRATEGY_NOT_FOUND`` (not_found; #3440
+  ``bot create`` / ``bot.update`` 표면 없는 전략 ID 거부)
 
 bot CLI 의 mutating 표면 (``create``/``remove``/``start``/``stop``/``status``)
 은 모두 ``ipc_send`` 경유이므로 CLI direct path equivalence 는 ``ipc_send``
