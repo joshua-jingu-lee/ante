@@ -375,7 +375,7 @@ class Bot:
                                             duration_ms=step_duration_ms,
                                         )
                                     )
-                                    if self.status == BotStatus.STOPPING:
+                                    if self.status == BotStatus.STOPPING:  # type: ignore[comparison-overlap]
                                         should_return = True
                                     else:
                                         should_sleep = True
