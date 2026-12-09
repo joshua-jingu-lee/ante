@@ -149,6 +149,7 @@ class TestTokenExpiryOnRotate:
         db = AsyncMock()
         db.fetch_one = AsyncMock(side_effect=[master_row, target_row])
         db.execute = AsyncMock()
+        db.execute_fetch_one = AsyncMock(return_value={"member_id": "test-agent"})
         eventbus = MagicMock()
         eventbus.publish = AsyncMock()
 
