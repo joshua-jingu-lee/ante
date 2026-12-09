@@ -515,7 +515,12 @@ class KISBaseAdapter(BrokerAdapter):
                 payload: Any = None
                 try:
                     payload = await response.json()
-                except (ValueError, RecursionError, aiohttp.ContentTypeError):
+                except (
+                    ValueError,
+                    RecursionError,
+                    LookupError,
+                    aiohttp.ContentTypeError,
+                ):
                     payload = None
                 result: dict[str, Any] = payload if isinstance(payload, dict) else {}
                 token = result.get("access_token")
