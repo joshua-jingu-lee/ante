@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -14,9 +14,18 @@ from ante.core import clock
 
 if TYPE_CHECKING:
     from ante.core.database import Database
+    from ante.eventbus.events import OrderSubmittedEvent
     from ante.trade.fill_outbox import FillOutbox
 
 logger = logging.getLogger(__name__)
+
+_KST = timezone(timedelta(hours=9))
+
+
+def _business_date_kst(when: datetime | None) -> str:
+    """KST 기준 영업일 ``YYYYMMDD`` — ``ante.broker.business_date_kst`` 와 같은 값."""
+    moment = when or clock.now(UTC)
+    return moment.astimezone(_KST).strftime("%Y%m%d")
 
 
 def _utc_now_text() -> str:
@@ -310,6 +319,32 @@ class OrderTracker:
             ordered_qty,
             validated,
             inserted is not None,
+        )
+
+    async def open_submitted(self, event: OrderSubmittedEvent) -> None:
+        """제출 이벤트로 추적 주문을 seed 한다 — 주문번호가 빠졌으면 건너뛴다."""
+        if not event.order_id or not event.broker_order_id:
+            logger.warning(
+                "OrderSubmittedEvent 추적 seed skip — order_id/broker_order_id 누락:"
+                " order_id=%s broker_order_id=%s",
+                event.order_id,
+                event.broker_order_id,
+            )
+            return
+        await self.open(
+            order_id=event.order_id,
+            account_id=event.account_id,
+            bot_id=event.bot_id,
+            strategy_id=event.strategy_id,
+            broker_order_id=event.broker_order_id,
+            symbol=event.symbol,
+            side=event.side,
+            order_type=event.order_type,
+            ordered_qty=event.quantity,
+            submitted_date=_business_date_kst(event.timestamp),
+            submitted_at=event.timestamp.isoformat() if event.timestamp else None,
+            order_price=event.price,
+            exchange=event.exchange,
         )
 
     async def record_fill(

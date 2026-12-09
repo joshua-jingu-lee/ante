@@ -492,7 +492,6 @@ async def _migrate_is_paper_to_broker_config(s: Services) -> None:
 
 def _subscribe_order_tracker(eventbus: Any, order_tracker: Any) -> None:
     """OrderTracker 를 주문 lifecycle 이벤트에 구독시킨다."""
-    from ante.broker.fill_scheduler import business_date_kst
     from ante.eventbus.events import (
         OrderCancelledEvent,
         OrderFailedEvent,
@@ -503,29 +502,7 @@ def _subscribe_order_tracker(eventbus: Any, order_tracker: Any) -> None:
     async def _on_submitted(event: object) -> None:
         if not isinstance(event, OrderSubmittedEvent):
             return
-        if not event.order_id or not event.broker_order_id:
-            logger.warning(
-                "OrderSubmittedEvent 추적 seed skip — order_id/broker_order_id 누락:"
-                " order_id=%s broker_order_id=%s",
-                event.order_id,
-                event.broker_order_id,
-            )
-            return
-        await order_tracker.open(
-            order_id=event.order_id,
-            account_id=event.account_id,
-            bot_id=event.bot_id,
-            strategy_id=event.strategy_id,
-            broker_order_id=event.broker_order_id,
-            symbol=event.symbol,
-            side=event.side,
-            order_type=event.order_type,
-            ordered_qty=event.quantity,
-            submitted_date=business_date_kst(event.timestamp),
-            submitted_at=event.timestamp.isoformat() if event.timestamp else None,
-            order_price=event.price,
-            exchange=event.exchange,
-        )
+        await order_tracker.open_submitted(event)
 
     async def _on_terminal(event: object) -> None:
         if isinstance(event, OrderCancelledEvent):
