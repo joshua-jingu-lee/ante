@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
     from ante.eventbus.bus import EventBus
-    from ante.eventbus.events import OrderApprovedEvent
+    from ante.eventbus.events import OrderApprovedEvent, OrderSubmittedEvent
 
 logger = logging.getLogger(__name__)
 
@@ -510,21 +510,26 @@ class APIGateway:
                 broker_order_id,
                 event.account_id,
             )
-            await self._eventbus.publish(
-                OrderSubmittedEvent(
-                    account_id=event.account_id,
-                    order_id=event.order_id,
-                    bot_id=event.bot_id,
-                    strategy_id=event.strategy_id,
-                    broker_order_id=broker_order_id,
-                    symbol=event.symbol,
-                    side=event.side,
-                    quantity=event.quantity,
-                    order_type=event.order_type,
-                    price=event.price,
-                    exchange=event.exchange,
-                )
+            submitted = OrderSubmittedEvent(
+                account_id=event.account_id,
+                order_id=event.order_id,
+                bot_id=event.bot_id,
+                strategy_id=event.strategy_id,
+                broker_order_id=broker_order_id,
+                symbol=event.symbol,
+                side=event.side,
+                quantity=event.quantity,
+                order_type=event.order_type,
+                price=event.price,
+                exchange=event.exchange,
             )
+            try:
+                await self._eventbus.publish(submitted)
+            except asyncio.CancelledError as cancelled:
+                try:
+                    await self._track_cancelled_submit(submitted)
+                finally:
+                    raise cancelled
         except Exception as e:
             error_code = ""
             if isinstance(e, APIError):
@@ -532,6 +537,20 @@ class APIGateway:
 
             logger.error("주문 제출 실패: %s — %s", event.order_id, e)
             await _publish_failed(error_code, str(e))
+
+    async def _track_cancelled_submit(self, submitted: OrderSubmittedEvent) -> None:
+        """응답 뒤 발행 도중 취소된 제출의 추적 기록을 마친다 — 실패는 로그만."""
+        if self._order_tracker is None:
+            return
+        logger.warning(
+            "주문 제출 응답 뒤 취소 — 추적 기록 후 재전파: %s", submitted.order_id
+        )
+        try:
+            await self._order_tracker.open_submitted(submitted)
+        except Exception:
+            logger.exception(
+                "응답 뒤 취소된 주문의 추적 기록 실패: %s", submitted.order_id
+            )
 
     async def _on_order_cancel(self, event: object) -> None:
         """주문 취소 요청 → BrokerAdapter 전달 (룰 검증 생략)."""
