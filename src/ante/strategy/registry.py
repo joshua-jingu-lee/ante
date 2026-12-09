@@ -310,6 +310,7 @@ class StrategyRegistry:
         ``"STRATEGY_NOT_FOUND"``) 로 먼저 raise 한다. 목표가 ``ADOPTED`` 면
         ``StrategyAdoptionRequiresApprovalError`` 로 거부한다 — 채택은
         ``adopt_via_approval`` 로만 한다.
+        전이표가 허용하지 않는 전환은 ``StrategyStatusTransitionError`` 로 거부한다.
         """
         record = await self._require(strategy_id)
         if status == StrategyStatus.ADOPTED:

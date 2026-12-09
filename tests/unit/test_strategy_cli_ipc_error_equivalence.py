@@ -42,6 +42,7 @@ from ante.strategy.exceptions import (
     IncompatibleExchangeError,
     StrategyLoadError,
     StrategyNotFoundError,
+    StrategyStatusTransitionError,
     StrategyValidationError,
 )
 from ante.strategy.registry import StrategyRecord, StrategyRegistry, StrategyStatus
@@ -260,7 +261,7 @@ def _registry_transition_error() -> BaseException:
         registered_at=datetime(2026, 11, 1, tzinfo=UTC),
     )
     registry = StrategyRegistry(MagicMock())
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(StrategyStatusTransitionError) as exc_info:
         asyncio.run(registry._transition(record, StrategyStatus.ARCHIVED))
     return exc_info.value
 
