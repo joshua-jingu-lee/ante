@@ -184,7 +184,9 @@ class Bot:
         finally:
             finished.set()
 
-    def _loop_exception_ignored(self, generation: int, what: str, e: Exception) -> bool:
+    def _loop_exception_ignored(
+        self, generation: int, what: str, e: Exception | str
+    ) -> bool:
         """옛 세대이거나 정지 중·정지 완료면 경고만 남기고 참을 돌려준다."""
         if self._generation != generation:
             logger.warning(
@@ -194,7 +196,7 @@ class Bot:
                 generation,
                 self._generation,
                 e,
-                exc_info=True,
+                exc_info=isinstance(e, BaseException),
             )
             return True
         if self.status in (
@@ -209,7 +211,7 @@ class Bot:
                 self.status.value,
                 "정지 중" if self.status == BotStatus.STOPPING else "정지 완료",
                 e,
-                exc_info=True,
+                exc_info=isinstance(e, BaseException),
             )
             return True
         return False
@@ -305,11 +307,15 @@ class Bot:
                         else:
                             max_signals = self.config.max_signals_per_step
                             if len(signals) > max_signals:
-                                self._consecutive_failures += 1
                                 overflow_msg = (
                                     "Signal count exceeded: "
                                     f"{len(signals)} > {max_signals}"
                                 )
+                                if self._loop_exception_ignored(
+                                    generation, "Signal 수 초과", overflow_msg
+                                ):
+                                    return
+                                self._consecutive_failures += 1
                                 logger.warning(
                                     "Signal 수 초과: %s (%d > %d, 연속 %d/%d)",
                                     self.bot_id,
@@ -369,7 +375,10 @@ class Bot:
                                             duration_ms=step_duration_ms,
                                         )
                                     )
-                                    should_sleep = True
+                                    if self.status == BotStatus.STOPPING:
+                                        should_return = True
+                                    else:
+                                        should_sleep = True
 
                 if should_return:
                     return

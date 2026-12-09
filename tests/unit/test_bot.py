@@ -4076,7 +4076,7 @@ class TestBotOrderGateAfterStop:
             "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
             " — Signal count exceeded: 2 > 1"
         )
-        assert ignored[0].exc_info is None
+        assert not ignored[0].exc_info
         assert counted == []
 
     async def test_signal_overflow_at_limit_while_stopping_is_not_an_error(
