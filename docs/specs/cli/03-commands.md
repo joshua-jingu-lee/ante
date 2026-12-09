@@ -437,7 +437,7 @@ ante strategy summary <strategy_id> --period daily|weekly|monthly [--account <ac
 `strategy set-status`는 서버가 켜져 있으면 IPC로, 꺼져 있으면 직접 `StrategyRegistry.update_status()`를 부른다.
 `--status adopted`는 선택지로 받지만 두 경로 모두 대표 계정의 요청도 `STRATEGY_INVALID_STATUS_TRANSITION`과
 exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략의 채택은 리포트의 `strategy_adopt` 결재로만 한다
-([strategy/03-10](../strategy/03-10-strategy-registry.md)). `--status archived`는 허용된 전이면 그대로 바꾼다.
+([strategy/03-10](../strategy/03-10-strategy-registry.md)). `--status archived`는 허용된 전이면 그대로 바꾸고, 허용되지 않은 전이(이미 보관된 전략 등)는 두 경로 모두 `STRATEGY_INVALID_STATUS_TRANSITION`과 exit code 1로 거부한다.
 
 `strategy list`의 `--status` 값이 `StrategyStatus`의 값에 없으면 DB 접근 이전에
 `STRATEGY_VALIDATION_ERROR` 에러 코드와 exit code 1로 거부한다.
