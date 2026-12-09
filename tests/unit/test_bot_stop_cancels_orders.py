@@ -2407,3 +2407,221 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
         assert await rig.status(order_id) == "cancelled"
     assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
     assert BOT not in rig.manager._bots
+
+
+# ── 겹친 정지의 정리 결과 (#3475) ──────────────────
+
+WAIT = 5.0
+LATER_POPS_AFTER_EARLIER_WRITES = "later_pops_after_earlier_writes"
+EARLIER_FINISHES_FIRST = "earlier_finishes_first"
+ORDERS = [LATER_POPS_AFTER_EARLIER_WRITES, EARLIER_FINISHES_FIRST]
+
+
+class Overlap:
+    """앞선 정지의 첫 취소를 붙잡고, 뒤 정지의 「봇 중지」 발행에서 정한 순서로 푼다."""
+
+    def __init__(self, rig: Rig, monkeypatch: pytest.MonkeyPatch, order: str):
+        self.rig = rig
+        self.order = order
+        self.entered = asyncio.Event()
+        self.earlier_written = asyncio.Event()
+        self.armed = False
+        self.later_seen = False
+        self.earlier: asyncio.Task[Any] | None = None
+        self.later: asyncio.Task[Any] | None = None
+        self.timeouts: list[str] = []
+        rig.broker.gate = asyncio.Event()
+        real = rig.broker.cancel_order
+
+        async def _cancel(broker_order_id: str) -> bool:
+            self.entered.set()
+            return await real(broker_order_id)
+
+        monkeypatch.setattr(rig.broker, "cancel_order", _cancel)
+        rig.bus.use(self._middleware)
+
+    async def _wait_task(self, task: asyncio.Task[Any] | None, name: str) -> None:
+        assert task is not None
+        done, _ = await asyncio.wait({task}, timeout=WAIT)
+        if task not in done:
+            self.timeouts.append(name)
+
+    async def _middleware(self, event: object) -> None:
+        if not self.armed:
+            return
+        if not isinstance(event, NotificationEvent) or event.title != "봇 중지":
+            return
+        if not self.later_seen:
+            self.later_seen = True
+            assert self.rig.broker.gate is not None
+            self.rig.broker.gate.set()
+            if self.order == LATER_POPS_AFTER_EARLIER_WRITES:
+                try:
+                    await asyncio.wait_for(self.earlier_written.wait(), timeout=WAIT)
+                except TimeoutError:
+                    self.timeouts.append("earlier_written")
+            else:
+                await self._wait_task(self.earlier, "earlier")
+            return
+        self.earlier_written.set()
+        if self.order == LATER_POPS_AFTER_EARLIER_WRITES:
+            await self._wait_task(self.later, "later")
+
+    async def start_earlier(self) -> Any:
+        """앞선 정지를 띄우고 그 취소가 브로커에 닿을 때까지 기다린 뒤 다시 시작한다."""
+        self.earlier = asyncio.create_task(self.rig.manager.stop_bot(BOT))
+        await asyncio.wait_for(self.entered.wait(), timeout=WAIT)
+        await self.rig.manager.start_bot(BOT)
+        assert not self.earlier.done()
+        assert self.rig.broker.calls == ["bk-ord-1"]
+        self.armed = True
+
+    async def finish(self) -> tuple[Any, Any]:
+        """두 정지의 (앞선 결과, 뒤 결과). 겹침이 실제로 일어났는지도 본다."""
+        assert self.earlier is not None and self.later is not None
+        later = await asyncio.wait_for(self.later, timeout=WAIT)
+        earlier = await asyncio.wait_for(self.earlier, timeout=WAIT)
+        assert self.timeouts == []
+        assert self.later_seen
+        assert self.earlier_written.is_set()
+        return earlier, later
+
+
+@pytest.mark.parametrize("order", ORDERS)
+async def test_overlapping_stops_each_get_own_result(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    bot = await _running(rig)
+    await rig.seed("ord-1")
+    rig.broker.result = False
+    overlap = Overlap(rig, monkeypatch, order)
+    await overlap.start_earlier()
+
+    overlap.later = asyncio.create_task(rig.manager.stop_bot(BOT))
+    earlier, later = await overlap.finish()
+
+    assert earlier is not None
+    assert (earlier.cancelled, earlier.failed, earlier.skipped) == (0, 1, 0)
+    assert later is not None
+    assert (later.cancelled, later.failed, later.skipped) == (0, 0, 1)
+    assert bot.status == BotStatus.STOPPED
+    assert rig.manager._last_cleanup == {}
+
+
+async def test_restart_during_earlier_notification_keeps_its_result(
+    rig: Rig,
+) -> None:
+    bot = await _running(rig)
+    await rig.seed("ord-1")
+    seen: dict[str, Any] = {}
+
+    async def _middleware(event: object) -> None:
+        if not isinstance(event, NotificationEvent) or event.title != "봇 중지":
+            return
+        if "later" in seen or "entered" in seen:
+            return
+        seen["entered"] = True
+        seen["earlier_pending"] = earlier is not None and not earlier.done()
+        await rig.manager.start_bot(BOT)
+        seen["later"] = await rig.manager.stop_bot(BOT)
+
+    rig.bus.use(_middleware)
+    earlier: asyncio.Task[Any] | None = None
+    earlier = asyncio.create_task(rig.manager.stop_bot(BOT))
+    result = await asyncio.wait_for(earlier, timeout=WAIT)
+
+    assert seen["earlier_pending"] is True
+    assert result is not None
+    assert (result.cancelled, result.failed, result.skipped) == (1, 0, 0)
+    later = seen["later"]
+    assert later is not None
+    assert (later.cancelled, later.failed, later.skipped, later.stop_orders) == (
+        0,
+        0,
+        0,
+        (),
+    )
+    assert bot.status == BotStatus.STOPPED
+    assert rig.manager._last_cleanup == {}
+
+
+async def _register_stop_symbol(rig: Rig, order_id: str, symbol: str) -> str:
+    return await rig.stops.register(
+        order_id=order_id,
+        bot_id=BOT,
+        strategy_id="s1",
+        symbol=symbol,
+        side="sell",
+        quantity=5.0,
+        order_type="stop",
+        stop_price=9_000.0,
+        account_id=ACCT,
+    )
+
+
+@pytest.mark.parametrize("order", ORDERS)
+async def test_account_suspension_reports_its_own_stop_orders(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    bot = await _running(rig)
+    await _register_stop_symbol(rig, "req-1", "111111")
+    await rig.seed("ord-1")
+    overlap = Overlap(rig, monkeypatch, order)
+    await overlap.start_earlier()
+    await _register_stop_symbol(rig, "req-2", "222222")
+
+    overlap.later = asyncio.create_task(rig.bus.publish(_suspend()))
+    earlier, _ = await overlap.finish()
+    await _drain_cleanups(rig)
+
+    assert earlier is not None
+    assert [o.symbol for o in earlier.stop_orders] == ["111111"]
+    [sweep] = rig.events("sweep")
+    assert "222222" in sweep.message
+    assert "111111" not in sweep.message
+    assert bot.status == BotStatus.STOPPED
+    assert rig.manager._last_cleanup == {}
+
+
+class RaisingOnStop(Idle):
+    def on_stop(self) -> None:
+        raise RuntimeError("on_stop broke")
+
+
+async def _register_s2(rig: Rig) -> str:
+    source = (
+        "from ante.strategy import Strategy, StrategyMeta\n\n\n"
+        "class S2(Strategy):\n"
+        '    meta = StrategyMeta(name="s2", version="1.0.0", description="t")\n\n'
+        "    async def on_step(self, context):\n"
+        "        return []\n"
+    )
+    path = rig.tmp_path / "s2.py"
+    path.write_text(source, encoding="utf-8")
+    registry = StrategyRegistry(rig.db)
+    await registry.initialize()
+    meta = StrategyMeta(name="s2", version="1.0.0", description="t")
+    return (await registry.register(path, meta)).strategy_id
+
+
+@pytest.mark.parametrize("scene", ["assign_strategy", "delete", "on_stop_raises"])
+async def test_cleanup_slots_empty_after_every_stop(rig: Rig, scene: str) -> None:
+    if scene == "on_stop_raises":
+        bot = await _running(rig, RaisingOnStop)
+    else:
+        bot = await _running(rig)
+    await rig.seed("ord-1")
+
+    if scene == "assign_strategy":
+        await rig.manager.assign_strategy(BOT, await _register_s2(rig))
+        assert bot.status == BotStatus.RUNNING
+    elif scene == "delete":
+        await rig.manager.delete_bot(BOT)
+        assert BOT not in rig.manager._bots
+    else:
+        with pytest.raises(RuntimeError, match="on_stop broke"):
+            await rig.manager.stop_bot(BOT)
+        assert bot.status == BotStatus.STOPPED
+
+    assert await rig.status("ord-1") == "cancelled"
+    assert rig.manager._last_cleanup == {}
