@@ -28,8 +28,8 @@ leaf 이름이 우연히 같은 명령은 면제 대상이 아니다).
 
 | 명령 | 경로 tuple | 근거 |
 |------|-----------|------|
-| `ante --version` | — (옵션, 명령 아님) | `@click.version_option`(`src/ante/cli/main.py:94`)이 본 root 그룹에서 인증 단계 진입 전에 처리한다. 메타데이터 출력. |
-| `ante init` | `("init",)` | 부트스트랩: 시스템 파일 골격, master 계정, test account를 1회 생성한다. 토큰 자체가 아직 발급되지 않은 상태. 재진입 가드(`src/ante/cli/commands/init.py:349-356` 부근의 5-state 검증, 테스트 `tests/unit/test_cli_init.py:246` "state1_all_exist_rejects")가 이미 init된 시스템에서 명령을 거부한다. |
+| `ante --version` | — (옵션, 명령 아님) | `@click.version_option`(`src/ante/cli/main.py`)이 본 root 그룹에서 인증 단계 진입 전에 처리한다. 메타데이터 출력. |
+| `ante init` | `("init",)` | 부트스트랩: 시스템 파일 골격, master 계정, test account를 1회 생성한다. 토큰 자체가 아직 발급되지 않은 상태. 재진입 가드(`init` 콜백이 파일·master 계정·테스트 계좌가 모두 있으면 `CliAlreadyInitializedError`로 거부하는 분기, 테스트 `test_state1_all_exist_rejects`)가 이미 init된 시스템에서 명령을 거부한다. |
 | `ante member reset-password --recovery-key ...` | `("member", "reset-password")` | 패스워드 분실 복구. recovery key 자체가 인증 수단이다. 서버 측에서 recovery key 해시를 검증한 뒤 새 패스워드를 적용한다. |
 | `ante member regenerate-recovery-key (--password-env\|--password-file)` | `("member", "regenerate-recovery-key")` | recovery key 재발급. 현재 패스워드 입력이 인증 수단이다(코드 invariant). |
 
@@ -450,7 +450,7 @@ exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략
 
 `strategy summary`는 전략의 `trades.strategy_id`(거래 시점 전략 귀속 키)로
 해당 전략의 **모든 거래**를 집계한다. 같은 전략을 여러 봇·여러 계좌에서
-운용해도 전체가 합산되며, 삭제된 봇의 과거 거래도 포함되고, 봇이 이후 다른
+운용해도 (`--account`를 주지 않으면) 전체가 합산되며, 삭제된 봇의 과거 거래도 포함되고, 봇이 이후 다른
 전략으로 바뀌어 발생시킨 거래는 오염되지 않는다. 지표는
 `realized_pnl`/`trade_count`/`win_rate`의 **기간별 절대(absolute) 집계**다.
 `strategy performance`(계좌별 portfolio-relative, `--account-id` semantic-required)는
