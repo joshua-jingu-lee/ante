@@ -62,6 +62,17 @@ class HoldingBroker:
         return True
 
 
+class HeldLimiter:
+    """게이트웨이의 한도 대기에서 끝나지 않는 가짜 한도기."""
+
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+
+    async def acquire(self) -> None:
+        self.entered.set()
+        await asyncio.Event().wait()
+
+
 def _account_service(broker: HoldingBroker) -> MagicMock:
     svc = MagicMock()
     svc.get = AsyncMock(return_value=make_account(ACCT))
@@ -96,7 +107,7 @@ class Chain:
         self.tracker = OrderTracker(db=db)
         self.seen = Collector(self.bus)
 
-    async def setup(self, rate: RateLimitConfig | None = None) -> None:
+    async def setup(self) -> None:
         await self.tracker.initialize()
         _subscribe_order_tracker(self.bus, self.tracker)
         self.treasury = Treasury(
@@ -112,7 +123,7 @@ class Chain:
         self.gateway = APIGateway(
             account_service=_account_service(self.broker),
             eventbus=self.bus,
-            rate_config=rate or RateLimitConfig(max_requests=100, window_seconds=60),
+            rate_config=RateLimitConfig(max_requests=100, window_seconds=60),
             order_tracker=self.tracker,
             runtime_readiness=ready_registry(ACCT),
         )
@@ -205,11 +216,11 @@ async def test_cancel_during_submit_reports_unknown_once(chain: Chain) -> None:
 
 async def test_cancel_before_submit_call_emits_nothing(db: Database) -> None:
     c = Chain(db)
-    await c.setup(RateLimitConfig(max_requests=1, window_seconds=60))
-    await c.gateway._get_rate_limiter(ACCT).acquire()
+    await c.setup()
+    limiter = HeldLimiter()
+    c.gateway._rate_limiters[ACCT] = limiter  # type: ignore[assignment]
     task = asyncio.create_task(c.bus.publish(c.validated()))
-    for _ in range(50):
-        await asyncio.sleep(0)
+    await _until(limiter.entered)
     assert c.budget()[1] > 0
 
     await _cancelled(task)
