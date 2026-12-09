@@ -504,22 +504,25 @@ class KISStreamClient:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, json=data) as resp:
                 if resp.status != 200:
-                    text = await resp.text(errors="replace")
                     parsed: Any = None
                     try:
+                        text = await resp.text(errors="replace")
                         parsed = json.loads(text) if text else None
-                    except (ValueError, TypeError):
-                        pass
-                    summary = describe_error_body(
-                        parsed if isinstance(parsed, dict) else text
-                    )
+                    except (ValueError, TypeError, RecursionError, LookupError):
+                        parsed = None
+                    summary = describe_error_body(parsed)
                     raise RuntimeError(
                         f"WebSocket 접속키 발급 실패: HTTP {resp.status}: {summary}"
                     )
                 payload: Any = None
                 try:
                     payload = await resp.json()
-                except (ValueError, aiohttp.ContentTypeError):
+                except (
+                    ValueError,
+                    RecursionError,
+                    LookupError,
+                    aiohttp.ContentTypeError,
+                ):
                     payload = None
                 key = payload.get("approval_key") if isinstance(payload, dict) else None
                 if isinstance(key, str) and key:
