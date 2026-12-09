@@ -107,7 +107,7 @@ allowlist 후보에서 제거한다.
 | `ante strategy list` | `offline` | StrategyRegistry 조회 |
 | `ante strategy info <name>` | `offline` | StrategyRegistry 조회 |
 | `ante strategy performance <name> --account-id <account_id>` | `offline` | 성과 DB 집계 (account-scoped, semantic-required) |
-| `ante strategy set-status <strategy_id> --status adopted\|archived` | `runtime IPC` | 전략 상태 변경 |
+| `ante strategy set-status <strategy_id> --status adopted\|archived` | `runtime IPC` | 전략 상태 변경 (보관만 — `adopted`는 거부, 채택은 결재) |
 | `ante strategy summary <strategy_id> --period daily\|weekly\|monthly [--account <account_id>]` | `offline` | 전략 전체 거래의 기간별 절대 집계 (기본 모든 계좌, `--account`로 한 계좌, `trades.strategy_id`) |
 | `ante treasury status --account <account_id>` | `offline` | persisted treasury 상태 조회 (`--account` 필수) |
 | `ante treasury allocate <bot_id> <amount> --account <account_id>` | `runtime IPC` | 서버 TreasuryManager 캐시 갱신 |
@@ -424,7 +424,7 @@ ante strategy validate <path>      # 전략 파일 정적 검증 (AST)
 ante strategy submit <path>        # 검증 + 로드 테스트 + 전략 등록
 ante strategy list [--status registered|adopted|archived] [--format text|json]  # 등록된 전략 목록
 ante strategy info <name>          # 전략 상세 (메타데이터, 파라미터)
-ante strategy set-status <strategy_id> --status adopted|archived  # 전략 상태 변경
+ante strategy set-status <strategy_id> --status adopted|archived  # 전략 상태 변경 (adopted는 거부)
 ante strategy performance <name> --account-id <account_id>  # 전략 전체 성과 (계좌별, 모든 봇 집계, Agent 피드백용)
 ante strategy summary <strategy_id> --period daily|weekly|monthly [--account <account_id>]  # 전략 기간별 성과 집계
 ```
@@ -433,6 +433,11 @@ ante strategy summary <strategy_id> --period daily|weekly|monthly [--account <ac
 이후 봇 생성은 이 `strategy_id`를 참조한다.
 제출한 내용은 관리 사본으로 고정되며, 제출 뒤 원본 파일의 편집은 등록된 전략에 영향이 없다 — 바꾸려면 새 버전으로
 제출한다([strategy/03-10](../strategy/03-10-strategy-registry.md#관리-사본)). 출력의 `filepath`는 제출한 원본 경로다.
+
+`strategy set-status`는 서버가 켜져 있으면 IPC로, 꺼져 있으면 직접 `StrategyRegistry.update_status()`를 부른다.
+`--status adopted`는 선택지로 받지만 두 경로 모두 대표 계정의 요청도 `STRATEGY_INVALID_STATUS_TRANSITION`과
+exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략의 채택은 리포트의 `strategy_adopt` 결재로만 한다
+([strategy/03-10](../strategy/03-10-strategy-registry.md)). `--status archived`는 허용된 전이면 그대로 바꾼다.
 
 `strategy list`의 `--status` 값이 `StrategyStatus`의 값에 없으면 DB 접근 이전에
 `STRATEGY_VALIDATION_ERROR` 에러 코드와 exit code 1로 거부한다.

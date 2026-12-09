@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Any
 from ante.core import clock
 from ante.core.database import OperationalError
 from ante.strategy.base import StrategyMeta
-from ante.strategy.exceptions import StrategyError, StrategyNotFoundError
+from ante.strategy.exceptions import (
+    StrategyAdoptionRequiresApprovalError,
+    StrategyError,
+    StrategyNotFoundError,
+)
 from ante.strategy.store import discard_copy, store_root, write_copy
 from ante.strategy.validator import StrategyValidator
 
@@ -299,16 +303,36 @@ class StrategyRegistry:
         strategy_id: str,
         status: StrategyStatus,
     ) -> None:
-        """전략 상태 변경. 허용된 전환만 수행한다.
+        """전략 상태 변경. 허용된 전환만 수행하고 채택으로의 변경은 거부한다.
 
         Missing strategy 는 ``StrategyNotFoundError`` (code=
-        ``"STRATEGY_NOT_FOUND"``) 로 raise 해 CLI/IPC 표면이 typed code 를
-        보존하게 한다.
+        ``"STRATEGY_NOT_FOUND"``) 로 먼저 raise 한다. 목표가 ``ADOPTED`` 면
+        ``StrategyAdoptionRequiresApprovalError`` 로 거부한다 — 채택은
+        ``adopt_via_approval`` 로만 한다.
         """
+        record = await self._require(strategy_id)
+        if status == StrategyStatus.ADOPTED:
+            raise StrategyAdoptionRequiresApprovalError(
+                f"전략 채택은 strategy_adopt 결재로만 할 수 있습니다: {strategy_id} "
+                f"({record.status.value})"
+            )
+        await self._transition(record, status)
+
+    async def adopt_via_approval(self, strategy_id: str) -> None:
+        """``strategy_adopt`` 결재의 실행 전용 채택. 전이표 검사는 그대로 한다."""
+        record = await self._require(strategy_id)
+        await self._transition(record, StrategyStatus.ADOPTED)
+
+    async def _require(self, strategy_id: str) -> StrategyRecord:
+        """전략 레코드를 돌려준다. 없으면 ``StrategyNotFoundError``."""
         record = await self.get(strategy_id)
         if record is None:
             raise StrategyNotFoundError(f"Strategy not found: {strategy_id}")
+        return record
 
+    async def _transition(self, record: StrategyRecord, status: StrategyStatus) -> None:
+        """전이표가 허용하면 상태를 바꾸고, 아니면 ``ValueError``."""
+        strategy_id = record.strategy_id
         allowed = _ALLOWED_TRANSITIONS.get(record.status, set())
         if status not in allowed:
             raise ValueError(

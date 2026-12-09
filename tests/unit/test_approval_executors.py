@@ -68,6 +68,7 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
     )
     strategy_registry.get = AsyncMock(return_value=strategy_record)
     strategy_registry.update_status = AsyncMock()
+    strategy_registry.adopt_via_approval = AsyncMock()
     strategy_loader = MagicMock(return_value=FakeStrategy)
     monkeypatch.setattr(StrategyLoader, "load", strategy_loader)
 
@@ -143,9 +144,7 @@ async def service_with_executors(db, eventbus, monkeypatch):
 class TestStrategyAdoptExecutor:
     """strategy_adopt executor 테스트."""
 
-    async def test_approve_calls_update_status_adopted(self, service_with_executors):
-        from ante.strategy.registry import StrategyStatus
-
+    async def test_approve_calls_adopt_via_approval(self, service_with_executors):
         svc, mocks = service_with_executors
         req = await svc.create(
             type="strategy_adopt",
@@ -161,9 +160,10 @@ class TestStrategyAdoptExecutor:
         mocks["report_store"].update_status.assert_awaited_once_with(
             "rpt-001", ReportStatus.ADOPTED
         )
-        mocks["strategy_registry"].update_status.assert_awaited_once_with(
-            "strat-001", StrategyStatus.ADOPTED
+        mocks["strategy_registry"].adopt_via_approval.assert_awaited_once_with(
+            "strat-001"
         )
+        mocks["strategy_registry"].update_status.assert_not_awaited()
 
 
 class TestStrategyRetireExecutor:
@@ -245,6 +245,7 @@ class TestStrategyReportCheck:
         assert reloaded.status == ApprovalStatus.REJECTED
         mocks["report_store"].update_status.assert_not_awaited()
         mocks["strategy_registry"].update_status.assert_not_awaited()
+        mocks["strategy_registry"].adopt_via_approval.assert_not_awaited()
 
 
 async def test_adopt_then_retire_with_matching_report_runs_to_end(
