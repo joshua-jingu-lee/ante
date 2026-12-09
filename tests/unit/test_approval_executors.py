@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -145,7 +146,17 @@ class TestStrategyAdoptExecutor:
     """strategy_adopt executor 테스트."""
 
     async def test_approve_calls_adopt_via_approval(self, service_with_executors):
+        from ante.strategy.registry import StrategyStatus
+
         svc, mocks = service_with_executors
+        mocks["strategy_record"].status = StrategyStatus.REGISTERED
+        order: list[str] = []
+        mocks["strategy_registry"].adopt_via_approval.side_effect = lambda *_: (
+            order.append("strategy")
+        )
+        mocks["report_store"].update_status.side_effect = lambda *_: order.append(
+            "report"
+        )
         req = await svc.create(
             type="strategy_adopt",
             requester="agent",
@@ -164,6 +175,7 @@ class TestStrategyAdoptExecutor:
             "strat-001"
         )
         mocks["strategy_registry"].update_status.assert_not_awaited()
+        assert order == ["strategy", "report"]
 
 
 class TestStrategyRetireExecutor:
@@ -217,7 +229,10 @@ class TestStrategyReportCheck:
     async def test_create_and_reopen_refuse_mismatched_report(
         self, service_with_executors, approval_type, report, message
     ):
+        from ante.strategy.registry import StrategyStatus
+
         svc, mocks = service_with_executors
+        mocks["strategy_record"].status = StrategyStatus.REGISTERED
         params = {"report_id": "rpt-x", "strategy_id": "strat-1"}
         mocks["report_store"].get.return_value = report
 
@@ -248,16 +263,40 @@ class TestStrategyReportCheck:
         mocks["strategy_registry"].adopt_via_approval.assert_not_awaited()
 
 
-async def test_adopt_then_retire_with_matching_report_runs_to_end(
-    db, eventbus, tmp_path
-):
-    """맞는 리포트로 채택·폐기 결재가 요청·승인·실행을 끝까지 간다 (#2900)."""
+def _report(report_id: str) -> Any:
     from datetime import UTC, datetime
 
     from ante.report.models import StrategyReport
+
+    return StrategyReport(
+        report_id=report_id,
+        strategy_name="momentum",
+        strategy_version="1.0",
+        strategy_path="strategies/momentum.py",
+        status=ReportStatus.SUBMITTED,
+        submitted_at=datetime(2026, 12, 8, tzinfo=UTC),
+        submitted_by="agent",
+        backtest_period="2025-01 ~ 2026-01",
+        total_return_pct=1.0,
+        total_trades=3,
+        sharpe_ratio=0.5,
+        max_drawdown_pct=-2.0,
+        win_rate=0.5,
+        summary="요약",
+        rationale="근거",
+        risks="위험",
+        recommendations="권고",
+        detail_json="{}",
+    )
+
+
+async def _real_stores(
+    db: Database, eventbus: EventBus, tmp_path: Path, *report_ids: str
+) -> tuple[ApprovalService, Any, Any, str]:
+    """실제 리포트 저장소·전략 레지스트리·결재 서비스를 조립한다."""
     from ante.report.store import ReportStore
     from ante.strategy.base import StrategyMeta
-    from ante.strategy.registry import StrategyRegistry, StrategyStatus
+    from ante.strategy.registry import StrategyRegistry
 
     reports = ReportStore(db)
     await reports.initialize()
@@ -266,28 +305,8 @@ async def test_adopt_then_retire_with_matching_report_runs_to_end(
     record = await registry.register(
         tmp_path / "momentum.py", StrategyMeta("momentum", "1.0", "모멘텀")
     )
-    await reports.submit(
-        StrategyReport(
-            report_id="rpt-2900",
-            strategy_name="momentum",
-            strategy_version="1.0",
-            strategy_path="strategies/momentum.py",
-            status=ReportStatus.SUBMITTED,
-            submitted_at=datetime(2026, 12, 8, tzinfo=UTC),
-            submitted_by="agent",
-            backtest_period="2025-01 ~ 2026-01",
-            total_return_pct=1.0,
-            total_trades=3,
-            sharpe_ratio=0.5,
-            max_drawdown_pct=-2.0,
-            win_rate=0.5,
-            summary="요약",
-            rationale="근거",
-            risks="위험",
-            recommendations="권고",
-            detail_json="{}",
-        )
-    )
+    for report_id in report_ids:
+        await reports.submit(_report(report_id))
     deps = SimpleNamespace(
         report_store=reports,
         strategy_registry=registry,
@@ -304,7 +323,29 @@ async def test_adopt_then_retire_with_matching_report_runs_to_end(
         validators=build_validators(deps),
     )
     await svc.initialize()
-    params = {"report_id": "rpt-2900", "strategy_id": record.strategy_id}
+    return svc, registry, reports, record.strategy_id
+
+
+async def _states(
+    registry: Any, reports: Any, strategy_id: str, report_id: str
+) -> tuple[Any, Any]:
+    stored = await registry.get(strategy_id)
+    report = await reports.get(report_id)
+    assert stored is not None
+    assert report is not None
+    return stored.status, report.status
+
+
+async def test_adopt_then_retire_with_matching_report_runs_to_end(
+    db, eventbus, tmp_path
+):
+    """맞는 리포트로 채택·폐기 결재가 요청·승인·실행을 끝까지 간다 (#2900)."""
+    from ante.strategy.registry import StrategyStatus
+
+    svc, registry, reports, strategy_id = await _real_stores(
+        db, eventbus, tmp_path, "rpt-2900"
+    )
+    params = {"report_id": "rpt-2900", "strategy_id": strategy_id}
 
     for approval_type, strategy_status, report_status in (
         ("strategy_adopt", StrategyStatus.ADOPTED, ReportStatus.ADOPTED),
@@ -315,13 +356,190 @@ async def test_adopt_then_retire_with_matching_report_runs_to_end(
         )
         approved = await svc.approve(req.id)
         assert approved.status == ApprovalStatus.APPROVED
-        stored = await registry.get(record.strategy_id)
+        stored = await registry.get(strategy_id)
         assert stored is not None
         assert stored.status == strategy_status
         report = await reports.get("rpt-2900")
         assert report is not None
         assert report.status == report_status
         assert report.reviewed_at is not None
+
+
+class TestStrategyAdoptStatus:
+    """채택 결재는 등록 상태의 전략만 받고, 실행기는 전략을 먼저 바꾼다 (#3441)."""
+
+    @pytest.mark.parametrize(
+        ("prepare", "message"),
+        [
+            pytest.param("adopt", "이미 채택된 전략입니다", id="adopted"),
+            pytest.param("archive", "이미 보관된 전략입니다", id="archived"),
+        ],
+    )
+    async def test_create_refuses_unregistered_strategy(
+        self, db, eventbus, tmp_path, prepare, message
+    ):
+        from ante.strategy.registry import StrategyStatus
+
+        svc, registry, reports, strategy_id = await _real_stores(
+            db, eventbus, tmp_path, "rpt-a"
+        )
+        if prepare == "adopt":
+            await registry.adopt_via_approval(strategy_id)
+            expected = StrategyStatus.ADOPTED
+        else:
+            await registry.update_status(strategy_id, StrategyStatus.ARCHIVED)
+            expected = StrategyStatus.ARCHIVED
+
+        with pytest.raises(ApprovalValidationError) as ei:
+            await svc.create(
+                type="strategy_adopt",
+                requester="agent",
+                title="t",
+                params={"report_id": "rpt-a", "strategy_id": strategy_id},
+            )
+        assert str(ei.value) == message
+        assert ei.value.code == "APPROVAL_VALIDATION_ERROR"
+        assert await svc.list_approvals() == []
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            expected,
+            ReportStatus.SUBMITTED,
+        )
+
+    async def test_reopen_refuses_archived_strategy(self, db, eventbus, tmp_path):
+        from ante.strategy.registry import StrategyStatus
+
+        svc, registry, reports, strategy_id = await _real_stores(
+            db, eventbus, tmp_path, "rpt-a"
+        )
+        params = {"report_id": "rpt-a", "strategy_id": strategy_id}
+        req = await svc.create(
+            type="strategy_adopt", requester="agent", title="t", params=params
+        )
+        await svc.reject(req.id, reject_reason="보완")
+        await registry.update_status(strategy_id, StrategyStatus.ARCHIVED)
+
+        with pytest.raises(ApprovalValidationError) as ei:
+            await svc.reopen(req.id, requester="agent", params=params)
+        assert str(ei.value) == "이미 보관된 전략입니다"
+        reloaded = await svc.get(req.id)
+        assert reloaded is not None
+        assert reloaded.status == ApprovalStatus.REJECTED
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            StrategyStatus.ARCHIVED,
+            ReportStatus.SUBMITTED,
+        )
+
+    async def test_strategy_archived_after_request_leaves_report(
+        self, db, eventbus, tmp_path
+    ):
+        from ante.strategy.registry import StrategyStatus
+
+        svc, registry, reports, strategy_id = await _real_stores(
+            db, eventbus, tmp_path, "rpt-a"
+        )
+        req = await svc.create(
+            type="strategy_adopt",
+            requester="agent",
+            title="t",
+            params={"report_id": "rpt-a", "strategy_id": strategy_id},
+        )
+        await registry.update_status(strategy_id, StrategyStatus.ARCHIVED)
+
+        result = await svc.approve(req.id)
+        assert result.status == ApprovalStatus.EXECUTION_FAILED
+        assert result.history[-1]["action"] == "execution_failed"
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            StrategyStatus.ARCHIVED,
+            ReportStatus.SUBMITTED,
+        )
+
+    async def test_second_pending_adoption_leaves_its_report(
+        self, db, eventbus, tmp_path
+    ):
+        from ante.strategy.registry import StrategyStatus
+
+        svc, registry, reports, strategy_id = await _real_stores(
+            db, eventbus, tmp_path, "rpt-a", "rpt-b"
+        )
+        first = await svc.create(
+            type="strategy_adopt",
+            requester="agent",
+            title="t",
+            params={"report_id": "rpt-a", "strategy_id": strategy_id},
+        )
+        second = await svc.create(
+            type="strategy_adopt",
+            requester="agent",
+            title="t",
+            params={"report_id": "rpt-b", "strategy_id": strategy_id},
+        )
+
+        assert (await svc.approve(first.id)).status == ApprovalStatus.APPROVED
+        failed = await svc.approve(second.id)
+        assert failed.status == ApprovalStatus.EXECUTION_FAILED
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            StrategyStatus.ADOPTED,
+            ReportStatus.ADOPTED,
+        )
+        assert await _states(registry, reports, strategy_id, "rpt-b") == (
+            StrategyStatus.ADOPTED,
+            ReportStatus.SUBMITTED,
+        )
+
+    async def test_report_update_failure_leaves_strategy_adopted(
+        self, db, eventbus, tmp_path, monkeypatch
+    ):
+        from ante.strategy.registry import StrategyStatus
+
+        svc, registry, reports, strategy_id = await _real_stores(
+            db, eventbus, tmp_path, "rpt-a"
+        )
+        req = await svc.create(
+            type="strategy_adopt",
+            requester="agent",
+            title="t",
+            params={"report_id": "rpt-a", "strategy_id": strategy_id},
+        )
+        monkeypatch.setattr(
+            reports, "update_status", AsyncMock(side_effect=RuntimeError("db"))
+        )
+
+        result = await svc.approve(req.id)
+        assert result.status == ApprovalStatus.EXECUTION_FAILED
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            StrategyStatus.ADOPTED,
+            ReportStatus.SUBMITTED,
+        )
+
+        monkeypatch.undo()
+        again = await svc.approve(req.id)
+        assert again.status == ApprovalStatus.EXECUTION_FAILED
+        assert await _states(registry, reports, strategy_id, "rpt-a") == (
+            StrategyStatus.ADOPTED,
+            ReportStatus.SUBMITTED,
+        )
+
+
+async def test_adopt_validator_accepts_exactly_adoptable_statuses(monkeypatch):
+    """검증기가 받는 상태가 전이표에서 채택으로 갈 수 있는 상태와 같다 (#3441)."""
+    from ante.strategy.registry import _ALLOWED_TRANSITIONS, StrategyStatus
+
+    deps, mocks = _build_deps(monkeypatch)
+    validate = build_validators(deps)["strategy_adopt"]
+    accepted = set()
+    for status in StrategyStatus:
+        mocks["strategy_record"].status = status
+        results = await validate({"report_id": "rpt", "strategy_id": "strat-1"})
+        if all(r.grade != "fail" for r in results):
+            accepted.add(status)
+
+    assert set(_ALLOWED_TRANSITIONS) == set(StrategyStatus)
+    adoptable = {
+        status
+        for status, targets in _ALLOWED_TRANSITIONS.items()
+        if StrategyStatus.ADOPTED in targets
+    }
+    assert accepted == adoptable == {StrategyStatus.REGISTERED}
 
 
 class TestBotCreateExecutor:

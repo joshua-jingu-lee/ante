@@ -2230,7 +2230,7 @@ ante rule update <RULE_TYPE> --account <ACCOUNT_ID> [OPTIONS]
 | `--account` | O | TEXT | — | 계좌 ID |
 | `--enabled`, `--disabled` | - | BOOLEAN | — | 룰 활성화 여부 (생략하면 저장된 값을 유지) |
 | `--param` | - | TEXT | — | 룰 파라미터 (key=value, 복수 지정 가능, 생략한 key는 저장된 값을 유지) |
-| `--params-json` | - | TEXT | — | 룰 파라미터 JSON object |
+| `--params-json` | - | TEXT | — | 룰 파라미터 JSON object (생략한 key는 저장된 값을 유지) |
 | `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
 
 
