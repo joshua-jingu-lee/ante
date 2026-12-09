@@ -1092,7 +1092,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         order_data = self._build_order_data(symbol, side, quantity, order_type, price)
 
         result = await self._request("POST", url, tr_id, json_data=order_data)
-        output = result.get("output")
+        output: Any = result.get("output")
         broker_order_id = output.get("ODNO") if isinstance(output, dict) else None
         if not (isinstance(broker_order_id, str) and broker_order_id):
             raise APIError(
