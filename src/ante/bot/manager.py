@@ -239,7 +239,7 @@ class BotManager:
         self._order_tracker = order_tracker
         self._stop_order_manager: StopOrderManager | None = None
         self._shutting_down = False
-        self._last_cleanup: dict[str, StopCleanup] = {}
+        self._last_cleanup: dict[tuple[str, int], StopCleanup | None] = {}
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._suspending_bot_ids: set[str] = set()
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
@@ -876,9 +876,13 @@ class BotManager:
             )
         if suppress_notification:
             self._suppress_notification_bot_ids.add(bot_id)
-        self._last_cleanup.pop(bot_id, None)
-        await bot.stop()
-        return self._last_cleanup.pop(bot_id, None)
+        key = (bot_id, bot._generation)
+        self._last_cleanup[key] = None
+        try:
+            await bot.stop()
+        finally:
+            cleanup = self._last_cleanup.pop(key, None)
+        return cleanup
 
     async def delete_bot(
         self,
@@ -915,7 +919,6 @@ class BotManager:
                 if bot.status == BotStatus.STOPPING:
                     await self._wait_stop_finished(bot)
                 await self._cancel_bot_orders(bot)
-            self._last_cleanup.pop(bot_id, None)
 
             if handle_positions == "liquidate":
                 await self._liquidate_positions(bot)
@@ -1315,7 +1318,8 @@ class BotManager:
             restart.cancel()
         was_running = bot.status == BotStatus.RUNNING
         if was_running:
-            self._last_cleanup.pop(bot.bot_id, None)
+            key = (bot.bot_id, bot._generation)
+            self._last_cleanup[key] = None
             self._suspending_bot_ids.add(bot.bot_id)
             try:
                 await bot.stop()
@@ -1327,7 +1331,7 @@ class BotManager:
                 )
             finally:
                 self._suspending_bot_ids.discard(bot.bot_id)
-            marked = self._last_cleanup.pop(bot.bot_id, None)
+                marked = self._last_cleanup.pop(key, None)
             if marked is not None:
                 expired.extend(marked.stop_orders)
         if bot.status != BotStatus.RUNNING and bot not in self._deleting_bots:
@@ -1500,7 +1504,7 @@ class BotManager:
         )
 
     async def _cleanup_stopped(self, event: Any) -> StopCleanup | None:
-        """STOPPED 인 봇의 주문을 정리하고 결과를 남긴다(재시작됐으면 건너뛴다)."""
+        """STOPPED 인 봇의 주문을 정리하고, 기다리는 정지가 있으면 결과를 남긴다."""
         bot = self._bots.get(event.bot_id)
         if bot is None:
             return None
@@ -1511,12 +1515,15 @@ class BotManager:
                 bot.status.value,
             )
             return None
+        key = (bot.bot_id, bot._generation)
         if bot.bot_id in self._suspending_bot_ids:
             expired = await self._expire_bot_orders(bot, "account_suspended")
-            self._last_cleanup[bot.bot_id] = StopCleanup(stop_orders=tuple(expired))
+            if key in self._last_cleanup:
+                self._last_cleanup[key] = StopCleanup(stop_orders=tuple(expired))
             return None
         cleanup = await self._cancel_bot_orders(bot)
-        self._last_cleanup[bot.bot_id] = cleanup
+        if key in self._last_cleanup:
+            self._last_cleanup[key] = cleanup
         return cleanup
 
     async def _cancel_bot_orders(self, bot: Bot) -> StopCleanup:

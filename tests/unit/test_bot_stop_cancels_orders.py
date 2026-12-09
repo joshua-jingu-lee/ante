@@ -458,7 +458,7 @@ async def test_delete_created_bot_without_orders_cleans_nothing(rig: Rig) -> Non
     assert rig.events("cancel") == []
     assert rig.events("stop_expired") == []
     assert rig.events("notify") == []
-    assert BOT not in rig.manager._last_cleanup
+    assert rig.manager._last_cleanup == {}
     row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
     assert row is not None
     assert row["status"] == "deleted"
@@ -1651,7 +1651,9 @@ async def test_failed_stop_does_not_report_stale_expirations(
     bot = await _running(rig)
     await rig.register_stop(BOT)
     stale = SimpleNamespace(symbol="000660", side="sell", stop_price=1.0)
-    rig.manager._last_cleanup[BOT] = StopCleanup(stop_orders=(stale,))  # type: ignore[arg-type]
+    rig.manager._last_cleanup[(BOT, bot._generation)] = StopCleanup(
+        stop_orders=(stale,)  # type: ignore[arg-type]
+    )
 
     async def _broken_stop() -> None:
         _transition_status(bot, BotStatus.STOPPING)
