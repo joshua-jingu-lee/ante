@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +12,11 @@ import pytest
 
 from ante.data.store import ParquetStore
 from ante.feed.pipeline.checkpoint import Checkpoint
-from ante.feed.pipeline.dart_collector import REPRT_TO_QUARTER, DARTCollector
+from ante.feed.pipeline.dart_collector import (
+    REPRT_TO_QUARTER,
+    DARTCollector,
+    _quarter_period_end,
+)
 from ante.feed.sources.base import RateLimiter
 from ante.feed.sources.dart import DARTSource
 
@@ -2050,3 +2054,381 @@ class TestDailyDoesNotTouchCheckpoint:
 
         assert source.fetched == [("2026", "11013")]
         assert not (feed_dir / "checkpoints" / "dart_fundamental.json").exists()
+
+
+# ── #3381: 공시 기한에 여유를 더한 날이 지난 분기만 진행 기록에 적는다 ──────
+
+
+class _DisclosureSource:
+    """``now`` 시각까지 공시한 회사만 돌려주는 가짜 DART 소스(#3381)."""
+
+    def __init__(
+        self,
+        corp_code_map: dict[str, str],
+        disclosures: dict[tuple[str, str], list[tuple[str, datetime]]],
+    ) -> None:
+        self._corp_code_map = corp_code_map
+        self._disclosures = disclosures
+        self.now = datetime(2000, 1, 1)
+        self.fetched: list[tuple[date, str, str]] = []
+
+    async def fetch_corp_codes(self, save_path: Path) -> dict[str, str]:
+        return self._corp_code_map
+
+    async def fetch_financial(
+        self,
+        corp_codes: list[str],
+        year: str,
+        reprt_code: str,
+    ) -> list[dict]:
+        self.fetched.append((self.now.date(), year, reprt_code))
+        return [
+            {"corp_code": corp, "bsns_year": year, "reprt_code": reprt_code}
+            for corp, at in self._disclosures.get((year, reprt_code), [])
+            if at <= self.now
+        ]
+
+
+class _PerCorpNormalizer:
+    """raw 행마다 그 회사의 종목·분기 끝 날짜로 한 행을 만드는 가짜 정규화기."""
+
+    def normalize(
+        self,
+        df: pl.DataFrame,
+        corp_code_map: dict[str, str],
+    ) -> pl.DataFrame:
+        rows = df.to_dicts()
+        return pl.DataFrame(
+            {
+                "date": [
+                    _quarter_period_end(int(r["bsns_year"]), str(r["reprt_code"]))
+                    for r in rows
+                ],
+                "symbol": [corp_code_map[r["corp_code"]] for r in rows],
+                "revenue": [100 for _ in rows],
+                "source": ["dart" for _ in rows],
+            }
+        )
+
+
+_CORP_MAP_3381 = {
+    "C_Q3_A": "100001",
+    "C_Q3_B": "100002",
+    "C_Q3_C": "100003",
+    "C_Y_A": "200001",
+    "C_Y_B": "200002",
+    "C_Y_C": "200003",
+    "C_Q1_A": "300001",
+    "C_Q1_B": "300002",
+    "C_LY_A": "400001",
+    "C_LY_B": "400002",
+    "C_LY_C": "400003",
+}
+
+_DISCLOSURES_3381: dict[tuple[str, str], list[tuple[str, datetime]]] = {
+    ("2026", "11014"): [
+        ("C_Q3_A", datetime(2026, 10, 27, 9)),
+        ("C_Q3_B", datetime(2026, 11, 13, 17)),
+        ("C_Q3_C", datetime(2026, 11, 16, 9)),
+    ],
+    ("2026", "11011"): [
+        ("C_Y_A", datetime(2027, 3, 10, 9)),
+        ("C_Y_B", datetime(2027, 3, 30, 17)),
+        ("C_Y_C", datetime(2027, 3, 31, 9)),
+    ],
+    ("2027", "11013"): [
+        ("C_Q1_A", datetime(2027, 5, 3, 9)),
+        ("C_Q1_B", datetime(2027, 5, 17, 9)),
+    ],
+    ("2027", "11011"): [
+        ("C_LY_A", datetime(2028, 3, 9, 9)),
+        ("C_LY_B", datetime(2028, 3, 29, 17)),
+        ("C_LY_C", datetime(2028, 3, 30, 9)),
+    ],
+}
+
+
+def _disclosure_env(
+    tmp_path: Path,
+    initial_checkpoint: str | None,
+) -> tuple[DARTCollector, Checkpoint, ParquetStore, _DisclosureSource, Path]:
+    """공시 시각을 아는 가짜 소스와 임시 저장소로 수집기를 만든다."""
+    feed_dir = tmp_path / ".feed"
+    feed_dir.mkdir(parents=True)
+    store = ParquetStore(base_path=tmp_path / "data")
+    checkpoint = Checkpoint(feed_dir, "dart", "fundamental")
+    if initial_checkpoint is not None:
+        checkpoint.save(initial_checkpoint)
+    source = _DisclosureSource(_CORP_MAP_3381, _DISCLOSURES_3381)
+    collector = DARTCollector(
+        source=source,
+        normalizer=_PerCorpNormalizer(),  # type: ignore[arg-type]
+    )
+    return collector, checkpoint, store, source, feed_dir
+
+
+async def _simulate_days(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    start: date,
+    end: date,
+    since: str,
+    initial_checkpoint: str,
+    with_daily: bool,
+) -> tuple[ParquetStore, dict[date, str | None]]:
+    """하루씩 01:00 backfill(과 16:00 daily)을 돌리고 날마다의 진행 기록을 남긴다."""
+    import ante.feed.pipeline.dart_collector as dc
+
+    collector, checkpoint, store, source, feed_dir = _disclosure_env(
+        tmp_path, initial_checkpoint
+    )
+    config = {"schedule": {"backfill_since": since}}
+    history: dict[date, str | None] = {}
+    day = start
+    while day <= end:
+        monkeypatch.setattr(dc, "_today_kst", lambda d=day: d)
+        source.now = datetime(day.year, day.month, day.day, 1)
+        await collector.collect(tmp_path / "data", feed_dir, checkpoint, config, store)
+        history[day] = checkpoint.get_last_date()
+        if with_daily:
+            source.now = datetime(day.year, day.month, day.day, 16)
+            await collector.collect(
+                tmp_path / "data", feed_dir, checkpoint, config, store, daily=True
+            )
+        day += timedelta(days=1)
+    return store, history
+
+
+def _stored_symbols(store: ParquetStore, period_end: date) -> set[str]:
+    """그 분기 끝 날짜의 행이 저장된 종목을 돌려준다."""
+    stored: set[str] = set()
+    for symbol in _CORP_MAP_3381.values():
+        df = store.read(symbol, "krx", data_type="fundamental")
+        if not df.is_empty() and period_end in df["date"].to_list():
+            stored.add(symbol)
+    return stored
+
+
+def _transitions(
+    history: dict[date, str | None], initial: str
+) -> dict[date, str | None]:
+    """진행 기록이 바뀐 날과 바뀐 값을 돌려준다."""
+    changes: dict[date, str | None] = {}
+    previous: str | None = initial
+    for day in sorted(history):
+        if history[day] != previous:
+            changes[day] = history[day]
+            previous = history[day]
+    return changes
+
+
+class TestDisclosureDeadlineCheckpoint:
+    """#3381: backfill은 공시 기한에 여유 7일을 더한 날이 지난 분기만 기록한다."""
+
+    @pytest.mark.parametrize("with_daily", [False, True], ids=["backfill", "both"])
+    async def test_reproduction_table_common_year(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        with_daily: bool,
+    ) -> None:
+        """재현의 표: 늦게 공시한 회사도 저장되고 기록은 기한과 여유 뒤에 오른다."""
+        store, history = await _simulate_days(
+            tmp_path,
+            monkeypatch,
+            start=date(2026, 10, 1),
+            end=date(2027, 5, 31),
+            since="2026-01-01",
+            initial_checkpoint="2026-Q2",
+            with_daily=with_daily,
+        )
+
+        assert _stored_symbols(store, date(2026, 9, 30)) == {
+            "100001",
+            "100002",
+            "100003",
+        }
+        assert _stored_symbols(store, date(2026, 12, 31)) == {
+            "200001",
+            "200002",
+            "200003",
+        }
+        assert _stored_symbols(store, date(2027, 3, 31)) == {"300001", "300002"}
+        assert _transitions(history, "2026-Q2") == {
+            date(2026, 11, 22): "2026-Q3",
+            date(2027, 4, 8): "2026-Q4",
+            date(2027, 5, 23): "2027-Q1",
+        }
+
+    async def test_reproduction_annual_report_leap_year(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """기한이 든 해가 윤년이면 사업보고서의 기한은 3월 30일이다."""
+        store, history = await _simulate_days(
+            tmp_path,
+            monkeypatch,
+            start=date(2028, 1, 1),
+            end=date(2028, 4, 30),
+            since="2027-01-01",
+            initial_checkpoint="2027-Q3",
+            with_daily=False,
+        )
+
+        assert _stored_symbols(store, date(2027, 12, 31)) == {
+            "400001",
+            "400002",
+            "400003",
+        }
+        assert _transitions(history, "2027-Q3") == {date(2028, 4, 7): "2027-Q4"}
+
+    @pytest.mark.parametrize(
+        ("previous", "target", "last_unsettled_day"),
+        [
+            ("2026-Q2", "2026-Q3", date(2026, 11, 21)),
+            ("2026-Q3", "2026-Q4", date(2027, 4, 7)),
+            ("2026-Q4", "2027-Q1", date(2027, 5, 22)),
+            ("2027-Q3", "2027-Q4", date(2028, 4, 6)),
+        ],
+    )
+    @pytest.mark.parametrize("offset", [-1, 0, 1])
+    async def test_boundary_days(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        previous: str,
+        target: str,
+        last_unsettled_day: date,
+        offset: int,
+    ) -> None:
+        """기한과 여유의 마지막 날과 그 전날은 기록하지 않고, 다음 날 기록한다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        today = last_unsettled_day + timedelta(days=offset)
+        monkeypatch.setattr(dc, "_today_kst", lambda: today)
+        collector, checkpoint, store, source, feed_dir = _disclosure_env(
+            tmp_path, previous
+        )
+        source.now = datetime(today.year, today.month, today.day, 1)
+        await collector.collect(
+            tmp_path / "data",
+            feed_dir,
+            checkpoint,
+            {"schedule": {"backfill_since": f"{previous[:4]}-01-01"}},
+            store,
+        )
+
+        expected = target if offset == 1 else previous
+        assert checkpoint.get_last_date() == expected
+        year, quarter = target.split("-")
+        reprt_code = {v: k for k, v in REPRT_TO_QUARTER.items()}[quarter]
+        assert (today, year, reprt_code) in source.fetched
+
+    async def test_later_quarter_ok_does_not_pass_unsettled(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """기한 전 분기 뒤의 분기가 응답해도 기록은 기한 전 분기의 직전에 머문다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2027, 4, 2))
+        behaviors: dict[tuple[str, str], object] = {
+            ("2026", "11011"): [_raw_item("2026", "11011")],
+            ("2027", "11013"): [_raw_item("2027", "11013")],
+        }
+        collector, checkpoint, store, source, _config = _make_collector_env(
+            tmp_path, behaviors
+        )
+        checkpoint.save("2026-Q3")
+        rows, stored_ok, _syms, _warns = await collector._collect_quarters(
+            {"00126380": "005930"}, store, checkpoint, 2026, 2027, "2026-Q3"
+        )
+
+        assert checkpoint.get_last_date() == "2026-Q3"
+        assert source.fetched == [("2026", "11011"), ("2027", "11013")]
+        assert stored_ok is True
+        assert rows > 0
+
+    @pytest.mark.parametrize("q4_behavior", ["empty", "halt"])
+    async def test_unsettled_empty_or_halt_keeps_checkpoint(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        q4_behavior: str,
+    ) -> None:
+        """기한 전 분기가 빈 응답·중단이고 뒤의 분기가 응답해도 기록은 그대로다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2027, 4, 2))
+        behaviors: dict[tuple[str, str], object] = {
+            ("2027", "11013"): [_raw_item("2027", "11013")],
+        }
+        if q4_behavior == "halt":
+            behaviors[("2026", "11011")] = RuntimeError("transient")
+        collector, checkpoint, store, source, _config = _make_collector_env(
+            tmp_path, behaviors
+        )
+        checkpoint.save("2026-Q3")
+        await collector._collect_quarters(
+            {"00126380": "005930"}, store, checkpoint, 2026, 2027, "2026-Q3"
+        )
+
+        assert checkpoint.get_last_date() == "2026-Q3"
+        assert source.fetched == [("2026", "11011"), ("2027", "11013")]
+
+    @pytest.mark.parametrize("first_behavior", ["ok", "empty"])
+    async def test_reversed_order_unsettled_first_blocks_later(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        first_behavior: str,
+    ) -> None:
+        """판정을 뒤집어 앞 분기만 미정이어도 뒤의 정해진 분기를 기록하지 않는다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(
+            dc,
+            "_disclosure_settled",
+            lambda year, reprt_code, today: (year, reprt_code) != (2015, "11013"),
+        )
+        behaviors: dict[tuple[str, str], object] = {
+            ("2015", "11012"): [_raw_item("2015", "11012")],
+            ("2015", "11014"): [_raw_item("2015", "11014")],
+            ("2015", "11011"): [_raw_item("2015", "11011")],
+        }
+        if first_behavior == "ok":
+            behaviors[("2015", "11013")] = [_raw_item("2015", "11013")]
+        collector, checkpoint, store, source, config = _make_collector_env(
+            tmp_path, behaviors
+        )
+        await _run_collect(tmp_path, collector, checkpoint, store, config)
+
+        assert checkpoint.get_last_date() is None
+        assert [q for _y, q in source.fetched] == ["11013", "11012", "11014", "11011"]
+
+    async def test_settled_quarters_recorded_in_one_run(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """기한과 여유가 지난 분기들은 지금처럼 한 실행에서 기록된다."""
+        import ante.feed.pipeline.dart_collector as dc
+
+        monkeypatch.setattr(dc, "_today_kst", lambda: date(2027, 5, 23))
+        behaviors: dict[tuple[str, str], object] = {
+            ("2026", "11014"): [_raw_item("2026", "11014")],
+            ("2026", "11011"): [_raw_item("2026", "11011")],
+            ("2027", "11013"): [_raw_item("2027", "11013")],
+        }
+        collector, checkpoint, store, _source, _config = _make_collector_env(
+            tmp_path, behaviors
+        )
+        checkpoint.save("2026-Q2")
+        await collector._collect_quarters(
+            {"00126380": "005930"}, store, checkpoint, 2026, 2027, "2026-Q2"
+        )
+
+        assert checkpoint.get_last_date() == "2027-Q1"
