@@ -928,8 +928,11 @@ async def test_cleanup_error_still_closes_channel_and_clears_suppression(
     await rig.manager.stop_bot(BOT, suppress_notification=True)
 
     assert closed == [(BOT, "bot_stopped")]
-    assert BOT not in rig.manager._suppress_notification_bot_ids
     assert rig.events("notify") == []
+    monkeypatch.undo()
+    await rig.manager.start_bot(BOT)
+    cleanup = await rig.manager.stop_bot(BOT)
+    assert _notes(rig) == [_stop_message(BOT, cleanup)]
 
 
 # ── 계좌 정지: 백그라운드 정리 (#3050) ──────────────
@@ -2627,3 +2630,232 @@ async def test_cleanup_slots_empty_after_every_stop(rig: Rig, scene: str) -> Non
 
     assert await rig.status("ord-1") == "cancelled"
     assert rig.manager._last_cleanup == {}
+
+
+# ── 정지마다의 알림 억제 (#3488) ──────────────────
+
+TELEGRAM = "telegram"
+NORMAL = "normal"
+HEADER = f"봇 `{BOT}` 중지 완료"
+EARLIER = "earlier"
+LATER = "later"
+
+
+def _stop_message(bot_id: str, cleanup: StopCleanup | None) -> str:
+    lines = [f"봇 `{bot_id}` 중지 완료"]
+    if cleanup is not None:
+        lines.extend(cleanup.summary_lines())
+    return "\n".join(lines)
+
+
+def _notes(rig: Rig) -> list[str]:
+    return [n.message for n in rig.events("notify")]
+
+
+class HeldCancels:
+    """주문별 취소를 붙잡는다. ``let_go``까지 브로커가 응답하지 않는다."""
+
+    def __init__(
+        self, rig: Rig, monkeypatch: pytest.MonkeyPatch, *order_ids: str
+    ) -> None:
+        self.entered = {f"bk-{o}": asyncio.Event() for o in order_ids}
+        self.release = {f"bk-{o}": asyncio.Event() for o in order_ids}
+        real = rig.broker.cancel_order
+
+        async def _cancel(broker_order_id: str) -> bool:
+            self.entered[broker_order_id].set()
+            await self.release[broker_order_id].wait()
+            return await real(broker_order_id)
+
+        monkeypatch.setattr(rig.broker, "cancel_order", _cancel)
+
+    async def reached(self, order_id: str) -> None:
+        await asyncio.wait_for(self.entered[f"bk-{order_id}"].wait(), timeout=WAIT)
+
+    def let_go(self, order_id: str) -> None:
+        self.release[f"bk-{order_id}"].set()
+
+    def let_go_all(self) -> None:
+        for event in self.release.values():
+            event.set()
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "finishes_first", "notified"),
+    [
+        (TELEGRAM, NORMAL, LATER, LATER),
+        (NORMAL, TELEGRAM, EARLIER, EARLIER),
+        (NORMAL, TELEGRAM, LATER, EARLIER),
+        (TELEGRAM, TELEGRAM, LATER, None),
+    ],
+)
+async def test_overlapping_stops_suppress_only_the_requesting_stop(
+    rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+    second: str,
+    finishes_first: str,
+    notified: str | None,
+) -> None:
+    bot = await _running(rig)
+    await rig.seed("ord-1")
+    held = HeldCancels(rig, monkeypatch, "ord-1", "ord-2")
+    owned = {EARLIER: "ord-1", LATER: "ord-2"}
+    order = [LATER, EARLIER] if finishes_first == LATER else [EARLIER, LATER]
+    stops: dict[str, asyncio.Task[Any]] = {}
+    results: dict[str, Any] = {}
+    try:
+        stops[EARLIER] = asyncio.create_task(
+            rig.manager.stop_bot(BOT, suppress_notification=first == TELEGRAM)
+        )
+        await held.reached("ord-1")
+        await rig.manager.start_bot(BOT)
+        await rig.seed("ord-2")
+        stops[LATER] = asyncio.create_task(
+            rig.manager.stop_bot(BOT, suppress_notification=second == TELEGRAM)
+        )
+        await held.reached("ord-2")
+        assert not stops[EARLIER].done()
+        held.let_go(owned[order[0]])
+        results[order[0]] = await asyncio.wait_for(stops[order[0]], timeout=WAIT)
+        assert not stops[order[1]].done()
+        held.let_go(owned[order[1]])
+        results[order[1]] = await asyncio.wait_for(stops[order[1]], timeout=WAIT)
+    finally:
+        held.let_go_all()
+
+    assert results[EARLIER] == StopCleanup(cancelled=1)
+    assert results[LATER] == StopCleanup(cancelled=1, skipped=1)
+    if notified is None:
+        assert _notes(rig) == []
+    else:
+        assert _notes(rig) == [_stop_message(BOT, results[notified])]
+    assert bot.status == BotStatus.STOPPED
+
+
+async def test_restart_during_treasury_wait_keeps_telegram_stop_silent(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    treasury = await _treasury(rig)
+    bot = await _running(rig)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    real = treasury._order_still_open
+
+    async def _held(order_id: str) -> bool:
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await real(order_id)
+
+    monkeypatch.setattr(treasury, "_order_still_open", _held)
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT, suppress_notification=True))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=WAIT)
+        await rig.manager.start_bot(BOT)
+        assert not stop.done()
+        assert bot.status == BotStatus.RUNNING
+    finally:
+        release.set()
+    await asyncio.wait_for(stop, timeout=WAIT)
+
+    assert _notes(rig) == []
+    cleanup = await rig.manager.stop_bot(BOT)
+    assert _notes(rig) == [_stop_message(BOT, cleanup)]
+
+
+@pytest.mark.parametrize(("kind", "count"), [(TELEGRAM, 0), (NORMAL, 1)])
+async def test_stop_finishing_after_delete_notifies_unless_telegram(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, kind: str, count: int
+) -> None:
+    import ante.bot.manager as manager_module
+
+    monkeypatch.setattr(manager_module, "_STOP_WAIT_SECONDS", 0.05)
+    _slow_cancel_events()
+    await _running(rig, SlowCancel, step_timeout_seconds=120)
+    stop = asyncio.create_task(
+        rig.manager.stop_bot(BOT, suppress_notification=kind == TELEGRAM)
+    )
+    try:
+        await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=WAIT)
+        await asyncio.wait_for(rig.manager.delete_bot(BOT), timeout=WAIT)
+        assert BOT not in rig.manager._bots
+        assert not stop.done()
+    finally:
+        SlowCancel.release.set()
+    await asyncio.wait_for(stop, timeout=WAIT)
+
+    assert _notes(rig) == [HEADER] * count
+
+
+@pytest.mark.parametrize("follow_up", ["stop_bot", "suspend"])
+async def test_raising_telegram_stop_leaves_no_suppression(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, follow_up: str
+) -> None:
+    bot = await _running(rig)
+    real_stop = bot.stop
+
+    async def _broken_stop() -> None:
+        raise RuntimeError("stop broke")
+
+    monkeypatch.setattr(bot, "stop", _broken_stop)
+    with pytest.raises(RuntimeError, match="stop broke"):
+        await rig.manager.stop_bot(BOT, suppress_notification=True)
+    monkeypatch.setattr(bot, "stop", real_stop)
+    assert bot.status == BotStatus.RUNNING
+
+    if follow_up == "stop_bot":
+        cleanup = await rig.manager.stop_bot(BOT)
+        expected = _stop_message(BOT, cleanup)
+    else:
+        await rig.bus.publish(_suspend())
+        await _drain_cleanups(rig)
+        expected = HEADER
+    assert bot.status == BotStatus.STOPPED
+    assert _notes(rig) == [expected]
+
+
+@pytest.mark.parametrize("path", ["stop_bot", "delete_bot"])
+async def test_other_bot_stopped_inside_suppressed_stop_still_notifies(
+    rig: Rig, path: str
+) -> None:
+    other = await rig.make_bot(OTHER)
+    await _running(rig)
+    await rig.manager.start_bot(OTHER)
+    nested: list[Any] = []
+
+    async def _stop_other(event: object) -> None:
+        if not isinstance(event, BotStoppedEvent) or event.bot_id != BOT or nested:
+            return
+        nested.append(asyncio.current_task())
+        if path == "stop_bot":
+            nested.append(await rig.manager.stop_bot(OTHER))
+        else:
+            await rig.manager.delete_bot(OTHER)
+
+    rig.bus.subscribe(BotStoppedEvent, _stop_other, priority=50)
+
+    await rig.manager.stop_bot(BOT, suppress_notification=True)
+
+    assert nested[0] is asyncio.current_task()
+    assert other.status in (BotStatus.STOPPED, BotStatus.DELETED)
+    [note] = _notes(rig)
+    assert note.startswith(f"봇 `{OTHER}` 중지 완료")
+    if path == "stop_bot":
+        assert note == _stop_message(OTHER, nested[1])
+
+
+async def test_sequential_stops_keep_notification_and_result(rig: Rig) -> None:
+    await _running(rig)
+    results = []
+    for index, suppress in enumerate([False, True, False]):
+        await rig.seed(f"ord-{index}")
+        results.append(await rig.manager.stop_bot(BOT, suppress_notification=suppress))
+        if index < 2:
+            await rig.manager.start_bot(BOT)
+
+    assert results == [StopCleanup(cancelled=1)] * 3
+    expected = "\n".join(
+        [HEADER, "미체결 주문 취소: 1건 (실패 0건)", "스탑 주문 만료: 0건"]
+    )
+    assert _notes(rig) == [expected, expected]

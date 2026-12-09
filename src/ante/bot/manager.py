@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +131,10 @@ _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
 
 _STOP_WAIT_SECONDS = 10.0
 
+_suppressed_stop_bot_id: ContextVar[str | None] = ContextVar(
+    "_suppressed_stop_bot_id", default=None
+)
+
 _DELETE_CLEANS_STATUSES: frozenset[BotStatus] = frozenset(
     {BotStatus.CREATED, BotStatus.STOPPED, BotStatus.ERROR, BotStatus.STOPPING}
 )
@@ -227,7 +232,6 @@ class BotManager:
         self._trade_service = trade_service
         self._signal_channel_registry = signal_channel_registry
         self._bots: dict[str, Bot] = {}
-        self._suppress_notification_bot_ids: set[str] = set()
         self._restart_counts: dict[str, int] = {}
         self._restart_tasks: dict[str, asyncio.Task[None]] = {}
         self._restart_reset_tasks: dict[str, asyncio.Task[None]] = {}
@@ -865,7 +869,7 @@ class BotManager:
         """봇 중지. 주문 정리 결과를 돌려준다.
 
         suppress_notification이 True이면 BotStoppedEvent에 의한
-        NotificationEvent 발행을 1회 억제한다(주문 정리는 그대로 한다).
+        NotificationEvent 발행을 이 정지에서 억제한다(주문 정리는 그대로 한다).
         ``RUNNING`` / ``ERROR`` 가 아닌 상태에서의 중복 호출은
         ``BotStateConflict`` 로 거부한다. 정리를 건너뛰었으면 ``None``.
         """
@@ -874,13 +878,13 @@ class BotManager:
             raise BotStateConflict(
                 f"중지할 수 없는 상태입니다: {bot_id} (현재: {bot.status.value})"
             )
-        if suppress_notification:
-            self._suppress_notification_bot_ids.add(bot_id)
         key = (bot_id, bot._generation)
         self._last_cleanup[key] = None
+        token = _suppressed_stop_bot_id.set(bot_id if suppress_notification else None)
         try:
             await bot.stop()
         finally:
+            _suppressed_stop_bot_id.reset(token)
             cleanup = self._last_cleanup.pop(key, None)
         return cleanup
 
@@ -1487,9 +1491,7 @@ class BotManager:
             reg = self._signal_channel_registry
             if reg is not None:
                 reg.close_bot(event.bot_id, "bot_stopped")
-            suppressed = event.bot_id in self._suppress_notification_bot_ids
-            self._suppress_notification_bot_ids.discard(event.bot_id)
-        if suppressed:
+        if _suppressed_stop_bot_id.get() == event.bot_id:
             return
         lines = [f"봇 `{event.bot_id}` 중지 완료"]
         if cleanup is not None:
