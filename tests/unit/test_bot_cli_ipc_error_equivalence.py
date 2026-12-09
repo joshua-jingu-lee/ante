@@ -669,7 +669,9 @@ class TestBotStrategyNotFoundEquivalence:
             with pytest.raises(StrategyNotFoundError) as excinfo:
                 await _handle_bot_create(
                     server._service_registry,
-                    BotCreateRequest(strategy_id="nope", account_id="acc1"),
+                    BotCreateRequest(
+                        strategy_id="nope", account_id="acc1", bot_id="bot-new"
+                    ),
                     "tester",
                 )
             spec = error_spec_for_exception(excinfo.value)
