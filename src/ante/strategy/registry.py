@@ -310,6 +310,7 @@ class StrategyRegistry:
         ``"STRATEGY_NOT_FOUND"``) 로 먼저 raise 한다. 목표가 ``ADOPTED`` 면
         ``StrategyAdoptionRequiresApprovalError`` 로 거부한다 — 채택은
         ``adopt_via_approval`` 로만 한다.
+        전이표가 허용하지 않는 전환은 ``StrategyStatusTransitionError`` 로 거부한다.
         """
         record = await self._require(strategy_id)
         if status == StrategyStatus.ADOPTED:
@@ -332,19 +333,18 @@ class StrategyRegistry:
         return record
 
     async def _transition(self, record: StrategyRecord, status: StrategyStatus) -> None:
-        """전이표가 허용하면 상태를 바꾸고, 아니면 ``StrategyStatusTransitionError``."""
-        strategy_id = record.strategy_id
-        allowed = _ALLOWED_TRANSITIONS.get(record.status, set())
-        if status not in allowed:
-            raise StrategyStatusTransitionError(
-                f"전환 불가: {record.status.value} → {status.value} "
-                f"(허용: {', '.join(s.value for s in sorted(allowed))})"
+        """읽은 상태를 조건으로 바꾸고, 지면 다시 읽어 전이표로 다시 판정한다."""
+        current = record
+        while True:
+            _check_transition(current.status, status)
+            row = await self._db.execute_fetch_one(
+                "UPDATE strategies SET status = ? "
+                "WHERE strategy_id = ? AND status = ? RETURNING strategy_id",
+                (status.value, current.strategy_id, current.status.value),
             )
-
-        await self._db.execute(
-            "UPDATE strategies SET status = ? WHERE strategy_id = ?",
-            (status.value, strategy_id),
-        )
+            if row is not None:
+                return
+            current = await self._require(record.strategy_id)
 
     async def get_by_name(self, name: str) -> list[StrategyRecord]:
         """이름으로 전략 레코드 조회 (동일 이름 여러 버전 가능)."""
@@ -378,6 +378,16 @@ class StrategyRegistry:
             rationale=row.get("rationale", ""),
             risks=json.loads(row["risks"]) if row.get("risks") else [],
             source_filepath=row.get("source_filepath") or "",
+        )
+
+
+def _check_transition(current: StrategyStatus, status: StrategyStatus) -> None:
+    """전이표가 허용하지 않으면 ``StrategyStatusTransitionError``."""
+    allowed = _ALLOWED_TRANSITIONS.get(current, set())
+    if status not in allowed:
+        raise StrategyStatusTransitionError(
+            f"전환 불가: {current.value} → {status.value} "
+            f"(허용: {', '.join(s.value for s in sorted(allowed))})"
         )
 
 
