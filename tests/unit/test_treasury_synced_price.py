@@ -44,7 +44,11 @@ class _Broker:
     async def get_account_balance(self) -> dict[str, float]:
         if self.fail_balance:
             raise RuntimeError("balance down")
-        return {"cash": 1_000_000.0, "total_assets": 1_000_000.0}
+        return {
+            "cash": 1_000_000.0,
+            "cash_d2": 1_000_000.0,
+            "total_assets": 1_000_000.0,
+        }
 
     async def get_buyable(self, symbol: str, **_: Any) -> dict[str, float]:
         return {"order_buyable_amount": 900_000.0}

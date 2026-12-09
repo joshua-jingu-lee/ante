@@ -944,6 +944,7 @@ class SyncBroker:
         self.call_count += 1
         return {
             "cash": ALLOCATED,
+            "cash_d2": ALLOCATED,
             "total_assets": ALLOCATED,
             "purchase_amount": 0.0,
             "eval_amount": 0.0,

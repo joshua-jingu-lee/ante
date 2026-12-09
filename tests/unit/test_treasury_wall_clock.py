@@ -43,7 +43,11 @@ async def treasury(manual_clock: Any, db: Database) -> Treasury:
 
 class _Broker:
     async def get_account_balance(self) -> dict[str, float]:
-        return {"cash": 5_000_000.0, "total_assets": 5_000_000.0}
+        return {
+            "cash": 5_000_000.0,
+            "cash_d2": 5_000_000.0,
+            "total_assets": 5_000_000.0,
+        }
 
     async def get_buyable(self, symbol: str, **_: Any) -> dict[str, float]:
         return {"order_buyable_amount": 4_800_000.0}
