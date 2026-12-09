@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ante.account.scoping import require_account_id
 from ante.core import clock
+from ante.core.time import business_date_kst
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -18,14 +19,6 @@ if TYPE_CHECKING:
     from ante.trade.fill_outbox import FillOutbox
 
 logger = logging.getLogger(__name__)
-
-_KST = timezone(timedelta(hours=9))
-
-
-def _business_date_kst(when: datetime | None) -> str:
-    """KST 기준 영업일 ``YYYYMMDD`` — ``ante.broker.business_date_kst`` 와 같은 값."""
-    moment = when or clock.now(UTC)
-    return moment.astimezone(_KST).strftime("%Y%m%d")
 
 
 def _utc_now_text() -> str:
@@ -341,7 +334,7 @@ class OrderTracker:
             side=event.side,
             order_type=event.order_type,
             ordered_qty=event.quantity,
-            submitted_date=_business_date_kst(event.timestamp),
+            submitted_date=business_date_kst(event.timestamp),
             submitted_at=event.timestamp.isoformat() if event.timestamp else None,
             order_price=event.price,
             exchange=event.exchange,

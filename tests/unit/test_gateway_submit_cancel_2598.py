@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -18,8 +17,10 @@ import pytest
 
 from ante.bot import BotStatus
 from ante.broker import business_date_kst
+from ante.broker import fill_scheduler as fill_scheduler_module
 from ante.broker.exceptions import APIError
 from ante.core import Database
+from ante.core import time as core_time
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import (
     BotStoppedEvent,
@@ -36,7 +37,8 @@ from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from ante.strategy import Strategy, StrategyMeta
 from ante.strategy.base import Signal
-from ante.trade.order_tracker import OrderTracker, _business_date_kst
+from ante.trade import order_tracker as order_tracker_module
+from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_bot_stop_cancels_orders import ACCT, BOT, Rig
@@ -777,14 +779,8 @@ async def test_bot_stop_after_response_cancels_tracked_order(
     assert orders == []
 
 
-@pytest.mark.parametrize(
-    "moment",
-    [
-        datetime(2026, 12, 9, 14, 59, 59, tzinfo=UTC),
-        datetime(2026, 12, 9, 15, 0, 0, tzinfo=UTC),
-        datetime(2026, 12, 31, 23, 30, 0, tzinfo=UTC),
-    ],
-)
-def test_tracker_business_date_matches_broker(moment: datetime) -> None:
-    """추적 기록의 제출일은 증권사 모듈의 KST 영업일과 같은 값이다."""
-    assert _business_date_kst(moment) == business_date_kst(moment)
+def test_tracker_business_date_is_core_function() -> None:
+    """추적 기록의 제출일과 증권사 모듈의 KST 영업일은 같은 함수 하나다."""
+    assert order_tracker_module.business_date_kst is core_time.business_date_kst
+    assert fill_scheduler_module.business_date_kst is core_time.business_date_kst
+    assert business_date_kst is core_time.business_date_kst
