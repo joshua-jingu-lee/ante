@@ -845,8 +845,42 @@ async def test_restart_during_cleanup_leaves_new_generation(
         w for w in _manager_warnings(caplog) if "봇 정지 주문 정리 중단" in w
     ]
     assert BOT in interrupted
-    assert "(상태 running)" in interrupted
+    assert "(상태 stopped → running, 세대 1 → 2)" in interrupted
     assert "재시작" not in interrupted
+
+
+async def test_restop_during_cleanup_logs_start_and_current_generation(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("WARNING", logger="ante.bot.manager")
+    await _running(rig)
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+    original = rig.broker.cancel_order
+    inner: list[StopCleanup | None] = []
+
+    async def _restart_stop_then_cancel(broker_order_id: str) -> bool:
+        if not inner:
+            inner.append(None)
+            await rig.manager.start_bot(BOT)
+            inner.append(await rig.manager.stop_bot(BOT))
+        return await original(broker_order_id)
+
+    rig.broker.cancel_order = _restart_stop_then_cancel  # type: ignore[method-assign]
+
+    cleanup = await rig.manager.stop_bot(BOT)
+
+    bot = rig.manager.get_bot(BOT)
+    assert bot is not None and bot.status == BotStatus.STOPPED
+    assert inner[1] == StopCleanup(cancelled=1, skipped=1)
+    assert cleanup == StopCleanup(cancelled=1)
+    assert sorted(e.order_id for e in rig.events("cancel")) == ["ord-1", "ord-2"]
+    assert await rig.status("ord-2") == "cancelled"
+    [interrupted] = [
+        w for w in _manager_warnings(caplog) if "봇 정지 주문 정리 중단" in w
+    ]
+    assert BOT in interrupted
+    assert "(상태 stopped → stopped, 세대 1 → 2)" in interrupted
 
 
 async def test_open_order_lookup_failure_is_reported(
