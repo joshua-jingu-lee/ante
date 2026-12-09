@@ -75,6 +75,8 @@ ROWS: tuple[Row, ...] = (
         "bot create",
         ("--name", "n", "--strategy", "s", "--account", ACCOUNT),
         ("--name", "n", "--strategy", "s", "--account", ACCOUNT, "--id", "b1"),
+        ("--name", "n", "--strategy", "s", "--account", ACCOUNT, "--interval", "10"),
+        ("--name", "n", "--strategy", "s", "--account", ACCOUNT, "--interval", "3600"),
     ),
     *_rows("bot remove", ("b1", "--yes")),
     *_rows("bot start", ("b1",)),

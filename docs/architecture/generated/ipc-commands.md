@@ -23,7 +23,7 @@
 | `approval.reject` | mutating | `approval`, `audit_logger` | `approval.reject` | `ApprovalRejectRequest` | `id: str` (필수)<br>`reason: str = ""` | `ante approval reject` |
 | `approval.reopen` | mutating | `approval` | — | `ApprovalReopenRequest` | `id: str` (필수)<br>`body: str \| None = null`<br>`params: dict[str, Any] \| None = null` | `ante approval reopen` |
 | `approval.request` | mutating | `approval` | — | `ApprovalRequestRequest` | `type: str` (필수)<br>`title: str` (필수)<br>`body: str = ""`<br>`params: dict[str, Any] \| None = null`<br>`reference_id: str = ""`<br>`expires_at: str = ""` | `ante approval request` |
-| `bot.create` | mutating | `audit_logger`, `bot_manager`, `strategy_registry` | `bot.create` | `BotCreateRequest` | `strategy_id: str` (필수)<br>`account_id: AccountId` (필수)<br>`bot_id: str = ""`<br>`name: str = ""`<br>`interval_seconds: int = 60` | `ante bot create` |
+| `bot.create` | mutating | `audit_logger`, `bot_manager`, `strategy_registry` | `bot.create` | `BotCreateRequest` | `strategy_id: str` (필수)<br>`account_id: AccountId` (필수)<br>`bot_id: str = ""`<br>`name: str = ""`<br>`interval_seconds: int = 60` (`>= 10, <= 3600`) | `ante bot create` |
 | `bot.info` | read-only | `bot_manager` | — | `BotInfoRequest` | `bot_id: str` (필수) | `ante bot info` |
 | `bot.list` | read-only | `bot_manager` | — | `BotListRequest` | `account_id: AccountId \| None = null` | `ante bot list` |
 | `bot.positions` | read-only | `bot_manager` | — | `BotPositionsRequest` | `bot_id: str` (필수) | `ante bot positions` |
