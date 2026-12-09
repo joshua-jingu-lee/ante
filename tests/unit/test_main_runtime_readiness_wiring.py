@@ -2463,3 +2463,47 @@ async def test_stream_retry_task_starts_once_and_only_for_non_exempt_accounts() 
         assert task is not None
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_start_account_stream_empty_approval_key_is_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kis_stream_external_guard: Any,
+) -> None:
+    """#3418: 200인데 접속키가 빈 응답은 시작 실패다(거짓, 미등록)."""
+    import json
+    import logging
+
+    import aiohttp
+
+    from ante.broker.kis_stream import KISStreamClient
+    from ante.gateway.cache import ResponseCache
+    from tests.unit.test_kis_undecodable_body import MARKER, _Session
+
+    body = json.dumps({"approval_key": "", "echo": MARKER}).encode()
+    monkeypatch.setattr(
+        aiohttp,
+        "ClientSession",
+        lambda *a, **k: _Session(200, body, "application/json"),
+    )
+    monkeypatch.setattr(
+        KISStreamClient,
+        "_get_approval_key",
+        kis_stream_external_guard.original_get_approval_key,
+    )
+    s = _services(brokers={"live-1": _ws_broker("ws://ops.koreainvestment.com:31000")})
+    s.eventbus.subscribe = MagicMock()
+    s.eventbus.unsubscribe = MagicMock()
+    s.api_gateway = SimpleNamespace(_cache=ResponseCache())
+    await s.account_service.get_broker("live-1")
+
+    with caplog.at_level(logging.WARNING, logger="ante.main"):
+        started = await main_module._start_account_stream(s, _account("live-1"), None)
+    try:
+        assert started is False
+        assert s.stream_integrations == {}
+        assert "WebSocket 접속키 발급 실패: HTTP 200: 응답 본문 생략" in caplog.text
+        assert MARKER not in caplog.text
+    finally:
+        await _stop_stream_integrations(s)
