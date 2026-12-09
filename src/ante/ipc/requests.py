@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 from pydantic_core import PydanticCustomError
 
+from ante.bot.config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
 from ante.core.account_id import is_invalid_account_id
 from ante.core.time import InvalidIsoDateError, iso_to_kis_date
 
@@ -190,7 +191,9 @@ class BotCreateRequest(IPCRequest):
     account_id: AccountId
     bot_id: str = ""
     name: str = ""
-    interval_seconds: int = 60
+    interval_seconds: int = Field(
+        default=60, ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS
+    )
 
 
 class BotRemoveRequest(IPCRequest):
