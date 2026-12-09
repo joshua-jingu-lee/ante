@@ -24,7 +24,7 @@ account cold-path처럼 서버 topology를 바꾸지는 않지만 인증 상태�
 ## 권한 모델 (1.0 — master-only)
 
 `member register`, `member suspend`, `member reactivate`, `member revoke`,
-`member rotate-token`, `member update-scopes`(향후), `member set-password` 같은
+`member rotate-token`, `member update-scopes` 같은
 member admin mutation CLI 명령은 **master-only**다. 권한 모델 SSOT는
 [02-design-decisions.md — Member admin mutation 권한 모델](02-design-decisions.md#권한-범위-scope)이며,
 서비스 진입 시점에 `MemberService._assert_master`가 호출자 principal을 검사하고
