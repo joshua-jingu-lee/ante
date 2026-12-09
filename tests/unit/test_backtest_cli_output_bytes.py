@@ -650,6 +650,7 @@ def test_run_text_fails_on_text_only_fields() -> None:
     [
         ("history_empty", "history_rows"),
         ("history_no_table", "history_rows"),
+        ("history_empty_mixed_case", "history_rows"),
     ],
 )
 def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:

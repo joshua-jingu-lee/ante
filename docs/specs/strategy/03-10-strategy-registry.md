@@ -17,7 +17,7 @@ REGISTERED ──결재 승인──▷ ADOPTED ──폐기──▷ ARCHIVED
 - `ADOPTED`: 결재 승인, 모든 계좌의 봇에 배정 가능
 - `ARCHIVED`: 보관 (더 이상 사용하지 않음). 어느 계좌의 봇에도 새로 배정할 수 없다
 
-> **채택은 결재로만**: `ADOPTED`로의 전이는 `strategy_adopt` 결재의 실행(`StrategyRegistry.adopt_via_approval`)만 한다. 상태 변경 함수 `update_status`는 목표가 `ADOPTED`면 대표 계정의 요청도 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`가 먼저) — CLI·IPC `strategy set-status`가 이 함수를 쓴다. 채택이 아닌 목표라도 전이표가 허용하지 않는 전이는 두 경로 모두 같은 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다. `ARCHIVED`로의 전이는 상태 변경과 `strategy_retire` 결재가 둘 다 한다.
+> **채택은 결재로만**: `ADOPTED`로의 전이는 `strategy_adopt` 결재의 실행(`StrategyRegistry.adopt_via_approval`)만 한다. 상태 변경 함수 `update_status`는 목표가 `ADOPTED`면 대표 계정의 요청도 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`가 먼저) — CLI·IPC `strategy set-status`가 이 함수를 쓴다. 채택이 아닌 목표라도 전이표가 허용하지 않는 전이는 두 경로 모두 같은 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다. `ARCHIVED`로의 전이는 상태 변경과 `strategy_retire` 결재가 둘 다 한다. 같은 전략의 전이가 겹쳐도 결과는 어느 한 순서로 차례로 부른 것과 같다 — 읽은 상태를 조건으로 쓰고, 진 쪽은 바뀐 상태로 전이표를 다시 판정한다.
 >
 > **봇 배정 규칙**: 봇에 전략을 새로 묶는 시점의 규칙은 경로마다 다르다. 직접 경로(`bot create`·`bot update --strategy`)는 실전 계좌면 `ADOPTED`만, 가상 계좌면 `REGISTERED`·`ADOPTED`를 받고, `ARCHIVED`는 어느 계좌에서도 `STRATEGY_NOT_ADOPTED`로 거부한다. 결재 경로(`bot_create`·`bot_assign_strategy`·`bot_change_strategy`)는 계좌와 무관하게 `ADOPTED`만 받는다 — 결재 쪽의 채택 검증이 먼저 거부한다([결재 서비스](../approval/08-approval-service.md)). 서버 기동의 복원은 이미 묶인 전략을 다시 검사하지 않는다 — [Bot 설계 결정](../bot/03-design-decisions.md) 참조.
 

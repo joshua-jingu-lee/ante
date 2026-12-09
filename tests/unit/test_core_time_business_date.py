@@ -2,23 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime
 
 import pytest
 
-from ante.core import clock
 from ante.core.time import business_date_kst
-
-
-class _FixedClock:
-    def __init__(self, at: datetime) -> None:
-        self._at = at
-
-    def now(self, tz: tzinfo | None) -> datetime:
-        return self._at.astimezone(tz)
-
-    def monotonic(self) -> float:
-        return 0.0
 
 
 @pytest.mark.parametrize(
@@ -35,7 +23,8 @@ def test_business_date_kst_crosses_kst_midnight(
     assert business_date_kst(moment) == expected
 
 
-def test_business_date_kst_without_argument_reads_clock() -> None:
-    fixed = _FixedClock(datetime(2026, 12, 9, 15, 0, 0, tzinfo=UTC))
-    with clock.use_clock(fixed):
-        assert business_date_kst() == "20261210"
+@pytest.mark.parametrize(
+    "manual_clock", [datetime(2026, 12, 9, 15, 0, 0, tzinfo=UTC)], indirect=True
+)
+def test_business_date_kst_without_argument_reads_clock(manual_clock: object) -> None:
+    assert business_date_kst() == "20261210"

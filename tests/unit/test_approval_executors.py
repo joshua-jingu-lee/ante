@@ -527,11 +527,14 @@ async def test_adopt_validator_accepts_exactly_adoptable_statuses(monkeypatch):
     deps, mocks = _build_deps(monkeypatch)
     validate = build_validators(deps)["strategy_adopt"]
     accepted = set()
+    rejected = {}
     for status in StrategyStatus:
         mocks["strategy_record"].status = status
         results = await validate({"report_id": "rpt", "strategy_id": "strat-1"})
         if all(r.grade != "fail" for r in results):
             accepted.add(status)
+        else:
+            rejected[status] = next(r.detail for r in results if r.grade == "fail")
 
     assert set(_ALLOWED_TRANSITIONS) == set(StrategyStatus)
     adoptable = {
@@ -540,6 +543,10 @@ async def test_adopt_validator_accepts_exactly_adoptable_statuses(monkeypatch):
         if StrategyStatus.ADOPTED in targets
     }
     assert accepted == adoptable == {StrategyStatus.REGISTERED}
+    assert rejected == {
+        StrategyStatus.ADOPTED: "이미 채택된 전략입니다",
+        StrategyStatus.ARCHIVED: "이미 보관된 전략입니다",
+    }
 
 
 class TestBotCreateExecutor:
