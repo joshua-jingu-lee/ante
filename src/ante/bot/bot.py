@@ -184,6 +184,36 @@ class Bot:
         finally:
             finished.set()
 
+    def _loop_exception_ignored(self, generation: int, what: str, e: Exception) -> bool:
+        """옛 세대이거나 정지 중·정지 완료면 경고만 남기고 참을 돌려준다."""
+        if self._generation != generation:
+            logger.warning(
+                "옛 세대 %s 무시: 봇 %s 세대 %d → %d — %s",
+                what,
+                self.bot_id,
+                generation,
+                self._generation,
+                e,
+                exc_info=True,
+            )
+            return True
+        if self.status in (
+            BotStatus.STOPPING,
+            BotStatus.STOPPED,
+            BotStatus.DELETED,
+        ):
+            logger.warning(
+                "%s 무시: 봇 %s 상태 %s (%s) — %s",
+                what,
+                self.bot_id,
+                self.status.value,
+                "정지 중" if self.status == BotStatus.STOPPING else "정지 완료",
+                e,
+                exc_info=True,
+            )
+            return True
+        return False
+
     async def _run_loop(self) -> None:
         """메인 실행 루프."""
         from ante.eventbus.events import BotErrorEvent, BotStepCompletedEvent
@@ -217,7 +247,11 @@ class Bot:
                             step_duration_ms = int(
                                 (clock.monotonic() - step_start) * 1000
                             )
-                        except TimeoutError:
+                        except TimeoutError as e:
+                            if self._loop_exception_ignored(
+                                generation, "on_step 타임아웃", e
+                            ):
+                                return
                             assert step_start is not None
                             timeout_duration_ms = int(
                                 (clock.monotonic() - step_start) * 1000
@@ -346,29 +380,7 @@ class Bot:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            if self._generation != generation:
-                logger.warning(
-                    "옛 세대 루프 예외 무시: 봇 %s 세대 %d → %d — %s",
-                    self.bot_id,
-                    generation,
-                    self._generation,
-                    e,
-                    exc_info=True,
-                )
-                return
-            if self.status in (
-                BotStatus.STOPPING,
-                BotStatus.STOPPED,
-                BotStatus.DELETED,
-            ):
-                logger.warning(
-                    "루프 예외 무시: 봇 %s 상태 %s (%s) — %s",
-                    self.bot_id,
-                    self.status.value,
-                    "정지 중" if self.status == BotStatus.STOPPING else "정지 완료",
-                    e,
-                    exc_info=True,
-                )
+            if self._loop_exception_ignored(generation, "루프 예외", e):
                 return
             _transition_status(self, BotStatus.ERROR)
             self._orders_closed = True
