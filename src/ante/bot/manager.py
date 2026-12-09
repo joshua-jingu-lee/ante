@@ -186,11 +186,11 @@ def _tally(cleanup: StopCleanup, outcome: str) -> StopCleanup:
 
 
 def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, int]) -> bool:
-    """정리를 시작할 때와 봇의 상태·세대가 다르면(재시작) 경고하고 참."""
+    """정리를 시작할 때와 봇의 상태·세대가 다르면 경고하고 참."""
     if (bot.status, bot._generation) == mark:
         return False
     logger.warning(
-        "봇 정지 주문 정리 중단: %s 정리 도중 재시작 (상태 %s)",
+        "봇 정지 주문 정리 중단: %s 정리 도중 봇의 상태나 세대가 바뀜 (상태 %s)",
         bot.bot_id,
         bot.status.value,
     )
