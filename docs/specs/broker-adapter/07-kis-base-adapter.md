@@ -45,7 +45,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
 
 규약:
 
-1. HTTP status != 200이면 응답 body를 텍스트(또는 bytes → utf-8)로 읽고 JSON 파싱을 시도한다.
+1. HTTP status != 200이면 응답 body를 텍스트(또는 bytes → utf-8)로 읽고 JSON 파싱을 시도한다. 텍스트는 `Content-Type`에 밝힌 `charset`(없으면 UTF-8)으로 읽고, 읽히지 않는 바이트는 대체 문자로 바꾼다(#3415) — 토큰 발급과 WebSocket 접속키 발급의 200이 아닌 응답도 같다.
 2. 파싱 결과가 dict이고 `rt_cd not in ("", "0")`이면 broker business error로 승격해
    `APIError(error_code=msg_cd, status_code=<http>, retryable=...)` 형태로 raise한다.
 3. JSON 파싱 실패, body 부재, 또는 `rt_cd == "0"`이면 generic `HTTP <status>: <요약>` `APIError`로 fallback한다. `<요약>`은 `describe_error_body`(`src/ante/broker/error_codes.py`)가 정한다: 파싱 결과가 dict이고 `msg1`(없으면 `error_description`)이 있으면 그 값, 코드 필드(`msg_cd`, 없으면 `error_code`)만 있으면 `응답 코드 <code>`, 그 밖에는 `응답 본문 생략`. 이 경로는 `msg_cd`를 분류에 쓰지 않는다.
