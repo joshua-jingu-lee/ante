@@ -27,6 +27,7 @@ import ante
 from ante.account.errors import AccountNotFoundError
 from ante.account.models import Account, AccountStatus, TradingMode
 from ante.approval.handlers import build_executors
+from ante.approval.service import ApprovalService
 from ante.bot import BotConfig, BotManager, BotStatus
 from ante.cli.main import cli
 from ante.contracts import error_spec_for_exception, ipc_error_payload
@@ -329,6 +330,68 @@ async def test_ipc_set_status_refuses_adoption(registry, tmp_path, current):
     assert await _status(registry, sid) == (current or StrategyStatus.REGISTERED)
 
 
+@pytest.mark.parametrize(
+    ("current", "target", "message"),
+    [
+        (
+            StrategyStatus.ARCHIVED,
+            "archived",
+            "전환 불가: archived → archived (허용: )",
+        ),
+        (
+            StrategyStatus.ARCHIVED,
+            "registered",
+            "전환 불가: archived → registered (허용: )",
+        ),
+        (
+            StrategyStatus.ADOPTED,
+            "registered",
+            "전환 불가: adopted → registered (허용: archived)",
+        ),
+    ],
+    ids=["archived-archived", "archived-registered", "adopted-registered"],
+)
+async def test_ipc_set_status_rejects_other_transitions(
+    registry, tmp_path, current, target, message
+):
+    """IPC 상태 변경은 채택이 아닌 불가 전이도 상태 전이 오류 코드로 거부한다."""
+    sid = await _register(registry, tmp_path, "s", current)
+    harness = _IPCHarness(registry)
+    response = await harness.set_status(sid, target)
+    assert response["error"] == {"code": TRANSITION, "message": message}
+    assert await _status(registry, sid) == current
+    harness.audit_logger.log.assert_not_awaited()
+
+
+async def test_failed_adopt_approval_keeps_the_history_detail(db, registry, tmp_path):
+    """전이표가 막은 결재 채택의 실행 실패 이력은 전이 문구를 그대로 남긴다."""
+    sid = await _register(registry, tmp_path, "arc", StrategyStatus.ARCHIVED)
+    deps = SimpleNamespace(
+        report_store=SimpleNamespace(update_status=AsyncMock()),
+        strategy_registry=registry,
+        eventbus=None,
+    )
+    service = ApprovalService(
+        db=db,
+        eventbus=EventBus(),
+        executors=build_executors(deps),  # type: ignore[arg-type]
+    )
+    await service.initialize()
+    request = await service.create(
+        type="strategy_adopt",
+        requester="agent",
+        title="채택",
+        params={"strategy_id": sid, "report_id": "r-1"},
+    )
+    await service.approve(request.id)
+    stored = await service.get(request.id)
+    assert stored is not None
+    assert stored.status == "execution_failed"
+    assert stored.history[-1]["action"] == "execution_failed"
+    assert stored.history[-1]["detail"] == "전환 불가: archived → adopted (허용: )"
+    assert await _status(registry, sid) == StrategyStatus.ARCHIVED
+
+
 async def test_ipc_set_status_still_archives(registry, tmp_path):
     """IPC 상태 변경의 보관은 그대로다."""
     sid = await _register(registry, tmp_path, "s")
@@ -411,6 +474,25 @@ async def test_cli_offline_set_status_refuses_adoption(tmp_path, current):
     assert payload["status"] == "error"
     assert payload["code"] == TRANSITION
     assert await _read_status(db_path, sid) == (current or StrategyStatus.REGISTERED)
+
+
+async def test_cli_offline_and_ipc_agree_on_a_disallowed_transition(tmp_path):
+    """보관에서 보관으로의 전이는 서버가 꺼진 CLI와 IPC가 같은 코드·문구다."""
+    db_path, sid = await _seed(tmp_path, StrategyStatus.ARCHIVED)
+    result = await asyncio.to_thread(_cli_set_status, db_path, sid, "archived")
+    assert result.exit_code == 1, result.output
+    line = next(x for x in result.output.splitlines() if x.startswith("{"))
+    cli_payload = json.loads(line)
+    database = Database(str(db_path))
+    await database.connect()
+    try:
+        reg = StrategyRegistry(database)
+        await reg.initialize()
+        response = await _IPCHarness(reg).set_status(sid, "archived")
+    finally:
+        await database.close()
+    assert response["error"]["code"] == cli_payload["code"] == TRANSITION
+    assert response["error"]["message"] == cli_payload["message"]
 
 
 async def test_cli_offline_set_status_still_archives(tmp_path):
