@@ -280,6 +280,21 @@ def test_direct_and_daemon_paths_merge_to_the_same_value(tmp_path: Path) -> None
     }
 
 
+def test_param_wins_over_params_json_for_the_same_key(tmp_path: Path) -> None:
+    db_path = _seed_cli(tmp_path)
+    both = '{"max_daily_loss_percent": 0.05, "priority": 3}'
+    extra = ("--params-json", both, "--param", "max_daily_loss_percent=0.01")
+    output = _cli(tmp_path, *extra, "--param", "name=개별")
+    assert output.exit_code == 0, output.output
+
+    stored = _stored_cli(db_path)
+    assert stored is not None
+    (item,) = [i for i in json.loads(stored) if i["type"] == "daily_loss_limit"]
+    assert item["max_daily_loss_percent"] == 0.01
+    assert item["priority"] == 3
+    assert item["name"] == "개별"
+
+
 def test_help_of_both_param_options_says_omitted_keys_are_kept(tmp_path: Path) -> None:
     args = ["--config-dir", str(tmp_path), "rule", "update", "--help"]
     output = CliRunner().invoke(cli, args, env={"ANTE_MEMBER_TOKEN": ""})
