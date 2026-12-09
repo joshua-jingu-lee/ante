@@ -174,6 +174,7 @@ from ante.strategy.exceptions import (
     StrategyLoadError,
     StrategyNotAdoptedError,
     StrategyNotFoundError,
+    StrategyStatusTransitionError,
     StrategyValidationError,
 )
 from ante.treasury.exceptions import (
@@ -1174,6 +1175,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     IncompatibleExchangeError: _STRATEGY_INCOMPATIBLE_EXCHANGE_SPEC,
     StrategyNotAdoptedError: _STRATEGY_NOT_ADOPTED_SPEC,
     StrategyAdoptionRequiresApprovalError: (_STRATEGY_INVALID_STATUS_TRANSITION_SPEC),
+    StrategyStatusTransitionError: _STRATEGY_INVALID_STATUS_TRANSITION_SPEC,
     ConfigValidationError: _CONFIG_VALIDATION_ERROR_SPEC,
     RuleConfigError: _RULE_CONFIG_ERROR_SPEC,
     ReadOnlyDatabaseError: _READ_ONLY_DATABASE_SPEC,
