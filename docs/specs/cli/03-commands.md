@@ -581,7 +581,7 @@ CLI `--help`와 사람용 출력 헤더로 노출해 오독만 줄인다.
 
 account-scoped CLI 명령의 invalid `account_id`( `None`/빈 문자열/`default`/
 패턴 위반 ) 거부 **에러코드 SSOT**(`InvalidAccountIdError.code =
-"VALIDATION_ERROR"` 재사용 고정)와, 6개 CLI command 파일에서 `account_id`를
+"VALIDATION_ERROR"` 재사용 고정)와, `ante` CLI 명령 트리(`src/ante/cli/commands/`)에서 `account_id`를
 입력받는 모든 Click 표면(positional `@click.argument("account_id")` +
 `--account`/`--account-id` option)의 **전수 inventory·#1623 split 분류**는
 다음 단일 SSOT가 보유한다(표 본체는 14-account-id-contract.md에만 둔다):
