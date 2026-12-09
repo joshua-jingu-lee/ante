@@ -11,7 +11,7 @@
   행을 누적이 늘 때만 바꾼다. 열린 행은 ``partially_filled``·``filled``로 바꾸고,
   종결된 행은 상태와 ``terminal_at``을 그대로 둔 채 누적·평단·``last_polled_at``만
   바꾼다(#2705). ``mark_terminal``은 대상 행을 요청한 상태로만, ``expire_stale``은
-  그 계좌의 기한 지난 ``open`` 행만 ``expired``로 바꾼다. ``mark_terminal``은 열린
+  그 계좌의 기한 지난 열린 행만 ``expired``로 바꾼다(#2706). ``mark_terminal``은 열린
   행만 바꾼다
 - O2: ``recorded_filled_qty``는 줄지 않고 ``ordered_qty``를 넘지 않는다
 - O3: ``terminal_at IS NULL`` ⟺ 상태가 열린 상태(``open``·``partially_filled``)
@@ -162,7 +162,7 @@ class OrderTrackerMachine(RuleBasedStateMachine):
             assert changed <= STATUS_COLUMNS, where
         elif via == "expire_stale":
             assert row["account_id"] == expect["account"], where
-            assert prev["status"] == OrderStatus.OPEN, where
+            assert prev["status"] in OPEN, where
             assert prev["submitted_date"] < expect["before_date"], where
             assert row["status"] == OrderStatus.EXPIRED, where
             assert changed <= STATUS_COLUMNS, where
@@ -266,11 +266,11 @@ class OrderTrackerMachine(RuleBasedStateMachine):
             left = [
                 o
                 for o, r in self.rows.items()
-                if r["status"] == OrderStatus.OPEN and r["submitted_date"] < before_date
+                if r["status"] in OPEN and r["submitted_date"] < before_date
             ]
-            assert left == [], f"만료되지 않은 open {left}"
+            assert left == [], f"만료되지 않은 열린 행 {left}"
         for o in expired:
-            assert prev[o]["status"] == OrderStatus.OPEN, f"{o}: open이 아닌 행"
+            assert prev[o]["status"] in OPEN, f"{o}: 열린 행이 아니다"
             assert prev[o]["submitted_date"] < before_date
             assert self.rows[o]["status"] == OrderStatus.EXPIRED
 

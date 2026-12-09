@@ -6,6 +6,7 @@ import asyncio
 import calendar
 import json
 import logging
+import math
 from abc import abstractmethod
 from collections import OrderedDict, deque
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,7 @@ from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
     TOKEN_RATE_LIMIT_MSG_CODE,
     TRANSIENT_MSG_CODES,
+    describe_error_body,
     get_error_message,
     is_retryable_http_status,
     is_retryable_msg_code,
@@ -218,6 +220,15 @@ def _parse_psbl_amount(
         except (TypeError, ValueError):
             pass
     return _to_float(output.get(fallback_field))
+
+
+def _parse_finite_amount(value: Any) -> float | None:
+    """응답 금액을 float로 읽는다(못 읽거나 유한하지 않으면 None)."""
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) else None
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -522,16 +533,13 @@ class KISBaseAdapter(BrokerAdapter):
     def _raise_token_error(self, status: int, body: dict[str, Any] | str) -> NoReturn:
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
         code = ""
-        detail = ""
         if isinstance(body, dict):
             code = str(body.get("msg_cd") or body.get("error_code") or "")
-            detail = str(body.get("msg1") or body.get("error_description") or "")
-        text = body if isinstance(body, str) else (detail or json.dumps(body))
 
         if code == TOKEN_RATE_LIMIT_MSG_CODE:
             _raise_token_rate_limit(self.app_key)
         raise AuthenticationError(
-            f"인증 실패 (HTTP {status}): {text}",
+            f"인증 실패 (HTTP {status}): {describe_error_body(body)}",
             error_code=code,
         )
 
@@ -593,7 +601,7 @@ class KISBaseAdapter(BrokerAdapter):
                 text = text.decode("utf-8", errors="replace")
             retryable = is_retryable_http_status(response.status)
             msg_cd = ""
-            msg1 = ""
+            payload: Any = None
             try:
                 payload = json.loads(text) if text else {}
                 if isinstance(payload, dict) and payload.get("rt_cd", "") not in (
@@ -601,7 +609,6 @@ class KISBaseAdapter(BrokerAdapter):
                     "0",
                 ):
                     msg_cd = str(payload.get("msg_cd", ""))
-                    msg1 = str(payload.get("msg1", text))
             except (ValueError, TypeError):
                 pass
             if msg_cd:
@@ -620,8 +627,11 @@ class KISBaseAdapter(BrokerAdapter):
                     status_code=response.status,
                     retryable=retryable,
                 )
+            summary = describe_error_body(
+                payload if isinstance(payload, dict) else text
+            )
             raise APIError(
-                f"HTTP {response.status}: {text}",
+                f"HTTP {response.status}: {summary}",
                 status_code=response.status,
                 retryable=retryable,
             )
@@ -937,8 +947,11 @@ class KISDomesticAdapter(KISBaseAdapter):
         result = await self._request("GET", url, tr_id, params=self._balance_params())
 
         info = result["output2"][0] if result.get("output2") else {}
-        return {
-            "cash": float(info.get("dnca_tot_amt", 0)),
+        balance = {"cash": float(info.get("dnca_tot_amt", 0))}
+        cash_d2 = _parse_finite_amount(info.get("prvs_rcdl_excc_amt"))
+        if cash_d2 is not None:
+            balance["cash_d2"] = cash_d2
+        return balance | {
             "total_assets": float(info.get("tot_evlu_amt", 0)),
             "purchase_amount": float(info.get("pchs_amt_smtl_amt", 0)),
             "eval_amount": float(info.get("evlu_amt_smtl_amt", 0)),

@@ -480,6 +480,47 @@ def wait_until[T](
         time.sleep(interval)
 
 
+def adopt_strategy(daemon: DaemonHarness, strategy_id: str) -> None:
+    """리포트를 제출하고 ``strategy_adopt`` 결재를 승인해 전략을 채택한다."""
+    listed = daemon.cli("strategy", "list")["data"]["strategies"]
+    record = next(s for s in listed if s["strategy_id"] == strategy_id)
+    report = daemon.root / f"report-{strategy_id}.json"
+    report.write_text(
+        json.dumps(
+            {
+                "strategy_name": record["name"],
+                "strategy_version": record["version"],
+                "strategy_path": f"{record['name']}.py",
+                "backtest_period": "2026-01-01 ~ 2026-06-30",
+                "total_return_pct": 1.0,
+                "total_trades": 1,
+                "summary": "e2e",
+                "rationale": "e2e",
+            }
+        ),
+        encoding="utf-8",
+    )
+    report_id = str(daemon.cli("report", "submit", str(report))["data"]["report_id"])
+    params = {
+        "strategy_name": record["name"],
+        "strategy_id": strategy_id,
+        "report_id": report_id,
+    }
+    requested = daemon.cli(
+        "approval",
+        "request",
+        "--type",
+        "strategy_adopt",
+        "--title",
+        f"e2e adopt {strategy_id}",
+        "--params",
+        json.dumps(params),
+    )
+    daemon.cli("approval", "approve", str(requested["data"]["id"]))
+    adopted = daemon.cli("strategy", "list", "--status", "adopted")["data"]
+    assert strategy_id in [s["strategy_id"] for s in adopted["strategies"]], adopted
+
+
 def ante_src_dir() -> Path:
     """``ante`` 패키지를 담은 디렉터리(설정을 풀지 않고 위치만 찾는다)."""
     spec = importlib.util.find_spec("ante")

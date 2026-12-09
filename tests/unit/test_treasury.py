@@ -1829,7 +1829,11 @@ class TestTreasurySummary:
 
         class _Broker:
             async def get_account_balance(self):
-                return {"cash": 10_000_000.0, "total_assets": 10_000_000.0}
+                return {
+                    "cash": 10_000_000.0,
+                    "cash_d2": 10_000_000.0,
+                    "total_assets": 10_000_000.0,
+                }
 
             async def get_buyable(self, symbol, price=None, order_type="market"):
                 return {

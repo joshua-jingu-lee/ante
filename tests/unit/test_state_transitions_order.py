@@ -373,15 +373,14 @@ async def test_expire_stale_expires_only_older_open_rows(db, tracker):
 
     count = await tracker.expire_stale(ACCT, NEXT_DATE)
 
-    assert count == 1
+    assert count == 2
     assert await _state(db, "o-open") == ("expired", False, 0.0)
     assert await _state(db, "o-same-day") == ("open", True, 0.0)
-    assert await _state(db, "o-partial") == ("partially_filled", True, 3.0)
+    assert await _state(db, "o-partial") == ("expired", False, 3.0)
     assert await _state(db, "o-filled") == ("filled", False, 10.0)
     assert await _state(db, "o-cancelled") == ("cancelled", False, 0.0)
     assert sorted(_cached_ids(tracker)) == [
         ("o-filled", "open"),
-        ("o-partial", "open"),
         ("o-same-day", "open"),
     ]
 
@@ -580,7 +579,7 @@ def _hist(broker_order_id: str, cumulative: float) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("history", "expected"),
     [
-        ([_hist("0001", 4.0)], ("partially_filled", True, 4.0)),
+        ([_hist("0001", 4.0)], ("expired", False, 4.0)),
         ([_hist("0001", 10.0)], ("filled", False, 10.0)),
         ([], ("expired", False, 0.0)),
     ],

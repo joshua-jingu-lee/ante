@@ -28,6 +28,7 @@ def _build_adopt_retire_executors(eventbus: EventBus, registry_records: dict):
 
     strategy_registry = MagicMock()
     strategy_registry.update_status = AsyncMock()
+    strategy_registry.adopt_via_approval = AsyncMock()
 
     async def _get(sid: str):
         return registry_records.get(sid)
@@ -36,7 +37,7 @@ def _build_adopt_retire_executors(eventbus: EventBus, registry_records: dict):
 
     async def _exec_strategy_adopt(params: dict) -> None:
         await report_store.update_status(params["report_id"], ReportStatus.ADOPTED)
-        await strategy_registry.update_status(params["strategy_id"], "adopted")
+        await strategy_registry.adopt_via_approval(params["strategy_id"])
         rec = await strategy_registry.get(params["strategy_id"])
         name = rec.name if rec else params["strategy_id"]
         ver = rec.version if rec else "unknown"

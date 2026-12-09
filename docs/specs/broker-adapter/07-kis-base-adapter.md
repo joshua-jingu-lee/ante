@@ -48,13 +48,15 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
 1. HTTP status != 200이면 응답 body를 텍스트(또는 bytes → utf-8)로 읽고 JSON 파싱을 시도한다.
 2. 파싱 결과가 dict이고 `rt_cd not in ("", "0")`이면 broker business error로 승격해
    `APIError(error_code=msg_cd, status_code=<http>, retryable=...)` 형태로 raise한다.
-3. JSON 파싱 실패, body 부재, 또는 `rt_cd == "0"`이면 generic `HTTP <status>: <text>` `APIError`로 fallback한다.
+3. JSON 파싱 실패, body 부재, 또는 `rt_cd == "0"`이면 generic `HTTP <status>: <요약>` `APIError`로 fallback한다. `<요약>`은 `describe_error_body`(`src/ante/broker/error_codes.py`)가 정한다: 파싱 결과가 dict이고 `msg1`(없으면 `error_description`)이 있으면 그 값, 코드 필드(`msg_cd`, 없으면 `error_code`)만 있으면 `응답 코드 <code>`, 그 밖에는 `응답 본문 생략`. 이 경로는 `msg_cd`를 분류에 쓰지 않는다.
 4. **retryable 우선순위**:
    1. `msg_cd` ∈ `PERMANENT_MSG_CODES` → `False` (강제, HTTP 기준 무시).
    2. HTTP status가 non-retryable(401/403/404/422 등) → `False` (강제, msg_cd 무시).
    3. `msg_cd` ∈ `TRANSIENT_MSG_CODES` → `True`.
    4. 그 외 unknown msg_cd → HTTP status retryable 기준에 위임.
-5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <text>` fallback 경로는 해당 없음.)
+5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <요약>` fallback 경로는 해당 없음.)
+
+어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다(#2782). 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
 
 HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `error_code = msg_cd`만 설정한다 (status_code 미설정). `rt_cd`가 없거나 빈 값(`null`·빈 문자열)인 응답도 같은 값의 `APIError`가 되며, 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다([10-commission-info.md](10-commission-info.md) 「신규 주문의 재송신 금지」).
 
@@ -76,7 +78,7 @@ HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `err
 
 #### (3) `_authenticate` msg_cd 파싱 ([must_fix K])
 
-scope 정정: 일반 `_request` 경로는 이미 `msg_cd`를 파싱한다(위 `_handle_response`). **`_authenticate`(토큰 발급 경로)만** `msg_cd`를 미파싱한다(현재 `access_token`만 읽고, 실패 시 raw text로 `AuthenticationError`). 토큰 발급 응답에서 `msg_cd`를 파싱하도록 보강한다.
+scope 정정: 일반 `_request` 경로는 이미 `msg_cd`를 파싱한다(위 `_handle_response`). **`_authenticate`(토큰 발급 경로)만** `msg_cd`를 미파싱한다(원래는 `access_token`만 읽고 실패 시 raw text로 `AuthenticationError`를 냈다. 지금 그 메시지는 `인증 실패 (HTTP <status>): <요약>`이다 — `<요약>`은 위 3번과 같다). 토큰 발급 응답에서 `msg_cd`를 파싱하도록 보강한다.
 
 - 토큰 응답 형태 가정을 명시한다: HTTP 200 + error 바디 vs non-200. `status != 200` 분기 위치를 결정해 파싱 위치를 고정한다(구현 왕복 방지).
 

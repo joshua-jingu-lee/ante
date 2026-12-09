@@ -60,6 +60,7 @@ class FakeBroker:
     ) -> None:
         self._balance = balance or {
             "cash": 5_000_000.0,
+            "cash_d2": 5_000_000.0,
             "total_assets": 12_000_000.0,
             "purchase_amount": 7_000_000.0,
             "eval_amount": 7_200_000.0,

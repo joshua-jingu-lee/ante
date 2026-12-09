@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from click.testing import CliRunner, Result
 
+from ante.account.models import TradingMode
 from ante.member.models import Member
 from ante.treasury.models import BotBudget
 
@@ -1039,6 +1040,7 @@ def test_status_never_prints_account_credentials(mode: str) -> None:
         currency="KRW",
         buy_commission_rate=Decimal("0"),
         sell_commission_rate=Decimal("0"),
+        trading_mode=TradingMode.VIRTUAL,
         credentials=dict(_FAKE_CREDENTIALS),
     )
     service = AsyncMock()

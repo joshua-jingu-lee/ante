@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC
@@ -13,6 +14,7 @@ from ante.core import clock
 
 if TYPE_CHECKING:
     from ante.core.database import Database
+    from ante.trade.fill_outbox import FillOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -188,8 +190,9 @@ class OrderTracker:
     캐시는 **commit 된 DB 상태의 미러**일 뿐 진리원이 아니다(DB 가 SSOT).
     """
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, outbox: FillOutbox | None = None) -> None:
         self._db = db
+        self._outbox = outbox
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
 
     async def initialize(self) -> None:
@@ -615,28 +618,34 @@ class OrderTracker:
         return OrderTrackerRecord.from_row(row) if row else None
 
     async def expire_stale(self, account_id: str, before_date: str) -> int:
-        """``submitted_date < before_date`` 인 ``open`` 주문을 ``expired`` 로 표기한다.
+        """``submitted_date < before_date`` 인 열린 주문을 ``expired`` 로 표기한다.
 
-        spec §8: 부분 체결(``partially_filled``)은 만료 대상이 **아니다** — ``open``
-        상태만 만료한다(I2). fill-recovery 가 poll-first 로 다운타임 체결을 먼저
-        복구하면 해당 주문은 ``filled``/``partially_filled`` 로 전이되어 자연히 이
-        만료에서 제외된다. 만료 건수를 반환한다.
+        spec §8: ``open``·``partially_filled`` 가 대상이고 체결분(누적·평단)은 그대로
+        둔다. outbox 가 주입되면 미발행 체결이 있는 주문은 빼서, 만료 회수가 그
+        체결 이벤트보다 먼저 돌지 않게 한다. 만료 건수를 반환한다.
         """
         validated = require_account_id(account_id, context="order_tracker.expire_stale")
-        expired = await self._db.execute_fetch_all(
-            """UPDATE order_tracker
+        async with self._db.transaction():
+            held: list[str] = []
+            if self._outbox is not None:
+                held = await self._outbox.unpublished_order_ids()
+            expired = await self._db.execute_fetch_all(
+                """UPDATE order_tracker
                    SET status = ?, terminal_at = ?
                  WHERE account_id = ? AND submitted_date < ?
-                   AND status = ?
+                   AND status IN (?, ?)
+                   AND order_id NOT IN (SELECT value FROM json_each(?))
             RETURNING order_id""",
-            (
-                OrderStatus.EXPIRED,
-                _utc_now_text(),
-                validated,
-                before_date,
-                OrderStatus.OPEN,
-            ),
-        )
+                (
+                    OrderStatus.EXPIRED,
+                    _utc_now_text(),
+                    validated,
+                    before_date,
+                    OrderStatus.OPEN,
+                    OrderStatus.PARTIALLY_FILLED,
+                    json.dumps(held),
+                ),
+            )
         count = len(expired)
         if count:
             for row in expired:

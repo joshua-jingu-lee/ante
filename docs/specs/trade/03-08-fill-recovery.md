@@ -43,7 +43,7 @@ DB 트랜잭션으로 수행한다. 빠른 경로(실시간 체결 통보 스트
 | `get_open_orders_for(account_id, bot_id, symbol, side)` | `list[OrderTrackerRecord]` | `(account_id, bot_id, symbol, side)` 의 non-terminal(open/partially_filled) 주문. PositionReconciler self-check 의 capacity 산출용 — `side="buy"`(#1950 외부 매수 후보·#2352 미귀속 보유 판정), `side="sell"`(#2351 외부 청산/일부 매도 후보 — 미반영 self 매도 capacity). `side` 필터로 buy/sell capacity 가 혼입되지 않는다 |
 | `lookup_order_id(account_id, broker_order_id, submitted_date)` | `str \| None` | 관측 → 내부 order_id 매핑(열린 행은 관측일 이하, 종결된 행은 같은 영업일만. 가장 늦은 `submitted_date` 1건) |
 | `get_late_fill_watch(account_id, terminal_since)` | `list[OrderTrackerRecord]` | `terminal_at >= terminal_since`(UTC)인 `cancelled`·`expired` 가운데 `recorded_filled_qty < ordered_qty`인 행. 체결 폴의 늦은 체결 감시 대상([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §6.3) |
-| `expire_stale(account_id, before_date)` | `int` | EOD 경과 open → `expired`, 만료 건수 반환 |
+| `expire_stale(account_id, before_date)` | `int` | `submitted_date < before_date`인 열린 주문(`open`·`partially_filled`) → `expired`(체결분 유지), 만료 건수 반환. 체결 이벤트 outbox가 주입되면 미발행 체결이 있는 주문은 빠진다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §8) |
 
 ### 불변식
 

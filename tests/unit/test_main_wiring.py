@@ -113,7 +113,7 @@ class _FakeBroker:
         return []
 
     async def get_account_balance(self) -> dict[str, float]:
-        return {"cash": 10_000_000.0}
+        return {"cash": 10_000_000.0, "cash_d2": 10_000_000.0}
 
     async def get_buyable(self, symbol: str, *args: Any, **kwargs: Any) -> Any:
         return {"order_buyable_amount": 10_000_000.0}
@@ -520,6 +520,17 @@ async def test_virtual_fill_is_recorded_through_main_fill_applier(
         "SELECT account_id, quantity FROM positions WHERE bot_id = ?", ("bot-1",)
     )
     assert positions == [{"account_id": "test", "quantity": 10.0}]
+
+
+async def test_order_tracker_holds_the_fill_outbox_given_to_fill_applier(
+    assemble: AssembleFn,
+) -> None:
+    """main 은 추적기에 체결 반영기와 같은 outbox 를 주입한다(#2706 만료 가드)."""
+    asm = await assemble([])
+    s = asm.s
+    assert s.fill_outbox is not None
+    assert s.order_tracker._outbox is s.fill_outbox
+    assert s.fill_applier._outbox is s.fill_outbox
 
 
 async def test_live_order_of_leaked_virtual_registration_is_only_submitted(
