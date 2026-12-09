@@ -84,6 +84,17 @@ class FillOutbox:
             (fill_dedup_key, json.dumps(payload, ensure_ascii=False)),
         )
 
+    async def unpublished_order_ids(self) -> list[str]:
+        """미발행 행이 있는 주문의 ``order_id`` 목록.
+
+        키 형식은 ``make_fill_dedup_key`` 의 ``order_id:누적`` 이고 누적 문자열에는
+        ``:`` 이 없으므로, 마지막 ``:`` 앞이 그 주문의 ``order_id`` 다.
+        """
+        rows = await self._db.fetch_all(
+            "SELECT fill_dedup_key FROM fill_outbox WHERE published = 0"
+        )
+        return sorted({str(r["fill_dedup_key"]).rpartition(":")[0] for r in rows})
+
     async def fetch_unpublished(self, limit: int = 100) -> list[dict[str, Any]]:
         """미발행 outbox row 를 id 오름차순으로 조회 (발행 순서 보존)."""
         rows = await self._db.fetch_all(
