@@ -386,7 +386,7 @@ async def test_rule_bot_stop_event_cancels(rig: Rig) -> None:
     assert [e.order_id for e in rig.events("cancel")] == ["ord-1"]
 
 
-async def test_assign_strategy_cancels_before_restart(rig: Rig) -> None:
+async def _register_s2(rig: Rig) -> str:
     source = (
         "from ante.strategy import Strategy, StrategyMeta\n\n\n"
         "class S2(Strategy):\n"
@@ -399,7 +399,11 @@ async def test_assign_strategy_cancels_before_restart(rig: Rig) -> None:
     registry = StrategyRegistry(rig.db)
     await registry.initialize()
     meta = StrategyMeta(name="s2", version="1.0.0", description="t")
-    s2 = (await registry.register(path, meta)).strategy_id
+    return (await registry.register(path, meta)).strategy_id
+
+
+async def test_assign_strategy_cancels_before_restart(rig: Rig) -> None:
+    s2 = await _register_s2(rig)
     bot = await _running(rig)
     await rig.seed("ord-1")
     rig.log.clear()
@@ -2588,31 +2592,10 @@ async def test_account_suspension_reports_its_own_stop_orders(
     assert rig.manager._last_cleanup == {}
 
 
-class RaisingOnStop(Idle):
-    def on_stop(self) -> None:
-        raise RuntimeError("on_stop broke")
-
-
-async def _register_s2(rig: Rig) -> str:
-    source = (
-        "from ante.strategy import Strategy, StrategyMeta\n\n\n"
-        "class S2(Strategy):\n"
-        '    meta = StrategyMeta(name="s2", version="1.0.0", description="t")\n\n'
-        "    async def on_step(self, context):\n"
-        "        return []\n"
-    )
-    path = rig.tmp_path / "s2.py"
-    path.write_text(source, encoding="utf-8")
-    registry = StrategyRegistry(rig.db)
-    await registry.initialize()
-    meta = StrategyMeta(name="s2", version="1.0.0", description="t")
-    return (await registry.register(path, meta)).strategy_id
-
-
 @pytest.mark.parametrize("scene", ["assign_strategy", "delete", "on_stop_raises"])
 async def test_cleanup_slots_empty_after_every_stop(rig: Rig, scene: str) -> None:
     if scene == "on_stop_raises":
-        bot = await _running(rig, RaisingOnStop)
+        bot = await _running(rig, FailingOnStop)
     else:
         bot = await _running(rig)
     await rig.seed("ord-1")
@@ -2650,6 +2633,13 @@ def _stop_message(bot_id: str, cleanup: StopCleanup | None) -> str:
 
 def _notes(rig: Rig) -> list[str]:
     return [n.message for n in rig.events("notify")]
+
+
+async def _cancel_left(*tasks: asyncio.Task[Any]) -> None:
+    """끝나지 않은 태스크를 취소하고 끝날 때까지 기다린다."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class HeldCancels:
@@ -2723,6 +2713,7 @@ async def test_overlapping_stops_suppress_only_the_requesting_stop(
         results[order[1]] = await asyncio.wait_for(stops[order[1]], timeout=WAIT)
     finally:
         held.let_go_all()
+        await _cancel_left(*stops.values())
 
     assert results[EARLIER] == StopCleanup(cancelled=1)
     assert results[LATER] == StopCleanup(cancelled=1, skipped=1)
@@ -2755,9 +2746,11 @@ async def test_restart_during_treasury_wait_keeps_telegram_stop_silent(
         await rig.manager.start_bot(BOT)
         assert not stop.done()
         assert bot.status == BotStatus.RUNNING
+        release.set()
+        await asyncio.wait_for(stop, timeout=WAIT)
     finally:
         release.set()
-    await asyncio.wait_for(stop, timeout=WAIT)
+        await _cancel_left(stop)
 
     assert _notes(rig) == []
     cleanup = await rig.manager.stop_bot(BOT)
@@ -2781,9 +2774,11 @@ async def test_stop_finishing_after_delete_notifies_unless_telegram(
         await asyncio.wait_for(rig.manager.delete_bot(BOT), timeout=WAIT)
         assert BOT not in rig.manager._bots
         assert not stop.done()
+        SlowCancel.release.set()
+        await asyncio.wait_for(stop, timeout=WAIT)
     finally:
         SlowCancel.release.set()
-    await asyncio.wait_for(stop, timeout=WAIT)
+        await _cancel_left(stop)
 
     assert _notes(rig) == [HEADER] * count
 
