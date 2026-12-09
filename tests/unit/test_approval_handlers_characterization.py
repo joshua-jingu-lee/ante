@@ -335,8 +335,8 @@ class TestStrategyExecutors:
             {"report_id": "r-1", "strategy_id": "s-adopted"}
         )
         assert env.log.calls == [
-            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.adopt_via_approval", ("s-adopted",), {}),
+            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.get", ("s-adopted",), {}),
             (
                 "eventbus.publish",
@@ -353,8 +353,8 @@ class TestStrategyExecutors:
     async def test_adopt_without_record_issue_2900(self, env: _Env) -> None:
         await env.executor("strategy_adopt")({"report_id": "r-1", "strategy_id": "s-x"})
         assert env.log.calls == [
-            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.adopt_via_approval", ("s-x",), {}),
+            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.get", ("s-x",), {}),
             (
                 "eventbus.publish",
@@ -374,8 +374,8 @@ class TestStrategyExecutors:
             {"report_id": "r-1", "strategy_id": "s-adopted"}
         )
         assert env.log.calls == [
-            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.adopt_via_approval", ("s-adopted",), {}),
+            ("report_store.update_status", ("r-1", "adopted"), {}),
             ("strategy_registry.get", ("s-adopted",), {}),
         ]
 
@@ -691,39 +691,57 @@ class TestStrategyValidators:
                 [("strategy_registry.get", ("s-x",), {})],
             ),
             pytest.param(
-                {"strategy_id": "s-adopted", "report_id": "r-does-not-exist"},
+                {"strategy_id": "s-registered", "report_id": "r-does-not-exist"},
                 [("fail", "리포트를 찾을 수 없습니다: r-does-not-exist", "system")],
                 [
-                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("strategy_registry.get", ("s-registered",), {}),
                     ("report_store.get", ("r-does-not-exist",), {}),
                 ],
                 id="unknown_report_fails-issue_2686",
             ),
             (
-                {"strategy_id": "s-adopted", "report_id": "r-1"},
+                {"strategy_id": "s-registered", "report_id": "r-1"},
                 [("pass", "", "system")],
                 [
-                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("strategy_registry.get", ("s-registered",), {}),
                     ("report_store.get", ("r-1",), {}),
                 ],
             ),
             pytest.param(
-                {"strategy_id": "s-adopted", "report_id": "r-other-name"},
+                {"strategy_id": "s-registered", "report_id": "r-other-name"},
                 [("fail", _MISMATCH.format("r-other-name"), "system")],
                 [
-                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("strategy_registry.get", ("s-registered",), {}),
                     ("report_store.get", ("r-other-name",), {}),
                 ],
                 id="other_name_report_fails-issue_2900",
             ),
             pytest.param(
-                {"strategy_id": "s-adopted", "report_id": "r-other-version"},
+                {"strategy_id": "s-registered", "report_id": "r-other-version"},
                 [("fail", _MISMATCH.format("r-other-version"), "system")],
                 [
-                    ("strategy_registry.get", ("s-adopted",), {}),
+                    ("strategy_registry.get", ("s-registered",), {}),
                     ("report_store.get", ("r-other-version",), {}),
                 ],
                 id="other_version_report_fails-issue_2900",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-1"},
+                [("fail", "이미 채택된 전략입니다", "system")],
+                [("strategy_registry.get", ("s-adopted",), {})],
+                id="adopted_strategy_fails-issue_3441",
+            ),
+            pytest.param(
+                {"strategy_id": "s-archived", "report_id": "r-1"},
+                [("fail", "이미 보관된 전략입니다", "system")],
+                [("strategy_registry.get", ("s-archived",), {})],
+                id="archived_strategy_fails-issue_3441",
+            ),
+            pytest.param(
+                {"strategy_id": "s-adopted", "report_id": "r-other-name"},
+                [("fail", "이미 채택된 전략입니다", "system")],
+                [("strategy_registry.get", ("s-adopted",), {})],
+                id="status_checked_before_report-issue_3441",
             ),
         ],
     )

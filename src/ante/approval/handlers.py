@@ -144,8 +144,10 @@ async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_strategy_adopt(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    await s.report_store.update_status(params["report_id"], ReportStatus.ADOPTED)
-    await s.strategy_registry.adopt_via_approval(params["strategy_id"])
+    report_id = params["report_id"]
+    strategy_id = params["strategy_id"]
+    await s.strategy_registry.adopt_via_approval(strategy_id)
+    await s.report_store.update_status(report_id, ReportStatus.ADOPTED)
     from ante.eventbus.events import NotificationEvent
 
     rec = await s.strategy_registry.get(params["strategy_id"])
@@ -250,7 +252,7 @@ async def _report_mismatch(
 async def _validate_strategy_adopt(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """전략 채택 사전 검증: 전략 존재, 리포트 존재와 전략 이름·버전 일치."""
+    """전략 채택 사전 검증: 전략 존재·등록 상태, 리포트 존재와 전략 이름·버전 일치."""
     strategy_id = params.get("strategy_id", "")
     if not strategy_id:
         return [ValidationResult("fail", "strategy_id가 누락되었습니다", "system")]
@@ -260,6 +262,10 @@ async def _validate_strategy_adopt(
     record = await s.strategy_registry.get(strategy_id)
     if record is None:
         return [ValidationResult("fail", "전략을 찾을 수 없습니다", "system")]
+    if record.status == StrategyStatus.ADOPTED:
+        return [ValidationResult("fail", "이미 채택된 전략입니다", "system")]
+    if record.status != StrategyStatus.REGISTERED:
+        return [ValidationResult("fail", "이미 보관된 전략입니다", "system")]
     mismatch = await _report_mismatch(s, report_id, record)
     if mismatch:
         return mismatch

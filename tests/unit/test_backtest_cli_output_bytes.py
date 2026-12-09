@@ -112,6 +112,7 @@ _CASES: dict[str, list[str]] = {
     "run_no_metrics": [*_RUN, "--db-path", "ante.db"],
     "run_options": [*_RUN, *_RUN_OPTIONS],
     "history_empty": ["backtest", "history", "momentum"],
+    "history_empty_mixed_case": ["backtest", "history", "MyStrat"],
     "history_no_table": ["backtest", "history", "momentum"],
     "history_rows": ["backtest", "history", "momentum", "--limit", "5"],
 }
@@ -145,7 +146,9 @@ def _run_result(branch: str) -> dict[str, Any]:
 def _runs(branch: str) -> Any:
     if branch == "history_no_table":
         return AsyncMock(side_effect=sqlite3.OperationalError("no such table: x"))
-    return AsyncMock(return_value=[] if branch == "history_empty" else list(_RUNS))
+    if branch in ("history_empty", "history_empty_mixed_case"):
+        return AsyncMock(return_value=[])
+    return AsyncMock(return_value=list(_RUNS))
 
 
 def _invoke_case(
@@ -394,6 +397,18 @@ _BACKTEST_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "data": {\n'
         '    "message": "\'momentum\' 백테스트 이력이 없습니다.",\n'
         '    "strategy_name": "momentum",\n'
+        '    "runs": []\n'
+        "  }\n"
+        "}\n"
+    ),
+    ("history_empty_mixed_case", "text"): ("'MyStrat' 백테스트 이력이 없습니다.\n"),
+    ("history_empty_mixed_case", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "message": "\'MyStrat\' 백테스트 이력이 없습니다.",\n'
+        '    "strategy_name": "MyStrat",\n'
         '    "runs": []\n'
         "  }\n"
         "}\n"

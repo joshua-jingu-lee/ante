@@ -24,6 +24,8 @@
 | `save` | `record: TradeRecord` | `None` | 거래 기록 저장 (Reconciler용 public wrapper) |
 | `save_adjustment` | `bot_id: str`, `symbol: str`, `old_quantity: float`, `new_quantity: float`, `reason: str` | `None` | 대사 보정 이력 기록 |
 
+`get_trades`는 계좌 ID가 비었거나 `default`인 행을 조회 조건에서, 그 밖에 계좌 ID 형식(`ACCOUNT_ID_PATTERN`)이 틀린 행을 행 변환에서(경고 로그와 함께) 뺀다. 알려진 한계: 뒤의 것은 `limit`·`offset`을 적용한 뒤에 빼므로 그런 행이 있으면 결과가 `limit`보다 적을 수 있다.
+
 `save_adjustment`는 `timestamp`를 `datetime.now(UTC).isoformat()`(UTC-aware ISO 8601)
 으로 저장한다 — `save`/`_save`와 동일 포맷이며 `trades.timestamp` 단일 포맷
 invariant([03-05-sqlite-schema.md](03-05-sqlite-schema.md))를 따른다.

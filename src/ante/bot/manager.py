@@ -190,9 +190,13 @@ def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, int]) -> bool:
     if (bot.status, bot._generation) == mark:
         return False
     logger.warning(
-        "봇 정지 주문 정리 중단: %s 정리 도중 봇의 상태나 세대가 바뀜 (상태 %s)",
+        "봇 정지 주문 정리 중단: %s 정리 도중 봇의 상태나 세대가 바뀜 "
+        "(상태 %s → %s, 세대 %s → %s)",
         bot.bot_id,
+        mark[0].value,
         bot.status.value,
+        mark[1],
+        bot._generation,
     )
     return True
 
@@ -1516,7 +1520,7 @@ class BotManager:
         return cleanup
 
     async def _cancel_bot_orders(self, bot: Bot) -> StopCleanup:
-        """대기 액션 폐기 → 스탑 주문 만료 → 열린 주문 취소(재시작되면 멈춘다)."""
+        """액션 폐기 → 스탑 만료 → 열린 주문 취소(봇의 상태·세대가 바뀌면 멈춘다)."""
         mark = (bot.status, bot._generation)
         expired = await self._expire_bot_orders(bot, "bot_stopped")
         cleanup = StopCleanup(stop_orders=tuple(expired))
