@@ -22,8 +22,9 @@
 
 **호출 자리**: ``_transition_status`` 를 부르는 곳마다 (감싸는 함수, 위치 인자
 목록)이 리터럴 표와 같아야 한다. 호출은 ``status = _transition_status(...)``
-문이고, 같은 메서드에서 ``SET status`` 를 쓰는 ``self._db.execute`` 보다 앞에
-있으며, 그 ``execute`` 의 인자 튜플 첫 원소는 이름 ``status`` 다. 계좌의
+문이고, 같은 메서드에서 ``SET status`` 를 쓰는 DB 호출(계좌는 ``self._db.execute``,
+멤버는 ``self._db.execute_fetch_one``)보다 앞에 있으며, 그 호출의 인자 튜플 첫
+원소는 이름 ``status`` 다. 계좌의
 ``suspend_all`` 만 예외다(#3077): UPDATE가 없고, 전이 호출 바로 다음 문이
 미기록 표시 ``self._unpersisted_suspensions.add(account_id)`` 이며, 둘 다 유일한
 ``self.suspend(...)`` 호출보다 앞이고, 함수의 첫 ``await`` 는 전이를 감싼 루프보다
@@ -234,31 +235,35 @@ def _transition_calls(tree: ast.Module) -> list[ast.Call]:
     ]
 
 
-def _status_update(method: ast.AsyncFunctionDef) -> ast.Call:
+_STATUS_WRITERS = frozenset({"execute", "execute_fetch_one"})
+
+
+def _status_update(method: ast.AsyncFunctionDef, callee: str = "execute") -> ast.Call:
     found = [
         node
         for node in ast.walk(method)
         if isinstance(node, ast.Call)
-        and _callee_name(node) == "execute"
+        and _callee_name(node) in _STATUS_WRITERS
         and node.args
         and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, str)
         and "SET status" in " ".join(node.args[0].value.split())
     ]
     assert len(found) == 1, method.name
+    assert _callee_name(found[0]) == callee, method.name
     return found[0]
 
 
 @pytest.mark.parametrize(
-    ("path", "with_update", "without_update"),
+    ("path", "with_update", "without_update", "callee"),
     [
-        (_ACCOUNT, ["activate", "delete", "suspend"], ["suspend_all"]),
-        (_MEMBER, ["reactivate", "revoke", "suspend"], []),
+        (_ACCOUNT, ["activate", "delete", "suspend"], ["suspend_all"], "execute"),
+        (_MEMBER, ["reactivate", "revoke", "suspend"], [], "execute_fetch_one"),
     ],
     ids=["account", "member"],
 )
 def test_transition_precedes_the_status_update_and_feeds_it(
-    path, with_update, without_update
+    path, with_update, without_update, callee
 ):
     tree = _parse(path)
     methods = {
@@ -280,7 +285,7 @@ def test_transition_precedes_the_status_update_and_feeds_it(
         ]
         assert len(assigns) == 1, name
         assert [ast.unparse(t) for t in assigns[0].targets] == ["status"], name
-        update = _status_update(method)
+        update = _status_update(method, callee)
         assert assigns[0].lineno < update.lineno, name
         params = update.args[1]
         assert isinstance(params, ast.Tuple), name

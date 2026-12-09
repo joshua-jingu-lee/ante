@@ -923,7 +923,7 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
     """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``bot.create`` 자동 audit 발화.
 
     resource 는 **생성 결과** ``bot.bot_id`` 를 쓴다 — 요청 args 의 ``bot_id``
-    가 비어 있어도(서버가 채움) result 의 bot_id 로 audit 한다.
+    와 다르더라도 result 의 bot_id 로 audit 한다.
     """
     from ante.ipc.registry import register_all_handlers
 
@@ -960,8 +960,8 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
                         "account_id": "acc1",
                         "strategy_id": "s1",
                         "name": "test",
-                        # bot_id 비움 — resource 는 result bot_id 로 채워져야 함.
-                        "bot_id": "",
+                        # 요청 bot_id 는 결과와 다르다 — resource 는 result bot_id.
+                        "bot_id": "bot-requested-1",
                     },
                     "actor": "alice",
                 }
@@ -969,7 +969,7 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
         assert response["status"] == "ok"
         assert response["result"] == {"bot_id": "bot-generated-7"}
         assert "_audit_detail" not in response["result"]
-        # resource 는 요청 args 의 빈 bot_id 가 아니라 생성 결과 bot_id.
+        # resource 는 요청 args 의 bot_id 가 아니라 생성 결과 bot_id.
         audit_logger.log.assert_awaited_once_with(
             member_id="alice",
             action="bot.create",

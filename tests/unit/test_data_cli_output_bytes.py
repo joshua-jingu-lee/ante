@@ -732,6 +732,7 @@ def test_validate_corrupted_paths_appear_once_in_stdout(mode: str) -> None:
     [
         ("validate_empty", "validate_symbol_clean"),
         ("validate_empty", "validate_fix"),
+        ("validate_empty_fix", "validate_fix"),
     ],
 )
 def test_empty_json_keys_match_rows(empty: str, rows: str) -> None:

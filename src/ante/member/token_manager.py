@@ -43,8 +43,11 @@ class TokenManager:
 
     async def rotate_token(
         self, member: Member, rotated_by: str = ""
-    ) -> tuple[Member, str]:
-        """토큰 재발급. 기존 토큰 즉시 무효화. 새 TTL 적용."""
+    ) -> tuple[Member, str] | None:
+        """토큰 재발급. 기존 토큰 즉시 무효화. 새 TTL 적용.
+
+        쓰는 순간 멤버가 활성이 아니면 아무것도 바꾸지 않고 ``None`` 을 돌려준다.
+        """
         if member.status != MemberStatus.ACTIVE:
             raise MemberStateConflictError(
                 member.member_id,
@@ -54,11 +57,13 @@ class TokenManager:
 
         token, t_hash, expires_at = self.create_token(member.type)
 
-        await self._db.execute(
+        won = await self._db.execute_fetch_one(
             "UPDATE members SET token_hash = ?, token_expires_at = ? "
-            "WHERE member_id = ?",
-            (t_hash, expires_at, member.member_id),
+            "WHERE member_id = ? AND status = ? RETURNING member_id",
+            (t_hash, expires_at, member.member_id, MemberStatus.ACTIVE),
         )
+        if won is None:
+            return None
 
         logger.info("토큰 재발급: %s (by %s)", member.member_id, rotated_by)
         member.token_hash = t_hash
