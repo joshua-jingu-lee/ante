@@ -94,7 +94,7 @@
 | `get_monthly_summary` | `bot_id: str \| None`, `year: int \| None`, `account_id: str \| None`, `strategy_id: str \| None` (뒤의 둘은 키워드 전용) | `list[MonthlySummary]` | 월별 성과 집계. 거르는 인자의 규칙은 `get_daily_summary`와 같다 |
 | `get_weekly_summary` | `bot_id: str \| None`, `account_id: str \| None`, `strategy_id: str \| None` (뒤의 둘은 키워드 전용) | `list[WeeklySummary]` | 주별 성과 집계. ISO 주 단위(월요일 시작). 거르는 인자의 규칙은 `get_daily_summary`와 같다 |
 
-세 요약 함수는 행의 계좌 ID가 유효한지는 거르지 않는다 — 계좌 ID가 비었거나 `default`이거나 형식이 틀린 행이 있으면 `account_id` 없이 낸 요약은 그 행도 세고, 거래 목록(`TradeRecorder.get_trades`)은 그 행을 뺀다.
+기간 요약 함수 셋(`get_daily_summary`·`get_weekly_summary`·`get_monthly_summary`)은 행의 계좌 ID가 유효한지는 거르지 않는다 — 계좌 ID가 비었거나 `default`이거나 형식이 틀린 행이 있으면 `account_id` 없이 낸 요약은 그 행도 세고, 거래 목록(`TradeRecorder.get_trades`)은 그 행을 뺀다.
 
 #### 날짜의 시간대
 
