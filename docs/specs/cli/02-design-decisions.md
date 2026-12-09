@@ -205,11 +205,12 @@ legacy alias로 정렬된다. SCREAMING_SNAKE migration timing은 #1815 auth reg
 
 `ante member register`, `ante member suspend`, `ante member reactivate`,
 `ante member revoke`, `ante member rotate-token`,
-`ante member set-emoji` 외 권한 변경 명령 등 member admin mutation CLI 명령은
+`ante member update-scopes` member admin mutation CLI 명령은
 1.0 계약에서 **master-only**다. 권한 모델 SSOT는
 [../member/02-design-decisions.md — Member admin mutation 권한 모델](../member/02-design-decisions.md#권한-범위-scope)이며,
 서비스 진입 시점에 `MemberService._assert_master`가 호출자 principal을 검사하고
 master가 아니면 `PermissionError`를 발생시킨다.
+CLI 명령 `ante member set-emoji`는 master-only다. 그 확인은 CLI의 `require_master`가 하고, 서비스의 이모지 변경(`update_emoji`)은 master 확인을 하지 않는다.
 
 `ANTE_MEMBER_TOKEN`이 agent token(`ante_ak_*`)이면 service layer에서 거부되어
 exit 1로 종료한다. CLI 표면 가드(`@require_scope`)는 `member:admin` scope를
