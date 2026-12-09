@@ -56,6 +56,11 @@ _FAIL_CELLS: list[tuple[str, bytes, str]] = [
     ("list", _jb([MARKER, TOKEN]), JSON_CT),
     ("string", _jb(MARKER + TOKEN), JSON_CT),
     ("deep_nested", _DEEP, JSON_CT),
+    (
+        "non_text_charset",
+        _jb({"access_token": TOKEN, "echo": MARKER}),
+        f"{JSON_CT}; charset=base64",
+    ),
     ("token_int", _jb({"access_token": TOKEN_INT, "echo": MARKER}), JSON_CT),
     ("token_list", _jb({"access_token": [TOKEN], "echo": MARKER}), JSON_CT),
     ("token_object", _jb({"access_token": {"t": TOKEN}, "echo": MARKER}), JSON_CT),
