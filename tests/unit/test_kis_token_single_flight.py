@@ -90,7 +90,7 @@ class _FakeResponse:
         assert self._json_body is not None
         return self._json_body
 
-    async def text(self) -> str:
+    async def text(self, encoding: str | None = None, errors: str = "strict") -> str:
         if self._text_body is not None:
             return self._text_body
         return json.dumps(self._json_body) if self._json_body is not None else ""

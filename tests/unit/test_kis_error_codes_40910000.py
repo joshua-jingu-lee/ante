@@ -73,7 +73,9 @@ class _FakeResponse:
         self._text_body = text_body
         self._json_body = json_body
 
-    async def text(self) -> str | bytes:
+    async def text(
+        self, encoding: str | None = None, errors: str = "strict"
+    ) -> str | bytes:
         return self._text_body  # type: ignore[return-value]
 
     async def json(self) -> Any:

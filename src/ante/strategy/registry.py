@@ -18,6 +18,7 @@ from ante.strategy.exceptions import (
     StrategyAdoptionRequiresApprovalError,
     StrategyError,
     StrategyNotFoundError,
+    StrategyStatusTransitionError,
 )
 from ante.strategy.store import discard_copy, store_root, write_copy
 from ante.strategy.validator import StrategyValidator
@@ -331,11 +332,11 @@ class StrategyRegistry:
         return record
 
     async def _transition(self, record: StrategyRecord, status: StrategyStatus) -> None:
-        """전이표가 허용하면 상태를 바꾸고, 아니면 ``ValueError``."""
+        """전이표가 허용하면 상태를 바꾸고, 아니면 ``StrategyStatusTransitionError``."""
         strategy_id = record.strategy_id
         allowed = _ALLOWED_TRANSITIONS.get(record.status, set())
         if status not in allowed:
-            raise ValueError(
+            raise StrategyStatusTransitionError(
                 f"전환 불가: {record.status.value} → {status.value} "
                 f"(허용: {', '.join(s.value for s in sorted(allowed))})"
             )

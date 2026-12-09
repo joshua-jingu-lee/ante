@@ -810,7 +810,10 @@ async def test_stop_order_expires_before_cancel_wait(
     assert await rig.status("ord-1") == "cancelled"
 
 
-async def test_restart_during_cleanup_leaves_new_generation(rig: Rig) -> None:
+async def test_restart_during_cleanup_leaves_new_generation(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("WARNING", logger="ante.bot.manager")
     await _running(rig)
     await rig.seed("ord-1")
     await rig.seed("ord-2")
@@ -838,6 +841,12 @@ async def test_restart_during_cleanup_leaves_new_generation(rig: Rig) -> None:
     assert await rig.status("ord-new") == "open"
     assert cleanup is not None
     assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    [interrupted] = [
+        w for w in _manager_warnings(caplog) if "봇 정지 주문 정리 중단" in w
+    ]
+    assert BOT in interrupted
+    assert "(상태 running)" in interrupted
+    assert "재시작" not in interrupted
 
 
 async def test_open_order_lookup_failure_is_reported(
@@ -2359,6 +2368,7 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
 
     assert ("deleted", BotStatus.STOPPING) in channels.closed
     assert sorted(rig.broker.calls) == [f"bk-{i}" for i in ids]
+    assert [e.reason for e in rig.events("cancel")] == ["bot_stopped"] * 3
     for order_id in ids:
         assert await rig.status(order_id) == "cancelled"
     assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]

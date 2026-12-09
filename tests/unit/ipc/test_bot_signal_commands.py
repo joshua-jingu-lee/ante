@@ -223,12 +223,13 @@ async def test_create_defaults() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_unknown_strategy_is_the_handler_error() -> None:
+async def test_create_unknown_strategy_is_strategy_not_found() -> None:
     harness = _Harness()
     harness.strategy_registry.get.return_value = None
     response = await harness.send("bot.create", dict(CREATE_ARGS))
-    assert response == _error("EXECUTION_ERROR", "전략을 찾을 수 없습니다: s-9")
+    assert response == _error("STRATEGY_NOT_FOUND", "전략을 찾을 수 없습니다: s-9")
     harness.bot_manager.create_bot.assert_not_awaited()
+    harness.audit_logger.log.assert_not_awaited()
 
 
 @pytest.mark.asyncio

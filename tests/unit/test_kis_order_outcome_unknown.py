@@ -48,7 +48,7 @@ class _Resp:
         self._json_error = json_error
         self.headers: dict[str, str] = {}
 
-    async def text(self) -> str:
+    async def text(self, encoding: str | None = None, errors: str = "strict") -> str:
         return self._body
 
     async def json(self) -> Any:
