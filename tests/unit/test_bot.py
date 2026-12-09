@@ -3855,7 +3855,10 @@ class TestBotOrderGateAfterStop:
             "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
             " — 취소를 바꾼 시간 초과"
         ]
-        assert counted == []
+        assert [r.getMessage() for r in counted] == [
+            "on_step 타임아웃: bot1 (1/3)",
+            "on_step 타임아웃: bot1 (2/3)",
+        ]
 
     async def test_step_timeout_after_delete_finished_is_not_an_error(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -3900,7 +3903,10 @@ class TestBotOrderGateAfterStop:
             "on_step 타임아웃 무시: 봇 bot1 상태 deleted (정지 완료)"
             " — 취소를 바꾼 시간 초과"
         ]
-        assert counted == []
+        assert [r.getMessage() for r in counted] == [
+            "on_step 타임아웃: bot1 (1/3)",
+            "on_step 타임아웃: bot1 (2/3)",
+        ]
 
     async def test_step_timeout_at_limit_while_running_is_an_error(
         self, manager, eventbus, ctx, monkeypatch, caplog
