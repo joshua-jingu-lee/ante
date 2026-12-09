@@ -125,7 +125,7 @@ class _Harness:
 
     async def send(self, command: str, args: Any, actor: str = ACTOR) -> dict:
         with ExitStack() as stack:
-            stack.enter_context(
+            self.load = stack.enter_context(
                 patch(
                     "ante.strategy.loader.StrategyLoader.load",
                     return_value=STRATEGY_CLS,
@@ -203,15 +203,30 @@ async def test_create_passes_every_field_to_the_bot_config() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_defaults() -> None:
+async def test_create_without_bot_id_is_validation_error() -> None:
     harness = _Harness()
     response = await harness.send(
         "bot.create", {"strategy_id": "s-9", "account_id": "acct-2"}
     )
+    assert response == _error(
+        "VALIDATION_ERROR",
+        "(ipc.bot.create) bot_id 형식이 올바르지 않습니다: ''. "
+        "영문, 숫자, 밑줄, 하이픈만 허용하며 3~30자여야 합니다.",
+    )
+    harness.assert_no_service_call()
+    harness.load.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_create_defaults() -> None:
+    harness = _Harness()
+    response = await harness.send(
+        "bot.create", {"strategy_id": "s-9", "account_id": "acct-2", "bot_id": "b-7"}
+    )
     assert response == _ok({"bot_id": "b-7"})
     harness.bot_manager.create_bot.assert_awaited_once_with(
         config=BotConfig(
-            bot_id="",
+            bot_id="b-7",
             strategy_id="s-9",
             name="",
             account_id="acct-2",

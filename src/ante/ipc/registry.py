@@ -277,8 +277,10 @@ async def _handle_bot_create(
 ) -> dict[str, Any]:
     from pathlib import Path
 
-    from ante.bot.config import BotConfig
+    from ante.bot.config import BotConfig, validate_new_bot_id
     from ante.strategy.loader import StrategyLoader
+
+    validate_new_bot_id(request.bot_id, context="ipc.bot.create")
 
     account_id = request.account_id
 

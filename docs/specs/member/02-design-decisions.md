@@ -99,16 +99,16 @@ human 멤버의 패스워드 분실 시 **외부 인프라(이메일, SMS) 없�
 ```
 $ ante init --member-id owner --name "홈트레이더"
 
-── 완료 ────────────────────────────────────────
-  설정 디렉토리: ~/.config/ante/
+── Master 계정 생성 완료 ──────────────────────
   Member ID   : owner
+  이름        : 홈트레이더
   이모지      : 🦊
 
   패스워드     : gX7mKq2nPvR8sT4uWxYzA3bF
   토큰         : ante_hk_8k2m9p4q...
   Recovery Key : ANTE-RK-7F3X-9K2M-P4QW-8J5N-R6TV-2Y1H
 
-  위 3개 값은 이 화면에만 표시됩니다. 안전한 곳에 보관하세요.
+  ⚠ 위 3개 값은 이 화면에만 표시됩니다. 안전한 곳에 보관하세요.
 ```
 
 **설계:**
@@ -305,20 +305,27 @@ $ ante init --member-id owner --name "홈트레이더"
 ```
 $ ante init --member-id owner --name "홈트레이더"
 
-── 완료 ────────────────────────────────────────
-  설정 디렉토리: ~/.config/ante/
+── Master 계정 생성 완료 ──────────────────────
   Member ID   : owner
+  이름        : 홈트레이더
   이모지      : 🦊
 
   패스워드     : gX7mKq2nPvR8sT4uWxYzA3bF
   토큰         : ante_hk_8k2m9p4q...
   Recovery Key : ANTE-RK-7F3X-9K2M-P4QW-8J5N-R6TV-2Y1H
-   이후 명령 실행 시 환경변수로 설정하세요:
-   export ANTE_MEMBER_TOKEN=ante_hk_8k2m9p4q...
 
-⚠️ Recovery Key: ANTE-RK-7F3X-9K2M-P4QW-8J5N-R6TV-2Y1H
-   이 키는 패스워드 분실 시 유일한 복구 수단입니다.
-   안전한 곳에 보관하세요. 이 키는 다시 표시되지 않습니다.
+  ⚠ 위 3개 값은 이 화면에만 표시됩니다. 안전한 곳에 보관하세요.
+
+── 완료 ────────────────────────────────────────
+  설정 디렉토리: ~/.config/ante/
+  Member ID   : owner
+  테스트 계좌 : test (TEST)
+
+  위에 출력된 토큰을 환경변수로 등록하세요:
+    export ANTE_MEMBER_TOKEN=<위 토큰>
+
+  이제 시스템을 시작할 수 있습니다:
+    ante system start
 ```
 
 **보안 고려**:
