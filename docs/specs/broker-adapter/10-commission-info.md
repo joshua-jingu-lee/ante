@@ -48,6 +48,12 @@ cross-concern 결합을 끊기 위함이다. 회계 제외는 **`get_order_histo
 체결 폴 루프의 steady-state cooldown 은 [18-fill-recovery.md](18-fill-recovery.md)
 참조.
 
+**해석하지 못한 200 응답의 회계**: HTTP 200 응답의 본문을 디코드하지 못했거나
+JSON이 아니거나 JSON 객체가 아니어서, 또는 `Content-Type`이 JSON이 아니어서
+`_handle_response`가 `json.JSONDecodeError`나 `aiohttp.ContentTypeError`를 올리면,
+`KISErrorClassifier.classify`가 그 예외를 「재시도 없음·차단기 기록 없음」으로
+분류하므로 차단기 회계에 기록되지 않는다.
+
 ### 에러 코드 분류
 
 > 소스: `src/ante/broker/error_codes.py`
