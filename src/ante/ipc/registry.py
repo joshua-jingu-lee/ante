@@ -65,6 +65,7 @@ from ante.rule.config_update import (
     is_account_rules_config_key,
     is_strategy_rules_config_key,
 )
+from ante.strategy.exceptions import StrategyNotFoundError
 
 if TYPE_CHECKING:
     from ante.core.registry import ServiceRegistry
@@ -285,7 +286,7 @@ async def _handle_bot_create(
     record = await svc.strategy_registry.get(strategy_id)
     if record is None:
         msg = f"전략을 찾을 수 없습니다: {strategy_id}"
-        raise ValueError(msg)
+        raise StrategyNotFoundError(msg)
 
     strategy_cls = StrategyLoader.load(Path(record.filepath))
 
