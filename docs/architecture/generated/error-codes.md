@@ -145,7 +145,7 @@
 | `STRATEGY_ERROR` | `internal` | 1 | `ante.contracts.cli_errors.CliStrategyError` | — |
 | `STRATEGY_FILE_ACCESS_ERROR` | `external` | 1 | `ante.strategy.exceptions.StrategyFileAccessError` | — |
 | `STRATEGY_INCOMPATIBLE_EXCHANGE` | `validation` | 1 | `ante.strategy.exceptions.IncompatibleExchangeError` | — |
-| `STRATEGY_INVALID_STATUS_TRANSITION` | `state_conflict` | 1 | `ante.contracts.cli_errors.StrategyInvalidStatusTransitionError`<br>`ante.strategy.exceptions.StrategyAdoptionRequiresApprovalError` | — |
+| `STRATEGY_INVALID_STATUS_TRANSITION` | `state_conflict` | 1 | `ante.contracts.cli_errors.StrategyInvalidStatusTransitionError`<br>`ante.strategy.exceptions.StrategyAdoptionRequiresApprovalError`<br>`ante.strategy.exceptions.StrategyStatusTransitionError` | — |
 | `STRATEGY_LOAD_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyLoadError` | — |
 | `STRATEGY_MISSING_REQUIRED_ACCOUNT` | `validation` | 1 | `ante.contracts.cli_errors.StrategyMissingRequiredAccountError` | — |
 | `STRATEGY_NOT_ADOPTED` | `state_conflict` | 1 | `ante.strategy.exceptions.StrategyNotAdoptedError` | 실전 계좌의 봇 생성·전략 변경에 채택되지 않은 전략, 또는 어느 계좌에든 폐기된 전략 |
