@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py --check`
 
-- 코드: **159**개 (예외 클래스 매핑 있음 **151** / 없음 **8**)
+- 코드: **160**개 (예외 클래스 매핑 있음 **152** / 없음 **8**)
 
 코드·분류·종료 코드·의미는 그 코드의 `ErrorSpec`의 `code`·`category`·`exit_code`·`description`에서, 예외 클래스는 `EXCEPTION_TO_SPEC`에서 그 코드를 가진 `ErrorSpec`에 연결된 클래스에서 얻습니다. 예외 클래스가 `—`인 코드는 `EXCEPTION_TO_SPEC`에 연결된 클래스가 없고, 의미가 `—`인 코드는 `description`이 비어 있습니다. 분류의 뜻과 명명 규칙은 [error-taxonomy.md](../../specs/contracts/error-taxonomy.md)에서 봅니다.
 
@@ -145,9 +145,10 @@
 | `STRATEGY_ERROR` | `internal` | 1 | `ante.contracts.cli_errors.CliStrategyError` | — |
 | `STRATEGY_FILE_ACCESS_ERROR` | `external` | 1 | `ante.strategy.exceptions.StrategyFileAccessError` | — |
 | `STRATEGY_INCOMPATIBLE_EXCHANGE` | `validation` | 1 | `ante.strategy.exceptions.IncompatibleExchangeError` | — |
-| `STRATEGY_INVALID_STATUS_TRANSITION` | `state_conflict` | 1 | `ante.contracts.cli_errors.StrategyInvalidStatusTransitionError` | — |
+| `STRATEGY_INVALID_STATUS_TRANSITION` | `state_conflict` | 1 | `ante.contracts.cli_errors.StrategyInvalidStatusTransitionError`<br>`ante.strategy.exceptions.StrategyAdoptionRequiresApprovalError` | — |
 | `STRATEGY_LOAD_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyLoadError` | — |
 | `STRATEGY_MISSING_REQUIRED_ACCOUNT` | `validation` | 1 | `ante.contracts.cli_errors.StrategyMissingRequiredAccountError` | — |
+| `STRATEGY_NOT_ADOPTED` | `state_conflict` | 1 | `ante.strategy.exceptions.StrategyNotAdoptedError` | 실전 계좌의 봇 생성·전략 변경에 채택되지 않은 전략, 또는 어느 계좌에든 폐기된 전략 |
 | `STRATEGY_NOT_FOUND` | `not_found` | 1 | `ante.strategy.exceptions.StrategyNotFoundError` | — |
 | `STRATEGY_VALIDATION_ERROR` | `validation` | 1 | `ante.strategy.exceptions.StrategyValidationError` | `strategy submit`의 검증 실패(파일 읽기·정적 검증·meta) 또는 `strategy list --status` 값이 enum에 없음 |
 | `STRATEGY_VALIDATION_FAILED` | `validation` | 1 | `ante.contracts.cli_errors.StrategyValidationFailedError` | — |

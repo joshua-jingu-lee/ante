@@ -122,6 +122,9 @@ class _StrategyRegistry:
     async def update_status(self, strategy_id: Any, status: Any) -> None:
         self._log.add("strategy_registry.update_status", strategy_id, str(status))
 
+    async def adopt_via_approval(self, strategy_id: Any) -> None:
+        self._log.add("strategy_registry.adopt_via_approval", strategy_id)
+
     async def get(self, strategy_id: Any) -> Any:
         self._log.add("strategy_registry.get", strategy_id)
         return self.records.get(strategy_id)
@@ -333,7 +336,7 @@ class TestStrategyExecutors:
         )
         assert env.log.calls == [
             ("report_store.update_status", ("r-1", "adopted"), {}),
-            ("strategy_registry.update_status", ("s-adopted", "adopted"), {}),
+            ("strategy_registry.adopt_via_approval", ("s-adopted",), {}),
             ("strategy_registry.get", ("s-adopted",), {}),
             (
                 "eventbus.publish",
@@ -351,7 +354,7 @@ class TestStrategyExecutors:
         await env.executor("strategy_adopt")({"report_id": "r-1", "strategy_id": "s-x"})
         assert env.log.calls == [
             ("report_store.update_status", ("r-1", "adopted"), {}),
-            ("strategy_registry.update_status", ("s-x", "adopted"), {}),
+            ("strategy_registry.adopt_via_approval", ("s-x",), {}),
             ("strategy_registry.get", ("s-x",), {}),
             (
                 "eventbus.publish",
@@ -372,7 +375,7 @@ class TestStrategyExecutors:
         )
         assert env.log.calls == [
             ("report_store.update_status", ("r-1", "adopted"), {}),
-            ("strategy_registry.update_status", ("s-adopted", "adopted"), {}),
+            ("strategy_registry.adopt_via_approval", ("s-adopted",), {}),
             ("strategy_registry.get", ("s-adopted",), {}),
         ]
 

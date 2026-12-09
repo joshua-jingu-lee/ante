@@ -113,7 +113,7 @@ async def env(tmp_path):
 
     assert await _register(registry, tmp_path, "registered_only") == REGISTERED
     assert await _register(registry, tmp_path, "adopted_one") == ADOPTED
-    await registry.update_status(ADOPTED, StrategyStatus.ADOPTED)
+    await registry.adopt_via_approval(ADOPTED)
 
     ctx = StrategyContext(
         bot_id="bot1",

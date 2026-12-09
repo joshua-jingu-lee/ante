@@ -198,6 +198,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -224,6 +225,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -250,6 +252,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
         eventbus.unsubscribe = MagicMock()
@@ -280,6 +283,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -308,6 +312,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -334,6 +339,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -399,6 +405,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -419,6 +426,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 
@@ -442,6 +450,7 @@ class TestBotManagerSignalKey:
         db.execute = AsyncMock()
         db.execute_script = AsyncMock()
         db.fetch_one = AsyncMock(return_value=None)
+        db.fetch_all = AsyncMock(return_value=[])
         eventbus = MagicMock()
         eventbus.subscribe = MagicMock()
 

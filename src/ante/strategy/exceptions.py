@@ -62,3 +62,23 @@ class IncompatibleExchangeError(StrategyError):
     """
 
     code: str = "STRATEGY_INCOMPATIBLE_EXCHANGE"
+
+
+class StrategyAdoptionRequiresApprovalError(StrategyError, ValueError):
+    """채택으로의 상태 변경 거부 — 채택은 ``strategy_adopt`` 결재로만 한다.
+
+    상태 변경 경로(CLI·IPC ``strategy set-status``)가 받는 상태 전이 오류와 같은
+    안정 코드 ``STRATEGY_INVALID_STATUS_TRANSITION`` 으로 나간다.
+    """
+
+    code: str = "STRATEGY_INVALID_STATUS_TRANSITION"
+
+
+class StrategyNotAdoptedError(StrategyError):
+    """봇에 새로 묶을 수 없는 전략 — 실전 계좌의 미채택 또는 폐기.
+
+    클래스 레벨 ``code`` 는 봇 생성·전략 변경 거부의 안정 코드다. taxonomy
+    카테고리는 ``state_conflict`` (전략의 상태가 배정을 허용하지 않음).
+    """
+
+    code: str = "STRATEGY_NOT_ADOPTED"
