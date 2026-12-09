@@ -154,7 +154,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 봇 에러 | bot (BotManager) | ERROR | bot |
 | 봇 재시작 한도 소진 | bot (BotManager) | ERROR | bot |
 | 주문 취소 실패 | trade (TradeRecorder) | ERROR | trade |
-| 주문 접수 여부 미상 (매수·매도 주문의 응답 없음, 제출 도중의 취소) | gateway (APIGateway) | ERROR | trade |
+| 주문 접수 여부 미상 (매수·매도 주문의 접수 여부를 알 수 없는 실패 — 응답 없음·결과를 판정하지 못한 응답, 제출 도중의 취소) | gateway (APIGateway) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
 | 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
