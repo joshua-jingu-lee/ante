@@ -16,6 +16,7 @@ from ante.eventbus.events import (
     BotStepCompletedEvent,
     BotStopEvent,
     BotStoppedEvent,
+    NotificationEvent,
     OrderCancelEvent,
     OrderCancelFailedEvent,
     OrderFilledEvent,
@@ -2743,6 +2744,35 @@ class _UnprintableFailingPortfolio(_RecordingPortfolio):
         return super().get_positions(bot_id)
 
 
+class _CancelConvertingStrategy(Strategy):
+    """스텝에서 끝없이 기다리다 취소를 받으면 다른 예외로 바꿔 올린다."""
+
+    meta = StrategyMeta(name="cancel_convert", version="1.0.0", description="test")
+    bot: Bot | None = None
+    entered: asyncio.Event
+    status_at_convert: list[BotStatus]
+
+    async def on_step(self, context):
+        cls = type(self)
+        cls.entered.set()
+        try:
+            await asyncio.get_running_loop().create_future()
+        except asyncio.CancelledError:
+            assert cls.bot is not None
+            cls.status_at_convert.append(cls.bot.status)
+            raise RuntimeError("취소를 바꾼 예외") from None
+        return []
+
+
+class _RaisingStrategy(Strategy):
+    """스텝에서 곧바로 예외를 올린다."""
+
+    meta = StrategyMeta(name="raising", version="1.0.0", description="test")
+
+    async def on_step(self, context):
+        raise RuntimeError("실행 중 예외")
+
+
 class TestBotOrderGateAfterStop:
     """정지가 시작된 봇의 on_step·on_data 시그널은 주문 요청으로 발행되지 않는다."""
 
@@ -3590,3 +3620,68 @@ class TestBotOrderGateAfterStop:
         assert [(e.side, e.symbol, e.quantity) for e, _ in orders] == [
             ("sell", "005930", 3.0)
         ]
+
+    async def test_loop_exception_while_stopping_is_only_warned(
+        self, manager, eventbus, ctx, caplog
+    ):
+        """정지 중에 취소가 다른 예외로 바뀌어 올라와도 오류로 다루지 않는다."""
+        strategy_cls = type(
+            "CancelConvert",
+            (_CancelConvertingStrategy,),
+            {"entered": asyncio.Event(), "status_at_convert": []},
+        )
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+        assert strategy_cls.status_at_convert == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        assert lifecycle == []
+        titles = [e.title for e, _ in notices]
+        assert "봇 에러" not in titles
+        assert titles.count("봇 중지") == 1
+        assert manager.get_restart_count("bot1") == 0
+        assert "bot1" not in manager._restart_tasks
+        bot_records = [r for r in caplog.records if r.name == "ante.bot.bot"]
+        ignored = [
+            r for r in bot_records if r.getMessage().startswith("루프 예외 무시")
+        ]
+        assert len(ignored) == 1
+        assert ignored[0].levelname == "WARNING"
+        assert ignored[0].getMessage() == (
+            "루프 예외 무시: 봇 bot1 상태 stopping (정지 중) — 취소를 바꾼 예외"
+        )
+        assert ignored[0].exc_info is not None
+        assert [r for r in bot_records if r.getMessage().startswith("봇 오류")] == []
+
+    async def test_loop_exception_while_running_is_an_error(
+        self, manager, eventbus, ctx
+    ):
+        """실행 중의 루프 예외는 ERROR·오류 이벤트·「봇 에러」·재시작 예약으로 간다."""
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), _RaisingStrategy, ctx
+        )
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+
+        assert bot.status == BotStatus.ERROR
+        assert bot.error_message == "실행 중 예외"
+        steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
+        assert [e.result for e in steps] == ["error"]
+        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 1
+        assert [e.title for e, _ in notices].count("봇 에러") == 1
+        assert manager.get_restart_count("bot1") == 1
+        assert "bot1" in manager._restart_tasks
