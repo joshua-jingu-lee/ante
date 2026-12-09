@@ -21,7 +21,10 @@ from ante.strategy.registry import StrategyRecord, StrategyRegistry, StrategySta
 from tests.unit.ipc.validation_messages import validation_message
 
 ACTOR = "ops-lead"
-UPDATE_SQL = "UPDATE strategies SET status = ? WHERE strategy_id = ?"
+UPDATE_SQL = (
+    "UPDATE strategies SET status = ? "
+    "WHERE strategy_id = ? AND status = ? RETURNING strategy_id"
+)
 
 
 class _Registry(StrategyRegistry):
@@ -46,6 +49,7 @@ class _Harness:
     def __init__(self, current: StrategyStatus, *, raw_row: Any = None) -> None:
         self.db = MagicMock()
         self.db.execute = AsyncMock(return_value=None)
+        self.db.execute_fetch_one = AsyncMock(return_value={"strategy_id": "s-9"})
         self.db.fetch_one = AsyncMock(return_value=raw_row)
         self.strategy_registry: StrategyRegistry = (
             _Registry(self.db, current)
@@ -91,7 +95,10 @@ async def test_set_status_updates_the_registry_and_audits() -> None:
         "result": {"strategy_id": "s-9", "status": "archived"},
     }
     assert harness.strategy_registry.gets == ["s-9"]
-    harness.db.execute.assert_awaited_once_with(UPDATE_SQL, ("archived", "s-9"))
+    harness.db.execute_fetch_one.assert_awaited_once_with(
+        UPDATE_SQL, ("archived", "s-9", "registered")
+    )
+    harness.db.execute.assert_not_awaited()
     harness.audit_logger.log.assert_awaited_once_with(
         member_id="ops-lead",
         action="strategy.set_status",
@@ -137,6 +144,7 @@ async def test_set_status_transition_reject_keeps_the_service_message(
         },
     }
     harness.db.execute.assert_not_awaited()
+    harness.db.execute_fetch_one.assert_not_awaited()
     harness.audit_logger.log.assert_not_awaited()
 
 
@@ -159,6 +167,7 @@ async def test_set_status_on_a_corrupt_row_is_not_a_transition_reject() -> None:
     assert "weird" in response["error"]["message"]
     harness.db.fetch_one.assert_awaited_once()
     harness.db.execute.assert_not_awaited()
+    harness.db.execute_fetch_one.assert_not_awaited()
     harness.audit_logger.log.assert_not_awaited()
 
 
@@ -181,6 +190,7 @@ async def test_set_status_refuses_adoption(current: StrategyStatus) -> None:
         },
     }
     harness.db.execute.assert_not_awaited()
+    harness.db.execute_fetch_one.assert_not_awaited()
     harness.audit_logger.log.assert_not_awaited()
 
 
