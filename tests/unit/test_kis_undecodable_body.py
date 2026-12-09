@@ -536,6 +536,167 @@ class TestApproval200:
         assert ei.value is error
 
 
+# ── 본문 해석 단계의 다른 예외도 같은 상태의 대조와 같은 분류 (#3491) ──
+
+_PARSE_ERRORS = (LookupError, RecursionError, UnicodeError)
+_DEEP = b"[" * 100000 + MARKER.encode()
+_JSON_P1 = f"{JSON_CT}; charset=base64"
+_HTML_P1 = f"{HTML}; charset=base64"
+_JSON_P2 = f"{JSON_CT}; charset=undefined"
+_TRANSIENT_UTF = _json_bytes(_TRANSIENT, "utf-8")
+_SUCCESS_UTF = _json_bytes(_SUCCESS, "utf-8")
+
+_NON_200_BODIES: list[tuple[str, bytes, str]] = [
+    ("p1", _TRANSIENT_UTF, _JSON_P1),
+    ("p1_text", UTF_PAGE, _HTML_P1),
+    ("p2", _TRANSIENT_UTF, _JSON_P2),
+    ("p3", _DEEP, JSON_CT),
+]
+_OK_BODIES: list[tuple[str, bytes, str]] = [
+    ("p1", _SUCCESS_UTF, _JSON_P1),
+    ("p2", _SUCCESS_UTF, _JSON_P2),
+    ("p3", _DEEP, JSON_CT),
+]
+_STATUSES = {
+    "buy": (BUY_TR, (500, 502, 503, 504, 400, 429)),
+    "cancel": (CANCEL_TR, (503, 400, 429)),
+    "query": (QUERY_TR, (503, 400, 429)),
+}
+
+_PARSE_CELLS: list[tuple[str, str, int, bytes, str, bytes, str]] = [
+    (f"{name}_{status}_{bid}", tr_id, status, body, ctype, UTF_PAGE, HTML)
+    for name, (tr_id, statuses) in _STATUSES.items()
+    for status in statuses
+    for bid, body, ctype in _NON_200_BODIES
+] + [
+    (f"{name}_200_{bid}", tr_id, 200, body, ctype, UTF_NOT_JSON, JSON_CT)
+    for name, (tr_id, _) in _STATUSES.items()
+    for bid, body, ctype in _OK_BODIES
+]
+
+
+def _assert_log_names_clean(caplog: pytest.LogCaptureFixture) -> None:
+    _assert_log_clean(caplog)
+    for kind in _PARSE_ERRORS:
+        assert kind.__name__ not in caplog.text
+
+
+class _ReadFailsWith(_Resp):
+    def __init__(self, status: int, error: BaseException) -> None:
+        super().__init__(status, b"", HTML)
+        self._body = None
+        self._error = error
+
+    async def read(self) -> bytes:
+        raise self._error
+
+
+class _ReadFailsSession(_Session):
+    def __init__(self, status: int, error: BaseException) -> None:
+        super().__init__(status, b"", HTML)
+        self._error = error
+
+    def _next(self) -> _Resp:
+        self.sends += 1
+        return _ReadFailsWith(self._spec[0], self._error)
+
+
+async def _adapter_request_on(tr_id: str, session: _Session) -> Outcome:
+    adapter = KISDomesticAdapter(
+        config={
+            "app_key": "fake-key",
+            "app_secret": "fake-secret",
+            "account_no": "0000000001",
+            "is_paper": True,
+        }
+    )
+
+    async def _noop() -> None:
+        return None
+
+    adapter._ensure_authenticated = _noop  # type: ignore[method-assign]
+    adapter._rate_limit_wait = _noop  # type: ignore[method-assign]
+    adapter._retry_handler._backoff_base = 0.0
+    adapter._session = session
+    method = "GET" if tr_id == QUERY_TR else "POST"
+    with pytest.raises(Exception) as ei:
+        await adapter._request_with_cont(method, URL, tr_id, json_data={"fake": 1})
+    return Outcome(ei.value, session.sends, adapter.circuit_breaker.failure_count)
+
+
+class TestParseStageErrors:
+    async def test_new_order_429_control_send_count(self) -> None:
+        want = await _adapter_request(BUY_TR, 429, UTF_PAGE, HTML)
+        assert want.signature == (
+            APIError,
+            "",
+            429,
+            True,
+            MAX_ORDER + 1,
+            MAX_ORDER + 1,
+        )
+        got = await _adapter_request(BUY_TR, 429, _TRANSIENT_UTF, _JSON_P1)
+        assert got.sends == want.sends
+        assert got.signature == want.signature
+
+    @pytest.mark.parametrize(
+        ("case", "tr_id", "status", "body", "ctype", "control", "control_ctype"),
+        _PARSE_CELLS,
+        ids=[c[0] for c in _PARSE_CELLS],
+    )
+    async def test_same_as_control(
+        self,
+        case: str,
+        tr_id: str,
+        status: int,
+        body: bytes,
+        ctype: str,
+        control: bytes,
+        control_ctype: str,
+        _log: pytest.LogCaptureFixture,
+    ) -> None:
+        got = await _adapter_request(tr_id, status, body, ctype)
+        _assert_clean(got.exc)
+        assert not any(isinstance(e, _PARSE_ERRORS) for e in _chain(got.exc))
+        _assert_log_names_clean(_log)
+        want = await _adapter_request(tr_id, status, control, control_ctype)
+        assert got.signature == want.signature
+        if tr_id == BUY_TR and status != 400 and status != 429:
+            assert got.signature[1] == UNKNOWN
+            assert got.sends == 1
+        if status == 200:
+            link = got.exc.__cause__ if tr_id == BUY_TR else got.exc
+            assert isinstance(link, json.JSONDecodeError)
+            assert link.msg == UNDECODABLE
+            assert link.doc == ""
+        else:
+            assert str(got.exc).endswith(str(want.exc).split(": ", 1)[-1])
+
+    @pytest.mark.parametrize(
+        ("tr_id", "status"),
+        [(BUY_TR, 503), (QUERY_TR, 503), (CANCEL_TR, 429)],
+        ids=["buy", "query", "cancel"],
+    )
+    async def test_read_cut_on_non_200_propagates_as_before(
+        self, tr_id: str, status: int
+    ) -> None:
+        error = aiohttp.ClientPayloadError("fake cut")
+        got = await _adapter_request_on(tr_id, _ReadFailsSession(status, error))
+        if tr_id == BUY_TR:
+            assert isinstance(got.exc, APIError)
+            assert got.exc.error_code == UNKNOWN
+            assert got.exc.__cause__ is error
+            assert got.sends == 1
+        else:
+            assert got.exc is error
+
+    async def test_cancel_during_non_200_read_propagates(self) -> None:
+        error = asyncio.CancelledError()
+        with pytest.raises(asyncio.CancelledError) as ei:
+            await _adapter_request_on(QUERY_TR, _ReadFailsSession(503, error))
+        assert ei.value is error
+
+
 # ── AST 불변식: 본문의 텍스트 읽기는 읽히지 않는 바이트를 대체한다 ──────
 
 BROKER_DIR = Path(__file__).resolve().parents[2] / "src" / "ante" / "broker"
