@@ -2111,6 +2111,16 @@ def _watch_release(rig: Rig, treasury: Treasury) -> None:
     _use_treasury(rig, treasury)
 
 
+def _assert_released_after_cancels(rig: Rig, treasury: Treasury) -> None:
+    names = rig.names()
+    assert names.count("release") == 1
+    last_cancelled = len(names) - 1 - names[::-1].index("cancelled")
+    assert last_cancelled < names.index("release")
+    assert treasury.get_budget(BOT) is None
+    assert treasury.get_reservations(BOT) == {}
+    assert treasury.unallocated == 1_000_000.0
+
+
 def _manager_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
         r.getMessage()
@@ -2190,12 +2200,7 @@ async def test_delete_during_stop_cancels_every_open_order(
     for order_id in ids:
         assert await rig.status(order_id) == "cancelled"
     assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
-    names = rig.names()
-    assert names.count("release") == 1
-    assert len(names) - names[::-1].index("cancelled") - 1 < names.index("release")
-    assert treasury.get_budget(BOT) is None
-    assert treasury.get_reservations(BOT) == {}
-    assert treasury.unallocated == 1_000_000.0
+    _assert_released_after_cancels(rig, treasury)
     assert BOT not in rig.manager._bots
     assert bot.status == BotStatus.DELETED
     assert _manager_warnings(caplog) == []
@@ -2215,8 +2220,10 @@ async def test_delete_proceeds_after_stop_wait_limit(
 
     monkeypatch.setattr(manager_module, "_STOP_WAIT_SECONDS", 0.05)
     caplog.set_level("WARNING", logger="ante.bot.manager")
+    treasury = await _treasury(rig)
     _slow_cancel_events()
     bot = await _running(rig, SlowCancel, step_timeout_seconds=120)
+    _watch_release(rig, treasury)
     await rig.seed("ord-1")
     stop_id = await rig.register_stop(BOT)
     rig.log.clear()
@@ -2230,6 +2237,7 @@ async def test_delete_proceeds_after_stop_wait_limit(
     ]
     assert await rig.status("ord-1") == "cancelled"
     assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
+    _assert_released_after_cancels(rig, treasury)
     assert BOT not in rig.manager._bots
     assert not stop.done()
     warnings = _manager_warnings(caplog)
@@ -2270,8 +2278,10 @@ async def test_delete_does_not_wait_when_stop_caller_is_cancelled(
 ) -> None:
     """정지를 부른 쪽이 취소돼도 신호가 서므로 삭제는 기다리지 않고 정리한다."""
     caplog.set_level("WARNING", logger="ante.bot.manager")
+    treasury = await _treasury(rig)
     await _running(rig)
     channels = _channels(rig)
+    _watch_release(rig, treasury)
     await rig.seed("ord-1")
     rig.broker.gate = asyncio.Event()
     called = _first_call_event(rig)
@@ -2289,6 +2299,7 @@ async def test_delete_does_not_wait_when_stop_caller_is_cancelled(
     assert ("deleted", BotStatus.STOPPING) in channels.closed
     assert await rig.status("ord-1") == "cancelled"
     assert [e.reason for e in rig.events("cancel")] == ["bot_stopped", "bot_stopped"]
+    _assert_released_after_cancels(rig, treasury)
     assert BOT not in rig.manager._bots
     assert _manager_warnings(caplog) == []
 
