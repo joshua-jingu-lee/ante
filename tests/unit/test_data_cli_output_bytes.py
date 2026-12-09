@@ -133,6 +133,7 @@ _CASES: dict[str, list[str]] = {
     "storage_empty": ["data", "storage", *_DP],
     "storage_rows": ["data", "storage", *_DP],
     "validate_empty": ["data", "validate", *_DP],
+    "validate_empty_fix": ["data", "validate", "--fix", *_DP],
     "validate_symbol_clean": ["data", "validate", "--symbol", "005930", *_DP],
     "validate_all": ["data", "validate", *_DP],
     "validate_fix": ["data", "validate", "--fix", *_DP],
@@ -166,7 +167,7 @@ def _storage_usage(branch: str) -> dict[str, int]:
 
 
 def _symbols(branch: str) -> list[str]:
-    if branch == "validate_empty":
+    if branch in ("validate_empty", "validate_empty_fix"):
         return []
     return ["005930", "000660"]
 
@@ -497,6 +498,23 @@ _DATA_OUTPUT_BYTES: dict[tuple[str, str], str] = {
     ),
     ("validate_empty", "text"): ("검증할 데이터가 없습니다.\n"),
     ("validate_empty", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "message": "검증할 데이터가 없습니다.",\n'
+        '    "results": [],\n'
+        '    "summary": {\n'
+        '      "total_files": 0,\n'
+        '      "valid": 0,\n'
+        '      "corrupted": 0,\n'
+        '      "fixed": false\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+    ),
+    ("validate_empty_fix", "text"): ("검증할 데이터가 없습니다.\n"),
+    ("validate_empty_fix", "json"): (
         "{\n"
         '  "status": "ok",\n'
         '  "message": "",\n'
