@@ -452,6 +452,38 @@ def test_cli_direct_path_rejects_like_nan(tmp_path: Path, param: str) -> None:
     assert _stored_cli(db_path) == before
 
 
+def _history_count_cli(db_path: Path) -> int:
+    conn = sqlite3.connect(str(db_path))
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM dynamic_config_history WHERE key=?", (KEY1,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return int(row[0])
+
+
+def test_cli_empty_params_json_is_rejected_without_saving(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    db_path = _seed_cli(config_dir)
+    ok = _cli(config_dir, "--param", "max_daily_loss_percent=0.01")
+    assert ok.exit_code == 0, ok.output
+    before = _stored_cli(db_path)
+    history = _history_count_cli(db_path)
+
+    result = _cli(config_dir, "--params-json", "")
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.output)
+    assert payload["code"] == "VALIDATION_ERROR"
+    assert payload["message"] == "--params-json 값은 JSON object여야 합니다"
+    assert _stored_cli(db_path) == before
+    assert _history_count_cli(db_path) == history
+
+    assert _cli(config_dir).exit_code == 0
+    assert _cli(config_dir, "--params-json", "{}").exit_code == 0
+
+
 async def _dispatch(world: _World, args: dict[str, Any]) -> dict[str, Any]:
     cmd_registry = CommandRegistry()
     register_all_handlers(cmd_registry)

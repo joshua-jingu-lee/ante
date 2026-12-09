@@ -278,6 +278,16 @@ def test_rule_info_rule_not_found() -> None:
             "--params-json 값은 JSON object여야 합니다",
             id="params-json-invalid",
         ),
+        pytest.param(
+            ["--params-json", ""],
+            "--params-json 값은 JSON object여야 합니다",
+            id="params-json-empty",
+        ),
+        pytest.param(
+            ["--params-json", "", "--param", "max_loss_pct=3"],
+            "--params-json 값은 JSON object여야 합니다",
+            id="params-json-empty-with-param",
+        ),
     ],
 )
 def test_rule_update_invalid_params(options: list[str], message: str) -> None:
