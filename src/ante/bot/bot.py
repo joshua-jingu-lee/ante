@@ -77,6 +77,7 @@ class Bot:
         self._generation: int = 0
         self._orders_closed: bool = False
         self._strategy_stopped: bool = False
+        self._stop_finished: asyncio.Event | None = None
 
     async def start(self) -> None:
         """봇 시작. 전략 인스턴스화 + 실행 루프 Task 생성."""
@@ -151,33 +152,37 @@ class Bot:
             return
 
         _transition_status(self, BotStatus.STOPPING)
-        self._orders_closed = True
+        finished = self._stop_finished = asyncio.Event()
+        try:
+            self._orders_closed = True
 
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+            if self._task and not self._task.done():
+                self._task.cancel()
+                try:
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
 
-        on_stop_error: Exception | None = None
-        if self.strategy is not None and not self._strategy_stopped:
-            self._strategy_stopped = True
-            try:
-                self.strategy.on_stop()
-            except Exception as e:
-                logger.exception("on_stop 실패 — 정지는 마친다: %s", self.bot_id)
-                on_stop_error = e
+            on_stop_error: Exception | None = None
+            if self.strategy is not None and not self._strategy_stopped:
+                self._strategy_stopped = True
+                try:
+                    self.strategy.on_stop()
+                except Exception as e:
+                    logger.exception("on_stop 실패 — 정지는 마친다: %s", self.bot_id)
+                    on_stop_error = e
 
-        _transition_status(self, BotStatus.STOPPED)
-        self.stopped_at = clock.now(UTC)
+            _transition_status(self, BotStatus.STOPPED)
+            self.stopped_at = clock.now(UTC)
 
-        await self._eventbus.publish(
-            BotStoppedEvent(bot_id=self.bot_id, account_id=self.config.account_id)
-        )
-        logger.info("봇 중지: %s", self.bot_id)
-        if on_stop_error is not None:
-            raise on_stop_error
+            await self._eventbus.publish(
+                BotStoppedEvent(bot_id=self.bot_id, account_id=self.config.account_id)
+            )
+            logger.info("봇 중지: %s", self.bot_id)
+            if on_stop_error is not None:
+                raise on_stop_error
+        finally:
+            finished.set()
 
     async def _run_loop(self) -> None:
         """메인 실행 루프."""

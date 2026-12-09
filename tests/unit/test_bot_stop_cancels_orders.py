@@ -2047,3 +2047,319 @@ async def test_rotate_signal_key_after_failed_delete_is_accepted(
     assert new != old
     assert keys.rotations == [BOT]
     assert await keys.get_key(BOT) == new
+
+
+# ── 정지 중인 봇의 삭제 (#2599) ──────────────────
+
+
+class SlowCancel(Strategy):
+    """스텝이 끝나지 않고, 취소를 받으면 신호를 세우고 ``release``까지 멈춘다."""
+
+    meta = StrategyMeta(name="slow-cancel", version="1.0.0", description="test")
+    cancelling: asyncio.Event
+    release: asyncio.Event
+
+    async def on_step(self, context):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            type(self).cancelling.set()
+            await type(self).release.wait()
+            raise
+        return []
+
+
+class FailingOnStop(Strategy):
+    meta = StrategyMeta(name="fail-on-stop", version="1.0.0", description="test")
+
+    async def on_step(self, context):
+        return []
+
+    def on_stop(self) -> None:
+        raise RuntimeError("on_stop broke")
+
+
+class _Channels:
+    """시그널 채널 등록부의 자리. 채널을 닫는 순간의 봇 상태를 남긴다."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.rig = rig
+        self.closed: list[tuple[str, BotStatus | None]] = []
+        self.delete_entered = asyncio.Event()
+
+    def close_bot(self, bot_id: str, reason: str) -> None:
+        bot = self.rig.manager._bots.get(bot_id)
+        self.closed.append((reason, None if bot is None else bot.status))
+        if reason == "deleted":
+            self.delete_entered.set()
+
+
+def _channels(rig: Rig) -> _Channels:
+    channels = _Channels(rig)
+    rig.manager._signal_channel_registry = channels  # type: ignore[assignment]
+    return channels
+
+
+def _watch_release(rig: Rig, treasury: Treasury) -> None:
+    real_release = treasury.release_budget
+
+    async def release_budget(bot_id: str) -> float:
+        rig.log.append(("release", bot_id))
+        return await real_release(bot_id)
+
+    treasury.release_budget = release_budget  # type: ignore[method-assign]
+    _use_treasury(rig, treasury)
+
+
+def _assert_released_after_cancels(rig: Rig, treasury: Treasury) -> None:
+    names = rig.names()
+    assert names.count("release") == 1
+    last_cancelled = len(names) - 1 - names[::-1].index("cancelled")
+    assert last_cancelled < names.index("release")
+    assert treasury.get_budget(BOT) is None
+    assert treasury.get_reservations(BOT) == {}
+    assert treasury.unallocated == 1_000_000.0
+
+
+def _manager_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ante.bot.manager" and r.levelname == "WARNING"
+    ]
+
+
+def _slow_cancel_events() -> None:
+    SlowCancel.cancelling = asyncio.Event()
+    SlowCancel.release = asyncio.Event()
+
+
+def _first_call_event(rig: Rig) -> asyncio.Event:
+    called = asyncio.Event()
+    real_cancel = rig.broker.cancel_order
+
+    async def cancel_order(broker_order_id: str) -> bool:
+        called.set()
+        return await real_cancel(broker_order_id)
+
+    rig.broker.cancel_order = cancel_order  # type: ignore[method-assign]
+    return called
+
+
+async def _stop_then_delete(
+    rig: Rig, channels: _Channels, scene: str, called: asyncio.Event | None
+) -> tuple[asyncio.Task[Any], asyncio.Task[None]]:
+    if scene == "slow":
+        stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+        await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
+        delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+        await asyncio.wait_for(channels.delete_entered.wait(), timeout=5.0)
+        SlowCancel.release.set()
+        return stop, delete
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+    if called is not None:
+        assert rig.broker.gate is not None
+        await asyncio.wait_for(called.wait(), timeout=5.0)
+        rig.broker.gate.set()
+    return stop, delete
+
+
+@pytest.mark.parametrize(("scene", "orders"), [("slow", 1), ("coop", 1), ("coop", 3)])
+async def test_delete_during_stop_cancels_every_open_order(
+    rig: Rig, caplog: pytest.LogCaptureFixture, scene: str, orders: int
+) -> None:
+    """정지 중인 봇의 삭제도 열린 주문 전부를 취소하고 스탑 주문을 만료시킨다."""
+    caplog.set_level("WARNING", logger="ante.bot.manager")
+    treasury = await _treasury(rig)
+    _slow_cancel_events()
+    if scene == "slow":
+        bot = await _running(rig, SlowCancel, step_timeout_seconds=120)
+    else:
+        bot = await _running(rig)
+        await rig.manager.stop_bot(BOT)
+        await rig.manager.start_bot(BOT)
+    channels = _channels(rig)
+    _watch_release(rig, treasury)
+    ids = [f"ord-{i}" for i in range(1, orders + 1)]
+    for order_id in ids:
+        await rig.seed(order_id)
+    stop_id = await rig.register_stop(BOT)
+    called = None
+    if orders > 1:
+        rig.broker.gate = asyncio.Event()
+        called = _first_call_event(rig)
+    rig.log.clear()
+
+    stop, delete = await _stop_then_delete(rig, channels, scene, called)
+    cleanup = await asyncio.wait_for(stop, timeout=5.0)
+    await asyncio.wait_for(delete, timeout=5.0)
+
+    assert ("deleted", BotStatus.STOPPING) in channels.closed
+    assert sorted(rig.broker.calls) == sorted(f"bk-{i}" for i in ids)
+    for order_id in ids:
+        assert await rig.status(order_id) == "cancelled"
+    assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
+    _assert_released_after_cancels(rig, treasury)
+    assert BOT not in rig.manager._bots
+    assert bot.status == BotStatus.DELETED
+    assert _manager_warnings(caplog) == []
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed, cleanup.skipped) == (orders, 0, 0)
+    assert [o.stop_order_id for o in cleanup.stop_orders] == [stop_id]
+    [note] = rig.events("notify")
+    assert f"미체결 주문 취소: {orders}건 (실패 0건)" in note.message
+    assert "스탑 주문 만료: 1건" in note.message
+
+
+async def test_delete_proceeds_after_stop_wait_limit(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """정지가 끝나지 않는 봇도 제한 시간 뒤에 직접 정리하고 지워진다."""
+    import ante.bot.manager as manager_module
+
+    monkeypatch.setattr(manager_module, "_STOP_WAIT_SECONDS", 0.05)
+    caplog.set_level("WARNING", logger="ante.bot.manager")
+    treasury = await _treasury(rig)
+    _slow_cancel_events()
+    bot = await _running(rig, SlowCancel, step_timeout_seconds=120)
+    _watch_release(rig, treasury)
+    await rig.seed("ord-1")
+    stop_id = await rig.register_stop(BOT)
+    rig.log.clear()
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+    await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
+
+    await asyncio.wait_for(rig.manager.delete_bot(BOT), timeout=5.0)
+
+    assert [(e.order_id, e.reason) for e in rig.events("cancel")] == [
+        ("ord-1", "bot_stopped")
+    ]
+    assert await rig.status("ord-1") == "cancelled"
+    assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
+    _assert_released_after_cancels(rig, treasury)
+    assert BOT not in rig.manager._bots
+    assert not stop.done()
+    warnings = _manager_warnings(caplog)
+    assert len(warnings) == 1
+    assert BOT in warnings[0]
+    assert "0.05" in warnings[0]
+    SlowCancel.release.set()
+    await asyncio.wait_for(stop, timeout=5.0)
+    assert bot._task is not None and bot._task.done()
+    assert rig.broker.calls == ["bk-ord-1"]
+
+
+async def test_delete_does_not_wait_when_stop_raises(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    """정지가 예외로 끝나도 삭제는 제한 시간을 쓰지 않고 정리한다."""
+    caplog.set_level("WARNING", logger="ante.bot.manager")
+    await _running(rig, FailingOnStop)
+    channels = _channels(rig)
+    await rig.seed("ord-1")
+    rig.log.clear()
+
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+    with pytest.raises(RuntimeError, match="on_stop broke"):
+        await asyncio.wait_for(stop, timeout=5.0)
+    await asyncio.wait_for(delete, timeout=5.0)
+
+    assert ("deleted", BotStatus.STOPPING) in channels.closed
+    assert await rig.status("ord-1") == "cancelled"
+    assert rig.broker.calls == ["bk-ord-1"]
+    assert BOT not in rig.manager._bots
+    assert _manager_warnings(caplog) == []
+
+
+async def test_delete_does_not_wait_when_stop_caller_is_cancelled(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    """정지를 부른 쪽이 취소돼도 신호가 서므로 삭제는 기다리지 않고 정리한다."""
+    caplog.set_level("WARNING", logger="ante.bot.manager")
+    treasury = await _treasury(rig)
+    await _running(rig)
+    channels = _channels(rig)
+    _watch_release(rig, treasury)
+    await rig.seed("ord-1")
+    rig.broker.gate = asyncio.Event()
+    called = _first_call_event(rig)
+    rig.log.clear()
+
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+    await asyncio.wait_for(called.wait(), timeout=5.0)
+    stop.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+    rig.broker.gate.set()
+    await asyncio.wait_for(delete, timeout=5.0)
+
+    assert ("deleted", BotStatus.STOPPING) in channels.closed
+    assert await rig.status("ord-1") == "cancelled"
+    assert [e.reason for e in rig.events("cancel")] == ["bot_stopped", "bot_stopped"]
+    _assert_released_after_cancels(rig, treasury)
+    assert BOT not in rig.manager._bots
+    assert _manager_warnings(caplog) == []
+
+
+async def test_cancelled_delete_lets_stop_finish(rig: Rig) -> None:
+    """기다리던 삭제가 취소돼도 정지는 끝까지 가서 자기 정리를 마친다."""
+    _slow_cancel_events()
+    bot = await _running(rig, SlowCancel, step_timeout_seconds=120)
+    channels = _channels(rig)
+    await rig.seed("ord-1")
+    rig.log.clear()
+    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
+    await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
+    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+    await asyncio.wait_for(channels.delete_entered.wait(), timeout=5.0)
+
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.start_bot(BOT), timeout=5.0)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.resume_bot(BOT), timeout=5.0)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.delete_bot(BOT), timeout=5.0)
+    delete.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    SlowCancel.release.set()
+    cleanup = await asyncio.wait_for(stop, timeout=5.0)
+
+    assert cleanup is not None and cleanup.cancelled == 1
+    assert await rig.status("ord-1") == "cancelled"
+    assert bot.status == BotStatus.STOPPED
+    assert rig.manager._bots.get(BOT) is bot
+    assert rig.manager._deleting_bots == set()
+
+
+async def test_delete_during_suspension_stop_cancels_every_open_order(
+    rig: Rig,
+) -> None:
+    """계좌 정지로 시작된 정지와 삭제가 겹쳐도 열린 주문 전부가 한 번씩 취소된다."""
+    _slow_cancel_events()
+    await _running(rig, SlowCancel, step_timeout_seconds=120)
+    channels = _channels(rig)
+    ids = ["ord-1", "ord-2", "ord-3"]
+    for order_id in ids:
+        await rig.seed(order_id)
+    stop_id = await rig.register_stop(BOT)
+    rig.log.clear()
+
+    suspend = asyncio.create_task(rig.bus.publish(_suspend()))
+    await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
+    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
+    await asyncio.wait_for(channels.delete_entered.wait(), timeout=5.0)
+    SlowCancel.release.set()
+    await asyncio.wait_for(suspend, timeout=5.0)
+    await asyncio.wait_for(delete, timeout=5.0)
+    await _drain_cleanups(rig)
+
+    assert ("deleted", BotStatus.STOPPING) in channels.closed
+    assert sorted(rig.broker.calls) == [f"bk-{i}" for i in ids]
+    for order_id in ids:
+        assert await rig.status(order_id) == "cancelled"
+    assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
+    assert BOT not in rig.manager._bots
