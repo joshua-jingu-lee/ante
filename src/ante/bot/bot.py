@@ -356,11 +356,16 @@ class Bot:
                     exc_info=True,
                 )
                 return
-            if self.status in (BotStatus.STOPPED, BotStatus.DELETED):
+            if self.status in (
+                BotStatus.STOPPING,
+                BotStatus.STOPPED,
+                BotStatus.DELETED,
+            ):
                 logger.warning(
-                    "루프 예외 무시: 봇 %s 상태 %s (정지 완료) — %s",
+                    "루프 예외 무시: 봇 %s 상태 %s (%s) — %s",
                     self.bot_id,
                     self.status.value,
+                    "정지 중" if self.status == BotStatus.STOPPING else "정지 완료",
                     e,
                     exc_info=True,
                 )
