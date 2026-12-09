@@ -204,7 +204,7 @@ legacy alias로 정렬된다. SCREAMING_SNAKE migration timing은 #1815 auth reg
 **Member admin mutation 권한 모델 (1.0 — master-only)**:
 
 `ante member register`, `ante member suspend`, `ante member reactivate`,
-`ante member revoke`, `ante member rotate-token`, `ante member set-password`(향후),
+`ante member revoke`, `ante member rotate-token`,
 `ante member set-emoji` 외 권한 변경 명령 등 member admin mutation CLI 명령은
 1.0 계약에서 **master-only**다. 권한 모델 SSOT는
 [../member/02-design-decisions.md — Member admin mutation 권한 모델](../member/02-design-decisions.md#권한-범위-scope)이며,

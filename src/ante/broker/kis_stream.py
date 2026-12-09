@@ -7,7 +7,7 @@ import json
 import logging
 from collections.abc import Callable, Coroutine
 from datetime import UTC
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
@@ -504,7 +504,7 @@ class KISStreamClient:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, json=data) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
+                    text = await resp.text(errors="replace")
                     parsed: Any = None
                     try:
                         parsed = json.loads(text) if text else None
@@ -516,8 +516,18 @@ class KISStreamClient:
                     raise RuntimeError(
                         f"WebSocket 접속키 발급 실패: HTTP {resp.status}: {summary}"
                     )
-                result = await resp.json()
-                return cast("str", result["approval_key"])
+                payload: Any = None
+                try:
+                    payload = await resp.json()
+                except (ValueError, aiohttp.ContentTypeError):
+                    payload = None
+                key = payload.get("approval_key") if isinstance(payload, dict) else None
+                if isinstance(key, str) and key:
+                    return key
+                raise RuntimeError(
+                    "WebSocket 접속키 발급 실패: "
+                    f"HTTP {resp.status}: {describe_error_body(payload)}"
+                )
 
     async def _close_ws(self) -> None:
         """WebSocket 연결 닫기."""

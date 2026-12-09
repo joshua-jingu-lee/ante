@@ -521,7 +521,7 @@ class KISBaseAdapter(BrokerAdapter):
     @staticmethod
     async def _read_token_error_body(response: Any) -> dict[str, Any] | str:
         """non-200 토큰 응답 body 를 dict(가능 시) 또는 raw text 로 반환 (T3)."""
-        text: str = await response.text()
+        text: str = await response.text(errors="replace")
         try:
             parsed = json.loads(text)
         except (ValueError, TypeError):
@@ -596,7 +596,7 @@ class KISBaseAdapter(BrokerAdapter):
     async def _handle_response(self, response: Any) -> dict[str, Any]:
         """API 응답 처리 (에러 분류 포함)."""
         if response.status != 200:
-            text = await response.text()
+            text = await response.text(errors="replace")
             if isinstance(text, bytes):
                 text = text.decode("utf-8", errors="replace")
             retryable = is_retryable_http_status(response.status)
@@ -636,7 +636,13 @@ class KISBaseAdapter(BrokerAdapter):
                 retryable=retryable,
             )
 
-        result: dict[str, Any] = await response.json()
+        decoded = True
+        try:
+            result: dict[str, Any] = await response.json()
+        except UnicodeDecodeError:
+            decoded = False
+        if not decoded:
+            raise json.JSONDecodeError("응답 본문을 디코드하지 못했다", "", 0)
         rt_cd = result.get("rt_cd", "")
         if rt_cd != "0":
             msg_cd = result.get("msg_cd", "")
