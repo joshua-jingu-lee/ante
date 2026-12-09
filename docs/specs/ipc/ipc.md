@@ -77,7 +77,7 @@ CLI 명령 시그니처와 전체 실행 분류의 SSOT는
 
 | CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
 |-----------|-----------|-------------|-------------|
-| `ante bot create` | `bot.create` | `BotManager.create_bot()` | 등록된 `strategy_id`를 서버 StrategyRegistry에서 해석하고 BotManager 인메모리 `_bots` 반영 필요 |
+| `ante bot create` | `bot.create` | `BotManager.create_bot()` | 등록된 `strategy_id`를 서버 StrategyRegistry에서 해석하고(없으면 `STRATEGY_NOT_FOUND`) BotManager 인메모리 `_bots` 반영 필요 |
 | `ante bot start <bot_id>` | `bot.start` | `BotManager.get_bot()` + `account_service.get()` + `BotManager.start_bot()` | live 봇 존재 확인 + 계좌 프리셋의 필수 인증정보 preflight + asyncio task 생성 + `BotStartedEvent` 발행. 성공 시 audit `bot.start` 기록 (#1712) |
 | `ante bot stop <bot_id>` | `bot.stop` | `BotManager.get_bot()` + `BotManager.stop_bot()` | live 봇 존재 확인 + 실행 task 취소 + `BotStoppedEvent` 발행 + 그 봇의 스탑 주문 만료·미체결 주문 취소(브로커 응답까지 기다린다, 응답 키는 그대로). 성공 시 audit `bot.stop` 기록 (#1712) |
 | `ante bot update <bot_id>` | `bot.update` | `BotManager.update_bot()` | 중지 상태 봇 설정을 서버 BotManager 기준으로 갱신 |
@@ -134,7 +134,7 @@ cold-path 삭제는 항상 keep 의미다.
 
 | CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
 |-----------|-----------|-------------|-------------|
-| `ante strategy set-status` | `strategy.set_status` | `StrategyRegistry.update_status()` | 전략 보관 상태를 서버 registry 기준으로 변경. `adopted` 목표는 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 — 채택은 `strategy_adopt` 결재로만 |
+| `ante strategy set-status` | `strategy.set_status` | `StrategyRegistry.update_status()` | 전략 보관 상태를 서버 registry 기준으로 변경. `adopted` 목표는 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 — 채택은 `strategy_adopt` 결재로만. 채택이 아닌 허용되지 않은 전이도 서버가 꺼진 경로와 같은 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 |
 
 #### Config
 

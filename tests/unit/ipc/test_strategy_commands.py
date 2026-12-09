@@ -43,10 +43,15 @@ class _Registry(StrategyRegistry):
 
 
 class _Harness:
-    def __init__(self, current: StrategyStatus) -> None:
+    def __init__(self, current: StrategyStatus, *, raw_row: Any = None) -> None:
         self.db = MagicMock()
         self.db.execute = AsyncMock(return_value=None)
-        self.strategy_registry = _Registry(self.db, current)
+        self.db.fetch_one = AsyncMock(return_value=raw_row)
+        self.strategy_registry: StrategyRegistry = (
+            _Registry(self.db, current)
+            if raw_row is None
+            else StrategyRegistry(self.db)
+        )
         self.audit_logger = MagicMock()
         self.audit_logger.log = AsyncMock(return_value=None)
         registry = CommandRegistry()
@@ -97,17 +102,62 @@ async def test_set_status_updates_the_registry_and_audits() -> None:
 
 
 @pytest.mark.asyncio
-async def test_set_status_transition_reject_keeps_the_service_message() -> None:
-    harness = _Harness(StrategyStatus.ARCHIVED)
-    response = await harness.send({"strategy_id": "s-9", "status": "archived"})
+@pytest.mark.parametrize(
+    ("current", "target", "message"),
+    [
+        (
+            StrategyStatus.ARCHIVED,
+            "archived",
+            "전환 불가: archived → archived (허용: )",
+        ),
+        (
+            StrategyStatus.ARCHIVED,
+            "registered",
+            "전환 불가: archived → registered (허용: )",
+        ),
+        (
+            StrategyStatus.ADOPTED,
+            "registered",
+            "전환 불가: adopted → registered (허용: archived)",
+        ),
+    ],
+    ids=["archived-archived", "archived-registered", "adopted-registered"],
+)
+async def test_set_status_transition_reject_keeps_the_service_message(
+    current: StrategyStatus, target: str, message: str
+) -> None:
+    harness = _Harness(current)
+    response = await harness.send({"strategy_id": "s-9", "status": target})
     assert response == {
         "id": "req-1",
         "status": "error",
         "error": {
-            "code": "EXECUTION_ERROR",
-            "message": "전환 불가: archived → archived (허용: )",
+            "code": "STRATEGY_INVALID_STATUS_TRANSITION",
+            "message": message,
         },
     }
+    harness.db.execute.assert_not_awaited()
+    harness.audit_logger.log.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_status_on_a_corrupt_row_is_not_a_transition_reject() -> None:
+    row = {
+        "strategy_id": "s-9",
+        "name": "demo",
+        "version": "1.0.0",
+        "filepath": "strategies/demo.py",
+        "status": "weird",
+        "registered_at": "2026-11-01T00:00:00+00:00",
+        "description": "",
+        "validation_warnings": "[]",
+    }
+    harness = _Harness(StrategyStatus.REGISTERED, raw_row=row)
+    response = await harness.send({"strategy_id": "s-9", "status": "archived"})
+    assert response["status"] == "error"
+    assert response["error"]["code"] != "STRATEGY_INVALID_STATUS_TRANSITION"
+    assert "weird" in response["error"]["message"]
+    harness.db.fetch_one.assert_awaited_once()
     harness.db.execute.assert_not_awaited()
     harness.audit_logger.log.assert_not_awaited()
 

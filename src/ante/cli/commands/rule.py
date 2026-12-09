@@ -286,7 +286,11 @@ def _parse_key_value(value: str) -> tuple[str, object]:
     multiple=True,
     help="룰 파라미터 (key=value, 복수 지정 가능, 생략한 key는 저장된 값을 유지)",
 )
-@click.option("--params-json", default=None, help="룰 파라미터 JSON object")
+@click.option(
+    "--params-json",
+    default=None,
+    help="룰 파라미터 JSON object (생략한 key는 저장된 값을 유지)",
+)
 @format_option
 @click.pass_context
 @require_auth
