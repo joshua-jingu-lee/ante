@@ -534,15 +534,12 @@ class KISBaseAdapter(BrokerAdapter):
 
     @staticmethod
     async def _read_token_error_body(response: Any) -> dict[str, Any] | str:
-        """non-200 토큰 응답 body 를 dict(가능 시) 또는 raw text 로 반환 (T3)."""
-        text: str = await response.text(errors="replace")
+        """non-200 토큰 응답 body 를 dict(가능 시) 또는 빈 문자열로 반환 (T3)."""
         try:
-            parsed = json.loads(text)
-        except (ValueError, TypeError):
-            return text
-        if isinstance(parsed, dict):
-            return parsed
-        return text
+            parsed = json.loads(await response.text(errors="replace"))
+        except (ValueError, TypeError, RecursionError, LookupError):
+            return ""
+        return parsed if isinstance(parsed, dict) else ""
 
     def _raise_token_error(self, status: int, body: dict[str, Any] | str) -> NoReturn:
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
