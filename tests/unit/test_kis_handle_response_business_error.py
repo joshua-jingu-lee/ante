@@ -43,7 +43,9 @@ class _FakeResponse:
         self._text_body = text_body
         self._json_body = json_body
 
-    async def text(self) -> str | bytes:
+    async def text(
+        self, encoding: str | None = None, errors: str = "strict"
+    ) -> str | bytes:
         # aiohttp는 통상 str을 반환하지만 일부 mock 환경에서 bytes가
         # 흘러올 수 있다. ``_handle_response``는 둘 다 안전 처리해야 한다.
         return self._text_body  # type: ignore[return-value]

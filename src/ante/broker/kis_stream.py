@@ -504,7 +504,7 @@ class KISStreamClient:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, json=data) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
+                    text = await resp.text(errors="replace")
                     parsed: Any = None
                     try:
                         parsed = json.loads(text) if text else None
