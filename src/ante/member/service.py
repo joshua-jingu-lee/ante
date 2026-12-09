@@ -11,6 +11,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from ante.core import clock
+from ante.core.database import is_primary_key_violation
 from ante.member.auth import (
     generate_recovery_key,
     hash_password,
@@ -334,12 +335,14 @@ class MemberService:
             token_expires_at=expires_at,
         )
 
-        await self._db.execute(
+        won = await self._db.execute_fetch_one(
             """INSERT INTO members
                (member_id, type, role, org, name, emoji, status, scopes,
                 token_hash, password_hash, recovery_key_hash,
                 created_at, created_by, token_expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (SELECT 1 FROM members WHERE role = ?)
+               RETURNING member_id""",
             (
                 member.member_id,
                 member.type,
@@ -355,8 +358,12 @@ class MemberService:
                 member.created_at,
                 member.created_by,
                 member.token_expires_at,
+                MemberRole.MASTER,
             ),
         )
+        if won is None:
+            msg = "master가 이미 존재합니다"
+            raise ValueError(msg)
 
         from ante.eventbus.events import MemberRegisteredEvent
 
@@ -392,6 +399,8 @@ class MemberService:
 
         ``role`` 은 ``MemberRole`` enum SSOT 멤버이어야 한다.
         """
+        from ante.member.errors import MemberAlreadyExistsError
+
         await self._assert_master(registered_by, "register")
         self._assert_reserved_member_id(member_id)
         self._assert_role_enum(role)
@@ -403,8 +412,6 @@ class MemberService:
 
         existing = await self.get(member_id)
         if existing:
-            from ante.member.errors import MemberAlreadyExistsError
-
             raise MemberAlreadyExistsError(member_id)
 
         if emoji is None:
@@ -431,29 +438,34 @@ class MemberService:
             token_expires_at=expires_at,
         )
 
-        await self._db.execute(
-            """INSERT INTO members
-               (member_id, type, role, org, name, emoji, status, scopes,
-                token_hash, password_hash, recovery_key_hash,
-                created_at, created_by, token_expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                member.member_id,
-                member.type,
-                member.role,
-                member.org,
-                member.name,
-                member.emoji,
-                member.status,
-                json.dumps(member.scopes),
-                member.token_hash,
-                member.password_hash,
-                member.recovery_key_hash,
-                member.created_at,
-                member.created_by,
-                member.token_expires_at,
-            ),
-        )
+        try:
+            await self._db.execute(
+                """INSERT INTO members
+                   (member_id, type, role, org, name, emoji, status, scopes,
+                    token_hash, password_hash, recovery_key_hash,
+                    created_at, created_by, token_expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    member.member_id,
+                    member.type,
+                    member.role,
+                    member.org,
+                    member.name,
+                    member.emoji,
+                    member.status,
+                    json.dumps(member.scopes),
+                    member.token_hash,
+                    member.password_hash,
+                    member.recovery_key_hash,
+                    member.created_at,
+                    member.created_by,
+                    member.token_expires_at,
+                ),
+            )
+        except Exception as exc:
+            if is_primary_key_violation(exc):
+                raise MemberAlreadyExistsError(member_id) from exc
+            raise
 
         from ante.eventbus.events import MemberRegisteredEvent
 

@@ -35,6 +35,14 @@ def is_missing_table(exc: BaseException) -> bool:
     return "no such table" in str(exc).lower()
 
 
+def is_primary_key_violation(exc: BaseException) -> bool:
+    """예외가 SQLite의 기본 키 위반(확장 코드 이름 기준)인지 판별한다."""
+    return (
+        isinstance(exc, sqlite3.IntegrityError)
+        and getattr(exc, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_PRIMARYKEY"
+    )
+
+
 class ReadOnlyDatabaseError(RuntimeError):
     """read-only ``Database`` 에서 write 연산을 시도했을 때 발생한다.
 
