@@ -690,6 +690,13 @@ class TestParseStageErrors:
         else:
             assert got.exc is error
 
+    async def test_readable_200_failures_keep_their_exception(self) -> None:
+        not_json = await _adapter_request(QUERY_TR, 200, UTF_NOT_JSON, JSON_CT)
+        assert type(not_json.exc) is json.JSONDecodeError
+        assert not_json.exc.msg != UNDECODABLE
+        wrong_type = await _adapter_request(QUERY_TR, 200, UTF_PAGE, HTML)
+        assert type(wrong_type.exc) is aiohttp.ContentTypeError
+
     async def test_cancel_during_non_200_read_propagates(self) -> None:
         error = asyncio.CancelledError()
         with pytest.raises(asyncio.CancelledError) as ei:
