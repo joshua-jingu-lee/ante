@@ -87,7 +87,7 @@ ante init --member-id owner --name "홈트레이더"
 
 ### 생성되는 것
 
-`ante init` 한 번으로 다음 **6가지 산출물**이 생성됩니다.
+`ante init` 한 번으로 다음 **8가지 산출물**이 생성됩니다.
 
 - **파일 3개**: `~/.config/ante/system.toml`, `~/.config/ante/secrets.env` (권한 0600), `~/.config/ante/db/ante.db`
 - **DB 레코드 2개**: master 계정 1개, default 테스트 계좌(`broker_type="test"`) 1개
