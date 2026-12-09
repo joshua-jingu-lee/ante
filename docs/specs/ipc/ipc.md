@@ -134,7 +134,7 @@ cold-path 삭제는 항상 keep 의미다.
 
 | CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
 |-----------|-----------|-------------|-------------|
-| `ante strategy set-status` | `strategy.set_status` | `StrategyRegistry.update_status()` | 전략 채택/보관 상태를 서버 registry 기준으로 변경 |
+| `ante strategy set-status` | `strategy.set_status` | `StrategyRegistry.update_status()` | 전략 보관 상태를 서버 registry 기준으로 변경. `adopted` 목표는 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 — 채택은 `strategy_adopt` 결재로만 |
 
 #### Config
 

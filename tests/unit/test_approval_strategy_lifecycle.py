@@ -54,6 +54,7 @@ def _build_service_with_validators(db, eventbus, registry_records: dict | None =
 
     strategy_registry = MagicMock()
     strategy_registry.update_status = AsyncMock()
+    strategy_registry.adopt_via_approval = AsyncMock()
 
     # get()은 async — strategy_id로 record 반환
     records = registry_records or {}
@@ -65,9 +66,7 @@ def _build_service_with_validators(db, eventbus, registry_records: dict | None =
 
     async def _exec_strategy_adopt(params: dict) -> None:
         await report_store.update_status(params["report_id"], ReportStatus.ADOPTED)
-        await strategy_registry.update_status(
-            params["strategy_id"], StrategyStatus.ADOPTED
-        )
+        await strategy_registry.adopt_via_approval(params["strategy_id"])
 
     async def _exec_strategy_retire(params: dict) -> None:
         await report_store.update_status(params["report_id"], ReportStatus.ARCHIVED)
@@ -130,9 +129,10 @@ class TestStrategyAdoptLifecycle:
         mocks["report_store"].update_status.assert_awaited_once_with(
             "rpt-001", ReportStatus.ADOPTED
         )
-        mocks["strategy_registry"].update_status.assert_awaited_once_with(
-            "strat-001", StrategyStatus.ADOPTED
+        mocks["strategy_registry"].adopt_via_approval.assert_awaited_once_with(
+            "strat-001"
         )
+        mocks["strategy_registry"].update_status.assert_not_awaited()
 
 
 class TestStrategyRetireLifecycle:
