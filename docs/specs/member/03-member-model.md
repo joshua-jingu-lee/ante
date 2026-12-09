@@ -57,3 +57,4 @@ active ──→ suspended ──→ active (재활성화)
 - `suspend`: `active` 상태에서만 가능
 - `reactivate`: `suspended` 상태에서만 가능
 - `revoke`: `active` 또는 `suspended` 상태에서만 가능. 이미 `revoked`된 멤버에 대한 재폐기는 거부
+- 같은 멤버에 대한 `suspend`·`reactivate`·`revoke`·`rotate_token` 가운데 둘이 겹쳐도 결과는 어느 한 순서로 차례로 부른 것과 같다 — 쓰기는 판정이 허용한 상태를 조건으로 하고, 조건이 맞지 않은 쪽은 다시 읽은 상태로 `MEMBER_STATE_CONFLICT`를 낸다.
