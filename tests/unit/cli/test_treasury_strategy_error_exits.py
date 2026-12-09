@@ -35,6 +35,7 @@ from ante.strategy.exceptions import (
     StrategyError,
     StrategyLoadError,
     StrategyNotFoundError,
+    StrategyStatusTransitionError,
 )
 from ante.strategy.validator import ValidationResult
 from ante.treasury.exceptions import TreasuryNotConfiguredError
@@ -617,10 +618,16 @@ _SET_STATUS = ["strategy", "set-status", "momentum_v1", "--status", "archived"]
     ("error", "code", "message"),
     [
         pytest.param(
-            ValueError("허용되지 않는 전이: archived -> archived"),
+            StrategyStatusTransitionError("허용되지 않는 전이: archived -> archived"),
             "STRATEGY_INVALID_STATUS_TRANSITION",
             "허용되지 않는 전이: archived -> archived",
             id="transition",
+        ),
+        pytest.param(
+            ValueError("손상된 전략 행"),
+            "STRATEGY_ERROR",
+            "손상된 전략 행",
+            id="value-error",
         ),
         pytest.param(
             StrategyNotFoundError("전략 없음: momentum_v1"),
@@ -679,11 +686,18 @@ def test_strategy_set_status_offline_errors(
             id="remote",
         ),
         pytest.param(
-            ValueError("허용되지 않는 전이"),
+            StrategyStatusTransitionError("허용되지 않는 전이"),
             "STRATEGY_INVALID_STATUS_TRANSITION",
             "허용되지 않는 전이",
             "Error: STRATEGY_INVALID_STATUS_TRANSITION: 허용되지 않는 전이",
             id="transition",
+        ),
+        pytest.param(
+            ValueError("응답 해석 실패"),
+            "STRATEGY_ERROR",
+            "응답 해석 실패",
+            "Error: STRATEGY_ERROR: 응답 해석 실패",
+            id="value-error",
         ),
         pytest.param(
             click.ClickException("클릭 오류"),

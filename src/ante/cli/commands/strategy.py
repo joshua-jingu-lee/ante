@@ -38,9 +38,11 @@ from ante.contracts.ipc_client_errors import (
 )
 from ante.core.database import OperationalError, is_missing_table
 from ante.strategy.exceptions import (
+    StrategyAdoptionRequiresApprovalError,
     StrategyError,
     StrategyLoadError,
     StrategyNotFoundError,
+    StrategyStatusTransitionError,
     StrategyValidationError,
 )
 from ante.strategy.registry import StrategyStatus
@@ -353,7 +355,7 @@ def strategy_set_status(
         IPCRemoteError,
     ):
         raise
-    except ValueError as e:
+    except (StrategyStatusTransitionError, StrategyAdoptionRequiresApprovalError) as e:
         raise StrategyInvalidStatusTransitionError(str(e)) from e
     except Exception as e:
         if error_spec_for_exception(e).code != EXECUTION_ERROR_SPEC.code:
