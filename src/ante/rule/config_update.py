@@ -99,12 +99,8 @@ def _priority_errors(params: dict[str, Any]) -> list[str]:
     return ["priority must be an integer"]
 
 
-def _is_unwritable(
-    index: int, item: Any, is_first: bool, create_rule: Callable[..., Any]
-) -> bool:
-    """Return whether a stored dict item blocks and ``rule update`` cannot fix it."""
-    if is_first:
-        return False
+def _is_unbuildable(index: int, item: Any, create_rule: Callable[..., Any]) -> bool:
+    """Return whether a stored dict item cannot be built or has a bad priority."""
     try:
         create_rule(item)
     except Exception:
@@ -120,6 +116,15 @@ def _is_unwritable(
     if "priority" not in item:
         return False
     return not isinstance(item["priority"], (int, float))
+
+
+def _is_unwritable(
+    index: int, item: Any, is_first: bool, create_rule: Callable[..., Any]
+) -> bool:
+    """Return whether a stored dict item blocks and ``rule update`` cannot fix it."""
+    if is_first:
+        return False
+    return _is_unbuildable(index, item, create_rule)
 
 
 def _drop_unwritable_items(
@@ -213,12 +218,21 @@ def _put_rule_config(
     rule_type: str,
     enabled: bool | None,
     params: dict[str, Any],
+    create_rule: Callable[..., Any],
 ) -> dict[str, Any]:
-    """Replace or append the rule of ``rule_type``; ``None`` keeps stored enabled."""
+    """Merge params into or append the rule of ``rule_type``; ``None`` keeps enabled."""
     for index, cfg in enumerate(raw_rules):
         if cfg.get("type") == rule_type:
             kept = cfg.get("enabled", True) if enabled is None else enabled
-            raw_rules[index] = item_to_rule_config(rule_type, kept, params)
+            if _is_unbuildable(index, cfg, create_rule):
+                raw_rules[index] = item_to_rule_config(rule_type, kept, params)
+            else:
+                raw_rules[index] = {
+                    **cfg,
+                    **params,
+                    "type": rule_type,
+                    "enabled": kept,
+                }
             return raw_rules[index]
     new_enabled = True if enabled is None else enabled
     new_config = item_to_rule_config(rule_type, new_enabled, params)
@@ -281,7 +295,12 @@ async def update_account_rule_config(
         raw_rules, dropped = _drop_unwritable_items(
             raw_rules, RuleEngine._create_rule, RULE_REGISTRY
         )
-        new_config = _put_rule_config(raw_rules, rule_type, enabled, params)
+        new_config = _put_rule_config(
+            raw_rules, rule_type, enabled, params, RuleEngine._create_rule
+        )
+        merged_errors = rule_class.config_errors(new_config)
+        if merged_errors:
+            raise ValueError(f"룰 config 검증 실패: {'; '.join(merged_errors)}")
         enabled = new_config["enabled"]
 
         await dynamic_config.set(key, raw_rules, category="rule", changed_by=changed_by)

@@ -16,6 +16,11 @@ from ante.core import clock
 from ante.data.normalizer import _REPRT_CODE_MAP, DARTNormalizer
 from ante.data.store import ParquetStore
 from ante.feed.pipeline.checkpoint import Checkpoint
+from ante.feed.pipeline.indicator_calculator import (
+    _ANNUAL_PERIOD_END_MONTH,
+    _LAG_ANNUAL_DAYS,
+    _LAG_QUARTERLY_DAYS,
+)
 from ante.feed.sources.dart import (
     CriticalApiError as DARTCriticalError,
 )
@@ -35,6 +40,8 @@ REPRT_TO_QUARTER: dict[str, str] = {
 }
 
 DEFAULT_BACKFILL_SINCE = "2015-01-01"
+
+_DISCLOSURE_GRACE_DAYS = 7
 
 
 class QuarterStatus(Enum):
@@ -75,6 +82,19 @@ def _quarter_period_end(year: int, reprt_code: str) -> date | None:
     _, month = mapping
     day = monthrange(year, month)[1]
     return date(year, month, day)
+
+
+def _disclosure_settled(year: int, reprt_code: str, today: date) -> bool:
+    """분기의 공시 기한에 여유 일수를 더한 날이 today 전에 지났는지 반환한다."""
+    period_end = _quarter_period_end(year, reprt_code)
+    if period_end is None:
+        return False
+    lag = (
+        _LAG_ANNUAL_DAYS
+        if period_end.month == _ANNUAL_PERIOD_END_MONTH
+        else _LAG_QUARTERLY_DAYS
+    )
+    return today > period_end + timedelta(days=lag + _DISCLOSURE_GRACE_DAYS)
 
 
 class DARTCollector:
@@ -197,6 +217,7 @@ class DARTCollector:
         today = _today_kst()
 
         halt = False
+        unsettled_seen = False
 
         for year in range(start_year, end_year + 1):
             for reprt_code in REPRT_CODES:
@@ -207,6 +228,9 @@ class DARTCollector:
                 period_end = _quarter_period_end(year, reprt_code)
                 if period_end is not None and period_end > today:
                     continue
+
+                if not _disclosure_settled(year, reprt_code, today):
+                    unsettled_seen = True
 
                 written, syms, status, store_merge_failed = await self._fetch_quarter(
                     corp_codes_list,
@@ -222,7 +246,7 @@ class DARTCollector:
                     halt = True
                 if status is QuarterStatus.OK:
                     stored_ok = True
-                    if not halt:
+                    if not halt and not unsettled_seen:
                         checkpoint.save(quarter_key)
 
         logger.info(

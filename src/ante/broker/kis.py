@@ -18,6 +18,7 @@ from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
     TOKEN_RATE_LIMIT_MSG_CODE,
     TRANSIENT_MSG_CODES,
+    describe_error_body,
     get_error_message,
     is_retryable_http_status,
     is_retryable_msg_code,
@@ -532,16 +533,13 @@ class KISBaseAdapter(BrokerAdapter):
     def _raise_token_error(self, status: int, body: dict[str, Any] | str) -> NoReturn:
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
         code = ""
-        detail = ""
         if isinstance(body, dict):
             code = str(body.get("msg_cd") or body.get("error_code") or "")
-            detail = str(body.get("msg1") or body.get("error_description") or "")
-        text = body if isinstance(body, str) else (detail or json.dumps(body))
 
         if code == TOKEN_RATE_LIMIT_MSG_CODE:
             _raise_token_rate_limit(self.app_key)
         raise AuthenticationError(
-            f"인증 실패 (HTTP {status}): {text}",
+            f"인증 실패 (HTTP {status}): {describe_error_body(body)}",
             error_code=code,
         )
 
@@ -603,7 +601,7 @@ class KISBaseAdapter(BrokerAdapter):
                 text = text.decode("utf-8", errors="replace")
             retryable = is_retryable_http_status(response.status)
             msg_cd = ""
-            msg1 = ""
+            payload: Any = None
             try:
                 payload = json.loads(text) if text else {}
                 if isinstance(payload, dict) and payload.get("rt_cd", "") not in (
@@ -611,7 +609,6 @@ class KISBaseAdapter(BrokerAdapter):
                     "0",
                 ):
                     msg_cd = str(payload.get("msg_cd", ""))
-                    msg1 = str(payload.get("msg1", text))
             except (ValueError, TypeError):
                 pass
             if msg_cd:
@@ -630,8 +627,11 @@ class KISBaseAdapter(BrokerAdapter):
                     status_code=response.status,
                     retryable=retryable,
                 )
+            summary = describe_error_body(
+                payload if isinstance(payload, dict) else text
+            )
             raise APIError(
-                f"HTTP {response.status}: {text}",
+                f"HTTP {response.status}: {summary}",
                 status_code=response.status,
                 retryable=retryable,
             )

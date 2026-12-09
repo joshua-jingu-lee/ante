@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ante.account.errors import AccountDeletedError, AccountSuspendedError
-from ante.account.models import AccountStatus
+from ante.account.models import AccountStatus, TradingMode
 from ante.account.scoping import require_account_id
 from ante.bot.bot import Bot, _transition_status
 from ante.bot.config import (
@@ -32,7 +32,8 @@ from ante.bot.exceptions import (
 )
 from ante.core.account_id import AccountError
 from ante.eventbus.events import NotificationEvent, OrderCancelEvent
-from ante.strategy.exceptions import StrategyError
+from ante.strategy.exceptions import StrategyError, StrategyNotAdoptedError
+from ante.strategy.registry import StrategyRegistry, StrategyStatus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from ante.gateway.stop_order import StopOrder, StopOrderManager
     from ante.strategy.base import Strategy
     from ante.strategy.context import StrategyContext
+    from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
     from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
     from ante.trade.service import TradeService
@@ -379,6 +381,7 @@ class BotManager:
                 config.bot_id,
                 account_id=config.account_id,
                 strategy_id=config.strategy_id,
+                restoring=True,
             )
             ctx = factory.create(config)
         except _RESTORE_SKIP_ERRORS:
@@ -518,6 +521,12 @@ class BotManager:
                 raise AccountSuspendedError(
                     f"정지된 계좌 '{config.account_id}'에는 봇을 생성할 수 없습니다."
                 )
+
+        registry = StrategyRegistry(self._db)
+        await registry.initialize()
+        self._refuse_unassignable(
+            config.strategy_id, await registry.get(config.strategy_id), account
+        )
 
         if account and hasattr(strategy_cls, "meta"):
             strategy_exchange = getattr(strategy_cls.meta, "exchange", "KRX")
@@ -1086,11 +1095,14 @@ class BotManager:
                 task.cancel()
 
     async def _prepare_strategy(
-        self, bot_id: str, *, account_id: str, strategy_id: str
+        self,
+        bot_id: str,
+        *,
+        account_id: str,
+        strategy_id: str,
+        restoring: bool = False,
     ) -> type[Strategy]:
-        """전략을 조회·로드·거래소 검사한 뒤 스냅샷에서 로드한 클래스를 돌려준다."""
-        from ante.strategy.registry import StrategyRegistry
-
+        """전략을 조회·로드·검사한 뒤 스냅샷에서 로드한 클래스를 돌려준다."""
         registry = StrategyRegistry(self._db)
         await registry.initialize()
         record = await registry.get(strategy_id)
@@ -1105,6 +1117,7 @@ class BotManager:
         source_path = Path(record.filepath)
         strategy_cls = StrategyLoader.load(source_path)
 
+        account = None
         if self._account_service is not None:
             account = await self._account_service.get(account_id)
             strategy_exchange = getattr(
@@ -1119,10 +1132,33 @@ class BotManager:
                 strategy_name=strategy_name,
                 account_name=account.name,
             )
+        if not restoring:
+            self._refuse_unassignable(strategy_id, record, account)
 
         if self._snapshot is None:
             return strategy_cls
         return StrategyLoader.load(self._snapshot.create(bot_id, source_path))
+
+    def _refuse_unassignable(
+        self, strategy_id: str, record: StrategyRecord | None, account: Any
+    ) -> None:
+        """새로 묶을 전략을 거른다 — 폐기는 언제나, 실전 계좌는 채택만 받는다."""
+        if record is not None and record.status == StrategyStatus.ARCHIVED:
+            raise StrategyNotAdoptedError(
+                f"폐기된 전략은 봇에 배정할 수 없습니다: {strategy_id}"
+            )
+        if self._account_service is None:
+            return
+        if getattr(account, "trading_mode", None) == TradingMode.VIRTUAL:
+            return
+        if record is None:
+            raise StrategyNotAdoptedError(
+                f"전략이 adopted 상태가 아닙니다: {strategy_id} (미등록)"
+            )
+        if record.status != StrategyStatus.ADOPTED:
+            raise StrategyNotAdoptedError(
+                f"전략이 adopted 상태가 아닙니다: {strategy_id} ({record.status.value})"
+            )
 
     async def _rebind_and_save(
         self, bot: Bot, strategy_id: str, strategy_cls: type[Strategy]

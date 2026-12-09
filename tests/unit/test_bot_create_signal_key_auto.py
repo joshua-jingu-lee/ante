@@ -135,6 +135,7 @@ def _make_bot_manager(signal_key_manager: MagicMock) -> BotManager:
     db.execute = AsyncMock()
     db.execute_script = AsyncMock()
     db.fetch_one = AsyncMock(return_value=None)
+    db.fetch_all = AsyncMock(return_value=[])
     eventbus = MagicMock()
     eventbus.subscribe = MagicMock()
 

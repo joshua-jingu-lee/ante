@@ -1758,7 +1758,7 @@ class TestStrategyRegistry:
         filepath.write_text("")
 
         await registry.register(filepath, meta)
-        await registry.update_status("momentum_v1.0.0", StrategyStatus.ADOPTED)
+        await registry.adopt_via_approval("momentum_v1.0.0")
 
         adopted = await registry.list_strategies(status=StrategyStatus.ADOPTED)
         assert len(adopted) == 1
@@ -1772,7 +1772,7 @@ class TestStrategyRegistry:
         filepath.write_text("")
 
         await registry.register(filepath, meta)
-        await registry.update_status("momentum_v1.0.0", StrategyStatus.ADOPTED)
+        await registry.adopt_via_approval("momentum_v1.0.0")
 
         record = await registry.get("momentum_v1.0.0")
         assert record is not None
@@ -1787,7 +1787,7 @@ class TestStrategyRegistry:
         await registry.update_status("momentum_v1.0.0", StrategyStatus.ARCHIVED)
 
         with pytest.raises(ValueError, match="전환 불가"):
-            await registry.update_status("momentum_v1.0.0", StrategyStatus.ADOPTED)
+            await registry.adopt_via_approval("momentum_v1.0.0")
 
     async def test_update_status_not_found(self, registry):
         """존재하지 않는 전략 상태 변경 시 StrategyError."""

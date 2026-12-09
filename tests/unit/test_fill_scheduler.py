@@ -2570,3 +2570,136 @@ async def test_late_buy_fill_on_cancelled_order_settles_treasury(
     assert budget.available == (
         budget.allocated - budget.reserved - budget.spent + budget.returned
     )
+
+
+# ── #2706: 날을 넘긴 부분 체결의 만료 ─────────────────────────
+
+
+@pytest.mark.parametrize("manual_clock", [LATE_AT], indirect=True)
+async def test_prior_day_partial_fill_expires_and_late_fill_is_watched(
+    db, tracker, applier, manual_clock
+):
+    """복구 뒤 만료되고, 다음 사이클의 감시가 늦은 체결을 반영하며, 창 뒤에는 풀린다."""
+    app, ph, _eb = applier
+    await _seed_on(tracker, LATE_YESTERDAY)
+    broker = FakeBroker(history=[_late_item(LATE_YESTERDAY, 4.0)])
+    sched = _late_sched(broker, tracker, app)
+
+    assert await sched._poll_and_apply() == 1
+    assert broker.last_args == (LATE_YESTERDAY, LATE_TODAY)
+    row = await _row_of(db)
+    assert (row["status"], row["recorded_filled_qty"]) == ("expired", 4.0)
+    assert await tracker.get_open_orders(ACCT) == []
+
+    broker.set_history([_late_item(LATE_YESTERDAY, 6.0)])
+    assert await sched._poll_and_apply() == 1
+    assert broker.last_args == (LATE_YESTERDAY, LATE_TODAY)
+    row = await _row_of(db)
+    assert (row["status"], row["recorded_filled_qty"]) == ("expired", 6.0)
+    pos = await ph.get_current("bot-1", "005930", account_id=ACCT)
+    assert pos["quantity"] == 6.0
+
+    manual_clock.advance(86400)
+    assert await sched._poll_and_apply() == 0
+    manual_clock.advance(86400)
+    calls = broker.call_count
+    assert await sched._poll_and_apply() == 0
+    assert broker.call_count == calls
+    day = business_date_kst()
+    await _seed_on(tracker, day, order_id="ord-new", broker_order_id="0002")
+    broker.set_history([])
+    await sched._poll_and_apply()
+    assert broker.last_args == (day, day)
+
+
+async def _guarded_stack(db, eventbus):
+    from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
+    from ante.treasury import Treasury
+
+    outbox = FillOutbox(db)
+    await outbox.initialize()
+    tracker = OrderTracker(db, outbox=outbox)
+    await tracker.initialize()
+    ph = PositionHistory(db)
+    await ph.initialize()
+    rec = TradeRecorder(db, ph)
+    await rec.initialize()
+    publisher = FillOutboxPublisher(outbox=outbox, eventbus=eventbus)
+    app = FillApplier(
+        db=db,
+        order_tracker=tracker,
+        position_history=ph,
+        eventbus=eventbus,
+        outbox=outbox,
+        publisher=publisher,
+    )
+    treasury = Treasury(
+        db=db,
+        eventbus=eventbus,
+        account_id=ACCT,
+        buy_commission_rate=0.0,
+        sell_commission_rate=0.0,
+        order_tracker=tracker,
+    )
+    await treasury.initialize()
+    await treasury.set_account_balance(1_000_000.0)
+    await treasury.allocate("bot-1", 1_000_000.0)
+    assert await treasury.reserve_for_order("bot-1", "ord-1", 100_000.0)
+    await _seed_on(tracker, LATE_YESTERDAY)
+    return tracker, app, publisher, treasury
+
+
+def _funds(treasury):
+    budget = treasury.get_budget("bot-1")
+    assert budget is not None
+    assert budget.available == (
+        budget.allocated - budget.reserved - budget.spent + budget.returned
+    )
+    return (budget.available, budget.reserved, budget.spent)
+
+
+@pytest.mark.parametrize("manual_clock", [LATE_AT], indirect=True)
+async def test_unpublished_fill_holds_expiry_until_published(db, manual_clock):
+    """같은 폴에서 복구된 부분 체결은 발행 뒤의 폴에서 만료되고 그때 회수된다."""
+    tracker, app, publisher, treasury = await _guarded_stack(db, EventBus())
+    broker = FakeBroker(history=[_late_item(LATE_YESTERDAY, 4.0)])
+    sched = _late_sched(broker, tracker, app)
+
+    assert await sched._poll_and_apply() == 1
+    assert (await _row_of(db))["status"] == "partially_filled"
+    await treasury._release_expired_reservations()
+    assert _funds(treasury) == (900_000.0, 100_000.0, 0.0)
+
+    assert await publisher.catch_up_once() == 1
+    assert _funds(treasury) == (900_000.0, 60_000.0, 40_000.0)
+
+    assert await sched._poll_and_apply() == 0
+    row = await _row_of(db)
+    assert (row["status"], row["recorded_filled_qty"]) == ("expired", 4.0)
+    await treasury._release_expired_reservations()
+    assert _funds(treasury) == (960_000.0, 0.0, 40_000.0)
+    assert treasury.get_reservations("bot-1") == {}
+
+
+class _FailingBus(EventBus):
+    async def publish(self, event) -> None:
+        if isinstance(event, OrderFilledEvent):
+            raise RuntimeError("발행 실패")
+        await super().publish(event)
+
+
+@pytest.mark.parametrize("manual_clock", [LATE_AT], indirect=True)
+async def test_persistent_publish_failure_keeps_reservation(db, manual_clock):
+    """체결 발행이 계속 실패하면 그 주문은 만료되지 않고 예약이 묶인 채 남는다."""
+    tracker, app, publisher, treasury = await _guarded_stack(db, _FailingBus())
+    broker = FakeBroker(history=[_late_item(LATE_YESTERDAY, 4.0)])
+    sched = _late_sched(broker, tracker, app)
+
+    assert await sched._poll_and_apply() == 1
+    for _ in range(2):
+        assert await publisher.catch_up_once() == 0
+        await sched._poll_and_apply()
+        await treasury._release_expired_reservations()
+    assert (await _row_of(db))["status"] == "partially_filled"
+    assert treasury.get_reservations("bot-1") == {"ord-1": 100_000.0}
+    assert _funds(treasury) == (900_000.0, 100_000.0, 0.0)

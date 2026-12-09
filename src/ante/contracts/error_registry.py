@@ -169,8 +169,10 @@ from ante.member.scopes import InvalidScopeError
 from ante.rule.exceptions import RuleConfigError
 from ante.strategy.exceptions import (
     IncompatibleExchangeError,
+    StrategyAdoptionRequiresApprovalError,
     StrategyFileAccessError,
     StrategyLoadError,
+    StrategyNotAdoptedError,
     StrategyNotFoundError,
     StrategyValidationError,
 )
@@ -521,6 +523,15 @@ _STRATEGY_FILE_ACCESS_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
 _STRATEGY_INCOMPATIBLE_EXCHANGE_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="STRATEGY_INCOMPATIBLE_EXCHANGE",
     category="validation",
+)
+
+_STRATEGY_NOT_ADOPTED_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="STRATEGY_NOT_ADOPTED",
+    category="state_conflict",
+    description=(
+        "실전 계좌의 봇 생성·전략 변경에 채택되지 않은 전략, "
+        "또는 어느 계좌에든 폐기된 전략"
+    ),
 )
 
 
@@ -1161,6 +1172,8 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     StrategyValidationError: _STRATEGY_VALIDATION_ERROR_SPEC,
     StrategyFileAccessError: _STRATEGY_FILE_ACCESS_ERROR_SPEC,
     IncompatibleExchangeError: _STRATEGY_INCOMPATIBLE_EXCHANGE_SPEC,
+    StrategyNotAdoptedError: _STRATEGY_NOT_ADOPTED_SPEC,
+    StrategyAdoptionRequiresApprovalError: (_STRATEGY_INVALID_STATUS_TRANSITION_SPEC),
     ConfigValidationError: _CONFIG_VALIDATION_ERROR_SPEC,
     RuleConfigError: _RULE_CONFIG_ERROR_SPEC,
     ReadOnlyDatabaseError: _READ_ONLY_DATABASE_SPEC,

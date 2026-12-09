@@ -6,7 +6,7 @@
 
 | type | 설명 | params 예시 | 승인 시 실행 내용 | executor 상태 |
 |------|------|-------------|------------------|--------------|
-| `strategy_adopt` | 전략 채택 | `{"strategy_name": "...", "strategy_id": "...", "report_id": "..."}` | `ReportStore.update_status(report_id, "adopted")` + `StrategyRegistry.update_status(strategy_id, "adopted")` 호출 → 전략이 ADOPTED 상태로 전환되어 봇에 배정 가능해진다 | 등록됨 |
+| `strategy_adopt` | 전략 채택 | `{"strategy_name": "...", "strategy_id": "...", "report_id": "..."}` | `ReportStore.update_status(report_id, "adopted")` + `StrategyRegistry.adopt_via_approval(strategy_id)` 호출 → 전략이 ADOPTED 상태로 전환되어 실전 계좌의 봇에도 배정 가능해진다(채택의 유일한 경로) | 등록됨 |
 | `strategy_retire` | 전략 폐기 | `{"strategy_name": "...", "strategy_id": "...", "report_id": "...", "reason": "성과 부진"}` | `ReportStore.update_status(report_id, "archived")` + `StrategyRegistry.update_status(strategy_id, "archived")` 호출 → 전략이 ARCHIVED 상태로 전환된다. 봇은 전략 복제본을 사용하므로 운영 중인 봇에는 영향 없음 | 등록됨 |
 | `bot_create` | 봇 신규 생성 | `{"config": {"bot_id": "...", "strategy_id": "...", "name": "...", "account_id": "domestic-demo", "interval_seconds": 60}}` | `params.config`를 `BotConfig`로 변환하고 `StrategyRegistry`에서 ADOPTED 전략을 조회한 뒤 `StrategyLoader.load(record.filepath)`와 `BotManager.create_bot(config=..., strategy_cls=..., source_path=...)`를 호출한다. 예산 배정은 별도 `budget_change` 요청으로 처리한다. 요청·재상신 때 `config.bot_id`를 새 봇 ID 형식(bot/03-design-decisions.md의 `create_bot`)으로 검사해 어기거나 비었으면 `VALIDATION_ERROR`로 거부한다 | 등록됨 |
 | `bot_assign_strategy` | 봇에 전략 배정 | `{"bot_id": "...", "strategy_id": "..."}` | `BotManager.assign_strategy(bot_id, strategy_id)` 호출 → 봇에 채택된 전략을 배정한다. running 상태이면 즉시 새 전략으로 전환된다 | 등록됨 |

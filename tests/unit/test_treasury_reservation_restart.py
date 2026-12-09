@@ -1085,10 +1085,6 @@ async def _arrange_control(node: Node, case: str) -> float:
         await _open_elsewhere(node)
         return RESERVED
     await reserve(node, tracked=True)
-    if case == "partially_filled":
-        await fill(node, 4, 4, PRICE)
-        await node.tracker.expire_stale(ACCOUNT_ID, before_date=EXPIRE_BEFORE)
-        return RESERVED - 4 * PRICE
     if case == "filled":
         await node.tracker.record_fill(ORDER, float(QTY), PRICE)
     elif case == "cancelled":
@@ -1098,7 +1094,7 @@ async def _arrange_control(node: Node, case: str) -> float:
 
 @pytest.mark.parametrize(
     "case",
-    ["open", "partially_filled", "untracked", "cancelled", "filled", "other_account"],
+    ["open", "untracked", "cancelled", "filled", "other_account"],
 )
 async def test_reclaim_keeps_reservation_not_expired_here(
     db: Database, case: str, caplog: pytest.LogCaptureFixture
@@ -1117,6 +1113,88 @@ async def test_reclaim_keeps_reservation_not_expired_here(
     assert await stored(db) == {ORDER: kept}
     assert budget_of(node).reserved == pytest.approx(kept)
     assert reclaim_logs(caplog) == []
+
+
+PARTIAL_QTY = 100
+PARTIAL_ALLOCATED = 2_000_000.0
+PARTIAL_RESERVED = 1_000_150.0
+FIRST_COST = 400_000.0
+FIRST_FEE = 60.0
+LATE_COST = 100_000.0
+LATE_FEE = 15.0
+
+
+def commissioned_fill(qty: int, cumulative: int, fee: float) -> OrderFilledEvent:
+    return OrderFilledEvent(
+        account_id=ACCOUNT_ID,
+        order_id=ORDER,
+        broker_order_id=f"bk-{ORDER}",
+        bot_id=BOT,
+        strategy_id="s1",
+        symbol="005930",
+        side="buy",
+        quantity=float(qty),
+        price=PRICE,
+        commission=fee,
+        order_type="limit",
+        fill_dedup_key=f"{ORDER}:{cumulative}",
+    )
+
+
+async def test_expired_partial_fill_releases_only_remaining_share(
+    db: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#2706: 100주 중 40주 체결 뒤 만료되면 남은 몫만 돌아오고 늦은 체결도 반영된다."""
+    node = await boot(db)
+    await node.treasury.set_account_balance(PARTIAL_ALLOCATED)
+    await node.treasury.allocate(BOT, PARTIAL_ALLOCATED)
+    await reserve(node, amount=PARTIAL_RESERVED)
+    await node.tracker.open(
+        order_id=ORDER,
+        account_id=ACCOUNT_ID,
+        bot_id=BOT,
+        strategy_id="s1",
+        broker_order_id=f"bk-{ORDER}",
+        symbol="005930",
+        side="buy",
+        order_type="limit",
+        ordered_qty=float(PARTIAL_QTY),
+        submitted_date="2026-11-23",
+        order_price=PRICE,
+    )
+    await node.tracker.record_fill(ORDER, 40.0, PRICE)
+    await node.bus.publish(commissioned_fill(40, 40, FIRST_FEE))
+    spent = FIRST_COST + FIRST_FEE
+    rest = PARTIAL_RESERVED - spent
+    assert node.treasury.get_reservations(BOT) == {ORDER: pytest.approx(rest)}
+    assert (spent, rest) == pytest.approx((400_060.0, 600_090.0))
+
+    assert await node.tracker.expire_stale(ACCOUNT_ID, EXPIRE_BEFORE) == 1
+    record = await node.tracker.get(ORDER)
+    assert record is not None
+    assert (record.status, record.recorded_filled_qty) == ("expired", 40.0)
+
+    with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
+        await sync_rounds(node, SyncBroker())
+
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
+    assert_budget(budget_of(node), PARTIAL_ALLOCATED - spent, 0.0, spent)
+    assert await full_row(db) == pytest.approx((PARTIAL_ALLOCATED - spent, 0.0, spent))
+    assert reclaim_logs(caplog) == [
+        f"{RECLAIM_LOG}: 1건, 600,090원 (account={ACCOUNT_ID})"
+    ]
+
+    await node.tracker.record_fill(ORDER, 50.0, PRICE)
+    await node.bus.publish(commissioned_fill(10, 50, LATE_FEE))
+
+    total = spent + LATE_COST + LATE_FEE
+    assert total == pytest.approx(500_075.0)
+    record = await node.tracker.get(ORDER)
+    assert record is not None
+    assert (record.status, record.recorded_filled_qty) == ("expired", 50.0)
+    assert_budget(budget_of(node), PARTIAL_ALLOCATED - total, 0.0, total)
+    assert await full_row(db) == pytest.approx((PARTIAL_ALLOCATED - total, 0.0, total))
 
 
 async def test_reclaim_takes_only_expired_order_among_bots(db: Database) -> None:
