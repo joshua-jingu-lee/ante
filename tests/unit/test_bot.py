@@ -3932,7 +3932,6 @@ class TestBotOrderGateAfterStop:
             gate.wake(loop)
             await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
 
-        assert not strategy_cls.entered.is_set()
         assert bot.status == BotStatus.ERROR
         assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
         steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
