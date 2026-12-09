@@ -74,6 +74,16 @@ class StrategyAdoptionRequiresApprovalError(StrategyError, ValueError):
     code: str = "STRATEGY_INVALID_STATUS_TRANSITION"
 
 
+class StrategyStatusTransitionError(StrategyError, ValueError):
+    """전이표가 허용하지 않는 상태 전이 — 상태 변경과 결재 실행 모두 같은 예외다.
+
+    서버가 꺼진 ``strategy set-status`` 가 내는 코드와 같은 안정 코드
+    ``STRATEGY_INVALID_STATUS_TRANSITION`` 으로 IPC 에서도 나간다.
+    """
+
+    code: str = "STRATEGY_INVALID_STATUS_TRANSITION"
+
+
 class StrategyNotAdoptedError(StrategyError):
     """봇에 새로 묶을 수 없는 전략 — 실전 계좌의 미채택 또는 폐기.
 
