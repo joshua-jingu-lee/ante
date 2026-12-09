@@ -244,7 +244,7 @@ def _parse_rule_params(
     param_items: tuple[str, ...], params_json: str | None
 ) -> dict[str, Any]:
     params: dict[str, Any] = {}
-    if params_json:
+    if params_json is not None:
         try:
             decoded = json.loads(params_json)
         except json.JSONDecodeError as e:
