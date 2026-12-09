@@ -523,13 +523,7 @@ class APIGateway:
                 price=event.price,
                 exchange=event.exchange,
             )
-            try:
-                await self._eventbus.publish(submitted)
-            except asyncio.CancelledError as cancelled:
-                try:
-                    await self._track_cancelled_submit(submitted)
-                finally:
-                    raise cancelled
+            await self._publish_submitted(submitted)
         except Exception as e:
             error_code = ""
             if isinstance(e, APIError):
@@ -537,6 +531,16 @@ class APIGateway:
 
             logger.error("주문 제출 실패: %s — %s", event.order_id, e)
             await _publish_failed(error_code, str(e))
+
+    async def _publish_submitted(self, submitted: OrderSubmittedEvent) -> None:
+        """제출 이벤트를 발행한다 — 그 도중 취소되면 추적 기록을 마치고 재전파."""
+        try:
+            await self._eventbus.publish(submitted)
+        except asyncio.CancelledError as cancelled:
+            try:
+                await self._track_cancelled_submit(submitted)
+            finally:
+                raise cancelled
 
     async def _track_cancelled_submit(self, submitted: OrderSubmittedEvent) -> None:
         """응답 뒤 발행 도중 취소된 제출의 추적 기록을 마친다 — 실패는 로그만."""
