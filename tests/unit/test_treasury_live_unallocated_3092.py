@@ -431,6 +431,21 @@ async def test_release_budget_returns_cash_share_in_live(db: Database) -> None:
     assert h.treasury.unallocated == pytest.approx(7_999_700.0, abs=TOL)
 
 
+async def test_release_budget_credits_available_and_reserved_in_live(
+    db: Database,
+) -> None:
+    h = await _funded(db)
+    await h.place_buy("bot1", 50.0, PRICE)
+    budget = h.treasury.get_budget_sync("bot1")
+    assert budget is not None
+    assert budget.reserved > 0
+    held = budget.available + budget.reserved
+    before = h.treasury.unallocated
+
+    assert await h.treasury.release_budget("bot1") == HALF
+    assert h.treasury.unallocated == pytest.approx(before + held, abs=TOL)
+
+
 async def test_failed_release_budget_reverts_same_amount_in_live(
     db: Database,
 ) -> None:
