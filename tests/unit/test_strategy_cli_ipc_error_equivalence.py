@@ -1,6 +1,6 @@
 """Strategy CLI direct path ↔ IPC path error code equivalence lock (#1843 sub-PR 6).
 
-본 모듈은 #1816 의 7차 migration domain (strategy) 의 대표 fault 4 건이
+본 모듈은 #1816 의 7차 migration domain (strategy) 의 대표 fault 5 건이
 CLI path 와 IPC envelope path 양쪽에서 **동일한 public code** 를 노출함을
 lock 한다. #1842 (account) / #1843 sub-PR 1 (member) / sub-PR 2 (approval) /
 sub-PR 3 (bot) / sub-PR 4 (treasury) / sub-PR 5 (broker) 의 1:1 동형 패턴.
@@ -13,6 +13,8 @@ sub-PR 3 (bot) / sub-PR 4 (treasury) / sub-PR 5 (broker) 의 1:1 동형 패턴.
   신규)
 - ``IncompatibleExchangeError`` → ``STRATEGY_INCOMPATIBLE_EXCHANGE`` (validation;
   본 PR 신규)
+- ``StrategyStatusTransitionError`` → ``STRATEGY_INVALID_STATUS_TRANSITION``
+  (state_conflict; #3416)
 
 IPC path 는 ``ante.contracts.ipc_error_payload`` helper
 (``ante.ipc.server.IPCServer._dispatch`` 가 부르는 helper) 로 직접 직렬화한다.
@@ -25,14 +27,16 @@ surface 함을 단언한다 (#1796 ``strategy_set_status`` 패턴).
 
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from ante.cli.main import cli
-from ante.contracts import ipc_error_payload
+from ante.contracts import error_spec_for_exception, ipc_error_payload
 from ante.member.models import Member, MemberRole, MemberType
 from ante.strategy.exceptions import (
     IncompatibleExchangeError,
@@ -40,6 +44,7 @@ from ante.strategy.exceptions import (
     StrategyNotFoundError,
     StrategyValidationError,
 )
+from ante.strategy.registry import StrategyRecord, StrategyRegistry, StrategyStatus
 
 _MOCK_MASTER = Member(
     member_id="test-master",
@@ -239,3 +244,52 @@ class TestIncompatibleExchangeEquivalence:
     def test_class_level_code(self) -> None:
         exc = IncompatibleExchangeError("incompat")
         assert getattr(exc, "code", None) == "STRATEGY_INCOMPATIBLE_EXCHANGE"
+
+
+# ── (5) 허용되지 않은 상태 전이 ↔ STRATEGY_INVALID_STATUS_TRANSITION ─────────
+
+
+def _registry_transition_error() -> BaseException:
+    """실제 ``StrategyRegistry._transition`` 이 보관에서 보관으로의 전이에 낸 예외."""
+    record = StrategyRecord(
+        strategy_id="st-1",
+        name="demo",
+        version="1.0.0",
+        filepath="strategies/demo.py",
+        status=StrategyStatus.ARCHIVED,
+        registered_at=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+    registry = StrategyRegistry(MagicMock())
+    with pytest.raises(ValueError) as exc_info:
+        asyncio.run(registry._transition(record, StrategyStatus.ARCHIVED))
+    return exc_info.value
+
+
+class TestStatusTransitionEquivalence:
+    """허용되지 않은 전이는 양쪽에서 ``STRATEGY_INVALID_STATUS_TRANSITION`` (#3416)."""
+
+    def test_cli_direct_status_transition(self, runner: CliRunner) -> None:
+        exc = _registry_transition_error()
+        registry_patch, runtime_patch = _patch_strategy_set_status_raises(exc)
+        with registry_patch, runtime_patch:
+            result = runner.invoke(
+                cli,
+                ["--format", "json", "strategy", "set-status", "st-1"]
+                + ["--status", "archived"],
+            )
+
+        assert result.exit_code == 1, result.output
+        payload = _cli_envelope_payload(result.output)
+        assert payload["status"] == "error"
+        assert payload["code"] == "STRATEGY_INVALID_STATUS_TRANSITION"
+        assert payload["message"] == "전환 불가: archived → archived (허용: )"
+
+    def test_ipc_envelope_status_transition(self) -> None:
+        exc = _registry_transition_error()
+        assert _ipc_envelope_code(exc) == "STRATEGY_INVALID_STATUS_TRANSITION"
+        assert str(exc) == "전환 불가: archived → archived (허용: )"
+
+    def test_registry_resolves_state_conflict(self) -> None:
+        spec = error_spec_for_exception(_registry_transition_error())
+        assert spec.code == "STRATEGY_INVALID_STATUS_TRANSITION"
+        assert spec.category == "state_conflict"

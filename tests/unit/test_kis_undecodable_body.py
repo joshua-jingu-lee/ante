@@ -384,6 +384,141 @@ class TestTokenAndApproval:
         assert got.sends == want.sends == 1
 
 
+# ── 접속키 발급의 200 응답: 키를 얻지 못하면 200이 아닌 응답과 같은 오류 (#3418) ──
+
+APPROVAL_200 = "WebSocket 접속키 발급 실패: HTTP 200: "
+OMITTED = "응답 본문 생략"
+
+
+def _jb(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
+_APPROVAL_200_CELLS: list[tuple[str, bytes, str, str]] = [
+    ("no_key", _jb({"echo": MARKER}), JSON_CT, OMITTED),
+    ("empty_object", b"{}", JSON_CT, OMITTED),
+    ("list", _jb([MARKER]), JSON_CT, OMITTED),
+    ("string", _jb(MARKER), JSON_CT, OMITTED),
+    ("null", b"null", JSON_CT, OMITTED),
+    ("empty_body", b"", JSON_CT, OMITTED),
+    ("not_json", UTF_NOT_JSON, JSON_CT, OMITTED),
+    ("html_content_type", UTF_PAGE, HTML, OMITTED),
+    ("undecodable", EUC_SUCCESS, JSON_CT, OMITTED),
+    ("key_null", _jb({"approval_key": None, "echo": MARKER}), JSON_CT, OMITTED),
+    ("key_empty", _jb({"approval_key": "", "echo": MARKER}), JSON_CT, OMITTED),
+    ("key_number", _jb({"approval_key": 123, "echo": MARKER}), JSON_CT, OMITTED),
+    ("msg1", _jb({"msg1": "M", "echo": MARKER}), JSON_CT, "M"),
+]
+
+
+async def _approval_call(
+    monkeypatch: pytest.MonkeyPatch,
+    guard: Any,
+    resp: Any,
+) -> tuple[Any, int]:
+    sends: list[int] = []
+
+    class _OneSession(_Session):
+        def _next(self) -> Any:
+            sends.append(1)
+            return resp
+
+    def _factory(*args: Any, **kwargs: Any) -> _Session:
+        return _OneSession(0, b"", JSON_CT)
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _factory)
+    client = KISStreamClient(
+        websocket_url="ws://ops.koreainvestment.com:31000",
+        app_key="TESTAPPKEYFAKE",
+        app_secret="TESTAPPSECRETFAKE",
+        eventbus=MagicMock(),
+    )
+    try:
+        value: Any = await guard.original_get_approval_key(client)
+    except Exception as exc:
+        value = exc
+    return value, len(sends)
+
+
+class _ReadFails(_Resp):
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(200, b"", JSON_CT)
+        self._body = None
+        self._error = error
+
+    async def read(self) -> bytes:
+        raise self._error
+
+
+class TestApproval200:
+    @pytest.mark.parametrize(
+        ("case", "body", "ctype", "summary"),
+        _APPROVAL_200_CELLS,
+        ids=[c[0] for c in _APPROVAL_200_CELLS],
+    )
+    async def test_failure_is_one_approval_error(
+        self,
+        case: str,
+        body: bytes,
+        ctype: str,
+        summary: str,
+        monkeypatch: pytest.MonkeyPatch,
+        kis_stream_external_guard: Any,
+        _log: pytest.LogCaptureFixture,
+    ) -> None:
+        exc, sends = await _approval_call(
+            monkeypatch, kis_stream_external_guard, _Resp(200, body, ctype)
+        )
+        assert type(exc) is RuntimeError, repr(exc)
+        assert str(exc) == APPROVAL_200 + summary
+        assert exc.__cause__ is None
+        assert exc.__context__ is None
+        _assert_clean(exc)
+        _assert_log_clean(_log)
+        assert sends == 1
+
+    async def test_non_empty_string_key_is_returned(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        kis_stream_external_guard: Any,
+    ) -> None:
+        body = _jb({"approval_key": "k", "echo": MARKER})
+        got, sends = await _approval_call(
+            monkeypatch, kis_stream_external_guard, _Resp(200, body, JSON_CT)
+        )
+        assert got == "k"
+        assert sends == 1
+
+    async def test_non_200_message_unchanged(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        kis_stream_external_guard: Any,
+    ) -> None:
+        body = _jb({"msg1": "가짜 거절", "echo": MARKER})
+        got, _ = await _approval_call(
+            monkeypatch, kis_stream_external_guard, _Resp(403, body, JSON_CT)
+        )
+        assert type(got) is RuntimeError
+        assert str(got) == "WebSocket 접속키 발급 실패: HTTP 403: 가짜 거절"
+
+    @pytest.mark.parametrize(
+        "error",
+        [aiohttp.ClientPayloadError("fake cut"), TimeoutError()],
+        ids=["payload_cut", "timeout"],
+    )
+    async def test_read_cut_and_timeout_propagate_as_before(
+        self,
+        error: BaseException,
+        monkeypatch: pytest.MonkeyPatch,
+        kis_stream_external_guard: Any,
+    ) -> None:
+        got, sends = await _approval_call(
+            monkeypatch, kis_stream_external_guard, _ReadFails(error)
+        )
+        assert got is error
+        assert sends == 1
+
+
 # ── AST 불변식: 본문의 텍스트 읽기는 읽히지 않는 바이트를 대체한다 ──────
 
 BROKER_DIR = Path(__file__).resolve().parents[2] / "src" / "ante" / "broker"
