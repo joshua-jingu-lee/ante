@@ -86,6 +86,8 @@ _NEW_ORDER_TR_IDS = frozenset({"VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U
 
 _UNKNOWN_OUTCOME_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 
+_ORDER_OUTCOME_UNKNOWN_PREFIX = "주문 접수 여부 미상 — 다시 보내지 않음: "
+
 _RT_CD_MISSING_ATTR = "_kis_rt_cd_missing"
 
 _REGISTERED_MSG_CODES = (
@@ -732,7 +734,7 @@ class KISBaseAdapter(BrokerAdapter):
                 if unknown:
                     cause = str(last_error) or type(e).__name__
                     raise APIError(
-                        f"주문 접수 여부 미상 — 다시 보내지 않음: {cause}",
+                        f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}{cause}",
                         status_code=e.status_code if isinstance(e, APIError) else 0,
                         error_code=ORDER_OUTCOME_UNKNOWN,
                     ) from e
@@ -1090,8 +1092,13 @@ class KISDomesticAdapter(KISBaseAdapter):
         order_data = self._build_order_data(symbol, side, quantity, order_type, price)
 
         result = await self._request("POST", url, tr_id, json_data=order_data)
-        output = result["output"]
-        broker_order_id: str = output["ODNO"]
+        output: Any = result.get("output")
+        broker_order_id = output.get("ODNO") if isinstance(output, dict) else None
+        if not (isinstance(broker_order_id, str) and broker_order_id):
+            raise APIError(
+                f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}성공 응답의 주문 번호를 읽지 못했다",
+                error_code=ORDER_OUTCOME_UNKNOWN,
+            )
         self._cache_krx_fwdg_orgno(broker_order_id, output.get("KRX_FWDG_ORD_ORGNO"))
         logger.info(
             "주문 접수: %s %s %s %.0f주 → %s",
