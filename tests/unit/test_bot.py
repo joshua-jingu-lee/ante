@@ -1,6 +1,7 @@
 """Bot 모듈 단위 테스트."""
 
 import asyncio
+import logging
 from typing import Any
 
 import polars as pl
@@ -2764,6 +2765,54 @@ class _CancelConvertingStrategy(Strategy):
         return []
 
 
+class _CancelToTimeoutStrategy(Strategy):
+    """스텝에서 끝없이 기다리다 취소를 받으면 ``TimeoutError`` 로 바꿔 올린다."""
+
+    meta = StrategyMeta(name="cancel_timeout", version="1.0.0", description="test")
+    bot: Bot | None = None
+    entered: asyncio.Event
+    cancelled: asyncio.Event
+    release: asyncio.Event | None
+    status_at_convert: list[BotStatus]
+
+    async def on_step(self, context):
+        cls = type(self)
+        cls.entered.set()
+        try:
+            await asyncio.get_running_loop().create_future()
+        except asyncio.CancelledError:
+            assert cls.bot is not None
+            cls.cancelled.set()
+            if cls.release is not None:
+                await cls.release.wait()
+            cls.status_at_convert.append(cls.bot.status)
+            raise TimeoutError("취소를 바꾼 시간 초과") from None
+        return []
+
+
+def _cancel_to_timeout(
+    release: asyncio.Event | None = None,
+) -> type[_CancelToTimeoutStrategy]:
+    return type(
+        "CancelToTimeout",
+        (_CancelToTimeoutStrategy,),
+        {
+            "entered": asyncio.Event(),
+            "cancelled": asyncio.Event(),
+            "release": release,
+            "status_at_convert": [],
+        },
+    )
+
+
+async def _until(predicate: Any) -> None:
+    async def poll() -> None:
+        while not predicate():
+            await _real_sleep(0)
+
+    await asyncio.wait_for(poll(), timeout=5.0)
+
+
 class _RaisingStrategy(Strategy):
     """스텝에서 곧바로 예외를 올린다."""
 
@@ -3685,3 +3734,216 @@ class TestBotOrderGateAfterStop:
         assert [e.title for e, _ in notices].count("봇 에러") == 1
         assert manager.get_restart_count("bot1") == 1
         assert "bot1" in manager._restart_tasks
+
+    @staticmethod
+    async def _enter_after_two_timeouts(
+        manager: BotManager,
+        bot: Bot,
+        strategy_cls: type[_CancelToTimeoutStrategy],
+        gate: _IntervalGate,
+    ) -> asyncio.Task:
+        bot.config.step_timeout_seconds = 0
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+        gate.wake(loop)
+        await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+        bot.config.step_timeout_seconds = 30
+        gate.wake(loop)
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+        return loop
+
+    @staticmethod
+    def _timeout_records(
+        caplog: pytest.LogCaptureFixture,
+    ) -> tuple[list[logging.LogRecord], list[logging.LogRecord]]:
+        bot_records = [r for r in caplog.records if r.name == "ante.bot.bot"]
+        ignored = [
+            r for r in bot_records if r.getMessage().startswith("on_step 타임아웃 무시")
+        ]
+        counted = [
+            r
+            for r in bot_records
+            if r.getMessage().startswith("on_step 타임아웃:")
+            or r.getMessage().startswith("연속 타임아웃 한도 초과")
+        ]
+        return ignored, counted
+
+    async def test_step_timeout_while_stopping_does_not_wait_interval(
+        self, manager, eventbus, ctx, caplog
+    ):
+        """정지 중에 스텝 시간 초과의 갈래로 가도 집계·이벤트 없이 곧바로 끝난다."""
+        strategy_cls = _cancel_to_timeout()
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
+        try:
+            with caplog.at_level("WARNING", logger="ante.bot.bot"):
+                await asyncio.wait({stop_task}, timeout=5.0)
+            assert stop_task.done()
+        finally:
+            for task in (stop_task, loop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(stop_task, loop, return_exceptions=True), timeout=5.0
+            )
+
+        assert strategy_cls.status_at_convert == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        assert lifecycle == []
+        titles = [e.title for e, _ in notices]
+        assert "봇 에러" not in titles
+        assert titles.count("봇 중지") == 1
+        assert manager.get_restart_count("bot1") == 0
+        assert "bot1" not in manager._restart_tasks
+        assert bot._consecutive_failures == 0
+        ignored, counted = self._timeout_records(caplog)
+        assert len(ignored) == 1
+        assert ignored[0].levelname == "WARNING"
+        assert ignored[0].getMessage() == (
+            "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
+            " — 취소를 바꾼 시간 초과"
+        )
+        assert ignored[0].exc_info is not None
+        assert counted == []
+
+    async def test_step_timeout_at_limit_while_stopping_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """한도 직전의 정지 중 시간 초과도 ERROR·오류 이벤트·재시작을 남기지 않는다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_timeout()
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await self._enter_after_two_timeouts(manager, bot, strategy_cls, gate)
+
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+        assert strategy_cls.status_at_convert == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
+        assert [(e.result, e.message) for e in steps] == [
+            ("timeout", "on_step timeout (1/3)"),
+            ("timeout", "on_step timeout (2/3)"),
+        ]
+        assert [e for e, _ in lifecycle if isinstance(e, BotErrorEvent)] == []
+        assert "봇 에러" not in [e.title for e, _ in notices]
+        assert manager.get_restart_count("bot1") == 0
+        assert "bot1" not in manager._restart_tasks
+        assert bot._consecutive_failures == 2
+        ignored, counted = self._timeout_records(caplog)
+        assert [r.getMessage() for r in ignored] == [
+            "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
+            " — 취소를 바꾼 시간 초과"
+        ]
+        assert counted == []
+
+    async def test_step_timeout_after_delete_finished_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """삭제가 먼저 끝난 뒤의 시간 초과도 ERROR·오류 이벤트를 남기지 않는다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        monkeypatch.setattr("ante.bot.manager._STOP_WAIT_SECONDS", 0.05)
+        release = asyncio.Event()
+        strategy_cls = _cancel_to_timeout(release)
+        lifecycle = _collect(eventbus, BotErrorEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await self._enter_after_two_timeouts(manager, bot, strategy_cls, gate)
+
+        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
+        try:
+            await asyncio.wait_for(strategy_cls.cancelled.wait(), timeout=5.0)
+            await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
+            with caplog.at_level("WARNING", logger="ante.bot.bot"):
+                release.set()
+                await asyncio.wait({stop_task}, timeout=5.0)
+            assert stop_task.done()
+        finally:
+            release.set()
+            if not stop_task.done():
+                stop_task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(stop_task, return_exceptions=True), timeout=5.0
+            )
+
+        assert strategy_cls.status_at_convert == [BotStatus.DELETED]
+        assert bot.error_message is None
+        assert lifecycle == []
+        assert "봇 에러" not in [e.title for e, _ in notices]
+        assert manager.get_restart_count("bot1") == 0
+        ignored, counted = self._timeout_records(caplog)
+        assert [r.getMessage() for r in ignored] == [
+            "on_step 타임아웃 무시: 봇 bot1 상태 deleted (정지 완료)"
+            " — 취소를 바꾼 시간 초과"
+        ]
+        assert counted == []
+
+    async def test_step_timeout_at_limit_while_running_is_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """실행 중의 연속 시간 초과는 한도에서 ERROR·「봇 에러」·재시작으로 간다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_timeout()
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        bot.config.step_timeout_seconds = 0
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            gate.wake(loop)
+            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+
+        assert not strategy_cls.entered.is_set()
+        assert bot.status == BotStatus.ERROR
+        assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
+        steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
+        assert [(e.result, e.message) for e in steps] == [
+            ("timeout", "on_step timeout (1/3)"),
+            ("timeout", "on_step timeout (2/3)"),
+            ("timeout", "on_step timeout (3/3)"),
+        ]
+        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 1
+        assert [e.title for e, _ in notices].count("봇 에러") == 1
+        assert manager.get_restart_count("bot1") == 1
+        assert "bot1" in manager._restart_tasks
+        ignored, counted = self._timeout_records(caplog)
+        assert ignored == []
+        assert [r.getMessage() for r in counted] == [
+            "on_step 타임아웃: bot1 (1/3)",
+            "on_step 타임아웃: bot1 (2/3)",
+            "on_step 타임아웃: bot1 (3/3)",
+            "연속 타임아웃 한도 초과 — 봇 ERROR 전이: bot1",
+        ]
