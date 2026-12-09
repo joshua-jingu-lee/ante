@@ -10,6 +10,7 @@ JSON이 아닌 본문)를 나란히 태워 예외의 종류·오류 코드·상�
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ MAX_QUERY = kis_module.DEFAULT_MAX_RETRIES_QUERY
 
 HTML = "text/html"
 JSON_CT = "application/json"
+UNDECODABLE = "응답 본문을 디코드하지 못했다"
 
 _PAGE = f"<html><body>{MARKER} 서버 점검 중입니다</body></html>"
 EUC_PAGE = _PAGE.encode("euc-kr")
@@ -298,6 +300,9 @@ class TestRequestCells:
         assert got.signature == want.signature
         if case in _EXPECTED:
             assert got.signature == _EXPECTED[case]
+        if status == 200:
+            assert str(got.exc) != str(want.exc)
+            assert UNDECODABLE not in str(want.exc)
 
     async def test_new_order_server_error_is_unknown_and_sent_once(self) -> None:
         got = await _adapter_request(BUY_TR, 503, EUC_PAGE, HTML)
@@ -517,6 +522,18 @@ class TestApproval200:
         )
         assert got is error
         assert sends == 1
+
+    async def test_cancel_during_read_propagates(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        kis_stream_external_guard: Any,
+    ) -> None:
+        error = asyncio.CancelledError()
+        with pytest.raises(asyncio.CancelledError) as ei:
+            await _approval_call(
+                monkeypatch, kis_stream_external_guard, _ReadFails(error)
+            )
+        assert ei.value is error
 
 
 # ── AST 불변식: 본문의 텍스트 읽기는 읽히지 않는 바이트를 대체한다 ──────
