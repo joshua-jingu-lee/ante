@@ -119,6 +119,21 @@ async def test_zero_commission_net_equals_total(env: Any) -> None:
     assert metrics.net_pnl == 10.0
 
 
+async def test_breakeven_history_sell_subtracts_commission_once(env: Any) -> None:
+    await _fill(env, "000001", "buy", 1, 100.0, 1.0, 0)
+    await _fill(env, "000001", "sell", 1, 102.0, 2.0, 1)
+
+    rows = await env[0].fetch_all(
+        "SELECT pnl FROM position_history WHERE action = 'sell'"
+    )
+    assert [r["pnl"] for r in rows] == [0.0]
+    metrics = await PerformanceTracker(env[0]).calculate(account_id=ACCT)
+
+    assert metrics.total_pnl == 0.0
+    assert metrics.total_commission == 3.0
+    assert metrics.net_pnl == -1.0
+
+
 async def test_mixed_partial_unsold_and_no_history_sell(env: Any) -> None:
     await _seed_mixed(env)
 

@@ -320,6 +320,40 @@ class TestBot:
         await bot.stop()  # 두 번째 호출은 무시
         assert bot.status == BotStatus.STOPPED
 
+    async def test_stop_marks_finished_when_loop_raises_on_cancel(
+        self, eventbus, ctx, simple_config
+    ):
+        """실행 루프가 취소에 다른 예외를 내면 정지는 그 예외로 끝나도 완료를 표시."""
+        bot = Bot(
+            config=simple_config,
+            strategy_cls=SimpleStrategy,
+            ctx=ctx,
+            eventbus=eventbus,
+        )
+        await bot.start()
+        original = bot._task
+        assert original is not None
+        original.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await original
+
+        entered = asyncio.Event()
+
+        async def _raises_on_cancel() -> None:
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise RuntimeError("loop broke on cancel") from None
+
+        bot._task = asyncio.create_task(_raises_on_cancel())
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+
+        with pytest.raises(RuntimeError, match="loop broke on cancel"):
+            await bot.stop()
+        assert bot._stop_finished is not None
+        assert bot._stop_finished.is_set()
+
     async def test_stop_from_error_state(self, eventbus, ctx, simple_config):
         """ERROR 상태의 봇을 stop()으로 STOPPED 전이."""
         received = []
