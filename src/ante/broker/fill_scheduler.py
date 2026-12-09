@@ -10,8 +10,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import APIError, CircuitOpenError
-from ante.core import clock
 from ante.core.account_id import require_account_id
+from ante.core.time import business_date_kst as business_date_kst
 
 if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
@@ -40,12 +40,6 @@ _LOOP_BACKOFF_EXCEPTIONS: tuple[type[Exception], ...] = (
     ConnectionError,
     OSError,
 )
-
-
-def business_date_kst(when: datetime | None = None) -> str:
-    """KST 기준 영업일 ``YYYYMMDD`` (KIS ord_dt 매칭용)."""
-    moment = when or clock.now(UTC)
-    return moment.astimezone(_KST).strftime("%Y%m%d")
 
 
 def _normalize_history_date(raw: str) -> str:

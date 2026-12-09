@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from datetime import UTC, date, datetime, timedelta, timezone
 
+from ante.core import clock
+
 
 def format_utc(dt: datetime) -> str:
     """UTC ``datetime``을 ISO 8601 + ``Z`` suffix 문자열로 직렬화한다.
@@ -77,8 +79,15 @@ def default_order_history_range(now: datetime) -> tuple[date, date]:
     return today - timedelta(days=7), today
 
 
+def business_date_kst(when: datetime | None = None) -> str:
+    """KST 기준 영업일 ``YYYYMMDD`` (KIS ord_dt 매칭용)."""
+    moment = when or clock.now(UTC)
+    return moment.astimezone(_KST).strftime("%Y%m%d")
+
+
 __all__ = [
     "InvalidIsoDateError",
+    "business_date_kst",
     "default_order_history_range",
     "format_utc",
     "iso_to_kis_date",
