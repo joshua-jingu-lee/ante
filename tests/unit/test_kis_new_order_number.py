@@ -314,3 +314,11 @@ class TestGatewayChain:
         assert got.sends == want.sends == 1
         assert got.budget == want.budget == (1_000_000.0, 0.0)
         assert MARKER not in _log.text
+
+    async def test_note_says_unconfirmed_not_unanswered(self, tmp_path: Path) -> None:
+        got = await _gateway_chain(_body(_BAD_OUTPUTS[0]), tmp_path / "got.db")
+        assert len(got.notes) == 1
+        assert got.notes[0].message.split("\n")[2] == (
+            "증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. "
+            "증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요."
+        )
