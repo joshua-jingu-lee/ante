@@ -605,6 +605,15 @@ async def test_order_submitted_event_opens_tracked_order(
     assert open_orders[0].broker_order_id == submitted.broker_order_id
 
 
+async def test_gateway_holds_assembled_order_tracker(assemble: AssembleFn) -> None:
+    """게이트웨이는 조립의 추적기를 쥔다 — 응답 뒤 끊긴 제출의 기록에 쓴다(#3406)."""
+    asm = await assemble([_kis_account("live-a")])
+
+    assert asm.s.api_gateway is not None
+    assert asm.s.order_tracker is not None
+    assert asm.s.api_gateway._order_tracker is asm.s.order_tracker
+
+
 async def test_fill_is_committed_to_outbox(assemble: AssembleFn) -> None:
     """FillApplier 가 적용한 체결은 fill_outbox 에 한 행으로 커밋된다."""
     asm = await assemble([_kis_account("live-a")])
