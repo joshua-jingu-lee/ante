@@ -406,6 +406,7 @@ class MemberService:
         self._assert_role_enum(role)
         self._assert_type_enum(member_type)
         self._assert_type_role(member_type, role)
+        self._assert_not_master_role(role)
 
         scopes = scopes or []
         self._assert_scopes_vocabulary(scopes)
@@ -889,6 +890,13 @@ class MemberService:
             MemberRole.ADMIN,
         ):
             msg = "agent 타입은 master 또는 admin 역할을 가질 수 없습니다"
+            raise PermissionError(msg)
+
+    @staticmethod
+    def _assert_not_master_role(role: str) -> None:
+        """master 역할의 등록 거부."""
+        if role == MemberRole.MASTER:
+            msg = "master 역할은 등록으로 만들 수 없습니다"
             raise PermissionError(msg)
 
     @staticmethod
