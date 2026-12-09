@@ -50,10 +50,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from pydantic import ValidationError
 
 from ante.audit import AuditLogger
 from ante.bot import BotManager
-from ante.bot.config import BotStatus, validate_new_bot_id
+from ante.bot.config import (
+    MAX_INTERVAL_SECONDS,
+    MIN_INTERVAL_SECONDS,
+    BotStatus,
+    validate_interval,
+    validate_new_bot_id,
+)
 from ante.bot.exceptions import (
     BotAccountCredentialsNotConfigured,
     BotAlreadyExistsError,
@@ -903,3 +910,141 @@ class TestBotCreateChecksBotIdFirst:
         assert scene.load.call_count == loads
         assert scene.bot_manager.create_bot.await_count == creates
         scene.audit_logger.log.assert_not_awaited()
+
+
+# ── (10) bot.create 의 범위 밖 실행 간격은 스키마 단계에서 거부된다 (#3493) ──────
+
+
+def _interval_message(kind: str) -> str:
+    return f"bot.create 인자 검증 실패: interval_seconds({kind})"
+
+
+class TestBotCreateIntervalRange:
+    """범위 밖의 ``interval_seconds`` 는 전략과 무관하게 ``VALIDATION_ERROR``
+    이고 전략의 조회·적재, 봇 생성, 감사 기록이 일어나지 않는다(#3493).
+    경계값과 생략은 응답·호출·감사가 그대로다.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("strategy", ["missing", "load_error", "present"])
+    @pytest.mark.parametrize(
+        ("interval", "kind"),
+        [
+            (9, "greater_than_equal"),
+            (3601, "less_than_equal"),
+            (0, "greater_than_equal"),
+            (-1, "greater_than_equal"),
+        ],
+    )
+    async def test_out_of_range_is_validation_error_before_strategy(
+        self, strategy: str, interval: int, kind: str
+    ) -> None:
+        scene = _CreateScene(strategy)
+        response = await scene.send(
+            {**_BASE_CREATE_ARGS, "bot_id": "bot-ok", "interval_seconds": interval}
+        )
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {"code": "VALIDATION_ERROR", "message": _interval_message(kind)},
+        }
+        scene.strategy_registry.get.assert_not_awaited()
+        scene.load.assert_not_called()
+        scene.bot_manager.create_bot.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("interval", "expected"), [(10, 10), (3600, 3600), (None, 60)]
+    )
+    async def test_boundary_and_default_succeed_and_audit(
+        self, interval: int | None, expected: int
+    ) -> None:
+        scene = _CreateScene("present")
+        args: dict = {**_BASE_CREATE_ARGS, "bot_id": "bot-ok"}
+        if interval is not None:
+            args["interval_seconds"] = interval
+        response = await scene.send(args)
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot_id": "bot-ok"},
+        }
+        scene.strategy_registry.get.assert_awaited_once_with("s1")
+        scene.load.assert_called_once_with(Path("/tmp/_fake_strategy_3450.py"))
+        scene.bot_manager.create_bot.assert_awaited_once()
+        config = scene.bot_manager.create_bot.await_args.kwargs["config"]
+        assert config.interval_seconds == expected
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.create",
+            resource="bot:bot-ok",
+            detail="",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("interval", [True, 10.0, "60"])
+    async def test_strict_types_still_rejected(self, interval: object) -> None:
+        scene = _CreateScene("present")
+        response = await scene.send(
+            {**_BASE_CREATE_ARGS, "bot_id": "bot-ok", "interval_seconds": interval}
+        )
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _interval_message("int_type"),
+            },
+        }
+        scene.strategy_registry.get.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_bad_bot_id_and_interval_reports_schema_message(self) -> None:
+        scene = _CreateScene("present")
+        response = await scene.send(
+            {**_BASE_CREATE_ARGS, "bot_id": "!!", "interval_seconds": 5}
+        )
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _interval_message("greater_than_equal"),
+            },
+        }
+        scene.strategy_registry.get.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    def test_range_literals(self) -> None:
+        assert (MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS) == (10, 3600)
+
+    @pytest.mark.parametrize(
+        "interval",
+        [
+            MIN_INTERVAL_SECONDS - 1,
+            MIN_INTERVAL_SECONDS,
+            MAX_INTERVAL_SECONDS,
+            MAX_INTERVAL_SECONDS + 1,
+        ],
+    )
+    def test_request_range_matches_bot_config(self, interval: int) -> None:
+        try:
+            BotCreateRequest.model_validate(
+                {
+                    "strategy_id": "s1",
+                    "account_id": "acc1",
+                    "interval_seconds": interval,
+                }
+            )
+            request_ok = True
+        except ValidationError:
+            request_ok = False
+        try:
+            validate_interval(interval)
+            config_ok = True
+        except ValueError:
+            config_ok = False
+        assert request_ok == config_ok
