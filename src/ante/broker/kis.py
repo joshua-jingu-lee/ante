@@ -494,6 +494,8 @@ class KISBaseAdapter(BrokerAdapter):
 
     async def _issue_token(self) -> tuple[str, datetime]:
         """KIS OAuth2 토큰 1회 발급 — msg_cd 파싱 + EGW00133 즉시 raise (T3/T4)."""
+        import aiohttp
+
         url = f"{self.base_url}/oauth2/tokenP"
         data = {
             "grant_type": "client_credentials",
@@ -510,9 +512,14 @@ class KISBaseAdapter(BrokerAdapter):
                     body = await self._read_token_error_body(response)
                     self._raise_token_error(response.status, body)
 
-                result = await response.json()
+                payload: Any = None
+                try:
+                    payload = await response.json()
+                except (ValueError, RecursionError, aiohttp.ContentTypeError):
+                    payload = None
+                result: dict[str, Any] = payload if isinstance(payload, dict) else {}
                 token = result.get("access_token")
-                if not token:
+                if not isinstance(token, str) or not token:
                     self._raise_token_error(response.status, result)
 
                 expires_at = clock.now(UTC) + timedelta(hours=24)
