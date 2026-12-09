@@ -58,7 +58,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
 
 어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다(#2782). 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
 
-HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `error_code = msg_cd`만 설정한다 (status_code 미설정). `rt_cd`가 없거나 빈 값(`null`·빈 문자열)인 응답도 같은 값의 `APIError`가 되며, 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다([10-commission-info.md](10-commission-info.md) 「신규 주문의 재송신 금지」). HTTP 200의 본문을 디코드하지 못했거나 디코드한 본문이 JSON 객체가 아닌 것(빈 본문 포함)이면 `rt_cd`를 보지 않고 본문을 싣지 않는 `json.JSONDecodeError`로 끝나며(#3415·#3460), 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다.
+HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `error_code = msg_cd`만 설정한다 (status_code 미설정). `rt_cd`가 없거나 빈 값(`null`·빈 문자열)인 응답도 같은 값의 `APIError`가 되며, 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다([10-commission-info.md](10-commission-info.md) 「신규 주문의 재송신 금지」). Content-Type이 JSON인 HTTP 200에서 본문을 UTF-8로 읽지 못했거나 디코드한 JSON 값이 객체가 아니면(빈 본문·공백 본문 포함) `rt_cd`를 보지 않고 본문을 싣지 않는 `json.JSONDecodeError`로 끝나며(#3415·#3460), 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다.
 
 ### OAuth2 인증 — single-flight + shared cache + EGW00133 backoff (#2396)
 
