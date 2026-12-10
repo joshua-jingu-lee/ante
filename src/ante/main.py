@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from ante.account.errors import AccountAlreadyExistsError
 from ante.account.models import TradingMode
 from ante.account.readiness import (
     ReadinessFlag,
@@ -450,7 +451,15 @@ async def _init_account(s: Services) -> None:
 
     accounts = await s.account_service.list()
     if not accounts:
-        await s.account_service.create_default_test_account()
+        try:
+            await s.account_service.create_default_test_account()
+        except AccountAlreadyExistsError as e:
+            raise AccountAlreadyExistsError(
+                f"{e} — 삭제되지 않은 계좌가 없어 테스트 계좌를 만들려 했지만 "
+                "같은 ID가 삭제 상태로 남아 있습니다. "
+                "서버를 끈 상태에서 `ante account create`로 `test`가 아닌 ID의 "
+                "계좌를 만든 뒤 다시 기동하세요."
+            ) from e
         logger.info("테스트 계좌 자동 생성: account_id=test")
 
     logger.info("AccountService 초기화 완료")
