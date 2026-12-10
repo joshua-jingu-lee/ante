@@ -236,7 +236,7 @@ def _parse_finite_amount(value: Any) -> float | None:
 
 
 def _msg_code(value: object) -> str:
-    """메시지 코드가 문자열이면 그 값, 아니면 빈 문자열."""
+    """응답의 코드·메시지 필드가 문자열이면 그 값, 아니면 빈 문자열."""
     return value if isinstance(value, str) else ""
 
 
@@ -636,7 +636,7 @@ class KISBaseAdapter(BrokerAdapter):
             except (ValueError, TypeError, RecursionError, LookupError):
                 payload = None
             if msg_cd:
-                msg1 = str(payload.get("msg1") or "").strip()
+                msg1 = _msg_code(payload.get("msg1")).strip()
                 if not msg1:
                     msg1 = get_error_message(msg_cd)
                 if msg_cd in PERMANENT_MSG_CODES:
@@ -671,7 +671,7 @@ class KISBaseAdapter(BrokerAdapter):
         if rt_cd != "0":
             raw_cd = result.get("msg_cd", "")
             msg_cd = _msg_code(raw_cd)
-            msg1 = str(result.get("msg1") or "").strip()
+            msg1 = _msg_code(result.get("msg1")).strip()
             if not msg1:
                 msg1 = get_error_message(msg_cd)
             retryable = isinstance(raw_cd, str) and is_retryable_msg_code(msg_cd)
