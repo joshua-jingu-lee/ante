@@ -224,3 +224,62 @@ class TestTokenCooldownMonotonic:
         assert until - clock.now(UTC) == timedelta(seconds=0.5)
         split_clock.advance(0.5)
         assert _token_cooldown_until("cool_key") is None
+
+
+_PER_SECOND_WINDOW = 1.15
+
+
+def _make_real_limit_adapter(*, is_paper: bool) -> KISAdapter:
+    return KISAdapter(
+        {
+            "app_key": "rate_key",
+            "app_secret": "secret",
+            "account_no": "1111111101",
+            "is_paper": is_paper,
+        }
+    )
+
+
+def _max_in_window(sends: list[float], window: float) -> int:
+    return max(sum(1 for s in sends if t - window < s <= t) for t in sends)
+
+
+class TestPerSecondWindow:
+    """#3383: 어댑터의 창은 1.15초에 실전 3회·모의 1회다."""
+
+    def test_constructor_limits_and_window_constant(self) -> None:
+        """생성자의 한도와 창의 길이를 잠근다."""
+        assert kis_module._RATE_WINDOW_SECONDS == _PER_SECOND_WINDOW
+        paper = _make_real_limit_adapter(is_paper=True)
+        live = _make_real_limit_adapter(is_paper=False)
+        assert paper._rate_limit_per_window == 1
+        assert live._rate_limit_per_window == 3
+
+    @pytest.mark.parametrize(("is_paper", "limit"), [(True, 1), (False, 3)])
+    async def test_ten_concurrent_sends_keep_per_window_limit(
+        self,
+        split_clock: _SplitClock,
+        yielding_sleep: list[float],
+        is_paper: bool,
+        limit: int,
+    ) -> None:
+        """동시 요청 열 건이 어느 1.15초 구간에도 한도 이하로 든 순서대로 나간다."""
+        adapter = _make_real_limit_adapter(is_paper=is_paper)
+        base = split_clock.monotonic()
+        order: list[int] = []
+
+        async def _numbered(i: int) -> float:
+            sent = await _send(adapter)
+            order.append(i)
+            return sent
+
+        sends = list(await asyncio.gather(*(_numbered(i) for i in range(10))))
+
+        assert _max_in_window(sends, _PER_SECOND_WINDOW) <= limit
+        assert order == list(range(10)), "먼저 든 요청이 먼저 나가야 한다"
+        assert sends == sorted(sends)
+        assert sends[limit - 1] == base
+        for i in range(limit, 10):
+            assert sends[i - limit] <= sends[i] - _PER_SECOND_WINDOW
+        if is_paper:
+            assert sends[0] <= sends[1] - _PER_SECOND_WINDOW

@@ -5,10 +5,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, tzinfo
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import ante.gateway.rate_limiter as rate_limiter_module
+from ante.core import clock
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -59,6 +64,113 @@ class TestRateLimiter:
         assert limiter.pending_count == 0
         await limiter.acquire()
         assert limiter.pending_count == 1
+
+
+class _MonotonicOnlyClock:
+    """단조 값만 손으로 움직이는 시계 대역."""
+
+    def __init__(self) -> None:
+        self.value = 1000.0
+
+    def now(self, tz: tzinfo | None) -> datetime:
+        return datetime(2026, 3, 4, tzinfo=UTC)
+
+    def monotonic(self) -> float:
+        return self.value
+
+
+def _max_in_window(sends: list[float], window: float) -> int:
+    return max(sum(1 for s in sends if t - window < s <= t) for t in sends)
+
+
+class TestRateLimiterRecheck:
+    """#3383: 한도 장치는 깬 뒤 창을 다시 보고 한도보다 더 통과시키지 않는다."""
+
+    @pytest.fixture
+    def fake_clock(self) -> Iterator[_MonotonicOnlyClock]:
+        with clock.use_clock(_MonotonicOnlyClock()) as installed:
+            yield installed
+
+    async def _acquire_times(self, limiter: RateLimiter, n: int) -> list[float]:
+        sends: list[float] = []
+        for _ in range(n):
+            await limiter.acquire()
+            sends.append(clock.monotonic())
+        return sends
+
+    async def test_early_wakeup_rechecks_window(
+        self, fake_clock: _MonotonicOnlyClock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """요청보다 일찍 깨도 어느 1초 구간에도 3건 이하다."""
+        original_sleep = asyncio.sleep
+        slept: list[float] = []
+
+        async def _early_sleep(delay: float, *args: Any, **kwargs: Any) -> None:
+            slept.append(delay)
+            fake_clock.value += delay - 0.3 if delay > 0.3 else delay
+            await original_sleep(0)
+
+        monkeypatch.setattr(rate_limiter_module.asyncio, "sleep", _early_sleep)
+        limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
+
+        sends = await self._acquire_times(limiter, 7)
+
+        assert _max_in_window(sends, 1.0) <= 3
+        assert len(slept) > 2
+
+    async def test_wakeup_without_clock_progress_rechecks_window(
+        self, fake_clock: _MonotonicOnlyClock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """시계가 멈춘 채 깨면 창을 다시 보고 다시 잔다."""
+        original_sleep = asyncio.sleep
+        slept: list[float] = []
+
+        async def _stalled_then_exact_sleep(
+            delay: float, *args: Any, **kwargs: Any
+        ) -> None:
+            slept.append(delay)
+            if len(slept) % 2 == 0:
+                fake_clock.value += delay
+            await original_sleep(0)
+
+        monkeypatch.setattr(
+            rate_limiter_module.asyncio, "sleep", _stalled_then_exact_sleep
+        )
+        limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
+
+        sends = await self._acquire_times(limiter, 4)
+
+        assert _max_in_window(sends, 1.0) <= 3
+        assert sends[3] - sends[0] == 1.0
+        assert slept == [1.0, 1.0]
+
+    async def test_send_at_exact_window_boundary_does_not_wait(
+        self, fake_clock: _MonotonicOnlyClock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """창의 경계 시각의 기록은 창 밖이라 경계에서 바로 나간다."""
+        slept: list[float] = []
+
+        async def _record_sleep(delay: float, *args: Any, **kwargs: Any) -> None:
+            slept.append(delay)
+
+        monkeypatch.setattr(rate_limiter_module.asyncio, "sleep", _record_sleep)
+        limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
+        sends = await self._acquire_times(limiter, 3)
+        fake_clock.value += 1.0
+
+        sends.extend(await self._acquire_times(limiter, 1))
+
+        assert _max_in_window(sends, 1.0) <= 3
+        assert slept == []
+        assert sends[3] - sends[0] == 1.0
+
+    def test_gateway_default_rate_config_is_three_per_second(self) -> None:
+        """게이트웨이의 계좌별 기본 한도는 1초에 3회다."""
+        gw = APIGateway(account_service=MagicMock(), eventbus=MagicMock())
+
+        assert gw._default_rate_config == RateLimitConfig(
+            max_requests=3, window_seconds=1
+        )
 
 
 # ── ResponseCache ──────────────────────────────────
