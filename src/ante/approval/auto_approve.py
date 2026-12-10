@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,20 @@ logger = logging.getLogger(__name__)
 
 EXCLUDED_TYPES: frozenset[str] = frozenset({"strategy_adopt", "strategy_retire"})
 AccountResolver = Callable[[str], Awaitable["Account | None"]]
+AllocationResolver = Callable[[str, str], Awaitable["float | None"]]
+
+
+def _budget_change_amount(value: Any) -> float | None:
+    """0 이상의 유한한 int·float 금액을 float 로, 그 밖은 None 으로 돌려준다."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        amount = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(amount) or amount < 0:
+        return None
+    return amount
 
 
 def _extract_bot_create_account_id(params: dict[str, Any]) -> str | None:
@@ -68,6 +83,7 @@ class AutoApproveEvaluator:
 
     config: AutoApproveConfig = field(default_factory=AutoApproveConfig)
     account_resolver: AccountResolver | None = None
+    allocation_resolver: AllocationResolver | None = None
 
     async def should_auto_approve(
         self, type: str, params: dict[str, Any] | None = None
@@ -96,13 +112,34 @@ class AutoApproveEvaluator:
             return await self._should_auto_approve_bot_create(params)
 
         if type == "budget_change" and self.config.budget_change_max > 0:
-            amount = params.get("amount", 0)
-            current = params.get("current", 0)
-            change = abs(float(amount) - float(current))
-            if change <= self.config.budget_change_max:
-                return True
+            return await self._should_auto_approve_budget_change(params)
 
         return False
+
+    async def _should_auto_approve_budget_change(self, params: dict[str, Any]) -> bool:
+        """실제 할당과 요청 금액의 차이 기반 budget_change 자동승인 판단."""
+        if self.allocation_resolver is None:
+            return False
+        account_id = params.get("account_id")
+        bot_id = params.get("bot_id")
+        if not isinstance(account_id, str) or not isinstance(bot_id, str):
+            return False
+        amount = _budget_change_amount(params.get("amount"))
+        if amount is None:
+            return False
+        try:
+            allocated = await self.allocation_resolver(account_id, bot_id)
+        except Exception:
+            logger.warning(
+                "전결 판단용 할당 조회 실패: account_id=%s bot_id=%s",
+                account_id,
+                bot_id,
+                exc_info=True,
+            )
+            return False
+        if allocated is None:
+            return False
+        return abs(amount - allocated) <= self.config.budget_change_max
 
     async def _should_auto_approve_bot_create(self, params: dict[str, Any]) -> bool:
         """Account.trading_mode 기반 bot_create 자동승인 판단."""
