@@ -135,6 +135,16 @@ def test_new_module_fails_even_when_total_matches(
     assert "Gate A" in message
 
 
+def test_new_module_alone_fails(tmp_path: Path, capsys: Capsys) -> None:
+    _set_baseline(tmp_path, _make_tree(tmp_path))
+    _write(tmp_path, "news/news.md", _words(4))
+
+    code, message = _run(tmp_path, capsys)
+
+    assert code == 1
+    assert "news: actual 4, not in the baseline (+4)" in message
+
+
 def test_module_whose_files_are_gone_fails(tmp_path: Path, capsys: Capsys) -> None:
     values = _make_tree(tmp_path)
     (tmp_path / "docs" / "specs" / "cli" / "cli.md").unlink()
