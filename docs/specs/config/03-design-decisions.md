@@ -322,39 +322,7 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 ### 기본값 전략
 
-| 키 | 기본값 |
-|----|--------|
-| `system.log_level` | `"INFO"` |
-| `system.timezone` | `"Asia/Seoul"` |
-| `db.path` | `"db/ante.db"` |
-| `db.event_log_retention_days` | `30` |
-| `data.path` | `"data"` |
-| `runtime.pid_path` | `"run/ante.pid"` |
-| `runtime.socket_path` | `"run/ante.sock"` |
-| `logging.directory` | `"logs"` |
-| `parquet.compression` | `"snappy"` |
-| `eventbus.history_size` | `1000` |
-| `member.token_ttl_days` | `90` |
-| `instrument.default_exchange` | `"KRX"` |
-| `instrument.cache_ttl_seconds` | `3600` |
-| `broker.commission_rate` | legacy source. Account `buy_commission_rate` 및 `sell_commission_rate` 산정에 사용 |
-| `broker.sell_tax_rate` | legacy source. Account `sell_commission_rate` 산정에 합산 |
-| `broker.retry.max_retries_order` | `3` |
-| `broker.retry.max_retries_query` | `2` |
-| `broker.retry.max_retries_auth` | `2` |
-| `broker.retry.backoff_base_seconds` | `1.0` |
-| `broker.circuit_breaker.failure_threshold` | `5` |
-| `broker.circuit_breaker.recovery_timeout` | `60` |
-| `broker.timeout.order` | `10` |
-| `broker.timeout.query` | `5` |
-| `broker.timeout.auth` | `10` |
-| `treasury.sync_interval_seconds` | `300` |
-| `readiness.self_healing_interval_seconds` | `60` |
-| `readiness.self_healing_backoff_base_seconds` | `5` |
-| `readiness.self_healing_backoff_max_seconds` | `60` |
-| `readiness.self_healing_max_attempts_per_burst` | `5` |
-| `notification.telegram_enabled` | `"true"` |
-| `notification.min_level` | `"info"` |
+기본값 표: [`config-defaults.md`](../../architecture/generated/config-defaults.md) (코드의 정본에서 생성된다).
 
 - TOML에 없는 항목은 기본값에서 가져옴
 - 우선순위: TOML > DEFAULTS
