@@ -1165,6 +1165,95 @@ class TestInitTestAccountInactiveJsonEnvelope:
         bootstrap_mock.assert_not_called()
 
 
+_DELETED_TEST_ACCOUNT_MESSAGE = (
+    "default test account(account_id='test')가 삭제 상태입니다. "
+    "삭제된 계좌는 다시 활성화할 수 없습니다. "
+    "삭제되지 않은, `test`가 아닌 ID의 계좌로 서버를 기동하세요 — "
+    "그런 계좌가 없으면 서버를 끈 상태에서 `ante account create`로 만드세요. "
+    "이 상태에서는 초기화 명령을 다시 실행해도 같은 오류로 끝납니다."
+)
+_SUSPENDED_TEST_ACCOUNT_MESSAGE = (
+    "default test account(account_id='test')가 비활성 상태입니다. "
+    "`ante account activate test`로 활성화하거나 해당 row를 정리한 "
+    "뒤 재시도하세요."
+)
+
+
+class TestInitDeletedTestAccountGuidance:
+    """삭제 상태의 테스트 계좌는 따를 수 있는 복구 안내로 거부한다."""
+
+    def _invoke(self, tmp_path: Path, status: str, fmt: str):
+        target = tmp_path / "config"
+        target.mkdir()
+        db_path = target / "db" / "ante.db"
+        _create_db_with_master_row(db_path)
+        _create_db_with_test_account_row(
+            db_path, account_id="test", broker_type="test", status=status
+        )
+        before = self._rows(db_path)
+        bootstrap_mock = AsyncMock(side_effect=_mock_bootstrap)
+        create_acc_mock = AsyncMock(side_effect=_mock_create_test_account)
+        with (
+            patch("ante.cli.commands.init._bootstrap_master", new=bootstrap_mock),
+            patch("ante.cli.commands.init._create_test_account", new=create_acc_mock),
+            patch("ante.cli.main.authenticate_member"),
+        ):
+            result = _split_stderr_runner().invoke(
+                cli, ["--format", fmt, "init", "--dir", str(target)]
+            )
+        create_acc_mock.assert_not_called()
+        bootstrap_mock.assert_not_called()
+        assert sorted(p.name for p in target.iterdir()) == ["db"]
+        assert sorted(p.name for p in db_path.parent.iterdir()) == ["ante.db"]
+        assert self._rows(db_path) == before
+        return result
+
+    @staticmethod
+    def _rows(db_path: Path) -> list[list[tuple]]:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            return [
+                conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                for table in ("accounts", "members")
+            ]
+        finally:
+            conn.close()
+
+    @pytest.mark.parametrize(
+        ("status", "message"),
+        [
+            ("deleted", _DELETED_TEST_ACCOUNT_MESSAGE),
+            ("suspended", _SUSPENDED_TEST_ACCOUNT_MESSAGE),
+        ],
+        ids=["deleted", "suspended"],
+    )
+    def test_text_output(self, tmp_path, status, message):
+        result = self._invoke(tmp_path, status, "text")
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr.splitlines() == [
+            f"Error: ACCOUNT_TEST_INACTIVE: {message}"
+        ]
+
+    @pytest.mark.parametrize(
+        ("status", "message"),
+        [
+            ("deleted", _DELETED_TEST_ACCOUNT_MESSAGE),
+            ("suspended", _SUSPENDED_TEST_ACCOUNT_MESSAGE),
+        ],
+        ids=["deleted", "suspended"],
+    )
+    def test_json_output(self, tmp_path, status, message):
+        result = self._invoke(tmp_path, status, "json")
+        assert result.exit_code == 1
+        assert result.stderr == ""
+        assert json.loads(result.stdout) == {
+            "status": "error",
+            "code": "ACCOUNT_TEST_INACTIVE",
+            "message": message,
+        }
+
+
 class TestInitConfigDirContract:
     """ante init이 전역 --config-dir / ANTE_CONFIG_DIR 계약을 따라야 한다.
 
