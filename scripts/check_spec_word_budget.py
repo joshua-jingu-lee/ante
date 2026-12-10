@@ -12,7 +12,8 @@ file directly under ``docs/specs``. The baseline
 ``scripts/spec_word_baseline.json`` maps each key to the word count under it.
 
 Known limits: only word counts are compared, so rewriting text at the same
-count, or moving text between keys or out of ``docs/specs``, passes.
+count within a key passes, and so does text moved out of the measured files
+once the baseline is lowered.
 
 Exit 0: the set of keys and every value equal the baseline.
 Exit 1: a key is added or missing, or a value is above or below the baseline.
