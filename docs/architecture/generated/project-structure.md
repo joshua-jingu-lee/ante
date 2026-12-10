@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-10 (KST)
+> 마지막 생성 시점: 2026-12-11 (KST)
 
 ## 최상위 구조
 
@@ -372,6 +372,7 @@ scripts/
 ├── check_prose_budget.py
 ├── check_review_scope.py
 ├── check_spec_code_blocks.py
+├── check_spec_links.py
 ├── check_spec_word_budget.py
 ├── check_test_shards.py
 ├── collect_autopilot_queue.py
