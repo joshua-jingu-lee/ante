@@ -2811,6 +2811,8 @@ class _CancelToSignalsStrategy(Strategy):
     meta = StrategyMeta(name="cancel_signals", version="1.0.0", description="test")
     bot: Bot | None = None
     entered: asyncio.Event
+    cancelled: asyncio.Event
+    release: asyncio.Event | None
     immediate: int
     signal_count: int
     status_at_return: list[BotStatus]
@@ -2829,18 +2831,23 @@ class _CancelToSignalsStrategy(Strategy):
             await asyncio.get_running_loop().create_future()
         except asyncio.CancelledError:
             assert cls.bot is not None
+            cls.cancelled.set()
+            if cls.release is not None:
+                await cls.release.wait()
             cls.status_at_return.append(cls.bot.status)
         return signals
 
 
 def _cancel_to_signals(
-    signal_count: int, immediate: int = 0
+    signal_count: int, immediate: int = 0, release: asyncio.Event | None = None
 ) -> type[_CancelToSignalsStrategy]:
     return type(
         "CancelToSignals",
         (_CancelToSignalsStrategy,),
         {
             "entered": asyncio.Event(),
+            "cancelled": asyncio.Event(),
+            "release": release,
             "immediate": immediate,
             "signal_count": signal_count,
             "status_at_return": [],
@@ -4127,6 +4134,67 @@ class TestBotOrderGateAfterStop:
             "Signal 수 초과: bot1 (2 > 1, 연속 1/3)",
             "Signal 수 초과: bot1 (2 > 1, 연속 2/3)",
         ]
+
+    async def test_signal_overflow_after_delete_finished_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """삭제가 먼저 끝난 뒤의 시그널 수 초과도 집계·이벤트 없이 경고만 남긴다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        monkeypatch.setattr("ante.bot.manager._STOP_WAIT_SECONDS", 0.05)
+        release = asyncio.Event()
+        strategy_cls = _cancel_to_signals(2, release=release)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
+        slept = False
+        try:
+            await asyncio.wait_for(strategy_cls.cancelled.wait(), timeout=5.0)
+            await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
+            with caplog.at_level("WARNING", logger="ante.bot.bot"):
+                release.set()
+                await gate.settle(loop)
+                slept = loop in gate.sleeping
+                if slept:
+                    gate.wake(loop)
+                await asyncio.wait({stop_task}, timeout=5.0)
+            assert stop_task.done()
+        finally:
+            release.set()
+            for task in (stop_task, loop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(stop_task, loop, return_exceptions=True), timeout=5.0
+            )
+
+        assert slept is False
+        assert gate.calls == 0
+        assert strategy_cls.status_at_return == [BotStatus.DELETED]
+        assert bot.error_message is None
+        assert lifecycle == []
+        assert "봇 에러" not in [e.title for e, _ in notices]
+        assert manager.get_restart_count("bot1") == 0
+        assert bot._consecutive_failures == 0
+        ignored, counted = self._overflow_records(caplog)
+        assert [(r.levelname, r.getMessage()) for r in ignored] == [
+            (
+                "WARNING",
+                "Signal 수 초과 무시: 봇 bot1 상태 deleted (정지 완료)"
+                " — Signal count exceeded: 2 > 1",
+            )
+        ]
+        assert not ignored[0].exc_info
+        assert counted == []
 
     async def test_successful_step_while_stopping_does_not_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
