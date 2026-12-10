@@ -31,19 +31,15 @@ class RateLimiter:
     async def acquire(self) -> None:
         """요청 슬롯 확보. 제한 초과 시 대기."""
         async with self._lock:
-            now = clock.monotonic()
-            while (
-                self._timestamps
-                and now - self._timestamps[0] > self._config.window_seconds
-            ):
-                self._timestamps.popleft()
-
-            if len(self._timestamps) >= self._config.max_requests:
-                wait = self._config.window_seconds - (now - self._timestamps[0])
-                if wait > 0:
-                    await asyncio.sleep(wait)
-
-            self._timestamps.append(clock.monotonic())
+            while True:
+                now = clock.monotonic()
+                cutoff = now - self._config.window_seconds
+                while self._timestamps and self._timestamps[0] <= cutoff:
+                    self._timestamps.popleft()
+                if len(self._timestamps) < self._config.max_requests:
+                    break
+                await asyncio.sleep(self._timestamps[0] - cutoff)
+            self._timestamps.append(now)
 
     @property
     def pending_count(self) -> int:

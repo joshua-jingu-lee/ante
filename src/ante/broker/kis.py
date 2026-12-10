@@ -59,6 +59,8 @@ DEFAULT_TIMEOUT_AUTH = 10
 
 DEFAULT_BACKOFF_BASE = 1.0
 
+_RATE_WINDOW_SECONDS = 1.15
+
 TOKEN_AUTH_BACKOFF_SECONDS = 60.0
 
 TOKEN_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
@@ -386,7 +388,7 @@ class KISBaseAdapter(BrokerAdapter):
 
         self._request_times: deque[float] = deque()
         self._rate_lock = asyncio.Lock()
-        self._rate_limit_per_minute: int = 5 if self.is_paper else 20
+        self._rate_limit_per_window: int = 1 if self.is_paper else 3
 
         self._max_retries_order: int = config.get(
             "retry.max_retries_order", DEFAULT_MAX_RETRIES_ORDER
@@ -570,14 +572,14 @@ class KISBaseAdapter(BrokerAdapter):
             await self._authenticate()
 
     async def _rate_limit_wait(self) -> None:
-        """단조 시계의 창 ``(t-60, t]`` 에서 분당 한도를 지키도록 줄 세워 대기."""
+        """단조 시계의 창 ``(t-1.15, t]`` 에서 창당 한도를 지키도록 줄 세워 대기."""
         async with self._rate_lock:
             while True:
                 now = clock.monotonic()
-                cutoff = now - 60.0
+                cutoff = now - _RATE_WINDOW_SECONDS
                 while self._request_times and self._request_times[0] <= cutoff:
                     self._request_times.popleft()
-                if len(self._request_times) < self._rate_limit_per_minute:
+                if len(self._request_times) < self._rate_limit_per_window:
                     break
                 wait_seconds = self._request_times[0] - cutoff
                 logger.debug("Rate limit 대기: %.1f초", wait_seconds)

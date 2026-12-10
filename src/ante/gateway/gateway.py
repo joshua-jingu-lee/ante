@@ -74,7 +74,7 @@ class APIGateway:
         self._account_service = account_service
         self._eventbus = eventbus
         self._default_rate_config = rate_config or RateLimitConfig(
-            max_requests=20, window_seconds=60
+            max_requests=3, window_seconds=1
         )
         self._rate_limiters: dict[str, RateLimiter] = {}
         self._cache = ResponseCache()
