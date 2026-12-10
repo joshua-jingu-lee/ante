@@ -130,7 +130,7 @@ enabled = false                  # 전결 기능 전체 on/off (기본: false)
 [approval.auto_approve.rules]
 bot_stop = true                  # 봇 중지는 항상 자동 승인
 bot_create_virtual = true        # Account.trading_mode == "virtual" 봇 생성은 자동 승인
-budget_change_max = 5000000      # 예산 변경 500만원 이하 자동 승인 (0이면 비활성)
+budget_change_max = 5000000      # 예산 변경분 500만원 이하 자동 승인 (0이면 비활성)
 ```
 
 **규칙 평가 흐름:**
@@ -141,7 +141,7 @@ ApprovalService.create()
     → 유형별 규칙 매칭:
       - bot_stop: 항상 자동 승인
       - bot_create: params.account_id로 Account를 조회해 trading_mode == "virtual"이면 자동 승인
-      - budget_change: params.amount <= budget_change_max이면 자동 승인
+      - budget_change: params.account_id의 계좌의 Treasury에서 읽은 그 봇의 할당(기록이 없으면 0)과 params.amount의 차이의 절댓값이 budget_change_max 이하이면 자동 승인. 요청에 적힌 현재 값(params.current)은 쓰지 않는다. 그 계좌의 Treasury가 없거나 params.amount가 0 이상의 유한한 숫자가 아니면 자동 승인하지 않는다
     → 매칭 시: status를 APPROVED로 설정, executor 즉시 실행
       - history에 actor: "system:auto_approve" 기록
       - 알림 발송 시 "[자동 승인]" 접두사 표시
