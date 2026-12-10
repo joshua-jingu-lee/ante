@@ -94,6 +94,7 @@ src/ante/
 │   ├── exceptions.py
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
+│   ├── kis_response.py
 │   ├── kis_stream.py                 # KISStreamClient — KIS WebSocket 실시간 시세/체결 통보
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
 │   ├── models.py                     # CommissionInfo dataclass
@@ -366,6 +367,7 @@ scripts/
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check
 ├── check_imports.py
+├── check_kis_response_reads.py
 ├── check_lint_ratchet.py
 ├── check_prose_budget.py
 ├── check_review_scope.py
@@ -384,6 +386,7 @@ scripts/
 ├── generate_project_structure.py     # 프로젝트 구조 Agent INDEX 생성/check
 ├── import_baseline.json
 ├── install-service.sh                # OS 감지 후 systemd/launchd 서비스 설치
+├── kis_response_reads_baseline.json
 ├── lint_baseline.json
 ├── render_e2e_records.py
 ├── scan_create_services_anti_pattern.py
@@ -430,6 +433,7 @@ docs/
 │   ├── D-019-review-gate-redesign.md
 │   ├── D-020-tool-neutral-contribution-governance.md
 │   ├── D-021-trust-pyramid-governance.md
+│   ├── D-022-bot-lifecycle-single-ownership.md
 │   └── README.md                     # 설계 결정 인덱스
 ├── references/                       # 외부 참조 문서
 │   └── external-apis/
