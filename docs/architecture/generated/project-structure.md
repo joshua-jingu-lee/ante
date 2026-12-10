@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-08 (KST)
+> 마지막 생성 시점: 2026-12-10 (KST)
 
 ## 최상위 구조
 
@@ -94,6 +94,7 @@ src/ante/
 │   ├── exceptions.py
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
+│   ├── kis_response.py
 │   ├── kis_stream.py                 # KISStreamClient — KIS WebSocket 실시간 시세/체결 통보
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
 │   ├── models.py                     # CommissionInfo dataclass
@@ -366,6 +367,7 @@ scripts/
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check
 ├── check_imports.py
+├── check_kis_response_reads.py
 ├── check_lint_ratchet.py
 ├── check_prose_budget.py
 ├── check_review_scope.py
@@ -381,6 +383,7 @@ scripts/
 ├── generate_project_structure.py     # 프로젝트 구조 Agent INDEX 생성/check
 ├── import_baseline.json
 ├── install-service.sh                # OS 감지 후 systemd/launchd 서비스 설치
+├── kis_response_reads_baseline.json
 ├── lint_baseline.json
 ├── render_e2e_records.py
 ├── scan_create_services_anti_pattern.py
