@@ -1,6 +1,6 @@
 # Treasury 모듈 세부 설계 - 타 모듈 설계 시 참고
 
-> 인덱스: [README.md](README.md) | 호환 문서: [treasury.md](treasury.md)
+> 인덱스: [README.md](README.md)
 
 # 타 모듈 설계 시 참고
 

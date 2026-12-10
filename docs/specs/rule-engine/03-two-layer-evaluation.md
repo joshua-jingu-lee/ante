@@ -1,6 +1,6 @@
 # Rule Engine 모듈 세부 설계 - 2계층 평가 흐름
 
-> 인덱스: [README.md](README.md) | 호환 문서: [rule-engine.md](rule-engine.md)
+> 인덱스: [README.md](README.md)
 
 # 2계층 평가 흐름
 

@@ -1,6 +1,6 @@
 # Logging 세부 설계 - 구현 위치와 설계 근거
 
-> 인덱스: [README.md](README.md) | 호환 문서: [logging.md](logging.md)
+> 인덱스: [README.md](README.md)
 
 # 구현 위치
 

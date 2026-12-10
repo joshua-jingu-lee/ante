@@ -1,6 +1,6 @@
 # Backtest Engine 모듈 세부 설계 - 설계 결정
 
-> 인덱스: [README.md](README.md) | 호환 문서: [backtest.md](backtest.md)
+> 인덱스: [README.md](README.md)
 
 # 설계 결정
 

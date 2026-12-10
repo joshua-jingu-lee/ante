@@ -1,6 +1,6 @@
 # Member 모듈 세부 설계 - 이벤트 버스 연동 (EventBus Integration)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [member.md](member.md)
+> 인덱스: [README.md](README.md)
 
 # 이벤트 버스 연동 (EventBus Integration)
 
