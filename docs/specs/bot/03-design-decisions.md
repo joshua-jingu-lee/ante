@@ -63,7 +63,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | `max_restart_attempts` | `int` | `3` | 최대 재시작 시도 횟수 |
 | `restart_cooldown_seconds` | `int` | `60` | 재시작 쿨다운 (초) |
 | `step_timeout_seconds` | `int` | `30` | `on_step()` 호출 타임아웃 (초). 초과 시 경고 로그 기록 |
-| `max_signals_per_step` | `int` | `50` | 한 스텝에서 허용하는 최대 시그널 수. 초과 시 전체 거부 + BotErrorEvent 발행(봇이 정지 중·정지 완료이거나 옛 세대의 루프면 경고 로그만 — 「정지 뒤의 주문」). 연속 `max_consecutive_failures`회 초과 시 봇 중지 |
+| `max_signals_per_step` | `int` | `50` | 한 스텝에서 허용하는 최대 시그널 수. 실행 중에 초과하면 그 스텝의 시그널을 모두 거부하고 BotErrorEvent 발행. 이때 수집한 대기 액션 가운데 취소는 스텝 결과 이벤트보다 먼저 발행하고, 정정은 발행하지 않고 버린다(버린 건수는 경고 로그). 취소·정정은 시그널의 수에 들지 않는다. 봇이 정지 중·정지 완료이거나 옛 세대의 루프면 경고 로그만 남기고 대기 액션을 수집하지 않는다(「정지 뒤의 주문」). 연속 `max_consecutive_failures`회 초과 시 봇 중지 |
 
 **제거된 필드**:
 - `bot_type`: Bot은 trading_mode를 직접 알지 못한다. Account의 `trading_mode`(LIVE/VIRTUAL)에 따라 ContextFactory가 실행 경로를 결정한다.
@@ -100,7 +100,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - 이로써 전략 코드가 EventBus에 의존하지 않음
 
 3. **OrderAction → EventBus 이벤트 변환 (`_publish_actions`)**
-   - `_run_loop()`에서 매 스텝 후 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집
+   - `_run_loop()`에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 BotConfig 표). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
    - `action == "cancel"` → `OrderCancelEvent`, `action == "modify"` → `OrderModifyEvent`로 변환하여 발행
    - **modify v1=price-only (#2391)**: Bot은 `OrderModifyEvent`를 발행만 하며(`action.quantity or 0.0`로 수량을 접음 — `0.0`=price-only 미지정), broker-level 정정 v1은 `open` 주문의 가격 정정(수량 불변)을 지원한다. 룰/Gateway fail-closed 통과 시 `OrderModifyExecutedEvent` → Bot이 `on_order_update` status=`modified`로 전략에 통보한다. 고급 케이스(수량변경 등)는 fail-closed 거부되므로 그 경우 `cancel` 후 재주문으로 대체한다(후속 #2393).
 
@@ -153,7 +153,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 **정지의 `on_stop` 실패 (#2697)**: `Bot.stop`은 전략의 `on_stop`이 예외를 내도 정지를 끝낸다 — 그 예외를 로그에 기록하고, 상태를 `stopped`로 바꾸고 `BotStoppedEvent`를 발행한 뒤, 그 예외를 그대로 호출자에게 올린다. `stop_bot`과 실행 중인 봇의 `assign_strategy`도 같은 예외를 올린다. `assign_strategy`는 전략을 바꾸지 않고, 봇은 옛 전략에 묶인 채 정지 상태로 남는다. 계좌 정지(`AccountSuspendedEvent`)는 한 봇의 `on_stop`이 실패해도 같은 계좌의 나머지 실행 중인 봇을 계속 멈춘다. 실행 루프의 자기 정지(연속 시그널 초과)도 `stopped`로 끝나고 `BotStoppedEvent`를 낸다. 자기 정지에서는 호출자가 없으므로 `on_stop`의 예외는 로그로만 남고, 실패를 알리는 별도의 오류 이벤트는 없다(직전의 시그널 초과 오류 이벤트는 그대로 나간다). 정지 자체가 취소될 때의 처리는 이 절이 정하지 않는다.
 
-**버려지는 전략 인스턴스의 `on_stop` (#2596)**: 봇이 정지를 거치지 않고 전략 인스턴스를 버릴 때도 그 인스턴스의 `on_stop`을 부른다 — 오류(ERROR) 뒤의 자동 재시작과 재개(`Bot.start`가 새 인스턴스로 덮어쓴다), 전략 교체(`Bot.rebind_strategy`가 인스턴스를 비운다). 부르는 자리는 `Bot`의 두 곳이다: `Bot.start`는 모든 거부 검사를 통과한 뒤 새 인스턴스를 만들기 직전에만, `Bot.rebind_strategy`는 실행 중·정지 중 거부 뒤 인스턴스를 비우기 직전에만 부른다. 그래서 거부되는 시작·재개·교체는 `on_stop`을 부르지 않는다. 한 인스턴스에 많아야 한 번이다 — 정지로 이미 `on_stop`을 받은 인스턴스에는 다시 부르지 않고, 버리기에서 받은 인스턴스는 뒤이은 정지에서 다시 받지 않는다(새 인스턴스의 생성자가 실패해 옛 인스턴스가 남아도 같다). `on_start`가 실패한 인스턴스도 버려질 때 `on_stop`을 받는다. 버리기에서 `on_stop`이 낸 예외는 오류 로그(「on_stop 실패 — 옛 전략 인스턴스를 버린다」)로만 남기고 재시작·재개·교체를 계속한다(정지와 달리 호출자에게 올리지 않는다). `on_stop`이 더한 취소·정정의 대기 액션은 버리고 경고 로그를 남긴다. `on_stop` 앞에 이미 있던 대기 액션(오류 전 스텝의 것)은 그대로 두어 새 인스턴스의 첫 스텝 뒤에 발행된다 — 위 「정지 때의 미체결 주문」의 ERROR 전이 행과 같다. 전략 교체에서도 앞에 있던 대기 액션(옛 전략의 것)은 새 전략의 첫 스텝 뒤에 발행된다(#2596 전과 같다). 교체 뒤 DB 저장이 실패해 옛 전략으로 되돌려도 버린 인스턴스는 다시 쓰이지 않고, 다음 시작이 새 인스턴스를 만든다. 알려진 한계: 오류 상태 봇의 삭제와 서버 종료(`stop_all`)에서는 `on_stop`을 부르지 않는다. 버리는 순간 옛 인스턴스의 `on_fill`이 진행 중이면 그 콜백은 `on_stop` 뒤에 끝날 수 있고, `on_stop`은 동기 함수라 시간 제한이 없다(정상 정지와 같다).
+**버려지는 전략 인스턴스의 `on_stop` (#2596)**: 봇이 정지를 거치지 않고 전략 인스턴스를 버릴 때도 그 인스턴스의 `on_stop`을 부른다 — 오류(ERROR) 뒤의 자동 재시작과 재개(`Bot.start`가 새 인스턴스로 덮어쓴다), 전략 교체(`Bot.rebind_strategy`가 인스턴스를 비운다). 부르는 자리는 `Bot`의 두 곳이다: `Bot.start`는 모든 거부 검사를 통과한 뒤 새 인스턴스를 만들기 직전에만, `Bot.rebind_strategy`는 실행 중·정지 중 거부 뒤 인스턴스를 비우기 직전에만 부른다. 그래서 거부되는 시작·재개·교체는 `on_stop`을 부르지 않는다. 한 인스턴스에 많아야 한 번이다 — 정지로 이미 `on_stop`을 받은 인스턴스에는 다시 부르지 않고, 버리기에서 받은 인스턴스는 뒤이은 정지에서 다시 받지 않는다(새 인스턴스의 생성자가 실패해 옛 인스턴스가 남아도 같다). `on_start`가 실패한 인스턴스도 버려질 때 `on_stop`을 받는다. 버리기에서 `on_stop`이 낸 예외는 오류 로그(「on_stop 실패 — 옛 전략 인스턴스를 버린다」)로만 남기고 재시작·재개·교체를 계속한다(정지와 달리 호출자에게 올리지 않는다). `on_stop`이 더한 취소·정정의 대기 액션은 버리고 경고 로그를 남긴다. `on_stop` 앞에 이미 있던 대기 액션(오류 전 스텝의 것)은 그대로 두어 새 인스턴스의 스텝 뒤에 수집될 때 함께 다뤄진다(위 「OrderAction → EventBus 이벤트 변환」) — 위 「정지 때의 미체결 주문」의 ERROR 전이 행과 같다. 전략 교체에서도 앞에 있던 대기 액션(옛 전략의 것)은 남아 새 전략의 스텝 뒤에 수집될 때 함께 다뤄진다. 교체 뒤 DB 저장이 실패해 옛 전략으로 되돌려도 버린 인스턴스는 다시 쓰이지 않고, 다음 시작이 새 인스턴스를 만든다. 알려진 한계: 오류 상태 봇의 삭제와 서버 종료(`stop_all`)에서는 `on_stop`을 부르지 않는다. 버리는 순간 옛 인스턴스의 `on_fill`이 진행 중이면 그 콜백은 `on_stop` 뒤에 끝날 수 있고, `on_stop`은 동기 함수라 시간 제한이 없다(정상 정지와 같다).
 
 **설계 근거**:
 
