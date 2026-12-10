@@ -14,7 +14,7 @@ def text_or_empty(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class KISResponse:
     """해석한 응답 본문(객체)의 공통 필드.
 
@@ -41,7 +41,7 @@ class KISResponse:
 
     @property
     def is_http_rejection(self) -> bool:
-        """200이 아닌 응답에서 결과 코드가 거부를 뜻하는지(없음·``"0"``이 아님)."""
+        """비200 응답의 거부 여부(키 없음·``""``·``"0"``은 아님, ``null``은 거부)."""
         return self.rt_cd not in ("", "0")
 
     @property

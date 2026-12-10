@@ -19,7 +19,7 @@ import json
 from typing import Any
 
 import aiohttp
-from hypothesis import given
+from hypothesis import find, given
 from hypothesis import strategies as st
 
 from ante.broker.exceptions import APIError
@@ -122,6 +122,19 @@ def test_common_response_ends_in_the_known_set_without_echo(
         assert isinstance(result, dict)
 
 
-@given(value=_json_values)
-def test_generated_values_stay_within_the_depth_bound(value: Any) -> None:
-    assert _depth(value) <= _MAX_DEPTH
+def _has_common_field(value: Any) -> bool:
+    return isinstance(value, dict) and any(
+        key in value for key in ("rt_cd", "msg_cd", "msg1")
+    )
+
+
+def test_generator_reaches_nested_values() -> None:
+    assert _depth(find(_json_values, lambda v: _depth(v) >= 3)) >= 3
+
+
+def test_generator_reaches_objects() -> None:
+    assert isinstance(find(_json_values, lambda v: isinstance(v, dict)), dict)
+
+
+def test_generator_reaches_objects_with_a_common_field() -> None:
+    assert _has_common_field(find(_json_values, _has_common_field))
