@@ -1117,7 +1117,7 @@ class TestInitTestAccountDetectionNarrowed:
             result = runner.invoke(cli, ["init", "--dir", str(target)])
 
         assert result.exit_code == 1, result.output
-        assert "비활성 상태" in result.output
+        assert "삭제 상태" in result.output
         create_acc_mock.assert_not_called()
         bootstrap_mock.assert_not_called()
 

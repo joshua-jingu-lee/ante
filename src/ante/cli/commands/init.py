@@ -272,8 +272,8 @@ async def _master_exists_in_db(db_path: str) -> bool:
 
 async def _test_account_state(
     db_path: str,
-) -> Literal["active", "inactive", "missing"]:
-    """default test account(account_id='test')의 3-state 판정."""
+) -> Literal["active", "inactive", "deleted", "missing"]:
+    """default test account(account_id='test')의 4-state 판정."""
     from ante.core.database import Database
 
     db = Database(db_path)
@@ -292,7 +292,9 @@ async def _test_account_state(
         if row is None:
             return "missing"
         status = row.get("status")
-        return "active" if status == "active" else "inactive"
+        if status == "active":
+            return "active"
+        return "deleted" if status == "deleted" else "inactive"
     finally:
         await db.close()
 
@@ -429,12 +431,21 @@ def init(
     db_file_exists = db_path.exists()
 
     master_exists = False
-    test_account_status: Literal["active", "inactive", "missing"] = "missing"
+    test_account_status: Literal["active", "inactive", "deleted", "missing"] = "missing"
     if db_file_exists:
         master_exists = _run(_master_exists_in_db(str(db_path)))
         test_account_status = _run(_test_account_state(str(db_path)))
     test_account_exists = test_account_status == "active"
 
+    if test_account_status == "deleted":
+        raise AccountTestInactiveError(
+            "default test account(account_id='test')가 삭제 상태입니다. "
+            "삭제된 계좌는 다시 활성화할 수 없습니다. "
+            "삭제되지 않은, `test`가 아닌 ID의 계좌로 서버를 기동하세요 — "
+            "그런 계좌가 없으면 서버를 끈 상태에서 `ante account create`로 "
+            "만드세요. 이 상태에서는 초기화 명령을 다시 실행해도 같은 오류로 "
+            "끝납니다."
+        )
     if test_account_status == "inactive":
         raise AccountTestInactiveError(
             "default test account(account_id='test')가 비활성 상태입니다. "
