@@ -763,10 +763,18 @@ class AccountService:
         logger.info("계좌 활성화: %s (요청자: %s)", account_id, activated_by)
 
     async def _is_deleted_in_db(self, account_id: str) -> bool:
-        """DB의 그 계좌가 삭제 상태인지."""
-        row = await self._db.fetch_one(
-            "SELECT status FROM accounts WHERE account_id = ?", (account_id,)
-        )
+        """DB의 그 계좌가 삭제 상태인지. 확인이 실패하면 삭제가 아닌 것으로 본다."""
+        try:
+            row = await self._db.fetch_one(
+                "SELECT status FROM accounts WHERE account_id = ?", (account_id,)
+            )
+        except Exception:
+            logger.warning(
+                "계좌 %s의 삭제 여부를 확인하지 못해 삭제가 아닌 것으로 본다",
+                account_id,
+                exc_info=True,
+            )
+            return False
         return row is not None and row["status"] == AccountStatus.DELETED
 
     async def delete(self, account_id: str, deleted_by: str) -> None:

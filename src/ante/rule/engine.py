@@ -1469,7 +1469,7 @@ class RuleEngine:
                         )
                     except AccountDeletedException as exc:
                         logger.warning(
-                            "HALT_ACCOUNT 상태 기록 생략: %s (%s)",
+                            "HALT_ACCOUNT: 삭제된 계좌라 건너뛴다: %s (%s)",
                             self._account_id,
                             exc,
                         )
