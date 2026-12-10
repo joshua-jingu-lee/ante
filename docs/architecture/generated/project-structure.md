@@ -372,6 +372,7 @@ scripts/
 ├── check_prose_budget.py
 ├── check_review_scope.py
 ├── check_spec_code_blocks.py
+├── check_spec_word_budget.py
 ├── check_test_shards.py
 ├── collect_autopilot_queue.py
 ├── comment_baseline.json
@@ -388,6 +389,7 @@ scripts/
 ├── render_e2e_records.py
 ├── scan_create_services_anti_pattern.py
 ├── spec_code_block_baseline.json
+├── spec_word_baseline.json
 ├── uninstall-service.sh              # 서비스 제거
 ├── update_test_shard_durations.py
 └── verify-install.py                 # 설치 검증 스크립트

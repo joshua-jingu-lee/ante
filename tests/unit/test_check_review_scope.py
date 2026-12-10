@@ -1303,3 +1303,182 @@ def test_prose_rewrite_keeping_line_count_skips(repo: Repo) -> None:
     result = repo.check()
     assert result.returncode == 0, result.stdout + result.stderr
     assert "verdict: SKIP (doc)" in result.stdout
+
+
+# ── 스펙 낱말 수 기준선 감소 ──────────────────────────────────────────────
+
+SPEC_WORD_BASELINE = "scripts/spec_word_baseline.json"
+
+
+def _spec_word_baseline(**values: int) -> str:
+    data = {"README.md": 10, "bot": 20, "cli": 30, **values}
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
+SPEC_WORD_BASE = _spec_word_baseline()
+
+SPEC_WORD_CASES = [
+    pytest.param(_spec_word_baseline(bot=19), True, id="lowered-one"),
+    pytest.param(
+        _spec_word_baseline(**{"README.md": 0, "bot": 0, "cli": 0}),
+        True,
+        id="lowered-all-to-zero",
+    ),
+    pytest.param(
+        json.dumps({"cli": 30, "bot": 20, "README.md": 10}),
+        True,
+        id="values-equal-reordered",
+    ),
+    pytest.param(json.dumps({"README.md": 10, "bot": 20}), True, id="key-removed"),
+    pytest.param(_spec_word_baseline(cli=31), False, id="raised"),
+    pytest.param(_spec_word_baseline(bot=10, cli=31), False, id="lowered-and-raised"),
+    pytest.param(_spec_word_baseline(bot=10, news=1), False, id="key-added"),
+    pytest.param("{not json", False, id="broken-json"),
+    pytest.param("", False, id="empty"),
+    pytest.param("[10, 20, 30]", False, id="not-object"),
+    pytest.param(_spec_word_baseline(bot=-1), False, id="negative"),
+    pytest.param(SPEC_WORD_BASE.replace("20", "2.5"), False, id="float"),
+    pytest.param(SPEC_WORD_BASE.replace("20", '"20"'), False, id="string"),
+    pytest.param(SPEC_WORD_BASE.replace("20", "true"), False, id="bool"),
+]
+
+
+@pytest.mark.parametrize(("head", "lowered"), SPEC_WORD_CASES)
+def test_spec_word_baseline_lowered_in_process(head: str, lowered: bool) -> None:
+    assert (
+        scope.spec_word_baseline_lowered(SPEC_WORD_BASE.encode(), head.encode())
+        is lowered
+    )
+
+
+@pytest.mark.parametrize(("head", "lowered"), SPEC_WORD_CASES)
+def test_spec_word_baseline_lowered_subprocess(
+    repo: Repo, head: str, lowered: bool
+) -> None:
+    repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
+    repo.commit("baseline")
+    repo.mark_base()
+    repo.write(SPEC_WORD_BASELINE, head)
+    repo.commit("change baseline")
+    result = repo.check()
+    if lowered:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"baseline-lowered\tM\t{SPEC_WORD_BASELINE}" in result.stdout
+        assert "verdict: SKIP (baseline-lowered)" in result.stdout
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"review\tM\t{SPEC_WORD_BASELINE}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        pytest.param(b"{not json", id="base-broken-json"),
+        pytest.param(b'{"bot": -1}', id="base-negative"),
+        pytest.param(b"\xff\xfe", id="base-not-utf8"),
+    ],
+)
+def test_malformed_spec_word_base_is_not_lowered(old: bytes) -> None:
+    assert not scope.spec_word_baseline_lowered(old, b"{}")
+
+
+def test_spec_word_baseline_path_matches_checker() -> None:
+    checker_path = REPO_ROOT / "scripts" / "check_spec_word_budget.py"
+    spec = importlib.util.spec_from_file_location("_spec_word_probe", checker_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(spec.name, None)
+    assert module.BASELINE_PATH.as_posix() == scope.SPEC_WORD_BASELINE_PATH
+    assert scope.SPEC_WORD_BASELINE_PATH == SPEC_WORD_BASELINE
+    assert scope.CHECK_SPEC_WORD_BUDGET_PATH == checker_path
+
+
+def test_spec_word_baseline_load_removes_its_module_name() -> None:
+    assert scope.spec_word_baseline_lowered(
+        SPEC_WORD_BASE.encode(), SPEC_WORD_BASE.encode()
+    )
+    assert "_check_review_scope_spec_words" not in sys.modules
+
+
+def test_spec_word_baseline_parser_load_failure_is_not_lowered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scope, "CHECK_SPEC_WORD_BUDGET_PATH", tmp_path / "missing.py")
+    assert not scope.spec_word_baseline_lowered(
+        SPEC_WORD_BASE.encode(), _spec_word_baseline(bot=1).encode()
+    )
+
+
+def test_spec_word_baseline_added_or_deleted_requires_review(repo: Repo) -> None:
+    repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
+    repo.commit("add baseline")
+    result = repo.check()
+    assert result.returncode == 1
+    assert f"review\tA\t{SPEC_WORD_BASELINE}" in result.stdout
+
+    repo.mark_base()
+    repo.git("rm", "-q", SPEC_WORD_BASELINE)
+    repo.commit("delete baseline")
+    result = repo.check()
+    assert result.returncode == 1
+    assert f"review\tD\t{SPEC_WORD_BASELINE}" in result.stdout
+
+
+def test_spec_word_baseline_mode_change_requires_review(repo: Repo) -> None:
+    repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
+    repo.commit("baseline")
+    repo.mark_base()
+    repo.write(SPEC_WORD_BASELINE, _spec_word_baseline(bot=19))
+    repo.git("add", SPEC_WORD_BASELINE)
+    repo.git("update-index", "--chmod=+x", SPEC_WORD_BASELINE)
+    repo.git("commit", "-q", "-m", "lower and chmod")
+    result = repo.check()
+    assert result.returncode == 1
+    assert f"review\tM\t{SPEC_WORD_BASELINE}" in result.stdout
+
+
+def test_spec_word_baseline_rename_requires_review(repo: Repo) -> None:
+    old_path = "scripts/spec_word_baseline_old.json"
+    repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
+    repo.commit("baseline")
+    repo.mark_base()
+    repo.git("mv", SPEC_WORD_BASELINE, old_path)
+    repo.commit("rename baseline")
+    result = repo.check()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"review\tR\t{SPEC_WORD_BASELINE} -> {old_path}" in result.stdout
+
+
+def _with_spec_words(repo: Repo) -> None:
+    repo.write(SPEC_WORD_BASELINE, _spec_word_baseline(bot=3))
+    repo.write("docs/specs/bot/bot.md", "one two three\n")
+    repo.commit("spec and word baseline")
+    repo.mark_base()
+
+
+def test_spec_shrink_with_lowered_word_baseline_skips(repo: Repo) -> None:
+    _with_spec_words(repo)
+    repo.write("docs/specs/bot/bot.md", "one\n")
+    repo.write(SPEC_WORD_BASELINE, _spec_word_baseline(bot=1))
+    repo.commit("shrink spec")
+    result = repo.check()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "doc\tM\tdocs/specs/bot/bot.md" in result.stdout
+    assert f"baseline-lowered\tM\t{SPEC_WORD_BASELINE}" in result.stdout
+    assert "verdict: SKIP (baseline-lowered, doc)" in result.stdout
+
+
+def test_spec_growth_with_raised_word_baseline_requires_review(repo: Repo) -> None:
+    _with_spec_words(repo)
+    repo.write("docs/specs/bot/bot.md", "one two three four\n")
+    repo.write(SPEC_WORD_BASELINE, _spec_word_baseline(bot=4))
+    repo.commit("grow spec")
+    result = repo.check()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "doc\tM\tdocs/specs/bot/bot.md" in result.stdout
+    assert f"review\tM\t{SPEC_WORD_BASELINE}" in result.stdout
+    assert "verdict: REVIEW" in result.stdout
