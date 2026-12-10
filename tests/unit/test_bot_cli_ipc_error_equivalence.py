@@ -56,10 +56,19 @@ from ante.audit import AuditLogger
 from ante.bot import BotManager
 from ante.bot.config import (
     MAX_INTERVAL_SECONDS,
+    MAX_MAX_RESTART_ATTEMPTS,
+    MAX_MAX_SIGNALS_PER_STEP,
+    MAX_RESTART_COOLDOWN_SECONDS,
+    MAX_STEP_TIMEOUT_SECONDS,
     MIN_INTERVAL_SECONDS,
+    MIN_MAX_RESTART_ATTEMPTS,
+    MIN_MAX_SIGNALS_PER_STEP,
+    MIN_RESTART_COOLDOWN_SECONDS,
+    MIN_STEP_TIMEOUT_SECONDS,
     BotStatus,
     validate_interval,
     validate_new_bot_id,
+    validate_runtime_controls,
 )
 from ante.bot.exceptions import (
     BotAccountCredentialsNotConfigured,
@@ -83,7 +92,7 @@ from ante.ipc.registry import (
     _handle_bot_create,
     register_all_handlers,
 )
-from ante.ipc.requests import BotCreateRequest
+from ante.ipc.requests import BotCreateRequest, BotUpdateFields
 from ante.ipc.server import IPCServer, IPCServerState
 from ante.member.models import Member, MemberRole, MemberType
 from ante.strategy.exceptions import StrategyLoadError, StrategyNotFoundError
@@ -1044,6 +1053,222 @@ class TestBotCreateIntervalRange:
             request_ok = False
         try:
             validate_interval(interval)
+            config_ok = True
+        except ValueError:
+            config_ok = False
+        assert request_ok == config_ok
+
+
+# ── (11) bot.update 의 범위 밖 다섯 필드는 스키마 단계에서 거부된다 (#3502) ──────
+
+_UPDATE_RANGES: dict[str, tuple[int, int]] = {
+    "interval_seconds": (10, 3600),
+    "max_restart_attempts": (1, 10),
+    "restart_cooldown_seconds": (10, 600),
+    "step_timeout_seconds": (5, 120),
+    "max_signals_per_step": (1, 200),
+}
+
+_RUNTIME_DEFAULTS = {
+    "max_restart_attempts": 3,
+    "restart_cooldown_seconds": 60,
+    "step_timeout_seconds": 30,
+    "max_signals_per_step": 50,
+}
+
+
+def _validate_like_bot_config(fields: dict) -> None:
+    if fields.get("interval_seconds") is not None:
+        validate_interval(fields["interval_seconds"])
+    runtime = {
+        name: default if fields.get(name) is None else fields[name]
+        for name, default in _RUNTIME_DEFAULTS.items()
+    }
+    validate_runtime_controls(**runtime)
+
+
+def _update_message(field: str, kind: str) -> str:
+    return f"bot.update 인자 검증 실패: updates.{field}({kind})"
+
+
+class _UpdateScene:
+    """실제 ``register_all_handlers``·``IPCServer._dispatch`` 위의 ``bot.update``.
+
+    봇 관리자·감사 기록기는 호출을 기록하는 대역이다. 대역의 ``update_bot`` 은
+    실제 봇 설정이 만들어질 때와 같은 범위 검사를 부른다.
+    """
+
+    def __init__(self) -> None:
+        async def _update_bot(bot_id, **fields):  # noqa: ANN001, ANN003, ANN202
+            _validate_like_bot_config(fields)
+            return SimpleNamespace(get_info=lambda: {"bot_id": bot_id})
+
+        self.bot_manager = MagicMock()
+        self.bot_manager.get_bot = MagicMock(return_value=MagicMock())
+        self.bot_manager.update_bot = AsyncMock(side_effect=_update_bot)
+        self.audit_logger = MagicMock()
+        self.audit_logger.log = AsyncMock(return_value=None)
+        services = ServiceRegistry(
+            account=MagicMock(),
+            bot_manager=self.bot_manager,
+            treasury_manager=MagicMock(),
+            dynamic_config=MagicMock(),
+            approval=MagicMock(),
+            reconciler=MagicMock(),
+            eventbus=MagicMock(),
+            member_service=MagicMock(),
+            strategy_registry=MagicMock(),
+            audit_logger=self.audit_logger,
+        )
+        cmd_registry = CommandRegistry()
+        register_all_handlers(cmd_registry)
+        self.server = IPCServer("/tmp/unused-3502.sock", services, cmd_registry)
+        self.server._state = IPCServerState.RUNNING
+
+    async def send(self, updates: dict) -> dict:
+        return await self.server._dispatch(
+            {
+                "id": "req-1",
+                "command": "bot.update",
+                "args": {"bot_id": "bot-1", "updates": updates},
+                "actor": "tester",
+            }
+        )
+
+
+def _out_of_range_cases() -> list[tuple[str, int, str]]:
+    cases = []
+    for field, (low, high) in _UPDATE_RANGES.items():
+        cases.append((field, low - 1, "greater_than_equal"))
+        cases.append((field, high + 1, "less_than_equal"))
+    return cases
+
+
+def _in_domain_cases() -> list[tuple[str, int | None]]:
+    cases: list[tuple[str, int | None]] = []
+    for field, (low, high) in _UPDATE_RANGES.items():
+        cases.extend([(field, low), (field, high), (field, None)])
+    return cases
+
+
+class TestBotUpdateRuntimeRange:
+    """범위 밖의 실행 간격과 런타임 제어 넷은 ``VALIDATION_ERROR`` 이고 봇
+    관리자의 갱신과 감사 기록이 일어나지 않는다(#3502). 경계값·생략·없음은
+    응답·호출·감사가 그대로다.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("field", "value", "kind"), _out_of_range_cases())
+    async def test_out_of_range_is_validation_error_before_update(
+        self, field: str, value: int, kind: str
+    ) -> None:
+        scene = _UpdateScene()
+        response = await scene.send({field: value})
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _update_message(field, kind),
+            },
+        }
+        assert str(value) not in response["error"]["message"]
+        scene.bot_manager.update_bot.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("field", "value"), _in_domain_cases())
+    async def test_boundary_and_null_succeed_and_audit(
+        self, field: str, value: int | None
+    ) -> None:
+        scene = _UpdateScene()
+        response = await scene.send({field: value})
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot": {"bot_id": "bot-1"}},
+        }
+        scene.bot_manager.update_bot.assert_awaited_once_with("bot-1", **{field: value})
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.update",
+            resource="bot:bot-1",
+            detail=f"fields={[field]}",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
+    async def test_omitted_succeeds_and_audits(self) -> None:
+        scene = _UpdateScene()
+        response = await scene.send({})
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot": {"bot_id": "bot-1"}},
+        }
+        scene.bot_manager.update_bot.assert_awaited_once_with("bot-1")
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.update",
+            resource="bot:bot-1",
+            detail="fields=[]",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("field", list(_UPDATE_RANGES))
+    @pytest.mark.parametrize("value", [True, 10.0, "60"])
+    async def test_strict_types_still_rejected(self, field: str, value: object) -> None:
+        scene = _UpdateScene()
+        response = await scene.send({field: value})
+        assert response == {
+            "id": "req-1",
+            "status": "error",
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _update_message(field, "int_type"),
+            },
+        }
+        scene.bot_manager.update_bot.assert_not_awaited()
+        scene.audit_logger.log.assert_not_awaited()
+
+    def test_range_literals(self) -> None:
+        assert {
+            "interval_seconds": (MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS),
+            "max_restart_attempts": (
+                MIN_MAX_RESTART_ATTEMPTS,
+                MAX_MAX_RESTART_ATTEMPTS,
+            ),
+            "restart_cooldown_seconds": (
+                MIN_RESTART_COOLDOWN_SECONDS,
+                MAX_RESTART_COOLDOWN_SECONDS,
+            ),
+            "step_timeout_seconds": (
+                MIN_STEP_TIMEOUT_SECONDS,
+                MAX_STEP_TIMEOUT_SECONDS,
+            ),
+            "max_signals_per_step": (
+                MIN_MAX_SIGNALS_PER_STEP,
+                MAX_MAX_SIGNALS_PER_STEP,
+            ),
+        } == _UPDATE_RANGES
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            (field, value)
+            for field, (low, high) in _UPDATE_RANGES.items()
+            for value in (low - 1, low, high, high + 1)
+        ],
+    )
+    def test_request_range_matches_bot_config(self, field: str, value: int) -> None:
+        try:
+            BotUpdateFields.model_validate({field: value})
+            request_ok = True
+        except ValidationError:
+            request_ok = False
+        try:
+            _validate_like_bot_config({field: value})
             config_ok = True
         except ValueError:
             config_ok = False

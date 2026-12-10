@@ -596,7 +596,7 @@ async def test_timeout_failure_text_is_unchanged(chain: Chain) -> None:
     assert note.message == (
         f"계좌 `{ACCT}` · 봇 `{BOT}` · 주문 `ord-1`\n"
         "매수 `005930` 10주\n"
-        "증권사 응답을 받지 못해 다시 보내지 않았습니다. "
+        "증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. "
         "증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\n"
         f"사유: `{reason}`"
     )
