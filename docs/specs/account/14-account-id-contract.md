@@ -1,6 +1,6 @@
 # Account 모듈 세부 설계 - Account ID 계약
 
-> 인덱스: [README.md](README.md) | 호환 문서: [account.md](account.md)
+> 인덱스: [README.md](README.md)
 
 이 문서는 Ante 시스템 전역에서 통용되는 **Account ID 계약**의 SSOT다.
 account-scoped 데이터/이벤트/명령은 모두 본 문서가 정의한 형식·정책을

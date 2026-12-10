@@ -1,6 +1,6 @@
 # Approval 모듈 세부 설계 - CLI 커맨드
 
-> 인덱스: [README.md](README.md) | 호환 문서: [approval.md](approval.md)
+> 인덱스: [README.md](README.md)
 
 # CLI 커맨드
 

@@ -1,6 +1,6 @@
 # Broker Adapter 모듈 세부 설계 - 체결 반영 경로 (Fill Recovery)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [broker-adapter.md](broker-adapter.md)
+> 인덱스: [README.md](README.md)
 > 참조: [11-order-flow.md](11-order-flow.md) 주문 처리 흐름, [15-reconciliation.md](15-reconciliation.md) 대사, [trade/03-08-fill-recovery.md](../trade/03-08-fill-recovery.md) OrderTracker/FillApplier 권위
 
 # 체결 반영 경로 (Fill Recovery)

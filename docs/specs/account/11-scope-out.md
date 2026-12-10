@@ -1,6 +1,6 @@
 # Account 모듈 세부 설계 - Scope Out (1.0에서 제외)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [account.md](account.md)
+> 인덱스: [README.md](README.md)
 
 # Scope Out (1.0에서 제외)
 

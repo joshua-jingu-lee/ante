@@ -1,6 +1,6 @@
 # Treasury 모듈 세부 설계 - 자금 관리 모델
 
-> 인덱스: [README.md](README.md) | 호환 문서: [treasury.md](treasury.md)
+> 인덱스: [README.md](README.md)
 
 # 자금 관리 모델
 

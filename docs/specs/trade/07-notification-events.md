@@ -1,6 +1,6 @@
 # Trade 모듈 세부 설계 - 알림 이벤트 정의 (Notification Events)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [trade.md](trade.md)
+> 인덱스: [README.md](README.md)
 
 # 알림 이벤트 정의 (Notification Events)
 
