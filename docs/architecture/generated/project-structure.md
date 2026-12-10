@@ -430,6 +430,7 @@ docs/
 │   ├── D-019-review-gate-redesign.md
 │   ├── D-020-tool-neutral-contribution-governance.md
 │   ├── D-021-trust-pyramid-governance.md
+│   ├── D-022-bot-lifecycle-single-ownership.md
 │   └── README.md                     # 설계 결정 인덱스
 ├── references/                       # 외부 참조 문서
 │   └── external-apis/
