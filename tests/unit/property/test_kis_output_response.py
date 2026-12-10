@@ -97,7 +97,19 @@ def _encode(value: Any) -> bytes:
 _raw_bodies = st.sampled_from(
     [b"", b"   ", f"<html>{MARKER}</html>".encode(), b"{", b"[1, 2", b"nul"]
 )
-_auth_bodies = _json_values.map(_without_echoed_marker).map(_encode) | _raw_bodies
+_codes = st.sampled_from([RATE, "", "FAKE3560"]) | _leaves
+_auth_values = _json_values | st.fixed_dictionaries(
+    {},
+    optional={
+        "access_token": _json_values | st.just("FAKE-TOKEN-3560"),
+        "approval_key": _json_values | st.just("FAKE-APPROVAL-3560"),
+        "msg_cd": _codes,
+        "error_code": _codes,
+        "msg1": _json_values,
+        "echo": _json_values,
+    },
+)
+_auth_bodies = _auth_values.map(_without_echoed_marker).map(_encode) | _raw_bodies
 _content_types = st.sampled_from([JSON_CT, JSON_CT, "text/html", "text/plain"])
 _auth_statuses = st.sampled_from([200, 200, 200, 400, 401, 403, 429, 500, 503])
 
@@ -208,9 +220,17 @@ def test_generator_reaches_a_valid_order_number() -> None:
 
 def test_generator_reaches_the_rate_code() -> None:
     found = find(
-        _json_values, lambda v: isinstance(v, dict) and v.get("msg_cd") == RATE
+        _auth_values, lambda v: isinstance(v, dict) and v.get("msg_cd") == RATE
     )
     assert found["msg_cd"] == RATE
+
+
+def test_generator_reaches_a_valid_token() -> None:
+    found = find(
+        _auth_values,
+        lambda v: isinstance(v, dict) and v.get("access_token") == "FAKE-TOKEN-3560",
+    )
+    assert found["access_token"] == "FAKE-TOKEN-3560"
 
 
 def test_generator_reaches_a_page_with_a_cursor() -> None:
