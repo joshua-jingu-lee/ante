@@ -613,7 +613,7 @@ async def _handle_bot_update(
         "bot": bot.get_info(),
         "_audit_detail": {
             "resource": f"bot:{bot_id}",
-            "detail": f"fields={list(updates.keys())}",
+            "detail": f"fields={[k for k, v in updates.items() if v is not None]}",
             "ip": "",
         },
     }
