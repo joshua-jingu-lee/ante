@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import math
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ante.approval.auto_approve import _budget_change_amount
 from ante.approval.models import ValidationResult
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
@@ -83,25 +83,15 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
     )
 
 
-def _is_budget_amount(value: Any) -> bool:
-    """불리언이 아닌 0 이상의 유한한 int·float 인가."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return False
-    try:
-        return math.isfinite(value) and value >= 0
-    except OverflowError:
-        return False
-
-
 def _budget_change_error(params: dict[str, Any], *, check_current: bool) -> str | None:
     """budget_change 의 bot_id·amount(·current) 형식 위반 사유, 없으면 None."""
     bot_id = params.get("bot_id")
     if not isinstance(bot_id, str) or not bot_id:
         return "budget_change params.bot_id는 비어 있지 않은 문자열이어야 합니다"
-    if not _is_budget_amount(params.get("amount")):
+    if _budget_change_amount(params.get("amount")) is None:
         return f"budget_change params.amount는 {_BUDGET_AMOUNT_FORMAT}"
     if check_current and "current" in params:
-        if not _is_budget_amount(params["current"]):
+        if _budget_change_amount(params["current"]) is None:
             return f"budget_change params.current는 {_BUDGET_AMOUNT_FORMAT}"
     return None
 
