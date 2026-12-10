@@ -54,7 +54,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
    2. HTTP status가 non-retryable(401/403/404/422 등) → `False` (강제, msg_cd 무시).
    3. `msg_cd` ∈ `TRANSIENT_MSG_CODES` → `True`.
    4. 그 외 unknown msg_cd → HTTP status retryable 기준에 위임.
-5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <요약>` fallback 경로는 해당 없음.)
+5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 문자열이 아니거나 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <요약>` fallback 경로는 해당 없음.)
 
 어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다(#2782). 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
 
