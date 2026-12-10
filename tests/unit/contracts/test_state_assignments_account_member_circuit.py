@@ -9,9 +9,10 @@
 0개여야 한다. 계좌 파일만 예외로 ``_restore_status`` 안에 1개를 더 허용한다.
 
 **되돌리기** (#2667): ``_restore_status`` 는 계좌 파일의 모듈 수준 함수이고,
-부르는 곳은 ``activate``·``delete`` 의 ``except BaseException`` 처리기뿐이다.
-그 처리기는 ``SET status`` UPDATE를 감싼 ``try`` 에 달려 있고 마지막 문이
-인자 없는 ``raise`` 다. 되돌릴 값은 전이 호출보다 앞에서 잡는다. ``suspend``
+부르는 곳은 ``activate``·``delete`` 의 ``except BaseException`` 처리기와
+``activate`` 의 DB 삭제 상태 처리(#3524)뿐이다. 그 처리기는 ``SET status``
+UPDATE를 감싼 ``try`` 에 달려 있고 마지막 문이 인자 없는 ``raise`` 다.
+되돌릴 값은 전이 호출보다 앞에서 잡는다. ``suspend``
 에는 되돌리기가 없고, ``SET status`` UPDATE를 감싼 ``try`` 의 처리기는
 ``.status`` 를 쓰지 않는다(#2858: 쓰기가 실패해도 정지를 유지한다).
 
@@ -375,7 +376,7 @@ def test_restore_is_called_only_in_activate_and_delete_failure_handlers():
         if isinstance(node, ast.Call) and _callee_name(node) == _RESTORE_FUNC
     )
     args = ("account", "previous_status", "previous_updated_at")
-    assert calls == [("activate", args), ("delete", args)]
+    assert calls == [("activate", args), ("activate", args), ("delete", args)]
 
     handlers = _restore_handlers(tree)
     assert sorted(name for name, _, _ in handlers) == ["activate", "delete"]

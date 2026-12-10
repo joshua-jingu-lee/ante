@@ -87,7 +87,7 @@ cold-path 전용 명령은 active Ante runtime guard로 서버 실행 여부를 
 1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며,
 runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 에러로 종료한다.
 위 표의 cold-path 전용 명령은 이 확인을 DB를 고치기 전에 한 번만 한다(알려진 한계).
-확인 뒤 서버가 기동해 그 전의 계좌 정보를 읽었으면, 서버가 그 계좌를 정지할 때(전체 정지 포함) 삭제한 계좌가 DB에 되돌아오고 기동 때의 설정 이관(`broker.is_paper`)이 그 계좌를 고칠 때 재설정한 자격 증명이 되돌아갈 수 있다 — 서버 기동과 겹쳤으면 서버를 멈추고 `ante account list`로 삭제를 확인하고, 자격 증명은 다시 재설정한다.
+확인 뒤 서버가 기동해 그 전의 계좌 정보를 읽었으면, 기동 때의 설정 이관(`broker.is_paper`)이 그 계좌를 고칠 때 재설정한 자격 증명이 되돌아갈 수 있다 — 서버 기동과 겹쳤으면 서버를 멈추고 `ante account list`로 삭제를 확인하고, 자격 증명은 다시 재설정한다.
 `ante account delete`는 IPC 런타임 커맨드가 아니다. cold-path CLI에서 직접
 `AccountService.delete()`를 호출하며, 해당 계좌에 활성(non-deleted) 봇이 남아 있으면
 삭제는 `AccountHasActiveBotsError`로 차단된다(orphan bot 무결성).

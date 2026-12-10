@@ -629,7 +629,8 @@ class AccountService:
 
         try:
             await self._db.execute(
-                "UPDATE accounts SET status=?, updated_at=? WHERE account_id=?",
+                "UPDATE accounts SET status=?, updated_at=? "
+                "WHERE account_id=? AND status != 'deleted'",
                 (status, account.updated_at.isoformat(), account_id),
             )
         except Exception as exc:
@@ -669,6 +670,7 @@ class AccountService:
             self._unpersisted_suspensions.add(account_id)
             raise
         self._unpersisted_suspensions.discard(account_id)
+        deleted_in_db = await self._is_deleted_in_db(account_id)
 
         await self._eventbus.publish(
             AccountSuspendedEvent(
@@ -677,6 +679,15 @@ class AccountService:
                 suspended_by=suspended_by,
             )
         )
+        if deleted_in_db:
+            logger.warning(
+                "계좌 정지: DB에서 삭제된 계좌라 상태를 기록하지 않음: %s",
+                account_id,
+            )
+            raise AccountDeletedException(
+                f"계좌 '{account_id}'의 정지는 적용했지만 DB에서 삭제된 계좌라 "
+                "상태를 기록하지 않았습니다."
+            )
         await self._eventbus.publish(
             NotificationEvent(
                 level="critical",
@@ -718,12 +729,18 @@ class AccountService:
 
         try:
             await self._db.execute(
-                "UPDATE accounts SET status=?, updated_at=? WHERE account_id=?",
+                "UPDATE accounts SET status=?, updated_at=? "
+                "WHERE account_id=? AND status != 'deleted'",
                 (status, account.updated_at.isoformat(), account_id),
             )
         except BaseException:
             _restore_status(account, previous_status, previous_updated_at)
             raise
+        if await self._is_deleted_in_db(account_id):
+            _restore_status(account, previous_status, previous_updated_at)
+            raise AccountDeletedException(
+                f"삭제된 계좌는 활성화할 수 없습니다: '{account_id}'"
+            )
         self._unpersisted_suspensions.discard(account_id)
 
         from ante.eventbus.events import AccountActivatedEvent, NotificationEvent
@@ -744,6 +761,21 @@ class AccountService:
         )
 
         logger.info("계좌 활성화: %s (요청자: %s)", account_id, activated_by)
+
+    async def _is_deleted_in_db(self, account_id: str) -> bool:
+        """DB의 그 계좌가 삭제 상태인지. 확인이 실패하면 삭제가 아닌 것으로 본다."""
+        try:
+            row = await self._db.fetch_one(
+                "SELECT status FROM accounts WHERE account_id = ?", (account_id,)
+            )
+        except Exception:
+            logger.warning(
+                "계좌 %s의 삭제 여부를 확인하지 못해 삭제가 아닌 것으로 본다",
+                account_id,
+                exc_info=True,
+            )
+            return False
+        return row is not None and row["status"] == AccountStatus.DELETED
 
     async def delete(self, account_id: str, deleted_by: str) -> None:
         """소프트 딜리트 (status -> DELETED). cold-path 전용."""
@@ -843,6 +875,8 @@ class AccountService:
             ):
                 try:
                     await self.suspend(account_id, reason, suspended_by)
+                except AccountDeletedException:
+                    continue
                 except Exception:
                     logger.exception("전체 계좌 정지 중 계좌 정지 실패: %s", account_id)
                     failed.append(account_id)
@@ -889,6 +923,8 @@ class AccountService:
             if account.status == AccountStatus.SUSPENDED:
                 try:
                     await self.activate(account_id, activated_by)
+                except AccountDeletedException:
+                    continue
                 except Exception as exc:
                     logger.exception(
                         "전체 계좌 활성화 중 계좌 활성화 실패: %s", account_id

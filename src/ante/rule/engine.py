@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any, TypeGuard
 
+from ante.account.errors import AccountDeletedException
 from ante.core import clock
 from ante.core.market_data_vocab import is_krx_symbol
 from ante.core.price import (
@@ -1460,11 +1461,18 @@ class RuleEngine:
                 )
             elif action == RuleAction.HALT_ACCOUNT:
                 if self._account_service is not None:
-                    await self._account_service.suspend(
-                        self._account_id,
-                        reason="Critical rule violation",
-                        suspended_by="rule_engine",
-                    )
+                    try:
+                        await self._account_service.suspend(
+                            self._account_id,
+                            reason="Critical rule violation",
+                            suspended_by="rule_engine",
+                        )
+                    except AccountDeletedException as exc:
+                        logger.warning(
+                            "HALT_ACCOUNT: 삭제된 계좌라 건너뛴다: %s (%s)",
+                            self._account_id,
+                            exc,
+                        )
                 else:
                     logger.warning(
                         "HALT_ACCOUNT 액션이지만 AccountService가 없어 실행 불가: %s",
