@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
+import click
 import pytest
-from click.testing import CliRunner
 
 from ante.cli.main import cli
 from ante.config.dynamic import StoredValue
@@ -295,12 +295,14 @@ def test_param_wins_over_params_json_for_the_same_key(tmp_path: Path) -> None:
     assert item["name"] == "개별"
 
 
-def test_help_of_both_param_options_says_omitted_keys_are_kept(tmp_path: Path) -> None:
-    args = ["--config-dir", str(tmp_path), "rule", "update", "--help"]
-    output = CliRunner().invoke(cli, args, env={"ANTE_MEMBER_TOKEN": ""})
-    assert output.exit_code == 0, output.output
-    text = " ".join(output.output.split())
+def test_help_of_both_param_options_says_omitted_keys_are_kept() -> None:
+    update = cli.commands["rule"].commands["update"]
+    helps = {
+        opt: param.help
+        for param in update.params
+        if isinstance(param, click.Option)
+        for opt in param.opts
+    }
     note = "생략한 key는 저장된 값을 유지"
-    for option in ("--param TEXT", "--params-json TEXT"):
-        help_text = text.split(option, 1)[1].split(" --", 1)[0]
-        assert note in help_text, option
+    for option in ("--param", "--params-json"):
+        assert note in (helps[option] or ""), option

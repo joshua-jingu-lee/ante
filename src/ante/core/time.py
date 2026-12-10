@@ -80,7 +80,7 @@ def default_order_history_range(now: datetime) -> tuple[date, date]:
 
 
 def business_date_kst(when: datetime | None = None) -> str:
-    """KST 기준 영업일 ``YYYYMMDD`` (KIS ord_dt 매칭용).
+    """KST 기준 달력 날짜 ``YYYYMMDD`` (KIS ord_dt 매칭용).
 
     주말·휴일을 거르지 않는 KST 달력 날짜다.
     """

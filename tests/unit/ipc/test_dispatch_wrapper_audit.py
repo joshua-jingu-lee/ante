@@ -922,8 +922,9 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
 ) -> None:
     """Refs #2110 (audit.md §CLI/IPC 기록 대상): ``bot.create`` 자동 audit 발화.
 
-    resource 는 **생성 결과** ``bot.bot_id`` 를 쓴다 — 요청 args 의 ``bot_id``
-    와 다르더라도 result 의 bot_id 로 audit 한다.
+    resource 는 **생성 결과** ``bot.bot_id`` 를 쓴다. 실제 봇 관리자는 요청의
+    ``bot_id`` 로 봇을 만들므로 둘은 같다 — 여기서는 audit 이 어느 값을 쓰는지
+    가리려고 가짜가 요청과 다른 ID 를 돌려준다.
     """
     from ante.ipc.registry import register_all_handlers
 
@@ -960,7 +961,7 @@ async def test_bot_create_audit_action_fires_with_result_bot_id(
                         "account_id": "acc1",
                         "strategy_id": "s1",
                         "name": "test",
-                        # 요청 bot_id 는 결과와 다르다 — resource 는 result bot_id.
+                        # 가짜가 요청과 다른 ID 를 돌려준다 — 어느 값을 쓰는지 가린다.
                         "bot_id": "bot-requested-1",
                     },
                     "actor": "alice",
