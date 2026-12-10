@@ -35,6 +35,7 @@ from ante.broker.exceptions import (
     TokenRateLimitError,
 )
 from ante.broker.fill_scheduler import business_date_kst
+from ante.broker.kis_response import KISResponse, text_or_empty
 from ante.broker.models import CommissionInfo
 from ante.core import clock
 from ante.core.time import default_order_history_range
@@ -233,11 +234,6 @@ def _parse_finite_amount(value: Any) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return amount if math.isfinite(amount) else None
-
-
-def _msg_code(value: object) -> str:
-    """응답의 코드·메시지 필드가 문자열이면 그 값, 아니면 빈 문자열."""
-    return value if isinstance(value, str) else ""
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -552,7 +548,9 @@ class KISBaseAdapter(BrokerAdapter):
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
         code = ""
         if isinstance(body, dict):
-            code = _msg_code(body.get("msg_cd")) or _msg_code(body.get("error_code"))
+            code = text_or_empty(body.get("msg_cd")) or text_or_empty(
+                body.get("error_code")
+            )
 
         if code == TOKEN_RATE_LIMIT_MSG_CODE:
             _raise_token_rate_limit(self.app_key)
@@ -618,25 +616,19 @@ class KISBaseAdapter(BrokerAdapter):
             retryable = is_retryable_http_status(response.status)
             msg_cd = ""
             payload: Any = None
+            resp: KISResponse | None = None
             try:
                 text = await response.text(errors="replace")
                 if isinstance(text, bytes):
                     text = text.decode("utf-8", errors="replace")
                 payload = json.loads(text) if text else {}
-                if isinstance(payload, dict) and payload.get("rt_cd", "") not in (
-                    "",
-                    "0",
-                ):
-                    raw_cd = payload.get("msg_cd", "")
-                    msg_cd = _msg_code(raw_cd)
-                    if not isinstance(raw_cd, str) and (
-                        str(raw_cd) in _REGISTERED_MSG_CODES
-                    ):
-                        msg_cd = str(raw_cd)
+                resp = KISResponse.from_payload(payload)
+                if resp is not None and resp.is_http_rejection:
+                    msg_cd = resp.http_error_code(_REGISTERED_MSG_CODES)
             except (ValueError, TypeError, RecursionError, LookupError):
                 payload = None
-            if msg_cd:
-                msg1 = _msg_code(payload.get("msg1")).strip()
+            if msg_cd and resp is not None:
+                msg1 = resp.message
                 if not msg1:
                     msg1 = get_error_message(msg_cd)
                 if msg_cd in PERMANENT_MSG_CODES:
@@ -665,25 +657,24 @@ class KISBaseAdapter(BrokerAdapter):
             decoded = False
         if not decoded:
             raise json.JSONDecodeError("응답 본문을 디코드하지 못했다", "", 0)
-        if not isinstance(result, dict):
+        parsed = KISResponse.from_payload(result)
+        if parsed is None:
             raise json.JSONDecodeError("응답 본문이 JSON 객체가 아니다", "", 0)
-        rt_cd = result.get("rt_cd", "")
-        if rt_cd != "0":
-            raw_cd = result.get("msg_cd", "")
-            msg_cd = _msg_code(raw_cd)
-            msg1 = _msg_code(result.get("msg1")).strip()
+        if parsed.rt_cd != "0":
+            msg_cd = parsed.code
+            msg1 = parsed.message
             if not msg1:
                 msg1 = get_error_message(msg_cd)
-            retryable = isinstance(raw_cd, str) and is_retryable_msg_code(msg_cd)
+            retryable = parsed.msg_cd_is_text and is_retryable_msg_code(msg_cd)
             error = APIError(
                 f"KIS API Error [{msg_cd}]: {msg1}",
                 error_code=msg_cd,
                 retryable=retryable,
             )
-            if result.get("rt_cd") in (None, ""):
+            if parsed.rt_cd in (None, ""):
                 setattr(error, _RT_CD_MISSING_ATTR, True)
             raise error
-        return result
+        return parsed.body
 
     async def _request(
         self,
