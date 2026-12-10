@@ -2,7 +2,7 @@
 
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/gateway/` 를 참조하세요.
 
-> 참조: [architecture.md](../../architecture/README.md) API 관리, [broker-adapter.md](../broker-adapter/broker-adapter.md) BrokerAdapter 인터페이스, [account.md](../account/account.md) Account 모델
+> 참조: [architecture.md](../../architecture/README.md) API 관리, [broker-adapter/README.md](../broker-adapter/README.md) BrokerAdapter 인터페이스, [account/README.md](../account/README.md) Account 모델
 
 ## 개요
 

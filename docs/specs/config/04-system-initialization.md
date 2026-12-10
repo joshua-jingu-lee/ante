@@ -1,6 +1,6 @@
 # Config 모듈 세부 설계 - 시스템 초기화 순서에서의 위치
 
-> 인덱스: [README.md](README.md) | 호환 문서: [config.md](config.md)
+> 인덱스: [README.md](README.md)
 
 # 시스템 초기화 순서에서의 위치
 

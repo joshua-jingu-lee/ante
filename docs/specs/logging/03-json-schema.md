@@ -1,6 +1,6 @@
 # Logging 세부 설계 - JSON 로그 스키마
 
-> 인덱스: [README.md](README.md) | 호환 문서: [logging.md](logging.md)
+> 인덱스: [README.md](README.md)
 
 # JSON 로그 스키마
 

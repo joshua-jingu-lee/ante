@@ -1,6 +1,6 @@
 # Account 모듈 세부 설계 - 데이터베이스 스키마
 
-> 인덱스: [README.md](README.md) | 호환 문서: [account.md](account.md)
+> 인덱스: [README.md](README.md)
 
 # 데이터베이스 스키마
 

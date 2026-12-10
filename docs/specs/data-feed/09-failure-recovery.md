@@ -1,6 +1,6 @@
 # DataFeed 모듈 세부 설계 - 장애 대응
 
-> 인덱스: [README.md](README.md) | 호환 문서: [data-feed.md](data-feed.md)
+> 인덱스: [README.md](README.md)
 
 # 장애 대응
 

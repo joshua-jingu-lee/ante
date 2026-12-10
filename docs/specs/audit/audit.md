@@ -2,7 +2,7 @@
 
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/audit/` 를 참조하세요.
 
-> 참조: [architecture.md](../../architecture/README.md) 감사 로그, [member.md](../member/member.md) 멤버 인증
+> 참조: [architecture.md](../../architecture/README.md) 감사 로그, [member/README.md](../member/README.md) 멤버 인증
 
 ## 개요
 

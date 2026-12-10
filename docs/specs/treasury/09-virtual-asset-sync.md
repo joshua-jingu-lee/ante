@@ -1,6 +1,6 @@
 # Treasury 모듈 세부 설계 - Virtual 모드 자산 평가 동기화 배경 (D-TRS-01)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [treasury.md](treasury.md)
+> 인덱스: [README.md](README.md)
 
 # Virtual 모드 자산 평가 동기화 배경 (D-TRS-01)
 
