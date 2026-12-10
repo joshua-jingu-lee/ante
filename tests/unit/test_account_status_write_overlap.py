@@ -369,3 +369,89 @@ async def test_plain_paths_without_overlap_are_unchanged(world: _World) -> None:
         f"계좌 `acc-a` 재활성(ACTIVE)\n실행: `{ACTOR}`",
     )
     assert len(events) == 4 + 6 + 6
+
+
+def _fail_status_read(service: AccountService) -> list[str]:
+    failed: list[str] = []
+    fetch_one = service._db.fetch_one
+
+    async def failing_fetch_one(sql: str, params: tuple[Any, ...] = ()) -> Any:
+        if sql == STATUS_SQL:
+            failed.append(str(params[0]))
+            raise RuntimeError("read failed")
+        return await fetch_one(sql, params)
+
+    service._db.fetch_one = failing_fetch_one  # type: ignore[method-assign]
+    return failed
+
+
+async def test_suspend_when_status_read_fails_follows_plain_path(
+    world: _World,
+) -> None:
+    failed = _fail_status_read(world.server)
+
+    await world.server.suspend("acc-a", REASON, ACTOR)
+
+    assert failed == ["acc-a"]
+    assert world.bus.summary() == [
+        ("suspended", "acc-a", REASON),
+        (
+            "notify",
+            "거래 상태 변경 (킬 스위치)",
+            f"계좌 `acc-a` 정지(SUSPENDED)\n사유: {REASON}\n실행: `{ACTOR}`",
+        ),
+    ]
+    memory = world.server.get_sync("acc-a")
+    assert memory is not None
+    assert memory.status == AccountStatus.SUSPENDED
+    assert await _db_status(world.cmd_db, "acc-a") == "suspended"
+    assert not world.server.has_unpersisted_suspensions()
+
+
+async def test_suspend_all_when_status_read_fails_follows_plain_path(
+    world: _World,
+) -> None:
+    failed = _fail_status_read(world.server)
+
+    results = await world.server.suspend_all(REASON, ACTOR)
+
+    assert failed == ["acc-a", "acc-b", "acc-c"]
+    assert results == [
+        {
+            "account_id": a,
+            "previous_status": "active",
+            "status": "suspended",
+            "changed": True,
+        }
+        for a in ("acc-a", "acc-b", "acc-c")
+    ]
+    for account_id in ("acc-a", "acc-b", "acc-c"):
+        assert await _db_status(world.cmd_db, account_id) == "suspended"
+    suspended = [e[1] for e in world.bus.summary() if e[0] == "suspended"]
+    assert suspended == ["acc-a", "acc-b", "acc-c"]
+    assert not world.server.has_unpersisted_suspensions()
+
+
+async def test_activate_when_status_read_fails_follows_plain_path(
+    world: _World,
+) -> None:
+    await world.server.suspend("acc-a", REASON, ACTOR)
+    world.bus.events.clear()
+    failed = _fail_status_read(world.server)
+
+    await world.server.activate("acc-a", ACTOR)
+
+    assert failed == ["acc-a"]
+    assert world.bus.summary() == [
+        ("activated", "acc-a", ACTOR),
+        (
+            "notify",
+            "거래 상태 변경 (킬 스위치 해제)",
+            f"계좌 `acc-a` 재활성(ACTIVE)\n실행: `{ACTOR}`",
+        ),
+    ]
+    memory = world.server.get_sync("acc-a")
+    assert memory is not None
+    assert memory.status == AccountStatus.ACTIVE
+    assert await _db_status(world.cmd_db, "acc-a") == "active"
+    assert not world.server.has_unpersisted_suspensions()
