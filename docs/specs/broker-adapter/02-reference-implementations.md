@@ -9,7 +9,7 @@
 - REST API + 웹소켓 실시간 데이터
 - OAuth2 인증 (접근 토큰 24시간 유효)
 - 종목코드 표준화 (6자리)
-- rate limit: 어댑터는 60초 창에 실전 20회·모의 5회로 센다([07](07-kis-base-adapter.md) 「KIS API 특성 요약」)
+- rate limit: 어댑터는 1.15초 창에 실전 3회·모의 1회로 센다([07](07-kis-base-adapter.md) 「KIS API 특성 요약」)
 
 ### FreqTrade의 거래소 추상화
 
