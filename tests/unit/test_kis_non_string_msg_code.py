@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import ante.broker.kis as kis_module
 from ante.broker.exceptions import APIError, AuthenticationError, TokenRateLimitError
 from tests.unit.test_kis_undecodable_body import (
     BUY_TR,
@@ -34,20 +35,20 @@ NUM = 349434943494
 _ABSENT = object()
 
 _NON_STRING: list[tuple[str, Any]] = [
-    ("null", None),
-    ("int", NUM),
-    ("zero", 0),
-    ("float", 1.5),
-    ("true", True),
-    ("false", False),
-    ("list", [MARKER]),
-    ("dict", {"k": MARKER}),
-    ("nested", [[MARKER, NUM]]),
-    ("float_like_registered", 40910000.0),
+    ("non_string_1", None),
+    ("non_string_2", NUM),
+    ("non_string_3", 0),
+    ("non_string_4", 1.5),
+    ("non_string_5", True),
+    ("non_string_6", False),
+    ("non_string_7", [MARKER]),
+    ("non_string_8", {"k": MARKER}),
+    ("non_string_9", [[MARKER, NUM]]),
+    ("non_string_10", 40910000.0),
 ]
 _REGISTERED_LIKE: list[tuple[str, Any, str]] = [
-    ("int_registered", 40910000, "40910000"),
-    ("int_registered_other", 40580000, "40580000"),
+    ("registered_like_1", 40910000, "40910000"),
+    ("registered_like_2", 40580000, "40580000"),
 ]
 _TRS = {"buy": BUY_TR, "sell": SELL_TR, "cancel": CANCEL_TR, "query": QUERY_TR}
 _NEW_ORDER = {BUY_TR, SELL_TR}
@@ -200,7 +201,7 @@ class TestTokenError:
             {"error_code": {"k": MARKER}},
             {"msg_cd": None, "error_code": [MARKER, NUM]},
         ],
-        ids=["msg_cd_list", "msg_cd_number", "error_code_dict", "both"],
+        ids=["token_1", "token_2", "token_3", "token_4"],
     )
     async def test_value_not_in_error_code(
         self, body: dict[str, Any], _log: pytest.LogCaptureFixture
@@ -222,3 +223,18 @@ class TestTokenError:
     ) -> None:
         got = await _token(500, json.dumps({key: "EGW00133"}).encode(), JSON_CT)
         assert type(got.exc) is TokenRateLimitError
+
+    @pytest.mark.parametrize(
+        "code",
+        [value for _, value in _NON_STRING] + [""],
+        ids=[vid for vid, _ in _NON_STRING] + ["control_empty"],
+    )
+    async def test_next_key_rate_limit_code_records_cooldown(self, code: Any) -> None:
+        assert kis_module._token_cooldowns == {}
+        body = {"msg_cd": code, "error_code": "EGW00133"}
+        got = await _token(500, json.dumps(body).encode(), JSON_CT)
+        assert type(got.exc) is TokenRateLimitError
+        assert got.exc.error_code == "EGW00133"
+        assert got.exc.cooldown_until is not None
+        assert set(kis_module._token_cooldowns) == {"TESTAPPKEYFAKE3415"}
+        assert got.sends == 1
