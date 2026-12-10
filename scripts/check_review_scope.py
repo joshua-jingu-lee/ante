@@ -43,7 +43,13 @@ file at the repository root. A regular file mode is ``100644`` or ``100755``.
   ``check_prose_budget.py`` (loaded by file path next to this script), and the
   head count not above base. The prose baseline is checked before the rename
   and doc path rules, so it is never ``doc``: adding, deleting, renaming it
-  (from or to its path) or changing its mode is ``review``.
+  (from or to its path) or changing its mode is ``review``. Also
+  ``scripts/spec_word_baseline.json`` (the spec word baseline) modified with
+  the same regular file mode before and after, both sides decoding as UTF-8
+  and passing ``parse_baseline`` of ``check_spec_word_budget.py`` (loaded by
+  file path next to this script), and every head key present in base with a
+  value not above base. Equal values qualify. A key removed in head is a
+  decrease. A head key missing from base is ``review``.
 - ``review``: anything else, including copies, type changes, symlinks,
   submodules and any rename outside doc paths.
 
@@ -55,6 +61,9 @@ A doc change that changes a block's language and lowers the spec code block
 baseline skips. The prose baseline guards only the line count of the files
 ``check_prose_budget.py`` measures: rewriting them at the same line count, or
 moving or writing prose in other doc paths, is ``doc`` (target set: #2809).
+The spec word baseline compares word counts only: rewriting at the same count
+within a key, or moving words out of ``docs/specs`` or into a file whose name
+starts with ``.`` and lowering the baseline, is ``doc``/``baseline-lowered``.
 
 Exit 0: every changed file is ``doc``, ``ast-identical`` or
 ``baseline-lowered``.
@@ -92,6 +101,8 @@ SPEC_BASELINE_PATH = "scripts/spec_code_block_baseline.json"
 CHECK_SPEC_BLOCKS_PATH = Path(__file__).with_name("check_spec_code_blocks.py")
 PROSE_BASELINE_PATH = ".agent/prose-baseline.txt"
 CHECK_PROSE_BUDGET_PATH = Path(__file__).with_name("check_prose_budget.py")
+SPEC_WORD_BASELINE_PATH = "scripts/spec_word_baseline.json"
+CHECK_SPEC_WORD_BUDGET_PATH = Path(__file__).with_name("check_spec_word_budget.py")
 
 
 class ScopeError(RuntimeError):
@@ -235,7 +246,8 @@ def classify_without_content(change: Change) -> str | None:
         change.status == "M"
         and (
             (change.path.startswith("src/") and change.path.endswith(".py"))
-            or change.path in (COMMENT_BASELINE_PATH, SPEC_BASELINE_PATH)
+            or change.path
+            in (COMMENT_BASELINE_PATH, SPEC_BASELINE_PATH, SPEC_WORD_BASELINE_PATH)
         )
         and change.old_mode == change.new_mode
         and change.new_mode in REGULAR_MODES
@@ -272,6 +284,10 @@ def _load_spec_baseline_parser() -> Callable[[str], Any]:
 
 def _load_prose_baseline_parser() -> Callable[[str], Any]:
     return _load_parser("_check_review_scope_prose", CHECK_PROSE_BUDGET_PATH)
+
+
+def _load_spec_word_baseline_parser() -> Callable[[str], Any]:
+    return _load_parser("_check_review_scope_spec_words", CHECK_SPEC_WORD_BUDGET_PATH)
 
 
 def _load_docstring_spans() -> Callable[[ast.AST], Any]:
@@ -342,6 +358,21 @@ def prose_baseline_lowered(old: bytes, new: bytes) -> bool:
         return False
 
 
+def spec_word_baseline_lowered(old: bytes, new: bytes) -> bool:
+    """True when both spec word baselines are valid and no head value exceeds base."""
+    try:
+        parse = _load_spec_word_baseline_parser()
+        before = parse(old.decode("utf-8"))
+        after = parse(new.decode("utf-8"))
+        return bool(
+            isinstance(before, dict)
+            and isinstance(after, dict)
+            and _not_above(after, before)
+        )
+    except (Exception, SystemExit):
+        return False
+
+
 def classify(change: Change) -> str:
     decided = classify_without_content(change)
     if decided is not None:
@@ -354,6 +385,8 @@ def classify(change: Change) -> str:
         return BASELINE_LOWERED if spec_baseline_lowered(old, new) else REVIEW
     if change.path == PROSE_BASELINE_PATH:
         return BASELINE_LOWERED if prose_baseline_lowered(old, new) else REVIEW
+    if change.path == SPEC_WORD_BASELINE_PATH:
+        return BASELINE_LOWERED if spec_word_baseline_lowered(old, new) else REVIEW
     if ast_identical_without_docstrings(old, new) and docstring_lines_not_grown(
         old, new
     ):
