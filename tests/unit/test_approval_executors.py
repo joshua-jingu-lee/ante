@@ -827,6 +827,8 @@ _BAD_BUDGET_EXEC = [
     {"bot_id": "", "amount": 100},
     {"bot_id": 123, "amount": 100},
     {"bot_id": None, "amount": 100},
+    {"bot_id": 1, "amount": 1_000, "current": 0},
+    {"bot_id": "bot-1", "amount": -1, "current": 0},
 ]
 _BAD_BUDGET_CURRENT = [
     {"bot_id": "bot-1", "amount": 100, "current": "abc"},

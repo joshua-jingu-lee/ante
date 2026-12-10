@@ -1121,11 +1121,21 @@ class TestBudgetValidator:
         ("params", "expected"),
         [
             (
-                {"amount": 1000.0, "current": 0, "account_id": "acc-a"},
+                {
+                    "bot_id": "b-1",
+                    "amount": 1000.0,
+                    "current": 0,
+                    "account_id": "acc-a",
+                },
                 [("pass", "", "system:treasury")],
             ),
             (
-                {"amount": 1001.0, "current": 0, "account_id": "acc-a"},
+                {
+                    "bot_id": "b-1",
+                    "amount": 1001.0,
+                    "current": 0,
+                    "account_id": "acc-a",
+                },
                 [
                     (
                         "warn",
@@ -1135,12 +1145,24 @@ class TestBudgetValidator:
                 ],
             ),
             (
-                {"amount": 100.0, "current": 5000.0, "account_id": "acc-a"},
+                {
+                    "bot_id": "b-1",
+                    "amount": 100.0,
+                    "current": 5000.0,
+                    "account_id": "acc-a",
+                },
                 [("pass", "", "system:treasury")],
             ),
             (
-                {"account_id": "acc-a"},
-                [("pass", "", "system:treasury")],
+                {"bot_id": "b-1", "account_id": "acc-a"},
+                [
+                    (
+                        "fail",
+                        "budget_change params.amount는 "
+                        "불리언이 아닌 0 이상의 유한한 숫자여야 합니다",
+                        "system:treasury",
+                    )
+                ],
             ),
         ],
     )
@@ -1242,7 +1264,9 @@ class TestLateBinding:
             env.log, {"acc-a": _Treasury(env.log, unallocated=5.0)}
         )
         assert await _validate(
-            env, "budget_change", {"amount": 6.0, "account_id": "acc-a"}
+            env,
+            "budget_change",
+            {"bot_id": "b-1", "amount": 6.0, "account_id": "acc-a"},
         ) == [("warn", "미할당 잔액(5원) < 증액분(6원)", "system:treasury")]
 
 
