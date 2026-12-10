@@ -139,7 +139,7 @@ class _Harness:
         breaker.record_failure = _record_failure  # type: ignore[method-assign]
 
     def fill_window(self) -> None:
-        self.adapter._rate_limit_per_minute = 1
+        self.adapter._rate_limit_per_window = 1
         self.adapter._request_times.append(clock.monotonic())
 
     def tokens(self) -> list[str]:
@@ -154,13 +154,13 @@ class TestTokenFreshAtSend:
     async def test_rate_limit_wait_past_margin_reissues_before_send(
         self, fake_clock: _Clock, slept: list[float]
     ) -> None:
-        """60초 대기 한 번으로 만료 여유를 넘으면 보내기 직전에 재발급한다."""
-        h = _Harness(expires_in=timedelta(minutes=5, seconds=10))
+        """창의 대기 한 번으로 만료 여유를 넘으면 보내기 직전에 재발급한다."""
+        h = _Harness(expires_in=timedelta(minutes=5, seconds=1))
         h.fill_window()
 
         await h.adapter._request_with_cont("GET", _URL, _QUERY_TR_ID)
 
-        assert slept == [60.0]
+        assert slept == pytest.approx([1.15], abs=1e-9)
         assert h.tokens() == [f"Bearer {_NEW_TOKEN}"]
         assert h.issued == 1
 
@@ -207,7 +207,7 @@ class TestTokenFreshAtSend:
 
         await h.adapter._request_with_cont("GET", _URL, _QUERY_TR_ID)
 
-        assert slept == [60.0, 30.0]
+        assert slept == pytest.approx([1.15, 30.0], abs=1e-9)
         assert h.issued == 0
         assert h.tokens() == [f"Bearer {_OLD_TOKEN}"] * 2
         assert h.sent_headers[0] == h.sent_headers[1]

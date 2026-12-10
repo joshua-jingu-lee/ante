@@ -170,7 +170,7 @@ external_*      = 0
 **매수가능액 동기화 규약 / write-path (#2384)**: Live 모드 잔고 동기화(`_do_sync`)는 `purchasable_amount`를 다음 단일 write-path로 갱신한다.
 
 1. `get_account_balance()`를 호출하고 그 결과를 `sync_balance()`로 반영한다. `get_account_balance()` 반환 dict에는 `purchasable_amount` 키가 더 이상 없으므로(#2384, broker-adapter 참조), `sync_balance()`는 `purchasable_amount`를 **읽지 않는다**(기존 stale-fallback `balance_data.get('purchasable_amount', self._purchasable_amount)` 라인 제거).
-2. 이어서 계좌 대표 매수가능액 산출을 위해 `BrokerAdapter.get_buyable(대표 종목, 시장가)`를 **cycle당 1회만** 호출하고, 그 `order_buyable_amount`를 `self._purchasable_amount`에 **단일 주입**한다(`BalanceSyncedEvent` 발행 전). 종목별 N회 조회·종목별 수량 소비는 하지 않는다(모의 5req/min rate-limit 안전; 시장가 probe의 수량 필드는 계좌수준 의미 없음).
+2. 이어서 계좌 대표 매수가능액 산출을 위해 `BrokerAdapter.get_buyable(대표 종목, 시장가)`를 **cycle당 1회만** 호출하고, 그 `order_buyable_amount`를 `self._purchasable_amount`에 **단일 주입**한다(`BalanceSyncedEvent` 발행 전). 종목별 N회 조회·종목별 수량 소비는 하지 않는다(모의 rate-limit 안전; 시장가 probe의 수량 필드는 계좌수준 의미 없음).
 3. `get_positions()` 등 나머지 동기화 단계는 기존과 동일하다.
 
 Virtual 모드(`_do_sync_virtual`)는 브로커 호출이 없으므로 `purchasable_amount`는 직전 동기화 값/0을 유지한다(get_buyable 미호출). 본 규약은 **구현 #2384 merge 후 실행 가능**하다.

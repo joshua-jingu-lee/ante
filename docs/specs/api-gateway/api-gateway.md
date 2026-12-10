@@ -13,7 +13,7 @@ API 호출을 최적화하고 안정적인 거래 실행을 보장한다.
 Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService를 통해 계좌별 BrokerAdapter를 라우팅**한다. 모든 주문·조회 요청은 `account_id`를 기반으로 올바른 브로커 인스턴스를 선택한다.
 
 **주요 기능**:
-- **Rate Limiter**: 계좌마다 하나의 공통 상한(기본 60초 창에 20회, 증권사·실전·모의를 가리지 않는다). 증권사별 한도는 브로커 어댑터가 따로 지킨다([07](../broker-adapter/07-kis-base-adapter.md))
+- **Rate Limiter**: 계좌마다 하나의 공통 상한(기본 1초 창에 3회, 증권사·실전·모의를 가리지 않는다). 증권사별 한도는 브로커 어댑터가 따로 지킨다([07](../broker-adapter/07-kis-base-adapter.md))
 - **Response Cache**: 계좌별 네임스페이스로 동일 데이터 요청 중복 호출 방지 (시세 데이터 등)
 - 주문과 조회는 계좌의 한도 앞에서 도착 순으로 같은 줄을 선다(우선순위 없음)
 - **계좌별 라우팅**: `account_id` 기반 BrokerAdapter 선택
@@ -120,7 +120,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 **생성자 파라미터**:
 - `account_service: AccountService` — 계좌 서비스 (계좌별 BrokerAdapter 조회)
 - `eventbus: EventBus` — 이벤트 버스
-- `rate_config: RateLimitConfig | None` — rate limit 설정 (기본: max_requests=20, window_seconds=60). 모든 계좌에 같이 쓴다
+- `rate_config: RateLimitConfig | None` — rate limit 설정 (기본: max_requests=3, window_seconds=1). 모든 계좌에 같이 쓴다
 - `stop_order_manager: Any | None` — 스탑 주문 매니저 (선택)
 
 **브로커 라우팅**:

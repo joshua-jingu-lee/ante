@@ -1,6 +1,7 @@
 """KIS 어댑터는 표에 없는 order_type을 전송 전에 거부한다 (#3082).
 
 인증·요청 한도 메서드를 가짜로 바꾸지 않고, 가짜 세션이 받은 전송 수로 센다.
+요청이 둘인 대조군만 한도 대기를 뺀다.
 실제 외부 API는 부르지 않는다.
 """
 
@@ -96,6 +97,11 @@ async def test_get_buyable_rejects_unknown_type_before_price_lookup(
 async def test_get_buyable_market_still_sends_price_then_psbl() -> None:
     """대조군: 시장가 매수가능 조회는 토큰·현재가·매수가능 순으로 보낸다."""
     adapter, session = _make(is_paper=True)
+
+    async def _noop() -> None:
+        return None
+
+    adapter._rate_limit_wait = _noop  # type: ignore[method-assign]
 
     await adapter.get_buyable("005930")
 
