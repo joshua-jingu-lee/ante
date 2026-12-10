@@ -31,7 +31,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 |----------|----------|--------|------|
 | `connect()` | — | `None` | API 연결 및 인증 |
 | `disconnect()` | — | `None` | 연결 해제 |
-| `get_account_balance()` | — | `Dict[str, float]` | 계좌 잔고 조회 (현금 + 주식 평가금액). KIS 반환 키: `cash`(예수금총금액 — 결제 기준), `cash_d2`(D+2 예수금 — 아래 「`cash_d2` 키」), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`(예수금 대용가능금액=대용증권 평가 기반). **`purchasable_amount`(주문가능액)는 종목 컨텍스트가 필요해 이 메서드가 산출하지 않으며 반환 dict에 포함하지 않는다 — `get_buyable()` 참조** (#2384) |
+| `get_account_balance()` | — | `Dict[str, float]` | 계좌 잔고 조회 (현금 + 주식 평가금액). KIS 반환 키: `cash`(예수금총금액 — 결제 기준), `cash_d2`(D+2 예수금 — 아래 「`cash_d2` 키」), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`(예수금 대용가능금액=대용증권 평가 기반). **`purchasable_amount`(주문가능액)는 종목 컨텍스트가 필요해 이 메서드가 산출하지 않으며 반환 dict에 포함하지 않는다 — `get_buyable()` 참조** |
 | `get_buyable()` | `symbol: str`, `price: Optional[float] = None`, `order_type: str = 'market'` | `Dict[str, float]` | 매수가능 조회 (KIS `inquire-psbl-order`, `@abstractmethod`). 반환 키: `order_buyable_amount`(미수없는 매수가능금액·**purchasable_amount SSOT**), `max_buyable_amount`, `order_cash`, `order_buyable_qty`, `max_buyable_qty`. **구현 #2384 merge 후 실행 가능** |
 | `get_positions()` | — | `List[Dict]` | 보유 포지션 조회 |
 | `get_current_price()` | `symbol: str` | `float` | 현재가 조회 |

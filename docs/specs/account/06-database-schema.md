@@ -8,7 +8,7 @@
 
 - `accounts.credentials`: JSON, 암호화 저장
 - `accounts.broker_config`: JSON, 브로커 동작 설정
-- `accounts.market_order_reserve_buffer_rate`: 시장가 매수 reserve buffer 비율 (#1333). Account-level Treasury reserve policy. Decimal 정밀도는 Account dataclass / Treasury 내부에서만 유지되고, DB 컬럼은 REAL 로 저장한다.
+- `accounts.market_order_reserve_buffer_rate`: 시장가 매수 reserve buffer 비율. Account-level Treasury reserve policy. Decimal 정밀도는 Account dataclass / Treasury 내부에서만 유지되고, DB 컬럼은 REAL 로 저장한다.
 
 ### Migration: market_order_reserve_buffer_rate (#1333)
 

@@ -193,7 +193,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | `treasury_manager` | TreasuryManager \| None | None | 자금 현황 조회용 (전 계좌) |
 | `account_service` | AccountService \| None | None | 계좌 상태 제어용 |
 | `approval_service` | ApprovalService \| None | None | 결재 승인/거절 처리용 |
-| `instrument_service` | InstrumentService \| None | None | `/stop` 보유종목 종목명 병기용 (#2385) |
+| `instrument_service` | InstrumentService \| None | None | `/stop` 보유종목 종목명 병기용 |
 
 **지원 명령:**
 

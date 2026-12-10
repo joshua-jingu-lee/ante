@@ -35,8 +35,8 @@
 | `get_summary` | — | dict | 자금 현황 요약 (아래 상세 참조) |
 | `sync_balance` | balance_data: dict[str, float] | `None` | 브로커 잔고 데이터로 Treasury 상태 동기화. 실전은 계좌 잔고를 `cash_d2`(D+2 예수금)로 읽고, 없거나 0이면 미할당을 유지한다([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092)) |
 | `start_sync` | broker: BrokerAdapter \| None, position_history: PositionHistory, interval_seconds=300, trading_mode="live", price_resolver=None | `None` | 자산 평가 주기적 동기화 시작. Live는 브로커 기반, Virtual은 Trade DB 기반. 받은 `interval_seconds`를 동기화 시세의 낡음 판정에 쓰도록 보관한다 |
-| `get_synced_price` | symbol: str | tuple[float \| None, str \| None] | 잔고 동기화가 받은 그 종목의 현재가를 동기 조회(인메모리). 신선하면 `(현재가, None)`, 아니면 `(None, 상세)`다. 상세는 `SYNCED_PRICE_MISSING`(`"no synced price"`) 또는 `SYNCED_PRICE_STALE`(`"synced price stale"`)이다 (#3103) |
-| `get_last_sync_coverage` | — | tuple[datetime, frozenset[str]] \| None | 이 프로세스에서 마지막으로 성공한 잔고 동기화의 진입 벽시계 시각(`clock.now(UTC)`)과 그 동기화가 다룬 종목을 동기 조회(인메모리). 성공한 동기화가 없거나, 그 진입에서 `2 × interval_seconds`가 지났거나, 보관한 주기가 불량이면 `None`이다 (#3102) |
+| `get_synced_price` | symbol: str | tuple[float \| None, str \| None] | 잔고 동기화가 받은 그 종목의 현재가를 동기 조회(인메모리). 신선하면 `(현재가, None)`, 아니면 `(None, 상세)`다. 상세는 `SYNCED_PRICE_MISSING`(`"no synced price"`) 또는 `SYNCED_PRICE_STALE`(`"synced price stale"`)이다 |
+| `get_last_sync_coverage` | — | tuple[datetime, frozenset[str]] \| None | 이 프로세스에서 마지막으로 성공한 잔고 동기화의 진입 벽시계 시각(`clock.now(UTC)`)과 그 동기화가 다룬 종목을 동기 조회(인메모리). 성공한 동기화가 없거나, 그 진입에서 `2 × interval_seconds`가 지났거나, 보관한 주기가 불량이면 `None`이다 |
 | `stop_sync` | — | `None` | 잔고 동기화 중지 |
 | `update_commission_rates` | buy_commission_rate: float, sell_commission_rate: float | `None` | 수수료율 재주입. 1.0 런타임 DynamicConfig 경로가 아니며, Account cold-path 재초기화/테스트 보조 경로에서만 사용 |
 | `release_budget` | bot_id: str | float | 봇 예산 전액 환수. 반환값은 그 봇의 `allocated`. 미할당에 더하는 금액은 거래 모드에 따른다(03 「미할당의 산식」) |
@@ -52,9 +52,9 @@
 | `side` | `order_type` / `price` | 등록 시점 동작 | 비고 |
 |--------|------------------------|---------------|------|
 | `buy` | `limit` (price 명시) | `reserve_for_order(...)` 호출 후 `OrderApprovedEvent(reserved_amount>0)` 발행 | `quantity * price * (1 + buy_commission_rate)` 만큼 잠금 (기존 산식). |
-| `buy` | `market` + `price=None` | account-scoped quote resolver 호출 → reserve 산정 후 `OrderApprovedEvent(price=None, reserved_amount>0)` 발행 (#1333) | resolver 가 반환한 현재가에 `market_order_reserve_buffer_rate` 와 `buy_commission_rate` 를 함께 반영해 보수적으로 잠근다. resolved quote 는 `OrderApprovedEvent.price` 에 넣지 않고 reserve estimate 로만 사용한다. resolver 미주입/예외 시 terminal `OrderRejectedEvent(reason="market_buy_quote_unavailable: ...")` 로 종료. |
+| `buy` | `market` + `price=None` | account-scoped quote resolver 호출 → reserve 산정 후 `OrderApprovedEvent(price=None, reserved_amount>0)` 발행 | resolver 가 반환한 현재가에 `market_order_reserve_buffer_rate` 와 `buy_commission_rate` 를 함께 반영해 보수적으로 잠근다. resolved quote 는 `OrderApprovedEvent.price` 에 넣지 않고 reserve estimate 로만 사용한다. resolver 미주입/예외 시 terminal `OrderRejectedEvent(reason="market_buy_quote_unavailable: ...")` 로 종료. |
 | `buy` | `market` (price 명시) | `reserve_for_order(...)` 호출 후 `OrderApprovedEvent(reserved_amount>0)` 발행 | 기존 산식 (`quantity * price * (1 + buy_commission_rate)`). |
-| `buy` | `stop`, `stop_limit` | **자금 잠금 없이** `OrderApprovedEvent(reserved_amount=0.0)` 발행 (#1337) | 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. `price=None` 이어도 거부하지 않는다. **분기 우선순위 1** — market buy quote resolver 분기보다 먼저 평가된다. |
+| `buy` | `stop`, `stop_limit` | **자금 잠금 없이** `OrderApprovedEvent(reserved_amount=0.0)` 발행 | 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. `price=None` 이어도 거부하지 않는다. **분기 우선순위 1** — market buy quote resolver 분기보다 먼저 평가된다. |
 | `sell` | 모든 타입 | 자금 잠금 없이 즉시 `OrderApprovedEvent(reserved_amount=0.0)` | 매도는 보유 포지션 기반이므로 reserve 대상이 아님. |
 
 **같은 `order_id`의 재예약 (#2775)**: `reserve_for_order`는 그 `order_id`의 예약 항목이 남아 있으면 예산·예약 표·DB를 바꾸지 않고 `DuplicateReservationError`(`ValueError`의 하위 클래스)로 거부한다. `_on_order_validated`는 그런 이벤트를 오류 로그만 남기고 승인·거부 이벤트 없이 버린다 — 거부를 내면 같은 id의 살아 있는 첫 주문이 종결되고, 승인을 다시 내면 중복 제출된다. 이미 예약 항목이 있는 id면 계좌 준비성 게이트보다 먼저 버리므로 준비되지 않은 계좌의 거부도 나가지 않는다. 시장가 매수의 기준가 조회를 기다리는 사이 같은 id가 먼저 예약한 경우도 예약 메서드의 거부로 같게 버린다. 유계 한계: 주문이 종결돼 예약 항목이 빠진 뒤 같은 id가 다시 오면 감지하지 못한다.

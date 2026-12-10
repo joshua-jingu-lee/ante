@@ -530,7 +530,7 @@ crash window가 잔존하고 빈 `fill_dedup_key`를 쓴다.)
 
 `VirtualExecutor`(`src/ante/bot/providers/virtual.py`)는 가상 체결의 durable 적용
 (`TradeRecord` + positions)을 `FillApplier`의 direct 진입점(`apply_direct_fill`)
-으로 수행한 뒤, 이벤트를 즉시 1회 직접 발행한다(#2611). OrderTracker(CAS)·outbox는
+으로 수행한 뒤, 이벤트를 즉시 1회 직접 발행한다. OrderTracker(CAS)·outbox는
 거치지 않는다. direct 진입점의 멱등 키는 내부 `order_id`(결정적 `trade_id`)다.
 이벤트에는 결정적 키의 산출 기반(CAS 확정 누적값)이 없고 at-least-once 재전달도
 없으므로 dedup 비대상이다 → `fill_dedup_key`는 **빈키(`""`)**로 발행한다.

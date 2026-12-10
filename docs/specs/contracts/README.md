@@ -205,7 +205,7 @@ account → member → approval → bot → treasury → broker → strategy →
 | `#1820` parent reference (선행 의존) | OK | OK | OK | OK |
 | `ContractKind`/`AuthMode` vocabulary reference | OK | (선택) | (독립) | OK (`ContractKind`) |
 | Envelope shape SSOT reference (`docs/specs/contracts/envelopes.md`) | OK | OK (CLI/IPC error) | OK (에러 발화 시) | OK (IPC success/error) |
-| Drift test 공통 helper reference (#1823) | OK | OK | (해당 없음) | OK |
+| Drift test 공통 helper reference | OK | OK | (해당 없음) | OK |
 | Migration domain 순서 (`account → … → 기타`) lock | OK | OK | OK (cleanup 예외 명시) | OK |
 | Generated artifact policy 명시 | OK | OK | OK | OK |
 
