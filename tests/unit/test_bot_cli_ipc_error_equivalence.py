@@ -1216,6 +1216,51 @@ class TestBotUpdateRuntimeRange:
         )
 
     @pytest.mark.asyncio
+    async def test_audit_lists_only_non_null_fields_in_model_order(self) -> None:
+        """감사 상세는 null이 아닌 키만 요청 모델의 선언 순서로 적는다(#3520)."""
+        scene = _UpdateScene()
+        updates = {
+            "budget": 500.0,
+            "account_id": None,
+            "name": "renamed",
+            "interval_seconds": None,
+        }
+        response = await scene.send(updates)
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot": {"bot_id": "bot-1"}},
+        }
+        scene.bot_manager.update_bot.assert_awaited_once_with("bot-1", **updates)
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.update",
+            resource="bot:bot-1",
+            detail="fields=['name', 'budget']",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
+    async def test_all_null_fields_audit_one_row_with_empty_list(self) -> None:
+        """모든 키가 null이면 감사 행 하나에 빈 목록을 적는다(#3520)."""
+        scene = _UpdateScene()
+        updates = dict.fromkeys(BotUpdateFields.model_fields)
+        response = await scene.send(updates)
+        assert response == {
+            "id": "req-1",
+            "status": "ok",
+            "result": {"bot": {"bot_id": "bot-1"}},
+        }
+        scene.bot_manager.update_bot.assert_awaited_once_with("bot-1", **updates)
+        scene.audit_logger.log.assert_awaited_once_with(
+            member_id="tester",
+            action="bot.update",
+            resource="bot:bot-1",
+            detail="fields=[]",
+            ip="",
+        )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("field", list(_UPDATE_RANGES))
     @pytest.mark.parametrize("value", [True, 10.0, "60"])
     async def test_strict_types_still_rejected(self, field: str, value: object) -> None:
