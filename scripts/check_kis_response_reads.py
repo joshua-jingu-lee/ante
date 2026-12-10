@@ -19,10 +19,10 @@ A read is
   attribute, unless it sits in a type annotation (argument and return
   annotations, the annotation of an annotated assignment).
 
-``kis_response.py:KISResponse.from_payload`` is the one allowed entry point for
-the common response fields. Reads that are not response reads (adapter
-configuration, caches, the instrument master and response headers) stay in the
-baseline with their value.
+The ``from_payload`` and ``from_body`` class methods of the models in
+``kis_response.py`` are the allowed entry points for the response fields.
+Reads that are not response reads (adapter configuration, caches, the
+instrument master and response headers) stay in the baseline with their value.
 
 The baseline ``scripts/kis_response_reads_baseline.json`` is a sorted flat JSON
 object without zero values. Exit 0: the counts equal the baseline. Exit 1: any
