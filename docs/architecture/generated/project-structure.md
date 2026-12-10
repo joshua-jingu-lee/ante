@@ -379,6 +379,7 @@ scripts/
 ├── comment_baseline.json
 ├── entry_ratchet_baseline.json
 ├── generate_cli_reference.py         # CLI 레퍼런스 문서 자동 생성 (Click introspection)
+├── generate_config_defaults.py       # 설정의 기본값 문서 자동 생성
 ├── generate_db_schema.py             # DB 스키마 문서 자동 생성
 ├── generate_error_codes.py           # 에러 코드 문서 자동 생성
 ├── generate_ipc_commands.py          # IPC 명령 문서 자동 생성
@@ -402,6 +403,7 @@ scripts/
 docs/
 ├── architecture/                     # 시스템 아키텍처 문서 묶음
 │   ├── generated/                    # 소스에서 생성된 문서
+│   │   ├── config-defaults.md        # 정적 설정의 기본값 목록
 │   │   ├── db-schema.md              # SQLite 스키마 전체 목록
 │   │   ├── error-codes.md            # 에러 코드와 예외 매핑 목록
 │   │   ├── ipc-commands.md           # IPC 명령과 요청 모델 목록
