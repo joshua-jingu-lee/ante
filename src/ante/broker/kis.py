@@ -572,7 +572,7 @@ class KISBaseAdapter(BrokerAdapter):
             await self._authenticate()
 
     async def _rate_limit_wait(self) -> None:
-        """단조 시계의 창 ``(t-1.15, t]`` 에서 창당 한도를 지키도록 줄 세워 대기."""
+        """창 ``(t-1.15, t]`` 의 한도로 줄 세워 대기하고 인증 확인 뒤 시각을 기록."""
         async with self._rate_lock:
             while True:
                 now = clock.monotonic()
@@ -584,7 +584,8 @@ class KISBaseAdapter(BrokerAdapter):
                 wait_seconds = self._request_times[0] - cutoff
                 logger.debug("Rate limit 대기: %.1f초", wait_seconds)
                 await asyncio.sleep(wait_seconds)
-            self._request_times.append(now)
+            await self._ensure_authenticated()
+            self._request_times.append(clock.monotonic())
 
     def _get_timeout(self, url: str) -> float:
         """URL 기반 타임아웃 결정."""
@@ -712,14 +713,13 @@ class KISBaseAdapter(BrokerAdapter):
         """API 요청 공통 래퍼 (circuit breaker + 재시도 + 타임아웃)."""
         self._circuit_breaker.check()
         await self._ensure_authenticated()
-        await self._rate_limit_wait()
 
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
 
         for attempt in range(max_retries + 1):
-            await self._ensure_authenticated()
+            await self._rate_limit_wait()
             headers = self._get_headers(tr_id)
             if cont_header:
                 headers["tr_cont"] = cont_header

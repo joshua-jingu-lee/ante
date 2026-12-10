@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+import heapq
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -15,9 +17,16 @@ import pytest
 
 import ante.broker.kis as kis_module
 from ante.broker import KISAdapter
+from ante.broker.exceptions import (
+    APIError,
+    AuthenticationError,
+    TokenRateLimitError,
+)
 from ante.broker.kis import (
     TOKEN_RATE_LIMIT_COOLDOWN_SECONDS,
+    _raise_token_rate_limit,
     _record_token_cooldown,
+    _reset_token_cache,
     _token_cooldown_until,
 )
 from ante.core import clock
@@ -84,7 +93,13 @@ def _make_adapter() -> KISAdapter:
         }
     )
     adapter._rate_limit_per_window = _LIMIT
+    _fill_far_token(adapter)
     return adapter
+
+
+def _fill_far_token(adapter: KISAdapter) -> None:
+    adapter.access_token = "fake-far-token"
+    adapter.token_expires_at = clock.now(UTC) + timedelta(hours=24)
 
 
 async def _send(adapter: KISAdapter) -> float:
@@ -234,7 +249,7 @@ _PER_SECOND_WINDOW = 1.15
 
 
 def _make_real_limit_adapter(*, is_paper: bool) -> KISAdapter:
-    return KISAdapter(
+    adapter = KISAdapter(
         {
             "app_key": "rate_key",
             "app_secret": "secret",
@@ -242,6 +257,8 @@ def _make_real_limit_adapter(*, is_paper: bool) -> KISAdapter:
             "is_paper": is_paper,
         }
     )
+    _fill_far_token(adapter)
+    return adapter
 
 
 def _max_in_window(sends: list[float], window: float) -> int:
@@ -290,3 +307,291 @@ class TestPerSecondWindow:
             )
         if is_paper:
             assert sends[0] <= sends[1] - _PER_SECOND_WINDOW
+
+
+_PAPER_ORDER_TR = "VTTC0012U"
+_QUERY_TR = "FAKEQUERY01"
+_FAKE_URL = "https://example.invalid/uapi/fake"
+
+
+class _RecordingTimes(deque[float]):
+    """창에 적힌 시각을 모두 남기는 기록 대역."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.appended: list[float] = []
+
+    def append(self, value: float) -> None:
+        self.appended.append(value)
+        super().append(value)
+
+
+class _VirtualTime:
+    """깨울 시각의 순서대로 단조 시계를 옮기는 가상 시간 스케줄러(실제 대기 없음)."""
+
+    def __init__(
+        self, split_clock: _SplitClock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._clock = split_clock
+        self._yield = asyncio.sleep
+        self._heap: list[tuple[float, int, asyncio.Future[None]]] = []
+        self._seq = 0
+        self.slept: list[float] = []
+        monkeypatch.setattr(kis_module.asyncio, "sleep", self._sleep)
+
+    def _park(self, wake_at: float) -> asyncio.Future[None]:
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._heap, (wake_at, self._seq, fut))
+        self._seq += 1
+        return fut
+
+    async def _sleep(self, delay: float, *args: Any, **kwargs: Any) -> None:
+        self.slept.append(delay)
+        await self._park(self._clock.monotonic() + delay)
+
+    async def _settle(self) -> None:
+        for _ in range(200):
+            await self._yield(0)
+
+    async def run(
+        self, jobs: list[tuple[float, Callable[[], Awaitable[Any]]]]
+    ) -> list[Any]:
+        base = self._clock.monotonic()
+
+        async def _start(offset: float, job: Callable[[], Awaitable[Any]]) -> Any:
+            await self._park(base + offset)
+            return await job()
+
+        tasks = [asyncio.ensure_future(_start(off, job)) for off, job in jobs]
+        while True:
+            await self._settle()
+            if all(t.done() for t in tasks):
+                break
+            assert self._heap, "깨울 것이 없는데 끝나지 않은 요청이 있다"
+            wake_at, _, fut = heapq.heappop(self._heap)
+            if wake_at > self._clock.monotonic():
+                self._clock.advance(wake_at - self._clock.monotonic())
+            fut.set_result(None)
+        return [t.exception() or t.result() for t in tasks]
+
+
+class _SendHarness:
+    """송신 시각·차단기 실패·토큰 발급을 가로채는 어댑터 대역."""
+
+    def __init__(
+        self,
+        *,
+        is_paper: bool,
+        errors: dict[str, list[BaseException]] | None = None,
+        token_left: timedelta = timedelta(hours=24),
+        issue_delay: float = 0.0,
+        issue_error: Callable[[], None] | None = None,
+    ) -> None:
+        self.adapter = _make_real_limit_adapter(is_paper=is_paper)
+        self.adapter.token_expires_at = clock.now(UTC) + token_left
+        self.times = _RecordingTimes()
+        self.adapter._request_times = self.times
+        self.sends: list[tuple[str, float]] = []
+        self.issued = 0
+        self.failures = 0
+        self._errors = errors or {}
+
+        async def _send_http(
+            method: str,
+            url: str,
+            headers: dict[str, str],
+            params: dict[str, str] | None,
+            json_data: dict[str, Any] | None,
+            timeout: float,
+        ) -> tuple[dict[str, Any], str]:
+            label = (params or {})["label"]
+            self.sends.append((label, clock.monotonic()))
+            queued = self._errors.get(label)
+            if queued:
+                raise queued.pop(0)
+            return {"rt_cd": "0"}, ""
+
+        async def _issue_token() -> tuple[str, datetime]:
+            self.issued += 1
+            if issue_delay:
+                await kis_module.asyncio.sleep(issue_delay)
+            if issue_error is not None:
+                issue_error()
+            return "fake-new-token", clock.now(UTC) + timedelta(hours=24)
+
+        breaker = self.adapter._circuit_breaker
+        original_record_failure = breaker.record_failure
+
+        def _record_failure() -> None:
+            self.failures += 1
+            original_record_failure()
+
+        self.adapter._send_http = _send_http  # type: ignore[method-assign]
+        self.adapter._issue_token = _issue_token  # type: ignore[method-assign]
+        breaker.record_failure = _record_failure  # type: ignore[method-assign]
+
+    def job(self, label: str, tr_id: str = _QUERY_TR) -> Callable[[], Awaitable[Any]]:
+        async def _call() -> Any:
+            return await self.adapter._request_with_cont(
+                "GET", _FAKE_URL, tr_id, params={"label": label}
+            )
+
+        return _call
+
+    def times_of(self, label: str) -> list[float]:
+        return [at for name, at in self.sends if name == label]
+
+
+def _rate_exceeded() -> APIError:
+    return APIError(
+        "KIS API Error [EGW00201]: 초당 거래 건수 초과",
+        error_code="EGW00201",
+        retryable=True,
+    )
+
+
+@pytest.fixture
+def vtime(
+    split_clock: _SplitClock, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[_VirtualTime]:
+    _reset_token_cache()
+    yield _VirtualTime(split_clock, monkeypatch)
+    _reset_token_cache()
+
+
+class TestRetryPassesWindow:
+    """#3514: 재시도도 줄의 맨 뒤에서 창을 지나고 창의 기록은 인증 확인 뒤다."""
+
+    async def test_paper_retry_queues_behind_later_request(
+        self, split_clock: _SplitClock, vtime: _VirtualTime
+    ) -> None:
+        """모의: 0초 주문이 한도 초과로 재시도하면 0.5초 조회 뒤 2.3초에 나간다."""
+        h = _SendHarness(is_paper=True, errors={"order": [_rate_exceeded()]})
+        base = split_clock.monotonic()
+
+        await vtime.run([(0.0, h.job("order", _PAPER_ORDER_TR)), (0.5, h.job("query"))])
+
+        sent = [at for _, at in h.sends]
+        assert _max_in_window(sent, _PER_SECOND_WINDOW) <= 1
+        assert [at - base for at in h.times_of("order")] == pytest.approx(
+            [0.0, 2.3], abs=1e-9
+        )
+        assert [at - base for at in h.times_of("query")] == pytest.approx(
+            [1.15], abs=1e-9
+        )
+        assert h.times.appended == sent
+
+    async def test_live_retry_keeps_three_per_window(
+        self, split_clock: _SplitClock, vtime: _VirtualTime
+    ) -> None:
+        """실전: 재시도와 0.2·0.4·0.9초 조회를 합쳐 어느 구간에도 3건 이하다."""
+        h = _SendHarness(is_paper=False, errors={"order": [_rate_exceeded()]})
+        base = split_clock.monotonic()
+
+        await vtime.run(
+            [
+                (0.0, h.job("order", "TTTC0012U")),
+                (0.2, h.job("q1")),
+                (0.4, h.job("q2")),
+                (0.9, h.job("q3")),
+            ]
+        )
+
+        sent = [at for _, at in h.sends]
+        assert _max_in_window(sent, _PER_SECOND_WINDOW) <= 3
+        assert [at - base for at in h.times_of("order")] == pytest.approx(
+            [0.0, 1.35], abs=1e-9
+        )
+        assert [at - base for at in h.times_of("q3")] == pytest.approx([1.15], abs=1e-9)
+
+    async def test_exhausted_retries_each_pass_window(
+        self, split_clock: _SplitClock, vtime: _VirtualTime
+    ) -> None:
+        """조회의 한도 초과 세 번: 세 번 보내고 마지막 오류와 차단기 실패 3회는 같다."""
+        last = _rate_exceeded()
+        h = _SendHarness(
+            is_paper=True,
+            errors={"query": [_rate_exceeded(), _rate_exceeded(), last]},
+        )
+        base = split_clock.monotonic()
+
+        (result,) = await vtime.run([(0.0, h.job("query"))])
+
+        assert result is last
+        sent = h.times_of("query")
+        assert [at - base for at in sent] == pytest.approx([0.0, 1.15, 3.15], abs=1e-9)
+        assert _max_in_window(sent, _PER_SECOND_WINDOW) <= 1
+        assert h.failures == 3
+        assert vtime.slept == pytest.approx([1.0, 0.15, 2.0], abs=1e-9)
+
+    async def test_new_order_timeout_is_not_resent(
+        self, split_clock: _SplitClock, vtime: _VirtualTime
+    ) -> None:
+        """신규 주문의 시간 초과는 여전히 한 번만 보내고 접수 여부 미상으로 끝난다."""
+        h = _SendHarness(is_paper=True, errors={"order": [TimeoutError()]})
+
+        (result,) = await vtime.run([(0.0, h.job("order", _PAPER_ORDER_TR))])
+
+        assert isinstance(result, APIError)
+        assert result.error_code == kis_module.ORDER_OUTCOME_UNKNOWN
+        assert len(h.sends) == 1
+        assert len(h.times.appended) == 1
+        assert h.failures == 1
+
+    @pytest.mark.parametrize("is_paper", [True, False])
+    async def test_reissue_while_queued_keeps_window_and_order(
+        self, split_clock: _SplitClock, vtime: _VirtualTime, is_paper: bool
+    ) -> None:
+        """줄에서 기다리는 동안 토큰이 재발급돼도 한도 안에서 도착 순서대로 나간다."""
+        h = _SendHarness(
+            is_paper=is_paper,
+            token_left=timedelta(minutes=5, seconds=0.5),
+            issue_delay=2.5,
+        )
+        base = split_clock.monotonic()
+        offsets = [0.0, 0.1, 0.2] if is_paper else [i / 10 for i in range(10)]
+        labels = [f"q{i}" for i in range(len(offsets))]
+
+        await vtime.run(
+            [(off, h.job(name)) for off, name in zip(offsets, labels, strict=True)]
+        )
+
+        sent = [at for _, at in h.sends]
+        limit = 1 if is_paper else 3
+        assert _max_in_window(sent, _PER_SECOND_WINDOW) <= limit
+        assert [name for name, _ in h.sends] == labels
+        assert h.times.appended == sent
+        assert h.issued == 1
+        expected = (
+            [0.0, 3.65, 4.8]
+            if is_paper
+            else [0.0, 0.1, 0.2, 3.0, 3.0, 3.0, 4.15, 4.15, 4.15, 5.3]
+        )
+        assert [at - base for at in sent] == pytest.approx(expected, abs=1e-9)
+
+    @pytest.mark.parametrize("kind", ["auth", "cooldown"])
+    async def test_auth_failure_inside_lock_releases_without_record(
+        self, split_clock: _SplitClock, vtime: _VirtualTime, kind: str
+    ) -> None:
+        """잠금 안의 인증 확인이 실패하면 보내지 않고 잠금을 풀며 창에 적지 않는다."""
+
+        def _fail() -> None:
+            if kind == "auth":
+                raise AuthenticationError("fake 인증 실패")
+            _raise_token_rate_limit("rate_key")
+
+        h = _SendHarness(
+            is_paper=True,
+            token_left=timedelta(minutes=5, seconds=0.5),
+            issue_error=_fail,
+        )
+        h.times.append(split_clock.monotonic())
+
+        (result,) = await vtime.run([(0.0, h.job("query"))])
+
+        expected = AuthenticationError if kind == "auth" else TokenRateLimitError
+        assert isinstance(result, expected)
+        assert h.sends == []
+        assert len(h.times.appended) == 1
+        assert not h.adapter._rate_lock.locked()
+        assert h.issued == 1
