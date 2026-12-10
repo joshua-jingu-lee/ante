@@ -285,5 +285,8 @@ class TestPerSecondWindow:
         assert sends[limit - 1] == base
         for i in range(limit, 10):
             assert sends[i - limit] <= sends[i] - _PER_SECOND_WINDOW
+            assert sends[i] - sends[i - limit] == pytest.approx(
+                _PER_SECOND_WINDOW, abs=1e-9
+            )
         if is_paper:
             assert sends[0] <= sends[1] - _PER_SECOND_WINDOW
