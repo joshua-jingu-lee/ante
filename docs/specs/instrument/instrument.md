@@ -2,7 +2,7 @@
 
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/instrument/` 을 참조하세요.
 
-> 참조: [architecture.md](../../architecture/README.md), [notification.md](../notification/notification.md) 종목명 병기, [cli.md](../cli/cli.md) instrument 커맨드
+> 참조: [architecture.md](../../architecture/README.md), [notification.md](../notification/notification.md) 종목명 병기, [cli/README.md](../cli/README.md) instrument 커맨드
 
 ## 개요
 

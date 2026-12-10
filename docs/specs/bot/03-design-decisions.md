@@ -1,6 +1,6 @@
 # Bot 모듈 세부 설계 - 설계 결정
 
-> 인덱스: [README.md](README.md) | 호환 문서: [bot.md](bot.md)
+> 인덱스: [README.md](README.md)
 
 # 설계 결정
 
@@ -268,7 +268,7 @@ cold-path cleanup을 허용한다. cold-path 삭제는 BotManager를 만들지 �
 
 ### 외부 시그널 채널
 
-> 참조: [strategy.md](../strategy/strategy.md) 전략 운용 방식, 외부 시그널 채널
+> 참조: [strategy/README.md](../strategy/README.md) 전략 운용 방식, 외부 시그널 채널
 
 아웃소싱/하이브리드 전략을 위해, 외부 에이전트와 봇 사이에 **CLI 파이프 기반 양방향 시그널 채널**을 제공한다.
 

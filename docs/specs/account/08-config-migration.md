@@ -1,6 +1,6 @@
 # Account 모듈 세부 설계 - config/defaults.py 마이그레이션
 
-> 인덱스: [README.md](README.md) | 호환 문서: [account.md](account.md)
+> 인덱스: [README.md](README.md)
 
 # config/defaults.py 마이그레이션
 

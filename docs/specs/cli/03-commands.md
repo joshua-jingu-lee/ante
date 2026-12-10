@@ -1,6 +1,6 @@
 # CLI 모듈 세부 설계 - 커맨드 상세
 
-> 인덱스: [README.md](README.md) | 호환 문서: [cli.md](cli.md)
+> 인덱스: [README.md](README.md)
 
 # 커맨드 상세
 
@@ -488,7 +488,7 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 `INVALID_DATE_RANGE` 에러 코드와 exit code 1로 거부한다(빈 결과 반환 금지; snapshot은
 `--date`/`--from`/`--to` 배타 검증(`CLI_OPTION_CONFLICT`) 직후). 동일 날짜는 정상 처리한다.
 
-> 스냅샷 스펙: [treasury.md — 일별 자산 스냅샷](../treasury/treasury.md#일별-자산-스냅샷-daily-asset-snapshot)
+> 스냅샷 스펙: [treasury/08-daily-asset-snapshots.md — 일별 자산 스냅샷](../treasury/08-daily-asset-snapshots.md)
 
 ### `ante rule` — 거래 룰 관리
 
@@ -698,7 +698,7 @@ resume·수집 진입 없이 단일 `{status:"error", code, message}` envelope�
 누락, lock 경합, rate-limit 등)의 CLI 출력·exit code·scheduler 완료 표시는
 이 코드에 매핑되지 않으며 현행 동작을 유지한다.
 
-> 상세: [data-feed.md](../data-feed/data-feed.md)
+> 상세: [data-feed/README.md](../data-feed/README.md)
 
 ### `ante config` — 설정 관리
 

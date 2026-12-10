@@ -1,6 +1,6 @@
 # Treasury 모듈 세부 설계 - 일별 자산 스냅샷 (Daily Asset Snapshot)
 
-> 인덱스: [README.md](README.md) | 호환 문서: [treasury.md](treasury.md)
+> 인덱스: [README.md](README.md)
 
 # 일별 자산 스냅샷 (Daily Asset Snapshot)
 
@@ -62,7 +62,7 @@ DailyReportScheduler (Trade, account.trading_hours_end + 30min)
 
 **Treasury는 성과 필드를 직접 계산하지 않는다.** DailyReportEvent에 포함된 값을 그대로 저장한다.
 
-- 산식 정의 및 산출 주체: [trade.md — DailyReportScheduler 일별 성과 산식](../trade/trade.md#일별-성과-산식)
+- 산식 정의 및 산출 주체: [trade/07-notification-events.md — DailyReportScheduler 일별 성과 산식](../trade/07-notification-events.md#일별-성과-산식)
 - 수익률 기준: `ante_eval_amount` 기반 (미할당 현금 제외)
 - 기간 수익률: 일별 수익률의 기하평균 `(1 + r₁) × (1 + r₂) × ... × (1 + rₙ) - 1` — 프론트엔드 계산
 

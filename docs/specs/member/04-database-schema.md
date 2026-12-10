@@ -1,6 +1,6 @@
 # Member 모듈 세부 설계 - DB 스키마
 
-> 인덱스: [README.md](README.md) | 호환 문서: [member.md](member.md)
+> 인덱스: [README.md](README.md)
 
 # DB 스키마
 

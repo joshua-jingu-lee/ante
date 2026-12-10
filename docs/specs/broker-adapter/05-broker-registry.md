@@ -1,6 +1,6 @@
 # Broker Adapter 모듈 세부 설계 - BROKER_REGISTRY — 브로커 타입 레지스트리
 
-> 인덱스: [README.md](README.md) | 호환 문서: [broker-adapter.md](broker-adapter.md)
+> 인덱스: [README.md](README.md)
 
 # BROKER_REGISTRY — 브로커 타입 레지스트리
 

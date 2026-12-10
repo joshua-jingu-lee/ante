@@ -1,6 +1,6 @@
 # Rule Engine 모듈 세부 설계 - 참고 구현체 분석
 
-> 인덱스: [README.md](README.md) | 호환 문서: [rule-engine.md](rule-engine.md)
+> 인덱스: [README.md](README.md)
 
 # 참고 구현체 분석
 
