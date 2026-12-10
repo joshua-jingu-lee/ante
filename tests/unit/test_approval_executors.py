@@ -809,3 +809,288 @@ class TestAllExecutorsRegistered:
             "rule_change",
         }
         assert set(executors.keys()) == expected_types
+
+
+_BIG_INT = 10**400
+
+_BAD_BUDGET_EXEC = [
+    {"bot_id": "bot-1", "amount": -1},
+    {"bot_id": "bot-1", "amount": True},
+    {"bot_id": "bot-1", "amount": "1000"},
+    {"bot_id": "bot-1", "amount": None},
+    {"bot_id": "bot-1", "amount": float("nan")},
+    {"bot_id": "bot-1", "amount": float("inf")},
+    {"bot_id": "bot-1", "amount": float("-inf")},
+    {"bot_id": "bot-1", "amount": _BIG_INT},
+    {"bot_id": "bot-1"},
+    {"amount": 100},
+    {"bot_id": "", "amount": 100},
+    {"bot_id": 123, "amount": 100},
+    {"bot_id": None, "amount": 100},
+]
+_BAD_BUDGET_CURRENT = [
+    {"bot_id": "bot-1", "amount": 100, "current": "abc"},
+    {"bot_id": "bot-1", "amount": 100, "current": _BIG_INT},
+    {"bot_id": "bot-1", "amount": 100, "current": True},
+    {"bot_id": "bot-1", "amount": 100, "current": None},
+    {"bot_id": "bot-1", "amount": 100, "current": -1},
+    {"bot_id": "bot-1", "amount": 100, "current": float("nan")},
+]
+_BAD_BUDGET = _BAD_BUDGET_EXEC + _BAD_BUDGET_CURRENT
+_GOOD_BUDGET = [
+    {"bot_id": "bot-1", "amount": 25000, "current": 0},
+    {"bot_id": "bot-1", "amount": 2500.5},
+    {"bot_id": "bot-1", "amount": 0},
+    {"bot_id": "bot-1", "amount": 0.0, "current": 1000.5},
+    {"bot_id": "bot-1", "amount": 1000},
+]
+
+
+def _ids(prefix: str, cases: list[Any]) -> list[str]:
+    return [f"{prefix}-{i:02d}" for i in range(len(cases))]
+
+
+@pytest.fixture
+async def budget_env(db, eventbus, monkeypatch):
+    """실제 검증기·실행기·Treasury 와 검증기 없이 저장만 하는 서비스."""
+    from ante.treasury.treasury import Treasury
+
+    deps, mocks = _build_deps(monkeypatch)
+    treasury = Treasury(db, eventbus, account_id="acc-test")
+    await treasury.initialize()
+    await treasury.set_account_balance(1_000_000)
+    await treasury.allocate("bot-1", 1000)
+    deps.treasury_manager = MagicMock()
+    deps.treasury_manager.get = MagicMock(
+        side_effect={"acc-test": treasury}.__getitem__
+    )
+    svc = ApprovalService(
+        db=db,
+        eventbus=eventbus,
+        executors=build_executors(deps),
+        validators=build_validators(deps),
+    )
+    await svc.initialize()
+    raw = ApprovalService(
+        db=db, eventbus=eventbus, executors=build_executors(deps), validators={}
+    )
+    return SimpleNamespace(svc=svc, raw=raw, treasury=treasury, mocks=mocks)
+
+
+def _allocated(treasury: Any) -> float | None:
+    budget = treasury.get_budget("bot-1")
+    return budget.allocated if budget else None
+
+
+class TestBudgetChangeFormat:
+    """예산 변경 결재가 받는 형식 밖의 요청을 제출·재상신·승인 실행에서 막는다."""
+
+    @pytest.mark.parametrize("params", _BAD_BUDGET, ids=_ids("bad", _BAD_BUDGET))
+    async def test_create_rejects_and_saves_nothing(self, budget_env, params):
+        with pytest.raises(ApprovalValidationError) as exc_info:
+            await budget_env.svc.create(
+                type="budget_change",
+                requester="agent",
+                title="예산 변경",
+                params={**params, "account_id": "acc-test"},
+            )
+        assert exc_info.value.code == "APPROVAL_VALIDATION_ERROR"
+        assert await budget_env.svc.list_approvals() == []
+        assert _allocated(budget_env.treasury) == 1000
+
+    @pytest.mark.parametrize("params", _BAD_BUDGET, ids=_ids("bad", _BAD_BUDGET))
+    async def test_reopen_rejects_and_keeps_request(self, budget_env, params):
+        svc = budget_env.svc
+        good = {"bot_id": "bot-1", "amount": 2000, "account_id": "acc-test"}
+        req = await svc.create(
+            type="budget_change", requester="agent", title="예산 변경", params=good
+        )
+        await svc.reject(req.id, reject_reason="다시")
+        with pytest.raises(ApprovalValidationError) as exc_info:
+            await svc.reopen(
+                req.id, requester="agent", params={**params, "account_id": "acc-test"}
+            )
+        assert exc_info.value.code == "APPROVAL_VALIDATION_ERROR"
+        stored = await svc.get(req.id)
+        assert stored is not None
+        assert stored.status == ApprovalStatus.REJECTED
+        assert stored.params == good
+
+    @pytest.mark.parametrize(
+        "params", _BAD_BUDGET_EXEC, ids=_ids("bad", _BAD_BUDGET_EXEC)
+    )
+    async def test_pending_request_fails_at_approval(self, budget_env, params):
+        req = await budget_env.raw.create(
+            type="budget_change",
+            requester="agent",
+            title="예산 변경",
+            params={**params, "account_id": "acc-test"},
+        )
+        done = await budget_env.svc.approve(req.id)
+        assert done.status == ApprovalStatus.EXECUTION_FAILED
+        assert _allocated(budget_env.treasury) == 1000
+        assert budget_env.treasury.get_budget("") is None
+
+    async def test_pending_request_current_is_not_rechecked_at_approval(
+        self, budget_env
+    ):
+        req = await budget_env.raw.create(
+            type="budget_change",
+            requester="agent",
+            title="예산 변경",
+            params={
+                "bot_id": "bot-1",
+                "amount": 100,
+                "current": "abc",
+                "account_id": "acc-test",
+            },
+        )
+        done = await budget_env.svc.approve(req.id)
+        assert done.status == ApprovalStatus.APPROVED
+        assert _allocated(budget_env.treasury) == 100
+
+    @pytest.mark.parametrize("params", _GOOD_BUDGET, ids=_ids("good", _GOOD_BUDGET))
+    async def test_accepted_amount_is_applied_as_requested(self, budget_env, params):
+        req = await budget_env.svc.create(
+            type="budget_change",
+            requester="agent",
+            title="예산 변경",
+            params={**params, "account_id": "acc-test"},
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert req.reviews == []
+        done = await budget_env.svc.approve(req.id)
+        assert done.status == ApprovalStatus.APPROVED
+        assert [h["action"] for h in done.history] == [
+            "created",
+            "approved",
+            "executed",
+        ]
+        assert _allocated(budget_env.treasury) == params["amount"]
+
+    async def test_accepted_amount_over_unallocated_keeps_warning(self, budget_env):
+        req = await budget_env.svc.create(
+            type="budget_change",
+            requester="agent",
+            title="예산 변경",
+            params={
+                "bot_id": "bot-1",
+                "amount": 5000000,
+                "current": 1000.5,
+                "account_id": "acc-test",
+            },
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert [(r["reviewer"], r["result"], r["detail"]) for r in req.reviews] == [
+            (
+                "system:treasury",
+                "warn",
+                "미할당 잔액(999,000원) < 증액분(4,999,000원)",
+            )
+        ]
+
+
+_BOT_CFG = {"bot_id": "bot-new", "strategy_id": "strat-1", "account_id": "acc-test"}
+_BAD_BOT_CFG = [
+    {**_BOT_CFG, "max_signals_per_step": 3},
+    {**_BOT_CFG, "auto_restart": False},
+    {**_BOT_CFG, "unknown_key": "x"},
+    {**_BOT_CFG, "interval_seconds": "30"},
+    {**_BOT_CFG, "interval_seconds": 30.0},
+    {**_BOT_CFG, "interval_seconds": True},
+    {**_BOT_CFG, "interval_seconds": None},
+    {**_BOT_CFG, "interval_seconds": "x"},
+]
+_GOOD_BOT_CFG = [
+    ({**_BOT_CFG, "name": "n", "interval_seconds": 30}, 30),
+    (dict(_BOT_CFG), 60),
+]
+
+
+async def _bot_services(db, eventbus, monkeypatch):
+    deps, mocks = _build_deps(monkeypatch)
+    svc = ApprovalService(
+        db=db,
+        eventbus=eventbus,
+        executors=build_executors(deps),
+        validators=build_validators(deps),
+    )
+    await svc.initialize()
+    raw = ApprovalService(
+        db=db, eventbus=eventbus, executors=build_executors(deps), validators={}
+    )
+    return svc, raw, mocks
+
+
+class TestBotCreateFormat:
+    """봇 생성 결재가 받지 않는 설정 키와 정수가 아닌 실행 간격을 막는다."""
+
+    @pytest.mark.parametrize("config", _BAD_BOT_CFG, ids=_ids("bad", _BAD_BOT_CFG))
+    async def test_create_rejects_and_saves_nothing(
+        self, service_with_executors, config
+    ):
+        svc, mocks = service_with_executors
+        with pytest.raises(ApprovalValidationError) as exc_info:
+            await svc.create(
+                type="bot_create",
+                requester="agent",
+                title="봇 생성",
+                params={"config": config},
+            )
+        assert exc_info.value.code == "APPROVAL_VALIDATION_ERROR"
+        assert await svc.list_approvals() == []
+        mocks["bot_manager"].create_bot.assert_not_awaited()
+
+    @pytest.mark.parametrize("config", _BAD_BOT_CFG, ids=_ids("bad", _BAD_BOT_CFG))
+    async def test_reopen_rejects_and_keeps_request(
+        self, service_with_executors, config
+    ):
+        svc, _ = service_with_executors
+        good = {"config": dict(_BOT_CFG)}
+        req = await svc.create(
+            type="bot_create", requester="agent", title="봇 생성", params=good
+        )
+        await svc.reject(req.id, reject_reason="다시")
+        with pytest.raises(ApprovalValidationError) as exc_info:
+            await svc.reopen(req.id, requester="agent", params={"config": config})
+        assert exc_info.value.code == "APPROVAL_VALIDATION_ERROR"
+        stored = await svc.get(req.id)
+        assert stored is not None
+        assert stored.status == ApprovalStatus.REJECTED
+        assert stored.params == good
+
+    @pytest.mark.parametrize("config", _BAD_BOT_CFG, ids=_ids("bad", _BAD_BOT_CFG))
+    async def test_pending_request_fails_at_approval(
+        self, db, eventbus, monkeypatch, config
+    ):
+        svc, raw, mocks = await _bot_services(db, eventbus, monkeypatch)
+        req = await raw.create(
+            type="bot_create",
+            requester="agent",
+            title="봇 생성",
+            params={"config": config},
+        )
+        done = await svc.approve(req.id)
+        assert done.status == ApprovalStatus.EXECUTION_FAILED
+        mocks["bot_manager"].create_bot.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("config", "interval"), _GOOD_BOT_CFG, ids=_ids("good", _GOOD_BOT_CFG)
+    )
+    async def test_accepted_config_is_applied_as_requested(
+        self, service_with_executors, config, interval
+    ):
+        svc, mocks = service_with_executors
+        req = await svc.create(
+            type="bot_create",
+            requester="agent",
+            title="봇 생성",
+            params={"config": config},
+        )
+        assert req.status == ApprovalStatus.PENDING
+        done = await svc.approve(req.id)
+        assert done.status == ApprovalStatus.APPROVED
+        applied = mocks["bot_manager"].create_bot.await_args.kwargs["config"]
+        assert applied.interval_seconds == interval
+        assert type(applied.interval_seconds) is int
+        assert applied.name == config.get("name", config["bot_id"])
