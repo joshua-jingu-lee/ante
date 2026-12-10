@@ -1,0 +1,679 @@
+"""봇 수명주기 전이 함수의 탐색 도구: 사건의 알파벳, 정규화, 불변식의 검사.
+
+전수 탐색(``test_bot_lifecycle_exhaustive``)과 속성 테스트
+(``property/test_bot_lifecycle_machine``)가 같은 검사를 쓴다.
+
+정규화: 실행의 번호와 단계의 번호를 상태의 것이 0이 되도록 옮기고, 집계는 0과
+1로 포화하고, 요청의 식별자는 ``"a"``·``"b"`` 로 다시 이름 붙인다. 알파벳은
+「현재」와 「하나 전」의 번호만 내고, 정규화한 탐색에서는 새 식별자를 하나만 낸다.
+
+불변식(번호는 이슈의 계획의 것):
+(1) 관문이 열린 실행은 많아야 하나 (2) 시작은 바라는 상태가 실행이고 종료·계좌
+정지가 아닐 때만 (3) 삭제의 의도 뒤에는 시작이 없다 (4) 정지 표시는 정지의 마지막
+단계의 끝에서만 (5) 가라앉음 — 그래프 검사 ``settle_violations`` (6) 종료 콜백은
+실행마다 정확히 한 번 (7) 식별자가 있는 의도는 정확히 한 번 답을 받는다 (8) 같은
+종류의 타이머가 둘 살아 있지 않고 떠나는 단계의 타이머는 지워져 있다.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+
+from ante.bot.config import BotStatus
+from ante.bot.lifecycle import (
+    STEP_EFFECTS,
+    CallOnStop,
+    CancelRun,
+    CancelTimer,
+    CloseGate,
+    Deadline,
+    DeleteStep,
+    Desired,
+    Effect,
+    Event,
+    ExpireStops,
+    Intent,
+    IntentReason,
+    Lifecycle,
+    Notify,
+    NotifyKind,
+    Outcome,
+    Policy,
+    Reason,
+    Reply,
+    RestartCountReset,
+    RestartDue,
+    RunEnd,
+    RunEnded,
+    Saved,
+    SaveDesired,
+    SetTimer,
+    ShowStatus,
+    Shutdown,
+    Stage,
+    StartRun,
+    Step,
+    StepEnded,
+    StopStep,
+    Tally,
+    TimerKind,
+    restore,
+    step,
+)
+from ante.bot.lifecycle import AccountResumed as Resumed
+from ante.bot.lifecycle import AccountSuspended as Suspended
+
+IDS = ("a", "b")
+ALL_STEPS: tuple[Step, ...] = (*StopStep, *DeleteStep)
+TALLIES = (Tally(), Tally(failed=1), Tally(lookup_failed=1))
+SAVED = (
+    Saved(Desired.RUN, Reason.COMMAND, never_ran=False),
+    Saved(Desired.STOP, Reason.COMMAND, never_ran=True),
+    Saved(Desired.DELETE, Reason.COMMAND, never_ran=False),
+)
+NULLARY: tuple[Event, ...] = (
+    RestartDue(),
+    RestartCountReset(),
+    Suspended(),
+    Resumed(),
+    Shutdown(),
+)
+BUSY = (Stage.STOPPING, Stage.DELETING)
+
+
+def fresh_ids(state: Lifecycle) -> list[str | None]:
+    """식별자 없음과, 풀에서 대기에 없는 가장 앞의 식별자."""
+    used = {rid for _, rid in state.waiters}
+    free = [rid for rid in IDS if rid not in used]
+    return [None, *free[:1]]
+
+
+def alphabet(state: Lifecycle) -> list[Event]:
+    """상태에서 낼 사건들. 지금의 단계가 아닌 단계의 끝은 대표 하나만 낸다."""
+    events: list[Event] = [
+        Intent(desired, reason, rid)
+        for desired in Desired
+        for reason in IntentReason
+        for rid in fresh_ids(state)
+    ]
+    for run in (state.run, state.run - 1):
+        events.extend(RunEnded(run, kind) for kind in RunEnd)
+    for s, entry in itertools.product(ALL_STEPS, (state.entry, state.entry - 1)):
+        current = state.stage in BUSY and state.step is s and state.entry == entry
+        if current:
+            events.extend(
+                StepEnded(s, entry, outcome, tally)
+                for outcome in Outcome
+                for tally in TALLIES
+            )
+        else:
+            events.append(StepEnded(s, entry, Outcome.OK, Tally()))
+        events.append(Deadline(s, entry))
+    events.extend(NULLARY)
+    return events
+
+
+def internal_events(state: Lifecycle) -> list[Event]:
+    """가라앉음의 그래프의 안의 사건(지금의 번호만, 재시작 횟수의 리셋은 뺀다)."""
+    events: list[Event] = [RunEnded(state.run, kind) for kind in RunEnd]
+    if state.step is not None:
+        events.extend(
+            StepEnded(state.step, state.entry, outcome, tally)
+            for outcome in Outcome
+            for tally in TALLIES
+        )
+        events.append(Deadline(state.step, state.entry))
+    events.append(RestartDue())
+    return events
+
+
+def saturate(tally: Tally) -> Tally:
+    return Tally(
+        *(
+            min(v, 1)
+            for v in (
+                tally.cancelled,
+                tally.failed,
+                tally.lookup_failed,
+                tally.incomplete,
+            )
+        )
+    )
+
+
+@dataclass(frozen=True)
+class Shift:
+    """정규화의 사상: 번호를 옮기고 식별자를 바꾸고 집계를 포화한다."""
+
+    run: int
+    entry: int
+    ids: dict[str, str]
+
+    def rid(self, rid: str | None) -> str | None:
+        return None if rid is None else self.ids.get(rid, rid)
+
+    def state(self, s: Lifecycle) -> Lifecycle:
+        waiters = frozenset((d, self.ids.get(r, r)) for d, r in s.waiters)
+        return replace(
+            s,
+            run=s.run - self.run,
+            entry=s.entry - self.entry,
+            tally=saturate(s.tally),
+            waiters=waiters,
+        )
+
+    def event(self, e: Event) -> Event:
+        match e:
+            case Intent():
+                return replace(e, request_id=self.rid(e.request_id))
+            case RunEnded():
+                return replace(e, run=e.run - self.run)
+            case StepEnded():
+                return replace(e, entry=e.entry - self.entry, tally=saturate(e.tally))
+            case Deadline():
+                return replace(e, entry=e.entry - self.entry)
+        return e
+
+    def effect(self, f: Effect) -> Effect:
+        match f:
+            case CloseGate() | StartRun() | CancelRun() | CallOnStop():
+                return replace(f, run=f.run - self.run)
+            case SetTimer() if f.entry is not None:
+                return replace(f, entry=f.entry - self.entry)
+            case Reply():
+                tally = None if f.tally is None else saturate(f.tally)
+                return replace(
+                    f, request_id=self.ids.get(f.request_id, f.request_id), tally=tally
+                )
+        return f
+
+
+def canonical_ids(state: Lifecycle) -> dict[str, str]:
+    """대기의 식별자를 ``IDS`` 로 다시 이름 붙이는 사상(가장 작은 꼴을 고른다)."""
+    used = sorted({r for _, r in state.waiters})
+    best: tuple[tuple[str, str], ...] | None = None
+    chosen: dict[str, str] = {}
+    for names in itertools.permutations(IDS, len(used)):
+        mapping = dict(zip(used, names, strict=True))
+        form = tuple(sorted((d.value, mapping[r]) for d, r in state.waiters))
+        if best is None or form < best:
+            best, chosen = form, mapping
+    return chosen
+
+
+def shift_for(state: Lifecycle, event: Event | None = None) -> Shift:
+    """상태를 정규화하는 사상. 사건이 새 식별자를 실으면 남은 이름을 준다."""
+    ids = canonical_ids(state)
+    if isinstance(event, Intent) and event.request_id is not None:
+        if event.request_id not in ids:
+            free = [n for n in IDS if n not in ids.values()]
+            ids = {**ids, event.request_id: free[0]}
+    return Shift(state.run, state.entry, ids)
+
+
+def normalize(state: Lifecycle) -> Lifecycle:
+    return shift_for(state).state(state)
+
+
+def contribution(event: Event) -> Tally:
+    if isinstance(event, StepEnded):
+        return event.tally
+    if isinstance(event, Deadline):
+        return Tally(incomplete=1)
+    return Tally()
+
+
+def _alive_runs(s: Lifecycle) -> set[int]:
+    return {s.run} if s.stage is Stage.RUNNING else set()
+
+
+def _live_runs(s: Lifecycle) -> set[int]:
+    live = s.stage is Stage.RUNNING or (
+        s.stage is Stage.STOPPING and s.step is StopStep.END_RUN
+    )
+    return {s.run} if live else set()
+
+
+def _allowed_timers(s: Lifecycle) -> set[TimerKind]:
+    if s.stage is Stage.RUNNING:
+        return {TimerKind.RESET}
+    if s.stage is Stage.RESTART_WAIT:
+        return {TimerKind.RESTART}
+    if s.stage in BUSY:
+        return {TimerKind.DEADLINE}
+    return set()
+
+
+def _fired(s: Lifecycle, e: Event) -> TimerKind | None:
+    if isinstance(e, RestartDue) and s.stage is Stage.RESTART_WAIT:
+        return TimerKind.RESTART
+    if isinstance(e, RestartCountReset) and s.stage is Stage.RUNNING:
+        return TimerKind.RESET
+    if isinstance(e, Deadline) and s.stage in BUSY and s.step is e.step:
+        return TimerKind.DEADLINE if s.entry == e.entry else None
+    return None
+
+
+def expected_step_effects(s: Lifecycle) -> list[Effect]:
+    """``s`` 가 막 들어간 단계의 효과(``STEP_EFFECTS`` 를 지금의 상태로 채운 것)."""
+    assert s.step is not None
+    made: list[Effect] = []
+    for kind in STEP_EFFECTS[s.step]:
+        if kind in (CloseGate, CancelRun):
+            made.append(kind(s.run))  # type: ignore[call-arg]
+        elif kind is ExpireStops:
+            made.append(ExpireStops(s.reason))
+        else:
+            made.append(kind())  # type: ignore[call-arg]
+    return made
+
+
+def step_violations(
+    s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+) -> list[tuple[str, str]]:
+    """한 걸음의 불변식(1·2·3·4·6·7·8)과 효과 순서의 위반. (이름, 설명)의 목록."""
+    bad: list[tuple[str, str]] = []
+
+    def check(ok: bool, name: str, what: str | Callable[[], str]) -> None:
+        if not ok:
+            bad.append((name, what if isinstance(what, str) else what()))
+
+    gates = _alive_runs(s)
+    live = _live_runs(s)
+    for f in effects:
+        if isinstance(f, StartRun):
+            check(not gates, "1-gate", lambda: f"열린 실행이 있는데 {f}")
+            gates.add(f.run)
+            live.add(f.run)
+        elif isinstance(f, CloseGate):
+            check(f.run in gates, "1-gate", lambda: f"열리지 않은 실행의 {f}")
+            gates.discard(f.run)
+        elif isinstance(f, CallOnStop):
+            check(f.run in live, "6-callback", lambda: f"살아 있지 않은 실행의 {f}")
+            live.discard(f.run)
+    check(
+        gates == _alive_runs(s2), "1-gate", lambda: f"관문 {gates} != {_alive_runs(s2)}"
+    )
+    check(
+        live == _live_runs(s2), "6-callback", lambda: f"콜백 {live} != {_live_runs(s2)}"
+    )
+
+    starts = [f for f in effects if isinstance(f, StartRun)]
+    if starts:
+        check(
+            s2.desired is Desired.RUN
+            and not s2.shutting_down
+            and not s2.account_suspended,
+            "2-start",
+            lambda: (
+                f"시작의 조건이 아니다: {s2.desired} {s2.shutting_down} "
+                f"{s2.account_suspended}"
+            ),
+        )
+    if s.desired is Desired.DELETE:
+        check(
+            s2.desired is Desired.DELETE,
+            "3-delete",
+            lambda: f"삭제가 되돌려짐 {s2.desired}",
+        )
+        check(not starts, "3-delete", "삭제의 의도 뒤의 시작")
+    if s.stage is Stage.DELETED:
+        check(s2.stage is Stage.DELETED, "3-delete", lambda: f"삭제됨에서 {s2.stage}")
+
+    shown = s.shown
+    for f in effects:
+        if isinstance(f, ShowStatus):
+            check(
+                f.before == shown,
+                "4-shown",
+                lambda: f"표시의 앞이 {shown}이 아니다: {f}",
+            )
+            shown = f.after
+            if f.after is BotStatus.STOPPED:
+                check(
+                    s.stage is Stage.STOPPING
+                    and not s.remaining
+                    and s2.stage is not Stage.STOPPING,
+                    "4-shown",
+                    "정지의 마지막 단계의 끝이 아닌데 정지 표시",
+                )
+    check(shown == s2.shown, "4-shown", lambda: f"표시 {shown} != {s2.shown}")
+
+    replies = [f for f in effects if isinstance(f, Reply)]
+    replied = [f.request_id for f in replies]
+    check(len(replied) == len(set(replied)), "7-reply", lambda: f"답이 둘: {replied}")
+    own = e.request_id if isinstance(e, Intent) else None
+    waiting = {r for _, r in s.waiters}
+    for rid in replied:
+        check(
+            rid in waiting or rid == own, "7-reply", lambda: f"기다리지 않는 {rid}에 답"
+        )
+    for w in s.waiters:
+        check((w[1] in replied) != (w in s2.waiters), "7-reply", lambda: f"대기자 {w}")
+    new = s2.waiters - s.waiters
+    check(
+        all(own is not None and w == (e.desired, own) for w in new)  # type: ignore[union-attr]
+        and len(new) <= 1,
+        "7-reply",
+        lambda: f"대기에 오른 것 {new}",
+    )
+    if own is not None:
+        joined = any(r == own for _, r in new)
+        check(
+            (own in replied) != joined, "7-reply", lambda: f"의도 {own}의 답 또는 대기"
+        )
+
+    alive = _allowed_timers(s)
+    fired = _fired(s, e)
+    if fired is not None:
+        alive.discard(fired)
+    for f in effects:
+        if isinstance(f, SetTimer):
+            check(
+                f.kind is TimerKind.DEADLINE or f.kind not in alive,
+                "8-timer",
+                lambda: f"살아 있는 {f.kind}를 다시 건다",
+            )
+            alive.add(f.kind)
+        elif isinstance(f, CancelTimer):
+            alive.discard(f.kind)
+    check(
+        alive <= _allowed_timers(s2),
+        "8-timer",
+        lambda: f"남은 타이머 {alive} ({s2.stage})",
+    )
+    if s2.stage is Stage.RESTART_WAIT:
+        check(TimerKind.RESTART in alive, "8-timer", "재시작 대기에 타이머가 없다")
+    if s2.stage in BUSY:
+        check(TimerKind.DEADLINE in alive, "8-timer", "정리의 단계에 기한이 없다")
+    if s2.stage is Stage.RUNNING and s.stage is not Stage.RUNNING:
+        check(TimerKind.RESET in alive, "8-timer", "실행에 들어가며 리셋 타이머가 없다")
+
+    gates_closed = [i for i, f in enumerate(effects) if isinstance(f, CloseGate)]
+    if gates_closed:
+        check(
+            gates_closed == [0],
+            "order-gate",
+            lambda: f"관문 닫기의 자리 {gates_closed}",
+        )
+    deadlines = [
+        i
+        for i, f in enumerate(effects)
+        if isinstance(f, SetTimer) and f.kind is TimerKind.DEADLINE
+    ]
+    if s2.entry != s.entry:
+        check(
+            s2.entry == s.entry + 1,
+            "order-entry",
+            lambda: f"번호 {s.entry}->{s2.entry}",
+        )
+        check(len(deadlines) == 1, "order-entry", lambda: f"기한이 {len(deadlines)}개")
+        if len(deadlines) == 1 and s2.step is not None:
+            i = deadlines[0]
+            want = expected_step_effects(s2)
+            got = list(effects[i - len(want) : i])
+            check(got == want, "order-entry", lambda: f"단계의 효과 {got} != {want}")
+            check(
+                effects[i] == SetTimer(TimerKind.DEADLINE, s2.step, s2.entry),
+                "order-entry",
+                lambda: f"기한 {effects[i]}",
+            )
+    else:
+        check(not deadlines, "order-entry", "단계에 들어가지 않는데 기한")
+
+    if CancelTimer(TimerKind.DEADLINE) in effects:
+        total = s.tally + contribution(e)
+        notified = Notify(NotifyKind.CLEANUP_FAILED) in effects
+        if total.has_failure:
+            check(
+                notified, "notify-cleanup", "실패·미완이 있는데 정리 실패 알림이 없다"
+            )
+        elif s2.stage is not Stage.DELETE_STALLED:
+            check(not notified, "notify-cleanup", "실패가 없는데 정리 실패 알림")
+    for f in effects:
+        if isinstance(f, SaveDesired):
+            check(
+                f.reason not in (Reason.SHUTDOWN, Reason.SERVER_RESTART),
+                "save-reason",
+                lambda: f"저장하지 않는 사유 {f}",
+            )
+            check(
+                (s2.desired, s2.reason) == (f.desired, f.reason),
+                "save-reason",
+                lambda: f"저장 {f} != 상태 {s2.desired} {s2.reason}",
+            )
+    return bad
+
+
+def ignored_category(s: Lifecycle, e: Event) -> str | None:
+    """무시 칸(그대로·효과 없음)의 범주. 무시 칸이 아니면 None."""
+    if s.stage is Stage.DELETED:
+        if isinstance(e, Intent):
+            return "id-less-answer" if e.request_id is None else None
+        return "deleted-non-intent"
+    if isinstance(e, RunEnded):
+        if e.run == s.run and s.stage is Stage.RUNNING:
+            return None
+        if e.run == s.run and s.stage is Stage.STOPPING:
+            return None if s.step is StopStep.END_RUN else "stopping-after-end-run"
+        return "stale-run"
+    if isinstance(e, (StepEnded, Deadline)):
+        if s.stage not in BUSY:
+            return "step-outside-cleanup"
+        if s.step is not e.step or s.entry != e.entry:
+            return "step-not-current"
+        if isinstance(e, StepEnded) and e.step is StopStep.END_RUN:
+            return "step-ended-end-run"
+        return None
+    if isinstance(e, RestartDue):
+        return None if s.stage is Stage.RESTART_WAIT else "restart-due-outside-wait"
+    if isinstance(e, RestartCountReset):
+        if s.stage is not Stage.RUNNING:
+            return "count-reset-outside-running"
+        return "count-reset-already-zero" if s.attempts == 0 else None
+    if isinstance(e, Suspended):
+        flag_only = s.stage in (Stage.DELETING, Stage.DELETE_STALLED)
+        return "flag-already" if flag_only and s.account_suspended else None
+    if isinstance(e, Resumed):
+        return None if s.account_suspended else "flag-already"
+    if isinstance(e, Shutdown):
+        run_waiters = any(d is Desired.RUN for d, _ in s.waiters)
+        flag_only = s.stage in (Stage.IDLE, Stage.DELETING, Stage.DELETE_STALLED) or (
+            s.stage is Stage.STOPPING and not run_waiters
+        )
+        return "flag-already" if flag_only and s.shutting_down else None
+    assert isinstance(e, Intent)
+    if e.request_id is not None:
+        return None
+    deleting = s.stage in (Stage.DELETING, Stage.DELETE_STALLED) or (
+        s.stage is Stage.STOPPING and s.desired is Desired.DELETE
+    )
+    answer_only = (
+        (deleting and e.desired is not Desired.DELETE)
+        or (
+            e.desired is Desired.RUN
+            and (s.shutting_down or s.account_suspended)
+            and s.stage is not Stage.DELETE_STALLED
+        )
+        or (e.desired is Desired.RUN and s.stage is Stage.RUNNING)
+        or (e.desired is Desired.STOP and s.stage is Stage.IDLE)
+        or (
+            e.desired is Desired.STOP
+            and s.stage is Stage.STOPPING
+            and s.desired is Desired.STOP
+        )
+        or (
+            e.desired is Desired.DELETE
+            and deleting
+            and s.stage is not Stage.DELETE_STALLED
+        )
+    )
+    return "id-less-answer" if answer_only else None
+
+
+IGNORED_CATEGORIES = frozenset(
+    {
+        "stale-run",
+        "stopping-after-end-run",
+        "step-not-current",
+        "step-outside-cleanup",
+        "restart-due-outside-wait",
+        "count-reset-outside-running",
+        "deleted-non-intent",
+        "flag-already",
+        "step-ended-end-run",
+        "id-less-answer",
+        "count-reset-already-zero",
+    }
+)
+
+
+def is_terminal(s: Lifecycle) -> bool:
+    """가라앉음의 끝점: 정지를 바라는 쉼, 종료 중의 쉼, 삭제됨, 삭제의 멈춤."""
+    if s.stage is Stage.IDLE:
+        return s.desired is Desired.STOP or s.shutting_down
+    return s.stage in (Stage.DELETED, Stage.DELETE_STALLED)
+
+
+@dataclass
+class Exploration:
+    """탐색의 결과: 도달 상태, 위반, 무시 칸의 범주, 표시의 쌍, 가라앉음의 그래프."""
+
+    policy: Policy
+    parents: dict[Lifecycle, tuple[Lifecycle | None, Event | None]] = field(
+        default_factory=dict
+    )
+    violations: dict[str, list[str]] = field(default_factory=dict)
+    categories: set[str] = field(default_factory=set)
+    shown_pairs: set[tuple[BotStatus, BotStatus]] = field(default_factory=set)
+    internal: dict[Lifecycle, set[Lifecycle]] = field(default_factory=dict)
+    run_only: set[Lifecycle] = field(default_factory=set)
+    transitions: int = 0
+
+    def add(self, name: str, what: str) -> None:
+        self.violations.setdefault(name, [])
+        if len(self.violations[name]) < 3:
+            self.violations[name].append(what)
+
+    def path(self, s: Lifecycle) -> list[Event]:
+        events: list[Event] = []
+        node: Lifecycle | None = s
+        while node is not None:
+            parent, event = self.parents[node]
+            if event is not None:
+                events.append(event)
+            node = parent
+        return events[::-1]
+
+
+def explore(
+    policy: Policy,
+    normalized: bool = True,
+    depth: int | None = None,
+    on_step: Callable[[Lifecycle, Event, Lifecycle, tuple[Effect, ...]], None]
+    | None = None,
+) -> Exploration:
+    """``restore`` 의 세 결과에서 너비 우선으로 모든 (상태, 사건)을 돈다."""
+    out = Exploration(policy)
+    norm: Callable[[Lifecycle], Lifecycle] = normalize if normalized else (lambda s: s)
+    queue: deque[tuple[Lifecycle, int]] = deque()
+    for saved in SAVED:
+        start, _ = restore(saved)
+        start = norm(start)
+        if start not in out.parents:
+            out.parents[start] = (None, None)
+            queue.append((start, 0))
+    while queue:
+        s, d = queue.popleft()
+        for e in alphabet(s):
+            try:
+                s2, effects = step(s, e, policy)
+            except Exception as exc:  # noqa: BLE001
+                out.add("total", f"{s} {e}: {exc!r}")
+                continue
+            out.transitions += 1
+            category = ignored_category(s, e)
+            still = not effects and s2 == s
+            if still != (category is not None):
+                out.add("ignored", f"{category} {e} 순서 {out.path(s) + [e]} {effects}")
+            if category is not None:
+                out.categories.add(category)
+            if on_step is not None:
+                on_step(s, e, s2, effects)
+            if still and not (isinstance(e, Intent) and e.request_id is not None):
+                continue
+            for name, what in step_violations(s, e, s2, effects):
+                out.add(name, f"{what} / 순서 {out.path(s) + [e]}")
+            for f in effects:
+                if isinstance(f, ShowStatus):
+                    out.shown_pairs.add((f.before, f.after))
+            n2 = norm(s2)
+            if n2 not in out.parents and (depth is None or d + 1 <= depth):
+                out.parents[n2] = (s, e)
+                queue.append((n2, d + 1))
+        record_internal(out, s, norm)
+    return out
+
+
+def record_internal(
+    out: Exploration, s: Lifecycle, norm: Callable[[Lifecycle], Lifecycle]
+) -> None:
+    moved: set[Lifecycle] = set()
+    only_run = True
+    for e in internal_events(s):
+        s2, effects = step(s, e, out.policy)
+        if s2 == s and not effects:
+            continue
+        moved.add(norm(s2))
+        only_run = only_run and isinstance(e, RunEnded)
+    out.internal[s] = moved
+    if moved and only_run:
+        out.run_only.add(s)
+
+
+def settle_violations(out: Exploration, limit: int | None = 20) -> list[str]:
+    """(5) 안의 사건의 그래프: 순환 없음, 최장 경로 ``limit`` 이하, 끝점의 꼴."""
+    bad: list[str] = []
+    for s, moved in out.internal.items():
+        if not moved and not is_terminal(s):
+            bad.append(f"끝점이 아닌 곳에서 멈춤 {s} / 순서 {out.path(s)}")
+        if not moved and s.waiters:
+            bad.append(f"끝점에 대기자 {s.waiters} / 순서 {out.path(s)}")
+        if s in out.run_only and not (
+            s.stage is Stage.RUNNING and s.desired is Desired.RUN
+        ):
+            bad.append(f"실행의 끝만 남은 곳이 실행 중이 아니다 {s}")
+    longest: dict[Lifecycle, int] = {}
+    on_path: set[Lifecycle] = set()
+    for root in out.internal:
+        if root in longest:
+            continue
+        stack: list[tuple[Lifecycle, Iterable[Lifecycle]]] = [
+            (root, iter(out.internal[root]))
+        ]
+        on_path.add(root)
+        while stack:
+            node, children = stack[-1]
+            child = next(iter(children), None)
+            if child is None:
+                stack.pop()
+                on_path.discard(node)
+                longest[node] = 1 + max(
+                    (longest.get(c, 0) for c in out.internal[node]), default=-1
+                )
+                continue
+            if child in on_path:
+                bad.append(f"순환 {child} / 순서 {out.path(child)}")
+                return bad
+            if child in longest or child not in out.internal:
+                continue
+            on_path.add(child)
+            stack.append((child, iter(out.internal[child])))
+    if limit is not None:
+        worst = max(longest.values(), default=0)
+        if worst > limit:
+            bad.append(f"최장 경로 {worst} > {limit}")
+    return bad

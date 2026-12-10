@@ -1,0 +1,847 @@
+"""봇 수명주기 전이 함수(``ante.bot.lifecycle``)의 전수 탐색과 표의 테스트 (#3552).
+
+- 전수 탐색: 정책 셋마다 ``restore`` 의 세 결과에서 정규화한 상태를 너비 우선으로 돌며
+  모든 (상태, 사건)에서 불변식 여덟과 효과 순서, 무시 칸의 목록, 표시의 쌍을 본다.
+- 정규화의 건전성: 정규화하지 않은 깊이 6의 탐색에서 같은 검사와 교환
+  (``step(norm(s), norm(e)) == norm(step(s, e))``)을 본다.
+- 표: 정리의 표 일곱 행, 단계의 효과 여덟 행, 결정 여덟과 유지관리자의 결정 둘의 칸,
+  지금의 동작과 같아야 하는 칸, 사례(다시 밟기, 기한이 지난 정리의 미완).
+
+배선이 없는 순수 함수의 호출만 한다(비동기·시계 없음).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
+from ante.bot.lifecycle import (
+    ACCOUNT_SUSPENDED,
+    BOT_NOT_FOUND,
+    BOT_STATE_CONFLICT,
+    DELETE_PLAN,
+    SERVICE_UNAVAILABLE,
+    SHOWN_PAIRS,
+    STEP_EFFECTS,
+    STOP_PLAN,
+    AccountResumed,
+    AccountSuspended,
+    CallOnStop,
+    CancelOpenOrders,
+    CancelRun,
+    CancelTimer,
+    ChannelClose,
+    ClearSnapshot,
+    CloseGate,
+    CloseSignalChannel,
+    Deadline,
+    DeleteStep,
+    Desired,
+    Effect,
+    Event,
+    ExpireStops,
+    Intent,
+    IntentReason,
+    LeaveOrdersToAccount,
+    Lifecycle,
+    Notify,
+    NotifyKind,
+    Outcome,
+    Policy,
+    Publish,
+    PublishKind,
+    Reason,
+    ReclaimReservations,
+    RefundBudget,
+    ReleaseVirtualExecutor,
+    Reply,
+    RestartCountReset,
+    RestartDue,
+    RevokeSignalKey,
+    RunEnd,
+    RunEnded,
+    Saved,
+    SaveDeleted,
+    SaveDesired,
+    SetTimer,
+    ShowStatus,
+    Shutdown,
+    Stage,
+    StartRun,
+    StepEnded,
+    StopStep,
+    Tally,
+    TimerKind,
+    Unsubscribe,
+    restore,
+    step,
+)
+from ante.contracts import error_registry
+from tests.unit._bot_lifecycle_helpers import (
+    IGNORED_CATEGORIES,
+    Shift,
+    explore,
+    settle_violations,
+    shift_for,
+)
+
+POLICIES = (Policy(1, True), Policy(2, True), Policy(3, False))
+P1 = Policy(1, True)
+OFF = Policy(3, False)
+CMD = IntentReason.COMMAND
+RESET, RESTART, DEADLINE = TimerKind.RESET, TimerKind.RESTART, TimerKind.DEADLINE
+C, R, SG, S, E, D = (
+    BotStatus.CREATED,
+    BotStatus.RUNNING,
+    BotStatus.STOPPING,
+    BotStatus.STOPPED,
+    BotStatus.ERROR,
+    BotStatus.DELETED,
+)
+MAX_STATES = 100_000
+
+ROW_INTENT = (
+    StopStep.END_RUN,
+    StopStep.EXPIRE_STOPS,
+    StopStep.CANCEL_ORDERS,
+    StopStep.RECLAIM,
+)
+EXPECTED_STOP_PLAN = {
+    Reason.COMMAND: ROW_INTENT,
+    Reason.APPROVAL: ROW_INTENT,
+    Reason.TELEGRAM: ROW_INTENT,
+    Reason.RULE_ENGINE: ROW_INTENT,
+    Reason.ACCOUNT_SUSPENDED: (
+        StopStep.END_RUN,
+        StopStep.EXPIRE_STOPS,
+        StopStep.RECLAIM,
+    ),
+    Reason.SHUTDOWN: (StopStep.END_RUN, StopStep.RECLAIM),
+    Reason.RESTART_EXHAUSTED: (
+        StopStep.EXPIRE_STOPS,
+        StopStep.CANCEL_ORDERS,
+        StopStep.RECLAIM,
+    ),
+}
+EXPECTED_DELETE_PLAN = (
+    DeleteStep.EXPIRE_STOPS,
+    DeleteStep.CANCEL_ORDERS,
+    DeleteStep.DETACH,
+    DeleteStep.SAVE,
+)
+EXPECTED_STEP_EFFECTS = {
+    StopStep.END_RUN: (CloseGate, CancelRun),
+    StopStep.EXPIRE_STOPS: (ExpireStops,),
+    StopStep.CANCEL_ORDERS: (CancelOpenOrders,),
+    StopStep.RECLAIM: (ReclaimReservations,),
+    DeleteStep.EXPIRE_STOPS: (ExpireStops,),
+    DeleteStep.CANCEL_ORDERS: (CancelOpenOrders,),
+    DeleteStep.DETACH: (
+        Unsubscribe,
+        ReleaseVirtualExecutor,
+        RevokeSignalKey,
+        ClearSnapshot,
+        RefundBudget,
+    ),
+    DeleteStep.SAVE: (SaveDeleted,),
+}
+EXPECTED_SHOWN_PAIRS = {
+    (C, R),
+    (C, D),
+    (R, SG),
+    (R, E),
+    (SG, S),
+    (S, R),
+    (S, D),
+    (E, R),
+    (E, SG),
+    (E, D),
+}
+EXPECTED_IGNORED = {
+    "stale-run",
+    "stopping-after-end-run",
+    "step-not-current",
+    "step-outside-cleanup",
+    "restart-due-outside-wait",
+    "count-reset-outside-running",
+    "deleted-non-intent",
+    "flag-already",
+    "step-ended-end-run",
+    "id-less-answer",
+    "count-reset-already-zero",
+}
+
+
+class Bot:
+    """순수 함수를 차례로 부르는 사례용 운전기."""
+
+    def __init__(self, policy: Policy = P1, saved: Saved | None = None) -> None:
+        self.policy = policy
+        saved = saved or Saved(Desired.STOP, Reason.COMMAND, never_ran=False)
+        self.state, self.effects = restore(saved)
+
+    def send(self, event: Event) -> tuple[Effect, ...]:
+        self.state, self.effects = step(self.state, event, self.policy)
+        return self.effects
+
+    def intent(
+        self, desired: Desired, rid: str | None = None, reason: IntentReason = CMD
+    ) -> tuple[Effect, ...]:
+        return self.send(Intent(desired, reason, rid))
+
+    def end_step(
+        self, outcome: Outcome = Outcome.OK, tally: Tally | None = None
+    ) -> tuple[Effect, ...]:
+        assert self.state.step is not None
+        return self.send(
+            StepEnded(self.state.step, self.state.entry, outcome, tally or Tally())
+        )
+
+    def deadline(self) -> tuple[Effect, ...]:
+        assert self.state.step is not None
+        return self.send(Deadline(self.state.step, self.state.entry))
+
+    def run_ended(self, kind: RunEnd = RunEnd.EXCEPTION) -> tuple[Effect, ...]:
+        return self.send(RunEnded(self.state.run, kind))
+
+    def finish(self) -> list[Effect]:
+        """정리가 끝날 때까지 지금의 단계를 성공으로 끝낸다."""
+        log: list[Effect] = []
+        while self.state.stage in (Stage.STOPPING, Stage.DELETING):
+            if self.state.step is StopStep.END_RUN:
+                log.extend(self.run_ended(RunEnd.CANCELLED))
+            else:
+                log.extend(self.end_step())
+        return log
+
+
+def running(policy: Policy = P1) -> Bot:
+    bot = Bot(policy)
+    bot.intent(Desired.RUN)
+    assert bot.state.stage is Stage.RUNNING
+    return bot
+
+
+def waiting(policy: Policy = P1) -> Bot:
+    bot = running(policy)
+    bot.run_ended()
+    assert bot.state.stage is Stage.RESTART_WAIT
+    return bot
+
+
+def stopping(policy: Policy = P1) -> Bot:
+    bot = running(policy)
+    bot.intent(Desired.STOP, "s")
+    assert bot.state.stage is Stage.STOPPING
+    return bot
+
+
+def replies(effects: tuple[Effect, ...] | list[Effect]) -> list[Reply]:
+    return [f for f in effects if isinstance(f, Reply)]
+
+
+def _report(violations: dict[str, list[str]]) -> str:
+    return "\n".join(
+        f"[{name}] {items[0][:2000]}" for name, items in violations.items()
+    )
+
+
+@pytest.mark.parametrize(
+    "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
+)
+def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
+    """모든 도달 상태와 사건: 전함수, 불변식 여덟, 효과 순서, 무시 칸, 표시의 쌍."""
+    out = explore(policy)
+    assert len(out.parents) <= MAX_STATES
+    assert not out.violations, _report(out.violations)
+    settle = settle_violations(out)
+    assert not settle, settle[0][:2000]
+    assert out.categories == EXPECTED_IGNORED
+    assert out.shown_pairs <= EXPECTED_SHOWN_PAIRS
+    if policy.auto_restart:
+        assert out.shown_pairs == EXPECTED_SHOWN_PAIRS
+
+
+def test_unnormalized_depth_six_and_normalization_commutes() -> None:
+    """정규화하지 않은 깊이 6: 같은 검사와 정규화의 교환(번호, 식별자, 집계의 포화)."""
+    policy = P1
+    same = Shift(0, 0, {})
+    mismatches: list[str] = []
+
+    def commute(
+        s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+    ) -> None:
+        sh = shift_for(s, e)
+        got_s, got_f = step(sh.state(s), sh.event(e), policy)
+        lhs = (same.state(got_s), tuple(same.effect(f) for f in got_f))
+        rhs = (sh.state(s2), tuple(sh.effect(f) for f in effects))
+        if lhs != rhs and len(mismatches) < 3:
+            mismatches.append(f"{s} {e}\n{lhs}\n{rhs}")
+
+    out = explore(policy, normalized=False, depth=6, on_step=commute)
+    assert not mismatches, mismatches[0][:3000]
+    assert not out.violations, _report(out.violations)
+    settle = settle_violations(out, limit=None)
+    assert not settle, settle[0][:2000]
+
+
+def test_stop_plan_rows_are_literal() -> None:
+    assert STOP_PLAN == EXPECTED_STOP_PLAN
+    assert set(STOP_PLAN) == set(Reason) - {Reason.SERVER_RESTART}
+
+
+def test_delete_plan_and_step_effects_are_literal() -> None:
+    assert DELETE_PLAN == EXPECTED_DELETE_PLAN
+    assert STEP_EFFECTS == EXPECTED_STEP_EFFECTS
+
+
+def test_shown_pairs_are_inside_the_status_table() -> None:
+    assert SHOWN_PAIRS == EXPECTED_SHOWN_PAIRS
+    for before, after in SHOWN_PAIRS:
+        assert after in BOT_STATUS_TRANSITIONS[before]
+
+
+def test_ignored_categories_literal() -> None:
+    assert IGNORED_CATEGORIES == EXPECTED_IGNORED
+
+
+def test_reply_codes_are_registered() -> None:
+    codes = {
+        v.code
+        for v in vars(error_registry).values()
+        if isinstance(v, error_registry.ErrorSpec)
+    }
+    for code in (
+        BOT_NOT_FOUND,
+        BOT_STATE_CONFLICT,
+        ACCOUNT_SUSPENDED,
+        SERVICE_UNAVAILABLE,
+    ):
+        assert code in codes
+
+
+def test_intent_reason_maps_into_reason() -> None:
+    for reason in IntentReason:
+        assert Reason(reason.value).name == reason.name
+
+
+def test_row1_intent_stop_from_running() -> None:
+    bot = running()
+    run = bot.state.run
+    effects = bot.intent(Desired.STOP, "s", IntentReason.TELEGRAM)
+    assert effects == (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        SaveDesired(Desired.STOP, Reason.TELEGRAM),
+        ShowStatus(R, SG),
+    )
+    assert bot.state.remaining == ROW_INTENT[1:]
+    log = bot.finish()
+    entered = [
+        f
+        for f in log
+        if isinstance(f, (ExpireStops, CancelOpenOrders, ReclaimReservations))
+    ]
+    assert entered == [
+        ExpireStops(Reason.TELEGRAM),
+        CancelOpenOrders(),
+        ReclaimReservations(),
+    ]
+    assert log[0] == CallOnStop(run)
+    assert replies(log) == [Reply("s", True, Tally(), None)]
+    assert bot.state.stage is Stage.IDLE and bot.state.shown is S
+
+
+def test_row2_account_suspended_from_running() -> None:
+    bot = running()
+    run = bot.state.run
+    effects = bot.send(AccountSuspended())
+    assert effects == (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        LeaveOrdersToAccount(),
+        SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
+        ShowStatus(R, SG),
+    )
+    log = bot.finish()
+    assert CancelOpenOrders() not in log
+    assert ExpireStops(Reason.ACCOUNT_SUSPENDED) in log
+    assert ReclaimReservations() in log
+    assert bot.state.desired is Desired.STOP and bot.state.account_suspended
+
+
+def test_row2_account_suspended_from_restart_wait() -> None:
+    bot = waiting()
+    effects = bot.send(AccountSuspended())
+    assert effects == (
+        CancelTimer(RESTART),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        LeaveOrdersToAccount(),
+        SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
+        ShowStatus(E, SG),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+    )
+    assert bot.state.remaining == (StopStep.RECLAIM,)
+
+
+def test_row3_shutdown_ends_run_and_reclaims_only() -> None:
+    bot = running()
+    run = bot.state.run
+    effects = bot.send(Shutdown())
+    assert effects == (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        ShowStatus(R, SG),
+    )
+    assert bot.state.desired is Desired.RUN and bot.state.reason is Reason.SHUTDOWN
+    log = bot.finish()
+    assert not [
+        f for f in log if isinstance(f, (ExpireStops, CancelOpenOrders, SaveDesired))
+    ]
+    assert ReclaimReservations() in log
+    assert Notify(NotifyKind.STOPPED, Reason.SHUTDOWN) in log
+    assert bot.state.stage is Stage.IDLE and bot.state.shutting_down
+    assert not [f for f in log if isinstance(f, StartRun)]
+
+
+@pytest.mark.parametrize(
+    "policy", [P1, Policy(1, False)], ids=["exhausted", "auto-restart-off"]
+)
+def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
+    bot = running(policy)
+    if policy.auto_restart:
+        bot.run_ended()
+        bot.send(RestartDue())
+    run = bot.state.run
+    effects = bot.run_ended(RunEnd.SIGNAL_LIMIT)
+    assert effects == (
+        CloseGate(run),
+        CallOnStop(run),
+        CancelTimer(RESET),
+        CloseSignalChannel(ChannelClose.BOT_STOPPED),
+        ShowStatus(R, E),
+        Publish(PublishKind.ERROR),
+        Notify(NotifyKind.ERROR),
+        SaveDesired(Desired.STOP, Reason.RESTART_EXHAUSTED),
+        ShowStatus(E, SG),
+        Publish(PublishKind.EXHAUSTED),
+        Notify(NotifyKind.EXHAUSTED),
+        ExpireStops(Reason.RESTART_EXHAUSTED),
+        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+    )
+    assert bot.state.desired is Desired.STOP
+    assert bot.state.remaining == (StopStep.CANCEL_ORDERS, StopStep.RECLAIM)
+    log = bot.finish()
+    assert CancelOpenOrders() in log and ReclaimReservations() in log
+    assert bot.state.stage is Stage.IDLE and bot.state.shown is S
+    assert not [f for f in log if isinstance(f, StartRun)]
+
+
+def test_row5_delete_from_idle_has_no_callback() -> None:
+    bot = Bot()
+    effects = bot.intent(Desired.DELETE, "d", IntentReason.APPROVAL)
+    assert effects == (
+        CloseSignalChannel(ChannelClose.DELETED),
+        SaveDesired(Desired.DELETE, Reason.APPROVAL),
+        ExpireStops(Reason.APPROVAL),
+        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, 1),
+    )
+    assert bot.state.shown is S
+    log = bot.finish()
+    assert not [f for f in log if isinstance(f, CallOnStop)]
+    assert [f for f in log if isinstance(f, ShowStatus)] == [ShowStatus(S, D)]
+    steps = [
+        f for f in log if not isinstance(f, (SetTimer, CancelTimer, Reply, ShowStatus))
+    ]
+    assert steps == [
+        CancelOpenOrders(),
+        Unsubscribe(),
+        ReleaseVirtualExecutor(),
+        RevokeSignalKey(),
+        ClearSnapshot(),
+        RefundBudget(),
+        SaveDeleted(),
+    ]
+    assert replies(log) == [Reply("d", True, Tally(), None)]
+    assert bot.state.stage is Stage.DELETED
+
+
+def test_row5_delete_from_running_stops_first() -> None:
+    bot = running()
+    run = bot.state.run
+    effects = bot.intent(Desired.DELETE, "d")
+    assert effects == (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        CloseSignalChannel(ChannelClose.DELETED),
+        SaveDesired(Desired.DELETE, Reason.COMMAND),
+        ShowStatus(R, SG),
+    )
+    log = bot.finish()
+    shown = [f for f in log if isinstance(f, ShowStatus)]
+    assert shown == [ShowStatus(SG, S), ShowStatus(S, D)]
+    assert log.count(CallOnStop(run)) == 1
+    assert bot.state.stage is Stage.DELETED
+
+
+def test_row6_failure_before_limit_keeps_orders_and_reservations() -> None:
+    bot = running(Policy(2, True))
+    run = bot.state.run
+    effects = bot.run_ended(RunEnd.TIMEOUT_LIMIT)
+    assert effects == (
+        CloseGate(run),
+        CallOnStop(run),
+        CancelTimer(RESET),
+        CloseSignalChannel(ChannelClose.BOT_STOPPED),
+        ShowStatus(R, E),
+        Publish(PublishKind.ERROR),
+        Notify(NotifyKind.ERROR),
+        SetTimer(RESTART),
+    )
+    assert bot.state.stage is Stage.RESTART_WAIT
+    assert bot.state.attempts == 1 and bot.state.has_error
+
+
+@pytest.mark.parametrize("never_ran,shown", [(False, S), (True, C)])
+def test_row7_restore_running_becomes_stopped_by_server_restart(
+    never_ran: bool, shown: BotStatus
+) -> None:
+    state, effects = restore(Saved(Desired.RUN, Reason.COMMAND, never_ran))
+    assert effects == (SaveDesired(Desired.STOP, Reason.SERVER_RESTART),)
+    assert state.stage is Stage.IDLE and state.shown is shown
+    assert (state.desired, state.reason) == (Desired.STOP, Reason.SERVER_RESTART)
+
+
+def test_restore_stop_and_delete() -> None:
+    state, effects = restore(Saved(Desired.STOP, Reason.ACCOUNT_SUSPENDED, False))
+    assert effects == () and state.reason is Reason.ACCOUNT_SUSPENDED
+    state, effects = restore(
+        Saved(Desired.DELETE, Reason.COMMAND, False, DeleteStep.DETACH)
+    )
+    assert state.stage is Stage.DELETING and state.entry == 1
+    assert state.remaining == (DeleteStep.SAVE,)
+    assert effects == (
+        Unsubscribe(),
+        ReleaseVirtualExecutor(),
+        RevokeSignalKey(),
+        ClearSnapshot(),
+        RefundBudget(),
+        SetTimer(DEADLINE, DeleteStep.DETACH, 1),
+    )
+
+
+def test_idle_account_suspended_only_expires_stops() -> None:
+    bot = Bot()
+    assert bot.send(AccountSuspended()) == (
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        LeaveOrdersToAccount(),
+    )
+    assert bot.state.account_suspended and bot.state.stage is Stage.IDLE
+
+
+def test_restart_due_keeps_attempts_and_error() -> None:
+    bot = waiting(Policy(2, True))
+    run = bot.state.run
+    assert bot.send(RestartDue()) == (
+        StartRun(run + 1),
+        ShowStatus(E, R),
+        SetTimer(RESET),
+    )
+    assert bot.state.attempts == 1 and bot.state.has_error
+
+
+def test_restart_count_reset_clears_attempts_only() -> None:
+    bot = waiting(Policy(2, True))
+    bot.send(RestartDue())
+    assert bot.send(RestartCountReset()) == ()
+    assert bot.state.attempts == 0 and bot.state.stage is Stage.RUNNING
+
+
+def test_attempts_limit_is_strict() -> None:
+    bot = running(Policy(1, True))
+    bot.run_ended()
+    assert bot.state.attempts == 1
+    bot.send(RestartDue())
+    bot.run_ended()
+    assert bot.state.stage is Stage.STOPPING
+    assert bot.state.reason is Reason.RESTART_EXHAUSTED
+    assert bot.state.attempts == 1
+
+
+def test_save_ok_does_not_save_again() -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d")
+    while bot.state.step is not DeleteStep.SAVE:
+        bot.end_step()
+    effects = bot.end_step()
+    assert effects == (
+        CancelTimer(DEADLINE),
+        ShowStatus(S, D),
+        Reply("d", True, Tally(), None),
+    )
+
+
+def test_account_resumed_only_lowers_flag() -> None:
+    bot = running()
+    bot.send(AccountSuspended())
+    bot.finish()
+    assert bot.send(AccountResumed()) == ()
+    assert not bot.state.account_suspended
+    assert bot.state.stage is Stage.IDLE and bot.state.desired is Desired.STOP
+
+
+def test_decision1_idempotent_intents() -> None:
+    bot = running()
+    assert bot.intent(Desired.RUN, "r") == (Reply("r", True, None, None),)
+    bot.intent(Desired.STOP, "s1")
+    assert bot.intent(Desired.STOP, "s2") == ()
+    log = bot.finish()
+    assert replies(log) == [
+        Reply("s1", True, Tally(), None),
+        Reply("s2", True, Tally(), None),
+    ]
+    assert Bot().intent(Desired.STOP, "s") == (Reply("s", True, Tally(), None),)
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1")
+    assert bot.intent(Desired.DELETE, "d2") == ()
+    log = bot.finish()
+    assert {r.request_id for r in replies(log)} == {"d1", "d2"}
+
+
+def test_decision1_run_during_stop_starts_after_stop() -> None:
+    bot = stopping()
+    assert bot.intent(Desired.RUN, "r") == (SaveDesired(Desired.RUN, Reason.COMMAND),)
+    log = bot.finish()
+    assert bot.state.stage is Stage.RUNNING
+    assert replies(log) == [
+        Reply("s", True, Tally(), None),
+        Reply("r", True, None, None),
+    ]
+    assert ShowStatus(S, R) in log and Publish(PublishKind.STARTED) in log
+
+
+@pytest.mark.parametrize(
+    "stage", ["deleted", "deleting", "stalled", "stopping-to-delete"]
+)
+@pytest.mark.parametrize("desired", [Desired.RUN, Desired.STOP])
+def test_decision1_deleting_rejects_run_and_stop(stage: str, desired: Desired) -> None:
+    bot = running() if stage == "stopping-to-delete" else Bot()
+    bot.intent(Desired.DELETE)
+    if stage == "deleted":
+        bot.finish()
+    if stage == "stalled":
+        while bot.state.step is not DeleteStep.SAVE:
+            bot.end_step()
+        bot.end_step(Outcome.FAILED)
+    before = bot.state
+    assert bot.intent(desired, "x") == (Reply("x", False, None, BOT_NOT_FOUND),)
+    assert bot.state == before
+
+
+def test_decision1_deleted_rejects_delete() -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE)
+    bot.finish()
+    assert bot.intent(Desired.DELETE, "x") == (Reply("x", False, None, BOT_NOT_FOUND),)
+
+
+def test_decision2_human_start_clears_attempts_and_error() -> None:
+    bot = waiting(Policy(2, True))
+    bot.intent(Desired.RUN, "r")
+    assert bot.state.attempts == 0 and not bot.state.has_error
+    assert bot.effects[:2] == (
+        SaveDesired(Desired.RUN, Reason.COMMAND),
+        CancelTimer(RESTART),
+    )
+    bot = waiting(Policy(2, True))
+    bot.intent(Desired.STOP)
+    bot.finish()
+    assert bot.state.attempts == 1 and bot.state.has_error
+    bot.intent(Desired.RUN)
+    assert bot.state.attempts == 0 and not bot.state.has_error
+
+
+def test_decision2_start_after_stop_clears_attempts() -> None:
+    bot = waiting(Policy(2, True))
+    bot.send(RestartDue())
+    bot.intent(Desired.STOP)
+    bot.intent(Desired.RUN)
+    bot.finish()
+    assert bot.state.stage is Stage.RUNNING
+    assert bot.state.attempts == 0 and not bot.state.has_error
+
+
+@pytest.mark.parametrize("reason", list(STOP_PLAN), ids=lambda r: r.value)
+def test_decision5_every_step_has_a_deadline(reason: Reason) -> None:
+    plan = STOP_PLAN[reason]
+    bot = running()
+    if reason is Reason.RESTART_EXHAUSTED:
+        bot = running(Policy(1, False))
+        bot.run_ended()
+    elif reason is Reason.ACCOUNT_SUSPENDED:
+        bot.send(AccountSuspended())
+    elif reason is Reason.SHUTDOWN:
+        bot.send(Shutdown())
+    else:
+        bot.intent(Desired.STOP, "s", IntentReason(reason.value))
+    seen = []
+    while bot.state.stage is Stage.STOPPING:
+        seen.append(bot.state.step)
+        bot.deadline()
+    assert tuple(seen) == plan
+    assert bot.state.tally == Tally(incomplete=len(plan))
+    assert Notify(NotifyKind.CLEANUP_FAILED) in bot.effects
+
+
+def test_decision5_delete_deadlines_end_in_stall() -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d")
+    seen = []
+    while bot.state.stage is Stage.DELETING:
+        seen.append(bot.state.step)
+        bot.deadline()
+    assert tuple(seen) == DELETE_PLAN
+    assert bot.state.stage is Stage.DELETE_STALLED
+    assert replies(bot.effects) == [Reply("d", False, Tally(incomplete=4), None)]
+
+
+def test_decision5_end_run_deadline_abandons_run_once() -> None:
+    bot = stopping()
+    run = bot.state.run
+    effects = bot.deadline()
+    assert effects[0] == CallOnStop(run)
+    assert bot.send(RunEnded(run, RunEnd.CANCELLED)) == ()
+
+
+def test_decision6_reply_carries_tally_and_failure_notifies() -> None:
+    bot = stopping()
+    bot.run_ended(RunEnd.CANCELLED)
+    bot.end_step(tally=Tally(cancelled=2))
+    bot.end_step(Outcome.PARTIAL, Tally(cancelled=1, lookup_failed=1))
+    log = list(bot.end_step())
+    assert replies(log) == [Reply("s", True, Tally(cancelled=3, lookup_failed=1), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) in log
+    bot = stopping()
+    log = bot.finish()
+    assert Notify(NotifyKind.CLEANUP_FAILED) not in log
+
+
+def test_decision7_callback_once_per_run_on_error_and_stop() -> None:
+    bot = running(Policy(2, True))
+    first = bot.state.run
+    assert bot.run_ended().count(CallOnStop(first)) == 1
+    bot.send(RestartDue())
+    second = bot.state.run
+    bot.intent(Desired.STOP)
+    log = bot.finish()
+    assert log.count(CallOnStop(second)) == 1 and CallOnStop(first) not in log
+
+
+def test_decision8_account_resumed_does_not_start() -> None:
+    bot = running()
+    bot.send(AccountSuspended())
+    bot.finish()
+    bot.send(AccountResumed())
+    assert bot.state.stage is Stage.IDLE
+    assert bot.state.reason is Reason.ACCOUNT_SUSPENDED
+
+
+@pytest.mark.parametrize(
+    "displace,code",
+    [
+        (Intent(Desired.STOP, CMD, None), BOT_STATE_CONFLICT),
+        (AccountSuspended(), ACCOUNT_SUSPENDED),
+        (Intent(Desired.DELETE, CMD, None), BOT_NOT_FOUND),
+        (Shutdown(), SERVICE_UNAVAILABLE),
+    ],
+    ids=["stop", "account", "delete", "shutdown"],
+)
+def test_maintainer_displaced_run_waiter_is_answered(
+    displace: Event, code: str
+) -> None:
+    bot = stopping()
+    bot.intent(Desired.RUN, "r")
+    effects = bot.send(displace)
+    assert Reply("r", False, None, code) in effects
+    assert all(d is not Desired.RUN for d, _ in bot.state.waiters)
+    log = bot.finish()
+    assert not [f for f in log if isinstance(f, StartRun)]
+
+
+def test_rejection_priority() -> None:
+    bot = Bot()
+    bot.send(AccountSuspended())
+    bot.send(Shutdown())
+    assert bot.intent(Desired.RUN, "r") == (
+        Reply("r", False, None, SERVICE_UNAVAILABLE),
+    )
+    bot = Bot()
+    bot.send(AccountSuspended())
+    assert bot.intent(Desired.RUN, "r") == (Reply("r", False, None, ACCOUNT_SUSPENDED),)
+    bot = running()
+    bot.intent(Desired.DELETE)
+    bot.send(Shutdown())
+    assert bot.intent(Desired.RUN, "r") == (Reply("r", False, None, BOT_NOT_FOUND),)
+
+
+def test_case_retry_after_stalled_save_ignores_late_signals() -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1")
+    while bot.state.step is not DeleteStep.SAVE:
+        bot.end_step()
+    old = bot.state.entry
+    bot.end_step(Outcome.FAILED)
+    assert bot.state.stage is Stage.DELETE_STALLED
+    assert Notify(NotifyKind.CLEANUP_FAILED) in bot.effects
+    effects = bot.intent(Desired.DELETE, "d2")
+    assert effects == (SaveDeleted(), SetTimer(DEADLINE, DeleteStep.SAVE, old + 1))
+    assert bot.state.stage is Stage.DELETING and bot.state.entry == old + 1
+    before = bot.state
+    assert bot.send(Deadline(DeleteStep.SAVE, old)) == ()
+    assert bot.send(StepEnded(DeleteStep.SAVE, old, Outcome.FAILED, Tally())) == ()
+    assert bot.state == before
+    effects = bot.end_step()
+    assert bot.state.stage is Stage.DELETED
+    assert replies(effects) == [Reply("d2", True, Tally(), None)]
+
+
+def test_case_cancel_orders_deadline_counts_incomplete() -> None:
+    bot = stopping()
+    bot.run_ended(RunEnd.CANCELLED)
+    bot.end_step()
+    assert bot.state.step is StopStep.CANCEL_ORDERS
+    bot.deadline()
+    log = list(bot.end_step())
+    assert replies(log) == [Reply("s", True, Tally(incomplete=1), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) in log
+
+
+def test_case_reaches_delete_stalled_terminal() -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE)
+    while bot.state.step is not DeleteStep.SAVE:
+        bot.end_step()
+    bot.deadline()
+    assert bot.state.stage is Stage.DELETE_STALLED and not bot.state.waiters
+
+
+@pytest.mark.parametrize("start", ["running", "restart-wait"])
+def test_case_reaches_shutting_down_idle_terminal(start: str) -> None:
+    bot = running() if start == "running" else waiting()
+    bot.send(Shutdown())
+    bot.finish()
+    assert bot.state.stage is Stage.IDLE and bot.state.shutting_down
+    assert bot.state.desired is Desired.RUN
+    assert bot.intent(Desired.RUN, "r") == (
+        Reply("r", False, None, SERVICE_UNAVAILABLE),
+    )
