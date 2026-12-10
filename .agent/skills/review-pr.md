@@ -54,14 +54,14 @@ gh pr diff #{PR번호}
 기본 문서는 항상 읽는다.
 
 - 관련 GitHub 이슈
-- 관련 `docs/specs/{모듈}/{모듈}.md`
+- 관련 `docs/specs/{모듈}/README.md`(README가 없는 모듈은 `{모듈}/{모듈}.md`)
 - `docs/architecture/`
 
 추가 컨텍스트는 변경 성격에 따라 읽는다.
 
 | 변경 영역 / 신호 | 로딩 대상 |
 |---|---|
-| `src/ante/{모듈}/` | `docs/specs/{모듈}/{모듈}.md`, `.agent/skills/module-conventions.md` |
+| `src/ante/{모듈}/` | `docs/specs/{모듈}/README.md`(README가 없는 모듈은 `{모듈}/{모듈}.md`), `.agent/skills/module-conventions.md` |
 | async 코드 포함 | `.agent/skills/asyncio-patterns.md` |
 | DB/DML/DDL 포함 | `.agent/skills/sqlite-patterns.md`, `.agent/skills/generated-artifact-sync.md` |
 | 캐시/세션/클라이언트/브로커/게이트웨이/설정 변경 | `.agent/skills/lifecycle-review.md` |
