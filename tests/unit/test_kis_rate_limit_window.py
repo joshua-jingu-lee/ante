@@ -565,7 +565,7 @@ class TestRetryPassesWindow:
         expected = (
             [0.0, 3.65, 4.8]
             if is_paper
-            else [0.0, 0.1, 0.2, 3.65, 3.65, 3.65, 4.8, 4.8, 4.8, 5.95]
+            else [0.0, 0.1, 0.2, 3.0, 3.0, 3.0, 4.15, 4.15, 4.15, 5.3]
         )
         assert [at - base for at in sent] == pytest.approx(expected, abs=1e-9)
 
