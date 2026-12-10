@@ -324,6 +324,16 @@ class Bot:
                                     self._consecutive_failures,
                                     self._max_consecutive_failures,
                                 )
+                                pending = self._ctx._drain_actions()
+                                cancels = [a for a in pending if a.action == "cancel"]
+                                dropped = sum(a.action == "modify" for a in pending)
+                                if dropped:
+                                    logger.warning(
+                                        "Signal 수 초과 — 정정 액션 %d건 버림: %s",
+                                        dropped,
+                                        self.bot_id,
+                                    )
+                                await self._publish_actions(cancels)
                                 await self._eventbus.publish(
                                     BotStepCompletedEvent(
                                         bot_id=self.bot_id,
