@@ -458,7 +458,6 @@ docs/
     │   ├── 11-scope-out.md
     │   ├── 13-cross-module-notes.md
     │   ├── 14-account-id-contract.md
-    │   ├── account.md
     │   └── README.md
     ├── api-gateway/
     │   └── api-gateway.md
@@ -475,7 +474,6 @@ docs/
     │   ├── 10-eventbus-integration.md
     │   ├── 11-notification-events.md
     │   ├── 12-cross-module-notes.md
-    │   ├── approval.md
     │   └── README.md
     ├── audit/
     │   └── audit.md
@@ -484,7 +482,6 @@ docs/
     │   ├── 02-design-decisions.md
     │   ├── 03-cli-usage.md
     │   ├── 05-cross-module-notes.md
-    │   ├── backtest.md
     │   └── README.md
     ├── bot/
     │   ├── 01-overview.md
@@ -495,7 +492,6 @@ docs/
     │   ├── 06-cli-usage.md
     │   ├── 07-testing.md
     │   ├── 08-cross-module-notes.md
-    │   ├── bot.md
     │   └── README.md
     ├── broker-adapter/
     │   ├── 01-overview.md
@@ -517,7 +513,6 @@ docs/
     │   ├── 17-notification-events.md
     │   ├── 18-fill-recovery.md
     │   ├── 19-scope-out.md
-    │   ├── broker-adapter.md
     │   └── README.md
     ├── cli/
     │   ├── 01-overview.md
@@ -525,7 +520,6 @@ docs/
     │   ├── 03-commands.md
     │   ├── 04-agent-workflows.md
     │   ├── 06-cross-module-notes.md
-    │   ├── cli.md
     │   └── README.md
     ├── config/
     │   ├── 01-overview.md
@@ -534,7 +528,6 @@ docs/
     │   ├── 04-system-initialization.md
     │   ├── 05-broker-to-account-migration.md
     │   ├── 07-cross-module-notes.md
-    │   ├── config.md
     │   └── README.md
     ├── contracts/
     │   ├── envelopes.md
@@ -556,7 +549,6 @@ docs/
     │   ├── 10-checkpoints-and-reports.md
     │   ├── 11-module-structure.md
     │   ├── 13-cross-module-notes.md
-    │   ├── data-feed.md
     │   └── README.md
     ├── data-pipeline/
     │   ├── 01-overview.md
@@ -565,7 +557,6 @@ docs/
     │   ├── 04-dependencies.md
     │   ├── 05-datafeed-relationship.md
     │   ├── 07-cross-module-notes.md
-    │   ├── data-pipeline.md
     │   └── README.md
     ├── eventbus/
     │   └── eventbus.md
@@ -581,7 +572,6 @@ docs/
     │   ├── 05-handlers-and-rotation.md
     │   ├── 06-context-fields.md
     │   ├── 07-implementation.md
-    │   ├── logging.md
     │   └── README.md
     ├── member/
     │   ├── 01-overview.md
@@ -593,7 +583,6 @@ docs/
     │   ├── 07-eventbus-integration.md
     │   ├── 08-module-impact.md
     │   ├── 09-notification-events.md
-    │   ├── member.md
     │   └── README.md
     ├── notification/
     │   └── notification.md
@@ -612,8 +601,7 @@ docs/
     │   ├── 10-rule-engine-manager.md
     │   ├── 12-cli.md
     │   ├── 14-cross-module-notes.md
-    │   ├── README.md
-    │   └── rule-engine.md
+    │   └── README.md
     ├── strategy/
     │   ├── 01-overview.md
     │   ├── 02-reference-implementations.md
@@ -636,8 +624,7 @@ docs/
     │   ├── 04-examples.md
     │   ├── 05-testing.md
     │   ├── 07-cross-module-notes.md
-    │   ├── README.md
-    │   └── strategy.md
+    │   └── README.md
     ├── trade/
     │   ├── 01-overview.md
     │   ├── 02-reference-implementations.md
@@ -655,8 +642,7 @@ docs/
     │   ├── 06-testing.md
     │   ├── 07-notification-events.md
     │   ├── 09-cross-module-notes.md
-    │   ├── README.md
-    │   └── trade.md
+    │   └── README.md
     ├── treasury/
     │   ├── 01-overview.md
     │   ├── 02-design-decisions.md
@@ -668,8 +654,7 @@ docs/
     │   ├── 08-daily-asset-snapshots.md
     │   ├── 09-virtual-asset-sync.md
     │   ├── 11-cross-module-notes.md
-    │   ├── README.md
-    │   └── treasury.md
+    │   └── README.md
     └── README.md
 ```
 
