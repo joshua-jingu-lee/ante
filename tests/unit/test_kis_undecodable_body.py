@@ -170,6 +170,10 @@ def _assert_clean(exc: BaseException) -> None:
 async def _adapter_request(
     tr_id: str, status: int, body: bytes, content_type: str
 ) -> Outcome:
+    return await _adapter_request_on(tr_id, _Session(status, body, content_type))
+
+
+async def _adapter_request_on(tr_id: str, session: _Session) -> Outcome:
     adapter = KISDomesticAdapter(
         config={
             "app_key": "fake-key",
@@ -185,7 +189,6 @@ async def _adapter_request(
     adapter._ensure_authenticated = _noop  # type: ignore[method-assign]
     adapter._rate_limit_wait = _noop  # type: ignore[method-assign]
     adapter._retry_handler._backoff_base = 0.0
-    session = _Session(status, body, content_type)
     adapter._session = session
     method = "GET" if tr_id == QUERY_TR else "POST"
     with pytest.raises(Exception) as ei:
@@ -581,16 +584,6 @@ def _assert_log_names_clean(caplog: pytest.LogCaptureFixture) -> None:
         assert kind.__name__ not in caplog.text
 
 
-class _ReadFailsWith(_Resp):
-    def __init__(self, status: int, error: BaseException) -> None:
-        super().__init__(status, b"", HTML)
-        self._body = None
-        self._error = error
-
-    async def read(self) -> bytes:
-        raise self._error
-
-
 class _ReadFailsSession(_Session):
     def __init__(self, status: int, error: BaseException) -> None:
         super().__init__(status, b"", HTML)
@@ -598,30 +591,9 @@ class _ReadFailsSession(_Session):
 
     def _next(self) -> _Resp:
         self.sends += 1
-        return _ReadFailsWith(self._spec[0], self._error)
-
-
-async def _adapter_request_on(tr_id: str, session: _Session) -> Outcome:
-    adapter = KISDomesticAdapter(
-        config={
-            "app_key": "fake-key",
-            "app_secret": "fake-secret",
-            "account_no": "0000000001",
-            "is_paper": True,
-        }
-    )
-
-    async def _noop() -> None:
-        return None
-
-    adapter._ensure_authenticated = _noop  # type: ignore[method-assign]
-    adapter._rate_limit_wait = _noop  # type: ignore[method-assign]
-    adapter._retry_handler._backoff_base = 0.0
-    adapter._session = session
-    method = "GET" if tr_id == QUERY_TR else "POST"
-    with pytest.raises(Exception) as ei:
-        await adapter._request_with_cont(method, URL, tr_id, json_data={"fake": 1})
-    return Outcome(ei.value, session.sends, adapter.circuit_breaker.failure_count)
+        resp = _ReadFails(self._error)
+        resp.status = self._spec[0]
+        return resp
 
 
 class TestParseStageErrors:
@@ -689,6 +661,22 @@ class TestParseStageErrors:
             assert got.sends == 1
         else:
             assert got.exc is error
+
+    @pytest.mark.parametrize("status", [429, 500, 503, 200])
+    @pytest.mark.parametrize(
+        "make_error",
+        [lambda: aiohttp.ClientPayloadError("fake cut"), TimeoutError],
+        ids=["payload_cut", "timeout"],
+    )
+    async def test_new_order_read_failure_is_unknown_and_sent_once(
+        self, status: int, make_error: Any
+    ) -> None:
+        error = make_error()
+        got = await _adapter_request_on(BUY_TR, _ReadFailsSession(status, error))
+        assert isinstance(got.exc, APIError)
+        assert got.exc.error_code == UNKNOWN
+        assert got.exc.__cause__ is error
+        assert got.sends == 1
 
     async def test_readable_200_failures_keep_their_exception(self) -> None:
         not_json = await _adapter_request(QUERY_TR, 200, UTF_NOT_JSON, JSON_CT)
