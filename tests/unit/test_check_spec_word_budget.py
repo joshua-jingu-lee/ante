@@ -84,8 +84,8 @@ def test_grown_module_fails_with_both_ways(tmp_path: Path, capsys: Capsys) -> No
     assert message == (
         "spec word budget failed against scripts/spec_word_baseline.json:\n"
         "cli: actual 7, baseline 5 (+2)\n"
-        "To add words, remove as many words elsewhere in docs/specs in the same "
-        "PR, or write the new value to scripts/spec_word_baseline.json; a change "
+        "To add words to a key, remove as many words under the same key in the "
+        "same PR, or raise that key in scripts/spec_word_baseline.json; a change "
         "that raises a baseline value or adds a key goes through branch review "
         "(Gate A).\n"
     )

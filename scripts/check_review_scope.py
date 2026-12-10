@@ -62,8 +62,10 @@ baseline skips. The prose baseline guards only the line count of the files
 ``check_prose_budget.py`` measures: rewriting them at the same line count, or
 moving or writing prose in other doc paths, is ``doc`` (target set: #2809).
 The spec word baseline compares word counts only: rewriting at the same count
-within a key, or moving words out of ``docs/specs`` or into a file whose name
-starts with ``.`` and lowering the baseline, is ``doc``/``baseline-lowered``.
+within a key, or moving words out of the measured files (out of
+``docs/specs``, or into a file whose name starts with ``.``, a non-``.md``
+file or a symbolic link) and lowering the baseline, is
+``doc``/``baseline-lowered``.
 
 Exit 0: every changed file is ``doc``, ``ast-identical`` or
 ``baseline-lowered``.

@@ -37,8 +37,8 @@ EXIT_MISMATCH = 1
 EXIT_ERROR = 2
 
 GROWTH_ADVICE = (
-    "To add words, remove as many words elsewhere in docs/specs in the same "
-    f"PR, or write the new value to {BASELINE_PATH.as_posix()}; a change that "
+    "To add words to a key, remove as many words under the same key in the "
+    f"same PR, or raise that key in {BASELINE_PATH.as_posix()}; a change that "
     "raises a baseline value or adds a key goes through branch review (Gate A)."
 )
 
