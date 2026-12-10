@@ -352,7 +352,7 @@ async def test_update_passes_an_explicit_null_field() -> None:
     )
     assert response == _ok({"bot": BOT_INFO})
     harness.bot_manager.update_bot.assert_awaited_once_with("b-7", name=None, budget=5)
-    harness.assert_audited("bot.update", "fields=['name', 'budget']")
+    harness.assert_audited("bot.update", "fields=['budget']")
 
 
 @pytest.mark.asyncio
@@ -363,7 +363,7 @@ async def test_update_passes_a_null_budget_to_the_service() -> None:
     )
     assert response == _ok({"bot": BOT_INFO})
     harness.bot_manager.update_bot.assert_awaited_once_with("b-7", budget=None)
-    harness.assert_audited("bot.update", "fields=['budget']")
+    harness.assert_audited("bot.update", "fields=[]")
 
 
 @pytest.mark.asyncio

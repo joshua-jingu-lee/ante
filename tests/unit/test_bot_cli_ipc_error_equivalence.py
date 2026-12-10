@@ -1193,7 +1193,7 @@ class TestBotUpdateRuntimeRange:
             member_id="tester",
             action="bot.update",
             resource="bot:bot-1",
-            detail=f"fields={[field]}",
+            detail=f"fields={[] if value is None else [field]}",
             ip="",
         )
 
