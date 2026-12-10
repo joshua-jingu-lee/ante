@@ -149,7 +149,7 @@ class TestKISDomesticAdapterInit:
         adapter = KISDomesticAdapter(KIS_CONFIG)
         assert adapter.is_paper is True
         assert "openapivts" in adapter.base_url
-        assert adapter._rate_limit_per_minute == 5
+        assert adapter._rate_limit_per_window == 1
         assert adapter.currency == "KRW"
         assert adapter.exchange == "KRX"
 
@@ -159,7 +159,7 @@ class TestKISDomesticAdapterInit:
         adapter = KISDomesticAdapter(config)
         assert adapter.is_paper is False
         assert "openapi.koreainvestment" in adapter.base_url
-        assert adapter._rate_limit_per_minute == 20
+        assert adapter._rate_limit_per_window == 3
 
     def test_commission_info_buy_sell(self):
         """수수료율이 buy/sell로 분리된다."""

@@ -59,6 +59,8 @@ DEFAULT_TIMEOUT_AUTH = 10
 
 DEFAULT_BACKOFF_BASE = 1.0
 
+_RATE_WINDOW_SECONDS = 1.15
+
 TOKEN_AUTH_BACKOFF_SECONDS = 60.0
 
 TOKEN_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
@@ -386,7 +388,7 @@ class KISBaseAdapter(BrokerAdapter):
 
         self._request_times: deque[float] = deque()
         self._rate_lock = asyncio.Lock()
-        self._rate_limit_per_minute: int = 5 if self.is_paper else 20
+        self._rate_limit_per_window: int = 1 if self.is_paper else 3
 
         self._max_retries_order: int = config.get(
             "retry.max_retries_order", DEFAULT_MAX_RETRIES_ORDER
@@ -570,14 +572,14 @@ class KISBaseAdapter(BrokerAdapter):
             await self._authenticate()
 
     async def _rate_limit_wait(self) -> None:
-        """단조 시계의 창 ``(t-60, t]`` 에서 분당 한도를 지키도록 줄 세워 대기."""
+        """단조 시계의 창 ``(t-1.15, t]`` 에서 창당 한도를 지키도록 줄 세워 대기."""
         async with self._rate_lock:
             while True:
                 now = clock.monotonic()
-                cutoff = now - 60.0
+                cutoff = now - _RATE_WINDOW_SECONDS
                 while self._request_times and self._request_times[0] <= cutoff:
                     self._request_times.popleft()
-                if len(self._request_times) < self._rate_limit_per_minute:
+                if len(self._request_times) < self._rate_limit_per_window:
                     break
                 wait_seconds = self._request_times[0] - cutoff
                 logger.debug("Rate limit 대기: %.1f초", wait_seconds)
@@ -1035,7 +1037,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         ``purchasable_amount``(주문가능액)의 SSOT다. 무인자 ``get_account_balance``
         (``inquire-balance``)는 종목 컨텍스트가 없어 주문가능액을 산출할 수 없으므로
         종목/단가/주문구분을 입력으로 받는 이 메서드가 별도로 조회한다. 모의
-        rate-limit(5req/min) 안전을 위해 ``get_account_balance``와 분리한다.
+        rate-limit 안전을 위해 ``get_account_balance``와 분리한다.
         """
         tr_id = _PSBL_ORDER_TR_ID_PAPER if self.is_paper else _PSBL_ORDER_TR_ID_LIVE
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-psbl-order"

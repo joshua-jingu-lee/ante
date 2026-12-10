@@ -39,7 +39,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
     StopOrderExpiredEvent,
 )
-from ante.gateway import APIGateway
+from ante.gateway import APIGateway, RateLimitConfig
 from ante.gateway.stop_order import StopOrderManager
 from ante.main import _subscribe_order_tracker
 from ante.strategy import (
@@ -163,9 +163,15 @@ class FakeBroker:
 
 
 class Rig:
-    def __init__(self, db: Database, tmp_path: Path) -> None:
+    def __init__(
+        self,
+        db: Database,
+        tmp_path: Path,
+        rate_config: RateLimitConfig | None = None,
+    ) -> None:
         self.db = db
         self.tmp_path = tmp_path
+        self.rate_config = rate_config
         self.bus = EventBus()
         self.tracker = OrderTracker(db=db)
         self.broker = FakeBroker()
@@ -181,6 +187,7 @@ class Rig:
         self.gateway = APIGateway(
             account_service=account_service,  # type: ignore[arg-type]
             eventbus=self.bus,
+            rate_config=self.rate_config,
             order_tracker=self.tracker,
         )
         self.gateway.start()
@@ -301,8 +308,8 @@ async def db(tmp_path: Path):
 
 
 @pytest.fixture
-async def rig(db: Database, tmp_path: Path):
-    r = Rig(db, tmp_path)
+async def rig(db: Database, tmp_path: Path, request: pytest.FixtureRequest):
+    r = Rig(db, tmp_path, getattr(request, "param", None))
     await r.setup()
     yield r
     if r.broker.gate is not None:
@@ -1056,6 +1063,9 @@ async def test_suspend_returns_before_broker_and_expires_stops_at_once(
     assert await rig.status("ord-err") == "cancelled"
 
 
+@pytest.mark.parametrize(
+    "rig", [RateLimitConfig(max_requests=100, window_seconds=60)], indirect=True
+)
 async def test_suspend_cleans_every_bot_state_and_orphans_only_in_account(
     rig: Rig,
 ) -> None:
