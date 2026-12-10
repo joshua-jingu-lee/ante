@@ -1,4 +1,4 @@
-"""KIS 어댑터 요청 창(분당 한도)과 토큰 쿨다운의 시계 단위 테스트 (#2784).
+"""KIS 어댑터 요청 창(창당 한도)과 토큰 쿨다운의 시계 단위 테스트 (#2784).
 
 - 요청 창은 깬 뒤의 단조 시각을 기록하고, 판정·대기·기록을 잠금 하나로 묶는다.
 - 쿨다운은 단조 마감으로 재고, 예외의 ``cooldown_until``은 raise 시점의 잔여로 만든다.
@@ -22,7 +22,7 @@ from ante.broker.kis import (
 )
 from ante.core import clock
 
-_WINDOW = 60.0
+_WINDOW = 1.15
 _LIMIT = 2
 _WALL_AT = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 
@@ -83,7 +83,7 @@ def _make_adapter() -> KISAdapter:
             "is_paper": True,
         }
     )
-    adapter._rate_limit_per_minute = _LIMIT
+    adapter._rate_limit_per_window = _LIMIT
     return adapter
 
 
@@ -106,16 +106,18 @@ class TestRequestWindow:
     async def test_sequential_sends_never_exceed_limit_in_any_window(
         self, split_clock: _SplitClock, yielding_sleep: list[float]
     ) -> None:
-        """잠들기 전 시각을 기록하면 60·61·90초 송신이 한 창에 셋이 된다."""
+        """잠들기 전 시각을 기록하면 1.15·1.25·1.75초 송신이 한 창에 셋이 된다."""
         adapter = _make_adapter()
         base = split_clock.monotonic()
         sends: list[float] = []
-        for offset in (0.0, 1.0, 30.0, 60.5, 61.0):
+        for offset in (0.0, 0.1, 0.6, 1.2, 1.25):
             _advance_to(split_clock, base, offset)
             sends.append(await _send(adapter))
 
         assert _max_in_any_window(sends) <= _LIMIT
-        assert [s - base for s in sends] == [0.0, 1.0, 60.0, 61.0, 120.0]
+        assert [s - base for s in sends] == pytest.approx(
+            [0.0, 0.1, 1.15, 1.25, 2.3], abs=1e-9
+        )
 
     async def test_concurrent_sends_on_full_window_keep_limit(
         self, split_clock: _SplitClock, yielding_sleep: list[float]
@@ -124,16 +126,18 @@ class TestRequestWindow:
         adapter = _make_adapter()
         base = split_clock.monotonic()
         sends = [await _send(adapter)]
-        _advance_to(split_clock, base, 0.5)
+        _advance_to(split_clock, base, 0.1)
         sends.append(await _send(adapter))
-        _advance_to(split_clock, base, 1.0)
+        _advance_to(split_clock, base, 0.2)
 
         sends.extend(await asyncio.gather(*(_send(adapter) for _ in range(3))))
 
         assert _max_in_any_window(sends) <= _LIMIT
         assert sends == sorted(sends), "먼저 든 요청이 먼저 나가야 한다"
-        assert [s - base for s in sends] == [0.0, 0.5, 60.0, 60.5, 120.0]
-        assert yielding_sleep == [59.0, 0.5, 59.5]
+        assert [s - base for s in sends] == pytest.approx(
+            [0.0, 0.1, 1.15, 1.25, 2.3], abs=1e-9
+        )
+        assert yielding_sleep == pytest.approx([0.95, 0.1, 1.05], abs=1e-9)
 
     async def test_early_wakeup_rechecks_window_before_sending(
         self, split_clock: _SplitClock, monkeypatch: pytest.MonkeyPatch
@@ -144,22 +148,22 @@ class TestRequestWindow:
 
         async def _early_sleep(delay: float, *args: Any, **kwargs: Any) -> None:
             slept.append(delay)
-            split_clock.advance(delay - 1.0 if delay > 1.0 else delay)
+            split_clock.advance(delay - 0.5 if delay > 0.5 else delay)
             await original_sleep(0)
 
         monkeypatch.setattr(kis_module.asyncio, "sleep", _early_sleep)
         adapter = _make_adapter()
         base = split_clock.monotonic()
         sends = [await _send(adapter)]
-        _advance_to(split_clock, base, 1.0)
+        _advance_to(split_clock, base, 0.1)
         sends.append(await _send(adapter))
-        _advance_to(split_clock, base, 2.0)
+        _advance_to(split_clock, base, 0.2)
 
         sends.append(await _send(adapter))
 
         assert _max_in_any_window(sends) <= _LIMIT
-        assert sends[-1] - base == _WINDOW
-        assert slept == [58.0, 1.0]
+        assert sends[-1] - base == pytest.approx(_WINDOW, abs=1e-9)
+        assert slept == pytest.approx([0.95, 0.5], abs=1e-9)
 
     async def test_wall_clock_going_back_does_not_stretch_wait(
         self, split_clock: _SplitClock, yielding_sleep: list[float]
@@ -168,15 +172,15 @@ class TestRequestWindow:
         adapter = _make_adapter()
         base = split_clock.monotonic()
         await _send(adapter)
-        _advance_to(split_clock, base, 1.0)
+        _advance_to(split_clock, base, 0.1)
         await _send(adapter)
-        _advance_to(split_clock, base, 10.0)
+        _advance_to(split_clock, base, 0.5)
         split_clock.shift_wall(-3600.0)
 
         sent = await _send(adapter)
 
-        assert yielding_sleep == [50.0]
-        assert sent - base == 60.0
+        assert yielding_sleep == pytest.approx([0.65], abs=1e-9)
+        assert sent - base == pytest.approx(_WINDOW, abs=1e-9)
 
     async def test_wall_clock_going_forward_does_not_empty_window(
         self, split_clock: _SplitClock, yielding_sleep: list[float]
@@ -185,15 +189,15 @@ class TestRequestWindow:
         adapter = _make_adapter()
         base = split_clock.monotonic()
         sends = [await _send(adapter)]
-        _advance_to(split_clock, base, 1.0)
+        _advance_to(split_clock, base, 0.1)
         sends.append(await _send(adapter))
-        _advance_to(split_clock, base, 10.0)
+        _advance_to(split_clock, base, 0.5)
         split_clock.shift_wall(3600.0)
 
         sends.append(await _send(adapter))
 
         assert _max_in_any_window(sends) <= _LIMIT
-        assert sends[-1] - base == 60.0
+        assert sends[-1] - base == pytest.approx(_WINDOW, abs=1e-9)
 
 
 class TestTokenCooldownMonotonic:
