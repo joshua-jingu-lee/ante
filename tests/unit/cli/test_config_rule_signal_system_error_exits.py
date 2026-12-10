@@ -607,6 +607,27 @@ def test_init_test_account_inactive(init_dir: Path) -> None:
     assert sorted(p.name for p in init_dir.iterdir()) == ["db"]
 
 
+def test_init_test_account_deleted(init_dir: Path) -> None:
+    _make_db(init_dir)
+    message = (
+        "default test account(account_id='test')가 삭제 상태입니다. "
+        "삭제된 계좌는 다시 활성화할 수 없습니다. "
+        "삭제되지 않은, `test`가 아닌 ID의 계좌로 서버를 기동하세요 — "
+        "그런 계좌가 없으면 서버를 끈 상태에서 `ante account create`로 만드세요. "
+        "이 상태에서는 초기화 명령을 다시 실행해도 같은 오류로 끝납니다."
+    )
+    for mode in ("json", "text"):
+        result = _invoke(
+            ["--format", mode, "init", "--dir", str(init_dir)],
+            *_init_state(True, "deleted"),
+        )
+        if mode == "json":
+            _assert_json(result, _envelope("ACCOUNT_TEST_INACTIVE", message))
+        else:
+            _assert_text(result, [f"Error: ACCOUNT_TEST_INACTIVE: {message}"])
+    assert sorted(p.name for p in init_dir.iterdir()) == ["db"]
+
+
 def test_init_already_initialized(init_dir: Path) -> None:
     _make_db(init_dir)
     (init_dir / "system.toml").write_text("", encoding="utf-8")
