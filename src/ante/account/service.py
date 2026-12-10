@@ -40,7 +40,11 @@ from ante.account.readiness import ReadinessFlag, is_flag_exempt
 from ante.account.scoping import require_account_id, validate_new_account_id
 from ante.account.timezone import validate_iana_timezone
 from ante.core import clock
-from ante.core.database import OperationalError, is_missing_table
+from ante.core.database import (
+    OperationalError,
+    is_missing_table,
+    is_primary_key_violation,
+)
 from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
 from ante.core.price import is_valid_price
 
@@ -354,35 +358,42 @@ class AccountService:
         account.created_at = now
         account.updated_at = now
 
-        await self._db.execute(
-            """INSERT INTO accounts
-               (account_id, name, exchange, currency, timezone,
-                trading_hours_start, trading_hours_end, trading_mode,
-                broker_type, credentials, broker_config,
-                buy_commission_rate, sell_commission_rate,
-                market_order_reserve_buffer_rate,
-                status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                account.account_id,
-                account.name,
-                account.exchange,
-                account.currency,
-                account.timezone,
-                account.trading_hours_start,
-                account.trading_hours_end,
-                account.trading_mode.value,
-                account.broker_type,
-                encrypt_credentials(account.credentials),
-                json.dumps(account.broker_config),
-                float(account.buy_commission_rate),
-                float(account.sell_commission_rate),
-                float(account.market_order_reserve_buffer_rate),
-                account.status.value,
-                now.isoformat(),
-                now.isoformat(),
-            ),
-        )
+        try:
+            await self._db.execute(
+                """INSERT INTO accounts
+                   (account_id, name, exchange, currency, timezone,
+                    trading_hours_start, trading_hours_end, trading_mode,
+                    broker_type, credentials, broker_config,
+                    buy_commission_rate, sell_commission_rate,
+                    market_order_reserve_buffer_rate,
+                    status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    account.account_id,
+                    account.name,
+                    account.exchange,
+                    account.currency,
+                    account.timezone,
+                    account.trading_hours_start,
+                    account.trading_hours_end,
+                    account.trading_mode.value,
+                    account.broker_type,
+                    encrypt_credentials(account.credentials),
+                    json.dumps(account.broker_config),
+                    float(account.buy_commission_rate),
+                    float(account.sell_commission_rate),
+                    float(account.market_order_reserve_buffer_rate),
+                    account.status.value,
+                    now.isoformat(),
+                    now.isoformat(),
+                ),
+            )
+        except Exception as exc:
+            if is_primary_key_violation(exc):
+                raise AccountAlreadyExistsError(
+                    f"계좌가 이미 존재합니다: '{account.account_id}'"
+                ) from exc
+            raise
 
         self._accounts[account.account_id] = account
         logger.info(
@@ -1021,7 +1032,18 @@ class AccountService:
             sell_commission_rate=preset.sell_commission_rate,
             market_order_reserve_buffer_rate=preset.market_order_reserve_buffer_rate,
         )
-        return await self._create_seed_account(account)
+        try:
+            return await self._create_seed_account(account)
+        except AccountAlreadyExistsError:
+            row = await self._db.fetch_one(
+                "SELECT * FROM accounts WHERE account_id = ? AND status != ?",
+                (account.account_id, AccountStatus.DELETED),
+            )
+            if row is None:
+                raise
+            existing = _row_to_account(row)
+            self._accounts[existing.account_id] = existing
+            return existing
 
 
 def _row_to_account(row: dict[str, Any]) -> Account:
