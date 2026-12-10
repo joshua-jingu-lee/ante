@@ -233,6 +233,11 @@ def _parse_finite_amount(value: Any) -> float | None:
     return amount if math.isfinite(amount) else None
 
 
+def _msg_code(value: object) -> str:
+    """메시지 코드가 문자열이면 그 값, 아니면 빈 문자열."""
+    return value if isinstance(value, str) else ""
+
+
 def _order_outcome_unknown(error: Exception) -> bool:
     """접수 여부를 알 수 없는 실패(무응답·끊김·미등록 코드 5xx·해석 못 한 200)인지."""
     import aiohttp
@@ -545,7 +550,7 @@ class KISBaseAdapter(BrokerAdapter):
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
         code = ""
         if isinstance(body, dict):
-            code = str(body.get("msg_cd") or body.get("error_code") or "")
+            code = _msg_code(body.get("msg_cd")) or _msg_code(body.get("error_code"))
 
         if code == TOKEN_RATE_LIMIT_MSG_CODE:
             _raise_token_rate_limit(self.app_key)
@@ -619,7 +624,12 @@ class KISBaseAdapter(BrokerAdapter):
                     "",
                     "0",
                 ):
-                    msg_cd = str(payload.get("msg_cd", ""))
+                    raw_cd = payload.get("msg_cd", "")
+                    msg_cd = _msg_code(raw_cd)
+                    if not isinstance(raw_cd, str) and (
+                        str(raw_cd) in _REGISTERED_MSG_CODES
+                    ):
+                        msg_cd = str(raw_cd)
             except (ValueError, TypeError, RecursionError, LookupError):
                 payload = None
             if msg_cd:
@@ -656,11 +666,12 @@ class KISBaseAdapter(BrokerAdapter):
             raise json.JSONDecodeError("응답 본문이 JSON 객체가 아니다", "", 0)
         rt_cd = result.get("rt_cd", "")
         if rt_cd != "0":
-            msg_cd = result.get("msg_cd", "")
+            raw_cd = result.get("msg_cd", "")
+            msg_cd = _msg_code(raw_cd)
             msg1 = str(result.get("msg1") or "").strip()
             if not msg1:
                 msg1 = get_error_message(msg_cd)
-            retryable = is_retryable_msg_code(msg_cd)
+            retryable = isinstance(raw_cd, str) and is_retryable_msg_code(msg_cd)
             error = APIError(
                 f"KIS API Error [{msg_cd}]: {msg1}",
                 error_code=msg_cd,
