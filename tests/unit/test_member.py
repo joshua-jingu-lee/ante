@@ -228,6 +228,48 @@ class TestRegister:
                 registered_by="owner",
             )
 
+    @pytest.mark.parametrize("role", [MemberRole.MASTER, "master"])
+    async def test_register_master_role_rejected_without_side_effects(
+        self, service, db, eventbus, role
+    ):
+        """등록 서비스가 master 역할을 거부하고 행·토큰·이벤트를 남기지 않는다."""
+        await service.bootstrap_master("owner", "pass123")
+        events: list[MemberRegisteredEvent] = []
+        eventbus.subscribe(MemberRegisteredEvent, events.append)
+
+        with pytest.raises(PermissionError, match="master 역할은 등록으로"):
+            await service.register(
+                "second-human",
+                MemberType.HUMAN,
+                role=role,
+                registered_by="owner",
+            )
+
+        masters = await db.fetch_all(
+            "SELECT member_id FROM members WHERE role = ?", ("master",)
+        )
+        assert [row["member_id"] for row in masters] == ["owner"]
+        assert (
+            await db.fetch_one(
+                "SELECT member_id FROM members WHERE member_id = ?",
+                ("second-human",),
+            )
+            is None
+        )
+        assert events == []
+
+    async def test_register_human_as_admin_succeeds(self, service):
+        """등록 서비스의 master 거부는 admin 역할의 등록에 닿지 않는다."""
+        await service.bootstrap_master("owner", "pass123")
+        member, token = await service.register(
+            "ops-human",
+            MemberType.HUMAN,
+            role=MemberRole.ADMIN,
+            registered_by="owner",
+        )
+        assert member.role == MemberRole.ADMIN
+        assert token.startswith("ante_hk_")
+
 
 class TestAuthenticate:
     async def test_authenticate_token(self, service):

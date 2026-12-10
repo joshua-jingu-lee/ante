@@ -2805,6 +2805,56 @@ def _cancel_to_timeout(
     )
 
 
+class _CancelToSignalsStrategy(Strategy):
+    """앞선 ``immediate`` 스텝은 곧바로, 그 뒤는 취소를 삼키고 시그널을 돌려준다."""
+
+    meta = StrategyMeta(name="cancel_signals", version="1.0.0", description="test")
+    bot: Bot | None = None
+    entered: asyncio.Event
+    cancelled: asyncio.Event
+    release: asyncio.Event | None
+    immediate: int
+    signal_count: int
+    status_at_return: list[BotStatus]
+
+    async def on_step(self, context):
+        cls = type(self)
+        signals = [
+            Signal(symbol="005930", side="buy", quantity=1.0, reason=f"sig-{i}")
+            for i in range(cls.signal_count)
+        ]
+        if cls.immediate > 0:
+            cls.immediate -= 1
+            return signals
+        cls.entered.set()
+        try:
+            await asyncio.get_running_loop().create_future()
+        except asyncio.CancelledError:
+            assert cls.bot is not None
+            cls.cancelled.set()
+            if cls.release is not None:
+                await cls.release.wait()
+            cls.status_at_return.append(cls.bot.status)
+        return signals
+
+
+def _cancel_to_signals(
+    signal_count: int, immediate: int = 0, release: asyncio.Event | None = None
+) -> type[_CancelToSignalsStrategy]:
+    return type(
+        "CancelToSignals",
+        (_CancelToSignalsStrategy,),
+        {
+            "entered": asyncio.Event(),
+            "cancelled": asyncio.Event(),
+            "release": release,
+            "immediate": immediate,
+            "signal_count": signal_count,
+            "status_at_return": [],
+        },
+    )
+
+
 async def _until(predicate: Any) -> None:
     async def poll() -> None:
         while not predicate():
@@ -3951,4 +4001,290 @@ class TestBotOrderGateAfterStop:
             "on_step 타임아웃: bot1 (2/3)",
             "on_step 타임아웃: bot1 (3/3)",
             "연속 타임아웃 한도 초과 — 봇 ERROR 전이: bot1",
+        ]
+
+    @staticmethod
+    def _overflow_records(
+        caplog: pytest.LogCaptureFixture,
+    ) -> tuple[list[logging.LogRecord], list[logging.LogRecord]]:
+        bot_records = [r for r in caplog.records if r.name == "ante.bot.bot"]
+        ignored = [
+            r for r in bot_records if r.getMessage().startswith("Signal 수 초과 무시")
+        ]
+        counted = [
+            r
+            for r in bot_records
+            if r.getMessage().startswith("Signal 수 초과:")
+            or r.getMessage().startswith("연속 Signal 초과 한도")
+        ]
+        return ignored, counted
+
+    @staticmethod
+    async def _stop_while_step_returns(
+        manager: BotManager, loop: asyncio.Task, gate: _IntervalGate
+    ) -> bool:
+        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
+        slept = False
+        try:
+            await gate.settle(loop)
+            slept = loop in gate.sleeping
+            if slept:
+                gate.wake(loop)
+            await asyncio.wait({stop_task}, timeout=5.0)
+            assert stop_task.done()
+        finally:
+            for task in (stop_task, loop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(stop_task, loop, return_exceptions=True), timeout=5.0
+            )
+        return slept
+
+    async def test_signal_overflow_while_stopping_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """정지 중에 시그널 수 초과의 갈래로 가도 집계·이벤트 없이 곧바로 끝난다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_signals(2)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        orders = _collect(eventbus, OrderRequestEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            slept = await self._stop_while_step_returns(manager, loop, gate)
+
+        assert slept is False
+        assert gate.calls == 0
+        assert strategy_cls.status_at_return == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        assert lifecycle == []
+        assert orders == []
+        titles = [e.title for e, _ in notices]
+        assert "봇 에러" not in titles
+        assert titles.count("봇 중지") == 1
+        assert manager.get_restart_count("bot1") == 0
+        assert "bot1" not in manager._restart_tasks
+        assert bot._consecutive_failures == 0
+        ignored, counted = self._overflow_records(caplog)
+        assert len(ignored) == 1
+        assert ignored[0].levelname == "WARNING"
+        assert ignored[0].getMessage() == (
+            "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
+            " — Signal count exceeded: 2 > 1"
+        )
+        assert not ignored[0].exc_info
+        assert counted == []
+
+    async def test_signal_overflow_at_limit_while_stopping_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """한도 직전의 정지 중 시그널 수 초과도 한도의 중지·오류를 남기지 않는다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_signals(2, immediate=2)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            gate.wake(loop)
+            await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+            restarts_before = manager.get_restart_count("bot1")
+            slept = await self._stop_while_step_returns(manager, loop, gate)
+
+        assert slept is False
+        assert gate.calls == 2
+        assert strategy_cls.status_at_return == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
+        assert [(e.result, e.message) for e in steps] == [
+            ("signal_overflow", "Signal count exceeded: 2 > 1"),
+            ("signal_overflow", "Signal count exceeded: 2 > 1"),
+        ]
+        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 2
+        assert [e.title for e, _ in notices].count("봇 에러") == 2
+        assert manager.get_restart_count("bot1") == restarts_before
+        assert bot._consecutive_failures == 2
+        ignored, counted = self._overflow_records(caplog)
+        assert [r.getMessage() for r in ignored] == [
+            "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
+            " — Signal count exceeded: 2 > 1"
+        ]
+        assert [r.getMessage() for r in counted] == [
+            "Signal 수 초과: bot1 (2 > 1, 연속 1/3)",
+            "Signal 수 초과: bot1 (2 > 1, 연속 2/3)",
+        ]
+
+    async def test_signal_overflow_after_delete_finished_is_not_an_error(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """삭제가 먼저 끝난 뒤의 시그널 수 초과도 집계·이벤트 없이 경고만 남긴다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        monkeypatch.setattr("ante.bot.manager._STOP_WAIT_SECONDS", 0.05)
+        release = asyncio.Event()
+        strategy_cls = _cancel_to_signals(2, release=release)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
+        slept = False
+        try:
+            await asyncio.wait_for(strategy_cls.cancelled.wait(), timeout=5.0)
+            await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
+            with caplog.at_level("WARNING", logger="ante.bot.bot"):
+                release.set()
+                await gate.settle(loop)
+                slept = loop in gate.sleeping
+                if slept:
+                    gate.wake(loop)
+                await asyncio.wait({stop_task}, timeout=5.0)
+            assert stop_task.done()
+        finally:
+            release.set()
+            for task in (stop_task, loop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(stop_task, loop, return_exceptions=True), timeout=5.0
+            )
+
+        assert slept is False
+        assert gate.calls == 0
+        assert strategy_cls.status_at_return == [BotStatus.DELETED]
+        assert bot.error_message is None
+        assert lifecycle == []
+        assert "봇 에러" not in [e.title for e, _ in notices]
+        assert manager.get_restart_count("bot1") == 0
+        assert bot._consecutive_failures == 0
+        ignored, counted = self._overflow_records(caplog)
+        assert [(r.levelname, r.getMessage()) for r in ignored] == [
+            (
+                "WARNING",
+                "Signal 수 초과 무시: 봇 bot1 상태 deleted (정지 완료)"
+                " — Signal count exceeded: 2 > 1",
+            )
+        ]
+        assert not ignored[0].exc_info
+        assert counted == []
+
+    async def test_successful_step_while_stopping_does_not_wait_interval(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """정지 중의 성공한 스텝은 스텝 완료를 낸 뒤 실행 간격을 기다리지 않는다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_signals(1)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        orders = _collect(eventbus, OrderRequestEvent)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            slept = await self._stop_while_step_returns(manager, loop, gate)
+
+        assert slept is False
+        assert gate.calls == 0
+        assert strategy_cls.status_at_return == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert bot.error_message is None
+        assert [(type(e), e.result, e.message) for e, _ in lifecycle] == [
+            (BotStepCompletedEvent, "success", "signals=1")
+        ]
+        assert orders == []
+        assert _dropped_logs(caplog) == [
+            "주문 요청 버림: 봇 bot1 시그널 1건 (주문 닫힘 True, 세대 1 → 1)"
+        ]
+        assert manager.get_restart_count("bot1") == 0
+        assert bot._consecutive_failures == 0
+
+    async def test_signal_overflow_and_success_while_running_wait_interval(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """실행 중의 시그널 수 초과와 성공은 실행 간격을 기다리고 한도에서 멈춘다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _cancel_to_signals(2, immediate=99)
+        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
+        notices = _collect(eventbus, NotificationEvent)
+        bot = await manager.create_bot(
+            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            assert bot.status == BotStatus.RUNNING
+            assert bot._consecutive_failures == 1
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            gate.wake(loop)
+            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+
+        assert gate.calls == 2
+        assert bot.status == BotStatus.STOPPED
+        steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
+        assert [(e.result, e.message) for e in steps] == [
+            ("signal_overflow", "Signal count exceeded: 2 > 1"),
+            ("signal_overflow", "Signal count exceeded: 2 > 1"),
+            ("signal_overflow", "Signal count exceeded: 2 > 1"),
+        ]
+        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 3
+        assert [e.title for e, _ in notices].count("봇 에러") == 3
+        ignored, counted = self._overflow_records(caplog)
+        assert ignored == []
+        assert [(r.levelname, r.getMessage()) for r in counted] == [
+            ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 1/3)"),
+            ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 2/3)"),
+            ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 3/3)"),
+            ("ERROR", "연속 Signal 초과 한도 — 봇 중지: bot1"),
+        ]
+
+        success_cls = _cancel_to_signals(1, immediate=99)
+        lifecycle.clear()
+        bot = await manager.create_bot(_gen_config(bot_id="bot2"), success_cls, ctx)
+        success_cls.bot = bot
+        await manager.start_bot("bot2")
+        loop = bot._task
+        assert loop is not None
+        await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
+        assert bot.status == BotStatus.RUNNING
+        assert [(e.result, e.message) for e, _ in lifecycle] == [
+            ("success", "signals=1")
         ]
