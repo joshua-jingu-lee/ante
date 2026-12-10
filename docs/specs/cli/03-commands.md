@@ -488,7 +488,7 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 `INVALID_DATE_RANGE` 에러 코드와 exit code 1로 거부한다(빈 결과 반환 금지; snapshot은
 `--date`/`--from`/`--to` 배타 검증(`CLI_OPTION_CONFLICT`) 직후). 동일 날짜는 정상 처리한다.
 
-> 스냅샷 스펙: [treasury.md — 일별 자산 스냅샷](../treasury/treasury.md#일별-자산-스냅샷-daily-asset-snapshot)
+> 스냅샷 스펙: [treasury/08-daily-asset-snapshots.md — 일별 자산 스냅샷](../treasury/08-daily-asset-snapshots.md)
 
 ### `ante rule` — 거래 룰 관리
 

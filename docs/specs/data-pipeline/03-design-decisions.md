@@ -180,7 +180,7 @@ override가 없으면 이 root를 사용한다.
 │   └── NYSE/
 │       └── AAPL/
 │           └── 2026-03.parquet
-└── .feed/                     # DataFeed 운영 데이터 (`docs/specs/data-feed/data-feed.md` 참조)
+└── .feed/                     # DataFeed 운영 데이터 (`docs/specs/data-feed/README.md` 참조)
 ```
 
 계층 원칙: **데이터 유형 > 해상도 > 거래소 > 심볼 > 시간 파티션** (OHLCV), **데이터 유형 > 거래소 > 심볼 > 시간 파티션** (fundamental, tick)
