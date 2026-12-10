@@ -571,10 +571,10 @@ async def test_second_cancel_while_reporting_still_cancels(chain: Chain) -> None
     assert chain.budget() == (BUDGET, 0.0)
 
 
-# ── 시간 초과 때의 동작은 글자까지 그대로 ─────────────────────────
+# ── 시간 초과 때의 실패와 알림 ─────────────────────────
 
 
-async def test_timeout_failure_text_is_unchanged(chain: Chain) -> None:
+async def test_timeout_failure_and_note_text(chain: Chain) -> None:
     reason = "주문 접수 여부 미상 — 다시 보내지 않음: TimeoutError"
 
     async def _timeout(**kwargs: Any) -> str:

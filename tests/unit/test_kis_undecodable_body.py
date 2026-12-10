@@ -302,6 +302,7 @@ class TestRequestCells:
             assert got.signature == _EXPECTED[case]
         if status == 200:
             assert str(got.exc) != str(want.exc)
+            assert UNDECODABLE in str(got.exc)
             assert UNDECODABLE not in str(want.exc)
 
     async def test_new_order_server_error_is_unknown_and_sent_once(self) -> None:
