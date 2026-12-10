@@ -1726,9 +1726,23 @@ async def _init_approval(s: Services) -> None:
         except AccountNotFoundError:
             return None
 
+    async def _resolve_auto_approve_allocation(
+        account_id: str, bot_id: str
+    ) -> float | None:
+        """전결 판단용 봇 할당 조회. 그 계좌의 Treasury가 없으면 None."""
+        if s.treasury_manager is None:
+            return None
+        try:
+            treasury = s.treasury_manager.get(account_id)
+        except KeyError:
+            return None
+        budget = treasury.get_budget(bot_id)
+        return float(budget.allocated) if budget is not None else 0.0
+
     auto_approve_evaluator = AutoApproveEvaluator(
         config=auto_approve_config,
         account_resolver=_resolve_auto_approve_account,
+        allocation_resolver=_resolve_auto_approve_allocation,
     )
     if auto_approve_config.enabled:
         logger.info("전결 기능 활성화")

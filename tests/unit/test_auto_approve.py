@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+
 import pytest
 
 from ante.account.models import Account, TradingMode
@@ -272,22 +275,24 @@ class TestAutoApproveEvaluator:
             is False
         )
 
-    async def test_budget_change_within_limit(self, evaluator):
+    async def test_budget_change_within_limit(self):
         """예산 변경이 한도 이내이면 자동 승인."""
+        ev = _budget_evaluator(_allocation_resolver(10000000))
         assert (
-            await evaluator.should_auto_approve(
+            await ev.should_auto_approve(
                 "budget_change",
-                {"bot_id": "bot-1", "amount": 15000000, "current": 10000000},
+                _budget_params(12000000, current=10000000),
             )
             is True
         )
 
-    async def test_budget_change_at_limit(self, evaluator):
+    async def test_budget_change_at_limit(self):
         """예산 변경이 정확히 한도이면 자동 승인."""
+        ev = _budget_evaluator(_allocation_resolver(10000000))
         assert (
-            await evaluator.should_auto_approve(
+            await ev.should_auto_approve(
                 "budget_change",
-                {"bot_id": "bot-1", "amount": 15000000, "current": 10000000},
+                _budget_params(15000000, current=10000000),
             )
             is True
         )
@@ -302,12 +307,13 @@ class TestAutoApproveEvaluator:
             is False
         )
 
-    async def test_budget_change_decrease_within_limit(self, evaluator):
+    async def test_budget_change_decrease_within_limit(self):
         """예산 감액도 변경액 기준으로 평가."""
+        ev = _budget_evaluator(_allocation_resolver(10000000))
         assert (
-            await evaluator.should_auto_approve(
+            await ev.should_auto_approve(
                 "budget_change",
-                {"bot_id": "bot-1", "amount": 7000000, "current": 10000000},
+                _budget_params(7000000, current=10000000),
             )
             is True
         )
@@ -578,3 +584,404 @@ class TestServiceAutoApprove:
         )
 
         assert req.status == ApprovalStatus.PENDING
+
+
+# ── 예산 변경 전결: 실제 할당 기준 ─────────────────────
+
+_ACC = "acc-test"
+_BOT = "bot-1"
+_ALLOCATED = 10_000_000.0
+_LIMIT = 5_000_000
+
+
+def _allocation_resolver(allocated: float | None, calls: list | None = None):
+    async def resolve(account_id: str, bot_id: str) -> float | None:
+        if calls is not None:
+            calls.append((account_id, bot_id))
+        if (account_id, bot_id) != (_ACC, _BOT):
+            return None
+        return allocated
+
+    return resolve
+
+
+def _budget_params(amount, **extra):
+    return {"account_id": _ACC, "bot_id": _BOT, "amount": amount, **extra}
+
+
+def _budget_evaluator(resolver) -> AutoApproveEvaluator:
+    return AutoApproveEvaluator(
+        config=AutoApproveConfig(enabled=True, budget_change_max=_LIMIT),
+        allocation_resolver=resolver,
+    )
+
+
+_CURRENT_VARIANTS = [
+    pytest.param({}, id="current-omitted"),
+    pytest.param({"current": 0}, id="current-zero"),
+    pytest.param({"current": _ALLOCATED}, id="current-actual"),
+    pytest.param({"current": 13_000_000}, id="current-equals-amount"),
+    pytest.param({"current": 16_000_000}, id="current-near-amount"),
+    pytest.param({"current": 20_000_000}, id="current-equals-other-amount"),
+    pytest.param({"current": 90_000_000}, id="current-far"),
+]
+
+
+class TestBudgetChangeEvaluatorActualAllocation:
+    @pytest.mark.parametrize("extra", _CURRENT_VARIANTS)
+    async def test_within_limit_of_actual_allocation_is_auto_approved(self, extra):
+        """실제 할당과의 변경분이 한도 이내면 요청의 다른 값과 무관하게 전결."""
+        ev = _budget_evaluator(_allocation_resolver(_ALLOCATED))
+        params = _budget_params(13_000_000, **extra)
+        assert await ev.should_auto_approve("budget_change", params) is True
+
+    @pytest.mark.parametrize("extra", _CURRENT_VARIANTS)
+    async def test_over_limit_of_actual_allocation_is_not_auto_approved(self, extra):
+        """실제 할당과의 변경분이 한도를 넘으면 요청의 다른 값과 무관하게 전결 안 함."""
+        ev = _budget_evaluator(_allocation_resolver(_ALLOCATED))
+        params = _budget_params(20_000_000, **extra)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_decrease_is_judged_against_actual_allocation(self):
+        """감액도 실제 할당과의 변경분으로 판정."""
+        ev = _budget_evaluator(_allocation_resolver(_ALLOCATED))
+        params = _budget_params(4_000_000, current=6_000_000)
+        assert await ev.should_auto_approve("budget_change", params) is False
+        params = _budget_params(6_000_000, current=0)
+        assert await ev.should_auto_approve("budget_change", params) is True
+
+    async def test_without_allocation_resolver_not_auto_approved(self):
+        """할당을 읽는 함수가 없으면 전결 안 함."""
+        ev = _budget_evaluator(None)
+        params = _budget_params(_ALLOCATED, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_unreadable_allocation_not_auto_approved(self):
+        """할당을 읽을 수 없으면 전결 안 함."""
+        ev = _budget_evaluator(_allocation_resolver(None))
+        params = _budget_params(_ALLOCATED, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_allocation_read_error_not_auto_approved(self):
+        """할당 읽기가 예외로 끝나면 예외 없이 전결 안 함."""
+
+        async def broken(account_id: str, bot_id: str) -> float | None:
+            raise RuntimeError("read failed")
+
+        ev = _budget_evaluator(broken)
+        params = _budget_params(_ALLOCATED, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    @pytest.mark.parametrize(
+        "ids",
+        [
+            pytest.param({"bot_id": 1}, id="bot-int"),
+            pytest.param({"bot_id": None}, id="bot-none"),
+            pytest.param({"bot_id": [_BOT]}, id="bot-list"),
+            pytest.param({"account_id": 1}, id="account-int"),
+        ],
+    )
+    async def test_non_string_ids_not_auto_approved(self, ids):
+        """봇·계좌 ID 가 문자열이 아니면 할당을 읽지 않고 전결 안 함."""
+        calls: list = []
+        ev = _budget_evaluator(_allocation_resolver(_ALLOCATED, calls))
+        params = {**_budget_params(_ALLOCATED, current=_ALLOCATED), **ids}
+        assert await ev.should_auto_approve("budget_change", params) is False
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            pytest.param(float("nan"), id="nan"),
+            pytest.param(float("inf"), id="inf"),
+            pytest.param(float("-inf"), id="neg-inf"),
+            pytest.param(-1, id="negative"),
+            pytest.param(True, id="bool"),
+            pytest.param("10000000", id="str"),
+            pytest.param(None, id="none"),
+            pytest.param(10**400, id="huge-int"),
+            pytest.param(-(10**400), id="huge-neg-int"),
+            pytest.param({"v": 1}, id="dict"),
+        ],
+    )
+    async def test_malformed_amount_not_auto_approved(self, amount):
+        """금액이 0 이상의 유한한 숫자가 아니면 예외 없이 전결 안 함."""
+        ev = AutoApproveEvaluator(
+            config=AutoApproveConfig(enabled=True, budget_change_max=10**9),
+            allocation_resolver=_allocation_resolver(0.0),
+        )
+        params = _budget_params(amount, current=amount)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_missing_amount_not_auto_approved(self):
+        """금액이 없으면 전결 안 함."""
+        ev = _budget_evaluator(_allocation_resolver(_ALLOCATED))
+        params = {"account_id": _ACC, "bot_id": _BOT, "current": _ALLOCATED}
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_disabled_config_does_not_read_allocation(self):
+        """전결을 끈 설정에서는 할당을 읽지 않고 전결 안 함."""
+        calls: list = []
+        ev = AutoApproveEvaluator(
+            config=AutoApproveConfig(enabled=False),
+            allocation_resolver=_allocation_resolver(_ALLOCATED, calls),
+        )
+        params = _budget_params(_ALLOCATED, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+        assert calls == []
+
+
+# ── 예산 변경 전결: 실제 결재 서비스·실제 Treasury ─────
+
+
+class _FundedApproval:
+    def __init__(self, s, treasury, created, notified) -> None:
+        self.s = s
+        self.treasury = treasury
+        self.created = created
+        self.notified = notified
+
+
+async def _funded_approval(db, eventbus, *, auto_approve: dict) -> _FundedApproval:
+    from ante.eventbus.events import NotificationEvent
+    from ante.main import Services, _init_approval
+    from ante.treasury.manager import TreasuryManager
+
+    manager = TreasuryManager(db=db, eventbus=eventbus)
+    treasury = await manager.create_treasury(_account(_ACC, TradingMode.VIRTUAL))
+    await treasury.set_account_balance(100_000_000)
+    await treasury.allocate(_BOT, _ALLOCATED)
+
+    created: list = []
+    notified: list = []
+
+    async def on_created(event) -> None:
+        created.append(event)
+
+    async def on_notified(event) -> None:
+        notified.append(event)
+
+    eventbus.subscribe(ApprovalCreatedEvent, on_created)
+    eventbus.subscribe(NotificationEvent, on_notified)
+
+    s = Services(
+        config={"approval.auto_approve": auto_approve},
+        db=db,
+        eventbus=eventbus,
+        treasury_manager=manager,
+    )
+    await _init_approval(s)
+    return _FundedApproval(s, treasury, created, notified)
+
+
+async def _stop_expire(env: _FundedApproval) -> None:
+    task = env.s.approval_expire_task
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+_ENABLED = {"enabled": True, "rules": {"budget_change_max": _LIMIT}}
+
+
+@pytest.fixture
+async def funded_enabled(db, eventbus):
+    env = await _funded_approval(db, eventbus, auto_approve=_ENABLED)
+    try:
+        yield env
+    finally:
+        await _stop_expire(env)
+
+
+@pytest.fixture
+async def funded_disabled(db, eventbus):
+    env = await _funded_approval(db, eventbus, auto_approve={})
+    try:
+        yield env
+    finally:
+        await _stop_expire(env)
+
+
+def _allocated(treasury, bot_id: str = _BOT) -> float:
+    budget = treasury.get_budget(bot_id)
+    return budget.allocated if budget else 0.0
+
+
+class TestBudgetChangeServiceActualAllocation:
+    @pytest.mark.parametrize("extra", _CURRENT_VARIANTS)
+    async def test_within_limit_auto_approved_and_applied(self, funded_enabled, extra):
+        """실제 할당과의 변경분이 한도 이내면 전결되어 적용된다."""
+        env = funded_enabled
+        req = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params=_budget_params(13_000_000, **extra),
+        )
+        assert req.status == ApprovalStatus.APPROVED
+        assert req.resolved_by == "system:auto_approve"
+        assert [h["action"] for h in req.history] == ["created", "approved", "executed"]
+        assert _allocated(env.treasury) == 13_000_000
+        assert [e.auto_approved for e in env.created] == [True]
+
+    @pytest.mark.parametrize("extra", _CURRENT_VARIANTS)
+    async def test_over_limit_stays_pending_and_unapplied(self, funded_enabled, extra):
+        """실제 할당과의 변경분이 한도를 넘으면 대기로 남고 적용되지 않는다."""
+        env = funded_enabled
+        req = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params=_budget_params(20_000_000, **extra),
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert req.resolved_by == ""
+        assert [h["action"] for h in req.history] == ["created"]
+        assert _allocated(env.treasury) == _ALLOCATED
+        assert [e.auto_approved for e in env.created] == [False]
+
+    async def test_bot_without_allocation_record_counts_as_zero(self, funded_enabled):
+        """할당 기록이 없는 봇은 할당 0 으로 판정한다."""
+        env = funded_enabled
+        within = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params={
+                "account_id": _ACC,
+                "bot_id": "bot-new",
+                "amount": 4_000_000,
+                "current": 30_000_000,
+            },
+        )
+        assert within.status == ApprovalStatus.APPROVED
+        assert _allocated(env.treasury, "bot-new") == 4_000_000
+
+        over = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params={
+                "account_id": _ACC,
+                "bot_id": "bot-other",
+                "amount": 6_000_000,
+                "current": 5_000_000,
+            },
+        )
+        assert over.status == ApprovalStatus.PENDING
+        assert _allocated(env.treasury, "bot-other") == 0.0
+
+    async def test_non_string_bot_id_stays_pending(self, funded_enabled):
+        """봇 ID 가 문자열이 아니면 전결 안 함."""
+        env = funded_enabled
+        req = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params={"account_id": _ACC, "bot_id": 1, "amount": 1_000, "current": 0},
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert [e.auto_approved for e in env.created] == [False]
+
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            pytest.param(-1, id="negative"),
+            pytest.param(True, id="bool"),
+            pytest.param("1000", id="str"),
+            pytest.param(float("nan"), id="nan"),
+        ],
+    )
+    async def test_malformed_amount_stays_pending(self, funded_enabled, amount):
+        """금액이 0 이상의 유한한 숫자가 아니면 전결 안 함."""
+        env = funded_enabled
+        req = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params=_budget_params(amount, current=0),
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert _allocated(env.treasury) == _ALLOCATED
+
+    async def test_wired_evaluator_without_treasury_not_auto_approved(
+        self, funded_enabled
+    ):
+        """기동이 주입한 할당 읽기: 그 계좌의 Treasury 가 없으면 전결 안 함."""
+        ev = funded_enabled.s.approval_service._auto_approve
+        params = {"account_id": "acc-none", "bot_id": _BOT, "amount": 1_000}
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_wired_evaluator_without_treasury_manager_not_auto_approved(
+        self, funded_enabled
+    ):
+        """기동이 주입한 할당 읽기: 자금 관리자가 없으면 전결 안 함."""
+        funded_enabled.s.treasury_manager = None
+        ev = funded_enabled.s.approval_service._auto_approve
+        params = _budget_params(_ALLOCATED + 1_000, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_wired_evaluator_read_error_not_auto_approved(self, funded_enabled):
+        """기동이 주입한 할당 읽기가 예외로 끝나면 예외 없이 전결 안 함."""
+
+        class _Broken:
+            def get(self, account_id: str):
+                raise RuntimeError("read failed")
+
+        funded_enabled.s.treasury_manager = _Broken()
+        ev = funded_enabled.s.approval_service._auto_approve
+        params = _budget_params(_ALLOCATED + 1_000, current=_ALLOCATED)
+        assert await ev.should_auto_approve("budget_change", params) is False
+
+    async def test_wired_evaluator_reads_actual_allocation(self, funded_enabled):
+        """기동이 주입한 할당 읽기는 그 계좌의 그 봇의 할당을 돌려준다."""
+        ev = funded_enabled.s.approval_service._auto_approve
+        assert await ev.allocation_resolver(_ACC, _BOT) == _ALLOCATED
+        assert await ev.allocation_resolver(_ACC, "bot-new") == 0.0
+        assert await ev.allocation_resolver("acc-none", _BOT) is None
+
+
+class TestBudgetChangeDisabledUnchanged:
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param(_budget_params(13_000_000, current=10_000_000), id="small"),
+            pytest.param(_budget_params(20_000_000, current=16_000_000), id="over"),
+            pytest.param(_budget_params(-1, current=0), id="malformed"),
+            pytest.param(
+                {"account_id": _ACC, "bot_id": 1, "amount": 1_000}, id="bot-int"
+            ),
+        ],
+    )
+    async def test_disabled_config_keeps_pending_output(self, funded_disabled, params):
+        """전결을 끈 설정에서는 결재의 상태·이력·이벤트·알림이 그대로다."""
+        env = funded_disabled
+        req = await env.s.approval_service.create(
+            type="budget_change",
+            requester="agent:dev",
+            title="예산 변경",
+            params=params,
+        )
+        assert req.status == ApprovalStatus.PENDING
+        assert req.resolved_by == ""
+        assert not req.resolved_at
+        assert [(h["action"], h["actor"]) for h in req.history] == [
+            ("created", "agent:dev")
+        ]
+        assert req.reviews == []
+        assert [e.auto_approved for e in env.created] == [False]
+        assert len(env.notified) == 1
+        note = env.notified[0]
+        assert note.title == "결재 요청"
+        assert note.message == (
+            f"유형: `budget_change`\n제목: 예산 변경\n"
+            f"요청자: `agent:dev`\nID: `{req.id}`"
+        )
+        assert note.buttons == [
+            [
+                {"text": "승인", "callback_data": f"approve:{req.id}"},
+                {"text": "거절", "callback_data": f"reject:{req.id}"},
+            ]
+        ]
+        assert _allocated(env.treasury) == _ALLOCATED
