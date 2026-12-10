@@ -68,6 +68,9 @@ jobs:
       - name: Spec code block check
         run: python scripts/check_spec_code_blocks.py
 
+      - name: Spec word budget check
+        run: python scripts/check_spec_word_budget.py
+
       - name: Import boundary check
         run: python scripts/check_imports.py
 
