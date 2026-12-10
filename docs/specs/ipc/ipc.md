@@ -3,7 +3,7 @@
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/ipc/` 를 참조하세요.
 
 > 참조: [architecture.md](../../architecture/README.md) — "단일 asyncio 프로세스", D-002
-> 참조: [cli.md](../cli/cli.md) — CLI 커맨드 분류
+> 참조: [cli/README.md](../cli/README.md) — CLI 커맨드 분류
 
 ## 개요
 

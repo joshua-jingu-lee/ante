@@ -698,7 +698,7 @@ resume·수집 진입 없이 단일 `{status:"error", code, message}` envelope�
 누락, lock 경합, rate-limit 등)의 CLI 출력·exit code·scheduler 완료 표시는
 이 코드에 매핑되지 않으며 현행 동작을 유지한다.
 
-> 상세: [data-feed.md](../data-feed/data-feed.md)
+> 상세: [data-feed/README.md](../data-feed/README.md)
 
 ### `ante config` — 설정 관리
 

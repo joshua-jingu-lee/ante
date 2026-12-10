@@ -28,4 +28,4 @@
 > 볼륨상 장기 비이슈이므로 retention/prune(terminal 주문 dedup row 정리 또는
 > N일 경과 삭제)은 **별도 follow-up 후보**로 분리한다(#1957 bounded scope).
 
-> **참고**: `positions` 테이블은 Trade 모듈이 소유한다. [trade.md](../trade/trade.md) 참조.
+> **참고**: `positions` 테이블은 Trade 모듈이 소유한다. [trade/README.md](../trade/README.md) 참조.

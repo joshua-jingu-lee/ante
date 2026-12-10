@@ -6,9 +6,9 @@
 
 DataFeed는 `ante.data.schemas`를 직접 import하여 사용한다. 스키마를 내부에 별도 정의하지 않는다.
 
-**OHLCV**: [data-pipeline.md](../data-pipeline/data-pipeline.md) §OHLCV_SCHEMA 참조.
+**OHLCV**: [data-pipeline/README.md](../data-pipeline/README.md) §OHLCV_SCHEMA 참조.
 
-**FUNDAMENTAL**: [data-pipeline.md](../data-pipeline/data-pipeline.md) §FUNDAMENTAL_SCHEMA 참조.
+**FUNDAMENTAL**: [data-pipeline/README.md](../data-pipeline/README.md) §FUNDAMENTAL_SCHEMA 참조.
 
 **INSTRUMENTS** (`{data.path}/.feed/instruments.parquet`):
 

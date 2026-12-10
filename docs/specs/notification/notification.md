@@ -173,7 +173,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 시스템 종료 | core (main) | INFO | system |
 
 > 각 모듈의 예시 메시지는 해당 모듈의 알림 이벤트 정의 또는 텔레그램 명령 응답 섹션에 기재한다.
-> [bot.md](../bot/bot.md), [trade.md](../trade/trade.md), [core.md](../core/core.md), [broker-adapter.md](../broker-adapter/broker-adapter.md), [approval.md](../approval/approval.md), [member.md](../member/member.md)
+> [bot/README.md](../bot/README.md), [trade/README.md](../trade/README.md), [core.md](../core/core.md), [broker-adapter/README.md](../broker-adapter/README.md), [approval/README.md](../approval/README.md), [member/README.md](../member/README.md)
 
 ### TelegramCommandReceiver — 텔레그램 명령 수신
 

@@ -14,7 +14,7 @@ PositionReconciler는 `TradeService`, `EventBus`를 주입받아 동작한다.
 봇의 내부 포지션과 브로커 실제 포지션을 대조하여 불일치를 감지하고,
 `PositionMismatchEvent` + `ReconcileEvent`를 발행하며, `TradeService.correct_position()`으로 자동 보정한다.
 
-상세: [trade.md](../trade/trade.md) PositionReconciler 참조
+상세: [trade/README.md](../trade/README.md) PositionReconciler 참조
 
 ### OrderRegistry — order_id → bot_id 매핑
 

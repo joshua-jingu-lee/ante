@@ -2,7 +2,7 @@
 
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/report/` 를 참조하세요.
 
-> 참조: [architecture.md](../../architecture/README.md) 리포트, [backtest.md](../backtest/backtest.md) 백테스트 결과, D-010
+> 참조: [architecture.md](../../architecture/README.md) 리포트, [backtest/README.md](../backtest/README.md) 백테스트 결과, D-010
 
 ## 개요
 
@@ -61,7 +61,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 `detail_json` 필드는 `BacktestResult.to_dict()` 결과를 JSON 직렬화한 것이다. 내부 키 구조는 다음과 같다:
 
-> 참조: [backtest.md](../backtest/backtest.md) BacktestResult 섹션
+> 참조: [backtest/README.md](../backtest/README.md) BacktestResult 섹션
 
 | 키 | 타입 | 설명 |
 |----|------|------|
@@ -71,7 +71,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 | `final_balance` | `float` | 최종 자산 |
 | `total_return_pct` | `float` | 총 수익률 (%) |
 | `total_trades` | `int` | 총 거래 수 |
-| `metrics` | `dict` | 성과 지표 13개 ([backtest.md](../backtest/backtest.md) metrics.py 참조) |
+| `metrics` | `dict` | 성과 지표 13개 ([backtest/README.md](../backtest/README.md) metrics.py 참조) |
 | `equity_curve` | `list[dict]` | 자산 곡선 (`timestamp`, `equity`, `balance`) |
 | `trades` | `list[dict]` | 거래 내역 (`timestamp`, `symbol`, `side`, `quantity`, `price`, `commission`, `slippage`, `reason`) |
 | `config` | `dict` | 실행 설정 — BacktestConfig 직렬화 (`strategy_path`, `symbols`, `timeframe`, `start_date`, `end_date`, `initial_balance`, `buy_commission_rate`, `sell_commission_rate`, `slippage_rate`, `data_paths`) |
@@ -161,4 +161,4 @@ ATLAS의 autoresearch 루프와 유사한 피드백 경로를 제공한다.
 
 - **CLI 스펙**: 명령 시그니처와 실행 분류의 SSOT는 [cli/03-commands.md](../cli/03-commands.md)다. Report Store는 `ante report schema/submit/list/view/performance`의 저장소 동작만 설명한다.
 - **CLI 스펙**: 리포트 목록/상세 조회 + 상태 변경 명령
-- **Backtest 스펙**: BacktestResult를 리포트로 변환하는 유틸리티. `detail_json` 내부 구조는 `BacktestResult.to_dict()` 스펙 참조 ([backtest.md](../backtest/backtest.md))
+- **Backtest 스펙**: BacktestResult를 리포트로 변환하는 유틸리티. `detail_json` 내부 구조는 `BacktestResult.to_dict()` 스펙 참조 ([backtest/README.md](../backtest/README.md))

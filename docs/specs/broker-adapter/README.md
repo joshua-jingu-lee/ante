@@ -3,7 +3,7 @@
 
 > ⚠️ 이 문서는 설계 의도와 인터페이스 계약을 기술합니다. 구현 코드는 `src/ante/broker/` 를 참조하세요.
 
-> 참조: [architecture.md](../../architecture/README.md) 증권사 연동, [treasury.md](../treasury/treasury.md) 자금 관리 연동
+> 참조: [architecture.md](../../architecture/README.md) 증권사 연동, [treasury/README.md](../treasury/README.md) 자금 관리 연동
 
 이 디렉토리는 300줄을 넘던 모듈 스펙을 주제별 문서로 분할해 관리한다.
 계약 SSOT는 이 README의 문서 목록과 주제별 하위 문서다.
