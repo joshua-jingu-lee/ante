@@ -607,21 +607,21 @@ class KISBaseAdapter(BrokerAdapter):
     async def _handle_response(self, response: Any) -> dict[str, Any]:
         """API 응답 처리 (에러 분류 포함)."""
         if response.status != 200:
-            text = await response.text(errors="replace")
-            if isinstance(text, bytes):
-                text = text.decode("utf-8", errors="replace")
             retryable = is_retryable_http_status(response.status)
             msg_cd = ""
             payload: Any = None
             try:
+                text = await response.text(errors="replace")
+                if isinstance(text, bytes):
+                    text = text.decode("utf-8", errors="replace")
                 payload = json.loads(text) if text else {}
                 if isinstance(payload, dict) and payload.get("rt_cd", "") not in (
                     "",
                     "0",
                 ):
                     msg_cd = str(payload.get("msg_cd", ""))
-            except (ValueError, TypeError):
-                pass
+            except (ValueError, TypeError, RecursionError, LookupError):
+                payload = None
             if msg_cd:
                 msg1 = str(payload.get("msg1") or "").strip()
                 if not msg1:
@@ -638,9 +638,7 @@ class KISBaseAdapter(BrokerAdapter):
                     status_code=response.status,
                     retryable=retryable,
                 )
-            summary = describe_error_body(
-                payload if isinstance(payload, dict) else text
-            )
+            summary = describe_error_body(payload)
             raise APIError(
                 f"HTTP {response.status}: {summary}",
                 status_code=response.status,
@@ -650,7 +648,7 @@ class KISBaseAdapter(BrokerAdapter):
         decoded = True
         try:
             result: dict[str, Any] = await response.json()
-        except UnicodeDecodeError:
+        except (UnicodeError, LookupError, RecursionError):
             decoded = False
         if not decoded:
             raise json.JSONDecodeError("응답 본문을 디코드하지 못했다", "", 0)
