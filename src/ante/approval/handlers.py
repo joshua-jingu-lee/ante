@@ -4,6 +4,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ante.approval.auto_approve import _budget_change_amount
 from ante.approval.models import ValidationResult
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
@@ -20,6 +21,12 @@ if TYPE_CHECKING:
     from ante.strategy.registry import StrategyRecord, StrategyRegistry
     from ante.trade.position import PositionHistory
     from ante.treasury.manager import TreasuryManager
+
+
+_BOT_CREATE_CONFIG_KEYS = frozenset(
+    {"bot_id", "strategy_id", "name", "account_id", "interval_seconds"}
+)
+_BUDGET_AMOUNT_FORMAT = "불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
 
 
 class ApprovalDeps(Protocol):
@@ -48,6 +55,9 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
     config_params = params.get("config")
     if not isinstance(config_params, dict):
         raise ValueError("bot_create params.config가 누락되었습니다")
+    unknown = sorted(str(k) for k in config_params if k not in _BOT_CREATE_CONFIG_KEYS)
+    if unknown:
+        raise ValueError(f"bot_create config가 받지 않는 키: {', '.join(unknown)}")
 
     strategy_id = str(config_params.get("strategy_id") or "")
     if not strategy_id:
@@ -59,7 +69,11 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
     account_id = require_account_id(
         config_params.get("account_id"), context="approval.bot_create.config"
     )
-    interval_seconds = int(config_params.get("interval_seconds", 60))
+    interval_seconds = config_params.get("interval_seconds", 60)
+    if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int):
+        raise ValueError(
+            "bot_create config.interval_seconds는 불리언이 아닌 정수여야 합니다"
+        )
     return BotConfig(
         bot_id=bot_id,
         strategy_id=strategy_id,
@@ -67,6 +81,19 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
         account_id=account_id,
         interval_seconds=interval_seconds,
     )
+
+
+def _budget_change_error(params: dict[str, Any], *, check_current: bool) -> str | None:
+    """budget_change 의 bot_id·amount(·current) 형식 위반 사유, 없으면 None."""
+    bot_id = params.get("bot_id")
+    if not isinstance(bot_id, str) or not bot_id:
+        return "budget_change params.bot_id는 비어 있지 않은 문자열이어야 합니다"
+    if _budget_change_amount(params.get("amount")) is None:
+        return f"budget_change params.amount는 {_BUDGET_AMOUNT_FORMAT}"
+    if check_current and "current" in params:
+        if _budget_change_amount(params["current"]) is None:
+            return f"budget_change params.current는 {_BUDGET_AMOUNT_FORMAT}"
+    return None
 
 
 async def _adopted_strategy_failures(
@@ -139,6 +166,9 @@ async def _exec_rule_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
     account_id = _approval_account_id(params, context="approval.budget_change.exec")
+    error = _budget_change_error(params, check_current=False)
+    if error is not None:
+        raise ValueError(error)
     treasury = s.treasury_manager.get(account_id)
     await treasury.update_budget(params["bot_id"], params["amount"])
 
@@ -424,7 +454,10 @@ def _validate_budget_change(
                 "system:treasury",
             )
         ]
-    amount = float(params.get("amount", 0))
+    error = _budget_change_error(params, check_current=True)
+    if error is not None:
+        return [ValidationResult("fail", error, "system:treasury")]
+    amount = float(params["amount"])
     current = float(params.get("current", 0))
     amount_diff = amount - current
     if amount_diff > 0 and amount_diff > treasury.unallocated:

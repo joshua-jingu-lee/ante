@@ -872,17 +872,15 @@ class TestBudgetChangeServiceActualAllocation:
         assert over.status == ApprovalStatus.PENDING
         assert _allocated(env.treasury, "bot-other") == 0.0
 
-    async def test_non_string_bot_id_stays_pending(self, funded_enabled):
-        """봇 ID 가 문자열이 아니면 전결 안 함."""
+    async def test_non_string_bot_id_not_auto_approved_by_wired_evaluator(
+        self, funded_enabled
+    ):
+        """봇 ID 가 문자열이 아니면 기동이 주입한 평가기가 예외 없이 전결 안 함."""
         env = funded_enabled
-        req = await env.s.approval_service.create(
-            type="budget_change",
-            requester="agent:dev",
-            title="예산 변경",
-            params={"account_id": _ACC, "bot_id": 1, "amount": 1_000, "current": 0},
-        )
-        assert req.status == ApprovalStatus.PENDING
-        assert [e.auto_approved for e in env.created] == [False]
+        ev = env.s.approval_service._auto_approve
+        params = {"account_id": _ACC, "bot_id": 1, "amount": 1_000, "current": 0}
+        assert await ev.should_auto_approve("budget_change", params) is False
+        assert _allocated(env.treasury) == _ALLOCATED
 
     @pytest.mark.parametrize(
         "amount",
@@ -893,16 +891,16 @@ class TestBudgetChangeServiceActualAllocation:
             pytest.param(float("nan"), id="nan"),
         ],
     )
-    async def test_malformed_amount_stays_pending(self, funded_enabled, amount):
-        """금액이 0 이상의 유한한 숫자가 아니면 전결 안 함."""
+    async def test_malformed_amount_not_auto_approved_by_wired_evaluator(
+        self, funded_enabled, amount
+    ):
+        """금액이 받는 형식 밖이면 기동이 주입한 평가기가 예외 없이 전결 안 함."""
         env = funded_enabled
-        req = await env.s.approval_service.create(
-            type="budget_change",
-            requester="agent:dev",
-            title="예산 변경",
-            params=_budget_params(amount, current=0),
-        )
-        assert req.status == ApprovalStatus.PENDING
+        ev = env.s.approval_service._auto_approve
+        params = _budget_params(amount, current=0)
+        assert await ev.should_auto_approve("budget_change", params) is False
+        unallocated_bot = {**params, "bot_id": "bot-new"}
+        assert await ev.should_auto_approve("budget_change", unallocated_bot) is False
         assert _allocated(env.treasury) == _ALLOCATED
 
     async def test_wired_evaluator_without_treasury_not_auto_approved(
@@ -948,10 +946,6 @@ class TestBudgetChangeDisabledUnchanged:
         [
             pytest.param(_budget_params(13_000_000, current=10_000_000), id="small"),
             pytest.param(_budget_params(20_000_000, current=16_000_000), id="over"),
-            pytest.param(_budget_params(-1, current=0), id="malformed"),
-            pytest.param(
-                {"account_id": _ACC, "bot_id": 1, "amount": 1_000}, id="bot-int"
-            ),
         ],
     )
     async def test_disabled_config_keeps_pending_output(self, funded_disabled, params):
@@ -984,4 +978,22 @@ class TestBudgetChangeDisabledUnchanged:
                 {"text": "거절", "callback_data": f"reject:{req.id}"},
             ]
         ]
+        assert _allocated(env.treasury) == _ALLOCATED
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param(_budget_params(-1, current=0), id="malformed"),
+            pytest.param(
+                {"account_id": _ACC, "bot_id": 1, "amount": 1_000}, id="bot-int"
+            ),
+        ],
+    )
+    async def test_disabled_wired_evaluator_does_not_auto_approve(
+        self, funded_disabled, params
+    ):
+        """전결을 끈 설정의 평가기는 받는 형식 밖의 요청을 예외 없이 전결 안 함."""
+        env = funded_disabled
+        ev = env.s.approval_service._auto_approve
+        assert await ev.should_auto_approve("budget_change", params) is False
         assert _allocated(env.treasury) == _ALLOCATED

@@ -88,7 +88,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `strategy_retire` | `params.report_id`가 누락되었는가 | `fail` | ApprovalService(검증기) |
 | `strategy_retire` | 전략이 이미 ARCHIVED 상태인가 | `fail` | StrategyRegistry |
 | `strategy_adopt`·`strategy_retire` | `params.report_id`의 리포트가 있고 그 리포트의 전략 이름·버전(`strategy_name`·`strategy_version`)이 전략의 `name`·`version`과 문자열로 같은가(정규화 없음). 전략의 확인(채택은 REGISTERED 검사, 폐기는 ARCHIVED 검사까지) 뒤에 본다. 어긋남의 문구에는 전략의 이름과 버전을 싣고 리포트의 내용은 싣지 않는다 | `fail` | ReportStore |
-| `bot_create` | `params.config`가 `BotConfig`로 변환 가능한가 | `fail` | BotManager |
+| `bot_create` | `params.config`의 키가 `bot_id`·`strategy_id`·`name`·`account_id`·`interval_seconds` 가운데에만 있고, `interval_seconds`가 있으면 불리언이 아닌 정수이며, `BotConfig`로 변환 가능한가 | `fail` | BotManager |
 | `bot_create` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_create` | 동일 ID의 봇이 이미 존재하는가(삭제한 봇의 ID 포함) | `fail` | BotManager |
 | `bot_delete` | 보유 포지션이 있는가 | `fail` | Trade |
@@ -98,6 +98,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_assign_strategy` | 봇이 존재하는가 | `fail` | BotManager |
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
+| `budget_change` | `params.bot_id`가 비어 있지 않은 문자열이고, `params.amount`가 있고 불리언이 아닌 0 이상의 유한한 숫자이며, `params.current`가 있으면 같은 형식인가(없으면 0으로 본다. 봇이 실제로 있는지는 보지 않는다) | `fail` | Treasury |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
 | `rule_change` | `params.account_id`가 계좌 ID 형식이고 그 계좌의 RuleEngine이 있는가, `bot_id`의 봇이 있고 그 계좌의 봇인가, `rules`가 리스트이고 모든 항목을 룰로 만들 수 있는가(빈 리스트 허용, 봇 상태는 보지 않는다) | `fail` | RuleEngineManager·BotManager |
 
@@ -115,7 +116,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 |------|-----------------|--------|
 | `strategy_adopt` | 전략이 REGISTERED 상태 — `StrategyRegistry.adopt_via_approval`(채택 전용, 전이표 검사)로 전략을 먼저 바꾸고 그 뒤에 리포트를 `adopted`로 바꾼다 | 거부 — 전략 미발견 또는 전이 불가(이미 ADOPTED·ARCHIVED). 전략의 전이가 거부되면 리포트는 바뀌지 않는다 |
 | `strategy_retire` | 전략이 REGISTERED 또는 ADOPTED 상태 | 거부 — 이미 ARCHIVED 상태 |
-| `budget_change` | Treasury 미할당 잔액 ≥ 증액분 | 거부 — 자금 부족 |
+| `budget_change` | `params.bot_id`·`params.amount`의 형식(1단계와 같다), Treasury 미할당 잔액 ≥ 증액분 | 거부 — 형식 오류 또는 자금 부족 |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
 | `bot_delete` | 봇이 stopped 상태, 보유 포지션 없음 | 거부 — 봇 중지 및 포지션 청산 필요 |
 | `bot_change_strategy` | 봇이 실행 중·정지 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중에는 전략 변경 불가 또는 전략 미채택 |
