@@ -71,8 +71,8 @@ direct_database_construction:
     line: 279
     reason: "ante init — bootstrap, encryption key init path"
   - path: src/ante/cli/commands/init.py
-    line: 308
+    line: 310
     reason: "ante init — bootstrap, migration / schema apply path"
   - path: src/ante/cli/commands/init.py
-    line: 339
+    line: 341
     reason: "ante init — bootstrap, post-init verification path"
