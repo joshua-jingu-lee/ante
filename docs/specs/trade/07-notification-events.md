@@ -93,7 +93,7 @@ Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한�
 | `NotificationEvent` | 당일 거래 **1건 이상**일 때만 | 사용자 알림 (기존 동작 유지) |
 
 > 시스템에 휴장일 판단 인프라가 없으므로 `DailyReportEvent`는 매일 발행한다.
-> 향후 KIS 장운영시세 연동 시 휴장일 스킵 검토 — [phase2-ideas.md](../../temp/phase2-ideas.md#휴장일-캘린더) 참조.
+> 향후 KIS 장운영시세 연동 시 휴장일 스킵 검토.
 
 #### DailyReportEvent 필드
 
