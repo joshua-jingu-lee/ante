@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import polars as pl
 import pytest
@@ -21,9 +22,11 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderCancelFailedEvent,
     OrderFilledEvent,
+    OrderModifyEvent,
     OrderRejectedEvent,
     OrderRequestEvent,
 )
+from ante.gateway import APIGateway
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -2872,6 +2875,99 @@ class _RaisingStrategy(Strategy):
         raise RuntimeError("실행 중 예외")
 
 
+class _ScriptedActionsStrategy(Strategy):
+    """스텝마다 정해 둔 취소·정정을 요청하고 정해 둔 결과로 스텝을 끝낸다."""
+
+    meta = StrategyMeta(name="scripted_actions", version="1.0.0", description="test")
+    script: list[tuple[str, list[tuple[str, str]]]]
+    calls: int
+
+    async def on_step(self, context):
+        cls = type(self)
+        index = cls.calls
+        cls.calls += 1
+        if index >= len(cls.script):
+            return []
+        outcome, actions = cls.script[index]
+        for kind, order_id in actions:
+            if kind == "cancel":
+                self.ctx.cancel_order(order_id, reason=f"cancel {order_id}")
+            else:
+                self.ctx.modify_order(
+                    order_id, price=1000.0, reason=f"modify {order_id}"
+                )
+        if outcome == "timeout":
+            raise TimeoutError("scripted timeout")
+        count = 2 if outcome == "overflow" else 0
+        return [
+            Signal(symbol="005930", side="buy", quantity=1.0, reason=f"sig-{i}")
+            for i in range(count)
+        ]
+
+
+def _scripted_actions(
+    *steps: tuple[str, list[tuple[str, str]]],
+) -> type[_ScriptedActionsStrategy]:
+    return type(
+        "ScriptedActions",
+        (_ScriptedActionsStrategy,),
+        {"script": list(steps), "calls": 0},
+    )
+
+
+class _ActionsWhileStoppingStrategy(_CancelToSignalsStrategy):
+    """정지의 취소를 삼킨 스텝에서 취소·정정을 하나씩 요청하고 시그널을 돌려준다."""
+
+    async def on_step(self, context):
+        cls = type(self)
+        cls.entered.set()
+        try:
+            await asyncio.get_running_loop().create_future()
+        except asyncio.CancelledError:
+            assert cls.bot is not None
+            cls.cancelled.set()
+            self.ctx.cancel_order("ord-c", reason="cancel while stopping")
+            self.ctx.modify_order("ord-m", price=1000.0, reason="modify while stopping")
+            cls.status_at_return.append(cls.bot.status)
+        return [
+            Signal(symbol="005930", side="buy", quantity=1.0, reason=f"sig-{i}")
+            for i in range(cls.signal_count)
+        ]
+
+
+def _timeline(entries: list[tuple[object, object]]) -> list[tuple[str, str]]:
+    labels: list[tuple[str, str]] = []
+    for event, _ in entries:
+        if isinstance(event, OrderCancelEvent):
+            labels.append(("cancel", event.order_id))
+        elif isinstance(event, OrderModifyEvent):
+            labels.append(("modify", event.order_id))
+        elif isinstance(event, BotStepCompletedEvent):
+            labels.append(("step", event.result))
+        elif isinstance(event, BotErrorEvent):
+            labels.append(("error", event.error_message))
+        else:
+            labels.append((type(event).__name__, ""))
+    return labels
+
+
+def _overflow_discard_logs(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    return [
+        (r.levelname, r.getMessage())
+        for r in caplog.records
+        if r.name == "ante.bot.bot" and r.getMessage().startswith("Signal 수 초과 — ")
+    ]
+
+
+def _stop_discard_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ante.bot.manager"
+        and r.getMessage().startswith("봇 정지 — 대기 액션")
+    ]
+
+
 class TestBotOrderGateAfterStop:
     """정지가 시작된 봇의 on_step·on_data 시그널은 주문 요청으로 발행되지 않는다."""
 
@@ -4288,3 +4384,234 @@ class TestBotOrderGateAfterStop:
         assert [(e.result, e.message) for e, _ in lifecycle] == [
             ("success", "signals=1")
         ]
+
+    @staticmethod
+    def _action_timeline(eventbus: EventBus) -> list[tuple[object, object]]:
+        return _collect(
+            eventbus,
+            OrderCancelEvent,
+            OrderModifyEvent,
+            BotStepCompletedEvent,
+            BotErrorEvent,
+            BotStoppedEvent,
+        )
+
+    async def test_overflow_step_publishes_cancels_and_drops_modifies(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """시그널 수 초과로 거부된 스텝의 취소는 그 스텝에서 나가고 정정은 버려진다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _scripted_actions(
+            ("overflow", [("cancel", "ord-1"), ("modify", "ord-2")]),
+            ("ok", [("cancel", "ord-3"), ("modify", "ord-4")]),
+        )
+        timeline = self._action_timeline(eventbus)
+        bot = await manager.create_bot(
+            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+        )
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+
+            assert _timeline(timeline) == [
+                ("cancel", "ord-1"),
+                ("step", "signal_overflow"),
+                ("error", "Signal count exceeded: 2 > 1"),
+            ]
+            assert ctx._pending_actions == []
+            assert _overflow_discard_logs(caplog) == [
+                ("WARNING", "Signal 수 초과 — 정정 액션 1건 버림: bot1")
+            ]
+
+            timeline.clear()
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+
+        assert _timeline(timeline) == [
+            ("cancel", "ord-3"),
+            ("modify", "ord-4"),
+            ("step", "success"),
+        ]
+        assert bot.status == BotStatus.RUNNING
+        assert bot._consecutive_failures == 0
+        assert len(_overflow_discard_logs(caplog)) == 1
+        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+    async def test_overflow_step_applies_rule_to_actions_left_by_timed_out_step(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """앞의 시간 초과 스텝이 남긴 액션도 초과 스텝에서 같은 규칙으로 다뤄진다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _scripted_actions(
+            ("timeout", [("cancel", "ord-t1"), ("modify", "ord-t2")]),
+            ("overflow", [("cancel", "ord-o1"), ("modify", "ord-o2")]),
+            ("ok", []),
+        )
+        timeline = self._action_timeline(eventbus)
+        bot = await manager.create_bot(
+            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+        )
+        with caplog.at_level("WARNING", logger="ante.bot.bot"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            assert _timeline(timeline) == [("step", "timeout")]
+            assert [a.order_id for a in ctx._pending_actions] == ["ord-t1", "ord-t2"]
+
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            assert _timeline(timeline) == [
+                ("step", "timeout"),
+                ("cancel", "ord-t1"),
+                ("cancel", "ord-o1"),
+                ("step", "signal_overflow"),
+                ("error", "Signal count exceeded: 2 > 1"),
+            ]
+            assert ctx._pending_actions == []
+
+            timeline.clear()
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
+
+        assert _timeline(timeline) == [("step", "success")]
+        assert _overflow_discard_logs(caplog) == [
+            ("WARNING", "Signal 수 초과 — 정정 액션 2건 버림: bot1")
+        ]
+        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+    async def test_overflow_self_stop_publishes_cancels_before_stop(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """한도에서 스스로 멈추는 초과 스텝들의 취소는 정지보다 먼저 나간다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = _scripted_actions(
+            ("overflow", [("cancel", "ord-1"), ("modify", "ord-m1")]),
+            ("overflow", [("cancel", "ord-2"), ("modify", "ord-m2")]),
+            ("overflow", [("cancel", "ord-3"), ("modify", "ord-m3")]),
+        )
+        timeline = self._action_timeline(eventbus)
+        bot = await manager.create_bot(
+            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+        )
+        with caplog.at_level("WARNING"):
+            await manager.start_bot("bot1")
+            loop = bot._task
+            assert loop is not None
+            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            gate.wake(loop)
+            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            gate.wake(loop)
+            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+
+        overflow = [
+            ("step", "signal_overflow"),
+            ("error", "Signal count exceeded: 2 > 1"),
+        ]
+        assert _timeline(timeline) == [
+            ("cancel", "ord-1"),
+            *overflow,
+            ("cancel", "ord-2"),
+            *overflow,
+            ("cancel", "ord-3"),
+            *overflow,
+            ("BotStoppedEvent", ""),
+        ]
+        assert bot.status == BotStatus.STOPPED
+        assert ctx._pending_actions == []
+        assert _stop_discard_logs(caplog) == []
+        assert _overflow_discard_logs(caplog) == [
+            ("WARNING", "Signal 수 초과 — 정정 액션 1건 버림: bot1"),
+            ("WARNING", "Signal 수 초과 — 정정 액션 1건 버림: bot1"),
+            ("WARNING", "Signal 수 초과 — 정정 액션 1건 버림: bot1"),
+        ]
+
+    async def test_overflow_while_stopping_leaves_actions_to_stop_cleanup(
+        self, manager, eventbus, ctx, monkeypatch, caplog
+    ):
+        """정지 중의 초과 스텝은 대기 액션을 수집·발행하지 않고 정지의 정리에 남긴다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls = type(
+            "ActionsWhileStopping",
+            (_ActionsWhileStoppingStrategy,),
+            {
+                "entered": asyncio.Event(),
+                "cancelled": asyncio.Event(),
+                "release": None,
+                "immediate": 0,
+                "signal_count": 2,
+                "status_at_return": [],
+            },
+        )
+        timeline = self._action_timeline(eventbus)
+        bot = await manager.create_bot(
+            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
+        )
+        strategy_cls.bot = bot
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
+
+        with caplog.at_level("WARNING"):
+            slept = await self._stop_while_step_returns(manager, loop, gate)
+
+        assert slept is False
+        assert strategy_cls.status_at_return == [BotStatus.STOPPING]
+        assert bot.status == BotStatus.STOPPED
+        assert _timeline(timeline) == [("BotStoppedEvent", "")]
+        assert _overflow_discard_logs(caplog) == []
+        assert _stop_discard_logs(caplog) == ["봇 정지 — 대기 액션 2건 버림: bot1"]
+        assert ctx._pending_actions == []
+
+    async def test_overflow_step_cancel_reaches_broker_through_gateway(
+        self, manager, eventbus, ctx, monkeypatch
+    ):
+        """초과 스텝의 취소는 게이트웨이를 거쳐 그 스텝 안에서 증권사에 요청된다."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        broker = AsyncMock()
+        broker.cancel_order = AsyncMock(return_value=True)
+        accounts = AsyncMock()
+        accounts.get_broker = AsyncMock(return_value=broker)
+        record = MagicMock()
+        record.order_id = "ord-1"
+        record.broker_order_id = "brk-1"
+        record.account_id = "acc-test"
+        record.symbol = "005930"
+        record.side = "buy"
+        record.exchange = "KRX"
+        tracker = AsyncMock()
+        tracker.get = AsyncMock(return_value=record)
+        APIGateway(
+            account_service=accounts, eventbus=eventbus, order_tracker=tracker
+        ).start()
+        strategy_cls = _scripted_actions(
+            ("overflow", [("cancel", "ord-1"), ("modify", "ord-1")]),
+        )
+        steps = _collect(eventbus, BotStepCompletedEvent)
+        broker_calls_at_step: list[int] = []
+        eventbus.subscribe(
+            BotStepCompletedEvent,
+            lambda e: broker_calls_at_step.append(broker.cancel_order.await_count),
+        )
+        bot = await manager.create_bot(
+            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+        )
+        await manager.start_bot("bot1")
+        loop = bot._task
+        assert loop is not None
+        await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+
+        assert [e.result for e, _ in steps] == ["signal_overflow"]
+        assert broker_calls_at_step == [1]
+        assert broker.cancel_order.await_count == 1
+        assert broker.cancel_order.await_args.args[0] == "brk-1"
+        assert broker.modify_order.await_count == 0
+        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
