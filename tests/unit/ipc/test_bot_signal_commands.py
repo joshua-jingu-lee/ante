@@ -122,6 +122,7 @@ class _Harness:
         )
         self.server = IPCServer("/tmp/unused.sock", services, registry)
         self.server._state = IPCServerState.RUNNING
+        self.load: MagicMock | None = None
 
     async def send(self, command: str, args: Any, actor: str = ACTOR) -> dict:
         with ExitStack() as stack:
@@ -214,6 +215,7 @@ async def test_create_without_bot_id_is_validation_error() -> None:
         "영문, 숫자, 밑줄, 하이픈만 허용하며 3~30자여야 합니다.",
     )
     harness.assert_no_service_call()
+    assert harness.load is not None
     harness.load.assert_not_called()
 
 

@@ -14,7 +14,7 @@
 
 **불변식 (Invariant):**
 
-1. `role="master"`는 `type="human"`인 멤버에게만 허용된다. 코드 레벨과 DB 레벨 이중 검증.
+1. `role="master"`는 `type="human"`인 멤버에게만 허용된다. 코드에서 검증한다 — 최초 master 생성(`bootstrap_master`)은 타입을 `human`으로 고정하고, 멤버 등록(`register`)은 `agent` 타입의 `master`·`admin` 역할을 거부하며 `master` 역할의 등록은 타입과 무관하게 거부한다. `members` 테이블에는 타입·역할의 CHECK 제약이 없다.
 2. master는 시스템에 정확히 1명이다. 추가 생성·양도·삭제 불가.
 3. master 역할로의 변경 API는 존재하지 않는다 (코드에 아예 없음).
 4. `ante_hk_` 토큰은 `type="human"` 멤버에만 발급·매칭된다.

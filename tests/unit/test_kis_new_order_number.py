@@ -175,6 +175,22 @@ class TestUnreadableOrderNumber:
             assert all(MARKER not in repr(a) for a in link.args)
         assert MARKER not in _log.text
 
+    @pytest.mark.parametrize("output", _BAD_OUTPUTS, ids=_BAD_IDS)
+    async def test_records_success_on_breaker(self, output: Any) -> None:
+        adapter, _ = _adapter(_body(output))
+        adapter.circuit_breaker.record_failure()
+        adapter.circuit_breaker.record_failure()
+        assert adapter.circuit_breaker.failure_count == 2
+        with pytest.raises(APIError):
+            await adapter.place_order(
+                symbol="005930",
+                side="buy",
+                quantity=1.0,
+                order_type="limit",
+                price=70000.0,
+            )
+        assert adapter.circuit_breaker.failure_count == 0
+
 
 class TestReadableResponsesUnchanged:
     async def test_normal_success_returns_number_and_caches_orgno(self) -> None:

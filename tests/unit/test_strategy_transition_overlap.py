@@ -213,6 +213,7 @@ async def _run_case(
     return {
         "overlap": overlap,
         "serial": (serial_ab, serial_ba),
+        "reads": harness.reads,
         "lost": harness.lost,
         "loser": outcomes[1] == "ok",
         "committed": harness.committed,
@@ -228,6 +229,7 @@ def _named(outcomes: tuple[Any, Any], sid: str) -> tuple[Any, Any]:
 
 
 def _check_case(start: StrategyStatus, a: str, b: str, case: dict[str, Any]) -> None:
+    assert case["reads"] == 2
     (outcomes, final) = case["overlap"]
     assert case["overlap"] in case["serial"], (case["overlap"], case["serial"])
     succeeded = {TARGET[op] for op, out in zip((a, b), outcomes) if out == "ok"}
