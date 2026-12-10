@@ -4578,6 +4578,7 @@ class TestBotOrderGateAfterStop:
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
         broker = AsyncMock()
         broker.cancel_order = AsyncMock(return_value=True)
+        broker.modify_order = AsyncMock(return_value=True)
         accounts = AsyncMock()
         accounts.get_broker = AsyncMock(return_value=broker)
         record = MagicMock()
@@ -4587,6 +4588,11 @@ class TestBotOrderGateAfterStop:
         record.symbol = "005930"
         record.side = "buy"
         record.exchange = "KRX"
+        record.bot_id = "bot1"
+        record.status = "open"
+        record.order_type = "limit"
+        record.ordered_qty = 1.0
+        record.order_price = 1000.0
         tracker = AsyncMock()
         tracker.get = AsyncMock(return_value=record)
         APIGateway(
