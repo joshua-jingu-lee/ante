@@ -1037,7 +1037,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         ``purchasable_amount``(주문가능액)의 SSOT다. 무인자 ``get_account_balance``
         (``inquire-balance``)는 종목 컨텍스트가 없어 주문가능액을 산출할 수 없으므로
         종목/단가/주문구분을 입력으로 받는 이 메서드가 별도로 조회한다. 모의
-        rate-limit(5req/min) 안전을 위해 ``get_account_balance``와 분리한다.
+        rate-limit 안전을 위해 ``get_account_balance``와 분리한다.
         """
         tr_id = _PSBL_ORDER_TR_ID_PAPER if self.is_paper else _PSBL_ORDER_TR_ID_LIVE
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-psbl-order"

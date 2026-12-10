@@ -104,7 +104,7 @@ class OrderNotFoundError(BrokerError):
 class RateLimitError(BrokerError):
     """Rate limit 초과.
 
-    KIS API per-minute rate limit 초과. retryable backoff 정책의 신호로 쓰인다.
+    KIS API rate limit 초과. retryable backoff 정책의 신호로 쓰인다.
     taxonomy ``external`` 카테고리 (외부 시스템 throttling).
     """
 
