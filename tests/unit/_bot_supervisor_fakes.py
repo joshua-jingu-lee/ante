@@ -11,8 +11,6 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
-from ante.bot.supervisor import BotSupervisor
-
 from ante.bot.lifecycle import (
     Effect,
     Event,
@@ -27,6 +25,7 @@ from ante.bot.lifecycle import (
     Transition,
     step,
 )
+from ante.bot.supervisor import BotSupervisor
 
 FAIL_CODE = "FAKE_FAIL_CLOSED"
 
@@ -82,12 +81,18 @@ class FakeExecutor:
 
 @dataclass
 class FakeTimers:
-    """기한의 초를 타이머마다 다른 값으로 주고, 그 값으로 가짜 sleep을 깨운다."""
+    """기한의 초를 타이머마다 다른 값으로 주고, 그 값으로 가짜 sleep을 깨운다.
+
+    취소는 기록하고 무시한다(낡은 발화를 재현해 토큰의 거름을 본다). ``honor`` 가
+    참이면 취소를 따른다(닫을 때).
+    """
 
     count: int = 0
     effects: dict[float, SetTimer] = field(default_factory=dict)
     sleeping: dict[float, asyncio.Future[None]] = field(default_factory=dict)
     fired: set[float] = field(default_factory=set)
+    cancelled: set[float] = field(default_factory=set)
+    honor: bool = False
 
     def delay(self, effect: SetTimer) -> float:
         self.count += 1
@@ -98,7 +103,14 @@ class FakeTimers:
     async def sleep(self, seconds: float) -> None:
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.sleeping[seconds] = future
-        await future
+        while True:
+            try:
+                await asyncio.shield(future)
+                return
+            except asyncio.CancelledError:
+                self.cancelled.add(seconds)
+                if self.honor:
+                    raise
 
     def live(self) -> list[float]:
         return sorted(s for s, f in self.sleeping.items() if not f.done())
@@ -170,3 +182,10 @@ async def settle(rig: Rig) -> None:
         fake.result.cancel()
     for _ in range(20):
         await asyncio.sleep(0)
+
+
+async def shut(rig: Rig) -> None:
+    """타이머가 취소를 따르게 하고 감독자를 닫은 뒤 정리한다."""
+    rig.timers.honor = True
+    await rig.sup.close()
+    await settle(rig)

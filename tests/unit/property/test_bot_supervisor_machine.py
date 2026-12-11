@@ -60,7 +60,7 @@ from ante.bot.lifecycle import (
     step,
 )
 from tests.unit._bot_lifecycle_helpers import SAVED
-from tests.unit._bot_supervisor_fakes import FakeStep, Rig, drain, make_rig, settle
+from tests.unit._bot_supervisor_fakes import FakeStep, Rig, drain, make_rig, shut
 
 POLICIES = (Policy(1, True), Policy(2, True), Policy(3, False))
 OUTSIDE_LIMIT = 8
@@ -117,8 +117,7 @@ class SupervisorMachine(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         if hasattr(self, "rig"):
-            self._run(self.rig.sup.close())
-            self._run(settle(self.rig))
+            self._run(shut(self.rig))
         self.loop.close()
 
     def _fold(self) -> tuple[Lifecycle, list[Effect]]:

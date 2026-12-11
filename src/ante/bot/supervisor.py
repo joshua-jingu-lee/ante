@@ -65,7 +65,11 @@ class EffectExecutor(Protocol):
     """
 
     async def apply(self, effect: Effect) -> None:
-        """단계 밖의 효과 하나를 실행한다."""
+        """단계 밖의 효과 하나를 실행한다.
+
+        ``CancelRun`` 은 취소를 요청만 하고 실행의 끝을 기다리지 않는다.
+        실행의 끝은 ``RunEnded`` 의 사건으로 알린다.
+        """
 
     async def run_step(
         self, step: Step, effects: tuple[StepEffect, ...]
@@ -158,12 +162,12 @@ class BotSupervisor:
         self._state, self._boot = restore(saved)
         self._queue: asyncio.Queue[_Item] = asyncio.Queue()
         self._tokens = dict.fromkeys(TimerKind, 0)
-        self._timers: set[asyncio.Task[None]] = set()
+        self._timers: dict[TimerKind, asyncio.Task[None]] = {}
         self._step: tuple[Step, int, asyncio.Task[None]] | None = None
         self._waiting: dict[str, asyncio.Future[Reply]] = {}
         self._ids = itertools.count(1)
         self._blocking = 0
-        self._dead = False
+        self._closed = False
         self._code: str | None = None
         self._task: asyncio.Task[None] | None = None
 
@@ -174,8 +178,8 @@ class BotSupervisor:
 
     @property
     def blocking(self) -> bool:
-        """처리되지 않은 막는 사건이 있거나 감독자가 죽었다."""
-        return self._blocking > 0 or self._dead
+        """처리되지 않은 막는 사건이 있거나 감독자가 닫혔다(죽음이나 ``close``)."""
+        return self._blocking > 0 or self._closed
 
     def start(self) -> None:
         """감독자의 태스크를 띄운다. 기동의 효과를 먼저 넘긴다."""
@@ -218,9 +222,10 @@ class BotSupervisor:
 
     async def close(self) -> None:
         """태스크와 타이머를 멈추고 남은 대기자에게 한 번씩 답한다."""
+        self._closed = True
         if self._code is None:
             self._code = SERVICE_UNAVAILABLE
-        tasks = [t for t in (self._task, *self._timers) if t is not None]
+        tasks = [t for t in (self._task, *self._timers.values()) if t is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -285,6 +290,7 @@ class BotSupervisor:
                 self._set_timer(effect)
             case CancelTimer():
                 self._tokens[effect.kind] += 1
+                self._cancel_timer(effect.kind)
             case Reply():
                 self._answer(effect)
             case _:
@@ -350,9 +356,15 @@ class BotSupervisor:
         event = _timer_event(effect)
         self._tokens[effect.kind] += 1
         item = _Item(event, effect.kind, self._tokens[effect.kind])
+        self._cancel_timer(effect.kind)
         task = asyncio.create_task(self._fire(self._delay(effect), item))
-        self._timers.add(task)
-        task.add_done_callback(self._timers.discard)
+        self._timers[effect.kind] = task
+
+    def _cancel_timer(self, kind: TimerKind) -> None:
+        """그 종류의 낡은 타이머의 태스크를 취소한다(토큰의 거름은 그대로 남는다)."""
+        task = self._timers.pop(kind, None)
+        if task is not None:
+            task.cancel()
 
     async def _fire(self, seconds: float, item: _Item) -> None:
         """기다린 뒤 타이머의 사건을 넣는다."""
@@ -372,12 +384,15 @@ class BotSupervisor:
 
     async def _die(self) -> None:
         """실행기의 ``fail_closed`` 를 한 번 부르고 대기자에게 그 코드로 답한다."""
-        self._dead = True
+        self._closed = True
         try:
             self._code = await self._executor.fail_closed()
         except Exception:
             logger.exception("봇 감독자의 닫기 실패: %s", self.bot_id)
             self._code = BOT_STATE_CONFLICT
+        for kind in TimerKind:
+            self._cancel_timer(kind)
+        self._abandon(closing=True)
         self._settle()
 
     def _settle(self) -> None:

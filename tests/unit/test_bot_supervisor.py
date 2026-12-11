@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from ante.bot.lifecycle import (
+    AccountResumed,
     AccountSuspended,
     CloseGate,
     DeleteStep,
@@ -51,6 +52,7 @@ from tests.unit._bot_supervisor_fakes import (
     drain,
     make_rig,
     settle,
+    shut,
 )
 
 SAVED_STOP = Saved(Desired.STOP, Reason.COMMAND, never_ran=True)
@@ -62,8 +64,7 @@ async def rig() -> AsyncIterator[Rig]:
     made = make_rig(SAVED_STOP, POLICY)
     made.sup.start()
     yield made
-    await made.sup.close()
-    await settle(made)
+    await shut(made)
 
 
 def intent(desired: Desired, rid: str | None = None) -> Intent:
@@ -75,6 +76,15 @@ async def running(rig: Rig, check: bool = True) -> None:
     await drain(rig.sup)
     if check:
         assert rig.sup.state.stage is Stage.RUNNING
+
+
+async def until_queued(rig: Rig) -> None:
+    """발화한 타이머의 사건이 큐에 들 때까지 차례를 넘긴다(감독자가 꺼내기 전)."""
+    for _ in range(20):
+        if rig.sup._queue.qsize():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("타이머의 사건이 큐에 들지 않았다")
 
 
 async def stopping_at_expire(rig: Rig) -> None:
@@ -94,7 +104,7 @@ async def test_a_queued_restart_due_reaches_step_before_later_intent(
     await drain(rig.sup)
     assert rig.sup.state.stage is Stage.RESTART_WAIT
     rig.timers.fire(rig.timers.latest(TimerKind.RESTART))
-    await asyncio.sleep(0)
+    await until_queued(rig)
     assert rig.sup._queue.qsize() == 1
     rig.sup.put(intent(Desired.STOP))
     assert rig.sup._queue.qsize() == 2
@@ -113,6 +123,19 @@ async def test_b_cancelled_timer_never_reaches_step(rig: Rig) -> None:
     rig.timers.fire(reset)
     await drain(rig.sup)
     assert len(rig.recorder.events) == seen
+
+
+async def test_b_cancelled_and_replaced_timer_tasks_are_cancelled(rig: Rig) -> None:
+    await running(rig)
+    reset = rig.timers.latest(TimerKind.RESET)
+    rig.sup.put(intent(Desired.STOP))
+    await drain(rig.sup)
+    assert reset in rig.timers.cancelled
+    deadline = rig.timers.latest(TimerKind.DEADLINE)
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    assert deadline in rig.timers.cancelled
+    assert rig.timers.latest(TimerKind.DEADLINE) not in rig.timers.cancelled
 
 
 async def test_b_timer_queued_behind_its_cancel_never_reaches_step(rig: Rig) -> None:
@@ -192,7 +215,7 @@ async def test_c_blocking_covers_the_run_opened_by_a_queued_restart(rig: Rig) ->
     await drain(rig.sup)
     rig.executor.hook = hook
     rig.timers.fire(rig.timers.latest(TimerKind.RESTART))
-    await asyncio.sleep(0)
+    await until_queued(rig)
     rig.sup.put(intent(Desired.STOP))
     assert rig.sup.blocking
     await drain(rig.sup)
@@ -307,6 +330,20 @@ async def test_g_death_without_waiters_still_fails_closed(rig: Rig) -> None:
     assert rig.executor.code == FAIL_CODE
 
 
+async def test_g_death_abandons_the_step_in_flight_and_cancels_timers(
+    rig: Rig,
+) -> None:
+    await stopping_at_expire(rig)
+    (fake,) = rig.executor.pending_steps()
+    deadline = rig.timers.latest(TimerKind.DEADLINE)
+    rig.recorder.raise_on = lambda e: isinstance(e, AccountResumed)
+    rig.sup.put(AccountResumed())
+    await drain(rig.sup)
+    assert rig.executor.fail_closed_calls == 1
+    assert rig.executor.abandoned == [(StopStep.EXPIRE_STOPS, fake.task)]
+    assert deadline in rig.timers.cancelled
+
+
 async def test_h_every_waiter_is_answered_exactly_once_through_shutdown(
     rig: Rig,
 ) -> None:
@@ -347,13 +384,14 @@ async def test_h_close_answers_the_waiters_left_once() -> None:
     stop = made.sup.put(intent(Desired.STOP, "s1"))
     await drain(made.sup)
     assert stop is not None and not stop.done()
+    made.timers.honor = True
     await made.sup.close()
     assert stop.done()
+    assert made.sup.blocking
     assert not stop.result().ok
     after = made.sup.put(intent(Desired.RUN, "r2"))
     assert after is not None and after.done() and not after.result().ok
-    await made.sup.close()
-    await settle(made)
+    await shut(made)
 
 
 async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
@@ -362,6 +400,7 @@ async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
     await drain(made.sup)
     (fake,) = made.executor.pending_steps()
     assert fake.step is DeleteStep.EXPIRE_STOPS
+    made.timers.honor = True
     await made.sup.close()
     assert made.executor.abandoned == [(DeleteStep.EXPIRE_STOPS, fake.task)]
     await settle(made)
