@@ -87,6 +87,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 | 유형 | 검증 내용 | 등급 | 검증 주체 |
 |------|----------|------|----------|
+| `strategy_adopt`·`strategy_retire` | `params.strategy_id`·`params.report_id`가 null이 아닌 값으로 있으면 문자열인가(이 유형의 다른 검사보다 먼저 본다) | `fail` | ApprovalService(검증기) |
 | `strategy_adopt` | `params.strategy_id`의 전략이 있고 REGISTERED 상태인가(ADOPTED는 「이미 채택된 전략입니다」, ARCHIVED는 「이미 보관된 전략입니다」) | `fail` | StrategyRegistry |
 | `strategy_retire` | `params.report_id`가 누락되었는가 | `fail` | ApprovalService(검증기) |
 | `strategy_retire` | 전략이 이미 ARCHIVED 상태인가 | `fail` | StrategyRegistry |
