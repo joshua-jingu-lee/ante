@@ -8,7 +8,7 @@
 - StrategyValidator: 문법 오류 파일 검증 → 에러 반환
 - StrategyValidator: 금지 모듈 import 검증 → 에러 반환
 - StrategyValidator: eval/exec/compile/__import__ 사용 검증 → 에러 반환
-- StrategyValidator: open() 사용 검증 → 경고 반환
+- StrategyValidator: open() 사용 검증 → 에러 반환
 - StrategyValidator: 금지된 최상위 코드 검증 → 에러 반환
 - StrategyValidator: Strategy 미상속 클래스 → 에러 반환
 - StrategyValidator: meta, on_step 누락 → 각각 에러 반환
