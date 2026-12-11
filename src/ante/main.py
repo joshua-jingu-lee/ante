@@ -1313,6 +1313,7 @@ async def _init_stream_integration(
     *,
     account_id: str,
     websocket_url: str,
+    gateway: Any = None,
 ) -> None:
     """StreamIntegration 시작. 성공하면 stream_integrations[account_id] 에 등록한다."""
     assert s.eventbus is not None
@@ -1337,6 +1338,7 @@ async def _init_stream_integration(
         eventbus=s.eventbus,
         account_id=account_id,
         stop_order_manager=stop_order_manager,
+        gateway=gateway,
         fill_applier=s.fill_applier,
     )
 
@@ -1368,6 +1370,9 @@ async def _start_account_stream(
             stop_order_manager,
             account_id=account_id,
             websocket_url=broker.websocket_url,
+            gateway=(
+                s.api_gateway if getattr(broker, "is_paper", True) is False else None
+            ),
         )
     except Exception:
         logger.warning(

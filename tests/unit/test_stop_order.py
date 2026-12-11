@@ -1852,6 +1852,10 @@ class TestExchangeTickSourceChokepoint:
             )
             order = manager.get_order(stop_id)
             assert order is not None
+            # #3400: fallback 가격은 오늘 실 틱으로 확인된 세션에서만 발동한다.
+            manager._session_tick_marked.add(
+                manager._session_epoch_key(order.trading_session, order.registered_at)
+            )
 
             # 트리거 조건 충족 가격(매도 stop: 현재가 <= stop_price) + fallback 출처.
             eventbus.publish.reset_mock()

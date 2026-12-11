@@ -283,12 +283,25 @@ class StopOrderManager:
             for o in self.active_orders
             if o.symbol == symbol
             and o.account_id == account_id
-            and self._is_in_session(o, now)
+            and (
+                self._is_in_session(o, now)
+                if is_exchange_tick
+                else self._confirmed_in_session(o, now)
+            )
         ]
 
         for order in active_for_symbol:
             if self._should_trigger(order, price):
                 await self._trigger_order(order, price)
+
+    def fallback_poll_symbols(self, account_id: str) -> set[str]:
+        """계좌의 활성 스탑 가운데 지금 세션 안이고 오늘 실 틱으로 확인된 것의 종목."""
+        now = clock.now(UTC)
+        return {
+            o.symbol
+            for o in self.active_orders
+            if o.account_id == account_id and self._confirmed_in_session(o, now)
+        }
 
     async def check_session_expiry(self) -> None:
         """세션 종료 시 미트리거 주문 만료 처리.
@@ -321,6 +334,13 @@ class StopOrderManager:
     def _is_in_session(self, order: StopOrder, now: datetime) -> bool:
         """주어진 시각이 주문의 거래 세션 시간 내인지 확인."""
         return self._is_session_type_active_now(order.trading_session, now)
+
+    def _confirmed_in_session(self, order: StopOrder, now: datetime) -> bool:
+        """주문이 세션 안이고 그 세션의 오늘의 키가 실 틱으로 표시됐으면 참."""
+        return self._is_in_session(order, now) and (
+            self._session_epoch_key(order.trading_session, now)
+            in self._session_tick_marked
+        )
 
     def _session_epoch_key(self, session_type: str, now: datetime) -> str:
         """epoch 키 SSOT ``{KST 캘린더 날짜}:{세션종류}``(휴장일·주말도 roll 안 함)."""
