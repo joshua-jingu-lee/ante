@@ -1,9 +1,8 @@
-"""예산 변경과 봇 유형 결재 매개변수의 속성 테스트 (#3547, #3575).
+"""예산 변경과 봇 유형과 규칙 변경의 결재 매개변수의 속성 테스트 (#3547, #3575, #3579).
 
-예산 변경의 매개변수의 변형(봇 ID, 금액, 현재 금액의 유무와 타입, 모르는 키)을 생성해
-실제 ``ApprovalService``와 임시 DB와 가짜 의존성으로 세 불변식을 본다. 계좌는
-문자열만 생성한다. 같은 꼴의 고정 칸은 고정 자료와
-``tests/unit/test_approval_params_table.py``에 있다.
+예산 변경의 매개변수의 변형(계좌, 봇 ID, 금액, 현재 금액의 유무와 타입, 모르는 키)을
+생성해 실제 ``ApprovalService``와 임시 DB와 가짜 의존성으로 세 불변식을 본다. 같은 꼴의
+고정 칸은 고정 자료와 ``tests/unit/test_approval_params_table.py``에 있다.
 
 - (가) 제출은 저장되거나 ``ApprovalValidationError``·``InvalidAccountIdError``로 끝난다.
 - (나) 저장된 것(제출로, 또는 행을 직접 넣어)의 승인은 ``executed`` 또는
@@ -11,7 +10,8 @@
 - (다) 거부된 제출은 행을 남기지 않고 할당을 바꾸지 않는다.
 
 봇 유형 다섯(정지, 재개, 삭제, 전략의 배정과 교체)은 봇 ID와 전략 ID의 변형으로 같은
-세 불변식을 보되, 할당 대신 봇 관리자의 변경 호출이 없음을 본다.
+세 불변식을 보되, 할당 대신 봇 관리자의 변경 호출이 없음을 본다. 규칙 변경은 계좌와
+봇 ID와 규칙의 변형으로 같은 세 불변식을 보되, 규칙 엔진의 저장 호출이 없음을 본다.
 """
 
 from __future__ import annotations
@@ -47,8 +47,10 @@ _values = st.one_of(
     _leaves.map(lambda v: [v]),
     _leaves.map(lambda v: {"k": v}),
 )
-_accounts = st.sampled_from(["acc-a", "acc-b", "default", "", "a!b", "ab"]) | st.text(
-    max_size=8
+_accounts = (
+    st.sampled_from(["acc-a", "acc-b", "default", "", "a!b", "ab"])
+    | st.text(max_size=8)
+    | _values
 )
 
 
@@ -247,3 +249,84 @@ def test_bot_stored_request_is_executed_or_fails_without_half_applying(
 ) -> None:
     approval_type, params = drawn
     event(asyncio.run(_bot_approve_stored(approval_type, params)))
+
+
+_RULE_STORE = "rule_engine_manager.store_strategy_rules"
+
+
+@st.composite
+def _rule_params(draw: st.DrawFn) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "account_id": _mostly(draw, st.just("acc-a"), st.just(_ABSENT) | _accounts),
+        "bot_id": _mostly(draw, _bot_names, st.just(_ABSENT) | _values),
+        "rules": _mostly(
+            draw, st.just([{"type": "fake"}]) | st.just([]), st.just(_ABSENT) | _values
+        ),
+        "reason": draw(st.just(_ABSENT) | _values),
+    }
+    return {k: v for k, v in fields.items() if v is not _ABSENT}
+
+
+def _rule_stores(run: matrix._Run) -> list[Any]:
+    return [c for c in run.log.calls if c[0] == _RULE_STORE]
+
+
+async def _rule_finish(run: matrix._Run, request_id: str) -> str:
+    service = run.s.approval_service
+    stored = await service.get(request_id)
+    assert stored is not None
+    if stored.status == ApprovalStatus.PENDING:
+        await service.approve(request_id, "user-fake")
+        stored = await service.get(request_id)
+        assert stored is not None
+    actions = [h["action"] for h in stored.history]
+    if stored.status == ApprovalStatus.APPROVED:
+        assert actions[-1] == "executed"
+        return "executed"
+    assert stored.status == ApprovalStatus.EXECUTION_FAILED
+    assert actions[-1] == "execution_failed"
+    assert _rule_stores(run) == []
+    return "execution_failed"
+
+
+async def _rule_submit_then_approve(params: dict[str, Any], auto: bool) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=auto)
+        try:
+            service = run.s.approval_service
+            try:
+                request = await service.create(
+                    "rule_change", matrix.REQUESTER, "가짜 제목", params=params
+                )
+            except _REJECTIONS:
+                assert await service.count() == 0
+                assert _rule_stores(run) == []
+                return "rejected"
+            return await _rule_finish(run, request.id)
+        finally:
+            await matrix._close(run)
+
+
+async def _rule_approve_stored(params: dict[str, Any]) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=False)
+        try:
+            cell = matrix.Cell("stored", "rule_change", params, "approve", False)
+            await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+            return await _rule_finish(run, matrix.FIXED_ID)
+        finally:
+            await matrix._close(run)
+
+
+@given(params=_rule_params(), auto=st.booleans())
+def test_rule_submit_is_stored_or_rejected_and_never_half_applied(
+    params: dict[str, Any], auto: bool
+) -> None:
+    event(asyncio.run(_rule_submit_then_approve(params, auto)))
+
+
+@given(params=_rule_params())
+def test_rule_stored_request_is_executed_or_fails_without_half_applying(
+    params: dict[str, Any],
+) -> None:
+    event(asyncio.run(_rule_approve_stored(params)))
