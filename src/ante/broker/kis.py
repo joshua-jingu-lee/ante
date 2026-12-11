@@ -1053,7 +1053,7 @@ class KISDomesticAdapter(KISBaseAdapter):
                 f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}성공 응답의 주문 번호를 읽지 못했다",
                 error_code=ORDER_OUTCOME_UNKNOWN,
             )
-        self._cache_krx_fwdg_orgno(broker_order_id, order_output.orgno)
+        self._cache_krx_fwdg_orgno(broker_order_id, order_output.exchange_orgno)
         logger.info(
             "주문 접수: %s %s %s %.0f주 → %s",
             side,
