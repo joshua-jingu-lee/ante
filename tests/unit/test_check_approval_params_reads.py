@@ -156,10 +156,20 @@ class TestRepository:
         ):
             assert key not in measured
 
+    def test_account_readers_have_no_key(self) -> None:
+        measured = checker.measure(REPO_ROOT)
+        for key in (
+            "handlers.py:_approval_account_id",
+            "auto_approve.py:_extract_bot_create_account_id",
+            "auto_approve.py:AutoApproveEvaluator._should_auto_approve_bot_create",
+        ):
+            assert key not in measured
+
     def test_params_keys_are_the_parse_entry_points(self) -> None:
         keys = [k for k in checker.measure(REPO_ROOT) if k.startswith("params.py:")]
         assert keys == [
             "params.py:account_id_of",
+            "params.py:approval_account_id",
             "params.py:parse_bot_strategy",
             "params.py:parse_bot_target",
             "params.py:parse_budget_change",

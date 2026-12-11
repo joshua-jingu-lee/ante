@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from ante.approval.models import ValidationResult
 from ante.approval.params import (
+    account_id_of,
     parse_bot_strategy,
     parse_bot_target,
     parse_budget_change,
+    require_approval_account_id,
 )
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
@@ -46,9 +48,7 @@ class ApprovalDeps(Protocol):
 
 def _approval_account_id(params: dict[str, Any], *, context: str) -> str:
     """approval params 에서 검증된 account_id 를 추출."""
-    from ante.account.scoping import require_account_id
-
-    return require_account_id(params.get("account_id"), context=context)
+    return require_approval_account_id(account_id_of(params), context=context)
 
 
 def _approval_bot_create_config(params: dict[str, Any]) -> Any:
@@ -227,7 +227,7 @@ async def _exec_bot_create(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_bot_assign_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    parsed = parse_bot_strategy("bot_assign_strategy", params, executing=True)
+    parsed = parse_bot_strategy("bot_assign_strategy", params)
     bot_id = parsed.require("bot_id")
     strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
@@ -235,7 +235,7 @@ async def _exec_bot_assign_strategy(s: ApprovalDeps, params: dict[str, Any]) -> 
 
 
 async def _exec_bot_change_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    parsed = parse_bot_strategy("bot_change_strategy", params, executing=True)
+    parsed = parse_bot_strategy("bot_change_strategy", params)
     bot_id = parsed.require("bot_id")
     strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
@@ -248,7 +248,7 @@ async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> 
 
     try:
         await s.bot_manager.stop_bot(
-            parse_bot_target("bot_stop", params, executing=True).require("bot_id")
+            parse_bot_target("bot_stop", params).require("bot_id")
         )
     except BotStateConflict:
         return
@@ -463,7 +463,7 @@ def _validate_budget_change(
         account_id = _approval_account_id(
             params, context="approval.budget_change.validate"
         )
-    except InvalidAccountIdError as e:
+    except (InvalidAccountIdError, ValueError) as e:
         return [ValidationResult("fail", str(e), "system:treasury")]
     try:
         treasury = _treasury_of(s, account_id)
@@ -519,10 +519,10 @@ def build_executors(s: ApprovalDeps) -> dict[str, Any]:
         "bot_change_strategy": partial(_exec_bot_change_strategy, s),
         "bot_stop": partial(_exec_bot_stop_idempotent, s),
         "bot_resume": lambda params: s.bot_manager.resume_bot(
-            parse_bot_target("bot_resume", params, executing=True).require("bot_id")
+            parse_bot_target("bot_resume", params).require("bot_id")
         ),
         "bot_delete": lambda params: s.bot_manager.delete_bot(
-            parse_bot_target("bot_delete", params, executing=True).require("bot_id")
+            parse_bot_target("bot_delete", params).require("bot_id")
         ),
         "budget_change": partial(_exec_budget_change, s),
         "rule_change": partial(_exec_rule_change, s),

@@ -8,7 +8,6 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, NoReturn
 from uuid import uuid4
 
-from ante.account.scoping import require_account_id
 from ante.approval.auto_approve import AutoApproveEvaluator
 from ante.approval.errors import ApprovalNotFoundError, ApprovalStatusConflictError
 from ante.approval.models import (
@@ -19,6 +18,7 @@ from ante.approval.models import (
     ApprovalValidationError,
     ValidationResult,
 )
+from ante.approval.params import approval_account_id, require_approval_account_id
 from ante.core import clock
 
 if TYPE_CHECKING:
@@ -38,16 +38,10 @@ _ACCOUNT_SCOPED_APPROVAL_TYPES: frozenset[str] = frozenset(
 _VALID_APPROVAL_TYPES: frozenset[str] = frozenset(t.value for t in ApprovalType)
 
 
-def _extract_account_id(type: str, params: dict[str, Any] | None) -> str | None:
-    """account-scoped approval payload 에서 account_id 를 꺼낸다."""
-    if params is None:
-        return None
-    config = params.get("config")
-    if isinstance(config, dict):
-        candidate = config.get("account_id")
-        if candidate is not None:
-            return candidate  # type: ignore[no-any-return]
-    return params.get("account_id")
+def _require_object(params: Any) -> None:
+    """객체가 아닌 매개변수는 고정 문장의 ApprovalValidationError."""
+    if not isinstance(params, dict):
+        raise ApprovalValidationError("결재 params는 객체여야 합니다")
 
 
 def _transition_status(
@@ -241,9 +235,11 @@ class ApprovalService:
             msg = f"invalid approval type: {type!r}"
             raise ValueError(msg)
 
+        _require_object(params)
+
         if type in _ACCOUNT_SCOPED_APPROVAL_TYPES:
-            require_account_id(
-                _extract_account_id(type, params),
+            require_approval_account_id(
+                approval_account_id(params),
                 context=f"approval.{type}.create",
             )
 
@@ -423,14 +419,16 @@ class ApprovalService:
         request = _check_reopen(id, await self.get(id), requester)
         read_status = request.status
 
+        if params is not None:
+            _require_object(params)
         if body is not None:
             request.body = body
         if params is not None:
             request.params = params
 
         if params is not None and request.type in _ACCOUNT_SCOPED_APPROVAL_TYPES:
-            require_account_id(
-                _extract_account_id(request.type, params),
+            require_approval_account_id(
+                approval_account_id(params),
                 context=f"approval.{request.type}.reopen",
             )
 

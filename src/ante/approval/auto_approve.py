@@ -8,7 +8,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ante.account.models import TradingMode
-from ante.approval.params import account_id_of, parse_budget_change
+from ante.approval.params import (
+    account_id_of,
+    approval_account_id,
+    parse_budget_change,
+)
 
 if TYPE_CHECKING:
     from ante.account.models import Account
@@ -18,19 +22,6 @@ logger = logging.getLogger(__name__)
 EXCLUDED_TYPES: frozenset[str] = frozenset({"strategy_adopt", "strategy_retire"})
 AccountResolver = Callable[[str], Awaitable["Account | None"]]
 AllocationResolver = Callable[[str, str], Awaitable["float | None"]]
-
-
-def _extract_bot_create_account_id(params: dict[str, Any]) -> str | None:
-    """bot_create payload 에서 account_id 를 config-first 순서로 추출."""
-    config = params.get("config")
-    if isinstance(config, dict):
-        candidate = config.get("account_id")
-        if candidate is not None:
-            return str(candidate)
-    candidate = params.get("account_id")
-    if candidate is None:
-        return None
-    return str(candidate)
 
 
 @dataclass(frozen=True)
@@ -107,7 +98,10 @@ class AutoApproveEvaluator:
         """실제 할당과 요청 금액의 차이 기반 budget_change 자동승인 판단."""
         if self.allocation_resolver is None:
             return False
-        account_id = account_id_of(params)
+        try:
+            account_id = account_id_of(params)
+        except ValueError:
+            return False
         if not isinstance(account_id, str):
             return False
         try:
@@ -135,8 +129,11 @@ class AutoApproveEvaluator:
         if self.account_resolver is None:
             return False
 
-        account_id = _extract_bot_create_account_id(params)
-        if not account_id:
+        try:
+            account_id = approval_account_id(params)
+        except ValueError:
+            return False
+        if not isinstance(account_id, str) or not account_id:
             return False
 
         account = await self.account_resolver(account_id)
