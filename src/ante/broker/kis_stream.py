@@ -13,6 +13,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from ante.broker.error_codes import describe_error_body
 from ante.broker.kis import DEFAULT_TIMEOUT_AUTH
+from ante.broker.kis_response import KISApprovalResponse
 from ante.core import clock
 
 if TYPE_CHECKING:
@@ -524,8 +525,8 @@ class KISStreamClient:
                     aiohttp.ContentTypeError,
                 ):
                     payload = None
-                key = payload.get("approval_key") if isinstance(payload, dict) else None
-                if isinstance(key, str) and key:
+                key = KISApprovalResponse.from_payload(payload).key
+                if key is not None:
                     return key
                 raise RuntimeError(
                     "WebSocket 접속키 발급 실패: "
