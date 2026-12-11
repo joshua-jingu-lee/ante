@@ -1,0 +1,366 @@
+"""봇 감독자(``ante.bot.supervisor``)의 구조와 사례 (#3572 첫 조각).
+
+(a) 큐는 들어온 순서 (b) 낡은 타이머의 사건은 전이 함수에 닿지 않는다 (c) 막는 수 —
+정지·삭제의 의도, 계좌 정지, 종료를 넣는 호출이 돌아오기 전에 올라가고 그 걸음의
+효과를 모두 넘긴 뒤에 내려간다 (d) 재진입의 의도는 답을 기다리지 않는다 (e) 단계의
+예외는 실패의 끝 (f) 기한이 지난 단계는 실행기의 훅으로 (g) 감독자의 죽음 — 닫힌 채
+멈춤 (h) 모든 대기자는 정확히 한 번 답을 받는다.
+
+배선이 없다. 가짜 실행기, 가짜 sleep, ``asyncio`` 의 차례 넘김만 쓴다(실제 시간 없음).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+
+import pytest
+
+from ante.bot.lifecycle import (
+    AccountSuspended,
+    CloseGate,
+    DeleteStep,
+    Desired,
+    Effect,
+    Event,
+    Intent,
+    IntentReason,
+    Outcome,
+    Policy,
+    Publish,
+    PublishKind,
+    Reason,
+    Reply,
+    RestartCountReset,
+    RestartDue,
+    RunEnd,
+    RunEnded,
+    Saved,
+    Shutdown,
+    Stage,
+    StartRun,
+    StepEnded,
+    StopStep,
+    Tally,
+    TimerKind,
+)
+from ante.bot.lifecycle import Deadline as DeadlineEvent
+from tests.unit._bot_supervisor_fakes import (
+    FAIL_CODE,
+    Rig,
+    drain,
+    make_rig,
+    settle,
+)
+
+SAVED_STOP = Saved(Desired.STOP, Reason.COMMAND, never_ran=True)
+POLICY = Policy(2, True)
+
+
+@pytest.fixture
+async def rig() -> AsyncIterator[Rig]:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    yield made
+    await made.sup.close()
+    await settle(made)
+
+
+def intent(desired: Desired, rid: str | None = None) -> Intent:
+    return Intent(desired, IntentReason.COMMAND, rid)
+
+
+async def running(rig: Rig, check: bool = True) -> None:
+    rig.sup.put(intent(Desired.RUN, "r0"))
+    await drain(rig.sup)
+    if check:
+        assert rig.sup.state.stage is Stage.RUNNING
+
+
+async def stopping_at_expire(rig: Rig) -> None:
+    await running(rig)
+    rig.sup.put(intent(Desired.STOP))
+    await drain(rig.sup)
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    assert rig.sup.state.step is StopStep.EXPIRE_STOPS
+
+
+async def test_a_queued_restart_due_reaches_step_before_later_intent(
+    rig: Rig,
+) -> None:
+    await running(rig)
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.RESTART_WAIT
+    rig.timers.fire(rig.timers.latest(TimerKind.RESTART))
+    await asyncio.sleep(0)
+    assert rig.sup._queue.qsize() == 1
+    rig.sup.put(intent(Desired.STOP))
+    assert rig.sup._queue.qsize() == 2
+    await drain(rig.sup)
+    first, second = rig.recorder.events[-2:]
+    assert isinstance(first, RestartDue)
+    assert isinstance(second, Intent)
+
+
+async def test_b_cancelled_timer_never_reaches_step(rig: Rig) -> None:
+    await running(rig)
+    reset = rig.timers.latest(TimerKind.RESET)
+    rig.sup.put(intent(Desired.STOP))
+    await drain(rig.sup)
+    seen = len(rig.recorder.events)
+    rig.timers.fire(reset)
+    await drain(rig.sup)
+    assert len(rig.recorder.events) == seen
+
+
+async def test_b_timer_queued_behind_its_cancel_never_reaches_step(rig: Rig) -> None:
+    await running(rig)
+    reset = rig.timers.latest(TimerKind.RESET)
+    rig.sup.put(intent(Desired.STOP))
+    rig.timers.fire(reset)
+    await drain(rig.sup)
+    assert not any(isinstance(e, RestartCountReset) for e in rig.recorder.events)
+
+
+async def test_b_replaced_deadline_never_reaches_step(rig: Rig) -> None:
+    await running(rig)
+    rig.sup.put(intent(Desired.STOP))
+    await drain(rig.sup)
+    old = rig.timers.latest(TimerKind.DEADLINE)
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    new = rig.timers.latest(TimerKind.DEADLINE)
+    assert new != old
+    seen = len(rig.recorder.events)
+    rig.timers.fire(old)
+    await drain(rig.sup)
+    assert len(rig.recorder.events) == seen
+    entry = rig.sup.state.entry
+    rig.timers.fire(new)
+    await drain(rig.sup)
+    assert rig.recorder.events[seen:] == [DeadlineEvent(StopStep.EXPIRE_STOPS, entry)]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        intent(Desired.STOP, "s"),
+        intent(Desired.DELETE, "d"),
+        AccountSuspended(),
+        Shutdown(),
+    ],
+    ids=["stop", "delete", "account_suspended", "shutdown"],
+)
+async def test_c_blocking_is_up_before_the_caller_awaits_until_effects_are_handed(
+    rig: Rig, event: Intent | AccountSuspended | Shutdown
+) -> None:
+    seen: list[bool] = []
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, CloseGate):
+            seen.append(rig.sup.blocking)
+
+    rig.executor.hook = hook
+    await running(rig)
+    assert not rig.sup.blocking
+    rig.sup.put(event)
+    assert rig.sup.blocking
+    await drain(rig.sup)
+    assert seen == [True]
+    assert not rig.sup.blocking
+    assert CloseGate(1) in rig.executor.handed
+
+
+async def test_c_run_intent_does_not_block(rig: Rig) -> None:
+    rig.sup.put(intent(Desired.RUN))
+    assert not rig.sup.blocking
+    await drain(rig.sup)
+    assert not rig.sup.blocking
+
+
+async def test_c_blocking_covers_the_run_opened_by_a_queued_restart(rig: Rig) -> None:
+    seen: list[tuple[Effect, bool]] = []
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, StartRun | CloseGate):
+            seen.append((effect, rig.sup.blocking))
+
+    await running(rig)
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    rig.executor.hook = hook
+    rig.timers.fire(rig.timers.latest(TimerKind.RESTART))
+    await asyncio.sleep(0)
+    rig.sup.put(intent(Desired.STOP))
+    assert rig.sup.blocking
+    await drain(rig.sup)
+    assert seen == [(StartRun(2), True), (CloseGate(2), True)]
+    assert not rig.sup.blocking
+
+
+async def test_d_reentrant_intent_from_a_publish_does_not_deadlock(rig: Rig) -> None:
+    results: list[object] = []
+
+    async def hook(effect: Effect) -> None:
+        if effect == Publish(PublishKind.STARTED):
+            try:
+                results.append(
+                    await asyncio.wait_for(
+                        rig.sup.ask(Desired.STOP, IntentReason.RULE_ENGINE), 2.0
+                    )
+                )
+            except TimeoutError:
+                results.append("timeout")
+
+    rig.executor.hook = hook
+    await running(rig, check=False)
+    assert results == [None]
+    assert rig.sup.state.stage is Stage.STOPPING
+    assert rig.recorder.events[-1] == Intent(
+        Desired.STOP, IntentReason.RULE_ENGINE, None
+    )
+
+
+async def test_d_outside_ask_waits_for_the_reply(rig: Rig) -> None:
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2.0)
+    assert reply is not None
+    assert reply.ok
+
+
+async def test_e_step_exception_ends_the_step_as_failed(rig: Rig) -> None:
+    await stopping_at_expire(rig)
+    entry = rig.sup.state.entry
+    (fake,) = rig.executor.pending_steps()
+    assert fake.step is StopStep.EXPIRE_STOPS
+    fake.result.set_exception(RuntimeError("단계의 가짜 실패"))
+    await drain(rig.sup)
+    assert (
+        StepEnded(StopStep.EXPIRE_STOPS, entry, Outcome.FAILED, Tally())
+        in rig.recorder.events
+    )
+
+
+async def test_f_overdue_step_goes_to_the_hook_and_its_late_end_is_ignored(
+    rig: Rig,
+) -> None:
+    await stopping_at_expire(rig)
+    entry = rig.sup.state.entry
+    (fake,) = rig.executor.pending_steps()
+    rig.timers.fire(rig.timers.latest(TimerKind.DEADLINE))
+    await drain(rig.sup)
+    assert rig.sup.state.step is StopStep.CANCEL_ORDERS
+    assert len(rig.executor.abandoned) == 1
+    step_, task = rig.executor.abandoned[0]
+    assert step_ is StopStep.EXPIRE_STOPS
+    assert task is fake.task
+    assert not task.done()
+    state = rig.sup.state
+    handed = len(rig.executor.handed)
+    fake.result.set_result((Outcome.OK, Tally(cancelled=1)))
+    await drain(rig.sup)
+    before, event, result = rig.recorder.calls[-1]
+    assert event == StepEnded(StopStep.EXPIRE_STOPS, entry, Outcome.OK, Tally(1))
+    assert result == (before, ())
+    assert rig.sup.state == state
+    assert len(rig.executor.handed) == handed
+
+
+async def test_g_death_fails_closed_once_and_answers_each_waiter(rig: Rig) -> None:
+    rig.executor.code = "EXECUTOR_GIVEN"
+
+    def is_delete(e: Event) -> bool:
+        return isinstance(e, Intent) and e.desired is Desired.DELETE
+
+    rig.recorder.raise_on = is_delete
+    await running(rig)
+    stop = rig.sup.put(intent(Desired.STOP, "s1"))
+    await drain(rig.sup)
+    assert stop is not None and not stop.done()
+    delete = rig.sup.put(intent(Desired.DELETE, "d1"))
+    await drain(rig.sup)
+    assert rig.executor.fail_closed_calls == 1
+    assert delete is not None
+    assert stop.result() == Reply("s1", False, None, "EXECUTOR_GIVEN")
+    assert delete.result() == Reply("d1", False, None, "EXECUTOR_GIVEN")
+    assert rig.sup.blocking
+    late = rig.sup.put(intent(Desired.RUN, "r9"))
+    assert late is not None
+    assert late.result() == Reply("r9", False, None, "EXECUTOR_GIVEN")
+    asked = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert asked is not None
+    assert (asked.ok, asked.code) == (False, "EXECUTOR_GIVEN")
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    assert rig.executor.fail_closed_calls == 1
+    assert rig.sup.blocking
+
+
+async def test_g_death_without_waiters_still_fails_closed(rig: Rig) -> None:
+    rig.recorder.raise_on = lambda e: isinstance(e, RunEnded)
+    await running(rig)
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    assert rig.executor.fail_closed_calls == 1
+    assert rig.sup.blocking
+    assert rig.executor.code == FAIL_CODE
+
+
+async def test_h_every_waiter_is_answered_exactly_once_through_shutdown(
+    rig: Rig,
+) -> None:
+    await running(rig)
+    futures = {
+        "s1": rig.sup.put(intent(Desired.STOP, "s1")),
+        "r1": rig.sup.put(intent(Desired.RUN, "r1")),
+    }
+    await drain(rig.sup)
+    futures["s2"] = rig.sup.put(intent(Desired.STOP, "s2"))
+    rig.sup.put(Shutdown())
+    await drain(rig.sup)
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    while rig.executor.pending_steps():
+        rig.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+        await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.IDLE
+    replies = [
+        f
+        for _, _, (_, effects) in rig.recorder.calls
+        for f in effects
+        if isinstance(f, Reply)
+    ]
+    for rid, future in futures.items():
+        assert future is not None and future.done()
+        assert future.result() in replies
+        assert [r.request_id for r in replies].count(rid) == 1
+    assert not futures["r1"].result().ok  # type: ignore[union-attr]
+    assert futures["s1"].result().ok  # type: ignore[union-attr]
+
+
+async def test_h_close_answers_the_waiters_left_once() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    made.sup.put(intent(Desired.RUN))
+    await drain(made.sup)
+    stop = made.sup.put(intent(Desired.STOP, "s1"))
+    await drain(made.sup)
+    assert stop is not None and not stop.done()
+    await made.sup.close()
+    assert stop.done()
+    assert not stop.result().ok
+    after = made.sup.put(intent(Desired.RUN, "r2"))
+    assert after is not None and after.done() and not after.result().ok
+    await made.sup.close()
+    await settle(made)
+
+
+async def test_boot_of_a_saved_delete_hands_its_first_step() -> None:
+    made = make_rig(Saved(Desired.DELETE, Reason.COMMAND, never_ran=False), POLICY)
+    made.sup.start()
+    await drain(made.sup)
+    (fake,) = made.executor.pending_steps()
+    assert fake.step is DeleteStep.EXPIRE_STOPS
+    await made.sup.close()
+    await settle(made)
