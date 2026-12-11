@@ -6,11 +6,14 @@
 null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸, 그리고 전략의 채택과
 폐기의 칸 가운데 ``strategy_id``가 형식 밖이고 길이 ``STRATEGY_ID_PATHS``에 있거나
 ``report_id``가 형식 밖이고 길이 ``REPORT_ID_PATHS``에 있는 칸. 없음·null·빈 문자열의
-칸은 고르지 않는다. 구현의 판정 함수를 부르지 않는다.
+칸은 고르지 않는다. #3593: 봇 생성의 칸 가운데 설정의 텍스트 키가 형식 밖이고 길이
+``BOT_CREATE_TEXT_PATHS``에 있는 칸, 그리고 설정의 계좌만 형식 밖이고 길이
+``BOT_CREATE_ACCOUNT_PATHS``에 있는 칸. 구현의 판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from tests.unit import approval_params_matrix as matrix
@@ -110,3 +113,48 @@ def strategy_changed(name: str) -> bool:
 def strategy_changed_cells() -> list[str]:
     """생성기의 표에서 전략의 채택과 폐기의 모델로 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if strategy_changed(c.name))
+
+
+BOT_CREATE_TEXT_KEYS = ("bot_id", "strategy_id", "name")
+BOT_CREATE_TEXT_PATHS = frozenset(
+    {"submit-off", "submit-on", "reopen-off", "approve-off", "exec-off"}
+)
+BOT_CREATE_ACCOUNT_PATHS = frozenset({"approve-off", "exec-off"})
+BOT_CREATE_REASON = "봇 생성의 형식 밖 설정은 모델로 거부/실행 실패(#3593)"
+_NEW_BOT_ID = re.compile(r"^[a-zA-Z0-9_\-]{3,30}$")
+
+
+def _bot_create_config(name: str) -> Any:
+    head, index, _, _ = name.rsplit("-", 3)
+    return matrix.SHAPES[head][int(index)].get("config")
+
+
+def bot_create_text_off(name: str) -> bool:
+    """봇 생성의 칸의 설정이 객체이고 텍스트 키 하나가 null이 아니고 문자열이 아닌가."""
+    config = _bot_create_config(name)
+    return isinstance(config, dict) and _off_format(config, BOT_CREATE_TEXT_KEYS)
+
+
+def bot_create_changed(name: str) -> bool:
+    """칸이 #3593(봇 생성의 결재의 설정의 모델)으로 바뀌는 칸인가."""
+    head, _, path, suffix = name.rsplit("-", 3)
+    if head != "bot_create":
+        return False
+    cell_path = f"{path}-{suffix}"
+    if bot_create_text_off(name):
+        return cell_path in BOT_CREATE_TEXT_PATHS
+    config = _bot_create_config(name)
+    if not isinstance(config, dict) or cell_path not in BOT_CREATE_ACCOUNT_PATHS:
+        return False
+    bot_id = config.get("bot_id")
+    return (
+        _off_format(config, ("account_id",))
+        and isinstance(bot_id, str)
+        and _NEW_BOT_ID.fullmatch(bot_id) is not None
+        and bool(config.get("strategy_id"))
+    )
+
+
+def bot_create_changed_cells() -> list[str]:
+    """생성기의 표에서 봇 생성의 모델로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if bot_create_changed(c.name))

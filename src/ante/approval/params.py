@@ -8,9 +8,8 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
-from ante.bot.config import IntervalSeconds, validate_interval, validate_new_bot_id
-from ante.bot.exceptions import InvalidBotIdError
 from ante.core.account_id import InvalidAccountIdError, require_account_id
+from ante.core.bot_interval import IntervalSeconds, validate_interval
 
 NOT_AN_OBJECT_MESSAGE = "결재 params는 객체여야 합니다"
 _BUDGET_AMOUNT_FORMAT = "불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
@@ -265,6 +264,9 @@ class BotCreateParams(ApprovalParams):
 
 def _bot_create_bot_id(value: Any) -> str:
     """새 봇 ID 의 판정. 거짓이 아닌 비문자열은 값을 되비추지 않는 고정 문장."""
+    from ante.bot.config import validate_new_bot_id
+    from ante.bot.exceptions import InvalidBotIdError
+
     if value and _is_off_text(value):
         raise InvalidBotIdError(f"({_BOT_CREATE_CONTEXT}) bot_id는 문자열이어야 합니다")
     return validate_new_bot_id(str(value or ""), context=_BOT_CREATE_CONTEXT)

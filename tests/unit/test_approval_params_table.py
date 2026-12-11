@@ -984,7 +984,7 @@ def test_bot_create_request_and_approval_model_share_the_interval_type() -> None
     import typing
 
     from ante.approval.params import BotCreateParams
-    from ante.bot.config import IntervalSeconds
+    from ante.core.bot_interval import IntervalSeconds
     from ante.ipc.requests import BotCreateRequest
 
     for model in (BotCreateRequest, BotCreateParams):

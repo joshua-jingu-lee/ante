@@ -16,9 +16,9 @@ from ante.bot.config import (
     MIN_MAX_SIGNALS_PER_STEP,
     MIN_RESTART_COOLDOWN_SECONDS,
     MIN_STEP_TIMEOUT_SECONDS,
-    IntervalSeconds,
 )
 from ante.core.account_id import is_invalid_account_id
+from ante.core.bot_interval import IntervalSeconds
 from ante.core.time import InvalidIsoDateError, iso_to_kis_date
 
 __all__ = [
