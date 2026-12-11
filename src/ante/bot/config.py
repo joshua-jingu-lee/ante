@@ -94,15 +94,27 @@ class BotConfig:
     """
 
     bot_id: str
+    """봇의 고유 ID. 새로 만들 때만 `BOT_ID_PATTERN`(영문·숫자·밑줄·하이픈,
+    3자 이상 30자 이하)으로 검사한다."""
     strategy_id: str
     name: str = ""
     account_id: str = ""
+    """소속 계좌 ID. `""`·`"default"`·형식 위반은 만들 때 거부되므로 사실상
+    필수다. 생성 후 바꿀 수 없다(`update_bot`이 거부한다)."""
     interval_seconds: int = 60
+    """`on_step()` 호출 주기(초). 스텝이 끝난 뒤 이만큼 쉬고 다음 스텝을 부른다."""
     auto_restart: bool = True
+    """봇 에러(`BotErrorEvent`) 뒤 자동으로 다시 시작하는가. 다시 시작은
+    `restart_cooldown_seconds`초 뒤에, `max_restart_attempts`회까지 한다."""
     max_restart_attempts: int = 3
     restart_cooldown_seconds: int = 60
+    """자동 재시작 전에 기다리는 시간(초)."""
     step_timeout_seconds: int = 30
+    """`on_step()` 한 번의 시간 제한(초). 넘으면 경고 로그를 남기고 연속 실패로
+    세며, 연속 실패가 한도에 이르면 봇이 ERROR가 된다."""
     max_signals_per_step: int = 50
+    """한 스텝에서 허용하는 최대 시그널 수. 초과하면 그 스텝의 시그널을 모두
+    거부한다."""
 
     def __post_init__(self) -> None:
         self.account_id = require_account_id(self.account_id, context="BotConfig")

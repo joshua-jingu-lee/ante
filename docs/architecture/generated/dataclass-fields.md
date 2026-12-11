@@ -9,6 +9,31 @@
 
 필드는 소스의 순서다. 타입과 기본값은 소스의 표기 그대로다. 기본값이 —인 필드는 만들 때 넘겨야 한다. `default_factory`는 이름이면 호출의 꼴로, 인자 없는 lambda이면 그 몸통으로 적고, 어느 쪽이든 만들 때마다 새로 계산된다. 설명은 필드 바로 다음 줄의 속성 독스트링이고, 없으면 칸이 빈다.
 
+## Account
+
+> 소스: `src/ante/account/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `account_id` | `str` | — | 계좌의 고유 ID(영문·숫자·하이픈, 3자 이상 30자 이하). 형식과 정책은 `ante.core.account_id`가 정한다. |
+| `name` | `str` | — |  |
+| `exchange` | `str` | — | 대상 거래소 코드. 새로 만들 때 `CANONICAL_EXCHANGES`의 값(`KRX`·`NYSE`·`NASDAQ`·`AMEX`·`TEST`)만 받는다. |
+| `currency` | `str` | — | 거래 통화의 ISO 4217 코드(예: `KRW`). |
+| `timezone` | `str` | `"Asia/Seoul"` | 거래소 현지 시간대의 IANA 이름. 새로 만들 때와 고칠 때 검사한다. |
+| `timezone_invalid` | `bool` | `False` | DB에서 읽을 때 저장된 시간대가 IANA 이름이 아니면 켜진다. 시간대를 유효한 값으로 고치면(`ante account repair-timezone`) 꺼진다. |
+| `trading_hours_start` | `str` | `"09:00"` | 거래 시작 시각(현지 시간, `HH:MM`). |
+| `trading_hours_end` | `str` | `"15:30"` | 거래 종료 시각(현지 시간, `HH:MM`). |
+| `trading_mode` | `TradingMode` | `TradingMode.VIRTUAL` |  |
+| `broker_type` | `str` | `"test"` | 브로커 어댑터의 종류. 새로 만들 때 `BROKER_PRESETS`의 키만 받는다. 기본값 `"test"`는 이 값을 넘기지 않고 직접 만들 때만 쓰인다. |
+| `credentials` | `dict[str, str]` | `dict()` | 브로커 인증 정보. DB에는 암호화해 저장한다. |
+| `broker_config` | `dict[str, Any]` | `dict()` | 브로커 동작 설정(예: KIS의 `is_paper`). |
+| `buy_commission_rate` | `Decimal` | `Decimal("0")` |  |
+| `sell_commission_rate` | `Decimal` | `Decimal("0")` | 매도 수수료율. 세금을 포함한 율이다. |
+| `market_order_reserve_buffer_rate` | `Decimal` | `Decimal("0")` | 시장가 매수의 예약 금액에 더하는 여유율. Treasury가 예약의 기준을 `quantity * quote * (1 + 이 값)`으로 잡는다. 계좌를 만드는 명령은 이 값을 생략하면 증권사 프리셋의 값을 넣는다. |
+| `status` | `AccountStatus` | `AccountStatus.ACTIVE` |  |
+| `created_at` | `datetime \| None` | `None` |  |
+| `updated_at` | `datetime \| None` | `None` |  |
+
 ## BacktestConfig
 
 > 소스: `src/ante/backtest/config.py`
@@ -64,6 +89,23 @@
 | `datasets` | `list[DatasetInfo]` | `list()` |  |
 | `result_path` | `str` | `""` | 결과 JSON의 경로. `BacktestService.run`이 저장한 뒤 채우고, 저장하지 못하면 빈 문자열. |
 
+## BotConfig
+
+> 소스: `src/ante/bot/config.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `bot_id` | `str` | — | 봇의 고유 ID. 새로 만들 때만 `BOT_ID_PATTERN`(영문·숫자·밑줄·하이픈, 3자 이상 30자 이하)으로 검사한다. |
+| `strategy_id` | `str` | — |  |
+| `name` | `str` | `""` |  |
+| `account_id` | `str` | `""` | 소속 계좌 ID. `""`·`"default"`·형식 위반은 만들 때 거부되므로 사실상 필수다. 생성 후 바꿀 수 없다(`update_bot`이 거부한다). |
+| `interval_seconds` | `int` | `60` | `on_step()` 호출 주기(초). 스텝이 끝난 뒤 이만큼 쉬고 다음 스텝을 부른다. |
+| `auto_restart` | `bool` | `True` | 봇 에러(`BotErrorEvent`) 뒤 자동으로 다시 시작하는가. 다시 시작은 `restart_cooldown_seconds`초 뒤에, `max_restart_attempts`회까지 한다. |
+| `max_restart_attempts` | `int` | `3` |  |
+| `restart_cooldown_seconds` | `int` | `60` | 자동 재시작 전에 기다리는 시간(초). |
+| `step_timeout_seconds` | `int` | `30` | `on_step()` 한 번의 시간 제한(초). 넘으면 경고 로그를 남기고 연속 실패로 세며, 연속 실패가 한도에 이르면 봇이 ERROR가 된다. |
+| `max_signals_per_step` | `int` | `50` | 한 스텝에서 허용하는 최대 시그널 수. 초과하면 그 스텝의 시그널을 모두 거부한다. |
+
 ## StopOrder
 
 > 소스: `src/ante/gateway/stop_order.py`
@@ -115,6 +157,26 @@
 | `detail_json` | `str` | `"{}"` | JSON 문자열. 키의 구조는 리포트 저장소 스펙의 「detail_json 내부 구조」. |
 | `user_notes` | `str` | `""` |  |
 | `reviewed_at` | `datetime \| None` | `None` | 검토 시각. UTC로 저장한다. 이 규칙 이전의 옛 값은 시간대 없이 저장돼 있어 KST로 읽는데, 기록한 호스트의 로컬 시각이라 호스트가 KST가 아니던 설치에서는 실제 시각과 다르다(이 값은 출력되지 않는다). |
+
+## StrategyRecord
+
+> 소스: `src/ante/strategy/registry.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `strategy_id` | `str` | — | `{name}_v{version}` 꼴의 고유 ID. 등록 때 메타데이터의 이름과 버전으로 만든다. |
+| `name` | `str` | — |  |
+| `version` | `str` | — |  |
+| `filepath` | `str` | — | 로드하는 전략 파일의 경로. 등록 때 만든 관리 사본의 경로이고, 이행 전의 행은 원본 경로다. |
+| `status` | `StrategyStatus` | — |  |
+| `registered_at` | `datetime` | — |  |
+| `description` | `str` | `""` |  |
+| `author_name` | `str` | `"agent"` |  |
+| `author_id` | `str` | `"agent"` |  |
+| `validation_warnings` | `list[str]` | `list()` |  |
+| `rationale` | `str` | `""` | 투자 논거. 전략을 등록할 때 받는다. |
+| `risks` | `list[str]` | `list()` | 주요 리스크의 목록. 전략을 등록할 때 받고, DB에는 JSON 배열의 문자열로 저장한다. |
+| `source_filepath` | `str` | `""` | 제출 때 받은 원본 경로. 이행 전의 행은 `""`. |
 
 ## TradeRecord
 

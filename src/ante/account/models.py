@@ -40,24 +40,42 @@ class Account:
     """
 
     account_id: str
+    """계좌의 고유 ID(영문·숫자·하이픈, 3자 이상 30자 이하). 형식과 정책은
+    `ante.core.account_id`가 정한다."""
     name: str
 
     exchange: str
+    """대상 거래소 코드. 새로 만들 때
+    `CANONICAL_EXCHANGES`의 값(`KRX`·`NYSE`·`NASDAQ`·`AMEX`·`TEST`)만 받는다."""
     currency: str
+    """거래 통화의 ISO 4217 코드(예: `KRW`)."""
     timezone: str = "Asia/Seoul"
+    """거래소 현지 시간대의 IANA 이름. 새로 만들 때와 고칠 때 검사한다."""
     timezone_invalid: bool = False
+    """DB에서 읽을 때 저장된 시간대가 IANA 이름이 아니면 켜진다. 시간대를 유효한
+    값으로 고치면(`ante account repair-timezone`) 꺼진다."""
     trading_hours_start: str = "09:00"
+    """거래 시작 시각(현지 시간, `HH:MM`)."""
     trading_hours_end: str = "15:30"
+    """거래 종료 시각(현지 시간, `HH:MM`)."""
 
     trading_mode: TradingMode = TradingMode.VIRTUAL
 
     broker_type: str = "test"
+    """브로커 어댑터의 종류. 새로 만들 때 `BROKER_PRESETS`의 키만 받는다. 기본값
+    `"test"`는 이 값을 넘기지 않고 직접 만들 때만 쓰인다."""
     credentials: dict[str, str] = field(default_factory=dict)
+    """브로커 인증 정보. DB에는 암호화해 저장한다."""
     broker_config: dict[str, Any] = field(default_factory=dict)
+    """브로커 동작 설정(예: KIS의 `is_paper`)."""
 
     buy_commission_rate: Decimal = Decimal("0")
     sell_commission_rate: Decimal = Decimal("0")
+    """매도 수수료율. 세금을 포함한 율이다."""
     market_order_reserve_buffer_rate: Decimal = Decimal("0")
+    """시장가 매수의 예약 금액에 더하는 여유율. Treasury가 예약의 기준을
+    `quantity * quote * (1 + 이 값)`으로 잡는다. 계좌를 만드는 명령은 이 값을
+    생략하면 증권사 프리셋의 값을 넣는다."""
 
     status: AccountStatus = AccountStatus.ACTIVE
     created_at: datetime | None = None
