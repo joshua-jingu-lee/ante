@@ -69,11 +69,10 @@ command 본체 또는 별도 wrapper)가 가진다.
 - **IPC 호출 여부 결정** — IPC client 호출, IPC 응답 파싱, IPC 실패 시 fallback
   분기는 `runtime IPC` execution class의 책임이다. offline factory는 IPC-aware로
   가지 않는다.
-- **`runtime` vs `offline` 분기** — execution class 분류는 CLI command registry
-  (#1815)와 `docs/specs/cli/03-commands.md`의 allowlist 표가 SSOT다. offline
+- **`runtime` vs `offline` 분기** — execution class 분류의 정본은 CLI command registry(#1815)이고,
+  명령마다의 표는 생성 문서 `docs/architecture/generated/cli-execution.md`다. offline
   factory는 이미 "offline 경로"를 선택한 caller만 호출한다.
-- **`runtime IPC + snapshot fallback` / `runtime IPC + cold-path fallback`
-  분기** — fallback 결정은 caller가 갖는다. factory는 fallback 경로 안에서만
+- **서버가 꺼져 있을 때의 물러남 분기** — fallback 결정은 caller가 갖는다. factory는 fallback 경로 안에서만
   호출된다.
 - **active runtime guard** — `cold-path` 명령의 `assert_no_active_runtime`
   호출은 caller 책임이다. factory는 guard를 호출하지 않는다.
@@ -190,8 +189,7 @@ amend는 §2.3의 보류를 해제하고 옵션 A를 normative로 채택해 이 
 
 ### 2.2 read-only / read-write 분류 결정 기준
 
-- 1차 SSOT: [docs/specs/cli/03-commands.md](../cli/03-commands.md)의
-  execution class + 명령 의미(`list`/`info`/`status`/`logs`/`history`/`view` 등은
+- 1차 기준: registry의 execution class(생성 문서) + 명령 의미(`list`/`info`/`status`/`logs`/`history`/`view` 등은
   read-only).
 - #1815 CLI command contract registry에는 read-only 축이 없다 — factory는
   caller가 넘긴 `read_only: bool`(생략하면 `False`)을 받는다.

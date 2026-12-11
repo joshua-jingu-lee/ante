@@ -6,9 +6,10 @@
 
 ## SSOT 원칙
 
-이 문서는 Ante CLI의 **명령 시그니처, 실행 분류, 서버 실행 중 동작**에 대한 단일 출처(SSOT)다.
-모듈별 문서는 도메인 동작과 예시를 설명할 수 있지만, CLI 옵션·인자·runtime/offline
-분류가 이 문서와 충돌하면 이 문서를 우선한다.
+이 문서는 Ante CLI의 **명령 시그니처, 실행 분류의 어휘, 서버 실행 중 동작**에 대한 단일 출처(SSOT)다.
+명령마다의 실행 분류의 정본은 `src/ante/contracts/cli_registry.py`이고, 그 표는 생성 문서
+[cli-execution.md](../../architecture/generated/cli-execution.md)다.
+모듈별 문서는 도메인 동작과 예시를 설명할 수 있지만, CLI 옵션·인자가 이 문서와 충돌하면 이 문서를 우선한다.
 
 전략 파일 경로와 등록된 전략 ID는 분리한다. 전략 파일은 `ante strategy submit <path>`와
 `ante backtest run <strategy_path>`에서만 직접 받는다. 봇 생성은 등록된 전략 ID를
@@ -60,99 +61,18 @@ allowlist 후보에서 제거한다.
 3. 인증 없이 호출되어도 안전한지 도메인별 invariant(예: `ante init`의 재진입 가드,
    `regenerate-recovery-key`의 현재 패스워드 요구) 검증
 
-## 실행 분류 전수 표
+## 실행 분류
 
 | 분류 | 의미 | `CliCommandContract.execution` 값 |
 |------|------|------|
 | `offline` | 서버 프로세스와 무관하게 CLI가 직접 서비스/저장소를 생성해 실행한다. 서버 실행 중에도 live 상태를 바꾸지 않는다. | `"offline"` |
-| `runtime IPC` | 서버 프로세스의 서비스 인스턴스, EventBus, 인메모리 상태, 외부 연결, 세션 상태가 필요하므로 IPC로 위임한다. | `"runtime_ipc"` |
-| `runtime IPC + snapshot fallback` | 서버 실행 중에는 IPC로 live 상태를 조회하고, 서버 정지 중에는 DB에 저장된 persisted snapshot만 조회한다. | `"runtime_ipc"` |
-| `runtime IPC + cold-path fallback` | 서버 실행 중에는 IPC로 live 상태를 변경하고, 서버 정지 중에는 정해진 persisted cleanup만 직접 수행한다. | `"runtime_ipc"` |
+| `runtime IPC` | 서버 프로세스의 서비스 인스턴스, EventBus, 인메모리 상태, 외부 연결, 세션 상태가 필요하므로 IPC로 위임한다. 서버가 꺼져 있을 때의 물러남은 명령의 절이나 그 모듈의 스펙이 정한다. | `"runtime_ipc"` |
 | `cold-path` | 서버 topology 또는 broker 초기화 입력을 바꾸므로 active Ante runtime이 없는 상태에서만 직접 DB를 수정한다. | `"cold_path"` |
 | `external process` | 별도 프로세스 실행, OS signal, 장기 실행 파이프/스케줄러처럼 CLI 프로세스 경계를 넘는 작업이다. | `"long_running"` |
 | `bootstrap/maintenance` | 초기화·복구 목적의 인증 면제 또는 서버 정지 fallback 경로다. | `"bootstrap"` |
 
-| 커맨드 | 분류 | 실행 경계 |
-|--------|------|-----------|
-| `ante system start [--config-dir <path>]` | `external process` | `python -m ante.main` 실행 |
-| `ante system stop` | `external process` | PID 기반 SIGTERM |
-| `ante system status` | `offline` | canonical DB/PID 상태 조회 |
-| `ante system halt` | `runtime IPC` | 서버 AccountService 전역 kill switch (모든 ACTIVE 계좌를 SUSPENDED로 전환). 일부 계좌가 실패하면 나머지를 모두 시도한 뒤 `ACCOUNT_SUSPEND_ALL_FAILED`로 끝난다(종료 코드 1) |
-| `ante system clear-halt` | `runtime IPC` | 서버 AccountService 전역 kill switch 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님). 한 계좌가 실패하면 거기서 멈추고 `ACCOUNT_ACTIVATE_ALL_FAILED`로 끝난다(종료 코드 1) |
-| `ante account list [--status <status>]` | `offline` | runtime-safe 조회 |
-| `ante account info <account_id>` | `offline` | runtime-safe 조회 |
-| `ante account credentials <account_id>` | `offline` | 마스킹 조회 |
-| `ante account create --broker-type <type> --account-id <id> --name <name> --trading-mode virtual\|live ...` | `cold-path` | 서버 실행 중 차단 |
-| `ante account set-credentials <account_id> ...` | `cold-path` | 서버 실행 중 차단 |
-| `ante account delete <account_id> --yes` | `cold-path` | 서버 실행 중 차단 |
-| `ante account repair-timezone <account_id> <new_timezone>` | `cold-path` | 서버 실행 중 차단 |
-| `ante account suspend <account_id> --reason <reason>` | `runtime IPC` | 서버 AccountService + EventBus |
-| `ante account activate <account_id>` | `runtime IPC` | 서버 AccountService + EventBus |
-| `ante bot list [--account <account_id>]` | `runtime IPC + snapshot fallback` | 서버 BotManager live 조회 우선 |
-| `ante bot info <bot_id>` | `runtime IPC + snapshot fallback` | 서버 BotManager live 조회 우선 |
-| `ante bot status <bot_id>` | `runtime IPC` | live `BotManager.get_bot()` 조회. read-only. 응답 payload는 `{bot: ...}`(CLI `--format json`에서는 `data.bot`) |
-| `ante bot positions <bot_id>` | `runtime IPC + snapshot fallback` | live 포지션 조회 우선 |
-| `ante bot signal-key <bot_id>` | `runtime IPC + snapshot fallback` | live signal key 상태 조회 우선 |
-| `ante bot create --name <name> --strategy <strategy_id> --id <bot_id> ...` | `runtime IPC` | 서버 BotManager 생성 |
-| `ante bot start <bot_id>` | `runtime IPC` | `BotManager.start_bot()` 실행 task 생성. 계좌 프리셋의 필수 인증정보 사전 검증 + audit `bot.start` |
-| `ante bot stop <bot_id>` | `runtime IPC` | `BotManager.stop_bot()` 실행 task 중지. audit `bot.stop` |
-| `ante bot update <bot_id> ...` | `runtime IPC` | 중지 상태 봇 설정 수정 |
-| `ante bot remove <bot_id> --yes` | `runtime IPC + cold-path fallback` | 실행 중이면 서버 BotManager 정리, 정지 중이면 persisted bot cleanup |
-| `ante bot logs <bot_id> ...` | `offline` | 봇 로그 조회 |
-| `ante bot signal-key <bot_id> --rotate` | `runtime IPC` | 기존 signal channel 무효화 |
-| `ante trade list [--bot <bot_id>] [--strategy <strategy_id>] [--account <account_id>] [--from <date>] [--to <date>] [--limit N]` | `offline` | canonical DB 조회 |
-| `ante trade info <trade_id>` | `offline` | canonical DB 조회 |
-| `ante strategy validate <path>` | `offline` | AST 정적 검증 |
-| `ante strategy submit <path>` | `offline` | 검증 + 로드 테스트 + StrategyRegistry 등록 |
-| `ante strategy list` | `offline` | StrategyRegistry 조회 |
-| `ante strategy info <name>` | `offline` | StrategyRegistry 조회 |
-| `ante strategy performance <name> --account-id <account_id>` | `offline` | 성과 DB 집계 (account-scoped, semantic-required) |
-| `ante strategy set-status <strategy_id> --status adopted\|archived` | `runtime IPC` | 전략 상태 변경 (보관만 — `adopted`는 거부, 채택은 결재) |
-| `ante strategy summary <strategy_id> --period daily\|weekly\|monthly [--account <account_id>]` | `offline` | 전략 전체 거래의 기간별 절대 집계 (기본 모든 계좌, `--account`로 한 계좌, `trades.strategy_id`) |
-| `ante treasury status --account <account_id>` | `offline` | persisted treasury 상태 조회 (`--account` 필수) |
-| `ante treasury allocate <bot_id> <amount> --account <account_id>` | `runtime IPC` | 서버 TreasuryManager 캐시 갱신 |
-| `ante treasury deallocate <bot_id> <amount> --account <account_id>` | `runtime IPC` | 서버 TreasuryManager 캐시 갱신 |
-| `ante treasury transactions ...` | `offline` | 자금 거래 내역 조회 |
-| `ante treasury budgets [--account <account_id>]` | `offline` | 봇별 예산 조회 |
-| `ante treasury set-balance <amount> --account <account_id>` | `runtime IPC` | 계좌 총 잔고 수동 설정 |
-| `ante treasury portfolio value/history [--account <account_id>]` | `offline` | 포트폴리오 가치 조회 |
-| `ante treasury snapshot --account <account_id> ...` | `offline` | 일별 snapshot 조회 (`--account` 필수) |
-| `ante rule list --account <account_id> [--scope global|strategy]` | `offline` | 적용되는 rule 조회 (`--account` 필수) |
-| `ante rule info <rule_id> --account <account_id>` | `offline` | 적용되는 rule 조회 (`--account` 필수) |
-| `ante rule update <rule_type> --account <account_id> ...` | `runtime IPC` | 계좌별 stored rule 수정 |
-| `ante broker status --account <account_id>` | `runtime IPC` | 서버 BrokerAdapter live 상태 (`--account` 필수) |
-| `ante broker balance --account <account_id>` | `runtime IPC` | 서버 BrokerAdapter live 조회 (`--account` 필수) |
-| `ante broker positions --account <account_id>` | `runtime IPC` | 서버 BrokerAdapter live 조회 (`--account` 필수) |
-| `ante broker order-history --account <account_id> [--from <날짜>] [--to <날짜>]` | `runtime IPC` | 서버 BrokerAdapter 주문/체결 이력 live 조회 (`--account` 필수, read-only) |
-| `ante broker reconcile --account <account_id> [--fix]` | `runtime IPC` | 서버 PositionReconciler (`--account` 필수). 가상 계좌는 `ACCOUNT_RECONCILE_NOT_APPLICABLE`로 거부 |
-| `ante data list/schema/storage/validate/info/delete ...` | `offline` | canonical data root 또는 명시 data path 대상 |
-| `ante backtest run <strategy_path> ...` | `external process` | `python -m ante.backtest.runner` subprocess 격리 실행 (D-004) |
-| `ante backtest history <strategy_name> [--limit N]` | `offline` | BacktestRunStore 조회 |
-| `ante report schema/submit/list/view/performance ...` | `offline` | ReportStore/PerformanceFeedback 직접 호출 |
-| `ante feed init/status/config/inject/run ...` | `offline` | canonical data root의 feed 작업 |
-| `ante feed start [--data-path <path>]` | `external process` | 장기 실행 feed scheduler |
-| `ante config get [key]` | `offline` | static/dynamic config 조회 |
-| `ante config set <key> <value>` | `runtime IPC` | 서버 DynamicConfigService + EventBus. enum SSOT가 정의된 키(예 `system.log_level`)에 invalid 값 → `CONFIG_VALIDATION_ERROR` + `--format json` 시 `{status:"error",code,message}` envelope (exit 1, traceback 미노출). 계좌 규칙 key(`accounts.<account_id>.rules`) → `CONFIG_UNSUPPORTED_KEY`(exit 1, 메시지가 `ante rule update`를 안내) |
-| `ante config history <key>` | `offline` | dynamic config history 조회 |
-| `ante approval request/approve/reject/cancel/reopen ...` | `runtime IPC` | 서버 ApprovalService + Notification/EventBus |
-| `ante approval list/info/review ...` | `offline` | approval 저장소 조회 |
-| `ante approval audit-types [--status ...]` | `offline` | scope `approval:read`. legacy invalid-type row 식별 (#1472) |
-| `ante approval cancel-invalid <id>` | `runtime IPC` | scope `approval:admin`. legacy invalid-type row administrative cleanup (#1472) |
-| `ante init ...` | `bootstrap/maintenance` | 인스턴스 파일 + master/test account 생성 |
-| `ante member list/info ...` | `offline` | member 조회 |
-| `ante member list-invalid-roles` | `offline` | DB 직접 조회 (runtime IPC 우회; `service.initialize` 수반) |
-| `ante member register --id <member_id> --type human|agent ...` | `runtime IPC` | 서버 실행 중 member/session/security 상태 변경 |
-| `ante member set-emoji/suspend/reactivate/rotate-token ...` | `runtime IPC` | 서버 실행 중 member/session/security 상태 변경 |
-| `ante member update-scopes <member_id> --scopes <csv>` | `runtime IPC` | master-only scope 변경 |
-| `ante member revoke <member_id> --yes` | `runtime IPC` | 서버 실행 중 member/session/security 상태 변경 |
-| `ante member reset-password --recovery-key <key> (--new-password-env <ENV>\|--new-password-file <PATH>)` | `runtime IPC` | 서버 실행 중 member/session/security 상태 변경 |
-| `ante member regenerate-recovery-key (--password-env <ENV>\|--password-file <PATH>)` | `runtime IPC` | 서버 실행 중 member/session/security 상태 변경 |
-| 동일 member mutation, 서버 정지 상태 | `bootstrap/maintenance` | recovery/비상 운영 fallback |
-| `ante instrument list/search/sync/import ...` | `offline` | InstrumentService 및 외부 master data 작업 |
-| `ante audit list ...` | `offline` | 감사 로그 조회 |
-| `ante signal connect --key <sk_...>` | `external process` | signal key 기반 장기 실행 JSON Lines 채널 |
-| `ante update [--check] [--version <version>] [--yes]` | `external process` | pip update + post-update migration |
-| `ante notification` | — | public leaf command 없음 |
+명령마다의 실행 분류는 생성 문서 [cli-execution.md](../../architecture/generated/cli-execution.md)에 있다.
+계약 레지스트리 밖의 명령: `feed`의 명령(`start`는 long_running, 나머지 offline), `init`(bootstrap), `update`(long_running).
 
 ### `ante system` — 시스템 제어
 
@@ -163,6 +83,8 @@ ante system status                 # 시스템 상태 조회
 ante system halt                   # 전역 거래 긴급 중지 (모든 ACTIVE 계좌를 SUSPENDED로 전환). 단일 계좌는 `account suspend <account_id>` 사용
 ante system clear-halt             # 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님). 단일 계좌는 `account activate <account_id>` 사용
 ```
+
+`ante system start`는 지금 실행 중인 인터프리터로 `python -m ante.main`을 띄운다. `ante system stop`은 PID 파일에서 읽은 PID에 SIGTERM을 보낸다.
 
 ### `ante account` — 계좌 관리
 
@@ -708,6 +630,8 @@ ante config set <key> <value>      # 동적 설정 변경
 ante config history <key>          # 설정 변경 이력 조회
 ```
 
+`config set`이 거부되면 다른 명령의 오류와 같이 `--format json`에서는 CLI error envelope을, text에서는 오류 줄(있으면 상세 줄)을 내며 traceback을 출력하지 않는다.
+
 ### `ante approval` — 승인 요청 관리
 
 ```bash
@@ -887,6 +811,7 @@ ante update [--check] [--version <version>] [--yes]
   `02-design-decisions.md` "위험 명령 확인 방식" 참조).
 - `--yes`를 준 실제 update 호출도 서버가 실행 중으로 판정되면 `UPDATE_SERVER_RUNNING`으로 거부한다.
   서버를 멈추거나 다시 띄우지 않는다 — 정지·재시작은 운영자가 서비스 관리자로 한다.
+- 실제 업데이트는 지금 실행 중인 인터프리터의 `pip install --upgrade`로 패키지를 올린 뒤 업데이트 후 마이그레이션을 돈다.
 - 마이그레이션이 실패하면 패키지를 이전 버전으로 되돌리기를 시도한다. 서버가 실행 중이거나
   실행 여부를 확인할 수 없으면 DB 백업을 복원하지 않고 `UPDATE_ROLLBACK_FAILED`로 끝난다.
   텍스트 출력에는 수동 복구 안내가 함께 나온다.

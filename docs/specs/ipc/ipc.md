@@ -41,7 +41,7 @@ CLI (별도 프로세스)            서버 프로세스
 
 ## CLI 커맨드 분류
 
-CLI 명령 시그니처와 전체 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md)다. 이 절은 그중 IPC 서버가 라우팅해야 하는
 런타임 커맨드와 cold-path 예외만 설명한다.
 

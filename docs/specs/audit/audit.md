@@ -64,7 +64,7 @@ await audit_logger.query(
 
 ## 감사 로그 조회 인터페이스
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-audit--감사-로그-조회)다.
 
 `--format`은 root 전역 옵션(`--format text|json`, `table` 미지원)이므로
