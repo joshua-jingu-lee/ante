@@ -164,6 +164,8 @@ ante system halt                   # 전역 거래 긴급 중지 (모든 ACTIVE 
 ante system clear-halt             # 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님). 단일 계좌는 `account activate <account_id>` 사용
 ```
 
+`ante system start`는 지금 실행 중인 인터프리터로 `python -m ante.main`을 띄운다. `ante system stop`은 PID 파일에서 읽은 PID에 SIGTERM을 보낸다.
+
 ### `ante account` — 계좌 관리
 
 ```bash
@@ -708,6 +710,8 @@ ante config set <key> <value>      # 동적 설정 변경
 ante config history <key>          # 설정 변경 이력 조회
 ```
 
+`config set`이 거부되면 다른 명령의 오류와 같이 `--format json`에서는 CLI error envelope을, text에서는 오류 줄(있으면 상세 줄)을 내며 traceback을 출력하지 않는다.
+
 ### `ante approval` — 승인 요청 관리
 
 ```bash
@@ -887,6 +891,7 @@ ante update [--check] [--version <version>] [--yes]
   `02-design-decisions.md` "위험 명령 확인 방식" 참조).
 - `--yes`를 준 실제 update 호출도 서버가 실행 중으로 판정되면 `UPDATE_SERVER_RUNNING`으로 거부한다.
   서버를 멈추거나 다시 띄우지 않는다 — 정지·재시작은 운영자가 서비스 관리자로 한다.
+- 실제 업데이트는 지금 실행 중인 인터프리터의 `pip install --upgrade`로 패키지를 올린 뒤 업데이트 후 마이그레이션을 돈다.
 - 마이그레이션이 실패하면 패키지를 이전 버전으로 되돌리기를 시도한다. 서버가 실행 중이거나
   실행 여부를 확인할 수 없으면 DB 백업을 복원하지 않고 `UPDATE_ROLLBACK_FAILED`로 끝난다.
   텍스트 출력에는 수동 복구 안내가 함께 나온다.
