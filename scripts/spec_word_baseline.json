@@ -1,10 +1,10 @@
 {
   "README.md": 320,
   "account": 12592,
-  "api-gateway": 4475,
+  "api-gateway": 4354,
   "approval": 5630,
   "audit": 1287,
-  "backtest": 2497,
+  "backtest": 2251,
   "bot": 8486,
   "broker-adapter": 16912,
   "cli": 10501,

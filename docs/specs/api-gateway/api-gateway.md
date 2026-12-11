@@ -204,23 +204,7 @@ StrategyContext에 주입되어 전략이 데이터를 조회할 때 사용.
 
 KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세를 모니터링하여 트리거 조건 충족 시 시장가/지정가 주문으로 변환한다. `account_id`를 추적하여 계좌별로 스탑 주문을 관리한다.
 
-**StopOrder 데이터 구조**:
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `stop_order_id` | `str` | 스탑 주문 고유 ID (`stop-{uuid12}`) |
-| `order_id` | `str` | 원본 주문 ID |
-| `account_id` | `str` | 계좌 ID |
-| `bot_id` | `str` | 봇 ID |
-| `strategy_id` | `str` | 전략 ID |
-| `symbol` | `str` | 종목코드 |
-| `side` | `str` | `"buy"` / `"sell"` |
-| `quantity` | `float` | 수량 |
-| `order_type` | `str` | `"stop"` / `"stop_limit"` |
-| `stop_price` | `float` | 트리거 가격 |
-| `limit_price` | `float \| None` | stop_limit 시 지정가 |
-| `trading_session` | `str` | `"regular"` / `"extended"` |
-| `exchange` | `str` | 거래소 코드 (기본 `"KRX"`) |
+필드: [`StopOrder`](../../architecture/generated/dataclass-fields.md#stoporder) (코드에서 생성된다).
 
 **공개 메서드**:
 
