@@ -49,6 +49,7 @@ VALIDATOR_KEYS = [
     "bot_change_strategy",
     "bot_assign_strategy",
     "bot_resume",
+    "bot_stop",
     "budget_change",
     "rule_change",
 ]
@@ -74,6 +75,7 @@ VALIDATOR_IS_COROUTINE_FUNCTION = {
     "bot_change_strategy": True,
     "bot_assign_strategy": True,
     "bot_resume": False,
+    "bot_stop": False,
     "budget_change": False,
     "rule_change": False,
 }
