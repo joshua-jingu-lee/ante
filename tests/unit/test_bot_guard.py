@@ -129,7 +129,7 @@ class TestStepTimeout:
         await bot._run_loop()
 
         assert bot.status == BotStatus.ERROR
-        assert bot._consecutive_failures >= 3
+        assert bot._run.consecutive_failures >= 3
         # BotErrorEvent 발행 검증
         error_calls = [
             c
@@ -143,7 +143,7 @@ class TestStepTimeout:
         bot = _make_bot(_NormalStrategy, step_timeout=30, interval=10)
         bot.strategy = _NormalStrategy(ctx=MagicMock())
         bot.status = BotStatus.RUNNING
-        bot._consecutive_failures = 2  # 이전에 2회 실패 상태
+        bot._run.consecutive_failures = 2  # 이전에 2회 실패 상태
 
         step_count = 0
 
@@ -161,7 +161,7 @@ class TestStepTimeout:
         await bot._run_loop()
 
         # 정상 실행 후 카운터 리셋
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
 
 
 # ── US-2: Signal 수 상한 ──────────────────────
@@ -217,7 +217,7 @@ class TestSignalLimit:
             await bot._run_loop()
             mock_stop.assert_called_once()
 
-        assert bot._consecutive_failures >= 3
+        assert bot._run.consecutive_failures >= 3
 
     async def test_within_limit_passes(self) -> None:
         """Signal 수 상한 이내면 정상 처리."""
@@ -247,7 +247,7 @@ class TestSignalLimit:
             if "OrderRequestEvent" in str(type(c[0][0]))
         ]
         assert len(order_calls) >= 1
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
 
 
 # ── BotConfig 필드 테스트 ──────────────────────

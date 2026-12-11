@@ -141,8 +141,8 @@ async def manager(eventbus, db, trade_service):
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
     except TimeoutError:
@@ -156,8 +156,8 @@ async def manager_no_trade(eventbus, db):
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
     except TimeoutError:

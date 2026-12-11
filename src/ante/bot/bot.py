@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
+from ante.bot.run import BotRun
 from ante.core import clock
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
 
@@ -67,15 +68,12 @@ class Bot:
 
         self.status = BotStatus.CREATED
         self.strategy: Strategy | None = None
-        self._task: asyncio.Task[None] | None = None
         self.started_at: datetime | None = None
         self.stopped_at: datetime | None = None
         self.error_message: str | None = None
-        self._consecutive_failures: int = 0
         self._max_consecutive_failures: int = 3
         self._fill_dedup_guard = FillDedupGuard()
-        self._generation: int = 0
-        self._orders_closed: bool = False
+        self._run = BotRun(0)
         self._strategy_stopped: bool = False
         self._stop_finished: asyncio.Event | None = None
 
@@ -95,15 +93,10 @@ class Bot:
         self._strategy_stopped = False
         self.strategy.on_start()
 
-        self._generation += 1
-        self._orders_closed = False
-        self._consecutive_failures = 0
+        self._run = BotRun(self._run.number + 1)
         _transition_status(self, BotStatus.RUNNING)
         self.started_at = clock.now(UTC)
-        self._task = asyncio.create_task(
-            self._run_loop(),
-            name=f"bot_{self.bot_id}",
-        )
+        self._run.begin(self._run_loop(), name=f"bot_{self.bot_id}")
 
         await self._eventbus.publish(
             BotStartedEvent(bot_id=self.bot_id, account_id=self.config.account_id)
@@ -154,14 +147,9 @@ class Bot:
         _transition_status(self, BotStatus.STOPPING)
         finished = self._stop_finished = asyncio.Event()
         try:
-            self._orders_closed = True
+            self._run.close_gate()
 
-            if self._task and not self._task.done():
-                self._task.cancel()
-                try:
-                    await self._task
-                except asyncio.CancelledError:
-                    pass
+            await self._run.cancel()
 
             on_stop_error: Exception | None = None
             if self.strategy is not None and not self._strategy_stopped:
@@ -185,16 +173,16 @@ class Bot:
             finished.set()
 
     def _loop_exception_ignored(
-        self, generation: int, what: str, e: Exception | str
+        self, run: BotRun, what: str, e: Exception | str
     ) -> bool:
         """옛 세대이거나 정지 중·정지 완료면 경고만 남기고 참을 돌려준다."""
-        if self._generation != generation:
+        if self._run is not run:
             logger.warning(
                 "옛 세대 %s 무시: 봇 %s 세대 %d → %d — %s",
                 what,
                 self.bot_id,
-                generation,
-                self._generation,
+                run.number,
+                self._run.number,
                 e,
                 exc_info=isinstance(e, BaseException),
             )
@@ -220,10 +208,10 @@ class Bot:
         """메인 실행 루프."""
         from ante.eventbus.events import BotErrorEvent, BotStepCompletedEvent
 
-        generation = self._generation
+        run = self._run
         step_start: float | None = None
         try:
-            while self.status == BotStatus.RUNNING and self._generation == generation:
+            while self.status == BotStatus.RUNNING and self._run is run:
                 step_start = None
                 should_sleep = False
                 should_return = False
@@ -234,10 +222,7 @@ class Bot:
                 }
 
                 async with self._signal_lock:
-                    if (
-                        self.status != BotStatus.RUNNING
-                        or self._generation != generation
-                    ):
+                    if self.status != BotStatus.RUNNING or self._run is not run:
                         should_return = True
                     else:
                         try:
@@ -250,23 +235,21 @@ class Bot:
                                 (clock.monotonic() - step_start) * 1000
                             )
                         except TimeoutError as e:
-                            if self._loop_exception_ignored(
-                                generation, "on_step 타임아웃", e
-                            ):
+                            if self._loop_exception_ignored(run, "on_step 타임아웃", e):
                                 return
                             assert step_start is not None
                             timeout_duration_ms = int(
                                 (clock.monotonic() - step_start) * 1000
                             )
-                            self._consecutive_failures += 1
+                            self._run.consecutive_failures += 1
                             timeout_msg = (
                                 f"on_step timeout "
-                                f"({self._consecutive_failures}/{self._max_consecutive_failures})"
+                                f"({self._run.consecutive_failures}/{self._max_consecutive_failures})"
                             )
                             logger.warning(
                                 "on_step 타임아웃: %s (%d/%d)",
                                 self.bot_id,
-                                self._consecutive_failures,
+                                self._run.consecutive_failures,
                                 self._max_consecutive_failures,
                             )
                             await self._eventbus.publish(
@@ -280,19 +263,19 @@ class Bot:
                                 )
                             )
                             if (
-                                self._consecutive_failures
+                                self._run.consecutive_failures
                                 >= self._max_consecutive_failures
                             ):
                                 msg = (
                                     f"연속 타임아웃 한도 초과 "
-                                    f"({self._consecutive_failures}/{self._max_consecutive_failures})"
+                                    f"({self._run.consecutive_failures}/{self._max_consecutive_failures})"
                                 )
                                 logger.error(
                                     "연속 타임아웃 한도 초과 — 봇 ERROR 전이: %s",
                                     self.bot_id,
                                 )
                                 _transition_status(self, BotStatus.ERROR)
-                                self._orders_closed = True
+                                self._run.close_gate()
                                 self.error_message = msg
                                 await self._eventbus.publish(
                                     BotErrorEvent(
@@ -312,16 +295,16 @@ class Bot:
                                     f"{len(signals)} > {max_signals}"
                                 )
                                 if self._loop_exception_ignored(
-                                    generation, "Signal 수 초과", overflow_msg
+                                    run, "Signal 수 초과", overflow_msg
                                 ):
                                     return
-                                self._consecutive_failures += 1
+                                self._run.consecutive_failures += 1
                                 logger.warning(
                                     "Signal 수 초과: %s (%d > %d, 연속 %d/%d)",
                                     self.bot_id,
                                     len(signals),
                                     max_signals,
-                                    self._consecutive_failures,
+                                    self._run.consecutive_failures,
                                     self._max_consecutive_failures,
                                 )
                                 pending = self._ctx._drain_actions()
@@ -352,7 +335,7 @@ class Bot:
                                     )
                                 )
                                 if (
-                                    self._consecutive_failures
+                                    self._run.consecutive_failures
                                     >= self._max_consecutive_failures
                                 ):
                                     logger.error(
@@ -364,12 +347,10 @@ class Bot:
                                 else:
                                     should_sleep = True
                             else:
-                                self._consecutive_failures = 0
+                                self._run.consecutive_failures = 0
 
-                                await self._publish_signals(
-                                    signals, generation=generation
-                                )
-                                if self._generation != generation:
+                                await self._publish_signals(signals, run=run)
+                                if self._run is not run:
                                     should_return = True
                                 else:
                                     actions = self._ctx._drain_actions()
@@ -399,10 +380,10 @@ class Bot:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            if self._loop_exception_ignored(generation, "루프 예외", e):
+            if self._loop_exception_ignored(run, "루프 예외", e):
                 return
             _transition_status(self, BotStatus.ERROR)
-            self._orders_closed = True
+            self._run.close_gate()
             self.error_message = str(e)
             logger.exception("봇 오류: %s", self.bot_id)
             await self._eventbus.publish(
@@ -460,7 +441,7 @@ class Bot:
                 "fill_dedup_key": event.fill_dedup_key,
             }
         )
-        await self._publish_signals(follow_up or [], generation=None)
+        await self._publish_signals(follow_up or [], run=None)
 
     async def on_order_update(self, event: object) -> None:
         """주문 상태 변경 통보를 전략에 전달."""
@@ -587,7 +568,7 @@ class Bot:
 
         if not isinstance(event, ExternalSignalEvent):
             return
-        generation = self._generation
+        run = self._run
         if not self.strategy or event.bot_id != self.bot_id:
             return
 
@@ -620,13 +601,13 @@ class Bot:
                     event.signal_id,
                 )
                 return
-            if self._generation != generation:
+            if self._run is not run:
                 logger.warning(
                     "외부 시그널 거부: 봇 %s 세대 %d → %d (잠금 대기 중 재시작)"
                     " signal_id=%s",
                     self.bot_id,
-                    generation,
-                    self._generation,
+                    run.number,
+                    self._run.number,
                     event.signal_id,
                 )
                 return
@@ -641,25 +622,23 @@ class Bot:
                     "timestamp": event.timestamp,
                 }
             )
-            await self._publish_signals(follow_up or [], generation=generation)
+            await self._publish_signals(follow_up or [], run=run)
 
     async def _publish_signals(
-        self, signals: list[Signal], *, generation: int | None
+        self, signals: list[Signal], *, run: BotRun | None
     ) -> None:
         """Signal → OrderRequestEvent 변환 + EventBus 발행."""
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
-            if generation is not None and (
-                self._orders_closed or self._generation != generation
-            ):
+            if run is not None and (self._run.orders_closed or self._run is not run):
                 logger.warning(
                     "주문 요청 버림: 봇 %s 시그널 %d건 (주문 닫힘 %s, 세대 %d → %d)",
                     self.bot_id,
                     len(signals) - index,
-                    self._orders_closed,
-                    generation,
-                    self._generation,
+                    self._run.orders_closed,
+                    run.number,
+                    self._run.number,
                 )
                 return
             await self._eventbus.publish(

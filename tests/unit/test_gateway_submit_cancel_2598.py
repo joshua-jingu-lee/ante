@@ -714,7 +714,7 @@ async def bot_chain(db: Database, tmp_path: Path):
 async def test_bot_stop_during_submit_reports_and_finishes(bot_chain: BotChain) -> None:
     bot = await bot_chain.running()
     assert bot_chain.budget()[1] > 0
-    task = bot._task
+    task = bot._run.task
 
     await asyncio.wait_for(bot_chain.rig.manager.stop_bot(BOT), timeout=5.0)
 
@@ -734,7 +734,7 @@ async def test_shutdown_during_submit_sends_directly(bot_chain: BotChain) -> Non
     service = NotificationService(adapter=adapter, eventbus=bot_chain.rig.bus)
     service.subscribe()
     bot = await bot_chain.running()
-    task = bot._task
+    task = bot._run.task
 
     await asyncio.wait_for(service.stop(), timeout=5.0)
     await asyncio.wait_for(bot_chain.rig.manager.stop_all(), timeout=5.0)
@@ -761,7 +761,7 @@ async def test_bot_stop_after_response_cancels_tracked_order(
     bot = await bot_chain.running()
     bot_chain.broker.release.set()
     await _until(held)
-    task = bot._task
+    task = bot._run.task
 
     cleanup = await asyncio.wait_for(bot_chain.rig.manager.stop_bot(BOT), timeout=5.0)
 

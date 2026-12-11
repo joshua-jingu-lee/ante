@@ -85,6 +85,7 @@ src/ante/
 │   ├── lifecycle.py
 │   ├── manager.py                    # BotManager — 봇 생명주기 관리
 │   ├── reconcile_scheduler.py
+│   ├── run.py
 │   ├── signal_channel.py             # SignalChannel — JSON Lines 파이프 기반 양방향 시그널 채널
 │   ├── signal_channel_registry.py
 │   └── signal_key.py                 # SignalKeyManager — 봇별 시그널 키 발급/관리

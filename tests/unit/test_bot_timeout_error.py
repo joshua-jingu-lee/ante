@@ -173,5 +173,5 @@ class TestConsecutiveTimeoutError:
         # STOPPED로 정상 탈출 (ERROR가 아님)
         assert bot.status == BotStatus.STOPPED
         # 정상 실행 후 연속 실패 카운터가 리셋
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         assert call_count >= 3

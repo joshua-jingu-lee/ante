@@ -360,7 +360,7 @@ class TestDeleteStopsRestart:
 
         assert started == []
         assert bot.status == BotStatus.DELETED
-        assert bot._task is None or bot._task.done()
+        assert bot._run.task is None or bot._run.task.done()
 
     async def test_restart_scheduled_before_delete_waking_during_delete_does_not_start(
         self, manager, eventbus, monkeypatch
@@ -385,14 +385,14 @@ class TestDeleteStopsRestart:
             await manager.delete_bot("bot-1", handle_positions="liquidate")
         finally:
             await manager.stop_all()
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
 
         assert task.done() and not task.cancelled()
         assert task.exception() is None
         assert started == []
         assert bot.status == BotStatus.DELETED
-        assert bot._task is None or bot._task.done()
+        assert bot._run.task is None or bot._run.task.done()
         assert "bot-1" not in manager._restart_tasks
 
     async def test_delete_cancels_scheduled_restart_and_reset_tasks(
@@ -519,7 +519,7 @@ class TestDeleteStopsRestart:
         )
         restart = manager._restart_tasks["bot-1"]
         await entered.acquire()
-        generation = bot._generation
+        generation = bot._run.number
         self._fail_revoke(manager)
         try:
             with pytest.raises(RuntimeError, match="revoke down"):
@@ -532,7 +532,7 @@ class TestDeleteStopsRestart:
             assert restart.done() and not restart.cancelled()
             assert restart.exception() is None
             assert started == []
-            assert bot._generation == generation
+            assert bot._run.number == generation
             assert bot.status == BotStatus.ERROR
             assert manager.get_bot("bot-1") is bot
 
@@ -540,8 +540,8 @@ class TestDeleteStopsRestart:
             await manager.delete_bot("bot-1")
         finally:
             await manager.stop_all()
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
 
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot-1") is None
@@ -572,8 +572,8 @@ class TestDeleteStopsRestart:
             await asyncio.wait([restart], timeout=5.0)
         finally:
             await manager.stop_all()
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
 
         assert restart.done() and restart.exception() is None
         assert started == []
@@ -612,8 +612,8 @@ class TestDeleteStopsRestart:
             await asyncio.wait([restart], timeout=5.0)
         finally:
             await manager.stop_all()
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
 
         assert restart.done() and restart.exception() is None
         assert started == []

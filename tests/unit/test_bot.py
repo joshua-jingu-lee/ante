@@ -336,7 +336,7 @@ class TestBot:
             eventbus=eventbus,
         )
         await bot.start()
-        original = bot._task
+        original = bot._run.task
         assert original is not None
         original.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -351,7 +351,7 @@ class TestBot:
             except asyncio.CancelledError:
                 raise RuntimeError("loop broke on cancel") from None
 
-        bot._task = asyncio.create_task(_raises_on_cancel())
+        bot._run.task = asyncio.create_task(_raises_on_cancel())
         await asyncio.wait_for(entered.wait(), timeout=5.0)
 
         with pytest.raises(RuntimeError, match="loop broke on cancel"):
@@ -1114,8 +1114,8 @@ class TestBotManager:
         yield m
         # 모든 봇 태스크 강제 취소
         for bot in list(m._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         # stop_all에도 timeout 적용
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
@@ -1719,8 +1719,8 @@ class TestBotManagerExchangeValidation:
         await m.initialize()
         yield m
         for bot in list(m._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
         except TimeoutError:
@@ -2069,7 +2069,11 @@ class TestBotSignalAcrossStopAndRestart:
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
-        loops = [b._task for b in m._bots.values() if b._task and not b._task.done()]
+        loops = [
+            b._run.task
+            for b in m._bots.values()
+            if b._run.task and not b._run.task.done()
+        ]
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
         for task in loops:
             task.cancel()
@@ -2995,7 +2999,11 @@ class TestBotOrderGateAfterStop:
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
-        loops = [b._task for b in m._bots.values() if b._task and not b._task.done()]
+        loops = [
+            b._run.task
+            for b in m._bots.values()
+            if b._run.task and not b._run.task.done()
+        ]
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
         for task in loops:
             task.cancel()
@@ -3293,7 +3301,7 @@ class TestBotOrderGateAfterStop:
             eventbus=eventbus,
         )
         await bot.start()
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait({loop}, timeout=5.0)
 
@@ -3721,7 +3729,7 @@ class TestBotOrderGateAfterStop:
         """발행 경로의 generation 은 기본값 없는 키워드 전용 인자다."""
         import inspect
 
-        parameter = inspect.signature(Bot._publish_signals).parameters["generation"]
+        parameter = inspect.signature(Bot._publish_signals).parameters["run"]
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
         assert parameter.default is inspect.Parameter.empty
 
@@ -3868,7 +3876,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(auto_restart=True), _RaisingStrategy, ctx
         )
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
 
@@ -3890,7 +3898,7 @@ class TestBotOrderGateAfterStop:
     ) -> asyncio.Task:
         bot.config.step_timeout_seconds = 0
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
         gate.wake(loop)
@@ -3928,7 +3936,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -3954,7 +3962,7 @@ class TestBotOrderGateAfterStop:
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._timeout_records(caplog)
         assert len(ignored) == 1
         assert ignored[0].levelname == "WARNING"
@@ -3995,7 +4003,7 @@ class TestBotOrderGateAfterStop:
         assert "봇 에러" not in [e.title for e, _ in notices]
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 2
+        assert bot._run.consecutive_failures == 2
         ignored, counted = self._timeout_records(caplog)
         assert [r.getMessage() for r in ignored] == [
             "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
@@ -4070,7 +4078,7 @@ class TestBotOrderGateAfterStop:
         bot.config.step_timeout_seconds = 0
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4152,7 +4160,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4171,7 +4179,7 @@ class TestBotOrderGateAfterStop:
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._overflow_records(caplog)
         assert len(ignored) == 1
         assert ignored[0].levelname == "WARNING"
@@ -4197,7 +4205,7 @@ class TestBotOrderGateAfterStop:
         strategy_cls.bot = bot
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4220,7 +4228,7 @@ class TestBotOrderGateAfterStop:
         assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 2
         assert [e.title for e, _ in notices].count("봇 에러") == 2
         assert manager.get_restart_count("bot1") == restarts_before
-        assert bot._consecutive_failures == 2
+        assert bot._run.consecutive_failures == 2
         ignored, counted = self._overflow_records(caplog)
         assert [r.getMessage() for r in ignored] == [
             "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
@@ -4247,7 +4255,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4280,7 +4288,7 @@ class TestBotOrderGateAfterStop:
         assert lifecycle == []
         assert "봇 에러" not in [e.title for e, _ in notices]
         assert manager.get_restart_count("bot1") == 0
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._overflow_records(caplog)
         assert [(r.levelname, r.getMessage()) for r in ignored] == [
             (
@@ -4306,7 +4314,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4326,7 +4334,7 @@ class TestBotOrderGateAfterStop:
             "주문 요청 버림: 봇 bot1 시그널 1건 (주문 닫힘 True, 세대 1 → 1)"
         ]
         assert manager.get_restart_count("bot1") == 0
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
 
     async def test_signal_overflow_and_success_while_running_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -4343,11 +4351,11 @@ class TestBotOrderGateAfterStop:
         strategy_cls.bot = bot
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert bot.status == BotStatus.RUNNING
-            assert bot._consecutive_failures == 1
+            assert bot._run.consecutive_failures == 1
             gate.wake(loop)
             await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4377,7 +4385,7 @@ class TestBotOrderGateAfterStop:
         bot = await manager.create_bot(_gen_config(bot_id="bot2"), success_cls, ctx)
         success_cls.bot = bot
         await manager.start_bot("bot2")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
         assert bot.status == BotStatus.RUNNING
@@ -4412,7 +4420,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
 
@@ -4436,7 +4444,7 @@ class TestBotOrderGateAfterStop:
             ("step", "success"),
         ]
         assert bot.status == BotStatus.RUNNING
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         assert len(_overflow_discard_logs(caplog)) == 1
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
 
@@ -4457,7 +4465,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert _timeline(timeline) == [("step", "timeout")]
@@ -4501,7 +4509,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4555,7 +4563,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4611,7 +4619,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(max_signals_per_step=1), strategy_cls, ctx
         )
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
 
@@ -4621,3 +4629,351 @@ class TestBotOrderGateAfterStop:
         assert broker.cancel_order.await_args.args[0] == "brk-1"
         assert broker.modify_order.await_count == 0
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+
+class _PinFillStrategy(Strategy):
+    """``on_start``·``on_fill``·``on_stop`` 을 부른 인스턴스를 기록한다."""
+
+    meta = StrategyMeta(name="pin_fill", version="1.0.0", description="test")
+    started: list[object]
+    filled: list[object]
+    stopped: list[object]
+    fail_start_at: int
+
+    def on_start(self) -> None:
+        cls = type(self)
+        cls.started.append(self)
+        if len(cls.started) == cls.fail_start_at:
+            raise RuntimeError("on_start failed")
+
+    def on_stop(self) -> None:
+        type(self).stopped.append(self)
+
+    async def on_step(self, context):
+        return []
+
+    async def on_fill(self, fill):
+        type(self).filled.append(self)
+        return [Signal(symbol="005930", side="sell", quantity=1.0, reason="follow")]
+
+
+def _pin_fill_strategy(fail_start_at: int) -> type[_PinFillStrategy]:
+    namespace: dict[str, object] = {
+        "started": [],
+        "filled": [],
+        "stopped": [],
+        "fail_start_at": fail_start_at,
+    }
+    return type("_PinFill", (_PinFillStrategy,), namespace)
+
+
+def _pin_fill_event() -> OrderFilledEvent:
+    return OrderFilledEvent(
+        order_id="ord-pin",
+        bot_id="bot1",
+        account_id="acc-test",
+        symbol="005930",
+        side="buy",
+        quantity=1.0,
+        price=100.0,
+    )
+
+
+def _yielding_sleep(interval: float) -> Any:
+    async def sleep(delay: float) -> None:
+        if delay != interval:
+            await _real_sleep(delay)
+            return
+        await _real_sleep(0)
+
+    return sleep
+
+
+def _created_recorder() -> tuple[type[_RecorderBase], list[object]]:
+    created: list[object] = []
+
+    def on_start(self) -> None:
+        created.append(self)
+
+    return _recorder(on_start=on_start), created
+
+
+def _distinct(items: list[object]) -> list[object]:
+    seen: list[object] = []
+    for item in items:
+        if not any(item is s for s in seen):
+            seen.append(item)
+    return seen
+
+
+class TestBotRunOverlapPins:
+    """정지·시작이 겹치는 칸에서 루프와 인스턴스가 하는 일을 관측값으로 고정한다."""
+
+    @pytest.fixture
+    async def pending(self):
+        tasks: list[asyncio.Task] = []
+        yield tasks
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=5.0
+        )
+
+    async def test_fill_after_failed_restart_reaches_failed_instance(
+        self, eventbus, ctx
+    ):
+        """on_start 가 실패한 인스턴스가 체결을 받고 다음 시작이 on_stop 을 부른다."""
+        strategy_cls = _pin_fill_strategy(fail_start_at=2)
+        orders = _collect(eventbus, OrderRequestEvent)
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+        with pytest.raises(RuntimeError, match="on_start failed"):
+            await asyncio.wait_for(bot.start(), timeout=5.0)
+        first, failed = strategy_cls.started
+
+        def name(instance: object) -> str:
+            return (
+                "first"
+                if instance is first
+                else "failed"
+                if instance is failed
+                else "other"
+            )
+
+        await asyncio.wait_for(bot.on_order_filled(_pin_fill_event()), timeout=5.0)
+        observed_fill = (
+            bot.status,
+            [name(s) for s in strategy_cls.filled],
+            [(e.side, e.reason) for e, _ in orders],
+            [name(s) for s in strategy_cls.stopped],
+        )
+
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        observed_restart = (
+            bot.status,
+            [name(s) for s in strategy_cls.stopped],
+            len(strategy_cls.started),
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed_fill == (
+            BotStatus.STOPPED,
+            ["failed"],
+            [("sell", "follow")],
+            ["first"],
+        )
+        assert observed_restart == (BotStatus.RUNNING, ["first", "failed"], 3)
+
+    async def test_failed_start_while_running_keeps_old_loop(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """RUNNING 에서 다시 부른 start 의 on_start 가 실패할 때 옛 루프와 stop."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        created: list[object] = []
+
+        def on_start(self) -> None:
+            created.append(self)
+            if len(created) == 2:
+                raise RuntimeError("on_start failed")
+
+        strategy_cls = _recorder(on_start=on_start)
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        await strategy_cls.wait_steps(1)
+        old_loop = strategy_cls.steps[0][1]
+        assert isinstance(old_loop, asyncio.Task)
+        pending.append(old_loop)
+        await gate.wait_sleeping(old_loop)
+        with pytest.raises(RuntimeError, match="on_start failed"):
+            await asyncio.wait_for(bot.start(), timeout=5.0)
+        status_after_failed = bot.status
+
+        gate.wake(old_loop)
+        await gate.settle(old_loop)
+        observed_wake = (
+            [(t is old_loop, created.index(s)) for s, t in strategy_cls.steps],
+            old_loop.done(),
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert (
+            status_after_failed,
+            observed_wake,
+            (old_loop.done(), old_loop.cancelled()),
+            bot.status,
+        ) == (
+            BotStatus.RUNNING,
+            ([(True, 0), (True, 1)], False),
+            (True, True),
+            BotStatus.STOPPED,
+        )
+
+    @pytest.mark.parametrize("yield_between", [False, True])
+    async def test_start_again_while_running(
+        self, eventbus, ctx, monkeypatch, pending, yield_between
+    ):
+        """RUNNING 에서 start 를 다시 부를 때 두 루프의 스텝과 stop 이 취소하는 것."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls, instances = _created_recorder()
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        if yield_between:
+            await strategy_cls.wait_steps(1)
+            await gate.wait_sleeping(strategy_cls.steps[0][1])
+        await bot.start()
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed_steps = [
+            (tasks.index(t), instances.index(s)) for s, t in strategy_cls.steps
+        ]
+        sleeping = [tasks.index(t) for t in tasks if t in gate.sleeping]
+
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+        await _spin()
+        observed_stop = [(t.done(), t.cancelled()) for t in pending]
+        for task in tasks:
+            if task in gate.sleeping:
+                gate.wake(task)
+        await _spin()
+        observed_after_wake = [(t.done(), t.cancelled()) for t in pending]
+
+        assert (
+            observed_steps,
+            sleeping,
+            observed_stop,
+            observed_after_wake,
+            bot.status,
+        ) == {
+            False: (
+                [(0, 1), (1, 1)],
+                [0, 1],
+                [(False, False), (True, True)],
+                [(True, False), (True, True)],
+                BotStatus.STOPPED,
+            ),
+            True: (
+                [(0, 0), (1, 1)],
+                [0, 1],
+                [(False, False), (True, True)],
+                [(True, False), (True, True)],
+                BotStatus.STOPPED,
+            ),
+        }[yield_between]
+
+    async def test_restart_from_started_subscriber(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """BotStartedEvent 의 구독자가 다시 시작하면 각 루프가 스텝을 몇 번 하는가."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls, instances = _created_recorder()
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        restarted: list[bool] = []
+
+        async def restart_once(event: object) -> None:
+            if not restarted:
+                restarted.append(True)
+                await bot.start()
+
+        eventbus.subscribe(BotStartedEvent, restart_once, priority=1000)
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed = (
+            [(tasks.index(t), instances.index(s)) for s, t in strategy_cls.steps],
+            [tasks.index(t) for t in tasks if t in gate.sleeping],
+            bot.status,
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed == ([(0, 1), (1, 1)], [0, 1], BotStatus.RUNNING)
+
+    async def test_restart_from_timeout_limit_step_completed(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """시간 초과 한도의 스텝 완료 구독자가 다시 시작할 때 새 실행의 상태와 주문."""
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", _yielding_sleep(999))
+        hold = asyncio.Event()
+
+        def step_signals(count: int) -> list:
+            if count <= 3:
+                raise TimeoutError
+            return [Signal(symbol="005930", side="buy", quantity=1.0, reason="new")]
+
+        strategy_cls = _recorder(step_signals=staticmethod(step_signals))
+        lifecycle = _collect(
+            eventbus, BotStepCompletedEvent, BotErrorEvent, OrderRequestEvent
+        )
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        restarted: list[bool] = []
+
+        async def restart_at_limit(event: object) -> None:
+            assert isinstance(event, BotStepCompletedEvent)
+            if event.message.endswith("(3/3)") and not restarted:
+                restarted.append(True)
+                await bot.start()
+
+        async def hold_orders(event: object) -> None:
+            await hold.wait()
+
+        eventbus.subscribe(BotStepCompletedEvent, restart_at_limit, priority=1000)
+        eventbus.subscribe(OrderRequestEvent, hold_orders)
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        await _until(
+            lambda: any(isinstance(e, OrderRequestEvent) for e, _ in lifecycle)
+        )
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed = (
+            [
+                (
+                    type(e).__name__,
+                    tasks.index(t) if t in tasks else -1,
+                    getattr(e, "result", None),
+                    getattr(e, "message", getattr(e, "reason", None)),
+                )
+                for e, t in lifecycle
+            ],
+            [tasks.index(t) for _, t in strategy_cls.steps],
+            [t.done() for t in pending],
+            bot.status,
+            bot.error_message,
+        )
+        hold.set()
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed == (
+            [
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (1/3)"),
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (2/3)"),
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (3/3)"),
+                ("OrderRequestEvent", 1, None, "new"),
+            ],
+            [0, 0, 0, 1],
+            [True, False],
+            BotStatus.RUNNING,
+            None,
+        )
