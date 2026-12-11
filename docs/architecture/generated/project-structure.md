@@ -82,6 +82,7 @@ src/ante/
 │   ├── context_factory.py            # BotContextFactory — 봇 실행 컨텍스트 생성
 │   ├── exceptions.py
 │   ├── info.py
+│   ├── lifecycle.py
 │   ├── manager.py                    # BotManager — 봇 생명주기 관리
 │   ├── reconcile_scheduler.py
 │   ├── run.py
