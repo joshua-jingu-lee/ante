@@ -328,6 +328,7 @@ def test_targets_are_a_module_tuple(gen: ModuleType) -> None:
         ("src/ante/backtest/result.py", "BacktestTrade"),
         ("src/ante/report/models.py", "StrategyReport"),
         ("src/ante/trade/models.py", "PerformanceMetrics"),
+        ("src/ante/trade/models.py", "TradeRecord"),
     )
 
 
