@@ -260,7 +260,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 **epoch set bounded growth (attempt6 P2-B)**: register-time 마킹용 `_session_tick_marked` set 은 거래일마다 새 `{거래일}:{세션종류}` 키가 쌓이지만 무한 증가하지 않는다 — `check_session_expiry`(분 단위 sweep)가 매 호출 1회 현재 `business_date_kst()`가 아닌 stale epoch 키를 prune 하고, `StopOrderManager.stop()`이 set 을 clear 한다. 현재 거래일 키는 보존되어 같은 거래일의 늦은 등록 마킹 게이트가 유효하다.
 
-**fallback poll 트리거의 거래일 확인**: fallback 가격으로는 그 주문 세션의 오늘의 epoch 키(`_session_epoch_key`)가 `_session_tick_marked`에 있을 때만 발동한다. 그 set 에는 실 틱만 키를 넣으므로 다른 계좌의 웹소켓 틱으로도 확인된다. 휴장일/주말의 직전 종가로 stop 이 발동하던 알려진 한계는 닫혔다. 남은 한계(비목표): 그날의 첫 틱을 받기 전부터 끊긴 날과 끊긴 채 데몬을 다시 띄운 날에는 fallback 가격으로 발동하지 않고 재연결 뒤의 틱으로 평가된다.
+**fallback poll 트리거의 거래일 확인**: fallback 가격으로는 그 주문의 세션에 오늘 실제 거래소의 틱이 한 번이라도 왔을 때만(어느 계좌의 틱이든) 발동한다. 휴장일/주말의 직전 종가로 stop 이 발동하던 알려진 한계는 닫혔다. 남은 한계(비목표): 그날 그 세션의 첫 틱을 받기 전부터 끊긴 날과 끊긴 채 데몬을 다시 띄운 날에는 fallback 가격으로 발동하지 않고 재연결 뒤의 틱으로 평가된다.
 
 **발행 이벤트**: `StopOrderRegisteredEvent`, `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`. 트리거 시 변환된 `OrderRequestEvent`를 발행하여 기존 주문 흐름에 주입. 세 이벤트 모두 account-scoped (`account_id` 필드 + `_requires_account_id` 마커, #1336) 이며, 발행 시 `StopOrderManager`가 `account_id`를 명시 채운다.
 

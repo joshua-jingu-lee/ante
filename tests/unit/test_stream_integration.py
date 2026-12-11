@@ -2457,3 +2457,42 @@ async def test_reconnect_does_not_cut_order_triggered_by_poll(
 
     assert submitted == ["005930"]
     assert cancelled == []
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKDAY_SESSION], indirect=True)
+async def test_stop_waits_for_order_triggered_by_poll(
+    manual_clock: Any,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """폴링이 발동한 주문의 제출이 걸린 채 멈추면 그 제출이 끝나기를 기다린다."""
+    from ante.eventbus.events import OrderRequestEvent
+
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    submitted: list[str] = []
+
+    async def _submit(event: OrderRequestEvent) -> None:
+        entered.set()
+        await gate.wait()
+        submitted.append(event.symbol)
+
+    eventbus.subscribe(OrderRequestEvent, _submit)
+    await _stop_at(stop_order_manager)
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await integration.start()
+    await eventbus.publish(_disconnected())
+    await asyncio.wait_for(entered.wait(), timeout=5.0)
+
+    stopping = asyncio.create_task(integration.stop())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert not stopping.done()
+    gate.set()
+    await asyncio.wait_for(stopping, timeout=5.0)
+
+    assert submitted == ["005930"]
