@@ -92,7 +92,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `strategy_retire` | `params.report_id`가 누락되었는가 | `fail` | ApprovalService(검증기) |
 | `strategy_retire` | 전략이 이미 ARCHIVED 상태인가 | `fail` | StrategyRegistry |
 | `strategy_adopt`·`strategy_retire` | `params.report_id`의 리포트가 있고 그 리포트의 전략 이름·버전(`strategy_name`·`strategy_version`)이 전략의 `name`·`version`과 문자열로 같은가(정규화 없음). 전략의 확인(채택은 REGISTERED 검사, 폐기는 ARCHIVED 검사까지) 뒤에 본다. 어긋남의 문구에는 전략의 이름과 버전을 싣고 리포트의 내용은 싣지 않는다 | `fail` | ReportStore |
-| `bot_create` | `params.config`의 키가 `bot_id`·`strategy_id`·`name`·`account_id`·`interval_seconds` 가운데에만 있고, `interval_seconds`가 있으면 불리언이 아닌 정수이며, `BotConfig`로 변환 가능한가 | `fail` | BotManager |
+| `bot_create` | `params.config`의 키가 `bot_id`·`strategy_id`·`name`·`account_id`·`interval_seconds` 가운데에만 있고, `bot_id`·`strategy_id`·`name`이 null이 아닌 값으로 있으면 문자열이고, `interval_seconds`가 있으면 불리언이 아닌 정수이며, `BotConfig`로 변환 가능한가 | `fail` | BotManager |
 | `bot_create` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_create` | 동일 ID의 봇이 이미 존재하는가(삭제한 봇의 ID 포함) | `fail` | BotManager |
 | `bot_delete` | 보유 포지션이 있는가 | `fail` | Trade |

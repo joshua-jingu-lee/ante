@@ -18,6 +18,7 @@ from ante.bot.config import (
     MIN_STEP_TIMEOUT_SECONDS,
 )
 from ante.core.account_id import is_invalid_account_id
+from ante.core.bot_interval import IntervalSeconds
 from ante.core.time import InvalidIsoDateError, iso_to_kis_date
 
 __all__ = [
@@ -202,9 +203,7 @@ class BotCreateRequest(IPCRequest):
     account_id: AccountId
     bot_id: str = ""
     name: str = ""
-    interval_seconds: int = Field(
-        default=60, ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS
-    )
+    interval_seconds: IntervalSeconds = 60
 
 
 class BotRemoveRequest(IPCRequest):
