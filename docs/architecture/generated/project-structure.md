@@ -53,6 +53,7 @@ src/ante/
 │   ├── errors.py
 │   ├── handlers.py
 │   ├── models.py                     # ApprovalRequest, ApprovalStatus, ApprovalType
+│   ├── params.py
 │   └── service.py                    # ApprovalService — 결재 요청 관리 + 자동 실행
 ├── audit/
 │   ├── __init__.py
@@ -81,6 +82,7 @@ src/ante/
 │   ├── context_factory.py            # BotContextFactory — 봇 실행 컨텍스트 생성
 │   ├── exceptions.py
 │   ├── info.py
+│   ├── lifecycle.py
 │   ├── manager.py                    # BotManager — 봇 생명주기 관리
 │   ├── reconcile_scheduler.py
 │   ├── signal_channel.py             # SignalChannel — JSON Lines 파이프 기반 양방향 시그널 채널
@@ -363,6 +365,8 @@ strategies/
 
 ```
 scripts/
+├── approval_params_reads_baseline.json
+├── check_approval_params_reads.py
 ├── check_comments.py
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check

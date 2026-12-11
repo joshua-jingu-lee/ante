@@ -4,8 +4,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from ante.approval.auto_approve import _budget_change_amount
 from ante.approval.models import ValidationResult
+from ante.approval.params import parse_budget_change
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
 from ante.core.account_id import InvalidAccountIdError
@@ -21,12 +21,12 @@ if TYPE_CHECKING:
     from ante.strategy.registry import StrategyRecord, StrategyRegistry
     from ante.trade.position import PositionHistory
     from ante.treasury.manager import TreasuryManager
+    from ante.treasury.treasury import Treasury
 
 
 _BOT_CREATE_CONFIG_KEYS = frozenset(
     {"bot_id", "strategy_id", "name", "account_id", "interval_seconds"}
 )
-_BUDGET_AMOUNT_FORMAT = "불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
 
 
 class ApprovalDeps(Protocol):
@@ -83,17 +83,9 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
     )
 
 
-def _budget_change_error(params: dict[str, Any], *, check_current: bool) -> str | None:
-    """budget_change 의 bot_id·amount(·current) 형식 위반 사유, 없으면 None."""
-    bot_id = params.get("bot_id")
-    if not isinstance(bot_id, str) or not bot_id:
-        return "budget_change params.bot_id는 비어 있지 않은 문자열이어야 합니다"
-    if _budget_change_amount(params.get("amount")) is None:
-        return f"budget_change params.amount는 {_BUDGET_AMOUNT_FORMAT}"
-    if check_current and "current" in params:
-        if _budget_change_amount(params["current"]) is None:
-            return f"budget_change params.current는 {_BUDGET_AMOUNT_FORMAT}"
-    return None
+def _treasury_of(s: ApprovalDeps, account_id: str) -> Treasury:
+    """계좌의 Treasury(없으면 KeyError)."""
+    return s.treasury_manager.get(account_id)
 
 
 async def _adopted_strategy_failures(
@@ -166,11 +158,9 @@ async def _exec_rule_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
     account_id = _approval_account_id(params, context="approval.budget_change.exec")
-    error = _budget_change_error(params, check_current=False)
-    if error is not None:
-        raise ValueError(error)
-    treasury = s.treasury_manager.get(account_id)
-    await treasury.update_budget(params["bot_id"], params["amount"])
+    parsed = parse_budget_change(params, check_current=False)
+    treasury = _treasury_of(s, account_id)
+    await treasury.update_budget(parsed.bot_id, parsed.amount)
 
 
 async def _exec_strategy_adopt(s: ApprovalDeps, params: dict[str, Any]) -> None:
@@ -445,7 +435,7 @@ def _validate_budget_change(
     except InvalidAccountIdError as e:
         return [ValidationResult("fail", str(e), "system:treasury")]
     try:
-        treasury = s.treasury_manager.get(account_id)
+        treasury = _treasury_of(s, account_id)
     except KeyError:
         return [
             ValidationResult(
@@ -454,11 +444,12 @@ def _validate_budget_change(
                 "system:treasury",
             )
         ]
-    error = _budget_change_error(params, check_current=True)
-    if error is not None:
-        return [ValidationResult("fail", error, "system:treasury")]
-    amount = float(params["amount"])
-    current = float(params.get("current", 0))
+    try:
+        parsed = parse_budget_change(params, check_current=True)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system:treasury")]
+    amount = float(parsed.amount)
+    current = float(parsed.current if "current" in parsed.model_fields_set else 0)
     amount_diff = amount - current
     if amount_diff > 0 and amount_diff > treasury.unallocated:
         return [
