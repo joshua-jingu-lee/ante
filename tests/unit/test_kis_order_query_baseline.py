@@ -45,7 +45,7 @@ def test_table_size_and_kinds() -> None:
 
 def test_every_chosen_cell_changes(_baseline: dict[str, dict[str, Any]]) -> None:
     chosen = [n for n in _baseline if changes.after(n) is not None]
-    assert len(chosen) == 406
+    assert len(chosen) == 380
     for name in chosen:
         assert changes.after(name) != _baseline[name], name
 

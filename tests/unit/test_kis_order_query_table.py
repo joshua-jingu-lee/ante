@@ -208,3 +208,24 @@ async def test_json_negative_zero_reads_as_before() -> None:
     order = {**matrix.VALID_ORDER, "ord_unpr": -0.0, "ord_qty": -0.0}
     status = await matrix.run_query("status", pages_of("status", order))
     assert repr(status.value) == repr(order_expected(order, with_prices=True))
+
+
+_UNREAD = [None, "", "   ", "x", True, [1], {"k": 1}, "nan"]
+
+
+@pytest.mark.parametrize("value", _UNREAD, ids=repr)
+async def test_pending_does_not_read_the_prices(value: Any) -> None:
+    order = {**matrix.VALID_ORDER, "ord_unpr": value, "avg_prvs": value}
+    run = await matrix.run_query("pending", pages_of("pending", order))
+    assert run.exc is None
+    assert repr(run.value) == repr([order_expected(order, with_prices=False)])
+
+
+@pytest.mark.parametrize("value", _UNREAD, ids=repr)
+async def test_an_unchosen_fill_row_reads_no_detail(value: Any) -> None:
+    six = {**matrix.VALID_FILL, "tot_ccld_qty": "6", "tot_ccld_amt": "300000"}
+    detail = {"pdno": value, "sll_buy_dvsn_cd": value, "ord_qty": value}
+    four = {**matrix.VALID_FILL, **detail}
+    run = await matrix.run_query("history", pages_of("history", six, four))
+    assert run.exc is None
+    assert repr(run.value) == repr(fold_expected([six, four]))

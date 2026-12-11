@@ -130,6 +130,21 @@ def test_well_formed_order_rows_read_as_before(rows: list[dict[str, Any]]) -> No
         assert type(status.exc).__name__ == "OrderNotFoundError"
 
 
+_unread = st.sampled_from(["", None, "   ", f"x{MARKER}"]) | _values
+_pending_rows = st.tuples(
+    _order_rows, _strings({k: _unread for k in matrix.ORDER_PRICES})
+).map(lambda pair: {**pair[0], **pair[1]})
+
+
+@given(rows=st.lists(_pending_rows, max_size=4))
+def test_pending_reads_no_price(rows: list[dict[str, Any]]) -> None:
+    pending = _run("pending", pages_of("pending", *rows))
+    assert pending.exc is None
+    assert repr(pending.value) == repr(
+        [order_expected(r, with_prices=False) for r in rows]
+    )
+
+
 _fill_numbers = _well_formed | st.sampled_from([None, ""])
 _fill_rows = st.tuples(
     _strings({k: _fill_numbers for k in matrix.FILL_AMOUNTS}),
@@ -161,6 +176,27 @@ def test_well_formed_fill_rows_fold_as_before(
     assert run.exc is None
     assert run.sends == len(pages)
     assert repr(run.value) == repr(fold_expected(rows))
+
+
+_DETAILS = ("pdno", "sll_buy_dvsn_cd", "ord_qty")
+
+
+@given(
+    rows=st.lists(_fill_rows, min_size=1, max_size=4),
+    pick=st.integers(0, 3),
+    detail=_strings({k: _unread for k in _DETAILS}),
+)
+def test_an_unchosen_fill_row_reads_no_detail(
+    rows: list[dict[str, Any]], pick: int, detail: dict[str, Any]
+) -> None:
+    base = rows[pick % len(rows)]
+    chosen = {**base, "odno": base.get("odno") or matrix.ORDER_ID}
+    chosen["tot_ccld_qty"] = "5"
+    smaller = {**chosen, "tot_ccld_qty": "4", **detail}
+    everything = [*rows, chosen, smaller]
+    run = _run("history", pages_of("history", *everything))
+    assert run.exc is None
+    assert repr(run.value) == repr(fold_expected(everything))
 
 
 def test_generator_reaches_a_fold_of_two_rows() -> None:

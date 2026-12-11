@@ -4,8 +4,8 @@
 뒤의 기대로 덮어 견준다. 구현의 판정 함수를 부르지 않는다.
 
 - **E**: 해석할 수 없는 응답과 같은 오류(``json.JSONDecodeError``, 고정 문구).
-- 주문의 조회의 수량·가격은 유한한 수로 읽히는 값과 없음만 그대로다(매칭 뒤의 행과
-  미체결 목록의 가격도 같다).
+- 주문의 조회의 수량·가격은 유한한 수로 읽히는 값과 없음만 그대로다(매칭 뒤의 행도
+  같다). 미체결 목록은 가격을 읽지 않아 그 칸은 그대로다.
 - 일별 체결의 수는 그 위에 null과 빈 문자열(0으로 읽음)도 그대로다.
 - 문자열의 자리(주문번호·종목·날짜·구분·상태의 코드)는 문자열과 없음만 그대로다.
 - 행의 원소가 객체가 아니면 E다. 건너뛰는 행과 접기의 칸은 그대로다.
@@ -43,8 +43,10 @@ def _fill_amount(value_class: str) -> str | None:
     return _amount(value_class)
 
 
-def _order(place: str, value_class: str) -> str | None:
+def _order(kind: str, place: str, value_class: str) -> str | None:
     field = place.removeprefix(_AFTER_MATCH)
+    if kind == "pending" and field in matrix.ORDER_PRICES:
+        return _SAME
     if field in matrix.ORDER_TEXTS:
         return _text(value_class)
     if field in matrix.ORDER_AMOUNTS or field in matrix.ORDER_PRICES:
@@ -69,7 +71,7 @@ def rule(name: str) -> str | None:
     kind, place, value_class = name.split("__")
     if kind == "history":
         return _history(place, value_class)
-    return _order(place, value_class)
+    return _order(kind, place, value_class)
 
 
 def after(name: str) -> dict[str, Any] | None:
