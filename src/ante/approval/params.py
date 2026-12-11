@@ -48,7 +48,10 @@ BudgetAmount = Annotated[Any, AfterValidator(_checked_amount)]
 
 
 class ApprovalParams(BaseModel):
-    """결재 매개변수 모델의 엄격한 기반 — 최상위의 모르는 키는 무시한다."""
+    """결재 매개변수 모델의 공통 기반 — 최상위의 모르는 키는 무시한다.
+
+    필드의 타입은 원값을 바꾸지 않고, 판정은 필드마다의 검사 함수가 한다.
+    """
 
     model_config = ConfigDict(
         strict=True,
@@ -82,10 +85,8 @@ def parse_budget_change(
     ``current``도 금액과 같은 판정으로 본다. 판정은 원값에 적용하고
     모델은 원값을 그대로 담는다.
     """
-    if not isinstance(params, Mapping):
-        raise AttributeError(f"{type(params).__name__!r} object has no attribute 'get'")
     try:
-        parsed = BudgetChangeParams.model_validate(params)
+        parsed = BudgetChangeParams.model_validate(dict(params))
     except ValidationError as exc:
         field = str(exc.errors()[0]["loc"][0])
         raise ValueError(_BUDGET_MESSAGES[field]) from None

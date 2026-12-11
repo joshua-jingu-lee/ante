@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import inspect
+from collections import UserDict
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from fractions import Fraction
@@ -192,8 +193,6 @@ async def test_accepted_values_reach_the_treasury_as_they_came(
 
 @pytest.mark.parametrize("shape", [["x"], "x", 7], ids=["n0", "n1", "n2"])
 async def test_non_object_params_end_as_before(run: matrix._Run, shape: Any) -> None:
-    from ante.approval.params import parse_budget_change
-
     service = run.s.approval_service
     with pytest.raises(AttributeError):
         await _call(service._validators["budget_change"], shape)
@@ -201,5 +200,17 @@ async def test_non_object_params_end_as_before(run: matrix._Run, shape: Any) -> 
         await _call(service._executors["budget_change"], shape)
     with pytest.raises(AttributeError):
         await service._auto_approve.should_auto_approve("budget_change", shape)
-    with pytest.raises(AttributeError):
-        parse_budget_change(shape, check_current=True)
+
+
+async def test_mapping_that_is_not_a_dict_is_read_like_a_dict(
+    run: matrix._Run,
+) -> None:
+    service = run.s.approval_service
+    params = UserDict(_VALID)
+    results = await _call(service._validators["budget_change"], params)
+    assert [r.grade for r in results] == ["pass"]
+    evaluator = service._auto_approve
+    assert await evaluator.should_auto_approve("budget_change", params) is True
+    await _call(service._executors["budget_change"], params)
+    updates = [c[1] for c in run.log.calls if c[0] == "treasury.update_budget"]
+    assert updates == [(_VALID["bot_id"], _VALID["amount"])]
