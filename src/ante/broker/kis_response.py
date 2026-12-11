@@ -61,10 +61,11 @@ def _amount_or_none(value: Any) -> float | None:
 
 
 def _amount_blank_zero(value: Any) -> float:
-    """null·빈 문자열은 0.0, 그 밖은 유한한 수로 읽히는 값(아니면 해석 오류)."""
+    """null·빈 문자열·JSON의 수 0은 0.0, 그 밖은 유한한 수(못 읽으면 해석 오류)."""
     if value is None or value == "":
         return 0.0
-    return _required_amount(value)
+    amount = _required_amount(value)
+    return 0.0 if amount == 0 and not isinstance(value, str) else amount
 
 
 def _text(value: Any, default: Any) -> Any:
