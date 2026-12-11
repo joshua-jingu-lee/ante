@@ -15,7 +15,7 @@
 | `price` | `float \| None` | `None` | limit/stop_limit 의 지정가. `order_type="market"` + `price=None` 은 "가격을 지정하지 않는 시장가 주문" 을 의미하며, 전략 작성자가 별도 limit hint 를 넣지 않아도 공식 지원된다. |
 | `stop_price` | `float \| None` | `None` | stop/stop_limit의 트리거 가격 |
 | `reason` | `str` | `""` | 시그널 생성 사유 (로깅/리포트용) |
-| `trading_session` | `str` | `"regular"` | `"regular"` \| `"extended"` — 거래 세션 구분. 지금은 정규 세션만 지원한다: 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문과 스탑 주문은 정규 세션으로 다뤄진다. |
+| `trading_session` | `str` | `"regular"` | `"regular"` \| `"extended"` — 거래 세션 구분. 지금은 정규 세션만 지원한다: 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문은 정규장의 주문 구분으로 나가고 스탑 주문은 정규 세션으로 등록된다. |
 
 **근거**:
 - `reason` 필드로 AI Agent가 생성한 전략의 판단 근거를 추적 가능
