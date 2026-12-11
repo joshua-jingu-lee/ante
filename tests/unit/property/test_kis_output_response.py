@@ -11,7 +11,7 @@
 - 접속키: 성공이거나 ``RuntimeError``다.
 - 토큰·접속키: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
-- 연속 조회: 예외는 ``TypeError``·``RecursionError``뿐이고 요청 수는 최대 쪽 수 이하다.
+- 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563) 요청 수는 최대 쪽 수 이하다.
 """
 
 from __future__ import annotations
@@ -206,7 +206,7 @@ def test_pagination_ends_in_the_closed_exception_set(
     run = _run(matrix.run_pages(pages))
     assert run.sends <= matrix.MAX_PAGES
     if run.exc is not None:
-        assert type(run.exc) in {TypeError, RecursionError}, repr(run.exc)
+        assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
 
 
 def test_generator_reaches_nested_values() -> None:
