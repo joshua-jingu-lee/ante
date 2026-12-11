@@ -183,6 +183,7 @@ class TestRepository:
         assert keys == [
             "params.py:account_id_of",
             "params.py:approval_account_id",
+            "params.py:parse_bot_create",
             "params.py:parse_bot_strategy",
             "params.py:parse_bot_target",
             "params.py:parse_budget_change",
