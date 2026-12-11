@@ -1,7 +1,7 @@
 {
   "README.md": 320,
   "account": 12592,
-  "api-gateway": 4354,
+  "api-gateway": 4366,
   "approval": 5630,
   "audit": 1287,
   "backtest": 2251,
@@ -21,7 +21,7 @@
   "notification": 3390,
   "report-store": 1038,
   "rule-engine": 7136,
-  "strategy": 8457,
+  "strategy": 8478,
   "trade": 8155,
   "treasury": 5773
 }
