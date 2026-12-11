@@ -134,18 +134,33 @@ class PerformanceMetrics:
     """봇/전략 성과 지표."""
 
     total_trades: int = 0
+    """체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다."""
     winning_trades: int = 0
     losing_trades: int = 0
     win_rate: float = 0.0
+    """`winning_trades / total_trades`(0.0에서 1.0의 비율). 매도가 없으면 0.0."""
     total_pnl: float = 0.0
+    """실현 손익(포지션 이력 행의 `pnl`)의 합."""
     total_commission: float = 0.0
     net_pnl: float = 0.0
+    """수수료를 거래마다 한 번 뺀
+    값(`total_pnl - (total_commission - 이력 행이 있는 매도의 수수료의 합)`). 이력
+    행이 있는 매도의 수수료는 그 `pnl`에 이미 빠져 있으므로 다시 빼지 않는다."""
     avg_profit: float = 0.0
+    """수익 매도만의 평균 수익. 수익 매도가 없으면 0.0."""
     avg_loss: float = 0.0
+    """손실 매도만의 평균 손실(양수). 손실 매도가 없으면 0.0."""
     profit_factor: float = 0.0
+    """총 수익 / 총 손실. 손실이 0이면 `inf`이고, 체결 거래가 없으면 기본값 0.0."""
     max_drawdown: float | None = 0.0
+    """실현 손익 곡선의 고점 대비 최대 하락의 비율(1.0이 100%, 시작 자본보다 크게
+    잃으면 1을 넘는다). 매도가 없으면 0.0이고, 그 밖에 시작 자본을 알 수 없으면
+    `None`."""
     max_drawdown_amount: float = 0.0
     sharpe_ratio: float | None = None
+    """샤프 비율 — 백테스트와 같은 정의(일간 수익률, `√252` 연환산, 무위험 이자율 0).
+    값을 내지 않는 경우는 성과 추적 스펙의 「샤프 비율」."""
     first_trade_at: datetime | None = None
     last_trade_at: datetime | None = None
     active_days: int = 0
+    """체결 거래(매수 포함)가 있는 KST 날짜의 수."""
