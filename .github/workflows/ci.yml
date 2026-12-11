@@ -60,6 +60,7 @@ jobs:
           python scripts/generate_error_codes.py --check
           python scripts/generate_config_defaults.py --check
           python scripts/generate_dataclass_fields.py --check
+          python scripts/generate_cli_execution.py --check
 
       - name: Prose budget check
         run: python scripts/check_prose_budget.py
