@@ -12,6 +12,10 @@
 봇 유형 다섯(정지, 재개, 삭제, 전략의 배정과 교체)은 봇 ID와 전략 ID의 변형으로 같은
 세 불변식을 보되, 할당 대신 봇 관리자의 변경 호출이 없음을 본다. 규칙 변경은 계좌와
 봇 ID와 규칙의 변형으로 같은 세 불변식을 보되, 규칙 엔진의 저장 호출이 없음을 본다.
+전략의 채택과 폐기는 전략 ID와 리포트 ID의 변형으로 (가)와 (다)를 보고, 제출로 저장된
+것의 승인이 실패하면 레지스트리와 저장소의 변경 호출이 없음을 본다. 행을 직접 넣은
+것은 ``executed`` 또는 ``execution_failed``로 끝나는 것만 본다(폐기의 실행기의 호출
+순서로 인한 반쯤 적용은 이 테스트의 범위 밖이다).
 """
 
 from __future__ import annotations
@@ -330,3 +334,98 @@ def test_rule_stored_request_is_executed_or_fails_without_half_applying(
     params: dict[str, Any],
 ) -> None:
     event(asyncio.run(_rule_approve_stored(params)))
+
+
+_STRATEGY_MUTATIONS = frozenset(
+    {
+        "strategy_registry.adopt_via_approval",
+        "strategy_registry.update_status",
+        "report_store.update_status",
+    }
+)
+_report_names = st.sampled_from(["r-1", "r-other-name", "r-missing"])
+_adopt_names = st.sampled_from(["s-registered", "s-adopted", "s-missing"])
+_retire_names = st.sampled_from(["s-adopted", "s-archived", "s-missing"])
+
+
+@st.composite
+def _strategy_params(draw: st.DrawFn) -> tuple[str, dict[str, Any]]:
+    approval_type = draw(st.sampled_from(changes.STRATEGY_TYPES))
+    names = _adopt_names if approval_type == "strategy_adopt" else _retire_names
+    fields: dict[str, Any] = {
+        "strategy_id": _mostly(draw, names, st.just(_ABSENT) | _values),
+        "report_id": _mostly(draw, _report_names, st.just(_ABSENT) | _values),
+        "reason": draw(st.just(_ABSENT) | _values),
+    }
+    return approval_type, {k: v for k, v in fields.items() if v is not _ABSENT}
+
+
+def _strategy_mutations(run: matrix._Run) -> list[Any]:
+    return [c for c in run.log.calls if c[0] in _STRATEGY_MUTATIONS]
+
+
+async def _strategy_finish(run: matrix._Run, request_id: str) -> str:
+    service = run.s.approval_service
+    stored = await service.get(request_id)
+    assert stored is not None
+    if stored.status == ApprovalStatus.PENDING:
+        await service.approve(request_id, "user-fake")
+        stored = await service.get(request_id)
+        assert stored is not None
+    actions = [h["action"] for h in stored.history]
+    if stored.status == ApprovalStatus.APPROVED:
+        assert actions[-1] == "executed"
+        return "executed"
+    assert stored.status == ApprovalStatus.EXECUTION_FAILED
+    assert actions[-1] == "execution_failed"
+    return "execution_failed"
+
+
+async def _strategy_submit_then_approve(
+    approval_type: str, params: dict[str, Any], auto: bool
+) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=auto)
+        try:
+            service = run.s.approval_service
+            try:
+                request = await service.create(
+                    approval_type, matrix.REQUESTER, "가짜 제목", params=params
+                )
+            except ApprovalValidationError:
+                assert await service.count() == 0
+                assert _strategy_mutations(run) == []
+                return "rejected"
+            outcome = await _strategy_finish(run, request.id)
+            if outcome == "execution_failed":
+                assert _strategy_mutations(run) == []
+            return outcome
+        finally:
+            await matrix._close(run)
+
+
+async def _strategy_approve_stored(approval_type: str, params: dict[str, Any]) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=False)
+        try:
+            cell = matrix.Cell("stored", approval_type, params, "approve", False)
+            await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+            return await _strategy_finish(run, matrix.FIXED_ID)
+        finally:
+            await matrix._close(run)
+
+
+@given(drawn=_strategy_params(), auto=st.booleans())
+def test_strategy_submit_is_stored_or_rejected_and_never_half_applied(
+    drawn: tuple[str, dict[str, Any]], auto: bool
+) -> None:
+    approval_type, params = drawn
+    event(asyncio.run(_strategy_submit_then_approve(approval_type, params, auto)))
+
+
+@given(drawn=_strategy_params())
+def test_strategy_stored_request_is_executed_or_fails(
+    drawn: tuple[str, dict[str, Any]],
+) -> None:
+    approval_type, params = drawn
+    event(asyncio.run(_strategy_approve_stored(approval_type, params)))
