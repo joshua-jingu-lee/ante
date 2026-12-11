@@ -1,8 +1,9 @@
 """KIS 신규 주문의 출력·연속 조회·토큰·접속키의 결과가 고정 자료와 칸마다 같다 (#3560).
 
 고정 자료(``tests/fixtures/kis_output_response_baseline.json``)는 고치기 전의 코드에서
-``tests.unit.kis_output_matrix``로 한 번 뽑았다. 어긋나는 칸은 코드를 고친다 —
-고정 자료를 다시 뽑지 않는다. 세션은 모두 가짜라 외부 주소에 닿지 않는다.
+``tests.unit.kis_output_matrix``로 한 번 뽑았다. #3563이 바꾼 연속 조회의 칸은
+``tests.unit.kis_query_changes``가 고른 칸만 뒤의 기대로 덮는다. 어긋나는 칸은 코드를
+고친다 — 고정 자료를 다시 뽑지 않는다. 세션은 모두 가짜라 외부 주소에 닿지 않는다.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 from tests.unit import kis_output_matrix as matrix
+from tests.unit import kis_query_changes as changes
 
 _CELLS = matrix.cells()
 
@@ -35,6 +37,19 @@ def test_table_size_and_kinds() -> None:
     assert {c.kind for c in _CELLS} == {"order", "page", "token", "approval"}
 
 
+def _expected(name: str, baseline: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    after = changes.page_after(name, baseline[name])
+    return baseline[name] if after is None else after
+
+
+def test_only_the_page_cells_change(_baseline: dict[str, dict[str, Any]]) -> None:
+    chosen = [n for n in _baseline if changes.page_after(n, _baseline[n]) is not None]
+    assert len(chosen) == 95
+    assert all(n.startswith("page_") for n in chosen)
+    for name in chosen:
+        assert changes.page_after(name, _baseline[name]) != _baseline[name], name
+
+
 @pytest.mark.parametrize("cell", _CELLS, ids=[c.name for c in _CELLS])
 async def test_cell_matches_the_fixture(
     cell: matrix.Cell,
@@ -44,7 +59,7 @@ async def test_cell_matches_the_fixture(
     result = await matrix.run_cell(
         cell, kis_stream_external_guard.original_get_approval_key
     )
-    assert result == _baseline[cell.name]
+    assert result == _expected(cell.name, _baseline)
 
 
 def test_write_refuses_to_overwrite_without_force(tmp_path: Path) -> None:
