@@ -149,8 +149,8 @@ async def env(tmp_path):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         for bot in list(manager._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(manager.stop_all(), timeout=5.0)
         with contextlib.suppress(TimeoutError):
@@ -268,10 +268,10 @@ async def _error_bot1(env: _Env) -> None:
     if env.manager.get_bot("bot1").status != BotStatus.RUNNING:
         await env.manager.start_bot("bot1")
     bot = env.manager.get_bot("bot1")
-    assert bot._task is not None
-    bot._task.cancel()
+    assert bot._run.task is not None
+    bot._run.task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
-        await bot._task
+        await bot._run.task
     _transition_status(bot, BotStatus.ERROR)
     bot.error_message = "boom"
     env.manager._restart_counts["bot1"] = 2

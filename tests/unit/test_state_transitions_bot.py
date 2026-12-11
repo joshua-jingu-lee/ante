@@ -206,7 +206,9 @@ async def db(tmp_path: Path) -> AsyncIterator[Database]:
 
 async def _drain(bots: list[Bot], tasks: list[asyncio.Task[None]]) -> None:
     pending = [t for t in tasks if not t.done()]
-    pending += [b._task for b in bots if b._task is not None and not b._task.done()]
+    pending += [
+        b._run.task for b in bots if b._run.task is not None and not b._run.task.done()
+    ]
     pending += [
         t
         for t in asyncio.all_tasks()
@@ -234,7 +236,7 @@ async def manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]
     yield m
     tasks = [*m._restart_tasks.values(), *m._restart_reset_tasks.values()]
     await _drain(created, tasks)
-    assert all(b._task is None or b._task.done() for b in created)
+    assert all(b._run.task is None or b._run.task.done() for b in created)
 
 
 async def _create(
@@ -255,8 +257,8 @@ async def _create(
 
 
 async def _wait_loop(bot: Bot) -> None:
-    assert bot._task is not None
-    await asyncio.wait_for(bot._task, timeout=5.0)
+    assert bot._run.task is not None
+    await asyncio.wait_for(bot._run.task, timeout=5.0)
 
 
 async def _enter(manager: BotManager, ctx: StrategyContext, prior: str) -> Bot:
@@ -279,7 +281,7 @@ async def _enter(manager: BotManager, ctx: StrategyContext, prior: str) -> Bot:
     if prior == "stopping":
         bot = await _create(manager, ctx)
         await manager.start_bot(BOT_ID)
-        assert bot._task is not None and not bot._task.done()
+        assert bot._run.task is not None and not bot._run.task.done()
         assert bot.strategy is not None
         bot.status = BotStatus.STOPPING
         return bot
@@ -338,7 +340,7 @@ async def test_resume_bot_rejects(manager, ctx, events, prior, message):
 async def test_resume_bot_rejects_stopping(manager, ctx, events):
     bot = await _enter(manager, ctx, "stopping")
     strategy = bot.strategy
-    generation = bot._generation
+    generation = bot._run.number
     before = list(events)
     with pytest.raises(BotError) as exc:
         await manager.resume_bot(BOT_ID)
@@ -347,14 +349,14 @@ async def test_resume_bot_rejects_stopping(manager, ctx, events):
     assert str(exc.value) == "재개할 수 없는 상태입니다: bot-2699 (현재: stopping)"
     assert bot.status.value == "stopping"
     assert bot.strategy is strategy
-    assert bot._generation == generation
+    assert bot._run.number == generation
     assert events == before
 
 
 async def test_start_bot_rejects_stopping(manager, ctx, events):
     bot = await _enter(manager, ctx, "stopping")
     strategy = bot.strategy
-    generation = bot._generation
+    generation = bot._run.number
     before = list(events)
     with pytest.raises(BotStateConflict) as exc:
         await manager.start_bot(BOT_ID)
@@ -363,7 +365,7 @@ async def test_start_bot_rejects_stopping(manager, ctx, events):
     assert str(exc.value) == "봇 상태를 바꿀 수 없습니다: bot-2699 (stopping → running)"
     assert bot.status.value == "stopping"
     assert bot.strategy is strategy
-    assert bot._generation == generation
+    assert bot._run.number == generation
     assert events == before
 
 
@@ -401,14 +403,14 @@ async def test_bot_stop_is_a_no_op(manager, ctx, events, prior):
 async def test_restart_after_cooldown_does_not_start(manager, ctx, events, prior):
     bot = await _enter(manager, ctx, prior)
     strategy = bot.strategy
-    generation = bot._generation
+    generation = bot._run.number
     before = list(events)
 
     await manager._restart_after_cooldown(BOT_ID)
 
     assert bot.status.value == prior
     assert bot.strategy is strategy
-    assert bot._generation == generation
+    assert bot._run.number == generation
     assert events == before
 
 
@@ -417,7 +419,7 @@ async def test_restart_after_cooldown_skips_bot_deleted_while_waiting(
 ):
     bot = await _enter(manager, ctx, "error")
     strategy = bot.strategy
-    generation = bot._generation
+    generation = bot._run.number
 
     async def delete_while_waiting(seconds: float) -> None:
         await manager.delete_bot(BOT_ID)
@@ -429,19 +431,19 @@ async def test_restart_after_cooldown_skips_bot_deleted_while_waiting(
 
     assert bot.status.value == "deleted"
     assert bot.strategy is strategy
-    assert bot._generation == generation
+    assert bot._run.number == generation
     assert events == before
 
 
 async def test_restart_after_cooldown_starts_error_bot(manager, ctx, events):
     bot = await _enter(manager, ctx, "error")
-    generation = bot._generation
+    generation = bot._run.number
     before = list(events)
 
     await manager._restart_after_cooldown(BOT_ID)
 
     assert bot.status.value == "running"
-    assert bot._generation == generation + 1
+    assert bot._run.number == generation + 1
     assert events[len(before) :][:1] == ["BotStartedEvent"]
 
 
@@ -516,13 +518,13 @@ async def _register_other(db: Database, tmp_path: Path) -> str:
 async def test_assign_strategy_on_running_restarts(manager, ctx, events, db, tmp_path):
     other = await _register_other(db, tmp_path)
     bot = await _enter(manager, ctx, "running")
-    generation = bot._generation
+    generation = bot._run.number
     before = len(events)
 
     assert await manager.assign_strategy(BOT_ID, other) is None
 
     assert bot.status.value == "running"
-    assert bot._generation == generation + 1
+    assert bot._run.number == generation + 1
     assert events[before:] == ["BotStoppedEvent", "BotStartedEvent"]
     assert await _db_status(db) == "created"
 
@@ -603,10 +605,10 @@ async def test_consecutive_timeouts_move_to_error(eventbus, ctx, loop_events):
 async def test_consecutive_signal_overflow_moves_to_stopped(eventbus, ctx, loop_events):
     bot = _bot(eventbus, ctx, _Overflow, max_signals_per_step=1)
     await bot.start()
-    assert bot._task is not None
-    await asyncio.wait({bot._task}, timeout=5.0)
+    assert bot._run.task is not None
+    await asyncio.wait({bot._run.task}, timeout=5.0)
 
-    assert bot._task.done()
+    assert bot._run.task.done()
     assert bot.status.value == "stopped"
     assert bot.strategy is not None
     assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
@@ -632,10 +634,10 @@ async def test_failing_self_stop_moves_to_stopped(eventbus, ctx, loop_events, ca
     eventbus.subscribe(BotErrorEvent, record_status)
     with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
         await bot.start()
-        assert bot._task is not None
-        await asyncio.wait({bot._task}, timeout=5.0)
+        assert bot._run.task is not None
+        await asyncio.wait({bot._run.task}, timeout=5.0)
 
-    assert bot._task.done()
+    assert bot._run.task.done()
     assert bot.status.value == "stopped"
     assert bot.stopped_at is not None
     assert bot.error_message is None

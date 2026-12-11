@@ -316,8 +316,8 @@ async def rig(db: Database, tmp_path: Path, request: pytest.FixtureRequest):
         r.broker.gate.set()
     await _drain_cleanups(r)
     for bot in list(r.manager._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(r.manager.stop_all(), timeout=5.0)
     except TimeoutError:
@@ -482,7 +482,7 @@ async def test_self_stop_completes_broker_cancel(rig: Rig) -> None:
     await rig.register_stop()
 
     await rig.manager.start_bot(BOT)
-    task = bot._task
+    task = bot._run.task
     assert task is not None
     await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
 
@@ -1668,7 +1668,7 @@ async def test_failed_stop_does_not_report_stale_expirations(
     bot = await _running(rig)
     await rig.register_stop(BOT)
     stale = SimpleNamespace(symbol="000660", side="sell", stop_price=1.0)
-    rig.manager._last_cleanup[(BOT, bot._generation)] = StopCleanup(
+    rig.manager._last_cleanup[(BOT, bot._run.number)] = StopCleanup(
         stop_orders=(stale,)  # type: ignore[arg-type]
     )
 
@@ -1976,8 +1976,8 @@ async def test_start_while_stopping_is_rejected(rig: Rig, path: str) -> None:
     bot = await _running(rig, HoldsStop, step_timeout_seconds=120)
     await asyncio.wait_for(HoldsStop.entered.wait(), timeout=5.0)
     strategy = bot.strategy
-    generation = bot._generation
-    task = bot._task
+    generation = bot._run.number
+    task = bot._run.task
     started = len(rig.events("started"))
 
     stopping = asyncio.create_task(rig.manager.stop_bot(BOT))
@@ -1991,24 +1991,24 @@ async def test_start_while_stopping_is_rejected(rig: Rig, path: str) -> None:
     assert str(exc.value) == "봇 상태를 바꿀 수 없습니다: bot-a (stopping → running)"
     assert bot.status == BotStatus.STOPPING
     assert bot.strategy is strategy
-    assert bot._generation == generation
-    assert bot._orders_closed is True
-    assert bot._task is task
+    assert bot._run.number == generation
+    assert bot._run.orders_closed is True
+    assert bot._run.task is task
     assert len(rig.events("started")) == started
     assert not stopping.done()
 
     HoldsStop.release.set()
     await asyncio.wait_for(stopping, timeout=5.0)
     assert bot.status == BotStatus.STOPPED
-    assert bot._task is not None and bot._task.done()
-    assert bot._orders_closed is True
+    assert bot._run.task is not None and bot._run.task.done()
+    assert bot._run.orders_closed is True
     assert rig.events("request") == []
 
     HoldsStop.entered = asyncio.Event()
     await asyncio.wait_for(rig.manager.start_bot(BOT), timeout=5.0)
     assert bot.status == BotStatus.RUNNING
-    assert bot._generation == generation + 1
-    assert bot._orders_closed is False
+    assert bot._run.number == generation + 1
+    assert bot._run.orders_closed is False
     assert len(rig.events("started")) == started + 1
     await asyncio.wait_for(HoldsStop.entered.wait(), timeout=5.0)
 
@@ -2308,7 +2308,7 @@ async def test_delete_proceeds_after_stop_wait_limit(
     assert "0.05" in warnings[0]
     SlowCancel.release.set()
     await asyncio.wait_for(stop, timeout=5.0)
-    assert bot._task is not None and bot._task.done()
+    assert bot._run.task is not None and bot._run.task.done()
     assert rig.broker.calls == ["bk-ord-1"]
 
 
