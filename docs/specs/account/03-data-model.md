@@ -103,7 +103,7 @@
 
 - `BROKER_PRESETS["test"].market_order_reserve_buffer_rate`: #1333: 결정적 거동.
 - `BROKER_PRESETS["kis-domestic"].market_order_reserve_buffer_rate`: #1333: 0.5%.
-- `BROKER_PRESETS["mock"].required_credentials`: 가상 전용 (#2541)
+- `BROKER_PRESETS["mock"].required_credentials`: 가상 전용
 - `BROKER_PRESETS`: kis-overseas 프리셋은 1.0 BROKER_REGISTRY 가 미지원이므로 본 1.0 stage 에서는 정의하지 않는다 (#1333). 1.1 KISOverseasAdapter 도입 시 함께 추가하며, ``market_order_reserve_buffer_rate`` 는 그때 시장 사례에 맞춰 결정한다. legacy DB 의 ``broker_type='kis-overseas'`` row 는 ``accounts.market_order_reserve_buffer_rate`` DDL default(0.005) 를 그대로 유지한다.
 
 | broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials |
@@ -128,7 +128,7 @@
 `BROKER_PRESETS`, 이 `_BROKER_REGISTRY`, CLI의 `--broker-type` 검증에 쓰는
 `ante.broker.registry.BROKER_REGISTRY`([broker-adapter/05-broker-registry.md](../broker-adapter/05-broker-registry.md))
 세 곳의 keys 가 일치해야 신규 계좌 생성이 preset 기본값과 어댑터 클래스를 동시에
-찾는다. 세 곳 모두 `{"test", "kis-domestic", "mock"}` 만 노출한다 (#1333, #2541).
+찾는다. 세 곳 모두 `{"test", "kis-domestic", "mock"}` 만 노출한다.
 `mock`과 `test`는 가상 전용이다. `(mock, live)`와 `(test, live)` 조합은 계좌 생성과 어댑터 조립에서
 `InvalidBrokerTypeError`로 거부한다([broker-adapter/12-test-broker-adapter.md](../broker-adapter/12-test-broker-adapter.md#가상-전용)).
 

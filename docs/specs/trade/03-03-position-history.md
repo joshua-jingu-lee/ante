@@ -12,7 +12,7 @@
 > 와 원자적으로 묶여 crash-safe exactly-once를 보장한다. 상세:
 > [03-08-fill-recovery.md](03-08-fill-recovery.md).
 > 인메모리 포지션 캐시는 커밋된 DB의 미러다 — fill 경로에서는 FillApplier 트랜잭션이
-> 예외 없이 COMMIT된 뒤에만 반영되고, 롤백되면 캐시는 바뀌지 않는다(#2819).
+> 예외 없이 COMMIT된 뒤에만 반영되고, 롤백되면 캐시는 바뀌지 않는다.
 
 #### PositionSnapshot 필드
 

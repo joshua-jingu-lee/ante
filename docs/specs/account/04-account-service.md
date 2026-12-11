@@ -97,7 +97,7 @@ IPC 서버(`_dispatch`)는 `ipc_error_payload` → `error_spec_for_exception`으
 
 #### CLI / 다중 active runtime 정책
 
-CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_no_active_runtime` guard(PID alive + IPC socket exists)로 서버 실행 여부를 먼저 확인하고, runtime이 살아 있으면 서비스 메서드를 호출하지 않는다(#1139). service-layer 가드는 그 1차 가드를 우회한 비정상 경로(예: 직접 코드 호출, 테스트 monkeypatch, 또는 향후 도입될 IPC `account.create/update`/등 핸들러)의 defense-in-depth 역할이다. 1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며, `config_dir`은 데이터/설정 프로필 경계지 동시 namespace가 아니다.
+CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_no_active_runtime` guard(PID alive + IPC socket exists)로 서버 실행 여부를 먼저 확인하고, runtime이 살아 있으면 서비스 메서드를 호출하지 않는다. service-layer 가드는 그 1차 가드를 우회한 비정상 경로(예: 직접 코드 호출, 테스트 monkeypatch, 또는 향후 도입될 IPC `account.create/update`/등 핸들러)의 defense-in-depth 역할이다. 1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며, `config_dir`은 데이터/설정 프로필 경계지 동시 namespace가 아니다.
 
 ### 에러 클래스
 

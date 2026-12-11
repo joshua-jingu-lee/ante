@@ -29,8 +29,8 @@ ante broker order-history --account <account_id> [--from <YYYY-MM-DD>] [--to <YY
 ante broker reconcile --account <account_id> [--fix]
 ```
 
-`order-history`는 `BrokerAdapter.get_order_history()`를 노출하는 read-only 표면이다
-(#2412). 반환 row는 어댑터가 정규화한 8키(`order_id`/`symbol`/`side`/`quantity`/
+`order-history`는 `BrokerAdapter.get_order_history()`를 노출하는 read-only 표면이다.
+반환 row는 어댑터가 정규화한 8키(`order_id`/`symbol`/`side`/`quantity`/
 `filled_quantity`/`price`/`status`/`timestamp`)이며 증권사 원시 응답 필드는 어댑터
 경계를 넘지 않는다. `--from`/`--to`는 공개 표면 어휘인 ISO `YYYY-MM-DD`로 받고,
 어댑터가 요구하는 압축 `YYYYMMDD`로의 변환은 어댑터 호출 직전 **모든 경로**(런타임

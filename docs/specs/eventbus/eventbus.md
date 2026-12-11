@@ -262,7 +262,7 @@ canonical DB 상태를 남긴 뒤 서버 재시작 시 반영된다.
 `EventBus.publish`는 fire-and-forget(인메모리, 핸들러 예외 swallow)이라 발행 직후
 crash하면 이벤트가 유실된다. 체결(`OrderFilledEvent`)은 Treasury 정산·전략
 `on_fill`·notification 등 다운스트림 효과가 있어, FillApplier 경로의 발행을
-**transactional outbox**로 durable하게 만든다(#1949).
+**transactional outbox**로 durable하게 만든다.
 
 - **원자 기록**: `FillApplier`는 체결 적용 `Database.transaction()` 안에서
   `OrderFilledEvent` payload를 `fill_outbox` 테이블에 함께 커밋한다(recorded

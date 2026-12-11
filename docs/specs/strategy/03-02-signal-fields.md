@@ -12,7 +12,7 @@
 | `side` | `str` | (필수) | `"buy"` \| `"sell"` |
 | `quantity` | `float` | (필수) | 수량 |
 | `order_type` | `str` | `"market"` | `"market"` \| `"limit"` \| `"stop"` \| `"stop_limit"` |
-| `price` | `float \| None` | `None` | limit/stop_limit 의 지정가. `order_type="market"` + `price=None` 은 "가격을 지정하지 않는 시장가 주문" 을 의미하며, 전략 작성자가 별도 limit hint 를 넣지 않아도 공식 지원된다 (#1333). |
+| `price` | `float \| None` | `None` | limit/stop_limit 의 지정가. `order_type="market"` + `price=None` 은 "가격을 지정하지 않는 시장가 주문" 을 의미하며, 전략 작성자가 별도 limit hint 를 넣지 않아도 공식 지원된다. |
 | `stop_price` | `float \| None` | `None` | stop/stop_limit의 트리거 가격 |
 | `reason` | `str` | `""` | 시그널 생성 사유 (로깅/리포트용) |
 | `trading_session` | `str` | `"regular"` | `"regular"` \| `"extended"` — 거래 세션 구분 |

@@ -244,7 +244,7 @@ strategy.on_stop()
 | 모듈 | 영향 | 조치 |
 |------|------|------|
 | **ReportDraftGenerator** | 자동 호환 — `detail = dict(result_data)` 로 전체 복사하므로 config/datasets 자동 포함 | 수정 불필요 |
-| **BacktestRunner** (subprocess) | `run_backtest()` 는 `result.to_dict()` superset envelope(+ 런타임 `result_path`/`strategy_name`/`strategy_version`)를 emit한다. config/datasets 는 to_dict 키로 그대로 포함. `output_path` 파일 아티팩트는 to_dict 그대로 유지 (#2001) | 수정 불필요 |
+| **BacktestRunner** (subprocess) | `run_backtest()` 는 `result.to_dict()` superset envelope(+ 런타임 `result_path`/`strategy_name`/`strategy_version`)를 emit한다. config/datasets 는 to_dict 키로 그대로 포함. `output_path` 파일 아티팩트는 to_dict 그대로 유지 | 수정 불필요 |
 | **BacktestRunStore** | params_json에 입력 config만 저장 중 | 선택: resolved config 저장으로 개선 가능 |
 | **CLI** (`backtest run`) | `run_subprocess()` 의 envelope dict 를 소비 — to_dict 키 유지 + 런타임 `result_path`/`strategy_name`/`strategy_version` 직접 사용. `_save_backtest_run` 은 combined `strategy` 를 split 파싱하지 않는다 (#2001) | 선택: 결과 출력에 config 요약 추가 |
 | **to_dict() 소비자** | 기존 필드 불변, 추가 키만 — **backward compatible** | 기존 코드 수정 불필요 |
@@ -265,8 +265,8 @@ strategy.on_stop()
 | `get_open_orders() → list[dict]` | 미체결 주문 (백테스트에서는 항상 빈 리스트) |
 | `cancel_order(order_id, reason) → None` | 주문 취소 (백테스트에서는 무시) |
 | `modify_order(order_id, quantity, price, reason) → None` | 주문 정정 (백테스트에서는 noop). 라이브는 **v1=price-only 지원(#2391)** — `open` 주문 가격 정정 시 Gateway가 broker 위임 후 `modified` 통보. 수량 변경·예산증가 buy·부분체결/터미널 등은 fail-closed 거부(고급=#2393) |
-| `load_file(path) → bytes` | 전략 전용 파일 읽기 (바이너리). 라이브와 동일하게 `strategies/` 하위만 허용하고 절대경로/탈출/symlink escape는 `StrategyFileAccessError`로 거부 (#2083) |
-| `load_text(path, encoding="utf-8") → str` | 전략 전용 파일 읽기 (텍스트). `load_file` 위임 후 디코딩 (#2083) |
+| `load_file(path) → bytes` | 전략 전용 파일 읽기 (바이너리). 라이브와 동일하게 `strategies/` 하위만 허용하고 절대경로/탈출/symlink escape는 `StrategyFileAccessError`로 거부 |
+| `load_text(path, encoding="utf-8") → str` | 전략 전용 파일 읽기 (텍스트). `load_file` 위임 후 디코딩 |
 | `log(message, level) → None` | 전략 로그 출력 |
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
