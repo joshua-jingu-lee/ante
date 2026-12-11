@@ -19,8 +19,7 @@ pandas-ta가 ``**kwargs``로 흡수해 조용히 무시(silent-drop)했다. 본 
 (c) 가드 동작 — ``compute(..., timeperiod=...)`` 등 블랙리스트 키 전달 시
     정정 키 힌트를 담은 ``ValueError``가 발생함을 단언.
 
-기존 ``helpers.py``의 ``_DOCS_ROW_RE``는 CLI command 행(``| `ante ...```)
-전용이라 지표 표 파싱에 재사용할 수 없어 신규 파서를 둔다.
+지표 표는 이 모듈 전용의 파서로 읽는다.
 """
 
 from __future__ import annotations
