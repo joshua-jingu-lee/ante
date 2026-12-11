@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
 
 logger = logging.getLogger(__name__)
+
+cb_exempt: ContextVar[bool] = ContextVar("cb_exempt", default=False)
 
 
 class CircuitState(StrEnum):

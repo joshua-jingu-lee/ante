@@ -7,7 +7,9 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from ante.broker.circuit_breaker import cb_exempt
 from ante.core.price import is_valid_price
+from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
     from ante.broker.kis_stream import KISStreamClient
@@ -67,6 +69,8 @@ class StreamIntegration:
         self._event_sync_tasks: set[asyncio.Task[None]] = set()
         self._fallback_active = False
         self._invalid_price_warned = False
+        self._outage_notified = False
+        self._inflight_updates: set[asyncio.Task[None]] = set()
 
     @property
     def is_stream_connected(self) -> bool:
@@ -144,6 +148,8 @@ class StreamIntegration:
         self._unsubscribe_handlers()
 
         await self._stop_fallback()
+        if self._inflight_updates:
+            await asyncio.gather(*list(self._inflight_updates), return_exceptions=True)
 
         if self._sync_task and not self._sync_task.done():
             self._sync_task.cancel()
@@ -272,6 +278,7 @@ class StreamIntegration:
         event_account_id = getattr(event, "account_id", "")
         if event_account_id != self._account_id:
             return
+        self._outage_notified = False
         was_active = self._fallback_active
         await self._stop_fallback()
         if was_active:
@@ -304,6 +311,29 @@ class StreamIntegration:
                 "재연결까지 스탑 주문 시세 없음 (account=%s)",
                 self._account_id,
             )
+        await self._notify_outage()
+
+    async def _notify_outage(self) -> None:
+        """끊김의 한 구간에 한 번 「실시간 시세 끊김」 알림을 낸다."""
+        if self._outage_notified:
+            return
+        self._outage_notified = True
+        lead = f"계좌 {self._account_id}의 실시간 시세 연결이 끊겼습니다."
+        if self._gateway is None:
+            impact = "다시 연결될 때까지 이 계좌의 스탑 주문은 발동하지 않습니다."
+        else:
+            impact = (
+                "다시 연결될 때까지, 오늘 거래가 확인된 세션에서는 REST 조회로 "
+                "스탑 주문의 가격을 확인합니다."
+            )
+        await self._eventbus.publish(
+            NotificationEvent(
+                level="warning",
+                title="실시간 시세 끊김",
+                message=f"{lead} {impact}",
+                category="system",
+            )
+        )
 
     async def _start_fallback(self) -> None:
         """REST 폴링 폴백 시작."""
@@ -336,26 +366,23 @@ class StreamIntegration:
         gateway = self._gateway
         while self._fallback_active and self._running:
             try:
-                symbols = self._get_monitored_symbols()
+                symbols = self._fallback_symbols()
                 for symbol in symbols:
                     if not self._fallback_active or not self._running:
                         return
                     try:
-                        price = await gateway.get_current_price(
-                            symbol, account_id=self._account_id
-                        )
+                        token = cb_exempt.set(True)
+                        try:
+                            price = await gateway.get_current_price(
+                                symbol, account_id=self._account_id
+                            )
+                        finally:
+                            cb_exempt.reset(token)
                         if not self._usable_price(symbol, price):
                             continue
                         cache_key = f"{self._account_id}:price:{symbol}"
                         self._cache.set(cache_key, price, ttl=5)
-
-                        if self._stop_order_manager:
-                            await self._stop_order_manager.on_price_update(
-                                symbol,
-                                price,
-                                account_id=self._account_id,
-                                is_exchange_tick=False,
-                            )
+                        await self._shielded_update(symbol, price)
                     except Exception:
                         logger.warning(
                             "REST 폴링 실패: %s (account=%s)",
@@ -372,6 +399,30 @@ class StreamIntegration:
                     "REST 폴링 폴백 루프 오류 (account=%s)", self._account_id
                 )
                 await asyncio.sleep(self._fallback_poll_interval)
+
+    def _fallback_symbols(self) -> set[str]:
+        """폴링의 대상: 지금 세션 안이고 오늘 확인된 세션의 자기 계좌 스탑의 종목."""
+        if self._stop_order_manager is None:
+            return set()
+        return self._stop_order_manager.fallback_poll_symbols(self._account_id)
+
+    async def _shielded_update(self, symbol: str, price: float) -> None:
+        """폴링의 가격을 스탑 주문에 넘기는 호출을 취소에서 지킨다."""
+        if self._stop_order_manager is None:
+            return
+        inner = asyncio.ensure_future(
+            self._stop_order_manager.on_price_update(
+                symbol, price, account_id=self._account_id, is_exchange_tick=False
+            )
+        )
+        self._inflight_updates.add(inner)
+        try:
+            await asyncio.shield(inner)
+        finally:
+            if inner.done():
+                self._inflight_updates.discard(inner)
+            else:
+                inner.add_done_callback(self._inflight_updates.discard)
 
     async def _on_bot_changed(self, event: object) -> None:
         """봇 시작/종료 시 종목 구독 즉시 동기화."""

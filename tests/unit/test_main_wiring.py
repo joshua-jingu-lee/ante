@@ -92,11 +92,14 @@ class _FakeBroker:
     """BrokerAdapter 더블. 연결·주문·해제를 기록한다."""
 
     websocket_url: str | None = None
+    paper_default: bool | None = True
+    quote = 100.0
 
     def __init__(self, account_id: str, factory: _BrokerFactory) -> None:
         self.account_id = account_id
         self.account_no = "1234567890"
-        self.is_paper = True
+        if type(self).paper_default is not None:
+            self.is_paper = type(self).paper_default
         self._factory = factory
         self.placed: list[dict[str, Any]] = []
         self.disconnected = False
@@ -125,7 +128,7 @@ class _FakeBroker:
         return []
 
     async def get_current_price(self, symbol: str) -> float:
-        return 100.0
+        return type(self).quote
 
     async def place_order(self, *args: Any, **kwargs: Any) -> str:
         self.placed.append({"args": args, **kwargs})
@@ -2115,6 +2118,92 @@ async def test_repeated_stream_failures_leave_no_handler_and_success_leaves_one(
         StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="test")
     )
     assert integration.is_fallback_active is False
+
+
+def _outage_notes(notes: list[NotificationEvent]) -> list[NotificationEvent]:
+    return [n for n in notes if n.title == "실시간 시세 끊김"]
+
+
+async def test_live_account_stream_polls_while_disconnected_and_triggers_stop(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """실전 계좌의 연동은 게이트웨이를 받아, 끊긴 동안 폴링의 가격으로 오늘 확인된
+    세션의 매도 스탑을 발동하고 끊김을 한 번 알린다."""
+    monkeypatch.setattr(_FakeBroker, "paper_default", False)
+    notes: list[NotificationEvent] = []
+    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
+    s = asm.s
+    integration = s.stream_integrations["live-a"]
+    assert integration._gateway is s.api_gateway
+    cap = _capture(s, StopOrderTriggeredEvent)
+    await s.eventbus.publish(_approved_stop_sell("live-a"))
+    await integration._stream.tick("000660", 50.0)
+    assert cap.of(StopOrderTriggeredEvent) == []
+    monkeypatch.setattr(_FakeBroker, "quote", 90.0)
+
+    for _ in range(2):
+        await s.eventbus.publish(
+            StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="t")
+        )
+
+    assert await _became(lambda: bool(cap.of(StopOrderTriggeredEvent)))
+    assert [e.account_id for e in cap.of(StopOrderTriggeredEvent)] == ["live-a"]
+    assert len(_outage_notes(notes)) == 1
+
+
+async def test_live_account_stream_rebuilt_by_retry_gets_gateway(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """재시도가 세운 실전 계좌의 연동도 게이트웨이를 받는다."""
+    monkeypatch.setattr(_FakeBroker, "paper_default", False)
+    retry_stream.fail = True
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    assert s.stream_integrations == {}
+    retry_stream.fail = False
+
+    assert await _became(lambda: "live-a" in s.stream_integrations)
+    assert s.stream_integrations["live-a"]._gateway is s.api_gateway
+
+
+async def test_adapter_without_paper_flag_gets_no_gateway(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``is_paper`` 를 내지 않는 어댑터의 연동은 게이트웨이를 받지 않는다."""
+    monkeypatch.setattr(_FakeBroker, "paper_default", None)
+    asm = await assemble([_kis_account("live-a")])
+    broker = asm.brokers["live-a"].built[-1]
+    assert not hasattr(broker, "is_paper")
+
+    assert asm.s.stream_integrations["live-a"]._gateway is None
+
+
+async def test_paper_account_stream_alerts_disconnect_once_without_polling(
+    assemble: AssembleFn, retry_stream: type[_RetryStreamClient]
+) -> None:
+    """모의 계좌의 연동은 게이트웨이를 받지 않고, 끊김을 알림으로 한 번 알린다."""
+    notes: list[NotificationEvent] = []
+    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
+    s = asm.s
+    integration = s.stream_integrations["live-a"]
+    assert integration._gateway is None
+
+    for _ in range(2):
+        await s.eventbus.publish(
+            StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="t")
+        )
+
+    assert integration.is_fallback_active is False
+    outages = _outage_notes(notes)
+    assert len(outages) == 1
+    assert outages[0].level == "warning"
+    assert "스탑 주문은 발동하지 않습니다" in outages[0].message
 
 
 async def test_shutdown_ends_stream_retry_before_stopping_integrations(
