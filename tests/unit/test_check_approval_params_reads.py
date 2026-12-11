@@ -165,6 +165,19 @@ class TestRepository:
         ):
             assert key not in measured
 
+    def test_strategy_and_rule_readers_have_no_key(self) -> None:
+        measured = checker.measure(REPO_ROOT)
+        for key in (
+            "handlers.py:_exec_strategy_adopt",
+            "handlers.py:_exec_strategy_retire",
+            "handlers.py:_validate_strategy_adopt",
+            "handlers.py:_validate_strategy_retire",
+            "handlers.py:_exec_rule_change",
+            "handlers.py:_rule_change_target",
+            "handlers.py:_validate_rule_change",
+        ):
+            assert key not in measured
+
     def test_params_keys_are_the_parse_entry_points(self) -> None:
         keys = [k for k in checker.measure(REPO_ROOT) if k.startswith("params.py:")]
         assert keys == [
@@ -173,4 +186,5 @@ class TestRepository:
             "params.py:parse_bot_strategy",
             "params.py:parse_bot_target",
             "params.py:parse_budget_change",
+            "params.py:parse_strategy_ref",
         ]

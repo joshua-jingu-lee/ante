@@ -1,9 +1,11 @@
-"""예산 변경과 봇 유형 결재 매개변수의 표 테스트 (#3547, #3575).
+"""예산 변경·봇 유형·전략·규칙 변경의 결재 매개변수의 표 테스트 (#3547, #3575, #3579).
 
 검증기·실행기·전결 평가기가 같은 ``BudgetChangeParams``를 parse하는지, 그리고
 #3530·#3531의 브랜치 리뷰가 만든 비교 표(검증기와 실행기가 같은 형식 판정을 쓰는가)를
 고정 칸으로 남긴다. 봇 유형 다섯은 검증기와 실행기가 같은 모델을 parse하고 봇
-관리자에 원값을 넘기는지 본다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
+관리자에 원값을 넘기는지 본다. 전략의 채택과 폐기와 규칙 변경도 같은 모델을 읽고
+원값을 레지스트리와 저장소와 규칙 엔진에 넘기는지 본다. 의존성은 모두 가짜이고 DB는
+임시 디렉터리에 있다.
 """
 
 from __future__ import annotations
@@ -396,7 +398,12 @@ _NOT_OBJECTS: list[Any] = [["x"], "x", 7, UserDict({"k": 1})]
 _EMPTY_VALUES: list[Any] = [None, [], "", 0, False]
 _NOT_OBJECT_IDS = [f"n{i}" for i in range(len(_NOT_OBJECTS))]
 _EMPTY_IDS = [f"e{i}" for i in range(len(_EMPTY_VALUES))]
-_READING_EXECUTORS = ("budget_change", "rule_change", *changes.BOT_KEYS)
+_READING_EXECUTORS = (
+    "budget_change",
+    "rule_change",
+    *changes.BOT_KEYS,
+    *changes.STRATEGY_TYPES,
+)
 
 
 async def _fresh_create(tmp: Path, approval_type: str, params: Any) -> Any:
@@ -635,3 +642,248 @@ async def test_account_values_reach_the_lookups_as_they_came(
     lookups = [c[1] for c in run.log.calls if c[0] == "account_service.get"]
     assert len(lookups) == 1
     assert lookups[0][0] is account
+
+
+_STRATEGY_TYPES = changes.STRATEGY_TYPES
+_STRATEGY_KEYS = ("strategy_id", "report_id")
+
+
+def _count_model_parses(monkeypatch: pytest.MonkeyPatch, model_name: str) -> list[Any]:
+    from ante.approval import params as params_module
+
+    model = getattr(params_module, model_name)
+    seen: list[Any] = []
+    original = model.model_validate
+
+    def _counting(obj: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(obj)
+        return original(obj, *args, **kwargs)
+
+    monkeypatch.setattr(model, "model_validate", _counting)
+    return seen
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+async def test_strategy_validator_and_executor_parse_the_same_model(
+    run: matrix._Run, monkeypatch: pytest.MonkeyPatch, approval_type: str
+) -> None:
+    parses = _count_model_parses(monkeypatch, "StrategyRefParams")
+    service = run.s.approval_service
+    valid = dict(matrix.VALID[approval_type])
+    results = await _call(service._validators[approval_type], dict(valid))
+    assert [r.grade for r in results] == ["pass"]
+    validated = list(parses)
+    await _call(service._executors[approval_type], dict(valid))
+    executed = parses[len(validated) :]
+    assert validated == [valid]
+    assert executed == [valid]
+
+
+_STRATEGY_CALLS = {
+    "strategy_adopt": (
+        "strategy_registry.adopt_via_approval",
+        "report_store.update_status",
+    ),
+    "strategy_retire": (
+        "report_store.update_status",
+        "strategy_registry.update_status",
+    ),
+}
+
+
+def _strategy_mutations(run: matrix._Run, approval_type: str) -> list[Any]:
+    names = _STRATEGY_CALLS[approval_type]
+    return [c for c in run.log.calls if c[0] in names]
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+async def test_strategy_values_reach_the_registry_and_store_as_they_came(
+    run: matrix._Run, approval_type: str
+) -> None:
+    service = run.s.approval_service
+    params = {key: _Text(value) for key, value in matrix.VALID[approval_type].items()}
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [r.grade for r in results] == ["pass"]
+    looked_up = [c[1][0] for c in run.log.calls if c[0] == "strategy_registry.get"]
+    assert looked_up == [params["strategy_id"]]
+    assert looked_up[0] is params["strategy_id"]
+    reports = [c[1][0] for c in run.log.calls if c[0] == "report_store.get"]
+    assert reports == [params["report_id"]]
+    assert reports[0] is params["report_id"]
+    before = len(run.log.calls)
+    await _call(service._executors[approval_type], dict(params))
+    mutations = [c for c in _strategy_mutations(run, approval_type)]
+    assert [c[0] for c in mutations] == list(_STRATEGY_CALLS[approval_type])
+    by_name = {c[0]: c[1][0] for c in mutations}
+    strategy_name = next(n for n in by_name if n.startswith("strategy_registry"))
+    assert by_name[strategy_name] is params["strategy_id"]
+    assert by_name["report_store.update_status"] is params["report_id"]
+    looked_after = [
+        c[1][0] for c in run.log.calls[before:] if c[0] == "strategy_registry.get"
+    ]
+    assert looked_after == [params["strategy_id"]]
+    assert looked_after[0] is params["strategy_id"]
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize(
+    "value", _OFF_FORMAT, ids=[f"v{i}" for i in range(len(_OFF_FORMAT))]
+)
+async def test_strategy_id_off_format_is_rejected_on_every_site(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], "strategy_id": value}
+    message = _bot_message(approval_type, "strategy_id")
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [(r.grade, r.detail) for r in results] == [("fail", message)]
+    with pytest.raises(ValueError) as caught:
+        await _call(service._executors[approval_type], dict(params))
+    assert str(caught.value) == message
+    with pytest.raises(ApprovalValidationError) as submitted:
+        await service.create(
+            approval_type, matrix.REQUESTER, "가짜 제목", params=params
+        )
+    assert str(submitted.value) == message
+    assert error_spec_for_exception(submitted.value).code == "APPROVAL_VALIDATION_ERROR"
+    assert await service.count() == 0
+    assert run.log.calls == []
+
+
+_STORED_OFF_FORMAT = _OFF_FORMAT[:5]
+_STORED_IDS = [f"j{i}" for i in range(len(_STORED_OFF_FORMAT))]
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize("value", _STORED_OFF_FORMAT, ids=_STORED_IDS)
+async def test_stored_strategy_id_off_format_fails_without_calls(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], "strategy_id": value}
+    cell = matrix.Cell("stored", approval_type, params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    assert approved.history[-1]["detail"] == _bot_message(approval_type, "strategy_id")
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize(
+    "value", _OFF_FORMAT, ids=[f"v{i}" for i in range(len(_OFF_FORMAT))]
+)
+async def test_report_id_off_format_is_rejected_on_submit_and_reopen(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], "report_id": value}
+    message = _bot_message(approval_type, "report_id")
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [(r.grade, r.detail) for r in results] == [("fail", message)]
+    with pytest.raises(ApprovalValidationError) as submitted:
+        await service.create(
+            approval_type, matrix.REQUESTER, "가짜 제목", params=params
+        )
+    assert str(submitted.value) == message
+    assert await service.count() == 0
+    cell = matrix.Cell("stored", approval_type, params, "reopen", False)
+    await matrix._store(run, cell, ApprovalStatus.REJECTED, matrix.VALID[approval_type])
+    with pytest.raises(ApprovalValidationError) as reopened:
+        await service.reopen(matrix.FIXED_ID, matrix.REQUESTER, params=params)
+    assert str(reopened.value) == message
+    stored = await service.get(matrix.FIXED_ID)
+    assert stored is not None
+    assert stored.status == ApprovalStatus.REJECTED
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize("value", _STORED_OFF_FORMAT, ids=_STORED_IDS)
+async def test_stored_report_id_off_format_is_executed_as_before(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], "report_id": value}
+    cell = matrix.Cell("stored", approval_type, params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.APPROVED
+    assert approved.history[-1]["action"] == "executed"
+    mutations = _strategy_mutations(run, approval_type)
+    assert [c[0] for c in mutations] == list(_STRATEGY_CALLS[approval_type])
+    (report_args,) = [c[1] for c in mutations if c[0] == "report_store.update_status"]
+    assert report_args[0] == value
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+async def test_strategy_model_reports_the_first_declared_key(
+    run: matrix._Run, approval_type: str
+) -> None:
+    service = run.s.approval_service
+    params = {"strategy_id": 7, "report_id": 7}
+    message = _bot_message(approval_type, "strategy_id")
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [r.detail for r in results] == [message]
+    with pytest.raises(ValueError) as caught:
+        await _call(service._executors[approval_type], dict(params))
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize("key", _STRATEGY_KEYS)
+@pytest.mark.parametrize("value", [None, ""], ids=["k0", "k1"])
+async def test_strategy_empty_values_are_missing_as_before(
+    run: matrix._Run, approval_type: str, key: str, value: Any
+) -> None:
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], key: value}
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [(r.grade, r.detail) for r in results] == [
+        ("fail", f"{key}가 누락되었습니다")
+    ]
+
+
+@pytest.mark.parametrize("approval_type", _STRATEGY_TYPES)
+@pytest.mark.parametrize("shape", _NOT_OBJECTS[:3], ids=_NOT_OBJECT_IDS[:3])
+async def test_strategy_validators_reject_non_object_params(
+    run: matrix._Run, approval_type: str, shape: Any
+) -> None:
+    service = run.s.approval_service
+    results = await _call(service._validators[approval_type], shape)
+    assert [(r.grade, r.detail) for r in results] == [("fail", _NOT_AN_OBJECT)]
+    assert run.log.calls == []
+
+
+async def test_rule_values_reach_the_rule_engine_as_they_came(
+    run: matrix._Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parses = _count_model_parses(monkeypatch, "RuleChangeParams")
+    service = run.s.approval_service
+    params = dict(matrix.VALID["rule_change"])
+    rules = params["rules"]
+    results = await _call(service._validators["rule_change"], params)
+    assert [r.grade for r in results] == ["pass"]
+    (checked,) = [
+        c[1]
+        for c in run.log.calls
+        if c[0] == "rule_engine_manager.strategy_rules_error"
+    ]
+    assert checked[1] is rules
+    await _call(service._executors["rule_change"], params)
+    (stored,) = [
+        c[2]
+        for c in run.log.calls
+        if c[0] == "rule_engine_manager.store_strategy_rules"
+    ]
+    assert stored["rules"] is rules
+    assert parses == [params, params]

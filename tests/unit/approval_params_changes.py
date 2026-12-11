@@ -3,8 +3,10 @@
 #3575: 봇 유형 다섯의 칸 가운데 전결 평가기의 길이 아니고 ``bot_id``(배정·교체는
 ``strategy_id``도)의 값이 하나라도 있고 null이 아니며 문자열이 아닌 칸. #3579: 계좌를
 받는 세 유형의 칸 가운데 먼저 보는 계좌(설정 속의 null이 아닌 계좌, 아니면 최상위)가
-null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸. 없음·null·빈
-문자열의 칸은 고르지 않는다. 구현의 판정 함수를 부르지 않는다.
+null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸, 그리고 전략의 채택과
+폐기의 칸 가운데 ``strategy_id``가 형식 밖이고 길이 ``STRATEGY_ID_PATHS``에 있거나
+``report_id``가 형식 밖이고 길이 ``REPORT_ID_PATHS``에 있는 칸. 없음·null·빈 문자열의
+칸은 고르지 않는다. 구현의 판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
@@ -83,3 +85,28 @@ def account_changed(name: str) -> bool:
 def account_changed_cells() -> list[str]:
     """생성기의 표에서 계좌의 한 입구로 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if account_changed(c.name))
+
+
+STRATEGY_TYPES = ("strategy_adopt", "strategy_retire")
+STRATEGY_ID_PATHS = frozenset(
+    {"submit-off", "submit-on", "reopen-off", "approve-off", "exec-off"}
+)
+REPORT_ID_PATHS = frozenset({"submit-off", "submit-on", "reopen-off"})
+STRATEGY_REASON = "전략의 채택과 폐기의 형식 밖 요청은 모델로 거부/실행 실패(#3579)"
+
+
+def strategy_changed(name: str) -> bool:
+    """칸이 #3579의 둘째 PR(전략의 채택과 폐기의 모델)로 바뀌는 칸인가."""
+    head, index, path, suffix = name.rsplit("-", 3)
+    if head not in STRATEGY_TYPES:
+        return False
+    shape = matrix.SHAPES[head][int(index)]
+    cell_path = f"{path}-{suffix}"
+    return (
+        cell_path in STRATEGY_ID_PATHS and _off_format(shape, ("strategy_id",))
+    ) or (cell_path in REPORT_ID_PATHS and _off_format(shape, ("report_id",)))
+
+
+def strategy_changed_cells() -> list[str]:
+    """생성기의 표에서 전략의 채택과 폐기의 모델로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if strategy_changed(c.name))

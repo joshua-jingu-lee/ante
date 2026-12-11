@@ -46,15 +46,20 @@ def _checked_amount(value: Any) -> Any:
     return value
 
 
-def _checked_bot_ref(value: Any) -> Any:
+def _is_off_text(value: Any) -> bool:
+    """null 이 아니고 문자열이 아닌가."""
+    return value is not None and not isinstance(value, str)
+
+
+def _checked_text_ref(value: Any) -> Any:
     """null 이 아니면 문자열이어야 한다 — 지나면 원값을 그대로, 아니면 ValueError."""
-    if value is not None and not isinstance(value, str):
-        raise ValueError("bot ref")
+    if _is_off_text(value):
+        raise ValueError("text ref")
     return value
 
 
 BudgetBotId = Annotated[Any, AfterValidator(_checked_bot_id)]
-BotRef = Annotated[Any, AfterValidator(_checked_bot_ref)]
+TextRef = Annotated[Any, AfterValidator(_checked_text_ref)]
 BudgetAmount = Annotated[Any, AfterValidator(_checked_amount)]
 
 
@@ -139,8 +144,8 @@ def parse_budget_change(
     return parsed
 
 
-class BotParams(ApprovalParams):
-    """봇 유형 결재의 매개변수의 공통 기반 — 키의 유무를 그대로 돌려준다."""
+class KeyedParams(ApprovalParams):
+    """키의 유무를 그대로 돌려주는 결재 매개변수 모델의 기반."""
 
     def lookup(self, key: str) -> Any:
         """키가 있으면 원값, 없으면 빈 문자열."""
@@ -153,21 +158,21 @@ class BotParams(ApprovalParams):
         return getattr(self, key)
 
 
-class BotTargetParams(BotParams):
+class BotTargetParams(KeyedParams):
     """봇 정지·재개·삭제의 매개변수. 없음·null·빈 문자열은 형식이 맞는다."""
 
-    bot_id: BotRef = None
+    bot_id: TextRef = None
 
 
-class BotStrategyParams(BotParams):
+class BotStrategyParams(KeyedParams):
     """봇 전략 배정·교체의 매개변수. 없음·null·빈 문자열은 형식이 맞는다."""
 
-    bot_id: BotRef = None
-    strategy_id: BotRef = None
+    bot_id: TextRef = None
+    strategy_id: TextRef = None
 
 
-def _bot_format_error(approval_type: str, field: Any) -> ValueError:
-    """봇 유형의 형식 오류의 고정 문장(값을 되비추지 않는다)."""
+def _format_error(approval_type: str, field: Any) -> ValueError:
+    """문자열이어야 하는 키의 형식 오류의 고정 문장(값을 되비추지 않는다)."""
     return ValueError(f"{approval_type} params.{field}는 문자열이어야 합니다")
 
 
@@ -181,7 +186,7 @@ def parse_bot_target(approval_type: str, params: Mapping[str, Any]) -> BotTarget
     try:
         return BotTargetParams.model_validate(dict(_mapping(params)))
     except ValidationError as exc:
-        raise _bot_format_error(approval_type, exc.errors()[0]["loc"][0]) from None
+        raise _format_error(approval_type, exc.errors()[0]["loc"][0]) from None
 
 
 def parse_bot_strategy(
@@ -196,4 +201,45 @@ def parse_bot_strategy(
     try:
         return BotStrategyParams.model_validate(dict(_mapping(params)))
     except ValidationError as exc:
-        raise _bot_format_error(approval_type, exc.errors()[0]["loc"][0]) from None
+        raise _format_error(approval_type, exc.errors()[0]["loc"][0]) from None
+
+
+class StrategyRefParams(KeyedParams):
+    """전략 채택·폐기의 매개변수. 없음·null·빈 문자열은 형식이 맞는다."""
+
+    strategy_id: TextRef = None
+    report_id: Any = None
+
+
+def parse_strategy_ref(
+    approval_type: str, params: Mapping[str, Any], *, check_report: bool
+) -> StrategyRefParams:
+    """전략 채택·폐기의 매개변수를 모델로 읽는다.
+
+    ``strategy_id``가 있고 null 이 아니면 문자열이어야 하고, ``check_report``면
+    ``report_id``도 같다. 아니면 ``strategy_id`` 먼저의 첫 오류 하나의 고정 문장으로
+    ``ValueError``를 낸다. 모델은 원값을 그대로 담는다. 객체가 아닌 매개변수는
+    ``parse_bot_target``과 같다.
+    """
+    try:
+        parsed = StrategyRefParams.model_validate(dict(_mapping(params)))
+    except ValidationError as exc:
+        raise _format_error(approval_type, exc.errors()[0]["loc"][0]) from None
+    if check_report and _is_off_text(parsed.report_id):
+        raise _format_error(approval_type, "report_id")
+    return parsed
+
+
+class RuleChangeParams(ApprovalParams):
+    """규칙 변경의 매개변수. 판정 없이 원값만 담는다(없으면 None)."""
+
+    bot_id: Any = None
+    rules: Any = None
+
+
+def parse_rule_change(params: Mapping[str, Any]) -> RuleChangeParams:
+    """규칙 변경의 매개변수를 모델로 읽는다.
+
+    형식은 보지 않는다. 객체가 아닌 매개변수는 ``parse_bot_target``과 같다.
+    """
+    return RuleChangeParams.model_validate(dict(_mapping(params)))
