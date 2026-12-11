@@ -887,3 +887,345 @@ async def test_rule_values_reach_the_rule_engine_as_they_came(
     ]
     assert stored["rules"] is rules
     assert parses == [params, params]
+
+
+_BOT_CREATE_CONTEXT = "approval.bot_create.config"
+_BOT_CREATE_BOT_ID_MESSAGE = f"({_BOT_CREATE_CONTEXT}) bot_id는 문자열이어야 합니다"
+_BOT_CREATE_ACCOUNT_MESSAGE = (
+    f"({_BOT_CREATE_CONTEXT}) account_id는 문자열이어야 합니다"
+)
+_BOT_CREATE_TEXT_KEYS = ("bot_id", "strategy_id", "name")
+_STRATEGY_FILE = Path("/strategies/momo.py")
+_BOT_CONFIG_DEFAULTS: dict[str, Any] = {
+    "auto_restart": True,
+    "max_restart_attempts": 3,
+    "restart_cooldown_seconds": 60,
+    "step_timeout_seconds": 30,
+    "max_signals_per_step": 50,
+}
+
+
+def _bot_create_message(key: str) -> str:
+    if key == "bot_id":
+        return _BOT_CREATE_BOT_ID_MESSAGE
+    return f"bot_create config.{key}는 문자열이어야 합니다"
+
+
+def _bot_create_shape(**changes: Any) -> dict[str, Any]:
+    return {"config": matrix._merge(matrix.VALID["bot_create"]["config"], **changes)}
+
+
+@pytest.fixture
+def _fake_loader(run: matrix._Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _load(filepath: Path) -> Any:
+        run.log.add("StrategyLoader.load", filepath)
+        return "StrategyClass"
+
+    monkeypatch.setattr("ante.strategy.loader.StrategyLoader.load", staticmethod(_load))
+
+
+def _created_configs(run: matrix._Run) -> list[dict[str, Any]]:
+    import dataclasses
+
+    created = [c[2] for c in run.log.calls if c[0] == "bot_manager.create_bot"]
+    for call in created:
+        assert call["strategy_cls"] == "StrategyClass"
+        assert call["source_path"] == _STRATEGY_FILE
+    return [dataclasses.asdict(call["config"]) for call in created]
+
+
+async def _bot_create_verdict(run: matrix._Run, params: dict[str, Any]) -> bool:
+    from ante.bot.exceptions import InvalidBotIdError
+
+    try:
+        results = await _call(run.s.approval_service._validators["bot_create"], params)
+    except InvalidBotIdError:
+        return False
+    return [r.grade for r in results] == ["pass"]
+
+
+def _ipc_verdict(**changes: Any) -> bool:
+    from pydantic import ValidationError
+
+    from ante.ipc.requests import BotCreateRequest
+
+    try:
+        BotCreateRequest.model_validate(
+            matrix._merge(matrix.VALID["bot_create"]["config"], **changes)
+        )
+    except ValidationError:
+        return False
+    return True
+
+
+async def test_bot_create_validator_and_executor_parse_the_same_model(
+    run: matrix._Run, monkeypatch: pytest.MonkeyPatch, _fake_loader: None
+) -> None:
+    from ante.approval import handlers
+
+    original = handlers.parse_bot_create
+    seen: list[Any] = []
+
+    def _counting(params: Any) -> Any:
+        seen.append(params)
+        return original(params)
+
+    monkeypatch.setattr(handlers, "parse_bot_create", _counting)
+    service = run.s.approval_service
+    valid = matrix.VALID["bot_create"]
+    results = await _call(service._validators["bot_create"], valid)
+    assert [r.grade for r in results] == ["pass"]
+    await _call(service._executors["bot_create"], valid)
+    assert seen == [valid, valid]
+    assert all(obj is valid for obj in seen)
+
+
+def test_bot_create_request_and_approval_model_share_the_interval_type() -> None:
+    import typing
+
+    from ante.approval.params import BotCreateParams
+    from ante.bot.config import IntervalSeconds
+    from ante.ipc.requests import BotCreateRequest
+
+    for model in (BotCreateRequest, BotCreateParams):
+        hints = typing.get_type_hints(model, include_extras=True)
+        assert hints["interval_seconds"] is IntervalSeconds
+
+
+_CREATED_CASES: list[tuple[dict[str, Any], dict[str, Any]]] = [
+    ({}, {"name": "가짜 봇", "interval_seconds": 60}),
+    ({"interval_seconds": matrix._ABSENT}, {"name": "가짜 봇", "interval_seconds": 60}),
+    ({"interval_seconds": 10}, {"name": "가짜 봇", "interval_seconds": 10}),
+    ({"interval_seconds": 3600}, {"name": "가짜 봇", "interval_seconds": 3600}),
+    ({"name": matrix._ABSENT}, {"name": "b-new", "interval_seconds": 60}),
+    ({"name": None}, {"name": "b-new", "interval_seconds": 60}),
+    ({"name": ""}, {"name": "b-new", "interval_seconds": 60}),
+]
+
+
+@pytest.mark.parametrize(
+    ("changes", "applied"),
+    _CREATED_CASES,
+    ids=[f"c{i}" for i in range(len(_CREATED_CASES))],
+)
+async def test_bot_create_hands_the_whole_config_to_the_manager(
+    run: matrix._Run, _fake_loader: None, changes: dict[str, Any], applied: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    expected = {
+        "bot_id": "b-new",
+        "strategy_id": "s-adopted",
+        "account_id": "acc-a",
+        **applied,
+        **_BOT_CONFIG_DEFAULTS,
+    }
+    service = run.s.approval_service
+    params = _bot_create_shape(**changes)
+    results = await _call(service._validators["bot_create"], params)
+    assert [r.grade for r in results] == ["pass"]
+    await _call(service._executors["bot_create"], params)
+    cell = matrix.Cell("stored", "bot_create", params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.APPROVED
+    assert _created_configs(run) == [expected, expected]
+
+
+_STORED_KEY_CASES = [
+    (key, value) for key in _BOT_CREATE_TEXT_KEYS for value in _OFF_FORMAT[:5]
+]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    _STORED_KEY_CASES,
+    ids=[f"t{i}" for i in range(len(_STORED_KEY_CASES))],
+)
+async def test_stored_bot_create_text_key_off_format_fails_without_calls(
+    run: matrix._Run, _fake_loader: None, key: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    service = run.s.approval_service
+    params = _bot_create_shape(**{key: value})
+    cell = matrix.Cell("stored", "bot_create", params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    assert approved.history[-1]["detail"] == _bot_create_message(key)
+    assert run.log.calls == []
+    assert [row["id"] for row in await matrix._rows(run)] == [matrix.FIXED_ID]
+
+
+@pytest.mark.parametrize("key", _BOT_CREATE_TEXT_KEYS)
+@pytest.mark.parametrize(
+    "value", _OFF_FORMAT, ids=[f"v{i}" for i in range(len(_OFF_FORMAT))]
+)
+async def test_bot_create_text_key_off_format_is_rejected_on_every_site(
+    run: matrix._Run, _fake_loader: None, key: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalValidationError
+    from ante.bot.exceptions import InvalidBotIdError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    params = _bot_create_shape(**{key: value})
+    message = _bot_create_message(key)
+    expected = InvalidBotIdError if key == "bot_id" else ApprovalValidationError
+    code = "VALIDATION_ERROR" if key == "bot_id" else "APPROVAL_VALIDATION_ERROR"
+    with pytest.raises(expected) as submitted:
+        await service.create("bot_create", matrix.REQUESTER, "가짜 제목", params=params)
+    assert str(submitted.value) == message
+    assert error_spec_for_exception(submitted.value).code == code
+    assert await service.count() == 0
+    raised = InvalidBotIdError if key == "bot_id" else ValueError
+    with pytest.raises(raised) as caught:
+        await _call(service._executors["bot_create"], params)
+    assert str(caught.value) == message
+    assert run.log.calls == []
+
+
+_NARROWED_NAMES: list[Any] = [0, False, [], {}]
+
+
+@pytest.mark.parametrize(
+    "value", _NARROWED_NAMES, ids=[f"n{i}" for i in range(len(_NARROWED_NAMES))]
+)
+async def test_bot_create_name_of_the_narrowed_class_is_rejected(
+    run: matrix._Run, _fake_loader: None, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+
+    service = run.s.approval_service
+    params = _bot_create_shape(name=value)
+    message = _bot_create_message("name")
+    with pytest.raises(ApprovalValidationError) as submitted:
+        await service.create("bot_create", matrix.REQUESTER, "가짜 제목", params=params)
+    assert str(submitted.value) == message
+    with pytest.raises(ValueError) as caught:
+        await _call(service._executors["bot_create"], params)
+    assert str(caught.value) == message
+    cell = matrix.Cell("stored", "bot_create", params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    assert approved.history[-1]["detail"] == message
+    assert _created_configs(run) == []
+
+
+@pytest.mark.parametrize("value", _OFF_ACCOUNTS, ids=_OFF_ACCOUNT_IDS)
+async def test_stored_bot_create_account_off_format_fails_as_an_account_error(
+    run: matrix._Run, _fake_loader: None, value: Any
+) -> None:
+    from ante.account.errors import InvalidAccountIdError
+    from ante.approval.models import ApprovalStatus
+
+    service = run.s.approval_service
+    params = _bot_create_shape(account_id=value)
+    with pytest.raises(InvalidAccountIdError) as caught:
+        await _call(service._executors["bot_create"], params)
+    assert str(caught.value) == _BOT_CREATE_ACCOUNT_MESSAGE
+    assert run.log.calls == []
+    if isinstance(value, bytes):
+        return
+    cell = matrix.Cell("stored", "bot_create", params, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    assert approved.history[-1]["detail"] == _BOT_CREATE_ACCOUNT_MESSAGE
+    assert run.log.calls == []
+
+
+_TWO_DEFECTS: list[tuple[dict[str, Any], str]] = [
+    ({"bot_id": 7, "strategy_id": 7}, _BOT_CREATE_BOT_ID_MESSAGE),
+    ({"bot_id": "B!x", "strategy_id": 7}, "bot_id 형식이 올바르지 않습니다"),
+    ({"strategy_id": matrix._ABSENT, "bot_id": 7}, "strategy_id가 누락되었습니다"),
+    ({"strategy_id": 7, "account_id": 7}, "bot_create config.strategy_id는"),
+    ({"account_id": 7, "interval_seconds": True}, _BOT_CREATE_ACCOUNT_MESSAGE),
+    ({"interval_seconds": True, "name": 7}, "interval_seconds는 불리언이 아닌"),
+    ({"interval_seconds": 5, "name": 7}, "실행 간격은 10초 이상 3600초 이하"),
+    ({"extra_key": 1, "bot_id": 7}, "bot_create config가 받지 않는 키"),
+]
+
+
+@pytest.mark.parametrize(
+    ("changes", "first"),
+    _TWO_DEFECTS,
+    ids=[f"d{i}" for i in range(len(_TWO_DEFECTS))],
+)
+async def test_bot_create_reports_the_first_defect_in_the_current_order(
+    run: matrix._Run, _fake_loader: None, changes: dict[str, Any], first: str
+) -> None:
+    params = _bot_create_shape(**changes)
+    with pytest.raises(Exception) as caught:
+        await _call(run.s.approval_service._executors["bot_create"], params)
+    assert first in str(caught.value)
+    assert run.log.calls == []
+
+
+_INTERVALS: list[Any] = [
+    60,
+    10,
+    3600,
+    9,
+    3601,
+    0,
+    -5,
+    10**400,
+    True,
+    False,
+    60.0,
+    "60",
+    None,
+    [60],
+    _Whole(60),
+]
+
+
+@pytest.mark.parametrize(
+    "value", _INTERVALS, ids=[f"i{i}" for i in range(len(_INTERVALS))]
+)
+async def test_bot_create_interval_verdict_matches_the_ipc_request(
+    run: matrix._Run, value: Any
+) -> None:
+    params = _bot_create_shape(interval_seconds=value)
+    verdict = await _bot_create_verdict(run, params)
+    assert verdict is _ipc_verdict(interval_seconds=value)
+
+
+_TEXT_VALUES: list[Any] = [*_OFF_FORMAT, *_NARROWED_NAMES, "b-other", _Text("b-x1")]
+
+
+@pytest.mark.parametrize("key", _BOT_CREATE_TEXT_KEYS)
+@pytest.mark.parametrize(
+    "value", _TEXT_VALUES, ids=[f"x{i}" for i in range(len(_TEXT_VALUES))]
+)
+async def test_bot_create_text_verdict_matches_the_ipc_request(
+    run: matrix._Run, key: str, value: Any
+) -> None:
+    records = run.s.strategy_registry.records
+    records["b-other"] = records["b-x1"] = records["s-adopted"]
+    params = _bot_create_shape(**{key: value})
+    verdict = await _bot_create_verdict(run, params)
+    assert verdict is _ipc_verdict(**{key: value})
+
+
+_ACCOUNT_STRINGS: list[Any] = ["acc-a", "acc-b", "", "default", "a!b", "ab", "x" * 80]
+_ACCOUNT_VALUES = [*_ACCOUNT_STRINGS, *_OFF_ACCOUNTS]
+
+
+@pytest.mark.parametrize(
+    "value", _ACCOUNT_VALUES, ids=[f"s{i}" for i in range(len(_ACCOUNT_VALUES))]
+)
+def test_bot_create_account_verdict_matches_the_ipc_account_type(value: Any) -> None:
+    from ante.account.errors import InvalidAccountIdError
+    from ante.approval.params import require_approval_account_id
+
+    try:
+        require_approval_account_id(value, context=_BOT_CREATE_CONTEXT)
+    except InvalidAccountIdError:
+        approval = False
+    else:
+        approval = True
+    assert approval is _ipc_verdict(account_id=value)
