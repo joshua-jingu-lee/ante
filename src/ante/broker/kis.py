@@ -1260,7 +1260,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         )
 
         orders = []
-        for order in [KISOrderRow.from_row(row) for row in rows]:
+        for order in [KISOrderRow.from_row(row, prices=False) for row in rows]:
             orders.append(
                 {
                     "order_id": "" if order.order_id is None else order.order_id,
@@ -1475,15 +1475,15 @@ class KISDomesticAdapter(KISBaseAdapter):
     @staticmethod
     def _fold_order_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """inquire-daily-ccld ``output1`` 행을 (odno, 영업일)별로 fold."""
-        fills = [KISFillRow.from_row(row) for row in rows]
         folded: dict[tuple[str, str], KISFillRow] = {}
-        for fill in fills:
+        for row in rows:
+            fill = KISFillRow.from_row(row, details=False)
             if fill is None:
                 continue
             key = (fill.order_id, fill.order_date)
             existing = folded.get(key)
             if existing is None or fill.filled_quantity >= existing.filled_quantity:
-                folded[key] = fill
+                folded[key] = KISFillRow.from_row(row) or fill
         return [KISDomesticAdapter._fill_record(fill) for fill in folded.values()]
 
     @staticmethod
