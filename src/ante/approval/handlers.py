@@ -227,7 +227,7 @@ async def _exec_bot_create(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_bot_assign_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    parsed = parse_bot_strategy("bot_assign_strategy", params)
+    parsed = parse_bot_strategy("bot_assign_strategy", params, executing=True)
     bot_id = parsed.require("bot_id")
     strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
@@ -235,7 +235,7 @@ async def _exec_bot_assign_strategy(s: ApprovalDeps, params: dict[str, Any]) -> 
 
 
 async def _exec_bot_change_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    parsed = parse_bot_strategy("bot_change_strategy", params)
+    parsed = parse_bot_strategy("bot_change_strategy", params, executing=True)
     bot_id = parsed.require("bot_id")
     strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
@@ -248,7 +248,7 @@ async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> 
 
     try:
         await s.bot_manager.stop_bot(
-            parse_bot_target("bot_stop", params).require("bot_id")
+            parse_bot_target("bot_stop", params, executing=True).require("bot_id")
         )
     except BotStateConflict:
         return
@@ -353,7 +353,7 @@ def _validate_bot_delete(
     try:
         parsed = parse_bot_target("bot_delete", params)
     except ValueError as e:
-        return [ValidationResult("fail", str(e), "system:bot_manager")]
+        return [ValidationResult("fail", str(e), "system")]
     results: list[ValidationResult] = []
     bot_id = parsed.lookup("bot_id")
     bot = s.bot_manager.get_bot(bot_id)
@@ -388,7 +388,7 @@ async def _validate_bot_change_strategy(
     try:
         parsed = parse_bot_strategy("bot_change_strategy", params)
     except ValueError as e:
-        return [ValidationResult("fail", str(e), "system:bot_manager")]
+        return [ValidationResult("fail", str(e), "system")]
     results: list[ValidationResult] = []
     bot_id = parsed.lookup("bot_id")
     bot = s.bot_manager.get_bot(bot_id)
@@ -414,7 +414,7 @@ async def _validate_bot_assign_strategy(
     try:
         parsed = parse_bot_strategy("bot_assign_strategy", params)
     except ValueError as e:
-        return [ValidationResult("fail", str(e), "system:bot_manager")]
+        return [ValidationResult("fail", str(e), "system")]
     if not s.bot_manager.get_bot(parsed.lookup("bot_id")):
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
     strategy_id = parsed.strategy_id or ""
@@ -429,7 +429,7 @@ def _validate_bot_resume(
     try:
         parsed = parse_bot_target("bot_resume", params)
     except ValueError as e:
-        return [ValidationResult("fail", str(e), "system:bot_manager")]
+        return [ValidationResult("fail", str(e), "system")]
     bot = s.bot_manager.get_bot(parsed.lookup("bot_id"))
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
@@ -449,7 +449,7 @@ def _validate_bot_stop(params: dict[str, Any]) -> list[ValidationResult]:
     try:
         parse_bot_target("bot_stop", params)
     except ValueError as e:
-        return [ValidationResult("fail", str(e), "system:bot_manager")]
+        return [ValidationResult("fail", str(e), "system")]
     return [ValidationResult("pass", "", "system:bot_manager")]
 
 
@@ -519,10 +519,10 @@ def build_executors(s: ApprovalDeps) -> dict[str, Any]:
         "bot_change_strategy": partial(_exec_bot_change_strategy, s),
         "bot_stop": partial(_exec_bot_stop_idempotent, s),
         "bot_resume": lambda params: s.bot_manager.resume_bot(
-            parse_bot_target("bot_resume", params).require("bot_id")
+            parse_bot_target("bot_resume", params, executing=True).require("bot_id")
         ),
         "bot_delete": lambda params: s.bot_manager.delete_bot(
-            parse_bot_target("bot_delete", params).require("bot_id")
+            parse_bot_target("bot_delete", params, executing=True).require("bot_id")
         ),
         "budget_change": partial(_exec_budget_change, s),
         "rule_change": partial(_exec_rule_change, s),

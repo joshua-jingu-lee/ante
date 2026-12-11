@@ -17,6 +17,6 @@
   "handlers.py:_validate_strategy_retire": 3,
   "params.py:account_id_of": 1,
   "params.py:parse_bot_strategy": 1,
-  "params.py:parse_bot_target": 1,
+  "params.py:parse_bot_target": 3,
   "params.py:parse_budget_change": 3
 }

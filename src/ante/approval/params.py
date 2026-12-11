@@ -136,12 +136,22 @@ def _bot_format_error(approval_type: str, field: Any) -> ValueError:
     return ValueError(f"{approval_type} params.{field}는 문자열이어야 합니다")
 
 
-def parse_bot_target(approval_type: str, params: Mapping[str, Any]) -> BotTargetParams:
+def parse_bot_target(
+    approval_type: str, params: Mapping[str, Any], *, executing: bool = False
+) -> BotTargetParams:
     """봇 정지·재개·삭제의 매개변수를 모델로 읽는다.
 
     ``bot_id``가 있고 null 이 아니면 문자열이어야 하고, 아니면 값을 되비추지 않는
     고정 문장으로 ``ValueError``를 낸다. 모델은 원값을 그대로 담는다.
+    객체가 아닌 매개변수는 검증기(``executing``이 거짓)·실행기의 dict 읽기와 같은
+    예외로 끝난다.
     """
+    if not isinstance(params, Mapping):
+        if executing:
+            _ = params["bot_id"]
+        else:
+            _ = params.get("bot_id", "")
+        raise TypeError("결재 params는 객체여야 합니다")
     try:
         return BotTargetParams.model_validate(dict(params))
     except ValidationError as exc:
@@ -149,13 +159,16 @@ def parse_bot_target(approval_type: str, params: Mapping[str, Any]) -> BotTarget
 
 
 def parse_bot_strategy(
-    approval_type: str, params: Mapping[str, Any]
+    approval_type: str, params: Mapping[str, Any], *, executing: bool = False
 ) -> BotStrategyParams:
     """봇 전략 배정·교체의 매개변수를 모델로 읽는다.
 
     ``bot_id``·``strategy_id``가 있고 null 이 아니면 문자열이어야 하고, 아니면 필드
-    선언 순서의 첫 오류 하나의 고정 문장으로 ``ValueError``를 낸다.
+    선언 순서의 첫 오류 하나의 고정 문장으로 ``ValueError``를 낸다. 객체가 아닌
+    매개변수는 ``parse_bot_target``과 같다.
     """
+    if not isinstance(params, Mapping):
+        parse_bot_target(approval_type, params, executing=executing)
     try:
         return BotStrategyParams.model_validate(dict(params))
     except ValidationError as exc:

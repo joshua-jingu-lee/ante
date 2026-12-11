@@ -349,3 +349,47 @@ async def test_bot_stop_validator_sees_only_the_format(
         results = await _call(validator, params)
         assert [r.grade for r in results] == ["pass"]
     assert run.log.calls == []
+
+
+def _not_objects(approval_type: str) -> list[Any]:
+    pairs = [
+        [key, matrix.VALID[approval_type][key]]
+        for key in changes.BOT_KEYS[approval_type]
+    ]
+    return [pairs, "bot_id"]
+
+
+def _raised(read: Any) -> tuple[type[BaseException], str]:
+    try:
+        read()
+    except Exception as exc:
+        return type(exc), str(exc)
+    raise AssertionError("읽기가 예외 없이 끝났다")
+
+
+@pytest.mark.parametrize("approval_type", _BOT_TYPES)
+@pytest.mark.parametrize("index", [0, 1], ids=["o0", "o1"])
+async def test_bot_params_that_are_not_objects_end_as_before(
+    run: matrix._Run, approval_type: str, index: int
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    shape = _not_objects(approval_type)[index]
+    service = run.s.approval_service
+    validated = _raised(lambda: shape.get("bot_id", ""))
+    executed = _raised(lambda: shape["bot_id"])
+    with pytest.raises(validated[0]) as caught:
+        await _call(service._validators[approval_type], shape)
+    assert str(caught.value) == validated[1]
+    with pytest.raises(validated[0]):
+        await service.create(approval_type, matrix.REQUESTER, "가짜 제목", params=shape)
+    assert await service.count() == 0
+    with pytest.raises(executed[0]) as caught:
+        await _call(service._executors[approval_type], shape)
+    assert str(caught.value) == executed[1]
+    cell = matrix.Cell("stored", approval_type, shape, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, shape)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    assert approved.history[-1]["detail"] == executed[1]
+    assert run.log.calls == []
