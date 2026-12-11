@@ -447,24 +447,30 @@ _CREATE_BOT = "bot_manager.create_bot"
 _intervals = st.integers(min_value=-5, max_value=4000) | st.sampled_from([10, 3600])
 
 
+_BOT_CREATE_VARIANTS: dict[str, st.SearchStrategy[Any]] = {
+    "bot_id": st.sampled_from(["b-stopped", "B!x"]) | st.just(_ABSENT) | _values,
+    "strategy_id": _strategy_names | st.just(_ABSENT) | _values,
+    "name": st.sampled_from([_ABSENT, ""]) | _values,
+    "account_id": st.sampled_from(["acc-live", _ABSENT]) | _accounts,
+    "interval_seconds": st.just(_ABSENT) | _intervals | _values,
+    "extra": _values,
+}
+
+
 @st.composite
 def _bot_create_params(draw: st.DrawFn) -> dict[str, Any]:
     fields: dict[str, Any] = {
-        "bot_id": _mostly(
-            draw,
-            st.sampled_from(["b-new", "b-stopped", "B!x"]),
-            st.just(_ABSENT) | _values,
-        ),
-        "strategy_id": _mostly(draw, _strategy_names, st.just(_ABSENT) | _values),
-        "name": _mostly(
-            draw, st.just(_ABSENT) | st.sampled_from(["가짜 봇", ""]), _values
-        ),
-        "account_id": _mostly(
-            draw, st.sampled_from(["acc-a", "acc-live"]), st.just(_ABSENT) | _accounts
-        ),
-        "interval_seconds": _mostly(draw, st.just(_ABSENT) | _intervals, _values),
-        "extra": draw(st.just(_ABSENT) | st.just(_ABSENT) | _values),
+        "bot_id": "b-new",
+        "strategy_id": "s-adopted",
+        "name": "가짜 봇",
+        "account_id": "acc-a",
+        "interval_seconds": 60,
     }
+    changed = draw(
+        st.lists(st.sampled_from(sorted(_BOT_CREATE_VARIANTS)), max_size=3, unique=True)
+    )
+    for key in changed:
+        fields[key] = draw(_BOT_CREATE_VARIANTS[key])
     config = {k: v for k, v in fields.items() if v is not _ABSENT}
     params: dict[str, Any] = {"config": _mostly(draw, st.just(config), _values)}
     top = draw(st.just(_ABSENT) | _accounts)
