@@ -453,6 +453,28 @@ async def test_empty_params_on_submit_are_read_as_an_empty_object(
 
 
 @pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("value", _EMPTY_VALUES[1:], ids=_EMPTY_IDS[1:])
+async def test_empty_non_object_params_on_reopen_are_rejected(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    cell = matrix.Cell("stored", approval_type, value, "reopen", False)
+    await matrix._store(run, cell, ApprovalStatus.REJECTED, matrix.VALID[approval_type])
+    with pytest.raises(ApprovalValidationError) as caught:
+        await service.reopen(matrix.FIXED_ID, matrix.REQUESTER, params=value)
+    assert str(caught.value) == _NOT_AN_OBJECT
+    assert error_spec_for_exception(caught.value).code == "APPROVAL_VALIDATION_ERROR"
+    stored = await service.get(matrix.FIXED_ID)
+    assert stored is not None
+    assert stored.status == ApprovalStatus.REJECTED
+    assert stored.params == matrix.VALID[approval_type]
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
 @pytest.mark.parametrize("shape", _NOT_OBJECTS[:3], ids=_NOT_OBJECT_IDS[:3])
 async def test_stored_non_object_params_fail_without_calls(
     run: matrix._Run, approval_type: str, shape: Any
