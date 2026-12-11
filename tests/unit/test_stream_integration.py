@@ -8,12 +8,14 @@ import importlib
 import inspect
 import logging
 import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ante.core import clock
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import (
     BotStartedEvent,
@@ -25,6 +27,7 @@ from ante.eventbus.events import (
 from ante.gateway.cache import ResponseCache
 from ante.gateway.stop_order import StopOrderManager
 from ante.gateway.stream_integration import StreamIntegration
+from tests.conftest import ManualClock
 
 # ── Fixtures ──────────────────────────────────────
 
@@ -104,6 +107,18 @@ def gateway_mock() -> MagicMock:
     gw = MagicMock()
     gw.get_current_price = AsyncMock(return_value=50000.0)
     return gw
+
+
+@pytest.fixture
+async def confirmed_session(
+    stop_order_manager: StopOrderManager,
+) -> AsyncIterator[None]:
+    """평일 장중의 고정 시각에 두고 실 틱 한 번으로 오늘을 확인한다(폴링의 대상)."""
+    with clock.use_clock(ManualClock(datetime(2026, 11, 27, 1, 0, tzinfo=UTC))):
+        await stop_order_manager.on_price_update(
+            "000660", 1.0, account_id="acc-tick", is_exchange_tick=True
+        )
+        yield
 
 
 class FakeFillApplier:
@@ -395,6 +410,7 @@ async def test_fallback_stops_on_stream_reconnect(
 
 @pytest.mark.asyncio
 async def test_fallback_polls_prices(
+    confirmed_session: None,
     integration: StreamIntegration,
     eventbus: EventBus,
     gateway_mock: MagicMock,
@@ -441,6 +457,7 @@ async def test_fallback_polls_prices(
 
 @pytest.mark.asyncio
 async def test_fallback_poll_passes_is_exchange_tick_false(
+    confirmed_session: None,
     integration: StreamIntegration,
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
@@ -1292,6 +1309,7 @@ async def test_invalid_price_warns_once_per_integration(
 
 @pytest.mark.parametrize("bad", _BAD_PRICES, ids=repr)
 async def test_fallback_poll_does_not_pass_invalid_price_to_stop_orders(
+    confirmed_session: None,
     bad: float,
     integration: StreamIntegration,
     eventbus: EventBus,
@@ -1858,6 +1876,7 @@ async def test_disconnect_records_name_only_that_account(
 
 
 async def test_fallback_poll_failure_names_only_that_account(
+    confirmed_session: None,
     eventbus: EventBus,
     stop_order_manager: StopOrderManager,
     caplog: pytest.LogCaptureFixture,
@@ -2095,3 +2114,385 @@ async def test_started_integration_holds_one_handler_per_event_and_stop_frees_th
         await integration.stop()
 
     assert _bus_handlers_of(eventbus, integration) == {}
+
+
+# ── 끊긴 동안의 가격 공급: 알림·확인된 거래일·폴링의 대상·발동의 보호 (#3400) ──
+
+_PAPER_DISCONNECT = (
+    "계좌 acc-001의 실시간 시세 연결이 끊겼습니다. "
+    "다시 연결될 때까지 이 계좌의 스탑 주문은 발동하지 않습니다."
+)
+_LIVE_DISCONNECT = (
+    "계좌 acc-001의 실시간 시세 연결이 끊겼습니다. "
+    "다시 연결될 때까지, 오늘 거래가 확인된 세션에서는 REST 조회로 "
+    "스탑 주문의 가격을 확인합니다."
+)
+_WEEKDAY_SESSION = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
+_WEEKEND_SESSION = datetime(2026, 11, 28, 1, 0, tzinfo=UTC)
+_WEEKDAY_NIGHT = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+
+
+def _disconnected(account_id: str = "acc-001") -> StreamDisconnectedEvent:
+    return StreamDisconnectedEvent(account_id=account_id, broker="kis", reason="t")
+
+
+def _connected(account_id: str = "acc-001") -> StreamConnectedEvent:
+    return StreamConnectedEvent(account_id=account_id, broker="kis", url="ws://t")
+
+
+def _disconnect_notes(eventbus: EventBus) -> list[Any]:
+    from ante.eventbus.events import NotificationEvent
+
+    notes: list[Any] = []
+
+    def _collect(event: NotificationEvent) -> None:
+        if event.title == "실시간 시세 끊김":
+            notes.append(event)
+
+    eventbus.subscribe(NotificationEvent, _collect)
+    return notes
+
+
+async def _stop_at(
+    mgr: StopOrderManager, symbol: str = "005930", stop_price: float = 70000.0
+) -> Any:
+    await mgr.register(
+        order_id=f"ord-{symbol}",
+        bot_id="bot-1",
+        strategy_id="stg-1",
+        symbol=symbol,
+        side="sell",
+        quantity=1.0,
+        order_type="stop",
+        stop_price=stop_price,
+        account_id="acc-001",
+    )
+    return next(o for o in mgr.active_orders if o.symbol == symbol)
+
+
+def _triggered(eventbus: EventBus) -> list[Any]:
+    from ante.eventbus.events import StopOrderTriggeredEvent
+
+    seen: list[Any] = []
+    eventbus.subscribe(StopOrderTriggeredEvent, seen.append)
+    return seen
+
+
+async def test_paper_disconnect_alert_once_per_outage(eventbus: EventBus) -> None:
+    """게이트웨이 없는 연동은 끊김의 한 구간에 「실시간 시세 끊김」을 한 번 낸다."""
+    notes = _disconnect_notes(eventbus)
+    integration = _bare_integration(FakeStreamClient(), eventbus)
+    await integration.start()
+    try:
+        for event in (_disconnected(), _disconnected(), _connected(), _disconnected()):
+            await eventbus.publish(event)
+    finally:
+        await integration.stop()
+
+    assert len(notes) == 2
+    for note in notes:
+        assert note.level == "warning"
+        assert note.category == "system"
+        assert note.message == _PAPER_DISCONNECT
+    assert integration.is_fallback_active is False
+
+
+async def test_other_account_events_neither_alert_nor_rearm(eventbus: EventBus) -> None:
+    """다른 계좌의 끊김은 알리지 않고, 다른 계좌의 연결은 알림을 다시 열지 않는다."""
+    notes = _disconnect_notes(eventbus)
+    integration = _bare_integration(FakeStreamClient(), eventbus)
+    await integration.start()
+    try:
+        await eventbus.publish(_disconnected("acc-002"))
+        assert notes == []
+        await eventbus.publish(_disconnected())
+        await eventbus.publish(_connected("acc-002"))
+        await eventbus.publish(_disconnected())
+    finally:
+        await integration.stop()
+
+    assert len(notes) == 1
+
+
+async def test_live_disconnect_alert_once_per_outage(
+    integration: StreamIntegration, eventbus: EventBus
+) -> None:
+    """게이트웨이가 있는 연동도 끊김의 한 구간에 한 번, 실전의 문구로 알린다."""
+    notes = _disconnect_notes(eventbus)
+    await integration.start()
+    try:
+        for event in (_disconnected(), _disconnected(), _connected(), _disconnected()):
+            await eventbus.publish(event)
+    finally:
+        await integration.stop()
+
+    assert [n.message for n in notes] == [_LIVE_DISCONNECT, _LIVE_DISCONNECT]
+    assert {n.level for n in notes} == {"warning"}
+    assert {n.category for n in notes} == {"system"}
+
+
+async def test_no_alert_after_failed_start_or_stop(eventbus: EventBus) -> None:
+    """시작이 실패한 연동과 멈춘 연동은 끊김을 알리지 않는다."""
+    notes = _disconnect_notes(eventbus)
+    failed = _bare_integration(_FailingConnectClient(), eventbus)
+    with pytest.raises(RuntimeError):
+        await failed.start()
+    await eventbus.publish(_disconnected())
+
+    stopped = _bare_integration(FakeStreamClient(), eventbus)
+    await stopped.start()
+    await stopped.stop()
+    await eventbus.publish(_disconnected())
+
+    assert notes == []
+
+
+def _live_tasks() -> set[asyncio.Task[Any]]:
+    current = asyncio.current_task()
+    return {t for t in asyncio.all_tasks() if t is not current and not t.done()}
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKDAY_SESSION], indirect=True)
+async def test_reconnect_ends_poll_task_and_stop_leaves_no_task(
+    manual_clock: Any,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """재연결이 폴링 태스크를 끝내고, ``stop()`` 뒤에는 연동의 태스크가 남지 않는다."""
+    before = _live_tasks()
+    await _stop_at(stop_order_manager, stop_price=1.0)
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await integration.start()
+    await eventbus.publish(_disconnected())
+    poll_task = integration._fallback_task
+    assert poll_task is not None
+    await asyncio.sleep(0.05)
+
+    await eventbus.publish(_connected())
+    assert poll_task.done()
+    await eventbus.publish(_disconnected())
+    await asyncio.sleep(0.05)
+    await integration.stop()
+
+    assert _live_tasks() - before == set()
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKEND_SESSION], indirect=True)
+async def test_fallback_price_does_not_trigger_on_unconfirmed_day(
+    manual_clock: Any, eventbus: EventBus, stop_order_manager: StopOrderManager
+) -> None:
+    """주말의 시계상 세션에 오늘의 키가 없으면 폴링의 가격으로 발동하지 않는다."""
+    seen = _triggered(eventbus)
+    order = await _stop_at(stop_order_manager)
+
+    await stop_order_manager.on_price_update(
+        "005930", 60000.0, account_id="acc-001", is_exchange_tick=False
+    )
+
+    assert seen == []
+    assert order in stop_order_manager.active_orders
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKEND_SESSION], indirect=True)
+async def test_fallback_price_triggers_after_any_account_exchange_tick(
+    manual_clock: Any, eventbus: EventBus, stop_order_manager: StopOrderManager
+) -> None:
+    """같은 시각에 다른 계좌의 웹소켓 틱이 한 번 오면 폴링의 가격으로 발동한다."""
+    seen = _triggered(eventbus)
+    await _stop_at(stop_order_manager)
+
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await stop_order_manager.on_price_update(
+        "005930", 60000.0, account_id="acc-001", is_exchange_tick=False
+    )
+
+    assert [e.account_id for e in seen] == ["acc-001"]
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKEND_SESSION], indirect=True)
+async def test_yesterday_key_does_not_confirm_today(
+    manual_clock: Any, eventbus: EventBus, stop_order_manager: StopOrderManager
+) -> None:
+    """어제의 키만 있으면 오늘 폴링의 가격으로 발동하지 않는다."""
+    seen = _triggered(eventbus)
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    manual_clock.advance(24 * 3600)
+    await _stop_at(stop_order_manager)
+
+    await stop_order_manager.on_price_update(
+        "005930", 60000.0, account_id="acc-001", is_exchange_tick=False
+    )
+
+    assert seen == []
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKEND_SESSION], indirect=True)
+async def test_fallback_price_makes_no_mark(
+    manual_clock: Any, stop_order_manager: StopOrderManager
+) -> None:
+    """폴링의 가격은 세션 진입 표시도 거래일의 키도 만들지 않는다."""
+    order = await _stop_at(stop_order_manager)
+
+    await stop_order_manager.on_price_update(
+        "005930", 80000.0, account_id="acc-001", is_exchange_tick=False
+    )
+
+    assert order.entered_session is False
+    assert stop_order_manager._session_tick_marked == set()
+
+
+@pytest.mark.parametrize(
+    ("manual_clock", "tick_first"),
+    [(_WEEKDAY_NIGHT, True), (_WEEKEND_SESSION, False)],
+    indirect=["manual_clock"],
+)
+async def test_fallback_poll_skips_out_of_session_or_unconfirmed(
+    manual_clock: Any,
+    tick_first: bool,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """세션 밖이나 확인되지 않은 날에는 폴링이 시세를 조회하지 않는다."""
+    await _stop_at(stop_order_manager)
+    if tick_first:
+        await stop_order_manager.on_price_update(
+            "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+        )
+    await integration.start()
+    try:
+        await eventbus.publish(_disconnected())
+        await asyncio.sleep(0.3)
+        assert integration.is_fallback_active
+    finally:
+        await integration.stop()
+
+    gateway_mock.get_current_price.assert_not_awaited()
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKDAY_SESSION], indirect=True)
+async def test_fallback_poll_targets_only_confirmed_session_symbols(
+    manual_clock: Any,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """폴링의 대상은 이 계좌의, 지금 세션 안이고 오늘 확인된 세션의 주문의 종목이다."""
+    await _stop_at(stop_order_manager, "005930", 1.0)
+    await stop_order_manager.register(
+        order_id="ord-other",
+        bot_id="bot-1",
+        strategy_id="stg-1",
+        symbol="035720",
+        side="sell",
+        quantity=1.0,
+        order_type="stop",
+        stop_price=1.0,
+        account_id="acc-002",
+    )
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await integration.start()
+    try:
+        await eventbus.publish(_disconnected())
+        await asyncio.sleep(0.3)
+    finally:
+        await integration.stop()
+
+    polled = {c.args[0] for c in gateway_mock.get_current_price.await_args_list}
+    assert polled == {"005930"}
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKDAY_SESSION], indirect=True)
+async def test_reconnect_does_not_cut_order_triggered_by_poll(
+    manual_clock: Any,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """폴링의 가격으로 발동한 주문의 제출이 걸린 채 재연결돼도 제출은 끝까지 간다."""
+    from ante.eventbus.events import OrderRequestEvent
+
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    submitted: list[str] = []
+    cancelled: list[str] = []
+
+    async def _submit(event: OrderRequestEvent) -> None:
+        entered.set()
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            cancelled.append(event.symbol)
+            raise
+        submitted.append(event.symbol)
+
+    eventbus.subscribe(OrderRequestEvent, _submit)
+    await _stop_at(stop_order_manager)
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await integration.start()
+    try:
+        await eventbus.publish(_disconnected())
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+        await eventbus.publish(_connected())
+        assert integration.is_fallback_active is False
+        gate.set()
+        for _ in range(20):
+            await asyncio.sleep(0)
+    finally:
+        await integration.stop()
+
+    assert submitted == ["005930"]
+    assert cancelled == []
+
+
+@pytest.mark.parametrize("manual_clock", [_WEEKDAY_SESSION], indirect=True)
+async def test_stop_waits_for_order_triggered_by_poll(
+    manual_clock: Any,
+    integration: StreamIntegration,
+    eventbus: EventBus,
+    gateway_mock: MagicMock,
+    stop_order_manager: StopOrderManager,
+) -> None:
+    """폴링이 발동한 주문의 제출이 걸린 채 멈추면 그 제출이 끝나기를 기다린다."""
+    from ante.eventbus.events import OrderRequestEvent
+
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    submitted: list[str] = []
+
+    async def _submit(event: OrderRequestEvent) -> None:
+        entered.set()
+        await gate.wait()
+        submitted.append(event.symbol)
+
+    eventbus.subscribe(OrderRequestEvent, _submit)
+    await _stop_at(stop_order_manager)
+    await stop_order_manager.on_price_update(
+        "000660", 100.0, account_id="acc-002", is_exchange_tick=True
+    )
+    await integration.start()
+    await eventbus.publish(_disconnected())
+    await asyncio.wait_for(entered.wait(), timeout=5.0)
+
+    stopping = asyncio.create_task(integration.stop())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert not stopping.done()
+    gate.set()
+    await asyncio.wait_for(stopping, timeout=5.0)
+
+    assert submitted == ["005930"]

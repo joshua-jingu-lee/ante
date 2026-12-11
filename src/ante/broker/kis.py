@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from ante.broker.base import BrokerAdapter, ensure_order_side
-from ante.broker.circuit_breaker import CircuitBreaker
+from ante.broker.circuit_breaker import CircuitBreaker, cb_exempt
 from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
     TOKEN_RATE_LIMIT_MSG_CODE,
@@ -672,6 +672,7 @@ class KISBaseAdapter(BrokerAdapter):
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
+        exempt = cb_exempt.get()
 
         for attempt in range(max_retries + 1):
             await self._rate_limit_wait()
@@ -682,7 +683,8 @@ class KISBaseAdapter(BrokerAdapter):
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
-                self._circuit_breaker.record_success()
+                if not exempt:
+                    self._circuit_breaker.record_success()
                 return result
             except Exception as e:
                 retryable, record_failure = KISErrorClassifier.classify(e)
@@ -690,8 +692,10 @@ class KISBaseAdapter(BrokerAdapter):
                 if not retryable and not unknown:
                     raise
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
-                if record_failure and not (
-                    cb_exempt_timeout and isinstance(e, TimeoutError)
+                if (
+                    record_failure
+                    and not exempt
+                    and not (cb_exempt_timeout and isinstance(e, TimeoutError))
                 ):
                     self._circuit_breaker.record_failure()
                 if unknown:

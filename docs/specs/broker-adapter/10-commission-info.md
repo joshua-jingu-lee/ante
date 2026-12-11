@@ -41,9 +41,10 @@ API 장애 시 연쇄 호출을 방지하는 서킷 브레이커. CLOSED → OPE
 포함, `TimeoutError` 하위)은 **차단기 회계에 기록되지 않는다**(호출측 opt-out
 `cb_exempt_timeout=True`). late-ccld 조회 타임아웃이 어댑터 전역 단일 차단기를
 OPEN 시켜 무관한 treasury 잔고/포지션 동기화·주문 경로까지 broker-wide 로 차단하는
-cross-concern 결합을 끊기 위함이다. 회계 제외는 **`get_order_history` 경로의
+cross-concern 결합을 끊기 위함이다. 이 문단의 회계 제외는 **`get_order_history` 경로의
 `TimeoutError` 에 한정**되며, HTTP 5xx/`APIError` 등 다른 실패는 기존대로 기록한다
-(실제 KIS 서버 장애 보호 유지). 차단기 상태 머신·에러 분류(`KISErrorClassifier`)
+(실제 KIS 서버 장애 보호 유지). 끊긴 동안의 REST 폴링의 시세 조회는 따로 성공과 실패를
+모두 기록하지 않는다([api-gateway.md](../api-gateway/api-gateway.md)의 「실시간 시세 연동」). 차단기 상태 머신·에러 분류(`KISErrorClassifier`)
 자체는 무변경이고, `check()` 통과는 그대로라 다른 concern 이 연 차단기에는 종속한다.
 체결 폴 루프의 steady-state cooldown 은 [18-fill-recovery.md](18-fill-recovery.md)
 참조.
