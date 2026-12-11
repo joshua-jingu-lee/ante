@@ -4621,3 +4621,304 @@ class TestBotOrderGateAfterStop:
         assert broker.cancel_order.await_args.args[0] == "brk-1"
         assert broker.modify_order.await_count == 0
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
+
+
+class _PinFillStrategy(Strategy):
+    """``on_start``·``on_fill``·``on_stop`` 을 부른 인스턴스를 기록한다."""
+
+    meta = StrategyMeta(name="pin_fill", version="1.0.0", description="test")
+    started: list[object]
+    filled: list[object]
+    stopped: list[object]
+    fail_start_at: int
+
+    def on_start(self) -> None:
+        cls = type(self)
+        cls.started.append(self)
+        if len(cls.started) == cls.fail_start_at:
+            raise RuntimeError("on_start failed")
+
+    def on_stop(self) -> None:
+        type(self).stopped.append(self)
+
+    async def on_step(self, context):
+        return []
+
+    async def on_fill(self, fill):
+        type(self).filled.append(self)
+        return [Signal(symbol="005930", side="sell", quantity=1.0, reason="follow")]
+
+
+def _pin_fill_strategy(fail_start_at: int) -> type[_PinFillStrategy]:
+    namespace: dict[str, object] = {
+        "started": [],
+        "filled": [],
+        "stopped": [],
+        "fail_start_at": fail_start_at,
+    }
+    return type("_PinFill", (_PinFillStrategy,), namespace)
+
+
+def _pin_fill_event() -> OrderFilledEvent:
+    return OrderFilledEvent(
+        order_id="ord-pin",
+        bot_id="bot1",
+        account_id="acc-test",
+        symbol="005930",
+        side="buy",
+        quantity=1.0,
+        price=100.0,
+    )
+
+
+def _yielding_sleep(interval: float) -> Any:
+    async def sleep(delay: float) -> None:
+        if delay != interval:
+            await _real_sleep(delay)
+            return
+        await _real_sleep(0)
+
+    return sleep
+
+
+def _created_recorder() -> tuple[type[_RecorderBase], list[object]]:
+    created: list[object] = []
+
+    def on_start(self) -> None:
+        created.append(self)
+
+    return _recorder(on_start=on_start), created
+
+
+def _distinct(items: list[object]) -> list[object]:
+    seen: list[object] = []
+    for item in items:
+        if not any(item is s for s in seen):
+            seen.append(item)
+    return seen
+
+
+class TestBotRunOverlapPins:
+    """정지·시작이 겹치는 칸에서 루프와 인스턴스가 하는 일을 관측값으로 고정한다."""
+
+    @pytest.fixture
+    async def pending(self):
+        tasks: list[asyncio.Task] = []
+        yield tasks
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=5.0
+        )
+
+    async def test_fill_after_failed_restart_reaches_failed_instance(
+        self, eventbus, ctx
+    ):
+        """on_start 가 실패한 인스턴스가 체결을 받고 다음 시작이 on_stop 을 부른다."""
+        strategy_cls = _pin_fill_strategy(fail_start_at=2)
+        orders = _collect(eventbus, OrderRequestEvent)
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+        with pytest.raises(RuntimeError, match="on_start failed"):
+            await asyncio.wait_for(bot.start(), timeout=5.0)
+        first, failed = strategy_cls.started
+
+        def name(instance: object) -> str:
+            return (
+                "first"
+                if instance is first
+                else "failed"
+                if instance is failed
+                else "other"
+            )
+
+        await asyncio.wait_for(bot.on_order_filled(_pin_fill_event()), timeout=5.0)
+        observed_fill = (
+            bot.status,
+            [name(s) for s in strategy_cls.filled],
+            [(e.side, e.reason) for e, _ in orders],
+            [name(s) for s in strategy_cls.stopped],
+        )
+
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        observed_restart = (
+            bot.status,
+            [name(s) for s in strategy_cls.stopped],
+            len(strategy_cls.started),
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed_fill == (
+            BotStatus.STOPPED,
+            ["failed"],
+            [("sell", "follow")],
+            ["first"],
+        )
+        assert observed_restart == (BotStatus.RUNNING, ["first", "failed"], 3)
+
+    @pytest.mark.parametrize("yield_between", [False, True])
+    async def test_start_again_while_running(
+        self, eventbus, ctx, monkeypatch, pending, yield_between
+    ):
+        """RUNNING 에서 start 를 다시 부를 때 두 루프의 스텝과 stop 이 취소하는 것."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls, instances = _created_recorder()
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        if yield_between:
+            await strategy_cls.wait_steps(1)
+            await gate.wait_sleeping(strategy_cls.steps[0][1])
+        await bot.start()
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed_steps = [
+            (tasks.index(t), instances.index(s)) for s, t in strategy_cls.steps
+        ]
+        sleeping = [tasks.index(t) for t in tasks if t in gate.sleeping]
+
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+        await _spin()
+        observed_stop = [(t.done(), t.cancelled()) for t in pending]
+        for task in tasks:
+            if task in gate.sleeping:
+                gate.wake(task)
+        await _spin()
+        observed_after_wake = [(t.done(), t.cancelled()) for t in pending]
+
+        assert (
+            observed_steps,
+            sleeping,
+            observed_stop,
+            observed_after_wake,
+            bot.status,
+        ) == {
+            False: (
+                [(0, 1), (1, 1)],
+                [0, 1],
+                [(False, False), (True, True)],
+                [(True, False), (True, True)],
+                BotStatus.STOPPED,
+            ),
+            True: (
+                [(0, 0), (1, 1)],
+                [0, 1],
+                [(False, False), (True, True)],
+                [(True, False), (True, True)],
+                BotStatus.STOPPED,
+            ),
+        }[yield_between]
+
+    async def test_restart_from_started_subscriber(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """BotStartedEvent 의 구독자가 다시 시작하면 각 루프가 스텝을 몇 번 하는가."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        strategy_cls, instances = _created_recorder()
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        restarted: list[bool] = []
+
+        async def restart_once(event: object) -> None:
+            if not restarted:
+                restarted.append(True)
+                await bot.start()
+
+        eventbus.subscribe(BotStartedEvent, restart_once, priority=1000)
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed = (
+            [(tasks.index(t), instances.index(s)) for s, t in strategy_cls.steps],
+            [tasks.index(t) for t in tasks if t in gate.sleeping],
+            bot.status,
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed == ([(0, 1), (1, 1)], [0, 1], BotStatus.RUNNING)
+
+    async def test_restart_from_timeout_limit_step_completed(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """시간 초과 한도의 스텝 완료 구독자가 다시 시작할 때 새 실행의 상태와 주문."""
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", _yielding_sleep(999))
+        hold = asyncio.Event()
+
+        def step_signals(count: int) -> list:
+            if count <= 3:
+                raise TimeoutError
+            return [Signal(symbol="005930", side="buy", quantity=1.0, reason="new")]
+
+        strategy_cls = _recorder(step_signals=staticmethod(step_signals))
+        lifecycle = _collect(
+            eventbus, BotStepCompletedEvent, BotErrorEvent, OrderRequestEvent
+        )
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        restarted: list[bool] = []
+
+        async def restart_at_limit(event: object) -> None:
+            assert isinstance(event, BotStepCompletedEvent)
+            if event.message.endswith("(3/3)") and not restarted:
+                restarted.append(True)
+                await bot.start()
+
+        async def hold_orders(event: object) -> None:
+            await hold.wait()
+
+        eventbus.subscribe(BotStepCompletedEvent, restart_at_limit, priority=1000)
+        eventbus.subscribe(OrderRequestEvent, hold_orders)
+        await asyncio.wait_for(bot.start(), timeout=5.0)
+        await _until(
+            lambda: any(isinstance(e, OrderRequestEvent) for e, _ in lifecycle)
+        )
+        await _spin()
+        tasks = _distinct([t for _, t in strategy_cls.steps])
+        for task in tasks:
+            assert isinstance(task, asyncio.Task)
+            pending.append(task)
+        observed = (
+            [
+                (
+                    type(e).__name__,
+                    tasks.index(t) if t in tasks else -1,
+                    getattr(e, "result", None),
+                    getattr(e, "message", getattr(e, "reason", None)),
+                )
+                for e, t in lifecycle
+            ],
+            [tasks.index(t) for _, t in strategy_cls.steps],
+            [t.done() for t in pending],
+            bot.status,
+            bot.error_message,
+        )
+        hold.set()
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert observed == (
+            [
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (1/3)"),
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (2/3)"),
+                ("BotStepCompletedEvent", 0, "timeout", "on_step timeout (3/3)"),
+                ("OrderRequestEvent", 1, None, "new"),
+            ],
+            [0, 0, 0, 1],
+            [True, False],
+            BotStatus.RUNNING,
+            None,
+        )
