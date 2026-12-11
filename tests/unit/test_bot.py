@@ -4768,6 +4768,53 @@ class TestBotRunOverlapPins:
         )
         assert observed_restart == (BotStatus.RUNNING, ["first", "failed"], 3)
 
+    async def test_failed_start_while_running_keeps_old_loop(
+        self, eventbus, ctx, monkeypatch, pending
+    ):
+        """RUNNING 에서 다시 부른 start 의 on_start 가 실패할 때 옛 루프와 stop."""
+        gate = _IntervalGate(999)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        created: list[object] = []
+
+        def on_start(self) -> None:
+            created.append(self)
+            if len(created) == 2:
+                raise RuntimeError("on_start failed")
+
+        strategy_cls = _recorder(on_start=on_start)
+        bot = Bot(
+            config=_gen_config(), strategy_cls=strategy_cls, ctx=ctx, eventbus=eventbus
+        )
+        await bot.start()
+        await strategy_cls.wait_steps(1)
+        old_loop = strategy_cls.steps[0][1]
+        assert isinstance(old_loop, asyncio.Task)
+        pending.append(old_loop)
+        await gate.wait_sleeping(old_loop)
+        with pytest.raises(RuntimeError, match="on_start failed"):
+            await asyncio.wait_for(bot.start(), timeout=5.0)
+        status_after_failed = bot.status
+
+        gate.wake(old_loop)
+        await gate.settle(old_loop)
+        observed_wake = (
+            [(t is old_loop, created.index(s)) for s, t in strategy_cls.steps],
+            old_loop.done(),
+        )
+        await asyncio.wait_for(bot.stop(), timeout=5.0)
+
+        assert (
+            status_after_failed,
+            observed_wake,
+            (old_loop.done(), old_loop.cancelled()),
+            bot.status,
+        ) == (
+            BotStatus.RUNNING,
+            ([(True, 0), (True, 1)], False),
+            (True, True),
+            BotStatus.STOPPED,
+        )
+
     @pytest.mark.parametrize("yield_between", [False, True])
     async def test_start_again_while_running(
         self, eventbus, ctx, monkeypatch, pending, yield_between
