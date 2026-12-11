@@ -185,8 +185,8 @@ async def manager(eventbus, db, account_service, signal_keys, snapshot_root):
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
     except TimeoutError:
@@ -467,14 +467,14 @@ class TestFailedPreparationChangesNothing:
         make, error = _FAILURES[case]
         target = await make(db, tmp_path)
         bot = await _running_on_a(manager, ctx, db, orders, a)
-        generation = bot._generation
+        generation = bot._run.number
         before = _snapshot_files(snapshot_root)
 
         with pytest.raises(error):
             await manager.assign_strategy("bot1", target)
 
         assert bot.status == BotStatus.RUNNING
-        assert bot._generation == generation
+        assert bot._run.number == generation
         assert bot.config.strategy_id == a
         assert await _db_strategy_ids(db) == (a, a)
         assert _snapshot_files(snapshot_root) == before
@@ -705,7 +705,7 @@ class TestSwitchRacingDelete:
             await original_save(config)
             await manager.delete_bot("bot1", hard=hard)
 
-        generation = bot._generation
+        generation = bot._run.number
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         with pytest.raises(Exception) as exc_info:
             await manager.assign_strategy("bot1", b)
@@ -713,8 +713,8 @@ class TestSwitchRacingDelete:
         assert type(exc_info.value) is BotNotFoundError
         assert bot.status == BotStatus.DELETED
         assert started == []
-        assert bot._generation == generation
-        assert bot._task is None or bot._task.done()
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
         row = await _db_row(db)
         if hard:
             assert row is None
@@ -801,7 +801,7 @@ class TestSwitchRacingDelete:
         assert type(exc_info.value) is BotNotFoundError
         assert started == []
         assert bot.status == BotStatus.DELETED
-        assert bot._task is None or bot._task.done()
+        assert bot._run.task is None or bot._run.task.done()
         assert manager.get_bot("bot1") is None
 
     async def test_bot_recreated_after_delete_accepts_switch_and_update(
@@ -893,7 +893,7 @@ class TestStartRacingDelete:
             counts_after_call.append(manager._restart_counts.get("bot1"))
 
         monkeypatch.setattr(manager, "_liquidate_positions", _start_during_delete)
-        generation = bot._generation
+        generation = bot._run.number
         await manager.delete_bot("bot1", handle_positions="liquidate", hard=hard)
 
         expected_seen = (
@@ -902,8 +902,8 @@ class TestStartRacingDelete:
         assert seen_status == [expected_seen]
         assert [type(e) for e in raised] == [BotNotFoundError]
         assert started == []
-        assert bot._generation == generation
-        assert bot._task is None or bot._task.done()
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
         assert counts_after_call == [2]
@@ -1116,7 +1116,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
         assert type(exc_info.value) is BotStateConflict
         assert started == []
         assert bot.status == BotStatus.STOPPED
-        assert bot._task is None or bot._task.done()
+        assert bot._run.task is None or bot._run.task.done()
         assert manager.get_bot("bot1") is bot
 
     async def test_redelete_failing_before_unsubscribe_keeps_refusing_start(

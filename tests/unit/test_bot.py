@@ -336,7 +336,7 @@ class TestBot:
             eventbus=eventbus,
         )
         await bot.start()
-        original = bot._task
+        original = bot._run.task
         assert original is not None
         original.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -351,7 +351,7 @@ class TestBot:
             except asyncio.CancelledError:
                 raise RuntimeError("loop broke on cancel") from None
 
-        bot._task = asyncio.create_task(_raises_on_cancel())
+        bot._run.task = asyncio.create_task(_raises_on_cancel())
         await asyncio.wait_for(entered.wait(), timeout=5.0)
 
         with pytest.raises(RuntimeError, match="loop broke on cancel"):
@@ -1114,8 +1114,8 @@ class TestBotManager:
         yield m
         # 모든 봇 태스크 강제 취소
         for bot in list(m._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         # stop_all에도 timeout 적용
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
@@ -1719,8 +1719,8 @@ class TestBotManagerExchangeValidation:
         await m.initialize()
         yield m
         for bot in list(m._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
         except TimeoutError:
@@ -2069,7 +2069,11 @@ class TestBotSignalAcrossStopAndRestart:
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
-        loops = [b._task for b in m._bots.values() if b._task and not b._task.done()]
+        loops = [
+            b._run.task
+            for b in m._bots.values()
+            if b._run.task and not b._run.task.done()
+        ]
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
         for task in loops:
             task.cancel()
@@ -2995,7 +2999,11 @@ class TestBotOrderGateAfterStop:
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
-        loops = [b._task for b in m._bots.values() if b._task and not b._task.done()]
+        loops = [
+            b._run.task
+            for b in m._bots.values()
+            if b._run.task and not b._run.task.done()
+        ]
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
         for task in loops:
             task.cancel()
@@ -3293,7 +3301,7 @@ class TestBotOrderGateAfterStop:
             eventbus=eventbus,
         )
         await bot.start()
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait({loop}, timeout=5.0)
 
@@ -3721,7 +3729,7 @@ class TestBotOrderGateAfterStop:
         """발행 경로의 generation 은 기본값 없는 키워드 전용 인자다."""
         import inspect
 
-        parameter = inspect.signature(Bot._publish_signals).parameters["generation"]
+        parameter = inspect.signature(Bot._publish_signals).parameters["run"]
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
         assert parameter.default is inspect.Parameter.empty
 
@@ -3868,7 +3876,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(auto_restart=True), _RaisingStrategy, ctx
         )
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
 
@@ -3890,7 +3898,7 @@ class TestBotOrderGateAfterStop:
     ) -> asyncio.Task:
         bot.config.step_timeout_seconds = 0
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
         gate.wake(loop)
@@ -3928,7 +3936,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -3954,7 +3962,7 @@ class TestBotOrderGateAfterStop:
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._timeout_records(caplog)
         assert len(ignored) == 1
         assert ignored[0].levelname == "WARNING"
@@ -3995,7 +4003,7 @@ class TestBotOrderGateAfterStop:
         assert "봇 에러" not in [e.title for e, _ in notices]
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 2
+        assert bot._run.consecutive_failures == 2
         ignored, counted = self._timeout_records(caplog)
         assert [r.getMessage() for r in ignored] == [
             "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
@@ -4070,7 +4078,7 @@ class TestBotOrderGateAfterStop:
         bot.config.step_timeout_seconds = 0
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4152,7 +4160,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4171,7 +4179,7 @@ class TestBotOrderGateAfterStop:
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
         assert "bot1" not in manager._restart_tasks
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._overflow_records(caplog)
         assert len(ignored) == 1
         assert ignored[0].levelname == "WARNING"
@@ -4197,7 +4205,7 @@ class TestBotOrderGateAfterStop:
         strategy_cls.bot = bot
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4220,7 +4228,7 @@ class TestBotOrderGateAfterStop:
         assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 2
         assert [e.title for e, _ in notices].count("봇 에러") == 2
         assert manager.get_restart_count("bot1") == restarts_before
-        assert bot._consecutive_failures == 2
+        assert bot._run.consecutive_failures == 2
         ignored, counted = self._overflow_records(caplog)
         assert [r.getMessage() for r in ignored] == [
             "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
@@ -4247,7 +4255,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4280,7 +4288,7 @@ class TestBotOrderGateAfterStop:
         assert lifecycle == []
         assert "봇 에러" not in [e.title for e, _ in notices]
         assert manager.get_restart_count("bot1") == 0
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         ignored, counted = self._overflow_records(caplog)
         assert [(r.levelname, r.getMessage()) for r in ignored] == [
             (
@@ -4306,7 +4314,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4326,7 +4334,7 @@ class TestBotOrderGateAfterStop:
             "주문 요청 버림: 봇 bot1 시그널 1건 (주문 닫힘 True, 세대 1 → 1)"
         ]
         assert manager.get_restart_count("bot1") == 0
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
 
     async def test_signal_overflow_and_success_while_running_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -4343,11 +4351,11 @@ class TestBotOrderGateAfterStop:
         strategy_cls.bot = bot
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert bot.status == BotStatus.RUNNING
-            assert bot._consecutive_failures == 1
+            assert bot._run.consecutive_failures == 1
             gate.wake(loop)
             await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4377,7 +4385,7 @@ class TestBotOrderGateAfterStop:
         bot = await manager.create_bot(_gen_config(bot_id="bot2"), success_cls, ctx)
         success_cls.bot = bot
         await manager.start_bot("bot2")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
         assert bot.status == BotStatus.RUNNING
@@ -4412,7 +4420,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
 
@@ -4436,7 +4444,7 @@ class TestBotOrderGateAfterStop:
             ("step", "success"),
         ]
         assert bot.status == BotStatus.RUNNING
-        assert bot._consecutive_failures == 0
+        assert bot._run.consecutive_failures == 0
         assert len(_overflow_discard_logs(caplog)) == 1
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
 
@@ -4457,7 +4465,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert _timeline(timeline) == [("step", "timeout")]
@@ -4501,7 +4509,7 @@ class TestBotOrderGateAfterStop:
         )
         with caplog.at_level("WARNING"):
             await manager.start_bot("bot1")
-            loop = bot._task
+            loop = bot._run.task
             assert loop is not None
             await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
@@ -4555,7 +4563,7 @@ class TestBotOrderGateAfterStop:
         )
         strategy_cls.bot = bot
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
 
@@ -4611,7 +4619,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(max_signals_per_step=1), strategy_cls, ctx
         )
         await manager.start_bot("bot1")
-        loop = bot._task
+        loop = bot._run.task
         assert loop is not None
         await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
 

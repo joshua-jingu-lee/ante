@@ -332,7 +332,7 @@ class TestRestoreHasNoSideEffects:
 
         bot = after.manager.get_bot("bot-1")
         assert bot.strategy is None
-        assert bot._task is None
+        assert bot._run.task is None
         assert after.manager._restart_tasks == {}
         assert after.manager._restart_reset_tasks == {}
         assert after.treasury.method_calls == []

@@ -141,8 +141,8 @@ async def manager(eventbus, db):
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
     except TimeoutError:
@@ -156,8 +156,8 @@ async def manager_with_account(eventbus, db, account_service):
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
-        if bot._task and not bot._task.done():
-            bot._task.cancel()
+        if bot._run.task and not bot._run.task.done():
+            bot._run.task.cancel()
     try:
         await asyncio.wait_for(m.stop_all(), timeout=5.0)
     except TimeoutError:
@@ -573,8 +573,8 @@ class TestLifecycleOrderPreserved:
 
         # cleanup
         for b in list(m._bots.values()):
-            if b._task and not b._task.done():
-                b._task.cancel()
+            if b._run.task and not b._run.task.done():
+                b._run.task.cancel()
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
         except TimeoutError:
@@ -609,8 +609,8 @@ class TestLifecycleOrderPreserved:
         assert events == [f"persist:runtime={s2}"]
 
         for b in list(m._bots.values()):
-            if b._task and not b._task.done():
-                b._task.cancel()
+            if b._run.task and not b._run.task.done():
+                b._run.task.cancel()
         try:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
         except TimeoutError:
