@@ -146,20 +146,7 @@ strategy.on_stop()
 
 `config`·`datasets`는 `BacktestConfig`·`DatasetInfo`의 모든 필드를 `asdict`로 담는다.
 
-**BacktestTrade 핵심 필드**:
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `timestamp` | `datetime` | 체결 시각 |
-| `symbol` | `str` | 종목 코드 |
-| `side` | `str` | `"buy"` / `"sell"` |
-| `quantity` | `float` | 체결 수량 |
-| `price` | `float` | 체결 가격 (슬리피지 적용 후) |
-| `commission` | `float` | 수수료 |
-| `slippage` | `float` | 슬리피지 금액 |
-| `reason` | `str` | Signal의 reason (기본값: `""`) |
-| `exchange` | `str` | 거래소 (기본값: `"KRX"`) |
-| `order_type` | `str` | 체결된 주문의 유형 `"market"` / `"limit"` — 스톱은 라이브의 스톱 변환과 같은 규칙(`stop` → `"market"`, `stop_limit` → `"limit"`) (기본값: `"market"`) |
+필드: [`BacktestTrade`](../../architecture/generated/dataclass-fields.md#backtesttrade) (코드에서 생성된다).
 
 ### 성과 지표 계산 (metrics.py)
 
