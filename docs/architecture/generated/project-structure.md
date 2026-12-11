@@ -82,6 +82,7 @@ src/ante/
 │   ├── context_factory.py            # BotContextFactory — 봇 실행 컨텍스트 생성
 │   ├── exceptions.py
 │   ├── info.py
+│   ├── lifecycle.py
 │   ├── manager.py                    # BotManager — 봇 생명주기 관리
 │   ├── reconcile_scheduler.py
 │   ├── signal_channel.py             # SignalChannel — JSON Lines 파이프 기반 양방향 시그널 채널
