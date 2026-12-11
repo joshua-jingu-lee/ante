@@ -160,6 +160,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동·브로커 연결 회복 시) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
+| 실시간 시세 끊김 (끊김의 한 구간에 한 번) | gateway (StreamIntegration) | WARNING | system |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |
