@@ -845,3 +845,24 @@ def test_case_reaches_shutting_down_idle_terminal(start: str) -> None:
     assert bot.intent(Desired.RUN, "r") == (
         Reply("r", False, None, SERVICE_UNAVAILABLE),
     )
+
+
+def test_case_new_cleanup_starts_with_empty_tally() -> None:
+    bot = stopping()
+    bot.deadline()
+    bot.finish()
+    assert bot.state.tally == Tally(incomplete=1)
+    bot.intent(Desired.RUN)
+    bot.intent(Desired.STOP, "s2")
+    log = bot.finish()
+    assert replies(log) == [Reply("s2", True, Tally(), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) not in log
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1")
+    while bot.state.stage is Stage.DELETING:
+        bot.deadline()
+    effects = bot.intent(Desired.DELETE, "d2")
+    assert bot.state.tally == Tally()
+    effects = bot.end_step()
+    assert replies(effects) == [Reply("d2", True, Tally(), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) not in effects

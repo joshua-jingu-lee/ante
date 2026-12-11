@@ -5,7 +5,9 @@
 
 정규화: 실행의 번호와 단계의 번호를 상태의 것이 0이 되도록 옮기고, 집계는 0과
 1로 포화하고, 요청의 식별자는 ``"a"``·``"b"`` 로 다시 이름 붙인다. 알파벳은
-「현재」와 「하나 전」의 번호만 내고, 정규화한 탐색에서는 새 식별자를 하나만 낸다.
+「현재」와 「하나 전」의 번호만 내고, 새 식별자는 대기에 없는 가장 앞의 것 하나만
+낸다. 단계의 끝이 싣는 집계는 ``TALLIES`` 의 셋이다(취소의 수는 판정에 쓰이지 않아
+사례 테스트가 본다).
 
 불변식(번호는 이슈의 계획의 것):
 (1) 관문이 열린 실행은 많아야 하나 (2) 시작은 바라는 상태가 실행이고 종료·계좌
@@ -13,6 +15,11 @@
 단계의 끝에서만 (5) 가라앉음 — 그래프 검사 ``settle_violations`` (6) 종료 콜백은
 실행마다 정확히 한 번 (7) 식별자가 있는 의도는 정확히 한 번 답을 받는다 (8) 같은
 종류의 타이머가 둘 살아 있지 않고 떠나는 단계의 타이머는 지워져 있다.
+덧붙여: 관문 닫기는 걸음의 맨 앞, 단계의 효과 바로 뒤에 번호가 하나 오른 기한,
+정리의 집계는 단계의 끝마다 누적되고 답에 실린다, 실패·미완이 있으면 정리 실패의
+알림, 저장의 사유에 종료·서버 재시작이 없고 저장과 상태가 같다.
+
+알려진 한계(탐색의 범위): 새 정리를 시작할 때 집계를 비우는 것은 사례 테스트가 본다.
 """
 
 from __future__ import annotations
@@ -424,8 +431,15 @@ def step_violations(
     else:
         check(not deadlines, "order-entry", "단계에 들어가지 않는데 기한")
 
+    total = s.tally + contribution(e)
+    if s.stage in BUSY and isinstance(e, (StepEnded, Deadline, RunEnded)):
+        if s2.stage is s.stage and s2.entry == s.entry + 1:
+            check(s2.tally == total, "tally", lambda: f"집계 {s2.tally} != {total}")
+        for f in replies:
+            if f.tally is None:
+                continue
+            check(f.tally == total, "tally", lambda: f"답의 집계 {f.tally} != {total}")
     if CancelTimer(TimerKind.DEADLINE) in effects:
-        total = s.tally + contribution(e)
         notified = Notify(NotifyKind.CLEANUP_FAILED) in effects
         if total.has_failure:
             check(
@@ -553,10 +567,11 @@ class Exploration:
     run_only: set[Lifecycle] = field(default_factory=set)
     transitions: int = 0
 
-    def add(self, name: str, what: str) -> None:
-        self.violations.setdefault(name, [])
-        if len(self.violations[name]) < 3:
-            self.violations[name].append(what)
+    def add(self, name: str, what: Callable[[], str]) -> None:
+        """위반을 적는다. 이름마다 처음 셋만 설명을 만든다."""
+        found = self.violations.setdefault(name, [])
+        if len(found) < 3:
+            found.append(what())
 
     def path(self, s: Lifecycle) -> list[Event]:
         events: list[Event] = []
@@ -592,13 +607,17 @@ def explore(
             try:
                 s2, effects = step(s, e, policy)
             except Exception as exc:  # noqa: BLE001
-                out.add("total", f"{s} {e}: {exc!r}")
+                message = f"{s} {e}: {exc!r}"
+                out.add("total", lambda: message)
                 continue
             out.transitions += 1
             category = ignored_category(s, e)
             still = not effects and s2 == s
             if still != (category is not None):
-                out.add("ignored", f"{category} {e} 순서 {out.path(s) + [e]} {effects}")
+                out.add(
+                    "ignored",
+                    lambda: f"{category} {e} 순서 {out.path(s) + [e]} {effects}",
+                )
             if category is not None:
                 out.categories.add(category)
             if on_step is not None:
@@ -606,7 +625,7 @@ def explore(
             if still and not (isinstance(e, Intent) and e.request_id is not None):
                 continue
             for name, what in step_violations(s, e, s2, effects):
-                out.add(name, f"{what} / 순서 {out.path(s) + [e]}")
+                out.add(name, lambda: f"{what} / 순서 {out.path(s) + [e]}")
             for f in effects:
                 if isinstance(f, ShowStatus):
                     out.shown_pairs.add((f.before, f.after))

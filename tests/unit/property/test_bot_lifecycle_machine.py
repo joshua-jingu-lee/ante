@@ -11,9 +11,9 @@
 - 가라앉음: 지금의 상태에서 안의 사건만 넣으면 20걸음 안에 끝점(또는 실행 중)에 닿고
   대기가 비어 있다
 
-정책은 전수 탐색이 줄인 한도(3, 켬)를 포함한다. 사건의 번호는 지금의 것과 그 앞의
-아무 것이다. 요청의 식별자는 매번 새것이다. 삭제는 되돌릴 수 없어 의도 가운데
-삭제를 덜 고른다.
+정책은 전수 탐색에 없는 한도(3, 켬)를 포함한다. 사건의 번호는 대개 지금의 것이고
+가끔 그 앞의 것이다. 요청의 식별자는 매번 새것이다. 삭제와 종료는 되돌릴 수 없어
+덜 고른다(삭제의 멈춤에서는 셋을 고르게).
 """
 
 from __future__ import annotations
@@ -48,7 +48,6 @@ from ante.bot.lifecycle import (
     Shutdown,
     Stage,
     StartRun,
-    Step,
     StepEnded,
     StopStep,
     Tally,
@@ -67,7 +66,7 @@ from tests.unit._bot_lifecycle_helpers import (
 POLICIES = (Policy(1, True), Policy(2, True), Policy(3, True), Policy(3, False))
 SAVED = st.builds(
     Saved,
-    st.sampled_from(Desired),
+    st.sampled_from((Desired.RUN, Desired.STOP) * 3 + (Desired.DELETE,)),
     st.sampled_from(
         [r for r in Reason if r not in (Reason.SHUTDOWN, Reason.SERVER_RESTART)]
     ),
@@ -81,7 +80,26 @@ TALLY = st.builds(
     st.just(0),
 )
 SETTLE_LIMIT = 20
-INTENT_WEIGHTS = (*[Desired.RUN] * 3, *[Desired.STOP] * 3, Desired.DELETE)
+INTENT_WEIGHTS = (*[Desired.RUN] * 8, *[Desired.STOP] * 6, Desired.DELETE)
+KINDS = (
+    *["intent"] * 12,
+    *["run_ended"] * 6,
+    *["step_ended"] * 12,
+    *["deadline"] * 4,
+    *["restart_due"] * 4,
+    *["restart_count_reset"] * 2,
+    *["account_suspended"] * 2,
+    *["account_resumed"] * 2,
+    "shutdown",
+)
+BACK = (0, 0, 0, 0, 1, 2)
+NULLARY: dict[str, Event] = {
+    "restart_due": RestartDue(),
+    "restart_count_reset": RestartCountReset(),
+    "account_suspended": AccountSuspended(),
+    "account_resumed": AccountResumed(),
+    "shutdown": Shutdown(),
+}
 
 
 class BotLifecycleMachine(RuleBasedStateMachine):
@@ -156,60 +174,37 @@ class BotLifecycleMachine(RuleBasedStateMachine):
         self._record(effects)
         self.state = s2
 
-    @rule(
-        desired=st.sampled_from(INTENT_WEIGHTS),
-        reason=st.sampled_from(IntentReason),
-        waits=st.booleans(),
-    )
-    def intent(self, desired: Desired, reason: IntentReason, waits: bool) -> None:
-        rid = None
-        if waits:
-            self.counter += 1
-            rid = f"r{self.counter}"
-        self._send(Intent(desired, reason, rid))
-
-    @rule(kind=st.sampled_from(RunEnd), back=st.integers(0, 2))
-    def run_ended(self, kind: RunEnd, back: int) -> None:
-        self._send(RunEnded(self.state.run - back, kind))
-
-    @rule(
-        outcome=st.sampled_from(Outcome),
-        tally=TALLY,
-        back=st.integers(0, 2),
-        other=st.none() | st.sampled_from(ALL_STEPS),
-    )
-    def step_ended(
-        self, outcome: Outcome, tally: Tally, back: int, other: Step | None
-    ) -> None:
+    @rule(data=st.data())
+    def send(self, data: st.DataObject) -> None:
+        """사건 하나를 고른다. 의도와 지금의 번호의 사건을 자주 고른다."""
         s = self.state
-        target = other or s.step or ALL_STEPS[0]
-        self._send(StepEnded(target, s.entry - back, outcome, tally))
-
-    @rule(back=st.integers(0, 2), other=st.none() | st.sampled_from(ALL_STEPS))
-    def deadline(self, back: int, other: Step | None) -> None:
-        s = self.state
-        target = other or s.step or ALL_STEPS[0]
-        self._send(Deadline(target, s.entry - back))
-
-    @rule()
-    def restart_due(self) -> None:
-        self._send(RestartDue())
-
-    @rule()
-    def restart_count_reset(self) -> None:
-        self._send(RestartCountReset())
-
-    @rule()
-    def account_suspended(self) -> None:
-        self._send(AccountSuspended())
-
-    @rule()
-    def account_resumed(self) -> None:
-        self._send(AccountResumed())
-
-    @rule()
-    def shutdown(self) -> None:
-        self._send(Shutdown())
+        kind = data.draw(st.sampled_from(KINDS))
+        back = data.draw(st.sampled_from(BACK))
+        event: Event
+        if kind == "intent":
+            rid = None
+            if data.draw(st.booleans()):
+                self.counter += 1
+                rid = f"r{self.counter}"
+            stalled = s.stage is Stage.DELETE_STALLED
+            desired = data.draw(
+                st.sampled_from(tuple(Desired) if stalled else INTENT_WEIGHTS)
+            )
+            event = Intent(desired, data.draw(st.sampled_from(IntentReason)), rid)
+        elif kind == "run_ended":
+            event = RunEnded(s.run - back, data.draw(st.sampled_from(RunEnd)))
+        elif kind in ("step_ended", "deadline"):
+            target = s.step or ALL_STEPS[0]
+            if data.draw(st.sampled_from(BACK)):
+                target = data.draw(st.sampled_from(ALL_STEPS))
+            if kind == "deadline":
+                event = Deadline(target, s.entry - back)
+            else:
+                outcome = data.draw(st.sampled_from(Outcome))
+                event = StepEnded(target, s.entry - back, outcome, data.draw(TALLY))
+        else:
+            event = NULLARY[kind]
+        self._send(event)
 
     @invariant()
     def outstanding_requests_are_waiting(self) -> None:
