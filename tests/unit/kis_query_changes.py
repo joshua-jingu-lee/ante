@@ -1,4 +1,4 @@
-"""#3563이 바꾸는 칸과 바뀐 뒤의 기대 — 칸의 이름(자리와 값의 부류)에서만 계산한다.
+"""#3563과 #3568이 바꾸는 칸과 뒤의 기대 — 칸의 이름(자리와 값의 부류)에서만 계산한다.
 
 두 고정 자료(``kis_query_output_baseline.json``과 #3560의
 ``kis_output_response_baseline.json``)는 바이트 그대로 두고, 이 모듈이 고른 칸만
@@ -7,7 +7,10 @@
 - **E**: 해석할 수 없는 응답과 같은 오류(``json.JSONDecodeError``, 고정 문구).
 - 매수 가능의 유한하지 않은 값과 큰 수는 같은 필드의 「못 읽음」(``alpha``)과 같다.
 - ``cash_d2``의 불리언은 같은 필드의 배열(키 생략)과 같다.
-- 자리의 거짓인 값(없음·null·빈 문자열·빈 배열·빈 객체·0·false)은 그대로다.
+- 잔고의 합계의 자리는 원소가 있고 첫 원소가 객체인 배열만 그대로다(#3568).
+- 매수 가능의 ``output``과 보유 종목의 행의 자리의 거짓인 값(없음·null·빈 문자열·
+  빈 배열·빈 객체·0·false)은 그대로다.
+- 신규 주문의 조직번호가 참이고 문자열이 아니면 캐시하지 않는다(#3568).
 """
 
 from __future__ import annotations
@@ -30,9 +33,7 @@ TEXT = frozenset(
 _E = "E"
 _SAME = None
 
-_BALANCE_BAD_FORMS = frozenset(
-    {"true", "number", "text", "object", "first_null", "first_text", "first_list"}
-)
+_BALANCE_GOOD_FORMS = frozenset({"valid", "first_empty_object", "valid_then_text"})
 _ROWS_BAD_FORMS = frozenset({"true", "number", "text", "object"})
 _BAD_ROWS = frozenset({"null", "text", "number", "list"})
 _BUYABLE_BAD_FORMS = frozenset({"true", "number", "text", "list"})
@@ -52,7 +53,7 @@ def _buyable(value_class: str) -> str | None:
 
 def _balance(place: str, value_class: str) -> str | None:
     if place == "output2":
-        return _E if value_class in _BALANCE_BAD_FORMS else _SAME
+        return _SAME if value_class in _BALANCE_GOOD_FORMS else _E
     if place == matrix.CASH_D2:
         return "list" if value_class in {"true", "false"} else _SAME
     return _amount(value_class)
@@ -164,3 +165,33 @@ def page_after(name: str, baseline_record: dict[str, Any]) -> dict[str, Any] | N
     if not page_rule(name):
         return None
     return _error(1, calls=baseline_record["calls"][:1])
+
+
+_ORGNO_VALUES = dict([*output_matrix.ORGNO, *output_matrix.ORGNO_EXTRA])
+_UNCACHED_ORGNO = frozenset(
+    g
+    for g, value in _ORGNO_VALUES.items()
+    if value is not output_matrix._ABSENT and value and not isinstance(value, str)
+)
+_ORDER_ORGNO_CELLS = frozenset(
+    f"order_odno_text_orgno_{g}_{side}"
+    for g in _UNCACHED_ORGNO
+    for side in output_matrix.SIDES
+)
+
+
+def order_rule(name: str) -> bool:
+    """#3560의 신규 주문의 칸이 「캐시 안 함」으로 바뀌는지(주문번호가 문자열인 칸)."""
+    return name in _ORDER_ORGNO_CELLS
+
+
+def order_after(name: str, baseline_record: dict[str, Any]) -> dict[str, Any] | None:
+    """#3560의 신규 주문의 칸의 뒤의 기대(그대로인 칸은 ``None``)."""
+    if not order_rule(name):
+        return None
+    return {
+        **baseline_record,
+        "cached_orgno": None,
+        "cached_orgno_type": None,
+        "cache_size": 0,
+    }
