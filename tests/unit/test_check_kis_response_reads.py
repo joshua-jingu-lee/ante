@@ -151,8 +151,10 @@ class TestRepository:
             "kis_response.py:KISApprovalResponse.from_payload",
             "kis_response.py:KISBalanceSummary.from_body",
             "kis_response.py:KISBuyable.from_body",
+            "kis_response.py:KISFillRow.from_row",
             "kis_response.py:KISHolding.from_row",
             "kis_response.py:KISOrderOutput.from_body",
+            "kis_response.py:KISOrderRow.from_row",
             "kis_response.py:KISPage.from_body",
             "kis_response.py:KISPrice.from_body",
             "kis_response.py:KISResponse.from_payload",
@@ -177,8 +179,15 @@ class TestRepository:
             "kis.py:KISDomesticAdapter._holdings",
             "kis.py:KISDomesticAdapter.get_buyable",
             "kis.py:KISDomesticAdapter.get_current_price",
+            "kis.py:KISDomesticAdapter.get_order_status",
+            "kis.py:KISDomesticAdapter.get_pending_orders",
+            "kis.py:KISDomesticAdapter._fill_record",
         ):
             assert key not in measured
+
+    def test_the_fold_reads_only_its_own_dict(self) -> None:
+        measured = checker.measure(REPO_ROOT)
+        assert measured["kis.py:KISDomesticAdapter._fold_order_history"] == 1
 
     def test_the_approval_key_function_reads_no_dict(self) -> None:
         path = REPO_ROOT / "src" / "ante" / "broker" / "kis_stream.py"

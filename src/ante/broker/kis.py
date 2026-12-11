@@ -37,8 +37,10 @@ from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.kis_response import (
     KISBalanceSummary,
     KISBuyable,
+    KISFillRow,
     KISHolding,
     KISOrderOutput,
+    KISOrderRow,
     KISPage,
     KISPrice,
     KISResponse,
@@ -1220,22 +1222,23 @@ class KISDomesticAdapter(KISBaseAdapter):
             "INQR_DVSN_1": "1",
             "INQR_DVSN_2": "0",
         }
-        orders = await self._request_paginated(
+        rows = await self._request_paginated(
             "GET", url, tr_id, params, row_key="output"
         )
+        orders = [KISOrderRow.from_row(row) for row in rows]
 
         for order in orders:
-            if order.get("odno") == order_id:
+            if order.order_id == order_id:
                 return {
-                    "order_id": order["odno"],
-                    "symbol": order.get("pdno", ""),
-                    "side": "buy" if order.get("sll_buy_dvsn_cd") == "02" else "sell",
-                    "quantity": float(order.get("ord_qty", 0)),
-                    "filled_quantity": float(order.get("tot_ccld_qty", 0)),
-                    "remaining_quantity": float(order.get("rmn_qty", 0)),
-                    "status": self._map_order_status(order.get("ord_stat_cd", "")),
-                    "price": float(order.get("ord_unpr", 0)) or None,
-                    "avg_fill_price": float(order.get("avg_prvs", 0)) or None,
+                    "order_id": order.order_id,
+                    "symbol": order.symbol,
+                    "side": "buy" if order.side_code == "02" else "sell",
+                    "quantity": order.quantity,
+                    "filled_quantity": order.filled_quantity,
+                    "remaining_quantity": order.remaining_quantity,
+                    "status": self._map_order_status(order.status_code),
+                    "price": order.price or None,
+                    "avg_fill_price": order.avg_price or None,
                 }
 
         raise OrderNotFoundError(f"Order {order_id} not found")
@@ -1257,16 +1260,16 @@ class KISDomesticAdapter(KISBaseAdapter):
         )
 
         orders = []
-        for order in rows:
+        for order in [KISOrderRow.from_row(row, prices=False) for row in rows]:
             orders.append(
                 {
-                    "order_id": order.get("odno", ""),
-                    "symbol": order.get("pdno", ""),
-                    "side": "buy" if order.get("sll_buy_dvsn_cd") == "02" else "sell",
-                    "quantity": float(order.get("ord_qty", 0)),
-                    "filled_quantity": float(order.get("tot_ccld_qty", 0)),
-                    "remaining_quantity": float(order.get("rmn_qty", 0)),
-                    "status": self._map_order_status(order.get("ord_stat_cd", "")),
+                    "order_id": "" if order.order_id is None else order.order_id,
+                    "symbol": order.symbol,
+                    "side": "buy" if order.side_code == "02" else "sell",
+                    "quantity": order.quantity,
+                    "filled_quantity": order.filled_quantity,
+                    "remaining_quantity": order.remaining_quantity,
+                    "status": self._map_order_status(order.status_code),
                 }
             )
         return orders
@@ -1472,37 +1475,37 @@ class KISDomesticAdapter(KISBaseAdapter):
     @staticmethod
     def _fold_order_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """inquire-daily-ccld ``output1`` 행을 (odno, 영업일)별로 fold."""
-        folded: dict[tuple[str, str], dict[str, Any]] = {}
-        for item in rows:
-            odno = str(item.get("odno", ""))
-            ord_dt = str(item.get("ord_dt", ""))
-            if not odno:
+        folded: dict[tuple[str, str], KISFillRow] = {}
+        for row in rows:
+            fill = KISFillRow.from_row(row, details=False)
+            if fill is None:
                 continue
-            cum_qty = float(item.get("tot_ccld_qty", 0) or 0)
-            ccld_amt = float(item.get("tot_ccld_amt", 0) or 0)
-            avg_prvs = float(item.get("avg_prvs", 0) or 0)
-            ord_unpr = float(item.get("ord_unpr", 0) or 0)
-            if cum_qty > 0 and ccld_amt > 0:
-                fill_price = ccld_amt / cum_qty
-            elif avg_prvs > 0:
-                fill_price = avg_prvs
-            else:
-                fill_price = ord_unpr
-
-            key = (odno, ord_dt)
+            key = (fill.order_id, fill.order_date)
             existing = folded.get(key)
-            if existing is None or cum_qty >= existing["filled_quantity"]:
-                folded[key] = {
-                    "order_id": odno,
-                    "symbol": item.get("pdno", ""),
-                    "side": "buy" if item.get("sll_buy_dvsn_cd") == "02" else "sell",
-                    "quantity": float(item.get("ord_qty", 0) or 0),
-                    "filled_quantity": cum_qty,
-                    "price": fill_price,
-                    "status": "filled" if cum_qty > 0 else "pending",
-                    "timestamp": ord_dt,
-                }
-        return list(folded.values())
+            if existing is None or fill.filled_quantity >= existing.filled_quantity:
+                folded[key] = KISFillRow.from_row(row) or fill
+        return [KISDomesticAdapter._fill_record(fill) for fill in folded.values()]
+
+    @staticmethod
+    def _fill_record(fill: KISFillRow) -> dict[str, Any]:
+        """접은 행 하나의 반환 dict(체결가는 금액/수량, 평균가, 주문가 순)."""
+        cum_qty = fill.filled_quantity
+        if cum_qty > 0 and fill.filled_amount > 0:
+            fill_price = fill.filled_amount / cum_qty
+        elif fill.avg_price > 0:
+            fill_price = fill.avg_price
+        else:
+            fill_price = fill.order_price
+        return {
+            "order_id": fill.order_id,
+            "symbol": fill.symbol,
+            "side": "buy" if fill.side_code == "02" else "sell",
+            "quantity": fill.quantity,
+            "filled_quantity": cum_qty,
+            "price": fill_price,
+            "status": "filled" if cum_qty > 0 else "pending",
+            "timestamp": fill.order_date,
+        }
 
 
 KISAdapter = KISDomesticAdapter
