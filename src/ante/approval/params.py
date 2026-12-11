@@ -10,7 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
 from ante.core.account_id import InvalidAccountIdError, require_account_id
 
-_NOT_AN_OBJECT = "결재 params는 객체여야 합니다"
+NOT_AN_OBJECT_MESSAGE = "결재 params는 객체여야 합니다"
 _BUDGET_AMOUNT_FORMAT = "불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
 _BUDGET_MESSAGES = {
     "bot_id": "budget_change params.bot_id는 비어 있지 않은 문자열이어야 합니다",
@@ -84,7 +84,7 @@ class BudgetChangeParams(ApprovalParams):
 def _mapping(params: Any) -> Mapping[str, Any]:
     """객체이면 그대로, 아니면 고정 문장의 ValueError."""
     if not isinstance(params, Mapping):
-        raise ValueError(_NOT_AN_OBJECT)
+        raise ValueError(NOT_AN_OBJECT_MESSAGE)
     return params
 
 

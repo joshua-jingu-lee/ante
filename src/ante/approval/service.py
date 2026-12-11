@@ -18,7 +18,11 @@ from ante.approval.models import (
     ApprovalValidationError,
     ValidationResult,
 )
-from ante.approval.params import approval_account_id, require_approval_account_id
+from ante.approval.params import (
+    NOT_AN_OBJECT_MESSAGE,
+    approval_account_id,
+    require_approval_account_id,
+)
 from ante.core import clock
 
 if TYPE_CHECKING:
@@ -41,7 +45,7 @@ _VALID_APPROVAL_TYPES: frozenset[str] = frozenset(t.value for t in ApprovalType)
 def _require_object(params: Any) -> None:
     """객체가 아닌 매개변수는 고정 문장의 ApprovalValidationError."""
     if not isinstance(params, dict):
-        raise ApprovalValidationError("결재 params는 객체여야 합니다")
+        raise ApprovalValidationError(NOT_AN_OBJECT_MESSAGE)
 
 
 def _transition_status(
@@ -222,11 +226,13 @@ class ApprovalService:
     ) -> ApprovalRequest:
         """결재 요청 생성.
 
+        비어 있는 ``params``는 빈 객체로 보고, 객체가 아닌 ``params``는
+        검증기보다 먼저 :class:`ApprovalValidationError`로 거부한다.
         ``type`` 이 account-scoped 결재 유형
         (``budget_change``, ``rule_change``, ``bot_create``) 이면
-        ``params`` 에서 account_id 를 추출해 :func:`require_account_id` 로
-        검증한다. invalid 면 :class:`InvalidAccountIdError` 가 raise 되어
-        호출자에 전달된다.
+        :func:`approval_account_id`로 꺼낸 계좌를
+        :func:`require_approval_account_id`로 검증한다. invalid 면
+        :class:`InvalidAccountIdError` 가 raise 되어 호출자에 전달된다.
         """
         now = clock.now(UTC).isoformat()
         params = params or {}
