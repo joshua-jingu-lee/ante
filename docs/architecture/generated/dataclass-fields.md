@@ -102,7 +102,7 @@
 | `submitted_at` | `datetime` | — |  |
 | `submitted_by` | `str` | `"agent"` |  |
 | `backtest_period` | `str` | `""` | 사람이 읽는 기간(예: "2024-01 ~ 2026-03"). 형식은 검사하지 않는다. |
-| `backtest_run_id` | `str` | `""` | 참조한 백테스트의 run_id. 빈 문자열은 참조 없음. CLI `--run` 또는 제출 payload의 `backtest_run_id`로 지정하고(`--run`이 이긴다), 비어 있지 않으면 백테스트의 실행 기록에서 존재를 검증한 뒤 저장한다. |
+| `backtest_run_id` | `str` | `""` | 참조한 백테스트의 run_id. 빈 문자열은 참조 없음. CLI `--run` 또는 제출 payload의 `backtest_run_id`로 지정하고(비어 있지 않은 `--run`이 이긴다), 비어 있지 않으면 백테스트의 실행 기록에서 존재를 검증한 뒤 저장한다. |
 | `total_return_pct` | `float` | `0.0` | 백분율. |
 | `total_trades` | `int` | `0` |  |
 | `sharpe_ratio` | `float \| None` | `None` |  |
