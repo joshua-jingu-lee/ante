@@ -146,6 +146,13 @@ class KISOrderOutput:
             return self.odno
         return None
 
+    @property
+    def exchange_orgno(self) -> str | None:
+        """비어 있지 않은 문자열인 거래소 조직번호, 아니면 ``None``."""
+        if isinstance(self.orgno, str) and self.orgno:
+            return self.orgno
+        return None
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class KISPage:
@@ -244,9 +251,9 @@ class KISApprovalResponse:
 class KISBalanceSummary:
     """잔고 조회의 계좌의 합계(``output2``의 첫 원소).
 
-    자리가 거짓이면 금액은 모두 0이고 ``cash_d2``는 ``None``이다. 없는 금액은 0이다.
-    자리가 첫 원소가 객체인 배열이 아니거나 금액이 유한한 수로 읽히지 않으면
-    해석 오류(``json.JSONDecodeError``)다. ``cash_d2``만 읽지 못하면 ``None``이다.
+    없는 금액은 0이다. 자리가 첫 원소가 객체인 배열이 아니거나(없음·빈 배열 포함)
+    금액이 유한한 수로 읽히지 않으면 해석 오류(``json.JSONDecodeError``)다.
+    ``cash_d2``만 읽지 못하면 ``None``이다.
     """
 
     cash: float
@@ -261,11 +268,13 @@ class KISBalanceSummary:
     def from_body(cls, body: dict[str, Any]) -> KISBalanceSummary:
         """응답 본문의 ``output2``의 첫 원소에서 합계의 금액을 읽는다."""
         output2 = body.get("output2")
-        info: dict[str, Any] = {}
-        if output2:
-            if not isinstance(output2, list) or not isinstance(output2[0], dict):
-                raise _malformed()
-            info = output2[0]
+        if (
+            not isinstance(output2, list)
+            or not output2
+            or not isinstance(output2[0], dict)
+        ):
+            raise _malformed()
+        info: dict[str, Any] = output2[0]
         return cls(
             cash=_required_amount(info.get("dnca_tot_amt", 0)),
             cash_d2=_amount_or_none(info.get("prvs_rcdl_excc_amt")),

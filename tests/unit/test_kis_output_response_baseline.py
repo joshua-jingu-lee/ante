@@ -2,7 +2,8 @@
 
 고정 자료(``tests/fixtures/kis_output_response_baseline.json``)는 고치기 전의 코드에서
 ``tests.unit.kis_output_matrix``로 한 번 뽑았다. #3563이 바꾼 연속 조회의 칸은
-``tests.unit.kis_query_changes``가 고른 칸만 뒤의 기대로 덮는다. 어긋나는 칸은 코드를
+``tests.unit.kis_query_changes``가 고른 칸만, #3568이 바꾼 신규 주문의 조직번호의 칸도
+같은 모듈이 고른 칸만 뒤의 기대로 덮는다. 어긋나는 칸은 코드를
 고친다 — 고정 자료를 다시 뽑지 않는다. 세션은 모두 가짜라 외부 주소에 닿지 않는다.
 """
 
@@ -37,17 +38,31 @@ def test_table_size_and_kinds() -> None:
     assert {c.kind for c in _CELLS} == {"order", "page", "token", "approval"}
 
 
+_ORGNO_CELLS = frozenset(
+    f"order_odno_text_orgno_{g}_{side}"
+    for g in ("int", "list", "true")
+    for side in ("buy", "sell")
+)
+
+
+def _after(name: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    after = changes.page_after(name, record)
+    return changes.order_after(name, record) if after is None else after
+
+
 def _expected(name: str, baseline: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    after = changes.page_after(name, baseline[name])
+    after = _after(name, baseline[name])
     return baseline[name] if after is None else after
 
 
-def test_only_the_page_cells_change(_baseline: dict[str, dict[str, Any]]) -> None:
-    chosen = [n for n in _baseline if changes.page_after(n, _baseline[n]) is not None]
-    assert len(chosen) == 95
-    assert all(n.startswith("page_") for n in chosen)
+def test_only_the_page_and_orgno_cells_change(
+    _baseline: dict[str, dict[str, Any]],
+) -> None:
+    chosen = [n for n in _baseline if _after(n, _baseline[n]) is not None]
+    assert len(chosen) == 101
+    assert {n for n in chosen if not n.startswith("page_")} == _ORGNO_CELLS
     for name in chosen:
-        assert changes.page_after(name, _baseline[name]) != _baseline[name], name
+        assert _after(name, _baseline[name]) != _baseline[name], name
 
 
 @pytest.mark.parametrize("cell", _CELLS, ids=[c.name for c in _CELLS])

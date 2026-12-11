@@ -543,10 +543,22 @@ async def test_kis_balance_omits_undecidable_cash_d2(raw: str | None) -> None:
     assert balance["cash"] == 10_000_000.0
 
 
-async def test_kis_balance_without_output2_omits_cash_d2() -> None:
-    balance = await _kis_with_output2([]).get_account_balance()
-    assert "cash_d2" not in balance
-    assert balance["cash"] == 0.0
+async def test_kis_balance_with_empty_output2_is_a_parse_error() -> None:
+    with pytest.raises(json.JSONDecodeError) as exc_info:
+        await _kis_with_output2([]).get_account_balance()
+    assert type(exc_info.value) is json.JSONDecodeError
+
+
+async def test_live_sync_with_empty_output2_keeps_the_previous_values(
+    db: Database,
+) -> None:
+    h = await _funded(db)
+    before = h.treasury.get_summary()
+    synced_at = h.treasury.last_synced_at
+    with pytest.raises(json.JSONDecodeError):
+        await h.treasury._do_sync(_kis_with_output2([]), h.history)  # type: ignore[arg-type]
+    assert h.treasury.get_summary() == before
+    assert h.treasury.last_synced_at == synced_at
 
 
 async def test_mock_adapter_cash_d2_tracks_cash() -> None:
