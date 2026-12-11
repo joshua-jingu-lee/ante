@@ -112,39 +112,13 @@ strategy.on_stop()
 
 > 소스: [`src/ante/backtest/result.py`](../../../src/ante/backtest/result.py)
 
-**BacktestResult 핵심 필드**:
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `strategy_name` | `str` | 전략 이름 |
-| `strategy_version` | `str` | 전략 버전 |
-| `start_date` | `str` | 백테스트 시작일 |
-| `end_date` | `str` | 백테스트 종료일 |
-| `initial_balance` | `float` | 초기 자금 |
-| `final_balance` | `float` | 최종 자산 가치 |
-| `total_return` | `float` | 총 수익률 (%) |
-| `trades` | `list[BacktestTrade]` | 거래 기록 목록 |
-| `equity_curve` | `list[dict]` | 자산 곡선 (timestamp, equity, balance) |
-| `metrics` | `dict` | 성과 지표 (아래 metrics.py 참조) |
-| `config` | `BacktestConfig` | 실행 설정 (기본값: 빈 BacktestConfig) |
-| `datasets` | `list[DatasetInfo]` | 로드된 데이터셋 정보 (기본값: `[]`) |
+필드: [`BacktestResult`](../../architecture/generated/dataclass-fields.md#backtestresult) (코드에서 생성된다).
 
 #### BacktestConfig — 실행 설정
 
 > **파일 위치**: `src/ante/backtest/config.py` (result.py → executor.py 순환 의존 방지를 위해 별도 모듈)
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `strategy_path` | `str` | `""` | 전략 파일 경로 |
-| `symbols` | `list[str]` | `[]` | 대상 종목 코드 목록 |
-| `timeframe` | `str` | `"1d"` | 봉 주기 |
-| `start_date` | `str` | `""` | 백테스트 시작일 |
-| `end_date` | `str` | `""` | 백테스트 종료일 |
-| `initial_balance` | `float` | `10_000_000` | 초기 자금 |
-| `buy_commission_rate` | `float` | `0.00015` | 매수 수수료율 (Account 모듈 기준, KRX: 0.00015) |
-| `sell_commission_rate` | `float` | `0.00195` | 매도 수수료율 (Account 모듈 기준, KRX: 0.00195) |
-| `slippage_rate` | `float` | `0.001` | 슬리피지율 |
-| `data_paths` | `list[str]` | `[resolved data.path]` | Parquet 저장 경로 목록. 기본값은 Config resolver가 정규화한 canonical data root |
+필드: [`BacktestConfig`](../../architecture/generated/dataclass-fields.md#backtestconfig) (코드에서 생성된다).
 
 #### DatasetInfo — 로드된 데이터셋 정보
 
