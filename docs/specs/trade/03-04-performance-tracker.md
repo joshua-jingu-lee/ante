@@ -8,28 +8,7 @@
 
 #### PerformanceMetrics 필드
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| **기본 지표** | | |
-| `total_trades` | `int` | 총 거래 수 |
-| `winning_trades` | `int` | 수익 거래 수 |
-| `losing_trades` | `int` | 손실 거래 수 |
-| `win_rate` | `float` | 승률 (winning / total) |
-| **수익 지표** | | |
-| `total_pnl` | `float` | 총 실현 손익 |
-| `total_commission` | `float` | 총 수수료 |
-| `net_pnl` | `float` | 순 손익 — 수수료를 거래마다 한 번 뺀 값 (total_pnl - (total_commission - 이력 행이 있는 매도의 수수료의 합)). 이력 행이 있는 매도의 수수료는 그 `pnl`에 이미 빠져 있으므로 다시 빼지 않는다 |
-| `avg_profit` | `float` | 평균 수익 (수익 거래만) |
-| `avg_loss` | `float` | 평균 손실 (손실 거래만) |
-| `profit_factor` | `float` | 수익 팩터 (총 수익 / 총 손실) |
-| **리스크 지표** | | |
-| `max_drawdown` | `float \| None` | MDD — 고점 대비 최대 하락률. 시작 자본을 알 수 없으면 `None` (아래 「MDD의 시작 자본」) |
-| `max_drawdown_amount` | `float` | MDD 금액 |
-| `sharpe_ratio` | `float \| None` | 샤프 비율 — 백테스트와 같은 정의(일간 수익률, `√252` 연환산, 무위험 이자율 0). 값을 내지 않는 경우는 아래 「샤프 비율」 |
-| **기간 지표** | | |
-| `first_trade_at` | `datetime \| None` | 첫 거래 시각 |
-| `last_trade_at` | `datetime \| None` | 마지막 거래 시각 |
-| `active_days` | `int` | 거래일 수 |
+필드: [`PerformanceMetrics`](../../architecture/generated/dataclass-fields.md#performancemetrics) (코드에서 생성된다).
 
 #### 매도의 실현 손익
 
