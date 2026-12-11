@@ -16,6 +16,11 @@
 것의 승인이 실패하면 레지스트리와 저장소의 변경 호출이 없음을 본다. 행을 직접 넣은
 것은 ``executed`` 또는 ``execution_failed``로 끝나는 것만 본다(폐기의 실행기의 호출
 순서로 인한 반쯤 적용은 이 테스트의 범위 밖이다).
+
+봇 생성(#3593)은 설정의 변형(텍스트 키, 계좌, 간격, 모르는 키, 객체가 아닌 설정)으로
+(가)와 (나)를 보되 할당과 함께 봇 생성의 호출이 없음을 보고, 거부된 제출은 전결의
+평가기에 닿지 않으며, 설정의 텍스트 키가 형식 밖이면 어느 길에서도 봇이 만들어지지
+않음을 본다. 전략의 로더는 가짜다.
 """
 
 from __future__ import annotations
@@ -25,12 +30,14 @@ import math
 import tempfile
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from hypothesis import event, given
 from hypothesis import strategies as st
 
 from ante.account.errors import InvalidAccountIdError
 from ante.approval.models import ApprovalStatus, ApprovalValidationError
+from ante.bot.exceptions import InvalidBotIdError
 from tests.unit import approval_params_changes as changes
 from tests.unit import approval_params_matrix as matrix
 
@@ -429,3 +436,140 @@ def test_strategy_stored_request_is_executed_or_fails(
 ) -> None:
     approval_type, params = drawn
     event(asyncio.run(_strategy_approve_stored(approval_type, params)))
+
+
+_BOT_CREATE_REJECTIONS = (
+    ApprovalValidationError,
+    InvalidAccountIdError,
+    InvalidBotIdError,
+)
+_CREATE_BOT = "bot_manager.create_bot"
+_intervals = st.integers(min_value=-5, max_value=4000) | st.sampled_from([10, 3600])
+
+
+@st.composite
+def _bot_create_params(draw: st.DrawFn) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "bot_id": _mostly(
+            draw,
+            st.sampled_from(["b-new", "b-stopped", "B!x"]),
+            st.just(_ABSENT) | _values,
+        ),
+        "strategy_id": _mostly(draw, _strategy_names, st.just(_ABSENT) | _values),
+        "name": _mostly(
+            draw, st.just(_ABSENT) | st.sampled_from(["가짜 봇", ""]), _values
+        ),
+        "account_id": _mostly(
+            draw, st.sampled_from(["acc-a", "acc-live"]), st.just(_ABSENT) | _accounts
+        ),
+        "interval_seconds": _mostly(draw, st.just(_ABSENT) | _intervals, _values),
+        "extra": draw(st.just(_ABSENT) | st.just(_ABSENT) | _values),
+    }
+    config = {k: v for k, v in fields.items() if v is not _ABSENT}
+    params: dict[str, Any] = {"config": _mostly(draw, st.just(config), _values)}
+    top = draw(st.just(_ABSENT) | _accounts)
+    if top is not _ABSENT:
+        params["account_id"] = top
+    return params
+
+
+def _text_off_format(params: dict[str, Any]) -> bool:
+    config = params.get("config")
+    return isinstance(config, dict) and any(
+        config.get(key) is not None and not isinstance(config[key], str)
+        for key in changes.BOT_CREATE_TEXT_KEYS
+    )
+
+
+def _created(run: matrix._Run) -> list[Any]:
+    return [c for c in run.log.calls if c[0] == _CREATE_BOT]
+
+
+def _load(filepath: Path) -> Any:
+    return "StrategyClass"
+
+
+async def _bot_create_finish(
+    run: matrix._Run, request_id: str, params: dict[str, Any]
+) -> str:
+    service = run.s.approval_service
+    stored = await service.get(request_id)
+    assert stored is not None
+    if stored.status == ApprovalStatus.PENDING:
+        await service.approve(request_id, "user-fake")
+        stored = await service.get(request_id)
+        assert stored is not None
+    actions = [h["action"] for h in stored.history]
+    if _text_off_format(params):
+        assert _created(run) == []
+    if stored.status == ApprovalStatus.APPROVED:
+        assert actions[-1] == "executed"
+        return "executed"
+    assert stored.status == ApprovalStatus.EXECUTION_FAILED
+    assert actions[-1] == "execution_failed"
+    assert _created(run) == []
+    return "execution_failed"
+
+
+async def _bot_create_submit_then_approve(params: dict[str, Any], auto: bool) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=auto)
+        try:
+            service = run.s.approval_service
+            evaluator = service._auto_approve
+            original = evaluator.should_auto_approve
+            evaluated: list[Any] = []
+
+            async def _counting(approval_type: str, given: Any = None) -> bool:
+                evaluated.append(given)
+                return await original(approval_type, given)
+
+            before = dict(run.treasury.allocations)
+            with (
+                patch.object(evaluator, "should_auto_approve", _counting),
+                patch("ante.strategy.loader.StrategyLoader.load", _load),
+            ):
+                try:
+                    request = await service.create(
+                        "bot_create", matrix.REQUESTER, "가짜 제목", params=params
+                    )
+                except _BOT_CREATE_REJECTIONS:
+                    assert await service.count() == 0
+                    assert evaluated == []
+                    assert _created(run) == []
+                    return "rejected"
+                assert not _text_off_format(params)
+                result = await _bot_create_finish(run, request.id, params)
+            assert _unchanged(before, run.treasury.allocations)
+            return result
+        finally:
+            await matrix._close(run)
+
+
+async def _bot_create_approve_stored(params: dict[str, Any]) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = await matrix._build(Path(tmp), auto=False)
+        try:
+            before = dict(run.treasury.allocations)
+            cell = matrix.Cell("stored", "bot_create", params, "approve", False)
+            await matrix._store(run, cell, ApprovalStatus.PENDING, params)
+            with patch("ante.strategy.loader.StrategyLoader.load", _load):
+                result = await _bot_create_finish(run, matrix.FIXED_ID, params)
+            assert _unchanged(before, run.treasury.allocations)
+            return result
+        finally:
+            await matrix._close(run)
+
+
+@given(params=_bot_create_params(), auto=st.booleans())
+def test_bot_create_submit_is_stored_or_rejected_before_the_evaluator(
+    params: dict[str, Any], auto: bool
+) -> None:
+    event(asyncio.run(_bot_create_submit_then_approve(params, auto)))
+
+
+@given(params=_bot_create_params())
+def test_bot_create_stored_request_never_creates_an_off_format_bot(
+    params: dict[str, Any],
+) -> None:
+    event(asyncio.run(_bot_create_approve_stored(params)))
