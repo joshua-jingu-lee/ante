@@ -193,15 +193,22 @@ async def test_accepted_values_reach_the_treasury_as_they_came(
     assert amount is params["amount"]
 
 
+_NOT_AN_OBJECT = "결재 params는 객체여야 합니다"
+
+
 @pytest.mark.parametrize("shape", [["x"], "x", 7], ids=["n0", "n1", "n2"])
-async def test_non_object_params_end_as_before(run: matrix._Run, shape: Any) -> None:
+async def test_non_object_params_are_rejected_on_every_site(
+    run: matrix._Run, shape: Any
+) -> None:
     service = run.s.approval_service
-    with pytest.raises(AttributeError):
-        await _call(service._validators["budget_change"], shape)
-    with pytest.raises(AttributeError):
+    results = await _call(service._validators["budget_change"], shape)
+    assert [(r.grade, r.detail) for r in results] == [("fail", _NOT_AN_OBJECT)]
+    with pytest.raises(ValueError) as caught:
         await _call(service._executors["budget_change"], shape)
-    with pytest.raises(AttributeError):
-        await service._auto_approve.should_auto_approve("budget_change", shape)
+    assert str(caught.value) == _NOT_AN_OBJECT
+    evaluator = service._auto_approve
+    assert await evaluator.should_auto_approve("budget_change", shape) is False
+    assert run.log.calls == []
 
 
 async def test_mapping_that_is_not_a_dict_is_read_like_a_dict(
@@ -359,37 +366,272 @@ def _not_objects(approval_type: str) -> list[Any]:
     return [pairs, "bot_id"]
 
 
-def _raised(read: Any) -> tuple[type[BaseException], str]:
-    try:
-        read()
-    except Exception as exc:
-        return type(exc), str(exc)
-    raise AssertionError("읽기가 예외 없이 끝났다")
-
-
 @pytest.mark.parametrize("approval_type", _BOT_TYPES)
 @pytest.mark.parametrize("index", [0, 1], ids=["o0", "o1"])
-async def test_bot_params_that_are_not_objects_end_as_before(
+async def test_bot_params_that_are_not_objects_are_rejected(
     run: matrix._Run, approval_type: str, index: int
 ) -> None:
-    from ante.approval.models import ApprovalStatus
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
 
     shape = _not_objects(approval_type)[index]
     service = run.s.approval_service
-    validated = _raised(lambda: shape.get("bot_id", ""))
-    executed = _raised(lambda: shape["bot_id"])
-    with pytest.raises(validated[0]) as caught:
-        await _call(service._validators[approval_type], shape)
-    assert str(caught.value) == validated[1]
-    with pytest.raises(validated[0]):
+    results = await _call(service._validators[approval_type], shape)
+    assert [(r.grade, r.detail) for r in results] == [("fail", _NOT_AN_OBJECT)]
+    with pytest.raises(ApprovalValidationError) as caught:
         await service.create(approval_type, matrix.REQUESTER, "가짜 제목", params=shape)
+    assert str(caught.value) == _NOT_AN_OBJECT
     assert await service.count() == 0
-    with pytest.raises(executed[0]) as caught:
+    with pytest.raises(ValueError) as raised:
         await _call(service._executors[approval_type], shape)
-    assert str(caught.value) == executed[1]
+    assert str(raised.value) == _NOT_AN_OBJECT
     cell = matrix.Cell("stored", approval_type, shape, "approve", False)
     await matrix._store(run, cell, ApprovalStatus.PENDING, shape)
     approved = await service.approve(matrix.FIXED_ID, "user-fake")
     assert approved.status == ApprovalStatus.EXECUTION_FAILED
-    assert approved.history[-1]["detail"] == executed[1]
+    assert approved.history[-1]["detail"] == _NOT_AN_OBJECT
     assert run.log.calls == []
+
+
+_NOT_OBJECTS: list[Any] = [["x"], "x", 7, UserDict({"k": 1})]
+_EMPTY_VALUES: list[Any] = [None, [], "", 0, False]
+_NOT_OBJECT_IDS = [f"n{i}" for i in range(len(_NOT_OBJECTS))]
+_EMPTY_IDS = [f"e{i}" for i in range(len(_EMPTY_VALUES))]
+_READING_EXECUTORS = ("budget_change", "rule_change", *changes.BOT_KEYS)
+
+
+async def _fresh_create(tmp: Path, approval_type: str, params: Any) -> Any:
+    tmp.mkdir()
+    built = await matrix._build(tmp, auto=False)
+    try:
+        service = built.s.approval_service
+        try:
+            request = await service.create(
+                approval_type, matrix.REQUESTER, "가짜 제목", params=params
+            )
+        except Exception as exc:
+            return type(exc).__name__, getattr(exc, "code", None), str(exc)
+        return "stored", request.status, request.params, built.log.calls
+    finally:
+        await matrix._close(built)
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("shape", _NOT_OBJECTS, ids=_NOT_OBJECT_IDS)
+async def test_non_object_submit_and_reopen_answer_with_the_validation_code(
+    run: matrix._Run, approval_type: str, shape: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    with pytest.raises(ApprovalValidationError) as caught:
+        await service.create(approval_type, matrix.REQUESTER, "가짜 제목", params=shape)
+    assert str(caught.value) == _NOT_AN_OBJECT
+    assert error_spec_for_exception(caught.value).code == "APPROVAL_VALIDATION_ERROR"
+    assert await service.count() == 0
+    assert run.events == []
+    cell = matrix.Cell("stored", approval_type, shape, "reopen", False)
+    await matrix._store(run, cell, ApprovalStatus.REJECTED, matrix.VALID[approval_type])
+    with pytest.raises(ApprovalValidationError) as reopened:
+        await service.reopen(matrix.FIXED_ID, matrix.REQUESTER, params=shape)
+    assert str(reopened.value) == _NOT_AN_OBJECT
+    stored = await service.get(matrix.FIXED_ID)
+    assert stored is not None
+    assert stored.status == ApprovalStatus.REJECTED
+    assert stored.params == matrix.VALID[approval_type]
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("value", _EMPTY_VALUES, ids=_EMPTY_IDS)
+async def test_empty_params_on_submit_are_read_as_an_empty_object(
+    tmp_path: Path, approval_type: str, value: Any
+) -> None:
+    empty = await _fresh_create(tmp_path / "a", approval_type, {})
+    given = await _fresh_create(tmp_path / "b", approval_type, value)
+    assert given == empty
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("value", _EMPTY_VALUES[1:], ids=_EMPTY_IDS[1:])
+async def test_empty_non_object_params_on_reopen_are_rejected(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    cell = matrix.Cell("stored", approval_type, value, "reopen", False)
+    await matrix._store(run, cell, ApprovalStatus.REJECTED, matrix.VALID[approval_type])
+    with pytest.raises(ApprovalValidationError) as caught:
+        await service.reopen(matrix.FIXED_ID, matrix.REQUESTER, params=value)
+    assert str(caught.value) == _NOT_AN_OBJECT
+    assert error_spec_for_exception(caught.value).code == "APPROVAL_VALIDATION_ERROR"
+    stored = await service.get(matrix.FIXED_ID)
+    assert stored is not None
+    assert stored.status == ApprovalStatus.REJECTED
+    assert stored.params == matrix.VALID[approval_type]
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("shape", _NOT_OBJECTS[:3], ids=_NOT_OBJECT_IDS[:3])
+async def test_stored_non_object_params_fail_without_calls(
+    run: matrix._Run, approval_type: str, shape: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus
+
+    service = run.s.approval_service
+    cell = matrix.Cell("stored", approval_type, shape, "approve", False)
+    await matrix._store(run, cell, ApprovalStatus.PENDING, shape)
+    approved = await service.approve(matrix.FIXED_ID, "user-fake")
+    assert approved.status == ApprovalStatus.EXECUTION_FAILED
+    if approval_type in _READING_EXECUTORS:
+        assert approved.history[-1]["detail"] == _NOT_AN_OBJECT
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", _READING_EXECUTORS)
+@pytest.mark.parametrize("shape", _NOT_OBJECTS[:3], ids=_NOT_OBJECT_IDS[:3])
+async def test_executors_reject_non_object_params(
+    run: matrix._Run, approval_type: str, shape: Any
+) -> None:
+    service = run.s.approval_service
+    with pytest.raises(ValueError) as caught:
+        await _call(service._executors[approval_type], shape)
+    assert str(caught.value) == _NOT_AN_OBJECT
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", matrix.TYPES)
+@pytest.mark.parametrize("shape", _NOT_OBJECTS[:3], ids=_NOT_OBJECT_IDS[:3])
+async def test_evaluator_does_not_approve_non_object_params(
+    run: matrix._Run, approval_type: str, shape: Any
+) -> None:
+    evaluator = run.s.approval_service._auto_approve
+    verdict = await evaluator.should_auto_approve(approval_type, shape)
+    assert verdict is (approval_type == "bot_stop")
+    assert run.log.calls == []
+
+
+async def test_service_and_evaluator_read_the_account_through_one_entry(
+    run: matrix._Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ante.approval import auto_approve, params, service
+
+    entry = params.approval_account_id
+    assert service.approval_account_id is entry
+    assert auto_approve.approval_account_id is entry
+    seen: list[Any] = []
+
+    def _counting(obj: Any) -> Any:
+        seen.append(obj)
+        return entry(obj)
+
+    monkeypatch.setattr(service, "approval_account_id", _counting)
+    monkeypatch.setattr(auto_approve, "approval_account_id", _counting)
+    shape = dict(matrix.VALID["bot_create"])
+    await run.s.approval_service.create(
+        "bot_create", matrix.REQUESTER, "가짜 제목", params=shape
+    )
+    assert len(seen) == 2
+    assert all(obj is shape for obj in seen)
+
+
+_OFF_ACCOUNTS: list[Any] = [7, True, ["acc-a"], {"k": 1}, 1.5, b"x"]
+_OFF_ACCOUNT_IDS = [f"a{i}" for i in range(len(_OFF_ACCOUNTS))]
+
+
+def _account_message(approval_type: str, step: str) -> str:
+    return f"(approval.{approval_type}.{step}) account_id는 문자열이어야 합니다"
+
+
+@pytest.mark.parametrize("approval_type", ["budget_change", "rule_change"])
+@pytest.mark.parametrize("value", _OFF_ACCOUNTS, ids=_OFF_ACCOUNT_IDS)
+async def test_top_account_off_format_behind_a_config_account_is_a_validation_error(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    from ante.approval.models import ApprovalStatus, ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    shape = {
+        **matrix.VALID[approval_type],
+        "config": {"account_id": "acc-a"},
+        "account_id": value,
+    }
+    with pytest.raises(ApprovalValidationError) as caught:
+        await service.create(approval_type, matrix.REQUESTER, "가짜 제목", params=shape)
+    assert str(caught.value) == _account_message(approval_type, "validate")
+    assert error_spec_for_exception(caught.value).code == "APPROVAL_VALIDATION_ERROR"
+    assert await service.count() == 0
+    cell = matrix.Cell("stored", approval_type, shape, "reopen", False)
+    await matrix._store(run, cell, ApprovalStatus.REJECTED, matrix.VALID[approval_type])
+    with pytest.raises(ApprovalValidationError) as reopened:
+        await service.reopen(matrix.FIXED_ID, matrix.REQUESTER, params=shape)
+    assert str(reopened.value) == _account_message(approval_type, "validate")
+
+
+@pytest.mark.parametrize("approval_type", ["budget_change", "rule_change"])
+@pytest.mark.parametrize("value", _OFF_ACCOUNTS, ids=_OFF_ACCOUNT_IDS)
+@pytest.mark.parametrize("config", [{"account_id": None}, {}], ids=["c0", "c1"])
+async def test_first_account_off_format_is_an_account_validation_error(
+    run: matrix._Run, approval_type: str, value: Any, config: dict[str, Any]
+) -> None:
+    from ante.account.errors import InvalidAccountIdError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    for shape in (
+        {**matrix.VALID[approval_type], "config": {"account_id": value}},
+        {**matrix.VALID[approval_type], "config": config, "account_id": value},
+    ):
+        with pytest.raises(InvalidAccountIdError) as caught:
+            await service.create(
+                approval_type, matrix.REQUESTER, "가짜 제목", params=shape
+            )
+        assert str(caught.value) == _account_message(approval_type, "create")
+        assert error_spec_for_exception(caught.value).code == "VALIDATION_ERROR"
+    assert await service.count() == 0
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", ["budget_change", "rule_change"])
+async def test_config_account_and_top_account_that_are_both_strings_end_as_before(
+    tmp_path: Path, approval_type: str
+) -> None:
+    shape = {**matrix.VALID[approval_type], "config": {"account_id": "acc-b"}}
+    outcome = await _fresh_create(tmp_path / "a", approval_type, shape)
+    assert outcome[:3] == ("stored", "pending", shape)
+
+
+@pytest.mark.parametrize("value", _OFF_ACCOUNTS, ids=_OFF_ACCOUNT_IDS)
+async def test_bot_create_evaluator_does_not_look_up_an_off_format_account(
+    run: matrix._Run, value: Any
+) -> None:
+    evaluator = run.s.approval_service._auto_approve
+    config = dict(matrix.VALID["bot_create"]["config"])
+    in_config = {"config": {**config, "account_id": value}}
+    config.pop("account_id")
+    on_top = {"config": config, "account_id": value}
+    for shape in (in_config, on_top):
+        assert await evaluator.should_auto_approve("bot_create", shape) is False
+    assert run.log.calls == []
+
+
+async def test_account_values_reach_the_lookups_as_they_came(
+    run: matrix._Run,
+) -> None:
+    service = run.s.approval_service
+    budget = {**_VALID, "account_id": _Text("acc-a")}
+    await _call(service._executors["budget_change"], budget)
+    gets = [c[1] for c in run.log.calls if c[0] == "treasury_manager.get"]
+    assert len(gets) == 1
+    assert gets[0][0] is budget["account_id"]
+    account = _Text("acc-a")
+    shape = {"config": {**matrix.VALID["bot_create"]["config"], "account_id": account}}
+    evaluator = service._auto_approve
+    assert await evaluator.should_auto_approve("bot_create", shape) is True
+    lookups = [c[1] for c in run.log.calls if c[0] == "account_service.get"]
+    assert len(lookups) == 1
+    assert lookups[0][0] is account

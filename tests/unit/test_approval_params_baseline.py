@@ -4,7 +4,7 @@
 ``tests.unit.approval_params_matrix``로 한 번 뽑았다. 어긋나는 칸은 코드를 고친다 —
 고정 자료를 다시 뽑지 않는다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
 판정으로 바뀐 칸은 고정 자료를 그대로 두고 ``approval_params_overrides.json``의
-새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575의 술어
+새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575·#3579의 술어
 (``tests.unit.approval_params_changes``)가 고른 칸이고 수는 리터럴로 잠근다.
 """
 
@@ -27,7 +27,8 @@ _FIRST_SLICE = {
     "budget_change-64-evaluate-on",
 }
 _BOT_CHANGED = set(changes.changed_cells())
-_OVERRIDDEN = _FIRST_SLICE | _BOT_CHANGED
+_ACCOUNT_CHANGED = set(changes.account_changed_cells())
+_OVERRIDDEN = _FIRST_SLICE | _BOT_CHANGED | _ACCOUNT_CHANGED
 _FORMAT_TAIL = "는 문자열이어야 합니다"
 
 
@@ -49,10 +50,14 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
     assert set(overrides) == _OVERRIDDEN
     assert len(_BOT_CHANGED) == 185
-    assert len(overrides) == 188
+    assert len(_ACCOUNT_CHANGED) == 51
+    assert len(overrides) == 239
     assert all(set(entry) == {"reason", "record"} for entry in overrides.values())
     assert all(entry["reason"] for entry in overrides.values())
     assert {overrides[name]["reason"] for name in _BOT_CHANGED} == {changes.REASON}
+    assert {overrides[name]["reason"] for name in _ACCOUNT_CHANGED} == {
+        changes.ACCOUNT_REASON
+    }
 
 
 def _format_message(approval_type: str, message: str) -> bool:
@@ -93,6 +98,47 @@ def test_bot_override_records_carry_the_predicted_class(
     assert record["outcome"] == "error"
     assert record["type"] == "ValueError"
     assert _format_message(approval_type, record["message"])
+
+
+def _account_message(approval_type: str, step: str) -> str:
+    return f"(approval.{approval_type}.{step}) account_id는 문자열이어야 합니다"
+
+
+@pytest.mark.parametrize("name", sorted(_ACCOUNT_CHANGED))
+def test_account_override_records_carry_the_predicted_class(
+    name: str, _baseline: dict[str, dict[str, Any]]
+) -> None:
+    approval_type, _, path = changes.split(name)
+    overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
+    record = overrides[name]["record"]
+    assert record["calls"] == []
+    assert record["allocations"] == _baseline[name]["allocations"]
+    if path == "evaluate":
+        assert record["outcome"] == "ok"
+        assert record["value"] is False
+        assert record["rows"] == []
+        return
+    if path in ("submit", "reopen"):
+        step = "create" if path == "submit" else "reopen"
+        assert record["outcome"] == "error"
+        assert record["type"] == "InvalidAccountIdError"
+        assert record["code"] == "VALIDATION_ERROR"
+        assert record["message"] == _account_message(approval_type, step)
+        assert record["events"] == []
+        assert _stored_rows(record) == ([] if path == "submit" else ["rejected"])
+        return
+    if path == "approve":
+        assert record["outcome"] == "ok"
+        assert record["value"] == "execution_failed"
+        (row,) = record["rows"]
+        action, _, detail = row["history"][-1]
+        assert action == "execution_failed"
+        assert detail == _account_message(approval_type, "exec")
+        return
+    assert path == "exec"
+    assert record["outcome"] == "error"
+    assert record["type"] == "InvalidAccountIdError"
+    assert record["message"] == _account_message(approval_type, "exec")
 
 
 def test_cell_names_match_the_fixture(_baseline: dict[str, dict[str, Any]]) -> None:

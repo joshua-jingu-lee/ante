@@ -1,8 +1,10 @@
-"""#3575가 바꾸는 칸 — 칸의 이름(유형, 꼴의 번호, 길)에서만 계산한다.
+"""#3575와 #3579가 바꾸는 칸 — 칸의 이름(유형, 꼴의 번호, 길)에서만 계산한다.
 
-봇 유형 다섯의 칸 가운데 전결 평가기의 길이 아니고 ``bot_id``(배정·교체는
-``strategy_id``도)의 값이 하나라도 있고 null이 아니며 문자열이 아닌 칸만 고른다.
-없음·null·빈 문자열의 칸은 고르지 않는다. 구현의 판정 함수를 부르지 않는다.
+#3575: 봇 유형 다섯의 칸 가운데 전결 평가기의 길이 아니고 ``bot_id``(배정·교체는
+``strategy_id``도)의 값이 하나라도 있고 null이 아니며 문자열이 아닌 칸. #3579: 계좌를
+받는 세 유형의 칸 가운데 먼저 보는 계좌(설정 속의 null이 아닌 계좌, 아니면 최상위)가
+null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸. 없음·null·빈
+문자열의 칸은 고르지 않는다. 구현의 판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
@@ -47,3 +49,37 @@ def changed(name: str) -> bool:
 def changed_cells() -> list[str]:
     """생성기의 표에서 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if changed(c.name))
+
+
+ACCOUNT_PATHS: dict[str, frozenset[str]] = {
+    "budget_change": frozenset(
+        {"submit-off", "submit-on", "reopen-off", "approve-off", "exec-off"}
+    ),
+    "rule_change": frozenset(
+        {"submit-off", "submit-on", "reopen-off", "approve-off", "exec-off"}
+    ),
+    "bot_create": frozenset({"submit-off", "submit-on", "reopen-off", "evaluate-on"}),
+}
+ACCOUNT_REASON = "계좌가 문자열이 아닌 요청은 계좌의 형식 오류로 분류(#3579)"
+
+
+def _first_account(params: Any) -> Any:
+    config = params.get("config")
+    if isinstance(config, dict) and config.get("account_id") is not None:
+        return config["account_id"]
+    return params.get("account_id")
+
+
+def account_changed(name: str) -> bool:
+    """칸이 #3579의 첫 PR(계좌의 한 입구)로 바뀌는 칸인가."""
+    head, index, path, suffix = name.rsplit("-", 3)
+    paths = ACCOUNT_PATHS.get(head)
+    if paths is None or f"{path}-{suffix}" not in paths:
+        return False
+    account = _first_account(matrix.SHAPES[head][int(index)])
+    return account is not None and not isinstance(account, str)
+
+
+def account_changed_cells() -> list[str]:
+    """생성기의 표에서 계좌의 한 입구로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if account_changed(c.name))
