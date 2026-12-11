@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ante.account.models import TradingMode
+from ante.approval.params import account_id_of, parse_budget_change
 
 if TYPE_CHECKING:
     from ante.account.models import Account
@@ -18,19 +18,6 @@ logger = logging.getLogger(__name__)
 EXCLUDED_TYPES: frozenset[str] = frozenset({"strategy_adopt", "strategy_retire"})
 AccountResolver = Callable[[str], Awaitable["Account | None"]]
 AllocationResolver = Callable[[str, str], Awaitable["float | None"]]
-
-
-def _budget_change_amount(value: Any) -> float | None:
-    """0 이상의 유한한 int·float 금액을 float 로, 그 밖은 None 으로 돌려준다."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        amount = float(value)
-    except OverflowError:
-        return None
-    if not math.isfinite(amount) or amount < 0:
-        return None
-    return amount
 
 
 def _extract_bot_create_account_id(params: dict[str, Any]) -> str | None:
@@ -120,13 +107,15 @@ class AutoApproveEvaluator:
         """실제 할당과 요청 금액의 차이 기반 budget_change 자동승인 판단."""
         if self.allocation_resolver is None:
             return False
-        account_id = params.get("account_id")
-        bot_id = params.get("bot_id")
-        if not isinstance(account_id, str) or not isinstance(bot_id, str):
+        account_id = account_id_of(params)
+        if not isinstance(account_id, str):
             return False
-        amount = _budget_change_amount(params.get("amount"))
-        if amount is None:
+        try:
+            parsed = parse_budget_change(params, check_current=False)
+        except ValueError:
             return False
+        bot_id = parsed.bot_id
+        amount = float(parsed.amount)
         try:
             allocated = await self.allocation_resolver(account_id, bot_id)
         except Exception:

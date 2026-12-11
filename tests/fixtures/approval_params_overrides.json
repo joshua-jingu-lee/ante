@@ -1,0 +1,5 @@
+{
+"budget_change-18-evaluate-on": {"reason": "봇 ID가 빈 요청은 평가기가 BudgetChangeParams로 읽어 형식 위반이라 전결하지 않는다(#3547 Plan Review 판정)", "record": {"allocations": [["b-running", ["float", "200.0"]], ["b-stopped", ["float", "300.0"]]], "calls": [], "events": [], "outcome": "ok", "rows": [], "value": false}},
+"budget_change-63-evaluate-on": {"reason": "봇 ID가 빈 요청은 평가기가 BudgetChangeParams로 읽어 형식 위반이라 전결하지 않는다(#3547 Plan Review 판정)", "record": {"allocations": [["b-running", ["float", "200.0"]], ["b-stopped", ["float", "300.0"]]], "calls": [], "events": [], "outcome": "ok", "rows": [], "value": false}},
+"budget_change-64-evaluate-on": {"reason": "봇 ID가 빈 요청은 평가기가 BudgetChangeParams로 읽어 형식 위반이라 전결하지 않는다(#3547 Plan Review 판정)", "record": {"allocations": [["b-running", ["float", "200.0"]], ["b-stopped", ["float", "300.0"]]], "calls": [], "events": [], "outcome": "ok", "rows": [], "value": false}}
+}
