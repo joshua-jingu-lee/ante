@@ -43,7 +43,15 @@ def _checked_amount(value: Any) -> Any:
     return value
 
 
+def _checked_bot_ref(value: Any) -> Any:
+    """null 이 아니면 문자열이어야 한다 — 지나면 원값을 그대로, 아니면 ValueError."""
+    if value is not None and not isinstance(value, str):
+        raise ValueError("bot ref")
+    return value
+
+
 BudgetBotId = Annotated[Any, AfterValidator(_checked_bot_id)]
+BotRef = Annotated[Any, AfterValidator(_checked_bot_ref)]
 BudgetAmount = Annotated[Any, AfterValidator(_checked_amount)]
 
 
@@ -94,3 +102,61 @@ def parse_budget_change(
         if _budget_change_amount(parsed.current) is None:
             raise ValueError(_BUDGET_MESSAGES["current"])
     return parsed
+
+
+class BotParams(ApprovalParams):
+    """봇 유형 결재의 매개변수의 공통 기반 — 키의 유무를 그대로 돌려준다."""
+
+    def lookup(self, key: str) -> Any:
+        """키가 있으면 원값, 없으면 빈 문자열."""
+        return getattr(self, key) if key in self.model_fields_set else ""
+
+    def require(self, key: str) -> Any:
+        """키가 있으면 원값, 없으면 ``KeyError(key)``."""
+        if key not in self.model_fields_set:
+            raise KeyError(key)
+        return getattr(self, key)
+
+
+class BotTargetParams(BotParams):
+    """봇 정지·재개·삭제의 매개변수. 없음·null·빈 문자열은 형식이 맞는다."""
+
+    bot_id: BotRef = None
+
+
+class BotStrategyParams(BotParams):
+    """봇 전략 배정·교체의 매개변수. 없음·null·빈 문자열은 형식이 맞는다."""
+
+    bot_id: BotRef = None
+    strategy_id: BotRef = None
+
+
+def _bot_format_error(approval_type: str, field: Any) -> ValueError:
+    """봇 유형의 형식 오류의 고정 문장(값을 되비추지 않는다)."""
+    return ValueError(f"{approval_type} params.{field}는 문자열이어야 합니다")
+
+
+def parse_bot_target(approval_type: str, params: Mapping[str, Any]) -> BotTargetParams:
+    """봇 정지·재개·삭제의 매개변수를 모델로 읽는다.
+
+    ``bot_id``가 있고 null 이 아니면 문자열이어야 하고, 아니면 값을 되비추지 않는
+    고정 문장으로 ``ValueError``를 낸다. 모델은 원값을 그대로 담는다.
+    """
+    try:
+        return BotTargetParams.model_validate(dict(params))
+    except ValidationError as exc:
+        raise _bot_format_error(approval_type, exc.errors()[0]["loc"][0]) from None
+
+
+def parse_bot_strategy(
+    approval_type: str, params: Mapping[str, Any]
+) -> BotStrategyParams:
+    """봇 전략 배정·교체의 매개변수를 모델로 읽는다.
+
+    ``bot_id``·``strategy_id``가 있고 null 이 아니면 문자열이어야 하고, 아니면 필드
+    선언 순서의 첫 오류 하나의 고정 문장으로 ``ValueError``를 낸다.
+    """
+    try:
+        return BotStrategyParams.model_validate(dict(params))
+    except ValidationError as exc:
+        raise _bot_format_error(approval_type, exc.errors()[0]["loc"][0]) from None
