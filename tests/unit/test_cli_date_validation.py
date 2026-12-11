@@ -14,7 +14,7 @@ text stderr + exit 2 + **traceback 미노출**을 보장한다. trade list 케�
 기존 매트릭스에 통합하고, traceback 미포함 invariant는 별도 단정으로 명시한다.
 
 스펙 / 분류:
-- `audit list`와 `treasury snapshot`은 `docs/specs/cli/03-commands.md`의 `offline`
+- `audit list`와 `treasury snapshot`은 CLI 계약 레지스트리의 `offline`
   분류이며 IPC route가 없다 (`src/ante/ipc/registry.py`
   `register_all_handlers()` 22개 handler 중 audit/snapshot route 부재 —
   #1712 ``bot.start``/``bot.stop``/``bot.status`` 포함).

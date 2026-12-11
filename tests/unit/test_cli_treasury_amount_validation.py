@@ -15,8 +15,8 @@ drift를 닫는다.
    ``success=False``) 시 ``fmt.error(...); ctx.exit(1)``로 exit != 0 보장.
 
 분류 / 스펙:
-- ``treasury allocate``/``deallocate``는 spec ``docs/specs/cli/03-commands.md``상
-  ``runtime IPC`` 분류 (``ipc_send("treasury.allocate"|"treasury.deallocate", ...)``).
+- ``treasury allocate``/``deallocate``는 CLI 계약 레지스트리상
+  ``runtime_ipc`` 분류 (``ipc_send("treasury.allocate"|"treasury.deallocate", ...)``).
 - service-layer ``Treasury.allocate``/``deallocate``는 이미 ``not math.isfinite or
   amount <= 0`` guard 보유 — 회귀 안전. 본 PR은 CLI ingress + exit code 정합만 적용
   (Codex Plan Review 노트 반영).

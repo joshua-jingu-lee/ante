@@ -8,8 +8,8 @@
 
 분류 메모:
 - ``trade info``, ``config get``, ``member info``는 offline CLI (IPC route 없음).
-- ``bot info`` / ``bot signal-key``는 spec ``docs/specs/cli/03-commands.md``상
-  ``runtime IPC + snapshot fallback`` 분류이지만, 본 PR의 target 경로(missing case)는
+- ``bot info`` / ``bot signal-key``는 CLI 계약 레지스트리상 ``runtime_ipc``(서버
+  정지 중에는 snapshot으로 물러남) 분류이지만, 본 PR의 target 경로(missing case)는
   DB 직접 조회 경로 — IPC 동작 변경 없음.
 - ``report view``, ``treasury snapshot``도 같은 ``fmt.error(...) ; return`` 패턴이
   잔존하지만 본 PR Non-Goals (follow-up 후보).

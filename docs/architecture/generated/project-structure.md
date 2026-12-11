@@ -385,6 +385,7 @@ scripts/
 ├── collect_autopilot_queue.py
 ├── comment_baseline.json
 ├── entry_ratchet_baseline.json
+├── generate_cli_execution.py         # CLI 실행 분류 문서 자동 생성
 ├── generate_cli_reference.py         # CLI 레퍼런스 문서 자동 생성 (Click introspection)
 ├── generate_config_defaults.py       # 설정의 기본값 문서 자동 생성
 ├── generate_dataclass_fields.py      # dataclass의 필드의 표 문서 자동 생성
@@ -411,6 +412,7 @@ scripts/
 docs/
 ├── architecture/                     # 시스템 아키텍처 문서 묶음
 │   ├── generated/                    # 소스에서 생성된 문서
+│   │   ├── cli-execution.md          # CLI 명령의 실행 분류 목록
 │   │   ├── config-defaults.md        # 정적 설정의 기본값 목록
 │   │   ├── dataclass-fields.md       # dataclass의 필드의 표
 │   │   ├── db-schema.md              # SQLite 스키마 전체 목록
