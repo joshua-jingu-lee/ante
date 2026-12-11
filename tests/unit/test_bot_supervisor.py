@@ -356,11 +356,12 @@ async def test_h_close_answers_the_waiters_left_once() -> None:
     await settle(made)
 
 
-async def test_boot_of_a_saved_delete_hands_its_first_step() -> None:
+async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
     made = make_rig(Saved(Desired.DELETE, Reason.COMMAND, never_ran=False), POLICY)
     made.sup.start()
     await drain(made.sup)
     (fake,) = made.executor.pending_steps()
     assert fake.step is DeleteStep.EXPIRE_STOPS
     await made.sup.close()
+    assert made.executor.abandoned == [(DeleteStep.EXPIRE_STOPS, fake.task)]
     await settle(made)

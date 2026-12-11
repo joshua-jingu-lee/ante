@@ -224,7 +224,7 @@ class BotSupervisor:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._abandon()
+        self._abandon(closing=True)
         self._settle()
 
     async def _run(self) -> None:
@@ -328,13 +328,14 @@ class BotSupervisor:
                 logger.exception("봇 단계 실패: %s %s", self.bot_id, step_)
         self._enqueue(_Item(StepEnded(step_, entry, outcome, tally)))
 
-    def _abandon(self) -> None:
-        """모델이 떠난 단계의 끝나지 않은 태스크를 실행기의 훅에 넘긴다."""
+    def _abandon(self, closing: bool = False) -> None:
+        """모델이 떠났거나 닫는 단계의 끝나지 않은 태스크를 실행기의 훅에 넘긴다."""
         if self._step is None:
             return
         step_, entry, task = self._step
         state = self._state
-        if state.stage in _BUSY and state.step is step_ and state.entry == entry:
+        current = state.step is step_ and state.entry == entry
+        if not closing and state.stage in _BUSY and current:
             return
         self._step = None
         if task.done():
