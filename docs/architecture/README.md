@@ -4,7 +4,7 @@
 > 정체성과 설계 철학은 [AGENTS.md](../../AGENTS.md), 설계 결정 이력은 [decisions/README.md](../decisions/README.md), 모듈별 세부 설계는 [specs/](../specs/)를 참조한다.
 >
 > 생성 문서:
-> [CLI Reference](../../guide/cli.md) · [DB Schema](generated/db-schema.md) · [프로젝트 구조](generated/project-structure.md) · [IPC 명령](generated/ipc-commands.md) · [에러 코드](generated/error-codes.md) · [설정의 기본값](generated/config-defaults.md)
+> [CLI Reference](../../guide/cli.md) · [DB Schema](generated/db-schema.md) · [프로젝트 구조](generated/project-structure.md) · [IPC 명령](generated/ipc-commands.md) · [에러 코드](generated/error-codes.md) · [설정의 기본값](generated/config-defaults.md) · [dataclass의 필드](generated/dataclass-fields.md)
 
 ## 기술 스택
 
@@ -42,6 +42,7 @@
 | [generated/ipc-commands.md](generated/ipc-commands.md) | IPC 명령과 요청 모델 전체 목록 |
 | [generated/error-codes.md](generated/error-codes.md) | 에러 코드와 예외 클래스 매핑 전체 목록 |
 | [generated/config-defaults.md](generated/config-defaults.md) | 정적 설정의 기본값 전체 목록 |
+| [generated/dataclass-fields.md](generated/dataclass-fields.md) | 대상 dataclass의 필드의 표 |
 
 ## 읽기 순서
 

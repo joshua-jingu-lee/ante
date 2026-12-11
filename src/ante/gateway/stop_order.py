@@ -47,22 +47,37 @@ class StopOrder:
     """
 
     stop_order_id: str
+    """`stop-` 뒤에 uuid4의 16진 12자를 붙인 ID. `register`가 만든다."""
     order_id: str
+    """이 스탑을 등록시킨 승인 주문의 ID(`_on_order_approved`)."""
     bot_id: str
     strategy_id: str
     symbol: str
     side: str
+    """`"buy"` 또는 `"sell"`. 발동의 판정은 `"buy"`가 아니면 매도로 본다."""
     quantity: float
     order_type: str
+    """`"stop_limit"`이면 발동 때 `limit_price`의 지정가로, 그 밖이면
+    시장가로 바뀐다(`_trigger_order`)."""
     stop_price: float
+    """매수는 현재가가 이 값 이상, 매도는 이하일 때 발동한다."""
     limit_price: float | None
+    """`stop_limit`이 발동할 때의 지정가. 다른 유형의 발동에서는 쓰지 않는다."""
     trading_session: str
+    """`"regular"`(KST 09:00–15:30) 또는 `"extended"`(KST 08:30–18:00)."""
     account_id: str
     registered_at: datetime = field(default_factory=lambda: clock.now(UTC))
+    """등록 시각(UTC). `register`가 그 처리의 시각으로 채운다."""
     triggered: bool = False
+    """발동하면 참. `triggered`나 `expired`가 참이면 활성 목록에서 빠지고
+    다시 종결하지 않는다."""
     expired: bool = False
+    """만료되거나 취소되면 참(`cancel`·`_do_expire_order`·`expire_for_bot`)."""
     exchange: str = "KRX"
     entered_session: bool = False
+    """등록된 뒤 자기 세션의 시간에 실 거래소의 틱(종목과 계좌를 가리지 않는다)이
+    오거나, 자기 세션의 시간 안에 그날(KST) 그 세션이 실 틱으로 확인된 뒤 등록되면
+    참. 참인 주문만 세션을 벗어난 sweep에서 `session_ended`로 만료된다."""
 
     def __post_init__(self) -> None:
         from ante.account.scoping import require_account_id
