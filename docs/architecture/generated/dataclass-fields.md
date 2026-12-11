@@ -27,6 +27,23 @@
 | `slippage_rate` | `float` | `0.001` |  |
 | `data_paths` | `list[str]` | `["data/"]` | 첫 항목만 데이터 읽기와 결과 저장에 쓴다. 서비스의 경로에서는 설정에 `data_paths`가 없으면 `data_path`나 서비스의 데이터 경로 하나로 채운다. |
 
+## BacktestTrade
+
+> 소스: `src/ante/backtest/result.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `timestamp` | `datetime` | — |  |
+| `symbol` | `str` | — |  |
+| `side` | `str` | — | `"buy"` 또는 `"sell"`. 실행기가 다른 값의 시그널을 버린다. |
+| `quantity` | `float` | — |  |
+| `price` | `float` | — | 봉의 가격에 매수는 `1 + slippage_rate`를, 매도는 `1 - slippage_rate`를 곱한 체결가. 지정가로 체결되는 주문은 지정가보다 불리하지 않게 자른다. |
+| `commission` | `float` | — |  |
+| `slippage` | `float` | — | `abs(체결가 - 봉의 가격) * 수량`. |
+| `reason` | `str` | `""` | 시그널의 `reason`. |
+| `exchange` | `str` | `"KRX"` |  |
+| `order_type` | `str` | `"market"` | 체결된 주문의 유형 `"market"` / `"limit"` — 스톱은 라이브의 스톱 변환과 같은 규칙(`stop` → `"market"`, `stop_limit` → `"limit"`). |
+
 ## BacktestResult
 
 > 소스: `src/ante/backtest/result.py`
@@ -70,3 +87,54 @@
 | `expired` | `bool` | `False` | 만료되거나 취소되면 참(`cancel`·`_do_expire_order`·`expire_for_bot`). |
 | `exchange` | `str` | `"KRX"` |  |
 | `entered_session` | `bool` | `False` | 등록된 뒤 자기 세션의 시간에 실 거래소의 틱(종목과 계좌를 가리지 않는다)이 오거나, 자기 세션의 시간 안에 그날(KST) 그 세션이 실 틱으로 확인된 뒤 등록되면 참. 참인 주문만 세션을 벗어난 sweep에서 `session_ended`로 만료된다. |
+
+## StrategyReport
+
+> 소스: `src/ante/report/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `report_id` | `str` | — |  |
+| `strategy_name` | `str` | — |  |
+| `strategy_version` | `str` | — |  |
+| `strategy_path` | `str` | — |  |
+| `status` | `ReportStatus` | — |  |
+| `submitted_at` | `datetime` | — |  |
+| `submitted_by` | `str` | `"agent"` |  |
+| `backtest_period` | `str` | `""` | 사람이 읽는 기간(예: "2024-01 ~ 2026-03"). 형식은 검사하지 않는다. |
+| `backtest_run_id` | `str` | `""` | 참조한 백테스트의 run_id. 빈 문자열은 참조 없음. CLI `--run` 또는 제출 payload의 `backtest_run_id`로 지정하고(`--run`이 이긴다), 비어 있지 않으면 백테스트의 실행 기록에서 존재를 검증한 뒤 저장한다. |
+| `total_return_pct` | `float` | `0.0` | 백분율. |
+| `total_trades` | `int` | `0` |  |
+| `sharpe_ratio` | `float \| None` | `None` |  |
+| `max_drawdown_pct` | `float \| None` | `None` | 백분율. |
+| `win_rate` | `float \| None` | `None` | 백분율 0.0~100.0. 제출과 저장이 범위 밖의 값을 거부한다. |
+| `summary` | `str` | `""` |  |
+| `rationale` | `str` | `""` |  |
+| `risks` | `str` | `""` |  |
+| `recommendations` | `str` | `""` |  |
+| `detail_json` | `str` | `"{}"` | JSON 문자열. 키의 구조는 리포트 저장소 스펙의 「detail_json 내부 구조」. |
+| `user_notes` | `str` | `""` |  |
+| `reviewed_at` | `datetime \| None` | `None` | 검토 시각. UTC로 저장한다. 이 규칙 이전의 옛 값은 시간대 없이 저장돼 있어 KST로 읽는데, 기록한 호스트의 로컬 시각이라 호스트가 KST가 아니던 설치에서는 실제 시각과 다르다(이 값은 출력되지 않는다). |
+
+## PerformanceMetrics
+
+> 소스: `src/ante/trade/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `total_trades` | `int` | `0` | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
+| `winning_trades` | `int` | `0` |  |
+| `losing_trades` | `int` | `0` |  |
+| `win_rate` | `float` | `0.0` | `winning_trades / total_trades`(0.0에서 1.0의 비율). 매도가 없으면 0.0. |
+| `total_pnl` | `float` | `0.0` | 실현 손익(포지션 이력 행의 `pnl`)의 합. |
+| `total_commission` | `float` | `0.0` |  |
+| `net_pnl` | `float` | `0.0` | 수수료를 거래마다 한 번 뺀 값(`total_pnl - (total_commission - 이력 행이 있는 매도의 수수료의 합)`). 이력 행이 있는 매도의 수수료는 그 `pnl`에 이미 빠져 있으므로 다시 빼지 않는다. |
+| `avg_profit` | `float` | `0.0` | 수익 매도만의 평균 수익. 수익 매도가 없으면 0.0. |
+| `avg_loss` | `float` | `0.0` | 손실 매도만의 평균 손실(양수). 손실 매도가 없으면 0.0. |
+| `profit_factor` | `float` | `0.0` | 총 수익 / 총 손실. 손실이 0이면 `inf`이고, 체결 거래가 없으면 기본값 0.0. |
+| `max_drawdown` | `float \| None` | `0.0` | 실현 손익 곡선의 고점 대비 최대 하락의 비율(1.0이 100%, 시작 자본보다 크게 잃으면 1을 넘는다). 매도가 없으면 0.0이고, 그 밖에 시작 자본을 알 수 없으면 `None`. |
+| `max_drawdown_amount` | `float` | `0.0` |  |
+| `sharpe_ratio` | `float \| None` | `None` | 샤프 비율 — 백테스트와 같은 정의(일간 수익률, `√252` 연환산, 무위험 이자율 0). 값을 내지 않는 경우는 성과 추적 스펙의 「샤프 비율」. |
+| `first_trade_at` | `datetime \| None` | `None` |  |
+| `last_trade_at` | `datetime \| None` | `None` |  |
+| `active_days` | `int` | `0` | 체결 거래(매수 포함)가 있는 KST 날짜의 수. |

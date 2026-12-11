@@ -124,12 +124,19 @@ class StrategyReport:
     submitted_by: str = "agent"
 
     backtest_period: str = ""
+    """사람이 읽는 기간(예: "2024-01 ~ 2026-03"). 형식은 검사하지 않는다."""
     backtest_run_id: str = ""
+    """참조한 백테스트의 run_id. 빈 문자열은 참조 없음. CLI `--run` 또는 제출 payload의
+    `backtest_run_id`로 지정하고(`--run`이 이긴다), 비어 있지 않으면 백테스트의
+    실행 기록에서 존재를 검증한 뒤 저장한다."""
     total_return_pct: float = 0.0
+    """백분율."""
     total_trades: int = 0
     sharpe_ratio: float | None = None
     max_drawdown_pct: float | None = None
+    """백분율."""
     win_rate: float | None = None
+    """백분율 0.0~100.0. 제출과 저장이 범위 밖의 값을 거부한다."""
 
     summary: str = ""
     rationale: str = ""
@@ -137,9 +144,13 @@ class StrategyReport:
     recommendations: str = ""
 
     detail_json: str = "{}"
+    """JSON 문자열. 키의 구조는 리포트 저장소 스펙의 「detail_json 내부 구조」."""
 
     user_notes: str = ""
     reviewed_at: datetime | None = None
+    """검토 시각. UTC로 저장한다. 이 규칙 이전의 옛 값은 시간대 없이 저장돼 있어
+    KST로 읽는데, 기록한 호스트의 로컬 시각이라 호스트가 KST가 아니던 설치에서는
+    실제 시각과 다르다(이 값은 출력되지 않는다)."""
 
     def get_equity_curve(self) -> list[dict[str, Any]]:
         """detail_json에서 자산 곡선 데이터를 추출.

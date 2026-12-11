@@ -16,13 +16,20 @@ class BacktestTrade:
     timestamp: datetime
     symbol: str
     side: str
+    """`"buy"` 또는 `"sell"`. 실행기가 다른 값의 시그널을 버린다."""
     quantity: float
     price: float
+    """봉의 가격에 매수는 `1 + slippage_rate`를, 매도는 `1 - slippage_rate`를 곱한
+    체결가. 지정가로 체결되는 주문은 지정가보다 불리하지 않게 자른다."""
     commission: float
     slippage: float
+    """`abs(체결가 - 봉의 가격) * 수량`."""
     reason: str = ""
+    """시그널의 `reason`."""
     exchange: str = "KRX"
     order_type: str = "market"
+    """체결된 주문의 유형 `"market"` / `"limit"` — 스톱은 라이브의 스톱 변환과 같은
+    규칙(`stop` → `"market"`, `stop_limit` → `"limit"`)."""
 
 
 @dataclass
