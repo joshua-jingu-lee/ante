@@ -158,4 +158,9 @@ class TestRepository:
 
     def test_params_keys_are_the_parse_entry_points(self) -> None:
         keys = [k for k in checker.measure(REPO_ROOT) if k.startswith("params.py:")]
-        assert keys == ["params.py:account_id_of", "params.py:parse_budget_change"]
+        assert keys == [
+            "params.py:account_id_of",
+            "params.py:parse_bot_strategy",
+            "params.py:parse_bot_target",
+            "params.py:parse_budget_change",
+        ]

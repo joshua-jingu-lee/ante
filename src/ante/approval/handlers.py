@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ante.approval.models import ValidationResult
-from ante.approval.params import parse_budget_change
+from ante.approval.params import (
+    parse_bot_strategy,
+    parse_bot_target,
+    parse_budget_change,
+)
 from ante.bot.config import BotStatus, validate_new_bot_id
 from ante.bot.exceptions import InvalidBotIdError
 from ante.core.account_id import InvalidAccountIdError
@@ -223,15 +227,17 @@ async def _exec_bot_create(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_bot_assign_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    bot_id = params["bot_id"]
-    strategy_id = params["strategy_id"]
+    parsed = parse_bot_strategy("bot_assign_strategy", params, executing=True)
+    bot_id = parsed.require("bot_id")
+    strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
     await s.bot_manager.assign_strategy(bot_id, strategy_id)
 
 
 async def _exec_bot_change_strategy(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    bot_id = params["bot_id"]
-    strategy_id = params["strategy_id"]
+    parsed = parse_bot_strategy("bot_change_strategy", params, executing=True)
+    bot_id = parsed.require("bot_id")
+    strategy_id = parsed.require("strategy_id")
     await _require_adopted_strategy(s, strategy_id)
     await s.bot_manager.change_strategy(bot_id, strategy_id)
 
@@ -241,7 +247,9 @@ async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> 
     from ante.bot.exceptions import BotStateConflict
 
     try:
-        await s.bot_manager.stop_bot(params["bot_id"])
+        await s.bot_manager.stop_bot(
+            parse_bot_target("bot_stop", params, executing=True).require("bot_id")
+        )
     except BotStateConflict:
         return
 
@@ -342,8 +350,12 @@ def _validate_bot_delete(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """봇 삭제 사전 검증: stopped 상태, 보유 포지션 없음."""
+    try:
+        parsed = parse_bot_target("bot_delete", params)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
     results: list[ValidationResult] = []
-    bot_id = params.get("bot_id", "")
+    bot_id = parsed.lookup("bot_id")
     bot = s.bot_manager.get_bot(bot_id)
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
@@ -373,8 +385,12 @@ async def _validate_bot_change_strategy(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """봇 전략 변경 사전 검증: 실행 중·정지 중이 아닌 봇, 전략 adopted 상태 확인."""
+    try:
+        parsed = parse_bot_strategy("bot_change_strategy", params)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
     results: list[ValidationResult] = []
-    bot_id = params.get("bot_id", "")
+    bot_id = parsed.lookup("bot_id")
     bot = s.bot_manager.get_bot(bot_id)
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
@@ -386,7 +402,7 @@ async def _validate_bot_change_strategy(
                 "system:bot_manager",
             )
         )
-    strategy_id = str(params.get("strategy_id") or "")
+    strategy_id = parsed.strategy_id or ""
     results.extend(await _adopted_strategy_failures(s, strategy_id))
     return results or [ValidationResult("pass", "", "system:bot_manager")]
 
@@ -395,10 +411,13 @@ async def _validate_bot_assign_strategy(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """봇 전략 배정 사전 검증: 봇 존재, 전략 adopted 상태 확인."""
-    bot_id = params.get("bot_id", "")
-    if not s.bot_manager.get_bot(bot_id):
+    try:
+        parsed = parse_bot_strategy("bot_assign_strategy", params)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
+    if not s.bot_manager.get_bot(parsed.lookup("bot_id")):
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
-    strategy_id = str(params.get("strategy_id") or "")
+    strategy_id = parsed.strategy_id or ""
     results = await _adopted_strategy_failures(s, strategy_id)
     return results or [ValidationResult("pass", "", "system:strategy_registry")]
 
@@ -407,8 +426,11 @@ def _validate_bot_resume(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """봇 재개 사전 검증: stopped/error 상태 확인."""
-    bot_id = params.get("bot_id", "")
-    bot = s.bot_manager.get_bot(bot_id)
+    try:
+        parsed = parse_bot_target("bot_resume", params)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
+    bot = s.bot_manager.get_bot(parsed.lookup("bot_id"))
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
     if bot.status not in (BotStatus.STOPPED, BotStatus.ERROR):
@@ -419,6 +441,15 @@ def _validate_bot_resume(
                 "system:bot_manager",
             )
         ]
+    return [ValidationResult("pass", "", "system:bot_manager")]
+
+
+def _validate_bot_stop(params: dict[str, Any]) -> list[ValidationResult]:
+    """봇 정지 사전 검증: ``bot_id``의 형식만 본다(봇의 존재는 보지 않는다)."""
+    try:
+        parse_bot_target("bot_stop", params)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
     return [ValidationResult("pass", "", "system:bot_manager")]
 
 
@@ -487,8 +518,12 @@ def build_executors(s: ApprovalDeps) -> dict[str, Any]:
         "bot_assign_strategy": partial(_exec_bot_assign_strategy, s),
         "bot_change_strategy": partial(_exec_bot_change_strategy, s),
         "bot_stop": partial(_exec_bot_stop_idempotent, s),
-        "bot_resume": lambda params: s.bot_manager.resume_bot(params["bot_id"]),
-        "bot_delete": lambda params: s.bot_manager.delete_bot(params["bot_id"]),
+        "bot_resume": lambda params: s.bot_manager.resume_bot(
+            parse_bot_target("bot_resume", params, executing=True).require("bot_id")
+        ),
+        "bot_delete": lambda params: s.bot_manager.delete_bot(
+            parse_bot_target("bot_delete", params, executing=True).require("bot_id")
+        ),
         "budget_change": partial(_exec_budget_change, s),
         "rule_change": partial(_exec_rule_change, s),
     }
@@ -503,6 +538,7 @@ def build_validators(s: ApprovalDeps) -> dict[str, Any]:
         "bot_change_strategy": partial(_validate_bot_change_strategy, s),
         "bot_assign_strategy": partial(_validate_bot_assign_strategy, s),
         "bot_resume": partial(_validate_bot_resume, s),
+        "bot_stop": _validate_bot_stop,
         "budget_change": partial(_validate_budget_change, s),
         "rule_change": partial(_validate_rule_change, s),
     }
