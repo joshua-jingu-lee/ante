@@ -1,6 +1,6 @@
 """KIS 응답 본문의 필드를 한 입구에서 읽는 모델.
 
-공통 필드, 신규 주문의 출력, 연속 조회, 토큰, 접속키, 잔고·보유·매수 가능·현재가."""
+공통 필드·신규 주문·연속 조회·토큰·접속키·잔고·보유·매수 가능·현재가·주문·체결."""
 
 from __future__ import annotations
 
@@ -55,6 +55,21 @@ def _amount_or_none(value: Any) -> float | None:
     if isinstance(value, (bool, list, dict)):
         return None
     return _finite_amount(value)
+
+
+def _amount_blank_zero(value: Any) -> float:
+    """null·빈 문자열·JSON의 수 0은 0.0, 그 밖은 유한한 수(못 읽으면 해석 오류)."""
+    if value is None or value == "":
+        return 0.0
+    amount = _required_amount(value)
+    return 0.0 if amount == 0 and not isinstance(value, str) else amount
+
+
+def _text(value: object) -> str:
+    """문자열이면 그 값, 아니면 해석 오류."""
+    if not isinstance(value, str):
+        raise _malformed()
+    return value
 
 
 def _cursor(value: Any) -> str:
@@ -376,3 +391,82 @@ class KISPrice:
         if not isinstance(output, dict):
             raise _malformed()
         return cls(price=_required_amount(output.get("stck_prpr")))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOrderRow:
+    """주문의 조회(``inquire-psbl-rvsecncl``)의 ``output``의 행 하나.
+
+    행이 객체가 아니거나, 수량·가격이 유한한 수로 읽히지 않거나, 문자열의 필드가
+    문자열이 아니면 해석 오류(``json.JSONDecodeError``)다. 없는 수량·가격은 0,
+    없는 문자열은 ``""``이고 없는 주문번호만 ``None``이다. ``prices``가 거짓이면
+    가격 둘을 읽지 않고 0으로 둔다.
+    """
+
+    order_id: str | None
+    symbol: str
+    side_code: str
+    status_code: str
+    quantity: float
+    filled_quantity: float
+    remaining_quantity: float
+    price: float
+    avg_price: float
+
+    @classmethod
+    def from_row(cls, row: object, *, prices: bool = True) -> KISOrderRow:
+        """행 하나의 필드를 읽는다(``prices``가 거짓이면 가격 둘을 빼고)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        return cls(
+            order_id=_text(row["odno"]) if "odno" in row else None,
+            symbol=_text(row.get("pdno", "")),
+            side_code=_text(row.get("sll_buy_dvsn_cd", "")),
+            status_code=_text(row.get("ord_stat_cd", "")),
+            quantity=_required_amount(row.get("ord_qty", 0)),
+            filled_quantity=_required_amount(row.get("tot_ccld_qty", 0)),
+            remaining_quantity=_required_amount(row.get("rmn_qty", 0)),
+            price=_required_amount(row.get("ord_unpr", 0)) if prices else 0.0,
+            avg_price=_required_amount(row.get("avg_prvs", 0)) if prices else 0.0,
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISFillRow:
+    """일별 체결(``inquire-daily-ccld``)의 ``output1``의 행 하나.
+
+    행이 객체가 아니거나, 문자열의 필드가 문자열이 아니거나, 수가 유한한 수로
+    읽히지 않으면 해석 오류(``json.JSONDecodeError``)다. 없거나 null·빈 문자열인
+    수는 0, 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문 수량을
+    읽지 않고 ``""``·``""``·0으로 둔다.
+    """
+
+    order_id: str
+    order_date: str
+    symbol: str
+    side_code: str
+    quantity: float
+    filled_quantity: float
+    filled_amount: float
+    avg_price: float
+    order_price: float
+
+    @classmethod
+    def from_row(cls, row: object, *, details: bool = True) -> KISFillRow | None:
+        """행 하나를 읽는다(주문번호가 비거나 없으면 다른 필드를 읽지 않고 ``None``)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        order_id = _text(row.get("odno", ""))
+        if not order_id:
+            return None
+        return cls(
+            order_id=order_id,
+            order_date=_text(row.get("ord_dt", "")),
+            symbol=_text(row.get("pdno", "")) if details else "",
+            side_code=_text(row.get("sll_buy_dvsn_cd", "")) if details else "",
+            quantity=_amount_blank_zero(row.get("ord_qty")) if details else 0.0,
+            filled_quantity=_amount_blank_zero(row.get("tot_ccld_qty")),
+            filled_amount=_amount_blank_zero(row.get("tot_ccld_amt")),
+            avg_price=_amount_blank_zero(row.get("avg_prvs")),
+            order_price=_amount_blank_zero(row.get("ord_unpr")),
+        )
