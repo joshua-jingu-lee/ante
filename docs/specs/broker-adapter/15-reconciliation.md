@@ -67,7 +67,7 @@ count)** 와 **correction 실행 범위(running 봇)** 를 분리해 분기한�
 | 1봇 | `stopped`/`error`(미-running) | `reconcile(dry_run=True)` detect-only — scheduler 가 비활성 봇을 자동 보정하지 않는다(lifecycle 범위 보존, #2118 v4). |
 | 2+봇 | (무관) | `detect_account_level` — `correct_position` 미호출. 계좌 총합 vs 전 봇 합산 비교로 #2118/#2120 false external-buy 제거. bot-scoped `PositionMismatchEvent`/`ReconcileEvent` 대신 account-scoped `NotificationEvent` 만 발행. |
 
-ambiguity 판정 count 는 **status 무관**이다(#2119). 즉 `stopped`/`error` 봇도 count 에
+ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도 count 에
 포함되므로, 2+봇이면 일부만 running 이어도 detect-only 로 귀결된다. 다른 계좌의 봇과
 `account_id` 누락 봇은 count 에서 제외된다(WARNING). 수동 대사(IPC `broker reconcile`)도
 동일한 count 분기를 쓰되, user-initiated 라 봇 상태와 무관하게 단일봇 귀속이 자명하므로

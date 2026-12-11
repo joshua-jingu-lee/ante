@@ -28,7 +28,7 @@ Bot → OrderRequestEvent (market/limit)
 
 ### stop/stop_limit 주문 (에뮬레이션)
 
-매수 stop / stop_limit은 등록 시점에 자금을 잠그지 않고, 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다 (#1337). 매도 stop은 자금 reserve와 무관하다.
+매수 stop / stop_limit은 등록 시점에 자금을 잠그지 않고, 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. 매도 stop은 자금 reserve와 무관하다.
 
 ```
 Bot → OrderRequestEvent (stop/stop_limit)

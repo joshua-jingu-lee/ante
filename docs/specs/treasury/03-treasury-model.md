@@ -52,8 +52,8 @@
 **핵심 원리**: `available = allocated - reserved - spent + returned`
 
 - `reserve_for_order()`: 주문 제출 시 available → reserved 이동
-- `on_buy_filled()`: reserved → spent 이동 (실제 체결 금액 기준)
-- `on_sell_filled()`: returned 증가, available 증가
+- `_settle_buy_fill()`: reserved → spent 이동 (실제 체결 금액 기준)
+- `_apply_fill_settlement()`의 매도 분기: returned 증가, available 증가
 - `release_reservation()`: 주문 취소/실패 시 **잔여 예약**을 reserved → available 복원
 
 소스: `src/ante/treasury/models.py`
@@ -106,7 +106,7 @@ OrderTracker가 주입되지 않은 Treasury는 이 회수를 하지 않는다. 
 
 **범위**: buy 한정. 매도는 예약을 하지 않고 fill마다 `actual_proceeds = quantity*price
 - commission`을 `returned`/`available`에 독립 누적 가산하므로 부분 매도가 이미 정확하다
-(`on_sell_filled()`). 따라서 sell-side는 변경 대상이 아니다.
+(`_apply_fill_settlement()`). 따라서 sell-side는 변경 대상이 아니다.
 
 소스: `src/ante/treasury/treasury.py` (`_on_order_filled` buy 분기 · `_settle_buy_fill`),
 `src/ante/trade/order_tracker.py`

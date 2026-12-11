@@ -341,7 +341,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
   (`dataset.timeframe` 필드 overload 정리는 후보 D deferral).
 - 시나리오 4(Collector가 `1d`를 쓰는가): 축 D(write-ownership, `data-pipeline/02`
   규율)에 따라 `1d`는 DataFeed 소유이며 Collector write vocabulary는 OHLCV
-  `{1m,5m,15m,1h}`로 한정된다(#1614).
+  `{1m,5m,15m,1h}`로 한정된다.
 
 ### Legacy out-of-vocabulary 호환 정책
 

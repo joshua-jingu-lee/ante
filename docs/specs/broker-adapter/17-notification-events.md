@@ -11,7 +11,7 @@
 **트리거**: 대사(Reconcile) 수행 중 봇의 내부 포지션과 브로커 실제 포지션의 수량이 불일치할 때
 
 **데이터 수집**:
-- `PositionReconciler.reconcile(account_id=...)` → 대사 대상 계좌 식별자 (#2058)
+- `PositionReconciler.reconcile(account_id=...)` → 대사 대상 계좌 식별자
 - `TradeService.get_positions(bot_id)` → 내부 포지션 수량
 - `BrokerAdapter.get_account_positions()` → 브로커 실제 수량
 

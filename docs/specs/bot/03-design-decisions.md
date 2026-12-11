@@ -123,7 +123,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | 메서드명 | 파라미터 | 반환값 | 설명 |
 |----------|----------|--------|------|
 | `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
-| `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출. RUNNING이거나 STOPPING이면 `BotStateConflict`(IPC `BOT_STATE_CONFLICT`) — 정지가 끝난 뒤의 시작은 받는다(「정지 중의 시작」). 등록·RUNNING·끝나지 않은 삭제의 검사를 지난 뒤 `bot.start()` 앞에서 봇의 계좌가 정지면 `AccountSuspendedError`(IPC `ACCOUNT_SUSPENDED`) — 봇의 상태는 바뀌지 않고 `BotStartedEvent`가 나가지 않는다(#3369) |
+| `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출. RUNNING이거나 STOPPING이면 `BotStateConflict`(IPC `BOT_STATE_CONFLICT`) — 정지가 끝난 뒤의 시작은 받는다(「정지 중의 시작」). 등록·RUNNING·끝나지 않은 삭제의 검사를 지난 뒤 `bot.start()` 앞에서 봇의 계좌가 정지면 `AccountSuspendedError`(IPC `ACCOUNT_SUSPENDED`) — 봇의 상태는 바뀌지 않고 `BotStartedEvent`가 나가지 않는다 |
 | `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
 | `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. BotConfig는 frozen dataclass이므로 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
 
@@ -135,9 +135,9 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | `rotate_signal_key` | `bot_id: str` | `str` | 기존 시그널 키 폐기 + 새 키 발급. DB rotate 커밋 직후 해당 봇의 활성 시그널 채널을 teardown한다 — **커밋 후 NEW signal은 admit되지 않으며, 옛 키로 이미 진입한 in-flight signal은 최대 1개까지 정상 완료**(in-flight abort 아님). enforcement 메커니즘은 아래 `### 채널 teardown enforcement (#2334)` 참조. 구현 PR 머지 후 적용(동기 버그 #2333 unblock). 같은 봇의 삭제가 진행 중이면 `BotNotFoundError`(`BOT_NOT_FOUND`)로 거부하고 키를 쓰지 않는다 — 봇을 찾은 직후와 키를 저장하기 직전에 본다(`delete_bot`의 겹친 삭제 거부와 같은 기준, #2921). 끝나지 않은 삭제의 봇은 이 규칙 전과 같다. 알려진 한계: 삭제의 키 폐기는 옛 키가 있을 때만 재발급의 쓰기 뒤로 줄 세워진다 — 키가 없는 봇의 재발급과 삭제가 겹치면 새 키가 남을 수 있다 |
 | `get_signal_key` | `bot_id: str` | `str \| None` | 봇의 시그널 키 조회. `accepts_external_signals=False`이면 `None` |
 | `get_restart_count` | `bot_id: str` | `int` | 봇의 현재 재시작 시도 횟수 |
-| `assign_strategy` | `bot_id: str, strategy_id: str` | `None` | 봇에 전략 배정. RUNNING이면 중지→전략 교체→재시작. STOPPED/CREATED/ERROR이면 전략 ID와 실행 코드만 교체(아래 「전략 교체」). STOPPING이면 `BotError` 발생. 재시작 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 저장은 끝났으므로 봇은 새 전략에 묶인 채(DB 포함) 정지 상태로 남고, 결재로 들어온 배정은 결재의 실행 실패로 남는다(#3369) |
+| `assign_strategy` | `bot_id: str, strategy_id: str` | `None` | 봇에 전략 배정. RUNNING이면 중지→전략 교체→재시작. STOPPED/CREATED/ERROR이면 전략 ID와 실행 코드만 교체(아래 「전략 교체」). STOPPING이면 `BotError` 발생. 재시작 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 저장은 끝났으므로 봇은 새 전략에 묶인 채(DB 포함) 정지 상태로 남고, 결재로 들어온 배정은 결재의 실행 실패로 남는다 |
 | `change_strategy` | `bot_id: str, strategy_id: str` | `None` | 중지 상태 봇의 전략 ID와 실행 코드 교체(아래 「전략 교체」). RUNNING·STOPPING이면 `BotError` 발생 |
-| `resume_bot` | `bot_id: str` | `None` | STOPPED/ERROR 상태 봇 재시작. 에러 카운터 리셋 후 `start()` 호출. RUNNING이면 `BotError` 발생. STOPPING이면 `BotStateConflict`(「정지 중의 시작」), CREATED면 `BotError` — 둘 다 메시지는 「재개할 수 없는 상태입니다」. 상태 검사를 지난 뒤 에러 카운터 리셋 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 봇의 상태·재시작 횟수·오류 메시지는 바뀌지 않는다(#3369) |
+| `resume_bot` | `bot_id: str` | `None` | STOPPED/ERROR 상태 봇 재시작. 에러 카운터 리셋 후 `start()` 호출. RUNNING이면 `BotError` 발생. STOPPING이면 `BotStateConflict`(「정지 중의 시작」), CREATED면 `BotError` — 둘 다 메시지는 「재개할 수 없는 상태입니다」. 상태 검사를 지난 뒤 에러 카운터 리셋 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 봇의 상태·재시작 횟수·오류 메시지는 바뀌지 않는다 |
 | `load_from_db` | — | `int` | DB에서 봇 설정을 읽어 메모리에 로드. deleted 제외. 반환값은 로드된 봇 수 |
 | `restore_bots` | — | `int` | 서버 부팅 때 DB의 봇을 메모리에 복원(아래 「부팅 복원」). 반환값은 복원된 봇 수 |
 
@@ -168,7 +168,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - Account 존재 및 상태(active) 확인
    - Strategy.meta.exchange와 Account.exchange 호환성 검증
    - Account가 정지(suspended) 상태이면 `AccountSuspendedError` 발생
-   - 봇의 시작(`start_bot`)·재개(`resume_bot`)·실행 중이던 봇의 `assign_strategy` 재시작도 계좌가 정지면 같은 `AccountSuspendedError`(메시지 `정지된 계좌 '<account_id>'의 봇은 시작할 수 없습니다: <bot_id>`)로 거부한다(#3369). 계좌 서비스가 주입되지 않은 BotManager에서는 생성과 같이 이 검사를 하지 않는다
+   - 봇의 시작(`start_bot`)·재개(`resume_bot`)·실행 중이던 봇의 `assign_strategy` 재시작도 계좌가 정지면 같은 `AccountSuspendedError`(메시지 `정지된 계좌 '<account_id>'의 봇은 시작할 수 없습니다: <bot_id>`)로 거부한다. 계좌 서비스가 주입되지 않은 BotManager에서는 생성과 같이 이 검사를 하지 않는다
    - 계좌의 정지 해제(`AccountActivatedEvent`)는 봇을 다시 시작하지 않는다 — 해제 뒤의 시작·재개는 따로 요청한다
 
 3. **체결 통보 구독은 BotManager가 관리**

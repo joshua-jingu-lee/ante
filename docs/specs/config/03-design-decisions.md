@@ -181,7 +181,7 @@ Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime serv
 1.x 후속 결정 사항으로 분리한다.
 
 `runtime.pid_path` / `runtime.socket_path` 도입에 따라 legacy cwd-relative
-`db/ante.pid` 경로의 read-fallback은 두지 않는다 (#1157). canonical PID 파일이
+`db/ante.pid` 경로의 read-fallback은 두지 않는다. canonical PID 파일이
 부재하면 server는 "running" 판정을 받지 않으며, 기존 환경에서 업그레이드는
 `ante system stop` 후 PR을 적용하는 흐름을 표준 시나리오로 한다. 서버가 끝날 때의
 정리는 canonical PID 파일의 값이 자기 PID일 때만 canonical을 지우고 legacy 파일이

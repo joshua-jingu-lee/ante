@@ -10,7 +10,7 @@
 > 갱신하지 않는다. fill의 durable 적용(`TradeRecord` + `positions`)은 **FillApplier
 > 단일 권위자**(단일 트랜잭션)가 수행해 스트림+폴 이중 경로의 이중 적용을 방지한다.
 > 가상 계좌의 체결도 `VirtualExecutor`가 발행 전에 FillApplier의 direct 진입점으로
-> 기록한다(#2611).
+> 기록한다.
 > TradeRecorder는 rejected/failed/cancelled 등 비-fill 상태 기록과 체결 알림을
 > 유지한다. 상세: [03-08-fill-recovery.md](03-08-fill-recovery.md).
 
@@ -35,7 +35,7 @@ invariant([03-05-sqlite-schema.md](03-05-sqlite-schema.md))를 따른다.
 1. **이벤트 구독 방식 (EventBus 자동 기록)**
    - Bot이 직접 기록하지 않음 — 관심사 분리
    - Bot은 전략 실행에 집중, 기록은 TradeRecorder가 전담
-   - 체결뿐 아니라 거부/실패/취소/정정완료도 기록 — 전략 효과 분석에 "시도했으나 실패한" 주문도 필요. 정정 완료(`OrderModifyExecutedEvent`, v1=price-only)는 `MODIFIED` 별도 row(`_on_modified`, trade_id PK 멱등, price=신규 정정가)로 기록한다(#2391)
+   - 체결뿐 아니라 거부/실패/취소/정정완료도 기록 — 전략 효과 분석에 "시도했으나 실패한" 주문도 필요. 정정 완료(`OrderModifyExecutedEvent`, v1=price-only)는 `MODIFIED` 별도 row(`_on_modified`, trade_id PK 멱등, price=신규 정정가)로 기록한다
 
 2. **priority=10 (낮은 우선순위)**
    - 주문 흐름 핸들러(RuleEngine, Treasury 등)보다 낮은 우선순위

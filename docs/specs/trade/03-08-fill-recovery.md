@@ -12,7 +12,7 @@
 DB 트랜잭션으로 수행한다. 빠른 경로(실시간 체결 통보 스트림), 백스톱 경로(REST
 `get_order_history` 폴), 가상 체결(`VirtualExecutor`, #2611)의 세 입력이 모두
 `FillApplier`로 수렴하여 같은 체결을 몇 번 관측하든 포지션은 정확히 한 번
-반영된다 (#1946).
+반영된다.
 
 ## OrderTracker
 

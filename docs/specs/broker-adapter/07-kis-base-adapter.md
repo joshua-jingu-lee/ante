@@ -39,7 +39,7 @@ KISBaseAdapter는 한국투자증권 Open API의 국내/해외 공통 로직을 
 
 ### HTTP/Business 에러 분류 (`_handle_response`)
 
-KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 종목코드)를 HTTP 200 + `rt_cd != "0"`로만 돌려주지 않는다. 일부 endpoint는 동일한 business failure를 **HTTP 5xx + body에 `rt_cd` / `msg_cd`를 함께 담아** 응답한다 (#1338).
+KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 종목코드)를 HTTP 200 + `rt_cd != "0"`로만 돌려주지 않는다. 일부 endpoint는 동일한 business failure를 **HTTP 5xx + body에 `rt_cd` / `msg_cd`를 함께 담아** 응답한다.
 
 `KISBaseAdapter._handle_response`는 두 케이스 모두를 broker business error로 승격해 `APIError.error_code`에 `msg_cd`를 보존해야 한다. 그렇지 않으면 downstream(`OrderCancelFailedEvent.error_message`, fingerprinting, retry 정책)이 `IGW00022` 같은 안정적인 broker code 대신 generic `HTTP 500: {...}` 문자열로 오분류된다.
 
@@ -56,7 +56,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
    4. 그 외 unknown msg_cd → HTTP status retryable 기준에 위임.
 5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 문자열이 아니거나 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <요약>` fallback 경로는 해당 없음.)
 
-어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다(#2782). 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
+어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다. 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
 
 HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `error_code = msg_cd`만 설정한다 (status_code 미설정) — `msg_cd`가 문자열이 아니면(`null` 포함) 코드가 없는 응답과 같은 메시지·오류 코드로 쓰고 재시도하지 않는다. `rt_cd`가 없거나 빈 값(`null`·빈 문자열)인 응답도 같은 값의 `APIError`가 되며, 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다([10-commission-info.md](10-commission-info.md) 「신규 주문의 재송신 금지」).
 
