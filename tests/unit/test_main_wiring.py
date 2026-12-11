@@ -92,13 +92,14 @@ class _FakeBroker:
     """BrokerAdapter 더블. 연결·주문·해제를 기록한다."""
 
     websocket_url: str | None = None
-    paper_default = True
+    paper_default: bool | None = True
     quote = 100.0
 
     def __init__(self, account_id: str, factory: _BrokerFactory) -> None:
         self.account_id = account_id
         self.account_no = "1234567890"
-        self.is_paper = type(self).paper_default
+        if type(self).paper_default is not None:
+            self.is_paper = type(self).paper_default
         self._factory = factory
         self.placed: list[dict[str, Any]] = []
         self.disconnected = False
@@ -2167,6 +2168,20 @@ async def test_live_account_stream_rebuilt_by_retry_gets_gateway(
 
     assert await _became(lambda: "live-a" in s.stream_integrations)
     assert s.stream_integrations["live-a"]._gateway is s.api_gateway
+
+
+async def test_adapter_without_paper_flag_gets_no_gateway(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``is_paper`` 를 내지 않는 어댑터의 연동은 게이트웨이를 받지 않는다."""
+    monkeypatch.setattr(_FakeBroker, "paper_default", None)
+    asm = await assemble([_kis_account("live-a")])
+    broker = asm.brokers["live-a"].built[-1]
+    assert not hasattr(broker, "is_paper")
+
+    assert asm.s.stream_integrations["live-a"]._gateway is None
 
 
 async def test_paper_account_stream_alerts_disconnect_once_without_polling(
