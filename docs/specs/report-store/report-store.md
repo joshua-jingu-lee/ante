@@ -31,29 +31,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 ### StrategyReport 필드
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| report_id | str | 고유 ID |
-| strategy_name | str | 전략명 |
-| strategy_version | str | 전략 버전 |
-| strategy_path | str | 전략 파일 경로 |
-| status | ReportStatus | 리포트 상태 |
-| submitted_at | datetime | 제출 시각 |
-| submitted_by | str | 제출자 (기본: "agent") |
-| backtest_period | str | 백테스트 기간 (예: "2024-01 ~ 2026-03") |
-| backtest_run_id | str | 참조한 백테스트 run_id (기본: ""). 빈 문자열은 참조 없음. CLI `--run` 또는 제출 payload `backtest_run_id`로 지정하며, 비어있지 않으면 `BacktestRunStore`에서 존재 검증 후 저장 |
-| total_return_pct | float | 총 수익률 (%) |
-| total_trades | int | 총 거래 수 |
-| sharpe_ratio | float \| None | 샤프 비율 |
-| max_drawdown_pct | float \| None | 최대 낙폭 (%) |
-| win_rate | float \| None | 승률 (0.0~100.0 percent) |
-| summary | str | 전략 요약 |
-| rationale | str | 전략 근거 |
-| risks | str | 리스크 분석 |
-| recommendations | str | 권장 사항 |
-| detail_json | str | 전체 백테스트 결과 (JSON, 아래 내부 구조 참조) |
-| user_notes | str | 사용자 피드백 메모 |
-| reviewed_at | datetime \| None | 검토 시각. UTC 시각으로 저장한다. 이 규칙 이전에 저장된 값은 시간대 없이 저장돼 있고 한국 시간(KST)으로 읽는다. 그 옛 값은 기록한 호스트의 로컬 시각이므로 호스트가 한국 시간이 아니던 설치에서는 읽은 값이 실제 시각과 다르다(이 값은 출력되지 않는다) |
+필드: [`StrategyReport`](../../architecture/generated/dataclass-fields.md#strategyreport) (코드에서 생성된다).
 
 구현: `src/ante/report/models.py` 참조
 
