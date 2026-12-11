@@ -8,6 +8,7 @@
 - T2: 종료 콜백은 실행마다 많아야 한 번이고, 실행이 살아 있지 않으면 모두 불렸다
 - T3: 식별자가 있는 의도는 정확히 한 번 답을 받는다(답을 받지 않은 것은 대기에 있다)
 - T4: 같은 종류의 타이머가 둘 살아 있지 않다(기한은 앞의 것을 대신한다)
+- T5: 시그널 채널은 실행이 시작된 뒤 그 실행의 종료 콜백까지 정확히 한 번 닫힌다
 - 가라앉음: 지금의 상태에서 안의 사건만 넣으면 20걸음 안에 끝점(또는 실행 중)에 닿고
   대기가 비어 있다
 
@@ -28,6 +29,7 @@ from ante.bot.lifecycle import (
     CallOnStop,
     CancelTimer,
     CloseGate,
+    CloseSignalChannel,
     Deadline,
     Desired,
     Effect,
@@ -117,6 +119,7 @@ class BotLifecycleMachine(RuleBasedStateMachine):
         self.asked: set[str] = set()
         self.answered: set[str] = set()
         self.timers: set[TimerKind] = set()
+        self.run_closes: int | None = None
 
     @initialize(policy=st.sampled_from(POLICIES), saved=SAVED)
     def boot(self, policy: Policy, saved: Saved) -> None:
@@ -125,8 +128,12 @@ class BotLifecycleMachine(RuleBasedStateMachine):
         self._record(effects)
 
     def _record(self, effects: tuple[Effect, ...]) -> None:
+        ended = False
         for f in effects:
+            if isinstance(f, CloseSignalChannel) and self.run_closes is not None:
+                self.run_closes += 1
             if isinstance(f, StartRun):
+                self.run_closes = 0
                 assert not self.open_gates, ("T1", self.open_gates, f)
                 assert f.run not in self.started, ("T1", f)
                 self.open_gates.add(f.run)
@@ -138,6 +145,7 @@ class BotLifecycleMachine(RuleBasedStateMachine):
             elif isinstance(f, CallOnStop):
                 assert f.run in self.started and f.run not in self.called, ("T2", f)
                 self.called.add(f.run)
+                ended = True
             elif isinstance(f, Reply):
                 assert f.request_id in self.asked, ("T3", f)
                 assert f.request_id not in self.answered, ("T3", f)
@@ -148,6 +156,9 @@ class BotLifecycleMachine(RuleBasedStateMachine):
                 self.timers.add(f.kind)
             elif isinstance(f, CancelTimer):
                 self.timers.discard(f.kind)
+        if ended:
+            assert self.run_closes == 1, ("T5", self.run_closes, effects)
+            self.run_closes = None
 
     def _fired(self, event: Event) -> None:
         s = self.state

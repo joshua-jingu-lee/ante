@@ -36,6 +36,7 @@ from ante.bot.lifecycle import (
     CancelRun,
     CancelTimer,
     CloseGate,
+    CloseSignalChannel,
     Deadline,
     DeleteStep,
     Desired,
@@ -89,6 +90,35 @@ NULLARY: tuple[Event, ...] = (
     Shutdown(),
 )
 BUSY = (Stage.STOPPING, Stage.DELETING)
+ROW_INTENT = (
+    StopStep.END_RUN,
+    StopStep.EXPIRE_STOPS,
+    StopStep.CANCEL_ORDERS,
+    StopStep.RECLAIM,
+)
+EXPECTED_STOP_PLAN: dict[Reason, tuple[StopStep, ...]] = {
+    Reason.COMMAND: ROW_INTENT,
+    Reason.APPROVAL: ROW_INTENT,
+    Reason.TELEGRAM: ROW_INTENT,
+    Reason.RULE_ENGINE: ROW_INTENT,
+    Reason.ACCOUNT_SUSPENDED: (
+        StopStep.END_RUN,
+        StopStep.EXPIRE_STOPS,
+        StopStep.RECLAIM,
+    ),
+    Reason.SHUTDOWN: (StopStep.END_RUN, StopStep.RECLAIM),
+    Reason.RESTART_EXHAUSTED: (
+        StopStep.EXPIRE_STOPS,
+        StopStep.CANCEL_ORDERS,
+        StopStep.RECLAIM,
+    ),
+}
+EXPECTED_DELETE_PLAN = (
+    DeleteStep.EXPIRE_STOPS,
+    DeleteStep.CANCEL_ORDERS,
+    DeleteStep.DETACH,
+    DeleteStep.SAVE,
+)
 
 
 def fresh_ids(state: Lifecycle) -> list[str | None]:
@@ -226,7 +256,10 @@ def normalize(state: Lifecycle) -> Lifecycle:
 
 
 def contribution(event: Event) -> Tally:
+    """사건이 정리의 집계에 더하는 것. 성공이 아닌 단계의 끝은 실패가 적어도 하나."""
     if isinstance(event, StepEnded):
+        if event.outcome is not Outcome.OK and not event.tally.has_failure:
+            return event.tally + Tally(failed=1)
         return event.tally
     if isinstance(event, Deadline):
         return Tally(incomplete=1)
@@ -433,7 +466,10 @@ def step_violations(
 
     total = s.tally + contribution(e)
     if s.stage in BUSY and isinstance(e, (StepEnded, Deadline, RunEnded)):
-        if s2.stage is s.stage and s2.entry == s.entry + 1:
+        same = s2.stage is s.stage or (
+            s.stage is Stage.STOPPING and s2.stage is Stage.DELETING
+        )
+        if same and s2.entry == s.entry + 1:
             check(s2.tally == total, "tally", lambda: f"집계 {s2.tally} != {total}")
         for f in replies:
             if f.tally is None:
@@ -459,6 +495,51 @@ def step_violations(
                 "save-reason",
                 lambda: f"저장 {f} != 상태 {s2.desired} {s2.reason}",
             )
+    closes = [f for f in effects if isinstance(f, CloseSignalChannel)]
+    check(len(closes) <= 1, "channel", lambda: f"채널 닫기가 둘: {closes}")
+    if _live_runs(s):
+        before = s.desired is Desired.DELETE
+        if _live_runs(s2):
+            after = s2.desired is Desired.DELETE
+            check(before + len(closes) == after, "channel", lambda: f"실행 중 {closes}")
+        else:
+            check(
+                before + len(closes) == 1,
+                "channel",
+                lambda: f"끝난 실행의 채널 닫기 {before} {closes}",
+            )
+
+    entered = s2.stage in BUSY and s2.entry != s.entry and s2.step is not None
+    if entered:
+        assert s2.step is not None
+        fresh = s2.stage is not s.stage or s.stage not in BUSY
+        if fresh:
+            if s2.stage is Stage.DELETING:
+                want: tuple[Step, ...] = (
+                    (DeleteStep.SAVE,)
+                    if s.stage is Stage.DELETE_STALLED
+                    else EXPECTED_DELETE_PLAN
+                )
+            else:
+                want = EXPECTED_STOP_PLAN[s2.reason]
+                if s.stage is not Stage.RUNNING or isinstance(e, RunEnded):
+                    want = tuple(x for x in want if x is not StopStep.END_RUN)
+            got_plan = (s2.step, *s2.remaining)
+            check(got_plan == want, "plan", lambda: f"계획 {got_plan} != {want}")
+        else:
+            check(
+                bool(s.remaining)
+                and s2.step is s.remaining[0]
+                and s2.remaining == s.remaining[1:],
+                "plan",
+                lambda: f"단계를 건너뜀 {s.step}{s.remaining} -> {s2.step}",
+            )
+    leaving = s.stage in BUSY and (
+        s2.stage not in BUSY
+        or (s.stage is Stage.STOPPING and s2.stage is Stage.DELETING)
+    )
+    if leaving:
+        check(not s.remaining, "plan", lambda: f"남은 단계 {s.remaining}를 두고 끝남")
     return bad
 
 
@@ -489,7 +570,9 @@ def ignored_category(s: Lifecycle, e: Event) -> str | None:
             return "count-reset-outside-running"
         return "count-reset-already-zero" if s.attempts == 0 else None
     if isinstance(e, Suspended):
-        flag_only = s.stage in (Stage.DELETING, Stage.DELETE_STALLED)
+        flag_only = s.stage in (Stage.DELETING, Stage.DELETE_STALLED) or (
+            s.stage is Stage.STOPPING and s.desired is Desired.DELETE
+        )
         return "flag-already" if flag_only and s.account_suspended else None
     if isinstance(e, Resumed):
         return None if s.account_suspended else "flag-already"

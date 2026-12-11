@@ -78,7 +78,10 @@ from ante.bot.lifecycle import (
 )
 from ante.contracts import error_registry
 from tests.unit._bot_lifecycle_helpers import (
+    EXPECTED_DELETE_PLAN,
+    EXPECTED_STOP_PLAN,
     IGNORED_CATEGORIES,
+    ROW_INTENT,
     Shift,
     explore,
     settle_violations,
@@ -100,35 +103,6 @@ C, R, SG, S, E, D = (
 )
 MAX_STATES = 100_000
 
-ROW_INTENT = (
-    StopStep.END_RUN,
-    StopStep.EXPIRE_STOPS,
-    StopStep.CANCEL_ORDERS,
-    StopStep.RECLAIM,
-)
-EXPECTED_STOP_PLAN = {
-    Reason.COMMAND: ROW_INTENT,
-    Reason.APPROVAL: ROW_INTENT,
-    Reason.TELEGRAM: ROW_INTENT,
-    Reason.RULE_ENGINE: ROW_INTENT,
-    Reason.ACCOUNT_SUSPENDED: (
-        StopStep.END_RUN,
-        StopStep.EXPIRE_STOPS,
-        StopStep.RECLAIM,
-    ),
-    Reason.SHUTDOWN: (StopStep.END_RUN, StopStep.RECLAIM),
-    Reason.RESTART_EXHAUSTED: (
-        StopStep.EXPIRE_STOPS,
-        StopStep.CANCEL_ORDERS,
-        StopStep.RECLAIM,
-    ),
-}
-EXPECTED_DELETE_PLAN = (
-    DeleteStep.EXPIRE_STOPS,
-    DeleteStep.CANCEL_ORDERS,
-    DeleteStep.DETACH,
-    DeleteStep.SAVE,
-)
 EXPECTED_STEP_EFFECTS = {
     StopStep.END_RUN: (CloseGate, CancelRun),
     StopStep.EXPIRE_STOPS: (ExpireStops,),
@@ -866,3 +840,70 @@ def test_case_new_cleanup_starts_with_empty_tally() -> None:
     effects = bot.end_step()
     assert replies(effects) == [Reply("d2", True, Tally(), None)]
     assert Notify(NotifyKind.CLEANUP_FAILED) not in effects
+
+
+@pytest.mark.parametrize("end", ["run-ended", "deadline"])
+@pytest.mark.parametrize("cause", ["stop", "shutdown", "account"])
+def test_end_run_closes_signal_channel_with_callback(end: str, cause: str) -> None:
+    bot = running()
+    run = bot.state.run
+    if cause == "stop":
+        bot.intent(Desired.STOP)
+    elif cause == "shutdown":
+        bot.send(Shutdown())
+    else:
+        bot.send(AccountSuspended())
+    effects = bot.run_ended(RunEnd.CANCELLED) if end == "run-ended" else bot.deadline()
+    assert effects[:2] == (
+        CallOnStop(run),
+        CloseSignalChannel(ChannelClose.BOT_STOPPED),
+    )
+
+
+def test_signal_channel_closes_once_per_run_on_delete_paths() -> None:
+    bot = running()
+    effects = bot.intent(Desired.DELETE)
+    log = [*effects, *bot.finish()]
+    closes = [f for f in log if isinstance(f, CloseSignalChannel)]
+    assert closes == [CloseSignalChannel(ChannelClose.DELETED)]
+    bot = stopping()
+    bot.intent(Desired.DELETE)
+    log = bot.finish()
+    closes = [f for f in log if isinstance(f, CloseSignalChannel)]
+    assert closes == []
+    bot = running()
+    log = list(bot.run_ended())
+    closes = [f for f in log if isinstance(f, CloseSignalChannel)]
+    assert closes == [CloseSignalChannel(ChannelClose.BOT_STOPPED)]
+
+
+@pytest.mark.parametrize("outcome", [Outcome.FAILED, Outcome.PARTIAL])
+def test_step_not_ok_counts_as_failure_even_with_empty_tally(outcome: Outcome) -> None:
+    bot = stopping()
+    bot.run_ended(RunEnd.CANCELLED)
+    bot.end_step()
+    bot.end_step(outcome)
+    log = bot.finish()
+    assert replies(log) == [Reply("s", True, Tally(failed=1), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) in log
+
+
+def test_account_suspended_while_stopping_to_delete_only_flags() -> None:
+    bot = running()
+    bot.intent(Desired.DELETE)
+    assert bot.send(AccountSuspended()) == ()
+    assert bot.state.account_suspended
+    assert bot.state.desired is Desired.DELETE
+
+
+def test_case_stop_then_delete_keeps_tally() -> None:
+    bot = running()
+    bot.intent(Desired.DELETE, "d")
+    bot.run_ended(RunEnd.CANCELLED)
+    bot.end_step()
+    bot.end_step(tally=Tally(cancelled=2, lookup_failed=1))
+    bot.end_step()
+    assert bot.state.stage is Stage.DELETING
+    assert bot.state.tally == Tally(cancelled=2, lookup_failed=1)
+    log = bot.finish()
+    assert replies(log) == [Reply("d", True, Tally(cancelled=2, lookup_failed=1), None)]
