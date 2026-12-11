@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_dataclass_fields.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_dataclass_fields.py --check`
 
-필드는 소스의 순서다. 타입과 기본값은 소스의 표기 그대로다. 기본값이 —인 필드는 만들 때 넘겨야 한다. `default_factory`는 만들 때마다 계산되며 호출의 꼴로 적는다. 설명은 필드 바로 다음 줄의 속성 독스트링이고, 없으면 칸이 빈다.
+필드는 소스의 순서다. 타입과 기본값은 소스의 표기 그대로다. 기본값이 —인 필드는 만들 때 넘겨야 한다. `default_factory`는 이름이면 호출의 꼴로, 인자 없는 lambda이면 그 몸통으로 적고, 어느 쪽이든 만들 때마다 새로 계산된다. 설명은 필드 바로 다음 줄의 속성 독스트링이고, 없으면 칸이 빈다.
 
 ## BacktestConfig
 
@@ -42,7 +42,7 @@
 | `total_return` | `float` | — | 백분율: (`final_balance` - `initial_balance`) / `initial_balance` * 100. 초기 자금이 0 이하면 0.0(`executor.run`). |
 | `trades` | `list[BacktestTrade]` | `list()` |  |
 | `equity_curve` | `list[dict[str, Any]]` | `list()` | 스텝마다 `timestamp`(문자열)·`equity`·`balance`(현금)를 담는 한 점. |
-| `metrics` | `dict[str, Any]` | `dict()` | `calculate_metrics`의 결과에 매수·매도 건수와 슬리피지의 합 (`buy_trades`·`sell_trades`·`total_slippage`)을 더한 것. |
+| `metrics` | `dict[str, Any]` | `dict()` | `calculate_metrics`의 결과에 매수·매도 건수와 슬리피지의 합(`buy_trades`·`sell_trades`·`total_slippage`)을 더한 것. |
 | `config` | `BacktestConfig` | `BacktestConfig()` |  |
 | `datasets` | `list[DatasetInfo]` | `list()` |  |
 | `result_path` | `str` | `""` | 결과 JSON의 경로. `BacktestService.run`이 저장한 뒤 채우고, 저장하지 못하면 빈 문자열. |

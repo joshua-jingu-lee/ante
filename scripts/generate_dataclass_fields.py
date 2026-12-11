@@ -48,6 +48,8 @@ TARGETS: tuple[tuple[str, str], ...] = (
 
 NO_DEFAULT = "—"
 _PSEUDO_FIELDS = frozenset({"ClassVar", "InitVar", "KW_ONLY"})
+_GLUE_BEFORE_BREAK = ("(", "·")
+_GLUE_AFTER_BREAK = ("(", ")", ",", ".", "·")
 
 
 class UnsupportedValueError(ValueError):
@@ -197,19 +199,38 @@ def _default_text(source: str, value: ast.expr | None, where: str) -> str:
     return NO_DEFAULT
 
 
+def _fold(lines: list[str]) -> str:
+    """줄을 잇는다. 이음매의 양쪽이 붙는 문장 부호가 아니면 공백 하나를 둔다."""
+    text = ""
+    for line in (line.strip() for line in lines):
+        if not line:
+            continue
+        glued = (
+            not text
+            or text.endswith(_GLUE_BEFORE_BREAK)
+            or line.startswith(_GLUE_AFTER_BREAK)
+        )
+        text += line if glued else " " + line
+    return text
+
+
 def _doc_text(node: ast.stmt | None, where: str) -> str | None:
-    if not (
-        isinstance(node, ast.Expr)
-        and isinstance(node.value, ast.Constant)
-        and isinstance(node.value.value, str)
-    ):
+    if not isinstance(node, ast.Expr):
         return None
-    lines = inspect.cleandoc(node.value.value).splitlines()
-    text = " ".join(line.strip() for line in lines if line.strip())
+    value = node.value
+    if isinstance(value, ast.JoinedStr) or (
+        isinstance(value, ast.Constant) and isinstance(value.value, bytes)
+    ):
+        raise UnsupportedValueError(f"{where}: docstring is not a plain string")
+    if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+        return None
+    text = _fold(inspect.cleandoc(value.value).splitlines())
     if not text:
         raise UnsupportedValueError(f"{where}: empty attribute docstring")
     if text.count("`") % 2:
         raise UnsupportedValueError(f"{where}: unbalanced backticks in docstring")
+    if any("<" in prose for prose in text.split("`")[::2]):
+        raise UnsupportedValueError(f"{where}: '<' outside code spans in docstring")
     return text
 
 
@@ -302,7 +323,8 @@ def render(tables: Sequence[ClassTable]) -> str:
         "",
         "필드는 소스의 순서다. 타입과 기본값은 소스의 표기 그대로다. "
         f"기본값이 {NO_DEFAULT}인 필드는 만들 때 넘겨야 한다. "
-        "`default_factory`는 만들 때마다 계산되며 호출의 꼴로 적는다. "
+        "`default_factory`는 이름이면 호출의 꼴로, 인자 없는 lambda이면 그 몸통으로 "
+        "적고, 어느 쪽이든 만들 때마다 새로 계산된다. "
         "설명은 필드 바로 다음 줄의 속성 독스트링이고, 없으면 칸이 빈다.",
     ]
     for table in sorted(tables, key=lambda t: (t.path, t.line)):
