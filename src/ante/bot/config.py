@@ -8,6 +8,10 @@ from enum import StrEnum
 
 from ante.account.scoping import require_account_id
 from ante.bot.exceptions import InvalidBotIdError
+from ante.core.bot_interval import MAX_INTERVAL_SECONDS as MAX_INTERVAL_SECONDS
+from ante.core.bot_interval import MIN_INTERVAL_SECONDS as MIN_INTERVAL_SECONDS
+from ante.core.bot_interval import IntervalSeconds as IntervalSeconds
+from ante.core.bot_interval import validate_interval as validate_interval
 
 
 class BotStatus(StrEnum):
@@ -71,9 +75,6 @@ def validate_new_bot_id(bot_id: str, *, context: str) -> str:
     return bot_id
 
 
-MIN_INTERVAL_SECONDS = 10
-MAX_INTERVAL_SECONDS = 3600
-
 MIN_MAX_RESTART_ATTEMPTS = 1
 MAX_MAX_RESTART_ATTEMPTS = 10
 MIN_RESTART_COOLDOWN_SECONDS = 10
@@ -111,16 +112,6 @@ class BotConfig:
             restart_cooldown_seconds=self.restart_cooldown_seconds,
             step_timeout_seconds=self.step_timeout_seconds,
             max_signals_per_step=self.max_signals_per_step,
-        )
-
-
-def validate_interval(interval: int) -> None:
-    """실행 간격 범위 검증. 범위 밖이면 ValueError."""
-    if interval < MIN_INTERVAL_SECONDS or interval > MAX_INTERVAL_SECONDS:
-        raise ValueError(
-            f"실행 간격은 {MIN_INTERVAL_SECONDS}초 이상 "
-            f"{MAX_INTERVAL_SECONDS}초 이하여야 합니다. "
-            f"(입력값: {interval}초)"
         )
 
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from ante.approval.models import ValidationResult
 from ante.approval.params import (
     account_id_of,
+    parse_bot_create,
     parse_bot_strategy,
     parse_bot_target,
     parse_budget_change,
@@ -14,14 +15,14 @@ from ante.approval.params import (
     parse_strategy_ref,
     require_approval_account_id,
 )
-from ante.bot.config import BotStatus, validate_new_bot_id
+from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import InvalidBotIdError
 from ante.core.account_id import InvalidAccountIdError
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
 
 if TYPE_CHECKING:
-    from ante.approval.params import RuleChangeParams
+    from ante.approval.params import BotCreateParams, RuleChangeParams
     from ante.bot.manager import BotManager
     from ante.config.dynamic import DynamicConfigService
     from ante.eventbus.bus import EventBus
@@ -31,11 +32,6 @@ if TYPE_CHECKING:
     from ante.trade.position import PositionHistory
     from ante.treasury.manager import TreasuryManager
     from ante.treasury.treasury import Treasury
-
-
-_BOT_CREATE_CONFIG_KEYS = frozenset(
-    {"bot_id", "strategy_id", "name", "account_id", "interval_seconds"}
-)
 
 
 class ApprovalDeps(Protocol):
@@ -52,42 +48,6 @@ class ApprovalDeps(Protocol):
 def _approval_account_id(params: dict[str, Any], *, context: str) -> str:
     """approval params 에서 검증된 account_id 를 추출."""
     return require_approval_account_id(account_id_of(params), context=context)
-
-
-def _approval_bot_create_config(params: dict[str, Any]) -> Any:
-    """bot_create approval params 를 BotManager.create_bot 계약으로 변환."""
-    from ante.account.scoping import require_account_id
-    from ante.bot.config import BotConfig
-
-    config_params = params.get("config")
-    if not isinstance(config_params, dict):
-        raise ValueError("bot_create params.config가 누락되었습니다")
-    unknown = sorted(str(k) for k in config_params if k not in _BOT_CREATE_CONFIG_KEYS)
-    if unknown:
-        raise ValueError(f"bot_create config가 받지 않는 키: {', '.join(unknown)}")
-
-    strategy_id = str(config_params.get("strategy_id") or "")
-    if not strategy_id:
-        raise ValueError("bot_create config.strategy_id가 누락되었습니다")
-
-    bot_id = validate_new_bot_id(
-        str(config_params.get("bot_id") or ""), context="approval.bot_create.config"
-    )
-    account_id = require_account_id(
-        config_params.get("account_id"), context="approval.bot_create.config"
-    )
-    interval_seconds = config_params.get("interval_seconds", 60)
-    if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int):
-        raise ValueError(
-            "bot_create config.interval_seconds는 불리언이 아닌 정수여야 합니다"
-        )
-    return BotConfig(
-        bot_id=bot_id,
-        strategy_id=strategy_id,
-        name=str(config_params.get("name") or bot_id),
-        account_id=account_id,
-        interval_seconds=interval_seconds,
-    )
 
 
 def _treasury_of(s: ApprovalDeps, account_id: str) -> Treasury:
@@ -224,10 +184,21 @@ async def _exec_strategy_retire(s: ApprovalDeps, params: dict[str, Any]) -> None
         )
 
 
+def _bot_config(parsed: BotCreateParams) -> BotConfig:
+    """검증된 봇 생성의 설정을 ``BotManager.create_bot``의 봇 설정으로."""
+    return BotConfig(
+        bot_id=parsed.bot_id,
+        strategy_id=parsed.strategy_id,
+        name=parsed.name,
+        account_id=parsed.account_id,
+        interval_seconds=parsed.interval_seconds,
+    )
+
+
 async def _exec_bot_create(s: ApprovalDeps, params: dict[str, Any]) -> None:
     from ante.strategy.loader import StrategyLoader
 
-    config = _approval_bot_create_config(params)
+    config = _bot_config(parse_bot_create(params))
     record = await _require_adopted_strategy(s, config.strategy_id)
 
     strategy_cls = StrategyLoader.load(Path(record.filepath))
@@ -347,7 +318,7 @@ async def _validate_bot_create(
     """봇 생성 사전 검증: 전략 adopted 상태, 동일 봇 미존재."""
     results: list[ValidationResult] = []
     try:
-        config = _approval_bot_create_config(params)
+        config = parse_bot_create(params)
     except InvalidBotIdError:
         raise
     except Exception as e:

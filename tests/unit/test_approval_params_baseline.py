@@ -5,7 +5,7 @@
 고정 자료를 다시 뽑지 않는다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
 판정으로 바뀐 칸은 고정 자료를 그대로 두고 ``approval_params_overrides.json``의
 새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575·#3579의 술어들
-(``tests.unit.approval_params_changes``)가 고른 칸이고 수는 리터럴로 잠근다.
+(``tests.unit.approval_params_changes``, #3593 포함)가 고른 칸이고 수는 리터럴로 잠근다.
 """
 
 from __future__ import annotations
@@ -29,7 +29,14 @@ _FIRST_SLICE = {
 _BOT_CHANGED = set(changes.changed_cells())
 _ACCOUNT_CHANGED = set(changes.account_changed_cells())
 _STRATEGY_CHANGED = set(changes.strategy_changed_cells())
-_OVERRIDDEN = _FIRST_SLICE | _BOT_CHANGED | _ACCOUNT_CHANGED | _STRATEGY_CHANGED
+_BOT_CREATE_CHANGED = set(changes.bot_create_changed_cells())
+_OVERRIDDEN = (
+    _FIRST_SLICE
+    | _BOT_CHANGED
+    | _ACCOUNT_CHANGED
+    | _STRATEGY_CHANGED
+    | _BOT_CREATE_CHANGED
+)
 _FORMAT_TAIL = "는 문자열이어야 합니다"
 
 
@@ -53,7 +60,8 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert len(_BOT_CHANGED) == 185
     assert len(_ACCOUNT_CHANGED) == 51
     assert len(_STRATEGY_CHANGED) == 80
-    assert len(overrides) == 319
+    assert len(_BOT_CREATE_CHANGED) == 71
+    assert len(overrides) == 390
     assert all(set(entry) == {"reason", "record"} for entry in overrides.values())
     assert all(entry["reason"] for entry in overrides.values())
     assert {overrides[name]["reason"] for name in _BOT_CHANGED} == {changes.REASON}
@@ -62,6 +70,9 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     }
     assert {overrides[name]["reason"] for name in _STRATEGY_CHANGED} == {
         changes.STRATEGY_REASON
+    }
+    assert {overrides[name]["reason"] for name in _BOT_CREATE_CHANGED} == {
+        changes.BOT_CREATE_REASON
     }
 
 
@@ -187,6 +198,60 @@ def test_strategy_override_records_carry_the_predicted_class(
     assert path == "exec"
     assert record["outcome"] == "error"
     assert record["type"] == "ValueError"
+    assert record["message"] == message
+
+
+_BOT_CREATE_CONTEXT = "approval.bot_create.config"
+
+
+def _bot_create_expected(name: str) -> tuple[str, str, str]:
+    """칸의 (예외의 타입, 오류 코드, 문장) — 설정의 꼴에서만 정한다."""
+    config = matrix.SHAPES["bot_create"][int(name.rsplit("-", 3)[1])]["config"]
+    if not changes.bot_create_text_off(name):
+        message = f"({_BOT_CREATE_CONTEXT}) account_id{_FORMAT_TAIL}"
+        return "InvalidAccountIdError", "VALIDATION_ERROR", message
+    bot_id = config.get("bot_id")
+    if bot_id is not None and not isinstance(bot_id, str):
+        message = f"({_BOT_CREATE_CONTEXT}) bot_id{_FORMAT_TAIL}"
+        return "InvalidBotIdError", "VALIDATION_ERROR", message
+    key = next(
+        k
+        for k in ("strategy_id", "name")
+        if config.get(k) is not None and not isinstance(config[k], str)
+    )
+    message = f"bot_create config.{key}{_FORMAT_TAIL}"
+    return "ApprovalValidationError", "APPROVAL_VALIDATION_ERROR", message
+
+
+@pytest.mark.parametrize("name", sorted(_BOT_CREATE_CHANGED))
+def test_bot_create_override_records_carry_the_predicted_class(
+    name: str, _baseline: dict[str, dict[str, Any]]
+) -> None:
+    _, _, path = changes.split(name)
+    overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
+    record = overrides[name]["record"]
+    kind, code, message = _bot_create_expected(name)
+    assert record["calls"] == []
+    assert record["allocations"] == _baseline[name]["allocations"]
+    if path in ("submit", "reopen"):
+        assert record["outcome"] == "error"
+        assert record["type"] == kind
+        assert record["code"] == code
+        assert record["message"] == message
+        assert record["events"] == []
+        assert _stored_rows(record) == ([] if path == "submit" else ["rejected"])
+        return
+    if path == "approve":
+        assert record["outcome"] == "ok"
+        assert record["value"] == "execution_failed"
+        (row,) = record["rows"]
+        action, _, detail = row["history"][-1]
+        assert action == "execution_failed"
+        assert detail == message
+        return
+    assert path == "exec"
+    assert record["outcome"] == "error"
+    assert record["type"] == ("ValueError" if code.startswith("APPROVAL") else kind)
     assert record["message"] == message
 
 

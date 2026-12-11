@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
 from ante.core.account_id import InvalidAccountIdError, require_account_id
+from ante.core.bot_interval import IntervalSeconds, validate_interval
 
 NOT_AN_OBJECT_MESSAGE = "결재 params는 객체여야 합니다"
 _BUDGET_AMOUNT_FORMAT = "불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
@@ -243,3 +244,75 @@ def parse_rule_change(params: Mapping[str, Any]) -> RuleChangeParams:
     형식은 보지 않는다. 객체가 아닌 매개변수는 ``parse_bot_target``과 같다.
     """
     return RuleChangeParams.model_validate(dict(_mapping(params)))
+
+
+_BOT_CREATE_CONTEXT = "approval.bot_create.config"
+_BOT_CREATE_CONFIG_KEYS = frozenset(
+    {"bot_id", "strategy_id", "name", "account_id", "interval_seconds"}
+)
+
+
+class BotCreateParams(ApprovalParams):
+    """봇 생성의 결재 설정의 검증된 값. 간격은 IPC 의 봇 생성과 같은 타입이다."""
+
+    bot_id: str
+    strategy_id: str
+    name: str
+    account_id: str
+    interval_seconds: IntervalSeconds = 60
+
+
+def _bot_create_bot_id(value: Any) -> str:
+    """새 봇 ID 의 판정. 거짓이 아닌 비문자열은 값을 되비추지 않는 고정 문장."""
+    from ante.bot.config import validate_new_bot_id
+    from ante.bot.exceptions import InvalidBotIdError
+
+    if value and _is_off_text(value):
+        raise InvalidBotIdError(f"({_BOT_CREATE_CONTEXT}) bot_id는 문자열이어야 합니다")
+    return validate_new_bot_id(str(value or ""), context=_BOT_CREATE_CONTEXT)
+
+
+def parse_bot_create(params: Mapping[str, Any]) -> BotCreateParams:
+    """봇 생성의 결재 매개변수의 ``config``를 모델로 읽는다.
+
+    판정 순서: 객체인 ``config`` → 모르는 키 → 전략 ID 누락 → 봇 ID
+    (``InvalidBotIdError``) → 전략 ID 형식 → 계좌(``InvalidAccountIdError``) →
+    간격 → 이름. 나머지 위반은 ``ValueError``다. 이름이 없음·null·빈 문자열이면
+    봇 ID 를 쓴다. 비문자열의 형식 오류는 값을 되비추지 않는다.
+    """
+    config = params.get("config")
+    if not isinstance(config, dict):
+        raise ValueError("bot_create params.config가 누락되었습니다")
+    unknown = sorted(str(k) for k in config if k not in _BOT_CREATE_CONFIG_KEYS)
+    if unknown:
+        raise ValueError(f"bot_create config가 받지 않는 키: {', '.join(unknown)}")
+    strategy_id = config.get("strategy_id")
+    if not strategy_id:
+        raise ValueError("bot_create config.strategy_id가 누락되었습니다")
+    bot_id = _bot_create_bot_id(config.get("bot_id"))
+    if _is_off_text(strategy_id):
+        raise ValueError("bot_create config.strategy_id는 문자열이어야 합니다")
+    account_id = require_approval_account_id(
+        config.get("account_id"), context=_BOT_CREATE_CONTEXT
+    )
+    name = config.get("name")
+    interval = config.get("interval_seconds", 60)
+    try:
+        parsed = BotCreateParams.model_validate(
+            {
+                "bot_id": bot_id,
+                "strategy_id": str(strategy_id),
+                "name": str(name or bot_id) if isinstance(name, str) else bot_id,
+                "account_id": account_id,
+                "interval_seconds": interval,
+            }
+        )
+    except ValidationError as exc:
+        if exc.errors()[0]["type"] != "int_type":
+            validate_interval(interval)
+        raise ValueError(
+            "bot_create config.interval_seconds는 불리언이 아닌 정수여야 합니다"
+        ) from None
+    if _is_off_text(name):
+        raise ValueError("bot_create config.name는 문자열이어야 합니다")
+    return parsed
