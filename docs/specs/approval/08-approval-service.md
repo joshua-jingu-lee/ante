@@ -98,9 +98,12 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_assign_strategy` | 봇이 존재하는가 | `fail` | BotManager |
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
+| `bot_stop` | `params.bot_id`가 null이 아닌 값으로 있으면 문자열인가(봇이 실제로 있는지는 보지 않는다) | `fail` | ApprovalService(검증기) |
 | `budget_change` | `params.bot_id`가 비어 있지 않은 문자열이고, `params.amount`가 있고 불리언이 아닌 0 이상의 유한한 숫자이며, `params.current`가 있으면 같은 형식인가(없으면 0으로 본다. 봇이 실제로 있는지는 보지 않는다) | `fail` | Treasury |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
 | `rule_change` | `params.account_id`가 계좌 ID 형식이고 그 계좌의 RuleEngine이 있는가, `bot_id`의 봇이 있고 그 계좌의 봇인가, `rules`가 리스트이고 모든 항목을 룰로 만들 수 있는가(빈 리스트 허용, 봇 상태는 보지 않는다) | `fail` | RuleEngineManager·BotManager |
+
+`bot_delete`·`bot_change_strategy`·`bot_assign_strategy`·`bot_resume`은 위의 검사보다 `bot_stop`과 같은 `params.bot_id`의 형식(배정·교체는 `params.strategy_id`도)을 먼저 본다.
 
 검증기는 결과의 목록을 돌려준다. 그 가운데 `fail`이 있으면 `ApprovalValidationError`로 요청을 거부하고, `warn`은 `reviews`에 첨부한다.
 
