@@ -40,7 +40,6 @@
     "tests/unit/contracts/test_approval_status_assignments.py": 228,
     "tests/unit/contracts/test_auth_middleware_code_policy.py": 365,
     "tests/unit/contracts/test_cli_registry_auth_drift.py": 197,
-    "tests/unit/contracts/test_cli_registry_docs_drift.py": 332,
     "tests/unit/contracts/test_cli_registry_guide_sync.py": 200,
     "tests/unit/contracts/test_cli_registry_leaf_coverage.py": 47,
     "tests/unit/contracts/test_cli_registry_shell.py": 1990,

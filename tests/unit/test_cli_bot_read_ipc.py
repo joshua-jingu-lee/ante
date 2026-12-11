@@ -2,9 +2,9 @@
 
 ## 배경
 
-``bot list/info/positions/signal-key`` 는 스펙(``docs/specs/cli/03-commands.md`` /
-``cli_registry`` / ``docs/specs/ipc/ipc.md``)상 ``runtime IPC + snapshot
-fallback`` 으로 정의되어 있으나, CLI 가 IPC 를 시도하지 않고 직접 DB snapshot
+``bot list/info/positions/signal-key`` 는 계약 레지스트리(``cli_registry``)상
+``runtime_ipc`` 이고 서버 정지 중에는 snapshot 으로 물러나는 명령이나, CLI 가
+IPC 를 시도하지 않고 직접 DB snapshot
 만 조회했다. #2112 는 4종을 IPC 우선 + 서버 정지(``IPC_SERVER_NOT_RUNNING``)
 시 기존 snapshot DB fallback 으로 라우팅한다.
 

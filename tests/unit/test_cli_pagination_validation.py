@@ -5,7 +5,7 @@
 exit 0으로 처리하던 ingress drift를 닫는다.
 
 스펙 참조:
-- 5개 명령은 모두 `docs/specs/cli/03-commands.md`의 `offline` 분류이며,
+- 5개 명령은 모두 CLI 계약 레지스트리의 `offline` 분류이며,
   `register_all_handlers()`에 해당 IPC route가 없다.
   따라서 IPC integration test는 N/A.
 - 본 테스트는 CLI Click 데코레이터의 `IntRange` ingress 가드만 검증한다.
