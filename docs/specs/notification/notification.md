@@ -107,7 +107,6 @@ NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 
 
 세부 알림 정책 키(`notification.telegram_level`, `notification.on_fill`,
 `notification.fill_alert`, `notification.daily_report`)는 1.0 계약에 포함하지 않는다.
-체결 알림만 끄기, 일일 리포트만 켜기 같은 정책은 후속 스펙에서 별도 정의한다.
 
 `TELEGRAM_BOT_TOKEN` 또는 `TELEGRAM_CHAT_ID`가 없거나 빈 문자열이면 Telegram 어댑터를
 생성할 수 없으므로 NotificationService를 생성하지 않고 서버 부팅은 계속한다.
@@ -145,7 +144,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 ### 알림 트리거 전체 목록
 
-각 알림의 메시지 생성 책임은 해당 모듈에 있다. 아래는 전체 알림 목록과 담당 모듈의 매핑이다.
+각 알림의 메시지 생성 책임은 해당 모듈에 있다.
 
 | 트리거 | 담당 모듈 | 레벨 | category |
 |--------|----------|------|----------|
@@ -160,6 +159,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동·브로커 연결 회복 시) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
+| 실시간 시세 끊김 (끊김의 한 구간에 한 번) | gateway (StreamIntegration) | WARNING | system |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |
