@@ -35,13 +35,21 @@ class BacktestResult:
     end_date: str
     initial_balance: float
     final_balance: float
+    """마지막 자산 곡선의 `equity`(현금과 평가액의 합). 곡선이 비면 현금."""
     total_return: float
+    """백분율: (`final_balance` - `initial_balance`) / `initial_balance` * 100.
+    초기 자금이 0 이하면 0.0(`executor.run`)."""
     trades: list[BacktestTrade] = field(default_factory=list)
     equity_curve: list[dict[str, Any]] = field(default_factory=list)
+    """스텝마다 `timestamp`(문자열)·`equity`·`balance`(현금)를 담는 한 점."""
     metrics: dict[str, Any] = field(default_factory=dict)
+    """`calculate_metrics`의 결과에 매수·매도 건수와 슬리피지의 합
+    (`buy_trades`·`sell_trades`·`total_slippage`)을 더한 것."""
     config: BacktestConfig = field(default_factory=BacktestConfig)
     datasets: list[DatasetInfo] = field(default_factory=list)
     result_path: str = ""
+    """결과 JSON의 경로. `BacktestService.run`이 저장한 뒤 채우고,
+    저장하지 못하면 빈 문자열."""
 
     def to_dict(self, *, resample_equity: bool = False) -> dict[str, Any]:
         """결과를 딕셔너리로 변환.

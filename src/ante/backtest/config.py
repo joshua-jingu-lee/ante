@@ -13,13 +13,21 @@ class BacktestConfig:
     symbols: list[str] = field(default_factory=list)
     timeframe: str = "1d"
     exchange: str = "KRX"
+    """데이터 조회와 가상 체결의 거래소. `BacktestService._validate_config`가
+    정규 거래소 코드가 아니면 거부한다(dataclass 자체는 검증하지 않는다)."""
     start_date: str = ""
     end_date: str = ""
     initial_balance: float = 10_000_000.0
     buy_commission_rate: float = 0.00015
+    """`kis-domestic` 프리셋(`account/presets.py`)의 값과 같은 리터럴이다.
+    계좌를 읽지 않는다."""
     sell_commission_rate: float = 0.00195
+    """`kis-domestic` 프리셋(`account/presets.py`)의 값과 같은 리터럴이다.
+    계좌를 읽지 않는다."""
     slippage_rate: float = 0.001
     data_paths: list[str] = field(default_factory=lambda: ["data/"])
+    """첫 항목만 데이터 읽기와 결과 저장에 쓴다. 서비스의 경로에서는 설정에
+    `data_paths`가 없으면 `data_path`나 서비스의 데이터 경로 하나로 채운다."""
 
 
 @dataclass(frozen=True)
