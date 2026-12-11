@@ -90,8 +90,8 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 
 - **원천**: 원주문 접수(`order-cash`) 성공 응답 `output`의 동일 필드명 `KRX_FWDG_ORD_ORGNO`를 직접 캡처한다(공식 order-cash 결과 컬럼에 `ODNO`/`ORD_TMD`와 함께 정의). `inquire-psbl-rvsecncl` 조회의 `ord_gno_brno`(주문채번지점번호)는 동일성 미보장(오값 위험)이라 **사용하지 않는다**.
 - **캐시 키 scope**: 어댑터 인스턴스(=계좌, `gateway._get_broker(account_id)`로 계좌별 분리) + 제출 KST 영업일(YYYYMMDD). KIS `odno`는 영업일 재사용이 가능하므로 영업일까지 키에 포함해 재사용 odno에 과거 조직번호를 붙이는 오값을 차단한다.
-- **주입/생략**: `cancel_order`는 캐시 hit & 영업일 일치 시에만 `KRX_FWDG_ORD_ORGNO`를 주입한다. 캐시 miss(인메모리 미보존)·응답에 필드 없음·영업일 불일치 시에는 **필드를 생략**(고정 9필드 — 8필드 + `EXCG_ID_DVSN_CD`)하고 debug 로그를 남긴다. 취소 경로에서 **추가 조회/네트워크 호출은 하지 않는다**(순수 dict 연산).
-- **신세대(0013U) 호환**: 2026-06-12 라이브 A/B에서 `VTTC0013U + EXCG_ID_DVSN_CD=KRX + KRX_FWDG_ORD_ORGNO`(cache-hit 경로)가 정상 접수(`40630000 취소 완료`)됨을 확인했다. 따라서 **cache-hit 경로의 신세대 정상 동작은 라이브 검증됨**이며, cache miss/stale 시 `KRX_FWDG_ORD_ORGNO` 생략은 기존 #2345 known-limitation을 그대로 유지한다(생략 시에도 신세대 0013U 자체는 정상 — '완전 호환' 단정이 아니라 cache-hit 정상 + miss/stale 기존 한계).
+- **주입/생략**: `cancel_order`는 캐시 hit & 영업일 일치 시에만 `KRX_FWDG_ORD_ORGNO`를 주입한다. 캐시 miss(인메모리 미보존)·응답의 값이 비었거나 문자열이 아님·영업일 불일치 시에는 **필드를 생략**(고정 9필드 — 8필드 + `EXCG_ID_DVSN_CD`)하고 debug 로그를 남긴다. 취소 경로에서 **추가 조회/네트워크 호출은 하지 않는다**(순수 dict 연산).
+- **신세대(0013U) 호환**: 2026-06-12 라이브 A/B에서 `VTTC0013U + EXCG_ID_DVSN_CD=KRX + KRX_FWDG_ORD_ORGNO`(cache-hit 경로)가 정상 접수(`40630000 취소 완료`)됨을 확인했다. 따라서 **cache-hit 경로의 신세대 정상 동작은 라이브 검증됨**이며, cache miss/stale 시 `KRX_FWDG_ORD_ORGNO` 생략은 기존 #2345 known-limitation을 그대로 유지한다(생략 시에도 신세대 0013U 자체는 정상).
 - **bounded / known-limitation**: 캐시는 `OrderedDict` + maxlen으로 무한 증가·stale 누적을 막는다. **in-process 한정**이라 재기동 시 캐시가 소실되며, 그 경우 miss로 처리되어 필드를 생략한다(추정값을 전송하지 않으므로 안전). cross-process/외부주문 취소의 원천 확보는 영속화(Option A) 또는 검증된 조회 원천을 별도 이슈로 다룬다.
 
 > 출처: [KIS open-trading-api `order_rvsecncl.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/order_rvsecncl/order_rvsecncl.py)의 demo 분기가 `VTTC0013U`(실전 `TTTC0013U`)를 사용하고 신세대 body에서 `EXCG_ID_DVSN_CD`를 `[필수]`로 가드한다. `KRX_FWDG_ORD_ORGNO`는 레거시였던 `VTTC0803U`/`TTTC0803U` 시절부터 원주문별 값으로 전송하던 필드로, 신세대 0013U body에서도 동일하게 사용한다. 취소 tr_id `0803U→0013U` 마이그레이션과 `EXCG_ID_DVSN_CD` 동반은 2026-06-12 라이브 A/B(both_ok — (A) 레거시 `0803U` 정상 / (B) 신세대 `0013U + EXCG_ID_DVSN_CD=KRX` 정상)로 검증해 단일 신세대 경로를 채택했다(#2346 — 레거시 fallback 이중화는 YAGNI 기각).
@@ -181,7 +181,7 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 | `dnca_tot_amt` | `cash` | 예수금총금액. 체결된 매매는 결제일에 반영된다 |
 | `prvs_rcdl_excc_amt` | `cash_d2` | D+2 예수금(가수도정산금액). 체결된 매매가 곧바로 반영된다(모의 확정) |
 
-`cash_d2`의 누락 규칙은 [04 「`cash_d2` 키」](04-broker-adapter-interface.md)를 따른다 — 필드 없음·빈 값·숫자 아님·유한하지 않음이면 키를 빼고, 0과 음수는 그대로 넣는다. 잔고·보유 종목·매수 가능·현재가에서 읽는 금액·수량·종목 코드가 타입이 다르거나(불리언·배열·객체) 못 읽으면 `json.JSONDecodeError`로 끝난다(재시도 없음, 매수 가능의 폴백·0.0과 `cash_d2`의 생략은 그대로). 미체결 매수 주문이 `prvs_rcdl_excc_amt`에서 미리 빠지는지는 확인되지 않았다.
+`cash_d2`의 누락 규칙은 [04 「`cash_d2` 키」](04-broker-adapter-interface.md)를 따른다 — 필드 없음·빈 값·숫자 아님·유한하지 않음이면 키를 빼고, 0과 음수는 그대로 넣는다. 잔고·보유 종목·매수 가능·현재가에서 읽는 금액·수량·종목 코드가 타입이 다르거나(불리언·배열·객체) 못 읽으면 `json.JSONDecodeError`로 끝난다(재시도 없음, 매수 가능의 폴백·0.0과 `cash_d2`의 생략은 그대로). 합계의 자리(`output2`)가 첫 원소가 객체인 배열이 아니어도 같다. 미체결 매수 주문이 `prvs_rcdl_excc_amt`에서 미리 빠지는지는 확인되지 않았다.
 
 ### KIS 주문 유형 매핑
 

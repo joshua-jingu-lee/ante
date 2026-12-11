@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ante.broker.exceptions import ModifyOrgnoUnavailableError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.kis import (
     _ORDER_TR_IDS,
@@ -108,6 +109,43 @@ async def test_place_with_empty_orgno_not_cached() -> None:
 
     body = _captured_cancel_body(request)
     assert "KRX_FWDG_ORD_ORGNO" not in body
+
+
+@pytest.mark.parametrize(
+    "orgno", [950, ["00950"], True, {"k": "x"}], ids=["int", "list", "true", "object"]
+)
+async def test_place_with_non_string_orgno_not_cached(orgno: object) -> None:
+    """(e) 조직번호가 문자열이 아님 → 접수·캐시 안 함 → 취소는 생략, 정정은 차단."""
+    adapter = _make_adapter()
+    request = _stub_request(
+        adapter, {"output": {"ODNO": "0001234567", "KRX_FWDG_ORD_ORGNO": orgno}}
+    )
+
+    order_id = await adapter.place_order("005930", "buy", 10, "market")
+    assert order_id == "0001234567"
+    assert adapter._krx_fwdg_orgno_cache == {}
+
+    assert await adapter.cancel_order(order_id) is True
+    assert "KRX_FWDG_ORD_ORGNO" not in _captured_cancel_body(request)
+
+    request.reset_mock()
+    with pytest.raises(ModifyOrgnoUnavailableError):
+        await adapter.modify_order(order_id, quantity=10, price=45000)
+    request.assert_not_awaited()
+
+
+async def test_place_with_blank_orgno_is_cached() -> None:
+    """(f) 공백만인 문자열의 조직번호는 그대로 캐시한다(#3568)."""
+    adapter = _make_adapter()
+    request = _stub_request(
+        adapter, {"output": {"ODNO": "0001234567", "KRX_FWDG_ORD_ORGNO": "   "}}
+    )
+
+    order_id = await adapter.place_order("005930", "buy", 10, "market")
+    assert adapter._krx_fwdg_orgno_cache[order_id][0] == "   "
+
+    await adapter.cancel_order(order_id)
+    assert _captured_cancel_body(request)["KRX_FWDG_ORD_ORGNO"] == "   "
 
 
 async def test_cancel_stale_business_day_omits_field() -> None:

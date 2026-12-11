@@ -7,6 +7,7 @@
 - 응답에 심은 표식은 ``str(예외)``와 경고 로그에 없다.
 - 맞는 꼴(유한한 수로 읽히는 문자열과 불리언이 아닌 수)로만 만든 응답의 결과는
   ``float()``로 계산한 값과 같다.
+- 잔고의 합계의 자리가 첫 원소가 객체인 배열이 아니면 해석 오류다(#3568).
 """
 
 from __future__ import annotations
@@ -140,6 +141,19 @@ def test_well_formed_summary_reads_as_float(summary: dict[str, Any]) -> None:
         "substitute_amount": _f(summary, "psbl_sbst_amt"),
     }
     assert run.value == expected
+
+
+def _is_summary_place(place: Any) -> bool:
+    return isinstance(place, list) and bool(place) and isinstance(place[0], dict)
+
+
+@given(body=_bodies)
+def test_summary_place_not_a_list_with_an_object_first_is_the_parse_error(
+    body: dict[str, Any],
+) -> None:
+    run = _run("balance", ((_encode(body), ""),))
+    if not _is_summary_place(body.get("output2")):
+        assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
 
 
 _rows = st.lists(
