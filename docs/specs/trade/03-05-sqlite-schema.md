@@ -10,7 +10,7 @@
 - `trades.account_id`: fallback default 없음
 - `trades.side`: 'buy' | 'sell'
 - `trades.status`: `TradeStatus` 값([03-01-trade-record.md](03-01-trade-record.md)의 상태 표)
-- `trades.order_id`: 증권사 주문 ID
+- `trades.order_id`: 내부 주문 ID
 
 `trades.account_id`는 fresh schema에서 필수값이며 `DEFAULT 'default'` 같은
 fallback을 두지 않는다. `TradeRecorder`는 저장 직전과 명시 account 조회
