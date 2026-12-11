@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
     from ante.account.service import AccountService
     from ante.bot.context_factory import StrategyContextFactory
+    from ante.bot.run import BotRun
     from ante.bot.signal_channel_registry import SignalChannelRegistry
     from ante.bot.signal_key import SignalKeyManager
     from ante.core.database import Database
@@ -190,9 +191,9 @@ def _tally(cleanup: StopCleanup, outcome: str) -> StopCleanup:
     return cleanup
 
 
-def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, int]) -> bool:
+def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, BotRun]) -> bool:
     """정리를 시작할 때와 봇의 상태·세대가 다르면 경고하고 참."""
-    if (bot.status, bot._generation) == mark:
+    if bot.status == mark[0] and bot._run is mark[1]:
         return False
     logger.warning(
         "봇 정지 주문 정리 중단: %s 정리 도중 봇의 상태나 세대가 바뀜 "
@@ -200,8 +201,8 @@ def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, int]) -> bool:
         bot.bot_id,
         mark[0].value,
         bot.status.value,
-        mark[1],
-        bot._generation,
+        mark[1].number,
+        bot._run.number,
     )
     return True
 
@@ -878,7 +879,7 @@ class BotManager:
             raise BotStateConflict(
                 f"중지할 수 없는 상태입니다: {bot_id} (현재: {bot.status.value})"
             )
-        key = (bot_id, bot._generation)
+        key = (bot_id, bot._run.number)
         self._last_cleanup[key] = None
         token = _suppressed_stop_bot_id.set(bot_id if suppress_notification else None)
         try:
@@ -1322,7 +1323,7 @@ class BotManager:
             restart.cancel()
         was_running = bot.status == BotStatus.RUNNING
         if was_running:
-            key = (bot.bot_id, bot._generation)
+            key = (bot.bot_id, bot._run.number)
             self._last_cleanup[key] = None
             self._suspending_bot_ids.add(bot.bot_id)
             try:
@@ -1517,7 +1518,7 @@ class BotManager:
                 bot.status.value,
             )
             return None
-        key = (bot.bot_id, bot._generation)
+        key = (bot.bot_id, bot._run.number)
         if bot.bot_id in self._suspending_bot_ids:
             expired = await self._expire_bot_orders(bot, "account_suspended")
             if key in self._last_cleanup:
@@ -1530,7 +1531,7 @@ class BotManager:
 
     async def _cancel_bot_orders(self, bot: Bot) -> StopCleanup:
         """액션 폐기 → 스탑 만료 → 열린 주문 취소(봇의 상태·세대가 바뀌면 멈춘다)."""
-        mark = (bot.status, bot._generation)
+        mark = (bot.status, bot._run)
         expired = await self._expire_bot_orders(bot, "bot_stopped")
         cleanup = StopCleanup(stop_orders=tuple(expired))
         if self._stop_order_manager is not None and _cleanup_interrupted(bot, mark):
@@ -1558,7 +1559,7 @@ class BotManager:
         return await self._stop_order_manager.expire_for_bot(bot.bot_id, reason)
 
     async def _cancel_open_orders(
-        self, bot: Bot, mark: tuple[BotStatus, int], cleanup: StopCleanup
+        self, bot: Bot, mark: tuple[BotStatus, BotRun], cleanup: StopCleanup
     ) -> StopCleanup:
         """추적기의 그 봇 열린 주문마다 취소를 요청하고 결과를 센다."""
         tracker = self._order_tracker

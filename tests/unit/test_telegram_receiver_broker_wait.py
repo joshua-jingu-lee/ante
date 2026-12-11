@@ -344,8 +344,8 @@ class Stack:
         for task in list(self.manager._suspension_cleanups.values()):
             await asyncio.wait_for(asyncio.shield(task), timeout=WAIT)
         for bot in list(self.manager._bots.values()):
-            if bot._task and not bot._task.done():
-                bot._task.cancel()
+            if bot._run.task and not bot._run.task.done():
+                bot._run.task.cancel()
         try:
             await asyncio.wait_for(self.manager.stop_all(), timeout=WAIT)
         except TimeoutError:
