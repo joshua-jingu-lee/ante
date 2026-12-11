@@ -88,7 +88,8 @@ src/ante/
 │   ├── run.py
 │   ├── signal_channel.py             # SignalChannel — JSON Lines 파이프 기반 양방향 시그널 채널
 │   ├── signal_channel_registry.py
-│   └── signal_key.py                 # SignalKeyManager — 봇별 시그널 키 발급/관리
+│   ├── signal_key.py                 # SignalKeyManager — 봇별 시그널 키 발급/관리
+│   └── supervisor.py
 ├── broker/
 │   ├── __init__.py
 │   ├── base.py                       # BrokerAdapter ABC
