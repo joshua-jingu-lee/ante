@@ -2,8 +2,8 @@
 
 예산 변경의 매개변수의 변형(봇 ID, 금액, 현재 금액의 유무와 타입, 모르는 키)을 생성해
 실제 ``ApprovalService``와 임시 DB와 가짜 의존성으로 세 불변식을 본다. 계좌는
-문자열만 생성한다. 같은 꼴의 고정 칸은
-``tests/fixtures/approval_params_baseline.json``에 있다.
+문자열만 생성한다. 같은 꼴의 고정 칸은 고정 자료와
+``tests/unit/test_approval_params_table.py``에 있다.
 
 - (가) 제출은 저장되거나 ``ApprovalValidationError``·``InvalidAccountIdError``로 끝난다.
 - (나) 저장된 것(제출로, 또는 행을 직접 넣어)의 승인은 ``executed`` 또는
@@ -40,18 +40,18 @@ _leaves = (
 )
 _values = st.one_of(
     _leaves,
-    st.lists(_leaves, max_size=2),
-    st.dictionaries(st.text(max_size=3), _leaves, max_size=2),
+    _leaves.map(lambda v: [v]),
+    _leaves.map(lambda v: {"k": v}),
 )
 _accounts = st.sampled_from(["acc-a", "acc-b", "default", "", "a!b", "ab"]) | st.text(
     max_size=8
 )
 
 
-def _mostly(valid: st.SearchStrategy[Any], other: st.SearchStrategy[Any]) -> Any:
-    return st.integers(min_value=0, max_value=3).flatmap(
-        lambda pick: other if pick == 0 else valid
-    )
+def _mostly(
+    draw: st.DrawFn, valid: st.SearchStrategy[Any], other: st.SearchStrategy[Any]
+) -> Any:
+    return draw(other if draw(st.integers(min_value=0, max_value=3)) == 0 else valid)
 
 
 _valid_amounts = st.integers(min_value=0, max_value=10**7) | st.floats(
@@ -62,12 +62,12 @@ _valid_amounts = st.integers(min_value=0, max_value=10**7) | st.floats(
 @st.composite
 def _params(draw: st.DrawFn) -> dict[str, Any]:
     fields: dict[str, Any] = {
-        "account_id": draw(_mostly(st.just("acc-a"), st.just(_ABSENT) | _accounts)),
-        "bot_id": draw(
-            _mostly(st.sampled_from(["b-stopped", "b-new"]), st.just(_ABSENT) | _values)
+        "account_id": _mostly(draw, st.just("acc-a"), st.just(_ABSENT) | _accounts),
+        "bot_id": _mostly(
+            draw, st.sampled_from(["b-stopped", "b-new"]), st.just(_ABSENT) | _values
         ),
-        "amount": draw(_mostly(_valid_amounts, st.just(_ABSENT) | _values)),
-        "current": draw(_mostly(st.just(_ABSENT) | _valid_amounts, _values)),
+        "amount": _mostly(draw, _valid_amounts, st.just(_ABSENT) | _values),
+        "current": _mostly(draw, st.just(_ABSENT) | _valid_amounts, _values),
         "reason": draw(st.just(_ABSENT) | _values),
     }
     return {k: v for k, v in fields.items() if v is not _ABSENT}
