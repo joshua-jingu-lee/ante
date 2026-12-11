@@ -47,18 +47,35 @@ class TradeRecord:
     """
 
     trade_id: UUID | str
+    """행의 고유 ID. 증권사 체결과 대사 보정의 행은 새 UUID4, 가상 체결의 행은 내부
+    주문 ID에서 만든 UUID5, 거부·실패·취소·정정의 행은 그 이벤트의 `event_id`.
+    DB에서 UUID로 파싱하지 못하면 저장된 문자열 그대로."""
     bot_id: str
     strategy_id: str
     symbol: str
     side: str
+    """`"buy"` 또는 `"sell"`. 대사 보정의 행은 `"adjustment"`."""
     quantity: float
+    """체결의 행은 그 체결의 수량(증권사 체결은 누적 체결 수량의 증분), 거부·실패의
+    행은 요청 수량, 취소의 행은 0.0, 정정의 행은 원주문 수량, 대사 보정의 행은
+    보정 전후 수량의 차의 절댓값."""
     price: float
+    """체결의 행은 체결 평균가, 거부의 행은 요청 가격(없으면 0.0), 정정의 행은 정정한
+    새 가격, 실패·취소·대사 보정의 행은 0.0."""
     status: TradeStatus
     order_type: str = ""
+    """거부·실패의 행은 요청의 종류(`stop`·`stop_limit` 포함), 체결의 행은 실제로
+    제출된 종류(스탑이 트리거된 뒤에는 `market`/`limit`), 취소·정정·대사 보정의
+    행은 `""`."""
     reason: str = ""
+    """거부·실패·취소·정정의 행에는 그 사건의 사유, 대사 보정의 행에는 그 표지, 체결의
+    행에는 비어 있다. 시그널의 사유의 원문은 이벤트 로그의 주문 요청 이벤트에 있다."""
     commission: float = 0.0
+    """체결의 수수료. 기록하는 길은 가상 체결의 행뿐이다."""
     timestamp: datetime | None = None
     order_id: str | None = None
+    """내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. 거부·실패·대사 보정의 행은
+    None일 수 있다."""
     exchange: str = "KRX"
     account_id: str = ""
     currency: str = "KRW"

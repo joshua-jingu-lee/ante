@@ -48,6 +48,7 @@ TARGETS: tuple[tuple[str, str], ...] = (
     ("src/ante/backtest/result.py", "BacktestTrade"),
     ("src/ante/report/models.py", "StrategyReport"),
     ("src/ante/trade/models.py", "PerformanceMetrics"),
+    ("src/ante/trade/models.py", "TradeRecord"),
 )
 
 NO_DEFAULT = "—"
