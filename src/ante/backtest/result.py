@@ -43,8 +43,8 @@ class BacktestResult:
     equity_curve: list[dict[str, Any]] = field(default_factory=list)
     """스텝마다 `timestamp`(문자열)·`equity`·`balance`(현금)를 담는 한 점."""
     metrics: dict[str, Any] = field(default_factory=dict)
-    """`calculate_metrics`의 결과에 매수·매도 건수와 슬리피지의 합
-    (`buy_trades`·`sell_trades`·`total_slippage`)을 더한 것."""
+    """`calculate_metrics`의 결과에 매수·매도 건수와
+    슬리피지의 합(`buy_trades`·`sell_trades`·`total_slippage`)을 더한 것."""
     config: BacktestConfig = field(default_factory=BacktestConfig)
     datasets: list[DatasetInfo] = field(default_factory=list)
     result_path: str = ""

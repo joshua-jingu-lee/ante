@@ -4,6 +4,7 @@
 ``TARGETS``의 dataclass를 소스(``ast``)에서 읽어
 docs/architecture/generated/dataclass-fields.md를 생성한다. 설명의 칸은 필드의
 바로 다음 줄의 속성 독스트링이다(런타임 객체에 남지 않으므로 소스를 읽는다).
+독스트링의 여러 줄은 앞뒤의 공백을 걷고 늘 공백 하나로 잇는다.
 
 SSOT: ``TARGETS``의 dataclass 소스
 -> docs/architecture/generated/dataclass-fields.md
@@ -48,8 +49,6 @@ TARGETS: tuple[tuple[str, str], ...] = (
 
 NO_DEFAULT = "—"
 _PSEUDO_FIELDS = frozenset({"ClassVar", "InitVar", "KW_ONLY"})
-_GLUE_BEFORE_BREAK = ("(", "·")
-_GLUE_AFTER_BREAK = ("(", ")", ",", ".", "·")
 
 
 class UnsupportedValueError(ValueError):
@@ -199,21 +198,6 @@ def _default_text(source: str, value: ast.expr | None, where: str) -> str:
     return NO_DEFAULT
 
 
-def _fold(lines: list[str]) -> str:
-    """줄을 잇는다. 이음매의 양쪽이 붙는 문장 부호가 아니면 공백 하나를 둔다."""
-    text = ""
-    for line in (line.strip() for line in lines):
-        if not line:
-            continue
-        glued = (
-            not text
-            or text.endswith(_GLUE_BEFORE_BREAK)
-            or line.startswith(_GLUE_AFTER_BREAK)
-        )
-        text += line if glued else " " + line
-    return text
-
-
 def _doc_text(node: ast.stmt | None, where: str) -> str | None:
     if not isinstance(node, ast.Expr):
         return None
@@ -224,7 +208,8 @@ def _doc_text(node: ast.stmt | None, where: str) -> str | None:
         raise UnsupportedValueError(f"{where}: docstring is not a plain string")
     if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
         return None
-    text = _fold(inspect.cleandoc(value.value).splitlines())
+    lines = inspect.cleandoc(value.value).splitlines()
+    text = " ".join(line.strip() for line in lines if line.strip())
     if not text:
         raise UnsupportedValueError(f"{where}: empty attribute docstring")
     if text.count("`") % 2:
