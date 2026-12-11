@@ -21,6 +21,7 @@ import asyncio
 from collections.abc import Coroutine
 from typing import Any
 
+from hypothesis import event as note
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -190,6 +191,7 @@ class SupervisorMachine(RuleBasedStateMachine):
 
         self._run(fire())
         reached = self.rig.recorder.events[before:]
+        note(f"타이머 {effect.kind.value}: {'거름' if replaced else '닿음'}")
         if replaced:
             assert reached == []
             assert step(state, timer_event(effect), self.policy) == (state, ())
@@ -220,6 +222,11 @@ class SupervisorMachine(RuleBasedStateMachine):
         if how == "raise":
             assert (reached[0].outcome, reached[0].tally) == (Outcome.FAILED, Tally())
 
+    @rule()
+    def wait(self) -> None:
+        """아무것도 넣지 않는다(바깥의 사건이 다하고 타이머·단계가 없을 때의 진행)."""
+        self._run(drain(self.rig.sup))
+
     @invariant()
     def handed_effects_are_the_fold(self) -> None:
         state, folded = self._fold()
@@ -244,4 +251,4 @@ class SupervisorMachine(RuleBasedStateMachine):
 
 
 TestBotSupervisorMachine = SupervisorMachine.TestCase
-TestBotSupervisorMachine.settings = settings(max_examples=60, stateful_step_count=25)
+TestBotSupervisorMachine.settings = settings(max_examples=200, stateful_step_count=40)
