@@ -772,7 +772,7 @@ def _on_run_ended(state: Lifecycle, event: RunEnded, policy: Policy) -> Transiti
     if event.run != state.run:
         return state, ()
     if state.stage is Stage.STOPPING and state.step is StopStep.END_RUN:
-        return _advance(state, (CallOnStop(state.run),))
+        return _advance(state, _end_run(state))
     if state.stage is not Stage.RUNNING:
         return state, ()
     return _fail(state, policy)
@@ -816,11 +816,25 @@ def _current(state: Lifecycle, step_: Step, entry: int) -> bool:
     return state.stage in _BUSY and state.step is step_ and state.entry == entry
 
 
+def _end_run(state: Lifecycle) -> tuple[Effect, ...]:
+    """실행 끝냄의 끝: 종료 콜백, 삭제가 아직 닫지 않았으면 시그널 채널."""
+    if state.desired is Desired.DELETE:
+        return (CallOnStop(state.run),)
+    return (CallOnStop(state.run), CloseSignalChannel(ChannelClose.BOT_STOPPED))
+
+
+def _step_tally(event: StepEnded) -> Tally:
+    """성공이 아닌 단계의 끝은 집계에 실패가 없어도 실패 하나로 센다."""
+    if event.outcome is Outcome.OK or event.tally.has_failure:
+        return event.tally
+    return event.tally + Tally(failed=1)
+
+
 def _on_step_ended(state: Lifecycle, event: StepEnded) -> Transition:
     """정리의 단계의 끝. 실행 끝냄은 실행의 끝과 기한으로만 끝난다."""
     if event.step is StopStep.END_RUN or not _current(state, event.step, event.entry):
         return state, ()
-    added = replace(state, tally=state.tally + event.tally)
+    added = replace(state, tally=state.tally + _step_tally(event))
     if state.step is not DeleteStep.SAVE:
         return _advance(added, ())
     if event.outcome is Outcome.OK:
@@ -834,7 +848,7 @@ def _on_deadline(state: Lifecycle, event: Deadline) -> Transition:
         return state, ()
     late = replace(state, tally=state.tally + Tally(incomplete=1))
     if state.step is StopStep.END_RUN:
-        return _advance(late, (CallOnStop(state.run),))
+        return _advance(late, _end_run(late))
     if state.step is DeleteStep.SAVE:
         return _stalled(late)
     return _advance(late, ())
@@ -870,7 +884,7 @@ def _stopped(state: Lifecycle, before: tuple[Effect, ...]) -> Transition:
     idle, replies = _answer(idle, Desired.STOP, True, state.tally)
     effects = (*effects, *replies)
     if idle.desired is Desired.DELETE:
-        return _begin(idle, Stage.DELETING, DELETE_PLAN, effects)
+        return _enter(replace(idle, stage=Stage.DELETING), DELETE_PLAN, effects)
     if idle.desired is Desired.RUN and not (
         idle.shutting_down or idle.account_suspended
     ):
@@ -918,7 +932,7 @@ def _on_account_suspended(state: Lifecycle) -> Transition:
     if state.stage is Stage.DELETED:
         return state, ()
     flagged = replace(state, account_suspended=True)
-    if state.stage in (Stage.DELETING, Stage.DELETE_STALLED):
+    if _deleting(state):
         return flagged, ()
     reason = Reason.ACCOUNT_SUSPENDED
     now = (ExpireStops(reason), LeaveOrdersToAccount())
