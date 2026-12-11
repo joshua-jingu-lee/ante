@@ -42,7 +42,8 @@
 `bot_create` 전결은 `params["config"]["account_id"]`를 먼저 보고, 없으면
 `params["account_id"]`를 사용해 Account를 조회한다. 조회된 Account의
 `trading_mode`가 `"virtual"`일 때만 자동 승인한다. `mode` 필드나
-`broker_config.is_paper`는 자동승인 판단에 사용하지 않는다.
+`broker_config.is_paper`는 자동승인 판단에 사용하지 않는다. 계좌가 문자열이 아니면
+전결하지 않는다.
 
 `bot_create` 실행 계약은 `params["config"]`를 표준 payload로 사용한다.
 executor는 이 값을 `BotConfig`로 변환하고, `strategy_id`로
@@ -81,6 +82,8 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `warn` | 요청은 생성되되 경고가 reviews에 첨부된다 | 판단 여지가 있는 상태. 사용자가 상황을 보고 승인 여부를 결정할 수 있다 |
 
 `fail`로 차단함으로써 Agent가 선행 조건을 먼저 해소(봇 전략 변경, 포지션 청산 등)한 뒤 재시도하도록 유도한다.
+
+`create()`·`reopen()`에 넘긴 `params`가 객체가 아니면 검증기보다 먼저 `APPROVAL_VALIDATION_ERROR`로 거부한다(`create()`는 비어 있는 값을 빈 객체로 본다). 계좌를 받는 세 유형(`budget_change`·`rule_change`·`bot_create`)은 요청 때와 `params`를 넘긴 재상신 때 검증기보다 먼저 계좌(`params.config`가 객체이고 그 `account_id`가 null이 아니면 그것, 아니면 `params.account_id`)를 보고, 문자열이 아니면 `VALIDATION_ERROR`로 거부한다.
 
 | 유형 | 검증 내용 | 등급 | 검증 주체 |
 |------|----------|------|----------|
