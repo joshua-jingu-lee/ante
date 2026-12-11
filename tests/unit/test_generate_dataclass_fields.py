@@ -325,7 +325,20 @@ def test_targets_are_a_module_tuple(gen: ModuleType) -> None:
         ("src/ante/gateway/stop_order.py", "StopOrder"),
         ("src/ante/backtest/result.py", "BacktestResult"),
         ("src/ante/backtest/config.py", "BacktestConfig"),
+        ("src/ante/backtest/result.py", "BacktestTrade"),
+        ("src/ante/report/models.py", "StrategyReport"),
+        ("src/ante/trade/models.py", "PerformanceMetrics"),
     )
+
+
+def test_committed_document_has_a_section_per_target(gen: ModuleType) -> None:
+    committed = gen.DEFAULT_OUTPUT.read_text(encoding="utf-8")
+    headings = [
+        line.removeprefix("## ")
+        for line in committed.splitlines()
+        if line.startswith("## ")
+    ]
+    assert sorted(headings) == sorted(name for _, name in gen.TARGETS)
 
 
 def _runtime_class(path: str, name: str) -> type:
