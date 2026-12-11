@@ -1,8 +1,5 @@
 {
   "kis.py:KISBaseAdapter.__init__": 13,
-  "kis.py:KISBaseAdapter._issue_token": 1,
-  "kis.py:KISBaseAdapter._raise_token_error": 2,
-  "kis.py:KISBaseAdapter._request_paginated": 3,
   "kis.py:KISBaseAdapter._send_http": 2,
   "kis.py:KISDomesticAdapter.__init__": 5,
   "kis.py:KISDomesticAdapter._collect_instruments": 6,
@@ -19,8 +16,11 @@
   "kis.py:KISDomesticAdapter.get_pending_orders": 7,
   "kis.py:KISDomesticAdapter.get_positions": 8,
   "kis.py:KISDomesticAdapter.modify_order": 2,
-  "kis.py:KISDomesticAdapter.place_order": 3,
   "kis.py:_parse_psbl_amount": 2,
   "kis.py:_token_cooldown_until": 1,
-  "kis_response.py:KISResponse.from_payload": 3
+  "kis_response.py:KISApprovalResponse.from_payload": 1,
+  "kis_response.py:KISOrderOutput.from_body": 3,
+  "kis_response.py:KISPage.from_body": 3,
+  "kis_response.py:KISResponse.from_payload": 3,
+  "kis_response.py:KISTokenResponse.from_payload": 3
 }
