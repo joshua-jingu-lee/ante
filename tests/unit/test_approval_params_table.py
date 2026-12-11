@@ -1,8 +1,9 @@
-"""예산 변경 결재 매개변수의 표 테스트 (#3547).
+"""예산 변경과 봇 유형 결재 매개변수의 표 테스트 (#3547, #3575).
 
 검증기·실행기·전결 평가기가 같은 ``BudgetChangeParams``를 parse하는지, 그리고
 #3530·#3531의 브랜치 리뷰가 만든 비교 표(검증기와 실행기가 같은 형식 판정을 쓰는가)를
-고정 칸으로 남긴다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
+고정 칸으로 남긴다. 봇 유형 다섯은 검증기와 실행기가 같은 모델을 parse하고 봇
+관리자에 원값을 넘기는지 본다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from tests.unit import approval_params_changes as changes
 from tests.unit import approval_params_matrix as matrix
 
 _VALID = dict(matrix.VALID["budget_change"])
@@ -214,3 +216,136 @@ async def test_mapping_that_is_not_a_dict_is_read_like_a_dict(
     await _call(service._executors["budget_change"], params)
     updates = [c[1] for c in run.log.calls if c[0] == "treasury.update_budget"]
     assert updates == [(_VALID["bot_id"], _VALID["amount"])]
+
+
+_BOT_TYPES = tuple(changes.BOT_KEYS)
+_BOT_CALLS = {
+    "bot_stop": "bot_manager.stop_bot",
+    "bot_resume": "bot_manager.resume_bot",
+    "bot_delete": "bot_manager.delete_bot",
+    "bot_assign_strategy": "bot_manager.assign_strategy",
+    "bot_change_strategy": "bot_manager.change_strategy",
+}
+_OFF_FORMAT: list[Any] = [7, True, ["x"], {"k": 1}, 1.5, b"x"]
+
+
+def _bot_message(approval_type: str, key: str) -> str:
+    return f"{approval_type} params.{key}는 문자열이어야 합니다"
+
+
+def _count_bot_parses(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    from ante.approval.params import BotStrategyParams, BotTargetParams
+
+    seen: list[tuple[str, Any]] = []
+    for model in (BotTargetParams, BotStrategyParams):
+        original = model.model_validate
+
+        def _counting(
+            obj: Any, *args: Any, _o: Any = original, _m: Any = model, **kw: Any
+        ) -> Any:
+            seen.append((_m.__name__, obj))
+            return _o(obj, *args, **kw)
+
+        monkeypatch.setattr(model, "model_validate", _counting)
+    return seen
+
+
+@pytest.mark.parametrize("approval_type", _BOT_TYPES)
+async def test_bot_validator_and_executor_parse_the_same_model(
+    run: matrix._Run, monkeypatch: pytest.MonkeyPatch, approval_type: str
+) -> None:
+    parses = _count_bot_parses(monkeypatch)
+    service = run.s.approval_service
+    valid = dict(matrix.VALID[approval_type])
+    results = await _call(service._validators[approval_type], dict(valid))
+    assert [r.grade for r in results] == ["pass"]
+    validated = list(parses)
+    await _call(service._executors[approval_type], dict(valid))
+    executed = parses[len(validated) :]
+    assert len(validated) == 1
+    assert validated == executed
+    assert validated[0][1] == valid
+
+
+@pytest.mark.parametrize("approval_type", _BOT_TYPES)
+async def test_bot_values_reach_the_manager_as_they_came(
+    run: matrix._Run, approval_type: str
+) -> None:
+    service = run.s.approval_service
+    params = {key: _Text(value) for key, value in matrix.VALID[approval_type].items()}
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [r.grade for r in results] == ["pass"]
+    await _call(service._executors[approval_type], dict(params))
+    calls = [c for c in run.log.calls if c[0] == _BOT_CALLS[approval_type]]
+    assert len(calls) == 1
+    passed = calls[0][1]
+    expected = [params[key] for key in changes.BOT_KEYS[approval_type]]
+    assert len(passed) == len(expected)
+    assert all(a is b for a, b in zip(passed, expected, strict=True))
+
+
+@pytest.mark.parametrize("approval_type", _BOT_TYPES)
+@pytest.mark.parametrize(
+    "value", _OFF_FORMAT, ids=[f"v{i}" for i in range(len(_OFF_FORMAT))]
+)
+async def test_bot_off_format_is_rejected_on_every_site(
+    run: matrix._Run, approval_type: str, value: Any
+) -> None:
+    service = run.s.approval_service
+    for key in changes.BOT_KEYS[approval_type]:
+        params = {**matrix.VALID[approval_type], key: value}
+        message = _bot_message(approval_type, key)
+        results = await _call(service._validators[approval_type], dict(params))
+        assert [(r.grade, r.detail) for r in results] == [("fail", message)]
+        with pytest.raises(ValueError) as caught:
+            await _call(service._executors[approval_type], dict(params))
+        assert str(caught.value) == message
+    assert run.log.calls == []
+
+
+@pytest.mark.parametrize("approval_type", _BOT_TYPES)
+async def test_bot_off_format_submit_answers_with_the_validation_code(
+    run: matrix._Run, approval_type: str
+) -> None:
+    from ante.approval.models import ApprovalValidationError
+    from ante.contracts.helpers import error_spec_for_exception
+
+    service = run.s.approval_service
+    params = {**matrix.VALID[approval_type], "bot_id": ["x"]}
+    with pytest.raises(ApprovalValidationError) as caught:
+        await service.create(
+            approval_type, matrix.REQUESTER, "가짜 제목", params=params
+        )
+    assert str(caught.value) == _bot_message(approval_type, "bot_id")
+    assert error_spec_for_exception(caught.value).code == "APPROVAL_VALIDATION_ERROR"
+    assert await service.count() == 0
+    assert run.events == []
+
+
+@pytest.mark.parametrize(
+    "approval_type", ["bot_assign_strategy", "bot_change_strategy"]
+)
+async def test_bot_strategy_reports_the_first_declared_key(
+    run: matrix._Run, approval_type: str
+) -> None:
+    service = run.s.approval_service
+    params = {"bot_id": 7, "strategy_id": 7}
+    results = await _call(service._validators[approval_type], dict(params))
+    assert [r.detail for r in results] == [_bot_message(approval_type, "bot_id")]
+
+
+_STOP_PASSES: list[Any] = [None, "", "b-missing", "b-running", "b-stopped"]
+
+
+@pytest.mark.parametrize(
+    "value", _STOP_PASSES, ids=[f"s{i}" for i in range(len(_STOP_PASSES))]
+)
+async def test_bot_stop_validator_sees_only_the_format(
+    run: matrix._Run, value: Any
+) -> None:
+    validator = run.s.approval_service._validators["bot_stop"]
+    assert not inspect.iscoroutinefunction(validator)
+    for params in ({"bot_id": value}, {}):
+        results = await _call(validator, params)
+        assert [r.grade for r in results] == ["pass"]
+    assert run.log.calls == []
