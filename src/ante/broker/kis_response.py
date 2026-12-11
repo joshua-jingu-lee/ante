@@ -1,19 +1,69 @@
 """KIS 응답 본문의 필드를 한 입구에서 읽는 모델.
 
-공통 필드(결과 코드·메시지 코드·메시지), 신규 주문의 출력, 연속 조회, 토큰, 접속키."""
+공통 필드, 신규 주문의 출력, 연속 조회, 토큰, 접속키, 잔고·보유·매수 가능·현재가."""
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
+MALFORMED_OUTPUT = "응답의 출력을 해석하지 못했다"
+
 
 def text_or_empty(value: object) -> str:
     """응답의 코드·메시지 필드가 문자열이면 그 값, 아니면 빈 문자열."""
     return value if isinstance(value, str) else ""
+
+
+def _malformed() -> json.JSONDecodeError:
+    """해석할 수 없는 응답과 같은 오류(고정 문구 — 응답의 값을 싣지 않는다)."""
+    return json.JSONDecodeError(MALFORMED_OUTPUT, "", 0)
+
+
+def _finite_amount(value: Any) -> float | None:
+    """유한한 수로 읽히면 그 값, 못 읽으면 ``None``(불리언·배열·객체는 해석 오류)."""
+    if isinstance(value, (bool, list, dict)):
+        raise _malformed()
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) else None
+
+
+def _required_amount(value: Any) -> float:
+    """유한한 수로 읽히는 값(못 읽거나 타입이 다르면 해석 오류)."""
+    amount = _finite_amount(value)
+    if amount is None:
+        raise _malformed()
+    return amount
+
+
+def _amount_or_zero(value: Any) -> float:
+    """유한한 수로 읽히면 그 값, 못 읽으면 0.0(불리언·배열·객체는 해석 오류)."""
+    amount = _finite_amount(value)
+    return 0.0 if amount is None else amount
+
+
+def _amount_or_none(value: Any) -> float | None:
+    """유한한 수로 읽히면 그 값, 아니면(타입이 다른 값 포함) ``None``."""
+    if isinstance(value, (bool, list, dict)):
+        return None
+    return _finite_amount(value)
+
+
+def _cursor(value: Any) -> str:
+    """연속 키의 공백을 걷은 값(거짓이면 ``""``, 문자열이 아닌 참은 해석 오류)."""
+    if not value:
+        return ""
+    if not isinstance(value, str):
+        raise _malformed()
+    return value.strip()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -102,31 +152,36 @@ class KISPage:
     """연속 조회의 한 쪽의 행과 연속 키의 원값.
 
     ``rows``는 행의 원값이 거짓이면 ``[]``이고, 연속 키는 키가 없으면 ``""``이다.
-    연속 키의 문자열 변환은 ``next_fk``·``next_nk``를 읽을 때 한다.
+    행의 원값이 배열이 아닌 참인 값이면 ``from_body``가 해석 오류
+    (``json.JSONDecodeError``)를 낸다. 연속 키의 판정은 ``next_fk``·``next_nk``를
+    읽을 때 한다 — 문자열이 아닌 참인 값은 해석 오류다.
     """
 
-    rows: Any
+    rows: list[Any]
     fk: Any
     nk: Any
 
     @classmethod
     def from_body(cls, body: dict[str, Any], row_key: str) -> KISPage:
         """응답 본문에서 ``row_key``의 행과 두 연속 키를 읽는다."""
+        rows = body.get(row_key) or []
+        if not isinstance(rows, list):
+            raise _malformed()
         return cls(
-            rows=body.get(row_key) or [],
+            rows=rows,
             fk=body.get("ctx_area_fk100", ""),
             nk=body.get("ctx_area_nk100", ""),
         )
 
     @property
     def next_fk(self) -> str:
-        """``ctx_area_fk100``의 문자열의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
-        return str(self.fk or "").strip()
+        """``ctx_area_fk100``의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
+        return _cursor(self.fk)
 
     @property
     def next_nk(self) -> str:
-        """``ctx_area_nk100``의 문자열의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
-        return str(self.nk or "").strip()
+        """``ctx_area_nk100``의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
+        return _cursor(self.nk)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -183,3 +238,132 @@ class KISApprovalResponse:
         if isinstance(self.approval_key, str) and self.approval_key:
             return self.approval_key
         return None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISBalanceSummary:
+    """잔고 조회의 계좌의 합계(``output2``의 첫 원소).
+
+    자리가 거짓이면 금액은 모두 0이고 ``cash_d2``는 ``None``이다. 없는 금액은 0이다.
+    자리가 첫 원소가 객체인 배열이 아니거나 금액이 유한한 수로 읽히지 않으면
+    해석 오류(``json.JSONDecodeError``)다. ``cash_d2``만 읽지 못하면 ``None``이다.
+    """
+
+    cash: float
+    cash_d2: float | None
+    total_assets: float
+    purchase_amount: float
+    eval_amount: float
+    total_profit_loss: float
+    substitute_amount: float
+
+    @classmethod
+    def from_body(cls, body: dict[str, Any]) -> KISBalanceSummary:
+        """응답 본문의 ``output2``의 첫 원소에서 합계의 금액을 읽는다."""
+        output2 = body.get("output2")
+        info: dict[str, Any] = {}
+        if output2:
+            if not isinstance(output2, list) or not isinstance(output2[0], dict):
+                raise _malformed()
+            info = output2[0]
+        return cls(
+            cash=_required_amount(info.get("dnca_tot_amt", 0)),
+            cash_d2=_amount_or_none(info.get("prvs_rcdl_excc_amt")),
+            total_assets=_required_amount(info.get("tot_evlu_amt", 0)),
+            purchase_amount=_required_amount(info.get("pchs_amt_smtl_amt", 0)),
+            eval_amount=_required_amount(info.get("evlu_amt_smtl_amt", 0)),
+            total_profit_loss=_required_amount(info.get("evlu_pfls_smtl_amt", 0)),
+            substitute_amount=_required_amount(info.get("psbl_sbst_amt", 0)),
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISHolding:
+    """잔고 조회의 보유 종목의 행 하나.
+
+    행이 객체가 아니거나, 수량·금액이 유한한 수로 읽히지 않거나, 종목 코드가 비어
+    있지 않은 문자열이 아니면 해석 오류(``json.JSONDecodeError``)다. 없는 수량·금액은
+    0이고 ``name``은 본문 그대로(없으면 ``""``)다.
+    """
+
+    symbol: str
+    name: Any
+    quantity: float
+    avg_price: float
+    current_price: float
+    eval_amount: float
+    profit_loss: float
+    profit_loss_rate: float
+
+    @classmethod
+    def from_row(cls, row: object) -> KISHolding | None:
+        """행 하나를 읽는다(수량이 0 이하면 다른 필드를 읽지 않고 ``None``)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        quantity = _required_amount(row.get("hldg_qty", 0))
+        if quantity <= 0:
+            return None
+        symbol = row.get("pdno")
+        if not isinstance(symbol, str) or not symbol:
+            raise _malformed()
+        return cls(
+            symbol=symbol,
+            name=row.get("prdt_name", ""),
+            quantity=quantity,
+            avg_price=_required_amount(row.get("pchs_avg_pric", 0)),
+            current_price=_required_amount(row.get("prpr", 0)),
+            eval_amount=_required_amount(row.get("evlu_amt", 0)),
+            profit_loss=_required_amount(row.get("evlu_pfls_amt", 0)),
+            profit_loss_rate=_required_amount(row.get("evlu_erng_rt", 0)),
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISBuyable:
+    """매수 가능 조회의 ``output``.
+
+    자리가 거짓이면 모두 0이다. 읽지 못하는 값(없음·null·숫자 아님·유한하지 않음)은
+    0이고, 미수 미사용 매수 가능 금액만 주문 가능 현금으로 폴백한다. 자리가 객체가
+    아니거나 값이 불리언·배열·객체면 해석 오류(``json.JSONDecodeError``)다.
+    """
+
+    order_buyable_amount: float
+    max_buyable_amount: float
+    order_cash: float
+    order_buyable_qty: float
+    max_buyable_qty: float
+
+    @classmethod
+    def from_body(cls, body: dict[str, Any]) -> KISBuyable:
+        """응답 본문의 ``output``에서 매수 가능 금액·수량을 읽는다."""
+        output = body.get("output") or {}
+        if not isinstance(output, dict):
+            raise _malformed()
+        primary = _finite_amount(output.get("nrcvb_buy_amt"))
+        order_cash = _amount_or_zero(output.get("ord_psbl_cash"))
+        return cls(
+            order_buyable_amount=order_cash if primary is None else primary,
+            max_buyable_amount=_amount_or_zero(output.get("max_buy_amt")),
+            order_cash=order_cash,
+            order_buyable_qty=_amount_or_zero(output.get("nrcvb_buy_qty")),
+            max_buyable_qty=_amount_or_zero(output.get("max_buy_qty")),
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISPrice:
+    """현재가 조회의 ``output``의 현재가.
+
+    자리가 객체가 아니거나 ``stck_prpr``가 유한한 수로 읽히지 않으면(없음 포함)
+    해석 오류(``json.JSONDecodeError``)다.
+    """
+
+    price: float
+
+    @classmethod
+    def from_body(cls, body: dict[str, Any]) -> KISPrice:
+        """응답 본문의 ``output``에서 ``stck_prpr``를 읽는다."""
+        output = body.get("output")
+        if not isinstance(output, dict):
+            raise _malformed()
+        return cls(price=_required_amount(output.get("stck_prpr")))

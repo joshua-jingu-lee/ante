@@ -6,7 +6,6 @@ import asyncio
 import calendar
 import json
 import logging
-import math
 from abc import abstractmethod
 from collections import OrderedDict, deque
 from datetime import UTC, datetime, timedelta
@@ -36,8 +35,12 @@ from ante.broker.exceptions import (
 )
 from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.kis_response import (
+    KISBalanceSummary,
+    KISBuyable,
+    KISHolding,
     KISOrderOutput,
     KISPage,
+    KISPrice,
     KISResponse,
     KISTokenResponse,
 )
@@ -113,12 +116,6 @@ _CCLD_BOUNDARY_MONTHS = 3
 
 _PSBL_ORDER_TR_ID_PAPER = "VTTC8908R"
 _PSBL_ORDER_TR_ID_LIVE = "TTTC8908R"
-
-_PSBL_ORDER_FIELD_BUYABLE_AMOUNT = "nrcvb_buy_amt"
-_PSBL_ORDER_FIELD_MAX_BUYABLE_AMOUNT = "max_buy_amt"
-_PSBL_ORDER_FIELD_ORDER_CASH = "ord_psbl_cash"
-_PSBL_ORDER_FIELD_BUYABLE_QTY = "nrcvb_buy_qty"
-_PSBL_ORDER_FIELD_MAX_BUYABLE_QTY = "max_buy_qty"
 
 _AUTH_PATH = "/oauth2/tokenP"
 
@@ -206,39 +203,6 @@ def _ccld_three_month_cutoff(today_kst: str) -> str:
     last_day = calendar.monthrange(target_year, target_month)[1]
     target_day = min(day, last_day)
     return f"{target_year:04d}{target_month:02d}{target_day:02d}"
-
-
-def _to_float(value: Any) -> float:
-    """KIS 응답 값을 float 으로 안전 변환 (missing/parse-failure → 0.0)."""
-    if value is None:
-        return 0.0
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _parse_psbl_amount(
-    output: dict[str, Any],
-    primary_field: str,
-    fallback_field: str,
-) -> float:
-    """psbl-order 금액 파싱(primary 누락·변환 실패면 폴백, 폴백도 실패면 0.0)."""
-    if primary_field in output:
-        try:
-            return float(output[primary_field])
-        except (TypeError, ValueError):
-            pass
-    return _to_float(output.get(fallback_field))
-
-
-def _parse_finite_amount(value: Any) -> float | None:
-    """응답 금액을 float로 읽는다(못 읽거나 유한하지 않으면 None)."""
-    try:
-        amount = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return amount if math.isfinite(amount) else None
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -971,44 +935,43 @@ class KISDomesticAdapter(KISBaseAdapter):
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         result = await self._request("GET", url, tr_id, params=self._balance_params())
 
-        info = result["output2"][0] if result.get("output2") else {}
-        balance = {"cash": float(info.get("dnca_tot_amt", 0))}
-        cash_d2 = _parse_finite_amount(info.get("prvs_rcdl_excc_amt"))
-        if cash_d2 is not None:
-            balance["cash_d2"] = cash_d2
+        summary = KISBalanceSummary.from_body(result)
+        balance = {"cash": summary.cash}
+        if summary.cash_d2 is not None:
+            balance["cash_d2"] = summary.cash_d2
         return balance | {
-            "total_assets": float(info.get("tot_evlu_amt", 0)),
-            "purchase_amount": float(info.get("pchs_amt_smtl_amt", 0)),
-            "eval_amount": float(info.get("evlu_amt_smtl_amt", 0)),
-            "total_profit_loss": float(info.get("evlu_pfls_smtl_amt", 0)),
-            "substitute_amount": float(info.get("psbl_sbst_amt", 0)),
+            "total_assets": summary.total_assets,
+            "purchase_amount": summary.purchase_amount,
+            "eval_amount": summary.eval_amount,
+            "total_profit_loss": summary.total_profit_loss,
+            "substitute_amount": summary.substitute_amount,
         }
 
-    async def get_positions(self) -> list[dict[str, Any]]:
-        """보유 포지션 조회 (CTX_AREA 연속조회로 전 페이지 누적)."""
+    async def _holdings(self) -> list[KISHolding]:
+        """보유 종목의 행을 연속조회로 모아 읽는다(수량이 0 이하인 행은 뺀다)."""
         tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         rows = await self._request_paginated(
             "GET", url, tr_id, self._balance_params(), row_key="output1"
         )
+        holdings = [KISHolding.from_row(row) for row in rows]
+        return [h for h in holdings if h is not None]
 
-        positions = []
-        for item in rows:
-            qty = float(item.get("hldg_qty", 0))
-            if qty > 0:
-                positions.append(
-                    {
-                        "symbol": item["pdno"],
-                        "name": item.get("prdt_name", ""),
-                        "quantity": qty,
-                        "avg_price": float(item.get("pchs_avg_pric", 0)),
-                        "current_price": float(item.get("prpr", 0)),
-                        "eval_amount": float(item.get("evlu_amt", 0)),
-                        "profit_loss": float(item.get("evlu_pfls_amt", 0)),
-                        "profit_loss_rate": float(item.get("evlu_erng_rt", 0)),
-                    }
-                )
-        return positions
+    async def get_positions(self) -> list[dict[str, Any]]:
+        """보유 포지션 조회 (CTX_AREA 연속조회로 전 페이지 누적)."""
+        return [
+            {
+                "symbol": h.symbol,
+                "name": h.name,
+                "quantity": h.quantity,
+                "avg_price": h.avg_price,
+                "current_price": h.current_price,
+                "eval_amount": h.eval_amount,
+                "profit_loss": h.profit_loss,
+                "profit_loss_rate": h.profit_loss_rate,
+            }
+            for h in await self._holdings()
+        ]
 
     async def get_current_price(self, symbol: str) -> float:
         """현재가 조회."""
@@ -1019,7 +982,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             "fid_input_iscd": self.normalize_symbol(symbol),
         }
         result = await self._request("GET", url, tr_id, params=params)
-        return float(result["output"]["stck_prpr"])
+        return KISPrice.from_body(result).price
 
     async def get_buyable(
         self,
@@ -1052,21 +1015,13 @@ class KISDomesticAdapter(KISBaseAdapter):
             "OVRS_ICLD_YN": "N",
         }
         result = await self._request("GET", url, tr_id, params=params)
-        output = result.get("output") or {}
-
-        order_buyable_amount = _parse_psbl_amount(
-            output,
-            primary_field=_PSBL_ORDER_FIELD_BUYABLE_AMOUNT,
-            fallback_field=_PSBL_ORDER_FIELD_ORDER_CASH,
-        )
+        buyable = KISBuyable.from_body(result)
         return {
-            "order_buyable_amount": order_buyable_amount,
-            "max_buyable_amount": _to_float(
-                output.get(_PSBL_ORDER_FIELD_MAX_BUYABLE_AMOUNT)
-            ),
-            "order_cash": _to_float(output.get(_PSBL_ORDER_FIELD_ORDER_CASH)),
-            "order_buyable_qty": _to_float(output.get(_PSBL_ORDER_FIELD_BUYABLE_QTY)),
-            "max_buyable_qty": _to_float(output.get(_PSBL_ORDER_FIELD_MAX_BUYABLE_QTY)),
+            "order_buyable_amount": buyable.order_buyable_amount,
+            "max_buyable_amount": buyable.max_buyable_amount,
+            "order_cash": buyable.order_cash,
+            "order_buyable_qty": buyable.order_buyable_qty,
+            "max_buyable_qty": buyable.max_buyable_qty,
         }
 
     async def place_order(
@@ -1456,14 +1411,9 @@ class KISDomesticAdapter(KISBaseAdapter):
 
     async def get_account_positions(self) -> list[dict[str, Any]]:
         """대사용 보유 잔고 조회."""
-        positions = await self.get_positions()
         return [
-            {
-                "symbol": p["symbol"],
-                "quantity": p["quantity"],
-                "avg_price": p["avg_price"],
-            }
-            for p in positions
+            {"symbol": h.symbol, "quantity": h.quantity, "avg_price": h.avg_price}
+            for h in await self._holdings()
         ]
 
     async def get_order_history(

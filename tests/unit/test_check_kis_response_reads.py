@@ -149,8 +149,12 @@ class TestRepository:
         ]
         assert keys == [
             "kis_response.py:KISApprovalResponse.from_payload",
+            "kis_response.py:KISBalanceSummary.from_body",
+            "kis_response.py:KISBuyable.from_body",
+            "kis_response.py:KISHolding.from_row",
             "kis_response.py:KISOrderOutput.from_body",
             "kis_response.py:KISPage.from_body",
+            "kis_response.py:KISPrice.from_body",
             "kis_response.py:KISResponse.from_payload",
             "kis_response.py:KISTokenResponse.from_payload",
         ]
@@ -167,6 +171,12 @@ class TestRepository:
             "kis.py:KISBaseAdapter._request_paginated",
             "kis.py:KISBaseAdapter._issue_token",
             "kis.py:KISBaseAdapter._raise_token_error",
+            "kis.py:KISDomesticAdapter.get_account_balance",
+            "kis.py:KISDomesticAdapter.get_positions",
+            "kis.py:KISDomesticAdapter.get_account_positions",
+            "kis.py:KISDomesticAdapter._holdings",
+            "kis.py:KISDomesticAdapter.get_buyable",
+            "kis.py:KISDomesticAdapter.get_current_price",
         ):
             assert key not in measured
 
