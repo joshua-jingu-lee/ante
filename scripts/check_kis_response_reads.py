@@ -19,8 +19,9 @@ A read is
   attribute, unless it sits in a type annotation (argument and return
   annotations, the annotation of an annotated assignment).
 
-The ``from_payload`` and ``from_body`` class methods of the models in
-``kis_response.py`` are the allowed entry points for the response fields.
+The ``from_payload``, ``from_body`` and ``from_row`` class methods of the
+models in ``kis_response.py`` are the allowed entry points for the response
+fields.
 Reads that are not response reads (adapter configuration, caches, the
 instrument master and response headers) stay in the baseline with their value.
 

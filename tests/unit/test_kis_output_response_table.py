@@ -10,8 +10,8 @@ hypothesis가 있어야 돈다. 이 표는 hypothesis 없이 돈다. 세션은 �
 - 접속키: 성공이거나 ``RuntimeError``다.
 - 토큰·접속키: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
-- 연속 조회: 예외는 ``TypeError``·``RecursionError``뿐이고(그 둘이 다 나온다),
-  요청 수는 최대 쪽 수를 넘지 않는다.
+- 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563), 요청 수는 최대 쪽 수를
+  넘지 않는다.
 """
 
 from __future__ import annotations
@@ -196,7 +196,7 @@ async def test_pagination_ends_in_the_closed_exception_set() -> None:
         assert run.sends <= matrix.MAX_PAGES
         if run.exc is not None:
             raised.add(type(run.exc))
-    assert raised == {TypeError, RecursionError}
+    assert raised == {json.JSONDecodeError}
 
 
 async def test_pagination_stops_at_the_page_limit() -> None:
@@ -209,4 +209,5 @@ async def test_pagination_stops_at_the_page_limit() -> None:
 
 async def test_rows_fail_before_the_key_on_one_page() -> None:
     run = await matrix.run_pages(matrix._spec_pages((("int", "F", "deep", "deep"),)))
-    assert type(run.exc) is TypeError
+    assert type(run.exc) is json.JSONDecodeError
+    assert run.sends == 1
