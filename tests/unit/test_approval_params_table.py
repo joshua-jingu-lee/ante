@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import AsyncIterator
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -108,3 +110,96 @@ async def test_validator_and_executor_share_the_format_verdict(
         assert executed is None
     else:
         assert validated == executed
+
+
+class _Text(str):
+    pass
+
+
+class _Real(float):
+    pass
+
+
+class _Whole(int):
+    pass
+
+
+_AMOUNT_MESSAGE = "amount는 불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
+_CURRENT_MESSAGE = "current는 불리언이 아닌 0 이상의 유한한 숫자여야 합니다"
+_REJECTED_AMOUNTS: list[Any] = [
+    Decimal("5"),
+    Fraction(1, 2),
+    complex(1, 0),
+    b"5",
+    (500,),
+]
+_PASSED_THROUGH: list[tuple[str, Any]] = [
+    ("amount", _Real(5.0)),
+    ("amount", _Whole(5)),
+    ("bot_id", _Text("b-stopped")),
+    ("current", _Whole(3)),
+    ("current", _Real(3.0)),
+]
+
+
+@pytest.mark.parametrize(
+    "amount", _REJECTED_AMOUNTS, ids=[f"r{i}" for i in range(len(_REJECTED_AMOUNTS))]
+)
+async def test_amount_outside_the_judgement_is_rejected_on_every_site(
+    run: matrix._Run, amount: Any
+) -> None:
+    service = run.s.approval_service
+    params = {**_VALID, "amount": amount}
+    results = await _call(service._validators["budget_change"], dict(params))
+    assert [(r.grade, r.detail) for r in results] == [
+        ("fail", _FORMAT_PREFIX + _AMOUNT_MESSAGE)
+    ]
+    with pytest.raises(ValueError):
+        await _call(service._executors["budget_change"], dict(params))
+    evaluator = service._auto_approve
+    assert await evaluator.should_auto_approve("budget_change", dict(params)) is False
+    assert not [c for c in run.log.calls if c[0] == "treasury.update_budget"]
+
+
+async def test_current_outside_the_judgement_is_rejected(run: matrix._Run) -> None:
+    service = run.s.approval_service
+    params = {**_VALID, "current": Decimal(3)}
+    results = await _call(service._validators["budget_change"], dict(params))
+    assert [(r.grade, r.detail) for r in results] == [
+        ("fail", _FORMAT_PREFIX + _CURRENT_MESSAGE)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    _PASSED_THROUGH,
+    ids=[f"p{i}" for i in range(len(_PASSED_THROUGH))],
+)
+async def test_accepted_values_reach_the_treasury_as_they_came(
+    run: matrix._Run, key: str, value: Any
+) -> None:
+    service = run.s.approval_service
+    params = {**_VALID, key: value}
+    results = await _call(service._validators["budget_change"], dict(params))
+    assert [r.grade for r in results] == ["pass"]
+    await _call(service._executors["budget_change"], dict(params))
+    updates = [c[1] for c in run.log.calls if c[0] == "treasury.update_budget"]
+    assert len(updates) == 1
+    bot_id, amount = updates[0]
+    assert bot_id is params["bot_id"]
+    assert amount is params["amount"]
+
+
+@pytest.mark.parametrize("shape", [["x"], "x", 7], ids=["n0", "n1", "n2"])
+async def test_non_object_params_end_as_before(run: matrix._Run, shape: Any) -> None:
+    from ante.approval.params import parse_budget_change
+
+    service = run.s.approval_service
+    with pytest.raises(AttributeError):
+        await _call(service._validators["budget_change"], shape)
+    with pytest.raises(AttributeError):
+        await _call(service._executors["budget_change"], shape)
+    with pytest.raises(AttributeError):
+        await service._auto_approve.should_auto_approve("budget_change", shape)
+    with pytest.raises(AttributeError):
+        parse_budget_change(shape, check_current=True)

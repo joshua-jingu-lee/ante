@@ -17,8 +17,8 @@ until their models land.
 The baseline ``scripts/approval_params_reads_baseline.json`` is a sorted flat
 JSON object without zero values. Exit 0: the counts equal the baseline. Exit 1:
 any count differs (more reads, or fewer — then lower the baseline with
-``--write``). Exit 2: a missing target, an unreadable baseline or any
-unexpected error.
+``--write``). Exit 2: a missing target, an unreadable baseline, a KIS
+checker that cannot be loaded or any unexpected error.
 """
 
 from __future__ import annotations
@@ -64,17 +64,20 @@ def _load_count_reads() -> Callable[[str, str], Counter[str]]:
     return count
 
 
-count_reads = _load_count_reads()
+def count_reads(source: str, filename: str) -> Counter[str]:
+    """Return the reads of one source with the KIS checker's ``count_reads``."""
+    return _load_count_reads()(source, filename)
 
 
 def measure(root: Path) -> dict[str, int]:
     """Return the reads of every target, sorted by key."""
+    count = _load_count_reads()
     counts: Counter[str] = Counter()
     for target in TARGETS:
         path = root / target
         if not path.is_file():
             raise CheckError(f"target missing: {target}")
-        counts += count_reads(path.read_text(encoding="utf-8"), path.name)
+        counts += count(path.read_text(encoding="utf-8"), path.name)
     return {key: counts[key] for key in sorted(counts) if counts[key]}
 
 

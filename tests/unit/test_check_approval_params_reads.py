@@ -123,6 +123,18 @@ class TestCompare:
         assert checker.main(["--root", str(root)]) == checker.EXIT_ERROR
         assert "target missing" in capsys.readouterr().err
 
+    def test_unloadable_kis_checker_is_an_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        root = _tree(tmp_path)
+        _write_baseline(root)
+        monkeypatch.setattr(checker, "KIS_CHECKER", tmp_path / "missing.py")
+        assert checker.main(["--root", str(root)]) == checker.EXIT_ERROR
+        assert "approval params reads error" in capsys.readouterr().err
+
     def test_malformed_baseline_is_an_error(self, tmp_path: Path) -> None:
         root = _tree(tmp_path)
         (root / checker.BASELINE).write_text('{"handlers.py:f": 0}\n', encoding="utf-8")
