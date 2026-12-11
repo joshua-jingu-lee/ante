@@ -10,6 +10,8 @@ from ante.approval.params import (
     parse_bot_strategy,
     parse_bot_target,
     parse_budget_change,
+    parse_rule_change,
+    parse_strategy_ref,
     require_approval_account_id,
 )
 from ante.bot.config import BotStatus, validate_new_bot_id
@@ -19,6 +21,7 @@ from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
 
 if TYPE_CHECKING:
+    from ante.approval.params import RuleChangeParams
     from ante.bot.manager import BotManager
     from ante.config.dynamic import DynamicConfigService
     from ante.eventbus.bus import EventBus
@@ -130,25 +133,31 @@ async def _require_adopted_strategy(
     return record
 
 
+async def _strategy_record(s: ApprovalDeps, strategy_id: Any) -> StrategyRecord | None:
+    """전략 레지스트리의 레코드(없으면 None)."""
+    return await s.strategy_registry.get(strategy_id)
+
+
 def _rule_change_target(
     s: ApprovalDeps, params: dict[str, Any], *, context: str
-) -> tuple[str, str]:
-    """rule_change의 (계좌, 전략). 봇이 없거나 그 계좌의 봇이 아니면 ValueError."""
+) -> tuple[str, str, RuleChangeParams]:
+    """rule_change의 (계좌, 전략, 모델). 봇이 없거나 다른 계좌의 봇이면 ValueError."""
     account_id = _approval_account_id(params, context=context)
-    bot_id = params.get("bot_id")
+    parsed = parse_rule_change(params)
+    bot_id = parsed.bot_id
     bot = s.bot_manager.get_bot(bot_id) if isinstance(bot_id, str) else None
     if bot is None:
         raise ValueError(f"봇이 존재하지 않음: {bot_id!r}")
     if bot.config.account_id != account_id:
         raise ValueError(f"봇 {bot_id!r}은 계좌 {account_id!r}의 봇이 아닙니다")
-    return account_id, bot.config.strategy_id
+    return account_id, bot.config.strategy_id, parsed
 
 
 async def _exec_rule_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    account_id, strategy_id = _rule_change_target(
+    account_id, strategy_id, parsed = _rule_change_target(
         s, params, context="approval.rule_change.exec"
     )
-    rules = params.get("rules")
+    rules = parsed.rules
     if not isinstance(rules, list):
         raise ValueError("rule_change params.rules는 규칙 리스트여야 합니다")
     await s.rule_engine_manager.store_strategy_rules(
@@ -168,14 +177,15 @@ async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_strategy_adopt(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    report_id = params["report_id"]
-    strategy_id = params["strategy_id"]
+    parsed = parse_strategy_ref("strategy_adopt", params, check_report=False)
+    report_id = parsed.require("report_id")
+    strategy_id = parsed.require("strategy_id")
     await s.strategy_registry.adopt_via_approval(strategy_id)
     await s.report_store.update_status(report_id, ReportStatus.ADOPTED)
     from ante.eventbus.events import NotificationEvent
 
-    rec = await s.strategy_registry.get(params["strategy_id"])
-    name = rec.name if rec else params["strategy_id"]
+    rec = await _strategy_record(s, strategy_id)
+    name = rec.name if rec else strategy_id
     ver = rec.version if rec else "unknown"
     if s.eventbus is not None:
         await s.eventbus.publish(
@@ -192,14 +202,16 @@ async def _exec_strategy_adopt(s: ApprovalDeps, params: dict[str, Any]) -> None:
 
 
 async def _exec_strategy_retire(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    await s.report_store.update_status(params["report_id"], ReportStatus.ARCHIVED)
-    await s.strategy_registry.update_status(
-        params["strategy_id"], StrategyStatus.ARCHIVED
+    parsed = parse_strategy_ref("strategy_retire", params, check_report=False)
+    await s.report_store.update_status(
+        parsed.require("report_id"), ReportStatus.ARCHIVED
     )
+    strategy_id = parsed.require("strategy_id")
+    await s.strategy_registry.update_status(strategy_id, StrategyStatus.ARCHIVED)
     from ante.eventbus.events import NotificationEvent
 
-    rec = await s.strategy_registry.get(params["strategy_id"])
-    name = rec.name if rec else params["strategy_id"]
+    rec = await _strategy_record(s, strategy_id)
+    name = rec.name if rec else strategy_id
     ver = rec.version if rec else "unknown"
     if s.eventbus is not None:
         await s.eventbus.publish(
@@ -281,13 +293,17 @@ async def _validate_strategy_adopt(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """전략 채택 사전 검증: 전략 존재·등록 상태, 리포트 존재와 전략 이름·버전 일치."""
-    strategy_id = params.get("strategy_id", "")
+    try:
+        parsed = parse_strategy_ref("strategy_adopt", params, check_report=True)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
+    strategy_id = parsed.lookup("strategy_id")
     if not strategy_id:
         return [ValidationResult("fail", "strategy_id가 누락되었습니다", "system")]
-    report_id = params.get("report_id", "")
+    report_id = parsed.lookup("report_id")
     if not report_id:
         return [ValidationResult("fail", "report_id가 누락되었습니다", "system")]
-    record = await s.strategy_registry.get(strategy_id)
+    record = await _strategy_record(s, strategy_id)
     if record is None:
         return [ValidationResult("fail", "전략을 찾을 수 없습니다", "system")]
     if record.status == StrategyStatus.ADOPTED:
@@ -304,13 +320,17 @@ async def _validate_strategy_retire(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
     """전략 폐기 사전 검증: 전략 존재·미보관, 리포트 존재와 전략 이름·버전 일치."""
-    strategy_id = params.get("strategy_id", "")
+    try:
+        parsed = parse_strategy_ref("strategy_retire", params, check_report=True)
+    except ValueError as e:
+        return [ValidationResult("fail", str(e), "system")]
+    strategy_id = parsed.lookup("strategy_id")
     if not strategy_id:
         return [ValidationResult("fail", "strategy_id가 누락되었습니다", "system")]
-    report_id = params.get("report_id", "")
+    report_id = parsed.lookup("report_id")
     if not report_id:
         return [ValidationResult("fail", "report_id가 누락되었습니다", "system")]
-    record = await s.strategy_registry.get(strategy_id)
+    record = await _strategy_record(s, strategy_id)
     if record is None:
         return [ValidationResult("fail", "전략을 찾을 수 없습니다", "system")]
     if record.status == StrategyStatus.ARCHIVED:
@@ -499,12 +519,12 @@ def _validate_rule_change(
 ) -> list[ValidationResult]:
     """규칙 변경 사전 검증: 봇·계좌 일치, 그 계좌의 엔진, 규칙 리스트의 생성."""
     try:
-        account_id, _ = _rule_change_target(
+        account_id, _, parsed = _rule_change_target(
             s, params, context="approval.rule_change.validate"
         )
     except (ValueError, InvalidAccountIdError) as e:
         return [ValidationResult("fail", str(e), "system:bot_manager")]
-    error = s.rule_engine_manager.strategy_rules_error(account_id, params.get("rules"))
+    error = s.rule_engine_manager.strategy_rules_error(account_id, parsed.rules)
     if error is not None:
         return [ValidationResult("fail", error, "system:rule_engine")]
     return [ValidationResult("pass", "", "system:rule_engine")]
