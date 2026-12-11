@@ -5,6 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import Field
 
 from ante.account.scoping import require_account_id
 from ante.bot.exceptions import InvalidBotIdError
@@ -73,6 +76,10 @@ def validate_new_bot_id(bot_id: str, *, context: str) -> str:
 
 MIN_INTERVAL_SECONDS = 10
 MAX_INTERVAL_SECONDS = 3600
+
+IntervalSeconds = Annotated[
+    int, Field(ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS)
+]
 
 MIN_MAX_RESTART_ATTEMPTS = 1
 MAX_MAX_RESTART_ATTEMPTS = 10
