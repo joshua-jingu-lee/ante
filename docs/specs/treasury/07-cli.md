@@ -4,7 +4,7 @@
 
 # CLI 인터페이스
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-treasury--자금-관리)다. 이 문서는
 Treasury 관점의 사용 예시만 제공한다.
 

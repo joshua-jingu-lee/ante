@@ -4,7 +4,7 @@
 
 # 전략 등록 플로우
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-strategy--전략-관리)다. Strategy
 문서는 등록 플로우와 도메인 동작만 정의한다.
 

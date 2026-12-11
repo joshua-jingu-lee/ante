@@ -4,7 +4,7 @@
 
 # CLI 커맨드
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-member--멤버에이전트-관리)다. 이 문서는
 Member 관점의 실행 경계와 보안 동작만 설명한다. 입력 계약(비대화형 옵션 기반, 비밀값
 `--*-env`/`--*-file` 우선, 위험 명령 `--yes` 요구)은 [cli/02-design-decisions.md — 비대화형 입력 계약](../cli/02-design-decisions.md#비대화형-입력-계약-cli-non-interactive-input-contract)을 따른다.

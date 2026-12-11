@@ -81,7 +81,7 @@ Instrument 모듈은 **종목 마스터 데이터를 중앙 관리하는 모듈*
 
 ## CLI 커맨드
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-instrument--종목-관리)다. 이 절은
 Instrument 도메인의 조회·동기화 동작만 설명한다.
 

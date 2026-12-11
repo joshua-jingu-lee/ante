@@ -4,7 +4,7 @@
 
 # CLI 커맨드
 
-CLI 명령 시그니처와 실행 분류의 SSOT는
+CLI 명령 시그니처의 SSOT는
 [cli/03-commands.md](../cli/03-commands.md#ante-approval--승인-요청-관리)다. 이 문서는
 Approval 도메인의 사용 의도와 주요 예시만 설명한다.
 
