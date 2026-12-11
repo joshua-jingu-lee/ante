@@ -336,7 +336,7 @@ def test_treasury_entries_registered_after_1847_sub_pr_4() -> None:
     iterator 는 9 leaf 를 반환한다 (Click subgroup ``treasury portfolio``
     아래 ``value`` / ``history`` 두 leaf 가 별도로 존재하고, spec
     ``docs/specs/cli/03-commands.md`` §`ante treasury` — 자금 관리
-    의 시그니처도 두 줄로 따로 적는다 — 실행 분류 표는 한 줄로 묶는다).
+    의 시그니처도 두 줄로 따로 적는다).
     본 test 는 9 leaf 모두를 단언한다.
     """
     expected_treasury_paths = {
