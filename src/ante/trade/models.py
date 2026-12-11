@@ -73,9 +73,12 @@ class TradeRecord:
     commission: float = 0.0
     """체결의 수수료. 기록하는 길은 가상 체결의 행뿐이다."""
     timestamp: datetime | None = None
+    """증권사 체결의 행은 체결을 적용한 시각, 가상 체결의 행은 가상 체결의 시각,
+    거부·실패·취소·정정의 행은 그 이벤트를 만든 시각, 대사 보정의 행은 보정을
+    기록한 시각."""
     order_id: str | None = None
     """내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. 거부·실패·대사 보정의 행은
-    None일 수 있다."""
+    None이다."""
     exchange: str = "KRX"
     account_id: str = ""
     currency: str = "KRW"
