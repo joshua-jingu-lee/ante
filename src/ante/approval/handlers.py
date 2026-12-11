@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ante.strategy.registry import StrategyRecord, StrategyRegistry
     from ante.trade.position import PositionHistory
     from ante.treasury.manager import TreasuryManager
+    from ante.treasury.treasury import Treasury
 
 
 _BOT_CREATE_CONFIG_KEYS = frozenset(
@@ -80,6 +81,11 @@ def _approval_bot_create_config(params: dict[str, Any]) -> Any:
         account_id=account_id,
         interval_seconds=interval_seconds,
     )
+
+
+def _treasury_of(s: ApprovalDeps, account_id: str) -> Treasury:
+    """계좌의 Treasury(없으면 KeyError)."""
+    return s.treasury_manager.get(account_id)
 
 
 async def _adopted_strategy_failures(
@@ -153,7 +159,7 @@ async def _exec_rule_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
 async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
     account_id = _approval_account_id(params, context="approval.budget_change.exec")
     parsed = parse_budget_change(params, check_current=False)
-    treasury = s.treasury_manager.get(account_id)
+    treasury = _treasury_of(s, account_id)
     await treasury.update_budget(parsed.bot_id, parsed.amount)
 
 
@@ -429,7 +435,7 @@ def _validate_budget_change(
     except InvalidAccountIdError as e:
         return [ValidationResult("fail", str(e), "system:treasury")]
     try:
-        treasury = s.treasury_manager.get(account_id)
+        treasury = _treasury_of(s, account_id)
     except KeyError:
         return [
             ValidationResult(

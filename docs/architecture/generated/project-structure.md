@@ -53,6 +53,7 @@ src/ante/
 │   ├── errors.py
 │   ├── handlers.py
 │   ├── models.py                     # ApprovalRequest, ApprovalStatus, ApprovalType
+│   ├── params.py
 │   └── service.py                    # ApprovalService — 결재 요청 관리 + 자동 실행
 ├── audit/
 │   ├── __init__.py
@@ -363,6 +364,8 @@ strategies/
 
 ```
 scripts/
+├── approval_params_reads_baseline.json
+├── check_approval_params_reads.py
 ├── check_comments.py
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check

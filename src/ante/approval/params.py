@@ -1,4 +1,4 @@
-"""결재 요청 매개변수의 유형별 모델과 그 parse 입구 (#3547)."""
+"""결재 요청 매개변수의 유형별 모델과 그 parse 입구."""
 
 from __future__ import annotations
 
