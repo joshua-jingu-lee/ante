@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib
 import importlib.util
@@ -102,7 +103,8 @@ _EXPECTED_HEADER = (
     "\n"
     "필드는 소스의 순서다. 타입과 기본값은 소스의 표기 그대로다. "
     "기본값이 —인 필드는 만들 때 넘겨야 한다. "
-    "`default_factory`는 만들 때마다 계산되며 호출의 꼴로 적는다. "
+    "`default_factory`는 이름이면 호출의 꼴로, 인자 없는 lambda이면 그 몸통으로 "
+    "적고, 어느 쪽이든 만들 때마다 새로 계산된다. "
     "설명은 필드 바로 다음 줄의 속성 독스트링이고, 없으면 칸이 빈다.\n"
 )
 
@@ -229,6 +231,9 @@ _BODY_ERRORS = {
     "empty_docstring": '    x: int = 1\n    """   """\n',
     "odd_backticks": '    x: int = 1\n    """`열린 백틱만 있다."""\n',
     "init_false_without_default": "    x: int = field(init=False)\n",
+    "fstring_docstring": '    x: int = 1\n    f"""설명 {x}"""\n',
+    "bytes_docstring": '    x: int = 1\n    b"""bytes"""\n',
+    "angle_bracket_docstring": '    x: int = 1\n    """값은 <b>굵다</b>."""\n',
 }
 
 
@@ -245,6 +250,22 @@ def test_body_errors(gen: ModuleType, case: str) -> None:
     )
     with pytest.raises(gen.UnsupportedValueError):
         gen.read_class(source, "src/sample.py", "Sample")
+
+
+@pytest.mark.parametrize(
+    ("doc", "expected"),
+    [
+        ("합\n    (`a`·`b`)을 더한 것.", "합(`a`·`b`)을 더한 것."),
+        ("앞(\n    뒤)", "앞(뒤)"),
+        ("설명은\n    한 칸으로", "설명은 한 칸으로"),
+        ("끝\n    , 쉼표", "끝, 쉼표"),
+        ("값 `<T>`는 코드 안이다.", "값 `<T>`는 코드 안이다."),
+    ],
+)
+def test_docstring_folding(gen: ModuleType, doc: str, expected: str) -> None:
+    source = _HEAD + f'\n\n@dataclass\nclass S:\n    x: int\n    """{doc}"""\n'
+    table = gen.read_class(source, "src/sample.py", "S")
+    assert table.rows[0].doc == expected
 
 
 def test_module_without_future_annotations_fails(gen: ModuleType) -> None:
@@ -318,6 +339,19 @@ def test_real_targets_match_runtime_fields(gen: ModuleType) -> None:
         runtime = dataclasses.fields(cls)
         assert [row.name for row in table.rows] == [f.name for f in runtime]
         assert [row.type for row in table.rows] == [f.type for f in runtime]
+        compared = 0
+        for row, f in zip(table.rows, runtime, strict=True):
+            if f.default is dataclasses.MISSING:
+                continue
+            try:
+                literal = ast.literal_eval(row.default)
+            except (ValueError, SyntaxError):
+                continue
+            if literal is not None and type(literal) not in (int, float, str, bool):
+                continue
+            assert repr(literal) == repr(f.default), (table.name, row.name)
+            compared += 1
+        assert compared >= 1, table.name
 
 
 def test_committed_document_is_current(gen: ModuleType) -> None:
