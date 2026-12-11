@@ -107,6 +107,7 @@ NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 
 
 세부 알림 정책 키(`notification.telegram_level`, `notification.on_fill`,
 `notification.fill_alert`, `notification.daily_report`)는 1.0 계약에 포함하지 않는다.
+체결 알림만 끄기, 일일 리포트만 켜기 같은 정책은 후속 스펙에서 별도 정의한다.
 
 `TELEGRAM_BOT_TOKEN` 또는 `TELEGRAM_CHAT_ID`가 없거나 빈 문자열이면 Telegram 어댑터를
 생성할 수 없으므로 NotificationService를 생성하지 않고 서버 부팅은 계속한다.
@@ -144,7 +145,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 ### 알림 트리거 전체 목록
 
-각 알림의 메시지 생성 책임은 해당 모듈에 있다.
+각 알림의 메시지 생성 책임은 해당 모듈에 있다. 아래는 전체 알림 목록과 담당 모듈의 매핑이다.
 
 | 트리거 | 담당 모듈 | 레벨 | category |
 |--------|----------|------|----------|
