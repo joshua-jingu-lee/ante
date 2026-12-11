@@ -35,7 +35,12 @@ from ante.broker.exceptions import (
     TokenRateLimitError,
 )
 from ante.broker.fill_scheduler import business_date_kst
-from ante.broker.kis_response import KISResponse, text_or_empty
+from ante.broker.kis_response import (
+    KISOrderOutput,
+    KISPage,
+    KISResponse,
+    KISTokenResponse,
+)
 from ante.broker.models import CommissionInfo
 from ante.core import clock
 from ante.core.time import default_order_history_range
@@ -528,8 +533,8 @@ class KISBaseAdapter(BrokerAdapter):
                 ):
                     payload = None
                 result: dict[str, Any] = payload if isinstance(payload, dict) else {}
-                token = result.get("access_token")
-                if not isinstance(token, str) or not token:
+                token = KISTokenResponse.from_payload(result).token
+                if token is None:
                     self._raise_token_error(response.status, result)
 
                 expires_at = clock.now(UTC) + timedelta(hours=24)
@@ -546,12 +551,7 @@ class KISBaseAdapter(BrokerAdapter):
 
     def _raise_token_error(self, status: int, body: dict[str, Any] | str) -> NoReturn:
         """토큰 발급 에러 raise — EGW00133 은 TokenRateLimitError (T3/T4)."""
-        code = ""
-        if isinstance(body, dict):
-            code = text_or_empty(body.get("msg_cd")) or text_or_empty(
-                body.get("error_code")
-            )
-
+        code = KISTokenResponse.from_payload(body).code
         if code == TOKEN_RATE_LIMIT_MSG_CODE:
             _raise_token_rate_limit(self.app_key)
         raise AuthenticationError(
@@ -793,14 +793,14 @@ class KISBaseAdapter(BrokerAdapter):
                 cont_header=cont_header,
                 cb_exempt_timeout=cb_exempt_timeout,
             )
-            page_rows = body.get(row_key) or []
-            rows.extend(page_rows)
+            page_body = KISPage.from_body(body, row_key)
+            rows.extend(page_body.rows)
 
             if tr_cont not in _TR_CONT_HAS_NEXT:
                 break
 
-            next_fk = str(body.get("ctx_area_fk100", "") or "").strip()
-            next_nk = str(body.get("ctx_area_nk100", "") or "").strip()
+            next_fk = page_body.next_fk
+            next_nk = page_body.next_nk
             if not next_fk and not next_nk:
                 logger.warning(
                     "KIS 연속조회 cursor 누락 [%s] tr_cont=%s page=%d "
@@ -1091,14 +1091,14 @@ class KISDomesticAdapter(KISBaseAdapter):
         order_data = self._build_order_data(symbol, side, quantity, order_type, price)
 
         result = await self._request("POST", url, tr_id, json_data=order_data)
-        output: Any = result.get("output")
-        broker_order_id = output.get("ODNO") if isinstance(output, dict) else None
-        if not (isinstance(broker_order_id, str) and broker_order_id):
+        order_output = KISOrderOutput.from_body(result)
+        broker_order_id = order_output.order_id
+        if broker_order_id is None:
             raise APIError(
                 f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}성공 응답의 주문 번호를 읽지 못했다",
                 error_code=ORDER_OUTCOME_UNKNOWN,
             )
-        self._cache_krx_fwdg_orgno(broker_order_id, output.get("KRX_FWDG_ORD_ORGNO"))
+        self._cache_krx_fwdg_orgno(broker_order_id, order_output.orgno)
         logger.info(
             "주문 접수: %s %s %s %.0f주 → %s",
             side,

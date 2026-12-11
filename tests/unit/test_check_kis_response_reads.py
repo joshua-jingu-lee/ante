@@ -147,9 +147,30 @@ class TestRepository:
         keys = [
             k for k in checker.measure(REPO_ROOT) if k.startswith("kis_response.py:")
         ]
-        assert keys == ["kis_response.py:KISResponse.from_payload"]
+        assert keys == [
+            "kis_response.py:KISApprovalResponse.from_payload",
+            "kis_response.py:KISOrderOutput.from_body",
+            "kis_response.py:KISPage.from_body",
+            "kis_response.py:KISResponse.from_payload",
+            "kis_response.py:KISTokenResponse.from_payload",
+        ]
 
     def test_handle_response_reads_no_dict(self) -> None:
         assert "kis.py:KISBaseAdapter._handle_response" not in checker.measure(
             REPO_ROOT
         )
+
+    def test_the_moved_functions_read_no_dict(self) -> None:
+        measured = checker.measure(REPO_ROOT)
+        for key in (
+            "kis.py:KISDomesticAdapter.place_order",
+            "kis.py:KISBaseAdapter._request_paginated",
+            "kis.py:KISBaseAdapter._issue_token",
+            "kis.py:KISBaseAdapter._raise_token_error",
+        ):
+            assert key not in measured
+
+    def test_the_approval_key_function_reads_no_dict(self) -> None:
+        path = REPO_ROOT / "src" / "ante" / "broker" / "kis_stream.py"
+        counts = checker.count_reads(path.read_text(encoding="utf-8"), path.name)
+        assert "kis_stream.py:KISStreamClient._get_approval_key" not in counts
