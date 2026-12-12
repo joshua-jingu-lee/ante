@@ -190,7 +190,7 @@ class TradeHistoryView(ABC):
 
 
 class Strategy(ABC):
-    """모든 전략의 기본 클래스."""
+    """모든 전략의 기본 클래스. ``on_step`` 만 반드시 구현하고 나머지는 선택이다."""
 
     meta: StrategyMeta
 
@@ -201,7 +201,7 @@ class Strategy(ABC):
         """봇 시작 시 1회 호출."""
 
     def on_stop(self) -> None:
-        """봇 중지 시 1회 호출."""
+        """봇 중지 시, 또는 정지 없이 버려질 때 인스턴스마다 많아야 1회 호출."""
 
     @abstractmethod
     async def on_step(self, context: dict[str, Any]) -> list[Signal]:
@@ -209,7 +209,10 @@ class Strategy(ABC):
         ...
 
     async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
-        """주문 체결 통보."""
+        """주문 체결 통보.
+
+        취소·만료를 통보받은 주문도 그 뒤에 관측된 체결로 불릴 수 있다.
+        """
         return []
 
     async def on_order_update(self, update: dict[str, Any]) -> None:
@@ -231,7 +234,10 @@ class Strategy(ABC):
         return {}
 
     def get_param_schema(self) -> dict[str, str]:
-        """파라미터 설명 반환. {파라미터명: 설명} 형식."""
+        """파라미터 설명 반환. {파라미터명: 설명} 형식.
+
+        ``ante strategy info`` 가 파라미터 설명으로 표시한다.
+        """
         return {}
 
     def get_rationale(self) -> str:

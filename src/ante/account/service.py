@@ -275,14 +275,13 @@ class AccountService:
             )
 
     async def create(self, account: Account) -> Account:
-        """계좌 생성. **cold-path 전용**.
-
-        Returns:
-            생성된 Account (created_at, updated_at 포함).
+        """계좌 생성. **cold-path 전용**. created_at·updated_at을 채운 Account 반환.
 
         Raises:
             AccountStructuralChangeRequiresStoppedServerError: 서버 실행 중
                 호출됨. 다른 어떤 검사보다 먼저 평가된다 (invariant S2).
+            AccountAlreadyExistsError: 같은 account_id가 있음(삭제 상태 포함).
+            InvalidBrokerTypeError: 모르는 broker_type, 또는 가상 전용 타입을 live로.
         """
         self._guard_cold_path_create()
 
@@ -778,7 +777,15 @@ class AccountService:
         return row is not None and row["status"] == AccountStatus.DELETED
 
     async def delete(self, account_id: str, deleted_by: str) -> None:
-        """소프트 딜리트 (status -> DELETED). cold-path 전용."""
+        """소프트 딜리트 (status -> DELETED). cold-path 전용.
+
+        ``AccountDeletedEvent`` 는 발행하지 않는다.
+
+        Raises:
+            AccountDeletedException: 이미 삭제된 계좌.
+            AccountHasActiveBotsError: 삭제되지 않은 봇이 남아 있음. ``bots`` 조회는
+                테이블이 없을 때만 0건으로 보고, 그 밖의 오류는 올려 삭제하지 않는다.
+        """
         if self._runtime_started:
             raise AccountStructuralChangeRequiresStoppedServerError(
                 "계좌 삭제는 cold-path 전용입니다. "
@@ -1041,7 +1048,8 @@ class AccountService:
         return broker
 
     async def create_default_test_account(self) -> Account:
-        """테스트 계좌 자동 생성. 이미 존재하면 기존 계좌 반환.
+        """테스트 계좌 자동 생성. 삭제되지 않은 계좌가 이미 있으면 그 계좌 반환.
+        같은 ID가 삭제 상태로만 남아 있으면 ``AccountAlreadyExistsError`` 를 올린다.
 
         bootstrap seed 경로이므로 ``validate_new_account_id`` 의 RESTRICTED
         거부( ``"test"`` )가 적용되지 않는 private helper

@@ -137,6 +137,7 @@ class DynamicConfigService:
 
     async def get(self, key: str, default: Any = _MISSING) -> Any:
         """동적 설정 값 조회. JSON 역직렬화하여 반환.
+        키가 없으면 ``default`` 를 주었을 때(``None`` 포함) 그 값, 아니면 ConfigError.
 
         Read 경계에서 ``_ensure_loaded_value_finite`` 가 legacy non-finite
         numeric row 를 ConfigError 로 격리한다.
@@ -220,7 +221,7 @@ class DynamicConfigService:
         )
 
     async def delete(self, key: str) -> bool:
-        """동적 설정 삭제. 삭제 성공 시 True 반환."""
+        """동적 설정 삭제. 삭제 성공 시 True, 키가 없으면 False 반환."""
         row = await self._db.fetch_one(
             "SELECT 1 FROM dynamic_config WHERE key = ?", (key,)
         )
@@ -230,7 +231,7 @@ class DynamicConfigService:
         return True
 
     async def get_all(self) -> list[dict[str, Any]]:
-        """전체 동적 설정 조회.
+        """전체 동적 설정 조회. 항목은 key·value·category·updated_at의 dict, key 순.
 
         Read 경계에서 ``_ensure_loaded_value_finite`` 가 legacy non-finite
         numeric row 를 ConfigError 로 격리한다.
