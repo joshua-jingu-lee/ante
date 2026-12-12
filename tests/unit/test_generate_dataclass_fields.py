@@ -332,6 +332,7 @@ def test_targets_are_a_module_tuple(gen: ModuleType) -> None:
         ("src/ante/account/models.py", "Account"),
         ("src/ante/bot/config.py", "BotConfig"),
         ("src/ante/strategy/registry.py", "StrategyRecord"),
+        ("src/ante/rule/base.py", "RuleContext"),
     )
 
 

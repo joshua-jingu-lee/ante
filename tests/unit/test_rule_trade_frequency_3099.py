@@ -1,7 +1,7 @@
 """거래 빈도 룰의 최근 체결 주문 수 (#3099).
 
 스펙: `docs/specs/rule-engine/06-rule-catalog.md` 「용어 산식」의 최근 체결 주문 수,
-`05-rule-context.md`의 ``metadata`` 행, `07-rule-engine-core.md` 「판정 입력 조회
+`05-rule-context.md`의 ``metadata``의 설명, `07-rule-engine-core.md` 「판정 입력 조회
 실패」·「시장가 매수 시세」 판정 순서. 실제 Database·FillApplier·OrderTracker·
 TradeRecorder·PerformanceTracker·TradeService·RuleEngine으로 돈다.
 """

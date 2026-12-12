@@ -1,7 +1,7 @@
 """매수 주문의 정정은 미실현 손실 룰을 빼고 평가한다 (#3117).
 
 스펙: `docs/specs/rule-engine/07-rule-engine-core.md`의 ``OrderModifyEvent`` 구독 줄,
-`05-rule-context.md`의 ``unrealized_pnl`` 행, `06-rule-catalog.md`의 매수 정정 문장.
+`05-rule-context.md`의 ``unrealized_pnl``의 설명, `06-rule-catalog.md`의 매수 정정 문장.
 
 실제 Database·FillApplier·PositionHistory·TradeService·Treasury 동기화(가상·실전)·
 OrderTracker·RuleEngine·APIGateway로 돈다. 브로커만 가짜다. 정정 이벤트는 ``Bot``처럼

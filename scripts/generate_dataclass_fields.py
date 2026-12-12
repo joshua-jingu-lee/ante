@@ -52,6 +52,7 @@ TARGETS: tuple[tuple[str, str], ...] = (
     ("src/ante/account/models.py", "Account"),
     ("src/ante/bot/config.py", "BotConfig"),
     ("src/ante/strategy/registry.py", "StrategyRecord"),
+    ("src/ante/rule/base.py", "RuleContext"),
 )
 
 NO_DEFAULT = "—"
