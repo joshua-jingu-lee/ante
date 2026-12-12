@@ -18,30 +18,7 @@
 
 ### 퍼블릭 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | `None` | 스키마 생성 + DB 복원(예산·주문별 잔여 예약) + EventBus 구독 |
-| `set_account_balance` | balance: float | `None` | 계좌 잔고 설정. 미할당 자금을 거래 모드의 산식으로 재계산([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092)) |
-| `get_available` | bot_id: str | float | 봇의 가용 예산 조회 |
-| `get_budget` | bot_id: str | BotBudget \| None | 봇의 예산 상태 조회 |
-| `get_budget_sync` | bot_id: str | BotBudget \| None | 봇의 예산 상태 동기 조회 (인메모리). PortfolioView용 |
-| `allocate` | bot_id: str, amount: float | bool | 봇에 예산 할당 (미할당 자금에서 차감) |
-| `deallocate` | bot_id: str, amount: float | bool | 봇에서 예산 회수 (가용 예산 범위 내) |
-| `reserve_for_order` | bot_id: str, order_id: str, amount: float | bool | 주문 제출 시 자금 예약 |
-| `release_reservation` | bot_id: str, order_id: str | `None` | 주문 취소/실패 시 예약 해제 |
-| `get_reservations` | bot_id: str | dict[str, float] | 봇의 미체결 예약 내역 조회 (`{order_id: amount}`) |
-| `list_budgets` | — | list[BotBudget] | 모든 봇의 예산 상태 목록 조회 |
-| `set_bot_status_checker` | checker: Callable[[str], str] | None | 봇 상태 조회 콜백 주입. deallocate 시 봇 정지 상태 검증에 사용 |
-| `get_summary` | — | dict | 자금 현황 요약 (아래 상세 참조) |
-| `sync_balance` | balance_data: dict[str, float] | `None` | 브로커 잔고 데이터로 Treasury 상태 동기화. 실전은 계좌 잔고를 `cash_d2`(D+2 예수금)로 읽고, 없거나 0이면 미할당을 유지한다([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092)) |
-| `start_sync` | broker: BrokerAdapter \| None, position_history: PositionHistory, interval_seconds=300, trading_mode="live", price_resolver=None | `None` | 자산 평가 주기적 동기화 시작. Live는 브로커 기반, Virtual은 Trade DB 기반. 받은 `interval_seconds`를 동기화 시세의 낡음 판정에 쓰도록 보관한다 |
-| `get_synced_price` | symbol: str | tuple[float \| None, str \| None] | 잔고 동기화가 받은 그 종목의 현재가를 동기 조회(인메모리). 신선하면 `(현재가, None)`, 아니면 `(None, 상세)`다. 상세는 `SYNCED_PRICE_MISSING`(`"no synced price"`) 또는 `SYNCED_PRICE_STALE`(`"synced price stale"`)이다 |
-| `get_last_sync_coverage` | — | tuple[datetime, frozenset[str]] \| None | 이 프로세스에서 마지막으로 성공한 잔고 동기화의 진입 벽시계 시각(`clock.now(UTC)`)과 그 동기화가 다룬 종목을 동기 조회(인메모리). 성공한 동기화가 없거나, 그 진입에서 `2 × interval_seconds`가 지났거나, 보관한 주기가 불량이면 `None`이다 |
-| `stop_sync` | — | `None` | 잔고 동기화 중지 |
-| `update_commission_rates` | buy_commission_rate: float, sell_commission_rate: float | `None` | 수수료율 재주입. 1.0 런타임 DynamicConfig 경로가 아니며, Account cold-path 재초기화/테스트 보조 경로에서만 사용 |
-| `release_budget` | bot_id: str | float | 봇 예산 전액 환수. 반환값은 그 봇의 `allocated`. 미할당에 더하는 금액은 거래 모드에 따른다(03 「미할당의 산식」) |
-| `update_budget` | bot_id: str, target_amount: float | `None` | 봇 예산 변경. 증가분은 미할당에서 차감, 감소분은 미할당으로 환수 |
-| `set_account_info` | account_number: str, is_demo_trading: bool | `None` | KIS 계좌 메타 정보 설정 (계좌번호, 모의투자 여부) |
+공개 메서드: `src/ante/treasury/treasury.py`의 `Treasury`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 `set_account_balance(balance)` 입력 invariant: balance는 finite이며 `>=0`. CLI `ante treasury set-balance`도 같은 invariant를 검증한다.
 

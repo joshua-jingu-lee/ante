@@ -14,24 +14,7 @@
 | `validators` | dict[str, Callable] | 유형별 사전 검증 핸들러. `fail` 시 요청 생성 차단, `warn` 시 reviews에 경고 첨부 |
 | `auto_approve_evaluator` | AutoApproveEvaluator \| None | 전결 규칙 평가기. `bot_create` 자동승인은 Account resolver로 조회한 `Account.trading_mode == "virtual"`일 때만 허용 |
 
-**메서드:**
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | None | 스키마 생성 |
-| `create` | type, requester, title, body, params, reference_id, expires_at | ApprovalRequest | 요청 생성 + ApprovalCreatedEvent 발행 |
-| `add_review` | id, reviewer, result, detail | ApprovalRequest | 검토 의견 추가 (시스템 모듈 또는 외부 Agent) |
-| `approve` | id, resolved_by | ApprovalRequest | 승인 처리 + 자동 실행 |
-| `reject` | id, resolved_by, reject_reason | ApprovalRequest | 거절 처리 |
-| `cancel` | id, requester | ApprovalRequest | 요청자 철회 (pending/on_hold → cancelled). 본인 요청만 철회 가능 |
-| `hold` | id | ApprovalRequest | 보류 전환 |
-| `resume` | id | ApprovalRequest | 보류 해제 → pending |
-| `reopen` | id, requester, body, params | ApprovalRequest | 거절된 요청을 수정하여 재상신 (rejected → pending). body와 params를 갱신할 수 있다. 본인 요청만 reopen 가능. 사전 검증(validator)을 재실행한다 |
-| `get` | id | ApprovalRequest \| None | 단건 조회 |
-| `list` | status, type, search, limit, offset | list[ApprovalRequest] | 필터 조회. `search`: title/requester LIKE 키워드 검색 |
-| `expire_stale` | — | int | 만료 기한이 지난 요청 일괄 expired 처리. 처리 건수 반환 |
-| `list_invalid_type_requests` | status (optional) | list[ApprovalRequest] | `ApprovalType` enum SSOT 외 `type` 을 가진 legacy row 조회 (#1472 SPLIT-D). 정상 type row 는 결과에서 자동 제외 |
-| `cancel_invalid_type_request` | id, resolved_by, suppress_notification=True, detail | ApprovalRequest | administrative cancellation. 정상 type row 와 종결 상태 row 는 거부. history 에 `cancelled_invalid_type` 액션 기록 (#1472 SPLIT-D) |
+공개 메서드: `src/ante/approval/service.py`의 `ApprovalService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### 전결 평가
 
