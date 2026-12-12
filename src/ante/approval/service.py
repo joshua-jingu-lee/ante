@@ -738,7 +738,7 @@ class ApprovalService:
         limit: int = 20,
         offset: int = 0,
     ) -> list[ApprovalRequest]:
-        """필터 조회."""
+        """필터 조회. ``search`` 는 title·requester의 부분 일치(LIKE)."""
         conditions: list[str] = []
         params: list[object] = []
 

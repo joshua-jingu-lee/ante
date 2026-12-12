@@ -279,7 +279,12 @@ class MemberService:
     async def update_emoji(
         self, member_id: str, emoji: str, updated_by: str = ""
     ) -> Member:
-        """멤버 emoji 변경."""
+        """멤버 emoji 변경.
+
+        Raises:
+            MemberInvalidEmojiError: 빈 문자열이 아니고 단일 이모지도 아님.
+            ValueError: 다른 멤버가 같은 emoji를 쓰는 중.
+        """
         member = await self._get_or_raise(member_id)
         self._validate_emoji_format(emoji)
         await self._validate_emoji_unique(emoji, exclude_member_id=member_id)
@@ -483,7 +488,10 @@ class MemberService:
         return member, token
 
     async def authenticate(self, token: str) -> Member:
-        """토큰으로 멤버 인증."""
+        """토큰으로 멤버 인증.
+
+        토큰 접두어(``ante_hk_``·``ante_ak_``)가 멤버 타입과 맞아야 한다.
+        """
         return await self._auth_service.authenticate(token)
 
     async def authenticate_password(self, member_id: str, password: str) -> Member:
