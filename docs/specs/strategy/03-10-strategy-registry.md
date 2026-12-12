@@ -45,21 +45,7 @@ REGISTERED ──결재 승인──▷ ADOPTED ──폐기──▷ ARCHIVED
 
 #### StrategyRecord 필드
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `strategy_id` | `str` | — | 고유 ID (`{name}_v{version}`) |
-| `name` | `str` | — | 전략 이름 |
-| `version` | `str` | — | 버전 |
-| `filepath` | `str` | — | 로드하는 전략 파일 경로(관리 사본) |
-| `status` | `StrategyStatus` | — | 상태 |
-| `registered_at` | `datetime` | — | 등록 시각 |
-| `description` | `str` | `""` | 설명 |
-| `author_name` | `str` | `"agent"` | 작성자 표시 이름 |
-| `author_id` | `str` | `"agent"` | 작성자 ID |
-| `validation_warnings` | `list[str]` | `[]` | 검증 경고 목록 |
-| `rationale` | `str` | `""` | 투자 논거. Agent가 전략 제출 시 작성 |
-| `risks` | `str` | `""` | 주요 리스크. Agent가 전략 제출 시 작성 |
-| `source_filepath` | `str` | `""` | 제출 때 받은 원본 경로. 이행 전의 행은 `""` |
+필드: [`StrategyRecord`](../../architecture/generated/dataclass-fields.md#strategyrecord) (코드에서 생성된다).
 
 **근거**:
 - `strategy_id`는 `{name}_v{version}` 형식 — 동일 전략의 다른 버전 공존 가능
