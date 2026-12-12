@@ -40,29 +40,9 @@
 
 ### 필드 설명
 
-| 필드 | 필수 | 기본값 | 수정 | 설명 |
-|------|------|--------|:----:|------|
-| **식별** | | | | |
-| `account_id` | O | — | 불가 | 고유 식별자 (영문+숫자+하이픈, 3–30자). 형식·정책 SSOT는 [14-account-id-contract.md](14-account-id-contract.md) |
-| `name` | O | — | 가능 | 사용자에게 표시되는 이름 |
-| **시장** | | | | |
-| `exchange` | O | — | 불가 | 대상 거래소 코드 (KRX, NYSE, NASDAQ, TEST) |
-| `currency` | O | — | 불가 | 거래 통화 (ISO 4217) |
-| `timezone` | - | `"Asia/Seoul"` | 가능 | 거래소 현지 시간대 (IANA) |
-| `trading_hours_start` | - | `"09:00"` | 가능 | 거래 시작 시각 (현지 시간, HH:MM) |
-| `trading_hours_end` | - | `"15:30"` | 가능 | 거래 종료 시각 (현지 시간, HH:MM) |
-| **거래 모드** | | | | |
-| `trading_mode` | - | `VIRTUAL` | 불가 | 거래 모드 (VIRTUAL / LIVE) |
-| **브로커** | | | | |
-| `broker_type` | O | — | 불가 | 브로커 어댑터 유형 |
-| `credentials` | - | `{}` | cold-path | 브로커 인증 정보 (암호화 저장) |
-| `broker_config` | - | `{}` | cold-path | 브로커 동작 설정 (예: KIS `is_paper`) |
-| **비용** | | | | |
-| `buy_commission_rate` | - | `0` | cold-path | 매수 수수료율 |
-| `sell_commission_rate` | - | `0` | cold-path | 매도 수수료율 (세금 포함) |
-| `market_order_reserve_buffer_rate` | - | BrokerPreset 기본값 | cold-path | 시장가 매수 reserve buffer 비율 (#1333). Treasury 가 시장가 매수 reserve 산정 시 보수적으로 잠가둘 추가 비율. `broker_config` 가 아니라 Account 소속 reserve policy 다. |
-| **상태** | | | | |
-| `status` | - | `ACTIVE` | 상태 전이 | 계좌 상태 (ACTIVE / SUSPENDED / DELETED) |
+필드: [`Account`](../../architecture/generated/dataclass-fields.md#account) (코드에서 생성된다).
+
+`update()`로 고칠 수 있는 필드는 `name`·`timezone`·`trading_hours_start`·`trading_hours_end`와 `cold-path` 필드 `credentials`·`broker_config`·`buy_commission_rate`·`sell_commission_rate`·`market_order_reserve_buffer_rate`이고, 그 밖의 필드는 거부한다. `status`는 상태 전이(`suspend`·`activate`·`delete`)로 바뀐다.
 
 `cold-path` 필드는 수정 가능하지만 서버 정지 상태에서만 변경한다. 서버 실행 중에는
 `AccountStructuralChangeRequiresStoppedServerError`로 차단한다.
@@ -84,7 +64,7 @@
 > mutable-only 필드(`name`/`timezone`/`trading_hours_start`/`trading_hours_end`)는
 > 런타임 허용이며 409가 아니다. 1.0 preset은 `KRX`,`TEST`만 제공한다
 > (canonical-known 5종과 별개). 표면별 정렬은 #1578에서 다룬다.
-> 참고: 이 문서의 `exchange` 설명/표에 남아 있는 `{KRX, NYSE, NASDAQ, TEST}` 나열은
+> 참고: 이 문서의 `exchange` 설명에 남아 있는 `{KRX, NYSE, NASDAQ, TEST}` 나열은
 > canonical-known 5종(`{KRX, NYSE, NASDAQ, AMEX, TEST}`) 대비 **`AMEX` 누락 drift**다.
 > 이 이슈(#1575)는 normative 값 집합을 재작성하지 않으며, account schema/서비스 검증의
 > canonical 정렬(`AMEX` 포함 여부 포함)은 #1578에서 수행한다.
