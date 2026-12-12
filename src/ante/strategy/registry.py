@@ -98,9 +98,13 @@ class StrategyRecord:
     """Registry에 저장되는 전략 레코드."""
 
     strategy_id: str
+    """`{name}_v{version}` 꼴의 고유 ID. 등록 때 메타데이터의 이름과 버전으로
+    만든다."""
     name: str
     version: str
     filepath: str
+    """로드하는 전략 파일의 경로. 등록 때 만든 관리 사본의 경로이고, 이행 전의
+    행은 원본 경로다."""
     status: StrategyStatus
     registered_at: datetime
     description: str = ""
@@ -108,8 +112,12 @@ class StrategyRecord:
     author_id: str = "agent"
     validation_warnings: list[str] = field(default_factory=list)
     rationale: str = ""
+    """투자 논거. 전략을 등록할 때 받는다."""
     risks: list[str] = field(default_factory=list)
+    """주요 리스크의 목록. 전략을 등록할 때 받고, DB에는 JSON 배열의 문자열로
+    저장한다."""
     source_filepath: str = ""
+    """제출 때 받은 원본 경로. 이행 전의 행은 `""`."""
 
 
 class StrategyRegistry:
