@@ -1,7 +1,7 @@
 """봇의 미실현 손익을 모든 보유 종목의 동기화 시세로 평가한다 (#3102).
 
 스펙: `docs/specs/rule-engine/07-rule-engine-core.md` 「보유 종목 시세 (#3102)」,
-`05-rule-context.md`의 ``unrealized_pnl`` 행, `06-rule-catalog.md` 미실현 손실률,
+`05-rule-context.md`의 ``unrealized_pnl``의 설명, `06-rule-catalog.md` 미실현 손실률,
 `treasury/04-treasury-interface.md` 「성공한 동기화의 범위 (#3102)」.
 
 실제 Database·FillApplier·PositionHistory·TradeService·Treasury 동기화·RuleEngine으로
