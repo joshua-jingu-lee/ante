@@ -52,18 +52,9 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 > 소스: `src/ante/bot/config.py`
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `bot_id` | `str` | (필수) | 고유 ID. 새로 만들 때만 형식을 검사한다(아래 `create_bot` 항목) |
-| `strategy_id` | `str` | (필수) | 등록된 전략 ID (또는 파일 경로) |
-| `account_id` | `str` | (필수) | 소속 계좌 ID. **생성 후 불변** — `update_bot`으로 변경할 수 없다(아래 `update_bot` 항목 참조) |
-| `name` | `str` | `""` | 봇 표시 이름 |
-| `interval_seconds` | `int` | `60` | `on_step()` 호출 주기 (초) |
-| `auto_restart` | `bool` | `True` | 에러 시 자동 재시작 여부 |
-| `max_restart_attempts` | `int` | `3` | 최대 재시작 시도 횟수 |
-| `restart_cooldown_seconds` | `int` | `60` | 재시작 쿨다운 (초) |
-| `step_timeout_seconds` | `int` | `30` | `on_step()` 호출 타임아웃 (초). 초과 시 경고 로그 기록 |
-| `max_signals_per_step` | `int` | `50` | 한 스텝에서 허용하는 최대 시그널 수. 실행 중에 초과하면 그 스텝의 시그널을 모두 거부하고 BotErrorEvent 발행. 이때 수집한 대기 액션 가운데 취소는 스텝 결과 이벤트보다 먼저 발행하고, 정정은 발행하지 않고 버린다(버린 건수는 경고 로그). 취소·정정은 시그널의 수에 들지 않는다. 봇이 정지 중·정지 완료이거나 옛 세대의 루프면 경고 로그만 남기고 대기 액션을 수집하지 않는다(「정지 뒤의 주문」). 연속 `max_consecutive_failures`회 초과 시 봇 중지 |
+필드: [`BotConfig`](../../architecture/generated/dataclass-fields.md#botconfig) (코드에서 생성된다).
+
+**스텝당 시그널 수 상한**: 실행 중에 `max_signals_per_step`을 초과하면 그 스텝의 시그널을 모두 거부하고 BotErrorEvent 발행. 이때 수집한 대기 액션 가운데 취소는 스텝 결과 이벤트보다 먼저 발행하고, 정정은 발행하지 않고 버린다(버린 건수는 경고 로그). 취소·정정은 시그널의 수에 들지 않는다. 봇이 정지 중·정지 완료이거나 옛 세대의 루프면 경고 로그만 남기고 대기 액션을 수집하지 않는다(「정지 뒤의 주문」). 연속 `max_consecutive_failures`회 초과 시 봇 중지
 
 **제거된 필드**:
 - `bot_type`: Bot은 trading_mode를 직접 알지 못한다. Account의 `trading_mode`(LIVE/VIRTUAL)에 따라 ContextFactory가 실행 경로를 결정한다.
@@ -100,7 +91,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - 이로써 전략 코드가 EventBus에 의존하지 않음
 
 3. **OrderAction → EventBus 이벤트 변환 (`_publish_actions`)**
-   - `_run_loop()`에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 BotConfig 표). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
+   - `_run_loop()`에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 「스텝당 시그널 수 상한」). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
    - `action == "cancel"` → `OrderCancelEvent`, `action == "modify"` → `OrderModifyEvent`로 변환하여 발행
    - **modify v1=price-only (#2391)**: Bot은 `OrderModifyEvent`를 발행만 하며(`action.quantity or 0.0`로 수량을 접음 — `0.0`=price-only 미지정), broker-level 정정 v1은 `open` 주문의 가격 정정(수량 불변)을 지원한다. 룰/Gateway fail-closed 통과 시 `OrderModifyExecutedEvent` → Bot이 `on_order_update` status=`modified`로 전략에 통보한다. 고급 케이스(수량변경 등)는 fail-closed 거부되므로 그 경우 `cancel` 후 재주문으로 대체한다(후속 #2393).
 
@@ -125,7 +116,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 | `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
 | `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출. RUNNING이거나 STOPPING이면 `BotStateConflict`(IPC `BOT_STATE_CONFLICT`) — 정지가 끝난 뒤의 시작은 받는다(「정지 중의 시작」). 등록·RUNNING·끝나지 않은 삭제의 검사를 지난 뒤 `bot.start()` 앞에서 봇의 계좌가 정지면 `AccountSuspendedError`(IPC `ACCOUNT_SUSPENDED`) — 봇의 상태는 바뀌지 않고 `BotStartedEvent`가 나가지 않는다 |
 | `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
-| `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. BotConfig는 frozen dataclass이므로 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
+| `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
 
 **`account_id` 불변 정책 (#2282)**: 봇의 `account_id`는 생성 후 변경할 수 없다. treasury 예산은 옛 account 아래에 할당되고, broker credential도 옛 account에 바인딩되며, 포지션 격리도 account-bound이므로, `account_id`를 변경하면 이 자원들이 새 account로 재배치되지 않아 불일치가 발생한다. 단일 사용자 홈서버에서 복잡한 re-isolation(예산 이전·credential 재바인딩·포지션 마이그레이션)을 구현하는 대신, `account_id`를 `update_bot`의 불변 필드로 제약한다(YAGNI 안전 기본). 변경이 필요하면 봇을 삭제한 뒤 **새 `bot_id`로** 다시 만든다. 이는 Account의 불변 필드(`exchange`/`currency`/`trading_mode`/`broker_type`, `AccountImmutableFieldError`) 정책과 정합한다([account/04-account-service.md](../account/04-account-service.md) 참조). `_save_bot_config`의 UPSERT가 `account_id` 컬럼을 갱신하는 것(#2274, create/load 경로 persistence 일관성)은 그대로 유지되며, 제약은 `update_bot` ingress에서만 적용된다.
 | `delete_bot` | `bot_id: str, handle_positions: str = "keep"` | `None` | 봇 삭제. 실행 중이면 먼저 중지. CREATED·STOPPED·ERROR면 스탑 주문을 만료시키고 남은 미체결 주문을 취소한다(청산보다 먼저). STOPPING이면 정지가 끝나기를 최대 10초 기다린 뒤 같은 정리를 한다 — 10초를 넘기면 경고 로그를 남기고 정리한다(「정지 중의 시작」, #2599). `handle_positions="liquidate"` 시 TradeService를 통해 보유 종목 시장가 매도 주문 발행 후 삭제 진행. `"keep"`(기본)은 포지션 유지한 채 봇만 삭제. 이벤트 구독 해제 + VIRTUAL 계좌 봇의 VirtualExecutor 해제 + 시그널 키 폐기 + DB 레코드 삭제. `remove_bot`은 동일 기능의 별칭(alias). 같은 봇의 삭제가 진행 중이면(첫째 삭제가 끝날 때까지 — 성공·예외·취소 모두) 둘째 삭제는 아무것도 하지 않고 거부된다 — `handle_positions` 검증을 지난 요청은 `BOT_NOT_FOUND`로(#3290). DB 레코드 삭제는 상태 변경·목록 제거보다 먼저다. 이벤트 구독 해제에 들어선 뒤 예외로 끝난 삭제(구독 해제·VirtualExecutor 해제·시그널 키 폐기·스냅샷 정리·예산 환수·DB 레코드 삭제 중 하나)는 봇을 목록에 남기고, 그 봇을 다시 띄우지 않는다 — `start_bot`·`resume_bot`·`assign_strategy`의 재시작은 `BotStateConflict`로 거부되고(IPC `bot.start`의 응답은 `BOT_STATE_CONFLICT`, 결재로 들어온 재개·전략 배정은 결재의 실행 실패로 남는다), 예약된 자동 재시작은 깨어나도 시작하지 않는다. 그 봇의 정지·시그널 키 재발급·설정 수정·전략 교체는 이 규칙 전과 같으며, 삭제는 다시 받는다 — 그 삭제가 끝나면 이 거부도 사라지고, 또 실패하면 그대로 남는다. 이 거부가 걸려 있지 않은 봇의 삭제가 그 앞(정지·주문 취소·청산)에서 끝나면 시작·재개·예약된 자동 재시작이 그대로다. 알려진 한계: 이 거부는 메모리에만 있어, DB 레코드 삭제 전에 끝난 삭제 뒤 서버를 다시 띄워 부팅 복원이 그 봇을 되살리면, 멈춘 단계에 따라 예산·시그널 키의 일부 또는 전부가 정리된 채 `created`로 돌아오고(자동 시작 없음) 시작이 받아들여진다 — 다시 삭제할 수 있다(#2701) |
