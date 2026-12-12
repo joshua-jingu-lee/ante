@@ -14,27 +14,7 @@ MemberService는 내부적으로 책임을 분리하여 `AuthService`(인증), `
 | `eventbus` | EventBus | (필수) | 이벤트 발행용 |
 | `token_ttl_days` | int | 90 | 토큰 만료 기간 (일). 등록·재발급 시 적용 |
 
-**메서드:**
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | None | 스키마 생성 |
-| `bootstrap_master` | member_id, password, name, emoji | tuple[Member, str, str] | master 생성 + (token, recovery_key) 반환. 최초 1회만. 이미 존재 시 에러. CLI에서는 `ante init`이 내부 호출 |
-| `register` | member_id, type, role, org, name, scopes, registered_by, emoji | tuple[Member, str] | 멤버 등록 + 토큰 반환. **권한: master-only** (`_assert_master` 강제) |
-| `authenticate` | token | Member | 토큰으로 멤버 식별. 타입 접두어 검증 포함 |
-| `authenticate_password` | member_id, password | Member | 패스워드 인증 (human 복구/maintenance) |
-| `get` | member_id | Member ∣ None | 단건 조회 |
-| `list` | type, org, status, limit, offset | list[Member] | 필터 조회 |
-| `suspend` | member_id, suspended_by | Member | 일시 정지. master는 정지 불가. **권한: master-only** (`_assert_master` 강제) |
-| `reactivate` | member_id, reactivated_by | Member | 재활성화. **권한: master-only** (`_assert_master` 강제) |
-| `revoke` | member_id, revoked_by | Member | 영구 폐기. 토큰 해시 삭제. master는 폐기 불가. **권한: master-only** (`_assert_master` 강제) |
-| `rotate_token` | member_id, rotated_by | tuple[Member, str] | 토큰 재발급 (기존 토큰 즉시 무효화). **권한: master-only** (`_assert_master` 강제) |
-| `change_password` | member_id, old_password, new_password | None | 패스워드 변경 (human만). 호출자 인자가 없다 — 본인의 현재 패스워드 확인이 인증 수단이고 `_assert_master`를 거치지 않는다. CLI·IPC 진입점은 없다 |
-| `reset_password` | member_id, recovery_key, new_password | None | recovery key로 패스워드 리셋 (human만). 인증 수단이 recovery key 자체이므로 `_assert_master`를 우회한다(공개 명령 allowlist) |
-| `regenerate_recovery_key` | member_id, password | str | 복구 키 재발급. 현재 패스워드 확인 필수. 인증 수단이 현재 패스워드 자체이므로 `_assert_master`를 우회한다(공개 명령 allowlist) |
-| `update_emoji` | member_id, emoji, updated_by | Member | 멤버 이모지 변경. 단일 이모지 검증 + 중복 체크 |
-| `update_scopes` | member_id, scopes, updated_by | Member | 권한 범위 변경. **권한: master-only** (`_assert_master` 강제) |
-| `update_last_active` | member_id | None | 마지막 활동 시각 갱신 |
+공개 메서드: `src/ante/member/service.py`의 `MemberService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### 런타임 경계
 

@@ -56,7 +56,7 @@ PositionHistory(account_id의 미청산 포지션)
 
 ### 기본 계약 위치
 
-`start_sync`의 퍼블릭 계약은 [04-treasury-interface.md](04-treasury-interface.md)에 둔다.
+`start_sync`의 퍼블릭 계약은 `src/ante/treasury/treasury.py`의 `Treasury.start_sync` 독스트링과 [04 「자산 평가 동기화 계약」](04-treasury-interface.md#자산-평가-동기화-계약)에 둔다.
 이 문서는 더 이상 별도 변경안이 아니며, 기본 인터페이스에 반영된 설계 배경이다.
 
 | 메서드 | 파라미터 | 반환값 | 설명 |

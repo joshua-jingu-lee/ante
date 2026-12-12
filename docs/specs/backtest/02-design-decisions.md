@@ -216,18 +216,6 @@ strategy.on_stop()
 
 백테스트 모드 전용 StrategyContext. 라이브 StrategyContext와 동일한 인터페이스를 제공하되, BacktestDataProvider와 BacktestExecutor의 포지션/잔고를 주입한다.
 
-| 메서드 | 설명 |
-|--------|------|
-| `get_ohlcv(symbol, timeframe, limit) → Any` | OHLCV 데이터 조회 (BacktestDataProvider 위임) |
-| `get_current_price(symbol) → float` | 현재가 조회 |
-| `get_indicator(symbol, indicator, params) → Any` | 기술 지표 데이터 조회 |
-| `get_positions() → dict[str, Any]` | 현재 보유 포지션 |
-| `get_balance() → dict[str, float]` | 가용 자금 현황 |
-| `get_open_orders() → list[dict]` | 미체결 주문 (백테스트에서는 항상 빈 리스트) |
-| `cancel_order(order_id, reason) → None` | 주문 취소 (백테스트에서는 무시) |
-| `modify_order(order_id, quantity, price, reason) → None` | 주문 정정 (백테스트에서는 noop). 라이브는 **v1=price-only 지원(#2391)** — `open` 주문 가격 정정 시 Gateway가 broker 위임 후 `modified` 통보. 수량 변경·예산증가 buy·부분체결/터미널 등은 fail-closed 거부(고급=#2393) |
-| `load_file(path) → bytes` | 전략 전용 파일 읽기 (바이너리). 라이브와 동일하게 `strategies/` 하위만 허용하고 절대경로/탈출/symlink escape는 `StrategyFileAccessError`로 거부 |
-| `load_text(path, encoding="utf-8") → str` | 전략 전용 파일 읽기 (텍스트). `load_file` 위임 후 디코딩 |
-| `log(message, level) → None` | 전략 로그 출력 |
+공개 메서드: `src/ante/backtest/context.py`의 `BacktestStrategyContext`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
