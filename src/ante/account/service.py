@@ -779,7 +779,8 @@ class AccountService:
     async def delete(self, account_id: str, deleted_by: str) -> None:
         """소프트 딜리트 (status -> DELETED). cold-path 전용.
 
-        ``AccountDeletedEvent`` 는 발행하지 않는다.
+        삭제 직전 상태가 SUSPENDED가 아니면 ``AccountSuspendedEvent``
+        (reason ``"Account deletion"``)를 발행한다. 삭제 전용 이벤트는 없다.
 
         Raises:
             AccountDeletedException: 이미 삭제된 계좌.
