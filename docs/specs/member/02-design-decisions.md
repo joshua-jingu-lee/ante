@@ -85,8 +85,8 @@ scope 문자열의 의미와 판정 규칙은 이 문서를 따른다.
 > middleware/factory는 scope를 검사하지 않으며 dependency/decorator는 인증된 principal을
 > 전제로 한다.
 
-필요 scope의 연결표는 각 표면의 계약 문서에 둘 수 있다. 예를 들어 CLI command별
-required scope는 `docs/specs/cli/03-commands.md`에 둔다. 단, `bot:admin`이나
+필요 scope의 연결표는 각 표면의 계약 문서에 둘 수 있다. CLI의 연결표는
+`guide/cli.md`의 scope 열이다. 단, `bot:admin`이나
 `backtest:run` 같은 scope 문자열의 의미와 human/agent 판정 규칙은 Member 문서가
 소유한다.
 
