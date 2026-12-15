@@ -132,7 +132,7 @@ DataStore와 DataFeed는 "저장 인프라"와 "수집 파이프라인"으로 �
 
 ## 통신 방식
 
-- **EventBus (1:N broadcast)**: 주문 흐름, 시스템 이벤트, 알림 등 1:N 성격의 통신. 이벤트 타입 목록은 [specs/eventbus/eventbus.md](../specs/eventbus/eventbus.md) 참조.
+- **EventBus (1:N broadcast)**: 주문 흐름, 시스템 이벤트, 알림 등 1:N 성격의 통신. 이벤트 타입 목록은 [이벤트 카탈로그](generated/event-catalog.md) 참조.
 - **직접 호출 (1:1 request-response)**: 데이터 조회, 자금 확인, 설정 읽기 등 요청-응답 성격의 호출. 각 모듈 스펙 참조.
 
 ## 주문 처리 흐름
