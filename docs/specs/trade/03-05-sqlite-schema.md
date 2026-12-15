@@ -9,7 +9,7 @@
 - `trades`: 개별 거래 기록
 - `trades.account_id`: fallback default 없음
 - `trades.side`: 'buy' | 'sell'
-- `trades.status`: `TradeStatus` 값([03-01-trade-record.md](03-01-trade-record.md)의 상태 표)
+- `trades.status`: `TradeStatus` 값(`src/ante/trade/models.py`의 `TradeStatus`)
 - `trades.order_id`: 내부 주문 ID
 
 `trades.account_id`는 fresh schema에서 필수값이며 `DEFAULT 'default'` 같은

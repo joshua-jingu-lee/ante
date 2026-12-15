@@ -150,7 +150,7 @@ external_*      = 0
 2. 이어서 계좌 대표 매수가능액 산출을 위해 `BrokerAdapter.get_buyable(대표 종목, 시장가)`를 **cycle당 1회만** 호출하고, 그 `order_buyable_amount`를 `self._purchasable_amount`에 **단일 주입**한다(`BalanceSyncedEvent` 발행 전). 종목별 N회 조회·종목별 수량 소비는 하지 않는다(모의 rate-limit 안전; 시장가 probe의 수량 필드는 계좌수준 의미 없음).
 3. `get_positions()` 등 나머지 동기화 단계는 기존과 동일하다.
 
-Virtual 모드(`_do_sync_virtual`)는 브로커 호출이 없으므로 `purchasable_amount`는 직전 동기화 값/0을 유지한다(get_buyable 미호출). 본 규약은 **구현 #2384 merge 후 실행 가능**하다.
+Virtual 모드(`_do_sync_virtual`)는 브로커 호출이 없으므로 `purchasable_amount`는 직전 동기화 값/0을 유지한다(get_buyable 미호출).
 
 ### 프로퍼티
 
@@ -163,28 +163,4 @@ Virtual 모드(`_do_sync_virtual`)는 브로커 호출이 없으므로 `purchasa
 
 ### get_summary() 반환값
 
-| 키 | 설명 |
-|----|------|
-| `currency` | 통화 단위 (예: "KRW", "USD") |
-| `account_balance` | 계좌 예수금. 실전은 D+2 예수금 기준(위 프로퍼티와 같은 값) |
-| `purchasable_amount` | 매수 가능 금액 — KIS `inquire-psbl-order`의 `nrcvb_buy_amt`(미수 미사용 매수가능금액, 보수값) 기준. Live 동기화 시 `BrokerAdapter.get_buyable(대표 종목, 시장가)`로 산출하며, `inquire-balance`의 `psbl_sbst_amt`(대용가능금액)와는 다른 값이다(#2384). 결제일(T+2) 미반영. **구현 #2384 merge 후 정확값 반영** |
-| `total_evaluation` | 총 자산 평가액 |
-| `purchase_amount` | 총 매입 금액 |
-| `eval_amount` | 총 평가 금액 |
-| `total_profit_loss` | 총 손익 |
-| `total_allocated` | 봇별 할당 예산 합계 |
-| `total_reserved` | 봇별 예약 금액 합계 |
-| `unallocated` | 미할당 자금 |
-| `bot_count` | 등록된 봇 수 |
-| `external_purchase_amount` | 외부(Ante 미관리) 종목 매입 금액 |
-| `external_eval_amount` | 외부 종목 평가 금액 |
-| `ante_purchase_amount` | Ante 관리 종목 매입 금액 |
-| `ante_eval_amount` | Ante 관리 종목 평가 금액 |
-| `ante_profit_loss` | Ante 관리 종목 손익 |
-| `total_available` | 봇별 가용 예산 합계 (allocated - reserved) |
-| `budget_exceeds_purchasable` | 봇 가용 예산 합계가 매수 가능 금액을 초과하는지 여부 (bool) |
-| `account_number` | KIS 계좌번호 |
-| `is_demo_trading` | 모의투자 여부 (bool) |
-| `last_sync_time` | 마지막 잔고 동기화 시각 |
-
-소스: `src/ante/treasury/treasury.py`
+키: `src/ante/treasury/treasury.py`의 `Treasury.get_summary`(설명은 소스의 독스트링이 정본이다). `purchasable_amount`가 결제일을 반영하지 않는다는 것은 [08-kis-domestic-adapter.md](../broker-adapter/08-kis-domestic-adapter.md#inquire-psbl-order-tr-id바디응답-계약-2384)의 「결제일(T+2) 비반영」이 소유한다.

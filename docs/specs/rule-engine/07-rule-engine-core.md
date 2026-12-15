@@ -27,16 +27,7 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 
 ### 룰 레지스트리
 
-`RULE_REGISTRY`는 룰 타입 문자열을 클래스에 매핑한다:
-
-| 타입 문자열 | 클래스 |
-|------------|--------|
-| `daily_loss_limit` | `DailyLossLimitRule` |
-| `total_exposure_limit` | `TotalExposureLimitRule` |
-| `trading_hours` | `TradingHoursRule` |
-| `position_size` | `PositionSizeRule` |
-| `unrealized_loss_limit` | `UnrealizedLossLimitRule` |
-| `trade_frequency` | `TradeFrequencyRule` |
+룰 타입 문자열과 클래스의 매핑: `src/ante/rule/engine.py`의 `RULE_REGISTRY`(소스가 정본이다).
 
 ### 퍼블릭 메서드
 
