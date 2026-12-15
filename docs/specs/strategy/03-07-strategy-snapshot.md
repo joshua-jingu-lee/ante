@@ -8,12 +8,7 @@
 
 전략을 봇에 묶을 때(생성·배정·교체) 등록부의 `filepath`가 가리키는 파일(관리 사본 — [03-10](03-10-strategy-registry.md#관리-사본))을 `strategies/.running/{bot_id}/`에 복사하여, 실행 중 코드를 보호한다. 봇은 시작할 때 그 파일을 다시 읽지 않는다. 제출한 원본 파일의 편집은 등록된 전략에 영향이 없다 — 바꾸려면 새 버전으로 제출한다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `create` | `bot_id: str, source_path: Path` | `Path` | 스냅샷 생성, 복사된 경로 반환 |
-| `cleanup` | `bot_id: str` | `None` | 봇의 스냅샷 삭제 |
-| `cleanup_all` | — | `int` | 잔존 스냅샷 전체 정리 (시스템 시작 시), 삭제에 성공한 수 반환 |
-| `get_snapshot_path` | `bot_id: str` | `Path \| None` | 스냅샷 경로 조회, 없으면 None |
+공개 메서드: `src/ante/strategy/snapshot.py`의 `StrategySnapshot`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **설계 근거**:
 - Agent가 전략을 수정 중일 때 봇이 영향 받지 않도록 방어 — 스냅샷은 실행 중 봇을, 관리 사본은 다음 생성·복원·교체를 지킨다

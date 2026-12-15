@@ -30,13 +30,7 @@ KIS 실전 API 없이 시스템 전체 흐름을 검증할 수 있는 테스트 
 
 ### 생성자 파라미터
 
-| 파라미터 | 타입 | 기본값 | 설명 |
-|----------|------|--------|------|
-| `seed` | int | 42 | 시뮬레이션 시드 (재현 가능한 결과) |
-| `initial_cash` | float | 100,000,000 | 초기 계좌 잔고 |
-| `tick_interval` | float | 1.0 | 스트리밍 가격 갱신 간격 (초) |
-| `exchange` | str | `"TEST"` | 거래소 코드 (config에서 수신) |
-| `currency` | str | `"KRW"` | 통화 코드 (config에서 수신) |
+생성자 인자: `src/ante/broker/test.py`의 `TestBrokerAdapter.__init__`(설정 옵션과 기본값은 클래스의 독스트링이 정본이다).
 
 ### PriceSimulator — GBM 기반 가격 시뮬레이션
 

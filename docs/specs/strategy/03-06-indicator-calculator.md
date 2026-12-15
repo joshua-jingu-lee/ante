@@ -30,13 +30,7 @@ pandas-ta를 래핑하여 15종의 기술 지표를 계산한다. pandas-ta는 *
 | WILLR | `willr` | hlc | length=14 |
 | MFI | `mfi` | hlcv | length=14 |
 
-**주요 인터페이스**:
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `is_available` | — | `bool` | pandas-ta 사용 가능 여부 |
-| `supported_indicators` | — | `list[str]` | 지원 지표 목록 |
-| `compute` | `name: str, ohlcv: dict[str, ndarray], **params` | `dict[str, ndarray]` | 지표 계산. 단일 출력: `{"sma": array}`, 다중: `{"macd": array, "signal": array, "hist": array}` |
+공개 메서드: `src/ante/strategy/indicators.py`의 `IndicatorCalculator`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 데이터 부족 등으로 지표를 계산할 수 없으면(pandas-ta가 `None` 반환) `compute`는 빈 dict `{}`를 반환한다 (`LiveDataProvider.get_indicator`의 빈 OHLCV 동작과 동일 sentinel). 이 계약은 단일·다중 출력 지표 모두에 적용되며, 세 소비자(`StrategyContext` / `LiveDataProvider` / `BacktestDataProvider`)가 동일하게 안정적인 빈 결과를 받는다.
 

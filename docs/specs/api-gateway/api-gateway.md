@@ -117,17 +117,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 정의: `ante.gateway.gateway.APIGateway._get_broker` (코드가 정본이다).
 
-**공개 메서드**:
-
-| 메서드 | 설명 |
-|--------|------|
-| `start()` | 이벤트 구독 시작 |
-| `stop()` | 중지 |
-| `get_current_price(symbol, account_id) → float` | 현재가 조회 (캐시 TTL 5초). account_id로 브로커 라우팅 |
-| `get_positions(account_id) → list[dict]` | 포지션 조회 (캐시 TTL 30초). account_id로 브로커 라우팅 |
-| `get_account_balance(account_id) → dict[str, float]` | 잔고 조회 (캐시 TTL 30초). account_id로 브로커 라우팅 |
-| `submit_order(bot_id, symbol, side, quantity, order_type, price, account_id) → str` | 주문 제출. 캐시 미사용, rate limit만 적용 |
-| `cancel_order(order_id, account_id) → bool` | 주문 취소. account_id로 브로커 라우팅 |
+공개 메서드: `src/ante/gateway/gateway.py`의 `APIGateway`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다 — 발행하는 이벤트는 아래 "이벤트 연동"의 표를 따른다.
 
@@ -196,19 +186,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 필드: [`StopOrder`](../../architecture/generated/dataclass-fields.md#stoporder) (코드에서 생성된다).
 
-**공개 메서드**:
-
-| 메서드 | 설명 |
-|--------|------|
-| `start()` | 매니저 시작 |
-| `stop()` | 매니저 중지 (활성 주문 모두 만료 처리) |
-| `register(order_id, account_id, bot_id, ...) → str` | 스탑 주문 등록, stop_order_id 반환. account_id 필수 |
-| `cancel(stop_order_id) → bool` | 스탑 주문 취소 |
-| `get_order(stop_order_id) → StopOrder \| None` | 스탑 주문 조회 |
-| `get_orders_for_bot(bot_id) → list[StopOrder]` | 봇의 활성 스탑 주문 목록 |
-| `get_orders_for_account(account_id) → list[StopOrder]` | 계좌의 활성 스탑 주문 목록 |
-| `on_price_update(symbol, price)` | 실시간 시세 수신 시 트리거 판단 |
-| `check_session_expiry()` | 세션 종료 시 미트리거 주문 만료 처리 |
+공개 메서드: `src/ante/gateway/stop_order.py`의 `StopOrderManager`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **트리거 조건**:
 - 매수 스탑: 현재가 >= stop_price

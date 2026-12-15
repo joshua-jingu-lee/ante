@@ -258,22 +258,13 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 ### Config 클래스
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `load` (classmethod) | config_dir: Path \| None | Config | 설정 파일 로드 및 인스턴스 생성. config_dir이 None이면 `resolve_config_dir()`로 자동 탐색 |
-| `get` | key: str, default: Any | Any | 정적 설정 조회. 점(.) 구분자로 중첩 접근 |
-| `resolve_path` | key: str, default: str \| None = None | Path | path-like 정적 설정을 `config_dir` 기준의 절대 경로로 정규화 |
-| `data_root` · `strategy_dir` · `log_dir` | — | Path | `data.path`·`strategy.dir`·`logging.directory`를 `resolve_path`로 푼 값 (기본 `data`·`strategies`·`logs`) |
-| `secret` | key: str | str | 비밀값 조회. 환경변수 우선, 없으면 .env. 미존재 시 ConfigError |
-| `validate` | — | None | 경로·주기 설정의 타입·값 검증 (Fail-fast) |
+공개 메서드: `src/ante/config/config.py`의 `Config`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### resolve_config_dir()
 
 설정 디렉토리를 탐색하는 유틸리티 함수.
 
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `override` | `Path \| None` | 명시적 지정 시 우선 사용 |
+인자: `src/ante/config/config.py`의 `resolve_config_dir`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **탐색 우선순위**: override 인자 > `ANTE_CONFIG_DIR` 환경변수 > `~/.config/ante/` > `./config/`
 

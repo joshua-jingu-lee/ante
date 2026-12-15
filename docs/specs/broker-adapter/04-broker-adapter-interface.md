@@ -27,32 +27,9 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 ### 메서드 시그니처
 
-| 메서드명 | 파라미터 | 반환값 | 설명 |
-|----------|----------|--------|------|
-| `connect()` | — | `None` | API 연결 및 인증 |
-| `disconnect()` | — | `None` | 연결 해제 |
-| `get_account_balance()` | — | `Dict[str, float]` | 계좌 잔고 조회 (현금 + 주식 평가금액). KIS 반환 키: `cash`(예수금총금액 — 결제 기준), `cash_d2`(D+2 예수금 — 아래 「`cash_d2` 키」), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`(예수금 대용가능금액=대용증권 평가 기반). **`purchasable_amount`(주문가능액)는 종목 컨텍스트가 필요해 이 메서드가 산출하지 않으며 반환 dict에 포함하지 않는다 — `get_buyable()` 참조** |
-| `get_buyable()` | `symbol: str`, `price: Optional[float] = None`, `order_type: str = 'market'` | `Dict[str, float]` | 매수가능 조회 (KIS `inquire-psbl-order`, `@abstractmethod`). 반환 키: `order_buyable_amount`(미수없는 매수가능금액·**purchasable_amount SSOT**), `max_buyable_amount`, `order_cash`, `order_buyable_qty`, `max_buyable_qty`. **구현 #2384 merge 후 실행 가능** |
-| `get_positions()` | — | `List[Dict]` | 보유 포지션 조회 |
-| `get_current_price()` | `symbol: str` | `float` | 현재가 조회 |
-| `place_order()` | `symbol: str`, `side: str`, `quantity: float`, `order_type: str = 'market'`, `price: Optional[float] = None`, `stop_price: Optional[float] = None` | `str` | 주문 접수 (주문번호 반환) |
-| `cancel_order()` | `order_id: str` | `bool` | 주문 취소 |
-| `modify_order()` | `order_id: str`, `*`, `quantity: Optional[float] = None`, `price: Optional[float] = None`, `order_type: str = 'limit'` | `bool` | 주문 정정 (`@abstractmethod`, #2391). **v1 = price-only**: `open` 주문의 가격 정정만 지원하며 수량은 불변(`quantity`는 #2393 forward-compat). KIS는 `order-rvsecncl`(`RVSE_CNCL_DVSN_CD='01'`) 공유. 수량 변경·예산증가 buy·부분체결/터미널·동시성은 Gateway가 broker 호출 전 fail-closed로 거부(고급=#2393) |
-| `get_order_status()` | `order_id: str` | `Dict` | 주문 상태 조회 |
-| `get_pending_orders()` | — | `List[Dict]` | 미체결 주문 목록 조회 |
-| ~~`realtime_price_stream()`~~ | — | — | *스펙 아웃* — 오픈 시점 미포함 |
-| ~~`realtime_order_stream()`~~ | — | — | *스펙 아웃* — 오픈 시점 미포함 |
-| `get_account_positions()` | — | `List[Dict]` | 증권사 실제 보유 잔고 조회 (대사용) |
-| `get_order_history()` | `from_date: Optional[str] = None`, `to_date: Optional[str] = None` | `List[Dict]` | 주문/체결 이력 조회 (대사용). **날짜 인자 어휘는 압축 `YYYYMMDD` 단일**이며 ISO `YYYY-MM-DD`를 받지 않는다 (#2412, 아래 참조) |
-| `get_instruments()` | `exchange: str = "KRX"` | `List[Dict]` | 종목 마스터 데이터 조회. KIS는 공개 종목 마스터 파일(코스피 J·코스닥 Q)을 내려받아 파싱한다 |
-| `get_commission_info()` | — | `CommissionInfo` | 수수료 정보 반환 |
+공개 메서드: `src/ante/broker/base.py`의 `BrokerAdapter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-**헬퍼 메서드** (구현 제공, 오버라이드 가능):
-
-| 메서드명 | 파라미터 | 반환값 | 설명 |
-|----------|----------|--------|------|
-| `normalize_symbol()` | `symbol: str` | `str` | 종목코드 표준화 (예: `'5930'` → `'005930'`) |
-| `health_check()` | — | `bool` | API 연결 상태 확인 (`get_account_balance()` 호출로 판단) |
+**`get_account_balance()`의 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
 
 **`place_order()` 참고사항**: `stop`/`stop_limit` 주문은 BrokerAdapter가 직접 실행하지 않는다. KRX는 stop order를 네이티브로 지원하지 않으므로, 상위 계층(StopOrderManager)이 가격 모니터링 후 market/limit으로 변환하여 호출한다. 향후 네이티브 stop을 지원하는 브로커(예: Interactive Brokers) 구현 시 이 파라미터를 직접 활용할 수 있다.
 

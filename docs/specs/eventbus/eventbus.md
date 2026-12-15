@@ -215,16 +215,7 @@ canonical DB 상태를 남긴 뒤 서버 재시작 시 반영된다.
 
 > 소스: [`src/ante/eventbus/bus.py`](../../../src/ante/eventbus/bus.py)
 
-**EventBus 인터페이스**:
-
-| 메서드 | 설명 |
-|--------|------|
-| `use(middleware)` | 글로벌 미들웨어 등록. 모든 이벤트에 대해 핸들러보다 먼저 호출 (로깅, SQLite 영속화 등) |
-| `subscribe(event_type, handler, priority=0)` | 이벤트 타입에 핸들러 등록. priority가 높을수록 먼저 실행 |
-| `unsubscribe(event_type, handler)` | 핸들러 등록 해제 |
-| `publish(event)` | 이벤트를 모든 구독 핸들러에 순차 전달 + 히스토리 기록. 미들웨어 → 핸들러 순서 |
-| `get_history(event_type=None, limit=100)` | 인메모리 이벤트 히스토리 조회. 특정 타입 필터링 가능, 최신순 반환 |
-| `get_handlers(event_type)` | 특정 이벤트 타입의 등록된 핸들러 목록 반환 (`list[tuple[int, EventHandler]]`) |
+공개 메서드: `src/ante/eventbus/bus.py`의 `EventBus`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **핵심 설계 결정:**
 
@@ -360,14 +351,7 @@ object.__setattr__(event, "_consumed", True)
   - 주문 관련 이벤트는 주문 추적/감사에 필수
 - **보존 정책**: 30일 이상 이벤트는 주기적 삭제 (설정 가능)
 
-**EventHistoryStore 인터페이스**:
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | `None` | 스키마 생성 |
-| `record` | `event: Event` | `None` | 이벤트를 event_log 테이블에 기록 (미들웨어로 등록) |
-| `query` | `event_type: str? = None, since: datetime? = None, limit: int = 100` | `list[dict]` | 이벤트 로그 조회 (최신순) |
-| `cleanup` | `retention_days: int = 30` | `int` | 보존 기간 초과 이벤트 삭제, 삭제 건수 반환 |
+공개 메서드: `src/ante/eventbus/history.py`의 `EventHistoryStore`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **활용**:
 - CLI/리포트에서 이벤트 타임라인 조회
