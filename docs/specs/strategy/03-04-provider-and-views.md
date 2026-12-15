@@ -18,7 +18,7 @@ StrategyContext에 주입되는 인터페이스. 라이브/백테스트/모의�
 
 #### PortfolioView 메서드 시그니처
 
-`get_positions`/`get_balance`가 반환하는 dict의 키는 **실행 모드에 따라 다르다**. 백테스트는 시세 소스(step 가격 캐시)를 보유해 평가 키(`current_price`/`unrealized_pnl`)를 합성하지만, live/virtual은 sync API·시세 소스 부재로 포지션 상태 키(`avg_entry_price`/`realized_pnl`)만 제공한다. 메서드 행은 모드별 키를 분기해 표기한다.
+`get_positions`/`get_balance`가 반환하는 dict의 키는 **실행 모드에 따라 다르다**. 백테스트는 시세 소스(step 가격 캐시)를 보유해 평가 키(`current_price`/`unrealized_pnl`)를 합성하지만, live/virtual은 sync API·시세 소스 부재로 포지션 상태 키(`avg_entry_price`/`realized_pnl`)만 제공한다. `get_positions`는 `{symbol: {...}}`이고 값의 키는 **Backtest**가 `quantity`·`avg_price`·`current_price`·`unrealized_pnl`, **Live/Virtual**이 `symbol`·`quantity`·`avg_entry_price`·`realized_pnl`이다. `get_balance`의 키는 **Backtest**가 `total`·`available`·`reserved`, **Live/Virtual**이 `allocated`·`available`·`reserved`이다.
 
 공개 메서드: `src/ante/strategy/base.py`의 `PortfolioView`(시그니처와 설명은 소스의 독스트링이 정본이다).
 

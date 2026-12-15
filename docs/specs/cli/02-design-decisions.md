@@ -145,8 +145,7 @@ secret을 기록하기 위한 입력 경로로 1.0 시점에 남아 있다. CLI 
 text/json 모드를 지원하는 CLI 출력 포맷터.
 
 JSON 모드의 envelope 형태(`success`/`error`)는 상위 SSOT
-[contracts/envelopes.md](../contracts/envelopes.md)가 lock 한다. 본 절은 해당
-SSOT의 CLI success/error envelope을 적용하는 표면 메서드 시그니처만 기술한다.
+[contracts/envelopes.md](../contracts/envelopes.md)가 lock 한다.
 
 공개 메서드: `src/ante/cli/formatter.py`의 `OutputFormatter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
