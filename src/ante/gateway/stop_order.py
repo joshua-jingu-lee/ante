@@ -149,7 +149,7 @@ class StopOrderManager:
         trading_session: str = "regular",
         exchange: str = "KRX",
     ) -> str:
-        """스탑 주문 등록.
+        """스탑 주문을 등록하고 ``stop_order_id``를 반환한다.
 
         Raises:
             InvalidAccountIdError: account_id 가 invalid 일 때.

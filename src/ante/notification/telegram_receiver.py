@@ -85,6 +85,11 @@ class TelegramCommandReceiver:
         approval_service: ApprovalService | None = None,
         instrument_service: InstrumentService | None = None,
     ) -> None:
+        """``polling_interval``과 ``confirm_timeout``은 초 단위다.
+
+        ``allowed_user_ids``가 비면 ``start``가 폴링을 띄우지 않는다. 목록 밖
+        사용자의 명령과 콜백은 실행하지 않는다(``_is_authorized``).
+        """
         self._adapter = adapter
         self._allowed_user_ids = set(allowed_user_ids or [])
         self._polling_interval = polling_interval

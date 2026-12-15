@@ -66,7 +66,7 @@ class FeedConfig:
         return self._feed_dir / CONFIG_FILE
 
     def is_initialized(self) -> bool:
-        """DataFeed가 초기화되어 있는지 확인한다."""
+        """DataFeed가 초기화되어 있는지(``config.toml``이 있는지) 확인한다."""
         return self.config_path.exists()
 
     def load_config(self) -> dict[str, object]:
@@ -83,7 +83,11 @@ class FeedConfig:
             return tomllib.load(f)
 
     def init(self) -> list[str]:
-        """피드 디렉토리를 초기화한다. 생성된 경로 목록을 반환한다."""
+        """피드 디렉토리를 초기화하고 경로 목록을 반환한다.
+
+        ``config.toml``은 없을 때만 만들고 목록에 넣는다. ``checkpoints/``와
+        ``reports/``는 이미 있어도 늘 목록에 넣는다.
+        """
         created = []
 
         self._feed_dir.mkdir(parents=True, exist_ok=True)
@@ -155,7 +159,11 @@ class FeedConfig:
         return self.env_path
 
     def list_api_keys(self) -> list[dict[str, str]]:
-        """API 키 목록을 마스킹하여 반환한다."""
+        """API 키 목록을 마스킹하여 반환한다.
+
+        값은 앞 3자 + ``***`` + 뒤 3자(6자 이하는 ``***``), 출처는 환경변수면
+        ``env``·``.env`` 파일이면 ``.env``. 미설정 키는 ``(미설정)``과 빈 출처다.
+        """
         env_file_values = self._load_env_file()
         result = []
         for key in API_KEYS:

@@ -57,6 +57,7 @@ class NotificationService:
         dedup_window: float = 60.0,
         telegram_enabled: bool = True,
     ) -> None:
+        """``dedup_window``는 중복 알림 억제 윈도(초)다."""
         self._adapter = adapter
         self._eventbus = eventbus
         self._min_level = min_level
@@ -90,7 +91,11 @@ class NotificationService:
         self._ensure_worker()
 
     async def stop(self, grace: float = 5.0) -> None:
-        """작업자 재기동을 막고 큐 전송을 최대 ``grace``초 기다린 뒤 작업자를 멈춘다."""
+        """작업자 재기동을 막고 큐 전송을 최대 ``grace``초 기다린 뒤 작업자를 멈춘다.
+
+        작업자가 두 줄(CRITICAL과 그 밖)을 비우기를 기다리다 시간이 지나면 취소한다.
+        남은 알림은 건수를 경고 로그로 남기고 버린다.
+        """
         self._stopping = True
         task = self._drain_task
         if task is not None and not task.done():

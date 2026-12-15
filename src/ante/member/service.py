@@ -213,6 +213,10 @@ class MemberService:
         eventbus: EventBus,
         token_ttl_days: int = 90,
     ) -> None:
+        """``token_ttl_days``(일)는 새 토큰의 만료 시각을 정한다.
+
+        마스터 부트스트랩, 등록, 토큰 재발급의 세 곳에서 쓰인다.
+        """
         self._db = db
         self._eventbus = eventbus
         self._token_ttl_days = token_ttl_days

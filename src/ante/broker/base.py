@@ -192,7 +192,7 @@ class BrokerAdapter(ABC):
         return symbol.zfill(6) if symbol.isdigit() else symbol
 
     async def health_check(self) -> bool:
-        """API 연결 상태 확인."""
+        """API 연결 상태 확인 — ``get_account_balance()``가 예외면 False."""
         try:
             await self.get_account_balance()
             return True
