@@ -129,10 +129,6 @@ preflight를 재사용한다(`validate_signal_key`는 #2334에서 신설되는 `
 핸드셰이크 4-게이트 검증과 wire 계약은 `### Signal connect 스트리밍 프로토콜` 절에서
 정규로 기술한다. 신규 TCP/WS 포트나 두 번째 소켓 파일은 도입하지 않는다.
 
-> 이 절은 본 스펙에서 확정하는 계약이며, 실제 실행은 구현 PR 머지 후(동기 버그 #2333
-> unblock) 가능하다. 그전까지 stopped/미구현 데몬에 `signal connect`하면 핸드셰이크
-> 단계에서 `IPC_SERVER_NOT_RUNNING` 등으로 종료된다.
-
 ### 오프라인 커맨드 (기존 유지)
 
 `system start`, `system stop`, `system status`, 서버 live 상태가 필요 없는 조회
@@ -148,9 +144,7 @@ LIVE `svc.bot_manager`/`svc.eventbus`를 경유해 외부 시그널을 전달하
 역방향 스트림으로 되돌리는 streaming 런타임 커맨드로, IPC를 통해 서버에 위임한다(아래
 `#### Signal` 절과 `### Signal connect 스트리밍 프로토콜` 절). 이 재분류 자체가 #2333의
 스펙 레벨 root cause 정정이다 — CLI 프로세스가 자체 `EventBus`/`BotManager`를 구성하던
-기존 경로는 데몬 구독자에 닿지 않는 dead-end였다. 분류·계약은 본 스펙에서 확정되며,
-실제 streaming 동작은 구현 PR 머지 후(동기 버그 #2333 unblock) 활성화된다. 그 전까지
-현 CLI-프로세스 EventBus 구성은 코드에 그대로 존재한다(=#2333 dead-end).
+기존 경로는 데몬 구독자에 닿지 않는 dead-end였다. 분류·계약은 본 스펙에서 확정된다.
 
 ### Cold-path structural 커맨드
 
@@ -348,9 +342,6 @@ vocab과 shape의 SSOT는 bot 모듈 스펙([bot/04-eventbus-integration.md](../
 `status` vocab은 bot 스펙을 따르며, 주문 정정 v1(price-only, #2391)이 `modified`
 status를 추가했다(전송 계층 framing/shape는 무변경 — `{type:"order_update", order_id,
 status, reason}`).
-
-> 본 절은 계약(스펙)이며, 실제 streaming 실행은 구현 PR 머지 후(동기 버그 #2333
-> unblock) 가능하다.
 
 #### 3-Phase 연결
 

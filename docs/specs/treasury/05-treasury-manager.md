@@ -21,8 +21,6 @@
 
 원화 환산 합산은 Treasury의 책임이 아니다. Treasury는 각 계좌의 통화 기준 잔고만 관리하고, 환율 적용은 별도 서비스에서 수행한다.
 
-소스: `src/ante/treasury/manager.py`
-
 ### 이벤트 연동
 
 Treasury는 아래 이벤트를 구독하여 자금 정산을 수행한다 (priority 80: 거래 기록/전략 통보보다 먼저).
