@@ -105,14 +105,7 @@ fundamental/flow/event는 **데이터 유형 > 거래소 > 심볼 > 시간 파�
 
 설정 관리를 담당하는 `FeedConfig` 클래스. `ante feed init/config *` CLI의 백엔드.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `is_initialized` | — | bool | `config.toml` 존재 여부로 활성화 상태 확인 |
-| `init` | — | list[str] | 피드 디렉토리 초기화 (config.toml, checkpoints/, reports/ 생성). 생성된 경로 목록 반환 |
-| `load_api_keys` | — | dict[str, str \| None] | API 키 로드 (환경변수 > .env 파일 우선순위) |
-| `set_api_key` | key: str, value: str | Path | .env에 키 저장(0600 임시 파일 + 원자 교체) |
-| `list_api_keys` | — | list[dict[str, str]] | 마스킹된 키 목록 (앞3 + *** + 뒤3) |
-| `check_api_keys` | — | list[dict[str, str \| bool]] | 키 존재 여부 확인 (유효성 검증은 스텁) |
+공개 메서드: `src/ante/feed/config.py`의 `FeedConfig`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **프로퍼티**: `feed_dir`, `env_path`, `config_path`
 

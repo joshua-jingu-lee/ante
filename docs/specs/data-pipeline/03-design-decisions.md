@@ -88,12 +88,7 @@ BaseNormalizer ABC를 기반으로 소스별 서브클래스를 구현하고, Da
 
 **BaseNormalizer ABC**:
 
-| 프로퍼티/메서드 | 반환값 | 설명 |
-|----------------|--------|------|
-| `source_name` (추상) | `str` | 소스 식별자 (예: `"kis"`, `"data_go_kr"`) |
-| `column_mapping` (추상) | `dict[str, str]` | 소스 컬럼 → 표준 컬럼 매핑 |
-| `normalize` | `pl.DataFrame` | DataFrame을 공통 스키마로 정규화 |
-| `transform` | `pl.DataFrame` | 소스별 추가 변환 (오버라이드 가능) |
+공개 메서드: `src/ante/data/normalizer.py`의 `BaseNormalizer`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **소스별 구현체**:
 - `KISNormalizer`: KIS API 응답 (`stck_bsop_date` → `date`, `stck_clpr` → `close` 등) — Collector 사용
@@ -127,9 +122,7 @@ DARTNormalizer는 BaseNormalizer(OHLCV)와 다른 스키마를 출력하므로 �
 
 **DataNormalizer 파사드** (하위 호환):
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `normalize` | df: pl.DataFrame, source: str = "external", format_hint: str \| None = None | pl.DataFrame | `get_normalizer(source)`로 적절한 서브클래스에 위임 |
+공개 메서드: `src/ante/data/normalizer.py`의 `DataNormalizer`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **정규화 과정**: 컬럼 매핑 → timestamp UTC 정규화 → 숫자 컬럼 타입 변환 → source/symbol 컬럼 추가 → 스키마 컬럼만 선택 → timestamp 기준 정렬
 
@@ -203,13 +196,7 @@ APIGateway를 통해 시세를 조회하고, 메모리 버퍼에 적재 후 일�
 
 **쓰기 대상**: 1d 미만 타임프레임(`1m`, `5m`, `15m`, `1h`)과 틱 데이터만 수집한다. 일봉(`1d`) 이상은 DataFeed 소유이므로 Collector는 쓰지 않는다. KIS API가 일봉 데이터를 반환하더라도 폐기한다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `async start` | symbols: list[str], timeframes: list[str] | None | 데이터 수집 시작 (asyncio Task 생성) |
-| `async stop` | — | None | 수집 중지 및 잔여 버퍼 flush |
-| `async add_data` | symbol: str, timeframe: str, row: dict | None | 외부에서 직접 데이터 추가 (이벤트 기반 수집 시 사용) |
-| `async flush_all` | — | int | 모든 버퍼 데이터를 Parquet에 flush. flush된 총 건수 반환 |
-| `set_data_callback` | callback: DataCallback | None | 데이터 수집 콜백 설정. 시그니처: `async (symbol, tf) -> list[dict]` |
+공개 메서드: `src/ante/data/collector.py`의 `DataCollector`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **생성자 파라미터**: `store: ParquetStore`, `eventbus: EventBus`, `buffer_size: int = 100`, `flush_interval: float = 300.0`, `collect_interval: float = 60.0`
 
@@ -225,17 +212,7 @@ Parquet 파일 읽기/쓰기/관리를 담당한다. **모든 모듈이 Parquet�
 
 **프로퍼티**: `base_path: Path` — 데이터 저장소 루트 경로. Ante 인스턴스 안에서 생성할 때는 Config resolver가 정규화한 `data.path`를 주입한다. 테스트나 독립 도구에서 명시적으로 넘긴 상대 경로는 호출자의 작업 디렉토리 기준으로 해석할 수 있지만, 서버/CLI 기본 경로 계약에는 사용하지 않는다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `async read` | symbol: str, timeframe: str, start: str \| None, end: str \| None, limit: int \| None, data_type: str = "ohlcv", exchange: str = "KRX" | pl.DataFrame | 데이터 읽기. `data_type`으로 스키마 자동 판별 |
-| `async write` | symbol: str, timeframe: str, data: pl.DataFrame, data_type: str = "ohlcv", exchange: str = "KRX" | int | 파티션 단위 **merge** (월별 파티셔닝, 중복 제거 후 정렬). 기존 파일이 있으면 concat → unique → sort. 반환은 이번 write로 실제 새로 저장된 **net-new 행 수**(파티션별 `max(0, len(merged) - len(existing))`의 합, #1993). 모든 파티션 write는 임시파일 + 원자 rename으로 수행한다(중단 시 손상 파일 미잔존, #2413). |
-| `async append` | symbol: str, timeframe: str, rows: list[dict], data_type: str = "ohlcv", exchange: str = "KRX" | None | 내부적으로 `write()`에 위임. Collector 전용 |
-| `list_symbols` | timeframe: str = "1d", data_type: str = "ohlcv", exchange: str = "KRX" | list[str] | 보유 데이터의 종목 목록 |
-| `get_date_range` | symbol: str, timeframe: str, data_type: str = "ohlcv", exchange: str = "KRX" | tuple[str, str] \| None | 종목의 데이터 기간 조회 |
-| `get_row_count` | symbol: str, timeframe: str, data_type: str = "ohlcv", exchange: str = "KRX" | int | 종목의 총 행 수 조회. Parquet 메타데이터만 읽어 빠르게 반환 |
-| `get_storage_usage` | — | dict[str, int] | 저장 용량 현황 (바이트) |
-| `async validate` | symbol: str, timeframe: str, fix: bool = False, data_type: str = "ohlcv", exchange: str = "KRX" | dict | Parquet 파일 무결성 검증. fix=True 시 손상 파일을 `.corrupted` 확장자로 이동 |
-| `delete_file` | symbol: str, timeframe: str, month: str, data_type: str = "ohlcv", exchange: str = "KRX" | bool | 특정 Parquet 파일 삭제. 성공 여부 반환 |
+공개 메서드: `src/ante/data/store.py`의 `ParquetStore`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 `_resolve_path()` 내부 메서드는 `exchange` 파라미터를 받아 경로를 생성한다:
 - OHLCV: `{base_path}/ohlcv/{timeframe}/{exchange}/{symbol}/{YYYY-MM}.parquet`
@@ -335,9 +312,7 @@ checkpoint JSON/secrets 저장이 이미 적용하고 있던 write-then-rename �
 > DataFeed 소유 데이터(1d, fundamental)의 보존 정책도 이 테이블에서 통합 관리한다.
 > RetentionPolicy는 소유자와 무관하게 `data_type`과 `timeframe` 기준으로 적용된다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `async enforce` | now: datetime \| None = None | dict[str, int] | 보존 정책 적용. 삭제된 파일 수를 timeframe별로 반환. `now`는 테스트용 기준 시간 |
+공개 메서드: `src/ante/data/retention.py`의 `RetentionPolicy`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **생성자 파라미터**: `store: ParquetStore`, `retention_days: dict[str, int] | None = None`
 

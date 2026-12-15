@@ -63,21 +63,11 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 백테스트 완료 시 `BacktestCompleteEvent`를 구독하여 리포트 초안(status=DRAFT)을 자동 생성한다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `generate_draft` | result_data: dict, strategy_id: str | StrategyReport | 백테스트 결과로부터 DRAFT 리포트 생성 |
+공개 메서드: `src/ante/report/draft.py`의 `ReportDraftGenerator`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### ReportStore 인터페이스
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | None | 스키마(reports 테이블) 생성 |
-| `submit` | report: StrategyReport | str | 리포트 제출. report_id 반환 |
-| `get` | report_id: str | StrategyReport \| None | 리포트 조회 |
-| `list_reports` | strategy_name?: str, status?: ReportStatus, limit: int = 20, offset: int = 0 | list[StrategyReport] | 리포트 목록 조회 (필터링). 제출 시각 최신순, 같은 시각은 저장 순서 |
-| `update_status` | report_id: str, status: ReportStatus, user_notes: str \| None = None | None | 리포트 상태 변경. 검토 상태(`reviewed`·`adopted`·`rejected`)로 바꾸면 검토 시각을 지금 시각으로, 메모를 인자(생략 시 빈 문자열)로 쓴다. 그 밖의 상태로 바꾸면 검토 시각은 그대로 두고 메모는 인자가 주어질 때만 쓴다 |
-| `delete` | report_id: str | None | 리포트 삭제 |
-| `get_schema` | — | dict | 리포트 제출 스키마 반환 (Agent용, 정적 메서드) |
+공개 메서드: `src/ante/report/store.py`의 `ReportStore`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 기존 리포트의 상태를 바꾸는 자리는 채택·폐기 결재의 실행기 둘뿐이다(채택은 `adopted`, 폐기는 `archived`). 상태 사이의 전이는 제한하지 않는다.
 
@@ -121,11 +111,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 Agent가 전략 개선을 위해 실전/모의투자 성과를 조회하는 인터페이스.
 ATLAS의 autoresearch 루프와 유사한 피드백 경로를 제공한다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `get_bot_performance` | bot_id: str | dict | 봇의 실전 성과 조회 (metrics + current_positions) |
-| `get_strategy_performance` | strategy_id: str | dict | 전략의 모든 봇 성과 집계 |
-| `get_trade_history` | bot_id: str, limit: int = 100 | list[dict] | 봇의 거래 이력 조회 |
+공개 메서드: `src/ante/report/feedback.py`의 `PerformanceFeedback`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 구현: `src/ante/report/feedback.py` 참조
 

@@ -4,15 +4,7 @@
 
 # ApprovalService
 
-**생성자 파라미터:**
-
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `db` | Database | SQLite 연결 인스턴스 |
-| `eventbus` | EventBus | 이벤트 발행용 |
-| `executors` | dict[str, Callable] | 유형별 승인 시 실행 핸들러 |
-| `validators` | dict[str, Callable] | 유형별 사전 검증 핸들러. `fail` 시 요청 생성 차단, `warn` 시 reviews에 경고 첨부 |
-| `auto_approve_evaluator` | AutoApproveEvaluator \| None | 전결 규칙 평가기. `bot_create` 자동승인은 Account resolver로 조회한 `Account.trading_mode == "virtual"`일 때만 허용 |
+생성자 인자: `src/ante/approval/service.py`의 `ApprovalService.__init__`(시그니처가 정본이다).
 
 공개 메서드: `src/ante/approval/service.py`의 `ApprovalService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 

@@ -67,16 +67,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 > 소스: `src/ante/bot/bot.py`
 
-**퍼블릭 메서드**:
-
-| 메서드명 | 파라미터 | 반환값 | 설명 |
-|----------|----------|--------|------|
-| `start` | — | `None` | 봇 시작. 전략 인스턴스화 + 실행 루프 Task 생성 |
-| `stop` | — | `None` | 봇 중지. 실행 루프 취소 + 전략 정리 |
-| `on_order_filled` | `event: object` | `None` | 체결 통보를 전략에 전달. `OrderFilledEvent`만 처리하고 자기 bot_id만 필터링. 후속 Signal(손절/익절)을 즉시 발행 |
-| `on_order_update` | `event: object` | `None` | 주문 상태 변경 통보를 전략의 `on_order_update()`에 전달. `OrderSubmittedEvent`, `OrderRejectedEvent`, `OrderCancelledEvent`, `OrderFailedEvent`, `OrderCancelFailedEvent` 처리 |
-| `on_external_signal` | `event: object` | `None` | 외부 시그널 채널에서 수신한 데이터를 전략의 `on_data()`에 전달. `accepts_external_signals=True`인 전략만 처리 |
-| `get_info` | — | `dict[str, Any]` | 봇 상태 정보(bot_id, account_id, trading_mode, exchange, currency, status, config 등) 반환 |
+공개 메서드: `src/ante/bot/bot.py`의 `Bot`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **설계 근거**:
 
@@ -109,28 +100,13 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 > 소스: `src/ante/bot/manager.py`
 
-**퍼블릭 메서드**:
+공개 메서드: `src/ante/bot/manager.py`의 `BotManager`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-| 메서드명 | 파라미터 | 반환값 | 설명 |
-|----------|----------|--------|------|
-| `create_bot` | `config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext \| None = None` | `Bot` | 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다 |
-| `start_bot` | `bot_id: str` | `None` | 봇 시작. `bot.start()` 호출. RUNNING이거나 STOPPING이면 `BotStateConflict`(IPC `BOT_STATE_CONFLICT`) — 정지가 끝난 뒤의 시작은 받는다(「정지 중의 시작」). 등록·RUNNING·끝나지 않은 삭제의 검사를 지난 뒤 `bot.start()` 앞에서 봇의 계좌가 정지면 `AccountSuspendedError`(IPC `ACCOUNT_SUSPENDED`) — 봇의 상태는 바뀌지 않고 `BotStartedEvent`가 나가지 않는다 |
-| `stop_bot` | `bot_id: str` | `StopCleanup \| None` | 봇 중지. 스탑 주문을 만료시키고 미체결 주문을 취소한 결과(취소 건수·실패 건수·만료한 스탑 주문·조회 실패 여부)를 돌려준다. 정리를 건너뛰었으면 `None`(위 「정지 때의 미체결 주문」) |
-| `update_bot` | `bot_id: str, updates: dict` | `Bot` | 봇 설정 수정. **중지 상태에서만 가능** — RUNNING이면 `BotError` 발생. 재생성 패턴 적용: 기존 config를 dict로 풀고 → updates 병합 → 새 BotConfig 생성 → Bot.config 교체 → DB 갱신. `budget` 키가 포함되면 `Treasury.deallocate()` + `Treasury.allocate()`로 예산 재조정. `strategy_id` 변경 시 StrategyRegistry 존재 확인 + exchange 호환성 검증 후 실행 코드도 함께 교체(아래 「전략 교체」). **`account_id`는 불변 필드** — updates에 현재 값과 다른 `account_id`가 포함되면 `BotImmutableFieldError`(안정 코드 `BOT_IMMUTABLE_FIELD`, validation 카테고리) 발생. 같은 값(no-op)·미포함은 통과 |
+`create_bot`: 봇 생성. ctx가 주입되면 그대로 사용하고, None이면 context_factory로 자동 생성. 순서: 스냅샷·컨텍스트 준비 → DB 저장 → 봇 목록 등록 + 이벤트 구독 → `accepts_external_signals=True`이면 시그널 키 자동 발급. DB 저장까지(스냅샷·컨텍스트 준비 포함)가 예외·취소로 끝나면 봇을 목록에 넣지 않고, 이 호출이 만든 스냅샷과 이 호출이 context_factory로 만든 컨텍스트의 VirtualExecutor 등록을 정리한 뒤 그 예외를 올린다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 시그널 키 발급이 실패하면 봇은 목록·DB에 남고 키만 없다(`rotate_signal_key`로 발급). DB 쓰기가 실패를 알렸는데 행이 기록됐다면, 그 행은 목록에 없고 다음 부팅 복원이 `created`로 되살리며 그 전에 같은 서버에서 같은 id로 다시 만들면 그 행을 덮는다. `bot_id`가 메모리에 있거나, 같은 id의 생성이 진행 중이거나(그 생성이 끝날 때까지 — 성공·예외·취소 모두), `deleted` 행으로 남아 있으면 `BotAlreadyExistsError`(`BOT_ALREADY_EXISTS`) — 삭제한 id는 다시 쓸 수 없다(보유·이력 귀속). 같은 `strategy_id`의 RUNNING·STOPPING 봇이 있으면 `BotStrategyAlreadyRunningError`. **봇 ID 형식 (#3270)**: 새 봇 ID는 `^[a-zA-Z0-9_-]{3,30}$`(영문·숫자·밑줄·하이픈 3~30자)이어야 하며, 어기거나 비었으면 스냅샷·DB·예산·시그널 키를 건드리기 전에 `InvalidBotIdError`(`VALIDATION_ERROR`)로 거부한다. IPC `bot.create`·CLI `bot create`·결재 `bot_create`(요청·재상신 때도)가 같은 규칙이다. 이미 저장된 봇(복원·`update_bot`)에는 적용하지 않는다.
 
 **`account_id` 불변 정책 (#2282)**: 봇의 `account_id`는 생성 후 변경할 수 없다. treasury 예산은 옛 account 아래에 할당되고, broker credential도 옛 account에 바인딩되며, 포지션 격리도 account-bound이므로, `account_id`를 변경하면 이 자원들이 새 account로 재배치되지 않아 불일치가 발생한다. 단일 사용자 홈서버에서 복잡한 re-isolation(예산 이전·credential 재바인딩·포지션 마이그레이션)을 구현하는 대신, `account_id`를 `update_bot`의 불변 필드로 제약한다(YAGNI 안전 기본). 변경이 필요하면 봇을 삭제한 뒤 **새 `bot_id`로** 다시 만든다. 이는 Account의 불변 필드(`exchange`/`currency`/`trading_mode`/`broker_type`, `AccountImmutableFieldError`) 정책과 정합한다([account/04-account-service.md](../account/04-account-service.md) 참조). `_save_bot_config`의 UPSERT가 `account_id` 컬럼을 갱신하는 것(#2274, create/load 경로 persistence 일관성)은 그대로 유지되며, 제약은 `update_bot` ingress에서만 적용된다.
-| `delete_bot` | `bot_id: str, handle_positions: str = "keep"` | `None` | 봇 삭제. 실행 중이면 먼저 중지. CREATED·STOPPED·ERROR면 스탑 주문을 만료시키고 남은 미체결 주문을 취소한다(청산보다 먼저). STOPPING이면 정지가 끝나기를 최대 10초 기다린 뒤 같은 정리를 한다 — 10초를 넘기면 경고 로그를 남기고 정리한다(「정지 중의 시작」, #2599). `handle_positions="liquidate"` 시 TradeService를 통해 보유 종목 시장가 매도 주문 발행 후 삭제 진행. `"keep"`(기본)은 포지션 유지한 채 봇만 삭제. 이벤트 구독 해제 + VIRTUAL 계좌 봇의 VirtualExecutor 해제 + 시그널 키 폐기 + DB 레코드 삭제. `remove_bot`은 동일 기능의 별칭(alias). 같은 봇의 삭제가 진행 중이면(첫째 삭제가 끝날 때까지 — 성공·예외·취소 모두) 둘째 삭제는 아무것도 하지 않고 거부된다 — `handle_positions` 검증을 지난 요청은 `BOT_NOT_FOUND`로(#3290). DB 레코드 삭제는 상태 변경·목록 제거보다 먼저다. 이벤트 구독 해제에 들어선 뒤 예외로 끝난 삭제(구독 해제·VirtualExecutor 해제·시그널 키 폐기·스냅샷 정리·예산 환수·DB 레코드 삭제 중 하나)는 봇을 목록에 남기고, 그 봇을 다시 띄우지 않는다 — `start_bot`·`resume_bot`·`assign_strategy`의 재시작은 `BotStateConflict`로 거부되고(IPC `bot.start`의 응답은 `BOT_STATE_CONFLICT`, 결재로 들어온 재개·전략 배정은 결재의 실행 실패로 남는다), 예약된 자동 재시작은 깨어나도 시작하지 않는다. 그 봇의 정지·시그널 키 재발급·설정 수정·전략 교체는 이 규칙 전과 같으며, 삭제는 다시 받는다 — 그 삭제가 끝나면 이 거부도 사라지고, 또 실패하면 그대로 남는다. 이 거부가 걸려 있지 않은 봇의 삭제가 그 앞(정지·주문 취소·청산)에서 끝나면 시작·재개·예약된 자동 재시작이 그대로다. 알려진 한계: 이 거부는 메모리에만 있어, DB 레코드 삭제 전에 끝난 삭제 뒤 서버를 다시 띄워 부팅 복원이 그 봇을 되살리면, 멈춘 단계에 따라 예산·시그널 키의 일부 또는 전부가 정리된 채 `created`로 돌아오고(자동 시작 없음) 시작이 받아들여진다 — 다시 삭제할 수 있다(#2701) |
-| `stop_all` | — | `None` | 모든 실행 중 봇 중지 + 재시작 태스크 취소. 미체결 주문을 취소하지 않는다. 시스템 셧다운 시 호출 |
-| `list_bots` | — | `list[dict[str, Any]]` | 봇 목록 조회 |
-| `get_bot` | `bot_id: str` | `Bot \| None` | 봇 조회. 없으면 None |
-| `rotate_signal_key` | `bot_id: str` | `str` | 기존 시그널 키 폐기 + 새 키 발급. DB rotate 커밋 직후 해당 봇의 활성 시그널 채널을 teardown한다 — **커밋 후 NEW signal은 admit되지 않으며, 옛 키로 이미 진입한 in-flight signal은 최대 1개까지 정상 완료**(in-flight abort 아님). enforcement 메커니즘은 아래 `### 채널 teardown enforcement (#2334)` 참조. 구현 PR 머지 후 적용(동기 버그 #2333 unblock). 같은 봇의 삭제가 진행 중이면 `BotNotFoundError`(`BOT_NOT_FOUND`)로 거부하고 키를 쓰지 않는다 — 봇을 찾은 직후와 키를 저장하기 직전에 본다(`delete_bot`의 겹친 삭제 거부와 같은 기준, #2921). 끝나지 않은 삭제의 봇은 이 규칙 전과 같다. 알려진 한계: 삭제의 키 폐기는 옛 키가 있을 때만 재발급의 쓰기 뒤로 줄 세워진다 — 키가 없는 봇의 재발급과 삭제가 겹치면 새 키가 남을 수 있다 |
-| `get_signal_key` | `bot_id: str` | `str \| None` | 봇의 시그널 키 조회. `accepts_external_signals=False`이면 `None` |
-| `get_restart_count` | `bot_id: str` | `int` | 봇의 현재 재시작 시도 횟수 |
-| `assign_strategy` | `bot_id: str, strategy_id: str` | `None` | 봇에 전략 배정. RUNNING이면 중지→전략 교체→재시작. STOPPED/CREATED/ERROR이면 전략 ID와 실행 코드만 교체(아래 「전략 교체」). STOPPING이면 `BotError` 발생. 재시작 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 저장은 끝났으므로 봇은 새 전략에 묶인 채(DB 포함) 정지 상태로 남고, 결재로 들어온 배정은 결재의 실행 실패로 남는다 |
-| `change_strategy` | `bot_id: str, strategy_id: str` | `None` | 중지 상태 봇의 전략 ID와 실행 코드 교체(아래 「전략 교체」). RUNNING·STOPPING이면 `BotError` 발생 |
-| `resume_bot` | `bot_id: str` | `None` | STOPPED/ERROR 상태 봇 재시작. 에러 카운터 리셋 후 `start()` 호출. RUNNING이면 `BotError` 발생. STOPPING이면 `BotStateConflict`(「정지 중의 시작」), CREATED면 `BotError` — 둘 다 메시지는 「재개할 수 없는 상태입니다」. 상태 검사를 지난 뒤 에러 카운터 리셋 앞에서 봇의 계좌가 정지면 `AccountSuspendedError` — 봇의 상태·재시작 횟수·오류 메시지는 바뀌지 않는다 |
-| `load_from_db` | — | `int` | DB에서 봇 설정을 읽어 메모리에 로드. deleted 제외. 반환값은 로드된 봇 수 |
-| `restore_bots` | — | `int` | 서버 부팅 때 DB의 봇을 메모리에 복원(아래 「부팅 복원」). 반환값은 복원된 봇 수 |
+
+`delete_bot`: 같은 봇의 삭제가 진행 중이면(첫째 삭제가 끝날 때까지 — 성공·예외·취소 모두) 둘째 삭제는 아무것도 하지 않고 거부된다 — `handle_positions` 검증을 지난 요청은 `BOT_NOT_FOUND`로(#3290). DB 레코드 삭제는 상태 변경·목록 제거보다 먼저다. 이벤트 구독 해제에 들어선 뒤 예외로 끝난 삭제는 봇을 목록에 남기고, `start_bot`·`resume_bot`·`assign_strategy`의 재시작은 `BotStateConflict`로 거부되며 예약된 자동 재시작은 깨어나도 시작하지 않는다. 삭제는 다시 받는다 — 그 삭제가 끝나면 이 거부도 사라지고, 또 실패하면 그대로 남는다. 알려진 한계 둘: 이 거부는 메모리에만 있어, DB 레코드 삭제 전에 끝난 삭제 뒤 서버를 다시 띄워 부팅 복원이 그 봇을 되살리면, 멈춘 단계에 따라 예산·시그널 키의 일부 또는 전부가 정리된 채 `created`로 돌아오고(자동 시작 없음) 시작이 받아들여진다 — 다시 삭제할 수 있다(#2701). 삭제의 키 폐기는 옛 키가 있을 때만 `rotate_signal_key`의 쓰기 뒤로 줄 세워진다 — 키가 없는 봇의 재발급과 삭제가 겹치면 새 키가 남을 수 있다.
 
 **부팅 복원 (#2813)**: 서버 부팅 때 `restore_bots`가 `deleted`가 아닌 봇 행을 메모리에 읽어 들인다. `load_from_db`는 테스트용(가짜 전략, DB의 상태 그대로)이라 부팅에 쓰지 않는다.
 - 복원된 봇의 상태는 DB의 `status`와 관계없이 `created`다(시작하지 않은 봇 — 서버가 정지된 동안의 `running`·`stopping`은 stale이다).

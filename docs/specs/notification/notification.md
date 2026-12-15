@@ -48,11 +48,7 @@ NotificationEvent(
 
 ### NotificationAdapter ABC
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `async send` | level: NotificationLevel, message: str | bool | 알림 발송. 성공 시 True |
-| `async send_rich` | level: NotificationLevel, title: str, body: str, metadata: dict \| None | bool | 서식이 있는 알림 발송 (제목 + 본문 + 메타데이터) |
-| `async send_with_buttons` | level: NotificationLevel, message: str, buttons: list[list[dict]] | bool | 인라인 키보드 버튼 포함 메시지 발송 |
+공개 메서드: `src/ante/notification/base.py`의 `NotificationAdapter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 구현: `src/ante/notification/base.py`, `src/ante/notification/telegram.py`
 
@@ -64,29 +60,9 @@ TelegramAdapter의 sendMessage가 응답 상태 429를 받고 응답 본문의 `
 
 NotificationService는 `NotificationEvent`만 구독하여 발송한다. 개별 이벤트(BotErrorEvent 등)는 구독하지 않는다.
 
-**생성자 파라미터:**
+생성자 인자: `src/ante/notification/service.py`의 `NotificationService.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-| 파라미터 | 타입 | 기본값 | 설명 |
-|----------|------|--------|------|
-| `adapter` | NotificationAdapter | (필수) | 알림 채널 구현체 |
-| `eventbus` | EventBus | (필수) | 이벤트 구독 대상 |
-| `min_level` | NotificationLevel | INFO | 최소 알림 레벨 |
-| `quiet_start` | time \| None | None | 무음 시작 시각 |
-| `quiet_end` | time \| None | None | 무음 종료 시각 |
-| `dedup_window` | float | 60.0 | 중복 알림 억제 윈도 (초) |
-| `telegram_enabled` | bool | True | 텔레그램 알림 활성화 여부. False여도 CRITICAL은 발송 |
-
-**메서드:**
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `subscribe` | defer: bool = False | None | `NotificationEvent`와 `ConfigChangedEvent` 구독 등록. `defer=True`이면 `release` 전까지 알림을 큐에 쌓기만 하고 보내지 않는다 |
-| `release` | — | None | 쌓기를 끝내고, 큐의 알림을 보내는 백그라운드 작업자를 시작한다(쌓인 것이 CRITICAL뿐이어도) |
-| `stop` | grace: float = 5.0 | None | 먼저 작업자를 다시 띄우지 않게 막고, 작업자가 두 줄을 비우기를 최대 `grace`초 기다린 뒤 취소한다. 남은 건수는 경고 로그로 남기고 버린다 |
-| `_on_notification` | event: NotificationEvent | None | CRITICAL이면 CRITICAL 줄에, 아니면 그 밖의 줄에 붙이고 돌아온다. 쌓는 중이 아니면 작업자가 없거나 끝났을 때 다시 띄운다. `stop`이 시작된 뒤 작업자가 없거나 끝났으면 큐에 넣지 않고 그 자리에서 필터링 → 중복 억제 → 발송 |
-| `_on_config_changed` | event: ConfigChangedEvent | None | `notification.telegram_enabled`, `notification.min_level`, `notification.quiet_hours` 런타임 반영 |
-| `_should_send` | level: NotificationLevel | bool | 발송 여부 판단. CRITICAL은 always-send |
-| `parse_quiet_hours` | value: str | tuple[time, time] \| None | `HH:MM-HH:MM` 형식 파싱. invalid이면 None |
+공개 메서드: `src/ante/notification/service.py`의 `NotificationService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 구현: `src/ante/notification/service.py`
 
@@ -125,7 +101,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 한 건을 앞지르지 않는다. 어댑터가 알린 대기 시각이 아직 오지 않았으면 작업자는 그 시각이 지날
 때까지 자고 나서 다음 것을 고른다. 대기하는 동안 발행된 알림은
 레벨과 상관없이 줄에 남고, 대기가 끝나면 같은 규칙으로 다시 고르므로 대기 중에 들어온 CRITICAL이
-429를 받은 그 밖의 알림보다 먼저 나간다. 발행자는 이 대기를 기다리지 않는다. 서버 기동 중에는 IPC 서버가 뜰 때까지 큐에 쌓기만 하고, 그 뒤 같은 규칙으로 보낸다.
+429를 받은 그 밖의 알림보다 먼저 나간다. 발행자는 이 대기를 기다리지 않는다. 서버 기동 중에는 IPC 서버가 뜰 때까지 큐에 쌓기만 하고, 그 뒤 같은 규칙으로 보낸다. 쌓는 중이 아니면 알림을 줄에 붙인 뒤 작업자가 없거나 끝났을 때 다시 띄운다.
 레벨·무음 시간대·중복 억제 판정은 큐에 넣을 때가 아니라 전송할 때 평소대로 한다. 종료 시에는
 남은 알림의 전송을 최대 5초 기다리고, 그때까지 보내지 못한 알림은 버린다. 그 유예 동안 작업자가
 살아 있을 때 발행된 알림은 줄의 뒤에 붙어 유예 안에 보내지거나 버려진다. `stop`이 시작된 뒤
@@ -182,19 +158,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 텔레그램 봇의 `getUpdates` long-polling으로 사용자 명령을 수신하는 양방향 통신 모듈. `TelegramAdapter`와 동일한 bot_token/chat_id를 공유한다.
 
-**생성자 파라미터:**
-
-| 파라미터 | 타입 | 기본값 | 설명 |
-|----------|------|--------|------|
-| `adapter` | TelegramAdapter | (필수) | 텔레그램 어댑터 (API base URL 공유) |
-| `enabled` | bool | True | 명령 수신 활성화 여부. `TELEGRAM_CHAT_ID`를 허용 사용자로 사용 |
-| `polling_interval` | float | 3.0 | 폴링 간격 (초) |
-| `confirm_timeout` | float | 30.0 | 위험 명령 확인 대기 시간 (초) |
-| `bot_manager` | BotManager \| None | None | 봇 관리용 |
-| `treasury_manager` | TreasuryManager \| None | None | 자금 현황 조회용 (전 계좌) |
-| `account_service` | AccountService \| None | None | 계좌 상태 제어용 |
-| `approval_service` | ApprovalService \| None | None | 결재 승인/거절 처리용 |
-| `instrument_service` | InstrumentService \| None | None | `/stop` 보유종목 종목명 병기용 |
+생성자 인자: `src/ante/notification/telegram_receiver.py`의 `TelegramCommandReceiver.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **지원 명령:**
 

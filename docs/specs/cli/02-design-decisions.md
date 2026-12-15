@@ -145,16 +145,9 @@ secret을 기록하기 위한 입력 경로로 1.0 시점에 남아 있다. CLI 
 text/json 모드를 지원하는 CLI 출력 포맷터.
 
 JSON 모드의 envelope 형태(`success`/`error`)는 상위 SSOT
-[contracts/envelopes.md](../contracts/envelopes.md)가 lock 한다. 본 절은 해당
-SSOT의 CLI success/error envelope을 적용하는 표면 메서드 시그니처만 기술한다.
+[contracts/envelopes.md](../contracts/envelopes.md)가 lock 한다.
 
-| 프로퍼티/메서드 | 파라미터 | 반환값 | 설명 |
-|----------------|----------|--------|------|
-| `is_json` (property) | — | bool | JSON 모드 여부 |
-| `output` | data: dict \| list, text_template: str = "" | None | 데이터 출력 (json 모드: JSON dump, text 모드: 템플릿 포맷). raw payload 출력이며 standard envelope wrapping은 하지 않는다. |
-| `table` | rows: list[dict], columns: list[str] | None | 테이블 형태 출력 |
-| `error` | message: str, code: str = "" | None | CLI error envelope `{status:"error", code, message}` 출력 (SSOT: [envelopes.md](../contracts/envelopes.md#cli-error-envelope)) |
-| `success` | message: str, data: dict \| None = None | None | CLI success envelope `{status:"ok", message, data}` 출력 (SSOT: [envelopes.md](../contracts/envelopes.md#cli-success-envelope)) |
+공개 메서드: `src/ante/cli/formatter.py`의 `OutputFormatter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 CLI 계약(`src/ante/contracts/cli_registry.py`)이 있고 그 `kind`가 `stream`이 아니며 leaf 콜백이
 `CommandResult`(`data`·`message`·`text`)를 돌려주는 명령은 성공 출력을 스스로 내지 않고(`strategy submit`이

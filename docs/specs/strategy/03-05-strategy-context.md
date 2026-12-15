@@ -10,12 +10,7 @@ Bot이 생성하여 전략에 주입하는 제한된 시스템 API이다. 전략
 
 #### StrategyContext 추가 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `get_trade_history` | `symbol: str \| None = None, limit: int = 50` | `list[dict[str, Any]]` | 봇의 거래 이력 조회 (TradeHistoryView에 위임). 미주입 시 빈 리스트 반환 |
-| `load_file` | `path: str` | `bytes` | strategies/ 하위 파일 읽기 (바이너리). 경로 탈출 차단 |
-| `load_text` | `path: str, encoding: str = "utf-8"` | `str` | strategies/ 하위 파일 읽기 (텍스트). 경로 탈출 차단 |
-| `log` | `message: str, level: str = "info"` | `None` | 전략 전용 로거에 기록 |
+공개 메서드: `src/ante/strategy/context.py`의 `StrategyContext`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **파일 접근 보안**:
 - `strategies/` 디렉토리 하위만 접근 허용

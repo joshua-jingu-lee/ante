@@ -8,11 +8,7 @@
 
 ### Rule 클래스 메서드
 
-| 메서드 | 시그니처 | 설명 |
-|--------|----------|------|
-| `__init__` | `(self, rule_id: str, config: Dict[str, Any])` | 룰 ID와 설정으로 초기화. `name`, `description`, `priority`, `enabled` 추출 |
-| `evaluate` | `(self, context: RuleContext) -> RuleEvaluation` | **(abstract)** 룰 평가 로직. 서브클래스에서 구현 필수 |
-| `is_applicable` | `(self, context: RuleContext) -> bool` | 이 룰이 해당 상황에 적용되는지 확인. 기본값은 `self.enabled` 반환 |
+공개 메서드: `src/ante/rule/base.py`의 `Rule`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### RuleResult (Enum)
 

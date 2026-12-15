@@ -33,17 +33,7 @@ DB 트랜잭션으로 수행한다. 빠른 경로(실시간 체결 통보 스트
 
 ### 퍼블릭 메서드
 
-| 메서드 | 반환값 | 설명 |
-|---|---|---|
-| `initialize` | `None` | 스키마 생성 |
-| `open(order_id, account_id, bot_id, strategy_id, broker_order_id, symbol, side, order_type, ordered_qty, submitted_date)` | `None` | `OrderSubmittedEvent`로 추적 주문 seed |
-| `record_fill(order_id, new_cumulative, avg_price)` | `RecordFillResult(delta, confirmed_cumulative, new_status)` | 원자 CAS advance. `delta = new_cumulative - 이전 recorded`; `<=0`이면 `delta=0`(no-op), `>0`이면 recorded 갱신 후 delta. 트랜잭션 안에서 읽은 상태가 종결이면 status와 `terminal_at`을 유지하고(`new_status`는 그 종결 상태) `WARNING` 로그를 남긴다. 종결된 행을 열린 상태로 되돌리지 않는다. `confirmed_cumulative` = CAS `RETURNING recorded_filled_qty` 확정값(체결 이벤트 outbox `fill_dedup_key` 산출 기준, #1949). **FillApplier 트랜잭션 내에서만 호출** |
-| `mark_terminal(order_id, status)` | `None` | 취소·거부·실패·만료 종료 표기. 열린 상태(`open`·`partially_filled`)의 행만 갱신하고, 이미 종결된 행(`filled` 포함)은 바꾸지 않는다(첫 종결이 이긴다) |
-| `get_open_orders(account_id)` | `list[OrderTrackerRecord]` | 계좌의 non-terminal 주문 |
-| `get_open_orders_for(account_id, bot_id, symbol, side)` | `list[OrderTrackerRecord]` | `(account_id, bot_id, symbol, side)` 의 non-terminal(open/partially_filled) 주문. PositionReconciler self-check 의 capacity 산출용 — `side="buy"`(#1950 외부 매수 후보·#2352 미귀속 보유 판정), `side="sell"`(#2351 외부 청산/일부 매도 후보 — 미반영 self 매도 capacity). `side` 필터로 buy/sell capacity 가 혼입되지 않는다 |
-| `lookup_order_id(account_id, broker_order_id, submitted_date)` | `str \| None` | 관측 → 내부 order_id 매핑(열린 행은 관측일 이하, 종결된 행은 같은 영업일만. 가장 늦은 `submitted_date` 1건) |
-| `get_late_fill_watch(account_id, terminal_since)` | `list[OrderTrackerRecord]` | `terminal_at >= terminal_since`(UTC)인 `cancelled`·`expired` 가운데 `recorded_filled_qty < ordered_qty`인 행. 체결 폴의 늦은 체결 감시 대상([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §6.3) |
-| `expire_stale(account_id, before_date)` | `int` | `submitted_date < before_date`인 열린 주문(`open`·`partially_filled`) → `expired`(체결분 유지), 만료 건수 반환. 체결 이벤트 outbox가 주입되면 미발행 체결이 있는 주문은 빠진다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §8) |
+공개 메서드: `src/ante/trade/order_tracker.py`의 `OrderTracker`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### 불변식
 

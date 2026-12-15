@@ -59,23 +59,9 @@ Instrument 모듈은 **종목 마스터 데이터를 중앙 관리하는 모듈*
 
 ## InstrumentService
 
-**생성자 파라미터:**
+생성자 인자: `src/ante/instrument/service.py`의 `InstrumentService.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-| 파라미터 | 타입 | 기본값 | 설명 |
-|----------|------|--------|------|
-| `db` | Database | (필수) | SQLite 연결 인스턴스 |
-| `cache_ttl_seconds` | float | 3600.0 | 캐시 TTL (초). 이 시간 경과 후 다음 조회 시 DB에서 재로드 |
-
-**메서드:**
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | None | 스키마 생성 + 전체 캐시 워밍 |
-| `get` | symbol: str, exchange: str = "KRX" | Instrument \| None | 캐시에서 조회 |
-| `get_name` | symbol: str, exchange: str = "KRX" | str | 동기 종목명 조회. 캐시 미스 또는 name이 빈 문자열이면 symbol 반환 |
-| `format_label` | symbol: str, exchange: str = "KRX", *, markdown: bool = False | str | 동기 알림용 `{symbol} (종목명)` 병기 라벨. `markdown=False`(plain): 조회 성공 시 `069500 (KODEX 200)`, 실패 시 `069500`. `markdown=True`: 조회 성공 시 `` `069500` (KODEX 200) ``, 실패 시 `` `069500` `` (백틱 안 monospace 가독성 위해 종목명은 괄호 밖). `get_name`과 동일하게 캐시 dict만 동기 조회(무예외·무IO) — 캐시 미스·테이블 부재·빈 name·`name == symbol` 시 종목명 병기 없이 symbol-only 폴백 |
-| `search` | keyword: str, limit: int = 20, listed_only: bool = False | list[Instrument] | name, name_en, symbol LIKE 검색. listed_only=True이면 상장 종목만 반환 |
-| `bulk_upsert` | instruments: list[Instrument], *, delisted: list[tuple[str, str]] \| None = None | int | 대량 등록/갱신 + 캐시 갱신. 처리 건수 반환. `delisted`의 (symbol, exchange)는 같은 트랜잭션에서 `listed=0`으로 쓴다(캐시는 갱신하지 않음) |
+공개 메서드: `src/ante/instrument/service.py`의 `InstrumentService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 구현: `src/ante/instrument/service.py` 참조
 
