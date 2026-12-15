@@ -30,15 +30,7 @@ canonical DB 경로이다. 기본값은 `<config_dir>/db/ante.db`이며, CWD 기
 
 ### SQLite PRAGMA 설정
 
-연결 초기화 시 다음 PRAGMA를 설정한다:
-
-| PRAGMA | 값 | 설명 |
-|--------|-----|------|
-| `journal_mode` | WAL | Write-Ahead Logging — 동시 읽기/쓰기 지원 |
-| `synchronous` | NORMAL | WAL 모드에서 안전한 성능 최적화 |
-| `temp_store` | MEMORY | 임시 테이블을 메모리에 저장 |
-| `foreign_keys` | ON | 외래 키 제약 활성화 |
-| `busy_timeout` | 5000 | 잠금 대기 타임아웃 (밀리초) |
+연결 초기화의 PRAGMA: `src/ante/core/database.py`의 `Database._init_conn`(소스가 정본이다). 읽기 전용 연결은 `journal_mode`·`synchronous`를 설정하지 않는다(`Database._open_ro_conn`).
 
 ### 설계 근거
 
@@ -372,17 +364,9 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 
 `src/ante/core/clock.py`는 지금 시각을 읽는 통로다(#2768).
 
-| 이름 | 뜻 |
-|---|---|
-| `Clock` | Protocol. `now(tz: tzinfo \| None) -> datetime`과 `monotonic() -> float` 둘뿐이다 |
-| `SystemClock` | `src/`의 유일한 구현. `datetime.now(tz)`와 `time.monotonic()`에 위임한다(테스트의 대역은 `tests/conftest.py`의 `ManualClock`) |
-| `now(tz)` | 호출 시점의 현재 시계에 위임한다. `tz`에 기본값이 없다. naive가 필요하면 `now(None)`을 쓴다 |
-| `monotonic()` | 호출 시점의 현재 시계에 위임한다 |
-| `current_clock()` | 현재 시계를 돌려준다 |
-| `set_clock(clock) -> Clock` | 현재 시계를 바꾸고 이전 시계를 돌려준다 |
-| `use_clock(clock)` | 블록 안에서만 시계를 바꾸는 컨텍스트 관리자. 예외가 나도 이전 시계로 되돌린다 |
+공개 함수: `src/ante/core/clock.py`(설명은 소스의 독스트링이 정본이다).
 
-- 현재 시계는 프로세스에 하나인 모듈 수준 값이다. 기본값은 `SystemClock`이다. 모듈 함수가 호출 시점에 위임하므로 `from ante.core.clock import now`로 가져와도 교체가 먹는다.
+- 현재 시계는 프로세스에 하나인 모듈 수준 값이다. 기본값은 `src/`의 유일한 구현인 `SystemClock`이다. 모듈 함수가 호출 시점에 위임하므로 `from ante.core.clock import now`로 가져와도 교체가 먹는다.
 - 시계를 바꾸는 것은 테스트와 테스트 하네스다. `tests/conftest.py`의 `pytest_runtest_teardown` 훅은 테스트의 정리가 모두 끝난 뒤(모든 conftest의 함수 범위 픽스처가 정리된 뒤) 현재 시계가 `SystemClock`이 아니면 되돌리고 그 테스트를 실패시킨다. module·session 범위의 픽스처가 시계를 바꾸면 그 범위의 첫 테스트가 실패한다. 테스트의 대역은 `tests/conftest.py`의 `ManualClock`(고정 시각과 단조 값, `advance(seconds)`)과 그것을 `use_clock`으로 싣는 `manual_clock` 픽스처다(시각은 `indirect` 파라미터).
 - `set_clock`·`use_clock`은 프로세스에 하나인 현재 시계를 바꾸므로 한 테스트의 한 호출 스택 안에서 쓴다. 중첩하면 안쪽부터 되돌린다(LIFO). 태스크나 스레드를 가로질러 겹쳐 쓰는 것은 계약 밖이다.
 - **금지 린트**: `pyproject.toml`의 `[tool.ruff.lint.flake8-tidy-imports.banned-api]`가 직접 시계 호출(`datetime.datetime.now`·`utcnow`·`today`, `datetime.date.today`, `time.time`·`time_ns`·`monotonic`·`monotonic_ns`·`perf_counter`·`perf_counter_ns`·`localtime`·`gmtime`·`ctime`·`strftime`)과 `ante.core.clock.set_clock`·`use_clock`을 금지 목록으로 둔다. `clock.py`는 per-file-ignores로 뺀다.
