@@ -20,7 +20,12 @@ import pytest
 
 import ante.bot.manager as manager_module
 from ante.bot import Bot, BotConfig, BotManager, BotStatus
-from ante.bot.exceptions import BotError, BotNotFoundError, BotStateConflict
+from ante.bot.exceptions import (
+    BotAlreadyExistsError,
+    BotError,
+    BotNotFoundError,
+    BotStateConflict,
+)
 from ante.bot.lifecycle import (
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
@@ -249,14 +254,23 @@ class GatedDb:
         self.db = db
         self.gates: list[asyncio.Event] = []
         self.saving: list[str] = []
+        self.prefix = "UPDATE bots SET status"
+        self.stubborn = False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.db, name)
 
     async def execute(self, sql: str, params: Any = ()) -> Any:
-        if self.gates and sql.startswith("UPDATE bots SET status"):
+        if self.gates and sql.lstrip().startswith(self.prefix):
             self.saving.append(sql)
-            await self.gates.pop(0).wait()
+            gate = self.gates.pop(0)
+            while True:
+                try:
+                    await gate.wait()
+                    break
+                except asyncio.CancelledError:
+                    if not self.stubborn or gate.is_set():
+                        raise
         return await self.db.execute(sql, params)
 
 
@@ -535,11 +549,17 @@ async def test_1_start_while_stopping_starts_after_the_stop(rig: Rig) -> None:
 async def test_1_start_and_stop_after_delete_are_not_found(rig: Rig) -> None:
     await rig.create()
     await rig.start()
+    supervisor = rig.sup()
     await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
     with pytest.raises(BotNotFoundError):
         await rig.manager.start_bot(BOT)
     with pytest.raises(BotNotFoundError):
         await rig.manager.stop_bot(BOT)
+    assert BOT not in rig.manager._supervisors
+    assert BOT not in rig.manager._executors
+    assert supervisor._task is not None and supervisor._task.done()
+    with pytest.raises(BotAlreadyExistsError):
+        await rig.create()
 
 
 async def test_1_update_while_running_is_a_state_conflict(rig: Rig) -> None:
@@ -1068,3 +1088,81 @@ async def test_shutdown_during_a_command_stop_still_cancels_decide_before_switch
     await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) >= 1)
     rig.clock.fire_all()
     await asyncio.wait_for(closing, 5)
+
+
+async def _stuck_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
+    """설정 수정의 저장이 멈추고 취소를 삼키는 편집 구간을 띄운다."""
+    rig.gated.prefix = "INSERT INTO bots"
+    rig.gated.stubborn = True
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    editing = asyncio.ensure_future(rig.manager.update_bot(BOT, name="x"))
+    await until(lambda: rig.gated.saving != [])
+    return editing, gate
+
+
+async def test_d6_stop_all_returns_within_the_total_even_if_an_edit_is_stuck(
+    rig: Rig,
+) -> None:
+    """편집 구간의 저장이 멈춰 감독자가 취소를 받지 못해도 전체 상한 안에 돌아온다."""
+    await rig.create()
+    editing, gate = await _stuck_edit(rig)
+    closing = asyncio.ensure_future(rig.manager.stop_all())
+    await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) == 1)
+    rig.clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    await asyncio.wait_for(closing, 5)
+    assert not editing.done()
+    gate.set()
+    await until(editing.done)
+
+
+async def test_stop_waits_behind_a_stuck_edit_decide_before_switch(rig: Rig) -> None:
+    """지금의 동작: 편집 구간에는 기한이 없어 뒤의 정지가 편집의 끝을 기다린다."""
+    await rig.create()
+    rig.gated.prefix = "INSERT INTO bots"
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    editing = asyncio.ensure_future(rig.manager.update_bot(BOT, name="x"))
+    await until(lambda: rig.gated.saving != [])
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await turn()
+    assert not stopping.done()
+    gate.set()
+    await asyncio.wait_for(asyncio.gather(editing, stopping), 5)
+
+
+async def test_assign_strategy_inside_a_supervisor_only_stops_decide_before_switch(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """지금의 동작: 감독자의 문맥 안의 전략 배정은 정지만 넣고 편집은 거부된다."""
+    source = tmp_path / "next.py"
+    source.write_text(
+        "from ante.strategy import Strategy, StrategyMeta\n\n\n"
+        "class Next(Strategy):\n"
+        "    meta = StrategyMeta(name='next', version='1.0.0', description='n')\n\n"
+        "    async def on_step(self, context):\n"
+        "        return []\n",
+        "utf-8",
+    )
+    registry = StrategyRegistry(rig.db)
+    await registry.initialize()
+    record = await registry.register(
+        source, StrategyMeta(name="next", version="1.0.0", description="n")
+    )
+    outcome: list[BaseException | None] = []
+
+    async def rule(event: OrderRequestEvent) -> None:
+        try:
+            await rig.manager.assign_strategy(BOT, record.strategy_id)
+        except BaseException as e:
+            outcome.append(e)
+            raise
+        outcome.append(None)
+
+    rig.bus.subscribe(OrderRequestEvent, rule)
+    bot = await rig.create(Buyer)
+    await rig.start()
+    await until(lambda: outcome != [])
+    assert isinstance(outcome[0], BotStateConflict)
+    await until(lambda: rig.sup().state.stage is Stage.IDLE)
+    assert bot.config.strategy_id == f"s-{BOT}"
