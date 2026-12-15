@@ -611,7 +611,7 @@ def account_delete(
     차단된다(orphan bot 무결성).
 
     SSOT: ``--yes`` 누락 시 prompt 없이 ``CLI_CONFIRMATION_REQUIRED``로 실패
-    (`docs/specs/cli/02-design-decisions.md` 위험 명령 확인 방식 표).
+    (`ante.contracts.cli_registry.CONFIRMATION_REQUIRED_PATHS`).
     """
     fmt = get_formatter(ctx)
     member_id = get_member_id(ctx)
