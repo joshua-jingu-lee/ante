@@ -160,18 +160,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 생성자 인자: `src/ante/notification/telegram_receiver.py`의 `TelegramCommandReceiver.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-**지원 명령:**
-
-| 명령 | 설명 | 확인 필요 |
-|------|------|----------|
-| `/help` | 사용 가능한 명령어 목록 | - |
-| `/status` | 시스템 상태 요약 (거래 상태, 봇 현황) | - |
-| `/bots` | 봇 목록 + 상태 | - |
-| `/balance` | 전 계좌 자금 현황 요약 (계좌별 잔고, 할당/미할당) | - |
-| `/halt [reason]` | 전체 거래 중지 (모든 ACTIVE 계좌를 SUSPENDED로 전환) | 2단계 확인 |
-| `/clear_halt` | 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님) | 2단계 확인 |
-| `/stop <bot_id>` | 특정 봇 중지. 응답에 취소한 미체결 주문 수·취소에 실패한 주문 수·만료한 스탑 주문을 적는다(「봇 중지」 알림과 같은 내용 — [bot/05-notification-events.md](../bot/05-notification-events.md)) | 2단계 확인 |
-| `/confirm` | 위험 명령 확인 | - |
+**지원 명령**: 명령의 이름과 위험 여부는 `src/ante/notification/telegram_receiver.py`의 `_TELEGRAM_COMMANDS`가 정본이고, 명령마다의 응답의 내용은 같은 파일의 `_cmd_<이름>` 메서드의 독스트링이 정본이다. `/confirm`은 그 목록 밖의 이름이다.
 
 **2단계 확인**: `halt`, `clear_halt`, `stop` 명령은 `_DANGEROUS_COMMANDS`로 분류되며, `/confirm` 입력 후 `confirm_timeout` 내에서만 실행된다. `/clear_halt`는 계좌 상태만 ACTIVE로 복구하며 봇을 자동 재시작하지 않는다. 확인 대기는 사용자마다 하나이며, 확인을 요청한 위험 명령은 그 사용자의 앞선 대기를 덮어쓴다. 다음 경우에는 확인을 요청하지 않고 그 자리에서 회신하며 앞선 대기를 그대로 둔다: 계좌 서비스가 연결되어 있을 때 `/halt`에서 계좌가 하나 이상이고 모든 계좌가 이미 정지되어 있고 DB에 기록되지 않은 정지가 없는 경우, `/clear_halt`에서 계좌가 하나 이상이고 모두 활성인 경우, `/stop`에 봇 ID가 없거나, 봇 관리자가 연결되지 않았거나, 그 봇이 없거나 실행 중이 아닌 경우. `/stop`의 봇 검사는 확인 뒤 실행할 때 한 번 더 한다.
 
