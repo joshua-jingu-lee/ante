@@ -224,27 +224,11 @@ active-trading 차단 효과는 **일관**한다(둘 중 하나라도 막으면 
 
 **런타임 중 허용**:
 
-| 작업 | CLI/IPC | 실행 경로 |
-|---|---|---|
-| 계좌 목록/상세 조회 | `account list`, `account info` | 읽기 |
-| 인증 정보 마스킹 조회 | `account credentials` | 읽기 |
-| 계좌 거래 정지 | `account suspend` | IPC → `AccountService.suspend()` |
-| 계좌 거래 재개 | `account activate` | IPC → `AccountService.activate()` |
-| 전체 거래 정지 | `system halt` | IPC → `AccountService.suspend_all()` |
-| 전체 거래 정지 해제 | `system clear-halt` | IPC → `AccountService.activate_all()` (계좌 상태 복구만; 봇 자동 재시작 아님) |
-| 비구조 필드 수정 | `account update` 계열 향후 명령 | `name`, `timezone`, `trading_hours` 등 브로커 재초기화가 필요 없는 필드만 |
-| 계좌별 rule 변경 | `rule update` | DynamicConfig + `ConfigChangedEvent` |
+명령마다의 실행 분류: [`cli-execution.md`](../../architecture/generated/cli-execution.md), IPC 명령의 대상 서비스: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md) (코드에서 생성된다). 서비스의 메서드와의 대응은 핸들러(`src/ante/ipc/registry.py`의 `_handle_<명령의 점을 밑줄로>`)가 정본이다.
 
 **cold-path 전용**:
 
-| 작업 | CLI | 서버 실행 중 동작 |
-|---|---|---|
-| 계좌 생성 | `account create` | `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 거부 |
-| 계좌 삭제 | `account delete` | 동일 |
-| credentials 변경 | `account set-credentials`, credentials 변경 payload | 동일 |
-| `broker_config` 변경 | structural update payload | 동일 |
-| `buy_commission_rate` / `sell_commission_rate` 변경 | structural update payload | 동일 |
-| `broker_type`, `exchange`, `currency`, `trading_mode` 변경 | 생성 후 불변. 변경하려면 서버 정지 상태에서 새 계좌 생성 + 기존 계좌 삭제 |
+서버 실행 중에는 계좌의 `cold_path` 명령과 `src/ante/account/service.py`의 `STRUCTURAL_FIELDS`를 담은 수정(`AccountService.update`)이 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 거부된다. `AccountService.IMMUTABLE_FIELDS`는 생성 뒤 바꿀 수 없다 — 서버를 멈추고 새 계좌를 만든 뒤 옛 계좌를 지운다.
 
 **차단 규칙**:
 
