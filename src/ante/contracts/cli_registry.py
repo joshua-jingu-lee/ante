@@ -16,6 +16,7 @@ __all__ = [
     "BOT_CONTRACTS",
     "BROKER_CONTRACTS",
     "CLI_COMMAND_REGISTRY",
+    "CONFIRMATION_REQUIRED_PATHS",
     "CONFIG_CONTRACTS",
     "DATA_CONTRACTS",
     "INSTRUMENT_CONTRACTS",
@@ -832,6 +833,17 @@ CLI_COMMAND_REGISTRY: dict[tuple[str, ...], CliCommandContract] = {
 }
 """Leaf command path → contract mapping.
 """
+
+
+CONFIRMATION_REQUIRED_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("account", "delete"),
+        ("bot", "remove"),
+        ("member", "revoke"),
+        ("update",),
+        ("data", "delete"),
+    }
+)
 
 
 def get_contract(path: tuple[str, ...]) -> CliCommandContract | None:

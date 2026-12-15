@@ -63,15 +63,7 @@ CLI 코드에서 다음 API 사용을 금지한다.
 
 **위험 명령 확인 방식**:
 
-다음 명령은 prompt 대신 `--yes` 옵션을 명시적으로 요구한다.
-
-| 명령 | 옵션 | 누락 시 에러 |
-|------|------|--------------|
-| `ante account delete <account_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
-| `ante bot remove <bot_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
-| `ante member revoke <member_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
-| `ante update [실제 실행]` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
-| `ante data delete <dataset_id>` | `--yes` | `CLI_CONFIRMATION_REQUIRED` |
+확인이 필요한 명령의 정본은 `src/ante/contracts/cli_registry.py`의 `CONFIRMATION_REQUIRED_PATHS`다. 이 명령은 prompt 대신 `--yes` 옵션을 명시적으로 요구하고, 누락 시 `CLI_CONFIRMATION_REQUIRED`로 거부한다.
 
 `ante update --check`는 PyPI 버전 조회만 수행하는 dry-run이므로 `--yes`가 필요하지 않다.
 
