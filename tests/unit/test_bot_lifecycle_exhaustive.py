@@ -22,6 +22,9 @@ from ante.bot.lifecycle import (
     DELETE_PLAN,
     SERVICE_UNAVAILABLE,
     SHOWN_PAIRS,
+    SHUTDOWN_RUN_DEADLINE_SECONDS,
+    SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    STEP_DEADLINE_SECONDS,
     STEP_EFFECTS,
     STOP_PLAN,
     AccountResumed,
@@ -68,13 +71,17 @@ from ante.bot.lifecycle import (
     Shutdown,
     Stage,
     StartRun,
+    Step,
     StepEnded,
     StopStep,
     Tally,
     TimerKind,
     Unsubscribe,
+    can_edit,
+    reply_budget,
     restore,
     step,
+    step_deadline,
 )
 from ante.contracts import error_registry
 from tests.unit._bot_lifecycle_helpers import (
@@ -907,3 +914,72 @@ def test_case_stop_then_delete_keeps_tally() -> None:
     assert bot.state.tally == Tally(cancelled=2, lookup_failed=1)
     log = bot.finish()
     assert replies(log) == [Reply("d", True, Tally(cancelled=2, lookup_failed=1), None)]
+
+
+@pytest.mark.parametrize(
+    "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
+)
+def test_can_edit_is_rest_without_delete_in_every_reached_state(policy: Policy) -> None:
+    """설정 수정은 쉼에서만: 정리의 단계와 실행이 없고 삭제 중이 아니다."""
+    out = explore(policy)
+    seen = {True: 0, False: 0}
+    for state in out.parents:
+        edit = can_edit(state)
+        seen[edit] += 1
+        assert edit == (state.stage is Stage.IDLE), state
+        if edit:
+            assert state.step is None and state.remaining == (), state
+            assert state.desired is not Desired.DELETE, state
+    assert seen[True] and seen[False]
+
+
+MAX_RUN_TIMEOUT = 120.0
+
+
+@pytest.mark.parametrize(
+    ("plan", "seconds"),
+    [
+        (STOP_PLAN[Reason.COMMAND], 210.0),
+        (STOP_PLAN[Reason.RESTART_EXHAUSTED], 90.0),
+        (
+            tuple(s for s in STOP_PLAN[Reason.COMMAND] if s is not StopStep.END_RUN),
+            90.0,
+        ),
+        (STOP_PLAN[Reason.ACCOUNT_SUSPENDED], 180.0),
+        ((*STOP_PLAN[Reason.COMMAND], *DELETE_PLAN), 330.0),
+        (DELETE_PLAN, 120.0),
+        (STOP_PLAN[Reason.SHUTDOWN], 150.0),
+    ],
+    ids=[
+        "stop-running",
+        "exhausted",
+        "stop-restart-wait",
+        "account-suspended",
+        "delete-running",
+        "delete-idle",
+        "shutdown-model-sum",
+    ],
+)
+def test_reply_budget_at_the_largest_step_timeout(
+    plan: tuple[Step, ...], seconds: float
+) -> None:
+    """최대 설정(스텝 시간 제한 120초) 기준의 정리의 기한의 합."""
+    assert reply_budget(plan, MAX_RUN_TIMEOUT) == seconds
+
+
+def test_step_deadline_constants() -> None:
+    assert STEP_DEADLINE_SECONDS == 30.0
+    assert step_deadline(StopStep.END_RUN, 45.0) == 45.0
+    assert all(
+        step_deadline(s, 45.0) == STEP_DEADLINE_SECONDS
+        for s in STEP_EFFECTS
+        if s is not StopStep.END_RUN
+    )
+
+
+def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
+    """바깥 30초 = 알림 유예 5 + IPC drain 5 + 브로커와 DB 닫기의 여유 + 봇의 몫."""
+    assert SHUTDOWN_RUN_DEADLINE_SECONDS == 5.0
+    assert SHUTDOWN_TOTAL_DEADLINE_SECONDS == 10.0
+    assert SHUTDOWN_RUN_DEADLINE_SECONDS < SHUTDOWN_TOTAL_DEADLINE_SECONDS
+    assert 5.0 + 5.0 + SHUTDOWN_TOTAL_DEADLINE_SECONDS < 30.0
