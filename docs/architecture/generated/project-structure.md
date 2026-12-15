@@ -183,7 +183,8 @@ src/ante/
 │   ├── normalizer.py                 # BaseNormalizer ABC + KIS/Yahoo/Default Normalizer, DataNormalizer 파사드
 │   ├── retention.py                  # DataRetention — 보존 정책, 외부 이관
 │   ├── schemas.py                    # OHLCV 등 데이터 스키마 정의
-│   └── store.py                      # DataStore — Parquet 읽기/쓰기
+│   ├── store.py                      # DataStore — Parquet 읽기/쓰기
+│   └── warning_types.py              # WarningType — 데이터 저장소와 피드의 경고의 종류
 ├── db/
 │   ├── versions/
 │   │   ├── __init__.py

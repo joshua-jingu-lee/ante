@@ -1,7 +1,7 @@
 """docs/specs/ipc/ipc.md ↔ IPC ``CommandRegistry`` drift 가드.
 
-Refs #1853 (#1819 epic 종결): ``docs/specs/ipc/ipc.md`` 의 런타임 커맨드 전수
-목록에 있는 IPC command name 이 모두 ``register_all_handlers()`` 에 등록되어
+Refs #1853 (#1819 epic 종결): ``docs/specs/ipc/ipc.md`` 의 CLI 커맨드 분류
+절에 있는 IPC command name 이 모두 ``register_all_handlers()`` 에 등록되어
 있는지 본다(스펙→코드). 등록된 명령마다의 taxonomy 와 코드→스펙 방향은
 레지스트리에서 생성한 ``docs/architecture/generated/ipc-commands.md`` 를
 ``scripts/generate_ipc_commands.py --check`` 가 대조한다(#2683).
@@ -26,7 +26,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _IPC_SPEC_PATH = _REPO_ROOT / "docs" / "specs" / "ipc" / "ipc.md"
 
 
-# 도메인 prefix 화이트리스트. docs 표의 ``IPC 커맨드`` 컬럼에 나오는 백틱
+# 도메인 prefix 화이트리스트. docs 의 CLI 커맨드 분류 절에 나오는 백틱
 # inline literal 중 이 prefix 로 시작하는 토큰만 IPC command name 후보로
 # 수집한다(``ipc.bot.create`` context 문자열, ``BotManager.create_bot()`` 같은
 # 호출 표기는 제외).
@@ -46,15 +46,15 @@ _IPC_COMMAND_PREFIXES = (
     "signal.",
 )
 
-# docs 표에는 등장하지만 IPC ``CommandRegistry`` 등록 대상이 아닌 토큰.
-# ipc.md §Account 표 아래 문단·§Cold-path structural 커맨드: cold-path 전용이라
+# docs 에는 등장하지만 IPC ``CommandRegistry`` 등록 대상이 아닌 토큰.
+# ipc.md §Account 문단·§Cold-path structural 커맨드: cold-path 전용이라
 # 레지스트리에 등록하지 않는 명령.
 _DOCS_NON_REGISTRY_TOKENS = frozenset(
     {
         # Refs #2113: member.* 8 (register/set_emoji/suspend/reactivate/revoke/
         # rotate_token/reset_password/regenerate_recovery_key) 이 모두
         # ``register_all_handlers()`` 에 wiring 되어 화이트리스트에서 제거됨.
-        # cold-path 전용 — ipc.md §Account 표 아래 문단·§Cold-path structural 커맨드
+        # cold-path 전용 — ipc.md §Account 문단·§Cold-path structural 커맨드
         "account.delete",
         "account.create",
         "account.set_credentials",
@@ -67,7 +67,7 @@ _DOCS_NON_REGISTRY_TOKENS = frozenset(
 
 
 def _parse_docs_runtime_commands() -> set[str]:
-    """docs ``런타임 커맨드 전수 목록`` 영역(``## CLI 커맨드 분류`` 아래)에서
+    """docs ``## CLI 커맨드 분류`` 절에서
     백틱으로 감싼 IPC command name 을 수집한다.
 
     ``## IPCServer lifecycle state`` 절 이전까지를 범위로 본다.
@@ -105,7 +105,7 @@ def loaded_registry() -> CommandRegistry:
 def test_docs_runtime_section_commands_exist_in_registry(
     loaded_registry: CommandRegistry,
 ) -> None:
-    """docs 런타임 커맨드 표의 모든 IPC command (cold-path 전용 제외) 이
+    """docs CLI 커맨드 분류 절의 모든 IPC command (cold-path 전용 제외) 이
     registry 에 등록되어 있다.
 
     drift 시나리오: docs 에 새 command 가 추가되었으나 ``register_all_handlers``
