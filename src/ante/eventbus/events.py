@@ -40,7 +40,7 @@ class Event:
 
 @dataclass(frozen=True)
 class OrderRequestEvent(Event):
-    """봇 → EventBus: 신규 주문 요청."""
+    """신규 주문 요청."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -55,11 +55,13 @@ class OrderRequestEvent(Event):
     stop_price: float | None = None
     reason: str = ""
     exchange: str = "KRX"
+    """봇은 계좌의 거래소로, 봇 삭제의 청산 주문은 포지션의 거래소로, 스탑 주문이
+    바꾼 주문은 스탑 주문의 거래소로 채운다."""
 
 
 @dataclass(frozen=True)
 class OrderCancelEvent(Event):
-    """봇 → EventBus: 주문 취소 요청."""
+    """주문 취소 요청."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -72,7 +74,7 @@ class OrderCancelEvent(Event):
 
 @dataclass(frozen=True)
 class OrderModifyEvent(Event):
-    """봇 → EventBus: 주문 정정 요청."""
+    """주문 정정 요청."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -89,7 +91,7 @@ class OrderModifyEvent(Event):
 
 @dataclass(frozen=True)
 class OrderModifyRejectedEvent(Event):
-    """RuleEngine → EventBus: 주문 정정 룰 위반으로 거부."""
+    """주문 정정 룰 위반으로 거부."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -106,7 +108,7 @@ class OrderModifyRejectedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderValidatedEvent(Event):
-    """RuleEngine → EventBus: 룰 검증 통과."""
+    """룰 검증 통과."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -126,7 +128,7 @@ class OrderValidatedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderRejectedEvent(Event):
-    """RuleEngine/Treasury → EventBus: 주문 거부."""
+    """주문 거부."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -145,7 +147,7 @@ class OrderRejectedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderApprovedEvent(Event):
-    """Treasury → EventBus: 자금 확보 완료, 주문 실행 허가."""
+    """자금 확보 완료, 주문 실행 허가."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -165,7 +167,7 @@ class OrderApprovedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderSubmittedEvent(Event):
-    """APIGateway → EventBus: 증권사에 주문 전송됨.
+    """증권사에 주문 전송됨.
 
     ``price`` 는 원주문 가격(지정가 단가)이며, OrderTracker 의
     ``order_price`` seed 출처다. 주문 정정(modify) v1(price-only)에서 buy 가격↓
@@ -190,7 +192,7 @@ class OrderSubmittedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderFilledEvent(Event):
-    """BrokerAdapter → EventBus: 체결 완료.
+    """체결 완료.
 
     ``fill_dedup_key``: 동일 체결을 결정적으로 식별하는 키.
     FillApplier 경로는 ``f"{order_id}:{canonical(confirmed_cumulative)}"``
@@ -222,7 +224,7 @@ class OrderFilledEvent(Event):
 
 @dataclass(frozen=True)
 class OrderCancelledEvent(Event):
-    """BrokerAdapter → EventBus: 취소 완료."""
+    """취소 완료."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -241,7 +243,7 @@ class OrderCancelledEvent(Event):
 
 @dataclass(frozen=True)
 class OrderModifyExecutedEvent(Event):
-    """BrokerAdapter/APIGateway → EventBus: 주문 정정 완료 (v1=price-only).
+    """주문 정정 완료 (v1=price-only).
 
     ``OrderCancelledEvent`` 를 미러링하되 정정 신규 ``price`` 를 추가로 보유한다.
     v1 은 가격 정정(수량 불변)만 지원하므로 ``quantity`` 는 원주문 수량
@@ -267,7 +269,7 @@ class OrderModifyExecutedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderFailedEvent(Event):
-    """BrokerAdapter → EventBus: 주문 실패."""
+    """주문 실패."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -287,10 +289,9 @@ class OrderFailedEvent(Event):
 
 @dataclass(frozen=True)
 class OrderUpdateEvent(Event):
-    """주문 상태 변경 통합 (전략 전달용, EventBus 발행 대상 아님).
+    """주문 상태 변경을 하나로 묶는 꼴이며, EventBus로 발행하지 않는다.
 
-    Bot이 세부 이벤트를 수신 후, 전략의 on_order_update()에
-    통합 형태로 전달하기 위한 내부 변환용 데이터 클래스.
+    ``src/ante``에 이 이벤트를 만드는 곳이 없다.
     """
 
     order_id: str = ""
@@ -307,7 +308,7 @@ class OrderUpdateEvent(Event):
 
 @dataclass(frozen=True)
 class BotStartedEvent(Event):
-    """BotManager → EventBus: 봇 시작."""
+    """봇 시작."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -317,7 +318,7 @@ class BotStartedEvent(Event):
 
 @dataclass(frozen=True)
 class BotStopEvent(Event):
-    """RuleEngine/사용자 → EventBus: 봇 중지 요청.
+    """봇 중지 요청.
 
     ``BotStopEvent`` 는 봇 계좌(``RuleEngine._account_id``)에
     귀속되는 account-scoped 이벤트다. 다른 봇 lifecycle 이벤트
@@ -337,7 +338,7 @@ class BotStopEvent(Event):
 
 @dataclass(frozen=True)
 class BotStoppedEvent(Event):
-    """BotManager → EventBus: 봇 중지 완료."""
+    """봇 중지 완료."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -347,7 +348,7 @@ class BotStoppedEvent(Event):
 
 @dataclass(frozen=True)
 class BotErrorEvent(Event):
-    """BotManager → EventBus: 봇 에러 발생."""
+    """봇 에러 발생."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -358,7 +359,7 @@ class BotErrorEvent(Event):
 
 @dataclass(frozen=True)
 class BotStepCompletedEvent(Event):
-    """Bot → EventBus: 봇 실행 사이클 완료.
+    """봇 실행 사이클 완료.
 
     매 on_step() 호출 후 결과를 기록한다.
     result 값: success, timeout, signal_overflow, error
@@ -376,7 +377,7 @@ class BotStepCompletedEvent(Event):
 
 @dataclass(frozen=True)
 class BotRestartExhaustedEvent(Event):
-    """BotManager → EventBus: 봇 재시작 한도 소진."""
+    """봇 재시작 한도 소진."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -388,23 +389,28 @@ class BotRestartExhaustedEvent(Event):
 
 @dataclass(frozen=True)
 class SystemStartedEvent(Event):
-    """Main → EventBus: 시스템 초기화 완료."""
+    """시스템 초기화 완료."""
 
     auto_started_bots: int = 0
+    """늘 0이다(만드는 곳이 값을 넘기지 않는다)."""
 
 
 @dataclass(frozen=True)
 class SystemShutdownEvent(Event):
-    """Main → EventBus: 시스템 종료 시작."""
+    """시스템 종료 시작.
+
+    ``src/ante``에 이 이벤트를 만드는 곳이 없어 발행되지 않는다.
+    """
 
     reason: str = ""
 
 
 @dataclass(frozen=True)
 class NotificationEvent(Event):
-    """각 모듈 → EventBus: 알림 발송 트리거."""
+    """알림 발송 트리거."""
 
     level: str = "info"
+    """``NotificationLevel``의 값(``critical``, ``error``, ``warning``, ``info``)."""
     title: str = ""
     message: str = ""
     category: str = ""
@@ -413,11 +419,12 @@ class NotificationEvent(Event):
 
 @dataclass(frozen=True)
 class BacktestCompleteEvent(Event):
-    """BacktestEngine → EventBus: 백테스트 완료."""
+    """백테스트 완료."""
 
     backtest_id: str = ""
     strategy_id: str = ""
     status: str = ""
+    """늘 ``completed``이다(백테스트가 성공으로 끝났을 때만 만든다)."""
     result_path: str = ""
     error_message: str = ""
 
@@ -445,7 +452,7 @@ class PositionMismatchEvent(Event):
 
 @dataclass(frozen=True)
 class ReconcileEvent(Event):
-    """Reconciler → EventBus: 대사 보정 완료."""
+    """대사 보정 완료."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -457,7 +464,7 @@ class ReconcileEvent(Event):
 
 @dataclass(frozen=True)
 class ExternalSignalEvent(Event):
-    """REST API → EventBus: 외부 AI Agent 시그널.
+    """외부 AI Agent 시그널.
 
     ``ExternalSignalEvent`` 는 봇 계좌(``bot.config.account_id``)에
     귀속되는 account-scoped 이벤트다. 다른 account-scoped 이벤트와 동일한
@@ -474,6 +481,7 @@ class ExternalSignalEvent(Event):
     signal_id: str = ""
     symbol: str = ""
     action: str = ""
+    """시그널 채널의 메시지의 ``side``(없으면 ``action``)의 값 그대로다."""
     reason: str = ""
     confidence: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -482,7 +490,7 @@ class ExternalSignalEvent(Event):
 
 @dataclass(frozen=True)
 class ConfigChangedEvent(Event):
-    """WebAPI/CLI → EventBus: 동적 설정 변경 알림."""
+    """동적 설정 변경 알림."""
 
     category: str = ""
     key: str = ""
@@ -493,7 +501,7 @@ class ConfigChangedEvent(Event):
 
 @dataclass(frozen=True)
 class ApprovalCreatedEvent(Event):
-    """ApprovalService → EventBus: 결재 요청 생성."""
+    """결재 요청 생성."""
 
     approval_id: str = ""
     approval_type: str = ""
@@ -504,7 +512,7 @@ class ApprovalCreatedEvent(Event):
 
 @dataclass(frozen=True)
 class ApprovalResolvedEvent(Event):
-    """ApprovalService → EventBus: 결재 처리 완료 (승인/거절/철회/만료)."""
+    """결재 처리 완료 (승인/거절/철회/만료)."""
 
     approval_id: str = ""
     approval_type: str = ""
@@ -514,7 +522,7 @@ class ApprovalResolvedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberRegisteredEvent(Event):
-    """MemberService → EventBus: 멤버 등록 완료."""
+    """멤버 등록 완료."""
 
     member_id: str = ""
     member_type: str = ""
@@ -524,7 +532,7 @@ class MemberRegisteredEvent(Event):
 
 @dataclass(frozen=True)
 class MemberSuspendedEvent(Event):
-    """MemberService → EventBus: 멤버 정지."""
+    """멤버 정지."""
 
     member_id: str = ""
     suspended_by: str = ""
@@ -532,7 +540,7 @@ class MemberSuspendedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberReactivatedEvent(Event):
-    """MemberService → EventBus: 멤버 재활성화."""
+    """멤버 재활성화."""
 
     member_id: str = ""
     reactivated_by: str = ""
@@ -540,7 +548,7 @@ class MemberReactivatedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberRevokedEvent(Event):
-    """MemberService → EventBus: 멤버 폐기."""
+    """멤버 폐기."""
 
     member_id: str = ""
     revoked_by: str = ""
@@ -548,7 +556,7 @@ class MemberRevokedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberAuthFailedEvent(Event):
-    """MemberService → EventBus: 인증 실패."""
+    """인증 실패."""
 
     member_id: str = ""
     reason: str = ""
@@ -556,7 +564,7 @@ class MemberAuthFailedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberTokenRotatedEvent(Event):
-    """MemberService → EventBus: 토큰 재발급."""
+    """토큰 재발급."""
 
     member_id: str = ""
     rotated_by: str = ""
@@ -564,7 +572,7 @@ class MemberTokenRotatedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberPasswordChangedEvent(Event):
-    """MemberService → EventBus: 패스워드 변경/리셋."""
+    """패스워드 변경/리셋."""
 
     member_id: str = ""
     changed_by: str = ""
@@ -573,7 +581,7 @@ class MemberPasswordChangedEvent(Event):
 
 @dataclass(frozen=True)
 class MemberRecoveryKeyRegeneratedEvent(Event):
-    """MemberService → EventBus: recovery key 재발급."""
+    """recovery key 재발급."""
 
     member_id: str = ""
     regenerated_by: str = ""
@@ -581,14 +589,16 @@ class MemberRecoveryKeyRegeneratedEvent(Event):
 
 @dataclass(frozen=True)
 class DailyReportEvent(Event):
-    """DailyReportScheduler → EventBus: 일일 성과 리포트 발행."""
+    """일일 성과 리포트 발행."""
 
     _requires_account_id: ClassVar[bool] = True
 
     account_id: str = ""
     report_date: str = ""
+    """대상 날짜(``YYYY-MM-DD``, KST)."""
     trade_count: int = 0
     has_trades: bool = False
+    """``trade_count > 0``."""
     daily_pnl: float = 0.0
     daily_return: float = 0.0
     net_trade_amount: float = 0.0
@@ -597,7 +607,7 @@ class DailyReportEvent(Event):
 
 @dataclass(frozen=True)
 class BalanceSyncedEvent(Event):
-    """Treasury → EventBus: 계좌 잔고 동기화 완료."""
+    """계좌 잔고 동기화 완료."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -643,7 +653,7 @@ class OrderCancelFailedEvent(Event):
 
 @dataclass(frozen=True)
 class StopOrderRegisteredEvent(Event):
-    """StopOrderManager → EventBus: 스탑 주문 등록.
+    """스탑 주문 등록.
 
     본 이벤트는 ``BotManager`` / ``Bot.on_order_update`` /
     ``SignalChannel._on_order_update`` 가 구독하여 전략 ``on_order_update``
@@ -669,7 +679,7 @@ class StopOrderRegisteredEvent(Event):
 
 @dataclass(frozen=True)
 class StopOrderTriggeredEvent(Event):
-    """StopOrderManager → EventBus: 스탑 주문 트리거.
+    """스탑 주문 트리거.
 
     변환된 일반 주문(``OrderRequestEvent``)이 자체 라이프사이클
     이벤트를 발행하지만, stop_order_id 등 stop 식별 단위가 다르므로 본
@@ -693,7 +703,7 @@ class StopOrderTriggeredEvent(Event):
 
 @dataclass(frozen=True)
 class StopOrderExpiredEvent(Event):
-    """StopOrderManager → EventBus: 스탑 주문 만료.
+    """스탑 주문 만료.
 
     등록된 stop 주문이 트리거되지 않은 채 자동 해제될 때 발행된다.
     ``reason`` 허용 값 (현재 코드 기준):
@@ -716,7 +726,7 @@ class StopOrderExpiredEvent(Event):
 
 @dataclass(frozen=True)
 class StreamConnectedEvent(Event):
-    """KISStreamClient → EventBus: WebSocket 연결 성공.
+    """WebSocket 연결 성공.
 
     KIS multi-account 환경에서 각 계좌마다 별도의
     ``KISStreamClient`` 인스턴스가 생성되며, 발행자는 자신의
@@ -734,7 +744,7 @@ class StreamConnectedEvent(Event):
 
 @dataclass(frozen=True)
 class StreamDisconnectedEvent(Event):
-    """KISStreamClient → EventBus: WebSocket 연결 해제.
+    """WebSocket 연결 해제.
 
     account-scoped marker 적용. 자세한 내용은
     :class:`StreamConnectedEvent` 를 참조한다.
@@ -749,7 +759,7 @@ class StreamDisconnectedEvent(Event):
 
 @dataclass(frozen=True)
 class AccountSuspendedEvent(Event):
-    """AccountService → EventBus: 계좌 정지."""
+    """계좌 정지."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -760,7 +770,7 @@ class AccountSuspendedEvent(Event):
 
 @dataclass(frozen=True)
 class AccountActivatedEvent(Event):
-    """AccountService → EventBus: 계좌 활성화."""
+    """계좌 활성화."""
 
     _requires_account_id: ClassVar[bool] = True
 
