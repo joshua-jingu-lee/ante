@@ -166,39 +166,22 @@ master(human)는 scope 제한 없이 모든 작업을 수행할 수 있다. scop
 |------|------|------|
 | `read` | 조회만 가능 | 목록 보기, 상세 보기, 상태 확인 |
 | `write` | 데이터 생성/수정 | 전략 등록, 설정 변경, 결재 요청 |
-| `admin` | 시스템 제어/위험 작업 | 봇 시그널키 발급, 룰 활성화/비활성화, 멤버 정지/폐기 |
+| `admin` | 시스템 제어/위험 작업 | 봇 시그널키 발급, 룰 활성화/비활성화 |
 | `run` | 실행성 작업 | 백테스트 실행 |
 
-**도메인별 scope 목록:**
-
-| 도메인 | read | write | admin | run |
-|--------|------|-------|-------|-----|
-| `account` | 계좌 조회, credentials 마스킹 조회 | 계좌 생성/수정/삭제, 상태 전이, credentials 변경 | — | — |
-| `strategy` | 전략 조회 | 전략 등록/검증 | — | — |
-| `data` | 데이터/종목 조회 | 데이터 주입, 종목 동기화 | — | — |
-| `report` | 리포트 조회 | 리포트 제출 | — | — |
-| `config` | 설정 조회 | 설정 변경 | — | — |
-| `approval` | 결재 조회 | 결재 요청/의견 첨부/철회/재상신 | 결재 승인/거부 | — |
-| `bot` | 봇 상태 조회 | — | 봇 생성/삭제, 시그널키 발급/갱신 | — |
-| `trade` | 거래 내역 조회 | — | — | — |
-| `treasury` | 자금 현황 조회 | — | 예산 설정/자금 투입 | — |
-| `member` | 멤버 목록/상세 조회 | — | 멤버 등록/정지/폐기/토큰 관리 (reserved — 1.0 미사용) | — |
-| `system` | 시스템 상태 조회 | — | 시스템 상태 변경 | — |
-| `rule` | 룰 조회 | — | 룰 활성화/비활성화 | — |
-| `broker` | 브로커 상태/잔고/대사 조회 | — | 대사 보정 | — |
-| `audit` | 감사 로그 조회 | — | — | — |
-| `notification` | 알림 이력 조회 | — | — | — |
-| `backtest` | — | — | — | 백테스트 실행 |
+**도메인별 scope**: scope의 목록은 `src/ante/member/scopes.py`의 `SCOPE_VOCABULARY`다.
+명령마다 요구하는 scope는 생성 문서 `guide/cli.md`의 scope 열에 있고, 옵션에 따라 더
+요구하는 권한은 `src/ante/contracts/cli_registry.py`의 계약의 `option_scopes`에 있다.
+수준의 뜻은 위 권한 수준의 표를 따른다. 어휘 가운데 `member:admin`(아래 reserved 정책)과
+`notification:read`는 요구하는 명령이 없다. `notification:read`는 예약이 아니라 그 scope를
+쓰는 명령이 아직 없을 뿐이다.
 
 > `signal` 도메인은 봇별 signal key(`sk_`) 인증으로 동작하며, member scope 체계 밖이다.
 
-**Scope vocabulary 코드 SSOT**: 위 매트릭스의 "—"가 아닌 모든 cell 은
-`src/ante/member/scopes.py` 의 `SCOPE_VOCABULARY: frozenset[str]` 에 등록되어
-있다. `MemberService.register` / `update_scopes` (defense-in-depth),
-CLI 입력 모두 이 vocabulary 에 대해
-검증되며, 등록되지 않은 scope 문자열은 입력 시점에 거부된다. spec doc
-매트릭스와 `SCOPE_VOCABULARY` 의 drift 는 `tests/unit/test_member_scope_drift.py`
-가 정적으로 검증한다.
+**Scope vocabulary 코드 SSOT**: `MemberService.register` / `update_scopes`
+(defense-in-depth)와 CLI 입력은 scope를 이 어휘로 검증하며, 등록되지 않은 scope 문자열은
+입력 시점에 거부된다. CLI 계약 레지스트리의 scope와 `guide/agent.md`의 scope 표가
+어휘와 어긋나지 않는지는 테스트가 검사한다.
 
 **`member:admin` scope의 reserved 정책 (1.0)**: `member:admin` scope는
 vocabulary에 정의되어 있으나 1.0 계약에서는 **reserved (현재 미사용)**다.
