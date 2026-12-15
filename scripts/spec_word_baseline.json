@@ -1,10 +1,10 @@
 {
   "README.md": 320,
   "account": 11762,
-  "api-gateway": 4112,
-  "approval": 5334,
+  "api-gateway": 4066,
+  "approval": 5216,
   "audit": 1094,
-  "backtest": 1684,
+  "backtest": 1518,
   "bot": 7420,
   "broker-adapter": 16343,
   "cli": 9093,
@@ -19,9 +19,9 @@
   "logging": 2929,
   "member": 4068,
   "notification": 2847,
-  "report-store": 576,
-  "rule-engine": 6381,
-  "strategy": 7485,
-  "trade": 6372,
-  "treasury": 5109
+  "report-store": 399,
+  "rule-engine": 6346,
+  "strategy": 7338,
+  "trade": 6325,
+  "treasury": 4915
 }
