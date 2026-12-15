@@ -4,11 +4,6 @@
 
 # 이벤트 버스 연동 (EventBus Integration)
 
-| 이벤트 | 발행 시점 | 구독자 |
-|--------|----------|--------|
-| `CircuitBreakerEvent` | 서킷 브레이커 상태 전환 시 (CLOSED→OPEN→HALF_OPEN→CLOSED/OPEN) | 로깅, 모니터링 |
-| `StreamConnectedEvent` | 웹소켓 연결 수립 시 | 로깅 |
-| `StreamDisconnectedEvent` | 웹소켓 연결 해제 시 | 로깅 |
-| `PositionMismatchEvent` | 대사 중 포지션 불일치 감지 시 | 로깅, 감사 |
-| `ReconcileEvent` | 대사 완료 시 | 로깅 |
-| `NotificationEvent` | 포지션 불일치, 서킷 브레이커 차단/복구 시 | NotificationService → Telegram 어댑터 (category: "broker") |
+이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
+
+서킷 브레이커의 차단과 복구, 포지션 불일치와 계좌 단위 포지션 불일치와 포지션 동기화 지연(대사가 낸다)의 알림은 `NotificationEvent`(category `broker`)다([알림 이벤트](17-notification-events.md)). 체결의 초과 귀속 의심의 알림은 category `reconcile`이다.

@@ -742,7 +742,7 @@ ante member regenerate-recovery-key (--password-env ENV_NAME | --password-file P
 `member list-invalid-roles`는 `MemberService.initialize()`로 schema migration DDL을
 수반하므로 "read-only"가 아니다(runtime IPC는 우회한다). 그 외 member 상태·토큰·
 패스워드·복구키 변경 커맨드는 서버 실행 중 IPC로 서버에 위임한다. 서버는
-MemberService 실행 후 필요한 세션 무효화, 토큰 무효화, 감사 로그, member/security
+MemberService 실행 후 필요한 토큰 무효화, 감사 로그, member/security
 알림을 같은 런타임 경로에서 처리한다. 같은 `config_dir`의 서버가 정지된 상태에서는
 bootstrap/recovery 및 비상 revoke를 위해 직접 MemberService를 생성하는
 maintenance fallback을 허용한다.

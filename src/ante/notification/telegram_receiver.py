@@ -37,7 +37,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 logger.addFilter(TelegramLogRedactFilter())
 
-_DANGEROUS_COMMANDS = {"halt", "clear_halt", "stop"}
+
+@dataclass(frozen=True)
+class _TelegramCommand:
+    """텔레그램 명령 하나: 이름, 위험 여부, 처리 메서드의 이름(위험 명령은 None)."""
+
+    name: str
+    dangerous: bool
+    method: str | None
+
+
+_TELEGRAM_COMMANDS: tuple[_TelegramCommand, ...] = (
+    _TelegramCommand("help", False, "_cmd_help"),
+    _TelegramCommand("status", False, "_cmd_status"),
+    _TelegramCommand("bots", False, "_cmd_bots"),
+    _TelegramCommand("balance", False, "_cmd_balance"),
+    _TelegramCommand("halt", True, None),
+    _TelegramCommand("clear_halt", True, None),
+    _TelegramCommand("stop", True, None),
+)
+
+_DANGEROUS_COMMANDS = {c.name for c in _TELEGRAM_COMMANDS if c.dangerous}
 
 _STOP_USAGE = "봇 ID를 지정해 주세요. 예: /stop bot-1"
 
@@ -460,10 +480,7 @@ class TelegramCommandReceiver:
             return self._request_confirmation(command, args, user_id)
 
         handlers: dict[str, Any] = {
-            "help": self._cmd_help,
-            "status": self._cmd_status,
-            "bots": self._cmd_bots,
-            "balance": self._cmd_balance,
+            c.name: getattr(self, c.method) for c in _TELEGRAM_COMMANDS if c.method
         }
 
         handler = handlers.get(command)
@@ -556,7 +573,7 @@ class TelegramCommandReceiver:
         )
 
     async def _cmd_status(self, args: list[str]) -> str:
-        """시스템 상태 요약."""
+        """시스템 상태 요약: 거래 상태(계좌의 정지 여부)와 실행 중인 봇의 수."""
         parts = []
 
         if self._account_service:
@@ -589,7 +606,7 @@ class TelegramCommandReceiver:
     }
 
     def _cmd_bots(self, args: list[str]) -> str:
-        """봇 목록."""
+        """봇 목록과 봇마다의 상태와 전략."""
         if not self._bot_manager:
             return "BotManager가 연결되지 않았습니다."
 
@@ -610,7 +627,7 @@ class TelegramCommandReceiver:
         return f"\U0001f916 봇 목록 ({running}/{total} 실행 중)\n" + "\n".join(lines)
 
     def _cmd_balance(self, args: list[str]) -> str:
-        """자금 현황 — 전 계좌 요약."""
+        """자금 현황 — 계좌마다 잔고, 봇 할당과 미할당의 요약."""
         if not self._treasury_manager:
             return "TreasuryManager가 연결되지 않았습니다."
 
@@ -669,7 +686,7 @@ class TelegramCommandReceiver:
         return "\n".join(lines)
 
     async def _cmd_halt(self, args: list[str]) -> str:
-        """전체 거래 중지."""
+        """전체 거래 중지: 인자를 사유로 모든 ACTIVE 계좌를 SUSPENDED로 바꾼다."""
         if not self._account_service:
             return "AccountService가 연결되지 않았습니다."
 
@@ -760,7 +777,7 @@ class TelegramCommandReceiver:
         return bot
 
     async def _cmd_stop(self, args: list[str]) -> str:
-        """특정 봇 중지."""
+        """특정 봇 중지 — 응답에 「봇 중지」 알림과 같은 정리 결과와 남는 보유 종목."""
         target = self._stop_target(args)
         if isinstance(target, str):
             return target
