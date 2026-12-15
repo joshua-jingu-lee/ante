@@ -6,13 +6,7 @@
 
 구현: `src/ante/strategy/base.py` 참조
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `action` | `str` | (필수) | `"cancel"` \| `"modify"` (`"modify"`는 v1=price-only 지원 — 아래 근거 참고) |
-| `order_id` | `str` | (필수) | 대상 주문 ID |
-| `quantity` | `float \| None` | `None` | modify 시 변경할 수량. **v1(price-only)에서는 미지정(`None`→이벤트 `0.0`)이거나 원주문 수량과 같아야 한다 — 수량 변경은 fail-closed(#2393)** |
-| `price` | `float \| None` | `None` | modify 시 변경할 가격. **v1은 필수 finite 양수**(price-only). buy는 신규가 ≤ 원주문가만 허용 |
-| `reason` | `str` | `""` | 액션 사유 (로깅용) |
+필드: [`OrderAction`](../../architecture/generated/dataclass-fields.md#orderaction) (코드에서 생성된다).
 
 **근거**:
 - Signal(신규 주문)과 OrderAction(기존 주문 관리)을 분리 — 역할이 다르므로 타입도 분리

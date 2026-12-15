@@ -36,11 +36,4 @@
 
 > 소스: `src/ante/rule/base.py`
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `rule_id` | `str` | 룰 고유 ID |
-| `rule_name` | `str` | 룰 표시 이름 |
-| `result` | `RuleResult` | 평가 결과 |
-| `action` | `RuleAction` | 위반 시 조치 |
-| `message` | `str` | 평가 메시지 |
-| `metadata` | `Dict[str, Any]` | 추가 메타데이터 |
+필드: [`RuleEvaluation`](../../architecture/generated/dataclass-fields.md#ruleevaluation) (코드에서 생성된다).

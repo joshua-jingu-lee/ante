@@ -16,16 +16,7 @@
 
 #### PositionSnapshot 필드
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `account_id` | `str` | — | 계좌 ID |
-| `bot_id` | `str` | — | 봇 ID |
-| `symbol` | `str` | — | 종목 코드 |
-| `quantity` | `float` | — | 보유 수량 (0이면 청산 완료) |
-| `avg_entry_price` | `float` | — | 평균 매입 가격 |
-| `realized_pnl` | `float` | `0.0` | 실현 손익 (누적) |
-| `updated_at` | `str` | `""` | 마지막 갱신 시각 |
-| `exchange` | `str` | `"KRX"` | 거래소 코드 |
+필드: [`PositionSnapshot`](../../architecture/generated/dataclass-fields.md#positionsnapshot) (코드에서 생성된다).
 
 #### 퍼블릭 메서드
 
