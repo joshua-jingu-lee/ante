@@ -4,6 +4,8 @@
   권한만 요구하면, 그 변경을 여는 옵션에 read가 아닌 권한이 계약에 있어야 한다.
 - (ㄴ) 서버를 거치지 않는 명령: read 권한만 요구하는 ``offline`` 계약의 집합이
   감사한 목록과 같다. 목록에 넣는 것은 그 명령의 본문과 헬퍼를 읽었다는 뜻이다.
+  감사의 뜻: 스키마 보장과 일회성 이행, 옵션의 권한 뒤의 쓰기를 빼면 상태를 바꾸는
+  호출이 없다.
 - (ㄷ) 옵션의 권한: 계약의 ``option_scopes`` 마다 CLI를 실제로 돌려, 기본 권한만
   가진 에이전트는 그 옵션으로 쓰기에 닿기 전에 거부되고 두 권한을 다 가진
   에이전트는 닿는다. ``approval review`` 는 임시 DB에서 같은 경계를 본다.
@@ -144,7 +146,8 @@ def test_read_only_offline_contracts_match_audited_list() -> None:
     removed = sorted(_AUDITED_READ_ONLY_OFFLINE - actual)
     assert not added and not removed, (
         f"감사하지 않은 read 전용 offline 명령 {added}, 목록에서 빠진 명령 {removed}. "
-        "본문과 헬퍼가 상태를 바꾸지 않음을 읽은 뒤에만 목록에 넣는다."
+        "스키마 보장과 일회성 이행, 옵션의 권한 뒤의 쓰기를 빼면 상태를 바꾸는 "
+        "호출이 없음을 본문과 헬퍼에서 읽은 뒤에만 목록에 넣는다."
     )
 
 
@@ -231,7 +234,13 @@ def test_option_allowed_with_both_scopes(case: _OptionCase) -> None:
     with _patch_target(case) as target:
         result = _invoke(_agent(*sorted(scopes)), list(case.args))
     assert result.exit_code == 0, result.output
-    target.assert_called()
+    if case.target.endswith("ipc_send"):
+        target.assert_awaited_once()
+        command, args = target.await_args.args[:2]
+        assert command == "broker.reconcile"
+        assert args["fix"] is True
+    else:
+        target.return_value.validate.assert_called_once_with("005930", "1d", fix=True)
 
 
 async def _seed_approval(db_path: str) -> str:
@@ -290,17 +299,20 @@ def test_approval_review_requires_write_scope(
     assert asyncio.run(_review_count(db_path, approval_id)) == reviews
 
 
+def _is_enforce_scope(func: ast.expr) -> bool:
+    if isinstance(func, ast.Name):
+        return func.id == "enforce_scope"
+    return isinstance(func, ast.Attribute) and func.attr == "enforce_scope"
+
+
 def _enforced_scopes_by_function() -> dict[tuple[str, str], set[str]]:
     found: dict[tuple[str, str], set[str]] = {}
     for path in sorted(_COMMANDS_DIR.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = [top.name for top in tree.body if isinstance(top, ast.FunctionDef)]
         for top in tree.body:
             for node in ast.walk(top):
-                if not (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "enforce_scope"
-                ):
+                if not (isinstance(node, ast.Call) and _is_enforce_scope(node.func)):
                     continue
                 assert isinstance(top, ast.FunctionDef), (
                     f"{path.name}:{node.lineno}: 명령 함수 밖의 enforce_scope"
@@ -310,6 +322,9 @@ def _enforced_scopes_by_function() -> dict[tuple[str, str], set[str]]:
                     isinstance(a, ast.Constant) and isinstance(a.value, str)
                     for a in scopes
                 ), f"{path.name}:{node.lineno}: enforce_scope 의 권한은 문자열 상수"
+                assert names.count(top.name) == 1, (
+                    f"{path.name}: 같은 이름의 함수 {top.name} 가 둘 이상이다"
+                )
                 key = (str(path.resolve()), top.name)
                 found.setdefault(key, set()).update(
                     a.value for a in scopes if isinstance(a, ast.Constant)
@@ -326,7 +341,11 @@ def test_enforce_scope_calls_match_option_scopes() -> None:
         callback = inspect.unwrap(leaf.command.callback)  # type: ignore[arg-type]
         source = inspect.getsourcefile(callback)
         if source is not None:
-            by_function[(str(Path(source).resolve()), callback.__name__)] = leaf.path
+            key = (str(Path(source).resolve()), callback.__name__)
+            assert key not in by_function, (
+                f"{leaf.path} 와 {by_function.get(key)} 가 같은 함수 키 {key} 를 쓴다"
+            )
+            by_function[key] = leaf.path
     unmapped = sorted(set(enforced) - set(by_function))
     assert not unmapped, f"명령의 콜백이 아닌 함수의 enforce_scope: {unmapped}"
     body = {by_function[key]: scopes for key, scopes in enforced.items()}
