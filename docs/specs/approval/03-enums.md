@@ -6,15 +6,7 @@
 
 ### ApprovalStatus (StrEnum)
 
-| 값 | 설명 | 상세 |
-|----|------|------|
-| `PENDING` | 대기 | 요청이 생성되어 사용자 판단을 기다리는 상태. 알림이 발송된다 |
-| `APPROVED` | 승인 | 사용자가 승인하여 executor가 성공적으로 실행된 상태 |
-| `EXECUTION_FAILED` | 실행 실패 | 승인 후 executor 실행이 실패한 상태. 원인 해소 후 재승인(`approve`), 거절(`reject`), 보류(`hold`), 철회(`cancel`) 가능 |
-| `REJECTED` | 거절 | 사용자가 거절한 상태. `reject_reason`에 사유가 기록된다. 요청자가 `reopen()`으로 params/body를 수정하여 재상신할 수 있다 |
-| `ON_HOLD` | 보류 | 사용자가 판단을 유보한 상태. `resume()`으로 PENDING으로 되돌릴 수 있다 |
-| `EXPIRED` | 만료 | `expires_at` 시각이 경과하여 자동 만료된 상태. Agent는 필요 시 새 요청을 생성한다 |
-| `CANCELLED` | 철회 | 요청자(Agent)가 사용자 처리 전에 스스로 철회한 상태. PENDING 또는 ON_HOLD에서만 전환 가능 |
+값과 전이: `src/ante/approval/models.py`의 `ApprovalStatus`·`APPROVAL_STATUS_TRANSITIONS`(소스가 정본이다). 거절 사유는 `reject_reason`에 남고, 재상신(`reopen`)은 요청자 본인만 한다(`_check_reopen`).
 
 ### ApprovalType (StrEnum)
 
