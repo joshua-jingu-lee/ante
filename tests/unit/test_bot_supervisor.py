@@ -548,7 +548,9 @@ async def test_ask_from_bot_a_context_to_bot_b_does_not_wait() -> None:
     await running(a)
     await drain(b.sup)
     (task,) = asked
-    assert task.done() and task.result() is None
-    assert b.sup.state.stage is Stage.STOPPING
+    done = task.done()
+    task.cancel()
     await shut(a)
     await shut(b)
+    assert done and task.result() is None
+    assert b.recorder.events[-1] == Intent(Desired.STOP, IntentReason.RULE_ENGINE, None)

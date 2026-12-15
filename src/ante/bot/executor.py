@@ -291,10 +291,7 @@ class BotEffects:
         return run if run is not None and run.number == number else None
 
     def _start(self, number: int, state: Lifecycle) -> None:
-        """앞 실행이 끝나지 않았으면 쥐고 새 실행을 띄운다. 실패는 실행의 끝이다."""
-        old = self._run
-        if old is not None and old.task is not None:
-            self._keep(old.task)
+        """새 실행을 띄운다. ``on_start`` 의 실패는 실행의 끝이다."""
         if not state.has_error:
             self._bot.error_message = None
         try:

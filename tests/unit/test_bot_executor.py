@@ -37,6 +37,7 @@ from ante.bot.lifecycle import (
     RunEnded,
     Saved,
     SetTimer,
+    Shutdown,
     Stage,
     StopStep,
     Tally,
@@ -845,3 +846,26 @@ async def test_reclaim_bot_reservations_matches_the_stopped_subscriber(
     assert results[0] == results[1]
     assert results[0][0] == {"ord-1": 100_000.0}
     assert len(results[0][3]) == 1
+
+
+async def test_shutdown_during_a_command_stop_still_cancels_orders_decide_before_switch(  # noqa: E501
+    rig: Rig,
+) -> None:
+    """지금의 모델: 명령의 정지 중에 종료를 만나도 남은 단계(주문 취소)를 밟는다.
+
+    옛 길은 종료 중에 정리를 건너뛴다. 운영의 전환 전에 유지관리자가 판정한다.
+    """
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    stop = rig.intent(Desired.STOP)
+    await turn()
+    assert rig.sup.state.step is StopStep.CANCEL_ORDERS
+    rig.sup.put(Shutdown())
+    rig.cancel_gate.set()
+    await turn()
+    assert rig.cancels == [("ord-1", False)]
+    assert rig.sup.state.shutting_down and rig.sup.state.stage is Stage.IDLE
+    reply = stop.result()
+    assert reply is not None and reply.tally == Tally(cancelled=1)
