@@ -387,14 +387,24 @@ class Rig:
             self.sup.ask(Desired.RUN, IntentReason.COMMAND), 2
         )
         assert reply is not None and reply.ok
-        await turn()
-        assert self.sup.state.stage is Stage.RUNNING
+        await until(lambda: self.sup.state.stage is Stage.RUNNING)
 
 
 async def turn(times: int = 3) -> None:
+    """차례를 정해진 만큼 넘긴다. 일어나지 않음을 볼 때만 쓴다."""
     for _ in range(times):
         for _ in range(30):
             await asyncio.sleep(0)
+
+
+async def until(condition: Callable[[], object], seconds: float = 30.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 넉넉한 상한을 넘으면 실패."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while not condition():
+        if loop.time() > end:
+            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
+        await asyncio.sleep(0)
 
 
 @pytest.fixture(autouse=True)
@@ -420,7 +430,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if hasattr(made, "sup"):
         await made.sup.close()
         closing = asyncio.ensure_future(made.executor.close(0.0))
-        await turn()
+        await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)
         if not closing.done():
             made.exec_clock.fire(0.0)
         await closing
@@ -534,17 +544,18 @@ async def test_d2_abandoned_step_is_kept_not_cancelled(rig: Rig) -> None:
     await rig.seed("ord-1")
     rig.cancel_gate = asyncio.Event()
     stop = rig.intent(Desired.STOP)
-    await turn()
+    await until(
+        lambda: rig.cancels != [] and rig.sup_clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
     assert rig.sup.state.step is StopStep.CANCEL_ORDERS
     rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
-    await turn()
-    assert rig.sup.state.stage is Stage.IDLE
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
     assert rig.sup.state.tally == Tally(incomplete=1)
     (task,) = rig.executor.orphans
     assert not task.done()
     state = rig.sup.state
     rig.cancel_gate.set()
-    await turn()
+    await until(lambda: rig.executor.orphans == frozenset() and stop.done())
     assert task.done() and not task.cancelled()
     assert rig.executor.orphans == frozenset()
     assert rig.sup.state == state
@@ -557,22 +568,27 @@ async def test_d2_late_save_of_an_old_entry_is_ignored(rig: Rig) -> None:
     first, second = asyncio.Event(), asyncio.Event()
     rig.gated.gates = [first, second]
     delete = rig.intent(Desired.DELETE)
-    await turn()
+    await until(
+        lambda: (
+            len(rig.gated.gates) == 1 and rig.sup_clock.live(STEP_DEADLINE_SECONDS) == 1
+        )
+    )
     assert rig.sup.state.step is DeleteStep.SAVE
     rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
-    await turn()
+    await until(delete.done)
     assert rig.sup.state.stage is Stage.DELETE_STALLED
     assert delete.result() is not None and not delete.result().ok
     retry = rig.intent(Desired.DELETE)
-    await turn()
+    await until(lambda: rig.gated.gates == [])
     assert rig.sup.state.step is DeleteStep.SAVE
     assert len(rig.executor.orphans) == 1
     first.set()
-    await turn()
+    await until(lambda: rig.forgotten == 1 and rig.executor.orphans == frozenset())
+    await rig.sup.join()
     assert rig.sup.state.stage is Stage.DELETING
     assert not retry.done()
     second.set()
-    await turn()
+    await until(retry.done)
     assert rig.sup.state.stage is Stage.DELETED
     assert retry.result() is not None and retry.result().ok
 
@@ -586,11 +602,10 @@ async def test_abandoned_run_is_kept_before_the_next_run_replaces_it(
     (first,) = Swallow.made
     assert old.task is not None
     rig.intent(Desired.STOP)
-    await turn()
+    await until(lambda: rig.sup_clock.live(RUN_TIMEOUT) == 1)
     assert rig.sup.state.step is StopStep.END_RUN
     rig.sup_clock.fire(RUN_TIMEOUT)
-    await turn()
-    assert rig.sup.state.stage is Stage.IDLE
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
     assert old.task in rig.executor.orphans
     assert Calls.stops == 1
     seen: list[bool] = []
@@ -604,8 +619,7 @@ async def test_abandoned_run_is_kept_before_the_next_run_replaces_it(
     await rig.running()
     assert seen == [True]
     first.release.set()
-    await turn()
-    assert old.task.done()
+    await until(old.task.done)
     assert rig.of(OrderRequestEvent) == []
     assert rig.sup.state.stage is Stage.RUNNING and rig.sup.state.run == 2
 
@@ -614,7 +628,7 @@ async def test_on_stop_once_per_run_on_error(rig: Rig) -> None:
     rig.build(Failing, Policy(0, True))
     reply = await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
     assert reply is not None and reply.ok
-    await turn()
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
     assert Calls.stops == 1
     (error,) = rig.of(BotErrorEvent)
     assert error.error_message == "boom"
@@ -628,7 +642,7 @@ async def test_on_stop_once_per_run_on_error(rig: Rig) -> None:
 async def test_on_start_failure_becomes_the_end_of_the_run(rig: Rig) -> None:
     rig.build(FailingStart, Policy(0, True))
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.of(BotErrorEvent) != [])
     assert rig.bot.error_message == "start boom"
     assert len(rig.of(BotErrorEvent)) == 1
     assert rig.sup.state.has_error
@@ -654,7 +668,12 @@ async def test_d1_fail_closed_cleans_once_and_refuses_after(rig: Rig) -> None:
     assert reply is not None and reply.code == BOT_STATE_CONFLICT
     assert run.orders_closed
     assert rig.bot.status is BotStatus.ERROR
-    await turn()
+    await until(
+        lambda: (
+            rig.notes("봇 감독자 결함 — 닫힌 채 멈춤") != []
+            and rig.executor.orphans == frozenset()
+        )
+    )
     assert Calls.stops == 1
     assert rig.cancels == [("ord-1", False)]
     assert [o.stop_order_id for o in rig.stops.active_orders] == []
@@ -686,7 +705,7 @@ async def test_d1_cleanup_failure_sends_the_failure_notice(rig: Rig) -> None:
     rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
     (note,) = rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요")
     assert note.level == "error"
 
@@ -699,11 +718,11 @@ async def test_d1_fail_closed_answers_before_the_cleanup_ends(rig: Rig) -> None:
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert reply is not None and reply.code == BOT_STATE_CONFLICT
-    await turn()
+    await until(lambda: rig.cancels != [])
     assert len(rig.executor.orphans) == 1
     assert rig.notes("봇 감독자 결함 — 닫힌 채 멈춤") == []
     rig.cancel_gate.set()
-    await turn()
+    await until(lambda: rig.notes("봇 감독자 결함 — 닫힌 채 멈춤") != [])
     assert len(rig.notes("봇 감독자 결함 — 닫힌 채 멈춤")) == 1
 
 
@@ -713,24 +732,25 @@ async def test_d6_close_within_ten_seconds_of_the_outer_thirty_even_if_cancel_is
     rig.build(Swallow)
     await rig.running()
     rig.intent(Desired.STOP)
-    await turn()
+    await until(lambda: rig.sup_clock.live(RUN_TIMEOUT) == 1)
+    assert rig.sup.state.step is StopStep.END_RUN
     rig.sup_clock.fire(RUN_TIMEOUT)
-    await turn()
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
     assert len(rig.executor.orphans) == 1
     closing = asyncio.ensure_future(rig.executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS))
     await turn()
     assert not closing.done()
     rig.exec_clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
-    await turn()
-    assert closing.done() and closing.result() == 1
+    await until(closing.done)
+    assert closing.result() == 1
 
 
 async def test_close_returns_at_once_when_tasks_end(rig: Rig) -> None:
     rig.build()
     await rig.running()
     closing = asyncio.ensure_future(rig.executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS))
-    await turn()
-    assert closing.done() and closing.result() == 0
+    await until(closing.done)
+    assert closing.result() == 0
 
 
 async def test_account_suspended_leaves_expired_stops_to_the_account(
@@ -740,7 +760,7 @@ async def test_account_suspended_leaves_expired_stops_to_the_account(
     await rig.running()
     stop = await rig.register_stop()
     rig.sup.put(AccountSuspended())
-    await turn()
+    await until(lambda: rig.left != [])
     assert [(a, [o.stop_order_id for o in s]) for a, s in rig.left] == [(ACCT, [stop])]
     assert [e.reason for e in rig.of(StopOrderExpiredEvent)] == ["account_suspended"]
 
@@ -756,14 +776,14 @@ async def test_account_suspended_expiry_past_its_deadline_is_kept(rig: Rig) -> N
 
     rig.stops.expire_for_bot = slow  # type: ignore[method-assign]
     rig.sup.put(AccountSuspended())
-    await turn()
+    await until(lambda: rig.exec_clock.live(STEP_DEADLINE_SECONDS) == 1)
     assert rig.left == []
     rig.exec_clock.fire(STEP_DEADLINE_SECONDS)
-    await turn()
+    await until(lambda: rig.left != [])
     assert rig.left == [(ACCT, [])]
     assert len(rig.executor.orphans) == 1
     gate.set()
-    await turn()
+    await until(lambda: rig.executor.orphans == frozenset())
     assert rig.executor.orphans == frozenset()
 
 
@@ -791,12 +811,12 @@ async def test_follow_up_orders_check_the_blocking_count(
 async def test_restart_run_end_is_reported_with_its_kind(rig: Rig) -> None:
     rig.build(Failing, Policy(1, True))
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.sup_clock.live(RESTART_SECONDS) == 1)
     assert rig.sup.state.stage is Stage.RESTART_WAIT
     assert rig.bot.status is BotStatus.ERROR
     assert rig.sup_clock.live(RESTART_SECONDS) == 1
     rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
-    await turn()
+    await rig.sup.join()
     assert rig.sup.state.stage is Stage.RESTART_WAIT
 
 
@@ -861,11 +881,13 @@ async def test_shutdown_during_a_command_stop_still_cancels_orders_decide_before
     await rig.seed("ord-1")
     rig.cancel_gate = asyncio.Event()
     stop = rig.intent(Desired.STOP)
-    await turn()
+    await until(
+        lambda: rig.cancels != [] and rig.sup_clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
     assert rig.sup.state.step is StopStep.CANCEL_ORDERS
     rig.sup.put(Shutdown())
     rig.cancel_gate.set()
-    await turn()
+    await until(stop.done)
     assert rig.cancels == [("ord-1", False)]
     assert rig.sup.state.shutting_down and rig.sup.state.stage is Stage.IDLE
     reply = stop.result()
@@ -886,7 +908,7 @@ async def test_d1_cleanup_cancels_orders_even_if_expiry_raises(rig: Rig) -> None
     rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
     assert rig.cancels == [("ord-1", False)]
     assert Calls.stops == 1
     (note,) = rig.of(NotificationEvent)[-1:]
@@ -903,7 +925,7 @@ async def test_d1_cleanup_calls_on_stop_even_if_cancel_raises(rig: Rig) -> None:
     rig.executor._cancel_orders = broken  # type: ignore[method-assign]
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
     assert Calls.stops == 1
     (note,) = rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요")
     assert "미체결 주문 취소: 실패" in note.message
@@ -971,23 +993,27 @@ async def test_late_abandoned_cancel_step_may_cancel_the_next_runs_order_decide_
     rig.build()
     await rig.running()
     gate = asyncio.Event()
+    waiting: list[str] = []
     lookup = rig.tracker.get_open_orders
 
     async def slow(account_id: str) -> list[OrderTrackerRecord]:
+        waiting.append(account_id)
         await gate.wait()
         return await lookup(account_id)
 
     rig.tracker.get_open_orders = slow  # type: ignore[method-assign]
     rig.intent(Desired.STOP)
-    await turn()
+    await until(
+        lambda: waiting != [] and rig.sup_clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
     assert rig.sup.state.step is StopStep.CANCEL_ORDERS
     rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
-    await turn()
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
     rig.tracker.get_open_orders = lookup  # type: ignore[method-assign]
     await rig.running()
     await rig.seed("ord-next")
     gate.set()
-    await turn()
+    await until(lambda: rig.cancels != [])
     assert rig.cancels == [("ord-next", False)]
     assert rig.sup.state.stage is Stage.RUNNING
 
@@ -1013,7 +1039,7 @@ async def test_loop_error_outside_on_step_keeps_the_message_and_logs(
     rig.build(Idle, Policy(0, True))
     rig.bot._ctx._portfolio = BrokenPortfolio()
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
-    await turn()
+    await until(lambda: rig.of(BotErrorEvent) != [])
     assert rig.bot.error_message == "positions boom"
     assert any(
         r.getMessage() == f"봇 오류: {BOT}" and r.exc_info for r in caplog.records
@@ -1028,7 +1054,7 @@ async def test_loop_restores_the_timeout_logs(
     rig.build(TimingOut, Policy(0, True))
     rig.bot.config.interval_seconds = 0
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
-    await turn(10)
+    await until(lambda: rig.of(BotErrorEvent) != [])
     messages = [r.getMessage() for r in caplog.records]
     assert f"on_step 타임아웃: {BOT} (1/3)" in messages
     assert f"연속 타임아웃 한도 초과 — 봇 ERROR 전이: {BOT}" in messages
@@ -1041,7 +1067,7 @@ async def test_loop_restores_the_signal_overflow_logs(
     rig.bot.config.interval_seconds = 0
     rig.bot._ctx.modify_order("ord-x", quantity=2.0)
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
-    await turn(10)
+    await until(lambda: rig.of(BotErrorEvent) != [])
     messages = [r.getMessage() for r in caplog.records]
     limit = rig.bot.config.max_signals_per_step
     assert f"Signal 수 초과: {BOT} (60 > {limit}, 연속 1/3)" in messages
