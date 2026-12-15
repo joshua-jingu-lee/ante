@@ -392,6 +392,7 @@ scripts/
 ├── generate_dataclass_fields.py      # dataclass의 필드의 표 문서 자동 생성
 ├── generate_db_schema.py             # DB 스키마 문서 자동 생성
 ├── generate_error_codes.py           # 에러 코드 문서 자동 생성
+├── generate_event_catalog.py         # 이벤트 카탈로그 문서 자동 생성
 ├── generate_ipc_commands.py          # IPC 명령 문서 자동 생성
 ├── generate_project_structure.py     # 프로젝트 구조 Agent INDEX 생성/check
 ├── import_baseline.json
@@ -418,6 +419,7 @@ docs/
 │   │   ├── dataclass-fields.md       # dataclass의 필드의 표
 │   │   ├── db-schema.md              # SQLite 스키마 전체 목록
 │   │   ├── error-codes.md            # 에러 코드와 예외 매핑 목록
+│   │   ├── event-catalog.md          # 이벤트의 뜻과 필드와 만드는 곳의 목록
 │   │   ├── ipc-commands.md           # IPC 명령과 요청 모델 목록
 │   │   └── project-structure.md      # 이 문서 — 프로젝트 디렉토리 구조
 │   ├── module-map.md                 # 모듈 책임, 확장성, 배포 산출물
