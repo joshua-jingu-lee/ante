@@ -29,6 +29,7 @@ def current_clock() -> Clock:
 
 
 def set_clock(clock: Clock) -> Clock:
+    """현재 시계를 바꾸고 이전 시계를 돌려준다."""
     global _current
     previous = _current
     _current = clock
@@ -37,6 +38,7 @@ def set_clock(clock: Clock) -> Clock:
 
 @contextmanager
 def use_clock(clock: Clock) -> Iterator[Clock]:
+    """블록 안에서만 시계를 바꾼다. 예외가 나도 이전 시계로 되돌린다."""
     previous = set_clock(clock)
     try:
         yield clock
@@ -45,6 +47,10 @@ def use_clock(clock: Clock) -> Iterator[Clock]:
 
 
 def now(tz: tzinfo | None) -> datetime:
+    """호출 시점의 현재 시계에 위임한다.
+
+    ``tz``에 기본값이 없다 — naive가 필요하면 ``now(None)``.
+    """
     return _current.now(tz)
 
 

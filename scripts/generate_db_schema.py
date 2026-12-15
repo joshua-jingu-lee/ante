@@ -188,7 +188,7 @@ _CREATE_TABLE_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _CREATE_INDEX_RE = re.compile(
-    r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+"
+    r"CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+"
     r"ON\s+(\w+)\s*\(([^)]+)\)\s*;",
     re.IGNORECASE | re.DOTALL,
 )
@@ -276,10 +276,12 @@ class IndexInfo:
         name: str,
         table: str,
         columns: str,
+        unique: bool = False,
     ) -> None:
         self.name = name
         self.table = table
         self.columns = columns
+        self.unique = unique
 
 
 # ── 스키마 수집 ──────────────────────────────────────────────────────────
@@ -332,14 +334,19 @@ def collect_schemas() -> tuple[list[TableInfo], list[IndexInfo], str]:
 
             # 인덱스 파싱
             for m in _CREATE_INDEX_RE.finditer(ddl_text):
-                idx_name = m.group(1)
+                idx_name = m.group(2)
                 if idx_name in seen_indexes:
                     continue
                 seen_indexes.add(idx_name)
-                idx_table = m.group(2)
-                idx_cols = m.group(3).strip()
+                idx_table = m.group(3)
+                idx_cols = m.group(4).strip()
                 indexes.append(
-                    IndexInfo(name=idx_name, table=idx_table, columns=idx_cols)
+                    IndexInfo(
+                        name=idx_name,
+                        table=idx_table,
+                        columns=idx_cols,
+                        unique=m.group(1) is not None,
+                    )
                 )
 
     all_ddl = "\n".join(all_ddl_parts)
@@ -463,8 +470,9 @@ def _write_ddl(out: TextIO, tables: list[TableInfo], indexes: list[IndexInfo]) -
         if table_indexes:
             out.write("\n")
             for idx in table_indexes:
+                kind = "UNIQUE INDEX" if idx.unique else "INDEX"
                 out.write(
-                    f"CREATE INDEX IF NOT EXISTS {idx.name}\n"
+                    f"CREATE {kind} IF NOT EXISTS {idx.name}\n"
                     f"    ON {idx.table}({idx.columns});\n"
                 )
 

@@ -59,12 +59,12 @@ class BacktestResult:
     저장하지 못하면 빈 문자열."""
 
     def to_dict(self, *, resample_equity: bool = False) -> dict[str, Any]:
-        """결과를 딕셔너리로 변환.
+        """결과를 딕셔너리로 변환한다. 키는 반환 dict가 정본이다.
 
-        Args:
-            resample_equity: True이면 equity_curve를 일봉 기준으로
-                리샘플링한다. 포인트 수가 ``_RESAMPLE_THRESHOLD`` 이하이면
-                리샘플링을 생략한다.
+        ``total_trades``는 매수와 매도 전부다(``metrics``의 것은 매도만).
+        ``total_return_pct``는 소수 둘째 자리로 반올림하고 ``config``·``datasets``는
+        ``asdict``다. ``resample_equity``면 ``equity_curve``를 일봉으로 줄인다
+        (점이 ``_RESAMPLE_THRESHOLD`` 이하면 그대로).
         """
         curve = self.equity_curve
         if resample_equity:
