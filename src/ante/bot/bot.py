@@ -472,46 +472,70 @@ class Bot:
 
     async def _supervised_loop(self, run: BotRun) -> None:
         """감독되는 실행의 루프. 상태를 쓰지 않고 끝은 실행의 태스크로 알린다."""
-        limit = self._max_consecutive_failures
-        while self._supervised_open(run):
-            context = {
-                "timestamp": clock.now(UTC),
-                "portfolio": self._ctx.get_positions(),
-                "balance": self._ctx.get_balance(),
-            }
-            async with self._signal_lock:
-                if not self._supervised_open(run):
+        started: list[float] = []
+        try:
+            while self._supervised_open(run):
+                if not await self._supervised_step(run, started):
                     return
-                step_start = clock.monotonic()
-                try:
-                    signals = await asyncio.wait_for(
-                        self.strategy.on_step(context),  # type: ignore[union-attr]
-                        timeout=self.config.step_timeout_seconds,
-                    )
-                except TimeoutError:
-                    if not self._supervised_open(run):
-                        return
-                    run.consecutive_failures += 1
-                    count = f"({run.consecutive_failures}/{limit})"
-                    took = int((clock.monotonic() - step_start) * 1000)
-                    await self._step_event(
-                        "timeout", f"on_step timeout {count}", 0, took
-                    )
-                    if self._supervised_limit(
-                        run, RunEnd.TIMEOUT_LIMIT, f"연속 타임아웃 한도 초과 {count}"
-                    ):
-                        return
-                except Exception as e:
-                    if self._supervised_open(run):
-                        self.error_message = str(e)
-                        took = int((clock.monotonic() - step_start) * 1000)
-                        await self._step_event("error", str(e), 0, took)
-                    raise
-                else:
-                    took = int((clock.monotonic() - step_start) * 1000)
-                    if not await self._supervised_signals(run, signals, took):
-                        return
-            await asyncio.sleep(self.config.interval_seconds)
+                await asyncio.sleep(self.config.interval_seconds)
+        except Exception as e:
+            if not self._supervised_open(run):
+                logger.warning(
+                    "루프 예외 무시: 봇 %s 세대 %d (주문 닫힘 또는 옛 세대) — %s",
+                    self.bot_id,
+                    run.number,
+                    e,
+                    exc_info=True,
+                )
+                raise
+            self.error_message = str(e)
+            logger.exception("봇 오류: %s", self.bot_id)
+            took = int((clock.monotonic() - started[-1]) * 1000) if started else 0
+            await self._step_event("error", str(e), 0, took)
+            raise
+
+    async def _supervised_step(self, run: BotRun, started: list[float]) -> bool:
+        """감독되는 실행의 한 스텝. 실행을 이어 가면 참."""
+        started.clear()
+        context = {
+            "timestamp": clock.now(UTC),
+            "portfolio": self._ctx.get_positions(),
+            "balance": self._ctx.get_balance(),
+        }
+        async with self._signal_lock:
+            if not self._supervised_open(run):
+                return False
+            started.append(clock.monotonic())
+            try:
+                signals = await asyncio.wait_for(
+                    self.strategy.on_step(context),  # type: ignore[union-attr]
+                    timeout=self.config.step_timeout_seconds,
+                )
+            except TimeoutError:
+                if not self._supervised_open(run):
+                    return False
+                return await self._supervised_timeout(run, started[-1])
+            took = int((clock.monotonic() - started[-1]) * 1000)
+            return await self._supervised_signals(run, signals, took)
+
+    async def _supervised_timeout(self, run: BotRun, step_start: float) -> bool:
+        """스텝 시간 초과 하나를 센다. 실행을 이어 가면 참."""
+        limit = self._max_consecutive_failures
+        run.consecutive_failures += 1
+        count = f"({run.consecutive_failures}/{limit})"
+        logger.warning(
+            "on_step 타임아웃: %s (%d/%d)",
+            self.bot_id,
+            run.consecutive_failures,
+            limit,
+        )
+        took = int((clock.monotonic() - step_start) * 1000)
+        await self._step_event("timeout", f"on_step timeout {count}", 0, took)
+        if run.consecutive_failures >= limit:
+            logger.error("연속 타임아웃 한도 초과 — 봇 ERROR 전이: %s", self.bot_id)
+        return not self._supervised_limit(
+            run, RunEnd.TIMEOUT_LIMIT, f"연속 타임아웃 한도 초과 {count}"
+        )
 
     async def _supervised_signals(
         self, run: BotRun, signals: list[Signal], took: int
@@ -526,7 +550,20 @@ class Bot:
                 f"{len(signals)} > {self.config.max_signals_per_step}"
             )
             run.consecutive_failures += 1
+            logger.warning(
+                "Signal 수 초과: %s (%d > %d, 연속 %d/%d)",
+                self.bot_id,
+                len(signals),
+                self.config.max_signals_per_step,
+                run.consecutive_failures,
+                self._max_consecutive_failures,
+            )
             pending = self._ctx._drain_actions()
+            dropped = sum(a.action == "modify" for a in pending)
+            if dropped:
+                logger.warning(
+                    "Signal 수 초과 — 정정 액션 %d건 버림: %s", dropped, self.bot_id
+                )
             await self._publish_actions([a for a in pending if a.action == "cancel"])
             await self._step_event("signal_overflow", message, len(signals), took)
             return not self._supervised_limit(run, RunEnd.SIGNAL_LIMIT, message)

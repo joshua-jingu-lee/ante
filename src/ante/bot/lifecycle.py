@@ -6,9 +6,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import assert_never
+from typing import TYPE_CHECKING, assert_never
 
 from ante.bot.config import BotStatus
+
+if TYPE_CHECKING:
+    from ante.gateway.stop_order import StopOrder
 
 BOT_NOT_FOUND = "BOT_NOT_FOUND"
 BOT_STATE_CONFLICT = "BOT_STATE_CONFLICT"
@@ -411,7 +414,7 @@ class Reply:
     ok: bool
     tally: Tally | None
     code: str | None
-    details: tuple[object, ...] = ()
+    details: tuple[StopOrder, ...] = ()
     "집계가 있는 답에 감독자가 싣는 실행기의 정리의 자세한 것."
 
 

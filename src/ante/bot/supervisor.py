@@ -10,7 +10,7 @@ import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Any, Protocol, assert_never, cast
+from typing import TYPE_CHECKING, Any, Protocol, assert_never, cast
 
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
@@ -53,6 +53,9 @@ logger = logging.getLogger(__name__)
 type Outside = Intent | RunEnded | AccountSuspended | AccountResumed | Shutdown
 type Transit = Callable[[Lifecycle, Event, Policy], Transition]
 
+if TYPE_CHECKING:
+    from ante.gateway.stop_order import StopOrder
+
 _ACTIVE: ContextVar[BotSupervisor | None] = ContextVar("bot_supervisor", default=None)
 _BUSY = (Stage.STOPPING, Stage.DELETING)
 
@@ -90,7 +93,7 @@ class EffectExecutor(Protocol):
         """관문을 닫고 실행을 멈춘 뒤 대기자에게 줄 오류 코드를 낸다."""
         raise NotImplementedError
 
-    def details(self) -> tuple[object, ...]:
+    def details(self) -> tuple[StopOrder, ...]:
         """집계가 있는 답에 실을 지금의 정리의 자세한 것."""
         raise NotImplementedError
 
@@ -189,6 +192,8 @@ class BotSupervisor:
         self._code: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._handled = 0
+        self._editing: _Edit | None = None
+        self._was_busy = False
         self._settling: list[asyncio.Future[None]] = []
 
     @property
@@ -320,6 +325,7 @@ class BotSupervisor:
             return True
         if item.timer is not None and self._tokens[item.timer] != item.token:
             return True
+        self._was_busy = self._state.stage in _BUSY
         try:
             self._state, effects = self._transition(
                 self._state, item.event, self._policy
@@ -338,17 +344,22 @@ class BotSupervisor:
         return True
 
     async def _edit(self, item: _Edit) -> None:
-        """쉼이면 편집의 함수를 돌리고, 아니면 충돌로 답한다."""
+        """쉼이면 편집의 함수를 돌리고, 아니면 충돌로 답한다. 떠난 호출자는 건너뛴다."""
+        if item.future.done():
+            return
         if not can_edit(self._state):
             item.future.set_result(BOT_STATE_CONFLICT)
             return
+        self._editing = item
         try:
             await item.fn()
         except Exception as e:
+            self._editing = None
             logger.warning("봇 편집 실패: %s", self.bot_id, exc_info=True)
             if not item.future.done():
                 item.future.set_exception(e)
             return
+        self._editing = None
         if not item.future.done():
             item.future.set_result(None)
 
@@ -461,10 +472,10 @@ class BotSupervisor:
             self._queue.put_nowait(item)
 
     def _answer(self, reply: Reply) -> None:
-        """요청의 future를 푼다. 집계가 있는 답에는 실행기의 자세한 것을 싣는다."""
+        """요청의 future를 푼다. 정리를 닫는 답에는 실행기의 자세한 것을 싣는다."""
         future = self._waiting.pop(reply.request_id, None)
         if future is not None and not future.done():
-            if reply.tally is not None:
+            if reply.tally is not None and self._was_busy:
                 reply = replace(reply, details=self._executor.details())
             future.set_result(reply)
 
@@ -485,6 +496,9 @@ class BotSupervisor:
     def _settle(self) -> None:
         """남은 대기자에게 닫힌 코드로 답하고 큐를 비운다."""
         code = self._code
+        editing, self._editing = self._editing, None
+        if editing is not None and not editing.future.done():
+            editing.future.set_result(code)
         for rid, future in self._waiting.items():
             if not future.done():
                 future.set_result(Reply(rid, False, None, code))

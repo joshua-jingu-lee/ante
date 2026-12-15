@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
 from pathlib import Path
@@ -457,7 +458,7 @@ async def test_stop_runs_every_step_on_real_components(rig: Rig) -> None:
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert reply is not None and reply.ok
     assert reply.tally == Tally(cancelled=1)
-    assert [o.stop_order_id for o in reply.details] == [stop]  # type: ignore[attr-defined]
+    assert [o.stop_order_id for o in reply.details] == [stop]
     assert rig.cancels == [("ord-1", False)]
     assert rig.bot.status is BotStatus.STOPPED
     assert rig.bot.stopped_at is not None
@@ -869,3 +870,179 @@ async def test_shutdown_during_a_command_stop_still_cancels_orders_decide_before
     assert rig.sup.state.shutting_down and rig.sup.state.stage is Stage.IDLE
     reply = stop.result()
     assert reply is not None and reply.tally == Tally(cancelled=1)
+
+
+# ── 리뷰 1회차: 닫힌 채 멈춤의 단계, 주문마다의 실패, 정리의 목록, 루프의 로그 ──
+
+
+async def test_d1_cleanup_cancels_orders_even_if_expiry_raises(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+
+    async def broken(bot_id: str, reason: str) -> list[StopOrder]:
+        raise RuntimeError("expire boom")
+
+    rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
+    rig.transition.raise_on = lambda e: isinstance(e, Intent)
+    await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    await turn()
+    assert rig.cancels == [("ord-1", False)]
+    assert Calls.stops == 1
+    (note,) = rig.of(NotificationEvent)[-1:]
+    assert "스탑 주문 만료: 실패" in note.message
+
+
+async def test_d1_cleanup_calls_on_stop_even_if_cancel_raises(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+
+    async def broken(wait: bool) -> Tally:
+        raise RuntimeError("cancel boom")
+
+    rig.executor._cancel_orders = broken  # type: ignore[method-assign]
+    rig.transition.raise_on = lambda e: isinstance(e, Intent)
+    await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    await turn()
+    assert Calls.stops == 1
+    (note,) = rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요")
+    assert "미체결 주문 취소: 실패" in note.message
+    assert "스탑 주문 만료: 0건" in note.message
+
+
+async def test_cancel_orders_continue_after_one_order_raises(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+    cancel = rig.cancel
+    seen: list[str] = []
+
+    async def flaky(record: OrderTrackerRecord, wait: bool) -> str:
+        seen.append(record.order_id)
+        if len(seen) == 1:
+            raise RuntimeError("cancel boom")
+        return await cancel(record, wait)
+
+    rig.executor._ports = dataclasses.replace(rig.executor._ports, cancel_order=flaky)
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert len(seen) == 2
+    assert reply is not None and reply.tally == Tally(cancelled=1, failed=1)
+
+
+async def test_d3_idle_stop_reply_carries_no_earlier_cleanup(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+    stop = await rig.register_stop()
+    first = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert first is not None
+    assert [o.stop_order_id for o in first.details] == [stop]
+    idle = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert idle is not None and idle.ok and idle.details == ()
+
+
+async def test_d3_two_cleanups_in_a_row_do_not_mix(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+    one = await rig.register_stop()
+    first = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    await rig.running()
+    two = await rig.stops.register(
+        order_id="req-two",
+        bot_id=BOT,
+        strategy_id="s1",
+        symbol="000660",
+        side="sell",
+        quantity=1.0,
+        order_type="stop",
+        stop_price=8_000.0,
+        account_id=ACCT,
+    )
+    second = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert first is not None and second is not None
+    assert [o.stop_order_id for o in first.details] == [one]
+    assert [o.stop_order_id for o in second.details] == [two]
+
+
+async def test_late_abandoned_cancel_step_may_cancel_the_next_runs_order_decide_before_switch(  # noqa: E501
+    rig: Rig,
+) -> None:
+    """지금의 동작: 버린 취소 단계가 늦게 끝나며 다음 실행의 주문을 취소한다."""
+    rig.build()
+    await rig.running()
+    gate = asyncio.Event()
+    lookup = rig.tracker.get_open_orders
+
+    async def slow(account_id: str) -> list[OrderTrackerRecord]:
+        await gate.wait()
+        return await lookup(account_id)
+
+    rig.tracker.get_open_orders = slow  # type: ignore[method-assign]
+    rig.intent(Desired.STOP)
+    await turn()
+    assert rig.sup.state.step is StopStep.CANCEL_ORDERS
+    rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
+    await turn()
+    rig.tracker.get_open_orders = lookup  # type: ignore[method-assign]
+    await rig.running()
+    await rig.seed("ord-next")
+    gate.set()
+    await turn()
+    assert rig.cancels == [("ord-next", False)]
+    assert rig.sup.state.stage is Stage.RUNNING
+
+
+class BrokenPortfolio(FakePortfolioView):
+    def get_positions(self, bot_id):
+        raise RuntimeError("positions boom")
+
+
+class TimingOut(Idle):
+    async def on_step(self, context):
+        raise TimeoutError
+
+
+class Overflow(Idle):
+    async def on_step(self, context):
+        return [Signal(symbol="005930", side="buy", quantity=1.0)] * 60
+
+
+async def test_loop_error_outside_on_step_keeps_the_message_and_logs(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.build(Idle, Policy(0, True))
+    rig.bot._ctx._portfolio = BrokenPortfolio()
+    await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
+    await turn()
+    assert rig.bot.error_message == "positions boom"
+    assert any(
+        r.getMessage() == f"봇 오류: {BOT}" and r.exc_info for r in caplog.records
+    )
+    (error,) = rig.of(BotErrorEvent)
+    assert error.error_message == "positions boom"
+
+
+async def test_loop_restores_the_timeout_logs(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.build(TimingOut, Policy(0, True))
+    rig.bot.config.interval_seconds = 0
+    await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
+    await turn(10)
+    messages = [r.getMessage() for r in caplog.records]
+    assert f"on_step 타임아웃: {BOT} (1/3)" in messages
+    assert f"연속 타임아웃 한도 초과 — 봇 ERROR 전이: {BOT}" in messages
+
+
+async def test_loop_restores_the_signal_overflow_logs(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.build(Overflow, Policy(0, True))
+    rig.bot.config.interval_seconds = 0
+    rig.bot._ctx.modify_order("ord-x", quantity=2.0)
+    await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
+    await turn(10)
+    messages = [r.getMessage() for r in caplog.records]
+    limit = rig.bot.config.max_signals_per_step
+    assert f"Signal 수 초과: {BOT} (60 > {limit}, 연속 1/3)" in messages
+    assert f"Signal 수 초과 — 정정 액션 1건 버림: {BOT}" in messages

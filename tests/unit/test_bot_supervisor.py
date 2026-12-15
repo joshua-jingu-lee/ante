@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
@@ -414,7 +415,7 @@ async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
 
 
 class DetailedExecutor(FakeExecutor):
-    def details(self) -> tuple[object, ...]:
+    def details(self) -> tuple[Any, ...]:
         return ("stop-1",)
 
 
@@ -554,3 +555,77 @@ async def test_ask_from_bot_a_context_to_bot_b_does_not_wait() -> None:
     await shut(b)
     assert done and task.result() is None
     assert b.recorder.events[-1] == Intent(Desired.STOP, IntentReason.RULE_ENGINE, None)
+
+
+# ── 리뷰 1회차: 편집의 답의 보호, 닫힘의 답, 재시작 대기의 편집 ──
+
+
+async def test_edit_refused_after_the_caller_left_keeps_the_supervisor_alive(
+    rig: Rig,
+) -> None:
+    gate = asyncio.Event()
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, CloseGate):
+            await gate.wait()
+
+    async def fn() -> None:
+        raise AssertionError("수정할 수 없는 상태에서 편집이 돌았다")
+
+    await running(rig)
+    rig.executor.hook = hook
+    rig.sup.put(intent(Desired.STOP))
+    await drain_turns()
+    caller = asyncio.ensure_future(rig.sup.edit(fn))
+    await drain_turns()
+    caller.cancel()
+    await drain_turns()
+    gate.set()
+    await drain(rig.sup)
+    assert rig.sup._task is not None and not rig.sup._task.done()
+    later = rig.sup.put(intent(Desired.RUN, "r9"))
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    while rig.executor.pending_steps():
+        rig.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+        await drain(rig.sup)
+    assert later is not None and later.done() and later.result().ok
+
+
+async def test_close_answers_edit_callers_in_progress_and_queued() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    gate = asyncio.Event()
+
+    async def slow() -> None:
+        await gate.wait()
+
+    async def fn() -> None:
+        raise AssertionError("닫힌 뒤에 편집이 돌았다")
+
+    first = asyncio.ensure_future(made.sup.edit(slow))
+    await drain_turns()
+    second = asyncio.ensure_future(made.sup.edit(fn))
+    await drain_turns()
+    await shut(made)
+    await drain_turns()
+    assert first.done() and first.result() == SERVICE_UNAVAILABLE
+    assert second.done() and second.result() == SERVICE_UNAVAILABLE
+
+
+async def test_edit_is_refused_in_restart_wait_decide_before_switch(rig: Rig) -> None:
+    """지금의 동작: 재시작 대기(표시 ERROR)에서는 설정 수정을 거부한다(옛 길은 허용)."""
+
+    async def fn() -> None:
+        raise AssertionError("재시작 대기에서 편집이 돌았다")
+
+    await running(rig)
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.RESTART_WAIT
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) == BOT_STATE_CONFLICT
+
+
+async def drain_turns() -> None:
+    for _ in range(30):
+        await asyncio.sleep(0)

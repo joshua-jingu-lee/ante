@@ -983,3 +983,42 @@ def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
     assert SHUTDOWN_TOTAL_DEADLINE_SECONDS == 10.0
     assert SHUTDOWN_RUN_DEADLINE_SECONDS < SHUTDOWN_TOTAL_DEADLINE_SECONDS
     assert 5.0 + 5.0 + SHUTDOWN_TOTAL_DEADLINE_SECONDS < 30.0
+
+
+_BUSY_STAGES = (Stage.STOPPING, Stage.DELETING)
+_EXECUTOR_KINDS = (*{k for kinds in STEP_EFFECTS.values() for k in kinds},)
+
+
+def test_cleanup_boundaries_are_visible_to_the_executor() -> None:
+    """실행기가 정리의 시작과 끝을 효과로 본다(정리의 스탑 목록을 비우는 근거).
+
+    쉼에서 정리로 드는 걸음은 단계의 효과를 내고, 정리에서 쉼으로 나는 걸음은 표시나
+    알림을 내며, 정리 안의 걸음은 집계를 비우지 않는다(새 정리는 쉼에서만 시작한다).
+    """
+    bad: list[str] = []
+
+    def check(
+        s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+    ) -> None:
+        was, now = s.stage in _BUSY_STAGES, s2.stage in _BUSY_STAGES
+        if not was and now and not any(isinstance(f, _EXECUTOR_KINDS) for f in effects):
+            bad.append(f"들어감에 단계의 효과 없음: {s} {e}")
+        if (
+            was
+            and not now
+            and not any(isinstance(f, ShowStatus | Notify) for f in effects)
+        ):
+            bad.append(f"나감에 표시·알림 없음: {s} {e}")
+        if was and now:
+            t, t2 = s.tally, s2.tally
+            pairs = zip(
+                (t.cancelled, t.failed, t.lookup_failed, t.incomplete),
+                (t2.cancelled, t2.failed, t2.lookup_failed, t2.incomplete),
+                strict=True,
+            )
+            if any(b < a for a, b in pairs):
+                bad.append(f"정리 안에서 집계가 줄었다: {s} {e}")
+
+    for policy in POLICIES:
+        explore(policy, on_step=check)
+    assert not bad, bad[0][:2000]

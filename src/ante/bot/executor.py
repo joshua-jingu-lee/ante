@@ -456,7 +456,13 @@ class BotEffects:
             return Tally(lookup_failed=1)
         tally = Tally()
         for record in [r for r in records if r.bot_id == self._bot.bot_id]:
-            outcome = await cancel(record, wait)
+            try:
+                outcome = await cancel(record, wait)
+            except Exception:
+                logger.exception(
+                    "봇 정지 — 주문 취소 실패: %s %s", self._bot.bot_id, record.order_id
+                )
+                outcome = "failed"
             if outcome == "cancelled":
                 tally = tally + Tally(cancelled=1)
             elif outcome == "failed":
@@ -566,35 +572,57 @@ class BotEffects:
         return lines
 
     async def _clean_once(self, run: BotRun | None) -> None:
-        """닫힌 채 멈춤의 한 번의 정리: 종료 콜백, 스탑 만료, 열린 주문 취소, 알림."""
+        """닫힌 채 멈춤의 한 번의 정리. 단계마다 실패를 따로 다루고 다음을 돈다."""
         lines = [f"봇 `{self._bot.bot_id}`"]
-        try:
-            if run is not None and run.task is not None:
-                if await self._wait({run.task}, STEP_DEADLINE_SECONDS):
-                    lines.append("실행이 기한 안에 끝나지 않음")
-                self._bot.call_on_stop(run)
-            expire = asyncio.ensure_future(self._expire(Reason.COMMAND))
-            if await self._wait({expire}, STEP_DEADLINE_SECONDS):
-                self._keep(expire)
-                lines.append("스탑 주문 만료: 기한 안에 끝나지 않음")
-            else:
-                lines.append(f"스탑 주문 만료: {len(expire.result())}건")
-            cancel = asyncio.ensure_future(self._cancel_orders(False))
-            if await self._wait({cancel}, STEP_DEADLINE_SECONDS):
-                self._keep(cancel)
-                lines.append("미체결 주문 취소: 기한 안에 끝나지 않음")
-            else:
-                lines.append(_tally_line(cancel.result()))
-            title = "봇 감독자 결함 — 닫힌 채 멈춤"
-        except Exception:
-            logger.exception("봇 닫힌 채 멈춤의 정리 실패: %s", self._bot.bot_id)
-            title = "봇 감독자 결함 — 정리 실패, 직접 확인 필요"
+        failed = False
+        if run is not None and run.task is not None:
+            if await self._wait({run.task}, STEP_DEADLINE_SECONDS):
+                lines.append("실행이 기한 안에 끝나지 않음")
+            self._bot.call_on_stop(run)
+        expired, ok = await self._bounded(self._expire(Reason.COMMAND), "스탑 만료")
+        failed |= not ok
+        lines.append(f"스탑 주문 만료: {_count(expired, ok)}")
+        tally, ok = await self._bounded(self._cancel_orders(False), "주문 취소")
+        failed |= not ok
+        if tally is not None:
+            lines.append(_tally_line(tally))
+        else:
+            lines.append(f"미체결 주문 취소: {_count(None, ok)}")
         lines.append("서버를 다시 띄울 때까지 이 봇의 명령은 거부된다")
+        title = "봇 감독자 결함 — 닫힌 채 멈춤"
+        if failed:
+            title = "봇 감독자 결함 — 정리 실패, 직접 확인 필요"
         await self._ports.eventbus.publish(
             NotificationEvent(
                 level="error", title=title, message="\n".join(lines), category="bot"
             )
         )
+
+    async def _bounded[T](
+        self, coro: Coroutine[Any, Any, T], what: str
+    ) -> tuple[T | None, bool]:
+        """기한 안에서 기다린 (결과, 실패 아님). 기한을 넘기면 쥐고 (없음, 참)."""
+        task = asyncio.ensure_future(coro)
+        if await self._wait({task}, STEP_DEADLINE_SECONDS):
+            self._keep(task)
+            logger.warning(
+                "봇 닫힌 채 멈춤의 %s가 기한을 넘김: %s", what, self._bot.bot_id
+            )
+            return None, True
+        error = task.exception()
+        if error is not None:
+            logger.error(
+                "봇 닫힌 채 멈춤의 %s 실패: %s — %r", what, self._bot.bot_id, error
+            )
+            return None, False
+        return task.result(), True
+
+
+def _count(expired: list[StopOrder] | None, ok: bool) -> str:
+    """정리의 한 줄의 값: 실패, 기한 넘김, 건수."""
+    if not ok:
+        return "실패"
+    return "기한 안에 끝나지 않음" if expired is None else f"{len(expired)}건"
 
 
 def _tally_line(tally: Tally) -> str:

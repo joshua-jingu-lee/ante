@@ -75,7 +75,7 @@ class FakeExecutor:
         self.fail_closed_calls += 1
         return self.code
 
-    def details(self) -> tuple[object, ...]:
+    def details(self) -> tuple[Any, ...]:
         return ()
 
     def pending_steps(self) -> list[FakeStep]:
