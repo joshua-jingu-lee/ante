@@ -143,7 +143,8 @@ def _dotted_tail(node: ast.expr) -> str | None:
     return None
 
 
-def _is_dataclass_decorator(node: ast.expr) -> bool:
+def is_dataclass_decorator(node: ast.expr) -> bool:
+    """``@dataclass``·``@dataclasses.dataclass``(호출의 꼴 포함)인지."""
     target = node.func if isinstance(node, ast.Call) else node
     if isinstance(target, ast.Name):
         return target.id == "dataclass"
@@ -226,7 +227,12 @@ def _doc_text(node: ast.stmt | None, where: str) -> str | None:
         raise UnsupportedValueError(f"{where}: docstring is not a plain string")
     if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
         return None
-    lines = inspect.cleandoc(value.value).splitlines()
+    return fold_docstring(value.value, where)
+
+
+def fold_docstring(raw: str, where: str) -> str:
+    """독스트링을 한 칸의 글로 접고 표기의 규칙(빈 글, 백틱의 짝, ``<``)을 검사한다."""
+    lines = inspect.cleandoc(raw).splitlines()
     text = " ".join(line.strip() for line in lines if line.strip())
     if not text:
         raise UnsupportedValueError(f"{where}: empty attribute docstring")
@@ -235,6 +241,21 @@ def _doc_text(node: ast.stmt | None, where: str) -> str | None:
     if any("<" in prose for prose in text.split("`")[::2]):
         raise UnsupportedValueError(f"{where}: '<' outside code spans in docstring")
     return text
+
+
+def read_field(
+    source: str, stmt: ast.AnnAssign, following: ast.stmt | None, where: str
+) -> FieldRow:
+    """주석 있는 대입 한 문장과 그 바로 다음 문장(속성 독스트링)에서 한 행을 읽는다."""
+    if not isinstance(stmt.target, ast.Name):
+        raise UnsupportedValueError(f"{where}: unsupported annotated target")
+    field_where = f"{where}.{stmt.target.id}"
+    return FieldRow(
+        name=stmt.target.id,
+        type=_type_text(source, stmt.annotation, field_where),
+        default=_default_text(source, stmt.value, field_where),
+        doc=_doc_text(following, field_where),
+    )
 
 
 def _find_class(tree: ast.Module, class_name: str, path: str) -> ast.ClassDef:
@@ -259,7 +280,7 @@ def read_class(source: str, path: str, class_name: str) -> ClassTable:
             f"{path}: module lacks 'from __future__ import annotations'"
         )
     cls = _find_class(tree, class_name, path)
-    if not any(_is_dataclass_decorator(d) for d in cls.decorator_list):
+    if not any(is_dataclass_decorator(d) for d in cls.decorator_list):
         raise UnsupportedValueError(f"{where}: not decorated with @dataclass")
     if cls.bases or cls.keywords:
         raise UnsupportedValueError(f"{where}: base classes are not supported")
@@ -268,18 +289,8 @@ def read_class(source: str, path: str, class_name: str) -> ClassTable:
     for index, stmt in enumerate(body):
         if not isinstance(stmt, ast.AnnAssign):
             continue
-        if not isinstance(stmt.target, ast.Name):
-            raise UnsupportedValueError(f"{where}: unsupported annotated target")
-        field_where = f"{where}.{stmt.target.id}"
         following = body[index + 1] if index + 1 < len(body) else None
-        rows.append(
-            FieldRow(
-                name=stmt.target.id,
-                type=_type_text(source, stmt.annotation, field_where),
-                default=_default_text(source, stmt.value, field_where),
-                doc=_doc_text(following, field_where),
-            )
-        )
+        rows.append(read_field(source, stmt, following, where))
     return ClassTable(name=class_name, path=path, line=cls.lineno, rows=tuple(rows))
 
 
@@ -300,7 +311,8 @@ def _code(text: str) -> str:
     return "`" + text.replace("|", "\\|") + "`"
 
 
-def _row(row: FieldRow) -> str:
+def render_row(row: FieldRow) -> str:
+    """표의 한 행(필드, 타입, 기본값, 설명)의 Markdown."""
     default = NO_DEFAULT if row.default == NO_DEFAULT else _code(row.default)
     doc = "" if row.doc is None else row.doc.replace("|", "\\|")
     return f"| {_code(row.name)} | {_code(row.type)} | {default} | {doc} |"
@@ -340,7 +352,7 @@ def render(tables: Sequence[ClassTable]) -> str:
             "| 필드 | 타입 | 기본값 | 설명 |",
             "|---|---|---|---|",
         ]
-        lines += [_row(row) for row in table.rows]
+        lines += [render_row(row) for row in table.rows]
     return "\n".join(lines) + "\n"
 
 
