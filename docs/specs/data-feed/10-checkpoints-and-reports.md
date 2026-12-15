@@ -125,21 +125,11 @@ suffix로 넘어간다.
 **경고 `type`은 유계 정적 집합이다 (규범).** 위 메모리 상한은 버킷 수가
 유계라는 전제 위에 성립한다. 따라서 경고 생산자는 **정적 리터럴 `type`만**
 사용하며, 종목·날짜·경로·메시지 등 런타임 값으로 `type`을 **동적 조립하는 것을
-금지**한다(동적 `type`은 버킷 수를 무한히 늘려 상한을 무효화한다). 현재 집합:
-
-| `type` | 의미 |
-|--------|------|
-| `store_merge` | 파티션 merge 실패 → 기존 파일 보존(checkpoint 전진 게이트) |
-| `store_recovered` | 0바이트 파티션 자동복구(비게이트) |
-| `derived_indicators` | 파생 지표 계산 실패 |
-| `empty_corp_code_map` | DART corp_code 매핑이 비어 있음 |
-| `invalid_symbol` | 종목 코드 형식 위반 |
-| `schema_validation` | 스키마 검증 위반 |
-| `business_rule` | 비즈니스 규칙 위반 |
-| `untyped` | `type` 키가 없는 경고의 정규화 버킷 |
+금지**한다(동적 `type`은 버킷 수를 무한히 늘려 상한을 무효화한다). 현재 집합의
+정본은 `src/ante/data/warning_types.py`의 `WarningType`이다.
 
 `untyped`는 적재 시점의 **정규화 결과**이지 생산자가 직접 기록하는 값이 아니다.
-신규 경고 `type`을 도입할 때는 이 표를 함께 갱신한다.
+신규 경고 `type`은 `WarningType`의 멤버로 더한다.
 
 ### 로깅
 

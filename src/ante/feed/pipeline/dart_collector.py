@@ -15,6 +15,7 @@ import polars as pl
 from ante.core import clock
 from ante.data.normalizer import _REPRT_CODE_MAP, DARTNormalizer
 from ante.data.store import ParquetStore
+from ante.data.warning_types import WarningType
 from ante.feed.pipeline.checkpoint import Checkpoint
 from ante.feed.pipeline.indicator_calculator import (
     _ANNUAL_PERIOD_END_MONTH,
@@ -134,7 +135,7 @@ class DARTCollector:
             warns: list[dict[str, Any]] = [
                 {
                     "source": "dart",
-                    "type": "empty_corp_code_map",
+                    "type": WarningType.EMPTY_CORP_CODE_MAP,
                     "message": (
                         "DART 고유번호 매핑이 비어 있어 fundamental 수집을 건너뜀"
                     ),

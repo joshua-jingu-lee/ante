@@ -12,6 +12,7 @@ from typing import Any
 
 from ante.core import clock
 from ante.data.store import ParquetStore
+from ante.data.warning_types import WarningType
 from ante.feed.models.result import CollectionResult
 from ante.feed.pipeline.checkpoint import Checkpoint
 from ante.feed.pipeline.dart_collector import DARTCollector
@@ -36,8 +37,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_BACKFILL_SINCE = "2015-01-01"
 
 MAX_WARNINGS_PER_TYPE = 1000
-
-UNTYPED_WARNING_BUCKET = "untyped"
 
 _BACKFILL_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -363,7 +362,9 @@ class BackfillRunner:
     def _drain_store_warnings(store: ParquetStore, ctx: _RunContext) -> bool:
         """checkpoint save 직전에 경고를 ctx로 drain하고 store_merge 유무를 반환한다."""
         drained = store.drain_warnings()
-        store_merge_failed = any(w.get("type") == "store_merge" for w in drained)
+        store_merge_failed = any(
+            w.get("type") == WarningType.STORE_MERGE for w in drained
+        )
         if drained:
             ctx.add_warnings(drained)
         return store_merge_failed
@@ -500,7 +501,7 @@ class BackfillRunner:
             ctx.add_warnings(
                 [
                     {
-                        "type": "derived_indicators",
+                        "type": WarningType.DERIVED_INDICATORS,
                         "message": f"파생 지표 계산 실패: {exc}",
                     }
                 ]
@@ -559,7 +560,7 @@ class _RunContext:
         판단하므로 in-place clear/pop은 그 계약을 깬다.
         """
         for warn in warns:
-            bucket = warn.get("type") or UNTYPED_WARNING_BUCKET
+            bucket = warn.get("type") or WarningType.UNTYPED
             seen = self._warnings_by_type.get(bucket, 0)
             self._warnings_by_type[bucket] = seen + 1
             if seen < MAX_WARNINGS_PER_TYPE:
