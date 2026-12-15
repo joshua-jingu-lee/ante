@@ -38,17 +38,7 @@
 
 백테스트용 DataProvider. StrategyContext에 주입되어 전략이 라이브와 동일한 인터페이스로 데이터를 조회할 수 있게 한다.
 
-| 메서드 | 설명 |
-|--------|------|
-| `load(symbol, timeframe) → int` | 데이터를 캐시에 로드. 로드된 행 수 반환 |
-| `get_ohlcv(symbol, timeframe, limit) → DataFrame` | 과거 OHLCV 반환. **현재 시점까지만 노출** (미래 참조 방지) |
-| `get_current_price(symbol) → float` | 현재 시점의 종가 반환 |
-| `get_indicator(symbol, indicator, params) → dict[str, Any]` | 기술 지표 계산. run timeframe의 OHLCV로 IndicatorCalculator 계산 |
-| `advance() → bool` | 시뮬레이션을 1스텝 전진. `False`면 데이터 끝 |
-| `get_current_timestamp() → datetime \| None` | 현재 시뮬레이션 시각 |
-| `get_total_steps() → int` | 전체 시뮬레이션 스텝 수 |
-| `reset() → None` | 인덱스 초기화 |
-| `loaded_datasets → list[DatasetInfo]` | 로드된 데이터셋 이력 (속성) |
+공개 메서드: `src/ante/backtest/data_provider.py`의 `BacktestDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 `load()` 호출 시마다 `DatasetInfo`를 내부 `_loaded_datasets` 리스트에 추가한다. 실행 완료 후 `BacktestService`가 `result.datasets = data_provider.loaded_datasets`로 결과에 주입한다.
 
@@ -172,10 +162,7 @@ strategy.on_stop()
 
 메인 프로세스에서 백테스트를 관리하는 서비스. in-process 실행과 subprocess 격리 실행 두 모드를 지원한다.
 
-| 메서드 | 설명 |
-|--------|------|
-| `run(config, progress_callback=None) → BacktestResult` | 백테스트를 in-process로 실행. 진행률 콜백은 in-process 임베드 호출 한정 (CLI subprocess 경로는 미지원). 전략 검증은 이름·버전 형식 검사 없이 한다([strategy 03-09](../strategy/03-09-strategy-validator.md) 항목 10). 결과 JSON은 `<data_paths[0]>/.backtest/results/` 아래에 `{전략 이름}_v{버전}_{uuid}.json` 으로 쓴다 — 그 파일 이름이 결과 디렉터리 바로 아래의 한 파일 이름이 아니면 쓰지 않고, 쓰기가 그 이름을 거부하면(`ValueError`) 쓰지 못한 채로 둔다 — 두 경우 모두 값을 싣지 않는 경고를 남긴 뒤 `result_path` 를 빈 문자열로 둔다(저장 실패 `OSError` 와 같은 꼴 — 결과는 그대로 돌려준다). 파일 이름은 고쳐 쓰지 않는다 |
-| `run_subprocess(config) → dict` | 백테스트를 subprocess로 격리 실행 (D-004). `ante backtest run` CLI 의 격리 경로. `runner.run_backtest` 가 emit 하는 additive envelope(`to_dict()` superset + 런타임 `result_path`/`strategy_name`/`strategy_version`)를 반환해 `result_path` 를 `backtest_runs` 이력으로 전파한다 (#1998/#2001) |
+공개 메서드: `src/ante/backtest/service.py`의 `BacktestService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **설정 필수 키**: `strategy_path`, `start_date`, `end_date`
 **선택 키**: `symbols` (list[str]), `timeframe` (기본 `"1d"`), `initial_balance` (기본 10,000,000), `buy_commission_rate` (기본 0.00015), `sell_commission_rate` (기본 0.00195), `slippage_rate` (기본 0.001), `data_paths` (기본 Config resolver의 `data.path`), `data_path` (하위호환, 단수)

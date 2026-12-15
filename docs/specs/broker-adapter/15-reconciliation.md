@@ -27,12 +27,7 @@ PositionReconciler는 `TradeService`, `EventBus`를 주입받아 동작한다.
 
 **마이그레이션**: 1.0 이전 fresh schema 기준으로 `account_id`는 필수값이며 fallback default를 두지 않는다. 기존 invalid dev DB 데이터 자동 보존/마이그레이션은 이 계약의 범위가 아니다.
 
-**추가 메서드**:
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `get_orders_by_bot` | `account_id: str`, `bot_id: str` | `list[dict]` | 특정 계좌 안에서 봇의 모든 주문 조회 |
-| `remove` | `order_id: str`, `account_id: str` | `None` | 특정 계좌의 매핑 삭제 |
+공개 메서드: `src/ante/broker/order_registry.py`의 `OrderRegistry`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **등록 시점**: BrokerAdapter가 주문을 증권사에 제출하고 order_id를 받은 직후, OrderSubmittedEvent 발행 전에 등록한다. 또는 OrderSubmittedEvent를 구독하여 자동 등록한다.
 

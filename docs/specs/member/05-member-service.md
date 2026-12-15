@@ -6,13 +6,7 @@
 
 MemberService는 내부적으로 책임을 분리하여 `AuthService`(인증), `TokenManager`(토큰 라이프사이클), `RecoveryKeyManager`(패스워드/복구키)에 위임한다. 외부에서는 MemberService 단일 인터페이스로 접근한다.
 
-**생성자 파라미터:**
-
-| 파라미터 | 타입 | 기본값 | 설명 |
-|----------|------|--------|------|
-| `db` | Database | (필수) | SQLite 연결 인스턴스 |
-| `eventbus` | EventBus | (필수) | 이벤트 발행용 |
-| `token_ttl_days` | int | 90 | 토큰 만료 기간 (일). 등록·재발급 시 적용 |
+생성자 인자: `src/ante/member/service.py`의 `MemberService.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 공개 메서드: `src/ante/member/service.py`의 `MemberService`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
