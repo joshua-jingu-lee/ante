@@ -20,17 +20,7 @@
 
 #### 퍼블릭 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `initialize` | — | `None` | 스키마 생성 + exchange 컬럼 마이그레이션 + 캐시 워밍 |
-| `on_trade` | `record: TradeRecord` | `None` | 체결 기록을 반영하여 포지션 상태 갱신 |
-| `get_positions` | `bot_id: str`, `include_closed: bool = False` | `list[PositionSnapshot]` | 봇의 현재 포지션 조회. include_closed=True이면 청산 완료 포지션도 포함 |
-| `get_all_positions` | — | `list[PositionSnapshot]` | 전체 봇의 모든 포지션 조회 (대사 계좌 합산 검증용) |
-| `get_positions_sync` | `bot_id: str` | `list[PositionSnapshot]` | 봇의 현재 포지션 동기 조회 (인메모리 캐시). PortfolioView용 |
-| `get_current` | `bot_id: str`, `symbol: str` | `dict` | 현재 포지션 조회. 없으면 빈 포지션 반환 |
-| `get_history` | `bot_id: str`, `symbol: str \| None` | `list[dict]` | 포지션 변동 이력 조회 |
-| `force_update` | `bot_id: str`, `symbol: str`, `quantity: float`, `avg_entry_price: float` | `None` | Reconciler 전용: 포지션을 브로커 기준 값으로 강제 덮어쓰기 |
-| `defer_cache` | — | 동기 컨텍스트 매니저 | 블록 안의 `on_trade` 캐시 반영을 미뤘다가 블록이 정상 종료하면 순서대로 적용하고 예외로 끝나면 버린다. 중첩 금지. FillApplier가 체결 트랜잭션을 감싸는 데 쓴다 |
+공개 메서드: `src/ante/trade/position.py`의 `PositionHistory`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 > **보유를 넘는 매도 체결**: 매도 체결의 수량이 그 봇의 보유보다 크면 `on_trade`는 포지션
 > 수량을 0으로 두고, 손익과 포지션 이력의 매도 수량을 보유 수량까지만 계산하며 경고 로그를

@@ -59,10 +59,6 @@ PositionHistory(account_id의 미청산 포지션)
 `start_sync`의 퍼블릭 계약은 `src/ante/treasury/treasury.py`의 `Treasury.start_sync` 독스트링과 [04 「자산 평가 동기화 계약」](04-treasury-interface.md#자산-평가-동기화-계약)에 둔다.
 이 문서는 더 이상 별도 변경안이 아니며, 기본 인터페이스에 반영된 설계 배경이다.
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `start_sync` | broker \| None, position_history, interval_seconds=300, trading_mode, price_resolver=None | `None` | 자산 평가 주기적 동기화 시작. Live: 브로커 API 기반. Virtual: Trade DB(PositionHistory) + Gateway/DataProvider 기반 |
-
 ### 설계 원칙
 
 - **Treasury는 포지션을 소유하지 않는다** — 이 원칙은 유지된다. Virtual 동기화에서도 PositionHistory를 *조회만* 하며, 포지션 관리 책임은 Trade 모듈에 있다.

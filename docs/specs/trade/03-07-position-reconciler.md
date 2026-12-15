@@ -8,19 +8,9 @@
 
 브로커 실제 포지션과 내부 포지션의 불일치를 감지하고 브로커 기준으로 자동 보정한다.
 
-**생성자 파라미터:**
+생성자 인자: `src/ante/trade/reconciler.py`의 `PositionReconciler.__init__`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `trade_service` | TradeService | 포지션 조회/보정 대상 |
-| `eventbus` | EventBus | 이벤트 발행용 |
-| `order_tracker` | OrderTracker \| None | self-submitted fill 분류용 권위 저장소(#1950). 미주입 시 self-check 생략(기존 "외부 매수" 동작). `main.py` 의 두 배선 경로(ReconcileScheduler·IPC 수동 reconcile)는 항상 주입한다. |
-
-**퍼블릭 메서드:**
-
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `reconcile` | `bot_id: str`, `broker_positions: list[dict]`, `account_id: str`, `skip_external_buy: bool = False` | `list[dict]` | 봇의 내부 포지션과 브로커 포지션을 대조하여 보정. 불일치가 없으면 빈 리스트 |
+공개 메서드: `src/ante/trade/reconciler.py`의 `PositionReconciler`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **동작 흐름:**
 1. TradeService에서 봇의 내부 포지션 조회
