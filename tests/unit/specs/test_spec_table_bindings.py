@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import inspect
 import json
@@ -615,6 +616,7 @@ WIRINGS: tuple[Wiring, ...] = (
 )
 
 
+@functools.cache
 def _scan_subscribe_calls() -> dict[
     tuple[str, str], ast.FunctionDef | ast.AsyncFunctionDef
 ]:
