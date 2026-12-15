@@ -268,7 +268,7 @@ class TestAccountDeleteYes:
     def test_delete_without_yes_requires_confirmation(self, runner: CliRunner) -> None:
         """``--yes`` 없이 호출하면 prompt 없이 ``CLI_CONFIRMATION_REQUIRED``로 실패한다.
 
-        SSOT: docs/specs/cli/02-design-decisions.md — 위험 명령 확인 방식 표.
+        SSOT: ante.contracts.cli_registry.CONFIRMATION_REQUIRED_PATHS.
         """
         svc = AsyncMock()
         db = _mock_db()
