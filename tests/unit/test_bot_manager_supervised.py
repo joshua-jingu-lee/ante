@@ -1005,8 +1005,9 @@ async def test_d6_total_deadline_cuts_a_hanging_step_of_the_shutdown(
     await until(lambda: hanging != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
     assert rig.sup().state.step is StopStep.RECLAIM
     rig.clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    executor = rig.manager._executors[BOT]
     await asyncio.wait_for(closing, 5)
-    assert all(t.done() for t in rig.manager._executors[BOT].orphans)
+    await until(lambda: executor.orphans == frozenset())
 
 
 async def test_d6_abandoned_db_task_ends_before_stop_all_returns(rig: Rig) -> None:

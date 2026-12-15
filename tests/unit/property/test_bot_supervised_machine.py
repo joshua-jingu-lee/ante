@@ -211,6 +211,7 @@ class SupervisedMachine(RuleBasedStateMachine):
     def _wrap(self, manager: BotManager, bot: Any) -> None:
         supervisor = manager._supervisors[BOT]
         executor = manager._executors[BOT]
+        self.supervisor = supervisor
         self.recorder = Recorder(self.policy)
         supervisor._transition = self.recorder
         apply, run_step, begin = executor.apply, executor.run_step, bot.begin_run
@@ -264,7 +265,7 @@ class SupervisedMachine(RuleBasedStateMachine):
             assert error is None or isinstance(error, BotError), error
 
     def _sup(self) -> Any:
-        return self.manager._supervisors[BOT]
+        return self.supervisor
 
     @precondition(lambda self: len(self.commands) < COMMAND_LIMIT)
     @rule(kind=st.sampled_from(COMMANDS))

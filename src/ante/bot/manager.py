@@ -301,6 +301,8 @@ class BotManager:
         self._sleep = sleep
         self._supervisors: dict[str, BotSupervisor] = {}
         self._executors: dict[str, BotEffects] = {}
+        self._retired: list[BotEffects] = []
+        self._closing: set[asyncio.Task[None]] = set()
 
     def set_stop_order_manager(self, manager: StopOrderManager) -> None:
         """봇 정지 때 스탑 주문을 만료시킬 ``StopOrderManager`` 를 주입한다."""
@@ -2246,7 +2248,16 @@ class BotManager:
         )
         if reply is None or reply.tally is None:
             return None
+        await self._retire(bot_id, supervisor)
         return _cleanup_of(reply.tally, reply.details)
+
+    async def _retire(self, bot_id: str, supervisor: BotSupervisor) -> None:
+        """삭제의 답을 받은 뒤 감독자를 닫고 목록에서 뺀다(실행기는 종료가 닫는다)."""
+        if self._supervisors.get(bot_id) is not supervisor:
+            return
+        del self._supervisors[bot_id]
+        self._retired.append(self._executors.pop(bot_id))
+        await supervisor.close()
 
     async def _edit_supervised(
         self, bot_id: str, fn: Callable[[str, Any], Awaitable[Any]], arg: Any
@@ -2335,25 +2346,32 @@ class BotManager:
         cleanups = list(self._suspension_cleanups.values())
         for task in cleanups:
             task.cancel()
-        supervisors = list(self._supervisors.values())
-        executors = list(self._executors.values())
+        pairs = [(s, self._executors[b]) for b, s in self._supervisors.items()]
+        supervisors = [s for s, _ in pairs]
         for supervisor in supervisors:
             supervisor.put(Shutdown())
         deadline = asyncio.ensure_future(self._sleep(SHUTDOWN_TOTAL_DEADLINE_SECONDS))
         try:
             if not await _within(deadline, [s.settled() for s in supervisors]):
                 logger.warning("봇 종료 — 상한 안에 가라앉지 않은 봇이 있다")
-            await asyncio.gather(*(s.close() for s in supervisors))
             closing = [
-                asyncio.ensure_future(e.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS))
-                for e in executors
+                *(self._close_bot(s, e) for s, e in pairs),
+                *(self._close_bot(None, e) for e in self._retired),
             ]
-            await asyncio.sleep(0)
-            if not await _within(deadline, [*closing, *cleanups]):
-                logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리가 있다")
+            if not await _within(deadline, [*closing, *cleanups], keep=True):
+                logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
         finally:
             deadline.cancel()
         logger.info("전체 봇 중지 완료")
+
+    def _close_bot(
+        self, supervisor: BotSupervisor | None, executor: BotEffects
+    ) -> asyncio.Task[None]:
+        """감독자를 닫은 뒤 실행기를 닫는 태스크를 띄우고 끝날 때까지 쥔다."""
+        task = asyncio.ensure_future(_close_pair(supervisor, executor))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+        return task
 
 
 def _policy(bot: Bot) -> Policy:
@@ -2366,12 +2384,22 @@ def _live_step(bot: Bot, state: Lifecycle, event: Event) -> Transition:
     return step(state, event, _policy(bot))
 
 
-async def _within(deadline: asyncio.Future[None], aws: list[Any]) -> bool:
-    """기다릴 것들이 상한 전에 모두 끝나면 참. 상한에 닿으면 남은 것을 취소한다."""
+async def _within(
+    deadline: asyncio.Future[None], aws: list[Any], *, keep: bool = False
+) -> bool:
+    """상한 전에 모두 끝나면 참. 상한에 닿으면 남은 것을 취소한다(``keep`` 은 둔다)."""
     pending = {asyncio.ensure_future(a) for a in aws}
     while pending and not deadline.done():
         await asyncio.wait({*pending, deadline}, return_when=asyncio.FIRST_COMPLETED)
         pending = {t for t in pending if not t.done()}
-    for task in pending:
-        task.cancel()
+    if not keep:
+        for task in pending:
+            task.cancel()
     return not pending
+
+
+async def _close_pair(supervisor: BotSupervisor | None, executor: BotEffects) -> None:
+    """감독자를 닫아 그 단계를 실행기에 넘긴 뒤 실행기를 닫는다."""
+    if supervisor is not None:
+        await supervisor.close()
+    await executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
