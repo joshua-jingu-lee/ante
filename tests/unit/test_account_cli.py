@@ -1005,7 +1005,7 @@ class TestAccountStateTransitions:
     ) -> None:
         """``--yes`` 없이 호출하면 prompt 없이 ``CLI_CONFIRMATION_REQUIRED``로 실패한다.
 
-        SSOT: docs/specs/cli/02-design-decisions.md — 위험 명령 확인 방식 표.
+        SSOT: ante.contracts.cli_registry.CONFIRMATION_REQUIRED_PATHS.
         """
         result = _invoke(["account", "delete", "domestic"])
         assert result.exit_code == 1

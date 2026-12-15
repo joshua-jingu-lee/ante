@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-09
+> 마지막 갱신: 2026-12-15
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -398,7 +398,7 @@ runtime이 있으면 차단되며, 서버 정지 상태에서만 AccountService.
 차단된다(orphan bot 무결성).
 
 SSOT: ``--yes`` 누락 시 prompt 없이 ``CLI_CONFIRMATION_REQUIRED``로 실패
-(`docs/specs/cli/02-design-decisions.md` 위험 명령 확인 방식 표).
+(`ante.contracts.cli_registry.CONFIRMATION_REQUIRED_PATHS`).
 
 - **필요 scope**: `account:write`
 - **토큰**: 🔑 Human(무제한) / Agent(scope 필요)
