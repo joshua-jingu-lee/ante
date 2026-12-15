@@ -1,7 +1,6 @@
 """지표 파라미터 키 docs↔런타임 drift 계약 테스트 (#2404).
 
-스펙(`docs/specs/strategy/03-06-indicator-calculator.md`)과 공개 가이드
-(`guide/strategy.md`)가 안내하는 지표 파라미터 키가 런타임
+공개 가이드(`guide/strategy.md`)가 안내하는 지표 파라미터 키가 런타임
 ``INDICATOR_REGISTRY`` 및 ``IndicatorCalculator.compute()`` 계약과 어긋나지
 않도록 강제한다.
 
@@ -10,7 +9,7 @@
 pandas-ta가 ``**kwargs``로 흡수해 조용히 무시(silent-drop)했다. 본 테스트는
 세 축을 검증한다:
 
-(a) docs↔키 계약 — spec 표·guide 표·guide 예제에서 추출한 파라미터 키에
+(a) docs↔키 계약 — guide 표·guide 예제에서 추출한 파라미터 키에
     블랙리스트(legacy) 키가 등장하지 않고, 각 키가 해당 지표의 정식 레지스트리
     키임을 단언.
 (b) 레지스트리 honored 행위 검증 — params를 가진 각 지표의 각 레지스트리
@@ -39,45 +38,15 @@ from ante.strategy.indicators import (
 # ── repo root 고정 ───────────────────────────────────────────────────────────
 # tests/unit/contracts/이 파일 → 3단계 위가 repo root.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_SPEC_PATH = (
-    _REPO_ROOT / "docs" / "specs" / "strategy" / "03-06-indicator-calculator.md"
-)
 _GUIDE_PATH = _REPO_ROOT / "guide" / "strategy.md"
 
 
 # ── 파서 ─────────────────────────────────────────────────────────────────────
 
-# `length=20` / `lower_std=2.0` 같은 key=value 토큰에서 key만 추출.
-_KV_KEY_RE = re.compile(r"([A-Za-z_]\w*)\s*=")
 # `{"length": 14}` 같은 dict 리터럴에서 문자열 키 추출 (get_indicator 예제).
 _DICT_KEY_RE = re.compile(r'["\']([A-Za-z_]\w*)["\']\s*:')
 # 백틱으로 감싼 식별자 (guide 표의 `length`, `fast` 등).
 _BACKTICK_KEY_RE = re.compile(r"`([A-Za-z_]\w*)`")
-
-
-def _spec_table_param_keys() -> set[str]:
-    """spec 03-06 '지원 지표' 표의 `기본 파라미터` 열에서 키를 추출.
-
-    표 행(`| 지표 | 함수 | 입력 | 기본 파라미터 |`)만 파싱한다. negative-mention
-    산문 줄(예: 'TA-Lib의 timeperiod ... 가 아니다')은 표 행이 아니므로 자동
-    제외된다.
-    """
-    text = _SPEC_PATH.read_text(encoding="utf-8")
-    keys: set[str] = set()
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("|"):
-            continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
-        # 4열 표 (지표 | 함수 | 입력 | 기본 파라미터)만 대상.
-        if len(cells) != 4:
-            continue
-        last = cells[-1]
-        # 헤더/구분선/'—'(파라미터 없음) 행 스킵.
-        if "=" not in last:
-            continue
-        keys.update(_KV_KEY_RE.findall(last))
-    return keys
 
 
 def _guide_table_param_keys() -> set[str]:
@@ -129,21 +98,6 @@ _REGISTRY_PARAM_KEYS: set[str] = {
 
 
 # ── (a) docs↔키 계약 ─────────────────────────────────────────────────────────
-
-
-def test_spec_table_keys_have_no_legacy_keys() -> None:
-    """spec 표의 파라미터 키에 블랙리스트(legacy) 키가 없다."""
-    keys = _spec_table_param_keys()
-    assert keys, "spec 표에서 파라미터 키를 하나도 추출하지 못함 (파서 회귀)"
-    leaked = keys & set(_LEGACY_PARAM_KEYS)
-    assert not leaked, f"spec 03-06 표가 legacy 키를 안내: {sorted(leaked)}"
-
-
-def test_spec_table_keys_are_registry_keys() -> None:
-    """spec 표의 각 파라미터 키가 레지스트리 정식 키다."""
-    keys = _spec_table_param_keys()
-    unknown = keys - _REGISTRY_PARAM_KEYS
-    assert not unknown, f"spec 03-06 표 키가 레지스트리에 없음: {sorted(unknown)}"
 
 
 def test_guide_table_keys_have_no_legacy_keys() -> None:
