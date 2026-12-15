@@ -136,7 +136,7 @@ $ ante init --member-id owner --name "홈트레이더"
 
 4. 패스워드 갱신 + 텔레그램 알림: "master 패스워드가 변경되었습니다"
 
-5. 기존 모든 세션 무효화
+5. 기존 토큰 무효화
 ```
 
 입력 계약 SSOT는 [cli/02-design-decisions.md — 비대화형 입력 계약](../cli/02-design-decisions.md#비대화형-입력-계약-cli-non-interactive-input-contract)을 따른다.
