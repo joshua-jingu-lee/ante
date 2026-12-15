@@ -54,15 +54,7 @@ def _get_rate_limiter(self, account_id: str) -> RateLimiter:
 
 `asyncio.PriorityQueue` 기반. 동일 우선순위 시 FIFO 보장.
 
-**요청 우선순위 (`RequestPriority`)**:
-
-| 값 | 이름 | 설명 |
-|----|------|------|
-| 0 | `ORDER` | 주문 (최우선) |
-| 1 | `ORDER_CANCEL` | 주문 취소 |
-| 10 | `BALANCE` | 잔고/포지션 조회 |
-| 20 | `PRICE` | 시세 조회 |
-| 30 | `HISTORY` | 이력 조회 |
+**요청 우선순위**: `src/ante/gateway/queue.py`의 `RequestPriority`(소스가 정본이다).
 
 필드: [`APIRequest`](../../architecture/generated/dataclass-fields.md#apirequest) (코드에서 생성된다).
 

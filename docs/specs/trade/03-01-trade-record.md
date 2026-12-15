@@ -16,14 +16,7 @@
 
 #### TradeStatus
 
-| 값 | 설명 |
-|----|------|
-| `FILLED` | 체결 완료 |
-| `CANCELLED` | 취소됨 |
-| `REJECTED` | 거부됨 (룰 위반 등) |
-| `FAILED` | 실행 실패 |
-| `ADJUSTED` | 대사 보정으로 추가된 기록 |
-| `MODIFIED` | 주문 정정 완료 (v1=price-only, `OrderModifyExecutedEvent` → 별도 row, #2391) |
+값과 전이: `src/ante/trade/models.py`의 `TradeStatus`·`TRADE_STATUS_TRANSITIONS`(소스가 정본이다).
 
 #### TradeRecord 필드
 

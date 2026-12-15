@@ -20,14 +20,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 ### ReportStatus Enum
 
-| 값 | 설명 |
-|----|------|
-| DRAFT | 백테스트 완료 시 자동 생성된 초안 |
-| SUBMITTED | Agent가 제출 |
-| REVIEWED | 사용자가 검토 완료 |
-| ADOPTED | 전략 채택 |
-| REJECTED | 전략 미채택 |
-| ARCHIVED | 보관 |
+값: `src/ante/report/models.py`의 `ReportStatus`(소스가 정본이다).
 
 ### StrategyReport 필드
 
@@ -37,25 +30,13 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 ### detail_json 내부 구조
 
-`detail_json` 필드는 `BacktestResult.to_dict()` 결과를 JSON 직렬화한 것이다. 내부 키 구조는 다음과 같다:
+`detail_json` 필드는 `BacktestResult.to_dict()` 결과를 JSON 직렬화한 것이다.
 
 > 참조: [backtest/README.md](../backtest/README.md) BacktestResult 섹션
 
-| 키 | 타입 | 설명 |
-|----|------|------|
-| `strategy` | `str` | `"{name}_v{version}"` |
-| `period` | `str` | `"{start_date} ~ {end_date}"` |
-| `initial_balance` | `float` | 초기 자금 |
-| `final_balance` | `float` | 최종 자산 |
-| `total_return_pct` | `float` | 총 수익률 (%) |
-| `total_trades` | `int` | 총 거래 수 |
-| `metrics` | `dict` | 성과 지표 13개 ([backtest/README.md](../backtest/README.md) metrics.py 참조) |
-| `equity_curve` | `list[dict]` | 자산 곡선 (`timestamp`, `equity`, `balance`) |
-| `trades` | `list[dict]` | 거래 내역 (`timestamp`, `symbol`, `side`, `quantity`, `price`, `commission`, `slippage`, `reason`) |
-| `config` | `dict` | 실행 설정 — BacktestConfig 직렬화 (`strategy_path`, `symbols`, `timeframe`, `start_date`, `end_date`, `initial_balance`, `buy_commission_rate`, `sell_commission_rate`, `slippage_rate`, `data_paths`) |
-| `datasets` | `list[dict]` | 로드된 데이터셋 — DatasetInfo 직렬화 (`symbol`, `timeframe`, `row_count`, `start_date`, `end_date`, `data_dir`, `file_count`) |
+키: `src/ante/backtest/result.py`의 `BacktestResult.to_dict`(설명은 소스의 독스트링이 정본이다).
 
-> `config`와 `datasets`는 BacktestResult 실행 설정 포함 스펙 반영 후 추가된다. 기존 리포트에는 해당 키가 없을 수 있으며, 소비자는 `.get()` 또는 optional 처리가 필요하다.
+> `config`·`datasets`가 없는 리포트가 저장되어 있을 수 있으며, 소비자는 `.get()` 또는 optional 처리가 필요하다.
 
 ### ReportDraftGenerator — 백테스트 초안 자동 생성
 

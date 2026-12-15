@@ -47,7 +47,7 @@ ante approval review <id> \
 
 ### `ante approval cancel <id>`
 
-요청자(Agent)가 본인이 올린 결재를 철회할 때 사용. `pending` 또는 `on_hold` 상태에서만 가능.
+요청자(Agent)가 본인이 올린 결재를 철회할 때 사용. `pending`·`on_hold`·`execution_failed` 상태에서만 가능.
 
 ```
 ante approval cancel <id> \
