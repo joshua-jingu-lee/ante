@@ -29,6 +29,7 @@ from hypothesis.stateful import (
 )
 
 from ante.bot import BotConfig, BotManager
+from ante.bot.exceptions import BotError
 from ante.bot.lifecycle import (
     CancelTimer,
     Desired,
@@ -80,6 +81,26 @@ class FakeDb:
 
     async def execute_fetch_one(self, sql: str, params: Any = ()) -> None:
         return None
+
+
+class FakeStops:
+    """스탑 주문의 만료: 붙잡으면 풀 때까지 끝나지 않는다(단계의 기한을 넘긴다)."""
+
+    def __init__(self) -> None:
+        self.holding = False
+        self.gates: list[asyncio.Event] = []
+
+    async def expire_for_bot(self, bot_id: str, reason: str) -> list[Any]:
+        if self.holding:
+            gate = asyncio.Event()
+            self.gates.append(gate)
+            await gate.wait()
+        return []
+
+    def release(self) -> None:
+        for gate in self.gates:
+            gate.set()
+        self.gates = []
 
 
 class Ctl(Strategy):
@@ -146,6 +167,7 @@ class SupervisedMachine(RuleBasedStateMachine):
         self.commands: list[asyncio.Task[Any]] = []
         self.handed: list[Effect] = []
         self.runs: list[BotRun] = []
+        self.stops = FakeStops()
 
     def _run(self, coro: Coroutine[Any, Any, Any]) -> Any:
         return self.loop.run_until_complete(coro)
@@ -163,6 +185,7 @@ class SupervisedMachine(RuleBasedStateMachine):
                 sleep=self.clock.sleep,
             )
             await manager.initialize()
+            manager.set_stop_order_manager(self.stops)  # type: ignore[arg-type]
             config = BotConfig(
                 bot_id=BOT,
                 strategy_id="s-p",
@@ -215,6 +238,8 @@ class SupervisedMachine(RuleBasedStateMachine):
         self.loop.close()
 
     async def _shut(self) -> None:
+        self.stops.holding = False
+        self.stops.release()
         for made in Ctl.made:
             made.released = True
             made.wake.set()
@@ -234,6 +259,9 @@ class SupervisedMachine(RuleBasedStateMachine):
                 break
             self.clock.fire_all()
         assert all(t.done() for t in self.commands)
+        for task in self.commands:
+            error = task.exception()
+            assert error is None or isinstance(error, BotError), error
 
     def _sup(self) -> Any:
         return self.manager._supervisors[BOT]
@@ -292,6 +320,18 @@ class SupervisedMachine(RuleBasedStateMachine):
             for made in Ctl.made:
                 made.released = True
                 made.wake.set()
+            await drain(self.manager)
+
+        self._run(go())
+
+    @rule(on=st.booleans())
+    def hold_steps(self, on: bool) -> None:
+        """스탑 만료의 단계를 붙잡거나 붙잡은 것을 푼다(늦게 끝나는 단계)."""
+
+        async def go() -> None:
+            self.stops.holding = on
+            if not on:
+                self.stops.release()
             await drain(self.manager)
 
         self._run(go())
