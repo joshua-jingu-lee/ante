@@ -8,7 +8,7 @@
 
 이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
 
-봇은 시작, 중지, 에러, 재시작 한도 소진, 자동 재시작 중단 때 `NotificationEvent`(category `bot`)를 낸다.
+봇의 알림은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)).
 
 ### BotStepCompletedEvent
 
