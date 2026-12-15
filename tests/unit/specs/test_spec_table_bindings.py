@@ -8,12 +8,18 @@
 - 검증 등급(``approval/08``): ``ValidationResult.grade`` 는 ``str`` 이라 견줄 코드의
   값의 집합이 없다.
 - 각 표의 설명·처리·뜻의 열: 계약의 서술이라 값으로 묶지 않는다.
-- 구독과 이벤트의 표: 둘째 PR(#3625)이 기록용 버스로 묶는다.
+- 봇의 구독의 표의 「전략 콜백」 열: ``Bot.on_order_update`` 의 분기를 불러야 잰다.
+
+구독의 표는 기록용 버스(``_RecordingBus``)로 실제 배선 메서드를 불러 잰다. 봇 관리자는
+``main.py`` 가 넘기는 값으로 만든다 — 운영의 배선이 바뀌면 이 테스트와 봇의 구독의 표를
+함께 고친다. ``WIRINGS`` 는 ``src/ante`` 의 ``subscribe`` 호출 전부의 목록이다.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
+import importlib.util
 import inspect
 import json
 import logging
@@ -23,6 +29,8 @@ from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,16 +38,24 @@ from ante.account.models import TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.account.readiness import ALL_FLAGS, ReadinessFlag, is_flag_exempt
 from ante.approval.models import ApprovalType
+from ante.bot.manager import BotManager
+from ante.bot.signal_channel import SignalChannel
 from ante.broker import error_codes
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core.log.formatter import JsonFormatter
 from ante.data.normalizer import _REPRT_CODE_MAP
+from ante.eventbus import events as events_module
+from ante.eventbus.events import Event
 from ante.feed.pipeline import dart_collector
 from ante.feed.sources import dart
+from ante.gateway.gateway import APIGateway
 from ante.rule.base import RuleAction, RuleResult
+from ante.rule.engine import RuleEngine
 from ante.strategy.base import StrategyMeta
 from ante.strategy.registry import StrategyStatus
 from ante.trade.models import TradeType
+from ante.trade.recorder import TradeRecorder
+from ante.treasury.treasury import Treasury
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SPECS = _REPO_ROOT / "docs" / "specs"
@@ -338,23 +354,414 @@ def _kis_egw_row(row: Row) -> Iterable[Hashable]:
     return [(_plain(row["msg_cd"]), cls, row["한글 메시지"].strip())]
 
 
+# ── 구독과 발행: 기록용 버스 ─────────────────────────────
+
+
+class _RecordingBus:
+    """``subscribe`` 의 호출을 ``(이벤트 이름, 우선순위)`` 로 기록하는 가짜 버스."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    def subscribe(
+        self, event_type: type, handler: Callable[..., object], priority: int = 0
+    ) -> None:
+        assert callable(handler), (
+            f"{event_type.__name__} 의 핸들러가 호출 가능하지 않다"
+        )
+        self.calls.append((event_type.__name__, priority))
+
+
+def _names(bus: _RecordingBus) -> set[Hashable]:
+    return {name for name, _ in bus.calls}
+
+
+def _with_priority(bus: _RecordingBus) -> set[Hashable]:
+    return set(bus.calls)
+
+
+def _main_bot_manager_supervised() -> object:
+    """``main.py`` 의 관리자 생성 호출(정확히 하나)이 넘기는 ``supervised`` 의 값."""
+    tree = ast.parse((_SRC / "main.py").read_text(encoding="utf-8"))
+    calls = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and (
+            (isinstance(n.func, ast.Name) and n.func.id == "BotManager")
+            or (isinstance(n.func, ast.Attribute) and n.func.attr == "BotManager")
+        )
+    ]
+    assert len(calls) == 1, f"main.py 의 BotManager 생성 호출이 {len(calls)}개다"
+    keywords = calls[0].keywords
+    assert all(k.arg is not None for k in keywords), "main.py 가 **인자를 넘긴다"
+    given = [k.value for k in keywords if k.arg == "supervised"]
+    if given:
+        return ast.literal_eval(given[0])
+    return inspect.signature(BotManager.__init__).parameters["supervised"].default
+
+
+def _bot_subscriptions() -> set[Hashable]:
+    """운영의 값으로 만든 관리자의 구독과 봇마다의 구독."""
+    bus = _RecordingBus()
+    manager = BotManager(
+        eventbus=bus,  # type: ignore[arg-type]
+        db=MagicMock(),
+        supervised=_main_bot_manager_supervised(),  # type: ignore[arg-type]
+    )
+    manager._subscribe_events()
+    fake_bot = SimpleNamespace(
+        on_order_filled=lambda e: None,
+        on_external_signal=lambda e: None,
+        on_order_update=lambda e: None,
+    )
+    manager._register_bot_events(fake_bot)  # type: ignore[arg-type]
+    return _names(bus)
+
+
+def _trade_subscriptions() -> set[Hashable]:
+    bus = _RecordingBus()
+    TradeRecorder(db=MagicMock(), position_history=MagicMock()).subscribe(bus)  # type: ignore[arg-type]
+    return _names(bus)
+
+
+def _treasury_subscriptions() -> set[Hashable]:
+    bus = _RecordingBus()
+    Treasury(MagicMock(), bus, account_id="spec-3625")._subscribe_events()  # type: ignore[arg-type]
+    return _with_priority(bus)
+
+
+def _gateway_subscriptions() -> set[Hashable]:
+    bus = _RecordingBus()
+    gateway = object.__new__(APIGateway)
+    gateway._eventbus = bus  # type: ignore[assignment]
+    gateway._subscribe_events()
+    return _names(bus)
+
+
+def _signal_channel_bus() -> _RecordingBus:
+    bus = _RecordingBus()
+    channel = object.__new__(SignalChannel)
+    channel._eventbus = bus  # type: ignore[assignment]
+    channel._subscribe_events()
+    return bus
+
+
+def _rule_engine_subscriptions() -> set[Hashable]:
+    bus = _RecordingBus()
+    RuleEngine(bus, account_id="spec-3625").start()  # type: ignore[arg-type]
+    return _with_priority(bus)
+
+
+def _signal_channel_statuses() -> set[Hashable]:
+    """``SignalChannel._on_order_update`` 가 ``status`` 에 넣는 글자."""
+    tree = ast.parse((_SRC / "bot/signal_channel.py").read_text(encoding="utf-8"))
+    funcs = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef)
+        and n.name == "_on_order_update"
+    ]
+    assert len(funcs) == 1
+    return {
+        node.value.value
+        for node in ast.walk(funcs[0])
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "status" for t in node.targets)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value
+    }
+
+
+_EVENT_NAMES = frozenset(
+    n
+    for n, c in vars(events_module).items()
+    if isinstance(c, type) and issubclass(c, Event) and c is not Event
+)
+
+
+def _load_event_catalog_generator() -> ModuleType:
+    name = "generate_event_catalog"
+    if name in sys.modules:
+        return sys.modules[name]
+    path = _REPO_ROOT / "scripts" / "generate_event_catalog.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _constructed(path: str) -> set[str]:
+    """``src/ante/{path}`` 가 만드는 이벤트(이벤트 카탈로그의 생성기의 스캔)."""
+    source = (_SRC / path).read_text(encoding="utf-8")
+    found: set[str] = _load_event_catalog_generator().constructed_events(
+        source, f"src/ante/{path}", _EVENT_NAMES
+    )
+    return found
+
+
+# ── 구독과 발행: 배선의 닫힘 ─────────────────────────────
+
+
+@dataclass(frozen=True)
+class Wiring:
+    """``src/ante`` 의 ``*.subscribe(...)`` 호출 하나(함수와 받는 쪽의 글자)."""
+
+    site: str
+    call: str
+    bus: bool
+    reason: str
+
+
+_EVENTBUS = "self._eventbus.subscribe"
+_NO_TABLE = "묶을 구독의 표가 없다"
+
+WIRINGS: tuple[Wiring, ...] = (
+    Wiring(
+        "bot/manager.py:BotManager._subscribe_events",
+        _EVENTBUS,
+        True,
+        "bot-subscriptions",
+    ),
+    Wiring(
+        "bot/manager.py:BotManager._subscribe_supervised",
+        _EVENTBUS,
+        True,
+        "bot-subscriptions(main.py 가 supervised 를 켤 때)",
+    ),
+    Wiring(
+        "bot/manager.py:BotManager._register_bot_events",
+        _EVENTBUS,
+        True,
+        "bot-subscriptions",
+    ),
+    Wiring(
+        "bot/signal_channel.py:SignalChannel._subscribe_events",
+        _EVENTBUS,
+        True,
+        "signal-channel-events",
+    ),
+    Wiring(
+        "gateway/gateway.py:APIGateway._subscribe_events",
+        _EVENTBUS,
+        True,
+        "gateway-subscriptions",
+    ),
+    Wiring(
+        "rule/engine.py:RuleEngine.start", _EVENTBUS, True, "rule-engine-subscriptions"
+    ),
+    Wiring(
+        "trade/recorder.py:TradeRecorder.subscribe",
+        "eventbus.subscribe",
+        True,
+        "trade-subscriptions",
+    ),
+    Wiring(
+        "treasury/treasury.py:Treasury._subscribe_events",
+        _EVENTBUS,
+        True,
+        "treasury-subscriptions",
+    ),
+    Wiring(
+        "bot/providers/virtual.py:VirtualExecutor.subscribe", _EVENTBUS, True, _NO_TABLE
+    ),
+    Wiring(
+        "gateway/stream_integration.py:StreamIntegration.start",
+        _EVENTBUS,
+        True,
+        _NO_TABLE,
+    ),
+    Wiring(
+        "main.py:_init_core",
+        "s.eventbus.subscribe",
+        True,
+        _NO_TABLE + "(로그 수준의 설정 변경)",
+    ),
+    Wiring("main.py:_subscribe_order_tracker", "eventbus.subscribe", True, _NO_TABLE),
+    Wiring(
+        "notification/service.py:NotificationService.subscribe",
+        _EVENTBUS,
+        True,
+        _NO_TABLE,
+    ),
+    Wiring(
+        "report/draft.py:ReportDraftGenerator.initialize", _EVENTBUS, True, _NO_TABLE
+    ),
+    Wiring(
+        "gateway/stream_integration.py:StreamIntegration._sync_subscriptions",
+        "self._stream.subscribe",
+        False,
+        "시세 스트림의 종목 구독이다",
+    ),
+    Wiring(
+        "main.py:_init_trading",
+        "s.trade_recorder.subscribe",
+        False,
+        "위의 배선 메서드를 부르는 자리다",
+    ),
+    Wiring(
+        "main.py:_init_trading",
+        "s.virtual_executor.subscribe",
+        False,
+        "위의 배선 메서드를 부르는 자리다",
+    ),
+    Wiring(
+        "main.py:_init_notification_service",
+        "s.notification_service.subscribe",
+        False,
+        "위의 배선 메서드를 부르는 자리다",
+    ),
+)
+
+
+@functools.cache
+def _scan_subscribe_calls() -> dict[
+    tuple[str, str], ast.FunctionDef | ast.AsyncFunctionDef
+]:
+    """``src/ante`` 에서 속성 이름이 ``subscribe`` 인 호출 → 그 호출이 든 함수."""
+    found: dict[tuple[str, str], ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for path in sorted(_SRC.rglob("*.py")):
+        rel = path.relative_to(_SRC).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+
+        def visit(node: ast.AST, stack: tuple[ast.AST, ...], rel: str = rel) -> None:
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "subscribe":
+                    funcs = [
+                        s
+                        for s in stack
+                        if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef)
+                    ]
+                    assert funcs, f"{rel}: 함수 밖의 subscribe 호출"
+                    qual = ".".join(
+                        s.name  # type: ignore[attr-defined]
+                        for s in stack
+                        if isinstance(
+                            s, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+                        )
+                    )
+                    found[(f"{rel}:{qual}", ast.unparse(node.func))] = funcs[-1]
+            for child in ast.iter_child_nodes(node):
+                visit(child, (*stack, node))
+
+        visit(tree, ())
+    return found
+
+
+def _class_methods(site: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    rel, qual = site.split(":")
+    if "." not in qual:
+        return {}
+    tree = ast.parse((_SRC / rel).read_text(encoding="utf-8"))
+    cls = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ClassDef) and n.name == qual.split(".")[0]
+    )
+    return {
+        n.name: n
+        for n in cls.body
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+
+def _event_subscribers() -> dict[str, set[str]]:
+    """이벤트 → 그것을 이름으로 적는 버스 배선의 주인(클래스, 없으면 함수).
+
+    배선 함수의 본문과 그 함수가 ``self.<메서드>()`` 로 부르는 같은 클래스의
+    메서드를 본다.
+    """
+    calls = _scan_subscribe_calls()
+    owners: dict[str, set[str]] = {}
+    for w in WIRINGS:
+        if not w.bus:
+            continue
+        func = calls[(w.site, w.call)]
+        methods = _class_methods(w.site)
+        bodies: list[ast.AST] = [func]
+        for node in ast.walk(func):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "self"
+                and node.func.attr in methods
+            ):
+                bodies.append(methods[node.func.attr])
+        owner = w.site.split(":")[1].split(".")[0]
+        for body in bodies:
+            for node in ast.walk(body):
+                if isinstance(node, ast.Name) and node.id in _EVENT_NAMES:
+                    owners.setdefault(node.id, set()).add(owner)
+    return owners
+
+
+def _subscriber_pairs(path: str) -> set[Hashable]:
+    """``path`` 가 만드는 이벤트마다 ``(이벤트, 구독하는 주인 또는 "없음")``."""
+    subscribers = _event_subscribers()
+    return {
+        (event, owner)
+        for event in _constructed(path)
+        for owner in sorted(subscribers.get(event) or {"없음"})
+    }
+
+
+def _subscriber_row(row: Row) -> Iterable[Hashable]:
+    """``구독자`` 칸의 첫 낱말(``현재 직접 구독자 없음`` 은 ``없음``)."""
+    cell = row["구독자"].strip()
+    if cell.startswith("현재 직접 구독자 없음"):
+        owner = "없음"
+    else:
+        match = re.match(r"\w+", cell)
+        assert match, f"구독자 칸의 첫 낱말이 없다: {cell!r}"
+        owner = match.group(0)
+    return [(_plain(row["이벤트"]), owner)]
+
+
+def _rule_engine_list(lines: list[str]) -> Iterable[Hashable]:
+    """``- `Event` (priority=N): …`` 의 목록 → ``(이벤트, 우선순위)`` (없으면 0)."""
+    out: list[Hashable] = []
+    for line in lines:
+        match = re.match(r"- `(\w+Event)`(?: \(priority=(\d+)\))?:", line)
+        if match:
+            out.append((match.group(1), int(match.group(2) or 0)))
+    return out
+
+
+def _backticked_events(lines: list[str]) -> Iterable[Hashable]:
+    return {n for line in lines for n in re.findall(r"`([A-Z]\w*Event)`", line)}
+
+
+def _status_vocab(lines: list[str]) -> Iterable[Hashable]:
+    vocab = [v for line in lines for v in re.findall(r"status vocab `([^`]+)`", line)]
+    assert len(vocab) == 1, f"status vocab 이 정확히 하나가 아니다 ({len(vocab)}개)"
+    return vocab[0].split("｜")
+
+
 # ── 선언 ─────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class Binding:
-    """스펙의 표 하나와 코드의 값의 집합 하나를 묶는 선언."""
+    """스펙의 표 하나와 코드의 값의 집합 하나를 묶는 선언.
+
+    ``header`` 가 ``None`` 이면 표가 아니라 절의 줄에서 ``section_values`` 가
+    값을 뽑는다.
+    """
 
     id: str
     spec: str
     section: str
-    header: tuple[str, ...]
-    row_values: Callable[[Row], Iterable[Hashable]]
+    header: tuple[str, ...] | None
+    row_values: Callable[[Row], Iterable[Hashable]] | None
     code_values: Callable[[], set[Hashable]]
     label: str | None = None
     row_filter: Callable[[Row], bool] | None = None
     excluded: dict[Hashable, str] = field(default_factory=dict)
     code_only_ok: Callable[[Hashable], bool] | None = None
+    section_values: Callable[[list[str]], Iterable[Hashable]] | None = None
 
 
 def _col(
@@ -371,6 +778,11 @@ _DART = "data-feed/05-data-sources.md"
 _DART_SECTION = "### DART OpenAPI — 재무제표"
 _DART_HEADER = ("코드", "보고서")
 _DART_LABEL = "**보고서 코드 (`reprt_code`):**"
+_BOT_EVENTS = "bot/04-eventbus-integration.md"
+_BOT_EVENTS_SECTION = "# 이벤트 버스 연동 (EventBus Integration)"
+_SIGNAL_SECTION = "### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)"
+_GATEWAY = "api-gateway/api-gateway.md"
+_GATEWAY_SECTION = "### 이벤트 연동"
 
 BINDINGS: tuple[Binding, ...] = (
     Binding(
@@ -595,10 +1007,143 @@ BINDINGS: tuple[Binding, ...] = (
         row_values=_col("코드"),
         code_values=lambda: set(_REPRT_CODE_MAP),
     ),
+    Binding(
+        id="bot-subscriptions",
+        spec=_BOT_EVENTS,
+        section=_BOT_EVENTS_SECTION,
+        header=("이벤트", "처리", "전략 콜백"),
+        label="**구독하는 이벤트**",
+        row_values=_col("이벤트"),
+        code_values=_bot_subscriptions,
+    ),
+    Binding(
+        id="signal-channel-events",
+        spec=_BOT_EVENTS,
+        section=_SIGNAL_SECTION,
+        header=None,
+        row_values=None,
+        section_values=_backticked_events,
+        code_values=lambda: _names(_signal_channel_bus()),
+        excluded={
+            "ExternalSignalEvent": "인바운드 — 채널이 발행하고 봇이 구독한다",
+        },
+    ),
+    Binding(
+        id="signal-channel-statuses",
+        spec=_BOT_EVENTS,
+        section=_SIGNAL_SECTION,
+        header=None,
+        row_values=None,
+        section_values=_status_vocab,
+        code_values=_signal_channel_statuses,
+    ),
+    Binding(
+        id="trade-subscriptions",
+        spec="trade/04-eventbus-integration.md",
+        section="# 이벤트 버스 연동 (EventBus Integration)",
+        header=("구분", "이벤트", "처리"),
+        row_filter=lambda row: row["구분"] == "구독",
+        row_values=_col("이벤트"),
+        code_values=_trade_subscriptions,
+    ),
+    Binding(
+        id="treasury-subscriptions",
+        spec="treasury/05-treasury-manager.md",
+        section="### 이벤트 연동",
+        header=("구독 이벤트", "priority", "처리 내용"),
+        row_values=lambda row: [(_plain(row["구독 이벤트"]), int(row["priority"]))],
+        code_values=_treasury_subscriptions,
+    ),
+    Binding(
+        id="rule-engine-subscriptions",
+        spec="rule-engine/07-rule-engine-core.md",
+        section="### 이벤트 구독",
+        header=None,
+        row_values=None,
+        section_values=_rule_engine_list,
+        code_values=_rule_engine_subscriptions,
+    ),
+    Binding(
+        id="gateway-subscriptions",
+        spec=_GATEWAY,
+        section=_GATEWAY_SECTION,
+        header=("이벤트", "설명"),
+        label="**구독하는 이벤트**",
+        row_values=_col("이벤트"),
+        code_values=_gateway_subscriptions,
+    ),
+    Binding(
+        id="gateway-published",
+        spec=_GATEWAY,
+        section=_GATEWAY_SECTION,
+        header=("이벤트", "설명"),
+        label="**발행하는 이벤트**",
+        row_values=_col("이벤트"),
+        code_values=lambda: set(_constructed("gateway/gateway.py")),
+        excluded={
+            "NotificationEvent": (
+                "알림은 행의 설명이 적고 알림 스펙의 트리거의 표가 정본이다"
+            ),
+        },
+    ),
+    Binding(
+        id="approval-events",
+        spec="approval/10-eventbus-integration.md",
+        section="# 이벤트 버스 연동 (EventBus Integration)",
+        header=("이벤트", "발행 시점", "구독자"),
+        row_values=_subscriber_row,
+        code_values=lambda: _subscriber_pairs("approval/service.py"),
+    ),
+    Binding(
+        id="account-events",
+        spec="account/05-eventbus-integration.md",
+        section="### 발행 이벤트",
+        header=("이벤트", "발행 시점", "구독자"),
+        row_values=_subscriber_row,
+        code_values=lambda: _subscriber_pairs("account/service.py"),
+        excluded={
+            (
+                "NotificationEvent",
+                "NotificationService",
+            ): "알림은 구독의 행이 아니다 — 각 행의 구독자 칸이 따로 적는다",
+        },
+    ),
 )
 
 
+def test_subscribe_wirings_are_closed() -> None:
+    """``src/ante`` 의 ``subscribe`` 호출이 ``WIRINGS`` 와 같다(새 배선은 실패)."""
+    found = set(_scan_subscribe_calls())
+    declared = {(w.site, w.call) for w in WIRINGS}
+    assert len(declared) == len(WIRINGS), "WIRINGS 에 같은 항목이 둘 있다"
+    assert all(w.reason for w in WIRINGS)
+    assert found == declared, (
+        f"선언에 없는 호출 {sorted(found - declared)}, "
+        f"코드에 없는 선언 {sorted(declared - found)}"
+    )
+    ids = {b.id for b in BINDINGS}
+    for w in WIRINGS:
+        if w.bus and not w.reason.startswith("묶을"):
+            assert w.reason.split("(")[0] in ids, f"{w.site}: 선언 {w.reason} 이 없다"
+
+
+def test_signal_channel_section_counts() -> None:
+    """시그널 채널의 절이 적는 「N종」이 채널의 order_update 구독의 수와 같다."""
+    lines = _section_lines(_BOT_EVENTS, _SIGNAL_SECTION)
+    counts = {int(n) for line in lines for n in re.findall(r"(\d+)종", line)}
+    updates = [n for n, _ in _signal_channel_bus().calls if n != "OrderFilledEvent"]
+    assert counts == {len(updates)}, f"절의 수 {sorted(counts)}, 코드 {len(updates)}"
+
+
 def _table_values(binding: Binding) -> set[Hashable]:
+    if binding.header is None:
+        assert binding.section_values is not None, f"[{binding.id}] 뽑는 함수가 없다"
+        listed = set(
+            binding.section_values(_section_lines(binding.spec, binding.section))
+        )
+        assert listed, f"[{binding.id}] {binding.spec} {binding.section}: 값이 없다"
+        return listed
+    assert binding.row_values is not None, f"[{binding.id}] 행의 함수가 없다"
     rows = _find_table(binding.spec, binding.section, binding.header, binding.label)
     if binding.row_filter is not None:
         rows = [r for r in rows if binding.row_filter(r)]

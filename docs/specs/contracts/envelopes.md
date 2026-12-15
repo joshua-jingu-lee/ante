@@ -241,8 +241,7 @@ CLI envelope과 IPC envelope은 **표면별 1회만** wrapping 된다. 한 응�
   계약**의 동형(streaming 표면) 적용이며, `code` vocabulary와 streaming 프로토콜
   자체는 본 SSOT 범위 밖이다(각각 `docs/specs/contracts/error-taxonomy.md`,
   `docs/specs/ipc/ipc.md`). 계약 정의는
-  [#2334](https://github.com/joshua-jingu-lee/ante/issues/2334)이며 **구현 PR 머지
-  후 동작**한다(동기 버그 #2333 unblock; spec 단계에서는 미동작).
+  [#2334](https://github.com/joshua-jingu-lee/ante/issues/2334)다.
 - **결론**: 어느 표면이든 사용자/Agent에게 보이는 envelope은 CLI envelope 2형태
   중 하나(JSON. 계약의 `kind`가 `stream`인 명령의 성공 출력은 envelope이 아니고, 계약이
   없는 명령의 성공 출력은 본 규칙 밖이다), IPC
