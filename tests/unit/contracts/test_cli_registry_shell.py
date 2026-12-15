@@ -60,7 +60,7 @@ def _field_map(cls: type) -> dict[str, dataclasses.Field]:
 
 def test_auth_contract_field_names_and_order() -> None:
     fields = dataclasses.fields(AuthContract)
-    assert [f.name for f in fields] == ["mode", "scopes"]
+    assert [f.name for f in fields] == ["mode", "scopes", "option_scopes"]
 
 
 def test_auth_contract_is_frozen() -> None:

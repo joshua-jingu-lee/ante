@@ -14,7 +14,7 @@ from ante.account.errors import AccountNotFoundError
 from ante.cli._validators import reject_inverted_date_range, validate_iso_date
 from ante.cli.formatter import CommandResult, table_lines
 from ante.cli.main import get_formatter
-from ante.cli.middleware import require_auth, require_scope
+from ante.cli.middleware import enforce_scope, require_auth, require_scope
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import clock
 from ante.core.time import default_order_history_range
@@ -384,6 +384,9 @@ def reconcile(ctx: click.Context, account_id: str, fix: bool) -> CommandResult:
     """내부 데이터와 증권사 데이터 대사."""
     from ante.cli._validators import reject_invalid_account_id
     from ante.cli.middleware import get_member_id
+
+    if fix:
+        enforce_scope(ctx, "broker:admin")
 
     fmt = get_formatter(ctx)
 

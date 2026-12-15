@@ -16,6 +16,8 @@ def _command_scopes() -> frozenset[str]:
     scopes: set[str] = set()
     for contract in all_contracts():
         scopes.update(contract.auth.scopes)
+        for _, option_scopes in contract.auth.option_scopes:
+            scopes.update(option_scopes)
     assert scopes, "CLI 계약 레지스트리에서 scope를 하나도 찾지 못했습니다."
     return frozenset(scopes)
 
