@@ -85,7 +85,7 @@ class ReportStore:
         logger.info("ReportStore 초기화 완료")
 
     async def submit(self, report: StrategyReport) -> str:
-        """리포트 제출.
+        """리포트 제출. ``report_id``를 돌려준다.
 
         save boundary guard: metric invariant 위반 시 ``ValueError``.
         read path (``_row_to_report``)는 legacy invalid row 호환을 위해 우회한다.
@@ -218,7 +218,7 @@ class ReportStore:
         limit: int = 20,
         offset: int = 0,
     ) -> list[StrategyReport]:
-        """리포트 목록 조회."""
+        """리포트 목록 조회. 제출 시각 최신순, 같은 시각은 저장 순서."""
         conditions: list[str] = []
         params: list[object] = []
 
@@ -248,6 +248,8 @@ class ReportStore:
     ) -> None:
         """리포트 상태 변경.
 
+        reviewed·adopted·rejected면 검토 시각을 지금으로, 메모를 인자 또는 빈
+        문자열로 쓴다.
         검토 상태가 아니면 검토 시각을 그대로 두고 메모는 인자가 있을 때만 쓴다.
         """
         reviewed_at: str | None = None

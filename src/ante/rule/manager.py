@@ -247,7 +247,11 @@ class RuleEngineManager:
         return None
 
     def strategy_rules_unavailable_accounts(self) -> dict[str, str]:
-        """전략별 룰이 원인으로 막힌 계좌 ID → 원인."""
+        """전략별 룰이 원인으로 막힌 계좌 ID → 원인.
+
+        원인은 ``not_dict`` | ``read_error`` | ``invalid_item``. 계좌 룰 쪽 원인은
+        ``rules_unavailable_accounts``가 돌려준다.
+        """
         return {
             account_id: cause
             for account_id, engine in self._engines.items()
@@ -255,7 +259,11 @@ class RuleEngineManager:
         }
 
     def strategy_rules_error(self, account_id: str, rules: object) -> str | None:
-        """그 계좌에 전략 룰로 저장할 수 없는 사유. 저장할 수 있으면 ``None``."""
+        """그 계좌에 전략 룰로 저장할 수 없는 사유. 저장할 수 있으면 ``None``.
+
+        사유는 그 계좌의 엔진이 없거나, ``rules``가 리스트가 아니거나 룰로 만들 수
+        없는 경우다.
+        """
         if account_id not in self._engines:
             return f"계좌 '{account_id}'의 RuleEngine이 없습니다"
         try:

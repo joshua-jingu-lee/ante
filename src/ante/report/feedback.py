@@ -25,6 +25,10 @@ class PerformanceFeedback:
     async def get_bot_performance(self, bot_id: str) -> dict[str, Any]:
         """봇의 실전 성과 조회.
 
+        반환 키는 ``bot_id``, ``metrics``(total_trades·win_rate·net_pnl·
+        profit_factor·max_drawdown·sharpe_ratio), ``current_positions``(포지션마다
+        symbol·quantity·avg_price·realized_pnl).
+
         Raises:
             BotNotFoundError: 봇 미발견 시. ``"default"`` fallback을 금지하고
                 명시적으로 raise한다.

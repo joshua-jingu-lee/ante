@@ -1114,7 +1114,7 @@ class TestRuleEngineEventBus:
 
         회귀: 버그 — Signal.side='hold' 주문이
         RuleEngine을 통과해 Treasury 예약/broker 호출까지 진행되던 결함.
-        docs/specs/strategy/03-02-signal-fields.md에 따라 side는
+        Signal.side의 설명에 따라 side는
         "buy" | "sell"만 허용된다.
         """
         rejected: list[OrderRejectedEvent] = []
@@ -1255,7 +1255,7 @@ class TestRuleEngineEventBus:
         회귀(#1298): 버그 — Signal.order_type='trail' 주문이
         RuleEngine을 통과해 Treasury 예약 → broker adapter 호출까지 진행되어
         broker 실패 4건이 누적되었다.
-        docs/specs/strategy/03-02-signal-fields.md에 따라 order_type은
+        Signal.order_type의 설명에 따라 order_type은
         "market" | "limit" | "stop" | "stop_limit"만 허용된다.
         """
         rejected: list[OrderRejectedEvent] = []

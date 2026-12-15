@@ -206,7 +206,10 @@ class PerformanceTracker:
     async def get_realized_pnl(
         self, *, account_id: str, start: datetime, end: datetime
     ) -> float:
-        """계좌의 ``[start, end)`` 매도 실현 손익 합. naive면 ``ValueError``."""
+        """계좌의 ``[start, end)`` 매도 실현 손익 합. naive면 ``ValueError``.
+
+        ``position_history`` 테이블이 없으면 0.0.
+        """
         if start.tzinfo is None or end.tzinfo is None:
             raise ValueError("get_realized_pnl needs aware datetimes")
         try:

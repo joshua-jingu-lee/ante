@@ -317,7 +317,7 @@ class RuleEngine:
         logger.info("RuleEngine 시작: account=%s", self._account_id)
 
     def add_account_rule(self, rule: Rule) -> None:
-        """계좌 룰 추가."""
+        """계좌 룰 추가. 추가 뒤 priority 오름차순으로 정렬한다."""
         self._account_rules.append(rule)
         self._account_rules.sort(key=lambda r: r.priority)
 
@@ -326,7 +326,7 @@ class RuleEngine:
         self.add_account_rule(rule)
 
     def add_strategy_rule(self, strategy_id: str, rule: Rule) -> None:
-        """전략별 룰 추가."""
+        """전략별 룰 추가. 추가 뒤 그 전략의 룰을 priority 오름차순으로 정렬한다."""
         if strategy_id not in self._strategy_rules:
             self._strategy_rules[strategy_id] = []
         self._strategy_rules[strategy_id].append(rule)

@@ -141,6 +141,10 @@ class Rule(ABC):
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, rule_id: str, config: dict[str, Any]) -> None:
+        """config에서 name·description·priority·enabled를 읽는다.
+
+        없으면 각각 ``rule_id``·``""``·``0``·``True``.
+        """
         self.rule_id = rule_id
         self.config = config
         self.name: str = config.get("name", rule_id)
@@ -184,5 +188,5 @@ class Rule(ABC):
         return errors + cls.validate_config(cfg)
 
     def is_applicable(self, context: RuleContext) -> bool:
-        """이 룰이 해당 상황에 적용되는지 확인."""
+        """이 룰이 해당 상황에 적용되는지 확인. 기본은 ``self.enabled``."""
         return self.enabled

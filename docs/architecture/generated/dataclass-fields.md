@@ -52,6 +52,20 @@
 | `slippage_rate` | `float` | `0.001` |  |
 | `data_paths` | `list[str]` | `["data/"]` | 첫 항목만 데이터 읽기와 결과 저장에 쓴다. 서비스의 경로에서는 설정에 `data_paths`가 없으면 `data_path`나 서비스의 데이터 경로 하나로 채운다. |
 
+## DatasetInfo
+
+> 소스: `src/ante/backtest/config.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `symbol` | `str` | `""` |  |
+| `timeframe` | `str` | `""` |  |
+| `row_count` | `int` | `0` |  |
+| `start_date` | `str` | `""` | 적재한 첫 행의 `timestamp`의 문자열. 빈 데이터면 `""`. |
+| `end_date` | `str` | `""` | 적재한 끝 행의 `timestamp`의 문자열. 빈 데이터면 `""`. |
+| `data_dir` | `str` | `""` | 종목의 데이터 디렉터리의 경로(`ohlcv/<타임프레임>/<거래소>/<종목>`). |
+| `file_count` | `int` | `0` | `data_dir`의 `*.parquet` 파일 수(적재한 기간과 무관하다). |
+
 ## BacktestTrade
 
 > 소스: `src/ante/backtest/result.py`
@@ -106,6 +120,20 @@
 | `step_timeout_seconds` | `int` | `30` | `on_step()` 한 번의 시간 제한(초). 넘으면 경고 로그를 남기고 연속 실패로 세며, 연속 실패가 한도에 이르면 봇이 ERROR가 된다. |
 | `max_signals_per_step` | `int` | `50` | 한 스텝에서 허용하는 최대 시그널 수. 초과하면 그 스텝의 시그널을 모두 거부한다. |
 
+## APIRequest
+
+> 소스: `src/ante/gateway/queue.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `priority` | `RequestPriority` | — |  |
+| `method` | `str` | — |  |
+| `endpoint` | `str` | — |  |
+| `params` | `dict[str, Any] \| None` | `None` |  |
+| `data` | `dict[str, Any] \| None` | `None` |  |
+| `requester_id` | `str` | `""` |  |
+| `future` | `asyncio.Future[Any] \| None` | `None` |  |
+
 ## StopOrder
 
 > 소스: `src/ante/gateway/stop_order.py`
@@ -158,6 +186,19 @@
 | `user_notes` | `str` | `""` |  |
 | `reviewed_at` | `datetime \| None` | `None` | 검토 시각. UTC로 저장한다. 이 규칙 이전의 옛 값은 시간대 없이 저장돼 있어 KST로 읽는데, 기록한 호스트의 로컬 시각이라 호스트가 KST가 아니던 설치에서는 실제 시각과 다르다(이 값은 출력되지 않는다). |
 
+## RuleEvaluation
+
+> 소스: `src/ante/rule/base.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `rule_id` | `str` | — |  |
+| `rule_name` | `str` | — |  |
+| `result` | `RuleResult` | — |  |
+| `action` | `RuleAction` | — |  |
+| `message` | `str` | — |  |
+| `metadata` | `dict[str, Any]` | `dict()` |  |
+
 ## RuleContext
 
 > 소스: `src/ante/rule/base.py`
@@ -189,6 +230,33 @@
 | `trading_hours_end` | `str` | `"15:30"` | 계좌의 거래 종료 시각(현지 시간, `HH:MM`). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
 | `timezone` | `str` | `"Asia/Seoul"` | 계좌의 거래소 시간대(IANA 이름). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
 | `metadata` | `dict[str, Any]` | `dict()` |  |
+
+## Signal
+
+> 소스: `src/ante/strategy/base.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `symbol` | `str` | — |  |
+| `side` | `str` | — | `"buy"` 또는 `"sell"`. 그 밖의 값은 주문이 되지 않는다. |
+| `quantity` | `float` | — |  |
+| `order_type` | `str` | `"market"` | `"market"`·`"limit"`·`"stop"`·`"stop_limit"` 가운데 하나. 그 밖의 값은 체결되지 않는다. |
+| `price` | `float \| None` | `None` | `limit`·`stop_limit`의 지정가. 없으면 그 주문은 체결되지 않는다. |
+| `stop_price` | `float \| None` | `None` | `stop`·`stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다. |
+| `reason` | `str` | `""` |  |
+| `trading_session` | `str` | `"regular"` | 봇은 이 값을 주문 요청에 옮기지 않는다. |
+
+## OrderAction
+
+> 소스: `src/ante/strategy/base.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `action` | `str` | — | `"cancel"` 또는 `"modify"`. 실전에서 정정은 가격만 바꾼다. |
+| `order_id` | `str` | — |  |
+| `quantity` | `float \| None` | `None` | 실전에서 `None`·`0`·원주문의 수량이 아니면 정정이 거부된다. |
+| `price` | `float \| None` | `None` | 실전에서 정정의 새 가격. 유한한 양수가 아니거나 매수에서 원주문가보다 높으면 정정이 거부된다. |
+| `reason` | `str` | `""` |  |
 
 ## StrategyRecord
 
@@ -233,6 +301,56 @@
 | `account_id` | `str` | `""` |  |
 | `currency` | `str` | `"KRW"` |  |
 
+## PositionSnapshot
+
+> 소스: `src/ante/trade/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `bot_id` | `str` | — |  |
+| `symbol` | `str` | — |  |
+| `quantity` | `float` | — | `0`이면 청산된 포지션이고, 기본 조회에서 빠진다. |
+| `avg_entry_price` | `float` | — |  |
+| `realized_pnl` | `float` | `0.0` |  |
+| `updated_at` | `str` | `""` |  |
+| `exchange` | `str` | `"KRX"` |  |
+| `account_id` | `str` | `""` | `""`·`"default"`·형식에 맞지 않는 값은 `__post_init__`이 거부한다. |
+
+## DailySummary
+
+> 소스: `src/ante/trade/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `date` | `str` | — | KST의 날짜(`YYYY-MM-DD`). |
+| `realized_pnl` | `float` | — |  |
+| `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
+| `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+
+## WeeklySummary
+
+> 소스: `src/ante/trade/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `week_start` | `str` | — | 그 주의 월요일의 KST 날짜(`YYYY-MM-DD`). |
+| `week_end` | `str` | — | 그 주의 일요일의 KST 날짜(`YYYY-MM-DD`). |
+| `realized_pnl` | `float` | — |  |
+| `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
+| `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+
+## MonthlySummary
+
+> 소스: `src/ante/trade/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `year` | `int` | — | KST 기준의 연도. |
+| `month` | `int` | — | KST 기준의 월(1~12). |
+| `realized_pnl` | `float` | — |  |
+| `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
+| `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+
 ## PerformanceMetrics
 
 > 소스: `src/ante/trade/models.py`
@@ -255,3 +373,18 @@
 | `first_trade_at` | `datetime \| None` | `None` |  |
 | `last_trade_at` | `datetime \| None` | `None` |  |
 | `active_days` | `int` | `0` | 체결 거래(매수 포함)가 있는 KST 날짜의 수. |
+
+## BotBudget
+
+> 소스: `src/ante/treasury/models.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `bot_id` | `str` | — |  |
+| `account_id` | `str` | — |  |
+| `allocated` | `float` | `0.0` |  |
+| `available` | `float` | `0.0` |  |
+| `reserved` | `float` | `0.0` | 체결되지 않은 매수 주문에 잡아 둔 금액. |
+| `spent` | `float` | `0.0` | 매수 체결의 비용(수수료 포함)의 누적. |
+| `returned` | `float` | `0.0` | 매도 체결의 수령액(수수료를 뺀 값)의 누적. |
+| `last_updated` | `datetime` | `clock.now(UTC)` |  |

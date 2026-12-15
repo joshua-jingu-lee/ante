@@ -346,7 +346,11 @@ class TradeRecorder:
         limit: int = 100,
         offset: int = 0,
     ) -> list[TradeRecord]:
-        """거래 기록 조회."""
+        """거래 기록 조회.
+
+        from_date·to_date는 양끝 포함이고, 시간대가 있으면 UTC로 바꿔, 없으면
+        그대로 저장값과 비교한다.
+        """
         from ante.account.scoping import INVALID_RUNTIME_ACCOUNT_IDS
 
         conditions: list[str] = []

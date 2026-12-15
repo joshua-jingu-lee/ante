@@ -100,12 +100,18 @@ class Signal:
 
     symbol: str
     side: str
+    """`"buy"` 또는 `"sell"`. 그 밖의 값은 주문이 되지 않는다."""
     quantity: float
     order_type: str = "market"
+    """`"market"`·`"limit"`·`"stop"`·`"stop_limit"` 가운데 하나.
+    그 밖의 값은 체결되지 않는다."""
     price: float | None = None
+    """`limit`·`stop_limit`의 지정가. 없으면 그 주문은 체결되지 않는다."""
     stop_price: float | None = None
+    """`stop`·`stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다."""
     reason: str = ""
     trading_session: str = "regular"
+    """봇은 이 값을 주문 요청에 옮기지 않는다."""
 
 
 @dataclass(frozen=True)
@@ -113,9 +119,13 @@ class OrderAction:
     """전략이 요청하는 주문 관리 액션 (취소/정정)."""
 
     action: str
+    """`"cancel"` 또는 `"modify"`. 실전에서 정정은 가격만 바꾼다."""
     order_id: str
     quantity: float | None = None
+    """실전에서 `None`·`0`·원주문의 수량이 아니면 정정이 거부된다."""
     price: float | None = None
+    """실전에서 정정의 새 가격. 유한한 양수가 아니거나 매수에서 원주문가보다
+    높으면 정정이 거부된다."""
     reason: str = ""
 
 
