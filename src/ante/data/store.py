@@ -255,13 +255,10 @@ class ParquetStore:
     ) -> pl.DataFrame:
         """Parquet에서 데이터 읽기.
 
-        Args:
-            start: 시작 시간 (ISO 형식, inclusive)
-            end: 종료 시간 (ISO 형식, inclusive). date-only(`YYYY-MM-DD`)는
-                해당 날짜 whole-day inclusive(당일 23:59:59.999까지)로
-                해석되어 intraday 당일 장중 데이터가 포함된다.
-                시간 성분이 있는 형식은 그 정확 instant까지 inclusive다.
-            limit: 최근 N건만 반환
+        ``data_type``이 경로와 시간 열을 정한다. start·end는 ISO 형식, 양끝 포함:
+        end가 date-only(`YYYY-MM-DD`)면 그날 끝까지(intraday 당일 장중 데이터 포함),
+        시간 성분이 있으면 그 정확 instant까지다. limit은 최근 N건만 반환한다.
+        손상 파티션은 경고 로그 뒤 건너뛰고, ``strict``면 ``ParquetReadError``다.
         """
         path = self._resolve_path(symbol, timeframe, data_type, exchange)
         if not path.exists():
@@ -327,6 +324,8 @@ class ParquetStore:
         `self.write(...)`로 위임하므로 이 guard가 append도 함께 커버한다.
         read/`_resolve_path`/`migrate_parquet_paths` 등 기존·legacy 조회
         표면에는 검증을 추가하지 않는다(Legacy out-of-vocabulary read 면제).
+        반환은 파티션마다 늘어난 행 수의 합이고, 파티션 파일은 임시 파일에 쓴 뒤
+        원자 교체한다.
         """
         if not isinstance(exchange, str) or not is_canonical(exchange):
             raise ValueError(

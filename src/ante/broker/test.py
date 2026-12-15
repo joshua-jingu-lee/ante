@@ -188,6 +188,8 @@ class TestBrokerAdapter(BrokerAdapter):
         seed: 시뮬레이션 시드 (기본 42, 재현 가능)
         initial_cash: 초기 현금 (기본 100_000_000)
         tick_interval: 스트리밍 가격 변동 간격 초 (기본 1.0)
+        exchange: 거래소 코드 (기본 ``"TEST"``)
+        currency: 통화 코드 (기본 ``"KRW"``)
     """
 
     broker_id: str = "test"

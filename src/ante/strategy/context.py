@@ -100,7 +100,7 @@ class StrategyContext:
         symbol: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """봇의 거래 이력 조회. 최신순 반환."""
+        """봇의 거래 이력 조회. 최신순 반환, 이력 제공자가 없으면 빈 리스트."""
         if self._trade_history is None:
             return []
         return await self._trade_history.get_trade_history(

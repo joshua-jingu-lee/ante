@@ -63,7 +63,12 @@ class EventBus:
             ]
 
     async def publish(self, event: Event) -> None:
-        """이벤트를 모든 구독 핸들러에 순차 전달 + 히스토리 기록."""
+        """이벤트를 모든 구독 핸들러에 순차 전달 + 히스토리 기록.
+
+        인메모리 히스토리에 기록하고, 그 다음 미들웨어, 그 다음 그 이벤트 타입의
+        핸들러를 priority가 높은 것부터 차례로 부른다. 미들웨어와 핸들러의 예외는
+        로그만 남기고 다음으로 넘어간다.
+        """
         self._record_history(event)
 
         for mw in self._middlewares:

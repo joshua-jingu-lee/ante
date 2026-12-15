@@ -167,7 +167,7 @@ class Config:
 
     @classmethod
     def load(cls, config_dir: Path | None = None) -> Config:
-        """설정 파일 로드 및 Config 인스턴스 생성.
+        """설정 파일 로드 및 Config 인스턴스 생성(None이면 ``resolve_config_dir()``).
 
         부수효과: ``secrets.env`` 의 ``ANTE_DB_ENCRYPTION_KEY`` 값이
         Fernet canonical 형식을 만족하고, 현재 ``os.environ``에는 valid한

@@ -83,7 +83,7 @@ class EventHistoryStore:
         offset: int = 0,
         payload_filter: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
-        """이벤트 로그 조회.
+        """이벤트 로그를 최신순(``ORDER BY id DESC``)으로 조회.
 
         Args:
             payload_filter: payload JSON 내부 필드 일치 필터.
@@ -158,7 +158,7 @@ class EventHistoryStore:
         return int(row["cnt"]) if row else 0
 
     async def cleanup(self, retention_days: int = 30) -> int:
-        """보존 기간 초과 이벤트 삭제."""
+        """보존 기간 초과 이벤트 삭제. 삭제 전 같은 조건으로 센 건수를 반환한다."""
         result = await self._db.fetch_one(
             """SELECT COUNT(*) as cnt FROM event_log
                WHERE timestamp < datetime('now', ?)""",
