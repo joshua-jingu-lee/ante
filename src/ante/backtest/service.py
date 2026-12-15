@@ -91,8 +91,9 @@ class BacktestService:
 
         결과 JSON은 ``<data_paths[0]>/.backtest/results/`` 아래
         ``{전략 이름}_v{버전}_{uuid}.json``으로 쓴다. 그 이름이 결과 디렉터리 안의
-        한 파일 이름이 아니거나 저장이 ``ValueError``·``OSError``로 실패하면
-        경고를 남기고 ``result_path``를 빈 문자열로 둔다 — 결과는 그대로 돌려준다.
+        한 파일 이름이 아니거나, 쓰기가 ``ValueError``로, 또는 디렉터리 만들기·
+        쓰기가 ``OSError``로 실패하면 경고를 남기고 ``result_path``를 빈 문자열로
+        둔다 — 결과는 그대로 돌려준다.
         """
         from pathlib import Path
 
@@ -210,7 +211,7 @@ class BacktestService:
 
         ``ante backtest run`` CLI 의 격리 경로다. ``python -m ante.backtest.runner``
         에 stdin 으로 JSON config 를 주고, stdout 의 ``BACKTEST_RESULT_SENTINEL``
-        라인을 파싱한 dict(``to_dict()``에 ``result_path``·``strategy_name``·
+        라인만 파싱한 dict(``to_dict()``에 ``result_path``·``strategy_name``·
         ``strategy_version``을 더한 것)를 반환한다. returncode≠0 또는 sentinel
         라인 부재는 ``BacktestError``이고, returncode≠0의 message에는 stderr 대신
         실패 sentinel의 종류·메시지·전략 파일 위치만(없으면 종료 코드만) 싣는다.

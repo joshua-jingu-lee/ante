@@ -169,7 +169,8 @@ class OutputFormatter:
     def output(self, data: dict[str, Any] | list[Any], text_template: str = "") -> None:
         """데이터 출력.
 
-        json은 payload를 envelope으로 감싸지 않고 덤프한다. 그 밖은
+        json은 payload를 envelope으로 감싸지 않고, 유한하지 않은 float만 None으로
+        바꿔 덤프한다. 그 밖은
         ``text_template``이 있고 data가 dict면 템플릿 포맷, 아니면 ``str(data)``.
         """
         if self._format == "json":
