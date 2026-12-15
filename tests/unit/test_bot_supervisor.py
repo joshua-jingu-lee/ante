@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
 from ante.bot.lifecycle import (
+    BOT_STATE_CONFLICT,
+    SERVICE_UNAVAILABLE,
     AccountResumed,
     AccountSuspended,
     CloseGate,
@@ -46,8 +49,10 @@ from ante.bot.lifecycle import (
     TimerKind,
 )
 from ante.bot.lifecycle import Deadline as DeadlineEvent
+from ante.bot.supervisor import in_supervisor
 from tests.unit._bot_supervisor_fakes import (
     FAIL_CODE,
+    FakeExecutor,
     Rig,
     drain,
     make_rig,
@@ -404,3 +409,223 @@ async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
     await made.sup.close()
     assert made.executor.abandoned == [(DeleteStep.EXPIRE_STOPS, fake.task)]
     await settle(made)
+
+
+# ── 새 길의 API (#3592): 가라앉기, 편집, 처리한 의도의 수, 답의 자세한 것, 문맥 ──
+
+
+class DetailedExecutor(FakeExecutor):
+    def details(self) -> tuple[Any, ...]:
+        return ("stop-1",)
+
+
+async def test_settled_waits_for_the_blocking_event_and_leaving_stopping(
+    rig: Rig,
+) -> None:
+    await running(rig)
+    rig.sup.put(intent(Desired.STOP))
+    waiter = asyncio.ensure_future(rig.sup.settled())
+    await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.STOPPING
+    assert not waiter.done()
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    while rig.executor.pending_steps():
+        rig.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+        await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.IDLE
+    assert waiter.done()
+    await asyncio.wait_for(rig.sup.settled(), 1)
+
+
+async def test_settled_is_released_by_close() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    await running(made)
+    made.sup.put(intent(Desired.STOP))
+    await drain(made.sup)
+    waiter = asyncio.ensure_future(made.sup.settled())
+    await drain(made.sup)
+    assert not waiter.done()
+    await shut(made)
+    assert waiter.done()
+
+
+async def test_edit_runs_only_at_rest_inside_the_step(rig: Rig) -> None:
+    seen: list[Stage] = []
+
+    async def fn() -> None:
+        seen.append(rig.sup.state.stage)
+
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) is None
+    assert seen == [Stage.IDLE]
+    await running(rig)
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) == BOT_STATE_CONFLICT
+    assert seen == [Stage.IDLE]
+
+
+async def test_edit_error_goes_to_the_caller_and_the_supervisor_lives(
+    rig: Rig,
+) -> None:
+    async def fn() -> None:
+        raise ValueError("편집의 가짜 실패")
+
+    with pytest.raises(ValueError):
+        await asyncio.wait_for(rig.sup.edit(fn), 1)
+    await running(rig)
+    assert rig.executor.fail_closed_calls == 0
+
+
+async def test_edit_after_close_gets_the_closed_code() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    await shut(made)
+
+    async def fn() -> None:
+        raise AssertionError("닫힌 감독자가 편집을 돌렸다")
+
+    assert await made.sup.edit(fn) == SERVICE_UNAVAILABLE
+
+
+async def test_handled_counts_intents_only(rig: Rig) -> None:
+    assert rig.sup.handled == 0
+    await running(rig)
+    assert rig.sup.handled == 1
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    assert rig.sup.handled == 1
+    rig.sup.put(intent(Desired.STOP))
+    rig.sup.put(intent(Desired.STOP))
+    await drain(rig.sup)
+    assert rig.sup.handled == 3
+
+
+async def test_reply_with_a_tally_carries_the_executor_details() -> None:
+    made = make_rig(SAVED_STOP, POLICY, DetailedExecutor())
+    made.sup.start()
+    run = made.sup.put(intent(Desired.RUN, "r1"))
+    await drain(made.sup)
+    assert run is not None and run.result().details == ()
+    stop = made.sup.put(intent(Desired.STOP, "s1"))
+    await drain(made.sup)
+    made.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(made.sup)
+    while made.executor.pending_steps():
+        made.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+        await drain(made.sup)
+    assert stop is not None
+    assert stop.result() == Reply("s1", True, Tally(), None, ("stop-1",))
+    await shut(made)
+
+
+async def test_in_supervisor_is_true_in_any_bot_context(rig: Rig) -> None:
+    assert not in_supervisor()
+    seen: list[bool] = []
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, StartRun):
+            seen.append(in_supervisor())
+
+    rig.executor.hook = hook
+    await running(rig)
+    assert seen == [True]
+
+
+async def test_ask_from_bot_a_context_to_bot_b_does_not_wait() -> None:
+    a = make_rig(SAVED_STOP, POLICY)
+    b = make_rig(SAVED_STOP, POLICY)
+    a.sup.start()
+    b.sup.start()
+    await running(b)
+    asked: list[asyncio.Task[Reply | None]] = []
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, StartRun):
+            asked.append(
+                asyncio.create_task(b.sup.ask(Desired.STOP, IntentReason.RULE_ENGINE))
+            )
+
+    a.executor.hook = hook
+    await running(a)
+    await drain(b.sup)
+    (task,) = asked
+    done = task.done()
+    task.cancel()
+    await shut(a)
+    await shut(b)
+    assert done and task.result() is None
+    assert b.recorder.events[-1] == Intent(Desired.STOP, IntentReason.RULE_ENGINE, None)
+
+
+# ── 리뷰 1회차: 편집의 답의 보호, 닫힘의 답, 재시작 대기의 편집 ──
+
+
+async def test_edit_refused_after_the_caller_left_keeps_the_supervisor_alive(
+    rig: Rig,
+) -> None:
+    gate = asyncio.Event()
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, CloseGate):
+            await gate.wait()
+
+    async def fn() -> None:
+        raise AssertionError("수정할 수 없는 상태에서 편집이 돌았다")
+
+    await running(rig)
+    rig.executor.hook = hook
+    rig.sup.put(intent(Desired.STOP))
+    await drain_turns()
+    caller = asyncio.ensure_future(rig.sup.edit(fn))
+    await drain_turns()
+    caller.cancel()
+    await drain_turns()
+    gate.set()
+    await drain(rig.sup)
+    assert rig.sup._task is not None and not rig.sup._task.done()
+    later = rig.sup.put(intent(Desired.RUN, "r9"))
+    rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain(rig.sup)
+    while rig.executor.pending_steps():
+        rig.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+        await drain(rig.sup)
+    assert later is not None and later.done() and later.result().ok
+
+
+async def test_close_answers_edit_callers_in_progress_and_queued() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    gate = asyncio.Event()
+
+    async def slow() -> None:
+        await gate.wait()
+
+    async def fn() -> None:
+        raise AssertionError("닫힌 뒤에 편집이 돌았다")
+
+    first = asyncio.ensure_future(made.sup.edit(slow))
+    await drain_turns()
+    second = asyncio.ensure_future(made.sup.edit(fn))
+    await drain_turns()
+    await shut(made)
+    await drain_turns()
+    assert first.done() and first.result() == SERVICE_UNAVAILABLE
+    assert second.done() and second.result() == SERVICE_UNAVAILABLE
+
+
+async def test_edit_is_refused_in_restart_wait_decide_before_switch(rig: Rig) -> None:
+    """지금의 동작: 재시작 대기(표시 ERROR)에서는 설정 수정을 거부한다(옛 길은 허용)."""
+
+    async def fn() -> None:
+        raise AssertionError("재시작 대기에서 편집이 돌았다")
+
+    await running(rig)
+    rig.sup.put(RunEnded(1, RunEnd.EXCEPTION))
+    await drain(rig.sup)
+    assert rig.sup.state.stage is Stage.RESTART_WAIT
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) == BOT_STATE_CONFLICT
+
+
+async def drain_turns() -> None:
+    for _ in range(30):
+        await asyncio.sleep(0)

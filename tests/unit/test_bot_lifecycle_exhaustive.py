@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import pytest
 
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
@@ -22,6 +24,9 @@ from ante.bot.lifecycle import (
     DELETE_PLAN,
     SERVICE_UNAVAILABLE,
     SHOWN_PAIRS,
+    SHUTDOWN_RUN_DEADLINE_SECONDS,
+    SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    STEP_DEADLINE_SECONDS,
     STEP_EFFECTS,
     STOP_PLAN,
     AccountResumed,
@@ -68,13 +73,17 @@ from ante.bot.lifecycle import (
     Shutdown,
     Stage,
     StartRun,
+    Step,
     StepEnded,
     StopStep,
     Tally,
     TimerKind,
     Unsubscribe,
+    can_edit,
+    reply_budget,
     restore,
     step,
+    step_deadline,
 )
 from ante.contracts import error_registry
 from tests.unit._bot_lifecycle_helpers import (
@@ -220,12 +229,66 @@ def _report(violations: dict[str, list[str]]) -> str:
     )
 
 
+_BUSY_STAGES = (Stage.STOPPING, Stage.DELETING)
+_EXECUTOR_KINDS = (*{k for kinds in STEP_EFFECTS.values() for k in kinds},)
+
+
+def cleanup_boundary_violations(
+    s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+) -> list[str]:
+    """실행기가 정리의 시작과 끝을 효과로 보는가(정리의 스탑 목록을 비우는 근거).
+
+    쉼에서 정리로 드는 걸음은 단계의 효과를 내고, 정리에서 쉼으로 나는 걸음은 표시나
+    알림을 내며, 정리 안의 걸음은 집계를 줄이지 않는다(새 정리는 쉼에서만 시작한다).
+    """
+    bad: list[str] = []
+    was, now = s.stage in _BUSY_STAGES, s2.stage in _BUSY_STAGES
+    if not was and now and not any(isinstance(f, _EXECUTOR_KINDS) for f in effects):
+        bad.append(f"들어감에 단계의 효과 없음: {s} {e}")
+    if was and not now and not any(isinstance(f, ShowStatus | Notify) for f in effects):
+        bad.append(f"나감에 표시·알림 없음: {s} {e}")
+    if was and now:
+        t, t2 = s.tally, s2.tally
+        pairs = zip(
+            (t.cancelled, t.failed, t.lookup_failed, t.incomplete),
+            (t2.cancelled, t2.failed, t2.lookup_failed, t2.incomplete),
+            strict=True,
+        )
+        if any(b < a for a, b in pairs):
+            bad.append(f"정리 안에서 집계가 줄었다: {s} {e}")
+    return bad
+
+
+def can_edit_violations(states: Iterable[Lifecycle]) -> tuple[list[str], set[bool]]:
+    """설정 수정은 쉼에서만: 정리의 단계와 실행이 없고 삭제 중이 아니다."""
+    bad: list[str] = []
+    seen: set[bool] = set()
+    for state in states:
+        edit = can_edit(state)
+        seen.add(edit)
+        if edit != (state.stage is Stage.IDLE):
+            bad.append(f"can_edit {edit}: {state}")
+        elif edit and (state.step is not None or state.remaining != ()):
+            bad.append(f"쉼에 정리의 단계: {state}")
+        elif edit and state.desired is Desired.DELETE:
+            bad.append(f"쉼에 삭제: {state}")
+    return bad, seen
+
+
 @pytest.mark.parametrize(
     "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
 )
 def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
-    """모든 도달 상태와 사건: 전함수, 불변식 여덟, 효과 순서, 무시 칸, 표시의 쌍."""
-    out = explore(policy)
+    """모든 도달 상태와 사건: 전함수, 불변식 여덟, 효과 순서, 무시 칸, 표시의 쌍.
+
+    같은 탐색에서 정리의 경계(걸음마다)와 ``can_edit`` (도달 상태마다)도 본다.
+    """
+    boundaries: list[str] = []
+    out = explore(
+        policy,
+        on_step=lambda *step: boundaries.extend(cleanup_boundary_violations(*step)),
+    )
+    assert not boundaries, boundaries[0][:2000]
     assert len(out.parents) <= MAX_STATES
     assert not out.violations, _report(out.violations)
     settle = settle_violations(out)
@@ -234,6 +297,9 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     assert out.shown_pairs <= EXPECTED_SHOWN_PAIRS
     if policy.auto_restart:
         assert out.shown_pairs == EXPECTED_SHOWN_PAIRS
+    edits, seen = can_edit_violations(out.parents)
+    assert not edits, edits[0][:2000]
+    assert seen == {True, False}
 
 
 def test_unnormalized_depth_six_and_normalization_commutes() -> None:
@@ -907,3 +973,55 @@ def test_case_stop_then_delete_keeps_tally() -> None:
     assert bot.state.tally == Tally(cancelled=2, lookup_failed=1)
     log = bot.finish()
     assert replies(log) == [Reply("d", True, Tally(cancelled=2, lookup_failed=1), None)]
+
+
+MAX_RUN_TIMEOUT = 120.0
+
+
+@pytest.mark.parametrize(
+    ("plan", "seconds"),
+    [
+        (STOP_PLAN[Reason.COMMAND], 210.0),
+        (STOP_PLAN[Reason.RESTART_EXHAUSTED], 90.0),
+        (
+            tuple(s for s in STOP_PLAN[Reason.COMMAND] if s is not StopStep.END_RUN),
+            90.0,
+        ),
+        (STOP_PLAN[Reason.ACCOUNT_SUSPENDED], 180.0),
+        ((*STOP_PLAN[Reason.COMMAND], *DELETE_PLAN), 330.0),
+        (DELETE_PLAN, 120.0),
+        (STOP_PLAN[Reason.SHUTDOWN], 150.0),
+    ],
+    ids=[
+        "stop-running",
+        "exhausted",
+        "stop-restart-wait",
+        "account-suspended",
+        "delete-running",
+        "delete-idle",
+        "shutdown-model-sum",
+    ],
+)
+def test_reply_budget_at_the_largest_step_timeout(
+    plan: tuple[Step, ...], seconds: float
+) -> None:
+    """최대 설정(스텝 시간 제한 120초) 기준의 정리의 기한의 합."""
+    assert reply_budget(plan, MAX_RUN_TIMEOUT) == seconds
+
+
+def test_step_deadline_constants() -> None:
+    assert STEP_DEADLINE_SECONDS == 30.0
+    assert step_deadline(StopStep.END_RUN, 45.0) == 45.0
+    assert all(
+        step_deadline(s, 45.0) == STEP_DEADLINE_SECONDS
+        for s in STEP_EFFECTS
+        if s is not StopStep.END_RUN
+    )
+
+
+def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
+    """바깥 30초 = 알림 유예 5 + IPC drain 5 + 브로커와 DB 닫기의 여유 + 봇의 몫."""
+    assert SHUTDOWN_RUN_DEADLINE_SECONDS == 5.0
+    assert SHUTDOWN_TOTAL_DEADLINE_SECONDS == 10.0
+    assert SHUTDOWN_RUN_DEADLINE_SECONDS < SHUTDOWN_TOTAL_DEADLINE_SECONDS
+    assert 5.0 + 5.0 + SHUTDOWN_TOTAL_DEADLINE_SECONDS < 30.0

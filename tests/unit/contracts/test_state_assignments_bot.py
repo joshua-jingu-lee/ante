@@ -1,11 +1,12 @@
 """봇 상태를 쓰는 자리가 전이 함수로 모였는지 잠그는 구조 테스트 (#2699).
 
-**상태 대입**: ``src/ante/bot/bot.py``·``src/ante/bot/manager.py`` 에서 대상이
-``.status`` 속성인 ``Assign``/``AnnAssign``/``AugAssign`` (대상은 튜플·리스트·
-``Starred`` 안까지 펼친다)의 (파일, 둘러싼 함수, 값의 ``ast.unparse``)가 리터럴
-목록 4개와 같다. 전이 함수 안의 1개, 생성자의 초기값 1개, 복원(``load_from_db``)
-2개다. ``src/ante`` 의 다른 파일에서 대상이 속성이고 값이 ``BotStatus.<멤버>``
-이거나 ``BotStatus(...)`` 호출인 대입은 0이다.
+**상태 대입**: ``src/ante/bot/bot.py``·``src/ante/bot/manager.py``·
+``src/ante/bot/executor.py`` 에서 대상이 ``.status`` 속성인 ``Assign``/``AnnAssign``/
+``AugAssign`` (대상은 튜플·리스트·``Starred`` 안까지 펼친다)의 (파일, 둘러싼 함수,
+값의 ``ast.unparse``)가 리터럴 목록 6개와 같다. 전이 함수 안의 1개, 생성자의 초기값
+1개, 복원(``load_from_db``) 2개, 감독자의 실행기의 표시(``ShowStatus``)와 닫힌 채
+멈춤(``fail_closed``) 2개다. ``src/ante`` 의 다른 파일에서 대상이 속성이고 값이
+``BotStatus.<멤버>`` 이거나 ``BotStatus(...)`` 호출인 대입은 0이다.
 
 **전이 함수**: ``src/ante/bot/`` 안에서 ``_transition_status`` 는 ``bot.py`` 의
 모듈 수준 함수 하나다. 그것을 부르는 곳의 (파일, 둘러싼 함수, 둘째 인자)가
@@ -15,10 +16,10 @@
 **봇 상태 SQL**: ``src/ante`` 의 문자열 상수를 공백을 정규화하고 대문자로 바꿔
 읽는다. ``UPDATE bots`` 를 담고 ``SET`` 절(``SET`` 과 ``WHERE`` 사이, 쉼표로 나눈
 각 항의 ``=`` 왼쪽)에 ``status`` 가 있는 것은 ``BotManager.delete_bot`` 과
-``cold_path_remove_bot`` 안의 2개뿐이고, 둘 다 ``status`` 항의 오른쪽이 ``?``
-다. ``INSERT [OR …] INTO bots``·``REPLACE INTO bots`` 를 담은 것은
-``BotManager._save_bot_config`` 안의 1개뿐이고, 열 목록과 ``DO UPDATE SET`` 절에
-``status`` 가 없다.
+``cold_path_remove_bot`` 과 실행기의 ``BotEffects._save_deleted`` 안의 3개뿐이고,
+모두 ``status`` 항의 오른쪽이 ``?`` 다. ``INSERT [OR …] INTO bots``·
+``REPLACE INTO bots`` 를 담은 것은 ``BotManager._save_bot_config`` 안의 1개뿐이고,
+열 목록과 ``DO UPDATE SET`` 절에 ``status`` 가 없다.
 
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
@@ -44,6 +45,7 @@ _SRC = _REPO_ROOT / "src" / "ante"
 _BOT = "src/ante/bot/bot.py"
 _MANAGER = "src/ante/bot/manager.py"
 _COLD_PATH = "src/ante/bot/cold_path.py"
+_EXECUTOR = "src/ante/bot/executor.py"
 _RECONCILE = "src/ante/bot/reconcile_scheduler.py"
 _BOT_PACKAGE = "src/ante/bot/"
 _TRANSITION_FUNC = "_transition_status"
@@ -54,6 +56,8 @@ _INSERT_BOTS = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+BOTS\b
 EXPECTED_STATUS_ASSIGNMENTS = [
     (_BOT, "__init__", "BotStatus.CREATED"),
     (_BOT, "_transition_status", "target"),
+    (_EXECUTOR, "_show", "after"),
+    (_EXECUTOR, "fail_closed", "BotStatus.ERROR"),
     (_MANAGER, "load_from_db", "BotStatus(status_str)"),
     (_MANAGER, "load_from_db", "BotStatus.CREATED"),
 ]
@@ -69,6 +73,7 @@ EXPECTED_TRANSITION_CALLS = [
 
 EXPECTED_STATUS_UPDATES = [
     (_COLD_PATH, "cold_path_remove_bot"),
+    (_EXECUTOR, "BotEffects._save_deleted"),
     (_MANAGER, "BotManager.delete_bot"),
 ]
 
@@ -127,7 +132,7 @@ def _targets(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[ast.expr]
 
 def status_assignments(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
-    for path in (_BOT, _MANAGER):
+    for path in (_BOT, _MANAGER, _EXECUTOR):
         tree = ast.parse(sources[path])
         owner = _owners(tree)
         for node in _assignments(tree):
@@ -154,7 +159,7 @@ def _is_bot_status_value(value: ast.expr | None) -> bool:
 def bot_status_values_elsewhere(sources: dict[str, str]) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for path, source in sources.items():
-        if path in (_BOT, _MANAGER):
+        if path in (_BOT, _MANAGER, _EXECUTOR):
             continue
         tree = ast.parse(source)
         for node in _assignments(tree):
@@ -290,7 +295,7 @@ def test_transition_function_call_sites():
 def test_bot_status_is_updated_only_in_delete_paths_with_a_parameter():
     sources = _real_sources()
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["?", "?"]
+    assert status_update_values(sources) == ["?", "?", "?"]
 
 
 def test_bots_are_inserted_only_in_save_bot_config_without_status():
@@ -324,7 +329,7 @@ def test_control_extra_status_assignment_is_caught():
         "            bot.status = BotStatus.DELETED\n",
     )
     found = status_assignments(sources)
-    assert len(found) == 5
+    assert len(found) == 7
     assert (_MANAGER, "delete_bot", "BotStatus.DELETED") in found
 
 
@@ -344,7 +349,7 @@ def test_control_missing_status_assignment_is_caught():
         "                bot.status = BotStatus.CREATED\n",
         "                pass\n",
     )
-    assert len(status_assignments(sources)) == 3
+    assert len(status_assignments(sources)) == 5
 
 
 def test_control_bot_status_value_elsewhere_is_caught():
@@ -409,7 +414,7 @@ def test_control_literal_status_update_is_caught():
         "UPDATE bots SET status = 'deleted', updated_at",
     )
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["'DELETED'", "?"]
+    assert status_update_values(sources) == ["'DELETED'", "?", "?"]
 
 
 def test_control_extra_status_update_is_caught():
@@ -420,6 +425,7 @@ def test_control_extra_status_update_is_caught():
     )
     assert status_updates(sources) == [
         (_COLD_PATH, "cold_path_remove_bot"),
+        (_EXECUTOR, "BotEffects._save_deleted"),
         (_MANAGER, "BotManager.delete_bot"),
         (_MANAGER, "BotManager.delete_bot"),
     ]
@@ -431,7 +437,10 @@ def test_control_missing_status_update_is_caught():
         "UPDATE bots SET status = ?, updated_at",
         "UPDATE bots SET updated_at",
     )
-    assert status_updates(sources) == [(_MANAGER, "BotManager.delete_bot")]
+    assert status_updates(sources) == [
+        (_EXECUTOR, "BotEffects._save_deleted"),
+        (_MANAGER, "BotManager.delete_bot"),
+    ]
 
 
 def test_control_extra_insert_is_caught():
@@ -445,6 +454,17 @@ def test_control_extra_insert_is_caught():
         (_COLD_PATH, "cold_path_remove_bot"),
         (_MANAGER, "BotManager._save_bot_config"),
     ]
+
+
+def test_control_extra_executor_status_assignment_is_caught():
+    sources = _with(
+        _EXECUTOR,
+        "        self._bot.status = after\n",
+        "        self._bot.status = after\n"
+        "        self._bot.status = BotStatus.RUNNING\n",
+    )
+    assert (_EXECUTOR, "_show", "BotStatus.RUNNING") in status_assignments(sources)
+    assert bot_status_values_elsewhere(sources) == []
 
 
 def test_control_missing_insert_is_caught():

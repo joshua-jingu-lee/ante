@@ -1389,7 +1389,10 @@ class Treasury:
         if not self._is_my_event(event):
             return
 
-        bot_id = event.bot_id
+        await self.reclaim_bot_reservations(event.bot_id)
+
+    async def reclaim_bot_reservations(self, bot_id: str) -> None:
+        """그 봇의 예약 가운데 닫힌 주문의 것을 회수한다(열린 주문의 예약은 둔다)."""
         looked_up = list(self.get_reservations(bot_id))
         if not looked_up:
             return

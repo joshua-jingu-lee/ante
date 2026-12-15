@@ -9,8 +9,8 @@ import itertools
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Any, Protocol, assert_never, cast
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Protocol, assert_never, cast
 
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
@@ -43,6 +43,7 @@ from ante.bot.lifecycle import (
     Tally,
     TimerKind,
     Transition,
+    can_edit,
     restore,
     step,
 )
@@ -52,8 +53,16 @@ logger = logging.getLogger(__name__)
 type Outside = Intent | RunEnded | AccountSuspended | AccountResumed | Shutdown
 type Transit = Callable[[Lifecycle, Event, Policy], Transition]
 
+if TYPE_CHECKING:
+    from ante.gateway.stop_order import StopOrder
+
 _ACTIVE: ContextVar[BotSupervisor | None] = ContextVar("bot_supervisor", default=None)
 _BUSY = (Stage.STOPPING, Stage.DELETING)
+
+
+def in_supervisor() -> bool:
+    """어느 봇이든 감독자의 문맥(그 태스크와 거기서 띄운 태스크) 안이다."""
+    return _ACTIVE.get() is not None
 
 
 class EffectExecutor(Protocol):
@@ -84,6 +93,10 @@ class EffectExecutor(Protocol):
         """관문을 닫고 실행을 멈춘 뒤 대기자에게 줄 오류 코드를 낸다."""
         raise NotImplementedError
 
+    def details(self) -> tuple[StopOrder, ...]:
+        """집계가 있는 답에 실을 지금의 정리의 자세한 것."""
+        raise NotImplementedError
+
 
 @dataclass(frozen=True, slots=True)
 class _Item:
@@ -93,6 +106,14 @@ class _Item:
     timer: TimerKind | None = None
     token: int = 0
     blocks: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Edit:
+    """큐의 편집 칸: 쉼에서만 걸음 안에서 돌릴 함수와 그 답."""
+
+    fn: Callable[[], Awaitable[None]]
+    future: asyncio.Future[str | None]
 
 
 def _blocks(event: Outside) -> bool:
@@ -160,7 +181,7 @@ class BotSupervisor:
         self._delay = delay
         self._transition = transition
         self._state, self._boot = restore(saved)
-        self._queue: asyncio.Queue[_Item] = asyncio.Queue()
+        self._queue: asyncio.Queue[_Item | _Edit] = asyncio.Queue()
         self._tokens = dict.fromkeys(TimerKind, 0)
         self._timers: dict[TimerKind, asyncio.Task[None]] = {}
         self._step: tuple[Step, int, asyncio.Task[None]] | None = None
@@ -170,6 +191,10 @@ class BotSupervisor:
         self._closed = False
         self._code: str | None = None
         self._task: asyncio.Task[None] | None = None
+        self._handled = 0
+        self._editing: _Edit | None = None
+        self._was_busy = False
+        self._settling: list[asyncio.Future[None]] = []
 
     @property
     def state(self) -> Lifecycle:
@@ -180,6 +205,48 @@ class BotSupervisor:
     def blocking(self) -> bool:
         """처리되지 않은 막는 사건이 있거나 감독자가 닫혔다(죽음이나 ``close``)."""
         return self._blocking > 0 or self._closed
+
+    @property
+    def handled(self) -> int:
+        """전이 함수에 넘긴 의도의 수."""
+        return self._handled
+
+    def _quiet(self) -> bool:
+        """막는 사건이 남지 않았고 정지 중이 아니거나, 감독자가 닫혔다."""
+        if self._closed:
+            return True
+        return self._blocking == 0 and self._state.stage is not Stage.STOPPING
+
+    async def settled(self) -> None:
+        """막는 사건이 다 처리되고 정지 중을 떠날 때(또는 닫힐 때)까지 기다린다."""
+        if self._quiet():
+            return
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._settling.append(future)
+        await future
+
+    def _wake(self) -> None:
+        """가라앉았으면 기다리는 쪽을 푼다."""
+        if not self._quiet():
+            return
+        settling, self._settling = self._settling, []
+        for future in settling:
+            if not future.done():
+                future.set_result(None)
+
+    async def edit(self, fn: Callable[[], Awaitable[None]]) -> str | None:
+        """쉼에서만 ``fn`` 을 감독자의 걸음 안에서 돌린다. 못 돌리면 오류 코드를 낸다.
+
+        ``fn`` 의 예외는 호출자에게 간다. 감독자의 문맥 안에서는 기다리지 않고
+        ``BOT_STATE_CONFLICT`` 를 낸다.
+        """
+        if self._code is not None:
+            return self._code
+        if in_supervisor():
+            return BOT_STATE_CONFLICT
+        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self._queue.put_nowait(_Edit(fn, future))
+        return await future
 
     def start(self) -> None:
         """감독자의 태스크를 띄운다. 기동의 효과를 먼저 넘긴다."""
@@ -209,8 +276,8 @@ class BotSupervisor:
         return future
 
     async def ask(self, desired: Desired, reason: IntentReason) -> Reply | None:
-        """의도를 넣고 답을 기다린다. 감독자의 태스크 안에서는 기다리지 않는다."""
-        if _ACTIVE.get() is self:
+        """의도를 넣고 답을 기다린다. 어느 감독자의 문맥 안에서든 기다리지 않는다."""
+        if in_supervisor():
             self.put(Intent(desired, reason, None))
             return None
         future = self.put(Intent(desired, reason, f"ask-{next(self._ids)}"))
@@ -231,6 +298,7 @@ class BotSupervisor:
         await asyncio.gather(*tasks, return_exceptions=True)
         self._abandon(closing=True)
         self._settle()
+        self._wake()
 
     async def _run(self) -> None:
         """기동의 효과를 넘긴 뒤 큐의 사건을 하나씩 처리한다."""
@@ -250,10 +318,14 @@ class BotSupervisor:
             if not alive:
                 return
 
-    async def _handle(self, item: _Item) -> bool:
+    async def _handle(self, item: _Item | _Edit) -> bool:
         """사건 하나를 처리한다. 감독자가 죽었으면 거짓."""
+        if isinstance(item, _Edit):
+            await self._edit(item)
+            return True
         if item.timer is not None and self._tokens[item.timer] != item.token:
             return True
+        self._was_busy = self._state.stage in _BUSY
         try:
             self._state, effects = self._transition(
                 self._state, item.event, self._policy
@@ -264,9 +336,32 @@ class BotSupervisor:
             logger.exception("봇 감독자의 결함: %s %s", self.bot_id, item.event)
             await self._die()
             return False
+        if isinstance(item.event, Intent):
+            self._handled += 1
         if item.blocks:
             self._blocking -= 1
+        self._wake()
         return True
+
+    async def _edit(self, item: _Edit) -> None:
+        """쉼이면 편집의 함수를 돌리고, 아니면 충돌로 답한다. 떠난 호출자는 건너뛴다."""
+        if item.future.done():
+            return
+        if not can_edit(self._state):
+            item.future.set_result(BOT_STATE_CONFLICT)
+            return
+        self._editing = item
+        try:
+            await item.fn()
+        except Exception as e:
+            self._editing = None
+            logger.warning("봇 편집 실패: %s", self.bot_id, exc_info=True)
+            if not item.future.done():
+                item.future.set_exception(e)
+            return
+        self._editing = None
+        if not item.future.done():
+            item.future.set_result(None)
 
     async def _dispatch(self, effects: tuple[Effect, ...]) -> None:
         """효과를 순서대로 넘긴다. 단계의 묶음은 한 번에 넘긴다."""
@@ -377,9 +472,11 @@ class BotSupervisor:
             self._queue.put_nowait(item)
 
     def _answer(self, reply: Reply) -> None:
-        """요청의 future를 푼다."""
+        """요청의 future를 푼다. 정리를 닫는 답에는 실행기의 자세한 것을 싣는다."""
         future = self._waiting.pop(reply.request_id, None)
         if future is not None and not future.done():
+            if reply.tally is not None and self._was_busy:
+                reply = replace(reply, details=self._executor.details())
             future.set_result(reply)
 
     async def _die(self) -> None:
@@ -394,14 +491,20 @@ class BotSupervisor:
             self._cancel_timer(kind)
         self._abandon(closing=True)
         self._settle()
+        self._wake()
 
     def _settle(self) -> None:
         """남은 대기자에게 닫힌 코드로 답하고 큐를 비운다."""
         code = self._code
+        editing, self._editing = self._editing, None
+        if editing is not None and not editing.future.done():
+            editing.future.set_result(code)
         for rid, future in self._waiting.items():
             if not future.done():
                 future.set_result(Reply(rid, False, None, code))
         self._waiting.clear()
         while not self._queue.empty():
-            self._queue.get_nowait()
+            item = self._queue.get_nowait()
+            if isinstance(item, _Edit) and not item.future.done():
+                item.future.set_result(code)
             self._queue.task_done()

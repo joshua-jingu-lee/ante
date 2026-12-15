@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
+from ante.bot.lifecycle import RunEnd
 from ante.bot.run import BotRun
 from ante.core import clock
+from ante.eventbus.events import BotStepCompletedEvent
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
 
 if TYPE_CHECKING:
@@ -54,6 +57,7 @@ class Bot:
         trading_mode: str = "",
         currency: str = "",
         signal_lock: asyncio.Lock | None = None,
+        blocked: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config
         self.bot_id = config.bot_id
@@ -65,6 +69,7 @@ class Bot:
         self._ctx = ctx
         self._eventbus = eventbus
         self._signal_lock = signal_lock or asyncio.Lock()
+        self._blocked = blocked
 
         self.status = BotStatus.CREATED
         self.strategy: Strategy | None = None
@@ -102,6 +107,36 @@ class Bot:
             BotStartedEvent(bot_id=self.bot_id, account_id=self.config.account_id)
         )
         logger.info("봇 시작: %s", self.bot_id)
+
+    def begin_run(self, number: int) -> BotRun:
+        """전략을 새로 만들어 ``on_start`` 를 부르고 감독되는 루프의 실행을 띄운다.
+
+        상태를 쓰지 않고 이벤트를 내지 않는다. ``on_start`` 의 예외는 호출자에게 간다.
+        """
+        if self._bound_strategy_id != self.config.strategy_id:
+            raise BotError(
+                f"봇에 묶인 전략과 설정의 전략이 다릅니다: {self.bot_id} "
+                f"(묶인 전략: {self._bound_strategy_id}, "
+                f"설정: {self.config.strategy_id})"
+            )
+        self._discard_strategy()
+        self.strategy = self._strategy_cls(ctx=self._ctx)
+        self._strategy_stopped = False
+        self.strategy.on_start()
+        run = self._run = BotRun(number)
+        self.started_at = clock.now(UTC)
+        run.begin(self._supervised_loop(run), name=f"bot_{self.bot_id}")
+        return run
+
+    def call_on_stop(self, run: BotRun) -> None:
+        """지금의 실행이면 전략의 ``on_stop`` 을 실행마다 한 번 부른다(예외는 로그)."""
+        if self._run is not run or self.strategy is None or self._strategy_stopped:
+            return
+        self._strategy_stopped = True
+        try:
+            self.strategy.on_stop()
+        except Exception:
+            logger.exception("on_stop 실패 — 정지는 마친다: %s", self.bot_id)
 
     def rebind_strategy(self, strategy_id: str, strategy_cls: type[Strategy]) -> None:
         """전략 클래스와 묶인 전략 ID를 함께 바꾸고 전략 인스턴스를 비운다."""
@@ -408,6 +443,138 @@ class Bot:
                 )
             )
 
+    def _supervised_open(self, run: BotRun) -> bool:
+        """감독되는 실행이 지금의 것이고 그 관문이 열려 있다."""
+        return self._run is run and not run.orders_closed
+
+    async def _step_event(
+        self, result: str, message: str, signal_count: int, duration_ms: int
+    ) -> None:
+        """스텝 결과의 이벤트 하나를 낸다."""
+        await self._eventbus.publish(
+            BotStepCompletedEvent(
+                bot_id=self.bot_id,
+                account_id=self.config.account_id,
+                result=result,
+                message=message,
+                signal_count=signal_count,
+                duration_ms=duration_ms,
+            )
+        )
+
+    def _supervised_limit(self, run: BotRun, kind: RunEnd, message: str) -> bool:
+        """연속 실패가 한도에 닿았으면 실행의 끝을 적고 참."""
+        if run.consecutive_failures < self._max_consecutive_failures:
+            return False
+        run.end = kind
+        self.error_message = message
+        return True
+
+    async def _supervised_loop(self, run: BotRun) -> None:
+        """감독되는 실행의 루프. 상태를 쓰지 않고 끝은 실행의 태스크로 알린다."""
+        started: list[float] = []
+        try:
+            while self._supervised_open(run):
+                if not await self._supervised_step(run, started):
+                    return
+                await asyncio.sleep(self.config.interval_seconds)
+        except Exception as e:
+            if not self._supervised_open(run):
+                logger.warning(
+                    "루프 예외 무시: 봇 %s 세대 %d (주문 닫힘 또는 옛 세대) — %s",
+                    self.bot_id,
+                    run.number,
+                    e,
+                    exc_info=True,
+                )
+                raise
+            self.error_message = str(e)
+            logger.exception("봇 오류: %s", self.bot_id)
+            took = int((clock.monotonic() - started[-1]) * 1000) if started else 0
+            await self._step_event("error", str(e), 0, took)
+            raise
+
+    async def _supervised_step(self, run: BotRun, started: list[float]) -> bool:
+        """감독되는 실행의 한 스텝. 실행을 이어 가면 참."""
+        started.clear()
+        context = {
+            "timestamp": clock.now(UTC),
+            "portfolio": self._ctx.get_positions(),
+            "balance": self._ctx.get_balance(),
+        }
+        async with self._signal_lock:
+            if not self._supervised_open(run):
+                return False
+            started.append(clock.monotonic())
+            try:
+                signals = await asyncio.wait_for(
+                    self.strategy.on_step(context),  # type: ignore[union-attr]
+                    timeout=self.config.step_timeout_seconds,
+                )
+            except TimeoutError:
+                if not self._supervised_open(run):
+                    return False
+                return await self._supervised_timeout(run, started[-1])
+            took = int((clock.monotonic() - started[-1]) * 1000)
+            return await self._supervised_signals(run, signals, took)
+
+    async def _supervised_timeout(self, run: BotRun, step_start: float) -> bool:
+        """스텝 시간 초과 하나를 센다. 실행을 이어 가면 참."""
+        limit = self._max_consecutive_failures
+        run.consecutive_failures += 1
+        count = f"({run.consecutive_failures}/{limit})"
+        logger.warning(
+            "on_step 타임아웃: %s (%d/%d)",
+            self.bot_id,
+            run.consecutive_failures,
+            limit,
+        )
+        took = int((clock.monotonic() - step_start) * 1000)
+        await self._step_event("timeout", f"on_step timeout {count}", 0, took)
+        if run.consecutive_failures >= limit:
+            logger.error("연속 타임아웃 한도 초과 — 봇 ERROR 전이: %s", self.bot_id)
+        return not self._supervised_limit(
+            run, RunEnd.TIMEOUT_LIMIT, f"연속 타임아웃 한도 초과 {count}"
+        )
+
+    async def _supervised_signals(
+        self, run: BotRun, signals: list[Signal], took: int
+    ) -> bool:
+        """한 스텝의 시그널을 낸다. 실행을 이어 가면 참."""
+        overflow = len(signals) > self.config.max_signals_per_step
+        if not self._supervised_open(run):
+            return False
+        if overflow:
+            message = (
+                "Signal count exceeded: "
+                f"{len(signals)} > {self.config.max_signals_per_step}"
+            )
+            run.consecutive_failures += 1
+            logger.warning(
+                "Signal 수 초과: %s (%d > %d, 연속 %d/%d)",
+                self.bot_id,
+                len(signals),
+                self.config.max_signals_per_step,
+                run.consecutive_failures,
+                self._max_consecutive_failures,
+            )
+            pending = self._ctx._drain_actions()
+            dropped = sum(a.action == "modify" for a in pending)
+            if dropped:
+                logger.warning(
+                    "Signal 수 초과 — 정정 액션 %d건 버림: %s", dropped, self.bot_id
+                )
+            await self._publish_actions([a for a in pending if a.action == "cancel"])
+            await self._step_event("signal_overflow", message, len(signals), took)
+            return not self._supervised_limit(run, RunEnd.SIGNAL_LIMIT, message)
+        run.consecutive_failures = 0
+        await self._publish_signals(signals, run=run)
+        if self._run is not run:
+            return False
+        await self._publish_actions(self._ctx._drain_actions())
+        await self._step_event("success", f"signals={len(signals)}", len(signals), took)
+        return not run.orders_closed
+
     async def on_order_filled(self, event: object) -> None:
         """체결 통보(`OrderFilledEvent`, 자기 bot_id만)를 전략에 전달.
 
@@ -631,6 +798,13 @@ class Bot:
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
+            if run is None and self._blocked is not None and self._blocked():
+                logger.warning(
+                    "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                    self.bot_id,
+                    len(signals) - index,
+                )
+                return
             if run is not None and (self._run.orders_closed or self._run is not run):
                 logger.warning(
                     "주문 요청 버림: 봇 %s 시그널 %d건 (주문 닫힘 %s, 세대 %d → %d)",
