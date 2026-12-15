@@ -124,19 +124,11 @@ strategy.on_stop()
 
 > **파일 위치**: `src/ante/backtest/config.py`
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `symbol` | `str` | 종목 코드 (예: `"005930"`) |
-| `timeframe` | `str` | 봉 주기 (예: `"1d"`) |
-| `row_count` | `int` | 로드된 행 수 |
-| `start_date` | `str` | 데이터 시작일 |
-| `end_date` | `str` | 데이터 종료일 |
-| `data_dir` | `str` | Parquet 디렉토리 경로 (예: `"{data.path}/ohlcv/1d/KRX/005930"`) |
-| `file_count` | `int` | 해당 디렉토리의 parquet 파일 수 |
+필드: [`DatasetInfo`](../../architecture/generated/dataclass-fields.md#datasetinfo) (코드에서 생성된다).
 
 > **참고**: ParquetStore는 종목당 월별 파티션 파일(`YYYY-MM.parquet`)을 사용한다.
 > `load("005930", "1d")` 호출 시 `{data.path}/ohlcv/1d/KRX/005930/*.parquet` 전체를 concat하여 로드.
-> `data_dir`은 이 디렉토리 경로, `file_count`는 읽힌 파일 수를 기록한다.
+> `data_dir`은 이 디렉토리 경로, `file_count`는 디렉터리의 파일 수를 기록한다.
 
 #### to_dict() 직렬화
 
