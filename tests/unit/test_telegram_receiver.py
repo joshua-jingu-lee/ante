@@ -582,7 +582,7 @@ class TestConfirmation:
     def test_dangerous_commands_set_includes_clear_halt(self):
         """``_DANGEROUS_COMMANDS``에 ``clear_halt`` 포함 (Refs #1213).
 
-        SSOT: ``docs/specs/notification/notification.md`` 위험 명령 표.
+        정본: ``telegram_receiver._TELEGRAM_COMMANDS``의 위험 여부.
         ``halt``, ``clear_halt``, ``stop`` 모두 2단계 확인 대상이다.
         """
         from ante.notification.telegram_receiver import _DANGEROUS_COMMANDS
@@ -599,7 +599,7 @@ class TestConfirmation:
     async def test_clear_halt_requires_confirm(self, receiver, account_service):
         """clear_halt 명령은 확인을 요구한다 (Refs #1213, SSOT 위험 명령).
 
-        SSOT: ``docs/specs/notification/notification.md`` 위험 명령 표.
+        정본: ``telegram_receiver._TELEGRAM_COMMANDS``의 위험 여부.
         """
         from ante.account.models import AccountStatus
 
@@ -1860,7 +1860,7 @@ class TestIntegrationFlow:
     async def test_full_clear_halt_confirm_flow(self, receiver, account_service):
         """clear_halt → confirm → 실제 실행 흐름 (Refs #1213).
 
-        SSOT: ``docs/specs/notification/notification.md`` 위험 명령 표.
+        정본: ``telegram_receiver._TELEGRAM_COMMANDS``의 위험 여부.
         ``/clear_halt``는 2단계 확인 후 ``activate_all``을 호출하며,
         BotManager 자동 재시작은 수행되지 않는다 (회귀 가드).
         """
