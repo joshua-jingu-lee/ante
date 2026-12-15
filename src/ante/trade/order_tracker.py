@@ -346,14 +346,14 @@ class OrderTracker:
         new_cumulative: float,
         avg_price: float,
     ) -> RecordFillResult:
-        """원자 CAS advance. ``RecordFillResult(delta, confirmed_cumulative)`` 반환.
+        """원자 CAS advance. ``RecordFillResult`` 반환(delta, confirmed, new_status).
 
-        ``delta = new_cumulative - 이전 recorded_filled_qty``.
-        ``delta <= 0`` 이면 ``delta=0`` no-op(직전 recorded 를 confirmed 로 반영).
-        읽은 상태가 종결이면 상태와 ``terminal_at`` 을 유지한다.
-
+        행이 없으면 ``(0, 0, "")``. ``delta = new_cumulative - 이전 recorded``가 0
+        이하이거나 CAS(조건부 UPDATE)가 행을 돌려주지 않으면 delta 0, confirmed는
+        직전 recorded, new_status는 읽은 상태. 성공하면 confirmed는 ``RETURNING``의
+        확정값. 읽은 상태가 종결이면 상태와 ``terminal_at`` 을 유지하고, 반영되면
+        경고 로그를 남긴다.
         **반드시 FillApplier 의 ``Database.transaction()`` + Lock 안에서 호출.**
-
         invariant: 이 메서드는 **인메모리 open 캐시를 절대 건드리지 않는다.**
         """
         row = await self._db.execute_fetch_one(

@@ -38,6 +38,10 @@ class InstrumentService:
     """
 
     def __init__(self, db: Database, cache_ttl_seconds: float = 3600.0) -> None:
+        """``cache_ttl_seconds``는 초. 지나면 다음 ``get``이 DB에서 다시 적재한다.
+
+        동기 조회(``get_name``·``format_label``)는 TTL을 보지 않는다.
+        """
         self._db = db
         self._cache: dict[tuple[str, str], Instrument] = {}
         self._cache_ttl = cache_ttl_seconds
@@ -101,22 +105,20 @@ class InstrumentService:
         return self._cache.get((symbol, exchange))
 
     def get_name(self, symbol: str, exchange: str = "KRX") -> str:
-        """종목명 동기 조회. 캐시 미스 시 symbol 반환."""
+        """종목명 동기 조회(캐시만, TTL 무시). 캐시 미스나 빈 name이면 symbol 반환."""
         inst = self._cache.get((symbol, exchange))
         return inst.name if inst and inst.name else symbol
 
     def format_label(
         self, symbol: str, exchange: str = "KRX", *, markdown: bool = False
     ) -> str:
-        """알림용 ``{symbol} (종목명)`` 병기 라벨을 동기 반환한다.
+        """알림용 ``{symbol} (종목명)`` 병기 라벨을 동기 반환한다(캐시만, TTL 무시).
 
-        반환 라벨은 발행자→NotificationService 를 거쳐 텔레그램
-        ``parse_mode="Markdown"`` (legacy) 로 전송된다. name 에 legacy Markdown
-        특수문자(``_`` ``*`` ```` ` ```` ``[``)가 있으면 텔레그램 parse 가 실패해
-        해당 알림 발송 자체가 실패할 수 있으므로(불변식: 발송 실패 금지),
-        name 부분을 백슬래시로 escape 한다(markdown=True/plain 양 모드 — 두 모드
-        다 최종적으로 Markdown parse 메시지에 삽입되기 때문). symbol 은
-        영숫자(종목코드)라 escape 비대상이다.
+        plain이면 ``069500 (KODEX 200)``, markdown이면 symbol을 백틱으로 감싼다.
+        캐시 미스·빈 name·name이 symbol과 같으면 base(plain은 symbol, markdown은
+        백틱 symbol)만 돌려준다. 라벨은 텔레그램 legacy Markdown 메시지에 들어가므로
+        (불변식: 발송 실패 금지) 두 모드 모두 name의 ``_`` ``*`` ```` ` ```` ``[``를
+        백슬래시로 escape한다. symbol은 영숫자(종목코드)라 escape 비대상이다.
         """
         base = f"`{symbol}`" if markdown else symbol
         inst = self._cache.get((symbol, exchange))
@@ -138,7 +140,7 @@ class InstrumentService:
         limit: int = 20,
         listed_only: bool = False,
     ) -> list[Instrument]:
-        """키워드로 종목 검색 (name, name_en, symbol LIKE)."""
+        """키워드로 종목 검색 (name, name_en, symbol LIKE). ``listed_only``면 상장만."""
         pattern = f"%{keyword}%"
         query = (
             "SELECT * FROM instruments "
@@ -161,10 +163,10 @@ class InstrumentService:
         *,
         delisted: list[tuple[str, str]] | None = None,
     ) -> int:
-        """대량 등록/갱신. 캐시도 갱신.
+        """대량 등록/갱신. 캐시도 갱신. ``instruments``의 건수를 돌려준다.
 
         ``delisted``의 (symbol, exchange)는 같은 트랜잭션에서 먼저
-        ``listed=0``으로 쓴다(캐시는 갱신하지 않음).
+        ``listed=0``으로 쓴다(캐시는 갱신하지 않고 반환 건수에 세지 않음).
         """
         async with self._db.transaction():
             for symbol, exchange in delisted or ():
