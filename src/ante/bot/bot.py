@@ -409,7 +409,7 @@ class Bot:
             )
 
     async def on_order_filled(self, event: object) -> None:
-        """체결 통보를 전략에 전달.
+        """체결 통보(`OrderFilledEvent`, 자기 bot_id만)를 전략에 전달.
 
         outbox at-least-once 재전달 시 같은 fill 의 전략 follow-up 이
         이중 발행되지 않도록 bounded dedup 한다. 비빈키 ``fill_dedup_key`` 가

@@ -31,6 +31,10 @@ class PositionReconciler:
         order_tracker: OrderTracker | None = None,
         instrument_service: InstrumentService | None = None,
     ) -> None:
+        """``order_tracker``가 없으면 자기 체결·미귀속 보유를 판정하지 않는다.
+
+        두 판정을 모두 하지 않고, 그 불일치를 기존대로 외부 거래로 분류한다.
+        """
         self._trade_service = trade_service
         self._eventbus = eventbus
         self._order_tracker = order_tracker
@@ -51,7 +55,7 @@ class PositionReconciler:
         skip_external_buy: bool = False,
         dry_run: bool = False,
     ) -> list[dict[str, Any]]:
-        """봇의 내부 포지션과 브로커 포지션을 대조하여 보정.
+        """포지션을 대조해 보정. 실제로 적용한 보정만 반환(감지만·dry-run·건너뜀 제외).
 
         Args:
             skip_external_buy: True 면 "외부 매수"(브로커>내부) 분류의 보정·이벤트

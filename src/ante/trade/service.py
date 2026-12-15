@@ -128,7 +128,7 @@ class TradeService:
         )
 
     async def get_summary(self, bot_id: str, account_id: str) -> dict[str, Any]:
-        """봇 요약 정보."""
+        """봇 요약 정보. 키는 positions·performance·recent_trades(최근 10건)."""
         positions = await self.get_positions(bot_id, account_id=account_id)
         performance = await self.get_performance(account_id=account_id, bot_id=bot_id)
         recent_trades = await self.get_trades(
@@ -155,7 +155,9 @@ class TradeService:
 
         ``account_id`` 는 메서드 진입 시 ``require_account_id`` 로 검증한다.
         force_update는 즉시 DB commit하므로, invalid 값이 일시적으로라도
-        positions 테이블에 들어가지 않도록 사전 차단해야 한다.
+        positions 테이블에 들어가지 않도록 사전 차단해야 한다. avg_price가 없거나
+        0이면 평단을 유지한다. 반환 키는 symbol·old_quantity·new_quantity·
+        old_avg_price·new_avg_price·reason.
         """
         from ante.account.scoping import require_account_id
 
@@ -202,7 +204,7 @@ class TradeService:
         account_id: str,
         reason: str = "reconciliation",
     ) -> None:
-        """누락된 체결 기록을 보정 추가. Reconciler가 호출."""
+        """누락된 체결 기록을 보정 추가(``TradeStatus.ADJUSTED``). Reconciler가 호출."""
         record = TradeRecord(
             trade_id=uuid4(),
             bot_id=bot_id,

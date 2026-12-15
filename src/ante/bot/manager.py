@@ -608,15 +608,14 @@ class BotManager:
             executor.unregister_bot(bot_id)
 
     async def update_bot(self, bot_id: str, **kwargs: Any) -> Bot:
-        """봇 설정 수정. 중지 상태에서만 허용.
+        """봇 설정 수정. CREATED·STOPPED·ERROR에서만, 그 밖은 ``BotError``.
 
-        budget이 변경되면 TreasuryManager를 통해 예산을 조정한다.
-
-        Args:
-            **kwargs: 변경할 설정 필드 (None 값은 무시).
-
-        Raises:
-            BotError: 봇이 중지 상태가 아닌 경우.
+        kwargs의 None은 무시하고 나머지를 기존 config에 병합해 새 ``BotConfig``로
+        저장한다. 현재와 다른 ``account_id``는 ``BotImmutableFieldError``(같은 값은
+        통과). ``strategy_id``가 바뀌면 레지스트리·거래소 호환 검증 뒤 실행 코드도
+        교체한다. ``budget``은 그 계좌 Treasury의 ``update_budget``으로 바꾸고,
+        실패하면 설정을 되돌린다(그 사이 다른 수정이 끼었거나, 전략을 바꿨는데 그
+        사이 봇이 시작됐으면 되돌리지 않는다).
         """
         async with self._get_update_lock(bot_id):
             bot = self._get_bot(bot_id)
@@ -743,13 +742,12 @@ class BotManager:
     async def assign_strategy(self, bot_id: str, strategy_id: str) -> None:
         """봇에 전략 배정.
 
-        running 상태이면 중지 후 전략을 교체하고 재시작한다.
-
-        전략 ID 를 ``bot.config`` (런타임) 와 DB 에 동시에 반영한다. DB
-        저장은 ``_save_bot_config(bot.config)`` 로 수행하여 ``bots.strategy_id``
-        컬럼과 ``config_json.strategy_id`` 를 항상 일관되게 갱신한다.
-        running 봇의 lifecycle 순서 (stop → persist → start) 는 그대로
-        보존한다.
+        RUNNING이면 중지, 그 다음 전략 교체와 저장, 그 다음 재시작한다.
+        STOPPED·CREATED·ERROR면 중지·재시작 없이 전략 교체와 저장만 한다.
+        STOPPING이면 전략 준비 뒤 ``Bot.rebind_strategy``가 ``BotStateConflict``.
+        재시작 앞에서 계좌가 정지면 ``AccountSuspendedError``이고, 저장은 끝났으므로
+        봇은 새 전략에 묶인 채(DB 포함) 정지 상태로 남는다. 저장은
+        ``_save_bot_config``로 ``bots.strategy_id``와 ``config_json``을 함께 갱신한다.
         """
         bot = self._get_bot(bot_id)
         strategy_cls = await self._prepare_strategy(
@@ -789,8 +787,8 @@ class BotManager:
     async def change_strategy(self, bot_id: str, strategy_id: str) -> None:
         """중지 상태 봇의 전략 교체.
 
-        running 상태이면 예외를 발생시킨다.
-        stopped/created/error 상태에서만 전략 ID와 실행 코드를 교체한다.
+        RUNNING이면 ``BotError``, STOPPING이면 전략 준비 뒤 ``Bot.rebind_strategy``가
+        ``BotStateConflict``. stopped/created/error에서 전략 ID와 실행 코드를 교체한다.
         """
         bot = self._get_bot(bot_id)
         if bot.status == BotStatus.RUNNING:
@@ -811,8 +809,11 @@ class BotManager:
     async def resume_bot(self, bot_id: str) -> None:
         """중지/에러 상태 봇 재시작.
 
-        에러 카운터를 리셋하고 봇을 시작한다.
-        running 상태이면 예외를 발생시킨다.
+        등록과 끝나지 않은 삭제의 검사, 그 다음 RUNNING이면 ``BotError``,
+        STOPPING이면 ``BotStateConflict``, 그 밖(CREATED 등)은 ``BotError``(둘 다
+        「재개할 수 없는 상태입니다」), 그 다음 계좌가 정지면
+        ``AccountSuspendedError``(상태, 재시작 횟수, 오류 메시지는 그대로). 통과하면
+        재시작 횟수와 오류 메시지를 지우고 ``start()``를 부른다.
         """
         bot = self._get_bot(bot_id)
         self._require_registered(bot)
@@ -836,12 +837,13 @@ class BotManager:
     async def start_bot(self, bot_id: str) -> None:
         """봇 시작.
 
-        이미 ``RUNNING`` 상태인 봇에 대한 중복 호출은 ``BotStateConflict`` 로
-        거부한다 (IPC envelope: ``BOT_STATE_CONFLICT``). ``resume_bot`` 의
-        status 체크 + raise 패턴과 동형이며, ``BotStateConflict`` 는
-        ``BotError`` 서브클래스이므로 기존 ``except BotError`` 호출자 (IPC
-        handler) 는 자연스럽게 ``BOT_STATE_CONFLICT`` envelope 으로 매핑
-        된다.
+        검사의 순서: 등록(삭제 중이거나 목록에 없으면 ``BotNotFoundError``), RUNNING이면
+        ``BotStateConflict``(IPC envelope ``BOT_STATE_CONFLICT`` — ``BotError``의
+        하위), 끝나지 않은 삭제면 ``BotStateConflict``, 계좌가 정지면
+        ``AccountSuspendedError``(상태 불변, ``BotStartedEvent`` 없음). 그 다음
+        ``Bot.start``가 묶인 전략과 설정의 전략이 다르면 ``BotError``, 그 밖의 시작할
+        수 없는 상태(STOPPING 등)는 전이 검사 ``_require_transition``이
+        ``BotStateConflict``로 거부한다.
         """
         bot = self._get_bot(bot_id)
         self._require_registered(bot)
@@ -1071,6 +1073,7 @@ class BotManager:
         """모든 봇 중지. 서버 종료이므로 미체결 주문을 취소하지 않는다.
 
         진행 중인 계좌 정지의 주문 정리는 취소하고 끝나기를 기다린다.
+        예약된 재시작과 카운터 리셋 태스크를 취소한다.
         """
         self._shutting_down = True
         cleanups = list(self._suspension_cleanups.values())
@@ -1850,13 +1853,13 @@ class BotManager:
         return await self._signal_key_manager.validate_key(key)
 
     async def rotate_signal_key(self, bot_id: str) -> str:
-        """시그널 키 재발급.
+        """시그널 키 재발급. 새 키를 돌려준다.
 
-        ``accepts_external_signals=False`` 전략의 봇에 rotate 가 새 키를
-        발급해 orphan credential 이 생기지 않도록 막는다. ``create_bot`` 의
-        자동 발급 분기 (``manager.py`` 의 ``getattr(strategy_cls.meta,
-        "accepts_external_signals", False)``) 와 동일한 조건을 사용해
-        일관성을 유지한다.
+        키 관리자가 없으면 ``BotError``. 전략이 외부 시그널을 받지 않으면
+        ``create_bot``의 자동 발급과 같은 판정으로 ``BotNotAcceptingSignals``(고아
+        키를 만들지 않는다). 같은 봇의 삭제가 진행 중이면 봇을 찾은 직후와 키를
+        쓰기 직전에 ``BotNotFoundError``. 키를 쓴 뒤 그 봇의 채널 세대를 올리고
+        채널을 닫는다.
         """
         if not self._signal_key_manager:
             raise BotError("SignalKeyManager가 설정되지 않았습니다")

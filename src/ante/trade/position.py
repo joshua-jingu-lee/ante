@@ -213,7 +213,7 @@ class PositionHistory:
         *,
         account_id: str | None = None,
     ) -> list[PositionSnapshot]:
-        """봇의 현재 포지션 조회.
+        """봇의 현재 포지션 조회. ``include_closed``면 수량 0인 포지션도 포함한다.
 
         legacy 'default' (또는 기타 invalid) ``account_id`` row는 skip하고
         warning만 남긴다. Treasury 동기화가 마이그레이션 전에도
@@ -272,7 +272,11 @@ class PositionHistory:
         *,
         account_id: str | None = None,
     ) -> dict[str, Any]:
-        """현재 포지션 조회 (public)."""
+        """현재 포지션 조회 (public).
+
+        행이 없으면 수량·평단·실현손익이 0인 dict(bot_id·symbol, 계좌를 주면
+        account_id 포함)를 돌려준다.
+        """
         return await self._get_current(bot_id, symbol, account_id=account_id)
 
     async def get_history(
