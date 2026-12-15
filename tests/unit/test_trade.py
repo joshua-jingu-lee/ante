@@ -483,6 +483,25 @@ class TestTradeRecorder:
         assert len(rows) == 1
         assert rows[0]["quantity"] == 5  # abs(15-10)
 
+    async def test_save_adjustment_stores_side_and_status_text(self, recorder, db):
+        """#3625: 보정 행의 side·status 는 enum 바인딩 뒤에도 같은 글자(TEXT)다."""
+        await recorder.save_adjustment(
+            bot_id="bot1",
+            symbol="005930",
+            old_quantity=10,
+            new_quantity=15,
+            reason="broker mismatch",
+            account_id="acc-test",
+        )
+
+        rows = await db.fetch_all(
+            "SELECT side, status, typeof(side) AS ts, typeof(status) AS tst"
+            " FROM trades WHERE bot_id = 'bot1'"
+        )
+        assert [dict(r) for r in rows] == [
+            {"side": "adjustment", "status": "adjusted", "ts": "text", "tst": "text"}
+        ]
+
     async def test_save_adjustment_timestamp_isoformat_utc(self, recorder, db):
         """#2371: 보정 행 timestamp 가 UTC-aware isoformat(``T`` 구분 + ``+00:00``).
 
@@ -1847,6 +1866,7 @@ class TestModels:
         """TradeType 값."""
         assert TradeType.BUY == "buy"
         assert TradeType.SELL == "sell"
+        assert TradeType.ADJUSTMENT.value == "adjustment"
 
     def test_trade_status_values(self):
         """TradeStatus 값."""
