@@ -15,6 +15,7 @@ class TradeType(StrEnum):
 
     BUY = "buy"
     SELL = "sell"
+    ADJUSTMENT = "adjustment"
 
 
 class TradeStatus(StrEnum):
