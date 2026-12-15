@@ -58,10 +58,12 @@ class AuthContract:
             이다 (단일 ``str`` 또는 ``str | None``
             아님). ``mode`` 가 ``"scoped"`` 가 아니면 빈 frozenset 이
             default 다.
+        option_scopes: 옵션 이름과 그 옵션이 ``scopes`` 에 더해 요구하는 권한.
     """
 
     mode: AuthMode
     scopes: frozenset[str] = field(default_factory=frozenset)
+    option_scopes: tuple[tuple[str, frozenset[str]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -343,7 +345,7 @@ APPROVAL_CONTRACTS: tuple[CliCommandContract, ...] = (
     ),
     CliCommandContract(
         path=("approval", "review"),
-        auth=AuthContract(mode="scoped", scopes=frozenset({"approval:read"})),
+        auth=AuthContract(mode="scoped", scopes=frozenset({"approval:write"})),
         output=OutputContract(kind="envelope"),
         execution="offline",
     ),
@@ -545,7 +547,11 @@ DATA_CONTRACTS: tuple[CliCommandContract, ...] = (
     ),
     CliCommandContract(
         path=("data", "validate"),
-        auth=AuthContract(mode="scoped", scopes=frozenset({"data:read"})),
+        auth=AuthContract(
+            mode="scoped",
+            scopes=frozenset({"data:read"}),
+            option_scopes=(("--fix", frozenset({"data:write"})),),
+        ),
         output=OutputContract(kind="envelope"),
         execution="offline",
     ),
@@ -621,7 +627,11 @@ BROKER_CONTRACTS: tuple[CliCommandContract, ...] = (
     ),
     CliCommandContract(
         path=("broker", "reconcile"),
-        auth=AuthContract(mode="scoped", scopes=frozenset({"broker:read"})),
+        auth=AuthContract(
+            mode="scoped",
+            scopes=frozenset({"broker:read"}),
+            option_scopes=(("--fix", frozenset({"broker:admin"})),),
+        ),
         output=OutputContract(kind="envelope"),
         execution="runtime_ipc",
         ipc_command="broker.reconcile",

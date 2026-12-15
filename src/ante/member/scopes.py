@@ -36,6 +36,7 @@ SCOPE_VOCABULARY: frozenset[str] = frozenset(
         "rule:read",
         "rule:admin",
         "broker:read",
+        "broker:admin",
         "audit:read",
         "notification:read",
         "backtest:run",

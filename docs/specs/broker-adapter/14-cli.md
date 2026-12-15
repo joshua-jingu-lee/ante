@@ -29,6 +29,8 @@ ante broker order-history --account <account_id> [--from <YYYY-MM-DD>] [--to <YY
 ante broker reconcile --account <account_id> [--fix]
 ```
 
+`reconcile`의 `--fix`는 `broker:read`에 더해 `broker:admin`을 요구한다.
+
 `order-history`는 `BrokerAdapter.get_order_history()`를 노출하는 read-only 표면이다.
 반환 row는 어댑터가 정규화한 8키(`order_id`/`symbol`/`side`/`quantity`/
 `filled_quantity`/`price`/`status`/`timestamp`)이며 증권사 원시 응답 필드는 어댑터
