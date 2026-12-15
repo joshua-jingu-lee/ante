@@ -6,6 +6,8 @@ import asyncio
 from collections.abc import Coroutine
 from typing import Any
 
+from ante.bot.lifecycle import RunEnd
+
 
 class BotRun:
     """봇의 한 번의 실행.
@@ -17,6 +19,8 @@ class BotRun:
         self.number = number
         self.task: asyncio.Task[None] | None = None
         self.consecutive_failures = 0
+        self.end: RunEnd | None = None
+        "루프가 스스로 끝낸 종류(한도). 취소나 예외로 끝나면 없다."
         self._orders_closed = False
 
     @property
@@ -31,6 +35,11 @@ class BotRun:
     def begin(self, coro: Coroutine[Any, Any, None], name: str) -> None:
         """이 실행의 루프의 태스크를 만든다."""
         self.task = asyncio.create_task(coro, name=name)
+
+    def request_cancel(self) -> None:
+        """끝나지 않은 루프의 태스크에 취소를 요청한다. 끝을 기다리지 않는다."""
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
 
     async def cancel(self) -> None:
         """끝나지 않은 루프의 태스크를 취소하고 끝나기를 기다린다(취소는 삼킨다)."""

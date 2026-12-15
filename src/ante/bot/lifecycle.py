@@ -411,6 +411,8 @@ class Reply:
     ok: bool
     tally: Tally | None
     code: str | None
+    details: tuple[object, ...] = ()
+    "집계가 있는 답에 감독자가 싣는 실행기의 정리의 자세한 것."
 
 
 type StepEffect = (
@@ -509,6 +511,28 @@ SHOWN_PAIRS: frozenset[tuple[BotStatus, BotStatus]] = frozenset(
 )
 
 _BUSY = (Stage.STOPPING, Stage.DELETING)
+
+STEP_DEADLINE_SECONDS = 30.0
+"실행 끝냄 밖의 정리의 단계 하나의 기한."
+SHUTDOWN_RUN_DEADLINE_SECONDS = 5.0
+"서버 종료의 바깥 30초 가운데 봇의 실행 끝냄의 몫."
+SHUTDOWN_TOTAL_DEADLINE_SECONDS = 10.0
+"서버 종료의 바깥 30초 가운데 봇들의 정지와 남은 태스크의 정리의 몫."
+
+
+def can_edit(state: Lifecycle) -> bool:
+    """설정을 고쳐도 되는 상태: 쉼이고 삭제 중이 아니다."""
+    return state.stage is Stage.IDLE and not _deleting(state)
+
+
+def step_deadline(step_: Step, run_timeout: float) -> float:
+    """단계 하나의 기한. 실행 끝냄은 스텝의 시간 제한이다."""
+    return run_timeout if step_ is StopStep.END_RUN else STEP_DEADLINE_SECONDS
+
+
+def reply_budget(plan: tuple[Step, ...], run_timeout: float) -> float:
+    """정리의 단계들의 기한의 합. 그 정리를 기다리는 답의 대기 시간의 바닥이다."""
+    return sum(step_deadline(s, run_timeout) for s in plan)
 
 
 def restore(saved: Saved) -> Transition:
