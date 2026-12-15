@@ -185,7 +185,7 @@ master(human)는 scope 제한 없이 모든 작업을 수행할 수 있다. scop
 | `member` | 멤버 목록/상세 조회 | — | 멤버 등록/정지/폐기/토큰 관리 (reserved — 1.0 미사용) | — |
 | `system` | 시스템 상태 조회 | — | 시스템 상태 변경 | — |
 | `rule` | 룰 조회 | — | 룰 활성화/비활성화 | — |
-| `broker` | 브로커 상태/잔고/대사 조회 | — | — | — |
+| `broker` | 브로커 상태/잔고/대사 조회 | — | 대사 보정 | — |
 | `audit` | 감사 로그 조회 | — | — | — |
 | `notification` | 알림 이력 조회 | — | — | — |
 | `backtest` | — | — | — | 백테스트 실행 |
@@ -213,10 +213,6 @@ mutation(`register`, `suspend`, `reactivate`, `revoke`, `rotate-token`,
 master 외 호출자를 `PermissionError`로 거부하며, 표면 계약(CLI command)도
 이 invariant에 정합한다. `member:admin`
 agent token으로의 접근은 1.0에서 허용되지 않는다.
-
-> #1542 (결정 SSOT) 기준의 CLI 표면 가드 master-only 정렬은 #1543 완료
-> (`require_master`가 `src/ante/cli/middleware.py`에 정의되고 member admin
-> mutation CLI에 적용).
 
 ### Member command runtime boundary
 
