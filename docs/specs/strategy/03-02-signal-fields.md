@@ -6,16 +6,9 @@
 
 구현: `src/ante/strategy/base.py` 참조
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `symbol` | `str` | (필수) | 종목 코드 |
-| `side` | `str` | (필수) | `"buy"` \| `"sell"` |
-| `quantity` | `float` | (필수) | 수량 |
-| `order_type` | `str` | `"market"` | `"market"` \| `"limit"` \| `"stop"` \| `"stop_limit"` |
-| `price` | `float \| None` | `None` | limit/stop_limit 의 지정가. `order_type="market"` + `price=None` 은 "가격을 지정하지 않는 시장가 주문" 을 의미하며, 전략 작성자가 별도 limit hint 를 넣지 않아도 공식 지원된다. |
-| `stop_price` | `float \| None` | `None` | stop/stop_limit의 트리거 가격 |
-| `reason` | `str` | `""` | 시그널 생성 사유 (로깅/리포트용) |
-| `trading_session` | `str` | `"regular"` | `"regular"` \| `"extended"` — 거래 세션 구분. 지금은 정규 세션만 지원한다: 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문은 정규장의 주문 구분으로 나가고 스탑 주문은 정규 세션으로 등록된다. |
+필드: [`Signal`](../../architecture/generated/dataclass-fields.md#signal) (코드에서 생성된다).
+
+`trading_session`은 지금 정규 세션만 지원한다 — 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문은 정규장의 주문 구분으로 나가고 스탑 주문은 정규 세션으로 등록된다.
 
 **근거**:
 - `reason`은 이벤트 로그의 주문 요청 이벤트에 남고 체결 행에는 없다([`TradeRecord`](../trade/03-01-trade-record.md)).

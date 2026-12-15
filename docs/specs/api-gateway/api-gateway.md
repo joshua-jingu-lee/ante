@@ -64,17 +64,7 @@ def _get_rate_limiter(self, account_id: str) -> RateLimiter:
 | 20 | `PRICE` | 시세 조회 |
 | 30 | `HISTORY` | 이력 조회 |
 
-**APIRequest 핵심 필드**:
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `priority` | `RequestPriority` | 요청 우선순위 |
-| `method` | `str` | `"GET"` / `"POST"` |
-| `endpoint` | `str` | API 엔드포인트 경로 |
-| `params` | `dict \| None` | 쿼리 파라미터 |
-| `data` | `dict \| None` | 요청 바디 |
-| `requester_id` | `str` | bot_id 또는 모듈명 |
-| `future` | `asyncio.Future` | 응답 전달용 |
+필드: [`APIRequest`](../../architecture/generated/dataclass-fields.md#apirequest) (코드에서 생성된다).
 
 | 클래스 | 메서드 | 설명 |
 |--------|--------|------|

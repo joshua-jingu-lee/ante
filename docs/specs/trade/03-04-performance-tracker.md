@@ -36,32 +36,15 @@
 
 #### DailySummary 필드 (frozen dataclass)
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `date` | `str` | 날짜 (YYYY-MM-DD) |
-| `realized_pnl` | `float` | 일 실현 손익 |
-| `trade_count` | `int` | 거래 수 |
-| `win_rate` | `float` | 승률 |
+필드: [`DailySummary`](../../architecture/generated/dataclass-fields.md#dailysummary) (코드에서 생성된다).
 
 #### MonthlySummary 필드 (frozen dataclass)
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `year` | `int` | 연도 |
-| `month` | `int` | 월 |
-| `realized_pnl` | `float` | 월 실현 손익 |
-| `trade_count` | `int` | 거래 수 |
-| `win_rate` | `float` | 승률 |
+필드: [`MonthlySummary`](../../architecture/generated/dataclass-fields.md#monthlysummary) (코드에서 생성된다).
 
 #### WeeklySummary 필드 (frozen dataclass)
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `week_start` | `str` | 주 시작일 (YYYY-MM-DD, 월요일) |
-| `week_end` | `str` | 주 종료일 (YYYY-MM-DD, 일요일) |
-| `realized_pnl` | `float` | 주간 실현 손익 |
-| `trade_count` | `int` | 거래 수 |
-| `win_rate` | `float` | 승률 |
+필드: [`WeeklySummary`](../../architecture/generated/dataclass-fields.md#weeklysummary) (코드에서 생성된다).
 
 #### 퍼블릭 메서드
 
