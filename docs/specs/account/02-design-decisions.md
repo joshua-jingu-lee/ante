@@ -224,11 +224,11 @@ active-trading 차단 효과는 **일관**한다(둘 중 하나라도 막으면 
 
 **런타임 중 허용**:
 
-명령마다의 실행 분류: [`cli-execution.md`](../../architecture/generated/cli-execution.md), IPC 명령의 대상 서비스: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md) (코드에서 생성된다).
+명령마다의 실행 분류: [`cli-execution.md`](../../architecture/generated/cli-execution.md), IPC 명령의 대상 서비스: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md) (코드에서 생성된다). 서비스의 메서드와의 대응은 핸들러(`src/ante/ipc/registry.py`의 `_handle_<명령의 점을 밑줄로>`)가 정본이다.
 
 **cold-path 전용**:
 
-서버 실행 중에는 `cold_path` 명령과 `src/ante/account/service.py`의 `STRUCTURAL_FIELDS`를 담은 수정(`AccountService.update`)이 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 거부된다. `AccountService.IMMUTABLE_FIELDS`는 생성 뒤 바꿀 수 없다 — 서버를 멈추고 새 계좌를 만든 뒤 옛 계좌를 지운다.
+서버 실행 중에는 계좌의 `cold_path` 명령과 `src/ante/account/service.py`의 `STRUCTURAL_FIELDS`를 담은 수정(`AccountService.update`)이 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 거부된다. `AccountService.IMMUTABLE_FIELDS`는 생성 뒤 바꿀 수 없다 — 서버를 멈추고 새 계좌를 만든 뒤 옛 계좌를 지운다.
 
 **차단 규칙**:
 

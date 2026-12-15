@@ -13,7 +13,7 @@
 
 스키마: `src/ante/data/schemas.py`의 `OHLCV_SCHEMA`·`TICK_SCHEMA`·`FUNDAMENTAL_SCHEMA`(소스가 정본이다). OHLCV의 `timestamp`는 정규화(`ante.data.normalizer`)가 UTC로 맞춘다. FUNDAMENTAL의 `shares_outstanding`·`foreign_ratio`·`foreign_shares`·`div_yield`·`dps`를 채우는 수집기는 없다. `available_date`는 [data-feed 05-data-sources.md](../data-feed/05-data-sources.md)가 소유한다.
 
-> `TICK_SCHEMA`의 실제 수집은 Phase 2 이후.
+> `TICK_SCHEMA`를 채우는 수집기는 없다.
 
 > PER/PBR/EPS/BPS/ROE/부채비율은 data.go.kr(시가총액, 상장주식수) + DART(순이익, 자본총계, 부채총계)로 **직접 계산**해 일별 행에 기록한다. `net_income`은 DART 분기 행에 있고, 지표 계산에 결합한 분기 행의 값이 일별 행에도 그대로 기록된다. `revenue`는 DART 분기 행에만 기록된다. 결합 규칙과 null 조건은 [data-feed 05-data-sources.md](../data-feed/05-data-sources.md) §DART OpenAPI 「지표 계산 규칙」을 따른다.
 

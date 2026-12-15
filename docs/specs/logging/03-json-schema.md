@@ -24,7 +24,7 @@ JSONL 파일에 기록되는 한 줄의 구조를 정의한다. stdout 평문 �
 
 ## 선택 컨텍스트 필드
 
-호출자가 `logger.error(msg, extra={...})` 형태로 주입한 값이 최상위 필드로 승격된다. 권장 키: `src/ante/core/log/formatter.py`의 `_STANDARD_EXTRA`(소스가 정본이다 — 레코드에 속성이 있을 때 싣고, `extra`는 dict일 때만).
+호출자가 `logger.error(msg, extra={...})` 형태로 주입한 값 가운데 `src/ante/core/log/formatter.py`의 `_STANDARD_EXTRA`의 키는 최상위 필드로 승격되고(레코드에 속성이 있을 때, `extra`는 dict일 때만), 그 밖의 키는 `extra` 객체에 모인다(`JsonFormatter.format` — 예약 키와 `_`로 시작하는 키는 뺀다).
 
 **예시**:
 
