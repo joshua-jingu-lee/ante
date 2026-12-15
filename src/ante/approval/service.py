@@ -16,6 +16,7 @@ from ante.approval.models import (
     ApprovalStatus,
     ApprovalType,
     ApprovalValidationError,
+    HistoryAction,
     ValidationResult,
 )
 from ante.approval.params import (
@@ -261,7 +262,12 @@ class ApprovalService:
             params=params,
             reviews=reviews,
             history=[
-                {"action": "created", "actor": requester, "at": now, "detail": ""}
+                {
+                    "action": HistoryAction.CREATED,
+                    "actor": requester,
+                    "at": now,
+                    "detail": "",
+                }
             ],
             reference_id=reference_id,
             expires_at=expires_at,
@@ -275,7 +281,7 @@ class ApprovalService:
             request.resolved_by = "system:auto_approve"
             request.history.append(
                 {
-                    "action": "approved",
+                    "action": HistoryAction.APPROVED,
                     "actor": "system:auto_approve",
                     "at": now,
                     "detail": "전결 규칙에 의한 자동 승인",
@@ -312,7 +318,12 @@ class ApprovalService:
 
         now = clock.now(UTC).isoformat()
         request.history.append(
-            {"action": "approved", "actor": resolved_by, "at": now, "detail": ""}
+            {
+                "action": HistoryAction.APPROVED,
+                "actor": resolved_by,
+                "at": now,
+                "detail": "",
+            }
         )
 
         status = _transition_status(request, ApprovalStatus.APPROVED, "approve")
@@ -360,7 +371,7 @@ class ApprovalService:
         now = clock.now(UTC).isoformat()
         request.history.append(
             {
-                "action": "rejected",
+                "action": HistoryAction.REJECTED,
                 "actor": resolved_by,
                 "at": now,
                 "detail": reject_reason,
@@ -456,7 +467,7 @@ class ApprovalService:
 
         request.history.append(
             {
-                "action": "reopened",
+                "action": HistoryAction.REOPENED,
                 "actor": requester,
                 "at": now,
                 "detail": detail,
@@ -515,7 +526,12 @@ class ApprovalService:
 
         now = clock.now(UTC).isoformat()
         request.history.append(
-            {"action": "cancelled", "actor": requester, "at": now, "detail": ""}
+            {
+                "action": HistoryAction.CANCELLED,
+                "actor": requester,
+                "at": now,
+                "detail": "",
+            }
         )
 
         status = _transition_status(request, ApprovalStatus.CANCELLED, "cancel")
@@ -567,7 +583,7 @@ class ApprovalService:
 
         now = clock.now(UTC).isoformat()
         request.history.append(
-            {"action": "held", "actor": "user", "at": now, "detail": ""}
+            {"action": HistoryAction.HELD, "actor": "user", "at": now, "detail": ""}
         )
 
         status = _transition_status(request, ApprovalStatus.ON_HOLD, "hold")
@@ -594,7 +610,7 @@ class ApprovalService:
 
         now = clock.now(UTC).isoformat()
         request.history.append(
-            {"action": "resumed", "actor": "user", "at": now, "detail": ""}
+            {"action": HistoryAction.RESUMED, "actor": "user", "at": now, "detail": ""}
         )
 
         status = _transition_status(request, ApprovalStatus.PENDING, "resume")
@@ -644,7 +660,7 @@ class ApprovalService:
 
         request.history.append(
             {
-                "action": "review_added",
+                "action": HistoryAction.REVIEW_ADDED,
                 "actor": reviewer,
                 "at": now,
                 "detail": f"{result}: {detail}" if detail else result,
@@ -677,7 +693,12 @@ class ApprovalService:
         for row in rows:
             request = self._row_to_request(row)
             request.history.append(
-                {"action": "expired", "actor": "system", "at": now, "detail": ""}
+                {
+                    "action": HistoryAction.EXPIRED,
+                    "actor": "system",
+                    "at": now,
+                    "detail": "",
+                }
             )
 
             read_status = request.status
@@ -840,7 +861,7 @@ class ApprovalService:
         now = clock.now(UTC).isoformat()
         request.history.append(
             {
-                "action": "cancelled_invalid_type",
+                "action": HistoryAction.CANCELLED_INVALID_TYPE,
                 "actor": resolved_by,
                 "at": now,
                 "detail": detail,
@@ -1033,7 +1054,12 @@ class ApprovalService:
             try:
                 await executor(request.params)
                 request.history.append(
-                    {"action": "executed", "actor": actor, "at": now, "detail": ""}
+                    {
+                        "action": HistoryAction.EXECUTED,
+                        "actor": actor,
+                        "at": now,
+                        "detail": "",
+                    }
                 )
                 await self._db.execute(
                     """UPDATE approvals SET history = ? WHERE id = ?""",
@@ -1046,7 +1072,7 @@ class ApprovalService:
                 )
                 request.history.append(
                     {
-                        "action": "execution_failed",
+                        "action": HistoryAction.EXECUTION_FAILED,
                         "actor": actor,
                         "at": now,
                         "detail": str(exc),
@@ -1077,7 +1103,7 @@ class ApprovalService:
             )
             request.history.append(
                 {
-                    "action": "no_executor",
+                    "action": HistoryAction.NO_EXECUTOR,
                     "actor": actor,
                     "at": now,
                     "detail": (f"no executor registered for type {request.type!r}"),

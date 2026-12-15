@@ -41,6 +41,27 @@ APPROVAL_STATUS_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+class HistoryAction(StrEnum):
+    """결재 이력(``history``)의 항목이 기록하는 액션."""
+
+    CREATED = "created"
+    APPROVED = "approved"
+    """사용자의 승인과 전결의 자동 승인(``create``)이 함께 쓴다."""
+    REJECTED = "rejected"
+    REOPENED = "reopened"
+    HELD = "held"
+    RESUMED = "resumed"
+    CANCELLED = "cancelled"
+    CANCELLED_INVALID_TYPE = "cancelled_invalid_type"
+    """유효하지 않은 유형의 요청을 관리자가 정리하며 취소했다."""
+    REVIEW_ADDED = "review_added"
+    EXPIRED = "expired"
+    EXECUTED = "executed"
+    EXECUTION_FAILED = "execution_failed"
+    NO_EXECUTOR = "no_executor"
+    """승인했으나 그 유형의 실행기가 등록되지 않아 실행하지 못했다."""
+
+
 class ApprovalType(StrEnum):
     """결재 유형."""
 
