@@ -106,7 +106,7 @@ class PositionSnapshot:
     updated_at: str = ""
     exchange: str = "KRX"
     account_id: str = ""
-    """빈 값은 `__post_init__`이 거부한다."""
+    """`""`·`"default"`·형식에 맞지 않는 값은 `__post_init__`이 거부한다."""
 
     def __post_init__(self) -> None:
         self.account_id = require_account_id(
