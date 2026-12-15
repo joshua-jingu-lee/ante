@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ante.data.store import ParquetStore
+from ante.data.warning_types import WarningType
 from ante.feed.models.result import CollectionResult
 from ante.feed.pipeline.backfill_runner import _make_result, _RunContext
 from ante.feed.pipeline.checkpoint import Checkpoint
@@ -200,7 +201,7 @@ class DailyRunner:
             ctx.add_warnings(
                 [
                     {
-                        "type": "derived_indicators",
+                        "type": WarningType.DERIVED_INDICATORS,
                         "message": f"파생 지표 계산 실패: {exc}",
                     }
                 ]

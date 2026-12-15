@@ -13,6 +13,7 @@ from typing import Any, Literal, cast
 import polars as pl
 
 from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
+from ante.data.warning_types import WarningType
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,11 @@ class ParquetStore:
         이번 단계의 실패를 판정해야 한다(이전 단계 경고가 아직 runner에 의해
         drain되지 않았을 수 있음).
         """
-        return sum(1 for w in self._pending_warnings if w.get("type") == "store_merge")
+        return sum(
+            1
+            for w in self._pending_warnings
+            if w.get("type") == WarningType.STORE_MERGE
+        )
 
     def _resolve_path(
         self,
@@ -495,7 +500,7 @@ class ParquetStore:
         )
         self._pending_warnings.append(
             {
-                "type": "store_merge",
+                "type": WarningType.STORE_MERGE,
                 "path": str(filepath),
                 "message": message
                 or (
@@ -541,7 +546,7 @@ class ParquetStore:
             )
             self._pending_warnings.append(
                 {
-                    "type": "store_recovered",
+                    "type": WarningType.STORE_RECOVERED,
                     "path": str(filepath),
                     "message": (
                         f"0바이트 손상 파티션을 신규 수집분으로 자동복구했습니다: "

@@ -51,21 +51,16 @@ CLI 명령 시그니처의 SSOT는
 - 있으면 → **런타임 커맨드** → IPC를 통해 서버에 위임
 - 없으면 → **오프라인 커맨드** → 직접 모듈 임포트 (기존 유지)
 
-### 런타임 커맨드 전수 목록 (IPC 대상)
+### 런타임 커맨드 (IPC 대상)
 
-#### System
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante system halt` | `system.halt` | `AccountService.suspend_all()` | `AccountSuspendedEvent` → BotManager 봇 중지·스탑 주문 만료(열린 주문의 취소는 백그라운드에서 돌아 응답이 기다리지 않는다). 일부 계좌의 정지가 실패하면 모든 계좌를 시도한 뒤 `ACCOUNT_SUSPEND_ALL_FAILED` 에러 응답 |
-| `ante system clear-halt` | `system.clear_halt` | `AccountService.activate_all()` | 계좌 상태만 ACTIVE로 복구; BotManager는 `AccountActivatedEvent` 수신 시 로깅만 수행 (자동 재시작은 수행하지 않음). 한 계좌의 활성화가 실패하면 거기서 멈추고 `ACCOUNT_ACTIVATE_ALL_FAILED` 에러 응답 |
+명령·분류·필요 서비스·감사·요청 모델은 생성 문서
+[ipc-commands.md](../../architecture/generated/ipc-commands.md), CLI에서 가는 길은 생성 문서
+[cli-execution.md](../../architecture/generated/cli-execution.md)의 `runtime_ipc`, 각 명령이 부르는
+서비스는 `src/ante/ipc/registry.py`의 `_handle_<명령의 점을 밑줄로>`다.
+`ante bot signal-key --rotate`는 `bot.signal_key.rotate`를, `ante signal connect`는
+`signal.connect`를 보낸다.
 
 #### Account
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante account suspend` | `account.suspend` | `AccountService.suspend()` | `AccountSuspendedEvent` → BotManager 봇 중지·스탑 주문 만료(열린 주문의 취소는 백그라운드에서 돌아 응답이 기다리지 않는다) |
-| `ante account activate` | `account.activate` | `AccountService.activate()` | 계좌 상태만 ACTIVE로 복구; BotManager는 `AccountActivatedEvent` 수신 시 로깅만 수행 (자동 재시작은 수행하지 않음) |
 
 `ante account create`, `ante account delete`, `ante account set-credentials`는 IPC 대상이 아니다.
 이 명령들은 cold-path structural 커맨드이며, active Ante runtime이 살아 있으면 CLI guard에서 차단된다.
@@ -75,19 +70,11 @@ CLI 명령 시그니처의 SSOT는
 
 #### Bot
 
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante bot create` | `bot.create` | `BotManager.create_bot()` | 등록된 `strategy_id`를 서버 StrategyRegistry에서 해석하고(없으면 `STRATEGY_NOT_FOUND`) BotManager 인메모리 `_bots` 반영 필요 |
-| `ante bot start <bot_id>` | `bot.start` | `BotManager.get_bot()` + `account_service.get()` + `BotManager.start_bot()` | live 봇 존재 확인 + 계좌 프리셋의 필수 인증정보 preflight + asyncio task 생성 + `BotStartedEvent` 발행. 성공 시 audit `bot.start` 기록 (#1712) |
-| `ante bot stop <bot_id>` | `bot.stop` | `BotManager.get_bot()` + `BotManager.stop_bot()` | live 봇 존재 확인 + 실행 task 취소 + `BotStoppedEvent` 발행 + 그 봇의 스탑 주문 만료·미체결 주문 취소(브로커 응답까지 기다린다, 응답 키는 그대로). 성공 시 audit `bot.stop` 기록 (#1712) |
-| `ante bot update <bot_id>` | `bot.update` | `BotManager.update_bot()` | 중지 상태 봇 설정을 서버 BotManager 기준으로 갱신 |
-| `ante bot status <bot_id>` | `bot.status` | `BotManager.get_bot()` (read-only) | live 조회. 응답은 `{"bot": info}` envelope이며 `strategy_registry`/`treasury_manager`/`trade_service`가 있는 경우 strategy/budget/positions를 동적으로 보강 (#1712) |
-| `ante bot list [--account]` | `bot.list` | `BotManager.list_bots()` (read-only) | live 봇 목록 조회. `--account` 필터 후 CLI 6-key(`bot_id`/`name`/`strategy_id`/`account_id`/`status`/`created_at`) projection, `{"bots": [...]}` envelope. 서버 정지 시 snapshot DB fallback |
-| `ante bot info <bot_id>` | `bot.info` | `BotManager.get_bot()` (read-only) | live 봇 상세 조회. `{"bot": info}` envelope. 서버 정지 시 snapshot DB fallback |
-| `ante bot positions <bot_id>` | `bot.positions` | `BotManager.get_bot()` + `TradeService.get_positions()` (read-only) | live 포지션 조회. 봇 계좌로 스코핑(#2137). `{"positions": [...]}` envelope. `trade_service` 부재(legacy registry) 시 빈 collection graceful. 서버 정지 시 snapshot DB fallback |
-| `ante bot signal-key <bot_id>` | `bot.signal_key` | `BotManager.get_signal_key()` (read-only) | live 시그널 키 조회. `{bot_id, signal_key}` (None 허용). `--rotate`(`bot.signal_key.rotate`, mutating)와 별개 read command. 서버 정지 시 snapshot DB fallback |
-| `ante bot remove` | `bot.remove` (server running) / cold-path cleanup (server stopped) | `BotManager.remove_bot()` / `cold_path_remove_bot()` | 실행 중에는 봇 중지, EventBus 구독 해제, signal key 회수, 인메모리 제거 필요. 서버 정지 중에는 persisted cleanup만 수행 |
-| `ante bot signal-key --rotate` | `bot.signal_key.rotate` | `BotManager.rotate_signal_key()` | 기존 signal channel 즉시 차단 + 새 key 발급 (#2111) |
+`bot.status`·`bot.info`·`bot.start`·`bot.stop`·`bot.update`의 응답은 `{"bot": info}`이고, 이 가운데
+`bot.status`만 `strategy_registry`·`treasury_manager`·`trade_service`가 있으면 strategy·budget·positions를
+보강한다. `bot.list`는 `--account` 필터를 거친 뒤 6키(`bot_id`·`name`·`strategy_id`·`account_id`·`status`·`created_at`)를
+`{"bots": [...]}`로 낸다. `bot.positions`는 봇의 계좌로 좁힌 `{"positions": [...]}`(symbol·quantity·avg_entry_price·realized_pnl)이고
+`trade_service`가 없으면 빈 목록이다. `bot.signal_key`는 `{bot_id, signal_key}`이고 `signal_key`는 null일 수 있다.
 
 `bot.start`/`bot.stop`은 mutating, `bot.status`는 read-only다. 세 명령 모두 다음 stable
 error code를 사용한다.
@@ -105,6 +92,7 @@ error code를 사용한다.
 - `ACCOUNT_SUSPENDED` (재사용, `bot.start` 한정): 인증정보 사전 확인을 지난 뒤
   `BotManager.start_bot()`이 봇의 계좌가 정지(suspended)라 `AccountSuspendedError`로
   거부함(#3369). 봇의 상태는 바뀌지 않는다.
+- `STRATEGY_NOT_FOUND` (재사용, `bot.create` 한정): `strategy_id`가 서버의 전략 레지스트리에 없음.
 
 서버 실행 중 `ante bot list/info/positions/signal-key`는 각각 `bot.list` /
 `bot.info` / `bot.positions` / `bot.signal_key` IPC로 서버의 live 상태를 우선
@@ -116,52 +104,7 @@ fallback 없이 surface한다. 단, `ante bot remove`는 #1161 cold-path 예외�
 정리할 수 있다. `handle_positions=liquidate`는 IPC runtime 경로에서만 의미가 있고,
 cold-path 삭제는 항상 keep 의미다.
 
-#### Treasury
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante treasury allocate` | `treasury.allocate` | `Treasury.allocate()` | 인메모리 `_budgets`/`_unallocated` 캐시 동기화 |
-| `ante treasury deallocate` | `treasury.deallocate` | `Treasury.deallocate()` | 동일 |
-| `ante treasury set-balance` | `treasury.set_balance` | `Treasury.set_account_balance()` | 계좌 총 잔고를 서버 TreasuryManager 캐시에 반영 |
-
-#### Rule
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante rule update` | `rule.update` | `update_account_rule_config()` | DynamicConfig 갱신 + `ConfigChangedEvent` 발행 |
-
-#### Strategy
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante strategy set-status` | `strategy.set_status` | `StrategyRegistry.update_status()` | 전략 보관 상태를 서버 registry 기준으로 변경. `adopted` 목표는 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 — 채택은 `strategy_adopt` 결재로만. 채택이 아닌 허용되지 않은 전이도 서버가 꺼진 경로와 같은 `STRATEGY_INVALID_STATUS_TRANSITION`으로 거부한다 |
-
-#### Config
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante config set` | `config.set` | `DynamicConfigService.set()` | `ConfigChangedEvent` → RuleEngine, NotificationService 반영 |
-
-#### Approval
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante approval request` | `approval.request` | `ApprovalService.create()` | `NotificationEvent` 알림 + 전결 시 executor 실행 |
-| `ante approval approve` | `approval.approve` | `ApprovalService.approve()` | `NotificationEvent` 알림 + executor 실행 |
-| `ante approval reject` | `approval.reject` | `ApprovalService.reject()` | `NotificationEvent` 알림 |
-| `ante approval cancel` | `approval.cancel` | `ApprovalService.cancel()` | `NotificationEvent` 알림 |
-| `ante approval cancel-invalid` | `approval.cancel_invalid` | `ApprovalService.cancel_invalid_type_request()` | scope `approval:admin`. legacy invalid-type row 의 administrative cleanup. 성공 후 `AuditLogger.log(action="approval.cancel_invalid", resource="approval:<id>")` 호출 (#1472) |
-| `ante approval reopen` | `approval.reopen` | `ApprovalService.reopen()` | `NotificationEvent` 알림 |
-
 #### Broker
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante broker status` | `broker.status` | `BrokerAdapter.health_check()` | 서버가 보유한 BrokerAdapter 연결 상태와 circuit breaker 상태 조회 |
-| `ante broker balance` | `broker.balance` | `BrokerAdapter.get_account_balance()` | 서버 시작 시 생성된 adapter/credentials/rate limit 상태 재사용 |
-| `ante broker positions` | `broker.positions` | `BrokerAdapter.get_positions()` | 서버 adapter 연결과 계좌 topology 기준으로 live 포지션 조회 |
-| `ante broker order-history` | `broker.order_history` | `BrokerAdapter.get_order_history()` | 서버 adapter 연결/credentials/rate limit/circuit breaker 재사용. `--from`/`--to`는 ISO `YYYY-MM-DD`로 받아 어댑터 경계 압축 `YYYYMMDD`로 변환한 뒤 전달한다. 응답은 `{"orders": [...]}` envelope. CLI를 거치지 않는 직접 호출의 잘못된 ISO 날짜는 요청 모델이 `VALIDATION_ERROR`로 거부한다(#2412). 빈 날짜를 기본 구간(`ante.core.time.default_order_history_range`)으로 채운 실효 구간의 시작일이 종료일보다 뒤면 핸들러가 브로커를 부르기 전에 CLI와 같은 `INVALID_DATE_RANGE`로 거부한다(#2736, #3057). 채운 값은 검사에만 쓰고 어댑터에는 받은 값(`None` 포함)을 그대로 넘긴다 |
-| `ante broker reconcile --fix` | `broker.reconcile` | `PositionReconciler.reconcile()` | TradeService 인메모리 반영 + `NotificationEvent` 알림 |
 
 일반 운영 CLI는 broker adapter를 직접 생성하지 않는다. 직접 생성 경로는 서버의
 credentials 복호화, 연결 세션, rate limit, circuit breaker, audit 경로를 우회할 수
@@ -179,10 +122,6 @@ maintenance/test 스펙 없이는 제공하지 않는다.
 
 #### Signal
 
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante signal connect` | `signal.connect` | `BotManager.validate_signal_key()` (#2334 신규) + `BotManager.get_bot()` (read-only handshake) → 데몬-resident `SignalChannel` | streaming. 핸드셰이크는 데몬 LIVE 상태로 signal key→bot 4-게이트를 검증(read-only handshake)하고, 통과 시 동일 연결을 connection-upgrade로 long-lived 양방향 스트림으로 전환하여 외부 시그널을 봇의 `svc.eventbus`에 전달하고 fill/order_update를 역방향으로 되돌린다 |
-
 `signal.connect`는 단일 `ante.sock` 위에서 connection-upgrade(3-phase)로 동작하는 유일한
 streaming 커맨드다. 핸드셰이크 자체는 `is_mutating=False` read-only이며, 일반 요청
 envelope으로 `_dispatch`를 통과해 lifecycle gate와 `required_services`(`bot_manager`)
@@ -190,23 +129,9 @@ preflight를 재사용한다(`validate_signal_key`는 #2334에서 신설되는 `
 핸드셰이크 4-게이트 검증과 wire 계약은 `### Signal connect 스트리밍 프로토콜` 절에서
 정규로 기술한다. 신규 TCP/WS 포트나 두 번째 소켓 파일은 도입하지 않는다.
 
-> 이 행은 본 스펙에서 확정하는 계약이며, 실제 실행은 구현 PR 머지 후(동기 버그 #2333
+> 이 절은 본 스펙에서 확정하는 계약이며, 실제 실행은 구현 PR 머지 후(동기 버그 #2333
 > unblock) 가능하다. 그전까지 stopped/미구현 데몬에 `signal connect`하면 핸드셰이크
 > 단계에서 `IPC_SERVER_NOT_RUNNING` 등으로 종료된다.
-
-#### Member
-
-| CLI 커맨드 | IPC 커맨드 | 서비스 메서드 | IPC 필요 사유 |
-|-----------|-----------|-------------|-------------|
-| `ante member register` | `member.register` | `MemberService.register()` | 토큰 발급 + 감사 로그 + member 알림 |
-| `ante member set-emoji` | `member.set_emoji` | `MemberService.update_emoji()` | 런타임 member cache/API 응답 일관성 |
-| `ante member suspend` | `member.suspend` | `MemberService.suspend()` | 기존 세션 무효화 + 보안 알림. 정지를 요청한 actor가 master가 아니면 서비스가 거부한다(#2113) |
-| `ante member reactivate` | `member.reactivate` | `MemberService.reactivate()` | 인증 상태 변경을 런타임 API에 즉시 반영 |
-| `ante member revoke` | `member.revoke` | `MemberService.revoke()` | 토큰 해시 삭제 + 세션 무효화 + 되돌릴 수 없는 감사 이벤트 |
-| `ante member rotate-token` | `member.rotate_token` | `MemberService.rotate_token()` | 기존 토큰 즉시 무효화 + 새 토큰 1회 반환 |
-| `ante member update-scopes` | `member.update_scopes` | `MemberService.update_scopes()` | master-only scope 변경을 서버 MemberService에서 처리. `scopes`는 필수다. 생략은 `VALIDATION_ERROR`, 권한을 모두 지우려면 빈 목록을 명시한다(#2703) |
-| `ante member reset-password` | `member.reset_password` | `MemberService.reset_password()` | recovery key 검증 + 세션 무효화 + 보안 알림 |
-| `ante member regenerate-recovery-key` | `member.regenerate_recovery_key` | `MemberService.regenerate_recovery_key()` | 기존 recovery key 폐기 + 보안 알림 |
 
 ### 오프라인 커맨드 (기존 유지)
 
@@ -221,7 +146,7 @@ preflight를 재사용한다(`validate_signal_key`는 #2334에서 신설되는 `
 `signal connect`는 더 이상 오프라인 커맨드가 아니다. 데몬에서 RUNNING 중인 봇의
 LIVE `svc.bot_manager`/`svc.eventbus`를 경유해 외부 시그널을 전달하고 fill/order_update를
 역방향 스트림으로 되돌리는 streaming 런타임 커맨드로, IPC를 통해 서버에 위임한다(아래
-`#### Signal` 표와 `### Signal connect 스트리밍 프로토콜` 절). 이 재분류 자체가 #2333의
+`#### Signal` 절과 `### Signal connect 스트리밍 프로토콜` 절). 이 재분류 자체가 #2333의
 스펙 레벨 root cause 정정이다 — CLI 프로세스가 자체 `EventBus`/`BotManager`를 구성하던
 기존 경로는 데몬 구독자에 닿지 않는 dead-end였다. 분류·계약은 본 스펙에서 확정되며,
 실제 streaming 동작은 구현 PR 머지 후(동기 버그 #2333 unblock) 활성화된다. 그 전까지
@@ -232,13 +157,9 @@ LIVE `svc.bot_manager`/`svc.eventbus`를 경유해 외부 시그널을 전달하
 서버 topology를 바꾸는 명령은 IPC로 서버에 위임하지 않는다. active Ante runtime이
 살아 있으면 실패하고, 서버 정지 상태에서만 직접 DB를 수정한다. 1.0 정책상 동일 OS
 user/home server 기준으로 active runtime은 항상 단일이며, `config_dir`은 데이터/설정
-프로필 경계지 동시 namespace가 아니다.
-
-| CLI 커맨드 | active runtime 시 동작 | 이유 |
-|-----------|------------------|------|
-| `ante account create` | 차단 | Treasury/RuleEngine/Gateway/Bot hot wiring 비지원 |
-| `ante account delete` | 차단 | 실행 중 consumer 제거와 partial failure 보상 비지원. 활성 봇이 남아 있으면 service preflight(`AccountHasActiveBotsError`)에서도 차단 |
-| `ante account set-credentials` | 차단 | BrokerAdapter 재초기화와 장기 실행 consumer 전파 비지원 |
+프로필 경계지 동시 namespace가 아니다. 명령의 목록은 생성 문서
+[cli-execution.md](../../architecture/generated/cli-execution.md)의 `cold_path`이고, 분류의 뜻은
+[cli/03-commands.md](../cli/03-commands.md#실행-분류)가 정한다.
 
 `account.delete`는 1.0 IPC 계약에서 제외된다. cold-path CLI는 `AccountService.delete()`를
 직접 호출하며, IPC 라우팅 테이블(`CommandRegistry`)에 등록하지 않는다.
@@ -304,7 +225,7 @@ PID 신호 확인(신호 0)이 권한 오류를 내면 PID가 살아 있는 것�
 그 필드는 `register_all_handlers()`의 등록이 정본이고, 생성 문서
 [ipc-commands.md](../../architecture/generated/ipc-commands.md)에서 본다. 생성 문서의 CLI 경로
 열은 CLI 계약에서 그 명령을 `ipc_command`로 가진 경로다(CLI가 옵션에 따라 보내는 다른 명령은 위
-런타임 커맨드 전수 목록을 본다). 새 handler의
+런타임 커맨드 절을 본다). 새 handler의
 `is_mutating`은 위 정의로 정하고, 생성 문서는 `scripts/generate_ipc_commands.py`로 다시 만든다
 (CI가 `--check`로 대조한다).
 

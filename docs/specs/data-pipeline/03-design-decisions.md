@@ -6,64 +6,15 @@
 
 ### 데이터 스키마 (정규화된 형태)
 
-모든 시세 데이터의 공통 스키마 상수:
-
-> 아래 스키마 표의 `symbol` 서술(`종목 코드 (6자리)` 등)은 **Phase1 KRX 데이터 형태**이며,
 > 신규 입력 `symbol` 검증 계약 SSOT는 [core.md `## Canonical Symbol/Timeframe Vocabulary`
 > `### KRX symbol shape`](../core/core.md#canonical-symboltimeframe-vocabulary)(resolved
 > exchange == KRX 한정)이다. 비-KRX exchange의 symbol format은 1.0 비목표이며 본 SSOT가
-> 제약하지 않는다. 본 스키마 표는 저장 형태 서술이며 신규 입력 검증 계약을 재정의하지 않는다.
+> 제약하지 않는다. 스키마는 저장 형태이며 신규 입력 검증 계약을 재정의하지 않는다.
 
-**OHLCV_SCHEMA**
+스키마: `src/ante/data/schemas.py`의 `OHLCV_SCHEMA`·`TICK_SCHEMA`·`FUNDAMENTAL_SCHEMA`(소스가 정본이다). OHLCV의 `timestamp`는 정규화(`ante.data.normalizer`)가 UTC로 맞춘다. FUNDAMENTAL의 `shares_outstanding`·`foreign_ratio`·`foreign_shares`·`div_yield`·`dps`를 채우는 수집기는 없다. `available_date`는 [data-feed 05-data-sources.md](../data-feed/05-data-sources.md)가 소유한다.
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `timestamp` | Datetime (ns, UTC) | UTC 기준 |
-| `symbol` | Utf8 | 종목 코드 (6자리) |
-| `open` | Float64 | 시가 |
-| `high` | Float64 | 고가 |
-| `low` | Float64 | 저가 |
-| `close` | Float64 | 종가 |
-| `volume` | Int64 | 거래량 |
-| `amount` | Int64 | 거래대금 |
-| `source` | Utf8 | 데이터 소스 ("kis", "data_go_kr", "external", ...) |
+> `TICK_SCHEMA`를 채우는 수집기는 없다.
 
-**TICK_SCHEMA**
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `timestamp` | Datetime (ns) | 시각 |
-| `symbol` | Utf8 | 종목 코드 |
-| `price` | Float64 | 체결가 |
-| `volume` | Int64 | 체결량 |
-| `side` | Utf8 | 매수/매도 구분 |
-
-> 실제 수집은 Phase 2 이후. 스키마는 `schemas.py`에 정의 완료.
-
-**FUNDAMENTAL_SCHEMA**
-
-| 필드 | 타입 | 설명 | Phase 1 |
-|------|------|------|:-------:|
-| `date` | Date | 기준일 | O |
-| `symbol` | Utf8 | 종목코드 (6자리) | O |
-| `market_cap` | Int64 | 시가총액 | O |
-| `shares_listed` | Int64 | 상장주식수 | O |
-| `shares_outstanding` | Int64 | 유통주식수 | — |
-| `foreign_ratio` | Float64 | 외국인 지분율 (%) | — |
-| `foreign_shares` | Int64 | 외국인 보유주식수 | — |
-| `per` | Float64 | PER (null 허용) | O (계산) |
-| `pbr` | Float64 | PBR (null 허용) | O (계산) |
-| `eps` | Float64 | 주당순이익 (null 허용) | O (계산) |
-| `bps` | Float64 | 주당순자산 (null 허용) | O (계산) |
-| `roe` | Float64 | 자기자본이익률 | O (계산) |
-| `debt_to_equity` | Float64 | 부채비율 | O (계산) |
-| `revenue` | Int64 | 매출액 | O |
-| `net_income` | Int64 | 순이익 | O |
-| `div_yield` | Float64 | 배당수익률 | — |
-| `dps` | Float64 | 주당배당금 | — |
-| `source` | Utf8 | 데이터 소스 | O |
-
-> Phase 1에서 제공되지 않는 필드는 null 허용.
 > PER/PBR/EPS/BPS/ROE/부채비율은 data.go.kr(시가총액, 상장주식수) + DART(순이익, 자본총계, 부채총계)로 **직접 계산**해 일별 행에 기록한다. `net_income`은 DART 분기 행에 있고, 지표 계산에 결합한 분기 행의 값이 일별 행에도 그대로 기록된다. `revenue`는 DART 분기 행에만 기록된다. 결합 규칙과 null 조건은 [data-feed 05-data-sources.md](../data-feed/05-data-sources.md) §DART OpenAPI 「지표 계산 규칙」을 따른다.
 
 > canonical symbol/timeframe 계약 SSOT: [core.md `## Canonical Symbol/Timeframe Vocabulary`](../core/core.md#canonical-symboltimeframe-vocabulary).
