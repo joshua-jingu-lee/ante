@@ -38,16 +38,7 @@
 
 ### BotBudget 필드
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| bot_id | str | 봇 고유 ID |
-| account_id | str | 소속 계좌 ID |
-| allocated | float | 할당된 총 예산 |
-| available | float | 가용 예산 |
-| reserved | float | 주문 대기 중 예약된 금액 |
-| spent | float | 체결로 투입된 금액 (누적) |
-| returned | float | 매도 체결로 회수된 금액 (누적) |
-| last_updated | datetime | 마지막 갱신 시각 |
+필드: [`BotBudget`](../../architecture/generated/dataclass-fields.md#botbudget) (코드에서 생성된다).
 
 **핵심 원리**: `available = allocated - reserved - spent + returned`
 
