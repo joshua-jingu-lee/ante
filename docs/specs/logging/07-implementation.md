@@ -4,16 +4,7 @@
 
 # 구현 위치
 
-| 자산 | 경로 | 역할 |
-|---|---|---|
-| `JsonFormatter` | `src/ante/core/log/formatter.py` (신설) | `logging.Formatter` 상속, `format()`이 [03-json-schema.md](03-json-schema.md)의 스키마에 따라 JSON 직렬화 |
-| `compute_fingerprint` | `src/ante/core/log/fingerprint.py` (신설) | Exception과 traceback 객체에서 [04-fingerprint.md](04-fingerprint.md) 규칙에 따라 키 생성 |
-| `setup_logging` | `src/ante/core/log/setup.py` (신설) | 핸들러 구성 함수. `config`와 환경변수를 입력으로 받아 Config resolver가 정규화한 `logging.directory`에 파일 핸들러를 부착 |
-| `AnteLogger` / `install_safe_logger` | `src/ante/core/log/safe_logger.py` (신설) | 예약 키가 `extra=` 로 주입되어도 `makeRecord` KeyError 없이 무시되도록 Logger 서브클래스 등록 |
-| `DateNamedTimedRotatingFileHandler` | `src/ante/core/log/handlers.py` (신설) | 활성 파일명에 `YYYY-MM-DD` 를 포함시켜 자정 경계에서 **파일명 교체**로 회전 (이름 바꾸기 없음) |
-| 예약 키 단일 소스 | `src/ante/core/log/_record_keys.py` (신설) | `LOGRECORD_ATTRS` 는 런타임 프로브로 추출, `ANTE_RESERVED` 는 JSONL 스펙 필드. formatter/safe_logger 가 공유 |
-| 통합 지점 | `src/ante/main.py` `_init_core` | 기존 `logging.basicConfig(...)`을 `setup_logging(config)`으로 교체 |
-| 테스트 | `tests/unit/test_log_formatter.py`, `tests/unit/test_log_setup.py`, `tests/unit/test_log_safe_logger.py` | 스키마·fingerprint·이중 핸들러·예약 키 방어 회귀 검증 |
+파일마다의 역할: [`project-structure.md`](../../architecture/generated/project-structure.md)의 `src/ante/core/log/`. 통합 지점: `src/ante/main.py`의 `_init_core`가 `setup_logging(config)`을 부른다.
 
 ## 스펙 § → 코드 → 회귀 테스트 매트릭스
 

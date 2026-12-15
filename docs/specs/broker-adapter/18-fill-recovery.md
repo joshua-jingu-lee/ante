@@ -126,20 +126,8 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 
 ### 4.2 컬럼
 
-| 컬럼 | 의미 |
-|---|---|
-| `order_id` (PK) | 내부 주문 ID (ante uuid4) |
-| `account_id` | 계좌 |
-| `bot_id`, `strategy_id` | 라우팅 정체성 (이벤트 복원용) |
-| `broker_order_id` | 브로커 주문번호 (KIS `odno`) |
-| `symbol`, `side`, `order_type` | 주문 메타 |
-| `ordered_qty` | 주문 수량 |
-| `recorded_filled_qty` | 내부 반영 완료된 누적 체결량 (**단조 비감소**) |
-| `avg_fill_price` | 최근 관측 평균 체결가 |
-| `status` | `open` \| `partially_filled` \| `filled` \| `cancelled` \| `rejected` \| `failed` \| `expired` |
-| `submitted_at`, `submitted_date` | 제출 시각·영업일 |
-| `last_polled_at` | 마지막 폴 관측 시각 |
-| `terminal_at` | 종료 시각 |
+테이블 정의: [`order_tracker`](../../architecture/generated/db-schema.md#order_tracker) (코드의 DDL에서 생성된다).
+`recorded_filled_qty`는 줄지 않는다(CAS의 `recorded_filled_qty < ?` — `OrderTracker.record_fill`). `avg_fill_price`는 마지막으로 반영한 관측의 평균 체결가다. `status`는 `OrderStatus`의 값이다. `bot_id`·`strategy_id`는 체결 이벤트를 복원하는 라우팅 정체성이다.
 
 ### 4.3 메서드
 
@@ -481,14 +469,8 @@ commit↔publish crash window(§5.2)를 닫는 durability/at-least-once 메커�
 
 ### 10.1 outbox 테이블 (`fill_outbox`)
 
-| 컬럼 | 설명 |
-|------|------|
-| `id` | PK (AUTOINCREMENT, 발행 순서 보존) |
-| `fill_dedup_key` | **UNIQUE**. 결정적 체결 식별자 = `order_id:canonical(confirmed_cumulative)` |
-| `payload` | `OrderFilledEvent` 생성자 인자 JSON (`event_id`/`timestamp` 제외 — 발행 시 생성) |
-| `created_at` | 생성 시각 |
-| `published` | 발행 여부 (0/1) |
-| `published_at` | 발행 시각 |
+테이블 정의: [`fill_outbox`](../../architecture/generated/db-schema.md#fill_outbox) (코드의 DDL에서 생성된다).
+`payload`는 `OrderFilledEvent`의 생성자 인자 JSON이고 `event_id`·`timestamp`는 담지 않는다 — 발행 때 만든다(`FillApplier._build_payload`).
 
 `UNIQUE(fill_dedup_key)` + `ON CONFLICT DO NOTHING`으로 같은 체결의 중복 outbox
 row 생성을 막는다(같은 fill을 두 번 관측해도 row 1개).

@@ -72,21 +72,12 @@ ante system clear-halt              # 전역 정지 해제 (모든 SUSPENDED 계
 
 ### 런타임/Cold-path 분류
 
-| 커맨드 | 분류 | 서버 실행 중 동작 |
-|---|---|---|
-| `ante account list` | 런타임 허용/오프라인 조회 | 실행 가능 |
-| `ante account info <account_id>` | 런타임 허용/오프라인 조회 | 실행 가능 |
-| `ante account credentials <account_id>` | 런타임 허용/오프라인 조회 | 마스킹 조회만 가능 |
-| `ante account suspend <account_id>` | 런타임 허용 | IPC로 서버 `AccountService.suspend()` 호출 |
-| `ante account activate <account_id>` | 런타임 허용 | IPC로 서버 `AccountService.activate()` 호출 |
-| `ante account create --broker-type ... --account-id ... --name ... --trading-mode ... [--credential ...]` | cold-path 전용 | 서버 실행 중이면 DB 수정 전 거부 |
-| `ante account delete <account_id> --yes` | cold-path 전용 | 서버 실행 중이면 DB 수정 전 거부 |
-| `ante account set-credentials <account_id> [--credential ...]` | cold-path 전용 | 서버 실행 중이면 DB 수정 전 거부 |
+명령마다의 실행 분류: [`cli-execution.md`](../../architecture/generated/cli-execution.md) (코드에서 생성된다).
 
 cold-path 전용 명령은 active Ante runtime guard로 서버 실행 여부를 먼저 확인한다.
 1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며,
 runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 에러로 종료한다.
-위 표의 cold-path 전용 명령은 이 확인을 DB를 고치기 전에 한 번만 한다(알려진 한계).
+cold-path 전용 명령(`cold_path`)은 이 확인을 DB를 고치기 전에 한 번만 한다(알려진 한계).
 확인 뒤 서버가 기동해 그 전의 계좌 정보를 읽었으면, 기동 때의 설정 이관(`broker.is_paper`)이 그 계좌를 고칠 때 재설정한 자격 증명이 되돌아갈 수 있다 — 서버 기동과 겹쳤으면 서버를 멈추고 `ante account list`로 삭제를 확인하고, 자격 증명은 다시 재설정한다.
 `ante account delete`는 IPC 런타임 커맨드가 아니다. cold-path CLI에서 직접
 `AccountService.delete()`를 호출하며, 해당 계좌에 활성(non-deleted) 봇이 남아 있으면
