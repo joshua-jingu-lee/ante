@@ -8,7 +8,7 @@
 
 이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
 
-봇 수명주기의 알림(시작, 중지, 에러, 재시작 한도 소진, 자동 재시작 중단, 정리 미완, 감독자 결함)은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)). 계좌 정지 때의 주문 정리의 결과와 정리 실패의 알림은 category `system`이다.
+운영의 경로에서 봇 수명주기의 알림(시작, 중지, 에러, 재시작 한도 소진, 자동 재시작 중단)은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)). 계좌 정지 때의 주문 정리의 결과와 정리 실패의 알림은 category `system`이다.
 
 ### BotStepCompletedEvent
 
