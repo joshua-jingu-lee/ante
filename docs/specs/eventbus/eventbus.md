@@ -104,108 +104,25 @@ override하면, `Event.__post_init__` 이 다음을 수행한다:
 
 D-005에서 정의한 EventBus 대상 이벤트. 모든 이벤트는 `Event`를 상속하며, `event_id`와 `timestamp`는 자동 생성된다.
 
+이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
+
 > **order_id 규칙**: 내부 주문 ID = `str(OrderRequestEvent.event_id)`.
 > 주문 흐름 전체에서 이 값이 `order_id`로 전달되며, 주문의 라이프사이클을 추적하는 키로 사용.
 > 증권사가 반환하는 주문번호는 별도로 `broker_order_id` 필드에 저장.
 
-> **구독자 열 표기**: 구독자 열은 해당 이벤트를 직접 `subscribe`하는 모듈을 나열한다. 단 `Notification`은 도메인 이벤트 자체를 구독한다는 뜻이 아니라, 그 이벤트가 **NotificationEvent 발행 경로를 통해 사용자 알림 대상이 됨**을 표기한 것이다(`NotificationService`는 `NotificationEvent`/`ConfigChangedEvent`만 직접 구독한다).
-
-#### 주문 흐름 (Order Flow)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `OrderRequestEvent` | Bot | RuleEngine | `account_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `order_type`, `price?`, `stop_price?`, `reason`, `exchange` |
-| `OrderCancelEvent` | Bot | APIGateway | `account_id`, `bot_id`, `strategy_id`, `order_id`, `reason` |
-| `OrderModifyEvent` | Bot | RuleEngine, APIGateway | `account_id`, `bot_id`, `strategy_id`, `order_id`, `symbol`, `side`, `quantity`, `price?`, `reason`. **v1=price-only 지원(#2391)**: `open` 주문의 가격 정정(buy 가격↓/sell, 수량 불변) 시 Gateway가 broker 위임 후 `OrderModifyExecutedEvent` 발행. 수량 변경·예산증가 buy·부분체결/터미널·무효 인자·orgno 미상은 Gateway가 broker 호출 전 fail-closed `OrderModifyRejectedEvent`로 거부(고급=#2393) |
-| `OrderModifyExecutedEvent` | APIGateway(broker 위임 성공) | Bot, Trade | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`(원주문 수량 유지), `price?`(신규 정정가), `reason`, `exchange`. **v1=price-only(#2391)**: `OrderCancelledEvent` 미러 + `price`. `broker_order_id`는 OMIT(취소 이벤트와 동일 — 소비자는 내부 `order_id`로 식별). 전략 `on_order_update` status=`"modified"`, TradeRecorder `MODIFIED` row |
-| `OrderModifyRejectedEvent` | RuleEngine / APIGateway | Bot | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price?`, `reason`. 정정 거부 이벤트 (룰 거부 사유 또는 v1 fail-closed: `modify_invalid_args`/`modify_qty_change_unsupported`/`modify_budget_increase_unsupported`/`modify_partial_or_terminal_unsupported`/`modify_not_owner`/`modify_unsupported_order_type`/`modify_orgno_unavailable`/`modify_failed`) |
-| `OrderValidatedEvent` | RuleEngine | Treasury | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price?`, `order_type`, `stop_price?`, `reason`, `exchange` |
-| `OrderRejectedEvent` | RuleEngine / Treasury | Bot, Notification | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price?`, `order_type`, `reason`, `exchange` |
-| `OrderApprovedEvent` | Treasury | APIGateway | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price?`, `order_type`, `stop_price?`, `reserved_amount`, `exchange` |
-| `OrderSubmittedEvent` | APIGateway | Bot, Trade | `account_id`, `order_id`, `bot_id`, `strategy_id`, `broker_order_id`, `symbol`, `side`, `quantity`, `order_type`, `price?`(원주문 지정가 단가 — OrderTracker `order_price` seed 출처, 주문 정정 v1 buy 가격↓ 판정용, #2391), `exchange` |
-| `OrderFilledEvent` | BrokerAdapter / FillApplier(outbox) | Bot, Treasury, Trade, Notification | `account_id`, `order_id`, `broker_order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price`, `requested_quantity`, `remaining_quantity`, `commission`, `order_type`, `reason`, `exchange`, `fill_dedup_key` |
-| `OrderCancelledEvent` | BrokerAdapter | Bot, Treasury | `account_id`, `order_id`, `broker_order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price`, `reason`, `exchange` |
-| `OrderFailedEvent` | BrokerAdapter | Bot, Treasury | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `price`, `order_type`, `error_message`, `error_code`, `exchange` |
-
-**참고**: `OrderUpdateEvent`는 EventBus 발행 대상이 아닌, Bot 내부에서 `OrderSubmitted/Rejected/Cancelled/Failed/ModifyExecuted/ModifyRejected` 이벤트를 전략의 `on_order_update()`에 통합 전달하기 위한 변환용 데이터 클래스이다.
-핵심 필드: `order_id`, `bot_id`, `strategy_id`, `status` (`"submitted"` / `"rejected"` / `"cancelled"` / `"failed"` / `"modified"`(정정 완료, v1=price-only #2391) / `"modify_rejected"`), `symbol`, `side`, `order_type`, `quantity`, `reason`, `exchange`.
-
 #### 시스템 이벤트 (System)
 
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `BotStartedEvent` | BotManager | — | `account_id`, `bot_id` |
-| `BotStopEvent` | RuleEngine / 사용자 | BotManager | `account_id`, `bot_id`, `reason` |
-| `BotStoppedEvent` | BotManager | — | `account_id`, `bot_id` |
-| `BotErrorEvent` | BotManager | Notification | `account_id`, `bot_id`, `error_message` |
-| `BotStepCompletedEvent` | Bot | — | `account_id`, `bot_id`, `result`, `message`, `signal_count`, `duration_ms` |
-| `BotRestartExhaustedEvent` | BotManager | Notification | `account_id`, `bot_id`, `restart_attempts`, `last_error` |
-| `SystemStartedEvent` | Main | — | `auto_started_bots`(늘 0 — 서버 재시작 뒤 봇을 자동으로 시작하지 않는다) |
-| `SystemShutdownEvent` | Main | 전체 | `reason` |
+`SystemStartedEvent.auto_started_bots`는 늘 0이다 — 서버 재시작 뒤 봇을 자동으로 시작하지 않는다.
 
 `TradingStateChangedEvent`는 legacy 이벤트이며 1.0 런타임 계약에서는 사용하지 않는다.
 계좌별/전체 킬 스위치는 `AccountSuspendedEvent`와 `AccountActivatedEvent`로 표현한다.
 
-#### 알림 (Notification)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `NotificationEvent` | 각 모듈 | NotificationService | `level` (`"critical"` / `"error"` / `"warning"` / `"info"`), `title`, `message`, `category`, `buttons?` |
-
-#### 백테스트 (Backtest)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `BacktestCompleteEvent` | BacktestEngine | CLI, Notification | `backtest_id`, `strategy_id`, `status` (`"completed"`, 백테스트 성공 완료 시 발행), `result_path`, `error_message` |
-
-#### 대사 (Reconciliation)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `PositionMismatchEvent` | PositionReconciler | Notification | `account_id`, `bot_id`, `symbol`, `internal_qty`, `broker_qty`, `reason` |
-| `ReconcileEvent` | PositionReconciler | Notification | `account_id`, `bot_id`, `discrepancy_count`, `corrections` |
-
-#### 외부 시그널 (External Signal)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `ExternalSignalEvent` | SignalChannel | Bot | `account_id`, `bot_id`, `signal_id`, `symbol`, `action` (`"buy"` / `"sell"`), `reason`, `confidence`, `metadata`, `exchange` |
-
-#### 설정 변경 (Config)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `ConfigChangedEvent` | DynamicConfigService | 각 모듈 | `category`, `key`, `old_value`, `new_value`, `changed_by` |
-
-#### 결재 (Approval)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `ApprovalCreatedEvent` | ApprovalService | Notification | `approval_id`, `approval_type`, `requester`, `title`, `auto_approved` |
-| `ApprovalResolvedEvent` | ApprovalService | Bot, Notification | `approval_id`, `approval_type`, `resolution`, `resolved_by` |
-
 #### 계좌 (Account)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `AccountSuspendedEvent` | AccountService | Bot | `account_id`, `reason`, `suspended_by` |
-| `AccountActivatedEvent` | AccountService | Bot | `account_id`, `activated_by` |
 
 `AccountCreatedEvent`와 `AccountDeletedEvent`는 1.0 런타임 EventBus 계약에 포함하지 않는다.
 계좌 생성/삭제는 cold-path structural operation이며, 서버 실행 중 consumer topology를 hot wiring하지 않는다.
 
 #### 멤버 (Member)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `MemberRegisteredEvent` | MemberService | Audit | `member_id`, `member_type`, `role`, `registered_by` |
-| `MemberSuspendedEvent` | MemberService | SessionService, Notification | `member_id`, `suspended_by` |
-| `MemberReactivatedEvent` | MemberService | Audit | `member_id`, `reactivated_by` |
-| `MemberRevokedEvent` | MemberService | SessionService, Notification | `member_id`, `revoked_by` |
-| `MemberTokenRotatedEvent` | MemberService | Audit | `member_id`, `rotated_by` |
-| `MemberPasswordChangedEvent` | MemberService | SessionService, Notification | `member_id`, `changed_by`, `reason` |
-| `MemberRecoveryKeyRegeneratedEvent` | MemberService | Notification | `member_id`, `regenerated_by` |
-| `MemberAuthFailedEvent` | MemberService | Notification | `member_id`, `reason` |
 
 Member 변경 이벤트는 서버 실행 중 CLI IPC 런타임 경로에서 발행한다.
 서버 정지 상태의 maintenance fallback은 EventBus consumer를 호출하지 않으며, 감사 기록과

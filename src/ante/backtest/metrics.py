@@ -14,13 +14,15 @@ def calculate_metrics(
     initial_balance: float,
     final_balance: float,
 ) -> dict[str, Any]:
-    """백테스트 결과에서 상세 성과 지표를 계산한다.
+    """13개 성과 지표. 수익률·낙폭·승률은 백분율, 일별 곡선은 날짜별 마지막 점이다.
 
-    Args:
-        trades: BacktestTrade 리스트
-        equity_curve: [{"timestamp": str, "equity": float}, ...] 리스트
-        initial_balance: 초기 자금
-        final_balance: 최종 자산
+    ``total_return``은 초기 자금이 0 이하면 0. ``annual_return``은 일별 점의 수가
+    days인 ``((1+r)^(252/days)-1)*100``(점 2개 미만은 ``total_return``, r이 -1
+    이하는 -100). ``sharpe_ratio``·``max_drawdown_duration``(고점 아래인 가장 긴
+    구간의 점 수)은 일별 곡선, ``max_drawdown``은 원본 곡선에서 잰다.
+    ``total_trades``(``win_rate``의 분모)는 보유 없는 매도도 센 매도 수, 승패는
+    평균단가로 추정한 매도의 PnL. ``profit_factor``는 손실이 0이면 수익이 있을 때
+    inf·없으면 0, ``avg_loss``는 양수, ``total_commission``은 매수와 매도 전부다.
     """
     metrics: dict[str, Any] = {}
 

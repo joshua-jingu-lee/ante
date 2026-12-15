@@ -6,17 +6,9 @@
 
 **발행하는 이벤트**:
 
-| 이벤트 | 페이로드 | 발행 시점 |
-|--------|----------|-----------|
-| `BotStartedEvent` | `bot_id, account_id` | 봇 시작 시 |
-| `BotStoppedEvent` | `bot_id, account_id` | 봇 중지 시 |
-| `BotErrorEvent` | `bot_id, account_id, error_message` | 봇 에러 발생 시 |
-| `BotStepCompletedEvent` | `bot_id, account_id, result, message, signal_count, duration_ms` | `_run_loop()` 매 사이클 완료 시 |
-| `BotRestartExhaustedEvent` | `bot_id, account_id, restart_attempts, last_error` | 재시작 한도 소진 시 |
-| `OrderRequestEvent` | `bot_id, account_id, strategy_id, symbol, side, quantity, order_type, price, stop_price, reason, exchange` | 전략 Signal → 신규 주문 요청. `exchange`는 Account에서 주입 |
-| `OrderCancelEvent` | `bot_id, account_id, order_id, reason` | 전략 `ctx.cancel_order()` → 주문 취소 요청 |
-| `OrderModifyEvent` | `bot_id, account_id, order_id, quantity, price, reason` | 전략 `ctx.modify_order()` → 주문 정정 요청. **v1=price-only 지원(#2391)**: 룰/Gateway fail-closed 통과 시 broker 위임 → `OrderModifyExecutedEvent`. 고급 케이스(수량변경 등)는 사유별 `OrderModifyRejectedEvent`로 거부(#2393) |
-| `NotificationEvent` | `level, title, message, category="bot"` | 봇 시작/중지/에러/재시작 한도 소진/자동 재시작 중단 시 |
+이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
+
+운영의 경로에서 봇 수명주기의 알림(시작, 중지, 에러, 재시작 한도 소진, 자동 재시작 중단)은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)). 계좌 정지 때의 주문 정리의 결과와 정리 실패의 알림은 category `system`이다.
 
 ### BotStepCompletedEvent
 
