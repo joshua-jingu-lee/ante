@@ -274,7 +274,7 @@ class Rig:
         self.cancel_gate: asyncio.Event | None = None
         self.cancel_seen: list[str] = []
 
-    async def setup(self, supervised: bool = True, **kwargs: Any) -> None:
+    async def setup(self, supervised: bool | None = True, **kwargs: Any) -> None:
         await self.tracker.initialize()
         self.stops.start()
         treasury = Treasury(
@@ -300,14 +300,14 @@ class Rig:
             self.bus.subscribe(kind, self._record)
         self.bus.subscribe(OrderCancelEvent, self._cancel)
 
-    def make(self, supervised: bool = True, **kwargs: Any) -> BotManager:
+    def make(self, supervised: bool | None = True, **kwargs: Any) -> BotManager:
+        if supervised is not None:
+            kwargs = {"supervised": supervised, "sleep": self.clock.sleep, **kwargs}
         manager = BotManager(
             eventbus=self.bus,
             db=self.gated,  # type: ignore[arg-type]
             treasury_manager=self.treasuries,
             order_tracker=self.tracker,
-            supervised=supervised,
-            sleep=self.clock.sleep,
             **kwargs,
         )
         manager.set_stop_order_manager(self.stops)
@@ -474,9 +474,9 @@ class Counting:
         return self.real(*args, **kwargs)
 
 
-@pytest.mark.parametrize("supervised", [False, True])
+@pytest.mark.parametrize("supervised", [None, False, True])
 async def test_supervisor_and_executor_are_made_only_on_the_new_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: bool | None
 ) -> None:
     supervisors = Counting(manager_module.BotSupervisor)
     executors = Counting(manager_module.BotEffects)
@@ -489,7 +489,7 @@ async def test_supervisor_and_executor_are_made_only_on_the_new_path(
     await made.create()
     expected = 1 if supervised else 0
     assert (supervisors.made, executors.made) == (expected, expected)
-    assert (made.manager._supervisors != {}) is supervised
+    assert (made.manager._supervisors != {}) is bool(supervised)
     await made.shut()
     await made.stops.stop()
     await db.close()
@@ -965,6 +965,28 @@ async def test_d6_shutdown_gives_up_the_run_and_returns_within_the_total(
     await asyncio.wait_for(closing, 5)
     assert rig.cancel_seen == []
     assert Calls.stops == 1
+
+
+async def test_d6_total_deadline_cuts_a_hanging_step_of_the_shutdown(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """종료의 정리 단계(30초 기한)가 매달려도 전체 10초에서 끊고 돌아온다."""
+    gate = asyncio.Event()
+    hanging: list[str] = []
+
+    async def hang(bot_id: str) -> None:
+        hanging.append(bot_id)
+        await gate.wait()
+
+    monkeypatch.setattr(rig.treasury, "reclaim_bot_reservations", hang)
+    await rig.create()
+    await rig.start()
+    closing = asyncio.ensure_future(rig.manager.stop_all())
+    await until(lambda: hanging != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+    assert rig.sup().state.step is StopStep.RECLAIM
+    rig.clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    await asyncio.wait_for(closing, 5)
+    assert all(t.done() for t in rig.manager._executors[BOT].orphans)
 
 
 async def test_d6_abandoned_db_task_ends_before_stop_all_returns(rig: Rig) -> None:
