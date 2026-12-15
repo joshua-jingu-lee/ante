@@ -372,6 +372,8 @@ def test_real_targets_match_runtime_fields(gen: ModuleType) -> None:
         compared = 0
         for row, f in zip(table.rows, runtime, strict=True):
             if f.default is dataclasses.MISSING:
+                if f.default_factory is dataclasses.MISSING:
+                    assert row.default == gen.NO_DEFAULT, (table.name, row.name)
                 continue
             try:
                 literal = ast.literal_eval(row.default)
@@ -381,7 +383,8 @@ def test_real_targets_match_runtime_fields(gen: ModuleType) -> None:
                 continue
             assert repr(literal) == repr(f.default), (table.name, row.name)
             compared += 1
-        assert compared >= 1, table.name
+        if any(f.default is not dataclasses.MISSING for f in runtime):
+            assert compared >= 1, table.name
 
 
 def test_committed_document_is_current(gen: ModuleType) -> None:

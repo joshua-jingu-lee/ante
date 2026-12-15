@@ -100,11 +100,13 @@ class PositionSnapshot:
     bot_id: str
     symbol: str
     quantity: float
+    """`0`이면 청산된 포지션이고, 기본 조회에서 빠진다."""
     avg_entry_price: float
     realized_pnl: float = 0.0
     updated_at: str = ""
     exchange: str = "KRX"
     account_id: str = ""
+    """빈 값은 `__post_init__`이 거부한다."""
 
     def __post_init__(self) -> None:
         self.account_id = require_account_id(
@@ -117,9 +119,12 @@ class DailySummary:
     """일별 성과 집계."""
 
     date: str
+    """KST의 날짜(`YYYY-MM-DD`)."""
     realized_pnl: float
     trade_count: int
+    """체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다."""
     win_rate: float
+    """`trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1)."""
 
 
 @dataclass(frozen=True)
@@ -127,10 +132,14 @@ class WeeklySummary:
     """주별 성과 집계."""
 
     week_start: str
+    """그 주의 월요일의 KST 날짜(`YYYY-MM-DD`)."""
     week_end: str
+    """그 주의 일요일의 KST 날짜(`YYYY-MM-DD`)."""
     realized_pnl: float
     trade_count: int
+    """체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다."""
     win_rate: float
+    """`trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1)."""
 
     @property
     def week_label(self) -> str:
@@ -143,10 +152,14 @@ class MonthlySummary:
     """월별 성과 집계."""
 
     year: int
+    """KST 기준의 연도."""
     month: int
+    """KST 기준의 월(1~12)."""
     realized_pnl: float
     trade_count: int
+    """체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다."""
     win_rate: float
+    """`trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1)."""
 
 
 @dataclass
