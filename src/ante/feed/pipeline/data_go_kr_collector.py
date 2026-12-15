@@ -13,6 +13,7 @@ from ante.data.normalizer import (
     DataGoKrNormalizer,
 )
 from ante.data.store import ParquetStore
+from ante.data.warning_types import WarningType
 from ante.feed.transform.validate import validate_all, validate_business
 
 logger = logging.getLogger(__name__)
@@ -101,7 +102,7 @@ class DataGoKrCollector:
                     {
                         "date": target_date,
                         "source": "data_go_kr",
-                        "type": "invalid_symbol",
+                        "type": WarningType.INVALID_SYMBOL,
                         "message": f"비KRX 심볼 drop: srtnCd={srtn!r}",
                     }
                 )
@@ -140,7 +141,7 @@ class DataGoKrCollector:
                     {
                         "date": target_date,
                         "source": "data_go_kr",
-                        "type": "schema_validation",
+                        "type": WarningType.SCHEMA_VALIDATION,
                         "message": (
                             f"필수 필드 누락/null로 레코드 skip: "
                             f"srtnCd={item.get('srtnCd')!r}, {detail}"
@@ -168,7 +169,7 @@ class DataGoKrCollector:
                 {
                     "date": target_date,
                     "source": "data_go_kr",
-                    "type": "business_rule",
+                    "type": WarningType.BUSINESS_RULE,
                     "message": w,
                 }
             )
@@ -179,7 +180,7 @@ class DataGoKrCollector:
                 {
                     "date": target_date,
                     "source": "data_go_kr",
-                    "type": "schema_validation",
+                    "type": WarningType.SCHEMA_VALIDATION,
                     "message": err,
                 }
             )
@@ -236,7 +237,7 @@ class DataGoKrCollector:
                 {
                     "date": target_date,
                     "source": "data_go_kr",
-                    "type": "business_rule",
+                    "type": WarningType.BUSINESS_RULE,
                     "message": w,
                 }
             )

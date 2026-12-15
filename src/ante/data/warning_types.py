@@ -16,8 +16,7 @@ class WarningType(StrEnum):
     STORE_MERGE = "store_merge"
     """파티션의 merge가 실패해 기존 파일을 보존했다.
 
-    checkpoint의 전진을 막는 게이트다.
-    """
+    checkpoint의 전진을 막는 게이트다."""
     STORE_RECOVERED = "store_recovered"
     """0바이트 파티션을 새 수집분으로 자동복구했다. checkpoint의 전진을 막지 않는다."""
     DERIVED_INDICATORS = "derived_indicators"
