@@ -59,9 +59,22 @@ def _split_cells(line: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in cells]
 
 
+def _outside_fences(lines: list[str]) -> list[str]:
+    """코드 블록 안의 줄을 빈 줄로 바꾼다(줄의 수는 그대로)."""
+    out: list[str] = []
+    fenced = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            out.append("")
+            continue
+        out.append("" if fenced else line)
+    return out
+
+
 def _section_lines(spec: str, heading: str) -> list[str]:
     """``heading`` 줄부터 같은 단계 이상의 다음 머리 앞까지의 줄."""
-    lines = (_SPECS / spec).read_text(encoding="utf-8").splitlines()
+    lines = _outside_fences((_SPECS / spec).read_text(encoding="utf-8").splitlines())
     starts = [i for i, line in enumerate(lines) if line.strip() == heading]
     assert len(starts) == 1, (
         f"{spec}: 절의 머리 {heading!r} 가 정확히 하나가 아니다 ({len(starts)}개)"
@@ -143,7 +156,8 @@ def _default_cell(cell: str) -> object:
     """전략 메타의 기본값 칸 → 파이썬 값(필수면 ``_REQUIRED``)."""
     if cell.strip() == _REQUIRED:
         return _REQUIRED
-    return ast.literal_eval(_plain_code(cell))
+    value = ast.literal_eval(_plain_code(cell))
+    return (type(value).__name__, value)
 
 
 def _plain_code(cell: str) -> str:
@@ -202,13 +216,30 @@ def _log_payload(exc: bool) -> dict[str, object]:
 def _strategy_meta_defaults() -> set[Hashable]:
     params = inspect.signature(StrategyMeta.__init__).parameters.values()
     return {
-        (p.name, _REQUIRED if p.default is inspect.Parameter.empty else p.default)
+        (
+            p.name,
+            _REQUIRED
+            if p.default is inspect.Parameter.empty
+            else (type(p.default).__name__, p.default),
+        )
         for p in params
         if p.name != "self"
     }
 
 
 _READINESS_COLUMNS = tuple(flag.value for flag in ALL_FLAGS)
+
+
+def _unregistered_broker_types() -> tuple[str, ...]:
+    """레지스트리 밖의 종류: 스펙이 적는 옛 종류와 등록되지 않은 임의의 문자열."""
+    text = (_SPECS / "account/03-data-model.md").read_text(encoding="utf-8")
+    legacy = re.findall(r"broker_type='([^']+)'", text)
+    assert legacy == ["kis-overseas"], (
+        f"account/03 의 옛 종류의 행이 달라졌다: {legacy!r}"
+    )
+    unregistered = (*legacy, "no-such-broker-3625")
+    assert not set(unregistered) & (set(BROKER_REGISTRY) | set(BROKER_PRESETS))
+    return unregistered
 
 
 def _exemption_matrix() -> set[Hashable]:
@@ -224,7 +255,11 @@ def _exemption_matrix() -> set[Hashable]:
                 for f in ALL_FLAGS
             ),
         )
-        for broker_type in sorted(set(BROKER_REGISTRY) | set(BROKER_PRESETS))
+        for broker_type in sorted(
+            set(BROKER_REGISTRY)
+            | set(BROKER_PRESETS)
+            | set(_unregistered_broker_types())
+        )
         for mode in TradingMode
     }
 
@@ -282,6 +317,8 @@ def _kis_code_class(code: str) -> str:
 
 
 def _kis_egw_codes() -> set[Hashable]:
+    both = error_codes.TRANSIENT_MSG_CODES & error_codes.PERMANENT_MSG_CODES
+    assert not both, f"일시·영구 두 집합에 함께 든 코드: {sorted(both)}"
     codes = (
         set(error_codes.KIS_ERROR_MESSAGES)
         | error_codes.PERMANENT_MSG_CODES
@@ -401,7 +438,7 @@ BINDINGS: tuple[Binding, ...] = (
         excluded={
             (
                 "author",
-                None,
+                ("NoneType", None),
             ): "하위 호환의 키워드 인자 — author_name/author_id로 옮겨 적는다"
         },
     ),
@@ -526,8 +563,10 @@ BINDINGS: tuple[Binding, ...] = (
         section=_DART_SECTION,
         header=_DART_HEADER,
         label=_DART_LABEL,
-        row_values=_col("코드"),
-        code_values=lambda: set(dart.REPRT_CODES),
+        row_values=lambda row: [
+            (_plain(row["코드"]), re.sub(r"\s*\([^)]*\)$", "", row["보고서"]))
+        ],
+        code_values=lambda: set(dart.REPRT_CODES.items()),
     ),
     Binding(
         id="dart-reprt-codes-collector",

@@ -1866,6 +1866,7 @@ class TestModels:
         """TradeType 값."""
         assert TradeType.BUY == "buy"
         assert TradeType.SELL == "sell"
+        assert TradeType.ADJUSTMENT.value == "adjustment"
 
     def test_trade_status_values(self):
         """TradeStatus 값."""
