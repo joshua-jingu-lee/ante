@@ -90,6 +90,9 @@ jobs:
       - name: Approval params reads check
         run: python scripts/check_approval_params_reads.py
 
+      - name: Broad except check
+        run: python scripts/check_broad_except.py
+
       # 매치 없는 glob은 node --test가 0건으로 통과시키므로 셸에서 실패로 만든다.
       - name: Workflow script tests
         shell: bash

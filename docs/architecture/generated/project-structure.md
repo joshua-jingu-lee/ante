@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-15 (KST)
+> 마지막 생성 시점: 2026-12-16 (KST)
 
 ## 최상위 구조
 
@@ -371,7 +371,9 @@ strategies/
 ```
 scripts/
 ├── approval_params_reads_baseline.json
+├── broad_except_baseline.json
 ├── check_approval_params_reads.py
+├── check_broad_except.py
 ├── check_comments.py
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check
