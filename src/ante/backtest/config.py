@@ -38,6 +38,10 @@ class DatasetInfo:
     timeframe: str = ""
     row_count: int = 0
     start_date: str = ""
+    """적재한 첫 행의 `timestamp`의 문자열. 빈 데이터면 `""`."""
     end_date: str = ""
+    """적재한 끝 행의 `timestamp`의 문자열. 빈 데이터면 `""`."""
     data_dir: str = ""
+    """종목의 데이터 디렉터리의 경로(`ohlcv/<타임프레임>/<거래소>/<종목>`)."""
     file_count: int = 0
+    """`data_dir`의 `*.parquet` 파일 수(적재한 기간과 무관하다)."""

@@ -22,6 +22,9 @@ class BotBudget:
     allocated: float = 0.0
     available: float = 0.0
     reserved: float = 0.0
+    """체결되지 않은 매수 주문에 잡아 둔 금액."""
     spent: float = 0.0
+    """매수 체결의 비용(수수료 포함)의 누적."""
     returned: float = 0.0
+    """매도 체결의 수령액(수수료를 뺀 값)의 누적."""
     last_updated: datetime = field(default_factory=lambda: clock.now(UTC))
