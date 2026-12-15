@@ -9,7 +9,9 @@ a name or an attribute whose identifier is ``Exception`` or ``BaseException``,
 or when it is a tuple with such an element. Handlers of ``try`` and ``try*``
 count alike, wherever they sit (module level, classes, nested functions), and a
 handler that re-raises counts too. Unlike ``BLE001`` of the lint ratchet, this
-check exempts no handler.
+check exempts no handler. A broad type reached through another name (an alias,
+a module-level tuple constant, a starred element) is not counted, and
+``contextlib.suppress(Exception)`` is not an ``except`` handler.
 
 The key of a count is the repository-relative path of the file
 (``src/ante/x.py``). The baseline ``scripts/broad_except_baseline.json`` is a
