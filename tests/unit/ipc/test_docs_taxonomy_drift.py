@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from ante.ipc import registry as registry_module
 from ante.ipc.registry import CommandRegistry, register_all_handlers
+from ante.ipc.server import IPCServerState
 
 # ``docs/specs/ipc/ipc.md`` 절대 경로 — repo root 기반 resolve.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -119,3 +121,44 @@ def test_docs_runtime_section_commands_exist_in_registry(
         f"{sorted(missing)!r}. ``register_all_handlers()`` 또는 docs/specs/ipc/"
         f"ipc.md 중 한쪽이 누락된 drift 입니다."
     )
+
+
+def test_registered_handler_names_follow_command_names(
+    loaded_registry: CommandRegistry,
+) -> None:
+    """등록된 명령마다 핸들러는 ``_handle_<명령의 점을 밑줄로>`` 이다."""
+    specs = loaded_registry.iter_specs()
+    assert specs, "register_all_handlers() 가 명령을 하나도 등록하지 않았습니다."
+    mismatched = [
+        spec.name
+        for spec in specs
+        if getattr(registry_module, "_handle_" + spec.name.replace(".", "_"), None)
+        is not spec.handler
+    ]
+    assert not mismatched, f"핸들러 이름 규칙을 벗어난 명령: {mismatched!r}"
+
+
+def _parse_server_state_table() -> set[str]:
+    """``## IPCServer lifecycle state`` 절의 상태 표에서 상태 열의 값을 모은다."""
+    text = _IPC_SPEC_PATH.read_text(encoding="utf-8")
+    start_match = re.search(r"^## IPCServer lifecycle state", text, flags=re.MULTILINE)
+    assert start_match is not None, "ipc.md 의 IPCServer lifecycle state 절이 없습니다."
+    lines = text[start_match.end() :].splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.startswith("| 상태 |")), None
+    )
+    assert header_idx is not None, "ipc.md 의 IPCServer 상태 표 헤더가 없습니다."
+    states: set[str] = set()
+    for line in lines[header_idx + 2 :]:
+        if not line.startswith("|"):
+            break
+        m = re.match(r"^\|\s*`([A-Z_]+)`\s*\|", line)
+        assert m is not None, f"IPCServer 상태 표의 행 파싱 실패: {line!r}"
+        states.add(m.group(1))
+    assert states, "ipc.md 의 IPCServer 상태 표에 행이 없습니다."
+    return states
+
+
+def test_spec_server_state_table_matches_enum() -> None:
+    """``ipc.md`` 의 IPCServer 상태 표의 상태 열이 ``IPCServerState`` 와 같다."""
+    assert _parse_server_state_table() == {state.name for state in IPCServerState}
