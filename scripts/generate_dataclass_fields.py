@@ -53,6 +53,16 @@ TARGETS: tuple[tuple[str, str], ...] = (
     ("src/ante/bot/config.py", "BotConfig"),
     ("src/ante/strategy/registry.py", "StrategyRecord"),
     ("src/ante/rule/base.py", "RuleContext"),
+    ("src/ante/strategy/base.py", "Signal"),
+    ("src/ante/strategy/base.py", "OrderAction"),
+    ("src/ante/trade/models.py", "PositionSnapshot"),
+    ("src/ante/treasury/models.py", "BotBudget"),
+    ("src/ante/gateway/queue.py", "APIRequest"),
+    ("src/ante/backtest/config.py", "DatasetInfo"),
+    ("src/ante/rule/base.py", "RuleEvaluation"),
+    ("src/ante/trade/models.py", "MonthlySummary"),
+    ("src/ante/trade/models.py", "WeeklySummary"),
+    ("src/ante/trade/models.py", "DailySummary"),
 )
 
 NO_DEFAULT = "—"
