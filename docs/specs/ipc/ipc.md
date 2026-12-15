@@ -509,8 +509,8 @@ drift다.
   키 이름 외의 입력값은 싣지 않는다. 검증 실패는 경고 수준 한 줄로 남고 traceback을 남기지 않는다
 
 > `signal.connect` 보안 불변(키 검증 daemon-side·키 비노출·account_id/bot_id LIVE-only·
-> dir 0o700·actor sentinel audit)은 본 스펙에서 확정하는 계약이며, 코드 반영은 구현 PR
-> 머지 후(동기 버그 #2333 unblock)에 이루어진다.
+> dir 0o700·actor sentinel audit)은 본 스펙의 계약이며 `src/ante/ipc/registry.py`의
+> `_handle_signal_connect`와 `src/ante/ipc/server.py`에 반영되어 있다.
 
 ## 파일 구조
 

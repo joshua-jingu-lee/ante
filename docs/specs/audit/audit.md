@@ -133,10 +133,6 @@ string `ipc`다(스펙 §8 확정값; `server.py`의 `actor` 기본값 `ipc` 정
 `system:` prefix 거부 가드가 bare `ipc` 충돌을 막지 못할 가능성은 본 spec PR 범위 밖이며,
 필요 시 별도 후속 이슈로 다룬다. 게이트 실패 시에는 audit을 남기지 않는다(fail-without-audit).
 
-> ⚠️ `ante signal connect`의 데몬-위임 스트리밍 동작은 구현 PR 머지 후(동기 버그 #2333
-> unblock) 실제로 실행 가능하다. 본 절은 채택된 audit 계약만 기술하며, 현재 코드에서
-> 곧바로 동작함을 의미하지 않는다.
-
 > **BLOCKER 해소 (경로 B)**: spec §8 확정값인 bare string `ipc`를 그대로 반영하되, 기존 audit.md의 reserved `system:` 선례와의 **네임스페이스 차이를 명시적으로 노출**하고 충돌 가능성을 후속 이슈로 이연했다. 코드 사실(`server.py:342` `actor = request.get("actor", "ipc")`)도 bare `ipc`를 이미 사용하므로 spec 계약·코드·문서가 일관된다. "동일 정책" 단언은 "동일 #2113 **원칙**(client 입력 비신뢰)"으로 약화하여 표면 모순을 제거했다(reviewer 왕복 차단).
 
 ### 구현 방식
