@@ -345,6 +345,7 @@ class BotSupervisor:
         try:
             await item.fn()
         except Exception as e:
+            logger.warning("봇 편집 실패: %s", self.bot_id, exc_info=True)
             if not item.future.done():
                 item.future.set_exception(e)
             return

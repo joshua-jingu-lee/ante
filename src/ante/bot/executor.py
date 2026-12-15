@@ -1,7 +1,6 @@
 """봇 감독자의 효과를 실제 구성요소에 잇는 실행기.
 
-감독자가 넘긴 효과를 실행, 종료 콜백, 스탑 주문, 주문의 취소, 예산, 저장, 이벤트,
-알림에 잇는다. 기한을 넘겨 버린 태스크는 끊지 않고 실행기가 쥐고 있다."""
+실행, 종료 콜백, 스탑 주문, 주문의 취소, 예산, 저장, 이벤트, 알림에 잇는다."""
 
 from __future__ import annotations
 
@@ -180,18 +179,8 @@ class BotEffects:
         """단계 밖의 효과 하나(와 실행 끝냄의 효과)를 실행한다."""
         state = self._observe()
         match effect:
-            case StartRun():
-                self._start(effect.run, state)
-            case CloseGate():
-                run = self._of(effect.run)
-                if run is not None:
-                    run.close_gate()
-            case CancelRun():
-                run = self._of(effect.run)
-                if run is not None:
-                    run.request_cancel()
-            case CallOnStop():
-                self._call_on_stop(effect.run)
+            case StartRun() | CloseGate() | CancelRun() | CallOnStop():
+                self._apply_run(effect, state)
             case ExpireStops():
                 await self._expire_now(effect.reason)
             case LeaveOrdersToAccount():
@@ -208,6 +197,24 @@ class BotEffects:
                 self._close_channel(effect.reason.value)
             case _:
                 raise ValueError(f"단계 밖에서 받지 않는 효과: {effect}")
+
+    def _apply_run(
+        self, effect: StartRun | CloseGate | CancelRun | CallOnStop, state: Lifecycle
+    ) -> None:
+        """실행에 닿는 효과 하나."""
+        if isinstance(effect, StartRun):
+            self._start(effect.run, state)
+            return
+        run = self._of(effect.run)
+        if run is None:
+            return
+        match effect:
+            case CloseGate():
+                run.close_gate()
+            case CancelRun():
+                run.request_cancel()
+            case CallOnStop():
+                self._call_on_stop(run)
 
     def run_step(
         self, step: Step, effects: tuple[StepEffect, ...]
@@ -320,11 +327,8 @@ class BotEffects:
         if self._sup is not None:
             self._sup.put(event)
 
-    def _call_on_stop(self, number: int) -> None:
+    def _call_on_stop(self, run: BotRun) -> None:
         """끝나지 않은 실행은 쥐고 그 실행의 종료 콜백을 부른다."""
-        run = self._of(number)
-        if run is None:
-            return
         if run.task is not None:
             self._keep(run.task)
         self._bot.call_on_stop(run)
@@ -406,25 +410,39 @@ class BotEffects:
                 return await self._cancel_orders(isinstance(step, DeleteStep))
             case ReclaimReservations():
                 await self._reclaim()
-            case Unsubscribe():
-                if self._ports.unsubscribe is not None:
-                    self._ports.unsubscribe()
-            case ReleaseVirtualExecutor():
-                if self._ports.virtual is not None:
-                    self._ports.virtual.unregister_bot(self._bot.bot_id)
-            case RevokeSignalKey():
-                if self._ports.signal_keys is not None:
-                    await self._ports.signal_keys.revoke(self._bot.bot_id)
-            case ClearSnapshot():
-                if self._ports.snapshot is not None:
-                    self._ports.snapshot.cleanup(self._bot.bot_id)
-            case RefundBudget():
-                await self._refund()
             case SaveDeleted():
                 await self._save_deleted()
             case _:
-                assert_never(effect)
+                await self._detach(effect)
         return Tally()
+
+    async def _detach(
+        self,
+        effect: Unsubscribe
+        | ReleaseVirtualExecutor
+        | RevokeSignalKey
+        | ClearSnapshot
+        | RefundBudget,
+    ) -> None:
+        """삭제의 떼어내기 효과 하나."""
+        ports, bot_id = self._ports, self._bot.bot_id
+        match effect:
+            case Unsubscribe():
+                if ports.unsubscribe is not None:
+                    ports.unsubscribe()
+            case ReleaseVirtualExecutor():
+                if ports.virtual is not None:
+                    ports.virtual.unregister_bot(bot_id)
+            case RevokeSignalKey():
+                if ports.signal_keys is not None:
+                    await ports.signal_keys.revoke(bot_id)
+            case ClearSnapshot():
+                if ports.snapshot is not None:
+                    ports.snapshot.cleanup(bot_id)
+            case RefundBudget():
+                await self._refund()
+            case _:
+                assert_never(effect)
 
     async def _cancel_orders(self, wait: bool) -> Tally:
         """추적기의 그 봇 열린 주문마다 취소를 요청하고 결과를 센다."""

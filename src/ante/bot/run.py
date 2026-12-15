@@ -13,6 +13,7 @@ class BotRun:
     """봇의 한 번의 실행.
 
     같음은 정체성이다(``__eq__`` 를 두지 않는다). 주문의 관문은 닫히기만 한다.
+    ``end`` 는 루프가 한도로 스스로 끝낸 종류다(취소나 예외로 끝나면 없다).
     """
 
     def __init__(self, number: int) -> None:
@@ -20,7 +21,6 @@ class BotRun:
         self.task: asyncio.Task[None] | None = None
         self.consecutive_failures = 0
         self.end: RunEnd | None = None
-        "루프가 스스로 끝낸 종류(한도). 취소나 예외로 끝나면 없다."
         self._orders_closed = False
 
     @property
