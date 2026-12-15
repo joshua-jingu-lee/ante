@@ -22,13 +22,7 @@ Audit 모듈은 **멤버(사용자/에이전트) 액션의 감사 로그를 기�
 
 ### 퍼블릭 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `initialize` | — | None | `audit_log` 테이블 스키마 생성 |
-| `log` | *, member_id: str, action: str, resource: str = "", detail: str = "", ip: str = "" | None | 감사 로그 기록 |
-| `query` | *, member_id: str \| None, action: str \| None, from_date: str \| None, to_date: str \| None, limit: int = 50, offset: int = 0 | list[dict] | 감사 로그 조회 (최신순, 페이지네이션). limit 최대값 200 |
-| `count` | *, member_id: str \| None, action: str \| None, from_date: str \| None, to_date: str \| None | int | 조건에 맞는 감사 로그 건수 조회 |
-| `cleanup` | retention_days: int | int | 보존 기간 초과 로그 삭제. 삭제 건수 반환 |
+공개 메서드: `src/ante/audit/logger.py`의 `AuditLogger`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### 조회 제약 및 필터
 
@@ -39,14 +33,7 @@ Audit 모듈은 **멤버(사용자/에이전트) 액션의 감사 로그를 기�
 | `limit` | 50 | 200 | 한 번에 반환하는 최대 건수. 200 초과 요청 시 200으로 클램핑 |
 | `offset` | 0 | — | 페이지네이션 오프셋 |
 
-**필터 파라미터**:
-
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `member_id` | str \| None | 멤버 ID 완전 일치 |
-| `action` | str \| None | 액션 접두사 일치 (예: `"bot."` → `bot.create`, `bot.stop` 등 매칭) |
-| `from_date` | str \| None | 시작 날짜 (ISO 8601, 예: `"2026-03-01"` 또는 `"2026-03-01T09:00:00"`) |
-| `to_date` | str \| None | 종료 날짜 (ISO 8601, 해당 날짜 포함) |
+필터 인자: `src/ante/audit/logger.py`의 `AuditLogger.query`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ```python
 # 조회 예시: 최근 7일간 봇 관련 감사 로그

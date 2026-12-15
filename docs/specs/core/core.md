@@ -26,14 +26,7 @@ canonical DB 경로이다. 기본값은 `<config_dir>/db/ante.db`이며, CWD 기
 
 ### 퍼블릭 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|----------|--------|------|
-| `connect` | — | None | DB 연결 초기화. writer + reader 두 연결 생성 |
-| `close` | — | None | 모든 연결 종료 |
-| `execute` | sql: str, params: tuple = () | None | INSERT/UPDATE/DELETE 실행 (writer 사용, 자동 커밋) |
-| `fetch_one` | sql: str, params: tuple = () | dict \| None | 단일 행 조회 (reader 사용). dict(컬럼명 → 값) 반환 |
-| `fetch_all` | sql: str, params: tuple = () | list[dict] | 다중 행 조회 (reader 사용) |
-| `execute_script` | sql: str | None | DDL 스크립트 실행 (테이블 생성 등, writer 사용). **트랜잭션 안에서 호출 금지** — schema/lifecycle 전용 |
+공개 메서드: `src/ante/core/database.py`의 `Database`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### SQLite PRAGMA 설정
 

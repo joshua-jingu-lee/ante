@@ -502,17 +502,7 @@ DRAINING 전이로 `draining`을 발화한다. teardown trigger 메커니즘의 
 소스: src/ante/ipc/server.py
 ```
 
-| 메서드 | 시그니처 | 설명 |
-|--------|---------|------|
-| `__init__` | `(self, socket_path: str, service_registry: ServiceRegistry, command_registry: CommandRegistry)` | 소켓 경로와 서비스/커맨드 레지스트리 |
-| `start` | `async (self) -> None` | 남은 소켓 파일에 접속해 응답이 있으면 기동 실패, 낡았으면 지운 뒤 `asyncio.start_unix_server`로 시작, state를 `RUNNING`으로 전환 |
-| `stop_accepting` | `async (self) -> None` | state를 `SHUTTING_DOWN`으로 전환한 뒤 새 연결 수락 중지, 소켓 파일 유지 |
-| `stop_dispatching` | `(self) -> None` | state를 `DRAINING`으로 전환하여 active connection의 추가 dispatch를 모두 거부 |
-| `drain_connections` | `async (self, timeout: float = 5.0) -> None` | active 연결 drain 대기, timeout 시 경고 후 진행 |
-| `unlink_socket` | `(self) -> None` | 자기가 바인드한 소켓 파일(장치·inode 일치)일 때만 삭제, state를 `STOPPED`로 전환 |
-| `stop` | `async (self) -> None` | 호환 facade: `stop_accepting()` → `stop_dispatching()` → `drain_connections()` → `unlink_socket()` |
-| `_handle_connection` | `async (self, reader, writer) -> None` | 커넥션별 요청 처리 |
-| `_dispatch` | `async (self, request: dict) -> dict` | lifecycle state/taxonomy 검사 → `CommandRegistry`에서 핸들러 조회 → 실행 → 결과 반환 |
+공개 메서드: `src/ante/ipc/server.py`의 `IPCServer`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### IPCClient
 
@@ -522,10 +512,7 @@ CLI 프로세스에서 서버의 Unix socket에 연결하여 커맨드를 전달
 소스: src/ante/ipc/client.py
 ```
 
-| 메서드 | 시그니처 | 설명 |
-|--------|---------|------|
-| `__init__` | `(self, socket_path: str, timeout: float = 30.0)` | 소켓 경로, 타임아웃 |
-| `send` | `async (self, command: str, args: dict, actor: str) -> dict` | 커맨드 전송 + 결과 수신. 소켓 미존재 시 `ServerNotRunningError` |
+공개 메서드: `src/ante/ipc/client.py`의 `IPCClient`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### CommandRegistry
 
@@ -535,10 +522,7 @@ CLI 프로세스에서 서버의 Unix socket에 연결하여 커맨드를 전달
 소스: src/ante/ipc/registry.py
 ```
 
-| 메서드 | 시그니처 | 설명 |
-|--------|---------|------|
-| `get` | `(self, command: str) -> CommandSpec \| None` | 커맨드에 대한 핸들러와 taxonomy 반환 |
-| `register` | `(self, command: str, handler: CommandHandler, *, is_mutating: bool, request_model: type[IPCRequest], required_services=None, audit_action=None, shutdown_behavior=None) -> None` | 커맨드 핸들러와 taxonomy, 요청 모델 등록. `request_model`은 필수다(없거나 `None`이면 `TypeError`) |
+공개 메서드: `src/ante/ipc/registry.py`의 `CommandRegistry`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 `CommandHandler` 시그니처와 `CommandSpec` 필드는 소스(`src/ante/ipc/registry.py`의 `CommandSpec`)가 정본이다.
 

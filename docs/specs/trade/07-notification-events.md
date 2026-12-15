@@ -143,8 +143,4 @@ DailyReportScheduler가 이벤트 발행 시 아래 산식으로 성과 필드�
 
 #### 퍼블릭 메서드
 
-| 메서드 | 파라미터 | 반환값 | 설명 |
-|--------|---------|--------|------|
-| `start` | — | `None` | 스케줄러 시작 |
-| `stop` | — | `None` | 스케줄러 중지 |
-| `run_once` | `target_date: date \| None` | `bool` | 수동 실행 (테스트/CLI용). True=알림 발행, False=거래 0건 스킵 |
+공개 메서드: `src/ante/trade/daily_report.py`의 `DailyReportScheduler`(시그니처와 설명은 소스의 독스트링이 정본이다).
