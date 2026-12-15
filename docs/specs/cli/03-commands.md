@@ -449,7 +449,7 @@ ante broker status --account <account_id>        # 증권사 연결 상태
 ante broker balance --account <account_id>       # 실제 증권사 잔고 조회
 ante broker positions --account <account_id>     # 실제 증권사 포지션 조회
 ante broker order-history --account <account_id> [--from <날짜>] [--to <날짜>]  # 주문/체결 이력 조회
-ante broker reconcile --account <account_id> [--fix]  # 시스템↔증권사 포지션 대사
+ante broker reconcile --account <account_id> [--fix]  # 시스템↔증권사 포지션 대사 (scope: broker:read, --fix 시 broker:admin 추가)
 ```
 
 모든 `broker` live 커맨드는 서버가 시작 시 생성한 BrokerAdapter를 통해 실행하는
@@ -638,7 +638,7 @@ ante config history <key>          # 설정 변경 이력 조회
 ante approval request --type <type> --title <title> [--body <text>] [--params <json>] [--reference-id <id>] [--expires-in 72h]  # 승인 요청 생성
 ante approval list [--status <상태>] [--type <유형>] [--db-path <경로>] [--format text|json]  # 승인 요청 목록
 ante approval info <approval_id> [--db-path <경로>] [--format text|json]  # 승인 요청 상세
-ante approval review <approval_id> --result pass|warn|fail [--detail <text>] [--db-path <경로>] [--format text|json]  # 승인 요청 리뷰
+ante approval review <approval_id> --result pass|warn|fail [--detail <text>] [--db-path <경로>] [--format text|json]  # 승인 요청 리뷰 (scope: approval:write)
 ante approval cancel <approval_id>          # 승인 요청 취소
 ante approval approve <approval_id>         # 승인 요청 승인
 ante approval reject <approval_id>          # 승인 요청 거부
@@ -733,10 +733,6 @@ ante member update-scopes <member_id> --scopes <comma-separated scopes>  # 멤�
 ante member reset-password --recovery-key <key> (--new-password-env ENV_NAME | --new-password-file PATH)  # 비밀번호 초기화 (공개 명령 allowlist — recovery key가 인증 수단)
 ante member regenerate-recovery-key (--password-env ENV_NAME | --password-file PATH)  # 복구 키 재발급 (공개 명령 allowlist — 현재 패스워드가 인증 수단)
 ```
-
-> #1542 (결정 SSOT) 기준의 CLI 표면 가드 master-only 정렬은 #1543 완료
-> (`require_master`가 `src/ante/cli/middleware.py`에 정의되고 member admin
-> mutation CLI에 적용).
 
 `member list/info`와 `member list-invalid-roles`는 오프라인 조회가 가능하다. 단,
 `member list-invalid-roles`는 `MemberService.initialize()`로 schema migration DDL을

@@ -35,7 +35,7 @@ ante approval info <id> [--db-path <path>] [--format json]
 
 ### `ante approval review <id>`
 
-참조자(시스템 모듈 또는 역할 Agent)가 검토 의견을 첨부할 때 사용.
+참조자(시스템 모듈 또는 역할 Agent)가 검토 의견을 첨부할 때 사용. `approval:write`를 요구한다.
 
 ```
 ante approval review <id> \

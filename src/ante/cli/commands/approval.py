@@ -205,7 +205,7 @@ def info(ctx: click.Context, id: str, db_path: str | None) -> CommandResult:
 @format_option
 @click.pass_context
 @require_auth
-@require_scope("approval:read")
+@require_scope("approval:write")
 def review(
     ctx: click.Context,
     id: str,

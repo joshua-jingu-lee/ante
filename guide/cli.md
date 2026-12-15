@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-15
+> 마지막 갱신: 2026-12-16
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -172,7 +172,7 @@ ante [OPTIONS] <command>
 | `ante approval request` | 결재 요청 생성. | `approval:write` | H·A |
 | `ante approval list` | 결재 목록 조회. | `approval:read` | H·A |
 | `ante approval info` | 결재 상세 조회. | `approval:read` | H·A |
-| `ante approval review` | 검토 의견 추가. | `approval:read` | H·A |
+| `ante approval review` | 검토 의견 추가. | `approval:write` | H·A |
 | `ante approval reopen` | 거절된 결재 재상신. | `approval:write` | H·A |
 | `ante approval audit-types` | ``ApprovalType`` enum 외 ``type`` 을 가진 legacy invalid row 식별. | `approval:read` | H·A |
 | `ante approval cancel-invalid` | legacy invalid-type approval row 의 administrative cancellation. | `approval:admin` | H·A |
@@ -623,7 +623,7 @@ ante approval info <ID> [OPTIONS]
 
 검토 의견 추가.
 
-- **필요 scope**: `approval:read`
+- **필요 scope**: `approval:write`
 - **토큰**: 🔑 Human(무제한) / Agent(scope 필요)
 
 ```bash
