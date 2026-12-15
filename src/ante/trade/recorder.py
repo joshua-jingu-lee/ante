@@ -11,7 +11,7 @@ from ante.account.errors import InvalidAccountIdError
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
-from ante.trade.models import TradeRecord, TradeStatus
+from ante.trade.models import TradeRecord, TradeStatus, TradeType
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -321,13 +321,14 @@ class TradeRecorder:
             """INSERT INTO trades
                (trade_id, bot_id, strategy_id, symbol, side, quantity, price,
                 status, order_type, reason, timestamp, account_id)
-               VALUES (?, ?, '', ?, 'adjustment', ?, 0.0, 'adjusted', '', ?,
-                       ?, ?)""",
+               VALUES (?, ?, '', ?, ?, ?, 0.0, ?, '', ?, ?, ?)""",
             (
                 str(uuid4()),
                 bot_id,
                 symbol,
+                TradeType.ADJUSTMENT.value,
                 abs(new_quantity - old_quantity),
+                TradeStatus.ADJUSTED.value,
                 reason,
                 timestamp,
                 account_id,
