@@ -118,7 +118,7 @@ src/ante/
 │   │   ├── broker.py                 # ante broker balance/positions/reconcile/status
 │   │   ├── config.py                 # ante config get/history/set
 │   │   ├── data.py                   # ante data list/schema/storage/validate
-│   │   ├── feed.py                   # ante feed — DataFeed CLI 커맨드 (init/status/inject/config)
+│   │   ├── feed.py                   # ante feed — DataFeed CLI 커맨드 (init/status/inject/config/run/start)
 │   │   ├── init.py                   # ante init — 비대화형 최소 초기 설정 (master + 테스트 계좌)
 │   │   ├── instrument.py             # ante instrument list/search/sync/import (--listed-only)
 │   │   ├── ipc_helpers.py
@@ -210,12 +210,12 @@ src/ante/
 │   │   └── result.py                 # ValidationResult, CollectionResult — 수집 결과 모델
 │   ├── pipeline/
 │   │   ├── __init__.py
-│   │   ├── backfill_runner.py
+│   │   ├── backfill_runner.py        # BackfillRunner — backfill 모드 ETL (체크포인트 기반 날짜별 수집)
 │   │   ├── checkpoint.py             # Checkpoint — 체크포인트 저장 및 복원
-│   │   ├── daily_runner.py
-│   │   ├── dart_collector.py
-│   │   ├── data_go_kr_collector.py
-│   │   ├── indicator_calculator.py
+│   │   ├── daily_runner.py           # DailyRunner — daily 모드 ETL (전일 1일치 수집)
+│   │   ├── dart_collector.py         # DARTCollector — DART 재무제표 분기별 수집 (corp_code 매핑)
+│   │   ├── data_go_kr_collector.py   # DataGoKrCollector — data.go.kr 일별 수집, 정규화, 검증, 저장
+│   │   ├── indicator_calculator.py   # IndicatorCalculator — PER/PBR/EPS/BPS/ROE/부채비율 파생 지표 계산
 │   │   ├── orchestrator.py           # FeedOrchestrator — backfill/daily ETL 파이프라인 오케스트레이션
 │   │   └── scheduler.py              # 날짜 범위 생성 (backfill vs daily 모드)
 │   ├── report/
@@ -230,8 +230,8 @@ src/ante/
 │   │   ├── __init__.py
 │   │   └── validate.py               # 4계층 데이터 검증 (transport/syntax/schema/business)
 │   ├── __init__.py
-│   ├── cli_output.py
-│   ├── cli_scheduler.py
+│   ├── cli_output.py                 # backfill/daily 수집 결과의 CLI 출력 (text/json)
+│   ├── cli_scheduler.py              # ante feed start — daily_at/backfill_at 시각에 수집하는 상주 스케줄러 (SIGTERM/SIGINT 종료)
 │   ├── config.py                     # FeedConfig — DataFeed 설정 관리 (API 키, 경로 등)
 │   └── injector.py                   # FeedInjector — CSV 파일에서 데이터 수동 주입
 ├── gateway/
