@@ -67,7 +67,11 @@ class AuditLogger:
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """감사 로그 조회. 최신순."""
+        """감사 로그 조회. 최신순(id 내림차순)이고 limit은 200으로 자른다.
+
+        필터는 값이 있을 때만 건다 — member_id는 완전 일치, action은 접두사(LIKE),
+        from_date는 이상, to_date는 이하(10자 날짜면 그날 `T23:59:59`까지).
+        """
         conditions: list[str] = []
         params: list[str | int] = []
 
@@ -101,7 +105,7 @@ class AuditLogger:
         from_date: str | None = None,
         to_date: str | None = None,
     ) -> int:
-        """감사 로그 건수 조회."""
+        """감사 로그 건수 조회. 필터는 `query`와 같다."""
         conditions: list[str] = []
         params: list[str] = []
 
