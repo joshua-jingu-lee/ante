@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from ante.member.models import MemberRole, MemberType
 from ante.member.scopes import SCOPE_VOCABULARY
 
 SPEC_DOC_PATH = (
@@ -154,3 +155,42 @@ class TestScopeDrift:
         """
         spec_scopes = _parse_spec_matrix()
         assert SCOPE_VOCABULARY - _INTENTIONAL_EXTRAS == spec_scopes
+
+
+def _parse_spec_table_columns(header_prefix: str, width: int) -> list[list[str]]:
+    """``header_prefix`` 로 시작하는 표의 행마다 앞 ``width`` 칸의 백틱 값을 모은다."""
+    lines = SPEC_DOC_PATH.read_text(encoding="utf-8").splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.startswith(header_prefix)), None
+    )
+    assert header_idx is not None, (
+        f"spec doc 에서 표 헤더 {header_prefix!r} 를 찾지 못했습니다: {SPEC_DOC_PATH}"
+    )
+    rows: list[list[str]] = []
+    for line in lines[header_idx + 2 :]:
+        if not line.strip().startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        values: list[str] = []
+        for cell in cells[:width]:
+            m = re.fullmatch(r"`([a-z_]+)`", cell)
+            if not m:
+                pytest.fail(f"표 {header_prefix!r} 의 행 파싱 실패: {line!r}")
+            values.append(m.group(1))
+        rows.append(values)
+    assert rows, f"표 {header_prefix!r} 에 행이 없습니다."
+    return rows
+
+
+class TestMemberTableDrift:
+    def test_member_type_role_table_matches_enums(self) -> None:
+        """멤버 타입과 역할 표의 값 집합이 ``MemberType``·``MemberRole`` 과 같다."""
+        rows = _parse_spec_table_columns("| 타입 | 역할 |", 2)
+        assert {row[0] for row in rows} == {t.value for t in MemberType}
+        assert {row[1] for row in rows} == {r.value for r in MemberRole}
+
+    def test_scope_level_table_matches_vocabulary_suffixes(self) -> None:
+        """권한 수준 표의 수준 열이 ``SCOPE_VOCABULARY`` 의 접미사 집합과 같다."""
+        rows = _parse_spec_table_columns("| 수준 |", 1)
+        suffixes = {scope.split(":", 1)[1] for scope in SCOPE_VOCABULARY}
+        assert {row[0] for row in rows} == suffixes

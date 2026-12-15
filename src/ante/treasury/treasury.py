@@ -1846,7 +1846,16 @@ class Treasury:
         return list(self._budgets.values())
 
     def get_summary(self) -> dict[str, Any]:
-        """자금 현황 요약."""
+        """자금 현황 요약. 키는 반환 dict가 정본이다.
+
+        ``account_balance``는 ``account_balance`` 프로퍼티와 같은 값이다.
+        ``purchasable_amount``는 실전 동기화가 ``BrokerAdapter.get_buyable``의
+        ``order_buyable_amount``(대표 종목의 시장가 조회)로 채운다.
+        ``total_available``은 봇 예산의 ``available``의 합이고,
+        ``budget_exceeds_purchasable``은 ``purchasable_amount``가 0보다 크고
+        ``total_available``이 그보다 클 때 True다. ``ante_purchase_amount``·
+        ``ante_eval_amount``는 전체에서 ``external_*``을 뺀 값이다.
+        """
         total_allocated = sum(b.allocated for b in self._budgets.values())
         total_reserved = sum(b.reserved for b in self._budgets.values())
 

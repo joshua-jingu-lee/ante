@@ -4,7 +4,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-12-04
+> 마지막 갱신: 2026-12-15
 
 - 테이블: **25**개
 - 인덱스: **33**개
@@ -435,7 +435,7 @@ CREATE TABLE IF NOT EXISTS order_tracker (
     terminal_at         TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_order_tracker_broker
+CREATE UNIQUE INDEX IF NOT EXISTS idx_order_tracker_broker
     ON order_tracker(account_id, broker_order_id, submitted_date);
 CREATE INDEX IF NOT EXISTS idx_order_tracker_open
     ON order_tracker(account_id, status);

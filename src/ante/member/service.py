@@ -809,6 +809,7 @@ class MemberService:
         """권한 범위 변경.
 
         ``updated_by``는 master 권한 caller여야 한다. 빈 caller도 거부한다.
+        ``scopes``는 기존 목록을 통째로 바꾸므로 빈 목록은 모든 scope를 지운다.
 
         ``scopes`` 의 각 원소는 ``SCOPE_VOCABULARY`` 에 등록된 문자열이어야
         한다. 위반 시 ``InvalidScopeError`` 를 raise 한다. CLI 직접
