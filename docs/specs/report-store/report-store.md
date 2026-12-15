@@ -36,7 +36,7 @@ AI Agent가 전략 백테스트 후 리포트를 제출하면 시스템에 축�
 
 키: `src/ante/backtest/result.py`의 `BacktestResult.to_dict`(설명은 소스의 독스트링이 정본이다).
 
-> `config`와 `datasets`는 BacktestResult 실행 설정 포함 스펙 반영 후 추가된다. 기존 리포트에는 해당 키가 없을 수 있으며, 소비자는 `.get()` 또는 optional 처리가 필요하다.
+> `config`·`datasets`가 없는 리포트가 저장되어 있을 수 있으며, 소비자는 `.get()` 또는 optional 처리가 필요하다.
 
 ### ReportDraftGenerator — 백테스트 초안 자동 생성
 

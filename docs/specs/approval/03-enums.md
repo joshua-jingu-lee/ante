@@ -6,7 +6,7 @@
 
 ### ApprovalStatus (StrEnum)
 
-값과 전이: `src/ante/approval/models.py`의 `ApprovalStatus`·`APPROVAL_STATUS_TRANSITIONS`(소스가 정본이다). 거절 사유는 `reject_reason`에 남고, 재상신(`reopen`)은 요청자 본인만 한다(`_check_reopen`).
+값과 전이: `src/ante/approval/models.py`의 `ApprovalStatus`·`APPROVAL_STATUS_TRANSITIONS`(소스가 정본이다). 거절 사유는 거절 상태 동안 `reject_reason`에 남고, 재상신(`reopen`)은 요청자 본인만 한다(`_check_reopen`).
 
 ### ApprovalType (StrEnum)
 
