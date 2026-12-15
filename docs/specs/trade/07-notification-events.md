@@ -97,16 +97,7 @@ Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한�
 
 #### DailyReportEvent 필드
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `account_id` | `str` | 대상 계좌 ID |
-| `report_date` | `str` | 대상 날짜 (YYYY-MM-DD, KST 기준) |
-| `trade_count` | `int` | 당일 체결 거래 건수 |
-| `has_trades` | `bool` | 거래 존재 여부 (`trade_count > 0`) |
-| `daily_pnl` | `float` | 당일 손익 (시세 변동분만, 순매수금액 제거) |
-| `daily_return` | `float` | 당일 수익률 (`daily_pnl / 전일 ante_eval_amount`) |
-| `net_trade_amount` | `float` | 당일 순매수금액 (`Σ매수체결 - Σ매도체결`) |
-| `unrealized_pnl` | `float` | 미실현 손익 (`ante_eval_amount - ante_purchase_amount`) |
+필드: [`DailyReportEvent`](../../architecture/generated/event-catalog.md#dailyreportevent) (코드에서 생성된다). `trade_count`는 그 날의 체결(`FILLED`) 거래 건수다.
 
 > **산출 주체는 DailyReportScheduler(Trade 모듈)이다.**
 > Treasury는 이 이벤트를 구독하여 성과 필드를 별도 계산 없이 그대로 `treasury_daily_snapshots`에 저장한다.

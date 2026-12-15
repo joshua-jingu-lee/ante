@@ -1,7 +1,7 @@
 """주문 생애주기 이벤트 ``exchange`` 전파 불변식 락 (#2487).
 
-`docs/specs/eventbus/eventbus.md` 는 주문 생애주기 이벤트 페이로드가
-``exchange`` 를 나른다고 정의한다. 그런데 생산자가 그 필드를 설정하지 않으면
+`docs/architecture/generated/event-catalog.md` 는 주문 생애주기 이벤트 페이로드가
+``exchange`` 를 나른다고 적는다. 그런데 생산자가 그 필드를 설정하지 않으면
 ``events.py`` 의 기본값 ``"KRX"`` 로 조용히 떨어지고, 그 값이
 ``trades.exchange`` / ``position_history.exchange`` 에 **영속 기록**된다.
 읽는 코드가 아직 없어 사용자에게 보이지 않으므로 런타임 테스트로는 잡히지
@@ -27,7 +27,7 @@
   ``exchange=self.exchange`` 로 재구성하므로 결함이 아니다.
 * ``exchange`` 필드가 **없는** 이벤트(``OrderCancelEvent`` /
   ``OrderModifyEvent`` / ``OrderModifyRejectedEvent`` /
-  ``OrderCancelFailedEvent``)는 스펙(``eventbus.md``)이 그렇게 정의했으므로
+  ``OrderCancelFailedEvent``)는 이벤트 카탈로그가 그렇게 적으므로
   대상이 아니다. 규칙이 자동으로 배제한다.
 
 **``**`` 언패킹 면제 규칙 (고정)**: AST 는 ``OrderFilledEvent(**payload)`` 에서
