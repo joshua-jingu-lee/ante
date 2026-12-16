@@ -26,7 +26,9 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 
 슬라이딩 윈도우 방식. `asyncio.Lock`으로 복수 봇의 동시 요청을 직렬화한다. 계좌마다 독립 인스턴스를 두되 설정은 모든 계좌에 같다(`rate_config`, 서버는 기본값을 쓴다). 캐시에 맞은 조회는 한도를 쓰지 않는다. 게이트웨이를 거치지 않는 호출(자금 동기화·체결 폴링·대사·자동 복구·종목 동기화·IPC `broker.*`·데몬 없이 도는 CLI의 직접 연결 등)은 어댑터의 한도만 지난다.
 
-공개 메서드: `src/ante/gateway/rate_limiter.py`의 `RateLimitConfig`·`RateLimiter`(시그니처와 설명은 소스의 독스트링이 정본이다).
+필드: `src/ante/gateway/rate_limiter.py`의 `RateLimitConfig`(소스가 정본이다).
+
+공개 메서드: `src/ante/gateway/rate_limiter.py`의 `RateLimiter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **계좌별 Rate Limiter 조회**:
 
@@ -70,9 +72,9 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 공개 메서드: `src/ante/gateway/cache.py`의 `ResponseCache`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **근거 — 복수 봇 동일 종목 모니터링 시나리오**:
-- 봇A와 봇B가 같은 종목 시세를 요청 → 캐시 TTL(5초) 내 1회만 API 호출
+- 봇A와 봇B가 같은 종목 시세를 요청 → 캐시 TTL 안에서는 한 번만 API 호출
 - 주문/체결은 캐싱하지 않음 (항상 최신 상태 필요)
-- 잔고/포지션은 30초 캐싱 — 체결 이벤트 수신 시 해당 account_id 범위 내 `invalidate()` 호출
+- 잔고/포지션도 TTL 동안 캐싱 — 체결 이벤트 수신 시 해당 account_id 범위 내 `invalidate()` 호출
 - 계좌별 네임스페이스로 서로 다른 계좌의 시세·잔고 캐시가 충돌하지 않음
 
 ### APIGateway — 통합 게이트웨이 클래스
