@@ -9,15 +9,7 @@ account-scoped 데이터/이벤트/명령은 모두 본 문서가 정의한 형�
 
 ## 형식
 
-| 항목 | 값 |
-|---|---|
-| 정규식 | ``^[a-zA-Z0-9\-]{3,30}$`` |
-| 길이 | 3 ~ 30자 |
-| 허용 문자 | 영문 대소문자, 숫자, 하이픈 |
-| 인코딩 | UTF-8 ASCII subset |
-| 대소문자 구분 | 구분함 (``"Account"``와 ``"account"``는 별개 ID) |
-
-소스 of truth: ``ante.core.account_id.ACCOUNT_ID_PATTERN`` (``ante.account.scoping``이 재수출한다).
+값: `src/ante/core/account_id.py`의 `ACCOUNT_ID_PATTERN`(소스가 정본이다). ``ante.account.scoping``이 재수출한다. 계좌 ID는 대소문자를 구분한다(``"Account"``와 ``"account"``는 별개 ID다).
 
 ## Runtime invalid (어떤 시점에도 거부)
 
@@ -388,11 +380,7 @@ from ante.account.scoping import (
 )
 ```
 
-| 함수 | 사용 시점 | 거부 대상 | 예외 |
-|---|---|---|---|
-| ``is_invalid_account_id`` | runtime branch (boolean check만 필요할 때) | ``None``/``""``/``"default"``/패턴 위반 | — (bool 반환) |
-| ``require_account_id`` | account-scoped 명령/이벤트/캐시 진입점 | 위와 동일 | :class:`InvalidAccountIdError` |
-| ``validate_new_account_id`` | 신규 Account 생성 (cold-path) | 위 + ``"test"`` | :class:`InvalidAccountIdError` |
+공개 함수: `src/ante/core/account_id.py`의 `is_invalid_account_id`·`require_account_id`·`validate_new_account_id`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### 메시지 형식 보존
 
@@ -408,11 +396,7 @@ account_id 형식이 올바르지 않습니다: '<value>'. 영문, 숫자, 하�
 
 ## 사용처 (1.0)
 
-| 호출 위치 | 함수 | 비고 |
-|---|---|---|
-| ``AccountService.create`` (public) | ``validate_new_account_id`` | 우회 수단 없음. seed 예약어 ``"test"`` 도 무조건 거부 (#1216 P2) |
-| ``AccountService._create_seed_account`` (private) | ``require_account_id`` + ``(broker_type, default_account_id)`` pair 가드 | ``create_default_test_account`` 만의 호출 경로 |
-| ``AccountService.create_default_test_account`` | (private helper 호출) | seed account_id ``"test"`` 직접 사용 |
+호출 위치: `src/ante/account/service.py`의 `AccountService.create`·`_create_seed_account`·`create_default_test_account`(소스가 정본이다).
 
 ### #1217 후속 SPLIT 분담
 

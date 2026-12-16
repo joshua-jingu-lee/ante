@@ -61,12 +61,7 @@ BaseNormalizer ABC를 기반으로 소스별 서브클래스를 구현하고, Da
 > data.go.kr 데이터(시가총액, 상장주식수)와 DART 데이터(순이익, 자본총계 등)를 결합하는
 > 파생 지표 계산(EPS, BPS, PER, PBR, ROE, 부채비율)은 DataFeed orchestrator에서 수행한다.
 
-**Normalizer 레지스트리**:
-
-| 함수 | 파라미터 | 반환값 | 설명 |
-|------|----------|--------|------|
-| `get_normalizer` | source: str | BaseNormalizer | 소스명으로 Normalizer 인스턴스 조회. 미등록 시 `DefaultNormalizer` |
-| `register_normalizer` | source: str, cls: type[BaseNormalizer] | None | 커스텀 Normalizer를 레지스트리에 등록 |
+**Normalizer 레지스트리**: `src/ante/data/normalizer.py`의 `get_normalizer`·`register_normalizer`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 기본 등록: `kis` → KISNormalizer, `yahoo` → YahooNormalizer, `default`/`external` → DefaultNormalizer, `data_go_kr` → DataGoKrNormalizer.
 DARTNormalizer는 BaseNormalizer(OHLCV)와 다른 스키마를 출력하므로 별도 레지스트리에 등록.
@@ -237,30 +232,19 @@ checkpoint JSON/secrets 저장이 이미 적용하고 있던 write-then-rename �
 
 오래된 데이터를 삭제하여 용량을 관리한다.
 
-> 아래 보존 정책 표의 OHLCV timeframe 키(`1m`/`5m`/`15m`/`1h`/`1d`)는 [core.md
+> 보존 기간의 OHLCV timeframe 키(`1m`/`5m`/`15m`/`1h`/`1d`)는 [core.md
 > `## Canonical Symbol/Timeframe Vocabulary`](../core/core.md#canonical-symboltimeframe-vocabulary)
 > canonical OHLCV timeframe set에서 **파생**되며(보존 기간 값만 retention 정책 고유,
-> 코드 상수 단일화는 #1613 파생), `fundamental` 행은 timeframe이 아니라 **data_type
-> (축 C) retention 키**다. 따라서 표 헤더 `Timeframe`은 OHLCV bar timeframe 한정
-> 명칭이며 이 표의 키는 OHLCV timeframe + `fundamental` data_type 혼합 retention
-> 키다. 보존 기간 수치·행·코드 범위·#1614·후보 D는 본 pointer로 변경되지 않는다.
+> 코드 상수 단일화는 #1613 파생), `fundamental` 키는 timeframe이 아니라 **data_type
+> (축 C) retention 키**다.
 
-**1.0 기본 보존 기간**:
-
-| Timeframe | 보존 기간 |
-|-----------|----------|
-| 1m | 365일 (1년) |
-| 5m | 365일 (1년) |
-| 15m | 365일 (1년) |
-| 1h | 365일 (1년) |
-| 1d | 3,650일 (10년) |
-| fundamental | 무기한 (삭제 안 함) |
+**1.0 기본 보존 기간**: `src/ante/data/retention.py`의 `RetentionPolicy.DEFAULT_RETENTION`(소스가 정본이다).
 
 `flow`와 `event` 보존 정책은 1.0 계약에 포함하지 않는다. `flow`는 pykrx Phase 2에서
 수급 데이터 수집을 도입할 때 수집 범위, 파티션 구조, 보존 기간을 함께 확정한다.
 `event`는 후속 데이터 확장 단계에서 별도 계약으로 정의한다.
 
-> DataFeed 소유 데이터(1d, fundamental)의 보존 정책도 이 테이블에서 통합 관리한다.
+> DataFeed 소유 데이터(1d, fundamental)의 보존 정책도 `DEFAULT_RETENTION`에서 통합 관리한다.
 > RetentionPolicy는 소유자와 무관하게 `data_type`과 `timeframe` 기준으로 적용된다.
 
 공개 메서드: `src/ante/data/retention.py`의 `RetentionPolicy`(시그니처와 설명은 소스의 독스트링이 정본이다).
