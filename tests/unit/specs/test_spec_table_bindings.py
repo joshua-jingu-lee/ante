@@ -8,16 +8,24 @@
 - 검증 등급(``approval/08``): ``ValidationResult.grade`` 는 ``str`` 이라 견줄 코드의
   값의 집합이 없다.
 - 각 표의 설명·처리·뜻의 열: 계약의 서술이라 값으로 묶지 않는다.
-- 봇의 구독의 표의 「전략 콜백」 열: ``Bot.on_order_update`` 의 분기를 불러야 잰다.
+- 봇의 구독의 표의 「전략 콜백」 열 가운데 ``on_order_update()`` 밖의 칸: 봇의 다른
+  핸들러가 부르는 전략의 메서드라 이 파일이 부르지 않는다.
+- 규칙 카탈로그의 「핵심 파라미터」 열의 기본값이 적히지 않은 키: 견줄 표의 값이 없다
+  (코드의 기본값이 수가 아닌 것도 여기에 든다).
+- 결재 유형의 두 벌의 표(``approval/03`` 과 ``approval/05``): 유형의 값과 등록된
+  실행기는 같은 측정으로 둘 다 묶고, 두 벌의 「승인 시 실행 내용」은 묶지 않는다.
 
 구독의 표는 기록용 버스(``_RecordingBus``)로 실제 배선 메서드를 불러 잰다. 봇 관리자는
 ``main.py`` 가 넘기는 값으로 만든다 — 운영의 배선이 바뀌면 이 테스트와 봇의 구독의 표를
 함께 고친다. ``WIRINGS`` 는 ``src/ante`` 의 ``subscribe`` 호출 전부의 목록이다.
+``PRIORITY_ORDERS`` 는 같은 이벤트의 구독자 사이의 차례를 표가 아니라 선언 안에 적는다
+(값은 각 ``subscribe`` 호출이 정본이다).
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import functools
 import importlib.util
 import inspect
@@ -30,7 +38,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -38,7 +46,9 @@ from ante.account.models import TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.account.readiness import ALL_FLAGS, ReadinessFlag, is_flag_exempt
 from ante.approval.models import ApprovalType
+from ante.bot.bot import Bot
 from ante.bot.manager import BotManager
+from ante.bot.providers.virtual import VirtualExecutor
 from ante.bot.signal_channel import SignalChannel
 from ante.broker import error_codes
 from ante.broker.registry import BROKER_REGISTRY
@@ -49,8 +59,10 @@ from ante.eventbus.events import Event
 from ante.feed.pipeline import dart_collector
 from ante.feed.sources import dart
 from ante.gateway.gateway import APIGateway
+from ante.gateway.stream_integration import StreamIntegration
+from ante.main import _subscribe_order_tracker
 from ante.rule.base import RuleAction, RuleResult
-from ante.rule.engine import RuleEngine
+from ante.rule.engine import RULE_REGISTRY, RuleEngine
 from ante.strategy.base import StrategyMeta
 from ante.strategy.registry import StrategyStatus
 from ante.trade.models import TradeType
@@ -354,14 +366,190 @@ def _kis_egw_row(row: Row) -> Iterable[Hashable]:
     return [(_plain(row["msg_cd"]), cls, row["한글 메시지"].strip())]
 
 
+def _approval_type_names() -> set[Hashable]:
+    return {m.name for m in ApprovalType}
+
+
+def _approval_executor_names() -> set[Hashable]:
+    """``build_executors`` 가 돌려주는 키(유형의 값) → 유형의 이름."""
+    return {
+        ApprovalType(k).name if k in set(ApprovalType) else f"<유형이 아닌 키 {k}>"
+        for k in _returned_dict_keys("approval/handlers.py", "build_executors")
+    }
+
+
+def _approval_value_name(cell: str) -> str:
+    value = _plain(cell)
+    return ApprovalType(value).name if value in set(ApprovalType) else f"<{value}>"
+
+
+_RULE_CATALOG = "rule-engine/06-rule-catalog.md"
+_RULE_CATALOG_SECTION = "# 구체적 룰 목록"
+_RULE_CATALOG_HEADER = ("룰 이름", "계층", "설명", "핵심 파라미터", "시나리오 예시")
+_RULE_TIERS = {"ante.rule.global_rules": "계좌", "ante.rule.strategy_rules": "전략별"}
+
+
+def _rule_tiers() -> set[Hashable]:
+    return {
+        (cls.__name__, _RULE_TIERS.get(cls.__module__, f"<모듈 {cls.__module__}>"))
+        for cls in RULE_REGISTRY.values()
+    }
+
+
+def _catalog_default_row(row: Row) -> Iterable[Hashable]:
+    """``\\`key\\` (기본 5%)`` → ``(룰, key, Decimal("0.05"))`` (``%`` 없으면 수)."""
+    out: list[Hashable] = []
+    for key, number, percent in re.findall(
+        r"`(\w+)` \(기본 ([0-9.]+)(%?)\)", row["핵심 파라미터"]
+    ):
+        value = Decimal(number) / 100 if percent else Decimal(number)
+        out.append((_plain(row["룰 이름"]), key, value))
+    return out
+
+
+def _catalog_default_keys() -> set[tuple[str, str]]:
+    rows = _find_table(
+        _RULE_CATALOG, _RULE_CATALOG_SECTION, _RULE_CATALOG_HEADER, label=None
+    )
+    return {(v[0], v[1]) for row in rows for v in _catalog_default_row(row)}  # type: ignore[index]
+
+
+def _config_default_reads() -> set[Hashable]:
+    """룰 클래스 안의 ``self.config.get("키", 기본값)`` → ``(룰, 키, 기본값)``.
+
+    키마다 읽기가 정확히 하나이고 기본값이 수의 상수일 때만 그 값이다. 아니면
+    읽기의 수나 식을 적은 글자가 값이 되어 표의 값과 같지 않다.
+    """
+    out: set[Hashable] = set()
+    for cls in RULE_REGISTRY.values():
+        tree = ast.parse(inspect.getsource(sys.modules[cls.__module__]))
+        node = next(
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.ClassDef) and n.name == cls.__name__
+        )
+        reads: dict[str, list[ast.expr | None]] = {}
+        for call in ast.walk(node):
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "get"
+                and ast.unparse(call.func.value) == "self.config"
+                and call.args
+                and isinstance(call.args[0], ast.Constant)
+                and isinstance(call.args[0].value, str)
+            ):
+                default = call.args[1] if len(call.args) > 1 else None
+                reads.setdefault(call.args[0].value, []).append(default)
+        for key, defaults in reads.items():
+            value: object
+            if len(defaults) != 1:
+                value = f"<읽기 {len(defaults)}개>"
+            elif (
+                isinstance(defaults[0], ast.Constant)
+                and isinstance(defaults[0].value, int | float)
+                and not isinstance(defaults[0].value, bool)
+            ):
+                value = Decimal(repr(defaults[0].value))
+            else:
+                shown = "없음" if defaults[0] is None else ast.unparse(defaults[0])
+                value = f"<상수 아님 {shown}>"
+            out.add((cls.__name__, key, value))
+    return out
+
+
+_AUDIT_PLACEHOLDER = re.compile(r"\{[^}]*\}")
+
+
+def _resource_shape(node: ast.expr) -> str:
+    """``f"bot:{bot.bot_id}"`` → ``bot:{}`` (상수 문자열은 그대로)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            str(v.value) if isinstance(v, ast.Constant) else "{}" for v in node.values
+        )
+    return f"<꼴이 아닌 식 {ast.unparse(node)}>"
+
+
+def _audit_targets() -> set[Hashable]:
+    """감사가 남기는 ``(action, resource 의 꼴)``.
+
+    등록의 ``audit_action`` 과 그 핸들러가 돌려주는 사전의 ``resource``, 그리고
+    ``registry.py`` 와 ``rule/config_update.py`` 의 ``audit_logger.log`` 의 상수
+    ``action`` 과 ``resource`` (``action`` 이 변수인 호출은 건너뛴다).
+    """
+    tree = ast.parse((_SRC / "ipc/registry.py").read_text(encoding="utf-8"))
+    funcs = {
+        n.name: n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    out: set[Hashable] = set()
+    for call in ast.walk(tree):
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "register"
+        ):
+            continue
+        kw = {k.arg: k.value for k in call.keywords}
+        action = kw.get("audit_action")
+        if action is None:
+            continue
+        assert isinstance(action, ast.Constant), ast.unparse(action)
+        handler = call.args[1]
+        assert isinstance(handler, ast.Name) and handler.id in funcs, (
+            f"{action.value!r}: 핸들러를 registry.py 에서 찾지 못했다"
+        )
+        shapes = {
+            _resource_shape(v)
+            for d in ast.walk(funcs[handler.id])
+            if isinstance(d, ast.Dict)
+            for k, v in zip(d.keys, d.values, strict=True)
+            if isinstance(k, ast.Constant) and k.value == "resource"
+        }
+        out |= {(action.value, s) for s in shapes or {"<resource 없음>"}}
+    for path in ("ipc/registry.py", "rule/config_update.py"):
+        module = ast.parse((_SRC / path).read_text(encoding="utf-8"))
+        for call in ast.walk(module):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "log"
+                and ast.unparse(call.func.value).endswith("audit_logger")
+            ):
+                continue
+            kw = {k.arg: k.value for k in call.keywords}
+            if not isinstance(kw.get("action"), ast.Constant):
+                continue
+            resource = kw.get("resource")
+            out.add(
+                (
+                    kw["action"].value,  # type: ignore[attr-defined]
+                    "<resource 없음>"
+                    if resource is None
+                    else _resource_shape(resource),
+                )
+            )
+    return out
+
+
+def _audit_row(row: Row) -> Iterable[Hashable]:
+    return [
+        (_plain(row["action"]), _AUDIT_PLACEHOLDER.sub("{}", _plain(row["resource"])))
+    ]
+
+
 # ── 구독과 발행: 기록용 버스 ─────────────────────────────
 
 
 class _RecordingBus:
-    """``subscribe`` 의 호출을 ``(이벤트 이름, 우선순위)`` 로 기록하는 가짜 버스."""
+    """``subscribe`` 를 ``(이벤트 이름, 우선순위)`` 와 핸들러로 기록하는 가짜 버스."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, int]] = []
+        self.handlers: list[tuple[type, Callable[..., object]]] = []
 
     def subscribe(
         self, event_type: type, handler: Callable[..., object], priority: int = 0
@@ -370,6 +558,7 @@ class _RecordingBus:
             f"{event_type.__name__} 의 핸들러가 호출 가능하지 않다"
         )
         self.calls.append((event_type.__name__, priority))
+        self.handlers.append((event_type, handler))
 
 
 def _names(bus: _RecordingBus) -> set[Hashable]:
@@ -401,8 +590,8 @@ def _main_bot_manager_supervised() -> object:
     return inspect.signature(BotManager.__init__).parameters["supervised"].default
 
 
-def _bot_subscriptions() -> set[Hashable]:
-    """운영의 값으로 만든 관리자의 구독과 봇마다의 구독."""
+def _bot_bus() -> tuple[_RecordingBus, Bot]:
+    """운영의 값으로 만든 관리자의 구독과 생성자를 건너뛴 봇 하나의 구독."""
     bus = _RecordingBus()
     manager = BotManager(
         eventbus=bus,  # type: ignore[arg-type]
@@ -410,33 +599,91 @@ def _bot_subscriptions() -> set[Hashable]:
         supervised=_main_bot_manager_supervised(),  # type: ignore[arg-type]
     )
     manager._subscribe_events()
-    fake_bot = SimpleNamespace(
-        on_order_filled=lambda e: None,
-        on_external_signal=lambda e: None,
-        on_order_update=lambda e: None,
-    )
-    manager._register_bot_events(fake_bot)  # type: ignore[arg-type]
-    return _names(bus)
+    bot = object.__new__(Bot)
+    bot.bot_id = "spec-3645"
+    manager._register_bot_events(bot)
+    return bus, bot
+
+
+def _bot_subscriptions() -> set[Hashable]:
+    return _names(_bot_bus()[0])
+
+
+def _order_update_samples() -> set[tuple[str, str, frozenset[str]]]:
+    """봇의 ``on_order_update`` 에 잇는 이벤트마다 불러 ``(status, 이벤트, 키)``."""
+    bus, bot = _bot_bus()
+    updates: list[dict[str, object]] = []
+
+    async def record(update: dict[str, object]) -> None:
+        updates.append(update)
+
+    bot.strategy = SimpleNamespace(on_order_update=record)  # type: ignore[assignment]
+    chosen = [t for t, h in bus.handlers if h == bot.on_order_update]
+    assert chosen, "봇의 on_order_update 에 잇는 이벤트가 하나도 없다"
+
+    async def run() -> set[tuple[str, str, frozenset[str]]]:
+        out: set[tuple[str, str, frozenset[str]]] = set()
+        for event_type in chosen:
+            before = len(updates)
+            await bot.on_order_update(
+                event_type(account_id="spec-3645", bot_id=bot.bot_id)
+            )
+            assert len(updates) == before + 1, (
+                f"{event_type.__name__} 가 전략에 통보를 하나 넘기지 않았다"
+            )
+            update = updates[-1]
+            out.add((str(update["status"]), event_type.__name__, frozenset(update)))
+        return out
+
+    return asyncio.run(run())
+
+
+def _order_update_rows(row: Row) -> Iterable[Hashable]:
+    return [
+        (
+            _plain(row["`status`"]),
+            _plain(row["변환 원본 이벤트"]),
+            frozenset(_ticked(row["필수 키"])),
+        )
+    ]
+
+
+def _bot_callback_row(row: Row) -> Iterable[Hashable]:
+    match = re.search(r'status="([^"]+)"', row["전략 콜백"])
+    assert match, f"전략 콜백 칸에 status 가 없다: {row['전략 콜백']!r}"
+    return [(_plain(row["이벤트"]), match.group(1))]
+
+
+def _trade_bus() -> _RecordingBus:
+    bus = _RecordingBus()
+    TradeRecorder(db=MagicMock(), position_history=MagicMock()).subscribe(bus)  # type: ignore[arg-type]
+    return bus
 
 
 def _trade_subscriptions() -> set[Hashable]:
+    return _names(_trade_bus())
+
+
+def _treasury_bus() -> _RecordingBus:
     bus = _RecordingBus()
-    TradeRecorder(db=MagicMock(), position_history=MagicMock()).subscribe(bus)  # type: ignore[arg-type]
-    return _names(bus)
+    Treasury(MagicMock(), bus, account_id="spec-3625")._subscribe_events()  # type: ignore[arg-type]
+    return bus
 
 
 def _treasury_subscriptions() -> set[Hashable]:
-    bus = _RecordingBus()
-    Treasury(MagicMock(), bus, account_id="spec-3625")._subscribe_events()  # type: ignore[arg-type]
-    return _with_priority(bus)
+    return _with_priority(_treasury_bus())
 
 
-def _gateway_subscriptions() -> set[Hashable]:
+def _gateway_bus() -> _RecordingBus:
     bus = _RecordingBus()
     gateway = object.__new__(APIGateway)
     gateway._eventbus = bus  # type: ignore[assignment]
     gateway._subscribe_events()
-    return _names(bus)
+    return bus
+
+
+def _gateway_subscriptions() -> set[Hashable]:
+    return _names(_gateway_bus())
 
 
 def _signal_channel_bus() -> _RecordingBus:
@@ -447,10 +694,43 @@ def _signal_channel_bus() -> _RecordingBus:
     return bus
 
 
-def _rule_engine_subscriptions() -> set[Hashable]:
+def _rule_engine_bus() -> _RecordingBus:
     bus = _RecordingBus()
     RuleEngine(bus, account_id="spec-3625").start()  # type: ignore[arg-type]
-    return _with_priority(bus)
+    return bus
+
+
+def _rule_engine_subscriptions() -> set[Hashable]:
+    return _with_priority(_rule_engine_bus())
+
+
+def _virtual_executor_bus() -> _RecordingBus:
+    bus = _RecordingBus()
+    VirtualExecutor(eventbus=bus).subscribe()  # type: ignore[arg-type]
+    return bus
+
+
+def _order_tracker_bus() -> _RecordingBus:
+    bus = _RecordingBus()
+    _subscribe_order_tracker(bus, MagicMock())
+    return bus
+
+
+def _stream_integration_bus() -> _RecordingBus:
+    """``StreamIntegration.start`` 를 스트림과 동기화 루프를 가짜로 두고 부른다."""
+    bus = _RecordingBus()
+    integration = object.__new__(StreamIntegration)
+    integration._eventbus = bus  # type: ignore[assignment]
+    integration._stream = MagicMock(connect=AsyncMock())
+    integration._running = False
+    integration._account_id = "spec-3645"
+
+    async def idle() -> None:
+        return None
+
+    integration._subscription_sync_loop = idle  # type: ignore[method-assign]
+    asyncio.run(integration.start())
+    return bus
 
 
 def _signal_channel_statuses() -> set[Hashable]:
@@ -783,6 +1063,17 @@ _BOT_EVENTS_SECTION = "# 이벤트 버스 연동 (EventBus Integration)"
 _SIGNAL_SECTION = "### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)"
 _GATEWAY = "api-gateway/api-gateway.md"
 _GATEWAY_SECTION = "### 이벤트 연동"
+_APPROVAL_TYPES = "approval/05-approval-types.md"
+_APPROVAL_TYPES_SECTION = "# 결재 유형"
+_APPROVAL_TYPES_HEADER = (
+    "type",
+    "설명",
+    "params 예시",
+    "승인 시 실행 내용",
+    "executor 상태",
+)
+_ORDER_UPDATE = "strategy/03-01-strategy-interface.md"
+_ORDER_UPDATE_HEADER = ("`status`", "발생 시점", "변환 원본 이벤트", "필수 키")
 
 BINDINGS: tuple[Binding, ...] = (
     Binding(
@@ -827,7 +1118,7 @@ BINDINGS: tuple[Binding, ...] = (
         section="### ApprovalType (StrEnum)",
         header=("값", "설명", "승인 시 실행 내용"),
         row_values=_col("값"),
-        code_values=lambda: {m.name for m in ApprovalType},
+        code_values=_approval_type_names,
     ),
     Binding(
         id="approval-executors",
@@ -835,10 +1126,25 @@ BINDINGS: tuple[Binding, ...] = (
         section="### ApprovalType (StrEnum)",
         header=("값", "설명", "승인 시 실행 내용"),
         row_values=_col("값"),
-        code_values=lambda: {
-            ApprovalType(k).name if k in set(ApprovalType) else f"<유형이 아닌 키 {k}>"
-            for k in _returned_dict_keys("approval/handlers.py", "build_executors")
-        },
+        code_values=_approval_executor_names,
+    ),
+    # 두 벌의 표: 결재 유형의 표(approval/05)는 approval/03 의 표와 같은 측정을 쓴다.
+    Binding(
+        id="approval-types-doc",
+        spec=_APPROVAL_TYPES,
+        section=_APPROVAL_TYPES_SECTION,
+        header=_APPROVAL_TYPES_HEADER,
+        row_values=lambda row: [_approval_value_name(row["type"])],
+        code_values=_approval_type_names,
+    ),
+    Binding(
+        id="approval-types-doc-executors",
+        spec=_APPROVAL_TYPES,
+        section=_APPROVAL_TYPES_SECTION,
+        header=_APPROVAL_TYPES_HEADER,
+        row_filter=lambda row: row["executor 상태"].strip() == "등록됨",
+        row_values=lambda row: [_approval_value_name(row["type"])],
+        code_values=_approval_executor_names,
     ),
     Binding(
         id="strategy-meta-defaults",
@@ -1017,6 +1323,63 @@ BINDINGS: tuple[Binding, ...] = (
         code_values=_bot_subscriptions,
     ),
     Binding(
+        id="bot-order-update-callbacks",
+        spec=_BOT_EVENTS,
+        section=_BOT_EVENTS_SECTION,
+        header=("이벤트", "처리", "전략 콜백"),
+        label="**구독하는 이벤트**",
+        row_filter=lambda row: row["전략 콜백"].startswith("`on_order_update()`"),
+        row_values=_bot_callback_row,
+        code_values=lambda: {
+            (event, status) for status, event, _ in _order_update_samples()
+        },
+    ),
+    Binding(
+        id="order-update-statuses",
+        spec=_ORDER_UPDATE,
+        section="##### 일반 주문 상태값",
+        header=_ORDER_UPDATE_HEADER,
+        row_values=_order_update_rows,
+        code_values=lambda: {
+            s for s in _order_update_samples() if not s[0].startswith("stop_")
+        },
+    ),
+    Binding(
+        id="stop-order-update-statuses",
+        spec=_ORDER_UPDATE,
+        section="##### 스탑 주문 상태값 (#1336)",
+        header=_ORDER_UPDATE_HEADER,
+        row_values=_order_update_rows,
+        code_values=lambda: {
+            s for s in _order_update_samples() if s[0].startswith("stop_")
+        },
+    ),
+    Binding(
+        id="rule-catalog-tiers",
+        spec=_RULE_CATALOG,
+        section=_RULE_CATALOG_SECTION,
+        header=_RULE_CATALOG_HEADER,
+        row_values=_pair("룰 이름", "계층"),
+        code_values=_rule_tiers,
+    ),
+    Binding(
+        id="rule-catalog-defaults",
+        spec=_RULE_CATALOG,
+        section=_RULE_CATALOG_SECTION,
+        header=_RULE_CATALOG_HEADER,
+        row_values=_catalog_default_row,
+        code_values=_config_default_reads,
+        code_only_ok=lambda v: (v[0], v[1]) not in _catalog_default_keys(),  # type: ignore[index]
+    ),
+    Binding(
+        id="audit-targets",
+        spec="audit/audit.md",
+        section="### CLI/IPC 기록 대상",
+        header=("action", "resource"),
+        row_values=_audit_row,
+        code_values=_audit_targets,
+    ),
+    Binding(
         id="signal-channel-events",
         spec=_BOT_EVENTS,
         section=_SIGNAL_SECTION,
@@ -1109,6 +1472,111 @@ BINDINGS: tuple[Binding, ...] = (
         },
     ),
 )
+
+
+# ── 우선순위의 차례 ──────────────────────────────────────
+
+
+_PRIORITY_BUSES: dict[str, Callable[[], _RecordingBus]] = {
+    "APIGateway": _gateway_bus,
+    "BotManager": lambda: _bot_bus()[0],
+    "RuleEngine": _rule_engine_bus,
+    "SignalChannel": _signal_channel_bus,
+    "StreamIntegration": _stream_integration_bus,
+    "TradeRecorder": _trade_bus,
+    "Treasury": _treasury_bus,
+    "VirtualExecutor": _virtual_executor_bus,
+    "_subscribe_order_tracker": _order_tracker_bus,
+}
+
+
+@dataclass(frozen=True)
+class PriorityOrder:
+    """한 이벤트의 구독자 사이의 차례: ``first`` 의 핸들러가 ``later`` 의 것보다 먼저.
+
+    ``first`` 와 ``later`` 가 그 이벤트의 구독자 전부다(새 구독자는 실패한다).
+    """
+
+    event: str
+    first: str
+    later: tuple[str, ...]
+    reason: str
+
+
+_TREASURY_FIRST = "자금의 정산이 기록과 종결 처리와 전략 통보보다 먼저다"
+
+PRIORITY_ORDERS: tuple[PriorityOrder, ...] = (
+    PriorityOrder(
+        "OrderModifyEvent",
+        "RuleEngine",
+        ("APIGateway",),
+        "규칙의 검증이 증권사 전달보다 먼저다",
+    ),
+    PriorityOrder(
+        "OrderApprovedEvent",
+        "VirtualExecutor",
+        ("APIGateway",),
+        "가상 계좌의 주문은 가상 체결기가 먼저 받아 게이트웨이가 건너뛴다",
+    ),
+    PriorityOrder(
+        "OrderFilledEvent",
+        "Treasury",
+        ("APIGateway", "BotManager", "SignalChannel", "TradeRecorder"),
+        _TREASURY_FIRST,
+    ),
+    PriorityOrder(
+        "OrderCancelledEvent",
+        "Treasury",
+        ("BotManager", "SignalChannel", "TradeRecorder", "_subscribe_order_tracker"),
+        _TREASURY_FIRST,
+    ),
+    PriorityOrder(
+        "OrderFailedEvent",
+        "Treasury",
+        ("BotManager", "SignalChannel", "TradeRecorder", "_subscribe_order_tracker"),
+        _TREASURY_FIRST,
+    ),
+    PriorityOrder(
+        "BotStoppedEvent",
+        "Treasury",
+        ("BotManager", "StreamIntegration"),
+        "봇의 잔여 예약의 회수가 봇 관리자와 시세 구독의 정리보다 먼저다",
+    ),
+)
+
+
+@functools.cache
+def _measured_priorities() -> dict[str, dict[str, tuple[int, ...]]]:
+    """이벤트 → 구독자 → 그 구독자가 건 핸들러의 우선순위들(실제 배선 메서드로 잰다)."""
+    out: dict[str, dict[str, tuple[int, ...]]] = {}
+    for owner, make in _PRIORITY_BUSES.items():
+        for event, priority in make().calls:
+            per = out.setdefault(event, {})
+            per[owner] = (*per.get(owner, ()), priority)
+    return out
+
+
+@pytest.mark.parametrize(
+    "order", PRIORITY_ORDERS, ids=[o.event for o in PRIORITY_ORDERS]
+)
+def test_subscriber_priority_order(order: PriorityOrder) -> None:
+    """같은 이벤트의 구독자 사이의 우선순위의 차례가 선언과 같다."""
+    assert order.reason
+    declared = {order.first, *order.later}
+    wired = _event_subscribers().get(order.event, set())
+    unmeasured = wired - set(_PRIORITY_BUSES)
+    assert not unmeasured, f"{order.event}: 잴 버스가 없는 구독자 {sorted(unmeasured)}"
+    measured = _measured_priorities().get(order.event, {})
+    assert set(measured) == wired == declared, (
+        f"{order.event}: 선언 {sorted(declared)}, 잰 구독자 {sorted(measured)}, "
+        f"배선 {sorted(wired)}"
+    )
+    first = min(measured[order.first])
+    for owner in order.later:
+        assert first > max(measured[owner]), (
+            f"{order.event}: {order.first}({measured[order.first]}) 가 "
+            f"{owner}({measured[owner]}) 보다 먼저가 아니다"
+        )
 
 
 def test_subscribe_wirings_are_closed() -> None:
