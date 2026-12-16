@@ -26,10 +26,7 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 
 슬라이딩 윈도우 방식. `asyncio.Lock`으로 복수 봇의 동시 요청을 직렬화한다. 계좌마다 독립 인스턴스를 두되 설정은 모든 계좌에 같다(`rate_config`, 서버는 기본값을 쓴다). 캐시에 맞은 조회는 한도를 쓰지 않는다. 게이트웨이를 거치지 않는 호출(자금 동기화·체결 폴링·대사·자동 복구·종목 동기화·IPC `broker.*`·데몬 없이 도는 CLI의 직접 연결 등)은 어댑터의 한도만 지난다.
 
-| 클래스 | 메서드 | 설명 |
-|--------|--------|------|
-| `RateLimitConfig` | — | `max_requests: int`, `window_seconds: float` |
-| `RateLimiter` | `acquire()` | 요청 슬롯 확보. 제한 초과 시 대기 |
+공개 메서드: `src/ante/gateway/rate_limiter.py`의 `RateLimitConfig`·`RateLimiter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **계좌별 Rate Limiter 조회**:
 
@@ -58,10 +55,7 @@ def _get_rate_limiter(self, account_id: str) -> RateLimiter:
 
 필드: [`APIRequest`](../../architecture/generated/dataclass-fields.md#apirequest) (코드에서 생성된다).
 
-| 클래스 | 메서드 | 설명 |
-|--------|--------|------|
-| `RequestQueue` | `put(request) → Future` | 요청을 큐에 추가, Future 반환 |
-| `RequestQueue` | `get() → APIRequest` | 우선순위 순으로 요청 꺼내기 |
+공개 메서드: `src/ante/gateway/queue.py`의 `RequestQueue`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 ### Response Cache — 동일 요청 중복 호출 방지
 
@@ -71,21 +65,9 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 **캐시 키 형식**: `{account_id}:{endpoint}:{symbol}` (예: `acc-001:price:005930`)
 
-**엔드포인트별 기본 TTL**:
+**엔드포인트별 TTL**: `src/ante/gateway/gateway.py`의 `APIGateway`의 `get_current_price`·`get_ohlcv`·`get_account_balance`·`get_positions`가 `ResponseCache.set`에 넘기는 `ttl`(소스가 정본이다).
 
-| 엔드포인트 | TTL (초) | 설명 |
-|-----------|----------|------|
-| `price` | 5 | 현재가 |
-| `ohlcv` | 60 | OHLCV 봉 데이터 |
-| `balance` | 30 | 잔고 |
-| `positions` | 30 | 포지션 |
-
-| 클래스 | 메서드 | 설명 |
-|--------|--------|------|
-| `ResponseCache` | `get(key) → Any \| None` | 캐시 조회. 만료 시 None |
-| `ResponseCache` | `set(key, data, ttl)` | 캐시 저장 |
-| `ResponseCache` | `make_key(endpoint, params)` | 요청을 캐시 키로 변환 |
-| `ResponseCache` | `invalidate(pattern)` | 패턴 매칭 캐시 무효화. 빈 문자열이면 전체 초기화 |
+공개 메서드: `src/ante/gateway/cache.py`의 `ResponseCache`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **근거 — 복수 봇 동일 종목 모니터링 시나리오**:
 - 봇A와 봇B가 같은 종목 시세를 요청 → 캐시 TTL(5초) 내 1회만 API 호출
@@ -162,11 +144,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 StrategyContext에 주입되어 전략이 데이터를 조회할 때 사용.
 내부적으로 APIGateway의 캐시를 활용하여 중복 API 호출 방지. `account_id`를 기반으로 올바른 브로커를 통해 데이터를 조회한다.
 
-| 클래스 | 메서드 | 설명 |
-|--------|--------|------|
-| `LiveDataProvider` | `get_current_price(symbol) → float` | 현재가 조회 (APIGateway 캐시 활용, account_id 기반 라우팅) |
-| `LiveDataProvider` | `get_ohlcv(symbol, timeframe, limit) → DataFrame` | OHLCV 데이터 조회. ParquetStore가 주입된 경우 먼저 읽고, 비었거나 읽기에 실패하면 APIGateway로 내려간다. APIGateway도 빈 결과를 내면 빈 DataFrame |
-| `LiveDataProvider` | `get_indicator(symbol, indicator, params) → dict[str, Any]` | 기술 지표 계산. `get_ohlcv`로 OHLCV를 읽어 IndicatorCalculator로 계산한다. OHLCV가 비면 `{}` |
+공개 메서드: `src/ante/gateway/data_provider.py`의 `LiveDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다). `get_ohlcv`는 ParquetStore의 읽기가 비었을 때뿐 아니라 실패했을 때도 APIGateway로 내려간다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 

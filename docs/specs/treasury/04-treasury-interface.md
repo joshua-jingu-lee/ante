@@ -154,12 +154,7 @@ Virtual 모드(`_do_sync_virtual`)는 브로커 호출이 없으므로 `purchasa
 
 ### 프로퍼티
 
-| 프로퍼티 | 타입 | 설명 |
-|---------|------|------|
-| `account_balance` | float | 현재 계좌 잔고. 실전은 D+2 예수금(판단 불가인 동안은 Treasury가 맞춘 값), 가상은 자본 풀 |
-| `unallocated` | float | 미할당 자금 |
-| `buy_commission_rate` | float | 매수 수수료율 |
-| `sell_commission_rate` | float | 매도 수수료율 |
+프로퍼티: `src/ante/treasury/treasury.py`의 `Treasury`(타입은 소스가 정본이다). `account_balance`(계좌 잔고)와 `unallocated`(미할당)의 뜻은 [03-treasury-model.md 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092)이 정한다.
 
 ### get_summary() 반환값
 
