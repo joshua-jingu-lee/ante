@@ -149,17 +149,11 @@ canonical DB 상태를 남긴 뒤 서버 재시작 시 반영된다.
 3. **우선순위 지원**
    - RuleEngine이 Treasury보다 먼저 검증해야 하는 등 실행 순서 제어 필요
    - 정수 기반, 높을수록 먼저 실행 (NautilusTrader 패턴)
-   - **권장 priority 대역**:
-
-     | 대역 | 역할 | 모듈 예시 |
-     |------|------|----------|
-     | 100 | 룰 검증 (주문 차단 판단) | RuleEngine |
-     | 80 | 자금 정산 (예약/해제/투입) | Treasury |
-     | 60 | 거래 기록 + 포지션 갱신 | TradeRecorder |
-     | 50 | 주문 실행 (증권사 전달) | APIGateway |
-     | 40 | 전략 통보 (후속 주문 판단) | Bot |
-     | 20 | 알림 발송 (부작용 없음) | NotificationService |
-     | 0 | 기본값 (로깅, 모니터링) | — |
+   - 같은 이벤트의 구독자 사이의 차례: 주문 정정의 이벤트에서 규칙 엔진이 게이트웨이보다 먼저,
+     주문 승인의 이벤트에서 가상 체결기가 게이트웨이보다 먼저, 주문의 체결과 취소와 실패의
+     이벤트에서 자금 관리자가 거래 기록과 전략 통보보다 먼저다. 값은 각 구독의 `subscribe`
+     호출이 정본이고, 차례는 표 주도의 테스트(`tests/unit/specs/test_spec_table_bindings.py`의
+     `PRIORITY_ORDERS`)가 묶는다.
 
 4. **핸들러별 에러 격리 (FreqTrade 패턴)**
    - 한 핸들러의 예외가 다른 핸들러 실행을 막지 않음
@@ -233,16 +227,15 @@ object.__setattr__(event, "_consumed", True)
   다룬다 (#1332).
 - **Gateway-only stop marker 의미.** RuleEngine이 거부한 뒤 marker를
   set하면 `APIGateway._on_order_modify`(priority=50)는 추가 terminal
-  event 발행을 건너뛴다. priority 50~100 사이의 audit/모니터링 subscriber
-  (예: TradeRecorder, NotificationService 등)는 본 marker의 영향을 받지
-  않으며, 자기 책임 영역에서 동일 이벤트를 정상 처리한다.
+  event 발행을 건너뛴다. 같은 이벤트의 다른 subscriber는 본 marker의 영향을
+  받지 않으며, 자기 책임 영역에서 동일 이벤트를 정상 처리한다.
 - **인메모리 history 노출 가능성.** `EventBus._history`는 같은 객체 참조를
   보존하므로, `_consumed=True`가 set된 이벤트가 `get_history()` 결과에서
   marker가 붙은 채 보일 수 있다. 영속 history(SQLite/middleware 직렬화)에는
   dataclass 필드가 아니므로 직렬화되지 않는다.
 - **`EventBus.publish` 자체는 marker를 인식하지 않는다.** consumer가 직접
   `getattr(event, "_consumed", False)`로 확인할 책임이 있다. 새로운
-  실행성 subscriber를 50~100 priority 대역에 추가할 때는, 거부된 이벤트도
+  실행성 subscriber를 RuleEngine보다 낮은 priority로 추가할 때는, 거부된 이벤트도
   본인에게 도달할 수 있음을 인지하고 필요 시 marker를 명시적으로 확인
   하도록 설계한다.
 
@@ -278,57 +271,28 @@ object.__setattr__(event, "_consumed", True)
 ## 주문 흐름과 EventBus 상호작용
 
 ```
-Bot.on_signal()
+Bot._publish_signals()
   └→ publish(OrderRequestEvent)              ← account_id 포함
-       └→ RuleEngine.on_order_request()     [priority=100]
+       └→ RuleEngine._on_order_request()
             ├→ 검증 실패: publish(OrderRejectedEvent)        ← account_id 전파
             └→ 검증 통과: publish(OrderValidatedEvent)       ← account_id 전파
-                 └→ Treasury.on_order_validated()  [priority=50]
+                 └→ Treasury._on_order_validated()
                       ├→ 자금 부족: publish(OrderRejectedEvent)    ← account_id 전파
                       └→ 자금 확보: publish(OrderApprovedEvent)    ← account_id 전파
-                           └→ APIGateway.on_order_approved()
-                                └→ BrokerAdapter.execute()         ← account_id로 계좌 식별
-                                     └→ publish(OrderFilledEvent)  ← account_id 전파
-                                          ├→ Bot.on_order_filled()
-                                          ├→ Treasury.on_order_filled()
-                                          └→ Notification.on_order_filled()
+                           └→ APIGateway._on_order_approved()
+                                └→ BrokerAdapter.place_order()     ← account_id로 계좌 식별
+                                     └→ FillApplier: publish(OrderFilledEvent)  ← account_id 전파
+                                          ├→ Treasury._on_order_filled()
+                                          └→ Bot.on_order_filled()
 ```
 
 > **account_id 전파 규칙**: `OrderRequestEvent`에서 시작된 `account_id`는 주문 흐름의 모든 후속 이벤트에 그대로 전파된다. 각 핸들러는 수신한 이벤트의 `account_id`를 변경 없이 다음 이벤트로 전달한다.
 
-#### 잔고 동기화 (Treasury)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `BalanceSyncedEvent` | Treasury | — | `account_id`, `account_balance`, `purchasable_amount`(주문가능액 SSOT = KIS `inquire-psbl-order` `nrcvb_buy_amt`, #2384), `total_evaluation`, `external_purchase_amount`, `external_eval_amount` |
-
-#### 일일 리포트 (DailyReport)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `DailyReportEvent` | DailyReportScheduler | Treasury | `account_id`, `report_date`, `trade_count`, `has_trades`, `daily_pnl`, `daily_return`, `net_trade_amount`, `unrealized_pnl` |
-
-#### Circuit Breaker
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `CircuitBreakerEvent` | KISAdapter | Notification | `broker`, `old_state`, `new_state`, `failure_count`, `reason` |
-
-#### 주문 취소 실패
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `OrderCancelFailedEvent` | APIGateway | Bot | `account_id`, `order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `error_message` |
+이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
 
 #### Stop Order
 
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `StopOrderRegisteredEvent` | StopOrderManager | Bot, SignalChannel | `account_id`, `stop_order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `order_type`, `stop_price`, `limit_price?` |
-| `StopOrderTriggeredEvent` | StopOrderManager | Bot, SignalChannel | `account_id`, `stop_order_id`, `bot_id`, `strategy_id`, `symbol`, `side`, `quantity`, `trigger_price`, `converted_order_type` |
-| `StopOrderExpiredEvent` | StopOrderManager | Bot, SignalChannel | `account_id`, `stop_order_id`, `bot_id`, `strategy_id`, `symbol`, `reason` |
-
-> #1336: 위 세 이벤트는 모두 `_requires_account_id: ClassVar[bool] = True`
+> #1336: `StopOrderRegisteredEvent`, `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`는 모두 `_requires_account_id: ClassVar[bool] = True`
 > 마커를 갖는 account-scoped 이벤트로, `account_id` 가 첫 데이터 필드이며
 > `Event.__post_init__` 이 invalid fallback (`""`, `"default"`, 형식 위반)
 > 을 거부한다. `BotManager` 가 본 이벤트들을 `Bot.on_order_update` 에
@@ -351,11 +315,6 @@ Bot.on_signal()
 > `cancel()` 은 expired event 를 발행하지 않음).
 
 #### 실시간 스트림 (Stream)
-
-| 이벤트 타입 | 발행자 | 구독자 | 핵심 필드 |
-|------------|--------|--------|----------|
-| `StreamConnectedEvent` | KISStreamClient | StreamIntegration | `account_id`, `broker`, `url` |
-| `StreamDisconnectedEvent` | KISStreamClient | StreamIntegration | `account_id`, `broker`, `reason` |
 
 > #1242 SPLIT-3: KIS multi-account 환경에서 각 계좌마다 별도의
 > `KISStreamClient` 인스턴스가 만들어지고, 발행자는 자신의 `account_id` 를
