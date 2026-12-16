@@ -231,6 +231,17 @@
 | `timezone` | `str` | `"Asia/Seoul"` | 계좌의 거래소 시간대(IANA 이름). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
 | `metadata` | `dict[str, Any]` | `dict()` |  |
 
+## EvaluationResult
+
+> 소스: `src/ante/rule/base.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `overall_result` | `RuleResult` | — |  |
+| `evaluations` | `list[RuleEvaluation]` | `list()` |  |
+| `rejection_reason` | `str` | `""` |  |
+| `actions` | `list[RuleAction]` | `list()` |  |
+
 ## Signal
 
 > 소스: `src/ante/strategy/base.py`
@@ -277,6 +288,16 @@
 | `rationale` | `str` | `""` | 투자 논거. 전략을 등록할 때 받는다. |
 | `risks` | `list[str]` | `list()` | 주요 리스크의 목록. 전략을 등록할 때 받고, DB에는 JSON 배열의 문자열로 저장한다. |
 | `source_filepath` | `str` | `""` | 제출 때 받은 원본 경로. 이행 전의 행은 `""`. |
+
+## ValidationResult
+
+> 소스: `src/ante/strategy/validator.py`
+
+| 필드 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `valid` | `bool` | — |  |
+| `errors` | `list[str]` | `list()` |  |
+| `warnings` | `list[str]` | `list()` |  |
 
 ## TradeRecord
 

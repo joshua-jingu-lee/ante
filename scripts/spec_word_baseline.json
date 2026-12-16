@@ -3,7 +3,7 @@
   "account": 11465,
   "api-gateway": 4066,
   "approval": 5135,
-  "audit": 1062,
+  "audit": 1024,
   "backtest": 1517,
   "bot": 7370,
   "broker-adapter": 15933,
@@ -20,8 +20,8 @@
   "member": 3830,
   "notification": 2847,
   "report-store": 389,
-  "rule-engine": 6346,
-  "strategy": 7338,
+  "rule-engine": 6311,
+  "strategy": 7299,
   "trade": 6331,
   "treasury": 4907
 }
