@@ -951,7 +951,7 @@ async def test_reclaim_runs_twice_but_returns_the_budget_once(rig: Rig) -> None:
     assert len(rig.of(BotStoppedEvent)) == 1
 
 
-async def test_new_path_does_not_subscribe_the_bot_and_account_events(
+async def test_new_path_subscribes_the_stop_request_and_account_events_only(
     rig: Rig,
 ) -> None:
     await rig.create()
@@ -964,7 +964,11 @@ async def test_new_path_does_not_subscribe_the_bot_and_account_events(
         for kind, handlers in rig.bus._handlers.items()
         if any(getattr(h, "__self__", None) is rig.manager for _, h in handlers)
     }
-    assert subscribed == {"BotStopEvent"}
+    assert subscribed == {
+        "BotStopEvent",
+        "AccountSuspendedEvent",
+        "AccountActivatedEvent",
+    }
 
 
 async def test_d6_shutdown_gives_up_the_run_and_returns_within_the_total(

@@ -38,6 +38,8 @@ from ante.bot.lifecycle import (
     SERVICE_UNAVAILABLE,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    AccountResumed,
+    AccountSuspended,
     Desired,
     Event,
     IntentReason,
@@ -58,7 +60,13 @@ from ante.bot.lifecycle import (
 )
 from ante.bot.supervisor import BotSupervisor
 from ante.core.account_id import AccountError
-from ante.eventbus.events import BotStopEvent, NotificationEvent, OrderCancelEvent
+from ante.eventbus.events import (
+    AccountActivatedEvent,
+    AccountSuspendedEvent,
+    BotStopEvent,
+    NotificationEvent,
+    OrderCancelEvent,
+)
 from ante.strategy.exceptions import StrategyError, StrategyNotAdoptedError
 from ante.strategy.registry import StrategyRegistry, StrategyStatus
 
@@ -303,6 +311,8 @@ class BotManager:
         self._executors: dict[str, BotEffects] = {}
         self._retired: list[BotEffects] = []
         self._closing: set[asyncio.Task[None]] = set()
+        self._settling: set[asyncio.Task[None]] = set()
+        self._left_stops: dict[str, list[StopOrder]] = {}
 
     def set_stop_order_manager(self, manager: StopOrderManager) -> None:
         """봇 정지 때 스탑 주문을 만료시킬 ``StopOrderManager`` 를 주입한다."""
@@ -2132,6 +2142,8 @@ class BotManager:
         self._executors[bot_id] = executor
         self._supervisors[bot_id] = supervisor
         supervisor.start()
+        if account is not None and account.status == AccountStatus.SUSPENDED:
+            supervisor.put(AccountSuspended())
         return bot
 
     def _ports(self, bot: Bot) -> BotPorts:
@@ -2151,7 +2163,7 @@ class BotManager:
             channels=self._signal_channel_registry,
             unsubscribe=lambda: self._unregister_bot_events(bot),
             forget=lambda: self._forget(bot),
-            leave_orders=self._schedule_suspension_cleanup,
+            leave_orders=self._leave_supervised,
             stop_lines=_stop_lines,
         )
 
@@ -2322,8 +2334,14 @@ class BotManager:
         )
 
     def _subscribe_supervised(self) -> None:
-        """새 길의 구독: 봇 정지 요청뿐이다(봇과 계좌의 이벤트는 받지 않는다)."""
+        """새 길의 구독: 봇 정지 요청과 계좌의 정지와 재개(봇의 이벤트는 받지 않음)."""
         self._eventbus.subscribe(BotStopEvent, self._on_stop_request_supervised)
+        self._eventbus.subscribe(
+            AccountSuspendedEvent, self._on_account_suspended_supervised
+        )
+        self._eventbus.subscribe(
+            AccountActivatedEvent, self._on_account_activated_supervised
+        )
 
     async def _on_stop_request_supervised(self, event: object) -> None:
         """봇 정지 요청을 규칙 엔진의 정지 의도로 넣는다(문맥 안이면 넣기만)."""
@@ -2332,6 +2350,59 @@ class BotManager:
         await self._supervisors[event.bot_id].ask(
             Desired.STOP, IntentReason.RULE_ENGINE
         )
+
+    def _account_supervisors(self, account_id: str) -> list[BotSupervisor]:
+        """그 계좌의 목록의 봇들의 감독자."""
+        return [
+            supervisor
+            for bot_id, supervisor in self._supervisors.items()
+            if (bot := self._bots.get(bot_id)) is not None
+            and bot.config.account_id == account_id
+        ]
+
+    async def _on_account_suspended_supervised(self, event: object) -> None:
+        """감독자마다 계좌 정지를 넣고 뒤의 태스크를 띄운 뒤 기다리지 않고 돌아온다."""
+        if not isinstance(event, AccountSuspendedEvent):
+            return
+        account_id = event.account_id
+        supervisors = self._account_supervisors(account_id)
+        for supervisor in supervisors:
+            supervisor.put(AccountSuspended())
+        if self._shutting_down:
+            return
+        task = asyncio.create_task(
+            self._settle_account(account_id, supervisors),
+            name=f"account-settle-{account_id}",
+        )
+        self._settling.add(task)
+        task.add_done_callback(self._settling.discard)
+
+    async def _settle_account(
+        self, account_id: str, supervisors: list[BotSupervisor]
+    ) -> None:
+        """봇들이 가라앉기를 함께 기다린 뒤 모은 스탑으로 계좌의 정리를 한 번 띄운다."""
+        try:
+            await asyncio.gather(*(s.settled() for s in supervisors))
+        except Exception:
+            logger.exception(
+                "계좌 정지 — 봇의 가라앉기 대기 실패: account=%s", account_id
+            )
+            await self._notify_cleanup_failure(account_id)
+        finally:
+            left = self._left_stops.pop(account_id, [])
+            self._schedule_suspension_cleanup(account_id, left)
+
+    def _leave_supervised(self, account_id: str, expired: list[StopOrder]) -> None:
+        """만료한 스탑을 계좌마다 모은다(정리는 뒤의 태스크가 띄운다)."""
+        self._left_stops.setdefault(account_id, []).extend(expired)
+
+    async def _on_account_activated_supervised(self, event: object) -> None:
+        """감독자마다 계좌 재개를 넣고 모은 스탑을 비운다(시작하지 않는다)."""
+        if not isinstance(event, AccountActivatedEvent):
+            return
+        for supervisor in self._account_supervisors(event.account_id):
+            supervisor.put(AccountResumed())
+        self._left_stops.pop(event.account_id, None)
 
     def _restart_count_supervised(self, bot_id: str) -> int:
         """새 길의 재시작 시도 횟수: 감독자의 상태의 셈."""
@@ -2343,8 +2414,9 @@ class BotManager:
     async def _stop_all_supervised(self) -> None:
         """새 길의 종료: 가라앉기와 남은 것의 정리를 한 상한 안에서 기다린다."""
         self._shutting_down = True
+        settles = list(self._settling)
         cleanups = list(self._suspension_cleanups.values())
-        for task in cleanups:
+        for task in (*settles, *cleanups):
             task.cancel()
         pairs = [(s, self._executors[b]) for b, s in self._supervisors.items()]
         supervisors = [s for s, _ in pairs]
@@ -2358,7 +2430,7 @@ class BotManager:
                 *(self._close_bot(s, e) for s, e in pairs),
                 *(self._close_bot(None, e) for e in self._retired),
             ]
-            if not await _within(deadline, [*closing, *cleanups], keep=True):
+            if not await _within(deadline, [*closing, *settles, *cleanups], keep=True):
                 logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
         finally:
             deadline.cancel()

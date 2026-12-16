@@ -125,6 +125,15 @@ def blocked(rig: Rig, *bot_ids: str) -> tuple[bool, ...]:
     return tuple(rig.sup(b).blocking for b in bot_ids)
 
 
+def asleep(rig: Rig) -> bool:
+    return any(not f.done() for _, f in rig.clock.sleepers)
+
+
+def gated(rig: Rig, *bots: Bot) -> tuple[bool, ...]:
+    """봇의 관문이 닫혔다: 감독자의 막는 사건이 남았거나 실행의 주문이 닫혔다."""
+    return tuple(rig.sup(b.bot_id).blocking or b._run.orders_closed for b in bots)
+
+
 def alive(*bots: Bot) -> tuple[bool, ...]:
     return tuple(b._run.task is not None and not b._run.task.done() for b in bots)
 
@@ -305,7 +314,7 @@ async def test_suspend_all_does_not_wait_for_the_first_account_to_settle(
 
     async def suspend_all() -> tuple[Any, ...]:
         await arig.accounts.suspend_all("테스트", "test")
-        return blocked(arig, BOT, OTHER), alive(*bots), len(arig.notes(KILL_TITLE))
+        return gated(arig, *bots), alive(*bots), len(arig.notes(KILL_TITLE))
 
     seen = await asyncio.wait_for(suspend_all(), 5)
     assert seen == ((True, True), (True, True), 2)
@@ -469,8 +478,10 @@ async def test_restore_on_a_suspended_account_flags_without_sweeping(
     )
     config = BotConfig(bot_id=BOT, strategy_id=record.strategy_id, account_id=ACCT)
     await arig.manager._save_bot_config(config)
-    await arig.seed("ord-1")
     await arig.accounts.suspend(ACCT, "테스트", "test")
+    await until(lambda: arig.manager._settling == set())
+    await until(lambda: arig.manager._suspension_cleanups == {})
+    await arig.seed("ord-1")
 
     class Factory:
         _virtual_executor = None
@@ -523,10 +534,8 @@ async def test_d6_stop_all_cancels_a_pending_account_settle(rig: Rig) -> None:
     await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
     [settle] = rig.manager._settling
     closing = asyncio.ensure_future(rig.manager.stop_all())
-    for _ in range(50):
-        await until(lambda: closing.done() or rig.clock.sleepers != [])
-        if closing.done():
-            break
+    while not closing.done():
+        await until(lambda: closing.done() or asleep(rig))
         rig.clock.fire_all()
     await asyncio.wait_for(closing, 5)
     assert settle.cancelled()
