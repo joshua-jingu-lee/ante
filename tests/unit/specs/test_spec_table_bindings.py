@@ -399,9 +399,12 @@ def _rule_tiers() -> set[Hashable]:
 def _catalog_default_row(row: Row) -> Iterable[Hashable]:
     """``\\`key\\` (기본 5%)`` → ``(룰, key, Decimal("0.05"))`` (``%`` 없으면 수)."""
     out: list[Hashable] = []
-    for key, number, percent in re.findall(
-        r"`(\w+)` \(기본 ([0-9.]+)(%?)\)", row["핵심 파라미터"]
-    ):
+    cell = row["핵심 파라미터"]
+    found = re.findall(r"`(\w+)` \(기본 ([0-9.]+)(%?)\)", cell)
+    assert len(found) == cell.count("기본"), (
+        f"「기본」이 적힌 수와 읽은 기본값의 수가 다르다: {cell!r}"
+    )
+    for key, number, percent in found:
         value = Decimal(number) / 100 if percent else Decimal(number)
         out.append((_plain(row["룰 이름"]), key, value))
     return out
