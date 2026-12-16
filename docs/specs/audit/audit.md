@@ -78,7 +78,7 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 ### CLI/IPC 기록 대상
 
-명령과 action의 대응: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md)의 `audit_action` 열 (코드에서 생성된다).
+명령과 action의 대응: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md)의 `audit_action` 열 (코드에서 생성된다). 등록 밖에서 직접 남기는 것: `broker.reconcile`(`ante broker reconcile --fix`에서 보정이 있을 때만, 핸들러가), `signal.connect`(아래 문단), 데몬 없이 도는 `ante rule update`의 `account.rule.update`.
 
 | action | resource |
 |--------|----------|
