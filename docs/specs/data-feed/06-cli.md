@@ -88,12 +88,7 @@ $ ante feed config set ANTE_DART_API_KEY xyz789
 Saved ANTE_DART_API_KEY to /path/to/ante/data/.feed/.env
 ```
 
-**지원 키:**
-
-| KEY | 설명 |
-|-----|------|
-| `ANTE_DATAGOKR_API_KEY` | data.go.kr 공공데이터포털 서비스키 |
-| `ANTE_DART_API_KEY` | 금융감독원 DART OpenAPI 인증키 |
+지원 키: `src/ante/feed/config.py`의 `API_KEYS`(소스가 정본이다).
 
 **우선순위**: 환경변수 > `.feed/.env`. 환경변수가 설정되어 있으면 `.env` 값보다 우선한다.
 
@@ -186,13 +181,7 @@ API Key Status
 3. 4계층 검증 (validate.py)
 4. ParquetStore.write()로 저장
 
-**옵션:**
-
-| 옵션 | 기본값 | 설명 |
-|------|--------|------|
-| `--symbol` | (필수) | 종목 코드 (6자리) |
-| `--timeframe` | `1d` | 타임프레임 |
-| `--source` | `external` | 데이터 소스 식별자 (normalizer 선택에 사용) |
+옵션: [CLI 레퍼런스의 `ante feed inject`](../../../guide/cli.md#ante-feed-inject) (코드에서 생성된다).
 
 **출력 예시:**
 ```

@@ -14,12 +14,7 @@ DataFeed는 `ante.data.schemas`를 직접 import하여 사용한다. 스키마�
 
 수집 과정에서 확보한 종목 메타데이터. Ante의 `InstrumentService`가 읽어서 `instruments` 테이블에 반영할 수 있다.
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `symbol` | Utf8 | 종목코드 (6자리) |
-| `exchange` | Utf8 | 거래소 (KRX 등) |
-| `name` | Utf8 | 종목명 (한글) |
-| `market` | Utf8 | 시장구분 (KOSPI/KOSDAQ/KONEX) |
+열: `src/ante/feed/pipeline/data_go_kr_collector.py`의 `DataGoKrCollector._INSTRUMENTS_COLUMNS`와 `_store_instruments`(소스가 정본이다).
 
 > data.go.kr 수집 시 `srtnCd`(symbol), `itmsNm`(name), `mrktCtg`(market)를 함께 받아오므로 추가 호출 없이 갱신.
 > 수집 결과를 정규화하여 최신 종목 메타데이터 상태를 유지한다.

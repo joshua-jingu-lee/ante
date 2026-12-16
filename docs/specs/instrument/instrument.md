@@ -74,36 +74,27 @@ Instrument 도메인의 조회·동기화 동작만 설명한다.
 ### `ante instrument list`
 
 ```
-ante instrument list [--exchange KRX] [--type stock|etf|etn...] [--listed-only] [--db-path db/ante.db]
+ante instrument list [--exchange KRX] [--type stock|etf|etn...] [--listed-only] [--db-path <경로>]
 ```
 
-| 옵션 | 기본값 | 설명 |
-|------|--------|------|
-| `--exchange` | KRX | 거래소 필터 |
-| `--type` | (없음) | 종목 유형 필터 |
-| `--listed-only` | False | 상장 종목만 표시 |
-| `--db-path` | db/ante.db | DB 경로 |
+옵션: [CLI 레퍼런스의 `ante instrument list`](../../../guide/cli.md#ante-instrument-list) (코드에서 생성된다).
 
 출력 컬럼: `symbol`, `name`, `name_en`, `type`, `listed`
 
 ### `ante instrument search <keyword>`
 
 ```
-ante instrument search <keyword> [--limit 20] [--listed-only] [--db-path db/ante.db]
+ante instrument search <keyword> [--limit 20] [--listed-only] [--db-path <경로>]
 ```
 
-| 옵션 | 기본값 | 설명 |
-|------|--------|------|
-| `--limit` | 20 | 최대 결과 수 |
-| `--listed-only` | False | 상장 종목만 검색 |
-| `--db-path` | db/ante.db | DB 경로 |
+옵션: [CLI 레퍼런스의 `ante instrument search`](../../../guide/cli.md#ante-instrument-search) (코드에서 생성된다).
 
 출력 컬럼: `symbol`, `exchange`, `name`, `name_en`, `type`
 
 ### `ante instrument sync`
 
 ```
-ante instrument sync [--exchange KRX] [--db-path db/ante.db]
+ante instrument sync [--exchange KRX] [--db-path <경로>]
 ```
 
 증권사의 공개 종목 마스터 파일(코스피·코스닥)에서 종목 마스터 데이터를 받아 DB에 동기화한다.
@@ -115,7 +106,7 @@ ante instrument sync [--exchange KRX] [--db-path db/ante.db]
 ### `ante instrument import <filepath>`
 
 ```
-ante instrument import <filepath> [--dry-run] [--db-path db/ante.db]
+ante instrument import <filepath> [--dry-run] [--db-path <경로>]
 ```
 
 CSV/JSON 파일에서 종목 데이터를 일괄 등록/갱신한다. 파일 확장자로 형식을 자동 감지한다. `--dry-run` 옵션으로 실제 반영 없이 미리 확인 가능.
