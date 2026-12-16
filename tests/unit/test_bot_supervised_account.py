@@ -561,3 +561,11 @@ async def test_sweep_also_cancels_orders_of_a_deleting_bot_decide_before_switch(
     assert not deleting.done()
     gate.set()
     await asyncio.wait_for(deleting, 5)
+
+
+async def test_d6_suspension_after_stop_all_starts_no_settle(rig: Rig) -> None:
+    await make_bot(rig)
+    await asyncio.wait_for(rig.manager.stop_all(), 5)
+    await _publish(rig, _suspended())
+    assert rig.manager._settling == set()
+    assert rig.manager._suspension_cleanups == {}

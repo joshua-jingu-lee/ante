@@ -2382,12 +2382,16 @@ class BotManager:
     ) -> None:
         """봇들이 가라앉기를 함께 기다린 뒤 모은 스탑으로 계좌의 정리를 한 번 띄운다."""
         try:
-            await asyncio.gather(*(s.settled() for s in supervisors))
-        except Exception:
-            logger.exception(
-                "계좌 정지 — 봇의 가라앉기 대기 실패: account=%s", account_id
-            )
-            await self._notify_cleanup_failure(account_id)
+            waits = (s.settled() for s in supervisors)
+            done = await asyncio.gather(*waits, return_exceptions=True)
+            failures = [e for e in done if isinstance(e, BaseException)]
+            if failures:
+                logger.error(
+                    "계좌 정지 — 봇의 가라앉기 대기 실패: account=%s",
+                    account_id,
+                    exc_info=failures[0],
+                )
+                await self._notify_cleanup_failure(account_id)
         finally:
             left = self._left_stops.pop(account_id, [])
             self._schedule_suspension_cleanup(account_id, left)
