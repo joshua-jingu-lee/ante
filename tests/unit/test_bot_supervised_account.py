@@ -1,0 +1,571 @@
+"""관리자의 새 길에서 계좌의 정지와 재개가 감독자를 거친다 (#3611).
+
+구독자는 그 계좌의 감독자마다 정지의 사건을 동기로 넣고 관리자가 소유한 뒤의 태스크를
+띄운 뒤 곧바로 돌아온다. 뒤의 태스크는 봇들이 가라앉기를 함께 기다린 뒤 계좌의 정리를
+한 번 띄운다. 시간은 관리자에 주입한 가짜 시계뿐이다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.account.errors import AccountSuspendedError
+from ante.account.models import Account, AccountStatus
+from ante.account.service import AccountService
+from ante.bot import Bot, BotConfig, BotManager
+from ante.bot.lifecycle import Reason, Stage
+from ante.core import Database
+from ante.eventbus.events import (
+    AccountActivatedEvent,
+    AccountSuspendedEvent,
+    BotStartedEvent,
+    NotificationEvent,
+    OrderCancelEvent,
+    OrderRequestEvent,
+)
+from ante.gateway.stop_order import StopOrder
+from ante.strategy import Strategy, StrategyContext, StrategyMeta
+from ante.strategy.registry import StrategyRegistry
+from ante.treasury import Treasury
+from tests.unit.test_bot_manager_supervised import (
+    ACCT,
+    BOT,
+    COOLDOWN,
+    OTHER,
+    RUN_TIMEOUT,
+    Buyer,
+    Calls,
+    FakeDataProvider,
+    FakeOrderView,
+    FakePortfolioView,
+    Idle,
+    Rig,
+    Swallow,
+    turn,
+    until,
+)
+
+ACCT2 = "acc-two"
+KILL_TITLE = "거래 상태 변경 (킬 스위치)"
+SWEEP_TITLE = "계좌 정지 — 주문 정리 결과"
+FAILURE_TITLE = "계좌 정지 — 주문 정리 실패, 직접 확인 필요"
+LATER = RUN_TIMEOUT + 1
+
+
+class AccountRig(Rig):
+    """실제 계좌 서비스를 관리자에 붙인 틀(계좌 둘)."""
+
+    accounts: AccountService
+
+
+def _account(account_id: str) -> Account:
+    return Account(
+        account_id=account_id,
+        name="테스트",
+        exchange="KRX",
+        currency="KRW",
+        broker_type="test",
+        credentials={"app_key": "test", "app_secret": "test"},
+    )
+
+
+def _suspended(account_id: str = ACCT) -> AccountSuspendedEvent:
+    return AccountSuspendedEvent(
+        account_id=account_id, reason="테스트", suspended_by="test"
+    )
+
+
+async def _publish(rig: Rig, event: Any) -> None:
+    await asyncio.wait_for(rig.bus.publish(event), 5)
+
+
+async def make_bot(
+    rig: Rig,
+    strategy: type[Strategy] = Idle,
+    bot_id: str = BOT,
+    account_id: str = ACCT,
+    run_timeout: float = RUN_TIMEOUT,
+) -> Bot:
+    ctx = StrategyContext(
+        bot_id=bot_id,
+        data_provider=FakeDataProvider(),
+        portfolio=FakePortfolioView(),
+        order_view=FakeOrderView(),
+    )
+    config = BotConfig(
+        bot_id=bot_id,
+        strategy_id=f"s-{bot_id}",
+        account_id=account_id,
+        step_timeout_seconds=run_timeout,
+        restart_cooldown_seconds=COOLDOWN,
+        max_restart_attempts=2,
+    )
+    return await rig.manager.create_bot(config, strategy, ctx)
+
+
+def spy_cleanups(manager: BotManager) -> list[tuple[str, list[StopOrder]]]:
+    """계좌 정리를 띄우는 호출을 기록하고 그대로 넘긴다."""
+    calls: list[tuple[str, list[StopOrder]]] = []
+    real = manager._schedule_suspension_cleanup
+
+    def schedule(account_id: str, expired: list[StopOrder]) -> None:
+        calls.append((account_id, list(expired)))
+        real(account_id, expired)
+
+    manager._schedule_suspension_cleanup = schedule  # type: ignore[method-assign]
+    return calls
+
+
+def blocked(rig: Rig, *bot_ids: str) -> tuple[bool, ...]:
+    return tuple(rig.sup(b).blocking for b in bot_ids)
+
+
+def asleep(rig: Rig) -> bool:
+    return any(not f.done() for _, f in rig.clock.sleepers)
+
+
+def gated(rig: Rig, *bots: Bot) -> tuple[bool, ...]:
+    """봇의 관문이 닫혔다: 감독자의 막는 사건이 남았거나 실행의 주문이 닫혔다."""
+    return tuple(rig.sup(b.bot_id).blocking or b._run.orders_closed for b in bots)
+
+
+def alive(*bots: Bot) -> tuple[bool, ...]:
+    return tuple(b._run.task is not None and not b._run.task.done() for b in bots)
+
+
+@pytest.fixture(autouse=True)
+def _reset_calls() -> None:
+    Calls.starts = 0
+    Calls.stops = 0
+    Calls.steps = 0
+    Swallow.made = []
+
+
+@pytest.fixture
+async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
+    db = Database(str(tmp_path / "manager.db"))
+    await db.connect()
+    made = Rig(db, tmp_path)
+    await made.setup()
+    yield made
+    await made.shut()
+    await made.stops.stop()
+    await asyncio.wait_for(db.close(), 5.0)
+
+
+@pytest.fixture
+async def arig(tmp_path: Path) -> AsyncIterator[AccountRig]:
+    db = Database(str(tmp_path / "manager.db"))
+    await db.connect()
+    made = AccountRig(db, tmp_path)
+    accounts = AccountService(db, made.bus)
+    await accounts.initialize()
+    for account_id in (ACCT, ACCT2):
+        await accounts.create(_account(account_id))
+    made.accounts = accounts
+    await made.setup(account_service=accounts)
+    second = Treasury(
+        db=db, eventbus=made.bus, account_id=ACCT2, order_tracker=made.tracker
+    )
+    await second.initialize()
+    await second.set_account_balance(10_000_000.0)
+    made.treasuries._treasuries[ACCT2] = second
+    yield made
+    await made.shut()
+    await made.stops.stop()
+    await asyncio.wait_for(db.close(), 5.0)
+
+
+async def test_kill_switch_alert_inside_a_run_is_cut_decide_before_switch(
+    arig: AccountRig,
+) -> None:
+    """지금의 동작: 미들웨어가 기다리는 동안 실행이 취소되면 킬 스위치 알림이 잘린다."""
+    gate = asyncio.Event()
+
+    async def record(event: object) -> None:
+        if isinstance(event, NotificationEvent) and event.title == KILL_TITLE:
+            await gate.wait()
+
+    arig.bus.use(record)
+    halted: list[str] = []
+
+    async def rule(event: OrderRequestEvent) -> None:
+        if event.bot_id != BOT or halted:
+            return
+        halted.append(event.bot_id)
+        await arig.accounts.suspend(ACCT, "규칙", "rule-engine")
+
+    arig.bus.subscribe(OrderRequestEvent, rule)
+    await arig.seed("ord-1")
+    bot = await make_bot(arig, Buyer)
+    await asyncio.wait_for(arig.manager.start_bot(BOT), 5)
+    await until(lambda: arig.cancel_seen != [])
+    assert bot._run.task is not None and bot._run.task.done()
+    gate.set()
+    await turn()
+    assert arig.cancel_seen == ["ord-1"]
+    assert arig.notes(KILL_TITLE) == []
+    account = await arig.accounts.get(ACCT)
+    assert account.status is AccountStatus.SUSPENDED
+    row = await arig.db.fetch_one(
+        "SELECT status FROM accounts WHERE account_id = ?", (ACCT,)
+    )
+    assert row is not None and row["status"] == "suspended"
+
+
+async def test_1_start_while_account_suspended_is_refused(rig: Rig) -> None:
+    bot = await make_bot(rig)
+    await _publish(rig, _suspended())
+    await until(lambda: rig.sup().state.account_suspended)
+    with pytest.raises(AccountSuspendedError):
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    assert bot._run.number == 0
+    assert rig.of(BotStartedEvent) == []
+
+
+async def test_8_resume_starts_nothing_and_keeps_the_reason(rig: Rig) -> None:
+    bot = await make_bot(rig)
+    await rig.start()
+    await _publish(rig, _suspended())
+    await until(
+        lambda: (
+            rig.sup().state.stage is Stage.IDLE and rig.sup().state.account_suspended
+        )
+    )
+    await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+    await until(lambda: not rig.sup().state.account_suspended)
+    await turn()
+    assert rig.sup().state.stage is Stage.IDLE
+    assert rig.sup().state.reason is Reason.ACCOUNT_SUSPENDED
+    assert bot._run.number == 1
+    assert len(rig.of(BotStartedEvent)) == 1
+    await rig.start()
+    assert bot._run.number == 2
+
+
+async def test_10_start_while_stopping_then_account_suspended_is_refused(
+    rig: Rig,
+) -> None:
+    await make_bot(rig, Swallow)
+    await rig.start()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    starting = asyncio.ensure_future(rig.manager.start_bot(BOT))
+    await until(lambda: len(rig.sup().state.waiters) == 2)
+    await _publish(rig, _suspended())
+    with pytest.raises(AccountSuspendedError):
+        await asyncio.wait_for(starting, 5)
+    rig.clock.fire(RUN_TIMEOUT)
+    await asyncio.wait_for(stopping, 5)
+    assert rig.sup().state.stage is Stage.IDLE
+    assert rig.sup().state.account_suspended
+
+
+async def test_d5_bots_are_blocked_together_and_wait_concurrently(rig: Rig) -> None:
+    for bot_id in (BOT, OTHER):
+        await make_bot(rig, Swallow, bot_id)
+        await rig.start(bot_id)
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 2)
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: all(rig.sup(b).state.stage is Stage.IDLE for b in (BOT, OTHER)))
+    await until(lambda: rig.manager._settling == set())
+
+
+async def test_suspend_returns_before_any_deadline_with_bots_blocked(
+    arig: AccountRig,
+) -> None:
+    bots = [await make_bot(arig, Swallow, b) for b in (BOT, OTHER)]
+    for bot_id in (BOT, OTHER):
+        await arig.start(bot_id)
+
+    async def suspend() -> tuple[Any, ...]:
+        await arig.accounts.suspend(ACCT, "테스트", "test")
+        return (
+            blocked(arig, BOT, OTHER),
+            alive(*bots),
+            len(arig.notes(KILL_TITLE)),
+            arig.clock.live(RUN_TIMEOUT),
+        )
+
+    seen = await asyncio.wait_for(suspend(), 5)
+    assert seen == ((True, True), (True, True), 1, 0)
+    await until(lambda: arig.clock.live(RUN_TIMEOUT) == 2)
+    arig.clock.fire(RUN_TIMEOUT)
+    await until(
+        lambda: all(arig.sup(b).state.stage is Stage.IDLE for b in (BOT, OTHER))
+    )
+
+
+async def test_suspend_all_does_not_wait_for_the_first_account_to_settle(
+    arig: AccountRig,
+) -> None:
+    bots = [
+        await make_bot(arig, Swallow, BOT, ACCT),
+        await make_bot(arig, Swallow, OTHER, ACCT2),
+    ]
+    for bot_id in (BOT, OTHER):
+        await arig.start(bot_id)
+
+    async def suspend_all() -> tuple[Any, ...]:
+        await arig.accounts.suspend_all("테스트", "test")
+        return gated(arig, *bots), alive(*bots), len(arig.notes(KILL_TITLE))
+
+    seen = await asyncio.wait_for(suspend_all(), 5)
+    assert seen == ((True, True), (True, True), 2)
+    await until(lambda: arig.clock.live(RUN_TIMEOUT) == 2)
+    arig.clock.fire(RUN_TIMEOUT)
+    await until(
+        lambda: all(arig.sup(b).state.stage is Stage.IDLE for b in (BOT, OTHER))
+    )
+
+
+async def test_d5_account_sweep_starts_once_after_all_bots_settle(rig: Rig) -> None:
+    calls = spy_cleanups(rig.manager)
+    await make_bot(rig, Swallow, BOT)
+    await make_bot(rig, Swallow, OTHER, run_timeout=LATER)
+    for bot_id in (BOT, OTHER):
+        await rig.start(bot_id)
+    await rig.seed("ord-1")
+    stop = await rig.register_stop()
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and rig.clock.live(LATER) == 1)
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: rig.sup(BOT).state.stage is Stage.IDLE)
+    await turn()
+    assert rig.cancel_seen == []
+    assert calls == []
+    rig.clock.fire(LATER)
+    await until(lambda: rig.cancel_seen != [])
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert rig.cancel_seen == ["ord-1"]
+    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert len(rig.notes(SWEEP_TITLE)) == 1
+
+
+async def test_d5_halt_inside_a_run_returns_at_once_and_sweeps_later(
+    rig: Rig,
+) -> None:
+    calls = spy_cleanups(rig.manager)
+    other = await make_bot(rig, Swallow, OTHER)
+    await rig.start(OTHER)
+    seen: list[tuple[Any, ...]] = []
+
+    async def rule(event: OrderRequestEvent) -> None:
+        if event.bot_id != BOT or seen:
+            return
+        await asyncio.wait_for(rig.bus.publish(_suspended()), 5)
+        seen.append((blocked(rig, BOT, OTHER), alive(bot, other)))
+
+    rig.bus.subscribe(OrderRequestEvent, rule)
+    bot = await make_bot(rig, Buyer)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: seen != [])
+    assert seen == [((True, True), (True, True))]
+    await until(
+        lambda: (
+            rig.sup(BOT).state.stage is Stage.IDLE and rig.clock.live(RUN_TIMEOUT) == 1
+        )
+    )
+    assert calls == []
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: calls != [])
+    await until(lambda: rig.manager._settling == set())
+    assert len(calls) == 1
+
+
+async def test_d5_halt_inside_a_step_task_does_not_wait(rig: Rig) -> None:
+    calls = spy_cleanups(rig.manager)
+    await make_bot(rig)
+    await rig.start()
+    await rig.seed("ord-1")
+    seen: list[bool] = []
+
+    async def halt(event: OrderCancelEvent) -> None:
+        if seen:
+            return
+        await asyncio.wait_for(rig.bus.publish(_suspended()), 5)
+        seen.append(rig.sup().blocking)
+
+    rig.bus.subscribe(OrderCancelEvent, halt)
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert seen == [True]
+    await until(lambda: calls != [])
+    await until(lambda: rig.manager._settling == set())
+    assert len(calls) == 1
+    assert rig.sup().state.account_suspended
+
+
+async def test_d5_repeated_suspension_sweeps_at_most_once_more(rig: Rig) -> None:
+    calls = spy_cleanups(rig.manager)
+    await make_bot(rig, Swallow)
+    await rig.start()
+    await rig.seed("ord-1")
+    await _publish(rig, _suspended())
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: len(calls) == 2)
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert rig.cancel_seen == ["ord-1"]
+    assert len(rig.notes(SWEEP_TITLE)) == 1
+
+
+async def test_d5_settle_failure_sends_the_cleanup_failure_alert_and_still_sweeps(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await make_bot(rig)
+    await rig.seed("ord-1")
+
+    async def broken() -> None:
+        raise RuntimeError("가라앉기의 가짜 결함")
+
+    monkeypatch.setattr(rig.sup(), "settled", broken)
+    await _publish(rig, _suspended())
+    await until(lambda: rig.cancel_seen != [])
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert rig.cancel_seen == ["ord-1"]
+    assert len(rig.notes(FAILURE_TITLE)) == 1
+
+
+async def test_stuck_edit_delays_the_account_sweep_decide_before_switch(
+    rig: Rig,
+) -> None:
+    """지금의 동작: 편집에 걸린 봇이 있으면 계좌의 정리가 편집의 끝까지 미뤄진다."""
+    await make_bot(rig)
+    await make_bot(rig, bot_id=OTHER)
+    await rig.start()
+    await rig.seed("ord-1")
+    rig.gated.prefix = "INSERT INTO bots"
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    editing = asyncio.ensure_future(rig.manager.update_bot(OTHER, name="x"))
+    await until(lambda: rig.gated.saving != [])
+    await _publish(rig, _suspended())
+    await until(
+        lambda: rig.sup(BOT).state.stage is Stage.IDLE and not rig.sup(BOT).blocking
+    )
+    await turn()
+    assert rig.cancel_seen == []
+    assert rig.sup(OTHER).blocking
+    gate.set()
+    await until(lambda: rig.cancel_seen != [])
+    await asyncio.wait_for(editing, 5)
+    assert rig.cancel_seen == ["ord-1"]
+
+
+async def test_restore_on_a_suspended_account_flags_without_sweeping(
+    arig: AccountRig, tmp_path: Path
+) -> None:
+    source = tmp_path / "probe.py"
+    source.write_text(
+        "from ante.strategy import Strategy, StrategyMeta\n\n\n"
+        "class Probe(Strategy):\n"
+        "    meta = StrategyMeta(name='probe', version='1.0.0', description='p')\n\n"
+        "    async def on_step(self, context):\n"
+        "        return []\n",
+        "utf-8",
+    )
+    registry = StrategyRegistry(arig.db)
+    await registry.initialize()
+    record = await registry.register(
+        source, StrategyMeta(name="probe", version="1.0.0", description="p")
+    )
+    config = BotConfig(bot_id=BOT, strategy_id=record.strategy_id, account_id=ACCT)
+    await arig.manager._save_bot_config(config)
+    await arig.accounts.suspend(ACCT, "테스트", "test")
+    await until(lambda: arig.manager._settling == set())
+    await until(lambda: arig.manager._suspension_cleanups == {})
+    await arig.seed("ord-1")
+
+    class Factory:
+        _virtual_executor = None
+
+        def create(self, config: BotConfig) -> StrategyContext:
+            return StrategyContext(
+                bot_id=config.bot_id,
+                data_provider=FakeDataProvider(),
+                portfolio=FakePortfolioView(),
+                order_view=FakeOrderView(),
+            )
+
+    restored = arig.make(context_factory=Factory(), account_service=arig.accounts)
+    calls = spy_cleanups(restored)
+    await restored.initialize()
+    assert await restored.restore_bots() == 1
+    supervisor = restored._supervisors[BOT]
+    await until(lambda: supervisor.state.account_suspended)
+    await until(lambda: not supervisor.blocking)
+    await turn()
+    assert calls == []
+    assert restored._settling == set()
+    assert arig.cancel_seen == []
+    assert supervisor.state.stage is Stage.IDLE
+    await asyncio.wait_for(restored.stop_all(), 5)
+
+
+async def test_bot_created_on_a_suspended_account_is_flagged_and_refused(
+    arig: AccountRig,
+) -> None:
+    arig.gated.prefix = "INSERT INTO bots"
+    gate = asyncio.Event()
+    arig.gated.gates.append(gate)
+    creating = asyncio.ensure_future(make_bot(arig))
+    await until(lambda: arig.gated.saving != [])
+    await arig.accounts.suspend(ACCT, "테스트", "test")
+    gate.set()
+    bot = await asyncio.wait_for(creating, 5)
+    await until(lambda: arig.sup().state.account_suspended)
+    with pytest.raises(AccountSuspendedError):
+        await asyncio.wait_for(arig.manager.start_bot(BOT), 5)
+    assert bot._run.number == 0
+
+
+async def test_d6_stop_all_cancels_a_pending_account_settle(rig: Rig) -> None:
+    await make_bot(rig, Swallow)
+    await rig.start()
+    await rig.seed("ord-1")
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    [settle] = rig.manager._settling
+    closing = asyncio.ensure_future(rig.manager.stop_all())
+    while not closing.done():
+        await until(lambda: closing.done() or asleep(rig))
+        rig.clock.fire_all()
+    await asyncio.wait_for(closing, 5)
+    assert settle.cancelled()
+    assert rig.manager._settling == set()
+    assert rig.manager._suspension_cleanups == {}
+    assert rig.cancel_seen == []
+
+
+async def test_sweep_also_cancels_orders_of_a_deleting_bot_decide_before_switch(
+    rig: Rig,
+) -> None:
+    """지금의 동작: 새 길의 삭제 중인 봇의 주문도 계좌의 정리가 취소한다(옛 표지)."""
+    await make_bot(rig, bot_id=OTHER)
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(OTHER))
+    await until(lambda: rig.gated.saving != [])
+    await rig.seed("ord-b", OTHER)
+    await _publish(rig, _suspended())
+    await until(lambda: rig.cancel_seen != [])
+    assert rig.cancel_seen == ["ord-b"]
+    assert rig.sup(OTHER).state.account_suspended
+    assert not deleting.done()
+    gate.set()
+    await asyncio.wait_for(deleting, 5)
+
+
+async def test_d6_suspension_after_stop_all_starts_no_settle(rig: Rig) -> None:
+    await make_bot(rig)
+    await asyncio.wait_for(rig.manager.stop_all(), 5)
+    await _publish(rig, _suspended())
+    assert rig.manager._settling == set()
+    assert rig.manager._suspension_cleanups == {}
