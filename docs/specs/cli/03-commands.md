@@ -154,20 +154,13 @@ known key만 읽음). 사용자가 오타나 잘못된 key를 `--broker-config`�
 
 #### `account create` 입력 계약
 
-| 옵션 | 필수/선택 | 설명 |
-|------|----------|------|
-| `--broker-type <broker_type>` | 필수 | `BROKER_REGISTRY` 등록 값 |
-| `--account-id <account_id>` | 필수 | 신규 계좌 식별자 |
-| `--name <name>` | 필수 | 표시 이름 |
-| `--trading-mode virtual\|live` | 필수 | 거래 모드 |
-| `--credential key=value` | 선택 (반복) | credential 직접 값 (테스트/로컬 편의용, 비권장) |
-| `--credential-env key=ENV_NAME` | 선택 (반복) | credential 환경변수 참조 (권장) |
-| `--credential-file key=PATH` | 선택 (반복) | credential 파일 참조 (권장) |
-| `--broker-config key=value` | 선택 (반복) | broker-specific 설정 (free-form pass-through) |
-| `--format json` | 선택 | 출력 포맷 |
+옵션: [CLI 레퍼런스의 `ante account create`](../../../guide/cli.md#ante-account-create) (코드에서 생성된다).
 
 **계약**:
 
+- `--broker-type`, `--account-id`, `--name`, `--trading-mode`는 필수다. 하나라도 없으면
+  `CLI_MISSING_REQUIRED_INPUT`로 실패한다.
+- `--credential`, `--credential-env`, `--credential-file`, `--broker-config`는 되풀이해 줄 수 있다.
 - `BrokerPreset.required_credentials`를 모두 충족해야 한다. 누락 시
   `ACCOUNT_MISSING_REQUIRED_CREDENTIAL`로 실패한다.
 - 정의되지 않은 credential key는 `ACCOUNT_UNKNOWN_CREDENTIAL_KEY`로 실패한다.
@@ -656,13 +649,7 @@ ante approval cancel-invalid <approval_id>    # legacy invalid-type row administ
 ante init [--member-id owner] [--name Owner] [--dir <경로>]
 ```
 
-**플래그:**
-
-| 플래그 | 기본값 | 설명 |
-|--------|--------|------|
-| `--member-id` | `owner` | master 멤버 ID |
-| `--name` | `Owner` | master 표시 이름 |
-| `--dir` | `~/.config/ante/` | 설정 디렉토리 경로 |
+옵션: [CLI 레퍼런스의 `ante init`](../../../guide/cli.md#ante-init) (코드에서 생성된다).
 
 **생성 산출물:**
 

@@ -165,12 +165,9 @@ principal, token prefix, scope vocabulary, human bypass, agent scope 제한 규�
 SSOT는 [member/02-design-decisions.md](../member/02-design-decisions.md#authorization-ssot)다.
 CLI는 해당 규칙을 command 실행 전에 적용하는 표면이다.
 
-| 함수/데코레이터 | 설명 |
-|----------------|------|
-| `authenticate_member(ctx)` | 루트 그룹에서 호출. `ANTE_MEMBER_TOKEN` 환경변수로 `MemberService.authenticate()` 실행, 성공 시 `ctx.obj["member"]`에 저장 |
-| `@require_auth` | 커맨드 데코레이터. `ctx.obj["member"]`가 None이면 `CliAuthRequiredError`(`auth_required`)를 던지고, 진입점 훅이 오류 봉투(text는 `Error: auth_required: <message>`)를 내고 종료 코드 1로 끝낸다 |
-| `@require_scope(*scopes)` | 커맨드 데코레이터. Human 멤버(`MemberType.HUMAN`)는 스코프 무제한 통과. Agent 멤버는 등록된 scope에 필요 scope가 모두 포함되어야 함 |
-| `get_member_id(ctx)` | 인증된 멤버 ID 반환. 미인증 시 `"unknown"` |
+함수와 데코레이터: `src/ante/cli/middleware.py`의 `authenticate_member`, `require_auth`, `require_scope`,
+`get_member_id`(시그니처와 설명은 소스의 독스트링이 정본이다).
+인증이 없거나(`auth_required`) 실패하면(`auth_failed`) 진입점 훅이 오류 봉투를 내고 종료 코드 1로 끝낸다.
 
 **인증 면제 커맨드 경로**: `ante init`, `ante member reset-password`, `ante member regenerate-recovery-key` (토큰 없이 실행 가능)
 

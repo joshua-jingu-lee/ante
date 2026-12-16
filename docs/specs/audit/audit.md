@@ -26,14 +26,8 @@ Audit 모듈은 **멤버(사용자/에이전트) 액션의 감사 로그를 기�
 
 ### 조회 제약 및 필터
 
-**페이지네이션 제약**:
-
-| 파라미터 | 기본값 | 최대값 | 설명 |
-|----------|--------|--------|------|
-| `limit` | 50 | 200 | 한 번에 반환하는 최대 건수. 200 초과 요청 시 200으로 클램핑 |
-| `offset` | 0 | — | 페이지네이션 오프셋 |
-
-필터 인자: `src/ante/audit/logger.py`의 `AuditLogger.query`(시그니처와 설명은 소스의 독스트링이 정본이다).
+필터 인자와 페이지네이션의 기본값과 상한: `src/ante/audit/logger.py`의 `AuditLogger.query`(시그니처와 설명은 소스의 독스트링이 정본이다).
+CLI `ante audit list`의 `--limit`의 기본값은 서비스의 기본값과 다르다 — [CLI 레퍼런스의 `ante audit list`](../../../guide/cli.md#ante-audit-list) (코드에서 생성된다).
 
 ```python
 # 조회 예시: 최근 7일간 봇 관련 감사 로그
