@@ -8,22 +8,7 @@
 
 BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 시 `config: dict[str, Any]`를 받으며, `is_connected: bool`, `exchange: str`, `currency: str` 상태를 관리한다.
 
-### 클래스 변수
-
-| 변수명 | 타입 | 설명 |
-|--------|------|------|
-| `broker_id` | `str` | 브로커 고유 식별자 (예: `"kis-domestic"`, `"test"`) |
-| `broker_name` | `str` | 브로커 표시명 (예: `"한국투자증권 국내"`) |
-| `broker_short_name` | `str` | 축약명 (예: `"KIS"`, `"TEST"`) |
-
-### 인스턴스 속성
-
-| 속성 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `config` | `dict[str, Any]` | — | 생성자에 전달된 설정 |
-| `is_connected` | `bool` | `False` | API 연결 상태 |
-| `exchange` | `str` | `config.get("exchange", "KRX")` | 거래소 코드 |
-| `currency` | `str` | `config.get("currency", "KRW")` | 통화 코드 |
+클래스 변수와 인스턴스 속성: `src/ante/broker/base.py`의 `BrokerAdapter`(타입과 기본값은 소스가 정본이다).
 
 ### 메서드 시그니처
 

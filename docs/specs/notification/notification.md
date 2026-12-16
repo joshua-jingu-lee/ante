@@ -37,14 +37,7 @@ NotificationEvent(
 )
 ```
 
-### NotificationLevel Enum
-
-| 값 | 설명 | 용도 | 이모지 |
-|----|------|------|--------|
-| CRITICAL | 긴급 | 킬 스위치, 포지션 불일치 | 🚨 |
-| ERROR | 에러 | 봇 에러, 주문 실패, 서킷 브레이커 차단 | ❌ |
-| WARNING | 경고 | 인증 실패, 서킷 브레이커 복구 | ⚠️ |
-| INFO | 정보 | 체결 완료, 봇 시작/중지, 결재, 시스템 시작/종료 | ℹ️ |
+알림 레벨의 값: `src/ante/notification/base.py`의 `NotificationLevel`(소스가 정본이다). 레벨별 이모지: `src/ante/notification/telegram.py`의 `LEVEL_EMOJI`(소스가 정본이다). 레벨별 용도는 아래 「알림 트리거 전체 목록」이 정한다.
 
 ### NotificationAdapter ABC
 

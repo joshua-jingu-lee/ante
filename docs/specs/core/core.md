@@ -347,7 +347,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 | 소비자 / 작업 | 위치 (코드 변경 없음, 본 이슈 범위 밖) | 후속 이슈 |
 |---------------|----------------------------------------|-----------|
 | 코드 레벨 SSOT 도입(`ante.core.market_data_vocab` 신설, `TIMEFRAMES`/KRX regex 소비자 위임) | `src/ante/data/schemas.py:56` `TIMEFRAMES`, `src/ante/data/__init__.py:22,41` re-export + `__all__` | #1613 |
-| `DEFAULT_RETENTION` timeframe dict keys (보존 정책 dict 키 — 독립 소비자 행) | `src/ante/data/retention.py:13` `_OHLCV_TIMEFRAMES`, `:37` `DEFAULT_RETENTION` timeframe dict keys | #1613 (코드 SSOT). 보존 기간 값 자체는 retention 정책 고유 (`data-pipeline/03` 보존 정책 표) |
+| `DEFAULT_RETENTION` timeframe dict keys (보존 정책 dict 키 — 독립 소비자 행) | `src/ante/data/retention.py:13` `_OHLCV_TIMEFRAMES`, `:37` `DEFAULT_RETENTION` timeframe dict keys | #1613 (코드 SSOT). 보존 기간 값 자체는 retention 정책 고유 (`src/ante/data/retention.py`의 `RetentionPolicy.DEFAULT_RETENTION`) |
 | Backtest run CLI timeframe enforcement | (#1603 범위) | #1603 |
 | Backtest programmatic API timeframe enforcement | (#1604 범위) | #1604 |
 | `data validate` CLI timeframe enforcement | `src/ante/cli/commands/data.py:27,35` `TIMEFRAMES` 순서 의존 iteration | #1605 |
