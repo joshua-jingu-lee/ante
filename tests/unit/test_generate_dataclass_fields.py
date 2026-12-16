@@ -343,6 +343,8 @@ def test_targets_are_a_module_tuple(gen: ModuleType) -> None:
         ("src/ante/trade/models.py", "MonthlySummary"),
         ("src/ante/trade/models.py", "WeeklySummary"),
         ("src/ante/trade/models.py", "DailySummary"),
+        ("src/ante/rule/base.py", "EvaluationResult"),
+        ("src/ante/strategy/validator.py", "ValidationResult"),
     )
 
 

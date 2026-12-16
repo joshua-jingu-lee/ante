@@ -31,9 +31,8 @@ RuleEngine이 OrderRequestEvent와 Account 상태를 조합하여 생성하는 �
 
 전체 룰 평가 종합 결과.
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `overall_result` | `RuleResult` | 최종 판정 결과 |
-| `evaluations` | `list[RuleEvaluation]` | 개별 룰 평가 결과 목록 |
-| `rejection_reason` | `str` | 거부 사유 (BLOCK/REJECT 시) |
-| `actions` | `list[RuleAction]` | 실행할 조치 목록 |
+필드: [`EvaluationResult`](../../architecture/generated/dataclass-fields.md#evaluationresult) (코드에서 생성된다).
+
+필드의 뜻:
+
+- `rejection_reason`: 거부 사유 (BLOCK/REJECT 시).
