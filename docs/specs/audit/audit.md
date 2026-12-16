@@ -78,29 +78,38 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 ### CLI/IPC 기록 대상
 
-| 커맨드 | action | resource 예시 |
-|--------|--------|--------------|
-| `ante approval approve <id>` | `approval.approve` | `approval:{id}` |
-| `ante approval reject <id>` | `approval.reject` | `approval:{id}` |
-| `ante approval cancel <id>` | `approval.cancel` | `approval:{id}` |
-| `ante system halt` | `system.halt` | `system:kill_switch` |
-| `ante system clear-halt` | `system.clear_halt` | `system:kill_switch` |
-| `ante bot create` | `bot.create` | `bot:{bot_id}` |
-| `ante bot start <id>` | `bot.start` | `bot:{bot_id}` |
-| `ante bot stop <id>` | `bot.stop` | `bot:{bot_id}` |
-| `ante bot remove <id>` | `bot.delete` | `bot:{bot_id}` |
-| `ante bot signal-key <id> --rotate` | `bot.signal_key.rotate` | `bot:{bot_id}` |
-| `ante broker reconcile --fix` | `broker.reconcile` | `account:{account_id}` |
-| `ante member register` | `member.register` | `member:{member_id}` |
-| `ante member set-emoji <id> <emoji>` | `member.set_emoji` | `member:{member_id}` |
-| `ante member update-scopes <id>` | `member.update_scopes` | `member:{member_id}` |
-| `ante member suspend <id>` | `member.suspend` | `member:{member_id}` |
-| `ante member reactivate <id>` | `member.reactivate` | `member:{member_id}` |
-| `ante member revoke <id>` | `member.revoke` | `member:{member_id}` |
-| `ante member rotate-token <id>` | `member.rotate_token` | `member:{member_id}` |
-| `ante member reset-password` | `member.reset_password` | `member:{master_member_id}` |
-| `ante member regenerate-recovery-key` | `member.regenerate_recovery_key` | `member:{master_member_id}` |
-| `ante signal connect` | `signal.connect` | `bot:{bot_id}` |
+명령과 action의 대응: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md)의 `audit_action` 열 (코드에서 생성된다).
+
+| action | resource |
+|--------|----------|
+| `approval.approve` | `approval:{id}` |
+| `approval.reject` | `approval:{id}` |
+| `approval.cancel` | `approval:{id}` |
+| `approval.cancel_invalid` | `approval:{id}` |
+| `system.halt` | `system:kill_switch` |
+| `system.clear_halt` | `system:kill_switch` |
+| `account.suspend` | `account:{account_id}` |
+| `account.activate` | `account:{account_id}` |
+| `account.rule.update` | `account:{account_id}:rule:{rule_type}` |
+| `bot.create` | `bot:{bot_id}` |
+| `bot.start` | `bot:{bot_id}` |
+| `bot.stop` | `bot:{bot_id}` |
+| `bot.update` | `bot:{bot_id}` |
+| `bot.delete` | `bot:{bot_id}` |
+| `bot.signal_key.rotate` | `bot:{bot_id}` |
+| `broker.reconcile` | `account:{account_id}` |
+| `treasury.set_balance` | `treasury:{account_id}` |
+| `strategy.set_status` | `strategy:{strategy_id}` |
+| `member.register` | `member:{member_id}` |
+| `member.set_emoji` | `member:{member_id}` |
+| `member.update_scopes` | `member:{member_id}` |
+| `member.suspend` | `member:{member_id}` |
+| `member.reactivate` | `member:{member_id}` |
+| `member.revoke` | `member:{member_id}` |
+| `member.rotate_token` | `member:{member_id}` |
+| `member.reset_password` | `member:{master_member_id}` |
+| `member.regenerate_recovery_key` | `member:{master_member_id}` |
+| `signal.connect` | `bot:{bot_id}` |
 
 `system.halt`·`system.clear_halt`는 `ACCOUNT_SUSPEND_ALL_FAILED`·`ACCOUNT_ACTIVATE_ALL_FAILED`로 끝나도 같은 action·resource로 한 건을 남긴다(이미 상태가 바뀐 계좌가 있을 수 있다). detail은 `failed=<계좌 id,…>; changed=<수>; reason=<사유>`다.
 

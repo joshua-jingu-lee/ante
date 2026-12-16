@@ -10,11 +10,7 @@
 
 #### ValidationResult 필드
 
-| 필드 | 타입 | 기본값 | 설명 |
-|------|------|--------|------|
-| `valid` | `bool` | — | 검증 통과 여부 |
-| `errors` | `list[str]` | `[]` | 에러 메시지 목록 |
-| `warnings` | `list[str]` | `[]` | 경고 메시지 목록 |
+필드: [`ValidationResult`](../../architecture/generated/dataclass-fields.md#validationresult) (코드에서 생성된다).
 
 검증 항목은 다음과 같다:
 
