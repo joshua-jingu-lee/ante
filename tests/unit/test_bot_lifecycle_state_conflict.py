@@ -123,6 +123,15 @@ async def manager(eventbus: EventBus, db: Database) -> BotManager:
         pass
 
 
+@pytest.fixture
+async def supervised(eventbus: EventBus, db: Database) -> BotManager:
+    """운영의 조립과 같은 새 길의 관리자(#3654)."""
+    m = BotManager(eventbus=eventbus, db=db, supervised=True)
+    await m.initialize()
+    yield m
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
+
+
 async def _create_bot(
     manager: BotManager, ctx: StrategyContext, *, bot_id: str = "bot-1759"
 ):
@@ -251,30 +260,23 @@ async def test_on_bot_stop_request_silent_ignores_state_conflict(
 
 
 async def test_approval_bot_stop_executor_silent_ignores_state_conflict(
-    manager: BotManager, ctx: StrategyContext
+    supervised: BotManager, ctx: StrategyContext
 ) -> None:
-    """approval ``bot_stop`` executor (main.py) 는 비실행 봇에서도 raise 하지 않는다.
+    """approval ``bot_stop`` executor 는 비실행 봇에서도 raise 하지 않는다.
 
-    ``BotManager.stop_bot`` 이 strict state machine 으로 전환된 이후에도
-    approval workflow 의 ``bot_stop`` action 은 idempotent 의미를 보존
-    한다 (이미 중지된 봇에 대해 BotStoppedEvent 가 재처리되는 cold path
-    회귀 보호). state machine 거부 (``BotStateConflict``) 는 silent
-    ignore 하고, 그 외 예외는 전파한다.
-
-    main.py 의 ``_exec_bot_stop_idempotent`` 와 동형 inline 으로
-    회귀를 잠근다 (main.py 는 closure 라 직접 import 불가).
+    #3654: 인라인 사본 대신 실제 ``approval.handlers._exec_bot_stop_idempotent``
+    를 운영의 관리자(새 길)에서 부른다. 멱등은 관리자의 정지가 맡는다(쉬는 봇의
+    정지는 빈 정리 결과로 성공) — executor 는 충돌을 삼키지 않는다.
     """
-    bot = await _create_bot(manager, ctx, bot_id="bot-1759-approval")
-    assert bot.status == BotStatus.CREATED  # 시작된 적 없음 → stop_bot 거부 대상
+    from types import SimpleNamespace
 
-    async def _exec_bot_stop_idempotent(params: dict) -> None:
-        try:
-            await manager.stop_bot(params["bot_id"])
-        except BotStateConflict:
-            return
+    from ante.approval.handlers import _exec_bot_stop_idempotent
 
-    # raise 가 전파되지 않으면 통과 — silent ignore 회귀 보존.
-    await _exec_bot_stop_idempotent({"bot_id": bot.bot_id})
+    bot = await _create_bot(supervised, ctx, bot_id="bot-1759-approval")
+    assert bot.status == BotStatus.CREATED
+
+    deps = SimpleNamespace(bot_manager=supervised)
+    await _exec_bot_stop_idempotent(deps, {"bot_id": bot.bot_id})  # type: ignore[arg-type]
     assert bot.status == BotStatus.CREATED
 
 
@@ -301,9 +303,13 @@ async def _cancel_expire_task(s) -> None:  # noqa: ANN001
 
 
 async def test_approval_bot_stop_on_already_stopped_bot_succeeds_without_side_effects(
-    manager: BotManager, ctx: StrategyContext, db: Database, eventbus: EventBus
+    supervised: BotManager, ctx: StrategyContext, db: Database, eventbus: EventBus
 ) -> None:
-    """이미 멈춘 봇에 대한 bot_stop 결재도 성공하고, 중지 이벤트는 한 번만 난다."""
+    """이미 멈춘 봇에 대한 bot_stop 결재도 성공하고, 중지 이벤트는 한 번만 난다.
+
+    #3654: 운영의 관리자(새 길)에서 본다 — 멱등은 관리자의 정지가 맡는다.
+    """
+    manager = supervised
     from ante.approval.models import ApprovalStatus
     from ante.eventbus.events import ApprovalResolvedEvent, BotStoppedEvent
 

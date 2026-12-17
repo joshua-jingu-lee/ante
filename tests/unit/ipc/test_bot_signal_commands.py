@@ -54,6 +54,9 @@ LISTED = [
 ]
 
 
+ZERO_CLEANUP = {"cancelled": 0, "failed": 0, "lookup_failed": False, "incomplete": 0}
+
+
 class _Harness:
     def __init__(self) -> None:
         bot = MagicMock()
@@ -253,7 +256,12 @@ async def test_create_unknown_strategy_is_strategy_not_found() -> None:
 @pytest.mark.parametrize(
     ("command", "method", "result", "action"),
     [
-        ("bot.remove", "remove_bot", {"bot_id": "b-7", "removed": True}, "bot.delete"),
+        (
+            "bot.remove",
+            "remove_bot",
+            {"bot_id": "b-7", "removed": True, "cleanup": ZERO_CLEANUP},
+            "bot.delete",
+        ),
         (
             "bot.signal_key.rotate",
             "rotate_signal_key",
@@ -261,7 +269,12 @@ async def test_create_unknown_strategy_is_strategy_not_found() -> None:
             "bot.signal_key.rotate",
         ),
         ("bot.start", "start_bot", {"bot": BOT_INFO}, "bot.start"),
-        ("bot.stop", "stop_bot", {"bot": BOT_INFO}, "bot.stop"),
+        (
+            "bot.stop",
+            "stop_bot",
+            {"bot": BOT_INFO, "cleanup": ZERO_CLEANUP},
+            "bot.stop",
+        ),
     ],
 )
 async def test_bot_id_commands_pass_the_bot_id_and_audit(
@@ -382,13 +395,16 @@ async def test_update_without_updates_calls_the_service_with_no_field() -> None:
         (
             {},
             [
-                {k: v for k, v in LISTED[0].items() if k != "extra"},
-                LISTED[1],
+                {
+                    **{k: v for k, v in LISTED[0].items() if k != "extra"},
+                    "stop_reason": None,
+                },
+                {**LISTED[1], "stop_reason": None},
             ],
         ),
         (
             {"account_id": "acct-3"},
-            [LISTED[1]],
+            [{**LISTED[1], "stop_reason": None}],
         ),
     ],
 )
