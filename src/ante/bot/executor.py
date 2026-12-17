@@ -491,6 +491,8 @@ class BotEffects:
                 tally = tally + Tally(cancelled=1)
             elif outcome == "failed":
                 tally = tally + Tally(failed=1)
+            elif outcome == "skipped":
+                tally = tally + Tally(skipped=1)
         return tally
 
     async def _reclaim(self) -> None:
