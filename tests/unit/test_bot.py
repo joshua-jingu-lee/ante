@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from ante.bot import Bot, BotConfig, BotError, BotManager, BotStatus
+from ante.bot.lifecycle import Reason
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
@@ -814,6 +815,34 @@ class TestBot:
         )
         info = bot.get_info()
         assert info["name"] == "모멘텀 봇"
+
+    def test_get_info_has_no_stop_reason_without_a_reader(
+        self, eventbus, ctx, simple_config
+    ):
+        """#3658: 읽기 함수를 받지 않은 봇(옛 길)의 정보에는 멈춘 사유의 키가 없다."""
+        bot = Bot(
+            config=simple_config,
+            strategy_cls=SimpleStrategy,
+            ctx=ctx,
+            eventbus=eventbus,
+        )
+        assert "stop_reason" not in bot.get_info()
+
+    @pytest.mark.parametrize(
+        ("reason", "expected"), [(Reason.APPROVAL, "approval"), (None, None)]
+    )
+    def test_get_info_carries_the_stop_reason_of_the_reader(
+        self, eventbus, ctx, simple_config, reason, expected
+    ):
+        bot = Bot(
+            config=simple_config,
+            strategy_cls=SimpleStrategy,
+            ctx=ctx,
+            eventbus=eventbus,
+            stop_reason=lambda: reason,
+        )
+        info = bot.get_info()
+        assert "stop_reason" in info and info["stop_reason"] == expected
 
     def test_get_info_includes_trading_mode_exchange_currency(self, eventbus, ctx):
         """get_info()에 trading_mode, exchange, currency 포함."""

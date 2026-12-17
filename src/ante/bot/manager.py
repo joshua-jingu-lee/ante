@@ -39,6 +39,7 @@ from ante.bot.lifecycle import (
     SERVICE_UNAVAILABLE,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    STEP_DEADLINE_SECONDS,
     AccountResumed,
     AccountSuspended,
     Desired,
@@ -59,6 +60,7 @@ from ante.bot.lifecycle import (
     is_deleting,
     step,
     step_deadline,
+    stop_reason,
 )
 from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor, in_supervisor
 from ante.core.account_id import AccountError
@@ -213,6 +215,15 @@ class StopCleanup:
         )
         return lines
 
+    def payload(self) -> dict[str, Any]:
+        """IPC의 정리 결과: 취소, 실패, 미완의 건수와 조회 실패의 참거짓."""
+        return {
+            "cancelled": self.cancelled,
+            "failed": self.failed,
+            "lookup_failed": self.lookup_failed,
+            "incomplete": self.incomplete,
+        }
+
 
 def _format_price(price: float) -> str:
     """천 단위 구분 가격(소수는 끝의 0을 지운다, 지수 표기 없음)."""
@@ -237,6 +248,7 @@ def _cleanup_of(tally: Tally, stops: tuple[StopOrder, ...]) -> StopCleanup:
         failed=tally.failed,
         stop_orders=stops,
         lookup_failed=tally.lookup_failed > 0,
+        skipped=tally.skipped,
         incomplete=tally.incomplete,
     )
 
@@ -2143,6 +2155,7 @@ class BotManager:
             currency=account.currency if account else "",
             signal_lock=self._get_signal_lock(bot_id),
             blocked=lambda: self._blocking(bot_id),
+            stop_reason=lambda: self._stop_reason_of(bot_id),
         )
         self._register_bot_events(bot)
         self._bots[bot_id] = bot
@@ -2190,6 +2203,11 @@ class BotManager:
         if self._bots.get(bot.bot_id) is bot:
             del self._bots[bot.bot_id]
 
+    def _stop_reason_of(self, bot_id: str) -> Reason | None:
+        """그 봇의 감독자의 상태에서 읽은 멈춘 사유(감독자가 없으면 ``None``)."""
+        supervisor = self._supervisors.get(bot_id)
+        return None if supervisor is None else stop_reason(supervisor.state)
+
     def _blocking(self, bot_id: str) -> bool:
         """그 봇의 감독자에 처리되지 않은 막는 사건이 있거나 감독자가 닫혔다."""
         supervisor = self._supervisors.get(bot_id)
@@ -2235,7 +2253,8 @@ class BotManager:
             return BotError(f"서비스가 종료 중입니다: {bot_id}")
         if code == EDIT_DEADLINE:
             return BotStateConflict(
-                f"편집이 기한 30초를 넘김 — 반영 여부 확인 필요: {bot_id}"
+                f"편집이 기한 {STEP_DEADLINE_SECONDS:g}초를 넘김 — "
+                f"반영 여부 확인 필요: {bot_id}"
             )
         if code is None:
             return BotStateConflict(
@@ -2306,7 +2325,24 @@ class BotManager:
             finally:
                 _supervised_edit.reset(token)
 
-        code = await supervisor.edit(edit)
+        await self._edit_in(bot, supervisor, edit)
+
+    async def _edit_in(
+        self,
+        bot: Bot,
+        supervisor: BotSupervisor,
+        fn: Callable[[], Awaitable[None]],
+    ) -> None:
+        """감독자의 편집: 거부는 예외로, 호출자가 아닌 쪽의 취소는 상태 충돌로."""
+        try:
+            code = await supervisor.edit(fn)
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise
+            raise BotStateConflict(
+                f"편집이 중단됨 — 반영 여부 확인 필요: {bot.bot_id}"
+            ) from None
         if code is not None:
             raise self._refused(bot, code)
 
@@ -2332,11 +2368,11 @@ class BotManager:
             self._answered(
                 bot, await supervisor.ask(Desired.STOP, IntentReason.COMMAND)
             )
-        code = await supervisor.edit(
-            lambda: self._rebind_and_save(bot, strategy_id, strategy_cls)
+        await self._edit_in(
+            bot,
+            supervisor,
+            lambda: self._rebind_and_save(bot, strategy_id, strategy_cls),
         )
-        if code is not None:
-            raise self._refused(bot, code)
         restart = was_running and supervisor.handled == mark + 1
         try:
             if restart:

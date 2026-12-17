@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
-from ante.bot.lifecycle import RunEnd
+from ante.bot.lifecycle import Reason, RunEnd
 from ante.bot.run import BotRun
 from ante.core import clock
 from ante.eventbus.events import BotStepCompletedEvent
@@ -58,6 +58,7 @@ class Bot:
         currency: str = "",
         signal_lock: asyncio.Lock | None = None,
         blocked: Callable[[], bool] | None = None,
+        stop_reason: Callable[[], Reason | None] | None = None,
     ) -> None:
         self.config = config
         self.bot_id = config.bot_id
@@ -70,6 +71,7 @@ class Bot:
         self._eventbus = eventbus
         self._signal_lock = signal_lock or asyncio.Lock()
         self._blocked = blocked
+        self._stop_reason = stop_reason
 
         self.status = BotStatus.CREATED
         self.strategy: Strategy | None = None
@@ -867,9 +869,9 @@ class Bot:
         노출한다. top-level ``interval_seconds`` 는 backward compatibility
         용으로 유지된다 (기존 list/detail 호출자의 flat key 의존성). 다른
         runtime control 필드는 top-level 에 추가하지 않는다 (계약 중복
-        방지).
+        방지). ``stop_reason`` 키는 읽기 함수를 받은 봇(새 길)에만 있다.
         """
-        return {
+        info: dict[str, Any] = {
             "bot_id": self.bot_id,
             "name": self.config.name,
             "status": self.status.value,
@@ -891,3 +893,7 @@ class Bot:
                 "max_signals_per_step": self.config.max_signals_per_step,
             },
         }
+        if self._stop_reason is not None:
+            reason = self._stop_reason()
+            info["stop_reason"] = None if reason is None else reason.value
+        return info

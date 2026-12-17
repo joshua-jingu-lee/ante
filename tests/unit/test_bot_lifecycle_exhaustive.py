@@ -13,9 +13,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 import pytest
 
+import ante.bot.lifecycle as lifecycle
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
@@ -1025,3 +1027,87 @@ def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
     assert SHUTDOWN_TOTAL_DEADLINE_SECONDS == 10.0
     assert SHUTDOWN_RUN_DEADLINE_SECONDS < SHUTDOWN_TOTAL_DEADLINE_SECONDS
     assert 5.0 + 5.0 + SHUTDOWN_TOTAL_DEADLINE_SECONDS < 30.0
+
+
+# ── #3658: 집계의 건너뜀 칸과 멈춘 사유의 판정(전수 탐색을 되풀이하지 않는 작은 표) ──
+
+
+def test_tally_add_carries_all_five_fields() -> None:
+    total = Tally(1, 2, 3, 4, 5) + Tally(10, 20, 30, 40, 50)
+    assert total == Tally(
+        cancelled=11, failed=22, lookup_failed=33, incomplete=44, skipped=55
+    )
+
+
+def test_tally_skipped_alone_is_not_a_failure() -> None:
+    assert not Tally(skipped=3).has_failure
+    assert Tally(skipped=3, failed=1).has_failure
+
+
+_RAN = restore(Saved(Desired.STOP, Reason.COMMAND, never_ran=False))[0]
+_STOP_REASON_ROWS: dict[str, tuple[dict[str, object], Reason | None]] = {
+    "command_idle": ({}, Reason.COMMAND),
+    "stopping": ({"stage": Stage.STOPPING, "reason": Reason.APPROVAL}, Reason.APPROVAL),
+    "restart_wait": (
+        {"desired": Desired.RUN, "stage": Stage.RESTART_WAIT, "has_error": True},
+        None,
+    ),
+    "running": ({"desired": Desired.RUN, "stage": Stage.RUNNING}, None),
+    "created": ({"never_ran": True}, None),
+    "suspended_never_ran": ({"never_ran": True, "account_suspended": True}, None),
+    "suspended_then_resumed": (
+        {"reason": Reason.ACCOUNT_SUSPENDED},
+        Reason.ACCOUNT_SUSPENDED,
+    ),
+    "exhausted": (
+        {"reason": Reason.RESTART_EXHAUSTED, "has_error": True},
+        Reason.RESTART_EXHAUSTED,
+    ),
+    "shutdown_stopping": (
+        {
+            "desired": Desired.RUN,
+            "reason": Reason.SHUTDOWN,
+            "stage": Stage.STOPPING,
+            "shutting_down": True,
+        },
+        Reason.SHUTDOWN,
+    ),
+    "shutdown_idle": (
+        {"desired": Desired.RUN, "reason": Reason.SHUTDOWN, "shutting_down": True},
+        Reason.SHUTDOWN,
+    ),
+    "delete_stopping": ({"desired": Desired.DELETE, "stage": Stage.STOPPING}, None),
+    "deleting": ({"desired": Desired.DELETE, "stage": Stage.DELETING}, None),
+    "delete_stalled": (
+        {"desired": Desired.DELETE, "stage": Stage.DELETE_STALLED},
+        None,
+    ),
+    "delete_stopping_with_the_shutdown_reason": (
+        {
+            "desired": Desired.DELETE,
+            "reason": Reason.SHUTDOWN,
+            "stage": Stage.STOPPING,
+            "shutting_down": True,
+        },
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("row", list(_STOP_REASON_ROWS))
+def test_stop_reason_table(row: str) -> None:
+    fields, expected = _STOP_REASON_ROWS[row]
+    state = replace(_RAN, **fields)  # type: ignore[arg-type]
+    assert lifecycle.stop_reason(state) is expected
+
+
+@pytest.mark.parametrize(
+    ("never_ran", "expected"), [(False, Reason.SERVER_RESTART), (True, None)]
+)
+def test_stop_reason_after_the_restore_of_a_running_bot(
+    never_ran: bool, expected: Reason | None
+) -> None:
+    """``restore`` 가 실행을 바라던 봇에 쓰는 ``server_restart`` 의 답을 고정한다."""
+    state, _ = restore(Saved(Desired.RUN, Reason.COMMAND, never_ran=never_ran))
+    assert state.reason is Reason.SERVER_RESTART
+    assert lifecycle.stop_reason(state) is expected

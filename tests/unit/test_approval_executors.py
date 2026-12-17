@@ -16,6 +16,7 @@ import pytest
 from ante.approval.handlers import build_executors, build_validators
 from ante.approval.models import ApprovalStatus, ApprovalValidationError
 from ante.approval.service import ApprovalService
+from ante.bot.lifecycle import IntentReason
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.report.models import ReportStatus
@@ -693,7 +694,9 @@ class TestBotStopExecutor:
             params={"bot_id": "bot-1", "reason": "손실 누적"},
         )
         await svc.approve(req.id)
-        mocks["bot_manager"].stop_bot.assert_awaited_once_with("bot-1")
+        mocks["bot_manager"].stop_bot.assert_awaited_once_with(
+            "bot-1", reason=IntentReason.APPROVAL
+        )
 
 
 class TestBotResumeExecutor:
