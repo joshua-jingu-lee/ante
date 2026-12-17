@@ -528,6 +528,11 @@ def can_edit(state: Lifecycle) -> bool:
     return state.stage is Stage.IDLE and not _deleting(state)
 
 
+def is_deleting(state: Lifecycle) -> bool:
+    """삭제의 의도가 받아들여진 상태: 삭제 중이거나 삭제됨."""
+    return _deleting(state) or state.stage is Stage.DELETED
+
+
 def step_deadline(step_: Step, run_timeout: float) -> float:
     """단계 하나의 기한. 실행 끝냄은 스텝의 시간 제한이다."""
     return run_timeout if step_ is StopStep.END_RUN else STEP_DEADLINE_SECONDS

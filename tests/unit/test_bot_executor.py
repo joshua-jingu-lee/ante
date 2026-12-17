@@ -279,7 +279,12 @@ class Rig:
     def notes(self, title: str) -> list[NotificationEvent]:
         return [e for e in self.of(NotificationEvent) if e.title == title]
 
-    async def cancel(self, record: OrderTrackerRecord, wait: bool) -> str:
+    async def cancel(
+        self,
+        record: OrderTrackerRecord,
+        wait: bool,
+        stale: Callable[[], bool] | None = None,
+    ) -> str:
         self.cancels.append((record.order_id, wait))
         if self.cancel_gate is not None:
             await self.cancel_gate.wait()
@@ -869,12 +874,12 @@ async def test_reclaim_bot_reservations_matches_the_stopped_subscriber(
     assert len(results[0][3]) == 1
 
 
-async def test_shutdown_during_a_command_stop_still_cancels_orders_decide_before_switch(  # noqa: E501
+async def test_shutdown_during_a_command_stop_still_cancels_orders(
     rig: Rig,
 ) -> None:
-    """지금의 모델: 명령의 정지 중에 종료를 만나도 남은 단계(주문 취소)를 밟는다.
+    """결정: 명령의 정지 중에 종료를 만나도 남은 단계(주문 취소)를 밟는다.
 
-    옛 길은 종료 중에 정리를 건너뛴다. 운영의 전환 전에 유지관리자가 판정한다.
+    옛 길은 종료 중에 정리를 건너뛴다.
     """
     rig.build()
     await rig.running()
@@ -919,7 +924,7 @@ async def test_d1_cleanup_calls_on_stop_even_if_cancel_raises(rig: Rig) -> None:
     rig.build()
     await rig.running()
 
-    async def broken(wait: bool) -> Tally:
+    async def broken(wait: bool, run: int) -> Tally:
         raise RuntimeError("cancel boom")
 
     rig.executor._cancel_orders = broken  # type: ignore[method-assign]
@@ -940,11 +945,13 @@ async def test_cancel_orders_continue_after_one_order_raises(rig: Rig) -> None:
     cancel = rig.cancel
     seen: list[str] = []
 
-    async def flaky(record: OrderTrackerRecord, wait: bool) -> str:
+    async def flaky(
+        record: OrderTrackerRecord, wait: bool, stale: Callable[[], bool]
+    ) -> str:
         seen.append(record.order_id)
         if len(seen) == 1:
             raise RuntimeError("cancel boom")
-        return await cancel(record, wait)
+        return await cancel(record, wait, stale)
 
     rig.executor._ports = dataclasses.replace(rig.executor._ports, cancel_order=flaky)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
@@ -986,12 +993,8 @@ async def test_d3_two_cleanups_in_a_row_do_not_mix(rig: Rig) -> None:
     assert [o.stop_order_id for o in second.details] == [two]
 
 
-async def test_late_abandoned_cancel_step_may_cancel_the_next_runs_order_decide_before_switch(  # noqa: E501
-    rig: Rig,
-) -> None:
-    """지금의 동작: 버린 취소 단계가 늦게 끝나며 다음 실행의 주문을 취소한다."""
-    rig.build()
-    await rig.running()
+async def _abandon_cancel_step(rig: Rig) -> asyncio.Event:
+    """열린 주문 조회를 막은 정지의 취소 단계를 기한으로 버리고 그 관문을 낸다."""
     gate = asyncio.Event()
     waiting: list[str] = []
     lookup = rig.tracker.get_open_orders
@@ -1010,12 +1013,45 @@ async def test_late_abandoned_cancel_step_may_cancel_the_next_runs_order_decide_
     rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
     await until(lambda: rig.sup.state.stage is Stage.IDLE)
     rig.tracker.get_open_orders = lookup  # type: ignore[method-assign]
+    return gate
+
+
+async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
+    rig: Rig,
+) -> None:
+    """결정: 버린 취소 단계가 늦게 끝나도 다음 실행이 시작됐으면 취소하지 않는다."""
+    rig.build()
+    await rig.running()
+    gate = await _abandon_cancel_step(rig)
     await rig.running()
     await rig.seed("ord-next")
+    [orphan] = rig.executor.orphans
     gate.set()
-    await until(lambda: rig.cancels != [])
-    assert rig.cancels == [("ord-next", False)]
+    await until(orphan.done)
+    assert rig.cancels == []
     assert rig.sup.state.stage is Stage.RUNNING
+
+
+async def test_late_abandoned_cancel_stops_before_the_next_order_of_the_list(
+    rig: Rig,
+) -> None:
+    """첫 요청이 멈춘 채 버려진 뒤 다음 실행이 시작되면 둘째 주문을 요청하지 않는다."""
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+    rig.cancel_gate = asyncio.Event()
+    rig.intent(Desired.STOP)
+    await until(
+        lambda: rig.cancels != [] and rig.sup_clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
+    rig.sup_clock.fire(STEP_DEADLINE_SECONDS)
+    await until(lambda: rig.sup.state.stage is Stage.IDLE)
+    await rig.running()
+    [orphan] = rig.executor.orphans
+    rig.cancel_gate.set()
+    await until(orphan.done)
+    assert len(rig.cancels) == 1
 
 
 class BrokenPortfolio(FakePortfolioView):

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,8 @@ from ante.account.errors import AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.account.service import AccountService
 from ante.bot import Bot, BotConfig, BotManager
-from ante.bot.lifecycle import Reason, Stage
+from ante.bot.exceptions import BotStateConflict
+from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Reason, Stage
 from ante.core import Database
 from ante.eventbus.events import (
     AccountActivatedEvent,
@@ -239,7 +241,7 @@ async def test_8_resume_starts_nothing_and_keeps_the_reason(rig: Rig) -> None:
     )
     await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
     await until(lambda: not rig.sup().state.account_suspended)
-    await turn()
+    await asyncio.wait_for(rig.sup().join(), 5)
     assert rig.sup().state.stage is Stage.IDLE
     assert rig.sup().state.reason is Reason.ACCOUNT_SUSPENDED
     assert bot._run.number == 1
@@ -337,7 +339,10 @@ async def test_d5_account_sweep_starts_once_after_all_bots_settle(rig: Rig) -> N
     await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and rig.clock.live(LATER) == 1)
     rig.clock.fire(RUN_TIMEOUT)
     await until(lambda: rig.sup(BOT).state.stage is Stage.IDLE)
-    await turn()
+    waits = asyncio.gather(rig.sup(BOT).join(), rig.sup(OTHER).join())
+    await asyncio.wait_for(waits, 5)
+    [settle] = rig.manager._settling
+    assert not settle.done()
     assert rig.cancel_seen == []
     assert calls == []
     rig.clock.fire(LATER)
@@ -416,9 +421,10 @@ async def test_d5_repeated_suspension_sweeps_at_most_once_more(rig: Rig) -> None
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
-async def test_d5_settle_failure_sends_the_cleanup_failure_alert_and_still_sweeps(
+async def test_d5_settle_failure_is_logged_and_sweeps_with_one_result_alert(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """가라앉기 대기의 실패는 로그로 남기고 정리의 결과 알림 하나로 끝낸다(옛 길)."""
     await make_bot(rig)
     await rig.seed("ord-1")
 
@@ -430,13 +436,14 @@ async def test_d5_settle_failure_sends_the_cleanup_failure_alert_and_still_sweep
     await until(lambda: rig.cancel_seen != [])
     await until(lambda: rig.manager._suspension_cleanups == {})
     assert rig.cancel_seen == ["ord-1"]
-    assert len(rig.notes(FAILURE_TITLE)) == 1
+    assert rig.notes(FAILURE_TITLE) == []
+    assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
-async def test_stuck_edit_delays_the_account_sweep_decide_before_switch(
+async def test_stuck_edit_times_out_and_the_account_sweep_proceeds(
     rig: Rig,
 ) -> None:
-    """지금의 동작: 편집에 걸린 봇이 있으면 계좌의 정리가 편집의 끝까지 미뤄진다."""
+    """결정: 편집이 30초를 넘기면 기한의 실패로 답하고 계좌의 정리가 관문 전에 돈다."""
     await make_bot(rig)
     await make_bot(rig, bot_id=OTHER)
     await rig.start()
@@ -448,15 +455,21 @@ async def test_stuck_edit_delays_the_account_sweep_decide_before_switch(
     await until(lambda: rig.gated.saving != [])
     await _publish(rig, _suspended())
     await until(
-        lambda: rig.sup(BOT).state.stage is Stage.IDLE and not rig.sup(BOT).blocking
+        lambda: (
+            rig.sup(BOT).state.stage is Stage.IDLE
+            and not rig.sup(BOT).blocking
+            and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
+        )
     )
-    await turn()
-    assert rig.cancel_seen == []
     assert rig.sup(OTHER).blocking
-    gate.set()
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
     await until(lambda: rig.cancel_seen != [])
-    await asyncio.wait_for(editing, 5)
+    assert not gate.is_set()
     assert rig.cancel_seen == ["ord-1"]
+    with pytest.raises(BotStateConflict, match="기한 30초"):
+        await asyncio.wait_for(editing, 5)
+    gate.set()
+    await until(lambda: rig.manager._executors[OTHER].orphans == frozenset())
 
 
 async def test_restore_on_a_suspended_account_flags_without_sweeping(
@@ -501,7 +514,7 @@ async def test_restore_on_a_suspended_account_flags_without_sweeping(
     supervisor = restored._supervisors[BOT]
     await until(lambda: supervisor.state.account_suspended)
     await until(lambda: not supervisor.blocking)
-    await turn()
+    await asyncio.wait_for(supervisor.join(), 5)
     assert calls == []
     assert restored._settling == set()
     assert arig.cancel_seen == []
@@ -544,10 +557,10 @@ async def test_d6_stop_all_cancels_a_pending_account_settle(rig: Rig) -> None:
     assert rig.cancel_seen == []
 
 
-async def test_sweep_also_cancels_orders_of_a_deleting_bot_decide_before_switch(
+async def test_sweep_also_cancels_orders_of_a_deleting_bot(
     rig: Rig,
 ) -> None:
-    """지금의 동작: 새 길의 삭제 중인 봇의 주문도 계좌의 정리가 취소한다(옛 표지)."""
+    """판단: 새 길의 계좌 정리는 삭제 중인 봇의 주문도 취소한다(빠지는 주문이 없게)."""
     await make_bot(rig, bot_id=OTHER)
     gate = asyncio.Event()
     rig.gated.gates.append(gate)
@@ -569,3 +582,63 @@ async def test_d6_suspension_after_stop_all_starts_no_settle(rig: Rig) -> None:
     await _publish(rig, _suspended())
     assert rig.manager._settling == set()
     assert rig.manager._suspension_cleanups == {}
+
+
+# ── #3653: 계좌 정지의 정리에 모은 스탑, 등록 때의 칸, 재개의 로그 ──
+
+
+async def test_stop_expired_after_the_run_ends_reaches_the_sweep(rig: Rig) -> None:
+    calls = spy_cleanups(rig.manager)
+    await make_bot(rig, Swallow)
+    await rig.start()
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    stop = await rig.register_stop()
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: calls != [])
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert len(rig.notes(SWEEP_TITLE)) == 1
+
+
+async def test_resume_while_the_sweep_waits_keeps_the_collected_stops(
+    rig: Rig,
+) -> None:
+    calls = spy_cleanups(rig.manager)
+    await make_bot(rig, Swallow, BOT)
+    await make_bot(rig, Swallow, OTHER, run_timeout=LATER)
+    for bot_id in (BOT, OTHER):
+        await rig.start(bot_id)
+    stop = await rig.register_stop()
+    await _publish(rig, _suspended())
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and rig.clock.live(LATER) == 1)
+    rig.clock.fire(RUN_TIMEOUT)
+    await until(lambda: rig.sup(BOT).state.stage is Stage.IDLE)
+    await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+    await until(lambda: not rig.sup(BOT).state.account_suspended)
+    assert calls == []
+    rig.clock.fire(LATER)
+    await until(lambda: calls != [])
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert len(rig.notes(SWEEP_TITLE)) == 1
+
+
+async def test_bot_registered_on_a_suspended_account_leaves_no_empty_entry(
+    arig: AccountRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    arig.gated.prefix = "INSERT INTO bots"
+    gate = asyncio.Event()
+    arig.gated.gates.append(gate)
+    creating = asyncio.ensure_future(make_bot(arig))
+    await until(lambda: arig.gated.saving != [])
+    await arig.accounts.suspend(ACCT, "테스트", "test")
+    await until(lambda: arig.manager._settling == set())
+    gate.set()
+    await asyncio.wait_for(creating, 5)
+    await until(lambda: arig.sup().state.account_suspended)
+    await asyncio.wait_for(arig.sup().join(), 5)
+    assert arig.manager._left_stops == {}
+    caplog.set_level(logging.INFO, logger="ante.bot.manager")
+    await _publish(arig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+    assert f"계좌 활성화: account={ACCT}" in caplog.messages

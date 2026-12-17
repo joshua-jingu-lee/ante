@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ante.bot.lifecycle import (
+    STEP_DEADLINE_SECONDS,
     Effect,
     Event,
     Lifecycle,
@@ -47,6 +48,7 @@ class FakeExecutor:
     handed: list[Effect] = field(default_factory=list)
     steps: list[FakeStep] = field(default_factory=list)
     abandoned: list[tuple[Step, asyncio.Task[None]]] = field(default_factory=list)
+    edits: list[asyncio.Task[None]] = field(default_factory=list)
     fail_closed_calls: int = 0
     code: str = FAIL_CODE
     hook: Callable[[Effect], Awaitable[None]] | None = None
@@ -71,6 +73,9 @@ class FakeExecutor:
     def abandon_step(self, step: Step, task: asyncio.Task[None]) -> None:
         self.abandoned.append((step, task))
 
+    def abandon_edit(self, task: asyncio.Task[None]) -> None:
+        self.edits.append(task)
+
     async def fail_closed(self) -> str:
         self.fail_closed_calls += 1
         return self.code
@@ -87,7 +92,8 @@ class FakeTimers:
     """기한의 초를 타이머마다 다른 값으로 주고, 그 값으로 가짜 sleep을 깨운다.
 
     취소는 기록하고 무시한다(낡은 발화를 재현해 토큰의 거름을 본다). ``honor`` 가
-    참이면 취소를 따른다(닫을 때).
+    참이면 취소를 따른다(닫을 때). ``delay`` 를 거치지 않은 잠(편집의 기한)은
+    ``others`` 에 따로 두고 취소를 늘 따른다. ``delay`` 의 초는 그 기한에 닿지 않는다.
     """
 
     count: int = 0
@@ -96,15 +102,25 @@ class FakeTimers:
     fired: set[float] = field(default_factory=set)
     cancelled: set[float] = field(default_factory=set)
     honor: bool = False
+    others: list[tuple[float, asyncio.Future[None]]] = field(default_factory=list)
 
     def delay(self, effect: SetTimer) -> float:
         self.count += 1
         seconds = float(self.count)
+        assert seconds < STEP_DEADLINE_SECONDS, "타이머의 초가 편집의 기한에 닿았다"
         self.effects[seconds] = effect
         return seconds
 
     async def sleep(self, seconds: float) -> None:
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        if seconds not in self.effects:
+            entry = (seconds, future)
+            self.others.append(entry)
+            try:
+                await future
+            finally:
+                self.others.remove(entry)
+            return
         self.sleeping[seconds] = future
         while True:
             try:
@@ -116,7 +132,16 @@ class FakeTimers:
                     raise
 
     def live(self) -> list[float]:
-        return sorted(s for s, f in self.sleeping.items() if not f.done())
+        return sorted(
+            s for s, f in self.sleeping.items() if not f.done() and s in self.effects
+        )
+
+    def edit_deadlines(self) -> int:
+        return sum(1 for s, f in self.others if s == STEP_DEADLINE_SECONDS)
+
+    def fire_edit(self) -> None:
+        [future] = [f for s, f in self.others if s == STEP_DEADLINE_SECONDS]
+        future.set_result(None)
 
     def latest(self, kind: TimerKind) -> float:
         return max(s for s in self.live() if self.effects[s].kind is kind)

@@ -13,7 +13,7 @@
   "src/ante/bot/providers/virtual.py": 3,
   "src/ante/bot/reconcile_scheduler.py": 4,
   "src/ante/bot/signal_channel.py": 2,
-  "src/ante/bot/supervisor.py": 8,
+  "src/ante/bot/supervisor.py": 7,
   "src/ante/broker/base.py": 1,
   "src/ante/broker/fill_scheduler.py": 2,
   "src/ante/broker/kis.py": 4,

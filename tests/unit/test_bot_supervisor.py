@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from ante.bot.lifecycle import (
+    BOT_NOT_FOUND,
     BOT_STATE_CONFLICT,
     SERVICE_UNAVAILABLE,
     AccountResumed,
@@ -47,12 +49,17 @@ from ante.bot.lifecycle import (
     StopStep,
     Tally,
     TimerKind,
+    Transition,
+    is_deleting,
+    restore,
 )
 from ante.bot.lifecycle import Deadline as DeadlineEvent
-from ante.bot.supervisor import in_supervisor
+from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor, in_supervisor
 from tests.unit._bot_supervisor_fakes import (
     FAIL_CODE,
     FakeExecutor,
+    FakeTimers,
+    Recorder,
     Rig,
     drain,
     make_rig,
@@ -611,10 +618,15 @@ async def test_close_answers_edit_callers_in_progress_and_queued() -> None:
     await drain_turns()
     assert first.done() and first.result() == SERVICE_UNAVAILABLE
     assert second.done() and second.result() == SERVICE_UNAVAILABLE
+    [handed] = made.executor.edits
+    assert not handed.done()
+    gate.set()
+    await drain_turns()
+    assert handed.done()
 
 
-async def test_edit_is_refused_in_restart_wait_decide_before_switch(rig: Rig) -> None:
-    """지금의 동작: 재시작 대기(표시 ERROR)에서는 설정 수정을 거부한다(옛 길은 허용)."""
+async def test_edit_is_refused_in_restart_wait(rig: Rig) -> None:
+    """결정: 재시작 대기(표시 ERROR)에서는 설정 수정을 거부한다(옛 길은 허용)."""
 
     async def fn() -> None:
         raise AssertionError("재시작 대기에서 편집이 돌았다")
@@ -629,3 +641,145 @@ async def test_edit_is_refused_in_restart_wait_decide_before_switch(rig: Rig) ->
 async def drain_turns() -> None:
     for _ in range(30):
         await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("desired", list(Desired))
+@pytest.mark.parametrize("stage", list(Stage))
+def test_is_deleting_is_the_deleting_stages_and_deleted(
+    stage: Stage, desired: Desired
+) -> None:
+    state = replace(restore(SAVED_STOP)[0], stage=stage, desired=desired)
+    deleting = stage in (Stage.DELETING, Stage.DELETE_STALLED, Stage.DELETED) or (
+        stage is Stage.STOPPING and desired is Desired.DELETE
+    )
+    assert is_deleting(state) is deleting
+
+
+# ── #3653: 편집의 기한, 닫기의 차례와 코드 ──
+
+
+async def test_edit_past_the_deadline_is_handed_over_and_the_next_edit_conflicts(
+    rig: Rig,
+) -> None:
+    gate = asyncio.Event()
+    ran: list[str] = []
+
+    async def stuck() -> None:
+        ran.append("stuck")
+        await gate.wait()
+
+    async def fn() -> None:
+        ran.append("fn")
+
+    editing = asyncio.ensure_future(rig.sup.edit(stuck))
+    await drain_turns()
+    assert rig.timers.edit_deadlines() == 1
+    rig.timers.fire_edit()
+    assert await asyncio.wait_for(editing, 1) == EDIT_DEADLINE
+    [late] = rig.executor.edits
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) == BOT_STATE_CONFLICT
+    await running(rig)
+    gate.set()
+    await drain_turns()
+    assert late.done() and ran == ["stuck"]
+    assert rig.sup.state.stage is Stage.RUNNING
+    rig.sup.put(intent(Desired.STOP, "s1"))
+    await drain(rig.sup)
+    assert rig.timers.edit_deadlines() == 0
+
+
+async def test_edit_within_the_deadline_cancels_its_timer(rig: Rig) -> None:
+    async def fn() -> None:
+        return None
+
+    assert await asyncio.wait_for(rig.sup.edit(fn), 1) is None
+    await drain_turns()
+    assert rig.timers.edit_deadlines() == 0
+    assert rig.executor.edits == []
+
+
+async def test_close_with_a_code_answers_the_queued_intent_with_it() -> None:
+    made = make_rig(SAVED_STOP, POLICY)
+    made.sup.start()
+    await running(made)
+    gate = asyncio.Event()
+
+    async def hook(effect: Effect) -> None:
+        if isinstance(effect, CloseGate):
+            await gate.wait()
+
+    made.executor.hook = hook
+    made.sup.put(intent(Desired.STOP))
+    await drain_turns()
+    queued = made.sup.put(intent(Desired.RUN, "r9"))
+    made.timers.honor = True
+    await made.sup.close(BOT_NOT_FOUND)
+    assert queued is not None and queued.result() == Reply(
+        "r9", False, None, BOT_NOT_FOUND
+    )
+    await settle(made)
+
+
+class Extra:
+    """실행의 끝의 효과 앞뒤에 알림의 효과를 하나씩 더하는 전이 함수."""
+
+    def __init__(self) -> None:
+        self.recorder = Recorder()
+
+    def __call__(self, state: Any, event: Event, policy: Policy) -> Transition:
+        after, effects = self.recorder(state, event, policy)
+        if isinstance(event, RunEnded):
+            first, last = Publish(PublishKind.STARTED), Publish(PublishKind.STOPPED)
+            return after, (first, *effects, last)
+        return after, effects
+
+
+async def test_close_cancels_a_step_handed_after_a_swallowed_cancel() -> None:
+    """감독자의 효과가 취소를 삼킨 사이 띄운 단계는 닫기가 넘기고 직접 취소한다."""
+    executor = FakeExecutor()
+    timers = FakeTimers(honor=True)
+    sup = BotSupervisor(
+        "bot-1",
+        SAVED_STOP,
+        POLICY,
+        executor,
+        sleep=timers.sleep,
+        delay=timers.delay,
+        transition=Extra(),
+    )
+    made = Rig(sup, executor, timers, Recorder())
+    sup.start()
+    await running(made, check=False)
+    gate = asyncio.Event()
+    entered: list[PublishKind] = []
+
+    async def hook(effect: Effect) -> None:
+        if not isinstance(effect, Publish):
+            return
+        entered.append(effect.kind)
+        if effect.kind is PublishKind.STARTED:
+            try:
+                await gate.wait()
+            except asyncio.CancelledError:
+                await gate.wait()
+        elif effect.kind is PublishKind.STOPPED:
+            raise asyncio.CancelledError
+
+    executor.hook = hook
+    sup.put(intent(Desired.STOP))
+    await drain_turns()
+    sup.put(RunEnded(1, RunEnd.CANCELLED))
+    await drain_turns()
+    assert entered == [PublishKind.STARTED]
+    closing = asyncio.ensure_future(sup.close())
+    await drain_turns()
+    assert not closing.done()
+    gate.set()
+    await asyncio.wait_for(closing, 1)
+    [(step_, task)] = executor.abandoned
+    assert step_ is StopStep.EXPIRE_STOPS
+    await drain_turns()
+    assert task.cancelled()
+    for timer in sup._timers.values():
+        timer.cancel()
+    await drain_turns()

@@ -99,8 +99,9 @@ class VirtualRelease(Protocol):
 class BotPorts:
     """실행기가 부르는 바깥의 구성요소. 없는 것의 효과는 무동작이다.
 
-    ``cancel_order`` 는 (열린 주문, 진행 중인 취소를 기다릴까)를 받아 결과
-    (``cancelled``, ``failed``, ``skipped``, ``closed``)를 낸다. ``forget`` 은 삭제를
+    ``cancel_order`` 는 (열린 주문, 진행 중인 취소를 기다릴까, 낡았는가)를 받아 결과
+    (``cancelled``, ``failed``, ``skipped``, ``closed``)를 낸다. 낡았으면 요청을 내기
+    바로 앞에서 ``skipped`` 로 멈춘다. ``forget`` 은 삭제를
     저장한 뒤 관리자의 목록에서 봇을 뺀다. ``leave_orders`` 는 (계좌, 만료한 스탑
     주문)을 계좌의 정리에 넘긴다. ``stop_lines`` 는 정지 알림에 붙일 정리의 줄을 낸다.
     """
@@ -109,7 +110,9 @@ class BotPorts:
     db: Database | None = None
     stop_orders: StopOrderManager | None = None
     tracker: OrderTracker | None = None
-    cancel_order: Callable[[OrderTrackerRecord, bool], Awaitable[str]] | None = None
+    cancel_order: (
+        Callable[[OrderTrackerRecord, bool, Callable[[], bool]], Awaitable[str]] | None
+    ) = None
     treasury: TreasuryManager | None = None
     signal_keys: SignalKeyManager | None = None
     snapshot: StrategySnapshot | None = None
@@ -219,13 +222,18 @@ class BotEffects:
     def run_step(
         self, step: Step, effects: tuple[StepEffect, ...]
     ) -> Coroutine[Any, Any, tuple[Outcome, Tally]]:
-        """단계 하나의 효과들을 차례로 실행하는 코루틴을 낸다."""
-        self._observe()
-        return self._step(step, effects)
+        """넘겨받은 때의 실행으로 단계 하나의 효과들을 차례로 실행할 코루틴."""
+        state = self._observe()
+        return self._step(step, effects, state.run)
 
     def abandon_step(self, step: Step, task: asyncio.Task[None]) -> None:
         """기한이 지난 단계의 태스크를 끊지 않고 쥔다."""
         logger.warning("봇 정리 단계 버림: %s %s", self._bot.bot_id, step.value)
+        self._keep(task)
+
+    def abandon_edit(self, task: asyncio.Task[None]) -> None:
+        """감독자가 떠난 편집의 태스크를 끊지 않고 쥔다."""
+        logger.warning("봇 편집 버림: %s", self._bot.bot_id)
         self._keep(task)
 
     async def fail_closed(self) -> str:
@@ -385,13 +393,13 @@ class BotEffects:
             logger.exception("시그널 채널 닫기 실패: %s", self._bot.bot_id)
 
     async def _step(
-        self, step: Step, effects: tuple[StepEffect, ...]
+        self, step: Step, effects: tuple[StepEffect, ...], run: int
     ) -> tuple[Outcome, Tally]:
         """단계의 효과들을 차례로 실행하고 (결과, 집계)를 낸다."""
         tally, failed = Tally(), False
         for effect in effects:
             try:
-                tally = tally + await self._step_effect(step, effect)
+                tally = tally + await self._step_effect(step, effect, run)
             except Exception:
                 logger.exception("봇 정리 효과 실패: %s %s", self._bot.bot_id, effect)
                 failed = True
@@ -399,15 +407,15 @@ class BotEffects:
             return Outcome.FAILED, tally
         return (Outcome.PARTIAL if tally.has_failure else Outcome.OK), tally
 
-    async def _step_effect(self, step: Step, effect: StepEffect) -> Tally:
+    async def _step_effect(self, step: Step, effect: StepEffect, run: int) -> Tally:
         """단계의 효과 하나."""
         match effect:
             case CloseGate() | CancelRun():
                 await self.apply(effect)
             case ExpireStops():
-                self._stops.extend(await self._expire(effect.reason))
+                self._expire_in_step(await self._expire(effect.reason), effect.reason)
             case CancelOpenOrders():
-                return await self._cancel_orders(isinstance(step, DeleteStep))
+                return await self._cancel_orders(isinstance(step, DeleteStep), run)
             case ReclaimReservations():
                 await self._reclaim()
             case SaveDeleted():
@@ -444,8 +452,15 @@ class BotEffects:
             case _:
                 assert_never(effect)
 
-    async def _cancel_orders(self, wait: bool) -> Tally:
-        """추적기의 그 봇 열린 주문마다 취소를 요청하고 결과를 센다."""
+    def _expire_in_step(self, expired: list[StopOrder], reason: Reason) -> None:
+        """단계가 만료한 스탑을 정리의 답에, 계좌 정지면 계좌의 정리에도 모은다."""
+        self._stops.extend(expired)
+        leave = self._ports.leave_orders
+        if expired and reason is Reason.ACCOUNT_SUSPENDED and leave is not None:
+            leave(self._bot.config.account_id, list(expired))
+
+    async def _cancel_orders(self, wait: bool, run: int) -> Tally:
+        """그 봇 열린 주문마다 취소를 요청하고 센다. 다음 실행이 시작됐으면 멈춘다."""
         tracker, cancel = self._ports.tracker, self._ports.cancel_order
         if tracker is None or cancel is None:
             return Tally()
@@ -454,10 +469,19 @@ class BotEffects:
         except Exception:
             logger.exception("봇 정지 — 열린 주문 조회 실패: %s", self._bot.bot_id)
             return Tally(lookup_failed=1)
+
+        def stale() -> bool:
+            return self._state().run != run
+
         tally = Tally()
         for record in [r for r in records if r.bot_id == self._bot.bot_id]:
+            if stale():
+                logger.info(
+                    "봇 정지 — 다음 실행이 시작돼 취소를 멈춤: %s", self._bot.bot_id
+                )
+                break
             try:
-                outcome = await cancel(record, wait)
+                outcome = await cancel(record, wait, stale)
             except Exception:
                 logger.exception(
                     "봇 정지 — 주문 취소 실패: %s %s", self._bot.bot_id, record.order_id
@@ -582,7 +606,8 @@ class BotEffects:
         expired, ok = await self._bounded(self._expire(Reason.COMMAND), "스탑 만료")
         failed |= not ok
         lines.append(f"스탑 주문 만료: {_count(expired, ok)}")
-        tally, ok = await self._bounded(self._cancel_orders(False), "주문 취소")
+        orders = self._cancel_orders(False, self._state().run)
+        tally, ok = await self._bounded(orders, "주문 취소")
         failed |= not ok
         if tally is not None:
             lines.append(_tally_line(tally))
