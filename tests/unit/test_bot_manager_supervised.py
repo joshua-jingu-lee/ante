@@ -11,9 +11,11 @@ from __future__ import annotations
 import ast
 import asyncio
 import dataclasses
+import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import polars as pl
@@ -21,6 +23,7 @@ import pytest
 
 import ante.bot.manager as manager_module
 from ante.account.models import TradingMode
+from ante.approval.handlers import _exec_bot_stop_idempotent
 from ante.bot import Bot, BotConfig, BotManager, BotStatus
 from ante.bot.exceptions import (
     BotAlreadyExistsError,
@@ -48,11 +51,12 @@ from ante.bot.lifecycle import (
     restore,
     step,
 )
-from ante.bot.supervisor import BotSupervisor
+from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
+    AccountSuspendedEvent,
     BotErrorEvent,
     BotRestartExhaustedEvent,
     BotStartedEvent,
@@ -1600,3 +1604,235 @@ async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
         "purchasable_amount": treasury._purchasable_amount,
         "total_evaluation": treasury._total_evaluation,
     }
+
+
+# ── #3658: 정리 결과의 꼴, 편집 취소의 답, 멈춘 사유, 결재의 정지의 사유 ──
+
+
+def _suspension() -> AccountSuspendedEvent:
+    return AccountSuspendedEvent(account_id=ACCT, reason="테스트", suspended_by="test")
+
+
+def test_stop_cleanup_payload_has_the_four_keys_without_skipped() -> None:
+    cleanup = manager_module.StopCleanup(
+        cancelled=2, failed=1, lookup_failed=True, skipped=4, incomplete=3
+    )
+    payload = cleanup.payload()
+    assert payload == {
+        "cancelled": 2,
+        "failed": 1,
+        "lookup_failed": True,
+        "incomplete": 3,
+    }
+    assert type(payload["lookup_failed"]) is bool
+    assert manager_module.StopCleanup().payload() == {
+        "cancelled": 0,
+        "failed": 0,
+        "lookup_failed": False,
+        "incomplete": 0,
+    }
+
+
+async def test_edit_cancelled_inside_is_a_state_conflict(rig: Rig) -> None:
+    await rig.create()
+
+    async def cancelled(config: BotConfig) -> None:
+        raise asyncio.CancelledError
+
+    rig.manager._save_bot_config = cancelled  # type: ignore[method-assign]
+    with pytest.raises(BotStateConflict, match="편집이 중단됨 — 반영 여부 확인 필요"):
+        await asyncio.wait_for(rig.manager.update_bot(BOT, name="x"), 5)
+    assert rig.sup().state.stage is Stage.IDLE
+
+
+async def test_edit_when_the_supervisor_closes_answers_the_closed_code(
+    rig: Rig,
+) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    editing = asyncio.ensure_future(rig.manager.update_bot(BOT, name="x"))
+    await until(lambda: rig.gated.saving != [])
+    await asyncio.wait_for(rig.sup().close(), 5)
+    with pytest.raises(BotError, match="서비스가 종료 중입니다") as caught:
+        await asyncio.wait_for(editing, 5)
+    assert not isinstance(caught.value, BotStateConflict)
+    gate.set()
+
+
+async def test_edit_cancelled_by_the_caller_stays_cancelled(rig: Rig) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    editing = asyncio.ensure_future(rig.manager.update_bot(BOT, name="x"))
+    await until(lambda: rig.gated.saving != [])
+    editing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await editing
+    gate.set()
+    await until(lambda: not rig.sup().blocking and rig.sup()._editing is None)
+
+
+async def test_edit_under_an_outer_timeout_raises_the_timeout(rig: Rig) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    scopes: list[asyncio.Timeout] = []
+
+    async def bounded() -> None:
+        async with asyncio.timeout(None) as scope:
+            scopes.append(scope)
+            await rig.manager.update_bot(BOT, name="x")
+
+    editing = asyncio.ensure_future(bounded())
+    await until(lambda: rig.gated.saving != [] and scopes != [])
+    scopes[0].reschedule(asyncio.get_running_loop().time())
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(editing, 5)
+    gate.set()
+    await until(lambda: rig.sup()._editing is None)
+
+
+def test_edit_deadline_message_moves_with_the_constant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = Bot(
+        config=BotConfig(bot_id=BOT, strategy_id="s", account_id=ACCT),
+        strategy_cls=Idle,
+        ctx=StrategyContext(
+            bot_id=BOT,
+            data_provider=FakeDataProvider(),
+            portfolio=FakePortfolioView(),
+            order_view=FakeOrderView(),
+        ),
+        eventbus=EventBus(),
+    )
+    manager = BotManager(eventbus=EventBus(), db=None)  # type: ignore[arg-type]
+    assert "기한 30초를 넘김" in str(manager._refused(bot, EDIT_DEADLINE))
+    monkeypatch.setattr(manager_module, "STEP_DEADLINE_SECONDS", 45.0)
+    message = str(manager._refused(bot, EDIT_DEADLINE))
+    assert message == f"편집이 기한 45초를 넘김 — 반영 여부 확인 필요: {BOT}"
+
+
+async def test_new_path_info_carries_the_stop_reason(rig: Rig) -> None:
+    bot = await rig.create()
+    info = bot.get_info()
+    assert "stop_reason" in info and info["stop_reason"] is None
+    await rig.start()
+    assert bot.get_info()["stop_reason"] is None
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert bot.get_info()["stop_reason"] == "command"
+
+
+async def test_new_path_info_after_the_exhaustion_is_restart_exhausted(
+    rig: Rig,
+) -> None:
+    bot = await rig.create(Failing)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await _exhaust(rig, 2)
+    assert bot.get_info()["stop_reason"] == "restart_exhausted"
+
+
+async def test_new_path_info_after_the_account_suspension(rig: Rig) -> None:
+    bot = await rig.create()
+    await rig.start()
+    await asyncio.wait_for(rig.bus.publish(_suspension()), 5)
+    await until(
+        lambda: (
+            rig.sup().state.stage is Stage.IDLE and rig.sup().state.account_suspended
+        )
+    )
+    assert bot.get_info()["stop_reason"] == "account_suspended"
+
+
+async def test_approval_stop_on_the_new_path_keeps_the_reason(rig: Rig) -> None:
+    bot = await rig.create()
+    await rig.start()
+    deps = SimpleNamespace(bot_manager=rig.manager)
+    await asyncio.wait_for(
+        _exec_bot_stop_idempotent(deps, {"bot_id": BOT}),  # type: ignore[arg-type]
+        5,
+    )
+    assert rig.sup().state.reason is Reason.APPROVAL
+    assert bot.get_info()["stop_reason"] == "approval"
+
+
+@pytest.fixture
+async def old(tmp_path: Path) -> AsyncIterator[Rig]:
+    """운영의 조립(옛 등록)의 틀."""
+    db = Database(str(tmp_path / "old.db"))
+    await db.connect()
+    made = Rig(db, tmp_path)
+    await made.setup(supervised=None)
+    yield made
+    await made.shut()
+    await made.stops.stop()
+    await asyncio.wait_for(db.close(), 5.0)
+
+
+async def test_old_path_info_has_no_stop_reason(old: Rig) -> None:
+    bot = await old.create()
+    assert "stop_reason" not in bot.get_info()
+    await asyncio.wait_for(old.manager.start_bot(BOT), 5)
+    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
+    assert "stop_reason" not in bot.get_info()
+    assert old.manager._supervisors == {}
+
+
+def _seen(rig: Rig, start: int, bot_id: str) -> list[Any]:
+    """그 뒤의 이벤트의 칸(식별자와 시각 밖), 봇의 이름은 지운다."""
+    seen = []
+    for event in rig.log[start:]:
+        fields = {
+            f.name: getattr(event, f.name)
+            for f in dataclasses.fields(event)
+            if f.name not in ("event_id", "timestamp")
+        }
+        seen.append((type(event).__name__, repr(fields).replace(bot_id, "<bot>")))
+    return seen
+
+
+def _logs(caplog: pytest.LogCaptureFixture, bot_id: str) -> list[str]:
+    return [
+        r.getMessage().replace(bot_id, "<bot>")
+        for r in caplog.records
+        if r.name.startswith("ante")
+    ]
+
+
+async def _bot_row(rig: Rig, bot_id: str) -> dict[str, Any] | None:
+    return await rig.db.fetch_one(
+        "SELECT status, config_json FROM bots WHERE bot_id = ?", (bot_id,)
+    )
+
+
+async def test_old_path_approval_stop_reason_changes_no_output(
+    old: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    """옛 길의 정지는 사유를 쓰지 않는다: 결재의 정지와 명령의 정지가 같은 출력이다."""
+    for bot_id in (BOT, OTHER):
+        await old.create(bot_id=bot_id)
+        await asyncio.wait_for(old.manager.start_bot(bot_id), 5)
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    mark = len(old.log)
+    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
+    command = _seen(old, mark, BOT)
+    command_logs = _logs(caplog, BOT)
+    caplog.clear()
+    mark = len(old.log)
+    deps = SimpleNamespace(bot_manager=old.manager)
+    await asyncio.wait_for(
+        _exec_bot_stop_idempotent(deps, {"bot_id": OTHER}),  # type: ignore[arg-type]
+        5,
+    )
+    approval = _seen(old, mark, OTHER)
+    approval_logs = _logs(caplog, OTHER)
+    assert command != [] and approval == command
+    assert command_logs != [] and approval_logs == command_logs
+    a, b = await _bot_row(old, BOT), await _bot_row(old, OTHER)
+    assert a is not None and b is not None
+    assert a["status"] == b["status"]
+    assert a["config_json"].replace(BOT, "<bot>") == b["config_json"].replace(
+        OTHER, "<bot>"
+    )

@@ -965,6 +965,29 @@ async def test_cancel_orders_continue_after_one_order_raises(rig: Rig) -> None:
     assert reply is not None and reply.tally == Tally(cancelled=1, failed=1)
 
 
+async def test_cancel_orders_count_the_skipped_order_as_no_failure(rig: Rig) -> None:
+    """#3658: 다른 정리가 취소 중이라 건너뛴 주문을 세고, 실패로 보지 않는다."""
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+    cancel = rig.cancel
+
+    async def skipping(
+        record: OrderTrackerRecord, wait: bool, stale: Callable[[], bool]
+    ) -> str:
+        if record.order_id == "ord-1":
+            return "skipped"
+        return await cancel(record, wait, stale)
+
+    rig.executor._ports = dataclasses.replace(
+        rig.executor._ports, cancel_order=skipping
+    )
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert reply is not None and reply.tally == Tally(cancelled=1, skipped=1)
+    assert rig.notes("봇 정리 미완 — 직접 확인 필요") == []
+
+
 async def test_d3_idle_stop_reply_carries_no_earlier_cleanup(rig: Rig) -> None:
     rig.build()
     await rig.running()
