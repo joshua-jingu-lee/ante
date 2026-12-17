@@ -68,6 +68,12 @@ async def test_cold_path_remove_cleans_persisted_state(
     assert result["previous_status"] == "running"
     assert result["signal_key_revoked"] is True
     assert result["budget_released"] == 250_000
+    assert result["cleanup"] == {
+        "cancelled": 0,
+        "failed": 0,
+        "lookup_failed": False,
+        "incomplete": 0,
+    }
 
     bot_row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", ("bot-1",))
     assert bot_row == {"status": "deleted"}
