@@ -33,7 +33,6 @@ Treasury는 아래 이벤트로 자금을 정산하고 스냅샷을 저장한다
 | OrderFilledEvent | 80 | 매수: fill(delta)마다 실비용만큼 예약 차감(비례 정산), terminal에서만 잔여 예약 회수. 매도: 회수 금액을 가용 예산에 복원. 거래 이력 기록 |
 | OrderCancelledEvent | 80 | **잔여 예약**만 해제 (부분체결 후 취소 시 기체결분 보존) |
 | OrderFailedEvent | 80 | **잔여 예약**만 해제 (부분체결 후 실패 시 기체결분 보존) |
-| BotStoppedEvent | 80 | 봇 정지 시 해당 봇의 주문 가운데 열린 주문을 뺀 **잔여 예약** 회수 (기체결분 보존) |
 | DailyReportEvent | 80 | 일별 스냅샷 저장 |
 
 > 매수 부분체결 비례 정산(per-fill 차감 · terminal 잔여 회수 · `OrderTracker` terminal 판정 · tracker 부재 시 full-fill fallback)의 상세 의미는 [03-treasury-model.md](03-treasury-model.md) "매수 부분체결 비례 정산"을 따른다. buy 한정 — 매도는 예약 부재로 per-fill 누적 가산이 이미 정확하다(#1947, D5).
