@@ -536,7 +536,7 @@ class TelegramCommandReceiver:
         return "알 수 없는 명령입니다."
 
     async def _all_accounts_suspended(self) -> bool:
-        """모든 계좌가 SUSPENDED이고 DB에 기록되지 않은 정지가 없는지 확인."""
+        """모든 계좌가 SUSPENDED이고 끝까지 가지 않은 정지가 없는지 확인."""
         if not self._account_service:
             return False
         from ante.account.models import AccountStatus

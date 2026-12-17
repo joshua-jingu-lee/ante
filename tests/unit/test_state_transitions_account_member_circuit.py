@@ -231,7 +231,7 @@ async def test_account_suspend_allows_active(db, eventbus, published):
     row = await _account_row(db)
     assert row["status"] == "suspended"
     assert row["updated_at"] != "2026-01-01T00:00:00+00:00"
-    assert published == ["AccountSuspendedEvent", "NotificationEvent"]
+    assert published == ["NotificationEvent", "AccountSuspendedEvent"]
 
 
 async def test_account_activate_allows_suspended(db, eventbus, published):

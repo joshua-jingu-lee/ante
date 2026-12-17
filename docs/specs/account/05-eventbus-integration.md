@@ -8,7 +8,7 @@
 
 | 이벤트 | 발행 시점 | 구독자 |
 |--------|----------|--------|
-| `AccountSuspendedEvent` | `suspend()` 호출 시 (상태 DB 쓰기가 `Exception`으로 실패해도 발행); `delete()`가 직전 상태가 SUSPENDED가 아닌 계좌를 지울 때 (사유 `"Account deletion"`, cold-path 전용이라 런타임 구독자는 없다) | BotManager (그 계좌의 실행 중인 봇 중지, 그 계좌 봇들의 스탑 주문 즉시 만료, 열린 주문의 백그라운드 취소 — [bot/03-design-decisions.md](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」). 알림은 구독이 아니다 — `AccountService`가 같은 자리에서 별도의 `NotificationEvent`로 낸다 (`delete`는 알림을 내지 않는다) |
+| `AccountSuspendedEvent` | `suspend()` 호출 시 (상태 DB 쓰기가 `Exception`으로 실패해도 발행); `delete()`가 직전 상태가 SUSPENDED가 아닌 계좌를 지울 때 (사유 `"Account deletion"`, cold-path 전용이라 런타임 구독자는 없다) | BotManager (그 계좌의 실행 중인 봇 중지, 그 계좌 봇들의 스탑 주문 즉시 만료, 열린 주문의 백그라운드 취소 — [bot/03-design-decisions.md](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」). 알림은 구독이 아니다 — `AccountService`가 이벤트보다 먼저 별도의 `NotificationEvent`로 낸다 (`delete`는 알림을 내지 않는다) |
 | `AccountActivatedEvent` | `activate()` 호출 시 | BotManager (계좌 상태 변화 인지 + 로깅만; 자동 재시작은 수행하지 않음). 알림은 구독이 아니다 — `AccountService`가 같은 자리에서 별도의 `NotificationEvent`로 낸다 |
 
 `AccountCreatedEvent`와 `AccountDeletedEvent`는 1.0 런타임 EventBus 계약에 포함하지 않는다.
