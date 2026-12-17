@@ -1472,3 +1472,15 @@ async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
     assert rig.sup().handled == marks[0]
     assert bot.config.strategy_id == f"s-{BOT}"
     assert keys.revoked == []
+
+
+async def test_retire_answers_an_intent_left_in_the_queue_as_not_found(
+    rig: Rig,
+) -> None:
+    bot = await rig.create()
+    supervisor = rig.sup()
+    left = supervisor.put(Intent(Desired.RUN, IntentReason.COMMAND, "left"))
+    await rig.manager._retire(BOT, supervisor)
+    assert left is not None and left.done()
+    with pytest.raises(BotNotFoundError):
+        rig.manager._answered(bot, left.result())
