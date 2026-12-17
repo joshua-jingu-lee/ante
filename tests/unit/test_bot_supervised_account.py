@@ -642,3 +642,30 @@ async def test_bot_registered_on_a_suspended_account_leaves_no_empty_entry(
     caplog.set_level(logging.INFO, logger="ante.bot.manager")
     await _publish(arig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
     assert f"계좌 활성화: account={ACCT}" in caplog.messages
+
+
+# ── #3658: 전환 전 준비 — 정리와 겹친 정지의 건너뜀, 계좌 정지 E ──
+
+SKIPPED_LINE = (
+    "취소하지 않고 남긴 열린 주문: 1건 (다른 정리가 취소 중이거나 실행·삭제 중인 봇)"
+)
+
+
+async def test_stop_overlapping_the_sweep_reports_the_skipped_order(rig: Rig) -> None:
+    await make_bot(rig)
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    await _publish(rig, _suspended())
+    await until(lambda: rig.cancel_seen == ["ord-1"])
+    await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+    await until(lambda: not rig.sup().state.account_suspended)
+    await rig.start()
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed, cleanup.skipped) == (0, 0, 1)
+    assert SKIPPED_LINE in cleanup.summary_lines()
+    [note] = rig.notes("봇 중지")
+    assert SKIPPED_LINE in note.message.split("\n")
+    assert rig.cancel_seen == ["ord-1"]
+    rig.cancel_gate.set()
+    await until(lambda: rig.manager._suspension_cleanups == {})
