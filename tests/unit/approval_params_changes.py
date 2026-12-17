@@ -8,7 +8,9 @@ null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸,
 ``report_id``가 형식 밖이고 길이 ``REPORT_ID_PATHS``에 있는 칸. 없음·null·빈 문자열의
 칸은 고르지 않는다. #3593: 봇 생성의 칸 가운데 설정의 텍스트 키가 형식 밖이고 길이
 ``BOT_CREATE_TEXT_PATHS``에 있는 칸, 그리고 설정의 계좌만 형식 밖이고 길이
-``BOT_CREATE_ACCOUNT_PATHS``에 있는 칸. 구현의 판정 함수를 부르지 않는다.
+``BOT_CREATE_ACCOUNT_PATHS``에 있는 칸. #3658: 봇 정지의 칸 가운데 길이
+``STOP_REASON_PATHS``에 있고 ``bot_id``가 있으며 형식 밖이 아닌 칸(정지의 호출이 사유를
+싣는다). 구현의 판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
@@ -158,3 +160,24 @@ def bot_create_changed(name: str) -> bool:
 def bot_create_changed_cells() -> list[str]:
     """생성기의 표에서 봇 생성의 모델로 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if bot_create_changed(c.name))
+
+
+STOP_REASON_PATHS = frozenset({"submit-on", "approve-off", "exec-off"})
+STOP_REASON = "결재의 봇 정지가 사유 approval을 넘긴다(#3658)"
+
+
+def stop_reason_changed(name: str) -> bool:
+    """칸이 #3658(결재의 봇 정지의 사유)로 바뀌는 칸인가.
+
+    봇 정지의 칸 가운데 실행에 닿는 길이고 ``bot_id`` 가 있고 형식 밖이 아닌 칸.
+    """
+    head, index, path, suffix = name.rsplit("-", 3)
+    if head != "bot_stop" or f"{path}-{suffix}" not in STOP_REASON_PATHS:
+        return False
+    shape = matrix.SHAPES[head][int(index)]
+    return "bot_id" in shape and not _off_format(shape, ("bot_id",))
+
+
+def stop_reason_changed_cells() -> list[str]:
+    """생성기의 표에서 결재의 봇 정지의 사유로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if stop_reason_changed(c.name))

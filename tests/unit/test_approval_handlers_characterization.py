@@ -23,6 +23,7 @@ from ante.account.errors import InvalidAccountIdError
 from ante.approval.models import ValidationResult
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotStateConflict, InvalidBotIdError
+from ante.bot.lifecycle import IntentReason
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import NotificationEvent
@@ -151,8 +152,8 @@ class _BotManager:
     async def create_bot(self, **kwargs: Any) -> None:
         self._log.add(f"{self.tag}.create_bot", **kwargs)
 
-    async def stop_bot(self, bot_id: Any) -> None:
-        self._log.add(f"{self.tag}.stop_bot", bot_id)
+    async def stop_bot(self, bot_id: Any, **kwargs: Any) -> None:
+        self._log.add(f"{self.tag}.stop_bot", bot_id, **kwargs)
         if self.stop_error is not None:
             raise self.stop_error
 
@@ -517,19 +518,25 @@ class TestBotCreateExecutor:
 class TestBotExecutors:
     async def test_stop_calls_stop_bot(self, env: _Env) -> None:
         assert await env.executor("bot_stop")({"bot_id": "b-running"}) is None
-        assert env.log.calls == [("bot_manager.stop_bot", ("b-running",), {})]
+        assert env.log.calls == [
+            ("bot_manager.stop_bot", ("b-running",), {"reason": IntentReason.APPROVAL})
+        ]
 
     async def test_stop_swallows_state_conflict(self, env: _Env) -> None:
         env.s.bot_manager.stop_error = BotStateConflict("already stopped")
         assert await env.executor("bot_stop")({"bot_id": "b-stopped"}) is None
-        assert env.log.calls == [("bot_manager.stop_bot", ("b-stopped",), {})]
+        assert env.log.calls == [
+            ("bot_manager.stop_bot", ("b-stopped",), {"reason": IntentReason.APPROVAL})
+        ]
 
     async def test_stop_propagates_other_errors(self, env: _Env) -> None:
         env.s.bot_manager.stop_error = RuntimeError("boom")
         with pytest.raises(RuntimeError) as ei:
             await env.executor("bot_stop")({"bot_id": "b-stopped"})
         assert str(ei.value) == "boom"
-        assert env.log.calls == [("bot_manager.stop_bot", ("b-stopped",), {})]
+        assert env.log.calls == [
+            ("bot_manager.stop_bot", ("b-stopped",), {"reason": IntentReason.APPROVAL})
+        ]
 
     @pytest.mark.parametrize(
         ("approval_type", "params", "expected"),

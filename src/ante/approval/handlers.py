@@ -17,6 +17,7 @@ from ante.approval.params import (
 )
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import InvalidBotIdError
+from ante.bot.lifecycle import IntentReason
 from ante.core.account_id import InvalidAccountIdError
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
@@ -231,7 +232,8 @@ async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> 
 
     try:
         await s.bot_manager.stop_bot(
-            parse_bot_target("bot_stop", params).require("bot_id")
+            parse_bot_target("bot_stop", params).require("bot_id"),
+            reason=IntentReason.APPROVAL,
         )
     except BotStateConflict:
         return

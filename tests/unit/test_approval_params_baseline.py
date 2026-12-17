@@ -5,7 +5,8 @@
 고정 자료를 다시 뽑지 않는다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
 판정으로 바뀐 칸은 고정 자료를 그대로 두고 ``approval_params_overrides.json``의
 새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575·#3579의 술어들
-(``tests.unit.approval_params_changes``, #3593 포함)가 고른 칸이고 수는 리터럴로 잠근다.
+(``tests.unit.approval_params_changes``, #3593·#3658 포함)가 고른 칸이고 수는
+리터럴로 잠근다.
 """
 
 from __future__ import annotations
@@ -30,13 +31,16 @@ _BOT_CHANGED = set(changes.changed_cells())
 _ACCOUNT_CHANGED = set(changes.account_changed_cells())
 _STRATEGY_CHANGED = set(changes.strategy_changed_cells())
 _BOT_CREATE_CHANGED = set(changes.bot_create_changed_cells())
+_STOP_REASON_CHANGED = set(changes.stop_reason_changed_cells())
 _OVERRIDDEN = (
     _FIRST_SLICE
     | _BOT_CHANGED
     | _ACCOUNT_CHANGED
     | _STRATEGY_CHANGED
     | _BOT_CREATE_CHANGED
+    | _STOP_REASON_CHANGED
 )
+_APPROVAL_REASON = ["IntentReason", "<IntentReason.APPROVAL: 'approval'>"]
 _FORMAT_TAIL = "는 문자열이어야 합니다"
 
 
@@ -61,7 +65,8 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert len(_ACCOUNT_CHANGED) == 51
     assert len(_STRATEGY_CHANGED) == 80
     assert len(_BOT_CREATE_CHANGED) == 71
-    assert len(overrides) == 390
+    assert len(_STOP_REASON_CHANGED) == 24
+    assert len(overrides) == 414
     assert all(set(entry) == {"reason", "record"} for entry in overrides.values())
     assert all(entry["reason"] for entry in overrides.values())
     assert {overrides[name]["reason"] for name in _BOT_CHANGED} == {changes.REASON}
@@ -74,6 +79,44 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert {overrides[name]["reason"] for name in _BOT_CREATE_CHANGED} == {
         changes.BOT_CREATE_REASON
     }
+    assert {overrides[name]["reason"] for name in _STOP_REASON_CHANGED} == {
+        changes.STOP_REASON
+    }
+
+
+def _stops_the_bot(record: dict[str, Any]) -> bool:
+    return any(name == "bot_manager.stop_bot" for name, _, _ in record["calls"])
+
+
+def test_stop_reason_cells_are_the_bot_stop_cells_that_call_the_stop(
+    _baseline: dict[str, dict[str, Any]],
+) -> None:
+    """#3658: 사유로 바뀐 칸은 앞의 판정 뒤에도 정지를 부르던 봇 정지의 칸 전부다."""
+    earlier = _OVERRIDDEN - _STOP_REASON_CHANGED
+    calling = {
+        name
+        for name, record in _baseline.items()
+        if name not in earlier and _stops_the_bot(record)
+    }
+    assert calling == _STOP_REASON_CHANGED
+    assert {changes.split(name)[0] for name in calling} == {"bot_stop"}
+
+
+@pytest.mark.parametrize("name", sorted(_STOP_REASON_CHANGED))
+def test_stop_reason_records_differ_only_in_the_stop_call_reason(
+    name: str, _baseline: dict[str, dict[str, Any]]
+) -> None:
+    overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
+    record = overrides[name]["record"]
+    before = _baseline[name]
+    calls = [
+        [call, args, {"reason": _APPROVAL_REASON}]
+        if call == "bot_manager.stop_bot" and kwargs == {}
+        else [call, args, kwargs]
+        for call, args, kwargs in before["calls"]
+    ]
+    assert calls != before["calls"]
+    assert record == before | {"calls": calls}
 
 
 def _format_message(approval_type: str, message: str) -> bool:
