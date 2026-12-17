@@ -357,10 +357,39 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 ---
 
+## 봇의 수명주기를 감독자가 맡은 뒤의 출력
+
+서버는 봇마다 감독자 하나로 시작·정지·삭제를 처리합니다. 봇 명령은 멱등합니다 — 이미 그 상태이거나 그리로 가는 중이면 성공합니다. 종료 코드의 규칙(실패는 1)은 그대로이고, 아래 칸의 JSON과 오류 코드가 바뀝니다.
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| `bot stop`의 JSON | `data.bot` | `data.bot`에 더해 `data.cleanup`(`cancelled`, `failed`, `lookup_failed`, `incomplete`) |
+| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 모두 0 |
+| 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`은 모두 0 |
+| 결재의 봇 정지가 이미 멈춘 봇을 만남 | 성공(충돌을 삼킴) | 성공(멱등). 감독자가 닫힌 봇이면 실행 실패 |
+| 텔레그램 `/stop` — 생성됨·중지됨 | 「이미 중지된 봇입니다」 | 확인 없이 「상태: 이미 중지됨」 |
+| 텔레그램 `/stop` — 에러(재시작 대기)·중지 중 | 「이미 중지된 봇입니다」 | 확인 뒤 정지, 머리의 「상태:」에 이전 상태 |
+| 결재 `bot_resume`의 사전 검증 | 중지·에러만 통과 | 봇이 있으면 통과(실행 중이면 그대로 성공, 생성됨이면 시작) |
+| 삭제 중인 봇의 `bot stop` | 봇의 상태로 정함 | `BOT_NOT_FOUND` |
+| 저장이 멈춘 삭제 뒤의 `bot start` | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` (그 삭제는 `BOT_STATE_CONFLICT`, 다시 삭제하면 이어 간다) |
+| 삭제 중인 봇의 `bot remove` | `BOT_NOT_FOUND` | 같은 삭제를 기다려 성공 |
+| 실행 중·정지 중인 봇의 `bot update` | `EXECUTION_ERROR` | `BOT_STATE_CONFLICT` |
+| 에러(자동 재시작 대기)인 봇의 `bot update` | 받음 | `BOT_STATE_CONFLICT` — 먼저 `bot stop`(예약된 재시작도 취소된다) |
+| `bot list`·`bot status`·`bot info`의 봇 | 멈춘 사유 없음 | `stop_reason` 키(`command`, `approval`, `telegram`, `rule_engine`, `account_suspended`, `restart_exhausted`, `shutdown`, 또는 `null`). 서버가 멈춘 동안의 `bot list`는 늘 `null` |
+| 재시작 한도를 다 쓴 봇, 자동 재시작을 끈 봇의 실패 | 에러에 남고 주문을 정리하지 않음 | 스탑 만료·열린 주문 취소 뒤 중지됨, 사유 `restart_exhausted` |
+| 정지의 `on_stop` 예외 | 정지는 끝나고 명령은 실패 | 정지는 성공, 예외는 서버 로그 |
+
+- `stop_reason`은 서버의 메모리에만 있습니다. 서버가 다시 뜨면 모든 봇이 생성됨으로 돌아오고 사유는 `null`입니다. 자동 재시작 대기(에러)인 봇과 삭제가 멈춘 봇도 `null`입니다.
+- 계좌 정지(`account suspend`, `system halt`)는 봇의 정지를 기다리지 않고 돌아옵니다. 그 직후의 `bot list`에는 정지 중(`stopping`)인 봇이 보일 수 있습니다.
+- 정지 중인 봇의 `bot start`는 그 정지가 끝난 뒤 시작하고 답합니다.
+- 설정 수정과 전략 교체에는 30초 기한이 있습니다. 넘기면 「편집이 기한 30초를 넘김 — 반영 여부 확인 필요」로 `BOT_STATE_CONFLICT`입니다.
+
+---
+
 ## ✅ 바뀌지 않은 것
 
-- **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 것을 빼고 그대로입니다.
-- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략을 빼고 이 문서의 명령 모두 그대로입니다.
+- **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경), [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에 적은 것을 빼고 그대로입니다.
+- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 실패가 성공이 된 칸(이미 멈춘 봇의 `bot stop` 등)을 빼고 이 문서의 명령 모두 그대로입니다.
 - **전부터 봉투였던 명령의 JSON** — 다음 명령은 전부터 `{"status": "ok", "message", "data"}`를 냈고 그대로입니다.
   - `account activate`·`create`·`delete`·`repair-timezone`·`suspend`
   - `approval approve`·`cancel`·`cancel-invalid`·`reject`·`reopen`·`request`·`review`
