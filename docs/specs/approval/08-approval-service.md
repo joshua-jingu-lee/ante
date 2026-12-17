@@ -76,7 +76,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_change_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_assign_strategy` | 봇이 존재하는가 | `fail` | BotManager |
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
-| `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
+| `bot_resume` | 봇이 존재하는가(상태는 보지 않는다) | `fail` | BotManager |
 | `bot_stop` | `params.bot_id`가 null이 아닌 값으로 있으면 문자열인가(봇이 실제로 있는지는 보지 않는다) | `fail` | ApprovalService(검증기) |
 | `budget_change` | `params.bot_id`가 비어 있지 않은 문자열이고, `params.amount`가 있고 불리언이 아닌 0 이상의 유한한 숫자이며, `params.current`가 있으면 같은 형식인가(없으면 0으로 본다. 봇이 실제로 있는지는 보지 않는다) | `fail` | Treasury |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
@@ -102,7 +102,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
 | `bot_delete` | 봇이 stopped 상태, 보유 포지션 없음 | 거부 — 봇 중지 및 포지션 청산 필요 |
 | `bot_change_strategy` | 봇이 실행 중·정지 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중에는 전략 변경 불가 또는 전략 미채택 |
-| `bot_resume` | 봇이 stopped 또는 error 상태 | 거부 — 이미 running 상태 |
+| `bot_resume` | 봇이 존재 | 거부 — 봇 미존재 |
 | `bot_assign_strategy` | 봇이 존재, 전략이 adopted 상태 | 거부 — 봇 미존재 또는 전략 미채택 |
 | `rule_change` | 봇이 존재하고 그 계좌의 봇, `rules`가 리스트, 전략별 룰 저장값을 읽을 수 있음, 저장할 사전 전체를 룰로 만들 수 있음 | 거부 — 봇 미존재·계좌 불일치·잘못된 규칙·저장값 읽기 오류(저장하지 않는다). 저장한 뒤 그 계좌의 RuleEngine이 같은 룰을 싣지 못했거나 전략별 룰 원인의 차단이 남았으면 실행 실패로 끝나되 저장은 남아 재기동 때 적용된다(이력의 사유에 그렇게 적는다) |
 
