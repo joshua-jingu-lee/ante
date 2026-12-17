@@ -1082,6 +1082,15 @@ _STOP_REASON_ROWS: dict[str, tuple[dict[str, object], Reason | None]] = {
         {"desired": Desired.DELETE, "stage": Stage.DELETE_STALLED},
         None,
     ),
+    "delete_stopping_with_the_shutdown_reason": (
+        {
+            "desired": Desired.DELETE,
+            "reason": Reason.SHUTDOWN,
+            "stage": Stage.STOPPING,
+            "shutting_down": True,
+        },
+        None,
+    ),
 }
 
 
