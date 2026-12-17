@@ -15,7 +15,6 @@ import pytest
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
-    BotStoppedEvent,
     OrderCancelledEvent,
     OrderFailedEvent,
     OrderFilledEvent,
@@ -213,7 +212,7 @@ async def test_bot_stopped_after_restart_releases(db: Database) -> None:
     await reserve(await funded(db))
 
     node = await boot(db)
-    await node.bus.publish(BotStoppedEvent(account_id=ACCOUNT_ID, bot_id=BOT))
+    await node.treasury.reclaim_bot_reservations(BOT)
 
     budget = budget_of(node)
     assert budget.reserved == 0.0
@@ -529,11 +528,7 @@ async def test_failed_reserve_after_bot_stop_took_it_does_not_revert(
             node.treasury.reserve_for_order(BOT, ORDER, RESERVED)
         )
         await reached.wait()
-        stopping = asyncio.create_task(
-            node.treasury._on_bot_stopped(
-                BotStoppedEvent(account_id=ACCOUNT_ID, bot_id=BOT)
-            )
-        )
+        stopping = asyncio.create_task(node.treasury.reclaim_bot_reservations(BOT))
         for _ in range(200):
             if not node.treasury.get_reservations(BOT):
                 break
@@ -706,7 +701,7 @@ async def test_release_budget_state_failure_drops_reservations(
 
 
 async def stop(node: Node) -> None:
-    await node.bus.publish(BotStoppedEvent(account_id=ACCOUNT_ID, bot_id=BOT))
+    await node.treasury.reclaim_bot_reservations(BOT)
 
 
 async def stop_releases(db: Database) -> list[float]:

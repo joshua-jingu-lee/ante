@@ -952,15 +952,24 @@ async def test_rule_stop_outside_a_supervisor_waits_for_the_stop(rig: Rig) -> No
     assert rig.sup().state.reason.value == "rule_engine"
 
 
-async def test_reclaim_runs_twice_but_returns_the_budget_once(rig: Rig) -> None:
+async def test_reclaim_runs_once_and_returns_the_budget_once(rig: Rig) -> None:
     await rig.treasury.allocate(BOT, 1_000_000.0)
     await rig.treasury.reserve_for_order(BOT, "ord-closed", 50_000.0)
     budget = rig.treasury.get_budget(BOT)
     assert budget is not None
     before = budget.available
+    reclaimed: list[str] = []
+    reclaim = rig.treasury.reclaim_bot_reservations
+
+    async def _counted(bot_id: str) -> None:
+        reclaimed.append(bot_id)
+        await reclaim(bot_id)
+
+    rig.treasury.reclaim_bot_reservations = _counted  # type: ignore[method-assign]
     await rig.create()
     await rig.start()
     await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert reclaimed == [BOT]
     budget = rig.treasury.get_budget(BOT)
     assert budget is not None
     assert (budget.available, budget.reserved) == (before + 50_000.0, 0.0)

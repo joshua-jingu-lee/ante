@@ -4,7 +4,6 @@ import pytest
 
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import BotStoppedEvent
 from ante.treasury import Treasury
 
 
@@ -72,14 +71,14 @@ class TestGetReservations:
 
 class TestBotStopRelease:
     async def test_bot_stopped_releases_all_reservations(self, treasury, eventbus):
-        """BotStoppedEvent → 해당 봇 예약 전부 해제."""
+        """정지 회수 → 해당 봇 예약 전부 해제."""
         await treasury.reserve_for_order("bot1", "ord1", 100_000.0)
         await treasury.reserve_for_order("bot1", "ord2", 200_000.0)
 
         budget_before = treasury.get_budget("bot1")
         available_before = budget_before.available
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id="acc-test"))
+        await treasury.reclaim_bot_reservations("bot1")
 
         budget_after = treasury.get_budget("bot1")
         assert budget_after.reserved == 0.0
@@ -91,7 +90,7 @@ class TestBotStopRelease:
         await treasury.reserve_for_order("bot1", "ord1", 100_000.0)
         await treasury.reserve_for_order("bot2", "ord2", 200_000.0)
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id="acc-test"))
+        await treasury.reclaim_bot_reservations("bot1")
 
         assert treasury.get_reservations("bot2") == {"ord2": 200_000.0}
         budget2 = treasury.get_budget("bot2")
@@ -101,7 +100,7 @@ class TestBotStopRelease:
         """예약 없는 봇 중지 → 아무 변화 없음."""
         budget_before = treasury.get_budget("bot1")
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id="acc-test"))
+        await treasury.reclaim_bot_reservations("bot1")
 
         budget_after = treasury.get_budget("bot1")
         assert budget_after.available == budget_before.available
@@ -111,7 +110,7 @@ class TestBotStopRelease:
         """해제 시 거래 이력에 bot_stopped_release 기록."""
         await treasury.reserve_for_order("bot1", "ord1", 100_000.0)
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id="acc-test"))
+        await treasury.reclaim_bot_reservations("bot1")
 
         rows = await db.fetch_all(
             "SELECT * FROM treasury_transactions "
@@ -128,7 +127,7 @@ class TestBotStopRelease:
         await treasury.reserve_for_order("bot1", "ord2", 250_000.0)
         await treasury.reserve_for_order("bot1", "ord3", 100_000.0)
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id="acc-test"))
+        await treasury.reclaim_bot_reservations("bot1")
 
         budget = treasury.get_budget("bot1")
         assert budget.reserved == 0.0
@@ -137,9 +136,7 @@ class TestBotStopRelease:
 
     async def test_unknown_bot_stopped_no_error(self, treasury, eventbus):
         """존재하지 않는 봇 중지 → 에러 없이 무시."""
-        await eventbus.publish(
-            BotStoppedEvent(bot_id="unknown_bot", account_id="acc-test")
-        )
+        await treasury.reclaim_bot_reservations("unknown_bot")
         # 에러 없이 통과
 
 

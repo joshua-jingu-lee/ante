@@ -41,6 +41,8 @@ from ante.eventbus.events import (
 )
 from ante.gateway import APIGateway, RateLimitConfig
 from ante.gateway.stop_order import StopOrderManager
+from ante.ipc.registry import _handle_bot_start, _handle_bot_stop
+from ante.ipc.requests import BotStartRequest, BotStopRequest
 from ante.main import _subscribe_order_tracker
 from ante.strategy import (
     DataProvider,
@@ -2864,3 +2866,157 @@ async def test_sequential_stops_keep_notification_and_result(rig: Rig) -> None:
         [HEADER, "미체결 주문 취소: 1건 (실패 0건)", "스탑 주문 만료: 0건"]
     )
     assert _notes(rig) == [expected, expected]
+
+
+# ── 정지의 회수: 차례와 횟수와 자리 (#3656) ─────────────
+
+
+async def _reclaim_rows(rig: Rig) -> list[tuple[str, float]]:
+    rows = await rig.db.fetch_all(
+        "SELECT bot_id, amount FROM treasury_transactions"
+        " WHERE transaction_type = 'bot_stopped_release'"
+    )
+    return [(row["bot_id"], row["amount"]) for row in rows]
+
+
+async def test_stop_reclaims_closed_reservation_before_manager_cancel(
+    rig: Rig,
+) -> None:
+    treasury = await _treasury(rig)
+    assert await treasury.reserve_for_order(BOT, "ord-2", 50_000.0)
+    _use_treasury(rig, treasury)
+    await _running(rig)
+    await rig.seed("ord-1")
+    at_cancel: list[dict[str, float]] = []
+
+    async def _snapshot(event: object) -> None:
+        at_cancel.append(dict(treasury.get_reservations(BOT)))
+
+    rig.bus.subscribe(OrderCancelEvent, _snapshot, priority=100)
+
+    await rig.manager.stop_bot(BOT)
+
+    assert at_cancel == [{"ord-1": 100_000.0}]
+    assert treasury.get_reservations(BOT) == {}
+    assert await _reclaim_rows(rig) == [(BOT, 50_000.0)]
+
+
+async def test_stop_all_still_reclaims_once(rig: Rig) -> None:
+    treasury = await _treasury(rig)
+    assert await treasury.reserve_for_order(BOT, "ord-2", 50_000.0)
+    _use_treasury(rig, treasury)
+    await _running(rig)
+    await rig.seed("ord-1")
+
+    await rig.manager.stop_all()
+
+    assert rig.events("cancel") == []
+    assert treasury.get_reservations(BOT) == {"ord-1": 100_000.0}
+    assert await _reclaim_rows(rig) == [(BOT, 50_000.0)]
+
+
+async def test_stop_reclaims_only_in_the_event_account(rig: Rig) -> None:
+    treasury = await _treasury(rig)
+    other = Treasury(db=rig.db, eventbus=rig.bus, account_id=ACCT2)
+    await other.initialize()
+    await other.set_account_balance(1_000_000.0)
+    await other.allocate(BOT, 1_000_000.0)
+    assert await other.reserve_for_order(BOT, "ord-9", 70_000.0)
+    by_account = {ACCT: treasury, ACCT2: other}
+    rig.manager._treasury_manager = SimpleNamespace(  # type: ignore[assignment]
+        get=lambda account_id: by_account[account_id],
+        list_all=lambda: list(by_account.values()),
+    )
+    await _running(rig)
+
+    await rig.manager.stop_bot(BOT)
+
+    assert treasury.get_reservations(BOT) == {}
+    assert other.get_reservations(BOT) == {"ord-9": 70_000.0}
+    assert await _reclaim_rows(rig) == [(BOT, 100_000.0)]
+
+
+@pytest.mark.parametrize("wiring", ["none", "missing_account"])
+async def test_stop_without_treasury_skips_reclaim_and_still_cleans(
+    rig: Rig, wiring: str
+) -> None:
+    if wiring == "missing_account":
+
+        def _missing(account_id: str) -> Treasury:
+            raise KeyError(account_id)
+
+        rig.manager._treasury_manager = SimpleNamespace(  # type: ignore[assignment]
+            get=_missing, list_all=lambda: []
+        )
+    await _running(rig)
+    await rig.seed("ord-1")
+
+    assert await rig.manager.stop_bot(BOT) == StopCleanup(cancelled=1)
+    assert await rig.status("ord-1") == "cancelled"
+    assert len(rig.events("notify")) == 1
+
+
+# ── IPC의 시작과 정지가 내는 코드: 삭제 중이거나 없는 봇 (#3656) ─────
+
+
+def _ipc_svc(rig: Rig, on_account: Any = None) -> SimpleNamespace:
+    async def _get(account_id: str) -> SimpleNamespace:
+        if on_account is not None:
+            on_account()
+        return SimpleNamespace(broker_type="mock", credentials={})
+
+    return SimpleNamespace(bot_manager=rig.manager, account=SimpleNamespace(get=_get))
+
+
+async def _ipc_code(call: Any) -> str:
+    try:
+        await call
+    except Exception as exc:
+        return str(getattr(exc, "code", type(exc).__name__))
+    return "ok"
+
+
+async def test_ipc_start_of_deleting_bot_is_not_found(rig: Rig) -> None:
+    bot = await rig.make_bot()
+    rig.manager._deleting_bots.add(bot)
+    request = BotStartRequest(bot_id=BOT)
+
+    code = await _ipc_code(_handle_bot_start(_ipc_svc(rig), request, "cli"))  # type: ignore[arg-type]
+
+    rig.manager._deleting_bots.discard(bot)
+    assert code == "BOT_NOT_FOUND"
+    assert bot.status == BotStatus.STOPPED
+
+
+async def test_ipc_start_after_delete_finished_mid_call_is_not_found(
+    rig: Rig,
+) -> None:
+    await rig.make_bot()
+    svc = _ipc_svc(rig, on_account=lambda: rig.manager._bots.pop(BOT))
+    request = BotStartRequest(bot_id=BOT)
+
+    assert await _ipc_code(_handle_bot_start(svc, request, "cli")) == "BOT_NOT_FOUND"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("state", ["stopped", "error"])
+async def test_ipc_stop_of_deleting_bot_is_unchanged(rig: Rig, state: str) -> None:
+    bot = await (_errored(rig) if state == "error" else rig.make_bot())
+    rig.manager._deleting_bots.add(bot)
+    request = BotStopRequest(bot_id=BOT)
+
+    code = await _ipc_code(_handle_bot_stop(_ipc_svc(rig), request, "cli"))  # type: ignore[arg-type]
+
+    rig.manager._deleting_bots.discard(bot)
+    assert code == ("ok" if state == "error" else "BOT_STATE_CONFLICT")
+
+
+@pytest.mark.parametrize("handler", ["start", "stop"])
+async def test_ipc_missing_bot_is_not_found(rig: Rig, handler: str) -> None:
+    svc = _ipc_svc(rig)
+    call = (
+        _handle_bot_start(svc, BotStartRequest(bot_id="nope"), "cli")  # type: ignore[arg-type]
+        if handler == "start"
+        else _handle_bot_stop(svc, BotStopRequest(bot_id="nope"), "cli")  # type: ignore[arg-type]
+    )
+
+    assert await _ipc_code(call) == "BOT_NOT_FOUND"

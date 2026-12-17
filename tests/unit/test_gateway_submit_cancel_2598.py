@@ -23,7 +23,6 @@ from ante.core import Database
 from ante.core import time as core_time
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import (
-    BotStoppedEvent,
     NotificationEvent,
     OrderCancelEvent,
     OrderFailedEvent,
@@ -169,7 +168,7 @@ class Chain:
         return b.available, b.reserved
 
     async def stopped(self) -> None:
-        await self.bus.publish(BotStoppedEvent(bot_id=BOT, account_id=ACCT))
+        await self.treasury.reclaim_bot_reservations(BOT)
 
 
 async def _until(flag: asyncio.Event) -> None:

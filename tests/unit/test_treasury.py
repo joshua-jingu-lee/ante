@@ -918,29 +918,23 @@ class TestTreasuryEvents:
         await treasury.reserve_for_order("bot1", "ord1", 200_000.0)
         await treasury.reserve_for_order("bot1", "ord2", 300_000.0)
 
-        await eventbus.publish(
-            BotStoppedEvent(
-                bot_id="bot1",
-                account_id=ACCOUNT_ID,
-            )
-        )
+        await treasury.reclaim_bot_reservations("bot1")
 
         budget = treasury.get_budget("bot1")
         assert budget is not None
         assert budget.reserved == 0.0
         assert budget.available == 1_000_000.0
 
-    async def test_bot_stopped_filtered_by_account(self, treasury, eventbus):
-        """다른 계좌의 BotStopped는 무시한다."""
+    async def test_bot_stopped_event_alone_does_not_reclaim(self, treasury, eventbus):
+        """Treasury는 BotStoppedEvent를 구독하지 않는다 — 회수는 봇 관리자가 부른다.
+
+        계좌로 거르는 것은 관리자의 처리기 쪽 테스트가 잠근다
+        (``test_bot_stop_cancels_orders.py::test_stop_reclaims_only_in_the_event_account``).
+        """
         await treasury.allocate("bot1", 1_000_000.0)
         await treasury.reserve_for_order("bot1", "ord1", 200_000.0)
 
-        await eventbus.publish(
-            BotStoppedEvent(
-                bot_id="bot1",
-                account_id="other-account",
-            )
-        )
+        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id=ACCOUNT_ID))
 
         budget = treasury.get_budget("bot1")
         assert budget is not None
@@ -2495,7 +2489,7 @@ class TestPartialFillSettlement:
         )
 
         # 봇 정지 → 두 주문이 열려 있어 ord1 잔여 200,000 과 ord2 200,000 이 남는다
-        await eventbus.publish(BotStoppedEvent(bot_id="bot1", account_id=ACCOUNT_ID))
+        await treasury.reclaim_bot_reservations("bot1")
 
         budget = treasury.get_budget("bot1")
         assert budget is not None
