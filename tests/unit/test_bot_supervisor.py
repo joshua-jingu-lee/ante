@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -47,6 +48,8 @@ from ante.bot.lifecycle import (
     StopStep,
     Tally,
     TimerKind,
+    is_deleting,
+    restore,
 )
 from ante.bot.lifecycle import Deadline as DeadlineEvent
 from ante.bot.supervisor import in_supervisor
@@ -629,3 +632,15 @@ async def test_edit_is_refused_in_restart_wait_decide_before_switch(rig: Rig) ->
 async def drain_turns() -> None:
     for _ in range(30):
         await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("desired", list(Desired))
+@pytest.mark.parametrize("stage", list(Stage))
+def test_is_deleting_is_the_deleting_stages_and_deleted(
+    stage: Stage, desired: Desired
+) -> None:
+    state = replace(restore(SAVED_STOP)[0], stage=stage, desired=desired)
+    deleting = stage in (Stage.DELETING, Stage.DELETE_STALLED, Stage.DELETED) or (
+        stage is Stage.STOPPING and desired is Desired.DELETE
+    )
+    assert is_deleting(state) is deleting
