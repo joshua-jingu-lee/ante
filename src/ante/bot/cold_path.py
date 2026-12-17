@@ -77,7 +77,7 @@ async def cold_path_remove_bot(
     skips ``status='deleted'`` rows.
     """
     from ante.account.scoping import require_account_id
-    from ante.bot.manager import BOT_SCHEMA
+    from ante.bot.manager import BOT_SCHEMA, StopCleanup
     from ante.bot.signal_key import SignalKeyManager
     from ante.strategy.snapshot import StrategySnapshot
 
@@ -125,4 +125,5 @@ async def cold_path_remove_bot(
         "previous_status": previous_status,
         "signal_key_revoked": signal_key_revoked,
         "budget_released": budget_released,
+        "cleanup": StopCleanup().payload(),
     }

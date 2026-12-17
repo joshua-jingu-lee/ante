@@ -227,16 +227,11 @@ async def _exec_bot_change_strategy(s: ApprovalDeps, params: dict[str, Any]) -> 
 
 
 async def _exec_bot_stop_idempotent(s: ApprovalDeps, params: dict[str, Any]) -> None:
-    """approval ``bot_stop`` executor."""
-    from ante.bot.exceptions import BotStateConflict
-
-    try:
-        await s.bot_manager.stop_bot(
-            parse_bot_target("bot_stop", params).require("bot_id"),
-            reason=IntentReason.APPROVAL,
-        )
-    except BotStateConflict:
-        return
+    """approval ``bot_stop`` executor (멈춘 봇의 정지는 관리자가 성공으로 답한다)."""
+    await s.bot_manager.stop_bot(
+        parse_bot_target("bot_stop", params).require("bot_id"),
+        reason=IntentReason.APPROVAL,
+    )
 
 
 async def _report_mismatch(
@@ -418,22 +413,13 @@ async def _validate_bot_assign_strategy(
 def _validate_bot_resume(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """봇 재개 사전 검증: stopped/error 상태 확인."""
+    """봇 재개 사전 검증: 봇이 있는지만 본다(재개는 멱등한 실행의 의도)."""
     try:
         parsed = parse_bot_target("bot_resume", params)
     except ValueError as e:
         return [ValidationResult("fail", str(e), "system")]
-    bot = s.bot_manager.get_bot(parsed.lookup("bot_id"))
-    if not bot:
+    if not s.bot_manager.get_bot(parsed.lookup("bot_id")):
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
-    if bot.status not in (BotStatus.STOPPED, BotStatus.ERROR):
-        return [
-            ValidationResult(
-                "fail",
-                f"봇이 {bot.status} 상태 (stopped/error 필요)",
-                "system:bot_manager",
-            )
-        ]
     return [ValidationResult("pass", "", "system:bot_manager")]
 
 

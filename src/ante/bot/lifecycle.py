@@ -538,7 +538,7 @@ def is_deleting(state: Lifecycle) -> bool:
 def stop_reason(state: Lifecycle) -> Reason | None:
     """멈춘 사유: 돈 적이 있고 삭제 중이 아닌 쉼이나 정지 중에서만 사유를 낸다.
 
-    바라는 상태가 정지이거나 서비스의 종료가 멈춘 봇이어야 한다. 재시작 대기와
+    바라는 상태가 정지이거나 실행 중에 서비스의 종료를 맞은 봇이어야 한다. 재시작 대기와
     실행 중, 생성됨, 삭제 중과 삭제 멈춤은 ``None`` 이다.
     """
     if state.never_ran or is_deleting(state):
