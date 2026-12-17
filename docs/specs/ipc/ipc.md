@@ -81,7 +81,7 @@ error code를 사용한다.
 
 - `BOT_NOT_FOUND` (재사용 SSOT: `src/ante/bot/exceptions.py:BOT_NOT_FOUND_CODE`):
   `BotManager.get_bot()`이 `None`을 반환하거나, `bot.start`/`bot.stop`의
-  `start_bot()` / `stop_bot()`이 `BotNotFoundError`를 올림(아래 표).
+  `start_bot()` / `stop_bot()`이 `BotNotFoundError`를 올림(삭제 중인 봇의 시작 등).
 - `BOT_ACCOUNT_CREDENTIALS_NOT_CONFIGURED` (신규): `bot.start`에서 계좌의 브로커
   프리셋(`BROKER_PRESETS[account.broker_type].required_credentials`)이 요구하는
   인증정보 키 가운데 계좌의 `credentials`에 없거나 값이 비었거나 공백만인 키가 있음.
@@ -94,15 +94,6 @@ error code를 사용한다.
   `BotManager.start_bot()`이 봇의 계좌가 정지(suspended)라 `AccountSuspendedError`로
   거부함(#3369). 봇의 상태는 바뀌지 않는다.
 - `STRATEGY_NOT_FOUND` (재사용, `bot.create` 한정): `strategy_id`가 서버의 전략 레지스트리에 없음.
-
-시작과 정지의 코드(#3656 전과 뒤):
-
-| 칸 | 전 | 뒤 |
-|----|----|----|
-| 없는 봇의 시작·정지 | `BOT_NOT_FOUND` | 같음 |
-| 삭제 중이거나 조회 뒤 삭제가 끝난 봇의 시작 | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` |
-| `stop_bot()`이 `BotNotFoundError`를 올린 정지 | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` |
-| 삭제 중인 봇의 정지 | 봇의 상태로 정함 | 같음 |
 
 서버 실행 중 `ante bot list/info/positions/signal-key`는 각각 `bot.list` /
 `bot.info` / `bot.positions` / `bot.signal_key` IPC로 서버의 live 상태를 우선

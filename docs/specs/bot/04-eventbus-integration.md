@@ -52,7 +52,7 @@
 | `AccountActivatedEvent` | 계좌 재활성화 시 계좌 상태 변화 인지 | — (BotManager가 로깅만 수행; 자동 재시작은 수행하지 않음) |
 | `BotErrorEvent` | 봇 에러 시 자동 재시작 정책 수행 | — (BotManager가 `_on_bot_error()` 처리) |
 | `BotStartedEvent` | 봇 시작 알림 | — (BotManager가 `NotificationEvent` 발행) |
-| `BotStoppedEvent` | 잔여 예약 회수(priority 80, 서버 종료 중 포함) → 주문 정리(서버 종료 중 제외) → 시그널 채널 닫기 → 봇 중지 알림(억제된 정지는 생략) | — (BotManager가 `_on_bot_stopped()` 처리) |
+| `BotStoppedEvent` | 주문 정리(서버 종료 중 제외) → 시그널 채널 닫기 → 봇 중지 알림(억제된 정지는 생략) | — (BotManager가 잔여 예약 회수(priority 80, 서버 종료 중 포함)는 `_reclaim_on_stopped()`, 나머지는 `_on_bot_stopped()`로 처리) |
 
 ### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)
 
