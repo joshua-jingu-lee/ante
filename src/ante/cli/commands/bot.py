@@ -43,6 +43,8 @@ _SIGNAL_KEY_UNKNOWN_OUTCOME = (
     "시그널 키 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 키는 무효일 수 "
     "있으니 'ante bot signal-key {bot_id}' 명령으로 지금 키를 확인하세요."
 )
+BOT_STOP_TIMEOUT_SECONDS = 240.0
+BOT_REMOVE_TIMEOUT_SECONDS = 360.0
 
 
 @click.group()
@@ -305,6 +307,7 @@ def bot_remove(ctx: click.Context, bot_id: str, yes: bool) -> CommandResult:
 
     서버가 실행 중이면 기존 IPC 경로를 사용하고, 서버가 정지되어 있으면
     cold-path service가 persisted DB/signal key/snapshot/treasury state를 정리한다.
+    서버 실행 중에는 서버의 답을 6분까지 기다린다.
     `--yes` 누락 시 prompt 없이 `CLI_CONFIRMATION_REQUIRED` 에러로 종료한다.
     """
     actor = get_member_id(ctx)
@@ -318,7 +321,12 @@ def bot_remove(ctx: click.Context, bot_id: str, yes: bool) -> CommandResult:
         from ante.cli.commands.ipc_helpers import ipc_send
 
         if is_active_runtime():
-            return await ipc_send("bot.remove", {"bot_id": bot_id}, actor=actor)
+            return await ipc_send(
+                "bot.remove",
+                {"bot_id": bot_id},
+                actor=actor,
+                reply_timeout=BOT_REMOVE_TIMEOUT_SECONDS,
+            )
         return await _run_bot_remove_cold_path(bot_id, ctx=ctx)
 
     result = _run(_run_remove())
@@ -713,13 +721,18 @@ def bot_start(ctx: click.Context, bot_id: str) -> CommandResult:
 @require_auth
 @require_scope("bot:admin")
 def bot_stop(ctx: click.Context, bot_id: str) -> CommandResult:
-    """봇 중지."""
+    """봇 중지. 서버의 답을 4분까지 기다린다."""
     actor = get_member_id(ctx)
 
     async def _run_stop() -> dict[str, Any]:
         from ante.cli.commands.ipc_helpers import ipc_send
 
-        return await ipc_send("bot.stop", {"bot_id": bot_id}, actor=actor)
+        return await ipc_send(
+            "bot.stop",
+            {"bot_id": bot_id},
+            actor=actor,
+            reply_timeout=BOT_STOP_TIMEOUT_SECONDS,
+        )
 
     result = _run(_run_stop())
 

@@ -13,6 +13,7 @@ import dataclasses
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import polars as pl
@@ -47,7 +48,7 @@ from ante.bot.lifecycle import (
     step,
     step_deadline,
 )
-from ante.bot.manager import BOT_SCHEMA
+from ante.bot.manager import BOT_SCHEMA, BotManager
 from ante.bot.signal_key import SignalKeyManager
 from ante.bot.supervisor import BotSupervisor
 from ante.broker.fill_scheduler import business_date_kst
@@ -849,6 +850,11 @@ async def test_reclaim_bot_reservations_matches_the_stopped_subscriber(
         await Rig(db, tmp_path).seed_into(tracker, "ord-1")
         treasury = await _reserved_treasury(db, tracker)
         if via_event:
+            BotManager(
+                eventbus=treasury._eventbus,
+                db=db,
+                treasury_manager=SimpleNamespace(get=lambda _: treasury),  # type: ignore[arg-type]
+            )._subscribe_events()
             await treasury._eventbus.publish(
                 BotStoppedEvent(bot_id=BOT, account_id=ACCT)
             )

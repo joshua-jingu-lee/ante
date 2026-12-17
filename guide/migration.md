@@ -344,6 +344,19 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 ---
 
+## `bot start`·`bot stop`·`bot remove`의 오류 코드와 기다리는 시간
+
+`bot stop`은 서버의 답을 4분, 서버 실행 중의 `bot remove`는 6분까지 기다립니다(전에는 30초). 다른 명령은 30초 그대로입니다. 시작과 정지의 오류 코드는 아래 칸에서 바뀝니다. 바뀌는 것은 JSON의 `code`와 text의 `Error: <code>:` 머리이고, 종료 코드(1)는 그대로입니다.
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| 없는 봇의 시작·정지 | `BOT_NOT_FOUND` | 같음 |
+| 삭제 중이거나 조회 뒤 삭제가 끝난 봇의 시작 | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` |
+| `stop_bot()`이 `BotNotFoundError`를 올린 정지 | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` |
+| 삭제 중인 봇의 정지 | 봇의 상태로 정함 | 같음 |
+
+---
+
 ## ✅ 바뀌지 않은 것
 
 - **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 것을 빼고 그대로입니다.

@@ -2740,6 +2740,7 @@ async def test_restart_during_treasury_wait_keeps_telegram_stop_silent(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     treasury = await _treasury(rig)
+    _use_treasury(rig, treasury)
     bot = await _running(rig)
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -2978,6 +2979,7 @@ async def _ipc_code(call: Any) -> str:
 
 async def test_ipc_start_of_deleting_bot_is_not_found(rig: Rig) -> None:
     bot = await rig.make_bot()
+    before = bot.status
     rig.manager._deleting_bots.add(bot)
     request = BotStartRequest(bot_id=BOT)
 
@@ -2985,7 +2987,7 @@ async def test_ipc_start_of_deleting_bot_is_not_found(rig: Rig) -> None:
 
     rig.manager._deleting_bots.discard(bot)
     assert code == "BOT_NOT_FOUND"
-    assert bot.status == BotStatus.STOPPED
+    assert bot.status == before
 
 
 async def test_ipc_start_after_delete_finished_mid_call_is_not_found(

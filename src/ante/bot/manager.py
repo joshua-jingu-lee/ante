@@ -516,6 +516,7 @@ class BotManager:
         self._eventbus.subscribe(BotErrorEvent, self._on_bot_error)
         self._eventbus.subscribe(BotStartedEvent, self._on_bot_started)
         self._eventbus.subscribe(BotStoppedEvent, self._on_bot_stopped)
+        self._eventbus.subscribe(BotStoppedEvent, self._reclaim_on_stopped, priority=80)
 
     async def is_bot_id_taken(self, bot_id: str) -> bool:
         """봇 생성이 이 id 를 거부하는가.
@@ -1583,6 +1584,18 @@ class BotManager:
                 category="bot",
             )
         )
+
+    async def _reclaim_on_stopped(self, event: object) -> None:
+        """이벤트의 계좌의 Treasury에서 봇의 닫힌 주문의 예약을 회수한다."""
+        from ante.eventbus.events import BotStoppedEvent
+
+        if not isinstance(event, BotStoppedEvent) or self._treasury_manager is None:
+            return
+        try:
+            treasury = self._treasury_manager.get(event.account_id)
+        except KeyError:
+            return
+        await treasury.reclaim_bot_reservations(event.bot_id)
 
     async def _on_bot_stopped(self, event: object) -> None:
         """주문 정리 → 시그널 채널 닫기 → 봇 중지 알림(억제 시 알림만 생략)."""
