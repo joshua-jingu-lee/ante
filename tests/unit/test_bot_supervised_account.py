@@ -18,7 +18,7 @@ import pytest
 from ante.account.errors import AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.account.service import AccountService
-from ante.bot import Bot, BotConfig, BotManager
+from ante.bot import Bot, BotConfig, BotManager, BotStatus
 from ante.bot.exceptions import BotStateConflict
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Reason, Stage
 from ante.core import Database
@@ -42,6 +42,7 @@ from tests.unit.test_bot_manager_supervised import (
     RUN_TIMEOUT,
     Buyer,
     Calls,
+    FailOnce,
     FakeDataProvider,
     FakeOrderView,
     FakePortfolioView,
@@ -669,3 +670,29 @@ async def test_stop_overlapping_the_sweep_reports_the_skipped_order(rig: Rig) ->
     assert rig.cancel_seen == ["ord-1"]
     rig.cancel_gate.set()
     await until(lambda: rig.manager._suspension_cleanups == {})
+
+
+async def test_table_account_suspension_in_restart_wait_stops_via_stopping(
+    rig: Rig,
+) -> None:
+    bot = await make_bot(rig, FailOnce)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1)
+    assert rig.sup().state.stage is Stage.RESTART_WAIT
+    executor = rig.manager._executors[BOT]
+    shown: list[BotStatus] = []
+    real = executor._show
+
+    def show(after: BotStatus) -> None:
+        shown.append(after)
+        real(after)
+
+    executor._show = show  # type: ignore[method-assign]
+    await _publish(rig, _suspended())
+    await until(lambda: rig.sup().state.stage is Stage.IDLE)
+    await until(lambda: rig.manager._settling == set())
+    assert shown == [BotStatus.STOPPING, BotStatus.STOPPED]
+    assert bot.status is BotStatus.STOPPED
+    assert rig.sup().state.reason is Reason.ACCOUNT_SUSPENDED
+    assert rig.clock.live(COOLDOWN) == 0
+    assert bot._run.number == 1

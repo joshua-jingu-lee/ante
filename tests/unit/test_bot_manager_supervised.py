@@ -1836,3 +1836,173 @@ async def test_old_path_approval_stop_reason_changes_no_output(
     assert a["config_json"].replace(BOT, "<bot>") == b["config_json"].replace(
         OTHER, "<bot>"
     )
+
+
+# ── #3658: #3572의 표에서 관리자 수준의 테스트가 없던 칸 ──
+
+
+async def test_table_stop_at_rest_succeeds_with_an_empty_tally(rig: Rig) -> None:
+    bot = await rig.create()
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert cleanup == manager_module.StopCleanup()
+    assert rig.of(BotStoppedEvent) == []
+    assert rig.notes(STOPPED_TITLE) == []
+    assert bot.status is BotStatus.CREATED
+
+
+async def test_table_resume_of_a_created_bot_is_the_start(rig: Rig) -> None:
+    bot = await rig.create()
+    await asyncio.wait_for(rig.manager.resume_bot(BOT), 5)
+    await until(lambda: rig.sup().state.stage is Stage.RUNNING)
+    assert bot._run.number == 1
+    assert Calls.starts == 1
+    assert len(rig.of(BotStartedEvent)) == 1
+    assert len(rig.notes("봇 시작")) == 1
+
+
+async def test_table_start_and_stop_while_deleting_are_not_found(rig: Rig) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(lambda: rig.gated.saving != [])
+    assert rig.sup().state.stage is Stage.DELETING
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert not deleting.done()
+    gate.set()
+    await asyncio.wait_for(deleting, 5)
+    assert rig.of(BotStartedEvent) == []
+
+
+async def test_table_delete_while_deleting_gets_the_same_completion(rig: Rig) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    first = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(lambda: rig.gated.saving != [])
+    second = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(lambda: len(rig.sup().state.waiters) == 2)
+    gate.set()
+    a, b = await asyncio.wait_for(asyncio.gather(first, second), 5)
+    assert a is not None and a == b
+    assert rig.manager.get_bot(BOT) is None
+
+
+async def test_table_start_after_a_stalled_delete_is_not_found(rig: Rig) -> None:
+    await rig.create()
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(
+        lambda: rig.gated.saving != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict, match="삭제가 끝나지 않은 봇입니다"):
+        await asyncio.wait_for(deleting, 5)
+    assert rig.sup().state.stage is Stage.DELETE_STALLED
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    assert rig.of(BotStartedEvent) == []
+    gate.set()
+    await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+
+
+async def test_table_update_while_stopping_is_a_state_conflict(rig: Rig) -> None:
+    bot = await rig.create(Swallow)
+    await rig.start()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    assert rig.sup().state.stage is Stage.STOPPING
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(rig.manager.update_bot(BOT, name="새 이름"), 5)
+    assert bot.config.name != "새 이름"
+    rig.clock.fire(RUN_TIMEOUT)
+    await asyncio.wait_for(stopping, 5)
+
+
+async def test_table_signal_overflow_at_the_limit_fails_the_run(rig: Rig) -> None:
+    bot = await rig.create(Overflow, max_signals_per_step=1)
+    bot._max_consecutive_failures = 1
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1)
+    assert rig.sup().state.stage is Stage.RESTART_WAIT
+    assert bot.status is BotStatus.ERROR
+    assert len(rig.of(BotErrorEvent)) == 1
+    assert [e.result for e in rig.of(BotStepCompletedEvent)] == ["signal_overflow"]
+    assert rig.of(OrderRequestEvent) == []
+
+
+async def test_table_cleanup_failure_alert_once_at_the_manager(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await rig.create()
+    await rig.start()
+
+    async def broken(account_id: str) -> list[Any]:
+        raise RuntimeError("조회의 가짜 결함")
+
+    monkeypatch.setattr(rig.tracker, "get_open_orders", broken)
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert cleanup is not None and cleanup.lookup_failed
+    [note] = rig.notes(CLEANUP_TITLE)
+    assert note.level == "warning"
+    assert len(rig.notes(STOPPED_TITLE)) == 1
+
+
+async def test_table_telegram_stop_sends_no_stop_alert(rig: Rig) -> None:
+    await rig.create()
+    await rig.start()
+    cleanup = await asyncio.wait_for(
+        rig.manager.stop_bot(BOT, suppress_notification=True), 5
+    )
+    assert cleanup is not None
+    assert rig.sup().state.reason is Reason.TELEGRAM
+    assert len(rig.of(BotStoppedEvent)) == 1
+    assert rig.notes(STOPPED_TITLE) == []
+
+
+async def test_table_p3_start_from_the_started_event_does_not_wait(
+    rig: Rig,
+) -> None:
+    bot = await rig.create()
+    seen: list[tuple[int, int]] = []
+
+    async def again(event: BotStartedEvent) -> None:
+        mark = rig.sup().handled
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+        seen.append((mark, rig.sup().handled))
+
+    rig.bus.subscribe(BotStartedEvent, again)
+    await rig.start()
+    await until(lambda: seen != [])
+    await asyncio.wait_for(rig.sup().join(), 5)
+    [(mark, after)] = seen
+    assert after == mark
+    assert rig.sup().handled == mark + 2
+    assert bot._run.number == 1 and Calls.starts == 1
+    assert len(rig.of(BotStartedEvent)) == 1
+
+
+async def test_table_p4_start_from_the_step_event_does_not_wait(rig: Rig) -> None:
+    bot = await rig.create(Buyer)
+    seen: list[tuple[int, int]] = []
+
+    async def again(event: BotStepCompletedEvent) -> None:
+        if seen:
+            return
+        mark = rig.sup().handled
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+        seen.append((mark, rig.sup().handled))
+
+    rig.bus.subscribe(BotStepCompletedEvent, again)
+    await rig.start()
+    await until(lambda: seen != [])
+    await asyncio.wait_for(rig.sup().join(), 5)
+    [(mark, after)] = seen
+    assert after == mark
+    assert rig.sup().handled == mark + 1
+    assert bot._run.number == 1 and Calls.starts == 1
+    assert rig.sup().state.stage is Stage.RUNNING
