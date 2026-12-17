@@ -466,6 +466,9 @@ class BotSupervisor:
         except Exception:
             logger.exception("봇 단계 실패: %s %s", self.bot_id, step_)
         task = asyncio.create_task(self._run_step(step_, entry, pending))
+        if pending is not None:
+            coro = pending
+            task.add_done_callback(lambda _: coro.close())
         self._step = (step_, entry, task)
 
     async def _run_step(
