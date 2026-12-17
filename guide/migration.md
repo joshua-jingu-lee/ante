@@ -375,7 +375,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 삭제 중인 봇의 `bot remove` | `BOT_NOT_FOUND` | 같은 삭제를 기다려 성공 |
 | 실행 중·정지 중인 봇의 `bot update` | `EXECUTION_ERROR` | `BOT_STATE_CONFLICT` |
 | 에러(자동 재시작 대기)인 봇의 `bot update` | 받음 | `BOT_STATE_CONFLICT` — 먼저 `bot stop`(예약된 재시작도 취소된다) |
-| `bot list`·`bot status`·`bot info`의 봇 | 멈춘 사유 없음 | `stop_reason` 키(`command`, `approval`, `telegram`, `rule_engine`, `account_suspended`, `restart_exhausted`, `shutdown`, 또는 `null`). 서버가 멈춘 동안의 `bot list`는 늘 `null` |
+| `bot list`·`bot status`·`bot info`의 봇 | 멈춘 사유 없음 | `stop_reason` 키(`command`, `approval`, `telegram`, `rule_engine`, `account_suspended`, `restart_exhausted`, `shutdown`, 또는 `null`). 서버가 멈춘 동안의 `bot list`는 늘 `null`, `bot info`는 DB의 행이라 이 키가 없고, `bot status`는 서버가 있어야 한다(`IPC_SERVER_NOT_RUNNING`) |
 | 재시작 한도를 다 쓴 봇, 자동 재시작을 끈 봇의 실패 | 에러에 남고 주문을 정리하지 않음 | 스탑 만료·열린 주문 취소 뒤 중지됨, 사유 `restart_exhausted` |
 | 정지의 `on_stop` 예외 | 정지는 끝나고 명령은 실패 | 정지는 성공, 예외는 서버 로그 |
 
