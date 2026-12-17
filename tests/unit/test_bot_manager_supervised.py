@@ -20,6 +20,7 @@ import polars as pl
 import pytest
 
 import ante.bot.manager as manager_module
+from ante.account.models import TradingMode
 from ante.bot import Bot, BotConfig, BotManager, BotStatus
 from ante.bot.exceptions import (
     BotAlreadyExistsError,
@@ -1493,3 +1494,109 @@ async def test_retire_answers_an_intent_left_in_the_queue_as_not_found(
     assert left is not None and left.done()
     with pytest.raises(BotNotFoundError):
         rig.manager._answered(bot, left.result())
+
+
+# ── #3658: 전환 전 준비 — 예산 갱신이 저장을 기다리는 동안의 삭제 ──
+
+
+class Recorder:
+    """같은 DB의 ``execute`` 와 ``transaction`` 에 들어온 차례대로 SQL을 적는다."""
+
+    def __init__(self, db: Database) -> None:
+        self.sql: list[str] = []
+        execute, transaction = db.execute, db.transaction
+
+        async def recorded(sql: str, params: Any = ()) -> None:
+            self.sql.append(" ".join(sql.split()))
+            await execute(sql, params)
+
+        def entered() -> Any:
+            self.sql.append("TRANSACTION")
+            return transaction()
+
+        db.execute = recorded  # type: ignore[method-assign]
+        db.transaction = entered  # type: ignore[method-assign]
+
+    def first(self, prefix: str) -> int:
+        return next(i for i, s in enumerate(self.sql) if s.startswith(prefix))
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("target", [800_000.0, 100_000.0])
+async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
+    rig: Rig, live: bool, target: float
+) -> None:
+    """확인: 예산 갱신의 저장이 쓰기 잠금의 줄에 선 동안 삭제돼도 돈이 맞다."""
+    if live:
+        treasury = Treasury(
+            db=rig.db,
+            eventbus=rig.bus,
+            account_id=ACCT,
+            order_tracker=rig.tracker,
+            trading_mode=TradingMode.LIVE,
+        )
+        await treasury.initialize()
+        await treasury.set_account_balance(10_000_000.0)
+        rig.treasury = treasury
+        rig.treasuries._treasuries[ACCT] = treasury
+    treasury = rig.treasury
+    await rig.create()
+    await asyncio.wait_for(rig.manager.update_bot(BOT, budget=300_000.0), 5)
+    before = treasury.unallocated + treasury._budgets[BOT].allocated
+    recorder = Recorder(rig.db)
+    lock = rig.db._write_lock
+    real = rig.manager._save_bot_config
+    held: list[bool] = []
+
+    async def save(config: BotConfig) -> None:
+        await real(config)
+        if not held:
+            held.append(True)
+            await lock.acquire()
+
+    rig.manager._save_bot_config = save  # type: ignore[method-assign]
+    try:
+        editing = asyncio.ensure_future(rig.manager.update_bot(BOT, budget=target))
+        await until(
+            lambda: (
+                held != []
+                and any(s.startswith("INSERT INTO bot_budgets") for s in recorder.sql)
+                and BOT in treasury._budgets
+                and treasury._budgets[BOT].allocated == target
+            )
+        )
+        budget = treasury._budgets[BOT]
+        credit = budget.available + budget.reserved if live else budget.allocated
+        expected = treasury.unallocated + credit
+        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        with pytest.raises(BotStateConflict):
+            await asyncio.wait_for(editing, 5)
+        orphan = _orphan(rig)
+        mark = len(recorder.sql)
+        deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+        await until(lambda: len(recorder.sql) > mark)
+    finally:
+        if lock.locked():
+            lock.release()
+    await asyncio.wait_for(deleting, 5)
+    await until(orphan.done)
+    assert recorder.first("INSERT INTO bot_budgets") < recorder.first(
+        "DELETE FROM bot_budgets"
+    )
+    rows = await rig.db.fetch_all(
+        "SELECT bot_id FROM bot_budgets WHERE bot_id = ?", (BOT,)
+    )
+    assert rows == []
+    assert BOT not in treasury._budgets
+    assert treasury.unallocated == expected == before
+    state = await rig.db.fetch_one(
+        "SELECT account_balance, purchasable_amount, total_evaluation "
+        "FROM treasury_state WHERE account_id = ?",
+        (ACCT,),
+    )
+    assert state == {
+        "account_balance": treasury.account_balance,
+        "purchasable_amount": treasury._purchasable_amount,
+        "total_evaluation": treasury._total_evaluation,
+    }
