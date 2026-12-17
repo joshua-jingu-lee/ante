@@ -90,7 +90,7 @@ def _make_svc(
     bot_manager = MagicMock()
     bot_manager.get_bot = MagicMock(return_value=bot)
     bot_manager.start_bot = AsyncMock(side_effect=start_side_effect)
-    bot_manager.stop_bot = AsyncMock(side_effect=stop_side_effect)
+    bot_manager.stop_bot = AsyncMock(side_effect=stop_side_effect, return_value=None)
     # #2111: rotate_signal_key 기본 stub. 각 테스트가 return_value /
     # side_effect 를 override 한다.
     bot_manager.rotate_signal_key = AsyncMock(
@@ -124,6 +124,7 @@ def _make_svc(
     return svc, audit_log
 
 
+_ZERO_CLEANUP = {"cancelled": 0, "failed": 0, "lookup_failed": False, "incomplete": 0}
 KIS_FULL_CREDENTIALS = {"app_key": "AK", "app_secret": "AS", "account_no": "1234"}
 APP_KEY_MISSING_MESSAGE = "계좌에 인증정보(app_key)가 설정되지 않았습니다"
 
@@ -387,6 +388,7 @@ class TestHandleBotStop:
 
         assert result == {
             "bot": {"bot_id": "bot-1", "status": "stopped"},
+            "cleanup": _ZERO_CLEANUP,
             "_audit_detail": {
                 "resource": "bot:bot-1",
                 "detail": "",
@@ -449,6 +451,7 @@ class TestHandleBotStop:
 
         assert result == {
             "bot": {"bot_id": "bot-1", "status": "stopped"},
+            "cleanup": _ZERO_CLEANUP,
             "_audit_detail": {
                 "resource": "bot:bot-1",
                 "detail": "",

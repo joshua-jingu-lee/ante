@@ -522,9 +522,11 @@ class TestBotExecutors:
             ("bot_manager.stop_bot", ("b-running",), {"reason": IntentReason.APPROVAL})
         ]
 
-    async def test_stop_swallows_state_conflict(self, env: _Env) -> None:
-        env.s.bot_manager.stop_error = BotStateConflict("already stopped")
-        assert await env.executor("bot_stop")({"bot_id": "b-stopped"}) is None
+    async def test_stop_state_conflict_is_an_execution_failure(self, env: _Env) -> None:
+        env.s.bot_manager.stop_error = BotStateConflict("closed supervisor")
+        with pytest.raises(BotStateConflict) as ei:
+            await env.executor("bot_stop")({"bot_id": "b-stopped"})
+        assert str(ei.value) == "closed supervisor"
         assert env.log.calls == [
             ("bot_manager.stop_bot", ("b-stopped",), {"reason": IntentReason.APPROVAL})
         ]
@@ -1108,16 +1110,9 @@ class TestBotValidators:
             ("b-x", [("fail", "봇이 존재하지 않음", "system:bot_manager")]),
             ("b-stopped", [("pass", "", "system:bot_manager")]),
             ("b-error", [("pass", "", "system:bot_manager")]),
-            (
-                "b-running",
-                [
-                    (
-                        "fail",
-                        "봇이 running 상태 (stopped/error 필요)",
-                        "system:bot_manager",
-                    )
-                ],
-            ),
+            ("b-running", [("pass", "", "system:bot_manager")]),
+            ("b-created", [("pass", "", "system:bot_manager")]),
+            ("b-stopping", [("pass", "", "system:bot_manager")]),
         ],
     )
     async def test_resume(self, env: _Env, bot_id: str, expected: Any) -> None:

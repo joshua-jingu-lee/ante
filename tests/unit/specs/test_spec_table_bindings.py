@@ -806,13 +806,13 @@ WIRINGS: tuple[Wiring, ...] = (
         "bot/manager.py:BotManager._subscribe_events",
         _EVENTBUS,
         True,
-        "bot-subscriptions",
+        _NO_TABLE + "(옛 길 — supervised 를 끈 관리자, 운영은 켠다)",
     ),
     Wiring(
         "bot/manager.py:BotManager._subscribe_supervised",
         _EVENTBUS,
         True,
-        "bot-subscriptions(main.py 가 supervised 를 켤 때)",
+        "bot-subscriptions",
     ),
     Wiring(
         "bot/manager.py:BotManager._register_bot_events",
@@ -1540,12 +1540,6 @@ PRIORITY_ORDERS: tuple[PriorityOrder, ...] = (
         "Treasury",
         ("BotManager", "SignalChannel", "TradeRecorder", "_subscribe_order_tracker"),
         _TREASURY_FIRST,
-    ),
-    PriorityOrder(
-        "BotStoppedEvent",
-        "BotManager._reclaim_on_stopped",
-        ("BotManager._on_bot_stopped", "StreamIntegration"),
-        "봇의 잔여 예약의 회수가 봇 관리자와 시세 구독의 정리보다 먼저다",
     ),
 )
 

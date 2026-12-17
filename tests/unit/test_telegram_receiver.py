@@ -541,15 +541,36 @@ class TestCommands:
         assert "(삼성전자)" not in result
 
     async def test_stop_bot_already_stopped(self, receiver, bot_manager):
-        """이미 중지된 봇은 안내 메시지 반환."""
+        """이미 중지된 봇은 정지하지 않고 「이미 중지됨」으로 답한다 (#3654)."""
         from ante.bot.config import BotStatus
 
         bot = MagicMock()
         bot.status = BotStatus.STOPPED
+        bot.config.name = "테스트봇"
         bot_manager.get_bot.return_value = bot
         result = await receiver._cmd_stop(["bot-1"])
-        assert "이미 중지된 봇입니다" in result
+        assert result == "ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-1)\n상태: 이미 중지됨"
         bot_manager.stop_bot.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("status", "before"), [("error", "에러"), ("stopping", "중지 중")]
+    )
+    async def test_stop_bot_in_error_or_stopping_stops(
+        self, receiver, bot_manager, status, before
+    ):
+        """에러·중지 중인 봇은 정지하고 머리에 이전 상태를 적는다 (#3654)."""
+        from ante.bot.config import BotStatus
+
+        bot_manager.get_bot.return_value.status = BotStatus(status)
+        bot_manager.stop_bot.return_value = StopCleanup(cancelled=1)
+        result = await receiver._cmd_stop(["bot-1"])
+        assert result.startswith(
+            f"ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-1)\n상태: {before} → 중지됨\n\n"
+            "미체결 주문 취소: 1건 (실패 0건)"
+        )
+        bot_manager.stop_bot.assert_called_once_with(
+            "bot-1", suppress_notification=True
+        )
 
     async def test_stop_bot_no_args(self, receiver):
         result = await receiver._cmd_stop([])
@@ -742,7 +763,7 @@ class TestConfirmation:
         ("bot_status", "expected"),
         [
             (None, "봇을 찾을 수 없습니다: bot-9"),
-            ("stopped", "이미 중지된 봇입니다: bot-9"),
+            ("stopped", "ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-9)\n상태: 이미 중지됨"),
         ],
     )
     async def test_stop_of_idle_bot_keeps_pending_halt(
@@ -826,7 +847,7 @@ class TestConfirmation:
         assert reply == (
             "봇을 찾을 수 없습니다: bot-9"
             if other_status is None
-            else "이미 중지된 봇입니다: bot-9"
+            else "ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-9)\n상태: 이미 중지됨"
         )
         assert receiver._pending_confirm[12345][:2] == ("stop", ["bot-1"])
         assert await receiver._handle_confirm(12345, 100) == ""
@@ -838,9 +859,26 @@ class TestConfirmation:
             "bot-1", suppress_notification=True
         )
 
+    @pytest.mark.parametrize("case", ["error", "stopping"])
+    async def test_stop_of_error_or_stopping_bot_asks_confirm(
+        self, receiver, bot_manager, case
+    ):
+        """에러·중지 중인 봇의 stop은 확인을 요청한다(정지를 진행한다, #3654)."""
+        from ante.bot.config import BotStatus
+
+        bot_manager.get_bot.return_value.status = BotStatus(case)
+
+        reply = await receiver._execute("stop", ["bot-1"], 12345, 100)
+
+        assert reply == (
+            "봇을 중지합니다: bot-1. 확인하려면 /confirm 을 입력해 주세요."
+        )
+        assert receiver._pending_confirm[12345][:2] == ("stop", ["bot-1"])
+        bot_manager.stop_bot.assert_not_called()
+
     @pytest.mark.parametrize(
         "case",
-        ["missing", "created", "stopping", "stopped", "error", "deleted", "no_manager"],
+        ["missing", "created", "stopped", "deleted", "no_manager"],
     )
     async def test_stop_of_idle_bot_replies_without_pending(
         self, receiver, bot_manager, case
@@ -870,7 +908,7 @@ class TestConfirmation:
     @pytest.mark.parametrize(
         ("change", "expected"),
         [
-            ("stopped", "이미 중지된 봇입니다: bot-1"),
+            ("stopped", "ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-1)\n상태: 이미 중지됨"),
             ("missing", "봇을 찾을 수 없습니다: bot-1"),
         ],
     )

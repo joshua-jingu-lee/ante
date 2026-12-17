@@ -10,7 +10,9 @@ null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸,
 ``BOT_CREATE_TEXT_PATHS``에 있는 칸, 그리고 설정의 계좌만 형식 밖이고 길이
 ``BOT_CREATE_ACCOUNT_PATHS``에 있는 칸. #3658: 봇 정지의 칸 가운데 길이
 ``STOP_REASON_PATHS``에 있고 ``bot_id``가 있으며 형식 밖이 아닌 칸(정지의 호출이 사유를
-싣는다). 구현의 판정 함수를 부르지 않는다.
+싣는다). #3654: 봇 재개의 칸 가운데 사전 검증의 길이고 ``bot_id`` 가 쉬지 않는 가짜
+봇(``RESUME_UNRESTED_BOTS``)인 칸(재개의 사전 검증이 봇이 있는지만 본다). 구현의
+판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
@@ -181,3 +183,25 @@ def stop_reason_changed(name: str) -> bool:
 def stop_reason_changed_cells() -> list[str]:
     """생성기의 표에서 결재의 봇 정지의 사유로 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if stop_reason_changed(c.name))
+
+
+RESUME_CHECK_PATHS = frozenset({"submit-off", "submit-on", "reopen-off"})
+RESUME_UNRESTED_BOTS = frozenset({"b-running", "b-created", "b-stopping"})
+RESUME_CHECK_REASON = "결재의 재개 사전 검증은 봇이 있는지만 본다(#3654)"
+
+
+def resume_check_changed(name: str) -> bool:
+    """칸이 #3654(재개의 사전 검증)로 바뀌는 칸인가.
+
+    봇 재개의 칸 가운데 사전 검증의 길이고 ``bot_id`` 가 중지·오류 밖의 가짜 봇인 칸.
+    """
+    head, index, path, suffix = name.rsplit("-", 3)
+    if head != "bot_resume" or f"{path}-{suffix}" not in RESUME_CHECK_PATHS:
+        return False
+    bot_id = matrix.SHAPES[head][int(index)].get("bot_id")
+    return isinstance(bot_id, str) and bot_id in RESUME_UNRESTED_BOTS
+
+
+def resume_check_changed_cells() -> list[str]:
+    """생성기의 표에서 재개의 사전 검증으로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if resume_check_changed(c.name))
