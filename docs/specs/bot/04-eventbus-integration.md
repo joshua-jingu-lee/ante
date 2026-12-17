@@ -8,7 +8,7 @@
 
 이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
 
-운영의 경로에서 봇 수명주기의 알림(시작, 중지, 에러, 재시작 한도 소진, 자동 재시작 중단)은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)). 계좌 정지 때의 주문 정리의 결과와 정리 실패의 알림은 category `system`이다.
+운영의 경로에서 봇 수명주기의 알림(시작, 중지, 에러, 재시작 한도 소진, 정리 미완)은 `NotificationEvent`(category `bot`)다([알림 이벤트](05-notification-events.md)). 계좌 정지 때의 주문 정리의 결과와 정리 실패의 알림은 category `system`이다.
 
 ### BotStepCompletedEvent
 
@@ -47,12 +47,9 @@
 | `StopOrderTriggeredEvent` | 스탑 주문 발동 통보 | `on_order_update()` (status="stop_triggered") |
 | `StopOrderExpiredEvent` | 스탑 주문 만료 통보 | `on_order_update()` (status="stop_expired") |
 | `ExternalSignalEvent` | 외부 AI Agent 시그널 | `on_data()` → Signal 발행 |
-| `BotStopEvent` | RuleEngine 등에서 발행한 봇 중지 요청 | — (BotManager가 `stop_bot()` 호출) |
-| `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 계좌별 `stop_bot()` 호출) |
-| `AccountActivatedEvent` | 계좌 재활성화 시 계좌 상태 변화 인지 | — (BotManager가 로깅만 수행; 자동 재시작은 수행하지 않음) |
-| `BotErrorEvent` | 봇 에러 시 자동 재시작 정책 수행 | — (BotManager가 `_on_bot_error()` 처리) |
-| `BotStartedEvent` | 봇 시작 알림 | — (BotManager가 `NotificationEvent` 발행) |
-| `BotStoppedEvent` | 주문 정리(서버 종료 중 제외) → 시그널 채널 닫기 → 봇 중지 알림(억제된 정지는 생략) | — (BotManager가 잔여 예약 회수(priority 80, 서버 종료 중 포함)는 `_reclaim_on_stopped()`, 나머지는 `_on_bot_stopped()`로 처리) |
+| `BotStopEvent` | RuleEngine 등에서 발행한 봇 중지 요청 | — (BotManager가 그 봇의 감독자에 정지의 의도(사유 `rule_engine`)를 넣는다) |
+| `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 그 계좌의 감독자마다 계좌 정지를 넣고 기다리지 않고 돌아온다) |
+| `AccountActivatedEvent` | 계좌 재활성화 시 계좌 상태 변화 인지 | — (BotManager가 그 계좌의 감독자마다 계좌 재개를 넣는다; 자동 재시작은 수행하지 않음) |
 
 ### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)
 

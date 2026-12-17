@@ -8,8 +8,8 @@
 
 | 이벤트 | 발행 시점 | 구독자 |
 |--------|----------|--------|
-| `AccountSuspendedEvent` | `suspend()` 호출 시 (상태 DB 쓰기가 `Exception`으로 실패해도 발행); `delete()`가 직전 상태가 SUSPENDED가 아닌 계좌를 지울 때 (사유 `"Account deletion"`, cold-path 전용이라 런타임 구독자는 없다) | BotManager (그 계좌의 실행 중인 봇 중지, 그 계좌 봇들의 스탑 주문 즉시 만료, 열린 주문의 백그라운드 취소 — [bot/03-design-decisions.md](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」). 알림은 구독이 아니다 — `AccountService`가 이벤트보다 먼저 별도의 `NotificationEvent`로 낸다 (`delete`는 알림을 내지 않는다) |
-| `AccountActivatedEvent` | `activate()` 호출 시 | BotManager (계좌 상태 변화 인지 + 로깅만; 자동 재시작은 수행하지 않음). 알림은 구독이 아니다 — `AccountService`가 같은 자리에서 별도의 `NotificationEvent`로 낸다 |
+| `AccountSuspendedEvent` | `suspend()` 호출 시 (상태 DB 쓰기가 `Exception`으로 실패해도 발행); `delete()`가 직전 상태가 SUSPENDED가 아닌 계좌를 지울 때 (사유 `"Account deletion"`, cold-path 전용이라 런타임 구독자는 없다) | BotManager (그 계좌의 봇마다 감독자에 계좌 정지를 넣고 봇의 정지를 기다리지 않고 돌아온다 — 실행 중인 봇 중지, 그 계좌 봇들의 스탑 주문 즉시 만료, 열린 주문의 백그라운드 취소. [bot/03-design-decisions.md](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」). 알림은 구독이 아니다 — `AccountService`가 이벤트보다 먼저 별도의 `NotificationEvent`로 낸다 (`delete`와, DB에서 삭제 상태가 된 계좌의 `suspend`는 알림을 내지 않는다) |
+| `AccountActivatedEvent` | `activate()` 호출 시 | BotManager (그 계좌의 감독자마다 계좌 재개를 넣고 로깅; 자동 재시작은 수행하지 않음). 알림은 구독이 아니다 — `AccountService`가 같은 자리에서 별도의 `NotificationEvent`로 낸다 |
 
 `AccountCreatedEvent`와 `AccountDeletedEvent`는 1.0 런타임 EventBus 계약에 포함하지 않는다.
 계좌 생성/삭제는 cold-path 전용이며 active Ante runtime이 없는 상태에서만 수행되므로,
@@ -36,12 +36,12 @@ ante system halt                    # 전체 거래 정지 (모든 ACTIVE 계좌
 ante system clear-halt              # 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 자동 재시작은 수행하지 않음)
 ```
 
-`ante system halt`는 모든 ACTIVE 계좌를 SUSPENDED로 전환한다. `ante system clear-halt`는 모든 SUSPENDED 계좌를 ACTIVE로 복구한다. DELETED 계좌는 영향받지 않는다. `clear-halt`는 계좌 상태만 ACTIVE로 복구할 뿐 자동 재시작은 수행하지 않는다 (BotManager는 `AccountActivatedEvent` 수신 시 로깅만 수행).
+`ante system halt`는 모든 ACTIVE 계좌를 SUSPENDED로 전환한다. `ante system clear-halt`는 모든 SUSPENDED 계좌를 ACTIVE로 복구한다. DELETED 계좌는 영향받지 않는다. `clear-halt`는 계좌 상태만 ACTIVE로 복구할 뿐 자동 재시작은 수행하지 않는다 (BotManager는 `AccountActivatedEvent` 수신 시 감독자에 계좌 재개를 넣고 로깅만 수행).
 
 기존 `TradingStateChangedEvent`는 `AccountSuspendedEvent` / `AccountActivatedEvent`로 대체된다.
 
-- `AccountSuspendedEvent`: BotManager가 해당 계좌의 실행 중인 봇을 중지하고 그 계좌 봇들의 활성 스탑 주문을 곧바로 만료(`account_suspended`)시킨 뒤 돌아온다. 그 계좌의 열린 주문은 봇의 상태와 무관하게(실행 중·삭제 중인 봇의 주문 제외) 백그라운드에서 취소하고, 결과는 계좌당 알림 한 건(「계좌 정지 — 주문 정리 결과」)으로 온다. 상태 쓰기가 실패한 정지를 다시 보내면 이벤트가 다시 나가 남은 취소를 다시 시도한다.
-- `AccountActivatedEvent`: BotManager는 계좌 상태 변화를 인지하고 로깅만 수행한다. 자동 재시작은 수행하지 않는다.
+- `AccountSuspendedEvent`: BotManager가 해당 계좌의 봇마다 감독자에 계좌 정지를 넣고 봇의 정지를 기다리지 않고 돌아온다. 감독자는 그 봇의 활성 스탑 주문을 곧바로 만료(`account_suspended`)시키고 실행 중인 봇을 멈춘다. 그 계좌의 열린 주문은 봇들이 가라앉은 뒤 봇의 상태와 무관하게(실행 중인 봇의 주문 제외) 백그라운드에서 취소하고, 결과는 계좌당 알림 한 건(「계좌 정지 — 주문 정리 결과」)으로 온다. 상태 쓰기가 실패했거나 발행이 끊긴 정지를 다시 보내면 이벤트가 다시 나가 남은 취소를 다시 시도한다.
+- `AccountActivatedEvent`: BotManager는 그 계좌의 감독자마다 계좌 재개를 넣고 로깅한다. 자동 재시작은 수행하지 않는다.
 
 재시작은 운영자가 명시적으로 `ante bot start <bot_id>` CLI로 수행한다. 런타임 중에는
 IPC가 같은 BotManager 인스턴스를 통해 검증·실행·이벤트·감사 경로를 사용한다.
