@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import dataclasses
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
 from pathlib import Path
@@ -30,15 +31,20 @@ from ante.bot.lifecycle import (
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
     STEP_DEADLINE_SECONDS,
+    AccountSuspended,
     Desired,
     Event,
     Intent,
     IntentReason,
+    LeaveOrdersToAccount,
     Lifecycle,
     Policy,
+    Reason,
+    Saved,
     Stage,
     StopStep,
     Transition,
+    restore,
     step,
 )
 from ante.bot.supervisor import BotSupervisor
@@ -248,11 +254,15 @@ class Clock:
 
 
 class GatedDb:
-    """실제 DB 앞에 관문을 둔다: ``gates`` 가 있으면 삭제의 저장을 하나씩 막는다."""
+    """실제 DB 앞에 관문을 둔다: ``gates`` 가 있으면 삭제의 저장을 하나씩 막는다.
+
+    ``by`` 는 접두어마다의 관문들이다(``gates`` 와 ``prefix`` 보다 먼저 본다).
+    """
 
     def __init__(self, db: Database) -> None:
         self.db = db
         self.gates: list[asyncio.Event] = []
+        self.by: dict[str, list[asyncio.Event]] = {}
         self.saving: list[str] = []
         self.prefix = "UPDATE bots SET status"
         self.stubborn = False
@@ -260,10 +270,18 @@ class GatedDb:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.db, name)
 
-    async def execute(self, sql: str, params: Any = ()) -> Any:
+    def _gate(self, sql: str) -> asyncio.Event | None:
+        for prefix, gates in self.by.items():
+            if gates and sql.lstrip().startswith(prefix):
+                return gates.pop(0)
         if self.gates and sql.lstrip().startswith(self.prefix):
+            return self.gates.pop(0)
+        return None
+
+    async def execute(self, sql: str, params: Any = ()) -> Any:
+        gate = self._gate(sql)
+        if gate is not None:
             self.saving.append(sql)
-            gate = self.gates.pop(0)
             while True:
                 try:
                     await gate.wait()
@@ -402,7 +420,10 @@ class Rig:
             strategy.release.set()
         if self.cancel_gate is not None:
             self.cancel_gate.set()
-        for gate in self.gated.gates:
+        for gate in [
+            *self.gated.gates,
+            *(g for v in self.gated.by.values() for g in v),
+        ]:
             gate.set()
         closing = asyncio.ensure_future(self.manager.stop_all())
         for _ in range(50):
@@ -1038,8 +1059,8 @@ async def test_d6_stop_all_with_no_bots_returns_at_once(rig: Rig) -> None:
     await asyncio.wait_for(rig.manager.stop_all(), 5)
 
 
-async def test_edit_in_restart_wait_is_refused_decide_before_switch(rig: Rig) -> None:
-    """지금의 동작: 재시작 대기(표시 ERROR)의 설정 수정은 거부된다(옛 길은 받는다)."""
+async def test_edit_in_restart_wait_is_refused(rig: Rig) -> None:
+    """결정: 재시작 대기(표시 ERROR)의 설정 수정은 거부된다(옛 길은 받는다)."""
     await rig.create(FailOnce)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await until(lambda: rig.clock.live(COOLDOWN) == 1)
@@ -1047,12 +1068,8 @@ async def test_edit_in_restart_wait_is_refused_decide_before_switch(rig: Rig) ->
         await asyncio.wait_for(rig.manager.update_bot(BOT, name="x"), 5)
 
 
-async def test_late_abandoned_cancel_may_cancel_the_next_runs_order_decide_before_switch(  # noqa: E501
-    rig: Rig,
-) -> None:
-    """지금의 동작: 버린 취소 단계가 늦게 끝나며 다음 실행의 주문을 취소한다."""
-    await rig.create()
-    await rig.start()
+async def _abandon_lookup(rig: Rig) -> asyncio.Event:
+    """열린 주문 조회를 막은 정지의 취소 단계를 기한으로 버리고 그 관문을 낸다."""
     gate = asyncio.Event()
     waiting: list[str] = []
     lookup = rig.tracker.get_open_orders
@@ -1068,18 +1085,100 @@ async def test_late_abandoned_cancel_may_cancel_the_next_runs_order_decide_befor
     rig.clock.fire(STEP_DEADLINE_SECONDS)
     await asyncio.wait_for(stopping, 5)
     rig.tracker.get_open_orders = lookup  # type: ignore[method-assign]
+    return gate
+
+
+def _orphan(rig: Rig) -> asyncio.Task[Any]:
+    [orphan] = rig.manager._executors[BOT].orphans
+    return orphan
+
+
+async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
+    rig: Rig,
+) -> None:
+    """결정: 버린 취소 단계가 늦게 끝나도 다음 실행이 시작됐으면 취소하지 않는다."""
+    await rig.create()
+    await rig.start()
+    gate = await _abandon_lookup(rig)
     await rig.start()
     await rig.seed("ord-next")
+    orphan = _orphan(rig)
     gate.set()
-    await until(lambda: rig.cancel_seen != [])
-    assert rig.cancel_seen == ["ord-next"]
+    await until(orphan.done)
+    assert rig.cancel_seen == []
     assert rig.sup().state.stage is Stage.RUNNING
 
 
-async def test_shutdown_during_a_command_stop_still_cancels_decide_before_switch(
+async def test_late_abandoned_cancel_runs_to_the_end_while_the_bot_stays_stopped(
     rig: Rig,
 ) -> None:
-    """지금의 모델: 명령의 정지 중에 종료를 만나도 남은 단계(주문 취소)를 밟는다."""
+    await rig.create()
+    await rig.start()
+    await rig.seed("ord-1")
+    gate = await _abandon_lookup(rig)
+    orphan = _orphan(rig)
+    gate.set()
+    await until(orphan.done)
+    assert rig.cancel_seen == ["ord-1"]
+    assert rig.sup().state.stage is Stage.IDLE
+
+
+async def test_late_cancel_stuck_at_a_request_asks_no_more_after_the_next_run(
+    rig: Rig,
+) -> None:
+    """첫 요청이 발행에서 멈춘 채 버려진 뒤 다시 시작하면 둘째 주문을 내지 않는다."""
+    await rig.create()
+    await rig.start()
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+    rig.cancel_gate = asyncio.Event()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(
+        lambda: rig.cancel_seen != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    await asyncio.wait_for(stopping, 5)
+    await rig.start()
+    orphan = _orphan(rig)
+    rig.cancel_gate.set()
+    await until(orphan.done)
+    assert len(rig.cancel_seen) == 1
+
+
+async def test_late_cancel_stuck_at_the_recheck_sends_nothing_after_the_next_run(
+    rig: Rig,
+) -> None:
+    """재확인 조회가 멈춘 채 버려진 뒤 다시 시작하면 취소 요청을 내지 않는다."""
+    await rig.create()
+    await rig.start()
+    await rig.seed("ord-1")
+    gate = asyncio.Event()
+    held: list[str] = []
+    get = rig.tracker.get
+
+    async def slow(order_id: str) -> Any:
+        if not held:
+            held.append(order_id)
+            await gate.wait()
+        return await get(order_id)
+
+    rig.tracker.get = slow  # type: ignore[method-assign]
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(lambda: held != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    await asyncio.wait_for(stopping, 5)
+    await rig.start()
+    orphan = _orphan(rig)
+    gate.set()
+    await until(orphan.done)
+    assert rig.cancel_seen == []
+    assert rig.of(OrderCancelEvent) == []
+
+
+async def test_shutdown_during_a_command_stop_still_cancels(
+    rig: Rig,
+) -> None:
+    """결정: 명령의 정지 중에 종료를 만나도 남은 단계(주문 취소)를 밟는다."""
     await rig.create(Swallow)
     await rig.start()
     await rig.seed("ord-1")
@@ -1109,42 +1208,233 @@ async def _stuck_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
 async def test_d6_stop_all_returns_within_the_total_even_if_an_edit_is_stuck(
     rig: Rig,
 ) -> None:
-    """편집 구간의 저장이 멈춰 감독자가 취소를 받지 못해도 전체 상한 안에 돌아온다."""
+    """편집의 저장이 멈춰 취소를 삼켜도 전체 상한 안에 닫힌 코드로 답하고 돌아온다."""
     await rig.create()
     editing, gate = await _stuck_edit(rig)
     closing = asyncio.ensure_future(rig.manager.stop_all())
     await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) == 1)
     rig.clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
     await asyncio.wait_for(closing, 5)
-    assert not editing.done()
-    gate.set()
     await until(editing.done)
+    with pytest.raises(BotError, match="서비스가 종료 중"):
+        editing.result()
+    orphan = _orphan(rig)
+    assert not orphan.done()
+    gate.set()
+    await until(orphan.done)
 
 
-async def test_stop_waits_behind_a_stuck_edit_decide_before_switch(rig: Rig) -> None:
-    """지금의 동작: 편집 구간에는 기한이 없어 뒤의 정지가 편집의 끝을 기다린다."""
-    await rig.create()
+def _deadline_note(bot_id: str = BOT) -> str:
+    return f"편집이 기한 30초를 넘김 — 반영 여부 확인 필요: {bot_id}"
+
+
+async def _gated_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
+    """설정 수정의 저장을 관문으로 막은 편집 구간을 띄운다."""
     rig.gated.prefix = "INSERT INTO bots"
     gate = asyncio.Event()
     rig.gated.gates.append(gate)
     editing = asyncio.ensure_future(rig.manager.update_bot(BOT, name="x"))
     await until(lambda: rig.gated.saving != [])
+    return editing, gate
+
+
+async def test_stuck_edit_times_out_and_the_stop_proceeds(rig: Rig) -> None:
+    """결정: 편집이 30초를 넘기면 기한의 실패로 답하고 뒤의 정지가 진행된다."""
+    await rig.create()
+    editing, gate = await _gated_edit(rig)
     stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
-    await turn()
+    await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
     assert not stopping.done()
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict) as refused:
+        await asyncio.wait_for(editing, 5)
+    assert str(refused.value) == _deadline_note()
+    await asyncio.wait_for(stopping, 5)
+    assert not gate.is_set()
+    with pytest.raises(BotStateConflict) as again:
+        await asyncio.wait_for(rig.manager.update_bot(BOT, name="y"), 5)
+    assert str(again.value) != _deadline_note()
+    executor = rig.manager._executors[BOT]
+    assert len(executor.orphans) == 1
     gate.set()
-    await asyncio.wait_for(asyncio.gather(editing, stopping), 5)
+    await until(lambda: executor.orphans == frozenset())
 
 
-async def test_assign_strategy_inside_a_supervisor_only_stops_decide_before_switch(
+async def test_stuck_edit_does_not_hold_the_start(rig: Rig) -> None:
+    await rig.create()
+    editing, gate = await _gated_edit(rig)
+    await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(editing, 5)
+    await rig.start()
+    orphan = _orphan(rig)
+    gate.set()
+    await until(orphan.done)
+
+
+class Keys:
+    """시그널 키 관리자의 가짜: 폐기와 재발급을 기록한다."""
+
+    def __init__(self) -> None:
+        self.revoked: list[str] = []
+        self.rotated: list[str] = []
+
+    async def generate(self, bot_id: str) -> str:
+        return f"key-{bot_id}"
+
+    async def revoke(self, bot_id: str) -> bool:
+        self.revoked.append(bot_id)
+        return True
+
+    async def rotate(self, bot_id: str) -> str:
+        self.rotated.append(bot_id)
+        return f"key-{bot_id}-2"
+
+
+class Receiving(Swallow):
+    meta = StrategyMeta(
+        name="receiving",
+        version="1.0.0",
+        description="test",
+        accepts_external_signals=True,
+    )
+
+
+async def test_late_budget_edit_after_the_delete_refund_writes_no_budget(
+    rig: Rig,
+) -> None:
+    """기한으로 버린 예산 편집이 삭제의 환수 뒤에 깨어나도 예산을 다시 만들지 않는다."""
+    await rig.create()
+    saving = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [saving]
+    editing = asyncio.ensure_future(
+        rig.manager.update_bot(BOT, name="x", budget=500_000.0)
+    )
+    await until(lambda: rig.gated.saving != [])
+    await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(editing, 5)
+    orphan = _orphan(rig)
+    deleted = asyncio.Event()
+    rig.gated.by["UPDATE bots SET status"] = [deleted]
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(lambda: len(rig.gated.saving) == 2)
+    assert rig.sup().state.stage is Stage.DELETING
+    saving.set()
+    await until(orphan.done)
+    assert BOT not in rig.treasury._budgets
+    rows = await rig.db.fetch_all(
+        "SELECT bot_id FROM bot_budgets WHERE bot_id = ?", (BOT,)
+    )
+    assert rows == []
+    deleted.set()
+    await asyncio.wait_for(deleting, 5)
+
+
+async def test_rotate_signal_key_while_a_running_bot_is_deleted_is_not_found(
+    rig: Rig,
+) -> None:
+    keys = Keys()
+    rig.manager._signal_key_manager = keys  # type: ignore[assignment]
+    await rig.create(Receiving)
+    await rig.start()
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
+    state = rig.sup().state
+    assert (state.stage, state.desired) == (Stage.STOPPING, Desired.DELETE)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(rig.manager.rotate_signal_key(BOT), 5)
+    assert keys.rotated == []
+    rig.clock.fire(RUN_TIMEOUT)
+    await asyncio.wait_for(deleting, 5)
+
+
+async def test_is_registered_on_the_old_path_ignores_the_supervisor_state(
+    tmp_path: Path,
+) -> None:
+    db = Database(str(tmp_path / "old.db"))
+    await db.connect()
+    made = Rig(db, tmp_path)
+    await made.setup(supervised=False)
+    bot = await made.create()
+
+    class Deleting:
+        state = dataclasses.replace(
+            restore(Saved(Desired.STOP, Reason.COMMAND, never_ran=True))[0],
+            stage=Stage.DELETING,
+        )
+
+    made.manager._supervisors[BOT] = Deleting()  # type: ignore[assignment]
+    assert made.manager._is_registered(bot)
+    made.manager._deleting_bots.add(bot)
+    assert not made.manager._is_registered(bot)
+    made.manager._deleting_bots.discard(bot)
+    del made.manager._supervisors[BOT]
+    await made.shut()
+    await made.stops.stop()
+    await db.close()
+
+
+async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel(
+    rig: Rig,
+) -> None:
+    """종료는 감독자의 닫기를 기다리지 않고 실행기를 닫는다(버린 단계가 취소된다)."""
+    await rig.create()
+    await rig.start()
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(lambda: rig.cancel_seen != [])
+    supervisor = rig.sup()
+    assert supervisor._step is not None
+    step_task = supervisor._step[2]
+    executor = rig.manager._executors[BOT]
+    real = executor.apply
+    hold = asyncio.Event()
+    entered: list[object] = []
+
+    async def apply(effect: Any) -> None:
+        if isinstance(effect, LeaveOrdersToAccount):
+            entered.append(effect)
+            try:
+                await hold.wait()
+            except asyncio.CancelledError:
+                await hold.wait()
+        await real(effect)
+
+    executor.apply = apply  # type: ignore[method-assign]
+    supervisor.put(AccountSuspended())
+    await until(lambda: entered != [])
+    closing = asyncio.ensure_future(rig.manager.stop_all())
+    await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) == 1)
+    rig.clock.fire(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    await asyncio.wait_for(closing, 5)
+    await until(step_task.done)
+    assert step_task.cancelled()
+    hold.set()
+    assert supervisor._task is not None
+    supervisor._task.cancel()
+    await until(stopping.done)
+    with pytest.raises(BotError):
+        stopping.result()
+
+
+async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
     rig: Rig, tmp_path: Path
 ) -> None:
-    """지금의 동작: 감독자의 문맥 안의 전략 배정은 정지만 넣고 편집은 거부된다."""
+    """결정: 감독자의 문맥 안의 전략 배정은 정지도 키의 폐기도 없이 충돌로 답한다."""
+    keys = Keys()
+    rig.manager._signal_key_manager = keys  # type: ignore[assignment]
     source = tmp_path / "next.py"
     source.write_text(
         "from ante.strategy import Strategy, StrategyMeta\n\n\n"
         "class Next(Strategy):\n"
-        "    meta = StrategyMeta(name='next', version='1.0.0', description='n')\n\n"
+        "    meta = StrategyMeta(\n"
+        "        name='next', version='1.0.0', description='n',\n"
+        "        accepts_external_signals=True,\n"
+        "    )\n\n"
         "    async def on_step(self, context):\n"
         "        return []\n",
         "utf-8",
@@ -1152,11 +1442,19 @@ async def test_assign_strategy_inside_a_supervisor_only_stops_decide_before_swit
     registry = StrategyRegistry(rig.db)
     await registry.initialize()
     record = await registry.register(
-        source, StrategyMeta(name="next", version="1.0.0", description="n")
+        source,
+        StrategyMeta(
+            name="next",
+            version="1.0.0",
+            description="n",
+            accepts_external_signals=True,
+        ),
     )
     outcome: list[BaseException | None] = []
+    marks: list[int] = []
 
     async def rule(event: OrderRequestEvent) -> None:
+        marks.append(rig.sup().handled)
         try:
             await rig.manager.assign_strategy(BOT, record.strategy_id)
         except BaseException as e:
@@ -1169,5 +1467,8 @@ async def test_assign_strategy_inside_a_supervisor_only_stops_decide_before_swit
     await rig.start()
     await until(lambda: outcome != [])
     assert isinstance(outcome[0], BotStateConflict)
-    await until(lambda: rig.sup().state.stage is Stage.IDLE)
+    await asyncio.wait_for(rig.sup().join(), 5)
+    assert rig.sup().state.stage is Stage.RUNNING
+    assert rig.sup().handled == marks[0]
     assert bot.config.strategy_id == f"s-{BOT}"
+    assert keys.revoked == []
