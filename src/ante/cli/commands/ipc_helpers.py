@@ -10,7 +10,7 @@ from ante.contracts.ipc_client_errors import (
     IPCRemoteError,
     IPCServerNotRunningError,
 )
-from ante.ipc.client import IPCClient
+from ante.ipc.client import DEFAULT_TIMEOUT, IPCClient
 from ante.ipc.exceptions import IPCTimeoutError, ServerNotRunningError
 
 
@@ -51,18 +51,22 @@ async def ipc_send(
     *,
     required: tuple[str, ...] = (),
     unknown_outcome: str = "",
+    reply_timeout: float = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """IPC 커맨드를 보내고 성공 응답의 ``result``를 돌려준다.
 
     응답 모양이 계약과 다르거나 ``required`` 키가 ``result``에 없으면
     ``UNKNOWN``인 ``IPCRemoteError``로 실패한다. ``unknown_outcome``은
     이 실패와 시간 초과의 메시지 뒤에만 덧붙인다.
+    ``reply_timeout``은 응답을 기다리는 초다.
 
     Raises:
         IPCServerNotRunningError | IPCClientTimeoutError | IPCRemoteError
     """
     try:
-        client = IPCClient(socket_path=get_socket_path(config_dir=config_dir))
+        client = IPCClient(
+            socket_path=get_socket_path(config_dir=config_dir), timeout=reply_timeout
+        )
         response = await client.send(command, args, actor)
     except ServerNotRunningError:
         raise IPCServerNotRunningError(

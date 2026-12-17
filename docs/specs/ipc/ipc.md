@@ -80,7 +80,8 @@ CLI 명령 시그니처의 SSOT는
 error code를 사용한다.
 
 - `BOT_NOT_FOUND` (재사용 SSOT: `src/ante/bot/exceptions.py:BOT_NOT_FOUND_CODE`):
-  `BotManager.get_bot()`이 `None`을 반환.
+  `BotManager.get_bot()`이 `None`을 반환하거나, `bot.start`/`bot.stop`의
+  `start_bot()` / `stop_bot()`이 `BotNotFoundError`를 올림(삭제 중인 봇의 시작 등).
 - `BOT_ACCOUNT_CREDENTIALS_NOT_CONFIGURED` (신규): `bot.start`에서 계좌의 브로커
   프리셋(`BROKER_PRESETS[account.broker_type].required_credentials`)이 요구하는
   인증정보 키 가운데 계좌의 `credentials`에 없거나 값이 비었거나 공백만인 키가 있음.
@@ -88,7 +89,7 @@ error code를 사용한다.
   프리셋 순서로 첫 키다. 필수 인증정보가 없는 브로커(`mock`)는 이 사전 확인을
   통과한다. 프리셋이 없는 `broker_type`은 `app_key`만 확인한다.
 - `BOT_STATE_CONFLICT` (신규): `bot.start`/`bot.stop`의 `BotManager.start_bot()` /
-  `stop_bot()` 호출 중 `BotError`.
+  `stop_bot()` 호출 중 `BotNotFoundError` 밖의 `BotError`.
 - `ACCOUNT_SUSPENDED` (재사용, `bot.start` 한정): 인증정보 사전 확인을 지난 뒤
   `BotManager.start_bot()`이 봇의 계좌가 정지(suspended)라 `AccountSuspendedError`로
   거부함(#3369). 봇의 상태는 바뀌지 않는다.
@@ -472,7 +473,7 @@ drift다.
 | 상황 | 동작 |
 |------|------|
 | 서버 미기동 (소켓 없음·연결 거부) | 런타임 전용 커맨드는 `IPCClient`가 `ServerNotRunningError` 발생. CLI는 `"서버가 실행 중이 아닙니다. 'ante system start'로 시작하세요."` 출력 후 종료. member maintenance fallback 대상은 IPC 실패 전/후 직접 MemberService 경로로 전환 가능 |
-| 타임아웃 (연결·응답 단계, 기본 30초) | `IPCClient`가 `IPCTimeoutError` 발생. CLI는 `"서버 응답 시간 초과"` 출력 후 종료(비밀을 발급·재발급하는 명령 넷은 안내를 덧붙인다 — [envelopes.md](../contracts/envelopes.md)) |
+| 타임아웃 (연결 30초, 응답 기본 30초 — `bot stop`은 4분, `bot remove`는 6분) | `IPCClient`가 `IPCTimeoutError` 발생. CLI는 `"서버 응답 시간 초과"` 출력 후 종료(비밀을 발급·재발급하는 명령 넷은 안내를 덧붙인다 — [envelopes.md](../contracts/envelopes.md)) |
 | 그 밖의 연결 실패 (권한 거부 등) | 감싸지 않고 올려 명령의 미분류 예외 출구로 끝난다(기본 `EXECUTION_ERROR`. `rule update`·`strategy set-status`는 각각의 도메인 코드). 폴백 없음 |
 | 서버 내부 에러 | 응답 `status: "error"` 반환. CLI는 `error.code` + `error.message` 출력 |
 | 미등록 커맨드 | `_dispatch`에서 `UNKNOWN_COMMAND` 에러 응답 |

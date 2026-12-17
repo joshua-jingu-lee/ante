@@ -377,6 +377,8 @@ async def _handle_bot_start(
 
     try:
         await svc.bot_manager.start_bot(bot_id)
+    except BotNotFoundError:
+        raise
     except BotError as e:
         raise BotStateConflict(str(e)) from e
 
@@ -407,6 +409,8 @@ async def _handle_bot_stop(
 
     try:
         await svc.bot_manager.stop_bot(bot_id)
+    except BotNotFoundError:
+        raise
     except BotError as e:
         raise BotStateConflict(str(e)) from e
 

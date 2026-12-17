@@ -1498,6 +1498,8 @@ class PriorityOrder:
     """한 이벤트의 구독자 사이의 차례: ``first`` 의 핸들러가 ``later`` 의 것보다 먼저.
 
     ``first`` 와 ``later`` 가 그 이벤트의 구독자 전부다(새 구독자는 실패한다).
+    이름은 구독자(``Treasury``)이거나 그 구독자의 핸들러 하나(``BotManager._on_x``)다.
+    핸들러로 적은 구독자는 그 이벤트의 핸들러를 모두 적어야 한다.
     """
 
     event: str
@@ -1541,8 +1543,8 @@ PRIORITY_ORDERS: tuple[PriorityOrder, ...] = (
     ),
     PriorityOrder(
         "BotStoppedEvent",
-        "Treasury",
-        ("BotManager", "StreamIntegration"),
+        "BotManager._reclaim_on_stopped",
+        ("BotManager._on_bot_stopped", "StreamIntegration"),
         "봇의 잔여 예약의 회수가 봇 관리자와 시세 구독의 정리보다 먼저다",
     ),
 )
@@ -1550,12 +1552,17 @@ PRIORITY_ORDERS: tuple[PriorityOrder, ...] = (
 
 @functools.cache
 def _measured_priorities() -> dict[str, dict[str, tuple[int, ...]]]:
-    """이벤트 → 구독자 → 그 구독자가 건 핸들러의 우선순위들(실제 배선 메서드로 잰다)."""
+    """이벤트 → 구독자와 ``구독자.핸들러`` → 우선순위들(실제 배선 메서드로 잰다)."""
     out: dict[str, dict[str, tuple[int, ...]]] = {}
     for owner, make in _PRIORITY_BUSES.items():
-        for event, priority in make().calls:
+        bus = make()
+        for (event, priority), (_, handler) in zip(
+            bus.calls, bus.handlers, strict=True
+        ):
             per = out.setdefault(event, {})
-            per[owner] = (*per.get(owner, ()), priority)
+            name = getattr(handler, "__name__", "")
+            for key in (owner, f"{owner}.{name}"):
+                per[key] = (*per.get(key, ()), priority)
     return out
 
 
@@ -1565,15 +1572,24 @@ def _measured_priorities() -> dict[str, dict[str, tuple[int, ...]]]:
 def test_subscriber_priority_order(order: PriorityOrder) -> None:
     """같은 이벤트의 구독자 사이의 우선순위의 차례가 선언과 같다."""
     assert order.reason
-    declared = {order.first, *order.later}
+    names = {order.first, *order.later}
+    declared = {n.split(".")[0] for n in names}
     wired = _event_subscribers().get(order.event, set())
     unmeasured = wired - set(_PRIORITY_BUSES)
     assert not unmeasured, f"{order.event}: 잴 버스가 없는 구독자 {sorted(unmeasured)}"
     measured = _measured_priorities().get(order.event, {})
-    assert set(measured) == wired == declared, (
-        f"{order.event}: 선언 {sorted(declared)}, 잰 구독자 {sorted(measured)}, "
+    owners = {k for k in measured if "." not in k}
+    assert owners == wired == declared, (
+        f"{order.event}: 선언 {sorted(declared)}, 잰 구독자 {sorted(owners)}, "
         f"배선 {sorted(wired)}"
     )
+    for owner in {n.split(".")[0] for n in names if "." in n}:
+        listed = {n for n in names if n.startswith(f"{owner}.")}
+        handlers = {k for k in measured if k.startswith(f"{owner}.")}
+        assert listed == handlers, (
+            f"{order.event}: {owner} 의 핸들러 선언 {sorted(listed)}, 잰 것 "
+            f"{sorted(handlers)}"
+        )
     first = min(measured[order.first])
     for owner in order.later:
         assert first > max(measured[owner]), (

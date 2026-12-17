@@ -200,6 +200,38 @@ class TestHandleBotStart:
         assert audit_log is not None
         audit_log.assert_not_awaited()
 
+    async def test_manager_not_found_passes_through(self) -> None:
+        """``start_bot`` 의 ``BotNotFoundError`` 는 다시 싸지 않는다 (#3656)."""
+        svc, _ = _make_svc(
+            bot=_make_bot(),
+            account=_account("kis-domestic", dict(KIS_FULL_CREDENTIALS)),
+            start_side_effect=BotNotFoundError("bot-1"),
+        )
+
+        with pytest.raises(BotNotFoundError) as exc:
+            await _handle_bot_start(
+                svc, BotStartRequest(bot_id="bot-1"), "admin-master"
+            )
+
+        assert exc.value.code == BOT_NOT_FOUND_CODE
+        assert not isinstance(exc.value, BotStateConflict)
+
+    async def test_shutting_down_start_stays_state_conflict(self) -> None:
+        """종료 중에 닿은 시작의 ``BotError`` 는 ``BOT_STATE_CONFLICT`` 그대로다."""
+        svc, _ = _make_svc(
+            bot=_make_bot(),
+            account=_account("kis-domestic", dict(KIS_FULL_CREDENTIALS)),
+            start_side_effect=BotError("서비스가 종료 중입니다: bot-1"),
+        )
+
+        with pytest.raises(BotStateConflict) as exc:
+            await _handle_bot_start(
+                svc, BotStartRequest(bot_id="bot-1"), "admin-master"
+            )
+
+        assert exc.value.code == BOT_STATE_CONFLICT_CODE
+        assert str(exc.value) == "서비스가 종료 중입니다: bot-1"
+
     async def test_bot_error_raises_state_conflict(self) -> None:
         """``BotManager.start_bot`` 의 ``BotError`` → ``BotStateConflict``."""
         bot = _make_bot()
@@ -379,6 +411,16 @@ class TestHandleBotStop:
 
         assert exc.value.code == BOT_NOT_FOUND_CODE
         svc.bot_manager.stop_bot.assert_not_awaited()
+
+    async def test_manager_not_found_passes_through(self) -> None:
+        """``stop_bot`` 의 ``BotNotFoundError`` 는 다시 싸지 않는다 (#3656)."""
+        svc, _ = _make_svc(bot=_make_bot(), stop_side_effect=BotNotFoundError("bot-1"))
+
+        with pytest.raises(BotNotFoundError) as exc:
+            await _handle_bot_stop(svc, BotStopRequest(bot_id="bot-1"), "admin-master")
+
+        assert exc.value.code == BOT_NOT_FOUND_CODE
+        assert not isinstance(exc.value, BotStateConflict)
 
     async def test_bot_error_raises_state_conflict(self) -> None:
         """``BotManager.stop_bot`` 의 ``BotError`` → ``BotStateConflict``."""

@@ -297,10 +297,13 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
 
 세 명령 모두 `BotManager.get_bot()`이 `None`을 반환하면
 stable error code `BOT_NOT_FOUND` (SSOT: `src/ante/bot/exceptions.py:BOT_NOT_FOUND_CODE`)
-로 실패한다. `start`에서 계좌 프리셋의 필수 인증정보 누락은 stable error code
-`BOT_ACCOUNT_CREDENTIALS_NOT_CONFIGURED`로 실패한다. `start`/`stop`에서 `BotError`는
+로 실패하고, `start`/`stop`은 `start_bot()` / `stop_bot()`이 `BotNotFoundError`를 올릴 때도
+같다(삭제 중인 봇의 시작 등). `start`에서 계좌 프리셋의 필수 인증정보 누락은 stable error code
+`BOT_ACCOUNT_CREDENTIALS_NOT_CONFIGURED`로 실패한다. `start`/`stop`에서 그 밖의 `BotError`는
 stable error code `BOT_STATE_CONFLICT`로 매핑한다. JSON 모드는
 IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
+
+`bot stop`은 서버의 답을 4분, 서버 실행 중의 `bot remove`는 6분까지 기다린다. 다른 봇 명령은 30초다.
 
 `--strategy`는 등록된 `strategy_id`다. 전략 파일 경로를 직접 넘기려면 먼저
 `ante strategy submit <path>`로 등록해야 한다.

@@ -288,7 +288,6 @@ class Treasury:
     def _subscribe_events(self) -> None:
         """EventBus 이벤트 구독."""
         from ante.eventbus.events import (
-            BotStoppedEvent,
             DailyReportEvent,
             OrderCancelledEvent,
             OrderFailedEvent,
@@ -304,7 +303,6 @@ class Treasury:
             OrderCancelledEvent, self._on_order_cancelled, priority=80
         )
         self._eventbus.subscribe(OrderFailedEvent, self._on_order_failed, priority=80)
-        self._eventbus.subscribe(BotStoppedEvent, self._on_bot_stopped, priority=80)
         self._eventbus.subscribe(DailyReportEvent, self._on_daily_report, priority=80)
 
     async def set_account_balance(self, balance: float) -> None:
@@ -1378,18 +1376,6 @@ class Treasury:
             return
 
         await self.release_reservation(event.bot_id, event.order_id)
-
-    async def _on_bot_stopped(self, event: object) -> None:
-        """봇 정지 시 열린 주문을 뺀 그 봇의 **잔여 예약**을 회수한다."""
-        from ante.eventbus.events import BotStoppedEvent
-
-        if not isinstance(event, BotStoppedEvent):
-            return
-
-        if not self._is_my_event(event):
-            return
-
-        await self.reclaim_bot_reservations(event.bot_id)
 
     async def reclaim_bot_reservations(self, bot_id: str) -> None:
         """그 봇의 예약 가운데 닫힌 주문의 것을 회수한다(열린 주문의 예약은 둔다)."""

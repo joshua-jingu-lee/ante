@@ -48,7 +48,6 @@ from hypothesis.stateful import (
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus, EventHandler
 from ante.eventbus.events import (
-    BotStoppedEvent,
     Event,
     OrderCancelledEvent,
     OrderFailedEvent,
@@ -230,7 +229,7 @@ class TreasuryMachine(RuleBasedStateMachine):
 
     @rule(bot=st.sampled_from(BOTS), delete=st.booleans())
     def bot_stopped_or_deleted(self, bot: str, delete: bool) -> None:
-        """봇 정지(``BotStoppedEvent``) 또는 봇 삭제(``release_budget``).
+        """봇 정지(``reclaim_bot_reservations``) 또는 봇 삭제(``release_budget``).
 
         한 규칙으로 묶는 이유: hypothesis는 인자가 적은 규칙을 앞에 두고 앞의 규칙을
         자주 고른다. 따로 두면 주문을 닫는 이 둘이 걸음의 3할을 차지했다.
@@ -250,7 +249,7 @@ class TreasuryMachine(RuleBasedStateMachine):
             for o, v in self.open_orders.items()
             if v.bot_id == bot and v.tracked and o in table
         }
-        self._publish(BotStoppedEvent(account_id=ACCOUNT_ID, bot_id=bot))
+        self._run(self.treasury.reclaim_bot_reservations(bot))
         after = self.treasury.get_reservations(bot)
         assert {o: after.get(o) for o in kept} == kept, (
             "정지가 열린 주문의 예약을 회수했다"
