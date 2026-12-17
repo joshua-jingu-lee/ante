@@ -280,7 +280,10 @@ class Rig:
         return [e for e in self.of(NotificationEvent) if e.title == title]
 
     async def cancel(
-        self, record: OrderTrackerRecord, wait: bool, stale: Callable[[], bool]
+        self,
+        record: OrderTrackerRecord,
+        wait: bool,
+        stale: Callable[[], bool] | None = None,
     ) -> str:
         self.cancels.append((record.order_id, wait))
         if self.cancel_gate is not None:
