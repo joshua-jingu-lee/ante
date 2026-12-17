@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol, assert_never, cast
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
     SERVICE_UNAVAILABLE,
+    STEP_DEADLINE_SECONDS,
     STEP_EFFECTS,
     AccountResumed,
     AccountSuspended,
@@ -59,6 +60,9 @@ if TYPE_CHECKING:
 _ACTIVE: ContextVar[BotSupervisor | None] = ContextVar("bot_supervisor", default=None)
 _BUSY = (Stage.STOPPING, Stage.DELETING)
 
+EDIT_DEADLINE = "edit_deadline"
+"편집이 기한을 넘겨 버려졌다는 감독자의 답(오류 코드가 아닌 내부 표지)."
+
 
 def in_supervisor() -> bool:
     """어느 봇이든 감독자의 문맥(그 태스크와 거기서 띄운 태스크) 안이다."""
@@ -69,7 +73,8 @@ class EffectExecutor(Protocol):
     """감독자가 효과를 넘기는 실행기.
 
     ``apply`` 는 단계 밖의 효과 하나를, ``run_step`` 은 단계 하나의 효과들을 받아
-    (결과, 집계)를 낸다. 기한이 지난 단계의 태스크는 ``abandon_step`` 이 받는다.
+    (결과, 집계)를 낸다. 기한이 지난 단계의 태스크는 ``abandon_step`` 이, 기한이
+    지났거나 닫힐 때 끝나지 않은 편집의 태스크는 ``abandon_edit`` 이 받는다.
     ``fail_closed`` 는 감독자가 죽을 때 한 번 불리고 대기자에게 줄 오류 코드를 낸다.
     """
 
@@ -88,6 +93,9 @@ class EffectExecutor(Protocol):
 
     def abandon_step(self, step: Step, task: asyncio.Task[None]) -> None:
         """기한이 지나 모델이 떠난 단계의 태스크를 받는다."""
+
+    def abandon_edit(self, task: asyncio.Task[None]) -> None:
+        """기한이 지났거나 닫혀 감독자가 떠난 편집의 태스크를 받는다."""
 
     async def fail_closed(self) -> str:
         """관문을 닫고 실행을 멈춘 뒤 대기자에게 줄 오류 코드를 낸다."""
@@ -114,6 +122,11 @@ class _Edit:
 
     fn: Callable[[], Awaitable[None]]
     future: asyncio.Future[str | None]
+
+
+async def _call(fn: Callable[[], Awaitable[None]]) -> None:
+    """편집의 함수를 태스크로 돌릴 코루틴."""
+    await fn()
 
 
 def _blocks(event: Outside) -> bool:
@@ -193,6 +206,8 @@ class BotSupervisor:
         self._task: asyncio.Task[None] | None = None
         self._handled = 0
         self._editing: _Edit | None = None
+        self._edit_task: asyncio.Task[None] | None = None
+        self._late_edit: asyncio.Task[None] | None = None
         self._was_busy = False
         self._settling: list[asyncio.Future[None]] = []
 
@@ -238,7 +253,9 @@ class BotSupervisor:
         """쉼에서만 ``fn`` 을 감독자의 걸음 안에서 돌린다. 못 돌리면 오류 코드를 낸다.
 
         ``fn`` 의 예외는 호출자에게 간다. 감독자의 문맥 안에서는 기다리지 않고
-        ``BOT_STATE_CONFLICT`` 를 낸다.
+        ``BOT_STATE_CONFLICT`` 를 낸다. ``fn`` 이 단계의 기한 안에 끝나지 않으면 끊지
+        않고 실행기에 넘긴 뒤 ``EDIT_DEADLINE`` 을 내고, 그것이 도는 동안의 다음 편집은
+        ``BOT_STATE_CONFLICT`` 를 받는다.
         """
         if self._code is not None:
             return self._code
@@ -287,16 +304,23 @@ class BotSupervisor:
         """큐에 든 사건이 모두 처리되기를 기다린다."""
         await self._queue.join()
 
-    async def close(self) -> None:
-        """태스크와 타이머를 멈추고 남은 대기자에게 한 번씩 답한다."""
+    async def close(self, code: str = SERVICE_UNAVAILABLE) -> None:
+        """태스크와 타이머를 멈추고 남은 대기자에게 그 코드로 한 번씩 답한다.
+
+        끝나지 않은 단계와 편집은 첫 기다림 전에 실행기에 넘긴다. 태스크가 끝난 뒤
+        새로 남은 것은 넘기고 직접 취소한다.
+        """
         self._closed = True
         if self._code is None:
-            self._code = SERVICE_UNAVAILABLE
+            self._code = code
         tasks = [t for t in (self._task, *self._timers.values()) if t is not None]
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
         self._abandon(closing=True)
+        self._leave_edit()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._abandon(closing=True, cancel=True)
+        self._leave_edit(cancel=True)
         self._settle()
         self._wake()
 
@@ -344,24 +368,54 @@ class BotSupervisor:
         return True
 
     async def _edit(self, item: _Edit) -> None:
-        """쉼이면 편집의 함수를 돌리고, 아니면 충돌로 답한다. 떠난 호출자는 건너뛴다."""
+        """쉼이면 편집의 함수를 기한 안에서 돌리고, 아니면 충돌로 답한다."""
         if item.future.done():
             return
-        if not can_edit(self._state):
+        late = self._late_edit is not None and not self._late_edit.done()
+        if late or not can_edit(self._state):
             item.future.set_result(BOT_STATE_CONFLICT)
             return
         self._editing = item
+        task = asyncio.create_task(_call(item.fn))
+        self._edit_task = task
+        timer = asyncio.ensure_future(self._sleep(STEP_DEADLINE_SECONDS))
         try:
-            await item.fn()
-        except Exception as e:
-            self._editing = None
-            logger.warning("봇 편집 실패: %s", self.bot_id, exc_info=True)
-            if not item.future.done():
-                item.future.set_exception(e)
-            return
+            await asyncio.wait({task, timer}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            timer.cancel()
         self._editing = None
-        if not item.future.done():
+        if not task.done():
+            logger.warning("봇 편집이 기한을 넘김: %s", self.bot_id)
+            self._leave_edit()
+            if not item.future.done():
+                item.future.set_result(EDIT_DEADLINE)
+            return
+        self._edit_task = None
+        self._answer_edit(item, task)
+
+    def _answer_edit(self, item: _Edit, task: asyncio.Task[None]) -> None:
+        """끝난 편집의 태스크의 결과로 호출자에게 답한다."""
+        if item.future.done():
+            return
+        if task.cancelled():
+            item.future.cancel()
+            return
+        error = task.exception()
+        if error is None:
             item.future.set_result(None)
+            return
+        logger.warning("봇 편집 실패: %s", self.bot_id, exc_info=error)
+        item.future.set_exception(error)
+
+    def _leave_edit(self, cancel: bool = False) -> None:
+        """돌고 있는 편집의 태스크를 실행기의 훅에 넘긴다(``cancel`` 이면 취소도)."""
+        task, self._edit_task = self._edit_task, None
+        if task is None or task.done():
+            return
+        self._late_edit = task
+        self._executor.abandon_edit(task)
+        if cancel:
+            task.cancel()
 
     async def _dispatch(self, effects: tuple[Effect, ...]) -> None:
         """효과를 순서대로 넘긴다. 단계의 묶음은 한 번에 넘긴다."""
@@ -429,7 +483,7 @@ class BotSupervisor:
                 logger.exception("봇 단계 실패: %s %s", self.bot_id, step_)
         self._enqueue(_Item(StepEnded(step_, entry, outcome, tally)))
 
-    def _abandon(self, closing: bool = False) -> None:
+    def _abandon(self, closing: bool = False, cancel: bool = False) -> None:
         """모델이 떠났거나 닫는 단계의 끝나지 않은 태스크를 실행기의 훅에 넘긴다."""
         if self._step is None:
             return
@@ -445,6 +499,8 @@ class BotSupervisor:
             self._executor.abandon_step(step_, task)
         except Exception:
             logger.exception("봇 단계 버림 실패: %s %s", self.bot_id, step_)
+        if cancel:
+            task.cancel()
 
     def _set_timer(self, effect: SetTimer) -> None:
         """그 종류의 토큰을 바꾸고 주입된 sleep 뒤에 사건을 넣는 태스크를 띄운다."""
@@ -490,6 +546,7 @@ class BotSupervisor:
         for kind in TimerKind:
             self._cancel_timer(kind)
         self._abandon(closing=True)
+        self._leave_edit()
         self._settle()
         self._wake()
 

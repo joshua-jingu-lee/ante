@@ -35,6 +35,7 @@ from ante.bot.executor import BotEffects, BotPorts
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
     BOT_NOT_FOUND,
+    BOT_STATE_CONFLICT,
     SERVICE_UNAVAILABLE,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
@@ -55,10 +56,11 @@ from ante.bot.lifecycle import (
     Tally,
     TimerKind,
     Transition,
+    is_deleting,
     step,
     step_deadline,
 )
-from ante.bot.supervisor import BotSupervisor
+from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor, in_supervisor
 from ante.core.account_id import AccountError
 from ante.eventbus.events import (
     AccountActivatedEvent,
@@ -1208,6 +1210,9 @@ class BotManager:
 
     def _is_registered(self, bot: Bot) -> bool:
         """삭제 중이 아니고 목록에 그대로 있는 봇인지 돌려준다."""
+        supervisor = self._supervisors.get(bot.bot_id) if self._supervised else None
+        if supervisor is not None and is_deleting(supervisor.state):
+            return False
         return bot not in self._deleting_bots and self._bots.get(bot.bot_id) is bot
 
     def _require_registered(self, bot: Bot) -> None:
@@ -2153,8 +2158,8 @@ class BotManager:
             db=self._db,
             stop_orders=self._stop_order_manager,
             tracker=self._order_tracker,
-            cancel_order=lambda record, wait: self._request_cancel(
-                record, "bot_stopped", wait=wait
+            cancel_order=lambda record, wait, stale: self._request_cancel(
+                record, "bot_stopped", lambda _: stale(), wait=wait
             ),
             treasury=self._treasury_manager,
             signal_keys=self._signal_key_manager,
@@ -2215,6 +2220,10 @@ class BotManager:
             )
         if code == SERVICE_UNAVAILABLE:
             return BotError(f"서비스가 종료 중입니다: {bot_id}")
+        if code == EDIT_DEADLINE:
+            return BotStateConflict(
+                f"편집이 기한 30초를 넘김 — 반영 여부 확인 필요: {bot_id}"
+            )
         if code is None:
             return BotStateConflict(
                 f"삭제가 끝나지 않은 봇입니다 — 다시 삭제하세요: {bot_id}"
@@ -2269,7 +2278,7 @@ class BotManager:
             return
         del self._supervisors[bot_id]
         self._retired.append(self._executors.pop(bot_id))
-        await supervisor.close()
+        await supervisor.close(BOT_NOT_FOUND)
 
     async def _edit_supervised(
         self, bot_id: str, fn: Callable[[str, Any], Awaitable[Any]], arg: Any
@@ -2298,6 +2307,8 @@ class BotManager:
     async def _assign_supervised(self, bot_id: str, strategy_id: str) -> None:
         """새 길의 전략 배정: 정지의 의도, 편집 구간, 사이에 의도가 없었으면 실행."""
         bot, supervisor = self._supervisor(bot_id)
+        if in_supervisor():
+            raise self._refused(bot, BOT_STATE_CONFLICT)
         strategy_cls = await self._prepare_strategy(
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
@@ -2391,22 +2402,22 @@ class BotManager:
                     account_id,
                     exc_info=failures[0],
                 )
-                await self._notify_cleanup_failure(account_id)
         finally:
             left = self._left_stops.pop(account_id, [])
             self._schedule_suspension_cleanup(account_id, left)
 
     def _leave_supervised(self, account_id: str, expired: list[StopOrder]) -> None:
         """만료한 스탑을 계좌마다 모은다(정리는 뒤의 태스크가 띄운다)."""
-        self._left_stops.setdefault(account_id, []).extend(expired)
+        if expired:
+            self._left_stops.setdefault(account_id, []).extend(expired)
 
     async def _on_account_activated_supervised(self, event: object) -> None:
-        """감독자마다 계좌 재개를 넣고 모은 스탑을 비운다(시작하지 않는다)."""
+        """감독자마다 계좌 재개를 넣는다(시작하지 않고 모은 스탑은 그대로 둔다)."""
         if not isinstance(event, AccountActivatedEvent):
             return
+        logger.info("계좌 활성화: account=%s", event.account_id)
         for supervisor in self._account_supervisors(event.account_id):
             supervisor.put(AccountResumed())
-        self._left_stops.pop(event.account_id, None)
 
     def _restart_count_supervised(self, bot_id: str) -> int:
         """새 길의 재시작 시도 횟수: 감독자의 상태의 셈."""
@@ -2475,7 +2486,9 @@ async def _within(
 
 
 async def _close_pair(supervisor: BotSupervisor | None, executor: BotEffects) -> None:
-    """감독자를 닫아 그 단계를 실행기에 넘긴 뒤 실행기를 닫는다."""
-    if supervisor is not None:
-        await supervisor.close()
-    await executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    """감독자를 닫아 그 단계를 실행기에 넘기며 실행기를 함께 닫는다."""
+    closing = executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
+    if supervisor is None:
+        await closing
+        return
+    await asyncio.gather(supervisor.close(), closing)
