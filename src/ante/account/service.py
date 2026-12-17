@@ -236,7 +236,7 @@ class AccountService:
         self._runtime_started = True
 
     def has_unpersisted_suspensions(self) -> bool:
-        """이 실행에서 DB에 기록되지 않은 계좌 정지가 남아 있는지 돌려준다."""
+        """기록이나 발행이 끝까지 가지 않은 계좌 정지가 남았는지 돌려준다."""
         return bool(self._unpersisted_suspensions)
 
     async def initialize(self) -> None:
@@ -640,13 +640,6 @@ class AccountService:
                 exc_info=True,
             )
             await self._eventbus.publish(
-                AccountSuspendedEvent(
-                    account_id=account_id,
-                    reason=reason,
-                    suspended_by=suspended_by,
-                )
-            )
-            await self._eventbus.publish(
                 NotificationEvent(
                     level="critical",
                     title="계좌 정지 기록 실패 (킬 스위치)",
@@ -660,6 +653,13 @@ class AccountService:
                     category="system",
                 )
             )
+            await self._eventbus.publish(
+                AccountSuspendedEvent(
+                    account_id=account_id,
+                    reason=reason,
+                    suspended_by=suspended_by,
+                )
+            )
             raise AccountSuspendNotPersistedError(
                 f"계좌 '{account_id}'의 정지는 적용됐지만 DB에 기록되지 않았습니다. "
                 "재시작하면 활성으로 돌아옵니다. 정지를 다시 보내면 기록을 다시 "
@@ -669,15 +669,31 @@ class AccountService:
             self._unpersisted_suspensions.add(account_id)
             raise
         self._unpersisted_suspensions.discard(account_id)
-        deleted_in_db = await self._is_deleted_in_db(account_id)
-
-        await self._eventbus.publish(
-            AccountSuspendedEvent(
-                account_id=account_id,
-                reason=reason,
-                suspended_by=suspended_by,
+        try:
+            deleted_in_db = await self._is_deleted_in_db(account_id)
+            if not deleted_in_db:
+                await self._eventbus.publish(
+                    NotificationEvent(
+                        level="critical",
+                        title="거래 상태 변경 (킬 스위치)",
+                        message=(
+                            f"계좌 `{account_id}` 정지(SUSPENDED)\n"
+                            f"사유: {reason}\n"
+                            f"실행: `{suspended_by}`"
+                        ),
+                        category="system",
+                    )
+                )
+            await self._eventbus.publish(
+                AccountSuspendedEvent(
+                    account_id=account_id,
+                    reason=reason,
+                    suspended_by=suspended_by,
+                )
             )
-        )
+        except asyncio.CancelledError:
+            self._unpersisted_suspensions.add(account_id)
+            raise
         if deleted_in_db:
             logger.warning(
                 "계좌 정지: DB에서 삭제된 계좌라 상태를 기록하지 않음: %s",
@@ -687,18 +703,6 @@ class AccountService:
                 f"계좌 '{account_id}'의 정지는 적용했지만 DB에서 삭제된 계좌라 "
                 "상태를 기록하지 않았습니다."
             )
-        await self._eventbus.publish(
-            NotificationEvent(
-                level="critical",
-                title="거래 상태 변경 (킬 스위치)",
-                message=(
-                    f"계좌 `{account_id}` 정지(SUSPENDED)\n"
-                    f"사유: {reason}\n"
-                    f"실행: `{suspended_by}`"
-                ),
-                category="system",
-            )
-        )
 
         logger.info(
             "계좌 정지: %s (사유: %s, 요청자: %s)",

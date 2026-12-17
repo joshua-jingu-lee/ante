@@ -49,7 +49,6 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     Rig,
     Swallow,
-    turn,
     until,
 )
 
@@ -184,41 +183,89 @@ async def arig(tmp_path: Path) -> AsyncIterator[AccountRig]:
     await asyncio.wait_for(db.close(), 5.0)
 
 
-async def test_kill_switch_alert_inside_a_run_is_cut_decide_before_switch(
-    arig: AccountRig,
-) -> None:
-    """지금의 동작: 미들웨어가 기다리는 동안 실행이 취소되면 킬 스위치 알림이 잘린다."""
-    gate = asyncio.Event()
-
-    async def record(event: object) -> None:
-        if isinstance(event, NotificationEvent) and event.title == KILL_TITLE:
-            await gate.wait()
-
-    arig.bus.use(record)
+def _kill_switch_rule(rig: AccountRig) -> list[str]:
+    """그 봇의 첫 주문 요청에서 계좌를 한 번 정지시킨다(정지가 돌아오면 적는다)."""
     halted: list[str] = []
 
     async def rule(event: OrderRequestEvent) -> None:
         if event.bot_id != BOT or halted:
             return
         halted.append(event.bot_id)
-        await arig.accounts.suspend(ACCT, "규칙", "rule-engine")
+        await rig.accounts.suspend(ACCT, "규칙", "rule-engine")
+        halted.append("returned")
 
-    arig.bus.subscribe(OrderRequestEvent, rule)
-    await arig.seed("ord-1")
-    bot = await make_bot(arig, Buyer)
-    await asyncio.wait_for(arig.manager.start_bot(BOT), 5)
-    await until(lambda: arig.cancel_seen != [])
-    assert bot._run.task is not None and bot._run.task.done()
-    gate.set()
-    await turn()
-    assert arig.cancel_seen == ["ord-1"]
-    assert arig.notes(KILL_TITLE) == []
-    account = await arig.accounts.get(ACCT)
+    rig.bus.subscribe(OrderRequestEvent, rule)
+    return halted
+
+
+async def _assert_suspended_and_recorded(rig: AccountRig) -> None:
+    account = await rig.accounts.get(ACCT)
     assert account.status is AccountStatus.SUSPENDED
-    row = await arig.db.fetch_one(
+    row = await rig.db.fetch_one(
         "SELECT status FROM accounts WHERE account_id = ?", (ACCT,)
     )
     assert row is not None and row["status"] == "suspended"
+    assert not rig.accounts.has_unpersisted_suspensions()
+
+
+async def test_kill_switch_alert_inside_a_run_is_sent(arig: AccountRig) -> None:
+    """실행 안의 규칙이 정지시키면 킬 스위치 알림이 정지 이벤트보다 먼저 나간다."""
+    gate = asyncio.Event()
+    waiting = asyncio.Event()
+
+    async def record(event: object) -> None:
+        if isinstance(event, NotificationEvent) and event.title == KILL_TITLE:
+            waiting.set()
+            await gate.wait()
+
+    arig.bus.use(record)
+    _kill_switch_rule(arig)
+    await arig.seed("ord-1")
+    bot = await make_bot(arig, Buyer)
+    try:
+        await asyncio.wait_for(arig.manager.start_bot(BOT), 5)
+        await until(waiting.is_set)
+        assert arig.bus.get_history(AccountSuspendedEvent) == []
+    finally:
+        gate.set()
+    await until(lambda: arig.cancel_seen != [])
+    await until(lambda: bot._run.task is not None and bot._run.task.done())
+    assert arig.cancel_seen == ["ord-1"]
+    assert len(arig.notes(KILL_TITLE)) == 1
+    await _assert_suspended_and_recorded(arig)
+
+
+async def test_kill_switch_inside_a_run_on_the_old_path_leaves_no_mark(
+    tmp_path: Path,
+) -> None:
+    """옛 길에서도 실행 안의 규칙의 정지는 알림, 이벤트의 차례로 끝나 표시가 없다."""
+    db = Database(str(tmp_path / "old.db"))
+    await db.connect()
+    made = AccountRig(db, tmp_path)
+    try:
+        accounts = AccountService(db, made.bus)
+        await accounts.initialize()
+        await accounts.create(_account(ACCT))
+        made.accounts = accounts
+        await made.setup(supervised=False, account_service=accounts)
+        halted = _kill_switch_rule(made)
+        await made.seed("ord-1")
+        await made.create(Buyer)
+        await asyncio.wait_for(made.manager.start_bot(BOT), 5)
+        await until(lambda: made.cancel_seen != [] and "returned" in halted)
+        kinds = [
+            type(e)
+            for e in reversed(made.bus.get_history(limit=1000))
+            if isinstance(e, AccountSuspendedEvent)
+            or (isinstance(e, NotificationEvent) and e.title == KILL_TITLE)
+        ]
+        assert kinds == [NotificationEvent, AccountSuspendedEvent]
+        assert made.cancel_seen == ["ord-1"]
+        await _assert_suspended_and_recorded(made)
+    finally:
+        await made.shut()
+        await made.stops.stop()
+        await asyncio.wait_for(db.close(), 5.0)
 
 
 async def test_1_start_while_account_suspended_is_refused(rig: Rig) -> None:

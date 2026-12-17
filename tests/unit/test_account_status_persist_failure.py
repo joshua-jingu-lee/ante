@@ -2,13 +2,15 @@
 
 ``activate``·``delete``는 실패하면(취소 포함) 캐시의 ``status``·``updated_at``을
 호출 전 값으로 되돌리고 같은 예외를 다시 올린다. ``suspend``는 실패해도
-정지를 유지하고 정지 이벤트와 실패 알림을 낸 뒤 오류를 올리며, 다시 보낸
-정지가 DB 쓰기를 다시 시도한다 (#2858).
+정지를 유지하고 실패 알림과 정지 이벤트를 차례로 낸 뒤 오류를 올리며, 다시 보낸
+정지가 DB 쓰기를 다시 시도한다 (#2858). 발행 도중 작업 취소로 끊긴 정지는 다시
+보낸 정지가 같은 알림과 이벤트를 낸다 (#3652).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -322,8 +324,8 @@ async def test_suspend_write_failure_keeps_suspended_stops_bots_and_raises(
     assert account.status == AccountStatus.SUSPENDED
     assert (await _db_status(db, "main"))[0] == AccountStatus.ACTIVE
     assert service.has_unpersisted_suspensions() is True
-    assert [type(e) for e in published] == [AccountSuspendedEvent, NotificationEvent]
-    event, notice = published
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    notice, event = published
     assert (event.account_id, event.reason, event.suspended_by) == (
         "main",
         "킬 스위치",
@@ -346,8 +348,8 @@ async def test_resuspend_retries_write_and_then_reports_already_suspended(
     assert account.status == AccountStatus.SUSPENDED
     assert (await _db_status(db, "main"))[0] == AccountStatus.SUSPENDED
     assert service.has_unpersisted_suspensions() is False
-    assert [type(e) for e in published] == [AccountSuspendedEvent, NotificationEvent]
-    assert published[1].message == (
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    assert published[0].message == (
         "계좌 `main` 정지(SUSPENDED)\n사유: 킬 스위치\n실행: `admin`"
     )
     with pytest.raises(AccountAlreadySuspendedError):
@@ -370,12 +372,12 @@ async def test_resuspend_failing_again_raises_again(
     assert (await _db_status(db, "main"))[0] == AccountStatus.ACTIVE
     assert service.has_unpersisted_suspensions() is True
     assert [type(e) for e in published] == [
-        AccountSuspendedEvent,
         NotificationEvent,
         AccountSuspendedEvent,
         NotificationEvent,
+        AccountSuspendedEvent,
     ]
-    assert [e.message for e in published[1::2]] == [_FAILURE_NOTICE] * 2
+    assert [e.message for e in published[0::2]] == [_FAILURE_NOTICE] * 2
 
 
 def _cancel_status_update(monkeypatch, service: AccountService) -> None:
@@ -453,7 +455,163 @@ async def test_overlapping_suspend_while_first_write_is_in_flight_is_already_sus
     await first
     assert (await _db_status(db, "main"))[0] == AccountStatus.SUSPENDED
     assert service.has_unpersisted_suspensions() is False
-    assert [type(e) for e in published] == [AccountSuspendedEvent, NotificationEvent]
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+
+
+class _Hold:
+    """고른 종류의 첫 발행을 미들웨어에서 멈춰 세운다(테스트가 풀거나 취소한다)."""
+
+    def __init__(self, eventbus: EventBus, kind: type) -> None:
+        self.kind = kind
+        self.held = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.armed = True
+        eventbus.use(self._hold)
+
+    async def _hold(self, event: Any) -> None:
+        if self.armed and isinstance(event, self.kind):
+            self.armed = False
+            self.held.set()
+            await self.gate.wait()
+
+
+async def _cut_while_publishing(eventbus: EventBus, kind: type, call: Any) -> None:
+    hold = _Hold(eventbus, kind)
+    task = asyncio.ensure_future(call)
+    try:
+        await asyncio.wait_for(hold.held.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        hold.gate.set()
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+_PUBLISHED_BEFORE_CUT = {
+    NotificationEvent: [],
+    AccountSuspendedEvent: [NotificationEvent],
+}
+
+
+@pytest.mark.asyncio
+async def test_first_suspend_publishes_the_alert_before_the_event(service, published):
+    await service.create(_make_account())
+
+    await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    assert published[0].title == "거래 상태 변경 (킬 스위치)"
+    assert service.has_unpersisted_suspensions() is False
+
+
+@pytest.mark.asyncio
+async def test_alert_handler_error_still_publishes_the_event(
+    service, eventbus, published
+):
+    await service.create(_make_account())
+
+    async def broken(event: Any) -> None:
+        raise RuntimeError("알림 구독자 오류")
+
+    eventbus.subscribe(NotificationEvent, broken)
+
+    await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    assert service.has_unpersisted_suspensions() is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut_at", [NotificationEvent, AccountSuspendedEvent])
+@pytest.mark.parametrize("resend", ["suspend", "suspend_all"])
+async def test_suspend_cut_while_publishing_is_completed_by_the_next_suspend(
+    service, db, eventbus, published, cut_at, resend
+):
+    await service.create(_make_account())
+    account = service._accounts["main"]
+
+    await _cut_while_publishing(
+        eventbus,
+        cut_at,
+        service.suspend("main", reason="킬 스위치", suspended_by="admin"),
+    )
+
+    assert account.status == AccountStatus.SUSPENDED
+    assert (await _db_status(db, "main"))[0] == AccountStatus.SUSPENDED
+    assert service.has_unpersisted_suspensions() is True
+    assert [type(e) for e in published] == _PUBLISHED_BEFORE_CUT[cut_at]
+    published.clear()
+
+    if resend == "suspend":
+        await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+    else:
+        results = await service.suspend_all(reason="킬 스위치", suspended_by="admin")
+        assert results == [
+            {
+                "account_id": "main",
+                "previous_status": "suspended",
+                "status": "suspended",
+                "changed": False,
+            }
+        ]
+
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    assert published[0].message == (
+        "계좌 `main` 정지(SUSPENDED)\n사유: 킬 스위치\n실행: `admin`"
+    )
+    assert service.has_unpersisted_suspensions() is False
+    with pytest.raises(AccountAlreadySuspendedError):
+        await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_at", [NotificationEvent, AccountSuspendedEvent])
+async def test_overlapping_suspend_while_publishing_is_still_refused(
+    service, db, eventbus, published, held_at
+):
+    await service.create(_make_account())
+    hold = _Hold(eventbus, held_at)
+    first = asyncio.ensure_future(
+        service.suspend("main", reason="킬 스위치", suspended_by="admin")
+    )
+    try:
+        await asyncio.wait_for(hold.held.wait(), timeout=5)
+        assert service.has_unpersisted_suspensions() is False
+        with pytest.raises(AccountAlreadySuspendedError):
+            await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+    finally:
+        hold.gate.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    assert [type(e) for e in published] == [NotificationEvent, AccountSuspendedEvent]
+    assert service.has_unpersisted_suspensions() is False
+    assert (await _db_status(db, "main"))[0] == AccountStatus.SUSPENDED
+
+
+@pytest.mark.asyncio
+async def test_activate_clears_the_mark_of_a_suspend_cut_while_publishing(
+    service, db, eventbus, published
+):
+    await service.create(_make_account())
+    await _cut_while_publishing(
+        eventbus,
+        AccountSuspendedEvent,
+        service.suspend("main", reason="킬 스위치", suspended_by="admin"),
+    )
+    assert service.has_unpersisted_suspensions() is True
+
+    await service.activate("main", activated_by="admin")
+
+    assert service._accounts["main"].status == AccountStatus.ACTIVE
+    assert (await _db_status(db, "main"))[0] == AccountStatus.ACTIVE
+    assert service.has_unpersisted_suspensions() is False
+    await service.suspend("main", reason="킬 스위치", suspended_by="admin")
+    with pytest.raises(AccountAlreadySuspendedError):
+        await service.suspend("main", reason="킬 스위치", suspended_by="admin")
 
 
 @pytest.mark.asyncio
