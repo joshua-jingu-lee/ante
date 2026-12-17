@@ -140,6 +140,45 @@ async def test_suspend_of_account_deleted_after_read_keeps_deleted(
     assert not world.server.has_unpersisted_suspensions()
 
 
+async def test_deleted_account_suspend_cut_while_publishing_ends_deleted_on_resend(
+    world: _World,
+) -> None:
+    await world.delete_from_command_side("acc-b")
+    await world.assert_overlapped("acc-b")
+    held = asyncio.Event()
+    gate = asyncio.Event()
+    publish = world.bus.publish
+
+    async def holding(event: object) -> None:
+        if isinstance(event, AccountSuspendedEvent) and not held.is_set():
+            held.set()
+            await gate.wait()
+        await publish(event)
+
+    world.bus.publish = holding  # type: ignore[method-assign]
+    task = asyncio.ensure_future(world.server.suspend("acc-b", REASON, ACTOR))
+    try:
+        await asyncio.wait_for(held.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        gate.set()
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+    assert world.bus.events == []
+    assert world.server.has_unpersisted_suspensions()
+
+    with pytest.raises(AccountDeletedException):
+        await world.server.suspend("acc-b", REASON, ACTOR)
+
+    assert world.bus.summary() == [("suspended", "acc-b", REASON)]
+    assert await _db_status(world.cmd_db, "acc-b") == "deleted"
+    assert not world.server.has_unpersisted_suspensions()
+
+
 async def test_activate_of_account_deleted_after_read_keeps_deleted(
     world: _World,
 ) -> None:
@@ -360,8 +399,8 @@ async def test_plain_paths_without_overlap_are_unchanged(world: _World) -> None:
     ]
     assert out[2:5] == ["active", "active", "active"]
     events = out[5]
-    assert events[0] == ("suspended", "acc-a", REASON)
-    assert events[1] == flow[0]
+    assert events[0] == flow[0]
+    assert events[1] == ("suspended", "acc-a", REASON)
     assert events[2] == ("activated", "acc-a", ACTOR)
     assert events[3] == (
         "notify",
@@ -394,12 +433,12 @@ async def test_suspend_when_status_read_fails_follows_plain_path(
 
     assert failed == ["acc-a"]
     assert world.bus.summary() == [
-        ("suspended", "acc-a", REASON),
         (
             "notify",
             "거래 상태 변경 (킬 스위치)",
             f"계좌 `acc-a` 정지(SUSPENDED)\n사유: {REASON}\n실행: `{ACTOR}`",
         ),
+        ("suspended", "acc-a", REASON),
     ]
     memory = world.server.get_sync("acc-a")
     assert memory is not None
