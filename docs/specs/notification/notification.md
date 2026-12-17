@@ -120,8 +120,9 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 |--------|----------|------|----------|
 | 거래 상태 변경 (킬 스위치) | account (AccountService) | CRITICAL | system |
 | 포지션 불일치 | broker (Reconciler) | CRITICAL | broker |
-| 봇 에러 | bot (BotManager) | ERROR | bot |
-| 봇 재시작 한도 소진 | bot (BotManager) | ERROR | bot |
+| 봇 에러 | bot (감독자의 실행기) | ERROR | bot |
+| 봇 재시작 한도 소진 | bot (감독자의 실행기) | ERROR | bot |
+| 봇 감독자 결함 — 닫힌 채 멈춤 (한 번의 정리에 실패가 있으면 제목은 「봇 감독자 결함 — 정리 실패, 직접 확인 필요」) | bot (감독자의 실행기) | ERROR | bot |
 | 주문 취소 실패 | trade (TradeRecorder) | ERROR | trade |
 | 주문 접수 여부 미상 (매수·매도 주문의 접수 여부를 알 수 없는 실패 — 응답 없음·결과를 판정하지 못한 응답, 제출 도중의 취소) | gateway (APIGateway) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
@@ -136,8 +137,9 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 결재 처리 완료 | approval (ApprovalService) | INFO | approval |
 | 전략 채택 (REGISTERED→ADOPTED) | approval (executor) | INFO | strategy |
 | 전략 폐기 (→ARCHIVED) | approval (executor) | INFO | strategy |
-| 봇 시작 | bot (BotManager) | INFO | bot |
-| 봇 중지 | bot (BotManager) | INFO | bot |
+| 봇 정리 미완 — 직접 확인 필요 | bot (감독자의 실행기) | WARNING | bot |
+| 봇 시작 | bot (감독자의 실행기) | INFO | bot |
+| 봇 중지 | bot (감독자의 실행기) | INFO | bot |
 | 일일 성과 요약 | trade (스케줄 트리거) | INFO | trade |
 | 시스템 시작 | core (main) | INFO | system |
 | 시스템 종료 | core (main) | INFO | system |

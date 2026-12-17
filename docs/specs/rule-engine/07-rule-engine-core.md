@@ -55,7 +55,7 @@ RuleEngine은 `OrderRequestEvent` 처리 시 active-order readiness gate(계층 
 - **fail-closed**: registry 미주입 / 조회 예외도 `not_ready`로 취급해 차단한다. 멀티계좌 중 1개만 ready면 그 계좌만 통과한다.
 - **stop order 재진입**: `_trigger_order` → 변환 `OrderRequestEvent`도 계층1을 통과하므로 트리거 시점 readiness로 재평가된다(별도 처리 불요).
 
-**청산 SELL 비대칭 정책 ([must_fix D], R4 확정, normative)**: 봇 삭제 시 `_liquidate_positions`(시장가 매도)도 계층1을 통과한다(운영의 봇 삭제는 청산을 받지 않으므로 지금 이 길에 닿는 호출자는 없다). broker `not_ready` 시 청산 SELL은 **거부**한다 — 체결 추적이 불가하면 #2395와 동일 위험이므로 SELL을 면제하지 않는다. 단 반드시 다음을 보장한다.
+**청산 SELL 비대칭 정책 ([must_fix D], R4 확정, normative)**: 봇 삭제 시 `_liquidate_positions`(시장가 매도)도 계층1을 통과한다. broker `not_ready` 시 청산 SELL은 **거부**한다 — 체결 추적이 불가하면 #2395와 동일 위험이므로 SELL을 면제하지 않는다. 단 반드시 다음을 보장한다.
 
 1. terminal update(계층별 `OrderRejectedEvent` 등) 발행.
 2. 운영자 alert: `NotificationEvent(level=error, category=system, "청산 차단: account not_ready — 수동 청산 필요")`.

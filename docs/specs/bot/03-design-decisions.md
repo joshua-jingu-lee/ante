@@ -82,7 +82,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - 이로써 전략 코드가 EventBus에 의존하지 않음
 
 3. **OrderAction → EventBus 이벤트 변환 (`_publish_actions`)**
-   - `_run_loop()`에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 「스텝당 시그널 수 상한」). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
+   - 실행 루프에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 「스텝당 시그널 수 상한」). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
    - `action == "cancel"` → `OrderCancelEvent`, `action == "modify"` → `OrderModifyEvent`로 변환하여 발행
    - **modify v1=price-only (#2391)**: Bot은 `OrderModifyEvent`를 발행만 하며(`action.quantity or 0.0`로 수량을 접음 — `0.0`=price-only 미지정), broker-level 정정 v1은 `open` 주문의 가격 정정(수량 불변)을 지원한다. 룰/Gateway fail-closed 통과 시 `OrderModifyExecutedEvent` → Bot이 `on_order_update` status=`modified`로 전략에 통보한다. 고급 케이스(수량변경 등)는 fail-closed 거부되므로 그 경우 `cancel` 후 재주문으로 대체한다(후속 #2393).
 
@@ -334,7 +334,7 @@ Bot이 ExternalSignalEvent를 수신하면:
 
 각 Bot은 별도 `asyncio.Task`로 실행되므로, 한 봇에서 예외가 발생해도 다른 봇에 영향을 주지 않는다.
 
-- `_run_loop()` 내부에서 예외 발생 시 해당 봇만 `ERROR` 상태로 전환. 단, `Exception`이 닿을 때 봇이 정지 중(STOPPING)이거나 정지가 끝났으면(STOPPED·DELETED), 또는 옛 세대의 루프면 상태를 바꾸지 않고 이벤트도 내지 않으며 경고 로그만 남긴다(「봇 상태 머신」, 「정지 뒤의 주문」)
+- 실행 루프 안에서 예외가 나면 해당 봇만 실행의 실패로 끝나 「봇 자동 재시작 정책」을 따른다(재시작 대기면 `ERROR`). 단, `Exception`이 닿을 때 봇이 정지 중(STOPPING)이거나 정지가 끝났으면(STOPPED·DELETED), 또는 옛 세대의 루프면 상태를 바꾸지 않고 이벤트도 내지 않으며 경고 로그만 남긴다(「봇 상태 머신」, 「정지 뒤의 주문」)
 - `BotErrorEvent`를 발행하여 알림 트리거
 - 다른 봇의 Task는 독립적으로 계속 실행
 - `CancelledError`는 재발생시켜 정상 중지 흐름(`stop()`) 유지

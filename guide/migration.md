@@ -364,8 +364,8 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 칸 | 전 | 뒤 |
 |----|----|----|
 | `bot stop`의 JSON | `data.bot` | `data.bot`에 더해 `data.cleanup`(`cancelled`, `failed`, `lookup_failed`, `incomplete`) |
-| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 모두 0 |
-| 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`은 모두 0 |
+| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
+| 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`의 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
 | 결재의 봇 정지가 이미 멈춘 봇을 만남 | 성공(충돌을 삼킴) | 성공(멱등). 감독자가 닫힌 봇이면 실행 실패 |
 | 텔레그램 `/stop` — 생성됨·중지됨 | 「이미 중지된 봇입니다」 | 확인 없이 「상태: 이미 중지됨」 |
 | 텔레그램 `/stop` — 에러(재시작 대기)·중지 중 | 「이미 중지된 봇입니다」 | 확인 뒤 정지, 머리의 「상태:」에 이전 상태 |
