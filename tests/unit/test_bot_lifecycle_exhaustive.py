@@ -1099,3 +1099,15 @@ def test_stop_reason_table(row: str) -> None:
     fields, expected = _STOP_REASON_ROWS[row]
     state = replace(_RAN, **fields)  # type: ignore[arg-type]
     assert lifecycle.stop_reason(state) is expected
+
+
+@pytest.mark.parametrize(
+    ("never_ran", "expected"), [(False, Reason.SERVER_RESTART), (True, None)]
+)
+def test_stop_reason_after_the_restore_of_a_running_bot(
+    never_ran: bool, expected: Reason | None
+) -> None:
+    """``restore`` 가 실행을 바라던 봇에 쓰는 ``server_restart`` 의 답을 고정한다."""
+    state, _ = restore(Saved(Desired.RUN, Reason.COMMAND, never_ran=never_ran))
+    assert state.reason is Reason.SERVER_RESTART
+    assert lifecycle.stop_reason(state) is expected

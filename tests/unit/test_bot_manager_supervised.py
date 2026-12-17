@@ -1693,6 +1693,57 @@ async def test_edit_under_an_outer_timeout_raises_the_timeout(rig: Rig) -> None:
     await until(lambda: rig.sup()._editing is None)
 
 
+def _prepared(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """전략 배정의 준비를 레지스트리 없이 ``Idle`` 로 끝낸다."""
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return Idle
+
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+
+
+async def test_assign_edit_cancelled_inside_is_a_state_conflict(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """배정의 편집이 안에서 취소로 끝나면 충돌이고, 정지를 거친 봇은 멈춘 채 남는다."""
+    bot = await rig.create()
+    await rig.start()
+    _prepared(rig, monkeypatch)
+
+    async def cancelled(config: BotConfig) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(rig.manager, "_save_bot_config", cancelled)
+    with pytest.raises(BotStateConflict, match="편집이 중단됨 — 반영 여부 확인 필요"):
+        await asyncio.wait_for(rig.manager.assign_strategy(BOT, "s-next"), 5)
+    await asyncio.wait_for(rig.sup().join(), 5)
+    assert rig.sup().state.stage is Stage.IDLE
+    assert rig.sup().state.desired is Desired.STOP
+    assert rig.sup().state.reason is Reason.COMMAND
+    assert bot.status is BotStatus.STOPPED
+    assert bot.config.strategy_id == f"s-{BOT}"
+    assert bot.get_info()["stop_reason"] == "command"
+    assert bot._run.number == 1
+
+
+async def test_assign_cancelled_by_the_caller_stays_cancelled(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await rig.create()
+    _prepared(rig, monkeypatch)
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    try:
+        assigning = asyncio.ensure_future(rig.manager.assign_strategy(BOT, "s-next"))
+        await until(lambda: rig.gated.saving != [])
+        assigning.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await assigning
+    finally:
+        gate.set()
+    await until(lambda: not rig.sup().blocking and rig.sup()._editing is None)
+
+
 def test_edit_deadline_message_moves_with_the_constant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

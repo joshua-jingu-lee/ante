@@ -2325,14 +2325,23 @@ class BotManager:
             finally:
                 _supervised_edit.reset(token)
 
+        await self._edit_in(bot, supervisor, edit)
+
+    async def _edit_in(
+        self,
+        bot: Bot,
+        supervisor: BotSupervisor,
+        fn: Callable[[], Awaitable[None]],
+    ) -> None:
+        """감독자의 편집: 거부는 예외로, 호출자가 아닌 쪽의 취소는 상태 충돌로."""
         try:
-            code = await supervisor.edit(edit)
+            code = await supervisor.edit(fn)
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None and task.cancelling():
                 raise
             raise BotStateConflict(
-                f"편집이 중단됨 — 반영 여부 확인 필요: {bot_id}"
+                f"편집이 중단됨 — 반영 여부 확인 필요: {bot.bot_id}"
             ) from None
         if code is not None:
             raise self._refused(bot, code)
@@ -2359,11 +2368,11 @@ class BotManager:
             self._answered(
                 bot, await supervisor.ask(Desired.STOP, IntentReason.COMMAND)
             )
-        code = await supervisor.edit(
-            lambda: self._rebind_and_save(bot, strategy_id, strategy_cls)
+        await self._edit_in(
+            bot,
+            supervisor,
+            lambda: self._rebind_and_save(bot, strategy_id, strategy_cls),
         )
-        if code is not None:
-            raise self._refused(bot, code)
         restart = was_running and supervisor.handled == mark + 1
         try:
             if restart:
