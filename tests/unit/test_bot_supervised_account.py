@@ -29,6 +29,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderCancelEvent,
     OrderRequestEvent,
+    StopOrderExpiredEvent,
 )
 from ante.gateway.stop_order import StopOrder
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
@@ -42,6 +43,7 @@ from tests.unit.test_bot_manager_supervised import (
     RUN_TIMEOUT,
     Buyer,
     Calls,
+    Failing,
     FailOnce,
     FakeDataProvider,
     FakeOrderView,
@@ -49,6 +51,7 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     Rig,
     Swallow,
+    seed_in,
     until,
 )
 
@@ -743,3 +746,216 @@ async def test_table_account_suspension_in_restart_wait_stops_via_stopping(
     assert rig.sup().state.reason is Reason.ACCOUNT_SUSPENDED
     assert rig.clock.live(COOLDOWN) == 0
     assert bot._run.number == 1
+
+
+# ── #3662: 옛 길의 테스트로만 잡히던 손실 통제의 칸 — 계좌 정지의 정리 ──
+
+SWEEP_FAILED_LOG = f"계좌 정지 — 주문 정리 실패: account={ACCT}"
+
+
+def spy_rounds(manager: BotManager) -> list[asyncio.Task[Any]]:
+    """정리의 회차마다 그 회차를 돈 태스크를 적는다."""
+    rounds: list[asyncio.Task[Any]] = []
+    real = manager._sweep_round
+
+    async def counted(account_id: str, expired: list[StopOrder]) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        rounds.append(task)
+        await real(account_id, expired)
+
+    manager._sweep_round = counted  # type: ignore[method-assign]
+    return rounds
+
+
+def break_sweep(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, hold: asyncio.Event | None = None
+) -> list[str]:
+    """계좌의 정리를 예외로 끝낸다(``hold`` 가 있으면 첫 회차를 그것에 붙잡는다)."""
+    entered: list[str] = []
+
+    async def broken(account_id: str, expired: tuple[StopOrder, ...]) -> Any:
+        entered.append(account_id)
+        if hold is not None and len(entered) == 1:
+            await hold.wait()
+        raise RuntimeError("정리의 가짜 결함")
+
+    monkeypatch.setattr(rig.manager, "_sweep_account", broken)
+    return entered
+
+
+async def test_sweep_failure_sends_one_critical_alert_and_logs(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """칸 12: 정리의 예외는 critical 알림 하나와 예외 로그로 끝난다(태스크는 조용히)."""
+    caplog.set_level(logging.ERROR, logger="ante.bot.manager")
+    rounds = spy_rounds(rig.manager)
+    break_sweep(rig, monkeypatch)
+    await _publish(rig, _suspended())
+    await until(lambda: rounds != [] and rounds[0].done())
+    assert not rounds[0].cancelled() and rounds[0].exception() is None
+    [note] = rig.notes(FAILURE_TITLE)
+    assert note.level == "critical"
+    assert rig.notes(SWEEP_TITLE) == []
+    [record] = [r for r in caplog.records if r.getMessage() == SWEEP_FAILED_LOG]
+    assert record.exc_info is not None
+    assert rig.manager._suspension_cleanups == {}
+
+
+async def test_failed_critical_alert_publish_is_only_logged(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """칸 12: critical 알림의 발행 실패는 로그만 남긴다(정리 태스크는 조용히)."""
+    caplog.set_level(logging.ERROR, logger="ante.bot.manager")
+    rounds = spy_rounds(rig.manager)
+    break_sweep(rig, monkeypatch)
+    publish = rig.bus.publish
+
+    async def refusing(event: Any) -> Any:
+        if isinstance(event, NotificationEvent) and event.title == FAILURE_TITLE:
+            raise RuntimeError("발행의 가짜 결함")
+        return await publish(event)
+
+    monkeypatch.setattr(rig.bus, "publish", refusing)
+    await _publish(rig, _suspended())
+    await until(lambda: rounds != [] and rounds[0].done())
+    assert not rounds[0].cancelled() and rounds[0].exception() is None
+    assert rig.notes(FAILURE_TITLE) == []
+    assert f"계좌 정지 — 정리 실패 알림 발행 실패: {ACCT}" in caplog.messages
+    assert rig.manager._suspension_cleanups == {}
+
+
+async def test_overlapping_suspensions_rerun_the_sweep_once_in_the_same_task(
+    rig: Rig,
+) -> None:
+    """칸 13: 정리 중에 온 정지 둘은 같은 태스크에서 정리를 한 번만 더 돌린다."""
+    rounds = spy_rounds(rig.manager)
+    await make_bot(rig)
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    try:
+        await _publish(rig, _suspended())
+        await until(lambda: rig.cancel_seen == ["ord-1"])
+        await _publish(rig, _suspended())
+        await _publish(rig, _suspended())
+        await until(
+            lambda: (
+                rig.manager._settling == set() and ACCT in rig.manager._suspension_rerun
+            )
+        )
+        assert len(rounds) == 1
+    finally:
+        rig.cancel_gate.set()
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert len(rounds) == 2 and rounds[0] is rounds[1]
+    assert rig.manager._suspension_rerun == {}
+    assert rig.cancel_seen == ["ord-1"]
+    assert len(rig.notes(SWEEP_TITLE)) == 1
+
+
+@pytest.mark.parametrize("booked", [0, 1])
+async def test_failed_rounds_run_only_what_suspensions_booked(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, booked: int
+) -> None:
+    """칸 13: 실패한 회차 뒤에도 정리는 그 사이의 정지가 예약한 만큼만 더 돈다."""
+    rounds = spy_rounds(rig.manager)
+    hold = asyncio.Event()
+    entered = break_sweep(rig, monkeypatch, hold)
+    try:
+        await _publish(rig, _suspended())
+        await until(lambda: entered != [])
+        for _ in range(booked):
+            await _publish(rig, _suspended())
+        await until(lambda: rig.manager._settling == set())
+        assert (ACCT in rig.manager._suspension_rerun) is bool(booked)
+    finally:
+        hold.set()
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert len(rounds) == 1 + booked and len(set(rounds)) == 1
+    assert len(rig.notes(FAILURE_TITLE)) == 1 + booked
+    assert rig.manager._suspension_rerun == {}
+
+
+async def test_restart_during_the_sweep_recheck_skips_the_order(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """칸 15: 정리의 재확인 중 재개와 시작이 끼면 그 주문은 건너뛴다(결정 D5)."""
+    bot = await make_bot(rig)
+    await rig.seed("ord-1")
+    hold = asyncio.Event()
+    held: list[str] = []
+    get = rig.tracker.get
+
+    async def slow(order_id: str) -> Any:
+        if order_id == "ord-1" and not held:
+            task = asyncio.current_task()
+            held.append(task.get_name() if task is not None else "")
+            await hold.wait()
+        return await get(order_id)
+
+    monkeypatch.setattr(rig.tracker, "get", slow)
+    try:
+        await _publish(rig, _suspended())
+        await until(lambda: held != [])
+        assert held == [f"suspension-cleanup-{ACCT}"]
+        await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+        await until(lambda: not rig.sup().state.account_suspended)
+        await rig.start()
+        await until(lambda: bot.status is BotStatus.RUNNING)
+    finally:
+        hold.set()
+    await until(lambda: rig.manager._suspension_cleanups == {})
+    assert rig.cancel_seen == []
+    assert rig.of(OrderCancelEvent) == []
+    [note] = rig.notes(SWEEP_TITLE)
+    assert SKIPPED_LINE in note.message.split("\n")
+
+
+async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
+    arig: AccountRig,
+) -> None:
+    """칸 19: 그 계좌의 봇 모두와 주인 없는 주문만 정리한다(다른 계좌는 그대로)."""
+    await make_bot(arig, bot_id="bot-run")
+    await arig.start("bot-run")
+    await make_bot(arig, bot_id="bot-stp")
+    await arig.start("bot-stp")
+    await asyncio.wait_for(arig.manager.stop_bot("bot-stp"), 5)
+    await make_bot(arig, bot_id="bot-new")
+    await make_bot(arig, Failing, "bot-err")
+    await make_bot(arig, Failing, "bot-far", ACCT2)
+    for bot_id in ("bot-err", "bot-far"):
+        await asyncio.wait_for(arig.manager.start_bot(bot_id), 5)
+    await until(lambda: arig.clock.live(COOLDOWN) == 2)
+    stops = []
+    for bot_id in ("bot-run", "bot-stp", "bot-new", "bot-err"):
+        await arig.seed(f"ord-{bot_id}", bot_id=bot_id)
+        stops.append(await arig.register_stop(bot_id))
+    await arig.seed("ord-ghost", bot_id="ghost")
+    await seed_in(arig, "ord-far", "bot-far", ACCT2)
+    far_stop = await arig.stops.register(
+        order_id="req-bot-far",
+        bot_id="bot-far",
+        strategy_id="s-bot-far",
+        symbol="005930",
+        side="sell",
+        quantity=5.0,
+        order_type="stop",
+        stop_price=9_000.0,
+        account_id=ACCT2,
+    )
+    await _publish(arig, _suspended())
+    await until(lambda: arig.notes(SWEEP_TITLE) != [])
+    await until(lambda: arig.manager._suspension_cleanups == {})
+    assert sorted(arig.cancel_seen) == sorted(
+        ["ord-bot-run", "ord-bot-stp", "ord-bot-new", "ord-bot-err", "ord-ghost"]
+    )
+    expired = arig.of(StopOrderExpiredEvent)
+    assert sorted(e.stop_order_id for e in expired) == sorted(stops)
+    assert {e.reason for e in expired} == {"account_suspended"}
+    assert [r.order_id for r in await arig.tracker.get_open_orders(ACCT2)] == [
+        "ord-far"
+    ]
+    assert [o.stop_order_id for o in arig.stops.active_orders] == [far_stop]
+    assert arig.sup("bot-far").state.stage is Stage.RESTART_WAIT
+    assert arig.manager.get_bot("bot-far").status is BotStatus.ERROR
+    assert len(arig.notes(SWEEP_TITLE)) == 1
