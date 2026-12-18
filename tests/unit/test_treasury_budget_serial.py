@@ -525,3 +525,74 @@ async def test_old_path_deleting_bot_reads_as_deleting(old: Rig) -> None:
         await asyncio.wait_for(deleting, 5)
     assert old.treasury.get_budget(BOT) is None
     assert old.treasury.unallocated == pytest.approx(BALANCE)
+
+
+# ── update_budget 의 이른 끝: 변경 0, 미할당 부족 ──
+
+
+async def _budget_change(rig: BudgetRig, how: str) -> None:
+    """``how`` 의 입구로 예산을 바꾼다(목표는 지금 할당액이거나 미할당 초과)."""
+    budget = rig.treasury.get_budget(BOT)
+    current = budget.allocated if budget else 0.0
+    entry, size = how.split("_")
+    target = current if size == "same" else rig.treasury.unallocated + current + 1
+    if entry == "update":
+        await asyncio.wait_for(rig.treasury.update_budget(BOT, target), 5)
+    else:
+        params = {"bot_id": BOT, "account_id": ACCT, "amount": int(target)}
+        await rig.exec("budget_change", **params)
+
+
+CHANGES = ["update_same", "update_over", "approval_same", "approval_over"]
+
+
+@pytest.mark.parametrize("how", CHANGES)
+async def test_budget_change_of_a_deleting_bot_is_refused_before_any_early_end(
+    rig: BudgetRig, how: str
+) -> None:
+    gate, deleting = await _held_before_refund(rig)
+    try:
+        unallocated = rig.treasury.unallocated
+        with pytest.raises(BotNotStoppedError, match=REFUSAL) as refused:
+            await _budget_change(rig, how)
+        assert refused.value.code == "TREASURY_BOT_NOT_STOPPED"
+        budget = rig.treasury.get_budget(BOT)
+        assert budget is not None and budget.allocated == pytest.approx(BUDGET)
+        assert rig.treasury.unallocated == pytest.approx(unallocated)
+    finally:
+        gate.set()
+        await asyncio.wait_for(deleting, 5)
+    assert rig.treasury.get_budget(BOT) is None
+    assert rig.treasury.unallocated == pytest.approx(BALANCE)
+
+
+@pytest.mark.parametrize("how", CHANGES)
+async def test_budget_change_of_a_stalled_delete_is_refused_before_any_early_end(
+    rig: BudgetRig, how: str
+) -> None:
+    gate, deleting = await _held_at_save(rig)
+    try:
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        reply = await asyncio.wait_for(deleting, 5)
+        assert rig.code(reply) == "BOT_STATE_CONFLICT"
+        assert rig.sup().state.stage is Stage.DELETE_STALLED
+        with pytest.raises(BotNotStoppedError, match=REFUSAL) as refused:
+            await _budget_change(rig, how)
+        assert refused.value.code == "TREASURY_BOT_NOT_STOPPED"
+        assert rig.treasury.get_budget(BOT) is None
+        assert rig.treasury.unallocated == pytest.approx(BALANCE)
+    finally:
+        gate.set()
+        await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+    assert await _row(rig.db, BOT) is None
+
+
+async def test_zero_change_update_of_a_resting_bot_still_succeeds(
+    rig: BudgetRig,
+) -> None:
+    await rig.create()
+    await rig.treasury.allocate(BOT, BUDGET)
+    await asyncio.wait_for(rig.treasury.update_budget(BOT, BUDGET), 5)
+    budget = rig.treasury.get_budget(BOT)
+    assert budget is not None and budget.allocated == pytest.approx(BUDGET)
+    assert rig.treasury.unallocated == pytest.approx(BALANCE - BUDGET)
