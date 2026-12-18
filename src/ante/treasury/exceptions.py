@@ -17,8 +17,9 @@ class BotNotStoppedError(TreasuryError):
     """봇이 중지 상태가 아니어서 예산 변경 불가.
 
     클래스 레벨 ``code`` 속성은 안정
-    코드 ``TREASURY_BOT_NOT_STOPPED`` 다 — running 상태 봇의 예산 변경
-    거부는 운영 상태 머신 위반 (taxonomy ``state_conflict``).
+    코드 ``TREASURY_BOT_NOT_STOPPED`` 다 — running 상태 봇과 삭제 중이거나
+    삭제가 멈춘 봇의 예산 변경 거부는 운영 상태 머신 위반 (taxonomy
+    ``state_conflict``).
     """
 
     code = "TREASURY_BOT_NOT_STOPPED"

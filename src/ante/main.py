@@ -7,6 +7,7 @@ import os
 import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,6 +23,7 @@ from ante.core import Database, clock
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
 from ante.ipc.server import socket_answers
+from ante.treasury.treasury import BOT_DELETING_STATUS
 
 logger = logging.getLogger(__name__)
 
@@ -668,14 +670,19 @@ async def _init_trading(s: Services) -> None:
     await s.bot_manager.initialize()
 
     for treasury in s.treasury_manager.list_all():
-
-        def _get_bot_status(bot_id: str, _treasury: Any = treasury) -> str:
-            bot = s.bot_manager.get_bot(bot_id)
-            return bot.status if bot else ""
-
-        treasury.set_bot_status_checker(_get_bot_status)
+        treasury.set_bot_status_checker(partial(_treasury_bot_status, s.bot_manager))
 
     logger.info("BotManager 초기화 완료")
+
+
+def _treasury_bot_status(bot_manager: Any, bot_id: str) -> str:
+    """Treasury의 상태 확인 콜백: 삭제 중이면 그 표지, 아니면 표시 상태나 빈 문자열."""
+    bot = bot_manager.get_bot(bot_id)
+    if bot is None:
+        return ""
+    if bot_manager.is_bot_deleting(bot_id):
+        return BOT_DELETING_STATUS
+    return str(bot.status)
 
 
 def _connect_failure_reason(exc: BaseException, default: str) -> str:
