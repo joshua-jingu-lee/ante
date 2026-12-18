@@ -59,15 +59,20 @@ def parked_on_lock(task: asyncio.Task[Any]) -> bool:
     return False
 
 
+class StoreDownError(Exception):
+    """붙잡은 트랜잭션이 낸 가짜 저장소 오류."""
+
+
 class HeldTransaction:
     """``db.transaction`` 의 첫 진입을 실제 트랜잭션 앞의 관문에서 붙잡는다."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, fail: bool = False) -> None:
         self.db = db
         self.original = db.transaction
         self.entered = asyncio.Event()
         self.gate = asyncio.Event()
         self.used = False
+        self.fail = fail
         db.transaction = self._transaction  # type: ignore[method-assign]
 
     @asynccontextmanager
@@ -76,6 +81,8 @@ class HeldTransaction:
             self.used = True
             self.entered.set()
             await self.gate.wait()
+            if self.fail:
+                raise StoreDownError("저장소 오류")
         async with self.original() as conn:
             yield conn
 
@@ -155,6 +162,29 @@ async def test_g_two_releases_of_one_bot_credit_the_budget_once(
     assert treasury.unallocated == pytest.approx(BALANCE)
     assert treasury.get_budget("bot-a") is None
     assert await _row(db, "bot-a") is None
+
+
+async def test_g_release_waiting_behind_a_failed_release_takes_the_restored_budget(
+    db: Database, treasury: Treasury
+) -> None:
+    held = HeldTransaction(db, fail=True)
+    tasks: list[asyncio.Task[Any]] = []
+    try:
+        tasks.append(asyncio.ensure_future(treasury.release_budget("bot-a")))
+        await until(held.entered.is_set)
+        tasks.append(asyncio.ensure_future(treasury.release_budget("bot-a")))
+        await settled(tasks[1])
+        held.gate.set()
+        with pytest.raises(StoreDownError):
+            await asyncio.wait_for(tasks[0], 5)
+        assert await asyncio.wait_for(tasks[1], 5) == BUDGET
+    finally:
+        held.restore()
+        for task in tasks:
+            await _cancel(task)
+    assert treasury.get_budget("bot-a") is None
+    assert await _row(db, "bot-a") is None
+    assert treasury.unallocated == pytest.approx(BALANCE)
 
 
 async def test_i1_allocate_during_a_held_release_keeps_memory_db_and_pool_in_step(
