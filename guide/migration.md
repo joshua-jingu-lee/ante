@@ -391,10 +391,16 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 ---
 
+## 거래 시간 규칙의 설정에 저장된 형식 밖의 값
+
+업그레이드 전에 거래 시간 규칙(`trading_hours`)의 설정을 확인하세요. 설정 검사가 형식 밖의 값을 거부합니다. 그런 값이 저장돼 있으면 업그레이드 뒤 그 계좌의 주문이 막히고 알림이 나갑니다. 계좌 규칙이면 `rule update trading_hours`로, 전략 규칙이면 `rule_change` 결재 한 번으로 그 항목을 다시 저장하면 풀립니다. 형식 밖의 값을 저장하는 `rule update`는 이제 실패합니다(종료 코드 1).
+
+---
+
 ## ✅ 바뀌지 않은 것
 
 - **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경), [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에 적은 것을 빼고 그대로입니다.
-- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 성공과 실패가 바뀐 칸(이미 멈춘 봇의 `bot stop`, 에러인 봇의 `bot update` 등)을 빼고 이 문서의 명령 모두 그대로입니다.
+- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 성공과 실패가 바뀐 칸(이미 멈춘 봇의 `bot stop`, 에러인 봇의 `bot update` 등)과 [거래 시간 규칙의 설정에 저장된 형식 밖의 값](#거래-시간-규칙의-설정에-저장된-형식-밖의-값)을 빼고 이 문서의 명령 모두 그대로입니다.
 - **전부터 봉투였던 명령의 JSON** — 다음 명령은 전부터 `{"status": "ok", "message", "data"}`를 냈고 그대로입니다.
   - `account activate`·`create`·`delete`·`repair-timezone`·`suspend`
   - `approval approve`·`cancel`·`cancel-invalid`·`reject`·`reopen`·`request`·`review`
