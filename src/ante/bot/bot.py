@@ -446,13 +446,22 @@ class Bot:
             )
 
     def _supervised_open(self, run: BotRun) -> bool:
-        """감독되는 실행이 지금의 것이고 그 관문이 열려 있다."""
-        return self._run is run and not run.orders_closed
+        """감독되는 실행이 지금의 것이고 그 관문이 열려 있고 막힘이 없다."""
+        if self._run is not run or run.orders_closed:
+            return False
+        return self._blocked is None or not self._blocked()
 
     async def _step_event(
-        self, result: str, message: str, signal_count: int, duration_ms: int
-    ) -> None:
-        """스텝 결과의 이벤트 하나를 낸다."""
+        self,
+        run: BotRun,
+        result: str,
+        message: str,
+        signal_count: int,
+        duration_ms: int,
+    ) -> bool:
+        """실행이 열려 있으면 스텝 결과의 이벤트를 내고, 낸 뒤에도 열려 있으면 참."""
+        if not self._supervised_open(run):
+            return False
         await self._eventbus.publish(
             BotStepCompletedEvent(
                 bot_id=self.bot_id,
@@ -463,6 +472,7 @@ class Bot:
                 duration_ms=duration_ms,
             )
         )
+        return self._supervised_open(run)
 
     def _supervised_limit(self, run: BotRun, kind: RunEnd, message: str) -> bool:
         """연속 실패가 한도에 닿았으면 실행의 끝을 적고 참."""
@@ -493,7 +503,7 @@ class Bot:
             self.error_message = str(e)
             logger.exception("봇 오류: %s", self.bot_id)
             took = int((clock.monotonic() - started[-1]) * 1000) if started else 0
-            await self._step_event("error", str(e), 0, took)
+            await self._step_event(run, "error", str(e), 0, took)
             raise
 
     async def _supervised_step(self, run: BotRun, started: list[float]) -> bool:
@@ -523,17 +533,16 @@ class Bot:
     async def _supervised_timeout(self, run: BotRun, step_start: float) -> bool:
         """스텝 시간 초과 하나를 센다. 실행을 이어 가면 참."""
         limit = self._max_consecutive_failures
-        run.consecutive_failures += 1
-        count = f"({run.consecutive_failures}/{limit})"
-        logger.warning(
-            "on_step 타임아웃: %s (%d/%d)",
-            self.bot_id,
-            run.consecutive_failures,
-            limit,
-        )
+        failures = run.consecutive_failures + 1
+        count = f"({failures}/{limit})"
+        logger.warning("on_step 타임아웃: %s (%d/%d)", self.bot_id, failures, limit)
         took = int((clock.monotonic() - step_start) * 1000)
-        await self._step_event("timeout", f"on_step timeout {count}", 0, took)
-        if run.consecutive_failures >= limit:
+        if not await self._step_event(
+            run, "timeout", f"on_step timeout {count}", 0, took
+        ):
+            return False
+        run.consecutive_failures = failures
+        if failures >= limit:
             logger.error("연속 타임아웃 한도 초과 — 봇 ERROR 전이: %s", self.bot_id)
         return not self._supervised_limit(
             run, RunEnd.TIMEOUT_LIMIT, f"연속 타임아웃 한도 초과 {count}"
@@ -551,13 +560,12 @@ class Bot:
                 "Signal count exceeded: "
                 f"{len(signals)} > {self.config.max_signals_per_step}"
             )
-            run.consecutive_failures += 1
             logger.warning(
                 "Signal 수 초과: %s (%d > %d, 연속 %d/%d)",
                 self.bot_id,
                 len(signals),
                 self.config.max_signals_per_step,
-                run.consecutive_failures,
+                run.consecutive_failures + 1,
                 self._max_consecutive_failures,
             )
             pending = self._ctx._drain_actions()
@@ -567,15 +575,20 @@ class Bot:
                     "Signal 수 초과 — 정정 액션 %d건 버림: %s", dropped, self.bot_id
                 )
             await self._publish_actions([a for a in pending if a.action == "cancel"])
-            await self._step_event("signal_overflow", message, len(signals), took)
+            if not await self._step_event(
+                run, "signal_overflow", message, len(signals), took
+            ):
+                return False
+            run.consecutive_failures += 1
             return not self._supervised_limit(run, RunEnd.SIGNAL_LIMIT, message)
         run.consecutive_failures = 0
         await self._publish_signals(signals, run=run)
-        if self._run is not run:
+        if not self._supervised_open(run):
             return False
         await self._publish_actions(self._ctx._drain_actions())
-        await self._step_event("success", f"signals={len(signals)}", len(signals), took)
-        return not run.orders_closed
+        return await self._step_event(
+            run, "success", f"signals={len(signals)}", len(signals), took
+        )
 
     async def on_order_filled(self, event: object) -> None:
         """체결 통보(`OrderFilledEvent`, 자기 bot_id만)를 전략에 전달.
@@ -800,12 +813,19 @@ class Bot:
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
-            if run is None and self._blocked is not None and self._blocked():
-                logger.warning(
-                    "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
-                    self.bot_id,
-                    len(signals) - index,
-                )
+            if self._blocked is not None and self._blocked():
+                if run is None:
+                    logger.warning(
+                        "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                        self.bot_id,
+                        len(signals) - index,
+                    )
+                else:
+                    logger.warning(
+                        "주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                        self.bot_id,
+                        len(signals) - index,
+                    )
                 return
             if run is not None and (self._run.orders_closed or self._run is not run):
                 logger.warning(
