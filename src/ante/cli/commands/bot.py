@@ -76,7 +76,7 @@ async def _create_services(
         eventbus = EventBus()
         account_service = AccountService(db=db, eventbus=eventbus)
         await account_service.initialize()
-        manager = BotManager(eventbus=eventbus, db=db)
+        manager = BotManager(eventbus=eventbus, db=db, supervised=True)
         await manager.initialize()
         yield db, eventbus, manager, account_service
 
@@ -134,7 +134,7 @@ def bot_list(ctx: click.Context, account_id: str | None) -> CommandResult:
                     "SELECT bot_id, name, strategy_id, account_id, status, created_at"
                     " FROM bots WHERE status != 'deleted'"
                 )
-            return [dict(r) for r in rows]
+            return [{**dict(r), "stop_reason": None} for r in rows]
 
     async def _run_list() -> list[dict[str, Any]]:
         from ante.cli.commands.ipc_helpers import ipc_send

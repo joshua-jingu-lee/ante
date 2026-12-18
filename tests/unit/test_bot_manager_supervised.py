@@ -1,6 +1,6 @@
 """관리자의 새 길(``BotManager(supervised=True)``)의 사례 (#3592).
 
-운영은 이 길을 켜지 않는다(구조 테스트). 새 길의 관리자는 봇마다 감독자 하나와 실제
+운영은 이 길을 켠다(구조 테스트, #3654). 새 길의 관리자는 봇마다 감독자 하나와 실제
 실행기 하나를 두고, 명령을 감독자의 의도로 넣는다. 결정의 칸(①–⑩, D1–D4, D6)마다
 실제 ``EventBus``, SQLite DB, ``OrderTracker``, ``StopOrderManager``, Treasury 위에서
 본다. 시간은 관리자에 주입한 가짜 시계뿐이다(감독자의 타이머와 실행기의 기다림).
@@ -112,15 +112,16 @@ def _manager_calls() -> list[tuple[str, int, ast.Call]]:
     return found
 
 
-def test_supervised_not_wired_in_production() -> None:
+def test_supervised_wired_in_production() -> None:
+    """운영의 관리자를 만드는 두 자리가 새 길을 켠다(#3654)."""
     calls = _manager_calls()
-    assert calls, "운영의 BotManager 생성 자리를 찾지 못했다"
-    wired = [
-        (path, line)
-        for path, line, call in calls
-        if any(k.arg in ("supervised", None) for k in call.keywords)
-    ]
-    assert wired == []
+    sites = sorted({path for path, _, _ in calls})
+    assert sites == ["cli/commands/bot.py", "main.py"]
+    for path, line, call in calls:
+        given = [k for k in call.keywords if k.arg == "supervised"]
+        assert len(given) == 1, f"{path}:{line} 가 supervised 를 넘기지 않는다"
+        assert ast.literal_eval(given[0].value) is True, f"{path}:{line}"
+        assert all(k.arg is not None for k in call.keywords), f"{path}:{line}"
 
 
 class FakeDataProvider(DataProvider):

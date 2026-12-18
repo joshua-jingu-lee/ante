@@ -757,7 +757,7 @@ class TelegramCommandReceiver:
         return target if isinstance(target, str) else None
 
     def _stop_target(self, args: list[str]) -> Bot | str:
-        """중지할 실행 중인 봇, 아니면 회신 문구."""
+        """중지할 봇(실행 중·에러·중지 중), 아니면 회신 문구."""
         from ante.bot.config import BotStatus
 
         if not self._bot_manager:
@@ -771,7 +771,10 @@ class TelegramCommandReceiver:
         if not bot:
             return f"봇을 찾을 수 없습니다: {bot_id}"
 
-        if bot.status != BotStatus.RUNNING:
+        if bot.status in (BotStatus.CREATED, BotStatus.STOPPED):
+            name = bot.config.name or bot_id
+            return f"ℹ️ *봇 중지*\n\n봇: {name} ({bot_id})\n상태: 이미 중지됨"
+        if bot.status not in (BotStatus.RUNNING, BotStatus.ERROR, BotStatus.STOPPING):
             return f"이미 중지된 봇입니다: {bot_id}"
 
         return bot
@@ -786,11 +789,12 @@ class TelegramCommandReceiver:
         bot_id = args[0]
 
         positions = bot._ctx.get_positions()
+        before = self._STATUS_KO.get(bot.status, bot.status)
 
         cleanup = await self._bot_manager.stop_bot(bot_id, suppress_notification=True)
 
         bot_name = bot.config.name or bot_id
-        header = f"ℹ️ *봇 중지*\n\n봇: {bot_name} ({bot_id})\n상태: 실행 중 → 중지됨"
+        header = f"ℹ️ *봇 중지*\n\n봇: {bot_name} ({bot_id})\n상태: {before} → 중지됨"
         lines = [header]
         if cleanup is not None:
             lines.extend(["", *cleanup.summary_lines()])

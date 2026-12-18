@@ -68,6 +68,7 @@ from ante.rule.config_update import (
 from ante.strategy.exceptions import StrategyNotFoundError
 
 if TYPE_CHECKING:
+    from ante.bot.manager import StopCleanup
     from ante.core.registry import ServiceRegistry
 
 CommandHandler = Callable[["ServiceRegistry", Any, str], Awaitable[dict[str, Any]]]
@@ -315,15 +316,23 @@ async def _handle_bot_create(
     }
 
 
+def _cleanup_payload(cleanup: StopCleanup | None) -> dict[str, Any]:
+    """정지·삭제의 정리 결과의 IPC 꼴(정리가 없었으면 모두 0)."""
+    from ante.bot.manager import StopCleanup
+
+    return (cleanup or StopCleanup()).payload()
+
+
 async def _handle_bot_remove(
     svc: ServiceRegistry, request: BotRemoveRequest, actor: str
 ) -> dict[str, Any]:
     """봇 제거 IPC handler."""
     bot_id = request.bot_id
-    await svc.bot_manager.remove_bot(bot_id)
+    cleanup = await svc.bot_manager.remove_bot(bot_id)
     return {
         "bot_id": bot_id,
         "removed": True,
+        "cleanup": _cleanup_payload(cleanup),
         "_audit_detail": {
             "resource": f"bot:{bot_id}",
             "detail": "",
@@ -408,7 +417,7 @@ async def _handle_bot_stop(
         raise BotNotFoundError(bot_id)
 
     try:
-        await svc.bot_manager.stop_bot(bot_id)
+        cleanup = await svc.bot_manager.stop_bot(bot_id)
     except BotNotFoundError:
         raise
     except BotError as e:
@@ -416,6 +425,7 @@ async def _handle_bot_stop(
 
     return {
         "bot": bot.get_info(),
+        "cleanup": _cleanup_payload(cleanup),
         "_audit_detail": {
             "resource": f"bot:{bot_id}",
             "detail": "",
@@ -461,6 +471,7 @@ _BOT_LIST_KEYS = (
     "account_id",
     "status",
     "created_at",
+    "stop_reason",
 )
 
 

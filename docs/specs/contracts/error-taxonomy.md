@@ -181,6 +181,13 @@ CLI error 봉투로, text 모드에서 `Error: <code>: <message>`로 끝난다. 
 - 새 domain exception은 에러 레지스트리에 등록한다(생성 문서가 그 행을 만든다).
   본 SSOT는 모든 exception을 enumerate하지 않는다.
 
+## 봇 수명주기 명령의 코드
+
+봇의 시작·정지·삭제는 멱등한 의도다 — 이미 그 상태이거나 그리로 가는 중이면 성공이다(이미 멈춘 봇의 정지 포함). 남는 거부는 다음 기존 코드이고 새 코드는 없다.
+
+- `BOT_NOT_FOUND`(`not_found`): 없는 봇, 삭제 중이거나 삭제가 멈춘 봇의 시작과 정지.
+- `BOT_STATE_CONFLICT`(`state_conflict`): 정지 중에 기다리던 시작을 뒤의 정지가 덮음, 서버 종료 중에 봇 관리자까지 닿은 시작, 쉬지 않는 봇(실행 중·정지 중·재시작 대기)의 설정 수정, 편집의 기한 초과와 중단, 저장이 멈춘 삭제.
+
 ## `signal.connect` 스트리밍 신규 코드 분류 (normative)
 
 [#2334 `ante signal connect` daemon-위임 스트리밍 아키텍처](https://github.com/joshua-jingu-lee/ante/issues/2334)

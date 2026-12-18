@@ -5,7 +5,7 @@
 고정 자료를 다시 뽑지 않는다. 의존성은 모두 가짜이고 DB는 임시 디렉터리에 있다.
 판정으로 바뀐 칸은 고정 자료를 그대로 두고 ``approval_params_overrides.json``의
 새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575·#3579의 술어들
-(``tests.unit.approval_params_changes``, #3593·#3658 포함)가 고른 칸이고 수는
+(``tests.unit.approval_params_changes``, #3593·#3658·#3654 포함)가 고른 칸이고 수는
 리터럴로 잠근다.
 """
 
@@ -32,6 +32,7 @@ _ACCOUNT_CHANGED = set(changes.account_changed_cells())
 _STRATEGY_CHANGED = set(changes.strategy_changed_cells())
 _BOT_CREATE_CHANGED = set(changes.bot_create_changed_cells())
 _STOP_REASON_CHANGED = set(changes.stop_reason_changed_cells())
+_RESUME_CHECK_CHANGED = set(changes.resume_check_changed_cells())
 _OVERRIDDEN = (
     _FIRST_SLICE
     | _BOT_CHANGED
@@ -39,6 +40,7 @@ _OVERRIDDEN = (
     | _STRATEGY_CHANGED
     | _BOT_CREATE_CHANGED
     | _STOP_REASON_CHANGED
+    | _RESUME_CHECK_CHANGED
 )
 _APPROVAL_REASON = ["IntentReason", "<IntentReason.APPROVAL: 'approval'>"]
 _FORMAT_TAIL = "는 문자열이어야 합니다"
@@ -66,7 +68,8 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert len(_STRATEGY_CHANGED) == 80
     assert len(_BOT_CREATE_CHANGED) == 71
     assert len(_STOP_REASON_CHANGED) == 24
-    assert len(overrides) == 414
+    assert len(_RESUME_CHECK_CHANGED) == 3
+    assert len(overrides) == 417
     assert all(set(entry) == {"reason", "record"} for entry in overrides.values())
     assert all(entry["reason"] for entry in overrides.values())
     assert {overrides[name]["reason"] for name in _BOT_CHANGED} == {changes.REASON}
@@ -82,6 +85,24 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert {overrides[name]["reason"] for name in _STOP_REASON_CHANGED} == {
         changes.STOP_REASON
     }
+    assert {overrides[name]["reason"] for name in _RESUME_CHECK_CHANGED} == {
+        changes.RESUME_CHECK_REASON
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_RESUME_CHECK_CHANGED))
+def test_resume_check_records_pass_the_check_that_failed_on_the_state(
+    name: str, _baseline: dict[str, dict[str, Any]]
+) -> None:
+    """#3654: 상태로 실패하던 재개의 사전 검증이 지나가고, 부른 것은 봇의 조회뿐이다."""
+    overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
+    record = overrides[name]["record"]
+    before = _baseline[name]
+    assert before["outcome"] == "error"
+    assert before["message"] == "봇이 running 상태 (stopped/error 필요)"
+    assert record["outcome"] == "ok"
+    assert record["calls"] == before["calls"]
+    assert record["allocations"] == before["allocations"]
 
 
 def _stops_the_bot(record: dict[str, Any]) -> bool:

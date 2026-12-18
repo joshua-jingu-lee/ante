@@ -663,6 +663,7 @@ async def _init_trading(s: Services) -> None:
         signal_key_manager=signal_key_manager,
         signal_channel_registry=s.signal_channel_registry,
         order_tracker=s.order_tracker,
+        supervised=True,
     )
     await s.bot_manager.initialize()
 

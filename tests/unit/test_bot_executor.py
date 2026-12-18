@@ -988,6 +988,46 @@ async def test_cancel_orders_count_the_skipped_order_as_no_failure(rig: Rig) -> 
     assert rig.notes("봇 정리 미완 — 직접 확인 필요") == []
 
 
+async def test_cleanup_alert_line_counts_the_skipped_order(rig: Rig) -> None:
+    """#3654: 정리 미완 알림의 줄은 건너뛴 주문이 있을 때만 그 수를 덧붙인다."""
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    await rig.seed("ord-2")
+
+    async def outcome(
+        record: OrderTrackerRecord, wait: bool, stale: Callable[[], bool]
+    ) -> str:
+        return "skipped" if record.order_id == "ord-1" else "failed"
+
+    rig.executor._ports = dataclasses.replace(rig.executor._ports, cancel_order=outcome)
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    assert reply is not None and reply.tally == Tally(failed=1, skipped=1)
+    (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        "미체결 주문 취소: 0건 (실패 1건, 조회 실패 0건, 미완 0건, 건너뜀 1건)"
+    )
+
+
+async def test_cleanup_alert_line_without_skips_has_no_skip_count(rig: Rig) -> None:
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+
+    async def failing(
+        record: OrderTrackerRecord, wait: bool, stale: Callable[[], bool]
+    ) -> str:
+        return "failed"
+
+    rig.executor._ports = dataclasses.replace(rig.executor._ports, cancel_order=failing)
+    await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
+    assert note.message == (
+        f"봇 `{BOT}`\n미체결 주문 취소: 0건 (실패 1건, 조회 실패 0건, 미완 0건)"
+    )
+
+
 async def test_d3_idle_stop_reply_carries_no_earlier_cleanup(rig: Rig) -> None:
     rig.build()
     await rig.running()

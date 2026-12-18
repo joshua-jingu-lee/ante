@@ -114,6 +114,11 @@ _LOG_ROWS: list[dict[str, Any]] = [
     },
 ]
 
+_CLEANUP = {"cancelled": 1, "failed": 0, "lookup_failed": False, "incomplete": 0}
+_LISTED = [
+    {**_BOT_ROWS[0], "stop_reason": "command"},
+    {**_BOT_ROWS[1], "stop_reason": None},
+]
 _NOT_RUNNING = IPCServerNotRunningError("not running")
 _NO_IPC = frozenset({"remove_cold_path", "logs_empty", "logs_rows"})
 
@@ -162,8 +167,8 @@ def _ipc_result(branch: str) -> Any:
         return _NOT_RUNNING
     results: dict[str, Any] = {
         "list_empty_ipc": {"bots": []},
-        "list_rows_ipc": {"bots": _BOT_ROWS},
-        "list_account_ipc": {"bots": _BOT_ROWS[:1]},
+        "list_rows_ipc": {"bots": _LISTED},
+        "list_account_ipc": {"bots": _LISTED[:1]},
         "info_ipc": {"bot": _BOT_DETAIL},
         "create_account": {
             "bot_id": "bot-9",
@@ -179,7 +184,7 @@ def _ipc_result(branch: str) -> Any:
             "account_id": "acc-solo",
             "status": "created",
         },
-        "remove_ipc": {"removed": True, "bot_id": "bot-1"},
+        "remove_ipc": {"removed": True, "bot_id": "bot-1", "cleanup": _CLEANUP},
         "signal_key_ipc": {"bot_id": "bot-1", "signal_key": "sk-ipc-abc"},
         "signal_key_rotate": {
             "bot_id": "bot-1",
@@ -194,7 +199,10 @@ def _ipc_result(branch: str) -> Any:
             "bot": {"bot_id": "bot-1", "name": "새 이름", "status": "stopped"},
         },
         "start": {"bot": {"bot_id": "bot-1", "status": "running", "name": "테스트 봇"}},
-        "stop": {"bot": {"bot_id": "bot-1", "status": "stopped", "name": "테스트 봇"}},
+        "stop": {
+            "bot": {"bot_id": "bot-1", "status": "stopped", "name": "테스트 봇"},
+            "cleanup": _CLEANUP,
+        },
         "status_full": {"bot": _STATUS_FULL},
         "status_min": {"bot": _STATUS_MIN},
     }
@@ -353,7 +361,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-1",\n'
         '        "account_id": "acc-1",\n'
         '        "status": "stopped",\n'
-        '        "created_at": "2026-01-01T00:00:00"\n'
+        '        "created_at": "2026-01-01T00:00:00",\n'
+        '        "stop_reason": "command"\n'
         "      },\n"
         "      {\n"
         '        "bot_id": "bot-2",\n'
@@ -361,7 +370,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-2",\n'
         '        "account_id": "acc-2",\n'
         '        "status": "running",\n'
-        '        "created_at": "2026-01-02T00:00:00"\n'
+        '        "created_at": "2026-01-02T00:00:00",\n'
+        '        "stop_reason": null\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -389,7 +399,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-1",\n'
         '        "account_id": "acc-1",\n'
         '        "status": "stopped",\n'
-        '        "created_at": "2026-01-01T00:00:00"\n'
+        '        "created_at": "2026-01-01T00:00:00",\n'
+        '        "stop_reason": null\n'
         "      },\n"
         "      {\n"
         '        "bot_id": "bot-2",\n'
@@ -397,7 +408,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-2",\n'
         '        "account_id": "acc-2",\n'
         '        "status": "running",\n'
-        '        "created_at": "2026-01-02T00:00:00"\n'
+        '        "created_at": "2026-01-02T00:00:00",\n'
+        '        "stop_reason": null\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -423,7 +435,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-1",\n'
         '        "account_id": "acc-1",\n'
         '        "status": "stopped",\n'
-        '        "created_at": "2026-01-01T00:00:00"\n'
+        '        "created_at": "2026-01-01T00:00:00",\n'
+        '        "stop_reason": "command"\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -449,7 +462,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "strategy_id": "strat-1",\n'
         '        "account_id": "acc-1",\n'
         '        "status": "stopped",\n'
-        '        "created_at": "2026-01-01T00:00:00"\n'
+        '        "created_at": "2026-01-01T00:00:00",\n'
+        '        "stop_reason": null\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -556,7 +570,13 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "message": "봇 삭제 완료: bot-1",\n'
         '  "data": {\n'
         '    "removed": true,\n'
-        '    "bot_id": "bot-1"\n'
+        '    "bot_id": "bot-1",\n'
+        '    "cleanup": {\n'
+        '      "cancelled": 1,\n'
+        '      "failed": 0,\n'
+        '      "lookup_failed": false,\n'
+        '      "incomplete": 0\n'
+        "    }\n"
         "  }\n"
         "}\n"
     ),
@@ -770,6 +790,12 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '      "bot_id": "bot-1",\n'
         '      "status": "stopped",\n'
         '      "name": "테스트 봇"\n'
+        "    },\n"
+        '    "cleanup": {\n'
+        '      "cancelled": 1,\n'
+        '      "failed": 0,\n'
+        '      "lookup_failed": false,\n'
+        '      "incomplete": 0\n'
         "    }\n"
         "  }\n"
         "}\n"

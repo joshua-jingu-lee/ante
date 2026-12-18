@@ -716,28 +716,80 @@ async def test_ipc_service_registry_carries_the_static_config_loaded_by_main(
 
 
 async def test_ipc_signal_connect_channel_is_closed_by_bot_manager(
-    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
+    assemble: AssembleFn,
 ) -> None:
     """IPC signal.connect 로 연 채널은 main 이 보관한 레지스트리에 있고, 같은 봇의
-    두 번째 connect 는 거부되며, BotManager 가 봇 중지 이벤트에서 그 채널을 닫는다."""
-    asm = await assemble([])
+    두 번째 connect 는 거부되며, 봇의 실제 정지(감독자의 효과)가 그 채널을 닫는다."""
+    asm = await assemble([], before_gateway=_seed_signal_bot_row)
     s = asm.s
-    _running_signal_bot(asm, monkeypatch)
+    key = await s.bot_manager.rotate_signal_key("bot-1")
+    await asyncio.wait_for(s.bot_manager.start_bot("bot-1"), 10)
 
-    response = await _signal_connect(asm)
+    response = await _signal_connect(asm, key)
     assert response["status"] == "ok", response
     session_id = response["result"]["session_id"]
     handle = s.signal_channel_registry.get("bot-1", session_id)
     assert handle is not None
     assert handle.closed is False
-    second = await _signal_connect(asm)
+    second = await _signal_connect(asm, key)
     assert second["status"] == "error"
     assert second["error"]["code"] == "BOT_SIGNAL_CHANNEL_BUSY"
 
-    await s.eventbus.publish(BotStoppedEvent(account_id="test", bot_id="bot-1"))
+    await asyncio.wait_for(s.bot_manager.stop_bot("bot-1"), 10)
 
     assert handle.closed is True
     assert handle.close_reason == "bot_stopped"
+
+
+async def test_account_suspension_has_one_subscriber_that_does_not_wait(
+    assemble: AssembleFn,
+) -> None:
+    """#3654: 조립 뒤 계좌 정지 이벤트의 구독자는 봇 관리자 하나이고, 계좌의 정지는
+    봇의 정지를 기다리지 않고 돌아온다(가라앉기는 관리자의 뒤의 태스크가 기다린다)."""
+    from ante.eventbus.events import AccountSuspendedEvent
+
+    asm = await assemble([], before_gateway=_seed_signal_bot_row)
+    s = asm.s
+    handlers = [h for _, h in s.eventbus.get_handlers(AccountSuspendedEvent)]
+    assert handlers == [s.bot_manager._on_account_suspended_supervised]
+    await asyncio.wait_for(s.bot_manager.start_bot("bot-1"), 10)
+
+    await asyncio.wait_for(
+        s.account_service.suspend("test", reason="점검", suspended_by="test"), 10
+    )
+
+    [settle] = list(s.bot_manager._settling)
+    assert not settle.done()
+    await asyncio.wait_for(settle, 10)
+    bot = s.bot_manager.get_bot("bot-1")
+    assert bot is not None and bot.status.value == "stopped"
+    assert bot.get_info()["stop_reason"] == "account_suspended"
+
+
+async def test_assembled_stop_reclaims_the_reservations_once(
+    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3654: 조립 뒤 봇 정지의 예약 회수는 정지의 단계 한 번이다(봇 정지 이벤트의
+    구독자에 Treasury 와 봇 관리자가 없다)."""
+    asm = await assemble([], before_gateway=_seed_signal_bot_row)
+    s = asm.s
+    owners = {
+        type(getattr(h, "__self__", h)).__name__
+        for _, h in s.eventbus.get_handlers(BotStoppedEvent)
+    }
+    assert owners & {"Treasury", "BotManager"} == set()
+    treasury = s.treasury_manager.get("test")
+    calls: list[str] = []
+    real = treasury.reclaim_bot_reservations
+
+    async def counted(bot_id: str) -> Any:
+        calls.append(bot_id)
+        return await real(bot_id)
+
+    monkeypatch.setattr(treasury, "reclaim_bot_reservations", counted)
+    await asyncio.wait_for(s.bot_manager.start_bot("bot-1"), 10)
+    await asyncio.wait_for(s.bot_manager.stop_bot("bot-1"), 10)
+    assert calls == ["bot-1"]
 
 
 async def test_shutdown_sweeps_signal_channel_opened_over_ipc(
@@ -780,12 +832,12 @@ def _running_signal_bot(asm: _Assembly, monkeypatch: pytest.MonkeyPatch) -> None
     )
 
 
-async def _signal_connect(asm: _Assembly) -> dict[str, Any]:
+async def _signal_connect(asm: _Assembly, key: str = "signal-key") -> dict[str, Any]:
     response: dict[str, Any] = await asm.s.ipc_server._dispatch(
         {
             "id": "c1",
             "command": "signal.connect",
-            "args": {"key": "signal-key"},
+            "args": {"key": key},
             "actor": "agent",
         }
     )
@@ -927,6 +979,36 @@ class Restored(Strategy):
     async def on_step(self, context):
         return []
 """
+
+
+_SIGNAL_SOURCE = _RESTORE_SOURCE.replace(
+    'exchange="TEST"', 'exchange="TEST", accepts_external_signals=True'
+)
+
+
+async def _seed_signal_bot_row(asm: _Assembly) -> None:
+    """외부 시그널을 받는 전략의 봇 행 ``bot-1`` 하나(기동이 생성됨으로 복원한다)."""
+    from ante.strategy import StrategyMeta
+    from ante.strategy.registry import StrategyRegistry
+
+    source = asm.config_dir / "signal.py"
+    source.write_text(_SIGNAL_SOURCE, encoding="utf-8")
+    registry = StrategyRegistry(asm.s.db)
+    await registry.initialize()
+    record = await registry.register(
+        source,
+        StrategyMeta(
+            name="restored",
+            version="1.0.0",
+            description="x",
+            accepts_external_signals=True,
+        ),
+    )
+    await asm.s.db.execute(
+        "INSERT INTO bots (bot_id, name, strategy_id, account_id, config_json,"
+        " status) VALUES ('bot-1', 'bot-1', ?, 'test', '{}', 'created')",
+        (record.strategy_id,),
+    )
 
 
 async def _seed_bot_row(asm: _Assembly) -> None:

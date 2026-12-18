@@ -120,8 +120,9 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 |--------|----------|------|----------|
 | 거래 상태 변경 (킬 스위치) | account (AccountService) | CRITICAL | system |
 | 포지션 불일치 | broker (Reconciler) | CRITICAL | broker |
-| 봇 에러 | bot (BotManager) | ERROR | bot |
-| 봇 재시작 한도 소진 | bot (BotManager) | ERROR | bot |
+| 봇 에러 | bot (감독자의 실행기) | ERROR | bot |
+| 봇 재시작 한도 소진 | bot (감독자의 실행기) | ERROR | bot |
+| 봇 감독자 결함 — 닫힌 채 멈춤 (한 번의 정리에 실패가 있으면 제목은 「봇 감독자 결함 — 정리 실패, 직접 확인 필요」) | bot (감독자의 실행기) | ERROR | bot |
 | 주문 취소 실패 | trade (TradeRecorder) | ERROR | trade |
 | 주문 접수 여부 미상 (매수·매도 주문의 접수 여부를 알 수 없는 실패 — 응답 없음·결과를 판정하지 못한 응답, 제출 도중의 취소) | gateway (APIGateway) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
@@ -136,8 +137,9 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 결재 처리 완료 | approval (ApprovalService) | INFO | approval |
 | 전략 채택 (REGISTERED→ADOPTED) | approval (executor) | INFO | strategy |
 | 전략 폐기 (→ARCHIVED) | approval (executor) | INFO | strategy |
-| 봇 시작 | bot (BotManager) | INFO | bot |
-| 봇 중지 | bot (BotManager) | INFO | bot |
+| 봇 정리 미완 — 직접 확인 필요 | bot (감독자의 실행기) | WARNING | bot |
+| 봇 시작 | bot (감독자의 실행기) | INFO | bot |
+| 봇 중지 | bot (감독자의 실행기) | INFO | bot |
 | 일일 성과 요약 | trade (스케줄 트리거) | INFO | trade |
 | 시스템 시작 | core (main) | INFO | system |
 | 시스템 종료 | core (main) | INFO | system |
@@ -155,7 +157,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 
 **지원 명령**: 명령의 이름과 위험 여부는 `src/ante/notification/telegram_receiver.py`의 `_TELEGRAM_COMMANDS`가 정본이고, 명령마다의 응답의 내용은 같은 파일의 `_cmd_<이름>` 메서드의 독스트링이 정본이다. `/confirm`은 그 목록 밖의 이름이다.
 
-**2단계 확인**: `halt`, `clear_halt`, `stop` 명령은 `_DANGEROUS_COMMANDS`로 분류되며, `/confirm` 입력 후 `confirm_timeout` 내에서만 실행된다. `/clear_halt`는 계좌 상태만 ACTIVE로 복구하며 봇을 자동 재시작하지 않는다. 확인 대기는 사용자마다 하나이며, 확인을 요청한 위험 명령은 그 사용자의 앞선 대기를 덮어쓴다. 다음 경우에는 확인을 요청하지 않고 그 자리에서 회신하며 앞선 대기를 그대로 둔다: 계좌 서비스가 연결되어 있을 때 `/halt`에서 계좌가 하나 이상이고 모든 계좌가 이미 정지되어 있고 DB에 기록되지 않은 정지가 없는 경우, `/clear_halt`에서 계좌가 하나 이상이고 모두 활성인 경우, `/stop`에 봇 ID가 없거나, 봇 관리자가 연결되지 않았거나, 그 봇이 없거나 실행 중이 아닌 경우. `/stop`의 봇 검사는 확인 뒤 실행할 때 한 번 더 한다.
+**2단계 확인**: `halt`, `clear_halt`, `stop` 명령은 `_DANGEROUS_COMMANDS`로 분류되며, `/confirm` 입력 후 `confirm_timeout` 내에서만 실행된다. `/clear_halt`는 계좌 상태만 ACTIVE로 복구하며 봇을 자동 재시작하지 않는다. 확인 대기는 사용자마다 하나이며, 확인을 요청한 위험 명령은 그 사용자의 앞선 대기를 덮어쓴다. 다음 경우에는 확인을 요청하지 않고 그 자리에서 회신하며 앞선 대기를 그대로 둔다: 계좌 서비스가 연결되어 있을 때 `/halt`에서 계좌가 하나 이상이고 모든 계좌가 이미 정지되어 있고 DB에 기록되지 않은 정지가 없는 경우, `/clear_halt`에서 계좌가 하나 이상이고 모두 활성인 경우, `/stop`에 봇 ID가 없거나, 봇 관리자가 연결되지 않았거나, 그 봇이 없거나 생성됨·중지됨인 경우(생성됨·중지됨은 「상태: 이미 중지됨」으로 회신한다 — 에러·중지 중인 봇은 확인 뒤 정지한다). `/stop`의 봇 검사는 확인 뒤 실행할 때 한 번 더 한다.
 
 **`/stop` 보유종목 출력 (#2385)**: 봇 중지 후 유지되는 보유종목을 표기할 때 종목코드만 나열하지 않고 `InstrumentService.format_label` SSOT(`docs/specs/instrument/instrument.md` 참조)를 따라 `{symbol} (종목명)`을 병기한다. `_reply()`는 `parse_mode`를 설정하지 않는 **plain transport**이므로 `format_label(symbol, exchange, markdown=False)`로 호출한다. exchange는 `bot.config.account_id` → `account_service.get(...).exchange`로 해석하되 실패/미주입 시 `KRX`로 폴백한다. `instrument_service` 미주입 시 종목코드만 표기하는 기존 경로를 유지한다(graceful fallback). plain 모드도 종목명을 escape하므로 특수문자를 포함한 종목명은 백슬래시가 리터럴로 보일 수 있으나, 이는 bounded known-limitation으로 수용한다(`_reply` transport 및 `format_label` escape 계약은 multi-consumer 표면이라 본 범위 비목표).
 

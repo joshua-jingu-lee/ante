@@ -804,8 +804,8 @@ class TestPositionsServiceMissingVsEmpty:
 
 class TestReadHandlersUnit:
     @pytest.mark.asyncio
-    async def test_list_projects_six_keys_and_defaults_created_at(self) -> None:
-        """live get_info 에 created_at 부재 → None 기본값 보장 (Codex condition 1)."""
+    async def test_list_projects_seven_keys_and_defaults_created_at(self) -> None:
+        """live get_info 에 created_at·stop_reason 부재 → None 기본값 (#3654, 7키)."""
         from ante.ipc.registry import _handle_bot_list
 
         live_info = {
@@ -829,9 +829,11 @@ class TestReadHandlersUnit:
             "account_id",
             "status",
             "created_at",
+            "stop_reason",
         }
         assert bot["created_at"] is None  # live 부재 → None 기본값
-        assert "interval_seconds" not in bot  # 6-key projection 만
+        assert bot["stop_reason"] is None
+        assert "interval_seconds" not in bot  # 7-key projection 만
 
     @pytest.mark.asyncio
     async def test_list_account_filter(self) -> None:

@@ -286,8 +286,8 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
   CLI `--format json`에서는 `data.bot`). cold-path fallback은 없다.
 - `ante bot stop <bot_id>`: live
   `BotManager.get_bot(bot_id)` 후 `BotManager.stop_bot()` 호출, audit action `bot.stop`을
-  기록한다. 응답 payload는 `{"bot": bot.get_info()}`(위와 같이 CLI JSON에서는
-  `data.bot`). cold-path fallback은 없다.
+  기록한다. 응답 payload는 `{"bot": bot.get_info(), "cleanup": {...}}`(위와 같이 CLI JSON에서는
+  `data.bot`, `data.cleanup`). 이미 멈춘 봇의 정지는 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`는 0이고 `lookup_failed`는 `false`다. cold-path fallback은 없다.
 - `ante bot status <bot_id>`: read-only live
   `BotManager.get_bot(bot_id)` 조회. 응답 payload는 `{"bot": info}`(CLI JSON에서는
   `data.bot`)이며 가능한 경우
@@ -298,10 +298,16 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
 세 명령 모두 `BotManager.get_bot()`이 `None`을 반환하면
 stable error code `BOT_NOT_FOUND` (SSOT: `src/ante/bot/exceptions.py:BOT_NOT_FOUND_CODE`)
 로 실패하고, `start`/`stop`은 `start_bot()` / `stop_bot()`이 `BotNotFoundError`를 올릴 때도
-같다(삭제 중인 봇의 시작 등). `start`에서 계좌 프리셋의 필수 인증정보 누락은 stable error code
+같다(삭제 중이거나 삭제가 멈춘 봇의 시작과 정지). `start`에서 계좌 프리셋의 필수 인증정보 누락은 stable error code
 `BOT_ACCOUNT_CREDENTIALS_NOT_CONFIGURED`로 실패한다. `start`/`stop`에서 그 밖의 `BotError`는
-stable error code `BOT_STATE_CONFLICT`로 매핑한다. JSON 모드는
+stable error code `BOT_STATE_CONFLICT`로 매핑한다(서버 종료 중에 닿은 시작은 「서비스가 종료 중입니다」).
+`bot update`는 중지 상태(생성됨·중지됨)의 봇만 받고, 실행 중·정지 중·재시작 대기(`error`)인 봇은
+`BOT_STATE_CONFLICT`로 거부한다. JSON 모드는
 IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
+
+`bot remove`의 JSON에는 `cleanup`(뜻은 [ipc.md](../ipc/ipc.md)의 Bot 절)이 더해진다. 서버 정지 중의
+삭제는 주문을 정리하지 않으며 `cleanup`의 `cancelled`·`failed`·`incomplete`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있고,
+서버 정지 중의 목록에서는 늘 `null`이다.
 
 `bot stop`은 서버의 답을 4분, 서버 실행 중의 `bot remove`는 6분까지 기다린다. 다른 봇 명령은 30초다.
 

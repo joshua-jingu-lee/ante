@@ -85,6 +85,8 @@ def test_halt_stops_bot_and_clear_halt_leaves_it_stopped(
         lambda: _bot_status(daemon), lambda s: s == "stopped", seconds=STATE_SECONDS
     )
     assert status == "stopped"
+    info = daemon.cli("bot", "info", BOT_ID)["data"]
+    assert info["stop_reason"] == "account_suspended"
 
     cleared = daemon.cli("system", "clear-halt", "--reason", "e2e")["data"]
     assert cleared["status"] == "halt_cleared"

@@ -76,7 +76,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `bot_change_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
 | `bot_assign_strategy` | 봇이 존재하는가 | `fail` | BotManager |
 | `bot_assign_strategy` | 전략이 adopted 상태인가 | `fail` | StrategyRegistry |
-| `bot_resume` | 봇이 stopped 또는 error 상태인가 | `fail` | BotManager |
+| `bot_resume` | 봇이 존재하는가(상태는 보지 않는다) | `fail` | BotManager |
 | `bot_stop` | `params.bot_id`가 null이 아닌 값으로 있으면 문자열인가(봇이 실제로 있는지는 보지 않는다) | `fail` | ApprovalService(검증기) |
 | `budget_change` | `params.bot_id`가 비어 있지 않은 문자열이고, `params.amount`가 있고 불리언이 아닌 0 이상의 유한한 숫자이며, `params.current`가 있으면 같은 형식인가(없으면 0으로 본다. 봇이 실제로 있는지는 보지 않는다) | `fail` | Treasury |
 | `budget_change` | Treasury 미할당 잔액이 증액분을 감당할 수 있는가 | `warn` | Treasury |
@@ -101,10 +101,12 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `budget_change` | `params.bot_id`·`params.amount`의 형식(1단계와 같다), Treasury 미할당 잔액 ≥ 증액분 | 거부 — 형식 오류 또는 자금 부족 |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
 | `bot_delete` | 봇이 stopped 상태, 보유 포지션 없음 | 거부 — 봇 중지 및 포지션 청산 필요 |
-| `bot_change_strategy` | 봇이 실행 중·정지 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중에는 전략 변경 불가 또는 전략 미채택 |
-| `bot_resume` | 봇이 stopped 또는 error 상태 | 거부 — 이미 running 상태 |
-| `bot_assign_strategy` | 봇이 존재, 전략이 adopted 상태 | 거부 — 봇 미존재 또는 전략 미채택 |
+| `bot_change_strategy` | 봇이 쉼(생성됨·중지됨)이고 삭제 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중·재시작 대기(에러)·삭제 중이면 `BOT_STATE_CONFLICT`, 또는 전략 미채택 |
+| `bot_resume` | 봇이 존재 — 생성됨·중지됨·에러(재시작 대기)는 시작하고, 실행 중은 그대로 성공, 정지 중은 그 정지 뒤 시작 | 거부 — 봇 미존재. 그 밖의 거부는 표 아래 문단 |
+| `bot_assign_strategy` | 봇이 존재하고 실행 중이거나 쉼(생성됨·중지됨), 삭제 중이 아님, 전략이 adopted 상태 | 거부 — 정지 중·재시작 대기(에러)·삭제 중이면 `BOT_STATE_CONFLICT`, 봇 미존재, 전략 미채택, 실행 중이던 봇의 다시 시작 앞에서 계좌가 정지(봇은 새 전략으로 멈춘 채) |
 | `rule_change` | 봇이 존재하고 그 계좌의 봇, `rules`가 리스트, 전략별 룰 저장값을 읽을 수 있음, 저장할 사전 전체를 룰로 만들 수 있음 | 거부 — 봇 미존재·계좌 불일치·잘못된 규칙·저장값 읽기 오류(저장하지 않는다). 저장한 뒤 그 계좌의 RuleEngine이 같은 룰을 싣지 못했거나 전략별 룰 원인의 차단이 남았으면 실행 실패로 끝나되 저장은 남아 재기동 때 적용된다(이력의 사유에 그렇게 적는다) |
+
+봇의 유형(`bot_stop`·`bot_resume`·`bot_delete`·`bot_change_strategy`·`bot_assign_strategy`)의 실행은 봇 관리자의 수명주기 요청(정지, 실행, 삭제, 설정의 편집)을 거친다. 그 요청이 거부되면 결재는 실행 실패로 남는다. 거부의 조건과 답은 [bot/03-design-decisions.md](../bot/03-design-decisions.md#botmanager)의 「BotManager」 절이 정한다.
 
 알려진 한계(`strategy_adopt`·`strategy_retire`): 실행 단계는 리포트를 다시 보지 않는다 — 요청과 승인 사이에 리포트가 바뀌어도, 리포트의 대조가 생기기 전에 만들어진 대기 중인 결재여도 승인 때 리포트를 확인하지 않는다.
 

@@ -1011,7 +1011,16 @@ async def test_bot_remove_audit_action_is_bot_delete(socket_path: str) -> None:
             }
         )
         assert response["status"] == "ok"
-        assert response["result"] == {"bot_id": "bot-9", "removed": True}
+        assert response["result"] == {
+            "bot_id": "bot-9",
+            "removed": True,
+            "cleanup": {
+                "cancelled": 0,
+                "failed": 0,
+                "lookup_failed": False,
+                "incomplete": 0,
+            },
+        }
         assert "_audit_detail" not in response["result"]
         audit_logger.log.assert_awaited_once_with(
             member_id="alice",
