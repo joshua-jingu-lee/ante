@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import UTC, datetime, time, tzinfo
 from typing import Any
 
 import pytest
 
+from ante.core import clock
 from ante.core.database import Database
 from ante.main import _notify_rules_unavailable
 from ante.rule.base import RuleContext, RuleResult
@@ -56,6 +57,17 @@ PROBES = [
     time(15, 30, 0, 1),
     time(23, 59, 59, 999999),
 ]
+
+
+class _FixedClock:
+    def __init__(self, at: datetime) -> None:
+        self._at = at
+
+    def now(self, tz: tzinfo | None) -> datetime:
+        return self._at.astimezone(tz or UTC)
+
+    def monotonic(self) -> float:
+        return 1000.0
 
 
 def _cfg(key: str, value: Any) -> dict[str, Any]:
@@ -130,10 +142,11 @@ def test_evaluation_reads_the_value_parsed_at_creation() -> None:
 
     assert _judge(rule, time(12, 0)) == RuleResult.PASS
     assert _judge(rule, time(9, 0)) == RuleResult.REJECT
-    assert rule.evaluate(RuleContext(account_id="acc-3590", timezone="")).result in (
-        RuleResult.PASS,
-        RuleResult.REJECT,
-    )
+    noon_in_seoul = datetime(2026, 1, 5, 3, 0, tzinfo=UTC)
+    with clock.use_clock(_FixedClock(noon_in_seoul)):
+        unzoned = rule.evaluate(RuleContext(account_id="acc-3590", timezone=""))
+    assert unzoned.result == RuleResult.PASS
+    assert "reject_code" not in unzoned.metadata
 
 
 # ── 저장하는 길 ──────────────────────────────────────────────────────────────

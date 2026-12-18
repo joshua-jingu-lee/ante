@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from hypothesis import given
 from hypothesis import strategies as st
 
+from ante.core import clock
 from ante.rule.base import RuleContext, RuleResult
 from ante.rule.exceptions import RuleConfigError
 from ante.rule.global_rules import TradingHoursRule
@@ -45,6 +47,9 @@ def _time_text(draw: st.DrawFn) -> str:
 @st.composite
 def _ordered_window_text(draw: st.DrawFn) -> str:
     start, end = sorted([draw(st.times()), draw(st.times())])
+    if draw(st.integers(min_value=0, max_value=3)) == 0:
+        start = start.replace(tzinfo=draw(_ZONES))
+        end = end.replace(tzinfo=draw(_ZONES))
     return f"{_format(draw, start)}-{_format(draw, end)}"
 
 
@@ -190,3 +195,47 @@ def test_accepted_config_constructs_and_evaluates(value: Any, zone: Any) -> None
     for now in _probes(start, end):
         expected = RuleResult.PASS if start <= now <= end else RuleResult.REJECT
         assert _judge(rule, now) == expected
+
+
+class _FixedClock:
+    def __init__(self, at: datetime) -> None:
+        self._at = at
+
+    def now(self, tz: tzinfo | None) -> datetime:
+        return self._at.astimezone(tz or UTC)
+
+    def monotonic(self) -> float:
+        return 1000.0
+
+
+@given(
+    _ALLOWED_HOURS,
+    st.sampled_from(["Asia/Seoul", "America/New_York", "UTC", "Pacific/Kiritimati"]),
+    st.datetimes(
+        min_value=datetime(2000, 1, 1),
+        max_value=datetime(2100, 1, 1),
+        timezones=st.just(UTC),
+    ),
+)
+def test_config_timezone_decides_the_clock_reading(
+    value: Any, zone: str, at: datetime
+) -> None:
+    """계좌 시간대가 비면 현재 시각을 설정의 ``timezone``으로 읽어 구간과 견준다."""
+    config = {"type": "trading_hours", "allowed_hours": value, "timezone": zone}
+    if TradingHoursRule.config_errors(config):
+        return
+    rule = TradingHoursRule("trading_hours", config)
+    if value == "":
+        start, end = time(9, 0), time(15, 30)
+    else:
+        first, second = value.split("-")
+        start = time.fromisoformat(first.strip())
+        end = time.fromisoformat(second.strip())
+    now = at.astimezone(ZoneInfo(zone)).time()
+    expected = RuleResult.PASS if start <= now <= end else RuleResult.REJECT
+
+    with clock.use_clock(_FixedClock(at)):
+        result = rule.evaluate(RuleContext(account_id="acc-3590", timezone=""))
+
+    assert result.result == expected
+    assert "reject_code" not in result.metadata
