@@ -9,17 +9,16 @@
 - ``created``: ``create_bot``
 - ``running``: ``start_bot``
 - ``stopped``: ``start_bot`` 뒤 ``stop_bot``
-- ``error``: ``on_step`` 이 실패하는 전략으로 ``start_bot`` 하고 실행 루프가
-  끝나기를 기다린다(``auto_restart=False`` 라 재시작 태스크가 생기지 않는다)
-- ``stopping``: ``start_bot`` 으로 실행 중인 봇(루프 태스크와 전략이 살아 있다)의
-  상태만 ``stopping`` 으로 직접 대입한다. 공개 API로는 닿지 않는다(#2697: ``on_stop``
-  이 실패해도 정지는 ``stopped`` 로 끝난다). DB의 오래된 행과 정지가 취소되는 경로가
-  아직 이 상태에 닿는다
+- ``error``: 첫 스텝만 실패하는 전략과 ``auto_restart=True`` 로 ``start_bot`` 해
+  재시작 대기에 둔다(쿨다운은 멈춰 있는 가짜 sleep이라 깨우기 전에는 돌지 않는다)
+- ``stopping``: 스텝 안에서 취소를 삼키는 전략에 정지를 넣어 실제 정지 중에 둔다
+  (붙든 스텝을 풀 때까지 정지가 끝나지 않는다)
 - ``deleted``: ``delete_bot`` 뒤의 객체
 
-실행 루프의 대기는 ``ante.bot.bot`` 의 ``asyncio.sleep`` 을 대역으로 바꿔 실제
-시간을 기다리지 않는다. 재시작 대기는 ``ante.bot.manager._cooldown_sleep`` 을
-대역으로 바꾼다. 각 사례 끝에 남은 태스크를 모두 정리한다.
+관리자는 새 길이고 재시작, 리셋, 단계의 기한은 멈춰 있는 가짜 sleep을 거친다.
+행 삭제와 결정을 기다리는 두 칸만 그 테스트만 받는 옛 길의 픽스처(``old_manager``)로
+돈다. 실행 루프의 대기는 ``ante.bot.bot`` 의 ``asyncio.sleep`` 을 대역으로 바꿔 실제
+시간을 기다리지 않는다. 각 사례 끝에 붙든 것을 놓고 관리자를 멈춘다.
 
 기대값은 모두 리터럴(상태 문자열, 예외 종류와 전체 메시지, 이벤트 이름과
 건수)이다.
@@ -46,7 +45,7 @@ from ante.bot import BotConfig, BotManager
 from ante.bot.bot import Bot, _transition_status
 from ante.bot.cold_path import cold_path_remove_bot
 from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
-from ante.bot.exceptions import BotError, BotNotFoundError, BotStateConflict
+from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.bot.manager import BOT_SCHEMA, StopCleanup
 from ante.core import Database
 from ante.eventbus import EventBus
@@ -130,6 +129,27 @@ class _NeverReturns(_Steady):
         return []
 
 
+class _Holds(_Steady):
+    """스텝 안에서 취소를 삼키고 풀어 줄 때까지 끝나지 않는다(실제 정지 중을 만든다)."""
+
+    made: list[_Holds] = []
+
+    def __init__(self, ctx: Any) -> None:
+        super().__init__(ctx)
+        self.release = asyncio.Event()
+        self.entered = asyncio.Event()
+        _Holds.made.append(self)
+
+    async def on_step(self, context):  # type: ignore[override]
+        self.entered.set()
+        while True:
+            try:
+                await self.release.wait()
+                return []
+            except asyncio.CancelledError:
+                continue
+
+
 class _Overflow(_Steady):
     async def on_step(self, context):  # type: ignore[override]
         return [
@@ -153,11 +173,7 @@ def _no_real_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     async def interval_sleep(delay: float) -> None:
         await _real_sleep(0 if delay == INTERVAL else delay)
 
-    async def no_cooldown(seconds: float) -> None:
-        await _real_sleep(0)
-
     monkeypatch.setattr("ante.bot.bot.asyncio.sleep", interval_sleep)
-    monkeypatch.setattr("ante.bot.manager._cooldown_sleep", no_cooldown)
 
 
 @pytest.fixture
@@ -220,9 +236,119 @@ async def _drain(bots: list[Bot], tasks: list[asyncio.Task[None]]) -> None:
         await asyncio.wait(pending, timeout=5.0)
 
 
+COOLDOWN = 60  # BotConfig 기본 restart_cooldown_seconds
+
+
+class _Parked:
+    """멈춰 있는 가짜 sleep: 초를 적고 fire 전에는 깨지 않는다(취소를 따른다)."""
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+    def fire(self, seconds: float) -> None:
+        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
+        assert fired, f"{seconds}초에 잠든 것이 없다"
+        for future in fired:
+            future.set_result(None)
+
+    def fire_all(self) -> None:
+        for _, future in list(self.sleepers):
+            if not future.done():
+                future.set_result(None)
+
+
+async def _until(
+    condition: Any, what: str, seen: Any = None, seconds: float = 5.0
+) -> None:
+    """조건이 설 때까지 차례를 넘긴다. 기한에 걸리면 기다린 것과 관측값을 보인다."""
+
+    async def spin() -> None:
+        while not condition():
+            await _real_sleep(0)
+
+    try:
+        await asyncio.wait_for(spin(), seconds)
+    except TimeoutError:
+        observed = "" if seen is None else f" — 관측: {seen()!r}"
+        raise AssertionError(
+            f"{seconds}초 안에 서지 않았다: {what}{observed}"
+        ) from None
+
+
+async def _status(bot: Bot, status: str) -> None:
+    await _until(
+        lambda: bot.status.value == status, f"표시 {status}", lambda: bot.status
+    )
+
+
+class _SaveGate:
+    """실제 DB 앞의 관문: ``hold`` 가 있으면 삭제의 저장을 그때까지 막는다."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.hold: asyncio.Event | None = None
+        self.saving = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.db, name)
+
+    async def execute(self, sql: str, params: Any = ()) -> Any:
+        if self.hold is not None and sql.lstrip().startswith("UPDATE bots SET status"):
+            self.saving += 1
+            await self.hold.wait()
+        return await self.db.execute(sql, params)
+
+
 @pytest.fixture
-async def manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]:
-    m = BotManager(eventbus=eventbus, db=db, supervised=False)
+def parked() -> _Parked:
+    return _Parked()
+
+
+@pytest.fixture
+def gate(db: Database) -> _SaveGate:
+    return _SaveGate(db)
+
+
+def _waiters(manager: BotManager) -> int:
+    return len(manager._supervisors[BOT_ID].state.waiters)
+
+
+async def _shut(manager: BotManager, parked: _Parked, gate: _SaveGate) -> None:
+    """붙든 스텝과 저장을 놓고, 잠든 기한을 깨우고, 기한을 둔 기다림으로 멈춘다."""
+    for held in _Holds.made:
+        held.release.set()
+    _Holds.made.clear()
+    if gate.hold is not None:
+        gate.hold.set()
+    parked.fire_all()
+    closing = asyncio.ensure_future(manager.stop_all())
+
+    async def drive() -> None:
+        while not closing.done():
+            parked.fire_all()
+            await _real_sleep(0)
+
+    await asyncio.wait_for(drive(), 5)
+    await closing
+
+
+@pytest.fixture
+async def manager(
+    eventbus: EventBus, gate: _SaveGate, parked: _Parked
+) -> AsyncIterator[BotManager]:
+    m = BotManager(eventbus=eventbus, db=gate, sleep=parked.sleep)  # type: ignore[arg-type]
     await m.initialize()
     created: list[Bot] = []
     original = m.create_bot
@@ -233,9 +359,13 @@ async def manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]
         return bot
 
     m.create_bot = tracking_create  # type: ignore[method-assign]
-    yield m
-    tasks = [*m._restart_tasks.values(), *m._restart_reset_tasks.values()]
-    await _drain(created, tasks)
+    try:
+        yield m
+    finally:
+        try:
+            await _shut(m, parked, gate)
+        finally:
+            await _drain(created, [])
     assert all(b._run.task is None or b._run.task.done() for b in created)
 
 
@@ -245,13 +375,14 @@ async def _create(
     strategy_cls: type[Strategy] = _Steady,
     *,
     bot_id: str = BOT_ID,
+    auto_restart: bool = False,
 ) -> Bot:
     config = BotConfig(
         bot_id=bot_id,
         strategy_id=f"strat-{bot_id}",
         account_id="acc-test",
         interval_seconds=IDLE_INTERVAL,
-        auto_restart=False,
+        auto_restart=auto_restart,
     )
     return await manager.create_bot(config, strategy_cls, ctx)
 
@@ -259,6 +390,42 @@ async def _create(
 async def _wait_loop(bot: Bot) -> None:
     assert bot._run.task is not None
     await asyncio.wait_for(bot._run.task, timeout=5.0)
+
+
+async def _restart_wait(
+    manager: BotManager, ctx: StrategyContext, cls: Any = None
+) -> Bot:
+    """첫 스텝만 실패하는 전략으로 재시작 대기(표시 error)에 둔다(쿨다운은 멈춤)."""
+    bot = await _create(manager, ctx, cls or _family(), auto_restart=True)
+    await manager.start_bot(BOT_ID)
+    sleep = manager._sleep.__self__  # type: ignore[attr-defined]
+    await _until(
+        lambda: sleep.live(COOLDOWN) == 1,
+        "재시작 대기의 쿨다운 하나",
+        lambda: [s for s, _ in sleep.sleepers],
+    )
+    assert bot.status.value == "error"
+    return bot
+
+
+async def _stopping(manager: BotManager, ctx: StrategyContext) -> Bot:
+    """취소를 삼키는 스텝의 봇에 정지를 넣어 실제 정지 중(실행 끝냄)에 둔다."""
+    bot = await _create(manager, ctx, _Holds)
+    await manager.start_bot(BOT_ID)
+    strategy = bot.strategy
+    assert isinstance(strategy, _Holds)
+    await asyncio.wait_for(strategy.entered.wait(), 5)
+    strategy.stopping = asyncio.ensure_future(manager.stop_bot(BOT_ID))  # type: ignore[attr-defined]
+    await _status(bot, "stopping")
+    return bot
+
+
+async def _release(bot: Bot) -> Any:
+    """정지 중에 붙든 스텝을 풀고 그 정지의 답을 받는다."""
+    strategy = bot.strategy
+    assert isinstance(strategy, _Holds)
+    strategy.release.set()
+    return await asyncio.wait_for(strategy.stopping, 5)  # type: ignore[attr-defined]
 
 
 async def _enter(manager: BotManager, ctx: StrategyContext, prior: str) -> Bot:
@@ -274,17 +441,9 @@ async def _enter(manager: BotManager, ctx: StrategyContext, prior: str) -> Bot:
         await manager.stop_bot(BOT_ID)
         return bot
     if prior == "error":
-        bot = await _create(manager, ctx, _FailingStep)
-        await manager.start_bot(BOT_ID)
-        await _wait_loop(bot)
-        return bot
+        return await _restart_wait(manager, ctx)
     if prior == "stopping":
-        bot = await _create(manager, ctx)
-        await manager.start_bot(BOT_ID)
-        assert bot._run.task is not None and not bot._run.task.done()
-        assert bot.strategy is not None
-        bot.status = BotStatus.STOPPING
-        return bot
+        return await _stopping(manager, ctx)
     if prior == "deleted":
         bot = await _create(manager, ctx)
         await manager.delete_bot(BOT_ID)
@@ -305,149 +464,122 @@ async def test_entering_each_prior_state(manager, ctx, prior):
     assert bot.status.value == prior
 
 
-# ── 거부 경로 ───────────────────────────────────────────────────
+# ── 멱등한 의도와 정지 중의 시작 (#3572 표, bot 03 「명령은 멱등한 의도다」) ──
 
 
-async def test_start_bot_rejects_running(manager, ctx, events):
+async def test_start_bot_while_running_succeeds(manager, ctx, events):
     bot = await _enter(manager, ctx, "running")
+    generation = bot._run.number
     before = list(events)
-    with pytest.raises(BotStateConflict) as exc:
-        await manager.start_bot(BOT_ID)
-    assert type(exc.value) is BotStateConflict
-    assert str(exc.value) == "이미 실행 중인 봇입니다: bot-2699 (상태: running)"
+    assert await manager.start_bot(BOT_ID) is None
     assert bot.status.value == "running"
+    assert bot._run.number == generation
     assert events == before
 
 
 @pytest.mark.parametrize(
-    ("prior", "message"),
-    [
-        ("running", "이미 실행 중인 봇입니다: bot-2699"),
-        ("created", "재개할 수 없는 상태입니다: bot-2699 (현재: created)"),
-    ],
+    ("prior", "started"),
+    [("running", []), ("created", ["BotStartedEvent"])],
+    ids=["running", "created"],
 )
-async def test_resume_bot_rejects(manager, ctx, events, prior, message):
+async def test_resume_bot_is_the_start(manager, ctx, events, prior, started):
     bot = await _enter(manager, ctx, prior)
-    before = list(events)
-    with pytest.raises(BotError) as exc:
-        await manager.resume_bot(BOT_ID)
-    assert type(exc.value) is BotError
-    assert str(exc.value) == message
-    assert bot.status.value == prior
-    assert events == before
+    generation = bot._run.number
+    before = len(events)
+    assert await manager.resume_bot(BOT_ID) is None
+    assert bot.status.value == "running"
+    assert bot._run.number == (generation if prior == "running" else 1)
+    assert events[before:] == started
 
 
-async def test_resume_bot_rejects_stopping(manager, ctx, events):
+@pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
+async def test_start_while_stopping_starts_after_the_stop(manager, ctx, events, method):
     bot = await _enter(manager, ctx, "stopping")
-    strategy = bot.strategy
+    old = bot.strategy
     generation = bot._run.number
-    before = list(events)
-    with pytest.raises(BotError) as exc:
-        await manager.resume_bot(BOT_ID)
-    assert type(exc.value) is BotStateConflict
-    assert exc.value.code == "BOT_STATE_CONFLICT"
-    assert str(exc.value) == "재개할 수 없는 상태입니다: bot-2699 (현재: stopping)"
+    before = len(events)
+    starting = asyncio.ensure_future(getattr(manager, method)(BOT_ID))
+    await _until(lambda: _waiters(manager) == 2, "정지와 시작의 대기자 둘")
+    assert not starting.done()
     assert bot.status.value == "stopping"
-    assert bot.strategy is strategy
-    assert bot._run.number == generation
+    assert old.stop_calls == 0  # type: ignore[union-attr]
+    assert await _release(bot) == StopCleanup()
+    assert await asyncio.wait_for(starting, 5) is None
+    assert bot.status.value == "running"
+    assert bot._run.number == generation + 1
+    assert bot.strategy is not old
+    assert old.stop_calls == 1  # type: ignore[union-attr]
+    assert events[before:] == ["BotStoppedEvent", "BotStartedEvent"]
+
+
+@pytest.mark.parametrize("prior", ["created", "stopped"])
+async def test_stop_bot_at_rest_succeeds_with_an_empty_cleanup(
+    manager, ctx, events, prior
+):
+    bot = await _enter(manager, ctx, prior)
+    before = list(events)
+    assert await manager.stop_bot(BOT_ID) == StopCleanup()
+    assert bot.status.value == prior
     assert events == before
 
 
-async def test_start_bot_rejects_stopping(manager, ctx, events):
+async def test_stop_bot_while_stopping_gets_the_same_reply(manager, ctx, events):
     bot = await _enter(manager, ctx, "stopping")
-    strategy = bot.strategy
-    generation = bot._run.number
-    before = list(events)
-    with pytest.raises(BotStateConflict) as exc:
-        await manager.start_bot(BOT_ID)
-    assert type(exc.value) is BotStateConflict
-    assert exc.value.code == "BOT_STATE_CONFLICT"
-    assert str(exc.value) == "봇 상태를 바꿀 수 없습니다: bot-2699 (stopping → running)"
-    assert bot.status.value == "stopping"
-    assert bot.strategy is strategy
-    assert bot._run.number == generation
-    assert events == before
+    before = len(events)
+    second = asyncio.ensure_future(manager.stop_bot(BOT_ID))
+    await _until(lambda: _waiters(manager) == 2, "두 정지의 대기자 둘")
+    assert not second.done()
+    first = await _release(bot)
+    assert await asyncio.wait_for(second, 5) == first
+    assert bot.status.value == "stopped"
+    assert events[before:] == ["BotStoppedEvent"]
 
 
-@pytest.mark.parametrize("prior", ["created", "stopping", "stopped"])
-async def test_stop_bot_rejects(manager, ctx, events, prior):
-    bot = await _enter(manager, ctx, prior)
-    before = list(events)
-    with pytest.raises(BotStateConflict) as exc:
-        await manager.stop_bot(BOT_ID)
-    assert type(exc.value) is BotStateConflict
-    assert str(exc.value) == f"중지할 수 없는 상태입니다: bot-2699 (현재: {prior})"
-    assert bot.status.value == prior
-    assert events == before
+# ── 재시작 대기 (bot 03 「봇 자동 재시작 정책」) ─────────────────
 
 
-# ── no-op 경로 ──────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("prior", ["created", "stopping", "stopped", "deleted"])
-async def test_bot_stop_is_a_no_op(manager, ctx, events, prior):
-    bot = await _enter(manager, ctx, prior)
-    stopped_at = bot.stopped_at
-    stop_calls = getattr(bot.strategy, "stop_calls", None)
-    before = list(events)
-
-    assert await bot.stop() is None
-
-    assert bot.status.value == prior
-    assert bot.stopped_at == stopped_at
-    assert getattr(bot.strategy, "stop_calls", None) == stop_calls
-    assert events == before
-
-
-@pytest.mark.parametrize("prior", ["created", "running", "stopping", "stopped"])
-async def test_restart_after_cooldown_does_not_start(manager, ctx, events, prior):
-    bot = await _enter(manager, ctx, prior)
-    strategy = bot.strategy
-    generation = bot._run.number
-    before = list(events)
-
-    await manager._restart_after_cooldown(BOT_ID)
-
-    assert bot.status.value == prior
-    assert bot.strategy is strategy
-    assert bot._run.number == generation
-    assert events == before
-
-
-async def test_restart_after_cooldown_skips_bot_deleted_while_waiting(
-    manager, ctx, events, monkeypatch
+async def test_delete_in_restart_wait_cancels_the_restart(
+    manager, ctx, events, parked, gate
 ):
     bot = await _enter(manager, ctx, "error")
     strategy = bot.strategy
     generation = bot._run.number
-
-    async def delete_while_waiting(seconds: float) -> None:
-        await manager.delete_bot(BOT_ID)
-
-    monkeypatch.setattr("ante.bot.manager._cooldown_sleep", delete_while_waiting)
     before = list(events)
+    gate.hold = asyncio.Event()
 
-    await manager._restart_after_cooldown(BOT_ID)
+    deleting = asyncio.ensure_future(manager.delete_bot(BOT_ID))
+    await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
+    assert parked.live(COOLDOWN) == 0
+    gate.hold.set()
+    assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
 
     assert bot.status.value == "deleted"
+    assert parked.live(COOLDOWN) == 0
     assert bot.strategy is strategy
     assert bot._run.number == generation
     assert events == before
 
 
-async def test_restart_after_cooldown_starts_error_bot(manager, ctx, events):
+async def test_restart_due_starts_the_error_bot_without_a_start_event(
+    manager, ctx, events, parked
+):
     bot = await _enter(manager, ctx, "error")
     generation = bot._run.number
     before = list(events)
 
-    await manager._restart_after_cooldown(BOT_ID)
+    parked.fire(COOLDOWN)
+    await _status(bot, "running")
 
-    assert bot.status.value == "running"
     assert bot._run.number == generation + 1
-    assert events[len(before) :][:1] == ["BotStartedEvent"]
+    assert manager.get_restart_count(BOT_ID) == 1
+    assert bot.error_message == "on_step failed"
+    assert events == before
 
 
 # ── 허용 경로: 관리자 메서드 ────────────────────────────────────
+
+
+_STARTED = {"created": ["BotStartedEvent"], "stopped": ["BotStartedEvent"], "error": []}
 
 
 @pytest.mark.parametrize("prior", ["created", "stopped", "error"])
@@ -458,8 +590,9 @@ async def test_start_bot_moves_to_running(manager, ctx, events, db, prior):
     assert await manager.start_bot(BOT_ID) is None
 
     assert bot.status.value == "running"
-    assert events[before:].count("BotStartedEvent") == 1
-    assert events[before:][0] == "BotStartedEvent"
+    assert events[before:] == _STARTED[prior]
+    assert bot.error_message is None
+    assert manager.get_restart_count(BOT_ID) == 0
     assert await _db_status(db) == "created"
 
 
@@ -472,13 +605,13 @@ async def test_resume_bot_moves_to_running(manager, ctx, events, db, prior):
 
     assert bot.status.value == "running"
     assert bot.error_message is None
-    assert events[before:][0] == "BotStartedEvent"
-    assert events[before:].count("BotStartedEvent") == 1
+    assert events[before:] == _STARTED[prior]
+    assert manager.get_restart_count(BOT_ID) == 0
     assert await _db_status(db) == "created"
 
 
 @pytest.mark.parametrize("prior", ["running", "error"])
-async def test_stop_bot_moves_to_stopped(manager, ctx, events, db, prior):
+async def test_stop_bot_moves_to_stopped(manager, ctx, events, db, parked, prior):
     bot = await _enter(manager, ctx, prior)
     before = len(events)
 
@@ -489,6 +622,7 @@ async def test_stop_bot_moves_to_stopped(manager, ctx, events, db, prior):
     assert events[before:] == ["BotStoppedEvent"]
     assert bot.strategy is not None
     assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
+    assert parked.live(COOLDOWN) == 0
     assert await _db_status(db) == "created"
 
 
@@ -529,22 +663,54 @@ async def test_assign_strategy_on_running_restarts(manager, ctx, events, db, tmp
     assert await _db_status(db) == "created"
 
 
-@pytest.mark.parametrize("hard", [False, True], ids=["soft", "hard"])
 @pytest.mark.parametrize(
     "prior", ["created", "stopped", "error", "stopping", "running"]
 )
-async def test_delete_bot_moves_to_deleted(manager, ctx, db, prior, hard):
+async def test_delete_bot_moves_to_deleted(manager, ctx, db, prior):
     bot = await _enter(manager, ctx, prior)
 
-    assert await manager.delete_bot(BOT_ID, hard=hard) is None
+    deleting = asyncio.ensure_future(manager.delete_bot(BOT_ID))
+    if prior == "stopping":
+        await _until(lambda: _waiters(manager) == 2, "정지와 삭제의 대기자 둘")
+        await _release(bot)
+    assert await asyncio.wait_for(deleting, 5) == StopCleanup()
 
     assert bot.status.value == "deleted"
     assert manager.get_bot(BOT_ID) is None
     assert [b["bot_id"] for b in manager.list_bots()] == []
-    if hard:
-        assert await _db_status(db) is None
+    assert await _db_status(db) == "deleted"
+
+
+@pytest.fixture
+async def old_manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]:
+    """행 삭제는 옛 길에만 있다(코드 삭제의 조각이 기능과 함께 지운다)."""
+    m = BotManager(eventbus=eventbus, db=db, supervised=False)
+    await m.initialize()
+    yield m
+    tasks = [*m._restart_tasks.values(), *m._restart_reset_tasks.values()]
+    await _drain(list(m._bots.values()), tasks)
+
+
+@pytest.mark.parametrize(
+    "prior", ["created", "stopped", "error", "stopping", "running"]
+)
+async def test_hard_delete_removes_the_row(old_manager, ctx, db, prior):
+    if prior == "error":
+        bot = await _create(old_manager, ctx, _FailingStep)
+        await old_manager.start_bot(BOT_ID)
+        await _wait_loop(bot)
+    elif prior == "stopping":
+        bot = await _enter(old_manager, ctx, "running")
+        bot.status = BotStatus.STOPPING
     else:
-        assert await _db_status(db) == "deleted"
+        bot = await _enter(old_manager, ctx, prior)
+    assert bot.status.value == prior
+
+    assert await old_manager.delete_bot(BOT_ID, hard=True) is None
+
+    assert bot.status.value == "deleted"
+    assert old_manager.get_bot(BOT_ID) is None
+    assert await _db_status(db) is None
 
 
 async def test_delete_bot_on_running_publishes_stop(manager, ctx, events):
@@ -713,16 +879,16 @@ async def test_restart_after_signal_overflow_stop_counts_failures_from_zero(
 # ── 정지의 on_stop 실패 (#2697) ─────────────────────────────────
 
 
-async def test_stop_bot_finishes_stop_when_on_stop_fails(manager, ctx, events, db):
+async def test_stop_bot_finishes_stop_when_on_stop_fails(
+    manager, ctx, events, db, caplog
+):
     bot = await _create(manager, ctx, _FailingStop)
     await manager.start_bot(BOT_ID)
     before = len(events)
 
-    with pytest.raises(RuntimeError) as exc:
-        await manager.stop_bot(BOT_ID)
+    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
+        assert await manager.stop_bot(BOT_ID) == StopCleanup()
 
-    assert type(exc.value) is RuntimeError
-    assert str(exc.value) == "on_stop failed"
     assert bot.status.value == "stopped"
     assert bot.stopped_at is not None
     assert bot.error_message is None
@@ -730,18 +896,17 @@ async def test_stop_bot_finishes_stop_when_on_stop_fails(manager, ctx, events, d
     assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
     assert events[before:] == ["BotStoppedEvent"]
     assert await _db_status(db) == "created"
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert ("ERROR", "on_stop 실패 — 정지는 마친다: bot-2699") in logged
 
-    with pytest.raises(BotStateConflict) as again:
-        await manager.stop_bot(BOT_ID)
-    assert type(again.value) is BotStateConflict
-    assert str(again.value) == "중지할 수 없는 상태입니다: bot-2699 (현재: stopped)"
+    assert await manager.stop_bot(BOT_ID) == StopCleanup()
 
     assert await manager.resume_bot(BOT_ID) is None
     assert bot.status.value == "running"
 
 
 async def test_account_suspension_stops_every_bot_when_one_on_stop_fails(
-    manager, ctx, events
+    manager, ctx, eventbus, events
 ):
     failing = await _create(manager, ctx, _FailingStop, bot_id="bot-a")
     steady = await _create(manager, ctx, _Steady, bot_id="bot-b")
@@ -749,10 +914,14 @@ async def test_account_suspension_stops_every_bot_when_one_on_stop_fails(
     await manager.start_bot("bot-b")
     before = len(events)
 
-    await manager._on_account_suspended(AccountSuspendedEvent(account_id="acc-test"))
+    await eventbus.publish(AccountSuspendedEvent(account_id="acc-test"))
+    await _until(
+        lambda: failing.status.value == "stopped" and steady.status.value == "stopped",
+        "두 봇의 정지",
+        lambda: (failing.status, steady.status),
+    )
 
-    assert failing.status.value == "stopped"
-    assert steady.status.value == "stopped"
+    assert failing.strategy.stop_calls == 1  # type: ignore[union-attr]
     assert events[before:] == ["BotStoppedEvent", "BotStoppedEvent"]
 
 
@@ -796,18 +965,19 @@ def _family(
 
 
 async def _error_bot(manager: BotManager, ctx: StrategyContext, cls: Any) -> Bot:
-    bot = await _create(manager, ctx, cls)
-    await manager.start_bot(BOT_ID)
-    await _wait_loop(bot)
-    assert bot.status.value == "error"
-    return bot
+    return await _restart_wait(manager, ctx, cls)
 
 
-async def _discard(manager: BotManager, db: Database, tmp_path: Path, path: str):
+async def _discard(
+    manager: BotManager, db: Database, tmp_path: Path, path: str, parked: _Parked
+):
     if path == "resume":
         await manager.resume_bot(BOT_ID)
     elif path == "auto_restart":
-        await manager._restart_after_cooldown(BOT_ID)
+        parked.fire(COOLDOWN)
+        bot = manager.get_bot(BOT_ID)
+        assert bot is not None
+        await _status(bot, "running")
     elif path == "change_strategy":
         await manager.change_strategy(BOT_ID, await _register_other(db, tmp_path))
     elif path == "assign_strategy":
@@ -816,52 +986,62 @@ async def _discard(manager: BotManager, db: Database, tmp_path: Path, path: str)
         raise AssertionError(path)
 
 
-_DISCARD_PATHS = ["resume", "auto_restart", "change_strategy", "assign_strategy"]
-_DISCARD_END = {
-    "resume": "running",
-    "auto_restart": "running",
-    "change_strategy": "error",
-    "assign_strategy": "error",
-}
+_RESTARTS = ["resume", "auto_restart"]
+_EDITS = ["change_strategy", "assign_strategy"]
 
 
-@pytest.mark.parametrize("path", _DISCARD_PATHS)
+@pytest.mark.parametrize("path", _RESTARTS)
 async def test_discarding_error_instance_calls_on_stop_once(
-    manager, ctx, db, tmp_path, path
+    manager, ctx, db, tmp_path, parked, path
+):
+    cls = _family()
+    bot = await _error_bot(manager, ctx, cls)
+    old = cls.instances[0]
+    assert old.stop_calls == 1
+
+    await _discard(manager, db, tmp_path, path, parked)
+
+    assert old.stop_calls == 1
+    assert bot.status.value == "running"
+    assert bot.strategy is cls.instances[1]
+    await manager.stop_bot(BOT_ID)
+    assert [i.stop_calls for i in cls.instances] == [1, 1]
+
+
+@pytest.mark.parametrize("path", _EDITS)
+async def test_edit_of_a_restart_wait_bot_is_refused_without_on_stop(
+    manager, ctx, db, tmp_path, parked, path
 ):
     cls = _family()
     bot = await _error_bot(manager, ctx, cls)
     old = cls.instances[0]
 
-    await _discard(manager, db, tmp_path, path)
+    with pytest.raises(BotStateConflict):
+        await _discard(manager, db, tmp_path, path, parked)
 
+    assert bot.status.value == "error"
+    assert bot.strategy is old
+    assert bot.config.strategy_id == f"strat-{BOT_ID}"
     assert old.stop_calls == 1
-    assert bot.status.value == _DISCARD_END[path]
-    if path in ("resume", "auto_restart"):
-        assert bot.strategy is cls.instances[1]
-        await manager.stop_bot(BOT_ID)
-        assert [i.stop_calls for i in cls.instances] == [1, 1]
-    else:
-        assert bot.strategy is None
-        assert bot.config.strategy_id != f"strat-{BOT_ID}"
+    await manager.stop_bot(BOT_ID)
+    assert old.stop_calls == 1
 
 
-@pytest.mark.parametrize("path", _DISCARD_PATHS)
-async def test_failing_on_stop_does_not_block_discard(
-    manager, ctx, db, tmp_path, caplog, path
+@pytest.mark.parametrize("path", _RESTARTS)
+async def test_failing_on_stop_at_the_failure_does_not_block_the_next_run(
+    manager, ctx, db, tmp_path, caplog, parked, path
 ):
     cls = _family(stop_raises=True)
-    bot = await _error_bot(manager, ctx, cls)
+    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
+        bot = await _error_bot(manager, ctx, cls)
+        await _discard(manager, db, tmp_path, path, parked)
     old = cls.instances[0]
 
-    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
-        await _discard(manager, db, tmp_path, path)
-
     assert old.stop_calls == 1
-    assert bot.status.value == _DISCARD_END[path]
-    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
-    assert ("ERROR", "on_stop 실패 — 옛 전략 인스턴스를 버린다: bot-2699") in logged
-    failed = [r for r in caplog.records if "옛 전략 인스턴스" in r.getMessage()]
+    assert bot.status.value == "running"
+    failed = [r for r in caplog.records if r.getMessage().startswith("on_stop 실패")]
+    assert len(failed) == 1
+    assert failed[0].levelname == "ERROR"
     assert failed[0].exc_info is not None
 
 
@@ -880,30 +1060,48 @@ async def test_stopped_instance_is_not_stopped_again(manager, ctx, db, tmp_path)
     assert bot.strategy is None
 
 
-async def test_failed_constructor_after_discard_keeps_single_on_stop(manager, ctx):
+async def _old_error_bot(
+    old_manager: BotManager, ctx: StrategyContext, cls: Any
+) -> Bot:
+    bot = await _create(old_manager, ctx, cls)
+    await old_manager.start_bot(BOT_ID)
+    await _wait_loop(bot)
+    assert bot.status.value == "error"
+    return bot
+
+
+async def test_failed_constructor_after_discard_keeps_single_on_stop(old_manager, ctx):
+    """#3676의 결정을 기다려 옛 길에 둔다(생성자가 실패하는 재개의 답)."""
     cls = _family()
-    bot = await _error_bot(manager, ctx, cls)
+    bot = await _old_error_bot(old_manager, ctx, cls)
     old = cls.instances[0]
     cls.ctor_fails = True
 
     with pytest.raises(RuntimeError, match="ctor failed"):
-        await manager.resume_bot(BOT_ID)
+        await old_manager.resume_bot(BOT_ID)
     assert bot.strategy is old
     assert old.stop_calls == 1
 
-    await manager.stop_bot(BOT_ID)
+    await old_manager.stop_bot(BOT_ID)
 
     assert bot.status.value == "stopped"
     assert old.stop_calls == 1
 
 
-async def test_resume_after_failed_auto_restart_keeps_single_on_stop(manager, ctx):
+async def test_resume_after_failed_auto_restart_keeps_single_on_stop(
+    manager, ctx, parked
+):
     cls = _family()
     bot = await _error_bot(manager, ctx, cls)
     old = cls.instances[0]
     cls.ctor_fails = True
 
-    await manager._restart_after_cooldown(BOT_ID)
+    parked.fire(COOLDOWN)
+    await _until(
+        lambda: bot.error_message == "ctor failed" and parked.live(COOLDOWN) == 1,
+        "생성자의 실패 뒤 재시작 대기",
+        lambda: (bot.error_message, [s for s, _ in parked.sleepers]),
+    )
     assert bot.strategy is old
     assert old.stop_calls == 1
 
@@ -915,23 +1113,26 @@ async def test_resume_after_failed_auto_restart_keeps_single_on_stop(manager, ct
     assert old.stop_calls == 1
 
 
-async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(manager, ctx):
+async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(
+    old_manager, ctx
+):
+    """#3676의 결정을 기다려 옛 길에 둔다(on_start가 실패하는 시작의 답)."""
     cls = _family(fail_first=False)
-    bot = await _create(manager, ctx, cls)
+    bot = await _create(old_manager, ctx, cls)
     cls.start_fails = True
     with pytest.raises(RuntimeError, match="on_start failed"):
-        await manager.start_bot(BOT_ID)
+        await old_manager.start_bot(BOT_ID)
     assert bot.strategy is cls.instances[0]
 
     cls.start_fails = False
-    await manager.start_bot(BOT_ID)
+    await old_manager.start_bot(BOT_ID)
 
     assert bot.status.value == "running"
     assert [i.stop_calls for i in cls.instances] == [1, 0]
 
 
 @pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
-async def test_rejected_start_on_suspended_account_does_not_call_on_stop(
+async def test_rejected_start_on_suspended_account_does_not_call_on_stop_again(
     manager, ctx, method
 ):
     cls = _family()
@@ -946,19 +1147,16 @@ async def test_rejected_start_on_suspended_account_does_not_call_on_stop(
 
     assert bot.status.value == "error"
     assert bot.strategy is cls.instances[0]
-    assert cls.instances[0].stop_calls == 0
+    assert cls.instances[0].stop_calls == 1
+    assert len(cls.instances) == 1
 
 
-@pytest.mark.parametrize("call", ["start_bot", "resume_bot", "rebind"])
-async def test_rejected_start_while_stopping_does_not_call_on_stop(manager, ctx, call):
+async def test_rebind_while_stopping_does_not_call_on_stop(manager, ctx):
     bot = await _enter(manager, ctx, "stopping")
     strategy = bot.strategy
 
     with pytest.raises(BotStateConflict):
-        if call == "rebind":
-            bot.rebind_strategy("strat-other", _Steady)
-        else:
-            await getattr(manager, call)(BOT_ID)
+        bot.rebind_strategy("strat-other", _Steady)
 
     assert bot.strategy is strategy
     assert strategy.stop_calls == 0  # type: ignore[union-attr]
@@ -968,22 +1166,24 @@ async def test_on_stop_actions_are_dropped_and_earlier_actions_kept(
     manager, ctx, eventbus, caplog
 ):
     cancelled: list[str] = []
+    results: list[str] = []
 
     async def record(event: OrderCancelEvent) -> None:
         cancelled.append(event.order_id)
 
-    eventbus.subscribe(OrderCancelEvent, record)
-    cls = _family(stop_cancels=True)
-    bot = await _error_bot(manager, ctx, cls)
-    assert [a.order_id for a in ctx._pending_actions] == ["ord-before"]
+    async def step(event: BotStepCompletedEvent) -> None:
+        results.append(event.result)
 
+    eventbus.subscribe(OrderCancelEvent, record)
+    eventbus.subscribe(BotStepCompletedEvent, step)
+    cls = _family(stop_cancels=True)
     with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
+        bot = await _restart_wait(manager, ctx, cls)
+        assert [a.order_id for a in ctx._pending_actions] == ["ord-before"]
         await manager.resume_bot(BOT_ID)
-        for _ in range(100):
-            if cancelled:
-                break
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
+        await _until(
+            lambda: "success" in results, "새 실행의 성공한 스텝", lambda: results
+        )
 
     assert bot.status.value == "running"
     assert cls.instances[0].stop_calls == 1
