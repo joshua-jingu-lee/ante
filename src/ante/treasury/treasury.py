@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
-from ante.treasury.exceptions import DuplicateReservationError
+from ante.treasury.exceptions import BotNotStoppedError, DuplicateReservationError
 from ante.treasury.models import BotBudget
 
 if TYPE_CHECKING:
@@ -442,18 +442,21 @@ class Treasury:
         """봇의 예산 상태 동기 조회 (인메모리). PortfolioView용."""
         return self._budgets.get(bot_id)
 
-    def _check_bot_stopped(self, bot_id: str) -> None:
-        """봇이 중지 상태인지 확인. 운용 중이면 BotNotStoppedError."""
-        from ante.treasury.exceptions import BotNotStoppedError
-
+    def _refuse_deleting(self, bot_id: str) -> str:
+        """삭제 중인 봇이면 BotNotStoppedError, 아니면 상태 확인 콜백의 답."""
         if not self._bot_status_checker:
-            return
+            return ""
         status = self._bot_status_checker(bot_id)
         if status == BOT_DELETING_STATUS:
             raise BotNotStoppedError(
                 f"봇 '{bot_id}'은(는) 삭제 중인 봇입니다 — 예산을 바꿀 수 없습니다. "
                 f"다시 삭제하세요."
             )
+        return status
+
+    def _check_bot_stopped(self, bot_id: str) -> None:
+        """봇이 중지 상태인지 확인. 운용 중이거나 삭제 중이면 BotNotStoppedError."""
+        status = self._refuse_deleting(bot_id)
         if status and status not in ("stopped", "created", "error"):
             raise BotNotStoppedError(
                 f"봇 '{bot_id}'이(가) {status} 상태입니다. "
@@ -646,7 +649,7 @@ class Treasury:
             TreasuryInvalidAmountError: 목표 금액이 NaN/±Inf.
             ValueError: 목표 금액이 음수인 경우.
             InsufficientFundsError: 증액 시 미할당 잔액 부족, 감액 시 가용 예산 초과.
-            BotNotStoppedError: 봇이 운용 중.
+            BotNotStoppedError: 봇이 운용 중이거나 삭제 중(삭제 중은 변경이 0이어도).
         """
         from ante.treasury.exceptions import (
             InsufficientFundsError,
@@ -655,6 +658,7 @@ class Treasury:
             TreasuryInvalidAmountError,
         )
 
+        self._refuse_deleting(bot_id)
         if not math.isfinite(target_amount):
             raise TreasuryInvalidAmountError(target_amount, operation="update_budget")
         if target_amount < 0:
@@ -683,10 +687,9 @@ class Treasury:
             try:
                 await self.deallocate(bot_id, decrease)
             except TreasuryDeallocateExceedsAvailableError as exc:
-                available = budget.available if budget else 0.0
                 raise InsufficientFundsError(
                     f"예산 회수 실패: 회수 요청 {decrease:,.0f}, "
-                    f"가용 예산 {available:,.0f} ({exc})"
+                    f"가용 예산 {exc.available:,.0f} ({exc})"
                 ) from exc
 
         logger.info(
