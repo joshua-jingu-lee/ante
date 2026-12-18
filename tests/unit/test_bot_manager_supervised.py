@@ -63,6 +63,7 @@ from ante.eventbus.events import (
     BotStepCompletedEvent,
     BotStopEvent,
     BotStoppedEvent,
+    ExternalSignalEvent,
     NotificationEvent,
     OrderCancelEvent,
     OrderFilledEvent,
@@ -2058,3 +2059,195 @@ async def test_table_p4_start_from_the_step_event_does_not_wait(rig: Rig) -> Non
     assert rig.sup().handled == mark + 1
     assert bot._run.number == 1 and Calls.starts == 1
     assert rig.sup().state.stage is Stage.RUNNING
+
+
+# ── #3662: 옛 길의 테스트로만 잡히던 손실 통제의 칸 — 관리자의 칸 ──
+
+FAR = "acc-two"
+
+
+async def seed_in(rig: Rig, order_id: str, bot_id: str, account_id: str) -> None:
+    """그 계좌에 봇의 열린 주문 하나를 심는다."""
+    await rig.tracker.open(
+        order_id=order_id,
+        account_id=account_id,
+        bot_id=bot_id,
+        strategy_id=f"s-{bot_id}",
+        broker_order_id=f"bk-{order_id}",
+        symbol="005930",
+        side="buy",
+        order_type="limit",
+        ordered_qty=10,
+        submitted_date=business_date_kst(clock.now(UTC)),
+        order_price=10_000.0,
+    )
+
+
+class Pending(Idle):
+    """첫 스텝에 취소 액션 하나를 쌓고 멈춘다. 그 뒤의 스텝은 시그널 없이 끝난다."""
+
+    async def on_step(self, context):
+        Calls.steps += 1
+        if Calls.steps == 1:
+            self.ctx.cancel_order("ord-1", "전략의 취소")
+            await asyncio.Event().wait()
+        return []
+
+
+class PendingThenFail(Idle):
+    """첫 스텝에 취소 액션 하나를 쌓고 실패한다. 그 뒤의 스텝은 시그널 없이 끝난다."""
+
+    async def on_step(self, context):
+        Calls.steps += 1
+        if Calls.steps == 1:
+            self.ctx.cancel_order("ord-1", "전략의 취소")
+            raise RuntimeError("boom once")
+        return []
+
+
+class Held(Idle):
+    """스텝은 곧 끝나고 ``on_data`` 는 풀어 줄 때까지 붙잡은 뒤 매수 둘을 낸다."""
+
+    meta = StrategyMeta(
+        name="held",
+        version="1.0.0",
+        description="test",
+        accepts_external_signals=True,
+    )
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def on_step(self, context):
+        return []
+
+    async def on_data(self, data):
+        Held.entered.set()
+        await Held.release.wait()
+        return [Signal(symbol="005930", side="buy", quantity=1.0)] * 2
+
+
+def _results(rig: Rig) -> list[str]:
+    return [e.result for e in rig.of(BotStepCompletedEvent)]
+
+
+async def test_stop_reclaims_only_in_the_bot_account(rig: Rig) -> None:
+    """칸 2: 정지의 회수는 봇의 계좌에서만 한다(다른 계좌의 닫힌 예약은 둔다)."""
+    far = Treasury(
+        db=rig.db, eventbus=rig.bus, account_id=FAR, order_tracker=rig.tracker
+    )
+    await far.initialize()
+    await far.set_account_balance(10_000_000.0)
+    rig.treasuries._treasuries[FAR] = far
+    for treasury, order_id in ((rig.treasury, "ord-own"), (far, "ord-far")):
+        await treasury.allocate(BOT, 1_000_000.0)
+        await seed_in(rig, order_id, BOT, treasury.account_id)
+        await treasury.reserve_for_order(BOT, order_id, 50_000.0)
+        await rig.tracker.mark_terminal(order_id, "cancelled")
+    await rig.create()
+    await rig.start()
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert rig.treasury.get_reservations(BOT) == {}
+    assert far.get_reservations(BOT) == {"ord-far": 50_000.0}
+    assert rig.cancel_seen == []
+
+
+async def test_stop_targets_only_its_own_open_orders(rig: Rig) -> None:
+    """칸 7: 정지는 그 봇의 열린 주문만 취소한다(다른 봇의 것과 끝난 것은 둔다)."""
+    await rig.create()
+    await rig.start()
+    await rig.seed("ord-own")
+    await rig.seed("ord-other", bot_id=OTHER)
+    await rig.seed("ord-done")
+    await rig.tracker.mark_terminal("ord-done", "rejected")
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed, cleanup.skipped) == (1, 0, 0)
+    assert rig.cancel_seen == ["ord-own"]
+    still = [r.order_id for r in await rig.tracker.get_open_orders(ACCT)]
+    assert still == ["ord-other"]
+
+
+async def test_stop_drops_the_pending_actions(rig: Rig) -> None:
+    """칸 8: 정지는 대기 액션을 버린다(다시 시작한 첫 스텝도 그 취소를 내지 않는다)."""
+    bot = await rig.create(Pending)
+    await rig.start()
+    await until(lambda: bot._ctx._pending_actions != [])
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert bot._ctx._pending_actions == []
+    await rig.start()
+    await until(lambda: _results(rig) == ["success"])
+    assert rig.of(OrderCancelEvent) == []
+
+
+async def test_failure_into_restart_wait_keeps_the_pending_actions(rig: Rig) -> None:
+    """칸 20: 재시작 대기로 가는 실패는 대기 액션을 둔다(스펙 bot 03 정지 문단)."""
+    bot = await rig.create(PendingThenFail)
+    await rig.seed("ord-1")
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1)
+    assert rig.sup().state.stage is Stage.RESTART_WAIT
+    assert [a.order_id for a in bot._ctx._pending_actions] == ["ord-1"]
+    assert rig.cancel_seen == []
+    rig.clock.fire(COOLDOWN)
+    await until(lambda: "success" in _results(rig))
+    assert [e.order_id for e in rig.of(OrderCancelEvent)] == ["ord-1"]
+    assert rig.cancel_seen == ["ord-1"]
+    assert bot._ctx._pending_actions == []
+
+
+async def _close_by_stop(rig: Rig) -> None:
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+
+
+async def _close_by_delete(rig: Rig) -> None:
+    await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+
+
+async def _close_by_suspension(rig: Rig) -> None:
+    await asyncio.wait_for(rig.bus.publish(_suspension()), 5)
+    await until(lambda: rig.sup().state.stage is Stage.IDLE)
+
+
+async def _close_by_stop_then_start(rig: Rig) -> None:
+    await _close_by_stop(rig)
+    await rig.start()
+
+
+@pytest.mark.parametrize(
+    "close",
+    [_close_by_stop, _close_by_delete, _close_by_suspension, _close_by_stop_then_start],
+)
+async def test_held_on_data_signals_are_dropped_after_the_gate_closes(
+    rig: Rig,
+    caplog: pytest.LogCaptureFixture,
+    close: Callable[[Rig], Any],
+) -> None:
+    """칸 17: 붙잡힌 on_data의 시그널은 관문이 닫히거나 실행이 바뀐 뒤 버린다."""
+    Held.entered, Held.release = asyncio.Event(), asyncio.Event()
+    caplog.set_level(logging.WARNING, logger="ante.bot.bot")
+    bot = await rig.create(Held)
+    await rig.start()
+    await until(
+        lambda: _results(rig) == ["success"] and bot.status is BotStatus.RUNNING
+    )
+    signal = ExternalSignalEvent(
+        account_id=ACCT,
+        bot_id=BOT,
+        signal_id="sig-1",
+        symbol="005930",
+        action="buy",
+    )
+    publishing = asyncio.ensure_future(rig.bus.publish(signal))
+    try:
+        await until(Held.entered.is_set)
+        await close(rig)
+    finally:
+        Held.release.set()
+    await asyncio.wait_for(publishing, 5)
+    assert rig.of(OrderRequestEvent) == []
+    dropped = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ante.bot.bot" and r.getMessage().startswith("주문 요청 버림")
+    ]
+    assert len(dropped) == 1 and "시그널 2건" in dropped[0]
