@@ -222,7 +222,7 @@ async def _drain(bots: list[Bot], tasks: list[asyncio.Task[None]]) -> None:
 
 @pytest.fixture
 async def manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]:
-    m = BotManager(eventbus=eventbus, db=db)
+    m = BotManager(eventbus=eventbus, db=db, supervised=False)
     await m.initialize()
     created: list[Bot] = []
     original = m.create_bot

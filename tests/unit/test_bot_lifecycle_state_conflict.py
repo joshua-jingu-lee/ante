@@ -111,7 +111,7 @@ async def db(tmp_path):
 
 @pytest.fixture
 async def manager(eventbus: EventBus, db: Database) -> BotManager:
-    m = BotManager(eventbus=eventbus, db=db)
+    m = BotManager(eventbus=eventbus, db=db, supervised=False)
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):

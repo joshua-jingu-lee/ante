@@ -108,7 +108,7 @@ async def env(tmp_path):
     eventbus = EventBus()
     registry = StrategyRegistry(db)
     await registry.initialize()
-    manager = BotManager(eventbus=eventbus, db=db)
+    manager = BotManager(eventbus=eventbus, db=db, supervised=False)
     await manager.initialize()
 
     assert await _register(registry, tmp_path, "registered_only") == REGISTERED

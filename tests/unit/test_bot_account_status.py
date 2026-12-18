@@ -109,7 +109,9 @@ async def account_service(db, eventbus):
 
 @pytest.fixture
 async def manager(eventbus, db, account_service):
-    m = BotManager(eventbus=eventbus, db=db, account_service=account_service)
+    m = BotManager(
+        eventbus=eventbus, db=db, account_service=account_service, supervised=False
+    )
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):

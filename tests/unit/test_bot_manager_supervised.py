@@ -516,7 +516,7 @@ class Counting:
         return self.real(*args, **kwargs)
 
 
-@pytest.mark.parametrize("supervised", [None, False, True])
+@pytest.mark.parametrize("supervised", [False, False, True])
 async def test_supervisor_and_executor_are_made_only_on_the_new_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: bool | None
 ) -> None:
@@ -1812,11 +1812,11 @@ async def test_approval_stop_on_the_new_path_keeps_the_reason(rig: Rig) -> None:
 
 @pytest.fixture
 async def old(tmp_path: Path) -> AsyncIterator[Rig]:
-    """운영의 조립(옛 등록)의 틀."""
+    """옛 길을 명시한 틀."""
     db = Database(str(tmp_path / "old.db"))
     await db.connect()
     made = Rig(db, tmp_path)
-    await made.setup(supervised=None)
+    await made.setup(supervised=False)
     yield made
     await made.shut()
     await made.stops.stop()

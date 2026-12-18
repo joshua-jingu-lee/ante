@@ -65,7 +65,7 @@ class TestBotManagerNotifications:
 
         from ante.bot.manager import BotManager
 
-        mgr = BotManager(eventbus=eventbus, db=db)
+        mgr = BotManager(eventbus=eventbus, db=db, supervised=False)
         await mgr.initialize()
         try:
             yield mgr

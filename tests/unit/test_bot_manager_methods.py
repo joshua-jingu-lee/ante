@@ -89,7 +89,7 @@ async def db(tmp_path):
 
 @pytest.fixture
 async def manager(eventbus, db):
-    m = BotManager(eventbus=eventbus, db=db)
+    m = BotManager(eventbus=eventbus, db=db, supervised=False)
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
@@ -567,7 +567,7 @@ class TestBotConfigDBRoundtrip:
         await manager.create_bot(config, SimpleStrategy, ctx)
 
         # 새 매니저로 DB 에서 다시 로드 — 프로세스 재시작 시뮬레이션
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -652,7 +652,7 @@ class TestBotConfigDBRoundtrip:
             ("legacy-bot", "legacy", "s1", "acc-test", legacy_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -695,7 +695,7 @@ class TestBotConfigDBRoundtrip:
             ("partial-bot", "partial", "s1", "acc-test", partial, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -746,7 +746,7 @@ class TestBotConfigDBRoundtrip:
             ("bad-cooldown", "bad", "s1", "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -783,7 +783,7 @@ class TestBotConfigDBRoundtrip:
             ("null-auto", "null", "s1", "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -815,7 +815,7 @@ class TestBotConfigDBRoundtrip:
             ("null-num", "null", "s1", "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -843,7 +843,7 @@ class TestBotConfigDBRoundtrip:
             ("bad-interval", "bad", "s1", "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -876,7 +876,7 @@ class TestBotConfigDBRoundtrip:
             ("blank-acc", "blank", "s1", "", valid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -1072,7 +1072,7 @@ class TestDeletedBotIdReuse:
         except BotAlreadyExistsError:
             pass
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         await manager2.load_from_db()
         in_memory = manager.get_bot("bot-re") is not None
@@ -1131,7 +1131,7 @@ class TestDeletedBotIdReuse:
             SimpleStrategy,
             ctx,
         )
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
 
         assert await manager2.is_bot_id_taken("bot-orphan") is False

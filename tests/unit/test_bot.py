@@ -1138,7 +1138,7 @@ class TestBotManager:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db)
+        m = BotManager(eventbus=eventbus, db=db, supervised=False)
         await m.initialize()
         yield m
         # 모든 봇 태스크 강제 취소
@@ -1458,7 +1458,7 @@ class TestBotManager:
         await manager.create_bot(config, SimpleStrategy, ctx)
 
         # 새 매니저로 DB에서 로드
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -1489,7 +1489,7 @@ class TestBotManager:
         )
 
         # 새 매니저로 로드 — bot_type/exchange 무시, account_id 사용
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count >= 1
@@ -1537,7 +1537,7 @@ class TestBotManager:
             ("legacy-default-bot", "legacy", "s1", "default", valid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -1666,7 +1666,7 @@ class TestBotManager:
                VALUES (?, ?, ?, ?, ?, ?)""",
             ("corrupt-bot", "corrupt", "s1", "acc-test", "{not json", "created"),
         )
-        manager2 = BotManager(eventbus=eventbus, db=db)
+        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager2.initialize()
         with pytest.raises(json.JSONDecodeError):
             await manager2.load_from_db()
@@ -2094,7 +2094,7 @@ class TestBotSignalAcrossStopAndRestart:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db)
+        m = BotManager(eventbus=eventbus, db=db, supervised=False)
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
@@ -3024,7 +3024,7 @@ class TestBotOrderGateAfterStop:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db)
+        m = BotManager(eventbus=eventbus, db=db, supervised=False)
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
         yield m
@@ -3836,7 +3836,10 @@ class TestBotOrderGateAfterStop:
     ):
         """시작했던 봇을 청산과 함께 삭제해도 청산 주문은 발행된다."""
         manager = BotManager(
-            eventbus=eventbus, db=db, trade_service=_PositionsTradeService()
+            eventbus=eventbus,
+            db=db,
+            trade_service=_PositionsTradeService(),
+            supervised=False,
         )
         await manager.initialize()
         orders = _collect(eventbus, OrderRequestEvent)

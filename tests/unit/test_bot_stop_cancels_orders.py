@@ -199,7 +199,8 @@ class Rig:
             eventbus=self.bus,
             db=self.db,
             order_tracker=self.tracker,
-            trade_service=self.trade_service,  # type: ignore[arg-type]
+            trade_service=self.trade_service,  # type: ignore[arg-type],
+            supervised=False,
         )
         await self.manager.initialize()
         self.manager.set_stop_order_manager(self.stops)

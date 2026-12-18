@@ -290,7 +290,7 @@ class BotManager:
         signal_channel_registry: SignalChannelRegistry | None = None,
         order_tracker: OrderTracker | None = None,
         *,
-        supervised: bool = False,
+        supervised: bool = True,
         sleep: Callable[[float], Awaitable[None]] = _cooldown_sleep,
     ) -> None:
         self._eventbus = eventbus

@@ -600,7 +600,7 @@ class TestBotStrategyNotFoundEquivalence:
         await strategy_registry.initialize()
         audit_logger = AuditLogger(db)
         await audit_logger.initialize()
-        bot_manager = BotManager(eventbus=EventBus(), db=db)
+        bot_manager = BotManager(eventbus=EventBus(), db=db, supervised=False)
         await bot_manager.initialize()
         services = ServiceRegistry(
             account=MagicMock(),

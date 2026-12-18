@@ -123,7 +123,9 @@ async def treasury_manager(treasury):
 
 @pytest.fixture
 async def manager(eventbus, db, treasury_manager):
-    m = BotManager(eventbus=eventbus, db=db, treasury_manager=treasury_manager)
+    m = BotManager(
+        eventbus=eventbus, db=db, treasury_manager=treasury_manager, supervised=False
+    )
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
@@ -272,6 +274,7 @@ class TestDeleteBotSnapshotCleanupFailure:
             treasury_manager=treasury_manager,
             snapshot=snapshot,
             signal_key_manager=keys,
+            supervised=False,
         )
         await m.initialize()
         config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="test")
