@@ -1567,6 +1567,14 @@ async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
             await lock.acquire()
 
     rig.manager._save_bot_config = save  # type: ignore[method-assign]
+    releasing: list[str] = []
+    release = treasury.release_budget
+
+    async def counted_release(bot_id: str) -> float:
+        releasing.append(bot_id)
+        return await release(bot_id)
+
+    treasury.release_budget = counted_release  # type: ignore[method-assign]
     try:
         editing = asyncio.ensure_future(rig.manager.update_bot(BOT, budget=target))
         await until(
@@ -1587,7 +1595,7 @@ async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
         orphan = _orphan(rig)
         mark = len(recorder.sql)
         deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
-        await until(lambda: len(recorder.sql) > mark)
+        await until(lambda: len(recorder.sql) > mark or releasing != [])
     finally:
         if lock.locked():
             lock.release()
