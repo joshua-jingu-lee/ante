@@ -1012,7 +1012,7 @@ async def test_reclaim_bot_reservations_matches_the_stopped_subscriber(
             BotManager(
                 eventbus=treasury._eventbus,
                 db=db,
-                treasury_manager=SimpleNamespace(get=lambda _: treasury),  # type: ignore[arg-type],
+                treasury_manager=SimpleNamespace(get=lambda _: treasury),  # type: ignore[arg-type]
                 supervised=False,
             )._subscribe_events()
             await treasury._eventbus.publish(
