@@ -71,6 +71,16 @@ class FailingStrategy(Strategy):
         return []
 
 
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
+
+
 async def _restart_wait_bot(manager, ctx):
     """실제 실패로 재시작 대기(표시 ERROR)에 둔 봇."""
     config = BotConfig(
@@ -79,11 +89,7 @@ async def _restart_wait_bot(manager, ctx):
     FailingStrategy.failed = False
     bot = await manager.create_bot(config, FailingStrategy, ctx)
     await manager.start_bot("bot1")
-    for _ in range(1000):
-        if bot.status == BotStatus.ERROR:
-            break
-        await asyncio.sleep(0)
-    assert bot.status == BotStatus.ERROR
+    await _until(lambda: bot.status == BotStatus.ERROR)
     return bot
 
 
@@ -114,6 +120,22 @@ async def db(tmp_path):
         await asyncio.wait_for(database.close(), timeout=5.0)
     except TimeoutError:
         pass
+
+
+@pytest.fixture(autouse=True)
+async def _stop_every_manager(db, monkeypatch):
+    """이 파일에서 초기화한 관리자를 DB를 닫기 전에 모두 멈춘다(단언이 실패해도)."""
+    made: list[BotManager] = []
+    real = BotManager.initialize
+
+    async def initialize(self, *args, **kwargs):
+        made.append(self)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotManager, "initialize", initialize)
+    yield
+    for made_manager in made:
+        await asyncio.wait_for(made_manager.stop_all(), timeout=5.0)
 
 
 @pytest.fixture
@@ -1123,22 +1145,30 @@ class TestDeletedBotIdReuse:
         )
         assert manager.get_bot("bot-del") is None
 
-    async def test_is_bot_id_taken(self, old_manager, ctx):
-        """메모리·``deleted`` 행이면 참, 없는 id 와 hard delete 뒤면 거짓."""
-        manager = old_manager
-        for bot_id in ("bot-live", "bot-soft", "bot-hard"):
+    async def test_is_bot_id_taken(self, manager, ctx):
+        """메모리·``deleted`` 행이면 참, 없는 id 면 거짓."""
+        for bot_id in ("bot-live", "bot-soft"):
             await manager.create_bot(
                 BotConfig(bot_id=bot_id, strategy_id="s1", account_id="acc-a"),
                 SimpleStrategy,
                 ctx,
             )
         await manager.delete_bot("bot-soft")
-        await manager.delete_bot("bot-hard", hard=True)
 
         assert await manager.is_bot_id_taken("bot-live") is True
         assert await manager.is_bot_id_taken("bot-soft") is True
-        assert await manager.is_bot_id_taken("bot-hard") is False
         assert await manager.is_bot_id_taken("bot-none") is False
+
+    async def test_is_bot_id_taken_after_hard_delete(self, old_manager, ctx):
+        """hard delete 뒤의 id 는 거짓(행 삭제의 갈래)."""
+        await old_manager.create_bot(
+            BotConfig(bot_id="bot-hard", strategy_id="s1", account_id="acc-a"),
+            SimpleStrategy,
+            ctx,
+        )
+        await old_manager.delete_bot("bot-hard", hard=True)
+
+        assert await old_manager.is_bot_id_taken("bot-hard") is False
 
     async def test_non_deleted_orphan_row_can_be_recreated(
         self, manager, eventbus, ctx, db

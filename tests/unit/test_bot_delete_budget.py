@@ -121,6 +121,22 @@ async def treasury_manager(treasury):
     return mgr
 
 
+@pytest.fixture(autouse=True)
+async def _stop_every_manager(db, monkeypatch):
+    """이 파일에서 초기화한 관리자를 DB를 닫기 전에 모두 멈춘다(단언이 실패해도)."""
+    made: list[BotManager] = []
+    real = BotManager.initialize
+
+    async def initialize(self, *args, **kwargs):
+        made.append(self)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotManager, "initialize", initialize)
+    yield
+    for made_manager in made:
+        await asyncio.wait_for(made_manager.stop_all(), timeout=5.0)
+
+
 @pytest.fixture
 async def manager(eventbus, db, treasury_manager):
     m = BotManager(eventbus=eventbus, db=db, treasury_manager=treasury_manager)

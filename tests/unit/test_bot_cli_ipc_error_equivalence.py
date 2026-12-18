@@ -632,8 +632,9 @@ class TestBotStrategyNotFoundEquivalence:
     ) -> None:
         db = Database(str(tmp_path / "ante.db"))
         await db.connect()
-        server, bot_manager = await self._real_services(db)
+        bot_manager = None
         try:
+            server, bot_manager = await self._real_services(db)
             create = await server._dispatch(
                 {
                     "id": "req-1",
@@ -685,15 +686,17 @@ class TestBotStrategyNotFoundEquivalence:
             assert bot_manager.get_bot("bot-1").config.strategy_id == "old"
             assert await self._row_counts(db) == (1, 0)
         finally:
-            await bot_manager.stop_all()
+            if bot_manager is not None:
+                await bot_manager.stop_all()
             await db.close()
 
     @pytest.mark.asyncio
     async def test_handler_error_is_not_found_category(self, tmp_path: Path) -> None:
         db = Database(str(tmp_path / "ante.db"))
         await db.connect()
+        bot_manager = None
         try:
-            server, _ = await self._real_services(db)
+            server, bot_manager = await self._real_services(db)
             with pytest.raises(StrategyNotFoundError) as excinfo:
                 await _handle_bot_create(
                     server._service_registry,
@@ -713,6 +716,8 @@ class TestBotStrategyNotFoundEquivalence:
                 "message": "전략을 찾을 수 없습니다: nope",
             }
         finally:
+            if bot_manager is not None:
+                await bot_manager.stop_all()
             await db.close()
 
     @pytest.mark.parametrize(

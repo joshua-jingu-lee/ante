@@ -149,6 +149,22 @@ async def db(tmp_path):
         pass
 
 
+@pytest.fixture(autouse=True)
+async def _stop_every_manager(db, monkeypatch):
+    """이 파일에서 초기화한 관리자를 DB를 닫기 전에 모두 멈춘다(단언이 실패해도)."""
+    made: list[BotManager] = []
+    real = BotManager.initialize
+
+    async def initialize(self, *args, **kwargs):
+        made.append(self)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotManager, "initialize", initialize)
+    yield
+    for made_manager in made:
+        await asyncio.wait_for(made_manager.stop_all(), timeout=5.0)
+
+
 async def _make_stopped_bot(
     manager: BotManager,
     ctx: StrategyContext,
@@ -156,7 +172,7 @@ async def _make_stopped_bot(
     account_id: str,
     interval_seconds: int = 60,
 ) -> str:
-    """쉬는 ``bot1`` 을 만든다."""
+    """생성됨(쉼)의 ``bot1`` 을 만든다. 이름과 달리 시작하거나 멈춘 적이 없다."""
     config = BotConfig(
         bot_id="bot1",
         strategy_id="s1",
@@ -859,6 +875,16 @@ class TestUpdateBotBudgetRollback:
         assert sleep_treasury.update_budget_calls == [(bot_id, 100_000.0)]
 
 
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
+
+
 async def _manager_with_treasury(eventbus, db, ctx, *, supervised: bool = True):
     treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-test")
     await treasury.initialize()
@@ -888,11 +914,7 @@ class TestUpdateBotRacingDelete:
 
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         await asyncio.wait_for(manager.update_bot("bot1", budget=200_000.0), 5)
-        for _ in range(1000):
-            if manager.get_bot("bot1") is None:
-                break
-            await asyncio.sleep(0)
-        assert manager.get_bot("bot1") is None
+        await _until(lambda: manager.get_bot("bot1") is None)
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == pytest.approx(1_000_000.0)
 
