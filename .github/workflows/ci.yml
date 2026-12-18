@@ -184,6 +184,7 @@ jobs:
           coverage report --fail-under=80
 
       - name: Run integration tests
+        timeout-minutes: 5
         env:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
         run: pytest tests/integration/ -x --tb=short -q
