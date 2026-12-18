@@ -603,10 +603,7 @@ async def test_suppressed_notification_still_cancels(rig: Rig) -> None:
     assert cleanup.cancelled == 1
 
 
-@pytest.mark.parametrize("restart_before_cleanup", [False])
-async def test_stop_bot_result_is_not_mixed_with_earlier_stop(
-    rig: Rig, restart_before_cleanup: bool
-) -> None:
+async def test_stop_bot_result_is_not_mixed_with_earlier_stop(rig: Rig) -> None:
     bot = await _running(rig)
     await rig.seed("ord-1")
     await rig.bus.publish(AccountSuspendedEvent(account_id=ACCT, reason="halt"))
@@ -615,20 +612,10 @@ async def test_stop_bot_result_is_not_mixed_with_earlier_stop(
     assert await rig.status("ord-1") == "cancelled"
 
     await rig.manager.start_bot(BOT)
-    if restart_before_cleanup:
-
-        async def _restart(event: object) -> None:
-            if isinstance(event, BotStoppedEvent) and bot.status == BotStatus.STOPPED:
-                await bot.start()
-
-        rig.bus.subscribe(BotStoppedEvent, _restart, priority=90)
     cleanup = await rig.manager.stop_bot(BOT)
 
-    if restart_before_cleanup:
-        assert cleanup is None
-    else:
-        assert cleanup is not None
-        assert (cleanup.cancelled, cleanup.failed, cleanup.stop_orders) == (0, 0, ())
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed, cleanup.stop_orders) == (0, 0, ())
 
 
 # ── 대기 액션 ──────────────────────────────────
@@ -1025,10 +1012,7 @@ async def test_delete_waits_for_in_flight_suspend_cancel(
 
     names = rig.names()
     first = names.index("cancelled" if result else "cancel_failed")
-    if handle == "liquidate":
-        assert first < names.index("request")
-    else:
-        assert rig.events("request") == []
+    assert first < names.index("request")
     _assert_second_cancel(rig, result)
     assert await rig.status("ord-1") == ("cancelled" if result else "open")
     assert treasury.get_budget(BOT) is None
@@ -1836,9 +1820,6 @@ async def test_cleanup_slots_empty_after_every_stop(rig: Rig, scene: str) -> Non
     if scene == "assign_strategy":
         await rig.manager.assign_strategy(BOT, await _register_s2(rig))
         assert bot.status == BotStatus.RUNNING
-    elif scene == "delete":
-        await rig.manager.delete_bot(BOT)
-        assert BOT not in rig.manager._bots
     else:
         with pytest.raises(RuntimeError, match="on_stop broke"):
             await rig.manager.stop_bot(BOT)

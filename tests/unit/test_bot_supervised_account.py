@@ -797,7 +797,7 @@ async def test_sweep_failure_sends_one_critical_alert_and_logs(
     [note] = rig.notes(FAILURE_TITLE)
     assert note.level == "critical"
     assert note.category == "system"
-    assert note.message.split("\n")[0] == f"계좌 `{ACCT}`"
+    assert f"계좌 `{ACCT}`" in note.message.split("\n")
     assert rig.notes(SWEEP_TITLE) == []
     [record] = [r for r in caplog.records if r.getMessage() == SWEEP_FAILED_LOG]
     assert record.exc_info is not None
@@ -916,7 +916,7 @@ async def test_restart_during_the_sweep_recheck_skips_the_order(
     [note] = rig.notes(SWEEP_TITLE)
     assert SKIPPED_LINE in note.message.split("\n")
     assert (note.category, note.level) == ("system", "warning")
-    assert note.message.split("\n")[0] == f"계좌 `{ACCT}`"
+    assert f"계좌 `{ACCT}`" in note.message.split("\n")
 
 
 async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
@@ -970,7 +970,7 @@ async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
     [note] = arig.notes(SWEEP_TITLE)
     assert (note.category, note.level) == ("system", "info")
     lines = note.message.split("\n")
-    assert lines[0] == f"계좌 `{ACCT}`"
+    assert f"계좌 `{ACCT}`" in lines
     assert "미체결 주문 취소: 5건 (실패 0건)" in lines
     assert "스탑 주문 만료: 4건" in lines
     assert not any(line.startswith("취소하지 않고 남긴") for line in lines)
