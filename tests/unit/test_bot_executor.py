@@ -814,6 +814,15 @@ async def test_follow_up_orders_check_the_blocking_count(
     assert len(rig.of(OrderRequestEvent)) == (0 if blocked else 1)
 
 
+@pytest.mark.parametrize("blocked", [True, False], ids=["blocked", "open"])
+async def test_run_orders_check_the_blocking_count(rig: Rig, blocked: bool) -> None:
+    rig.build(Idle, blocked=False)
+    rig.bot._blocked = lambda: blocked
+    signals = [Signal(symbol="005930", side="buy", quantity=1.0)]
+    await rig.bot._publish_signals(signals, run=rig.bot._run)
+    assert len(rig.of(OrderRequestEvent)) == (0 if blocked else 1)
+
+
 async def test_restart_run_end_is_reported_with_its_kind(rig: Rig) -> None:
     rig.build(Failing, Policy(1, True))
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
