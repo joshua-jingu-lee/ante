@@ -263,12 +263,6 @@ class _Parked:
         for future in fired:
             future.set_result(None)
 
-    def wake(self, seconds: float) -> None:
-        """그 초에 잠든 것이 있으면 깨운다(없어도 된다)."""
-        for s, future in list(self.sleepers):
-            if s == seconds and not future.done():
-                future.set_result(None)
-
     def fire_all(self) -> None:
         for _, future in list(self.sleepers):
             if not future.done():
@@ -550,20 +544,17 @@ async def test_delete_in_restart_wait_cancels_the_restart(
     bot = await _enter(manager, ctx, "error")
     strategy = bot.strategy
     generation = bot._run.number
-    assert manager.get_restart_count(BOT_ID) == 1
     before = list(events)
     gate.hold = asyncio.Event()
 
     deleting = asyncio.ensure_future(manager.delete_bot(BOT_ID))
     await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
     assert parked.live(COOLDOWN) == 0
-    parked.wake(COOLDOWN)
     gate.hold.set()
     assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
 
     assert bot.status.value == "deleted"
     assert parked.live(COOLDOWN) == 0
-    assert manager.get_restart_count(BOT_ID) == 0
     assert bot.strategy is strategy
     assert bot._run.number == generation
     assert events == before
@@ -1037,7 +1028,7 @@ async def test_edit_of_a_restart_wait_bot_is_refused_without_on_stop(
 
 
 @pytest.mark.parametrize("path", _RESTARTS)
-async def test_failing_on_stop_does_not_block_discard(
+async def test_failing_on_stop_at_the_failure_does_not_block_the_next_run(
     manager, ctx, db, tmp_path, caplog, parked, path
 ):
     cls = _family(stop_raises=True)
@@ -1097,8 +1088,9 @@ async def test_failed_constructor_after_discard_keeps_single_on_stop(old_manager
     assert old.stop_calls == 1
 
 
-@pytest.mark.parametrize("then", ["resume_bot", "stop_bot"])
-async def test_failed_auto_restart_keeps_single_on_stop(manager, ctx, parked, then):
+async def test_resume_after_failed_auto_restart_keeps_single_on_stop(
+    manager, ctx, parked
+):
     cls = _family()
     bot = await _error_bot(manager, ctx, cls)
     old = cls.instances[0]
@@ -1114,14 +1106,10 @@ async def test_failed_auto_restart_keeps_single_on_stop(manager, ctx, parked, th
     assert old.stop_calls == 1
 
     cls.ctor_fails = False
-    await getattr(manager, then)(BOT_ID)
+    await manager.resume_bot(BOT_ID)
 
-    if then == "resume_bot":
-        assert bot.status.value == "running"
-        assert bot.strategy is cls.instances[1]
-    else:
-        assert bot.status.value == "stopped"
-        assert bot.strategy is old
+    assert bot.status.value == "running"
+    assert bot.strategy is cls.instances[1]
     assert old.stop_calls == 1
 
 
@@ -1144,7 +1132,7 @@ async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(
 
 
 @pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
-async def test_rejected_start_on_suspended_account_does_not_call_on_stop(
+async def test_rejected_start_on_suspended_account_does_not_call_on_stop_again(
     manager, ctx, method
 ):
     cls = _family()

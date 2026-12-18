@@ -32,7 +32,7 @@ def eventbus():
     return EventBus()
 
 
-COOLDOWN = 10
+COOLDOWN = 20
 
 
 class _Parked:
@@ -58,12 +58,6 @@ class _Parked:
         assert fired, f"{seconds}초에 잠든 것이 없다"
         for future in fired:
             future.set_result(None)
-
-    def wake(self, seconds: float) -> None:
-        """그 초에 잠든 것이 있으면 깨운다(없어도 된다)."""
-        for s, future in list(self.sleepers):
-            if s == seconds and not future.done():
-                future.set_result(None)
 
     def fire_all(self) -> None:
         for _, future in list(self.sleepers):
@@ -328,7 +322,7 @@ class TestDeleteStopsRestart:
     async def test_delete_held_at_the_save_never_restarts(
         self, manager, eventbus, parked, gate
     ):
-        """저장에서 붙든 삭제 동안 예약 재시작이 없고, 쿨다운을 깨워도 돌지 않는다."""
+        """저장에서 붙든 삭제 동안 예약 재시작(잠든 쿨다운)이 없다."""
         bot = await _failing_bot(manager, parked)
         await _cooldown(parked)
         generation = bot._run.number
@@ -340,12 +334,37 @@ class TestDeleteStopsRestart:
         await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
 
         assert parked.live(COOLDOWN) == 0
-        parked.wake(COOLDOWN)
         gate.hold.set()
         assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
 
         assert bot.status == BotStatus.DELETED
         assert bot._run.number == generation
+        assert started == []
+
+    async def test_restart_due_behind_the_delete_never_starts(
+        self, manager, eventbus, parked
+    ):
+        """삭제의 의도 뒤에 감독자에 닿은 재시작의 때는 실행을 시작하지 않는다.
+
+        삭제를 띄운 뒤 같은 차례에 쿨다운을 깨운다. ``delete_bot`` 은 첫 기다림 전에
+        감독자의 큐에 의도를 넣고, 깨운 타이머는 그 뒤에 재시작의 때를 넣는다(사적
+        구조: 감독자의 큐는 들어온 차례로 처리한다). 그 재시작의 때는 삭제가 낸 타이머
+        취소의 토큰으로 걸러지고, 전이 함수의 단계 검사가 한 번 더 막는다 — 이
+        테스트는 둘을 함께 뺄 때 빨강이고, 단계 검사만의 몫은 전수 탐색이 본다.
+        """
+        bot = await _failing_bot(manager, parked)
+        await _cooldown(parked)
+        generation = bot._run.number
+        started: list[BotStartedEvent] = []
+        eventbus.subscribe(BotStartedEvent, started.append)
+
+        deleting = asyncio.ensure_future(manager.delete_bot("bot-1"))
+        parked.fire(COOLDOWN)
+        assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
+
+        assert bot.status == BotStatus.DELETED
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
         assert started == []
 
     async def test_hard_delete_clears_restart_count(self, old_manager):
