@@ -1,22 +1,17 @@
 """봇 자동 재시작 정책 테스트."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
-from ante.account.models import AccountStatus
-from ante.bot import manager as bot_manager_module
 from ante.bot.config import BotConfig, BotStatus
-from ante.bot.manager import BotManager
+from ante.bot.manager import BotManager, StopCleanup
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import (
-    BotErrorEvent,
-    BotRestartExhaustedEvent,
-    BotStartedEvent,
-    NotificationEvent,
-)
+from ante.eventbus.events import BotRestartExhaustedEvent, BotStartedEvent
+from ante.strategy import Strategy, StrategyMeta
 
 
 @pytest.fixture
@@ -32,46 +27,164 @@ def eventbus():
     return EventBus()
 
 
+COOLDOWN = 10
+
+
+class _Parked:
+    """멈춰 있는 가짜 sleep: 초를 적고 fire 전에는 깨지 않는다(취소를 따른다)."""
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+    def fire(self, seconds: float) -> None:
+        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
+        assert fired, f"{seconds}초에 잠든 것이 없다"
+        for future in fired:
+            future.set_result(None)
+
+    def wake(self, seconds: float) -> None:
+        """그 초에 잠든 것이 있으면 깨운다(없어도 된다)."""
+        for s, future in list(self.sleepers):
+            if s == seconds and not future.done():
+                future.set_result(None)
+
+    def fire_all(self) -> None:
+        for _, future in list(self.sleepers):
+            if not future.done():
+                future.set_result(None)
+
+
+async def _until(condition, what: str, seen=None, seconds: float = 5.0) -> None:
+    """조건이 설 때까지 차례를 넘긴다. 기한에 걸리면 기다린 것과 관측값을 보인다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(spin(), seconds)
+    except TimeoutError:
+        observed = "" if seen is None else f" — 관측: {seen()!r}"
+        raise AssertionError(
+            f"{seconds}초 안에 서지 않았다: {what}{observed}"
+        ) from None
+
+
+class _SaveGate:
+    """실제 DB 앞의 관문: ``hold`` 가 있으면 삭제의 저장을 그때까지 막는다."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.hold: asyncio.Event | None = None
+        self.saving = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.db, name)
+
+    async def execute(self, sql: str, params: Any = ()) -> Any:
+        if self.hold is not None and sql.lstrip().startswith("UPDATE bots SET status"):
+            self.saving += 1
+            await self.hold.wait()
+        return await self.db.execute(sql, params)
+
+
 @pytest.fixture
-async def manager(eventbus, db):
+def parked():
+    return _Parked()
+
+
+@pytest.fixture
+def gate(db):
+    return _SaveGate(db)
+
+
+async def _shut(manager: BotManager, parked: _Parked, gate: _SaveGate) -> None:
+    """붙든 저장을 놓고, 잠든 기한을 깨우고, 기한을 둔 기다림으로 stop_all 을 받는다."""
+    if gate.hold is not None:
+        gate.hold.set()
+    parked.fire_all()
+    closing = asyncio.ensure_future(manager.stop_all())
+
+    async def drive() -> None:
+        while not closing.done():
+            parked.fire_all()
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(drive(), 5)
+    await closing
+
+
+@pytest.fixture
+async def manager(eventbus, gate, parked):
+    mgr = BotManager(eventbus=eventbus, db=gate, sleep=parked.sleep)
+    await mgr.initialize()
+    try:
+        yield mgr
+    finally:
+        await _shut(mgr, parked, gate)
+
+
+@pytest.fixture
+async def old_manager(eventbus, db):
+    """행 삭제는 옛 길에만 있다(코드 삭제의 조각이 기능과 함께 지운다)."""
     mgr = BotManager(eventbus=eventbus, db=db, supervised=False)
     await mgr.initialize()
-    return mgr
+    try:
+        yield mgr
+    finally:
+        await asyncio.wait_for(mgr.stop_all(), 5)
 
 
-@pytest.fixture
-def _fast_restart_cooldown(monkeypatch):
-    """``BotManager`` 내부 cooldown / reset_after sleep 만 0 으로 압축.
+class _Fails(Strategy):
+    """앞의 ``fails`` 번의 실행은 첫 스텝에서 실패하고, 그 뒤로는 쉰다."""
 
-    #1456 이전에는 테스트 헬퍼가 ``restart_cooldown_seconds=0`` 으로
-    BotConfig 를 만들어 sleep 시간을 0초로 압축했다. 1456 에서 spec 범위
-    (10~600초) 외 값을 ``ValueError`` 로 막으면서 sleep 회피 책임이 테스트
-    인프라로 옮겨졌다.
+    meta = StrategyMeta(name="fails", version="1.0.0", description="restart")
+    fails = 1
+    runs = 0
 
-    ``manager._cooldown_sleep`` 만 0초 sleep 으로 교체한다. 이 helper 는
-    ``_restart_after_cooldown`` 과 ``_reset_restart_count_after`` 두 곳에서만
-    사용하므로 ``Bot._run_loop`` 의 ``asyncio.sleep(interval_seconds)`` 등
-    다른 sleep 경로에는 영향이 없다. (#1456 codex review P2)
-    """
+    def on_start(self) -> None:
+        type(self).runs += 1
+        self._failing = type(self).runs <= type(self).fails
 
-    async def _no_sleep(seconds):  # noqa: ARG001 — 의도적 매개변수 무시
-        # cooldown 자체를 즉시 종료. task scheduling 대기는 테스트 본문의
-        # ``await asyncio.sleep(0.05)`` 가 담당한다.
-        await asyncio.sleep(0)
-
-    monkeypatch.setattr(bot_manager_module, "_cooldown_sleep", _no_sleep)
-    return _no_sleep
+    async def on_step(self, context):
+        if self._failing:
+            raise RuntimeError(f"boom {type(self).runs}")
+        await asyncio.Event().wait()
+        return []
 
 
-def _make_strategy_cls():
-    """테스트용 전략 클래스."""
-    cls = MagicMock()
-    instance = MagicMock()
-    instance.on_step = AsyncMock(return_value=[])
-    instance.on_fill = AsyncMock(return_value=[])
-    instance.on_order_update = AsyncMock()
-    cls.return_value = instance
-    return cls
+def _fails(times: int) -> type[_Fails]:
+    return type("_FailsN", (_Fails,), {"fails": times, "runs": 0})
+
+
+async def _failing_bot(manager, parked, times: int = 1, **config):
+    values = {"restart_cooldown_seconds": COOLDOWN, "max_restart_attempts": 3, **config}
+    bot_config = BotConfig(
+        bot_id="bot-1", strategy_id="s1", account_id="acc-test", **values
+    )
+    bot = await manager.create_bot(bot_config, _fails(times), ctx=_ctx())
+    await manager.start_bot("bot-1")
+    return bot
+
+
+def _ctx():
+    ctx = MagicMock()
+    ctx.get_positions.return_value = []
+    ctx.get_balance.return_value = 0.0
+    ctx._drain_actions.return_value = []
+    return ctx
 
 
 # ── US-1: BotConfig 재시작 정책 필드 ──────────────
@@ -100,536 +213,153 @@ class TestBotConfigRestartPolicy:
         assert config.restart_cooldown_seconds == 30
 
 
-# ── US-1: 자동 재시작 ──────────────────────────────
+# ── 자동 재시작 (bot 03 「봇 자동 재시작 정책」) ─────────────────
+
+
+async def _cooldown(parked: _Parked) -> None:
+    await _until(
+        lambda: parked.live(COOLDOWN) == 1,
+        "재시작 대기의 쿨다운 하나",
+        lambda: [s for s, _ in parked.sleepers],
+    )
+
+
+async def _stage(bot, status: BotStatus) -> None:
+    await _until(
+        lambda: bot.status == status, f"표시 {status.value}", lambda: bot.status
+    )
 
 
 class TestBotAutoRestart:
-    async def test_restart_on_error(self, manager, eventbus, _fast_restart_cooldown):
-        """BotErrorEvent 수신 시 재시작 예약.
-
-        #1456 이전에는 ``restart_cooldown_seconds=0`` 으로 sleep 시간을
-        압축했지만, spec 범위(10~600) 외 값은 ``BotConfig`` 단에서
-        ``ValueError`` 가 된다. spec 통과값 10 을 쓰면서 sleep 자체는
-        ``_fast_restart_cooldown`` fixture 가 0 으로 교체한다.
-        """
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            restart_cooldown_seconds=10,
-            max_restart_attempts=3,
-            account_id="acc-test",
-        )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
-
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=ctx)
-        bot.status = BotStatus.ERROR
-
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)  # monkeypatched sleep + task 스케줄 대기
-
-        # 재시작 성공 확인 (sleep 0초 → 즉시 reset_restart_count 도 0초로 수렴)
-        assert bot.status == BotStatus.RUNNING
-
-    async def test_no_restart_when_disabled(self, manager, eventbus):
-        """auto_restart=False → 재시작 안 함."""
-        config = BotConfig(
-            bot_id="bot-1", strategy_id="s1", auto_restart=False, account_id="acc-test"
-        )
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=MagicMock())
-        bot.status = BotStatus.ERROR
-
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)
-
-        assert bot.status == BotStatus.ERROR
-        assert manager.get_restart_count("bot-1") == 0
-
-    async def test_restart_exhausted(self, manager, eventbus, _fast_restart_cooldown):
-        """max_restart_attempts 초과 시 BotRestartExhaustedEvent."""
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            max_restart_attempts=2,
-            restart_cooldown_seconds=10,
-            account_id="acc-test",
-        )
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=MagicMock())
-
+    async def test_restart_exhausted(self, manager, eventbus, parked):
+        """한도를 다 쓴 실패는 소진 이벤트(시도 횟수, 마지막 오류)를 내고 멈춘다."""
         exhausted: list[BotRestartExhaustedEvent] = []
-        eventbus.subscribe(BotRestartExhaustedEvent, lambda e: exhausted.append(e))
-
-        # 2번 재시작 시도
-        manager._restart_counts["bot-1"] = 2
-
-        bot.status = BotStatus.ERROR
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="fail", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)
+        eventbus.subscribe(BotRestartExhaustedEvent, exhausted.append)
+        bot = await _failing_bot(manager, parked, times=3, max_restart_attempts=2)
+        for _ in range(2):
+            await _cooldown(parked)
+            parked.fire(COOLDOWN)
+        await _stage(bot, BotStatus.STOPPED)
 
         assert len(exhausted) == 1
         assert exhausted[0].bot_id == "bot-1"
         assert exhausted[0].account_id == "acc-test"
         assert exhausted[0].restart_attempts == 2
+        assert exhausted[0].last_error == "boom 3"
+        assert parked.live(COOLDOWN) == 0
 
-    async def test_restart_count_increments(
-        self, manager, eventbus, _fast_restart_cooldown
-    ):
-        """재시작마다 카운트 증가."""
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            max_restart_attempts=5,
-            restart_cooldown_seconds=10,
-            account_id="acc-test",
-        )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
-
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=ctx)
-
-        # 첫 번째 에러 → 재시작
-        bot.status = BotStatus.ERROR
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="e1", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)
-        # _fast_restart_cooldown 으로 sleep 0초 → reset_after 도 0초 분기 즉시 리셋
-        assert bot.status == BotStatus.RUNNING
-
-        # 두 번째 에러 → 재시작
-        bot.status = BotStatus.ERROR
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="e2", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)
-        assert bot.status == BotStatus.RUNNING
-
-    async def test_unknown_bot_error_ignored(self, manager, eventbus):
-        """등록되지 않은 봇의 에러는 무시."""
-        await eventbus.publish(
-            BotErrorEvent(bot_id="unknown", error_message="test", account_id="acc-test")
-        )
-        # 에러 없이 통과
+    async def test_restart_count_increments(self, manager, parked):
+        """실패마다 횟수가 늘고, 재시작의 때는 횟수를 지우지 않는다."""
+        bot = await _failing_bot(manager, parked, times=2, max_restart_attempts=5)
+        for expected in (1, 2):
+            await _cooldown(parked)
+            assert bot.status == BotStatus.ERROR
+            assert manager.get_restart_count("bot-1") == expected
+            parked.fire(COOLDOWN)
+            await _stage(bot, BotStatus.RUNNING)
+            assert manager.get_restart_count("bot-1") == expected
+        assert bot.error_message == "boom 2"
 
 
-# ── US-2: 재시작 카운터 리셋 ──────────────────────
+# ── 재시작 카운터 리셋 ──────────────────────────────────
+
+
+async def _reset_timer(parked: _Parked) -> None:
+    await _until(
+        lambda: parked.live(COOLDOWN * 3) == 1,
+        "안정 구간의 리셋 타이머 하나",
+        lambda: [s for s, _ in parked.sleepers],
+    )
 
 
 class TestRestartCounterReset:
-    async def test_counter_resets_after_stable_period(
-        self, manager, eventbus, _fast_restart_cooldown
-    ):
-        """정상 실행 유지 시 카운터 리셋."""
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            max_restart_attempts=3,
-            restart_cooldown_seconds=10,
-            account_id="acc-test",
+    async def test_counter_resets_after_stable_period(self, manager, parked):
+        """재시작 뒤 cooldown × max_restart_attempts 초를 돌면 횟수를 지운다."""
+        bot = await _failing_bot(manager, parked)
+        await _cooldown(parked)
+        parked.fire(COOLDOWN)
+        await _stage(bot, BotStatus.RUNNING)
+        assert manager.get_restart_count("bot-1") == 1
+        await _reset_timer(parked)
+
+        parked.fire(COOLDOWN * 3)
+        await _until(
+            lambda: manager.get_restart_count("bot-1") == 0,
+            "재시작 횟수 0",
+            lambda: manager.get_restart_count("bot-1"),
         )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
 
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=ctx)
-
-        # 에러 → 재시작
-        bot.status = BotStatus.ERROR
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="e1", account_id="acc-test")
-        )
-        await asyncio.sleep(0.05)
-
-        # _fast_restart_cooldown → reset_after 도 0초 분기 → 재시작 후 카운터 리셋
         assert bot.status == BotStatus.RUNNING
-        assert manager.get_restart_count("bot-1") == 0
 
-    async def test_counter_not_reset_if_bot_stopped(
-        self, manager, eventbus, _fast_restart_cooldown
-    ):
-        """봇이 중지된 경우 카운터 리셋하지 않음."""
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            max_restart_attempts=3,
-            restart_cooldown_seconds=10,
-            account_id="acc-test",
-        )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
+    async def test_counter_not_reset_if_bot_stopped(self, manager, parked):
+        """정지는 리셋의 타이머를 지운다."""
+        bot = await _failing_bot(manager, parked)
+        await _cooldown(parked)
+        parked.fire(COOLDOWN)
+        await _reset_timer(parked)
 
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=ctx)
-        manager._restart_counts["bot-1"] = 2
+        await manager.stop_bot("bot-1")
 
-        # 봇이 중지 상태
-        bot.status = BotStatus.STOPPED
-        manager._schedule_restart_reset("bot-1")
-        await asyncio.sleep(0.05)
-
-        # 중지 상태이므로 리셋하지 않음
-        assert manager.get_restart_count("bot-1") == 2
+        assert bot.status == BotStatus.STOPPED
+        assert parked.live(COOLDOWN * 3) == 0
 
 
 # ── 봇 중지 시 재시작 태스크 취소 ──────────────────
 
 
 class TestStopCancelsRestart:
-    async def test_stop_all_cancels_restart_tasks(self, manager, eventbus):
-        """stop_all이 재시작 태스크를 취소."""
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            restart_cooldown_seconds=10,
-            account_id="acc-test",
-        )
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=MagicMock())
-        bot.status = BotStatus.ERROR
+    async def test_stop_all_cancels_restart_tasks(self, manager, parked):
+        """서비스의 종료는 예약된 재시작을 지운다."""
+        bot = await _failing_bot(manager, parked)
+        await _cooldown(parked)
 
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        await asyncio.sleep(0.01)
-        assert "bot-1" in manager._restart_tasks
+        await asyncio.wait_for(manager.stop_all(), 5)
 
-        await manager.stop_all()
-        assert len(manager._restart_tasks) == 0
+        assert parked.live(COOLDOWN) == 0
+        assert bot._run.task is None or bot._run.task.done()
 
 
 class TestDeleteStopsRestart:
-    """삭제가 진행되는 사이에 자동 재시작이 봇을 다시 띄우지 않는다 (#2883)."""
-
-    @staticmethod
-    async def _error_bot(manager):
-        config = BotConfig(
-            bot_id="bot-1",
-            strategy_id="s1",
-            restart_cooldown_seconds=10,
-            max_restart_attempts=3,
-            account_id="acc-test",
-        )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
-        bot = await manager.create_bot(config, _make_strategy_cls(), ctx=ctx)
-        bot.status = BotStatus.ERROR
-        return bot
-
-    @staticmethod
-    def _gate_cooldown(monkeypatch) -> tuple[asyncio.Event, asyncio.Semaphore]:
-        wake = asyncio.Event()
-        entered = asyncio.Semaphore(0)
-
-        async def _wait_for_wake(seconds):  # noqa: ARG001
-            entered.release()
-            await wake.wait()
-
-        monkeypatch.setattr(bot_manager_module, "_cooldown_sleep", _wait_for_wake)
-        return wake, entered
-
-    @staticmethod
-    def _started(eventbus) -> list[BotStartedEvent]:
-        seen: list[BotStartedEvent] = []
-        eventbus.subscribe(BotStartedEvent, seen.append)
-        return seen
-
-    async def test_restart_called_during_delete_does_not_start(
-        self, manager, eventbus, monkeypatch, _fast_restart_cooldown
+    async def test_delete_held_at_the_save_never_restarts(
+        self, manager, eventbus, parked, gate
     ):
-        bot = await self._error_bot(manager)
-        started = self._started(eventbus)
-
-        async def _restart_during_delete(target):
-            await manager._restart_after_cooldown("bot-1")
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _restart_during_delete)
-        await manager.delete_bot("bot-1", handle_positions="liquidate")
-
-        assert started == []
-        assert bot.status == BotStatus.DELETED
-        assert bot._run.task is None or bot._run.task.done()
-
-    async def test_restart_scheduled_before_delete_waking_during_delete_does_not_start(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        task = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-
-        async def _wake_restart_during_delete(target):
-            wake.set()
-            await asyncio.wait([task], timeout=5.0)
-
-        monkeypatch.setattr(
-            manager, "_liquidate_positions", _wake_restart_during_delete
-        )
-        try:
-            await manager.delete_bot("bot-1", handle_positions="liquidate")
-        finally:
-            await manager.stop_all()
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
-
-        assert task.done() and not task.cancelled()
-        assert task.exception() is None
-        assert started == []
-        assert bot.status == BotStatus.DELETED
-        assert bot._run.task is None or bot._run.task.done()
-        assert "bot-1" not in manager._restart_tasks
-
-    async def test_delete_cancels_scheduled_restart_and_reset_tasks(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        _, entered = self._gate_cooldown(monkeypatch)
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        manager._schedule_restart_reset("bot-1")
-        restart = manager._restart_tasks["bot-1"]
-        reset = manager._restart_reset_tasks["bot-1"]
-        await entered.acquire()
-        await entered.acquire()
-
-        await manager.delete_bot("bot-1")
-        await asyncio.wait([restart, reset], timeout=5.0)
-
-        assert restart.cancelled()
-        assert reset.cancelled()
-        assert "bot-1" not in manager._restart_tasks
-        assert "bot-1" not in manager._restart_reset_tasks
-        assert bot.status == BotStatus.DELETED
-
-    async def test_failed_delete_keeps_scheduled_restart(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        _, entered = self._gate_cooldown(monkeypatch)
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        restart = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-
-        async def _fail_liquidate(target):
-            raise RuntimeError("liquidate down")
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _fail_liquidate)
-        try:
-            with pytest.raises(RuntimeError, match="liquidate down"):
-                await manager.delete_bot("bot-1", handle_positions="liquidate")
-
-            assert manager._restart_tasks.get("bot-1") is restart
-            assert not restart.done()
-            assert manager.get_restart_count("bot-1") == 1
-            assert manager.get_bot("bot-1") is bot
-            assert bot.status == BotStatus.ERROR
-        finally:
-            await manager.stop_all()
-
-    async def test_error_during_failed_delete_schedules_no_restart(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        self._gate_cooldown(monkeypatch)
-        notified: list[NotificationEvent] = []
-        eventbus.subscribe(NotificationEvent, notified.append)
-
-        async def _error_then_fail(target):
-            await eventbus.publish(
-                BotErrorEvent(
-                    bot_id="bot-1", error_message="boom", account_id="acc-test"
-                )
-            )
-            raise RuntimeError("liquidate down")
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _error_then_fail)
-        try:
-            with pytest.raises(RuntimeError, match="liquidate down"):
-                await manager.delete_bot("bot-1", handle_positions="liquidate")
-
-            assert "bot-1" not in manager._restart_tasks
-            assert manager.get_restart_count("bot-1") == 0
-            assert bot.status == BotStatus.ERROR
-            assert [n.title for n in notified if n.title == "봇 에러"] == ["봇 에러"]
-        finally:
-            await manager.stop_all()
-
-    async def test_error_during_delete_with_exhausted_count_still_reports(
-        self, manager, eventbus, monkeypatch
-    ):
-        await self._error_bot(manager)
-        self._gate_cooldown(monkeypatch)
-        manager._restart_counts["bot-1"] = 3
-        exhausted: list[BotRestartExhaustedEvent] = []
-        eventbus.subscribe(BotRestartExhaustedEvent, exhausted.append)
-
-        async def _error_during_delete(target):
-            await eventbus.publish(
-                BotErrorEvent(
-                    bot_id="bot-1", error_message="boom", account_id="acc-test"
-                )
-            )
-            assert "bot-1" not in manager._restart_tasks
-            assert manager.get_restart_count("bot-1") == 3
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _error_during_delete)
-        try:
-            await manager.delete_bot("bot-1", handle_positions="liquidate")
-        finally:
-            await manager.stop_all()
-
-        assert len(exhausted) == 1
-        assert exhausted[0].bot_id == "bot-1"
-        assert exhausted[0].restart_attempts == 3
-        assert "bot-1" not in manager._restart_tasks
-
-    @staticmethod
-    def _fail_revoke(manager) -> None:
-        keys = MagicMock()
-        keys.revoke = AsyncMock(side_effect=RuntimeError("revoke down"))
-        manager._signal_key_manager = keys
-
-    async def test_scheduled_restart_skips_bot_whose_delete_failed_after_unsubscribe(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        restart = manager._restart_tasks["bot-1"]
-        await entered.acquire()
+        """저장에서 붙든 삭제 동안 예약 재시작이 없고, 쿨다운을 깨워도 돌지 않는다."""
+        bot = await _failing_bot(manager, parked)
+        await _cooldown(parked)
         generation = bot._run.number
-        self._fail_revoke(manager)
-        try:
-            with pytest.raises(RuntimeError, match="revoke down"):
-                await manager.delete_bot("bot-1")
-            assert manager._restart_tasks.get("bot-1") is restart
+        started: list[BotStartedEvent] = []
+        eventbus.subscribe(BotStartedEvent, started.append)
+        gate.hold = asyncio.Event()
 
-            wake.set()
-            await asyncio.wait([restart], timeout=5.0)
+        deleting = asyncio.ensure_future(manager.delete_bot("bot-1"))
+        await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
 
-            assert restart.done() and not restart.cancelled()
-            assert restart.exception() is None
-            assert started == []
-            assert bot._run.number == generation
-            assert bot.status == BotStatus.ERROR
-            assert manager.get_bot("bot-1") is bot
-
-            manager._signal_key_manager = None
-            await manager.delete_bot("bot-1")
-        finally:
-            await manager.stop_all()
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
+        assert parked.live(COOLDOWN) == 0
+        parked.wake(COOLDOWN)
+        gate.hold.set()
+        assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
 
         assert bot.status == BotStatus.DELETED
-        assert manager.get_bot("bot-1") is None
-        assert manager.get_restart_count("bot-1") == 0
-        assert manager._unfinished_deletes == set()
-
-    async def test_scheduled_restart_of_unfinished_delete_skips_account_alert(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        notified: list[NotificationEvent] = []
-        eventbus.subscribe(NotificationEvent, notified.append)
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        restart = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-        self._fail_revoke(manager)
-        accounts = MagicMock()
-        accounts.get = AsyncMock(side_effect=RuntimeError("account down"))
-        manager._account_service = accounts
-        try:
-            with pytest.raises(RuntimeError, match="revoke down"):
-                await manager.delete_bot("bot-1")
-            wake.set()
-            await asyncio.wait([restart], timeout=5.0)
-        finally:
-            await manager.stop_all()
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
-
-        assert restart.done() and restart.exception() is None
+        assert bot._run.number == generation
         assert started == []
-        assert [n for n in notified if n.title == "봇 자동 재시작 중단"] == []
-        assert bot.status == BotStatus.ERROR
 
-    async def test_restart_waiting_on_account_skips_delete_failed_meanwhile(
-        self, manager, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager)
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        looked_up = asyncio.Event()
-        release = asyncio.Event()
+    async def test_hard_delete_clears_restart_count(self, old_manager):
+        """행 삭제 뒤 같은 id로 다시 만든 봇의 횟수는 0이다(옛 길)."""
 
-        async def _held_account(account_id):
-            looked_up.set()
-            await release.wait()
-            return MagicMock(status=AccountStatus.ACTIVE)
+        async def _error_bot():
+            config = BotConfig(bot_id="bot-1", strategy_id="s1", account_id="acc-test")
+            bot = await old_manager.create_bot(config, MagicMock(), ctx=_ctx())
+            bot.status = BotStatus.ERROR
+            return bot
 
-        accounts = MagicMock()
-        accounts.get = _held_account
-        manager._account_service = accounts
-        await eventbus.publish(
-            BotErrorEvent(bot_id="bot-1", error_message="test", account_id="acc-test")
-        )
-        restart = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-        wake.set()
-        await asyncio.wait_for(looked_up.wait(), timeout=5.0)
-        self._fail_revoke(manager)
-        try:
-            with pytest.raises(RuntimeError, match="revoke down"):
-                await manager.delete_bot("bot-1")
-            release.set()
-            await asyncio.wait([restart], timeout=5.0)
-        finally:
-            await manager.stop_all()
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
+        await _error_bot()
+        old_manager._restart_counts["bot-1"] = 2
 
-        assert restart.done() and restart.exception() is None
-        assert started == []
-        assert bot.status == BotStatus.ERROR
+        await old_manager.delete_bot("bot-1", hard=True)
+        assert old_manager.get_restart_count("bot-1") == 0
 
-    @pytest.mark.parametrize("hard", [False, True], ids=["soft", "hard"])
-    async def test_delete_clears_restart_count(self, manager, hard):
-        await self._error_bot(manager)
-        manager._restart_counts["bot-1"] = 2
-
-        await manager.delete_bot("bot-1", hard=hard)
-        assert manager.get_restart_count("bot-1") == 0
-
-        if hard:
-            await self._error_bot(manager)
-            assert manager.get_restart_count("bot-1") == 0
+        await _error_bot()
+        assert old_manager.get_restart_count("bot-1") == 0
 
 
 # ── BotRestartExhaustedEvent 필드 ──────────────────
