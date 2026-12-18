@@ -19,19 +19,21 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ante.account.errors import AccountSuspendedError
 from ante.approval.handlers import build_executors, build_validators
 from ante.bot import BotStatus
 from ante.bot.exceptions import BotNotFoundError
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Shutdown, Stage
 from ante.core import Database
 from ante.core.registry import ServiceRegistry
-from ante.eventbus.events import BotStartedEvent
+from ante.eventbus.events import AccountSuspendedEvent, BotStartedEvent
 from ante.ipc.registry import CommandRegistry, register_all_handlers
 from ante.ipc.server import IPCServer, IPCServerState
 from ante.notification.telegram_receiver import TelegramCommandReceiver
 from ante.strategy import Strategy
 from ante.trade.order_tracker import OrderTrackerRecord
 from tests.unit.test_bot_manager_supervised import (
+    ACCT,
     BOT,
     COOLDOWN,
     RUN_TIMEOUT,
@@ -502,6 +504,21 @@ async def test_approval_resume_of_a_deleting_bot_passes_the_check_then_fails(
         await rig.exec("bot_resume", bot_id=BOT)
     gate.set()
     await asyncio.wait_for(deleting, 5)
+
+
+async def test_approval_resume_after_an_account_suspension_is_refused(
+    rig: EntryRig,
+) -> None:
+    await rig.create()
+    suspended = AccountSuspendedEvent(
+        account_id=ACCT, reason="테스트", suspended_by="test"
+    )
+    await asyncio.wait_for(rig.bus.publish(suspended), 5)
+    await until(lambda: rig.sup().state.account_suspended)
+    with pytest.raises(AccountSuspendedError):
+        await rig.exec("bot_resume", bot_id=BOT)
+    assert rig.sup().state.stage is Stage.IDLE
+    assert rig.of(BotStartedEvent) == []
 
 
 # ── 텔레그램 /stop ──
