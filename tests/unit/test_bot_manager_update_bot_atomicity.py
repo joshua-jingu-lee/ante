@@ -16,10 +16,14 @@ import logging
 import pytest
 
 from ante.bot import BotConfig, BotImmutableFieldError, BotManager
-from ante.bot.config import BotStatus
-from ante.bot.exceptions import BOT_IMMUTABLE_FIELD_CODE, BotNotFoundError
+from ante.bot.exceptions import (
+    BOT_IMMUTABLE_FIELD_CODE,
+    BotNotFoundError,
+    BotStateConflict,
+)
 from ante.core import Database
 from ante.eventbus import EventBus
+from ante.eventbus.events import NotificationEvent
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -145,6 +149,22 @@ async def db(tmp_path):
         pass
 
 
+@pytest.fixture(autouse=True)
+async def _stop_every_manager(db, monkeypatch):
+    """이 파일에서 초기화한 관리자를 DB를 닫기 전에 모두 멈춘다(단언이 실패해도)."""
+    made: list[BotManager] = []
+    real = BotManager.initialize
+
+    async def initialize(self, *args, **kwargs):
+        made.append(self)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotManager, "initialize", initialize)
+    yield
+    for made_manager in made:
+        await asyncio.wait_for(made_manager.stop_all(), timeout=5.0)
+
+
 async def _make_stopped_bot(
     manager: BotManager,
     ctx: StrategyContext,
@@ -152,15 +172,14 @@ async def _make_stopped_bot(
     account_id: str,
     interval_seconds: int = 60,
 ) -> str:
-    """create + force STOPPED 상태로 ``bot1`` 생성."""
+    """생성됨(쉼)의 ``bot1`` 을 만든다. 이름과 달리 시작하거나 멈춘 적이 없다."""
     config = BotConfig(
         bot_id="bot1",
         strategy_id="s1",
         account_id=account_id,
         interval_seconds=interval_seconds,
     )
-    bot = await manager.create_bot(config, _SimpleStrategy, ctx)
-    bot.status = BotStatus.STOPPED
+    await manager.create_bot(config, _SimpleStrategy, ctx)
     return "bot1"
 
 
@@ -351,20 +370,20 @@ class TestUpdateBotBudgetRollback:
 
         CancelledError 는 ``BaseException`` 하위지만 ``Exception`` 하위가
         아니므로, ``except (Exception, asyncio.CancelledError)`` 로 명시 포착
-        되어야 한다. rollback 후 CancelledError 가 그대로 propagate 한다.
+        되어야 한다. 호출자는 rollback 뒤 편집 구간의 취소를 상태 충돌로 받는다.
         """
         raising_treasury = _RaisingTreasury(asyncio.CancelledError())
         tm = _RaisingTreasuryManager("acc-test", raising_treasury)
 
-        manager = BotManager(
-            eventbus=eventbus, db=db, treasury_manager=tm, supervised=False
-        )
+        manager = BotManager(eventbus=eventbus, db=db, treasury_manager=tm)
         await manager.initialize()
         bot_id = await _make_stopped_bot(
             manager, ctx, account_id="acc-test", interval_seconds=60
         )
 
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(
+            BotStateConflict, match="편집이 중단됨 — 반영 여부 확인 필요"
+        ):
             await manager.update_bot(bot_id, interval_seconds=120, budget=100_000.0)
 
         bot = manager.get_bot(bot_id)
@@ -856,14 +875,24 @@ class TestUpdateBotBudgetRollback:
         assert sleep_treasury.update_budget_calls == [(bot_id, 100_000.0)]
 
 
-async def _manager_with_treasury(eventbus, db, ctx):
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
+
+
+async def _manager_with_treasury(eventbus, db, ctx, *, supervised: bool = True):
     treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-test")
     await treasury.initialize()
     await treasury.set_account_balance(1_000_000)
     tm = _FakeTreasuryManager()
     tm.register("acc-test", treasury)
     manager = BotManager(
-        eventbus=eventbus, db=db, treasury_manager=tm, supervised=False
+        eventbus=eventbus, db=db, treasury_manager=tm, supervised=supervised
     )
     await manager.initialize()
     await _make_stopped_bot(manager, ctx, account_id="acc-test")
@@ -873,16 +902,33 @@ async def _manager_with_treasury(eventbus, db, ctx):
 class TestUpdateBotRacingDelete:
     """수정이 기다리는 사이에 삭제가 끼면 환수된 봇에 예산을 주지 않는다 (#2698)."""
 
-    @pytest.mark.parametrize("hard", [False, True])
-    async def test_budget_not_reallocated_to_bot_deleted_during_save(
-        self, eventbus, db, ctx, monkeypatch, hard
+    async def test_delete_asked_during_the_save_runs_after_the_edit_and_refunds(
+        self, eventbus, db, ctx, monkeypatch
     ) -> None:
         manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
         original_save = manager._save_bot_config
 
         async def _save_then_delete(config):
             await original_save(config)
-            await manager.delete_bot("bot1", hard=hard)
+            await manager.delete_bot("bot1")
+
+        monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
+        await asyncio.wait_for(manager.update_bot("bot1", budget=200_000.0), 5)
+        await _until(lambda: manager.get_bot("bot1") is None)
+        assert treasury.get_budget("bot1") is None
+        assert treasury.unallocated == pytest.approx(1_000_000.0)
+
+    async def test_budget_not_reallocated_to_bot_hard_deleted_during_save(
+        self, eventbus, db, ctx, monkeypatch
+    ) -> None:
+        manager, treasury = await _manager_with_treasury(
+            eventbus, db, ctx, supervised=False
+        )
+        original_save = manager._save_bot_config
+
+        async def _save_then_delete(config):
+            await original_save(config)
+            await manager.delete_bot("bot1", hard=True)
 
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         with pytest.raises(Exception) as exc_info:
@@ -908,29 +954,23 @@ class TestUpdateBotRacingDelete:
             return released
 
         monkeypatch.setattr(treasury, "release_budget", _paused_release)
-        original_save = manager._save_bot_config
-        deleting: list[asyncio.Task[None]] = []
-
-        async def _save_then_start_delete(config):
-            await original_save(config)
-            deleting.append(asyncio.create_task(manager.delete_bot("bot1")))
-            await entered.wait()
-
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_start_delete)
+        deleting = asyncio.ensure_future(manager.delete_bot("bot1"))
+        await asyncio.wait_for(entered.wait(), 5)
         try:
-            with pytest.raises(Exception) as exc_info:
-                await manager.update_bot("bot1", budget=200_000.0)
+            with pytest.raises(BotStateConflict):
+                await asyncio.wait_for(manager.update_bot("bot1", budget=200_000.0), 5)
         finally:
             gate.set()
-            await asyncio.wait_for(deleting[0], timeout=5.0)
+            await asyncio.wait_for(deleting, timeout=5.0)
 
-        assert type(exc_info.value) is BotNotFoundError
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == pytest.approx(1_000_000.0)
         assert manager.get_bot("bot1") is None
 
     async def test_recreated_bot_accepts_budget_update(self, eventbus, db, ctx) -> None:
-        manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
+        manager, treasury = await _manager_with_treasury(
+            eventbus, db, ctx, supervised=False
+        )
         await manager.delete_bot("bot1", hard=True)
         await _make_stopped_bot(manager, ctx, account_id="acc-test")
 
@@ -940,26 +980,24 @@ class TestUpdateBotRacingDelete:
         assert budget is not None
         assert budget.allocated == pytest.approx(200_000.0)
 
-    async def test_bot_left_by_failed_delete_accepts_budget_update_and_delete(
+    async def test_delete_whose_refund_fails_finishes_and_leaves_the_budget(
         self, eventbus, db, ctx, monkeypatch
     ) -> None:
+        """환수가 실패한 삭제도 끝나고 정리 미완을 알린다. 그 예산은 남는다."""
         manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
+        await manager.update_bot("bot1", budget=200_000.0)
+        notes: list[NotificationEvent] = []
+        eventbus.subscribe(NotificationEvent, notes.append)
 
         async def _fail_release(bot_id):
             raise RuntimeError("release down")
 
         monkeypatch.setattr(treasury, "release_budget", _fail_release)
-        with pytest.raises(RuntimeError, match="release down"):
-            await manager.delete_bot("bot1")
-        monkeypatch.undo()
-        assert manager.get_bot("bot1") is not None
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5)
 
-        await manager.update_bot("bot1", budget=200_000.0)
+        assert manager.get_bot("bot1") is None
+        titles = [n.title for n in notes]
+        assert titles.count("봇 정리 미완 — 직접 확인 필요") == 1
         budget = treasury.get_budget("bot1")
         assert budget is not None
         assert budget.allocated == pytest.approx(200_000.0)
-
-        await manager.delete_bot("bot1")
-        assert manager.get_bot("bot1") is None
-        assert treasury.get_budget("bot1") is None
-        assert treasury.unallocated == pytest.approx(1_000_000.0)

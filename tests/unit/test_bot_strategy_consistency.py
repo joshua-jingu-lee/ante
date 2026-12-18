@@ -530,7 +530,7 @@ class TestLifecycleOrderPreserved:
         lifecycle 순서를 회귀 보호한다.
         """
         events: list[str] = []
-        m = BotManager(eventbus=eventbus, db=db, supervised=False)
+        m = BotManager(eventbus=eventbus, db=db)
         await m.initialize()
         config = BotConfig(
             bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
@@ -547,38 +547,22 @@ class TestLifecycleOrderPreserved:
 
         m._save_bot_config = spy_save  # type: ignore[method-assign]
 
-        # bot.stop/start 도 시퀀스에 기록.
-        bot = m.get_bot("bot1")
-        original_stop = bot.stop
-        original_start = bot.start
+        # 정지·시작은 이벤트로 시퀀스에 기록(새 길: 감독자가 낸다).
+        from ante.eventbus.events import BotStartedEvent, BotStoppedEvent
 
-        async def spy_stop():
-            events.append("stop")
-            return await original_stop()
+        eventbus.subscribe(BotStoppedEvent, lambda e: events.append("stop"))
+        eventbus.subscribe(BotStartedEvent, lambda e: events.append("start"))
 
-        async def spy_start():
-            events.append("start")
-            return await original_start()
-
-        bot.stop = spy_stop  # type: ignore[method-assign]
-        bot.start = spy_start  # type: ignore[method-assign]
-
-        await m.assign_strategy("bot1", s2)
-
-        assert events == [
-            "stop",
-            f"persist:{s2}",
-            "start",
-        ]
-
-        # cleanup
-        for b in list(m._bots.values()):
-            if b._run.task and not b._run.task.done():
-                b._run.task.cancel()
         try:
+            await m.assign_strategy("bot1", s2)
+
+            assert events == [
+                "stop",
+                f"persist:{s2}",
+                "start",
+            ]
+        finally:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
-        except TimeoutError:
-            pass
 
     async def test_change_strategy_persists_after_runtime_update(
         self, eventbus, db, ctx, s2
