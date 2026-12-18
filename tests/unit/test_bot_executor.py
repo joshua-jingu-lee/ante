@@ -61,6 +61,7 @@ from ante.eventbus.events import (
     BotStepCompletedEvent,
     BotStoppedEvent,
     NotificationEvent,
+    OrderCancelEvent,
     OrderFilledEvent,
     OrderRequestEvent,
     StopOrderExpiredEvent,
@@ -827,28 +828,98 @@ async def test_run_orders_check_the_blocking_count(rig: Rig, blocked: bool) -> N
 class Hang(Idle):
     """스텝에 들어서면 막힘을 켜고 시간 초과로 끝난다."""
 
-    blocked = False
+    def on_start(self) -> None:
+        super().on_start()
+        self.blocked = False
 
     async def on_step(self, context):
-        Hang.blocked = True
+        self.blocked = True
         raise TimeoutError
+
+
+class Late(Idle):
+    """스텝이 시간 초과로 끝난다."""
+
+    async def on_step(self, context):
+        raise TimeoutError
+
+
+def _halt_when(rig: Rig, kind: type) -> list[str]:
+    """``kind`` 의 이벤트가 나가는 도중에 막힘을 켠다. 나간 스텝 결과를 돌려준다."""
+    halted: list[bool] = []
+    results: list[str] = []
+    rig.bot._blocked = lambda: halted != []
+
+    async def halt(event: Any) -> None:
+        if isinstance(event, BotStepCompletedEvent):
+            results.append(event.result)
+        if isinstance(event, kind) and not halted:
+            halted.append(True)
+
+    rig.bus.subscribe(BotStepCompletedEvent, halt)
+    if kind is not BotStepCompletedEvent:
+        rig.bus.subscribe(kind, halt)
+    return results
+
+
+def _overflowing(rig: Rig) -> list[Signal]:
+    count = rig.bot.config.max_signals_per_step + 1
+    return [Signal(symbol="005930", side="buy", quantity=1.0)] * count
 
 
 async def test_timeout_while_blocked_is_not_counted(rig: Rig) -> None:
     rig.build(Hang, blocked=False)
-    rig.bot.strategy = Hang(ctx=rig.bot._ctx)
-    Hang.blocked = False
-    rig.bot._blocked = lambda: Hang.blocked
-    steps: list[BotStepCompletedEvent] = []
-
-    async def record(event: BotStepCompletedEvent) -> None:
-        steps.append(event)
-
-    rig.bus.subscribe(BotStepCompletedEvent, record)
+    strategy = Hang(ctx=rig.bot._ctx)
+    strategy.on_start()
+    rig.bot.strategy = strategy
+    results = _halt_when(rig, BotStepCompletedEvent)
+    rig.bot._blocked = lambda: strategy.blocked
     run = rig.bot._run
     assert await rig.bot._supervised_step(run, []) is False
     assert run.consecutive_failures == 0
-    assert steps == []
+    assert results == []
+
+
+async def test_halt_during_the_timeout_event_is_not_counted(rig: Rig) -> None:
+    rig.build(Late, blocked=False)
+    rig.bot.strategy = Late(ctx=rig.bot._ctx)
+    rig.bot._max_consecutive_failures = 1
+    results = _halt_when(rig, BotStepCompletedEvent)
+    run = rig.bot._run
+    assert await rig.bot._supervised_step(run, []) is False
+    assert results == ["timeout"]
+    assert run.consecutive_failures == 0
+    assert run.end is None
+
+
+async def test_halt_during_overflow_cancels_is_not_counted(rig: Rig) -> None:
+    rig.build(Idle, blocked=False)
+    rig.bot._ctx.cancel_order("ord-x", reason="t")
+    results = _halt_when(rig, OrderCancelEvent)
+    run = rig.bot._run
+    assert await rig.bot._supervised_signals(run, _overflowing(rig), 0) is False
+    assert results == []
+    assert run.consecutive_failures == 0
+    assert run.end is None
+
+
+async def test_halt_during_the_overflow_event_is_not_counted(rig: Rig) -> None:
+    rig.build(Idle, blocked=False)
+    rig.bot._max_consecutive_failures = 1
+    results = _halt_when(rig, BotStepCompletedEvent)
+    run = rig.bot._run
+    assert await rig.bot._supervised_signals(run, _overflowing(rig), 0) is False
+    assert results == ["signal_overflow"]
+    assert run.consecutive_failures == 0
+    assert run.end is None
+
+
+async def test_halt_during_the_success_event_ends_the_loop(rig: Rig) -> None:
+    rig.build(Idle, blocked=False)
+    results = _halt_when(rig, BotStepCompletedEvent)
+    run = rig.bot._run
+    assert await rig.bot._supervised_signals(run, [], 0) is False
+    assert results == ["success"]
 
 
 async def test_restart_run_end_is_reported_with_its_kind(rig: Rig) -> None:

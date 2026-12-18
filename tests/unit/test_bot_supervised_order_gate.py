@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +136,13 @@ async def _run_step(rig: Rig, action: str, reasons: list[str]) -> Bot:
 
 
 @pytest.fixture(autouse=True)
-def _reset_gate() -> None:
+def _reset_gate() -> Iterator[None]:
+    _clear()
+    yield
+    _clear()
+
+
+def _clear() -> None:
     Calls.starts = 0
     Calls.stops = 0
     Calls.steps = 0
@@ -290,11 +296,18 @@ async def test_halt_while_sending_actions_sends_no_success(rig: Rig) -> None:
         fired.append(True)
         await _halt(rig, "stop")
 
+    modified: list[str] = []
+
+    async def record(event: OrderModifyEvent) -> None:
+        modified.append(event.order_id)
+
     rig.bus.subscribe(OrderCancelEvent, rule)
+    rig.bus.subscribe(OrderModifyEvent, record)
     Stepper.actions = True
     bot = await rig.create(Stepper)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await until(lambda: _ended(bot))
     assert fired == [True]
     assert "ord-x" in [e.order_id for e in rig.of(OrderCancelEvent)]
+    assert modified == ["ord-y"]
     assert [e.result for e in rig.of(BotStepCompletedEvent)] == []
