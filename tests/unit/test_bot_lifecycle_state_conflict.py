@@ -1,22 +1,20 @@
 """BotManager start_bot/stop_bot state machine 회귀 (#1759).
 
-Refs #1759: 중복 start/stop 이 성공으로 끝나던 silent-success 결함 잠금.
-``BotManager.start_bot`` / ``stop_bot`` 는
-``Bot.start`` / ``Bot.stop`` 위에 strict state machine 을 적용해 중복
-호출을 ``BotStateConflict`` (code=``BOT_STATE_CONFLICT``) 로 거부한다.
-``resume_bot`` 의 status 체크 + raise 패턴과 동형.
+새 길에서 시작과 정지는 멱등한 의도다(bot 03 「명령은 멱등한 의도다」) —
+중복 호출은 성공하고 실행을 하나만 둔다. 남는 상태 충돌(실행 중의 설정
+수정)은 ``BotStateConflict`` (code=``BOT_STATE_CONFLICT``) 로 거부한다.
 
 회귀 매트릭스:
 
-- R1: ``start_bot`` 두 번 → 두 번째 ``BotStateConflict`` raise + code.
-- R2: ``stop_bot`` 두 번 → 두 번째 ``BotStateConflict`` raise + code.
+- R1: ``start_bot`` 두 번 → 성공, 실행 하나.
+- R2: ``stop_bot`` 두 번, 생성됨의 ``stop_bot`` → 빈 정리 결과로 성공.
 - R3: ``ante bot start <id>`` CLI 가 IPC server 의 ``BOT_STATE_CONFLICT``
   응답을 JSON envelope (``{status: "error", code, message}``) 로 그대로
   매핑하고 exit 1.
 - R4: ``ante bot stop <id>`` CLI 가 동일하게 ``BOT_STATE_CONFLICT`` envelope
   + exit 1 을 보존한다.
 - R5 (caller silent-ignore 회귀 보존):
-  - EventBus 경로 ``_on_bot_stop_request`` 가 비실행 봇에서도 raise 하지
+  - EventBus 경로 ``_on_stop_request_supervised`` 가 비실행 봇에서도 raise 하지
     않는다 (rule engine 의 중복 발행 / cold path 호환).
   - approval ``bot_stop`` executor (``main.py`` lambda 대체) 가 비실행
     봇에서도 raise 하지 않는다 (BotStoppedEvent 재처리 호환).
@@ -111,22 +109,8 @@ async def db(tmp_path):
 
 @pytest.fixture
 async def manager(eventbus: EventBus, db: Database) -> BotManager:
-    m = BotManager(eventbus=eventbus, db=db, supervised=False)
-    await m.initialize()
-    yield m
-    for bot in list(m._bots.values()):
-        if bot._run.task and not bot._run.task.done():
-            bot._run.task.cancel()
-    try:
-        await asyncio.wait_for(m.stop_all(), timeout=5.0)
-    except TimeoutError:
-        pass
-
-
-@pytest.fixture
-async def supervised(eventbus: EventBus, db: Database) -> BotManager:
-    """운영의 조립과 같은 새 길의 관리자(#3654)."""
-    m = BotManager(eventbus=eventbus, db=db, supervised=True)
+    """운영의 조립과 같은 새 길의 관리자."""
+    m = BotManager(eventbus=eventbus, db=db)
     await m.initialize()
     yield m
     await asyncio.wait_for(m.stop_all(), timeout=5.0)
@@ -143,90 +127,62 @@ async def _create_bot(
     return await manager.create_bot(config, _NoopStrategy, ctx)
 
 
-# ── R1: start_bot 두 번 → BotStateConflict ─────────────────────────────
+# ── R1, R2: 중복 시작과 정지는 멱등한 의도라 성공한다 ─────────────────
 
 
-async def test_start_bot_twice_raises_state_conflict(
+async def test_start_bot_twice_succeeds_with_one_run(
     manager: BotManager, ctx: StrategyContext
 ) -> None:
-    """이미 실행 중인 봇에 대한 두 번째 start_bot 은 BotStateConflict."""
+    """실행 중인 봇의 두 번째 start_bot 은 성공하고 실행을 하나만 둔다."""
     bot = await _create_bot(manager, ctx)
     await manager.start_bot(bot.bot_id)
     try:
+        await manager.start_bot(bot.bot_id)
         assert bot.status == BotStatus.RUNNING
-
-        with pytest.raises(BotStateConflict) as exc:
-            await manager.start_bot(bot.bot_id)
-
-        assert exc.value.code == BOT_STATE_CONFLICT_CODE
-        # 메시지에 bot_id 및 현재 상태가 노출된다 (운영 추적용).
-        assert bot.bot_id in str(exc.value)
-        assert BotStatus.RUNNING.value in str(exc.value)
-        # 봇 상태는 RUNNING 그대로 — 거부가 부수효과를 남기지 않는다.
-        assert bot.status == BotStatus.RUNNING
+        assert bot._run.number == 1
     finally:
         await manager.stop_bot(bot.bot_id)
 
 
-# ── R2: stop_bot 두 번 → BotStateConflict ──────────────────────────────
-
-
-async def test_stop_bot_twice_raises_state_conflict(
+async def test_stop_bot_twice_succeeds_with_an_empty_cleanup(
     manager: BotManager, ctx: StrategyContext
 ) -> None:
-    """이미 정지된 봇에 대한 두 번째 stop_bot 은 BotStateConflict."""
+    """이미 멈춘 봇의 두 번째 stop_bot 은 빈 정리 결과로 성공한다."""
+    from ante.bot.manager import StopCleanup
+
     bot = await _create_bot(manager, ctx)
     await manager.start_bot(bot.bot_id)
     await manager.stop_bot(bot.bot_id)
-    assert bot.status == BotStatus.STOPPED
-
-    with pytest.raises(BotStateConflict) as exc:
-        await manager.stop_bot(bot.bot_id)
-
-    assert exc.value.code == BOT_STATE_CONFLICT_CODE
-    assert bot.bot_id in str(exc.value)
-    assert BotStatus.STOPPED.value in str(exc.value)
+    assert await manager.stop_bot(bot.bot_id) == StopCleanup()
     assert bot.status == BotStatus.STOPPED
 
 
-async def test_stop_bot_on_created_state_raises_state_conflict(
+async def test_stop_bot_on_created_state_succeeds(
     manager: BotManager, ctx: StrategyContext
 ) -> None:
-    """``CREATED`` 상태(시작된 적 없는 봇) stop_bot 은 BotStateConflict.
+    """시작된 적 없는 봇의 stop_bot 은 빈 정리 결과로 성공한다."""
+    from ante.bot.manager import StopCleanup
 
-    ``Bot.stop()`` 이 ``RUNNING``/``ERROR`` 만 처리하므로 manager 도 동일
-    범위로 정합.
-    """
     bot = await _create_bot(manager, ctx, bot_id="bot-1759-created")
+    assert await manager.stop_bot(bot.bot_id) == StopCleanup()
     assert bot.status == BotStatus.CREATED
-
-    with pytest.raises(BotStateConflict) as exc:
-        await manager.stop_bot(bot.bot_id)
-
-    assert exc.value.code == BOT_STATE_CONFLICT_CODE
-    assert BotStatus.CREATED.value in str(exc.value)
 
 
 async def test_state_conflict_is_caught_by_except_bot_error(
     manager: BotManager, ctx: StrategyContext
 ) -> None:
-    """start/stop 의 상태 충돌은 except BotError 로 잡히는 예외로 던져진다."""
+    """남는 상태 충돌(실행 중의 설정 수정)은 except BotError 로 잡힌다."""
     from ante.bot.exceptions import BotError
 
     bot = await _create_bot(manager, ctx, bot_id="bot-conflict-base")
-
-    with pytest.raises(BotError) as stop_exc:
-        await manager.stop_bot(bot.bot_id)
     await manager.start_bot(bot.bot_id)
     try:
-        with pytest.raises(BotError) as start_exc:
-            await manager.start_bot(bot.bot_id)
+        with pytest.raises(BotError) as exc:
+            await manager.update_bot(bot.bot_id, name="x")
     finally:
-        if bot.status == BotStatus.RUNNING:
-            await manager.stop_bot(bot.bot_id)
-
-    assert type(stop_exc.value) is BotStateConflict
-    assert type(start_exc.value) is BotStateConflict
+        await manager.stop_bot(bot.bot_id)
+    assert type(exc.value) is BotStateConflict
+    assert exc.value.code == BOT_STATE_CONFLICT_CODE
 
 
 # ── R5: caller silent-ignore 회귀 보존 ─────────────────────────────────
@@ -242,9 +198,8 @@ async def test_on_bot_stop_request_silent_ignores_state_conflict(
     유지한다.
     """
     bot = await _create_bot(manager, ctx, bot_id="bot-1759-evt")
-    # 시작된 적 없는 봇 (status=CREATED) — stop_bot 직접 호출은 R2 에서
-    # BotStateConflict 가 발생함을 확인했다. 같은 봇에 BotStopEvent 를
-    # 발행하면 핸들러가 silent ignore 하여 raise 가 전파되지 않는다.
+    # 시작된 적 없는 봇 (status=CREATED) 에 BotStopEvent 를 발행해도
+    # 핸들러가 raise 하지 않는다.
     assert bot.status == BotStatus.CREATED
 
     # 핸들러가 BotStateConflict 를 흡수하는지 직접 호출로 검증한다
@@ -254,13 +209,13 @@ async def test_on_bot_stop_request_silent_ignores_state_conflict(
         account_id="acc-test", bot_id=bot.bot_id, reason="test-1759-cold-path"
     )
     # raise 가 전파되지 않으면 통과. 어떤 예외든 잡히면 회귀.
-    await manager._on_bot_stop_request(event)
+    await manager._on_stop_request_supervised(event)
     # 상태는 CREATED 그대로 (silent ignore).
     assert bot.status == BotStatus.CREATED
 
 
 async def test_approval_bot_stop_executor_silent_ignores_state_conflict(
-    supervised: BotManager, ctx: StrategyContext
+    manager: BotManager, ctx: StrategyContext
 ) -> None:
     """approval ``bot_stop`` executor 는 비실행 봇에서도 raise 하지 않는다.
 
@@ -272,10 +227,10 @@ async def test_approval_bot_stop_executor_silent_ignores_state_conflict(
 
     from ante.approval.handlers import _exec_bot_stop_idempotent
 
-    bot = await _create_bot(supervised, ctx, bot_id="bot-1759-approval")
+    bot = await _create_bot(manager, ctx, bot_id="bot-1759-approval")
     assert bot.status == BotStatus.CREATED
 
-    deps = SimpleNamespace(bot_manager=supervised)
+    deps = SimpleNamespace(bot_manager=manager)
     await _exec_bot_stop_idempotent(deps, {"bot_id": bot.bot_id})  # type: ignore[arg-type]
     assert bot.status == BotStatus.CREATED
 
@@ -303,13 +258,12 @@ async def _cancel_expire_task(s) -> None:  # noqa: ANN001
 
 
 async def test_approval_bot_stop_on_already_stopped_bot_succeeds_without_side_effects(
-    supervised: BotManager, ctx: StrategyContext, db: Database, eventbus: EventBus
+    manager: BotManager, ctx: StrategyContext, db: Database, eventbus: EventBus
 ) -> None:
     """이미 멈춘 봇에 대한 bot_stop 결재도 성공하고, 중지 이벤트는 한 번만 난다.
 
     #3654: 운영의 관리자(새 길)에서 본다 — 멱등은 관리자의 정지가 맡는다.
     """
-    manager = supervised
     from ante.approval.models import ApprovalStatus
     from ante.eventbus.events import ApprovalResolvedEvent, BotStoppedEvent
 

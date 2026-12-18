@@ -340,8 +340,9 @@ class Rig:
         self.bus.subscribe(OrderCancelEvent, self._cancel)
 
     def make(self, supervised: bool | None = True, **kwargs: Any) -> BotManager:
+        kwargs = {"sleep": self.clock.sleep, **kwargs}
         if supervised is not None:
-            kwargs = {"supervised": supervised, "sleep": self.clock.sleep, **kwargs}
+            kwargs = {"supervised": supervised, **kwargs}
         manager = BotManager(
             eventbus=self.bus,
             db=self.gated,  # type: ignore[arg-type]
@@ -516,10 +517,11 @@ class Counting:
         return self.real(*args, **kwargs)
 
 
-@pytest.mark.parametrize("supervised", [False, False, True])
+@pytest.mark.parametrize("supervised", [None, False, True])
 async def test_supervisor_and_executor_are_made_only_on_the_new_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: bool | None
 ) -> None:
+    """인자 없이 만든 관리자는 새 길이다(감독자와 실행기를 하나씩 만든다)."""
     supervisors = Counting(manager_module.BotSupervisor)
     executors = Counting(manager_module.BotEffects)
     monkeypatch.setattr(manager_module, "BotSupervisor", supervisors)
@@ -527,29 +529,16 @@ async def test_supervisor_and_executor_are_made_only_on_the_new_path(
     db = Database(str(tmp_path / "made.db"))
     await db.connect()
     made = Rig(db, tmp_path)
-    await made.setup(supervised=supervised)
-    await made.create()
-    expected = 1 if supervised else 0
-    assert (supervisors.made, executors.made) == (expected, expected)
-    assert (made.manager._supervisors != {}) is bool(supervised)
-    await made.shut()
-    await made.stops.stop()
-    await db.close()
-
-
-async def test_manager_without_the_argument_registers_the_bot_with_a_supervisor(
-    tmp_path: Path,
-) -> None:
-    """인자 없이 만든 관리자는 새 길이다 — 봇을 감독자로 등록한다 (#3669)."""
-    db = Database(str(tmp_path / "default.db"))
-    await db.connect()
-    made = Rig(db, tmp_path)
-    await made.setup(supervised=None)
     try:
-        await made.create()
-        assert set(made.manager._supervisors) == {BOT}
+        await made.setup(supervised=supervised)
+        bot = await made.create()
+        new_path = supervised is not False
+        expected = 1 if new_path else 0
+        assert (supervisors.made, executors.made) == (expected, expected)
+        assert ("stop_reason" in bot.get_info()) is new_path
     finally:
-        await made.shut()
+        if hasattr(made, "manager"):
+            await made.shut()
         await made.stops.stop()
         await db.close()
 

@@ -9,7 +9,7 @@ import json
 import pytest
 
 from ante.bot import BotConfig, BotError, BotManager, BotStatus
-from ante.bot.exceptions import BotAlreadyExistsError
+from ante.bot.exceptions import BotAlreadyExistsError, BotStateConflict
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.strategy import (
@@ -58,6 +58,41 @@ class SimpleStrategy(Strategy):
         return []
 
 
+class FailingStrategy(Strategy):
+    """failed 를 거짓으로 둔 뒤의 첫 스텝만 실패한다."""
+
+    meta = StrategyMeta(name="failing", version="1.0.0", description="test")
+    failed = False
+
+    async def on_step(self, context):
+        if not FailingStrategy.failed:
+            FailingStrategy.failed = True
+            raise RuntimeError("boom")
+        return []
+
+
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
+
+
+async def _restart_wait_bot(manager, ctx):
+    """실제 실패로 재시작 대기(표시 ERROR)에 둔 봇."""
+    config = BotConfig(
+        bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
+    )
+    FailingStrategy.failed = False
+    bot = await manager.create_bot(config, FailingStrategy, ctx)
+    await manager.start_bot("bot1")
+    await _until(lambda: bot.status == BotStatus.ERROR)
+    return bot
+
+
 # ── Fixtures ─────────────────────────────────────
 
 
@@ -87,18 +122,37 @@ async def db(tmp_path):
         pass
 
 
+@pytest.fixture(autouse=True)
+async def _stop_every_manager(db, monkeypatch):
+    """이 파일에서 초기화한 관리자를 DB를 닫기 전에 모두 멈춘다(단언이 실패해도)."""
+    made: list[BotManager] = []
+    real = BotManager.initialize
+
+    async def initialize(self, *args, **kwargs):
+        made.append(self)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotManager, "initialize", initialize)
+    yield
+    for made_manager in made:
+        await asyncio.wait_for(made_manager.stop_all(), timeout=5.0)
+
+
 @pytest.fixture
 async def manager(eventbus, db):
+    m = BotManager(eventbus=eventbus, db=db)
+    await m.initialize()
+    yield m
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
+
+
+@pytest.fixture
+async def old_manager(eventbus, db):
+    """행 삭제(hard)를 시험하는 칸만 쓰는 옛 길의 관리자."""
     m = BotManager(eventbus=eventbus, db=db, supervised=False)
     await m.initialize()
     yield m
-    for bot in list(m._bots.values()):
-        if bot._run.task and not bot._run.task.done():
-            bot._run.task.cancel()
-    try:
-        await asyncio.wait_for(m.stop_all(), timeout=5.0)
-    except TimeoutError:
-        pass
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
 
 
 _S2_SOURCE = """
@@ -205,8 +259,9 @@ class TestChangeStrategy:
         await manager.create_bot(config, SimpleStrategy, ctx)
         await manager.start_bot("bot1")
 
-        with pytest.raises(BotError, match="실행 중인 봇"):
+        with pytest.raises(BotStateConflict, match="지금 상태에서 받을 수 없는 요청"):
             await manager.change_strategy("bot1", "s2")
+        assert manager.get_bot("bot1").config.strategy_id == "s1"
 
     async def test_change_updates_db(self, manager, ctx, db, s2):
         """전략 교체 시 DB에 strategy_id가 갱신된다."""
@@ -232,16 +287,14 @@ class TestChangeStrategy:
 
         assert manager.get_bot("bot1").config.strategy_id == s2
 
-    async def test_change_error_bot(self, manager, ctx, s2):
-        """error 상태 봇의 전략 교체 가능."""
-        config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="acc-test")
-        await manager.create_bot(config, SimpleStrategy, ctx)
-        # 수동으로 error 상태 설정
-        manager.get_bot("bot1").status = BotStatus.ERROR
+    async def test_change_in_restart_wait_raises(self, manager, ctx, s2):
+        """재시작 대기(error) 봇의 전략 교체는 상태 충돌이다."""
+        await _restart_wait_bot(manager, ctx)
 
-        await manager.change_strategy("bot1", s2)
+        with pytest.raises(BotStateConflict):
+            await manager.change_strategy("bot1", s2)
 
-        assert manager.get_bot("bot1").config.strategy_id == s2
+        assert manager.get_bot("bot1").config.strategy_id == "s1"
 
 
 # ── resume_bot ───────────────────────────────────
@@ -262,55 +315,39 @@ class TestResumeBot:
 
         assert manager.get_bot("bot1").status == BotStatus.RUNNING
 
-    async def test_resume_error_bot(self, manager, ctx):
-        """error 봇 재시작."""
-        config = BotConfig(
-            bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
-        )
-        await manager.create_bot(config, SimpleStrategy, ctx)
-        # 수동으로 error 상태 설정
-        bot = manager.get_bot("bot1")
-        bot.status = BotStatus.ERROR
-        bot.error_message = "some error"
+    async def test_resume_in_restart_wait_runs_at_once_and_clears(self, manager, ctx):
+        """재시작 대기(error) 봇의 재개는 바로 시작하고 오류와 횟수를 지운다."""
+        bot = await _restart_wait_bot(manager, ctx)
+        assert bot.error_message == "boom"
+        assert manager.get_restart_count("bot1") == 1
 
         await manager.resume_bot("bot1")
 
         assert bot.status == BotStatus.RUNNING
         assert bot.error_message is None
-
-    async def test_resume_resets_error_counter(self, manager, ctx):
-        """재개 시 에러 카운터가 리셋된다."""
-        config = BotConfig(
-            bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
-        )
-        await manager.create_bot(config, SimpleStrategy, ctx)
-        bot = manager.get_bot("bot1")
-        bot.status = BotStatus.ERROR
-        manager._restart_counts["bot1"] = 3
-
-        await manager.resume_bot("bot1")
-
         assert manager.get_restart_count("bot1") == 0
 
-    async def test_resume_running_raises(self, manager, ctx):
-        """running 봇 재개 시 예외."""
+    async def test_resume_running_is_idempotent(self, manager, ctx):
+        """running 봇 재개는 성공하고 실행을 하나만 둔다."""
         config = BotConfig(
             bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
         )
         await manager.create_bot(config, SimpleStrategy, ctx)
         await manager.start_bot("bot1")
 
-        with pytest.raises(BotError, match="이미 실행 중"):
-            await manager.resume_bot("bot1")
+        await manager.resume_bot("bot1")
+        bot = manager.get_bot("bot1")
+        assert bot.status == BotStatus.RUNNING
+        assert bot._run.number == 1
 
-    async def test_resume_created_raises(self, manager, ctx):
-        """created 상태 봇 재개 시 예외."""
+    async def test_resume_created_starts(self, manager, ctx):
+        """created 상태 봇 재개는 시작과 같다."""
         config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="acc-test")
         await manager.create_bot(config, SimpleStrategy, ctx)
         assert manager.get_bot("bot1").status == BotStatus.CREATED
 
-        with pytest.raises(BotError, match="재개할 수 없는 상태"):
-            await manager.resume_bot("bot1")
+        await manager.resume_bot("bot1")
+        assert manager.get_bot("bot1").status == BotStatus.RUNNING
 
     async def test_resume_not_found_raises(self, manager):
         """존재하지 않는 봇 재개 시 예외."""
@@ -468,8 +505,9 @@ class TestUpdateBot:
         await manager.create_bot(config, SimpleStrategy, ctx)
         await manager.start_bot("bot1")
 
-        with pytest.raises(BotError, match="중지 상태"):
+        with pytest.raises(BotStateConflict, match="지금 상태에서 받을 수 없는 요청"):
             await manager.update_bot("bot1", name="x")
+        assert manager.get_bot("bot1").config.name != "x"
 
     async def test_update_created_allowed(self, manager, ctx):
         """created 상태에서 수정 허용."""
@@ -480,14 +518,14 @@ class TestUpdateBot:
         bot = await manager.update_bot("bot1", name="updated")
         assert bot.config.name == "updated"
 
-    async def test_update_error_allowed(self, manager, ctx):
-        """error 상태에서 수정 허용."""
-        config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="acc-test")
-        await manager.create_bot(config, SimpleStrategy, ctx)
-        manager.get_bot("bot1").status = BotStatus.ERROR
+    async def test_update_in_restart_wait_raises(self, manager, ctx):
+        """재시작 대기(error)에서 수정은 상태 충돌이다."""
+        await _restart_wait_bot(manager, ctx)
 
-        bot = await manager.update_bot("bot1", name="fixed")
-        assert bot.config.name == "fixed"
+        with pytest.raises(BotStateConflict):
+            await manager.update_bot("bot1", name="fixed")
+
+        assert manager.get_bot("bot1").config.name != "fixed"
 
     async def test_update_saves_to_db(self, manager, ctx, db):
         """수정 결과가 DB에 반영된다."""
@@ -567,7 +605,7 @@ class TestBotConfigDBRoundtrip:
         await manager.create_bot(config, SimpleStrategy, ctx)
 
         # 새 매니저로 DB 에서 다시 로드 — 프로세스 재시작 시뮬레이션
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -582,9 +620,10 @@ class TestBotConfigDBRoundtrip:
         assert loaded.config.max_signals_per_step == 80
 
     async def test_recreate_after_hard_delete_moves_account_column(
-        self, manager, ctx, db
+        self, old_manager, ctx, db
     ):
         """hard delete 뒤 같은 bot_id 를 다른 계좌로 만들면 컬럼도 새 계좌로 바뀐다."""
+        manager = old_manager
         await manager.create_bot(
             BotConfig(bot_id="bot-move", strategy_id="s1", account_id="acc-a"),
             SimpleStrategy,
@@ -652,7 +691,7 @@ class TestBotConfigDBRoundtrip:
             ("legacy-bot", "legacy", "s1", "acc-test", legacy_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -695,7 +734,7 @@ class TestBotConfigDBRoundtrip:
             ("partial-bot", "partial", "s1", "acc-test", partial, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -746,7 +785,7 @@ class TestBotConfigDBRoundtrip:
             ("bad-cooldown", "bad", "s1", "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -783,7 +822,7 @@ class TestBotConfigDBRoundtrip:
             ("null-auto", "null", "s1", "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -815,7 +854,7 @@ class TestBotConfigDBRoundtrip:
             ("null-num", "null", "s1", "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -843,7 +882,7 @@ class TestBotConfigDBRoundtrip:
             ("bad-interval", "bad", "s1", "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -876,7 +915,7 @@ class TestBotConfigDBRoundtrip:
             ("blank-acc", "blank", "s1", "", valid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -1072,7 +1111,7 @@ class TestDeletedBotIdReuse:
         except BotAlreadyExistsError:
             pass
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         await manager2.load_from_db()
         in_memory = manager.get_bot("bot-re") is not None
@@ -1107,20 +1146,29 @@ class TestDeletedBotIdReuse:
         assert manager.get_bot("bot-del") is None
 
     async def test_is_bot_id_taken(self, manager, ctx):
-        """메모리·``deleted`` 행이면 참, 없는 id 와 hard delete 뒤면 거짓."""
-        for bot_id in ("bot-live", "bot-soft", "bot-hard"):
+        """메모리·``deleted`` 행이면 참, 없는 id 면 거짓."""
+        for bot_id in ("bot-live", "bot-soft"):
             await manager.create_bot(
                 BotConfig(bot_id=bot_id, strategy_id="s1", account_id="acc-a"),
                 SimpleStrategy,
                 ctx,
             )
         await manager.delete_bot("bot-soft")
-        await manager.delete_bot("bot-hard", hard=True)
 
         assert await manager.is_bot_id_taken("bot-live") is True
         assert await manager.is_bot_id_taken("bot-soft") is True
-        assert await manager.is_bot_id_taken("bot-hard") is False
         assert await manager.is_bot_id_taken("bot-none") is False
+
+    async def test_is_bot_id_taken_after_hard_delete(self, old_manager, ctx):
+        """hard delete 뒤의 id 는 거짓(행 삭제의 갈래)."""
+        await old_manager.create_bot(
+            BotConfig(bot_id="bot-hard", strategy_id="s1", account_id="acc-a"),
+            SimpleStrategy,
+            ctx,
+        )
+        await old_manager.delete_bot("bot-hard", hard=True)
+
+        assert await old_manager.is_bot_id_taken("bot-hard") is False
 
     async def test_non_deleted_orphan_row_can_be_recreated(
         self, manager, eventbus, ctx, db
@@ -1131,7 +1179,7 @@ class TestDeletedBotIdReuse:
             SimpleStrategy,
             ctx,
         )
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
 
         assert await manager2.is_bot_id_taken("bot-orphan") is False

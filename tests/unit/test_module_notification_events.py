@@ -65,65 +65,90 @@ class TestBotManagerNotifications:
 
         from ante.bot.manager import BotManager
 
-        mgr = BotManager(eventbus=eventbus, db=db, supervised=False)
+        mgr = BotManager(eventbus=eventbus, db=db)
         await mgr.initialize()
         try:
             yield mgr
         finally:
+            await asyncio.wait_for(mgr.stop_all(), 5)
             # Refs #1897: aiosqlite/sqlite Connection 누수 차단.
             await db.close()
 
-    async def test_bot_started_notification(self, manager, eventbus, notifications):
-        """봇 시작 시 NotificationEvent 발행."""
-        from ante.eventbus.events import BotStartedEvent
+    @staticmethod
+    async def _bot(manager, *, fail: bool = False, **config):
+        from ante.bot import BotConfig
+        from ante.strategy import Strategy, StrategyMeta
 
-        await eventbus.publish(BotStartedEvent(bot_id="bot-1", account_id="acc-test"))
-        assert len(notifications) == 1
-        assert notifications[0].level == "info"
-        assert notifications[0].category == "bot"
-        assert "봇 시작" in notifications[0].title
-        assert "bot-1" in notifications[0].message
+        class _Probe(Strategy):
+            meta = StrategyMeta(name="probe", version="1.0.0", description="t")
 
-    async def test_bot_stopped_notification(self, manager, eventbus, notifications):
-        """봇 중지 시 NotificationEvent 발행."""
-        from ante.eventbus.events import BotStoppedEvent
+            async def on_step(self, context):
+                if fail:
+                    raise RuntimeError("Connection timeout")
+                return []
 
-        await eventbus.publish(BotStoppedEvent(bot_id="bot-1", account_id="acc-test"))
-        assert len(notifications) == 1
-        assert notifications[0].level == "info"
-        assert notifications[0].category == "bot"
-        assert "봇 중지" in notifications[0].title
-        assert "bot-1" in notifications[0].message
-
-    async def test_bot_error_notification(self, manager, eventbus, notifications):
-        """봇 에러 시 NotificationEvent 발행."""
-        from ante.eventbus.events import BotErrorEvent
-
-        await eventbus.publish(
-            BotErrorEvent(
-                bot_id="bot-1",
-                error_message="Connection timeout",
-                account_id="acc-test",
-            )
+        ctx = MagicMock()
+        ctx._drain_actions.return_value = []
+        made = BotConfig(
+            bot_id="bot-1",
+            strategy_id="s1",
+            account_id="acc-test",
+            interval_seconds=999,
+            **config,
         )
-        assert len(notifications) == 1
-        assert notifications[0].level == "error"
-        assert notifications[0].category == "bot"
-        assert "봇 에러" in notifications[0].title
-        assert "bot-1" in notifications[0].message
-        assert "Connection timeout" in notifications[0].message
+        return await manager.create_bot(made, _Probe, ctx)
 
-    async def test_restart_exhausted_notification(
-        self, manager, eventbus, notifications
-    ):
-        """재시작 한도 소진 시 NotificationEvent 발행."""
-        await manager._on_restart_exhausted("bot-1", "account-1", 3, "Crash")
-        assert len(notifications) == 1
-        assert notifications[0].level == "error"
+    @staticmethod
+    async def _until(notifications, title: str) -> NotificationEvent:
+        """그 제목의 알림이 올 때까지 차례를 넘긴다. 5초를 넘으면 실패한다."""
+
+        async def spin() -> NotificationEvent:
+            while True:
+                for note in notifications:
+                    if note.title == title:
+                        return note
+                await asyncio.sleep(0)
+
+        return await asyncio.wait_for(spin(), 5.0)
+
+    async def test_bot_started_notification(self, manager, notifications):
+        """봇 시작 시 NotificationEvent 발행."""
+        await self._bot(manager)
+        await manager.start_bot("bot-1")
+        assert [n.title for n in notifications] == ["봇 시작"]
+        assert notifications[0].level == "info"
         assert notifications[0].category == "bot"
-        assert "재시작 한도 소진" in notifications[0].title
         assert "bot-1" in notifications[0].message
-        assert "3" in notifications[0].message
+
+    async def test_bot_stopped_notification(self, manager, notifications):
+        """봇 중지 시 NotificationEvent 발행."""
+        await self._bot(manager)
+        await manager.start_bot("bot-1")
+        await manager.stop_bot("bot-1")
+        assert [n.title for n in notifications] == ["봇 시작", "봇 중지"]
+        assert notifications[1].level == "info"
+        assert notifications[1].category == "bot"
+        assert "bot-1" in notifications[1].message
+
+    async def test_bot_error_notification(self, manager, notifications):
+        """봇 에러 시 NotificationEvent 발행."""
+        await self._bot(manager, fail=True)
+        await manager.start_bot("bot-1")
+        note = await self._until(notifications, "봇 에러")
+        assert note.level == "error"
+        assert note.category == "bot"
+        assert "bot-1" in note.message
+        assert "Connection timeout" in note.message
+
+    async def test_restart_exhausted_notification(self, manager, notifications):
+        """재시작 한도 소진 시 NotificationEvent 발행."""
+        await self._bot(manager, fail=True, auto_restart=False)
+        await manager.start_bot("bot-1")
+        note = await self._until(notifications, "봇 재시작 한도 소진")
+        assert note.level == "error"
+        assert note.category == "bot"
+        assert "bot-1" in note.message
+        assert "0회 시도" in note.message
 
 
 # ── trade/recorder.py (3건) ──────────────────────────

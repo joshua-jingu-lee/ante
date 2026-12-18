@@ -139,7 +139,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - Account 존재 및 상태(active) 확인
    - Strategy.meta.exchange와 Account.exchange 호환성 검증
    - Account가 정지(suspended) 상태이면 `AccountSuspendedError` 발생
-   - 봇의 시작(`start_bot`)·재개(`resume_bot`)·실행 중이던 봇의 `assign_strategy` 재시작도 계좌가 정지면 같은 `AccountSuspendedError`(메시지 `정지된 계좌 '<account_id>'의 봇은 시작할 수 없습니다: <bot_id>`)로 거부한다. 계좌 서비스가 주입되지 않은 BotManager에서는 생성과 같이 이 검사를 하지 않는다
+   - 봇의 시작(`start_bot`)·재개(`resume_bot`)·실행 중이던 봇의 `assign_strategy` 재시작도 계좌가 정지면 같은 `AccountSuspendedError`(메시지 `정지된 계좌 '<account_id>'의 봇은 시작할 수 없습니다: <bot_id>`)로 거부한다. 계좌 서비스가 주입되지 않은 BotManager는 계좌를 조회하지 않고, 받은 계좌 정지 이벤트로만 거부한다(서버의 조립은 언제나 주입한다)
    - 계좌의 정지 해제(`AccountActivatedEvent`)는 봇을 다시 시작하지 않는다 — 해제 뒤의 시작·재개는 따로 요청한다
 
 3. **체결 통보 구독은 BotManager가 관리**

@@ -282,6 +282,16 @@ def _external_strategy_cls():
     return ExternalStrategy
 
 
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
+
+
 @pytest.fixture
 async def lifecycle(tmp_path):
     """registry·SignalKeyManager 를 주입한 BotManager 와 등록된 placeholder 핸들."""
@@ -304,7 +314,6 @@ async def lifecycle(tmp_path):
         db=db,
         signal_key_manager=keys,
         signal_channel_registry=reg,
-        supervised=False,
     )
     await manager.initialize()
 
@@ -340,8 +349,6 @@ async def lifecycle(tmp_path):
         "stopped": stopped,
     }
     yield state
-    for task in list(manager._restart_tasks.values()):
-        task.cancel()
     await asyncio.wait_for(manager.stop_all(), timeout=5.0)
     await asyncio.wait_for(db.close(), timeout=5.0)
 
@@ -375,22 +382,34 @@ async def test_suppressed_stop_still_closes_channel(lifecycle) -> None:
     assert handle.close_reason == "bot_stopped"
 
 
-@pytest.mark.parametrize("auto_restart", [False, True])
-async def test_bot_error_closes_channel_as_bot_stopped(
-    lifecycle, auto_restart: bool
+@pytest.mark.parametrize(
+    ("auto_restart", "titles", "count"),
+    [
+        (False, ["봇 시작", "봇 에러", "봇 재시작 한도 소진", "봇 중지"], 0),
+        (True, ["봇 시작", "봇 에러"], 1),
+    ],
+)
+async def test_run_failure_closes_channel_as_bot_stopped(
+    lifecycle, monkeypatch, auto_restart: bool, titles: list[str], count: int
 ) -> None:
-    """BotErrorEvent 는 auto_restart 와 무관하게 채널을 'bot_stopped' 로 닫는다."""
-    from ante.eventbus.events import BotErrorEvent
-
+    """실행의 실패는 auto_restart 와 무관하게 채널을 'bot_stopped' 로 닫는다."""
     manager = lifecycle["manager"]
     handle = await lifecycle["make_bot"](auto_restart=auto_restart)
+    bot = manager.get_bot("bot-1")
 
-    await lifecycle["bus"].publish(
-        BotErrorEvent(account_id="acc-test", bot_id="bot-1", error_message="boom")
+    async def boom(context):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bot._strategy_cls, "on_step", lambda self, c: boom(c))
+    await manager.start_bot("bot-1")
+    await _until(
+        lambda: (
+            handle.closed and [n.title for n in lifecycle["notifications"]] == titles
+        )
     )
 
-    assert [n.title for n in lifecycle["notifications"]] == ["봇 에러"]
-    assert manager.get_restart_count("bot-1") == (1 if auto_restart else 0)
+    assert [n.title for n in lifecycle["notifications"]] == titles
+    assert manager.get_restart_count("bot-1") == count
     assert handle.closed is True
     assert handle.close_reason == "bot_stopped"
 
