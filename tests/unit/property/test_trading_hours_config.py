@@ -26,9 +26,7 @@ _SPECS = st.sampled_from(["hours", "minutes", "seconds", "milliseconds", "auto"]
 _SPACES = st.sampled_from(["", " ", "  ", "\t"])
 
 
-@st.composite
-def _time_text(draw: st.DrawFn) -> str:
-    moment = draw(st.times(timezones=_ZONES))
+def _format(draw: st.DrawFn, moment: time) -> str:
     text = moment.isoformat(timespec=draw(_SPECS))
     if draw(st.booleans()):
         text = text.replace("+00:00", "Z")
@@ -37,6 +35,17 @@ def _time_text(draw: st.DrawFn) -> str:
     if draw(st.booleans()):
         text = "T" + text
     return draw(_SPACES) + text + draw(_SPACES)
+
+
+@st.composite
+def _time_text(draw: st.DrawFn) -> str:
+    return _format(draw, draw(st.times(timezones=_ZONES)))
+
+
+@st.composite
+def _ordered_window_text(draw: st.DrawFn) -> str:
+    start, end = sorted([draw(st.times()), draw(st.times())])
+    return f"{_format(draw, start)}-{_format(draw, end)}"
 
 
 @st.composite
@@ -54,6 +63,7 @@ def _window_text(draw: st.DrawFn) -> str:
 
 
 _ALLOWED_HOURS = st.one_of(
+    _ordered_window_text(),
     _window_text(),
     st.text(alphabet="0123456789:-+.TZ ", max_size=16),
     st.just(""),
