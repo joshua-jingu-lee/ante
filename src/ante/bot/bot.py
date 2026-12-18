@@ -134,11 +134,7 @@ class Bot:
         """지금의 실행이면 전략의 ``on_stop`` 을 실행마다 한 번 부른다(예외는 로그)."""
         if self._run is not run or self.strategy is None or self._strategy_stopped:
             return
-        self._strategy_stopped = True
-        try:
-            self.strategy.on_stop()
-        except Exception:
-            logger.exception("on_stop 실패 — 정지는 마친다: %s", self.bot_id)
+        self._stop_and_drop(self.strategy, "on_stop 실패 — 정지는 마친다: %s")
 
     def rebind_strategy(self, strategy_id: str, strategy_cls: type[Strategy]) -> None:
         """전략 클래스와 묶인 전략 ID를 함께 바꾸고 전략 인스턴스를 비운다."""
@@ -156,14 +152,18 @@ class Bot:
         """버리는 전략의 ``on_stop`` 을 한 번 부르고 그것이 더한 대기 액션은 버린다."""
         if self.strategy is None or self._strategy_stopped:
             return
+        self._stop_and_drop(
+            self.strategy, "on_stop 실패 — 옛 전략 인스턴스를 버린다: %s"
+        )
+
+    def _stop_and_drop(self, strategy: Strategy, failed: str) -> None:
+        """``on_stop`` 을 부르고 그것이 더한 대기 액션만 버린다."""
         self._strategy_stopped = True
         kept = self._ctx._drain_actions()
         try:
-            self.strategy.on_stop()
+            strategy.on_stop()
         except Exception:
-            logger.exception(
-                "on_stop 실패 — 옛 전략 인스턴스를 버린다: %s", self.bot_id
-            )
+            logger.exception(failed, self.bot_id)
         finally:
             dropped = self._ctx._drain_actions()
             if dropped:

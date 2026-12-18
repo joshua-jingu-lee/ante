@@ -7,7 +7,7 @@
   "src/ante/approval/service.py": 1,
   "src/ante/backtest/executor.py": 2,
   "src/ante/backtest/runner.py": 1,
-  "src/ante/bot/bot.py": 5,
+  "src/ante/bot/bot.py": 4,
   "src/ante/bot/executor.py": 5,
   "src/ante/bot/manager.py": 19,
   "src/ante/bot/providers/virtual.py": 3,
