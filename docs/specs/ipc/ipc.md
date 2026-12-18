@@ -94,7 +94,7 @@ error code를 사용한다.
   통과한다. 프리셋이 없는 `broker_type`은 `app_key`만 확인한다.
 - `BOT_STATE_CONFLICT` (신규): `bot.start`/`bot.stop`의 `BotManager.start_bot()` /
   `stop_bot()` 호출 중 `BotNotFoundError` 밖의 `BotError`(서버 종료 중에 닿은 시작은
-  「서비스가 종료 중입니다」). 쉬지 않는 봇(재시작 대기 포함)의 `bot.update`와 저장이 멈춘 `bot.remove`도 이 코드다.
+  「서비스가 종료 중입니다」). 쉬지 않는 봇(재시작 대기 포함)의 `bot.update`와 예산 환수나 저장에서 멈춘 `bot.remove`도 이 코드다.
 - `ACCOUNT_SUSPENDED` (재사용, `bot.start` 한정): 인증정보 사전 확인을 지난 뒤
   `BotManager.start_bot()`이 봇의 계좌가 정지(suspended)라 `AccountSuspendedError`로
   거부함(#3369). 봇의 상태는 바뀌지 않는다.
