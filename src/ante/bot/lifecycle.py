@@ -495,10 +495,12 @@ STEP_EFFECTS: dict[Step, tuple[type[StepEffect], ...]] = {
         ReleaseVirtualExecutor,
         RevokeSignalKey,
         ClearSnapshot,
-        RefundBudget,
     ),
-    DeleteStep.SAVE: (SaveDeleted,),
+    DeleteStep.SAVE: (RefundBudget, SaveDeleted),
 }
+
+HALTING_STEPS: frozenset[Step] = frozenset({DeleteStep.SAVE})
+"멈춤 단계: 효과는 첫 실패에서 멈추고, 실패나 기한으로 끝나면 삭제가 멈춘다."
 
 SHOWN_PAIRS: frozenset[tuple[BotStatus, BotStatus]] = frozenset(
     {
@@ -798,8 +800,8 @@ def _intent_delete(state: Lifecycle, intent: Intent) -> Transition:
     close = CloseSignalChannel(ChannelClose.DELETED)
     save = SaveDesired(Desired.DELETE, reason)
     wanted = replace(state, desired=Desired.DELETE, reason=reason)
-    if state.stage is Stage.DELETE_STALLED:
-        again, effects = _begin(state, Stage.DELETING, (DeleteStep.SAVE,), ())
+    if state.stage is Stage.DELETE_STALLED and state.step is not None:
+        again, effects = _begin(state, Stage.DELETING, (state.step,), ())
         return _wait(again, intent), effects
     if _deleting(state):
         return _wait(state, intent), ()
@@ -884,7 +886,7 @@ def _on_step_ended(state: Lifecycle, event: StepEnded) -> Transition:
     if event.step is StopStep.END_RUN or not _current(state, event.step, event.entry):
         return state, ()
     added = replace(state, tally=state.tally + _step_tally(event))
-    if state.step is not DeleteStep.SAVE:
+    if state.step not in HALTING_STEPS:
         return _advance(added, ())
     if event.outcome is Outcome.OK:
         return _deleted(added)
@@ -898,7 +900,7 @@ def _on_deadline(state: Lifecycle, event: Deadline) -> Transition:
     late = replace(state, tally=state.tally + Tally(incomplete=1))
     if state.step is StopStep.END_RUN:
         return _advance(late, _end_run(late))
-    if state.step is DeleteStep.SAVE:
+    if state.step in HALTING_STEPS:
         return _stalled(late)
     return _advance(late, ())
 
@@ -955,7 +957,7 @@ def _deleted(state: Lifecycle) -> Transition:
 
 
 def _stalled(state: Lifecycle) -> Transition:
-    """삭제의 저장이 실패했거나 기한이 지났다."""
+    """삭제의 멈춤 단계가 실패했거나 기한이 지났다."""
     stalled = replace(state, stage=Stage.DELETE_STALLED, remaining=())
     effects = (CancelTimer(TimerKind.DEADLINE), Notify(NotifyKind.CLEANUP_FAILED))
     stalled, replies = _answer(stalled, Desired.DELETE, False, state.tally)

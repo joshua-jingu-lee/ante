@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol, assert_never
 from ante.bot.config import BotStatus
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
+    HALTING_STEPS,
     STEP_DEADLINE_SECONDS,
     STOP_PLAN,
     CallOnStop,
@@ -403,6 +404,8 @@ class BotEffects:
             except Exception:
                 logger.exception("봇 정리 효과 실패: %s %s", self._bot.bot_id, effect)
                 failed = True
+                if step in HALTING_STEPS:
+                    break
         if failed:
             return Outcome.FAILED, tally
         return (Outcome.PARTIAL if tally.has_failure else Outcome.OK), tally
@@ -582,7 +585,10 @@ class BotEffects:
                 text = f"봇 `{bot_id}` · {state.attempts}회 시도\n{message}"
             case NotifyKind.CLEANUP_FAILED:
                 level, title = "warning", "봇 정리 미완 — 직접 확인 필요"
-                text = "\n".join([f"봇 `{bot_id}`", _tally_line(state.tally)])
+                lines = [f"봇 `{bot_id}`", _tally_line(state.tally)]
+                if state.stage is Stage.DELETE_STALLED:
+                    lines.append("삭제가 멈춤 — 다시 삭제하세요")
+                text = "\n".join(lines)
             case _:
                 assert_never(effect.kind)
         await self._ports.eventbus.publish(
