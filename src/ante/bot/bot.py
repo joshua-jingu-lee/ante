@@ -446,8 +446,10 @@ class Bot:
             )
 
     def _supervised_open(self, run: BotRun) -> bool:
-        """감독되는 실행이 지금의 것이고 그 관문이 열려 있다."""
-        return self._run is run and not run.orders_closed
+        """감독되는 실행이 지금의 것이고 그 관문이 열려 있고 막힘이 없다."""
+        if self._run is not run or run.orders_closed:
+            return False
+        return self._blocked is None or not self._blocked()
 
     async def _step_event(
         self, result: str, message: str, signal_count: int, duration_ms: int
@@ -571,11 +573,11 @@ class Bot:
             return not self._supervised_limit(run, RunEnd.SIGNAL_LIMIT, message)
         run.consecutive_failures = 0
         await self._publish_signals(signals, run=run)
-        if self._run is not run:
+        if not self._supervised_open(run):
             return False
         await self._publish_actions(self._ctx._drain_actions())
         await self._step_event("success", f"signals={len(signals)}", len(signals), took)
-        return not run.orders_closed
+        return self._supervised_open(run)
 
     async def on_order_filled(self, event: object) -> None:
         """체결 통보(`OrderFilledEvent`, 자기 bot_id만)를 전략에 전달.
@@ -800,12 +802,19 @@ class Bot:
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
-            if run is None and self._blocked is not None and self._blocked():
-                logger.warning(
-                    "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
-                    self.bot_id,
-                    len(signals) - index,
-                )
+            if self._blocked is not None and self._blocked():
+                if run is None:
+                    logger.warning(
+                        "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                        self.bot_id,
+                        len(signals) - index,
+                    )
+                else:
+                    logger.warning(
+                        "주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                        self.bot_id,
+                        len(signals) - index,
+                    )
                 return
             if run is not None and (self._run.orders_closed or self._run is not run):
                 logger.warning(
