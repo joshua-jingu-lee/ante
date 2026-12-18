@@ -65,7 +65,6 @@ from ante.bot.config import (
     MIN_MAX_SIGNALS_PER_STEP,
     MIN_RESTART_COOLDOWN_SECONDS,
     MIN_STEP_TIMEOUT_SECONDS,
-    BotStatus,
     validate_interval,
     validate_new_bot_id,
     validate_runtime_controls,
@@ -600,7 +599,7 @@ class TestBotStrategyNotFoundEquivalence:
         await strategy_registry.initialize()
         audit_logger = AuditLogger(db)
         await audit_logger.initialize()
-        bot_manager = BotManager(eventbus=EventBus(), db=db, supervised=False)
+        bot_manager = BotManager(eventbus=EventBus(), db=db)
         await bot_manager.initialize()
         services = ServiceRegistry(
             account=MagicMock(),
@@ -633,8 +632,8 @@ class TestBotStrategyNotFoundEquivalence:
     ) -> None:
         db = Database(str(tmp_path / "ante.db"))
         await db.connect()
+        server, bot_manager = await self._real_services(db)
         try:
-            server, bot_manager = await self._real_services(db)
             create = await server._dispatch(
                 {
                     "id": "req-1",
@@ -657,11 +656,21 @@ class TestBotStrategyNotFoundEquivalence:
                 },
             }
             assert bot_manager.get_bot("bot-new") is None
+            assert await self._row_counts(db) == (0, 0)
 
-            bot_manager._bots["bot-1"] = SimpleNamespace(  # type: ignore[assignment]
-                bot_id="bot-1",
-                status=BotStatus.STOPPED,
-                config=SimpleNamespace(account_id="acc1", strategy_id="old"),
+            from ante.bot import BotConfig
+            from ante.strategy import Strategy, StrategyMeta
+
+            class _Old(Strategy):
+                meta = StrategyMeta(name="old", version="1.0.0", description="t")
+
+                async def on_step(self, context):
+                    return []
+
+            await bot_manager.create_bot(
+                BotConfig(bot_id="bot-1", strategy_id="old", account_id="acc1"),
+                _Old,
+                MagicMock(),
             )
             update = await server._dispatch(
                 {
@@ -673,9 +682,10 @@ class TestBotStrategyNotFoundEquivalence:
             )
             assert update["status"] == "error"
             assert update["error"]["code"] == "STRATEGY_NOT_FOUND"
-
-            assert await self._row_counts(db) == (0, 0)
+            assert bot_manager.get_bot("bot-1").config.strategy_id == "old"
+            assert await self._row_counts(db) == (1, 0)
         finally:
+            await bot_manager.stop_all()
             await db.close()
 
     @pytest.mark.asyncio
