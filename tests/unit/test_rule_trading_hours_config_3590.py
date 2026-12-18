@@ -192,7 +192,7 @@ async def test_strategy_rule_check_and_store_refuse(db) -> None:
             build_rules=build_rules,
             snapshot=lambda: ([], None),
         )
-    assert await world.dyn.get("accounts.acc1.strategy_rules") is None
+    assert await world.dyn.get("accounts.acc1.strategy_rules", None) is None
 
 
 async def _stored_world(db: Database, item: dict[str, Any]) -> _World:
