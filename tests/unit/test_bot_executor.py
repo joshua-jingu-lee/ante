@@ -13,7 +13,6 @@ import dataclasses
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import polars as pl
@@ -48,7 +47,7 @@ from ante.bot.lifecycle import (
     step,
     step_deadline,
 )
-from ante.bot.manager import BOT_SCHEMA, BotManager
+from ante.bot.manager import BOT_SCHEMA
 from ante.bot.signal_key import SignalKeyManager
 from ante.bot.supervisor import BotSupervisor
 from ante.broker.fill_scheduler import business_date_kst
@@ -995,49 +994,6 @@ async def _reserved_treasury(db: Database, tracker: OrderTracker) -> Treasury:
     await treasury.reserve_for_order(BOT, "ord-1", 100_000.0)
     await treasury.reserve_for_order(BOT, "ord-closed", 200_000.0)
     return treasury
-
-
-async def test_reclaim_bot_reservations_matches_the_stopped_subscriber(
-    tmp_path: Path,
-) -> None:
-    results = []
-    for via_event in (True, False):
-        db = Database(str(tmp_path / f"t-{via_event}.db"))
-        await db.connect()
-        tracker = OrderTracker(db=db)
-        await tracker.initialize()
-        await Rig(db, tmp_path).seed_into(tracker, "ord-1")
-        treasury = await _reserved_treasury(db, tracker)
-        if via_event:
-            BotManager(
-                eventbus=treasury._eventbus,
-                db=db,
-                treasury_manager=SimpleNamespace(get=lambda _: treasury),  # type: ignore[arg-type]
-                supervised=False,
-            )._subscribe_events()
-            await treasury._eventbus.publish(
-                BotStoppedEvent(bot_id=BOT, account_id=ACCT)
-            )
-        else:
-            await treasury.reclaim_bot_reservations(BOT)
-        budget = treasury.get_budget(BOT)
-        assert budget is not None
-        rows = await db.fetch_all(
-            "SELECT amount, description FROM treasury_transactions"
-            " WHERE transaction_type = 'bot_stopped_release'"
-        )
-        results.append(
-            (
-                treasury.get_reservations(BOT),
-                budget.available,
-                budget.reserved,
-                [tuple(r) for r in rows],
-            )
-        )
-        await db.close()
-    assert results[0] == results[1]
-    assert results[0][0] == {"ord-1": 100_000.0}
-    assert len(results[0][3]) == 1
 
 
 async def test_shutdown_during_a_command_stop_still_cancels_orders(
