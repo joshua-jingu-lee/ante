@@ -4,6 +4,9 @@
 산다)과 실제 ``BotManager``(스냅샷 포함)로, 전략 id를 바꾸는 세 경로
 (``assign_strategy``·``change_strategy``·``update_bot``) 뒤 다음 주기의 주문이
 어느 전략의 것인지, 준비·저장이 실패하면 봇이 하나도 바뀌지 않는지 본다.
+
+공용 관리자는 새 길(감독자)과 멈춘 가짜 sleep이다. 행 삭제나 청산 삭제가 시험의
+대상인 칸만 옛 길의 관리자(``old_manager``)를 받는다.
 """
 
 from __future__ import annotations
