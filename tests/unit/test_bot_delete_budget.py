@@ -123,18 +123,21 @@ async def treasury_manager(treasury):
 
 @pytest.fixture
 async def manager(eventbus, db, treasury_manager):
+    m = BotManager(eventbus=eventbus, db=db, treasury_manager=treasury_manager)
+    await m.initialize()
+    yield m
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
+
+
+@pytest.fixture
+async def old_manager(eventbus, db, treasury_manager):
+    """행 삭제(hard)를 시험하는 칸만 쓰는 옛 길의 관리자."""
     m = BotManager(
         eventbus=eventbus, db=db, treasury_manager=treasury_manager, supervised=False
     )
     await m.initialize()
     yield m
-    for bot in list(m._bots.values()):
-        if bot._run.task and not bot._run.task.done():
-            bot._run.task.cancel()
-    try:
-        await asyncio.wait_for(m.stop_all(), timeout=5.0)
-    except TimeoutError:
-        pass
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
 
 
 # -- Tests --
@@ -230,9 +233,10 @@ class TestDeleteBotBudgetRelease:
         assert rows[0]["amount"] == 150_000
 
     async def test_recreate_after_delete_no_accumulation(
-        self, manager, ctx, treasury, eventbus, db
+        self, old_manager, ctx, treasury, eventbus, db
     ):
         """삭제 후 동일 bot_id로 재생성 시 이전 할당이 누적되지 않는다."""
+        manager = old_manager
         config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="test")
         await manager.create_bot(config, SimpleStrategy, ctx)
         await treasury.allocate("bot1", 200_000)
@@ -274,7 +278,7 @@ class TestDeleteBotSnapshotCleanupFailure:
             treasury_manager=treasury_manager,
             snapshot=snapshot,
             signal_key_manager=keys,
-            supervised=False,
+            supervised=not hard,
         )
         await m.initialize()
         config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="test")
