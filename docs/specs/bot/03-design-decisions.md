@@ -18,7 +18,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 **정지 중의 시작**: STOPPING인 봇의 시작·재개는 그 정지의 정리가 끝난 뒤 시작하고 그때 답한다. 그 사이에 정지가 다시 오면 시작하지 않고 그 시작에 `BOT_STATE_CONFLICT`로, 삭제가 오면 `BOT_NOT_FOUND`로, 서버 종료가 오면 「서비스가 종료 중입니다」인 `BotError`로 답한다(마지막 의도가 이긴다). 봇의 계좌가 정지(suspended)면 `start_bot`·`resume_bot`과 `assign_strategy`의 재시작은 `AccountSuspendedError`로 거부한다(IPC `bot.start`의 응답은 `ACCOUNT_SUSPENDED`, 아래 설계 근거 2). STOPPING인 봇의 삭제는 그 정지의 정리가 끝난 뒤 삭제의 단계로 잇는다. 운영의 삭제는 포지션을 두는 soft 삭제다(`handle_positions="keep"`. 청산과 행 삭제는 `BotError`로 거부한다).
 
-**정지 뒤의 주문**: `stop()`이 불리면, 그리고 실행 루프가 예외나 연속 시간 초과로 봇을 ERROR로 바꾸면 그 봇의 주문이 닫힌다. 주문은 다음 `start()`에서만 다시 열린다. 주문이 닫힌 뒤에는 `on_step`과 `on_data`가 돌려준 시그널을 `OrderRequestEvent`로 발행하지 않는다. 시그널마다 발행 직전에 확인하므로, 실행 중이던 콜백이 돌려준 시그널과 같은 목록에서 아직 발행되지 않은 시그널이 모두 버려진다. 콜백이 시작된 뒤 봇이 다시 시작됐으면(세대 번호가 다르면) 새 세대에서 주문이 열려 있어도 그 콜백의 시그널은 버려진다. 버린 건수는 경고 로그로만 남는다. 실행 루프가 한 스텝의 시그널을 발행한 뒤 세대가 바뀌었으면, 그 옛 루프는 대기 액션을 발행하지 않고 `BotStepCompletedEvent`도 내지 않고 끝난다. 실행 루프가 `Exception`으로 끝날 때 봇이 정지 중이거나(STOPPING — 예: 전략이 정지의 취소를 다른 예외로 바꿔 올린 경우, #3477) 정지가 이미 끝났으면(STOPPED·DELETED) 상태를 ERROR로 바꾸지 않고 `BotErrorEvent`와 실패의 `BotStepCompletedEvent`도 발행하지 않는다(예외는 경고 로그로만 남긴다). 그래서 정지된 봇이 이 경로로 자동 재시작되지 않고, 정지 중의 그 예외는 「봇 에러」 알림·오류 메시지·재시작 횟수를 남기지 않는다. 정지와 겹친 전략의 진짜 오류도 그 예외면 경고 로그로만 남는다. 전략이 정지의 취소를 삼켜 `on_step`이 시그널 목록을 정상으로 돌려준 경우, 그 목록이 `max_signals_per_step`를 넘고 봇이 정지 중이거나(STOPPING) 정지가 이미 끝났거나(STOPPED·DELETED) 옛 세대의 루프면 연속 실패로 세지 않고 `BotStepCompletedEvent(result="signal_overflow")`와 `BotErrorEvent`도 발행하지 않고 루프를 끝낸다. 정지와 겹친 전략의 진짜 시그널 초과는 남지 않는다. 목록이 그 수를 넘지 않고 성공의 `BotStepCompletedEvent`를 낸 뒤 봇이 정지 중(STOPPING)이면 루프는 실행 간격을 기다리지 않고 끝난다. 다음은 이 규칙의 대상이 아니다: 체결 통보로 불린 `on_fill`의 후속 주문, 남은 스탑 주문의 트리거가 내는 주문 요청(ERROR 전이 뒤의 스탑 주문과, 아래 정리가 끝난 뒤 `on_fill` 후속으로 등록된 스탑 주문), 청산을 동반한 삭제의 청산 주문, 취소·정정 액션, 주문이 닫히기 전에 이미 발행된 `OrderRequestEvent`.
+**정지 뒤의 주문**: 봇의 정지, 계좌 정지, 삭제, 서비스 종료가 요청되면 감독자가 처리하기 전부터, 그리고 실행 루프가 예외나 연속 시간 초과로 봇을 ERROR로 바꾸면 그 봇의 주문이 닫힌다. 주문은 다음 `start()`에서만 다시 열린다. 주문이 닫힌 뒤에는 `on_step`과 `on_data`가 돌려준 시그널을 `OrderRequestEvent`로 발행하지 않는다. 시그널마다 발행 직전에 확인하므로, 실행 중이던 콜백이 돌려준 시그널과 같은 목록에서 아직 발행되지 않은 시그널이 모두 버려진다. 콜백이 시작된 뒤 봇이 다시 시작됐으면(세대 번호가 다르면) 새 세대에서 주문이 열려 있어도 그 콜백의 시그널은 버려진다. 버린 건수는 경고 로그로만 남는다. 실행 루프가 한 스텝의 시그널을 발행한 뒤 세대가 바뀌었거나 주문이 닫혔으면, 그 루프는 대기 액션을 발행하지 않고 `BotStepCompletedEvent`도 내지 않고 끝난다. 남은 대기 액션은 정지, 계좌 정지, 삭제에서는 정지의 정리 단계(「정지 때의 미체결 주문」의 「순서」)가 버리고, 서비스 종료에서는 발행되지 않은 채 남는다. 실행 루프가 `Exception`으로 끝날 때 정지가 요청됐거나 봇이 정지 중이거나(STOPPING — 예: 전략이 정지의 취소를 다른 예외로 바꿔 올린 경우, #3477) 정지가 이미 끝났으면(STOPPED·DELETED) 상태를 ERROR로 바꾸지 않고 `BotErrorEvent`와 실패의 `BotStepCompletedEvent`도 발행하지 않는다(예외는 경고 로그로만 남긴다). 그래서 정지된 봇이 이 경로로 자동 재시작되지 않고, 정지 중의 그 예외는 「봇 에러」 알림·오류 메시지·재시작 횟수를 남기지 않는다. 정지와 겹친 전략의 진짜 오류도 그 예외면 경고 로그로만 남는다. 전략이 정지의 취소를 삼켜 `on_step`이 시그널 목록을 정상으로 돌려준 경우, 그 목록이 `max_signals_per_step`를 넘고 봇이 정지 중이거나(STOPPING) 정지가 이미 끝났거나(STOPPED·DELETED) 옛 세대의 루프면 연속 실패로 세지 않고 `BotStepCompletedEvent(result="signal_overflow")`와 `BotErrorEvent`도 발행하지 않고 루프를 끝낸다. 정지와 겹친 전략의 진짜 시그널 초과는 남지 않는다. 주문이 닫힌 스텝은 성공의 `BotStepCompletedEvent`를 내지 않고 루프가 실행 간격을 기다리지 않고 끝난다. 다음은 이 규칙의 대상이 아니다: 체결 통보로 불린 `on_fill`의 후속 주문, 남은 스탑 주문의 트리거가 내는 주문 요청(ERROR 전이 뒤의 스탑 주문과, 아래 정리가 끝난 뒤 `on_fill` 후속으로 등록된 스탑 주문), 청산을 동반한 삭제의 청산 주문, 주문이 닫히기 전에 낸 취소·정정 액션, 주문이 닫히기 전에 이미 발행된 `OrderRequestEvent`.
 
 **정지 때의 미체결 주문 (#3049)**: 정지의 정리는 감독자의 단계다(아래 「순서」). 단계마다 기한이 있다(실행 끝냄은 스텝 제한 시간, 나머지는 30초 `STEP_DEADLINE_SECONDS`). 기한을 넘긴 단계는 미완으로 세고 다음 단계로 간다 — 진행 중인 요청은 끊지 않고 늦게 온 결과는 버린다. 정리가 끝난 뒤에 봇이 STOPPED가 되고, 기다리던 호출자가 정리 결과와 함께 답을 받는다. 정지 종류별 처리는 다음과 같다.
 
@@ -54,7 +54,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 필드: [`BotConfig`](../../architecture/generated/dataclass-fields.md#botconfig) (코드에서 생성된다).
 
-**스텝당 시그널 수 상한**: 실행 중에 `max_signals_per_step`을 초과하면 그 스텝의 시그널을 모두 거부하고 스텝 결과 이벤트(`signal_overflow`)만 낸다. 이때 수집한 대기 액션 가운데 취소는 스텝 결과 이벤트보다 먼저 발행하고, 정정은 발행하지 않고 버린다(버린 건수는 경고 로그). 취소·정정은 시그널의 수에 들지 않는다. 봇이 정지 중·정지 완료이거나 옛 세대의 루프면 대기 액션을 수집하지 않는다(「정지 뒤의 주문」). 시간 초과와 함께 연속 3회에 닿으면 실행의 실패로 끝나 「봇 자동 재시작 정책」을 따른다
+**스텝당 시그널 수 상한**: 실행 중에 `max_signals_per_step`을 초과하면 그 스텝의 시그널을 모두 거부하고 스텝 결과 이벤트(`signal_overflow`)만 낸다. 이때 수집한 대기 액션 가운데 취소는 스텝 결과 이벤트보다 먼저 발행하고, 정정은 발행하지 않고 버린다(버린 건수는 경고 로그). 취소·정정은 시그널의 수에 들지 않는다. 정지가 요청됐거나 봇이 정지 중·정지 완료이거나 옛 세대의 루프면 대기 액션을 수집하지 않는다(「정지 뒤의 주문」). 시간 초과와 함께 연속 3회에 닿으면 실행의 실패로 끝나 「봇 자동 재시작 정책」을 따른다
 
 **제거된 필드**:
 - `bot_type`: Bot은 trading_mode를 직접 알지 못한다. Account의 `trading_mode`(LIVE/VIRTUAL)에 따라 ContextFactory가 실행 경로를 결정한다.
@@ -82,7 +82,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
    - 이로써 전략 코드가 EventBus에 의존하지 않음
 
 3. **OrderAction → EventBus 이벤트 변환 (`_publish_actions`)**
-   - 실행 루프에서 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 「스텝당 시그널 수 상한」). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
+   - 실행 루프에서 주문이 열린 채 성공한 스텝 뒤에 `StrategyContext._drain_actions()`로 주문 취소/정정 액션을 수집한다. 실행 중에 시그널 수 초과로 거부된 스텝 뒤에도 수집하되, 수집한 액션(앞 스텝에서 남은 것 포함) 가운데 취소만 발행하고 정정은 버린다(위 「스텝당 시그널 수 상한」). 시간 초과로 끝난 스텝 뒤에는 수집하지 않는다
    - `action == "cancel"` → `OrderCancelEvent`, `action == "modify"` → `OrderModifyEvent`로 변환하여 발행
    - **modify v1=price-only (#2391)**: Bot은 `OrderModifyEvent`를 발행만 하며(`action.quantity or 0.0`로 수량을 접음 — `0.0`=price-only 미지정), broker-level 정정 v1은 `open` 주문의 가격 정정(수량 불변)을 지원한다. 룰/Gateway fail-closed 통과 시 `OrderModifyExecutedEvent` → Bot이 `on_order_update` status=`modified`로 전략에 통보한다. 고급 케이스(수량변경 등)는 fail-closed 거부되므로 그 경우 `cancel` 후 재주문으로 대체한다(후속 #2393).
 
@@ -334,7 +334,7 @@ Bot이 ExternalSignalEvent를 수신하면:
 
 각 Bot은 별도 `asyncio.Task`로 실행되므로, 한 봇에서 예외가 발생해도 다른 봇에 영향을 주지 않는다.
 
-- 실행 루프 안에서 예외가 나면 해당 봇만 실행의 실패로 끝나 「봇 자동 재시작 정책」을 따른다(재시작 대기면 `ERROR`). 단, `Exception`이 닿을 때 봇이 정지 중(STOPPING)이거나 정지가 끝났으면(STOPPED·DELETED), 또는 옛 세대의 루프면 상태를 바꾸지 않고 이벤트도 내지 않으며 경고 로그만 남긴다(「봇 상태 머신」, 「정지 뒤의 주문」)
+- 실행 루프 안에서 예외가 나면 해당 봇만 실행의 실패로 끝나 「봇 자동 재시작 정책」을 따른다(재시작 대기면 `ERROR`). 단, `Exception`이 닿을 때 정지가 요청됐거나 봇이 정지 중(STOPPING)이거나 정지가 끝났으면(STOPPED·DELETED), 또는 옛 세대의 루프면 상태를 바꾸지 않고 이벤트도 내지 않으며 경고 로그만 남긴다(「봇 상태 머신」, 「정지 뒤의 주문」)
 - `BotErrorEvent`를 발행하여 알림 트리거
 - 다른 봇의 Task는 독립적으로 계속 실행
 - `CancelledError`는 재발생시켜 정상 중지 흐름(`stop()`) 유지
