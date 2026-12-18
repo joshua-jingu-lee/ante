@@ -193,7 +193,7 @@ async def _create(manager: BotManager, bot_id: str, strategy: tuple[str, Path], 
 
 
 async def _noop() -> None:
-    """감독자가 기동의 효과를 넘긴 뒤임을 알리는 빈 편집(그 기한의 잠 하나를 남긴다)."""
+    """앞선 사건을 다 넘긴 뒤 쉼임을 알리는 빈 편집(기한의 잠 하나를 남긴다)."""
 
 
 class _Restarted:
@@ -345,9 +345,10 @@ class TestRestoreHasNoSideEffects:
 
         bot = after.manager.get_bot("bot-1")
         assert bot.strategy is None
+        supervisor = after.manager._supervisors["bot-1"]
+        assert await asyncio.wait_for(supervisor.edit(_noop), 5) is None
+        await asyncio.wait_for(supervisor.join(), 5)
         assert bot._run.task is None
-        anchor = after.manager._supervisors["bot-1"].edit(_noop)
-        await asyncio.wait_for(anchor, 5)
         assert [s for s in after.sleeps if s != STEP_DEADLINE_SECONDS] == []
         assert len(after.sleeps) <= 1
         assert after.treasury.method_calls == []
