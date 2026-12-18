@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from ante.approval.handlers import build_validators
-from ante.bot.exceptions import BotNotFoundError
+from ante.bot.exceptions import BotStateConflict
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Stage
 from ante.core import Database
 from ante.eventbus import EventBus
@@ -418,7 +418,7 @@ async def test_approval_budget_change_of_a_deleting_bot_fails_its_execution(
         checks = build_validators(rig.approval)["budget_change"](
             {**params, "current": int(BUDGET)}
         )
-        assert [c.status for c in checks] == ["pass"]
+        assert [c.grade for c in checks] == ["pass"]
         with pytest.raises(BotNotStoppedError, match=REFUSAL):
             await rig.exec("budget_change", **params)
         budget = rig.treasury.get_budget(BOT)
@@ -435,7 +435,7 @@ async def test_manager_budget_update_of_a_deleting_bot_never_reaches_treasury(
 ) -> None:
     gate, deleting = await _held_before_refund(rig)
     try:
-        with pytest.raises(BotNotFoundError):
+        with pytest.raises(BotStateConflict):
             await asyncio.wait_for(rig.manager.update_bot(BOT, budget=2_000_000.0), 5)
         budget = rig.treasury.get_budget(BOT)
         assert budget is not None and budget.allocated == pytest.approx(BUDGET)
