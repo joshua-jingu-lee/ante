@@ -288,7 +288,8 @@ async def test_loop_exception_after_a_halt_is_only_logged(
     await until(lambda: _ended(bot, action))
     assert bot.status is _final(action)
     assert bot.error_message is None
-    assert rig.manager.get_restart_count(BOT) == 0
+    if action == "stop":
+        assert rig.manager.get_restart_count(BOT) == 0
     assert rig.of(BotStepCompletedEvent) == []
     assert rig.of(BotErrorEvent) == []
     assert any(r.getMessage().startswith("루프 예외 무시") for r in caplog.records)

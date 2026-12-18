@@ -2128,16 +2128,16 @@ def _rejections(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 async def _stop_old_manager(manager: BotManager) -> None:
-    """옛 길 관리자를 멈추고 남은 루프를 취소해 끝을 기다린다."""
+    """옛 길 관리자의 남은 루프를 먼저 취소해 끝을 기다린 뒤 관리자를 멈춘다."""
     loops = [
         b._run.task
         for b in manager._bots.values()
         if b._run.task and not b._run.task.done()
     ]
-    await asyncio.wait_for(manager.stop_all(), timeout=5.0)
     for task in loops:
         task.cancel()
     await asyncio.wait_for(asyncio.gather(*loops, return_exceptions=True), timeout=5.0)
+    await asyncio.wait_for(manager.stop_all(), timeout=5.0)
 
 
 async def _swallow_until(release: asyncio.Event) -> None:
@@ -2153,7 +2153,9 @@ class _AbandonedRunStrategy(Strategy):
     """첫 인스턴스의 첫 스텝이 정지의 취소를 삼켜 실행 끝냄의 기한을 넘긴다.
 
     ``outcome`` 이 ``before_lock`` 이면 스텝 대신 첫 간격 대기가, ``mid_publish``
-    이면 그 스텝의 주문 요청을 받은 구독자가 삼킨다.
+    이면 그 스텝의 주문 요청을 받은 구독자가 삼킨다. ``timeout_at_limit`` 이면
+    앞의 두 스텝이 시간 초과로 끝난 뒤(시간 제한 0 — 전략은 불리지 않는다) 셋째
+    스텝이 삼키고 시간 초과를 올린다.
     """
 
     meta = StrategyMeta(name="abandoned_run", version="1.0.0", description="test")
@@ -2172,13 +2174,26 @@ class _AbandonedRunStrategy(Strategy):
             return []
         if cls.outcome != "mid_publish":
             await _swallow_until(cls.release)
-        if cls.outcome == "raises":
+        if cls.outcome in ("raises", "stopped_again"):
             raise RuntimeError("old run boom")
-        count = 2 if cls.outcome == "overflow" else 1
+        if cls.outcome == "timeout_at_limit":
+            raise TimeoutError("old run timeout")
+        if cls.outcome == "mid_publish":
+            reasons = ["first", "second"]
+        else:
+            reasons = ["old"] * (2 if cls.outcome == "overflow" else 1)
         return [
-            Signal(symbol="005930", side="buy", quantity=1.0, reason="old")
-            for _ in range(count)
+            Signal(symbol="005930", side="buy", quantity=1.0, reason=reason)
+            for reason in reasons
         ]
+
+
+def _seen_label(event: object) -> tuple[str, str]:
+    if isinstance(event, OrderRequestEvent):
+        return ("request", event.reason)
+    if isinstance(event, BotStepCompletedEvent):
+        return ("step", event.result)
+    return (type(event).__name__, "")
 
 
 class _AbandonedIntervalGate(_IntervalGate):
@@ -2501,6 +2516,8 @@ class TestBotSignalAcrossStopAndRestart:
             "during_started",
             "before_lock",
             "mid_publish",
+            "timeout_at_limit",
+            "stopped_again",
         ],
     )
     async def test_abandoned_old_run_ends_without_touching_new_run(
@@ -2510,6 +2527,8 @@ class TestBotSignalAcrossStopAndRestart:
 
         옛 실행은 시그널, 초과, 예외로 끝나거나 재개의 시작 이벤트 발행 중에 끝나거나
         잠금 전 문맥 만들기에서 실패하거나 주문 요청을 내던 자리에서 이어진다.
+        ``stopped_again`` 은 새 실행을 다시 멈춘 뒤 옛 실행이 예외로 끝난다 — 봇이
+        멈춰 있어도 그 예외는 오류가 아니다.
         그 태스크의 스텝, 조회, 이벤트, 주문, 액션이 없고 새 실행은 RUNNING 으로
         남아 자기 액션을 낸다.
         """
@@ -2529,22 +2548,36 @@ class TestBotSignalAcrossStopAndRestart:
             OrderRequestEvent,
             OrderCancelEvent,
         )
+        limit = 2 if outcome == "mid_publish" else 1
         bot = await manager.create_bot(
-            _gen_config(step_timeout_seconds=7, max_signals_per_step=1),
+            _gen_config(step_timeout_seconds=7, max_signals_per_step=limit),
             strategy_cls,
             ctx,
         )
         if outcome == "mid_publish":
 
-            async def hold_old_request(event: object) -> None:
-                if asyncio.current_task() is strategy_cls.steps[0][1]:
+            async def hold_old_request(event: OrderRequestEvent) -> None:
+                if (
+                    event.reason == "first"
+                    and asyncio.current_task() is strategy_cls.steps[0][1]
+                ):
                     gate.held.set()
                     await _swallow_until(strategy_cls.release)
 
             eventbus.subscribe(OrderRequestEvent, hold_old_request)
+        if outcome == "timeout_at_limit":
+            bot.config.step_timeout_seconds = 0
         await manager.start_bot("bot1")
         if outcome in ("before_lock", "mid_publish"):
             await asyncio.wait_for(gate.held.wait(), timeout=5.0)
+        elif outcome == "timeout_at_limit":
+            await _until(lambda: gate.calls == 1 and bool(gate.sleeping))
+            first = next(iter(gate.sleeping))
+            gate.wake(first)
+            await _until(lambda: gate.calls == 2 and first in gate.sleeping)
+            bot.config.step_timeout_seconds = 7
+            gate.wake(first)
+            await _until(lambda: len(strategy_cls.steps) == 1)
         else:
             await _until(lambda: len(strategy_cls.steps) == 1)
         old_loop = strategy_cls.steps[0][1]
@@ -2564,6 +2597,11 @@ class TestBotSignalAcrossStopAndRestart:
         portfolio.raise_for = old_loop
         lookups_before = portfolio.calls.count(old_loop)
         events_before = [e for e, t in seen if t is old_loop]
+        assert [_seen_label(e) for e in events_before] == {
+            "before_lock": [("step", "success")],
+            "mid_publish": [("request", "first")],
+            "timeout_at_limit": [("step", "timeout"), ("step", "timeout")],
+        }.get(outcome, [])
 
         def release_old() -> None:
             ctx.cancel_order("ord-new", reason="new run")
@@ -2577,9 +2615,20 @@ class TestBotSignalAcrossStopAndRestart:
 
             eventbus.subscribe(BotStartedEvent, release_while_starting, priority=1000)
         await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
+        if outcome == "stopped_again":
+            await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
         if outcome != "during_started":
             release_old()
         await _until(lambda: old_loop.done() and old_loop not in executor.orphans)
+        if outcome == "stopped_again":
+            await asyncio.wait_for(manager._supervisors["bot1"].join(), timeout=5.0)
+            assert [t for _, t in strategy_cls.steps if t is old_loop] == [old_loop]
+            assert [e for e, t in seen if t is old_loop] == events_before
+            assert bot.status == BotStatus.STOPPED
+            assert bot.error_message is None
+            assert manager.get_restart_count("bot1") == 0
+            assert bot._run.number == 2
+            return
         await _until(
             lambda: (
                 len(strategy_cls.steps) >= 2
@@ -2611,6 +2660,8 @@ class TestBotSignalAcrossStopAndRestart:
             gate.wake(new_loop)
         await _until(lambda: new_cancels() == ["ord-new"] and new_loop in gate.sleeping)
         assert bot.status == BotStatus.RUNNING
+        requested = [e.reason for e, _ in seen if isinstance(e, OrderRequestEvent)]
+        assert requested == (["first"] if outcome == "mid_publish" else [])
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
         assert isinstance(new_loop, asyncio.Task)
         assert new_loop.done()
@@ -4103,7 +4154,7 @@ class TestBotOrderGateAfterStop:
     async def test_successful_step_while_stopping_does_not_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
     ):
-        """정지 중의 성공한 스텝은 스텝 완료를 낸 뒤 실행 간격을 기다리지 않는다."""
+        """정지 중에 끝난 스텝은 스텝 완료도 주문도 내지 않고 간격을 기다리지 않는다."""
         gate = _IntervalGate(999)
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
         strategy_cls = _cancel_to_signals(1)
@@ -4134,7 +4185,7 @@ class TestBotOrderGateAfterStop:
     async def test_signal_overflow_and_success_while_running_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
     ):
-        """실행 중의 시그널 수 초과와 성공은 실행 간격을 기다리고 한도에서 멈춘다."""
+        """실행 중의 초과와 성공은 간격을 기다리고 초과는 한도에서 재시작 대기다."""
         gate = _IntervalGate(999)
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
         strategy_cls = _cancel_to_signals(2, immediate=99)
