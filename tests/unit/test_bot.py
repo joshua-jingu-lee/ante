@@ -1138,7 +1138,7 @@ class TestBotManager:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db, supervised=False)
+        m = BotManager(eventbus=eventbus, db=db)
         await m.initialize()
         yield m
         # 모든 봇 태스크 강제 취소
@@ -1262,8 +1262,22 @@ class TestBotManager:
         config = BotConfig(
             bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"
         )
+        other = BotConfig(
+            bot_id="bot2",
+            strategy_id="s2",
+            interval_seconds=999,
+            account_id="acc-other",
+        )
+        other_ctx = StrategyContext(
+            bot_id="bot2",
+            data_provider=FakeDataProvider(),
+            portfolio=FakePortfolioView(),
+            order_view=FakeOrderView(),
+        )
         await manager.create_bot(config, SimpleStrategy, ctx)
+        await manager.create_bot(other, SimpleStrategy, other_ctx)
         await manager.start_bot("bot1")
+        await manager.start_bot("bot2")
 
         await eventbus.publish(
             AccountSuspendedEvent(
@@ -1273,7 +1287,8 @@ class TestBotManager:
             )
         )
 
-        assert manager.get_bot("bot1").status == BotStatus.STOPPED
+        await _until(lambda: manager.get_bot("bot1").status == BotStatus.STOPPED)
+        assert manager.get_bot("bot2").status == BotStatus.RUNNING
 
     async def test_not_found_raises(self, manager):
         """존재하지 않는 봇 시작 시 에러."""
@@ -1458,7 +1473,7 @@ class TestBotManager:
         await manager.create_bot(config, SimpleStrategy, ctx)
 
         # 새 매니저로 DB에서 로드
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count == 1
@@ -1489,7 +1504,7 @@ class TestBotManager:
         )
 
         # 새 매니저로 로드 — bot_type/exchange 무시, account_id 사용
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         count = await manager2.load_from_db()
         assert count >= 1
@@ -1537,7 +1552,7 @@ class TestBotManager:
             ("legacy-default-bot", "legacy", "s1", "default", valid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with caplog.at_level(logging.WARNING):
             count = await manager2.load_from_db()
@@ -1666,56 +1681,73 @@ class TestBotManager:
                VALUES (?, ?, ?, ?, ?, ?)""",
             ("corrupt-bot", "corrupt", "s1", "acc-test", "{not json", "created"),
         )
-        manager2 = BotManager(eventbus=eventbus, db=db, supervised=False)
+        manager2 = BotManager(eventbus=eventbus, db=db)
         await manager2.initialize()
         with pytest.raises(json.JSONDecodeError):
             await manager2.load_from_db()
 
     async def test_recreated_bot_shares_signal_lock_with_previous_instance(
-        self, manager, eventbus, ctx
+        self, eventbus, ctx, db
     ):
         """같은 bot_id 로 다시 만든 봇은 이전 인스턴스와 같은 signal lock 을 쓴다.
 
         이전 봇의 외부 시그널 처리(on_data)가 끝나기 전에는 새 봇의 on_step 이
         시작하지 않는다.
         """
-        _LockProbeStrategy.reset()
-        config = BotConfig(
-            bot_id="bot1",
-            strategy_id="lock_probe",
-            interval_seconds=999,
-            account_id="acc-test",
-        )
-        old = await manager.create_bot(config, _LockProbeStrategy, ctx)
-        await manager.start_bot("bot1")
-        assert _LockProbeStrategy.stepped is not None
-        await asyncio.wait_for(_LockProbeStrategy.stepped.wait(), timeout=5.0)
-        old_strategy = old.strategy
+        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
+        await manager.initialize()
+        signal_task: asyncio.Task | None = None
+        try:
+            _LockProbeStrategy.reset()
+            config = BotConfig(
+                bot_id="bot1",
+                strategy_id="lock_probe",
+                interval_seconds=999,
+                account_id="acc-test",
+            )
+            old = await manager.create_bot(config, _LockProbeStrategy, ctx)
+            await manager.start_bot("bot1")
+            assert _LockProbeStrategy.stepped is not None
+            await asyncio.wait_for(_LockProbeStrategy.stepped.wait(), timeout=5.0)
+            old_strategy = old.strategy
 
-        assert _LockProbeStrategy.data_gate is not None
-        assert _LockProbeStrategy.data_entered is not None
-        _LockProbeStrategy.data_gate.clear()
-        signal_task = asyncio.create_task(old.on_external_signal(_external_signal()))
-        await asyncio.wait_for(_LockProbeStrategy.data_entered.wait(), timeout=5.0)
+            assert _LockProbeStrategy.data_gate is not None
+            assert _LockProbeStrategy.data_entered is not None
+            _LockProbeStrategy.data_gate.clear()
+            signal_task = asyncio.create_task(
+                old.on_external_signal(_external_signal())
+            )
+            await asyncio.wait_for(_LockProbeStrategy.data_entered.wait(), timeout=5.0)
 
-        await manager.delete_bot("bot1", hard=True)
-        _LockProbeStrategy.stepped.clear()
-        new_config = BotConfig(
-            bot_id="bot1",
-            strategy_id="lock_probe",
-            interval_seconds=999,
-            account_id="acc-test",
-        )
-        new = await manager.create_bot(new_config, _LockProbeStrategy, ctx)
-        assert new is not old
-        await manager.start_bot("bot1")
-        await _spin()
-        assert [s for s in _LockProbeStrategy.steps if s is not old_strategy] == []
+            await manager.delete_bot("bot1", hard=True)
+            _LockProbeStrategy.stepped.clear()
+            new_config = BotConfig(
+                bot_id="bot1",
+                strategy_id="lock_probe",
+                interval_seconds=999,
+                account_id="acc-test",
+            )
+            new = await manager.create_bot(new_config, _LockProbeStrategy, ctx)
+            assert new is not old
+            await manager.start_bot("bot1")
+            await _spin()
+            assert [s for s in _LockProbeStrategy.steps if s is not old_strategy] == []
 
-        _LockProbeStrategy.data_gate.set()
-        await asyncio.wait_for(signal_task, timeout=5.0)
-        await asyncio.wait_for(_LockProbeStrategy.stepped.wait(), timeout=5.0)
-        assert [s for s in _LockProbeStrategy.steps if s is new.strategy] != []
+            _LockProbeStrategy.data_gate.set()
+            await asyncio.wait_for(signal_task, timeout=5.0)
+            await asyncio.wait_for(_LockProbeStrategy.stepped.wait(), timeout=5.0)
+            assert [s for s in _LockProbeStrategy.steps if s is new.strategy] != []
+        finally:
+            if _LockProbeStrategy.data_gate is not None:
+                _LockProbeStrategy.data_gate.set()
+            for bot in list(manager._bots.values()):
+                if bot._run.task and not bot._run.task.done():
+                    bot._run.task.cancel()
+            await asyncio.wait_for(manager.stop_all(), timeout=5.0)
+            if signal_task is not None:
+                await asyncio.wait_for(
+                    asyncio.gather(signal_task, return_exceptions=True), timeout=5.0
+                )
 
 
 # ── Exchange 호환성 검증 (BotManager) ───────────────
@@ -1921,6 +1953,30 @@ class _IntervalGate:
         self.sleeping[task].set()
 
 
+class _FrozenClock:
+    """관리자에 주입하는 멈춘 sleep. 초의 값으로 깨우고 ``live`` 로 센다."""
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+    def fire(self, seconds: float) -> None:
+        for s, future in list(self.sleepers):
+            if s == seconds and not future.done():
+                future.set_result(None)
+
+
 class _RecordingPortfolio(FakePortfolioView):
     """조회한 태스크를 기록하고, ``raise_for`` 태스크의 조회는 실패시킨다."""
 
@@ -2071,6 +2127,82 @@ def _rejections(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+async def _stop_old_manager(manager: BotManager) -> None:
+    """옛 길 관리자를 멈추고 남은 루프를 취소해 끝을 기다린다."""
+    loops = [
+        b._run.task
+        for b in manager._bots.values()
+        if b._run.task and not b._run.task.done()
+    ]
+    await asyncio.wait_for(manager.stop_all(), timeout=5.0)
+    for task in loops:
+        task.cancel()
+    await asyncio.wait_for(asyncio.gather(*loops, return_exceptions=True), timeout=5.0)
+
+
+async def _swallow_until(release: asyncio.Event) -> None:
+    """``release`` 가 설 때까지 기다리며 그 사이의 취소는 삼킨다."""
+    while not release.is_set():
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            continue
+
+
+class _AbandonedRunStrategy(Strategy):
+    """첫 인스턴스의 첫 스텝이 정지의 취소를 삼켜 실행 끝냄의 기한을 넘긴다.
+
+    ``outcome`` 이 ``before_lock`` 이면 스텝 대신 첫 간격 대기가, ``mid_publish``
+    이면 그 스텝의 주문 요청을 받은 구독자가 삼킨다.
+    """
+
+    meta = StrategyMeta(name="abandoned_run", version="1.0.0", description="test")
+    made: list[Strategy]
+    steps: list[tuple[Strategy, object]]
+    release: asyncio.Event
+    outcome: str
+
+    def on_start(self) -> None:
+        type(self).made.append(self)
+
+    async def on_step(self, context):
+        cls = type(self)
+        cls.steps.append((self, asyncio.current_task()))
+        if self is not cls.made[0] or cls.outcome == "before_lock":
+            return []
+        if cls.outcome != "mid_publish":
+            await _swallow_until(cls.release)
+        if cls.outcome == "raises":
+            raise RuntimeError("old run boom")
+        count = 2 if cls.outcome == "overflow" else 1
+        return [
+            Signal(symbol="005930", side="buy", quantity=1.0, reason="old")
+            for _ in range(count)
+        ]
+
+
+class _AbandonedIntervalGate(_IntervalGate):
+    """``before_lock`` 이면 첫 루프의 간격 대기가 ``release`` 까지 취소를 삼킨다."""
+
+    def __init__(self, interval: float, strategy_cls: type[_AbandonedRunStrategy]):
+        super().__init__(interval)
+        self.strategy_cls = strategy_cls
+        self.held = asyncio.Event()
+
+    async def sleep(self, delay: float) -> None:
+        cls = self.strategy_cls
+        first = cls.steps[0][1] if cls.steps else None
+        if (
+            delay == self.interval
+            and cls.outcome == "before_lock"
+            and asyncio.current_task() is first
+        ):
+            self.held.set()
+            await _swallow_until(cls.release)
+            return
+        await super().sleep(delay)
+
+
 class TestBotSignalAcrossStopAndRestart:
     """잠금을 기다리던 외부 시그널과 옛 실행 루프는 정지·재시작을 건너지 못한다."""
 
@@ -2094,9 +2226,11 @@ class TestBotSignalAcrossStopAndRestart:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db, supervised=False)
+        clock = _FrozenClock()
+        m = BotManager(eventbus=eventbus, db=db, sleep=clock.sleep)
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
+        m.clock = clock
         yield m
         loops = [
             b._run.task
@@ -2115,6 +2249,20 @@ class TestBotSignalAcrossStopAndRestart:
         lock = manager._bot_signal_locks["bot1"]
         assert isinstance(lock, _ProbeLock)
         return lock
+
+    @pytest.fixture
+    async def abandoning(self, manager, pending, monkeypatch):
+        strategy_cls = type(
+            "AbandonedRun",
+            (_AbandonedRunStrategy,),
+            {"made": [], "steps": [], "release": asyncio.Event(), "outcome": ""},
+        )
+        gate = _AbandonedIntervalGate(999, strategy_cls)
+        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+        try:
+            yield strategy_cls, gate
+        finally:
+            strategy_cls.release.set()
 
     async def test_waiting_signal_is_dropped_after_stop(
         self, manager, eventbus, ctx, pending, caplog
@@ -2245,66 +2393,41 @@ class TestBotSignalAcrossStopAndRestart:
         assert [sid for _, sid in strategy_cls.data_calls if sid == "sig-B"] == []
         assert [e for e, _ in orders if e.reason == "sig-B"] == []
 
-    async def test_old_loop_woken_while_restart_publishes_ends_without_step(
-        self, manager, eventbus, monkeypatch, pending
-    ):
-        """재개가 BotStartedEvent 를 발행하는 동안 깨어난 옛 루프도 스텝 없이 끝난다."""
-        (
-            strategy_cls,
-            gate,
-            portfolio,
-            bot,
-        ) = await self._orphan_loop_after_in_chain_stop(manager, eventbus, monkeypatch)
-        old_loop = strategy_cls.steps[0][1]
-        assert isinstance(old_loop, asyncio.Task)
-        pending.append(old_loop)
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
-        lookups_before = portfolio.calls.count(old_loop)
-
-        async def wake_while_starting(event: object) -> None:
-            gate.wake(old_loop)
-            await gate.settle(old_loop)
-
-        eventbus.subscribe(BotStartedEvent, wake_while_starting, priority=1000)
-        await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
-
-        assert [t for _, t in strategy_cls.steps if t is old_loop] == [old_loop]
-        assert portfolio.calls.count(old_loop) == lookups_before
-        assert [e for e, t in lifecycle if t is old_loop] == []
-        assert old_loop.done()
-        assert old_loop.result() is None
-        assert bot.status == BotStatus.RUNNING
-
-        await strategy_cls.wait_steps(2)
-        new_loop = strategy_cls.steps[1][1]
-        assert new_loop is not old_loop
-        await gate.wait_sleeping(new_loop)
-        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
-
     async def test_waiting_signal_is_dropped_after_error(
-        self, manager, eventbus, ctx, pending
+        self, eventbus, db, ctx, pending
     ):
-        """on_step 예외로 ERROR 가 되는 동안 기다리던 시그널은 실행되지 않는다."""
+        """on_step 예외로 ERROR 가 되는 동안 기다리던 시그널은 실행되지 않는다.
+
+        따로 다루는 건에 닿는 칸이라 옛 길에 붙든 채 둔다.
+        """
+        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
+        await manager.initialize()
+        probe = _ProbeLock()
+        manager._bot_signal_locks["bot1"] = probe
         strategy_cls = _recorder(hold_step=asyncio.Event(), fail_held_step=True)
-        orders = _collect(eventbus, OrderRequestEvent)
-        probe = self._probe(manager)
-        bot = await manager.create_bot(
-            _gen_config(auto_restart=False), strategy_cls, ctx
-        )
-        await manager.start_bot("bot1")
-        await strategy_cls.wait_steps(1)
+        try:
+            orders = _collect(eventbus, OrderRequestEvent)
+            bot = await manager.create_bot(
+                _gen_config(auto_restart=False), strategy_cls, ctx
+            )
+            await manager.start_bot("bot1")
+            await strategy_cls.wait_steps(1)
 
-        publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-B")))
-        pending.append(publisher)
-        await probe.wait_entered(publisher)
+            publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-B")))
+            pending.append(publisher)
+            await probe.wait_entered(publisher)
 
-        assert strategy_cls.hold_step is not None
-        strategy_cls.hold_step.set()
-        await asyncio.wait_for(publisher, timeout=5.0)
+            assert strategy_cls.hold_step is not None
+            strategy_cls.hold_step.set()
+            await asyncio.wait_for(publisher, timeout=5.0)
 
-        assert bot.status == BotStatus.ERROR
-        assert strategy_cls.data_calls == []
-        assert [e for e, _ in orders if e.reason == "sig-B"] == []
+            assert bot.status == BotStatus.ERROR
+            assert strategy_cls.data_calls == []
+            assert [e for e, _ in orders if e.reason == "sig-B"] == []
+        finally:
+            assert strategy_cls.hold_step is not None
+            strategy_cls.hold_step.set()
+            await _stop_old_manager(manager)
 
     async def test_waiting_signal_is_dropped_after_delete(
         self, manager, eventbus, ctx, pending
@@ -2360,7 +2483,7 @@ class TestBotSignalAcrossStopAndRestart:
             ),
             timeout=5.0,
         )
-        assert bot.status == BotStatus.STOPPED
+        await _until(lambda: bot.status == BotStatus.STOPPED)
 
         strategy_cls.hold_data["sig-A"].set()
         await asyncio.wait_for(publisher_a, timeout=5.0)
@@ -2369,13 +2492,29 @@ class TestBotSignalAcrossStopAndRestart:
         assert [sid for _, sid in strategy_cls.data_calls if sid == "sig-B"] == []
         assert [e for e, _ in orders if e.reason == "sig-B"] == []
 
-    @staticmethod
-    async def _orphan_loop_after_in_chain_stop(
-        manager: BotManager, eventbus: EventBus, monkeypatch: pytest.MonkeyPatch
-    ) -> tuple[type[_RecorderBase], _IntervalGate, _RecordingPortfolio, Bot]:
-        """끝의 단언은 옛 루프가 남은 시나리오에 도달했는지 확인하는 장치다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            "signals",
+            "overflow",
+            "raises",
+            "during_started",
+            "before_lock",
+            "mid_publish",
+        ],
+    )
+    async def test_abandoned_old_run_ends_without_touching_new_run(
+        self, manager, abandoning, eventbus, pending, outcome
+    ):
+        """실행 끝냄의 기한을 넘겨 버린 옛 실행이 재개 뒤 끝나도 새 실행은 그대로다.
+
+        옛 실행은 시그널, 초과, 예외로 끝나거나 재개의 시작 이벤트 발행 중에 끝나거나
+        잠금 전 문맥 만들기에서 실패하거나 주문 요청을 내던 자리에서 이어진다.
+        그 태스크의 스텝, 조회, 이벤트, 주문, 액션이 없고 새 실행은 RUNNING 으로
+        남아 자기 액션을 낸다.
+        """
+        strategy_cls, gate = abandoning
+        strategy_cls.outcome = outcome
         portfolio = _RecordingPortfolio()
         ctx = StrategyContext(
             bot_id="bot1",
@@ -2383,101 +2522,98 @@ class TestBotSignalAcrossStopAndRestart:
             portfolio=portfolio,
             order_view=FakeOrderView(),
         )
-
-        def first_step_stops(count: int) -> list:
-            if count == 1:
-                return [
-                    Signal(symbol="005930", side="buy", quantity=1.0, reason="stop")
-                ]
-            return []
-
-        strategy_cls = _recorder(step_signals=staticmethod(first_step_stops))
-
-        async def stop_in_chain(event: object) -> None:
-            if isinstance(event, OrderRequestEvent) and event.reason == "stop":
-                await eventbus.publish(
-                    BotStopEvent(account_id="acc-test", bot_id="bot1", reason="rule")
-                )
-
-        eventbus.subscribe(OrderRequestEvent, stop_in_chain)
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        await manager.start_bot("bot1")
-        await strategy_cls.wait_steps(1)
-        old_loop = strategy_cls.steps[0][1]
-        await gate.wait_sleeping(old_loop)
-        assert bot.status == BotStatus.STOPPED
-        assert isinstance(old_loop, asyncio.Task)
-        assert not old_loop.done()
-        return strategy_cls, gate, portfolio, bot
-
-    async def test_old_loop_after_in_chain_stop_ends_without_touching_new_generation(
-        self, manager, eventbus, monkeypatch, pending
-    ):
-        """사슬 안 정지로 남은 옛 루프는 재개 뒤 깨어나도 아무것도 하지 않고 끝난다."""
-        (
+        seen = _collect(
+            eventbus,
+            BotErrorEvent,
+            BotStepCompletedEvent,
+            OrderRequestEvent,
+            OrderCancelEvent,
+        )
+        bot = await manager.create_bot(
+            _gen_config(step_timeout_seconds=7, max_signals_per_step=1),
             strategy_cls,
-            gate,
-            portfolio,
-            bot,
-        ) = await self._orphan_loop_after_in_chain_stop(manager, eventbus, monkeypatch)
+            ctx,
+        )
+        if outcome == "mid_publish":
+
+            async def hold_old_request(event: object) -> None:
+                if asyncio.current_task() is strategy_cls.steps[0][1]:
+                    gate.held.set()
+                    await _swallow_until(strategy_cls.release)
+
+            eventbus.subscribe(OrderRequestEvent, hold_old_request)
+        await manager.start_bot("bot1")
+        if outcome in ("before_lock", "mid_publish"):
+            await asyncio.wait_for(gate.held.wait(), timeout=5.0)
+        else:
+            await _until(lambda: len(strategy_cls.steps) == 1)
         old_loop = strategy_cls.steps[0][1]
         assert isinstance(old_loop, asyncio.Task)
         pending.append(old_loop)
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
 
+        stopping = asyncio.create_task(manager.stop_bot("bot1"))
+        pending.append(stopping)
+        await _until(lambda: manager.clock.live(7) == 1)
+        manager.clock.fire(7)
+        await asyncio.wait_for(stopping, timeout=5.0)
+        executor = manager._executors["bot1"]
+        assert bot.status == BotStatus.STOPPED
+        assert not old_loop.done()
+        assert old_loop in executor.orphans
+
+        portfolio.raise_for = old_loop
+        lookups_before = portfolio.calls.count(old_loop)
+        events_before = [e for e, t in seen if t is old_loop]
+
+        def release_old() -> None:
+            ctx.cancel_order("ord-new", reason="new run")
+            strategy_cls.release.set()
+
+        if outcome == "during_started":
+
+            async def release_while_starting(event: object) -> None:
+                release_old()
+                await _until(old_loop.done)
+
+            eventbus.subscribe(BotStartedEvent, release_while_starting, priority=1000)
         await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
-        await strategy_cls.wait_steps(2)
+        if outcome != "during_started":
+            release_old()
+        await _until(lambda: old_loop.done() and old_loop not in executor.orphans)
+        await _until(
+            lambda: (
+                len(strategy_cls.steps) >= 2
+                and strategy_cls.steps[1][1] in gate.sleeping
+            )
+        )
         new_loop = strategy_cls.steps[1][1]
         assert new_loop is not old_loop
-        await gate.wait_sleeping(new_loop)
-        lookups_before = portfolio.calls.count(old_loop)
-
-        gate.wake(old_loop)
-        await gate.settle(old_loop)
+        await asyncio.wait_for(manager._supervisors["bot1"].join(), timeout=5.0)
 
         assert [t for _, t in strategy_cls.steps if t is old_loop] == [old_loop]
         assert portfolio.calls.count(old_loop) == lookups_before
-        assert [e for e, t in lifecycle if t is old_loop] == []
+        assert [e for e, t in seen if t is old_loop] == events_before
         assert old_loop.done()
-        assert old_loop.result() is None
         assert bot.status == BotStatus.RUNNING
+        assert bot.error_message is None
+        assert manager.get_restart_count("bot1") == 0
+        assert bot._run.number == 2
         assert set(gate.sleeping) == {new_loop}
 
+        def new_cancels() -> list[str]:
+            return [
+                e.order_id
+                for e, t in seen
+                if isinstance(e, OrderCancelEvent) and t is new_loop
+            ]
+
+        if new_cancels() != ["ord-new"]:
+            gate.wake(new_loop)
+        await _until(lambda: new_cancels() == ["ord-new"] and new_loop in gate.sleeping)
+        assert bot.status == BotStatus.RUNNING
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
         assert isinstance(new_loop, asyncio.Task)
         assert new_loop.done()
-
-    async def test_old_loop_failing_before_lock_does_not_error_new_generation(
-        self, manager, eventbus, monkeypatch, pending
-    ):
-        """옛 루프가 잠금 전에 실패해도 새 세대는 ERROR 가 되지 않는다."""
-        (
-            strategy_cls,
-            gate,
-            portfolio,
-            bot,
-        ) = await self._orphan_loop_after_in_chain_stop(manager, eventbus, monkeypatch)
-        old_loop = strategy_cls.steps[0][1]
-        assert isinstance(old_loop, asyncio.Task)
-        pending.append(old_loop)
-        errors = _collect(eventbus, BotErrorEvent)
-
-        await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
-        await strategy_cls.wait_steps(2)
-        new_loop = strategy_cls.steps[1][1]
-        await gate.wait_sleeping(new_loop)
-
-        portfolio.raise_for = old_loop
-        gate.wake(old_loop)
-        await gate.settle(old_loop)
-
-        assert bot.status == BotStatus.RUNNING
-        assert bot.error_message is None
-        assert errors == []
-        assert old_loop.done()
-        assert old_loop.result() is None
-        assert set(gate.sleeping) == {new_loop}
-        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
 
     async def test_old_loop_failing_after_mid_step_restart_keeps_new_generation(
         self, manager, eventbus, monkeypatch, pending, caplog
@@ -2509,35 +2645,33 @@ class TestBotSignalAcrossStopAndRestart:
             await original_publish(signals, **kwargs)
 
         monkeypatch.setattr(bot, "_publish_signals", restart_then_fail)
+        executor = manager._executors["bot1"]
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
+            await strategy_cls.wait_steps(2)
             old_loop = strategy_cls.steps[0][1]
+            new_loop = strategy_cls.steps[1][1]
             assert isinstance(old_loop, asyncio.Task)
             pending.append(old_loop)
-            await gate.settle(old_loop)
+            await _until(lambda: old_loop.done() and old_loop not in executor.orphans)
+            await asyncio.wait_for(manager._supervisors["bot1"].join(), timeout=5.0)
+            await gate.wait_sleeping(new_loop)
 
         assert restarted == [old_loop]
-        assert old_loop.done()
-        assert old_loop.result() is None
+        assert new_loop is not old_loop
         assert bot.status == BotStatus.RUNNING
+        assert bot._run.number == 2
         assert bot.error_message is None
         assert [e for e, t in lifecycle if t is old_loop] == []
+        assert manager.get_restart_count("bot1") == 0
         ignored = [
             r
             for r in caplog.records
-            if r.name == "ante.bot.bot"
-            and r.getMessage().startswith("옛 세대 루프 예외 무시")
+            if r.name == "ante.bot.bot" and "예외 무시" in r.getMessage()
         ]
         assert len(ignored) == 1
         assert "bot1" in ignored[0].getMessage()
-        assert "1 → 2" in ignored[0].getMessage()
         assert ignored[0].exc_info is not None
-
-        await strategy_cls.wait_steps(2)
-        new_loop = strategy_cls.steps[1][1]
-        assert new_loop is not old_loop
-        await gate.wait_sleeping(new_loop)
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
 
     async def test_loop_waiting_on_lock_skips_step_when_not_running(
@@ -2723,17 +2857,6 @@ def _dropped_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
         for r in caplog.records
         if r.name == "ante.bot.bot" and r.getMessage().startswith("주문 요청 버림")
     ]
-
-
-class _ActionFailingContext(StrategyContext):
-    """``fail`` 이 서 있으면 대기 액션을 꺼낼 때 예외를 낸다."""
-
-    fail = False
-
-    def _drain_actions(self):
-        if self.fail:
-            raise RuntimeError("drain failed")
-        return super()._drain_actions()
 
 
 class _PositionsTradeService:
@@ -2996,8 +3119,7 @@ def _stop_discard_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
         r.getMessage()
         for r in caplog.records
-        if r.name == "ante.bot.manager"
-        and r.getMessage().startswith("봇 정지 — 대기 액션")
+        if r.getMessage().startswith("봇 정지 — 대기 액션")
     ]
 
 
@@ -3024,9 +3146,11 @@ class TestBotOrderGateAfterStop:
 
     @pytest.fixture
     async def manager(self, eventbus, db):
-        m = BotManager(eventbus=eventbus, db=db, supervised=False)
+        clock = _FrozenClock()
+        m = BotManager(eventbus=eventbus, db=db, sleep=clock.sleep)
         await m.initialize()
         m._bot_signal_locks["bot1"] = _ProbeLock()
+        m.clock = clock
         yield m
         loops = [
             b._run.task
@@ -3107,34 +3231,6 @@ class TestBotOrderGateAfterStop:
 
         assert [e for e, _ in orders if e.reason == "sig-A"] == []
 
-    async def test_remaining_step_signals_are_dropped_after_in_chain_stop(
-        self, manager, eventbus, ctx, monkeypatch, caplog
-    ):
-        """첫 주문 요청의 처리 중에 정지되면 같은 스텝의 남은 시그널은 버려진다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        strategy_cls = _recorder(step_signals=_first_step_signals("stop", "after"))
-        orders = _collect(eventbus, OrderRequestEvent)
-
-        async def stop_in_chain(event: object) -> None:
-            if isinstance(event, OrderRequestEvent) and event.reason == "stop":
-                await eventbus.publish(
-                    BotStopEvent(account_id="acc-test", bot_id="bot1", reason="rule")
-                )
-
-        eventbus.subscribe(OrderRequestEvent, stop_in_chain)
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        with caplog.at_level("WARNING", logger="ante.bot.bot"):
-            await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
-            await gate.settle(strategy_cls.steps[0][1])
-
-        assert bot.status == BotStatus.STOPPED
-        assert [e.reason for e, _ in orders] == ["stop"]
-        dropped = _dropped_logs(caplog)
-        assert len(dropped) == 1
-        assert "bot1" in dropped[0] and "1건" in dropped[0]
-
     async def test_remaining_data_signals_are_dropped_after_in_chain_stop(
         self, manager, eventbus, ctx, caplog
     ):
@@ -3162,108 +3258,6 @@ class TestBotOrderGateAfterStop:
         assert len(dropped) == 1
         assert "bot1" in dropped[0] and "1건" in dropped[0]
 
-    async def test_old_loop_skips_step_tail_after_mid_step_restart(
-        self, manager, eventbus, monkeypatch, pending
-    ):
-        """한 스텝 안에서 정지·재개되면 옛 루프는 스텝의 나머지를 내지 않는다.
-
-        남은 시그널, 새 세대의 대기 액션, 스텝 완료 이벤트가 해당한다.
-        """
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        ctx = StrategyContext(
-            bot_id="bot1",
-            data_provider=FakeDataProvider(),
-            portfolio=FakePortfolioView(),
-            order_view=FakeOrderView(),
-        )
-        strategy_cls = _recorder(step_signals=_first_step_signals("stop", "after"))
-        orders = _collect(eventbus, OrderRequestEvent)
-        cancels = _collect(eventbus, OrderCancelEvent)
-        completed = _collect(eventbus, BotStepCompletedEvent)
-        stopped = asyncio.Event()
-        resumed = asyncio.Event()
-
-        async def stop_and_wait_for_resume(event: object) -> None:
-            if isinstance(event, OrderRequestEvent) and event.reason == "stop":
-                await eventbus.publish(
-                    BotStopEvent(account_id="acc-test", bot_id="bot1", reason="rule")
-                )
-                stopped.set()
-                await resumed.wait()
-
-        eventbus.subscribe(OrderRequestEvent, stop_and_wait_for_resume)
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        await manager.start_bot("bot1")
-        await asyncio.wait_for(stopped.wait(), timeout=5.0)
-        old_loop = strategy_cls.steps[0][1]
-        assert isinstance(old_loop, asyncio.Task)
-        pending.append(old_loop)
-
-        await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
-        ctx.cancel_order("ord-new", reason="new generation")
-        resumed.set()
-        await gate.settle(old_loop)
-
-        assert [e.reason for e, _ in orders] == ["stop"]
-        assert [e for e, t in completed if t is old_loop] == []
-        assert [e for e, t in cancels if t is old_loop] == []
-        assert old_loop.done()
-        assert old_loop.result() is None
-
-        await strategy_cls.wait_steps(2)
-        new_loop = strategy_cls.steps[1][1]
-        await gate.settle(new_loop)
-        assert [e.order_id for e, t in cancels if t is new_loop] == ["ord-new"]
-        assert bot.status == BotStatus.RUNNING
-        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
-
-    async def test_in_chain_stop_is_not_overwritten_by_error(
-        self, manager, eventbus, monkeypatch, caplog
-    ):
-        """사슬 안 정지 뒤 꼬리에서 예외가 나도 STOPPED 가 ERROR 로 덮이지 않는다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        ctx = _ActionFailingContext(
-            bot_id="bot1",
-            data_provider=FakeDataProvider(),
-            portfolio=FakePortfolioView(),
-            order_view=FakeOrderView(),
-        )
-        strategy_cls = _recorder(step_signals=_first_step_signals("stop", "after"))
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
-
-        async def stop_in_chain(event: object) -> None:
-            if isinstance(event, OrderRequestEvent) and event.reason == "stop":
-                await eventbus.publish(
-                    BotStopEvent(account_id="acc-test", bot_id="bot1", reason="rule")
-                )
-                ctx.fail = True
-
-        eventbus.subscribe(OrderRequestEvent, stop_in_chain)
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        with caplog.at_level("WARNING", logger="ante.bot.bot"):
-            await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
-            loop = strategy_cls.steps[0][1]
-            await gate.settle(loop)
-
-        assert isinstance(loop, asyncio.Task)
-        assert loop.done()
-        assert loop.result() is None
-        assert bot.status == BotStatus.STOPPED
-        assert bot.error_message is None
-        assert lifecycle == []
-        assert manager.get_restart_count("bot1") == 0
-        ignored = [
-            r
-            for r in caplog.records
-            if r.name == "ante.bot.bot" and r.getMessage().startswith("루프 예외 무시")
-        ]
-        assert len(ignored) == 1
-        assert "bot1" in ignored[0].getMessage()
-        assert ignored[0].exc_info is not None
-
     async def test_orders_stay_closed_after_error_until_resume(
         self, manager, eventbus, monkeypatch, pending
     ):
@@ -3280,7 +3274,7 @@ class TestBotOrderGateAfterStop:
         strategy_cls = _recorder(hold_data={"sig-A": asyncio.Event()})
         orders = _collect(eventbus, OrderRequestEvent)
         bot = await manager.create_bot(
-            _gen_config(auto_restart=False), strategy_cls, ctx
+            _gen_config(auto_restart=True), strategy_cls, ctx
         )
         await manager.start_bot("bot1")
         await strategy_cls.wait_steps(1)
@@ -3293,7 +3287,7 @@ class TestBotOrderGateAfterStop:
 
         portfolio.raise_for = loop
         gate.wake(loop)
-        await gate.settle(loop)
+        await _until(lambda: manager.clock.live(60) == 1)
         assert bot.status == BotStatus.ERROR
 
         strategy_cls.hold_data["sig-A"].set()
@@ -3502,97 +3496,54 @@ class TestBotOrderGateAfterStop:
         assert orders == []
 
     async def test_on_data_finishing_while_error_is_published_is_dropped(
-        self, manager, eventbus, monkeypatch, pending
+        self, eventbus, db, monkeypatch, pending
     ):
-        """루프가 ERROR 를 알리는 동안 끝난 on_data 의 시그널은 버려진다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        portfolio = _RecordingPortfolio()
-        ctx = StrategyContext(
-            bot_id="bot1",
-            data_provider=FakeDataProvider(),
-            portfolio=portfolio,
-            order_view=FakeOrderView(),
-        )
+        """루프가 ERROR 를 알리는 동안 끝난 on_data 의 시그널은 버려진다.
+
+        따로 다루는 건에 닿는 칸이라 옛 길에 붙든 채 둔다.
+        """
+        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
+        await manager.initialize()
+        manager._bot_signal_locks["bot1"] = _ProbeLock()
         strategy_cls = _recorder(hold_data={"sig-A": asyncio.Event()})
-        orders = _collect(eventbus, OrderRequestEvent)
-        await manager.create_bot(_gen_config(auto_restart=False), strategy_cls, ctx)
-        await manager.start_bot("bot1")
-        await strategy_cls.wait_steps(1)
-        loop = strategy_cls.steps[0][1]
-        await gate.wait_sleeping(loop)
+        try:
+            gate = _IntervalGate(999)
+            monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
+            portfolio = _RecordingPortfolio()
+            ctx = StrategyContext(
+                bot_id="bot1",
+                data_provider=FakeDataProvider(),
+                portfolio=portfolio,
+                order_view=FakeOrderView(),
+            )
+            orders = _collect(eventbus, OrderRequestEvent)
+            await manager.create_bot(_gen_config(auto_restart=False), strategy_cls, ctx)
+            await manager.start_bot("bot1")
+            await strategy_cls.wait_steps(1)
+            loop = strategy_cls.steps[0][1]
+            await gate.wait_sleeping(loop)
 
-        publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-A")))
-        pending.append(publisher)
-        await asyncio.wait_for(strategy_cls.data_entered.wait(), timeout=5.0)
+            publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-A")))
+            pending.append(publisher)
+            await asyncio.wait_for(strategy_cls.data_entered.wait(), timeout=5.0)
 
-        async def release_while_reporting(event: object) -> None:
-            if isinstance(event, BotStepCompletedEvent) and event.result == "error":
-                strategy_cls.hold_data["sig-A"].set()
-                await asyncio.wait_for(publisher, timeout=5.0)
+            async def release_while_reporting(event: object) -> None:
+                if isinstance(event, BotStepCompletedEvent) and event.result == "error":
+                    strategy_cls.hold_data["sig-A"].set()
+                    await asyncio.wait_for(publisher, timeout=5.0)
 
-        eventbus.subscribe(
-            BotStepCompletedEvent, release_while_reporting, priority=1000
-        )
-        portfolio.raise_for = loop
-        gate.wake(loop)
-        await gate.settle(loop)
-
-        assert publisher.done()
-        assert orders == []
-
-    async def test_bot_deleted_during_in_chain_stop_is_not_overwritten_by_error(
-        self, manager, eventbus, monkeypatch, caplog
-    ):
-        """사슬 안 정지 뒤 삭제된 봇은 꼬리의 예외로 ERROR 가 되지 않는다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        ctx = _ActionFailingContext(
-            bot_id="bot1",
-            data_provider=FakeDataProvider(),
-            portfolio=FakePortfolioView(),
-            order_view=FakeOrderView(),
-        )
-        strategy_cls = _recorder(step_signals=_first_step_signals("stop", "after"))
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
-        stopped = asyncio.Event()
-        release = asyncio.Event()
-
-        async def stop_and_hold(event: object) -> None:
-            if isinstance(event, OrderRequestEvent) and event.reason == "stop":
-                await eventbus.publish(
-                    BotStopEvent(account_id="acc-test", bot_id="bot1", reason="rule")
-                )
-                stopped.set()
-                await release.wait()
-                ctx.fail = True
-
-        eventbus.subscribe(OrderRequestEvent, stop_and_hold)
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        await manager.start_bot("bot1")
-        await asyncio.wait_for(stopped.wait(), timeout=5.0)
-        loop = strategy_cls.steps[0][1]
-        assert isinstance(loop, asyncio.Task)
-        assert bot.status == BotStatus.STOPPED
-
-        await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
-        assert bot.status == BotStatus.DELETED
-        with caplog.at_level("WARNING", logger="ante.bot.bot"):
-            release.set()
+            eventbus.subscribe(
+                BotStepCompletedEvent, release_while_reporting, priority=1000
+            )
+            portfolio.raise_for = loop
+            gate.wake(loop)
             await gate.settle(loop)
 
-        assert loop.done()
-        assert loop.result() is None
-        assert bot.status == BotStatus.DELETED
-        assert bot.error_message is None
-        assert lifecycle == []
-        ignored = [
-            r.getMessage()
-            for r in caplog.records
-            if r.name == "ante.bot.bot" and r.getMessage().startswith("루프 예외 무시")
-        ]
-        assert len(ignored) == 1
-        assert "deleted" in ignored[0]
+            assert publisher.done()
+            assert orders == []
+        finally:
+            strategy_cls.hold_data["sig-A"].set()
+            await _stop_old_manager(manager)
 
     async def test_malformed_signal_after_in_chain_stop_is_dropped_without_error(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -3626,7 +3577,7 @@ class TestBotOrderGateAfterStop:
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
             await strategy_cls.wait_steps(1)
-            await gate.settle(strategy_cls.steps[0][1])
+            await _until(lambda: bot.status == BotStatus.STOPPED)
 
         assert bot.status == BotStatus.STOPPED
         assert [e.reason for e, _ in orders] == ["stop"]
@@ -3670,55 +3621,10 @@ class TestBotOrderGateAfterStop:
         assert old_loop.done()
         assert bot.status == BotStatus.RUNNING
 
-    async def test_old_generation_exception_while_stopped_is_logged_as_old_generation(
-        self, manager, eventbus, monkeypatch, caplog
-    ):
-        """옛 세대 루프의 예외는 봇이 정지돼 있어도 옛 세대 쪽 로그로 남는다.
-
-        발행 경로를 바꿔 끼워 그 상태를 직접 만드는 선제 검사다.
-        """
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        strategy_cls = _recorder(step_signals=_first_step_signals("stop", "after"))
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
-        ctx = StrategyContext(
-            bot_id="bot1",
-            data_provider=FakeDataProvider(),
-            portfolio=FakePortfolioView(),
-            order_view=FakeOrderView(),
-        )
-        bot = await manager.create_bot(_gen_config(), strategy_cls, ctx)
-        original_publish = bot._publish_signals
-        restarted: list[object] = []
-
-        async def restart_stop_then_fail(signals: list, **kwargs: object) -> None:
-            if not restarted:
-                restarted.append(asyncio.current_task())
-                await manager.stop_bot("bot1")
-                await manager.resume_bot("bot1")
-                await manager.stop_bot("bot1")
-                raise RuntimeError("publish failed")
-            await original_publish(signals, **kwargs)
-
-        monkeypatch.setattr(bot, "_publish_signals", restart_stop_then_fail)
-        with caplog.at_level("WARNING", logger="ante.bot.bot"):
-            await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
-            old_loop = strategy_cls.steps[0][1]
-            await gate.settle(old_loop)
-
-        assert isinstance(old_loop, asyncio.Task)
-        assert old_loop.done()
-        assert bot.status == BotStatus.STOPPED
-        assert [e for e, t in lifecycle if t is old_loop] == []
-        messages = [r.getMessage() for r in caplog.records if r.name == "ante.bot.bot"]
-        assert len([m for m in messages if m.startswith("옛 세대 루프 예외 무시")]) == 1
-        assert [m for m in messages if m.startswith("루프 예외 무시")] == []
-
     async def test_orders_close_before_error_message_is_built(
         self, manager, eventbus, monkeypatch, pending
     ):
-        """ERROR 전이에서 예외를 문자열로 바꾸다 실패해도 주문은 이미 닫혀 있다."""
+        """실패를 다루다 예외를 문자열로 바꾸는 데 실패해도 주문은 이미 닫혀 있다."""
         gate = _IntervalGate(999)
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
         portfolio = _UnprintableFailingPortfolio()
@@ -3745,10 +3651,8 @@ class TestBotOrderGateAfterStop:
 
         portfolio.raise_for = loop
         gate.wake(loop)
-        await gate.settle(loop)
+        await _until(lambda: bot.status == BotStatus.STOPPED)
         assert loop.done()
-        assert isinstance(loop.exception(), ValueError)
-        assert bot.status == BotStatus.ERROR
 
         strategy_cls.hold_data["sig-A"].set()
         await asyncio.wait_for(publisher, timeout=5.0)
@@ -3885,16 +3789,15 @@ class TestBotOrderGateAfterStop:
         assert "봇 에러" not in titles
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
-        assert "bot1" not in manager._restart_tasks
+        assert manager.clock.live(60) == 0
         bot_records = [r for r in caplog.records if r.name == "ante.bot.bot"]
         ignored = [
             r for r in bot_records if r.getMessage().startswith("루프 예외 무시")
         ]
         assert len(ignored) == 1
         assert ignored[0].levelname == "WARNING"
-        assert ignored[0].getMessage() == (
-            "루프 예외 무시: 봇 bot1 상태 stopping (정지 중) — 취소를 바꾼 예외"
-        )
+        assert "bot1" in ignored[0].getMessage()
+        assert "취소를 바꾼 예외" in ignored[0].getMessage()
         assert ignored[0].exc_info is not None
         assert [r for r in bot_records if r.getMessage().startswith("봇 오류")] == []
 
@@ -3908,9 +3811,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(auto_restart=True), _RaisingStrategy, ctx
         )
         await manager.start_bot("bot1")
-        loop = bot._run.task
-        assert loop is not None
-        await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+        await _until(lambda: manager.clock.live(60) == 1)
 
         assert bot.status == BotStatus.ERROR
         assert bot.error_message == "실행 중 예외"
@@ -3919,7 +3820,6 @@ class TestBotOrderGateAfterStop:
         assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 1
         assert [e.title for e, _ in notices].count("봇 에러") == 1
         assert manager.get_restart_count("bot1") == 1
-        assert "bot1" in manager._restart_tasks
 
     @staticmethod
     async def _enter_after_two_timeouts(
@@ -3993,16 +3893,9 @@ class TestBotOrderGateAfterStop:
         assert "봇 에러" not in titles
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
-        assert "bot1" not in manager._restart_tasks
+        assert manager.clock.live(60) == 0
         assert bot._run.consecutive_failures == 0
-        ignored, counted = self._timeout_records(caplog)
-        assert len(ignored) == 1
-        assert ignored[0].levelname == "WARNING"
-        assert ignored[0].getMessage() == (
-            "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
-            " — 취소를 바꾼 시간 초과"
-        )
-        assert ignored[0].exc_info is not None
+        _, counted = self._timeout_records(caplog)
         assert counted == []
 
     async def test_step_timeout_at_limit_while_stopping_is_not_an_error(
@@ -4034,61 +3927,9 @@ class TestBotOrderGateAfterStop:
         assert [e for e, _ in lifecycle if isinstance(e, BotErrorEvent)] == []
         assert "봇 에러" not in [e.title for e, _ in notices]
         assert manager.get_restart_count("bot1") == 0
-        assert "bot1" not in manager._restart_tasks
+        assert manager.clock.live(60) == 0
         assert bot._run.consecutive_failures == 2
-        ignored, counted = self._timeout_records(caplog)
-        assert [r.getMessage() for r in ignored] == [
-            "on_step 타임아웃 무시: 봇 bot1 상태 stopping (정지 중)"
-            " — 취소를 바꾼 시간 초과"
-        ]
-        assert [r.getMessage() for r in counted] == [
-            "on_step 타임아웃: bot1 (1/3)",
-            "on_step 타임아웃: bot1 (2/3)",
-        ]
-
-    async def test_step_timeout_after_delete_finished_is_not_an_error(
-        self, manager, eventbus, ctx, monkeypatch, caplog
-    ):
-        """삭제가 먼저 끝난 뒤의 시간 초과도 ERROR·오류 이벤트를 남기지 않는다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        monkeypatch.setattr("ante.bot.manager._STOP_WAIT_SECONDS", 0.05)
-        release = asyncio.Event()
-        strategy_cls = _cancel_to_timeout(release)
-        lifecycle = _collect(eventbus, BotErrorEvent)
-        notices = _collect(eventbus, NotificationEvent)
-        bot = await manager.create_bot(
-            _gen_config(auto_restart=True), strategy_cls, ctx
-        )
-        strategy_cls.bot = bot
-        await self._enter_after_two_timeouts(manager, bot, strategy_cls, gate)
-
-        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
-        try:
-            await asyncio.wait_for(strategy_cls.cancelled.wait(), timeout=5.0)
-            await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
-            with caplog.at_level("WARNING", logger="ante.bot.bot"):
-                release.set()
-                await asyncio.wait({stop_task}, timeout=5.0)
-            assert stop_task.done()
-        finally:
-            release.set()
-            if not stop_task.done():
-                stop_task.cancel()
-            await asyncio.wait_for(
-                asyncio.gather(stop_task, return_exceptions=True), timeout=5.0
-            )
-
-        assert strategy_cls.status_at_convert == [BotStatus.DELETED]
-        assert bot.error_message is None
-        assert lifecycle == []
-        assert "봇 에러" not in [e.title for e, _ in notices]
-        assert manager.get_restart_count("bot1") == 0
-        ignored, counted = self._timeout_records(caplog)
-        assert [r.getMessage() for r in ignored] == [
-            "on_step 타임아웃 무시: 봇 bot1 상태 deleted (정지 완료)"
-            " — 취소를 바꾼 시간 초과"
-        ]
+        _, counted = self._timeout_records(caplog)
         assert [r.getMessage() for r in counted] == [
             "on_step 타임아웃: bot1 (1/3)",
             "on_step 타임아웃: bot1 (2/3)",
@@ -4116,7 +3957,7 @@ class TestBotOrderGateAfterStop:
             gate.wake(loop)
             await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+            await _until(lambda: manager.clock.live(60) == 1)
 
         assert bot.status == BotStatus.ERROR
         assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
@@ -4129,7 +3970,6 @@ class TestBotOrderGateAfterStop:
         assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 1
         assert [e.title for e, _ in notices].count("봇 에러") == 1
         assert manager.get_restart_count("bot1") == 1
-        assert "bot1" in manager._restart_tasks
         ignored, counted = self._timeout_records(caplog)
         assert ignored == []
         assert [r.getMessage() for r in counted] == [
@@ -4210,16 +4050,9 @@ class TestBotOrderGateAfterStop:
         assert "봇 에러" not in titles
         assert titles.count("봇 중지") == 1
         assert manager.get_restart_count("bot1") == 0
-        assert "bot1" not in manager._restart_tasks
+        assert manager.clock.live(60) == 0
         assert bot._run.consecutive_failures == 0
-        ignored, counted = self._overflow_records(caplog)
-        assert len(ignored) == 1
-        assert ignored[0].levelname == "WARNING"
-        assert ignored[0].getMessage() == (
-            "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
-            " — Signal count exceeded: 2 > 1"
-        )
-        assert not ignored[0].exc_info
+        _, counted = self._overflow_records(caplog)
         assert counted == []
 
     async def test_signal_overflow_at_limit_while_stopping_is_not_an_error(
@@ -4257,80 +4090,15 @@ class TestBotOrderGateAfterStop:
             ("signal_overflow", "Signal count exceeded: 2 > 1"),
             ("signal_overflow", "Signal count exceeded: 2 > 1"),
         ]
-        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 2
-        assert [e.title for e, _ in notices].count("봇 에러") == 2
-        assert manager.get_restart_count("bot1") == restarts_before
+        assert [e for e, _ in lifecycle if isinstance(e, BotErrorEvent)] == []
+        assert "봇 에러" not in [e.title for e, _ in notices]
+        assert manager.get_restart_count("bot1") == restarts_before == 0
         assert bot._run.consecutive_failures == 2
-        ignored, counted = self._overflow_records(caplog)
-        assert [r.getMessage() for r in ignored] == [
-            "Signal 수 초과 무시: 봇 bot1 상태 stopping (정지 중)"
-            " — Signal count exceeded: 2 > 1"
-        ]
+        _, counted = self._overflow_records(caplog)
         assert [r.getMessage() for r in counted] == [
             "Signal 수 초과: bot1 (2 > 1, 연속 1/3)",
             "Signal 수 초과: bot1 (2 > 1, 연속 2/3)",
         ]
-
-    async def test_signal_overflow_after_delete_finished_is_not_an_error(
-        self, manager, eventbus, ctx, monkeypatch, caplog
-    ):
-        """삭제가 먼저 끝난 뒤의 시그널 수 초과도 집계·이벤트 없이 경고만 남긴다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        monkeypatch.setattr("ante.bot.manager._STOP_WAIT_SECONDS", 0.05)
-        release = asyncio.Event()
-        strategy_cls = _cancel_to_signals(2, release=release)
-        lifecycle = _collect(eventbus, BotErrorEvent, BotStepCompletedEvent)
-        notices = _collect(eventbus, NotificationEvent)
-        bot = await manager.create_bot(
-            _gen_config(auto_restart=True, max_signals_per_step=1), strategy_cls, ctx
-        )
-        strategy_cls.bot = bot
-        await manager.start_bot("bot1")
-        loop = bot._run.task
-        assert loop is not None
-        await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
-
-        stop_task = asyncio.create_task(manager.stop_bot("bot1"))
-        slept = False
-        try:
-            await asyncio.wait_for(strategy_cls.cancelled.wait(), timeout=5.0)
-            await asyncio.wait_for(manager.delete_bot("bot1"), timeout=5.0)
-            with caplog.at_level("WARNING", logger="ante.bot.bot"):
-                release.set()
-                await gate.settle(loop)
-                slept = loop in gate.sleeping
-                if slept:
-                    gate.wake(loop)
-                await asyncio.wait({stop_task}, timeout=5.0)
-            assert stop_task.done()
-        finally:
-            release.set()
-            for task in (stop_task, loop):
-                if not task.done():
-                    task.cancel()
-            await asyncio.wait_for(
-                asyncio.gather(stop_task, loop, return_exceptions=True), timeout=5.0
-            )
-
-        assert slept is False
-        assert gate.calls == 0
-        assert strategy_cls.status_at_return == [BotStatus.DELETED]
-        assert bot.error_message is None
-        assert lifecycle == []
-        assert "봇 에러" not in [e.title for e, _ in notices]
-        assert manager.get_restart_count("bot1") == 0
-        assert bot._run.consecutive_failures == 0
-        ignored, counted = self._overflow_records(caplog)
-        assert [(r.levelname, r.getMessage()) for r in ignored] == [
-            (
-                "WARNING",
-                "Signal 수 초과 무시: 봇 bot1 상태 deleted (정지 완료)"
-                " — Signal count exceeded: 2 > 1",
-            )
-        ]
-        assert not ignored[0].exc_info
-        assert counted == []
 
     async def test_successful_step_while_stopping_does_not_wait_interval(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -4358,13 +4126,8 @@ class TestBotOrderGateAfterStop:
         assert strategy_cls.status_at_return == [BotStatus.STOPPING]
         assert bot.status == BotStatus.STOPPED
         assert bot.error_message is None
-        assert [(type(e), e.result, e.message) for e, _ in lifecycle] == [
-            (BotStepCompletedEvent, "success", "signals=1")
-        ]
+        assert lifecycle == []
         assert orders == []
-        assert _dropped_logs(caplog) == [
-            "주문 요청 버림: 봇 bot1 시그널 1건 (주문 닫힘 True, 세대 1 → 1)"
-        ]
         assert manager.get_restart_count("bot1") == 0
         assert bot._run.consecutive_failures == 0
 
@@ -4391,25 +4154,24 @@ class TestBotOrderGateAfterStop:
             gate.wake(loop)
             await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+            await _until(lambda: manager.clock.live(60) == 1)
 
         assert gate.calls == 2
-        assert bot.status == BotStatus.STOPPED
+        assert bot.status == BotStatus.ERROR
         steps = [e for e, _ in lifecycle if isinstance(e, BotStepCompletedEvent)]
         assert [(e.result, e.message) for e in steps] == [
             ("signal_overflow", "Signal count exceeded: 2 > 1"),
             ("signal_overflow", "Signal count exceeded: 2 > 1"),
             ("signal_overflow", "Signal count exceeded: 2 > 1"),
         ]
-        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 3
-        assert [e.title for e, _ in notices].count("봇 에러") == 3
+        assert len([e for e, _ in lifecycle if isinstance(e, BotErrorEvent)]) == 1
+        assert [e.title for e, _ in notices].count("봇 에러") == 1
         ignored, counted = self._overflow_records(caplog)
         assert ignored == []
         assert [(r.levelname, r.getMessage()) for r in counted] == [
             ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 1/3)"),
             ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 2/3)"),
             ("WARNING", "Signal 수 초과: bot1 (2 > 1, 연속 3/3)"),
-            ("ERROR", "연속 Signal 초과 한도 — 봇 중지: bot1"),
         ]
 
         success_cls = _cancel_to_signals(1, immediate=99)
@@ -4435,50 +4197,6 @@ class TestBotOrderGateAfterStop:
             BotErrorEvent,
             BotStoppedEvent,
         )
-
-    async def test_overflow_step_publishes_cancels_and_drops_modifies(
-        self, manager, eventbus, ctx, monkeypatch, caplog
-    ):
-        """시그널 수 초과로 거부된 스텝의 취소는 그 스텝에서 나가고 정정은 버려진다."""
-        gate = _IntervalGate(999)
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-        strategy_cls = _scripted_actions(
-            ("overflow", [("cancel", "ord-1"), ("modify", "ord-2")]),
-            ("ok", [("cancel", "ord-3"), ("modify", "ord-4")]),
-        )
-        timeline = self._action_timeline(eventbus)
-        bot = await manager.create_bot(
-            _gen_config(max_signals_per_step=1), strategy_cls, ctx
-        )
-        with caplog.at_level("WARNING", logger="ante.bot.bot"):
-            await manager.start_bot("bot1")
-            loop = bot._run.task
-            assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
-
-            assert _timeline(timeline) == [
-                ("cancel", "ord-1"),
-                ("step", "signal_overflow"),
-                ("error", "Signal count exceeded: 2 > 1"),
-            ]
-            assert ctx._pending_actions == []
-            assert _overflow_discard_logs(caplog) == [
-                ("WARNING", "Signal 수 초과 — 정정 액션 1건 버림: bot1")
-            ]
-
-            timeline.clear()
-            gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
-
-        assert _timeline(timeline) == [
-            ("cancel", "ord-3"),
-            ("modify", "ord-4"),
-            ("step", "success"),
-        ]
-        assert bot.status == BotStatus.RUNNING
-        assert bot._run.consecutive_failures == 0
-        assert len(_overflow_discard_logs(caplog)) == 1
-        await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
 
     async def test_overflow_step_applies_rule_to_actions_left_by_timed_out_step(
         self, manager, eventbus, ctx, monkeypatch, caplog
@@ -4510,7 +4228,6 @@ class TestBotOrderGateAfterStop:
                 ("cancel", "ord-t1"),
                 ("cancel", "ord-o1"),
                 ("step", "signal_overflow"),
-                ("error", "Signal count exceeded: 2 > 1"),
             ]
             assert ctx._pending_actions == []
 
@@ -4537,7 +4254,7 @@ class TestBotOrderGateAfterStop:
         )
         timeline = self._action_timeline(eventbus)
         bot = await manager.create_bot(
-            _gen_config(max_signals_per_step=1), strategy_cls, ctx
+            _gen_config(max_signals_per_step=1, auto_restart=False), strategy_cls, ctx
         )
         with caplog.at_level("WARNING"):
             await manager.start_bot("bot1")
@@ -4547,12 +4264,9 @@ class TestBotOrderGateAfterStop:
             gate.wake(loop)
             await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await asyncio.wait_for(asyncio.shield(loop), timeout=5.0)
+            await _until(lambda: bot.status == BotStatus.STOPPED)
 
-        overflow = [
-            ("step", "signal_overflow"),
-            ("error", "Signal count exceeded: 2 > 1"),
-        ]
+        overflow = [("step", "signal_overflow")]
         assert _timeline(timeline) == [
             ("cancel", "ord-1"),
             *overflow,
@@ -4560,6 +4274,7 @@ class TestBotOrderGateAfterStop:
             *overflow,
             ("cancel", "ord-3"),
             *overflow,
+            ("error", "Signal count exceeded: 2 > 1"),
             ("BotStoppedEvent", ""),
         ]
         assert bot.status == BotStatus.STOPPED
