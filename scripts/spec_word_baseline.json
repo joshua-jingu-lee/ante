@@ -2,10 +2,10 @@
   "README.md": 320,
   "account": 11361,
   "api-gateway": 3884,
-  "approval": 5277,
+  "approval": 5295,
   "audit": 1003,
   "backtest": 1517,
-  "bot": 7607,
+  "bot": 7642,
   "broker-adapter": 15840,
   "cli": 8968,
   "config": 2665,
@@ -15,7 +15,7 @@
   "data-pipeline": 2450,
   "eventbus": 1837,
   "instrument": 737,
-  "ipc": 3378,
+  "ipc": 3380,
   "logging": 2736,
   "member": 3830,
   "notification": 2860,
@@ -23,5 +23,5 @@
   "rule-engine": 6362,
   "strategy": 7299,
   "trade": 6331,
-  "treasury": 4895
+  "treasury": 4926
 }
