@@ -796,9 +796,12 @@ async def test_sweep_failure_sends_one_critical_alert_and_logs(
     assert not rounds[0].cancelled() and rounds[0].exception() is None
     [note] = rig.notes(FAILURE_TITLE)
     assert note.level == "critical"
+    assert note.category == "system"
+    assert note.message.split("\n")[0] == f"계좌 `{ACCT}`"
     assert rig.notes(SWEEP_TITLE) == []
     [record] = [r for r in caplog.records if r.getMessage() == SWEEP_FAILED_LOG]
     assert record.exc_info is not None
+    assert str(record.exc_info[1]) == "정리의 가짜 결함"
     assert rig.manager._suspension_cleanups == {}
 
 
@@ -822,6 +825,9 @@ async def test_failed_critical_alert_publish_is_only_logged(
     assert not rounds[0].cancelled() and rounds[0].exception() is None
     assert rig.notes(FAILURE_TITLE) == []
     assert f"계좌 정지 — 정리 실패 알림 발행 실패: {ACCT}" in caplog.messages
+    errors = {r.getMessage(): str(r.exc_info[1]) for r in caplog.records if r.exc_info}
+    assert errors[SWEEP_FAILED_LOG] == "정리의 가짜 결함"
+    assert errors[f"계좌 정지 — 정리 실패 알림 발행 실패: {ACCT}"] == "발행의 가짜 결함"
     assert rig.manager._suspension_cleanups == {}
 
 
@@ -909,6 +915,8 @@ async def test_restart_during_the_sweep_recheck_skips_the_order(
     assert rig.of(OrderCancelEvent) == []
     [note] = rig.notes(SWEEP_TITLE)
     assert SKIPPED_LINE in note.message.split("\n")
+    assert (note.category, note.level) == ("system", "warning")
+    assert note.message.split("\n")[0] == f"계좌 `{ACCT}`"
 
 
 async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
@@ -959,3 +967,10 @@ async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
     assert arig.sup("bot-far").state.stage is Stage.RESTART_WAIT
     assert arig.manager.get_bot("bot-far").status is BotStatus.ERROR
     assert len(arig.notes(SWEEP_TITLE)) == 1
+    [note] = arig.notes(SWEEP_TITLE)
+    assert (note.category, note.level) == ("system", "info")
+    lines = note.message.split("\n")
+    assert lines[0] == f"계좌 `{ACCT}`"
+    assert "미체결 주문 취소: 5건 (실패 0건)" in lines
+    assert "스탑 주문 만료: 4건" in lines
+    assert not any(line.startswith("취소하지 않고 남긴") for line in lines)
