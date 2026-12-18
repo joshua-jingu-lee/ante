@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import math
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from ante.core import clock
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
+from ante.rule.exceptions import RuleConfigError
+
+if TYPE_CHECKING:
+    from datetime import time
 
 
 def _is_finite_numeric(value: Any) -> bool:
@@ -173,6 +177,44 @@ class TotalExposureLimitRule(Rule):
         )
 
 
+_HOURS_FORMAT_ERROR = "allowed_hours must be 'HH:MM-HH:MM' format"
+_HOURS_ORDER_ERROR = "allowed_hours start must not be later than its end"
+_TIMEZONE_TYPE_ERROR = "timezone must be a string"
+
+
+class _TradingWindow(NamedTuple):
+    """설정의 허용 구간과 그 표기."""
+
+    start: time
+    end: time
+    label: str
+
+
+def _parse_trading_hours(value: Any, zone: Any) -> tuple[_TradingWindow | None, str]:
+    """거래 시간 설정을 (구간 또는 없음, 시간대)로. 형식 밖은 ``ValueError``."""
+    from datetime import time
+
+    if not isinstance(value, str):
+        raise ValueError(_HOURS_FORMAT_ERROR)
+    if not isinstance(zone, str):
+        raise ValueError(_TIMEZONE_TYPE_ERROR)
+    if not value:
+        return None, zone
+    parts = value.split("-")
+    if len(parts) != 2:
+        raise ValueError(_HOURS_FORMAT_ERROR)
+    start_str, end_str = parts[0].strip(), parts[1].strip()
+    try:
+        start, end = time.fromisoformat(start_str), time.fromisoformat(end_str)
+    except ValueError:
+        raise ValueError(_HOURS_FORMAT_ERROR) from None
+    if start.tzinfo is not None or end.tzinfo is not None:
+        raise ValueError(_HOURS_FORMAT_ERROR)
+    if start > end:
+        raise ValueError(_HOURS_ORDER_ERROR)
+    return _TradingWindow(start, end, f"{start_str}-{end_str}"), zone
+
+
 class TradingHoursRule(Rule):
     """거래 허용 시간 외 거래 차단.
 
@@ -182,25 +224,26 @@ class TradingHoursRule(Rule):
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset({"allowed_hours", "timezone"})
 
+    def __init__(self, rule_id: str, config: dict[str, Any]) -> None:
+        """설정을 한 번 해석해 담는다. 형식 밖이면 ``RuleConfigError``."""
+        super().__init__(rule_id, config)
+        try:
+            self._window, self._timezone = _parse_trading_hours(
+                self.config.get("allowed_hours", ""),
+                self.config.get("timezone", "Asia/Seoul"),
+            )
+        except ValueError as exc:
+            raise RuleConfigError(f"룰 config 검증 실패: {exc}") from None
+
     @classmethod
     def validate_config(cls, params: dict[str, Any]) -> list[str]:
-        from datetime import time
-
-        errors: list[str] = []
-        if "allowed_hours" in params:
-            v = params["allowed_hours"]
-            if isinstance(v, str) and "-" in v:
-                parts = v.split("-")
-                if len(parts) == 2:
-                    for part in parts:
-                        try:
-                            time.fromisoformat(part.strip())
-                        except (TypeError, ValueError):
-                            errors.append("allowed_hours must be 'HH:MM-HH:MM' format")
-                            break
-            elif isinstance(v, str) and v:
-                errors.append("allowed_hours must be 'HH:MM-HH:MM' format")
-        return errors
+        try:
+            _parse_trading_hours(
+                params.get("allowed_hours", ""), params.get("timezone", "Asia/Seoul")
+            )
+        except ValueError as exc:
+            return [str(exc)]
+        return []
 
     def evaluate(self, context: RuleContext) -> RuleEvaluation:
         from datetime import datetime, time
@@ -216,16 +259,11 @@ class TradingHoursRule(Rule):
             start_str = context.trading_hours_start
             end_str = context.trading_hours_end
         else:
-            allowed_hours_cfg = self.config.get("allowed_hours", "")
-            if allowed_hours_cfg:
-                parts = allowed_hours_cfg.split("-")
-                start_str = parts[0].strip() if len(parts) == 2 else _default_start
-                end_str = parts[1].strip() if len(parts) == 2 else _default_end
-            else:
-                start_str = _default_start
-                end_str = _default_end
+            start_str = _default_start
+            end_str = _default_end
+        window = None if context_overridden else self._window
 
-        timezone_str = context.timezone or self.config.get("timezone", "Asia/Seoul")
+        timezone_str = context.timezone or self._timezone
 
         now = context.metadata.get("current_time")
         if now is None:
@@ -255,9 +293,12 @@ class TradingHoursRule(Rule):
 
         current_time = now.time() if isinstance(now, datetime) else now
 
-        start_time = time.fromisoformat(start_str)
-        end_time = time.fromisoformat(end_str)
-        allowed_hours = f"{start_str}-{end_str}"
+        if window is None:
+            start_time = time.fromisoformat(start_str)
+            end_time = time.fromisoformat(end_str)
+            allowed_hours = f"{start_str}-{end_str}"
+        else:
+            start_time, end_time, allowed_hours = window
 
         if not (start_time <= current_time <= end_time):
             return RuleEvaluation(
