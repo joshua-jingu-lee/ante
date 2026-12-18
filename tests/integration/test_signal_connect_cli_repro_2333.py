@@ -239,7 +239,9 @@ async def test_cli_relay_invalid_key_rejected_no_bot_not_found(
 
     try:
         with pytest.raises(IPCRemoteError) as exc_info:
-            await _drive_run_connect(ctx, socket_path, "sk_wrong")
+            await asyncio.wait_for(
+                _drive_run_connect(ctx, socket_path, "sk_wrong"), timeout=3.0
+            )
     finally:
         await h.teardown()
 
