@@ -1087,7 +1087,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
             bot = await _create(manager, ctx, db, a)
         failed = _fail_bot_row_write(db, monkeypatch)
         with pytest.raises(BotStateConflict, match="다시 삭제"):
-            await manager.delete_bot("bot1")
+            await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
         monkeypatch.undo()
         started = _started_events(eventbus)
 
@@ -1103,7 +1103,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
                 await getattr(manager, path)("bot1")
         assert started == []
 
-        await manager.delete_bot("bot1")
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
 
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
@@ -1185,7 +1185,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
         notes = _notifications(eventbus)
         calls = _fail_detach(manager, signal_keys, monkeypatch, stage)
 
-        await manager.delete_bot("bot1")
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
 
         assert calls == [stage]
         assert bot.status == BotStatus.DELETED
@@ -1205,7 +1205,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
         notes = _notifications(eventbus)
 
         with pytest.raises(BotStateConflict, match="다시 삭제"):
-            await manager.delete_bot("bot1")
+            await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
         started = _started_events(eventbus)
 
         assert treasuries.calls == ["down"]
@@ -1220,7 +1220,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
                 await getattr(manager, path)("bot1")
         assert started == []
 
-        await manager.delete_bot("bot1")
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
 
         assert treasuries.calls == ["down", "released"]
         assert bot.status == BotStatus.DELETED
