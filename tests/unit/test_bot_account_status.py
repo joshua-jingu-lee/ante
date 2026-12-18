@@ -238,12 +238,14 @@ class _Clock:
                 future.set_result(None)
 
 
-async def _until(condition, rounds: int = 5000) -> None:
-    for _ in range(rounds):
-        if condition():
-            return
-        await asyncio.sleep(0)
-    raise AssertionError("조건이 서지 않았다")
+async def _until(condition, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), seconds)
 
 
 async def _active_account(account_service, account_id: str) -> None:

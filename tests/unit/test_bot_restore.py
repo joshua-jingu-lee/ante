@@ -21,6 +21,7 @@ from ante.account.models import Account, AccountStatus
 from ante.account.service import AccountService
 from ante.bot import BotConfig, BotManager, BotStatus
 from ante.bot.exceptions import BotAlreadyExistsError
+from ante.bot.lifecycle import STEP_DEADLINE_SECONDS
 from ante.bot.signal_key import SignalKeyManager
 from ante.core import Database
 from ante.eventbus import EventBus
@@ -191,6 +192,10 @@ async def _create(manager: BotManager, bot_id: str, strategy: tuple[str, Path], 
     )
 
 
+async def _noop() -> None:
+    """감독자가 기동의 효과를 넘긴 뒤임을 알리는 빈 편집(그 기한의 잠 하나를 남긴다)."""
+
+
 class _Restarted:
     def __init__(self, manager, eventbus, treasury, factory, orders, sleeps):
         self.sleeps = sleeps
@@ -341,9 +346,10 @@ class TestRestoreHasNoSideEffects:
         bot = after.manager.get_bot("bot-1")
         assert bot.strategy is None
         assert bot._run.task is None
-        for _ in range(30):
-            await asyncio.sleep(0)
-        assert after.sleeps == []
+        anchor = after.manager._supervisors["bot-1"].edit(_noop)
+        await asyncio.wait_for(anchor, 5)
+        assert [s for s in after.sleeps if s != STEP_DEADLINE_SECONDS] == []
+        assert len(after.sleeps) <= 1
         assert after.treasury.method_calls == []
         assert await after.manager._signal_key_manager.get_key("bot-1") == key_before
         assert await _bot_rows(db) == rows_before

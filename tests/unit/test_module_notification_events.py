@@ -100,12 +100,16 @@ class TestBotManagerNotifications:
 
     @staticmethod
     async def _until(notifications, title: str) -> NotificationEvent:
-        for _ in range(2000):
-            found = [n for n in notifications if n.title == title]
-            if found:
-                return found[0]
-            await asyncio.sleep(0)
-        raise AssertionError(f"알림 없음: {title}")
+        """그 제목의 알림이 올 때까지 차례를 넘긴다. 5초를 넘으면 실패한다."""
+
+        async def spin() -> NotificationEvent:
+            while True:
+                for note in notifications:
+                    if note.title == title:
+                        return note
+                await asyncio.sleep(0)
+
+        return await asyncio.wait_for(spin(), 5.0)
 
     async def test_bot_started_notification(self, manager, notifications):
         """봇 시작 시 NotificationEvent 발행."""
