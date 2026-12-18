@@ -39,7 +39,7 @@ fallback으로만 사용한다. 웹/API에서 룰을 수정하면 `dynamic_confi
 }
 ```
 
-> `trading_hours` 룰의 시간대와 거래 시간은 Account 모델에서 자동 주입되므로, 룰 설정에서 별도로 지정하지 않는다. Account의 `trading_hours_start`, `trading_hours_end`, `timezone` 필드가 곧 TradingHoursRule의 설정이 된다.
+> `trading_hours` 룰의 시간대와 거래 시간은 Account 모델의 `trading_hours_start`, `trading_hours_end`, `timezone` 필드에서 자동 주입되고, 룰 설정의 `allowed_hours`를 읽는 경우와 받는 형식은 [06](06-rule-catalog.md)의 `TradingHoursRule` 행을 따른다.
 
 ### Stored rules vs effective rules
 
