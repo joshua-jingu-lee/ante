@@ -922,6 +922,57 @@ async def test_halt_during_the_success_event_ends_the_loop(rig: Rig) -> None:
     assert results == ["success"]
 
 
+class Counted(Idle):
+    """스텝마다 센다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        self.steps = 0
+
+    async def on_step(self, context):
+        self.steps += 1
+        return []
+
+
+def _counted(rig: Rig) -> Counted:
+    rig.build(Counted, blocked=False)
+    strategy = Counted(ctx=rig.bot._ctx)
+    strategy.on_start()
+    rig.bot.strategy = strategy
+    return strategy
+
+
+async def test_halt_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> None:
+    strategy = _counted(rig)
+    halted: list[bool] = []
+    rig.bot._blocked = lambda: halted != []
+    run = rig.bot._run
+    await rig.bot._signal_lock.acquire()
+    try:
+        task = asyncio.ensure_future(rig.bot._supervised_step(run, []))
+        await until(lambda: rig.bot._signal_lock._waiters)
+        halted.append(True)
+    finally:
+        rig.bot._signal_lock.release()
+    assert await asyncio.wait_for(task, 5) is False
+    assert strategy.steps == 0
+
+
+async def test_halt_during_the_interval_ends_the_loop(rig: Rig) -> None:
+    strategy = _counted(rig)
+    rig.bot.config.interval_seconds = 0
+    halted: list[bool] = []
+    rig.bot._blocked = lambda: halted != []
+    loop = asyncio.get_running_loop()
+
+    async def later(event: BotStepCompletedEvent) -> None:
+        loop.call_soon(halted.append, True)
+
+    rig.bus.subscribe(BotStepCompletedEvent, later)
+    await asyncio.wait_for(rig.bot._supervised_loop(rig.bot._run), 5)
+    assert strategy.steps == 1
+
+
 async def test_restart_run_end_is_reported_with_its_kind(rig: Rig) -> None:
     rig.build(Failing, Policy(1, True))
     await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
