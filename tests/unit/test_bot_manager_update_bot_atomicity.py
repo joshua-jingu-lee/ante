@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 
 import pytest
 
@@ -24,6 +25,7 @@ from ante.bot.exceptions import (
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import NotificationEvent
+from ante.main import _treasury_bot_status
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -32,7 +34,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
-from ante.treasury.exceptions import TreasuryNotConfiguredError
+from ante.treasury.exceptions import BotNotStoppedError, TreasuryNotConfiguredError
 from ante.treasury.treasury import Treasury
 
 # ----------------------------------------------------------------------------
@@ -980,24 +982,38 @@ class TestUpdateBotRacingDelete:
         assert budget is not None
         assert budget.allocated == pytest.approx(200_000.0)
 
-    async def test_delete_whose_refund_fails_finishes_and_leaves_the_budget(
+    async def test_delete_whose_refund_fails_stalls_until_deleted_again(
         self, eventbus, db, ctx, monkeypatch
     ) -> None:
-        """환수가 실패한 삭제도 끝나고 정리 미완을 알린다. 그 예산은 남는다."""
+        """환수가 실패한 삭제는 멈추고 알린다. 예산은 남고, 다시 삭제가 환수한다."""
         manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
+        treasury.set_bot_status_checker(partial(_treasury_bot_status, manager))
         await manager.update_bot("bot1", budget=200_000.0)
         notes: list[NotificationEvent] = []
         eventbus.subscribe(NotificationEvent, notes.append)
+        original_release = treasury.release_budget
 
         async def _fail_release(bot_id):
             raise RuntimeError("release down")
 
         monkeypatch.setattr(treasury, "release_budget", _fail_release)
-        await asyncio.wait_for(manager.delete_bot("bot1"), 5)
+        with pytest.raises(BotStateConflict):
+            await asyncio.wait_for(manager.delete_bot("bot1"), 5)
 
-        assert manager.get_bot("bot1") is None
-        titles = [n.title for n in notes]
-        assert titles.count("봇 정리 미완 — 직접 확인 필요") == 1
+        assert manager.get_bot("bot1") is not None
+        stalled = [n for n in notes if n.title == "봇 정리 미완 — 직접 확인 필요"]
+        assert len(stalled) == 1
+        assert "삭제가 멈춤 — 다시 삭제하세요" in stalled[0].message
         budget = treasury.get_budget("bot1")
         assert budget is not None
         assert budget.allocated == pytest.approx(200_000.0)
+        with pytest.raises(BotStateConflict):
+            await asyncio.wait_for(manager.update_bot("bot1", budget=300_000.0), 5)
+        with pytest.raises(BotNotStoppedError):
+            await asyncio.wait_for(treasury.allocate("bot1", 1.0), 5)
+
+        monkeypatch.setattr(treasury, "release_budget", original_release)
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5)
+        assert manager.get_bot("bot1") is None
+        assert treasury.get_budget("bot1") is None
+        assert treasury.unallocated == pytest.approx(1_000_000.0)
