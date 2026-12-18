@@ -33,7 +33,6 @@ from tests.unit.test_bot_manager_supervised import (
     until,
 )
 
-FINAL = (BotStatus.STOPPED, BotStatus.DELETED)
 DROPPED = "주문 요청 버림"
 CODES = ["005930", "000660", "035720"]
 
@@ -118,9 +117,13 @@ def _drops(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def _ended(bot: Bot) -> bool:
+def _final(action: str) -> BotStatus:
+    return BotStatus.DELETED if action == "delete" else BotStatus.STOPPED
+
+
+def _ended(bot: Bot, action: str = "stop") -> bool:
     task = bot._run.task
-    return bot.status in FINAL and (task is None or task.done())
+    return bot.status is _final(action) and (task is None or task.done())
 
 
 async def _run_step(rig: Rig, action: str, reasons: list[str]) -> Bot:
@@ -128,7 +131,7 @@ async def _run_step(rig: Rig, action: str, reasons: list[str]) -> Bot:
     bot = await rig.create(Stepper)
     _halt_on_first(rig, action)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
-    await until(lambda: _ended(bot))
+    await until(lambda: _ended(bot, action))
     return bot
 
 
@@ -162,9 +165,7 @@ async def test_step_signals_after_a_halt_are_dropped(
     caplog.set_level(logging.WARNING, logger="ante.bot.bot")
     bot = await _run_step(rig, action, ["first", "second"])
     assert _requests(rig) == ["first"]
-    assert bot.status is (
-        BotStatus.DELETED if action == "delete" else BotStatus.STOPPED
-    )
+    assert bot.status is _final(action)
     drops = _drops(caplog)
     assert len(drops) == 1
     assert f"봇 {BOT} 시그널 1건" in drops[0]
@@ -195,11 +196,9 @@ async def test_on_data_signals_after_a_halt_are_dropped(
         account_id=ACCT, bot_id=BOT, signal_id="sig", symbol="005930", action="buy"
     )
     await asyncio.wait_for(rig.bus.publish(signal), 10)
-    await until(lambda: _ended(bot))
+    await until(lambda: _ended(bot, action))
     assert _requests(rig) == ["first"]
-    assert bot.status is (
-        BotStatus.DELETED if action == "delete" else BotStatus.STOPPED
-    )
+    assert bot.status is _final(action)
     drops = _drops(caplog)
     assert len(drops) == 1
     assert f"봇 {BOT} 시그널 1건" in drops[0]
