@@ -232,7 +232,7 @@ class TestDeleteBotHard:
         soft delete 가 남기는 ``status='deleted'`` row 가 같은 bot_id
         재시도를 막는 문제를 해결한다.
         """
-        manager = BotManager(eventbus=eventbus, db=db)
+        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager.initialize()
         bot_id = await _make_stopped_bot(manager, ctx, account_id="acc-test")
 
@@ -256,7 +256,7 @@ class TestDeleteBotHard:
         ``load_from_db()`` 에서 제외되었을 것. hard delete 가 이 문제를
         해결함을 검증한다.
         """
-        manager = BotManager(eventbus=eventbus, db=db)
+        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
         await manager.initialize()
         bot_id = await _make_stopped_bot(manager, ctx, account_id="acc-test")
 

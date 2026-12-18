@@ -304,6 +304,7 @@ async def lifecycle(tmp_path):
         db=db,
         signal_key_manager=keys,
         signal_channel_registry=reg,
+        supervised=False,
     )
     await manager.initialize()
 

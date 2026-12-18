@@ -530,7 +530,7 @@ class TestLifecycleOrderPreserved:
         lifecycle 순서를 회귀 보호한다.
         """
         events: list[str] = []
-        m = BotManager(eventbus=eventbus, db=db)
+        m = BotManager(eventbus=eventbus, db=db, supervised=False)
         await m.initialize()
         config = BotConfig(
             bot_id="bot1", strategy_id="s1", interval_seconds=999, account_id="acc-test"

@@ -34,7 +34,7 @@ def eventbus():
 
 @pytest.fixture
 async def manager(eventbus, db):
-    mgr = BotManager(eventbus=eventbus, db=db)
+    mgr = BotManager(eventbus=eventbus, db=db, supervised=False)
     await mgr.initialize()
     return mgr
 

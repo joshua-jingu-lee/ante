@@ -213,6 +213,7 @@ class Stack:
             trade_service=SimpleNamespace(  # type: ignore[arg-type]
                 get_positions=AsyncMock(return_value=[])
             ),
+            supervised=False,
         )
         await self.manager.initialize()
         self.executed: list[tuple[str, str]] = []

@@ -181,6 +181,7 @@ async def manager(eventbus, db, account_service, signal_keys, snapshot_root):
         account_service=account_service,
         snapshot=StrategySnapshot(snapshot_root),
         signal_key_manager=signal_keys,
+        supervised=False,
     )
     await m.initialize()
     yield m

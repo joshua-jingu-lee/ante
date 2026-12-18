@@ -137,7 +137,9 @@ def trade_service():
 
 @pytest.fixture
 async def manager(eventbus, db, trade_service):
-    m = BotManager(eventbus=eventbus, db=db, trade_service=trade_service)
+    m = BotManager(
+        eventbus=eventbus, db=db, trade_service=trade_service, supervised=False
+    )
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):
@@ -152,7 +154,7 @@ async def manager(eventbus, db, trade_service):
 @pytest.fixture
 async def manager_no_trade(eventbus, db):
     """TradeService 없는 BotManager."""
-    m = BotManager(eventbus=eventbus, db=db)
+    m = BotManager(eventbus=eventbus, db=db, supervised=False)
     await m.initialize()
     yield m
     for bot in list(m._bots.values()):

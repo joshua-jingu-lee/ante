@@ -356,7 +356,9 @@ class TestUpdateBotBudgetRollback:
         raising_treasury = _RaisingTreasury(asyncio.CancelledError())
         tm = _RaisingTreasuryManager("acc-test", raising_treasury)
 
-        manager = BotManager(eventbus=eventbus, db=db, treasury_manager=tm)
+        manager = BotManager(
+            eventbus=eventbus, db=db, treasury_manager=tm, supervised=False
+        )
         await manager.initialize()
         bot_id = await _make_stopped_bot(
             manager, ctx, account_id="acc-test", interval_seconds=60
@@ -860,7 +862,9 @@ async def _manager_with_treasury(eventbus, db, ctx):
     await treasury.set_account_balance(1_000_000)
     tm = _FakeTreasuryManager()
     tm.register("acc-test", treasury)
-    manager = BotManager(eventbus=eventbus, db=db, treasury_manager=tm)
+    manager = BotManager(
+        eventbus=eventbus, db=db, treasury_manager=tm, supervised=False
+    )
     await manager.initialize()
     await _make_stopped_bot(manager, ctx, account_id="acc-test")
     return manager, treasury
