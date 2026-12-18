@@ -553,22 +553,16 @@ class TestLifecycleOrderPreserved:
         eventbus.subscribe(BotStoppedEvent, lambda e: events.append("stop"))
         eventbus.subscribe(BotStartedEvent, lambda e: events.append("start"))
 
-        await m.assign_strategy("bot1", s2)
-
-        assert events == [
-            "stop",
-            f"persist:{s2}",
-            "start",
-        ]
-
-        # cleanup
-        for b in list(m._bots.values()):
-            if b._run.task and not b._run.task.done():
-                b._run.task.cancel()
         try:
+            await m.assign_strategy("bot1", s2)
+
+            assert events == [
+                "stop",
+                f"persist:{s2}",
+                "start",
+            ]
+        finally:
             await asyncio.wait_for(m.stop_all(), timeout=5.0)
-        except TimeoutError:
-            pass
 
     async def test_change_strategy_persists_after_runtime_update(
         self, eventbus, db, ctx, s2
