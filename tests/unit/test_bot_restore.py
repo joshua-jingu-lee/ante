@@ -192,7 +192,8 @@ async def _create(manager: BotManager, bot_id: str, strategy: tuple[str, Path], 
 
 
 class _Restarted:
-    def __init__(self, manager, eventbus, treasury, factory, orders):
+    def __init__(self, manager, eventbus, treasury, factory, orders, sleeps):
+        self.sleeps = sleeps
         self.manager = manager
         self.eventbus = eventbus
         self.treasury = treasury
@@ -211,7 +212,14 @@ async def _restart(db, snapshot_root, *, fail_ctx: set[str] | None = None):
     await keys.initialize()
     treasury = MagicMock()
     factory = _ContextFactory(fail_ctx)
+    sleeps: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        await asyncio.Event().wait()
+
     manager = BotManager(
+        sleep=sleep,
         eventbus=eventbus,
         db=db,
         context_factory=factory,  # type: ignore[arg-type]
@@ -222,7 +230,7 @@ async def _restart(db, snapshot_root, *, fail_ctx: set[str] | None = None):
     )
     await manager.initialize()
     await manager.restore_bots()
-    return _Restarted(manager, eventbus, treasury, factory, orders)
+    return _Restarted(manager, eventbus, treasury, factory, orders, sleeps)
 
 
 async def _bot_rows(db) -> list[dict[str, Any]]:
@@ -333,8 +341,9 @@ class TestRestoreHasNoSideEffects:
         bot = after.manager.get_bot("bot-1")
         assert bot.strategy is None
         assert bot._run.task is None
-        assert after.manager._restart_tasks == {}
-        assert after.manager._restart_reset_tasks == {}
+        for _ in range(30):
+            await asyncio.sleep(0)
+        assert after.sleeps == []
         assert after.treasury.method_calls == []
         assert await after.manager._signal_key_manager.get_key("bot-1") == key_before
         assert await _bot_rows(db) == rows_before
