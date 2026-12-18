@@ -213,7 +213,6 @@ class Stack:
             trade_service=SimpleNamespace(  # type: ignore[arg-type]
                 get_positions=AsyncMock(return_value=[])
             ),
-            supervised=False,
         )
         await self.manager.initialize()
         self.executed: list[tuple[str, str]] = []
@@ -586,7 +585,13 @@ async def test_already_halted_keeps_queued_jobs(stack: Stack) -> None:
     await stack.release()
 
     assert stack.executed == [("bot_delete", BOT), ("bot_resume", OTHER)]
-    assert await stack.approval_status(resume_id) == "approved"
+    assert await stack.approval_status(resume_id) == "execution_failed"
+    request = await stack.approvals.get(resume_id)
+    assert request is not None
+    assert request.history[-1]["detail"] == (
+        f"정지된 계좌 '{ACCT}'의 봇은 시작할 수 없습니다: {OTHER}"
+    )
+    assert stack.manager.get_bot(OTHER).status == BotStatus.STOPPED
     assert not any(DROPPED_APPROVAL in text for _, text in stack.replies)
 
 
