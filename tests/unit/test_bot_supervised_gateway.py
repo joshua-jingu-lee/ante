@@ -54,12 +54,14 @@ from tests.unit.test_bot_manager_supervised import (
 from tests.unit.test_bot_supervised_account import (
     ACCT2,
     FAILURE_TITLE,
+    SKIPPED_LINE,
     SWEEP_TITLE,
     AccountRig,
     _account,
     _publish,
     _suspended,
     make_bot,
+    spy_rounds,
 )
 
 INTERVAL = 777
@@ -361,6 +363,120 @@ async def test_outcome_lookup_failure_counts_failed_and_releases_the_mark(
     assert grig.broker.completed == ["bk-ord-1", "bk-ord-1"]
     assert [e.order_id for e in grig.of(OrderCancelEvent)] == ["ord-1", "ord-1"]
     assert await grig.status("ord-1") == "cancelled"
+
+
+# ── #3680: 계좌 정리의 건너뜀과 다시 돎의 재시도 ──
+
+
+async def test_sweep_skips_the_order_a_delete_is_cancelling(grig: GatewayRig) -> None:
+    """계좌 정리는 삭제가 증권사에서 취소 중인 주문에 취소를 다시 내지 않고 적는다."""
+    await _idle_bot(grig, "stopped")
+    await grig.seed("ord-1")
+    grig.broker.gate.clear()
+    try:
+        deleting = asyncio.ensure_future(grig.manager.delete_bot(BOT))
+        await until(lambda: grig.broker.calls == ["bk-ord-1"])
+        await _publish(grig, _suspended())
+        await until(lambda: grig.sweeps() != [] or len(grig.broker.calls) > 1)
+        assert grig.broker.calls == ["bk-ord-1"]
+        [sweep] = grig.sweeps()
+        assert SKIPPED_LINE in sweep.message.split("\n")
+        assert sweep.level == "warning"
+        assert await grig.status("ord-1") == "open"
+    finally:
+        grig.broker.gate.set()
+    await asyncio.wait_for(deleting, 5)
+    await until(lambda: grig.manager._suspension_cleanups == {})
+    assert grig.broker.calls == ["bk-ord-1"]
+    assert [(e.order_id, e.reason) for e in grig.of(OrderCancelEvent)] == [
+        ("ord-1", "bot_stopped")
+    ]
+    assert await grig.status("ord-1") == "cancelled"
+    assert grig.manager._cancelling_order_ids == {}
+
+
+async def test_rerun_retries_the_cancel_that_failed_in_the_first_round(
+    grig: GatewayRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """정리 중에 온 정지가 예약한 다시 돎은 같은 태스크에서 실패한 취소를 다시 낸다."""
+    rounds = spy_rounds(grig.manager)
+    await grig.create()
+    await grig.seed("ord-1")
+    cancel = grig.broker.cancel_order
+
+    async def refuse_first(broker_order_id: str) -> bool:
+        grig.broker.results[broker_order_id] = grig.broker.calls != []
+        return await cancel(broker_order_id)
+
+    monkeypatch.setattr(grig.broker, "cancel_order", refuse_first)
+    grig.broker.gate.clear()
+    try:
+        await _publish(grig, _suspended())
+        await until(lambda: grig.broker.calls == ["bk-ord-1"])
+        await _publish(grig, _suspended())
+        await _publish(grig, _suspended())
+        await until(
+            lambda: (
+                grig.manager._settling == set()
+                and ACCT in grig.manager._suspension_rerun
+            )
+        )
+        assert len(rounds) == 1
+    finally:
+        grig.broker.gate.set()
+    await until(lambda: grig.manager._suspension_cleanups == {})
+    assert len(rounds) == 2 and rounds[0] is rounds[1]
+    assert grig.broker.completed == ["bk-ord-1", "bk-ord-1"]
+    assert [(e.order_id, e.reason) for e in grig.of(OrderCancelEvent)] == [
+        ("ord-1", "account_suspended"),
+        ("ord-1", "account_suspended"),
+    ]
+    first, second = grig.sweeps()
+    assert "미체결 주문 취소: 0건 (실패 1건)" in first.message.split("\n")
+    assert "미체결 주문 취소: 1건 (실패 0건)" in second.message.split("\n")
+    assert await grig.status("ord-1") == "cancelled"
+    assert grig.manager._suspension_rerun == {}
+
+
+async def test_rerun_after_a_failed_round_still_sweeps_and_cancels(
+    grig: GatewayRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """예외로 끝난 회차 중에 예약된 다시 돎도 실제로 정리해 주문을 취소한다."""
+    rounds = spy_rounds(grig.manager)
+    await grig.create()
+    await grig.seed("ord-1")
+    hold = asyncio.Event()
+    entered: list[str] = []
+    sweep = grig.manager._sweep_account
+
+    async def first_breaks(account_id: str, expired: tuple[Any, ...]) -> Any:
+        entered.append(account_id)
+        if len(entered) == 1:
+            await hold.wait()
+            raise RuntimeError("정리의 가짜 결함")
+        return await sweep(account_id, expired)
+
+    monkeypatch.setattr(grig.manager, "_sweep_account", first_breaks)
+    try:
+        await _publish(grig, _suspended())
+        await until(lambda: entered != [])
+        await _publish(grig, _suspended())
+        await until(
+            lambda: (
+                grig.manager._settling == set()
+                and ACCT in grig.manager._suspension_rerun
+            )
+        )
+    finally:
+        hold.set()
+    await until(lambda: grig.manager._suspension_cleanups == {})
+    assert len(rounds) == 2 and rounds[0] is rounds[1]
+    assert len(grig.notes(FAILURE_TITLE)) == 1
+    assert grig.broker.completed == ["bk-ord-1"]
+    assert await grig.status("ord-1") == "cancelled"
+    [result] = grig.sweeps()
+    assert "미체결 주문 취소: 1건 (실패 0건)" in result.message.split("\n")
+    assert grig.manager._suspension_rerun == {}
 
 
 # ── 칸 14: 취소된 정리 태스크도 등록부를 비운다 ──
