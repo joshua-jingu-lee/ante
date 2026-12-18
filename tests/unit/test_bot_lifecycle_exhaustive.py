@@ -24,6 +24,7 @@ from ante.bot.lifecycle import (
     BOT_NOT_FOUND,
     BOT_STATE_CONFLICT,
     DELETE_PLAN,
+    HALTING_STEPS,
     SERVICE_UNAVAILABLE,
     SHOWN_PAIRS,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
@@ -126,9 +127,8 @@ EXPECTED_STEP_EFFECTS = {
         ReleaseVirtualExecutor,
         RevokeSignalKey,
         ClearSnapshot,
-        RefundBudget,
     ),
-    DeleteStep.SAVE: (SaveDeleted,),
+    DeleteStep.SAVE: (RefundBudget, SaveDeleted),
 }
 EXPECTED_SHOWN_PAIRS = {
     (C, R),
@@ -277,6 +277,17 @@ def can_edit_violations(states: Iterable[Lifecycle]) -> tuple[list[str], set[boo
     return bad, seen
 
 
+def halting_violations(
+    s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+) -> list[str]:
+    """삭제가 멈추는 걸음의 앞 단계는 멈춤 단계의 집합에 든다."""
+    if s2.stage is not Stage.DELETE_STALLED or s.stage is Stage.DELETE_STALLED:
+        return []
+    if s.stage is Stage.DELETING and s.step in HALTING_STEPS:
+        return []
+    return [f"멈춤 단계 밖에서 삭제가 멈췄다: {s} {e}"]
+
+
 @pytest.mark.parametrize(
     "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
 )
@@ -288,7 +299,9 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     boundaries: list[str] = []
     out = explore(
         policy,
-        on_step=lambda *step: boundaries.extend(cleanup_boundary_violations(*step)),
+        on_step=lambda *step: boundaries.extend(
+            cleanup_boundary_violations(*step) + halting_violations(*step)
+        ),
     )
     assert not boundaries, boundaries[0][:2000]
     assert len(out.parents) <= MAX_STATES
@@ -335,6 +348,29 @@ def test_stop_plan_rows_are_literal() -> None:
 def test_delete_plan_and_step_effects_are_literal() -> None:
     assert DELETE_PLAN == EXPECTED_DELETE_PLAN
     assert STEP_EFFECTS == EXPECTED_STEP_EFFECTS
+
+
+def test_halting_steps_are_the_last_of_the_delete_plan() -> None:
+    assert HALTING_STEPS == frozenset({DeleteStep.SAVE})
+    assert HALTING_STEPS == frozenset(DELETE_PLAN[-len(HALTING_STEPS) :])
+
+
+@pytest.mark.parametrize("ending", ["failed", "deadline"])
+def test_halting_step_ending_badly_stalls_and_the_retry_enters_it(ending: str) -> None:
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1")
+    while bot.state.step not in HALTING_STEPS:
+        bot.end_step(Outcome.FAILED)
+        assert bot.state.stage is Stage.DELETING
+    halted = bot.state.step
+    if ending == "failed":
+        bot.end_step(Outcome.FAILED)
+    else:
+        bot.deadline()
+    assert bot.state.stage is Stage.DELETE_STALLED and bot.state.step is halted
+    bot.intent(Desired.DELETE, "d2")
+    assert bot.state.stage is Stage.DELETING
+    assert (bot.state.step, bot.state.remaining) == (halted, ())
 
 
 def test_shown_pairs_are_inside_the_status_table() -> None:
@@ -577,7 +613,6 @@ def test_restore_stop_and_delete() -> None:
         ReleaseVirtualExecutor(),
         RevokeSignalKey(),
         ClearSnapshot(),
-        RefundBudget(),
         SetTimer(DEADLINE, DeleteStep.DETACH, 1),
     )
 
@@ -846,7 +881,11 @@ def test_case_retry_after_stalled_save_ignores_late_signals() -> None:
     assert bot.state.stage is Stage.DELETE_STALLED
     assert Notify(NotifyKind.CLEANUP_FAILED) in bot.effects
     effects = bot.intent(Desired.DELETE, "d2")
-    assert effects == (SaveDeleted(), SetTimer(DEADLINE, DeleteStep.SAVE, old + 1))
+    assert effects == (
+        RefundBudget(),
+        SaveDeleted(),
+        SetTimer(DEADLINE, DeleteStep.SAVE, old + 1),
+    )
     assert bot.state.stage is Stage.DELETING and bot.state.entry == old + 1
     before = bot.state
     assert bot.send(Deadline(DeleteStep.SAVE, old)) == ()

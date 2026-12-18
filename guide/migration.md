@@ -374,7 +374,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 텔레그램 `/stop` — 에러(재시작 대기)·중지 중 | 「이미 중지된 봇입니다」 | 확인 뒤 정지, 머리의 「상태:」에 이전 상태 |
 | 결재 `bot_resume`의 사전 검증 | 중지·에러만 통과 | 봇이 있으면 통과(실행 중이면 그대로 성공, 생성됨이면 시작) |
 | 삭제 중인 봇의 `bot stop` | 봇의 상태로 정함 | `BOT_NOT_FOUND` |
-| 저장이 멈춘 삭제 뒤의 `bot start` | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` (그 삭제는 `BOT_STATE_CONFLICT`, 다시 삭제하면 이어 간다) |
+| 예산 환수나 저장에서 멈춘 삭제 뒤의 `bot start` | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` (그 삭제는 `BOT_STATE_CONFLICT`, 다시 삭제하면 이어 간다) |
 | 삭제 중인 봇의 `bot remove` | `BOT_NOT_FOUND` | 같은 삭제를 기다려 성공 |
 | 삭제 중이거나 삭제가 멈춘 봇의 `treasury allocate`·`deallocate`, 결재 `budget_change` | 받음 | `TREASURY_BOT_NOT_STOPPED`(결재는 실행 실패) — 문구는 다시 삭제하라고 안내한다 |
 | 실행 중·정지 중인 봇의 `bot update` | `EXECUTION_ERROR` | `BOT_STATE_CONFLICT` |
