@@ -239,12 +239,18 @@ async def test_exhausted_stop_cancels_through_the_gateway(
 # ── 칸 10 셋째: 삭제가 계좌 정리의 진행 중인 취소를 기다린다 ──
 
 
-def _in_delete_cancel(rig: GatewayRig) -> bool:
-    state = rig.sup().state
-    return (
-        state.step is DeleteStep.CANCEL_ORDERS
-        and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
-    )
+def _spy_wait(event: asyncio.Event) -> list[str]:
+    """진행 중 표지의 사건을 기다리기 시작한 태스크의 이름을 적는다."""
+    waiting: list[str] = []
+    real = event.wait
+
+    async def wait() -> Any:
+        task = asyncio.current_task()
+        waiting.append(task.get_name() if task is not None else "")
+        return await real()
+
+    event.wait = wait  # type: ignore[method-assign]
+    return waiting
 
 
 @pytest.mark.parametrize("result", [True, False])
@@ -261,9 +267,12 @@ async def test_delete_waits_for_the_in_flight_sweep_cancel(
     try:
         await _publish(grig, _suspended())
         await until(lambda: grig.broker.calls == ["bk-ord-1"])
+        waiting = _spy_wait(grig.manager._cancelling_order_ids["ord-1"])
         deleting = asyncio.ensure_future(grig.manager.delete_bot(BOT))
-        await until(lambda: deleting.done() or _in_delete_cancel(grig))
+        await until(lambda: deleting.done() or waiting != [])
         assert not deleting.done()
+        assert grig.sup().state.step is DeleteStep.CANCEL_ORDERS
+        assert grig.clock.live(STEP_DEADLINE_SECONDS) == 1
         assert grig.treasury.get_budget(BOT) is not None
         assert await grig.status("ord-1") == "open"
         assert BOT in grig.manager._bots
@@ -339,7 +348,7 @@ async def test_outcome_lookup_failure_counts_failed_and_releases_the_mark(
 
     monkeypatch.setattr(grig.tracker, "get", failing)
     await _publish(grig, _suspended())
-    await until(lambda: grig.sweeps() != [])
+    await until(lambda: grig.sweeps() != [] or grig.notes(FAILURE_TITLE) != [])
     assert thrown == ["ord-1"]
     assert OUTCOME_LOOKUP_LOG in caplog.messages
     [sweep] = grig.sweeps()
@@ -447,7 +456,14 @@ async def test_resent_unpersisted_suspension_sweeps_again(
     assert await agrig.status("ord-1") == "open"
     agrig.broker.results["bk-ord-1"] = True
     await _halt(agrig, how)
-    await until(lambda: len(agrig.sweeps()) == 2)
+    manager = agrig.manager
+    await until(
+        lambda: (
+            len(agrig.sweeps()) == 2
+            or (manager._settling == set() and manager._suspension_cleanups == {})
+        )
+    )
+    assert len(agrig.sweeps()) == 2
     assert agrig.broker.completed.count("bk-ord-1") == 2
     assert await agrig.status("ord-1") == "cancelled"
     reasons = {e.reason for e in agrig.of(OrderCancelEvent)}
