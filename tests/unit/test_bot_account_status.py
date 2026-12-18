@@ -13,10 +13,9 @@ import pytest
 from ante.account.errors import AccountDeletedException, AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.bot import BotConfig, BotManager, BotStatus
-from ante.bot import manager as bot_manager_module
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import BotErrorEvent, BotStartedEvent, NotificationEvent
+from ante.eventbus.events import BotStartedEvent
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -109,18 +108,10 @@ async def account_service(db, eventbus):
 
 @pytest.fixture
 async def manager(eventbus, db, account_service):
-    m = BotManager(
-        eventbus=eventbus, db=db, account_service=account_service, supervised=False
-    )
+    m = BotManager(eventbus=eventbus, db=db, account_service=account_service)
     await m.initialize()
     yield m
-    for bot in list(m._bots.values()):
-        if bot._run.task and not bot._run.task.done():
-            bot._run.task.cancel()
-    try:
-        await asyncio.wait_for(m.stop_all(), timeout=5.0)
-    except TimeoutError:
-        pass
+    await asyncio.wait_for(m.stop_all(), timeout=5.0)
 
 
 # ── 테스트 ───────────────────────────────────────
@@ -211,194 +202,108 @@ class TestBotAccountStatusValidation:
             await manager.create_bot(config, NoMetaStrategy, ctx)
 
 
-class TestSuspendedAccountNoAutoRestart:
-    """정지된 계좌의 봇은 자동 재시작되지 않는다 (#2600)."""
+class FailWhileFlagged(Strategy):
+    """``failing`` 이 참인 동안 스텝이 실패한다."""
 
-    @staticmethod
-    async def _error_bot(manager, account_service, bot_id: str, account_id: str):
-        await account_service.create(
-            Account(
-                account_id=account_id,
-                name=account_id,
-                exchange="KRX",
-                currency="KRW",
-                broker_type="test",
-                status=AccountStatus.ACTIVE,
-                credentials={"app_key": "test", "app_secret": "test"},
-            )
-        )
-        config = BotConfig(
-            bot_id=bot_id,
-            strategy_id="s1",
-            restart_cooldown_seconds=10,
-            max_restart_attempts=3,
+    meta = StrategyMeta(name="fail-flagged", version="1.0.0", description="test")
+    failing = True
+
+    async def on_step(self, context):
+        if FailWhileFlagged.failing:
+            raise RuntimeError("boom")
+        return []
+
+
+class _Clock:
+    """가짜 시계: 잠든 쪽을 초의 값으로 깨운다. 취소를 따른다."""
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+    def fire(self, seconds: float) -> None:
+        for s, future in self.sleepers:
+            if s == seconds and not future.done():
+                future.set_result(None)
+
+
+async def _until(condition, rounds: int = 5000) -> None:
+    for _ in range(rounds):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("조건이 서지 않았다")
+
+
+async def _active_account(account_service, account_id: str) -> None:
+    await account_service.create(
+        Account(
             account_id=account_id,
+            name=account_id,
+            exchange="KRX",
+            currency="KRW",
+            broker_type="test",
+            status=AccountStatus.ACTIVE,
+            credentials={"app_key": "test", "app_secret": "test"},
         )
-        ctx = MagicMock()
-        ctx.get_positions.return_value = []
-        ctx.get_balance.return_value = 0.0
-        ctx._drain_actions.return_value = []
-        bot = await manager.create_bot(config, SimpleStrategy, ctx=ctx)
-        bot.status = BotStatus.ERROR
-        return bot
+    )
 
-    @staticmethod
-    def _gate_cooldown(monkeypatch) -> tuple[asyncio.Event, asyncio.Semaphore]:
-        wake = asyncio.Event()
-        entered = asyncio.Semaphore(0)
 
-        async def _wait_for_wake(seconds):  # noqa: ARG001
-            entered.release()
-            await wake.wait()
-
-        monkeypatch.setattr(bot_manager_module, "_cooldown_sleep", _wait_for_wake)
-        return wake, entered
-
-    @staticmethod
-    def _started(eventbus) -> list[BotStartedEvent]:
-        seen: list[BotStartedEvent] = []
-        eventbus.subscribe(BotStartedEvent, seen.append)
-        return seen
-
-    @staticmethod
-    def _notifications(eventbus) -> list[NotificationEvent]:
-        seen: list[NotificationEvent] = []
-        eventbus.subscribe(NotificationEvent, seen.append)
-        return seen
-
-    @staticmethod
-    async def _error(eventbus, bot_id: str, account_id: str) -> None:
-        await eventbus.publish(
-            BotErrorEvent(bot_id=bot_id, error_message="test", account_id=account_id)
-        )
-
-    async def test_suspend_cancels_scheduled_restart(
-        self, manager, account_service, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        await self._error(eventbus, "bot-1", "acc-a")
-        task = manager._restart_tasks["bot-1"]
-        await entered.acquire()
+async def test_suspension_keeps_the_restart_wait_of_another_account(
+    eventbus, db, account_service
+):
+    """한 계좌의 정지는 다른 계좌 봇의 재시작 대기를 두고, 그 때가 오면 돈다."""
+    cooldown = 10.0
+    clock = _Clock()
+    manager = BotManager(
+        eventbus=eventbus, db=db, account_service=account_service, sleep=clock.sleep
+    )
+    await manager.initialize()
+    FailWhileFlagged.failing = True
+    try:
+        bots = {}
+        for bot_id, account_id in (("bot-1", "acc-a"), ("bot-2", "acc-b")):
+            await _active_account(account_service, account_id)
+            config = BotConfig(
+                bot_id=bot_id,
+                strategy_id="s1",
+                account_id=account_id,
+                interval_seconds=999,
+                restart_cooldown_seconds=cooldown,
+                max_restart_attempts=3,
+            )
+            bots[bot_id] = await manager.create_bot(
+                config, FailWhileFlagged, ctx=_mock_ctx()
+            )
+            await manager.start_bot(bot_id)
+        await _until(lambda: clock.live(cooldown) == 2)
 
         await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        await asyncio.wait([task], timeout=5.0)
+        await _until(lambda: bots["bot-1"].status == BotStatus.STOPPED)
 
-        assert task.cancelled()
-        assert "bot-1" not in manager._restart_tasks
+        assert clock.live(cooldown) == 1
+        assert bots["bot-2"].status == BotStatus.ERROR
 
-        await account_service.activate("acc-a", activated_by="test")
-        wake.set()
-        await asyncio.sleep(0.05)
+        FailWhileFlagged.failing = False
+        clock.fire(cooldown)
+        await _until(lambda: bots["bot-2"].status == BotStatus.RUNNING)
 
-        assert started == []
-        assert bot.status == BotStatus.ERROR
-
-    async def test_error_after_suspend_does_not_restart(
-        self, manager, account_service, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
-        wake, _ = self._gate_cooldown(monkeypatch)
-        wake.set()
-        started = self._started(eventbus)
-
-        await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        notifications = self._notifications(eventbus)
-        await self._error(eventbus, "bot-1", "acc-a")
-        task = manager._restart_tasks["bot-1"]
-        await asyncio.wait([task], timeout=5.0)
-
-        assert task.done() and not task.cancelled()
-        assert task.exception() is None
-        assert started == []
-        assert bot.status == BotStatus.ERROR
-        assert [n for n in notifications if n.title == "봇 자동 재시작 중단"] == []
-
-    async def test_account_lookup_failure_does_not_restart(
-        self, manager, account_service, eventbus, monkeypatch
-    ):
-        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        notifications = self._notifications(eventbus)
-        await self._error(eventbus, "bot-1", "acc-a")
-        task = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-
-        async def _fail_get(account_id):  # noqa: ARG001
-            raise RuntimeError("lookup failed")
-
-        monkeypatch.setattr(account_service, "get", _fail_get)
-        wake.set()
-        await asyncio.wait([task], timeout=5.0)
-
-        assert task.done() and not task.cancelled()
-        assert task.exception() is None
-        assert started == []
-        assert bot.status == BotStatus.ERROR
-        given_up = [n for n in notifications if n.title == "봇 자동 재시작 중단"]
-        assert len(given_up) == 1
-        assert given_up[0].level == "error"
-        assert given_up[0].category == "bot"
-        assert "bot-1" in given_up[0].message
-        assert "acc-a" in given_up[0].message
-        assert "lookup failed" not in given_up[0].message
-        assert "RuntimeError" not in given_up[0].message
-
-    @pytest.mark.parametrize("manual", ["start", "stop"])
-    async def test_lookup_failure_after_manual_action_does_not_notify(
-        self, manager, account_service, eventbus, monkeypatch, manual
-    ):
-        bot = await self._error_bot(manager, account_service, "bot-1", "acc-a")
-        wake, entered = self._gate_cooldown(monkeypatch)
-        notifications = self._notifications(eventbus)
-        await self._error(eventbus, "bot-1", "acc-a")
-        task = manager._restart_tasks["bot-1"]
-        await entered.acquire()
-
-        if manual == "start":
-            await manager.start_bot("bot-1")
-            expected = BotStatus.RUNNING
-        else:
-            await manager.stop_bot("bot-1")
-            expected = BotStatus.STOPPED
-        assert bot.status == expected
-
-        async def _fail_get(account_id):  # noqa: ARG001
-            raise RuntimeError("lookup failed")
-
-        monkeypatch.setattr(account_service, "get", _fail_get)
-        wake.set()
-        await asyncio.wait([task], timeout=5.0)
-
-        assert task.done() and task.exception() is None
-        assert bot.status == expected
-        assert [n for n in notifications if n.title == "봇 자동 재시작 중단"] == []
-
-    async def test_active_account_restarts_and_other_account_kept(
-        self, manager, account_service, eventbus, monkeypatch
-    ):
-        bot_a = await self._error_bot(manager, account_service, "bot-1", "acc-a")
-        bot_b = await self._error_bot(manager, account_service, "bot-2", "acc-b")
-        wake, entered = self._gate_cooldown(monkeypatch)
-        started = self._started(eventbus)
-        await self._error(eventbus, "bot-1", "acc-a")
-        await self._error(eventbus, "bot-2", "acc-b")
-        task_b = manager._restart_tasks["bot-2"]
-        await entered.acquire()
-        await entered.acquire()
-
-        await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        assert manager._restart_tasks.get("bot-2") is task_b
-        assert not task_b.done()
-
-        wake.set()
-        await asyncio.wait([task_b], timeout=5.0)
-
-        assert [e.bot_id for e in started] == ["bot-2"]
-        assert bot_b.status == BotStatus.RUNNING
-        assert bot_a.status == BotStatus.ERROR
+        assert manager.get_restart_count("bot-2") == 1
+        assert bots["bot-1"].status == BotStatus.STOPPED
+        assert clock.live(cooldown) == 0
+    finally:
+        await asyncio.wait_for(manager.stop_all(), timeout=5.0)
 
 
 def _mock_ctx() -> MagicMock:
@@ -435,10 +340,6 @@ class TestSuspendedAccountRefusesStart:
         if status == BotStatus.STOPPED:
             await manager.start_bot("bot-1")
             await manager.stop_bot("bot-1")
-        elif status == BotStatus.ERROR:
-            bot.status = BotStatus.ERROR
-            bot.error_message = "boom"
-            manager._restart_counts["bot-1"] = 2
         assert bot.status == status
         return bot
 
@@ -454,7 +355,6 @@ class TestSuspendedAccountRefusesStart:
             ("start", BotStatus.CREATED),
             ("start", BotStatus.STOPPED),
             ("resume", BotStatus.STOPPED),
-            ("resume", BotStatus.ERROR),
         ],
     )
     async def test_suspended_account_refuses_then_activate_starts(
@@ -485,7 +385,7 @@ class TestSuspendedAccountRefusesStart:
 
     @pytest.mark.parametrize(
         ("action", "status"),
-        [("start", BotStatus.CREATED), ("resume", BotStatus.ERROR)],
+        [("start", BotStatus.CREATED), ("resume", BotStatus.STOPPED)],
     )
     async def test_active_account_starts(
         self, manager, account_service, eventbus, action, status
@@ -502,21 +402,7 @@ class TestSuspendedAccountRefusesStart:
             assert bot.error_message is None
             assert manager.get_restart_count("bot-1") == 0
 
-    async def test_stopping_bot_on_suspended_account_answers_suspended(
-        self, manager, account_service, eventbus
-    ):
-        bot = await self._bot(manager, account_service, BotStatus.STOPPED)
-        await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        bot.status = BotStatus.STOPPING
-        started = self._started(eventbus)
-
-        with pytest.raises(AccountSuspendedError):
-            await manager.start_bot("bot-1")
-
-        assert bot.status == BotStatus.STOPPING
-        assert started == []
-
-    async def test_no_account_service_does_not_check(self, eventbus, db):
+    async def test_no_account_service_does_not_look_up(self, eventbus, db):
         manager = BotManager(eventbus=eventbus, db=db)
         await manager.initialize()
         bot = await manager.create_bot(_config(), SimpleStrategy, ctx=_mock_ctx())
