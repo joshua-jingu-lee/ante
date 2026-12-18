@@ -14,7 +14,7 @@
 - `currency`: 계좌의 통화 단위. Account에서 주입된다.
 - `buy_commission_rate`: 매수 수수료율. `filled_value × buy_commission_rate`로 계산된다.
 - `sell_commission_rate`: 매도 수수료율. `filled_value × sell_commission_rate`로 계산된다.
-- `bot_status_checker`: 봇의 현재 상태를 조회하는 콜백. 주입 시 `deallocate()` 호출 전 봇이 정지 상태인지 검증하여, 실행 중인 봇의 예산을 회수하는 실수를 방지한다. 별도로 `set_bot_status_checker()` 메서드로도 주입 가능.
+- `bot_status_checker`: 봇의 현재 상태를 조회하는 콜백. 주입 시 `allocate()`·`deallocate()` 호출 전 봇이 정지 상태인지 검증하여, 실행 중인 봇의 예산을 바꾸는 실수를 방지한다. 삭제 중이거나 삭제가 멈춘 봇도 `TREASURY_BOT_NOT_STOPPED`로 거부하고, 그 문구는 다시 삭제하라고 안내한다. 별도로 `set_bot_status_checker()` 메서드로도 주입 가능.
 
 ### 퍼블릭 메서드
 

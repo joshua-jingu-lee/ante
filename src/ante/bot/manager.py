@@ -1214,6 +1214,11 @@ class BotManager:
         """봇 조회. 없으면 None."""
         return self._bots.get(bot_id)
 
+    def is_bot_deleting(self, bot_id: str) -> bool:
+        """목록에 있는 봇이 삭제 중이거나 삭제가 멈춘 상태인지 돌려준다."""
+        bot = self._bots.get(bot_id)
+        return bot is not None and not self._is_registered(bot)
+
     def _get_bot(self, bot_id: str) -> Bot:
         """봇 조회. 없으면 예외."""
         bot = self._bots.get(bot_id)

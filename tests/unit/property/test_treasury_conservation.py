@@ -28,8 +28,9 @@ import itertools
 import math
 import shutil
 import tempfile
-from collections.abc import Awaitable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
+from functools import partial
 from inspect import isawaitable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -56,6 +57,8 @@ from ante.eventbus.events import (
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury.exceptions import DuplicateReservationError, TreasuryError
 from ante.treasury.treasury import Treasury
+from tests.unit.test_bot_manager_supervised import until
+from tests.unit.test_treasury_budget_serial import HeldTransaction, settled
 
 T = TypeVar("T")
 
@@ -64,6 +67,13 @@ BOTS = ("bot-a", "bot-b", "bot-c")
 BUY_RATE = 0.00015
 SELL_RATE = 0.00195
 FIELDS = ("allocated", "available", "reserved", "spent", "returned")
+ENDINGS = (
+    "stop",
+    "delete",
+    "delete_fails_then_again",
+    "delete_twice",
+    "delete_and_allocate",
+)
 
 # 금액은 원 단위 정수다. 작은 값으로 줄어드는(shrink) 정수를 그대로 쓰면 배분이
 # 몇 원에 머물러 예약이 늘 거부된다. 그래서 계좌·예산 금액은 10만 원 단위로 만든다.
@@ -104,6 +114,10 @@ class RecordingEventBus(EventBus):
 
         recording.__qualname__ = handler.__qualname__
         super().subscribe(event_type, recording, priority)
+
+
+class _ReleaseDownError(Exception):
+    """환수의 트랜잭션 안에서 낸 가짜 저장소 오류."""
 
 
 @dataclass
@@ -227,8 +241,8 @@ class TreasuryMachine(RuleBasedStateMachine):
         if self._domain(self.treasury.update_budget(bot, float(goal))) and goal > 0:
             self.funded.add(bot)
 
-    @rule(bot=st.sampled_from(BOTS), delete=st.booleans())
-    def bot_stopped_or_deleted(self, bot: str, delete: bool) -> None:
+    @rule(bot=st.sampled_from(BOTS), how=st.sampled_from(ENDINGS), amount=amounts)
+    def bot_stopped_or_deleted(self, bot: str, how: str, amount: int) -> None:
         """봇 정지(``reclaim_bot_reservations``) 또는 봇 삭제(``release_budget``).
 
         한 규칙으로 묶는 이유: hypothesis는 인자가 적은 규칙을 앞에 두고 앞의 규칙을
@@ -237,11 +251,28 @@ class TreasuryMachine(RuleBasedStateMachine):
         정지는 추적기에서 열린 주문의 예약을 남기고 미추적 주문의 예약만 회수한다
         (#3048). 그래서 정지 뒤에도 추적 주문의 체결·취소·실패가 이어진다. 삭제는
         그 봇의 주문을 모두 닫는다.
+
+        삭제의 갈래(#3673): 환수가 한 번 실패한 뒤 다시 환수, 같은 봇의 환수 둘이나
+        환수와 할당이 겹침(첫 트랜잭션을 관문으로 붙잡고 둘째를 띄운다).
         """
-        if delete:
-            self._run(self.treasury.release_budget(bot))
+        if how == "delete_fails_then_again":
+            self._failed_release(bot)
+        if how == "delete_twice":
+            self._run(self._overlapped(bot, self.treasury.release_budget))
+        allocated = False
+        if how == "delete_and_allocate":
+            allocated = self._run(
+                self._overlapped(
+                    bot, partial(self.treasury.allocate, amount=float(amount))
+                )
+            )
+        if how != "stop":
+            if how in ("delete", "delete_fails_then_again"):
+                self._run(self.treasury.release_budget(bot))
             self.funded.discard(bot)
             self._close_bot_orders(bot)
+            if allocated:
+                self.funded.add(bot)
             return
         table = self.treasury.get_reservations(bot)
         kept = {
@@ -256,6 +287,64 @@ class TreasuryMachine(RuleBasedStateMachine):
         )
         assert set(after) <= set(kept), f"정지가 남긴 예약 {after} != 열린 주문 {kept}"
         self._close_bot_orders(bot, untracked_only=True)
+
+    def _failed_release(self, bot: str) -> None:
+        """첫 ``DELETE FROM bot_budgets`` 가 예외를 내는 환수: 바뀌는 것이 없다."""
+        before = (
+            self._budget_values(),
+            self.treasury.unallocated,
+            self._reservation_table(),
+        )
+        execute = self._db.execute
+
+        async def failing(sql: str, params: Any = ()) -> Any:
+            if sql.startswith("DELETE FROM bot_budgets"):
+                del self._db.execute
+                raise _ReleaseDownError(sql)
+            return await execute(sql, params)
+
+        self._db.execute = failing  # type: ignore[method-assign]
+        try:
+            self._run(self.treasury.release_budget(bot))
+        except _ReleaseDownError:
+            pass
+        finally:
+            if "execute" in vars(self._db):
+                del self._db.execute
+        after = (
+            self._budget_values(),
+            self.treasury.unallocated,
+            self._reservation_table(),
+        )
+        assert after == before, "환수의 실패가 예산이나 미할당이나 예약을 바꿨다"
+
+    async def _overlapped(
+        self, bot: str, second: Callable[[str], Awaitable[Any]]
+    ) -> bool:
+        """환수의 첫 트랜잭션을 붙잡고 같은 봇의 둘째 호출을 띄운다. 둘째의 성공."""
+        held = HeldTransaction(self._db)
+        tasks: list[asyncio.Task[Any]] = []
+        try:
+            tasks.append(asyncio.ensure_future(self.treasury.release_budget(bot)))
+            await until(lambda: held.entered.is_set() or tasks[0].done())
+            if not held.entered.is_set():
+                held.gate.set()
+            tasks.append(asyncio.ensure_future(second(bot)))
+            await settled(tasks[1])
+            held.gate.set()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            held.restore()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(
+                result, TreasuryError
+            ):
+                raise result
+        return not isinstance(results[1], BaseException)
 
     # ── 주문 ────────────────────────────────────────────────────────
 
