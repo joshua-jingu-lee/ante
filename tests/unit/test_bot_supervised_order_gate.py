@@ -279,3 +279,22 @@ async def test_loop_exception_after_a_halt_is_only_logged(
     assert rig.of(BotStepCompletedEvent) == []
     assert rig.of(BotErrorEvent) == []
     assert any(r.getMessage().startswith("루프 예외 무시") for r in caplog.records)
+
+
+async def test_halt_while_sending_actions_sends_no_success(rig: Rig) -> None:
+    fired: list[bool] = []
+
+    async def rule(event: OrderCancelEvent) -> None:
+        if event.bot_id != BOT or fired:
+            return
+        fired.append(True)
+        await _halt(rig, "stop")
+
+    rig.bus.subscribe(OrderCancelEvent, rule)
+    Stepper.actions = True
+    bot = await rig.create(Stepper)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: _ended(bot))
+    assert fired == [True]
+    assert "ord-x" in [e.order_id for e in rig.of(OrderCancelEvent)]
+    assert [e.result for e in rig.of(BotStepCompletedEvent)] == []

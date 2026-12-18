@@ -576,6 +576,8 @@ class Bot:
         if not self._supervised_open(run):
             return False
         await self._publish_actions(self._ctx._drain_actions())
+        if not self._supervised_open(run):
+            return False
         await self._step_event("success", f"signals={len(signals)}", len(signals), took)
         return self._supervised_open(run)
 

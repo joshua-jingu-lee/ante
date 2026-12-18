@@ -58,6 +58,7 @@ from ante.eventbus.events import (
     BotErrorEvent,
     BotRestartExhaustedEvent,
     BotStartedEvent,
+    BotStepCompletedEvent,
     BotStoppedEvent,
     NotificationEvent,
     OrderFilledEvent,
@@ -821,6 +822,33 @@ async def test_run_orders_check_the_blocking_count(rig: Rig, blocked: bool) -> N
     signals = [Signal(symbol="005930", side="buy", quantity=1.0)]
     await rig.bot._publish_signals(signals, run=rig.bot._run)
     assert len(rig.of(OrderRequestEvent)) == (0 if blocked else 1)
+
+
+class Hang(Idle):
+    """스텝에 들어서면 막힘을 켜고 시간 초과로 끝난다."""
+
+    blocked = False
+
+    async def on_step(self, context):
+        Hang.blocked = True
+        raise TimeoutError
+
+
+async def test_timeout_while_blocked_is_not_counted(rig: Rig) -> None:
+    rig.build(Hang, blocked=False)
+    rig.bot.strategy = Hang(ctx=rig.bot._ctx)
+    Hang.blocked = False
+    rig.bot._blocked = lambda: Hang.blocked
+    steps: list[BotStepCompletedEvent] = []
+
+    async def record(event: BotStepCompletedEvent) -> None:
+        steps.append(event)
+
+    rig.bus.subscribe(BotStepCompletedEvent, record)
+    run = rig.bot._run
+    assert await rig.bot._supervised_step(run, []) is False
+    assert run.consecutive_failures == 0
+    assert steps == []
 
 
 async def test_restart_run_end_is_reported_with_its_kind(rig: Rig) -> None:
