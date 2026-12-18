@@ -396,7 +396,7 @@ class BotEffects:
     async def _step(
         self, step: Step, effects: tuple[StepEffect, ...], run: int
     ) -> tuple[Outcome, Tally]:
-        """단계의 효과들을 차례로 실행하고 (결과, 집계)를 낸다."""
+        """단계의 효과들을 차례로 실행한다(멈춤 단계는 첫 실패까지). (결과, 집계)."""
         tally, failed = Tally(), False
         for effect in effects:
             try:
