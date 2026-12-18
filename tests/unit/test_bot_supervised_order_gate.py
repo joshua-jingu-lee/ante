@@ -72,15 +72,17 @@ class Feeder(Idle):
 
 
 class Thrower(Idle):
-    bus: Any = None
+    rig: Any = None
+    action = "stop"
 
     async def on_step(self, context):
         Calls.steps += 1
         if Calls.steps > 1:
             return await super().on_step(context)
-        await Thrower.bus.publish(
-            BotStopEvent(account_id=ACCT, bot_id=BOT, reason="rule")
-        )
+        try:
+            await _halt(Thrower.rig, Thrower.action)
+        except asyncio.CancelledError:
+            pass
         raise RuntimeError("boom")
 
 
@@ -149,7 +151,8 @@ def _clear() -> None:
     Stepper.reasons = []
     Stepper.actions = False
     Feeder.reasons = []
-    Thrower.bus = None
+    Thrower.rig = None
+    Thrower.action = "stop"
 
 
 @pytest.fixture
@@ -273,15 +276,19 @@ async def test_halted_step_sends_no_actions_and_no_success(
     assert f"봇 정지 — 대기 액션 2건 버림: {BOT}" in messages
 
 
+@pytest.mark.parametrize("action", ["stop", "delete"])
 async def test_loop_exception_after_a_halt_is_only_logged(
-    rig: Rig, caplog: pytest.LogCaptureFixture
+    rig: Rig, action: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.WARNING, logger="ante.bot.bot")
-    Thrower.bus = rig.bus
+    Thrower.rig = rig
+    Thrower.action = action
     bot = await rig.create(Thrower)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
-    await until(lambda: _ended(bot))
-    assert bot.status is BotStatus.STOPPED
+    await until(lambda: _ended(bot, action))
+    assert bot.status is _final(action)
+    assert bot.error_message is None
+    assert rig.manager.get_restart_count(BOT) == 0
     assert rig.of(BotStepCompletedEvent) == []
     assert rig.of(BotErrorEvent) == []
     assert any(r.getMessage().startswith("루프 예외 무시") for r in caplog.records)
