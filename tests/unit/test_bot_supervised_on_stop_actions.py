@@ -9,11 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from ante.bot import BotStatus
-from ante.bot.lifecycle import Stage
+from ante.bot import Bot, BotStatus
+from ante.bot.lifecycle import RunEnded, Stage
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
+    BotErrorEvent,
     BotStepCompletedEvent,
     OrderCancelEvent,
     OrderModifyEvent,
@@ -21,9 +22,11 @@ from ante.eventbus.events import (
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
+    CLOSED_TITLE,
     COOLDOWN,
     Calls,
     Idle,
+    Raiser,
     Rig,
     until,
 )
@@ -255,7 +258,7 @@ async def test_halting_in_restart_wait_sends_nothing(
     assert _sent(rig) == [] and _modified(rig) == []
 
 
-async def test_begin_run_discard_keeps_the_actions_before_on_stop(
+async def test_on_start_failure_keeps_the_actions_before_on_stop(
     rig: Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
     Flags.start_fails_once = True
@@ -263,8 +266,9 @@ async def test_begin_run_discard_keeps_the_actions_before_on_stop(
     await rig.create(StartFailsOnce)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await until(lambda: rig.clock.live(COOLDOWN) == 1)
-    assert Calls.stops == 0
+    assert Calls.stops == 1
     assert _pending(rig) == ["ord-before"]
+    assert _logs(caplog, ON_STOP_DROP) == [f"{ON_STOP_DROP} 2건 버림: {BOT}"]
     rig.clock.fire(COOLDOWN)
     await until(lambda: "success" in _results(rig))
     assert Calls.stops == 1
@@ -276,15 +280,116 @@ async def test_begin_run_discard_keeps_the_actions_before_on_stop(
 async def test_rebind_discard_keeps_the_actions_before_on_stop(
     rig: Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
-    Flags.start_fails_once = True
     caplog.set_level(logging.WARNING, logger="ante.bot")
-    bot = await rig.create(StartFailsOnce, auto_restart=False)
-    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
-    await until(lambda: rig.sup().state.stage is Stage.IDLE)
-    assert Calls.stops == 0 and bot.strategy is not None
+    bot = await rig.create(OnStopActs, auto_restart=False)
+    bot.strategy = OnStopActs(ctx=bot._ctx)
+    assert Calls.stops == 0 and not bot._strategy_stopped
     bot._ctx.cancel_order("ord-kept", "교체 전의 취소")
     bot.rebind_strategy("s-other", Idle)
     assert Calls.stops == 1 and bot.strategy is None
     assert _pending(rig) == ["ord-kept"]
     assert _logs(caplog, ON_STOP_DROP) == [f"{ON_STOP_DROP} 2건 버림: {BOT}"]
     assert _sent(rig) == [] and _modified(rig) == []
+
+
+class StartFails(Idle):
+    """``on_start`` 가 늘 실패한다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        raise RuntimeError("start boom")
+
+
+class FailThenStartFails(Idle):
+    """첫 실행은 스텝에서 실패하고, 다시 시작한 실행은 ``on_start`` 에서 실패한다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        if Calls.starts > 1:
+            raise RuntimeError("start boom")
+
+    async def on_step(self, context):
+        raise RuntimeError("boom")
+
+
+async def _failed_on_start(rig: Rig, where: str) -> Bot:
+    bot = await rig.create(StartFails, auto_restart=where == "wait")
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    if where == "wait":
+        await until(lambda: rig.clock.live(COOLDOWN) == 1)
+        assert rig.sup().state.stage is Stage.RESTART_WAIT
+    else:
+        await until(
+            lambda: rig.of(BotErrorEvent) != [] and rig.sup().state.stage is Stage.IDLE
+        )
+    assert Calls.starts == 1
+    return bot
+
+
+_END_PATHS = [
+    ("idle", "delete"),
+    ("idle", "shutdown"),
+    ("wait", "stop"),
+    ("wait", "suspend"),
+    ("wait", "delete"),
+]
+
+
+@pytest.mark.parametrize(
+    ("where", "how"), _END_PATHS, ids=[f"{w}_{h}" for w, h in _END_PATHS]
+)
+async def test_failed_on_start_instance_gets_on_stop_once_on_every_end_path(
+    rig: Rig, where: str, how: str
+) -> None:
+    await _failed_on_start(rig, where)
+    await _halt(rig, how)
+    if how == "delete":
+        assert rig.manager.get_bot(BOT) is None
+    assert Calls.starts == 1
+    assert Calls.stops == 1
+
+
+async def test_failed_on_start_instance_is_not_stopped_again_by_rebind(
+    rig: Rig,
+) -> None:
+    bot = await _failed_on_start(rig, "idle")
+    failed = bot.strategy
+    assert failed is not None
+    bot.rebind_strategy("s-other", Idle)
+    assert bot.strategy is None
+    assert Calls.stops == 1
+
+
+async def test_failed_on_start_instance_is_not_stopped_again_by_the_next_start(
+    rig: Rig,
+) -> None:
+    Flags.start_fails_once = True
+    bot = await rig.create(StartFailsOnce, auto_restart=False)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(
+        lambda: rig.of(BotErrorEvent) != [] and rig.sup().state.stage is Stage.IDLE
+    )
+    failed = bot.strategy
+    await rig.start()
+    assert bot.strategy is not failed
+    assert Calls.starts == 2
+    assert Calls.stops == 1
+
+
+async def test_fail_closed_after_a_failed_on_start_does_not_stop_it_again(
+    rig: Rig,
+) -> None:
+    bot = await rig.create(FailThenStartFails)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1)
+    assert Calls.stops == 1
+    raiser = Raiser(bot)
+    raiser.raise_on = lambda e: isinstance(e, RunEnded) and e.run == 2
+    rig.sup()._transition = raiser
+    rig.clock.fire(COOLDOWN)
+    executor = rig.manager._executors[BOT]
+    await until(
+        lambda: rig.notes(CLOSED_TITLE) != [] and executor.orphans == frozenset()
+    )
+    assert Calls.starts == 2
+    assert Calls.stops == 2
