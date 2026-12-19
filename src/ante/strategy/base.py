@@ -211,7 +211,7 @@ class Strategy(ABC):
         """봇 시작 시 1회 호출."""
 
     def on_stop(self) -> None:
-        """봇 중지 시, 또는 정지 없이 버려질 때 인스턴스마다 많아야 1회 호출."""
+        """실행의 끝(정지, 실패, 시작의 실패)이나 버릴 때 인스턴스마다 많아야 1회."""
 
     @abstractmethod
     async def on_step(self, context: dict[str, Any]) -> list[Signal]:
