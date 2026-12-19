@@ -210,11 +210,22 @@ async def _failure_handled(rig: Rig, auto_restart: bool) -> None:
         await until(lambda: rig.sup().state.stage is Stage.IDLE)
 
 
-async def _signal_waits_through_failure(rig: Rig, bot: Bot) -> None:
+async def _signal_waits_through_failure(
+    rig: Rig, bot: Bot, waits_in_report: bool = False
+) -> list[bool]:
     await rig.start()
     assert Probe.entered is not None and Probe.hold is not None
     await asyncio.wait_for(Probe.entered.wait(), 10)
     publisher = asyncio.ensure_future(rig.bus.publish(_signal("sig")))
+    waited: list[bool] = []
+
+    async def wait_in_report(event: BotStepCompletedEvent) -> None:
+        if event.result == "error" and not waited:
+            waited.append(True)
+            await asyncio.wait_for(asyncio.shield(publisher), 10)
+
+    if waits_in_report:
+        rig.bus.subscribe(BotStepCompletedEvent, wait_in_report, priority=1000)
     try:
         await until(lambda: bot._signal_lock._waiters)
         Probe.hold.set()
@@ -222,6 +233,7 @@ async def _signal_waits_through_failure(rig: Rig, bot: Bot) -> None:
     finally:
         Probe.hold.set()
         await asyncio.wait_for(publisher, 10)
+    return waited
 
 
 def _hold_first_step(mode: str) -> None:
@@ -242,6 +254,20 @@ async def test_waiting_signal_is_dropped_after_a_loop_exception(
     assert bot.status is (BotStatus.ERROR if auto_restart else BotStatus.STOPPED)
     assert Probe.data_calls == []
     assert _orders(rig, "sig") == []
+
+
+async def test_signal_woken_while_a_loop_exception_is_reported_is_dropped(
+    rig: Rig,
+) -> None:
+    """실패를 알리는 동안 잠금을 얻은 시그널도 처리되지 않는다."""
+    _hold_first_step("raise")
+    bot = await _create(rig, auto_restart=False)
+    waited = await _signal_waits_through_failure(rig, bot, waits_in_report=True)
+    await _failure_handled(rig, False)
+    assert waited == [True]
+    assert Probe.data_calls == []
+    assert _orders(rig, "sig") == []
+    assert [e.result for e in rig.of(BotStepCompletedEvent)] == ["error"]
 
 
 @pytest.mark.parametrize("auto_restart", [True, False])
