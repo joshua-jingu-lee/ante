@@ -537,9 +537,10 @@ async def test_step_failure_is_counted_and_notified_once(rig: Rig) -> None:
     rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert reply is not None and reply.ok
-    assert reply.tally == Tally(failed=1)
+    assert reply.tally == Tally(steps_failed=1)
     (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
     assert note.level == "warning"
+    assert "미체결 주문 취소: 0건 (실패 1건, 조회 실패 0건, 미완 0건)" in note.message
 
 
 async def test_open_order_lookup_failure_counts(rig: Rig) -> None:
