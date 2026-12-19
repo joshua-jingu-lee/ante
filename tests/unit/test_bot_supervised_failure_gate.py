@@ -433,3 +433,25 @@ async def test_refused_resume_does_not_hand_signals_to_the_old_instance(
         bare.begin_run(2)
     await asyncio.wait_for(bare.on_external_signal(_signal("sig")), 5)
     assert Probe.data_calls == []
+
+
+async def test_signal_while_a_restart_publishes_started_is_sent(rig: Rig) -> None:
+    """정지 뒤 다시 시작의 시작 이벤트를 내는 동안 온 시그널은 주문 요청이 된다."""
+    bot = await _create(rig)
+    await rig.start()
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    await until(lambda: bot.status is BotStatus.STOPPED, 5)
+    sent: list[bool] = []
+
+    async def signal_while_starting(event: BotStartedEvent) -> None:
+        if event.bot_id != BOT or sent:
+            return
+        await asyncio.wait_for(rig.bus.publish(_signal("sig")), 5)
+        sent.append(True)
+
+    rig.bus.subscribe(BotStartedEvent, signal_while_starting, priority=1000)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: sent == [True], 5)
+    assert bot._run.number == 2
+    assert Probe.data_calls == ["sig"]
+    assert [e.reason for e in _orders(rig, "sig")] == ["sig"]

@@ -140,8 +140,7 @@ def ctx():
 def _make_config(**overrides):
     """spec 범위 통과값으로 만든 뒤 인스턴스 attr 를 짧게 swap.
 
-    (`test_bot_timeout_error._make_bot` 와 동일 패턴 — invariant
-    validation 은 통과시키고 실제 timeout/interval 비교만 짧게.)
+    (invariant validation 은 통과시키고 실제 timeout/interval 비교만 짧게.)
     """
     config = BotConfig(
         bot_id="bot1",

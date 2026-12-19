@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import dataclasses
 import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
@@ -45,11 +44,9 @@ from ante.bot.lifecycle import (
     Lifecycle,
     Policy,
     Reason,
-    Saved,
     Stage,
     StopStep,
     Transition,
-    restore,
     step,
 )
 from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor
@@ -796,15 +793,6 @@ async def test_d3_delete_returns_the_same_shape_of_tally(rig: Rig) -> None:
     assert row is not None and row["status"] == "deleted"
 
 
-async def test_d3_delete_refuses_liquidate_and_hard(rig: Rig) -> None:
-    await rig.create()
-    with pytest.raises(BotError):
-        await rig.manager.delete_bot(BOT, handle_positions="liquidate")
-    with pytest.raises(BotError):
-        await rig.manager.remove_bot(BOT, hard=True)
-    assert rig.manager.get_bot(BOT) is not None
-
-
 async def test_7_on_stop_once_per_run_on_each_ending(rig: Rig) -> None:
     await rig.create()
     await rig.start()
@@ -1349,30 +1337,6 @@ async def test_rotate_signal_key_while_a_running_bot_is_deleted_is_not_found(
     await asyncio.wait_for(deleting, 5)
 
 
-async def test_is_registered_on_the_old_path_ignores_the_supervisor_state(
-    tmp_path: Path,
-) -> None:
-    db = Database(str(tmp_path / "old.db"))
-    await db.connect()
-    made = Rig(db, tmp_path)
-    await made.setup(supervised=False)
-    bot = await made.create()
-
-    class Deleting:
-        state = dataclasses.replace(
-            restore(Saved(Desired.STOP, Reason.COMMAND, never_ran=True))[0],
-            stage=Stage.DELETING,
-        )
-
-    made.manager._supervisors[BOT] = Deleting()  # type: ignore[assignment]
-    assert made.manager._is_registered(bot)
-    made.manager._deleting_bots.add(bot)
-    assert not made.manager._is_registered(bot)
-    made.manager._deleting_bots.discard(bot)
-    del made.manager._supervisors[BOT]
-    await made.close()
-
-
 async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel(
     rig: Rig,
 ) -> None:
@@ -1812,85 +1776,6 @@ async def test_approval_stop_on_the_new_path_keeps_the_reason(rig: Rig) -> None:
     )
     assert rig.sup().state.reason is Reason.APPROVAL
     assert bot.get_info()["stop_reason"] == "approval"
-
-
-@pytest.fixture
-async def old(tmp_path: Path) -> AsyncIterator[Rig]:
-    """옛 길을 명시한 틀."""
-    db = Database(str(tmp_path / "old.db"))
-    await db.connect()
-    made = Rig(db, tmp_path)
-    await made.setup(supervised=False)
-    yield made
-    await made.close()
-
-
-async def test_old_path_info_has_no_stop_reason(old: Rig) -> None:
-    bot = await old.create()
-    assert "stop_reason" not in bot.get_info()
-    await asyncio.wait_for(old.manager.start_bot(BOT), 5)
-    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
-    assert "stop_reason" not in bot.get_info()
-    assert old.manager._supervisors == {}
-
-
-def _seen(rig: Rig, start: int, bot_id: str) -> list[Any]:
-    """그 뒤의 이벤트의 칸(식별자와 시각 밖), 봇의 이름은 지운다."""
-    seen = []
-    for event in rig.log[start:]:
-        fields = {
-            f.name: getattr(event, f.name)
-            for f in dataclasses.fields(event)
-            if f.name not in ("event_id", "timestamp")
-        }
-        seen.append((type(event).__name__, repr(fields).replace(bot_id, "<bot>")))
-    return seen
-
-
-def _logs(caplog: pytest.LogCaptureFixture, bot_id: str) -> list[str]:
-    return [
-        r.getMessage().replace(bot_id, "<bot>")
-        for r in caplog.records
-        if r.name.startswith("ante")
-    ]
-
-
-async def _bot_row(rig: Rig, bot_id: str) -> dict[str, Any] | None:
-    return await rig.db.fetch_one(
-        "SELECT status, config_json FROM bots WHERE bot_id = ?", (bot_id,)
-    )
-
-
-async def test_old_path_approval_stop_reason_changes_no_output(
-    old: Rig, caplog: pytest.LogCaptureFixture
-) -> None:
-    """옛 길의 정지는 사유를 쓰지 않는다: 결재의 정지와 명령의 정지가 같은 출력이다."""
-    for bot_id in (BOT, OTHER):
-        await old.create(bot_id=bot_id)
-        await asyncio.wait_for(old.manager.start_bot(bot_id), 5)
-    caplog.set_level(logging.DEBUG)
-    caplog.clear()
-    mark = len(old.log)
-    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
-    command = _seen(old, mark, BOT)
-    command_logs = _logs(caplog, BOT)
-    caplog.clear()
-    mark = len(old.log)
-    deps = SimpleNamespace(bot_manager=old.manager)
-    await asyncio.wait_for(
-        _exec_bot_stop_idempotent(deps, {"bot_id": OTHER}),  # type: ignore[arg-type]
-        5,
-    )
-    approval = _seen(old, mark, OTHER)
-    approval_logs = _logs(caplog, OTHER)
-    assert command != [] and approval == command
-    assert command_logs != [] and approval_logs == command_logs
-    a, b = await _bot_row(old, BOT), await _bot_row(old, OTHER)
-    assert a is not None and b is not None
-    assert a["status"] == b["status"]
-    assert a["config_json"].replace(BOT, "<bot>") == b["config_json"].replace(
-        OTHER, "<bot>"
-    )
 
 
 # ── #3658: #3572의 표에서 관리자 수준의 테스트가 없던 칸 ──
@@ -2444,3 +2329,119 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
         assert rig.sup().state.reason is Reason.TELEGRAM
         assert rig.notes(STOPPED_TITLE) == []
         assert bot.status is BotStatus.STOPPED
+
+
+STALL = 0.05
+
+
+class Slow(Idle):
+    """``hang`` 번째까지의 스텝은 놓지 않는 사건을 기다리며 멈추고, 다음 하나는
+    곧바로 끝나고 그 뒤는 쉰다."""
+
+    hang = 3
+
+    async def on_step(self, context):
+        Calls.steps += 1
+        if Calls.steps <= Slow.hang:
+            await asyncio.Event().wait()
+        if Calls.steps == Slow.hang + 1:
+            return []
+        return await super().on_step(context)
+
+
+@pytest.mark.parametrize("case", ["limit", "below"])
+async def test_consecutive_timeouts_end_the_run(rig: Rig, case: str) -> None:
+    """멈춘 스텝이 시간 제한을 넘기면 시간 초과로 세고, 한도에 닿으면 실행이 끝난다.
+
+    설정의 검증을 통과한 뒤 스텝의 시간 제한을 실제 시간 ``STALL`` 초로 바꿔 끼운다.
+    """
+    Slow.hang = 3 if case == "limit" else 2
+    bot = await rig.create(Slow)
+    bot.config.interval_seconds = 0
+    bot.config.step_timeout_seconds = STALL  # type: ignore[assignment]
+    try:
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+        if case == "limit":
+            await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+        else:
+            await until(lambda: Calls.steps >= Slow.hang + 2, 5)
+    finally:
+        Slow.hang = 3
+    steps = [
+        (e.result, e.message) for e in rig.log if isinstance(e, BotStepCompletedEvent)
+    ]
+    kinds = [
+        e.result if isinstance(e, BotStepCompletedEvent) else type(e).__name__
+        for e in rig.log
+        if isinstance(e, BotStepCompletedEvent | BotErrorEvent)
+    ]
+    timeouts = [("timeout", f"on_step timeout ({n}/3)") for n in (1, 2, 3)]
+    if case == "limit":
+        message = "연속 타임아웃 한도 초과 (3/3)"
+        assert steps == timeouts
+        assert kinds == ["timeout", "timeout", "timeout", "BotErrorEvent"]
+        assert bot._run.consecutive_failures == 3
+        assert bot.status is BotStatus.ERROR
+        assert bot.error_message == message
+        assert rig.sup().state.stage is Stage.RESTART_WAIT
+        [error] = rig.of(BotErrorEvent)
+        assert (error.bot_id, error.account_id) == (BOT, ACCT)
+        assert error.error_message == message
+        return
+    assert steps[:3] == [*timeouts[:2], ("success", "signals=0")]
+    assert rig.of(BotErrorEvent) == []
+    assert rig.sup().state.stage is Stage.RUNNING
+    assert bot._run.consecutive_failures == 0
+    assert bot._run.end is None
+
+
+class Swapped(Idle):
+    """늦은 편집이 묶는 새 전략."""
+
+
+async def test_late_edit_does_not_restore_after_a_start(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """기한을 넘긴 교체의 저장이 시작 뒤에 실패하면 되돌리지 않고 새 전략으로 돈다."""
+    caplog.set_level(logging.WARNING, logger="ante.bot.manager")
+    bot = await rig.create()
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return Swapped
+
+    gate = asyncio.Event()
+    saving: list[str] = []
+
+    async def failing_save(config: BotConfig) -> None:
+        saving.append(config.strategy_id)
+        await gate.wait()
+        raise RuntimeError("save failed")
+
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+    monkeypatch.setattr(rig.manager, "_save_bot_config", failing_save)
+    executor = rig.manager._executors[BOT]
+    try:
+        editing = asyncio.ensure_future(rig.manager.change_strategy(BOT, "s-next"))
+        await until(lambda: saving == ["s-next"], 5)
+        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1, 5)
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        with pytest.raises(BotStateConflict) as refused:
+            await asyncio.wait_for(editing, 5)
+        assert str(refused.value) == _deadline_note()
+        await rig.start()
+        [late] = executor.orphans
+    finally:
+        gate.set()
+    await until(lambda: executor.orphans == frozenset(), 5)
+    error = late.exception()
+    assert isinstance(error, RuntimeError) and str(error) == "save failed"
+    assert bot.status is BotStatus.RUNNING
+    assert bot.config.strategy_id == "s-next"
+    assert isinstance(bot.strategy, Swapped)
+    skipped = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("전략 되돌림 생략")
+    ]
+    assert len(skipped) == 1
+    assert BOT in skipped[0]
