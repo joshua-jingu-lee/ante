@@ -288,7 +288,7 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
 - `ante bot stop <bot_id>`: live
   `BotManager.get_bot(bot_id)` 후 `BotManager.stop_bot()` 호출, audit action `bot.stop`을
   기록한다. 응답 payload는 `{"bot": bot.get_info(), "cleanup": {...}}`(위와 같이 CLI JSON에서는
-  `data.bot`, `data.cleanup`). 이미 멈춘 봇의 정지는 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`는 0이고 `lookup_failed`는 `false`다. cold-path fallback은 없다.
+  `data.bot`, `data.cleanup`). 이미 멈춘 봇의 정지는 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. cold-path fallback은 없다.
 - `ante bot status <bot_id>`: read-only live
   `BotManager.get_bot(bot_id)` 조회. 응답 payload는 `{"bot": info}`(CLI JSON에서는
   `data.bot`)이며 가능한 경우
@@ -307,7 +307,7 @@ stable error code `BOT_STATE_CONFLICT`로 매핑한다(서버 종료 중에 닿�
 IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
 
 `bot remove`의 JSON에는 `cleanup`(뜻은 [ipc.md](../ipc/ipc.md)의 Bot 절)이 더해진다. 서버 정지 중의
-삭제는 주문을 정리하지 않으며 `cleanup`의 `cancelled`·`failed`·`incomplete`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있고,
+삭제는 주문을 정리하지 않으며 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있고,
 서버 정지 중의 목록에서는 늘 `null`이다.
 
 `bot stop`은 서버의 답을 4분, 서버 실행 중의 `bot remove`는 6분까지 기다린다. 다른 봇 명령은 30초다.

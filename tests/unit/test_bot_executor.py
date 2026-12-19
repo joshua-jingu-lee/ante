@@ -544,7 +544,9 @@ async def test_step_failure_is_counted_and_notified_once(rig: Rig) -> None:
     assert reply.tally == Tally(steps_failed=1)
     (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
     assert note.level == "warning"
-    assert "미체결 주문 취소: 0건 (실패 1건, 조회 실패 0건, 미완 0건)" in note.message
+    assert note.message.endswith(
+        "미체결 주문 취소: 0건 (실패 0건, 조회 실패 0건, 미완 0건)\n정리 단계 실패: 1건"
+    )
 
 
 async def test_open_order_lookup_failure_counts(rig: Rig) -> None:
@@ -1365,3 +1367,53 @@ async def test_loop_restores_the_signal_overflow_logs(
     limit = rig.bot.config.max_signals_per_step
     assert f"Signal 수 초과: {BOT} (60 > {limit}, 연속 1/3)" in messages
     assert f"Signal 수 초과 — 정정 액션 1건 버림: {BOT}" in messages
+
+
+async def _broken_expire(bot_id: str, reason: str) -> list[StopOrder]:
+    raise RuntimeError("expire boom")
+
+
+@pytest.mark.parametrize("order_failed", [False, True])
+async def test_cleanup_alert_puts_the_step_failures_on_the_next_line(
+    rig: Rig, order_failed: bool
+) -> None:
+    """#3713: 정리 미완의 줄의 실패는 주문의 실패만, 단계의 실패는 다음 줄."""
+    rig.build()
+    await rig.running()
+    await rig.seed("ord-1")
+    if order_failed:
+        rig.outcomes["ord-1"] = "failed"
+    rig.stops.expire_for_bot = _broken_expire  # type: ignore[method-assign]
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
+    orders = int(order_failed)
+    assert reply is not None
+    assert reply.tally == Tally(cancelled=1 - orders, failed=orders, steps_failed=1)
+    (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        f"미체결 주문 취소: {1 - orders}건 "
+        f"(실패 {orders}건, 조회 실패 0건, 미완 0건)\n"
+        "정리 단계 실패: 1건"
+    )
+
+
+async def test_stalled_delete_alert_puts_the_step_line_before_the_stall_line(
+    rig: Rig,
+) -> None:
+    """#3713: 멈춘 삭제의 알림은 단계의 실패의 줄 뒤에 멈춤의 줄을 적는다."""
+    rig.build()
+
+    async def broken(bot_id: str) -> float:
+        raise RuntimeError("release boom")
+
+    rig.treasury.release_budget = broken  # type: ignore[method-assign]
+    reply = await asyncio.wait_for(rig.sup.ask(Desired.DELETE, IntentReason.COMMAND), 2)
+    assert reply is not None and not reply.ok
+    assert rig.sup.state.stage is Stage.DELETE_STALLED
+    (note,) = rig.notes("봇 정리 미완 — 직접 확인 필요")
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        "미체결 주문 취소: 0건 (실패 0건, 조회 실패 0건, 미완 0건)\n"
+        "정리 단계 실패: 1건\n"
+        "삭제가 멈춤 — 다시 삭제하세요"
+    )
