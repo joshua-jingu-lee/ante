@@ -349,6 +349,20 @@ class ParkedClock:
         return [(s, self.kinds[f].value) for s, f in self.sleepers if not f.done()]
 
 
+async def _reap(
+    closing: asyncio.Future[Any], seconds: float, cause: BaseException
+) -> None:
+    """끝나지 않은 ``closing`` 을 취소하고 ``seconds`` 까지만 거둔다."""
+    if closing.done():
+        return
+    closing.cancel()
+    await asyncio.wait({closing}, timeout=seconds)
+    if not closing.done():
+        raise AssertionError(
+            f"취소한 닫기를 {seconds}초 안에 거두지 못했다 — 원래의 실패: {cause!r}"
+        ) from cause
+
+
 async def wait_closing(
     closing: asyncio.Future[Any], clock: ParkedClock, seconds: float = 5.0
 ) -> None:
@@ -357,6 +371,8 @@ async def wait_closing(
     종료의 상한과 단계의 기한은 깨우지 않는다 — 깨우면 멈춘 닫기가 버리는 길로
     흡수되어 드러나지 않는다. 기한을 넘기면 남은 잠과 그 종류를 보이며 실패하고,
     ``closing`` 의 예외와 가를 수 없던 잠은 그대로 올린다. 끝에 차례를 셋 넘긴다.
+    끝나지 않은 ``closing`` 은 취소하고 다시 ``seconds`` 까지만 거둔다 — 그래도 끝나지
+    않으면 원래의 실패를 사슬(``__cause__``)에 두고 실패한다.
     """
 
     async def drive() -> None:
@@ -367,13 +383,14 @@ async def wait_closing(
     try:
         await asyncio.wait_for(drive(), seconds)
     except TimeoutError:
-        raise AssertionError(
+        failure = AssertionError(
             f"{seconds}초 안에 닫기가 끝나지 않았다 — 남은 잠: {clock.describe()}"
-        ) from None
-    finally:
-        if not closing.done():
-            closing.cancel()
-            await asyncio.gather(closing, return_exceptions=True)
+        )
+        await _reap(closing, seconds, failure)
+        raise failure from None
+    except BaseException as error:
+        await _reap(closing, seconds, error)
+        raise
     closing.result()
     if clock.unknown:
         raise clock.unknown[0]

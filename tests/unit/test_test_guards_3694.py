@@ -7,14 +7,17 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib
 import os
 import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 import pytest
@@ -149,6 +152,67 @@ def test_leaves_a_waiting_thread():
     threading.Thread(target=_NEVER.wait, name="never-ends").start()
 """
 
+_INNER_RUN_KEEPS_THE_OUTER_DB = """
+import asyncio
+
+import aiosqlite
+
+pytest_plugins = ["pytester"]
+
+
+async def test_inner_run_leaves_the_outer_db_open(pytester, tmp_path):
+    conn = await aiosqlite.connect(str(tmp_path / "outer.db"))
+    try:
+        pytester.makepyfile(test_nothing="def test_nothing():\\n    pass\\n")
+        inner = pytester.runpytest_inprocess("-p", "tests._leak_guard")
+        print("INNER_RET", int(inner.ret))
+        await asyncio.wait_for(conn.execute("select 1"), 5)
+        print("OUTER_DB_ALIVE")
+    finally:
+        await asyncio.wait_for(conn.close(), 5)
+"""
+
+_STDERR_CLOSED = """
+import sys
+
+import tests._leak_guard as guard
+
+guard.LATE_EXIT_SECONDS = 1
+_closed = open(__file__, encoding="utf-8")
+_closed.close()
+sys.__stderr__ = _closed
+"""
+
+_LEAVES_A_GRANDCHILD = """
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOLD = (
+    "import fcntl, pathlib, sys, time\\n"
+    "f = open(sys.argv[1], 'w')\\n"
+    "fcntl.flock(f, fcntl.LOCK_EX)\\n"
+    "pathlib.Path(sys.argv[1] + '.ready').touch()\\n"
+    "time.sleep(15)\\n"
+)
+
+
+def test_leaves_a_grandchild():
+    lock = {lock!r}
+    subprocess.Popen(
+        [sys.executable, "-c", HOLD, lock],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    ready = Path(lock + ".ready")
+    end = time.monotonic() + 10
+    while not ready.exists():
+        assert time.monotonic() < end, "손자 프로세스가 잠금을 쥐지 못했다"
+        time.sleep(0.05)
+"""
+
 _INNER_RUN_THEN_OUTLIVES_THE_WATCH = """
 import time
 
@@ -196,6 +260,22 @@ def _run(root: Path, *args: str, conftest: bool = False) -> Outcome:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate()
     return Outcome(proc.returncode, out, err)
+
+
+def _lock_is_free(path: Path, seconds: float) -> bool:
+    """``seconds`` 안에 ``path`` 의 배타 잠금을 얻으면 참이다(쥔 프로세스가 끝났다)."""
+    end = time.monotonic() + seconds
+    with path.open("a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    return False
+                time.sleep(0.05)
+                continue
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            return True
 
 
 def test_a_failed_test_that_leaves_the_db_open_ends_and_names_the_db(
@@ -352,3 +432,59 @@ def test_an_inner_in_process_run_does_not_cut_the_outer_process(
     assert "1 passed" in outcome.out
     assert outcome.ret == pytest.ExitCode.OK
     assert "Timeout" not in outcome.err
+
+
+def test_an_inner_in_process_run_leaves_the_outer_db_alone(tmp_path: Path) -> None:
+    """안쪽 실행에 실린 갈고리는 아무것도 하지 않는다(바깥의 연결을 멈추지 않는다)."""
+    (tmp_path / "test_outer.py").write_text(_INNER_RUN_KEEPS_THE_OUTER_DB, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist", "-s")
+
+    assert "INNER_RET 0" in outcome.out, outcome.out
+    assert "OUTER_DB_ALIVE" in outcome.out, outcome.out
+    assert outcome.ret == pytest.ExitCode.OK, outcome.out
+
+
+def test_the_watch_still_ends_the_exit_when_the_first_stream_is_unusable(
+    tmp_path: Path,
+) -> None:
+    """감시를 거는 자리의 첫 출력이 닫혀 있어도 감시가 빠지지 않는다."""
+    (tmp_path / "conftest.py").write_text(_STDERR_CLOSED, "utf-8")
+    (tmp_path / "test_hang.py").write_text(_HANGS_ON_A_THREAD, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == 1
+    assert "Timeout (0:00:01)!" in outcome.err
+
+
+def test_the_db_path_falls_back_to_the_repr_on_an_empty_closure(
+    tmp_path: Path,
+) -> None:
+    """연결을 만든 함수의 닫힘이 비어 있어도 경로의 읽기가 갈고리를 멈추지 않는다."""
+    guard = importlib.import_module("tests._leak_guard")
+    conn = aiosqlite.connect(str(tmp_path / "unstarted.db"))
+
+    def _empty_cell() -> Any:
+        def connector() -> Any:
+            return database
+
+        return connector
+        database = None  # noqa: F841 — 닿지 않는 대입이 빈 닫힘을 만든다
+
+    conn._connector = _empty_cell()
+
+    assert guard.db_path(conn) == repr(conn)
+
+
+def test_the_child_group_is_ended_even_after_the_child_exits(tmp_path: Path) -> None:
+    """하위 pytest가 끝난 뒤에도 그 그룹에 남은 손자 프로세스를 끝낸다."""
+    lock = tmp_path / "grandchild.lock"
+    source = _LEAVES_A_GRANDCHILD.format(lock=str(lock))
+    (tmp_path / "test_grandchild.py").write_text(source, "utf-8")
+
+    outcome = _run(tmp_path, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out, outcome.out
+    assert _lock_is_free(lock, 5.0), "끝난 하위 pytest의 그룹에 손자가 남았다"
