@@ -158,9 +158,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     made = Rig(db, tmp_path)
     await made.setup()
     yield made
-    await made.shut()
-    await made.stops.stop()
-    await asyncio.wait_for(db.close(), 5.0)
+    await made.close()
 
 
 @pytest.fixture
@@ -181,9 +179,7 @@ async def arig(tmp_path: Path) -> AsyncIterator[AccountRig]:
     await second.set_account_balance(10_000_000.0)
     made.treasuries._treasuries[ACCT2] = second
     yield made
-    await made.shut()
-    await made.stops.stop()
-    await asyncio.wait_for(db.close(), 5.0)
+    await made.close()
 
 
 def _kill_switch_rule(rig: AccountRig) -> list[str]:
@@ -266,9 +262,7 @@ async def test_kill_switch_inside_a_run_on_the_old_path_leaves_no_mark(
         assert made.cancel_seen == ["ord-1"]
         await _assert_suspended_and_recorded(made)
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(db.close(), 5.0)
+        await made.close()
 
 
 async def test_1_start_while_account_suspended_is_refused(rig: Rig) -> None:
@@ -600,7 +594,7 @@ async def test_d6_stop_all_cancels_a_pending_account_settle(rig: Rig) -> None:
     closing = asyncio.ensure_future(rig.manager.stop_all())
     while not closing.done():
         await until(lambda: closing.done() or asleep(rig))
-        rig.clock.fire_all()
+        rig.clock.wake_including_deadlines()
     await asyncio.wait_for(closing, 5)
     assert settle.cancelled()
     assert rig.manager._settling == set()

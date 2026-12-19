@@ -23,7 +23,6 @@ from ante.bot import (
     SignalKeyManager,
 )
 from ante.bot.lifecycle import (
-    SHUTDOWN_TOTAL_DEADLINE_SECONDS,
     STEP_DEADLINE_SECONDS,
     DeleteStep,
     Stage,
@@ -64,6 +63,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury import Treasury
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 ACCT = "acc-test"
 ACCT2 = "acc-two"
@@ -149,36 +149,6 @@ class FakeBroker:
         return bool(self.result)
 
 
-class Parked:
-    """멈춰 있는 가짜 sleep: 초를 적고 fire 전에는 깨지 않는다(취소를 따른다)."""
-
-    def __init__(self) -> None:
-        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
-
-    async def sleep(self, seconds: float) -> None:
-        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (seconds, future)
-        self.sleepers.append(entry)
-        try:
-            await future
-        finally:
-            self.sleepers.remove(entry)
-
-    def live(self, seconds: float) -> int:
-        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
-
-    def fire(self, seconds: float) -> None:
-        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
-        assert fired, f"{seconds}초에 잠든 것이 없다"
-        for future in fired:
-            future.set_result(None)
-
-    def fire_all(self) -> None:
-        for _, future in list(self.sleepers):
-            if not future.done():
-                future.set_result(None)
-
-
 async def _until(
     condition: Any, what: str, seen: Any = None, seconds: float = 5.0
 ) -> None:
@@ -220,7 +190,7 @@ class Rig:
         self.broker = FakeBroker()
         self.trade_service = SimpleNamespace(get_positions=AsyncMock(return_value=[]))
         self.log: list[tuple[str, Any]] = []
-        self.clock = Parked()
+        self.clock = ParkedClock()
 
     async def setup(self) -> None:
         await self.tracker.initialize()
@@ -366,18 +336,11 @@ def _release_held(rig: Rig) -> None:
         release.set()
 
 
-def _wake_all_but_the_shutdown_cap(clock: Parked) -> None:
-    """종료의 상한에 잠든 것 밖의 잠(스텝의 기한, 쿨다운, 실행 끝냄)을 깨운다."""
-    for seconds, future in list(clock.sleepers):
-        if seconds != SHUTDOWN_TOTAL_DEADLINE_SECONDS and not future.done():
-            future.set_result(None)
-
-
 async def _shut(rig: Rig) -> None:
-    """붙든 것을 놓고 계좌 정리를 기다린 뒤 잠을 깨우며 stop_all 을 받는다.
+    """붙든 것을 놓고 계좌 정리를 기다린 뒤 「그 밖」의 잠만 깨우며 stop_all 을 받는다.
 
-    종료의 상한은 깨우지 않는다 — 봇의 닫기를 실제로 기다린다. stop_all 의 예외와
-    정리에서 누른 실패는 끝에 다시 올린다.
+    종료의 상한과 단계의 기한은 깨우지 않는다 — 봇의 닫기를 실제로 기다린다.
+    stop_all 의 예외와 정리에서 누른 실패는 끝에 다시 올린다.
     """
     _release_held(rig)
     if not hasattr(rig, "manager"):
@@ -391,20 +354,7 @@ async def _shut(rig: Rig) -> None:
         for bot in list(rig.manager._bots.values()):
             if bot._run.task and not bot._run.task.done():
                 bot._run.task.cancel()
-    closing = asyncio.ensure_future(rig.manager.stop_all())
-
-    async def drive() -> None:
-        while not closing.done():
-            _wake_all_but_the_shutdown_cap(rig.clock)
-            await asyncio.sleep(0)
-
-    try:
-        await asyncio.wait_for(drive(), 5)
-    finally:
-        if not closing.done():
-            closing.cancel()
-            await asyncio.gather(closing, return_exceptions=True)
-    closing.result()
+    await stop_all_waiting(rig.manager, rig.clock)
     if drained is not None:
         raise drained
 

@@ -66,6 +66,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 BOT_ID = "bot-2699"
 INTERVAL = 17
@@ -239,36 +240,6 @@ async def _drain(bots: list[Bot], tasks: list[asyncio.Task[None]]) -> None:
 COOLDOWN = 60  # BotConfig 기본 restart_cooldown_seconds
 
 
-class _Parked:
-    """멈춰 있는 가짜 sleep: 초를 적고 fire 전에는 깨지 않는다(취소를 따른다)."""
-
-    def __init__(self) -> None:
-        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
-
-    async def sleep(self, seconds: float) -> None:
-        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (seconds, future)
-        self.sleepers.append(entry)
-        try:
-            await future
-        finally:
-            self.sleepers.remove(entry)
-
-    def live(self, seconds: float) -> int:
-        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
-
-    def fire(self, seconds: float) -> None:
-        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
-        assert fired, f"{seconds}초에 잠든 것이 없다"
-        for future in fired:
-            future.set_result(None)
-
-    def fire_all(self) -> None:
-        for _, future in list(self.sleepers):
-            if not future.done():
-                future.set_result(None)
-
-
 async def _until(
     condition: Any, what: str, seen: Any = None, seconds: float = 5.0
 ) -> None:
@@ -312,8 +283,8 @@ class _SaveGate:
 
 
 @pytest.fixture
-def parked() -> _Parked:
-    return _Parked()
+def parked() -> ParkedClock:
+    return ParkedClock()
 
 
 @pytest.fixture
@@ -325,28 +296,19 @@ def _waiters(manager: BotManager) -> int:
     return len(manager._supervisors[BOT_ID].state.waiters)
 
 
-async def _shut(manager: BotManager, parked: _Parked, gate: _SaveGate) -> None:
-    """붙든 스텝과 저장을 놓고, 잠든 기한을 깨우고, 기한을 둔 기다림으로 멈춘다."""
+async def _shut(manager: BotManager, parked: ParkedClock, gate: _SaveGate) -> None:
+    """붙든 스텝과 저장을 놓고 「그 밖」의 잠만 깨우며 기한을 둔 기다림으로 멈춘다."""
     for held in _Holds.made:
         held.release.set()
     _Holds.made.clear()
     if gate.hold is not None:
         gate.hold.set()
-    parked.fire_all()
-    closing = asyncio.ensure_future(manager.stop_all())
-
-    async def drive() -> None:
-        while not closing.done():
-            parked.fire_all()
-            await _real_sleep(0)
-
-    await asyncio.wait_for(drive(), 5)
-    await closing
+    await stop_all_waiting(manager, parked)
 
 
 @pytest.fixture
 async def manager(
-    eventbus: EventBus, gate: _SaveGate, parked: _Parked
+    eventbus: EventBus, gate: _SaveGate, parked: ParkedClock
 ) -> AsyncIterator[BotManager]:
     m = BotManager(eventbus=eventbus, db=gate, sleep=parked.sleep)  # type: ignore[arg-type]
     await m.initialize()
@@ -969,7 +931,7 @@ async def _error_bot(manager: BotManager, ctx: StrategyContext, cls: Any) -> Bot
 
 
 async def _discard(
-    manager: BotManager, db: Database, tmp_path: Path, path: str, parked: _Parked
+    manager: BotManager, db: Database, tmp_path: Path, path: str, parked: ParkedClock
 ):
     if path == "resume":
         await manager.resume_bot(BOT_ID)

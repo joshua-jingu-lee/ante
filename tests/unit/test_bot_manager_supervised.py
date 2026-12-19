@@ -84,6 +84,7 @@ from ante.strategy.registry import StrategyRegistry
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting, wait_closing
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
 ACCT = "acc-test"
@@ -230,34 +231,7 @@ class FollowUp(Idle):
         return [Signal(symbol="005930", side="sell", quantity=1.0)]
 
 
-class Clock:
-    """가짜 시계: 잠든 쪽을 초의 값으로 깨운다. 취소를 따른다."""
-
-    def __init__(self) -> None:
-        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
-
-    async def sleep(self, seconds: float) -> None:
-        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (seconds, future)
-        self.sleepers.append(entry)
-        try:
-            await future
-        finally:
-            self.sleepers.remove(entry)
-
-    def live(self, seconds: float) -> int:
-        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
-
-    def fire(self, seconds: float) -> None:
-        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
-        assert fired, f"{seconds}초에 잠든 것이 없다"
-        for future in fired:
-            future.set_result(None)
-
-    def fire_all(self) -> None:
-        for _, future in list(self.sleepers):
-            if not future.done():
-                future.set_result(None)
+Clock = ParkedClock
 
 
 class GatedDb:
@@ -433,14 +407,19 @@ class Rig:
             *(g for v in self.gated.by.values() for g in v),
         ]:
             gate.set()
-        closing = asyncio.ensure_future(self.manager.stop_all())
-        for _ in range(50):
-            await until(lambda: closing.done() or self.clock.sleepers != [])
-            if closing.done():
-                break
-            self.clock.fire_all()
-        await asyncio.wait_for(closing, 5)
+        await stop_all_waiting(self.manager, self.clock)
         await turn()
+
+    async def close(self) -> None:
+        """정리하고, 정리가 실패해도 스탑 관리자와 DB를 닫는다."""
+        try:
+            if hasattr(self, "manager"):
+                await self.shut()
+        finally:
+            try:
+                await self.stops.stop()
+            finally:
+                await asyncio.wait_for(self.db.close(), 5.0)
 
 
 class Raiser:
@@ -500,9 +479,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     made = Rig(db, tmp_path)
     await made.setup()
     yield made
-    await made.shut()
-    await made.stops.stop()
-    await asyncio.wait_for(db.close(), 5.0)
+    await made.close()
 
 
 class Counting:
@@ -537,10 +514,7 @@ async def test_supervisor_and_executor_are_made_only_on_the_new_path(
         assert (supervisors.made, executors.made) == (expected, expected)
         assert ("stop_reason" in bot.get_info()) is new_path
     finally:
-        if hasattr(made, "manager"):
-            await made.shut()
-        await made.stops.stop()
-        await db.close()
+        await made.close()
 
 
 async def test_1_start_while_running_succeeds_with_one_run(rig: Rig) -> None:
@@ -1211,9 +1185,9 @@ async def test_shutdown_during_a_command_stop_still_cancels(
     rig.clock.fire(RUN_TIMEOUT)
     await asyncio.wait_for(stopping, 5)
     assert rig.cancel_seen == ["ord-1"]
-    await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) >= 1)
-    rig.clock.fire_all()
-    await asyncio.wait_for(closing, 5)
+    await until(lambda: rig.clock.live(SHUTDOWN_TOTAL_DEADLINE_SECONDS) == 2)
+    rig.clock.fire_cap()
+    await wait_closing(closing, rig.clock)
 
 
 async def _stuck_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
@@ -1394,9 +1368,7 @@ async def test_is_registered_on_the_old_path_ignores_the_supervisor_state(
     assert not made.manager._is_registered(bot)
     made.manager._deleting_bots.discard(bot)
     del made.manager._supervisors[BOT]
-    await made.shut()
-    await made.stops.stop()
-    await db.close()
+    await made.close()
 
 
 async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel(
@@ -1832,9 +1804,7 @@ async def old(tmp_path: Path) -> AsyncIterator[Rig]:
     made = Rig(db, tmp_path)
     await made.setup(supervised=False)
     yield made
-    await made.shut()
-    await made.stops.stop()
-    await asyncio.wait_for(db.close(), 5.0)
+    await made.close()
 
 
 async def test_old_path_info_has_no_stop_reason(old: Rig) -> None:

@@ -117,9 +117,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[StallRig]:
         made.wire()
         yield made
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(database.close(), 5.0)
+        await made.close()
 
 
 async def _funded(rig: StallRig) -> None:
