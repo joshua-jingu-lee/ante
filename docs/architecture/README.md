@@ -45,6 +45,7 @@
 | [generated/dataclass-fields.md](generated/dataclass-fields.md) | 대상 dataclass의 필드의 표 |
 | [generated/event-catalog.md](generated/event-catalog.md) | 이벤트의 뜻과 필드와 만드는 곳 전체 목록 |
 | [generated/cli-execution.md](generated/cli-execution.md) | CLI 명령의 실행 분류와 IPC 명령 전체 목록 |
+| [generated/bot-lifecycle.md](generated/bot-lifecycle.md) | 봇 수명주기의 전이 모델 요약(단계, 정지와 삭제의 단계, 대표 상태에서의 명령의 답, 멈춘 사유) |
 
 ## 읽기 순서
 
