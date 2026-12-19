@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +22,12 @@ from ante.bot import (
     BotStatus,
     SignalKeyManager,
 )
-from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, DeleteStep, Stage
+from ante.bot.lifecycle import (
+    SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    STEP_DEADLINE_SECONDS,
+    DeleteStep,
+    Stage,
+)
 from ante.bot.manager import StopCleanup
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
@@ -362,13 +366,27 @@ def _release_held(rig: Rig) -> None:
         release.set()
 
 
+def _wake_all_but_the_shutdown_cap(clock: Parked) -> None:
+    """종료의 상한에 잠든 것 밖의 잠(스텝의 기한, 쿨다운, 실행 끝냄)을 깨운다."""
+    for seconds, future in list(clock.sleepers):
+        if seconds != SHUTDOWN_TOTAL_DEADLINE_SECONDS and not future.done():
+            future.set_result(None)
+
+
 async def _shut(rig: Rig) -> None:
-    """붙든 것을 놓고, 계좌 정리를 기다리고, 잠든 기한을 깨우며 stop_all 을 받는다."""
+    """붙든 것을 놓고 계좌 정리를 기다린 뒤 잠을 깨우며 stop_all 을 받는다.
+
+    종료의 상한은 깨우지 않는다 — 봇의 닫기를 실제로 기다린다. stop_all 의 예외와
+    정리에서 누른 실패는 끝에 다시 올린다.
+    """
     _release_held(rig)
     if not hasattr(rig, "manager"):
         return
-    with contextlib.suppress(AssertionError, TimeoutError):
+    drained: BaseException | None = None
+    try:
         await _drain_cleanups(rig)
+    except (AssertionError, TimeoutError) as error:
+        drained = error
     if not rig.supervised:
         for bot in list(rig.manager._bots.values()):
             if bot._run.task and not bot._run.task.done():
@@ -377,14 +395,18 @@ async def _shut(rig: Rig) -> None:
 
     async def drive() -> None:
         while not closing.done():
-            rig.clock.fire_all()
+            _wake_all_but_the_shutdown_cap(rig.clock)
             await asyncio.sleep(0)
 
     try:
         await asyncio.wait_for(drive(), 5)
     finally:
-        closing.cancel()
-        await asyncio.gather(closing, return_exceptions=True)
+        if not closing.done():
+            closing.cancel()
+            await asyncio.gather(closing, return_exceptions=True)
+    closing.result()
+    if drained is not None:
+        raise drained
 
 
 @pytest.fixture
@@ -1426,7 +1448,7 @@ async def _signal_keys(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
     return keys
 
 
-async def _hold_delete(rig: Rig) -> asyncio.Task[None]:
+async def _hold_delete(rig: Rig) -> asyncio.Task[StopCleanup | None]:
     await rig.seed("ord-1")
     rig.broker.gate = asyncio.Event()
     deleting = asyncio.create_task(rig.manager.delete_bot(BOT))
@@ -1459,7 +1481,7 @@ async def test_rotate_signal_key_rejects_delete_started_during_meta_load(
     keys = await _signal_keys(rig, monkeypatch)
     await rig.make_bot(strategy_cls=ExternalIdle)
     assert await keys.get_key(BOT) is not None
-    started: list[asyncio.Task[None]] = []
+    started: list[asyncio.Task[StopCleanup | None]] = []
 
     async def meta_while_delete_starts(bot: Any) -> Any:
         started.append(await _hold_delete(rig))
@@ -1570,7 +1592,7 @@ def _first_call_event(rig: Rig) -> asyncio.Event:
 
 async def _stop_then_delete(
     rig: Rig, channels: _Channels, scene: str, called: asyncio.Event | None
-) -> tuple[asyncio.Task[Any], asyncio.Task[None]]:
+) -> tuple[asyncio.Task[Any], asyncio.Task[StopCleanup | None]]:
     if scene == "slow":
         stop = asyncio.create_task(rig.manager.stop_bot(BOT))
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)

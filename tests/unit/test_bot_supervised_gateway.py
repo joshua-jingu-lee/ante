@@ -22,7 +22,12 @@ from ante.account.errors import (
 )
 from ante.account.service import AccountService
 from ante.bot import BotStatus
-from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, DeleteStep, Stage
+from ante.bot.lifecycle import (
+    SHUTDOWN_TOTAL_DEADLINE_SECONDS,
+    STEP_DEADLINE_SECONDS,
+    DeleteStep,
+    Stage,
+)
 from ante.core import Database
 from ante.eventbus.events import (
     BotErrorEvent,
@@ -136,6 +141,37 @@ class GatewayRig(AccountRig):
     def sweeps(self, account_id: str = ACCT) -> list[NotificationEvent]:
         head = f"계좌 `{account_id}`"
         return [n for n in self.notes(SWEEP_TITLE) if n.message.startswith(head)]
+
+    async def shut(self) -> None:
+        """붙든 것을 놓고 종료의 상한 밖의 잠만 깨우며 stop_all 을 받는다(예외도).
+
+        종료의 상한을 깨우면 stop_all 이 봇의 닫기를 기다리지 않고 버리는 길로 끝난다.
+        """
+        for strategy in Swallow.made:
+            strategy.release.set()
+        if self.cancel_gate is not None:
+            self.cancel_gate.set()
+        for gate in [
+            *self.gated.gates,
+            *(g for v in self.gated.by.values() for g in v),
+        ]:
+            gate.set()
+        closing = asyncio.ensure_future(self.manager.stop_all())
+
+        async def drive() -> None:
+            while not closing.done():
+                for seconds, future in list(self.clock.sleepers):
+                    if seconds != SHUTDOWN_TOTAL_DEADLINE_SECONDS and not future.done():
+                        future.set_result(None)
+                await asyncio.sleep(0)
+
+        try:
+            await asyncio.wait_for(drive(), 5)
+        finally:
+            if not closing.done():
+                closing.cancel()
+                await asyncio.gather(closing, return_exceptions=True)
+        closing.result()
 
     async def close(self) -> None:
         self.broker.gate.set()
@@ -385,6 +421,7 @@ async def test_sweep_skips_the_order_a_delete_is_cancelling(grig: GatewayRig) ->
     finally:
         grig.broker.gate.set()
         await asyncio.wait({deleting}, timeout=5)
+    assert deleting.done(), "관문을 연 뒤 5초 안에 삭제가 끝나지 않았다"
     cleanup = deleting.result()
     await until(lambda: grig.manager._suspension_cleanups == {})
     assert cleanup is not None
