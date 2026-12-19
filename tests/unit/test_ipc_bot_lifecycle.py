@@ -124,7 +124,13 @@ def _make_svc(
     return svc, audit_log
 
 
-_ZERO_CLEANUP = {"cancelled": 0, "failed": 0, "lookup_failed": False, "incomplete": 0}
+_ZERO_CLEANUP = {
+    "cancelled": 0,
+    "failed": 0,
+    "lookup_failed": False,
+    "incomplete": 0,
+    "steps_failed": 0,
+}
 KIS_FULL_CREDENTIALS = {"app_key": "AK", "app_secret": "AS", "account_no": "1234"}
 APP_KEY_MISSING_MESSAGE = "계좌에 인증정보(app_key)가 설정되지 않았습니다"
 

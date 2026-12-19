@@ -363,13 +363,13 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 | 칸 | 전 | 뒤 |
 |----|----|----|
-| `bot stop`의 JSON | `data.bot` | `data.bot`에 더해 `data.cleanup`(`cancelled`, `failed`, `lookup_failed`, `incomplete`) |
-| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
+| `bot stop`의 JSON | `data.bot` | `data.bot`에 더해 `data.cleanup`(`cancelled`, `failed`, `lookup_failed`, `incomplete`, `steps_failed`) |
+| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0, `lookup_failed`는 `false` |
 | 실행 중인 봇의 `bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | 성공(실행은 그대로 하나) |
 | 정지 중인 봇의 `bot stop`·`bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | `bot stop`은 같은 정지의 답을 받아 성공. `bot start`는 그 정지가 끝난 뒤 시작하고 성공(그 사이에 다시 정지하면 `BOT_STATE_CONFLICT`) |
 | 텔레그램 `/stop`과 다른 요청이 겹친 정지의 「봇 중지」 알림 | 먼저 온 정지의 것 | 더 나가거나 빠질 수 있다 — 예: 텔레그램 `/stop`의 정지 중에 시작·재개나 삭제가 오면 나가고, 명령의 정지 뒤 시작을 기다리는 중에 텔레그램 `/stop`이 오면 빠진다(서버 종료 중에는 전달되지 않을 수 있다) |
 | 에러(자동 재시작 대기)인 봇의 `bot start` | 시작, 재시작 횟수와 오류 메시지가 남고 「봇 시작」 알림 | 바로 시작, 횟수와 오류 메시지를 지우고 알림 없음 |
-| 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`의 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
+| 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0, `lookup_failed`는 `false` |
 | 결재의 봇 정지가 이미 멈춘 봇을 만남 | 성공(충돌을 삼킴) | 성공(멱등). 감독자가 닫힌 봇이면 실행 실패 |
 | 텔레그램 `/stop` — 생성됨·중지됨 | 「이미 중지된 봇입니다」 | 확인 없이 「상태: 이미 중지됨」 |
 | 텔레그램 `/stop` — 에러(재시작 대기)·중지 중 | 「이미 중지된 봇입니다」 | 확인 뒤 정지, 머리의 「상태:」에 이전 상태 |

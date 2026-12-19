@@ -59,7 +59,13 @@ from tests.unit.test_bot_manager_supervised import (
     until,
 )
 
-ZERO = {"cancelled": 0, "failed": 0, "lookup_failed": False, "incomplete": 0}
+ZERO = {
+    "cancelled": 0,
+    "failed": 0,
+    "lookup_failed": False,
+    "incomplete": 0,
+    "steps_failed": 0,
+}
 CONFIRM = f"봇을 중지합니다: {BOT}. 확인하려면 /confirm 을 입력해 주세요."
 ALREADY = f"ℹ️ *봇 중지*\n\n봇: {BOT} ({BOT})\n상태: 이미 중지됨"
 
