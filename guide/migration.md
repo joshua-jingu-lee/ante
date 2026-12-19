@@ -378,6 +378,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 예산 환수나 저장에서 멈춘 삭제 뒤의 `bot start` | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` (그 삭제는 `BOT_STATE_CONFLICT`, 다시 삭제하면 이어 간다) |
 | 삭제 중인 봇의 `bot remove` | `BOT_NOT_FOUND` | 같은 삭제를 기다려 성공 |
 | 삭제 중이거나 삭제가 멈춘 봇의 `treasury allocate`·`deallocate`, 결재 `budget_change` | 받음 | `TREASURY_BOT_NOT_STOPPED`(결재는 실행 실패) — 문구는 다시 삭제하라고 안내한다 |
+| 없는 봇, 다른 계좌의 봇, 삭제 중이거나 삭제가 멈춘 봇의 결재 `budget_change` | 요청을 받음 | 요청·재상신은 `APPROVAL_VALIDATION_ERROR`. 요청 뒤에 봇이 없어지거나 계좌가 맞지 않으면 실행이 `BOT_NOT_FOUND`·`VALIDATION_ERROR`로 실패한다 |
 | 실행 중·정지 중인 봇의 `bot update` | `EXECUTION_ERROR` | `BOT_STATE_CONFLICT` |
 | 에러(자동 재시작 대기)인 봇의 `bot update`, 결재의 전략 교체·배정 | 받음 | `BOT_STATE_CONFLICT`(결재는 실행 실패) — 먼저 `bot stop`(예약된 재시작도 취소된다) |
 | `bot list`·`bot status`·`bot info`의 봇 | 멈춘 사유 없음 | `stop_reason` 키(`command`, `approval`, `telegram`, `rule_engine`, `account_suspended`, `restart_exhausted`, `shutdown`, 또는 `null`). 서버가 멈춘 동안의 `bot list`는 늘 `null`, `bot info`는 DB의 행이라 이 키가 없고, `bot status`는 서버가 있어야 한다(`IPC_SERVER_NOT_RUNNING`) |

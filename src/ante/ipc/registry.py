@@ -637,22 +637,14 @@ async def _handle_bot_update(
 async def _handle_treasury_allocate(
     svc: ServiceRegistry, request: TreasuryAllocateRequest, actor: str
 ) -> dict[str, Any]:
-    from ante.account.errors import InvalidAccountIdError
-    from ante.bot.exceptions import BotNotFoundError
+    from ante.bot.manager import require_budget_target
 
     account_id = request.account_id
     bot_id = request.bot_id
     amount = request.amount
-    bot = svc.bot_manager.get_bot(bot_id)
-    if bot is None:
-        raise BotNotFoundError(bot_id)
-    bot_account_id = getattr(bot.config, "account_id", None)
-    if bot_account_id and bot_account_id != account_id:
-        raise InvalidAccountIdError(
-            f"(ipc.treasury.allocate) bot_id={bot_id!r} 의 account_id는 "
-            f"{bot_account_id!r} 인데 요청은 {account_id!r} 입니다. "
-            "다른 계좌의 예산을 변경할 수 없습니다."
-        )
+    require_budget_target(
+        svc.bot_manager, bot_id, account_id, context="ipc.treasury.allocate"
+    )
     treasury = svc.treasury_manager.get(account_id)
     await treasury.allocate(bot_id, amount)
     return {"account_id": account_id, "bot_id": bot_id, "success": True}
@@ -661,22 +653,14 @@ async def _handle_treasury_allocate(
 async def _handle_treasury_deallocate(
     svc: ServiceRegistry, request: TreasuryDeallocateRequest, actor: str
 ) -> dict[str, Any]:
-    from ante.account.errors import InvalidAccountIdError
-    from ante.bot.exceptions import BotNotFoundError
+    from ante.bot.manager import require_budget_target
 
     account_id = request.account_id
     bot_id = request.bot_id
     amount = request.amount
-    bot = svc.bot_manager.get_bot(bot_id)
-    if bot is None:
-        raise BotNotFoundError(bot_id)
-    bot_account_id = getattr(bot.config, "account_id", None)
-    if bot_account_id and bot_account_id != account_id:
-        raise InvalidAccountIdError(
-            f"(ipc.treasury.deallocate) bot_id={bot_id!r} 의 account_id는 "
-            f"{bot_account_id!r} 인데 요청은 {account_id!r} 입니다. "
-            "다른 계좌의 예산을 변경할 수 없습니다."
-        )
+    require_budget_target(
+        svc.bot_manager, bot_id, account_id, context="ipc.treasury.deallocate"
+    )
     treasury = svc.treasury_manager.get(account_id)
     await treasury.deallocate(bot_id, amount)
     return {"account_id": account_id, "bot_id": bot_id, "success": True}
