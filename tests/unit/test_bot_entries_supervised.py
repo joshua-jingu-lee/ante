@@ -387,6 +387,7 @@ async def test_ipc_remove_returns_the_cleanup(rig: EntryRig) -> None:
 
 async def test_ipc_start_after_a_stalled_delete_is_not_found(rig: EntryRig) -> None:
     gate, deleting = await _held_delete(rig)
+    executor = rig.manager._executors[BOT]
     rig.clock.fire(STEP_DEADLINE_SECONDS)
     stalled = await asyncio.wait_for(deleting, 5)
     assert rig.code(stalled) == "BOT_STATE_CONFLICT"
@@ -395,7 +396,9 @@ async def test_ipc_start_after_a_stalled_delete_is_not_found(rig: EntryRig) -> N
     status = await rig.send("bot.status", bot_id=BOT)
     assert status["result"]["bot"]["stop_reason"] is None
     gate.set()
-    await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+    await until(lambda: executor.orphans == frozenset())
+    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    assert executor in rig.manager._retired
 
 
 async def test_ipc_create_of_a_deleted_id_is_refused_and_status_is_not_found(

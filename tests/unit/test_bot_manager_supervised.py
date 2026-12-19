@@ -591,7 +591,8 @@ async def test_1_start_and_stop_after_delete_are_not_found(rig: Rig) -> None:
         await rig.manager.stop_bot(BOT)
     assert BOT not in rig.manager._supervisors
     assert BOT not in rig.manager._executors
-    assert supervisor._task is not None and supervisor._task.done()
+    task = supervisor._task
+    await until(lambda: task is not None and task.done(), 5)
     with pytest.raises(BotAlreadyExistsError):
         await rig.create()
 
@@ -1497,16 +1498,25 @@ async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
 
 
 async def test_retire_answers_an_intent_left_in_the_queue_as_not_found(
-    rig: Rig,
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bot = await rig.create()
     supervisor = rig.sup()
-    left = supervisor.put(Intent(Desired.RUN, IntentReason.COMMAND, "left"))
-    rig.manager._retire(BOT, supervisor)
-    assert left is not None
-    await asyncio.wait_for(left, 5)
+    left: list[Any] = []
+    retire = rig.manager._retire
+
+    def ask_then_retire(bot_id: str, held: BotSupervisor) -> None:
+        left.append(supervisor.put(Intent(Desired.RUN, IntentReason.COMMAND, "left")))
+        retire(bot_id, held)
+
+    monkeypatch.setattr(rig.manager, "_retire", ask_then_retire)
+    assert await asyncio.wait_for(rig.manager.delete_bot(BOT), 5) is not None
+    assert BOT not in rig.manager._supervisors
+    [future] = left
+    assert future is not None
+    await asyncio.wait_for(future, 5)
     with pytest.raises(BotNotFoundError):
-        rig.manager._answered(bot, left.result())
+        rig.manager._answered(bot, future.result())
 
 
 # ── #3658: 전환 전 준비 — 예산 갱신이 저장을 기다리는 동안의 삭제 ──

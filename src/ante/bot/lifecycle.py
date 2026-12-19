@@ -900,6 +900,8 @@ def _summed(tally: Tally, event: StepEnded) -> Tally:
 
 def _on_step_ended(state: Lifecycle, event: StepEnded) -> Transition:
     """정리의 단계의 끝. 실행 끝냄은 실행의 끝과 기한으로만 끝난다."""
+    if _saved_late(state, event):
+        return _deleted_late(state)
     if event.step is StopStep.END_RUN or not _current(state, event.step, event.entry):
         return state, ()
     added = replace(state, tally=_summed(state.tally, event))
@@ -973,6 +975,25 @@ def _deleted(state: Lifecycle) -> Transition:
     effects = (cancel, ShowStatus(state.shown, BotStatus.DELETED), *failed)
     gone, replies = _answer(gone, Desired.DELETE, True, state.tally)
     return gone, (*effects, *replies)
+
+
+def _saved_late(state: Lifecycle, event: StepEnded) -> bool:
+    """멈춘 삭제에 그 멈춤 단계의 같은 번호의 성공이 늦게 왔다."""
+    return (
+        state.stage is Stage.DELETE_STALLED
+        and state.step is event.step
+        and state.entry == event.entry
+        and event.outcome is Outcome.OK
+    )
+
+
+def _deleted_late(state: Lifecycle) -> Transition:
+    """늦게 끝난 저장의 삭제됨. 알림과 답은 멈출 때 냈다."""
+    gone = replace(
+        state, stage=Stage.DELETED, step=None, remaining=(), shown=BotStatus.DELETED
+    )
+    shown = ShowStatus(state.shown, BotStatus.DELETED)
+    return gone, (CancelTimer(TimerKind.DEADLINE), shown)
 
 
 def _stalled(state: Lifecycle) -> Transition:

@@ -173,7 +173,8 @@ class BotSupervisor:
     사건은 큐 하나로 받고 태스크 하나가 전이 함수에 넘긴다. 정지·삭제의 의도와
     계좌 정지와 종료를 넣는 호출은 돌아오기 전에 막는 수를 올리고, 그 걸음의 효과를
     모두 넘긴 뒤에 내린다. 타이머는 종류마다 토큰을 두어 낡은 발화를 거른다. 전이
-    함수가 던지면 실행기의 ``fail_closed`` 를 한 번 부르고 닫힌 채 멈춘다.
+    함수가 던지면 실행기의 ``fail_closed`` 를 한 번 부르고 닫힌 채 멈춘다. ``deleted``
+    는 삭제됨에 든 걸음의 효과와 답을 모두 넘긴 뒤 한 번 불린다.
     """
 
     def __init__(
@@ -186,6 +187,7 @@ class BotSupervisor:
         sleep: Callable[[float], Awaitable[None]],
         delay: Callable[[SetTimer], float],
         transition: Transit = step,
+        deleted: Callable[[], None] | None = None,
     ) -> None:
         self.bot_id = bot_id
         self._policy = policy
@@ -193,6 +195,7 @@ class BotSupervisor:
         self._sleep = sleep
         self._delay = delay
         self._transition = transition
+        self._deleted = deleted
         self._state, self._boot = restore(saved)
         self._queue: asyncio.Queue[_Item | _Edit] = asyncio.Queue()
         self._tokens = dict.fromkeys(TimerKind, 0)
@@ -350,12 +353,15 @@ class BotSupervisor:
         if item.timer is not None and self._tokens[item.timer] != item.token:
             return True
         self._was_busy = self._state.stage in _BUSY
+        gone = self._state.stage is Stage.DELETED
         try:
             self._state, effects = self._transition(
                 self._state, item.event, self._policy
             )
             self._abandon()
             await self._dispatch(effects)
+            if not gone and self._state.stage is Stage.DELETED and self._deleted:
+                self._deleted()
         except Exception:
             logger.exception("봇 감독자의 결함: %s %s", self.bot_id, item.event)
             await self._die()
