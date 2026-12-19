@@ -480,6 +480,7 @@ async def test_stalled_delete_refuses_ipc_allocate_and_deallocate(
     rig: BudgetRig,
 ) -> None:
     gate, deleting = await _held_at_save(rig)
+    executor = rig.manager._executors[BOT]
     try:
         rig.clock.fire(STEP_DEADLINE_SECONDS)
         reply = await asyncio.wait_for(deleting, 5)
@@ -494,7 +495,9 @@ async def test_stalled_delete_refuses_ipc_allocate_and_deallocate(
             assert REFUSAL in refused["error"]["message"]
     finally:
         gate.set()
-        await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+        await until(lambda: executor.orphans == frozenset())
+    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    assert executor in rig.manager._retired
     assert rig.treasury.get_budget(BOT) is None
     assert await _row(rig.db, BOT) is None
 
@@ -554,6 +557,7 @@ async def test_budget_change_of_a_stalled_delete_is_refused_before_any_early_end
     rig: BudgetRig, how: str
 ) -> None:
     gate, deleting = await _held_at_save(rig)
+    executor = rig.manager._executors[BOT]
     try:
         rig.clock.fire(STEP_DEADLINE_SECONDS)
         reply = await asyncio.wait_for(deleting, 5)
@@ -566,7 +570,9 @@ async def test_budget_change_of_a_stalled_delete_is_refused_before_any_early_end
         assert rig.treasury.unallocated == pytest.approx(BALANCE)
     finally:
         gate.set()
-        await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+        await until(lambda: executor.orphans == frozenset())
+    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    assert executor in rig.manager._retired
     assert await _row(rig.db, BOT) is None
 
 

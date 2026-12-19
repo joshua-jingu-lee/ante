@@ -31,6 +31,7 @@ from ante.bot.exceptions import (
     BotStateConflict,
 )
 from ante.bot.lifecycle import (
+    BOT_NOT_FOUND,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
     STEP_DEADLINE_SECONDS,
@@ -562,7 +563,8 @@ async def test_1_start_and_stop_after_delete_are_not_found(rig: Rig) -> None:
         await rig.manager.stop_bot(BOT)
     assert BOT not in rig.manager._supervisors
     assert BOT not in rig.manager._executors
-    assert supervisor._task is not None and supervisor._task.done()
+    task = supervisor._task
+    await until(lambda: task is not None and task.done(), 5)
     with pytest.raises(BotAlreadyExistsError):
         await rig.create()
 
@@ -1433,15 +1435,31 @@ async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
 
 
 async def test_retire_answers_an_intent_left_in_the_queue_as_not_found(
-    rig: Rig,
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bot = await rig.create()
     supervisor = rig.sup()
-    left = supervisor.put(Intent(Desired.RUN, IntentReason.COMMAND, "left"))
-    await rig.manager._retire(BOT, supervisor)
-    assert left is not None and left.done()
+    left: list[Any] = []
+    retire = rig.manager._retire
+
+    def ask_then_retire(bot_id: str, held: BotSupervisor) -> None:
+        left.append(supervisor.put(Intent(Desired.RUN, IntentReason.COMMAND, "left")))
+        retire(bot_id, held)
+
+    monkeypatch.setattr(rig.manager, "_retire", ask_then_retire)
+    assert await asyncio.wait_for(rig.manager.delete_bot(BOT), 5) is not None
+    assert BOT not in rig.manager._supervisors
+    [future] = left
+    assert future is not None
+    await asyncio.wait_for(future, 5)
     with pytest.raises(BotNotFoundError):
-        rig.manager._answered(bot, left.result())
+        rig.manager._answered(bot, future.result())
+    await asyncio.wait_for(asyncio.shield(rig.manager._closes[supervisor]), 5)
+    closed = supervisor.put(Intent(Desired.STOP, IntentReason.COMMAND, "closed"))
+    assert closed is not None and closed.done()
+    assert closed.result().code == BOT_NOT_FOUND
+    with pytest.raises(BotNotFoundError):
+        rig.manager._answered(bot, closed.result())
 
 
 # ── #3658: 전환 전 준비 — 예산 갱신이 저장을 기다리는 동안의 삭제 ──
@@ -1828,8 +1846,146 @@ async def test_table_start_after_a_stalled_delete_is_not_found(rig: Rig) -> None
     with pytest.raises(BotNotFoundError):
         await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     assert rig.of(BotStartedEvent) == []
+    executor = rig.manager._executors[BOT]
     gate.set()
-    await until(lambda: rig.manager._executors[BOT].orphans == frozenset())
+    await until(lambda: executor.orphans == frozenset())
+    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    assert BOT not in rig.manager._executors
+    assert executor in rig.manager._retired
+
+
+# ── #3683: 삭제의 끝의 등록부 — 부른 쪽의 취소, 늦게 끝난 저장, 서버 종료 ──
+
+
+async def _drive(rig: Rig, closing: asyncio.Future[Any]) -> None:
+    """취소를 삼키는 실행을 놓고 상한과 기한 밖의 잠만 깨우며 종료를 받는다."""
+    for strategy in Swallow.made:
+        strategy.release.set()
+    await wait_closing(closing, rig.clock)
+
+
+async def _stall_the_save(rig: Rig, gate: asyncio.Event) -> None:
+    """저장을 관문으로 붙든 채 기한을 넘겨 삭제를 멈춘다."""
+    rig.gated.gates.append(gate)
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    await until(
+        lambda: rig.gated.saving != [] and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
+    )
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict, match="삭제가 끝나지 않은 봇입니다"):
+        await asyncio.wait_for(deleting, 5)
+    assert rig.sup().state.stage is Stage.DELETE_STALLED
+
+
+async def test_3683_late_save_after_a_stall_ends_the_delete_with_one_alert(
+    rig: Rig,
+) -> None:
+    """저장의 기한, 멈춤, 관문을 엶: 삭제됨, 등록에서 빠짐, 「봇 정리 미완」은 하나."""
+    bot = await rig.create()
+    supervisor, executor = rig.sup(), rig.manager._executors[BOT]
+    gate = asyncio.Event()
+    try:
+        await _stall_the_save(rig, gate)
+        assert len(rig.notes(CLEANUP_TITLE)) == 1
+        gate.set()
+        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        assert supervisor.state.stage is Stage.DELETED
+        assert bot.status is BotStatus.DELETED
+        assert len(rig.notes(CLEANUP_TITLE)) == 1
+        await until(lambda: executor.orphans == frozenset())
+        assert BOT not in rig.manager._executors
+        assert executor in rig.manager._retired
+        assert rig.manager.get_bot(BOT) is None
+        with pytest.raises(BotNotFoundError):
+            await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    finally:
+        gate.set()
+
+
+async def test_3683_cancelled_delete_caller_still_retires_the_bot(rig: Rig) -> None:
+    """삭제를 부른 쪽이 기다리다 취소돼도 삭제가 끝나면 등록부에서 빠지고 닫힌다."""
+    bot = await rig.create()
+    supervisor, executor = rig.sup(), rig.manager._executors[BOT]
+    gate = asyncio.Event()
+    rig.gated.gates.append(gate)
+    try:
+        deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+        await until(lambda: rig.gated.saving != [])
+        deleting.cancel()
+        await until(deleting.done, 5)
+        assert deleting.cancelled()
+        gate.set()
+        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        assert BOT not in rig.manager._executors
+        assert executor in rig.manager._retired
+        task = supervisor._task
+        await until(lambda: task is not None and task.done(), 5)
+        assert supervisor.blocking
+        assert supervisor.state.stage is Stage.DELETED
+        assert bot.status is BotStatus.DELETED
+        assert rig.manager.get_bot(BOT) is None
+    finally:
+        gate.set()
+
+
+async def test_3683_request_holding_the_supervisor_after_the_hook_is_not_found(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """훅이 등록부에서 뺀 직후에 감독자를 쥔 요청이 오면 봇이 없다. 삭제는 성공이다."""
+    bot = await rig.create()
+    held = rig.sup()
+    late: list[Any] = []
+    retire = rig.manager._retire
+
+    def retire_then_ask(bot_id: str, supervisor: BotSupervisor) -> None:
+        retire(bot_id, supervisor)
+        late.append(held.put(Intent(Desired.STOP, IntentReason.COMMAND, "late")))
+
+    monkeypatch.setattr(rig.manager, "_retire", retire_then_ask)
+    cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    assert cleanup is not None
+    await until(lambda: late != [] and late[0] is not None and late[0].done(), 5)
+    with pytest.raises(BotNotFoundError):
+        rig.manager._answered(bot, late[0].result())
+
+
+async def test_3683_late_save_during_the_shutdown_closes_the_bot_once(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """서버 종료 중에 늦은 저장이 성공해도 같은 감독자와 실행기는 한 번만 닫힌다."""
+    await rig.create()
+    await rig.create(Swallow, bot_id=OTHER)
+    await rig.start(OTHER)
+    supervisor, executor = rig.sup(), rig.manager._executors[BOT]
+    closes = {"supervisor": 0, "executor": 0}
+    close_supervisor, close_executor = supervisor.close, executor.close
+
+    async def count_supervisor(*args: Any) -> None:
+        closes["supervisor"] += 1
+        await close_supervisor(*args)
+
+    async def count_executor(*args: Any) -> int:
+        closes["executor"] += 1
+        return await close_executor(*args)
+
+    monkeypatch.setattr(supervisor, "close", count_supervisor)
+    monkeypatch.setattr(executor, "close", count_executor)
+    gate = asyncio.Event()
+    closing: asyncio.Future[Any] | None = None
+    try:
+        await _stall_the_save(rig, gate)
+        closing = asyncio.ensure_future(rig.manager.stop_all())
+        await until(lambda: rig.clock.live(SHUTDOWN_RUN_DEADLINE_SECONDS) == 1, 5)
+        assert not closing.done()
+        gate.set()
+        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        await _drive(rig, closing)
+        assert closes == {"supervisor": 1, "executor": 1}
+        assert supervisor.state.stage is Stage.DELETED
+    finally:
+        gate.set()
+        if closing is not None:
+            await _drive(rig, closing)
 
 
 async def test_table_update_while_stopping_is_a_state_conflict(rig: Rig) -> None:

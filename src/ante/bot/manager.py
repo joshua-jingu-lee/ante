@@ -325,6 +325,7 @@ class BotManager:
         self._executors: dict[str, BotEffects] = {}
         self._retired: list[BotEffects] = []
         self._closing: set[asyncio.Task[None]] = set()
+        self._closes: dict[BotSupervisor | BotEffects, asyncio.Task[Any]] = {}
         self._settling: set[asyncio.Task[None]] = set()
         self._left_stops: dict[str, list[StopOrder]] = {}
 
@@ -2173,6 +2174,7 @@ class BotManager:
             sleep=self._sleep,
             delay=lambda effect: self._delay(bot, effect),
             transition=lambda state, event, _: _live_step(bot, state, event),
+            deleted=lambda: self._retire(bot_id, supervisor),
         )
         executor.attach(supervisor)
         self._executors[bot_id] = executor
@@ -2306,16 +2308,15 @@ class BotManager:
         )
         if reply is None or reply.tally is None:
             return None
-        await self._retire(bot_id, supervisor)
         return _cleanup_of(reply.tally, reply.details)
 
-    async def _retire(self, bot_id: str, supervisor: BotSupervisor) -> None:
-        """삭제의 답을 받은 뒤 감독자를 닫고 목록에서 뺀다(실행기는 종료가 닫는다)."""
+    def _retire(self, bot_id: str, supervisor: BotSupervisor) -> None:
+        """삭제가 끝난 감독자를 목록에서 빼고 닫기를 띄운다(실행기는 종료가 닫는다)."""
         if self._supervisors.get(bot_id) is not supervisor:
             return
         del self._supervisors[bot_id]
         self._retired.append(self._executors.pop(bot_id))
-        await supervisor.close(BOT_NOT_FOUND)
+        self._close_once(supervisor, lambda: supervisor.close(BOT_NOT_FOUND))
 
     async def _edit_supervised(
         self, bot_id: str, fn: Callable[[str, Any], Awaitable[Any]], arg: Any
@@ -2498,6 +2499,7 @@ class BotManager:
             closing = [
                 *(self._close_bot(s, e) for s, e in pairs),
                 *(self._close_bot(None, e) for e in self._retired),
+                *self._closes.values(),
             ]
             if not await _within(deadline, [*closing, *settles, *cleanups], keep=True):
                 logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
@@ -2509,9 +2511,26 @@ class BotManager:
         self, supervisor: BotSupervisor | None, executor: BotEffects
     ) -> asyncio.Task[None]:
         """감독자를 닫은 뒤 실행기를 닫는 태스크를 띄우고 끝날 때까지 쥔다."""
-        task = asyncio.ensure_future(_close_pair(supervisor, executor))
+        closes = (
+            []
+            if supervisor is None
+            else [self._close_once(supervisor, supervisor.close)]
+        )
+        seconds = SHUTDOWN_TOTAL_DEADLINE_SECONDS
+        closes.append(self._close_once(executor, lambda: executor.close(seconds)))
+        task = asyncio.ensure_future(_together(closes))
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
+        return task
+
+    def _close_once(
+        self, target: BotSupervisor | BotEffects, close: Callable[[], Awaitable[Any]]
+    ) -> asyncio.Task[Any]:
+        """그 감독자나 실행기를 닫는 태스크. 이미 띄웠으면 그 태스크를 낸다."""
+        task = self._closes.get(target)
+        if task is None:
+            task = asyncio.ensure_future(close())
+            self._closes[target] = task
         return task
 
 
@@ -2560,10 +2579,6 @@ async def _within(
     return not pending
 
 
-async def _close_pair(supervisor: BotSupervisor | None, executor: BotEffects) -> None:
+async def _together(closes: list[asyncio.Task[Any]]) -> None:
     """감독자를 닫아 그 단계를 실행기에 넘기며 실행기를 함께 닫는다."""
-    closing = executor.close(SHUTDOWN_TOTAL_DEADLINE_SECONDS)
-    if supervisor is None:
-        await closing
-        return
-    await asyncio.gather(supervisor.close(), closing)
+    await asyncio.gather(*closes)
