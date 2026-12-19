@@ -34,6 +34,7 @@ from tests.unit.test_bot_manager_supervised import (
 ON_STOP_DROP = "옛 전략 인스턴스 버림 — on_stop 대기 액션"
 STOP_DROP = "봇 정지 — 대기 액션"
 ON_STOP_IDS = {"ord-on-stop", "ord-mod"}
+START_DROP = "시작 실패 인스턴스 — on_stop 대기 액션"
 
 
 class Flags:
@@ -268,11 +269,12 @@ async def test_on_start_failure_keeps_the_actions_before_on_stop(
     await until(lambda: rig.clock.live(COOLDOWN) == 1)
     assert Calls.stops == 1
     assert _pending(rig) == ["ord-before"]
-    assert _logs(caplog, ON_STOP_DROP) == [f"{ON_STOP_DROP} 2건 버림: {BOT}"]
+    assert _logs(caplog, START_DROP) == [f"{START_DROP} 2건 버림: {BOT}"]
+    assert _logs(caplog, ON_STOP_DROP) == []
     rig.clock.fire(COOLDOWN)
     await until(lambda: "success" in _results(rig))
     assert Calls.stops == 1
-    assert _logs(caplog, ON_STOP_DROP) == [f"{ON_STOP_DROP} 2건 버림: {BOT}"]
+    assert _logs(caplog, START_DROP) == [f"{START_DROP} 2건 버림: {BOT}"]
     assert _sent(rig) == ["ord-before"]
     assert _modified(rig) == []
 
@@ -393,3 +395,37 @@ async def test_fail_closed_after_a_failed_on_start_does_not_stop_it_again(
     )
     assert Calls.starts == 2
     assert Calls.stops == 2
+
+
+class StartAndStopFail(Idle):
+    """``on_start`` 와 ``on_stop`` 이 둘 다 실패한다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        raise RuntimeError("start boom")
+
+    def on_stop(self) -> None:
+        super().on_stop()
+        raise RuntimeError("stop boom")
+
+
+async def test_on_start_error_is_the_failure_even_if_on_stop_also_raises(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.ERROR, logger="ante.bot")
+    bot = await rig.create(StartAndStopFail, auto_restart=False)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(
+        lambda: rig.of(BotErrorEvent) != [] and rig.sup().state.stage is Stage.IDLE
+    )
+    assert Calls.starts == 1 and Calls.stops == 1
+    assert bot.error_message == "start boom"
+    assert [e.error_message for e in rig.of(BotErrorEvent)] == ["start boom"]
+    failed = [
+        r
+        for r in caplog.records
+        if r.getMessage().startswith("on_stop 실패 — 시작에 실패한 인스턴스를 버린다")
+    ]
+    assert len(failed) == 1
+    assert failed[0].exc_info is not None
+    assert str(failed[0].exc_info[1]) == "stop boom"

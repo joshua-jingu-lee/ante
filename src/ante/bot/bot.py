@@ -115,7 +115,8 @@ class Bot:
 
         상태를 쓰지 않고 이벤트를 내지 않는다. 검사와 버리기와 생성자와
         ``on_start`` 가운데 무엇이 실패하면 쥐고 있던 실행이 열려 있을 때 그
-        실행에 끝을 적고 예외를 올린다(쥔 실행은 바꾸지 않는다).
+        실행에 끝을 적고 예외를 올린다(쥔 실행은 바꾸지 않는다). ``on_start`` 가
+        실패하면 그 인스턴스에 ``on_stop`` 을 곧바로 부른다.
         """
         held = self._run
         started = False
@@ -133,7 +134,9 @@ class Bot:
                 self.strategy.on_start()
             except Exception:
                 self._stop_and_drop(
-                    self.strategy, "on_stop 실패 — 시작에 실패한 인스턴스를 버린다: %s"
+                    self.strategy,
+                    "on_stop 실패 — 시작에 실패한 인스턴스를 버린다: %s",
+                    dropped="시작 실패 인스턴스 — on_stop 대기 액션 %d건 버림: %s",
                 )
                 raise
             started = True
@@ -171,7 +174,12 @@ class Bot:
             self.strategy, "on_stop 실패 — 옛 전략 인스턴스를 버린다: %s"
         )
 
-    def _stop_and_drop(self, strategy: Strategy, failed: str) -> None:
+    def _stop_and_drop(
+        self,
+        strategy: Strategy,
+        failed: str,
+        dropped: str = "옛 전략 인스턴스 버림 — on_stop 대기 액션 %d건 버림: %s",
+    ) -> None:
         """``on_stop`` 을 부르고 그것이 더한 대기 액션만 버린다."""
         self._strategy_stopped = True
         kept = self._ctx._drain_actions()
@@ -180,13 +188,9 @@ class Bot:
         except Exception:
             logger.exception(failed, self.bot_id)
         finally:
-            dropped = self._ctx._drain_actions()
-            if dropped:
-                logger.warning(
-                    "옛 전략 인스턴스 버림 — on_stop 대기 액션 %d건 버림: %s",
-                    len(dropped),
-                    self.bot_id,
-                )
+            added = self._ctx._drain_actions()
+            if added:
+                logger.warning(dropped, len(added), self.bot_id)
             self._ctx._pending_actions.extend(kept)
 
     async def stop(self) -> None:
