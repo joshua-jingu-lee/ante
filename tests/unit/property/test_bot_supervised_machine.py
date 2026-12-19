@@ -18,6 +18,7 @@ import asyncio
 from collections.abc import Coroutine
 from typing import Any
 
+import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -358,7 +359,9 @@ class SupervisedMachine(RuleBasedStateMachine):
         assert all(m.stops <= 1 for m in Ctl.made)
 
 
-TestBotSupervisedMachine = SupervisedMachine.TestCase
+TestBotSupervisedMachine = pytest.mark.deadline_fact(
+    "step", "규칙 fire가 잠든 단계의 기한을 깨워 단계를 버리게 한다"
+)(SupervisedMachine.TestCase)
 TestBotSupervisedMachine.settings = settings(
     max_examples=60, stateful_step_count=30, deadline=None
 )

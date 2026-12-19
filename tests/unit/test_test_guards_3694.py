@@ -53,6 +53,7 @@ EXPECTED_PHRASES = {
 }
 DEADLINE_WORDS = re.compile("상한|기한|단계 버림|편집 버림")
 WAKERS = {"fire_cap": "cap", "wake_including_deadlines": "step"}
+INNER_ARGS = ("-p", "no:cacheprovider", "-p", "no:asyncio")
 
 _LEAK_FAILS = """
 from ante.core import Database
@@ -640,7 +641,7 @@ def test_each_phrase_fails_an_unmarked_or_wrongly_marked_cell(
     source = _PHRASE_CELLS.format(phrase=phrase, args=args, kind=kind, other=other)
     pytester.makepyfile(test_inner=source)
 
-    reprec = pytester.inline_run("-p", "no:cacheprovider", plugins=[_check(request)])
+    reprec = pytester.inline_run(*INNER_ARGS, plugins=[_check(request)])
 
     phases = _phases(reprec)
     failed = {name for (name, _), out in phases.items() if out == "failed"}
@@ -698,7 +699,7 @@ def test_a_mark_needs_a_known_kind_and_a_reason(
 ) -> None:
     pytester.makepyfile(test_inner=_BAD_MARKS)
 
-    reprec = pytester.inline_run("-p", "no:cacheprovider", plugins=[_check(request)])
+    reprec = pytester.inline_run(*INNER_ARGS, plugins=[_check(request)])
 
     phases = _phases(reprec)
     setups = {name: out for (name, when), out in phases.items() if when == "setup"}

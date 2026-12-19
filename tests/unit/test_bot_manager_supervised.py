@@ -749,6 +749,7 @@ async def test_6_stop_returns_the_tally_and_the_expired_stops(rig: Rig) -> None:
     assert rig.notes(CLEANUP_TITLE) == []
 
 
+@pytest.mark.deadline_fact("step", "기한이 지난 단계를 버리는 것을 시험한다")
 async def test_d2_d4_step_deadline_counts_incomplete_and_ignores_the_late_end(
     rig: Rig,
 ) -> None:
@@ -973,6 +974,9 @@ async def test_new_path_subscribes_the_stop_request_and_account_events_only(
     }
 
 
+@pytest.mark.deadline_fact(
+    "cap", "종료의 상한이 끝나지 않는 실행을 두고 돌아오는 것을 시험한다"
+)
 async def test_d6_shutdown_gives_up_the_run_and_returns_within_the_total(
     rig: Rig,
 ) -> None:
@@ -993,6 +997,8 @@ async def test_d6_shutdown_gives_up_the_run_and_returns_within_the_total(
     assert Calls.stops == 1
 
 
+@pytest.mark.deadline_fact("cap", "종료의 상한이 매달린 정리를 끊는 것을 시험한다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 정리에 남은 단계나 편집이 버려진다")
 async def test_d6_total_deadline_cuts_a_hanging_step_of_the_shutdown(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1016,6 +1022,7 @@ async def test_d6_total_deadline_cuts_a_hanging_step_of_the_shutdown(
     await until(lambda: executor.orphans == frozenset())
 
 
+@pytest.mark.deadline_fact("step", "기한이 지난 단계를 버리는 것을 시험한다")
 async def test_d6_abandoned_db_task_ends_before_stop_all_returns(rig: Rig) -> None:
     await rig.create()
     rig.gated.gates.append(asyncio.Event())
@@ -1074,6 +1081,7 @@ def _orphan(rig: Rig) -> asyncio.Task[Any]:
     return orphan
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
     rig: Rig,
 ) -> None:
@@ -1090,6 +1098,7 @@ async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
     assert rig.sup().state.stage is Stage.RUNNING
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_abandoned_cancel_runs_to_the_end_while_the_bot_stays_stopped(
     rig: Rig,
 ) -> None:
@@ -1104,6 +1113,7 @@ async def test_late_abandoned_cancel_runs_to_the_end_while_the_bot_stays_stopped
     assert rig.sup().state.stage is Stage.IDLE
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_cancel_stuck_at_a_request_asks_no_more_after_the_next_run(
     rig: Rig,
 ) -> None:
@@ -1126,6 +1136,7 @@ async def test_late_cancel_stuck_at_a_request_asks_no_more_after_the_next_run(
     assert len(rig.cancel_seen) == 1
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_cancel_stuck_at_the_recheck_sends_nothing_after_the_next_run(
     rig: Rig,
 ) -> None:
@@ -1156,6 +1167,7 @@ async def test_late_cancel_stuck_at_the_recheck_sends_nothing_after_the_next_run
     assert rig.of(OrderCancelEvent) == []
 
 
+@pytest.mark.deadline_fact("cap", "취소를 삼키는 전략이라 종료의 상한이 사실이다")
 async def test_shutdown_during_a_command_stop_still_cancels(
     rig: Rig,
 ) -> None:
@@ -1186,6 +1198,8 @@ async def _stuck_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
     return editing, gate
 
 
+@pytest.mark.deadline_fact("cap", "종료의 상한이 매달린 정리를 끊는 것을 시험한다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 정리에 남은 단계나 편집이 버려진다")
 async def test_d6_stop_all_returns_within_the_total_even_if_an_edit_is_stuck(
     rig: Rig,
 ) -> None:
@@ -1219,6 +1233,9 @@ async def _gated_edit(rig: Rig) -> tuple[asyncio.Future[Any], asyncio.Event]:
     return editing, gate
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_stuck_edit_times_out_and_the_stop_proceeds(rig: Rig) -> None:
     """결정: 편집이 30초를 넘기면 기한의 실패로 답하고 뒤의 정지가 진행된다."""
     await rig.create()
@@ -1241,6 +1258,9 @@ async def test_stuck_edit_times_out_and_the_stop_proceeds(rig: Rig) -> None:
     await until(lambda: executor.orphans == frozenset())
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_stuck_edit_does_not_hold_the_start(rig: Rig) -> None:
     await rig.create()
     editing, gate = await _gated_edit(rig)
@@ -1282,6 +1302,9 @@ class Receiving(Swallow):
     )
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_late_budget_edit_after_the_delete_refund_writes_no_budget(
     rig: Rig,
 ) -> None:
@@ -1332,6 +1355,8 @@ async def test_rotate_signal_key_while_a_running_bot_is_deleted_is_not_found(
     await asyncio.wait_for(deleting, 5)
 
 
+@pytest.mark.deadline_fact("cap", "종료의 상한이 매달린 정리를 끊는 것을 시험한다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 정리에 남은 단계나 편집이 버려진다")
 async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel(
     rig: Rig,
 ) -> None:
@@ -1484,6 +1509,9 @@ class Recorder:
 
 @pytest.mark.parametrize("live", [False, True])
 @pytest.mark.parametrize("target", [800_000.0, 100_000.0])
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
     rig: Rig, live: bool, target: float
 ) -> None:
@@ -1610,6 +1638,9 @@ async def test_edit_cancelled_inside_is_a_state_conflict(rig: Rig) -> None:
     assert rig.sup().state.stage is Stage.IDLE
 
 
+@pytest.mark.deadline_fact(
+    "step", "닫히는 감독자가 진행 중의 편집을 버리는 것을 시험한다"
+)
 async def test_edit_when_the_supervisor_closes_answers_the_closed_code(
     rig: Rig,
 ) -> None:
@@ -1826,6 +1857,9 @@ async def test_table_delete_while_deleting_gets_the_same_completion(rig: Rig) ->
     assert rig.manager.get_bot(BOT) is None
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_table_start_after_a_stalled_delete_is_not_found(rig: Rig) -> None:
     await rig.create()
     gate = asyncio.Event()
@@ -1872,6 +1906,9 @@ async def _stall_the_save(rig: Rig, gate: asyncio.Event) -> None:
     assert rig.sup().state.stage is Stage.DELETE_STALLED
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_3683_late_save_after_a_stall_ends_the_delete_with_one_alert(
     rig: Rig,
 ) -> None:
@@ -1944,6 +1981,9 @@ async def test_3683_request_holding_the_supervisor_after_the_hook_is_not_found(
         rig.manager._answered(bot, late[0].result())
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_3683_late_save_during_the_shutdown_closes_the_bot_once(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2394,6 +2434,9 @@ class Swapped(Idle):
     """늦은 편집이 묶는 새 전략."""
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_late_edit_does_not_restore_after_a_start(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

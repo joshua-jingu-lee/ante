@@ -454,6 +454,9 @@ async def test_d5_settle_failure_is_logged_and_sweeps_with_one_result_alert(
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_stuck_edit_times_out_and_the_account_sweep_proceeds(
     rig: Rig,
 ) -> None:
@@ -553,6 +556,8 @@ async def test_bot_created_on_a_suspended_account_is_flagged_and_refused(
     assert bot._run.number == 0
 
 
+@pytest.mark.deadline_fact("cap", "취소를 삼키는 전략이라 종료의 상한이 사실이다")
+@pytest.mark.deadline_fact("step", "취소를 삼키는 실행의 정지 단계를 기한으로 깨운다")
 async def test_d6_stop_all_cancels_a_pending_account_settle(rig: Rig) -> None:
     await make_bot(rig, Swallow)
     await rig.start()

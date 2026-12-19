@@ -744,6 +744,9 @@ def test_is_deleting_is_the_deleting_stages_and_deleted(
 # ── #3653: 편집의 기한, 닫기의 차례와 코드 ──
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_edit_past_the_deadline_is_handed_over_and_the_next_edit_conflicts(
     rig: Rig,
 ) -> None:
