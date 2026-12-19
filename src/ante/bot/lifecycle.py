@@ -142,6 +142,7 @@ class Tally:
     lookup_failed: int = 0
     incomplete: int = 0
     skipped: int = 0
+    steps_failed: int = 0
 
     def __add__(self, other: Tally) -> Tally:
         return Tally(
@@ -150,12 +151,14 @@ class Tally:
             self.lookup_failed + other.lookup_failed,
             self.incomplete + other.incomplete,
             self.skipped + other.skipped,
+            self.steps_failed + other.steps_failed,
         )
 
     @property
     def has_failure(self) -> bool:
-        """실패, 조회 실패, 미완 가운데 하나라도 있으면 참."""
-        return self.failed > 0 or self.lookup_failed > 0 or self.incomplete > 0
+        """취소 실패, 단계의 실패, 조회 실패, 미완 가운데 하나라도 있으면 참."""
+        failures = (self.failed, self.steps_failed, self.lookup_failed, self.incomplete)
+        return any(n > 0 for n in failures)
 
 
 @dataclass(frozen=True, slots=True)
@@ -874,18 +877,32 @@ def _end_run(state: Lifecycle) -> tuple[Effect, ...]:
     return (CallOnStop(state.run), CloseSignalChannel(ChannelClose.BOT_STOPPED))
 
 
-def _step_tally(event: StepEnded) -> Tally:
-    """성공이 아닌 단계의 끝은 집계에 실패가 없어도 실패 하나로 센다."""
-    if event.outcome is Outcome.OK or event.tally.has_failure:
-        return event.tally
-    return event.tally + Tally(failed=1)
+def _step_tally(outcome: Outcome, tally: Tally) -> Tally:
+    """성공이 아닌 단계의 끝은 집계에 실패가 없어도 단계의 실패 하나로 센다."""
+    if outcome is Outcome.OK or tally.has_failure:
+        return tally
+    return tally + Tally(steps_failed=1)
+
+
+def _summed(tally: Tally, event: StepEnded) -> Tally:
+    """집계에 단계의 끝을 더한다. 조회에 성공한 삭제의 취소가 주문의 끝을 정한다."""
+    if event.step is not DeleteStep.CANCEL_ORDERS:
+        return tally + _step_tally(event.outcome, event.tally)
+    if event.outcome is not Outcome.FAILED and event.tally.lookup_failed == 0:
+        own = _step_tally(event.outcome, event.tally)
+        return replace(
+            tally + own, failed=own.failed, lookup_failed=0, skipped=own.skipped
+        )
+    own = _step_tally(event.outcome, replace(event.tally, failed=0, skipped=0))
+    lookup = int(tally.lookup_failed > 0 or own.lookup_failed > 0)
+    return replace(tally + own, lookup_failed=lookup)
 
 
 def _on_step_ended(state: Lifecycle, event: StepEnded) -> Transition:
     """정리의 단계의 끝. 실행 끝냄은 실행의 끝과 기한으로만 끝난다."""
     if event.step is StopStep.END_RUN or not _current(state, event.step, event.entry):
         return state, ()
-    added = replace(state, tally=state.tally + _step_tally(event))
+    added = replace(state, tally=_summed(state.tally, event))
     if state.step not in HALTING_STEPS:
         return _advance(added, ())
     if event.outcome is Outcome.OK:
@@ -924,6 +941,8 @@ def _stopped(state: Lifecycle, before: tuple[Effect, ...]) -> Transition:
         state, stage=Stage.IDLE, step=None, remaining=(), shown=BotStatus.STOPPED
     )
     cancel, *failed = _closing(state)
+    if state.desired is Desired.DELETE:
+        failed = []
     effects: tuple[Effect, ...] = (
         *before,
         cancel,
