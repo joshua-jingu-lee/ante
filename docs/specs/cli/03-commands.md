@@ -282,6 +282,7 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
 - `ante bot start <bot_id>`: live
   `BotManager.get_bot(bot_id)`로 존재 확인 후, `account_service.get(bot.config.account_id)`로
   계좌 프리셋의 필수 인증정보 사전 검증. `BotManager.start_bot()` 호출 후 audit action `bot.start`를 기록한다.
+  전략의 생성자나 `on_start`가 실패해도 성공으로 답한다(그 실패는 봇의 실행의 실패다).
   성공 응답 payload는 `{"bot": bot.get_info()}`다(IPC `result`에서는 최상위,
   CLI `--format json`에서는 `data.bot`). cold-path fallback은 없다.
 - `ante bot stop <bot_id>`: live
