@@ -71,7 +71,7 @@ async def test_closes_and_keeps_the_object(tmp_path):
 _SLOW_WORKER_END = """
 import gc
 import sys
-import time
+import threading
 
 import aiosqlite
 import aiosqlite.core as core
@@ -80,15 +80,17 @@ import pytest
 import tests._leak_guard as guard
 
 guard.CLOSED_JOIN_SECONDS = {wait!r}
+guard.JOIN_SECONDS = {wait!r}
 _WORKER = core._connection_worker_thread
+_RELEASE = threading.Event()
 
 
-def _ends_late(tx):
+def _ends_on_release(tx):
     _WORKER(tx)
-    time.sleep({hold!r})
+    _RELEASE.wait({hold!r})
 
 
-core._connection_worker_thread = _ends_late
+core._connection_worker_thread = _ends_on_release
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -101,6 +103,21 @@ def pytest_sessionfinish(session):
         and obj._thread.is_alive()
     ]
     sys.stderr.write(f"CLOSED_ALIVE {{len(alive)}}\\n")
+    if {release_at!r} == "join":
+        for obj in alive:
+            obj._thread.join = _release_then(obj._thread.join)
+
+
+def _release_then(join):
+    def _join(timeout=None):
+        _RELEASE.set()
+        join(timeout)
+
+    return _join
+
+
+def pytest_unconfigure(config):
+    _RELEASE.set()
 """
 
 _COUNTS_GUARDS = """
@@ -229,8 +246,12 @@ def test_a_session_without_a_leak_passes(tmp_path: Path) -> None:
 def test_a_closed_db_whose_worker_ends_just_after_the_session_passes(
     tmp_path: Path,
 ) -> None:
-    """닫은 연결의 일꾼이 세션의 끝보다 조금 늦게 끝나도 누수가 아니다."""
-    conftest = _SLOW_WORKER_END.format(wait=5, hold=0.5)
+    """닫은 연결의 일꾼이 세션의 끝보다 조금 늦게 끝나도 누수가 아니다.
+
+    임시 conftest의 tryfirst ``pytest_sessionfinish``가 「닫혔지만 살아 있다」를 적고,
+    일꾼은 갈고리(trylast)가 그 스레드를 ``join``할 때에야 풀린다.
+    """
+    conftest = _SLOW_WORKER_END.format(wait=5, hold=20, release_at="join")
     (tmp_path / "conftest.py").write_text(conftest, "utf-8")
     (tmp_path / "test_clean.py").write_text(_CLOSED_BUT_STILL_REFERENCED, "utf-8")
 
@@ -245,8 +266,11 @@ def test_a_closed_db_whose_worker_ends_just_after_the_session_passes(
 def test_a_closed_db_whose_worker_outlives_the_wait_fails_the_session(
     tmp_path: Path,
 ) -> None:
-    """닫았는데 일꾼이 기다림의 기한 안에 끝나지 않으면 종료를 막으므로 누수다."""
-    conftest = _SLOW_WORKER_END.format(wait=0.2, hold=1.5)
+    """닫았는데 일꾼이 기다림의 기한 안에 끝나지 않으면 종료를 막으므로 누수다.
+
+    일꾼은 갈고리가 판정한 뒤의 ``pytest_unconfigure``에서야 풀린다.
+    """
+    conftest = _SLOW_WORKER_END.format(wait=0.2, hold=20, release_at="unconfigure")
     (tmp_path / "conftest.py").write_text(conftest, "utf-8")
     (tmp_path / "test_clean.py").write_text(_CLOSED_BUT_STILL_REFERENCED, "utf-8")
 
@@ -291,13 +315,19 @@ def test_the_private_aiosqlite_attributes_the_guard_reads_exist(
 
 
 def test_the_guard_fails_loudly_without_the_closed_attribute(tmp_path: Path) -> None:
-    """닫혔음을 아는 속성이 사라지면 조용히 지나가지 않고 예외로 드러난다."""
+    """살아 있는 연결에서 닫혔음을 아는 속성이 사라지면 예외로 드러난다."""
     guard = importlib.import_module("tests._leak_guard")
     conn = aiosqlite.connect(str(tmp_path / "unstarted.db"))
+    release = threading.Event()
+    conn._thread = threading.Thread(target=release.wait, args=(SUBPROCESS_DEADLINE,))
     del conn._running
-
-    with pytest.raises(AttributeError, match="_running"):
-        guard.holds_the_exit(conn)
+    conn._thread.start()
+    try:
+        with pytest.raises(AttributeError, match="_running"):
+            guard.holds_the_exit(conn)
+    finally:
+        release.set()
+        conn._thread.join(SUBPROCESS_DEADLINE)
 
 
 def test_the_watch_ends_an_exit_that_waits_on_a_thread(tmp_path: Path) -> None:

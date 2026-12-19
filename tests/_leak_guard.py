@@ -49,11 +49,13 @@ def db_path(conn: aiosqlite.Connection) -> str:
 def holds_the_exit(conn: aiosqlite.Connection) -> bool:
     """일꾼이 살아 있으면 참이다. 닫힌 연결은 일꾼의 끝을 잠깐 기다린 뒤에 본다.
 
-    ``close()``는 일꾼에 멈춤을 넣고 돌아오므로 닫은 직후의 일꾼은 잠깐 살아 있다.
-    닫혔음은 ``stop()``이 내리는 ``_running``으로 안다(없으면 ``AttributeError``).
+    ``close()``는 멈춤의 결과까지 기다리고 돌아오지만, 일꾼은 그 뒤에 루프를
+    빠져나가는 중이라 닫은 직후에 잠깐 살아 있다. 닫혔음은 ``stop()``이 내리는
+    ``_running``으로 안다(살아 있는 연결에서 없으면 ``AttributeError``).
     """
-    closed = not conn._running
-    if closed and conn._thread.is_alive():
+    if not conn._thread.is_alive():
+        return False
+    if not conn._running:
         conn._thread.join(CLOSED_JOIN_SECONDS)
     return conn._thread.is_alive()
 
