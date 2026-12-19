@@ -81,6 +81,10 @@ def test_ci_shard_matrix_is_one_to_n():
     assert matrix == list(range(1, len(matrix) + 1))
 
 
+def test_update_default_shards_matches_the_ci_matrix():
+    assert _load_updater().DEFAULT_SHARDS == len(_ci_shard_matrix())
+
+
 def test_largest_shard_is_at_most_twice_the_mean():
     total = len(_ci_shard_matrix())
     counts = [0] * total
@@ -564,7 +568,7 @@ def _updater_args(tmp_path: Path, *extra: str) -> tuple[list[str], Path]:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     output = tmp_path / "out" / "shard_durations.json"
-    return [str(artifacts), "--output", str(output), *extra], output
+    return [str(artifacts), "--shards", "5", "--output", str(output), *extra], output
 
 
 def test_updater_fails_when_collection_fails(tmp_path, capsys, monkeypatch):
