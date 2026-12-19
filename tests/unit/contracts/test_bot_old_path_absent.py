@@ -9,8 +9,9 @@
 
 뒤쪽 대조군은 실제 소스에 옛 이름이나 인자를 하나 되살려 판정이 달라지는지 본다.
 
-알려진 한계: 문자열 안의 이름(``getattr(self, "...")``), 다른 파일의 같은 이름(계좌의
-``_on_account_suspended`` 같은 전이 함수), ``**kwargs`` 로 넘긴 인자는 세지 않는다.
+알려진 한계: 문자열 안의 이름(``getattr(self, "...")``), 다른 파일의 같은 이름
+(``lifecycle`` 의 전이 함수 ``_on_account_suspended``), ``**kwargs`` 로 넘긴 인자는
+세지 않는다.
 """
 
 from __future__ import annotations
