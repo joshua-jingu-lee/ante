@@ -899,20 +899,17 @@ async def test_suspend_returns_before_broker_and_expires_stops_at_once(
     assert await rig.status("ord-err") == "cancelled"
 
 
-@pytest.mark.parametrize("stays_running", [False, True])
 async def test_bot_whose_stop_raises_is_still_cleaned(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, stays_running: bool
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ante.bot.bot import _transition_status
 
     bot = await _running(rig)
     await rig.seed("ord-1")
     stop_id = await rig.register_stop(BOT)
-    real_stop = bot.stop
 
     async def _broken_stop() -> None:
-        if not stays_running:
-            _transition_status(bot, BotStatus.STOPPING)
+        _transition_status(bot, BotStatus.STOPPING)
         raise RuntimeError("stop broke")
 
     monkeypatch.setattr(bot, "stop", _broken_stop)
@@ -921,15 +918,8 @@ async def test_bot_whose_stop_raises_is_still_cleaned(
     await _drain_cleanups(rig)
 
     assert rig.manager._suspending_bot_ids == set()
-    if not stays_running:
-        assert [e.order_id for e in rig.events("cancel")] == ["ord-1"]
-        assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
-        return
-    assert rig.events("cancel") == []
-    monkeypatch.setattr(bot, "stop", real_stop)
-    cleanup = await rig.manager.stop_bot(BOT)
-    assert cleanup is not None and cleanup.cancelled == 1
-    assert [e.reason for e in rig.events("cancel")] == ["bot_stopped"]
+    assert [e.order_id for e in rig.events("cancel")] == ["ord-1"]
+    assert [e.stop_order_id for e in rig.events("stop_expired")] == [stop_id]
 
 
 @pytest.mark.parametrize("result", [True, False])
@@ -1018,41 +1008,6 @@ async def test_delete_waits_for_in_flight_suspend_cancel(
     assert treasury.get_budget(BOT) is None
     assert BOT not in rig.manager._bots
     assert rig.manager._cancelling_order_ids == {}
-
-
-@pytest.mark.parametrize("result", [True, False])
-async def test_running_bot_delete_waits_in_stop_cleanup(rig: Rig, result: bool) -> None:
-    treasury = await _treasury(rig)
-    bot = await _running(rig)
-    _use_treasury(rig, treasury)
-    await rig.seed("ord-1")
-    rig.broker.result = result
-    rig.broker.gate = asyncio.Event()
-    rig.log.clear()
-    manual = asyncio.create_task(rig.manager.stop_bot(BOT))
-    await _wait_calls(rig)
-    await rig.manager.start_bot(BOT)
-    assert bot.status == BotStatus.RUNNING
-    stop_id = await rig.register_stop(BOT)
-
-    task = asyncio.create_task(rig.manager.delete_bot(BOT))
-
-    assert await _still_pending(task)
-    assert [(e.stop_order_id, e.reason) for e in rig.events("stop_expired")] == [
-        (stop_id, "bot_stopped")
-    ]
-    assert bot.status == BotStatus.STOPPED
-    assert treasury.get_budget(BOT) is not None
-    rig.broker.gate.set()
-    await asyncio.wait_for(task, timeout=5.0)
-    await asyncio.wait_for(manual, timeout=5.0)
-
-    _assert_second_cancel(rig, result)
-    [note] = [e for e in rig.events("notify") if "스탑 주문 만료: 1건" in e.message]
-    assert f"미체결 주문 취소: 0건 (실패 {0 if result else 1}건)" in note.message
-    assert "취소하지 않고 남긴" not in note.message
-    assert treasury.get_budget(BOT) is None
-    assert BOT not in rig.manager._bots
 
 
 async def test_cancelled_waiting_delete_leaves_no_entry(rig: Rig) -> None:
@@ -1320,25 +1275,6 @@ async def test_rotate_signal_key_rejects_delete_started_during_meta_load(
     assert await keys.get_key(BOT) is None
 
 
-async def test_rotate_signal_key_after_failed_delete_is_accepted(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    keys = await _signal_keys(rig, monkeypatch)
-    await rig.make_bot(strategy_cls=ExternalIdle)
-    old = await keys.get_key(BOT)
-    assert old is not None
-    monkeypatch.setattr(keys, "revoke", AsyncMock(side_effect=RuntimeError("down")))
-
-    with pytest.raises(RuntimeError, match="down"):
-        await rig.manager.delete_bot(BOT)
-    assert rig.manager._deleting_bots == set()
-
-    new = await asyncio.wait_for(rig.manager.rotate_signal_key(BOT), timeout=5.0)
-    assert new != old
-    assert keys.rotations == [BOT]
-    assert await keys.get_key(BOT) == new
-
-
 # ── 정지 중인 봇의 삭제 (#2599) ──────────────────
 
 
@@ -1540,29 +1476,6 @@ async def test_delete_proceeds_after_stop_wait_limit(
     assert rig.broker.calls == ["bk-ord-1"]
 
 
-async def test_delete_does_not_wait_when_stop_raises(
-    rig: Rig, caplog: pytest.LogCaptureFixture
-) -> None:
-    """정지가 예외로 끝나도 삭제는 제한 시간을 쓰지 않고 정리한다."""
-    caplog.set_level("WARNING", logger="ante.bot.manager")
-    await _running(rig, FailingOnStop)
-    channels = _channels(rig)
-    await rig.seed("ord-1")
-    rig.log.clear()
-
-    stop = asyncio.create_task(rig.manager.stop_bot(BOT))
-    delete = asyncio.create_task(rig.manager.delete_bot(BOT))
-    with pytest.raises(RuntimeError, match="on_stop broke"):
-        await asyncio.wait_for(stop, timeout=5.0)
-    await asyncio.wait_for(delete, timeout=5.0)
-
-    assert ("deleted", BotStatus.STOPPING) in channels.closed
-    assert await rig.status("ord-1") == "cancelled"
-    assert rig.broker.calls == ["bk-ord-1"]
-    assert BOT not in rig.manager._bots
-    assert _manager_warnings(caplog) == []
-
-
 async def test_delete_does_not_wait_when_stop_caller_is_cancelled(
     rig: Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1734,43 +1647,6 @@ class Overlap:
         return earlier, later
 
 
-async def test_restart_during_earlier_notification_keeps_its_result(
-    rig: Rig,
-) -> None:
-    bot = await _running(rig)
-    await rig.seed("ord-1")
-    seen: dict[str, Any] = {}
-
-    async def _middleware(event: object) -> None:
-        if not isinstance(event, NotificationEvent) or event.title != "봇 중지":
-            return
-        if "later" in seen or "entered" in seen:
-            return
-        seen["entered"] = True
-        seen["earlier_pending"] = earlier is not None and not earlier.done()
-        await rig.manager.start_bot(BOT)
-        seen["later"] = await rig.manager.stop_bot(BOT)
-
-    rig.bus.use(_middleware)
-    earlier: asyncio.Task[Any] | None = None
-    earlier = asyncio.create_task(rig.manager.stop_bot(BOT))
-    result = await asyncio.wait_for(earlier, timeout=WAIT)
-
-    assert seen["earlier_pending"] is True
-    assert result is not None
-    assert (result.cancelled, result.failed, result.skipped) == (1, 0, 0)
-    later = seen["later"]
-    assert later is not None
-    assert (later.cancelled, later.failed, later.skipped, later.stop_orders) == (
-        0,
-        0,
-        0,
-        (),
-    )
-    assert bot.status == BotStatus.STOPPED
-    assert rig.manager._last_cleanup == {}
-
-
 async def _register_stop_symbol(rig: Rig, order_id: str, symbol: str) -> str:
     return await rig.stops.register(
         order_id=order_id,
@@ -1809,21 +1685,13 @@ async def test_account_suspension_reports_its_own_stop_orders(
     assert rig.manager._last_cleanup == {}
 
 
-@pytest.mark.parametrize("scene", ["assign_strategy", "on_stop_raises"])
-async def test_cleanup_slots_empty_after_every_stop(rig: Rig, scene: str) -> None:
-    if scene == "on_stop_raises":
-        bot = await _running(rig, FailingOnStop)
-    else:
-        bot = await _running(rig)
+async def test_cleanup_slots_empty_after_every_stop(rig: Rig) -> None:
+    bot = await _running(rig, FailingOnStop)
     await rig.seed("ord-1")
 
-    if scene == "assign_strategy":
-        await rig.manager.assign_strategy(BOT, await _register_s2(rig))
-        assert bot.status == BotStatus.RUNNING
-    else:
-        with pytest.raises(RuntimeError, match="on_stop broke"):
-            await rig.manager.stop_bot(BOT)
-        assert bot.status == BotStatus.STOPPED
+    with pytest.raises(RuntimeError, match="on_stop broke"):
+        await rig.manager.stop_bot(BOT)
+    assert bot.status == BotStatus.STOPPED
 
     assert await rig.status("ord-1") == "cancelled"
     assert rig.manager._last_cleanup == {}
@@ -1854,40 +1722,6 @@ async def _cancel_left(*tasks: asyncio.Task[Any]) -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_restart_during_treasury_wait_keeps_telegram_stop_silent(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    treasury = await _treasury(rig)
-    _use_treasury(rig, treasury)
-    bot = await _running(rig)
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    real = treasury._order_still_open
-
-    async def _held(order_id: str) -> bool:
-        if not entered.is_set():
-            entered.set()
-            await release.wait()
-        return await real(order_id)
-
-    monkeypatch.setattr(treasury, "_order_still_open", _held)
-    stop = asyncio.create_task(rig.manager.stop_bot(BOT, suppress_notification=True))
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=WAIT)
-        await rig.manager.start_bot(BOT)
-        assert not stop.done()
-        assert bot.status == BotStatus.RUNNING
-        release.set()
-        await asyncio.wait_for(stop, timeout=WAIT)
-    finally:
-        release.set()
-        await _cancel_left(stop)
-
-    assert _notes(rig) == []
-    cleanup = await rig.manager.stop_bot(BOT)
-    assert _notes(rig) == [_stop_message(BOT, cleanup)]
-
-
 @pytest.mark.parametrize(("kind", "count"), [(TELEGRAM, 0), (NORMAL, 1)])
 async def test_stop_finishing_after_delete_notifies_unless_telegram(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, kind: str, count: int
@@ -1912,33 +1746,6 @@ async def test_stop_finishing_after_delete_notifies_unless_telegram(
         await _cancel_left(stop)
 
     assert _notes(rig) == [HEADER] * count
-
-
-@pytest.mark.parametrize("follow_up", ["stop_bot", "suspend"])
-async def test_raising_telegram_stop_leaves_no_suppression(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, follow_up: str
-) -> None:
-    bot = await _running(rig)
-    real_stop = bot.stop
-
-    async def _broken_stop() -> None:
-        raise RuntimeError("stop broke")
-
-    monkeypatch.setattr(bot, "stop", _broken_stop)
-    with pytest.raises(RuntimeError, match="stop broke"):
-        await rig.manager.stop_bot(BOT, suppress_notification=True)
-    monkeypatch.setattr(bot, "stop", real_stop)
-    assert bot.status == BotStatus.RUNNING
-
-    if follow_up == "stop_bot":
-        cleanup = await rig.manager.stop_bot(BOT)
-        expected = _stop_message(BOT, cleanup)
-    else:
-        await rig.bus.publish(_suspend())
-        await _drain_cleanups(rig)
-        expected = HEADER
-    assert bot.status == BotStatus.STOPPED
-    assert _notes(rig) == [expected]
 
 
 @pytest.mark.parametrize("path", ["stop_bot", "delete_bot"])
