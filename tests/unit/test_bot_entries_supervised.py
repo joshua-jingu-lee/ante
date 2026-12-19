@@ -31,6 +31,7 @@ from ante.ipc.registry import CommandRegistry, register_all_handlers
 from ante.ipc.server import IPCServer, IPCServerState
 from ante.notification.telegram_receiver import TelegramCommandReceiver
 from ante.strategy import Strategy
+from ante.strategy.registry import StrategyStatus
 from ante.trade.order_tracker import OrderTrackerRecord
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -61,6 +62,14 @@ class Raises(Idle):
 
 class Next(Idle):
     """배정의 새 전략."""
+
+
+class StartFails(Idle):
+    """``on_start`` 가 예외를 낸다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        raise RuntimeError("on_start boom")
 
 
 class EntryRig(Rig):
@@ -134,9 +143,13 @@ async def rig(tmp_path: Path) -> AsyncIterator[EntryRig]:
     try:
         yield made
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(db.close(), 5.0)
+        try:
+            await made.shut()
+        finally:
+            try:
+                await made.stops.stop()
+            finally:
+                await asyncio.wait_for(db.close(), 5.0)
 
 
 async def _stopping(rig: EntryRig) -> asyncio.Task[dict[str, Any]]:
@@ -245,6 +258,58 @@ async def test_ipc_start_during_shutdown_is_a_state_conflict(rig: EntryRig) -> N
     reply = await rig.send("bot.start", bot_id=BOT)
     assert rig.code(reply) == "BOT_STATE_CONFLICT"
     assert reply["error"]["message"] == f"서비스가 종료 중입니다: {BOT}"
+
+
+# ── 전략의 on_start 가 실패하는 시작, 재개, 배정의 재시작은 성공으로 답한다 ──
+
+
+def _errors(rig: EntryRig) -> list[str]:
+    return [n.message for n in rig.notes("봇 에러")]
+
+
+@pytest.mark.parametrize("auto_restart", [True, False], ids=["on", "off"])
+async def test_ipc_start_with_a_failing_on_start_is_ok_then_a_bot_error(
+    rig: EntryRig, auto_restart: bool
+) -> None:
+    await rig.create(StartFails, auto_restart=auto_restart)
+    reply = await rig.send("bot.start", bot_id=BOT)
+    assert reply["status"] == "ok"
+    if auto_restart:
+        await until(lambda: rig.clock.live(COOLDOWN) == 1)
+        assert rig.sup().state.stage is Stage.RESTART_WAIT
+    else:
+        await until(lambda: rig.sup().state.stage is Stage.IDLE)
+        status = await rig.send("bot.status", bot_id=BOT)
+        assert status["result"]["bot"]["status"] == "stopped"
+        assert status["result"]["bot"]["stop_reason"] == "restart_exhausted"
+    assert _errors(rig) == [f"봇 `{BOT}`\non_start boom"]
+
+
+async def test_approval_resume_with_a_failing_on_start_succeeds(rig: EntryRig) -> None:
+    await rig.create(StartFails, auto_restart=False)
+    await rig.exec("bot_resume", bot_id=BOT)
+    await until(lambda: rig.sup().state.stage is Stage.IDLE and _errors(rig) != [])
+    assert _errors(rig) == [f"봇 `{BOT}`\non_start boom"]
+
+
+async def test_approval_assign_to_a_failing_on_start_succeeds(
+    rig: EntryRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot = await rig.create(auto_restart=False)
+    await rig.start()
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return StartFails
+
+    adopted = SimpleNamespace(status=StrategyStatus.ADOPTED)
+    rig.approval.strategy_registry = SimpleNamespace(
+        get=AsyncMock(return_value=adopted)
+    )
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+    await rig.exec("bot_assign_strategy", bot_id=BOT, strategy_id="s-next")
+    await until(lambda: rig.sup().state.stage is Stage.IDLE and _errors(rig) != [])
+    assert bot.config.strategy_id == "s-next"
+    assert _errors(rig) == [f"봇 `{BOT}`\non_start boom"]
 
 
 # ── 전략의 on_stop 이 예외를 낼 때(판정 대기 — 권고대로 새 길 그대로) ──
