@@ -3,23 +3,23 @@
 **상태 대입**: ``src/ante/bot/bot.py``·``src/ante/bot/manager.py``·
 ``src/ante/bot/executor.py`` 에서 대상이 ``.status`` 속성인 ``Assign``/``AnnAssign``/
 ``AugAssign`` (대상은 튜플·리스트·``Starred`` 안까지 펼친다)의 (파일, 둘러싼 함수,
-값의 ``ast.unparse``)가 리터럴 목록 6개와 같다. 전이 함수 안의 1개, 생성자의 초기값
-1개, 복원(``load_from_db``) 2개, 감독자의 실행기의 표시(``ShowStatus``)와 닫힌 채
-멈춤(``fail_closed``) 2개다. ``src/ante`` 의 다른 파일에서 대상이 속성이고 값이
-``BotStatus.<멤버>`` 이거나 ``BotStatus(...)`` 호출인 대입은 0이다.
+값의 ``ast.unparse``)가 리터럴 목록 4개와 같다. 전이 함수 안의 1개, 생성자의 초기값
+1개, 감독자의 실행기의 표시(``ShowStatus``)와 닫힌 채 멈춤(``fail_closed``) 2개다.
+``src/ante`` 의 다른 파일에서 대상이 속성이고 값이 ``BotStatus.<멤버>`` 이거나
+``BotStatus(...)`` 호출인 대입은 0이다.
 
 **전이 함수**: ``src/ante/bot/`` 안에서 ``_transition_status`` 는 ``bot.py`` 의
 모듈 수준 함수 하나다. 그것을 부르는 곳의 (파일, 둘러싼 함수, 둘째 인자)가
-리터럴 목록 6개와 같다. 다른 모듈의 같은 이름 함수(계좌·멤버·결재)는 그 모듈의
+리터럴 목록 5개와 같다. 다른 모듈의 같은 이름 함수(계좌·멤버·결재)는 그 모듈의
 구조 테스트가 잠근다.
 
 **봇 상태 SQL**: ``src/ante`` 의 문자열 상수를 공백을 정규화하고 대문자로 바꿔
 읽는다. ``UPDATE bots`` 를 담고 ``SET`` 절(``SET`` 과 ``WHERE`` 사이, 쉼표로 나눈
-각 항의 ``=`` 왼쪽)에 ``status`` 가 있는 것은 ``BotManager.delete_bot`` 과
-``cold_path_remove_bot`` 과 실행기의 ``BotEffects._save_deleted`` 안의 3개뿐이고,
-모두 ``status`` 항의 오른쪽이 ``?`` 다. ``INSERT [OR …] INTO bots``·
-``REPLACE INTO bots`` 를 담은 것은 ``BotManager._save_bot_config`` 안의 1개뿐이고,
-열 목록과 ``DO UPDATE SET`` 절에 ``status`` 가 없다.
+각 항의 ``=`` 왼쪽)에 ``status`` 가 있는 것은 ``cold_path_remove_bot`` 과 실행기의
+``BotEffects._save_deleted`` 안의 2개뿐이고, 모두 ``status`` 항의 오른쪽이 ``?``
+다. ``INSERT [OR …] INTO bots``·``REPLACE INTO bots`` 를 담은 것은
+``BotManager._save_bot_config`` 안의 1개뿐이고, 열 목록과 ``DO UPDATE SET`` 절에
+``status`` 가 없다.
 
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
@@ -58,8 +58,6 @@ EXPECTED_STATUS_ASSIGNMENTS = [
     (_BOT, "_transition_status", "target"),
     (_EXECUTOR, "_show", "after"),
     (_EXECUTOR, "fail_closed", "BotStatus.ERROR"),
-    (_MANAGER, "load_from_db", "BotStatus(status_str)"),
-    (_MANAGER, "load_from_db", "BotStatus.CREATED"),
 ]
 
 EXPECTED_TRANSITION_CALLS = [
@@ -68,13 +66,11 @@ EXPECTED_TRANSITION_CALLS = [
     (_BOT, "start", "BotStatus.RUNNING"),
     (_BOT, "stop", "BotStatus.STOPPED"),
     (_BOT, "stop", "BotStatus.STOPPING"),
-    (_MANAGER, "delete_bot", "BotStatus.DELETED"),
 ]
 
 EXPECTED_STATUS_UPDATES = [
     (_COLD_PATH, "cold_path_remove_bot"),
     (_EXECUTOR, "BotEffects._save_deleted"),
-    (_MANAGER, "BotManager.delete_bot"),
 ]
 
 EXPECTED_INSERTS = [(_MANAGER, "BotManager._save_bot_config")]
@@ -295,7 +291,7 @@ def test_transition_function_call_sites():
 def test_bot_status_is_updated_only_in_delete_paths_with_a_parameter():
     sources = _real_sources()
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["?", "?", "?"]
+    assert status_update_values(sources) == ["?", "?"]
 
 
 def test_bots_are_inserted_only_in_save_bot_config_without_status():
@@ -324,13 +320,13 @@ def _with(path: str, old: str, new: str) -> dict[str, str]:
 def test_control_extra_status_assignment_is_caught():
     sources = _with(
         _MANAGER,
-        "            _transition_status(bot, BotStatus.DELETED)\n",
-        "            _transition_status(bot, BotStatus.DELETED)\n"
+        "            del self._bots[bot.bot_id]\n",
+        "            del self._bots[bot.bot_id]\n"
         "            bot.status = BotStatus.DELETED\n",
     )
     found = status_assignments(sources)
-    assert len(found) == 7
-    assert (_MANAGER, "delete_bot", "BotStatus.DELETED") in found
+    assert len(found) == len(EXPECTED_STATUS_ASSIGNMENTS) + 1
+    assert (_MANAGER, "_forget", "BotStatus.DELETED") in found
 
 
 def test_control_tuple_status_assignment_is_caught():
@@ -345,11 +341,13 @@ def test_control_tuple_status_assignment_is_caught():
 
 def test_control_missing_status_assignment_is_caught():
     sources = _with(
-        _MANAGER,
-        "                bot.status = BotStatus.CREATED\n",
-        "                pass\n",
+        _EXECUTOR,
+        "        self._bot.status = after\n",
+        "        pass\n",
     )
-    assert len(status_assignments(sources)) == 5
+    found = status_assignments(sources)
+    assert len(found) == len(EXPECTED_STATUS_ASSIGNMENTS) - 1
+    assert (_EXECUTOR, "_show", "after") not in found
 
 
 def test_control_bot_status_value_elsewhere_is_caught():
@@ -369,17 +367,13 @@ def test_control_bot_status_value_elsewhere_is_caught():
 def test_control_extra_transition_call_is_caught():
     sources = _with(
         _MANAGER,
-        "        self._require_registered(bot)\n"
-        "        if bot.status == BotStatus.RUNNING:\n"
-        "            raise BotStateConflict(\n",
-        "        self._require_registered(bot)\n"
-        "        _transition_status(bot, BotStatus.RUNNING)\n"
-        "        if bot.status == BotStatus.RUNNING:\n"
-        "            raise BotStateConflict(\n",
+        "            del self._bots[bot.bot_id]\n",
+        "            del self._bots[bot.bot_id]\n"
+        "            _transition_status(bot, BotStatus.RUNNING)\n",
     )
     found = transition_calls(sources)
-    assert len(found) == 7
-    assert (_MANAGER, "start_bot", "BotStatus.RUNNING") in found
+    assert len(found) == len(EXPECTED_TRANSITION_CALLS) + 1
+    assert (_MANAGER, "_forget", "BotStatus.RUNNING") in found
 
 
 def test_control_missing_transition_call_is_caught():
@@ -389,7 +383,7 @@ def test_control_missing_transition_call_is_caught():
         "        self.status = BotStatus.STOPPED\n",
     )
     assert (_BOT, "stop", "BotStatus.STOPPED") not in transition_calls(sources)
-    assert len(transition_calls(sources)) == 5
+    assert len(transition_calls(sources)) == len(EXPECTED_TRANSITION_CALLS) - 1
     assert (_BOT, "stop", "BotStatus.STOPPED") in status_assignments(sources)
 
 
@@ -414,20 +408,19 @@ def test_control_literal_status_update_is_caught():
         "UPDATE bots SET status = 'deleted', updated_at",
     )
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["'DELETED'", "?", "?"]
+    assert status_update_values(sources) == ["'DELETED'", "?"]
 
 
 def test_control_extra_status_update_is_caught():
     sources = _with(
         _MANAGER,
-        '                "DELETE FROM bots WHERE bot_id = ?",\n',
-        '                "update   bots set name = ?,status = ? WHERE bot_id = ?",\n',
+        "            \"SELECT 1 FROM bots WHERE bot_id = ? AND status = 'deleted'\",\n",
+        '            "update   bots set name = ?,status = ? WHERE bot_id = ?",\n',
     )
     assert status_updates(sources) == [
         (_COLD_PATH, "cold_path_remove_bot"),
         (_EXECUTOR, "BotEffects._save_deleted"),
-        (_MANAGER, "BotManager.delete_bot"),
-        (_MANAGER, "BotManager.delete_bot"),
+        (_MANAGER, "BotManager._is_deleted_bot_id"),
     ]
 
 
@@ -437,10 +430,7 @@ def test_control_missing_status_update_is_caught():
         "UPDATE bots SET status = ?, updated_at",
         "UPDATE bots SET updated_at",
     )
-    assert status_updates(sources) == [
-        (_EXECUTOR, "BotEffects._save_deleted"),
-        (_MANAGER, "BotManager.delete_bot"),
-    ]
+    assert status_updates(sources) == [(_EXECUTOR, "BotEffects._save_deleted")]
 
 
 def test_control_extra_insert_is_caught():
