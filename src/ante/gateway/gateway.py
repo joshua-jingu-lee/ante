@@ -14,7 +14,11 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
     from ante.eventbus.bus import EventBus
-    from ante.eventbus.events import OrderApprovedEvent, OrderSubmittedEvent
+    from ante.eventbus.events import (
+        NotificationEvent,
+        OrderApprovedEvent,
+        OrderSubmittedEvent,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +101,10 @@ class APIGateway:
         except Exception:
             return None, True
 
-    async def _modify_status_gate(self, account_id: str, *, side: str) -> str | None:
-        """정정의 ``broker.modify_order`` 직전 계좌 상태 재확인(막으면 알림 한 건)."""
+    async def _modify_status_block(
+        self, account_id: str, *, side: str
+    ) -> tuple[str, NotificationEvent] | None:
+        """정정의 ``broker.modify_order`` 직전 계좌 상태 재확인 — 막으면 사유와 알림."""
         from ante.account.gate import (
             account_status_block_reason,
             build_not_ready_notification,
@@ -111,13 +117,11 @@ class APIGateway:
                 self._account_service, account, fetch_failed=fetch_failed
             )
         )
-        if reason is not None:
-            await self._eventbus.publish(
-                build_not_ready_notification(
-                    account_id=account_id, reason=reason, side=side
-                )
-            )
-        return reason
+        if reason is None:
+            return None
+        return reason, build_not_ready_notification(
+            account_id=account_id, reason=reason, side=side
+        )
 
     async def _readiness_gate(self, account_id: str, *, side: object) -> None:
         """계층3 active-order gate — ``broker.place_order`` **직전** 단일 재확인."""
@@ -780,14 +784,14 @@ class APIGateway:
                 await _reject("modify_budget_increase_unsupported", symbol=sym, side=sd)
                 return
 
-        status_reason: str | None = None
+        status_block: tuple[str, NotificationEvent] | None = None
         ok = False
         try:
             rate_limiter = self._get_rate_limiter(account_id)
             await rate_limiter.acquire()
             broker = await self._get_broker(account_id)
-            status_reason = await self._modify_status_gate(account_id, side=sd)
-            if status_reason is None:
+            status_block = await self._modify_status_block(account_id, side=sd)
+            if status_block is None:
                 ok = await broker.modify_order(
                     record.broker_order_id,
                     quantity=record.ordered_qty,
@@ -803,10 +807,12 @@ class APIGateway:
             await _reject(str(e), symbol=sym, side=sd)
             return
 
-        if status_reason is not None:
+        if status_block is not None:
+            status_reason, notification = status_block
             logger.warning(
                 "주문 정정 거부(계좌 상태): %s — %s", event.order_id, status_reason
             )
+            await self._eventbus.publish(notification)
             await _reject(status_reason, symbol=sym, side=sd)
             return
 

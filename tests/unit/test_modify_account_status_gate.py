@@ -297,6 +297,59 @@ class TestGatewayLayer:
         _assert_single_rejection(rig, "account_status_unavailable")
 
 
+class TestStateCombinations:
+    async def test_gateway_rejects_modify_when_suspended_in_memory_only(
+        self, rig: _Rig
+    ) -> None:
+        """계좌의 상태가 메모리에서만 정지인 때 게이트웨이가 정정을 거부한다."""
+
+        async def _suspend() -> None:
+            await rig.suspend(persist=False)
+
+        limiter = rig.hold_rate_limiter(_suspend)
+
+        await rig.bus.publish(rig.modify())
+
+        assert limiter.acquired == 1
+        rig.svc.get_broker.assert_awaited_once_with(ACC)  # type: ignore[attr-defined]
+        _assert_single_rejection(rig, "account_suspended")
+
+    async def test_gateway_rejects_modify_when_account_lookup_is_missing(
+        self, rig: _Rig
+    ) -> None:
+        """계좌 서비스에 조회의 길이 없을 때 게이트웨이가 정정을 거부한다."""
+
+        async def _drop_lookup() -> None:
+            rig.svc.get = None  # type: ignore[assignment,method-assign]
+
+        limiter = rig.hold_rate_limiter(_drop_lookup)
+
+        await rig.bus.publish(rig.modify())
+
+        assert limiter.acquired == 1
+        rig.svc.get_broker.assert_awaited_once_with(ACC)  # type: ignore[attr-defined]
+        _assert_single_rejection(rig, "account_status_unavailable")
+
+    async def test_rule_engine_rejects_modify_when_rules_unavailable_and_suspended(
+        self, rig: _Rig
+    ) -> None:
+        """규칙을 쓸 수 없고 계좌도 정지인 때 규칙 엔진이 정정을 거부한다."""
+        assert rig.engine is not None
+        rig.engine.mark_rules_unavailable("test")
+        await rig.suspend()
+        event = rig.modify()
+
+        await rig.bus.publish(event)
+
+        assert [e.reason for e in rig.cap.rejected] == [
+            "account_not_ready: rules_unavailable"
+        ]
+        assert getattr(event, "_consumed", False) is True
+        assert rig.cap.executed == []
+        rig.broker.modify_order.assert_not_called()
+        rig.svc.get_broker.assert_not_called()  # type: ignore[attr-defined]
+
+
 class TestPassThrough:
     async def test_active_account_modify_reaches_broker(self, rig: _Rig) -> None:
         """활성 계좌의 정정은 그대로 증권사에 닿는다."""
