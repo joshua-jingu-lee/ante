@@ -590,6 +590,7 @@ async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
     rig.log.clear()
 
     cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    notes = list(rig.events("cleanup_failed"))
 
     names = rig.names()
     assert names.count("cancel") == (2 if state == "running-failing" else 1)
@@ -602,13 +603,43 @@ async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
     assert BOT not in rig.manager._bots
     assert treasury.get_budget(BOT) is None
     assert cleanup is not None
-    if not state.startswith("running"):
-        # 정지를 거치지 않는 삭제만 센다 — 정지에서 잇는 삭제의 셈은 #3681이 정한다
-        assert (cleanup.cancelled, cleanup.failed) == ((0, 1) if failing else (1, 0))
+    assert (cleanup.cancelled, cleanup.failed) == ((0, 1) if failing else (1, 0))
     if failing:
-        await _until(lambda: rig.events("cleanup_failed") != [], "봇 정리 미완 알림")
+        (note,) = notes
+        assert "미체결 주문 취소: 0건 (실패 1건," in note.message
+    else:
+        assert notes == []
     with pytest.raises(BotNotFoundError):
         await rig.manager.delete_bot(BOT)
+
+
+async def test_delete_retry_after_a_rejected_stop_cancel_counts_the_order_once(
+    rig: Rig,
+) -> None:
+    """#3681: 정지의 취소는 거절되고 삭제의 재시도가 취소하면 실패도 미완 알림도 없다"""
+    await _running(rig)
+    await rig.seed("ord-1")
+    rig.broker.result = False
+    cancel = rig.broker.cancel_order
+
+    async def reject_once(broker_order_id: str) -> bool:
+        try:
+            return await cancel(broker_order_id)
+        finally:
+            rig.broker.result = True
+
+    rig.broker.cancel_order = reject_once  # type: ignore[method-assign]
+    rig.log.clear()
+
+    cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+
+    assert rig.broker.completed == ["bk-ord-1", "bk-ord-1"]
+    assert await rig.status("ord-1") == "cancelled"
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    (stopped,) = rig.events("notify")
+    assert "미체결 주문 취소: 0건 (실패 1건)" in stopped.message
+    assert rig.events("cleanup_failed") == []
 
 
 async def test_delete_created_bot_without_orders_cleans_nothing(rig: Rig) -> None:
@@ -1412,7 +1443,8 @@ async def test_revoke_failure_still_finishes_the_delete(rig: Rig) -> None:
     assert keys.revoke.await_count == 1
     assert cleanup is not None
     assert cleanup.failed == 1
-    assert len(rig.events("cleanup_failed")) == 1
+    (note,) = rig.events("cleanup_failed")
+    assert "미체결 주문 취소: 0건 (실패 1건," in note.message
     row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
     assert row is not None
     assert row["status"] == "deleted"

@@ -662,6 +662,7 @@ def _tally_line(tally: Tally) -> str:
     """집계의 한 줄. 건너뛴 주문이 있을 때만 그 수를 덧붙인다."""
     skipped = f", 건너뜀 {tally.skipped}건" if tally.skipped else ""
     return (
-        f"미체결 주문 취소: {tally.cancelled}건 (실패 {tally.failed}건, "
+        f"미체결 주문 취소: {tally.cancelled}건 "
+        f"(실패 {tally.failed + tally.steps_failed}건, "
         f"조회 실패 {tally.lookup_failed}건, 미완 {tally.incomplete}건{skipped})"
     )
