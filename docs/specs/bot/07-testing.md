@@ -5,15 +5,15 @@
 # 테스트 고려사항
 
 - Bot 생성 시 전략 로드 및 StrategyContext 주입 정상 동작
-- start() → on_start() 호출 + BotStartedEvent 발행 확인
-- _run_loop()에서 on_step() 호출 → Signal 반환 → OrderRequestEvent 변환 확인
-- _run_loop() 매 사이클 완료 시 BotStepCompletedEvent 발행 확인 (result="success", signal_count, duration_ms)
+- 시작 → on_start() 호출 + BotStartedEvent 발행 확인
+- 실행 루프에서 on_step() 호출 → Signal 반환 → OrderRequestEvent 변환 확인
+- 실행 루프 매 사이클 완료 시 BotStepCompletedEvent 발행 확인 (result="success", signal_count, duration_ms)
 - on_step 타임아웃 시 BotStepCompletedEvent(result="timeout") 발행 확인
 - 시그널 수 초과 시 BotStepCompletedEvent(result="signal_overflow") 발행 확인
 - 예외 발생 시 BotStepCompletedEvent(result="error") 발행 확인
 - 빈 Signal 리스트 반환 시 OrderRequestEvent 미발행 확인 (BotStepCompletedEvent는 발행)
 - 예외 발생 시 해당 봇만 ERROR, 다른 봇 영향 없음 확인
-- stop() → Task 취소 + on_stop() 호출 + BotStoppedEvent 발행 확인
+- 정지 → Task 취소 + on_stop() 호출 + BotStoppedEvent 발행 확인
 - on_stop() 예외 시 정지는 끝나고(STOPPED, BotStoppedEvent) stop_bot은 성공으로 답하며 예외는 로그로만 남음, 실행 중 assign_strategy는 새 전략으로 다시 시작, 계좌 정지는 나머지 봇을 계속 중지 확인
 - 전략의 생성자나 on_start()가 실패하는 시작·재개·배정의 재시작은 성공으로 답하고 「봇 에러」와 재시작 정책으로 감 확인
 - 오류 뒤의 자동 재시작·재개·전략 교체가 옛 전략 인스턴스의 on_stop()을 한 번 부름(정상 정지 뒤에는 다시 부르지 않음, 거부되는 시작·재개에서는 부르지 않음, 예외는 로그만, on_stop이 더한 대기 액션은 버리고 앞에 있던 것은 남김) 확인
