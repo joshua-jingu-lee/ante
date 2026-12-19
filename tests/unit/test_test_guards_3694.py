@@ -56,6 +56,53 @@ async def test_closes(tmp_path):
     await db.close()
 """
 
+_CLOSED_BUT_STILL_REFERENCED = """
+import aiosqlite
+
+_KEPT = []
+
+
+async def test_closes_and_keeps_the_object(tmp_path):
+    conn = await aiosqlite.connect(str(tmp_path / "closed.db"))
+    await conn.close()
+    _KEPT.append(conn)
+"""
+
+_SLOW_WORKER_END = """
+import gc
+import sys
+import time
+
+import aiosqlite
+import aiosqlite.core as core
+import pytest
+
+import tests._leak_guard as guard
+
+guard.CLOSED_JOIN_SECONDS = {wait!r}
+_WORKER = core._connection_worker_thread
+
+
+def _ends_late(tx):
+    _WORKER(tx)
+    time.sleep({hold!r})
+
+
+core._connection_worker_thread = _ends_late
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionfinish(session):
+    alive = [
+        obj
+        for obj in gc.get_objects()
+        if isinstance(obj, aiosqlite.Connection)
+        and not obj._running
+        and obj._thread.is_alive()
+    ]
+    sys.stderr.write(f"CLOSED_ALIVE {{len(alive)}}\\n")
+"""
+
 _COUNTS_GUARDS = """
 from pathlib import Path
 
@@ -177,6 +224,39 @@ def test_a_session_without_a_leak_passes(tmp_path: Path) -> None:
     assert "1 passed" in outcome.out
     assert outcome.ret == pytest.ExitCode.OK
     assert "닫히지 않은" not in outcome.err
+
+
+def test_a_closed_db_whose_worker_ends_just_after_the_session_passes(
+    tmp_path: Path,
+) -> None:
+    """닫은 연결의 일꾼이 세션의 끝보다 조금 늦게 끝나도 누수가 아니다."""
+    conftest = _SLOW_WORKER_END.format(wait=5, hold=0.5)
+    (tmp_path / "conftest.py").write_text(conftest, "utf-8")
+    (tmp_path / "test_clean.py").write_text(_CLOSED_BUT_STILL_REFERENCED, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out
+    assert "CLOSED_ALIVE 1" in outcome.err
+    assert outcome.ret == pytest.ExitCode.OK, outcome.err
+    assert "닫히지 않은" not in outcome.err
+
+
+def test_a_closed_db_whose_worker_outlives_the_wait_fails_the_session(
+    tmp_path: Path,
+) -> None:
+    """닫았는데 일꾼이 기다림의 기한 안에 끝나지 않으면 종료를 막으므로 누수다."""
+    conftest = _SLOW_WORKER_END.format(wait=0.2, hold=1.5)
+    (tmp_path / "conftest.py").write_text(conftest, "utf-8")
+    (tmp_path / "test_clean.py").write_text(_CLOSED_BUT_STILL_REFERENCED, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out
+    assert "CLOSED_ALIVE 1" in outcome.err
+    assert outcome.ret == pytest.ExitCode.TESTS_FAILED
+    assert "닫히지 않은 DB 연결 1개" in outcome.err
+    assert "closed.db" in outcome.err
 
 
 @pytest.mark.parametrize(
