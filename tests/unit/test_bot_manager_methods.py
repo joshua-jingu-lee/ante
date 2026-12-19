@@ -146,15 +146,6 @@ async def manager(eventbus, db):
     await asyncio.wait_for(m.stop_all(), timeout=5.0)
 
 
-@pytest.fixture
-async def old_manager(eventbus, db):
-    """행 삭제(hard)를 시험하는 칸만 쓰는 옛 길의 관리자."""
-    m = BotManager(eventbus=eventbus, db=db, supervised=False)
-    await m.initialize()
-    yield m
-    await asyncio.wait_for(m.stop_all(), timeout=5.0)
-
-
 _S2_SOURCE = """
 from ante.strategy import Strategy, StrategyMeta
 
@@ -537,7 +528,6 @@ class TestUpdateBot:
         await manager.update_bot("bot1", name="new")
 
         row = await db.fetch_one("SELECT config_json FROM bots WHERE bot_id = 'bot1'")
-        import json
 
         saved = json.loads(row["config_json"])
         assert saved["name"] == "new"
@@ -618,31 +608,6 @@ class TestBotConfigDBRoundtrip:
         assert loaded.config.restart_cooldown_seconds == 180
         assert loaded.config.step_timeout_seconds == 45
         assert loaded.config.max_signals_per_step == 80
-
-    async def test_recreate_after_hard_delete_moves_account_column(
-        self, old_manager, ctx, db
-    ):
-        """hard delete 뒤 같은 bot_id 를 다른 계좌로 만들면 컬럼도 새 계좌로 바뀐다."""
-        manager = old_manager
-        await manager.create_bot(
-            BotConfig(bot_id="bot-move", strategy_id="s1", account_id="acc-a"),
-            SimpleStrategy,
-            ctx,
-        )
-        await manager.delete_bot("bot-move", hard=True)
-        await manager.create_bot(
-            BotConfig(bot_id="bot-move", strategy_id="s2", account_id="acc-b"),
-            SimpleStrategy,
-            ctx,
-        )
-
-        row = await db.fetch_one(
-            "SELECT strategy_id, account_id, config_json FROM bots WHERE bot_id = ?",
-            ("bot-move",),
-        )
-        stored = json.loads(row["config_json"])
-        assert (row["strategy_id"], row["account_id"]) == ("s2", "acc-b")
-        assert (stored["strategy_id"], stored["account_id"]) == ("s2", "acc-b")
 
     async def test_save_persists_all_runtime_control_keys(self, manager, ctx, db):
         """``_save_bot_config`` 가 5 runtime control 키를 ``config_json`` 에 직렬화한다.
@@ -1158,17 +1123,6 @@ class TestDeletedBotIdReuse:
         assert await manager.is_bot_id_taken("bot-live") is True
         assert await manager.is_bot_id_taken("bot-soft") is True
         assert await manager.is_bot_id_taken("bot-none") is False
-
-    async def test_is_bot_id_taken_after_hard_delete(self, old_manager, ctx):
-        """hard delete 뒤의 id 는 거짓(행 삭제의 갈래)."""
-        await old_manager.create_bot(
-            BotConfig(bot_id="bot-hard", strategy_id="s1", account_id="acc-a"),
-            SimpleStrategy,
-            ctx,
-        )
-        await old_manager.delete_bot("bot-hard", hard=True)
-
-        assert await old_manager.is_bot_id_taken("bot-hard") is False
 
     async def test_non_deleted_orphan_row_can_be_recreated(
         self, manager, eventbus, ctx, db

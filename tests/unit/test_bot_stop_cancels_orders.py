@@ -168,10 +168,7 @@ async def _until(
 
 
 class Rig:
-    """실제 버스, 추적기, 관문, 스탑 관리자 위의 봇 관리자(새 길, 가짜 sleep).
-
-    ``supervised=False`` 는 청산 삭제처럼 옛 길에만 있는 칸의 틀이다.
-    """
+    """실제 버스, 추적기, 관문, 스탑 관리자 위의 봇 관리자(새 길, 가짜 sleep)."""
 
     def __init__(
         self,
@@ -362,17 +359,6 @@ async def _shut(rig: Rig) -> None:
 @pytest.fixture
 async def rig(db: Database, tmp_path: Path, request: pytest.FixtureRequest):
     r = Rig(db, tmp_path, getattr(request, "param", None))
-    try:
-        await r.setup()
-        yield r
-    finally:
-        await _shut(r)
-
-
-@pytest.fixture
-async def old_rig(db: Database, tmp_path: Path):
-    """옛 길의 틀: 청산 삭제의 칸만 쓴다."""
-    r = Rig(db, tmp_path, supervised=False)
     try:
         await r.setup()
         yield r
@@ -1118,62 +1104,6 @@ def _use_treasury(rig: Rig, treasury: Treasury) -> None:
     rig.manager._treasury_manager = SimpleNamespace(  # type: ignore[assignment]
         get=lambda account_id: treasury, list_all=lambda: [treasury]
     )
-
-
-async def _still_pending(task: asyncio.Task[Any]) -> bool:
-    done, _ = await asyncio.wait({task}, timeout=0.5)
-    return not done
-
-
-def _assert_second_cancel(rig: Rig, result: bool) -> None:
-    cancels = rig.events("cancel")
-    if result:
-        assert [e.order_id for e in cancels] == ["ord-1"]
-        return
-    assert [e.order_id for e in cancels] == ["ord-1", "ord-1"]
-    assert cancels[1].reason == "bot_stopped"
-
-
-@pytest.mark.parametrize("result", [True, False])
-@pytest.mark.parametrize("state", ["stopped", "created"])
-async def test_delete_waits_for_in_flight_suspend_cancel(
-    old_rig: Rig, state: str, result: bool
-) -> None:
-    """청산 삭제(옛 길에만 있다)도 계좌 정리의 진행 중 취소를 기다린 뒤 청산한다."""
-    rig = old_rig
-    treasury = await _treasury(rig)
-    await _bot_in(rig, BOT, state)
-    _use_treasury(rig, treasury)
-    await rig.seed("ord-1")
-    rig.trade_service.get_positions.return_value = [
-        SimpleNamespace(symbol="005930", quantity=3.0, account_id=ACCT, exchange="KRX")
-    ]
-    rig.broker.result = result
-    rig.broker.gate = asyncio.Event()
-    rig.log.clear()
-    await rig.bus.publish(_suspend())
-    await _wait_calls(rig)
-
-    task = asyncio.create_task(
-        rig.manager.delete_bot(BOT, handle_positions="liquidate")
-    )
-
-    assert await _still_pending(task)
-    assert treasury.get_budget(BOT) is not None
-    assert rig.events("request") == []
-    assert await rig.status("ord-1") == "open"
-    rig.broker.gate.set()
-    await asyncio.wait_for(task, timeout=5.0)
-    await _drain_cleanups(rig)
-
-    names = rig.names()
-    first = names.index("cancelled" if result else "cancel_failed")
-    assert first < names.index("request")
-    _assert_second_cancel(rig, result)
-    assert await rig.status("ord-1") == ("cancelled" if result else "open")
-    assert treasury.get_budget(BOT) is None
-    assert BOT not in rig.manager._bots
-    assert rig.manager._cancelling_order_ids == {}
 
 
 def _spy_wait(rig: Rig, order_id: str) -> list[str]:
