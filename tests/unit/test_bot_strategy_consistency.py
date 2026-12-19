@@ -29,6 +29,7 @@ from ante.strategy import (
 )
 from ante.strategy.exceptions import IncompatibleExchangeError, StrategyNotFoundError
 from ante.strategy.registry import StrategyRegistry
+from tests.unit.test_bot_restore import _ContextFactory
 
 # ── Fake 구현체 ──────────────────────────────────
 
@@ -212,6 +213,18 @@ async def _make_nasdaq_account(account_service, account_id="acc-nasdaq"):
     )
     await account_service.create(account)
     return account
+
+
+async def _reboot(eventbus, db, account_service=None) -> tuple[BotManager, int]:
+    """같은 DB 위에 새 관리자를 세우고 ``restore_bots`` 까지 돈다(데몬 재기동)."""
+    manager = BotManager(
+        eventbus=eventbus,
+        db=db,
+        context_factory=_ContextFactory(),  # type: ignore[arg-type]
+        account_service=account_service,
+    )
+    await manager.initialize()
+    return manager, await manager.restore_bots()
 
 
 async def _row_strategy_ids(db, bot_id):
@@ -601,14 +614,14 @@ class TestLifecycleOrderPreserved:
             pass
 
 
-# ── (g) load_from_db 후 재로드 일관 ──────────────────────────────
+# ── (g) 재기동의 복원 후 재로드 일관 ──────────────────────────────
 
 
 class TestReloadConsistency:
     async def test_assign_then_reload_consistent(self, manager, eventbus, ctx, db, s2):
-        """#2130 (g): assign 후 새 매니저로 load_from_db → 컬럼 기반 복원이 일관.
+        """#2130 (g): assign 후 새 매니저로 restore_bots → 컬럼 기반 복원이 일관.
 
-        load_from_db 는 컬럼을 읽어 BotConfig 를 만든다. assign 으로 컬럼과
+        restore_bots 는 컬럼을 읽어 BotConfig 를 만든다. assign 으로 컬럼과
         config_json 이 모두 새 ID 이므로, 재로드된 config 와 DB 의 두 store 가
         모두 같은 ID 를 가리켜야 한다.
         """
@@ -616,9 +629,7 @@ class TestReloadConsistency:
         await manager.create_bot(config, SimpleStrategy, ctx)
         await manager.assign_strategy("bot1", s2)
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        manager2, count = await _reboot(eventbus, db)
         assert count == 1
 
         reloaded = manager2.get_bot("bot1")
@@ -638,9 +649,7 @@ class TestReloadConsistency:
         await manager_with_account.create_bot(config, SimpleStrategy, ctx)
         await manager_with_account.update_bot("bot1", strategy_id=new_sid)
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        await manager2.load_from_db()
+        manager2, _ = await _reboot(eventbus, db, account_service)
 
         reloaded = manager2.get_bot("bot1")
         col, cfg = await _row_strategy_ids(db, "bot1")
@@ -697,7 +706,7 @@ class TestUpdateBotAccountConsistency:
     ):
         """(b) #2274 무회귀: ``_save_bot_config`` UPSERT(account_id=excluded) 가
         내부 persistence 경로(change_strategy)에서 account_id 컬럼↔config_json
-        일관성을 유지하고, 재시작(load_from_db) 시 그대로 복원된다.
+        일관성을 유지하고, 재시작(restore_bots) 시 그대로 복원된다.
 
         account_id 변경은 ``update_bot`` 에서 거부되지만, ``account_id =
         excluded.account_id`` UPSERT 자체는 create/내부 persistence 경로에서
@@ -715,10 +724,8 @@ class TestUpdateBotAccountConsistency:
         acc_col, acc_cfg = await _row_account_ids(db, "bot1")
         assert acc_col == "acc-test" == acc_cfg
 
-        # 재시작 시뮬레이션: 새 매니저로 DB 에서 재로드 → account_id 복원.
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        # 재시작 시뮬레이션: 새 매니저로 DB 에서 복원 → account_id 복원.
+        manager2, count = await _reboot(eventbus, db, account_service)
         assert count == 1
 
         reloaded = manager2.get_bot("bot1")

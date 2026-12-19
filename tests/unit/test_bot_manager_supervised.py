@@ -1,4 +1,4 @@
-"""관리자의 새 길(``BotManager(supervised=True)``)의 사례 (#3592).
+"""관리자의 새 길(감독자와 실행기)의 사례 (#3592).
 
 운영은 이 길을 켠다(구조 테스트, #3654). 새 길의 관리자는 봇마다 감독자 하나와 실제
 실행기 하나를 두고, 명령을 감독자의 의도로 넣는다. 결정의 칸(①–⑩, D1–D4, D6)마다
@@ -285,7 +285,7 @@ class Rig:
         self.cancel_gate: asyncio.Event | None = None
         self.cancel_seen: list[str] = []
 
-    async def setup(self, supervised: bool | None = True, **kwargs: Any) -> None:
+    async def setup(self, **kwargs: Any) -> None:
         await self.tracker.initialize()
         self.stops.start()
         treasury = Treasury(
@@ -295,7 +295,7 @@ class Rig:
         await treasury.set_account_balance(10_000_000.0)
         self.treasury = treasury
         self.treasuries._treasuries[ACCT] = treasury
-        self.manager = self.make(supervised, **kwargs)
+        self.manager = self.make(**kwargs)
         await self.manager.initialize()
         for kind in (
             BotStartedEvent,
@@ -311,10 +311,8 @@ class Rig:
             self.bus.subscribe(kind, self._record)
         self.bus.subscribe(OrderCancelEvent, self._cancel)
 
-    def make(self, supervised: bool | None = True, **kwargs: Any) -> BotManager:
+    def make(self, **kwargs: Any) -> BotManager:
         kwargs = {"sleep": self.clock.sleep, **kwargs}
-        if supervised is not None:
-            kwargs = {"supervised": supervised, **kwargs}
         manager = BotManager(
             eventbus=self.bus,
             db=self.gated,  # type: ignore[arg-type]
@@ -492,9 +490,8 @@ class Counting:
         return self.real(*args, **kwargs)
 
 
-@pytest.mark.parametrize("supervised", [None, False, True])
 async def test_supervisor_and_executor_are_made_only_on_the_new_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: bool | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """인자 없이 만든 관리자는 새 길이다(감독자와 실행기를 하나씩 만든다)."""
     supervisors = Counting(manager_module.BotSupervisor)
@@ -505,12 +502,10 @@ async def test_supervisor_and_executor_are_made_only_on_the_new_path(
     await db.connect()
     made = Rig(db, tmp_path)
     try:
-        await made.setup(supervised=supervised)
+        await made.setup()
         bot = await made.create()
-        new_path = supervised is not False
-        expected = 1 if new_path else 0
-        assert (supervisors.made, executors.made) == (expected, expected)
-        assert ("stop_reason" in bot.get_info()) is new_path
+        assert (supervisors.made, executors.made) == (1, 1)
+        assert "stop_reason" in bot.get_info()
     finally:
         await made.close()
 

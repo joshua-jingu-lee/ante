@@ -1,7 +1,7 @@
 """운영의 입구(IPC, 결재, 텔레그램)가 새 길의 관리자 위에서 내는 답 (#3654).
 
 #3572의 표 「출력 계약이 바뀌는 칸」과 2026-12-17의 결정의 칸마다 하나다. 관리자는
-실제 ``BotManager(supervised=True)`` 이고 틀은 ``test_bot_manager_supervised`` 의
+실제 ``BotManager`` (새 길)이고 틀은 ``test_bot_manager_supervised`` 의
 ``Rig`` 다(실제 EventBus·SQLite·OrderTracker·Treasury, 가짜 시계). IPC는 실제
 ``IPCServer._dispatch`` 를 거친다.
 """
