@@ -517,6 +517,8 @@ def step_violations(
             check(
                 not notified, "notify-cleanup", "정지에서 삭제로 잇는데 정리 실패 알림"
             )
+        elif s.stage is Stage.DELETE_STALLED:
+            check(not notified, "notify-cleanup", "멈춤 때 낸 정리 실패 알림을 다시 냄")
         elif total.has_failure:
             check(
                 notified, "notify-cleanup", "실패·미완이 있는데 정리 실패 알림이 없다"
@@ -583,6 +585,17 @@ def step_violations(
     return bad
 
 
+def _late_halting_ok(s: Lifecycle, e: Event) -> bool:
+    """멈춘 삭제에 온 그 멈춤 단계의 같은 번호의 성공(#3683: 삭제됨으로 간다)."""
+    return (
+        isinstance(e, StepEnded)
+        and s.stage is Stage.DELETE_STALLED
+        and e.step is s.step
+        and e.entry == s.entry
+        and e.outcome is Outcome.OK
+    )
+
+
 def ignored_category(s: Lifecycle, e: Event) -> str | None:
     """무시 칸(그대로·효과 없음)의 범주. 무시 칸이 아니면 None."""
     if s.stage is Stage.DELETED:
@@ -596,6 +609,8 @@ def ignored_category(s: Lifecycle, e: Event) -> str | None:
             return None if s.step is StopStep.END_RUN else "stopping-after-end-run"
         return "stale-run"
     if isinstance(e, (StepEnded, Deadline)):
+        if _late_halting_ok(s, e):
+            return None
         if s.stage not in BUSY:
             return "step-outside-cleanup"
         if s.step is not e.step or s.entry != e.entry:

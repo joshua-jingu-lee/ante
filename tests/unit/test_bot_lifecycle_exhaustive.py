@@ -374,6 +374,49 @@ def test_halting_step_ending_badly_stalls_and_the_retry_enters_it(ending: str) -
     assert (bot.state.step, bot.state.remaining) == (halted, ())
 
 
+def _stalled_at_the_deadline() -> Bot:
+    """삭제의 멈춤 단계가 기한을 넘겨 멈춘 봇(#3683)."""
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1")
+    while bot.state.step not in HALTING_STEPS:
+        bot.end_step()
+    bot.deadline()
+    assert bot.state.stage is Stage.DELETE_STALLED
+    return bot
+
+
+def test_3683_late_ok_of_the_stalled_halting_step_ends_the_delete() -> None:
+    """기한을 넘긴 저장이 늦게 성공하면 삭제됨: 타이머의 취소와 표시뿐(알림·답 없음)."""
+    bot = _stalled_at_the_deadline()
+    shown, halted, entry = bot.state.shown, bot.state.step, bot.state.entry
+    assert halted is not None
+    effects = bot.send(StepEnded(halted, entry, Outcome.OK, Tally()))
+    assert effects == (
+        CancelTimer(TimerKind.DEADLINE),
+        ShowStatus(shown, BotStatus.DELETED),
+    )
+    assert bot.state.stage is Stage.DELETED
+    assert (bot.state.step, bot.state.remaining) == (None, ())
+    assert bot.state.shown is BotStatus.DELETED
+    assert bot.state.waiters == frozenset()
+
+
+@pytest.mark.parametrize("late", ["failed", "stale-entry", "after-the-retry"])
+def test_3683_late_failure_or_stale_end_after_a_stall_is_ignored(late: str) -> None:
+    """늦은 실패와 낡은 번호의 끝은 버린다. 다시 삭제의 새 저장과 헷갈리지 않는다."""
+    bot = _stalled_at_the_deadline()
+    halted, entry = bot.state.step, bot.state.entry
+    assert halted is not None
+    if late == "after-the-retry":
+        bot.intent(Desired.DELETE, "d2")
+        assert bot.state.entry == entry + 1
+    outcome = Outcome.FAILED if late == "failed" else Outcome.OK
+    late_entry = entry - 1 if late == "stale-entry" else entry
+    before = bot.state
+    assert bot.send(StepEnded(halted, late_entry, outcome, Tally())) == ()
+    assert bot.state == before
+
+
 def test_shown_pairs_are_inside_the_status_table() -> None:
     assert SHOWN_PAIRS == EXPECTED_SHOWN_PAIRS
     for before, after in SHOWN_PAIRS:

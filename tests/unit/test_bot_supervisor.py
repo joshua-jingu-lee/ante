@@ -418,6 +418,53 @@ async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
     await settle(made)
 
 
+async def test_3683_deleted_hook_runs_once_after_the_reply_is_handed() -> None:
+    """삭제됨에 든 걸음의 효과와 답을 모두 넘긴 뒤 끝의 훅을 한 번 부른다(#3683)."""
+    executor = FakeExecutor()
+    timers = FakeTimers()
+    seen: list[tuple[Stage, bool, int]] = []
+    replies: dict[str, asyncio.Future[Reply] | None] = {}
+
+    def deleted() -> None:
+        first = replies.get("d1")
+        seen.append(
+            (
+                made.sup.state.stage,
+                first is not None and first.done(),
+                len(executor.handed),
+            )
+        )
+
+    sup = BotSupervisor(
+        "bot-1",
+        SAVED_STOP,
+        POLICY,
+        executor,
+        sleep=timers.sleep,
+        delay=timers.delay,
+        transition=Recorder(),
+        deleted=deleted,
+    )
+    made = Rig(sup, executor, timers, Recorder())
+    sup.start()
+    try:
+        replies["d1"] = sup.put(intent(Desired.DELETE, "d1"))
+        await drain(sup)
+        while executor.pending_steps():
+            assert seen == []
+            executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+            await drain(sup)
+        assert sup.state.stage is Stage.DELETED
+        assert seen == [(Stage.DELETED, True, len(executor.handed))]
+        again = sup.put(intent(Desired.DELETE, "d2"))
+        await drain(sup)
+        assert again is not None and again.done()
+        assert again.result().code == BOT_NOT_FOUND
+        assert len(seen) == 1
+    finally:
+        await shut(made)
+
+
 # ── 새 길의 API (#3592): 가라앉기, 편집, 처리한 의도의 수, 답의 자세한 것, 문맥 ──
 
 
