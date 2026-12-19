@@ -1236,7 +1236,12 @@ _OVERLAP_ROWS: dict[str, _Row] = {
     "11-shutdown-then-telegram": ((SHUT,), _stop(TG), Reason.TELEGRAM, []),
     "11-shutdown-then-delete": ((SHUT,), DEL, Reason.COMMAND, []),
     "11-shutdown-then-account": ((SHUT,), ACC, Reason.ACCOUNT_SUSPENDED, []),
-    "12-delete-then-start": ((DEL,), _run(TG), Reason.COMMAND, [("x", BOT_NOT_FOUND)]),
+    "12-delete-then-resume": (
+        (DEL,),
+        _run(APR),
+        Reason.COMMAND,
+        [("x", BOT_NOT_FOUND)],
+    ),
     "12-delete-then-stop": ((DEL,), _stop(TG), Reason.COMMAND, [("x", BOT_NOT_FOUND)]),
     "12-delete-then-account": ((DEL,), ACC, Reason.COMMAND, []),
     "12-delete-then-shutdown": ((DEL,), SHUT, Reason.COMMAND, []),

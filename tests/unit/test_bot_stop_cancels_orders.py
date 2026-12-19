@@ -1950,10 +1950,11 @@ async def test_stop_finishing_before_the_delete_notifies(
     stop = asyncio.ensure_future(
         rig.manager.stop_bot(BOT, suppress_notification=suppress)
     )
-    delete: asyncio.Future[Any] | None = None
+    tasks: list[asyncio.Future[Any]] = [stop]
     try:
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=WAIT)
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+        tasks.append(delete)
         await _until(
             lambda: len(_sup(rig).state.waiters) == 2,
             "정지와 삭제의 대기",
@@ -1961,13 +1962,12 @@ async def test_stop_finishing_before_the_delete_notifies(
         )
         assert not stop.done()
         assert not delete.done()
-    finally:
         _release_held(rig)
-    try:
         cleanup = await asyncio.wait_for(stop, timeout=WAIT)
         await asyncio.wait_for(delete, timeout=WAIT)
     finally:
-        await _cancel_left(*(t for t in (stop, delete) if t is not None))
+        _release_held(rig)
+        await asyncio.wait_for(_cancel_left(*tasks), timeout=WAIT)
 
     assert BOT not in rig.manager._bots
     assert cleanup is not None

@@ -2302,9 +2302,8 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
                 await starting
     finally:
         for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+            task.cancel()
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
 
     assert len(rig.of(BotStoppedEvent)) == 1
     cleanup = cleanups[0]
