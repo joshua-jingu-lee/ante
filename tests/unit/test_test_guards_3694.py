@@ -1,0 +1,233 @@
+"""닫히지 않은 DB 연결이 있어도 pytest가 끝나고 실패로 보고되는지를 잠근다 (#3694).
+
+갈고리는 세션의 끝과 인터프리터의 종료에서 듣는다. 그래서 칸마다 하위 pytest
+프로세스에 ``-p tests._leak_guard``(또는 루트 conftest)를 싣고 결과를 본다. 하위
+프로세스는 기한을 넘기면 ``finally``에서 프로세스 그룹째 끝낸다.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import signal
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiosqlite
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+GUARD_FILE = REPO / "tests" / "_leak_guard.py"
+GUARD = ("-p", "tests._leak_guard")
+SUBPROCESS_DEADLINE = 30
+
+_LEAK_FAILS = """
+from ante.core import Database
+
+
+async def test_fails_without_closing(tmp_path):
+    db = Database(str(tmp_path / "fails.db"))
+    await db.connect()
+    assert db is None
+"""
+
+_LEAK_PASSES = """
+from ante.core import Database
+
+_KEPT = []
+
+
+async def test_passes_but_keeps_it_open(tmp_path):
+    db = Database(str(tmp_path / "kept.db"))
+    await db.connect()
+    _KEPT.append(db)
+"""
+
+_NO_LEAK = """
+from ante.core import Database
+
+
+async def test_closes(tmp_path):
+    db = Database(str(tmp_path / "closed.db"))
+    await db.connect()
+    await db.close()
+"""
+
+_COUNTS_GUARDS = """
+from pathlib import Path
+
+
+def test_count_guards(request):
+    files = [
+        Path(plugin.__file__).resolve()
+        for plugin in request.config.pluginmanager.get_plugins()
+        if getattr(plugin, "__file__", None)
+    ]
+    print("GUARDS", files.count(Path({guard!r})))
+"""
+
+_SHORT_WATCH = """
+import tests._leak_guard as guard
+
+guard.LATE_EXIT_SECONDS = 1
+"""
+
+_HANGS_ON_A_THREAD = """
+import threading
+
+_NEVER = threading.Event()
+
+
+def test_leaves_a_waiting_thread():
+    threading.Thread(target=_NEVER.wait, name="never-ends").start()
+"""
+
+_INNER_RUN_THEN_OUTLIVES_THE_WATCH = """
+import time
+
+pytest_plugins = ["pytester"]
+
+
+def test_inner_run_does_not_arm_the_watch(pytester):
+    pytester.makepyfile(test_nothing="def test_nothing():\\n    pass\\n")
+    assert pytester.runpytest_inprocess("-p", "tests._leak_guard").ret == 0
+    time.sleep(2)
+"""
+
+
+@dataclass(frozen=True)
+class Outcome:
+    ret: int
+    out: str
+    err: str
+
+
+def _run(root: Path, *args: str, conftest: bool = False) -> Outcome:
+    """Run pytest in ``root`` as a child that cannot outlive ``SUBPROCESS_DEADLINE``."""
+    (root / "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\n", "utf-8")
+    paths = [str(REPO), str(REPO / "src")]
+    if conftest:
+        paths.insert(0, str(REPO / "tests"))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(paths))
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
+    if conftest:
+        command += ["-p", "conftest"]
+    proc = subprocess.Popen(
+        [*command, "--rootdir", str(root), "-q", *args],
+        cwd=root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=SUBPROCESS_DEADLINE)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+    return Outcome(proc.returncode, out, err)
+
+
+def test_a_failed_test_that_leaves_the_db_open_ends_and_names_the_db(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test_leak.py").write_text(_LEAK_FAILS, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD)
+
+    assert outcome.ret == pytest.ExitCode.TESTS_FAILED
+    assert "닫히지 않은 DB 연결 2개" in outcome.err
+    assert "fails.db" in outcome.err
+
+
+def test_a_passing_test_that_keeps_the_db_open_fails_the_session(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test_leak.py").write_text(_LEAK_PASSES, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD)
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == pytest.ExitCode.TESTS_FAILED
+    assert "kept.db" in outcome.err
+
+
+def test_the_controller_reports_a_leak_found_in_a_worker(tmp_path: Path) -> None:
+    (tmp_path / "test_leak.py").write_text(_LEAK_PASSES, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-n", "2")
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == pytest.ExitCode.TESTS_FAILED
+    assert "닫히지 않은 DB 연결 2개" in outcome.err
+    assert "kept.db" in outcome.err
+
+
+def test_a_session_without_a_leak_passes(tmp_path: Path) -> None:
+    (tmp_path / "test_clean.py").write_text(_NO_LEAK, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD)
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == pytest.ExitCode.OK
+    assert "닫히지 않은" not in outcome.err
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [((), 1), (GUARD, 1), (("-p", "no:ante_leak_guard"), 0)],
+    ids=["conftest", "conftest-and-p", "disabled"],
+)
+def test_the_root_conftest_registers_the_guard_once(
+    tmp_path: Path, args: tuple[str, ...], expected: int
+) -> None:
+    source = _COUNTS_GUARDS.format(guard=str(GUARD_FILE))
+    (tmp_path / "test_count.py").write_text(source, "utf-8")
+
+    outcome = _run(tmp_path, "-s", "-p", "no:xdist", *args, conftest=True)
+
+    assert outcome.ret == pytest.ExitCode.OK, outcome.out
+    assert f"GUARDS {expected}" in outcome.out
+
+
+def test_the_private_aiosqlite_attributes_the_guard_reads_exist(
+    tmp_path: Path,
+) -> None:
+    """aiosqlite의 판이 바뀌어 갈고리가 조용히 듣지 않게 되면 빨강이다."""
+    guard = importlib.import_module("tests._leak_guard")
+    path = tmp_path / "unstarted.db"
+    conn = aiosqlite.connect(str(path))
+
+    assert isinstance(conn._thread, threading.Thread)
+    assert not conn._thread.is_alive()
+    assert guard.db_path(conn) == str(path)
+
+
+def test_the_watch_ends_an_exit_that_waits_on_a_thread(tmp_path: Path) -> None:
+    (tmp_path / "conftest.py").write_text(_SHORT_WATCH, "utf-8")
+    (tmp_path / "test_hang.py").write_text(_HANGS_ON_A_THREAD, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == 1
+    assert "Timeout (0:00:01)!" in outcome.err
+
+
+def test_an_inner_in_process_run_does_not_cut_the_outer_process(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "conftest.py").write_text(_SHORT_WATCH, "utf-8")
+    (tmp_path / "test_outer.py").write_text(_INNER_RUN_THEN_OUTLIVES_THE_WATCH, "utf-8")
+
+    outcome = _run(tmp_path, *GUARD, "-p", "no:xdist")
+
+    assert "1 passed" in outcome.out
+    assert outcome.ret == pytest.ExitCode.OK
+    assert "Timeout" not in outcome.err
