@@ -919,10 +919,13 @@ class TestBotSignalLock:
         sleeping = asyncio.Event()
         wake = asyncio.Event()
         intervals: list[float] = []
+        held: list[bool] = []
+        lock = new_path.manager._get_signal_lock("bot1")
 
         async def fake_sleep(delay):
             if delay == 10:
                 intervals.append(delay)
+                held.append(lock.locked())
                 sleeping.set()
                 await wake.wait()
                 return
@@ -933,11 +936,12 @@ class TestBotSignalLock:
         await asyncio.wait_for(sleeping.wait(), timeout=5.0)
         assert len(_LockProbeStrategy.steps) == 1
         assert intervals == [10]
+        assert held == [False]
+        assert not lock.locked()
 
         await asyncio.wait_for(eventbus.publish(_external_signal()), timeout=5.0)
         assert len(_LockProbeStrategy.data_calls) == 1
         assert len(_LockProbeStrategy.steps) == 1
-        assert not wake.is_set()
 
 
 # ── BotManager ───────────────────────────────────
