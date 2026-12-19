@@ -11,12 +11,15 @@ from typing import Any
 import pytest
 
 from ante.bot import Bot, BotStatus
+from ante.bot.lifecycle import Stage
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
     BotErrorEvent,
+    BotStartedEvent,
     BotStepCompletedEvent,
     BotStopEvent,
+    BotStoppedEvent,
     ExternalSignalEvent,
     OrderCancelEvent,
     OrderModifyEvent,
@@ -153,6 +156,10 @@ def _clear() -> None:
     Feeder.reasons = []
     Thrower.rig = None
     Thrower.action = "stop"
+    Holder.release = None
+    Holder.data_calls = []
+    Holder.fail_restart = False
+    Holder.fail_stop = False
 
 
 @pytest.fixture
@@ -319,3 +326,96 @@ async def test_halt_while_sending_actions_sends_no_success(rig: Rig) -> None:
     assert "ord-x" in [e.order_id for e in rig.of(OrderCancelEvent)]
     assert modified == ["ord-y"]
     assert [e.result for e in rig.of(BotStepCompletedEvent)] == []
+
+
+class Holder(Idle):
+    """``on_data`` 에 들어가면 풀어 줄 때까지 붙든다. 풀리면 매수 시그널 하나."""
+
+    meta = StrategyMeta(
+        name="holder", version="1.0.0", description="t", accepts_external_signals=True
+    )
+    release: asyncio.Event | None = None
+    data_calls: list[str] = []
+    fail_restart = False
+    fail_stop = False
+
+    def on_start(self) -> None:
+        super().on_start()
+        if Holder.fail_restart and Calls.starts > 1:
+            raise RuntimeError("restart on_start boom")
+
+    def on_stop(self) -> None:
+        super().on_stop()
+        if Holder.fail_stop:
+            raise RuntimeError("on_stop boom")
+
+    async def on_step(self, context):
+        return []
+
+    async def on_data(self, data):
+        Holder.data_calls.append(data["signal_id"])
+        assert Holder.release is not None
+        await Holder.release.wait()
+        return _signals(["held"])
+
+
+def _settled(rig: Rig) -> bool:
+    sup = rig.sup()
+    return not sup.blocking and sup.state.stage is not Stage.STOPPING
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["stop", "stopped_event", "restart", "restart_on_start_fails", "on_stop_raises"],
+)
+async def test_on_data_held_across_a_halt_sends_no_order(
+    rig: Rig, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="ante.bot.bot")
+    release = Holder.release = asyncio.Event()
+    Holder.fail_restart = case == "restart_on_start_fails"
+    Holder.fail_stop = case == "on_stop_raises"
+    inside: list[bool] = []
+    bot = await rig.create(Holder)
+    await rig.start()
+    signal = ExternalSignalEvent(
+        account_id=ACCT, bot_id=BOT, signal_id="sig", symbol="005930", action="buy"
+    )
+    feeding = asyncio.ensure_future(rig.bus.publish(signal))
+
+    async def let_go(event: Any) -> None:
+        if event.bot_id != BOT or inside:
+            return
+        release.set()
+        await asyncio.wait({feeding}, timeout=5)
+        inside.append(feeding.done())
+
+    try:
+        await until(lambda: Holder.data_calls == ["sig"], 5)
+        if case == "stopped_event":
+            rig.bus.subscribe(BotStoppedEvent, let_go)
+        if case == "restart":
+            rig.bus.subscribe(BotStartedEvent, let_go)
+        await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+        await until(lambda: _settled(rig) and bot.status is BotStatus.STOPPED, 5)
+        if case in ("restart", "restart_on_start_fails"):
+            await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+            await until(lambda: _settled(rig) and Calls.starts == 2, 5)
+        if case in ("stopped_event", "restart"):
+            assert inside == [True]
+        release.set()
+        await asyncio.wait_for(feeding, 5)
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(feeding, return_exceptions=True), 5)
+    assert Holder.data_calls == ["sig"]
+    assert _requests(rig) == []
+    drops = _drops(caplog)
+    assert len(drops) == 1
+    assert f"봇 {BOT} 시그널 1건" in drops[0]
+    if case == "restart":
+        assert bot.status is BotStatus.RUNNING
+    if case == "restart_on_start_fails":
+        assert bot.error_message == "restart on_start boom"
+    if case == "on_stop_raises":
+        assert Calls.stops == 1
