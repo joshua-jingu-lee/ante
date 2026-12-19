@@ -84,6 +84,5 @@ Bot → OrderRequestEvent (stop/stop_limit)
 | 계층1 | `RuleEngine._on_order_request` (account_id 필터 직후) | status(SUSPENDED) primary + readiness | `OrderRejectedEvent` | reserve 이전 — 누수 없음 |
 | 계층2 | `Treasury._on_order_validated` (reserve 직전) | readiness | `OrderRejectedEvent` | reserve 미실행 — 해제 불요 |
 | 계층3 | `gateway.submit_order` (`broker.place_order` 직전 — `acquire`/`_get_broker` await **이후**) | readiness AND status(SUSPENDED) in-flight backstop | `OrderFailedEvent` | reserve 잡힘 — 정확 해제 트리거 |
-| 계층3(정정) | 게이트웨이의 정정 (`broker.modify_order` 직전 — `acquire`/`_get_broker` await **이후**) | status(SUSPENDED) in-flight backstop | `OrderModifyRejectedEvent` | 해당 없음 |
 
 readiness reason 토큰은 `account_not_ready`로 통일(SSOT)하고, 상세는 missing flag 목록 suffix로 붙인다. status 축 reason은 `account_suspended`(verified SUSPENDED) / `account_status_unavailable`(검증 불가 fail-closed)다. 세 계층 모두 `NotificationEvent(level=error, category=system)`를 1회 발행해 운영자 가시성을 보장한다. 계층3은 `place_order` 직전 단일 재확인 지점이므로 동일 주문에 알림은 정확히 1회다.

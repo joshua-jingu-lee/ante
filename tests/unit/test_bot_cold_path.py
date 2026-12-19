@@ -73,6 +73,7 @@ async def test_cold_path_remove_cleans_persisted_state(
         "failed": 0,
         "lookup_failed": False,
         "incomplete": 0,
+        "steps_failed": 0,
     }
 
     bot_row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", ("bot-1",))

@@ -410,6 +410,16 @@ class TestCommands:
             "bot-1", suppress_notification=True
         )
 
+    async def test_stop_bot_splits_order_and_step_failures(self, receiver, bot_manager):
+        """#3713: 응답은 「봇 중지」 알림과 같이 단계의 실패를 다음 줄에 적는다."""
+        bot_manager.stop_bot.return_value = StopCleanup(
+            cancelled=2, failed=2, steps_failed=1
+        )
+        result = await receiver._cmd_stop(["bot-1"])
+        assert (
+            "미체결 주문 취소: 2건 (실패 1건)\n정리 단계 실패: 1건\n스탑 주문 만료: 0건"
+        ) in result
+
     async def test_stop_bot_lists_expired_stop_orders(self, receiver, bot_manager):
         """#3049: 만료한 스탑 주문의 종목·방향·스탑 가격을 적는다."""
         stop = SimpleNamespace(symbol="005930", side="sell", stop_price=68000.0)

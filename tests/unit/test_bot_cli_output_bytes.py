@@ -114,7 +114,13 @@ _LOG_ROWS: list[dict[str, Any]] = [
     },
 ]
 
-_CLEANUP = {"cancelled": 1, "failed": 0, "lookup_failed": False, "incomplete": 0}
+_CLEANUP = {
+    "cancelled": 1,
+    "failed": 0,
+    "lookup_failed": False,
+    "incomplete": 0,
+    "steps_failed": 0,
+}
 _LISTED = [
     {**_BOT_ROWS[0], "stop_reason": "command"},
     {**_BOT_ROWS[1], "stop_reason": None},
@@ -575,7 +581,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '      "cancelled": 1,\n'
         '      "failed": 0,\n'
         '      "lookup_failed": false,\n'
-        '      "incomplete": 0\n'
+        '      "incomplete": 0,\n'
+        '      "steps_failed": 0\n'
         "    }\n"
         "  }\n"
         "}\n"
@@ -795,7 +802,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '      "cancelled": 1,\n'
         '      "failed": 0,\n'
         '      "lookup_failed": false,\n'
-        '      "incomplete": 0\n'
+        '      "incomplete": 0,\n'
+        '      "steps_failed": 0\n'
         "    }\n"
         "  }\n"
         "}\n"

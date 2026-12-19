@@ -31,7 +31,7 @@ from ante.bot.exceptions import (
     BotStrategyAlreadyRunningError,
     SignalKeyManagerNotConfigured,
 )
-from ante.bot.executor import BotEffects, BotPorts
+from ante.bot.executor import BotEffects, BotPorts, steps_failed_lines
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
     BOT_NOT_FOUND,
@@ -189,7 +189,7 @@ async def _cooldown_sleep(seconds: float) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class StopCleanup:
-    """정지가 정리한 주문: 취소·실패·건너뜀 건수, 만료한 스탑 주문, 조회 실패."""
+    """정지의 정리 결과. ``failed``는 주문의 취소 실패와 단계의 실패의 합이다."""
 
     cancelled: int = 0
     failed: int = 0
@@ -197,10 +197,17 @@ class StopCleanup:
     lookup_failed: bool = False
     skipped: int = 0
     incomplete: int = 0
+    steps_failed: int = 0
+
+    @property
+    def order_failed(self) -> int:
+        """취소에 실패한 주문의 수(``failed``에서 단계의 실패를 뺀 값)."""
+        return self.failed - self.steps_failed
 
     def summary_lines(self) -> list[str]:
         """「봇 중지」·계좌 정지 정리 결과 알림과 텔레그램 응답에 쓰는 줄."""
-        lines = [f"미체결 주문 취소: {self.cancelled}건 (실패 {self.failed}건)"]
+        lines = [f"미체결 주문 취소: {self.cancelled}건 (실패 {self.order_failed}건)"]
+        lines.extend(steps_failed_lines(self.steps_failed))
         if self.skipped:
             lines.append(
                 f"취소하지 않고 남긴 열린 주문: {self.skipped}건 "
@@ -216,12 +223,13 @@ class StopCleanup:
         return lines
 
     def payload(self) -> dict[str, Any]:
-        """IPC의 정리 결과: 취소, 실패, 미완의 건수와 조회 실패의 참거짓."""
+        """IPC의 정리 결과: 취소·실패·미완·단계의 실패의 건수와 조회 실패의 참거짓."""
         return {
             "cancelled": self.cancelled,
             "failed": self.failed,
             "lookup_failed": self.lookup_failed,
             "incomplete": self.incomplete,
+            "steps_failed": self.steps_failed,
         }
 
 
@@ -250,6 +258,7 @@ def _cleanup_of(tally: Tally, stops: tuple[StopOrder, ...]) -> StopCleanup:
         lookup_failed=tally.lookup_failed > 0,
         skipped=tally.skipped,
         incomplete=tally.incomplete,
+        steps_failed=tally.steps_failed,
     )
 
 
