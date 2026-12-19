@@ -937,3 +937,27 @@ async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
     assert "미체결 주문 취소: 5건 (실패 0건)" in lines
     assert "스탑 주문 만료: 4건" in lines
     assert not any(line.startswith("취소하지 않고 남긴") for line in lines)
+
+
+async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """정리가 목록을 읽은 뒤 닫힌 주문은 취소하지 않고 결과에 세지 않는다."""
+    await make_bot(rig)
+    await rig.seed("ord-1")
+    listed: list[str] = []
+    real = rig.tracker.get_open_orders
+
+    async def listed_then_closed(account_id: str) -> list[Any]:
+        records = await real(account_id)
+        listed.extend(r.order_id for r in records)
+        await rig.tracker.mark_terminal("ord-1", "cancelled")
+        return records
+
+    monkeypatch.setattr(rig.tracker, "get_open_orders", listed_then_closed)
+    await _publish(rig, _suspended())
+    await until(lambda: listed == ["ord-1"], 5)
+    await until(lambda: rig.manager._suspension_cleanups == {}, 5)
+    assert rig.cancel_seen == []
+    assert rig.notes(SWEEP_TITLE) == []
+    assert rig.notes(FAILURE_TITLE) == []
