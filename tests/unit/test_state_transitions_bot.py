@@ -16,9 +16,9 @@
 - ``deleted``: ``delete_bot`` 뒤의 객체
 
 관리자는 새 길이고 재시작, 리셋, 단계의 기한은 멈춰 있는 가짜 sleep을 거친다.
-행 삭제와 결정을 기다리는 두 칸만 그 테스트만 받는 옛 길의 픽스처(``old_manager``)로
-돈다. 실행 루프의 대기는 ``ante.bot.bot`` 의 ``asyncio.sleep`` 을 대역으로 바꿔 실제
-시간을 기다리지 않는다. 각 사례 끝에 붙든 것을 놓고 관리자를 멈춘다.
+행 삭제의 칸만 그 테스트만 받는 옛 길의 픽스처(``old_manager``)로 돈다. 실행
+루프의 대기는 ``ante.bot.bot`` 의 ``asyncio.sleep`` 을 대역으로 바꿔 실제 시간을
+기다리지 않는다. 각 사례 끝에 붙든 것을 놓고 관리자를 멈춘다.
 
 기대값은 모두 리터럴(상태 문자열, 예외 종류와 전체 메시지, 이벤트 이름과
 건수)이다.
@@ -1060,31 +1060,61 @@ async def test_stopped_instance_is_not_stopped_again(manager, ctx, db, tmp_path)
     assert bot.strategy is None
 
 
-async def _old_error_bot(
-    old_manager: BotManager, ctx: StrategyContext, cls: Any
-) -> Bot:
-    bot = await _create(old_manager, ctx, cls)
-    await old_manager.start_bot(BOT_ID)
-    await _wait_loop(bot)
-    assert bot.status.value == "error"
-    return bot
+def _stop_reason(bot: Bot) -> Any:
+    return bot.get_info()["stop_reason"]
 
 
-async def test_failed_constructor_after_discard_keeps_single_on_stop(old_manager, ctx):
-    """#3676의 결정을 기다려 옛 길에 둔다(생성자가 실패하는 재개의 답)."""
+async def _exhausted(bot: Bot) -> None:
+    await _until(
+        lambda: (
+            bot.status.value == "stopped" and _stop_reason(bot) == "restart_exhausted"
+        ),
+        "한도 소진의 중지",
+        lambda: (bot.status, _stop_reason(bot)),
+    )
+
+
+async def test_resume_in_restart_wait_with_a_failing_constructor_replies_ok(
+    manager, ctx, parked, events
+):
     cls = _family()
-    bot = await _old_error_bot(old_manager, ctx, cls)
+    bot = await _error_bot(manager, ctx, cls)
     old = cls.instances[0]
     cls.ctor_fails = True
 
-    with pytest.raises(RuntimeError, match="ctor failed"):
-        await old_manager.resume_bot(BOT_ID)
+    await manager.resume_bot(BOT_ID)
+
+    await _until(
+        lambda: events.count("BotErrorEvent") == 2 and parked.live(COOLDOWN) == 1,
+        "생성자의 실패 뒤 재시작 대기",
+        lambda: (events, [s for s, _ in parked.sleepers]),
+    )
+    assert bot.error_message == "ctor failed"
     assert bot.strategy is old
     assert old.stop_calls == 1
 
-    await old_manager.stop_bot(BOT_ID)
+    await manager.stop_bot(BOT_ID)
 
     assert bot.status.value == "stopped"
+    assert old.stop_calls == 1
+
+
+async def test_start_of_a_stopped_bot_with_a_failing_constructor_replies_ok(
+    manager, ctx, events
+):
+    cls = _family(fail_first=False)
+    bot = await _create(manager, ctx, cls)
+    await manager.start_bot(BOT_ID)
+    await manager.stop_bot(BOT_ID)
+    old = cls.instances[0]
+    cls.ctor_fails = True
+
+    await manager.start_bot(BOT_ID)
+
+    await _exhausted(bot)
+    assert events.count("BotErrorEvent") == 1
+    assert bot.error_message == "ctor failed"
+    assert bot.strategy is old
     assert old.stop_calls == 1
 
 
@@ -1113,22 +1143,57 @@ async def test_resume_after_failed_auto_restart_keeps_single_on_stop(
     assert old.stop_calls == 1
 
 
-async def test_instance_whose_on_start_failed_gets_on_stop_when_discarded(
-    old_manager, ctx
+@pytest.mark.parametrize(
+    "auto_restart", [True, False], ids=["auto_restart", "start_again"]
+)
+async def test_start_with_a_failing_on_start_replies_ok_and_the_next_run_discards_it(
+    manager, ctx, parked, events, auto_restart
 ):
-    """#3676의 결정을 기다려 옛 길에 둔다(on_start가 실패하는 시작의 답)."""
     cls = _family(fail_first=False)
-    bot = await _create(old_manager, ctx, cls)
+    bot = await _create(manager, ctx, cls, auto_restart=auto_restart)
     cls.start_fails = True
-    with pytest.raises(RuntimeError, match="on_start failed"):
-        await old_manager.start_bot(BOT_ID)
+
+    await manager.start_bot(BOT_ID)
+
+    await _until(
+        lambda: events.count("BotErrorEvent") == 1,
+        "on_start의 실패의 BotErrorEvent",
+        lambda: events,
+    )
+    assert bot.error_message == "on_start failed"
     assert bot.strategy is cls.instances[0]
 
     cls.start_fails = False
-    await old_manager.start_bot(BOT_ID)
+    if auto_restart:
+        await _until(
+            lambda: parked.live(COOLDOWN) == 1,
+            "재시작 대기의 쿨다운 하나",
+            lambda: [s for s, _ in parked.sleepers],
+        )
+        parked.fire(COOLDOWN)
+        await _status(bot, "running")
+    else:
+        await _exhausted(bot)
+        await manager.start_bot(BOT_ID)
 
     assert bot.status.value == "running"
     assert [i.stop_calls for i in cls.instances] == [1, 0]
+    assert events.count("BotErrorEvent") == 1
+
+
+async def test_start_of_a_config_only_change_replies_ok_without_an_instance(
+    manager, ctx, events
+):
+    bot = await _create(manager, ctx)
+    bot.config.strategy_id = "strat-other"
+
+    await manager.start_bot(BOT_ID)
+
+    await _exhausted(bot)
+    assert events.count("BotErrorEvent") == 1
+    assert bot.strategy is None
+    assert bot.error_message is not None
+    assert bot.error_message.startswith("봇에 묶인 전략과 설정의 전략이 다릅니다")
 
 
 @pytest.mark.parametrize("method", ["start_bot", "resume_bot"])
