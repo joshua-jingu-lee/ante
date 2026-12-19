@@ -12,7 +12,7 @@
 
 ### BotStepCompletedEvent
 
-실행 루프의 매 실행 사이클(on_step) 완료 시 발행한다. 주문이 닫힌 스텝은 내지 않는다(bot 03 「정지 뒤의 주문」). EventHistoryStore가 `event_log` 테이블에 자동 영속화하므로, 봇 실행 로그의 데이터 소스로 활용된다.
+실행 루프의 매 실행 사이클(on_step) 완료 시 발행한다. 주문이 닫힌 스텝은 성공, 시간 초과, 시그널 수 초과의 이 이벤트를 내지 않는다(bot 03 「정지 뒤의 주문」). EventHistoryStore가 `event_log` 테이블에 자동 영속화하므로, 봇 실행 로그의 데이터 소스로 활용된다.
 
 정의: `ante.eventbus.events.BotStepCompletedEvent` (코드가 정본이다).
 
