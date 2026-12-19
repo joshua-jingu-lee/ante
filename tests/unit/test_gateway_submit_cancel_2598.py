@@ -175,6 +175,17 @@ async def _until(flag: asyncio.Event) -> None:
     await asyncio.wait_for(flag.wait(), timeout=5.0)
 
 
+async def _one_waiter(lock: asyncio.Lock) -> None:
+    """쓰기 잠금의 대기자가 생길 때까지 기한을 두고 기다린 뒤 정확히 하나인지 본다."""
+
+    async def queued() -> None:
+        while not lock._waiters:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(queued(), timeout=5.0)
+    assert len(lock._waiters or ()) == 1
+
+
 async def _cancelled(task: asyncio.Task[Any]) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -361,7 +372,7 @@ class Cut:
         c.broker.release.set()
         await _until(self.reached)
         if self.holds_lock:
-            assert len(self.lock._waiters or ()) == 1
+            await _one_waiter(self.lock)
         task.cancel()
         if self.holds_lock:
             self.lock.release()
@@ -513,7 +524,7 @@ async def test_second_cancel_while_recording_still_cancels(chain: Chain) -> None
     await _until(cut.reached)
     task.cancel()
     await _until(recording)
-    assert len(lock._waiters or ()) == 1
+    await _one_waiter(lock)
     task.cancel()
     lock.release()
 

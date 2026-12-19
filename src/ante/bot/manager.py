@@ -245,7 +245,7 @@ def _cleanup_of(tally: Tally, stops: tuple[StopOrder, ...]) -> StopCleanup:
     """감독자의 집계와 만료한 스탑 주문을 정지의 정리 결과로 옮긴다."""
     return StopCleanup(
         cancelled=tally.cancelled,
-        failed=tally.failed,
+        failed=tally.failed + tally.steps_failed,
         stop_orders=stops,
         lookup_failed=tally.lookup_failed > 0,
         skipped=tally.skipped,

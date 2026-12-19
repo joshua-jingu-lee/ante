@@ -242,6 +242,7 @@ def cleanup_boundary_violations(
 
     쉼에서 정리로 드는 걸음은 단계의 효과를 내고, 정리에서 쉼으로 나는 걸음은 표시나
     알림을 내며, 정리 안의 걸음은 집계를 줄이지 않는다(새 정리는 쉼에서만 시작한다).
+    삭제의 취소 단계의 끝만 취소 실패와 조회 실패를 다시 정한다(주문의 끝의 상태).
     """
     bad: list[str] = []
     was, now = s.stage in _BUSY_STAGES, s2.stage in _BUSY_STAGES
@@ -251,12 +252,12 @@ def cleanup_boundary_violations(
         bad.append(f"나감에 표시·알림 없음: {s} {e}")
     if was and now:
         t, t2 = s.tally, s2.tally
-        pairs = zip(
-            (t.cancelled, t.failed, t.lookup_failed, t.incomplete),
-            (t2.cancelled, t2.failed, t2.lookup_failed, t2.incomplete),
-            strict=True,
-        )
-        if any(b < a for a, b in pairs):
+        firm = [(t.cancelled, t2.cancelled), (t.incomplete, t2.incomplete)]
+        firm.append((t.steps_failed, t2.steps_failed))
+        decides = isinstance(e, StepEnded) and e.step is DeleteStep.CANCEL_ORDERS
+        if not decides:
+            firm += [(t.failed, t2.failed), (t.lookup_failed, t2.lookup_failed)]
+        if any(b < a for a, b in firm):
             bad.append(f"정리 안에서 집계가 줄었다: {s} {e}")
     return bad
 
@@ -991,7 +992,7 @@ def test_step_not_ok_counts_as_failure_even_with_empty_tally(outcome: Outcome) -
     bot.end_step()
     bot.end_step(outcome)
     log = bot.finish()
-    assert replies(log) == [Reply("s", True, Tally(failed=1), None)]
+    assert replies(log) == [Reply("s", True, Tally(steps_failed=1), None)]
     assert Notify(NotifyKind.CLEANUP_FAILED) in log
 
 
@@ -1013,7 +1014,254 @@ def test_case_stop_then_delete_keeps_tally() -> None:
     assert bot.state.stage is Stage.DELETING
     assert bot.state.tally == Tally(cancelled=2, lookup_failed=1)
     log = bot.finish()
-    assert replies(log) == [Reply("d", True, Tally(cancelled=2, lookup_failed=1), None)]
+    assert replies(log) == [Reply("d", True, Tally(cancelled=2), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) not in log
+
+
+CLEANUP = Notify(NotifyKind.CLEANUP_FAILED)
+
+
+def stop_into_delete(
+    stop_cancel: Tally, reclaim: Outcome = Outcome.OK, rid: str = "d"
+) -> tuple[Bot, list[Effect]]:
+    """실행 중인 봇을 삭제해 정지의 네 단계를 돌고, 정지의 끝의 걸음까지의 효과."""
+    bot = running()
+    log = list(bot.intent(Desired.DELETE, rid))
+    log.extend(bot.run_ended(RunEnd.CANCELLED))
+    log.extend(bot.end_step())
+    assert bot.state.step is StopStep.CANCEL_ORDERS
+    partial = stop_cancel.failed or stop_cancel.lookup_failed
+    log.extend(bot.end_step(Outcome.PARTIAL if partial else Outcome.OK, stop_cancel))
+    assert bot.state.step is StopStep.RECLAIM
+    log.extend(bot.end_step(reclaim))
+    assert bot.state.stage is Stage.DELETING
+    assert bot.state.step is DeleteStep.EXPIRE_STOPS
+    log.extend(bot.end_step())
+    assert bot.state.step is DeleteStep.CANCEL_ORDERS
+    return bot, log
+
+
+def test_case_stop_into_delete_notifies_cleanup_once_at_the_delete_end() -> None:
+    """정지의 끝의 걸음은 「봇 중지」만 내고, 미완의 알림은 삭제의 끝에서 한 번이다."""
+    bot, log = stop_into_delete(Tally(failed=1))
+    assert Notify(NotifyKind.STOPPED, Reason.COMMAND) in log
+    assert CLEANUP not in log
+    bot.end_step(Outcome.PARTIAL, Tally(failed=1))
+    assert bot.state.tally == Tally(failed=1)
+    end = bot.finish()
+    assert bot.state.stage is Stage.DELETED
+    assert end.count(CLEANUP) == 1
+    assert replies(end) == [Reply("d", True, Tally(failed=1), None)]
+
+
+def test_case_delete_retry_replaces_the_stop_cancel_failure() -> None:
+    """정지가 취소하지 못한 주문을 삭제의 취소가 취소하면 실패가 없고 알림도 없다."""
+    bot, log = stop_into_delete(Tally(failed=1))
+    bot.end_step(tally=Tally(cancelled=1))
+    end = bot.finish()
+    assert replies(end) == [Reply("d", True, Tally(cancelled=1), None)]
+    assert CLEANUP not in [*log, *end]
+
+
+def test_case_stop_step_failure_lasts_to_the_delete_end() -> None:
+    """정지의 회수가 예외로 끝난 것(단계의 실패)은 삭제의 취소가 지우지 않는다."""
+    bot, log = stop_into_delete(Tally(cancelled=1), reclaim=Outcome.FAILED)
+    assert CLEANUP not in log
+    bot.end_step()
+    end = bot.finish()
+    want = Tally(cancelled=1, steps_failed=1)
+    assert replies(end) == [Reply("d", True, want, None)]
+    assert end.count(CLEANUP) == 1
+
+
+@pytest.mark.parametrize(
+    ("stop_cancel", "ending", "want"),
+    [
+        (
+            Tally(lookup_failed=1),
+            (Outcome.PARTIAL, Tally(lookup_failed=1)),
+            Tally(lookup_failed=1),
+        ),
+        (
+            Tally(cancelled=1, failed=1, skipped=1),
+            (Outcome.PARTIAL, Tally(lookup_failed=1)),
+            Tally(cancelled=1, failed=1, lookup_failed=1, skipped=1),
+        ),
+        (
+            Tally(cancelled=1, failed=1, skipped=1),
+            (Outcome.FAILED, Tally()),
+            Tally(cancelled=1, failed=1, skipped=1, steps_failed=1),
+        ),
+        (
+            Tally(failed=1, skipped=1),
+            None,
+            Tally(failed=1, incomplete=1, skipped=1),
+        ),
+    ],
+    ids=["lookup-twice", "lookup-after-failure", "raised", "deadline"],
+)
+def test_case_delete_cancel_without_a_lookup_keeps_the_stop_values(
+    stop_cancel: Tally, ending: tuple[Outcome, Tally] | None, want: Tally
+) -> None:
+    """삭제의 취소가 조회에 실패했거나 예외나 기한으로 끝나면 앞의 값을 둔다."""
+    bot, _ = stop_into_delete(stop_cancel)
+    if ending is None:
+        bot.deadline()
+    else:
+        bot.end_step(*ending)
+    assert bot.state.tally == want
+    end = bot.finish()
+    assert replies(end) == [Reply("d", True, want, None)]
+    assert end.count(CLEANUP) == 1
+
+
+@pytest.mark.parametrize("carried", [Tally(), Tally(failed=1)], ids=["empty", "failed"])
+def test_case_raised_delete_cancel_keeps_the_failures_and_adds_a_step_failure(
+    carried: Tally,
+) -> None:
+    """예외로 끝난 삭제의 취소는 앞의 취소 실패를 두고 단계의 실패 하나를 더한다."""
+    bot, _ = stop_into_delete(Tally(failed=1))
+    bot.end_step(Outcome.FAILED, carried)
+    want = Tally(failed=1, steps_failed=1)
+    assert bot.state.tally == want
+    end = bot.finish()
+    assert replies(end) == [Reply("d", True, want, None)]
+    assert end.count(CLEANUP) == 1
+
+
+_BEFORE = Tally(
+    cancelled=1, failed=1, lookup_failed=1, incomplete=1, skipped=1, steps_failed=1
+)
+_CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
+
+
+@pytest.mark.parametrize(
+    ("before", "ending", "want"),
+    [
+        (
+            _BEFORE,
+            (Outcome.PARTIAL, _CARRIED),
+            Tally(
+                cancelled=3,
+                failed=2,
+                lookup_failed=0,
+                incomplete=3,
+                skipped=2,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.PARTIAL, replace(_CARRIED, lookup_failed=1)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            replace(_BEFORE, lookup_failed=0),
+            (Outcome.PARTIAL, replace(_CARRIED, lookup_failed=1)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.FAILED, _CARRIED),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.FAILED, replace(_CARRIED, incomplete=0)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=1,
+                skipped=1,
+                steps_failed=2,
+            ),
+        ),
+        (
+            _BEFORE,
+            None,
+            Tally(
+                cancelled=1,
+                failed=1,
+                lookup_failed=1,
+                incomplete=2,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+    ],
+    ids=[
+        "looked-up",
+        "lookup-failed",
+        "lookup-failed-fresh",
+        "raised-counted",
+        "raised",
+        "deadline",
+    ],
+)
+def test_case_delete_cancel_rule_for_every_tally_field(
+    before: Tally, ending: tuple[Outcome, Tally] | None, want: Tally
+) -> None:
+    """칸마다 삭제의 취소 단계의 끝의 규칙: 바꾼다, 더한다, 앞의 값을 둔다(bot 03).
+
+    앞의 값 1과 그 단계의 값 2가 달라 세 규칙이 다른 답을 낸다(바꾸면 2, 더하면 3,
+    두면 1). 기대값은 스펙의 문장으로 손으로 셈한 것이다.
+    """
+    bot, _ = stop_into_delete(Tally())
+    bot.state = replace(bot.state, tally=before)
+    if ending is None:
+        bot.deadline()
+    else:
+        bot.end_step(*ending)
+    assert bot.state.tally == want
+    end = bot.finish()
+    assert bot.state.stage is Stage.DELETED
+    assert replies(end) == [Reply("d", True, want, None)]
+
+
+def test_case_delete_again_after_a_stall_is_a_new_delete() -> None:
+    """다시 삭제는 그 정리의 집계만 싣고, 다시 멈추면 한 번 더 알린다."""
+    bot, log = stop_into_delete(Tally(failed=1))
+    bot.end_step(Outcome.PARTIAL, Tally(failed=1))
+    bot.end_step()
+    assert bot.state.step is DeleteStep.SAVE
+    stalled = list(bot.end_step(Outcome.FAILED))
+    assert bot.state.stage is Stage.DELETE_STALLED
+    assert replies(stalled) == [
+        Reply("d", False, Tally(failed=1, steps_failed=1), None)
+    ]
+    assert [*log, *stalled].count(CLEANUP) == 1
+    bot.intent(Desired.DELETE, "d2")
+    again = list(bot.end_step(Outcome.FAILED))
+    assert bot.state.stage is Stage.DELETE_STALLED
+    assert replies(again) == [Reply("d2", False, Tally(steps_failed=1), None)]
+    assert again.count(CLEANUP) == 1
+    bot.intent(Desired.DELETE, "d3")
+    done = list(bot.end_step())
+    assert bot.state.stage is Stage.DELETED
+    assert replies(done) == [Reply("d3", True, Tally(), None)]
+    assert CLEANUP not in done
 
 
 MAX_RUN_TIMEOUT = 120.0
@@ -1071,16 +1319,22 @@ def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
 # ── #3658: 집계의 건너뜀 칸과 멈춘 사유의 판정(전수 탐색을 되풀이하지 않는 작은 표) ──
 
 
-def test_tally_add_carries_all_five_fields() -> None:
-    total = Tally(1, 2, 3, 4, 5) + Tally(10, 20, 30, 40, 50)
+def test_tally_add_carries_all_six_fields() -> None:
+    total = Tally(1, 2, 3, 4, 5, 6) + Tally(10, 20, 30, 40, 50, 60)
     assert total == Tally(
-        cancelled=11, failed=22, lookup_failed=33, incomplete=44, skipped=55
+        cancelled=11,
+        failed=22,
+        lookup_failed=33,
+        incomplete=44,
+        skipped=55,
+        steps_failed=66,
     )
 
 
 def test_tally_skipped_alone_is_not_a_failure() -> None:
     assert not Tally(skipped=3).has_failure
     assert Tally(skipped=3, failed=1).has_failure
+    assert Tally(steps_failed=1).has_failure
 
 
 _RAN = restore(Saved(Desired.STOP, Reason.COMMAND, never_ran=False))[0]
@@ -1150,3 +1404,136 @@ def test_stop_reason_after_the_restore_of_a_running_bot(
     state, _ = restore(Saved(Desired.RUN, Reason.COMMAND, never_ran=never_ran))
     assert state.reason is Reason.SERVER_RESTART
     assert lifecycle.stop_reason(state) is expected
+
+
+# ── #3682: 정지 중에 겹친 요청과 「봇 중지」 알림의 사유(겹침의 표 열두 행) ──
+
+TG, APR, RULE = IntentReason.TELEGRAM, IntentReason.APPROVAL, IntentReason.RULE_ENGINE
+type _Act = tuple[str, IntentReason | None]
+type _Row = tuple[tuple[_Act, ...], _Act, Reason, list[tuple[str, str]]]
+
+
+def _act(bot: Bot, act: _Act, rid: str) -> tuple[Effect, ...]:
+    kind, reason = act
+    if kind == "account":
+        return bot.send(AccountSuspended())
+    if kind == "shutdown":
+        return bot.send(Shutdown())
+    assert reason is not None
+    return bot.intent(Desired(kind), rid, reason)
+
+
+def _stop(reason: IntentReason) -> _Act:
+    return ("stop", reason)
+
+
+def _run(reason: IntentReason = CMD) -> _Act:
+    return ("run", reason)
+
+
+DEL: _Act = ("delete", CMD)
+ACC: _Act = ("account", None)
+SHUT: _Act = ("shutdown", None)
+
+_OVERLAP_ROWS: dict[str, _Row] = {
+    "1-telegram-then-command": ((_stop(TG),), _stop(CMD), Reason.TELEGRAM, []),
+    "1-command-then-telegram": ((_stop(CMD),), _stop(TG), Reason.COMMAND, []),
+    "2-telegram-then-delete": ((_stop(TG),), DEL, Reason.COMMAND, []),
+    "2-rule-then-delete": ((_stop(RULE),), DEL, Reason.COMMAND, []),
+    "3-account-then-delete": ((ACC,), DEL, Reason.COMMAND, []),
+    "4-telegram-then-start": ((_stop(TG),), _run(CMD), Reason.COMMAND, []),
+    "4-telegram-then-resume": ((_stop(TG),), _run(APR), Reason.APPROVAL, []),
+    "5-account-then-start": (
+        (ACC,),
+        _run(CMD),
+        Reason.ACCOUNT_SUSPENDED,
+        [("x", ACCOUNT_SUSPENDED)],
+    ),
+    "5-shutdown-then-start": (
+        (SHUT,),
+        _run(CMD),
+        Reason.SHUTDOWN,
+        [("x", SERVICE_UNAVAILABLE)],
+    ),
+    "6-telegram-then-account": ((_stop(TG),), ACC, Reason.TELEGRAM, []),
+    "7-telegram-then-shutdown": ((_stop(TG),), SHUT, Reason.TELEGRAM, []),
+    "7-waiting-start-then-shutdown": (
+        (_stop(TG), _run(APR)),
+        SHUT,
+        Reason.APPROVAL,
+        [("r", SERVICE_UNAVAILABLE)],
+    ),
+    "8-waiting-start-then-telegram": (
+        (_stop(CMD), _run(CMD)),
+        _stop(TG),
+        Reason.TELEGRAM,
+        [("r", BOT_STATE_CONFLICT)],
+    ),
+    "8-waiting-resume-then-rule": (
+        (_stop(TG), _run(APR)),
+        _stop(RULE),
+        Reason.RULE_ENGINE,
+        [("r", BOT_STATE_CONFLICT)],
+    ),
+    "9-waiting-resume-then-delete": (
+        (_stop(TG), _run(APR)),
+        DEL,
+        Reason.COMMAND,
+        [("r", BOT_NOT_FOUND)],
+    ),
+    "10-waiting-start-then-account": (
+        (_stop(TG), _run(CMD)),
+        ACC,
+        Reason.ACCOUNT_SUSPENDED,
+        [("r", ACCOUNT_SUSPENDED)],
+    ),
+    "11-shutdown-then-telegram": ((SHUT,), _stop(TG), Reason.TELEGRAM, []),
+    "11-shutdown-then-delete": ((SHUT,), DEL, Reason.COMMAND, []),
+    "11-shutdown-then-account": ((SHUT,), ACC, Reason.ACCOUNT_SUSPENDED, []),
+    "12-delete-then-resume": (
+        (DEL,),
+        _run(APR),
+        Reason.COMMAND,
+        [("x", BOT_NOT_FOUND)],
+    ),
+    "12-delete-then-stop": ((DEL,), _stop(TG), Reason.COMMAND, [("x", BOT_NOT_FOUND)]),
+    "12-delete-then-account": ((DEL,), ACC, Reason.COMMAND, []),
+    "12-delete-then-shutdown": ((DEL,), SHUT, Reason.COMMAND, []),
+    "12-delete-then-delete": ((DEL,), DEL, Reason.COMMAND, []),
+}
+
+
+def _stop_notes(log: list[Effect]) -> list[Effect]:
+    return [f for f in log if isinstance(f, Notify) and f.kind is NotifyKind.STOPPED]
+
+
+@pytest.mark.parametrize("row", list(_OVERLAP_ROWS))
+def test_overlap_during_stop_sets_the_stop_notification_reason(row: str) -> None:
+    """알림의 사유는 바라는 상태를 바꾼 요청의 것, 남은 단계는 처음 정지의 것이다."""
+    first, later, expected, rejected = _OVERLAP_ROWS[row]
+    bot = running()
+    for index, act in enumerate(first):
+        _act(bot, act, "sr"[index])
+    assert bot.state.stage is Stage.STOPPING
+    planned = (bot.state.step, *bot.state.remaining)
+    log = [*_act(bot, later, "x"), *bot.finish()]
+
+    assert _stop_notes(log) == [Notify(NotifyKind.STOPPED, expected)]
+    entered = [
+        f.step for f in log if isinstance(f, SetTimer) and isinstance(f.step, StopStep)
+    ]
+    assert (planned[0], *entered) == planned
+    assert [(r.request_id, r.code) for r in replies(log) if not r.ok] == rejected
+
+
+def test_sequential_telegram_stop_suppresses_only_its_own_stop() -> None:
+    """텔레그램 정지가 끝난 뒤 시작하고 명령으로 정지하면 그 정지의 사유로 알린다."""
+    bot = running()
+    bot.intent(Desired.STOP, "s1", TG)
+    first = bot.finish()
+    bot.intent(Desired.RUN, "r")
+    bot.intent(Desired.STOP, "s2", CMD)
+    second = bot.finish()
+
+    assert _stop_notes(first) == [Notify(NotifyKind.STOPPED, Reason.TELEGRAM)]
+    assert _stop_notes(second) == [Notify(NotifyKind.STOPPED, Reason.COMMAND)]

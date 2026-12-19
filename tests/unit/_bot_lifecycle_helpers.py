@@ -16,8 +16,9 @@
 실행마다 정확히 한 번 (7) 식별자가 있는 의도는 정확히 한 번 답을 받는다 (8) 같은
 종류의 타이머가 둘 살아 있지 않고 떠나는 단계의 타이머는 지워져 있다.
 덧붙여: 관문 닫기는 걸음의 맨 앞, 단계의 효과 바로 뒤에 번호가 하나 오른 기한,
-정리의 집계는 단계의 끝마다 누적되고 답에 실린다, 실패·미완이 있으면 정리 실패의
-알림, 저장의 사유에 종료·서버 재시작이 없고 저장과 상태가 같다.
+정리의 집계는 단계의 끝마다 기대 집계(``expected_tally``)와 같고 답에 실린다,
+실패·미완이 있으면 정리 실패의 알림(정지에서 삭제로 잇는 걸음은 내지 않는다),
+저장의 사유에 종료·서버 재시작이 없고 저장과 상태가 같다.
 
 알려진 한계(탐색의 범위): 새 정리를 시작할 때 집계를 비우는 것은 사례 테스트가 본다.
 """
@@ -169,15 +170,11 @@ def internal_events(state: Lifecycle) -> list[Event]:
 
 def saturate(tally: Tally) -> Tally:
     return Tally(
-        *(
-            min(v, 1)
-            for v in (
-                tally.cancelled,
-                tally.failed,
-                tally.lookup_failed,
-                tally.incomplete,
-            )
-        )
+        cancelled=min(tally.cancelled, 1),
+        failed=min(tally.failed, 1),
+        lookup_failed=min(tally.lookup_failed, 1),
+        incomplete=min(tally.incomplete, 1),
+        steps_failed=min(tally.steps_failed, 1),
     )
 
 
@@ -255,15 +252,54 @@ def normalize(state: Lifecycle) -> Lifecycle:
     return shift_for(state).state(state)
 
 
-def contribution(event: Event) -> Tally:
-    """사건이 정리의 집계에 더하는 것. 성공이 아닌 단계의 끝은 실패가 적어도 하나."""
-    if isinstance(event, StepEnded):
-        if event.outcome is not Outcome.OK and not event.tally.has_failure:
-            return event.tally + Tally(failed=1)
-        return event.tally
+def expected_tally(state: Lifecycle, event: Event) -> Tally:
+    """앞 집계와 사건으로 만든 기대 집계(구현이 아니라 스펙의 문장에서 적는다).
+
+    문장은 bot 03 「정지 때의 미체결 주문」의 것이다: (가) 「기한을 넘긴 단계는
+    미완으로 세고」 (나) 「단계가 예외로 끝나면 실패로 세고」 (다) 「실행 중이거나
+    정지 중인 봇의 삭제는 정지와 삭제의 정리를 한 정리로 센다. 주문의 끝의 상태는
+    마지막으로 열린 주문의 조회에 성공한 취소 단계가 정한다」 (라) 「취소한 주문 수와
+    단계의 실패와 미완은 더하고, 취소 실패·조회 실패·건너뜀은 조회에 성공한 삭제의 취소
+    단계의 값으로 둔다」 (마) 「삭제의 취소 단계가 조회에 실패했거나 예외로 끝나면 취소
+    실패와 건너뜀은 앞의 값을 두고, 조회 실패는 더하지 않는다 — 앞이나 그 단계에 조회
+    실패가 있으면 한 건」 (바) 「그 단계가 기한을 넘기면 미완만 더한다」.
+    """
+    before = state.tally
     if isinstance(event, Deadline):
-        return Tally(incomplete=1)
-    return Tally()
+        # (가)·(바): 기한은 어느 단계든 미완 하나만 더한다.
+        return replace(before, incomplete=before.incomplete + 1)
+    if not isinstance(event, StepEnded):
+        return before
+    got = event.tally
+    if event.step is not DeleteStep.CANCEL_ORDERS:
+        # 삭제의 취소 단계 밖: 집계는 단계의 끝마다 쌓인다.
+        failed = before.failed + got.failed
+        lookup = before.lookup_failed + got.lookup_failed
+        skipped = before.skipped + got.skipped
+        counted = got.failed + got.lookup_failed + got.incomplete
+    elif event.outcome is not Outcome.FAILED and got.lookup_failed == 0:
+        # (다)·(라): 조회에 성공한 삭제의 취소 단계가 주문의 끝의 상태를 정한다.
+        failed, lookup, skipped = got.failed, 0, got.skipped
+        counted = got.failed + got.incomplete
+    else:
+        # (마): 앞의 값을 두고, 조회 실패는 앞이나 그 단계에 있으면 한 건.
+        failed, skipped = before.failed, before.skipped
+        lookup = int(before.lookup_failed > 0 or got.lookup_failed > 0)
+        # (나)·(마): 「취소 실패와 건너뜀은 앞의 값을 두고」 그 끝의 취소 실패는
+        # 세지 않으므로, 「단계가 예외로 끝나면 실패로 세고」에 따라 단계의 실패
+        # 하나가 남는다.
+        counted = got.lookup_failed + got.incomplete
+    # (나): 성공이 아닌 단계의 끝은, 그 끝이 센 실패가 없으면 단계의 실패 하나다.
+    step_failed = int(event.outcome is not Outcome.OK and counted == 0)
+    # (라): 취소한 주문 수와 단계의 실패와 미완은 더한다.
+    return Tally(
+        cancelled=before.cancelled + got.cancelled,
+        failed=failed,
+        lookup_failed=lookup,
+        incomplete=before.incomplete + got.incomplete,
+        skipped=skipped,
+        steps_failed=before.steps_failed + step_failed,
+    )
 
 
 def _alive_runs(s: Lifecycle) -> set[int]:
@@ -464,7 +500,7 @@ def step_violations(
     else:
         check(not deadlines, "order-entry", "단계에 들어가지 않는데 기한")
 
-    total = s.tally + contribution(e)
+    total = expected_tally(s, e)
     if s.stage in BUSY and isinstance(e, (StepEnded, Deadline, RunEnded)):
         same = s2.stage is s.stage or (
             s.stage is Stage.STOPPING and s2.stage is Stage.DELETING
@@ -477,7 +513,11 @@ def step_violations(
             check(f.tally == total, "tally", lambda: f"답의 집계 {f.tally} != {total}")
     if CancelTimer(TimerKind.DEADLINE) in effects:
         notified = Notify(NotifyKind.CLEANUP_FAILED) in effects
-        if total.has_failure:
+        if s.stage is Stage.STOPPING and s2.stage is Stage.DELETING:
+            check(
+                not notified, "notify-cleanup", "정지에서 삭제로 잇는데 정리 실패 알림"
+            )
+        elif total.has_failure:
             check(
                 notified, "notify-cleanup", "실패·미완이 있는데 정리 실패 알림이 없다"
             )
