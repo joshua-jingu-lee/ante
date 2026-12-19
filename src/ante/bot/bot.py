@@ -111,21 +111,28 @@ class Bot:
         logger.info("봇 시작: %s", self.bot_id)
 
     def begin_run(self, number: int) -> BotRun:
-        """전략을 새로 만들어 ``on_start`` 를 부르고 감독되는 루프의 실행을 띄운다.
+        """새 실행을 두고 전략을 새로 만들어 ``on_start`` 를 부르고 루프를 띄운다.
 
-        상태를 쓰지 않고 이벤트를 내지 않는다. ``on_start`` 의 예외는 호출자에게 간다.
+        상태를 쓰지 않고 이벤트를 내지 않는다. 검사와 버리기와 생성자와
+        ``on_start`` 가운데 무엇이 실패해도 새 실행에 끝을 적고 예외를 올린다.
         """
-        if self._bound_strategy_id != self.config.strategy_id:
-            raise BotError(
-                f"봇에 묶인 전략과 설정의 전략이 다릅니다: {self.bot_id} "
-                f"(묶인 전략: {self._bound_strategy_id}, "
-                f"설정: {self.config.strategy_id})"
-            )
-        self._discard_strategy()
-        self.strategy = self._strategy_cls(ctx=self._ctx)
-        self._strategy_stopped = False
-        self.strategy.on_start()
         run = self._run = BotRun(number)
+        started = False
+        try:
+            if self._bound_strategy_id != self.config.strategy_id:
+                raise BotError(
+                    f"봇에 묶인 전략과 설정의 전략이 다릅니다: {self.bot_id} "
+                    f"(묶인 전략: {self._bound_strategy_id}, "
+                    f"설정: {self.config.strategy_id})"
+                )
+            self._discard_strategy()
+            self.strategy = self._strategy_cls(ctx=self._ctx)
+            self._strategy_stopped = False
+            self.strategy.on_start()
+            started = True
+        finally:
+            if not started:
+                run.end = RunEnd.EXCEPTION
         self.started_at = clock.now(UTC)
         run.begin(self._supervised_loop(run), name=f"bot_{self.bot_id}")
         return run
@@ -462,6 +469,13 @@ class Bot:
         """실행이 열려 있으면 스텝 결과의 이벤트를 내고, 낸 뒤에도 열려 있으면 참."""
         if not self._supervised_open(run):
             return False
+        await self._publish_step(result, message, signal_count, duration_ms)
+        return self._supervised_open(run)
+
+    async def _publish_step(
+        self, result: str, message: str, signal_count: int, duration_ms: int
+    ) -> None:
+        """스텝 결과의 이벤트를 확인 없이 낸다."""
         await self._eventbus.publish(
             BotStepCompletedEvent(
                 bot_id=self.bot_id,
@@ -472,7 +486,6 @@ class Bot:
                 duration_ms=duration_ms,
             )
         )
-        return self._supervised_open(run)
 
     def _supervised_limit(self, run: BotRun, kind: RunEnd, message: str) -> bool:
         """연속 실패가 한도에 닿았으면 실행의 끝을 적고 참."""
@@ -490,6 +503,10 @@ class Bot:
                 if not await self._supervised_step(run, started):
                     return
                 await asyncio.sleep(self.config.interval_seconds)
+        except asyncio.CancelledError:
+            if self._supervised_open(run):
+                run.end = RunEnd.CANCELLED
+            raise
         except Exception as e:
             if not self._supervised_open(run):
                 logger.warning(
@@ -500,10 +517,11 @@ class Bot:
                     exc_info=True,
                 )
                 raise
+            run.end = RunEnd.EXCEPTION
             self.error_message = str(e)
             logger.exception("봇 오류: %s", self.bot_id)
             took = int((clock.monotonic() - started[-1]) * 1000) if started else 0
-            await self._step_event(run, "error", str(e), 0, took)
+            await self._publish_step("error", str(e), 0, took)
             raise
 
     async def _supervised_step(self, run: BotRun, started: list[float]) -> bool:
@@ -790,6 +808,15 @@ class Bot:
                     self.bot_id,
                     run.number,
                     self._run.number,
+                    event.signal_id,
+                )
+                return
+            if run.orders_closed:
+                logger.warning(
+                    "외부 시그널 거부: 봇 %s 세대 %d (잠금 대기 중 주문 닫힘)"
+                    " signal_id=%s",
+                    self.bot_id,
+                    run.number,
                     event.signal_id,
                 )
                 return
