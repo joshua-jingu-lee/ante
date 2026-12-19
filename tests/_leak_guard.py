@@ -2,8 +2,10 @@
 
 aiosqlite의 일꾼 스레드는 데몬이 아니어서, 남으면 인터프리터의 종료가 그 스레드를
 끝없이 기다린다. 그래서 세션의 끝(``pytest_sessionfinish``)에서 일꾼이 살아 있는
-연결을 찾아 멈추고 DB의 경로를 적는다. 병렬 실행의 일꾼은 그 목록을
-``workeroutput``으로 조종자에게 넘기고, 조종자가 모아 적고 세션을 실패로 만든다.
+연결을 찾아 멈추고 DB의 경로를 적는다. 이미 닫힌 연결은 일꾼이 끝나기를
+``CLOSED_JOIN_SECONDS``까지 기다린 뒤에도 살아 있을 때만 센다. 병렬 실행의
+일꾼은 그 목록을 ``workeroutput``으로 조종자에게 넘기고, 조종자가 모아 적고
+세션을 실패로 만든다.
 
 그래도 종료가 다른 스레드를 기다리며 멈추면, 인터프리터가 스레드를 기다리기 시작할
 때 건 감시가 ``LATE_EXIT_SECONDS`` 뒤에 스택을 덤프하고 종료 코드 1로 끝낸다. 감시는
@@ -29,6 +31,7 @@ import pytest
 
 LATE_EXIT_SECONDS = 60
 JOIN_SECONDS = 5
+CLOSED_JOIN_SECONDS = 5
 WORKER_KEY = "ante_leaked_db_connections"
 _FROM_WORKERS: list[str] = []
 _WATCH_REGISTERED = False
@@ -43,11 +46,25 @@ def db_path(conn: aiosqlite.Connection) -> str:
     return repr(conn) if found is None else str(found)
 
 
+def holds_the_exit(conn: aiosqlite.Connection) -> bool:
+    """일꾼이 살아 있으면 참이다. 닫힌 연결은 일꾼의 끝을 잠깐 기다린 뒤에 본다.
+
+    ``close()``는 멈춤의 결과까지 기다리고 돌아오지만, 일꾼은 그 뒤에 루프를
+    빠져나가는 중이라 닫은 직후에 잠깐 살아 있다. 닫혔음은 ``stop()``이 내리는
+    ``_running``으로 안다(살아 있는 연결에서 없으면 ``AttributeError``).
+    """
+    if not conn._thread.is_alive():
+        return False
+    if not conn._running:
+        conn._thread.join(CLOSED_JOIN_SECONDS)
+    return conn._thread.is_alive()
+
+
 def _open_connections() -> list[aiosqlite.Connection]:
     return [
         obj
         for obj in gc.get_objects()
-        if issubclass(type(obj), aiosqlite.Connection) and obj._thread.is_alive()
+        if issubclass(type(obj), aiosqlite.Connection) and holds_the_exit(obj)
     ]
 
 
