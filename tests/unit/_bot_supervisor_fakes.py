@@ -2,15 +2,20 @@
 
 실제 시간을 쓰지 않는다. 타이머는 가짜 sleep이 테스트의 발화를 기다리고, 단계는
 테스트가 future를 풀어 끝낸다. ``drain`` 은 큐가 빌 때까지 차례를 넘긴다.
+관리자의 틀이 쓰는 멈춘 시계(``ParkedClock``)와 정리(``stop_all_waiting``)도 둔다.
 """
 
 from __future__ import annotations
 
 import asyncio
+import enum
+import sys
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
+from types import FrameType
 from typing import Any
 
+from ante.bot.executor import BotEffects
 from ante.bot.lifecycle import (
     STEP_DEADLINE_SECONDS,
     Effect,
@@ -26,6 +31,7 @@ from ante.bot.lifecycle import (
     Transition,
     step,
 )
+from ante.bot.manager import BotManager
 from ante.bot.supervisor import BotSupervisor
 
 FAIL_CODE = "FAKE_FAIL_CLOSED"
@@ -217,3 +223,166 @@ async def shut(rig: Rig) -> None:
     rig.timers.honor = True
     await rig.sup.close()
     await settle(rig)
+
+
+class Sleep(enum.Enum):
+    """관리자에 주입한 잠의 셋: 종료의 상한, 단계의 기한, 그 밖(리셋, 재시작)."""
+
+    CAP = "cap"
+    STEP = "step"
+    OTHER = "other"
+
+
+class UnplacedSleepError(AssertionError):
+    """잠을 건 자리를 가를 수 없다 — ``src/`` 의 이름이 바뀌었거나 새 잠이 생겼다."""
+
+
+_CAP = BotManager._stop_all_supervised.__qualname__
+_WAIT = BotEffects._wait.__qualname__
+_EDIT = BotSupervisor._edit.__qualname__
+_FIRE = BotSupervisor._fire.__qualname__
+_WAITERS = {
+    BotEffects.close.__qualname__: Sleep.CAP,
+    BotEffects._expire_now.__qualname__: Sleep.STEP,
+    BotEffects._clean_once.__qualname__: Sleep.STEP,
+    BotEffects._bounded.__qualname__: Sleep.STEP,
+}
+_TIMERS = {
+    TimerKind.DEADLINE: Sleep.STEP,
+    TimerKind.RESET: Sleep.OTHER,
+    TimerKind.RESTART: Sleep.OTHER,
+}
+
+
+def classify(frame: FrameType) -> Sleep:
+    """주입한 ``sleep`` 을 부른 프레임으로 그 잠을 가른다. 초의 값은 보지 않는다.
+
+    기대는 ``src/`` 의 이름: ``BotManager._stop_all_supervised`` (상한),
+    ``BotEffects._wait`` 와 그것을 부른 ``close`` (상한), ``_expire_now``,
+    ``_clean_once``, ``_bounded`` (단계의 기한), ``BotSupervisor._edit`` (단계의 기한),
+    ``BotSupervisor._fire`` 와 그 지역 변수 ``item`` 의 ``timer`` (``DEADLINE`` 은
+    단계의 기한, ``RESET`` 과 ``RESTART`` 는 그 밖). 이름은 함수의 ``__qualname__`` 에서
+    끌어와 이름이 바뀌면 가져오기에서 실패한다. 그 밖의 자리, 그 밖의 호출자, 그 밖의
+    타이머는 ``UnplacedSleepError`` 이다 — 조용히 「그 밖」으로 떨어지지 않는다.
+    """
+    name = frame.f_code.co_qualname
+    if name == _CAP:
+        return Sleep.CAP
+    if name == _EDIT:
+        return Sleep.STEP
+    if name == _WAIT:
+        above = frame.f_back
+        caller = above.f_code.co_qualname if above is not None else None
+        if caller in _WAITERS:
+            return _WAITERS[caller]
+        raise UnplacedSleepError(f"{_WAIT} 를 부른 자리를 가를 수 없다: {caller}")
+    if name == _FIRE:
+        timer = getattr(frame.f_locals.get("item"), "timer", None)
+        if timer in _TIMERS:
+            return _TIMERS[timer]
+        raise UnplacedSleepError(f"{_FIRE} 의 타이머를 가를 수 없다: {timer!r}")
+    raise UnplacedSleepError(f"잠을 건 자리를 가를 수 없다: {name}")
+
+
+class ParkedClock:
+    """관리자에 주입하는 멈춘 sleep. 잠을 건 자리로 잠의 종류를 적고, 취소를 따른다.
+
+    ``fire`` 는 초의 값으로, ``wake_others`` 는 「그 밖」만, ``fire_cap`` 은 종료의
+    상한만, ``wake_including_deadlines`` 는 모두를 깨운다. 가를 수 없는 잠은
+    ``sleep`` 을 부른 자리에서 ``UnplacedSleepError`` 을 내고 ``unknown`` 에 남는다.
+    """
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+        self.kinds: dict[asyncio.Future[None], Sleep] = {}
+        self.unknown: list[UnplacedSleepError] = []
+
+    def sleep(self, seconds: float) -> Coroutine[Any, Any, None]:
+        try:
+            kind = classify(sys._getframe(1))
+        except UnplacedSleepError as error:
+            self.unknown.append(error)
+            raise
+        return self._park(seconds, kind)
+
+    async def _park(self, seconds: float, kind: Sleep) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        self.kinds[future] = kind
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+            del self.kinds[future]
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+    def fire(self, seconds: float) -> None:
+        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
+        assert fired, f"{seconds}초에 잠든 것이 없다"
+        for future in fired:
+            future.set_result(None)
+
+    def _wake(self, kinds: set[Sleep]) -> int:
+        woken = 0
+        for _, future in list(self.sleepers):
+            if not future.done() and self.kinds[future] in kinds:
+                future.set_result(None)
+                woken += 1
+        return woken
+
+    def wake_others(self) -> None:
+        """상한도 단계의 기한도 아닌 잠만 깨운다 — 정리가 쓴다."""
+        self._wake({Sleep.OTHER})
+
+    def fire_cap(self) -> None:
+        """종료의 상한을 뜻해서 깨운다."""
+        assert self._wake({Sleep.CAP}), "종료의 상한에 잠든 것이 없다"
+
+    def wake_including_deadlines(self) -> None:
+        """종료의 상한과 단계의 기한까지 모두 깨운다(그것을 뜻한 칸만)."""
+        self._wake(set(Sleep))
+
+    def describe(self) -> list[tuple[float, str]]:
+        return [(s, self.kinds[f].value) for s, f in self.sleepers if not f.done()]
+
+
+async def wait_closing(
+    closing: asyncio.Future[Any], clock: ParkedClock, seconds: float = 5.0
+) -> None:
+    """「그 밖」의 잠만 깨우며 ``closing`` 을 실제 시간 ``seconds`` 안에 받는다.
+
+    종료의 상한과 단계의 기한은 깨우지 않는다 — 깨우면 멈춘 닫기가 버리는 길로
+    흡수되어 드러나지 않는다. 기한을 넘기면 남은 잠과 그 종류를 보이며 실패하고,
+    ``closing`` 의 예외와 가를 수 없던 잠은 그대로 올린다. 끝에 차례를 셋 넘긴다.
+    """
+
+    async def drive() -> None:
+        while not closing.done():
+            clock.wake_others()
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(drive(), seconds)
+    except TimeoutError:
+        raise AssertionError(
+            f"{seconds}초 안에 닫기가 끝나지 않았다 — 남은 잠: {clock.describe()}"
+        ) from None
+    finally:
+        if not closing.done():
+            closing.cancel()
+            await asyncio.gather(closing, return_exceptions=True)
+    closing.result()
+    if clock.unknown:
+        raise clock.unknown[0]
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+async def stop_all_waiting(
+    manager: BotManager, clock: ParkedClock, seconds: float = 5.0
+) -> None:
+    """``stop_all`` 을 띄우고 ``wait_closing`` 으로 받는다(봇의 닫기를 기다린다)."""
+    await wait_closing(asyncio.ensure_future(manager.stop_all()), clock, seconds)
