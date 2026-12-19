@@ -1771,10 +1771,24 @@ async def test_cancelled_delete_caller_still_deletes(rig: Rig) -> None:
     assert bot.status == BotStatus.DELETED
 
 
+class _MetInFlight(dict[str, asyncio.Event]):
+    """진행 중 표지의 자리: 이미 진행 중인 주문을 만난 조회를 적는다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.met: list[str] = []
+
+    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
+        found = super().get(key, default)
+        if found is not None:
+            self.met.append(key)
+        return found
+
+
 async def test_delete_during_suspension_stop_cancels_every_open_order(
     rig: Rig,
 ) -> None:
-    """계좌 정지의 정지와 삭제가 겹쳐도 열린 주문 전부가 한 번씩 취소된다."""
+    """계좌 정지의 정지와 삭제가 겹쳐 같은 주문에서 만나도 주문마다 취소는 한 번이다."""
     _slow_cancel_events()
     channels = _channels(rig)
     await _running(rig, SlowCancel, step_timeout_seconds=120)
@@ -1782,6 +1796,9 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
     for order_id in ids:
         await rig.seed(order_id)
     stop_id = await rig.register_stop(BOT)
+    in_flight = _MetInFlight()
+    rig.manager._cancelling_order_ids = in_flight
+    rig.broker.gate = asyncio.Event()
     rig.log.clear()
 
     try:
@@ -1789,6 +1806,12 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         await asyncio.wait_for(channels.delete_entered.wait(), timeout=5.0)
+        SlowCancel.release.set()
+        await _until(
+            lambda: in_flight.met != [],
+            "계좌 정리와 삭제가 진행 중인 취소에서 만남",
+            lambda: (rig.broker.calls, _sup(rig).state.step),
+        )
     finally:
         _release_held(rig)
     await asyncio.wait_for(delete, timeout=5.0)
