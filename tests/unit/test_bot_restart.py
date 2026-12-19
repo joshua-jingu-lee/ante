@@ -17,6 +17,7 @@ from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import BotRestartExhaustedEvent, BotStartedEvent
 from ante.strategy import Strategy, StrategyMeta
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 
 @pytest.fixture
@@ -33,36 +34,6 @@ def eventbus():
 
 
 COOLDOWN = 20
-
-
-class _Parked:
-    """멈춰 있는 가짜 sleep: 초를 적고 fire 전에는 깨지 않는다(취소를 따른다)."""
-
-    def __init__(self) -> None:
-        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
-
-    async def sleep(self, seconds: float) -> None:
-        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (seconds, future)
-        self.sleepers.append(entry)
-        try:
-            await future
-        finally:
-            self.sleepers.remove(entry)
-
-    def live(self, seconds: float) -> int:
-        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
-
-    def fire(self, seconds: float) -> None:
-        fired = [f for s, f in self.sleepers if s == seconds and not f.done()]
-        assert fired, f"{seconds}초에 잠든 것이 없다"
-        for future in fired:
-            future.set_result(None)
-
-    def fire_all(self) -> None:
-        for _, future in list(self.sleepers):
-            if not future.done():
-                future.set_result(None)
 
 
 async def _until(condition, what: str, seen=None, seconds: float = 5.0) -> None:
@@ -101,7 +72,7 @@ class _SaveGate:
 
 @pytest.fixture
 def parked():
-    return _Parked()
+    return ParkedClock()
 
 
 @pytest.fixture
@@ -109,20 +80,11 @@ def gate(db):
     return _SaveGate(db)
 
 
-async def _shut(manager: BotManager, parked: _Parked, gate: _SaveGate) -> None:
-    """붙든 저장을 놓고, 잠든 기한을 깨우고, 기한을 둔 기다림으로 stop_all 을 받는다."""
+async def _shut(manager: BotManager, parked: ParkedClock, gate: _SaveGate) -> None:
+    """붙든 저장을 놓고 「그 밖」의 잠만 깨우며 기한 안에 stop_all 을 받는다."""
     if gate.hold is not None:
         gate.hold.set()
-    parked.fire_all()
-    closing = asyncio.ensure_future(manager.stop_all())
-
-    async def drive() -> None:
-        while not closing.done():
-            parked.fire_all()
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(drive(), 5)
-    await closing
+    await stop_all_waiting(manager, parked)
 
 
 @pytest.fixture
@@ -215,7 +177,7 @@ class TestBotConfigRestartPolicy:
 # ── 자동 재시작 (bot 03 「봇 자동 재시작 정책」) ─────────────────
 
 
-async def _cooldown(parked: _Parked) -> None:
+async def _cooldown(parked: ParkedClock) -> None:
     await _until(
         lambda: parked.live(COOLDOWN) == 1,
         "재시작 대기의 쿨다운 하나",
@@ -263,7 +225,7 @@ class TestBotAutoRestart:
 # ── 재시작 카운터 리셋 ──────────────────────────────────
 
 
-async def _reset_timer(parked: _Parked) -> None:
+async def _reset_timer(parked: ParkedClock) -> None:
     await _until(
         lambda: parked.live(COOLDOWN * 3) == 1,
         "안정 구간의 리셋 타이머 하나",

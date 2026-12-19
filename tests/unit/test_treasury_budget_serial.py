@@ -369,9 +369,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[BudgetRig]:
     try:
         yield made
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(database.close(), 5.0)
+        await made.close()
 
 
 @pytest.fixture
@@ -384,9 +382,7 @@ async def old(tmp_path: Path) -> AsyncIterator[Rig]:
     try:
         yield made
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(database.close(), 5.0)
+        await made.close()
 
 
 async def _held_at_save(rig: BudgetRig) -> tuple[asyncio.Event, asyncio.Task[Any]]:
