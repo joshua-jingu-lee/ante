@@ -6,7 +6,7 @@
 판정으로 바뀐 칸은 고정 자료를 그대로 두고 ``approval_params_overrides.json``의
 새 기록을 겹친다 — 그 칸의 집합은 첫 조각의 리터럴 셋과 #3575·#3579의 술어들
 (``tests.unit.approval_params_changes``, #3593·#3658·#3654 포함)가 고른 칸이고 수는
-리터럴로 잠근다.
+리터럴로 잠근다(#3690의 예산 변경의 봇의 확인 포함).
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ _STRATEGY_CHANGED = set(changes.strategy_changed_cells())
 _BOT_CREATE_CHANGED = set(changes.bot_create_changed_cells())
 _STOP_REASON_CHANGED = set(changes.stop_reason_changed_cells())
 _RESUME_CHECK_CHANGED = set(changes.resume_check_changed_cells())
+_BUDGET_TARGET_CHANGED = set(changes.budget_target_changed_cells())
 _OVERRIDDEN = (
     _FIRST_SLICE
     | _BOT_CHANGED
@@ -41,6 +42,7 @@ _OVERRIDDEN = (
     | _BOT_CREATE_CHANGED
     | _STOP_REASON_CHANGED
     | _RESUME_CHECK_CHANGED
+    | _BUDGET_TARGET_CHANGED
 )
 _APPROVAL_REASON = ["IntentReason", "<IntentReason.APPROVAL: 'approval'>"]
 _FORMAT_TAIL = "는 문자열이어야 합니다"
@@ -69,7 +71,8 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert len(_BOT_CREATE_CHANGED) == 71
     assert len(_STOP_REASON_CHANGED) == 24
     assert len(_RESUME_CHECK_CHANGED) == 3
-    assert len(overrides) == 417
+    assert len(_BUDGET_TARGET_CHANGED) == 91
+    assert len(overrides) == 508
     assert all(set(entry) == {"reason", "record"} for entry in overrides.values())
     assert all(entry["reason"] for entry in overrides.values())
     assert {overrides[name]["reason"] for name in _BOT_CHANGED} == {changes.REASON}
@@ -88,6 +91,9 @@ def test_overrides_are_exactly_the_judged_cells() -> None:
     assert {overrides[name]["reason"] for name in _RESUME_CHECK_CHANGED} == {
         changes.RESUME_CHECK_REASON
     }
+    assert {overrides[name]["reason"] for name in _BUDGET_TARGET_CHANGED} == {
+        changes.BUDGET_TARGET_REASON
+    }
 
 
 @pytest.mark.parametrize("name", sorted(_RESUME_CHECK_CHANGED))
@@ -103,6 +109,64 @@ def test_resume_check_records_pass_the_check_that_failed_on_the_state(
     assert record["outcome"] == "ok"
     assert record["calls"] == before["calls"]
     assert record["allocations"] == before["allocations"]
+
+
+_UNTOUCHED = [["b-running", ["float", "200.0"]], ["b-stopped", ["float", "300.0"]]]
+
+
+def _target_calls(bot_id: str) -> list[Any]:
+    looked = ["bot_manager.get_bot", [["str", repr(bot_id)]], {}]
+    if bot_id in changes.BUDGET_TARGET_MISSING_BOTS:
+        return [looked]
+    return [looked, ["bot_manager.is_bot_deleting", [["str", repr(bot_id)]], {}]]
+
+
+def _predicted_calls(before: list[Any], bot_id: str) -> list[Any]:
+    """Treasury 조회(전결의 할당 읽기 밖) 뒤마다 봇의 확인, 없는 봇이면 끝."""
+    calls: list[Any] = []
+    for index, call in enumerate(before):
+        calls.append(call)
+        following = before[index + 1][0] if index + 1 < len(before) else None
+        if call[0] == "treasury_manager.get" and following != "treasury.get_budget":
+            calls.extend(_target_calls(bot_id))
+            if bot_id in changes.BUDGET_TARGET_MISSING_BOTS:
+                return calls
+    return calls
+
+
+@pytest.mark.parametrize("name", sorted(_BUDGET_TARGET_CHANGED))
+def test_budget_target_records_add_the_bot_check_or_refuse_a_missing_bot(
+    name: str, _baseline: dict[str, dict[str, Any]]
+) -> None:
+    """#3690: 봇의 확인이 기록에 더해지고, 결과는 없는 봇의 칸에서만 바뀐다."""
+    overrides = json.loads(_OVERRIDES.read_text(encoding="utf-8"))
+    record = overrides[name]["record"]
+    before = _baseline[name]
+    _, index, path = changes.split(name)
+    bot_id = matrix.SHAPES["budget_change"][index]["bot_id"]
+    assert record["calls"] == _predicted_calls(before["calls"], bot_id)
+    if bot_id not in changes.BUDGET_TARGET_MISSING_BOTS:
+        assert record == before | {"calls": record["calls"]}
+        return
+    assert record["allocations"] == _UNTOUCHED
+    if path in ("submit", "reopen"):
+        assert record["outcome"] == "error"
+        assert record["type"] == "ApprovalValidationError"
+        assert record["code"] == "APPROVAL_VALIDATION_ERROR"
+        assert record["message"] == "봇이 존재하지 않음"
+        assert record["events"] == []
+        assert _stored_rows(record) == ([] if path == "submit" else ["rejected"])
+        return
+    if path == "approve":
+        assert record["value"] == "execution_failed"
+        (row,) = record["rows"]
+        assert row["history"][-1][0] == "execution_failed"
+        assert row["history"][-1][2] == f"Bot not found: {bot_id}"
+        return
+    assert path == "exec"
+    assert record["outcome"] == "error"
+    assert record["type"] == "BotNotFoundError"
+    assert record["code"] == "BOT_NOT_FOUND"
 
 
 def _stops_the_bot(record: dict[str, Any]) -> bool:

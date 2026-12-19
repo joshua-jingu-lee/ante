@@ -11,12 +11,14 @@ null이 아니고 문자열이 아니며 길이 ``ACCOUNT_PATHS``에 있는 칸,
 ``BOT_CREATE_ACCOUNT_PATHS``에 있는 칸. #3658: 봇 정지의 칸 가운데 길이
 ``STOP_REASON_PATHS``에 있고 ``bot_id``가 있으며 형식 밖이 아닌 칸(정지의 호출이 사유를
 싣는다). #3654: 봇 재개의 칸 가운데 사전 검증의 길이고 ``bot_id`` 가 쉬지 않는 가짜
-봇(``RESUME_UNRESTED_BOTS``)인 칸(재개의 사전 검증이 봇이 있는지만 본다). 구현의
+봇(``RESUME_UNRESTED_BOTS``)인 칸(재개의 사전 검증이 봇이 있는지만 본다). #3690:
+예산 변경의 칸 가운데 봇의 확인에 닿는 칸(``budget_target_changed``). 구현의
 판정 함수를 부르지 않는다.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -205,3 +207,48 @@ def resume_check_changed(name: str) -> bool:
 def resume_check_changed_cells() -> list[str]:
     """생성기의 표에서 재개의 사전 검증으로 바뀌는 칸의 이름, 이름 순."""
     return sorted(c.name for c in matrix.cells() if resume_check_changed(c.name))
+
+
+BUDGET_TARGET_PATHS = frozenset(
+    {"submit-off", "submit-on", "reopen-off", "approve-off", "exec-off"}
+)
+BUDGET_TARGET_CHECKED_PATHS = frozenset({"submit-off", "submit-on", "reopen-off"})
+BUDGET_TARGET_MISSING_BOTS = frozenset({"b-new", "b-missing"})
+BUDGET_TARGET_REASON = "예산 변경이 봇의 존재와 계좌와 삭제 중을 확인한다(#3690)"
+
+
+def _budget_amount_ok(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number >= 0
+
+
+def budget_target_changed(name: str) -> bool:
+    """칸이 #3690(예산 변경의 봇의 확인)으로 바뀌는 칸인가.
+
+    예산 변경의 칸 가운데 계좌가 가짜 Treasury의 계좌이고 ``bot_id`` 가 비어 있지
+    않은 문자열이며 금액이 형식 안인 칸(사전 검증의 길은 ``current`` 도 없거나 형식
+    안). 그 칸은 확인에 닿아 봇의 조회가 기록에 더해진다.
+    """
+    head, index, path, suffix = name.rsplit("-", 3)
+    cell_path = f"{path}-{suffix}"
+    if head != "budget_change" or cell_path not in BUDGET_TARGET_PATHS:
+        return False
+    shape = matrix.SHAPES[head][int(index)]
+    bot_id = shape.get("bot_id")
+    if shape.get("account_id") != "acc-a" or not isinstance(bot_id, str) or not bot_id:
+        return False
+    if not _budget_amount_ok(shape.get("amount")):
+        return False
+    if cell_path in BUDGET_TARGET_CHECKED_PATHS and "current" in shape:
+        return _budget_amount_ok(shape["current"])
+    return True
+
+
+def budget_target_changed_cells() -> list[str]:
+    """생성기의 표에서 예산 변경의 봇의 확인으로 바뀌는 칸의 이름, 이름 순."""
+    return sorted(c.name for c in matrix.cells() if budget_target_changed(c.name))
