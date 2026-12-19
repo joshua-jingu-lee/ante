@@ -90,6 +90,8 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
     bot_manager.stop_bot = AsyncMock()
     bot_manager.resume_bot = AsyncMock()
     bot_manager.delete_bot = AsyncMock()
+    deleting: set[str] = set()
+    bot_manager.is_bot_deleting = MagicMock(side_effect=deleting.__contains__)
 
     treasury = MagicMock()
     treasury.unallocated = 100_000_000
@@ -121,6 +123,7 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
         "strategy_cls": FakeStrategy,
         "bot_manager": bot_manager,
         "bots": bots,
+        "deleting": deleting,
         "treasury": treasury,
         "treasury_manager": treasury_manager,
         "rule_engine": rule_engine,
@@ -747,6 +750,71 @@ class TestBudgetChangeExecutor:
         )
         await svc.approve(req.id)
         mocks["treasury"].update_budget.assert_awaited_once_with("bot-1", 25000000)
+
+
+_FOREIGN = (
+    "bot_id='bot-1' 의 account_id는 'acc-test' 인데 요청은 'acc-x' 입니다. "
+    "다른 계좌의 예산을 변경할 수 없습니다."
+)
+
+
+class TestBudgetChangeTarget:
+    """예산 변경의 사전 검증과 실행이 봇의 존재와 계좌와 삭제 중을 확인한다."""
+
+    @pytest.mark.parametrize(
+        ("bot_id", "account_id", "detail"),
+        [
+            ("bot-gone", "acc-test", "봇이 존재하지 않음"),
+            ("bot-1", "acc-x", f"(approval.budget_change.validate) {_FOREIGN}"),
+            ("bot-del", "acc-test", "삭제 중인 봇입니다 — 예산을 바꿀 수 없습니다"),
+        ],
+        ids=["missing", "other-account", "deleting"],
+    )
+    def test_validator_fails_an_unfit_target(
+        self, monkeypatch, bot_id, account_id, detail
+    ):
+        from ante.bot.config import BotStatus
+
+        deps, mocks = _build_deps(monkeypatch)
+        mocks["bots"]["bot-del"] = SimpleNamespace(
+            bot_id="bot-del",
+            status=BotStatus.STOPPED,
+            config=SimpleNamespace(account_id="acc-test"),
+        )
+        mocks["deleting"].add("bot-del")
+        checks = build_validators(deps)["budget_change"](
+            {"bot_id": bot_id, "account_id": account_id, "amount": 100}
+        )
+        assert [(c.grade, c.detail, c.reviewer) for c in checks] == [
+            ("fail", detail, "system:bot_manager")
+        ]
+
+    @pytest.mark.parametrize(
+        ("bot_id", "account_id", "code", "message"),
+        [
+            ("bot-gone", "acc-test", "BOT_NOT_FOUND", "Bot not found: bot-gone"),
+            (
+                "bot-1",
+                "acc-x",
+                "VALIDATION_ERROR",
+                f"(approval.budget_change.exec) {_FOREIGN}",
+            ),
+        ],
+        ids=["missing", "other-account"],
+    )
+    async def test_executor_refuses_before_the_treasury(
+        self, monkeypatch, bot_id, account_id, code, message
+    ):
+        deps, mocks = _build_deps(monkeypatch)
+        run = build_executors(deps)["budget_change"]
+        from ante.bot.exceptions import BotNotFoundError
+        from ante.core.account_id import InvalidAccountIdError
+
+        with pytest.raises((BotNotFoundError, InvalidAccountIdError)) as refused:
+            await run({"bot_id": bot_id, "account_id": account_id, "amount": 100})
+        assert getattr(refused.value, "code", None) == code
+        assert str(refused.value) == message
+        mocks["treasury"].update_budget.assert_not_awaited()
 
 
 class TestRuleChangeExecutor:

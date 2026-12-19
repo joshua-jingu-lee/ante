@@ -18,6 +18,7 @@ from ante.account.readiness import (
     RuntimeReadinessRegistry,
     is_flag_exempt,
 )
+from ante.bot.manager import require_budget_target
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
 from ante.eventbus import EventBus, EventHistoryStore
@@ -669,20 +670,26 @@ async def _init_trading(s: Services) -> None:
     )
     await s.bot_manager.initialize()
 
-    for treasury in s.treasury_manager.list_all():
-        treasury.set_bot_status_checker(partial(_treasury_bot_status, s.bot_manager))
+    _wire_bot_status_checkers(s.treasury_manager, s.bot_manager)
 
     logger.info("BotManager 초기화 완료")
 
 
-def _treasury_bot_status(bot_manager: Any, bot_id: str) -> str:
-    """Treasury의 상태 확인 콜백: 삭제 중이면 그 표지, 아니면 표시 상태나 빈 문자열."""
-    bot = bot_manager.get_bot(bot_id)
-    if bot is None:
-        return ""
-    if bot_manager.is_bot_deleting(bot_id):
+def _wire_bot_status_checkers(treasury_manager: Any, bot_manager: Any) -> None:
+    """Treasury 마다 그 계좌로 묶은 상태 확인 콜백을 잇는다."""
+    for treasury in treasury_manager.list_all():
+        treasury.set_bot_status_checker(
+            partial(_treasury_bot_status, bot_manager, treasury.account_id)
+        )
+
+
+def _treasury_bot_status(bot_manager: Any, account_id: str, bot_id: str) -> str:
+    """Treasury의 상태 확인 콜백: 없거나 다른 계좌의 봇은 예외, 삭제 중은 그 표지."""
+    if require_budget_target(
+        bot_manager, bot_id, account_id, context="treasury.bot_status_checker"
+    ):
         return BOT_DELETING_STATUS
-    return str(bot.status)
+    return str(bot_manager.get_bot(bot_id).status)
 
 
 def _connect_failure_reason(exc: BaseException, default: str) -> str:
