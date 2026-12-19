@@ -143,9 +143,13 @@ async def rig(tmp_path: Path) -> AsyncIterator[EntryRig]:
     try:
         yield made
     finally:
-        await made.shut()
-        await made.stops.stop()
-        await asyncio.wait_for(db.close(), 5.0)
+        try:
+            await made.shut()
+        finally:
+            try:
+                await made.stops.stop()
+            finally:
+                await asyncio.wait_for(db.close(), 5.0)
 
 
 async def _stopping(rig: EntryRig) -> asyncio.Task[dict[str, Any]]:
