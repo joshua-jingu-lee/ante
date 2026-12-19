@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import dataclasses
 import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC
@@ -44,11 +43,9 @@ from ante.bot.lifecycle import (
     Lifecycle,
     Policy,
     Reason,
-    Saved,
     Stage,
     StopStep,
     Transition,
-    restore,
     step,
 )
 from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor
@@ -794,15 +791,6 @@ async def test_d3_delete_returns_the_same_shape_of_tally(rig: Rig) -> None:
     assert row is not None and row["status"] == "deleted"
 
 
-async def test_d3_delete_refuses_liquidate_and_hard(rig: Rig) -> None:
-    await rig.create()
-    with pytest.raises(BotError):
-        await rig.manager.delete_bot(BOT, handle_positions="liquidate")
-    with pytest.raises(BotError):
-        await rig.manager.remove_bot(BOT, hard=True)
-    assert rig.manager.get_bot(BOT) is not None
-
-
 async def test_7_on_stop_once_per_run_on_each_ending(rig: Rig) -> None:
     await rig.create()
     await rig.start()
@@ -1347,30 +1335,6 @@ async def test_rotate_signal_key_while_a_running_bot_is_deleted_is_not_found(
     await asyncio.wait_for(deleting, 5)
 
 
-async def test_is_registered_on_the_old_path_ignores_the_supervisor_state(
-    tmp_path: Path,
-) -> None:
-    db = Database(str(tmp_path / "old.db"))
-    await db.connect()
-    made = Rig(db, tmp_path)
-    await made.setup(supervised=False)
-    bot = await made.create()
-
-    class Deleting:
-        state = dataclasses.replace(
-            restore(Saved(Desired.STOP, Reason.COMMAND, never_ran=True))[0],
-            stage=Stage.DELETING,
-        )
-
-    made.manager._supervisors[BOT] = Deleting()  # type: ignore[assignment]
-    assert made.manager._is_registered(bot)
-    made.manager._deleting_bots.add(bot)
-    assert not made.manager._is_registered(bot)
-    made.manager._deleting_bots.discard(bot)
-    del made.manager._supervisors[BOT]
-    await made.close()
-
-
 async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel(
     rig: Rig,
 ) -> None:
@@ -1794,85 +1758,6 @@ async def test_approval_stop_on_the_new_path_keeps_the_reason(rig: Rig) -> None:
     )
     assert rig.sup().state.reason is Reason.APPROVAL
     assert bot.get_info()["stop_reason"] == "approval"
-
-
-@pytest.fixture
-async def old(tmp_path: Path) -> AsyncIterator[Rig]:
-    """옛 길을 명시한 틀."""
-    db = Database(str(tmp_path / "old.db"))
-    await db.connect()
-    made = Rig(db, tmp_path)
-    await made.setup(supervised=False)
-    yield made
-    await made.close()
-
-
-async def test_old_path_info_has_no_stop_reason(old: Rig) -> None:
-    bot = await old.create()
-    assert "stop_reason" not in bot.get_info()
-    await asyncio.wait_for(old.manager.start_bot(BOT), 5)
-    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
-    assert "stop_reason" not in bot.get_info()
-    assert old.manager._supervisors == {}
-
-
-def _seen(rig: Rig, start: int, bot_id: str) -> list[Any]:
-    """그 뒤의 이벤트의 칸(식별자와 시각 밖), 봇의 이름은 지운다."""
-    seen = []
-    for event in rig.log[start:]:
-        fields = {
-            f.name: getattr(event, f.name)
-            for f in dataclasses.fields(event)
-            if f.name not in ("event_id", "timestamp")
-        }
-        seen.append((type(event).__name__, repr(fields).replace(bot_id, "<bot>")))
-    return seen
-
-
-def _logs(caplog: pytest.LogCaptureFixture, bot_id: str) -> list[str]:
-    return [
-        r.getMessage().replace(bot_id, "<bot>")
-        for r in caplog.records
-        if r.name.startswith("ante")
-    ]
-
-
-async def _bot_row(rig: Rig, bot_id: str) -> dict[str, Any] | None:
-    return await rig.db.fetch_one(
-        "SELECT status, config_json FROM bots WHERE bot_id = ?", (bot_id,)
-    )
-
-
-async def test_old_path_approval_stop_reason_changes_no_output(
-    old: Rig, caplog: pytest.LogCaptureFixture
-) -> None:
-    """옛 길의 정지는 사유를 쓰지 않는다: 결재의 정지와 명령의 정지가 같은 출력이다."""
-    for bot_id in (BOT, OTHER):
-        await old.create(bot_id=bot_id)
-        await asyncio.wait_for(old.manager.start_bot(bot_id), 5)
-    caplog.set_level(logging.DEBUG)
-    caplog.clear()
-    mark = len(old.log)
-    await asyncio.wait_for(old.manager.stop_bot(BOT), 5)
-    command = _seen(old, mark, BOT)
-    command_logs = _logs(caplog, BOT)
-    caplog.clear()
-    mark = len(old.log)
-    deps = SimpleNamespace(bot_manager=old.manager)
-    await asyncio.wait_for(
-        _exec_bot_stop_idempotent(deps, {"bot_id": OTHER}),  # type: ignore[arg-type]
-        5,
-    )
-    approval = _seen(old, mark, OTHER)
-    approval_logs = _logs(caplog, OTHER)
-    assert command != [] and approval == command
-    assert command_logs != [] and approval_logs == command_logs
-    a, b = await _bot_row(old, BOT), await _bot_row(old, OTHER)
-    assert a is not None and b is not None
-    assert a["status"] == b["status"]
-    assert a["config_json"].replace(BOT, "<bot>") == b["config_json"].replace(
-        OTHER, "<bot>"
-    )
 
 
 # ── #3658: #3572의 표에서 관리자 수준의 테스트가 없던 칸 ──

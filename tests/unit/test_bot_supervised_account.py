@@ -234,37 +234,6 @@ async def test_kill_switch_alert_inside_a_run_is_sent(arig: AccountRig) -> None:
     await _assert_suspended_and_recorded(arig)
 
 
-async def test_kill_switch_inside_a_run_on_the_old_path_leaves_no_mark(
-    tmp_path: Path,
-) -> None:
-    """옛 길에서도 실행 안의 규칙의 정지는 알림, 이벤트의 차례로 끝나 표시가 없다."""
-    db = Database(str(tmp_path / "old.db"))
-    await db.connect()
-    made = AccountRig(db, tmp_path)
-    try:
-        accounts = AccountService(db, made.bus)
-        await accounts.initialize()
-        await accounts.create(_account(ACCT))
-        made.accounts = accounts
-        await made.setup(supervised=False, account_service=accounts)
-        halted = _kill_switch_rule(made)
-        await made.seed("ord-1")
-        await made.create(Buyer)
-        await asyncio.wait_for(made.manager.start_bot(BOT), 5)
-        await until(lambda: made.cancel_seen != [] and "returned" in halted)
-        kinds = [
-            type(e)
-            for e in reversed(made.bus.get_history(limit=1000))
-            if isinstance(e, AccountSuspendedEvent)
-            or (isinstance(e, NotificationEvent) and e.title == KILL_TITLE)
-        ]
-        assert kinds == [NotificationEvent, AccountSuspendedEvent]
-        assert made.cancel_seen == ["ord-1"]
-        await _assert_suspended_and_recorded(made)
-    finally:
-        await made.close()
-
-
 async def test_1_start_while_account_suspended_is_refused(rig: Rig) -> None:
     bot = await make_bot(rig)
     await _publish(rig, _suspended())

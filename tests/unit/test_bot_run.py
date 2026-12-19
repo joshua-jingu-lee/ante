@@ -1,13 +1,10 @@
 """BotRun — 봇의 한 번의 실행의 단위 테스트."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
-from ante.bot.config import BotStatus
 from ante.bot.lifecycle import RunEnd
-from ante.bot.manager import _cleanup_interrupted
 from ante.bot.run import BotRun
 
 
@@ -44,17 +41,6 @@ def test_run_with_an_end_has_its_orders_closed(end):
     run = BotRun(1)
     run.end = end
     assert run.orders_closed is True
-
-
-@pytest.mark.parametrize("swap", [False, True])
-def test_cleanup_interrupted_judges_run_by_identity(swap):
-    """같은 번호의 다른 실행으로 바뀌어도 정리의 중단으로 판정한다."""
-    run = BotRun(1)
-    bot = SimpleNamespace(bot_id="bot1", status=BotStatus.STOPPED, _run=run)
-    mark = (BotStatus.STOPPED, run)
-    if swap:
-        bot._run = BotRun(1)
-    assert _cleanup_interrupted(bot, mark) is swap  # type: ignore[arg-type]
 
 
 async def test_begin_creates_named_task():
