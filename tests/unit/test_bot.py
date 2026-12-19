@@ -1,6 +1,7 @@
 """Bot 모듈 단위 테스트."""
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -169,8 +170,8 @@ class NewPath:
 NEW_PATH_ACCOUNTS = ("acc-test", "my-account", "acct-1")
 
 
-@pytest.fixture
-async def new_path(eventbus, tmp_path) -> AsyncIterator[NewPath]:
+@contextlib.asynccontextmanager
+async def open_new_path(eventbus: EventBus, tmp_path: Any) -> AsyncIterator[NewPath]:
     """KRX 계좌 셋을 둔 새 길의 관리자. 정리는 봇이 닫히기를 기한 안에 기다린다."""
     db = Database(str(tmp_path / "new_path.db"))
     await db.connect()
@@ -202,6 +203,12 @@ async def new_path(eventbus, tmp_path) -> AsyncIterator[NewPath]:
                 await stop_all_waiting(manager, clock)
         finally:
             await asyncio.wait_for(db.close(), 5.0)
+
+
+@pytest.fixture
+async def new_path(eventbus, tmp_path) -> AsyncIterator[NewPath]:
+    async with open_new_path(eventbus, tmp_path) as made:
+        yield made
 
 
 async def _until_true(predicate: Any, seconds: float = 5.0) -> None:
