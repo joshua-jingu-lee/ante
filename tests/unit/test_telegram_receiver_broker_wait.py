@@ -210,9 +210,6 @@ class Stack:
             eventbus=self.bus,
             db=self.db,
             order_tracker=self.tracker,
-            trade_service=SimpleNamespace(  # type: ignore[arg-type]
-                get_positions=AsyncMock(return_value=[])
-            ),
         )
         await self.manager.initialize()
         self.executed: list[tuple[str, str]] = []

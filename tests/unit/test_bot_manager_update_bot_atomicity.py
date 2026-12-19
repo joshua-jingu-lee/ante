@@ -597,7 +597,7 @@ class TestUpdateBotBudgetRollback:
 
         update_bot 의 per-bot lock 은 같은 update_bot 끼리만 직렬화한다. 따라서
         ``treasury.update_budget`` await 동안 같은 ``bot_id`` 에 대해
-        ``delete_bot`` (hard) 이 끼어들어 manager 의 ``_bots`` 맵에서 봇을
+        ``delete_bot`` 이 끼어들어 manager 의 ``_bots`` 맵에서 봇을
         제거하거나, ``delete_bot`` → ``create_bot`` 으로 다른 ``Bot`` 인스턴스로
         대체될 수 있다. 이런 상황에서 rollback 의
         ``_save_bot_config(old_config)`` 가 그대로 실행되면:
@@ -638,7 +638,7 @@ class TestUpdateBotBudgetRollback:
         monkeypatch.setattr(manager, "_save_bot_config", counting_save)
 
         # race 시뮬레이션: treasury.update_budget 안에서 manager._bots 에서
-        # bot_id 를 제거 (hard delete 의 마지막 라인 시뮬레이션) 후 raise.
+        # bot_id 를 제거 (삭제가 목록에서 빼는 것의 시뮬레이션) 후 raise.
         class _BoomError(RuntimeError):
             pass
 
@@ -652,7 +652,7 @@ class TestUpdateBotBudgetRollback:
                 self, called_bot_id: str, target_amount: float
             ) -> None:
                 self.update_budget_calls.append((called_bot_id, target_amount))
-                # delete_bot (hard) 가 끼어든 상황 모사: manager 메모리 맵에서
+                # delete_bot 이 끼어든 상황 모사: manager 메모리 맵에서
                 # bot_id 를 제거. bot.config 는 그대로 두어 ``bot.config is
                 # new_config`` 분기를 타게 한다.
                 del self._mgr._bots[self._target_bot_id]

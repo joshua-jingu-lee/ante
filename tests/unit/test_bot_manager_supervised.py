@@ -114,14 +114,14 @@ def _manager_calls() -> list[tuple[str, int, ast.Call]]:
 
 
 def test_supervised_wired_in_production() -> None:
-    """운영의 관리자를 만드는 두 자리가 새 길을 켠다(#3654)."""
+    """운영의 관리자를 만드는 두 자리는 길을 고르는 인자 없이 만든다(#3654, #3705)."""
     calls = _manager_calls()
     sites = sorted({path for path, _, _ in calls})
     assert sites == ["cli/commands/bot.py", "main.py"]
     for path, line, call in calls:
-        given = [k for k in call.keywords if k.arg == "supervised"]
-        assert len(given) == 1, f"{path}:{line} 가 supervised 를 넘기지 않는다"
-        assert ast.literal_eval(given[0].value) is True, f"{path}:{line}"
+        given = [k.arg for k in call.keywords]
+        assert "supervised" not in given, f"{path}:{line}"
+        assert "trade_service" not in given, f"{path}:{line}"
         assert all(k.arg is not None for k in call.keywords), f"{path}:{line}"
 
 

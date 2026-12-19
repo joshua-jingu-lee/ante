@@ -55,8 +55,7 @@ class OrderRequestEvent(Event):
     stop_price: float | None = None
     reason: str = ""
     exchange: str = "KRX"
-    """봇은 계좌의 거래소로, 봇 삭제의 청산 주문은 포지션의 거래소로, 스탑 주문이
-    바꾼 주문은 스탑 주문의 거래소로 채운다."""
+    """봇은 계좌의 거래소로, 스탑 주문이 바꾼 주문은 스탑 주문의 거래소로 채운다."""
 
 
 @dataclass(frozen=True)
