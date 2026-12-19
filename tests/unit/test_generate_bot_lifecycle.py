@@ -100,6 +100,79 @@ def test_header_follows_other_generated_documents(gen: ModuleType) -> None:
     ]
 
 
+def _section_rows(text: str, start: str, end: str) -> dict[str, list[str]]:
+    body = text[text.index(start) : text.index(end)]
+    rows: dict[str, list[str]] = {}
+    for line in body.splitlines():
+        if line.startswith("| ") and not line.startswith("| ---"):
+            cells = line.strip("| ").split(" | ")
+            rows[cells[0].removesuffix("(주)")] = cells
+    return rows
+
+
+_WAITED_START = ("정지 중", "정지 중, 시작을 기다림", "한도 소진의 정지 중")
+_REFUSED_START = (
+    "정지 중, 삭제로 감",
+    "삭제 중",
+    "삭제 멈춤",
+    "삭제됨",
+    "계좌 정지 중의 쉼",
+    "종료 중의 쉼",
+)
+
+
+def test_run_effect_cells_read_the_effects_after_waiting(gen: ModuleType) -> None:
+    rows = _section_rows(gen.render(lifecycle), "## 7.", "## 8.")
+    effect = {name: cells[2] for name, cells in rows.items()}
+    wrong = [
+        n for n in _WAITED_START if not effect[n].startswith("정리 뒤 발행과 알림 있음")
+    ]
+    assert wrong == []
+    assert effect["재시작 대기"].startswith("발행과 알림 없음")
+    assert effect["생성됨"].startswith("발행과 알림 있음")
+    refused = [n for n in _REFUSED_START if effect[n] != "거부, 효과 없음"]
+    assert refused == []
+
+
+def test_unknown_event_class_fails_generation(
+    gen: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Surprise:
+        pass
+
+    fake = type("Alias", (), {"__value__": lifecycle.Event.__value__ | Surprise})
+    monkeypatch.setattr(lifecycle, "Event", fake)
+    with pytest.raises(gen.GenerationError, match="Surprise"):
+        gen.render(lifecycle)
+
+
+def test_dropping_an_unlisted_event_fails_generation(
+    gen: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fewer = dict(gen.UNLISTED_EVENTS)
+    fewer.pop("Deadline")
+    monkeypatch.setattr(gen, "UNLISTED_EVENTS", fewer)
+    with pytest.raises(gen.GenerationError, match="Deadline"):
+        gen.render(lifecycle)
+
+
+def test_command_columns_follow_desired(
+    gen: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fewer = dict(gen.DESIRED_LABELS)
+    fewer.pop("DELETE")
+    monkeypatch.setattr(gen, "DESIRED_LABELS", fewer)
+    with pytest.raises(gen.GenerationError, match="DELETE"):
+        gen.render(lifecycle)
+
+
+def test_every_shown_status_appears_among_routes(gen: ModuleType) -> None:
+    table = {route.name: route for route in gen.routes(lifecycle)}
+    shown = {gen.reach(lifecycle, route, table).shown for route in table.values()}
+    assert shown == set(BotStatus)
+
+
 def test_render_twice_is_identical(gen: ModuleType) -> None:
     assert gen.render(lifecycle) == gen.render(lifecycle)
 

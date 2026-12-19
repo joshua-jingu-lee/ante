@@ -29,6 +29,7 @@ import dataclasses
 import difflib
 import importlib.util
 import sys
+import typing
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -46,6 +47,17 @@ GENERATE_COMMAND = (
 MAX_DRIVE_STEPS = 16
 _CODE_MARKS = ("`", "|", "\n", "\r")
 _NEW_CALL = "q"
+DESIRED_LABELS = {"RUN": "실행", "STOP": "정지", "DELETE": "삭제"}
+TABLE_EVENTS = {"AccountSuspended": "계좌 정지", "Shutdown": "종료"}
+UNLISTED_EVENTS = {
+    "RunEnded": "표 8과 「끝까지 밟으면」이 다룬다",
+    "StepEnded": "「끝까지 밟으면」이 성공으로 넣는다",
+    "Deadline": "기한이 지난 단계는 미완으로 세고 다음 단계로 간다(표 5의 기한)",
+    "RestartDue": "재시작 대기의 타이머가 넣는다",
+    "RestartCountReset": "안정 실행 뒤 횟수만 지운다",
+    "AccountResumed": "계좌 정지의 표지만 지우고 아무것도 시작하지 않는다",
+}
+_SHUTDOWN_RUN_DEADLINE = "SHUTDOWN_RUN_DEADLINE_SECONDS"
 _SERVER_RESTART_NOTE = (
     "모델의 값이다. 운영에서는 #3718이 바라는 상태를 저장하기 전까지 닿지 않는다"
 )
@@ -236,6 +248,12 @@ def _resolved(m: ModuleType) -> list[tuple[Route, Any]]:
     absent = [s.name for s in m.Stage if s not in seen]
     if absent:
         raise GenerationError("대표 상태에 나오지 않는 단계: " + ", ".join(absent))
+    shown = {state.shown for _route, state in resolved}
+    unshown = [s.name for s in m.BotStatus if s not in shown]
+    if unshown:
+        raise GenerationError(
+            "대표 상태에 나오지 않는 보이는 상태: " + ", ".join(unshown)
+        )
     for route, state in resolved:
         drive(m, state)
     return resolved
@@ -361,6 +379,17 @@ def _cell(m: ModuleType, before: Any, event: Any, policy: Any) -> str:
 def _run_effect_cell(m: ModuleType, before: Any, policy: Any) -> str:
     event = m.Intent(m.Desired.RUN, m.IntentReason.COMMAND, _NEW_CALL)
     after, effects = m.step(before, event, policy)
+    others = [e for e in effects if not isinstance(e, m.Reply)]
+    replies = [e for e in effects if isinstance(e, m.Reply)]
+    if any(r.request_id == _NEW_CALL and not r.ok for r in replies):
+        if others:
+            raise GenerationError(f"거부된 시작이 효과를 낸다: {others!r}")
+        return "거부, 효과 없음"
+    prefix = ""
+    if _answer_of(m, _NEW_CALL, after, effects) == "기다림":
+        after, _walked, later = drive(m, after)
+        effects = (*effects, *later)
+        prefix = "정리 뒤 "
     published = any(
         isinstance(e, m.Publish) and e.kind is m.PublishKind.STARTED for e in effects
     )
@@ -374,7 +403,7 @@ def _run_effect_cell(m: ModuleType, before: Any, policy: Any) -> str:
     else:
         marks = {True: "있음", False: "없음"}
         announce = f"발행 {marks[published]}, 알림 {marks[notified]}"
-    return f"{announce}, 횟수 {before.attempts}에서 {after.attempts}"
+    return f"{prefix}{announce}, 횟수 {before.attempts}에서 {after.attempts}"
 
 
 def _drive_cell(m: ModuleType, state: Any) -> str:
@@ -394,8 +423,39 @@ def _reason_text(reason: Any) -> str:
 # ── Markdown 생성 ────────────────────────────────────────────────────────
 
 
+def _check_events(m: ModuleType) -> None:
+    model = {cls.__name__ for cls in typing.get_args(m.Event.__value__)}
+    named = {"Intent", *TABLE_EVENTS, *UNLISTED_EVENTS}
+    unknown = sorted(model - named)
+    gone = sorted(named - model)
+    if unknown or gone:
+        raise GenerationError(
+            "사건의 모음과 생성기의 목록이 어긋난다: 모르는 사건 "
+            + (", ".join(unknown) or "없음")
+            + ", 모델에 없는 사건 "
+            + (", ".join(gone) or "없음")
+        )
+    names = [d.name for d in m.Desired]
+    if sorted(names) != sorted(DESIRED_LABELS):
+        missing = sorted(set(names) ^ set(DESIRED_LABELS))
+        raise GenerationError(
+            "바라는 상태의 열의 이름이 어긋난다: " + ", ".join(missing)
+        )
+
+
+def _same_for_every_end(m: ModuleType, running: Any, policy: Any) -> list[str]:
+    base = m.step(running, m.RunEnded(running.run, m.RunEnd.EXCEPTION), policy)
+    kinds = []
+    for kind in m.RunEnd:
+        if m.step(running, m.RunEnded(running.run, kind), policy) != base:
+            raise GenerationError(f"실행의 끝의 종류에 따라 결과가 다르다: {kind.name}")
+        kinds.append(_code(kind.name))
+    return kinds
+
+
 def render(m: ModuleType) -> str:
     """전이 모델 모듈에서 문서 전체를 만든다."""
+    _check_events(m)
     resolved = _resolved(m)
     table = {route.name: route for route, _state in resolved}
     states = {route.name: state for route, state in resolved}
@@ -490,7 +550,12 @@ def render(m: ModuleType) -> str:
     rows5 = []
     for step_, kinds in m.STEP_EFFECTS.items():
         low, high = m.step_deadline(step_, 1.0), m.step_deadline(step_, 2.0)
-        deadline = "실행의 시간 제한" if (low, high) == (1.0, 2.0) else f"{low:g}초"
+        deadline = f"{low:g}초"
+        if (low, high) == (1.0, 2.0):
+            deadline = (
+                f"실행의 시간 제한(서버 종료 때는 {_code(_SHUTDOWN_RUN_DEADLINE)} "
+                f"{getattr(m, _SHUTDOWN_RUN_DEADLINE):g}초)"
+            )
         names = ", ".join(_code(k.__name__) for k in kinds)
         rows5.append((_code(_step_name(step_)), names, deadline))
     lines += _table(("단계", "효과", "기한"), rows5)
@@ -499,11 +564,8 @@ def render(m: ModuleType) -> str:
         ("상수", "초"),
         (
             (_code(name), f"{getattr(m, name):g}")
-            for name in (
-                "STEP_DEADLINE_SECONDS",
-                "SHUTDOWN_RUN_DEADLINE_SECONDS",
-                "SHUTDOWN_TOTAL_DEADLINE_SECONDS",
-            )
+            for name in vars(m)
+            if name.endswith("_SECONDS")
         ),
     )
 
@@ -513,7 +575,13 @@ def render(m: ModuleType) -> str:
         "",
         "생성기가 가진 사건의 열을 `restore`에서 밟아 만든 상태다. 「끝까지 밟으면」은 "
         "정지 중이나 삭제 중인 동안 실행 끝냄이면 실행의 취소된 끝을, 아니면 단계의 "
-        f"성공을 넣어 {MAX_DRIVE_STEPS}걸음 안에서 끝낸 결과다.",
+        f"성공을 넣어 {MAX_DRIVE_STEPS}걸음 안에서 끝낸 결과다. 다른 열은 사건의 열을 "
+        "밟은 바로 그 상태의 값이다.",
+        "",
+        "`restore`는 모델의 시작점을 만드는 수단이고, 운영의 기동은 #3718 전까지 "
+        "생성됨의 복원만 쓴다. 그래서 「정지됨」, 「계좌 정지 중의 쉼」, "
+        "「종료 중의 쉼」, 「서버 재시작 뒤」는 운영의 복원으로는 생기지 않는 "
+        "시작점이다.",
         "",
     ]
     lines += _table(
@@ -539,13 +607,11 @@ def render(m: ModuleType) -> str:
     )
     lines += _notes(resolved)
 
-    events7 = (
-        m.Intent(m.Desired.RUN, m.IntentReason.COMMAND, _NEW_CALL),
-        m.Intent(m.Desired.STOP, m.IntentReason.COMMAND, _NEW_CALL),
-        m.Intent(m.Desired.DELETE, m.IntentReason.COMMAND, _NEW_CALL),
-        m.AccountSuspended(),
-        m.Shutdown(),
-    )
+    commands = [
+        (DESIRED_LABELS[d.name], m.Intent(d, m.IntentReason.COMMAND, _NEW_CALL))
+        for d in m.Desired
+    ]
+    others = [(label, getattr(m, name)()) for name, label in TABLE_EVENTS.items()]
     waiting = [
         (route.name, rid)
         for route, state in resolved
@@ -555,12 +621,25 @@ def render(m: ModuleType) -> str:
         "",
         "## 7. 명령과 사건의 답",
         "",
-        "대표 상태마다 사건 하나를 `step`에 넣은 새 단계와 답이다. 명령은 "
-        + ", ".join(_code(_object_text(e)) for e in events7[:3])
-        + "이다. 답은 식별자 "
+        "대표 상태마다 사건 하나를 `step`에 넣은 한 걸음의 새 단계와 답이다. 명령은 "
+        "바라는 상태(`Desired`)마다 "
+        + ", ".join(_code(_object_text(e)) for _label, e in commands)
+        + "이다.",
+        "",
+        "칸의 글의 규칙: 새 단계와 걸음, 그다음 답이다. 답은 식별자 "
         + _code(f'"{_NEW_CALL}"')
-        + "의 `Reply`이고, 없고 대기에 오르면 「기다림」이다. 「실행의 효과」는 "
-        "실행의 명령이 「봇 시작」을 발행하고 알리는가와 재시작 횟수의 앞과 뒤다.",
+        + "의 `Reply`(성공, 성공과 집계, 거부의 코드, 실패와 집계)이고, 답이 없고 "
+        "대기에 오르면 「기다림」이다(그 답은 표 6의 「끝까지 밟으면」에서 난다). "
+        "식별자가 없는 사건("
+        + ", ".join(label for label, _e in others)
+        + ")의 칸에는 새 호출의 답이 없다. 「실행의 효과」만은 한 걸음이 아니다: "
+        "시작이 기다림이면 정리를 끝까지 밟은 길에서 낸 효과를 「정리 뒤」로 적고, "
+        "거부면 「거부, 효과 없음」이다. 효과는 「봇 시작」의 발행과 알림의 있고 "
+        "없음과 재시작 횟수의 앞과 뒤다.",
+        "",
+        "표에 싣지 않는 사건: "
+        + "; ".join(f"{_code(name)}({why})" for name, why in UNLISTED_EVENTS.items())
+        + ".",
     ]
     for name, rid in waiting:
         lines.append("")
@@ -572,13 +651,30 @@ def render(m: ModuleType) -> str:
         )
     lines.append("")
     lines += _table(
-        ("대표 상태", "실행", "실행의 효과", "정지", "삭제", "계좌 정지", "종료"),
+        (
+            "대표 상태",
+            *(
+                col
+                for label, e in commands
+                for col in (
+                    (label, "실행의 효과") if e.desired is m.Desired.RUN else (label,)
+                )
+            ),
+            *(label for label, _e in others),
+        ),
         (
             (
                 _named(route),
-                _cell(m, state, events7[0], policy),
-                _run_effect_cell(m, state, policy),
-                *(_cell(m, state, e, policy) for e in events7[1:]),
+                *(
+                    col
+                    for _label, e in commands
+                    for col in (
+                        (_cell(m, state, e, policy), _run_effect_cell(m, state, policy))
+                        if e.desired is m.Desired.RUN
+                        else (_cell(m, state, e, policy),)
+                    )
+                ),
+                *(_cell(m, state, e, policy) for _label, e in others),
             )
             for route, state in resolved
         ),
@@ -591,7 +687,11 @@ def render(m: ModuleType) -> str:
         "",
         "## 8. 실행의 실패",
         "",
-        f"실행 중에서 {_code(_object_text(failure))}를 넣은 결과다.",
+        f"실행 중에서 {_code(_object_text(failure))}를 넣은 한 걸음의 결과다. "
+        "실행의 끝의 종류 "
+        + ", ".join(_same_for_every_end(m, running, policy))
+        + "가 모두 같은 결과를 낸다(생성기가 확인한다). 한도를 다 쓴 정지의 뒤의 "
+        "단계는 표 6 「한도 소진의 정지 중」의 「끝까지 밟으면」이다.",
         "",
     ]
     rows8 = []
