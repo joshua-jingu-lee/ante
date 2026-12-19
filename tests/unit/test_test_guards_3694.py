@@ -286,7 +286,18 @@ def test_the_private_aiosqlite_attributes_the_guard_reads_exist(
 
     assert isinstance(conn._thread, threading.Thread)
     assert not conn._thread.is_alive()
+    assert conn._running is True
     assert guard.db_path(conn) == str(path)
+
+
+def test_the_guard_fails_loudly_without_the_closed_attribute(tmp_path: Path) -> None:
+    """닫혔음을 아는 속성이 사라지면 조용히 지나가지 않고 예외로 드러난다."""
+    guard = importlib.import_module("tests._leak_guard")
+    conn = aiosqlite.connect(str(tmp_path / "unstarted.db"))
+    del conn._running
+
+    with pytest.raises(AttributeError, match="_running"):
+        guard.holds_the_exit(conn)
 
 
 def test_the_watch_ends_an_exit_that_waits_on_a_thread(tmp_path: Path) -> None:
