@@ -32,6 +32,7 @@ from ante.bot.exceptions import (
     BotStateConflict,
 )
 from ante.bot.lifecycle import (
+    BOT_NOT_FOUND,
     SHUTDOWN_RUN_DEADLINE_SECONDS,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
     STEP_DEADLINE_SECONDS,
@@ -1489,6 +1490,12 @@ async def test_retire_answers_an_intent_left_in_the_queue_as_not_found(
     await asyncio.wait_for(future, 5)
     with pytest.raises(BotNotFoundError):
         rig.manager._answered(bot, future.result())
+    await asyncio.wait_for(asyncio.shield(rig.manager._closes[supervisor]), 5)
+    closed = supervisor.put(Intent(Desired.STOP, IntentReason.COMMAND, "closed"))
+    assert closed is not None and closed.done()
+    assert closed.result().code == BOT_NOT_FOUND
+    with pytest.raises(BotNotFoundError):
+        rig.manager._answered(bot, closed.result())
 
 
 # ── #3658: 전환 전 준비 — 예산 갱신이 저장을 기다리는 동안의 삭제 ──

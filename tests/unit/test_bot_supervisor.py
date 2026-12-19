@@ -465,6 +465,45 @@ async def test_3683_deleted_hook_runs_once_after_the_reply_is_handed() -> None:
         await shut(made)
 
 
+async def test_3683_raising_deleted_hook_fails_closed() -> None:
+    """끝의 훅이 던지면 ``fail_closed`` 의 길로 닫힌다(루프가 조용히 죽지 않음)."""
+    executor = FakeExecutor()
+    timers = FakeTimers()
+
+    def deleted() -> None:
+        raise RuntimeError("훅의 가짜 결함")
+
+    sup = BotSupervisor(
+        "bot-1",
+        SAVED_STOP,
+        POLICY,
+        executor,
+        sleep=timers.sleep,
+        delay=timers.delay,
+        transition=Recorder(),
+        deleted=deleted,
+    )
+    made = Rig(sup, executor, timers, Recorder())
+    sup.start()
+    try:
+        sup.put(intent(Desired.DELETE, "d1"))
+        await drain(sup)
+        while executor.pending_steps():
+            executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
+            await drain(sup)
+        task = sup._task
+        assert task is not None
+        await asyncio.wait_for(asyncio.shield(task), 1)
+        assert not task.cancelled() and task.exception() is None
+        assert executor.fail_closed_calls == 1
+        assert sup.blocking
+        after = sup.put(intent(Desired.STOP, "s1"))
+        assert after is not None and after.done()
+        assert after.result().code == FAIL_CODE
+    finally:
+        await shut(made)
+
+
 # ── 새 길의 API (#3592): 가라앉기, 편집, 처리한 의도의 수, 답의 자세한 것, 문맥 ──
 
 
