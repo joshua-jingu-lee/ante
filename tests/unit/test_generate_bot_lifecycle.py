@@ -84,6 +84,22 @@ def test_committed_document_is_current(gen: ModuleType) -> None:
     assert gen.render_bot_lifecycle() == committed
 
 
+def test_header_follows_other_generated_documents(gen: ModuleType) -> None:
+    head = gen.render(lifecycle).splitlines()[:8]
+    assert head == [
+        "# Ante Bot Lifecycle",
+        "",
+        "봇의 전이 모델(`src/ante/bot/lifecycle.py`)을 사람이 읽는 요약으로 정리한 "
+        "문서입니다.",
+        "",
+        "> 이 문서는 `scripts/generate_bot_lifecycle.py`로 자동 생성됩니다. "
+        "직접 편집하지 말고 전이 모델을 수정한 뒤 재생성하세요.",
+        "",
+        f"> 생성 명령: `{_COMMAND}`",
+        f"> Check 명령: `{_COMMAND} --check`",
+    ]
+
+
 def test_render_twice_is_identical(gen: ModuleType) -> None:
     assert gen.render(lifecycle) == gen.render(lifecycle)
 

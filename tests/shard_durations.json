@@ -374,7 +374,6 @@
     "tests/unit/test_gateway_modify.py": 4049,
     "tests/unit/test_gateway_stop_routing.py": 403,
     "tests/unit/test_gateway_submit_cancel_2598.py": 1215,
-    "tests/unit/test_generate_bot_lifecycle.py": 2280,
     "tests/unit/test_generate_cli_execution.py": 1703,
     "tests/unit/test_generate_cli_reference.py": 4257,
     "tests/unit/test_generate_config_defaults.py": 1918,

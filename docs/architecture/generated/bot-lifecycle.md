@@ -2,11 +2,10 @@
 
 봇의 전이 모델(`src/ante/bot/lifecycle.py`)을 사람이 읽는 요약으로 정리한 문서입니다.
 
-이 문서는 `scripts/generate_bot_lifecycle.py`로 자동 생성됩니다. 직접 편집하지 말고 전이 모델을 수정한 뒤 재생성하세요.
+> 이 문서는 `scripts/generate_bot_lifecycle.py`로 자동 생성됩니다. 직접 편집하지 말고 전이 모델을 수정한 뒤 재생성하세요.
 
-생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_bot_lifecycle.py`
-
-Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_bot_lifecycle.py --check`
+> 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_bot_lifecycle.py`
+> Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_bot_lifecycle.py --check`
 
 표의 값은 모델의 자료를 읽거나 대표 상태에서 전이 함수 `step`을 평가해 얻는다. 전이표 전체가 아니라 요약이다. 정책은 따로 적지 않으면 `Policy(1, True)`이다.
 
