@@ -241,9 +241,8 @@ class TestDeleteBotBudgetRelease:
 class TestDeleteBotSnapshotCleanupFailure:
     """#3263 — 스냅샷 삭제가 실패해도 봇 삭제는 끝까지 간다."""
 
-    @pytest.mark.parametrize("hard", [False, True])
     async def test_delete_completes_when_snapshot_rmtree_fails(
-        self, eventbus, db, treasury_manager, treasury, ctx, tmp_path, monkeypatch, hard
+        self, eventbus, db, treasury_manager, treasury, ctx, tmp_path, monkeypatch
     ):
         strategies_dir = tmp_path / "strategies"
         strategies_dir.mkdir()
@@ -258,7 +257,6 @@ class TestDeleteBotSnapshotCleanupFailure:
             treasury_manager=treasury_manager,
             snapshot=snapshot,
             signal_key_manager=keys,
-            supervised=not hard,
         )
         await m.initialize()
         config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="test")
@@ -268,7 +266,7 @@ class TestDeleteBotSnapshotCleanupFailure:
         await treasury.allocate("bot1", 200_000)
         calls = guard_rmtree(monkeypatch, tmp_path, {"bot1"})
 
-        await m.delete_bot("bot1", hard=hard)
+        await m.delete_bot("bot1")
 
         assert calls == [bot_dir]
         assert bot_dir.exists()
@@ -277,7 +275,7 @@ class TestDeleteBotSnapshotCleanupFailure:
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == 1_000_000
         row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = 'bot1'")
-        assert row == (None if hard else {"status": "deleted"})
+        assert row == {"status": "deleted"}
 
 
 class TestDeleteBotBudgetReleaseFallback:

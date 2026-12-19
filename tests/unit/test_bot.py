@@ -893,7 +893,7 @@ class TestBotSignalLock:
         await asyncio.wait_for(task, timeout=5.0)
         assert len(_LockProbeStrategy.data_calls) == 1
 
-    async def test_run_loop_step_waits_for_injected_lock(self, new_path, ctx):
+    async def test_step_waits_for_injected_lock(self, new_path, ctx):
         """on_step 은 signal_lock 안에서만 호출된다(lock 보유 중엔 시작하지 않는다)."""
         _LockProbeStrategy.reset()
         bot = await new_path.create(_lock_probe_config(), _LockProbeStrategy, ctx)

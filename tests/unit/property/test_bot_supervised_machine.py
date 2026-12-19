@@ -1,6 +1,6 @@
 """관리자의 새 길과 전이 함수의 합치의 속성 테스트 (#3592).
 
-``BotManager(supervised=True)`` 의 봇 하나에 명령(시작, 재개, 정지, 삭제), 가짜 시계의
+새 길의 ``BotManager`` 의 봇 하나에 명령(시작, 재개, 정지, 삭제), 가짜 시계의
 발화, 실행의 실패, 삼킨 취소의 풀림을 넣는다. 실행기는 실제의 것이고 저장소는 가짜다
 (스레드 없는 무동작 DB). 걸음마다 다음을 본다.
 
@@ -182,7 +182,6 @@ class SupervisedMachine(RuleBasedStateMachine):
             manager = BotManager(
                 eventbus=EventBus(),
                 db=FakeDb(),  # type: ignore[arg-type]
-                supervised=True,
                 sleep=self.clock.sleep,
             )
             await manager.initialize()

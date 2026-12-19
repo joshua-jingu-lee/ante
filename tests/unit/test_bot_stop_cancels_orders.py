@@ -175,13 +175,10 @@ class Rig:
         db: Database,
         tmp_path: Path,
         rate_config: RateLimitConfig | None = None,
-        *,
-        supervised: bool = True,
     ) -> None:
         self.db = db
         self.tmp_path = tmp_path
         self.rate_config = rate_config
-        self.supervised = supervised
         self.bus = EventBus()
         self.tracker = OrderTracker(db=db)
         self.broker = FakeBroker()
@@ -204,15 +201,12 @@ class Rig:
         self.gateway.start()
         self.stops = StopOrderManager(eventbus=self.bus)
         self.stops.start()
-        path: dict[str, Any] = (
-            {"sleep": self.clock.sleep} if self.supervised else {"supervised": False}
-        )
         self.manager = BotManager(
             eventbus=self.bus,
             db=self.db,
             order_tracker=self.tracker,
             trade_service=self.trade_service,  # type: ignore[arg-type]
-            **path,
+            sleep=self.clock.sleep,
         )
         await self.manager.initialize()
         self.manager.set_stop_order_manager(self.stops)
@@ -347,10 +341,6 @@ async def _shut(rig: Rig) -> None:
         await _drain_cleanups(rig)
     except (AssertionError, TimeoutError) as error:
         drained = error
-    if not rig.supervised:
-        for bot in list(rig.manager._bots.values()):
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
     await stop_all_waiting(rig.manager, rig.clock)
     if drained is not None:
         raise drained
