@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from ante.bot.exceptions import BotNotFoundError
 from tests.unit import approval_params_changes as changes
 from tests.unit import approval_params_matrix as matrix
 
@@ -97,6 +98,8 @@ async def _format_verdicts(
         await _call(service._executors["budget_change"], dict(params))
     except ValueError as exc:
         executed: str | None = str(exc)
+    except BotNotFoundError:
+        executed = None
     else:
         executed = None
     return validated, executed

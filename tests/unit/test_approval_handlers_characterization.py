@@ -145,6 +145,10 @@ class _BotManager:
         self._log.add(f"{self.tag}.get_bot", bot_id)
         return self.bots.get(bot_id)
 
+    def is_bot_deleting(self, bot_id: Any) -> bool:
+        self._log.add(f"{self.tag}.is_bot_deleting", bot_id)
+        return False
+
     async def is_bot_id_taken(self, bot_id: Any) -> bool:
         self._log.add(f"{self.tag}.is_bot_id_taken", bot_id)
         return bot_id in self.bots or bot_id in self.deleted_ids
@@ -620,11 +624,13 @@ class TestStrategySwitchExecutors:
 class TestAccountExecutors:
     async def test_budget_change(self, env: _Env) -> None:
         await env.executor("budget_change")(
-            {"bot_id": "b-1", "amount": 500.0, "account_id": "acc-a"}
+            {"bot_id": "b-stopped", "amount": 500.0, "account_id": "acc-a"}
         )
         assert env.log.calls == [
             ("treasury_manager.get", ("acc-a",), {}),
-            ("treasury.update_budget", ("b-1", 500.0), {}),
+            ("bot_manager.get_bot", ("b-stopped",), {}),
+            ("bot_manager.is_bot_deleting", ("b-stopped",), {}),
+            ("treasury.update_budget", ("b-stopped", 500.0), {}),
         ]
 
     async def test_rule_change(self, env: _Env) -> None:
@@ -1126,7 +1132,7 @@ class TestBudgetValidator:
         [
             (
                 {
-                    "bot_id": "b-1",
+                    "bot_id": "b-stopped",
                     "amount": 1000.0,
                     "current": 0,
                     "account_id": "acc-a",
@@ -1135,7 +1141,7 @@ class TestBudgetValidator:
             ),
             (
                 {
-                    "bot_id": "b-1",
+                    "bot_id": "b-stopped",
                     "amount": 1001.0,
                     "current": 0,
                     "account_id": "acc-a",
@@ -1150,7 +1156,7 @@ class TestBudgetValidator:
             ),
             (
                 {
-                    "bot_id": "b-1",
+                    "bot_id": "b-stopped",
                     "amount": 100.0,
                     "current": 5000.0,
                     "account_id": "acc-a",
@@ -1158,7 +1164,7 @@ class TestBudgetValidator:
                 [("pass", "", "system:treasury")],
             ),
             (
-                {"bot_id": "b-1", "account_id": "acc-a"},
+                {"bot_id": "b-stopped", "account_id": "acc-a"},
                 [
                     (
                         "fail",
@@ -1174,7 +1180,13 @@ class TestBudgetValidator:
         self, env: _Env, params: dict[str, Any], expected: Any
     ) -> None:
         assert await _validate(env, "budget_change", params) == expected
-        assert env.log.calls == [("treasury_manager.get", ("acc-a",), {})]
+        target = [
+            ("bot_manager.get_bot", ("b-stopped",), {}),
+            ("bot_manager.is_bot_deleting", ("b-stopped",), {}),
+        ]
+        assert env.log.calls == [("treasury_manager.get", ("acc-a",), {})] + (
+            target if expected[0][0] != "fail" else []
+        )
 
     async def test_missing_treasury_fails(self, env: _Env) -> None:
         assert await _validate(env, "budget_change", {"account_id": "acc-z"}) == [
@@ -1270,7 +1282,7 @@ class TestLateBinding:
         assert await _validate(
             env,
             "budget_change",
-            {"bot_id": "b-1", "amount": 6.0, "account_id": "acc-a"},
+            {"bot_id": "b-stopped", "amount": 6.0, "account_id": "acc-a"},
         ) == [("warn", "미할당 잔액(5원) < 증액분(6원)", "system:treasury")]
 
 

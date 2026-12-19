@@ -63,7 +63,7 @@ from ante.bot.lifecycle import (
     stop_reason,
 )
 from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor, in_supervisor
-from ante.core.account_id import AccountError
+from ante.core.account_id import AccountError, InvalidAccountIdError
 from ante.eventbus.events import (
     AccountActivatedEvent,
     AccountSuspendedEvent,
@@ -2513,6 +2513,27 @@ class BotManager:
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
         return task
+
+
+def require_budget_target(
+    manager: BotManager, bot_id: str, account_id: str, *, context: str
+) -> bool:
+    """예산을 바꿀 봇을 확인하고, 삭제 중이거나 삭제가 멈춘 봇인지 돌려준다.
+
+    관리자의 목록에 없으면 ``BotNotFoundError``, 봇의 계좌가 있고 요청의 계좌와
+    다르면 ``InvalidAccountIdError``(문구의 앞에 ``context``)를 올린다.
+    """
+    bot = manager.get_bot(bot_id)
+    if bot is None:
+        raise BotNotFoundError(bot_id)
+    bot_account_id = getattr(bot.config, "account_id", None)
+    if bot_account_id and bot_account_id != account_id:
+        raise InvalidAccountIdError(
+            f"({context}) bot_id={bot_id!r} 의 account_id는 "
+            f"{bot_account_id!r} 인데 요청은 {account_id!r} 입니다. "
+            "다른 계좌의 예산을 변경할 수 없습니다."
+        )
+    return manager.is_bot_deleting(bot_id)
 
 
 def _policy(bot: Bot) -> Policy:
