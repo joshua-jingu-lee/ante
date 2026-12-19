@@ -23,7 +23,14 @@ from ante.account.errors import AccountSuspendedError
 from ante.approval.handlers import build_executors, build_validators
 from ante.bot import BotStatus
 from ante.bot.exceptions import BotNotFoundError
-from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Shutdown, Stage
+from ante.bot.lifecycle import (
+    STEP_DEADLINE_SECONDS,
+    Desired,
+    Intent,
+    IntentReason,
+    Shutdown,
+    Stage,
+)
 from ante.core import Database
 from ante.core.registry import ServiceRegistry
 from ante.eventbus.events import (
@@ -707,3 +714,17 @@ async def test_ipc_start_in_restart_wait_with_a_failing_on_start_has_no_start_al
     await until(lambda: len(rig.notes("봇 에러")) == 2)
     assert _bot_titles(rig) == ["봇 시작", "봇 에러", "봇 에러"]
     assert _order(rig) == ["BotStartedEvent", "BotErrorEvent", "BotErrorEvent"]
+
+
+async def test_failed_start_taken_by_a_queued_stop_announces_the_start_without_an_error(
+    rig: EntryRig,
+) -> None:
+    await rig.create(StartFails, auto_restart=False)
+    rig.sup().put(Intent(Desired.RUN, IntentReason.COMMAND, None))
+    rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
+    await until(
+        lambda: "봇 중지" in _bot_titles(rig) and rig.sup().state.stage is Stage.IDLE
+    )
+    assert Calls.starts == 1
+    assert _bot_titles(rig) == ["봇 시작", "봇 중지"]
+    assert _order(rig) == ["BotStartedEvent"]
