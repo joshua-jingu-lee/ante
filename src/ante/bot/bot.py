@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ante.bot.config import BOT_STATUS_TRANSITIONS, BotConfig, BotStatus
+from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
 from ante.bot.lifecycle import Reason, RunEnd
 from ante.bot.run import BotRun
@@ -22,21 +22,6 @@ if TYPE_CHECKING:
     from ante.strategy.context import StrategyContext
 
 logger = logging.getLogger(__name__)
-
-
-def _require_transition(bot: Bot, target: BotStatus) -> None:
-    """전이표가 지금 상태에서 ``target`` 으로의 전이를 막으면 ``BotStateConflict``."""
-    if target not in BOT_STATUS_TRANSITIONS.get(bot.status, set()):
-        raise BotStateConflict(
-            f"봇 상태를 바꿀 수 없습니다: {bot.bot_id} "
-            f"({bot.status.value} → {target.value})"
-        )
-
-
-def _transition_status(bot: Bot, target: BotStatus) -> BotStatus:
-    _require_transition(bot, target)
-    bot.status = target
-    return target
 
 
 class Bot:
