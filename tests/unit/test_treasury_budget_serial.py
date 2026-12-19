@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,7 +31,7 @@ from ante.core import Database
 from ante.core.account_id import InvalidAccountIdError
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
-from ante.main import _treasury_bot_status
+from ante.main import _treasury_bot_status, _wire_bot_status_checkers
 from ante.strategy import StrategyContext
 from ante.treasury import Treasury
 from ante.treasury.exceptions import BotNotStoppedError
@@ -349,8 +348,7 @@ class BudgetRig(EntryRig):
 
     def check_all(self) -> None:
         """관리자의 Treasury 전부에 운영의 상태 확인 콜백을 잇는다."""
-        for treasury in self.treasuries.list_all():
-            treasury.set_bot_status_checker(partial(_treasury_bot_status, self.manager))
+        _wire_bot_status_checkers(self.treasuries, self.manager)
 
 
 @pytest.fixture(autouse=True)
@@ -382,7 +380,7 @@ async def old(tmp_path: Path) -> AsyncIterator[Rig]:
     await database.connect()
     made = Rig(database, tmp_path)
     await made.setup(supervised=False)
-    made.treasury.set_bot_status_checker(partial(_treasury_bot_status, made.manager))
+    _wire_bot_status_checkers(made.treasuries, made.manager)
     try:
         yield made
     finally:
@@ -538,7 +536,7 @@ async def test_old_path_deleting_bot_reads_as_deleting(old: Rig) -> None:
     try:
         await until(lambda: old.gated.saving != [])
         assert old.manager.is_bot_deleting(BOT)
-        assert _treasury_bot_status(old.manager, BOT) == DELETING
+        assert _treasury_bot_status(old.manager, ACCT, BOT) == DELETING
         with pytest.raises(BotNotStoppedError, match=REFUSAL):
             await asyncio.wait_for(old.treasury.allocate(BOT, BUDGET), 5)
     finally:

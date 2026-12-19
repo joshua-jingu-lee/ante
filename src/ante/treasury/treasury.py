@@ -386,7 +386,10 @@ class Treasury:
         )
 
     def set_bot_status_checker(self, checker: Callable[[str], str]) -> None:
-        """봇 상태 확인 콜백 설정 (초기화 후 BotManager 연결 시 호출)."""
+        """봇 상태 확인 콜백 설정 (초기화 후 BotManager 연결 시 호출).
+
+        콜백이 올린 예외(없는 봇, 다른 계좌의 봇)는 바꾸지 않고 그대로 전한다.
+        """
         self._bot_status_checker = checker
 
     def set_order_tracker(self, order_tracker: OrderTracker) -> None:
@@ -643,7 +646,7 @@ class Treasury:
     async def update_budget(self, bot_id: str, target_amount: float) -> None:
         """봇의 예산을 목표 금액으로 변경.
 
-        현재 할당액과 목표 금액의 차이를 계산하여 allocate/deallocate를 호출한다.
+        같은 봇의 환수·할당·회수와 차례로 처리되고, 할당액은 차례 안에서 읽는다.
 
         Raises:
             TreasuryInvalidAmountError: 목표 금액이 NaN/±Inf.
@@ -651,46 +654,23 @@ class Treasury:
             InsufficientFundsError: 증액 시 미할당 잔액 부족, 감액 시 가용 예산 초과.
             BotNotStoppedError: 봇이 운용 중이거나 삭제 중(삭제 중은 변경이 0이어도).
         """
-        from ante.treasury.exceptions import (
-            InsufficientFundsError,
-            TreasuryDeallocateExceedsAvailableError,
-            TreasuryInsufficientUnallocatedError,
-            TreasuryInvalidAmountError,
-        )
+        from ante.treasury.exceptions import TreasuryInvalidAmountError
 
         self._refuse_deleting(bot_id)
         if not math.isfinite(target_amount):
             raise TreasuryInvalidAmountError(target_amount, operation="update_budget")
         if target_amount < 0:
             raise ValueError(f"목표 금액은 0 이상이어야 합니다: {target_amount}")
-
-        budget = self._budgets.get(bot_id)
-        current = budget.allocated if budget else 0.0
-        diff = target_amount - current
-
-        if diff == 0:
-            return
-
-        if diff > 0:
-            if self._unallocated < diff:
-                raise InsufficientFundsError(
-                    f"미할당 잔액 부족: 필요 {diff:,.0f}, 가용 {self._unallocated:,.0f}"
-                )
-            try:
-                await self.allocate(bot_id, diff)
-            except TreasuryInsufficientUnallocatedError as exc:
-                raise InsufficientFundsError(
-                    f"예산 할당 실패: bot_id={bot_id}, amount={diff} ({exc})"
-                ) from exc
-        else:
-            decrease = abs(diff)
-            try:
-                await self.deallocate(bot_id, decrease)
-            except TreasuryDeallocateExceedsAvailableError as exc:
-                raise InsufficientFundsError(
-                    f"예산 회수 실패: 회수 요청 {decrease:,.0f}, "
-                    f"가용 예산 {exc.available:,.0f} ({exc})"
-                ) from exc
+        if target_amount != self._allocated_of(bot_id):
+            self._check_bot_stopped(bot_id)
+        async with self._bot_line(bot_id):
+            self._refuse_deleting(bot_id)
+            current = self._allocated_of(bot_id)
+            diff = target_amount - current
+            if diff == 0:
+                return
+            self._check_bot_stopped(bot_id)
+            await self._apply_budget_diff(bot_id, diff)
 
         logger.info(
             "예산 변경: %s -- %s -> %s (차이: %s%s)",
@@ -700,6 +680,40 @@ class Treasury:
             "+" if diff > 0 else "",
             f"{diff:,.0f}",
         )
+
+    def _allocated_of(self, bot_id: str) -> float:
+        """봇의 지금의 할당액(예산이 없으면 0)."""
+        budget = self._budgets.get(bot_id)
+        return budget.allocated if budget else 0.0
+
+    async def _apply_budget_diff(self, bot_id: str, diff: float) -> None:
+        """봇의 줄 안에서 차이만큼 할당하거나 회수한다(부족은 InsufficientFunds)."""
+        from ante.treasury.exceptions import (
+            InsufficientFundsError,
+            TreasuryDeallocateExceedsAvailableError,
+            TreasuryInsufficientUnallocatedError,
+        )
+
+        if diff > 0:
+            if self._unallocated < diff:
+                raise InsufficientFundsError(
+                    f"미할당 잔액 부족: 필요 {diff:,.0f}, 가용 {self._unallocated:,.0f}"
+                )
+            try:
+                await self._allocate(bot_id, diff)
+            except TreasuryInsufficientUnallocatedError as exc:
+                raise InsufficientFundsError(
+                    f"예산 할당 실패: bot_id={bot_id}, amount={diff} ({exc})"
+                ) from exc
+            return
+        decrease = abs(diff)
+        try:
+            await self._deallocate(bot_id, decrease)
+        except TreasuryDeallocateExceedsAvailableError as exc:
+            raise InsufficientFundsError(
+                f"예산 회수 실패: 회수 요청 {decrease:,.0f}, "
+                f"가용 예산 {exc.available:,.0f} ({exc})"
+            ) from exc
 
     async def reserve_for_order(
         self, bot_id: str, order_id: str, amount: float

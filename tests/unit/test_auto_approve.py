@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -734,6 +735,24 @@ class TestBudgetChangeEvaluatorActualAllocation:
 # ── 예산 변경 전결: 실제 결재 서비스·실제 Treasury ─────
 
 
+class _Bots:
+    """예산 변경의 확인이 보는 봇 관리자의 가짜: 이름의 봇은 모두 그 계좌의 쉬는 봇."""
+
+    def __init__(self, *bot_ids: str) -> None:
+        self._bots = {
+            bot_id: SimpleNamespace(
+                bot_id=bot_id, status="stopped", config=SimpleNamespace(account_id=_ACC)
+            )
+            for bot_id in bot_ids
+        }
+
+    def get_bot(self, bot_id: str) -> SimpleNamespace | None:
+        return self._bots.get(bot_id)
+
+    def is_bot_deleting(self, bot_id: str) -> bool:
+        return False
+
+
 class _FundedApproval:
     def __init__(self, s, treasury, created, notified) -> None:
         self.s = s
@@ -769,6 +788,7 @@ async def _funded_approval(db, eventbus, *, auto_approve: dict) -> _FundedApprov
         db=db,
         eventbus=eventbus,
         treasury_manager=manager,
+        bot_manager=_Bots(_BOT, "bot-new", "bot-other"),
     )
     await _init_approval(s)
     return _FundedApproval(s, treasury, created, notified)

@@ -987,7 +987,9 @@ class TestUpdateBotRacingDelete:
     ) -> None:
         """환수가 실패한 삭제는 멈추고 알린다. 예산은 남고, 다시 삭제가 환수한다."""
         manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
-        treasury.set_bot_status_checker(partial(_treasury_bot_status, manager))
+        treasury.set_bot_status_checker(
+            partial(_treasury_bot_status, manager, treasury.account_id)
+        )
         await manager.update_bot("bot1", budget=200_000.0)
         notes: list[NotificationEvent] = []
         eventbus.subscribe(NotificationEvent, notes.append)
