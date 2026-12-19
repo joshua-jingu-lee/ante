@@ -452,11 +452,12 @@ class TestBotStartRefusesUnboundStrategy:
         eventbus.subscribe(BotStartedEvent, started.append)
         bot.config.strategy_id = b
 
-        with pytest.raises(BotError):
-            await bot.start()
+        with pytest.raises(BotError, match="봇에 묶인 전략과 설정의 전략이 다릅니다"):
+            bot.begin_run(1)
 
         assert bot.status == BotStatus.CREATED
         assert bot.strategy is None
+        assert (bot._run.number, bot._run.task) == (0, None)
         assert started == []
 
     async def test_rebind_refused_while_running(

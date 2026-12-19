@@ -6,10 +6,13 @@ stop / stop_limit 주문 등록·발동·만료 통보가 일반 ``on_order_upda
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Any
+
 import polars as pl
 import pytest
 
-from ante.bot import Bot, BotConfig
+from ante.bot import BotConfig
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     StopOrderExpiredEvent,
@@ -24,6 +27,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit.test_bot import NewPath, open_new_path
 
 
 class _FakeDataProvider(DataProvider):
@@ -77,6 +81,13 @@ def ctx() -> StrategyContext:
 
 
 @pytest.fixture
+async def new_path(eventbus: EventBus, tmp_path: Any) -> AsyncIterator[NewPath]:
+    """새 길의 관리자(``tests.unit.test_bot`` 의 틀)."""
+    async with open_new_path(eventbus, tmp_path) as made:
+        yield made
+
+
+@pytest.fixture
 def simple_config() -> BotConfig:
     return BotConfig(
         bot_id="bot1",
@@ -98,20 +109,15 @@ def record_strategy_cls() -> type[_RecordStrategy]:
 class TestStopRegisteredUpdate:
     async def test_stop_registered_event_dispatched_to_strategy(
         self,
+        new_path: NewPath,
         eventbus: EventBus,
         ctx: StrategyContext,
         simple_config: BotConfig,
         record_strategy_cls: type[_RecordStrategy],
     ) -> None:
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=record_strategy_cls,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, record_strategy_cls, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             StopOrderRegisteredEvent(
                 account_id="acc-test",
                 stop_order_id="stop-001",
@@ -137,24 +143,17 @@ class TestStopRegisteredUpdate:
         assert u["stop_price"] == 49000.0
         assert u["limit_price"] is None
 
-        await bot.stop()
-
     async def test_stop_registered_event_for_other_bot_ignored(
         self,
+        new_path: NewPath,
         eventbus: EventBus,
         ctx: StrategyContext,
         simple_config: BotConfig,
         record_strategy_cls: type[_RecordStrategy],
     ) -> None:
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=record_strategy_cls,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, record_strategy_cls, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             StopOrderRegisteredEvent(
                 account_id="acc-test",
                 stop_order_id="stop-001",
@@ -169,26 +168,20 @@ class TestStopRegisteredUpdate:
         )
 
         assert record_strategy_cls.updates == []
-        await bot.stop()
 
 
 class TestStopTriggeredUpdate:
     async def test_stop_triggered_event_dispatched_to_strategy(
         self,
+        new_path: NewPath,
         eventbus: EventBus,
         ctx: StrategyContext,
         simple_config: BotConfig,
         record_strategy_cls: type[_RecordStrategy],
     ) -> None:
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=record_strategy_cls,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, record_strategy_cls, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             StopOrderTriggeredEvent(
                 account_id="acc-test",
                 stop_order_id="stop-001",
@@ -213,26 +206,19 @@ class TestStopTriggeredUpdate:
         assert u["trigger_price"] == 48500.0
         assert u["converted_order_type"] == "market"
 
-        await bot.stop()
-
 
 class TestStopExpiredUpdate:
     async def test_stop_expired_event_dispatched_to_strategy(
         self,
+        new_path: NewPath,
         eventbus: EventBus,
         ctx: StrategyContext,
         simple_config: BotConfig,
         record_strategy_cls: type[_RecordStrategy],
     ) -> None:
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=record_strategy_cls,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, record_strategy_cls, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             StopOrderExpiredEvent(
                 account_id="acc-test",
                 stop_order_id="stop-001",
@@ -251,24 +237,17 @@ class TestStopExpiredUpdate:
         assert u["symbol"] == "005930"
         assert u["reason"] == "session_ended"
 
-        await bot.stop()
-
     async def test_stop_expired_manager_stopped_reason(
         self,
+        new_path: NewPath,
         eventbus: EventBus,
         ctx: StrategyContext,
         simple_config: BotConfig,
         record_strategy_cls: type[_RecordStrategy],
     ) -> None:
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=record_strategy_cls,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, record_strategy_cls, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             StopOrderExpiredEvent(
                 account_id="acc-test",
                 stop_order_id="stop-002",
@@ -282,5 +261,3 @@ class TestStopExpiredUpdate:
         assert len(record_strategy_cls.updates) == 1
         assert record_strategy_cls.updates[0]["reason"] == "manager_stopped"
         assert record_strategy_cls.updates[0]["status"] == "stop_expired"
-
-        await bot.stop()
