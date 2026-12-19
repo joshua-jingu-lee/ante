@@ -22,7 +22,7 @@
 
 신규 주문 요청.
 
-- 만드는 곳: `ante.bot.bot`, `ante.bot.manager`, `ante.gateway.stop_order`
+- 만드는 곳: `ante.bot.bot`, `ante.gateway.stop_order`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -339,7 +339,7 @@
 
 봇 재시작 한도 소진.
 
-- 만드는 곳: `ante.bot.executor`, `ante.bot.manager`
+- 만드는 곳: `ante.bot.executor`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
