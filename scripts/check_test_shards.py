@@ -9,7 +9,7 @@ CI의 ``test`` 잡은 이 파일을 스크립트로 실행해 샤드들이 실�
 목록을 ``pytest --collect-only -q``의 전체 목록과 견주고, 커버리지 자료 파일이
 샤드마다 하나씩 있는지 센다. 하나라도 어긋나면 exit 1이다.
 
-    python scripts/check_test_shards.py --shards 5 \\
+    python scripts/check_test_shards.py --shards 8 \\
         --collected collect-unit.txt --manifest-dir shard-artifacts
 """
 
