@@ -2288,3 +2288,102 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
         assert rig.sup().state.reason is Reason.TELEGRAM
         assert rig.notes(STOPPED_TITLE) == []
         assert bot.status is BotStatus.STOPPED
+
+
+class Slow(Idle):
+    """``hang`` 번째까지의 스텝은 시간 초과, 다음 하나는 곧바로 끝나고 그 뒤는 쉰다."""
+
+    hang = 3
+
+    async def on_step(self, context):
+        Calls.steps += 1
+        if Calls.steps <= Slow.hang:
+            raise TimeoutError
+        if Calls.steps == Slow.hang + 1:
+            return []
+        return await super().on_step(context)
+
+
+@pytest.mark.parametrize("case", ["limit", "below"])
+async def test_consecutive_timeouts_end_the_run(rig: Rig, case: str) -> None:
+    """연속 시간 초과가 한도에 닿으면 실행이 오류로 끝나고, 한도 전이면 셈이 빈다."""
+    Slow.hang = 3 if case == "limit" else 2
+    bot = await rig.create(Slow)
+    bot.config.interval_seconds = 0
+    try:
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+        if case == "limit":
+            await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+        else:
+            await until(lambda: Calls.steps >= Slow.hang + 2, 5)
+    finally:
+        Slow.hang = 3
+    kinds = [
+        e.result if isinstance(e, BotStepCompletedEvent) else type(e).__name__
+        for e in rig.log
+        if isinstance(e, BotStepCompletedEvent | BotErrorEvent)
+    ]
+    if case == "limit":
+        message = "연속 타임아웃 한도 초과 (3/3)"
+        assert bot.status is BotStatus.ERROR
+        assert bot.error_message == message
+        assert kinds == ["timeout"] * 3 + ["BotErrorEvent"]
+        [error] = rig.of(BotErrorEvent)
+        assert (error.bot_id, error.account_id) == (BOT, ACCT)
+        assert error.error_message == message
+        return
+    assert kinds[:3] == ["timeout", "timeout", "success"]
+    assert rig.of(BotErrorEvent) == []
+    assert rig.sup().state.stage is Stage.RUNNING
+    assert bot._run.consecutive_failures == 0
+    assert bot._run.end is None
+
+
+class Swapped(Idle):
+    """늦은 편집이 묶는 새 전략."""
+
+
+async def test_late_edit_does_not_restore_after_a_start(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """기한을 넘긴 교체의 저장이 시작 뒤에 실패하면 되돌리지 않고 새 전략으로 돈다."""
+    caplog.set_level(logging.WARNING, logger="ante.bot.manager")
+    bot = await rig.create()
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return Swapped
+
+    gate = asyncio.Event()
+    saving: list[str] = []
+
+    async def failing_save(config: BotConfig) -> None:
+        saving.append(config.strategy_id)
+        await gate.wait()
+        raise RuntimeError("save failed")
+
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+    monkeypatch.setattr(rig.manager, "_save_bot_config", failing_save)
+    executor = rig.manager._executors[BOT]
+    try:
+        editing = asyncio.ensure_future(rig.manager.change_strategy(BOT, "s-next"))
+        await until(lambda: saving == ["s-next"], 5)
+        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1, 5)
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        with pytest.raises(BotStateConflict) as refused:
+            await asyncio.wait_for(editing, 5)
+        assert str(refused.value) == _deadline_note()
+        await rig.start()
+        assert len(executor.orphans) == 1
+    finally:
+        gate.set()
+    await until(lambda: executor.orphans == frozenset(), 5)
+    assert bot.status is BotStatus.RUNNING
+    assert bot.config.strategy_id == "s-next"
+    assert isinstance(bot.strategy, Swapped)
+    skipped = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("전략 되돌림 생략")
+    ]
+    assert len(skipped) == 1
+    assert BOT in skipped[0]
