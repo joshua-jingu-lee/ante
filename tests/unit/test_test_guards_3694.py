@@ -755,7 +755,10 @@ def test_the_deadline_wakers_are_called_only_in_tests_marked_with_their_kind() -
     calls = 0
     wrong: list[str] = []
     for path in sorted((REPO / "tests").rglob("*.py")):
-        tree = ast.parse(path.read_text("utf-8"))
+        source = path.read_text("utf-8")
+        if not any(name in source for name in WAKERS):
+            continue
+        tree = ast.parse(source)
         owners = _enclosing_tests(tree)
         for node in ast.walk(tree):
             if not (
