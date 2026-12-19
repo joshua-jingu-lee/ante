@@ -129,7 +129,13 @@ class Bot:
             self._discard_strategy()
             self.strategy = self._strategy_cls(ctx=self._ctx)
             self._strategy_stopped = False
-            self.strategy.on_start()
+            try:
+                self.strategy.on_start()
+            except Exception:
+                self._stop_and_drop(
+                    self.strategy, "on_stop 실패 — 시작에 실패한 인스턴스를 버린다: %s"
+                )
+                raise
             started = True
         finally:
             if not started and not held.orders_closed:
