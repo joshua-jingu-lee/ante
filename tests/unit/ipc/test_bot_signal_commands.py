@@ -54,7 +54,13 @@ LISTED = [
 ]
 
 
-ZERO_CLEANUP = {"cancelled": 0, "failed": 0, "lookup_failed": False, "incomplete": 0}
+ZERO_CLEANUP = {
+    "cancelled": 0,
+    "failed": 0,
+    "lookup_failed": False,
+    "incomplete": 0,
+    "steps_failed": 0,
+}
 
 
 class _Harness:

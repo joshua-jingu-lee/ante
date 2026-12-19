@@ -586,6 +586,7 @@ class BotEffects:
             case NotifyKind.CLEANUP_FAILED:
                 level, title = "warning", "봇 정리 미완 — 직접 확인 필요"
                 lines = [f"봇 `{bot_id}`", _tally_line(state.tally)]
+                lines.extend(steps_failed_lines(state.tally.steps_failed))
                 if state.stage is Stage.DELETE_STALLED:
                     lines.append("삭제가 멈춤 — 다시 삭제하세요")
                 text = "\n".join(lines)
@@ -658,11 +659,16 @@ def _count(expired: list[StopOrder] | None, ok: bool) -> str:
     return "기한 안에 끝나지 않음" if expired is None else f"{len(expired)}건"
 
 
+def steps_failed_lines(steps_failed: int) -> list[str]:
+    """예외로 끝난 정리 단계의 줄. 그런 단계가 없으면 빈 목록이다."""
+    return [f"정리 단계 실패: {steps_failed}건"] if steps_failed else []
+
+
 def _tally_line(tally: Tally) -> str:
     """집계의 한 줄. 건너뛴 주문이 있을 때만 그 수를 덧붙인다."""
     skipped = f", 건너뜀 {tally.skipped}건" if tally.skipped else ""
     return (
         f"미체결 주문 취소: {tally.cancelled}건 "
-        f"(실패 {tally.failed + tally.steps_failed}건, "
+        f"(실패 {tally.failed}건, "
         f"조회 실패 {tally.lookup_failed}건, 미완 {tally.incomplete}건{skipped})"
     )

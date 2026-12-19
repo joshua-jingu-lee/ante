@@ -1324,7 +1324,8 @@ async def test_revoke_failure_still_finishes_the_delete(rig: Rig) -> None:
     assert cleanup is not None
     assert cleanup.failed == 1
     (note,) = rig.events("cleanup_failed")
-    assert "미체결 주문 취소: 0건 (실패 1건," in note.message
+    assert "미체결 주문 취소: 0건 (실패 0건," in note.message
+    assert "\n정리 단계 실패: 1건" in note.message
     row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
     assert row is not None
     assert row["status"] == "deleted"

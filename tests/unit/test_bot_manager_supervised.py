@@ -1584,9 +1584,14 @@ def _suspension() -> AccountSuspendedEvent:
     return AccountSuspendedEvent(account_id=ACCT, reason="테스트", suspended_by="test")
 
 
-def test_stop_cleanup_payload_has_the_four_keys_without_skipped() -> None:
+def test_stop_cleanup_payload_has_the_five_keys_without_skipped() -> None:
     cleanup = manager_module.StopCleanup(
-        cancelled=2, failed=1, lookup_failed=True, skipped=4, incomplete=3
+        cancelled=2,
+        failed=1,
+        lookup_failed=True,
+        skipped=4,
+        incomplete=3,
+        steps_failed=1,
     )
     payload = cleanup.payload()
     assert payload == {
@@ -1594,6 +1599,7 @@ def test_stop_cleanup_payload_has_the_four_keys_without_skipped() -> None:
         "failed": 1,
         "lookup_failed": True,
         "incomplete": 3,
+        "steps_failed": 1,
     }
     assert type(payload["lookup_failed"]) is bool
     assert manager_module.StopCleanup().payload() == {
@@ -1601,6 +1607,7 @@ def test_stop_cleanup_payload_has_the_four_keys_without_skipped() -> None:
         "failed": 0,
         "lookup_failed": False,
         "incomplete": 0,
+        "steps_failed": 0,
     }
 
 
