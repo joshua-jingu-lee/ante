@@ -24,6 +24,7 @@ from ante.bot.lifecycle import (
     CloseGate,
     CloseSignalChannel,
     DeleteStep,
+    Desired,
     Effect,
     ExpireStops,
     LeaveOrdersToAccount,
@@ -62,6 +63,7 @@ from ante.eventbus.events import (
 
 if TYPE_CHECKING:
     from ante.bot.bot import Bot
+    from ante.bot.desired_store import DesiredStore
     from ante.bot.run import BotRun
     from ante.bot.signal_channel_registry import SignalChannelRegistry
     from ante.bot.signal_key import SignalKeyManager
@@ -75,6 +77,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _BUSY = (Stage.STOPPING, Stage.DELETING)
+SAVE_DEADLINE_SECONDS = 5.0
+"바라는 상태의 저장을 기다리는 기한. 넘긴 쓰기는 끊지 않고 쥔다."
+DELETE_SAVE_FAILED = "봇 삭제 기록 실패 — 직접 확인 필요"
 
 
 class Supervised(Protocol):
@@ -105,6 +110,7 @@ class BotPorts:
     바로 앞에서 ``skipped`` 로 멈춘다. ``forget`` 은 삭제를
     저장한 뒤 관리자의 목록에서 봇을 뺀다. ``leave_orders`` 는 (계좌, 만료한 스탑
     주문)을 계좌의 정리에 넘긴다. ``stop_lines`` 는 정지 알림에 붙일 정리의 줄을 낸다.
+    ``desired`` 는 바라는 상태의 저장소다.
     """
 
     eventbus: EventBus
@@ -123,15 +129,16 @@ class BotPorts:
     forget: Callable[[], None] | None = None
     leave_orders: Callable[[str, list[StopOrder]], None] | None = None
     stop_lines: Callable[[Tally, tuple[StopOrder, ...]], list[str]] | None = None
+    desired: DesiredStore | None = None
 
 
 class BotEffects:
     """봇 하나의 효과 실행기(``EffectExecutor``).
 
     상태를 쓰는 자리는 ``ShowStatus`` 와 ``fail_closed`` 둘이다. 기한을 넘겨 버린
-    단계와 실행, 닫힌 채 멈춤의 정리 태스크는 끊지 않고 ``orphans`` 에 두며, 끝나면
-    빠진다. ``close`` 가 그것들을 취소하고 상한 안에서만 기다린다. 기다림의 시간은
-    주입한 ``sleep`` 으로 잰다.
+    단계와 실행과 바라는 상태의 쓰기, 닫힌 채 멈춤의 정리 태스크는 끊지 않고
+    ``orphans`` 에 두며, 끝나면 빠진다. ``close`` 가 그것들을 취소하고 상한 안에서만
+    기다린다. 기다림의 시간은 주입한 ``sleep`` 으로 잰다.
     """
 
     def __init__(
@@ -192,7 +199,7 @@ class BotEffects:
             case ShowStatus():
                 self._show(effect.after)
             case SaveDesired():
-                return
+                await self._save_desired(effect, state)
             case Publish():
                 await self._publish(effect.kind, state)
             case Notify():
@@ -541,6 +548,38 @@ class BotEffects:
         if self._ports.forget is not None:
             self._ports.forget()
         logger.info("봇 삭제 (soft delete): %s", self._bot.bot_id)
+
+    async def _save_desired(self, effect: SaveDesired, state: Lifecycle) -> None:
+        """기한 안에서 바라는 상태를 쓴다. 기한을 넘긴 쓰기는 끊지 않고 쥔다."""
+        store = self._ports.desired
+        if store is None:
+            return
+        bot_id = self._bot.bot_id
+        ran = not state.never_ran
+        write = asyncio.ensure_future(
+            store.save(bot_id, effect.desired, effect.reason, ran=ran)
+        )
+        try:
+            late = await self._wait({write}, SAVE_DEADLINE_SECONDS)
+        finally:
+            if not write.done():
+                self._keep(write)
+        if late:
+            error: object = f"기한 {SAVE_DEADLINE_SECONDS:g}초를 넘김"
+        elif (error := write.exception()) is None:
+            return
+        logger.error(
+            "봇 바라는 상태 저장 실패: %s %s — %s", bot_id, effect.desired.value, error
+        )
+        if effect.desired is Desired.DELETE:
+            await self._ports.eventbus.publish(
+                NotificationEvent(
+                    level="warning",
+                    title=DELETE_SAVE_FAILED,
+                    message=f"봇 `{bot_id}`",
+                    category="bot",
+                )
+            )
 
     async def _publish(self, kind: PublishKind, state: Lifecycle) -> None:
         """그 종류의 봇 이벤트를 발행한다."""
