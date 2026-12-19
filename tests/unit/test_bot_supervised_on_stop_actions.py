@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from ante.bot import Bot, BotStatus
-from ante.bot.lifecycle import RunEnded, Stage
+from ante.bot.lifecycle import Desired, Intent, IntentReason, RunEnded, Stage
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
@@ -18,7 +18,9 @@ from ante.eventbus.events import (
     BotStepCompletedEvent,
     OrderCancelEvent,
     OrderModifyEvent,
+    OrderRequestEvent,
 )
+from ante.strategy import Signal
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -28,6 +30,7 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     Raiser,
     Rig,
+    fill,
     until,
 )
 
@@ -429,3 +432,147 @@ async def test_on_start_error_is_the_failure_even_if_on_stop_also_raises(
     assert len(failed) == 1
     assert failed[0].exc_info is not None
     assert str(failed[0].exc_info[1]) == "stop boom"
+
+
+class FillAfterStop(Idle):
+    """``on_fill`` 에서 자기를 적고 매도 시그널 하나를 낸다. 깃발로 실패시킨다."""
+
+    made: list[FillAfterStop] = []
+    stopped: list[FillAfterStop] = []
+    filled: list[FillAfterStop] = []
+    ctor_fails = False
+    start_fails = False
+    step_fails = False
+
+    def __init__(self, ctx: object) -> None:
+        if FillAfterStop.ctor_fails:
+            raise RuntimeError("ctor boom")
+        super().__init__(ctx)
+        FillAfterStop.made.append(self)
+
+    def on_start(self) -> None:
+        super().on_start()
+        if FillAfterStop.start_fails:
+            raise RuntimeError("start boom")
+
+    def on_stop(self) -> None:
+        super().on_stop()
+        FillAfterStop.stopped.append(self)
+
+    async def on_step(self, context):
+        if FillAfterStop.step_fails:
+            raise RuntimeError("boom")
+        return await super().on_step(context)
+
+    async def on_fill(self, fill):
+        FillAfterStop.filled.append(self)
+        return [Signal(symbol="005930", side="sell", quantity=1.0, reason="follow")]
+
+
+@pytest.fixture
+def fill_after_stop() -> Iterator[type[FillAfterStop]]:
+    def clear() -> None:
+        FillAfterStop.made = []
+        FillAfterStop.stopped = []
+        FillAfterStop.filled = []
+        FillAfterStop.ctor_fails = False
+        FillAfterStop.start_fails = False
+        FillAfterStop.step_fails = False
+
+    clear()
+    yield FillAfterStop
+    clear()
+
+
+def _follow_ups(rig: Rig) -> list[tuple[str, str, str]]:
+    return [(e.bot_id, e.side, e.reason) for e in rig.of(OrderRequestEvent)]
+
+
+async def _start_failed(rig: Rig, wait: bool) -> None:
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    if wait:
+        await until(lambda: rig.clock.live(COOLDOWN) == 1)
+        assert rig.sup().state.stage is Stage.RESTART_WAIT
+    else:
+        await until(
+            lambda: rig.of(BotErrorEvent) != [] and rig.sup().state.stage is Stage.IDLE
+        )
+
+
+_FILL_CELLS = [
+    "stopped",
+    "run_failed_wait",
+    "start_failed_idle",
+    "start_failed_wait",
+    "ctor_failed",
+]
+
+
+@pytest.mark.parametrize("cell", _FILL_CELLS)
+async def test_fill_reaches_the_instance_that_got_on_stop(
+    rig: Rig, fill_after_stop: type[FillAfterStop], cell: str
+) -> None:
+    cls = fill_after_stop
+    await rig.create(cls, auto_restart=cell.endswith("_wait"))
+    bot = rig.manager._bots[BOT]
+    if cell == "run_failed_wait":
+        cls.step_fails = True
+        await _start_failed(rig, wait=True)
+    else:
+        await rig.start()
+        await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+        if cell != "stopped":
+            cls.ctor_fails = cell == "ctor_failed"
+            cls.start_fails = cell.startswith("start_failed")
+            await _start_failed(rig, wait=cell.endswith("_wait"))
+    expected = cls.made[1] if cell.startswith("start_failed") else cls.made[0]
+    assert len(cls.made) == (2 if cell.startswith("start_failed") else 1)
+    assert bot.strategy is expected
+    assert cls.stopped == cls.made
+    await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    assert cls.filled == [expected]
+    assert _follow_ups(rig) == [(BOT, "sell", "follow")]
+    if cell == "start_failed_idle":
+        assert bot.status is BotStatus.STOPPED
+        cls.start_fails = False
+        await rig.start()
+        assert bot.status is BotStatus.RUNNING
+        assert Calls.stops == 2
+        assert Calls.starts == 3
+
+
+async def test_fill_while_stopping_reaches_the_instance_that_got_on_stop(
+    rig: Rig, fill_after_stop: type[FillAfterStop]
+) -> None:
+    cls = fill_after_stop
+    await rig.create(cls)
+    await rig.start()
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    await until(lambda: rig.cancel_seen == ["ord-1"])
+    assert rig.sup().state.stage is Stage.STOPPING
+    assert cls.stopped == cls.made
+    await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    assert cls.filled == cls.made
+    assert _follow_ups(rig) == [(BOT, "sell", "follow")]
+    rig.cancel_gate.set()
+    await asyncio.wait_for(stopping, 5)
+
+
+async def test_follow_up_after_on_stop_is_dropped_until_the_stop_is_handled(
+    rig: Rig, fill_after_stop: type[FillAfterStop]
+) -> None:
+    cls = fill_after_stop
+    await rig.create(cls)
+    await rig.start()
+    await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    handled = rig.sup().handled
+    rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
+    await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    assert cls.filled == cls.made
+    assert _follow_ups(rig) == []
+    await until(lambda: rig.sup().handled == handled + 1)
+    await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    assert cls.filled == cls.made * 2
+    assert _follow_ups(rig) == [(BOT, "sell", "follow")]
