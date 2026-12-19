@@ -23,7 +23,7 @@ from ante.bot import (
     BotStatus,
     SignalKeyManager,
 )
-from ante.bot.lifecycle import DeleteStep, Stage
+from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, DeleteStep, Stage
 from ante.bot.manager import StopCleanup
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
@@ -750,7 +750,13 @@ async def test_suppressed_notification_still_cancels(rig: Rig) -> None:
 
 
 async def test_stop_bot_result_is_not_mixed_with_earlier_stop(rig: Rig) -> None:
+    """앞선 정지와 계좌 정지를 거친 봇의 정지는 자기 정리의 결과만 받는다."""
     bot = await _running(rig)
+    await rig.register_stop(BOT)
+    earlier = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
+    assert earlier is not None
+    assert len(earlier.stop_orders) == 1
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await rig.seed("ord-1")
     await rig.bus.publish(AccountSuspendedEvent(account_id=ACCT, reason="halt"))
     await _drain_cleanups(rig)
@@ -1668,6 +1674,42 @@ async def test_delete_proceeds_after_the_stop_run_deadline(rig: Rig) -> None:
     assert BOT not in rig.manager._bots
     await _until(lambda: run_task.done(), "놓은 실행의 끝")
     assert rig.broker.calls == ["bk-ord-1"]
+
+
+async def test_late_stop_cancel_overlapping_the_sweep_runs_to_the_end(rig: Rig) -> None:
+    """기한을 넘겨 남은 정지의 취소는 끝까지 돌고, 계좌 정리는 그 주문을 건너뛴다."""
+    bot = await _running(rig, step_timeout_seconds=120)
+    await rig.seed("ord-1")
+    rig.broker.gate = asyncio.Event()
+    try:
+        stop = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+        await _wait_calls(rig)
+        await _until(
+            lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1,
+            "취소 단계의 기한",
+            lambda: [s for s, _ in rig.clock.sleepers],
+        )
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        cleanup = await asyncio.wait_for(stop, timeout=5.0)
+        assert bot.status == BotStatus.STOPPED
+        assert cleanup is not None
+        assert (cleanup.cancelled, cleanup.incomplete) == (0, 1)
+        await rig.bus.publish(_suspend())
+        await _until(lambda: rig.events("sweep") != [], "계좌 정리의 결과")
+        [sweep] = rig.events("sweep")
+        assert "취소하지 않고 남긴 열린 주문: 1건" in sweep.message
+        assert sweep.level == "warning"
+        assert rig.broker.completed == []
+        assert await rig.status("ord-1") == "open"
+    finally:
+        _release_held(rig)
+    await _until(lambda: rig.manager._cancelling_order_ids == {}, "늦은 취소의 끝")
+
+    assert rig.broker.completed == ["bk-ord-1"]
+    assert [(e.order_id, e.reason) for e in rig.events("cancel")] == [
+        ("ord-1", "bot_stopped")
+    ]
+    assert await rig.status("ord-1") == "cancelled"
 
 
 async def test_cancelled_stop_caller_still_lets_the_delete_finish(rig: Rig) -> None:

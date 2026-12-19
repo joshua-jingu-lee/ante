@@ -373,20 +373,22 @@ async def test_sweep_skips_the_order_a_delete_is_cancelling(grig: GatewayRig) ->
     await _idle_bot(grig, "stopped")
     await grig.seed("ord-1")
     grig.broker.gate.clear()
+    deleting = asyncio.ensure_future(grig.manager.delete_bot(BOT))
     try:
-        deleting = asyncio.ensure_future(grig.manager.delete_bot(BOT))
         await until(lambda: grig.broker.calls == ["bk-ord-1"])
         await _publish(grig, _suspended())
         await until(lambda: grig.sweeps() != [] or len(grig.broker.calls) > 1)
-        assert grig.broker.calls == ["bk-ord-1"]
         [sweep] = grig.sweeps()
         assert SKIPPED_LINE in sweep.message.split("\n")
         assert sweep.level == "warning"
         assert await grig.status("ord-1") == "open"
     finally:
         grig.broker.gate.set()
-    await asyncio.wait_for(deleting, 5)
+        await asyncio.wait({deleting}, timeout=5)
+    cleanup = deleting.result()
     await until(lambda: grig.manager._suspension_cleanups == {})
+    assert cleanup is not None
+    assert (cleanup.cancelled, cleanup.failed, cleanup.skipped) == (1, 0, 0)
     assert grig.broker.calls == ["bk-ord-1"]
     assert [(e.order_id, e.reason) for e in grig.of(OrderCancelEvent)] == [
         ("ord-1", "bot_stopped")
