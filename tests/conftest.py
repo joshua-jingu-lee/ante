@@ -33,6 +33,33 @@ def _load_import_guard():
     return module
 
 
+# ── 닫히지 않은 DB 연결 (#3694) ───────────────────────────────────────────
+#
+# tests/_leak_guard.py를 파일의 경로로 읽어 고정된 이름으로 등록한다(패키지
+# 이름으로 실으면 이 conftest를 -p conftest로 싣는 하위 프로세스가 깨진다).
+# -p no:ante_leak_guard로 끈다. -p tests._leak_guard로 이미 실렸으면 다시 싣지
+# 않는다.
+
+_LEAK_GUARD_NAME = "ante_leak_guard"
+_LEAK_GUARD_PATH = Path(__file__).resolve().parent / "_leak_guard.py"
+
+
+def _register_leak_guard(config: pytest.Config) -> None:
+    manager = config.pluginmanager
+    if manager.is_blocked(_LEAK_GUARD_NAME) or manager.has_plugin(_LEAK_GUARD_NAME):
+        return
+    for plugin in manager.get_plugins():
+        file = getattr(plugin, "__file__", None)
+        if file and Path(file).resolve() == _LEAK_GUARD_PATH:
+            return
+    spec = importlib.util.spec_from_file_location(_LEAK_GUARD_NAME, _LEAK_GUARD_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load leak guard: {_LEAK_GUARD_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    manager.register(module, _LEAK_GUARD_NAME)
+
+
 # ── 단위 테스트 샤드 (#2786) ──────────────────────────────────────────────
 #
 # --shard=<i>/<n>은 테스트 파일을 n개로 나눠 i번째만 남긴다. 나누는 법은
@@ -478,6 +505,7 @@ def pytest_configure(config: pytest.Config) -> None:
     except guard.ImportPathCheckError as exc:
         raise pytest.UsageError(str(exc)) from exc
     _install_config_isolation(config)
+    _register_leak_guard(config)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
