@@ -46,7 +46,6 @@ from tests.unit.test_bot_manager_supervised import (
     FakeOrderView,
     FakePortfolioView,
     Idle,
-    Rig,
     Swallow,
     until,
 )
@@ -372,19 +371,6 @@ async def rig(tmp_path: Path) -> AsyncIterator[BudgetRig]:
         await made.close()
 
 
-@pytest.fixture
-async def old(tmp_path: Path) -> AsyncIterator[Rig]:
-    database = Database(str(tmp_path / "old.db"))
-    await database.connect()
-    made = Rig(database, tmp_path)
-    await made.setup(supervised=False)
-    _wire_bot_status_checkers(made.treasuries, made.manager)
-    try:
-        yield made
-    finally:
-        await made.close()
-
-
 async def _held_at_save(rig: BudgetRig) -> tuple[asyncio.Event, asyncio.Task[Any]]:
     """예산을 받은 봇의 삭제를 환수 뒤 저장의 단계에서 붙잡는다."""
     await rig.create()
@@ -525,24 +511,6 @@ async def test_status_of_a_resting_bot_is_its_display_status(rig: BudgetRig) -> 
         _treasury_bot_status(rig.manager, ACCT, "missing")
     await rig.treasury.allocate(BOT, BUDGET)
     await rig.treasury.deallocate(BOT, 100_000.0)
-
-
-async def test_old_path_deleting_bot_reads_as_deleting(old: Rig) -> None:
-    await old.create()
-    gate = asyncio.Event()
-    old.gated.gates.append(gate)
-    deleting = asyncio.ensure_future(old.manager.delete_bot(BOT))
-    try:
-        await until(lambda: old.gated.saving != [])
-        assert old.manager.is_bot_deleting(BOT)
-        assert _treasury_bot_status(old.manager, ACCT, BOT) == DELETING
-        with pytest.raises(BotNotStoppedError, match=REFUSAL):
-            await asyncio.wait_for(old.treasury.allocate(BOT, BUDGET), 5)
-    finally:
-        gate.set()
-        await asyncio.wait_for(deleting, 5)
-    assert old.treasury.get_budget(BOT) is None
-    assert old.treasury.unallocated == pytest.approx(BALANCE)
 
 
 # ── update_budget 의 이른 끝: 변경 0, 미할당 부족 ──

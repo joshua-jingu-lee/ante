@@ -19,7 +19,6 @@ import pytest
 from ante.bot import BotConfig, BotImmutableFieldError, BotManager
 from ante.bot.exceptions import (
     BOT_IMMUTABLE_FIELD_CODE,
-    BotNotFoundError,
     BotStateConflict,
 )
 from ante.core import Database
@@ -920,26 +919,6 @@ class TestUpdateBotRacingDelete:
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == pytest.approx(1_000_000.0)
 
-    async def test_budget_not_reallocated_to_bot_hard_deleted_during_save(
-        self, eventbus, db, ctx, monkeypatch
-    ) -> None:
-        manager, treasury = await _manager_with_treasury(
-            eventbus, db, ctx, supervised=False
-        )
-        original_save = manager._save_bot_config
-
-        async def _save_then_delete(config):
-            await original_save(config)
-            await manager.delete_bot("bot1", hard=True)
-
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
-        with pytest.raises(Exception) as exc_info:
-            await manager.update_bot("bot1", budget=200_000.0)
-
-        assert type(exc_info.value) is BotNotFoundError
-        assert treasury.get_budget("bot1") is None
-        assert treasury.unallocated == pytest.approx(1_000_000.0)
-
     async def test_budget_not_allocated_while_delete_is_releasing(
         self, eventbus, db, ctx, monkeypatch
     ) -> None:
@@ -968,19 +947,6 @@ class TestUpdateBotRacingDelete:
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == pytest.approx(1_000_000.0)
         assert manager.get_bot("bot1") is None
-
-    async def test_recreated_bot_accepts_budget_update(self, eventbus, db, ctx) -> None:
-        manager, treasury = await _manager_with_treasury(
-            eventbus, db, ctx, supervised=False
-        )
-        await manager.delete_bot("bot1", hard=True)
-        await _make_stopped_bot(manager, ctx, account_id="acc-test")
-
-        await manager.update_bot("bot1", budget=200_000.0)
-
-        budget = treasury.get_budget("bot1")
-        assert budget is not None
-        assert budget.allocated == pytest.approx(200_000.0)
 
     async def test_delete_whose_refund_fails_stalls_until_deleted_again(
         self, eventbus, db, ctx, monkeypatch

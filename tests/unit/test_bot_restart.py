@@ -1,8 +1,7 @@
 """봇 자동 재시작 정책 테스트 (bot 03 「봇 자동 재시작 정책」).
 
 관리자는 새 길이고 쿨다운, 리셋, 단계의 기한은 멈춰 있는 가짜 sleep을 거친다 —
-깨우기 전에는 돌지 않아 실제 시간을 기다리지 않는다. 행 삭제의 한 칸만 그 테스트만
-받는 옛 길의 픽스처(``old_manager``)로 돈다.
+깨우기 전에는 돌지 않아 실제 시간을 기다리지 않는다.
 """
 
 import asyncio
@@ -95,17 +94,6 @@ async def manager(eventbus, gate, parked):
         yield mgr
     finally:
         await _shut(mgr, parked, gate)
-
-
-@pytest.fixture
-async def old_manager(eventbus, db):
-    """행 삭제는 옛 길에만 있다(코드 삭제의 조각이 기능과 함께 지운다)."""
-    mgr = BotManager(eventbus=eventbus, db=db, supervised=False)
-    await mgr.initialize()
-    try:
-        yield mgr
-    finally:
-        await asyncio.wait_for(mgr.stop_all(), 5)
 
 
 class _Fails(Strategy):
@@ -328,24 +316,6 @@ class TestDeleteStopsRestart:
         assert bot._run.number == generation
         assert bot._run.task is None or bot._run.task.done()
         assert started == []
-
-    async def test_hard_delete_clears_restart_count(self, old_manager):
-        """행 삭제 뒤 같은 id로 다시 만든 봇의 횟수는 0이다(옛 길)."""
-
-        async def _error_bot():
-            config = BotConfig(bot_id="bot-1", strategy_id="s1", account_id="acc-test")
-            bot = await old_manager.create_bot(config, MagicMock(), ctx=_ctx())
-            bot.status = BotStatus.ERROR
-            return bot
-
-        await _error_bot()
-        old_manager._restart_counts["bot-1"] = 2
-
-        await old_manager.delete_bot("bot-1", hard=True)
-        assert old_manager.get_restart_count("bot-1") == 0
-
-        await _error_bot()
-        assert old_manager.get_restart_count("bot-1") == 0
 
 
 # ── BotRestartExhaustedEvent 필드 ──────────────────

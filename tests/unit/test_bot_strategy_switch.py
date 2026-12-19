@@ -5,8 +5,7 @@
 (``assign_strategy``·``change_strategy``·``update_bot``) 뒤 다음 주기의 주문이
 어느 전략의 것인지, 준비·저장이 실패하면 봇이 하나도 바뀌지 않는지 본다.
 
-공용 관리자는 새 길(감독자)과 멈춘 가짜 sleep이다. 행 삭제나 청산 삭제가 시험의
-대상인 칸만 옛 길의 관리자(``old_manager``)를 받는다.
+공용 관리자는 새 길(감독자)과 멈춘 가짜 sleep이다.
 """
 
 from __future__ import annotations
@@ -243,28 +242,6 @@ async def held(manager):
     yield events
     for event in events:
         event.set()
-
-
-@pytest.fixture
-async def old_manager(eventbus, db, account_service, signal_keys, snapshot_root):
-    """청산 삭제와 행 삭제가 시험의 대상인 칸만 쓰는 옛 길의 관리자."""
-    m = BotManager(
-        eventbus=eventbus,
-        db=db,
-        account_service=account_service,
-        snapshot=StrategySnapshot(snapshot_root),
-        signal_key_manager=signal_keys,
-        supervised=False,
-    )
-    await m.initialize()
-    yield m
-    for bot in list(m._bots.values()):
-        if bot._run.task and not bot._run.task.done():
-            bot._run.task.cancel()
-    try:
-        await asyncio.wait_for(m.stop_all(), timeout=5.0)
-    except TimeoutError:
-        pass
 
 
 @pytest.fixture
@@ -805,95 +782,6 @@ class TestSwitchRacingDelete:
         assert manager.get_bot("bot1") is None
         assert (await _db_row(db))["status"] == "deleted"
 
-    async def test_assign_does_not_restart_bot_hard_deleted_during_save(
-        self, old_manager, ctx, db, orders, eventbus, strategies, monkeypatch
-    ):
-        manager = old_manager
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        started = _started_events(eventbus)
-        original_save = manager._save_bot_config
-
-        async def _save_then_delete(config):
-            await original_save(config)
-            await manager.delete_bot("bot1", hard=True)
-
-        generation = bot._run.number
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
-        with pytest.raises(Exception) as exc_info:
-            await manager.assign_strategy("bot1", b)
-
-        assert type(exc_info.value) is BotNotFoundError
-        assert bot.status == BotStatus.DELETED
-        assert started == []
-        assert bot._run.number == generation
-        assert bot._run.task is None or bot._run.task.done()
-        assert await _db_row(db) is None
-
-    @pytest.mark.parametrize("path", ["assign_strategy", "change_strategy"])
-    async def test_switch_does_not_recreate_row_hard_deleted_during_prepare(
-        self, old_manager, ctx, db, orders, strategies, monkeypatch, path
-    ):
-        manager = old_manager
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        if path == "change_strategy":
-            await manager.stop_bot("bot1")
-        original_prepare = manager._prepare_strategy
-
-        async def _prepare_then_delete(*args, **kwargs):
-            cls = await original_prepare(*args, **kwargs)
-            await manager.delete_bot("bot1", hard=True)
-            return cls
-
-        monkeypatch.setattr(manager, "_prepare_strategy", _prepare_then_delete)
-        with pytest.raises(Exception) as exc_info:
-            await getattr(manager, path)("bot1", b)
-
-        assert type(exc_info.value) is BotNotFoundError
-        assert await _db_row(db) is None
-        assert bot._bound_strategy_id == a
-        assert bot.status == BotStatus.DELETED
-
-    async def test_update_strategy_does_not_recreate_row_hard_deleted_during_prepare(
-        self, old_manager, ctx, db, orders, strategies, monkeypatch
-    ):
-        manager = old_manager
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        await manager.stop_bot("bot1")
-        original_prepare = manager._prepare_strategy
-
-        async def _prepare_then_delete(*args, **kwargs):
-            cls = await original_prepare(*args, **kwargs)
-            await manager.delete_bot("bot1", hard=True)
-            return cls
-
-        monkeypatch.setattr(manager, "_prepare_strategy", _prepare_then_delete)
-        with pytest.raises(Exception) as exc_info:
-            await manager.update_bot("bot1", strategy_id=b)
-
-        assert type(exc_info.value) is BotNotFoundError
-        assert await _db_row(db) is None
-        assert bot._bound_strategy_id == a
-
-    async def test_bot_recreated_after_delete_accepts_switch_and_update(
-        self, old_manager, ctx, db, orders, strategies
-    ):
-        manager = old_manager
-        a, b = strategies
-        await _running_on_a(manager, ctx, db, orders, a)
-        await manager.delete_bot("bot1", hard=True)
-        recreated = await _create(manager, ctx, db, a)
-
-        await manager.assign_strategy("bot1", b)
-        await manager.update_bot("bot1", interval_seconds=60)
-
-        assert recreated.config.strategy_id == b
-        assert recreated._bound_strategy_id == b
-        assert recreated.config.interval_seconds == 60
-        assert await _db_strategy_ids(db) == (b, b)
-
 
 _FAIL_SOURCE = _probe_source("ProbeF", "strat_f", "FFF").replace(
     '        return [Signal(symbol="FFF", side="buy", quantity=1)]',
@@ -951,67 +839,6 @@ class TestStartRacingDelete:
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
         assert (await _db_row(db))["status"] == "deleted"
-
-    @pytest.mark.parametrize(
-        ("path", "initial"),
-        [
-            ("start_bot", BotStatus.RUNNING),
-            ("start_bot", BotStatus.ERROR),
-            ("resume_bot", BotStatus.RUNNING),
-            ("resume_bot", BotStatus.ERROR),
-        ],
-    )
-    async def test_start_path_rejects_bot_being_hard_deleted(
-        self,
-        old_manager,
-        ctx,
-        db,
-        orders,
-        eventbus,
-        strategies,
-        monkeypatch,
-        path,
-        initial,
-    ):
-        manager = old_manager
-        a, _ = strategies
-        if initial == BotStatus.RUNNING:
-            bot = await _running_on_a(manager, ctx, db, orders, a)
-        else:
-            bot = await _create(manager, ctx, db, a)
-            bot.status = BotStatus.ERROR
-        manager._restart_counts["bot1"] = 2
-        started = _started_events(eventbus)
-        seen_status: list[BotStatus] = []
-        raised: list[BaseException] = []
-
-        counts_after_call: list[int | None] = []
-
-        async def _start_during_delete(target):
-            seen_status.append(target.status)
-            try:
-                await getattr(manager, path)("bot1")
-            except Exception as exc:
-                raised.append(exc)
-            counts_after_call.append(manager._restart_counts.get("bot1"))
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _start_during_delete)
-        generation = bot._run.number
-        await manager.delete_bot("bot1", handle_positions="liquidate", hard=True)
-
-        expected_seen = (
-            BotStatus.STOPPED if initial == BotStatus.RUNNING else BotStatus.ERROR
-        )
-        assert seen_status == [expected_seen]
-        assert [type(e) for e in raised] == [BotNotFoundError]
-        assert started == []
-        assert bot._run.number == generation
-        assert bot._run.task is None or bot._run.task.done()
-        assert bot.status == BotStatus.DELETED
-        assert manager.get_bot("bot1") is None
-        assert counts_after_call == [2]
-        assert manager._restart_counts.get("bot1") is None
-        assert await _db_row(db) is None
 
 
 def _fail_bot_row_write(db, monkeypatch) -> list[str]:
@@ -1111,64 +938,6 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
         assert (await _db_row(db))["status"] == "deleted"
-
-    @pytest.mark.parametrize("running", [False, True])
-    async def test_redelete_after_hard_delete_failure_completes(
-        self, old_manager, ctx, db, orders, strategies, monkeypatch, running
-    ):
-        manager = old_manager
-        a, _ = strategies
-        if running:
-            bot = await _running_on_a(manager, ctx, db, orders, a)
-        else:
-            bot = await _create(manager, ctx, db, a)
-        _fail_bot_row_write(db, monkeypatch)
-        with pytest.raises(RuntimeError, match="db write down"):
-            await manager.delete_bot("bot1", hard=True)
-        monkeypatch.undo()
-
-        await manager.delete_bot("bot1", hard=True)
-
-        assert bot.status == BotStatus.DELETED
-        assert manager.get_bot("bot1") is None
-        assert await _db_row(db) is None
-        assert manager._unfinished_deletes == set()
-        assert manager._deleting_bots == set()
-
-    @pytest.mark.parametrize("running", [False, True])
-    async def test_hard_delete_failure_leaves_bot_listed_and_refuses_start(
-        self,
-        old_manager,
-        ctx,
-        db,
-        orders,
-        eventbus,
-        strategies,
-        monkeypatch,
-        running,
-    ):
-        manager = old_manager
-        a, _ = strategies
-        if running:
-            bot = await _running_on_a(manager, ctx, db, orders, a)
-        else:
-            bot = await _create(manager, ctx, db, a)
-        _fail_bot_row_write(db, monkeypatch)
-        with pytest.raises(RuntimeError, match="db write down"):
-            await manager.delete_bot("bot1", hard=True)
-        monkeypatch.undo()
-        started = _started_events(eventbus)
-
-        assert manager.get_bot("bot1") is bot
-        assert bot.status == (BotStatus.STOPPED if running else BotStatus.CREATED)
-        row = await _db_row(db)
-        assert row is not None
-        assert row["status"] != "deleted"
-        paths = ["start_bot", "resume_bot"] if running else ["start_bot"]
-        for path in paths:
-            with pytest.raises(BotStateConflict):
-                await getattr(manager, path)("bot1")
-        assert started == []
 
     @pytest.mark.parametrize("stage", ["unregister_events", "revoke", "snapshot"])
     async def test_detach_failure_still_finishes_the_delete_and_alerts(

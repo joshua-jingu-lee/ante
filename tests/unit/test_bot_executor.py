@@ -48,6 +48,7 @@ from ante.bot.lifecycle import (
     step_deadline,
 )
 from ante.bot.manager import BOT_SCHEMA
+from ante.bot.run import BotRun
 from ante.bot.signal_key import SignalKeyManager
 from ante.bot.supervisor import BotSupervisor
 from ante.broker.fill_scheduler import business_date_kst
@@ -975,6 +976,7 @@ async def test_halt_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> None:
     strategy = _counted(rig)
     halted: list[bool] = []
     rig.bot._blocked = lambda: halted != []
+    rig.bus.subscribe(BotStepCompletedEvent, rig._record)
     run = rig.bot._run
     await rig.bot._signal_lock.acquire()
     try:
@@ -985,6 +987,35 @@ async def test_halt_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> None:
         rig.bot._signal_lock.release()
     assert await asyncio.wait_for(task, 5) is False
     assert strategy.steps == 0
+    assert rig.of(BotStepCompletedEvent) == []
+
+
+async def test_new_run_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> None:
+    """잠금을 기다리는 사이 ``begin_run`` 이 새 실행을 띄우면 옛 실행은 스텝을 돌지
+    않고, 새 실행만 스텝을 돈다(옛 실행의 관문은 열린 채다)."""
+    old = _counted(rig)
+    rig.bot.config.interval_seconds = 3600
+    rig.bus.subscribe(BotStepCompletedEvent, rig._record)
+    run = rig.bot._run
+    new: BotRun | None = None
+    await rig.bot._signal_lock.acquire()
+    try:
+        task = asyncio.ensure_future(rig.bot._supervised_step(run, []))
+        await until(lambda: rig.bot._signal_lock._waiters, 5)
+        new = rig.bot.begin_run(run.number + 1)
+    finally:
+        rig.bot._signal_lock.release()
+    try:
+        assert await asyncio.wait_for(task, 5) is False
+        fresh = rig.bot.strategy
+        assert isinstance(fresh, Counted) and fresh is not old
+        await until(lambda: fresh.steps == 1, 5)
+        assert not run.orders_closed
+        assert old.steps == 0
+        assert [e.result for e in rig.of(BotStepCompletedEvent)] == ["success"]
+    finally:
+        if new is not None:
+            await asyncio.wait_for(new.cancel(), 5)
 
 
 async def test_halt_during_the_interval_ends_the_loop(rig: Rig) -> None:

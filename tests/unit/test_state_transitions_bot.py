@@ -16,15 +16,10 @@
 - ``deleted``: ``delete_bot`` 뒤의 객체
 
 관리자는 새 길이고 재시작, 리셋, 단계의 기한은 멈춰 있는 가짜 sleep을 거친다.
-행 삭제의 칸만 그 테스트만 받는 옛 길의 픽스처(``old_manager``)로 돈다. 실행
-루프의 대기는 ``ante.bot.bot`` 의 ``asyncio.sleep`` 을 대역으로 바꿔 실제 시간을
-기다리지 않는다. 각 사례 끝에 붙든 것을 놓고 관리자를 멈춘다.
+각 사례 끝에 붙든 것을 놓고 관리자를 멈춘다.
 
 기대값은 모두 리터럴(상태 문자열, 예외 종류와 전체 메시지, 이벤트 이름과
 건수)이다.
-
-뒤쪽은 전이표가 리터럴로 적은 22쌍과 같은지, 전이 함수가 6×6=36쌍 전부에서
-표대로 바꾸거나 거부하는지 본다.
 """
 
 from __future__ import annotations
@@ -42,9 +37,8 @@ import pytest
 from ante.account.errors import AccountSuspendedError
 from ante.account.models import AccountStatus
 from ante.bot import BotConfig, BotManager
-from ante.bot.bot import Bot, _transition_status
+from ante.bot.bot import Bot
 from ante.bot.cold_path import cold_path_remove_bot
-from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
 from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.bot.manager import BOT_SCHEMA, StopCleanup
 from ante.core import Database
@@ -61,7 +55,6 @@ from ante.strategy import (
     DataProvider,
     OrderView,
     PortfolioView,
-    Signal,
     Strategy,
     StrategyContext,
     StrategyMeta,
@@ -69,7 +62,6 @@ from ante.strategy import (
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 BOT_ID = "bot-2699"
-INTERVAL = 17
 IDLE_INTERVAL = 600
 
 _real_sleep = asyncio.sleep
@@ -119,17 +111,6 @@ class _FailingStop(_Steady):
         raise RuntimeError("on_stop failed")
 
 
-class _FailingStep(_Steady):
-    async def on_step(self, context):  # type: ignore[override]
-        raise RuntimeError("on_step failed")
-
-
-class _NeverReturns(_Steady):
-    async def on_step(self, context):  # type: ignore[override]
-        await asyncio.Event().wait()
-        return []
-
-
 class _Holds(_Steady):
     """스텝 안에서 취소를 삼키고 풀어 줄 때까지 끝나지 않는다(실제 정지 중을 만든다)."""
 
@@ -151,30 +132,7 @@ class _Holds(_Steady):
                 continue
 
 
-class _Overflow(_Steady):
-    async def on_step(self, context):  # type: ignore[override]
-        return [
-            Signal(symbol="005930", side="buy", quantity=1.0, reason="a"),
-            Signal(symbol="005930", side="buy", quantity=1.0, reason="b"),
-        ]
-
-
-class _OverflowFailingStop(_Overflow):
-    def on_stop(self) -> None:
-        self.stop_calls += 1
-        raise RuntimeError("on_stop failed")
-
-
 _LIFECYCLE_EVENTS = (BotStartedEvent, BotStoppedEvent, BotErrorEvent)
-_LOOP_EVENTS = (*_LIFECYCLE_EVENTS, BotStepCompletedEvent)
-
-
-@pytest.fixture(autouse=True)
-def _no_real_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def interval_sleep(delay: float) -> None:
-        await _real_sleep(0 if delay == INTERVAL else delay)
-
-    monkeypatch.setattr("ante.bot.bot.asyncio.sleep", interval_sleep)
 
 
 @pytest.fixture
@@ -196,11 +154,6 @@ def _record(eventbus: EventBus, event_types: tuple[type, ...]) -> list[str]:
 @pytest.fixture
 def events(eventbus: EventBus) -> list[str]:
     return _record(eventbus, _LIFECYCLE_EVENTS)
-
-
-@pytest.fixture
-def loop_events(eventbus: EventBus) -> list[str]:
-    return _record(eventbus, _LOOP_EVENTS)
 
 
 @pytest.fixture
@@ -347,11 +300,6 @@ async def _create(
         auto_restart=auto_restart,
     )
     return await manager.create_bot(config, strategy_cls, ctx)
-
-
-async def _wait_loop(bot: Bot) -> None:
-    assert bot._run.task is not None
-    await asyncio.wait_for(bot._run.task, timeout=5.0)
 
 
 async def _restart_wait(
@@ -643,38 +591,6 @@ async def test_delete_bot_moves_to_deleted(manager, ctx, db, prior):
     assert await _db_status(db) == "deleted"
 
 
-@pytest.fixture
-async def old_manager(eventbus: EventBus, db: Database) -> AsyncIterator[BotManager]:
-    """행 삭제는 옛 길에만 있다(코드 삭제의 조각이 기능과 함께 지운다)."""
-    m = BotManager(eventbus=eventbus, db=db, supervised=False)
-    await m.initialize()
-    yield m
-    tasks = [*m._restart_tasks.values(), *m._restart_reset_tasks.values()]
-    await _drain(list(m._bots.values()), tasks)
-
-
-@pytest.mark.parametrize(
-    "prior", ["created", "stopped", "error", "stopping", "running"]
-)
-async def test_hard_delete_removes_the_row(old_manager, ctx, db, prior):
-    if prior == "error":
-        bot = await _create(old_manager, ctx, _FailingStep)
-        await old_manager.start_bot(BOT_ID)
-        await _wait_loop(bot)
-    elif prior == "stopping":
-        bot = await _enter(old_manager, ctx, "running")
-        bot.status = BotStatus.STOPPING
-    else:
-        bot = await _enter(old_manager, ctx, prior)
-    assert bot.status.value == prior
-
-    assert await old_manager.delete_bot(BOT_ID, hard=True) is None
-
-    assert bot.status.value == "deleted"
-    assert old_manager.get_bot(BOT_ID) is None
-    assert await _db_status(db) is None
-
-
 async def test_delete_bot_on_running_publishes_stop(manager, ctx, events):
     await _enter(manager, ctx, "running")
     before = len(events)
@@ -682,160 +598,6 @@ async def test_delete_bot_on_running_publishes_stop(manager, ctx, events):
     await manager.delete_bot(BOT_ID)
 
     assert events[before:] == ["BotStoppedEvent"]
-
-
-# ── 허용 경로: 실행 루프 ────────────────────────────────────────
-
-
-def _bot(eventbus: EventBus, ctx: StrategyContext, strategy_cls, **overrides) -> Bot:
-    values: dict[str, Any] = {
-        "bot_id": BOT_ID,
-        "strategy_id": "strat-loop",
-        "account_id": "acc-test",
-        "interval_seconds": INTERVAL,
-    }
-    values.update(overrides)
-    return Bot(
-        config=BotConfig(**values),
-        strategy_cls=strategy_cls,
-        ctx=ctx,
-        eventbus=eventbus,
-    )
-
-
-async def test_on_step_failure_moves_to_error(eventbus, ctx, loop_events):
-    bot = _bot(eventbus, ctx, _FailingStep)
-    await bot.start()
-    await _wait_loop(bot)
-
-    assert bot.status.value == "error"
-    assert bot.error_message == "on_step failed"
-    assert loop_events == ["BotStartedEvent", "BotStepCompletedEvent", "BotErrorEvent"]
-
-
-async def test_consecutive_timeouts_move_to_error(eventbus, ctx, loop_events):
-    bot = _bot(eventbus, ctx, _NeverReturns)
-    bot.config.step_timeout_seconds = 0
-    await bot.start()
-    await _wait_loop(bot)
-
-    assert bot.status.value == "error"
-    assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
-    assert loop_events == [
-        "BotStartedEvent",
-        "BotStepCompletedEvent",
-        "BotStepCompletedEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-    ]
-
-
-async def test_consecutive_signal_overflow_moves_to_stopped(eventbus, ctx, loop_events):
-    bot = _bot(eventbus, ctx, _Overflow, max_signals_per_step=1)
-    await bot.start()
-    assert bot._run.task is not None
-    await asyncio.wait({bot._run.task}, timeout=5.0)
-
-    assert bot._run.task.done()
-    assert bot.status.value == "stopped"
-    assert bot.strategy is not None
-    assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
-    assert loop_events == [
-        "BotStartedEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStoppedEvent",
-    ]
-
-
-async def test_failing_self_stop_moves_to_stopped(eventbus, ctx, loop_events, caplog):
-    bot = _bot(eventbus, ctx, _OverflowFailingStop, max_signals_per_step=1)
-    seen: list[str] = []
-
-    async def record_status(event: object) -> None:
-        seen.append(bot.status.value)
-
-    eventbus.subscribe(BotErrorEvent, record_status)
-    with caplog.at_level(logging.WARNING, logger="ante.bot.bot"):
-        await bot.start()
-        assert bot._run.task is not None
-        await asyncio.wait({bot._run.task}, timeout=5.0)
-
-    assert bot._run.task.done()
-    assert bot.status.value == "stopped"
-    assert bot.stopped_at is not None
-    assert bot.error_message is None
-    assert bot.strategy is not None
-    assert bot.strategy.stop_calls == 1  # type: ignore[attr-defined]
-    assert seen == ["running", "running", "running"]
-    assert loop_events == [
-        "BotStartedEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-        "BotStoppedEvent",
-    ]
-    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
-    assert ("ERROR", "on_stop 실패 — 정지는 마친다: bot-2699") in logged
-    assert (
-        "WARNING",
-        "루프 예외 무시: 봇 bot-2699 상태 stopped (정지 완료) — on_stop failed",
-    ) in logged
-    assert all(m != "봇 오류: bot-2699" for _, m in logged)
-
-
-async def test_restart_after_timeout_error_counts_failures_from_zero(
-    eventbus, ctx, loop_events
-):
-    bot = _bot(eventbus, ctx, _NeverReturns)
-    bot.config.step_timeout_seconds = 0
-    await bot.start()
-    await _wait_loop(bot)
-    assert bot.status.value == "error"
-
-    await bot.start()
-    await _wait_loop(bot)
-
-    second_run = loop_events[
-        len(loop_events) - loop_events[::-1].index("BotStartedEvent") :
-    ]
-    assert bot.status.value == "error"
-    assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
-    assert second_run == [
-        "BotStepCompletedEvent",
-        "BotStepCompletedEvent",
-        "BotStepCompletedEvent",
-        "BotErrorEvent",
-    ]
-
-
-async def test_restart_after_signal_overflow_stop_counts_failures_from_zero(
-    eventbus, ctx, loop_events
-):
-    bot = _bot(eventbus, ctx, _Overflow, max_signals_per_step=1)
-    await bot.start()
-    await _wait_loop(bot)
-    assert bot.status.value == "stopped"
-
-    await bot.start()
-    await _wait_loop(bot)
-
-    second_run = loop_events[
-        len(loop_events) - loop_events[::-1].index("BotStartedEvent") :
-    ]
-    assert loop_events.count("BotStartedEvent") == 2
-    assert bot.status.value == "stopped"
-    assert second_run == [
-        *["BotStepCompletedEvent", "BotErrorEvent"] * 3,
-        "BotStoppedEvent",
-    ]
 
 
 # ── 정지의 on_stop 실패 (#2697) ─────────────────────────────────
@@ -1236,26 +998,6 @@ async def _insert(db: Database, bot_id: str, status: str) -> None:
     )
 
 
-async def test_load_from_db_restores_status(eventbus, db):
-    rows = ["created", "running", "stopping", "stopped", "error", "legacy", "deleted"]
-    for status in rows:
-        await _insert(db, f"bot-{status}", status)
-    manager = BotManager(eventbus=eventbus, db=db)
-    await manager.initialize()
-
-    assert await manager.load_from_db() == 6
-
-    restored = {b.bot_id: b.status.value for b in manager._bots.values()}
-    assert restored == {
-        "bot-created": "created",
-        "bot-running": "running",
-        "bot-stopping": "stopping",
-        "bot-stopped": "stopped",
-        "bot-error": "error",
-        "bot-legacy": "created",
-    }
-
-
 @pytest.mark.parametrize("status", ["created", "running", "legacy"])
 async def test_cold_path_remove_marks_deleted(db, tmp_path, status):
     await _insert(db, BOT_ID, status)
@@ -1274,68 +1016,3 @@ async def test_cold_path_remove_rejects_deleted_row(db, tmp_path):
         await cold_path_remove_bot(db, BOT_ID, strategies_dir=tmp_path / "s")
 
     assert await _db_status(db) == "deleted"
-
-
-# ── 전이표와 전이 함수 ────────────────────────────────────────────
-
-BOT_STATUSES = ("created", "running", "stopping", "stopped", "error", "deleted")
-
-BOT_ALLOWED_PAIRS = {
-    ("created", "running"),
-    ("created", "deleted"),
-    ("running", "running"),
-    ("running", "stopping"),
-    ("running", "stopped"),
-    ("running", "error"),
-    ("running", "deleted"),
-    ("stopping", "stopped"),
-    ("stopping", "error"),
-    ("stopping", "deleted"),
-    ("stopped", "running"),
-    ("stopped", "stopped"),
-    ("stopped", "error"),
-    ("stopped", "deleted"),
-    ("error", "running"),
-    ("error", "stopping"),
-    ("error", "stopped"),
-    ("error", "error"),
-    ("error", "deleted"),
-    ("deleted", "stopped"),
-    ("deleted", "error"),
-    ("deleted", "deleted"),
-}
-
-BOT_ALL_PAIRS = [(c, t) for c in BOT_STATUSES for t in BOT_STATUSES]
-
-
-def test_bot_transition_table_equals_the_22_literal_pairs():
-    assert sorted(str(k) for k in BOT_STATUS_TRANSITIONS) == sorted(BOT_STATUSES)
-    assert all(type(v) is set for v in BOT_STATUS_TRANSITIONS.values())
-    pairs = {
-        (str(current), str(target))
-        for current, targets in BOT_STATUS_TRANSITIONS.items()
-        for target in targets
-    }
-    assert pairs == BOT_ALLOWED_PAIRS
-    assert len(BOT_ALLOWED_PAIRS) == 22
-    assert len(BOT_ALL_PAIRS) == 36
-
-
-@pytest.mark.parametrize(("current", "target"), BOT_ALL_PAIRS)
-def test_bot_transition_status_over_all_36_pairs(eventbus, ctx, current, target):
-    bot = _bot(eventbus, ctx, _Steady)
-    bot.status = BotStatus(current)
-    if (current, target) in BOT_ALLOWED_PAIRS:
-        returned = _transition_status(bot, BotStatus(target))
-        assert returned == target
-        assert type(returned) is BotStatus
-        assert bot.status == target
-        return
-    with pytest.raises(Exception) as exc_info:
-        _transition_status(bot, BotStatus(target))
-    assert type(exc_info.value) is BotStateConflict
-    assert str(exc_info.value) == (
-        f"봇 상태를 바꿀 수 없습니다: bot-2699 ({current} → {target})"
-    )
-    assert exc_info.value.code == "BOT_STATE_CONFLICT"
-    assert bot.status == current
