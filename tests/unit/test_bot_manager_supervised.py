@@ -2331,15 +2331,19 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
         assert bot.status is BotStatus.STOPPED
 
 
+STALL = 0.05
+
+
 class Slow(Idle):
-    """``hang`` 번째까지의 스텝은 시간 초과, 다음 하나는 곧바로 끝나고 그 뒤는 쉰다."""
+    """``hang`` 번째까지의 스텝은 놓지 않는 사건을 기다리며 멈추고, 다음 하나는
+    곧바로 끝나고 그 뒤는 쉰다."""
 
     hang = 3
 
     async def on_step(self, context):
         Calls.steps += 1
         if Calls.steps <= Slow.hang:
-            raise TimeoutError
+            await asyncio.Event().wait()
         if Calls.steps == Slow.hang + 1:
             return []
         return await super().on_step(context)
@@ -2347,10 +2351,14 @@ class Slow(Idle):
 
 @pytest.mark.parametrize("case", ["limit", "below"])
 async def test_consecutive_timeouts_end_the_run(rig: Rig, case: str) -> None:
-    """연속 시간 초과가 한도에 닿으면 실행이 오류로 끝나고, 한도 전이면 셈이 빈다."""
+    """멈춘 스텝이 시간 제한을 넘기면 시간 초과로 세고, 한도에 닿으면 실행이 끝난다.
+
+    설정의 검증을 통과한 뒤 스텝의 시간 제한을 실제 시간 ``STALL`` 초로 바꿔 끼운다.
+    """
     Slow.hang = 3 if case == "limit" else 2
     bot = await rig.create(Slow)
     bot.config.interval_seconds = 0
+    bot.config.step_timeout_seconds = STALL  # type: ignore[assignment]
     try:
         await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
         if case == "limit":
@@ -2359,21 +2367,28 @@ async def test_consecutive_timeouts_end_the_run(rig: Rig, case: str) -> None:
             await until(lambda: Calls.steps >= Slow.hang + 2, 5)
     finally:
         Slow.hang = 3
+    steps = [
+        (e.result, e.message) for e in rig.log if isinstance(e, BotStepCompletedEvent)
+    ]
     kinds = [
         e.result if isinstance(e, BotStepCompletedEvent) else type(e).__name__
         for e in rig.log
         if isinstance(e, BotStepCompletedEvent | BotErrorEvent)
     ]
+    timeouts = [("timeout", f"on_step timeout ({n}/3)") for n in (1, 2, 3)]
     if case == "limit":
         message = "연속 타임아웃 한도 초과 (3/3)"
+        assert steps == timeouts
+        assert kinds == ["timeout", "timeout", "timeout", "BotErrorEvent"]
+        assert bot._run.consecutive_failures == 3
         assert bot.status is BotStatus.ERROR
         assert bot.error_message == message
-        assert kinds == ["timeout"] * 3 + ["BotErrorEvent"]
+        assert rig.sup().state.stage is Stage.RESTART_WAIT
         [error] = rig.of(BotErrorEvent)
         assert (error.bot_id, error.account_id) == (BOT, ACCT)
         assert error.error_message == message
         return
-    assert kinds[:3] == ["timeout", "timeout", "success"]
+    assert steps[:3] == [*timeouts[:2], ("success", "signals=0")]
     assert rig.of(BotErrorEvent) == []
     assert rig.sup().state.stage is Stage.RUNNING
     assert bot._run.consecutive_failures == 0
@@ -2414,10 +2429,12 @@ async def test_late_edit_does_not_restore_after_a_start(
             await asyncio.wait_for(editing, 5)
         assert str(refused.value) == _deadline_note()
         await rig.start()
-        assert len(executor.orphans) == 1
+        [late] = executor.orphans
     finally:
         gate.set()
     await until(lambda: executor.orphans == frozenset(), 5)
+    error = late.exception()
+    assert isinstance(error, RuntimeError) and str(error) == "save failed"
     assert bot.status is BotStatus.RUNNING
     assert bot.config.strategy_id == "s-next"
     assert isinstance(bot.strategy, Swapped)
