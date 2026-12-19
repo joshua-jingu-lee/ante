@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ante.account.models import AccountStatus
 from ante.account.readiness import ALL_FLAGS, is_flag_exempt
 
 if TYPE_CHECKING:
@@ -71,6 +72,19 @@ async def resolve_account_status(
     except Exception:
         return derive_account_status(account_service, None, fetch_failed=True)
     return derive_account_status(account_service, fetched, fetch_failed=False)
+
+
+def account_status_block_reason(status: object) -> str | None:
+    """도출한 status 3-state 를 차단 사유로 바꾼다(새 주문과 정정이 공유).
+
+    verified SUSPENDED 는 ``account_suspended``, ``STATUS_UNAVAILABLE`` 은
+    ``account_status_unavailable``, 그 밖(``None`` 포함)은 ``None`` 이다.
+    """
+    if status == AccountStatus.SUSPENDED:
+        return ACCOUNT_SUSPENDED_REASON
+    if status is STATUS_UNAVAILABLE:
+        return ACCOUNT_STATUS_UNAVAILABLE_REASON
+    return None
 
 
 LIQUIDATION_REASON_PREFIX = "liquidation:"

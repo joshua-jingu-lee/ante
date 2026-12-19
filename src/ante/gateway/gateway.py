@@ -14,7 +14,11 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
     from ante.eventbus.bus import EventBus
-    from ante.eventbus.events import OrderApprovedEvent, OrderSubmittedEvent
+    from ante.eventbus.events import (
+        NotificationEvent,
+        OrderApprovedEvent,
+        OrderSubmittedEvent,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -97,31 +101,50 @@ class APIGateway:
         except Exception:
             return None, True
 
+    async def _modify_status_block(
+        self, account_id: str, *, side: str
+    ) -> tuple[str, NotificationEvent] | None:
+        """정정의 ``broker.modify_order`` 직전 계좌 상태 재확인 — 막으면 사유와 알림."""
+        from ante.account.gate import (
+            account_status_block_reason,
+            build_not_ready_notification,
+            derive_account_status,
+        )
+
+        account, fetch_failed = await self._get_account(account_id)
+        reason = account_status_block_reason(
+            derive_account_status(
+                self._account_service, account, fetch_failed=fetch_failed
+            )
+        )
+        if reason is None:
+            return None
+        return reason, build_not_ready_notification(
+            account_id=account_id, reason=reason, side=side
+        )
+
     async def _readiness_gate(self, account_id: str, *, side: object) -> None:
         """계층3 active-order gate — ``broker.place_order`` **직전** 단일 재확인."""
         from ante.account.gate import (
             ACCOUNT_NOT_READY_REASON,
             ACCOUNT_STATUS_UNAVAILABLE_REASON,
             ACCOUNT_SUSPENDED_REASON,
-            STATUS_UNAVAILABLE,
+            account_status_block_reason,
             active_trading_blocked,
             build_not_ready_notification,
             derive_account_status,
             not_ready_reason,
         )
-        from ante.account.models import AccountStatus, TradingMode
+        from ante.account.models import TradingMode
         from ante.broker.exceptions import APIError
 
         account, fetch_failed = await self._get_account(account_id)
 
-        status = derive_account_status(
-            self._account_service, account, fetch_failed=fetch_failed
+        reason = account_status_block_reason(
+            derive_account_status(
+                self._account_service, account, fetch_failed=fetch_failed
+            )
         )
-        reason: str | None = None
-        if status == AccountStatus.SUSPENDED:
-            reason = ACCOUNT_SUSPENDED_REASON
-        elif status is STATUS_UNAVAILABLE:
-            reason = ACCOUNT_STATUS_UNAVAILABLE_REASON
 
         if reason is None:
             broker_type = getattr(account, "broker_type", "")
@@ -761,16 +784,20 @@ class APIGateway:
                 await _reject("modify_budget_increase_unsupported", symbol=sym, side=sd)
                 return
 
+        status_block: tuple[str, NotificationEvent] | None = None
+        ok = False
         try:
             rate_limiter = self._get_rate_limiter(account_id)
             await rate_limiter.acquire()
             broker = await self._get_broker(account_id)
-            ok = await broker.modify_order(
-                record.broker_order_id,
-                quantity=record.ordered_qty,
-                price=new_price,
-                order_type="limit",
-            )
+            status_block = await self._modify_status_block(account_id, side=sd)
+            if status_block is None:
+                ok = await broker.modify_order(
+                    record.broker_order_id,
+                    quantity=record.ordered_qty,
+                    price=new_price,
+                    order_type="limit",
+                )
         except ModifyOrgnoUnavailableError as e:
             logger.warning("주문 정정 거부(orgno 미상): %s — %s", event.order_id, e)
             await _reject("modify_orgno_unavailable", symbol=sym, side=sd)
@@ -778,6 +805,15 @@ class APIGateway:
         except Exception as e:
             logger.error("주문 정정 실패: %s — %s", event.order_id, e)
             await _reject(str(e), symbol=sym, side=sd)
+            return
+
+        if status_block is not None:
+            status_reason, notification = status_block
+            logger.warning(
+                "주문 정정 거부(계좌 상태): %s — %s", event.order_id, status_reason
+            )
+            await self._eventbus.publish(notification)
+            await _reject(status_reason, symbol=sym, side=sd)
             return
 
         if not ok:
