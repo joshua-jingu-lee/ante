@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -36,7 +35,7 @@ from ante.bot.lifecycle import (
 )
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.main import _treasury_bot_status
+from ante.main import _wire_bot_status_checkers
 from ante.strategy import StrategyContext
 from ante.treasury import Treasury
 from tests.unit.test_bot_entries_supervised import EntryRig
@@ -89,9 +88,7 @@ class StallRig(EntryRig):
 
     def wire(self) -> None:
         super().wire()
-        self.treasury.set_bot_status_checker(
-            partial(_treasury_bot_status, self.manager)
-        )
+        _wire_bot_status_checkers(self.treasuries, self.manager)
         self.approval = SimpleNamespace(
             bot_manager=self.manager,
             treasury_manager=self.treasuries,

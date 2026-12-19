@@ -16,8 +16,9 @@ from ante.approval.params import (
     require_approval_account_id,
 )
 from ante.bot.config import BotConfig, BotStatus
-from ante.bot.exceptions import InvalidBotIdError
+from ante.bot.exceptions import BotNotFoundError, InvalidBotIdError
 from ante.bot.lifecycle import IntentReason
+from ante.bot.manager import require_budget_target
 from ante.core.account_id import InvalidAccountIdError
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
@@ -134,6 +135,12 @@ async def _exec_budget_change(s: ApprovalDeps, params: dict[str, Any]) -> None:
     account_id = _approval_account_id(params, context="approval.budget_change.exec")
     parsed = parse_budget_change(params, check_current=False)
     treasury = _treasury_of(s, account_id)
+    require_budget_target(
+        s.bot_manager,
+        parsed.bot_id,
+        account_id,
+        context="approval.budget_change.exec",
+    )
     await treasury.update_budget(parsed.bot_id, parsed.amount)
 
 
@@ -432,10 +439,31 @@ def _validate_bot_stop(params: dict[str, Any]) -> list[ValidationResult]:
     return [ValidationResult("pass", "", "system:bot_manager")]
 
 
+def _budget_target_failure(
+    s: ApprovalDeps, bot_id: str, account_id: str
+) -> ValidationResult | None:
+    """예산 변경의 봇이 없거나 다른 계좌의 봇이거나 삭제 중이면 fail 결과."""
+    try:
+        deleting = require_budget_target(
+            s.bot_manager, bot_id, account_id, context="approval.budget_change.validate"
+        )
+    except BotNotFoundError:
+        return ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")
+    except InvalidAccountIdError as e:
+        return ValidationResult("fail", str(e), "system:bot_manager")
+    if deleting:
+        return ValidationResult(
+            "fail",
+            "삭제 중인 봇입니다 — 예산을 바꿀 수 없습니다",
+            "system:bot_manager",
+        )
+    return None
+
+
 def _validate_budget_change(
     s: ApprovalDeps, params: dict[str, Any]
 ) -> list[ValidationResult]:
-    """예산 변경 사전 검증: 미할당 잔액 부족은 warn, account_id·Treasury 문제는 fail."""
+    """예산 변경 사전 검증: 잔액 부족은 warn, account_id·Treasury·봇 문제는 fail."""
     from ante.account.errors import InvalidAccountIdError
 
     try:
@@ -458,6 +486,9 @@ def _validate_budget_change(
         parsed = parse_budget_change(params, check_current=True)
     except ValueError as e:
         return [ValidationResult("fail", str(e), "system:treasury")]
+    target = _budget_target_failure(s, parsed.bot_id, account_id)
+    if target is not None:
+        return [target]
     amount = float(parsed.amount)
     current = float(parsed.current if "current" in parsed.model_fields_set else 0)
     amount_diff = amount - current
