@@ -71,6 +71,7 @@ from ante.bot.lifecycle import (
     TimerKind,
     restore,
     step,
+    stop_reason,
 )
 from ante.bot.lifecycle import AccountResumed as Resumed
 from ante.bot.lifecycle import AccountSuspended as Suspended
@@ -78,11 +79,39 @@ from ante.bot.lifecycle import AccountSuspended as Suspended
 IDS = ("a", "b")
 ALL_STEPS: tuple[Step, ...] = (*StopStep, *DeleteStep)
 TALLIES = (Tally(), Tally(failed=1), Tally(lookup_failed=1))
+ENTRY_REASONS = (
+    Reason.COMMAND,
+    Reason.APPROVAL,
+    Reason.TELEGRAM,
+    Reason.RULE_ENGINE,
+)
 SAVED = (
     Saved(Desired.RUN, Reason.COMMAND, never_ran=False),
     Saved(Desired.STOP, Reason.COMMAND, never_ran=True),
     Saved(Desired.DELETE, Reason.COMMAND, never_ran=False),
 )
+BOOT_SAVED = (
+    *SAVED,
+    *(Saved(Desired.RUN, r, never_ran=False) for r in ENTRY_REASONS[1:]),
+    *(
+        Saved(Desired.STOP, r, never_ran=False)
+        for r in (
+            *ENTRY_REASONS,
+            Reason.ACCOUNT_SUSPENDED,
+            Reason.RESTART_EXHAUSTED,
+            Reason.SERVER_RESTART,
+        )
+    ),
+    *(
+        Saved(Desired.DELETE, r, never_ran=never_ran)
+        for r in ENTRY_REASONS
+        for never_ran in (False, True)
+        if (r, never_ran) != (Reason.COMMAND, False)
+    ),
+)
+"""전수 탐색의 출발점: ``SAVED`` 와, 거기서 탐색과 기동이 낸 저장의 값(#3718).
+
+닫혀 있다 — 이 출발점들에서 낸 저장의 값은 모두 이 안에 있다(전수 탐색이 본다)."""
 NULLARY: tuple[Event, ...] = (
     RestartDue(),
     RestartCountReset(),
@@ -120,6 +149,29 @@ EXPECTED_DELETE_PLAN = (
     DeleteStep.DETACH,
     DeleteStep.SAVE,
 )
+
+
+def expected_boot(live: Lifecycle) -> tuple[Stage, BotStatus, Reason | None]:
+    """기동의 표(#3718): 살아 있는 상태에서 다시 뜬 뒤의 (단계, 표시, 멈춘 사유).
+
+    삭제면 삭제 중이고 사유 없음, 돈 적이 없으면 생성됨이고 사유 없음, 실행이면
+    정지됨과 서버 재시작, 정지면 정지됨과 살아 있는 사유. 모델의 복원을 쓰지 않는다.
+    """
+    shown = BotStatus.CREATED if live.never_ran else BotStatus.STOPPED
+    if live.desired is Desired.DELETE:
+        return Stage.DELETING, shown, None
+    if live.never_ran:
+        return Stage.IDLE, shown, None
+    if live.desired is Desired.RUN:
+        return Stage.IDLE, shown, Reason.SERVER_RESTART
+    return Stage.IDLE, shown, live.reason
+
+
+def booted(saved: Saved) -> tuple[tuple[Stage, BotStatus, Reason | None], bool]:
+    """저장의 값을 복원한 (단계, 표시, 멈춘 사유)와 실행을 시작하는 효과가 있는가."""
+    state, effects = restore(saved)
+    started = any(isinstance(f, StartRun) for f in effects)
+    return (state.stage, state.shown, stop_reason(state)), started
 
 
 def fresh_ids(state: Lifecycle) -> list[str | None]:
@@ -728,12 +780,13 @@ def explore(
     depth: int | None = None,
     on_step: Callable[[Lifecycle, Event, Lifecycle, tuple[Effect, ...]], None]
     | None = None,
+    starts: tuple[Saved, ...] = BOOT_SAVED,
 ) -> Exploration:
-    """``restore`` 의 세 결과에서 너비 우선으로 모든 (상태, 사건)을 돈다."""
+    """``restore`` 의 출발점(``starts``)에서 너비 우선으로 모든 (상태, 사건)을 돈다."""
     out = Exploration(policy)
     norm: Callable[[Lifecycle], Lifecycle] = normalize if normalized else (lambda s: s)
     queue: deque[tuple[Lifecycle, int]] = deque()
-    for saved in SAVED:
+    for saved in starts:
         start, _ = restore(saved)
         start = norm(start)
         if start not in out.parents:
