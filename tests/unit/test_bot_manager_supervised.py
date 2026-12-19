@@ -2265,3 +2265,57 @@ async def test_held_on_data_signals_are_dropped_after_the_gate_closes(
         if r.name == "ante.bot.bot" and r.getMessage().startswith("주문 요청 버림")
     ]
     assert len(dropped) == 1 and "시그널 2건" in dropped[0]
+
+
+@pytest.mark.parametrize("order", ["telegram-then-start", "start-then-telegram"])
+async def test_overlap_with_telegram_stop_sets_the_stop_alert(
+    rig: Rig, order: str
+) -> None:
+    """겹침의 표 4행과 8행: 바라는 상태를 바꾼 요청의 사유로 「봇 중지」를 낸다."""
+    bot = await rig.create(Swallow)
+    await rig.start()
+    telegram_first = order == "telegram-then-start"
+    first = asyncio.ensure_future(
+        rig.manager.stop_bot(BOT, suppress_notification=telegram_first)
+    )
+    tasks = [first]
+    try:
+        await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1, 5)
+        starting = asyncio.ensure_future(rig.manager.start_bot(BOT))
+        tasks.append(starting)
+        await until(lambda: len(rig.sup().state.waiters) == 2, 5)
+        stops = [first]
+        if not telegram_first:
+            second = asyncio.ensure_future(
+                rig.manager.stop_bot(BOT, suppress_notification=True)
+            )
+            tasks.append(second)
+            stops.append(second)
+            await until(starting.done, 5)
+        assert not first.done()
+        rig.clock.fire(RUN_TIMEOUT)
+        cleanups = await asyncio.wait_for(asyncio.gather(*stops), 5)
+        if telegram_first:
+            await asyncio.wait_for(starting, 5)
+        else:
+            with pytest.raises(BotStateConflict):
+                await starting
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert len(rig.of(BotStoppedEvent)) == 1
+    cleanup = cleanups[0]
+    assert cleanup is not None
+    if telegram_first:
+        [note] = rig.notes(STOPPED_TITLE)
+        lines = [f"봇 `{BOT}` 중지 완료", *cleanup.summary_lines()]
+        assert note.message == "\n".join(lines)
+        assert bot.status is BotStatus.RUNNING
+    else:
+        assert cleanups[1] == cleanup
+        assert rig.sup().state.reason is Reason.TELEGRAM
+        assert rig.notes(STOPPED_TITLE) == []
+        assert bot.status is BotStatus.STOPPED

@@ -1150,3 +1150,131 @@ def test_stop_reason_after_the_restore_of_a_running_bot(
     state, _ = restore(Saved(Desired.RUN, Reason.COMMAND, never_ran=never_ran))
     assert state.reason is Reason.SERVER_RESTART
     assert lifecycle.stop_reason(state) is expected
+
+
+# ── #3682: 정지 중에 겹친 요청과 「봇 중지」 알림의 사유(겹침의 표 열두 행) ──
+
+TG, APR, RULE = IntentReason.TELEGRAM, IntentReason.APPROVAL, IntentReason.RULE_ENGINE
+type _Act = tuple[str, IntentReason | None]
+type _Row = tuple[tuple[_Act, ...], _Act, Reason, list[tuple[str, str]]]
+
+
+def _act(bot: Bot, act: _Act, rid: str) -> tuple[Effect, ...]:
+    kind, reason = act
+    if kind == "account":
+        return bot.send(AccountSuspended())
+    if kind == "shutdown":
+        return bot.send(Shutdown())
+    assert reason is not None
+    return bot.intent(Desired(kind), rid, reason)
+
+
+def _stop(reason: IntentReason) -> _Act:
+    return ("stop", reason)
+
+
+def _run(reason: IntentReason = CMD) -> _Act:
+    return ("run", reason)
+
+
+DEL: _Act = ("delete", CMD)
+ACC: _Act = ("account", None)
+SHUT: _Act = ("shutdown", None)
+
+_OVERLAP_ROWS: dict[str, _Row] = {
+    "1-telegram-then-command": ((_stop(TG),), _stop(CMD), Reason.TELEGRAM, []),
+    "1-command-then-telegram": ((_stop(CMD),), _stop(TG), Reason.COMMAND, []),
+    "2-telegram-then-delete": ((_stop(TG),), DEL, Reason.COMMAND, []),
+    "2-rule-then-delete": ((_stop(RULE),), DEL, Reason.COMMAND, []),
+    "3-account-then-delete": ((ACC,), DEL, Reason.COMMAND, []),
+    "4-telegram-then-start": ((_stop(TG),), _run(CMD), Reason.COMMAND, []),
+    "4-telegram-then-resume": ((_stop(TG),), _run(APR), Reason.APPROVAL, []),
+    "5-account-then-start": (
+        (ACC,),
+        _run(CMD),
+        Reason.ACCOUNT_SUSPENDED,
+        [("x", ACCOUNT_SUSPENDED)],
+    ),
+    "5-shutdown-then-start": (
+        (SHUT,),
+        _run(CMD),
+        Reason.SHUTDOWN,
+        [("x", SERVICE_UNAVAILABLE)],
+    ),
+    "6-telegram-then-account": ((_stop(TG),), ACC, Reason.TELEGRAM, []),
+    "7-telegram-then-shutdown": ((_stop(TG),), SHUT, Reason.TELEGRAM, []),
+    "7-waiting-start-then-shutdown": (
+        (_stop(TG), _run(APR)),
+        SHUT,
+        Reason.APPROVAL,
+        [("r", SERVICE_UNAVAILABLE)],
+    ),
+    "8-waiting-start-then-telegram": (
+        (_stop(CMD), _run(CMD)),
+        _stop(TG),
+        Reason.TELEGRAM,
+        [("r", BOT_STATE_CONFLICT)],
+    ),
+    "8-waiting-resume-then-rule": (
+        (_stop(TG), _run(APR)),
+        _stop(RULE),
+        Reason.RULE_ENGINE,
+        [("r", BOT_STATE_CONFLICT)],
+    ),
+    "9-waiting-resume-then-delete": (
+        (_stop(TG), _run(APR)),
+        DEL,
+        Reason.COMMAND,
+        [("r", BOT_NOT_FOUND)],
+    ),
+    "10-waiting-start-then-account": (
+        (_stop(TG), _run(CMD)),
+        ACC,
+        Reason.ACCOUNT_SUSPENDED,
+        [("r", ACCOUNT_SUSPENDED)],
+    ),
+    "11-shutdown-then-telegram": ((SHUT,), _stop(TG), Reason.TELEGRAM, []),
+    "11-shutdown-then-delete": ((SHUT,), DEL, Reason.COMMAND, []),
+    "11-shutdown-then-account": ((SHUT,), ACC, Reason.ACCOUNT_SUSPENDED, []),
+    "12-delete-then-start": ((DEL,), _run(TG), Reason.COMMAND, [("x", BOT_NOT_FOUND)]),
+    "12-delete-then-stop": ((DEL,), _stop(TG), Reason.COMMAND, [("x", BOT_NOT_FOUND)]),
+    "12-delete-then-account": ((DEL,), ACC, Reason.COMMAND, []),
+    "12-delete-then-shutdown": ((DEL,), SHUT, Reason.COMMAND, []),
+    "12-delete-then-delete": ((DEL,), DEL, Reason.COMMAND, []),
+}
+
+
+def _stop_notes(log: list[Effect]) -> list[Effect]:
+    return [f for f in log if isinstance(f, Notify) and f.kind is NotifyKind.STOPPED]
+
+
+@pytest.mark.parametrize("row", list(_OVERLAP_ROWS))
+def test_overlap_during_stop_sets_the_stop_notification_reason(row: str) -> None:
+    """알림의 사유는 바라는 상태를 바꾼 요청의 것, 남은 단계는 처음 정지의 것이다."""
+    first, later, expected, rejected = _OVERLAP_ROWS[row]
+    bot = running()
+    for index, act in enumerate(first):
+        _act(bot, act, "sr"[index])
+    assert bot.state.stage is Stage.STOPPING
+    planned = (bot.state.step, *bot.state.remaining)
+    log = [*_act(bot, later, "x"), *bot.finish()]
+
+    assert _stop_notes(log) == [Notify(NotifyKind.STOPPED, expected)]
+    entered = [
+        f.step for f in log if isinstance(f, SetTimer) and isinstance(f.step, StopStep)
+    ]
+    assert (planned[0], *entered) == planned
+    assert [(r.request_id, r.code) for r in replies(log) if not r.ok] == rejected
+
+
+def test_sequential_telegram_stop_suppresses_only_its_own_stop() -> None:
+    """텔레그램 정지가 끝난 뒤 시작하고 명령으로 정지하면 그 정지의 사유로 알린다."""
+    bot = running()
+    bot.intent(Desired.STOP, "s1", TG)
+    first = bot.finish()
+    bot.intent(Desired.RUN, "r")
+    bot.intent(Desired.STOP, "s2", CMD)
+    second = bot.finish()
+
+    assert _stop_notes(first) == [Notify(NotifyKind.STOPPED, Reason.TELEGRAM)]
+    assert _stop_notes(second) == [Notify(NotifyKind.STOPPED, Reason.COMMAND)]
