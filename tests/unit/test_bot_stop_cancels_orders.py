@@ -2149,3 +2149,77 @@ async def test_telegram_stop_reply_splits_order_and_step_failures(
 
     assert "\n\n" + "\n".join(_split_lines(orders, steps)) in reply
     assert _notes(rig) == []
+
+
+SKIPPED_LINE = (
+    "취소하지 않고 남긴 열린 주문: 1건 (다른 정리가 취소 중이거나 실행·삭제 중인 봇)"
+)
+
+
+def _skip_every_cancel(rig: Rig) -> None:
+    """봇의 실행기가 모든 열린 주문을 다른 정리가 취소 중인 것으로 건너뛰게 한다."""
+    import dataclasses
+
+    async def skipping(record: Any, wait: bool, stale: Any) -> str:
+        return "skipped"
+
+    executor = rig.manager._executors[BOT]
+    executor._ports = dataclasses.replace(executor._ports, cancel_order=skipping)
+
+
+@pytest.mark.parametrize("steps", [0, 1])
+async def test_stop_alert_body_with_a_skipped_order_counts_no_step_failure(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, steps: int
+) -> None:
+    """#3713: 건너뛴 주문은 단계의 실패로 세지 않고, 단계의 줄은 건너뜀의 줄 앞이다."""
+    await _split_running(rig, monkeypatch, 0, steps)
+    _skip_every_cancel(rig)
+
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), WAIT)
+
+    assert cleanup is not None
+    assert (cleanup.skipped, cleanup.steps_failed, cleanup.failed) == (1, steps, steps)
+    step_line = ["정리 단계 실패: 1건"] if steps else []
+    assert _notes(rig) == [
+        "\n".join(
+            [
+                HEADER,
+                "미체결 주문 취소: 0건 (실패 0건)",
+                *step_line,
+                SKIPPED_LINE,
+                "스탑 주문 만료: 0건",
+            ]
+        )
+    ]
+
+
+async def test_stop_alert_body_puts_the_step_line_before_the_lookup_line(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3713: 단계의 줄은 열린 주문 조회 실패의 줄보다 앞이다."""
+    await _split_running(rig, monkeypatch, 0, 1)
+
+    async def broken_lookup(account_id: str) -> list[Any]:
+        raise RuntimeError("lookup boom")
+
+    monkeypatch.setattr(rig.tracker, "get_open_orders", broken_lookup)
+
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), WAIT)
+
+    assert cleanup is not None
+    assert (cleanup.lookup_failed, cleanup.steps_failed, cleanup.failed) == (
+        True,
+        1,
+        1,
+    )
+    assert _notes(rig) == [
+        "\n".join(
+            [
+                HEADER,
+                "미체결 주문 취소: 0건 (실패 0건)",
+                "정리 단계 실패: 1건",
+                "열린 주문 조회 실패 — 직접 확인 필요",
+                "스탑 주문 만료: 0건",
+            ]
+        )
+    ]
