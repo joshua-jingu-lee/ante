@@ -49,6 +49,7 @@ from ante.bot.lifecycle import (
 from ante.bot.run import BotRun
 from ante.eventbus import EventBus
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
+from tests.unit._bot_supervisor_fakes import stop_all_waiting, wait_closing
 from tests.unit.test_bot_manager_supervised import (
     Clock,
     FakeDataProvider,
@@ -244,22 +245,9 @@ class SupervisedMachine(RuleBasedStateMachine):
         for made in Ctl.made:
             made.released = True
             made.wake.set()
-        closing = asyncio.ensure_future(self.manager.stop_all())
-        for _ in range(60):
-            for _ in range(25):
-                await asyncio.sleep(0)
-            if closing.done():
-                break
-            self.clock.fire_all()
-        assert closing.done()
-        await closing
-        for _ in range(60):
-            for _ in range(25):
-                await asyncio.sleep(0)
-            if all(t.done() for t in self.commands):
-                break
-            self.clock.fire_all()
-        assert all(t.done() for t in self.commands)
+        await stop_all_waiting(self.manager, self.clock)
+        answers = asyncio.gather(*self.commands, return_exceptions=True)
+        await wait_closing(answers, self.clock)
         for task in self.commands:
             error = task.exception()
             assert error is None or isinstance(error, BotError), error
