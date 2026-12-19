@@ -1,13 +1,18 @@
 """Bot 모듈 단위 테스트."""
 
 import asyncio
+import contextlib
+import json
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import polars as pl
 import pytest
 
+from ante.account.models import Account, AccountStatus
+from ante.account.service import AccountService
 from ante.bot import Bot, BotConfig, BotError, BotManager, BotStatus
 from ante.bot.lifecycle import Reason
 from ante.core import Database
@@ -37,6 +42,8 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
+from tests.unit.test_bot_restore import _ContextFactory, _register
 
 # ── Fake 구현체 ──────────────────────────────────
 
@@ -135,6 +142,111 @@ def simple_config():
         interval_seconds=10,  # 테스트용: 최소 유효 간격
         account_id="acc-test",
     )
+
+
+class NewPath:
+    """새 길의 관리자(멈춘 가짜 sleep, 실제 DB와 계좌 서비스) 위에서 봇을 돌린다."""
+
+    def __init__(self, manager: BotManager, clock: ParkedClock) -> None:
+        self.manager = manager
+        self.clock = clock
+
+    async def create(
+        self, config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext
+    ) -> Bot:
+        return await self.manager.create_bot(config, strategy_cls, ctx)
+
+    async def run(
+        self, config: BotConfig, strategy_cls: type[Strategy], ctx: StrategyContext
+    ) -> Bot:
+        bot = await self.create(config, strategy_cls, ctx)
+        await asyncio.wait_for(self.manager.start_bot(config.bot_id), 5)
+        return bot
+
+    async def stop(self, bot_id: str = "bot1") -> None:
+        await asyncio.wait_for(self.manager.stop_bot(bot_id), 5)
+
+
+NEW_PATH_ACCOUNTS = ("acc-test", "my-account", "acct-1")
+
+
+@contextlib.asynccontextmanager
+async def open_new_path(eventbus: EventBus, tmp_path: Any) -> AsyncIterator[NewPath]:
+    """KRX 계좌 셋을 둔 새 길의 관리자. 정리는 봇이 닫히기를 기한 안에 기다린다."""
+    db = Database(str(tmp_path / "new_path.db"))
+    await db.connect()
+    clock = ParkedClock()
+    manager: BotManager | None = None
+    try:
+        accounts = AccountService(db=db, eventbus=eventbus)
+        await accounts.initialize()
+        for account_id in NEW_PATH_ACCOUNTS:
+            await accounts.create(
+                Account(
+                    account_id=account_id,
+                    name=account_id,
+                    exchange="KRX",
+                    currency="KRW",
+                    broker_type="test",
+                    status=AccountStatus.ACTIVE,
+                    credentials={"app_key": "test", "app_secret": "test"},
+                )
+            )
+        manager = BotManager(
+            eventbus=eventbus, db=db, account_service=accounts, sleep=clock.sleep
+        )
+        await manager.initialize()
+        yield NewPath(manager, clock)
+    finally:
+        try:
+            if manager is not None:
+                await stop_all_waiting(manager, clock)
+        finally:
+            await asyncio.wait_for(db.close(), 5.0)
+
+
+@pytest.fixture
+async def new_path(eventbus, tmp_path) -> AsyncIterator[NewPath]:
+    async with open_new_path(eventbus, tmp_path) as made:
+        yield made
+
+
+async def _until_true(predicate: Any, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간 ``seconds`` 를 넘으면 실패."""
+
+    async def poll() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), timeout=seconds)
+
+
+def _filled(bot_id: str, strategy_id: str, dedup_key: str | None = None) -> Any:
+    extra = {} if dedup_key is None else {"fill_dedup_key": dedup_key}
+    return OrderFilledEvent(
+        order_id="ord1",
+        broker_order_id="bk1",
+        bot_id=bot_id,
+        strategy_id=strategy_id,
+        symbol="005930",
+        side="buy",
+        quantity=10.0,
+        price=50000.0,
+        order_type="market",
+        account_id="acc-test",
+        **extra,
+    )
+
+
+async def _reboot(eventbus: EventBus, db: Database) -> tuple[BotManager, int]:
+    """같은 DB 위에 새 관리자를 세우고 ``restore_bots`` 까지 돈다(데몬 재기동)."""
+    manager = BotManager(
+        eventbus=eventbus,
+        db=db,
+        context_factory=_ContextFactory(),  # type: ignore[arg-type]
+    )
+    await manager.initialize()
+    return manager, await manager.restore_bots()
 
 
 # ── BotConfig / BotStatus ────────────────────────
@@ -267,42 +379,28 @@ class TestBotConfig:
 
 
 class TestBot:
-    async def test_start_publishes_event(self, eventbus, ctx, simple_config):
+    async def test_start_publishes_event(self, new_path, eventbus, ctx, simple_config):
         """봇 시작 시 BotStartedEvent 발행."""
         received = []
         eventbus.subscribe(BotStartedEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=SimpleStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        bot = await new_path.run(simple_config, SimpleStrategy, ctx)
         assert bot.status == BotStatus.RUNNING
         assert len(received) == 1
         assert received[0].bot_id == "bot1"
 
-        await bot.stop()
-
-    async def test_stop_publishes_event(self, eventbus, ctx, simple_config):
+    async def test_stop_publishes_event(self, new_path, eventbus, ctx, simple_config):
         """봇 중지 시 BotStoppedEvent 발행."""
         received = []
         eventbus.subscribe(BotStoppedEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=SimpleStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
-        await bot.stop()
+        bot = await new_path.run(simple_config, SimpleStrategy, ctx)
+        await new_path.stop()
 
         assert bot.status == BotStatus.STOPPED
         assert len(received) == 1
 
-    async def test_signal_to_order_event(self, eventbus, ctx):
+    async def test_signal_to_order_event(self, new_path, eventbus, ctx):
         """전략 Signal → OrderRequestEvent 변환."""
         config = BotConfig(
             bot_id="bot1",
@@ -313,16 +411,9 @@ class TestBot:
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=BuyStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
-        # 루프가 한 번 실행될 시간을 줌
-        await asyncio.sleep(0.05)
-        await bot.stop()
+        await new_path.run(config, BuyStrategy, ctx)
+        await _until_true(lambda: received)
+        await new_path.stop()
 
         assert len(received) >= 1
         assert received[0].symbol == "005930"
@@ -330,7 +421,7 @@ class TestBot:
         assert received[0].quantity == 10.0
         assert received[0].bot_id == "bot1"
 
-    async def test_on_order_filled(self, eventbus, ctx, simple_config):
+    async def test_on_order_filled(self, new_path, eventbus, ctx):
         """체결 통보 → 전략 on_fill() 호출 → 후속 Signal 발행."""
         config = BotConfig(
             bot_id="bot1",
@@ -341,70 +432,31 @@ class TestBot:
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=FillReactStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(config, FillReactStrategy, ctx)
 
         # 체결 이벤트 전달
-        await bot.on_order_filled(
-            OrderFilledEvent(
-                order_id="ord1",
-                broker_order_id="bk1",
-                bot_id="bot1",
-                strategy_id="fill_react_v1.0.0",
-                symbol="005930",
-                side="buy",
-                quantity=10.0,
-                price=50000.0,
-                order_type="market",
-                account_id="acc-test",
-            )
-        )
+        await eventbus.publish(_filled("bot1", "fill_react_v1.0.0"))
 
         assert len(received) == 1
         assert received[0].side == "sell"
         assert received[0].reason == "stop loss after fill"
 
-        await bot.stop()
-
     async def test_on_order_filled_ignores_other_bot(
-        self, eventbus, ctx, simple_config
+        self, new_path, eventbus, ctx, simple_config
     ):
         """다른 봇의 체결 이벤트는 무시."""
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=FillReactStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, FillReactStrategy, ctx)
 
-        await bot.on_order_filled(
-            OrderFilledEvent(
-                order_id="ord1",
-                broker_order_id="bk1",
-                bot_id="other_bot",
-                strategy_id="s1",
-                symbol="005930",
-                side="buy",
-                quantity=10.0,
-                price=50000.0,
-                order_type="market",
-                account_id="acc-test",
-            )
-        )
+        await eventbus.publish(_filled("other_bot", "s1"))
 
         assert len(received) == 0
-        await bot.stop()
 
-    async def test_on_order_filled_bounded_dedup_nonempty_key(self, eventbus, ctx):
+    async def test_on_order_filled_bounded_dedup_nonempty_key(
+        self, new_path, eventbus, ctx
+    ):
         """#1957: 같은 비빈키 fill 재전달 → follow-up 1회만 발행."""
         config = BotConfig(
             bot_id="bot1",
@@ -415,35 +467,16 @@ class TestBot:
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=FillReactStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(config, FillReactStrategy, ctx)
 
-        event = OrderFilledEvent(
-            order_id="ord1",
-            broker_order_id="bk1",
-            bot_id="bot1",
-            strategy_id="fill_react_v1.0.0",
-            symbol="005930",
-            side="buy",
-            quantity=10.0,
-            price=50000.0,
-            order_type="market",
-            account_id="acc-test",
-            fill_dedup_key="ord1:10.0",
-        )
-        await bot.on_order_filled(event)
-        await bot.on_order_filled(event)
+        event = _filled("bot1", "fill_react_v1.0.0", dedup_key="ord1:10.0")
+        await eventbus.publish(event)
+        await eventbus.publish(event)
 
         # 재전달은 억제 — follow-up 1회만.
         assert len(received) == 1
-        await bot.stop()
 
-    async def test_on_order_filled_empty_key_not_deduped(self, eventbus, ctx):
+    async def test_on_order_filled_empty_key_not_deduped(self, new_path, eventbus, ctx):
         """#1957: 빈키 fill 재전달 → follow-up 2회 (dedup 비대상)."""
         config = BotConfig(
             bot_id="bot1",
@@ -454,34 +487,17 @@ class TestBot:
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=FillReactStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(config, FillReactStrategy, ctx)
 
-        event = OrderFilledEvent(
-            order_id="ord1",
-            broker_order_id="bk1",
-            bot_id="bot1",
-            strategy_id="fill_react_v1.0.0",
-            symbol="005930",
-            side="buy",
-            quantity=10.0,
-            price=50000.0,
-            order_type="market",
-            account_id="acc-test",
-            fill_dedup_key="",
-        )
-        await bot.on_order_filled(event)
-        await bot.on_order_filled(event)
+        event = _filled("bot1", "fill_react_v1.0.0", dedup_key="")
+        await eventbus.publish(event)
+        await eventbus.publish(event)
 
         assert len(received) == 2
-        await bot.stop()
 
-    async def test_on_order_filled_passes_dedup_key_to_strategy(self, eventbus, ctx):
+    async def test_on_order_filled_passes_dedup_key_to_strategy(
+        self, new_path, eventbus, ctx
+    ):
         """#1957: strategy.on_fill dict 에 fill_dedup_key 가 전달된다."""
         captured_fills: list[dict] = []
 
@@ -501,35 +517,16 @@ class TestBot:
             interval_seconds=999,
             account_id="acc-test",
         )
-        bot = Bot(
-            config=config,
-            strategy_cls=CaptureStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(config, CaptureStrategy, ctx)
 
-        await bot.on_order_filled(
-            OrderFilledEvent(
-                order_id="ord1",
-                broker_order_id="bk1",
-                bot_id="bot1",
-                strategy_id="cap_v1.0.0",
-                symbol="005930",
-                side="buy",
-                quantity=10.0,
-                price=50000.0,
-                order_type="market",
-                account_id="acc-test",
-                fill_dedup_key="ord1:10.0",
-            )
-        )
+        await eventbus.publish(_filled("bot1", "cap_v1.0.0", dedup_key="ord1:10.0"))
 
         assert len(captured_fills) == 1
         assert captured_fills[0]["fill_dedup_key"] == "ord1:10.0"
-        await bot.stop()
 
-    async def test_on_order_update_rejected(self, eventbus, ctx, simple_config):
+    async def test_on_order_update_rejected(
+        self, new_path, eventbus, ctx, simple_config
+    ):
         """주문 거부 통보 → 전략 on_order_update() 호출."""
         updates = []
 
@@ -542,15 +539,9 @@ class TestBot:
             async def on_order_update(self, update):
                 updates.append(update)
 
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=TrackStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, TrackStrategy, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             OrderRejectedEvent(
                 order_id="ord1",
                 bot_id="bot1",
@@ -568,10 +559,8 @@ class TestBot:
         assert updates[0]["status"] == "rejected"
         assert updates[0]["reason"] == "insufficient funds"
 
-        await bot.stop()
-
     async def test_on_order_update_cancel_failed_forwards_symbol_side(
-        self, eventbus, ctx, simple_config
+        self, new_path, eventbus, ctx, simple_config
     ):
         """#2044: cancel_failed 통보가 event.symbol/side 를 전략에 forward.
 
@@ -590,15 +579,9 @@ class TestBot:
             async def on_order_update(self, update):
                 updates.append(update)
 
-        bot = Bot(
-            config=simple_config,
-            strategy_cls=TrackStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(simple_config, TrackStrategy, ctx)
 
-        await bot.on_order_update(
+        await eventbus.publish(
             OrderCancelFailedEvent(
                 order_id="ord1",
                 bot_id="bot1",
@@ -616,9 +599,7 @@ class TestBot:
         assert updates[0]["side"] == "buy"
         assert updates[0]["reason"] == "브로커가 취소 실패(False)를 반환함"
 
-        await bot.stop()
-
-    async def test_drain_actions_cancel(self, eventbus, ctx, simple_config):
+    async def test_drain_actions_cancel(self, new_path, eventbus, ctx):
         """전략이 cancel_order() → OrderCancelEvent 발행."""
 
         class CancelStrategy(Strategy):
@@ -631,20 +612,15 @@ class TestBot:
         received = []
         eventbus.subscribe(OrderCancelEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=BotConfig(
-                bot_id="bot1",
-                strategy_id="c_v1.0.0",
-                interval_seconds=10,
-                account_id="acc-test",
-            ),
-            strategy_cls=CancelStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
+        config = BotConfig(
+            bot_id="bot1",
+            strategy_id="c_v1.0.0",
+            interval_seconds=10,
+            account_id="acc-test",
         )
-        await bot.start()
-        await asyncio.sleep(0.05)
-        await bot.stop()
+        await new_path.run(config, CancelStrategy, ctx)
+        await _until_true(lambda: received)
+        await new_path.stop()
 
         assert len(received) >= 1
         assert received[0].order_id == "ord1"
@@ -917,78 +893,55 @@ class TestBotSignalLock:
         await asyncio.wait_for(task, timeout=5.0)
         assert len(_LockProbeStrategy.data_calls) == 1
 
-    async def test_run_loop_step_waits_for_injected_lock(
-        self, eventbus, ctx, monkeypatch
-    ):
+    async def test_step_waits_for_injected_lock(self, new_path, ctx):
         """on_step 은 signal_lock 안에서만 호출된다(lock 보유 중엔 시작하지 않는다)."""
         _LockProbeStrategy.reset()
-
-        async def fake_sleep(delay):
-            if delay == 10:
-                bot.status = BotStatus.STOPPED
-            await _real_sleep(0)
-
-        monkeypatch.setattr("ante.bot.bot.asyncio.sleep", fake_sleep)
-        shared = asyncio.Lock()
-        bot = Bot(
-            config=_lock_probe_config(),
-            strategy_cls=_LockProbeStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-            signal_lock=shared,
-        )
-        bot.strategy = _LockProbeStrategy(ctx=ctx)
-        bot.status = BotStatus.RUNNING
+        bot = await new_path.create(_lock_probe_config(), _LockProbeStrategy, ctx)
+        shared = bot._signal_lock
+        assert shared is new_path.manager._get_signal_lock("bot1")
 
         await shared.acquire()
-        loop_task = asyncio.create_task(bot._run_loop())
-        await _spin()
-        assert _LockProbeStrategy.steps == []
-
-        shared.release()
-        await asyncio.wait_for(loop_task, timeout=5.0)
+        try:
+            await asyncio.wait_for(new_path.manager.start_bot("bot1"), 5)
+            await _until_true(lambda: shared._waiters)
+            assert _LockProbeStrategy.steps == []
+        finally:
+            shared.release()
+        assert _LockProbeStrategy.stepped is not None
+        await asyncio.wait_for(_LockProbeStrategy.stepped.wait(), timeout=5.0)
         assert len(_LockProbeStrategy.steps) == 1
 
-    async def test_interval_sleep_does_not_hold_lock(self, eventbus, ctx, monkeypatch):
+    async def test_interval_sleep_does_not_hold_lock(
+        self, new_path, eventbus, ctx, monkeypatch
+    ):
         """step 사이 interval 대기 중에는 lock 을 놓아 외부 시그널이 처리된다."""
         _LockProbeStrategy.reset()
         sleeping = asyncio.Event()
         wake = asyncio.Event()
         intervals: list[float] = []
+        held: list[bool] = []
+        lock = new_path.manager._get_signal_lock("bot1")
 
         async def fake_sleep(delay):
             if delay == 10:
                 intervals.append(delay)
+                held.append(lock.locked())
                 sleeping.set()
                 await wake.wait()
                 return
             await _real_sleep(delay)
 
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", fake_sleep)
-        bot = Bot(
-            config=_lock_probe_config(),
-            strategy_cls=_LockProbeStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        bot.strategy = _LockProbeStrategy(ctx=ctx)
-        bot.status = BotStatus.RUNNING
-
-        loop_task = asyncio.create_task(bot._run_loop())
+        await new_path.run(_lock_probe_config(), _LockProbeStrategy, ctx)
         await asyncio.wait_for(sleeping.wait(), timeout=5.0)
         assert len(_LockProbeStrategy.steps) == 1
         assert intervals == [10]
+        assert held == [False]
+        assert not lock.locked()
 
-        signal_task = asyncio.create_task(bot.on_external_signal(_external_signal()))
-        await _spin()
-        try:
-            assert len(_LockProbeStrategy.data_calls) == 1
-            assert signal_task.done()
-        finally:
-            bot.status = BotStatus.STOPPED
-            wake.set()
-            await asyncio.wait_for(loop_task, timeout=5.0)
-            await asyncio.wait_for(signal_task, timeout=5.0)
+        await asyncio.wait_for(eventbus.publish(_external_signal()), timeout=5.0)
+        assert len(_LockProbeStrategy.data_calls) == 1
+        assert len(_LockProbeStrategy.steps) == 1
 
 
 # ── BotManager ───────────────────────────────────
@@ -1310,7 +1263,7 @@ class TestBotManager:
         assert row is not None
         assert row["account_id"] == "domestic"
 
-    async def test_order_request_has_account(self, eventbus, ctx):
+    async def test_order_request_has_account(self, new_path, eventbus, ctx):
         """OrderRequestEvent에 account_id 포함."""
         config = BotConfig(
             bot_id="bot1",
@@ -1321,45 +1274,40 @@ class TestBotManager:
         received = []
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=BuyStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-            exchange="KRX",
-        )
-        await bot.start()
-        await asyncio.sleep(0.05)
-        await bot.stop()
+        await new_path.run(config, BuyStrategy, ctx)
+        await _until_true(lambda: received)
+        await new_path.stop()
 
         assert len(received) >= 1
         assert received[0].account_id == "my-account"
         assert received[0].exchange == "KRX"
 
-    async def test_load_bot_from_db_with_account(self, manager, eventbus, ctx, db):
+    async def test_load_bot_from_db_with_account(
+        self, manager, eventbus, ctx, db, tmp_path
+    ):
         """DB 복원 시 account_id 유지."""
-        config = BotConfig(bot_id="bot1", strategy_id="s1", account_id="domestic")
+        strategy_id, _ = await _register(db, tmp_path, "s1")
+        config = BotConfig(
+            bot_id="bot1", strategy_id=strategy_id, account_id="domestic"
+        )
         await manager.create_bot(config, SimpleStrategy, ctx)
 
-        # 새 매니저로 DB에서 로드
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        # 새 매니저로 DB에서 복원(재기동)
+        manager2, count = await _reboot(eventbus, db)
         assert count == 1
 
         bot = manager2.get_bot("bot1")
         assert bot is not None
         assert bot.config.account_id == "domestic"
 
-    async def test_load_bot_migration_old_format(self, manager, eventbus, db):
+    async def test_load_bot_migration_old_format(self, manager, eventbus, db, tmp_path):
         """기존 bot_type/exchange 포함 config_json → account_id 마이그레이션."""
-        import json
-
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         # 기존 형식으로 직접 DB에 삽입
         old_config = json.dumps(
             {
                 "bot_id": "old-bot",
-                "strategy_id": "s1",
+                "strategy_id": strategy_id,
                 "bot_type": "legacy",
                 "exchange": "KRX",
                 "interval_seconds": 60,
@@ -1369,13 +1317,11 @@ class TestBotManager:
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("old-bot", "old", "s1", "test", old_config, "created"),
+            ("old-bot", "old", strategy_id, "test", old_config, "created"),
         )
 
-        # 새 매니저로 로드 — bot_type/exchange 무시, account_id 사용
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        # 새 매니저로 복원 — bot_type/exchange 무시, account_id 사용
+        manager2, count = await _reboot(eventbus, db)
         assert count >= 1
 
         bot = manager2.get_bot("old-bot")
@@ -1386,53 +1332,56 @@ class TestBotManager:
         assert not hasattr(bot.config, "exchange")
 
     async def test_bot_manager_load_bots_account_scoped_invalid_skip(
-        self, manager, eventbus, ctx, db, caplog
+        self, manager, eventbus, ctx, db, caplog, tmp_path
     ):
         """Refs #1241 SPLIT-2: legacy invalid account_id row 는 skip + warning.
 
         SPLIT-1 패턴: ``BotConfig.__post_init__`` 가
-        ``InvalidAccountIdError`` 를 raise 해도 read 경로는 실패하지 않고,
+        ``InvalidAccountIdError`` 를 raise 해도 복원은 실패하지 않고,
         해당 row 만 건너뛴다. 형식 위반 / ``"default"`` / ``""`` row 가
-        전체 ``load_from_db`` 를 깨뜨리지 않도록 보장한다.
+        전체 ``restore_bots`` 를 깨뜨리지 않도록 보장한다.
         """
-        import json
-        import logging
-
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         # 정상 row 1건 + invalid row 2건 직접 삽입
         valid_config = json.dumps({"interval_seconds": 60})
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("good-bot", "good", "s1", "domestic", valid_config, "created"),
+            ("good-bot", "good", strategy_id, "domestic", valid_config, "created"),
         )
         # invalid: 빈 문자열
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("blank-bot", "blank", "s1", "", valid_config, "created"),
+            ("blank-bot", "blank", strategy_id, "", valid_config, "created"),
         )
         # invalid: ``"default"``
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("legacy-default-bot", "legacy", "s1", "default", valid_config, "created"),
+            (
+                "legacy-default-bot",
+                "legacy",
+                strategy_id,
+                "default",
+                valid_config,
+                "created",
+            ),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
-        # invalid 2건은 skip, valid 1건만 로드된다
+        # invalid 2건은 skip, valid 1건만 복원된다
         assert count == 1
         assert manager2.get_bot("good-bot") is not None
         assert manager2.get_bot("blank-bot") is None
         assert manager2.get_bot("legacy-default-bot") is None
         # warning log 가 invalid row 마다 남아있어야 한다 (legacy migration 가시화)
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
+        warn_messages = [r.getMessage() for r in caplog.records if r.levelno >= 30]
         assert any("blank-bot" in m for m in warn_messages)
         assert any("legacy-default-bot" in m for m in warn_messages)
 
@@ -1449,7 +1398,7 @@ class TestBotManager:
         assert info["account_id"] == "acc-test"
         assert "bot_type" not in info
 
-    async def test_bot_started_event_has_account_id(self, eventbus, ctx):
+    async def test_bot_started_event_has_account_id(self, new_path, eventbus, ctx):
         """봇 시작 시 BotStartedEvent에 account_id 포함."""
         config = BotConfig(
             bot_id="bot1",
@@ -1460,18 +1409,11 @@ class TestBotManager:
         received = []
         eventbus.subscribe(BotStartedEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=SimpleStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
+        await new_path.run(config, SimpleStrategy, ctx)
         assert len(received) == 1
         assert received[0].account_id == "my-account"
-        await bot.stop()
 
-    async def test_bot_stopped_event_has_account_id(self, eventbus, ctx):
+    async def test_bot_stopped_event_has_account_id(self, new_path, eventbus, ctx):
         """봇 중지 시 BotStoppedEvent에 account_id 포함."""
         config = BotConfig(
             bot_id="bot1",
@@ -1482,18 +1424,12 @@ class TestBotManager:
         received = []
         eventbus.subscribe(BotStoppedEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=SimpleStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
-        await bot.stop()
+        await new_path.run(config, SimpleStrategy, ctx)
+        await new_path.stop()
         assert len(received) == 1
         assert received[0].account_id == "my-account"
 
-    async def test_cancel_event_has_account_id(self, eventbus, ctx):
+    async def test_cancel_event_has_account_id(self, new_path, eventbus, ctx):
         """OrderCancelEvent에 account_id 포함."""
 
         class CancelStrategy(Strategy):
@@ -1512,15 +1448,9 @@ class TestBotManager:
         received = []
         eventbus.subscribe(OrderCancelEvent, lambda e: received.append(e))
 
-        bot = Bot(
-            config=config,
-            strategy_cls=CancelStrategy,
-            ctx=ctx,
-            eventbus=eventbus,
-        )
-        await bot.start()
-        await asyncio.sleep(0.05)
-        await bot.stop()
+        await new_path.run(config, CancelStrategy, ctx)
+        await _until_true(lambda: received)
+        await new_path.stop()
 
         assert len(received) >= 1
         assert received[0].account_id == "acct-1"

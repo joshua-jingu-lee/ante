@@ -572,34 +572,12 @@ def _with_priority(bus: _RecordingBus) -> set[Hashable]:
     return set(bus.calls)
 
 
-def _main_bot_manager_supervised() -> object:
-    """``main.py`` 의 관리자 생성 호출(정확히 하나)이 넘기는 ``supervised`` 의 값."""
-    tree = ast.parse((_SRC / "main.py").read_text(encoding="utf-8"))
-    calls = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-        and (
-            (isinstance(n.func, ast.Name) and n.func.id == "BotManager")
-            or (isinstance(n.func, ast.Attribute) and n.func.attr == "BotManager")
-        )
-    ]
-    assert len(calls) == 1, f"main.py 의 BotManager 생성 호출이 {len(calls)}개다"
-    keywords = calls[0].keywords
-    assert all(k.arg is not None for k in keywords), "main.py 가 **인자를 넘긴다"
-    given = [k.value for k in keywords if k.arg == "supervised"]
-    if given:
-        return ast.literal_eval(given[0])
-    return inspect.signature(BotManager.__init__).parameters["supervised"].default
-
-
 def _bot_bus() -> tuple[_RecordingBus, Bot]:
-    """운영의 값으로 만든 관리자의 구독과 생성자를 건너뛴 봇 하나의 구독."""
+    """운영의 관리자(인자 없이 만든 새 길)의 구독과 생성자를 건너뛴 봇 하나의 구독."""
     bus = _RecordingBus()
     manager = BotManager(
         eventbus=bus,  # type: ignore[arg-type]
         db=MagicMock(),
-        supervised=_main_bot_manager_supervised(),  # type: ignore[arg-type]
     )
     manager._subscribe_events()
     bot = object.__new__(Bot)
