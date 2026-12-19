@@ -111,12 +111,13 @@ class Bot:
         logger.info("봇 시작: %s", self.bot_id)
 
     def begin_run(self, number: int) -> BotRun:
-        """새 실행을 두고 전략을 새로 만들어 ``on_start`` 를 부르고 루프를 띄운다.
+        """전략을 새로 만들어 ``on_start`` 를 부르고 감독되는 루프의 실행을 띄운다.
 
         상태를 쓰지 않고 이벤트를 내지 않는다. 검사와 버리기와 생성자와
-        ``on_start`` 가운데 무엇이 실패해도 새 실행에 끝을 적고 예외를 올린다.
+        ``on_start`` 가운데 무엇이 실패하면 쥐고 있던 실행이 열려 있을 때 그
+        실행에 끝을 적고 예외를 올린다(쥔 실행은 바꾸지 않는다).
         """
-        run = self._run = BotRun(number)
+        held = self._run
         started = False
         try:
             if self._bound_strategy_id != self.config.strategy_id:
@@ -131,8 +132,9 @@ class Bot:
             self.strategy.on_start()
             started = True
         finally:
-            if not started:
-                run.end = RunEnd.EXCEPTION
+            if not started and not held.orders_closed:
+                held.end = RunEnd.EXCEPTION
+        run = self._run = BotRun(number)
         self.started_at = clock.now(UTC)
         run.begin(self._supervised_loop(run), name=f"bot_{self.bot_id}")
         return run
