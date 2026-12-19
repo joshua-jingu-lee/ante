@@ -100,7 +100,7 @@
 | `failed` | 주문 발행 실패 (네트워크/시스템 오류) | `OrderFailedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 | `cancel_failed` | 취소 실패 | `OrderCancelFailedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 | `modified` | 정정 완료 (v1=price-only, broker 위임 성공, #2391) | `OrderModifyExecutedEvent` | `order_id`, `status`, `symbol`, `side`, `quantity`(원주문 수량 유지), `reason` |
-| `modify_rejected` | 정정 거부 (룰 거부 / 룰 예외 / v1 fail-closed 사유) | `OrderModifyRejectedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
+| `modify_rejected` | 정정 거부 (룰 거부 / 룰 예외 / 계좌 상태 / v1 fail-closed 사유) | `OrderModifyRejectedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 
 ##### 스탑 주문 상태값 (#1336)
 
