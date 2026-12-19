@@ -24,6 +24,7 @@ from ante.bot.lifecycle import (
     Outcome,
     Policy,
     SetTimer,
+    Stage,
     Step,
     StepEffect,
     Tally,
@@ -35,6 +36,7 @@ from ante.bot.manager import BotManager
 from ante.bot.supervisor import BotSupervisor
 
 FAIL_CODE = "FAKE_FAIL_CLOSED"
+_STEPPING = (Stage.STOPPING, Stage.DELETING)
 
 
 @dataclass
@@ -396,6 +398,36 @@ async def wait_closing(
         raise clock.unknown[0]
     for _ in range(3):
         await asyncio.sleep(0)
+
+
+async def wait_steps_ended(
+    manager: BotManager, clock: ParkedClock, seconds: float = 5.0
+) -> None:
+    """감독자마다 진행 중의 정지나 삭제의 단계가 끝나기를 「그 밖」만 깨우며 기다린다.
+
+    전체 정지는 정지 중이 아닌 감독자를 곧바로 닫고, 닫기는 진행 중의 단계를 버린다.
+    붙든 관문을 놓은 틀이 닫기 전에 그 단계가 끝나기를 기다릴 때 쓴다.
+    """
+
+    def busy() -> list[tuple[str, str]]:
+        return [
+            (bot_id, sup.state.stage.value)
+            for bot_id, sup in manager._supervisors.items()
+            if sup._step is not None or sup.state.stage in _STEPPING
+        ]
+
+    async def drive() -> None:
+        while busy():
+            clock.wake_others()
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(drive(), seconds)
+    except TimeoutError:
+        raise AssertionError(
+            f"{seconds}초 안에 단계가 끝나지 않았다: {busy()} — 남은 잠: "
+            f"{clock.describe()}"
+        ) from None
 
 
 async def stop_all_waiting(

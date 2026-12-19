@@ -119,11 +119,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         made.bus.subscribe(OrderModifyEvent, made._record)
         yield made
     finally:
-        try:
-            await made.shut()
-            await made.stops.stop()
-        finally:
-            await asyncio.wait_for(db.close(), 5.0)
+        await made.close()
 
 
 def _pending(rig: Rig) -> list[str]:

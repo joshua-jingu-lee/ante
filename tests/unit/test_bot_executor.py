@@ -436,23 +436,26 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     db = Database(str(tmp_path / "exec.db"))
     await db.connect()
     made = Rig(db, tmp_path)
-    await made.setup()
-    yield made
-    for strategy in Swallow.made:
-        strategy.release.set()
-    if made.cancel_gate is not None:
-        made.cancel_gate.set()
-    for gate in made.gated.gates:
-        gate.set()
-    if hasattr(made, "sup"):
-        await made.sup.close()
-        closing = asyncio.ensure_future(made.executor.close(0.0))
-        await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)
-        if not closing.done():
-            made.exec_clock.fire(0.0)
-        await closing
-        await turn()
-    await asyncio.wait_for(db.close(), 5.0)
+    try:
+        await made.setup()
+        yield made
+        for strategy in Swallow.made:
+            strategy.release.set()
+        if made.cancel_gate is not None:
+            made.cancel_gate.set()
+        for gate in made.gated.gates:
+            gate.set()
+        if hasattr(made, "sup"):
+            await until(lambda: made.sup._step is None, 5.0)
+            await made.sup.close()
+            closing = asyncio.ensure_future(made.executor.close(0.0))
+            await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)
+            if not closing.done():
+                made.exec_clock.fire(0.0)
+            await closing
+            await turn()
+    finally:
+        await asyncio.wait_for(db.close(), 5.0)
 
 
 async def test_start_run_begins_the_loop_and_announces(rig: Rig) -> None:
@@ -556,6 +559,7 @@ async def test_open_order_lookup_failure_counts(rig: Rig) -> None:
     assert reply is not None and reply.tally == Tally(lookup_failed=1)
 
 
+@pytest.mark.deadline_fact("step", "기한이 지난 단계를 버리는 것을 시험한다")
 async def test_d2_abandoned_step_is_kept_not_cancelled(rig: Rig) -> None:
     rig.build()
     await rig.running()
@@ -581,6 +585,7 @@ async def test_d2_abandoned_step_is_kept_not_cancelled(rig: Rig) -> None:
     assert reply is not None and reply.tally == Tally(incomplete=1)
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_d2_late_save_of_an_old_entry_is_ignored(rig: Rig) -> None:
     rig.build()
     first, second = asyncio.Event(), asyncio.Event()
@@ -764,6 +769,9 @@ async def test_d1_fail_closed_answers_before_the_cleanup_ends(rig: Rig) -> None:
     assert len(rig.notes("봇 감독자 결함 — 닫힌 채 멈춤")) == 1
 
 
+@pytest.mark.deadline_fact(
+    "cap", "취소를 삼킨 태스크가 실행기 닫기의 상한에 닿는 것을 시험한다"
+)
 async def test_d6_close_within_ten_seconds_of_the_outer_thirty_even_if_cancel_is_swallowed(  # noqa: E501
     rig: Rig,
 ) -> None:
@@ -803,6 +811,7 @@ async def test_account_suspended_leaves_expired_stops_to_the_account(
     assert [e.reason for e in rig.of(StopOrderExpiredEvent)] == ["account_suspended"]
 
 
+@pytest.mark.deadline_fact("step", "스탑 주문 만료가 기한을 넘기는 것을 시험한다")
 async def test_account_suspended_expiry_past_its_deadline_is_kept(rig: Rig) -> None:
     rig.build()
     await rig.running()
@@ -1262,6 +1271,7 @@ async def _abandon_cancel_step(rig: Rig) -> asyncio.Event:
     return gate
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
     rig: Rig,
 ) -> None:
@@ -1278,6 +1288,7 @@ async def test_late_abandoned_cancel_cancels_nothing_after_the_next_run_starts(
     assert rig.sup.state.stage is Stage.RUNNING
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_abandoned_cancel_stops_before_the_next_order_of_the_list(
     rig: Rig,
 ) -> None:

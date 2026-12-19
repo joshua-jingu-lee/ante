@@ -150,18 +150,12 @@ async def rig(tmp_path: Path) -> AsyncIterator[EntryRig]:
     db = Database(str(tmp_path / "entries.db"))
     await db.connect()
     made = EntryRig(db, tmp_path)
-    await made.setup()
-    made.wire()
     try:
+        await made.setup()
+        made.wire()
         yield made
     finally:
-        try:
-            await made.shut()
-        finally:
-            try:
-                await made.stops.stop()
-            finally:
-                await asyncio.wait_for(db.close(), 5.0)
+        await made.close()
 
 
 async def _stopping(rig: EntryRig) -> asyncio.Task[dict[str, Any]]:
@@ -397,6 +391,9 @@ async def test_ipc_remove_returns_the_cleanup(rig: EntryRig) -> None:
     assert reply["result"]["cleanup"] == {**ZERO, "cancelled": 1}
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_ipc_start_after_a_stalled_delete_is_not_found(rig: EntryRig) -> None:
     gate, deleting = await _held_delete(rig)
     executor = rig.manager._executors[BOT]
@@ -451,6 +448,9 @@ async def test_ipc_update_in_restart_wait_is_a_state_conflict(rig: EntryRig) -> 
     assert rig.manager.get_bot(BOT).config.name != "새 이름"  # type: ignore[union-attr]
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 편집이 기한을 넘겨 실행기에 넘겨지는 것을 시험한다"
+)
 async def test_ipc_update_past_the_edit_deadline_is_a_state_conflict(
     rig: EntryRig,
 ) -> None:

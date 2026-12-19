@@ -1600,6 +1600,7 @@ async def test_delete_proceeds_after_the_stop_run_deadline(rig: Rig) -> None:
     assert rig.broker.calls == ["bk-ord-1"]
 
 
+@pytest.mark.deadline_fact("step", "기한을 넘겨 버린 단계가 늦게 끝나는 것을 시험한다")
 async def test_late_stop_cancel_overlapping_the_sweep_runs_to_the_end(rig: Rig) -> None:
     """기한을 넘겨 남은 정지의 취소는 끝까지 돌고, 계좌 정리는 그 주문을 건너뛴다."""
     bot = await _running(rig, step_timeout_seconds=120)
@@ -1904,6 +1905,8 @@ async def test_other_bot_stopped_inside_suppressed_stop_still_notifies(
         "다른 봇의 멈춤",
         lambda: other.status,
     )
+    if path == "delete_bot":
+        await _until(lambda: OTHER not in rig.manager._bots, "다른 봇의 삭제의 끝")
     await asyncio.wait_for(_sup(rig).join(), WAIT)
 
     assert nested == [path]
