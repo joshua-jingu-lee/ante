@@ -4,6 +4,9 @@
 산다)과 실제 ``BotManager``(스냅샷 포함)로, 전략 id를 바꾸는 세 경로
 (``assign_strategy``·``change_strategy``·``update_bot``) 뒤 다음 주기의 주문이
 어느 전략의 것인지, 준비·저장이 실패하면 봇이 하나도 바뀌지 않는지 본다.
+
+공용 관리자는 새 길(감독자)과 멈춘 가짜 sleep이다. 행 삭제나 청산 삭제가 시험의
+대상인 칸만 옛 길의 관리자(``old_manager``)를 받는다.
 """
 
 from __future__ import annotations
@@ -28,7 +31,12 @@ from ante.bot.exceptions import (
 from ante.bot.signal_key import SignalKeyManager
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import BotStartedEvent, BotStoppedEvent, OrderRequestEvent
+from ante.eventbus.events import (
+    BotStartedEvent,
+    BotStoppedEvent,
+    NotificationEvent,
+    OrderRequestEvent,
+)
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -173,8 +181,73 @@ def snapshot_root(tmp_path):
     return tmp_path / "strategies"
 
 
+class _Clock:
+    """멈춰 있는 가짜 sleep: 잠든 쪽을 초의 값으로 센다. 깨우지 않는다."""
+
+    def __init__(self) -> None:
+        self.sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (seconds, future)
+        self.sleepers.append(entry)
+        try:
+            await future
+        finally:
+            self.sleepers.remove(entry)
+
+    def live(self, seconds: float) -> int:
+        return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
+
+
+async def _until(condition, what: str, seconds: float = 5.0) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 기한(초)을 넘기면 기다린 것을 적는다."""
+
+    async def spin() -> None:
+        while not condition():
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(spin(), seconds)
+    except TimeoutError:
+        pytest.fail(f"{seconds:g}초 안에 오지 않음: {what}")
+
+
 @pytest.fixture
-async def manager(eventbus, db, account_service, signal_keys, snapshot_root):
+def clock():
+    return _Clock()
+
+
+@pytest.fixture
+async def manager(eventbus, db, account_service, signal_keys, snapshot_root, clock):
+    m = BotManager(
+        eventbus=eventbus,
+        db=db,
+        account_service=account_service,
+        snapshot=StrategySnapshot(snapshot_root),
+        signal_key_manager=signal_keys,
+        sleep=clock.sleep,
+    )
+    await m.initialize()
+    yield m
+    try:
+        await asyncio.wait_for(m.stop_all(), timeout=5.0)
+    except TimeoutError:
+        pass
+
+
+@pytest.fixture
+async def held(manager):
+    """테스트가 붙든 사건들. 단언이 실패해도 관리자의 정리 전에 모두 놓는다."""
+    events: list[asyncio.Event] = []
+    yield events
+    for event in events:
+        event.set()
+
+
+@pytest.fixture
+async def old_manager(eventbus, db, account_service, signal_keys, snapshot_root):
+    """청산 삭제와 행 삭제가 시험의 대상인 칸만 쓰는 옛 길의 관리자."""
     m = BotManager(
         eventbus=eventbus,
         db=db,
@@ -244,11 +317,7 @@ async def _create(manager, ctx, db, strategy_id: str):
 
 
 async def _next_order(orders: list, count: int) -> OrderRequestEvent:
-    async def _wait() -> None:
-        while len(orders) <= count:
-            await asyncio.sleep(0.01)
-
-    await asyncio.wait_for(_wait(), timeout=5.0)
+    await _until(lambda: len(orders) > count, f"주문 요청 {count + 1}번째")
     return orders[count]
 
 
@@ -561,34 +630,6 @@ class TestFailureAfterStopRollsBack:
         assert (await _next_order(orders, 1)).symbol == "AAA"
 
 
-class TestAssignWhenOldOnStopFails:
-    """옛 전략의 on_stop 이 실패하면 배정은 중단되고 봇은 정지한다 (#2697)."""
-
-    async def test_assign_stops_bot_and_raises(
-        self, manager, ctx, db, orders, strategies, tmp_path
-    ):
-        _, b = strategies
-        failing_source = _probe_source("ProbeF", "strat_f", "AAA").replace(
-            "        type(self).stops += 1\n",
-            "        type(self).stops += 1\n"
-            '        raise RuntimeError("on_stop failed")\n',
-        )
-        f = await _register(db, tmp_path, failing_source, "f")
-        bot = await _running_on_a(manager, ctx, db, orders, f)
-        old = bot.strategy
-
-        with pytest.raises(RuntimeError) as exc:
-            await manager.assign_strategy("bot1", b)
-
-        assert type(exc.value) is RuntimeError
-        assert str(exc.value) == "on_stop failed"
-        assert type(old).stops == 1
-        assert bot.status == BotStatus.STOPPED
-        _assert_bound(bot, f, "strat_f")
-        assert bot.strategy is old
-        assert await _db_strategy_ids(db) == (f, f)
-
-
 def _assert_bound(bot, strategy_id: str, name: str) -> None:
     assert bot.config.strategy_id == strategy_id
     assert bot._bound_strategy_id == strategy_id
@@ -596,88 +637,106 @@ def _assert_bound(bot, strategy_id: str, name: str) -> None:
 
 
 class TestRollbackRacingStart:
-    """되돌리는 사이에 봇이 시작되면 되돌리지 않고 원래 오류를 올린다."""
+    """저장 안에서 부른 시작은 편집 뒤에 줄 서, 되돌린 옛 전략으로 돈다."""
 
-    async def test_assign_save_failure_while_started(
-        self, manager, ctx, db, orders, strategies, monkeypatch
+    @pytest.mark.parametrize("kind", ["assign", "update", "budget"])
+    async def test_start_asked_inside_runs_after_the_rollback(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, kind
     ):
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
+        if kind != "assign":
+            await manager.stop_bot("bot1")
+        started = _started_events(eventbus)
+        asked: list[str] = []
 
-        async def _start_then_fail(config):
-            await manager.start_bot("bot1")
-            raise RuntimeError("db down")
-
-        monkeypatch.setattr(manager, "_save_bot_config", _start_then_fail)
-        with pytest.raises(RuntimeError, match="db down"):
-            await manager.assign_strategy("bot1", b)
-        monkeypatch.undo()
-
-        assert bot.status == BotStatus.RUNNING
-        _assert_bound(bot, b, "strat_b")
-        assert await _db_strategy_ids(db) == (a, a)
-
-    async def test_update_save_failure_while_started(
-        self, manager, ctx, db, orders, strategies, monkeypatch
-    ):
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        await manager.stop_bot("bot1")
-
-        async def _start_then_fail(config):
-            await manager.start_bot("bot1")
-            raise RuntimeError("db down")
-
-        monkeypatch.setattr(manager, "_save_bot_config", _start_then_fail)
-        with pytest.raises(RuntimeError, match="db down"):
-            await manager.update_bot("bot1", strategy_id=b)
-        monkeypatch.undo()
-
-        assert bot.status == BotStatus.RUNNING
-        _assert_bound(bot, b, "strat_b")
-        assert await _db_strategy_ids(db) == (a, a)
-
-    async def test_update_budget_failure_while_started(
-        self, manager, ctx, db, orders, strategies
-    ):
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        await manager.stop_bot("bot1")
+        async def _start_then_fail(bot_id):
+            await manager.start_bot(bot_id)
+            asked.append(bot_id)
+            raise RuntimeError("down")
 
         class _StartingTreasury:
             def get(self, account_id):
                 return self
 
             async def update_budget(self, bot_id, amount):
-                await manager.start_bot(bot_id)
-                raise RuntimeError("treasury down")
+                await _start_then_fail(bot_id)
 
-        manager._treasury_manager = _StartingTreasury()
-        with pytest.raises(RuntimeError, match="treasury down"):
-            await manager.update_bot("bot1", strategy_id=b, budget=1000)
+        async def _save(config):
+            await _start_then_fail(config.bot_id)
 
-        assert bot.status == BotStatus.RUNNING
-        _assert_bound(bot, b, "strat_b")
-        assert await _db_strategy_ids(db) == (b, b)
+        if kind == "budget":
+            monkeypatch.setattr(manager, "_treasury_manager", _StartingTreasury())
+        else:
+            monkeypatch.setattr(manager, "_save_bot_config", _save)
+        with pytest.raises(RuntimeError, match="down"):
+            if kind == "assign":
+                await manager.assign_strategy("bot1", b)
+            elif kind == "update":
+                await manager.update_bot("bot1", strategy_id=b)
+            else:
+                await manager.update_bot("bot1", strategy_id=b, budget=1000)
+        monkeypatch.undo()
+        await _until(lambda: bot.status == BotStatus.RUNNING, "편집 뒤에 줄 선 시작")
+
+        assert asked == ["bot1"]
+        assert len(started) == 1
+        _assert_bound(bot, a, "strat_a")
+        assert await _db_strategy_ids(db) == (a, a)
+        assert (await _next_order(orders, 1)).symbol == "AAA"
+
+
+_HOLD_SOURCE = """
+import asyncio
+
+from ante.strategy import Strategy, StrategyMeta
+
+
+class ProbeH(Strategy):
+    meta = StrategyMeta(name="strat_h", version="1.0.0", description="hold")
+    release = asyncio.Event()
+    swallowed = 0
+
+    async def on_step(self, context):
+        try:
+            await asyncio.get_running_loop().create_future()
+        except asyncio.CancelledError:
+            type(self).swallowed += 1
+            await type(self).release.wait()
+        return []
+"""
 
 
 class TestStoppingRefusesSwitch:
+    """정지 중(실행 끝냄이 정지의 취소를 삼킨 실행을 기다림)인 봇의 교체는 거부된다."""
+
     @pytest.mark.parametrize("path", ["assign_strategy", "change_strategy"])
     async def test_stopping_bot_refuses_switch(
-        self, manager, ctx, db, orders, strategies, path
+        self, manager, held, ctx, db, tmp_path, strategies, path
     ):
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        await manager.stop_bot("bot1")
-        bot.status = BotStatus.STOPPING
+        _, b = strategies
+        h = await _register(db, tmp_path, _HOLD_SOURCE, "h")
+        bot = await _create(manager, ctx, db, h)
+        probe = bot._strategy_cls
+        held.append(probe.release)
+        await manager.start_bot("bot1")
+        stopping = asyncio.create_task(manager.stop_bot("bot1"))
+        try:
+            await _until(
+                lambda: probe.swallowed == 1 and bot.status == BotStatus.STOPPING,
+                "정지의 취소를 삼킨 실행과 정지 중",
+            )
+            with pytest.raises(BotStateConflict):
+                await asyncio.wait_for(getattr(manager, path)("bot1", b), 5.0)
+        finally:
+            probe.release.set()
+            await asyncio.wait_for(stopping, 5.0)
 
-        with pytest.raises(BotStateConflict):
-            await getattr(manager, path)("bot1", b)
-
-        assert bot.config.strategy_id == a
-        assert bot._bound_strategy_id == a
-        assert type(bot.strategy).meta.name == "strat_a"
-        assert await _db_strategy_ids(db) == (a, a)
+        assert bot.status == BotStatus.STOPPED
+        assert bot.config.strategy_id == h
+        assert bot._bound_strategy_id == h
+        assert bot._strategy_cls.meta.name == "strat_h"
+        assert await _db_strategy_ids(db) == (h, h)
 
 
 async def _db_row(db):
@@ -690,13 +749,66 @@ def _started_events(eventbus) -> list[BotStartedEvent]:
     return seen
 
 
+CLEANUP = "봇 정리 미완 — 직접 확인 필요"
+STALLED_LINE = "삭제가 멈춤 — 다시 삭제하세요"
+
+
+def _notifications(eventbus) -> list[NotificationEvent]:
+    seen: list[NotificationEvent] = []
+    eventbus.subscribe(NotificationEvent, seen.append)
+    return seen
+
+
+def _hold_delete_save(db, monkeypatch, held) -> tuple[asyncio.Event, asyncio.Event]:
+    """삭제의 저장(행을 deleted로 쓰기)을 관문에 붙잡는다. (닿음, 관문)."""
+    entered, gate = asyncio.Event(), asyncio.Event()
+    held.append(gate)
+    original = db.execute
+
+    async def _execute(sql, params=()):
+        text = " ".join(sql.split()).upper()
+        if text.startswith("UPDATE BOTS SET STATUS") and "deleted" in params:
+            entered.set()
+            await gate.wait()
+        return await original(sql, params)
+
+    monkeypatch.setattr(db, "execute", _execute)
+    return entered, gate
+
+
 class TestSwitchRacingDelete:
     """교체·배정·수정이 기다리는 사이에 삭제가 끼면 삭제된 봇에 쓰지 않는다 (#2698)."""
 
-    @pytest.mark.parametrize("hard", [False, True])
     async def test_assign_does_not_restart_bot_deleted_during_save(
-        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, hard
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch
     ):
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        started = _started_events(eventbus)
+        original_save = manager._save_bot_config
+        saved: list[str] = []
+
+        async def _save_then_delete(config):
+            await original_save(config)
+            saved.append(config.strategy_id)
+            await manager.delete_bot("bot1")
+
+        generation = bot._run.number
+        monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
+        await asyncio.gather(manager.assign_strategy("bot1", b), return_exceptions=True)
+        await _until(lambda: bot.status == BotStatus.DELETED, "편집 뒤에 줄 선 삭제")
+
+        assert saved == [b]
+        assert started == []
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
+        assert manager.get_bot("bot1") is None
+        assert (await _db_row(db))["status"] == "deleted"
+
+    async def test_assign_does_not_restart_bot_hard_deleted_during_save(
+        self, old_manager, ctx, db, orders, eventbus, strategies, monkeypatch
+    ):
+        manager = old_manager
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
         started = _started_events(eventbus)
@@ -704,7 +816,7 @@ class TestSwitchRacingDelete:
 
         async def _save_then_delete(config):
             await original_save(config)
-            await manager.delete_bot("bot1", hard=hard)
+            await manager.delete_bot("bot1", hard=True)
 
         generation = bot._run.number
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
@@ -716,16 +828,13 @@ class TestSwitchRacingDelete:
         assert started == []
         assert bot._run.number == generation
         assert bot._run.task is None or bot._run.task.done()
-        row = await _db_row(db)
-        if hard:
-            assert row is None
-        else:
-            assert row["status"] == "deleted"
+        assert await _db_row(db) is None
 
     @pytest.mark.parametrize("path", ["assign_strategy", "change_strategy"])
     async def test_switch_does_not_recreate_row_hard_deleted_during_prepare(
-        self, manager, ctx, db, orders, strategies, monkeypatch, path
+        self, old_manager, ctx, db, orders, strategies, monkeypatch, path
     ):
+        manager = old_manager
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
         if path == "change_strategy":
@@ -747,8 +856,9 @@ class TestSwitchRacingDelete:
         assert bot.status == BotStatus.DELETED
 
     async def test_update_strategy_does_not_recreate_row_hard_deleted_during_prepare(
-        self, manager, ctx, db, orders, strategies, monkeypatch
+        self, old_manager, ctx, db, orders, strategies, monkeypatch
     ):
+        manager = old_manager
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
         await manager.stop_bot("bot1")
@@ -767,47 +877,10 @@ class TestSwitchRacingDelete:
         assert await _db_row(db) is None
         assert bot._bound_strategy_id == a
 
-    async def test_assign_does_not_start_bot_while_delete_is_in_progress(
-        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, signal_keys
-    ):
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-        started = _started_events(eventbus)
-        entered = asyncio.Event()
-        gate = asyncio.Event()
-        original_revoke = signal_keys.revoke
-
-        async def _paused_revoke(bot_id):
-            entered.set()
-            await gate.wait()
-            return await original_revoke(bot_id)
-
-        monkeypatch.setattr(signal_keys, "revoke", _paused_revoke)
-        original_save = manager._save_bot_config
-        deleting: list[asyncio.Task[None]] = []
-
-        async def _save_then_start_delete(config):
-            await original_save(config)
-            deleting.append(asyncio.create_task(manager.delete_bot("bot1")))
-            await entered.wait()
-
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_start_delete)
-        try:
-            with pytest.raises(Exception) as exc_info:
-                await manager.assign_strategy("bot1", b)
-        finally:
-            gate.set()
-            await asyncio.wait_for(deleting[0], timeout=5.0)
-
-        assert type(exc_info.value) is BotNotFoundError
-        assert started == []
-        assert bot.status == BotStatus.DELETED
-        assert bot._run.task is None or bot._run.task.done()
-        assert manager.get_bot("bot1") is None
-
     async def test_bot_recreated_after_delete_accepts_switch_and_update(
-        self, manager, ctx, db, orders, strategies
+        self, old_manager, ctx, db, orders, strategies
     ):
+        manager = old_manager
         a, b = strategies
         await _running_on_a(manager, ctx, db, orders, a)
         await manager.delete_bot("bot1", hard=True)
@@ -821,35 +894,64 @@ class TestSwitchRacingDelete:
         assert recreated.config.interval_seconds == 60
         assert await _db_strategy_ids(db) == (b, b)
 
-    async def test_bot_left_by_failed_delete_accepts_switch_update_and_delete(
-        self, manager, ctx, db, orders, strategies, monkeypatch, signal_keys
-    ):
-        a, b = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
 
-        async def _fail_revoke(bot_id):
-            raise RuntimeError("revoke down")
-
-        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
-        with pytest.raises(RuntimeError, match="revoke down"):
-            await manager.delete_bot("bot1")
-        monkeypatch.undo()
-        assert manager.get_bot("bot1") is bot
-
-        await manager.assign_strategy("bot1", b)
-        await manager.update_bot("bot1", interval_seconds=60)
-        await manager.delete_bot("bot1")
-
-        assert bot._bound_strategy_id == b
-        assert bot.config.interval_seconds == 60
-        assert bot.status == BotStatus.DELETED
-        assert manager.get_bot("bot1") is None
+_FAIL_SOURCE = _probe_source("ProbeF", "strat_f", "FFF").replace(
+    '        return [Signal(symbol="FFF", side="buy", quantity=1)]',
+    '        raise RuntimeError("boom")',
+)
 
 
 class TestStartRacingDelete:
     """삭제가 진행되는 사이에 시작·재개가 봇을 다시 띄우지 않는다 (#2883)."""
 
-    @pytest.mark.parametrize("hard", [False, True])
+    @pytest.mark.parametrize("initial", ["running", "restart_wait"])
+    @pytest.mark.parametrize("path", ["start_bot", "resume_bot"])
+    async def test_start_path_rejects_bot_being_deleted(
+        self,
+        manager,
+        clock,
+        held,
+        ctx,
+        db,
+        orders,
+        eventbus,
+        strategies,
+        tmp_path,
+        monkeypatch,
+        path,
+        initial,
+    ):
+        a, _ = strategies
+        if initial == "running":
+            bot = await _running_on_a(manager, ctx, db, orders, a)
+        else:
+            f = await _register(db, tmp_path, _FAIL_SOURCE, "f")
+            bot = await _create(manager, ctx, db, f)
+            await manager.start_bot("bot1")
+            await _until(lambda: clock.live(60) == 1, "실패 뒤의 재시작 대기")
+            assert bot.status == BotStatus.ERROR
+        count = manager.get_restart_count("bot1")
+        started = _started_events(eventbus)
+        generation = bot._run.number
+        entered, gate = _hold_delete_save(db, monkeypatch, held)
+        deleting = asyncio.create_task(manager.delete_bot("bot1"))
+        try:
+            await _until(entered.is_set, "삭제의 저장이 관문에 닿음")
+            with pytest.raises(BotNotFoundError):
+                await asyncio.wait_for(getattr(manager, path)("bot1"), 5.0)
+            assert manager.get_restart_count("bot1") == count
+        finally:
+            gate.set()
+            await asyncio.wait_for(deleting, 5.0)
+
+        assert count == (0 if initial == "running" else 1)
+        assert started == []
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot1") is None
+        assert (await _db_row(db))["status"] == "deleted"
+
     @pytest.mark.parametrize(
         ("path", "initial"),
         [
@@ -859,9 +961,9 @@ class TestStartRacingDelete:
             ("resume_bot", BotStatus.ERROR),
         ],
     )
-    async def test_start_path_rejects_bot_being_deleted(
+    async def test_start_path_rejects_bot_being_hard_deleted(
         self,
-        manager,
+        old_manager,
         ctx,
         db,
         orders,
@@ -870,8 +972,8 @@ class TestStartRacingDelete:
         monkeypatch,
         path,
         initial,
-        hard,
     ):
+        manager = old_manager
         a, _ = strategies
         if initial == BotStatus.RUNNING:
             bot = await _running_on_a(manager, ctx, db, orders, a)
@@ -895,7 +997,7 @@ class TestStartRacingDelete:
 
         monkeypatch.setattr(manager, "_liquidate_positions", _start_during_delete)
         generation = bot._run.number
-        await manager.delete_bot("bot1", handle_positions="liquidate", hard=hard)
+        await manager.delete_bot("bot1", handle_positions="liquidate", hard=True)
 
         expected_seen = (
             BotStatus.STOPPED if initial == BotStatus.RUNNING else BotStatus.ERROR
@@ -909,37 +1011,12 @@ class TestStartRacingDelete:
         assert manager.get_bot("bot1") is None
         assert counts_after_call == [2]
         assert manager._restart_counts.get("bot1") is None
-        row = await _db_row(db)
-        if hard:
-            assert row is None
-        else:
-            assert row["status"] == "deleted"
-
-    @pytest.mark.parametrize("path", ["start_bot", "resume_bot"])
-    async def test_bot_left_by_failed_delete_accepts_start(
-        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, path
-    ):
-        a, _ = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-
-        async def _fail_liquidate(target):
-            raise RuntimeError("liquidate down")
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _fail_liquidate)
-        with pytest.raises(RuntimeError, match="liquidate down"):
-            await manager.delete_bot("bot1", handle_positions="liquidate")
-        monkeypatch.undo()
-        assert manager.get_bot("bot1") is bot
-        assert bot.status == BotStatus.STOPPED
-        started = _started_events(eventbus)
-
-        await getattr(manager, path)("bot1")
-
-        assert bot.status == BotStatus.RUNNING
-        assert len(started) == 1
+        assert await _db_row(db) is None
 
 
-def _fail_bot_row_write(db, monkeypatch) -> None:
+def _fail_bot_row_write(db, monkeypatch) -> list[str]:
+    """행을 deleted로 쓰거나 지우는 쓰기를 실패시킨다. 실패시킨 쓰기를 적는다."""
+    failed: list[str] = []
     original = db.execute
 
     async def _execute(sql, params=()):
@@ -947,49 +1024,99 @@ def _fail_bot_row_write(db, monkeypatch) -> None:
         if text.startswith("DELETE FROM BOTS") or (
             text.startswith("UPDATE BOTS SET STATUS") and "deleted" in params
         ):
+            failed.append(text)
             raise RuntimeError("db write down")
         return await original(sql, params)
 
     monkeypatch.setattr(db, "execute", _execute)
+    return failed
 
 
-class _FailingTreasuryManager:
-    class _Treasury:
-        async def release_budget(self, bot_id):
-            raise RuntimeError("release_budget down")
+class _RefundDownOnce:
+    """예산 환수가 처음 한 번만 실패하는 Treasury들. 환수의 호출을 적는다."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
 
     def get(self, account_id):
-        return self._Treasury()
+        return self
 
     def list_all(self):
         return []
 
+    async def reclaim_bot_reservations(self, bot_id):
+        return None
 
-async def _fail_after_unsubscribe(manager, signal_keys, monkeypatch, stage):
+    async def release_budget(self, bot_id):
+        if not self.calls:
+            self.calls.append("down")
+            raise RuntimeError("release_budget down")
+        self.calls.append("released")
+        return 1000.0
+
+
+def _fail_detach(manager, signal_keys, monkeypatch, stage) -> list[str]:
+    """삭제의 떼어내기 효과 하나를 실패시킨다. 실패시킨 효과를 적는다."""
+    calls: list[str] = []
+
     async def _fail_async(*args, **kwargs):
+        calls.append(stage)
         raise RuntimeError(f"{stage} down")
 
     def _fail_sync(*args, **kwargs):
+        calls.append(stage)
         raise RuntimeError(f"{stage} down")
 
     if stage == "unregister_events":
         monkeypatch.setattr(manager, "_unregister_bot_events", _fail_sync)
     elif stage == "revoke":
         monkeypatch.setattr(signal_keys, "revoke", _fail_async)
-    elif stage == "snapshot":
-        monkeypatch.setattr(manager._snapshot, "cleanup", _fail_sync)
     else:
-        monkeypatch.setattr(manager, "_treasury_manager", _FailingTreasuryManager())
+        monkeypatch.setattr(manager._snapshot, "cleanup", _fail_sync)
+    return calls
 
 
 class TestUnfinishedDeleteAcceptsOnlyDelete:
-    """구독 해제에 들어선 뒤 실패한 삭제의 봇은 다시 삭제만 받는다 (#2701)."""
+    """삭제가 멈춘 봇은 목록에 남아 시작을 거부하고, 다시 삭제가 끝낸다 (#2701)."""
 
-    @pytest.mark.parametrize("hard", [False, True])
     @pytest.mark.parametrize("running", [False, True])
-    async def test_redelete_after_db_write_failure_completes(
-        self, manager, ctx, db, orders, strategies, monkeypatch, hard, running
+    async def test_stalled_delete_refuses_start_and_redelete_completes(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, running
     ):
+        a, _ = strategies
+        if running:
+            bot = await _running_on_a(manager, ctx, db, orders, a)
+        else:
+            bot = await _create(manager, ctx, db, a)
+        failed = _fail_bot_row_write(db, monkeypatch)
+        with pytest.raises(BotStateConflict, match="다시 삭제"):
+            await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
+        monkeypatch.undo()
+        started = _started_events(eventbus)
+
+        assert len(failed) == 1
+        assert manager.get_bot("bot1") is bot
+        assert bot.status == (BotStatus.STOPPED if running else BotStatus.CREATED)
+        row = await _db_row(db)
+        assert row is not None
+        assert row["status"] != "deleted"
+        paths = ["start_bot", "resume_bot"] if running else ["start_bot"]
+        for path in paths:
+            with pytest.raises(BotNotFoundError):
+                await getattr(manager, path)("bot1")
+        assert started == []
+
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
+
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot1") is None
+        assert (await _db_row(db))["status"] == "deleted"
+
+    @pytest.mark.parametrize("running", [False, True])
+    async def test_redelete_after_hard_delete_failure_completes(
+        self, old_manager, ctx, db, orders, strategies, monkeypatch, running
+    ):
+        manager = old_manager
         a, _ = strategies
         if running:
             bot = await _running_on_a(manager, ctx, db, orders, a)
@@ -997,35 +1124,30 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
             bot = await _create(manager, ctx, db, a)
         _fail_bot_row_write(db, monkeypatch)
         with pytest.raises(RuntimeError, match="db write down"):
-            await manager.delete_bot("bot1", hard=hard)
+            await manager.delete_bot("bot1", hard=True)
         monkeypatch.undo()
 
-        await manager.delete_bot("bot1", hard=hard)
+        await manager.delete_bot("bot1", hard=True)
 
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
-        row = await _db_row(db)
-        if hard:
-            assert row is None
-        else:
-            assert row["status"] == "deleted"
+        assert await _db_row(db) is None
         assert manager._unfinished_deletes == set()
         assert manager._deleting_bots == set()
 
-    @pytest.mark.parametrize("hard", [False, True])
     @pytest.mark.parametrize("running", [False, True])
-    async def test_db_write_failure_leaves_bot_listed_and_refuses_start(
+    async def test_hard_delete_failure_leaves_bot_listed_and_refuses_start(
         self,
-        manager,
+        old_manager,
         ctx,
         db,
         orders,
         eventbus,
         strategies,
         monkeypatch,
-        hard,
         running,
     ):
+        manager = old_manager
         a, _ = strategies
         if running:
             bot = await _running_on_a(manager, ctx, db, orders, a)
@@ -1033,7 +1155,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
             bot = await _create(manager, ctx, db, a)
         _fail_bot_row_write(db, monkeypatch)
         with pytest.raises(RuntimeError, match="db write down"):
-            await manager.delete_bot("bot1", hard=hard)
+            await manager.delete_bot("bot1", hard=True)
         monkeypatch.undo()
         started = _started_events(eventbus)
 
@@ -1048,10 +1170,8 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
                 await getattr(manager, path)("bot1")
         assert started == []
 
-    @pytest.mark.parametrize(
-        "stage", ["unregister_events", "revoke", "snapshot", "release_budget"]
-    )
-    async def test_failure_after_unsubscribe_refuses_start_until_redelete(
+    @pytest.mark.parametrize("stage", ["unregister_events", "revoke", "snapshot"])
+    async def test_detach_failure_still_finishes_the_delete_and_alerts(
         self,
         manager,
         ctx,
@@ -1065,88 +1185,84 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
     ):
         a, _ = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
-        await _fail_after_unsubscribe(manager, signal_keys, monkeypatch, stage)
-        with pytest.raises(RuntimeError, match=f"{stage} down"):
-            await manager.delete_bot("bot1")
-        monkeypatch.undo()
-        started = _started_events(eventbus)
+        notes = _notifications(eventbus)
+        calls = _fail_detach(manager, signal_keys, monkeypatch, stage)
 
-        assert manager.get_bot("bot1") is bot
-        assert bot.status == BotStatus.STOPPED
-        for path in ("start_bot", "resume_bot"):
-            with pytest.raises(BotStateConflict, match="다시 삭제"):
-                await getattr(manager, path)("bot1")
-        assert started == []
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
 
-        await manager.delete_bot("bot1")
-
+        assert calls == [stage]
         assert bot.status == BotStatus.DELETED
         assert manager.get_bot("bot1") is None
         assert (await _db_row(db))["status"] == "deleted"
-        assert manager._unfinished_deletes == set()
+        cleanup = [n for n in notes if n.title == CLEANUP]
+        assert len(cleanup) == 1
+        assert STALLED_LINE not in cleanup[0].message
 
-    async def test_assign_does_not_restart_bot_whose_delete_failed_during_save(
-        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, signal_keys
+    async def test_refund_failure_stalls_the_delete_until_redelete(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch
+    ):
+        a, _ = strategies
+        treasuries = _RefundDownOnce()
+        monkeypatch.setattr(manager, "_treasury_manager", treasuries)
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        notes = _notifications(eventbus)
+
+        with pytest.raises(BotStateConflict, match="다시 삭제"):
+            await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
+        started = _started_events(eventbus)
+
+        assert treasuries.calls == ["down"]
+        assert manager.get_bot("bot1") is bot
+        assert bot.status == BotStatus.STOPPED
+        assert (await _db_row(db))["status"] != "deleted"
+        cleanup = [n for n in notes if n.title == CLEANUP]
+        assert len(cleanup) == 1
+        assert STALLED_LINE in cleanup[0].message
+        for path in ("start_bot", "resume_bot"):
+            with pytest.raises(BotNotFoundError):
+                await getattr(manager, path)("bot1")
+        assert started == []
+
+        await asyncio.wait_for(manager.delete_bot("bot1"), 5.0)
+
+        assert treasuries.calls == ["down", "released"]
+        assert bot.status == BotStatus.DELETED
+        assert manager.get_bot("bot1") is None
+        assert (await _db_row(db))["status"] == "deleted"
+
+    async def test_assign_does_not_restart_bot_whose_delete_stalled_during_save(
+        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch
     ):
         a, b = strategies
         bot = await _running_on_a(manager, ctx, db, orders, a)
         started = _started_events(eventbus)
-        original_revoke = signal_keys.revoke
-
-        async def _fail_revoke(bot_id):
-            if bot in manager._deleting_bots:
-                raise RuntimeError("revoke down")
-            return await original_revoke(bot_id)
-
-        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
+        notes = _notifications(eventbus)
+        failed = _fail_bot_row_write(db, monkeypatch)
         original_save = manager._save_bot_config
-        failures: list[BaseException] = []
+        saved: list[str] = []
 
-        async def _save_then_failed_delete(config):
+        async def _save_then_delete(config):
             await original_save(config)
-            try:
-                await manager.delete_bot("bot1")
-            except RuntimeError as exc:
-                failures.append(exc)
+            saved.append(config.strategy_id)
+            await manager.delete_bot("bot1")
 
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_failed_delete)
-        with pytest.raises(Exception) as exc_info:
-            await manager.assign_strategy("bot1", b)
+        monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
+        await asyncio.gather(manager.assign_strategy("bot1", b), return_exceptions=True)
+        await _until(
+            lambda: any(STALLED_LINE in n.message for n in notes),
+            "편집 뒤에 줄 선 삭제의 멈춤",
+        )
+        monkeypatch.undo()
 
-        assert [str(e) for e in failures] == ["revoke down"]
-        assert type(exc_info.value) is BotStateConflict
+        assert saved == [b]
+        assert len(failed) == 1
         assert started == []
         assert bot.status == BotStatus.STOPPED
         assert bot._run.task is None or bot._run.task.done()
         assert manager.get_bot("bot1") is bot
-
-    async def test_redelete_failing_before_unsubscribe_keeps_refusing_start(
-        self, manager, ctx, db, orders, eventbus, strategies, monkeypatch, signal_keys
-    ):
-        a, _ = strategies
-        bot = await _running_on_a(manager, ctx, db, orders, a)
-
-        async def _fail_revoke(bot_id):
-            raise RuntimeError("revoke down")
-
-        monkeypatch.setattr(signal_keys, "revoke", _fail_revoke)
-        with pytest.raises(RuntimeError, match="revoke down"):
-            await manager.delete_bot("bot1")
-        monkeypatch.undo()
-
-        async def _fail_liquidate(target):
-            raise RuntimeError("liquidate down")
-
-        monkeypatch.setattr(manager, "_liquidate_positions", _fail_liquidate)
-        with pytest.raises(RuntimeError, match="liquidate down"):
-            await manager.delete_bot("bot1", handle_positions="liquidate")
-        monkeypatch.undo()
-        started = _started_events(eventbus)
-
-        with pytest.raises(BotStateConflict):
+        with pytest.raises(BotNotFoundError):
             await manager.start_bot("bot1")
         assert started == []
-        assert manager.get_bot("bot1") is bot
 
 
 class TestAssignRacingAccountSuspend:
@@ -1436,43 +1552,6 @@ class TestSwitchRevokesSignalKey:
         assert assign.cancelled()
         assert await signal_keys.get_key("bot1") is None
 
-    async def test_switch_during_delete_leaves_revoke_to_delete(
-        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch
-    ):
-        a, _ = strategies
-        s, _ = receivers
-        await _create(manager, ctx, db, s)
-        entered = asyncio.Event()
-        gate = asyncio.Event()
-        calls: list[str] = []
-        original_revoke = signal_keys.revoke
-
-        async def _paused_revoke(bot_id):
-            calls.append(bot_id)
-            entered.set()
-            await gate.wait()
-            return await original_revoke(bot_id)
-
-        monkeypatch.setattr(signal_keys, "revoke", _paused_revoke)
-        original_save = manager._save_bot_config
-        deleting: list[asyncio.Task[None]] = []
-
-        async def _save_then_start_delete(config):
-            await original_save(config)
-            deleting.append(asyncio.create_task(manager.delete_bot("bot1")))
-            await entered.wait()
-
-        monkeypatch.setattr(manager, "_save_bot_config", _save_then_start_delete)
-        try:
-            await asyncio.wait_for(manager.change_strategy("bot1", a), timeout=5.0)
-        finally:
-            gate.set()
-            await asyncio.wait_for(deleting[0], timeout=5.0)
-
-        assert calls == ["bot1"]
-        assert await signal_keys.get_key("bot1") is None
-        assert manager.get_bot("bot1") is None
-
 
 def test_every_public_switch_revokes_signal_key():
     import ast
@@ -1645,28 +1724,50 @@ class TestSwitchToReceiverRevokesStaleKey:
         assert bot.status == BotStatus.RUNNING
         assert type(bot.strategy).meta.name == "strat_a"
 
+    @pytest.mark.parametrize("path", ["change", "assign_running"])
     async def test_deleting_bot_skips_stale_revoke(
-        self, manager, ctx, db, signal_keys, strategies, receivers, monkeypatch
+        self,
+        manager,
+        held,
+        ctx,
+        db,
+        signal_keys,
+        strategies,
+        receivers,
+        monkeypatch,
+        path,
     ):
         a, _ = strategies
         s, _ = receivers
-        bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, "change", a)
+        bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
         calls: list[str] = []
+        entered, gate = asyncio.Event(), asyncio.Event()
+        held.append(gate)
+        original_revoke = signal_keys.revoke
 
-        async def _spy(bot_id):
+        async def _paused_revoke(bot_id):
             calls.append(bot_id)
-            return True
+            if len(calls) == 1:
+                entered.set()
+                await gate.wait()
+            return await original_revoke(bot_id)
 
-        monkeypatch.setattr(signal_keys, "revoke", _spy)
-        manager._deleting_bots.add(bot)
+        monkeypatch.setattr(signal_keys, "revoke", _paused_revoke)
+        deleting = asyncio.create_task(manager.delete_bot("bot1"))
         try:
-            with pytest.raises(BotNotFoundError):
-                await manager.change_strategy("bot1", s)
+            await _until(entered.is_set, "삭제의 키 폐기가 관문에 닿음")
+            with pytest.raises(BotStateConflict):
+                await asyncio.wait_for(_switch(manager, path, s), 5.0)
+            assert calls == ["bot1"]
+            assert await _key_rows(db) == 1
+            assert bot.config.strategy_id == a
         finally:
-            manager._deleting_bots.discard(bot)
+            gate.set()
+            await asyncio.wait_for(deleting, 5.0)
 
-        assert calls == []
-        assert await _key_rows(db) == 1
+        assert calls == ["bot1"]
+        assert await _key_rows(db) == 0
+        assert manager.get_bot("bot1") is None
 
     @pytest.mark.parametrize("failure", sorted(_FAILURES))
     @pytest.mark.parametrize("path", _PATHS)
