@@ -200,7 +200,7 @@ async def _until(
 class Rig:
     """실제 버스, 추적기, 관문, 스탑 관리자 위의 봇 관리자(새 길, 가짜 sleep).
 
-    ``supervised=False`` 는 청산 삭제와 겹친 정지의 알림처럼 옛 길에만 있는 칸의 틀이다.
+    ``supervised=False`` 는 청산 삭제처럼 옛 길에만 있는 칸의 틀이다.
     """
 
     def __init__(
@@ -421,7 +421,7 @@ async def rig(db: Database, tmp_path: Path, request: pytest.FixtureRequest):
 
 @pytest.fixture
 async def old_rig(db: Database, tmp_path: Path):
-    """옛 길의 틀: 청산 삭제와 겹친 정지와 삭제의 알림(#3682)만 쓴다."""
+    """옛 길의 틀: 청산 삭제의 칸만 쓴다."""
     r = Rig(db, tmp_path, supervised=False)
     try:
         await r.setup()
@@ -1940,53 +1940,38 @@ async def _cancel_left(*tasks: asyncio.Task[Any]) -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_stop_finishing_before_the_delete_notifies(rig: Rig) -> None:
-    """정지 중에 온 삭제는 정지의 정리 뒤에 잇고, 정지는 「봇 중지」를 한 번 낸다."""
+@pytest.mark.parametrize("suppress", [False, True], ids=["normal", "telegram"])
+async def test_stop_finishing_before_the_delete_notifies(
+    rig: Rig, suppress: bool
+) -> None:
+    """정지 중의 삭제는 정리 뒤에 잇고, 텔레그램의 정지여도 「봇 중지」를 한 번 낸다."""
     _slow_cancel_events()
     await _running(rig, SlowCancel, step_timeout_seconds=120)
+    stop = asyncio.ensure_future(
+        rig.manager.stop_bot(BOT, suppress_notification=suppress)
+    )
+    tasks: list[asyncio.Future[Any]] = [stop]
     try:
-        stop = asyncio.ensure_future(rig.manager.stop_bot(BOT))
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=WAIT)
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+        tasks.append(delete)
         await _until(
             lambda: len(_sup(rig).state.waiters) == 2,
             "정지와 삭제의 대기",
             lambda: _sup(rig).state.waiters,
         )
         assert not stop.done()
+        assert not delete.done()
+        _release_held(rig)
+        cleanup = await asyncio.wait_for(stop, timeout=WAIT)
+        await asyncio.wait_for(delete, timeout=WAIT)
     finally:
         _release_held(rig)
-    await asyncio.wait_for(stop, timeout=WAIT)
-    await asyncio.wait_for(delete, timeout=WAIT)
+        await asyncio.wait_for(_cancel_left(*tasks), timeout=WAIT)
 
     assert BOT not in rig.manager._bots
-    [note] = _notes(rig)
-    assert note.startswith(HEADER)
-
-
-async def test_telegram_stop_finishing_after_delete_stays_silent(
-    old_rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """겹친 텔레그램 정지와 삭제의 알림은 옛 길에 붙든다(새 길은 #3682가 정한다)."""
-    import ante.bot.manager as manager_module
-
-    rig = old_rig
-    monkeypatch.setattr(manager_module, "_STOP_WAIT_SECONDS", 0.05)
-    _slow_cancel_events()
-    await _running(rig, SlowCancel, step_timeout_seconds=120)
-    stop = asyncio.create_task(rig.manager.stop_bot(BOT, suppress_notification=True))
-    try:
-        await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=WAIT)
-        await asyncio.wait_for(rig.manager.delete_bot(BOT), timeout=WAIT)
-        assert BOT not in rig.manager._bots
-        assert not stop.done()
-        SlowCancel.release.set()
-        await asyncio.wait_for(stop, timeout=WAIT)
-    finally:
-        SlowCancel.release.set()
-        await _cancel_left(stop)
-
-    assert _notes(rig) == []
+    assert cleanup is not None
+    assert _notes(rig) == [_stop_message(BOT, cleanup)]
 
 
 @pytest.mark.parametrize("path", ["stop_bot", "delete_bot"])
