@@ -2,7 +2,7 @@
 
 갈고리는 세션의 끝과 인터프리터의 종료에서 듣는다. 그래서 칸마다 하위 pytest
 프로세스에 ``-p tests._leak_guard``(또는 루트 conftest)를 싣고 결과를 본다. 하위
-프로세스는 기한을 넘기면 ``finally``에서 프로세스 그룹째 끝낸다.
+프로세스의 그룹은 ``finally``에서 늘 끝낸다(하위가 먼저 끝났어도 남은 손자까지).
 """
 
 from __future__ import annotations
@@ -256,10 +256,18 @@ def _run(root: Path, *args: str, conftest: bool = False) -> Outcome:
     try:
         out, err = proc.communicate(timeout=SUBPROCESS_DEADLINE)
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
+        _end_group(proc)
     return Outcome(proc.returncode, out, err)
+
+
+def _end_group(proc: subprocess.Popen[str]) -> None:
+    """하위 프로세스가 끝났어도 그 그룹에 남은 프로세스까지 끝낸다."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    if proc.returncode is None:
+        proc.communicate()
 
 
 def _lock_is_free(path: Path, seconds: float) -> bool:
