@@ -101,6 +101,10 @@ error code를 사용한다.
   거부함(#3369). 봇의 상태는 바뀌지 않는다.
 - `STRATEGY_NOT_FOUND` (재사용, `bot.create` 한정): `strategy_id`가 서버의 전략 레지스트리에 없음.
 
+전략의 생성자나 `on_start`의 실패는 `bot.start`의 오류가 아니다 — 성공으로 답하고 그 실패는 봇의 실행의 실패다.
+
+`treasury.allocate`·`treasury.deallocate`의 봇 확인(`BOT_NOT_FOUND`, 계좌 불일치의 `VALIDATION_ERROR`)은 [treasury/04-treasury-interface.md](../treasury/04-treasury-interface.md)의 `bot_status_checker` 항목이 정한다.
+
 서버 실행 중 `ante bot list/info/positions/signal-key`는 각각 `bot.list` /
 `bot.info` / `bot.positions` / `bot.signal_key` IPC로 서버의 live 상태를 우선
 조회한다(#2112, read-only). 서버가 정지된 상태(`IPC_SERVER_NOT_RUNNING`)에서는

@@ -414,9 +414,10 @@ def _capture(s: main_module.Services, *classes: type) -> _Captured:
 
 
 async def _fund(s: main_module.Services, account_id: str, bot_id: str) -> None:
+    """관리자에 없을 수 있는 봇에 예산을 준다(입구의 봇 확인을 거치지 않는 준비)."""
     treasury = s.treasury_manager.get(account_id)
     await treasury.set_account_balance(10_000_000.0)
-    await treasury.allocate(bot_id, 1_000_000.0)
+    await treasury._allocate(bot_id, 1_000_000.0)
 
 
 def _request(
@@ -2373,3 +2374,21 @@ async def test_registered_stream_is_not_rebuilt_by_retry(
     assert list(_stream_owners_on_bus(s)) == [id(integration)]
     assert broker_lookups == []
     assert _stream_notes(notes) == []
+
+
+async def test_boot_wires_every_treasury_to_check_budget_targets(
+    assemble: AssembleFn,
+) -> None:
+    """기동은 Treasury마다 봇의 확인을 잇는다: 관리자에 없는 봇의 예산 수정은 거부."""
+    from ante.bot.exceptions import BotNotFoundError
+
+    asm = await assemble([_kis_account("kis-a"), _kis_account("kis-b")])
+    for account_id in ("kis-a", "kis-b"):
+        treasury = asm.s.treasury_manager.get(account_id)
+        await treasury.set_account_balance(10_000_000.0)
+        with pytest.raises(BotNotFoundError):
+            await asyncio.wait_for(treasury.update_budget("bot-ghost", 0.0), 5)
+        with pytest.raises(BotNotFoundError):
+            await asyncio.wait_for(treasury.allocate("bot-ghost", 1.0), 5)
+        assert treasury.get_budget("bot-ghost") is None
+        assert treasury.unallocated == pytest.approx(10_000_000.0)

@@ -367,6 +367,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
 | 실행 중인 봇의 `bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | 성공(실행은 그대로 하나) |
 | 정지 중인 봇의 `bot stop`·`bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | `bot stop`은 같은 정지의 답을 받아 성공. `bot start`는 그 정지가 끝난 뒤 시작하고 성공(그 사이에 다시 정지하면 `BOT_STATE_CONFLICT`) |
+| 텔레그램 `/stop`과 다른 요청이 겹친 정지의 「봇 중지」 알림 | 먼저 온 정지의 것 | 더 나가거나 빠질 수 있다 — 예: 텔레그램 `/stop`의 정지 중에 시작·재개나 삭제가 오면 나가고, 명령의 정지 뒤 시작을 기다리는 중에 텔레그램 `/stop`이 오면 빠진다(서버 종료 중에는 전달되지 않을 수 있다) |
 | 에러(자동 재시작 대기)인 봇의 `bot start` | 시작, 재시작 횟수와 오류 메시지가 남고 「봇 시작」 알림 | 바로 시작, 횟수와 오류 메시지를 지우고 알림 없음 |
 | 이미 멈춘 봇(생성됨·중지됨)의 `bot stop` | `BOT_STATE_CONFLICT` | 성공, `cleanup`의 `cancelled`·`failed`·`incomplete`는 0, `lookup_failed`는 `false` |
 | 결재의 봇 정지가 이미 멈춘 봇을 만남 | 성공(충돌을 삼킴) | 성공(멱등). 감독자가 닫힌 봇이면 실행 실패 |
@@ -377,6 +378,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 예산 환수나 저장에서 멈춘 삭제 뒤의 `bot start` | `BOT_STATE_CONFLICT` | `BOT_NOT_FOUND` (그 삭제는 `BOT_STATE_CONFLICT`, 다시 삭제하면 이어 간다) |
 | 삭제 중인 봇의 `bot remove` | `BOT_NOT_FOUND` | 같은 삭제를 기다려 성공 |
 | 삭제 중이거나 삭제가 멈춘 봇의 `treasury allocate`·`deallocate`, 결재 `budget_change` | 받음 | `TREASURY_BOT_NOT_STOPPED`(결재는 실행 실패) — 문구는 다시 삭제하라고 안내한다 |
+| 없는 봇, 다른 계좌의 봇, 삭제 중이거나 삭제가 멈춘 봇의 결재 `budget_change` | 요청을 받음 | 요청·재상신은 `APPROVAL_VALIDATION_ERROR`. 요청 뒤에 봇이 없어지거나 계좌가 맞지 않으면 실행이 `BOT_NOT_FOUND`·`VALIDATION_ERROR`로 실패한다 |
 | 실행 중·정지 중인 봇의 `bot update` | `EXECUTION_ERROR` | `BOT_STATE_CONFLICT` |
 | 에러(자동 재시작 대기)인 봇의 `bot update`, 결재의 전략 교체·배정 | 받음 | `BOT_STATE_CONFLICT`(결재는 실행 실패) — 먼저 `bot stop`(예약된 재시작도 취소된다) |
 | `bot list`·`bot status`·`bot info`의 봇 | 멈춘 사유 없음 | `stop_reason` 키(`command`, `approval`, `telegram`, `rule_engine`, `account_suspended`, `restart_exhausted`, `shutdown`, 또는 `null`). 서버가 멈춘 동안의 `bot list`는 늘 `null`, `bot info`는 DB의 행이라 이 키가 없고, `bot status`는 서버가 있어야 한다(`IPC_SERVER_NOT_RUNNING`) |
@@ -385,6 +387,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 계좌 정지를 만난 봇 | 실행 중은 중지됨, 에러(재시작 대기)는 에러에 남음 | 둘 다 정지 중을 거쳐 중지됨, 사유 `account_suspended` |
 | 정리의 실패와 기한, 감독자의 결함 | 알림 없음 | 「봇 정리 미완 — 직접 확인 필요」(warning) 알림, 감독자가 예상 밖 예외로 멈추면 「봇 감독자 결함 — 닫힌 채 멈춤」(error) 알림과 그 봇의 명령 거부(서버를 다시 띄울 때까지) |
 | 정지의 `on_stop` 예외 | 정지는 끝나고 명령은 실패 | 정지는 성공, 예외는 서버 로그 |
+| 전략의 생성자나 `on_start`가 실패하는 `bot start`, 결재의 재개·배정 | `EXECUTION_ERROR`(종료 코드 1), 결재는 실행 실패 | 성공(종료 코드 0, 결재는 승인 완료), 그 실패는 봇의 실행의 실패(「봇 에러」 알림과 자동 재시작 정책) |
 
 - `stop_reason`은 서버의 메모리에만 있습니다. 서버가 다시 뜨면 모든 봇이 생성됨으로 돌아오고 사유는 `null`입니다. 자동 재시작 대기(에러)인 봇과 삭제가 멈춘 봇도 `null`입니다.
 - 계좌 정지(`account suspend`, `system halt`)는 봇의 정지를 기다리지 않고 돌아옵니다. 그 직후의 `bot list`에는 정지 중(`stopping`)인 봇이 보일 수 있습니다.
