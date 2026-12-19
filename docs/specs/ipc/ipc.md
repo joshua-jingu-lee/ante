@@ -75,8 +75,9 @@ CLI 명령 시그니처의 SSOT는
 보강한다. `info`에는 멈춘 사유 `stop_reason`이 있다(값과 `null`인 때는
 [bot/03-design-decisions.md](../bot/03-design-decisions.md)의 「멈춘 사유」). `bot.list`는 `--account` 필터를 거친 뒤 7키(`bot_id`·`name`·`strategy_id`·`account_id`·`status`·`created_at`·`stop_reason`)를
 `{"bots": [...]}`로 낸다. `bot.stop`과 `bot.remove`(`{bot_id, removed}`)의 응답에는 정리한 주문 `cleanup`
-(`{cancelled, failed, lookup_failed, incomplete}` — 취소·취소 실패의 수, 열린 주문 조회의 실패, 기한을 넘긴
-정리 단계의 수)이 더해진다. 건너뛴 주문은 키에 없다. 명령은 멱등하다(bot/03 「BotManager」): 이미 멈춘 봇의
+(`{cancelled, failed, lookup_failed, incomplete}` — 취소한 주문의 수, 취소에 실패한 주문과 예외로 끝난 정리
+단계의 수, 열린 주문 조회의 실패, 기한을 넘긴 정리 단계의 수)이 더해진다. 실행 중이거나 정지 중인 봇의
+`bot.remove`는 정지와 삭제의 정리를 한 정리로 센다(bot/03 「정지 때의 미체결 주문」). 건너뛴 주문은 키에 없다. 명령은 멱등하다(bot/03 「BotManager」): 이미 멈춘 봇의
 `bot.stop`은 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`는 0이고 `lookup_failed`는 `false`다(이 정지가 정리한 것이 없다). `bot.positions`는 봇의 계좌로 좁힌 `{"positions": [...]}`(symbol·quantity·avg_entry_price·realized_pnl)이고
 `trade_service`가 없으면 빈 목록이다. `bot.signal_key`는 `{bot_id, signal_key}`이고 `signal_key`는 null일 수 있다.
 
