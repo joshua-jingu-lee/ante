@@ -1115,6 +1115,20 @@ def test_case_delete_cancel_without_a_lookup_keeps_the_stop_values(
     assert end.count(CLEANUP) == 1
 
 
+@pytest.mark.parametrize("carried", [Tally(), Tally(failed=1)], ids=["empty", "failed"])
+def test_case_raised_delete_cancel_keeps_the_failures_and_adds_a_step_failure(
+    carried: Tally,
+) -> None:
+    """예외로 끝난 삭제의 취소는 앞의 취소 실패를 두고 단계의 실패 하나를 더한다."""
+    bot, _ = stop_into_delete(Tally(failed=1))
+    bot.end_step(Outcome.FAILED, carried)
+    want = Tally(failed=1, steps_failed=1)
+    assert bot.state.tally == want
+    end = bot.finish()
+    assert replies(end) == [Reply("d", True, want, None)]
+    assert end.count(CLEANUP) == 1
+
+
 def test_case_delete_again_after_a_stall_is_a_new_delete() -> None:
     """다시 삭제는 그 정리의 집계만 싣고, 다시 멈추면 한 번 더 알린다."""
     bot, log = stop_into_delete(Tally(failed=1))

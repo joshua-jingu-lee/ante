@@ -285,6 +285,9 @@ def expected_tally(state: Lifecycle, event: Event) -> Tally:
         # (마): 앞의 값을 두고, 조회 실패는 앞이나 그 단계에 있으면 한 건.
         failed, skipped = before.failed, before.skipped
         lookup = int(before.lookup_failed > 0 or got.lookup_failed > 0)
+        # (나)·(마): 「취소 실패와 건너뜀은 앞의 값을 두고」 그 끝의 취소 실패는
+        # 세지 않으므로, 「단계가 예외로 끝나면 실패로 세고」에 따라 단계의 실패
+        # 하나가 남는다.
         counted = got.lookup_failed + got.incomplete
     # (나): 성공이 아닌 단계의 끝은, 그 끝이 센 실패가 없으면 단계의 실패 하나다.
     step_failed = int(event.outcome is not Outcome.OK and counted == 0)
