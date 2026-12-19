@@ -23,10 +23,22 @@ from ante.account.errors import AccountSuspendedError
 from ante.approval.handlers import build_executors, build_validators
 from ante.bot import BotStatus
 from ante.bot.exceptions import BotNotFoundError
-from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Shutdown, Stage
+from ante.bot.lifecycle import (
+    STEP_DEADLINE_SECONDS,
+    Desired,
+    Intent,
+    IntentReason,
+    Shutdown,
+    Stage,
+)
 from ante.core import Database
 from ante.core.registry import ServiceRegistry
-from ante.eventbus.events import AccountSuspendedEvent, BotStartedEvent
+from ante.eventbus.events import (
+    AccountSuspendedEvent,
+    BotErrorEvent,
+    BotStartedEvent,
+    NotificationEvent,
+)
 from ante.ipc.registry import CommandRegistry, register_all_handlers
 from ante.ipc.server import IPCServer, IPCServerState
 from ante.notification.telegram_receiver import TelegramCommandReceiver
@@ -652,3 +664,67 @@ async def test_telegram_stop_lists_the_skipped_order(rig: EntryRig) -> None:
     reply = await asyncio.wait_for(rig.telegram._cmd_stop([BOT]), 5)
     assert "취소하지 않고 남긴 열린 주문: 1건" in reply
     assert rig.notes("봇 중지") == []
+
+
+# ── 「봇 시작」을 내는 시작의 실행이 실패해도 「봇 시작」이 「봇 에러」보다 앞선다 ──
+
+
+class CtorFails(Idle):
+    """생성자가 예외를 낸다."""
+
+    def __init__(self, ctx: object) -> None:
+        raise RuntimeError("ctor boom")
+
+
+def _bot_titles(rig: EntryRig) -> list[str]:
+    return [n.title for n in rig.of(NotificationEvent) if n.category == "bot"]
+
+
+def _order(rig: EntryRig) -> list[str]:
+    kinds = (BotStartedEvent, BotErrorEvent)
+    return [type(e).__name__ for e in rig.log if isinstance(e, kinds)]
+
+
+@pytest.mark.parametrize("failure", ["on_start", "ctor", "mismatch"])
+async def test_ipc_start_of_a_resting_bot_announces_the_start_before_the_error(
+    rig: EntryRig, failure: str
+) -> None:
+    strategy = {"on_start": StartFails, "ctor": CtorFails, "mismatch": Idle}[failure]
+    bot = await rig.create(strategy, auto_restart=False)
+    if failure == "mismatch":
+        bot.config.strategy_id = "s-other"
+    reply = await rig.send("bot.start", bot_id=BOT)
+    assert reply["status"] == "ok"
+    await until(
+        lambda: "봇 중지" in _bot_titles(rig) and rig.sup().state.stage is Stage.IDLE
+    )
+    assert _bot_titles(rig) == ["봇 시작", "봇 에러", "봇 재시작 한도 소진", "봇 중지"]
+    assert _order(rig) == ["BotStartedEvent", "BotErrorEvent"]
+
+
+async def test_ipc_start_in_restart_wait_with_a_failing_on_start_has_no_start_alert(
+    rig: EntryRig,
+) -> None:
+    await rig.create(StartFails)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1)
+    assert _bot_titles(rig) == ["봇 시작", "봇 에러"]
+    reply = await rig.send("bot.start", bot_id=BOT)
+    assert reply["status"] == "ok"
+    await until(lambda: len(rig.notes("봇 에러")) == 2)
+    assert _bot_titles(rig) == ["봇 시작", "봇 에러", "봇 에러"]
+    assert _order(rig) == ["BotStartedEvent", "BotErrorEvent", "BotErrorEvent"]
+
+
+async def test_failed_start_taken_by_a_queued_stop_announces_the_start_without_an_error(
+    rig: EntryRig,
+) -> None:
+    await rig.create(StartFails, auto_restart=False)
+    rig.sup().put(Intent(Desired.RUN, IntentReason.COMMAND, None))
+    rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
+    await until(
+        lambda: "봇 중지" in _bot_titles(rig) and rig.sup().state.stage is Stage.IDLE
+    )
+    assert Calls.starts == 1
+    assert _bot_titles(rig) == ["봇 시작", "봇 중지"]
+    assert _order(rig) == ["BotStartedEvent"]
