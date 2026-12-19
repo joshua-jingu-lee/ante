@@ -1314,7 +1314,8 @@ async def test_revoke_failure_still_finishes_the_delete(rig: Rig) -> None:
     assert cleanup is not None
     assert cleanup.failed == 1
     (note,) = rig.events("cleanup_failed")
-    assert "미체결 주문 취소: 0건 (실패 1건," in note.message
+    assert "미체결 주문 취소: 0건 (실패 0건," in note.message
+    assert "\n정리 단계 실패: 1건" in note.message
     row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
     assert row is not None
     assert row["status"] == "deleted"
@@ -2054,3 +2055,171 @@ async def test_ipc_missing_bot_is_not_found(rig: Rig, handler: str) -> None:
     )
 
     assert await _ipc_code(call) == "BOT_NOT_FOUND"
+
+
+# ── 주문의 취소 실패와 정리 단계의 실패 (#3713) ─────────────
+
+SPLIT_CASES = [(1, 0), (0, 1), (1, 1), (0, 0)]
+
+
+async def _split_running(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> Any:
+    """주문 하나를 둔 실행 중인 봇. 주문의 취소와 스탑 만료의 실패를 고른다."""
+
+    async def broken_expire(bot_id: str, reason: str) -> list[Any]:
+        raise RuntimeError("expire boom")
+
+    bot = await _running(rig)
+    await rig.seed("ord-1")
+    if orders:
+        rig.broker.result = False
+    if steps:
+        monkeypatch.setattr(rig.stops, "expire_for_bot", broken_expire)
+    return bot
+
+
+def _cancel_line(orders: int) -> str:
+    return f"미체결 주문 취소: {1 - orders}건 (실패 {orders}건)"
+
+
+def _split_lines(orders: int, steps: int) -> list[str]:
+    lines = [_cancel_line(orders)]
+    if steps:
+        lines.append(f"정리 단계 실패: {steps}건")
+    return [*lines, "스탑 주문 만료: 0건"]
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_stop_splits_order_and_step_failures_in_alerts_and_ipc(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: 알림의 줄은 주문의 실패만, 단계의 실패는 다음 줄, IPC는 키를 더한다."""
+    await _split_running(rig, monkeypatch, orders, steps)
+
+    response = await asyncio.wait_for(
+        _handle_bot_stop(_ipc_svc(rig), BotStopRequest(bot_id=BOT), "cli"),  # type: ignore[arg-type]
+        WAIT,
+    )
+
+    assert response["cleanup"] == {
+        "cancelled": 1 - orders,
+        "failed": orders + steps,
+        "lookup_failed": False,
+        "incomplete": 0,
+        "steps_failed": steps,
+    }
+    assert _notes(rig) == ["\n".join([HEADER, *_split_lines(orders, steps)])]
+    alerts = [n.message for n in rig.events("cleanup_failed")]
+    if not orders and not steps:
+        assert alerts == []
+        return
+    line = f"{_cancel_line(orders)[:-1]}, 조회 실패 0건, 미완 0건)"
+    step_line = [f"정리 단계 실패: {steps}건"] if steps else []
+    assert alerts == ["\n".join([f"봇 `{BOT}`", line, *step_line])]
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_stop_failed_key_keeps_the_sum_of_order_and_step_failures(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: IPC의 기존 키 ``failed``는 주문의 실패와 단계의 실패의 합 그대로다."""
+    await _split_running(rig, monkeypatch, orders, steps)
+
+    response = await asyncio.wait_for(
+        _handle_bot_stop(_ipc_svc(rig), BotStopRequest(bot_id=BOT), "cli"),  # type: ignore[arg-type]
+        WAIT,
+    )
+
+    cleanup = response["cleanup"]
+    assert (cleanup["cancelled"], cleanup["failed"]) == (1 - orders, orders + steps)
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_telegram_stop_reply_splits_order_and_step_failures(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: 텔레그램 /stop의 응답은 「봇 중지」 알림과 같은 줄을 적는다."""
+    from ante.notification.telegram_receiver import TelegramCommandReceiver
+
+    await _split_running(rig, monkeypatch, orders, steps)
+    receiver = TelegramCommandReceiver(adapter=MagicMock(), bot_manager=rig.manager)
+
+    reply = await asyncio.wait_for(receiver._cmd_stop([BOT]), WAIT)
+
+    assert "\n\n" + "\n".join(_split_lines(orders, steps)) in reply
+    assert _notes(rig) == []
+
+
+SKIPPED_LINE = (
+    "취소하지 않고 남긴 열린 주문: 1건 (다른 정리가 취소 중이거나 실행·삭제 중인 봇)"
+)
+
+
+def _skip_every_cancel(rig: Rig) -> None:
+    """봇의 실행기가 모든 열린 주문을 다른 정리가 취소 중인 것으로 건너뛰게 한다."""
+    import dataclasses
+
+    async def skipping(record: Any, wait: bool, stale: Any) -> str:
+        return "skipped"
+
+    executor = rig.manager._executors[BOT]
+    executor._ports = dataclasses.replace(executor._ports, cancel_order=skipping)
+
+
+@pytest.mark.parametrize("steps", [0, 1])
+async def test_stop_alert_body_with_a_skipped_order_counts_no_step_failure(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, steps: int
+) -> None:
+    """#3713: 건너뛴 주문은 단계의 실패로 세지 않고, 단계의 줄은 건너뜀의 줄 앞이다."""
+    await _split_running(rig, monkeypatch, 0, steps)
+    _skip_every_cancel(rig)
+
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), WAIT)
+
+    assert cleanup is not None
+    assert (cleanup.skipped, cleanup.steps_failed, cleanup.failed) == (1, steps, steps)
+    step_line = ["정리 단계 실패: 1건"] if steps else []
+    assert _notes(rig) == [
+        "\n".join(
+            [
+                HEADER,
+                "미체결 주문 취소: 0건 (실패 0건)",
+                *step_line,
+                SKIPPED_LINE,
+                "스탑 주문 만료: 0건",
+            ]
+        )
+    ]
+
+
+async def test_stop_alert_body_puts_the_step_line_before_the_lookup_line(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3713: 단계의 줄은 열린 주문 조회 실패의 줄보다 앞이다."""
+    await _split_running(rig, monkeypatch, 0, 1)
+
+    async def broken_lookup(account_id: str) -> list[Any]:
+        raise RuntimeError("lookup boom")
+
+    monkeypatch.setattr(rig.tracker, "get_open_orders", broken_lookup)
+
+    cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), WAIT)
+
+    assert cleanup is not None
+    assert (cleanup.lookup_failed, cleanup.steps_failed, cleanup.failed) == (
+        True,
+        1,
+        1,
+    )
+    assert _notes(rig) == [
+        "\n".join(
+            [
+                HEADER,
+                "미체결 주문 취소: 0건 (실패 0건)",
+                "정리 단계 실패: 1건",
+                "열린 주문 조회 실패 — 직접 확인 필요",
+                "스탑 주문 만료: 0건",
+            ]
+        )
+    ]

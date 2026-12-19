@@ -1019,6 +1019,7 @@ async def test_bot_remove_audit_action_is_bot_delete(socket_path: str) -> None:
                 "failed": 0,
                 "lookup_failed": False,
                 "incomplete": 0,
+                "steps_failed": 0,
             },
         }
         assert "_audit_detail" not in response["result"]
