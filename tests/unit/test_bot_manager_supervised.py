@@ -46,6 +46,7 @@ from ante.bot.lifecycle import (
     Reason,
     Stage,
     StopStep,
+    Tally,
     Transition,
     step,
 )
@@ -2445,3 +2446,28 @@ async def test_late_edit_does_not_restore_after_a_start(
     ]
     assert len(skipped) == 1
     assert BOT in skipped[0]
+
+
+@pytest.mark.parametrize(("orders", "steps"), [(1, 0), (0, 1), (1, 1), (0, 0)])
+def test_cleanup_splits_the_order_failures_from_the_step_failures(
+    orders: int, steps: int
+) -> None:
+    """#3713: 알림의 줄은 주문의 실패만, 단계의 실패는 다음 줄, JSON은 둘을 가른다."""
+    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps), ())
+    payload = cleanup.payload()
+    assert (payload["failed"], payload["steps_failed"]) == (orders + steps, steps)
+    expected = [f"미체결 주문 취소: 0건 (실패 {orders}건)"]
+    if steps:
+        expected.append(f"정리 단계 실패: {steps}건")
+    expected.append("스탑 주문 만료: 0건")
+    assert cleanup.summary_lines() == expected
+
+
+@pytest.mark.parametrize(("orders", "steps"), [(1, 0), (0, 1), (1, 1), (0, 0)])
+def test_cleanup_failed_key_keeps_the_sum_of_both_failures(
+    orders: int, steps: int
+) -> None:
+    """#3713: 기존 키 ``failed``는 주문의 실패와 단계의 실패의 합 그대로다."""
+    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps), ())
+    assert cleanup.failed == orders + steps
+    assert cleanup.payload()["failed"] == orders + steps

@@ -2064,3 +2064,97 @@ async def test_ipc_missing_bot_is_not_found(rig: Rig, handler: str) -> None:
     )
 
     assert await _ipc_code(call) == "BOT_NOT_FOUND"
+
+
+# ── 주문의 취소 실패와 정리 단계의 실패 (#3713) ─────────────
+
+SPLIT_CASES = [(1, 0), (0, 1), (1, 1), (0, 0)]
+
+
+async def _split_running(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> Any:
+    """주문 하나를 둔 실행 중인 봇. 주문의 취소와 스탑 만료의 실패를 고른다."""
+
+    async def broken_expire(bot_id: str, reason: str) -> list[Any]:
+        raise RuntimeError("expire boom")
+
+    bot = await _running(rig)
+    await rig.seed("ord-1")
+    if orders:
+        rig.broker.result = False
+    if steps:
+        monkeypatch.setattr(rig.stops, "expire_for_bot", broken_expire)
+    return bot
+
+
+def _cancel_line(orders: int) -> str:
+    return f"미체결 주문 취소: {1 - orders}건 (실패 {orders}건)"
+
+
+def _split_lines(orders: int, steps: int) -> list[str]:
+    lines = [_cancel_line(orders)]
+    if steps:
+        lines.append(f"정리 단계 실패: {steps}건")
+    return [*lines, "스탑 주문 만료: 0건"]
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_stop_splits_order_and_step_failures_in_alerts_and_ipc(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: 알림의 줄은 주문의 실패만, 단계의 실패는 다음 줄, IPC는 키를 더한다."""
+    await _split_running(rig, monkeypatch, orders, steps)
+
+    response = await asyncio.wait_for(
+        _handle_bot_stop(_ipc_svc(rig), BotStopRequest(bot_id=BOT), "cli"),  # type: ignore[arg-type]
+        WAIT,
+    )
+
+    assert response["cleanup"] == {
+        "cancelled": 1 - orders,
+        "failed": orders + steps,
+        "lookup_failed": False,
+        "incomplete": 0,
+        "steps_failed": steps,
+    }
+    assert _notes(rig) == ["\n".join([HEADER, *_split_lines(orders, steps)])]
+    alerts = [n.message for n in rig.events("cleanup_failed")]
+    if not orders and not steps:
+        assert alerts == []
+        return
+    line = f"{_cancel_line(orders)[:-1]}, 조회 실패 0건, 미완 0건)"
+    step_line = [f"정리 단계 실패: {steps}건"] if steps else []
+    assert alerts == ["\n".join([f"봇 `{BOT}`", line, *step_line])]
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_stop_failed_key_keeps_the_sum_of_order_and_step_failures(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: IPC의 기존 키 ``failed``는 주문의 실패와 단계의 실패의 합 그대로다."""
+    await _split_running(rig, monkeypatch, orders, steps)
+
+    response = await asyncio.wait_for(
+        _handle_bot_stop(_ipc_svc(rig), BotStopRequest(bot_id=BOT), "cli"),  # type: ignore[arg-type]
+        WAIT,
+    )
+
+    cleanup = response["cleanup"]
+    assert (cleanup["cancelled"], cleanup["failed"]) == (1 - orders, orders + steps)
+
+
+@pytest.mark.parametrize(("orders", "steps"), SPLIT_CASES)
+async def test_telegram_stop_reply_splits_order_and_step_failures(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, orders: int, steps: int
+) -> None:
+    """#3713: 텔레그램 /stop의 응답은 「봇 중지」 알림과 같은 줄을 적는다."""
+    from ante.notification.telegram_receiver import TelegramCommandReceiver
+
+    await _split_running(rig, monkeypatch, orders, steps)
+    receiver = TelegramCommandReceiver(adapter=MagicMock(), bot_manager=rig.manager)
+
+    reply = await asyncio.wait_for(receiver._cmd_stop([BOT]), WAIT)
+
+    assert "\n\n" + "\n".join(_split_lines(orders, steps)) in reply
+    assert _notes(rig) == []
