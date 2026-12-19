@@ -1129,6 +1129,117 @@ def test_case_raised_delete_cancel_keeps_the_failures_and_adds_a_step_failure(
     assert end.count(CLEANUP) == 1
 
 
+_BEFORE = Tally(
+    cancelled=1, failed=1, lookup_failed=1, incomplete=1, skipped=1, steps_failed=1
+)
+_CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
+
+
+@pytest.mark.parametrize(
+    ("before", "ending", "want"),
+    [
+        (
+            _BEFORE,
+            (Outcome.PARTIAL, _CARRIED),
+            Tally(
+                cancelled=3,
+                failed=2,
+                lookup_failed=0,
+                incomplete=3,
+                skipped=2,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.PARTIAL, replace(_CARRIED, lookup_failed=1)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            replace(_BEFORE, lookup_failed=0),
+            (Outcome.PARTIAL, replace(_CARRIED, lookup_failed=1)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.FAILED, _CARRIED),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=3,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+        (
+            _BEFORE,
+            (Outcome.FAILED, replace(_CARRIED, incomplete=0)),
+            Tally(
+                cancelled=3,
+                failed=1,
+                lookup_failed=1,
+                incomplete=1,
+                skipped=1,
+                steps_failed=2,
+            ),
+        ),
+        (
+            _BEFORE,
+            None,
+            Tally(
+                cancelled=1,
+                failed=1,
+                lookup_failed=1,
+                incomplete=2,
+                skipped=1,
+                steps_failed=1,
+            ),
+        ),
+    ],
+    ids=[
+        "looked-up",
+        "lookup-failed",
+        "lookup-failed-fresh",
+        "raised-counted",
+        "raised",
+        "deadline",
+    ],
+)
+def test_case_delete_cancel_rule_for_every_tally_field(
+    before: Tally, ending: tuple[Outcome, Tally] | None, want: Tally
+) -> None:
+    """칸마다 삭제의 취소 단계의 끝의 규칙: 바꾼다, 더한다, 앞의 값을 둔다(bot 03).
+
+    앞의 값 1과 그 단계의 값 2가 달라 세 규칙이 다른 답을 낸다(바꾸면 2, 더하면 3,
+    두면 1). 기대값은 스펙의 문장으로 손으로 셈한 것이다.
+    """
+    bot, _ = stop_into_delete(Tally())
+    bot.state = replace(bot.state, tally=before)
+    if ending is None:
+        bot.deadline()
+    else:
+        bot.end_step(*ending)
+    assert bot.state.tally == want
+    end = bot.finish()
+    assert bot.state.stage is Stage.DELETED
+    assert replies(end) == [Reply("d", True, want, None)]
+
+
 def test_case_delete_again_after_a_stall_is_a_new_delete() -> None:
     """다시 삭제는 그 정리의 집계만 싣고, 다시 멈추면 한 번 더 알린다."""
     bot, log = stop_into_delete(Tally(failed=1))

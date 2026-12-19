@@ -590,6 +590,7 @@ async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
     rig.log.clear()
 
     cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    notes = list(rig.events("cleanup_failed"))
 
     names = rig.names()
     assert names.count("cancel") == (2 if state == "running-failing" else 1)
@@ -604,11 +605,10 @@ async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
     assert cleanup is not None
     assert (cleanup.cancelled, cleanup.failed) == ((0, 1) if failing else (1, 0))
     if failing:
-        await _until(lambda: rig.events("cleanup_failed") != [], "봇 정리 미완 알림")
-        (note,) = rig.events("cleanup_failed")
+        (note,) = notes
         assert "미체결 주문 취소: 0건 (실패 1건," in note.message
     else:
-        assert rig.events("cleanup_failed") == []
+        assert notes == []
     with pytest.raises(BotNotFoundError):
         await rig.manager.delete_bot(BOT)
 
