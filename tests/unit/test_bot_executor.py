@@ -161,6 +161,15 @@ class FailingStart(Idle):
         raise RuntimeError("start boom")
 
 
+class FailingThenFailingStart(Failing):
+    """첫 실행은 스텝에서 실패하고, 다시 시작한 실행은 ``on_start`` 에서 실패한다."""
+
+    def on_start(self) -> None:
+        super().on_start()
+        if Calls.starts > 1:
+            raise RuntimeError("start boom")
+
+
 class FollowUp(Idle):
     async def on_fill(self, fill):
         return [Signal(symbol="005930", side="sell", quantity=1.0)]
@@ -653,6 +662,26 @@ async def test_on_start_failure_becomes_the_end_of_the_run(rig: Rig) -> None:
     assert rig.bot.error_message == "start boom"
     assert len(rig.of(BotErrorEvent)) == 1
     assert rig.sup.state.has_error
+
+
+async def test_fail_closed_after_a_failed_restart_stops_the_failed_instance(
+    rig: Rig,
+) -> None:
+    """재시작의 ``on_start`` 가 실패한 뒤의 닫힌 채 멈춤은 그 인스턴스를 멈춘다."""
+    rig.build(FailingThenFailingStart, Policy(2, True))
+    await asyncio.wait_for(rig.sup.ask(Desired.RUN, IntentReason.COMMAND), 2)
+    await until(lambda: rig.sup_clock.live(RESTART_SECONDS) == 1)
+    assert Calls.stops == 1
+    rig.transition.raise_on = lambda e: isinstance(e, RunEnded) and e.run == 2
+    rig.sup_clock.fire(RESTART_SECONDS)
+    await until(
+        lambda: (
+            rig.notes("봇 감독자 결함 — 닫힌 채 멈춤") != []
+            and rig.executor.orphans == frozenset()
+        )
+    )
+    assert Calls.starts == 2
+    assert Calls.stops == 2
 
 
 async def test_call_on_stop_is_once_per_run(rig: Rig) -> None:

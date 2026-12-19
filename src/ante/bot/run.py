@@ -13,7 +13,7 @@ class BotRun:
     """봇의 한 번의 실행.
 
     같음은 정체성이다(``__eq__`` 를 두지 않는다). 주문의 관문은 닫히기만 한다.
-    ``end`` 는 루프가 한도로 스스로 끝낸 종류다(취소나 예외로 끝나면 없다).
+    ``end`` 는 실행이 실패로 스스로 끝낸 종류다. 적히면 주문이 닫힌다.
     """
 
     def __init__(self, number: int) -> None:
@@ -25,8 +25,8 @@ class BotRun:
 
     @property
     def orders_closed(self) -> bool:
-        """이 실행의 주문의 관문이 닫혔는가."""
-        return self._orders_closed
+        """이 실행의 관문이 닫혔거나 실행이 실패의 끝을 적었는가."""
+        return self._orders_closed or self.end is not None
 
     def close_gate(self) -> None:
         """이 실행의 주문의 관문을 닫는다. 다시 열리지 않는다."""

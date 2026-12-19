@@ -2006,7 +2006,6 @@ class _RecorderBase(Strategy):
     stepped: asyncio.Event
     data_entered: asyncio.Event
     hold_step: asyncio.Event | None
-    fail_held_step: bool
     hold_data: dict[str, asyncio.Event]
     data_signals: Any
 
@@ -2020,8 +2019,6 @@ class _RecorderBase(Strategy):
         cls.stepped.set()
         if cls.hold_step is not None and len(cls.steps) == 1:
             await cls.hold_step.wait()
-            if cls.fail_held_step:
-                raise RuntimeError("on_step failed")
         return cls.step_signals(len(cls.steps))
 
     async def on_data(self, data):
@@ -2077,7 +2074,6 @@ def _recorder(**attrs: object) -> type[_RecorderBase]:
         "stepped": asyncio.Event(),
         "data_entered": asyncio.Event(),
         "hold_step": None,
-        "fail_held_step": False,
         "hold_data": {},
         "data_signals": None,
     }
@@ -2125,19 +2121,6 @@ def _rejections(caplog: pytest.LogCaptureFixture) -> list[str]:
         for r in caplog.records
         if r.name == "ante.bot.bot" and r.getMessage().startswith("외부 시그널 거부")
     ]
-
-
-async def _stop_old_manager(manager: BotManager) -> None:
-    """옛 길 관리자의 남은 루프를 먼저 취소해 끝을 기다린 뒤 관리자를 멈춘다."""
-    loops = [
-        b._run.task
-        for b in manager._bots.values()
-        if b._run.task and not b._run.task.done()
-    ]
-    for task in loops:
-        task.cancel()
-    await asyncio.wait_for(asyncio.gather(*loops, return_exceptions=True), timeout=5.0)
-    await asyncio.wait_for(manager.stop_all(), timeout=5.0)
 
 
 async def _swallow_until(release: asyncio.Event) -> None:
@@ -2407,42 +2390,6 @@ class TestBotSignalAcrossStopAndRestart:
         assert bot.status == BotStatus.RUNNING
         assert [sid for _, sid in strategy_cls.data_calls if sid == "sig-B"] == []
         assert [e for e, _ in orders if e.reason == "sig-B"] == []
-
-    async def test_waiting_signal_is_dropped_after_error(
-        self, eventbus, db, ctx, pending
-    ):
-        """on_step 예외로 ERROR 가 되는 동안 기다리던 시그널은 실행되지 않는다.
-
-        따로 다루는 건에 닿는 칸이라 옛 길에 붙든 채 둔다.
-        """
-        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
-        await manager.initialize()
-        probe = _ProbeLock()
-        manager._bot_signal_locks["bot1"] = probe
-        strategy_cls = _recorder(hold_step=asyncio.Event(), fail_held_step=True)
-        try:
-            orders = _collect(eventbus, OrderRequestEvent)
-            bot = await manager.create_bot(
-                _gen_config(auto_restart=False), strategy_cls, ctx
-            )
-            await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
-
-            publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-B")))
-            pending.append(publisher)
-            await probe.wait_entered(publisher)
-
-            assert strategy_cls.hold_step is not None
-            strategy_cls.hold_step.set()
-            await asyncio.wait_for(publisher, timeout=5.0)
-
-            assert bot.status == BotStatus.ERROR
-            assert strategy_cls.data_calls == []
-            assert [e for e, _ in orders if e.reason == "sig-B"] == []
-        finally:
-            assert strategy_cls.hold_step is not None
-            strategy_cls.hold_step.set()
-            await _stop_old_manager(manager)
 
     async def test_waiting_signal_is_dropped_after_delete(
         self, manager, eventbus, ctx, pending
@@ -3545,56 +3492,6 @@ class TestBotOrderGateAfterStop:
         strategy_cls.hold_data["sig-A"].set()
         await asyncio.wait_for(publisher, timeout=5.0)
         assert orders == []
-
-    async def test_on_data_finishing_while_error_is_published_is_dropped(
-        self, eventbus, db, monkeypatch, pending
-    ):
-        """루프가 ERROR 를 알리는 동안 끝난 on_data 의 시그널은 버려진다.
-
-        따로 다루는 건에 닿는 칸이라 옛 길에 붙든 채 둔다.
-        """
-        manager = BotManager(eventbus=eventbus, db=db, supervised=False)
-        await manager.initialize()
-        manager._bot_signal_locks["bot1"] = _ProbeLock()
-        strategy_cls = _recorder(hold_data={"sig-A": asyncio.Event()})
-        try:
-            gate = _IntervalGate(999)
-            monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
-            portfolio = _RecordingPortfolio()
-            ctx = StrategyContext(
-                bot_id="bot1",
-                data_provider=FakeDataProvider(),
-                portfolio=portfolio,
-                order_view=FakeOrderView(),
-            )
-            orders = _collect(eventbus, OrderRequestEvent)
-            await manager.create_bot(_gen_config(auto_restart=False), strategy_cls, ctx)
-            await manager.start_bot("bot1")
-            await strategy_cls.wait_steps(1)
-            loop = strategy_cls.steps[0][1]
-            await gate.wait_sleeping(loop)
-
-            publisher = asyncio.create_task(eventbus.publish(_gen_signal("sig-A")))
-            pending.append(publisher)
-            await asyncio.wait_for(strategy_cls.data_entered.wait(), timeout=5.0)
-
-            async def release_while_reporting(event: object) -> None:
-                if isinstance(event, BotStepCompletedEvent) and event.result == "error":
-                    strategy_cls.hold_data["sig-A"].set()
-                    await asyncio.wait_for(publisher, timeout=5.0)
-
-            eventbus.subscribe(
-                BotStepCompletedEvent, release_while_reporting, priority=1000
-            )
-            portfolio.raise_for = loop
-            gate.wake(loop)
-            await gate.settle(loop)
-
-            assert publisher.done()
-            assert orders == []
-        finally:
-            strategy_cls.hold_data["sig-A"].set()
-            await _stop_old_manager(manager)
 
     async def test_malformed_signal_after_in_chain_stop_is_dropped_without_error(
         self, manager, eventbus, ctx, monkeypatch, caplog

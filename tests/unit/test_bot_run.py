@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from ante.bot.config import BotStatus
+from ante.bot.lifecycle import RunEnd
 from ante.bot.manager import _cleanup_interrupted
 from ante.bot.run import BotRun
 
@@ -35,6 +36,14 @@ def test_gate_only_closes():
     run.close_gate()
     assert run.orders_closed is True
     assert not hasattr(run, "open_gate")
+
+
+@pytest.mark.parametrize("end", list(RunEnd))
+def test_run_with_an_end_has_its_orders_closed(end):
+    """실패의 끝을 적은 실행은 관문을 닫지 않아도 주문이 닫혔다."""
+    run = BotRun(1)
+    run.end = end
+    assert run.orders_closed is True
 
 
 @pytest.mark.parametrize("swap", [False, True])
