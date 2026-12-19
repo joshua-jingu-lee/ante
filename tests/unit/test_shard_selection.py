@@ -81,6 +81,10 @@ def test_ci_shard_matrix_is_one_to_n():
     assert matrix == list(range(1, len(matrix) + 1))
 
 
+def test_update_default_shards_matches_the_ci_matrix():
+    assert _load_updater().DEFAULT_SHARDS == len(_ci_shard_matrix())
+
+
 def test_largest_shard_is_at_most_twice_the_mean():
     total = len(_ci_shard_matrix())
     counts = [0] * total
