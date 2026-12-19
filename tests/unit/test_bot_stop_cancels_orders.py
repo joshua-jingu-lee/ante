@@ -182,7 +182,6 @@ class Rig:
         self.bus = EventBus()
         self.tracker = OrderTracker(db=db)
         self.broker = FakeBroker()
-        self.trade_service = SimpleNamespace(get_positions=AsyncMock(return_value=[]))
         self.log: list[tuple[str, Any]] = []
         self.clock = ParkedClock()
 
@@ -205,7 +204,6 @@ class Rig:
             eventbus=self.bus,
             db=self.db,
             order_tracker=self.tracker,
-            trade_service=self.trade_service,  # type: ignore[arg-type]
             sleep=self.clock.sleep,
         )
         await self.manager.initialize()

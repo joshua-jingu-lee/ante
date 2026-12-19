@@ -662,11 +662,9 @@ async def _init_trading(s: Services) -> None:
         snapshot=s.strategy_snapshot,
         account_service=s.account_service,
         treasury_manager=s.treasury_manager,
-        trade_service=s.trade_service,
         signal_key_manager=signal_key_manager,
         signal_channel_registry=s.signal_channel_registry,
         order_tracker=s.order_tracker,
-        supervised=True,
     )
     await s.bot_manager.initialize()
 

@@ -76,7 +76,7 @@ async def _create_services(
         eventbus = EventBus()
         account_service = AccountService(db=db, eventbus=eventbus)
         await account_service.initialize()
-        manager = BotManager(eventbus=eventbus, db=db, supervised=True)
+        manager = BotManager(eventbus=eventbus, db=db)
         await manager.initialize()
         yield db, eventbus, manager, account_service
 

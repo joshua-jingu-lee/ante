@@ -3,8 +3,8 @@
 **상태 대입**: ``src/ante/bot/bot.py``·``src/ante/bot/manager.py``·
 ``src/ante/bot/executor.py`` 에서 대상이 ``.status`` 속성인 ``Assign``/``AnnAssign``/
 ``AugAssign`` (대상은 튜플·리스트·``Starred`` 안까지 펼친다)의 (파일, 둘러싼 함수,
-값의 ``ast.unparse``)가 리터럴 목록 4개와 같다. 전이 함수 안의 1개, 생성자의 초기값
-1개, 감독자의 실행기의 표시(``ShowStatus``)와 닫힌 채 멈춤(``fail_closed``) 2개다.
+값의 ``ast.unparse``)가 리터럴 목록 3개와 같다. 전이 함수 안의 1개, 생성자의 초기값
+1개, 감독자의 실행기의 표시(``ShowStatus``, 닫힌 채 멈춤도 이것을 부른다) 1개다.
 ``src/ante`` 의 다른 파일에서 대상이 속성이고 값이 ``BotStatus.<멤버>`` 이거나
 ``BotStatus(...)`` 호출인 대입은 0이다.
 
@@ -57,7 +57,6 @@ EXPECTED_STATUS_ASSIGNMENTS = [
     (_BOT, "__init__", "BotStatus.CREATED"),
     (_BOT, "_transition_status", "target"),
     (_EXECUTOR, "_show", "after"),
-    (_EXECUTOR, "fail_closed", "BotStatus.ERROR"),
 ]
 
 EXPECTED_TRANSITION_CALLS = [

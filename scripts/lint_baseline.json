@@ -35,8 +35,7 @@
       "C901": 2
     },
     "src/ante/bot/manager.py": {
-      "BLE001": 1,
-      "C901": 3
+      "C901": 2
     },
     "src/ante/bot/providers/virtual.py": {
       "BLE001": 2,

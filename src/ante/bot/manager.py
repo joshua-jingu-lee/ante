@@ -6,7 +6,6 @@ import asyncio
 import dataclasses
 import json
 import logging
-from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, assert_never
 
@@ -89,7 +88,6 @@ if TYPE_CHECKING:
     from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
     from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
-    from ante.trade.service import TradeService
     from ante.treasury.manager import TreasuryManager
 
 logger = logging.getLogger(__name__)
@@ -166,8 +164,6 @@ def _bot_config_from_row(row: Any, config_data: dict[str, Any]) -> BotConfig:
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 
 _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
-
-_supervised_edit: ContextVar[str | None] = ContextVar("_supervised_edit", default=None)
 
 
 async def _cooldown_sleep(seconds: float) -> None:
@@ -259,11 +255,9 @@ class BotManager:
         snapshot: StrategySnapshot | None = None,
         account_service: AccountService | None = None,
         treasury_manager: TreasuryManager | None = None,
-        trade_service: TradeService | None = None,
         signal_channel_registry: SignalChannelRegistry | None = None,
         order_tracker: OrderTracker | None = None,
         *,
-        supervised: bool = True,
         sleep: Callable[[float], Awaitable[None]] = _cooldown_sleep,
     ) -> None:
         self._eventbus = eventbus
@@ -273,7 +267,6 @@ class BotManager:
         self._snapshot = snapshot
         self._account_service = account_service
         self._treasury_manager = treasury_manager
-        self._trade_service = trade_service
         self._signal_channel_registry = signal_channel_registry
         self._bots: dict[str, Bot] = {}
         self._bot_update_locks: dict[str, asyncio.Lock] = {}
@@ -285,7 +278,6 @@ class BotManager:
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
         self._suspension_rerun: dict[str, list[StopOrder]] = {}
-        self._supervised = supervised
         self._sleep = sleep
         self._supervisors: dict[str, BotSupervisor] = {}
         self._executors: dict[str, BotEffects] = {}
@@ -557,7 +549,7 @@ class BotManager:
             executor.unregister_bot(bot_id)
 
     async def update_bot(self, bot_id: str, **kwargs: Any) -> Bot:
-        """봇 설정 수정. CREATED·STOPPED·ERROR에서만, 그 밖은 ``BotError``.
+        """봇 설정 수정. 감독자의 편집 구간에서 돈다(쉼이 아니면 ``BotStateConflict``).
 
         kwargs의 None은 무시하고 나머지를 기존 config에 병합해 새 ``BotConfig``로
         저장한다. 현재와 다른 ``account_id``는 ``BotImmutableFieldError``(같은 값은
@@ -566,27 +558,18 @@ class BotManager:
         실패하면 설정을 되돌린다(그 사이 다른 수정이 끼었거나, 전략을 바꿨는데 그
         사이 봇이 시작됐으면 되돌리지 않는다).
         """
-        if _supervised_edit.get() != bot_id:
-            return await self._update_supervised(bot_id, kwargs)
+        return await self._update_supervised(bot_id, kwargs)
+
+    async def _update_in_edit(self, bot_id: str, kwargs: dict[str, Any]) -> None:
+        """편집 구간 안의 설정 수정의 몸."""
         async with self._get_update_lock(bot_id):
             bot = self._get_bot(bot_id)
-            allowed_statuses = {
-                BotStatus.CREATED,
-                BotStatus.STOPPED,
-                BotStatus.ERROR,
-            }
-            if bot.status not in allowed_statuses:
-                raise BotError(
-                    f"봇 설정은 중지 상태에서만 수정할 수 있습니다: {bot_id} "
-                    f"(현재: {bot.status})"
-                )
-
             new_budget = kwargs.pop("budget", None)
 
             updates = {k: v for k, v in kwargs.items() if v is not None}
 
             if not updates and new_budget is None:
-                return bot
+                return
 
             new_account_id = updates.get("account_id")
             if new_account_id is not None and new_account_id != bot.config.account_id:
@@ -688,7 +671,6 @@ class BotManager:
             if new_strategy_cls is not None:
                 await self._revoke_key_unless_receiving(bot, new_strategy_cls)
             logger.info("봇 설정 수정: %s (변경: %s)", bot_id, list(updates.keys()))
-            return bot
 
     async def assign_strategy(self, bot_id: str, strategy_id: str) -> None:
         """봇에 전략 배정.
@@ -705,19 +687,14 @@ class BotManager:
     async def change_strategy(self, bot_id: str, strategy_id: str) -> None:
         """중지 상태 봇의 전략 교체.
 
-        RUNNING이면 ``BotError``, STOPPING이면 전략 준비 뒤 ``Bot.rebind_strategy``가
-        ``BotStateConflict``. stopped/created/error에서 전략 ID와 실행 코드를 교체한다.
+        감독자의 편집 구간에서 전략 ID와 실행 코드를 교체하고 저장한다. 쉼이 아니면
+        ``BotStateConflict``.
         """
-        if _supervised_edit.get() != bot_id:
-            await self._edit_supervised(bot_id, self.change_strategy, strategy_id)
-            return
-        bot = self._get_bot(bot_id)
-        if bot.status == BotStatus.RUNNING:
-            raise BotError(
-                f"실행 중인 봇의 전략은 변경할 수 없습니다: {bot_id}. "
-                f"assign_strategy()를 사용하거나 먼저 봇을 중지하세요."
-            )
+        await self._edit_supervised(bot_id, self._change_in_edit, strategy_id)
 
+    async def _change_in_edit(self, bot_id: str, strategy_id: str) -> None:
+        """편집 구간 안의 전략 교체의 몸."""
+        bot = self._get_bot(bot_id)
         strategy_cls = await self._prepare_strategy(
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
@@ -769,23 +746,13 @@ class BotManager:
         """
         return await self._stop_supervised(bot_id, reason, suppress_notification)
 
-    async def delete_bot(
-        self,
-        bot_id: str,
-        handle_positions: str = "keep",
-        hard: bool = False,
-    ) -> StopCleanup | None:
+    async def delete_bot(self, bot_id: str) -> StopCleanup | None:
         """봇 삭제. 실행 중이면 먼저 중지한다. 포지션을 두는 soft 삭제다."""
-        return await self._delete_supervised(bot_id, handle_positions, hard)
+        return await self._delete_supervised(bot_id)
 
-    async def remove_bot(
-        self,
-        bot_id: str,
-        handle_positions: str = "keep",
-        hard: bool = False,
-    ) -> StopCleanup | None:
+    async def remove_bot(self, bot_id: str) -> StopCleanup | None:
         """봇 삭제. delete_bot()의 별칭 (하위 호환)."""
-        return await self._delete_supervised(bot_id, handle_positions, hard)
+        return await self._delete_supervised(bot_id)
 
     async def stop_all(self) -> None:
         """모든 봇 중지. 서버 종료이므로 미체결 주문을 새로 취소하지 않는다.
@@ -1471,15 +1438,8 @@ class BotManager:
             return None
         return _cleanup_of(reply.tally, reply.details)
 
-    async def _delete_supervised(
-        self, bot_id: str, handle_positions: str, hard: bool
-    ) -> StopCleanup | None:
+    async def _delete_supervised(self, bot_id: str) -> StopCleanup | None:
         """새 길의 삭제: 포지션을 둔 soft 삭제의 의도와 그 정리의 결과."""
-        if handle_positions != "keep" or hard:
-            raise BotError(
-                "새 길의 삭제는 포지션을 두는 soft 삭제만 받습니다: "
-                f"{bot_id} (handle_positions={handle_positions!r}, hard={hard})"
-            )
         bot, supervisor = self._supervisor(bot_id)
         reply = self._answered(
             bot, await supervisor.ask(Desired.DELETE, IntentReason.COMMAND)
@@ -1499,17 +1459,9 @@ class BotManager:
     async def _edit_supervised(
         self, bot_id: str, fn: Callable[[str, Any], Awaitable[Any]], arg: Any
     ) -> None:
-        """새 길의 편집 구간: 쉼에서만 감독자의 걸음 안에서 옛 몸을 돌린다."""
+        """새 길의 편집 구간: 쉼에서만 감독자의 걸음 안에서 몸을 돌린다."""
         bot, supervisor = self._supervisor(bot_id)
-
-        async def edit() -> None:
-            token = _supervised_edit.set(bot_id)
-            try:
-                await fn(bot_id, arg)
-            finally:
-                _supervised_edit.reset(token)
-
-        await self._edit_in(bot, supervisor, edit)
+        await self._edit_in(bot, supervisor, lambda: fn(bot_id, arg))
 
     async def _edit_in(
         self,
@@ -1531,10 +1483,8 @@ class BotManager:
             raise self._refused(bot, code)
 
     async def _update_supervised(self, bot_id: str, kwargs: dict[str, Any]) -> Bot:
-        """새 길의 설정 수정: 편집 구간 안의 옛 수정."""
-        await self._edit_supervised(
-            bot_id, lambda b, kw: self.update_bot(b, **kw), kwargs
-        )
+        """새 길의 설정 수정: 편집 구간 안의 수정."""
+        await self._edit_supervised(bot_id, self._update_in_edit, kwargs)
         return self._get_bot(bot_id)
 
     async def _assign_supervised(self, bot_id: str, strategy_id: str) -> None:
