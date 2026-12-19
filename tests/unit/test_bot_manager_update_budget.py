@@ -207,11 +207,11 @@ class TestUpdateBotBudgetSuccess:
         assert budget.allocated == pytest.approx(200_000.0)
 
 
-class TestDeleteBotHard:
-    """Refs #1335 P2: ``hard=True`` 는 row 자체를 삭제한다."""
+class TestDeleteBotSoft:
+    """봇의 삭제는 행을 지우지 않고 ``status='deleted'`` 로 남긴다 (#1335)."""
 
     async def test_delete_bot_default_soft_deletes_row(self, eventbus, db, ctx) -> None:
-        """기본 ``hard=False`` 는 기존 soft delete 거동 유지."""
+        """삭제 뒤 행은 ``deleted`` 상태로 남는다."""
         manager = BotManager(eventbus=eventbus, db=db)
         await manager.initialize()
         bot_id = await _make_stopped_bot(manager, ctx, account_id="acc-test")

@@ -117,7 +117,9 @@ class GatewayRig(AccountRig):
         await super().setup(**kwargs)
         _subscribe_order_tracker(self.bus, self.tracker)
         self.gateway = APIGateway(
-            account_service=SimpleNamespace(get_broker=self._broker),  # type: ignore[arg-type]
+            account_service=SimpleNamespace(  # type: ignore[arg-type]
+                get_broker=self._broker, get=self._active_account
+            ),
             eventbus=self.bus,
             rate_config=RateLimitConfig(max_requests=1000, window_seconds=60),
             order_tracker=self.tracker,
@@ -128,6 +130,9 @@ class GatewayRig(AccountRig):
 
     async def _broker(self, account_id: str) -> FakeBroker:
         return self.broker
+
+    async def _active_account(self, account_id: str) -> Any:
+        return _account(account_id)
 
     async def _cancel(self, event: OrderCancelEvent) -> None:
         self.cancel_seen.append(event.order_id)

@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.account.errors import AccountDeletedException
+from ante.account.gate import account_status_block_reason, build_not_ready_notification
 from ante.core import clock
 from ante.core.market_data_vocab import is_krx_symbol
 from ante.core.price import (
@@ -912,6 +913,10 @@ class RuleEngine:
 
         return await resolve_account_status(self._account_service, self._account_id)
 
+    async def _account_status_block_reason(self) -> str | None:
+        """계좌 상태의 차단 사유 — 새 주문과 정정이 함께 쓴다."""
+        return account_status_block_reason(await self._resolve_account_status())
+
     async def _on_order_request(self, event: object) -> None:
         """OrderRequestEvent 수신 시 룰 평가 후 결과 이벤트 발행."""
         from ante.eventbus.events import (
@@ -929,24 +934,14 @@ class RuleEngine:
         try:
             from ante.account.gate import (
                 ACCOUNT_NOT_READY_REASON,
-                ACCOUNT_STATUS_UNAVAILABLE_REASON,
-                ACCOUNT_SUSPENDED_REASON,
-                STATUS_UNAVAILABLE,
                 active_trading_blocked,
-                build_not_ready_notification,
                 is_liquidation_reason,
                 not_ready_reason,
             )
-            from ante.account.models import AccountStatus
 
             is_liquidation = is_liquidation_reason(getattr(event, "reason", ""))
 
-            account_status = await self._resolve_account_status()
-            status_reason: str | None = None
-            if account_status == AccountStatus.SUSPENDED:
-                status_reason = ACCOUNT_SUSPENDED_REASON
-            elif account_status is STATUS_UNAVAILABLE:
-                status_reason = ACCOUNT_STATUS_UNAVAILABLE_REASON
+            status_reason = await self._account_status_block_reason()
             if status_reason is not None:
                 await self._eventbus.publish(
                     _build_safe_rejected_event(
@@ -1521,6 +1516,36 @@ class RuleEngine:
             if record is not None and record.account_id == event.account_id:
                 object.__setattr__(event, "symbol", record.symbol)
                 object.__setattr__(event, "side", record.side)
+
+        status_reason = await self._account_status_block_reason()
+        if status_reason is not None:
+            logger.warning(
+                "주문 정정 거부(계좌 상태): order=%s — %s",
+                event.order_id,
+                status_reason,
+            )
+            await self._eventbus.publish(
+                OrderModifyRejectedEvent(
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    bot_id=event.bot_id,
+                    strategy_id=event.strategy_id,
+                    symbol=event.symbol,
+                    side=event.side,
+                    quantity=event.quantity,
+                    price=event.price,
+                    reason=status_reason,
+                )
+            )
+            object.__setattr__(event, "_consumed", True)
+            await self._eventbus.publish(
+                build_not_ready_notification(
+                    account_id=self._account_id,
+                    reason=status_reason,
+                    side=event.side,
+                )
+            )
+            return
 
         if not _is_finite_quantity(event.price) or event.price <= 0:
             logger.warning(

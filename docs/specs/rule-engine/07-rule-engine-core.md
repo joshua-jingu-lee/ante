@@ -22,7 +22,7 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 ### 이벤트 구독
 
 - `OrderRequestEvent` (priority=100): 주문 평가 — `event.account_id` 필터링 → **OrderRequestEvent preflight** (아래 소절 참조) → RuleContext 생성 → 계좌/전략별 룰 평가 → 결과 이벤트 발행
-- `OrderModifyEvent` (priority=100): 주문 정정 평가 — `event.account_id` 필터링 → symbol/side enrich → **v1 가격 preflight**(finite `price>0` 아니면 `modify_invalid_args` 거부 + `_consumed` 설정; #2391 — 기존 `event.price or 0.0` 추론 제거, 정정은 항상 지정가이므로 `order_type="limit"` 고정) → RuleContext 생성 → 계좌/전략별 룰 평가(`TradeFrequencyRule`은 빼고 평가한다, #3099. 엔진이 방향을 채운 뒤의 방향이 매수면 `UnrealizedLossLimitRule`도 계좌 룰·전략 룰 모두에서 빼고 평가한다, #3117 — v1 게이트웨이가 매수 정정을 수량 불변·원주문 가격 이하로만 받으므로 원주문의 금액을 넘지 않고, 그 주문은 접수 때의 룰 평가를 지났다. 게이트웨이는 정정가를 주문 추적 기록의 원주문 가격과 비교하고 그 값은 정정 뒤에도 바뀌지 않으므로, 가격을 낮춘 주문을 원주문 가격까지 다시 올리는 정정도 미실현 손실 룰 없이 통과한다(원주문이 접수 때 승인받은 금액 안이다). 포지션 크기·총 노출 룰의 정정 입력(보유 0)이 판정을 느슨하게 하는 것도 이 전제에 기댄다. 원주문의 금액을 넘는 정정이 열리면(#2393) 이 제외를 다시 본다) → 결과 이벤트 발행. 룰 거부 시 `OrderModifyRejectedEvent` + `_consumed`. **룰 통과 시**: broker-level 정정 v1(price-only)이 지원되므로 Gateway(priority=50)가 fail-closed 게이트 후 broker 위임 → `OrderModifyExecutedEvent`(성공) 또는 사유별 `OrderModifyRejectedEvent`. 고급 케이스(수량변경 등)=#2393.
+- `OrderModifyEvent` (priority=100): 주문 정정 평가 — `event.account_id` 필터링 → symbol/side enrich → **계좌 상태 확인**(정지면 `account_suspended`, 상태를 조회할 수 없으면 `account_status_unavailable`의 `OrderModifyRejectedEvent` + `_consumed` + 운영자 알림 한 건 — 새 주문과 같은 확인과 알림) → **v1 가격 preflight**(finite `price>0` 아니면 `modify_invalid_args` 거부 + `_consumed` 설정; #2391 — 기존 `event.price or 0.0` 추론 제거, 정정은 항상 지정가이므로 `order_type="limit"` 고정) → RuleContext 생성 → 계좌/전략별 룰 평가(`TradeFrequencyRule`은 빼고 평가한다, #3099. 엔진이 방향을 채운 뒤의 방향이 매수면 `UnrealizedLossLimitRule`도 계좌 룰·전략 룰 모두에서 빼고 평가한다, #3117 — v1 게이트웨이가 매수 정정을 수량 불변·원주문 가격 이하로만 받으므로 원주문의 금액을 넘지 않고, 그 주문은 접수 때의 룰 평가를 지났다. 게이트웨이는 정정가를 주문 추적 기록의 원주문 가격과 비교하고 그 값은 정정 뒤에도 바뀌지 않으므로, 가격을 낮춘 주문을 원주문 가격까지 다시 올리는 정정도 미실현 손실 룰 없이 통과한다(원주문이 접수 때 승인받은 금액 안이다). 포지션 크기·총 노출 룰의 정정 입력(보유 0)이 판정을 느슨하게 하는 것도 이 전제에 기댄다. 원주문의 금액을 넘는 정정이 열리면(#2393) 이 제외를 다시 본다) → 결과 이벤트 발행. 룰 거부 시 `OrderModifyRejectedEvent` + `_consumed`. **룰 통과 시**: broker-level 정정 v1(price-only)이 지원되므로 Gateway(priority=50)가 fail-closed 게이트 후 broker 위임 → `OrderModifyExecutedEvent`(성공) 또는 사유별 `OrderModifyRejectedEvent`. 고급 케이스(수량변경 등)=#2393.
 - `ConfigChangedEvent`: 룰 설정 변경 감지. `category="rule"` + `key="accounts.{account_id}.rules"`이면 해당 계좌 엔진만 계좌 룰을 재로드하고, `category="strategy_rule"` + `key="accounts.{account_id}.strategy_rules"`이면 해당 계좌 엔진만 전략별 룰 전체(전략 ID별 리스트의 사전)를 재로드한다. 같은 category의 다른 key는 무시한다. 전략별 룰은 사전 전체를 룰로 만든 뒤에만 바꿔 끼우고, 실패하면 이전 전략별 룰을 유지하며 오류 로그와 운영자 알림(`NotificationEvent(level="error", category="system")`, 저장값 원문 없음)을 낸다(실행 중에는 그것으로 막지 않는다). `rules_unavailable`의 해제는 원인별이다 — 계좌 룰이 원인이면 `category="rule"`·자기 key의 리스트 재로드가 성공할 때만, 전략별 룰이 원인이면 `category="strategy_rule"`·자기 key의 사전 재로드가 성공할 때만 그 원인을 푼다. 재로드가 실패하면 해제하지 않는다.
 
 ### 룰 레지스트리
@@ -55,11 +55,10 @@ RuleEngine은 `OrderRequestEvent` 처리 시 active-order readiness gate(계층 
 - **fail-closed**: registry 미주입 / 조회 예외도 `not_ready`로 취급해 차단한다. 멀티계좌 중 1개만 ready면 그 계좌만 통과한다.
 - **stop order 재진입**: `_trigger_order` → 변환 `OrderRequestEvent`도 계층1을 통과하므로 트리거 시점 readiness로 재평가된다(별도 처리 불요).
 
-**청산 SELL 비대칭 정책 ([must_fix D], R4 확정, normative)**: 봇 삭제 시 `_liquidate_positions`(시장가 매도)도 계층1을 통과한다. broker `not_ready` 시 청산 SELL은 **거부**한다 — 체결 추적이 불가하면 #2395와 동일 위험이므로 SELL을 면제하지 않는다. 단 반드시 다음을 보장한다.
+**청산 SELL 비대칭 정책 ([must_fix D], R4 확정, normative)**: 사유에 청산 표지(`liquidation:`)가 붙은 SELL도 계층1을 통과한다(표지를 붙이는 src의 생산자는 없고, 전략의 시그널의 사유로도 닿는다). 표지는 거부의 알림의 문구만 바꾸고 거부의 여부는 같다. broker `not_ready` 시 청산 SELL은 **거부**한다 — 체결 추적이 불가하면 #2395와 동일 위험이므로 SELL을 면제하지 않는다. 단 반드시 다음을 보장한다.
 
 1. terminal update(계층별 `OrderRejectedEvent` 등) 발행.
 2. 운영자 alert: `NotificationEvent(level=error, category=system, "청산 차단: account not_ready — 수동 청산 필요")`.
-3. 봇 삭제 / 포지션 state semantics 보존: 봇 삭제는 **진행**하되 **미청산 포지션을 운영자에게 명시 노출**한다.
 
 reserve를 사용하지 않는 SELL이므로 release는 불요하나, 거부 가시성은 필수다(BUY 차단은 안전, SELL 차단은 미청산 포지션 잔존 리스크 — 비대칭을 normative로 명시).
 

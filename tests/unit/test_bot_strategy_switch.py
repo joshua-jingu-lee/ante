@@ -1323,6 +1323,9 @@ class TestSwitchRevokesSignalKey:
         assert await signal_keys.get_key("bot1") is None
 
 
+_REBIND_PRIMITIVES = frozenset({"_rebind_and_save", "_restore_strategy"})
+
+
 def test_every_public_switch_revokes_signal_key():
     import ast
     import inspect
@@ -1338,7 +1341,7 @@ def test_every_public_switch_revokes_signal_key():
     for fn in cls.body:
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if fn.name.startswith("_"):
+        if fn.name in _REBIND_PRIMITIVES:
             continue
         called = {
             n.func.attr
@@ -1570,7 +1573,7 @@ def test_every_public_switch_revokes_stale_key_before_rebinding():
     for fn in cls.body:
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if fn.name.startswith("_"):
+        if fn.name in _REBIND_PRIMITIVES:
             continue
         calls = [
             n

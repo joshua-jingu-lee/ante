@@ -123,24 +123,21 @@ class VirtualExecutor:
         """G9 + G7 backstop — virtual 경로 최종 차단 사유 토큰(fail-closed)."""
         from ante.account.gate import (
             ACCOUNT_NOT_READY_REASON,
-            ACCOUNT_STATUS_UNAVAILABLE_REASON,
-            ACCOUNT_SUSPENDED_REASON,
-            STATUS_UNAVAILABLE,
+            account_status_block_reason,
             active_trading_blocked,
             derive_account_status,
         )
-        from ante.account.models import AccountStatus
 
         if self._runtime_readiness is None or self._account_service is None:
             return ACCOUNT_NOT_READY_REASON
 
-        status = derive_account_status(
-            self._account_service, fetched, fetch_failed=fetch_failed
+        status_reason = account_status_block_reason(
+            derive_account_status(
+                self._account_service, fetched, fetch_failed=fetch_failed
+            )
         )
-        if status == AccountStatus.SUSPENDED:
-            return ACCOUNT_SUSPENDED_REASON
-        if status is STATUS_UNAVAILABLE:
-            return ACCOUNT_STATUS_UNAVAILABLE_REASON
+        if status_reason is not None:
+            return status_reason
 
         broker_type = getattr(fetched, "broker_type", None)
         trading_mode = getattr(fetched, "trading_mode", None)
