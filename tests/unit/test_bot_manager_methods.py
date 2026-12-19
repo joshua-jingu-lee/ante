@@ -21,6 +21,7 @@ from ante.strategy import (
     StrategyMeta,
 )
 from ante.strategy.registry import StrategyRegistry
+from tests.unit.test_bot_restore import _ContextFactory, _register
 
 # ── Fake 구현체 ──────────────────────────────────
 
@@ -91,6 +92,27 @@ async def _restart_wait_bot(manager, ctx):
     await manager.start_bot("bot1")
     await _until(lambda: bot.status == BotStatus.ERROR)
     return bot
+
+
+async def _reboot(eventbus, db) -> tuple[BotManager, int]:
+    """같은 DB 위에 새 관리자를 세우고 ``restore_bots`` 까지 돈다(데몬 재기동)."""
+    manager = BotManager(
+        eventbus=eventbus,
+        db=db,
+        context_factory=_ContextFactory(),  # type: ignore[arg-type]
+    )
+    await manager.initialize()
+    return manager, await manager.restore_bots()
+
+
+def _skipped(caplog, bot_id: str) -> list[str]:
+    """``bot_id`` 의 복원 건너뜀 경고들."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= 30
+        and r.getMessage().startswith(f"봇 복원 건너뜀: bot_id={bot_id} ")
+    ]
 
 
 # ── Fixtures ─────────────────────────────────────
@@ -568,22 +590,24 @@ def _bot_config_default(name: str):
 
 
 class TestBotConfigDBRoundtrip:
-    """``_save_bot_config`` 와 ``load_from_db`` 의 runtime control 라운드트립.
+    """``_save_bot_config`` 와 복원(``restore_bots``)의 runtime control 라운드트립.
 
     Refs #1457 — Implementation Plan v2 의 case A/B1/B2/C1/C2/C3/D 를 커버한다.
+    복원되는 행은 실제로 등록한 전략을 가리킨다(복원은 전략 파일을 로드한다).
     """
 
     @pytest.mark.parametrize("auto_restart", [True, False])
     async def test_full_roundtrip_runtime_controls(
-        self, manager, eventbus, ctx, db, auto_restart
+        self, manager, eventbus, ctx, db, auto_restart, tmp_path
     ):
         """case A: 5필드 + auto_restart 가 라운드트립 후 보존된다.
 
         ``auto_restart`` 는 True/False 모두 보존되어야 한다.
         """
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         config = BotConfig(
             bot_id="bot-roundtrip",
-            strategy_id="s1",
+            strategy_id=strategy_id,
             account_id="acc-test",
             interval_seconds=120,
             auto_restart=auto_restart,
@@ -594,10 +618,8 @@ class TestBotConfigDBRoundtrip:
         )
         await manager.create_bot(config, SimpleStrategy, ctx)
 
-        # 새 매니저로 DB 에서 다시 로드 — 프로세스 재시작 시뮬레이션
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        # 새 매니저로 DB 에서 복원 — 프로세스 재시작 시뮬레이션
+        manager2, count = await _reboot(eventbus, db)
         assert count == 1
 
         loaded = manager2.get_bot("bot-roundtrip")
@@ -612,7 +634,7 @@ class TestBotConfigDBRoundtrip:
     async def test_save_persists_all_runtime_control_keys(self, manager, ctx, db):
         """``_save_bot_config`` 가 5 runtime control 키를 ``config_json`` 에 직렬화한다.
 
-        Refs #1457: 누락 시 ``load_from_db`` 가 default 로 복원해버려 silent
+        Refs #1457: 누락 시 ``restore_bots`` 가 default 로 복원해버려 silent
         값 회귀가 발생한다.
         """
         import json as _json
@@ -643,22 +665,21 @@ class TestBotConfigDBRoundtrip:
         assert saved["max_signals_per_step"] == 42
 
     async def test_missing_legacy_row_restores_dataclass_defaults(
-        self, manager, eventbus, db
+        self, manager, eventbus, db, tmp_path
     ):
         """case B1: 5필드가 모두 누락된 legacy row 는 dataclass default 로 복원된다."""
         import json as _json
 
         legacy_config = _json.dumps({"interval_seconds": 60})
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("legacy-bot", "legacy", "s1", "acc-test", legacy_config, "created"),
+            ("legacy-bot", "legacy", strategy_id, "acc-test", legacy_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        manager2, count = await _reboot(eventbus, db)
         assert count == 1
 
         bot = manager2.get_bot("legacy-bot")
@@ -680,7 +701,7 @@ class TestBotConfigDBRoundtrip:
         )
 
     async def test_partial_legacy_row_preserves_present_fields(
-        self, manager, eventbus, db
+        self, manager, eventbus, db, tmp_path
     ):
         """case B2: 일부 필드만 있는 partial row — 있는 값 보존 + 나머지 default."""
         import json as _json
@@ -692,16 +713,15 @@ class TestBotConfigDBRoundtrip:
                 "max_restart_attempts": 5,
             }
         )
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("partial-bot", "partial", "s1", "acc-test", partial, "created"),
+            ("partial-bot", "partial", strategy_id, "acc-test", partial, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        count = await manager2.load_from_db()
+        manager2, count = await _reboot(eventbus, db)
         assert count == 1
 
         bot = manager2.get_bot("partial-bot")
@@ -722,7 +742,7 @@ class TestBotConfigDBRoundtrip:
         )
 
     async def test_invalid_runtime_control_row_is_skipped_with_warning(
-        self, manager, eventbus, db, caplog
+        self, manager, eventbus, db, caplog, tmp_path
     ):
         """case C1: ``validate_runtime_controls`` 위반 row 는 skip + warning."""
         import json as _json
@@ -730,11 +750,12 @@ class TestBotConfigDBRoundtrip:
 
         # valid row 1건
         valid_config = _json.dumps({"interval_seconds": 60})
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("good-bot", "good", "s1", "acc-test", valid_config, "created"),
+            ("good-bot", "good", strategy_id, "acc-test", valid_config, "created"),
         )
         # invalid: restart_cooldown_seconds=0 (MIN_RESTART_COOLDOWN_SECONDS=10)
         invalid_config = _json.dumps(
@@ -747,63 +768,54 @@ class TestBotConfigDBRoundtrip:
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("bad-cooldown", "bad", "s1", "acc-test", invalid_config, "created"),
+            ("bad-cooldown", "bad", strategy_id, "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
         # invalid row 만 skip — valid row 는 정상 load
         assert count == 1
         assert manager2.get_bot("good-bot") is not None
         assert manager2.get_bot("bad-cooldown") is None
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
-        assert any(
-            "bad-cooldown" in m and "invalid bot config row skip" in m
-            for m in warn_messages
-        )
+        [warned] = _skipped(caplog, "bad-cooldown")
+        assert "— ValueError: " in warned
 
     async def test_explicit_null_auto_restart_row_is_skipped_with_warning(
-        self, manager, eventbus, db, caplog
+        self, manager, eventbus, db, caplog, tmp_path
     ):
         """case C2 (auto_restart=null): explicit null row 는 skip + warning."""
         import json as _json
         import logging
 
         valid_config = _json.dumps({"interval_seconds": 60})
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("good-bot", "good", "s1", "acc-test", valid_config, "created"),
+            ("good-bot", "good", strategy_id, "acc-test", valid_config, "created"),
         )
         null_config = _json.dumps({"interval_seconds": 60, "auto_restart": None})
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("null-auto", "null", "s1", "acc-test", null_config, "created"),
+            ("null-auto", "null", strategy_id, "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
         # null row 만 skip — 다른 정상 row 는 계속 load
         assert count == 1
         assert manager2.get_bot("good-bot") is not None
         assert manager2.get_bot("null-auto") is None
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
-        assert any(
-            "null-auto" in m and "invalid bot config row skip" in m
-            for m in warn_messages
-        )
+        [warned] = _skipped(caplog, "null-auto")
+        assert "— ValueError: " in warned
 
     async def test_explicit_null_numeric_field_row_is_skipped_with_warning(
-        self, manager, eventbus, db, caplog
+        self, manager, eventbus, db, caplog, tmp_path
     ):
         """case C2 (max_restart_attempts=null): 숫자 필드 explicit null 도 skip."""
         import json as _json
@@ -812,92 +824,77 @@ class TestBotConfigDBRoundtrip:
         null_config = _json.dumps(
             {"interval_seconds": 60, "max_restart_attempts": None}
         )
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("null-num", "null", "s1", "acc-test", null_config, "created"),
+            ("null-num", "null", strategy_id, "acc-test", null_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
         assert count == 0
         assert manager2.get_bot("null-num") is None
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
-        assert any(
-            "null-num" in m and "invalid bot config row skip" in m
-            for m in warn_messages
-        )
+        [warned] = _skipped(caplog, "null-num")
+        assert "— ValueError: " in warned
 
     async def test_invalid_interval_seconds_row_is_skipped_with_warning(
-        self, manager, eventbus, db, caplog
+        self, manager, eventbus, db, caplog, tmp_path
     ):
         """case C3: invalid ``interval_seconds`` 도 새 except 분기로 skip."""
         import json as _json
         import logging
 
         invalid_config = _json.dumps({"interval_seconds": -1})
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("bad-interval", "bad", "s1", "acc-test", invalid_config, "created"),
+            ("bad-interval", "bad", strategy_id, "acc-test", invalid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
         assert count == 0
         assert manager2.get_bot("bad-interval") is None
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
-        assert any(
-            "bad-interval" in m and "invalid bot config row skip" in m
-            for m in warn_messages
-        )
+        [warned] = _skipped(caplog, "bad-interval")
+        assert "— ValueError: " in warned
 
     async def test_invalid_account_id_row_not_absorbed_by_value_error_branch(
-        self, manager, eventbus, db, caplog
+        self, manager, eventbus, db, caplog, tmp_path
     ):
-        """case D: InvalidAccountIdError 회귀 — 새 ValueError 분기로 흡수되지 않는다.
+        """case D: InvalidAccountIdError 회귀 — ValueError 로 흡수되지 않는다.
 
-        Refs #1241 SPLIT-2 의 기존 skip 분기는 그대로 동작해야 하고, log
-        message 는 invalid runtime control 분기와 구분되어야 한다.
+        Refs #1241 SPLIT-2 의 skip 은 그대로 동작해야 하고, 건너뜀의 경고는
+        invalid runtime control 의 예외(ValueError)와 구분되어야 한다.
         """
         import json as _json
         import logging
 
         valid_config = _json.dumps({"interval_seconds": 60})
         # account_id="" 는 ``require_account_id`` 가 InvalidAccountIdError raise
+        strategy_id, _ = await _register(db, tmp_path, "s1")
         await db.execute(
             """INSERT INTO bots
                (bot_id, name, strategy_id, account_id, config_json, status)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            ("blank-acc", "blank", "s1", "", valid_config, "created"),
+            ("blank-acc", "blank", strategy_id, "", valid_config, "created"),
         )
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
         with caplog.at_level(logging.WARNING):
-            count = await manager2.load_from_db()
+            manager2, count = await _reboot(eventbus, db)
 
         assert count == 0
         assert manager2.get_bot("blank-acc") is None
-        warn_messages = [r.message for r in caplog.records if r.levelno >= 30]
-        # 기존 SPLIT-2 분기의 메시지 형식이 유지된다 (별도 분기로 라우팅).
-        assert any(
-            "blank-acc" in m and "invalid account_id row skip" in m
-            for m in warn_messages
-        )
-        # 새 ValueError 분기 메시지로 잘못 흡수되지 않는다.
-        assert not any(
-            "blank-acc" in m and "invalid bot config row skip" in m
-            for m in warn_messages
-        )
+        [warned] = _skipped(caplog, "blank-acc")
+        # 계좌 형식의 예외로 건너뛴다 (별도 예외로 라우팅).
+        assert "— InvalidAccountIdError: " in warned
+        # ValueError 분기로 잘못 흡수되지 않는다.
+        assert "— ValueError: " not in warned
 
 
 # ── create_bot service boundary defense-in-depth (#1459) ─────────
@@ -1058,27 +1055,27 @@ class TestDeletedBotIdReuse:
     """soft delete 한 bot_id 로는 다시 만들 수 없다 (#2700)."""
 
     async def test_soft_deleted_id_does_not_vanish_after_reboot(
-        self, manager, eventbus, ctx, db
+        self, manager, eventbus, ctx, db, tmp_path
     ):
         """삭제 → 같은 id 로 생성 → 재부팅: 메모리에 있는 봇은 재부팅 뒤에도 있다."""
+        s1, _ = await _register(db, tmp_path, "s1")
+        s2, _ = await _register(db, tmp_path, "s2")
         await manager.create_bot(
-            BotConfig(bot_id="bot-re", strategy_id="s1", account_id="acc-a"),
+            BotConfig(bot_id="bot-re", strategy_id=s1, account_id="acc-a"),
             SimpleStrategy,
             ctx,
         )
         await manager.delete_bot("bot-re")
         try:
             await manager.create_bot(
-                BotConfig(bot_id="bot-re", strategy_id="s2", account_id="acc-b"),
+                BotConfig(bot_id="bot-re", strategy_id=s2, account_id="acc-b"),
                 SimpleStrategy,
                 ctx,
             )
         except BotAlreadyExistsError:
             pass
 
-        manager2 = BotManager(eventbus=eventbus, db=db)
-        await manager2.initialize()
-        await manager2.load_from_db()
+        manager2, _ = await _reboot(eventbus, db)
         in_memory = manager.get_bot("bot-re") is not None
         after_reboot = manager2.get_bot("bot-re") is not None
         assert in_memory == after_reboot

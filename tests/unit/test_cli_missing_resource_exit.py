@@ -844,7 +844,7 @@ class TestBotSignalKeySoftDeletedBotExit:
     삭제된 봇에 orphan credential 을 재발급했다 (#1596가 막으려는 버그류).
 
     수정: 존재확인에 ``AND status != 'deleted'`` 추가 →
-    ``BotManager.load_from_db`` 의 운영 bot 정의
+    ``BotManager.restore_bots`` 의 운영 bot 정의
     (``FROM bots WHERE status != 'deleted'``)와 정렬. soft-deleted bot 은
     row 없는 미존재 bot 과 동일한 missing sentinel → 동일 거부
     ("봇을 찾을 수 없습니다" + exit 1 + ``BOT_NOT_FOUND``), orphan 미발급.
@@ -854,7 +854,7 @@ class TestBotSignalKeySoftDeletedBotExit:
     runtime IPC (``bot.signal_key.rotate``) 전용으로 이전되었으므로,
     soft-deleted bot rotate 거부는 서버 ``BotManager.rotate_signal_key`` 의
     ``BotNotFoundError`` → ``BOT_NOT_FOUND`` envelope 으로 일어나며 (server
-    ``load_from_db`` 도 ``WHERE status != 'deleted'`` 정렬), rotate 케이스는
+    ``restore_bots`` 도 ``WHERE status != 'deleted'`` 정렬), rotate 케이스는
     ``ipc_send`` 의 server envelope surface 만 lock 한다.
     """
 

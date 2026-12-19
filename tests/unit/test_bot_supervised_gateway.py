@@ -1,7 +1,7 @@
 """새 길의 취소가 실제 관문과 증권사의 결과를 거친다 (#3665).
 
 옛 길의 테스트로만 잡히던 손실 통제의 칸(9, 10 셋째, 11, 14, 16, 18)을 새 길
-(``BotManager(supervised=True)``)에서 본다. 관문, 추적기의 구독, Treasury는 실제이고
+(감독자와 실행기의 관리자)에서 본다. 관문, 추적기의 구독, Treasury는 실제이고
 증권사만 가짜다(결과를 고르고, 관문의 ``asyncio.Event`` 로 붙잡는다).
 """
 
@@ -113,8 +113,8 @@ class GatewayRig(AccountRig):
         super().__init__(db, tmp_path)
         self.broker = FakeBroker()
 
-    async def setup(self, supervised: bool | None = True, **kwargs: Any) -> None:
-        await super().setup(supervised, **kwargs)
+    async def setup(self, **kwargs: Any) -> None:
+        await super().setup(**kwargs)
         _subscribe_order_tracker(self.bus, self.tracker)
         self.gateway = APIGateway(
             account_service=SimpleNamespace(  # type: ignore[arg-type]

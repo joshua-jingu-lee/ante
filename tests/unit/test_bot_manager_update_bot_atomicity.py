@@ -886,15 +886,13 @@ async def _until(condition, seconds: float = 5.0) -> None:
     await asyncio.wait_for(spin(), seconds)
 
 
-async def _manager_with_treasury(eventbus, db, ctx, *, supervised: bool = True):
+async def _manager_with_treasury(eventbus, db, ctx):
     treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-test")
     await treasury.initialize()
     await treasury.set_account_balance(1_000_000)
     tm = _FakeTreasuryManager()
     tm.register("acc-test", treasury)
-    manager = BotManager(
-        eventbus=eventbus, db=db, treasury_manager=tm, supervised=supervised
-    )
+    manager = BotManager(eventbus=eventbus, db=db, treasury_manager=tm)
     await manager.initialize()
     await _make_stopped_bot(manager, ctx, account_id="acc-test")
     return manager, treasury
