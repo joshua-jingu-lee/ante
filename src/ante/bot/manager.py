@@ -20,7 +20,13 @@ from ante.bot.config import (
     validate_new_bot_id,
     validate_runtime_controls,
 )
-from ante.bot.desired_store import DESIRED_SCHEMA, DesiredStore, saved_of
+from ante.bot.desired_store import (
+    DESIRED_SCHEMA,
+    DesiredRow,
+    DesiredStore,
+    saved_of,
+    shown,
+)
 from ante.bot.exceptions import (
     BotAlreadyExistsError,
     BotError,
@@ -49,7 +55,6 @@ from ante.bot.lifecycle import (
     Policy,
     Reason,
     Reply,
-    Saved,
     SetTimer,
     Shutdown,
     Stage,
@@ -381,7 +386,8 @@ class BotManager:
             account = await self._account_service.get(config.account_id)
             if account.status == AccountStatus.DELETED:
                 raise AccountDeletedError(f"삭제된 계좌: {config.account_id}")
-        saved = saved_of(await self._desired.load(config.bot_id))
+        row = await self._desired.load(config.bot_id)
+        saved = saved_of(row)
         try:
             strategy_cls: type[Strategy] = _NoStrategy
             if saved.desired is not Desired.DELETE:
@@ -396,7 +402,7 @@ class BotManager:
             if self._snapshot is not None:
                 self._snapshot.cleanup(config.bot_id)
             raise
-        self._register_new_bot(config, strategy_cls, ctx, account, saved)
+        self._register_new_bot(config, strategy_cls, ctx, account, row)
         logger.info(
             "봇 복원: %s (전략: %s, 바라는 상태: %s)",
             config.bot_id,
@@ -410,12 +416,10 @@ class BotManager:
         strategy_cls: type[Strategy],
         ctx: StrategyContext,
         account: Any,
-        saved: Saved | None = None,
+        row: DesiredRow | None = None,
     ) -> Bot:
         """``Bot`` 을 만들어 이벤트 구독과 봇 목록에 등록한다(저장이 없으면 생성됨)."""
-        return self._register_supervised(
-            config, strategy_cls, ctx, account, saved or saved_of(None)
-        )
+        return self._register_supervised(config, strategy_cls, ctx, account, row)
 
     def _subscribe_events(self) -> None:
         """시스템 이벤트 구독."""
@@ -1327,7 +1331,7 @@ class BotManager:
         strategy_cls: type[Strategy],
         ctx: StrategyContext,
         account: Any,
-        saved: Saved,
+        row: DesiredRow | None,
     ) -> Bot:
         """새 길의 등록: 봇과 실행기와 감독자를 만들어 잇고 감독자를 띄운다."""
         bot_id = config.bot_id
@@ -1343,13 +1347,14 @@ class BotManager:
             blocked=lambda: self._blocking(bot_id),
             stop_reason=lambda: self._stop_reason_of(bot_id),
             deleting=lambda: not self._is_registered(bot),
+            status=shown(row)[0],
         )
         self._register_bot_events(bot)
         self._bots[bot_id] = bot
         executor = BotEffects(bot, self._ports(bot), sleep=self._sleep)
         supervisor = BotSupervisor(
             bot_id,
-            saved,
+            saved_of(row),
             _policy(bot),
             executor,
             sleep=self._sleep,
@@ -1358,7 +1363,6 @@ class BotManager:
             deleted=lambda: self._retire(bot_id, supervisor),
         )
         executor.attach(supervisor)
-        executor.show_restored(supervisor.state.shown)
         self._executors[bot_id] = executor
         self._supervisors[bot_id] = supervisor
         supervisor.start()

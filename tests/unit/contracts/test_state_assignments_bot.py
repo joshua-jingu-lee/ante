@@ -55,7 +55,7 @@ _UPDATE_BOTS = re.compile(r"\bUPDATE\s+BOTS\b")
 _INSERT_BOTS = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+BOTS\b")
 
 EXPECTED_STATUS_ASSIGNMENTS = [
-    (_BOT, "__init__", "BotStatus.CREATED"),
+    (_BOT, "__init__", "status"),
     (_EXECUTOR, "_show", "after"),
 ]
 

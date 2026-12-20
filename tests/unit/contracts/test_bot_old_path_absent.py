@@ -450,8 +450,8 @@ def test_control_transition_table_read_by_the_bot_is_caught():
         _MANAGER: _read(_MANAGER),
         _BOT: _replace_once(
             _read(_BOT),
-            "        self.status = BotStatus.CREATED\n",
-            "        self.status = BotStatus.CREATED\n"
+            "        self.status = status\n",
+            "        self.status = status\n"
             "        self._allowed = BOT_STATUS_TRANSITIONS[self.status]\n",
         ),
     }

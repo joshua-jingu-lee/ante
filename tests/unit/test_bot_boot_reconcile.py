@@ -24,9 +24,9 @@ from click.testing import CliRunner
 from ante.account.errors import AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.account.service import AccountService
-from ante.bot import BotConfig, BotManager
+from ante.bot import BotConfig, BotManager, BotStatus
 from ante.bot.desired_store import DesiredStore
-from ante.bot.exceptions import BotNotFoundError, BotStateConflict
+from ante.bot.exceptions import BotError, BotNotFoundError, BotStateConflict
 from ante.bot.lifecycle import Desired, IntentReason, Reason, Stage
 from ante.broker.fill_scheduler import business_date_kst
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
@@ -155,6 +155,16 @@ class Server:
             sleep=self.clock.sleep,
         )
         self.manager.set_stop_order_manager(self.stops)
+        self.registered: list[tuple[str, BotStatus, BotStatus]] = []
+        register = self.manager._register_supervised
+
+        def recorded(*args: Any) -> Any:
+            bot = register(*args)
+            shown = self.manager._supervisors[bot.bot_id].state.shown
+            self.registered.append((bot.bot_id, bot.status, shown))
+            return bot
+
+        self.manager._register_supervised = recorded  # type: ignore[method-assign]
         await self.manager.initialize()
         for kind in (NotificationEvent, OrderCancelEvent, BotStartedEvent):
             self.bus.subscribe(kind, self._record)
@@ -365,6 +375,8 @@ class Boots:
         if before_boot is not None:
             before_boot(server)
         await asyncio.wait_for(server.manager.restore_bots(), QUICK)
+        for bot_id, status, shown in server.registered:
+            assert status is shown, f"{bot_id}: 봇 {status}, 감독자 {shown}"
         return server
 
     async def row(self, bot_id: str = BOT) -> tuple[str, str, int] | None:
@@ -815,3 +827,27 @@ async def test_m14_offline_list_and_info_read_the_saved_values(boots: Boots) -> 
             bots[bot_id]["status"],
             bots[bot_id]["stop_reason"],
         )
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 시작의 저장을 끊는 칸이다")
+async def test_a_start_whose_save_is_cut_by_shutdown(boots: Boots) -> None:
+    """지금의 동작: 「봇 시작」이 나간 뒤 시작의 저장을 기다리는 중에 종료가 감독자를
+    닫으면 시작의 호출자는 실패의 답을 받고, 저장이 닿지 않은 봇은 다시 뜬 뒤
+    생성됨이다.
+    """
+    server = await boots.first()
+    held = server.hold_saves()
+    await server.create(managed.Idle, await boots.register("s1"))
+    held.hold()
+    starting = asyncio.ensure_future(server.manager.start_bot(BOT))
+    server.pending.append(starting)
+    await until(lambda: held.entered == 1)
+    assert len(server.started()) == 1
+    await server.cut()
+
+    assert isinstance(starting.exception(), BotError)
+    assert "종료 중" in str(starting.exception())
+    after = await boots.boot()
+    await after.settled()
+    assert _shown(after) == ("created", None)
+    assert managed.Calls.starts == 1
