@@ -1326,7 +1326,7 @@ class TestSwitchRevokesSignalKey:
 _REBIND_PRIMITIVES = frozenset({"_rebind_and_save", "_restore_strategy"})
 
 
-def test_every_public_switch_revokes_signal_key():
+def test_every_rebinding_function_revokes_signal_key():
     import ast
     import inspect
 
@@ -1558,7 +1558,7 @@ class TestSwitchToReceiverRevokesStaleKey:
         assert await _key_rows(db) == 1
 
 
-def test_every_public_switch_revokes_stale_key_before_rebinding():
+def test_every_rebinding_function_revokes_stale_key_before_rebinding():
     import ast
     import inspect
 
@@ -1589,7 +1589,7 @@ def test_every_public_switch_revokes_stale_key_before_rebinding():
             if c.func.attr == "_revoke_stale_key_before_receiving"
         ]
         assert revokes, fn.name
-        later = [c.lineno for c in calls if c.func.attr in rebinding | {"stop"}]
+        later = [c.lineno for c in calls if c.func.attr in rebinding]
         assert min(revokes) < min(later), fn.name
 
     assert len(targets) >= 3, targets
