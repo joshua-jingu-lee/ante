@@ -474,12 +474,13 @@ class FailOnRelease(Idle):
 class SeesStatus(Idle):
     """``on_stop`` 에서 본 봇의 보이는 상태를 적는다."""
 
-    rig: StoreRig
+    rig: StoreRig | None = None
     seen: list[BotStatus] = []
 
     def on_stop(self) -> None:
         super().on_stop()
-        SeesStatus.seen.append(SeesStatus.rig.bot.status)
+        if SeesStatus.rig is not None:
+            SeesStatus.seen.append(SeesStatus.rig.bot.status)
 
 
 @pytest.mark.parametrize("cause", ["stop", "delete", "account"])
@@ -616,17 +617,21 @@ async def test_on_stop_sees_stopping_under_a_held_save(rig: StoreRig) -> None:
     """붙든 저장 아래의 정지: 전략이 ``on_stop`` 에서 본 봇은 정지 중이다."""
     SeesStatus.rig = rig
     SeesStatus.seen = []
-    rig.build(SeesStatus)
-    held = rig.with_held()
-    await rig.running()
-    await until(lambda: held.entered == 1)
-    held.hold()
-    asking = rig.intent(Desired.STOP)
-    await until(lambda: held.entered == 2)
-    held.release()
-    reply = await asyncio.wait_for(asking, QUICK)
-    assert reply is not None and reply.ok
-    assert SeesStatus.seen == [BotStatus.STOPPING]
+    try:
+        rig.build(SeesStatus)
+        held = rig.with_held()
+        await rig.running()
+        await until(lambda: held.entered == 1)
+        held.hold()
+        asking = rig.intent(Desired.STOP)
+        await until(lambda: held.entered == 2)
+        held.release()
+        reply = await asyncio.wait_for(asking, QUICK)
+        assert reply is not None and reply.ok
+        assert SeesStatus.seen == [BotStatus.STOPPING]
+    finally:
+        SeesStatus.rig = None
+        SeesStatus.seen = []
 
 
 class FakeAccounts:

@@ -923,6 +923,7 @@ def test_decision1_deleted_rejects_delete() -> None:
 
 
 def test_decision2_human_start_clears_attempts_and_error() -> None:
+    """옛 튜플은 main 8617a7f7의 전이 함수의 출력이다(단언을 옛 튜플에 대어 확인)."""
     bot = waiting(Policy(2, True))
     run = bot.state.run + 1
     effects = bot.intent(Desired.RUN, "r")
