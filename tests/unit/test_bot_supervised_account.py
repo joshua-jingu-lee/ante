@@ -1076,7 +1076,6 @@ async def test_the_account_sweep_has_no_deadline_and_reports_after_the_broker(
     await _publish(rig, _suspended())
     await until(lambda: rig.cancel_seen == ["ord-1"])
     cleanup = rig.manager._suspension_cleanups[ACCT]
-    rig.clock.wake_including_deadlines()
     assert rig.clock.describe() == []
     assert not cleanup.done()
     assert rig.notes(SWEEP_TITLE) == []
