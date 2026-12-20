@@ -58,6 +58,67 @@ _BOT_DETAIL: dict[str, Any] = {
     "created_at": "2026-01-01T00:00:00",
 }
 
+_SAVED_ROWS: list[dict[str, Any]] = [
+    {
+        "bot_id": "bot-1",
+        "name": "테스트 봇",
+        "strategy_id": "strat-1",
+        "account_id": "acc-1",
+        "status": "created",
+        "created_at": "2026-01-01T00:00:00",
+        "desired": "run",
+        "desired_reason": "command",
+        "desired_ran": 1,
+    },
+    {
+        "bot_id": "bot-2",
+        "name": "momentum",
+        "strategy_id": "strat-2",
+        "account_id": "acc-2",
+        "status": "created",
+        "created_at": "2026-01-02T00:00:00",
+        "desired": "stop",
+        "desired_reason": "rule_engine",
+        "desired_ran": 1,
+    },
+    {
+        "bot_id": "bot-3",
+        "name": "legacy",
+        "strategy_id": "strat-3",
+        "account_id": "acc-1",
+        "status": "created",
+        "created_at": "2026-01-03T00:00:00",
+        "desired": "delete",
+        "desired_reason": "command",
+        "desired_ran": 0,
+    },
+    {
+        "bot_id": "bot-4",
+        "name": "fresh",
+        "strategy_id": "strat-4",
+        "account_id": "acc-1",
+        "status": "created",
+        "created_at": "2026-01-04T00:00:00",
+        "desired": None,
+        "desired_reason": None,
+        "desired_ran": None,
+    },
+]
+"서버 정지 중의 목록: 실행, 정지, 삭제가 저장된 봇과 저장이 없는 봇."
+
+_SAVED_DETAIL: dict[str, Any] = {
+    "bot_id": "bot-5",
+    "name": "정지 봇",
+    "strategy_id": "strat-5",
+    "account_id": "acc-1",
+    "status": "created",
+    "interval_seconds": 60,
+    "created_at": "2026-01-05T00:00:00",
+    "desired": "stop",
+    "desired_reason": "telegram",
+    "desired_ran": 1,
+}
+
 _POSITIONS: list[dict[str, Any]] = [
     {
         "symbol": "005930",
@@ -150,6 +211,8 @@ _CASES: dict[str, list[str]] = {
     **_pair("list_account", ["bot", "list", "--account", "acc-1"]),
     **_pair("info", ["bot", "info", "bot-1"]),
     "info_minimal_direct": ["bot", "info", "bot-3"],
+    "list_saved_direct": ["bot", "list"],
+    "info_saved_direct": ["bot", "info", "bot-5"],
     "create_account": [*_CREATE_ARGS, "--account", "acc-1", "--id", "bot-9"],
     "create_auto_account": list(_CREATE_ARGS),
     "remove_ipc": ["bot", "remove", "bot-1", "--yes"],
@@ -223,6 +286,10 @@ def _db_for(branch: str) -> AsyncMock:
         rows = _BOT_ROWS
     elif branch == "list_account_direct":
         rows = _BOT_ROWS[:1]
+    elif branch == "list_saved_direct":
+        rows = _SAVED_ROWS
+    elif branch == "info_saved_direct":
+        one = _SAVED_DETAIL
     elif branch == "info_direct":
         one = _BOT_DETAIL
     elif branch == "info_minimal_direct":
@@ -517,7 +584,8 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '    "account_id": "acc-1",\n'
         '    "status": "stopped",\n'
         '    "interval_seconds": 60,\n'
-        '    "created_at": "2026-01-01T00:00:00"\n'
+        '    "created_at": "2026-01-01T00:00:00",\n'
+        '    "stop_reason": null\n'
         "  }\n"
         "}\n"
     ),
@@ -537,7 +605,92 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '    "bot_id": "bot-3",\n'
         '    "name": "legacy",\n'
         '    "strategy_id": "strat-3",\n'
-        '    "status": "stopped"\n'
+        '    "status": "stopped",\n'
+        '    "stop_reason": null\n'
+        "  }\n"
+        "}\n"
+    ),
+    ("list_saved_direct", "text"): (
+        "      bot_id |         name |  strategy_id |   account_id |       "
+        "status |   created_at\n"
+        "------------------------------------------------------------------"
+        "---------------------\n"
+        "       bot-1 |        테스트 봇 |      strat-1 |        acc-1 |   "
+        "   stopped | 2026-01-01T00:00:00\n"
+        "       bot-2 |     momentum |      strat-2 |        acc-2 |   "
+        "   stopped | 2026-01-02T00:00:00\n"
+        "       bot-3 |       legacy |      strat-3 |        acc-1 |   "
+        "   created | 2026-01-03T00:00:00\n"
+        "       bot-4 |        fresh |      strat-4 |        acc-1 |   "
+        "   created | 2026-01-04T00:00:00\n"
+    ),
+    ("list_saved_direct", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "bots": [\n'
+        "      {\n"
+        '        "bot_id": "bot-1",\n'
+        '        "name": "테스트 봇",\n'
+        '        "strategy_id": "strat-1",\n'
+        '        "account_id": "acc-1",\n'
+        '        "status": "stopped",\n'
+        '        "created_at": "2026-01-01T00:00:00",\n'
+        '        "stop_reason": "server_restart"\n'
+        "      },\n"
+        "      {\n"
+        '        "bot_id": "bot-2",\n'
+        '        "name": "momentum",\n'
+        '        "strategy_id": "strat-2",\n'
+        '        "account_id": "acc-2",\n'
+        '        "status": "stopped",\n'
+        '        "created_at": "2026-01-02T00:00:00",\n'
+        '        "stop_reason": "rule_engine"\n'
+        "      },\n"
+        "      {\n"
+        '        "bot_id": "bot-3",\n'
+        '        "name": "legacy",\n'
+        '        "strategy_id": "strat-3",\n'
+        '        "account_id": "acc-1",\n'
+        '        "status": "created",\n'
+        '        "created_at": "2026-01-03T00:00:00",\n'
+        '        "stop_reason": null\n'
+        "      },\n"
+        "      {\n"
+        '        "bot_id": "bot-4",\n'
+        '        "name": "fresh",\n'
+        '        "strategy_id": "strat-4",\n'
+        '        "account_id": "acc-1",\n'
+        '        "status": "created",\n'
+        '        "created_at": "2026-01-04T00:00:00",\n'
+        '        "stop_reason": null\n'
+        "      }\n"
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    ),
+    ("info_saved_direct", "text"): (
+        "  Bot ID    : bot-5\n"
+        "  이름      : 정지 봇\n"
+        "  전략      : strat-5\n"
+        "  계좌      : acc-1\n"
+        "  상태      : stopped\n"
+        "  생성일    : 2026-01-05T00:00:00\n"
+    ),
+    ("info_saved_direct", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "bot_id": "bot-5",\n'
+        '    "name": "정지 봇",\n'
+        '    "strategy_id": "strat-5",\n'
+        '    "account_id": "acc-1",\n'
+        '    "status": "stopped",\n'
+        '    "interval_seconds": 60,\n'
+        '    "created_at": "2026-01-05T00:00:00",\n'
+        '    "stop_reason": "telegram"\n'
         "  }\n"
         "}\n"
     ),

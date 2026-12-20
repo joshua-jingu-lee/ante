@@ -1432,10 +1432,8 @@ async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
         ),
     )
     outcome: list[BaseException | None] = []
-    marks: list[int] = []
 
     async def rule(event: OrderRequestEvent) -> None:
-        marks.append(rig.sup().handled)
         try:
             await rig.manager.assign_strategy(BOT, record.strategy_id)
         except BaseException as e:
@@ -1450,7 +1448,7 @@ async def test_assign_strategy_inside_a_supervisor_is_refused_without_effect(
     assert isinstance(outcome[0], BotStateConflict)
     await asyncio.wait_for(rig.sup().join(), 5)
     assert rig.sup().state.stage is Stage.RUNNING
-    assert rig.sup().handled == marks[0]
+    assert rig.sup().handled == 1
     assert bot.config.strategy_id == f"s-{BOT}"
     assert keys.revoked == []
 
@@ -2124,7 +2122,7 @@ async def test_table_p4_start_from_the_step_event_does_not_wait(rig: Rig) -> Non
     await asyncio.wait_for(rig.sup().join(), 5)
     [(mark, after)] = seen
     assert after == mark
-    assert rig.sup().handled == mark + 1
+    assert rig.sup().handled == 2
     assert bot._run.number == 1 and Calls.starts == 1
     assert rig.sup().state.stage is Stage.RUNNING
 

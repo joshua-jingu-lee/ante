@@ -1,8 +1,9 @@
 """데몬 재시작 뒤 DB의 봇을 메모리로 복원한다 (#2813).
 
 매니저 A로 봇을 만든 뒤, 같은 DB 위의 새 EventBus·AccountService·BotManager
-(데몬 재시작)로 ``initialize`` → ``restore_bots`` 를 돌려 본다. 복원은 로드만
-한다 — 봇을 시작하지 않고, 룰·시그널 키·예산·``bots`` 행을 건드리지 않는다.
+(데몬 재시작)로 ``initialize`` → ``restore_bots`` 를 돌려 본다. 복원은 봇을 시작하지
+않고, 룰·시그널 키·예산·``bots`` 행을 건드리지 않는다(삭제가 저장된 행과 행마다의 바라는
+상태는 ``test_bot_boot_reconcile.py`` 가 본다).
 """
 
 from __future__ import annotations
@@ -244,7 +245,9 @@ async def _bot_rows(db) -> list[dict[str, Any]]:
 
 
 class TestRestore:
-    async def test_bot_survives_restart_as_created(self, db, tmp_path, before):
+    async def test_bot_survives_restart_stopped_with_its_reason(
+        self, db, tmp_path, before
+    ):
         strategy = await _register(db, tmp_path, "s1")
         await _create(
             before,
@@ -264,7 +267,8 @@ class TestRestore:
 
         bot = after.manager.get_bot("bot-1")
         assert bot is not None
-        assert bot.status == BotStatus.CREATED
+        assert bot.status == BotStatus.STOPPED
+        assert bot.get_info()["stop_reason"] == "command"
         assert bot._strategy_cls.__name__ == "Probe_s1"
         assert bot.config.name == "이름-bot-1"
         assert bot.config.account_id == "acc-test"

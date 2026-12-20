@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 import click
 
 from ante.account.scoping import is_invalid_account_id
+from ante.bot.desired_store import JOINED_FROM_BOTS, joined_row, shown
 from ante.cli._validators import (
     reject_invalid_account_id,
     validate_positive_finite_amount,
@@ -45,6 +46,11 @@ _SIGNAL_KEY_UNKNOWN_OUTCOME = (
 )
 BOT_STOP_TIMEOUT_SECONDS = 240.0
 BOT_REMOVE_TIMEOUT_SECONDS = 360.0
+_LIST_SQL = (
+    "SELECT b.bot_id, b.name, b.strategy_id, b.account_id, b.status, b.created_at, "
+    + JOINED_FROM_BOTS
+    + " WHERE b.status != 'deleted'"
+)
 
 
 @click.group()
@@ -54,6 +60,20 @@ def bot() -> None:
 
 def _run(coro: Coroutine[Any, Any, Any]) -> Any:
     return asyncio.run(coro)
+
+
+def _offline_bot(row: Any) -> dict[str, Any]:
+    """서버 정지 중의 봇 항목: 저장된 바라는 상태가 있으면 상태와 멈춘 사유를 채운다."""
+    data = dict(row)
+    columns = {
+        k: data.pop(k, None) for k in ("desired", "desired_reason", "desired_ran")
+    }
+    saved = joined_row(data["bot_id"], columns)
+    if saved is None:
+        return {**data, "stop_reason": None}
+    status, reason = shown(saved)
+    data["status"] = status.value
+    return {**data, "stop_reason": None if reason is None else reason.value}
 
 
 @asynccontextmanager
@@ -125,16 +145,11 @@ def bot_list(ctx: click.Context, account_id: str | None) -> CommandResult:
         async with _create_services(ctx=ctx) as (db, _, _, _):
             if account_id is not None:
                 rows = await db.fetch_all(
-                    "SELECT bot_id, name, strategy_id, account_id, status, created_at"
-                    " FROM bots WHERE status != 'deleted' AND account_id = ?",
-                    (account_id,),
+                    _LIST_SQL + " AND b.account_id = ?", (account_id,)
                 )
             else:
-                rows = await db.fetch_all(
-                    "SELECT bot_id, name, strategy_id, account_id, status, created_at"
-                    " FROM bots WHERE status != 'deleted'"
-                )
-            return [{**dict(r), "stop_reason": None} for r in rows]
+                rows = await db.fetch_all(_LIST_SQL)
+            return [_offline_bot(r) for r in rows]
 
     async def _run_list() -> list[dict[str, Any]]:
         from ante.cli.commands.ipc_helpers import ipc_send
@@ -172,8 +187,12 @@ def bot_info(ctx: click.Context, bot_id: str) -> CommandResult:
 
     async def _run_info_fallback() -> dict[str, Any] | None:
         async with _create_services(ctx=ctx) as (db, _, _, _):
-            row = await db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (bot_id,))
-            return dict(row) if row else None
+            row = await db.fetch_one(
+                "SELECT b.*, " + JOINED_FROM_BOTS + " WHERE b.bot_id = ?"
+                " AND b.status != 'deleted'",
+                (bot_id,),
+            )
+            return _offline_bot(row) if row else None
 
     async def _run_info() -> dict[str, Any] | None:
         from ante.cli.commands.ipc_helpers import ipc_send

@@ -63,6 +63,7 @@ def _assert_current_worktree_import_path() -> None:
 TABLE_DESCRIPTIONS: dict[str, str] = {
     "accounts": "계좌 등록 정보",
     "bots": "봇 등록 정보",
+    "bot_desired": "봇의 바라는 상태와 멈춘 사유",
     "signal_keys": "봇별 시그널 키",
     "strategies": "전략 등록 정보",
     "trades": "체결 기록",

@@ -154,7 +154,8 @@ def test_restart_preserves_budget_and_ledger(daemon: DaemonHarness) -> None:
 
 def _assert_bot_restored(daemon: DaemonHarness, before: dict[str, Any]) -> None:
     restored = daemon.cli("bot", "info", BOT_ID)["data"]
-    assert restored["status"] == "created"
+    assert (before["status"], before["stop_reason"]) == ("stopped", "command")
+    assert (restored["status"], restored["stop_reason"]) == ("stopped", "command")
     for key in ("strategy_id", "account_id", "name", "config"):
         assert restored[key] == before[key], key
     listed = daemon.cli("bot", "list")["data"]["bots"]

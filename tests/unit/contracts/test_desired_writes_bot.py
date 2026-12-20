@@ -6,8 +6,8 @@
 ``transaction``)를 부르는 곳은 ``DesiredStore.save`` 안의 하나뿐이다 — 쓰기가 문장
 하나라야 기한에 버린 쓰기도 쓰기의 잠금을 한 번만 잡아 차례를 지킨다.
 
-**표**: ``src/ante`` 에는 ``bot_desired`` 를 만드는 문장(``CREATE TABLE``)이 없다 —
-이 단계에서는 테스트의 틀만 표를 만든다.
+**표**: ``src/ante`` 에서 ``bot_desired`` 를 만드는 문장(``CREATE TABLE``)은 저장 모듈의
+``DESIRED_SCHEMA`` 하나다(관리자의 ``initialize`` 가 실행한다).
 
 **처리**: ``src/ante`` 에서 전이 모델(``bot/lifecycle.py``) 밖의 ``SaveDesired`` 를
 처리하는 자리(``case SaveDesired()`` 나 ``isinstance(…, SaveDesired)``)는 실행기의
@@ -136,8 +136,8 @@ def test_the_store_writes_once_inside_save() -> None:
     assert writer_calls(_sources()[_STORE]) == ["DesiredStore.save"]
 
 
-def test_no_source_creates_the_table_yet() -> None:
-    assert creates_table(_sources()) == set()
+def test_only_the_store_module_creates_the_table() -> None:
+    assert creates_table(_sources()) == {_STORE}
 
 
 def test_save_desired_is_handled_in_the_executor_apply_only() -> None:
@@ -166,7 +166,7 @@ def test_control_the_table_named_or_made_elsewhere_is_caught() -> None:
         '\n\nX = "CREATE TABLE IF NOT EXISTS bot_desired (bot_id TEXT)"\n'
     )
     assert table_strings(sources) == {_STORE, "src/ante/bot/manager.py"}
-    assert creates_table(sources) == {"src/ante/bot/manager.py"}
+    assert creates_table(sources) == {_STORE, "src/ante/bot/manager.py"}
 
 
 def test_control_a_second_handler_is_caught() -> None:

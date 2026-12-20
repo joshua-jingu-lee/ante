@@ -49,6 +49,7 @@ class Bot:
         blocked: Callable[[], bool] | None = None,
         stop_reason: Callable[[], Reason | None] | None = None,
         deleting: Callable[[], bool] | None = None,
+        status: BotStatus = BotStatus.CREATED,
     ) -> None:
         self.config = config
         self.bot_id = config.bot_id
@@ -64,7 +65,7 @@ class Bot:
         self._stop_reason = stop_reason
         self._deleting = deleting
 
-        self.status = BotStatus.CREATED
+        self.status = status
         self.strategy: Strategy | None = None
         self.started_at: datetime | None = None
         self.stopped_at: datetime | None = None

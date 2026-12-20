@@ -1,10 +1,10 @@
 """바라는 상태의 저장: 저장소, 실행기의 저장, 기다림의 자리와 기한과 차례 (#3718).
 
-실제 감독자와 실제 실행기(``BotEffects``), SQLite DB 위에서 본다. 표는 이 파일의
-``DESIRED_TABLE_SQL`` 이 만든다(운영에는 아직 표를 만드는 문장이 없다). 저장을
-붙드는 것은 실제 DB 앞의 관문(``HeldDb``)이나 실제 DB의 쓰기 잠금을 쥔 트랜잭션이다.
-시간은 가짜 시계뿐이다. 관리자와 규칙 엔진을 거치는 칸은 테스트가 저장소를 관리자의
-실행기의 포트에 손으로 넘긴다(운영의 배선은 넘기지 않는다).
+실제 감독자와 실제 실행기(``BotEffects``), SQLite DB 위에서 본다. 표는 운영의 문장
+``DESIRED_SCHEMA`` 가 만든다. 저장을 붙드는 것은 실제 DB 앞의 관문(``HeldDb``)이나 실제
+DB의 쓰기 잠금을 쥔 트랜잭션이다. 시간은 가짜 시계뿐이다. 관리자와 규칙 엔진을 거치는
+칸은 관리자의 저장소를 붙드는 관문 위의 것으로 바꾼 뒤 봇을 만든다 — 실행기에 저장소를
+넘기는 것은 운영의 배선(``BotManager._ports``)이다.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from ante.bot import BotStatus
-from ante.bot.desired_store import DesiredStore
+from ante.bot.desired_store import DESIRED_SCHEMA, DesiredStore
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
 from ante.bot.lifecycle import (
     AccountSuspended,
@@ -54,17 +54,6 @@ from tests.unit.test_bot_executor import (
     Swallow,
     turn,
 )
-
-DESIRED_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS bot_desired (
-    bot_id      TEXT PRIMARY KEY,
-    desired     TEXT NOT NULL CHECK (desired IN ('run', 'stop', 'delete')),
-    reason      TEXT NOT NULL,
-    ran         INTEGER NOT NULL DEFAULT 0 CHECK (ran IN (0, 1)),
-    updated_at  TEXT NOT NULL
-)
-"""
-"테스트의 틀이 만드는 바라는 상태의 표. 표를 만드는 운영의 문장은 이것과 같아야 한다."
 
 FAILED = "봇 삭제 기록 실패 — 직접 확인 필요"
 QUICK = 5.0
@@ -218,7 +207,7 @@ async def _open_rig(tmp_path: Path, table: bool) -> AsyncIterator[StoreRig]:
         try:
             await made.setup()
             if table:
-                await db.execute_script(DESIRED_TABLE_SQL)
+                await db.execute_script(DESIRED_SCHEMA)
             yield made
         finally:
             await _close_rig(made)
@@ -644,18 +633,12 @@ class FakeAccounts:
         self.suspended.append(account_id)
 
 
-def _wire_store_until_pr2(manager: Any, store: DesiredStore) -> None:
-    """관리자의 ``_ports`` 를 인스턴스에서 바꿔 끼운다(둘째 PR의 배선이 대신한다)."""
-    ports = manager._ports
-    manager._ports = lambda bot: dataclasses.replace(ports(bot), desired=store)
-
-
 @pytest.fixture
 async def mrig(tmp_path: Path) -> AsyncIterator[managed.Rig]:
-    """관리자의 틀: 관리자의 실행기의 포트에 바라는 상태의 저장소를 손으로 넘긴다.
+    """관리자의 틀: 관리자의 저장소를 그 봇의 쓰기를 붙드는 관문 위의 것으로 바꾼다.
 
-    임시: 둘째 PR(#3718)이 운영의 배선을 넣으면 ``_wire_store_until_pr2`` 의 끼움을
-    지우고 관리자의 배선으로 세운다.
+    표는 관리자의 ``initialize`` 가 만들고, 실행기에 저장소를 넘기는 것은 운영의
+    배선이다.
     """
     db = Database(str(tmp_path / "manager.db"))
     await db.connect()
@@ -664,8 +647,7 @@ async def mrig(tmp_path: Path) -> AsyncIterator[managed.Rig]:
     made.held = held  # type: ignore[attr-defined]
     try:
         await made.setup()
-        await db.execute_script(DESIRED_TABLE_SQL)
-        _wire_store_until_pr2(made.manager, DesiredStore(held))  # type: ignore[arg-type]
+        made.manager._desired = DesiredStore(held)  # type: ignore[arg-type]
         yield made
     finally:
         held.release()
@@ -760,7 +742,7 @@ async def test_rule_halt_after_a_rule_stop_waits_at_most_one_save_deadline(
 
 @pytest.fixture
 async def erig(tmp_path: Path) -> AsyncIterator[entries.EntryRig]:
-    """입구의 틀: 관리자의 실행기의 포트에 그 봇의 쓰기를 붙드는 저장소를 넘긴다."""
+    """입구의 틀: 관리자의 저장소를 그 봇의 쓰기를 붙드는 관문 위의 것으로 바꾼다."""
     db = Database(str(tmp_path / "entries.db"))
     await db.connect()
     made = entries.EntryRig(db, tmp_path)
@@ -769,8 +751,7 @@ async def erig(tmp_path: Path) -> AsyncIterator[entries.EntryRig]:
     try:
         await made.setup()
         made.wire()
-        await db.execute_script(DESIRED_TABLE_SQL)
-        _wire_store_until_pr2(made.manager, DesiredStore(held))  # type: ignore[arg-type]
+        made.manager._desired = DesiredStore(held)  # type: ignore[arg-type]
         yield made
     finally:
         held.release()
