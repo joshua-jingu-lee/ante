@@ -27,6 +27,13 @@ enum, 클래스 본문에 이름이 ``_`` 로 시작하는 대입(``_ignore_``·
 도출한 멤버 이름 집합이 모듈을 import해 얻은 ``__members__`` 의 이름 집합과
 같아야 한다. 사본과 가짜 소스에는 하지 않는다.
 
+**정본이 다른 파일에 있는 enum**: :data:`TABLE_ELSEWHERE` 에 등록된 enum은 등록된
+자리(파일, 이름)의 모듈 수준 값이 쌍의 표(``frozenset({(E.a, E.b), ...})`` 리터럴,
+원소가 모두 ``E`` 의 멤버의 두 개짜리 튜플, 멤버 전부가 한 번 이상 나온다)이고, 그
+파일이 ``E`` 를 정의의 모듈에서 별칭 없이 import하며, 정의의 파일에 dict의 전이표가
+없을 때만 「표 있음」이다. 등록은 면제가 아니라 「표가 저 자리에 있다」는 주장이다 —
+표가 사라지거나 모양이 깨지거나 표가 둘이면 「표 없음」이 되어 실패한다.
+
 **판정**: 실측의 「표 없음」 집합이 :data:`BASELINE_WITHOUT_TABLE` 과 집합으로
 같을 때만 통과한다. 표를 단 enum은 같은 변경에서 기준선에서 지운다.
 
@@ -35,7 +42,7 @@ enum, 클래스 본문에 이름이 ``_`` 로 시작하는 대입(``_ignore_``·
 
 알려진 한계: 표가 있는지만 보고 코드가 그 표를 쓰는지는 보지 않는다. 정의
 밖의 표 모양(문자열 키, ``MappingProxyType(...)``, ``frozenset([...])``,
-함수 호출로 만든 표, 다른 파일의 표)은 「표 없음」이다. 함수형
+함수 호출로 만든 표, 등록되지 않은 다른 파일의 표)은 「표 없음」이다. 함수형
 ``Enum("X", ...)``, ``Flag`` 베이스, 이름이 ``Enum`` 으로 끝나지 않는 사용자
 베이스, 이름이 ``Status``·``State`` 로 끝나지 않는 enum은 상태 enum으로
 세지 않는다. 별칭(``B = A``)도 멤버로 센다. 정적 판별은 클래스 머리의
@@ -60,6 +67,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 BASELINE_WITHOUT_TABLE: frozenset[str] = frozenset()
 
+TABLE_ELSEWHERE: dict[str, tuple[str, str]] = {
+    "src/ante/bot/config.py::BotStatus": ("src/ante/bot/lifecycle.py", "SHOWN_PAIRS"),
+}
+
 MODEL_ENUM = "src/ante/strategy/registry.py::StrategyStatus"
 MODEL_TABLE = "src/ante/strategy/registry.py 의 _ALLOWED_TRANSITIONS"
 
@@ -73,6 +84,11 @@ _OPEN_BODY_NOTE = (
     "(멤버 이름은 _로 시작하지 않는다)"
 )
 _ALLOWED_UNDERSCORE_NAMES = frozenset({"_ignore_", "_order_"})
+_TWO_TABLES_NOTE = (
+    "정본이 다른 파일에 등록됐는데 정의의 파일에도 dict의 전이표가 있다. "
+    "표를 하나로 둔다"
+)
+_ELSEWHERE_NOTE = "등록된 자리의 값이 그 enum의 쌍의 표가 아니다"
 
 
 def _base_name(base: ast.expr) -> str:
@@ -242,16 +258,121 @@ def has_transition_table(
     return False
 
 
-def measure_tables(root: Path) -> dict[str, bool]:
-    """상태 enum 식별자마다 「표 있음」 여부를 돌려준다."""
+def _module_value(module: ast.Module, name: str) -> ast.expr | None:
+    for stmt in module.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and stmt.targets[0].id == name
+        ):
+            return stmt.value
+        if (
+            isinstance(stmt, ast.AnnAssign)
+            and stmt.value is not None
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == name
+        ):
+            return stmt.value
+    return None
+
+
+def _is_pair_table(value: ast.expr, enum_name: str, members: set[str]) -> bool:
+    if not (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id == "frozenset"
+        and not value.keywords
+        and len(value.args) == 1
+        and isinstance(value.args[0], ast.Set)
+    ):
+        return False
+    seen: set[str] = set()
+    for pair in value.args[0].elts:
+        if not isinstance(pair, ast.Tuple) or len(pair.elts) != 2:
+            return False
+        if not all(_is_member_ref(elt, enum_name, members) for elt in pair.elts):
+            return False
+        seen.update(elt.attr for elt in pair.elts if isinstance(elt, ast.Attribute))
+    return seen == members
+
+
+def _imports_enum(module: ast.Module, enum_name: str, source_module: str) -> bool:
+    if any(
+        isinstance(stmt, ast.ClassDef) and stmt.name == enum_name
+        for stmt in module.body
+    ):
+        return False
+    return any(
+        isinstance(stmt, ast.ImportFrom)
+        and stmt.level == 0
+        and stmt.module == source_module
+        and any(a.name == enum_name and a.asname is None for a in stmt.names)
+        for stmt in module.body
+    )
+
+
+def has_table_elsewhere(
+    root: Path, ident: str, enum_name: str, members: list[str], place: tuple[str, str]
+) -> bool:
+    """등록된 자리(파일, 이름)의 모듈 수준 값이 ``enum_name`` 의 쌍의 표이면 참이다.
+
+    쌍의 표는 ``frozenset({(E.a, E.b), ...})`` 리터럴이고, 원소가 모두 ``E`` 의 멤버의
+    두 개짜리 튜플이며, 멤버 전부가 한 번 이상 나온다. 그 파일은 ``E`` 를 정의의
+    모듈에서 별칭 없이 import하고 같은 이름의 클래스를 정의하지 않는다.
+    """
+    path = root / place[0]
+    member_set = set(members)
+    if not member_set or not path.is_file():
+        return False
+    module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    value = _module_value(module, place[1])
+    if value is None or not _is_pair_table(value, enum_name, member_set):
+        return False
+    return _imports_enum(module, enum_name, _module_name(ident))
+
+
+def measure_tables(
+    root: Path, elsewhere: dict[str, tuple[str, str]] | None = None
+) -> dict[str, bool]:
+    """상태 enum 식별자마다 「표 있음」 여부를 돌려준다.
+
+    ``elsewhere`` (기본 :data:`TABLE_ELSEWHERE`)에 등록된 enum은 정의의 파일에 dict의
+    전이표가 없고 등록된 자리에 쌍의 표가 있을 때만 「표 있음」이다.
+    """
+    registry = TABLE_ELSEWHERE if elsewhere is None else elsewhere
     result: dict[str, bool] = {}
     for ident, (module, cls, module_level) in find_state_enums(root).items():
-        result[ident] = (
-            module_level
-            and has_closed_body(cls)
-            and has_transition_table(module, cls.name, enum_members(cls))
-        )
+        members = enum_members(cls)
+        own = has_transition_table(module, cls.name, members)
+        if ident in registry:
+            own = not own and has_table_elsewhere(
+                root, ident, cls.name, members, registry[ident]
+            )
+        result[ident] = module_level and has_closed_body(cls) and own
     return result
+
+
+def elsewhere_notes(
+    root: Path, elsewhere: dict[str, tuple[str, str]] | None = None
+) -> dict[str, list[str]]:
+    """등록된 enum마다 「표 없음」의 까닭(표가 둘, 등록된 자리의 모양)을 돌려준다."""
+    registry = TABLE_ELSEWHERE if elsewhere is None else elsewhere
+    notes: dict[str, list[str]] = {}
+    for ident, (module, cls, _) in find_state_enums(root).items():
+        if ident not in registry:
+            continue
+        members = enum_members(cls)
+        found: list[str] = []
+        if has_transition_table(module, cls.name, members):
+            found.append(_TWO_TABLES_NOTE)
+        if not has_table_elsewhere(root, ident, cls.name, members, registry[ident]):
+            found.append(
+                f"{_ELSEWHERE_NOTE}: {registry[ident][0]} 의 {registry[ident][1]}"
+            )
+        if found:
+            notes[ident] = found
+    return notes
 
 
 def diff_against_baseline(
@@ -266,6 +387,7 @@ def failure_message(
     missing: frozenset[str],
     not_top: frozenset[str],
     open_body: frozenset[str],
+    registered: dict[str, list[str]] | None = None,
 ) -> str:
     """비교 결과의 실패 메시지다. 차이가 없으면 빈 문자열이다."""
     lines: list[str] = []
@@ -275,6 +397,7 @@ def failure_message(
             notes = [_NOT_TOP_NOTE] if ident in not_top else []
             if ident in open_body:
                 notes.append(_OPEN_BODY_NOTE)
+            notes.extend((registered or {}).get(ident, []))
             suffix = f" ({'; '.join(notes)})" if notes else ""
             lines.append(f"  - {ident}{suffix}")
         lines.append(
@@ -289,10 +412,14 @@ def failure_message(
     return "\n".join(lines)
 
 
-def assert_matches_baseline(root: Path, baseline: frozenset[str]) -> None:
+def assert_matches_baseline(
+    root: Path,
+    baseline: frozenset[str],
+    elsewhere: dict[str, tuple[str, str]] | None = None,
+) -> None:
     """``root`` 의 실측을 ``baseline`` 과 비교하고 빈 통과 방지를 함께 단언한다."""
     enums = find_state_enums(root)
-    tables = measure_tables(root)
+    tables = measure_tables(root, elsewhere)
     without = frozenset(ident for ident, ok in tables.items() if not ok)
     not_top = frozenset(ident for ident, (_, _, top) in enums.items() if not top)
     open_body = frozenset(
@@ -300,7 +427,8 @@ def assert_matches_baseline(root: Path, baseline: frozenset[str]) -> None:
     )
     extra, missing = diff_against_baseline(without, baseline)
     problems: list[str] = []
-    message = failure_message(extra, missing, not_top, open_body)
+    registered = elsewhere_notes(root, elsewhere)
+    message = failure_message(extra, missing, not_top, open_body, registered)
     if message:
         problems.append(message)
     if not enums:
@@ -935,6 +1063,195 @@ def test_table_in_other_file_is_not_counted(tmp_path: Path) -> None:
         },
     )
     assert measure_tables(root) == {_ID + "FooStatus": False}
+
+
+# ---------------------------------------------------------------------------
+# 정본이 다른 파일에 있는 enum의 등록(#3722).
+# ---------------------------------------------------------------------------
+
+_BOT_ENUM = "src/ante/bot/config.py::BotStatus"
+_FOO_PLACE = {_ID + "FooStatus": ("src/ante/t.py", "P")}
+_PAIR_ENUM = (
+    'from enum import StrEnum\nclass FooStatus(StrEnum):\n    A = "a"\n    B = "b"\n'
+)
+_PAIR_IMPORT = "from ante.m import FooStatus\n"
+
+
+def test_table_elsewhere_registry_is_literal() -> None:
+    assert TABLE_ELSEWHERE == {
+        "src/ante/bot/config.py::BotStatus": (
+            "src/ante/bot/lifecycle.py",
+            "SHOWN_PAIRS",
+        ),
+    }
+
+
+def test_table_elsewhere_registry_points_at_module_level_state_enums() -> None:
+    enums = find_state_enums(_REPO_ROOT)
+    for ident in TABLE_ELSEWHERE:
+        assert ident in enums
+        assert enums[ident][2] is True
+    assert measure_tables(_REPO_ROOT)[_BOT_ENUM] is True
+
+
+PAIR_ROWS = [
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B), (FooStatus.B, FooStatus.A)})",
+        _PAIR_IMPORT,
+        True,
+        id="pairs-complete",
+    ),
+    pytest.param(
+        "P: frozenset[tuple[FooStatus, FooStatus]] = "
+        "frozenset({(FooStatus.A, FooStatus.B)})",
+        _PAIR_IMPORT,
+        True,
+        id="annassign-pairs",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.A)})",
+        _PAIR_IMPORT,
+        False,
+        id="member-missing",
+    ),
+    pytest.param(
+        "P = [(FooStatus.A, FooStatus.B)]", _PAIR_IMPORT, False, id="list-not-frozenset"
+    ),
+    pytest.param(
+        "P = {(FooStatus.A, FooStatus.B)}", _PAIR_IMPORT, False, id="set-not-frozenset"
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B, FooStatus.A)})",
+        _PAIR_IMPORT,
+        False,
+        id="triple",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B), (FooStatus.A, FooStatus.C)})",
+        _PAIR_IMPORT,
+        False,
+        id="non-member",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B), (Other.X, FooStatus.A)})",
+        _PAIR_IMPORT,
+        False,
+        id="member-of-other-enum",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B)})",
+        "",
+        False,
+        id="enum-not-imported",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B)})",
+        "from ante.other import FooStatus\n",
+        False,
+        id="imported-from-other-module",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B)})",
+        "from ante.m import BarStatus as FooStatus\n",
+        False,
+        id="imported-under-alias",
+    ),
+    pytest.param(
+        "P = frozenset({(FooStatus.A, FooStatus.B)})",
+        _PAIR_IMPORT + 'class FooStatus(StrEnum):\n    A = "a"\n    B = "b"\n',
+        False,
+        id="same-name-class-defined-there",
+    ),
+    pytest.param(
+        "Q = frozenset({(FooStatus.A, FooStatus.B)})",
+        _PAIR_IMPORT,
+        False,
+        id="other-name",
+    ),
+]
+
+
+@pytest.mark.parametrize(("table", "header", "expected"), PAIR_ROWS)
+def test_table_elsewhere_domain(
+    tmp_path: Path, table: str, header: str, expected: bool
+) -> None:
+    root = _write_tree(
+        tmp_path, {"m.py": _PAIR_ENUM, "t.py": header + "\n" + table + "\n"}
+    )
+    assert measure_tables(root, _FOO_PLACE)[_ID + "FooStatus"] is expected
+
+
+def test_table_elsewhere_with_a_dict_table_too_fails(tmp_path: Path) -> None:
+    root = _write_tree(
+        tmp_path,
+        {
+            "m.py": _PAIR_ENUM + "T = {FooStatus.A: set(), FooStatus.B: set()}\n",
+            "t.py": _PAIR_IMPORT + "P = frozenset({(FooStatus.A, FooStatus.B)})\n",
+        },
+    )
+    assert measure_tables(root, {}) == {_ID + "FooStatus": True}
+    assert measure_tables(root, _FOO_PLACE) == {_ID + "FooStatus": False}
+    with pytest.raises(AssertionError) as excinfo:
+        assert_matches_baseline(root, frozenset(), _FOO_PLACE)
+    message = str(excinfo.value)
+    assert _TWO_TABLES_NOTE in message
+    assert _ELSEWHERE_NOTE not in message
+    assert _listed(message, _INCREASED) == {_ID + "FooStatus"}
+
+
+def test_table_elsewhere_with_a_broken_pair_table_says_where(tmp_path: Path) -> None:
+    root = _write_tree(
+        tmp_path,
+        {
+            "m.py": _PAIR_ENUM,
+            "t.py": _PAIR_IMPORT + "P = [(FooStatus.A, FooStatus.B)]\n",
+        },
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        assert_matches_baseline(root, frozenset(), _FOO_PLACE)
+    message = str(excinfo.value)
+    assert f"{_ELSEWHERE_NOTE}: src/ante/t.py 의 P" in message
+    assert _TWO_TABLES_NOTE not in message
+
+
+def test_copy_without_the_registration_fails_on_the_bot_status(tmp_path: Path) -> None:
+    root = _copy_src(tmp_path)
+    with pytest.raises(AssertionError) as excinfo:
+        assert_matches_baseline(root, BASELINE_WITHOUT_TABLE, {})
+    assert _listed(str(excinfo.value), _INCREASED) == {_BOT_ENUM}
+
+
+def test_copy_with_the_old_table_revived_fails(tmp_path: Path) -> None:
+    root = _copy_src(tmp_path)
+    config = root / "src" / "ante" / "bot" / "config.py"
+    members = [m for m in enum_members(find_state_enums(root)[_BOT_ENUM][1])]
+    rows = "".join(f"    BotStatus.{m}: set(),\n" for m in members)
+    config.write_text(
+        config.read_text(encoding="utf-8") + f"\n\nOLD = {{\n{rows}}}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        assert_matches_baseline(root, BASELINE_WITHOUT_TABLE)
+    message = str(excinfo.value)
+    assert _listed(message, _INCREASED) == {_BOT_ENUM}
+    assert _TWO_TABLES_NOTE in message
+
+
+def test_copy_with_a_pair_of_another_enum_fails(tmp_path: Path) -> None:
+    root = _copy_src(tmp_path)
+    lifecycle = root / "src" / "ante" / "bot" / "lifecycle.py"
+    before = lifecycle.read_text(encoding="utf-8")
+    pair = "        (BotStatus.CREATED, BotStatus.RUNNING),\n"
+    assert before.count(pair) == 1
+    lifecycle.write_text(
+        before.replace(pair, "        (Stage.IDLE, BotStatus.RUNNING),\n"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        assert_matches_baseline(root, BASELINE_WITHOUT_TABLE)
+    message = str(excinfo.value)
+    assert _listed(message, _INCREASED) == {_BOT_ENUM}
+    assert _ELSEWHERE_NOTE in message
 
 
 # ---------------------------------------------------------------------------
