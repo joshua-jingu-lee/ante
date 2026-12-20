@@ -287,14 +287,15 @@ def _expect_failure(daemon: DaemonHarness, *args: str) -> str | None:
 def test_stop_and_remove_overlap(daemon: DaemonHarness) -> None:
     """정지의 정리 중에 온 삭제: 둘 다 성공하고 봇은 삭제된다.
 
-    기대의 근거: bot 03 「정지 중의 시작」(정지 중인 봇의 삭제는 그 정지의 정리가 끝난
-    뒤 삭제의 단계로 잇는다), 「정지 때의 미체결 주문」(정리가 끝난 뒤 기다리던 호출자가
-    정리 결과와 함께 답을 받는다)과 그 아래 「실행 중이거나 정지 중인 봇의 삭제는 정지와
-    삭제의 정리를 한 정리로 센다」의 문장(취소한 주문 수와 단계의 실패와 미완은 더하고,
-    취소 실패·조회 실패·건너뜀은 조회에 성공한 삭제의 취소 단계의 값으로 둔다 — 정지가
-    취소한 한 건에 삭제의 취소 단계는 열린 주문이 없어 0을 더한다), BotManager의
-    「삭제한 id는 다시 쓸 수 없다」, 「명령은 멱등한 의도다」(삭제 중이거나 삭제된 봇의
-    시작은 ``BOT_NOT_FOUND``), D-022(삭제는 되돌릴 수 없다).
+    기대의 근거: 생성 문서 bot-lifecycle 표 6 「정지 중, 삭제로 감」(정지 중인 봇의
+    삭제는 그 정지의 정리가 끝난 뒤 삭제의 단계로 잇는다), bot 03 「정지 때의 미체결
+    주문」(정리가 끝난 뒤 기다리던 호출자가 정리 결과와 함께 답을 받는다)과 그 아래
+    「실행 중이거나 정지 중인 봇의 삭제는 정지와 삭제의 정리를 한 정리로 센다」의
+    문장(취소한 주문 수와 단계의 실패와 미완은 더하고, 취소 실패·조회 실패·건너뜀은
+    조회에 성공한 삭제의 취소 단계의 값으로 둔다 — 정지가 취소한 한 건에 삭제의 취소
+    단계는 열린 주문이 없어 0을 더한다), BotManager의 「삭제한 id는 다시 쓸 수 없다」,
+    생성 문서 bot-lifecycle 표 7(삭제 중이거나 삭제된 봇의 시작은 ``BOT_NOT_FOUND``),
+    D-022(삭제는 되돌릴 수 없다).
     """
     strategy_id, held = _held_stop(daemon)
     remove = daemon.spawn_cli("bot", "remove", BOT_ID, "--yes")
@@ -363,11 +364,12 @@ def test_stop_and_remove_overlap(daemon: DaemonHarness) -> None:
 def test_start_stop_start_while_stopping(daemon: DaemonHarness) -> None:
     """정지의 정리 중에 시작, 정지, 시작을 연달아 넣는다: 마지막 의도가 이긴다.
 
-    기대의 근거: bot 03 「정지 중의 시작」(정지 중의 시작은 정리가 끝난 뒤 시작하고
-    그때 답한다, 그 사이에 정지가 다시 오면 그 시작에 ``BOT_STATE_CONFLICT``로 답한다),
-    「명령은 멱등한 의도다」(정지 중인 봇의 정지는 같은 정지의 답), D-022(마지막 의도가
-    이긴다). 앞의 시작의 답은 코드만 본다(답의 시기는 스펙이 정하지 않는다). 시작 1이
-    감독자에 닿았음은 사유가 ``null``로, 정지 2는 ``command``로 돌아옴으로 본다.
+    기대의 근거: 생성 문서 bot-lifecycle 표 6과 표 7의 「정지 중, 시작을 기다림」(정지
+    중의 시작은 정리가 끝난 뒤 시작하고 그때 답한다, 그 사이에 정지가 다시 오면 그
+    시작에 ``BOT_STATE_CONFLICT``로 답한다)과 「정지 중」(정지 중인 봇의 정지는 같은
+    정지의 답), D-022(마지막 의도가 이긴다). 앞의 시작의 답은 코드만 본다(답의 시기는
+    스펙이 정하지 않는다). 시작 1이 감독자에 닿았음은 사유가 ``null``로, 정지 2는
+    ``command``로 돌아옴으로 본다.
     """
     _, held = _held_stop(daemon)
     start_1 = daemon.spawn_cli("bot", "start", BOT_ID)
@@ -432,9 +434,9 @@ def test_start_stop_start_while_stopping(daemon: DaemonHarness) -> None:
 def test_start_while_stopping_runs_after_cleanup(daemon: DaemonHarness) -> None:
     """정지의 정리 중에 온 시작: 정리가 끝난 뒤 시작하고 그때 답한다.
 
-    기대의 근거: bot 03 「정지 중의 시작」(STOPPING인 봇의 시작·재개는 그 정지의 정리가
-    끝난 뒤 시작하고 그때 답한다)과 「명령은 멱등한 의도다」의 그 칸. 붙듦 아래에서
-    시작의 CLI가 살아 있었음이 「정리가 끝난 뒤 답한다」의 증거다.
+    기대의 근거: 생성 문서 bot-lifecycle 표 6과 표 7의 「정지 중」과 「정지 중, 시작을
+    기다림」(STOPPING인 봇의 시작·재개는 그 정지의 정리가 끝난 뒤 시작하고 그때 답한다).
+    붙듦 아래에서 시작의 CLI가 살아 있었음이 「정리가 끝난 뒤 답한다」의 증거다.
     """
     _, held = _held_stop(daemon)
     start = daemon.spawn_cli("bot", "start", BOT_ID)
@@ -478,9 +480,10 @@ def test_start_while_stopping_runs_after_cleanup(daemon: DaemonHarness) -> None:
 def test_kill_switch_and_start_overlap(daemon: DaemonHarness) -> None:
     """정지의 정리 중에 시작이 기다리는데 전체 계좌 정지가 온다: 시작은 거부된다.
 
-    기대의 근거: bot 03 「정지 중의 시작」(계좌 정지와 정지 중에 기다리던 시작의 답은
-    ``ACCOUNT_SUSPENDED``, 정지된 계좌의 시작은 거부), 「계좌 정지」(관리자는 봇의
-    정지를 기다리지 않고 돌아온다), 설계 근거 2(계좌의 정지 해제는 봇을 다시 시작하지
+    기대의 근거: 생성 문서 bot-lifecycle 표 7 「정지 중, 시작을 기다림」(계좌 정지와
+    정지 중에 기다리던 시작의 답은 ``ACCOUNT_SUSPENDED``), bot 03 「정지 중의
+    시작」(정지된 계좌의 시작은 거부), 「계좌 정지」(관리자는 봇의 정지를 기다리지 않고
+    돌아온다), 설계 근거 2(계좌의 정지 해제는 봇을 다시 시작하지
     않는다), D-022의 「막기가 먼저」. 겹친 시작이 주문을 내지 못했음은 그 봇의 추적된
     주문이 처음의 한 건뿐임으로 본다. 시작의 답은 코드만 본다. 시작이 감독자에 닿았음은
     사유가 ``null``로, 계좌 정지가 닿았음은 ``account_suspended``로 바뀜으로 본다.
