@@ -10,7 +10,7 @@
 
 **RUNNING 이탈과 잠금을 기다리던 작업**: 봇이 RUNNING을 떠나거나(정지, ERROR, 삭제, 계좌 정지) 실행이 실패로 끝나면 `_signal_lock`을 기다리던 외부 시그널은 잠금을 얻은 뒤 버려지고 `on_data`가 불리지 않는다. 시그널이 봇의 핸들러(`on_external_signal`)에 들어온 뒤 봇이 다시 시작됐으면(재개, `assign_strategy`, 자동 재시작) 상태가 RUNNING이어도 버려진다. 시작마다 새 실행(세대)이 생긴다. 외부 시그널은 봇의 핸들러에 들어올 때 그때의 실행을 쥐고, 실행 루프는 제 실행을 든다. 이전 세대의 실행 루프는 간격 대기에서 깨어나거나 잠금을 얻었을 때 스텝을 실행하지 않고 끝난다. 이렇게 끝날 때와 이전 세대의 루프가 예외로 끝날 때에는 봇의 상태와 실행 태스크를 바꾸지 않고 이벤트도 발행하지 않는다(예외는 경고 로그로만 남긴다). 옛 실행 루프에 대한 이 서술은 루프가 끝나는 지점만 다룬다.
 
-**정지 중의 시작**: STOPPING인 봇의 시작·재개와 삭제, 그 사이에 온 정지·삭제·계좌 정지·서버 종료가 기다리던 시작에 주는 답은 [bot-lifecycle.md](../../architecture/generated/bot-lifecycle.md)의 표 6 「정지 중, 시작을 기다림」·「정지 중, 삭제로 감」과 표 7이다. 서버 종료의 `SERVICE_UNAVAILABLE`은 「서비스가 종료 중입니다」인 `BotError`로 답한다. 봇의 계좌가 정지(suspended)면 `start_bot`·`resume_bot`과 `assign_strategy`의 재시작은 `AccountSuspendedError`로 거부한다(IPC `bot.start`의 응답은 `ACCOUNT_SUSPENDED`, 아래 설계 근거 2). 봇의 삭제는 포지션을 두는 soft 삭제다.
+**정지 중의 시작**: STOPPING인 봇의 시작·재개와 삭제, 그 사이에 온 정지·삭제·계좌 정지·서버 종료가 기다리던 시작에 주는 답과 그 끝은 [bot-lifecycle.md](../../architecture/generated/bot-lifecycle.md)의 표 7 「정지 중」·「정지 중, 시작을 기다림」의 행이다. 서버 종료의 `SERVICE_UNAVAILABLE`은 「서비스가 종료 중입니다」인 `BotError`로 답한다. 봇의 삭제는 포지션을 두는 soft 삭제다.
 
 **정지 뒤의 주문**: 봇의 정지, 계좌 정지, 삭제, 서비스 종료가 요청되면, 그리고 실행이 실패로 끝나면(「봇 자동 재시작 정책」의 실패) 감독자가 처리하기 전부터 그 봇의 주문이 닫힌다. 주문은 다음 시작에서만 다시 열린다. 실행 루프가 한 스텝의 시그널을 발행한 뒤 세대가 바뀌었거나 주문이 닫혔으면, 그 루프는 대기 액션을 발행하지 않고 `BotStepCompletedEvent`도 내지 않고 끝난다. 실행 루프가 `Exception`으로 끝날 때 정지가 요청됐거나 봇이 정지 중이거나(STOPPING — 예: 전략이 정지의 취소를 다른 예외로 바꿔 올린 경우, #3477) 정지가 이미 끝났으면(STOPPED·DELETED) 상태를 ERROR로 바꾸지 않고 `BotErrorEvent`와 실패의 `BotStepCompletedEvent`도 발행하지 않는다(예외는 경고 로그로만 남긴다). 그래서 정지된 봇이 이 경로로 자동 재시작되지 않고, 정지 중의 그 예외는 「봇 에러」 알림·오류 메시지·재시작 횟수를 남기지 않는다. 정지와 겹친 전략의 진짜 오류도 그 예외면 경고 로그로만 남는다. 전략이 정지의 취소를 삼켜 `on_step`이 시그널 목록을 정상으로 돌려준 경우, 그 목록이 `max_signals_per_step`를 넘고 정지가 요청됐거나 봇이 정지 중이거나(STOPPING) 정지가 이미 끝났거나(STOPPED·DELETED) 옛 세대의 루프면 연속 실패로 세지 않고 `BotStepCompletedEvent(result="signal_overflow")`와 `BotErrorEvent`도 발행하지 않고 루프를 끝낸다. 정지와 겹친 전략의 진짜 시그널 초과는 남지 않는다. 주문이 닫힌 스텝은 성공, 시간 초과, 시그널 수 초과의 `BotStepCompletedEvent`를 내지 않고 연속 실패로 세지 않으며, 루프가 실행 간격을 기다리지 않고 끝난다. 그 이벤트를 내는 도중에 주문이 닫혀도 연속 실패로 세지 않는다. 다음은 이 규칙의 대상이 아니다: 남은 스탑 주문의 트리거가 내는 주문 요청(ERROR 전이 뒤의 스탑 주문과, 아래 정리가 끝난 뒤 `on_fill` 후속으로 등록된 스탑 주문), 주문이 닫히기 전에 이미 발행된 `OrderRequestEvent`. 체결 통보는 그 봇의 전략 인스턴스가 `on_stop`을 받은 뒤에도(정상 정지, 실행의 실패, `on_start`가 실패한 인스턴스) 그 인스턴스의 `on_fill`로 전달되고, 생성자나 묶인 전략의 검사가 실패한 시작에서는 앞 실행의 인스턴스가 받는다(앞 인스턴스가 없으면 — 처음 시작, 전략 교체 뒤의 첫 시작 — 아무도 받지 않는다).
 
@@ -36,7 +36,7 @@
 **근거**:
 - NautilusTrader는 INITIALIZED/RUNNING/STOPPED/DEGRADED/FAULTING/DISPOSED 6단계
 - Ante는 6단계 — DELETED 상태를 추가하여 삭제된 봇의 상태를 명시적으로 구분
-- STOPPING 상태로 graceful shutdown 지원. 정지할 때 열린 주문의 정리가 끝난 뒤에 STOPPED가 된다(위 「정지 때의 미체결 주문」)
+- STOPPING 상태로 graceful shutdown 지원
 
 ### BotConfig
 

@@ -134,6 +134,41 @@ def test_run_effect_cells_read_the_effects_after_waiting(gen: ModuleType) -> Non
     assert refused == []
 
 
+SPEC_POINTED_SECTIONS = [
+    "## 1. 보이는 상태와 그 전이",
+    "## 2. 단계와 사유",
+    "## 3. 정지의 사유별 단계",
+    "## 4. 삭제의 단계와 멈춤 단계",
+    "## 5. 단계마다의 효과와 기한",
+    "## 6. 대표 상태",
+    "## 7. 명령과 사건의 답",
+    "## 8. 실행의 실패",
+    "## 9. 멈춘 사유",
+    "## 10. 이름 붙은 집합",
+]
+"스펙(bot 03)이 표의 번호로 가리키는 절. 번호나 표제가 바뀌면 그 가리킴을 함께 고친다."
+
+
+def test_section_numbers_and_titles_are_fixed(gen: ModuleType) -> None:
+    text = gen.render(lifecycle)
+    titles = [line for line in text.splitlines() if line.startswith("## ")]
+    assert titles == SPEC_POINTED_SECTIONS
+
+
+def test_waiting_cells_carry_the_end_after_that_intent(gen: ModuleType) -> None:
+    rows = _section_rows(gen.render(lifecycle), "## 7.", "## 8.")
+    stopping = rows["정지 중"]
+    assert "끝까지 밟으면 8걸음, `DELETED` · `deleted`, 성공" in stopping[4]
+    assert "끝까지 밟으면 4걸음, `IDLE` · `stopped`, 성공, 집계" in stopping[3]
+    assert "끝까지 밟으면 4걸음, `RUNNING` · `running`, 성공" in stopping[1]
+
+
+def test_stop_of_a_resting_bot_answers_an_empty_tally(gen: ModuleType) -> None:
+    rows = _section_rows(gen.render(lifecycle), "## 7.", "## 8.")
+    resting = [rows[name][3] for name in ("생성됨", "정지됨", "서버 재시작 뒤")]
+    assert resting == ["`IDLE`, 성공, 빈 집계"] * 3
+
+
 def test_unknown_event_class_fails_generation(
     gen: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

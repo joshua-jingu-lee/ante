@@ -1,6 +1,7 @@
 """BotManager start_bot/stop_bot state machine 회귀 (#1759).
 
-새 길에서 시작과 정지는 멱등한 의도다(bot 03 「명령은 멱등한 의도다」) —
+새 길에서 시작과 정지는 멱등한 의도다(bot 03 「명령은 멱등한 의도다」, 칸마다의 답은
+생성 문서 bot-lifecycle 표 7 — 쉬는 봇의 정지는 「성공, 빈 집계」) —
 중복 호출은 성공하고 실행을 하나만 둔다. 남는 상태 충돌(실행 중의 설정
 수정)은 ``BotStateConflict`` (code=``BOT_STATE_CONFLICT``) 로 거부한다.
 

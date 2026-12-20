@@ -336,18 +336,23 @@ def _route_events(route: Route) -> str:
     return " ".join(parts)
 
 
-def _reply_text(reply: Any) -> str:
+def _reply_text(reply: Any, mark_empty: bool = False) -> str:
     if reply.ok:
-        return "성공, 집계" if reply.tally is not None else "성공"
+        if reply.tally is None:
+            return "성공"
+        empty = mark_empty and reply.tally == type(reply.tally)()
+        return "성공, 빈 집계" if empty else "성공, 집계"
     if reply.code is not None:
         return _code(reply.code)
     return "실패, 집계" if reply.tally is not None else "실패"
 
 
-def _answer_of(m: ModuleType, rid: str, after: Any, effects: Iterable[Any]) -> str:
+def _answer_of(
+    m: ModuleType, rid: str, after: Any, effects: Iterable[Any], mark: bool = False
+) -> str:
     for effect in effects:
         if isinstance(effect, m.Reply) and effect.request_id == rid:
-            return _reply_text(effect)
+            return _reply_text(effect, mark)
     if any(waiting == rid for _kind, waiting in after.waiters):
         return "기다림"
     return "답 없음"
@@ -357,14 +362,22 @@ def _cell(m: ModuleType, before: Any, event: Any, policy: Any) -> str:
     after, effects = m.step(before, event, policy)
     text = _stage_cell(after)
     old_ids = sorted(rid for _kind, rid in before.waiters)
-    answers: list[str] = []
+    calls: list[tuple[str, str]] = []
     if isinstance(event, m.Intent) and event.request_id is not None:
-        new = _answer_of(m, event.request_id, after, effects)
-        answers.append(f"새 호출 {new}" if old_ids else new)
-    for rid in old_ids:
-        answers.append(f"기다리던 호출 {_answer_of(m, rid, after, effects)}")
+        calls.append(("새 호출 " if old_ids else "", event.request_id))
+    calls += [("기다리던 호출 ", rid) for rid in old_ids]
+    answers = [(lb, rid, _answer_of(m, rid, after, effects, True)) for lb, rid in calls]
     if answers:
-        text += ", " + ", ".join(answers)
+        text += ", " + ", ".join(f"{lb}{answer}" for lb, _rid, answer in answers)
+    waited = [(lb, rid) for lb, rid, answer in answers if answer == "기다림"]
+    if waited:
+        final, walked, later = drive(m, after)
+        text += (
+            f"; 끝까지 밟으면 {walked}걸음, {_stage_cell(final)} · "
+            f"{_code(final.shown.value)}"
+        )
+        for lb, rid in waited:
+            text += f", {lb}{_answer_of(m, rid, final, later)}"
     return text
 
 
@@ -616,7 +629,9 @@ def render(m: ModuleType) -> str:
         "칸의 글의 규칙: 새 단계와 걸음, 그다음 답이다. 답은 식별자 "
         + _code(f'"{_NEW_CALL}"')
         + "의 `Reply`(성공, 성공과 집계, 거부의 코드, 실패와 집계)이고, 답이 없고 "
-        "대기에 오르면 「기다림」이다(그 답은 표 6의 「끝까지 밟으면」에서 난다). "
+        "대기에 오르면 「기다림」이고, 그 뒤에 그 의도를 받은 상태에서 정리를 끝까지 "
+        "밟은 걸음과 끝의 단계와 그 호출의 답을 「끝까지 밟으면」으로 적는다. 한 "
+        "걸음의 답에서 집계가 비었으면 「빈 집계」다. "
         "식별자가 없는 사건("
         + ", ".join(label for label, _e in others)
         + ")의 칸에는 새 호출의 답이 없다. 「실행의 효과」만은 한 걸음이 아니다: "
