@@ -1316,6 +1316,7 @@ class BotManager:
             signal_lock=self._get_signal_lock(bot_id),
             blocked=lambda: self._blocking(bot_id),
             stop_reason=lambda: self._stop_reason_of(bot_id),
+            deleting=lambda: self._deleting_of(bot),
         )
         self._register_bot_events(bot)
         self._bots[bot_id] = bot
@@ -1363,6 +1364,13 @@ class BotManager:
         """삭제를 저장한 봇을 목록에서 뺀다."""
         if self._bots.get(bot.bot_id) is bot:
             del self._bots[bot.bot_id]
+
+    def _deleting_of(self, bot: Bot) -> bool:
+        """그 봇 객체가 삭제로 가는가: 목록의 이름이 다른 객체거나 삭제 중."""
+        if self._bots.get(bot.bot_id) is not bot:
+            return True
+        supervisor = self._supervisors.get(bot.bot_id)
+        return supervisor is not None and is_deleting(supervisor.state)
 
     def _stop_reason_of(self, bot_id: str) -> Reason | None:
         """그 봇의 감독자의 상태에서 읽은 멈춘 사유(감독자가 없으면 ``None``)."""

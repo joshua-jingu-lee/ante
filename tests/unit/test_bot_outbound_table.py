@@ -25,6 +25,7 @@ from ante.bot.lifecycle import (
     Stage,
     StopStep,
 )
+from ante.bot.outbound import OUTBOUND, PRIORITY, Answer, Kind, Phase, admit
 from ante.core import Database
 from ante.eventbus.events import (
     AccountActivatedEvent,
@@ -804,3 +805,48 @@ async def test_deleting_answers_for_the_bot_object_not_the_name(rig: Rig) -> Non
     finally:
         rig.manager._bots[BOT] = bot
     assert deleting() is False
+
+
+ANSWERS = {
+    Kind.NEW_ORDER: {"열림": "낸다"},
+    Kind.FOLLOW_UP: {"열림": "낸다", "닫힘": "낸다"},
+    Kind.CANCEL: {"열림": "둔다", "닫힘": "둔다"},
+    Kind.MODIFY: {"열림": "둔다"},
+    Kind.ON_STOP: {},
+}
+"""판정의 표의 보조 대조: 적지 않은 때는 「버린다」."""
+_PHASES = {
+    "막힘": Phase.BLOCKED,
+    "삭제로 감": Phase.DELETING,
+    "닫힘": Phase.CLOSED,
+    "열림": Phase.OPEN,
+}
+_ANSWER_NAMES = {Answer.SEND: "낸다", Answer.KEEP: "둔다", Answer.DROP: "버린다"}
+
+
+def test_the_judgement_table_matches_the_answers_and_the_priority() -> None:
+    """판정의 표는 종류와 때의 짝마다 하나이고 때는 막힘, 삭제로 감, 닫힘, 열림 순."""
+    found = {
+        (kind, name): _ANSWER_NAMES[admit(kind, phase)]
+        for kind in Kind
+        for name, phase in _PHASES.items()
+    }
+    wanted = {
+        (kind, name): ANSWERS[kind].get(name, "버린다")
+        for kind in Kind
+        for name in _PHASES
+    }
+    assert found == wanted
+    assert len(OUTBOUND) == len(Kind) * len(Phase)
+    assert list(PRIORITY) == list(_PHASES.values())
+
+
+async def test_dropped_actions_and_follow_up_of_a_deleted_bot_leave_one_warning_each(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """삭제 뒤의 콜백: 버린 취소와 정정은 주문 번호와 함께, 후속 주문은 삭제 중으로."""
+    caplog.set_level(logging.WARNING, logger="ante.bot.bot")
+    await _deleted(Drive(rig, monkeypatch))
+    messages = [r.getMessage() for r in caplog.records if r.name == "ante.bot.bot"]
+    assert f"주문 닫힘 — on_fill 대기 액션 2건 버림: {BOT} (c-cb, m-cb)" in messages
+    assert f"후속 주문 요청 버림: 봇 {BOT} 시그널 1건 (삭제 중)" in messages

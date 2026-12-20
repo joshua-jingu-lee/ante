@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
 from ante.bot.lifecycle import Reason, RunEnd
+from ante.bot.outbound import Answer, Kind, Phase, admit, phase_of
 from ante.bot.run import BotRun
 from ante.core import clock
 from ante.eventbus.events import BotStepCompletedEvent
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
     from ante.strategy.context import StrategyContext
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+_ACTION_KINDS = {"cancel": Kind.CANCEL, "modify": Kind.MODIFY}
 
 
 class Bot:
@@ -44,6 +48,7 @@ class Bot:
         signal_lock: asyncio.Lock | None = None,
         blocked: Callable[[], bool] | None = None,
         stop_reason: Callable[[], Reason | None] | None = None,
+        deleting: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config
         self.bot_id = config.bot_id
@@ -57,6 +62,7 @@ class Bot:
         self._signal_lock = signal_lock or asyncio.Lock()
         self._blocked = blocked
         self._stop_reason = stop_reason
+        self._deleting = deleting
 
         self.status = BotStatus.CREATED
         self.strategy: Strategy | None = None
@@ -147,9 +153,39 @@ class Bot:
             logger.exception(failed, self.bot_id)
         finally:
             added = self._ctx._drain_actions()
-            if added:
+            if added and admit(Kind.ON_STOP, self._phase(self._run)) is Answer.DROP:
                 logger.warning(dropped, len(added), self.bot_id)
-            self._ctx._pending_actions.extend(kept)
+                added = []
+            self._ctx._pending_actions.extend([*kept, *added])
+
+    def _phase(self, run: BotRun | None) -> Phase:
+        """그 실행(콜백이 시작될 때의 것)에서 본 봇의 때."""
+        return phase_of(
+            blocked=self._blocked is not None and self._blocked(),
+            deleting=self._deleting is not None and self._deleting(),
+            closed=run is None or self._run is not run or run.orders_closed,
+        )
+
+    def _keeps(self, action: str, run: object) -> bool:
+        """콜백의 범위가 넣는 액션을 대기 액션으로 두는가."""
+        held = run if isinstance(run, BotRun) else None
+        return admit(_ACTION_KINDS[action], self._phase(held)) is Answer.KEEP
+
+    async def _in_scope(self, name: str, call: Awaitable[_T]) -> _T:
+        """체결과 주문 갱신의 콜백을 그 범위 안에서 기다리고 버린 액션을 경고한다."""
+        token = self._ctx._open_scope(self._run, self._keeps)
+        try:
+            return await call
+        finally:
+            gone = self._ctx._close_scope(token)
+            if gone:
+                logger.warning(
+                    "주문 닫힘 — %s 대기 액션 %d건 버림: %s (%s)",
+                    name,
+                    len(gone),
+                    self.bot_id,
+                    ", ".join(gone),
+                )
 
     def _supervised_open(self, run: BotRun) -> bool:
         """감독되는 실행이 지금의 것이고 그 관문이 열려 있고 막힘이 없다."""
@@ -329,18 +365,22 @@ class Bot:
         ):
             return
 
-        follow_up = await self.strategy.on_fill(
-            {
-                "order_id": event.order_id,
-                "symbol": event.symbol,
-                "side": event.side,
-                "quantity": event.quantity,
-                "price": event.price,
-                "timestamp": event.timestamp,
-                "fill_dedup_key": event.fill_dedup_key,
-            }
+        run = self._run
+        follow_up = await self._in_scope(
+            "on_fill",
+            self.strategy.on_fill(
+                {
+                    "order_id": event.order_id,
+                    "symbol": event.symbol,
+                    "side": event.side,
+                    "quantity": event.quantity,
+                    "price": event.price,
+                    "timestamp": event.timestamp,
+                    "fill_dedup_key": event.fill_dedup_key,
+                }
+            ),
         )
-        await self._publish_signals(follow_up or [], run=None)
+        await self._publish_signals(follow_up or [], run=run, kind=Kind.FOLLOW_UP)
 
     async def on_order_update(self, event: object) -> None:
         """주문 상태 변경 통보를 전략에 전달."""
@@ -450,7 +490,9 @@ class Bot:
             }
 
         if update:
-            await self.strategy.on_order_update(update)
+            await self._in_scope(
+                "on_order_update", self.strategy.on_order_update(update)
+            )
 
     async def on_external_signal(self, event: object) -> None:
         """외부 시그널 수신 → 전략의 on_data()로 전달.
@@ -533,35 +575,15 @@ class Bot:
             await self._publish_signals(follow_up or [], run=run)
 
     async def _publish_signals(
-        self, signals: list[Signal], *, run: BotRun | None
+        self, signals: list[Signal], *, run: BotRun, kind: Kind = Kind.NEW_ORDER
     ) -> None:
-        """Signal → OrderRequestEvent 변환 + EventBus 발행."""
+        """Signal → OrderRequestEvent 변환 + EventBus 발행(시그널마다 판정)."""
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
-            if self._blocked is not None and self._blocked():
-                if run is None:
-                    logger.warning(
-                        "후속 주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
-                        self.bot_id,
-                        len(signals) - index,
-                    )
-                else:
-                    logger.warning(
-                        "주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
-                        self.bot_id,
-                        len(signals) - index,
-                    )
-                return
-            if run is not None and (self._run.orders_closed or self._run is not run):
-                logger.warning(
-                    "주문 요청 버림: 봇 %s 시그널 %d건 (주문 닫힘 %s, 세대 %d → %d)",
-                    self.bot_id,
-                    len(signals) - index,
-                    self._run.orders_closed,
-                    run.number,
-                    self._run.number,
-                )
+            phase = self._phase(run)
+            if admit(kind, phase) is not Answer.SEND:
+                self._log_dropped(kind, phase, run, len(signals) - index)
                 return
             await self._eventbus.publish(
                 OrderRequestEvent(
@@ -577,6 +599,29 @@ class Bot:
                     reason=signal.reason,
                     exchange=self.exchange,
                 )
+            )
+
+    def _log_dropped(self, kind: Kind, phase: Phase, run: BotRun, count: int) -> None:
+        """버린 시그널의 경고 한 줄(후속 주문과 새 주문의 글)."""
+        if kind is Kind.FOLLOW_UP:
+            why = "정지를 처리하는 중" if phase is Phase.BLOCKED else "삭제 중"
+            logger.warning(
+                "후속 주문 요청 버림: 봇 %s 시그널 %d건 (%s)", self.bot_id, count, why
+            )
+        elif phase is Phase.BLOCKED:
+            logger.warning(
+                "주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
+                self.bot_id,
+                count,
+            )
+        else:
+            logger.warning(
+                "주문 요청 버림: 봇 %s 시그널 %d건 (주문 닫힘 %s, 세대 %d → %d)",
+                self.bot_id,
+                count,
+                self._run.orders_closed,
+                run.number,
+                self._run.number,
             )
 
     async def _publish_actions(self, actions: list[Any]) -> None:
