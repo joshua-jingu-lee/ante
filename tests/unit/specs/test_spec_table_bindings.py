@@ -599,6 +599,10 @@ def _order_update_samples() -> set[tuple[str, str, frozenset[str]]]:
         updates.append(update)
 
     bot.strategy = SimpleNamespace(on_order_update=record)  # type: ignore[assignment]
+    bot._run = None  # type: ignore[assignment]
+    bot._ctx = SimpleNamespace(  # type: ignore[assignment]
+        _open_scope=lambda run, keeps: None, _close_scope=lambda token: []
+    )
     chosen = [t for t, h in bus.handlers if h == bot.on_order_update]
     assert chosen, "봇의 on_order_update 에 잇는 이벤트가 하나도 없다"
 

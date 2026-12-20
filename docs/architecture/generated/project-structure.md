@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-19 (KST)
+> 마지막 생성 시점: 2026-12-20 (KST)
 
 ## 최상위 구조
 
@@ -86,6 +86,7 @@ src/ante/
 │   ├── info.py
 │   ├── lifecycle.py
 │   ├── manager.py                    # BotManager — 봇 생명주기 관리
+│   ├── outbound.py
 │   ├── reconcile_scheduler.py
 │   ├── run.py
 │   ├── signal_channel.py             # SignalChannel — JSON Lines 파이프 기반 양방향 시그널 채널
@@ -391,6 +392,7 @@ scripts/
 ├── comment_baseline.json
 ├── entry_ratchet_baseline.json
 ├── generate_bot_lifecycle.py         # 봇 수명주기 문서 자동 생성
+├── generate_bot_outbound.py          # 봇에서 나가는 것의 표 문서 자동 생성
 ├── generate_cli_execution.py         # CLI 실행 분류 문서 자동 생성
 ├── generate_cli_reference.py         # CLI 레퍼런스 문서 자동 생성 (Click introspection)
 ├── generate_config_defaults.py       # 설정의 기본값 문서 자동 생성
@@ -420,6 +422,7 @@ docs/
 ├── architecture/                     # 시스템 아키텍처 문서 묶음
 │   ├── generated/                    # 소스에서 생성된 문서
 │   │   ├── bot-lifecycle.md          # 봇 수명주기의 전이 모델 요약
+│   │   ├── bot-outbound.md           # 봇에서 나가는 것의 판정의 표
 │   │   ├── cli-execution.md          # CLI 명령의 실행 분류 목록
 │   │   ├── config-defaults.md        # 정적 설정의 기본값 목록
 │   │   ├── dataclass-fields.md       # dataclass의 필드의 표

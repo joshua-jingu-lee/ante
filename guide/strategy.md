@@ -86,6 +86,8 @@ history = await self.ctx.get_trade_history(symbol="005930", limit=50)
 self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 ```
 
+봇의 주문이 닫힌 뒤(정지, 계좌 정지, 실행 오류, 삭제, 서비스 종료) `on_fill`과 `on_order_update`에서 넣은 정정은 버려집니다. 삭제 중인 봇에서는 취소도 버려지고 그 주문은 삭제의 정리가 취소합니다.
+
 > **주문 정정(`modify_order`)은 v1=가격 정정만 지원합니다(price-only, #2391).** `self.ctx.modify_order(order_id, price=신규가격, reason=...)`로 **미체결(`open`) 지정가 주문의 가격을 정정**할 수 있습니다(매수는 신규가 ≤ 원주문가, 매도는 가격 정정). 성공하면 `on_order_update` 알림에 `status="modified"`로 통보됩니다. **다음 경우는 거부되며**(`on_order_update`의 `reason` 필드로 사유 전달), 이때는 **`cancel_order()`로 취소한 뒤 새 주문을 다시 제출**하세요: 수량 변경(`modify_qty_change_unsupported`), 매수 가격 인상(`modify_budget_increase_unsupported`), 부분체결/종료 주문(`modify_partial_or_terminal_unsupported`), 다른 봇의 주문(`modify_not_owner`), 비지정가(시장가) 주문(`modify_unsupported_order_type`), 무효 가격(`modify_invalid_args`). 계좌가 정지됐거나 계좌 상태를 조회할 수 없으면 새 주문처럼 정정도 거부됩니다(`account_suspended`, `account_status_unavailable`). 수량 변경 등 고급 정정과 실전 KIS 정정 검증은 후속 작업(#2393, oracle)으로 분리되어 있습니다.
 
 **기술 지표:** `get_indicator()`로 기술 지표를 사용할 수 있습니다. 내부적으로 [pandas-ta](https://github.com/twopirllc/pandas-ta)를 사용하며, **아래 15종**을 지원합니다. 파라미터 키는 pandas-ta 규약(`length` 등)을 따르며, 등록되지 않은 지표 이름은 `ValueError: Unknown indicator`로 거부됩니다.
@@ -120,7 +122,7 @@ self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 |--------|----------|------|
 | `on_start()` | 봇 시작 시 1회 | — |
 | `on_stop()` | 실행이 끝날 때마다 한 번(정지, 오류, 삭제, 서버 종료), 또는 전략 교체로 인스턴스를 버릴 때. 인스턴스마다 많아야 1회. 이때 낸 취소·정정은 버려지고, 예외는 로그로만 남습니다 | — |
-| `on_fill(fill)` | 주문 체결 시. 취소·만료를 통보받은 주문에 `on_fill`이 뒤따를 수 있습니다(취소 전에 체결된 수량이 나중에 확인된 경우). 취소 뒤 다시 낸 주문과 노출이 겹칠 수 있습니다. `on_stop`을 받은 뒤에도(정지, 실행 오류, 시작 실패) 그 봇의 체결이면 불릴 수 있고 후속 주문도 룰을 거쳐 나갈 수 있습니다 | `list[Signal]` (후속 주문 가능) |
+| `on_fill(fill)` | 주문 체결 시. 취소·만료를 통보받은 주문에 `on_fill`이 뒤따를 수 있습니다(취소 전에 체결된 수량이 나중에 확인된 경우). 취소 뒤 다시 낸 주문과 노출이 겹칠 수 있습니다. `on_stop`을 받은 뒤에도(정지, 실행 오류, 시작 실패) 그 봇의 체결이면 불릴 수 있고 후속 주문도 룰을 거쳐 나갈 수 있습니다(삭제 중인 봇은 내지 않습니다) | `list[Signal]` (후속 주문 가능) |
 | `on_order_update(update)` | 주문 상태 변경 시 (접수/거부/취소/정정완료/정정거부) | — |
 | `on_data(data)` | 외부 시그널 수신 시 (`accepts_external_signals=True`) | `list[Signal]` |
 | `get_rules()` | 전략별 거래 룰 반환 | `dict` |

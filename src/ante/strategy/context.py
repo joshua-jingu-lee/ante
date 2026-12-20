@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +26,29 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _STRATEGIES_ROOT = STRATEGIES_ROOT
+
+
+@dataclass(slots=True)
+class ActionScope:
+    """콜백 하나의 범위: 컨텍스트, 시작 때의 실행, 태스크, 판정, 버린 주문 번호."""
+
+    ctx: StrategyContext
+    run: object
+    task: asyncio.Task[Any] | None
+    keeps: Callable[[str, object], bool]
+    dropped: list[str] = field(default_factory=list)
+
+
+_SCOPE: ContextVar[ActionScope | None] = ContextVar("ante_action_scope", default=None)
+
+
+def _running_task() -> asyncio.Task[Any] | None:
+    """실행 중인 루프의 지금 태스크. 루프가 없는 스레드면 ``None``."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return asyncio.current_task()
 
 
 class StrategyContext:
@@ -113,9 +140,7 @@ class StrategyContext:
 
     def cancel_order(self, order_id: str, reason: str = "") -> None:
         """미체결 주문 취소 요청."""
-        self._pending_actions.append(
-            OrderAction(action="cancel", order_id=order_id, reason=reason)
-        )
+        self._put_action(OrderAction(action="cancel", order_id=order_id, reason=reason))
 
     def modify_order(
         self,
@@ -125,7 +150,7 @@ class StrategyContext:
         reason: str = "",
     ) -> None:
         """미체결 주문 정정 요청."""
-        self._pending_actions.append(
+        self._put_action(
             OrderAction(
                 action="modify",
                 order_id=order_id,
@@ -134,6 +159,32 @@ class StrategyContext:
                 reason=reason,
             )
         )
+
+    def _put_action(self, action: OrderAction) -> None:
+        """이 컨텍스트와 지금 태스크의 범위면 판정을 물어 두거나 버리고, 밖이면 둔다."""
+        scope = _SCOPE.get()
+        if (
+            scope is not None
+            and scope.ctx is self
+            and scope.task is _running_task()
+            and not scope.keeps(action.action, scope.run)
+        ):
+            scope.dropped.append(action.order_id)
+            return
+        self._pending_actions.append(action)
+
+    def _open_scope(
+        self, run: object, keeps: Callable[[str, object], bool]
+    ) -> Token[ActionScope | None]:
+        """Bot이 호출: 지금 태스크에 콜백의 범위를 연다."""
+        scope = ActionScope(self, run, asyncio.current_task(), keeps)
+        return _SCOPE.set(scope)
+
+    def _close_scope(self, token: Token[ActionScope | None]) -> list[str]:
+        """Bot이 호출: 범위를 닫고 그 범위가 버린 주문 번호를 낸다."""
+        scope = _SCOPE.get()
+        _SCOPE.reset(token)
+        return [] if scope is None else scope.dropped
 
     def _drain_actions(self) -> list[OrderAction]:
         """Bot이 호출: 큐에 쌓인 주문 관리 액션을 모두 꺼내 반환."""

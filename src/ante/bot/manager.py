@@ -1316,6 +1316,7 @@ class BotManager:
             signal_lock=self._get_signal_lock(bot_id),
             blocked=lambda: self._blocking(bot_id),
             stop_reason=lambda: self._stop_reason_of(bot_id),
+            deleting=lambda: not self._is_registered(bot),
         )
         self._register_bot_events(bot)
         self._bots[bot_id] = bot
