@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Coroutine
 from typing import Any
 
@@ -50,6 +51,7 @@ from ante.bot.lifecycle import (
 from ante.bot.run import BotRun
 from ante.eventbus import EventBus
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
+from tests._bot_deadline_check import PHRASES
 from tests.unit._bot_supervisor_fakes import stop_all_waiting, wait_closing
 from tests.unit.test_bot_manager_supervised import (
     Clock,
@@ -235,9 +237,18 @@ class SupervisedMachine(RuleBasedStateMachine):
         bot.begin_run = began
 
     def teardown(self) -> None:
-        if hasattr(self, "manager"):
-            self._run(self._shut())
-        self.loop.close()
+        try:
+            if hasattr(self, "manager"):
+                heard = _Heard()
+                logger = logging.getLogger("ante.bot")
+                logger.addHandler(heard)
+                try:
+                    self._run(self._shut())
+                finally:
+                    logger.removeHandler(heard)
+                assert heard.hits == [], f"정리가 상한이나 기한에 닿았다: {heard.hits}"
+        finally:
+            self.loop.close()
 
     async def _shut(self) -> None:
         self.stops.holding = False
@@ -357,6 +368,22 @@ class SupervisedMachine(RuleBasedStateMachine):
     @invariant()
     def on_stop_at_most_once_per_run(self) -> None:
         assert all(m.stops <= 1 for m in Ctl.made)
+
+
+class _Heard(logging.Handler):
+    """기계의 정리 동안 ``ante.bot`` 이 낸 상한과 기한의 경고를 모은다.
+
+    기계는 칸 하나라 표지를 규칙 단위로 좁힐 수 없다. 그래서 규칙 ``fire`` 가 깨운
+    단계의 기한은 클래스의 표지로 허락하고, 정리(``_shut``)는 여기서 따로 0을 본다.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.hits: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if isinstance(record.msg, str) and record.msg in PHRASES:
+            self.hits.append(record.getMessage())
 
 
 TestBotSupervisedMachine = pytest.mark.deadline_fact(

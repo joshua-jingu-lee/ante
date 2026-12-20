@@ -4,7 +4,11 @@
 문구를 모아, 칸이 끝날 때 그 칸의 정리 단계의 오류로 만든다. 그 사실을 일부러 시험하는
 칸은 ``@pytest.mark.deadline_fact(종류, 까닭)`` 을 달고, 그 종류의 문구만 허락받는다
 (종류: ``cap`` 은 종료의 상한, ``step`` 은 단계의 기한). 두 종류를 다 시험하는 칸은
-표지를 둘 단다.
+표지를 둘 단다. 본문이 이미 실패한 칸은 그 실패와 정리의 오류로 두 번 보고된다.
+
+칸의 본문이 끝난 때와 칸이 끝날 때 ``ante.bot`` 과 그 아래의 로거가 경고를 내보낼 수
+있는지도 본다 — 유효 수준이 WARNING보다 높거나, 전파가 꺼졌거나, 로거나
+``logging.disable`` 로 꺼졌으면 검사가 볼 수 없게 된 것이라 그 칸도 오류다(표지와 무관).
 
 같은 프로세스의 안쪽 실행(pytester)이 이 모듈을 실으면 그 동안의 경고는 안쪽의 칸이
 받는다(바깥의 칸에 세지 않는다).
@@ -38,6 +42,7 @@ PHRASES: dict[str, str] = {
     "봇 닫힌 채 멈춤의 %s가 기한을 넘김: %s": STEP,
 }
 _HANDLER_FLAG = "ante_deadline_check"
+_BLIND = pytest.StashKey[list[str]]()
 
 
 class _Collector(logging.Handler):
@@ -88,6 +93,38 @@ def allowed_kinds(item: pytest.Item) -> set[str]:
     return kinds
 
 
+def blind_loggers() -> list[str]:
+    """``ante.bot`` 과 그 아래의 로거 가운데 경고가 모으개에 닿지 못하게 된 것."""
+    blind: list[str] = []
+    if logging.root.manager.disable >= logging.WARNING:
+        blind.append("logging.disable")
+    names = [LOGGER] + sorted(
+        name
+        for name, logger in logging.root.manager.loggerDict.items()
+        if name.startswith(LOGGER + ".") and isinstance(logger, logging.Logger)
+    )
+    for name in names:
+        logger = logging.getLogger(name)
+        if logger.disabled:
+            blind.append(f"{name}: 꺼짐")
+        elif logger.getEffectiveLevel() > logging.WARNING:
+            level = logging.getLevelName(logger.getEffectiveLevel())
+            blind.append(f"{name}: 수준 {level}")
+        if name != LOGGER and not logger.propagate:
+            blind.append(f"{name}: 전파 꺼짐")
+    return blind
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Any:
+    try:
+        return (yield)
+    finally:
+        blind = blind_loggers()
+        if blind:
+            item.stash[_BLIND] = blind
+
+
 def _describe(records: list[logging.LogRecord]) -> str:
     lines = []
     for record in records:
@@ -106,6 +143,13 @@ def _ante_bot_deadline_check(request: pytest.FixtureRequest) -> Iterator[None]:
         yield
     finally:
         collector.stack[:] = [r for r in collector.stack if r is not records]
+    blind = list(dict.fromkeys([*request.node.stash.get(_BLIND, []), *blind_loggers()]))
+    if blind:
+        pytest.fail(
+            "봇의 로거가 경고를 내보낼 수 없게 되어 검사가 볼 수 없게 됐다 (#3694): "
+            + ", ".join(blind),
+            pytrace=False,
+        )
     hits = [r for r in records if PHRASES[str(r.msg)] not in allowed]
     if hits:
         pytest.fail(
