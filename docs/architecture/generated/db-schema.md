@@ -46,7 +46,7 @@ erDiagram
 | 2 | [approvals](#approvals) | `approval` | 결재 요청 | 15 |
 | 3 | [audit_log](#audit_log) | `audit` | 멤버 액션 감사 로그 | 7 |
 | 4 | [backtest_runs](#backtest_runs) | `backtest` | 백테스트 실행 이력 | 11 |
-| 5 | [bot_desired](#bot_desired) | `bot` |  | 5 |
+| 5 | [bot_desired](#bot_desired) | `bot` | 봇의 바라는 상태와 멈춘 사유 | 5 |
 | 6 | [bots](#bots) | `bot` | 봇 등록 정보 | 9 |
 | 7 | [signal_keys](#signal_keys) | `bot` | 봇별 시그널 키 | 3 |
 | 8 | [order_registry](#order_registry) | `broker` | 주문 ID -> 봇 매핑 | 5 |

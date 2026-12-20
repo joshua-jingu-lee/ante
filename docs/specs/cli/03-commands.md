@@ -309,9 +309,9 @@ IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
 `bot remove`의 JSON에는 `cleanup`(뜻은 [ipc.md](../ipc/ipc.md)의 Bot 절)이 더해진다. 서버 정지 중의
 삭제는 주문을 정리하지 않으며 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있다.
 서버 정지 중의 `bot list`·`bot info`는 `status`와 `stop_reason`을 저장된 바라는 상태에서 채운다(값은
-[bot/03-design-decisions.md](../bot/03-design-decisions.md)의 「부팅 복원」이 세우는 봇의 것). 삭제가 적힌 봇은 서버 실행 중의
-삭제 중인 봇과 같게 보인다 — 목록에 남고, 돈 적이 없으면 `created`, 있으면 `stopped`이고(서버 실행 중에 재시작 대기에서
-온 삭제는 `error`로 보인다) `stop_reason`은 `null`이다. 삭제가 끝난 봇은 목록에 없고 `bot info`는 `BOT_NOT_FOUND`다.
+[bot/03-design-decisions.md](../bot/03-design-decisions.md)의 「부팅 복원」이 세우는 봇의 것). 삭제가 적힌 봇은 목록에 남고, 돈 적이 없으면
+`created`, 있으면 `stopped`이며 `stop_reason`은 `null`이다(서버 실행 중의 삭제 중인 봇도 같고, 재시작 대기에서 온 삭제만
+`error`로 보인다). 삭제가 끝난 봇은 목록에 없고 `bot info`는 `BOT_NOT_FOUND`다.
 
 `bot stop`은 서버의 답을 4분, 서버 실행 중의 `bot remove`는 6분까지 기다린다. 다른 봇 명령은 30초다.
 

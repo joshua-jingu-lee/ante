@@ -13,8 +13,7 @@ CLI 명령 시그니처의 SSOT는
 EventBus 구독, 외부 signal channel에 영향을 주므로 런타임 IPC로 처리한다. `bot remove`는
 서버 실행 중에는 IPC로 BotManager에 위임하고, 서버 정지 중에는 cold-path cleanup으로
 DB의 persisted state를 직접 정리한다. 서버 실행 중 조회는 IPC로 live 상태를 우선
-조회하고, 서버 정지 중에는 DB에 저장된 persisted snapshot만 조회한다(상태와 멈춘 사유는 저장된
-바라는 상태에서 — [cli/03-commands.md](../cli/03-commands.md#ante-bot--봇-관리)).
+조회하고, 서버 정지 중에는 DB에 저장된 persisted snapshot만 조회한다.
 
 `ante bot start/stop/status`는 live 서버 경로로 계약을 정의한다. 세 명령 모두 서버가
 실행 중일 때만 동작하며, cold-path fallback은 없다. 정렬 계약은

@@ -859,3 +859,28 @@ async def test_a_start_whose_save_is_cut_by_shutdown(boots: Boots) -> None:
     await after.settled()
     assert _shown(after) == ("created", None)
     assert managed.Calls.starts == 1
+
+
+async def test_m16_a_bot_removed_by_the_old_offline_delete_stays_gone(
+    boots: Boots,
+) -> None:
+    """꺼진 채 옛 삭제로 ``deleted`` 가 된 봇은 저장된 바라는 상태가 남아도 되살아나지
+    않는다."""
+    from ante.bot.cold_path import cold_path_remove_bot
+
+    server = await _running(boots)
+    await asyncio.wait_for(server.manager.stop_bot(BOT), QUICK)
+    await server.close()
+    await asyncio.wait_for(
+        cold_path_remove_bot(
+            boots.db, BOT, strategies_dir=boots.tmp_path / "strategies"
+        ),
+        QUICK,
+    )
+    assert await boots.row() == ("stop", "command", 1)
+
+    after = await boots.boot()
+
+    assert after.manager.get_bot(BOT) is None
+    assert after.manager.list_bots() == []
+    assert await boots.bots_status() == "deleted"
