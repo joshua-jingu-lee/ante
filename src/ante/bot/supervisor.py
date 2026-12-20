@@ -63,6 +63,9 @@ _BUSY = (Stage.STOPPING, Stage.DELETING)
 EDIT_DEADLINE = "edit_deadline"
 "편집이 기한을 넘겨 버려졌다는 감독자의 답(오류 코드가 아닌 내부 표지)."
 
+SUPERSEDED = "superseded"
+"기대값과 넘긴 의도의 수가 달라 의도를 넘기지 않았다는 감독자의 답(내부 표지)."
+
 
 def in_supervisor() -> bool:
     """어느 봇이든 감독자의 문맥(그 태스크와 거기서 띄운 태스크) 안이다."""
@@ -108,12 +111,13 @@ class EffectExecutor(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class _Item:
-    """큐의 한 칸: 사건, 타이머의 종류와 토큰, 막는 수를 올렸는가."""
+    """큐의 한 칸: 사건, 타이머의 종류와 토큰, 막는 수를 올렸는가, 넘긴 수의 기대값."""
 
     event: Event
     timer: TimerKind | None = None
     token: int = 0
     blocks: bool = False
+    expect: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,8 +279,14 @@ class BotSupervisor:
                 self._run(), name=f"bot-supervisor-{self.bot_id}"
             )
 
-    def put(self, event: Outside) -> asyncio.Future[Reply] | None:
-        """바깥의 사건을 넣는다. 식별자가 있는 의도면 답의 future를 돌려준다."""
+    def put(
+        self, event: Outside, *, expect: int | None = None
+    ) -> asyncio.Future[Reply] | None:
+        """바깥의 사건을 넣는다. 식별자가 있는 의도면 답의 future를 돌려준다.
+
+        ``expect`` 가 있으면 감독자가 그 칸을 꺼낼 때 넘긴 의도의 수가 그 값과 다를 때
+        전이 함수에 넘기지 않고 ``SUPERSEDED`` (ok가 참)로 답한다.
+        """
         future: asyncio.Future[Reply] | None = None
         if isinstance(event, Intent) and event.request_id is not None:
             rid = event.request_id
@@ -292,15 +302,18 @@ class BotSupervisor:
         blocks = _blocks(event)
         if blocks:
             self._blocking += 1
-        self._queue.put_nowait(_Item(event, blocks=blocks))
+        self._queue.put_nowait(_Item(event, blocks=blocks, expect=expect))
         return future
 
-    async def ask(self, desired: Desired, reason: IntentReason) -> Reply | None:
+    async def ask(
+        self, desired: Desired, reason: IntentReason, *, expect: int | None = None
+    ) -> Reply | None:
         """의도를 넣고 답을 기다린다. 어느 감독자의 문맥 안에서든 기다리지 않는다."""
         if in_supervisor():
-            self.put(Intent(desired, reason, None))
+            self.put(Intent(desired, reason, None), expect=expect)
             return None
-        future = self.put(Intent(desired, reason, f"ask-{next(self._ids)}"))
+        rid = f"ask-{next(self._ids)}"
+        future = self.put(Intent(desired, reason, rid), expect=expect)
         return None if future is None else await future
 
     async def join(self) -> None:
@@ -352,6 +365,9 @@ class BotSupervisor:
             return True
         if item.timer is not None and self._tokens[item.timer] != item.token:
             return True
+        if item.expect is not None and item.expect != self._handled:
+            self._supersede(item)
+            return True
         self._was_busy = self._state.stage in _BUSY
         gone = self._state.stage is Stage.DELETED
         try:
@@ -368,10 +384,21 @@ class BotSupervisor:
             return False
         if isinstance(item.event, Intent):
             self._handled += 1
+        self._done(item)
+        return True
+
+    def _supersede(self, item: _Item) -> None:
+        """기대값이 어긋난 칸을 넘기지 않고 그 요청에 ``SUPERSEDED`` 로 답한다."""
+        event = item.event
+        if isinstance(event, Intent) and event.request_id is not None:
+            self._answer(Reply(event.request_id, True, None, SUPERSEDED))
+        self._done(item)
+
+    def _done(self, item: _Item) -> None:
+        """처리를 마친 칸의 꼬리: 막는 수를 내리고 가라앉았으면 깨운다."""
         if item.blocks:
             self._blocking -= 1
         self._wake()
-        return True
 
     async def _edit(self, item: _Edit) -> None:
         """쉼이면 편집의 함수를 기한 안에서 돌리고, 아니면 충돌로 답한다."""

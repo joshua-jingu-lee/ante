@@ -16,6 +16,15 @@
 ``OTHER_COROUTINES`` (까닭은 둘째 칸) 가운데 꼭 하나에 든다(더해도 빼도 실패한다).
 이름이 ``_supervised`` 로 끝나는 코루틴은 모두 입구다. 입구의 몸에는 그 호출이 없다.
 
+**손 꼴의 등록 확인**: ``manager.py`` 에서 ``self._bots.get(...)`` 을 이름과 ``is`` 나
+``is not`` 으로 견주는 자리(같은 봇인가)가 ``EXPECTED_SAME_BOT`` 과, ``in self._bots``
+와 ``not in self._bots`` 와 ``self._bots.get(...)`` (바다코끼리 포함)을 ``None`` 과
+견주는 자리(그 id가 있는가)가 ``EXPECTED_ID_LOOKUPS`` 와 같다.
+
+**감독자 밖의 읽기와 의도**: ``src/ante`` 의 감독자와 전이 모델 밖에서 감독자의
+``state`` 와 ``handled`` 를 읽는 자리가 ``EXPECTED_OUTSIDE_READS`` 와, 의도
+(``Intent``)를 만드는 자리가 ``EXPECTED_OUTSIDE_INTENTS`` 와 같다.
+
 **표시 함수**: ``src/ante`` 에서 실행기의 ``_show`` 를 부르는 자리가
 ``EXPECTED_SHOW_CALLS`` 와 같다 — 효과의 적용 하나와, 감독자가 결함으로 닫힐 때 앞의
 값과 관계없이 오류를 쓰는 하나다.
@@ -26,7 +35,12 @@
 같음이 잡는다). 손으로 적은 집합의 검사는 ``.value`` 로 쓴 멤버, 별칭으로 import한
 enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
 ``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
-문자열 안의 이름도 세지 않는다.
+문자열 안의 이름도 세지 않는다. 손 꼴의 검사는 두 문장에 걸친 꼴(``bot =
+self._bots.get(...)`` 뒤의 ``bot is None`` — ``_get_bot``, ``is_bot_deleting``,
+``_sweep_skips``)과 도우미의 호출로 다시 보는 것을 세지 않는다. 감독자 밖의 읽기는
+받는 쪽의 글에 ``sup`` 이 든 속성만 센다(타입이 아니라 이름으로 본다). 의도를 만드는
+자리의 검사는 이름 ``Intent`` 의 호출만 세고 ``lifecycle.Intent(...)`` 같은 속성의 꼴은
+세지 않는다.
 """
 
 from __future__ import annotations
@@ -98,6 +112,104 @@ EXPECTED_REGISTRATION_CALLS = [
         "self._is_registered(bot)",
         "도우미 — 등록이 아니면 예외로 바꾼다",
     ),
+    (
+        _MANAGER,
+        "BotManager._rollback_update",
+        "self._is_registered(bot)",
+        "편집의 되돌림 — 지워졌거나 삭제 중인 봇에는 옛 설정을 저장하지 않는다",
+    ),
+]
+
+_FIRST = "입구의 첫 조회 — 기다림 뒤의 다시 보기가 아니다"
+
+EXPECTED_SAME_BOT = [
+    (
+        _MANAGER,
+        "BotManager._is_registered",
+        "self._bots.get(bot.bot_id) is bot",
+        "등록의 확인의 정의",
+    ),
+    (
+        _MANAGER,
+        "BotManager._forget",
+        "self._bots.get(bot.bot_id) is bot",
+        "삭제를 저장한 봇이 그 봇일 때만 목록에서 뺀다",
+    ),
+]
+
+EXPECTED_ID_LOOKUPS = [
+    (
+        _MANAGER,
+        "BotManager.restore_bots",
+        "row['bot_id'] in self._bots",
+        "복원 — 이미 등록된 행을 건너뛴다",
+    ),
+    (
+        _MANAGER,
+        "BotManager.create_bot",
+        "config.bot_id in self._bots",
+        f"같은 id의 생성을 거부한다 — {_FIRST}",
+    ),
+    (
+        _MANAGER,
+        "BotManager._on_stop_request_supervised",
+        "event.bot_id not in self._bots",
+        f"모르는 봇의 정지 요청을 버린다 — {_FIRST}",
+    ),
+    (_MANAGER, "BotManager.is_bot_id_taken", "bot_id in self._bots", "조회"),
+    (
+        _MANAGER,
+        "BotManager._restart_count_supervised",
+        "bot_id not in self._bots",
+        "표시",
+    ),
+    (
+        _MANAGER,
+        "BotManager._account_supervisors",
+        "(bot := self._bots.get(bot_id)) is not None",
+        "계좌의 봇 고르기",
+    ),
+]
+
+_SHOWN = "표시 — 수명주기를 바꾸지 않는다"
+_PREFILTER = (
+    "배정의 사전 거름 — 조회를 아끼고 기대값을 넘길 뿐, 판정은 감독자의 줄 안이다"
+)
+
+EXPECTED_OUTSIDE_READS = [
+    (
+        _MANAGER,
+        "BotManager._is_registered",
+        "supervisor.state",
+        "삭제 중의 판정 — 등록의 확인",
+    ),
+    (_MANAGER, "BotManager._stop_reason_of", "supervisor.state", _SHOWN),
+    (_MANAGER, "BotManager._restart_count_supervised", "supervisor.state", _SHOWN),
+    (
+        _MANAGER,
+        "BotManager._delay",
+        "supervisor.state",
+        "감독자의 기한의 콜백 — 감독자 안에서 불린다",
+    ),
+    (_EXECUTOR, "BotEffects._state", "self._sup.state", "실행기 — 감독자의 효과"),
+    (
+        _MANAGER,
+        "BotManager._assign_supervised",
+        "supervisor.state",
+        "정지를 넣을지 고른다 — 읽은 뒤 바뀌어도 정지, 편집, 실행을 감독자가 따로"
+        " 판정한다",
+    ),
+    (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
+    (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
+]
+
+EXPECTED_OUTSIDE_INTENTS = [
+    (
+        _MANAGER,
+        "BotManager.request_stop",
+        "Intent(Desired.STOP, IntentReason.TELEGRAM, None)",
+        "텔레그램의 쉬는 봇의 정지 — 폴링 루프가 기다리지 않게 넣기만 한다(답 없음)",
+    ),
 ]
 
 LIFECYCLE_ENTRIES = (
@@ -141,7 +253,6 @@ OTHER_COROUTINES = {
     "_change_in_edit": "편집의 몸 — 기다림 뒤의 확인은 부르는 _rebind_and_save가 한다",
     "_edit_in": "감독자 안에서 편집의 몸을 돌린다 — 확인은 편집의 몸이 한다",
     "_prepare_strategy": "전략의 준비",
-    "_rollback_update": "편집의 되돌림",
     "_save_bot_config": "설정의 저장",
     "_notify_cleanup_failure": "알림",
     "_run_suspension_cleanup": _SWEEP,
@@ -158,6 +269,9 @@ EXPECTED_SHOW_CALLS = [
     (_EXECUTOR, "BotEffects.apply", "self._show(effect.after)"),
     (_EXECUTOR, "BotEffects.fail_closed", "self._show(BotStatus.ERROR)"),
 ]
+
+_SUPERVISOR = "src/ante/bot/supervisor.py"
+_INSIDE = frozenset({_LIFECYCLE, _SUPERVISOR})
 
 _MEMBER_NAMES = frozenset(BotStatus.__members__)
 _MEMBER_VALUES = frozenset(status.value for status in BotStatus)
@@ -265,6 +379,77 @@ def calls_of(
             ):
                 found.append((path, owner, ast.unparse(node)))
     return sorted(found)
+
+
+def _is_bots_get(node: ast.expr) -> bool:
+    """``self._bots.get(...)`` (바다코끼리로 감싼 것 포함)."""
+    if isinstance(node, ast.NamedExpr):
+        node = node.value
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and ast.unparse(node.func.value) == "self._bots"
+    )
+
+
+def _is_none(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def hand_registration_checks(
+    source: str,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """손 꼴의 확인: (같은 봇인가, 그 id가 있는가)의 (파일, 둘러싼 함수, 글)."""
+    same: list[tuple[str, str, str]] = []
+    present: list[tuple[str, str, str]] = []
+    for node, owner in _walk(ast.parse(source), ()):
+        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+            continue
+        op, left, right = node.ops[0], node.left, node.comparators[0]
+        row = (_MANAGER, owner, ast.unparse(node))
+        if isinstance(op, ast.In | ast.NotIn) and ast.unparse(right) == "self._bots":
+            present.append(row)
+        elif isinstance(op, ast.Is | ast.IsNot) and _is_bots_get(left):
+            (present if _is_none(right) else same).append(row)
+    return sorted(same), sorted(present)
+
+
+def outside_reads(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """감독자와 전이 모델 밖에서 감독자의 ``state`` 와 ``handled`` 를 읽는 자리."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        if path in _INSIDE:
+            continue
+        for node, owner in _walk(ast.parse(source), ()):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in ("state", "handled")
+                and "sup" in ast.unparse(node.value)
+            ):
+                found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
+def outside_intents(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """감독자와 전이 모델 밖에서 의도(``Intent``)를 만드는 자리."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        if path in _INSIDE:
+            continue
+        for node, owner in _walk(ast.parse(source), ()):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "Intent"
+            ):
+                found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
+def _rows(rows: list[tuple[str, str, str, str]]) -> list[tuple[str, str, str]]:
+    assert all(reason for *_, reason in rows)
+    return sorted((p, o, t) for p, o, t, _ in rows)
 
 
 def entry_calls(source: str, entries: tuple[str, ...]) -> dict[str, list[str]]:
@@ -384,6 +569,26 @@ def test_show_is_called_from_the_listed_sites() -> None:
     assert calls_of(_src_sources(), frozenset({"_show"})) == EXPECTED_SHOW_CALLS
 
 
+def test_hand_registration_checks_are_the_listed_sites() -> None:
+    same, present = hand_registration_checks(_read(_MANAGER))
+    assert same == _rows(EXPECTED_SAME_BOT)
+    assert present == _rows(EXPECTED_ID_LOOKUPS)
+
+
+def test_lifecycle_entries_have_no_hand_same_bot_check() -> None:
+    same, _ = hand_registration_checks(_read(_MANAGER))
+    owners = {owner.removeprefix("BotManager.") for _, owner, _ in same}
+    assert not owners & set(LIFECYCLE_ENTRIES)
+
+
+def test_outside_reads_of_the_supervisor_are_the_listed_sites() -> None:
+    assert outside_reads(_src_sources()) == _rows(EXPECTED_OUTSIDE_READS)
+
+
+def test_outside_intents_are_the_listed_sites() -> None:
+    assert outside_intents(_src_sources()) == _rows(EXPECTED_OUTSIDE_INTENTS)
+
+
 # ── 대조군 ───────────────────────────────────────────────────────
 
 
@@ -491,6 +696,69 @@ def test_control_removed_registration_check_is_caught() -> None:
         "        return bot is not None\n",
     )
     assert calls_of({_MANAGER: source}, _REGISTRATION) != _expected_registration()
+
+
+def test_control_hand_same_bot_check_is_caught() -> None:
+    source = _replace_once(
+        _read(_MANAGER),
+        "        bot.config = old_config\n        if not self._is_registered(bot):\n",
+        "        bot.config = old_config\n"
+        "        if self._bots.get(bot.bot_id) is not bot:\n",
+    )
+    same, _ = hand_registration_checks(source)
+    assert (
+        _MANAGER,
+        "BotManager._rollback_update",
+        "self._bots.get(bot.bot_id) is not bot",
+    ) in same
+
+
+def test_control_hand_id_lookups_are_caught() -> None:
+    source = (
+        "class BotManager:\n"
+        "    def a(self, i):\n"
+        "        return i in self._bots\n"
+        "    def b(self, i):\n"
+        "        return self._bots.get(i) is None\n"
+        "    def c(self, i):\n"
+        "        return (x := self._bots.get(i)) is not None\n"
+        "    def d(self, i, bot):\n"
+        "        return self._bots.get(i) is bot\n"
+        "    def e(self, i):\n"
+        "        bot = self._bots.get(i)\n"
+        "        return bot is None\n"
+    )
+    same, present = hand_registration_checks(source)
+    assert same == [(_MANAGER, "BotManager.d", "self._bots.get(i) is bot")]
+    assert present == [
+        (_MANAGER, "BotManager.a", "i in self._bots"),
+        (_MANAGER, "BotManager.b", "self._bots.get(i) is None"),
+        (_MANAGER, "BotManager.c", "(x := self._bots.get(i)) is not None"),
+    ]
+
+
+def test_control_another_outside_read_is_caught() -> None:
+    sources = _src_sources()
+    sources[_MANAGER] += (
+        "\n\ndef _probe(supervisor: object) -> object:\n"
+        "    return supervisor.handled, supervisor.state.stage\n"
+    )
+    found = outside_reads(sources)
+    assert (_MANAGER, "_probe", "supervisor.handled") in found
+    assert (_MANAGER, "_probe", "supervisor.state") in found
+
+
+def test_control_another_outside_intent_is_caught() -> None:
+    sources = _src_sources()
+    sources[_MANAGER] += (
+        "\n\ndef _probe(supervisor: object) -> None:\n"
+        "    supervisor.put(Intent(Desired.STOP, IntentReason.COMMAND, None))\n"
+    )
+    assert (
+        _MANAGER,
+        "_probe",
+        "Intent(Desired.STOP, IntentReason.COMMAND, None)",
+    ) in outside_intents(sources)
 
 
 def test_control_third_show_call_is_caught() -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -551,7 +551,7 @@ class TestCommands:
         assert "(삼성전자)" not in result
 
     async def test_stop_bot_already_stopped(self, receiver, bot_manager):
-        """이미 중지된 봇은 정지하지 않고 「이미 중지됨」으로 답한다 (#3654)."""
+        """이미 중지된 봇은 정지의 의도를 넣기만 하고 「이미 중지됨」으로 답한다."""
         from ante.bot.config import BotStatus
 
         bot = MagicMock()
@@ -561,6 +561,7 @@ class TestCommands:
         result = await receiver._cmd_stop(["bot-1"])
         assert result == "ℹ️ *봇 중지*\n\n봇: 테스트봇 (bot-1)\n상태: 이미 중지됨"
         bot_manager.stop_bot.assert_not_called()
+        bot_manager.request_stop.assert_called_once_with("bot-1")
 
     @pytest.mark.parametrize(
         ("status", "before"), [("error", "에러"), ("stopping", "중지 중")]
@@ -805,6 +806,10 @@ class TestConfirmation:
         )
         bot_manager.stop_bot.assert_not_called()
         receiver._reply.assert_not_called()
+        if bot_status is None:
+            bot_manager.request_stop.assert_not_called()
+        else:
+            bot_manager.request_stop.assert_called_once_with("bot-9")
 
     async def test_stop_of_missing_bot_keeps_pending_clear_halt(
         self, receiver, account_service, bot_manager
@@ -868,6 +873,10 @@ class TestConfirmation:
         bot_manager.stop_bot.assert_called_once_with(
             "bot-1", suppress_notification=True
         )
+        if other_status is None:
+            bot_manager.request_stop.assert_not_called()
+        else:
+            bot_manager.request_stop.assert_called_once_with("bot-9")
 
     @pytest.mark.parametrize("case", ["error", "stopping"])
     async def test_stop_of_error_or_stopping_bot_asks_confirm(
@@ -914,6 +923,10 @@ class TestConfirmation:
         assert 12345 not in receiver._pending_confirm
         bot_manager.stop_bot.assert_not_called()
         receiver._reply.assert_not_called()
+        if case in ("created", "stopped"):
+            assert bot_manager.request_stop.call_args_list == [call("bot-1")] * 2
+        else:
+            bot_manager.request_stop.assert_not_called()
 
     @pytest.mark.parametrize(
         ("change", "expected"),
@@ -942,6 +955,10 @@ class TestConfirmation:
 
         receiver._reply.assert_called_once_with(100, expected)
         bot_manager.stop_bot.assert_not_called()
+        if change == "missing":
+            bot_manager.request_stop.assert_not_called()
+        else:
+            bot_manager.request_stop.assert_called_once_with("bot-1")
 
     async def test_confirm_executes_halt(self, receiver, account_service):
         """confirm으로 halt가 실행된다."""

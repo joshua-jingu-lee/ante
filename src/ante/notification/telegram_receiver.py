@@ -772,6 +772,7 @@ class TelegramCommandReceiver:
             return f"봇을 찾을 수 없습니다: {bot_id}"
 
         if bot.status in RESTING_SHOWN:
+            self._bot_manager.request_stop(bot_id)
             name = bot.config.name or bot_id
             return f"ℹ️ *봇 중지*\n\n봇: {name} ({bot_id})\n상태: 이미 중지됨"
         if bot.status not in STOPPABLE_SHOWN:
