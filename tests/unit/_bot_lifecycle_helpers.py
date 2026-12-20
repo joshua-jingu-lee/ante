@@ -403,7 +403,11 @@ def expected_step_effects(s: Lifecycle) -> list[Effect]:
 def step_violations(
     s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
 ) -> list[tuple[str, str]]:
-    """한 걸음의 불변식(1·2·3·4·6·7·8)과 효과 순서의 위반. (이름, 설명)의 목록."""
+    """한 걸음의 불변식(1·2·3·4·6·7·8)과 효과 순서의 위반. (이름, 설명)의 목록.
+
+    효과 순서: 관문 닫기는 맨 앞이고, 바라는 상태의 저장이 있으면 답은 모두 그 뒤에
+    오고 그 뒤에는 답만 온다(#3718).
+    """
     bad: list[tuple[str, str]] = []
 
     def check(ok: bool, name: str, what: str | Callable[[], str]) -> None:
@@ -527,6 +531,20 @@ def step_violations(
             gates_closed == [0],
             "order-gate",
             lambda: f"관문 닫기의 자리 {gates_closed}",
+        )
+    saves = [i for i, f in enumerate(effects) if isinstance(f, SaveDesired)]
+    if saves:
+        after_save = effects[saves[0] + 1 :]
+        check(
+            all(isinstance(f, Reply) for f in after_save),
+            "order-save",
+            lambda: f"저장 뒤에 답 밖의 효과 {after_save}",
+        )
+        before_save = effects[: saves[0]]
+        check(
+            not any(isinstance(f, Reply) for f in before_save),
+            "order-save",
+            lambda: f"저장 앞에 답 {before_save}",
         )
     deadlines = [
         i

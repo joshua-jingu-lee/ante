@@ -22,9 +22,11 @@ from ante.bot import BotStatus
 from ante.bot.desired_store import DESIRED_SCHEMA, DesiredStore
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
 from ante.bot.lifecycle import (
+    AccountSuspended,
     Desired,
     Intent,
     IntentReason,
+    Policy,
     Reason,
     SaveDesired,
     Stage,
@@ -32,13 +34,26 @@ from ante.bot.lifecycle import (
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
+    BotRestartExhaustedEvent,
+    BotStartedEvent,
     OrderRequestEvent,
+    StopOrderExpiredEvent,
 )
 from ante.rule.base import RuleAction
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
+from tests.unit import test_bot_entries_supervised as entries
 from tests.unit import test_bot_manager_supervised as managed
-from tests.unit.test_bot_executor import ACCT, BOT, Calls, Rig, Swallow, turn
+from tests.unit.test_bot_executor import (
+    ACCT,
+    BOT,
+    Calls,
+    Failing,
+    Idle,
+    Rig,
+    Swallow,
+    turn,
+)
 
 FAILED = "봇 삭제 기록 실패 — 직접 확인 필요"
 QUICK = 5.0
@@ -353,7 +368,7 @@ async def test_save_past_the_deadline_moves_on_and_the_write_still_lands(
         asking = asyncio.ensure_future(rig.sup.ask(Desired.STOP, IntentReason.COMMAND))
         await until(lambda: held.entered == 2)
         await until(lambda: rig.exec_clock.live(SAVE_DEADLINE_SECONDS) == 1)
-        assert rig.bot.status is BotStatus.RUNNING
+        assert rig.bot.status is BotStatus.STOPPING
         rig.exec_clock.fire(SAVE_DEADLINE_SECONDS)
         reply = await asyncio.wait_for(asking, QUICK)
     assert reply is not None and reply.ok
@@ -433,6 +448,179 @@ async def test_a_write_left_at_the_deadline_lands_before_the_later_write(
         ("run", "approval"),
     ]
     assert await rig.row() == ("run", "approval", 1)
+
+
+class FailOnRelease(Idle):
+    """``gate`` 가 설 때까지 스텝을 기다리다가 실패한다."""
+
+    gate = asyncio.Event()
+
+    async def on_step(self, context):
+        await FailOnRelease.gate.wait()
+        raise RuntimeError("boom")
+
+
+class SeesStatus(Idle):
+    """``on_stop`` 에서 본 봇의 보이는 상태를 적는다."""
+
+    rig: StoreRig | None = None
+    seen: list[BotStatus] = []
+
+    def on_stop(self) -> None:
+        super().on_stop()
+        if SeesStatus.rig is not None:
+            SeesStatus.seen.append(SeesStatus.rig.bot.status)
+
+
+@pytest.mark.parametrize("cause", ["stop", "delete", "account"])
+async def test_running_bot_shows_stopping_while_its_save_is_held(
+    rig: StoreRig, cause: str
+) -> None:
+    """실행 중의 봇의 정지와 삭제와 계좌 정지: 붙든 저장 동안 정지 중으로 보인다."""
+    rig.build()
+    held = rig.with_held()
+    await rig.running()
+    await until(lambda: held.entered == 1)
+    await _insert_bot(rig)
+    held.hold()
+    events = {
+        "stop": Intent(Desired.STOP, IntentReason.COMMAND, None),
+        "delete": Intent(Desired.DELETE, IntentReason.COMMAND, None),
+        "account": AccountSuspended(),
+    }
+    rig.sup.put(events[cause])
+    await until(lambda: held.entered == 2)
+    assert rig.bot.status is BotStatus.STOPPING
+    held.release()
+    await until(lambda: rig.sup.state.stage in (Stage.IDLE, Stage.DELETED))
+
+
+async def test_start_runs_and_announces_while_its_save_is_held(rig: StoreRig) -> None:
+    """첫 시작: 붙든 저장 동안 전략이 시작하고 실행 중이 보이고 「봇 시작」이 나간다."""
+    rig.build()
+    held = rig.with_held()
+    held.hold()
+    asking = rig.intent(Desired.RUN)
+    await until(lambda: held.entered == 1)
+    await until(
+        lambda: (
+            Calls.starts == 1
+            and rig.bot.status is BotStatus.RUNNING
+            and len(rig.of(BotStartedEvent)) == 1
+            and len(rig.notes("봇 시작")) == 1
+        )
+    )
+    assert not asking.done()
+    held.release()
+    reply = await asyncio.wait_for(asking, QUICK)
+    assert reply is not None and reply.ok
+
+
+async def test_stop_from_restart_wait_expires_stops_while_its_save_is_held(
+    rig: StoreRig,
+) -> None:
+    """재시작 대기의 정지: 붙든 저장 동안 정지 중으로 보이고 스탑 주문이 만료된다."""
+    rig.build(Failing, Policy(2, True))
+    held = rig.with_held()
+    reply = await _ask(rig, Desired.RUN, IntentReason.COMMAND)
+    assert reply is not None and reply.ok
+    await until(lambda: rig.sup.state.stage is Stage.RESTART_WAIT)
+    await rig.register_stop()
+    held.hold()
+    asking = rig.intent(Desired.STOP)
+    await until(lambda: held.entered == 2)
+    await until(lambda: len(rig.of(StopOrderExpiredEvent)) == 1)
+    assert rig.bot.status is BotStatus.STOPPING
+    assert not asking.done()
+    held.release()
+    reply = await asyncio.wait_for(asking, QUICK)
+    assert reply is not None and reply.ok
+
+
+async def test_restart_exhausted_expires_stops_while_its_save_is_held(
+    rig: StoreRig,
+) -> None:
+    """한도 소진: 붙든 저장 동안 정지 중으로 보이고 소진의 발행과 스탑 만료가 나간다."""
+    FailOnRelease.gate = asyncio.Event()
+    try:
+        rig.build(FailOnRelease, Policy(0, True))
+        held = rig.with_held()
+        await rig.running()
+        await until(lambda: held.entered == 1)
+        await rig.register_stop()
+        held.hold()
+        FailOnRelease.gate.set()
+        await until(lambda: held.entered == 2)
+        await until(
+            lambda: (
+                len(rig.of(StopOrderExpiredEvent)) == 1
+                and len(rig.of(BotRestartExhaustedEvent)) == 1
+            )
+        )
+        assert rig.bot.status is BotStatus.STOPPING
+        held.release()
+        await until(lambda: rig.sup.state.stage is Stage.IDLE)
+    finally:
+        FailOnRelease.gate.set()
+
+
+async def test_idle_delete_runs_its_first_step_while_its_save_is_held(
+    rig: StoreRig,
+) -> None:
+    """쉬는 봇의 삭제: 붙든 저장 동안 첫 단계(스탑 만료)가 돈다."""
+    rig.build()
+    held = rig.with_held()
+    await _insert_bot(rig)
+    await rig.register_stop()
+    held.hold()
+    asking = rig.intent(Desired.DELETE)
+    await until(lambda: held.entered == 1)
+    await until(lambda: len(rig.of(StopOrderExpiredEvent)) == 1)
+    assert not asking.done()
+    held.release()
+    reply = await asyncio.wait_for(asking, QUICK)
+    assert reply is not None and reply.ok
+
+
+@pytest.mark.parametrize("end", ["release", "deadline"])
+async def test_the_reply_comes_after_the_held_save(rig: StoreRig, end: str) -> None:
+    """답은 저장 뒤다: 붙든 동안 돌아오지 않고, 풀거나 기한이 지나면 돌아온다."""
+    rig.build()
+    held = rig.with_held()
+    held.hold()
+    asking = rig.intent(Desired.RUN)
+    await until(
+        lambda: held.entered == 1 and rig.exec_clock.live(SAVE_DEADLINE_SECONDS) == 1
+    )
+    await turn()
+    assert not asking.done()
+    if end == "release":
+        held.release()
+    else:
+        rig.exec_clock.fire(SAVE_DEADLINE_SECONDS)
+    reply = await asyncio.wait_for(asking, QUICK)
+    assert reply is not None and reply.ok
+
+
+async def test_on_stop_sees_stopping_under_a_held_save(rig: StoreRig) -> None:
+    """붙든 저장 아래의 정지: 전략이 ``on_stop`` 에서 본 봇은 정지 중이다."""
+    SeesStatus.rig = rig
+    SeesStatus.seen = []
+    try:
+        rig.build(SeesStatus)
+        held = rig.with_held()
+        await rig.running()
+        await until(lambda: held.entered == 1)
+        held.hold()
+        asking = rig.intent(Desired.STOP)
+        await until(lambda: held.entered == 2)
+        held.release()
+        reply = await asyncio.wait_for(asking, QUICK)
+        assert reply is not None and reply.ok
+        assert SeesStatus.seen == [BotStatus.STOPPING]
+    finally:
+        SeesStatus.rig = None
+        SeesStatus.seen = []
 
 
 class FakeAccounts:
@@ -549,4 +737,51 @@ async def test_rule_halt_after_a_rule_stop_waits_at_most_one_save_deadline(
     assert mrig.clock.live(SAVE_DEADLINE_SECONDS) == 0
     assert all(kind != "step" for _, kind in mrig.clock.describe()), (
         mrig.clock.describe()
+    )
+
+
+@pytest.fixture
+async def erig(tmp_path: Path) -> AsyncIterator[entries.EntryRig]:
+    """입구의 틀: 관리자의 실행기의 포트에 그 봇의 쓰기를 붙드는 저장소를 넘긴다."""
+    db = Database(str(tmp_path / "entries.db"))
+    await db.connect()
+    made = entries.EntryRig(db, tmp_path)
+    held = HeldDb(db, only=entries.BOT)
+    made.held = held  # type: ignore[attr-defined]
+    try:
+        await made.setup()
+        made.wire()
+        await db.execute_script(DESIRED_TABLE_SQL)
+        _wire_store_until_pr2(made.manager, DesiredStore(held))  # type: ignore[arg-type]
+        yield made
+    finally:
+        held.release()
+        await made.close()
+
+
+async def test_telegram_stop_while_stopping_under_a_held_save(
+    erig: entries.EntryRig,
+) -> None:
+    """붙든 저장 동안 정지 중인 봇의 텔레그램 정지는 「중지 중에서 중지됨」이다."""
+    managed.Swallow.made = []
+    held: HeldDb = erig.held  # type: ignore[attr-defined]
+    await erig.create(managed.Swallow)
+    await erig.start()
+    entered = held.entered
+    held.hold()
+    stopping = asyncio.ensure_future(erig.send("bot.stop", bot_id=entries.BOT))
+    await until(lambda: held.entered == entered + 1)
+    await until(lambda: erig.clock.live(entries.RUN_TIMEOUT) == 1)
+    assert await erig.telegram._execute("stop", [entries.BOT], 1, None) == (
+        entries.CONFIRM
+    )
+    telegram = asyncio.ensure_future(erig.telegram._cmd_stop([entries.BOT]))
+    await until(lambda: erig.sup()._blocking == 2)
+    held.release()
+    await until(lambda: len(erig.sup().state.waiters) == 2)
+    erig.clock.fire(entries.RUN_TIMEOUT)
+    reply = await asyncio.wait_for(telegram, QUICK)
+    await asyncio.wait_for(stopping, QUICK)
+    assert reply.startswith(
+        f"ℹ️ *봇 중지*\n\n봇: {entries.BOT} ({entries.BOT})\n상태: 중지 중 → 중지됨\n\n"
     )

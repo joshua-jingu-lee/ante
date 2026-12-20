@@ -158,7 +158,7 @@
 | 정책 | 새 단계 | 낸 효과 | 정리의 단계 |
 | --- | --- | --- | --- |
 | `Policy(1, True)` | `RESTART_WAIT` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `SetTimer` | 없음 |
-| `Policy(1, False)` | `STOPPING` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `SaveDesired`, `ShowStatus`, `Publish`, `Notify`, `ExpireStops`, `SetTimer` | `StopStep.EXPIRE_STOPS`, `StopStep.CANCEL_ORDERS`, `StopStep.RECLAIM` |
+| `Policy(1, False)` | `STOPPING` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `ShowStatus`, `Publish`, `Notify`, `ExpireStops`, `SetTimer`, `SaveDesired` | `StopStep.EXPIRE_STOPS`, `StopStep.CANCEL_ORDERS`, `StopStep.RECLAIM` |
 
 ## 9. 멈춘 사유
 
