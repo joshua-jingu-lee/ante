@@ -1,0 +1,814 @@
+"""서버가 다시 뜰 때 저장된 바라는 상태와 사유로 봇을 세운다 — 기동의 매트릭스 (#3718).
+
+행 M은 이슈 #3718의 「바뀌는 동작의 표」의 행이다. 칸마다 실제 SQLite 파일 하나 위에
+관리자를 세워 봇을 그 행의 상황으로 두고, 관리자를 ``stop_all`` 로 닫은 뒤 같은 DB로 새
+관리자를 세워 ``restore_bots`` 를 돈다(기동을 흉내 내지 않는다). 기대는 표의 글에서
+끌어낸다: 기동 뒤의 상태, 멈춘 사유, 시작의 답, 삭제의 완료. 시간은 관리자에 주입한
+가짜 시계뿐이고, 증권사는 취소를 받아 적는 가짜 구독자다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from click.testing import CliRunner
+
+from ante.account.errors import AccountSuspendedError
+from ante.account.models import Account, AccountStatus
+from ante.account.service import AccountService
+from ante.bot import BotConfig, BotManager
+from ante.bot.desired_store import DesiredStore
+from ante.bot.exceptions import BotNotFoundError, BotStateConflict
+from ante.bot.lifecycle import Desired, IntentReason, Reason, Stage
+from ante.broker.fill_scheduler import business_date_kst
+from ante.contracts.ipc_client_errors import IPCServerNotRunningError
+from ante.core import Database, clock
+from ante.eventbus import EventBus
+from ante.eventbus.events import (
+    BotStartedEvent,
+    BotStopEvent,
+    NotificationEvent,
+    OrderCancelEvent,
+)
+from ante.gateway.stop_order import StopOrderManager
+from ante.member.models import Member
+from ante.strategy import Strategy, StrategyContext, StrategyMeta
+from ante.strategy.registry import StrategyRegistry
+from ante.trade.order_tracker import OrderTracker
+from ante.treasury import Treasury
+from ante.treasury.manager import TreasuryManager
+from tests.unit import test_bot_manager_supervised as managed
+from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
+from tests.unit.test_bot_desired_save import HeldDb
+
+ACCT = managed.ACCT
+BOT = managed.BOT
+OTHER = managed.OTHER
+QUICK = 5.0
+CLEANUP_TITLE = managed.CLEANUP_TITLE
+
+_SOURCE = """
+import asyncio
+
+from ante.strategy import Strategy, StrategyMeta
+
+
+class Boot_{name}(Strategy):
+    meta = StrategyMeta(name="{name}", version="1.0.0", description="boot")
+
+    async def on_step(self, context):
+        await asyncio.Event().wait()
+        return []
+"""
+
+_MASTER = Member(
+    member_id="test-master",
+    type="human",
+    role="master",
+    org="default",
+    name="Test Master",
+    status="active",
+)
+
+
+class Factory:
+    """컨텍스트 팩토리 대역: 만든 봇의 ID를 적는다."""
+
+    def __init__(self) -> None:
+        self.created: list[str] = []
+
+    def create(self, config: BotConfig) -> StrategyContext:
+        self.created.append(config.bot_id)
+        return StrategyContext(
+            bot_id=config.bot_id,
+            data_provider=managed.FakeDataProvider(),
+            portfolio=managed.FakePortfolioView(),
+            order_view=managed.FakeOrderView(),
+        )
+
+
+class LostAtExit(HeldDb):
+    """붙든 쓰기를 놓을 때 DB에 쓰지 않는다 — 프로세스가 끝나 닿지 못한 쓰기."""
+
+    lost = False
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        if self.only is None or params[:1] == (self.only,):
+            self.entered += 1
+            if self.holds:
+                await self.holds.pop(0).wait()
+                if self.lost:
+                    return
+        await self.db.execute(sql, params)
+
+
+class Server:
+    """한 번의 서버: 같은 DB 위의 새 버스, 추적기, 스탑 관리자, 계좌, 예산, 관리자.
+
+    ``broker_down`` 이면 취소를 받아 적기만 하고 주문을 닫지 않는다(증권사에 연결되지
+    않은 기동). ``cancel_gate`` 가 있으면 그 관문이 열릴 때까지 취소가 멈추고, 닫는
+    중에 열린 취소는 주문을 닫지 않는다.
+    """
+
+    def __init__(self, db: Database, *, broker_down: bool = False) -> None:
+        self.db = db
+        self.bus = EventBus()
+        self.clock = ParkedClock()
+        self.tracker = OrderTracker(db=db)
+        self.stops = StopOrderManager(eventbus=self.bus)
+        self.treasuries = TreasuryManager(db=db, eventbus=self.bus)
+        self.accounts = AccountService(db=db, eventbus=self.bus)
+        self.factory = Factory()
+        self.broker_down = broker_down
+        self.cancel_gate: asyncio.Event | None = None
+        self.cancel_seen: list[str] = []
+        self.log: list[Any] = []
+        self.pending: list[asyncio.Future[Any]] = []
+        self.held: LostAtExit | None = None
+        self.closing = False
+        self.closed = False
+
+    async def open(self) -> None:
+        await self.accounts.initialize()
+        await self.tracker.initialize()
+        self.stops.start()
+        self.treasury = Treasury(
+            db=self.db, eventbus=self.bus, account_id=ACCT, order_tracker=self.tracker
+        )
+        await self.treasury.initialize()
+        self.treasuries._treasuries[ACCT] = self.treasury
+        self.manager = BotManager(
+            eventbus=self.bus,
+            db=self.db,
+            context_factory=self.factory,  # type: ignore[arg-type]
+            account_service=self.accounts,
+            treasury_manager=self.treasuries,
+            order_tracker=self.tracker,
+            sleep=self.clock.sleep,
+        )
+        self.manager.set_stop_order_manager(self.stops)
+        await self.manager.initialize()
+        for kind in (NotificationEvent, OrderCancelEvent, BotStartedEvent):
+            self.bus.subscribe(kind, self._record)
+        self.bus.subscribe(OrderCancelEvent, self._cancel)
+
+    async def _record(self, event: object) -> None:
+        self.log.append(event)
+
+    async def _cancel(self, event: OrderCancelEvent) -> None:
+        self.cancel_seen.append(event.order_id)
+        if self.cancel_gate is not None:
+            await self.cancel_gate.wait()
+        if not self.broker_down and not self.closing:
+            await self.tracker.mark_terminal(event.order_id, "cancelled")
+
+    def notes(self, title: str) -> list[NotificationEvent]:
+        return [
+            e for e in self.log if isinstance(e, NotificationEvent) and e.title == title
+        ]
+
+    def started(self) -> list[BotStartedEvent]:
+        return [e for e in self.log if isinstance(e, BotStartedEvent)]
+
+    def sup(self, bot_id: str = BOT) -> Any:
+        return self.manager._supervisors[bot_id]
+
+    def hold_saves(self, bot_id: str = BOT) -> LostAtExit:
+        """그 봇의 바라는 상태의 쓰기를 붙들 수 있게 한다(봇을 만들기 전에 부른다).
+
+        닫을 때 놓인 붙든 쓰기는 DB에 닿지 않는다.
+        """
+        self.held = LostAtExit(self.db, only=bot_id)
+        self.manager._desired = DesiredStore(self.held)  # type: ignore[arg-type]
+        return self.held
+
+    async def create(
+        self, strategy: type[Strategy], strategy_id: str, bot_id: str = BOT, **kw: Any
+    ) -> None:
+        values = {
+            "step_timeout_seconds": managed.RUN_TIMEOUT,
+            "restart_cooldown_seconds": managed.COOLDOWN,
+            "max_restart_attempts": 2,
+            **kw,
+        }
+        config = BotConfig(
+            bot_id=bot_id, strategy_id=strategy_id, account_id=ACCT, **values
+        )
+        await asyncio.wait_for(
+            self.manager.create_bot(config, strategy, self.factory.create(config)),
+            QUICK,
+        )
+
+    async def start(self, bot_id: str = BOT) -> None:
+        await asyncio.wait_for(self.manager.start_bot(bot_id), QUICK)
+        await until(lambda: self.sup(bot_id).state.stage is Stage.RUNNING)
+
+    async def seed(self, order_id: str, bot_id: str = BOT) -> None:
+        await self.tracker.open(
+            order_id=order_id,
+            account_id=ACCT,
+            bot_id=bot_id,
+            strategy_id=f"s-{bot_id}",
+            broker_order_id=f"bk-{order_id}",
+            symbol="005930",
+            side="buy",
+            order_type="limit",
+            ordered_qty=10,
+            submitted_date=business_date_kst(clock.now(UTC)),
+            order_price=10_000.0,
+        )
+
+    async def settled(self, bot_id: str = BOT) -> None:
+        """앞선 사건(기동의 효과 포함)을 감독자가 모두 넘겼다는 닻."""
+        assert await asyncio.wait_for(self.sup(bot_id).edit(_noop), QUICK) is None
+
+    def _release(self) -> None:
+        self.closing = True
+        if self.cancel_gate is not None:
+            self.cancel_gate.set()
+        if self.held is not None:
+            self.held.lost = True
+            self.held.release()
+        for strategy in managed.Swallow.made:
+            strategy.release.set()
+
+    async def cut(self, closing: asyncio.Future[Any] | None = None) -> None:
+        """종료의 상한이 남은 정리를 끊게 닫는다(그 사실을 시험하는 칸만 쓴다)."""
+        if closing is None:
+            closing = asyncio.ensure_future(self.manager.stop_all())
+
+        async def drive() -> None:
+            while not closing.done():
+                self.clock.wake_others()
+                if any(kind == "cap" for _, kind in self.clock.describe()):
+                    self.clock.fire_cap()
+                await asyncio.sleep(0)
+
+        try:
+            await asyncio.wait_for(drive(), QUICK)
+            closing.result()
+        finally:
+            await self._finish()
+
+    async def close(self) -> None:
+        """붙든 것을 모두 놓고 닫는다. 정리가 실패해도 스탑 관리자를 멈춘다."""
+        if self.closed:
+            return
+        try:
+            self._release()
+            await stop_all_waiting(self.manager, self.clock)
+        finally:
+            await self._finish()
+
+    async def _finish(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self._release()
+            if self.pending:
+                await asyncio.wait_for(
+                    asyncio.gather(*self.pending, return_exceptions=True), QUICK
+                )
+        finally:
+            await self.stops.stop()
+
+
+async def _noop() -> None:
+    """앞선 사건을 다 넘긴 뒤 쉼임을 알리는 빈 편집."""
+
+
+async def until(condition: Callable[[], object], seconds: float = QUICK) -> None:
+    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 상한을 넘으면 실패."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while not condition():
+        if loop.time() > end:
+            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
+        await asyncio.sleep(0)
+
+
+class Boots:
+    """같은 DB 파일 위의 서버들. 다음 서버를 세우기 전에 앞의 서버를 닫는다."""
+
+    def __init__(self, tmp_path: Path, db: Database) -> None:
+        self.tmp_path = tmp_path
+        self.path = tmp_path / "boot.db"
+        self.db = db
+        self.servers: list[Server] = []
+        self.strategies: dict[str, Path] = {}
+
+    @property
+    def now(self) -> Server:
+        return self.servers[-1]
+
+    async def first(self) -> Server:
+        server = await self._open()
+        await server.accounts.create(
+            Account(
+                account_id=ACCT,
+                name="계좌",
+                exchange="KRX",
+                currency="KRW",
+                broker_type="test",
+                status=AccountStatus.ACTIVE,
+                credentials={"app_key": "test", "app_secret": "test"},
+            )
+        )
+        return server
+
+    async def register(self, name: str) -> str:
+        """등록된 전략 파일 하나(기동이 이 파일에서 전략을 불러온다)."""
+        folder = self.tmp_path / "strategies"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{name}.py"
+        path.write_text(_SOURCE.format(name=name), "utf-8")
+        registry = StrategyRegistry(self.db)
+        await registry.initialize()
+        record = await registry.register(
+            path, StrategyMeta(name=name, version="1.0.0", description="boot")
+        )
+        self.strategies[record.strategy_id] = path
+        return record.strategy_id
+
+    async def _open(self, **kw: Any) -> Server:
+        server = Server(self.db, **kw)
+        self.servers.append(server)
+        await server.open()
+        return server
+
+    async def restart(
+        self, *, cut: bool = False, before_boot: Callable[[Server], Any] | None = None
+    ) -> Server:
+        """지금의 서버를 닫고(``cut`` 이면 상한이 끊게) 새 서버를 세워 기동한다."""
+        managed.Calls.starts = managed.Calls.stops = managed.Calls.steps = 0
+        if cut:
+            await self.now.cut()
+        else:
+            await self.now.close()
+        return await self.boot(before_boot=before_boot)
+
+    async def boot(
+        self, *, before_boot: Callable[[Server], Any] | None = None, **kw: Any
+    ) -> Server:
+        server = await self._open(**kw)
+        if before_boot is not None:
+            before_boot(server)
+        await asyncio.wait_for(server.manager.restore_bots(), QUICK)
+        return server
+
+    async def row(self, bot_id: str = BOT) -> tuple[str, str, int] | None:
+        found = await self.db.fetch_one(
+            "SELECT desired, reason, ran FROM bot_desired WHERE bot_id = ?", (bot_id,)
+        )
+        if found is None:
+            return None
+        return (found["desired"], found["reason"], found["ran"])
+
+    async def bots_status(self, bot_id: str = BOT) -> str | None:
+        found = await self.db.fetch_one(
+            "SELECT status FROM bots WHERE bot_id = ?", (bot_id,)
+        )
+        return None if found is None else found["status"]
+
+
+@pytest.fixture(autouse=True)
+def _reset_calls() -> None:
+    managed.Calls.starts = managed.Calls.stops = managed.Calls.steps = 0
+    managed.Swallow.made = []
+
+
+@pytest.fixture
+async def boots(tmp_path: Path) -> AsyncIterator[Boots]:
+    db = Database(str(tmp_path / "boot.db"))
+    await db.connect()
+    made = Boots(tmp_path, db)
+    try:
+        yield made
+    finally:
+        try:
+            for server in made.servers:
+                if not server.closed:
+                    try:
+                        await server.close()
+                    except Exception:
+                        await server._finish()
+        finally:
+            await asyncio.wait_for(db.close(), QUICK)
+
+
+def _info(server: Server, bot_id: str = BOT) -> dict[str, Any]:
+    bot = server.manager.get_bot(bot_id)
+    assert bot is not None, f"{bot_id}가 목록에 없다"
+    return bot.get_info()
+
+
+def _shown(server: Server, bot_id: str = BOT) -> tuple[str, str | None]:
+    info = _info(server, bot_id)
+    return info["status"], info["stop_reason"]
+
+
+async def _running(
+    boots: Boots, strategy: type[Strategy] = managed.Idle, **kw: Any
+) -> Server:
+    server = await boots.first()
+    await server.create(strategy, await boots.register("s1"), **kw)
+    await server.start()
+    return server
+
+
+async def _delete_cut_by_shutdown(boots: Boots, *, ran: bool = False) -> Server:
+    """삭제의 열린 주문 취소 단계에서 서버 종료의 상한이 삭제를 끊는다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    if ran:
+        await server.start()
+    await server.seed("ord-1")
+    server.cancel_gate = asyncio.Event()
+    server.pending.append(asyncio.ensure_future(server.manager.delete_bot(BOT)))
+    await until(lambda: server.cancel_seen == ["ord-1"])
+    return server
+
+
+async def test_m1_a_bot_that_never_ran_comes_back_created(boots: Boots) -> None:
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("created", None)
+    assert after.started() == []
+    await after.start()
+    assert after.sup().state.stage is Stage.RUNNING
+
+
+async def test_m2_a_running_bot_comes_back_stopped_for_server_restart(
+    boots: Boots,
+) -> None:
+    await _running(boots)
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "server_restart")
+    assert after.sup().state.stage is Stage.IDLE
+    assert after.manager.get_bot(BOT)._run.task is None
+    assert managed.Calls.starts == 0
+    assert after.started() == []
+    assert _info(after)["stopped_at"] is None
+    assert await boots.row() == ("stop", "server_restart", 1)
+
+
+async def test_m3_a_bot_in_restart_wait_comes_back_stopped_without_its_count(
+    boots: Boots,
+) -> None:
+    server = await _running(boots, managed.FailOnce)
+    await until(lambda: server.sup().state.stage is Stage.RESTART_WAIT)
+    assert _info(server)["status"] == "error"
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "server_restart")
+    assert after.manager.get_restart_count(BOT) == 0
+    assert _info(after)["error_message"] is None
+    assert managed.Calls.starts == 0
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        IntentReason.COMMAND,
+        IntentReason.APPROVAL,
+        IntentReason.TELEGRAM,
+        IntentReason.RULE_ENGINE,
+    ],
+)
+async def test_m4_a_bot_stopped_by_a_person_or_a_rule_keeps_its_reason(
+    boots: Boots, reason: IntentReason
+) -> None:
+    server = await _running(boots)
+    await asyncio.wait_for(server.manager.stop_bot(BOT, reason=reason), QUICK)
+    assert _shown(server) == ("stopped", reason.value)
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", reason.value)
+    assert managed.Calls.starts == 0
+
+
+async def test_m5_a_bot_stopped_by_exhausted_restarts_keeps_its_reason(
+    boots: Boots,
+) -> None:
+    server = await _running(boots, managed.Failing, auto_restart=False)
+    await until(lambda: _shown(server) == ("stopped", "restart_exhausted"))
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "restart_exhausted")
+
+
+async def test_m6_a_bot_stopped_by_account_suspension_still_refuses_to_start(
+    boots: Boots,
+) -> None:
+    server = await _running(boots)
+    await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
+    await until(lambda: _shown(server) == ("stopped", "account_suspended"))
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "account_suspended")
+    with pytest.raises(AccountSuspendedError):
+        await asyncio.wait_for(after.manager.start_bot(BOT), QUICK)
+    assert managed.Calls.starts == 0
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 지시된 정지의 남은 정리를 끊는 칸이다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 정리의 단계가 버려진다")
+async def test_m7_a_stop_cut_by_shutdown_keeps_its_reason_and_is_not_resumed(
+    boots: Boots,
+) -> None:
+    server = await _running(boots)
+    await server.seed("ord-1")
+    server.cancel_gate = asyncio.Event()
+    server.pending.append(asyncio.ensure_future(server.manager.stop_bot(BOT)))
+    await until(lambda: server.cancel_seen == ["ord-1"])
+
+    after = await boots.restart(cut=True)
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "command")
+    assert after.cancel_seen == []
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "open"
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 삭제의 정리를 끊는 칸이다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 삭제의 단계가 버려진다")
+async def test_m8_boot_goes_on_with_a_delete_cut_by_shutdown(boots: Boots) -> None:
+    await _delete_cut_by_shutdown(boots, ran=True)
+
+    gate = asyncio.Event()
+
+    def held(server: Server) -> None:
+        server.cancel_gate = gate
+
+    after = await boots.restart(cut=True, before_boot=held)
+    await until(lambda: after.cancel_seen == ["ord-1"])
+
+    assert _shown(after) == ("stopped", None)
+    assert [b["bot_id"] for b in after.manager.list_bots()] == [BOT]
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(after.manager.start_bot(BOT), QUICK)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(after.manager.stop_bot(BOT), QUICK)
+    gate.set()
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+    assert await boots.bots_status() == "deleted"
+    assert after.notes(CLEANUP_TITLE) == []
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "cancelled"
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 삭제의 정리를 끊는 칸이다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 삭제의 단계가 버려진다")
+async def test_m8b_boot_without_the_broker_ends_the_delete_and_leaves_the_order(
+    boots: Boots,
+) -> None:
+    """증권사에 연결되지 않은 기동: 취소의 실패가 「봇 정리 미완」으로 나가고 삭제는
+    끝나며, 그 주문은 추적기에서 열린 채 남는다."""
+    await _delete_cut_by_shutdown(boots)
+    await boots.now.cut()
+
+    after = await boots.boot(broker_down=True)
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+    assert after.cancel_seen == ["ord-1"]
+    assert await boots.bots_status() == "deleted"
+    (note,) = after.notes(CLEANUP_TITLE)
+    assert "실패 1건" in note.message
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "open"
+
+
+async def test_m9_a_stalled_delete_is_retried_by_each_boot(boots: Boots) -> None:
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+
+    def refuse(target: Server) -> None:
+        async def fail(bot_id: str) -> float:
+            raise RuntimeError("환수 실패")
+
+        target.treasury.release_budget = fail  # type: ignore[method-assign]
+
+    refuse(server)
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(server.manager.delete_bot(BOT), QUICK)
+    assert server.sup().state.stage is Stage.DELETE_STALLED
+
+    again = await boots.restart(before_boot=refuse)
+    await until(lambda: again.sup().state.stage is Stage.DELETE_STALLED)
+    (note,) = again.notes(CLEANUP_TITLE)
+    assert "삭제가 멈춤 — 다시 삭제하세요" in note.message
+    assert await boots.bots_status() == "created"
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(again.manager.start_bot(BOT), QUICK)
+
+    done = await boots.restart()
+    await until(lambda: done.manager.get_bot(BOT) is None)
+    assert await boots.bots_status() == "deleted"
+
+
+async def test_m12_a_row_saved_before_this_stage_comes_back_created(
+    boots: Boots,
+) -> None:
+    """앞 버전이 남긴 행: 바라는 상태의 행이 없고 ``bots.status`` 만 남았다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await boots.db.execute("UPDATE bots SET status = 'running'")
+
+    after = await boots.restart()
+    await after.settled()
+
+    assert _shown(after) == ("created", None)
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 삭제의 정리를 끊는 칸이다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 삭제의 단계가 버려진다")
+async def test_m13_boot_goes_on_with_a_delete_whose_strategy_cannot_load(
+    boots: Boots,
+) -> None:
+    await _delete_cut_by_shutdown(boots)
+    for path in boots.strategies.values():
+        path.unlink()
+
+    after = await boots.restart(cut=True)
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+    assert after.factory.created == [BOT]
+    assert await boots.bots_status() == "deleted"
+
+
+async def test_one_unreadable_saved_row_does_not_stop_the_other_rows(
+    boots: Boots,
+) -> None:
+    """기동의 새 조회: 저장된 행 하나를 읽지 못하면 그 행만 건너뛴다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await server.create(managed.Idle, await boots.register("s2"), bot_id=OTHER)
+    await server.start()
+    await asyncio.wait_for(server.manager.stop_bot(BOT), QUICK)
+    await boots.db.execute(
+        "UPDATE bot_desired SET reason = 'nope' WHERE bot_id = ?", (BOT,)
+    )
+
+    after = await boots.restart()
+
+    assert after.manager.get_bot(BOT) is None
+    assert _shown(after, OTHER) == ("created", None)
+
+
+async def test_boot_does_not_wait_for_a_resumed_delete(boots: Boots) -> None:
+    """기동은 이어 가는 삭제의 끝을 기다리지 않는다 — 감독자의 태스크에 맡긴다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await DesiredStore(boots.db).save(BOT, Desired.DELETE, Reason.COMMAND, ran=False)
+    await server.seed("ord-1")
+    await server.close()
+    gate = asyncio.Event()
+
+    def held(target: Server) -> None:
+        target.cancel_gate = gate
+
+    after = await boots.boot(before_boot=held)
+
+    assert after.manager.get_bot(BOT) is not None
+    await until(lambda: after.cancel_seen == ["ord-1"])
+    gate.set()
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 종료 중의 정지의 저장을 끊는 칸이다")
+async def test_m15_a_stop_save_cut_by_shutdown_shows_server_restart(
+    boots: Boots,
+) -> None:
+    server = await boots.first()
+    held = server.hold_saves()
+    await server.create(managed.Swallow, await boots.register("s1"))
+    await server.start()
+    await until(lambda: held.entered == 1)
+    assert await boots.row() == ("run", "command", 1)
+    held.hold()
+    closing = asyncio.ensure_future(server.manager.stop_all())
+    server.pending.append(closing)
+    await until(lambda: server.sup().state.shutting_down)
+    event = BotStopEvent(account_id=ACCT, bot_id=BOT, reason="rule")
+    server.pending.append(asyncio.ensure_future(server.bus.publish(event)))
+    await until(lambda: held.entered == 2)
+    await server.cut(closing)
+
+    after = await boots.boot()
+    await after.settled()
+
+    assert _shown(after) == ("stopped", "server_restart")
+
+
+def _cli(path: Path, args: list[str]) -> Any:
+    """서버가 없는 CLI를 그 DB 파일로 돈다(스레드 안의 새 이벤트 루프)."""
+    from ante.cli.main import cli
+
+    @asynccontextmanager
+    async def open_db(ctx: Any, **_: Any) -> AsyncIterator[Database]:
+        db = Database(str(path))
+        await db.connect()
+        try:
+            yield db
+        finally:
+            await asyncio.wait_for(db.close(), QUICK)
+
+    async def not_running(*_: Any, **__: Any) -> Any:
+        raise IPCServerNotRunningError("not running")
+
+    with (
+        patch(
+            "ante.cli.main.authenticate_member",
+            side_effect=lambda ctx: ctx.obj.update({"member": _MASTER}),
+        ),
+        patch("ante.cli.commands.bot.open_cli_db", open_db),
+        patch("ante.cli.commands.ipc_helpers.ipc_send", not_running),
+    ):
+        return CliRunner(mix_stderr=False).invoke(
+            cli,
+            ["--format", "json", *args],
+            env={"ANTE_MEMBER_TOKEN": "", "ANTE_CONFIG_DIR": str(path.parent)},
+            catch_exceptions=False,
+        )
+
+
+@pytest.mark.deadline_fact("cap", "종료의 상한이 삭제의 정리를 끊는 칸이다")
+@pytest.mark.deadline_fact("step", "상한이 끊은 삭제의 단계가 버려진다")
+async def test_m14_offline_list_and_info_read_the_saved_values(boots: Boots) -> None:
+    """꺼져 있을 때의 목록과 정보: 저장된 바라는 상태로 상태와 사유를 채운다.
+
+    삭제가 적힌 봇은 켜져 있을 때의 삭제 중인 봇처럼 목록에 남고 사유는 ``null``,
+    삭제가 끝난 봇만 보이지 않는다.
+    """
+    server = await boots.first()
+    ids = {name: await boots.register(name) for name in ("s1", "s2", "s3", "s4")}
+    await server.create(managed.Idle, ids["s1"], bot_id="fresh")
+    await server.create(managed.Idle, ids["s2"], bot_id="ruled")
+    await server.start("ruled")
+    await asyncio.wait_for(
+        server.manager.stop_bot("ruled", reason=IntentReason.RULE_ENGINE), QUICK
+    )
+    await server.create(managed.Idle, ids["s3"], bot_id="gone")
+    await asyncio.wait_for(server.manager.delete_bot("gone"), QUICK)
+    await server.create(managed.Idle, ids["s4"], bot_id="alive")
+    await server.start("alive")
+    await server.create(managed.Idle, ids["s1"], bot_id="deleting")
+    await server.start("deleting")
+    await asyncio.wait_for(server.manager.stop_bot("deleting"), QUICK)
+    await server.seed("ord-1", bot_id="deleting")
+    server.cancel_gate = asyncio.Event()
+    server.pending.append(asyncio.ensure_future(server.manager.delete_bot("deleting")))
+    await until(lambda: server.cancel_seen == ["ord-1"])
+    await server.cut()
+
+    listed = await asyncio.to_thread(_cli, boots.path, ["bot", "list"])
+    assert listed.exit_code == 0, listed.output
+    bots = {b["bot_id"]: b for b in json.loads(listed.stdout)["data"]["bots"]}
+    assert {k: (b["status"], b["stop_reason"]) for k, b in bots.items()} == {
+        "fresh": ("created", None),
+        "ruled": ("stopped", "rule_engine"),
+        "alive": ("stopped", "server_restart"),
+        "deleting": ("stopped", None),
+    }
+    info = await asyncio.to_thread(_cli, boots.path, ["bot", "info", "ruled"])
+    assert info.exit_code == 0, info.output
+    data = json.loads(info.stdout)["data"]
+    assert (data["status"], data["stop_reason"]) == ("stopped", "rule_engine")
+    gone = await asyncio.to_thread(_cli, boots.path, ["bot", "info", "gone"])
+    assert gone.exit_code == 1
+    assert "BOT_NOT_FOUND" in gone.stdout + gone.stderr
+
+    after = await boots.boot()
+    await until(lambda: after.manager.get_bot("deleting") is None)
+    for bot_id in ("fresh", "ruled", "alive"):
+        await after.settled(bot_id)
+        assert _shown(after, bot_id) == (
+            bots[bot_id]["status"],
+            bots[bot_id]["stop_reason"],
+        )
