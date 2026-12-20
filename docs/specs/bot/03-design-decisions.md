@@ -6,13 +6,7 @@
 
 ### 봇 상태 머신
 
-BotStatus는 다음 6가지 상태를 갖는 StrEnum이다: `CREATED`, `RUNNING`, `STOPPING`, `STOPPED`, `ERROR`, `DELETED`.
-
-**상태 전이**:
-```
-CREATED → RUNNING → STOPPING → STOPPED → DELETED
-                  ↘ ERROR           ↗
-```
+전이 모델: [bot-lifecycle.md](../../architecture/generated/bot-lifecycle.md) (코드에서 생성된다 — 보이는 상태와 그 전이는 표 1).
 
 **RUNNING 이탈과 잠금을 기다리던 작업**: 봇이 RUNNING을 떠나거나(정지, ERROR, 삭제, 계좌 정지) 실행이 실패로 끝나면 `_signal_lock`을 기다리던 외부 시그널은 잠금을 얻은 뒤 버려지고 `on_data`가 불리지 않는다. 시그널이 봇의 핸들러(`on_external_signal`)에 들어온 뒤 봇이 다시 시작됐으면(재개, `assign_strategy`, 자동 재시작) 상태가 RUNNING이어도 버려진다. 봇은 시작할 때마다 세대 번호를 올린다. 외부 시그널은 봇의 핸들러에 들어올 때, 실행 루프는 시작할 때의 세대를 적어 둔다. 이전 세대의 실행 루프는 간격 대기에서 깨어나거나 잠금을 얻었을 때 스텝을 실행하지 않고 끝난다. 이렇게 끝날 때와 이전 세대의 루프가 예외로 끝날 때에는 봇의 상태와 실행 태스크를 바꾸지 않고 이벤트도 발행하지 않는다(예외는 경고 로그로만 남긴다). 옛 실행 루프에 대한 이 서술은 루프가 끝나는 지점만 다룬다.
 
