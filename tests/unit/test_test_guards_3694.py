@@ -712,6 +712,87 @@ def test_a_mark_needs_a_known_kind_and_a_reason(
     }
 
 
+_BLINDED = """
+import logging
+
+import pytest
+
+ROOT = logging.getLogger("ante.bot")
+CHILD = logging.getLogger("ante.bot.manager")
+
+
+@pytest.fixture
+def restore():
+    yield
+    logging.disable(logging.NOTSET)
+    for logger in (ROOT, CHILD):
+        logger.setLevel(logging.NOTSET)
+        logger.propagate = True
+        logger.disabled = False
+
+
+@pytest.mark.deadline_fact("step", "표지가 있어도 볼 수 없으면 오류다")
+def test_blinded(restore):
+    {blind}
+    CHILD.warning("봇 편집 버림: %s", "bot-1")
+
+
+def test_quiet():
+    pass
+"""
+
+
+def _blinded_phases(
+    pytester: pytest.Pytester, request: pytest.FixtureRequest, blind: str
+) -> tuple[dict[tuple[str, str], str], str]:
+    pytester.makepyfile(test_inner=_BLINDED.format(blind=blind))
+    reprec = pytester.inline_run(*INNER_ARGS, plugins=[_check(request)])
+    [report] = [
+        r
+        for r in reprec.getreports("pytest_runtest_logreport")
+        if r.nodeid.endswith("::test_blinded") and r.when == "teardown"
+    ]
+    return _phases(reprec), report.longreprtext
+
+
+@pytest.mark.parametrize(
+    "blind",
+    [
+        "ROOT.setLevel(logging.ERROR)",
+        "CHILD.setLevel(logging.ERROR)",
+        "logging.disable(logging.WARNING)",
+    ],
+    ids=["bot-level", "child-level", "logging-disable"],
+)
+def test_a_cell_that_raises_the_bot_log_level_fails(
+    pytester: pytest.Pytester, request: pytest.FixtureRequest, blind: str
+) -> None:
+    """봇의 로거가 경고를 내보내지 못하게 수준을 올린 칸은 오류다(검사가 볼 수 없다)."""
+    phases, text = _blinded_phases(pytester, request, blind)
+
+    assert phases[("test_quiet", "teardown")] == "passed"
+    assert phases[("test_blinded", "call")] == "passed"
+    assert phases[("test_blinded", "teardown")] == "failed"
+    assert "볼 수 없게 됐다" in text
+
+
+@pytest.mark.parametrize(
+    "blind",
+    ["CHILD.propagate = False", "CHILD.disabled = True", "ROOT.disabled = True"],
+    ids=["child-propagate", "child-disabled", "bot-disabled"],
+)
+def test_a_cell_that_cuts_off_a_bot_logger_fails(
+    pytester: pytest.Pytester, request: pytest.FixtureRequest, blind: str
+) -> None:
+    """봇의 로거의 전파를 끄거나 로거를 끈 칸은 오류다(검사가 볼 수 없다)."""
+    phases, text = _blinded_phases(pytester, request, blind)
+
+    assert phases[("test_quiet", "teardown")] == "passed"
+    assert phases[("test_blinded", "call")] == "passed"
+    assert phases[("test_blinded", "teardown")] == "failed"
+    assert "볼 수 없게 됐다" in text
+
+
 Owner = ast.FunctionDef | ast.AsyncFunctionDef
 
 
