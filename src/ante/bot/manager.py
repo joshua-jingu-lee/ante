@@ -344,7 +344,8 @@ class BotManager:
 
         전략은 ``create_bot`` 과 같은 길로 준비한다(삭제가 저장된 행은 준비하지 않고
         삭제를 이어 간다). 한 행의 준비가 실패하면 그 행만 경고 뒤 건너뛰고, 그 밖의
-        예외는 올린다. 봇을 시작하지 않는다. 반환값은 복원 수.
+        예외는 올린다. 봇을 시작하지 않는다. 끝에 정지된 계좌마다 주문 정리를 한 번
+        띄우고 기다리지 않는다. 반환값은 복원 수.
         """
         factory = self._context_factory
         if factory is None:
@@ -371,6 +372,10 @@ class BotManager:
                 continue
             restored += 1
         logger.info("DB에서 봇 %d건 복원(건너뜀 %d건)", restored, skipped)
+        if self._account_service is not None:
+            for account in await self._account_service.list(AccountStatus.SUSPENDED):
+                account_id = account.account_id
+                self._settle_later(account_id, self._account_supervisors(account_id))
         return restored
 
     async def _restore_bot(self, row: Any, factory: StrategyContextFactory) -> None:
@@ -1610,6 +1615,10 @@ class BotManager:
         supervisors = self._account_supervisors(account_id)
         for supervisor in supervisors:
             supervisor.put(AccountSuspended())
+        self._settle_later(account_id, supervisors)
+
+    def _settle_later(self, account_id: str, supervisors: list[BotSupervisor]) -> None:
+        """가라앉기를 기다려 계좌의 정리를 띄우는 뒤의 태스크(종료 중이면 없음)."""
         if self._shutting_down:
             return
         task = asyncio.create_task(

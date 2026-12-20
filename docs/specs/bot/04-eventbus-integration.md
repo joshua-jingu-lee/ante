@@ -48,7 +48,7 @@
 | `StopOrderExpiredEvent` | 스탑 주문 만료 통보 | `on_order_update()` (status="stop_expired") |
 | `ExternalSignalEvent` | 외부 AI Agent 시그널 | `on_data()` → Signal 발행 |
 | `BotStopEvent` | RuleEngine 등에서 발행한 봇 중지 요청 | — (BotManager가 그 봇의 감독자에 정지의 의도(사유 `rule_engine`)를 넣는다) |
-| `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 그 계좌의 감독자마다 계좌 정지를 넣고 기다리지 않고 돌아온다) |
+| `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 그 계좌의 감독자마다 계좌 정지를 넣는다) |
 | `AccountActivatedEvent` | 계좌 재활성화 시 계좌 상태 변화 인지 | — (BotManager가 그 계좌의 감독자마다 계좌 재개를 넣는다; 자동 재시작은 수행하지 않음) |
 
 ### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)
