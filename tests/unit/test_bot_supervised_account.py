@@ -971,9 +971,7 @@ async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
 
 # ── #3720: 버려진 정리 단계의 늦은 스탑 만료, 정리의 기한 ──
 
-LATE_STOP_LOG = (
-    f"버린 정리 단계의 늦은 스탑 만료 1건 — 계좌의 정리에 넘기지 않는다: {BOT}"
-)
+LATE_STOP_LOG = f"버린 단계의 늦은 스탑 만료 1건 — 계좌에 넘기지 않는다: {BOT}"
 
 
 class HeldExpiry:
