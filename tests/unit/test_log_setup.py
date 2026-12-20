@@ -156,10 +156,17 @@ def test_log_level_reflected_in_root_logger(
     level_value: int,
 ):
     monkeypatch.delenv("ANTE_LOG_JSONL", raising=False)
+    root = logging.getLogger()
+    saved = root.level
 
-    setup_logging(_StubConfig({"system.log_level": level_name}))
+    # 본문 안에서 되돌린다 — 봇의 경고의 검사가 본문의 끝에서 로거의 수준을
+    # 본다 (#3694).
+    try:
+        setup_logging(_StubConfig({"system.log_level": level_name}))
 
-    assert logging.getLogger().level == level_value
+        assert root.level == level_value
+    finally:
+        root.setLevel(saved)
 
 
 def test_log_level_defaults_to_info(monkeypatch: pytest.MonkeyPatch):

@@ -309,6 +309,9 @@ async def test_j_record_failing_after_the_refund_stalls_and_the_retry_refunds_ze
     assert rig.treasury.unallocated == pytest.approx(BALANCE)
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_retry_while_the_abandoned_refund_runs_credits_the_budget_once(
     rig: StallRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

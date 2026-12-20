@@ -33,31 +33,34 @@ def _load_import_guard():
     return module
 
 
-# ── 닫히지 않은 DB 연결 (#3694) ───────────────────────────────────────────
+# ── 닫히지 않은 DB 연결과 봇의 상한·기한의 경고 (#3694) ─────────────────────
 #
-# tests/_leak_guard.py를 파일의 경로로 읽어 고정된 이름으로 등록한다(패키지
-# 이름으로 실으면 이 conftest를 -p conftest로 싣는 하위 프로세스가 깨진다).
-# -p no:ante_leak_guard로 끈다. -p tests._leak_guard로 이미 실렸으면 다시 싣지
-# 않는다.
+# tests/_leak_guard.py와 tests/_bot_deadline_check.py를 파일의 경로로 읽어 고정된
+# 이름으로 등록한다(패키지 이름으로 실으면 이 conftest를 -p conftest로 싣는 하위
+# 프로세스가 깨진다). -p no:ante_leak_guard, -p no:ante_deadline_check로 끈다.
+# -p tests._leak_guard 따위로 이미 실렸으면 다시 싣지 않는다.
 
-_LEAK_GUARD_NAME = "ante_leak_guard"
-_LEAK_GUARD_PATH = Path(__file__).resolve().parent / "_leak_guard.py"
+_TESTS_DIR = Path(__file__).resolve().parent
+_PATH_PLUGINS = {
+    "ante_leak_guard": _TESTS_DIR / "_leak_guard.py",
+    "ante_deadline_check": _TESTS_DIR / "_bot_deadline_check.py",
+}
 
 
-def _register_leak_guard(config: pytest.Config) -> None:
+def _register_path_plugin(config: pytest.Config, name: str, path: Path) -> None:
     manager = config.pluginmanager
-    if manager.is_blocked(_LEAK_GUARD_NAME) or manager.has_plugin(_LEAK_GUARD_NAME):
+    if manager.is_blocked(name) or manager.has_plugin(name):
         return
     for plugin in manager.get_plugins():
         file = getattr(plugin, "__file__", None)
-        if file and Path(file).resolve() == _LEAK_GUARD_PATH:
+        if file and Path(file).resolve() == path:
             return
-    spec = importlib.util.spec_from_file_location(_LEAK_GUARD_NAME, _LEAK_GUARD_PATH)
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load leak guard: {_LEAK_GUARD_PATH}")
+        raise RuntimeError(f"cannot load test plugin: {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    manager.register(module, _LEAK_GUARD_NAME)
+    manager.register(module, name)
 
 
 # ── 단위 테스트 샤드 (#2786) ──────────────────────────────────────────────
@@ -505,7 +508,8 @@ def pytest_configure(config: pytest.Config) -> None:
     except guard.ImportPathCheckError as exc:
         raise pytest.UsageError(str(exc)) from exc
     _install_config_isolation(config)
-    _register_leak_guard(config)
+    for name, path in _PATH_PLUGINS.items():
+        _register_path_plugin(config, name, path)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:

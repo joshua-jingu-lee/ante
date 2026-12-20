@@ -119,11 +119,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         made.bus.subscribe(OrderModifyEvent, made._record)
         yield made
     finally:
-        try:
-            await made.shut()
-            await made.stops.stop()
-        finally:
-            await asyncio.wait_for(db.close(), 5.0)
+        await made.close()
 
 
 def _pending(rig: Rig) -> list[str]:
@@ -415,7 +411,7 @@ class StartAndStopFail(Idle):
 async def test_on_start_error_is_the_failure_even_if_on_stop_also_raises(
     rig: Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.ERROR, logger="ante.bot")
+    caplog.set_level(logging.WARNING, logger="ante.bot")
     bot = await rig.create(StartAndStopFail, auto_restart=False)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await until(

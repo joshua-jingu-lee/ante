@@ -44,6 +44,11 @@ from ante.strategy import (
     StrategyMeta,
 )
 from ante.trade.order_tracker import OrderTracker
+from tests.unit._bot_supervisor_fakes import (
+    ParkedClock,
+    stop_all_waiting,
+    wait_steps_ended,
+)
 from tests.unit._readiness_gate_helpers import ready_registry
 from tests.unit._rule_engine_helpers import StubTreasury
 
@@ -176,6 +181,7 @@ class Stack:
         self.db = db
         self.bus = EventBus()
         self.broker = GatedBroker()
+        self.clock = ParkedClock()
         self.replies: list[tuple[int | None, str]] = []
         self.adapter = SimpleNamespace(
             _api_base="http://127.0.0.1:9/botTEST",
@@ -210,6 +216,7 @@ class Stack:
             eventbus=self.bus,
             db=self.db,
             order_tracker=self.tracker,
+            sleep=self.clock.sleep,
         )
         await self.manager.initialize()
         self.executed: list[tuple[str, str]] = []
@@ -340,13 +347,8 @@ class Stack:
         await asyncio.wait_for(self.receiver.stop(), timeout=WAIT)
         for task in list(self.manager._suspension_cleanups.values()):
             await asyncio.wait_for(asyncio.shield(task), timeout=WAIT)
-        for bot in list(self.manager._bots.values()):
-            if bot._run.task and not bot._run.task.done():
-                bot._run.task.cancel()
-        try:
-            await asyncio.wait_for(self.manager.stop_all(), timeout=WAIT)
-        except TimeoutError:
-            pass
+        await wait_steps_ended(self.manager, self.clock, WAIT)
+        await stop_all_waiting(self.manager, self.clock, WAIT)
 
 
 @pytest.fixture
@@ -354,13 +356,12 @@ async def stack(tmp_path: Path):
     database = Database(str(tmp_path / "tg.db"))
     await database.connect()
     s = Stack(database)
-    await s.setup()
-    yield s
-    await s.teardown()
     try:
+        await s.setup()
+        yield s
+        await s.teardown()
+    finally:
         await asyncio.wait_for(database.close(), timeout=WAIT)
-    except TimeoutError:
-        pass
 
 
 async def _stopped_bot(stack: Stack, bot_id: str) -> Any:

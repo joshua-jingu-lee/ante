@@ -168,6 +168,13 @@ def _reset_calls() -> None:
     Swallow.made = []
 
 
+def _settled(made: StoreRig) -> bool:
+    """진행 중의 단계가 없고 정지나 삭제를 떠났고 쥔 쓰기가 모두 끝났다."""
+    sup = made.sup
+    busy = sup._step is not None or sup.state.stage in (Stage.STOPPING, Stage.DELETING)
+    return not busy and all(task.done() for task in made.executor._orphans)
+
+
 async def _close_rig(made: StoreRig) -> None:
     """붙든 것을 모두 놓고 감독자와 실행기를 닫는다."""
     if made.held is not None:
@@ -177,6 +184,7 @@ async def _close_rig(made: StoreRig) -> None:
     for strategy in Swallow.made:
         strategy.release.set()
     if hasattr(made, "sup"):
+        await until(lambda: _settled(made))
         await made.sup.close()
         closing = asyncio.ensure_future(made.executor.close(0.0))
         await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)

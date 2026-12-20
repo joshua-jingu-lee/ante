@@ -344,7 +344,7 @@ async def test_outcome_lookup_failure_counts_failed_and_releases_the_mark(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """칸 11: 증권사의 답 뒤 결과 조회가 던지면 실패 1건으로 세고 표지가 풀린다."""
-    caplog.set_level(logging.ERROR, logger="ante.bot.manager")
+    caplog.set_level(logging.WARNING, logger="ante.bot.manager")
     await grig.create()
     await grig.seed("ord-1")
     grig.broker.results["bk-ord-1"] = False
