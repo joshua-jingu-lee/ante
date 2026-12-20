@@ -574,12 +574,13 @@ async def test_delete_error_message_includes_cold_path_bot_remove_procedure(
     assert "main" in message
     assert "1" in message
 
-    # server start/stop 없이 bot remove → account delete 순서만 안내한다 (#1161).
+    # bot remove → account delete 순서를 안내하고, 서버 정지 중에 접수한 삭제는 서버를
+    # 한 번 띄워 끝낸다고 적는다 (#1161, #3718 — 접수된 봇은 활성 봇으로 세어진다).
     assert "ante system start" not in message
     assert "ante system stop" not in message
     assert "ante bot remove" in message
     assert "ante account delete" in message
-    assert "서버 정지 상태에서도 가능" in message
+    assert "서버 정지 중에 접수한 삭제는 서버를 한 번 띄워 끝낸다" in message
 
     # 정확한 순서로 등장해야 한다 (multi-step 절차의 핵심)
     order_pattern = re.compile(

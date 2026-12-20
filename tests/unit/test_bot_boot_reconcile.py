@@ -28,6 +28,7 @@ from ante.bot import BotConfig, BotManager, BotStatus
 from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotError, BotNotFoundError, BotStateConflict
 from ante.bot.lifecycle import Desired, IntentReason, Reason, Stage
+from ante.bot.signal_key import SignalKeyManager
 from ante.broker.fill_scheduler import business_date_kst
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import Database, clock
@@ -42,6 +43,7 @@ from ante.gateway.stop_order import StopOrderManager
 from ante.member.models import Member
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
 from ante.strategy.registry import StrategyRegistry
+from ante.strategy.snapshot import StrategySnapshot
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
@@ -918,6 +920,11 @@ async def test_m10_an_offline_delete_is_accepted_and_the_next_boot_deletes(
     await server.treasury.allocate(BOT, 250_000)
     await server.seed("ord-1")
     await server.close()
+    keys = SignalKeyManager(boots.db)
+    await keys.initialize()
+    await keys.generate(BOT)
+    snapshot = boots.tmp_path / "strategies" / ".running" / BOT
+    snapshot.mkdir(parents=True)
     bots_row = await boots.db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (BOT,))
     assert await boots.row() == ("run", "command", 1)
 
@@ -933,12 +940,16 @@ async def test_m10_an_offline_delete_is_accepted_and_the_next_boot_deletes(
     record = await server.tracker.get("ord-1")
     assert record is not None and record.status == "open"
     assert await _budget(boots) == [{"bot_id": BOT, "allocated": 250_000.0}]
+    assert await keys.get_key(BOT) is not None
+    assert snapshot.is_dir()
     listed = await asyncio.to_thread(_cli, boots.path, ["bot", "list"])
     (bot,) = json.loads(listed.stdout)["data"]["bots"]
     assert (bot["bot_id"], bot["status"], bot["stop_reason"]) == (BOT, "stopped", None)
     seen_at_refund: list[list[str]] = []
 
     def watch_refund(target: Server) -> None:
+        target.manager._signal_key_manager = keys
+        target.manager._snapshot = StrategySnapshot(boots.tmp_path / "strategies")
         release = target.treasury.release_budget
 
         async def watched(bot_id: str) -> float:
@@ -955,7 +966,33 @@ async def test_m10_an_offline_delete_is_accepted_and_the_next_boot_deletes(
     record = await after.tracker.get("ord-1")
     assert record is not None and record.status == "cancelled"
     assert await _budget(boots) == []
+    assert await keys.get_key(BOT) is None
+    assert not snapshot.exists()
     assert await boots.bots_status() == "deleted"
+
+
+async def test_m10d_an_accepted_delete_of_a_bot_whose_config_cannot_be_read(
+    boots: Boots,
+) -> None:
+    """설정을 읽을 수 없어 기동이 건너뛰는 봇도 꺼진 채 삭제를 접수하면 다음 기동이
+    지우고 예산을 환수한다. 삭제가 적히지 않은 같은 꼴의 봇은 지금대로 건너뛴다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await server.create(managed.Idle, await boots.register("s2"), bot_id=OTHER)
+    await server.treasury.set_account_balance(1_000_000)
+    await server.treasury.allocate(BOT, 250_000)
+    await server.close()
+    await boots.db.execute("UPDATE bots SET config_json = 'not json'")
+
+    await _remove_offline(boots)
+    after = await boots.boot()
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+    assert await boots.bots_status() == "deleted"
+    assert await _budget(boots) == []
+    assert after.manager.get_bot(OTHER) is None
+    assert await boots.bots_status(OTHER) == "created"
+    assert after.factory.created == [BOT]
 
 
 async def test_m10b_after_the_acceptance_a_delete_is_the_same_and_start_stop_refuse(

@@ -168,6 +168,17 @@ def _bot_config_from_row(row: Any, config_data: dict[str, Any]) -> BotConfig:
     )
 
 
+def _restored_config(row: Any) -> BotConfig:
+    """기동이 읽는 ``bots`` 행의 설정. 읽지 못하면 ``ValueError`` 다."""
+    config_data = json.loads(row["config_json"] or "{}")
+    if not isinstance(config_data, dict):
+        raise ValueError(f"config_json is not an object: {config_data!r}")
+    try:
+        return _bot_config_from_row(row, config_data)
+    except TypeError as e:
+        raise ValueError(f"invalid bot config: {e}") from e
+
+
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 
 _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
@@ -375,20 +386,20 @@ class BotManager:
 
     async def _restore_bot(self, row: Any, factory: StrategyContextFactory) -> None:
         """``bots`` 행 하나를 저장된 바라는 상태로 등록한다(실패하면 흔적 없음)."""
-        config_data = json.loads(row["config_json"] or "{}")
-        if not isinstance(config_data, dict):
-            raise ValueError(f"config_json is not an object: {config_data!r}")
+        stored = await self._desired.load(row["bot_id"])
+        saved = saved_of(stored)
         try:
-            config = _bot_config_from_row(row, config_data)
-        except TypeError as e:
-            raise ValueError(f"invalid bot config: {e}") from e
+            config = _restored_config(row)
+        except ValueError:
+            if saved.desired is not Desired.DELETE:
+                raise
+            config = _bot_config_from_row(row, {})
         account = None
         if self._account_service is not None:
             account = await self._account_service.get(config.account_id)
             if account.status == AccountStatus.DELETED:
                 raise AccountDeletedError(f"삭제된 계좌: {config.account_id}")
-        row = await self._desired.load(config.bot_id)
-        saved = saved_of(row)
+        row = stored
         try:
             strategy_cls: type[Strategy] = _NoStrategy
             if saved.desired is not Desired.DELETE:
