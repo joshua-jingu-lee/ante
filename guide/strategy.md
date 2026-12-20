@@ -86,7 +86,7 @@ history = await self.ctx.get_trade_history(symbol="005930", limit=50)
 self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 ```
 
-봇의 주문이 닫힌 뒤(정지, 계좌 정지, 실행 오류, 삭제, 서비스 종료) `on_fill`과 `on_order_update`에서 넣은 정정은 버려집니다. 취소는 정지, 계좌 정지, 삭제, 서비스 종료의 요청이 처리되기 전과 삭제 중인 봇에서 버려지고 그 주문은 정리가 다룹니다(서비스 종료에는 정리의 취소가 없어 남습니다).
+봇의 주문이 닫힌 뒤(정지, 계좌 정지, 실행 오류, 삭제, 서비스 종료) `on_fill`과 `on_order_update`에서 넣은 정정은 버려집니다. 삭제 중인 봇에서는 취소도 버려지고 그 주문은 삭제의 정리가 취소합니다.
 
 > **주문 정정(`modify_order`)은 v1=가격 정정만 지원합니다(price-only, #2391).** `self.ctx.modify_order(order_id, price=신규가격, reason=...)`로 **미체결(`open`) 지정가 주문의 가격을 정정**할 수 있습니다(매수는 신규가 ≤ 원주문가, 매도는 가격 정정). 성공하면 `on_order_update` 알림에 `status="modified"`로 통보됩니다. **다음 경우는 거부되며**(`on_order_update`의 `reason` 필드로 사유 전달), 이때는 **`cancel_order()`로 취소한 뒤 새 주문을 다시 제출**하세요: 수량 변경(`modify_qty_change_unsupported`), 매수 가격 인상(`modify_budget_increase_unsupported`), 부분체결/종료 주문(`modify_partial_or_terminal_unsupported`), 다른 봇의 주문(`modify_not_owner`), 비지정가(시장가) 주문(`modify_unsupported_order_type`), 무효 가격(`modify_invalid_args`). 계좌가 정지됐거나 계좌 상태를 조회할 수 없으면 새 주문처럼 정정도 거부됩니다(`account_suspended`, `account_status_unavailable`). 수량 변경 등 고급 정정과 실전 KIS 정정 검증은 후속 작업(#2393, oracle)으로 분리되어 있습니다.
 
