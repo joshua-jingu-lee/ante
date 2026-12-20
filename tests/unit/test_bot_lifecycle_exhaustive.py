@@ -238,6 +238,18 @@ def replies(effects: tuple[Effect, ...] | list[Effect]) -> list[Reply]:
     return [f for f in effects if isinstance(f, Reply)]
 
 
+def assert_only_the_save_moved(
+    got: tuple[Effect, ...], new: tuple[Effect, ...], old: tuple[Effect, ...]
+) -> None:
+    """효과가 새 차례와 같고, 옛 차례와는 저장의 자리만 다르다(#3718)."""
+    assert got == new
+    saves = [f for f in old if isinstance(f, SaveDesired)]
+    assert [f for f in new if isinstance(f, SaveDesired)] == saves
+    assert [f for f in new if not isinstance(f, SaveDesired)] == [
+        f for f in old if not isinstance(f, SaveDesired)
+    ]
+
+
 def _report(violations: dict[str, list[str]]) -> str:
     return "\n".join(
         f"[{name}] {items[0][:2000]}" for name, items in violations.items()
@@ -522,7 +534,7 @@ def test_row1_intent_stop_from_running() -> None:
     bot = running()
     run = bot.state.run
     effects = bot.intent(Desired.STOP, "s", IntentReason.TELEGRAM)
-    assert effects == (
+    old = (
         CloseGate(run),
         CancelRun(run),
         SetTimer(DEADLINE, StopStep.END_RUN, 1),
@@ -530,6 +542,15 @@ def test_row1_intent_stop_from_running() -> None:
         SaveDesired(Desired.STOP, Reason.TELEGRAM),
         ShowStatus(R, SG),
     )
+    new = (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        ShowStatus(R, SG),
+        SaveDesired(Desired.STOP, Reason.TELEGRAM),
+    )
+    assert_only_the_save_moved(effects, new, old)
     assert bot.state.remaining == ROW_INTENT[1:]
     log = bot.finish()
     entered = [
@@ -551,7 +572,7 @@ def test_row2_account_suspended_from_running() -> None:
     bot = running()
     run = bot.state.run
     effects = bot.send(AccountSuspended())
-    assert effects == (
+    old = (
         CloseGate(run),
         CancelRun(run),
         SetTimer(DEADLINE, StopStep.END_RUN, 1),
@@ -561,6 +582,17 @@ def test_row2_account_suspended_from_running() -> None:
         SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
         ShowStatus(R, SG),
     )
+    new = (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        LeaveOrdersToAccount(),
+        ShowStatus(R, SG),
+        SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
+    )
+    assert_only_the_save_moved(effects, new, old)
     log = bot.finish()
     assert CancelOpenOrders() not in log
     assert ExpireStops(Reason.ACCOUNT_SUSPENDED) in log
@@ -571,7 +603,7 @@ def test_row2_account_suspended_from_running() -> None:
 def test_row2_account_suspended_from_restart_wait() -> None:
     bot = waiting()
     effects = bot.send(AccountSuspended())
-    assert effects == (
+    old = (
         CancelTimer(RESTART),
         ExpireStops(Reason.ACCOUNT_SUSPENDED),
         LeaveOrdersToAccount(),
@@ -580,6 +612,16 @@ def test_row2_account_suspended_from_restart_wait() -> None:
         ExpireStops(Reason.ACCOUNT_SUSPENDED),
         SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
     )
+    new = (
+        CancelTimer(RESTART),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        LeaveOrdersToAccount(),
+        ShowStatus(E, SG),
+        ExpireStops(Reason.ACCOUNT_SUSPENDED),
+        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
+    )
+    assert_only_the_save_moved(effects, new, old)
     assert bot.state.remaining == (StopStep.RECLAIM,)
 
 
@@ -615,7 +657,7 @@ def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
         bot.send(RestartDue())
     run = bot.state.run
     effects = bot.run_ended(RunEnd.SIGNAL_LIMIT)
-    assert effects == (
+    old = (
         CloseGate(run),
         CallOnStop(run),
         CancelTimer(RESET),
@@ -630,6 +672,22 @@ def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
         ExpireStops(Reason.RESTART_EXHAUSTED),
         SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
     )
+    new = (
+        CloseGate(run),
+        CallOnStop(run),
+        CancelTimer(RESET),
+        CloseSignalChannel(ChannelClose.BOT_STOPPED),
+        ShowStatus(R, E),
+        Publish(PublishKind.ERROR),
+        Notify(NotifyKind.ERROR),
+        ShowStatus(E, SG),
+        Publish(PublishKind.EXHAUSTED),
+        Notify(NotifyKind.EXHAUSTED),
+        ExpireStops(Reason.RESTART_EXHAUSTED),
+        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        SaveDesired(Desired.STOP, Reason.RESTART_EXHAUSTED),
+    )
+    assert_only_the_save_moved(effects, new, old)
     assert bot.state.desired is Desired.STOP
     assert bot.state.remaining == (StopStep.CANCEL_ORDERS, StopStep.RECLAIM)
     log = bot.finish()
@@ -641,12 +699,19 @@ def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
 def test_row5_delete_from_idle_has_no_callback() -> None:
     bot = Bot()
     effects = bot.intent(Desired.DELETE, "d", IntentReason.APPROVAL)
-    assert effects == (
+    old = (
         CloseSignalChannel(ChannelClose.DELETED),
         SaveDesired(Desired.DELETE, Reason.APPROVAL),
         ExpireStops(Reason.APPROVAL),
         SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, 1),
     )
+    new = (
+        CloseSignalChannel(ChannelClose.DELETED),
+        ExpireStops(Reason.APPROVAL),
+        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, 1),
+        SaveDesired(Desired.DELETE, Reason.APPROVAL),
+    )
+    assert_only_the_save_moved(effects, new, old)
     assert bot.state.shown is S
     log = bot.finish()
     assert not [f for f in log if isinstance(f, CallOnStop)]
@@ -671,7 +736,7 @@ def test_row5_delete_from_running_stops_first() -> None:
     bot = running()
     run = bot.state.run
     effects = bot.intent(Desired.DELETE, "d")
-    assert effects == (
+    old = (
         CloseGate(run),
         CancelRun(run),
         SetTimer(DEADLINE, StopStep.END_RUN, 1),
@@ -680,6 +745,16 @@ def test_row5_delete_from_running_stops_first() -> None:
         SaveDesired(Desired.DELETE, Reason.COMMAND),
         ShowStatus(R, SG),
     )
+    new = (
+        CloseGate(run),
+        CancelRun(run),
+        SetTimer(DEADLINE, StopStep.END_RUN, 1),
+        CancelTimer(RESET),
+        CloseSignalChannel(ChannelClose.DELETED),
+        ShowStatus(R, SG),
+        SaveDesired(Desired.DELETE, Reason.COMMAND),
+    )
+    assert_only_the_save_moved(effects, new, old)
     log = bot.finish()
     shown = [f for f in log if isinstance(f, ShowStatus)]
     assert shown == [ShowStatus(SG, S), ShowStatus(S, D)]
@@ -849,12 +924,26 @@ def test_decision1_deleted_rejects_delete() -> None:
 
 def test_decision2_human_start_clears_attempts_and_error() -> None:
     bot = waiting(Policy(2, True))
-    bot.intent(Desired.RUN, "r")
+    run = bot.state.run + 1
+    effects = bot.intent(Desired.RUN, "r")
     assert bot.state.attempts == 0 and not bot.state.has_error
-    assert bot.effects[:2] == (
+    old = (
         SaveDesired(Desired.RUN, Reason.COMMAND),
         CancelTimer(RESTART),
+        StartRun(run),
+        ShowStatus(E, R),
+        SetTimer(RESET),
+        Reply("r", True, None, None),
     )
+    new = (
+        CancelTimer(RESTART),
+        StartRun(run),
+        ShowStatus(E, R),
+        SetTimer(RESET),
+        SaveDesired(Desired.RUN, Reason.COMMAND),
+        Reply("r", True, None, None),
+    )
+    assert_only_the_save_moved(effects, new, old)
     bot = waiting(Policy(2, True))
     bot.intent(Desired.STOP)
     bot.finish()
