@@ -332,7 +332,7 @@ async def test_on_stop_failure_ipc_stop_succeeds_and_logs(
 ) -> None:
     bot = await rig.create(Raises)
     await rig.start()
-    caplog.set_level(logging.ERROR)
+    caplog.set_level(logging.WARNING)
     reply = await rig.send("bot.stop", bot_id=BOT)
     assert reply["status"] == "ok"
     assert reply["result"]["cleanup"] == ZERO

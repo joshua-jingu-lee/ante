@@ -756,7 +756,7 @@ async def test_sweep_failure_sends_one_critical_alert_and_logs(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """칸 12: 정리의 예외는 critical 알림 하나와 예외 로그로 끝난다(태스크는 조용히)."""
-    caplog.set_level(logging.ERROR, logger="ante.bot.manager")
+    caplog.set_level(logging.WARNING, logger="ante.bot.manager")
     rounds = spy_rounds(rig.manager)
     break_sweep(rig, monkeypatch)
     await _publish(rig, _suspended())
@@ -777,7 +777,7 @@ async def test_failed_critical_alert_publish_is_only_logged(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """칸 12: critical 알림의 발행 실패는 로그만 남긴다(정리 태스크는 조용히)."""
-    caplog.set_level(logging.ERROR, logger="ante.bot.manager")
+    caplog.set_level(logging.WARNING, logger="ante.bot.manager")
     rounds = spy_rounds(rig.manager)
     break_sweep(rig, monkeypatch)
     publish = rig.bus.publish
