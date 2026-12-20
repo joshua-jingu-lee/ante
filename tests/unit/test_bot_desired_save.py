@@ -742,7 +742,7 @@ async def test_rule_halt_after_a_rule_stop_waits_at_most_one_save_deadline(
 
 @pytest.fixture
 async def erig(tmp_path: Path) -> AsyncIterator[entries.EntryRig]:
-    """입구의 틀: 관리자의 실행기의 포트에 그 봇의 쓰기를 붙드는 저장소를 넘긴다."""
+    """입구의 틀: 관리자의 저장소를 그 봇의 쓰기를 붙드는 관문 위의 것으로 바꾼다."""
     db = Database(str(tmp_path / "entries.db"))
     await db.connect()
     made = entries.EntryRig(db, tmp_path)
@@ -751,8 +751,7 @@ async def erig(tmp_path: Path) -> AsyncIterator[entries.EntryRig]:
     try:
         await made.setup()
         made.wire()
-        await db.execute_script(DESIRED_TABLE_SQL)
-        _wire_store_until_pr2(made.manager, DesiredStore(held))  # type: ignore[arg-type]
+        made.manager._desired = DesiredStore(held)  # type: ignore[arg-type]
         yield made
     finally:
         held.release()

@@ -207,9 +207,11 @@ class Server:
             QUICK,
         )
 
-    async def start(self, bot_id: str = BOT) -> None:
+    async def start(self, bot_id: str = BOT, *, running: bool = True) -> None:
+        """시작의 답을 받는다. ``running`` 이면 실행 중이 될 때까지 기다린다."""
         await asyncio.wait_for(self.manager.start_bot(bot_id), QUICK)
-        await until(lambda: self.sup(bot_id).state.stage is Stage.RUNNING)
+        if running:
+            await until(lambda: self.sup(bot_id).state.stage is Stage.RUNNING)
 
     async def seed(self, order_id: str, bot_id: str = BOT) -> None:
         await self.tracker.open(
@@ -419,9 +421,10 @@ def _shown(server: Server, bot_id: str = BOT) -> tuple[str, str | None]:
 async def _running(
     boots: Boots, strategy: type[Strategy] = managed.Idle, **kw: Any
 ) -> Server:
+    """시작한 봇 하나. 곧 실패하는 전략이면 실행 중을 기다리지 않는다."""
     server = await boots.first()
     await server.create(strategy, await boots.register("s1"), **kw)
-    await server.start()
+    await server.start(running=strategy is managed.Idle)
     return server
 
 
