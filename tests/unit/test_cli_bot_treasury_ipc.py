@@ -286,7 +286,7 @@ class TestBotRemoveIpc:
         result = _invoke_cli(["bot", "remove", "bot-abc", "--yes"])
 
         assert result.exit_code == 0
-        assert "봇 삭제 완료(cold-path)" in result.output
+        assert "봇 삭제 접수 — 다음 기동에서 정리: bot-abc" in result.output
         # #1857: ``_run_bot_remove_cold_path`` 는 ctx 인자를 받는다.
         mock_cold_path.assert_awaited_once()
         call_args = mock_cold_path.await_args

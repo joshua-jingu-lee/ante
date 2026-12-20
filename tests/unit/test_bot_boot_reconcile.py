@@ -21,7 +21,7 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from ante.account.errors import AccountSuspendedError
+from ante.account.errors import AccountHasActiveBotsError, AccountSuspendedError
 from ante.account.models import Account, AccountStatus
 from ante.account.service import AccountService
 from ante.bot import BotConfig, BotManager, BotStatus
@@ -772,6 +772,7 @@ def _cli(path: Path, args: list[str]) -> Any:
         ),
         patch("ante.cli.commands.bot.open_cli_db", open_db),
         patch("ante.cli.commands.ipc_helpers.ipc_send", not_running),
+        patch("ante.cli.commands.bot.is_active_runtime", return_value=False),
     ):
         return CliRunner(mix_stderr=False).invoke(
             cli,
@@ -864,18 +865,13 @@ async def test_a_start_whose_save_is_cut_by_shutdown(boots: Boots) -> None:
 async def test_m16_a_bot_removed_by_the_old_offline_delete_stays_gone(
     boots: Boots,
 ) -> None:
-    """꺼진 채 옛 삭제로 ``deleted`` 가 된 봇은 저장된 바라는 상태가 남아도 되살아나지
-    않는다."""
-    from ante.bot.cold_path import cold_path_remove_bot
-
+    """앞 버전의 꺼진 채 삭제로 ``deleted`` 가 된 봇은 저장된 바라는 상태가 남아도
+    되살아나지 않는다(그 삭제는 ``bots.status`` 만 ``deleted`` 로 남겼다)."""
     server = await _running(boots)
     await asyncio.wait_for(server.manager.stop_bot(BOT), QUICK)
     await server.close()
-    await asyncio.wait_for(
-        cold_path_remove_bot(
-            boots.db, BOT, strategies_dir=boots.tmp_path / "strategies"
-        ),
-        QUICK,
+    await boots.db.execute(
+        "UPDATE bots SET status = 'deleted' WHERE bot_id = ?", (BOT,)
     )
     assert await boots.row() == ("stop", "command", 1)
 
@@ -884,3 +880,143 @@ async def test_m16_a_bot_removed_by_the_old_offline_delete_stays_gone(
     assert after.manager.get_bot(BOT) is None
     assert after.manager.list_bots() == []
     assert await boots.bots_status() == "deleted"
+
+
+_ACCEPTED = f"봇 삭제 접수 — 다음 기동에서 정리: {BOT}"
+_NO_CLEANUP = {
+    "cancelled": 0,
+    "failed": 0,
+    "lookup_failed": False,
+    "incomplete": 0,
+    "steps_failed": 0,
+}
+
+
+async def _remove_offline(boots: Boots) -> dict[str, Any]:
+    """서버가 없는 ``bot remove`` 의 접수. 그 JSON의 ``data`` 를 돌려준다."""
+    removed = await asyncio.to_thread(_cli, boots.path, ["bot", "remove", BOT, "--yes"])
+    assert removed.exit_code == 0, removed.output
+    out = json.loads(removed.stdout)
+    assert out["message"] == _ACCEPTED
+    return dict(out["data"])
+
+
+async def _budget(boots: Boots) -> list[dict[str, Any]]:
+    return await boots.db.fetch_all(
+        "SELECT bot_id, allocated FROM bot_budgets WHERE bot_id = ?", (BOT,)
+    )
+
+
+async def test_m10_an_offline_delete_is_accepted_and_the_next_boot_deletes(
+    boots: Boots,
+) -> None:
+    """꺼진 동안의 삭제는 의도만 적는다 — 주문의 취소도 예산의 환수도 ``bots.status``
+    의 쓰기도 없다. 다음 기동이 켜졌을 때의 삭제의 단계를 모두 밟는다(취소가 환수보다
+    먼저)."""
+    server = await _running(boots)
+    await server.treasury.set_account_balance(1_000_000)
+    await server.treasury.allocate(BOT, 250_000)
+    await server.seed("ord-1")
+    await server.close()
+    bots_row = await boots.db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (BOT,))
+    assert await boots.row() == ("run", "command", 1)
+
+    data = await _remove_offline(boots)
+
+    assert (data["signal_key_revoked"], data["budget_released"]) == (False, 0.0)
+    assert data["cleanup"] == _NO_CLEANUP
+    assert await boots.row() == ("delete", "command", 1)
+    assert (
+        await boots.db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (BOT,))
+        == bots_row
+    )
+    record = await server.tracker.get("ord-1")
+    assert record is not None and record.status == "open"
+    assert await _budget(boots) == [{"bot_id": BOT, "allocated": 250_000.0}]
+    listed = await asyncio.to_thread(_cli, boots.path, ["bot", "list"])
+    (bot,) = json.loads(listed.stdout)["data"]["bots"]
+    assert (bot["bot_id"], bot["status"], bot["stop_reason"]) == (BOT, "stopped", None)
+    seen_at_refund: list[list[str]] = []
+
+    def watch_refund(target: Server) -> None:
+        release = target.treasury.release_budget
+
+        async def watched(bot_id: str) -> float:
+            seen_at_refund.append(list(target.cancel_seen))
+            return await release(bot_id)
+
+        target.treasury.release_budget = watched  # type: ignore[method-assign]
+
+    after = await boots.boot(before_boot=watch_refund)
+    await until(lambda: after.manager.get_bot(BOT) is None)
+
+    assert after.cancel_seen == ["ord-1"]
+    assert seen_at_refund == [["ord-1"]]
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "cancelled"
+    assert await _budget(boots) == []
+    assert await boots.bots_status() == "deleted"
+
+
+async def test_m10b_after_the_acceptance_a_delete_is_the_same_and_start_stop_refuse(
+    boots: Boots,
+) -> None:
+    """접수 뒤 다시 꺼진 채 삭제하면 같은 접수다. 꺼져 있을 때의 시작과 정지는 서버가
+    없다는 답이고, 다음 기동이 이어 가는 삭제 동안의 시작과 정지는 ``BOT_NOT_FOUND``,
+    삭제는 같은 삭제의 답이다."""
+    server = await _running(boots)
+    await server.seed("ord-1")
+    await server.close()
+    first = await _remove_offline(boots)
+    row = await boots.row()
+
+    again = await _remove_offline(boots)
+
+    assert again == first
+    assert await boots.row() == row == ("delete", "command", 1)
+    for verb in ("start", "stop"):
+        offline = await asyncio.to_thread(_cli, boots.path, ["bot", verb, BOT])
+        assert offline.exit_code == 1
+        assert "IPC_SERVER_NOT_RUNNING" in offline.stdout
+    gate = asyncio.Event()
+
+    def held(target: Server) -> None:
+        target.cancel_gate = gate
+
+    after = await boots.boot(before_boot=held)
+    await until(lambda: after.cancel_seen == ["ord-1"])
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(after.manager.start_bot(BOT), QUICK)
+    with pytest.raises(BotNotFoundError):
+        await asyncio.wait_for(after.manager.stop_bot(BOT), QUICK)
+    deleting = asyncio.ensure_future(after.manager.delete_bot(BOT))
+    after.pending.append(deleting)
+    await until(lambda: len(after.sup().state.waiters) == 1)
+    gate.set()
+
+    cleanup = await asyncio.wait_for(deleting, QUICK)
+    assert cleanup.cancelled == 1
+    assert after.manager.get_bot(BOT) is None
+    assert await boots.bots_status() == "deleted"
+
+
+async def test_m10c_an_account_with_an_accepted_delete_cannot_be_deleted_offline(
+    boots: Boots,
+) -> None:
+    """접수된 삭제의 봇은 그 계좌의 꺼진 채 삭제를 막는다 — 서버를 한 번 띄워 봇의
+    삭제를 끝낸 뒤에야 계좌를 지운다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await server.close()
+    await _remove_offline(boots)
+    accounts = AccountService(db=boots.db, eventbus=EventBus())
+    await accounts.initialize()
+
+    with pytest.raises(AccountHasActiveBotsError):
+        await accounts.delete(ACCT, "test")
+
+    after = await boots.boot()
+    await until(lambda: after.manager.get_bot(BOT) is None)
+    await after.close()
+    await accounts.delete(ACCT, "test")
+    assert (await accounts.get(ACCT)).status is AccountStatus.DELETED
