@@ -4,9 +4,10 @@
 이상이고 모두 보이는 상태의 멤버(``BotStatus.<멤버>`` 나 그 값의 문자열)인 것의
 (파일, 둘러싼 함수, ``ast.unparse``)가 ``ALLOWED_LITERALS`` 와 같다. 전이 모델의 정의
 ``DEFINITIONS`` (``NAMED_SHOWN`` 의 집합과 ``SHOWN_PAIRS``)의 값 안은 세지 않는다. 한 식
-안에서 그 멤버 둘 이상과 견주는 ``or`` 로 이은 같음의 비교(와 ``and`` 로 이은 다름의
-비교)도 ``ALLOWED_COMPARISONS`` 와 같다. 뜻이 같은 자리는 전이 모델의 이름 붙은 집합을
-쓴다. 전이 모델에서 이름이 ``_SHOWN`` 으로 끝나는 정의는 ``NAMED_SHOWN`` 의 키와 같다.
+안에서 그 멤버 둘 이상과 견주는 ``or`` 로 이은 같음의 비교(``==`` 와 ``is``)와
+``and`` 로 이은 다름의 비교(``!=`` 와 ``is not``)도 ``ALLOWED_COMPARISONS`` 와 같다.
+뜻이 같은 자리는 전이 모델의 이름 붙은 집합을 쓴다. 전이 모델에서 이름이 ``_SHOWN``
+으로 끝나는 정의는 ``NAMED_SHOWN`` 의 키와 같다.
 
 **등록의 확인**: ``src/ante`` 에서 ``_is_registered`` 와 ``_require_registered`` 를
 부르는 자리의 (파일, 둘러싼 함수, 호출의 글)이 ``EXPECTED_REGISTRATION_CALLS`` 와
@@ -219,7 +220,7 @@ def hand_written_sets(sources: dict[str, str]) -> list[tuple[str, str, str]]:
 
 
 def _member_comparands(node: ast.BoolOp) -> int:
-    want = ast.Eq if isinstance(node.op, ast.Or) else ast.NotEq
+    want = (ast.Eq, ast.Is) if isinstance(node.op, ast.Or) else (ast.NotEq, ast.IsNot)
     count = 0
     for value in node.values:
         if (
@@ -232,7 +233,7 @@ def _member_comparands(node: ast.BoolOp) -> int:
 
 
 def hand_written_comparisons(sources: dict[str, str]) -> list[tuple[str, str, str]]:
-    """멤버 둘 이상과 견주는 ``or`` 의 같음(``and`` 의 다름)의 비교의 자리."""
+    """멤버 둘 이상과 견주는 ``or`` 의 같음과 ``and`` 의 다름의 비교의 자리."""
     found: list[tuple[str, str, str]] = []
     for path, source in sources.items():
         for node, owner in _walk(ast.parse(source), ()):
@@ -426,10 +427,16 @@ def test_control_or_comparison_is_caught() -> None:
         "    return s != 'created' and s != 'stopped'\n"
         "def h(s):\n"
         "    return s == BotStatus.RUNNING or s is None\n"
+        "def i(s):\n"
+        "    return s is BotStatus.RUNNING or s is BotStatus.STOPPING\n"
+        "def j(s):\n"
+        "    return s is not BotStatus.CREATED and s is not BotStatus.STOPPED\n"
     }
     assert hand_written_comparisons(sources) == [
         (_MANAGER, "f", "s == BotStatus.RUNNING or s == BotStatus.STOPPING"),
         (_MANAGER, "g", "s != 'created' and s != 'stopped'"),
+        (_MANAGER, "i", "s is BotStatus.RUNNING or s is BotStatus.STOPPING"),
+        (_MANAGER, "j", "s is not BotStatus.CREATED and s is not BotStatus.STOPPED"),
     ]
 
 
