@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+import ante.bot.supervisor as supervisor_module
 from ante.bot.lifecycle import (
     BOT_NOT_FOUND,
     BOT_STATE_CONFLICT,
@@ -591,6 +592,31 @@ async def test_handled_counts_intents_only(rig: Rig) -> None:
     rig.sup.put(intent(Desired.STOP))
     await drain(rig.sup)
     assert rig.sup.handled == 3
+
+
+async def test_expected_run_after_a_queued_stop_is_superseded(rig: Rig) -> None:
+    """기대값을 단 실행의 의도는 꺼낼 때 넘긴 의도의 수가 다르면 넘어가지 않는다."""
+    mark = rig.sup.handled
+    rig.sup.put(intent(Desired.STOP))
+    run = rig.sup.put(intent(Desired.RUN, "r1"), expect=mark)
+    assert run is not None
+    reply = await asyncio.wait_for(run, 5)
+    await drain(rig.sup)
+    assert reply == Reply("r1", True, None, supervisor_module.SUPERSEDED)
+    assert rig.sup.handled == mark + 1
+    assert [type(e) for e in rig.recorder.events] == [Intent]
+    assert rig.sup.state.stage is Stage.IDLE
+    assert not rig.sup.blocking
+
+
+async def test_expected_run_with_the_count_it_expects_reaches_step(rig: Rig) -> None:
+    mark = rig.sup.handled
+    reply = await asyncio.wait_for(
+        rig.sup.ask(Desired.RUN, IntentReason.COMMAND, expect=mark), 5
+    )
+    assert reply is not None and reply.ok and reply.code is None
+    assert rig.sup.handled == mark + 1
+    assert rig.sup.state.stage is Stage.RUNNING
 
 
 async def test_reply_with_a_tally_carries_the_executor_details() -> None:

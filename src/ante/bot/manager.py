@@ -51,6 +51,7 @@ from ante.bot.lifecycle import (
     AccountSuspended,
     Desired,
     Event,
+    Intent,
     IntentReason,
     Lifecycle,
     Policy,
@@ -68,7 +69,12 @@ from ante.bot.lifecycle import (
     step_deadline,
     stop_reason,
 )
-from ante.bot.supervisor import EDIT_DEADLINE, BotSupervisor, in_supervisor
+from ante.bot.supervisor import (
+    EDIT_DEADLINE,
+    SUPERSEDED,
+    BotSupervisor,
+    in_supervisor,
+)
 from ante.core.account_id import AccountError, InvalidAccountIdError
 from ante.eventbus.events import (
     AccountActivatedEvent,
@@ -296,7 +302,6 @@ class BotManager:
         self._treasury_manager = treasury_manager
         self._signal_channel_registry = signal_channel_registry
         self._bots: dict[str, Bot] = {}
-        self._bot_update_locks: dict[str, asyncio.Lock] = {}
         self._bot_signal_locks: dict[str, asyncio.Lock] = {}
         self._creating_bot_ids: set[str] = set()
         self._order_tracker = order_tracker
@@ -322,11 +327,6 @@ class BotManager:
     def _get_signal_lock(self, bot_id: str) -> asyncio.Lock:
         """``on_step`` ↔ ``on_external_signal`` 직렬화용 per-bot lock(lazy)."""
         return self._bot_signal_locks.setdefault(bot_id, asyncio.Lock())
-
-    def _get_update_lock(self, bot_id: str) -> asyncio.Lock:
-        """``update_bot`` 직렬화용 per-bot lock 을 lazy 로 발급한다."""
-
-        return self._bot_update_locks.setdefault(bot_id, asyncio.Lock())
 
     async def initialize(self) -> None:
         """스키마 생성 + EventBus 구독 + 잔존 스냅샷 정리."""
@@ -605,115 +605,108 @@ class BotManager:
 
     async def _update_in_edit(self, bot_id: str, kwargs: dict[str, Any]) -> None:
         """편집 구간 안의 설정 수정의 몸."""
-        async with self._get_update_lock(bot_id):
-            bot = self._get_bot(bot_id)
-            new_budget = kwargs.pop("budget", None)
+        bot = self._get_bot(bot_id)
+        new_budget = kwargs.pop("budget", None)
 
-            updates = {k: v for k, v in kwargs.items() if v is not None}
+        updates = {k: v for k, v in kwargs.items() if v is not None}
 
-            if not updates and new_budget is None:
-                return
+        if not updates and new_budget is None:
+            return
 
-            new_account_id = updates.get("account_id")
-            if new_account_id is not None and new_account_id != bot.config.account_id:
-                raise BotImmutableFieldError(
-                    "account_id 는 생성 후 변경할 수 없습니다 (treasury 예산·"
-                    "broker credential·포지션이 account-bound). 변경하려면 봇을 "
-                    f"삭제한 뒤 새 bot_id로 다시 만드세요: {bot_id} "
-                    f"(현재: {bot.config.account_id}, 요청: {new_account_id})"
-                )
+        new_account_id = updates.get("account_id")
+        if new_account_id is not None and new_account_id != bot.config.account_id:
+            raise BotImmutableFieldError(
+                "account_id 는 생성 후 변경할 수 없습니다 (treasury 예산·"
+                "broker credential·포지션이 account-bound). 변경하려면 봇을 "
+                f"삭제한 뒤 새 bot_id로 다시 만드세요: {bot_id} "
+                f"(현재: {bot.config.account_id}, 요청: {new_account_id})"
+            )
 
-            old_config = bot.config
-            effective_account_id = updates.get("account_id", old_config.account_id)
-            new_strategy_id = updates.get("strategy_id")
-            new_strategy_cls = None
+        old_config = bot.config
+        effective_account_id = updates.get("account_id", old_config.account_id)
+        new_strategy_id = updates.get("strategy_id")
+        new_strategy_cls = None
+        if new_strategy_id is not None and new_strategy_id != old_config.strategy_id:
+            new_strategy_cls = await self._prepare_strategy(
+                bot_id,
+                account_id=effective_account_id,
+                strategy_id=new_strategy_id,
+            )
+            await self._revoke_stale_key_before_receiving(bot, new_strategy_cls)
+
+        config_fields = {
+            "bot_id": old_config.bot_id,
+            "strategy_id": old_config.strategy_id,
+            "name": old_config.name,
+            "account_id": old_config.account_id,
+            "interval_seconds": old_config.interval_seconds,
+            "auto_restart": old_config.auto_restart,
+            "max_restart_attempts": old_config.max_restart_attempts,
+            "restart_cooldown_seconds": old_config.restart_cooldown_seconds,
+            "step_timeout_seconds": old_config.step_timeout_seconds,
+            "max_signals_per_step": old_config.max_signals_per_step,
+        }
+        config_fields.update(updates)
+        new_config = BotConfig(**config_fields)  # type: ignore[arg-type]
+        self._require_registered(bot)
+        old_strategy_cls = bot._strategy_cls
+        if new_strategy_cls is not None:
+            bot.rebind_strategy(new_config.strategy_id, new_strategy_cls)
+        bot.config = new_config
+
+        committed_snapshot = dataclasses.replace(new_config)
+
+        try:
+            await self._save_bot_config(new_config)
+        except (Exception, asyncio.CancelledError):
             if (
-                new_strategy_id is not None
-                and new_strategy_id != old_config.strategy_id
-            ):
-                new_strategy_cls = await self._prepare_strategy(
-                    bot_id,
-                    account_id=effective_account_id,
-                    strategy_id=new_strategy_id,
+                new_strategy_cls is not None
+                and bot.config is new_config
+                and self._restore_strategy(
+                    bot, old_config.strategy_id, old_strategy_cls
                 )
-                await self._revoke_stale_key_before_receiving(bot, new_strategy_cls)
+            ):
+                bot.config = old_config
+            raise
 
-            config_fields = {
-                "bot_id": old_config.bot_id,
-                "strategy_id": old_config.strategy_id,
-                "name": old_config.name,
-                "account_id": old_config.account_id,
-                "interval_seconds": old_config.interval_seconds,
-                "auto_restart": old_config.auto_restart,
-                "max_restart_attempts": old_config.max_restart_attempts,
-                "restart_cooldown_seconds": old_config.restart_cooldown_seconds,
-                "step_timeout_seconds": old_config.step_timeout_seconds,
-                "max_signals_per_step": old_config.max_signals_per_step,
-            }
-            config_fields.update(updates)
-            new_config = BotConfig(**config_fields)  # type: ignore[arg-type]
+        if new_budget is not None:
             self._require_registered(bot)
-            old_strategy_cls = bot._strategy_cls
-            if new_strategy_cls is not None:
-                bot.rebind_strategy(new_config.strategy_id, new_strategy_cls)
-            bot.config = new_config
-
-            committed_snapshot = dataclasses.replace(new_config)
-
             try:
-                await self._save_bot_config(new_config)
+                from ante.treasury.exceptions import TreasuryNotConfiguredError
+
+                if self._treasury_manager is None:
+                    raise TreasuryNotConfiguredError("treasury manager not configured")
+                try:
+                    treasury = self._treasury_manager.get(new_config.account_id)
+                except KeyError as ke:
+                    raise TreasuryNotConfiguredError(
+                        f"treasury not configured for account {new_config.account_id}"
+                    ) from ke
+                await treasury.update_budget(bot_id, new_budget)
             except (Exception, asyncio.CancelledError):
-                if (
-                    new_strategy_cls is not None
-                    and bot.config is new_config
-                    and self._restore_strategy(
+                if bot.config is new_config and bot.config == committed_snapshot:
+                    if new_strategy_cls is None or self._restore_strategy(
                         bot, old_config.strategy_id, old_strategy_cls
+                    ):
+                        await self._rollback_update(bot, old_config)
+                elif bot.config is not new_config:
+                    logger.warning(
+                        "update_bot rollback skipped for bot_id=%s: "
+                        "concurrent update detected (bot.config is not "
+                        "this request's new_config).",
+                        bot_id,
                     )
-                ):
-                    bot.config = old_config
+                else:
+                    logger.warning(
+                        "rollback skipped: bot.config mutated in-place "
+                        "after commit (bot_id=%s).",
+                        bot_id,
+                    )
                 raise
 
-            if new_budget is not None:
-                self._require_registered(bot)
-                try:
-                    from ante.treasury.exceptions import TreasuryNotConfiguredError
-
-                    if self._treasury_manager is None:
-                        raise TreasuryNotConfiguredError(
-                            "treasury manager not configured"
-                        )
-                    try:
-                        treasury = self._treasury_manager.get(new_config.account_id)
-                    except KeyError as ke:
-                        raise TreasuryNotConfiguredError(
-                            f"treasury not configured for account "
-                            f"{new_config.account_id}"
-                        ) from ke
-                    await treasury.update_budget(bot_id, new_budget)
-                except (Exception, asyncio.CancelledError):
-                    if bot.config is new_config and bot.config == committed_snapshot:
-                        if new_strategy_cls is None or self._restore_strategy(
-                            bot, old_config.strategy_id, old_strategy_cls
-                        ):
-                            await self._rollback_update(bot, old_config)
-                    elif bot.config is not new_config:
-                        logger.warning(
-                            "update_bot rollback skipped for bot_id=%s: "
-                            "concurrent update detected (bot.config is not "
-                            "this request's new_config).",
-                            bot_id,
-                        )
-                    else:
-                        logger.warning(
-                            "rollback skipped: bot.config mutated in-place "
-                            "after commit (bot_id=%s).",
-                            bot_id,
-                        )
-                    raise
-
-            if new_strategy_cls is not None:
-                await self._revoke_key_unless_receiving(bot, new_strategy_cls)
-            logger.info("봇 설정 수정: %s (변경: %s)", bot_id, list(updates.keys()))
+        if new_strategy_cls is not None:
+            await self._revoke_key_unless_receiving(bot, new_strategy_cls)
+        logger.info("봇 설정 수정: %s (변경: %s)", bot_id, list(updates.keys()))
 
     async def assign_strategy(self, bot_id: str, strategy_id: str) -> None:
         """봇에 전략 배정.
@@ -788,6 +781,15 @@ class BotManager:
         관리자의 예외로 바꿔 올린다. 정리를 건너뛰었으면 ``None``.
         """
         return await self._stop_supervised(bot_id, reason, suppress_notification)
+
+    def request_stop(self, bot_id: str) -> None:
+        """텔레그램의 정지의 의도를 그 봇의 감독자에 넣기만 한다(답을 기다리지 않는다).
+
+        감독자가 없으면 아무것도 하지 않는다.
+        """
+        supervisor = self._supervisors.get(bot_id)
+        if supervisor is not None:
+            supervisor.put(Intent(Desired.STOP, IntentReason.TELEGRAM, None))
 
     async def delete_bot(self, bot_id: str) -> StopCleanup | None:
         """봇 삭제. 실행 중이면 먼저 중지한다. 포지션을 두는 soft 삭제다."""
@@ -948,7 +950,7 @@ class BotManager:
     async def _rollback_update(self, bot: Bot, old_config: BotConfig) -> None:
         """``update_bot``의 메모리 설정을 되돌리고 DB에도 옛 설정을 저장한다."""
         bot.config = old_config
-        if self._bots.get(bot.bot_id) is not bot:
+        if not self._is_registered(bot):
             logger.warning(
                 "update_bot rollback DB save skipped for "
                 "bot_id=%s: bot instance no longer in manager "
@@ -1535,7 +1537,7 @@ class BotManager:
         return self._get_bot(bot_id)
 
     async def _assign_supervised(self, bot_id: str, strategy_id: str) -> None:
-        """새 길의 전략 배정: 정지의 의도, 편집 구간, 사이에 의도가 없었으면 실행."""
+        """새 길의 전략 배정: 정지, 편집, 사이의 의도를 감독자가 가르는 실행의 의도."""
         bot, supervisor = self._supervisor(bot_id)
         if in_supervisor():
             raise self._refused(bot, BOT_STATE_CONFLICT)
@@ -1558,9 +1560,13 @@ class BotManager:
         try:
             if restart:
                 await self._refuse_suspended_account(bot)
-                self._answered(
-                    bot, await supervisor.ask(Desired.RUN, IntentReason.COMMAND)
+                reply = self._answered(
+                    bot,
+                    await supervisor.ask(
+                        Desired.RUN, IntentReason.COMMAND, expect=mark + 1
+                    ),
                 )
+                restart = reply is None or reply.code != SUPERSEDED
         except BaseException:
             try:
                 await self._revoke_key_unless_receiving(bot, strategy_cls)
