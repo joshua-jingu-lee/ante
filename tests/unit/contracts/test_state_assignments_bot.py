@@ -1,17 +1,16 @@
-"""봇 상태를 쓰는 자리가 전이 함수로 모였는지 잠그는 구조 테스트 (#2699).
+"""봇 상태를 쓰는 자리가 실행기의 표시로 모였는지 잠그는 구조 테스트 (#2699, #3705).
 
 **상태 대입**: ``src/ante/bot/bot.py``·``src/ante/bot/manager.py``·
 ``src/ante/bot/executor.py`` 에서 대상이 ``.status`` 속성인 ``Assign``/``AnnAssign``/
 ``AugAssign`` (대상은 튜플·리스트·``Starred`` 안까지 펼친다)의 (파일, 둘러싼 함수,
-값의 ``ast.unparse``)가 리터럴 목록 3개와 같다. 전이 함수 안의 1개, 생성자의 초기값
-1개, 감독자의 실행기의 표시(``ShowStatus``, 닫힌 채 멈춤도 이것을 부른다) 1개다.
+값의 ``ast.unparse``)가 리터럴 목록 2개와 같다. 생성자의 초기값 1개, 감독자의
+실행기의 표시(``ShowStatus``, 닫힌 채 멈춤도 이것을 부른다) 1개다.
 ``src/ante`` 의 다른 파일에서 대상이 속성이고 값이 ``BotStatus.<멤버>`` 이거나
 ``BotStatus(...)`` 호출인 대입은 0이다.
 
-**전이 함수**: ``src/ante/bot/`` 안에서 ``_transition_status`` 는 ``bot.py`` 의
-모듈 수준 함수 하나다. 그것을 부르는 곳의 (파일, 둘러싼 함수, 둘째 인자)가
-리터럴 목록 5개와 같다. 다른 모듈의 같은 이름 함수(계좌·멤버·결재)는 그 모듈의
-구조 테스트가 잠근다.
+**옛 전이 함수**: ``src/ante/bot/`` 안에서 ``_transition_status`` 와
+``_require_transition`` 의 정의와 호출은 0이다. 다른 모듈의 같은 이름 함수(계좌·
+멤버·결재)는 그 모듈의 구조 테스트가 잠근다.
 
 **봇 상태 SQL**: ``src/ante`` 의 문자열 상수를 공백을 정규화하고 대문자로 바꿔
 읽는다. ``UPDATE bots`` 를 담고 ``SET`` 절(``SET`` 과 ``WHERE`` 사이, 쉼표로 나눈
@@ -40,6 +39,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SRC = _REPO_ROOT / "src" / "ante"
 _BOT = "src/ante/bot/bot.py"
@@ -48,23 +49,14 @@ _COLD_PATH = "src/ante/bot/cold_path.py"
 _EXECUTOR = "src/ante/bot/executor.py"
 _RECONCILE = "src/ante/bot/reconcile_scheduler.py"
 _BOT_PACKAGE = "src/ante/bot/"
-_TRANSITION_FUNC = "_transition_status"
+_TRANSITION_FUNCS = frozenset({"_transition_status", "_require_transition"})
 
 _UPDATE_BOTS = re.compile(r"\bUPDATE\s+BOTS\b")
 _INSERT_BOTS = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+BOTS\b")
 
 EXPECTED_STATUS_ASSIGNMENTS = [
     (_BOT, "__init__", "BotStatus.CREATED"),
-    (_BOT, "_transition_status", "target"),
     (_EXECUTOR, "_show", "after"),
-]
-
-EXPECTED_TRANSITION_CALLS = [
-    (_BOT, "_run_loop", "BotStatus.ERROR"),
-    (_BOT, "_run_loop", "BotStatus.ERROR"),
-    (_BOT, "start", "BotStatus.RUNNING"),
-    (_BOT, "stop", "BotStatus.STOPPED"),
-    (_BOT, "stop", "BotStatus.STOPPING"),
 ]
 
 EXPECTED_STATUS_UPDATES = [
@@ -184,23 +176,25 @@ def transition_calls(sources: dict[str, str]) -> list[tuple[str, str, str]]:
         tree = ast.parse(source)
         owner = _owners(tree)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and _callee_name(node) == _TRANSITION_FUNC:
+            if isinstance(node, ast.Call) and _callee_name(node) in _TRANSITION_FUNCS:
                 second = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
                 found.append((path, _leaf(owner[id(node)]), second))
     return sorted(found)
 
 
-def transition_function_definitions(sources: dict[str, str]) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+def transition_function_definitions(
+    sources: dict[str, str],
+) -> list[tuple[str, str, str]]:
+    found: list[tuple[str, str, str]] = []
     for path, source in _bot_module_sources(sources).items():
         tree = ast.parse(source)
         owner = _owners(tree)
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-                and node.name == _TRANSITION_FUNC
+                and node.name in _TRANSITION_FUNCS
             ):
-                found.append((path, owner[id(node)]))
+                found.append((path, owner[id(node)], node.name))
     return sorted(found)
 
 
@@ -271,8 +265,8 @@ def insert_columns(sources: dict[str, str]) -> list[tuple[set[str], set[str]]]:
 # ── 실제 트리 ────────────────────────────────────────────────────
 
 
-def test_transition_function_is_one_module_level_function_in_bot_py():
-    assert transition_function_definitions(_real_sources()) == [(_BOT, "<module>")]
+def test_old_transition_functions_are_not_defined_in_the_bot_package():
+    assert transition_function_definitions(_real_sources()) == []
 
 
 def test_status_is_assigned_only_at_known_sites():
@@ -283,8 +277,8 @@ def test_bot_status_values_are_not_assigned_elsewhere():
     assert bot_status_values_elsewhere(_real_sources()) == []
 
 
-def test_transition_function_call_sites():
-    assert transition_calls(_real_sources()) == EXPECTED_TRANSITION_CALLS
+def test_old_transition_functions_are_not_called_in_the_bot_package():
+    assert transition_calls(_real_sources()) == []
 
 
 def test_bot_status_is_updated_only_in_delete_paths_with_a_parameter():
@@ -331,11 +325,13 @@ def test_control_extra_status_assignment_is_caught():
 def test_control_tuple_status_assignment_is_caught():
     sources = _with(
         _BOT,
-        "            self._run.close_gate()\n\n            await self._run.cancel()",
-        "            self.status, x = BotStatus.STOPPING, 1\n"
-        "            self._run.close_gate()\n\n            await self._run.cancel()",
+        "        self._bound_strategy_id = strategy_id\n",
+        "        self._bound_strategy_id = strategy_id\n"
+        "        self.status, x = BotStatus.STOPPING, 1\n",
     )
-    assert (_BOT, "stop", "(BotStatus.STOPPING, 1)") in status_assignments(sources)
+    assert (_BOT, "rebind_strategy", "(BotStatus.STOPPING, 1)") in status_assignments(
+        sources
+    )
 
 
 def test_control_missing_status_assignment_is_caught():
@@ -363,41 +359,41 @@ def test_control_bot_status_value_elsewhere_is_caught():
     ]
 
 
-def test_control_extra_transition_call_is_caught():
+@pytest.mark.parametrize("name", sorted(_TRANSITION_FUNCS))
+def test_control_extra_transition_call_is_caught(name: str):
     sources = _with(
         _MANAGER,
         "            del self._bots[bot.bot_id]\n",
         "            del self._bots[bot.bot_id]\n"
-        "            _transition_status(bot, BotStatus.RUNNING)\n",
+        f"            {name}(bot, BotStatus.RUNNING)\n",
     )
-    found = transition_calls(sources)
-    assert len(found) == len(EXPECTED_TRANSITION_CALLS) + 1
-    assert (_MANAGER, "_forget", "BotStatus.RUNNING") in found
+    assert transition_calls(sources) == [(_MANAGER, "_forget", "BotStatus.RUNNING")]
 
 
-def test_control_missing_transition_call_is_caught():
-    sources = _with(
-        _BOT,
-        "        _transition_status(self, BotStatus.STOPPED)\n",
-        "        self.status = BotStatus.STOPPED\n",
+def test_control_revived_module_transition_function_is_caught():
+    sources = _real_sources()
+    sources[_BOT] += (
+        "\n\ndef _transition_status(bot: Bot, target: BotStatus) -> BotStatus:\n"
+        "    bot.status = target\n"
+        "    return target\n"
     )
-    assert (_BOT, "stop", "BotStatus.STOPPED") not in transition_calls(sources)
-    assert len(transition_calls(sources)) == len(EXPECTED_TRANSITION_CALLS) - 1
-    assert (_BOT, "stop", "BotStatus.STOPPED") in status_assignments(sources)
+    assert transition_function_definitions(sources) == [
+        (_BOT, "<module>", "_transition_status")
+    ]
+    assert (_BOT, "_transition_status", "target") in status_assignments(sources)
 
 
 def test_control_transition_function_as_method_is_caught():
     sources = _with(
         _BOT,
         "    def __init__(\n        self,\n        config: BotConfig,\n",
-        "    def _transition_status(self, target: BotStatus) -> None:\n"
+        "    def _require_transition(self, target: BotStatus) -> None:\n"
         "        pass\n\n"
         "    def __init__(\n        self,\n        config: BotConfig,\n",
     )
-    assert transition_function_definitions(sources) == [
-        (_BOT, "<module>"),
-        (_BOT, "Bot"),
-    ]
+    assert (_BOT, "Bot", "_require_transition") in transition_function_definitions(
+        sources
+    )
 
 
 def test_control_literal_status_update_is_caught():

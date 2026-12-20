@@ -278,7 +278,7 @@
 
 봇 시작.
 
-- 만드는 곳: `ante.bot.bot`, `ante.bot.executor`
+- 만드는 곳: `ante.bot.executor`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -301,7 +301,7 @@
 
 봇 중지 완료.
 
-- 만드는 곳: `ante.bot.bot`, `ante.bot.executor`
+- 만드는 곳: `ante.bot.executor`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -312,7 +312,7 @@
 
 봇 에러 발생.
 
-- 만드는 곳: `ante.bot.bot`, `ante.bot.executor`
+- 만드는 곳: `ante.bot.executor`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
