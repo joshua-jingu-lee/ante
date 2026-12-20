@@ -609,7 +609,9 @@ def restore(saved: Saved) -> Transition:
             return _enter(replace(state, stage=Stage.DELETING), plan, ())
         case Desired.RUN:
             stopped = replace(state, desired=Desired.STOP, reason=Reason.SERVER_RESTART)
-            return stopped, (SaveDesired(Desired.STOP, Reason.SERVER_RESTART),)
+            return _saved(
+                SaveDesired(Desired.STOP, Reason.SERVER_RESTART), (stopped, ())
+            )
         case Desired.STOP:
             return state, ()
         case _:
@@ -653,6 +655,15 @@ def _reply(
     if intent.request_id is None:
         return ()
     return (Reply(intent.request_id, ok, tally, code),)
+
+
+def _saved(save: SaveDesired, transition: Transition) -> Transition:
+    """저장을 그 전이의 효과의 끝, 맨 뒤의 답들의 앞에 둔다."""
+    state, effects = transition
+    cut = len(effects)
+    while cut and isinstance(effects[cut - 1], Reply):
+        cut -= 1
+    return state, (*effects[:cut], save, *effects[cut:])
 
 
 def _wait(state: Lifecycle, intent: Intent) -> Lifecycle:
@@ -779,13 +790,13 @@ def _intent_run(state: Lifecycle, intent: Intent) -> Transition:
     if state.stage is Stage.RUNNING:
         return state, _reply(intent, True)
     if state.stage is Stage.STOPPING:
-        return _wait(wanted, intent), (save,)
+        return _saved(save, (_wait(wanted, intent), ()))
     if state.stage is Stage.RESTART_WAIT:
         started, effects = _start(wanted, clear=True, announce=False)
         cancel = CancelTimer(TimerKind.RESTART)
-        return started, (save, cancel, *effects, *_reply(intent, True))
+        return _saved(save, (started, (cancel, *effects, *_reply(intent, True))))
     started, effects = _start(wanted, clear=True, announce=True)
-    return started, (save, *effects, *_reply(intent, True))
+    return _saved(save, (started, (*effects, *_reply(intent, True))))
 
 
 def _intent_stop(state: Lifecycle, intent: Intent) -> Transition:
@@ -796,20 +807,20 @@ def _intent_stop(state: Lifecycle, intent: Intent) -> Transition:
     if state.stage is Stage.IDLE:
         return state, _reply(intent, True, Tally())
     if state.stage is Stage.RUNNING:
-        stopping, effects = _stop_running(wanted, STOP_PLAN[reason], (save,))
-        return _wait(stopping, intent), effects
+        stopping, effects = _stop_running(wanted, STOP_PLAN[reason], ())
+        return _saved(save, (_wait(stopping, intent), effects))
     if state.stage is Stage.STOPPING:
         if state.desired is not Desired.RUN:
             return _wait(state, intent), ()
         answered, replies = _answer(wanted, Desired.RUN, False, code=BOT_STATE_CONFLICT)
-        return _wait(answered, intent), (save, *replies)
+        return _saved(save, (_wait(answered, intent), replies))
     shown = ShowStatus(state.shown, BotStatus.STOPPING)
-    before = (CancelTimer(TimerKind.RESTART), save, shown)
+    before = (CancelTimer(TimerKind.RESTART), shown)
     plan = _without_end_run(STOP_PLAN[reason])
     stopping, effects = _begin(
         replace(wanted, shown=BotStatus.STOPPING), Stage.STOPPING, plan, before
     )
-    return _wait(stopping, intent), effects
+    return _saved(save, (_wait(stopping, intent), effects))
 
 
 def _intent_delete(state: Lifecycle, intent: Intent) -> Transition:
@@ -824,16 +835,16 @@ def _intent_delete(state: Lifecycle, intent: Intent) -> Transition:
     if _deleting(state):
         return _wait(state, intent), ()
     if state.stage is Stage.RUNNING:
-        stopping, effects = _stop_running(wanted, STOP_PLAN[reason], (close, save))
-        return _wait(stopping, intent), effects
+        stopping, effects = _stop_running(wanted, STOP_PLAN[reason], (close,))
+        return _saved(save, (_wait(stopping, intent), effects))
     if state.stage is Stage.STOPPING:
         answered, replies = _answer(wanted, Desired.RUN, False, code=BOT_NOT_FOUND)
-        return _wait(answered, intent), (close, save, *replies)
-    before: tuple[Effect, ...] = (close, save)
+        return _saved(save, (_wait(answered, intent), (close, *replies)))
+    before: tuple[Effect, ...] = (close,)
     if state.stage is Stage.RESTART_WAIT:
         before = (CancelTimer(TimerKind.RESTART), *before)
     deleting, effects = _begin(wanted, Stage.DELETING, DELETE_PLAN, before)
-    return _wait(deleting, intent), effects
+    return _saved(save, (_wait(deleting, intent), effects))
 
 
 def _on_run_ended(state: Lifecycle, event: RunEnded, policy: Policy) -> Transition:
@@ -871,13 +882,13 @@ def _fail(state: Lifecycle, policy: Policy) -> Transition:
     )
     before = (
         *effects,
-        SaveDesired(Desired.STOP, Reason.RESTART_EXHAUSTED),
         ShowStatus(BotStatus.ERROR, BotStatus.STOPPING),
         Publish(PublishKind.EXHAUSTED),
         Notify(NotifyKind.EXHAUSTED),
     )
     plan = _without_end_run(STOP_PLAN[Reason.RESTART_EXHAUSTED])
-    return _begin(exhausted, Stage.STOPPING, plan, before)
+    save = SaveDesired(Desired.STOP, Reason.RESTART_EXHAUSTED)
+    return _saved(save, _begin(exhausted, Stage.STOPPING, plan, before))
 
 
 def _current(state: Lifecycle, step_: Step, entry: int) -> bool:
@@ -1045,18 +1056,21 @@ def _on_account_suspended(state: Lifecycle) -> Transition:
     save = SaveDesired(Desired.STOP, reason)
     wanted = replace(flagged, desired=Desired.STOP, reason=reason)
     if state.stage is Stage.RUNNING:
-        return _stop_running(wanted, STOP_PLAN[reason], (*now, save))
+        return _saved(save, _stop_running(wanted, STOP_PLAN[reason], now))
     if state.stage is Stage.RESTART_WAIT:
         shown = ShowStatus(state.shown, BotStatus.STOPPING)
-        before = (CancelTimer(TimerKind.RESTART), *now, save, shown)
+        before = (CancelTimer(TimerKind.RESTART), *now, shown)
         plan = _without_end_run(STOP_PLAN[reason])
-        return _begin(
-            replace(wanted, shown=BotStatus.STOPPING), Stage.STOPPING, plan, before
+        return _saved(
+            save,
+            _begin(
+                replace(wanted, shown=BotStatus.STOPPING), Stage.STOPPING, plan, before
+            ),
         )
     if state.desired is not Desired.RUN:
         return flagged, now
     answered, replies = _answer(wanted, Desired.RUN, False, code=ACCOUNT_SUSPENDED)
-    return answered, (*now, save, *replies)
+    return _saved(save, (answered, (*now, *replies)))
 
 
 def _on_account_resumed(state: Lifecycle) -> Transition:
