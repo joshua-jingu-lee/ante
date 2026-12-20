@@ -619,10 +619,15 @@ async def test_telegram_stop_of_a_resting_bot_answers_without_confirm(
         await rig.start()
         await rig.send("bot.stop", bot_id=BOT)
     handled = rig.sup().handled
+    state = rig.sup().state
+    seen = len(rig.log)
     reply = await rig.telegram._execute("stop", [BOT], 1, None)
     assert reply == ALREADY
     assert rig.telegram._pending_confirm == {}
-    assert rig.sup().handled == handled
+    await asyncio.wait_for(rig.sup().join(), 5)
+    assert rig.sup().handled == handled + 1
+    assert rig.sup().state == state
+    assert rig.log[seen:] == []
 
 
 async def test_telegram_stop_during_the_assign_edit_is_not_overridden_by_the_restart(
