@@ -648,6 +648,8 @@ class DaemonHarness:
         self.token: str | None = None
         self.proc: subprocess.Popen[bytes] | None = None
         self._spawned: list[subprocess.Popen[Any]] = []
+        self._reaped: set[int] = set()
+        self._cleaned = False
         self.daemon_pid: int | None = None
         self._log_file: IO[bytes] | None = None
         self._final_diagnostics: str | None = None
@@ -902,19 +904,27 @@ class DaemonHarness:
         """타이머를 끄고, 붙든 취소를 풀고, 띄운 프로세스 그룹을 비우고, 루트를 지운다.
 
         붙듦을 먼저 푸는 것은 데몬의 종료가 붙든 취소를 기다리며 늦어지지 않게 하기
-        위해서다. 띄운 CLI의 파이프도 닫는다.
+        위해서다. 띄운 CLI의 파이프도 닫는다. 한 번만 일한다 — 다시 부르면 아무것도
+        하지 않고, 거둔 프로세스의 그룹에는 다시 신호를 보내지 않는다(그 pid는 다른
+        프로세스에 다시 쓰였을 수 있다).
         """
         signal.setitimer(signal.ITIMER_REAL, 0)
+        if self._cleaned:
+            return
+        self._cleaned = True
         try:
-            if self.cancel_gate:
+            if self.cancel_gate and self.cancel_gate_dir.is_dir():
                 with suppress(OSError):
                     self.release_cancels()
             procs = list(self._spawned)
             if self.proc is not None and self.proc not in procs:
                 procs.append(self.proc)
             for proc in procs:
+                if id(proc) in self._reaped:
+                    continue
                 terminate_process_group(proc.pid, reap=proc.poll)
                 proc.wait(timeout=GROUP_KILL_SECONDS)
+                self._reaped.add(id(proc))
                 for pipe in (proc.stdout, proc.stderr):
                     if pipe is not None:
                         pipe.close()

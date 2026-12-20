@@ -886,6 +886,56 @@ class TestSpawnCli:
         assert seen.read_text() == "True"
 
 
+class _FakeProc:
+    """끝난 것으로 보이는 가짜 프로세스(신호를 받지 않는다)."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+        self.stdout = None
+        self.stderr = None
+        self.returncode = 0
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+class TestCleanupRunsOnce:
+    """정리를 두 번 불러도 한 번만 일한다: 거둔 그룹에 다시 신호를 보내지 않는다."""
+
+    def test_second_cleanup_signals_nothing_and_touches_no_files(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        terminated: list[int] = []
+        removed: list[Path] = []
+        real_rmtree = harness.shutil.rmtree
+
+        def _terminate(pgid: int, **_: object) -> str:
+            terminated.append(pgid)
+            return "gone"
+
+        def _rmtree(path: Path, *args: object, **kwargs: object) -> None:
+            removed.append(Path(path))
+            real_rmtree(path)
+
+        monkeypatch.setattr(harness, "terminate_process_group", _terminate)
+        monkeypatch.setattr(harness.shutil, "rmtree", _rmtree)
+        env = DaemonHarness.create()
+        env.cancel_gate = True
+        first, second = _FakeProc(910001), _FakeProc(910002)
+        env._spawned = [first, second]
+        env.proc = first
+        env.cleanup()
+        assert terminated == [910001, 910002]
+        assert removed == [env.root]
+        env.cleanup()
+        assert terminated == [910001, 910002]
+        assert removed == [env.root]
+        assert not env.root.exists()
+
+
 _HELD = {
     "entries": ["1 o-1"],
     "released": False,
