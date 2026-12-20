@@ -70,7 +70,7 @@ async def cold_path_remove_bot(
 ) -> dict[str, Any]:
     """Soft-delete a bot while the Ante server is stopped.
 
-    Cold-path removal is equivalent to hot-path ``handle_positions="keep"``:
+    Cold-path removal is equivalent to the hot-path delete while the server runs:
     it never liquidates positions because no live broker adapter exists. If the
     persisted bot status is ``running``/``stopping``, that status is treated as
     stale: server tasks and observers are already gone, and the next server boot

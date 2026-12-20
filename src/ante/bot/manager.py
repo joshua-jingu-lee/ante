@@ -6,14 +6,13 @@ import asyncio
 import dataclasses
 import json
 import logging
-from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, assert_never
 
 from ante.account.errors import AccountDeletedError, AccountSuspendedError
 from ante.account.models import AccountStatus, TradingMode
 from ante.account.scoping import require_account_id
-from ante.bot.bot import Bot, _transition_status
+from ante.bot.bot import Bot
 from ante.bot.config import (
     BotConfig,
     BotStatus,
@@ -79,7 +78,6 @@ if TYPE_CHECKING:
 
     from ante.account.service import AccountService
     from ante.bot.context_factory import StrategyContextFactory
-    from ante.bot.run import BotRun
     from ante.bot.signal_channel_registry import SignalChannelRegistry
     from ante.bot.signal_key import SignalKeyManager
     from ante.core.database import Database
@@ -90,7 +88,6 @@ if TYPE_CHECKING:
     from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
     from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
-    from ante.trade.service import TradeService
     from ante.treasury.manager import TreasuryManager
 
 logger = logging.getLogger(__name__)
@@ -167,18 +164,6 @@ def _bot_config_from_row(row: Any, config_data: dict[str, Any]) -> BotConfig:
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 
 _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
-
-_STOP_WAIT_SECONDS = 10.0
-
-_suppressed_stop_bot_id: ContextVar[str | None] = ContextVar(
-    "_suppressed_stop_bot_id", default=None
-)
-
-_supervised_edit: ContextVar[str | None] = ContextVar("_supervised_edit", default=None)
-
-_DELETE_CLEANS_STATUSES: frozenset[BotStatus] = frozenset(
-    {BotStatus.CREATED, BotStatus.STOPPED, BotStatus.ERROR, BotStatus.STOPPING}
-)
 
 
 async def _cooldown_sleep(seconds: float) -> None:
@@ -267,22 +252,6 @@ def _stop_lines(tally: Tally, stops: tuple[StopOrder, ...]) -> list[str]:
     return _cleanup_of(tally, stops).summary_lines()
 
 
-def _cleanup_interrupted(bot: Bot, mark: tuple[BotStatus, BotRun]) -> bool:
-    """정리를 시작할 때와 봇의 상태·세대가 다르면 경고하고 참."""
-    if bot.status == mark[0] and bot._run is mark[1]:
-        return False
-    logger.warning(
-        "봇 정지 주문 정리 중단: %s 정리 도중 봇의 상태나 세대가 바뀜 "
-        "(상태 %s → %s, 세대 %s → %s)",
-        bot.bot_id,
-        mark[0].value,
-        bot.status.value,
-        mark[1].number,
-        bot._run.number,
-    )
-    return True
-
-
 class BotManager:
     """봇들의 생명주기를 중앙 관리."""
 
@@ -295,11 +264,9 @@ class BotManager:
         snapshot: StrategySnapshot | None = None,
         account_service: AccountService | None = None,
         treasury_manager: TreasuryManager | None = None,
-        trade_service: TradeService | None = None,
         signal_channel_registry: SignalChannelRegistry | None = None,
         order_tracker: OrderTracker | None = None,
         *,
-        supervised: bool = True,
         sleep: Callable[[float], Awaitable[None]] = _cooldown_sleep,
     ) -> None:
         self._eventbus = eventbus
@@ -309,26 +276,17 @@ class BotManager:
         self._snapshot = snapshot
         self._account_service = account_service
         self._treasury_manager = treasury_manager
-        self._trade_service = trade_service
         self._signal_channel_registry = signal_channel_registry
         self._bots: dict[str, Bot] = {}
-        self._restart_counts: dict[str, int] = {}
-        self._restart_tasks: dict[str, asyncio.Task[None]] = {}
-        self._restart_reset_tasks: dict[str, asyncio.Task[None]] = {}
         self._bot_update_locks: dict[str, asyncio.Lock] = {}
         self._bot_signal_locks: dict[str, asyncio.Lock] = {}
-        self._deleting_bots: set[Bot] = set()
         self._creating_bot_ids: set[str] = set()
-        self._unfinished_deletes: set[Bot] = set()
         self._order_tracker = order_tracker
         self._stop_order_manager: StopOrderManager | None = None
         self._shutting_down = False
-        self._last_cleanup: dict[tuple[str, int], StopCleanup | None] = {}
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
-        self._suspending_bot_ids: set[str] = set()
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
         self._suspension_rerun: dict[str, list[StopOrder]] = {}
-        self._supervised = supervised
         self._sleep = sleep
         self._supervisors: dict[str, BotSupervisor] = {}
         self._executors: dict[str, BotEffects] = {}
@@ -360,76 +318,6 @@ class BotManager:
             if cleaned:
                 logger.info("잔존 전략 스냅샷 %d건 정리", cleaned)
         logger.info("BotManager 초기화 완료")
-
-    async def load_from_db(self) -> int:
-        """DB에서 봇 설정을 읽어 메모리에 로드한다 (테스트용).
-
-        deleted 상태가 아닌 모든 봇을 읽어 stub Bot 인스턴스를 생성한다.
-        기존 메모리 상태는 초기화된다. 반환값은 로드된 봇 수.
-
-        ``account_id`` 가 invalid (``""``, ``"default"``, 형식 위반) 인 row
-        는 warning 후 skip 한다. ``BotConfig.__post_init__`` 의
-        ``require_account_id`` 가 :class:`InvalidAccountIdError` 를 raise
-        하므로 read 경로가 실패하지 않도록 본 단계에서 가지치기한다.
-        """
-        from ante.account.errors import InvalidAccountIdError
-        from ante.strategy.base import Signal, Strategy, StrategyMeta
-
-        class _NullStrategy(Strategy):
-            meta = StrategyMeta(name="null", version="0.0.0", description="test stub")
-
-            async def on_step(self, context: dict[str, Any]) -> list[Signal]:
-                return []
-
-        class _NullContext:
-            def __init__(self, bot_id: str) -> None:
-                self.bot_id = bot_id
-
-        self._bots.clear()
-
-        rows = await self._db.fetch_all(
-            "SELECT bot_id, name, strategy_id, account_id, config_json, status"
-            " FROM bots WHERE status != 'deleted'"
-        )
-
-        for row in rows:
-            config_data = json.loads(row["config_json"]) if row["config_json"] else {}
-            account_id = row.get("account_id") or ""
-            try:
-                config = _bot_config_from_row(row, config_data)
-            except InvalidAccountIdError as e:
-                logger.warning(
-                    "BotManager.load_from_db: invalid account_id row skip"
-                    " (legacy migration 필요): bot_id=%s account_id=%r — %s",
-                    row.get("bot_id"),
-                    account_id,
-                    e,
-                )
-                continue
-            except ValueError as e:
-                logger.warning(
-                    "BotManager.load_from_db: invalid bot config row skip"
-                    " (legacy migration 필요): bot_id=%s config=%r — %s",
-                    row.get("bot_id"),
-                    config_data,
-                    e,
-                )
-                continue
-            bot = Bot(
-                config=config,
-                strategy_cls=_NullStrategy,
-                ctx=_NullContext(config.bot_id),  # type: ignore[arg-type]
-                eventbus=self._eventbus,
-            )
-            status_str = row["status"]
-            try:
-                bot.status = BotStatus(status_str)
-            except ValueError:
-                bot.status = BotStatus.CREATED
-            self._bots[config.bot_id] = bot
-
-        logger.info("DB에서 봇 %d건 로드", len(self._bots))
-        return len(self._bots)
 
     async def restore_bots(self) -> int:
         """서버 부팅 때 삭제되지 않은 봇을 시작 전 상태(``created``)로 복원한다.
@@ -502,43 +390,11 @@ class BotManager:
         account: Any,
     ) -> Bot:
         """시작 전 ``Bot`` 을 만들어 이벤트 구독과 봇 목록에 등록한다."""
-        if self._supervised:
-            return self._register_supervised(config, strategy_cls, ctx, account)
-        bot = Bot(
-            config=config,
-            strategy_cls=strategy_cls,
-            ctx=ctx,
-            eventbus=self._eventbus,
-            exchange=account.exchange if account else "",
-            trading_mode=account.trading_mode.value if account else "",
-            currency=account.currency if account else "",
-            signal_lock=self._get_signal_lock(config.bot_id),
-        )
-        self._register_bot_events(bot)
-        self._bots[config.bot_id] = bot
-        return bot
+        return self._register_supervised(config, strategy_cls, ctx, account)
 
     def _subscribe_events(self) -> None:
         """시스템 이벤트 구독."""
-        if self._supervised:
-            self._subscribe_supervised()
-            return
-        from ante.eventbus.events import (
-            AccountActivatedEvent,
-            AccountSuspendedEvent,
-            BotErrorEvent,
-            BotStartedEvent,
-            BotStopEvent,
-            BotStoppedEvent,
-        )
-
-        self._eventbus.subscribe(BotStopEvent, self._on_bot_stop_request)
-        self._eventbus.subscribe(AccountSuspendedEvent, self._on_account_suspended)
-        self._eventbus.subscribe(AccountActivatedEvent, self._on_account_activated)
-        self._eventbus.subscribe(BotErrorEvent, self._on_bot_error)
-        self._eventbus.subscribe(BotStartedEvent, self._on_bot_started)
-        self._eventbus.subscribe(BotStoppedEvent, self._on_bot_stopped)
-        self._eventbus.subscribe(BotStoppedEvent, self._reclaim_on_stopped, priority=80)
+        self._subscribe_supervised()
 
     async def is_bot_id_taken(self, bot_id: str) -> bool:
         """봇 생성이 이 id 를 거부하는가.
@@ -702,7 +558,7 @@ class BotManager:
             executor.unregister_bot(bot_id)
 
     async def update_bot(self, bot_id: str, **kwargs: Any) -> Bot:
-        """봇 설정 수정. CREATED·STOPPED·ERROR에서만, 그 밖은 ``BotError``.
+        """봇 설정 수정. 감독자의 편집 구간에서 돈다(쉼이 아니면 ``BotStateConflict``).
 
         kwargs의 None은 무시하고 나머지를 기존 config에 병합해 새 ``BotConfig``로
         저장한다. 현재와 다른 ``account_id``는 ``BotImmutableFieldError``(같은 값은
@@ -711,27 +567,18 @@ class BotManager:
         실패하면 설정을 되돌린다(그 사이 다른 수정이 끼었거나, 전략을 바꿨는데 그
         사이 봇이 시작됐으면 되돌리지 않는다).
         """
-        if self._supervised and _supervised_edit.get() != bot_id:
-            return await self._update_supervised(bot_id, kwargs)
+        return await self._update_supervised(bot_id, kwargs)
+
+    async def _update_in_edit(self, bot_id: str, kwargs: dict[str, Any]) -> None:
+        """편집 구간 안의 설정 수정의 몸."""
         async with self._get_update_lock(bot_id):
             bot = self._get_bot(bot_id)
-            allowed_statuses = {
-                BotStatus.CREATED,
-                BotStatus.STOPPED,
-                BotStatus.ERROR,
-            }
-            if bot.status not in allowed_statuses:
-                raise BotError(
-                    f"봇 설정은 중지 상태에서만 수정할 수 있습니다: {bot_id} "
-                    f"(현재: {bot.status})"
-                )
-
             new_budget = kwargs.pop("budget", None)
 
             updates = {k: v for k, v in kwargs.items() if v is not None}
 
             if not updates and new_budget is None:
-                return bot
+                return
 
             new_account_id = updates.get("account_id")
             if new_account_id is not None and new_account_id != bot.config.account_id:
@@ -833,72 +680,30 @@ class BotManager:
             if new_strategy_cls is not None:
                 await self._revoke_key_unless_receiving(bot, new_strategy_cls)
             logger.info("봇 설정 수정: %s (변경: %s)", bot_id, list(updates.keys()))
-            return bot
 
     async def assign_strategy(self, bot_id: str, strategy_id: str) -> None:
         """봇에 전략 배정.
 
-        RUNNING이면 중지, 그 다음 전략 교체와 저장, 그 다음 재시작한다.
-        STOPPED·CREATED·ERROR면 중지·재시작 없이 전략 교체와 저장만 한다.
-        STOPPING이면 전략 준비 뒤 ``Bot.rebind_strategy``가 ``BotStateConflict``.
-        재시작 앞에서 계좌가 정지면 ``AccountSuspendedError``이고, 저장은 끝났으므로
-        봇은 새 전략에 묶인 채(DB 포함) 정지 상태로 남는다. 저장은
-        ``_save_bot_config``로 ``bots.strategy_id``와 ``config_json``을 함께 갱신한다.
+        실행 중이면 정지하고, 감독자의 편집 구간에서 전략 교체와 저장을 한 뒤, 그 사이
+        다른 의도가 없었으면 다시 시작한다. 실행 중이 아니면 교체와 저장만 한다(쉼이
+        아니면 ``BotStateConflict``). 재시작 앞에서 계좌가 정지면
+        ``AccountSuspendedError``이고, 저장은 끝났으므로 봇은 새 전략에 묶인 채(DB 포함)
+        정지 상태로 남는다. 저장은 ``_save_bot_config``로 ``bots.strategy_id``와
+        ``config_json``을 함께 갱신한다.
         """
-        if self._supervised:
-            await self._assign_supervised(bot_id, strategy_id)
-            return
-        bot = self._get_bot(bot_id)
-        strategy_cls = await self._prepare_strategy(
-            bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
-        )
-        await self._revoke_stale_key_before_receiving(bot, strategy_cls)
-        was_running = bot.status == BotStatus.RUNNING
-
-        if was_running:
-            await bot.stop()
-
-        await self._rebind_and_save(bot, strategy_id, strategy_cls)
-
-        try:
-            if was_running:
-                self._require_registered(bot)
-                self._refuse_unfinished_delete(bot)
-                await self._refuse_suspended_account(bot)
-                await bot.start()
-        except BaseException:
-            try:
-                await self._revoke_key_unless_receiving(bot, strategy_cls)
-            except Exception:
-                logger.warning(
-                    "전략 배정 뒤 시그널 키 폐기 실패: bot=%s", bot_id, exc_info=True
-                )
-            raise
-        await self._revoke_key_unless_receiving(bot, strategy_cls)
-
-        logger.info(
-            "전략 배정: bot=%s strategy=%s (재시작=%s)",
-            bot_id,
-            strategy_id,
-            was_running,
-        )
+        await self._assign_supervised(bot_id, strategy_id)
 
     async def change_strategy(self, bot_id: str, strategy_id: str) -> None:
         """중지 상태 봇의 전략 교체.
 
-        RUNNING이면 ``BotError``, STOPPING이면 전략 준비 뒤 ``Bot.rebind_strategy``가
-        ``BotStateConflict``. stopped/created/error에서 전략 ID와 실행 코드를 교체한다.
+        감독자의 편집 구간에서 전략 ID와 실행 코드를 교체하고 저장한다. 쉼이 아니면
+        ``BotStateConflict``.
         """
-        if self._supervised and _supervised_edit.get() != bot_id:
-            await self._edit_supervised(bot_id, self.change_strategy, strategy_id)
-            return
-        bot = self._get_bot(bot_id)
-        if bot.status == BotStatus.RUNNING:
-            raise BotError(
-                f"실행 중인 봇의 전략은 변경할 수 없습니다: {bot_id}. "
-                f"assign_strategy()를 사용하거나 먼저 봇을 중지하세요."
-            )
+        await self._edit_supervised(bot_id, self._change_in_edit, strategy_id)
 
+    async def _change_in_edit(self, bot_id: str, strategy_id: str) -> None:
+        """편집 구간 안의 전략 교체의 몸."""
+        bot = self._get_bot(bot_id)
         strategy_cls = await self._prepare_strategy(
             bot_id, account_id=bot.config.account_id, strategy_id=strategy_id
         )
@@ -909,59 +714,20 @@ class BotManager:
         logger.info("전략 교체: bot=%s strategy=%s", bot_id, strategy_id)
 
     async def resume_bot(self, bot_id: str) -> None:
-        """중지/에러 상태 봇 재시작.
+        """중지/에러 상태 봇 재시작: 재개의 사유로 실행의 의도를 넣는다.
 
-        등록과 끝나지 않은 삭제의 검사, 그 다음 RUNNING이면 ``BotError``,
-        STOPPING이면 ``BotStateConflict``, 그 밖(CREATED 등)은 ``BotError``(둘 다
-        「재개할 수 없는 상태입니다」), 그 다음 계좌가 정지면
-        ``AccountSuspendedError``(상태, 재시작 횟수, 오류 메시지는 그대로). 통과하면
-        재시작 횟수와 오류 메시지를 지우고 ``start()``를 부른다.
+        계좌가 정지면 ``AccountSuspendedError``. 감독자의 거부는 관리자의 예외로
+        바꿔 올린다.
         """
-        if self._supervised:
-            await self._run_supervised(bot_id, IntentReason.APPROVAL)
-            return
-        bot = self._get_bot(bot_id)
-        self._require_registered(bot)
-        self._refuse_unfinished_delete(bot)
-        if bot.status == BotStatus.RUNNING:
-            raise BotError(f"이미 실행 중인 봇입니다: {bot_id}")
-
-        if bot.status not in (BotStatus.STOPPED, BotStatus.ERROR):
-            rejection = (
-                BotStateConflict if bot.status == BotStatus.STOPPING else BotError
-            )
-            raise rejection(f"재개할 수 없는 상태입니다: {bot_id} (현재: {bot.status})")
-
-        await self._refuse_suspended_account(bot)
-        self._restart_counts.pop(bot_id, None)
-        bot.error_message = None
-
-        await bot.start()
-        logger.info("봇 재개: %s", bot_id)
+        await self._run_supervised(bot_id, IntentReason.APPROVAL)
 
     async def start_bot(self, bot_id: str) -> None:
-        """봇 시작.
+        """봇 시작: 명령의 사유로 실행의 의도를 넣는다.
 
-        검사의 순서: 등록(삭제 중이거나 목록에 없으면 ``BotNotFoundError``), RUNNING이면
-        ``BotStateConflict``(IPC envelope ``BOT_STATE_CONFLICT`` — ``BotError``의
-        하위), 끝나지 않은 삭제면 ``BotStateConflict``, 계좌가 정지면
-        ``AccountSuspendedError``(상태 불변, ``BotStartedEvent`` 없음). 그 다음
-        ``Bot.start``가 묶인 전략과 설정의 전략이 다르면 ``BotError``, 그 밖의 시작할
-        수 없는 상태(STOPPING 등)는 전이 검사 ``_require_transition``이
-        ``BotStateConflict``로 거부한다.
+        목록에 없으면 ``BotNotFoundError``, 계좌가 정지면 ``AccountSuspendedError``.
+        감독자의 거부는 관리자의 예외로 바꿔 올린다.
         """
-        if self._supervised:
-            await self._run_supervised(bot_id, IntentReason.COMMAND)
-            return
-        bot = self._get_bot(bot_id)
-        self._require_registered(bot)
-        if bot.status == BotStatus.RUNNING:
-            raise BotStateConflict(
-                f"이미 실행 중인 봇입니다: {bot_id} (상태: {bot.status.value})"
-            )
-        self._refuse_unfinished_delete(bot)
-        await self._refuse_suspended_account(bot)
-        await bot.start()
+        await self._run_supervised(bot_id, IntentReason.COMMAND)
 
     async def _refuse_suspended_account(self, bot: Bot) -> None:
         """계좌 서비스가 있고 봇의 계좌가 정지면 ``AccountSuspendedError``."""
@@ -983,238 +749,27 @@ class BotManager:
     ) -> StopCleanup | None:
         """봇 중지. 주문 정리 결과를 돌려준다.
 
-        suppress_notification이 True이면 BotStoppedEvent에 의한
-        NotificationEvent 발행을 이 정지에서 억제한다(주문 정리는 그대로 한다).
-        ``RUNNING`` / ``ERROR`` 가 아닌 상태에서의 중복 호출은
-        ``BotStateConflict`` 로 거부한다. 정리를 건너뛰었으면 ``None``.
+        suppress_notification이 True이면 명령의 사유를 텔레그램으로 바꿔 이 정지의
+        「봇 중지」 알림을 내지 않는다(주문 정리는 그대로 한다). 감독자의 거부는
+        관리자의 예외로 바꿔 올린다. 정리를 건너뛰었으면 ``None``.
         """
-        if self._supervised:
-            return await self._stop_supervised(bot_id, reason, suppress_notification)
-        bot = self._get_bot(bot_id)
-        if bot.status not in (BotStatus.RUNNING, BotStatus.ERROR):
-            raise BotStateConflict(
-                f"중지할 수 없는 상태입니다: {bot_id} (현재: {bot.status.value})"
-            )
-        key = (bot_id, bot._run.number)
-        self._last_cleanup[key] = None
-        token = _suppressed_stop_bot_id.set(bot_id if suppress_notification else None)
-        try:
-            await bot.stop()
-        finally:
-            _suppressed_stop_bot_id.reset(token)
-            cleanup = self._last_cleanup.pop(key, None)
-        return cleanup
+        return await self._stop_supervised(bot_id, reason, suppress_notification)
 
-    async def delete_bot(
-        self,
-        bot_id: str,
-        handle_positions: str = "keep",
-        hard: bool = False,
-    ) -> StopCleanup | None:
-        """봇 삭제. 실행 중이면 먼저 중지.
+    async def delete_bot(self, bot_id: str) -> StopCleanup | None:
+        """봇 삭제. 실행 중이면 먼저 중지한다. 포지션을 두는 soft 삭제다."""
+        return await self._delete_supervised(bot_id)
 
-        Args:
-            handle_positions: 포지션 처리 방식.
-                - ``keep`` (기본): 포지션을 유지한 채 봇만 삭제.
-                - ``liquidate``: 보유 종목 시장가 매도 주문 발행 후 삭제.
-            hard: ``True`` 이면 ``DELETE FROM bots`` 로 row 자체를 삭제한다.
-                기본 ``False`` 는 기존 soft delete 거동 (``status='deleted'``)
-                을 유지한다.
-        """
-        if self._supervised:
-            return await self._delete_supervised(bot_id, handle_positions, hard)
-        if handle_positions not in ("keep", "liquidate"):
-            raise BotError(
-                f"잘못된 handle_positions 값: {handle_positions!r} "
-                f"(허용: keep, liquidate)"
-            )
-
-        bot = self._get_bot(bot_id)
-        self._require_registered(bot)
-        self._deleting_bots.add(bot)
-        try:
-            reg = self._signal_channel_registry
-            if reg is not None:
-                reg.close_bot(bot_id, "deleted")
-            if bot.status == BotStatus.RUNNING:
-                await bot.stop()
-            elif bot.status in _DELETE_CLEANS_STATUSES:
-                if bot.status == BotStatus.STOPPING:
-                    await self._wait_stop_finished(bot)
-                await self._cancel_bot_orders(bot)
-
-            if handle_positions == "liquidate":
-                await self._liquidate_positions(bot)
-
-            self._unfinished_deletes.add(bot)
-            self._unregister_bot_events(bot)
-
-            if self._context_factory and self._context_factory._virtual_executor:
-                self._context_factory._virtual_executor.unregister_bot(bot_id)
-
-            if self._signal_key_manager:
-                await self._signal_key_manager.revoke(bot_id)
-
-            if self._snapshot:
-                self._snapshot.cleanup(bot_id)
-
-            if self._treasury_manager:
-                released = 0.0
-                try:
-                    treasury = self._treasury_manager.get(bot.config.account_id)
-                    released = await treasury.release_budget(bot_id)
-                except KeyError:
-                    pass
-                if released == 0.0:
-                    for t in self._treasury_manager.list_all():
-                        released = await t.release_budget(bot_id)
-                        if released > 0:
-                            break
-                if released > 0:
-                    logger.info(
-                        "봇 삭제 시 예산 환수: %s -- %s",
-                        bot_id,
-                        f"{released:,.0f}",
-                    )
-
-            if hard:
-                await self._db.execute(
-                    "DELETE FROM bots WHERE bot_id = ?",
-                    (bot_id,),
-                )
-                logger.info("봇 삭제 (hard delete): %s", bot_id)
-            else:
-                await self._db.execute(
-                    "UPDATE bots SET status = ?, updated_at = datetime('now')"
-                    " WHERE bot_id = ?",
-                    (BotStatus.DELETED.value, bot_id),
-                )
-                logger.info("봇 삭제 (soft delete): %s", bot_id)
-            _transition_status(bot, BotStatus.DELETED)
-            del self._bots[bot_id]
-            self._unfinished_deletes.discard(bot)
-            self._cancel_restart_tasks(bot_id)
-            self._restart_counts.pop(bot_id, None)
-        finally:
-            self._deleting_bots.discard(bot)
-        return None
-
-    async def _wait_stop_finished(self, bot: Bot) -> None:
-        """진행 중인 정지가 끝나기를 제한 시간까지 기다린다(넘기면 경고만 남긴다)."""
-        finished = bot._stop_finished
-        if finished is None:
-            return
-        try:
-            await asyncio.wait_for(finished.wait(), _STOP_WAIT_SECONDS)
-        except TimeoutError:
-            logger.warning(
-                "봇 삭제 — 정지가 %s초 안에 끝나지 않아 주문을 직접 정리한다: %s",
-                _STOP_WAIT_SECONDS,
-                bot.bot_id,
-            )
-
-    async def remove_bot(
-        self,
-        bot_id: str,
-        handle_positions: str = "keep",
-        hard: bool = False,
-    ) -> StopCleanup | None:
+    async def remove_bot(self, bot_id: str) -> StopCleanup | None:
         """봇 삭제. delete_bot()의 별칭 (하위 호환)."""
-        if self._supervised:
-            return await self._delete_supervised(bot_id, handle_positions, hard)
-        await self.delete_bot(bot_id, handle_positions=handle_positions, hard=hard)
-        return None
-
-    async def _liquidate_positions(self, bot: Bot) -> None:
-        """봇의 보유 포지션에 대해 시장가 매도 주문을 발행한다."""
-        if not self._trade_service:
-            logger.warning(
-                "TradeService 미설정 — 포지션 청산 건너뜀: bot=%s",
-                bot.bot_id,
-            )
-            return
-
-        from ante.account.gate import LIQUIDATION_REASON_PREFIX
-        from ante.eventbus.events import OrderRequestEvent
-
-        account_id = bot.config.account_id
-        positions = await self._trade_service.get_positions(
-            bot_id=bot.bot_id, account_id=account_id
-        )
-
-        open_positions: list[Any] = []
-        for p in positions:
-            if p.quantity <= 0:
-                continue
-            pos_account_id = getattr(p, "account_id", None)
-            if pos_account_id != account_id:
-                logger.warning(
-                    "청산 대상 제외 (계좌 불일치): bot=%s symbol=%s "
-                    "pos_account_id=%r bot_account_id=%r",
-                    bot.bot_id,
-                    getattr(p, "symbol", None),
-                    pos_account_id,
-                    account_id,
-                )
-                continue
-            open_positions.append(p)
-
-        if not open_positions:
-            logger.info("청산 대상 포지션 없음: bot=%s", bot.bot_id)
-            return
-
-        for pos in open_positions:
-            event = OrderRequestEvent(
-                account_id=account_id,
-                bot_id=bot.bot_id,
-                strategy_id=bot.config.strategy_id,
-                symbol=pos.symbol,
-                side="sell",
-                quantity=pos.quantity,
-                order_type="market",
-                reason=f"{LIQUIDATION_REASON_PREFIX} 봇 삭제 청산 (bot={bot.bot_id})",
-                exchange=getattr(pos, "exchange", "KRX"),
-            )
-            await self._eventbus.publish(event)
-            logger.info(
-                "청산 주문 발행: bot=%s symbol=%s qty=%.4f",
-                bot.bot_id,
-                pos.symbol,
-                pos.quantity,
-            )
-
-        logger.info(
-            "봇 삭제 청산 주문 %d건 발행 완료: bot=%s",
-            len(open_positions),
-            bot.bot_id,
-        )
+        return await self._delete_supervised(bot_id)
 
     async def stop_all(self) -> None:
-        """모든 봇 중지. 서버 종료이므로 미체결 주문을 취소하지 않는다.
+        """모든 봇 중지. 서버 종료이므로 미체결 주문을 새로 취소하지 않는다.
 
-        진행 중인 계좌 정지의 주문 정리는 취소하고 끝나기를 기다린다.
-        예약된 재시작과 카운터 리셋 태스크를 취소한다.
+        진행 중인 계좌 정지의 주문 정리는 취소하고, 봇들이 가라앉기와 남은 정리를
+        한 상한 안에서 기다린다.
         """
-        if self._supervised:
-            await self._stop_all_supervised()
-            return
-        self._shutting_down = True
-        cleanups = list(self._suspension_cleanups.values())
-        for task in [*cleanups, *self._restart_tasks.values()]:
-            task.cancel()
-        for task in list(self._restart_reset_tasks.values()):
-            task.cancel()
-        self._restart_tasks.clear()
-        self._restart_reset_tasks.clear()
-        if cleanups:
-            await asyncio.gather(*cleanups, return_exceptions=True)
-
-        tasks = [
-            bot.stop() for bot in self._bots.values() if bot.status == BotStatus.RUNNING
-        ]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        logger.info("전체 봇 중지 완료")
+        await self._stop_all_supervised()
 
     def list_bots(self) -> list[dict[str, Any]]:
         """봇 목록 조회."""
@@ -1238,29 +793,15 @@ class BotManager:
 
     def _is_registered(self, bot: Bot) -> bool:
         """삭제 중이 아니고 목록에 그대로 있는 봇인지 돌려준다."""
-        supervisor = self._supervisors.get(bot.bot_id) if self._supervised else None
+        supervisor = self._supervisors.get(bot.bot_id)
         if supervisor is not None and is_deleting(supervisor.state):
             return False
-        return bot not in self._deleting_bots and self._bots.get(bot.bot_id) is bot
+        return self._bots.get(bot.bot_id) is bot
 
     def _require_registered(self, bot: Bot) -> None:
         """삭제 중이거나 목록에서 빠진 봇이면 ``BotNotFoundError``를 올린다."""
         if not self._is_registered(bot):
             raise BotNotFoundError(bot.bot_id)
-
-    def _refuse_unfinished_delete(self, bot: Bot) -> None:
-        """끝나지 않은 삭제의 봇이면 ``BotStateConflict``를 올린다."""
-        if bot in self._unfinished_deletes:
-            raise BotStateConflict(
-                f"삭제가 끝나지 않은 봇입니다 — 다시 삭제하세요: {bot.bot_id}"
-            )
-
-    def _cancel_restart_tasks(self, bot_id: str) -> None:
-        """봇의 예약된 재시작·카운터 리셋 태스크를 취소하고 목록에서 뺀다."""
-        for tasks in (self._restart_tasks, self._restart_reset_tasks):
-            task = tasks.pop(bot_id, None)
-            if task is not None:
-                task.cancel()
 
     async def _prepare_strategy(
         self,
@@ -1406,77 +947,6 @@ class BotManager:
             return False
         return True
 
-    async def _on_bot_stop_request(self, event: object) -> None:
-        """BotStopEvent 수신 시 해당 봇 중지."""
-        from ante.eventbus.events import BotStopEvent
-
-        if not isinstance(event, BotStopEvent):
-            return
-        if event.bot_id in self._bots:
-            try:
-                await self.stop_bot(event.bot_id)
-            except BotStateConflict:
-                return
-
-    async def _on_account_suspended(self, event: object) -> None:
-        """계좌 정지: 봇 중지·스탑 만료 뒤 열린 주문의 정리를 백그라운드로 띄운다."""
-        from ante.eventbus.events import AccountSuspendedEvent
-
-        if not isinstance(event, AccountSuspendedEvent):
-            return
-        account_id = event.account_id
-        expired: list[StopOrder] = []
-        try:
-            stopped = []
-            for bot in list(self._bots.values()):
-                if bot.config.account_id != account_id:
-                    continue
-                try:
-                    if await self._suspend_bot(bot, expired):
-                        stopped.append(bot.bot_id)
-                except Exception:
-                    logger.exception(
-                        "계좌 정지 — 봇 처리 중 예외: account=%s, bot=%s",
-                        account_id,
-                        bot.bot_id,
-                    )
-            if stopped:
-                logger.warning(
-                    "계좌 정지 — 봇 %d개 중지: account=%s, bots=%s",
-                    len(stopped),
-                    account_id,
-                    stopped,
-                )
-        finally:
-            self._schedule_suspension_cleanup(account_id, expired)
-
-    async def _suspend_bot(self, bot: Bot, expired: list[StopOrder]) -> bool:
-        """재시작 취소 → 실행 중이면 표시를 붙여 정지 → 스탑 만료. 정지했으면 참."""
-        restart = self._restart_tasks.pop(bot.bot_id, None)
-        if restart is not None:
-            restart.cancel()
-        was_running = bot.status == BotStatus.RUNNING
-        if was_running:
-            key = (bot.bot_id, bot._run.number)
-            self._last_cleanup[key] = None
-            self._suspending_bot_ids.add(bot.bot_id)
-            try:
-                await bot.stop()
-            except Exception:
-                logger.exception(
-                    "계좌 정지 — 봇 중지 중 예외: account=%s, bot=%s",
-                    bot.config.account_id,
-                    bot.bot_id,
-                )
-            finally:
-                self._suspending_bot_ids.discard(bot.bot_id)
-                marked = self._last_cleanup.pop(key, None)
-            if marked is not None:
-                expired.extend(marked.stop_orders)
-        if bot.status != BotStatus.RUNNING and bot not in self._deleting_bots:
-            expired.extend(await self._expire_bot_orders(bot, "account_suspended"))
-        return was_running
-
     def _schedule_suspension_cleanup(
         self, account_id: str, expired: list[StopOrder]
     ) -> None:
@@ -1523,7 +993,7 @@ class BotManager:
     async def _sweep_account(
         self, account_id: str, expired: tuple[StopOrder, ...]
     ) -> StopCleanup:
-        """계좌의 열린 주문마다 취소를 요청한다(실행·삭제 중인 봇의 주문은 건너뛴다)."""
+        """계좌의 열린 주문마다 취소를 요청한다(실행 중인 봇의 주문은 건너뛴다)."""
         cleanup = StopCleanup(stop_orders=expired)
         tracker = self._order_tracker
         if tracker is None:
@@ -1551,11 +1021,9 @@ class BotManager:
         return cleanup
 
     def _sweep_skips(self, record: OrderTrackerRecord) -> bool:
-        """계좌 정지 정리가 건너뛰는 주문(봇이 실행 중이거나 삭제 중)인지."""
+        """계좌 정지 정리가 건너뛰는 주문(봇이 실행 중)인지."""
         bot = self._bots.get(record.bot_id)
-        return bot is not None and (
-            bot.status == BotStatus.RUNNING or bot in self._deleting_bots
-        )
+        return bot is not None and bot.status == BotStatus.RUNNING
 
     async def _notify_sweep(self, account_id: str, cleanup: StopCleanup) -> None:
         """계좌 정지 정리 결과 알림 한 건(정리할 것이 없었으면 내지 않는다)."""
@@ -1588,141 +1056,6 @@ class BotManager:
             )
         except Exception:
             logger.exception("계좌 정지 — 정리 실패 알림 발행 실패: %s", account_id)
-
-    async def _on_account_activated(self, event: object) -> None:
-        """계좌 활성화 시 로깅만 수행 (자동 재시작 안 함)."""
-        from ante.eventbus.events import AccountActivatedEvent
-
-        if not isinstance(event, AccountActivatedEvent):
-            return
-        logger.info("계좌 활성화: account=%s", event.account_id)
-
-    async def _on_bot_started(self, event: object) -> None:
-        """봇 시작 알림 발행."""
-        from ante.eventbus.events import BotStartedEvent, NotificationEvent
-
-        if not isinstance(event, BotStartedEvent):
-            return
-        await self._eventbus.publish(
-            NotificationEvent(
-                level="info",
-                title="봇 시작",
-                message=f"봇 `{event.bot_id}` 실행 시작",
-                category="bot",
-            )
-        )
-
-    async def _reclaim_on_stopped(self, event: object) -> None:
-        """이벤트의 계좌의 Treasury에서 봇의 닫힌 주문의 예약을 회수한다."""
-        from ante.eventbus.events import BotStoppedEvent
-
-        if not isinstance(event, BotStoppedEvent) or self._treasury_manager is None:
-            return
-        try:
-            treasury = self._treasury_manager.get(event.account_id)
-        except KeyError:
-            return
-        await treasury.reclaim_bot_reservations(event.bot_id)
-
-    async def _on_bot_stopped(self, event: object) -> None:
-        """주문 정리 → 시그널 채널 닫기 → 봇 중지 알림(억제 시 알림만 생략)."""
-        from ante.eventbus.events import BotStoppedEvent, NotificationEvent
-
-        if not isinstance(event, BotStoppedEvent):
-            return
-        cleanup = None
-        try:
-            if not self._shutting_down:
-                cleanup = await self._cleanup_stopped(event)
-        finally:
-            reg = self._signal_channel_registry
-            if reg is not None:
-                reg.close_bot(event.bot_id, "bot_stopped")
-        if _suppressed_stop_bot_id.get() == event.bot_id:
-            return
-        lines = [f"봇 `{event.bot_id}` 중지 완료"]
-        if cleanup is not None:
-            lines.extend(cleanup.summary_lines())
-        await self._eventbus.publish(
-            NotificationEvent(
-                level="info",
-                title="봇 중지",
-                message="\n".join(lines),
-                category="bot",
-            )
-        )
-
-    async def _cleanup_stopped(self, event: Any) -> StopCleanup | None:
-        """STOPPED 인 봇의 주문을 정리하고, 기다리는 정지가 있으면 결과를 남긴다."""
-        bot = self._bots.get(event.bot_id)
-        if bot is None:
-            return None
-        if bot.status != BotStatus.STOPPED:
-            logger.warning(
-                "봇 정지 주문 정리 건너뜀: %s 상태 %s (정리 전 재시작)",
-                bot.bot_id,
-                bot.status.value,
-            )
-            return None
-        key = (bot.bot_id, bot._run.number)
-        if bot.bot_id in self._suspending_bot_ids:
-            expired = await self._expire_bot_orders(bot, "account_suspended")
-            if key in self._last_cleanup:
-                self._last_cleanup[key] = StopCleanup(stop_orders=tuple(expired))
-            return None
-        cleanup = await self._cancel_bot_orders(bot)
-        if key in self._last_cleanup:
-            self._last_cleanup[key] = cleanup
-        return cleanup
-
-    async def _cancel_bot_orders(self, bot: Bot) -> StopCleanup:
-        """액션 폐기 → 스탑 만료 → 열린 주문 취소(봇의 상태·세대가 바뀌면 멈춘다)."""
-        mark = (bot.status, bot._run)
-        expired = await self._expire_bot_orders(bot, "bot_stopped")
-        cleanup = StopCleanup(stop_orders=tuple(expired))
-        if self._stop_order_manager is not None and _cleanup_interrupted(bot, mark):
-            return cleanup
-        if self._order_tracker is not None:
-            cleanup = await self._cancel_open_orders(bot, mark, cleanup)
-        logger.info(
-            "봇 정지 주문 정리: %s 취소 %d건, 실패 %d건, 스탑 만료 %d건",
-            bot.bot_id,
-            cleanup.cancelled,
-            cleanup.failed,
-            len(cleanup.stop_orders),
-        )
-        return cleanup
-
-    async def _expire_bot_orders(self, bot: Bot, reason: str) -> list[StopOrder]:
-        """봇의 대기 액션을 버리고 활성 스탑 주문을 만료시킨다."""
-        dropped = bot._ctx._drain_actions()
-        if dropped:
-            logger.warning(
-                "봇 정지 — 대기 액션 %d건 버림: %s", len(dropped), bot.bot_id
-            )
-        if self._stop_order_manager is None:
-            return []
-        return await self._stop_order_manager.expire_for_bot(bot.bot_id, reason)
-
-    async def _cancel_open_orders(
-        self, bot: Bot, mark: tuple[BotStatus, BotRun], cleanup: StopCleanup
-    ) -> StopCleanup:
-        """추적기의 그 봇 열린 주문마다 취소를 요청하고 결과를 센다."""
-        tracker = self._order_tracker
-        assert tracker is not None
-        try:
-            records = await tracker.get_open_orders(bot.config.account_id)
-        except Exception:
-            logger.exception("봇 정지 — 열린 주문 조회 실패: %s", bot.bot_id)
-            return dataclasses.replace(cleanup, lookup_failed=True)
-        for record in [r for r in records if r.bot_id == bot.bot_id]:
-            if _cleanup_interrupted(bot, mark):
-                break
-            outcome = await self._request_cancel(
-                record, "bot_stopped", wait=bot in self._deleting_bots
-            )
-            cleanup = _tally(cleanup, outcome)
-        return cleanup
 
     async def _request_cancel(
         self,
@@ -1784,192 +1117,6 @@ class BotManager:
         if after is not None and after.status == "cancelled":
             return "cancelled"
         return "failed"
-
-    async def _on_bot_error(self, event: object) -> None:
-        """봇 에러 시 알림 발행 + 재시작 정책에 따라 자동 재시작."""
-        from ante.eventbus.events import BotErrorEvent, NotificationEvent
-
-        if not isinstance(event, BotErrorEvent):
-            return
-
-        reg = self._signal_channel_registry
-        if reg is not None:
-            reg.close_bot(event.bot_id, "bot_stopped")
-
-        await self._eventbus.publish(
-            NotificationEvent(
-                level="error",
-                title="봇 에러",
-                message=f"봇 `{event.bot_id}`\n{event.error_message}",
-                category="bot",
-            )
-        )
-
-        bot = self._bots.get(event.bot_id)
-        if not bot or not bot.config.auto_restart:
-            return
-
-        config = bot.config
-        count = self._restart_counts.get(event.bot_id, 0)
-
-        if count >= config.max_restart_attempts:
-            await self._on_restart_exhausted(
-                event.bot_id, config.account_id, count, event.error_message
-            )
-            return
-
-        if not self._is_registered(bot):
-            return
-
-        self._restart_counts[event.bot_id] = count + 1
-        logger.warning(
-            "봇 재시작 예약: %s (시도 %d/%d, %d초 후)",
-            event.bot_id,
-            count + 1,
-            config.max_restart_attempts,
-            config.restart_cooldown_seconds,
-        )
-
-        task = asyncio.create_task(
-            self._restart_after_cooldown(event.bot_id),
-            name=f"restart-{event.bot_id}",
-        )
-        self._restart_tasks[event.bot_id] = task
-
-    async def _restart_after_cooldown(self, bot_id: str) -> None:
-        """쿨다운 대기 후 봇 재시작."""
-        bot = self._bots.get(bot_id)
-        if not bot:
-            return
-
-        try:
-            await _cooldown_sleep(bot.config.restart_cooldown_seconds)
-        except asyncio.CancelledError:
-            raise
-
-        if bot in self._unfinished_deletes:
-            return
-        if not await self._account_allows_restart(bot):
-            return
-        if (
-            bot.status != BotStatus.ERROR
-            or not self._is_registered(bot)
-            or bot in self._unfinished_deletes
-        ):
-            return
-
-        try:
-            await bot.start()
-            logger.info("봇 재시작 성공: %s", bot_id)
-            self._schedule_restart_reset(bot_id)
-        except Exception as e:
-            logger.error("봇 재시작 실패: %s — %s", bot_id, e)
-        finally:
-            self._restart_tasks.pop(bot_id, None)
-
-    async def _account_allows_restart(self, bot: Bot) -> bool:
-        """봇의 계좌가 ACTIVE인지 다시 본다. 조회가 실패하면 False."""
-        if self._account_service is None:
-            return True
-        account_id = bot.config.account_id
-        try:
-            account = await self._account_service.get(account_id)
-        except Exception:
-            logger.warning(
-                "봇 재시작 생략 — 계좌 조회 실패: bot=%s, account=%s",
-                bot.bot_id,
-                account_id,
-                exc_info=True,
-            )
-            if bot.status == BotStatus.ERROR and self._is_registered(bot):
-                await self._eventbus.publish(
-                    NotificationEvent(
-                        level="error",
-                        title="봇 자동 재시작 중단",
-                        message=(
-                            f"봇 `{bot.bot_id}` · 계좌 `{account_id}`\n"
-                            "계좌를 확인하지 못해 자동 재시작을 하지 않았습니다. "
-                            "봇은 에러 상태로 남습니다. "
-                            "원인 확인 후 수동으로 다시 시작하세요."
-                        ),
-                        category="bot",
-                    )
-                )
-            return False
-        if account.status != AccountStatus.ACTIVE:
-            logger.warning(
-                "봇 재시작 생략 — 계좌가 활성 상태가 아님: bot=%s, account=%s (%s)",
-                bot.bot_id,
-                account_id,
-                account.status,
-            )
-            return False
-        return True
-
-    def _schedule_restart_reset(self, bot_id: str) -> None:
-        """정상 실행 유지 시 재시작 카운터 리셋 스케줄링."""
-        old_task = self._restart_reset_tasks.pop(bot_id, None)
-        if old_task and not old_task.done():
-            old_task.cancel()
-
-        bot = self._bots.get(bot_id)
-        if not bot:
-            return
-
-        config = bot.config
-        reset_after = config.restart_cooldown_seconds * config.max_restart_attempts
-
-        task = asyncio.create_task(
-            self._reset_restart_count_after(bot_id, reset_after),
-            name=f"restart-reset-{bot_id}",
-        )
-        self._restart_reset_tasks[bot_id] = task
-
-    async def _reset_restart_count_after(self, bot_id: str, seconds: float) -> None:
-        """일정 시간 정상 실행 후 재시작 카운터 초기화."""
-        try:
-            await _cooldown_sleep(seconds)
-        except asyncio.CancelledError:
-            raise
-
-        bot = self._bots.get(bot_id)
-        if bot and bot.status == BotStatus.RUNNING:
-            old_count = self._restart_counts.pop(bot_id, 0)
-            if old_count > 0:
-                logger.info(
-                    "봇 재시작 카운터 리셋: %s (정상 %d초 유지)",
-                    bot_id,
-                    seconds,
-                )
-        self._restart_reset_tasks.pop(bot_id, None)
-
-    async def _on_restart_exhausted(
-        self, bot_id: str, account_id: str, attempts: int, last_error: str
-    ) -> None:
-        """재시작 한도 소진 시 이벤트 + 알림 발행."""
-        from ante.eventbus.events import BotRestartExhaustedEvent, NotificationEvent
-
-        logger.error(
-            "봇 재시작 한도 소진: %s (%d회 시도)",
-            bot_id,
-            attempts,
-        )
-        await self._eventbus.publish(
-            BotRestartExhaustedEvent(
-                bot_id=bot_id,
-                account_id=account_id,
-                restart_attempts=attempts,
-                last_error=last_error,
-            )
-        )
-        await self._eventbus.publish(
-            NotificationEvent(
-                level="error",
-                title="봇 재시작 한도 소진",
-                message=(f"봇 `{bot_id}` · {attempts}회 시도\n{last_error}"),
-                category="bot",
-            )
-        )
 
     async def get_signal_key(self, bot_id: str) -> str | None:
         """봇의 시그널 키 조회. 현재 전략이 외부 시그널을 받지 않으면 ``None``."""
@@ -2048,9 +1195,7 @@ class BotManager:
 
     def get_restart_count(self, bot_id: str) -> int:
         """봇의 현재 재시작 시도 횟수."""
-        if self._supervised:
-            return self._restart_count_supervised(bot_id)
-        return self._restart_counts.get(bot_id, 0)
+        return self._restart_count_supervised(bot_id)
 
     def _register_bot_events(self, bot: Bot) -> None:
         """봇의 이벤트 핸들러 등록."""
@@ -2302,15 +1447,8 @@ class BotManager:
             return None
         return _cleanup_of(reply.tally, reply.details)
 
-    async def _delete_supervised(
-        self, bot_id: str, handle_positions: str, hard: bool
-    ) -> StopCleanup | None:
+    async def _delete_supervised(self, bot_id: str) -> StopCleanup | None:
         """새 길의 삭제: 포지션을 둔 soft 삭제의 의도와 그 정리의 결과."""
-        if handle_positions != "keep" or hard:
-            raise BotError(
-                "새 길의 삭제는 포지션을 두는 soft 삭제만 받습니다: "
-                f"{bot_id} (handle_positions={handle_positions!r}, hard={hard})"
-            )
         bot, supervisor = self._supervisor(bot_id)
         reply = self._answered(
             bot, await supervisor.ask(Desired.DELETE, IntentReason.COMMAND)
@@ -2330,17 +1468,9 @@ class BotManager:
     async def _edit_supervised(
         self, bot_id: str, fn: Callable[[str, Any], Awaitable[Any]], arg: Any
     ) -> None:
-        """새 길의 편집 구간: 쉼에서만 감독자의 걸음 안에서 옛 몸을 돌린다."""
+        """새 길의 편집 구간: 쉼에서만 감독자의 걸음 안에서 몸을 돌린다."""
         bot, supervisor = self._supervisor(bot_id)
-
-        async def edit() -> None:
-            token = _supervised_edit.set(bot_id)
-            try:
-                await fn(bot_id, arg)
-            finally:
-                _supervised_edit.reset(token)
-
-        await self._edit_in(bot, supervisor, edit)
+        await self._edit_in(bot, supervisor, lambda: fn(bot_id, arg))
 
     async def _edit_in(
         self,
@@ -2362,10 +1492,8 @@ class BotManager:
             raise self._refused(bot, code)
 
     async def _update_supervised(self, bot_id: str, kwargs: dict[str, Any]) -> Bot:
-        """새 길의 설정 수정: 편집 구간 안의 옛 수정."""
-        await self._edit_supervised(
-            bot_id, lambda b, kw: self.update_bot(b, **kw), kwargs
-        )
+        """새 길의 설정 수정: 편집 구간 안의 수정."""
+        await self._edit_supervised(bot_id, self._update_in_edit, kwargs)
         return self._get_bot(bot_id)
 
     async def _assign_supervised(self, bot_id: str, strategy_id: str) -> None:

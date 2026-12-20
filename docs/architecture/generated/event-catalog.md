@@ -22,7 +22,7 @@
 
 신규 주문 요청.
 
-- 만드는 곳: `ante.bot.bot`, `ante.bot.manager`, `ante.gateway.stop_order`
+- 만드는 곳: `ante.bot.bot`, `ante.gateway.stop_order`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -36,7 +36,7 @@
 | `price` | `float \| None` | `None` |  |
 | `stop_price` | `float \| None` | `None` |  |
 | `reason` | `str` | `""` |  |
-| `exchange` | `str` | `"KRX"` | 봇은 계좌의 거래소로, 봇 삭제의 청산 주문은 포지션의 거래소로, 스탑 주문이 바꾼 주문은 스탑 주문의 거래소로 채운다. |
+| `exchange` | `str` | `"KRX"` | 봇은 계좌의 거래소로, 스탑 주문이 바꾼 주문은 스탑 주문의 거래소로 채운다. |
 
 ## OrderCancelEvent
 
@@ -339,7 +339,7 @@
 
 봇 재시작 한도 소진.
 
-- 만드는 곳: `ante.bot.executor`, `ante.bot.manager`
+- 만드는 곳: `ante.bot.executor`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|

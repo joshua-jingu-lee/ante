@@ -437,7 +437,6 @@ Bot/Main + Approval payload validation. 본 SPLIT 에서 적용 완료
 | 호출 위치 | 형태 | 비고 |
 |---|---|---|
 | `BotConfig.__post_init__` | `require_account_id` | 봇 생성 진입점 (#1217 → #1241 SPLIT-2) |
-| `BotManager.load_from_db` | invalid account_id row warning + skip | SPLIT-1 패턴 (#1217 → #1241 SPLIT-2) |
 | `cold_path_remove_bot` | `or "test"` fallback 제거 → `require_account_id` | cold-path bot delete (#1217 → #1241 SPLIT-2) |
 | `ApprovalService.create/reopen` | account-scoped type (`budget_change`, `rule_change`, `bot_create`) 시 config-first → flat `params["account_id"]` 검증 | approval payload validation (#1217 → #1241 SPLIT-2) |
 | `AutoApproveEvaluator.should_auto_approve` (`bot_create`) | mode 추출도 config-first → flat fallback | 자동 승인 (#1217 → #1241 SPLIT-2) |

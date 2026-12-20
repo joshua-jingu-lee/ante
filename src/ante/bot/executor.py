@@ -135,10 +135,10 @@ class BotPorts:
 class BotEffects:
     """봇 하나의 효과 실행기(``EffectExecutor``).
 
-    상태를 쓰는 자리는 ``ShowStatus`` 와 ``fail_closed`` 둘이다. 기한을 넘겨 버린
-    단계와 실행과 바라는 상태의 쓰기, 닫힌 채 멈춤의 정리 태스크는 끊지 않고
-    ``orphans`` 에 두며, 끝나면 빠진다. ``close`` 가 그것들을 취소하고 상한 안에서만
-    기다린다. 기다림의 시간은 주입한 ``sleep`` 으로 잰다.
+    상태를 쓰는 자리는 ``_show`` 하나다. 기한을 넘겨 버린 단계와 실행과 바라는
+    상태의 쓰기, 닫힌 채 멈춤의 정리 태스크는 끊지 않고 ``orphans`` 에 두며, 끝나면
+    빠진다. ``close`` 가 그것들을 취소하고 상한 안에서만 기다린다. 기다림의 시간은
+    주입한 ``sleep`` 으로 잰다.
     """
 
     def __init__(
@@ -250,7 +250,7 @@ class BotEffects:
         if run is not None:
             run.close_gate()
             run.request_cancel()
-        self._bot.status = BotStatus.ERROR
+        self._show(BotStatus.ERROR)
         self._keep(asyncio.create_task(self._clean_once(run)))
         return BOT_STATE_CONFLICT
 

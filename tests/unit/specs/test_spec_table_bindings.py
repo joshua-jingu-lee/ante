@@ -781,12 +781,6 @@ _NO_TABLE = "묶을 구독의 표가 없다"
 
 WIRINGS: tuple[Wiring, ...] = (
     Wiring(
-        "bot/manager.py:BotManager._subscribe_events",
-        _EVENTBUS,
-        True,
-        _NO_TABLE + "(옛 길 — supervised 를 끈 관리자, 운영은 켠다)",
-    ),
-    Wiring(
         "bot/manager.py:BotManager._subscribe_supervised",
         _EVENTBUS,
         True,
