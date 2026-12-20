@@ -1030,7 +1030,7 @@ async def test_the_boot_sweep_runs_once_after_the_bots_settle_without_waiting(
 async def test_shutdown_cancels_a_boot_sweep_waiting_for_the_broker(
     boots: Boots,
 ) -> None:
-    """서버 종료는 증권사의 취소를 기다리는 기동의 정리를 취소하고 기다린다."""
+    """서버 종료가 증권사의 취소를 기다리는 기동의 정리 태스크를 취소한다."""
     await _suspended_with_an_order(boots)
 
     def held(server: Server) -> None:
@@ -1048,3 +1048,29 @@ async def test_shutdown_cancels_a_boot_sweep_waiting_for_the_broker(
     assert after.manager._settling == set()
     assert after.manager._suspension_cleanups == {}
     assert after.notes(SWEEP_TITLE) == []
+
+
+async def test_the_boot_sweeps_a_suspended_account_without_any_bot(
+    boots: Boots,
+) -> None:
+    """정한 것 1: 봇이 없는 정지 계좌도 기동이 정리한다 — 어느 봇에도 없는 주문이
+    정리의 몫이다."""
+    server = await boots.first()
+    await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
+    await until(
+        lambda: (
+            server.manager._settling == set()
+            and server.manager._suspension_cleanups == {}
+        )
+    )
+    await server.seed("ord-left", "bot-gone")
+
+    after = await boots.restart()
+    try:
+        await until(lambda: len(after.notes(SWEEP_TITLE)) == 1)
+        assert after.manager.list_bots() == []
+        assert after.cancel_seen == ["ord-left"]
+        record = await after.tracker.get("ord-left")
+        assert record is not None and record.status == "cancelled"
+    finally:
+        await after.close()
