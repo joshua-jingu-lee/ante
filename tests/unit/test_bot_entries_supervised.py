@@ -625,6 +625,44 @@ async def test_telegram_stop_of_a_resting_bot_answers_without_confirm(
     assert rig.sup().handled == handled
 
 
+async def test_telegram_stop_during_the_assign_edit_is_not_overridden_by_the_restart(
+    rig: EntryRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """배정의 편집 중(봇은 쉰다)에 든 텔레그램의 정지가 다시 시작에 덮이지 않는다.
+
+    실행 중인 봇의 배정은 정지, 편집, 실행의 차례다. 편집의 저장을 붙든 동안 봇은
+    쉬는 봇으로 보이고, 그때의 ``/stop`` 은 확인 없이 「이미 중지됨」으로 답한다. 그
+    정지가 감독자의 줄에 들지 않으면 편집 뒤의 실행이 봇을 다시 돌린다.
+    """
+    bot = await rig.create()
+    await rig.start()
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return Next
+
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    assign = asyncio.ensure_future(rig.manager.assign_strategy(BOT, "s-next"))
+    try:
+        await until(lambda: rig.gated.saving != [])
+        assert bot.status is BotStatus.STOPPED
+        reply = await rig.telegram._execute("stop", [BOT], 1, None)
+        assert reply == ALREADY
+        assert rig.telegram._pending_confirm == {}
+    finally:
+        gate.set()
+    started = len(rig.of(BotStartedEvent))
+    await asyncio.wait_for(assign, 5)
+    await asyncio.wait_for(rig.sup().join(), 5)
+
+    assert bot.config.strategy_id == "s-next"
+    assert rig.sup().state.stage is Stage.IDLE
+    assert bot.status is BotStatus.STOPPED
+    assert bot._run.number == 1
+    assert len(rig.of(BotStartedEvent)) == started
+
+
 async def test_telegram_stop_in_restart_wait_stops_after_confirm(
     rig: EntryRig,
 ) -> None:

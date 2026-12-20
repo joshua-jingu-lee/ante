@@ -27,11 +27,13 @@ from ante.bot.exceptions import (
     BotNotFoundError,
     BotStateConflict,
 )
+from ante.bot.lifecycle import Reason, Stage
 from ante.bot.signal_key import SignalKeyManager
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     BotStartedEvent,
+    BotStopEvent,
     BotStoppedEvent,
     NotificationEvent,
     OrderRequestEvent,
@@ -1068,6 +1070,83 @@ class TestAssignRacingAccountSuspend:
         assert bot.strategy is None
         assert await _db_strategy_ids(db) == (b, b)
         assert started == []
+
+
+def _hold_restart_lookup(manager, account_service, monkeypatch, held):
+    """배정의 다시 시작 앞의 계좌 조회(봇이 쉬는 동안)를 관문에 붙잡는다."""
+    entered, gate = asyncio.Event(), asyncio.Event()
+    held.append(gate)
+    original = account_service.get
+
+    async def _get(account_id):
+        supervisor = manager._supervisors.get("bot1")
+        if supervisor is not None and supervisor.state.stage is Stage.IDLE:
+            entered.set()
+            await gate.wait()
+        return await original(account_id)
+
+    monkeypatch.setattr(account_service, "get", _get)
+    return entered, gate
+
+
+class TestAssignRacingStop:
+    """배정이 편집을 마친 뒤 다시 시작하기 전에 든 정지가 이긴다 (#3572).
+
+    실행 중인 봇의 배정은 정지, 편집(전략 교체와 저장), 계좌 조회, 실행의 차례다.
+    계좌 조회를 기다리는 동안(봇은 쉰다) 사람의 정지나 규칙 엔진의 정지가 들면,
+    그 정지는 쉬는 봇의 정지라 상태를 바꾸지 않고 성공한다. 그 뒤 배정의 실행이
+    봇을 다시 돌리면 그 정지가 덮인다. 배정은 성공으로 답하고 봇은 멈춘 채 남는다.
+    """
+
+    @pytest.mark.parametrize("who", ["person", "rule_engine"])
+    async def test_stop_between_the_edit_and_the_restart_wins(
+        self,
+        manager,
+        held,
+        ctx,
+        db,
+        orders,
+        eventbus,
+        strategies,
+        account_service,
+        monkeypatch,
+        who,
+    ):
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        generation = bot._run.number
+        entered, gate = _hold_restart_lookup(
+            manager, account_service, monkeypatch, held
+        )
+        assign = asyncio.create_task(manager.assign_strategy("bot1", b))
+        try:
+            await _until(entered.is_set, "다시 시작 앞의 계좌 조회")
+            assert bot.status == BotStatus.STOPPED
+            started = _started_events(eventbus)
+            handled = manager._supervisors["bot1"].handled
+            if who == "person":
+                await asyncio.wait_for(manager.stop_bot("bot1"), 5.0)
+            else:
+                await asyncio.wait_for(
+                    eventbus.publish(
+                        BotStopEvent(account_id="acc-test", bot_id="bot1")
+                    ),
+                    5.0,
+                )
+            assert manager._supervisors["bot1"].handled == handled + 1
+        finally:
+            gate.set()
+        await asyncio.wait_for(assign, 5.0)
+
+        assert assign.exception() is None
+        assert bot.status == BotStatus.STOPPED
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
+        assert bot.strategy is None
+        assert started == []
+        assert manager._stop_reason_of("bot1") is Reason.COMMAND
+        assert bot._bound_strategy_id == b
+        assert await _db_strategy_ids(db) == (b, b)
 
 
 _PATHS = ["change", "assign_stopped", "assign_running", "update"]
