@@ -28,6 +28,7 @@ from ante.bot import BotConfig, BotManager, BotStatus
 from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotError, BotNotFoundError, BotStateConflict
 from ante.bot.lifecycle import Desired, IntentReason, Reason, Stage
+from ante.broker.exceptions import APIError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import Database, clock
@@ -38,6 +39,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderCancelEvent,
 )
+from ante.gateway import APIGateway
 from ante.gateway.stop_order import StopOrderManager
 from ante.member.models import Member
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
@@ -47,7 +49,9 @@ from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
 from tests.unit import test_bot_manager_supervised as managed
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
+from tests.unit.test_account_suspend_all_blocks_first import _buy, _rule_engine
 from tests.unit.test_bot_desired_save import HeldDb
+from tests.unit.test_bot_supervised_account import spy_cleanups
 
 ACCT = managed.ACCT
 BOT = managed.BOT
@@ -884,3 +888,163 @@ async def test_m16_a_bot_removed_by_the_old_offline_delete_stays_gone(
     assert after.manager.get_bot(BOT) is None
     assert after.manager.list_bots() == []
     assert await boots.bots_status() == "deleted"
+
+
+# ── #3720: 정지된 계좌의 주문 정리를 기동이 한 번 띄운다 ──
+
+SWEEP_TITLE = "계좌 정지 — 주문 정리 결과"
+
+
+async def _suspended_with_an_order(boots: Boots) -> Server:
+    """정지된 계좌의 봇 하나. 그 정지의 정리가 끝난 뒤 열린 주문 ``ord-1`` 이 남는다."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
+    await until(lambda: server.sup().state.account_suspended)
+    await until(
+        lambda: (
+            server.manager._settling == set()
+            and server.manager._suspension_cleanups == {}
+        )
+    )
+    await server.seed("ord-1")
+    return server
+
+
+def _spied(found: list[list[tuple[str, list[Any]]]]) -> Callable[[Server], None]:
+    """기동 앞에 새 서버의 계좌 정리를 띄우는 호출을 적게 한다(``found`` 에 목록)."""
+
+    def spy(server: Server) -> None:
+        found.append(spy_cleanups(server.manager))
+
+    return spy
+
+
+def _held_expiry(server: Server, gate: asyncio.Event, entered: list[str]) -> None:
+    """새 서버의 스탑 만료를 ``gate`` 가 열릴 때까지 붙든다(들어온 봇을 적는다)."""
+    real = server.stops.expire_for_bot
+
+    async def held(bot_id: str, reason: str) -> list[Any]:
+        entered.append(bot_id)
+        await gate.wait()
+        return await real(bot_id, reason)
+
+    server.stops.expire_for_bot = held  # type: ignore[method-assign]
+
+
+async def test_a_new_buy_is_refused_on_a_suspended_account_before_the_boot_sweep(
+    boots: Boots,
+) -> None:
+    """손실 통제의 불변식: 정지된 계좌로 다시 뜬 서버에서 정리가 돌기 전에도 그 계좌의
+    새 매수가 규칙 엔진과 게이트웨이에서 ``account_suspended`` 로 거부된다."""
+    await _suspended_with_an_order(boots)
+
+    def held(server: Server) -> None:
+        server.cancel_gate = asyncio.Event()
+
+    after = await boots.restart(before_boot=held)
+
+    engine, rejected, validated = await _rule_engine(after.accounts, ACCT)
+    await engine._on_order_request(_buy(ACCT))
+    assert [e.reason for e in rejected] == ["account_suspended"]
+    assert validated == []
+    gateway = APIGateway(account_service=after.accounts, eventbus=EventBus())
+    with pytest.raises(APIError) as refused:
+        await gateway._readiness_gate(ACCT, side="buy")
+    assert refused.value.error_code == "account_suspended"
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "open"
+
+
+async def test_a_sweep_cut_by_shutdown_is_run_again_by_the_boot(
+    boots: Boots,
+) -> None:
+    """표 1행: 정지된 계좌의 정리가 증권사의 취소를 기다리는 중에 서버가 내려가면 다시
+    뜬 서버가 그 계좌의 열린 주문을 취소하고 결과 알림을 한 건 낸다."""
+    server = await _running(boots)
+    await server.seed("ord-1")
+    server.cancel_gate = asyncio.Event()
+    await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
+    await until(lambda: server.cancel_seen == ["ord-1"])
+
+    after = await boots.restart()
+    await until(lambda: len(after.notes(SWEEP_TITLE)) == 1)
+
+    assert after.cancel_seen == ["ord-1"]
+    record = await after.tracker.get("ord-1")
+    assert record is not None and record.status == "cancelled"
+
+
+async def test_m6_the_boot_sweep_of_a_suspended_account_without_orders_is_silent(
+    boots: Boots,
+) -> None:
+    """표 1행: 열린 주문이 없는 정지 계좌로 다시 뜨면 정리는 한 번 돌고 알림이 없다."""
+    server = await _running(boots)
+    await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
+    await until(lambda: _shown(server) == ("stopped", "account_suspended"))
+    found: list[list[tuple[str, list[Any]]]] = []
+
+    after = await boots.restart(before_boot=_spied(found))
+    [calls] = found
+    await until(lambda: calls != [] and after.manager._suspension_cleanups == {})
+
+    assert calls == [(ACCT, [])]
+    assert after.notes(SWEEP_TITLE) == []
+
+
+async def test_the_boot_sweep_runs_once_after_the_bots_settle_without_waiting(
+    boots: Boots,
+) -> None:
+    """손실 통제의 불변식: 기동은 봇의 가라앉기도 증권사의 취소도 기다리지 않고, 정리는
+    그 계좌의 봇이 가라앉은 뒤 한 번 돈다."""
+    await _suspended_with_an_order(boots)
+    gate = asyncio.Event()
+    entered: list[str] = []
+    found: list[list[tuple[str, list[Any]]]] = []
+
+    def held(server: Server) -> None:
+        server.cancel_gate = asyncio.Event()
+        _held_expiry(server, gate, entered)
+        _spied(found)(server)
+
+    after = await boots.restart(before_boot=held)
+    [calls] = found
+    try:
+        await until(lambda: entered == [BOT])
+        assert after.sup().blocking
+        assert len(after.manager._settling) == 1
+        assert calls == []
+        gate.set()
+        await until(lambda: after.cancel_seen == ["ord-1"])
+        assert calls == [(ACCT, [])]
+        assert after.manager._left_stops == {}
+    finally:
+        gate.set()
+        assert after.cancel_gate is not None
+        after.cancel_gate.set()
+    await until(lambda: after.manager._suspension_cleanups == {})
+    assert calls == [(ACCT, [])]
+    assert len(after.notes(SWEEP_TITLE)) == 1
+
+
+async def test_shutdown_cancels_a_boot_sweep_waiting_for_the_broker(
+    boots: Boots,
+) -> None:
+    """서버 종료는 증권사의 취소를 기다리는 기동의 정리를 취소하고 기다린다."""
+    await _suspended_with_an_order(boots)
+
+    def held(server: Server) -> None:
+        server.cancel_gate = asyncio.Event()
+
+    after = await boots.restart(before_boot=held)
+    await until(lambda: after.cancel_seen == ["ord-1"])
+    cleanup = after.manager._suspension_cleanups[ACCT]
+    try:
+        await stop_all_waiting(after.manager, after.clock)
+    finally:
+        await after._finish()
+
+    assert cleanup.cancelled()
+    assert after.manager._settling == set()
+    assert after.manager._suspension_cleanups == {}
+    assert after.notes(SWEEP_TITLE) == []

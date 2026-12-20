@@ -489,7 +489,7 @@ async def test_stuck_edit_times_out_and_the_account_sweep_proceeds(
     await until(lambda: rig.manager._executors[OTHER].orphans == frozenset())
 
 
-async def test_restore_on_a_suspended_account_flags_without_sweeping(
+async def test_restore_on_a_suspended_account_flags_and_sweeps_once(
     arig: AccountRig, tmp_path: Path
 ) -> None:
     source = tmp_path / "probe.py"
@@ -532,9 +532,10 @@ async def test_restore_on_a_suspended_account_flags_without_sweeping(
     await until(lambda: supervisor.state.account_suspended)
     await until(lambda: not supervisor.blocking)
     await asyncio.wait_for(supervisor.join(), 5)
-    assert calls == []
-    assert restored._settling == set()
-    assert arig.cancel_seen == []
+    await until(lambda: restored._settling == set())
+    await until(lambda: restored._suspension_cleanups == {})
+    assert calls == [(ACCT, [])]
+    assert arig.cancel_seen == ["ord-1"]
     assert supervisor.state.stage is Stage.IDLE
     await asyncio.wait_for(restored.stop_all(), 5)
 
@@ -966,3 +967,121 @@ async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
     assert rig.cancel_seen == []
     assert rig.notes(SWEEP_TITLE) == []
     assert rig.notes(FAILURE_TITLE) == []
+
+
+# ── #3720: 버려진 정리 단계의 늦은 스탑 만료, 정리의 기한 ──
+
+LATE_STOP_LOG = (
+    f"버린 정리 단계의 늦은 스탑 만료 1건 — 계좌의 정리에 넘기지 않는다: {BOT}"
+)
+
+
+class HeldExpiry:
+    """무장한 뒤의 스탑 만료는 만료한 뒤 ``gate`` 가 열릴 때까지 돌려주지 않는다."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.gate = asyncio.Event()
+        self.armed = False
+        self.calls = 0
+        self.entered = 0
+        real = rig.stops.expire_for_bot
+
+        async def held(bot_id: str, reason: str) -> list[StopOrder]:
+            expired = await real(bot_id, reason)
+            self.calls += 1
+            if self.armed:
+                self.entered += 1
+                await self.gate.wait()
+            return expired
+
+        rig.stops.expire_for_bot = held  # type: ignore[method-assign]
+
+
+@pytest.mark.deadline_fact("step", "계좌 정지의 스탑 만료 단계를 기한으로 버린다")
+@pytest.mark.parametrize("late", ["before_resume", "after_resume", "next_sweep"])
+async def test_late_stop_expiry_of_an_abandoned_step_stays_out_of_the_next_sweep(
+    rig: Rig, caplog: pytest.LogCaptureFixture, late: str
+) -> None:
+    """표 3행: 계좌 정지의 정리 단계가 기한에 버려진 뒤 늦게 낸 스탑 만료는 재개 앞,
+    재개 뒤, 다음 정지의 정리가 기다리는 동안의 어디에 닿아도 다음 정지의 결과 알림에
+    들지 않고 경고 로그만 남긴다.
+
+    ``next_sweep`` 의 차례: 첫 정리가 끝난 뒤에도 그 단계의 만료를 붙든 채 재개하고
+    다시 정지한다. 새 정지의 스탑 만료도 같은 관문에 붙들려 그 정리가 기다리는 동안
+    관문을 놓는다 — 늦은 만료가 새 정리의 모음에 닿는 자리다.
+    """
+    caplog.set_level(logging.WARNING, logger="ante.bot")
+    held = HeldExpiry(rig)
+    manager = rig.manager
+
+    def landed() -> bool:
+        return bool(manager._left_stops.get(ACCT)) or LATE_STOP_LOG in caplog.messages
+
+    try:
+        await make_bot(rig, Swallow)
+        await rig.start()
+        await rig.seed("ord-1")
+        await _publish(rig, _suspended())
+        await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and held.calls == 1)
+        await rig.register_stop()
+        held.armed = True
+        rig.clock.fire(RUN_TIMEOUT)
+        await until(
+            lambda: held.entered == 1 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
+        )
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        await until(
+            lambda: (
+                len(rig.notes(SWEEP_TITLE)) == 1
+                and manager._settling == set()
+                and manager._suspension_cleanups == {}
+            )
+        )
+        if late == "before_resume":
+            held.gate.set()
+            await until(landed)
+        await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
+        await until(lambda: not rig.sup().state.account_suspended)
+        if late == "after_resume":
+            held.gate.set()
+            await until(landed)
+        await rig.seed("ord-2")
+        await _publish(rig, _suspended())
+        if late == "next_sweep":
+            await until(lambda: held.entered == 2 and len(manager._settling) == 1)
+            held.gate.set()
+            await until(landed)
+        await until(
+            lambda: (
+                len(rig.notes(SWEEP_TITLE)) == 2
+                and manager._settling == set()
+                and manager._suspension_cleanups == {}
+            )
+        )
+    finally:
+        held.gate.set()
+    first, second = rig.notes(SWEEP_TITLE)
+    assert "스탑 주문 만료: 0건" in first.message
+    assert "스탑 주문 만료: 0건" in second.message
+    assert rig.cancel_seen == ["ord-1", "ord-2"]
+    assert LATE_STOP_LOG in caplog.messages
+
+
+async def test_the_account_sweep_has_no_deadline_and_reports_after_the_broker(
+    rig: Rig,
+) -> None:
+    """표 2행: 계좌의 정리는 기한이 없다 — 증권사의 취소를 기다리는 동안 가짜 시계에
+    잠든 것이 없고 결과 알림도 없으며, 증권사가 답하면 한 건 낸다."""
+    await make_bot(rig)
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    await _publish(rig, _suspended())
+    await until(lambda: rig.cancel_seen == ["ord-1"])
+    cleanup = rig.manager._suspension_cleanups[ACCT]
+    rig.clock.wake_including_deadlines()
+    assert rig.clock.describe() == []
+    assert not cleanup.done()
+    assert rig.notes(SWEEP_TITLE) == []
+    rig.cancel_gate.set()
+    await until(lambda: cleanup.done())
+    assert len(rig.notes(SWEEP_TITLE)) == 1
