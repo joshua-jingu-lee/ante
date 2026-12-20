@@ -177,6 +177,7 @@ async def _close_rig(made: StoreRig) -> None:
     for strategy in Swallow.made:
         strategy.release.set()
     if hasattr(made, "sup"):
+        await until(lambda: all(task.done() for task in made.executor._orphans))
         await made.sup.close()
         closing = asyncio.ensure_future(made.executor.close(0.0))
         await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)
