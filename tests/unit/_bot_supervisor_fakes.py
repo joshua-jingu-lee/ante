@@ -228,10 +228,11 @@ async def shut(rig: Rig) -> None:
 
 
 class Sleep(enum.Enum):
-    """관리자에 주입한 잠의 셋: 종료의 상한, 단계의 기한, 그 밖(리셋, 재시작)."""
+    """관리자에 주입한 잠: 종료의 상한, 단계와 저장의 기한, 그 밖(리셋, 재시작)."""
 
     CAP = "cap"
     STEP = "step"
+    SAVE = "save"
     OTHER = "other"
 
 
@@ -248,6 +249,7 @@ _WAITERS = {
     BotEffects._expire_now.__qualname__: Sleep.STEP,
     BotEffects._clean_once.__qualname__: Sleep.STEP,
     BotEffects._bounded.__qualname__: Sleep.STEP,
+    BotEffects._save_desired.__qualname__: Sleep.SAVE,
 }
 _TIMERS = {
     TimerKind.DEADLINE: Sleep.STEP,
@@ -261,7 +263,8 @@ def classify(frame: FrameType) -> Sleep:
 
     기대는 ``src/`` 의 이름: ``BotManager._stop_all_supervised`` (상한),
     ``BotEffects._wait`` 와 그것을 부른 ``close`` (상한), ``_expire_now``,
-    ``_clean_once``, ``_bounded`` (단계의 기한), ``BotSupervisor._edit`` (단계의 기한),
+    ``_clean_once``, ``_bounded`` (단계의 기한), ``_save_desired`` (저장의 기한),
+    ``BotSupervisor._edit`` (단계의 기한),
     ``BotSupervisor._fire`` 와 그 지역 변수 ``item`` 의 ``timer`` (``DEADLINE`` 은
     단계의 기한, ``RESET`` 과 ``RESTART`` 는 그 밖). 이름은 함수의 ``__qualname__`` 에서
     끌어와 이름이 바뀌면 가져오기에서 실패한다. 그 밖의 자리, 그 밖의 호출자, 그 밖의
