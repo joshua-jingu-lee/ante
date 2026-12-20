@@ -80,6 +80,7 @@ src/ante/
 │   ├── cold_path.py
 │   ├── config.py                     # BotConfig — 봇 설정 (exchange, 자금 한도 등)
 │   ├── context_factory.py            # BotContextFactory — 봇 실행 컨텍스트 생성
+│   ├── desired_store.py
 │   ├── exceptions.py
 │   ├── executor.py
 │   ├── info.py
