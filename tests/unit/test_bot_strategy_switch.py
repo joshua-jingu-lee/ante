@@ -15,6 +15,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -38,6 +39,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderRequestEvent,
 )
+from ante.notification.telegram_receiver import TelegramCommandReceiver
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -1147,6 +1149,53 @@ class TestAssignRacingStop:
         assert manager._stop_reason_of("bot1") is Reason.COMMAND
         assert bot._bound_strategy_id == b
         assert await _db_strategy_ids(db) == (b, b)
+
+    async def test_telegram_stop_between_the_edit_and_the_restart_wins(
+        self,
+        manager,
+        held,
+        ctx,
+        db,
+        orders,
+        eventbus,
+        strategies,
+        account_service,
+        monkeypatch,
+    ):
+        """계좌 조회를 기다리는 동안의 텔레그램의 정지는 회신이 그대로이고 이긴다."""
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        generation = bot._run.number
+        telegram = TelegramCommandReceiver(
+            MagicMock(), allowed_user_ids=[1], bot_manager=manager
+        )
+        name = bot.config.name or "bot1"
+        already = f"ℹ️ *봇 중지*\n\n봇: {name} (bot1)\n상태: 이미 중지됨"
+        entered, gate = _hold_restart_lookup(
+            manager, account_service, monkeypatch, held
+        )
+        assign = asyncio.create_task(manager.assign_strategy("bot1", b))
+        supervisor = manager._supervisors["bot1"]
+        try:
+            await _until(entered.is_set, "다시 시작 앞의 계좌 조회")
+            assert bot.status == BotStatus.STOPPED
+            started = _started_events(eventbus)
+            handled = supervisor.handled
+            reply = await telegram._execute("stop", ["bot1"], 1, None)
+            assert reply == already
+            assert telegram._pending_confirm == {}
+            await _until(lambda: supervisor.handled == handled + 1, "텔레그램의 정지")
+        finally:
+            gate.set()
+        await asyncio.wait_for(assign, 5.0)
+
+        assert assign.exception() is None
+        assert bot.status == BotStatus.STOPPED
+        assert bot._run.number == generation
+        assert bot._run.task is None or bot._run.task.done()
+        assert bot.strategy is None
+        assert started == []
+        assert bot._bound_strategy_id == b
 
     async def test_stop_during_the_edit_skips_the_account_lookup(
         self, manager, held, ctx, db, orders, strategies, account_service, monkeypatch

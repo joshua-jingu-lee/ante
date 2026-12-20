@@ -38,7 +38,9 @@ enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, `
 문자열 안의 이름도 세지 않는다. 손 꼴의 검사는 두 문장에 걸친 꼴(``bot =
 self._bots.get(...)`` 뒤의 ``bot is None`` — ``_get_bot``, ``is_bot_deleting``,
 ``_sweep_skips``)과 도우미의 호출로 다시 보는 것을 세지 않는다. 감독자 밖의 읽기는
-받는 쪽의 글에 ``sup`` 이 든 속성만 센다.
+받는 쪽의 글에 ``sup`` 이 든 속성만 센다(타입이 아니라 이름으로 본다). 의도를 만드는
+자리의 검사는 이름 ``Intent`` 의 호출만 세고 ``lifecycle.Intent(...)`` 같은 속성의 꼴은
+세지 않는다.
 """
 
 from __future__ import annotations
