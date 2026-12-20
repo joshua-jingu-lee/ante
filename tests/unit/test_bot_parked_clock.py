@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +22,7 @@ from tests.unit._bot_supervisor_fakes import (
     Sleep,
     UnplacedSleepError,
     classify,
+    wait_closing,
 )
 
 
@@ -72,3 +74,29 @@ async def test_the_clock_refuses_and_keeps_a_sleep_it_cannot_place() -> None:
         clock.sleep(1.0)
     assert len(clock.unknown) == 1
     assert clock.sleepers == []
+
+
+async def test_wait_closing_gives_up_a_cancelled_close_that_does_not_end() -> None:
+    """취소를 삼키는 닫기도 기한 안에 거두기를 그만두고, 원래의 실패를 사슬에 둔다."""
+    release = asyncio.Event()
+
+    async def swallows_the_cancel() -> None:
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                continue
+
+    closing = asyncio.ensure_future(swallows_the_cancel())
+    waiting = asyncio.ensure_future(wait_closing(closing, ParkedClock(), 0.05))
+    try:
+        done, _ = await asyncio.wait({waiting}, timeout=2.0)
+        assert waiting in done, "취소한 닫기를 거두는 기다림에 기한이 없다"
+        error = waiting.exception()
+        assert isinstance(error, AssertionError)
+        assert "거두지 못했다" in str(error)
+        assert isinstance(error.__cause__, AssertionError)
+        assert "닫기가 끝나지 않았다" in str(error.__cause__)
+    finally:
+        release.set()
+        await asyncio.wait({waiting, closing}, timeout=2.0)

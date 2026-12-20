@@ -476,6 +476,9 @@ async def test_manager_budget_update_of_a_deleting_bot_never_reaches_treasury(
     assert rig.treasury.unallocated == pytest.approx(BALANCE)
 
 
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_stalled_delete_refuses_ipc_allocate_and_deallocate(
     rig: BudgetRig,
 ) -> None:
@@ -553,6 +556,9 @@ async def test_budget_change_of_a_deleting_bot_is_refused_before_any_early_end(
 
 
 @pytest.mark.parametrize("how", CHANGES)
+@pytest.mark.deadline_fact(
+    "step", "멈춘 삭제의 단계가 기한을 넘겨 버려지는 것을 시험한다"
+)
 async def test_budget_change_of_a_stalled_delete_is_refused_before_any_early_end(
     rig: BudgetRig, how: str
 ) -> None:

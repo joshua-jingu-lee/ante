@@ -157,11 +157,11 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     db = Database(str(tmp_path / "manager.db"))
     await db.connect()
     made = Rig(db, tmp_path)
-    await made.setup()
-    yield made
-    await made.shut()
-    await made.stops.stop()
-    await asyncio.wait_for(db.close(), 5.0)
+    try:
+        await made.setup()
+        yield made
+    finally:
+        await made.close()
 
 
 def _config(**values: Any) -> BotConfig:
