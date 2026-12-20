@@ -1148,6 +1148,44 @@ class TestAssignRacingStop:
         assert bot._bound_strategy_id == b
         assert await _db_strategy_ids(db) == (b, b)
 
+    async def test_stop_during_the_edit_skips_the_account_lookup(
+        self, manager, held, ctx, db, orders, strategies, account_service, monkeypatch
+    ):
+        """편집 중에 줄 선 정지가 처리됐으면 계좌가 정지로 읽혀도 배정은 성공한다."""
+        a, b = strategies
+        bot = await _running_on_a(manager, ctx, db, orders, a)
+        entered, gate = asyncio.Event(), asyncio.Event()
+        held.append(gate)
+        original_save = manager._save_bot_config
+
+        async def _held_save(config):
+            entered.set()
+            await gate.wait()
+            await original_save(config)
+
+        monkeypatch.setattr(manager, "_save_bot_config", _held_save)
+        assign = asyncio.create_task(manager.assign_strategy("bot1", b))
+        try:
+            await _until(entered.is_set, "편집의 저장")
+            stopping = asyncio.create_task(manager.stop_bot("bot1"))
+            supervisor = manager._supervisors["bot1"]
+            await _until(lambda: supervisor._queue.qsize() == 1, "줄 선 정지")
+            suspended = await account_service.get("acc-test")
+            suspended.status = AccountStatus.SUSPENDED
+
+            async def _suspended(account_id):
+                return suspended
+
+            monkeypatch.setattr(account_service, "get", _suspended)
+        finally:
+            gate.set()
+        await asyncio.wait_for(assign, 5.0)
+        await asyncio.wait_for(stopping, 5.0)
+
+        assert assign.exception() is None
+        assert bot.status == BotStatus.STOPPED
+        assert bot._bound_strategy_id == b
+
 
 _PATHS = ["change", "assign_stopped", "assign_running", "update"]
 
