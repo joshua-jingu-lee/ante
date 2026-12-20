@@ -252,8 +252,10 @@ class Server:
         for strategy in managed.Swallow.made:
             strategy.release.set()
 
-    async def cut(self, closing: asyncio.Future[Any] | None = None) -> None:
-        """종료의 상한이 남은 정리를 끊게 닫는다(그 사실을 시험하는 칸만 쓴다)."""
+    async def cut(
+        self, fire: Callable[[], None], closing: asyncio.Future[Any] | None = None
+    ) -> None:
+        """상한이 남은 정리를 끊게 닫는다. ``fire`` 는 칸이 준 상한의 깨움이다."""
         if closing is None:
             closing = asyncio.ensure_future(self.manager.stop_all())
 
@@ -261,7 +263,7 @@ class Server:
             while not closing.done():
                 self.clock.wake_others()
                 if any(kind == "cap" for _, kind in self.clock.describe()):
-                    self.clock.fire_cap()
+                    fire()
                 await asyncio.sleep(0)
 
         try:
@@ -358,12 +360,16 @@ class Boots:
         return server
 
     async def restart(
-        self, *, cut: bool = False, before_boot: Callable[[Server], Any] | None = None
+        self,
+        *,
+        cut: Callable[[], None] | None = None,
+        before_boot: Callable[[Server], Any] | None = None,
     ) -> Server:
-        """지금의 서버를 닫고(``cut`` 이면 상한이 끊게) 새 서버를 세워 기동한다."""
+        """지금의 서버를 닫고(``cut`` 이 있으면 그것으로 상한을 깨워 끊게) 새 서버를
+        세워 기동한다."""
         managed.Calls.starts = managed.Calls.stops = managed.Calls.steps = 0
-        if cut:
-            await self.now.cut()
+        if cut is not None:
+            await self.now.cut(cut)
         else:
             await self.now.close()
         return await self.boot(before_boot=before_boot)
@@ -561,7 +567,7 @@ async def test_m7_a_stop_cut_by_shutdown_keeps_its_reason_and_is_not_resumed(
     server.pending.append(asyncio.ensure_future(server.manager.stop_bot(BOT)))
     await until(lambda: server.cancel_seen == ["ord-1"])
 
-    after = await boots.restart(cut=True)
+    after = await boots.restart(cut=lambda: boots.now.clock.fire_cap())
     await after.settled()
 
     assert _shown(after) == ("stopped", "command")
@@ -580,7 +586,9 @@ async def test_m8_boot_goes_on_with_a_delete_cut_by_shutdown(boots: Boots) -> No
     def held(server: Server) -> None:
         server.cancel_gate = gate
 
-    after = await boots.restart(cut=True, before_boot=held)
+    after = await boots.restart(
+        cut=lambda: boots.now.clock.fire_cap(), before_boot=held
+    )
     await until(lambda: after.cancel_seen == ["ord-1"])
 
     assert _shown(after) == ("stopped", None)
@@ -606,7 +614,7 @@ async def test_m8b_boot_without_the_broker_ends_the_delete_and_leaves_the_order(
     """증권사에 연결되지 않은 기동: 취소의 실패가 「봇 정리 미완」으로 나가고 삭제는
     끝나며, 그 주문은 추적기에서 열린 채 남는다."""
     await _delete_cut_by_shutdown(boots)
-    await boots.now.cut()
+    await boots.now.cut(lambda: boots.now.clock.fire_cap())
 
     after = await boots.boot(broker_down=True)
     await until(lambda: after.manager.get_bot(BOT) is None)
@@ -670,7 +678,7 @@ async def test_m13_boot_goes_on_with_a_delete_whose_strategy_cannot_load(
     for path in boots.strategies.values():
         path.unlink()
 
-    after = await boots.restart(cut=True)
+    after = await boots.restart(cut=lambda: boots.now.clock.fire_cap())
     await until(lambda: after.manager.get_bot(BOT) is None)
 
     assert after.factory.created == [BOT]
@@ -733,7 +741,7 @@ async def test_m15_a_stop_save_cut_by_shutdown_shows_server_restart(
     event = BotStopEvent(account_id=ACCT, bot_id=BOT, reason="rule")
     server.pending.append(asyncio.ensure_future(server.bus.publish(event)))
     await until(lambda: held.entered == 2)
-    await server.cut(closing)
+    await server.cut(lambda: server.clock.fire_cap(), closing)
 
     after = await boots.boot()
     await after.settled()
@@ -800,7 +808,7 @@ async def test_m14_offline_list_and_info_read_the_saved_values(boots: Boots) -> 
     server.cancel_gate = asyncio.Event()
     server.pending.append(asyncio.ensure_future(server.manager.delete_bot("deleting")))
     await until(lambda: server.cancel_seen == ["ord-1"])
-    await server.cut()
+    await server.cut(lambda: server.clock.fire_cap())
 
     listed = await asyncio.to_thread(_cli, boots.path, ["bot", "list"])
     assert listed.exit_code == 0, listed.output
@@ -843,7 +851,7 @@ async def test_a_start_whose_save_is_cut_by_shutdown(boots: Boots) -> None:
     server.pending.append(starting)
     await until(lambda: held.entered == 1)
     assert len(server.started()) == 1
-    await server.cut()
+    await server.cut(lambda: server.clock.fire_cap())
 
     assert isinstance(starting.exception(), BotError)
     assert "종료 중" in str(starting.exception())
