@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 import click
 
 from ante.account.scoping import is_invalid_account_id
-from ante.bot.desired_store import joined_row, shown
+from ante.bot.desired_store import JOINED_FROM_BOTS, joined_row, shown
 from ante.cli._validators import (
     reject_invalid_account_id,
     validate_positive_finite_amount,
@@ -46,13 +46,9 @@ _SIGNAL_KEY_UNKNOWN_OUTCOME = (
 )
 BOT_STOP_TIMEOUT_SECONDS = 240.0
 BOT_REMOVE_TIMEOUT_SECONDS = 360.0
-_SAVED_COLUMNS = (
-    "d.desired AS desired, d.reason AS desired_reason, d.ran AS desired_ran"
-    " FROM bots b LEFT JOIN bot_desired d ON d.bot_id = b.bot_id"
-)
 _LIST_SQL = (
     "SELECT b.bot_id, b.name, b.strategy_id, b.account_id, b.status, b.created_at, "
-    + _SAVED_COLUMNS
+    + JOINED_FROM_BOTS
     + " WHERE b.status != 'deleted'"
 )
 
@@ -192,7 +188,7 @@ def bot_info(ctx: click.Context, bot_id: str) -> CommandResult:
     async def _run_info_fallback() -> dict[str, Any] | None:
         async with _create_services(ctx=ctx) as (db, _, _, _):
             row = await db.fetch_one(
-                "SELECT b.*, " + _SAVED_COLUMNS + " WHERE b.bot_id = ?"
+                "SELECT b.*, " + JOINED_FROM_BOTS + " WHERE b.bot_id = ?"
                 " AND b.status != 'deleted'",
                 (bot_id,),
             )

@@ -33,6 +33,12 @@ ON CONFLICT(bot_id) DO UPDATE SET
     updated_at = excluded.updated_at
 """
 
+JOINED_FROM_BOTS = (
+    "d.desired AS desired, d.reason AS desired_reason, d.ran AS desired_ran"
+    " FROM bots b LEFT JOIN bot_desired d ON d.bot_id = b.bot_id"
+)
+"``bots b`` 에 바라는 상태의 열 셋을 잇는 조회의 뒤쪽(``joined_row`` 가 읽는다)."
+
 _LOAD = (
     "SELECT bot_id, desired, reason, ran, updated_at FROM bot_desired WHERE bot_id = ?"
 )
