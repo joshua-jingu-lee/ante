@@ -467,6 +467,13 @@ class BotEffects:
         self._stops.extend(expired)
         leave = self._ports.leave_orders
         if expired and reason is Reason.ACCOUNT_SUSPENDED and leave is not None:
+            if asyncio.current_task() in self._orphans:
+                logger.warning(
+                    "버린 단계의 늦은 스탑 만료 %d건 — 계좌에 넘기지 않는다: %s",
+                    len(expired),
+                    self._bot.bot_id,
+                )
+                return
             leave(self._bot.config.account_id, list(expired))
 
     async def _cancel_orders(self, wait: bool, run: int) -> Tally:

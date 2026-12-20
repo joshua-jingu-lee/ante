@@ -141,6 +141,10 @@ class _Accounts:
             raise AccountNotFoundError(f"계좌 없음: {account_id}")
         return self.accounts[account_id]
 
+    async def list(self, status: AccountStatus | None = None) -> list[Any]:
+        found = self.accounts.values()
+        return [a for a in found if status is None or a.status == status]
+
 
 @pytest.fixture
 async def db(tmp_path):
