@@ -20,6 +20,7 @@ from ante.bot.config import (
     validate_new_bot_id,
     validate_runtime_controls,
 )
+from ante.bot.desired_store import DESIRED_SCHEMA, DesiredStore, saved_of
 from ante.bot.exceptions import (
     BotAlreadyExistsError,
     BotError,
@@ -70,6 +71,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderCancelEvent,
 )
+from ante.strategy.base import Strategy
 from ante.strategy.exceptions import StrategyError, StrategyNotAdoptedError
 from ante.strategy.registry import StrategyRegistry, StrategyStatus
 
@@ -83,7 +85,6 @@ if TYPE_CHECKING:
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
     from ante.gateway.stop_order import StopOrder, StopOrderManager
-    from ante.strategy.base import Strategy
     from ante.strategy.context import StrategyContext
     from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
@@ -164,6 +165,17 @@ def _bot_config_from_row(row: Any, config_data: dict[str, Any]) -> BotConfig:
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 
 _RESTORE_SKIP_ERRORS = (ValueError, AccountError, StrategyError, OSError)
+
+
+class _NoStrategy(Strategy):
+    """삭제가 저장된 채 복원된 봇의 전략의 자리: 만들면 실패한다."""
+
+    def __init__(self, ctx: Any) -> None:
+        raise BotError("삭제가 저장된 봇에는 전략이 없습니다")
+
+    async def on_step(self, context: dict[str, Any]) -> list[Any]:
+        """부르지 않는다."""
+        raise BotError("삭제가 저장된 봇에는 전략이 없습니다")
 
 
 async def _cooldown_sleep(seconds: float) -> None:
@@ -295,6 +307,7 @@ class BotManager:
         self._closes: dict[BotSupervisor | BotEffects, asyncio.Task[Any]] = {}
         self._settling: set[asyncio.Task[None]] = set()
         self._left_stops: dict[str, list[StopOrder]] = {}
+        self._desired = DesiredStore(db)
 
     def set_stop_order_manager(self, manager: StopOrderManager) -> None:
         """봇 정지 때 스탑 주문을 만료시킬 ``StopOrderManager`` 를 주입한다."""
@@ -312,6 +325,7 @@ class BotManager:
     async def initialize(self) -> None:
         """스키마 생성 + EventBus 구독 + 잔존 스냅샷 정리."""
         await self._db.execute_script(BOT_SCHEMA)
+        await self._db.execute_script(DESIRED_SCHEMA)
         self._subscribe_events()
         if self._snapshot:
             cleaned = self._snapshot.cleanup_all()
@@ -320,11 +334,11 @@ class BotManager:
         logger.info("BotManager 초기화 완료")
 
     async def restore_bots(self) -> int:
-        """서버 부팅 때 삭제되지 않은 봇을 시작 전 상태(``created``)로 복원한다.
+        """서버 부팅 때 삭제되지 않은 봇을 행마다 저장된 바라는 상태로 복원한다.
 
-        전략은 ``create_bot`` 과 같은 길로 준비한다. 한 행의 준비가 실패하면
-        그 행만 경고 뒤 건너뛰고, 그 밖의 예외는 올린다. 봇을 시작하지 않고
-        룰·시그널 키·예산·``bots`` 행을 건드리지 않는다. 반환값은 복원 수.
+        전략은 ``create_bot`` 과 같은 길로 준비한다(삭제가 저장된 행은 준비하지 않고
+        삭제를 이어 간다). 한 행의 준비가 실패하면 그 행만 경고 뒤 건너뛰고, 그 밖의
+        예외는 올린다. 봇을 시작하지 않는다. 반환값은 복원 수.
         """
         factory = self._context_factory
         if factory is None:
@@ -354,7 +368,7 @@ class BotManager:
         return restored
 
     async def _restore_bot(self, row: Any, factory: StrategyContextFactory) -> None:
-        """``bots`` 행 하나를 ``created`` 봇으로 등록한다(실패하면 흔적 없음)."""
+        """``bots`` 행 하나를 저장된 바라는 상태로 등록한다(실패하면 흔적 없음)."""
         config_data = json.loads(row["config_json"] or "{}")
         if not isinstance(config_data, dict):
             raise ValueError(f"config_json is not an object: {config_data!r}")
@@ -367,20 +381,28 @@ class BotManager:
             account = await self._account_service.get(config.account_id)
             if account.status == AccountStatus.DELETED:
                 raise AccountDeletedError(f"삭제된 계좌: {config.account_id}")
+        saved = saved_of(await self._desired.load(config.bot_id))
         try:
-            strategy_cls = await self._prepare_strategy(
-                config.bot_id,
-                account_id=config.account_id,
-                strategy_id=config.strategy_id,
-                restoring=True,
-            )
+            strategy_cls: type[Strategy] = _NoStrategy
+            if saved.desired is not Desired.DELETE:
+                strategy_cls = await self._prepare_strategy(
+                    config.bot_id,
+                    account_id=config.account_id,
+                    strategy_id=config.strategy_id,
+                    restoring=True,
+                )
             ctx = factory.create(config)
         except _RESTORE_SKIP_ERRORS:
             if self._snapshot is not None:
                 self._snapshot.cleanup(config.bot_id)
             raise
-        self._register_new_bot(config, strategy_cls, ctx, account)
-        logger.info("봇 복원: %s (전략: %s)", config.bot_id, config.strategy_id)
+        self._register_new_bot(config, strategy_cls, ctx, account, saved)
+        logger.info(
+            "봇 복원: %s (전략: %s, 바라는 상태: %s)",
+            config.bot_id,
+            config.strategy_id,
+            saved.desired.value,
+        )
 
     def _register_new_bot(
         self,
@@ -388,9 +410,12 @@ class BotManager:
         strategy_cls: type[Strategy],
         ctx: StrategyContext,
         account: Any,
+        saved: Saved | None = None,
     ) -> Bot:
-        """시작 전 ``Bot`` 을 만들어 이벤트 구독과 봇 목록에 등록한다."""
-        return self._register_supervised(config, strategy_cls, ctx, account)
+        """``Bot`` 을 만들어 이벤트 구독과 봇 목록에 등록한다(저장이 없으면 생성됨)."""
+        return self._register_supervised(
+            config, strategy_cls, ctx, account, saved or saved_of(None)
+        )
 
     def _subscribe_events(self) -> None:
         """시스템 이벤트 구독."""
@@ -1302,6 +1327,7 @@ class BotManager:
         strategy_cls: type[Strategy],
         ctx: StrategyContext,
         account: Any,
+        saved: Saved,
     ) -> Bot:
         """새 길의 등록: 봇과 실행기와 감독자를 만들어 잇고 감독자를 띄운다."""
         bot_id = config.bot_id
@@ -1323,7 +1349,7 @@ class BotManager:
         executor = BotEffects(bot, self._ports(bot), sleep=self._sleep)
         supervisor = BotSupervisor(
             bot_id,
-            Saved(Desired.STOP, Reason.COMMAND, never_ran=True),
+            saved,
             _policy(bot),
             executor,
             sleep=self._sleep,
@@ -1332,6 +1358,7 @@ class BotManager:
             deleted=lambda: self._retire(bot_id, supervisor),
         )
         executor.attach(supervisor)
+        executor.show_restored(supervisor.state.shown)
         self._executors[bot_id] = executor
         self._supervisors[bot_id] = supervisor
         supervisor.start()
@@ -1358,6 +1385,7 @@ class BotManager:
             forget=lambda: self._forget(bot),
             leave_orders=self._leave_supervised,
             stop_lines=_stop_lines,
+            desired=self._desired,
         )
 
     def _forget(self, bot: Bot) -> None:

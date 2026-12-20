@@ -349,10 +349,14 @@ class BotEffects:
             self._keep(run.task)
         self._bot.call_on_stop(run)
 
-    def _show(self, after: BotStatus) -> None:
+    def show_restored(self, after: BotStatus) -> None:
+        """기동이 복원한 상태를 밖에 보인다(정지의 때는 적지 않는다)."""
+        self._show(after, stamp=False)
+
+    def _show(self, after: BotStatus, *, stamp: bool = True) -> None:
         """밖에 보이는 상태를 쓴다."""
         self._bot.status = after
-        if after is BotStatus.STOPPED:
+        if stamp and after is BotStatus.STOPPED:
             self._bot.stopped_at = clock.now(UTC)
 
     async def _expire(self, reason: Reason) -> list[StopOrder]:

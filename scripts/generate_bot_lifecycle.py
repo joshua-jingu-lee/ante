@@ -58,9 +58,6 @@ UNLISTED_EVENTS = {
     "AccountResumed": "계좌 정지의 표지만 지우고 아무것도 시작하지 않는다",
 }
 _SHUTDOWN_RUN_DEADLINE = "SHUTDOWN_RUN_DEADLINE_SECONDS"
-_SERVER_RESTART_NOTE = (
-    "모델의 값이다. 운영에서는 #3718이 바라는 상태를 저장하기 전까지 닿지 않는다"
-)
 
 
 class GenerationError(RuntimeError):
@@ -150,12 +147,7 @@ def routes(m: ModuleType) -> tuple[Route, ...]:
         ),
         Route("계좌 정지 중의 쉼", stage.IDLE, "정지됨", (m.AccountSuspended(),)),
         Route("종료 중의 쉼", stage.IDLE, "정지됨", (m.Shutdown(),)),
-        Route(
-            "서버 재시작 뒤",
-            stage.IDLE,
-            saved(run, command, False),
-            note=_SERVER_RESTART_NOTE,
-        ),
+        Route("서버 재시작 뒤", stage.IDLE, saved(run, command, False)),
     )
 
 
@@ -577,11 +569,6 @@ def render(m: ModuleType) -> str:
         "정지 중이나 삭제 중인 동안 실행 끝냄이면 실행의 취소된 끝을, 아니면 단계의 "
         f"성공을 넣어 {MAX_DRIVE_STEPS}걸음 안에서 끝낸 결과다. 다른 열은 사건의 열을 "
         "밟은 바로 그 상태의 값이다.",
-        "",
-        "`restore`는 모델의 시작점을 만드는 수단이고, 운영의 기동은 #3718 전까지 "
-        "생성됨의 복원만 쓴다. 그래서 「정지됨」, 「계좌 정지 중의 쉼」, "
-        "「종료 중의 쉼」, 「서버 재시작 뒤」는 운영의 복원으로는 생기지 않는 "
-        "시작점이다.",
         "",
     ]
     lines += _table(

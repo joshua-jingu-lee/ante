@@ -1,16 +1,27 @@
 """봇의 바라는 상태의 저장소: 봇마다 한 행(바라는 상태, 사유, 돈 적이 있는가, 고친 때).
 
-쓰기는 ``DesiredStore.save`` 하나이고 문장 하나(UPSERT)다."""
+쓰기는 ``DesiredStore.save`` 하나이고 문장 하나(UPSERT)다. 표는 ``DESIRED_SCHEMA``."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ante.bot.lifecycle import Desired, Reason
+from ante.bot.lifecycle import Desired, Reason, Saved, restore, stop_reason
 
 if TYPE_CHECKING:
+    from ante.bot.config import BotStatus
     from ante.core.database import Database
+
+DESIRED_SCHEMA = """
+CREATE TABLE IF NOT EXISTS bot_desired (
+    bot_id      TEXT PRIMARY KEY,
+    desired     TEXT NOT NULL CHECK (desired IN ('run', 'stop', 'delete')),
+    reason      TEXT NOT NULL,
+    ran         INTEGER NOT NULL DEFAULT 0 CHECK (ran IN (0, 1)),
+    updated_at  TEXT NOT NULL
+);
+"""
 
 _SAVE = """
 INSERT INTO bot_desired (bot_id, desired, reason, ran, updated_at)
@@ -64,4 +75,30 @@ def _row(row: dict[str, Any]) -> DesiredRow:
         reason=Reason(row["reason"]),
         ran=bool(row["ran"]),
         updated_at=row["updated_at"],
+    )
+
+
+def saved_of(row: DesiredRow | None) -> Saved:
+    """기동이 감독자에 넘길 저장된 값. 행이 없으면 돈 적이 없는 명령의 정지다."""
+    if row is None:
+        return Saved(Desired.STOP, Reason.COMMAND, never_ran=True)
+    return Saved(row.desired, row.reason, never_ran=not row.ran)
+
+
+def shown(row: DesiredRow | None) -> tuple[BotStatus, Reason | None]:
+    """그 행으로 기동이 세울 봇이 보일 상태와 멈춘 사유."""
+    state, _ = restore(saved_of(row))
+    return state.shown, stop_reason(state)
+
+
+def joined_row(bot_id: str, values: dict[str, Any]) -> DesiredRow | None:
+    """``bots`` 와 이은 조회의 바라는 상태의 열 셋을 읽는다(없으면 ``None``)."""
+    if values.get("desired") is None:
+        return None
+    return DesiredRow(
+        bot_id=bot_id,
+        desired=Desired(values["desired"]),
+        reason=Reason(values["desired_reason"]),
+        ran=bool(values["desired_ran"]),
+        updated_at="",
     )

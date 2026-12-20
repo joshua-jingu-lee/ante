@@ -107,8 +107,6 @@
 
 생성기가 가진 사건의 열을 `restore`에서 밟아 만든 상태다. 「끝까지 밟으면」은 정지 중이나 삭제 중인 동안 실행 끝냄이면 실행의 취소된 끝을, 아니면 단계의 성공을 넣어 16걸음 안에서 끝낸 결과다. 다른 열은 사건의 열을 밟은 바로 그 상태의 값이다.
 
-`restore`는 모델의 시작점을 만드는 수단이고, 운영의 기동은 #3718 전까지 생성됨의 복원만 쓴다. 그래서 「정지됨」, 「계좌 정지 중의 쉼」, 「종료 중의 쉼」, 「서버 재시작 뒤」는 운영의 복원으로는 생기지 않는 시작점이다.
-
 | 대표 상태 | 사건의 열 | 단계 · 걸음 | 보이는 상태 | 멈춘 사유 | 끝까지 밟으면 |
 | --- | --- | --- | --- | --- | --- |
 | 생성됨 | `restore(Saved(STOP, COMMAND, True))` | `IDLE` | `created` | `null` | 밟을 단계 없음 |
@@ -124,9 +122,7 @@
 | 삭제됨 | `restore(Saved(DELETE, COMMAND, False, SAVE))`에서 `StepEnded(SAVE, 1, OK, Tally())` | `DELETED` | `deleted` | `null` | 밟을 단계 없음 |
 | 계좌 정지 중의 쉼 | 정지됨에서 `AccountSuspended()` | `IDLE` | `stopped` | `command` | 밟을 단계 없음 |
 | 종료 중의 쉼 | 정지됨에서 `Shutdown()` | `IDLE` | `stopped` | `command` | 밟을 단계 없음 |
-| 서버 재시작 뒤(주) | `restore(Saved(RUN, COMMAND, False))` | `IDLE` | `stopped` | `server_restart` | 밟을 단계 없음 |
-
-주: 「서버 재시작 뒤」의 행은 모델의 값이다. 운영에서는 #3718이 바라는 상태를 저장하기 전까지 닿지 않는다.
+| 서버 재시작 뒤 | `restore(Saved(RUN, COMMAND, False))` | `IDLE` | `stopped` | `server_restart` | 밟을 단계 없음 |
 
 ## 7. 명령과 사건의 답
 
@@ -153,9 +149,7 @@
 | 삭제됨 | `DELETED`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETED`, `BOT_NOT_FOUND` | `DELETED`, `BOT_NOT_FOUND` | `DELETED` | `DELETED` |
 | 계좌 정지 중의 쉼 | `IDLE`, `ACCOUNT_SUSPENDED` | 거부, 효과 없음 | `IDLE`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림 | `IDLE` | `IDLE` |
 | 종료 중의 쉼 | `IDLE`, `SERVICE_UNAVAILABLE` | 거부, 효과 없음 | `IDLE`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림 | `IDLE` | `IDLE` |
-| 서버 재시작 뒤(주) | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림 | `IDLE` | `IDLE` |
-
-주: 「서버 재시작 뒤」의 행은 모델의 값이다. 운영에서는 #3718이 바라는 상태를 저장하기 전까지 닿지 않는다.
+| 서버 재시작 뒤 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림 | `IDLE` | `IDLE` |
 
 ## 8. 실행의 실패
 
@@ -178,7 +172,5 @@
 | `rule_engine` | 실행 중에서 `Intent(STOP, RULE_ENGINE, None)`, 끝까지 밟음 | `rule_engine` |
 | `account_suspended` | 실행 중에서 `AccountSuspended()`, 끝까지 밟음 | `account_suspended` |
 | `restart_exhausted` | 한도 소진의 정지 중에서 그대로, 끝까지 밟음 | `restart_exhausted` |
-| `server_restart` | 서버 재시작 뒤(주)에서 그대로, 끝까지 밟음 | `server_restart` |
+| `server_restart` | 서버 재시작 뒤에서 그대로, 끝까지 밟음 | `server_restart` |
 | `shutdown` | 실행 중에서 `Shutdown()`, 끝까지 밟음 | `shutdown` |
-
-주: 「서버 재시작 뒤」의 행은 모델의 값이다. 운영에서는 #3718이 바라는 상태를 저장하기 전까지 닿지 않는다.

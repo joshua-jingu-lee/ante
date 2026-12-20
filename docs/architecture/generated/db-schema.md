@@ -4,9 +4,9 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-12-15
+> 마지막 갱신: 2026-12-20
 
-- 테이블: **25**개
+- 테이블: **26**개
 - 인덱스: **33**개
 
 ## 목차
@@ -46,27 +46,28 @@ erDiagram
 | 2 | [approvals](#approvals) | `approval` | 결재 요청 | 15 |
 | 3 | [audit_log](#audit_log) | `audit` | 멤버 액션 감사 로그 | 7 |
 | 4 | [backtest_runs](#backtest_runs) | `backtest` | 백테스트 실행 이력 | 11 |
-| 5 | [bots](#bots) | `bot` | 봇 등록 정보 | 9 |
-| 6 | [signal_keys](#signal_keys) | `bot` | 봇별 시그널 키 | 3 |
-| 7 | [order_registry](#order_registry) | `broker` | 주문 ID -> 봇 매핑 | 5 |
-| 8 | [dynamic_config](#dynamic_config) | `config` | 동적 설정값 | 4 |
-| 9 | [dynamic_config_history](#dynamic_config_history) | `config` | 동적 설정 변경 이력 | 6 |
-| 10 | [event_log](#event_log) | `eventbus` | 이벤트 감사 로그 | 6 |
-| 11 | [instruments](#instruments) | `instrument` | 종목 메타데이터 | 8 |
-| 12 | [members](#members) | `member` | 멤버 (사용자/에이전트) 등록 정보 | 17 |
-| 13 | [reports](#reports) | `report` | 전략 리포트 | 21 |
-| 14 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
-| 15 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
-| 16 | [order_tracker](#order_tracker) | `trade` |  | 18 |
-| 17 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
-| 18 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
-| 19 | [trades](#trades) | `trade` | 체결 기록 | 17 |
-| 20 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
-| 21 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
-| 22 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
-| 23 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
-| 24 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
-| 25 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
+| 5 | [bot_desired](#bot_desired) | `bot` |  | 5 |
+| 6 | [bots](#bots) | `bot` | 봇 등록 정보 | 9 |
+| 7 | [signal_keys](#signal_keys) | `bot` | 봇별 시그널 키 | 3 |
+| 8 | [order_registry](#order_registry) | `broker` | 주문 ID -> 봇 매핑 | 5 |
+| 9 | [dynamic_config](#dynamic_config) | `config` | 동적 설정값 | 4 |
+| 10 | [dynamic_config_history](#dynamic_config_history) | `config` | 동적 설정 변경 이력 | 6 |
+| 11 | [event_log](#event_log) | `eventbus` | 이벤트 감사 로그 | 6 |
+| 12 | [instruments](#instruments) | `instrument` | 종목 메타데이터 | 8 |
+| 13 | [members](#members) | `member` | 멤버 (사용자/에이전트) 등록 정보 | 17 |
+| 14 | [reports](#reports) | `report` | 전략 리포트 | 21 |
+| 15 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
+| 16 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
+| 17 | [order_tracker](#order_tracker) | `trade` |  | 18 |
+| 18 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
+| 19 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
+| 20 | [trades](#trades) | `trade` | 체결 기록 | 17 |
+| 21 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
+| 22 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
+| 23 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
+| 24 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
+| 25 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
+| 26 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
 
 ## DDL
 
@@ -171,6 +172,20 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
 
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy
     ON backtest_runs(strategy_name);
+```
+
+### bot_desired
+
+모듈: `bot.desired_store`
+
+```sql
+CREATE TABLE IF NOT EXISTS bot_desired (
+    bot_id      TEXT PRIMARY KEY,
+    desired     TEXT NOT NULL CHECK (desired IN ('run', 'stop', 'delete')),
+    reason      TEXT NOT NULL,
+    ran         INTEGER NOT NULL DEFAULT 0 CHECK (ran IN (0, 1)),
+    updated_at  TEXT NOT NULL
+);
 ```
 
 ### bots
@@ -675,6 +690,7 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `approvals` | 영구 보존 |
 | `audit_log` | 영구 보존 |
 | `backtest_runs` | 영구 보존 |
+| `bot_desired` | 영구 보존 |
 | `bots` | 영구 보존 |
 | `signal_keys` | 영구 보존 |
 | `order_registry` | 영구 보존 |
