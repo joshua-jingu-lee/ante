@@ -780,21 +780,21 @@ class TestUpdateBotBudgetRollback:
             for record in caplog.records
         )
 
-    async def test_update_bot_concurrent_requests_serialized_by_lock(
+    async def test_update_bot_concurrent_requests_serialized_by_the_supervisor(
         self, eventbus, db, ctx
     ) -> None:
-        """Refs #1460 (attempt 3): per-bot asyncio.Lock 로 update_bot 직렬화.
+        """Refs #1460, #3572: 같은 봇의 update_bot은 감독자의 편집의 줄이 줄 세운다.
 
         시나리오:
         1. 같은 봇에 대해 update_bot(A) 와 update_bot(B) 를 ``asyncio.gather``
            로 동시 호출한다.
         2. A 는 budget 처리에서 ``await asyncio.sleep(0.05)`` 후 raise — A 가
-           먼저 진입했다면 lock 을 0.05 초 이상 잡고 있는다.
+           먼저 진입했다면 편집의 줄을 0.05 초 이상 잡고 있는다.
         3. B 는 정상 성공 (treasury.update_budget no-op).
-        4. lock 으로 인해 두 요청은 직렬화된다. 어느 쪽이 먼저 들어와도 다른
-           쪽의 ``new_config`` 가 동시에 ``bot.config`` 에 노출되어 섞이는 일은
-           없다. A 가 raise 한 변경은 rollback 으로 사라지고, B 의 변경만
-           최종 상태에 남는다 (또는 B 가 먼저 끝나고 A 가 뒤이어 진입한
+        4. 감독자가 편집을 하나씩 돌리므로 두 요청은 직렬화된다. 어느 쪽이 먼저
+           들어와도 다른 쪽의 ``new_config`` 가 동시에 ``bot.config`` 에 노출되어
+           섞이는 일은 없다. A 가 raise 한 변경은 rollback 으로 사라지고, B 의
+           변경만 최종 상태에 남는다 (또는 B 가 먼저 끝나고 A 가 뒤이어 진입한
            경우엔 A 는 raise 로 변경 없음).
         5. 핵심 보증: 어느 직렬 순서든 ``bot.config.name == "bot-B"`` (B 의
            변경) 이고, A 의 변경 (``interval_seconds == 3000``) 은 절대로 남지

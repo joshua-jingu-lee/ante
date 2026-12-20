@@ -81,6 +81,8 @@ OLD_MANAGER_NAMES = frozenset(
         "_supervised_edit",
         "_DELETE_CLEANS_STATUSES",
         "_STOP_WAIT_SECONDS",
+        "_bot_update_locks",
+        "_get_update_lock",
     }
 )
 

@@ -22,7 +22,7 @@ import pytest
 from ante.account.errors import AccountSuspendedError
 from ante.approval.handlers import build_executors, build_validators
 from ante.bot import BotStatus
-from ante.bot.exceptions import BotNotFoundError
+from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.bot.lifecycle import (
     STEP_DEADLINE_SECONDS,
     Desired,
@@ -479,6 +479,68 @@ async def test_ipc_update_past_the_edit_deadline_is_a_state_conflict(
     await until(lambda: rig.sup()._late_edit is None or rig.sup()._late_edit.done())
 
 
+@pytest.mark.deadline_fact(
+    "step", "기한을 넘겨 실행기에 넘겨진 편집이 삭제 중에 실패하는 것을 시험한다"
+)
+async def test_late_update_failing_after_a_delete_skips_the_rollback_save(
+    rig: EntryRig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """기한을 넘긴 편집이 삭제 중에 실패하면 되돌림은 옛 설정을 저장하지 않는다.
+
+    편집의 예산 바꾸기를 붙들고 기한을 넘긴 뒤 삭제를 넣어 그 저장의 단계에서
+    붙든다. 그 사이 예산 바꾸기가 실패하면 되돌림에 닿는다 — 봇은 목록에 있으나
+    삭제 중이다. 삭제는 그 뒤 끝까지 간다.
+    """
+    bot = await rig.create()
+    entered, budget_gate = asyncio.Event(), asyncio.Event()
+
+    async def held_budget(bot_id: str, amount: float) -> None:
+        entered.set()
+        await budget_gate.wait()
+        raise RuntimeError("budget down")
+
+    monkeypatch.setattr(rig.treasury, "update_budget", held_budget)
+    original_save = rig.manager._save_bot_config
+    saved: list[str] = []
+
+    async def counting_save(config: Any) -> None:
+        saved.append(config.name)
+        await original_save(config)
+
+    monkeypatch.setattr(rig.manager, "_save_bot_config", counting_save)
+    caplog.set_level(logging.WARNING)
+    delete_gate = asyncio.Event()
+    deleting: asyncio.Future[Any] | None = None
+    try:
+        updating = asyncio.ensure_future(
+            rig.manager.update_bot(BOT, name="renamed", budget=1.0)
+        )
+        await until(entered.is_set)
+        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1)
+        rig.clock.fire(STEP_DEADLINE_SECONDS)
+        with pytest.raises(BotStateConflict):
+            await asyncio.wait_for(updating, 5)
+        assert saved == ["renamed"]
+        rig.gated.gates.append(delete_gate)
+        deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+        await until(lambda: rig.gated.saving != [])
+        assert rig.manager.get_bot(BOT) is bot
+        assert rig.manager.is_bot_deleting(BOT)
+        budget_gate.set()
+        late = rig.sup()._late_edit
+        assert late is not None
+        await asyncio.wait_for(asyncio.gather(late, return_exceptions=True), 5)
+        assert bot.config.name != "renamed"
+        assert saved == ["renamed"]
+        assert any("update_bot rollback DB save skipped" in m for m in caplog.messages)
+    finally:
+        budget_gate.set()
+        delete_gate.set()
+    await asyncio.wait_for(deleting, 5)
+    assert rig.manager.get_bot(BOT) is None
+    assert bot.status is BotStatus.DELETED
+
+
 async def test_ipc_update_cancelled_inside_is_a_state_conflict(
     rig: EntryRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -619,10 +681,53 @@ async def test_telegram_stop_of_a_resting_bot_answers_without_confirm(
         await rig.start()
         await rig.send("bot.stop", bot_id=BOT)
     handled = rig.sup().handled
+    state = rig.sup().state
+    seen = len(rig.log)
     reply = await rig.telegram._execute("stop", [BOT], 1, None)
     assert reply == ALREADY
     assert rig.telegram._pending_confirm == {}
-    assert rig.sup().handled == handled
+    await asyncio.wait_for(rig.sup().join(), 5)
+    assert rig.sup().handled == handled + 1
+    assert rig.sup().state == state
+    assert rig.log[seen:] == []
+
+
+async def test_telegram_stop_during_the_assign_edit_is_not_overridden_by_the_restart(
+    rig: EntryRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """배정의 편집 중(봇은 쉰다)에 든 텔레그램의 정지가 다시 시작에 덮이지 않는다.
+
+    실행 중인 봇의 배정은 정지, 편집, 실행의 차례다. 편집의 저장을 붙든 동안 봇은
+    쉬는 봇으로 보이고, 그때의 ``/stop`` 은 확인 없이 「이미 중지됨」으로 답한다. 그
+    정지가 감독자의 줄에 들지 않으면 편집 뒤의 실행이 봇을 다시 돌린다.
+    """
+    bot = await rig.create()
+    await rig.start()
+
+    async def prepare(bot_id: str, **kwargs: Any) -> type[Strategy]:
+        return Next
+
+    monkeypatch.setattr(rig.manager, "_prepare_strategy", prepare)
+    gate = asyncio.Event()
+    rig.gated.by["INSERT INTO bots"] = [gate]
+    assign = asyncio.ensure_future(rig.manager.assign_strategy(BOT, "s-next"))
+    try:
+        await until(lambda: rig.gated.saving != [])
+        assert bot.status is BotStatus.STOPPED
+        reply = await rig.telegram._execute("stop", [BOT], 1, None)
+        assert reply == ALREADY
+        assert rig.telegram._pending_confirm == {}
+    finally:
+        gate.set()
+    started = len(rig.of(BotStartedEvent))
+    await asyncio.wait_for(assign, 5)
+    await asyncio.wait_for(rig.sup().join(), 5)
+
+    assert bot.config.strategy_id == "s-next"
+    assert rig.sup().state.stage is Stage.IDLE
+    assert bot.status is BotStatus.STOPPED
+    assert bot._run.number == 1
+    assert len(rig.of(BotStartedEvent)) == started
 
 
 async def test_telegram_stop_in_restart_wait_stops_after_confirm(
