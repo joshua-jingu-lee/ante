@@ -1,9 +1,10 @@
 """봇 수명주기 전이 함수(``ante.bot.lifecycle``)의 전수 탐색과 표의 테스트 (#3552).
 
-- 전수 탐색: 정책 셋마다 ``restore`` 의 세 결과에서 정규화한 상태를 너비 우선으로 돌며
-  모든 (상태, 사건)에서 불변식 여덟과 효과 순서, 무시 칸의 목록, 표시의 쌍을 본다.
-- 정규화의 건전성: 정규화하지 않은 깊이 6의 탐색에서 같은 검사와 교환
-  (``step(norm(s), norm(e)) == norm(step(s, e))``)을 본다.
+- 전수 탐색: 정책 셋마다 ``restore`` 의 출발점(``BOOT_SAVED``)에서 정규화한 상태를
+  너비 우선으로 돌며 모든 (상태, 사건)에서 불변식 여덟과 효과 순서, 무시 칸의 목록,
+  표시의 쌍, 저장의 국소 불변식과 기동의 표(#3718)를 보고 도달 상태의 수를 잠근다.
+- 정규화의 건전성: 세 출발점(``SAVED``)에서 정규화하지 않은 깊이 6의 탐색에서 같은
+  검사와 교환(``step(norm(s), norm(e)) == norm(step(s, e))``)을 본다.
 - 표: 정리의 표 일곱 행, 단계의 효과 여덟 행, 결정 여덟과 유지관리자의 결정 둘의 칸,
   지금의 동작과 같아야 하는 칸, 사례(다시 밟기, 기한이 지난 정리의 미완).
 
@@ -90,11 +91,15 @@ from ante.bot.lifecycle import (
 )
 from ante.contracts import error_registry
 from tests.unit._bot_lifecycle_helpers import (
+    BOOT_SAVED,
     EXPECTED_DELETE_PLAN,
     EXPECTED_STOP_PLAN,
     IGNORED_CATEGORIES,
     ROW_INTENT,
+    SAVED,
     Shift,
+    booted,
+    expected_boot,
     explore,
     settle_violations,
     shift_for,
@@ -114,6 +119,14 @@ C, R, SG, S, E, D = (
     BotStatus.DELETED,
 )
 MAX_STATES = 100_000
+EXPECTED_STATES = {"1-True": 32687, "2-True": 44104, "3-False": 18933}
+"정책마다 도달 상태의 수(#3718에서 잠금). 바뀌면 이 숫자를 고친다 — 리뷰가 본다."
+UNSAVED_REASONS = frozenset({Reason.SHUTDOWN})
+"바라는 상태나 사유를 바꾸고도 저장하지 않는 전이의 사유: 서비스의 종료 하나다."
+FROM_BOOT = frozenset({Saved(Desired.STOP, Reason.SERVER_RESTART, never_ran=False)})
+"기동의 복원만 내는 저장의 값: 실행이 저장된 봇이 다시 뜨면 정지와 서버 재시작."
+WITHOUT_SAVE = frozenset({Saved(Desired.STOP, Reason.COMMAND, never_ran=True)})
+"어느 저장도 내지 않는 출발점: 저장된 값이 없는 봇(관리자가 등록할 때의 값)."
 
 EXPECTED_STEP_EFFECTS = {
     StopStep.END_RUN: (CloseGate, CancelRun),
@@ -289,6 +302,46 @@ def halting_violations(
     return [f"멈춤 단계 밖에서 삭제가 멈췄다: {s} {e}"]
 
 
+def desired_save_violations(
+    s: Lifecycle,
+    e: Event,
+    s2: Lifecycle,
+    effects: tuple[Effect, ...],
+    unsaved: set[Reason],
+) -> list[str]:
+    """국소 불변식(#3718): 바라는 상태, 사유, 돈 적이 있는가를 바꾸는 전이는 저장한다.
+
+    예외는 ``UNSAVED_REASONS`` 의 사유로 바뀐 사유뿐이다(만난 예외는 ``unsaved`` 에
+    적는다). 저장마다 그 값과 바뀐 뒤의 「돈 적이 있는가」를 복원한 것이 살아 있는
+    상태에서 기동의 표가 말하는 것과 같고, 복원은 실행을 시작하지 않는다.
+    """
+    bad: list[str] = []
+    saves = [f for f in effects if isinstance(f, SaveDesired)]
+    before = (s.desired, s.reason, s.never_ran)
+    after = (s2.desired, s2.reason, s2.never_ran)
+    if before != after and not saves:
+        only_reason = (s.desired, s.never_ran) == (s2.desired, s2.never_ran)
+        if only_reason and s2.reason in UNSAVED_REASONS:
+            unsaved.add(s2.reason)
+        else:
+            bad.append(f"저장 없이 바뀜 {before} -> {after}: {s} {e}")
+    for f in saves:
+        got, started = booted(Saved(f.desired, f.reason, never_ran=s2.never_ran))
+        want = expected_boot(s2)
+        if got != want or started:
+            bad.append(f"기동의 표 {got} 시작 {started} != {want}: {f} {s2}")
+    return bad
+
+
+def saved_values(effects: tuple[Effect, ...], live: Lifecycle) -> set[Saved]:
+    """효과가 낸 저장의 값(바뀐 뒤의 「돈 적이 있는가」와 함께)."""
+    return {
+        Saved(f.desired, f.reason, never_ran=live.never_ran)
+        for f in effects
+        if isinstance(f, SaveDesired)
+    }
+
+
 @pytest.mark.parametrize(
     "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
 )
@@ -298,13 +351,31 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     같은 탐색에서 정리의 경계(걸음마다)와 ``can_edit`` (도달 상태마다)도 본다.
     """
     boundaries: list[str] = []
-    out = explore(
-        policy,
-        on_step=lambda *step: boundaries.extend(
-            cleanup_boundary_violations(*step) + halting_violations(*step)
-        ),
-    )
+    unsaved: set[Reason] = set()
+    reached: set[Saved] = set()
+
+    def on_step(
+        s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+    ) -> None:
+        boundaries.extend(cleanup_boundary_violations(s, e, s2, effects))
+        boundaries.extend(halting_violations(s, e, s2, effects))
+        if s2 is not s or effects:
+            boundaries.extend(desired_save_violations(s, e, s2, effects, unsaved))
+            reached.update(saved_values(effects, s2))
+
+    out = explore(policy, on_step=on_step)
     assert not boundaries, boundaries[0][:2000]
+    assert unsaved == set(UNSAVED_REASONS)
+    booted_values: set[Saved] = set()
+    for saved in BOOT_SAVED:
+        state, effects = restore(saved)
+        booted_values.update(saved_values(effects, state))
+    assert booted_values == set(FROM_BOOT)
+    assert reached == set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE, sorted(
+        map(repr, reached ^ (set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE))
+    )
+    key = f"{policy.max_restart_attempts}-{policy.auto_restart}"
+    assert len(out.parents) == EXPECTED_STATES[key]
     assert len(out.parents) <= MAX_STATES
     assert not out.violations, _report(out.violations)
     settle = settle_violations(out)
@@ -334,7 +405,7 @@ def test_unnormalized_depth_six_and_normalization_commutes() -> None:
         if lhs != rhs and len(mismatches) < 3:
             mismatches.append(f"{s} {e}\n{lhs}\n{rhs}")
 
-    out = explore(policy, normalized=False, depth=6, on_step=commute)
+    out = explore(policy, normalized=False, depth=6, on_step=commute, starts=SAVED)
     assert not mismatches, mismatches[0][:3000]
     assert not out.violations, _report(out.violations)
     settle = settle_violations(out, limit=None)
