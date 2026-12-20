@@ -29,6 +29,7 @@ from tests.e2e.harness import (
     DaemonHarness,
     PendingCli,
     adopt_strategy,
+    check_held,
     run_json_command,
     wait_until,
 )
@@ -99,12 +100,17 @@ def assert_held(
         f"붙든 뒤 {held.seconds():.1f}초(정리 단계의 기한 {STEP_DEADLINE_SECONDS:g}초)"
     )
     entries = daemon.cancel_entries()
-    assert len(entries) == 1, f"끼움에 든 취소가 한 줄이 아니다: {entries} — {where}"
-    assert not daemon.cancel_released(), f"붙듦이 이미 풀렸다 — {where}"
-    assert held.stop.alive(), f"정지의 CLI가 이미 끝났다 — {where}"
+    released = daemon.cancel_released()
+    stop_alive = held.stop.alive()
     if info is None:
         info = _info(daemon)
-    assert info["status"] == "stopping", f"봇이 정지 중이 아니다: {info} — {where}"
+    check_held(
+        entries=entries,
+        released=released,
+        stop_alive=stop_alive,
+        status=str(info["status"]),
+        where=where,
+    )
 
 
 def _release(daemon: DaemonHarness, held: Held, name: str) -> None:
@@ -128,13 +134,20 @@ def assert_outcome(observed: dict[str, Any], expected: dict[str, Any]) -> None:
 
 
 def assert_outcome_rejects(
-    observed: dict[str, Any], expected: dict[str, Any], **flipped: Any
+    observed: dict[str, Any], expected: dict[str, Any], flipped: dict[str, Any]
 ) -> None:
-    """대조군: 기대의 칸 하나 이상을 틀리게 바꾸면 ``assert_outcome``이 실패한다."""
-    assert flipped and flipped.keys() <= expected.keys(), flipped
-    assert all(expected[k] != v for k, v in flipped.items()), flipped
-    with pytest.raises(AssertionError):
-        assert_outcome(observed, {**expected, **flipped})
+    """대조군: 기대의 칸마다 그 칸 하나만 뒤집은 기대로 ``assert_outcome``이 실패한다.
+
+    ``flipped``는 모든 칸에 그 칸의 뜻을 뒤집는 값을 준다(빠진 칸이 없어야 한다).
+    """
+    assert flipped.keys() == expected.keys(), (flipped.keys(), expected.keys())
+    for key, value in flipped.items():
+        assert value != expected[key], f"칸 {key}의 뒤집은 값이 기대와 같다"
+        try:
+            assert_outcome(observed, {**expected, key: value})
+        except AssertionError:
+            continue
+        raise AssertionError(f"칸 {key}만 뒤집은 기대로도 끝의 단언이 통과했다")
 
 
 def assert_held_rejects(daemon: DaemonHarness, held: Held) -> None:
@@ -329,7 +342,21 @@ def test_stop_and_remove_overlap(daemon: DaemonHarness) -> None:
         "open_orders": 0,
     }
     assert_outcome(observed, expected)
-    assert_outcome_rejects(observed, expected, listed=[BOT_ID], status_code=None)
+    assert_outcome_rejects(
+        observed,
+        expected,
+        {
+            "stop_cleanup": {**CLEAN, "cancelled": 0},
+            "removed": False,
+            "remove_cleanup": {**CLEAN, "incomplete": 1},
+            "status_code": "BOT_STATE_CONFLICT",
+            "start_code": "ACCOUNT_SUSPENDED",
+            "listed": [BOT_ID],
+            "create_code": "VALIDATION_ERROR",
+            "trades": ["filled"],
+            "open_orders": 1,
+        },
+    )
     _finish(daemon)
 
 
@@ -383,7 +410,19 @@ def test_start_stop_start_while_stopping(daemon: DaemonHarness) -> None:
         "orders": 2,
     }
     assert_outcome(observed, expected)
-    assert_outcome_rejects(observed, expected, status="stopped")
+    assert_outcome_rejects(
+        observed,
+        expected,
+        {
+            "start_1_code": "BOT_NOT_FOUND",
+            "stop_1_cleanup": {**CLEAN, "cancelled": 0},
+            "stop_2_cleanup": {**CLEAN, "failed": 1},
+            "start_2_status": "stopped",
+            "status": "stopped",
+            "open_orders": 0,
+            "orders": 1,
+        },
+    )
 
     stopped = daemon.cli("bot", "stop", BOT_ID)
     assert stopped["data"]["bot"]["status"] == "stopped", stopped
@@ -420,7 +459,16 @@ def test_start_while_stopping_runs_after_cleanup(daemon: DaemonHarness) -> None:
         "trades": ["cancelled"],
     }
     assert_outcome(observed, expected)
-    assert_outcome_rejects(observed, expected, start_status="stopped")
+    assert_outcome_rejects(
+        observed,
+        expected,
+        {
+            "stop_cleanup": {**CLEAN, "cancelled": 0},
+            "start_status": "stopped",
+            "status": "stopped",
+            "trades": [],
+        },
+    )
 
     stopped_again = daemon.cli("bot", "stop", BOT_ID)
     assert stopped_again["data"]["bot"]["status"] == "stopped", stopped_again
@@ -436,6 +484,13 @@ def test_kill_switch_and_start_overlap(daemon: DaemonHarness) -> None:
     않는다), D-022의 「막기가 먼저」. 겹친 시작이 주문을 내지 못했음은 그 봇의 추적된
     주문이 처음의 한 건뿐임으로 본다. 시작의 답은 코드만 본다. 시작이 감독자에 닿았음은
     사유가 ``null``로, 계좌 정지가 닿았음은 ``account_suspended``로 바뀜으로 본다.
+
+    계좌 정지 뒤에도 정지의 정리가 끝까지 가서 취소 한 건으로 끝난다는 기대는 스펙에
+    직접 쓰인 문장이 없고 다음 문장들에서 끌어낸 것이다: bot 03 「정지 때의 미체결
+    주문」의 「순서」의 알려진 한계(정지 중에 바라는 상태를 바꾼 요청 — 계좌 정지 포함 —
+    뒤에도 남은 정리의 단계는 처음 정지의 것대로다), 「한 주문에 취소 요청은 동시에
+    하나다」(다른 정리가 취소 중인 주문은 건너뛴다), 「계좌 정지」(열린 주문은 봇들이
+    가라앉은 뒤 계좌의 정리가 취소한다).
     """
     _, held = _held_stop(daemon)
     start = daemon.spawn_cli("bot", "start", BOT_ID)
@@ -475,7 +530,21 @@ def test_kill_switch_and_start_overlap(daemon: DaemonHarness) -> None:
         "suspended_start_code": "ACCOUNT_SUSPENDED",
     }
     assert_outcome(observed, expected)
-    assert_outcome_rejects(observed, expected, status="running", orders=2)
+    assert_outcome_rejects(
+        observed,
+        expected,
+        {
+            "start_code": "BOT_STATE_CONFLICT",
+            "stop_cleanup": {**CLEAN, "cancelled": 0},
+            "status": "running",
+            "stop_reason": "command",
+            "account": "active",
+            "orders": 2,
+            "open_orders": 1,
+            "trades": [],
+            "suspended_start_code": "BOT_NOT_FOUND",
+        },
+    )
 
     cleared = daemon.cli("system", "clear-halt", "--reason", "e2e")["data"]
     assert cleared["status"] == "halt_cleared", cleared

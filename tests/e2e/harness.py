@@ -491,6 +491,29 @@ def session_failure_reason(results: Sequence[tuple[str, str]]) -> str | None:
     return None
 
 
+def check_held(
+    *,
+    entries: Sequence[str],
+    released: bool,
+    stop_alive: bool,
+    status: str,
+    where: str,
+) -> None:
+    """겹침의 판정: 취소 하나가 붙들려 있고, 풀리지 않았고, 정지의 CLI가 살아 있고,
+    봇이 정지 중이다. 하나라도 아니면 그 조건을 적은 ``AssertionError``를 낸다.
+    """
+    if len(entries) != 1:
+        raise AssertionError(
+            f"끼움에 든 취소가 한 줄이 아니다: {list(entries)} — {where}"
+        )
+    if released:
+        raise AssertionError(f"붙듦이 이미 풀렸다 — {where}")
+    if not stop_alive:
+        raise AssertionError(f"정지의 CLI가 이미 끝났다 — {where}")
+    if status != "stopping":
+        raise AssertionError(f"봇이 정지 중이 아니다: {status} — {where}")
+
+
 def wait_until[T](
     fetch: Callable[[], T],
     done: Callable[[T], bool],

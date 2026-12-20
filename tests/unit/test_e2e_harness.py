@@ -884,3 +884,36 @@ class TestSpawnCli:
         env.cleanup()
         assert not group_alive(pgid)
         assert seen.read_text() == "True"
+
+
+_HELD = {
+    "entries": ["1 o-1"],
+    "released": False,
+    "stop_alive": True,
+    "status": "stopping",
+}
+
+
+class TestCheckHeld:
+    """겹침의 판정은 네 조건을 저마다 본다: 하나만 거짓이어도 그 조건을 말한다."""
+
+    def test_all_conditions_hold(self) -> None:
+        harness.check_held(**_HELD, where="w")
+
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"entries": []}, "한 줄이 아니다"),
+            ({"entries": ["1 o-1", "1 o-1"]}, "한 줄이 아니다"),
+            ({"released": True}, "붙듦이 이미 풀렸다"),
+            ({"stop_alive": False}, "정지의 CLI가 이미 끝났다"),
+            ({"status": "stopped"}, "봇이 정지 중이 아니다"),
+        ],
+        ids=["no-entry", "two-entries", "released", "stop-ended", "not-stopping"],
+    )
+    def test_each_condition_alone_fails(
+        self, change: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(AssertionError, match=message) as caught:
+            harness.check_held(**{**_HELD, **change}, where="where-mark")
+        assert "where-mark" in str(caught.value)
