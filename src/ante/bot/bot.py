@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
-from ante.bot.lifecycle import Reason, RunEnd
+from ante.bot.lifecycle import ALIVE_SHOWN, Reason, RunEnd
 from ante.bot.outbound import Answer, Kind, Phase, admit, phase_of
 from ante.bot.run import BotRun
 from ante.core import clock
@@ -120,7 +120,7 @@ class Bot:
 
     def rebind_strategy(self, strategy_id: str, strategy_cls: type[Strategy]) -> None:
         """전략 클래스와 묶인 전략 ID를 함께 바꾸고 전략 인스턴스를 비운다."""
-        if self.status in (BotStatus.RUNNING, BotStatus.STOPPING):
+        if self.status in ALIVE_SHOWN:
             raise BotStateConflict(
                 f"실행 중인 봇의 전략은 바꿀 수 없습니다: {self.bot_id} "
                 f"(현재: {self.status.value})"

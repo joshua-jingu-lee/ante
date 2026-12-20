@@ -17,7 +17,7 @@ from ante.approval.params import (
 )
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotNotFoundError, InvalidBotIdError
-from ante.bot.lifecycle import IntentReason
+from ante.bot.lifecycle import ALIVE_SHOWN, IntentReason
 from ante.bot.manager import require_budget_target
 from ante.core.account_id import InvalidAccountIdError
 from ante.report.models import ReportStatus
@@ -389,7 +389,7 @@ async def _validate_bot_change_strategy(
     bot = s.bot_manager.get_bot(bot_id)
     if not bot:
         return [ValidationResult("fail", "봇이 존재하지 않음", "system:bot_manager")]
-    if bot.status in (BotStatus.RUNNING, BotStatus.STOPPING):
+    if bot.status in ALIVE_SHOWN:
         results.append(
             ValidationResult(
                 "fail",

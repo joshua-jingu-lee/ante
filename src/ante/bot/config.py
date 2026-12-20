@@ -25,40 +25,6 @@ class BotStatus(StrEnum):
     DELETED = "deleted"
 
 
-BOT_STATUS_TRANSITIONS: dict[BotStatus, set[BotStatus]] = {
-    BotStatus.CREATED: {BotStatus.RUNNING, BotStatus.DELETED},
-    BotStatus.RUNNING: {
-        BotStatus.RUNNING,
-        BotStatus.STOPPING,
-        BotStatus.STOPPED,
-        BotStatus.ERROR,
-        BotStatus.DELETED,
-    },
-    BotStatus.STOPPING: {
-        BotStatus.STOPPED,
-        BotStatus.ERROR,
-        BotStatus.DELETED,
-    },
-    BotStatus.STOPPED: {
-        BotStatus.RUNNING,
-        BotStatus.STOPPED,
-        BotStatus.ERROR,
-        BotStatus.DELETED,
-    },
-    BotStatus.ERROR: {
-        BotStatus.RUNNING,
-        BotStatus.STOPPING,
-        BotStatus.STOPPED,
-        BotStatus.ERROR,
-        BotStatus.DELETED,
-    },
-    BotStatus.DELETED: {
-        BotStatus.STOPPED,
-        BotStatus.ERROR,
-        BotStatus.DELETED,
-    },
-}
-
 BOT_ID_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z0-9_\-]{3,30}$")
 
 

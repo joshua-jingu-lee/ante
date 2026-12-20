@@ -3,10 +3,10 @@
 **옛 이름**: ``src/ante/bot/manager.py``, ``bot.py``, ``config.py`` 에서 ``OLD_NAMES``
 의 이름이 함수와 클래스의 정의, 대입의 대상, 이름(``Name``), 속성(``Attribute``)으로
 0이다. 관리자의 옛 갈래와 처리기와 정리와 재시작, 표지, 모듈 수준의 문맥 변수와 상수,
-생성자의 속성, ``Bot`` 의 옛 루프와 그 도우미와 표지, 옛 전이 함수다. 클래스 ``Bot``
-안에 ``start`` 와 ``stop`` 의 정의가 없다. 전이의 표 ``BOT_STATUS_TRANSITIONS`` 는
-상태 enum마다 전이표를 두는 구조 테스트 때문에 ``config.py`` 에 남고,
-``manager.py`` 와 ``bot.py`` 는 그것을 읽지 않는다.
+생성자의 속성, ``Bot`` 의 옛 루프와 그 도우미와 표지, 옛 전이 함수, 옛 전이의 표
+``BOT_STATUS_TRANSITIONS`` 다(보이는 상태의 전이표는 전이 모델의 ``SHOWN_PAIRS``
+하나다).
+클래스 ``Bot`` 안에 ``start`` 와 ``stop`` 의 정의가 없다.
 
 **지운 인자**: ``src/ante`` 와 ``tests`` 의 파이썬 파일에서 이름이 ``supervised``,
 ``handle_positions``, ``hard`` 인 키워드 인자(``ast.keyword``)와 매개변수(``ast.arg``)가
@@ -94,9 +94,9 @@ OLD_BOT_NAMES = frozenset(
     }
 )
 
-TRANSITION_TABLE = "BOT_STATUS_TRANSITIONS"
+OLD_CONFIG_NAMES = frozenset({"BOT_STATUS_TRANSITIONS"})
 
-OLD_NAMES = OLD_MANAGER_NAMES | OLD_BOT_NAMES
+OLD_NAMES = OLD_MANAGER_NAMES | OLD_BOT_NAMES | OLD_CONFIG_NAMES
 
 OLD_BOT_METHODS = frozenset({"start", "stop"})
 
@@ -109,7 +109,7 @@ EXPECTED_STATUS_COMPARISONS = [
     (
         _BOT,
         "Bot.rebind_strategy",
-        "self.status in (BotStatus.RUNNING, BotStatus.STOPPING)",
+        "self.status in ALIVE_SHOWN",
         "실행 중과 정지 중의 봇의 전략은 바꾸지 않는다 — 늦게 끝난 편집의 되돌리기가"
         " 다시 시작된 봇에서 멈춘다(bot 03 「되돌리기 전에」)",
     ),
@@ -128,7 +128,7 @@ EXPECTED_STATUS_COMPARISONS = [
     (
         _MANAGER,
         "BotManager._create_bot",
-        "existing_bot.status in active_statuses",
+        "existing_bot.status in ALIVE_SHOWN",
         "같은 전략을 쓰는 실행 중이거나 정지 중인 봇이 있으면 만들지 않는다",
     ),
     (
@@ -262,17 +262,6 @@ def old_names(source: str) -> list[str]:
     return sorted(names & OLD_NAMES)
 
 
-def table_readers(sources: dict[str, str]) -> list[str]:
-    found: list[str] = []
-    for path, source in sources.items():
-        tree = ast.parse(source)
-        names = {name for _, name in _names(tree)}
-        names |= {n.name for n in ast.walk(tree) if isinstance(n, ast.alias)}
-        if TRANSITION_TABLE in names:
-            found.append(path)
-    return sorted(found)
-
-
 def old_bot_methods(source: str) -> list[str]:
     found: list[str] = []
     for node in ast.walk(ast.parse(source)):
@@ -377,10 +366,6 @@ def test_manager_bot_and_config_have_no_old_path_names():
     assert found == {path: [] for path in _OLD_PATH_FILES}
 
 
-def test_transition_table_is_not_read_by_the_manager_or_the_bot():
-    assert table_readers({path: _read(path) for path in (_MANAGER, _BOT)}) == []
-
-
 def test_bot_has_no_old_start_or_stop():
     assert old_bot_methods(_read(_BOT)) == []
 
@@ -445,17 +430,11 @@ def test_control_revived_bot_start_is_caught():
     assert old_bot_methods(source) == ["start"]
 
 
-def test_control_transition_table_read_by_the_bot_is_caught():
-    sources = {
-        _MANAGER: _read(_MANAGER),
-        _BOT: _replace_once(
-            _read(_BOT),
-            "        self.status = BotStatus.CREATED\n",
-            "        self.status = BotStatus.CREATED\n"
-            "        self._allowed = BOT_STATUS_TRANSITIONS[self.status]\n",
-        ),
-    }
-    assert table_readers(sources) == [_BOT]
+def test_control_revived_transition_table_is_caught():
+    source = _read(_CONFIG) + (
+        "\n\nBOT_STATUS_TRANSITIONS: dict[BotStatus, set[BotStatus]] = {}\n"
+    )
+    assert old_names(source) == ["BOT_STATUS_TRANSITIONS"]
 
 
 def test_control_revived_transition_function_is_caught():

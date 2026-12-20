@@ -19,7 +19,7 @@ from dataclasses import replace
 import pytest
 
 import ante.bot.lifecycle as lifecycle
-from ante.bot.config import BOT_STATUS_TRANSITIONS, BotStatus
+from ante.bot.config import BotStatus
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
     BOT_NOT_FOUND,
@@ -533,10 +533,8 @@ def test_3683_late_failure_or_stale_end_after_a_stall_is_ignored(late: str) -> N
     assert bot.state == before
 
 
-def test_shown_pairs_are_inside_the_status_table() -> None:
+def test_shown_pairs_are_literal() -> None:
     assert SHOWN_PAIRS == EXPECTED_SHOWN_PAIRS
-    for before, after in SHOWN_PAIRS:
-        assert after in BOT_STATUS_TRANSITIONS[before]
 
 
 def test_ignored_categories_literal() -> None:

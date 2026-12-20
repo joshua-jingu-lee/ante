@@ -725,6 +725,39 @@ def render(m: ModuleType) -> str:
         rows9.append((_code(reason.value), how, _reason_text(m.stop_reason(final))))
     lines += _table(("사유", "사건의 열", "`stop_reason`"), rows9)
     lines += _notes([(route, None) for route in noted])
+
+    named = [name for name in vars(m) if name.endswith("_SHOWN")]
+    if not named:
+        raise GenerationError("전이 모델에 이름 붙은 보이는 상태의 집합이 없다")
+    covered = set().union(*(getattr(m, name) for name in named))
+    outside = [_code(s.value) for s in status_order if s not in covered]
+    lines += [
+        "",
+        "## 10. 이름 붙은 집합",
+        "",
+        "전이 모델이 내는 보이는 상태의 집합이다. 보이는 상태의 멤버를 모아 손으로 "
+        "적은 집합은 구조 테스트(`tests/unit/contracts/test_bot_lifecycle_sets.py`)의 "
+        "허용 목록 밖에 없다. 단계와의 합치는 전수 탐색이 본다.",
+        "",
+    ]
+    lines += _table(
+        ("집합", "원소"),
+        (
+            (
+                _code(name),
+                ", ".join(
+                    _code(s.value) for s in status_order if s in getattr(m, name)
+                ),
+            )
+            for name in named
+        ),
+    )
+    lines += [
+        "",
+        "어느 집합에도 들지 않는 보이는 상태: "
+        + (", ".join(outside) if outside else "없음")
+        + ".",
+    ]
     return "\n".join(lines) + "\n"
 
 

@@ -520,6 +520,15 @@ SHOWN_PAIRS: frozenset[tuple[BotStatus, BotStatus]] = frozenset(
     }
 )
 
+ALIVE_SHOWN: frozenset[BotStatus] = frozenset({BotStatus.RUNNING, BotStatus.STOPPING})
+"실행이 살아 있는 보이는 상태: 단계가 실행 중이나 정지 중이다."
+RESTING_SHOWN: frozenset[BotStatus] = frozenset({BotStatus.CREATED, BotStatus.STOPPED})
+"쉬는 보이는 상태: 정지할 것이 없다."
+STOPPABLE_SHOWN: frozenset[BotStatus] = frozenset(
+    {BotStatus.RUNNING, BotStatus.ERROR, BotStatus.STOPPING}
+)
+"정지할 것이 있는 보이는 상태: 실행이 살아 있거나 오류다."
+
 _BUSY = (Stage.STOPPING, Stage.DELETING)
 
 STEP_DEADLINE_SECONDS = 30.0

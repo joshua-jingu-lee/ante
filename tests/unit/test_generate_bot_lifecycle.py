@@ -248,6 +248,24 @@ def test_check_fails_when_shown_pair_changes(
     assert gen._check_output(output, gen.render(lifecycle)) == 1
 
 
+def test_named_set_rows_come_from_the_model(gen: ModuleType) -> None:
+    text = gen.render(lifecycle)
+    assert "| `ALIVE_SHOWN` | `running`, `stopping` |" in text
+    assert "| `RESTING_SHOWN` | `created`, `stopped` |" in text
+    assert "| `STOPPABLE_SHOWN` | `running`, `stopping`, `error` |" in text
+    assert "어느 집합에도 들지 않는 보이는 상태: `deleted`." in text
+
+
+def test_check_fails_when_a_named_set_changes(
+    gen: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    output = tmp_path / "bot-lifecycle.md"
+    output.write_text(gen.render(lifecycle), encoding="utf-8")
+    fewer = lifecycle.ALIVE_SHOWN - {BotStatus.STOPPING}
+    monkeypatch.setattr(lifecycle, "ALIVE_SHOWN", fewer)
+    assert gen._check_output(output, gen.render(lifecycle)) == 1
+
+
 def _run(
     *args: str, home: Path, cwd: Path = _ROOT, hashseed: str = "0"
 ) -> subprocess.CompletedProcess[str]:
