@@ -21,7 +21,14 @@ import pytest
 from ante.bot import BotStatus
 from ante.bot.desired_store import DesiredStore
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
-from ante.bot.lifecycle import Desired, Intent, IntentReason, Reason, Stage
+from ante.bot.lifecycle import (
+    Desired,
+    Intent,
+    IntentReason,
+    Reason,
+    SaveDesired,
+    Stage,
+)
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
@@ -316,6 +323,28 @@ async def test_delete_save_failure_alerts_and_the_delete_goes_on(
     )
 
 
+async def test_executor_swallows_a_failed_save_after_the_alert(bare: StoreRig) -> None:
+    """실행기의 저장의 실패는 실행기에서 끝난다 — 감독자를 거치지 않고 부른다."""
+    bare.build()
+    bare.with_store()
+    await bare.executor.apply(SaveDesired(Desired.DELETE, Reason.COMMAND))
+    assert len(bare.notes(FAILED)) == 1
+
+
+async def test_executor_swallows_a_save_past_the_deadline(rig: StoreRig) -> None:
+    """실행기의 저장의 기한은 실행기에서 끝난다 — 감독자를 거치지 않고 부른다."""
+    rig.build()
+    held = rig.with_held()
+    held.hold()
+    applying = asyncio.ensure_future(
+        rig.executor.apply(SaveDesired(Desired.DELETE, Reason.COMMAND))
+    )
+    await until(lambda: rig.exec_clock.live(SAVE_DEADLINE_SECONDS) == 1)
+    rig.exec_clock.fire(SAVE_DEADLINE_SECONDS)
+    await asyncio.wait_for(applying, QUICK)
+    assert len(rig.notes(FAILED)) == 1
+
+
 async def test_save_past_the_deadline_moves_on_and_the_write_still_lands(
     rig: StoreRig, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -419,9 +448,19 @@ class FakeAccounts:
         self.suspended.append(account_id)
 
 
+def _wire_store_until_pr2(manager: Any, store: DesiredStore) -> None:
+    """관리자의 ``_ports`` 를 인스턴스에서 바꿔 끼운다(둘째 PR의 배선이 대신한다)."""
+    ports = manager._ports
+    manager._ports = lambda bot: dataclasses.replace(ports(bot), desired=store)
+
+
 @pytest.fixture
 async def mrig(tmp_path: Path) -> AsyncIterator[managed.Rig]:
-    """관리자의 틀: 관리자의 실행기의 포트에 바라는 상태의 저장소를 손으로 넘긴다."""
+    """관리자의 틀: 관리자의 실행기의 포트에 바라는 상태의 저장소를 손으로 넘긴다.
+
+    임시: 둘째 PR(#3718)이 운영의 배선을 넣으면 ``_wire_store_until_pr2`` 의 끼움을
+    지우고 관리자의 배선으로 세운다.
+    """
     db = Database(str(tmp_path / "manager.db"))
     await db.connect()
     made = managed.Rig(db, tmp_path)
@@ -430,11 +469,7 @@ async def mrig(tmp_path: Path) -> AsyncIterator[managed.Rig]:
     try:
         await made.setup()
         await db.execute_script(DESIRED_TABLE_SQL)
-        ports = made.manager._ports
-        store = DesiredStore(held)  # type: ignore[arg-type]
-        made.manager._ports = lambda bot: dataclasses.replace(  # type: ignore[method-assign]
-            ports(bot), desired=store
-        )
+        _wire_store_until_pr2(made.manager, DesiredStore(held))  # type: ignore[arg-type]
         yield made
     finally:
         held.release()

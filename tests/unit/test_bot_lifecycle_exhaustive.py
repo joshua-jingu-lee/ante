@@ -123,6 +123,10 @@ EXPECTED_STATES = {"1-True": 32687, "2-True": 44104, "3-False": 18933}
 "정책마다 도달 상태의 수(#3718에서 잠금). 바뀌면 이 숫자를 고친다 — 리뷰가 본다."
 UNSAVED_REASONS = frozenset({Reason.SHUTDOWN})
 "바라는 상태나 사유를 바꾸고도 저장하지 않는 전이의 사유: 서비스의 종료 하나다."
+FROM_BOOT = frozenset({Saved(Desired.STOP, Reason.SERVER_RESTART, never_ran=False)})
+"기동의 복원만 내는 저장의 값: 실행이 저장된 봇이 다시 뜨면 정지와 서버 재시작."
+WITHOUT_SAVE = frozenset({Saved(Desired.STOP, Reason.COMMAND, never_ran=True)})
+"어느 저장도 내지 않는 출발점: 저장된 값이 없는 봇(관리자가 등록할 때의 값)."
 
 EXPECTED_STEP_EFFECTS = {
     StopStep.END_RUN: (CloseGate, CancelRun),
@@ -362,10 +366,14 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     out = explore(policy, on_step=on_step)
     assert not boundaries, boundaries[0][:2000]
     assert unsaved == set(UNSAVED_REASONS)
+    booted_values: set[Saved] = set()
     for saved in BOOT_SAVED:
         state, effects = restore(saved)
-        reached.update(saved_values(effects, state))
-    assert reached <= set(BOOT_SAVED), sorted(map(repr, reached - set(BOOT_SAVED)))
+        booted_values.update(saved_values(effects, state))
+    assert booted_values == set(FROM_BOOT)
+    assert reached == set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE, sorted(
+        map(repr, reached ^ (set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE))
+    )
     key = f"{policy.max_restart_attempts}-{policy.auto_restart}"
     assert len(out.parents) == EXPECTED_STATES[key]
     assert len(out.parents) <= MAX_STATES
