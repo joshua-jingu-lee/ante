@@ -40,6 +40,7 @@ from ante.bot.exceptions import (
 from ante.bot.executor import BotEffects, BotPorts, steps_failed_lines
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
+    ALIVE_SHOWN,
     BOT_NOT_FOUND,
     BOT_STATE_CONFLICT,
     SERVICE_UNAVAILABLE,
@@ -485,11 +486,10 @@ class BotManager:
                 f"Bot already exists (deleted): {config.bot_id}"
             )
 
-        active_statuses = {BotStatus.RUNNING, BotStatus.STOPPING}
         for existing_bot in self._bots.values():
             if (
                 existing_bot.config.strategy_id == config.strategy_id
-                and existing_bot.status in active_statuses
+                and existing_bot.status in ALIVE_SHOWN
             ):
                 raise BotStrategyAlreadyRunningError(
                     f"전략 '{config.strategy_id}'은(는) 이미 봇 "

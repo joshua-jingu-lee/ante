@@ -758,7 +758,7 @@ class TelegramCommandReceiver:
 
     def _stop_target(self, args: list[str]) -> Bot | str:
         """중지할 봇(실행 중·에러·중지 중), 아니면 회신 문구."""
-        from ante.bot.config import BotStatus
+        from ante.bot.lifecycle import RESTING_SHOWN, STOPPABLE_SHOWN
 
         if not self._bot_manager:
             return "BotManager가 연결되지 않았습니다."
@@ -771,10 +771,10 @@ class TelegramCommandReceiver:
         if not bot:
             return f"봇을 찾을 수 없습니다: {bot_id}"
 
-        if bot.status in (BotStatus.CREATED, BotStatus.STOPPED):
+        if bot.status in RESTING_SHOWN:
             name = bot.config.name or bot_id
             return f"ℹ️ *봇 중지*\n\n봇: {name} ({bot_id})\n상태: 이미 중지됨"
-        if bot.status not in (BotStatus.RUNNING, BotStatus.ERROR, BotStatus.STOPPING):
+        if bot.status not in STOPPABLE_SHOWN:
             return f"이미 중지된 봇입니다: {bot_id}"
 
         return bot

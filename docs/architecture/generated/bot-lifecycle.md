@@ -174,3 +174,15 @@
 | `restart_exhausted` | 한도 소진의 정지 중에서 그대로, 끝까지 밟음 | `restart_exhausted` |
 | `server_restart` | 서버 재시작 뒤에서 그대로, 끝까지 밟음 | `server_restart` |
 | `shutdown` | 실행 중에서 `Shutdown()`, 끝까지 밟음 | `shutdown` |
+
+## 10. 이름 붙은 집합
+
+전이 모델이 내는 보이는 상태의 집합이다. 보이는 상태의 멤버를 모아 손으로 적은 집합은 구조 테스트(`tests/unit/contracts/test_bot_lifecycle_sets.py`)의 허용 목록 밖에 없다. 단계와의 합치는 전수 탐색이 본다.
+
+| 집합 | 원소 |
+| --- | --- |
+| `ALIVE_SHOWN` | `running`, `stopping` |
+| `RESTING_SHOWN` | `created`, `stopped` |
+| `STOPPABLE_SHOWN` | `running`, `stopping`, `error` |
+
+어느 집합에도 들지 않는 보이는 상태: `deleted`.
