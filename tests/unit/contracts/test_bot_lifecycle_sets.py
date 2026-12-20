@@ -3,13 +3,17 @@
 **손으로 적은 집합**: ``src/ante`` 의 튜플, 집합, 리스트 리터럴 가운데 원소가 둘
 이상이고 모두 보이는 상태의 멤버(``BotStatus.<멤버>`` 나 그 값의 문자열)인 것의
 (파일, 둘러싼 함수, ``ast.unparse``)가 ``ALLOWED_LITERALS`` 와 같다. 전이 모델의 정의
-``DEFINITIONS`` (이름 붙은 집합 셋과 ``SHOWN_PAIRS``)의 값 안은 세지 않는다. 뜻이 같은
-자리는 전이 모델의 이름 붙은 집합을 쓴다.
+``DEFINITIONS`` (``NAMED_SHOWN`` 의 집합과 ``SHOWN_PAIRS``)의 값 안은 세지 않는다. 한 식
+안에서 그 멤버 둘 이상과 견주는 ``or`` 로 이은 같음의 비교(와 ``and`` 로 이은 다름의
+비교)도 ``ALLOWED_COMPARISONS`` 와 같다. 뜻이 같은 자리는 전이 모델의 이름 붙은 집합을
+쓴다. 전이 모델에서 이름이 ``_SHOWN`` 으로 끝나는 정의는 ``NAMED_SHOWN`` 의 키와 같다.
 
 **등록의 확인**: ``src/ante`` 에서 ``_is_registered`` 와 ``_require_registered`` 를
 부르는 자리의 (파일, 둘러싼 함수, 호출의 글)이 ``EXPECTED_REGISTRATION_CALLS`` 와
-같다(더해도 빼도 실패한다, 까닭은 넷째 칸). 수명주기의 동작의 입구
-``LIFECYCLE_ENTRIES`` 의 몸에는 그 호출이 없다.
+같다(더해도 빼도 실패한다, 까닭은 넷째 칸). ``BotManager`` 의 코루틴 전부가 수명주기의
+입구 ``LIFECYCLE_ENTRIES``, 그 허용된 부르는 자리, 「그 밖」
+``OTHER_COROUTINES`` (까닭은 둘째 칸) 가운데 꼭 하나에 든다(더해도 빼도 실패한다).
+이름이 ``_supervised`` 로 끝나는 코루틴은 모두 입구다. 입구의 몸에는 그 호출이 없다.
 
 **표시 함수**: ``src/ante`` 에서 실행기의 ``_show`` 를 부르는 자리가
 ``EXPECTED_SHOW_CALLS`` 와 같다 — 효과의 적용 하나와, 감독자가 결함으로 닫힐 때 앞의
@@ -17,8 +21,11 @@
 
 알려진 한계: 둘러싼 함수의 이름으로 보므로 입구가 도우미를 거쳐 확인하는 것은 잡지
 못한다(배정의 입구 ``_assign_supervised`` 가 편집의 몸 ``_rebind_and_save`` 와 키의
-폐기를 거쳐 확인한다). 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
-문자열 안의 이름은 세지 않는다.
+폐기를 거쳐 확인한다). 코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
+같음이 잡는다). 손으로 적은 집합의 검사는 ``.value`` 로 쓴 멤버, 별칭으로 import한
+enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
+``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
+문자열 안의 이름도 세지 않는다.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import ast
 from collections.abc import Iterator
 from pathlib import Path
 
+from ante.bot import lifecycle
 from ante.bot.config import BotStatus
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -37,12 +45,8 @@ _EXECUTOR = "src/ante/bot/executor.py"
 _TREASURY = "src/ante/treasury/treasury.py"
 
 DEFINITIONS = frozenset(
-    {
-        (_LIFECYCLE, "ALIVE_SHOWN"),
-        (_LIFECYCLE, "RESTING_SHOWN"),
-        (_LIFECYCLE, "STOPPABLE_SHOWN"),
-        (_LIFECYCLE, "SHOWN_PAIRS"),
-    }
+    {(_LIFECYCLE, name) for name in lifecycle.NAMED_SHOWN}
+    | {(_LIFECYCLE, "SHOWN_PAIRS")}
 )
 
 ALLOWED_LITERALS = [
@@ -54,6 +58,8 @@ ALLOWED_LITERALS = [
         " 관리로의 간선과 맞서 새 순환이 생긴다",
     ),
 ]
+
+ALLOWED_COMPARISONS: list[tuple[str, str, str, str]] = []
 
 _REGISTRATION = frozenset({"_is_registered", "_require_registered"})
 _EDIT = "편집의 몸 — 기다림 뒤에 같은 봇인가를 다시 본다"
@@ -94,6 +100,11 @@ EXPECTED_REGISTRATION_CALLS = [
 ]
 
 LIFECYCLE_ENTRIES = (
+    "initialize",
+    "restore_bots",
+    "_restore_bot",
+    "create_bot",
+    "_create_bot",
     "start_bot",
     "resume_bot",
     "stop_bot",
@@ -113,8 +124,34 @@ LIFECYCLE_ENTRIES = (
     "_on_stop_request_supervised",
     "_on_account_suspended_supervised",
     "_on_account_activated_supervised",
+    "_settle_account",
 )
-"관리자의 수명주기의 입구: 시작, 재개, 정지, 삭제, 배정, 편집의 공개 함수와 감독의 몸."
+"관리자의 수명주기의 입구: 기동, 복원, 생성, 시작, 재개, 정지, 삭제, 배정, 편집, 계좌."
+
+_SWEEP = "계좌 정지의 주문 정리의 도우미 — 봇의 수명주기를 바꾸지 않는다"
+
+OTHER_COROUTINES = {
+    "is_bot_id_taken": "조회",
+    "_is_deleted_bot_id": "조회",
+    "_strategy_meta": "조회",
+    "_refuse_suspended_account": "계좌의 상태의 조회",
+    "get_signal_key": "키의 조회",
+    "validate_signal_key": "키의 대조",
+    "_change_in_edit": "편집의 몸 — 기다림 뒤의 확인은 부르는 _rebind_and_save가 한다",
+    "_edit_in": "감독자 안에서 편집의 몸을 돌린다 — 확인은 편집의 몸이 한다",
+    "_prepare_strategy": "전략의 준비",
+    "_rollback_update": "편집의 되돌림",
+    "_save_bot_config": "설정의 저장",
+    "_notify_cleanup_failure": "알림",
+    "_run_suspension_cleanup": _SWEEP,
+    "_sweep_round": _SWEEP,
+    "_sweep_account": _SWEEP,
+    "_notify_sweep": _SWEEP,
+    "_request_cancel": _SWEEP,
+    "_still_open": _SWEEP,
+    "_cancel_outcome": _SWEEP,
+}
+"입구도 허용된 부르는 자리도 아닌 관리자의 코루틴과 그 까닭."
 
 EXPECTED_SHOW_CALLS = [
     (_EXECUTOR, "BotEffects.apply", "self._show(effect.after)"),
@@ -139,7 +176,7 @@ def _src_sources() -> dict[str, str]:
 
 
 def _walk(node: ast.AST, owner: tuple[str, ...]) -> Iterator[tuple[ast.AST, str]]:
-    """노드마다 (노드, 둘러싼 클래스와 함수의 점 이름)을 낸다. 람다는 건너뛴다."""
+    """노드마다 (노드, 둘러싼 클래스와 함수의 점 이름). 람다 안은 바깥의 이름이다."""
     for child in ast.iter_child_nodes(node):
         inner = (*owner, child.name) if isinstance(child, _Scope) else owner
         yield child, ".".join(owner) or "<module>"
@@ -177,6 +214,29 @@ def hand_written_sets(sources: dict[str, str]) -> list[tuple[str, str, str]]:
             if id(node) in excluded or len(node.elts) < 2:
                 continue
             if all(_is_member(elt) for elt in node.elts):
+                found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
+def _member_comparands(node: ast.BoolOp) -> int:
+    want = ast.Eq if isinstance(node.op, ast.Or) else ast.NotEq
+    count = 0
+    for value in node.values:
+        if (
+            isinstance(value, ast.Compare)
+            and len(value.ops) == 1
+            and isinstance(value.ops[0], want)
+        ):
+            count += sum(_is_member(side) for side in (value.left, *value.comparators))
+    return count
+
+
+def hand_written_comparisons(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """멤버 둘 이상과 견주는 ``or`` 의 같음(``and`` 의 다름)의 비교의 자리."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        for node, owner in _walk(ast.parse(source), ()):
+            if isinstance(node, ast.BoolOp) and _member_comparands(node) >= 2:
                 found.append((path, owner, ast.unparse(node)))
     return sorted(found)
 
@@ -225,6 +285,49 @@ def entry_calls(source: str, entries: tuple[str, ...]) -> dict[str, list[str]]:
     return found
 
 
+def manager_coroutines(source: str) -> list[str]:
+    """``BotManager`` 의 본문에 바로 있는 코루틴의 이름(정의의 차례)."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ClassDef) and node.name == "BotManager":
+            return [
+                item.name
+                for item in node.body
+                if isinstance(item, ast.AsyncFunctionDef)
+            ]
+    return []
+
+
+def _allowed_owners() -> set[str]:
+    return {
+        owner.removeprefix("BotManager.")
+        for path, owner, _, _ in EXPECTED_REGISTRATION_CALLS
+        if path == _MANAGER
+    }
+
+
+def classification_problems(source: str) -> list[str]:
+    """코루틴마다 입구, 허용된 자리, 그 밖 가운데 꼭 하나에 드는지 본다."""
+    actual = manager_coroutines(source)
+    groups = {
+        "입구": set(LIFECYCLE_ENTRIES),
+        "허용된 자리": _allowed_owners() & set(actual),
+        "그 밖": set(OTHER_COROUTINES),
+    }
+    problems = [
+        f"{name}: {[g for g, names in groups.items() if name in names]}"
+        for name in actual
+        if sum(name in names for names in groups.values()) != 1
+    ]
+    stale = set().union(*groups.values()) - set(actual)
+    problems += [f"{name}: 관리자에 없다" for name in sorted(stale)]
+    problems += [
+        f"{name}: 감독의 몸인데 입구가 아니다"
+        for name in actual
+        if name.endswith("_supervised") and name not in LIFECYCLE_ENTRIES
+    ]
+    return problems
+
+
 def _expected_registration() -> list[tuple[str, str, str]]:
     return sorted((p, o, t) for p, o, t, _ in EXPECTED_REGISTRATION_CALLS)
 
@@ -238,14 +341,36 @@ def test_no_hand_written_shown_set_outside_the_allowed_sites() -> None:
     assert hand_written_sets(_src_sources()) == expected
 
 
+def test_no_hand_written_shown_comparison_outside_the_allowed_sites() -> None:
+    assert all(reason for *_, reason in ALLOWED_COMPARISONS)
+    expected = sorted((p, o, t) for p, o, t, _ in ALLOWED_COMPARISONS)
+    assert hand_written_comparisons(_src_sources()) == expected
+
+
 def test_excluded_definitions_exist_in_the_lifecycle_model() -> None:
     names = {name for path, name in DEFINITIONS if path == _LIFECYCLE}
-    assert names <= defined_names(_read(_LIFECYCLE))
+    defined = defined_names(_read(_LIFECYCLE))
+    assert names <= defined
+    shown = {n for n in defined if n.endswith("_SHOWN")} - {"NAMED_SHOWN"}
+    assert shown == set(lifecycle.NAMED_SHOWN)
 
 
 def test_registration_checks_are_the_listed_sites() -> None:
     assert all(reason for *_, reason in EXPECTED_REGISTRATION_CALLS)
     assert calls_of(_src_sources(), _REGISTRATION) == _expected_registration()
+
+
+def test_every_manager_coroutine_is_classified() -> None:
+    assert all(OTHER_COROUTINES.values())
+    assert classification_problems(_read(_MANAGER)) == []
+
+
+def test_public_coroutines_are_entries_or_listed() -> None:
+    public = {n for n in manager_coroutines(_read(_MANAGER)) if not n.startswith("_")}
+    entries = public & set(LIFECYCLE_ENTRIES)
+    others = public & (set(OTHER_COROUTINES) | _allowed_owners())
+    assert entries | others == public
+    assert not entries & others
 
 
 def test_lifecycle_entries_do_not_check_registration() -> None:
@@ -290,6 +415,46 @@ def test_control_set_outside_the_definitions_is_caught() -> None:
     sources = {_LIFECYCLE: "OTHER = frozenset({BotStatus.CREATED, BotStatus.ERROR})\n"}
     assert hand_written_sets(sources) == [
         (_LIFECYCLE, "<module>", "{BotStatus.CREATED, BotStatus.ERROR}")
+    ]
+
+
+def test_control_or_comparison_is_caught() -> None:
+    sources = {
+        _MANAGER: "def f(s):\n"
+        "    return s == BotStatus.RUNNING or s == BotStatus.STOPPING\n"
+        "def g(s):\n"
+        "    return s != 'created' and s != 'stopped'\n"
+        "def h(s):\n"
+        "    return s == BotStatus.RUNNING or s is None\n"
+    }
+    assert hand_written_comparisons(sources) == [
+        (_MANAGER, "f", "s == BotStatus.RUNNING or s == BotStatus.STOPPING"),
+        (_MANAGER, "g", "s != 'created' and s != 'stopped'"),
+    ]
+
+
+def test_control_new_public_coroutine_is_caught() -> None:
+    source = _replace_once(
+        _read(_MANAGER),
+        "    async def start_bot(self, bot_id: str) -> None:\n",
+        "    async def probe_bot(self, bot_id: str) -> None:\n"
+        "        return None\n\n"
+        "    async def start_bot(self, bot_id: str) -> None:\n",
+    )
+    assert classification_problems(source) == ["probe_bot: []"]
+
+
+def test_control_new_supervised_body_is_caught() -> None:
+    source = _replace_once(
+        _read(_MANAGER),
+        "    async def start_bot(self, bot_id: str) -> None:\n",
+        "    async def _probe_supervised(self, bot_id: str) -> None:\n"
+        "        return None\n\n"
+        "    async def start_bot(self, bot_id: str) -> None:\n",
+    )
+    assert classification_problems(source) == [
+        "_probe_supervised: []",
+        "_probe_supervised: 감독의 몸인데 입구가 아니다",
     ]
 
 

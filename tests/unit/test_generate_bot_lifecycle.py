@@ -262,7 +262,7 @@ def test_check_fails_when_a_named_set_changes(
     output = tmp_path / "bot-lifecycle.md"
     output.write_text(gen.render(lifecycle), encoding="utf-8")
     fewer = lifecycle.ALIVE_SHOWN - {BotStatus.STOPPING}
-    monkeypatch.setattr(lifecycle, "ALIVE_SHOWN", fewer)
+    monkeypatch.setitem(lifecycle.NAMED_SHOWN, "ALIVE_SHOWN", fewer)
     assert gen._check_output(output, gen.render(lifecycle)) == 1
 
 

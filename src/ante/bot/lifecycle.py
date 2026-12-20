@@ -528,6 +528,12 @@ STOPPABLE_SHOWN: frozenset[BotStatus] = frozenset(
     {BotStatus.RUNNING, BotStatus.ERROR, BotStatus.STOPPING}
 )
 "정지할 것이 있는 보이는 상태: 실행이 살아 있거나 오류다."
+NAMED_SHOWN: dict[str, frozenset[BotStatus]] = {
+    "ALIVE_SHOWN": ALIVE_SHOWN,
+    "RESTING_SHOWN": RESTING_SHOWN,
+    "STOPPABLE_SHOWN": STOPPABLE_SHOWN,
+}
+"이름 붙은 보이는 상태의 집합 전부(생성 문서와 구조 테스트가 읽는다)."
 
 _BUSY = (Stage.STOPPING, Stage.DELETING)
 

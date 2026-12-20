@@ -343,13 +343,15 @@ def saved_values(effects: tuple[Effect, ...], live: Lifecycle) -> set[Saved]:
 
 
 _RESTING_STAGES = (Stage.IDLE, Stage.DELETING, Stage.DELETE_STALLED)
+_STOPPABLE_STAGES = (Stage.RUNNING, Stage.STOPPING, Stage.RESTART_WAIT)
 
 
 def shown_set_violations(states: Iterable[Lifecycle]) -> list[str]:
     """이름 붙은 집합 셋(#3722)과 단계의 합치: 보이는 상태가 단계에 맞는 집합에 든다.
 
     실행 중이나 정지 중이면 ``ALIVE_SHOWN`` 에 들고 거꾸로도 그렇다. 재시작 대기이면
-    오류다. 쉼, 삭제 중, 삭제 멈춤이면 ``RESTING_SHOWN`` 에 들거나 오류이고, 오류이면
+    오류다. 실행 중, 정지 중, 재시작 대기이면 ``STOPPABLE_SHOWN`` 에 든다. 쉼, 삭제 중,
+    삭제 멈춤이면 ``RESTING_SHOWN`` 에 들거나 오류이고, 오류이면
     오류의 표지가 참이며 단계가 쉼이면 종료 중의 표지도 참이다. 삭제됨이면 보이는
     상태도 삭제됨이고 세 집합 어디에도 없다.
     """
@@ -361,6 +363,10 @@ def shown_set_violations(states: Iterable[Lifecycle]) -> list[str]:
             bad.append(f"ALIVE_SHOWN과 단계가 어긋난다: {s}")
         elif s.stage is Stage.RESTART_WAIT and s.shown is not E:
             bad.append(f"재시작 대기의 보이는 상태가 오류가 아니다: {s}")
+        elif s.stage in _STOPPABLE_STAGES and s.shown not in lifecycle.STOPPABLE_SHOWN:
+            bad.append(
+                f"정지할 것이 있는 단계의 보이는 상태가 STOPPABLE_SHOWN 밖이다: {s}"
+            )
         elif s.stage in _RESTING_STAGES and s.shown is E:
             if not s.has_error or (s.stage is Stage.IDLE and not s.shutting_down):
                 bad.append(f"쉬는 단계의 오류에 표지가 없다: {s}")
@@ -383,6 +389,11 @@ def test_named_shown_sets_cover_the_status_without_deleted() -> None:
     assert stoppable - alive == {E}
     assert not resting & stoppable
     assert alive | resting | stoppable == set(BotStatus) - {D}
+    assert lifecycle.NAMED_SHOWN == {
+        "ALIVE_SHOWN": alive,
+        "RESTING_SHOWN": resting,
+        "STOPPABLE_SHOWN": stoppable,
+    }
 
 
 @pytest.mark.parametrize(

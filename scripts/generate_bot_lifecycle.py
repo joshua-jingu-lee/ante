@@ -726,10 +726,10 @@ def render(m: ModuleType) -> str:
     lines += _table(("사유", "사건의 열", "`stop_reason`"), rows9)
     lines += _notes([(route, None) for route in noted])
 
-    named = [name for name in vars(m) if name.endswith("_SHOWN")]
+    named = list(m.NAMED_SHOWN)
     if not named:
         raise GenerationError("전이 모델에 이름 붙은 보이는 상태의 집합이 없다")
-    covered = set().union(*(getattr(m, name) for name in named))
+    covered = set().union(*m.NAMED_SHOWN.values())
     outside = [_code(s.value) for s in status_order if s not in covered]
     lines += [
         "",
@@ -746,7 +746,7 @@ def render(m: ModuleType) -> str:
             (
                 _code(name),
                 ", ".join(
-                    _code(s.value) for s in status_order if s in getattr(m, name)
+                    _code(s.value) for s in status_order if s in m.NAMED_SHOWN[name]
                 ),
             )
             for name in named
