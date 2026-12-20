@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import importlib.util
 import json
 import os
 import signal
@@ -12,6 +14,7 @@ import textwrap
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -599,3 +602,368 @@ def test_report_outcome(
     when: str, passed: bool, skipped: bool, wasxfail: bool, expected: str
 ) -> None:
     assert report_outcome(when, passed, skipped, wasxfail) == expected
+
+
+def _load_cancel_gate() -> ModuleType:
+    """끼움 모듈을 이 프로세스에 싣는다(환경 변수가 없어 감싸기는 하지 않는다)."""
+    spec = importlib.util.spec_from_file_location(
+        "e2e_cancel_gate_under_test", harness.NETGUARD_DIR / "cancel_gate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _FakeAdapter:
+    """취소를 받은 차례를 적는 가짜 증권사."""
+
+    def __init__(self) -> None:
+        self.cancelled: list[str] = []
+
+    async def cancel_order(self, order_id: str) -> bool:
+        self.cancelled.append(order_id)
+        return True
+
+
+class _NoCancelAdapter:
+    """취소 함수의 이름이 바뀐 가짜 증권사."""
+
+    async def cancel(self, order_id: str) -> bool:
+        return True
+
+
+def _fake_adapter_class() -> type[_FakeAdapter]:
+    """테스트마다 새 클래스(감싸기가 다른 테스트로 새지 않게)."""
+    return type(
+        "FakeAdapter", (_FakeAdapter,), {"cancel_order": _FakeAdapter.cancel_order}
+    )
+
+
+async def _wait_for_file(path: Path, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
+class TestCancelGate:
+    """붙듦의 끼움: 들어온 취소를 적고, 풀리거나 기한이 지나면 원래의 함수를 부른다."""
+
+    def test_records_entry_and_holds_until_release(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        cls = _fake_adapter_class()
+        gate.install(cls, tmp_path, None, hold_seconds=30.0)
+        adapter = cls()
+
+        async def _scenario() -> None:
+            task = asyncio.create_task(adapter.cancel_order("o-1"))
+            try:
+                assert await _wait_for_file(tmp_path / gate.ENTERED, 5.0)
+                await asyncio.sleep(0.2)
+                assert not task.done()
+                assert adapter.cancelled == []
+                (tmp_path / gate.RELEASE).touch()
+                assert await asyncio.wait_for(task, timeout=5.0) is True
+            finally:
+                (tmp_path / gate.RELEASE).touch()
+                await asyncio.wait_for(task, timeout=5.0)
+
+        asyncio.run(_scenario())
+        assert adapter.cancelled == ["o-1"]
+        lines = (tmp_path / gate.ENTERED).read_text(encoding="utf-8").splitlines()
+        assert lines == [f"{os.getpid()} o-1"]
+
+    def test_released_gate_stays_open(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        cls = _fake_adapter_class()
+        gate.install(cls, tmp_path, None, hold_seconds=30.0)
+        (tmp_path / gate.RELEASE).touch()
+        adapter = cls()
+
+        async def _twice() -> list[bool]:
+            first = await asyncio.wait_for(adapter.cancel_order("a"), timeout=5.0)
+            second = await asyncio.wait_for(adapter.cancel_order("b"), timeout=5.0)
+            return [first, second]
+
+        assert asyncio.run(_twice()) == [True, True]
+        assert adapter.cancelled == ["a", "b"]
+        entered = (tmp_path / gate.ENTERED).read_text(encoding="utf-8").splitlines()
+        assert len(entered) == 2
+
+    def test_calls_original_after_own_deadline(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        cls = _fake_adapter_class()
+        gate.install(cls, tmp_path, None, hold_seconds=0.3)
+        adapter = cls()
+        started = time.monotonic()
+        result = asyncio.run(asyncio.wait_for(adapter.cancel_order("o-2"), 10.0))
+        elapsed = time.monotonic() - started
+        assert result is True
+        assert adapter.cancelled == ["o-2"]
+        assert 0.3 <= elapsed < 5.0
+        assert not (tmp_path / gate.RELEASE).exists()
+
+    def test_marker_is_written_only_after_wrapping(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        cls = _fake_adapter_class()
+        original = cls.__dict__["cancel_order"]
+        marker = tmp_path / "pids"
+        gate.install(cls, tmp_path, str(marker))
+        assert cls.__dict__["cancel_order"] is not original
+        assert cls.__dict__["cancel_order"].__wrapped__ is original
+        assert marker.read_text(encoding="utf-8").split() == [str(os.getpid())]
+
+    def test_missing_cancel_function_leaves_no_marker(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        marker = tmp_path / "pids"
+        with pytest.raises(gate.CancelGateError):
+            gate.install(_NoCancelAdapter, tmp_path, str(marker))
+        assert not marker.exists()
+        assert not hasattr(_NoCancelAdapter, "cancel_order")
+
+    def test_inherited_cancel_function_is_not_wrapped(self, tmp_path: Path) -> None:
+        gate = _load_cancel_gate()
+        marker = tmp_path / "pids"
+        child = type("Child", (_FakeAdapter,), {})
+        with pytest.raises(gate.CancelGateError):
+            gate.install(child, tmp_path, str(marker))
+        assert not marker.exists()
+        assert "cancel_order" not in child.__dict__
+
+
+_CANCEL_GATE_PROBE = """
+    import json, os
+    from ante.broker.mock import MockBrokerAdapter
+    wrapped = getattr(MockBrokerAdapter.cancel_order, "__wrapped__", None)
+    print(json.dumps({"pid": os.getpid(), "wrapped": wrapped is not None}))
+"""
+
+
+class TestCancelGateInjection:
+    """하네스의 환경으로 띄운 하위 프로세스에 붙듦의 끼움이 실리는가."""
+
+    @pytest.fixture
+    def env(self) -> Iterator[DaemonHarness]:
+        env = DaemonHarness.create()
+        try:
+            yield env
+        finally:
+            env.cleanup()
+
+    def _probe(self, env: DaemonHarness) -> tuple[dict[str, object], str]:
+        proc = subprocess.run(
+            [sys.executable, "-c", textwrap.dedent(_CANCEL_GATE_PROBE)],
+            env=env.env(),
+            cwd=env.work_dir,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+        return json.loads(proc.stdout), proc.stderr
+
+    def test_flag_is_off_by_default(self, env: DaemonHarness) -> None:
+        child = env.env()
+        assert harness.CANCEL_GATE_ENV not in child
+        assert harness.CANCEL_GATE_MARKER_ENV not in child
+        env.cancel_gate = True
+        child = env.env()
+        assert Path(child[harness.CANCEL_GATE_ENV]) == env.cancel_gate_dir
+        assert env.cancel_gate_dir.is_relative_to(env.root)
+        assert Path(child[harness.CANCEL_GATE_MARKER_ENV]).is_relative_to(env.root)
+        assert child["PYTHONPATH"].count(os.pathsep) == 1
+
+    def test_without_flag_cancel_is_not_wrapped(self, env: DaemonHarness) -> None:
+        result, stderr = self._probe(env)
+        assert result["wrapped"] is False
+        assert env.cancel_gate_pids() == set()
+        assert "sitecustomize" not in stderr
+
+    def test_with_flag_cancel_is_wrapped_and_marked(self, env: DaemonHarness) -> None:
+        env.cancel_gate = True
+        result, stderr = self._probe(env)
+        assert result["wrapped"] is True
+        assert env.cancel_gate_pids() == {result["pid"]}
+        assert env.cancel_entries() == []
+        assert "sitecustomize" not in stderr
+        assert "Warning" not in stderr
+
+    def test_release_is_idempotent(self, env: DaemonHarness) -> None:
+        env.cancel_gate = True
+        assert not env.cancel_released()
+        env.release_cancels()
+        env.release_cancels()
+        assert env.cancel_released()
+
+
+_FAKE_CLI_OK = """
+    import json
+    print(json.dumps({"status": "ok", "data": {"n": 1}}))
+"""
+
+_FAKE_CLI_ERROR = """
+    import json, sys
+    print(json.dumps({"status": "error", "code": "BOT_STATE_CONFLICT"}))
+    sys.exit(1)
+"""
+
+_FAKE_CLI_HELD = """
+    import pathlib, signal, sys, time
+    gate = pathlib.Path(sys.argv[1])
+    seen = pathlib.Path(sys.argv[2])
+    def _on_term(*_):
+        seen.write_text(str((gate / "release").exists()))
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, _on_term)
+    (gate / "ready").touch()
+    time.sleep(60)
+"""
+
+
+def _fake_cli(
+    monkeypatch: pytest.MonkeyPatch, env: DaemonHarness, code: str, *extra: str
+) -> None:
+    def _argv(*args: str) -> list[str]:
+        return [sys.executable, "-c", textwrap.dedent(code), *extra]
+
+    monkeypatch.setattr(env, "cli_argv", _argv)
+
+
+class TestSpawnCli:
+    """기다리지 않고 띄운 CLI: 판정은 ``run_json_command``와 같고 정리가 끝낸다."""
+
+    @pytest.fixture
+    def env(self) -> Iterator[DaemonHarness]:
+        env = DaemonHarness.create()
+        try:
+            yield env
+        finally:
+            env.cleanup()
+
+    def test_result_judges_success(
+        self, env: DaemonHarness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _fake_cli(monkeypatch, env, _FAKE_CLI_OK)
+        pending = env.spawn_cli("bot", "stop", "x")
+        result = pending.result(timeout=30)
+        assert result.payload == {"status": "ok", "data": {"n": 1}}
+        assert not pending.alive()
+        assert pending.proc in env._spawned
+
+    def test_result_judges_failure(
+        self, env: DaemonHarness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _fake_cli(monkeypatch, env, _FAKE_CLI_ERROR)
+        with pytest.raises(CliCallError, match="returncode: 1"):
+            env.spawn_cli("bot", "start", "x").result(timeout=30)
+        failed = env.spawn_cli("bot", "start", "x").result(
+            expect_failure=True, timeout=30
+        )
+        assert failed.payload["code"] == "BOT_STATE_CONFLICT"
+
+    def test_cleanup_releases_the_gate_before_ending_the_group(
+        self, env: DaemonHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        env.cancel_gate = True
+        env.cancel_gate_dir.mkdir(exist_ok=True)
+        seen = tmp_path / "release-seen"
+        _fake_cli(monkeypatch, env, _FAKE_CLI_HELD, str(env.cancel_gate_dir), str(seen))
+        pending = env.spawn_cli("bot", "stop", "x")
+        ready = harness.wait_until(
+            lambda: (env.cancel_gate_dir / "ready").exists(),
+            bool,
+            seconds=30,
+            interval=0.05,
+        )
+        assert ready
+        assert pending.alive()
+        pgid = pending.proc.pid
+        env.cleanup()
+        assert not group_alive(pgid)
+        assert seen.read_text() == "True"
+
+
+class _FakeProc:
+    """끝난 것으로 보이는 가짜 프로세스(신호를 받지 않는다)."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+        self.stdout = None
+        self.stderr = None
+        self.returncode = 0
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+class TestCleanupRunsOnce:
+    """정리를 두 번 불러도 한 번만 일한다: 거둔 그룹에 다시 신호를 보내지 않는다."""
+
+    def test_second_cleanup_signals_nothing_and_touches_no_files(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        terminated: list[int] = []
+        removed: list[Path] = []
+        real_rmtree = harness.shutil.rmtree
+
+        def _terminate(pgid: int, **_: object) -> str:
+            terminated.append(pgid)
+            return "gone"
+
+        def _rmtree(path: Path, *args: object, **kwargs: object) -> None:
+            removed.append(Path(path))
+            real_rmtree(path)
+
+        monkeypatch.setattr(harness, "terminate_process_group", _terminate)
+        monkeypatch.setattr(harness.shutil, "rmtree", _rmtree)
+        env = DaemonHarness.create()
+        env.cancel_gate = True
+        first, second = _FakeProc(910001), _FakeProc(910002)
+        env._spawned = [first, second]
+        env.proc = first
+        env.cleanup()
+        assert terminated == [910001, 910002]
+        assert removed == [env.root]
+        env.cleanup()
+        assert terminated == [910001, 910002]
+        assert removed == [env.root]
+        assert not env.root.exists()
+
+
+_HELD = {
+    "entries": ["1 o-1"],
+    "released": False,
+    "stop_alive": True,
+    "status": "stopping",
+}
+
+
+class TestCheckHeld:
+    """겹침의 판정은 네 조건을 저마다 본다: 하나만 거짓이어도 그 조건을 말한다."""
+
+    def test_all_conditions_hold(self) -> None:
+        harness.check_held(**_HELD, where="w")
+
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"entries": []}, "한 줄이 아니다"),
+            ({"entries": ["1 o-1", "1 o-1"]}, "한 줄이 아니다"),
+            ({"released": True}, "붙듦이 이미 풀렸다"),
+            ({"stop_alive": False}, "정지의 CLI가 이미 끝났다"),
+            ({"status": "stopped"}, "봇이 정지 중이 아니다"),
+        ],
+        ids=["no-entry", "two-entries", "released", "stop-ended", "not-stopping"],
+    )
+    def test_each_condition_alone_fails(
+        self, change: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(AssertionError, match=message) as caught:
+            harness.check_held(**{**_HELD, **change}, where="where-mark")
+        assert "where-mark" in str(caught.value)

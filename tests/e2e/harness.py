@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ import time
 import warnings
 import zlib
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -42,6 +43,11 @@ NETGUARD_LOG_ENV = "ANTE_E2E_NETGUARD_LOG"
 NETGUARD_MARKER_ENV = "ANTE_E2E_NETGUARD_MARKER"
 MOCK_LIVE_ENV = "ANTE_E2E_ALLOW_MOCK_LIVE"
 MOCK_LIVE_MARKER_ENV = "ANTE_E2E_MOCK_LIVE_MARKER"
+CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
+CANCEL_GATE_MARKER_ENV = "ANTE_E2E_CANCEL_GATE_MARKER"
+CANCEL_GATE_ENTERED = "entered"
+CANCEL_GATE_RELEASE = "release"
+OPEN_ORDER_STATUSES = ("open", "partially_filled")
 
 RECORD_DIR_ENV = "ANTE_E2E_RECORD_DIR"
 RECORD_VERSION = 1
@@ -124,18 +130,39 @@ def run_json_command(
             elapsed = time.monotonic() - started
             recorder.record_cli(argv, None, None, elapsed, expect_failure)
         raise
+    return judge_json_command(
+        argv,
+        proc.returncode,
+        proc.stdout,
+        proc.stderr,
+        recorder=recorder,
+        seconds=time.monotonic() - started,
+        expect_failure=expect_failure,
+    )
+
+
+def judge_json_command(
+    argv: Sequence[str],
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    *,
+    recorder: RunRecorder | None,
+    seconds: float,
+    expect_failure: bool,
+) -> CliResult:
+    """끝난 명령의 stdout을 JSON 하나로 읽어 기록하고 성공과 실패를 판정한다."""
     try:
-        payload: Any = json.loads(proc.stdout)
+        payload: Any = json.loads(stdout)
         parsed = True
     except json.JSONDecodeError:
         payload = None
         parsed = False
     if recorder is not None:
-        elapsed = time.monotonic() - started
         recorder.record_cli(
-            argv, proc.returncode, payload, elapsed, expect_failure, parsed=parsed
+            argv, returncode, payload, seconds, expect_failure, parsed=parsed
         )
-    result = CliResult(tuple(argv), proc.returncode, payload, proc.stdout, proc.stderr)
+    result = CliResult(tuple(argv), returncode, payload, stdout, stderr)
     if expect_failure:
         if not result.failed:
             raise CliCallError(_describe("실패가 기대됐지만 성공했다", result))
@@ -464,6 +491,29 @@ def session_failure_reason(results: Sequence[tuple[str, str]]) -> str | None:
     return None
 
 
+def check_held(
+    *,
+    entries: Sequence[str],
+    released: bool,
+    stop_alive: bool,
+    status: str,
+    where: str,
+) -> None:
+    """겹침의 판정: 취소 하나가 붙들려 있고, 풀리지 않았고, 정지의 CLI가 살아 있고,
+    봇이 정지 중이다. 하나라도 아니면 그 조건을 적은 ``AssertionError``를 낸다.
+    """
+    if len(entries) != 1:
+        raise AssertionError(
+            f"끼움에 든 취소가 한 줄이 아니다: {list(entries)} — {where}"
+        )
+    if released:
+        raise AssertionError(f"붙듦이 이미 풀렸다 — {where}")
+    if not stop_alive:
+        raise AssertionError(f"정지의 CLI가 이미 끝났다 — {where}")
+    if status != "stopping":
+        raise AssertionError(f"봇이 정지 중이 아니다: {status} — {where}")
+
+
 def wait_until[T](
     fetch: Callable[[], T],
     done: Callable[[T], bool],
@@ -529,6 +579,51 @@ def ante_src_dir() -> Path:
     return Path(spec.origin).resolve().parent.parent
 
 
+class PendingCli:
+    """기다리지 않고 띄운 CLI 하나. 끝나지 않은 채 시나리오가 끝나면 정리가 끝낸다."""
+
+    def __init__(
+        self,
+        proc: subprocess.Popen[str],
+        argv: tuple[str, ...],
+        recorder: RunRecorder | None,
+    ) -> None:
+        self.proc = proc
+        self.argv = argv
+        self._recorder = recorder
+        self._started = time.monotonic()
+        self._output: tuple[str, str] | None = None
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def result(
+        self, *, expect_failure: bool = False, timeout: float = CLI_TIMEOUT_SECONDS
+    ) -> CliResult:
+        """끝나기를 ``timeout``초까지 기다려 ``run_json_command``와 같게 판정한다."""
+        if self._output is None:
+            try:
+                self._output = self.proc.communicate(timeout=timeout)
+            except BaseException:
+                if self._recorder is not None:
+                    elapsed = time.monotonic() - self._started
+                    self._recorder.record_cli(
+                        self.argv, None, None, elapsed, expect_failure
+                    )
+                raise
+        stdout, stderr = self._output
+        assert self.proc.returncode is not None
+        return judge_json_command(
+            self.argv,
+            self.proc.returncode,
+            stdout,
+            stderr,
+            recorder=self._recorder,
+            seconds=time.monotonic() - self._started,
+            expect_failure=expect_failure,
+        )
+
+
 class DaemonHarness:
     """임시 루트 하나와 그 아래에서 도는 CLI·데몬 하위 프로세스."""
 
@@ -546,10 +641,15 @@ class DaemonHarness:
         self.net_log_path = root / "net-attempts.jsonl"
         self.net_marker_path = root / "netguard-pids"
         self.mock_live_marker_path = root / "mock-live-pids"
+        self.cancel_gate_dir = root / "cancel-gate"
+        self.cancel_gate_marker_path = root / "cancel-gate-pids"
         self.allow_mock_live = False
+        self.cancel_gate = False
         self.token: str | None = None
         self.proc: subprocess.Popen[bytes] | None = None
-        self._spawned: list[subprocess.Popen[bytes]] = []
+        self._spawned: list[subprocess.Popen[Any]] = []
+        self._reaped: set[int] = set()
+        self._cleaned = False
         self.daemon_pid: int | None = None
         self._log_file: IO[bytes] | None = None
         self._final_diagnostics: str | None = None
@@ -565,6 +665,7 @@ class DaemonHarness:
                 harness.home_dir,
                 harness.work_dir,
                 harness.logs_dir,
+                harness.cancel_gate_dir,
             ):
                 path.mkdir()
             size = len(os.fsencode(harness.socket_path))
@@ -585,7 +686,8 @@ class DaemonHarness:
     def env(self) -> dict[str, str]:
         """하위 프로세스의 환경. ``os.environ``을 복사하지 않는다.
 
-        ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을 켠다.
+        ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을,
+        ``cancel_gate``이면 mock 브로커의 취소를 붙드는 끼움(``cancel_gate.py``)을 켠다.
         """
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -602,6 +704,9 @@ class DaemonHarness:
         if self.allow_mock_live:
             env[MOCK_LIVE_ENV] = "1"
             env[MOCK_LIVE_MARKER_ENV] = str(self.mock_live_marker_path)
+        if self.cancel_gate:
+            env[CANCEL_GATE_ENV] = str(self.cancel_gate_dir)
+            env[CANCEL_GATE_MARKER_ENV] = str(self.cancel_gate_marker_path)
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
         return env
@@ -618,6 +723,27 @@ class DaemonHarness:
             expect_failure=expect_failure,
         )
         return result.payload
+
+    def spawn_cli(self, *args: str) -> PendingCli:
+        """CLI를 JSON 형식으로 띄우고 끝나기를 기다리지 않는다.
+
+        새 세션으로 띄워 정리 목록에 넣는다 — 시나리오가 실패해도 ``cleanup``이 그
+        프로세스 그룹을 끝낸다. 판정과 기록은 ``PendingCli.result``가 한다.
+        """
+        argv = self.cli_argv(*args)
+        proc = subprocess.Popen(
+            argv,
+            env=self.env(),
+            cwd=self.work_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            start_new_session=True,
+        )
+        self._spawned.append(proc)
+        return PendingCli(proc, tuple(argv), self.recorder)
 
     def init(self) -> dict[str, Any]:
         payload = self.cli("init")
@@ -715,6 +841,44 @@ class DaemonHarness:
         text = self.mock_live_marker_path.read_text(encoding="utf-8")
         return {int(line) for line in text.split()}
 
+    def cancel_gate_pids(self) -> set[int]:
+        """취소를 붙드는 끼움이 감싸기를 마친 하위 프로세스의 pid."""
+        if not self.cancel_gate_marker_path.exists():
+            return set()
+        text = self.cancel_gate_marker_path.read_text(encoding="utf-8")
+        return {int(line) for line in text.split()}
+
+    def cancel_entries(self) -> list[str]:
+        """끼움에 들어온 취소의 줄(pid와 주문 번호). 붙든 것과 지난 것을 모두 센다."""
+        path = self.cancel_gate_dir / CANCEL_GATE_ENTERED
+        if not path.exists():
+            return []
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return [line for line in lines if line.strip()]
+
+    def cancel_released(self) -> bool:
+        return (self.cancel_gate_dir / CANCEL_GATE_RELEASE).exists()
+
+    def release_cancels(self) -> None:
+        """붙든 취소를 풀고, 그 뒤의 취소도 곧바로 지나게 한다(여러 번 불러도 같다)."""
+        self.cancel_gate_dir.mkdir(parents=True, exist_ok=True)
+        (self.cancel_gate_dir / CANCEL_GATE_RELEASE).touch()
+
+    def tracked_orders(self, bot_id: str, *, open_only: bool = True) -> int:
+        """데몬 DB의 주문 추적기에서 그 봇의 주문 수(읽기 전용으로 연다).
+
+        ``open_only``이면 열린 주문(``open``·``partially_filled``)만 센다.
+        """
+        uri = f"file:{self.config_dir / 'db' / 'ante.db'}?mode=ro"
+        query = "SELECT COUNT(*) FROM order_tracker WHERE bot_id = ?"
+        params: tuple[str, ...] = (bot_id,)
+        if open_only:
+            query += " AND status IN (?, ?)"
+            params = (bot_id, *OPEN_ORDER_STATUSES)
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            row = conn.execute(query, params).fetchone()
+        return int(row[0])
+
     def net_attempts(self) -> list[dict[str, Any]]:
         if not self.net_log_path.exists():
             return []
@@ -737,15 +901,33 @@ class DaemonHarness:
         return "\n".join(parts)
 
     def cleanup(self) -> None:
-        """타이머를 끄고, 띄운 프로세스 그룹을 모두 비우고, 임시 루트를 지운다."""
+        """타이머를 끄고, 붙든 취소를 풀고, 띄운 프로세스 그룹을 비우고, 루트를 지운다.
+
+        붙듦을 먼저 푸는 것은 데몬의 종료가 붙든 취소를 기다리며 늦어지지 않게 하기
+        위해서다. 띄운 CLI의 파이프도 닫는다. 한 번만 일한다 — 다시 부르면 아무것도
+        하지 않고, 거둔 프로세스의 그룹에는 다시 신호를 보내지 않는다(그 pid는 다른
+        프로세스에 다시 쓰였을 수 있다).
+        """
         signal.setitimer(signal.ITIMER_REAL, 0)
+        if self._cleaned:
+            return
+        self._cleaned = True
         try:
+            if self.cancel_gate and self.cancel_gate_dir.is_dir():
+                with suppress(OSError):
+                    self.release_cancels()
             procs = list(self._spawned)
             if self.proc is not None and self.proc not in procs:
                 procs.append(self.proc)
             for proc in procs:
+                if id(proc) in self._reaped:
+                    continue
                 terminate_process_group(proc.pid, reap=proc.poll)
                 proc.wait(timeout=GROUP_KILL_SECONDS)
+                self._reaped.add(id(proc))
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        pipe.close()
         finally:
             self._close_log()
             _RECORDERS.pop(str(self.config_dir), None)
