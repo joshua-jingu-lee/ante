@@ -184,7 +184,7 @@ class Bot:
                     name,
                     len(gone),
                     self.bot_id,
-                    ", ".join(gone),
+                    ", ".join(map(str, gone)),
                 )
 
     def _supervised_open(self, run: BotRun) -> bool:
@@ -608,11 +608,10 @@ class Bot:
             logger.warning(
                 "후속 주문 요청 버림: 봇 %s 시그널 %d건 (%s)", self.bot_id, count, why
             )
-        elif phase is Phase.BLOCKED:
+        elif phase in (Phase.BLOCKED, Phase.DELETING):
+            why = "정지를 처리하는 중" if phase is Phase.BLOCKED else "삭제 중"
             logger.warning(
-                "주문 요청 버림: 봇 %s 시그널 %d건 (정지를 처리하는 중)",
-                self.bot_id,
-                count,
+                "주문 요청 버림: 봇 %s 시그널 %d건 (%s)", self.bot_id, count, why
             )
         else:
             logger.warning(

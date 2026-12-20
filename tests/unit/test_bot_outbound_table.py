@@ -22,6 +22,7 @@ from ante.bot.lifecycle import (
     Desired,
     Intent,
     IntentReason,
+    Shutdown,
     Stage,
     StopStep,
 )
@@ -34,6 +35,7 @@ from ante.eventbus.events import (
     ExternalSignalEvent,
     OrderCancelEvent,
     OrderModifyEvent,
+    OrderRejectedEvent,
     OrderRequestEvent,
 )
 from ante.strategy import Signal, Strategy, StrategyMeta
@@ -58,7 +60,9 @@ _CLOSED = (NONE, SENT, NEXT, NONE, NONE)
 TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "running": (SENT, SENT, NEXT, NEXT, NONE),
     "blocked_running": _ALL_NONE,
-    "blocked_stopped": _ALL_NONE,
+    "blocked_stopped": (NONE, NONE, NEXT, NONE, NONE),
+    "blocked_deleting": _ALL_NONE,
+    "blocked_shutdown": _ALL_NONE,
     "end_run_command": (NONE, SENT, NONE, NONE, NONE),
     "end_run_suspension": (NONE, SENT, NONE, NONE, NONE),
     "end_run_shutdown": (NONE, SENT, NONE, NONE, NONE),
@@ -77,6 +81,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "reclaim_exhausted": _CLOSED,
     "reclaim_wait_stop": _CLOSED,
     "reclaim_deleting": _ALL_NONE,
+    "reclaim_shutdown": (NONE, SENT, NONE, NONE, NONE),
     "stopped": _CLOSED,
     "restart_wait": _CLOSED,
     "start_failed": _CLOSED,
@@ -92,7 +97,12 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
 
 ROWS: dict[str, tuple[str, ...]] = {
     "실행 중": ("running",),
-    "정지를 처리하는 중": ("blocked_running", "blocked_stopped"),
+    "정지를 처리하는 중": (
+        "blocked_running",
+        "blocked_stopped",
+        "blocked_deleting",
+        "blocked_shutdown",
+    ),
     "정지 정리: 실행의 끝냄": (
         "end_run_command",
         "end_run_suspension",
@@ -118,6 +128,7 @@ ROWS: dict[str, tuple[str, ...]] = {
         "reclaim_exhausted",
         "reclaim_wait_stop",
         "reclaim_deleting",
+        "reclaim_shutdown",
     ),
     "정지 뒤(쉼)": ("stopped",),
     "재시작 대기": ("restart_wait",),
@@ -145,6 +156,7 @@ class Script:
         self.held = asyncio.Event()
         self.fill_entered = asyncio.Event()
         self.data_entered = asyncio.Event()
+        self.in_step = asyncio.Event()
         self.hook: Callable[[], None] = lambda: None
         self.tasks: list[asyncio.Future[Any]] = []
 
@@ -178,6 +190,7 @@ class Probe(Strategy):
         self.ctx.modify_order(ON_STOP_IDS[1], price=1.0, reason="on_stop의 정정")
 
     async def on_step(self, context: dict[str, Any]) -> list[Signal]:
+        SCRIPT.in_step.set()
         while True:
             try:
                 item = await SCRIPT.steps.get()
@@ -449,32 +462,39 @@ async def _running(d: Drive) -> None:
     await d.step([Signal(symbol="005930", side="buy", quantity=1.0, reason="new")])
 
 
-def _blocking_hook(d: Drive) -> Callable[[], None]:
+def _blocking_hook(d: Drive, how: str = "stop") -> Callable[[], None]:
     def put() -> None:
-        d.rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
+        if how == "shutdown":
+            d.rig.sup().put(Shutdown())
+            return
+        desired = Desired.DELETE if how == "deleting" else Desired.STOP
+        d.rig.sup().put(Intent(desired, IntentReason.COMMAND, None))
 
     return put
 
 
-async def _blocked(d: Drive, stopped: bool) -> None:
+async def _blocked(d: Drive, how: str) -> None:
+    """요청을 넣은 그 걸음 안에서(감독자가 처리하기 전) 콜백이 넣고 낸다."""
     await d.create()
     await d.rig.start()
     await d.step()
     data, filled = await d.arm_data(), await d.arm_fill()
-    if stopped:
+    if how == "stopped":
         d.stop()
         await d.finish()
-    SCRIPT.hook = _blocking_hook(d)
+    SCRIPT.hook = _blocking_hook(d, how)
     await d.release(data, filled)
     SCRIPT.hook = lambda: None
     await d.finish()
-    await d.next_run()
+    if how in ("stop", "stopped"):
+        await d.next_run()
 
 
 async def _end_run(d: Drive, how: str) -> None:
     await d.create()
     await d.rig.start()
     SCRIPT.swallow = True
+    await until(SCRIPT.in_step.is_set, 10.0)
     filled = await d.arm_fill()
     await d.close_by(how)
     await until(lambda: d.rig.sup().state.step is StopStep.END_RUN, 10.0)
@@ -518,7 +538,7 @@ async def _in_stop_step(d: Drive, step: StopStep, how: str) -> None:
         await d.fresh_data()
     d.unhold()
     await d.finish()
-    if how != "deleting":
+    if how not in ("deleting", "shutdown"):
         await d.next_run("resume_account" if how == "suspension" else "start")
 
 
@@ -641,8 +661,10 @@ async def _deleted_unsubscribe_failed(d: Drive) -> None:
 
 CASES: dict[str, Callable[[Drive], Awaitable[None]]] = {
     "running": _running,
-    "blocked_running": lambda d: _blocked(d, stopped=False),
-    "blocked_stopped": lambda d: _blocked(d, stopped=True),
+    "blocked_running": lambda d: _blocked(d, "stop"),
+    "blocked_stopped": lambda d: _blocked(d, "stopped"),
+    "blocked_deleting": lambda d: _blocked(d, "deleting"),
+    "blocked_shutdown": lambda d: _blocked(d, "shutdown"),
     "stopped": _stopped,
     "restart_wait": _restart_wait,
     "start_failed": _start_failed,
@@ -662,7 +684,14 @@ _STEPS = {
     "reclaim": StopStep.RECLAIM,
 }
 for _name, _step in _STEPS.items():
-    for _how in ("command", "suspension", "exhausted", "wait_stop", "deleting"):
+    for _how in (
+        "command",
+        "suspension",
+        "exhausted",
+        "wait_stop",
+        "deleting",
+        "shutdown",
+    ):
         if f"{_name}_{_how}" in TABLE:
             CASES[f"{_name}_{_how}"] = lambda d, s=_step, how=_how: _in_stop_step(
                 d, s, how
@@ -810,7 +839,7 @@ async def test_deleting_answers_for_the_bot_object_not_the_name(rig: Rig) -> Non
 ANSWERS = {
     Kind.NEW_ORDER: {"열림": "낸다"},
     Kind.FOLLOW_UP: {"열림": "낸다", "닫힘": "낸다"},
-    Kind.CANCEL: {"열림": "둔다", "닫힘": "둔다"},
+    Kind.CANCEL: {"열림": "둔다", "닫힘": "둔다", "막힘": "둔다"},
     Kind.MODIFY: {"열림": "둔다"},
     Kind.ON_STOP: {},
 }
@@ -850,3 +879,90 @@ async def test_dropped_actions_and_follow_up_of_a_deleted_bot_leave_one_warning_
     messages = [r.getMessage() for r in caplog.records if r.name == "ante.bot.bot"]
     assert f"주문 닫힘 — on_fill 대기 액션 2건 버림: {BOT} (c-cb, m-cb)" in messages
     assert f"후속 주문 요청 버림: 봇 {BOT} 시그널 1건 (삭제 중)" in messages
+
+
+class Paths(Probe):
+    """체결의 콜백이 스레드, 루프의 콜백, 띄운 태스크를 거쳐 취소와 정정을 넣는다."""
+
+    path = "thread"
+
+    async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
+        def put() -> None:
+            self.ctx.cancel_order(f"c-{Paths.path}", "길")
+            self.ctx.modify_order(f"m-{Paths.path}", price=1.0, reason="길")
+
+        if Paths.path == "thread":
+            await asyncio.to_thread(put)
+        else:
+            done = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            loop.call_soon(lambda: (put(), done.set()))
+            await asyncio.wait_for(done.wait(), 5.0)
+        return [Signal(symbol="005930", side="sell", quantity=1.0, reason="follow")]
+
+
+@pytest.mark.parametrize("path", ["thread", "soon"])
+async def test_actions_put_off_the_callback_task_raise_nothing_and_are_kept(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """스레드나 루프의 콜백이 넣은 액션은 범위 밖: 예외 없이 쌓이고 후속이 나간다."""
+    Paths.path = path
+    drive = Drive(rig, monkeypatch)
+    await rig.create(Paths)
+    await rig.start()
+    await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    assert [e.reason for e in rig.of(OrderRequestEvent)] == ["follow"]
+    await drive.step()
+    assert _cancels(rig) == [f"c-{path}"]
+    assert _modifies(rig) == [f"m-{path}"]
+
+
+class Updates(Probe):
+    """주문 갱신의 콜백이 취소와 정정을 넣는다."""
+
+    async def on_order_update(self, update: dict[str, Any]) -> None:
+        tag = str(update["status"])
+        self.ctx.cancel_order(f"c-{tag}", "갱신")
+        self.ctx.modify_order(f"m-{tag}", price=1.0, reason="갱신")
+
+
+def _rejected(order_id: str = "o-r") -> OrderRejectedEvent:
+    return OrderRejectedEvent(
+        account_id=ACCT, order_id=order_id, bot_id=BOT, symbol="005930", side="buy"
+    )
+
+
+async def test_on_order_update_after_the_close_keeps_the_cancel_and_drops_the_modify(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """재시작 대기의 ``on_order_update``: 취소는 다음 실행에서 나가고 정정은 버린다."""
+    drive = Drive(rig, monkeypatch)
+    await rig.create(Updates)
+    await rig.start()
+    await drive.fail_run(wait=True)
+    await asyncio.wait_for(rig.bus.publish(_rejected()), 5.0)
+    await drive.next_run("restart")
+    assert _cancels(rig) == ["c-rejected"]
+    assert _modifies(rig) == []
+
+
+async def test_a_callback_called_again_inside_a_follow_up_publish_is_judged_alone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """후속 주문의 발행 안에서 다시 불린 콜백: 예외 없이 그 범위가 판정한다."""
+
+    class Both(Updates):
+        async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
+            return [Signal(symbol="005930", side="sell", quantity=1.0, reason="follow")]
+
+    async def reject(event: OrderRequestEvent) -> None:
+        await rig.bus.publish(_rejected("o-inner"))
+
+    rig.bus.subscribe(OrderRequestEvent, reject)
+    drive = Drive(rig, monkeypatch)
+    await rig.create(Both)
+    await rig.start()
+    await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    await drive.step()
+    assert _cancels(rig) == ["c-rejected"]
+    assert _modifies(rig) == ["m-rejected"]

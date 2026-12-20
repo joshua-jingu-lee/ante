@@ -42,6 +42,15 @@ class ActionScope:
 _SCOPE: ContextVar[ActionScope | None] = ContextVar("ante_action_scope", default=None)
 
 
+def _running_task() -> asyncio.Task[Any] | None:
+    """실행 중인 루프의 지금 태스크. 루프가 없는 스레드면 ``None``."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return asyncio.current_task()
+
+
 class StrategyContext:
     """전략이 사용할 수 있는 API. Bot이 생성하여 전략에 주입."""
 
@@ -157,7 +166,7 @@ class StrategyContext:
         if (
             scope is not None
             and scope.ctx is self
-            and scope.task is asyncio.current_task()
+            and scope.task is _running_task()
             and not scope.keeps(action.action, scope.run)
         ):
             scope.dropped.append(action.order_id)

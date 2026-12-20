@@ -47,7 +47,7 @@ OUTBOUND: dict[tuple[Kind, Phase], Answer] = {
     (Kind.CANCEL, Phase.OPEN): Answer.KEEP,
     (Kind.CANCEL, Phase.CLOSED): Answer.KEEP,
     (Kind.CANCEL, Phase.DELETING): Answer.DROP,
-    (Kind.CANCEL, Phase.BLOCKED): Answer.DROP,
+    (Kind.CANCEL, Phase.BLOCKED): Answer.KEEP,
     (Kind.MODIFY, Phase.OPEN): Answer.KEEP,
     (Kind.MODIFY, Phase.CLOSED): Answer.DROP,
     (Kind.MODIFY, Phase.DELETING): Answer.DROP,
