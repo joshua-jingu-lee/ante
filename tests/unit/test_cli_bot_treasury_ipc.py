@@ -332,8 +332,9 @@ class TestBotRemoveIpc:
         from ante.cli.commands.bot import _run_bot_remove_cold_path
 
         fake_db = AsyncMock()
-        fake_config = MagicMock()
-        fake_config.get.return_value = "strategies"
+        fake_db.fetch_one = AsyncMock(
+            return_value={"account_id": "acc-1", "status": "created"}
+        )
 
         # #1857: ``_run_bot_remove_cold_path`` 는 ctx 를 받는 async 함수가
         # 되었고, 내부 ``open_cli_db`` 가 ``Database`` lifecycle 을 소유한다.
@@ -342,11 +343,9 @@ class TestBotRemoveIpc:
 
         with (
             patch("ante.cli.main.get_db_path", return_value="/tmp/ante-test.db"),
-            patch("ante.cli.main.get_config_dir", return_value=None),
-            patch("ante.config.Config.load", return_value=fake_config),
             patch("ante.core.database.Database", return_value=fake_db),
             patch(
-                "ante.bot.cold_path.cold_path_remove_bot",
+                "ante.bot.desired_store.DesiredStore.save",
                 side_effect=RuntimeError("boom"),
             ),
         ):

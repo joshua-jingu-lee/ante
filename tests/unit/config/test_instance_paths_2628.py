@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import logging
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -110,34 +109,6 @@ def test_update_data_path_matches_cli_data_root(dirs: tuple[Path, Path]) -> None
 
     assert get_data_path(ctx) == str((cfg / "data").resolve())
     assert get_data_path(ctx) == resolve_data_path(ctx, None)
-
-
-async def test_bot_remove_cold_path_uses_config_dir_strategies(
-    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import ante.bot.cold_path as cold_path_mod
-    import ante.cli.commands.bot as bot_cmd
-    from ante.cli.main import cli
-
-    cfg, _ = dirs
-    seen: list[Path] = []
-
-    @contextlib.asynccontextmanager
-    async def fake_open_cli_db(ctx: object) -> AsyncIterator[None]:
-        yield None
-
-    async def fake_remove(db: object, bot_id: str, *, strategies_dir: Path) -> dict:
-        seen.append(strategies_dir)
-        return {}
-
-    monkeypatch.setattr(bot_cmd, "open_cli_db", fake_open_cli_db)
-    monkeypatch.setattr(cold_path_mod, "cold_path_remove_bot", fake_remove)
-
-    await bot_cmd._run_bot_remove_cold_path(
-        "b1", ctx=click.Context(cli, obj={"config_dir": cfg})
-    )
-
-    assert seen == [cfg / "strategies"]
 
 
 # ── 로그 설정 ────────────────────────────────────────────────────────────

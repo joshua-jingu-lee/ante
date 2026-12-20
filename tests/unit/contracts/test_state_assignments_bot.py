@@ -14,11 +14,12 @@
 
 **봇 상태 SQL**: ``src/ante`` 의 문자열 상수를 공백을 정규화하고 대문자로 바꿔
 읽는다. ``UPDATE bots`` 를 담고 ``SET`` 절(``SET`` 과 ``WHERE`` 사이, 쉼표로 나눈
-각 항의 ``=`` 왼쪽)에 ``status`` 가 있는 것은 ``cold_path_remove_bot`` 과 실행기의
-``BotEffects._save_deleted`` 안의 2개뿐이고, 모두 ``status`` 항의 오른쪽이 ``?``
-다. ``INSERT [OR …] INTO bots``·``REPLACE INTO bots`` 를 담은 것은
-``BotManager._save_bot_config`` 안의 1개뿐이고, 열 목록과 ``DO UPDATE SET`` 절에
-``status`` 가 없다.
+각 항의 ``=`` 왼쪽)에 ``status`` 가 있는 것은 실행기의 ``BotEffects._save_deleted``
+안의 1개뿐이고, ``status`` 항의 오른쪽이 ``?`` 다. 서버가 꺼져 있을 때의 삭제
+(``src/ante/cli/commands/bot.py`` 의 ``_run_bot_remove_cold_path``)에는 ``bots`` 의
+쓰기가 없다 — 바라는 상태의 저장소로만 쓴다(#3718). ``INSERT [OR …] INTO bots``·
+``REPLACE INTO bots`` 를 담은 것은 ``BotManager._save_bot_config`` 안의 1개뿐이고,
+열 목록과 ``DO UPDATE SET`` 절에 ``status`` 가 없다.
 
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
@@ -45,7 +46,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SRC = _REPO_ROOT / "src" / "ante"
 _BOT = "src/ante/bot/bot.py"
 _MANAGER = "src/ante/bot/manager.py"
-_COLD_PATH = "src/ante/bot/cold_path.py"
+_OFFLINE = "src/ante/cli/commands/bot.py"
+_OFFLINE_DELETE = "_run_bot_remove_cold_path"
 _EXECUTOR = "src/ante/bot/executor.py"
 _RECONCILE = "src/ante/bot/reconcile_scheduler.py"
 _BOT_PACKAGE = "src/ante/bot/"
@@ -60,7 +62,6 @@ EXPECTED_STATUS_ASSIGNMENTS = [
 ]
 
 EXPECTED_STATUS_UPDATES = [
-    (_COLD_PATH, "cold_path_remove_bot"),
     (_EXECUTOR, "BotEffects._save_deleted"),
 ]
 
@@ -284,7 +285,34 @@ def test_old_transition_functions_are_not_called_in_the_bot_package():
 def test_bot_status_is_updated_only_in_delete_paths_with_a_parameter():
     sources = _real_sources()
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["?", "?"]
+    assert status_update_values(sources) == ["?"]
+
+
+def _offline_bots_writes(sources: dict[str, str]) -> list[str]:
+    """꺼졌을 때의 삭제 함수 안의 ``bots`` 를 쓰는 SQL(``UPDATE``·``INSERT``·
+    ``REPLACE``·``DELETE``)."""
+    tree = ast.parse(sources[_OFFLINE])
+    (func,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == _OFFLINE_DELETE
+    ]
+    writes = re.compile(
+        r"\b(?:UPDATE|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)"
+        r"\s+BOTS\b"
+    )
+    return [
+        node.value
+        for node in ast.walk(func)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and writes.search(" ".join(node.value.upper().split()))
+    ]
+
+
+def test_the_offline_delete_writes_no_bots_row():
+    """꺼졌을 때의 삭제는 ``bots.status`` 를 쓰지 않는다(바라는 상태만 적는다)."""
+    assert _offline_bots_writes(_real_sources()) == []
 
 
 def test_bots_are_inserted_only_in_save_bot_config_without_status():
@@ -398,12 +426,26 @@ def test_control_transition_function_as_method_is_caught():
 
 def test_control_literal_status_update_is_caught():
     sources = _with(
-        _COLD_PATH,
+        _EXECUTOR,
         "UPDATE bots SET status = ?, updated_at",
         "UPDATE bots SET status = 'deleted', updated_at",
     )
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
-    assert status_update_values(sources) == ["'DELETED'", "?"]
+    assert status_update_values(sources) == ["'DELETED'"]
+
+
+def test_control_a_status_write_in_the_offline_delete_is_caught():
+    sources = _with(
+        _OFFLINE,
+        "        await DesiredStore(db).save(",
+        '        await db.execute("UPDATE bots SET status = ? WHERE bot_id = ?", ())\n'
+        "        await DesiredStore(db).save(",
+    )
+    assert len(_offline_bots_writes(sources)) == 1
+    assert status_updates(sources) == [
+        (_EXECUTOR, "BotEffects._save_deleted"),
+        (_OFFLINE, _OFFLINE_DELETE),
+    ]
 
 
 def test_control_extra_status_update_is_caught():
@@ -413,7 +455,6 @@ def test_control_extra_status_update_is_caught():
         '            "update   bots set name = ?,status = ? WHERE bot_id = ?",\n',
     )
     assert status_updates(sources) == [
-        (_COLD_PATH, "cold_path_remove_bot"),
         (_EXECUTOR, "BotEffects._save_deleted"),
         (_MANAGER, "BotManager._is_deleted_bot_id"),
     ]
@@ -421,23 +462,25 @@ def test_control_extra_status_update_is_caught():
 
 def test_control_missing_status_update_is_caught():
     sources = _with(
-        _COLD_PATH,
+        _EXECUTOR,
         "UPDATE bots SET status = ?, updated_at",
         "UPDATE bots SET updated_at",
     )
-    assert status_updates(sources) == [(_EXECUTOR, "BotEffects._save_deleted")]
+    assert status_updates(sources) == []
 
 
 def test_control_extra_insert_is_caught():
     sources = _with(
-        _COLD_PATH,
-        '        "SELECT bot_id, account_id, status FROM bots"\n',
-        '        "INSERT OR REPLACE INTO bots (bot_id) VALUES (?)"\n'
-        '        "SELECT bot_id, account_id, status FROM bots"\n',
+        _OFFLINE,
+        '            "SELECT account_id, status FROM bots WHERE bot_id = ?'
+        ' AND status != ?",\n',
+        '            "INSERT OR REPLACE INTO bots (bot_id) VALUES (?)"\n'
+        '            "SELECT account_id, status FROM bots WHERE bot_id = ?'
+        ' AND status != ?",\n',
     )
     assert bot_inserts(sources) == [
-        (_COLD_PATH, "cold_path_remove_bot"),
         (_MANAGER, "BotManager._save_bot_config"),
+        (_OFFLINE, _OFFLINE_DELETE),
     ]
 
 

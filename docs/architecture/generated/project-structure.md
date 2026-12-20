@@ -77,7 +77,6 @@ src/ante/
 │   │   └── virtual.py                # VirtualProvider — 가상 실행 봇 데이터 공급
 │   ├── __init__.py
 │   ├── bot.py                        # Bot — 봇 실행 루프, 전략 실행, 이벤트 발행
-│   ├── cold_path.py
 │   ├── config.py                     # BotConfig — 봇 설정 (exchange, 자금 한도 등)
 │   ├── context_factory.py            # BotContextFactory — 봇 실행 컨텍스트 생성
 │   ├── desired_store.py
