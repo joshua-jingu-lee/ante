@@ -705,7 +705,13 @@ def test_table_has_the_fifteen_rows_and_every_cell_has_a_case() -> None:
     assert len(ROWS) * len(KINDS) == 75
 
 
-@pytest.mark.parametrize("cell", list(TABLE))
+_STALL = pytest.mark.deadline_fact("step", "저장의 기한을 넘겨 삭제를 멈추는 칸이다")
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [pytest.param(c, marks=_STALL) if c == "delete_stalled" else c for c in TABLE],
+)
 async def test_outbound_cell(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, cell: str
 ) -> None:
