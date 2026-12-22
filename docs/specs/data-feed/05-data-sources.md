@@ -23,7 +23,6 @@
 - 엔드포인트: `GET /1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3`
 - 필수 파라미터: `serviceKey`, `numOfRows=1000`, `pageNo`, `resultType=json`
 - 날짜 필터: `basDt=YYYYMMDD` (일치 검색)
-- 1일 = ~2,400건 (KOSPI+KOSDAQ) → 약 3페이지
 
 **응답 필드 → Ante 매핑:**
 
