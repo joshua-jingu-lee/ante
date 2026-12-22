@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from ante.bot.signal_key import SignalKeyManager
+from ante.core import Database
 from ante.strategy.base import Signal, Strategy, StrategyMeta
 
 # ── SignalKeyManager 단독 테스트 ─────────────────────
@@ -46,42 +49,62 @@ def skm(db: MagicMock) -> SignalKeyManager:
     return SignalKeyManager(db)
 
 
+@pytest.fixture
+async def stored(tmp_path: Path) -> AsyncIterator[SignalKeyManager]:
+    """실제 임시 DB 위의 SignalKeyManager."""
+    database = Database(str(tmp_path / "keys.db"))
+    await database.connect()
+    try:
+        manager = SignalKeyManager(database)
+        await manager.initialize()
+        yield manager
+    finally:
+        await database.close()
+
+
+async def _rows(manager: SignalKeyManager) -> list[tuple[str, str]]:
+    rows = await manager._db.fetch_all(
+        "SELECT key_id, bot_id FROM signal_keys ORDER BY bot_id"
+    )
+    return [(row["key_id"], row["bot_id"]) for row in rows]
+
+
 class TestSignalKeyGenerate:
     """키 발급 테스트."""
 
-    async def test_generate_key_format(self, skm: SignalKeyManager) -> None:
+    async def test_generate_key_format(self, stored: SignalKeyManager) -> None:
         """발급된 키가 sk_ 접두사 + hex 형식."""
-        key = await skm.generate("bot-001")
+        key = await stored.generate("bot-001")
         assert key.startswith("sk_")
         assert len(key) == 3 + 32  # "sk_" + 32 hex chars
 
-    async def test_generate_unique_keys(self, skm: SignalKeyManager) -> None:
+    async def test_generate_unique_keys(self, stored: SignalKeyManager) -> None:
         """매번 고유한 키 발급."""
-        key1 = await skm.generate("bot-001")
-        # Reset mock to simulate no existing key
-        skm._db.fetch_one = AsyncMock(return_value=None)
-        key2 = await skm.generate("bot-002")
+        key1 = await stored.generate("bot-001")
+        key2 = await stored.generate("bot-002")
         assert key1 != key2
+        assert await _rows(stored) == [(key1, "bot-001"), (key2, "bot-002")]
 
-    async def test_generate_returns_existing(
-        self, skm: SignalKeyManager, db: MagicMock
-    ) -> None:
-        """이미 키가 있으면 기존 키 반환."""
-        db.fetch_one = AsyncMock(return_value={"key_id": "sk_existing123"})
-        key = await skm.generate("bot-001")
+    async def test_generate_returns_existing(self, stored: SignalKeyManager) -> None:
+        """이미 키가 있으면 기존 키를 돌려주고 행을 바꾸지 않는다."""
+        await stored._db.execute(
+            "INSERT INTO signal_keys VALUES (?, ?, ?)",
+            ("sk_existing123", "bot-001", "2000-01-01 00:00:00"),
+        )
+        key = await stored.generate("bot-001")
         assert key == "sk_existing123"
-        # INSERT 호출 안 됨
-        db.execute.assert_not_called()
+        assert await stored._db.fetch_all("SELECT * FROM signal_keys") == [
+            {
+                "key_id": "sk_existing123",
+                "bot_id": "bot-001",
+                "created_at": "2000-01-01 00:00:00",
+            }
+        ]
 
-    async def test_generate_saves_to_db(
-        self, skm: SignalKeyManager, db: MagicMock
-    ) -> None:
+    async def test_generate_saves_to_db(self, stored: SignalKeyManager) -> None:
         """키 발급 시 DB에 저장."""
-        key = await skm.generate("bot-001")
-        db.execute.assert_called_once()
-        call_args = db.execute.call_args
-        assert "INSERT INTO signal_keys" in call_args[0][0]
-        assert call_args[0][1] == (key, "bot-001")
+        key = await stored.generate("bot-001")
+        assert await _rows(stored) == [(key, "bot-001")]
 
 
 class TestSignalKeyGet:
@@ -126,17 +149,18 @@ class TestSignalKeyRotate:
 class TestSignalKeyRevoke:
     """키 폐기 테스트."""
 
-    async def test_revoke_existing(self, skm: SignalKeyManager, db: MagicMock) -> None:
-        """존재하는 키 폐기."""
-        db.fetch_one = AsyncMock(return_value={"key_id": "sk_abc"})
-        result = await skm.revoke("bot-001")
-        assert result is True
-        db.execute.assert_called_once()
+    async def test_revoke_existing(self, stored: SignalKeyManager) -> None:
+        """존재하는 키 폐기. 다른 봇의 키는 그대로다."""
+        await stored.generate("bot-001")
+        other = await stored.generate("bot-002")
+        assert await stored.revoke("bot-001") is True
+        assert await _rows(stored) == [(other, "bot-002")]
 
-    async def test_revoke_nonexistent(self, skm: SignalKeyManager) -> None:
+    async def test_revoke_nonexistent(self, stored: SignalKeyManager) -> None:
         """없는 키 폐기 시 False."""
-        result = await skm.revoke("bot-999")
-        assert result is False
+        other = await stored.generate("bot-002")
+        assert await stored.revoke("bot-999") is False
+        assert await _rows(stored) == [(other, "bot-002")]
 
 
 class TestSignalKeyValidate:

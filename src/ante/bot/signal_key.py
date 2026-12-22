@@ -35,17 +35,17 @@ class SignalKeyManager:
 
     async def generate(self, bot_id: str) -> str:
         """시그널 키 발급. 이미 존재하면 기존 키 반환."""
-        existing = await self.get_key(bot_id)
-        if existing:
-            return existing
-
         key = _KEY_PREFIX + secrets.token_hex(_KEY_BYTES)
-        await self._db.execute(
-            "INSERT INTO signal_keys (key_id, bot_id) VALUES (?, ?)",
+        row = await self._db.execute_fetch_one(
+            "INSERT INTO signal_keys (key_id, bot_id) VALUES (?, ?)"
+            " ON CONFLICT(bot_id) DO UPDATE SET bot_id = excluded.bot_id"
+            " RETURNING key_id",
             (key, bot_id),
         )
-        logger.info("시그널 키 발급: bot=%s", bot_id)
-        return key
+        assert row is not None
+        if row["key_id"] == key:
+            logger.info("시그널 키 발급: bot=%s", bot_id)
+        return str(row["key_id"])
 
     async def get_key(self, bot_id: str) -> str | None:
         """봇의 시그널 키 조회."""
@@ -78,14 +78,13 @@ class SignalKeyManager:
         return new_key
 
     async def revoke(self, bot_id: str) -> bool:
-        """시그널 키 폐기."""
-        existing = await self.get_key(bot_id)
-        if not existing:
-            return False
-        await self._db.execute(
-            "DELETE FROM signal_keys WHERE bot_id = ?",
+        """시그널 키 폐기. 폐기한 키가 있었으면 참이다."""
+        row = await self._db.execute_fetch_one(
+            "DELETE FROM signal_keys WHERE bot_id = ? RETURNING key_id",
             (bot_id,),
         )
+        if row is None:
+            return False
         logger.info("시그널 키 폐기: bot=%s", bot_id)
         return True
 
