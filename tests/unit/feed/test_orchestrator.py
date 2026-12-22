@@ -26,6 +26,14 @@ from ante.feed.sources.data_go_kr import (
 from ante.feed.sources.data_go_kr import (
     DailyLimitExceededError as DataGoKrDailyLimitError,
 )
+from ante.feed.sources.data_go_kr import DataGoKrSource
+from tests.unit.feed.datagokr_stub import (
+    GATEWAY_NOT_REGISTERED,
+    DataGoKrStub,
+    Reply,
+    gateway,
+    page,
+)
 
 # ── Fixtures ─────────────────────────────────────────────
 
@@ -1385,3 +1393,123 @@ async def test_run_daily_treats_fd_zero_as_acquired(
     assert result is sentinel
     orchestrator._daily_runner.run.assert_awaited_once()
     assert released == [0]
+
+
+# ── 실제 DataGoKrSource: 둘째 페이지의 한도·인증 오류 (#3710) ─────────────────
+
+_D1 = "2024-03-04"
+_D2 = "2024-03-05"
+_STOPPING_REPLIES = {
+    "429-22": Reply(
+        429, gateway("22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")
+    ),
+    "403-30": Reply(403, GATEWAY_NOT_REGISTERED),
+}
+
+
+@pytest.fixture
+def stub_source(
+    dg_stub: DataGoKrStub, monkeypatch: pytest.MonkeyPatch
+) -> DataGoKrSource:
+    """127.0.0.1 서버를 부르는 실제 소스. 대기는 0초, 백필은 두 날짜."""
+    import ante.feed.pipeline.backfill_runner as br
+
+    monkeypatch.setattr(
+        DataGoKrSource, "_backoff_delay", staticmethod(lambda *a, **k: 0.0)
+    )
+    monkeypatch.setattr(
+        br, "_last_published_date", lambda now_kst: date.fromisoformat(_D2)
+    )
+    return DataGoKrSource(api_key="TEST+KEY/FAKE==", base_url=dg_stub.base_url)
+
+
+def _first_page() -> Reply:
+    item = _make_data_go_kr_records("20240304", ["005930"])[0]
+    return Reply(200, page([item], 2, 1))
+
+
+def _since(day: str) -> dict:
+    return {
+        "schedule": {"backfill_since": day},
+        "guard": {
+            "blocked_days": [],
+            "blocked_hours": [],
+            "pause_during_trading": False,
+        },
+    }
+
+
+def _last_checkpoint(data_path: Path) -> str | None:
+    from ante.feed.pipeline.checkpoint import Checkpoint
+
+    return Checkpoint(data_path / ".feed", "data_go_kr", "ohlcv").get_last_date()
+
+
+@pytest.mark.parametrize("reply_id", sorted(_STOPPING_REPLIES))
+async def test_backfill_second_page_stop_keeps_date_unsaved(
+    tmp_data_path: Path,
+    dg_stub: DataGoKrStub,
+    stub_source: DataGoKrSource,
+    reply_id: str,
+) -> None:
+    """둘째 페이지의 22·30은 config_errors로 가고 어느 날짜도 저장되지 않는다."""
+    dg_stub.script(_first_page(), _STOPPING_REPLIES[reply_id])
+    store = ParquetStore(base_path=tmp_data_path)
+    orchestrator = FeedOrchestrator(data_go_kr_source=stub_source, store=store)
+
+    result = await orchestrator.run_backfill(tmp_data_path, _since(_D1))
+
+    assert [e["source"] for e in result.config_errors if e.get("source") != "dart"] == [
+        "data_go_kr"
+    ]
+    assert result.failures == []
+    assert result.rows_written == 0
+    assert _last_checkpoint(tmp_data_path) is None
+    assert [q["basDt"] for _, q in dg_stub.requests] == ["20240304", "20240304"]
+    assert [q["pageNo"] for _, q in dg_stub.requests] == ["1", "2"]
+
+
+async def test_backfill_second_page_bodiless_500_is_failure_and_moves_on(
+    tmp_data_path: Path,
+    dg_stub: DataGoKrStub,
+    stub_source: DataGoKrSource,
+) -> None:
+    """본문 없는 500은 일반 오류다: failures에 남고 다음 날짜를 부른다."""
+    dg_stub.script(_first_page(), Reply(500))
+    store = ParquetStore(base_path=tmp_data_path)
+    orchestrator = FeedOrchestrator(data_go_kr_source=stub_source, store=store)
+
+    result = await orchestrator.run_backfill(tmp_data_path, _since(_D1))
+
+    assert [e for e in result.config_errors if e.get("source") == "data_go_kr"] == []
+    assert [f["date"] for f in result.failures if f["source"] == "data_go_kr"] == [
+        _D1,
+        _D2,
+    ]
+    assert result.rows_written == 0
+    assert _last_checkpoint(tmp_data_path) is None
+    assert [q["basDt"] for _, q in dg_stub.requests] == ["20240304"] * 4 + [
+        "20240305"
+    ] * 3
+
+
+@pytest.mark.parametrize("reply_id", sorted(_STOPPING_REPLIES))
+async def test_daily_stop_is_config_error(
+    tmp_data_path: Path,
+    dg_stub: DataGoKrStub,
+    stub_source: DataGoKrSource,
+    reply_id: str,
+) -> None:
+    """일별 수집도 22·30을 config_errors에 적고 failures에 넣지 않는다."""
+    dg_stub.script(_first_page(), _STOPPING_REPLIES[reply_id])
+    store = ParquetStore(base_path=tmp_data_path)
+    orchestrator = FeedOrchestrator(data_go_kr_source=stub_source, store=store)
+
+    result = await orchestrator.run_daily(tmp_data_path, _since(_D1), target_date=_D1)
+
+    assert [e["source"] for e in result.config_errors if e.get("source") != "dart"] == [
+        "data_go_kr"
+    ]
+    assert [f for f in result.failures if f["source"] == "data_go_kr"] == []
+    assert result.rows_written == 0
+    assert len(dg_stub.requests) == 2

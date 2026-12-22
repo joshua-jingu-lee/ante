@@ -6,6 +6,7 @@ import json
 import os
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
@@ -18,12 +19,24 @@ from ante.data.store import ParquetStore
 from ante.feed.pipeline.data_go_kr_collector import DataGoKrCollector
 from ante.feed.sources.base import RateLimiter
 from ante.feed.sources.data_go_kr import (
+    BASE_URL,
     CriticalApiError,
     DailyLimitExceededError,
     DataGoKrError,
     DataGoKrSource,
     ErrorAction,
     classify_error,
+    classify_response,
+)
+from tests.unit.feed.datagokr_stub import (
+    GATEWAY_NOT_REGISTERED,
+    GATEWAY_NULL_KEY,
+    V3_PATH,
+    DataGoKrStub,
+    Reply,
+    gateway,
+    legacy,
+    page,
 )
 
 # ── 테스트 헬퍼 ──────────────────────────────────────────────
@@ -148,31 +161,31 @@ class TestClassifyError:
         assert classify_error("55") == ErrorAction.RETRY
 
 
-# ── _extract_result_code ─────────────────────────────────────
+# ── classify_response: 기존 형식의 resultCode 추출 ─────────────────
 
 
 class TestExtractResultCode:
-    """응답 resultCode 추출 테스트."""
+    """응답 resultCode 추출 테스트 (성공 상태의 기존 형식)."""
 
     def test_normal_response(self) -> None:
         """정상 응답에서 resultCode를 추출한다."""
         data = _make_response([_make_item()])
-        code, msg = DataGoKrSource._extract_result_code(data)
-        assert code == "00"
-        assert msg == "NORMAL SERVICE."
+        decision = classify_response(200, data, None)
+        assert decision.code == "00"
+        assert decision.message == "NORMAL SERVICE."
 
     def test_error_response(self) -> None:
         """에러 응답에서 resultCode를 추출한다."""
         data = _make_response([], result_code="30", result_msg="KEY_ERROR")
-        code, msg = DataGoKrSource._extract_result_code(data)
-        assert code == "30"
-        assert msg == "KEY_ERROR"
+        decision = classify_response(200, data, None)
+        assert decision.code == "30"
+        assert decision.message == "KEY_ERROR"
 
     def test_missing_header(self) -> None:
         """헤더가 없으면 기본값 99/UNKNOWN을 반환한다."""
-        code, msg = DataGoKrSource._extract_result_code({})
-        assert code == "99"
-        assert msg == "UNKNOWN"
+        decision = classify_response(200, {}, None)
+        assert decision.code == "99"
+        assert decision.message == "UNKNOWN"
 
 
 # ── _extract_items ───────────────────────────────────────────
@@ -2458,3 +2471,478 @@ class TestValidateCredentialsResponseFormat:
         assert valid is None
         assert detail is not None
         assert detail.startswith("검증 불가 (네트워크): ")
+
+
+# ── V3 주소와 오류 응답의 해석: 실제 디코딩 경로 (#3710) ───────────────────
+
+_V3_URL = (
+    "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3"
+    "/getStockPriceInfo_V3"
+)
+_FAKE_KEY = "TEST+KEY/FAKE=="
+_V3_SAMPLE = {
+    "response": {
+        "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+        "body": {
+            "numOfRows": 1,
+            "pageNo": 1,
+            "totalCount": 2879,
+            "items": {
+                "item": [
+                    {
+                        "basDt": "20261217",
+                        "srtnCd": "900110",
+                        "isinCd": "HK0000057197",
+                        "itmsNm": "딥커머스",
+                        "mrktCtg": "KOSDAQ",
+                        "clpr": "3760",
+                        "vs": "10",
+                        "fltRt": ".27",
+                        "mkp": "3810",
+                        "hipr": "3820",
+                        "lopr": "3600",
+                        "trqu": "9100",
+                        "trPrc": "33657515",
+                        "lstgStCnt": "11062278",
+                        "mrktTotAmt": "41594165280",
+                    }
+                ]
+            },
+        },
+    }
+}
+_COLLECTED_FIELDS = (
+    "basDt",
+    "srtnCd",
+    "itmsNm",
+    "mrktCtg",
+    "mkp",
+    "hipr",
+    "lopr",
+    "clpr",
+    "trqu",
+    "trPrc",
+    "lstgStCnt",
+    "mrktTotAmt",
+)
+
+
+class _CaptureSession:
+    """요청 직전의 주소와 변수를 적고 연결 오류를 낸다(밖으로 나가지 않는다)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    def get(self, url: str, params: dict[str, str]) -> Any:
+        self.calls.append((url, dict(params)))
+        raise aiohttp.ClientConnectionError("captured")
+
+    async def close(self) -> None:
+        return None
+
+
+def _stub_source(stub: DataGoKrStub, *, max_retries: int = 3) -> DataGoKrSource:
+    return DataGoKrSource(
+        api_key=_FAKE_KEY,
+        rate_limiter=RateLimiter(tps_limit=1000.0, daily_limit=10_000),
+        max_retries=max_retries,
+        base_url=stub.base_url,
+    )
+
+
+class TestV3Request:
+    """#3710: 수집과 키 검증이 V3 주소에 다섯 변수로 요청한다."""
+
+    def test_base_url_is_v3(self) -> None:
+        assert BASE_URL == _V3_URL
+        assert DataGoKrSource(api_key=_FAKE_KEY)._base_url == _V3_URL
+
+    async def test_fetch_request_url_and_params(self) -> None:
+        session = _CaptureSession()
+        source = DataGoKrSource(
+            api_key=_FAKE_KEY,
+            session=session,  # type: ignore[arg-type]
+            max_retries=1,
+        )
+        with pytest.raises(DataGoKrError):
+            await source.fetch_by_date("2026-12-17")
+        assert session.calls == [
+            (
+                _V3_URL,
+                {
+                    "serviceKey": _FAKE_KEY,
+                    "numOfRows": "1000",
+                    "pageNo": "1",
+                    "resultType": "json",
+                    "basDt": "20261217",
+                },
+            )
+        ]
+
+    async def test_validate_request_url_and_params(self) -> None:
+        session = _CaptureSession()
+        source = DataGoKrSource(
+            api_key=_FAKE_KEY,
+            session=session,  # type: ignore[arg-type]
+        )
+        valid, _ = await source.validate_credentials()
+        assert valid is None
+        assert session.calls == [
+            (
+                _V3_URL,
+                {
+                    "serviceKey": _FAKE_KEY,
+                    "numOfRows": "1",
+                    "pageNo": "1",
+                    "resultType": "json",
+                    "basDt": "20240102",
+                },
+            )
+        ]
+
+    async def test_key_is_encoded_once(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(Reply(200, page([], 0)))
+        assert await _stub_source(dg_stub).fetch_by_date("2026-12-17") == []
+        assert await _stub_source(dg_stub).validate_credentials() == (True, None)
+        assert dg_stub.paths == [V3_PATH, V3_PATH]
+        assert [q["serviceKey"] for _, q in dg_stub.requests] == [_FAKE_KEY] * 2
+
+
+class TestV3Pages:
+    """#3710: 정상 표본과 페이지 처리가 실제 디코딩 경로에서 그대로다."""
+
+    async def test_sample_page_parses(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(Reply(200, _V3_SAMPLE))
+        source = _stub_source(dg_stub)
+        async with aiohttp.ClientSession() as session:
+            items, total = await source._fetch_page(session, "20261217", 1)
+        assert total == 2879
+        assert len(items) == 1
+        assert all(isinstance(items[0][f], str) for f in _COLLECTED_FIELDS)
+        assert items[0]["srtnCd"] == "900110"
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ({"item": _make_item(srtn_cd="900110")}, ["900110"]),
+            ({"item": [_make_item(srtn_cd="900110")]}, ["900110"]),
+        ],
+        ids=["object", "array"],
+    )
+    async def test_single_object_and_array(
+        self, dg_stub: DataGoKrStub, body: dict, expected: list[str]
+    ) -> None:
+        payload = page([], 1)
+        payload["response"]["body"]["items"] = body
+        dg_stub.script(Reply(200, payload))
+        items = await _stub_source(dg_stub).fetch_by_date("2026-12-17")
+        assert [i["srtnCd"] for i in items] == expected
+
+    async def test_empty_result(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(Reply(200, page([], 0)))
+        assert await _stub_source(dg_stub).fetch_by_date("2026-12-17") == []
+        assert len(dg_stub.requests) == 1
+
+    async def test_multiple_pages(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(
+            *(
+                Reply(200, page([_make_item(srtn_cd=f"00000{n}")], 3, n))
+                for n in (1, 2, 3)
+            )
+        )
+        items = await _stub_source(dg_stub).fetch_by_date("2026-12-17")
+        assert [i["srtnCd"] for i in items] == ["000001", "000002", "000003"]
+        assert [q["pageNo"] for _, q in dg_stub.requests] == ["1", "2", "3"]
+
+    async def test_middle_empty_page_is_partial(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(
+            Reply(200, page([_make_item()], 3, 1)), Reply(200, page([], 3, 2))
+        )
+        with pytest.raises(DataGoKrError, match="부분 수집"):
+            await _stub_source(dg_stub).fetch_by_date("2026-12-17")
+        assert len(dg_stub.requests) == 2
+
+
+_HTML = "<html><body>Unauthorized access</body></html>"
+_TEXT = "text/plain"
+_LIMIT = "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"
+_C = CriticalApiError
+_D = DataGoKrError
+_L = DailyLimitExceededError
+
+# (id, 응답, 예외 타입, 호출 수, 대기 수, 메시지에 든 낱말). max_retries=3.
+# 분류할 본문이 없는 행은 기존 HTTP 정책대로 마지막 시도 뒤에도 한 번 기다린다.
+_ERROR_ROWS: list[tuple[str, Reply, type[Exception], int, int, str]] = [
+    ("401-20-null", Reply(401, GATEWAY_NULL_KEY), _C, 1, 0, "SERVICE_KEY_IS_NULL"),
+    ("403-30", Reply(403, GATEWAY_NOT_REGISTERED), _C, 1, 0, "등록되지 않은"),
+    (
+        "401-31",
+        Reply(401, gateway("31", "DEADLINE_HAS_EXPIRED_ERROR", "만료")),
+        _C,
+        1,
+        0,
+        "DEADLINE_HAS_EXPIRED_ERROR",
+    ),
+    ("401-unauthorized", Reply(401, "Unauthorized", _TEXT), _C, 1, 0, "Unauthorized"),
+    ("200-gw30", Reply(200, GATEWAY_NOT_REGISTERED), _C, 1, 0, "등록되지 않은"),
+    (
+        "403-20-permission",
+        Reply(403, gateway("20", "PERMISSION_DENIED", "권한 없음")),
+        _C,
+        1,
+        0,
+        "활용신청",
+    ),
+    (
+        "403-20-access",
+        Reply(403, gateway("20", "SERVICE_ACCESS_DENIED_ERROR", "서비스 접근거부")),
+        _C,
+        1,
+        0,
+        "활용신청",
+    ),
+    ("403-20-bare", Reply(403, gateway("20")), _C, 1, 0, "활용신청"),
+    ("403-forbidden", Reply(403, "Forbidden", _TEXT), _C, 1, 0, "활용신청"),
+    ("200-legacy20", Reply(200, legacy("20")), _D, 1, 0, "재시도 불가"),
+    ("429-22", Reply(429, gateway("22", _LIMIT, "한도")), _L, 1, 0, "일일 한도"),
+    ("429-quota", Reply(429, "API token quota exceeded", _TEXT), _L, 1, 0, "일일 한도"),
+    ("200-legacy22", Reply(200, legacy("22")), _L, 1, 0, "일일 한도"),
+    (
+        "429-23",
+        Reply(429, gateway("23", None, "API rate limit exceeded")),
+        _D,
+        3,
+        2,
+        "최종 실패",
+    ),
+    ("429-nobody", Reply(429), _D, 3, 3, "최종 실패"),
+    (
+        "429-rate-text",
+        Reply(429, "API rate limit exceeded", _TEXT),
+        _D,
+        3,
+        2,
+        "최종 실패",
+    ),
+    (
+        "200-gw23",
+        Reply(200, gateway("23", None, "API rate limit exceeded")),
+        _D,
+        3,
+        2,
+        "최종 실패",
+    ),
+    (
+        "400-10",
+        Reply(400, gateway("10", "INVALID_REQUEST_PARAMETER_ERROR", "잘못된 변수")),
+        _D,
+        1,
+        0,
+        "재시도 불가",
+    ),
+    (
+        "400-12",
+        Reply(400, gateway("12", "NO_OPENAPI_SERVICE_ERROR", "서비스 없음")),
+        _D,
+        1,
+        0,
+        "재시도 불가",
+    ),
+    ("404-api-not-found", Reply(404, "API not found", _TEXT), _D, 1, 0, "재시도 불가"),
+    ("200-legacy29", Reply(200, legacy("29")), _D, 1, 0, "재시도 불가"),
+    ("403-29", Reply(403, gateway("29", None, "IP 차단")), _D, 1, 0, "재시도 불가"),
+    ("200-legacy01", Reply(200, legacy("01")), _D, 3, 2, "최종 실패"),
+    ("200-gw01", Reply(200, gateway("01")), _D, 3, 2, "최종 실패"),
+    ("200-gw05", Reply(200, gateway("05")), _D, 3, 2, "최종 실패"),
+    ("500-gw01", Reply(500, gateway("01")), _D, 3, 2, "최종 실패"),
+    (
+        "502-forwarding",
+        Reply(502, "Error forwarding request to backend server", _TEXT),
+        _D,
+        3,
+        2,
+        "최종 실패",
+    ),
+    (
+        "503-receiving",
+        Reply(503, "Error receiving response from backend server", _TEXT),
+        _D,
+        3,
+        2,
+        "최종 실패",
+    ),
+    ("400-04", Reply(400, gateway("04")), _D, 1, 0, "재시도 불가"),
+    ("500-04", Reply(500, gateway("04")), _D, 3, 3, "최종 실패"),
+    ("200-legacy04", Reply(200, legacy("04")), _D, 3, 2, "최종 실패"),
+    ("500-99", Reply(500, gateway("99")), _D, 2, 1, "최종 실패"),
+    ("500-unexpected", Reply(500, "Unexpected error", _TEXT), _D, 2, 1, "최종 실패"),
+    ("200-legacy99", Reply(200, legacy("99")), _D, 2, 1, "최종 실패"),
+    ("400-legacy00", Reply(400, legacy("00")), _D, 1, 0, "재시도 불가"),
+    ("500-legacy00", Reply(500, legacy("00")), _D, 3, 3, "최종 실패"),
+    ("401-html", Reply(401, _HTML, "text/html"), _D, 1, 0, "재시도 불가"),
+    ("500-html", Reply(500, _HTML, "text/html"), _D, 3, 3, "최종 실패"),
+    ("403-partial", Reply(403, "Unauthorized key", _TEXT), _D, 1, 0, "재시도 불가"),
+    # 합성: 실제로 오는 꼴이 아니다. 두 형식이 함께 들면 게이트웨이 형식이 판정한다.
+    (
+        "200-both-formats-synthetic",
+        Reply(200, {**legacy("00"), **GATEWAY_NOT_REGISTERED}),
+        _C,
+        1,
+        0,
+        "SERVICE_KEY",
+    ),
+]
+
+
+class TestErrorRowsThroughDecoding:
+    """#3710: 오류 판정 순서의 행마다 예외의 타입, 호출 수, 대기 수."""
+
+    @pytest.mark.parametrize(
+        ("reply", "exc_type", "calls", "waits", "word"),
+        [r[1:] for r in _ERROR_ROWS],
+        ids=[r[0] for r in _ERROR_ROWS],
+    )
+    async def test_row(
+        self,
+        dg_stub: DataGoKrStub,
+        reply: Reply,
+        exc_type: type[Exception],
+        calls: int,
+        waits: int,
+        word: str,
+    ) -> None:
+        dg_stub.script(reply)
+        source = _stub_source(dg_stub)
+        with patch.object(source, "_backoff_delay", return_value=0.0) as backoff:
+            with pytest.raises(DataGoKrError) as info:
+                await source.fetch_by_date("2026-12-17")
+        assert type(info.value) is exc_type
+        assert word in str(info.value)
+        assert len(dg_stub.requests) == calls
+        assert backoff.call_count == waits
+
+
+_PERMISSION_DETAIL = (
+    "권한 거부 (code=20, PERMISSION_DENIED): 권한 없음. "
+    "활용신청 승인과 접근 권한을 확인한다"
+)
+_NOT_REGISTERED_DETAIL = (
+    "인증 실패 (code=30, SERVICE_KEY_IS_NOT_REGISTERED_ERROR): 등록되지 않은 서비스키"
+)
+
+_KEY_ROWS: list[tuple[str, Reply, bool | None, str | None]] = [
+    (
+        "401-20-null",
+        Reply(401, GATEWAY_NULL_KEY),
+        False,
+        "인증 실패 (code=20, SERVICE_KEY_IS_NULL): 서비스 접근거부",
+    ),
+    ("403-30", Reply(403, GATEWAY_NOT_REGISTERED), False, _NOT_REGISTERED_DETAIL),
+    ("200-gw30", Reply(200, GATEWAY_NOT_REGISTERED), False, _NOT_REGISTERED_DETAIL),
+    (
+        "403-20-permission",
+        Reply(403, gateway("20", "PERMISSION_DENIED", "권한 없음")),
+        False,
+        _PERMISSION_DETAIL,
+    ),
+    (
+        "200-legacy30",
+        Reply(200, legacy("30", "NOKEY")),
+        False,
+        "인증 실패 (code=30): NOKEY",
+    ),
+    ("200-legacy22", Reply(200, legacy("22")), True, None),
+    ("200-legacy99", Reply(200, legacy("99")), True, None),
+    ("200-legacy20", Reply(200, legacy("20")), True, None),
+    # 합성: 실제로 오는 꼴이 아니다. 두 형식이 함께 들면 게이트웨이 형식이 판정한다.
+    (
+        "200-both-formats-synthetic",
+        Reply(200, {**legacy("00"), **GATEWAY_NOT_REGISTERED}),
+        False,
+        _NOT_REGISTERED_DETAIL,
+    ),
+]
+
+
+class TestValidateCredentialsThroughDecoding:
+    """#3710: 키 검증은 인증·권한 실패만 false, 요청은 한 번."""
+
+    @pytest.mark.parametrize(
+        ("reply", "valid", "detail"),
+        [r[1:] for r in _KEY_ROWS],
+        ids=[r[0] for r in _KEY_ROWS],
+    )
+    async def test_row(
+        self,
+        dg_stub: DataGoKrStub,
+        reply: Reply,
+        valid: bool | None,
+        detail: str | None,
+    ) -> None:
+        dg_stub.script(reply)
+        assert await _stub_source(dg_stub).validate_credentials() == (valid, detail)
+        assert len(dg_stub.requests) == 1
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            Reply(403),
+            Reply(429, gateway("22", None, "한도")),
+            Reply(429, gateway("23")),
+            Reply(500, gateway("99")),
+            Reply(400, gateway("12", "NO_OPENAPI_SERVICE_ERROR")),
+            Reply(403, gateway("29")),
+            Reply(401, _HTML, "text/html"),
+        ],
+        ids=[
+            "403-nobody",
+            "429-22",
+            "429-23",
+            "500-99",
+            "400-12",
+            "403-29",
+            "401-html",
+        ],
+    )
+    async def test_non_auth_error_status_is_network(
+        self, dg_stub: DataGoKrStub, reply: Reply
+    ) -> None:
+        dg_stub.script(reply)
+        valid, detail = await _stub_source(dg_stub).validate_credentials()
+        assert valid is None
+        assert detail is not None
+        assert detail.startswith(
+            f"검증 불가 (네트워크): ClientResponseError: {reply.status}, "
+        )
+        assert len(dg_stub.requests) == 1
+
+
+class TestErrorBodyReadFailure:
+    """#3710: 오류 상태의 본문 읽기가 실패하면 분류할 본문이 없는 것으로 본다."""
+
+    @pytest.mark.parametrize(
+        ("status", "calls", "waits", "word"),
+        [(403, 1, 0, "재시도 불가 HTTP 에러 (status=403)"), (500, 3, 3, "최종 실패")],
+        ids=["403", "500"],
+    )
+    async def test_fetch_follows_http_policy(
+        self, dg_stub: DataGoKrStub, status: int, calls: int, waits: int, word: str
+    ) -> None:
+        dg_stub.script(Reply(status, truncated=True))
+        source = _stub_source(dg_stub)
+        with patch.object(source, "_backoff_delay", return_value=0.0) as backoff:
+            with pytest.raises(DataGoKrError) as info:
+                await source.fetch_by_date("2026-12-17")
+        assert type(info.value) is DataGoKrError
+        assert word in str(info.value)
+        assert len(dg_stub.requests) == calls
+        assert backoff.call_count == waits
+
+    async def test_key_check_stays_network(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(Reply(403, truncated=True))
+        valid, detail = await _stub_source(dg_stub).validate_credentials()
+        assert valid is None
+        assert detail is not None
+        assert detail.startswith("검증 불가 (네트워크): ")
+        assert "FAKE" not in detail
+        assert len(dg_stub.requests) == 1

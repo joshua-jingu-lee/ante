@@ -1,14 +1,17 @@
 # data.go.kr 금융위원회_주식시세정보 API 레퍼런스
 
 > 원본: 공공데이터 오픈API 활용가이드 — 금융위원회_주식시세정보 (PDF)
+>
+> 2026-12-17 명세 수정으로 서비스와 오퍼레이션 이름에 `_V3`가 붙고 경로가 바뀌었다. V3 경로와 아래 표본은 2026-12-20에 포털 승인 상세와 미리보기로 확인했다(#3710).
 
 ## 서비스 개요
 
 | 항목 | 값 |
 |------|-----|
-| API명(영문) | `getStockSecuritiesInfoService` |
+| API명(영문) | `GetStockSecuritiesInfoService_V3` |
 | API명(국문) | 금융위원회_주식시세정보 |
-| 서비스 URL | `https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService` |
+| 서비스 URL | `https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3` |
+| 구 서비스 URL | `https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService` (HTTP 400과 `12`, 정확한 폐기일은 확인하지 못했다) |
 | 인증 | serviceKey (공공데이터포털 인증키) |
 | 인터페이스 | REST (GET) |
 | 응답 형식 | XML (기본), JSON 선택 가능 |
@@ -19,20 +22,22 @@
 
 | 번호 | 상세기능명(영문) | 상세기능명(국문) | Blind 사용 여부 |
 |------|------------|------------|:-----------:|
-| 1 | `getStockPriceInfo` | 주식시세 | **O** (Phase 1 핵심) |
+| 1 | `getStockPriceInfo_V3` | 주식시세 | **O** (Phase 1 핵심) |
 | 2 | `getPreemptiveRightCertificatePriceInfo` | 신주인수권증서시세 | X |
 | 3 | `getSecuritiesPriceInfo` | 수익증권시세 | X (ETF 전략 도입 시 재검토) |
 | 4 | `getPreemptiveRightSecuritiesPriceInfo` | 신주인수권증권시세 | X |
 
 ---
 
-## 1. 주식시세 (`getStockPriceInfo`) — Phase 1 핵심
+## 1. 주식시세 (`getStockPriceInfo_V3`) — Phase 1 핵심
 
 ### 엔드포인트
 
 ```
-GET https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo
+GET https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3
 ```
+
+한도: 초당 30건(활용가이드), 일일 개발계정 10,000건·운영계정 100,000건(FAQ).
 
 ### 제약
 
@@ -120,7 +125,23 @@ GET https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getSto
 
 **요청:**
 ```
-https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo?serviceKey=인증키&numOfRows=1&pageNo=1
+GET /1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3
+    serviceKey=인증키  numOfRows=1  pageNo=1  resultType=json  basDt=20261217
+```
+
+**응답 (JSON, 2026-12-20 미리보기 표본):** 페이지 정보는 숫자, 종목 필드는 모두 문자열이다.
+```json
+{
+  "response": {
+    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+    "body": {
+      "numOfRows": 1, "pageNo": 1, "totalCount": 2879,
+      "items": {"item": [
+        {"basDt":"20261217","srtnCd":"900110","isinCd":"HK0000057197","itmsNm":"딥커머스","mrktCtg":"KOSDAQ","clpr":"3760","vs":"10","fltRt":".27","mkp":"3810","hipr":"3820","lopr":"3600","trqu":"9100","trPrc":"33657515","lstgStCnt":"11062278","mrktTotAmt":"41594165280"}
+      ]}
+    }
+  }
+}
 ```
 
 **응답 (XML):**
@@ -167,20 +188,46 @@ https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPr
   - 10년치(~2,450영업일) → ~7,350 API 호출 → 일일 한도(10,000건) 내
 - 단일 호출로 OHLCV(6개) + 거래대금 + 시가총액 + 상장주식수 동시 확보
 - `resultType=json` 사용 권장 (파싱 편의)
-- 모든 응답 값은 **문자열**이므로 숫자 변환 필요
+- 종목 필드 값은 **문자열**이므로 숫자 변환 필요(페이지 정보는 숫자)
 
 ---
 
 ## 에러 코드
 
-| 코드 | 메시지 | 설명 |
-|:---:|-------|------|
-| 1 | APPLICATION_ERROR | 어플리케이션 에러 |
-| 10 | INVALID_REQUEST_PARAMETER_ERROR | 잘못된 요청 파라미터 |
-| 12 | NO_OPENAPI_SERVICE_ERROR | 서비스 없거나 폐기됨 |
-| 20 | SERVICE_ACCESS_DENIED_ERROR | 서비스 접근거부 |
-| 22 | LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR | 요청 제한 횟수 초과 |
-| 30 | SERVICE_KEY_IS_NOT_REGISTERED_ERROR | 등록되지 않은 서비스키 |
-| 31 | DEADLINE_HAS_EXPIRED_ERROR | 기한 만료된 서비스키 |
-| 32 | UNREGISTERED_IP_ERROR | 등록되지 않은 IP |
-| 99 | UNKNOWN_ERROR | 기타 에러 |
+오류 본문은 두 형식이다. 기존 형식은 `response.header`의 `resultCode`·`resultMsg`, 게이트웨이 형식은 `OpenAPI_ServiceResponse.cmmMsgHeader`의 `returnReasonCode`·`errMsg`·`returnAuthMsg`다. 두 형식 모두 숫자 코드가 문자열로 온다. 오류는 HTTP 200만이 아니라 4xx 상태로도 온다.
+
+### 실측한 오류 (2026-12-20)
+
+| 주소 | serviceKey | HTTP | returnReasonCode | errMsg | returnAuthMsg |
+|---|---|---|---|---|---|
+| 구 주소 | 생략 또는 테스트용 무효 값 | 400 | `"12"` | `NO_OPENAPI_SERVICE_ERROR` | 해당 오픈API 서비스가 없거나 폐기됨 |
+| V3 | 생략 | 401 | `"20"` | `SERVICE_KEY_IS_NULL` | 서비스 접근거부 |
+| V3 | 테스트용 무효 값 | 403 | `"30"` | `SERVICE_KEY_IS_NOT_REGISTERED_ERROR` | 등록되지 않은 서비스키 |
+
+세 경우 모두 `application/json`이다. HTTP 403만으로 활용신청 미승인이라고 판단할 수 없다.
+
+```json
+{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"SERVICE_KEY_IS_NOT_REGISTERED_ERROR","returnAuthMsg":"등록되지 않은 서비스키","returnReasonCode":"30"}}}
+```
+
+### 포털 코드와 가이드 메시지
+
+포털 상세 페이지의 「오픈API 에러코드 안내」의 코드와 활용가이드의 게이트웨이 메시지는 이름이 다르다. 코드가 같은 칸은 같은 오류다. `20`은 게이트웨이에서 누락(`SERVICE_KEY_IS_NULL`)과 권한(`PERMISSION_DENIED`·`SERVICE_ACCESS_DENIED_ERROR`)을 함께 쓴다. 실측하지 않은 행은 문서에 근거한다.
+
+| 코드 | 포털 오류명 | 가이드 메시지 | 설명 |
+|:---:|-------|------|------|
+| 01 | APPLICATION_ERROR | — | 어플리케이션 에러 |
+| 04 | — | — | HTTP 에러 |
+| 05 | — | — | 서비스 연결 실패 |
+| 10 | INVALID_REQUEST_PARAMETER_ERROR | — | 잘못된 요청 파라미터 |
+| 12 | NO_OPENAPI_SERVICE_ERROR | `API not found` | 서비스 없거나 폐기됨 |
+| 20 | SERVICE_ACCESS_DENIED_ERROR | — | 서비스 접근거부 |
+| 22 | LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR | `API token quota exceeded` | 일일 요청 한도 초과 |
+| 23 | — | `API rate limit exceeded` | 초당 요청 한도 초과 |
+| 29 | — | — | IP 차단 |
+| 30 | SERVICE_KEY_IS_NOT_REGISTERED_ERROR | — | 등록되지 않은 서비스키 |
+| 31 | DEADLINE_HAS_EXPIRED_ERROR | — | 기한 만료된 서비스키 |
+| 32 | UNREGISTERED_IP_ERROR | — | 등록되지 않은 IP |
+| 99 | UNKNOWN_ERROR | `Unexpected error` | 기타 에러 |
+
+코드와 짝짓지 않은 가이드 메시지: `Unauthorized`(인증 실패), `Forbidden`(접근 권한), `Error forwarding request to backend server`·`Error receiving response from backend server`(백엔드 일시 오류). Ante의 수집기는 이 메시지를 완전 일치로만 분류한다.

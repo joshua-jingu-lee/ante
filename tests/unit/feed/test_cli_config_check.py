@@ -15,6 +15,14 @@ from click.testing import CliRunner
 
 from ante.cli.main import cli
 from ante.member.models import Member, MemberRole, MemberType
+from tests.unit.feed.datagokr_stub import (
+    GATEWAY_NOT_REGISTERED,
+    GATEWAY_NULL_KEY,
+    V3_PATH,
+    DataGoKrStub,
+    Reply,
+    gateway,
+)
 
 _MOCK_MASTER = Member(
     member_id="test-master",
@@ -288,3 +296,149 @@ class TestConfigCheckResponseFormat:
         assert dg["valid"] is True
         assert dg["detail"] is None
         assert "TESTKEYFAKE" not in result.stdout + result.stderr
+
+
+# ── data.go.kr V3: 게이트웨이 오류 본문과 설정 검사 (#3710) ───────────────────
+
+_DG_LINE = "ANTE_DATAGOKR_API_KEY"
+_PERMISSION = gateway("20", "PERMISSION_DENIED", "권한 없음")
+
+
+class TestConfigCheckDataGoKrGateway:
+    """#3710: 인증·권한 거부는 ✗ 인증 실패, 본문 없는 403은 검증 불가 (네트워크)."""
+
+    @staticmethod
+    def _arrange(
+        data_path: str, monkeypatch: pytest.MonkeyPatch, stub: DataGoKrStub
+    ) -> None:
+        from ante.feed.config import FeedConfig
+        from ante.feed.sources import dart as dart_mod
+        from ante.feed.sources import data_go_kr as dg_mod
+
+        cfg = FeedConfig(data_path)
+        cfg.set_api_key("ANTE_DART_API_KEY", "TESTKEYFAKE")
+        cfg.set_api_key("ANTE_DATAGOKR_API_KEY", "TEST+KEY/FAKE==")
+
+        async def _dart_ok(self: object) -> tuple[bool, None]:
+            return True, None
+
+        monkeypatch.setattr(dart_mod.DARTSource, "validate_credentials", _dart_ok)
+        monkeypatch.setitem(
+            dg_mod.DataGoKrSource.__init__.__kwdefaults__, "base_url", stub.base_url
+        )
+
+    @staticmethod
+    def _lines(stdout: str) -> dict[str, str]:
+        return {
+            line.split()[0]: line
+            for line in stdout.splitlines()
+            if line.strip().startswith("ANTE_")
+        }
+
+    @pytest.mark.parametrize(
+        ("reply", "word"),
+        [
+            (Reply(403, GATEWAY_NOT_REGISTERED), "✗ 인증 실패"),
+            (Reply(401, GATEWAY_NULL_KEY), "✗ 인증 실패"),
+            (Reply(403, _PERMISSION), "✗ 인증 실패"),
+            (Reply(403), "? 검증 불가 (네트워크)"),
+        ],
+        ids=["403-30", "401-20", "403-permission", "403-nobody"],
+    )
+    def test_text_word(
+        self,
+        runner: CliRunner,
+        data_path: str,
+        monkeypatch: pytest.MonkeyPatch,
+        dg_stub: DataGoKrStub,
+        reply: Reply,
+        word: str,
+    ) -> None:
+        self._arrange(data_path, monkeypatch, dg_stub)
+        dg_stub.script(reply)
+        result = runner.invoke(
+            cli, ["feed", "config", "check", "--data-path", data_path]
+        )
+        assert result.exit_code == 0, result.output
+        lines = self._lines(result.stdout)
+        assert lines[_DG_LINE].endswith(word)
+        assert lines["ANTE_DART_API_KEY"].endswith("✓ 유효")
+        assert "활용신청" not in result.stdout
+        assert "FAKE" not in result.stdout + result.stderr
+        assert dg_stub.paths == [V3_PATH]
+
+    @pytest.mark.parametrize(
+        ("reply", "valid", "detail"),
+        [
+            (
+                Reply(403, GATEWAY_NOT_REGISTERED),
+                False,
+                "인증 실패 (code=30, SERVICE_KEY_IS_NOT_REGISTERED_ERROR): "
+                "등록되지 않은 서비스키",
+            ),
+            (
+                Reply(401, GATEWAY_NULL_KEY),
+                False,
+                "인증 실패 (code=20, SERVICE_KEY_IS_NULL): 서비스 접근거부",
+            ),
+            (
+                Reply(403, _PERMISSION),
+                False,
+                "권한 거부 (code=20, PERMISSION_DENIED): 권한 없음. "
+                "활용신청 승인과 접근 권한을 확인한다",
+            ),
+        ],
+        ids=["403-30", "401-20", "403-permission"],
+    )
+    def test_json_valid_detail(
+        self,
+        runner: CliRunner,
+        data_path: str,
+        monkeypatch: pytest.MonkeyPatch,
+        dg_stub: DataGoKrStub,
+        reply: Reply,
+        valid: bool,
+        detail: str,
+    ) -> None:
+        self._arrange(data_path, monkeypatch, dg_stub)
+        dg_stub.script(reply)
+        result = runner.invoke(
+            cli,
+            ["--format", "json", "feed", "config", "check", "--data-path", data_path],
+        )
+        assert result.exit_code == 0, result.output
+        keys = {k["key"]: k for k in json.loads(result.stdout)["keys"]}
+        dg = keys[_DG_LINE]
+        assert sorted(dg) == sorted(_FMT_KEYS)
+        assert (dg["valid"], dg["detail"]) == (valid, detail)
+        assert (
+            keys["ANTE_DART_API_KEY"]["valid"],
+            keys["ANTE_DART_API_KEY"]["detail"],
+        ) == (
+            True,
+            None,
+        )
+        assert "FAKE" not in result.stdout + result.stderr
+        assert dg_stub.paths == [V3_PATH]
+
+    def test_json_bodiless_403_is_network(
+        self,
+        runner: CliRunner,
+        data_path: str,
+        monkeypatch: pytest.MonkeyPatch,
+        dg_stub: DataGoKrStub,
+    ) -> None:
+        self._arrange(data_path, monkeypatch, dg_stub)
+        dg_stub.script(Reply(403))
+        result = runner.invoke(
+            cli,
+            ["--format", "json", "feed", "config", "check", "--data-path", data_path],
+        )
+        assert result.exit_code == 0, result.output
+        dg = {k["key"]: k for k in json.loads(result.stdout)["keys"]}[_DG_LINE]
+        assert dg["valid"] is None
+        assert dg["detail"].startswith(
+            "검증 불가 (네트워크): ClientResponseError: 403, "
+        )
+        assert "FAKE" not in result.stdout + result.stderr
+        assert dg_stub.paths == [V3_PATH]

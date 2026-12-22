@@ -13,6 +13,15 @@ from typing import Any
 import pytest
 
 from ante.feed.config import API_KEYS, FeedConfig, _mask_value
+from tests.unit.feed.datagokr_stub import (
+    GATEWAY_NOT_REGISTERED,
+    GATEWAY_NULL_KEY,
+    V3_PATH,
+    DataGoKrStub,
+    Reply,
+    gateway,
+    page,
+)
 
 
 @pytest.fixture
@@ -659,3 +668,65 @@ class TestSetApiKeyAtomicWrite:
         )
         assert old_link.read_bytes() == before
         assert _leftovers(cfg) == []
+
+
+# ── data.go.kr V3: 수집과 같은 주소에 한 번 검증한다 (#3710) ─────────────────
+
+
+class TestValidateDataGoKrThroughStub:
+    """설정의 키 검증이 세션 없이 만든 소스로 수집과 같은 V3 주소에 한 번 요청한다."""
+
+    @pytest.fixture
+    def dg_cfg(
+        self,
+        cfg: FeedConfig,
+        monkeypatch: pytest.MonkeyPatch,
+        dg_stub: DataGoKrStub,
+    ) -> FeedConfig:
+        from ante.feed.sources import data_go_kr as dg_mod
+
+        for key in API_KEYS:
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setitem(
+            dg_mod.DataGoKrSource.__init__.__kwdefaults__, "base_url", dg_stub.base_url
+        )
+        cfg.set_api_key("ANTE_DATAGOKR_API_KEY", "TEST+KEY/FAKE==")
+        return cfg
+
+    @pytest.mark.parametrize(
+        ("reply", "valid", "prefix"),
+        [
+            (Reply(403, GATEWAY_NOT_REGISTERED), False, "인증 실패 (code=30, "),
+            (Reply(401, GATEWAY_NULL_KEY), False, "인증 실패 (code=20, "),
+            (
+                Reply(403, gateway("20", "SERVICE_ACCESS_DENIED_ERROR", "접근거부")),
+                False,
+                "권한 거부 (code=20, ",
+            ),
+            (Reply(403), None, "검증 불가 (네트워크): "),
+            (Reply(200, page([], 0)), True, None),
+        ],
+        ids=["403-30", "401-20", "403-access", "403-nobody", "200-ok"],
+    )
+    async def test_validation_result(
+        self,
+        dg_cfg: FeedConfig,
+        dg_stub: DataGoKrStub,
+        reply: Reply,
+        valid: bool | None,
+        prefix: str | None,
+    ) -> None:
+        dg_stub.script(reply)
+        statuses = await dg_cfg.check_api_keys_with_validation()
+        dg = next(s for s in statuses if s["key"] == "ANTE_DATAGOKR_API_KEY")
+        assert dg["valid"] is valid
+        if prefix is None:
+            assert dg["detail"] is None
+        else:
+            assert isinstance(dg["detail"], str)
+            assert dg["detail"].startswith(prefix)
+            assert "FAKE" not in dg["detail"]
+        dart = next(s for s in statuses if s["key"] == "ANTE_DART_API_KEY")
+        assert (dart["set"], dart["valid"], dart["detail"]) == (False, None, None)
+        assert dg_stub.paths == [V3_PATH]
+        assert dg_stub.requests[0][1]["serviceKey"] == "TEST+KEY/FAKE=="
