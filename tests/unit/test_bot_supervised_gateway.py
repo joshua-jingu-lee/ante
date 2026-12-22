@@ -22,6 +22,7 @@ from ante.account.errors import (
 )
 from ante.account.service import AccountService
 from ante.bot import BotStatus
+from ante.bot.exceptions import BotStateConflict
 from ante.bot.lifecycle import (
     STEP_DEADLINE_SECONDS,
     DeleteStep,
@@ -269,7 +270,10 @@ def _spy_wait(event: asyncio.Event) -> list[str]:
 async def test_delete_waits_for_the_in_flight_sweep_cancel(
     grig: GatewayRig, state: str, result: bool
 ) -> None:
-    """칸 10 셋째: 삭제의 취소는 정리가 쥔 같은 주문의 취소가 끝나기를 기다린다."""
+    """칸 10 셋째: 삭제의 취소는 정리가 쥔 같은 주문의 취소가 끝나기를 기다린다.
+
+    둘 다 거절되어 주문이 열린 채면 삭제는 환수하지 않고 멈춘다(#3744).
+    """
     await _idle_bot(grig, state)
     await grig.treasury.allocate(BOT, 1_000_000.0)
     await grig.seed("ord-1")
@@ -289,7 +293,11 @@ async def test_delete_waits_for_the_in_flight_sweep_cancel(
         assert BOT in grig.manager._bots
     finally:
         grig.broker.gate.set()
-    await asyncio.wait_for(deleting, 5)
+    if result:
+        await asyncio.wait_for(deleting, 5)
+    else:
+        with pytest.raises(BotStateConflict, match="다시 삭제하세요"):
+            await asyncio.wait_for(deleting, 5)
     await until(lambda: grig.sweeps() != [])
     cancels = grig.of(OrderCancelEvent)
     if result:
@@ -302,8 +310,8 @@ async def test_delete_waits_for_the_in_flight_sweep_cancel(
             ("ord-1", "bot_stopped"),
         ]
     assert await grig.status("ord-1") == ("cancelled" if result else "open")
-    assert grig.treasury.get_budget(BOT) is None
-    assert BOT not in grig.manager._bots
+    assert (grig.treasury.get_budget(BOT) is None) is result
+    assert (BOT not in grig.manager._bots) is result
     assert grig.manager._cancelling_order_ids == {}
 
 

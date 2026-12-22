@@ -300,7 +300,10 @@ class Rig:
         self.cancels.append((record.order_id, wait))
         if self.cancel_gate is not None:
             await self.cancel_gate.wait()
-        return self.outcomes.get(record.order_id, "cancelled")
+        outcome = self.outcomes.get(record.order_id, "cancelled")
+        if outcome == "cancelled":
+            await self.tracker.mark_terminal(record.order_id, "cancelled")
+        return outcome
 
     def build(
         self,
