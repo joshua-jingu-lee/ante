@@ -34,9 +34,11 @@ from tests.unit.test_bot_delete_refund_stall import BALANCE, BUDGET, CLEANUP, St
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
+    COOLDOWN,
     OTHER,
     STOPPED_TITLE,
     Calls,
+    Failing,
     FakeDataProvider,
     FakeOrderView,
     FakePortfolioView,
@@ -334,6 +336,31 @@ async def test_the_open_order_of_another_bot_does_not_stall(rig: OrderRig) -> No
     assert rig.notes(CLEANUP) == []
 
 
+@pytest.mark.parametrize("first", ["own", "other"])
+async def test_its_own_order_among_those_of_another_bot_stalls(
+    rig: OrderRig, first: str
+) -> None:
+    await rig.funded(ORDER)
+    await rig.create(bot_id=OTHER)
+    await rig.seed("ord-other", OTHER)
+    rows = [ORDER, "ord-other"] if first == "own" else ["ord-other", ORDER]
+    for at, order_id in enumerate(rows):
+        await rig.db.execute(
+            "UPDATE order_tracker SET submitted_at = ? WHERE order_id = ?",
+            (f"2026-01-01T00:00:0{at}+00:00", order_id),
+        )
+    assert [r.order_id for r in await rig.open_orders(ACCT)] == rows
+    rig.accepts = False
+    await rig.refused_delete()
+    await rig.assert_stalled()
+    assert rig.cancel_seen == [ORDER]
+    assert await rig.left() == [ORDER] and await rig.left(OTHER) == ["ord-other"]
+    rig.accepts = True
+    await rig.delete()
+    await rig.assert_deleted()
+    assert await rig.left(OTHER) == ["ord-other"]
+
+
 async def test_a_bot_without_tracked_orders_is_deleted_as_before(
     rig: OrderRig,
 ) -> None:
@@ -577,6 +604,104 @@ async def _boot(rig: OrderRig) -> None:
     await rig.manager.initialize()
     assert await rig.manager.restore_bots() == 1
     rig.wire()
+
+
+# ── 환수가 도는 그 밖의 길 ──
+
+
+async def test_path_a_delete_that_joins_a_stop_keeps_the_budget(
+    rig: OrderRig,
+) -> None:
+    await rig.funded(ORDER)
+    await rig.start()
+    rig.accepts = False
+    rig.cancel_gate = asyncio.Event()
+    stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
+    rig.asked.append(stopping)
+    await until(lambda: rig.cancel_seen == [ORDER], WAIT)
+    deleting = rig.ask_delete()
+    await until(lambda: len(rig.sup().state.waiters) == 2, WAIT)
+    assert rig.sup().state.stage is Stage.STOPPING
+    rig.cancel_gate.set()
+    with pytest.raises(BotStateConflict, match=AGAIN):
+        await asyncio.wait_for(deleting, QUICK)
+    assert (await asyncio.wait_for(stopping, QUICK)).failed == 1
+    await rig.assert_stalled()
+    assert await rig.left() == [ORDER]
+    rig.accepts = True
+    await rig.delete()
+    await rig.assert_deleted()
+
+
+async def test_path_a_delete_while_waiting_to_restart_keeps_the_budget(
+    rig: OrderRig,
+) -> None:
+    await rig.create(Failing)
+    await rig.treasury.allocate(BOT, BUDGET)
+    await rig.seed(ORDER)
+    await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1, WAIT)
+    assert rig.sup().state.stage is Stage.RESTART_WAIT
+    rig.accepts = False
+    await rig.refused_delete()
+    await rig.assert_stalled()
+    assert await rig.left() == [ORDER]
+    rig.accepts = True
+    await rig.delete()
+    await rig.assert_deleted()
+
+
+async def test_path_a_boot_delete_with_a_broken_config_keeps_the_budget(
+    rig: OrderRig,
+) -> None:
+    await rig.funded(ORDER)
+    rig.accepts = False
+    await rig.refused_delete()
+    await rig.shut()
+    await rig.db.execute("UPDATE bots SET config_json = 'not json'")
+    await _boot(rig)
+    await until(lambda: rig.sup().state.stage is Stage.DELETE_STALLED, WAIT)
+    await rig.assert_stalled()
+    assert rig.cancel_seen == [ORDER, ORDER] and await rig.left() == [ORDER]
+    rig.accepts = True
+    await rig.delete()
+    await rig.assert_deleted()
+
+
+@pytest.mark.deadline_fact("step", "삭제의 저장 단계가 기한을 넘기는 칸이다")
+async def test_path_a_late_end_of_the_save_step_keeps_the_budget(
+    rig: OrderRig,
+) -> None:
+    await rig.funded(ORDER)
+    rig.accepts = False
+    gate = asyncio.Event()
+    rig.releases.append(gate.set)
+    calls: list[str] = []
+
+    async def second_waits(account_id: str) -> Any:
+        calls.append(account_id)
+        if len(calls) == 2:
+            await gate.wait()
+        return await rig.open_orders(account_id)
+
+    rig.tracker.get_open_orders = second_waits  # type: ignore[method-assign]
+    deleting = rig.ask_delete()
+    await until(
+        lambda: len(calls) == 2 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1, WAIT
+    )
+    assert rig.sup().state.step is DeleteStep.SAVE
+    rig.clock.fire(STEP_DEADLINE_SECONDS)
+    with pytest.raises(BotStateConflict, match=AGAIN):
+        await asyncio.wait_for(deleting, QUICK)
+    late = await rig.abandoned()
+    assert len(late) == 1
+    gate.set()
+    await _finish(late)
+    await rig.assert_stalled()
+    assert await rig.left() == [ORDER]
+    rig.accepts = True
+    await rig.delete()
+    await rig.assert_deleted()
 
 
 # ── H, I: 버려진 스탑 만료의 결과 ──

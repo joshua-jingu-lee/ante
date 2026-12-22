@@ -3,7 +3,7 @@
 실제 ``BotManager`` 와 실행기에 명령(시작, 정지, 삭제), 계좌 정지, 가짜 시계의 발화,
 취소의 결말(성공, 실패, 늦음), 종료를 넣는다. 추적기와 자금 관리자와 저장소는
 메모리의 가짜다(DB와 스레드가 없다). ``release_budget`` 이 불린 그 자리에서 열린 것으로
-기록된 그 봇의 주문이 0인지 본다. 주문은 삭제의 의도 앞에서만 기록된다.
+기록된 그 봇의 주문이 0인지 본다.
 """
 
 from __future__ import annotations
@@ -45,10 +45,12 @@ from tests.unit.test_bot_manager_supervised import (
 
 ACCT = "acc-test"
 BOT = "bot-p"
+OTHER = "bot-q"
 BUDGET = 1_000.0
 COMMAND_LIMIT = 8
-ORDER_LIMIT = 3
+ORDER_LIMIT = 5
 COMMANDS = ("start", "stop", "delete", "delete", "delete")
+OWNERS = ((BOT,), (BOT, BOT), (OTHER, BOT), (BOT, OTHER))
 ANSWERS = ("cancelled", "refused", "late", "late")
 OPEN = frozenset({"open", "partially_filled"})
 
@@ -77,8 +79,14 @@ class FakeTracker:
     async def get_open_orders(self, account_id: str) -> list[Order]:
         return [dataclasses.replace(r) for r in self.rows.values() if r.status in OPEN]
 
+    def add(self, status: str, bot_id: str) -> None:
+        order_id = f"o{len(self.rows)}"
+        self.rows[order_id] = Order(order_id, status, bot_id)
+
     def left(self) -> list[str]:
-        return [r.order_id for r in self.rows.values() if r.status in OPEN]
+        """열린 그 봇의 주문(같은 계좌의 다른 봇의 것은 세지 않는다)."""
+        rows = self.rows.values()
+        return [r.order_id for r in rows if r.status in OPEN and r.bot_id == BOT]
 
 
 class FakeTreasuries:
@@ -151,11 +159,11 @@ class OpenOrdersMachine(RuleBasedStateMachine):
         finally:
             self.flying[order_id] -= 1
 
-    @initialize(orders=st.integers(1, 2))
-    def boot(self, orders: int) -> None:
+    @initialize(owners=st.sampled_from(OWNERS))
+    def boot(self, owners: tuple[str, ...]) -> None:
         self.tracker = FakeTracker()
-        for n in range(orders):
-            self.tracker.rows[f"o{n}"] = Order(f"o{n}", "open")
+        for bot_id in owners:
+            self.tracker.add("open", bot_id)
         self.treasuries = FakeTreasuries(self.tracker)
         self.bus = EventBus()
         self.bus.subscribe(OrderCancelEvent, self._cancel)
@@ -240,11 +248,10 @@ class OpenOrdersMachine(RuleBasedStateMachine):
             and len(self.tracker.rows) < ORDER_LIMIT
         )
     )
-    @rule(status=st.sampled_from(sorted(OPEN)))
-    def order(self, status: str) -> None:
-        """열린 주문 하나를 추적기에 적는다."""
-        order_id = f"o{len(self.tracker.rows)}"
-        self.tracker.rows[order_id] = Order(order_id, status)
+    @rule(status=st.sampled_from(sorted(OPEN)), bot_id=st.sampled_from((BOT, OTHER)))
+    def order(self, status: str, bot_id: str) -> None:
+        """그 봇이나 같은 계좌의 다른 봇의 열린 주문 하나를 추적기에 적는다."""
+        self.tracker.add(status, bot_id)
 
     @rule(answer=st.sampled_from(ANSWERS))
     def broker(self, answer: str) -> None:
@@ -349,7 +356,7 @@ def test_a_refund_tried_before_the_cancel_ends_is_refused(ending: str) -> None:
     Reached.left = Reached.unfinished = 0
     machine = OpenOrdersMachine()
     try:
-        machine.boot(orders=1)
+        machine.boot(owners=(OTHER, BOT))
         machine.command("delete")
         machine.deadline()
         assert Reached.unfinished == 1
