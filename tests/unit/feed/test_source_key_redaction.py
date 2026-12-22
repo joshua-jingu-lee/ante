@@ -88,9 +88,35 @@ def _echo_payload(status: str, code: str, msg: str, total: Any = 0) -> Any:
     }
 
 
+def _gateway(code: str, err: str, msg: str) -> dict[str, Any]:
+    header = {"errMsg": err, "returnAuthMsg": msg, "returnReasonCode": code}
+    return {"OpenAPI_ServiceResponse": {"cmmMsgHeader": header}}
+
+
+_GATEWAY_REPLIES: dict[str, tuple[int, str, str, str]] = {
+    "gw-null": (401, "20", "SERVICE_KEY_IS_NULL", "서비스 접근거부"),
+    "gw-auth": (403, "30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "등록되지 않은"),
+    "gw-limit": (429, "22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "한도"),
+}
+
+
+def _gateway_response(behavior: str, request: web.Request) -> web.StreamResponse | None:
+    if behavior in _GATEWAY_REPLIES:
+        status, code, err, msg = _GATEWAY_REPLIES[behavior]
+        return web.json_response(_gateway(code, err, msg), status=status)
+    if behavior == "gw-echo":
+        url = str(request.url)
+        body = _gateway("30", url, f"{_query_key(request)} {url}")
+        return web.json_response(body, status=403)
+    return None
+
+
 def _echo_response(behavior: str, request: web.Request) -> web.StreamResponse | None:
     url = str(request.url)
     key = _query_key(request)
+    gateway = _gateway_response(behavior, request)
+    if gateway is not None:
+        return gateway
     kind, _, arg = behavior.partition("-")
     if kind == "echo":
         dart_code, dg_code = _ECHO_CODES.get(arg, (url, url))
@@ -299,6 +325,7 @@ _BEHAVIORS = (
     "connect_timeout",
     "refused",
     "slow",
+    "gw-limit",
 )
 _ENTRIES = (
     "dart.fetch_financial",
@@ -324,6 +351,9 @@ _KEY_REACHES_SITE: dict[tuple[str, str], bool] = {
     ("503", "dg.validate_credentials"): True,
     ("500xml", "dg.validate_credentials"): True,
     ("404", "dg.validate_credentials"): True,
+    ("gw-limit", "dart.fetch_financial"): True,
+    ("gw-limit", "dart.validate_credentials"): True,
+    ("gw-limit", "dg.validate_credentials"): True,
     **{(b, e): True for b in ("loop", "connect_timeout") for e in _ENTRIES},
 }
 
@@ -421,8 +451,8 @@ async def test_key_never_leaks(
 
 
 def test_matrix_size() -> None:
-    assert len(_BEHAVIORS) * len(_ENTRIES) * len(_KEYS) == 120
-    assert len(_KEY_REACHES_SITE) == 25
+    assert len(_BEHAVIORS) * len(_ENTRIES) * len(_KEYS) == 135
+    assert len(_KEY_REACHES_SITE) == 28
 
 
 # ── CLI ─────────────────────────────────────────────────────
@@ -576,6 +606,9 @@ _ECHO_BEHAVIORS = (
     "html",
     "pad",
     "totalcount",
+    "gw-null",
+    "gw-auth",
+    "gw-echo",
 )
 _NON_JSON = ("html", "pad")
 _JSON_DECODING_ENTRIES = ("dart.fetch_financial", "dg.fetch_by_date")
@@ -583,6 +616,10 @@ _JSON_DECODING_ENTRIES = ("dart.fetch_financial", "dg.fetch_by_date")
 
 def _nothing_to_hide(behavior: str, entry: str) -> bool:
     """서버 값이 어떤 문구에도 실리지 않는 칸."""
+    if behavior.startswith("gw-"):
+        if entry.startswith("dart."):
+            return entry != "dart.validate_credentials"
+        return behavior != "gw-echo"
     if entry.endswith("validate_credentials"):
         return behavior != "echo-auth"
     if behavior in _NON_JSON:
@@ -624,9 +661,9 @@ async def test_server_echo_never_leaks_key(
 
 
 def test_echo_matrix_size() -> None:
-    assert len(_ECHO_CELLS) == 50
-    assert len(_ECHO_CELLS) * len(_KEYS) == 150
-    assert sum(_nothing_to_hide(b, e) for b, e in _ECHO_CELLS) == 23
+    assert len(_ECHO_CELLS) == 65
+    assert len(_ECHO_CELLS) * len(_KEYS) == 195
+    assert sum(_nothing_to_hide(b, e) for b, e in _ECHO_CELLS) == 33
 
 
 @pytest.mark.parametrize("key", _KEYS)
