@@ -404,10 +404,27 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 ---
 
+## 서버 실행 여부의 판정
+
+`system start`·`system stop`·`update`와 서버가 멈춰 있어야 하는 구조 변경 명령은 서버가 실행 중인지를 PID 파일만이 아니라 서버가 쥔 실행 잠금(PID 파일 이름에 `.lock`을 붙인 파일, 기본 `run/ante.pid.lock`)으로 먼저 봅니다. 서버를 평소처럼 띄우고 멈출 때의 결과는 그대로이고, 아래 칸이 바뀝니다.
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| 죽은 서버가 남긴 PID 파일의 값이 CLI 자신의 PID와 같을 때의 `system start`·`update` | `ALREADY_RUNNING`·`UPDATE_SERVER_RUNNING` | 통과 |
+| 같은 때의 `system stop` | CLI 자신에게 종료 시그널 | `PROCESS_NOT_FOUND`(종료 코드 1), PID 파일을 정리 |
+| 서버가 실행 중이지만 PID 파일의 값이 CLI 자신의 PID이거나 죽은 PID일 때(다른 컨테이너에서 돌린 CLI 등)의 `system stop` | CLI 자신에게 종료 시그널을 보내거나 PID 파일을 지움 | 새 코드 `SERVER_PID_UNREACHABLE`(종료 코드 1). 시그널을 보내지 않고 PID 파일을 남긴다. 서버를 띄운 쪽에서 멈추세요 |
+| 서버의 기동의 처음과 종료의 끝(PID 파일이 없거나 옛 값인 동안) | 실행 중이 아님 | 실행 중으로 본다: `system start`·`update`와 구조 변경은 거부. `system stop`은 PID 파일이 없으면 전과 같이 `PID_NOT_FOUND`(종료 코드 1)이고, 옛 값이 CLI 자신의 PID이거나 죽은 PID이면 위 칸의 `SERVER_PID_UNREACHABLE`. 종료를 기다리는 스크립트는 PID 파일이 사라지는 것이 아니라 프로세스가 끝나는 것을 기다리세요 |
+| 잠금 파일을 열거나 걸 수 없을 때 | PID 파일만 보고 판정 | 거부(종료 코드 1). 문구에 잠금 파일의 경로가 있다 |
+
+- 잠금 파일은 서버를 띄운 계정만 열 수 있고 서버가 끝나도 남습니다. 서버를 다른 계정으로 띄운 적이 있어 `Permission denied`로 거부되면, 서버가 멈춘 것을 확인하고 그 파일의 소유자를 서버와 CLI를 돌리는 계정으로 바꾸세요.
+- v0.12.0 이하의 서버는 실행 잠금을 쥐지 않습니다. 업그레이드할 때는 먼저 그 버전의 `ante system stop`이나 서비스·컨테이너의 정지로 서버를 멈추고, 프로세스가 끝난 것을 확인한 뒤, 새 버전의 `update`와 구조 변경을 하세요.
+
+---
+
 ## ✅ 바뀌지 않은 것
 
 - **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경), [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에 적은 것을 빼고 그대로입니다.
-- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 성공과 실패가 바뀐 칸(이미 멈춘 봇의 `bot stop`, 에러인 봇의 `bot update` 등)과 [거래 시간 규칙의 설정에 저장된 형식 밖의 값](#거래-시간-규칙의-설정에-저장된-형식-밖의-값)을 빼고 이 문서의 명령 모두 그대로입니다.
+- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 성공과 실패가 바뀐 칸(이미 멈춘 봇의 `bot stop`, 에러인 봇의 `bot update` 등)과 [거래 시간 규칙의 설정에 저장된 형식 밖의 값](#거래-시간-규칙의-설정에-저장된-형식-밖의-값)과 [서버 실행 여부의 판정](#서버-실행-여부의-판정)에 적은 칸을 빼고 이 문서의 명령 모두 그대로입니다.
 - **전부터 봉투였던 명령의 JSON** — 다음 명령은 전부터 `{"status": "ok", "message", "data"}`를 냈고 그대로입니다.
   - `account activate`·`create`·`delete`·`repair-timezone`·`suspend`
   - `approval approve`·`cancel`·`cancel-invalid`·`reject`·`reopen`·`request`·`review`

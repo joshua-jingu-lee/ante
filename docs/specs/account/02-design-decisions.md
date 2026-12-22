@@ -232,7 +232,7 @@ active-trading 차단 효과는 **일관**한다(둘 중 하나라도 막으면 
 
 **차단 규칙**:
 
-1. cold-path 전용 CLI는 먼저 같은 `config_dir`의 PID/socket으로 서버 실행 여부를 확인한다.
+1. cold-path 전용 CLI는 먼저 같은 `config_dir`의 서버 실행 여부를 [정본의 판정](../config/03-design-decisions.md#10-단일-active-runtime-정책)으로 확인한다.
 2. 서버가 실행 중이면 DB를 열기 전에 실패한다.
 3. cold-path structural mutation은 runtime IPC 대상이 아니다.
 4. 서버는 시작 시 DB의 계좌 목록을 로드하고, 그 구조를 해당 프로세스의 계좌 topology로 고정한다. 구조 변경 후에는 서버 재시작이 필요하다.

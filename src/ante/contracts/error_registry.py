@@ -131,6 +131,7 @@ from ante.contracts.cli_errors import (
     ReportValidationError,
     RuleNotFoundError,
     RuleUpdateError,
+    ServerPidUnreachableError,
     SignalKeyNotSetError,
     SnapshotNotFoundError,
     StrategyInvalidStatusTransitionError,
@@ -896,6 +897,12 @@ _RULE_UPDATE_ERROR_SPEC: Final[ErrorSpec] = ErrorSpec(
     category="internal",
 )
 
+_SERVER_PID_UNREACHABLE_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="SERVER_PID_UNREACHABLE",
+    category="state_conflict",
+    description="서버가 실행 중이지만 PID 파일의 값이 그 서버를 가리키지 않음",
+)
+
 _UPDATE_CHECK_FAILED_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="UPDATE_CHECK_FAILED",
     category="external",
@@ -1223,6 +1230,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     ProcessNotFoundError: _PROCESS_NOT_FOUND_SPEC,
     RuleNotFoundError: _RULE_NOT_FOUND_SPEC,
     RuleUpdateError: _RULE_UPDATE_ERROR_SPEC,
+    ServerPidUnreachableError: _SERVER_PID_UNREACHABLE_SPEC,
     UpdateCheckFailedError: _UPDATE_CHECK_FAILED_SPEC,
     UpdateInstallFailedError: _UPDATE_INSTALL_FAILED_SPEC,
     UpdateInsufficientDiskSpaceError: _UPDATE_INSUFFICIENT_DISK_SPACE_SPEC,
