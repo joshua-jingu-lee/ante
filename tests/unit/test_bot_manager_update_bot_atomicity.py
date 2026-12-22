@@ -21,6 +21,7 @@ from ante.bot.exceptions import (
     BOT_IMMUTABLE_FIELD_CODE,
     BotStateConflict,
 )
+from ante.bot.lifecycle import STEP_DEADLINE_SECONDS
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import NotificationEvent
@@ -35,6 +36,7 @@ from ante.strategy import (
 )
 from ante.treasury.exceptions import BotNotStoppedError, TreasuryNotConfiguredError
 from ante.treasury.treasury import Treasury
+from tests.unit._bot_supervisor_fakes import ParkedClock
 
 # ----------------------------------------------------------------------------
 # Fakes / fixtures
@@ -590,35 +592,44 @@ class TestUpdateBotBudgetRollback:
             for record in caplog.records
         )
 
+    @pytest.mark.deadline_fact(
+        "step", "기한을 넘겨 버려진 편집이 삭제가 끝난 뒤에 실패하는 것을 시험한다"
+    )
     async def test_update_bot_skips_db_rollback_on_delete_recreate_race(
-        self, eventbus, db, ctx, monkeypatch, caplog
+        self, eventbus, db, ctx
     ) -> None:
-        """Refs #1460 (attempt 3): delete/recreate race 시 rollback DB save 스킵.
+        """Refs #1460 (attempt 3), #3748: 삭제가 끝난 행은 되돌림이 고치지 않는다.
 
-        update_bot 의 per-bot lock 은 같은 update_bot 끼리만 직렬화한다. 따라서
-        ``treasury.update_budget`` await 동안 같은 ``bot_id`` 에 대해
-        ``delete_bot`` 이 끼어들어 manager 의 ``_bots`` 맵에서 봇을
-        제거하거나, ``delete_bot`` → ``create_bot`` 으로 다른 ``Bot`` 인스턴스로
-        대체될 수 있다. 이런 상황에서 rollback 의
-        ``_save_bot_config(old_config)`` 가 그대로 실행되면:
+        1. ``update_bot`` 이 새 설정을 저장한 뒤 ``treasury.update_budget`` 에서 멈춰
+           편집의 기한을 넘긴다.
+        2. 그 사이 실제 ``delete_bot`` 이 끝까지 간다.
+        3. 예산 바꾸기가 실패해 되돌림에 닿는다. 메모리는 ``old_config`` 로 돌아가고,
+           옛 설정의 저장은 삭제된 행을 고치지 않는다. 원래의 예외는 그대로 올라간다.
 
-        - 삭제된 row 를 다시 INSERT 하여 좀비 봇이 부활한다.
-        - 새 봇의 row 를 우리의 옛 설정으로 덮어쓰는 오염이 발생한다.
-
-        시나리오:
-        1. ``update_bot(A)`` 가 진입하여 new_config 를 DB commit.
-        2. ``treasury.update_budget`` 의 side_effect 안에서 manager 의 ``_bots``
-           맵에서 ``bot_id`` 를 ``del`` 해 race 를 모사 후 raise.
-        3. rollback 진입 — ``bot.config is new_config`` 는 True 라서 memory
-           rollback (``bot.config = old_config``) 은 적용된다.
-        4. 그러나 ``self._bots.get(bot_id) is bot`` 가 False 이므로 DB rollback
-           save 는 스킵.
-        5. 결과: ``_save_bot_config`` 는 정확히 1회 (new_config commit) 만 호출.
-           원래 budget 예외 propagate. memory rollback 은 적용. "delete/recreate
-           race" warning 흔적이 남는다.
+        삭제 직후의 행의 고친 때를 눈에 띄는 값으로 바꿔 두어 같은 값의 쓰기도 본다.
         """
+        entered, gate = asyncio.Event(), asyncio.Event()
 
-        manager = BotManager(eventbus=eventbus, db=db, treasury_manager=None)
+        class _BoomError(RuntimeError):
+            pass
+
+        class _HeldTreasury(_RaisingTreasury):
+            async def update_budget(self, bot_id: str, target_amount: float) -> None:
+                entered.set()
+                await gate.wait()
+                await super().update_budget(bot_id, target_amount)
+
+            async def release_budget(self, bot_id: str) -> float:
+                return 0.0
+
+        held = _HeldTreasury(_BoomError("delete-race-boom"))
+        clock = ParkedClock()
+        manager = BotManager(
+            eventbus=eventbus,
+            db=db,
+            treasury_manager=_RaisingTreasuryManager("acc-test", held),  # type: ignore[arg-type]
+            sleep=clock.sleep,
+        )
         await manager.initialize()
         bot_id = await _make_stopped_bot(
             manager, ctx, account_id="acc-test", interval_seconds=60
@@ -627,64 +638,41 @@ class TestUpdateBotBudgetRollback:
         assert bot is not None
         old_config = bot.config
 
-        # _save_bot_config 호출 횟수 추적.
-        original_save = manager._save_bot_config
-        save_call_count = {"n": 0}
+        async def row() -> dict:
+            found = await db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (bot_id,))
+            assert found is not None
+            return dict(found)
 
-        async def counting_save(config):
-            save_call_count["n"] += 1
-            return await original_save(config)
+        try:
+            updating = asyncio.ensure_future(
+                manager.update_bot(bot_id, interval_seconds=120, budget=100_000.0)
+            )
+            await _until(entered.is_set)
+            await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+            clock.fire(STEP_DEADLINE_SECONDS)
+            with pytest.raises(BotStateConflict):
+                await asyncio.wait_for(updating, 5)
+            [late] = manager._executors[bot_id].orphans
 
-        monkeypatch.setattr(manager, "_save_bot_config", counting_save)
+            await asyncio.wait_for(manager.delete_bot(bot_id), 5)
+            assert manager.get_bot(bot_id) is None
+            await db.execute(
+                "UPDATE bots SET updated_at = '2000-01-01 00:00:00' WHERE bot_id = ?",
+                (bot_id,),
+            )
+            deleted = await row()
+            assert deleted["status"] == "deleted"
+            assert await _read_db_interval(db, bot_id) == 120
+            assert not late.done()
+        finally:
+            gate.set()
+        with pytest.raises(_BoomError):
+            await asyncio.wait_for(late, 5)
 
-        # race 시뮬레이션: treasury.update_budget 안에서 manager._bots 에서
-        # bot_id 를 제거 (삭제가 목록에서 빼는 것의 시뮬레이션) 후 raise.
-        class _BoomError(RuntimeError):
-            pass
-
-        class _DeleteRaceTreasury:
-            def __init__(self, mgr: BotManager, target_bot_id: str) -> None:
-                self._mgr = mgr
-                self._target_bot_id = target_bot_id
-                self.update_budget_calls: list[tuple[str, float]] = []
-
-            async def update_budget(
-                self, called_bot_id: str, target_amount: float
-            ) -> None:
-                self.update_budget_calls.append((called_bot_id, target_amount))
-                # delete_bot 이 끼어든 상황 모사: manager 메모리 맵에서
-                # bot_id 를 제거. bot.config 는 그대로 두어 ``bot.config is
-                # new_config`` 분기를 타게 한다.
-                del self._mgr._bots[self._target_bot_id]
-                raise _BoomError("delete-race-boom")
-
-        race_treasury = _DeleteRaceTreasury(manager, bot_id)
-        tm = _RaisingTreasuryManager("acc-test", race_treasury)  # type: ignore[arg-type]
-        manager._treasury_manager = tm  # type: ignore[assignment]
-
-        with caplog.at_level(logging.WARNING, logger="ante.bot.manager"):
-            with pytest.raises(_BoomError):
-                await manager.update_bot(bot_id, interval_seconds=120, budget=100_000.0)
-
-        # update_budget 진입 보증.
-        assert race_treasury.update_budget_calls == [(bot_id, 100_000.0)]
-
-        # 핵심 보증: _save_bot_config 가 정확히 1회만 호출됨 (new_config commit
-        # 만 수행, rollback save 는 instance check 가드로 스킵). 가드가 빠지면
-        # call_count == 2 가 된다.
-        assert save_call_count["n"] == 1
-
-        # memory rollback 은 적용되어야 한다 (bot 객체는 caller 가 잡고 있을 수
-        # 있으니 in-memory 일관성은 유지).
+        assert held.update_budget_calls == [(bot_id, 100_000.0)]
         assert bot.config is old_config
         assert bot.config.interval_seconds == 60
-
-        # delete/recreate race warning 흔적 확인.
-        assert any(
-            "delete/recreate race" in record.message
-            and record.levelno == logging.WARNING
-            for record in caplog.records
-        )
+        assert await row() == deleted
 
     async def test_update_bot_skips_rollback_on_inplace_mutation(
         self, eventbus, db, ctx, monkeypatch, caplog

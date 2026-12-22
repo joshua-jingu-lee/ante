@@ -21,16 +21,24 @@
 ``REPLACE INTO bots`` 를 담은 것은 ``BotManager._save_bot_config`` 안의 1개뿐이고,
 열 목록과 ``DO UPDATE SET`` 절에 ``status`` 가 없다.
 
+**봇의 행을 고치거나 지우는 SQL** (#3748): 같은 문자열 상수에서 ``UPDATE [OR …] bots``
+의 자리는 고치는 열과 관계없이 ``BotEffects._save_deleted`` 안의 1개뿐이고, ``DELETE
+FROM bots`` 는 0이다. 삭제된 행을 고치지 않는 조건은 ``_save_bot_config`` 의 문장에만
+있으므로, 다른 쓰기가 더해지면 삭제된 행을 고치는 길이 다시 열린다.
+
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
 
 알려진 한계: ``setattr``, ``__dict__`` 쓰기, ``tests/`` 안의 ``status`` 직접
 대입(여러 테스트가 픽스처로 쓴다), 테이블 기본값(``DEFAULT 'created'``), 상태
-리터럴을 읽는 SQL, ``DELETE FROM bots`` (행 삭제)는 세지 않는다. 다음도 세지
-않는다.
+리터럴을 읽는 SQL은 세지 않는다. SQL의 검사는 문자열 상수를 하나씩 본다. f-string과
+``+`` 로 이어 붙인 SQL은 조각마다 보므로, 동사와 ``bots`` 가 한 조각에 있으면 세고
+갈라져 있으면(``f"UPDATE {table}"``) 세지 않는다. 따옴표나 스키마를 붙인 이름
+(``"bots"``, ``main.bots``)도 세지 않는다. 다른 표를 고치면서 ``bots`` 를 읽기만 하는
+문장은 봇의 행의 쓰기가 아니라 세지 않는다. ``status`` 의 검사는 다음도 세지 않는다.
 
-- f-string(``JoinedStr``)·``+`` 로 만든 SQL
-- ``UPDATE OR <conflict> bots``
+- 열의 이름이 다른 조각에 있는 SQL
+- ``UPDATE OR <conflict> bots`` (고치는 자리의 검사는 센다)
 - ``SET`` 안의 서브쿼리와 행 값 대입(``SET (a, status) = …``)
 """
 
@@ -54,6 +62,8 @@ _BOT_PACKAGE = "src/ante/bot/"
 _TRANSITION_FUNCS = frozenset({"_transition_status", "_require_transition"})
 
 _UPDATE_BOTS = re.compile(r"\bUPDATE\s+BOTS\b")
+_CHANGE_BOTS = re.compile(r"\bUPDATE(?:\s+OR\s+\w+)?\s+BOTS\b")
+_DELETE_BOTS = re.compile(r"\bDELETE\s+FROM\s+BOTS\b")
 _INSERT_BOTS = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+BOTS\b")
 
 EXPECTED_STATUS_ASSIGNMENTS = [
@@ -64,6 +74,12 @@ EXPECTED_STATUS_ASSIGNMENTS = [
 EXPECTED_STATUS_UPDATES = [
     (_EXECUTOR, "BotEffects._save_deleted"),
 ]
+
+EXPECTED_UPDATES = [
+    (_EXECUTOR, "BotEffects._save_deleted"),
+]
+
+EXPECTED_DELETES: list[tuple[str, str]] = []
 
 EXPECTED_INSERTS = [(_MANAGER, "BotManager._save_bot_config")]
 
@@ -242,6 +258,23 @@ def status_update_values(sources: dict[str, str]) -> list[str]:
     return [_set_terms(sql)["STATUS"] for _, _, sql in _status_update_sql(sources)]
 
 
+def _sites(sources: dict[str, str], pattern: re.Pattern[str]) -> list[tuple[str, str]]:
+    """그 꼴이 든 자리. 한 상수에 여러 번 들면 그만큼 센다."""
+    return sorted(
+        (path, owner)
+        for path, owner, sql in _sql_constants(sources)
+        for _ in pattern.finditer(sql)
+    )
+
+
+def bot_updates(sources: dict[str, str]) -> list[tuple[str, str]]:
+    return _sites(sources, _CHANGE_BOTS)
+
+
+def bot_deletes(sources: dict[str, str]) -> list[tuple[str, str]]:
+    return _sites(sources, _DELETE_BOTS)
+
+
 def _insert_sql(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     return sorted(
         (path, owner, sql)
@@ -286,6 +319,12 @@ def test_bot_status_is_updated_only_in_delete_paths_with_a_parameter():
     sources = _real_sources()
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
     assert status_update_values(sources) == ["?"]
+
+
+def test_bots_rows_are_updated_only_in_save_deleted_and_never_deleted():
+    sources = _real_sources()
+    assert bot_updates(sources) == EXPECTED_UPDATES
+    assert bot_deletes(sources) == EXPECTED_DELETES
 
 
 def _offline_bots_writes(sources: dict[str, str]) -> list[str]:
@@ -458,6 +497,29 @@ def test_control_extra_status_update_is_caught():
         (_EXECUTOR, "BotEffects._save_deleted"),
         (_MANAGER, "BotManager._is_deleted_bot_id"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("sql", "updates", "deletes"),
+    [
+        ("UPDATE bots SET name = ? WHERE bot_id = ?", 1, 0),
+        ("update or ignore\\n  bots set name = ?", 1, 0),
+        ("DELETE FROM bots WHERE bot_id = ?", 0, 1),
+        ("UPDATE bots_copy SET name = ?", 0, 0),
+    ],
+)
+def test_control_extra_bots_row_write_is_caught(sql: str, updates: int, deletes: int):
+    sources = _real_sources()
+    sources[_RECONCILE] += f'\n\ndef _probe(db):\n    db.execute("{sql}")\n'
+    added = (_RECONCILE, "_probe")
+    assert bot_updates(sources) == sorted([*EXPECTED_UPDATES, *[added] * updates])
+    assert bot_deletes(sources) == [*EXPECTED_DELETES, *[added] * deletes]
+    assert status_updates(sources) == EXPECTED_STATUS_UPDATES
+
+
+def test_control_missing_bots_update_is_caught():
+    sources = _with(_EXECUTOR, "UPDATE bots SET status", "UPDATE bots_copy SET status")
+    assert bot_updates(sources) == []
 
 
 def test_control_missing_status_update_is_caught():

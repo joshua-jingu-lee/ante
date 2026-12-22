@@ -659,7 +659,6 @@ class BotManager:
         }
         config_fields.update(updates)
         new_config = BotConfig(**config_fields)  # type: ignore[arg-type]
-        self._require_registered(bot)
         old_strategy_cls = bot._strategy_cls
         if new_strategy_cls is not None:
             bot.rebind_strategy(new_config.strategy_id, new_strategy_cls)
@@ -681,7 +680,6 @@ class BotManager:
             raise
 
         if new_budget is not None:
-            self._require_registered(bot)
             try:
                 from ante.treasury.exceptions import TreasuryNotConfiguredError
 
@@ -920,7 +918,6 @@ class BotManager:
         self, bot: Bot, strategy_id: str, strategy_cls: type[Strategy]
     ) -> None:
         """봇에 전략을 묶고 저장한다. 저장이 실패하면 옛 전략으로 되돌린다."""
-        self._require_registered(bot)
         old_strategy_id = bot.config.strategy_id
         old_strategy_cls = bot._strategy_cls
         bot.rebind_strategy(strategy_id, strategy_cls)
@@ -961,14 +958,6 @@ class BotManager:
     async def _rollback_update(self, bot: Bot, old_config: BotConfig) -> None:
         """``update_bot``의 메모리 설정을 되돌리고 DB에도 옛 설정을 저장한다."""
         bot.config = old_config
-        if not self._is_registered(bot):
-            logger.warning(
-                "update_bot rollback DB save skipped for "
-                "bot_id=%s: bot instance no longer in manager "
-                "(delete/recreate race).",
-                bot.bot_id,
-            )
-            return
         try:
             await self._save_bot_config(old_config)
         except Exception:
@@ -1311,7 +1300,7 @@ class BotManager:
             self._eventbus.unsubscribe(event_type, bot.on_order_update)
 
     async def _save_bot_config(self, config: BotConfig) -> None:
-        """봇 설정 DB 저장."""
+        """봇 설정 DB 저장. 삭제가 끝난 봇의 행은 고치지 않는다."""
         config_dict = {
             "bot_id": config.bot_id,
             "name": config.name,
@@ -1333,7 +1322,8 @@ class BotManager:
                  strategy_id = excluded.strategy_id,
                  account_id = excluded.account_id,
                  config_json = excluded.config_json,
-                 updated_at = datetime('now')""",
+                 updated_at = datetime('now')
+               WHERE bots.status IS NOT 'deleted'""",
             (
                 config.bot_id,
                 config.name,

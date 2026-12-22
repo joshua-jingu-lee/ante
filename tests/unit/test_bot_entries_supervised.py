@@ -482,16 +482,24 @@ async def test_ipc_update_past_the_edit_deadline_is_a_state_conflict(
 @pytest.mark.deadline_fact(
     "step", "기한을 넘겨 실행기에 넘겨진 편집이 삭제 중에 실패하는 것을 시험한다"
 )
-async def test_late_update_failing_after_a_delete_skips_the_rollback_save(
-    rig: EntryRig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_late_update_failing_during_a_delete_rolls_back_memory_and_row(
+    rig: EntryRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """기한을 넘긴 편집이 삭제 중에 실패하면 되돌림은 옛 설정을 저장하지 않는다.
+    """기한을 넘긴 편집이 삭제 중에 실패하면 메모리와 행이 함께 옛 설정으로 돌아간다.
 
     편집의 예산 바꾸기를 붙들고 기한을 넘긴 뒤 삭제를 넣어 그 저장의 단계에서
     붙든다. 그 사이 예산 바꾸기가 실패하면 되돌림에 닿는다 — 봇은 목록에 있으나
-    삭제 중이다. 삭제는 그 뒤 끝까지 간다.
+    삭제 중이고 행은 아직 삭제되지 않았다. 삭제는 그 뒤 끝까지 가고, 끝난 행은 편집
+    전의 행에서 상태만 삭제됨이다.
     """
     bot = await rig.create()
+
+    async def row() -> dict[str, Any]:
+        found = await rig.db.fetch_one("SELECT * FROM bots WHERE bot_id = ?", (BOT,))
+        assert found is not None
+        return {k: v for k, v in dict(found).items() if k != "updated_at"}
+
+    original, old_config = await row(), bot.config
     entered, budget_gate = asyncio.Event(), asyncio.Event()
 
     async def held_budget(bot_id: str, amount: float) -> None:
@@ -500,15 +508,6 @@ async def test_late_update_failing_after_a_delete_skips_the_rollback_save(
         raise RuntimeError("budget down")
 
     monkeypatch.setattr(rig.treasury, "update_budget", held_budget)
-    original_save = rig.manager._save_bot_config
-    saved: list[str] = []
-
-    async def counting_save(config: Any) -> None:
-        saved.append(config.name)
-        await original_save(config)
-
-    monkeypatch.setattr(rig.manager, "_save_bot_config", counting_save)
-    caplog.set_level(logging.WARNING)
     delete_gate = asyncio.Event()
     deleting: asyncio.Future[Any] | None = None
     try:
@@ -520,7 +519,7 @@ async def test_late_update_failing_after_a_delete_skips_the_rollback_save(
         rig.clock.fire(STEP_DEADLINE_SECONDS)
         with pytest.raises(BotStateConflict):
             await asyncio.wait_for(updating, 5)
-        assert saved == ["renamed"]
+        assert (await row())["name"] == "renamed"
         rig.gated.gates.append(delete_gate)
         deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         await until(lambda: rig.gated.saving != [])
@@ -529,16 +528,19 @@ async def test_late_update_failing_after_a_delete_skips_the_rollback_save(
         budget_gate.set()
         late = rig.sup()._late_edit
         assert late is not None
-        await asyncio.wait_for(asyncio.gather(late, return_exceptions=True), 5)
-        assert bot.config.name != "renamed"
-        assert saved == ["renamed"]
-        assert any("update_bot rollback DB save skipped" in m for m in caplog.messages)
+        [error] = await asyncio.wait_for(
+            asyncio.gather(late, return_exceptions=True), 5
+        )
+        assert str(error) == "budget down"
+        assert bot.config is old_config
+        assert await row() == original
     finally:
         budget_gate.set()
         delete_gate.set()
     await asyncio.wait_for(deleting, 5)
     assert rig.manager.get_bot(BOT) is None
     assert bot.status is BotStatus.DELETED
+    assert await row() == {**original, "status": BotStatus.DELETED.value}
 
 
 async def test_ipc_update_cancelled_inside_is_a_state_conflict(
