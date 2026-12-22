@@ -33,10 +33,6 @@ directory = "logs"
 compression = "snappy"
 
 # [broker] 섹션의 계좌성 값은 Account 모델로 이관됨.
-# broker.type → Account.broker_type
-# broker.commission_rate → Account.buy_commission_rate
-# broker.commission_rate + broker.sell_tax_rate → Account.sell_commission_rate
-# broker.kis.* 또는 secrets.env의 KIS_* → Account.credentials JSON으로 암호화 저장.
 # 상세 mapping은 docs/specs/account/08-config-migration.md를 따른다.
 # 아래는 Account와 무관한 브로커 인프라 설정만 유지.
 [broker]
@@ -170,40 +166,46 @@ WebAPI -> DynamicConfigService.update(key, value)
 ### 1.0 단일 active runtime 정책
 
 Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime server만**
-공식 지원한다. `config_dir`은 데이터/설정 프로필 경계이지 동시 namespace가 아니다.
-즉, 서로 다른 `config_dir`을 사용해도 같은 호스트에서 두 개의 Ante runtime을
-동시에 실행하는 구성은 1.0의 보증 범위 밖이다.
+공식 지원한다. `config_dir`은 데이터/설정 프로필 경계이지 동시 namespace가 아니며,
+서로 다른 `config_dir`로 두 runtime을 띄우는 구성은 보증 범위 밖이다.
 
-이 정책은 cold-path CLI 명령(`ante account create/delete/set-credentials`)의
-차단 기준에 직접 영향을 준다. CLI는 "active Ante runtime guard"로 서버 실행
-여부를 판정하며, runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로
-종료한다. 같은 OS user에서 다중 runtime이 필요하다면 별도 인스턴스 분리/스케줄링은
-1.x 후속 결정 사항으로 분리한다.
+`ante system start`·`ante system stop`·`ante update`와 cold-path 가드("active Ante runtime guard")는
+서버의 실행 여부를 한 규칙으로 판정하며, 아래의 실행 잠금을 먼저, PID 파일을 나중에 읽는다.
 
-`runtime.pid_path` / `runtime.socket_path` 도입에 따라 legacy cwd-relative
-`db/ante.pid` 경로의 read-fallback은 두지 않는다. canonical PID 파일이
-부재하면 server는 "running" 판정을 받지 않으며, 기존 환경에서 업그레이드는
-`ante system stop` 후 PR을 적용하는 흐름을 표준 시나리오로 한다. 서버가 끝날 때의
+1. 잠금 파일을 만들지 않고 열어 공유 잠금을 기다리지 않고 건다. 다른 프로세스의 배타 잠금에 막히면
+   실행 중이다. 걸리면 바로 놓고, 걸리거나 파일이 없으면 「잠금 없음」이다.
+2. 잠금이 없으면 PID 파일의 값이 살아 있는 다른 프로세스일 때 실행 중이다. 가드는 이때 소켓 파일이
+   있거나 시작 표식의 값이 그 PID와 같아야 실행 중으로 본다.
+3. 잠금이 없고 값이 CLI 자신의 PID이면 소켓에 접속한다. 성공하거나 1초 안에 끝나지 않으면 실행 중이고,
+   접속 거부·파일 없음·소켓 아님이면 실행 중이 아니다.
+4. 잠금 파일을 열거나 걸 수 없거나 그 접속이 그 밖의 오류를 내면 확인할 수 없으므로 명령을 거부한다(종료 코드 1).
+
+`ante system stop`은 PID 파일에 값이 없으면 `PID_NOT_FOUND`다. 실행 중이 아니면 canonical과 legacy PID 파일을
+함께 지우고 `PROCESS_NOT_FOUND`다. 실행 중이지만 값이 CLI 자신의 PID이거나 죽은 PID이면 신호를 보내지 않고
+PID 파일을 남긴 채 `SERVER_PID_UNREACHABLE`이다. 나머지는 그 PID에 SIGTERM을 보낸다.
+
+한계: 다른 PID 이름공간에서 돌린 `ante system stop`은 CLI 쪽의 다른 프로세스를 가리킬 수 있다. 잠금이 없을 때
+재사용된 PID는 실행 중으로 본다. 잠금이 보이지 않거나 잠금을 쥐지 않는 서버 앞에서 값이 CLI 자신의 PID이면
+소켓의 응답으로만 판정하며, IPC를 열기 전의 기동과 새 연결을 막은 뒤의 종료에서는 응답이 없다.
+
+legacy cwd-relative `db/ante.pid`는 판정에 읽지 않는다. 서버가 끝날 때의
 정리는 canonical PID 파일의 값이 자기 PID일 때만 canonical을 지우고 legacy 파일이
 잔존하면 함께 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
-`ante system stop`이 PID가 죽은 것을 확인한 뒤 하는 정리는 canonical과 legacy를 함께 지운다.
 
 서버 프로세스는 설정 검증(`Config.validate()`)을 아래의 실행 잠금보다 먼저 하며, 검증이 실패하면 잠금 파일·시작 표식·
 PID 파일을 만들지 않고 소켓에 접속하지 않은 채 `ConfigError`(종료 코드 1)로 끝난다(다른 서버가 잠금을 쥐고 있어도 같다).
 서버 프로세스는 시작 표식·PID 파일을 쓰고 DB를 열기 전에, PID 파일 이름에 `.lock`을 붙인
 파일(기본 `run/ante.pid.lock`)에 배타 OS 파일 잠금을 걸고 끝날 때까지 쥔다. 다른 프로세스가
-그 잠금을 쥐고 있으면 「시스템이 이미 실행 중입니다」를 로그에 남기고 종료 코드 1로 끝나며,
-시작 표식·PID 파일·소켓을 건드리지 않는다. 잠금을 잡은 직후 소켓 경로에 접속해 보고, 접속이
-성공하거나 1초 안에 끝나지 않으면 같은 문구·종료 코드 1로 끝난다(잠금이 없는 이전 버전의
+그 잠금을 쥐고 있으면(CLI의 판정이 잠깐 쥔 공유 잠금도 같다) 「시스템이 이미 실행 중입니다」를 로그에 남기고
+종료 코드 1로 끝나며, 시작 표식·PID 파일·소켓을 건드리지 않는다. 잠금을 잡은 직후 소켓 경로에 접속해 보고, 접속이
+성공하거나 1초 안에 끝나지 않으면 같은 문구·종료 코드 1로 끝난다(잠금을 쥐지 않는
 서버와 겹칠 때). 잠금 파일을 만들거나 잠그지 못해도 기동하지 않고 종료 코드 1로 끝난다.
-잠금 파일 경로의 마지막 구성 요소가 링크이면 따라가지 않고 같은 실패로 끝나며 링크 너머에 파일을
-만들지 않는다(상위 디렉터리의 링크는 따라간다, 하드 링크는 막지 않는다).
-시작 표식·PID 파일 경로의 마지막 구성 요소가 링크이면 따라가지 않고 쓰지 않으며 같은 실패(종료 코드 1)로
+잠금 파일·시작 표식·PID 파일 경로의 마지막 구성 요소가 링크이면 따라가지 않고 같은 실패로
 끝난다. 링크 너머에 쓰거나 파일을 만들지 않는다(상위 디렉터리의 링크는 따라간다, 하드 링크는 막지 않는다).
-이 거부는 실행 잠금을 잡은 뒤에 일어나며, 끝날 때 잠금은 풀린다. 거부된 시작 표식의 링크는 지우지 않는다.
+시작 표식·PID 파일의 거부는 실행 잠금을 잡은 뒤에 일어나며, 끝날 때 잠금은 풀린다. 거부된 시작 표식의 링크는 지우지 않는다.
 PID 파일이 링크로 거부되면 끝날 때의 정리는 위의 규칙(값이 자기 PID일 때만 지운다)을 따른다.
-잠금 파일은 지우지 않는다. 이 잠금이 막는 것은 같은 PID 파일 경로를 쓰는 둘째 기동이다.
-`deploy/ante.service`는 그대로이며, 거부된 서비스는 `RestartSec`마다 다시 시도하다가 앞선
+잠금 파일은 지우지 않는다. 이 잠금은 같은 PID 파일 경로를 쓰는 둘째 기동을 막고 CLI의 판정에 쓰인다.
+거부된 `deploy/ante.service`는 `RestartSec`마다 다시 시도하다가 앞선
 서버가 끝나면 이어받는다.
 
 ### Ante instance/path contract
