@@ -1,7 +1,7 @@
 """봇 수명주기 전이 함수(``ante.bot.lifecycle``)의 전수 탐색과 표의 테스트 (#3552).
 
 - 전수 탐색: 정책 셋마다 ``restore`` 의 출발점(``BOOT_SAVED``)에서 정규화한 상태를
-  너비 우선으로 돌며 모든 (상태, 사건)에서 불변식 여덟과 효과 순서, 무시 칸의 목록,
+  너비 우선으로 돌며 모든 (상태, 사건)에서 불변식 아홉과 효과 순서, 무시 칸의 목록,
   표시의 쌍, 저장의 국소 불변식과 기동의 표(#3718)를 보고 도달 상태의 수를 잠근다.
 - 정규화의 건전성: 세 출발점(``SAVED``)에서 정규화하지 않은 깊이 6의 탐색에서 같은
   검사와 교환(``step(norm(s), norm(e)) == norm(step(s, e))``)을 본다.
@@ -103,6 +103,7 @@ from tests.unit._bot_lifecycle_helpers import (
     explore,
     settle_violations,
     shift_for,
+    step_violations,
 )
 
 POLICIES = (Policy(1, True), Policy(2, True), Policy(3, False))
@@ -412,7 +413,7 @@ def test_named_shown_sets_cover_the_status_without_deleted() -> None:
     "policy", POLICIES, ids=lambda p: f"{p.max_restart_attempts}-{p.auto_restart}"
 )
 def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
-    """모든 도달 상태와 사건: 전함수, 불변식 여덟, 효과 순서, 무시 칸, 표시의 쌍.
+    """모든 도달 상태와 사건: 전함수, 불변식 아홉, 효과 순서, 무시 칸, 표시의 쌍.
 
     같은 탐색에서 정리의 경계(걸음마다)와 ``can_edit`` (도달 상태마다)도 본다.
     """
@@ -436,6 +437,7 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     for saved in BOOT_SAVED:
         state, effects = restore(saved)
         booted_values.update(saved_values(effects, state))
+        assert not any(isinstance(f, SaveDeleted) for f in effects), saved
     assert booted_values == set(FROM_BOOT)
     assert reached == set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE, sorted(
         map(repr, reached ^ (set(BOOT_SAVED) - FROM_BOOT - WITHOUT_SAVE))
@@ -455,6 +457,23 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     assert seen == {True, False}
     shown = shown_set_violations(out.parents)
     assert not shown, shown[0][:2000]
+
+
+def test_leaving_the_list_outside_the_delete_is_a_violation() -> None:
+    """대조: 삭제로 가지 않는 걸음의 삭제의 저장과, 삭제로 가다 되돌아간 걸음."""
+    event = Intent(Desired.RUN, CMD, None)
+    alive = running().state
+    bot = Bot()
+    bot.intent(Desired.DELETE)
+    going = bot.state
+
+    def broken(s: Lifecycle, s2: Lifecycle, *effects: Effect) -> bool:
+        return "9-list" in {n for n, _ in step_violations(s, event, s2, effects)}
+
+    assert broken(alive, alive, SaveDeleted())
+    assert broken(going, alive)
+    assert not broken(going, going, SaveDeleted())
+    assert not broken(alive, alive)
 
 
 def test_unnormalized_depth_six_and_normalization_commutes() -> None:
