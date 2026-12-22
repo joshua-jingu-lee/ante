@@ -13,6 +13,8 @@ class Kind(Enum):
     CANCEL = "cancel"
     MODIFY = "modify"
     ON_STOP = "on_stop"
+    DRAWN_CANCEL = "drawn_cancel"
+    DRAWN_MODIFY = "drawn_modify"
 
 
 class Phase(Enum):
@@ -56,6 +58,14 @@ OUTBOUND: dict[tuple[Kind, Phase], Answer] = {
     (Kind.ON_STOP, Phase.CLOSED): Answer.DROP,
     (Kind.ON_STOP, Phase.DELETING): Answer.DROP,
     (Kind.ON_STOP, Phase.BLOCKED): Answer.DROP,
+    (Kind.DRAWN_CANCEL, Phase.OPEN): Answer.SEND,
+    (Kind.DRAWN_CANCEL, Phase.CLOSED): Answer.SEND,
+    (Kind.DRAWN_CANCEL, Phase.DELETING): Answer.SEND,
+    (Kind.DRAWN_CANCEL, Phase.BLOCKED): Answer.SEND,
+    (Kind.DRAWN_MODIFY, Phase.OPEN): Answer.SEND,
+    (Kind.DRAWN_MODIFY, Phase.CLOSED): Answer.DROP,
+    (Kind.DRAWN_MODIFY, Phase.DELETING): Answer.DROP,
+    (Kind.DRAWN_MODIFY, Phase.BLOCKED): Answer.DROP,
 }
 "나가는 것의 종류와 봇의 때마다의 답. 종류와 때의 모든 짝이 한 번씩 있다."
 
