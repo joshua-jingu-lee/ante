@@ -238,10 +238,11 @@ def _from_fields(fields: _Fields, status: int) -> ResponseDecision | None:
 def classify_response(status: int, payload: Any, text: str | None) -> ResponseDecision:
     """HTTP 상태와 본문으로 응답을 판정한다(수집과 키 검증이 함께 쓴다).
 
-    게이트웨이 형식을 먼저, 기존 형식을 다음에 읽는다. 본문의 코드가 있으면
-    코드로, 없으면 알려진 오류명·가이드 메시지의 완전 일치로 정한다. 오류
-    상태에서는 본문 전체(앞뒤 공백 제외)의 완전 일치도 본다. 오류 상태의
-    ``00`` 과 표에 없는 코드, 분류할 수 없는 본문은 HTTP 상태로 정한다.
+    본문에 게이트웨이 형식이 있으면 그 칸만, 없으면 기존 형식의 칸을 읽는다.
+    코드가 있으면 코드로, 없으면 알려진 오류명·가이드 메시지의 완전 일치로
+    정한다. 오류 상태에서는 본문 전체(앞뒤 공백 제외)의 완전 일치도 본다.
+    오류 상태의 ``00`` 과 표에 없는 코드, 분류할 수 없는 본문은 HTTP 상태로
+    정한다.
     성공 상태의 기존 형식에서 ``response``·``header`` 가 객체가 아니면 예외다.
     """
     success = status < 400
@@ -651,7 +652,7 @@ class DataGoKrSource:
 
 
 async def _read_failure(resp: aiohttp.ClientResponse) -> _HttpFailure:
-    """오류 상태의 본문을 읽어 상태·본문·예외를 함께 담는다."""
+    """오류 상태의 본문을 읽어 상태·본문·예외를 담는다(못 읽으면 원문은 None)."""
     error = aiohttp.ClientResponseError(
         resp.request_info,
         resp.history,
@@ -661,7 +662,7 @@ async def _read_failure(resp: aiohttp.ClientResponse) -> _HttpFailure:
     )
     try:
         text: str | None = await resp.text()
-    except (UnicodeDecodeError, LookupError):
+    except (UnicodeDecodeError, LookupError, aiohttp.ClientError):
         text = None
     payload: Any = None
     if text is not None:
