@@ -23,7 +23,7 @@ from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
-from ante.ipc.server import socket_answers
+from ante.ipc.server import oserror_at, socket_answers
 from ante.treasury.treasury import BOT_DELETING_STATUS
 
 logger = logging.getLogger(__name__)
@@ -137,6 +137,30 @@ def _acquire_runtime_lock(config: Config) -> int:
 def _release_runtime_lock(fd: int) -> None:
     """실행 잠금 fd를 닫아 잠금을 푼다."""
     os.close(fd)
+
+
+def runtime_lock_held(config: Config) -> bool:
+    """공유 잠금을 걸어 보고 바로 놓아, 남이 실행 잠금을 쥐고 있는지 본다.
+
+    잠금 파일을 만들지 않으며 파일이 없으면 ``False``다. 열거나 걸 수 없으면
+    경로를 담은 ``OSError``를 올린다.
+    """
+    path = _runtime_lock_path(config)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise oserror_at(exc, path) from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError as exc:
+        raise oserror_at(exc, path) from exc
+    finally:
+        os.close(fd)
+    return False
 
 
 async def _refuse_if_socket_answers(config: Config) -> None:

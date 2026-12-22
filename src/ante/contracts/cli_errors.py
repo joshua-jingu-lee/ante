@@ -75,6 +75,7 @@ __all__ = [
     "ReportValidationError",
     "RuleNotFoundError",
     "RuleUpdateError",
+    "ServerPidUnreachableError",
     "SignalKeyNotSetError",
     "SnapshotNotFoundError",
     "StrategyInvalidStatusTransitionError",
@@ -389,6 +390,10 @@ class RuleUpdateError(Exception):
     code = "RULE_UPDATE_ERROR"
 
 
+class ServerPidUnreachableError(Exception):
+    code = "SERVER_PID_UNREACHABLE"
+
+
 class SignalKeyNotSetError(Exception):
     code = "SIGNAL_KEY_NOT_SET"
 
@@ -524,6 +529,7 @@ CLI_ERRORS: tuple[type[Exception], ...] = (
     ReportValidationError,
     RuleNotFoundError,
     RuleUpdateError,
+    ServerPidUnreachableError,
     SignalKeyNotSetError,
     SnapshotNotFoundError,
     StrategyInvalidStatusTransitionError,

@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -28,6 +29,23 @@ from ante.account.errors import AccountStructuralChangeRequiresStoppedServerErro
 from ante.config import Config
 
 _GUARD_CODE = "ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER"
+
+# 살아 있는 서버의 대역. CLI 자신의 PID는 서버로 보지 않으므로 쓰지 않는다.
+_SERVER_PID = 2_147_483_646
+
+
+@pytest.fixture
+def server_alive() -> Iterator[MagicMock]:
+    """``os.kill`` 을 기록만 하는 모의로 바꿔 모든 PID가 살아 있게 한다."""
+    with patch("os.kill", return_value=None) as kill:
+        yield kill
+
+
+def _write_server_pid(config: Config) -> None:
+    path = config.runtime_pid_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(str(_SERVER_PID))
+
 
 # ── Task 1: config resolver 회귀 ─────────────────────────────────
 
@@ -226,7 +244,7 @@ def test_get_socket_path_isolated_from_db_path_parent(tmp_path: Path) -> None:
 
 
 def test_account_cold_path_guard_uses_runtime_resolver_under_chdir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """cwd 이동 후에도 cold-path guard가 ``config_dir`` 기준 socket을 본다."""
     from ante.cli.commands.account import _assert_no_active_runtime
@@ -246,7 +264,7 @@ def test_account_cold_path_guard_uses_runtime_resolver_under_chdir(
     # 현재 cwd(tmp_other)에는 run/ante.sock 없음 → guard가 cwd 무관임을 입증
     assert not (tmp_other / "run" / "ante.sock").exists()
 
-    with patch("ante.main.read_pid_file", return_value=os.getpid()):
+    with patch("ante.main.read_pid_file", return_value=_SERVER_PID):
         with pytest.raises(
             AccountStructuralChangeRequiresStoppedServerError
         ) as exc_info:
@@ -259,16 +277,16 @@ def test_account_cold_path_guard_uses_runtime_resolver_under_chdir(
 
 
 def test_account_cold_path_guard_blocks_during_booting_with_matching_marker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """PID alive + socket absent여도 matching marker가 있으면 starting으로 차단."""
     from ante.cli.commands.account import _assert_no_active_runtime
-    from ante.main import _write_pid_file, _write_starting_marker
+    from ante.main import _starting_marker_path
 
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
     config = Config.load(config_dir=tmp_path)
-    _write_starting_marker(config)
-    _write_pid_file(config)
+    _write_server_pid(config)
+    _starting_marker_path(config).write_text(str(_SERVER_PID))
 
     assert not config.runtime_socket_path().exists()
 
@@ -279,50 +297,51 @@ def test_account_cold_path_guard_blocks_during_booting_with_matching_marker(
 
 
 def test_account_cold_path_guard_passes_when_marker_has_different_pid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """다른 PID가 적힌 marker는 stale/recycled marker로 보고 통과한다."""
     from ante.cli.commands.account import _assert_no_active_runtime
-    from ante.main import _starting_marker_path, _write_pid_file
+    from ante.main import _starting_marker_path
 
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
     config = Config.load(config_dir=tmp_path)
-    _write_pid_file(config)
+    _write_server_pid(config)
     marker = _starting_marker_path(config)
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(str(os.getpid() + 1))
+    marker.write_text(str(_SERVER_PID - 1))
 
     assert not config.runtime_socket_path().exists()
 
     _assert_no_active_runtime()
+    server_alive.assert_called_once_with(_SERVER_PID, 0)
 
 
 def test_account_cold_path_guard_passes_when_neither_socket_nor_marker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """PID alive지만 socket/marker가 모두 없으면 기존 stale 판정을 유지한다."""
     from ante.cli.commands.account import _assert_no_active_runtime
-    from ante.main import _write_pid_file
 
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
     config = Config.load(config_dir=tmp_path)
-    _write_pid_file(config)
+    _write_server_pid(config)
 
     assert not config.runtime_socket_path().exists()
 
     _assert_no_active_runtime()
+    server_alive.assert_called_once_with(_SERVER_PID, 0)
 
 
 def test_account_cold_path_guard_passes_when_marker_corrupt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """손상된 marker는 stale marker로 보고 차단하지 않는다."""
     from ante.cli.commands.account import _assert_no_active_runtime
-    from ante.main import _starting_marker_path, _write_pid_file
+    from ante.main import _starting_marker_path
 
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
     config = Config.load(config_dir=tmp_path)
-    _write_pid_file(config)
+    _write_server_pid(config)
     marker = _starting_marker_path(config)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("not-a-pid")
@@ -330,6 +349,7 @@ def test_account_cold_path_guard_passes_when_marker_corrupt(
     assert not config.runtime_socket_path().exists()
 
     _assert_no_active_runtime()
+    server_alive.assert_called_once_with(_SERVER_PID, 0)
 
 
 # ── Codex attempt 1 P1 회귀: --config-dir 경로 PID 격리 ─────────────
@@ -386,9 +406,9 @@ def test_system_start_uses_explicit_config_dir_pid(
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(cfg_default))
     monkeypatch.chdir(cwd)
 
-    # A에 alive PID (self pid). default에는 PID 없음.
+    # A에 alive PID (고정된 다른 PID). default에는 PID 없음.
     (cfg_a / "run").mkdir()
-    (cfg_a / "run" / "ante.pid").write_text(str(os.getpid()))
+    (cfg_a / "run" / "ante.pid").write_text(str(_SERVER_PID))
     assert not (cfg_default / "run" / "ante.pid").exists()
 
     runner = CliRunner()
@@ -401,7 +421,7 @@ def test_system_start_uses_explicit_config_dir_pid(
 
         mock_auth.side_effect = _set_member
 
-        # _is_process_alive는 self pid에 대해 True를 반환해야 한다 (alive PID).
+        # _is_process_alive는 그 PID에 대해 True를 반환해야 한다 (alive PID).
         # subprocess.run이 호출되면 안 된다 — ALREADY_RUNNING으로 차단되어야 함.
         with patch(
             "ante.cli.commands.system._is_process_alive", return_value=True
@@ -424,11 +444,11 @@ def test_system_start_uses_explicit_config_dir_pid(
         f"중복 실행 차단 실패. output={result.output!r}"
     )
     mock_subprocess.assert_not_called()
-    mock_alive.assert_called_with(os.getpid())
+    mock_alive.assert_called_with(_SERVER_PID)
 
 
 def test_account_cold_path_guard_uses_explicit_config_dir_pid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """cold-path guard가 ``--config-dir`` A의 canonical PID/socket을 본다.
 
@@ -451,7 +471,7 @@ def test_account_cold_path_guard_uses_explicit_config_dir_pid(
 
     # A: alive PID + socket
     (cfg_a / "run").mkdir()
-    (cfg_a / "run" / "ante.pid").write_text(str(os.getpid()))
+    (cfg_a / "run" / "ante.pid").write_text(str(_SERVER_PID))
     (cfg_a / "run" / "ante.sock").touch()
 
     # default: 비어 있음
@@ -477,7 +497,7 @@ def test_account_cold_path_guard_uses_explicit_config_dir_pid(
 
 
 def test_update_check_server_running_uses_explicit_config_dir_pid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_alive: MagicMock
 ) -> None:
     """``update.check_server_running``이 ``--config-dir`` A의 PID를 본다.
 
@@ -499,9 +519,9 @@ def test_update_check_server_running_uses_explicit_config_dir_pid(
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(cfg_default))
     monkeypatch.chdir(cwd)
 
-    # A: alive PID (self pid)
+    # A: alive PID (고정된 다른 PID)
     (cfg_a / "run").mkdir()
-    (cfg_a / "run" / "ante.pid").write_text(str(os.getpid()))
+    (cfg_a / "run" / "ante.pid").write_text(str(_SERVER_PID))
 
     # default: 비어 있음
     assert not (cfg_default / "run" / "ante.pid").exists()

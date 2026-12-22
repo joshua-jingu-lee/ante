@@ -11,7 +11,6 @@ cold-path guard(`PID alive AND socket exists`)가 shutdown 전 구간에서
 
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -511,7 +510,8 @@ async def test_cold_path_guard_blocks_until_socket_unlinked(
     await server.start()
 
     # cold-path guard가 보는 PID/socket을 우리 server로 가리키게 한다
-    monkeypatch.setattr("ante.main.read_pid_file", lambda config=None: os.getpid())
+    monkeypatch.setattr("ante.main.read_pid_file", lambda config=None: 2_147_483_646)
+    monkeypatch.setattr("os.kill", lambda pid, sig: None)
     monkeypatch.setattr(
         "ante.cli.commands.ipc_helpers.get_socket_path",
         lambda config_dir=None: str(socket_path),

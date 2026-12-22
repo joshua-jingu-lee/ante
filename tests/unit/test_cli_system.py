@@ -47,7 +47,7 @@ class TestSystemStart:
     def test_start_already_running(self, runner):
         """이미 실행 중인 프로세스가 있으면 에러."""
         with (
-            patch("ante.main.read_pid_file", return_value=os.getpid()),
+            patch("ante.main.read_pid_file", return_value=12345),
             patch("ante.cli.commands.system._is_process_alive", return_value=True),
             patch("ante.cli.commands.system.subprocess.run") as mock_run,
         ):
