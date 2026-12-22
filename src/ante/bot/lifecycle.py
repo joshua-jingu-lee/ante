@@ -829,8 +829,8 @@ def _intent_delete(state: Lifecycle, intent: Intent) -> Transition:
     close = CloseSignalChannel(ChannelClose.DELETED)
     save = SaveDesired(Desired.DELETE, reason)
     wanted = replace(state, desired=Desired.DELETE, reason=reason)
-    if state.stage is Stage.DELETE_STALLED and state.step is not None:
-        again, effects = _begin(state, Stage.DELETING, (state.step,), ())
+    if state.stage is Stage.DELETE_STALLED:
+        again, effects = _begin(state, Stage.DELETING, DELETE_PLAN, ())
         return _wait(again, intent), effects
     if _deleting(state):
         return _wait(state, intent), ()

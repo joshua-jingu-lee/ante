@@ -496,7 +496,9 @@ def test_halting_steps_are_the_last_of_the_delete_plan() -> None:
 
 
 @pytest.mark.parametrize("ending", ["failed", "deadline"])
-def test_halting_step_ending_badly_stalls_and_the_retry_enters_it(ending: str) -> None:
+def test_halting_step_ending_badly_stalls_and_the_retry_runs_the_whole_plan(
+    ending: str,
+) -> None:
     bot = Bot()
     bot.intent(Desired.DELETE, "d1")
     while bot.state.step not in HALTING_STEPS:
@@ -510,7 +512,7 @@ def test_halting_step_ending_badly_stalls_and_the_retry_enters_it(ending: str) -
     assert bot.state.stage is Stage.DELETE_STALLED and bot.state.step is halted
     bot.intent(Desired.DELETE, "d2")
     assert bot.state.stage is Stage.DELETING
-    assert (bot.state.step, bot.state.remaining) == (halted, ())
+    assert (bot.state.step, *bot.state.remaining) == EXPECTED_DELETE_PLAN
 
 
 def _stalled_at_the_deadline() -> Bot:
@@ -1141,11 +1143,21 @@ def test_case_retry_after_stalled_save_ignores_late_signals() -> None:
     assert Notify(NotifyKind.CLEANUP_FAILED) in bot.effects
     effects = bot.intent(Desired.DELETE, "d2")
     assert effects == (
-        RefundBudget(),
-        SaveDeleted(),
-        SetTimer(DEADLINE, DeleteStep.SAVE, old + 1),
+        ExpireStops(Reason.COMMAND),
+        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, old + 1),
     )
     assert bot.state.stage is Stage.DELETING and bot.state.entry == old + 1
+    before = bot.state
+    assert bot.send(Deadline(DeleteStep.SAVE, old)) == ()
+    assert bot.send(StepEnded(DeleteStep.SAVE, old, Outcome.FAILED, Tally())) == ()
+    assert bot.state == before
+    while bot.state.step is not DeleteStep.SAVE:
+        effects = bot.end_step()
+    assert effects == (
+        RefundBudget(),
+        SaveDeleted(),
+        SetTimer(DEADLINE, DeleteStep.SAVE, old + 4),
+    )
     before = bot.state
     assert bot.send(Deadline(DeleteStep.SAVE, old)) == ()
     assert bot.send(StepEnded(DeleteStep.SAVE, old, Outcome.FAILED, Tally())) == ()
@@ -1201,11 +1213,11 @@ def test_case_new_cleanup_starts_with_empty_tally() -> None:
     bot.intent(Desired.DELETE, "d1")
     while bot.state.stage is Stage.DELETING:
         bot.deadline()
-    effects = bot.intent(Desired.DELETE, "d2")
+    bot.intent(Desired.DELETE, "d2")
     assert bot.state.tally == Tally()
-    effects = bot.end_step()
-    assert replies(effects) == [Reply("d2", True, Tally(), None)]
-    assert Notify(NotifyKind.CLEANUP_FAILED) not in effects
+    log = bot.finish()
+    assert replies(log) == [Reply("d2", True, Tally(), None)]
+    assert Notify(NotifyKind.CLEANUP_FAILED) not in log
 
 
 @pytest.mark.parametrize("end", ["run-ended", "deadline"])
@@ -1511,12 +1523,15 @@ def test_case_delete_again_after_a_stall_is_a_new_delete() -> None:
     ]
     assert [*log, *stalled].count(CLEANUP) == 1
     bot.intent(Desired.DELETE, "d2")
-    again = list(bot.end_step(Outcome.FAILED))
+    again = []
+    while bot.state.step is not DeleteStep.SAVE:
+        again.extend(bot.end_step())
+    again.extend(bot.end_step(Outcome.FAILED))
     assert bot.state.stage is Stage.DELETE_STALLED
     assert replies(again) == [Reply("d2", False, Tally(steps_failed=1), None)]
     assert again.count(CLEANUP) == 1
     bot.intent(Desired.DELETE, "d3")
-    done = list(bot.end_step())
+    done = bot.finish()
     assert bot.state.stage is Stage.DELETED
     assert replies(done) == [Reply("d3", True, Tally(), None)]
     assert CLEANUP not in done
