@@ -46,7 +46,8 @@ def test_header_follows_other_generated_documents(gen: ModuleType) -> None:
 
 def test_answer_cells_read_the_judgement(gen: ModuleType) -> None:
     text = gen.render(outbound)
-    row = next(line for line in text.splitlines() if "넣은 정정 |" in line)
+    label = gen.KIND_LABELS["MODIFY"]
+    row = next(line for line in text.splitlines() if line.startswith(f"| {label} |"))
     assert row.split(" | ")[1:] == ["버린다", "버린다", "버린다", "둔다 |"]
 
 

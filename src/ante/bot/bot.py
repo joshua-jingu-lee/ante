@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 _ACTION_KINDS = {"cancel": Kind.CANCEL, "modify": Kind.MODIFY}
+_DRAWN_KINDS = {"cancel": Kind.DRAWN_CANCEL, "modify": Kind.DRAWN_MODIFY}
 
 
 class Bot:
@@ -328,7 +329,8 @@ class Bot:
                 logger.warning(
                     "Signal 수 초과 — 정정 액션 %d건 버림: %s", dropped, self.bot_id
                 )
-            await self._publish_actions([a for a in pending if a.action == "cancel"])
+            cancels = [a for a in pending if a.action == "cancel"]
+            await self._publish_actions(cancels, run=run)
             if not await self._step_event(
                 run, "signal_overflow", message, len(signals), took
             ):
@@ -339,7 +341,7 @@ class Bot:
         await self._publish_signals(signals, run=run)
         if not self._supervised_open(run):
             return False
-        await self._publish_actions(self._ctx._drain_actions())
+        await self._publish_actions(self._ctx._drain_actions(), run=run)
         return await self._step_event(
             run, "success", f"signals={len(signals)}", len(signals), took
         )
@@ -624,32 +626,46 @@ class Bot:
                 self._run.number,
             )
 
-    async def _publish_actions(self, actions: list[Any]) -> None:
-        """OrderAction → EventBus 이벤트 변환."""
+    async def _publish_actions(self, actions: list[Any], *, run: BotRun) -> None:
+        """꺼낸 OrderAction을 발행 직전에 하나씩 판정해 EventBus 이벤트로 낸다."""
         from ante.eventbus.events import OrderCancelEvent, OrderModifyEvent
 
-        for action in actions:
-            if action.action == "cancel":
-                await self._eventbus.publish(
-                    OrderCancelEvent(
-                        bot_id=self.bot_id,
-                        account_id=self.config.account_id,
-                        strategy_id=self.config.strategy_id,
-                        order_id=action.order_id,
-                        reason=action.reason,
+        dropped: list[str] = []
+        try:
+            for action in actions:
+                kind = _DRAWN_KINDS.get(action.action)
+                if kind is not None and admit(kind, self._phase(run)) is Answer.DROP:
+                    dropped.append(action.order_id)
+                elif action.action == "cancel":
+                    await self._eventbus.publish(
+                        OrderCancelEvent(
+                            bot_id=self.bot_id,
+                            account_id=self.config.account_id,
+                            strategy_id=self.config.strategy_id,
+                            order_id=action.order_id,
+                            reason=action.reason,
+                        )
                     )
-                )
-            elif action.action == "modify":
-                await self._eventbus.publish(
-                    OrderModifyEvent(
-                        bot_id=self.bot_id,
-                        account_id=self.config.account_id,
-                        strategy_id=self.config.strategy_id,
-                        order_id=action.order_id,
-                        quantity=action.quantity or 0.0,
-                        price=action.price,
-                        reason=action.reason,
+                elif action.action == "modify":
+                    await self._eventbus.publish(
+                        OrderModifyEvent(
+                            bot_id=self.bot_id,
+                            account_id=self.config.account_id,
+                            strategy_id=self.config.strategy_id,
+                            order_id=action.order_id,
+                            quantity=action.quantity or 0.0,
+                            price=action.price,
+                            reason=action.reason,
+                        )
                     )
+        finally:
+            if dropped:
+                logger.warning(
+                    "주문 닫힘 — %s 대기 액션 %d건 버림: %s (%s)",
+                    "on_step",
+                    len(dropped),
+                    self.bot_id,
+                    ", ".join(map(str, dropped)),
                 )
 
     def get_info(self) -> dict[str, Any]:

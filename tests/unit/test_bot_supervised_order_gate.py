@@ -302,7 +302,10 @@ async def test_loop_exception_after_a_halt_is_only_logged(
     assert any(r.getMessage().startswith("루프 예외 무시") for r in caplog.records)
 
 
-async def test_halt_while_sending_actions_sends_no_success(rig: Rig) -> None:
+async def test_halt_while_sending_actions_sends_no_success(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="ante.bot.bot")
     fired: list[bool] = []
 
     async def rule(event: OrderCancelEvent) -> None:
@@ -324,7 +327,9 @@ async def test_halt_while_sending_actions_sends_no_success(rig: Rig) -> None:
     await until(lambda: _ended(bot))
     assert fired == [True]
     assert "ord-x" in [e.order_id for e in rig.of(OrderCancelEvent)]
-    assert modified == ["ord-y"]
+    assert modified == []
+    dropped = f"주문 닫힘 — on_step 대기 액션 1건 버림: {BOT} (ord-y)"
+    assert [r.getMessage() for r in caplog.records].count(dropped) == 1
     assert [e.result for e in rig.of(BotStepCompletedEvent)] == []
 
 
