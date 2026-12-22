@@ -6,7 +6,7 @@
 
 ### data.go.kr — Phase 1 주력
 
-`getStockPriceInfo` 단일 호출로 OHLCV + 거래대금 + 시가총액 + 상장주식수를 동시 확보.
+`getStockPriceInfo_V3` 단일 호출로 OHLCV + 거래대금 + 시가총액 + 상장주식수를 동시 확보.
 
 > API 레퍼런스: [docs/references/external-apis/data-go-kr-stock-price-api.md](../../references/external-apis/data-go-kr-stock-price-api.md)
 
@@ -20,7 +20,7 @@
 | 수집 방식 | 날짜별 전종목 조회 (`basDt` 파라미터) |
 
 **요청 규격:**
-- 엔드포인트: `GET /1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo`
+- 엔드포인트: `GET /1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3`
 - 필수 파라미터: `serviceKey`, `numOfRows=1000`, `pageNo`, `resultType=json`
 - 날짜 필터: `basDt=YYYYMMDD` (일치 검색)
 - 1일 = ~2,400건 (KOSPI+KOSDAQ) → 약 3페이지
@@ -42,13 +42,9 @@
 | `itmsNm` | 종목명 | `name` | INSTRUMENTS |
 | `mrktCtg` | 시장구분 | `market` | INSTRUMENTS |
 
-> **모든 응답 값은 문자열**이므로 DataGoKrNormalizer에서 숫자 타입 변환이 필요하다.
+> 숫자 타입 변환은 DataGoKrNormalizer가 맡는다.
 
-**벌크 수집 산출:**
-- 10년치(~2,450 영업일) × 3페이지/일 = ~7,350 호출 → 일일 한도 내 **1일 완료 가능**
-
-**HTTP 200 에러 응답 처리**: data.go.kr은 오류 시에도 HTTP 200으로 응답하고 body에 에러 코드를 담는다.
-HTTP 상태 코드만으로 성공 여부를 판단하면 안 된다.
+**에러 응답 처리**: HTTP 상태와 본문을 함께 해석하며 오류 상태에서도 본문을 먼저 읽는다. 본문은 두 형식이다 — `response.header`(`resultCode`·`resultMsg`)와 게이트웨이의 `OpenAPI_ServiceResponse.cmmMsgHeader`(`returnReasonCode`·`errMsg`·`returnAuthMsg`). 분류 표에 있는 오류 코드가 HTTP 상태보다 앞서고, 오류 상태의 `00`은 성공이 아니다. 한도는 일일 한도(`22`)와 속도 제한(`23`)으로 나뉜다. 판정의 정본은 `data_go_kr.py`의 분류 표다.
 
 **에러 코드:**
 
@@ -56,8 +52,9 @@ HTTP 상태 코드만으로 성공 여부를 판단하면 안 된다.
 |:---:|-------|------|
 | 00 | NORMAL SERVICE | 정상 |
 | 10 | INVALID_REQUEST_PARAMETER_ERROR | 재시도 불가, 파라미터 점검 |
-| 12 | NO_OPENAPI_SERVICE_ERROR | 재시도 불가, 서비스 폐기 확인 |
-| 22 | LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR | 일일 한도 초과 → 수집 중단 |
+| 12 | NO_OPENAPI_SERVICE_ERROR | 재시도 불가, 서비스 폐기 확인. 구 주소의 400과 함께 온다 |
+| 22 | LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR | 일일 한도 초과 → 수집 중단. HTTP 429보다 앞선다 |
+| 23 | API rate limit exceeded | 속도 제한, 백오프 재시도 |
 | 30 | SERVICE_KEY_IS_NOT_REGISTERED_ERROR | 재시도 불가, 키 확인 → CRITICAL |
 | 31 | DEADLINE_HAS_EXPIRED_ERROR | 키 갱신 필요 → CRITICAL |
 | 99 | UNKNOWN_ERROR | 1회 재시도 후 스킵 |
