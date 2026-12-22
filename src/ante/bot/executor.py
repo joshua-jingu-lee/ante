@@ -423,7 +423,9 @@ class BotEffects:
             case CloseGate() | CancelRun():
                 await self.apply(effect)
             case ExpireStops():
-                self._expire_in_step(await self._expire(effect.reason), effect.reason)
+                stops = self._stops
+                expired = await self._expire(effect.reason)
+                self._expire_in_step(stops, expired, effect.reason)
             case CancelOpenOrders():
                 return await self._cancel_orders(isinstance(step, DeleteStep), run)
             case ReclaimReservations():
@@ -462,9 +464,11 @@ class BotEffects:
             case _:
                 assert_never(effect)
 
-    def _expire_in_step(self, expired: list[StopOrder], reason: Reason) -> None:
-        """단계가 만료한 스탑을 정리의 답에, 계좌 정지면 계좌의 정리에도 모은다."""
-        self._stops.extend(expired)
+    def _expire_in_step(
+        self, stops: list[StopOrder], expired: list[StopOrder], reason: Reason
+    ) -> None:
+        """만료한 스탑을 그 단계의 정리의 목록에, 계좌 정지면 계좌의 정리에도 모은다."""
+        stops.extend(expired)
         leave = self._ports.leave_orders
         if expired and reason is Reason.ACCOUNT_SUSPENDED and leave is not None:
             if asyncio.current_task() in self._orphans:
