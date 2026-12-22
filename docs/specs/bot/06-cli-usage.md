@@ -11,8 +11,8 @@ CLI 명령 시그니처의 SSOT는
 
 봇의 생성·시작·중지와 signal key 갱신은 서버 BotManager의 인메모리 상태, 실행 task,
 EventBus 구독, 외부 signal channel에 영향을 주므로 런타임 IPC로 처리한다. `bot remove`는
-서버 실행 중에는 IPC로 BotManager에 위임하고, 서버 정지 중에는 cold-path cleanup으로
-DB의 persisted state를 직접 정리한다. 서버 실행 중 조회는 IPC로 live 상태를 우선
+서버 실행 중에는 IPC로 BotManager에 위임하고, 서버 정지 중에는 삭제의 의도만 DB에
+적는다(정리는 다음 기동). 서버 실행 중 조회는 IPC로 live 상태를 우선
 조회하고, 서버 정지 중에는 DB에 저장된 persisted snapshot만 조회한다.
 
 `ante bot start/stop/status`는 live 서버 경로로 계약을 정의한다. 세 명령 모두 서버가
@@ -42,7 +42,7 @@ ante bot status bot_001
 # 봇 중지 — audit bot.stop
 ante bot stop bot_001
 
-# 봇 삭제 — --yes 필수. 서버 실행 중이면 IPC, 서버 정지 중이면 cold-path cleanup
+# 봇 삭제 — --yes 필수. 서버 실행 중이면 IPC, 서버 정지 중이면 접수만(다음 기동에서 정리)
 # --yes 누락 시 prompt 없이 CLI_CONFIRMATION_REQUIRED로 실패한다.
 ante bot remove bot_001 --yes
 
@@ -59,11 +59,5 @@ ante signal connect --key sk_a1b2c3d4
 - active 계좌가 정확히 1개면 자동 선택을 허용한다.
 - active 계좌가 0개 또는 2개 이상이면 prompt 기반 선택 없이 `BOT_MISSING_REQUIRED_ACCOUNT`로 실패한다.
 - prompt 기반 계좌 선택 경로는 제공하지 않는다.
-
-cold-path `bot remove`는 BotManager를 만들지 않으며, `signal_keys` 행 삭제,
-전략 스냅샷 정리, Treasury budget 환수, `bots.status='deleted'` 갱신만 수행한다.
-VirtualExecutor unregister, EventBus 구독 해제, `BotStoppedEvent` 발행은 서버 정지
-상태에서 대상 인메모리 객체가 없으므로 수행하지 않는다. cold-path에서
-`running`/`stopping` 상태는 stale status로 간주하며 포지션 청산은 지원하지 않는다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조

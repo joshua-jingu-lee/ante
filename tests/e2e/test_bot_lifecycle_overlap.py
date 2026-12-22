@@ -288,15 +288,15 @@ def _expect_failure(daemon: DaemonHarness, *args: str) -> str | None:
 def test_stop_and_remove_overlap(daemon: DaemonHarness) -> None:
     """정지의 정리 중에 온 삭제: 둘 다 성공하고 봇은 삭제된다.
 
-    기대의 근거: 생성 문서 bot-lifecycle 표 7 「정지 중」의 삭제의 칸(정지 중인 봇의
-    삭제는 그 정지의 정리가 끝난 뒤 삭제의 단계로 잇는다 — 끝까지 밟으면 ``DELETED``),
+    기대의 근거: 생성 문서 bot-lifecycle 표 7의 「정지 중」의 삭제의 칸(정지 중인 봇의
+    삭제는 그 정지의 정리가 끝난 뒤 삭제의 단계로 잇는다 — 끝까지 밟으면 ``DELETED``)과
+    「삭제 중」·「삭제됨」의 실행의 칸(``BOT_NOT_FOUND``),
     bot 03 「정지 때의 미체결 주문」(정리가 끝난 뒤 기다리던 호출자가 정리 결과와 함께
     답을 받는다)과 그 아래 「실행 중이거나 정지 중인 봇의 삭제는 정지와 삭제의 정리를 한
     정리로 센다」의 문장(취소한 주문 수와 단계의 실패와 미완은 더하고, 취소 실패·조회
     실패·건너뜀은 조회에 성공한 삭제의 취소 단계의 값으로 둔다 — 정지가 취소한 한 건에
     삭제의 취소 단계는 열린 주문이 없어 0을 더한다), BotManager의 「삭제한 id는 다시 쓸
-    수 없다」, 생성 문서 bot-lifecycle 표 7(삭제 중이거나 삭제된 봇의 시작은
-    ``BOT_NOT_FOUND``), D-022(삭제는 되돌릴 수 없다).
+    수 없다」, D-022(삭제는 되돌릴 수 없다).
     """
     strategy_id, held = _held_stop(daemon)
     remove = daemon.spawn_cli("bot", "remove", BOT_ID, "--yes")

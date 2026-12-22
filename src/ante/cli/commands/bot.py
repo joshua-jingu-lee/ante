@@ -6,13 +6,21 @@ import asyncio
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import click
 
-from ante.account.scoping import is_invalid_account_id
-from ante.bot.desired_store import JOINED_FROM_BOTS, joined_row, shown
+from ante.account.scoping import is_invalid_account_id, require_account_id
+from ante.bot.config import BotStatus
+from ante.bot.desired_store import (
+    DESIRED_SCHEMA,
+    JOINED_FROM_BOTS,
+    DesiredStore,
+    joined_row,
+    shown,
+)
+from ante.bot.exceptions import BotNotFoundError
+from ante.bot.lifecycle import Desired, Reason
 from ante.cli._validators import (
     reject_invalid_account_id,
     validate_positive_finite_amount,
@@ -104,10 +112,8 @@ async def _create_services(
 async def _run_bot_remove_cold_path(
     bot_id: str, ctx: click.Context | None = None
 ) -> dict[str, Any]:
-    """서버 정지 상태에서 BotManager 없이 봇을 soft-delete한다."""
-    from ante.bot.cold_path import cold_path_remove_bot
-    from ante.cli.main import get_config_dir
-    from ante.config import Config
+    """서버 정지 중의 삭제: 바라는 상태 「삭제」만 적는다(정리는 다음 기동)."""
+    from ante.bot.manager import BOT_SCHEMA, StopCleanup
 
     resolved_ctx = ctx if ctx is not None else click.get_current_context(silent=True)
     if resolved_ctx is None:
@@ -117,13 +123,25 @@ async def _run_bot_remove_cold_path(
         )
 
     async with open_cli_db(resolved_ctx) as db:
-        config = Config.load(config_dir=get_config_dir())
-        strategies_dir: Path = config.strategy_dir()
-        return await cold_path_remove_bot(
-            db,
-            bot_id,
-            strategies_dir=strategies_dir,
+        await db.execute_script(BOT_SCHEMA)
+        await db.execute_script(DESIRED_SCHEMA)
+        row = await db.fetch_one(
+            "SELECT account_id, status FROM bots WHERE bot_id = ? AND status != ?",
+            (bot_id, BotStatus.DELETED.value),
         )
+        if row is None:
+            raise BotNotFoundError(bot_id)
+        require_account_id(row.get("account_id"), context="_run_bot_remove_cold_path")
+        await DesiredStore(db).save(bot_id, Desired.DELETE, Reason.COMMAND, ran=False)
+    return {
+        "bot_id": bot_id,
+        "removed": True,
+        "cold_path": True,
+        "previous_status": row.get("status") or BotStatus.CREATED.value,
+        "signal_key_revoked": False,
+        "budget_released": 0.0,
+        "cleanup": StopCleanup().payload(),
+    }
 
 
 @bot.command("list")
@@ -324,9 +342,8 @@ def bot_create(
 def bot_remove(ctx: click.Context, bot_id: str, yes: bool) -> CommandResult:
     """봇 삭제.
 
-    서버가 실행 중이면 기존 IPC 경로를 사용하고, 서버가 정지되어 있으면
-    cold-path service가 persisted DB/signal key/snapshot/treasury state를 정리한다.
-    서버 실행 중에는 서버의 답을 6분까지 기다린다.
+    서버가 실행 중이면 IPC로 삭제하고 서버의 답을 6분까지 기다린다. 서버가 정지되어
+    있으면 삭제의 의도만 DB에 적고 「삭제 접수 — 다음 기동에서 정리」로 답한다.
     `--yes` 누락 시 prompt 없이 `CLI_CONFIRMATION_REQUIRED` 에러로 종료한다.
     """
     actor = get_member_id(ctx)
@@ -352,8 +369,10 @@ def bot_remove(ctx: click.Context, bot_id: str, yes: bool) -> CommandResult:
 
     if not result.get("removed"):
         raise CliBotNotFoundError(f"봇을 찾을 수 없습니다: {bot_id}")
-    suffix = "(cold-path)" if result.get("cold_path") else ""
-    return CommandResult(data=result, message=f"봇 삭제 완료{suffix}: {bot_id}")
+    if result.get("cold_path"):
+        message = f"봇 삭제 접수 — 다음 기동에서 정리: {bot_id}"
+        return CommandResult(data=result, message=message)
+    return CommandResult(data=result, message=f"봇 삭제 완료: {bot_id}")
 
 
 @bot.command("signal-key")

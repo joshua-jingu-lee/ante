@@ -165,7 +165,8 @@ class AccountHasActiveBotsError(AccountError):
             f"계좌 '{account_id}'에 연결된 활성 봇이 {bot_count}개 있어 "
             f"삭제할 수 없습니다. 다음 순서로 진행하세요:\n"
             f"  1) ante bot remove <bot_id>  "
-            f"(각 봇에 대해 반복, 서버 정지 상태에서도 가능)\n"
+            f"(각 봇에 대해 반복, 서버 정지 중에 접수한 삭제는 "
+            f"서버를 한 번 띄워 끝낸다)\n"
             f"  2) ante account delete {account_id}"
         )
 

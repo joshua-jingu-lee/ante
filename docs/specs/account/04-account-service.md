@@ -103,7 +103,7 @@ CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_n
 - `AccountImmutableFieldError`: 불변 필드 수정 시도 시 (exchange, currency, trading_mode, broker_type)
 - `AccountAlreadySuspendedError`: 이미 정지된 계좌 재정지 시도 시 (409)
 - `AccountStructuralChangeRequiresStoppedServerError`: 런타임 구조 변경 차단
-- `AccountHasActiveBotsError`: delete() 시 활성(non-deleted) 봇 잔존 시 (orphan bot 무결성)
+- `AccountHasActiveBotsError`: delete() 시 활성(non-deleted) 봇 잔존 시 (꺼진 채 삭제가 접수된 봇 포함, orphan bot 무결성)
 - `AccountReconcileNotApplicableError`: reconcile 이 면제인 계좌(가상)에 대한 수동 대사 시도 시 (`ensure_reconcile_applicable`)
 - `AccountSuspendNotPersistedError`: 정지는 메모리에 적용됐지만 상태 DB 쓰기가 실패 시 (`suspend`). 코드는 `EXECUTION_ERROR`
 - `AccountSuspendAllFailedError`: 일괄 정지에서 한 계좌 이상이 실패 시 (`suspend_all`)

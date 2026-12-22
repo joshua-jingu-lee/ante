@@ -110,9 +110,8 @@ error code를 사용한다.
 조회한다(#2112, read-only). 서버가 정지된 상태(`IPC_SERVER_NOT_RUNNING`)에서는
 DB에 저장된 persisted snapshot 조회로 fallback한다(runtime IPC + snapshot
 fallback). `IPC_TIMEOUT`/server-error는 stale snapshot 은폐를 막기 위해
-fallback 없이 surface한다. 단, `ante bot remove`는 #1161 cold-path 예외로 server stopped
-상태에서 `signal_keys`, 전략 스냅샷, Treasury budget, `bots.status='deleted'`만 직접
-정리할 수 있다. 이 삭제는 주문을 정리하지 않으며 꼴만 맞춘 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. 삭제는 두 경로 모두 keep 의미다.
+fallback 없이 surface한다. 단, `ante bot remove`는 server stopped 상태에서 삭제의 의도만
+DB에 적는다(정리는 다음 기동). 그 응답의 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. 삭제는 두 경로 모두 keep 의미다.
 
 #### Broker
 

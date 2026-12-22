@@ -155,6 +155,25 @@ def test_section_numbers_and_titles_are_fixed(gen: ModuleType) -> None:
     assert titles == SPEC_POINTED_SECTIONS
 
 
+SPEC_POINTED_ROWS = {
+    "## 6.": ("생성됨", "정지됨", "서버 재시작 뒤"),
+    "## 7.": ("정지 중", "정지 중, 시작을 기다림", "재시작 대기"),
+}
+"스펙(bot 03)이 표 6과 표 7에서 이름으로 가리키는 행."
+
+
+def test_rows_named_by_the_spec_exist(gen: ModuleType) -> None:
+    text = gen.render(lifecycle)
+    ends = {"## 6.": "## 7.", "## 7.": "## 8."}
+    missing = [
+        (start, name)
+        for start, names in SPEC_POINTED_ROWS.items()
+        for name in names
+        if name not in _section_rows(text, start, ends[start])
+    ]
+    assert missing == []
+
+
 def test_waiting_cells_carry_the_end_after_that_intent(gen: ModuleType) -> None:
     rows = _section_rows(gen.render(lifecycle), "## 7.", "## 8.")
     stopping = rows["정지 중"]

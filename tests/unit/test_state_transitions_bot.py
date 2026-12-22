@@ -27,20 +27,23 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
+import click
 import polars as pl
 import pytest
 
+import ante.cli.commands.bot as bot_cmd
 from ante.account.errors import AccountSuspendedError
 from ante.account.models import AccountStatus
 from ante.bot import BotConfig, BotManager
 from ante.bot.bot import Bot
-from ante.bot.cold_path import cold_path_remove_bot
 from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.bot.manager import BOT_SCHEMA, StopCleanup
+from ante.cli.main import cli
 from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
@@ -998,21 +1001,33 @@ async def _insert(db: Database, bot_id: str, status: str) -> None:
     )
 
 
+async def _remove_offline(db: Database, bot_id: str) -> dict[str, Any]:
+    """서버가 꺼져 있을 때의 삭제를 그 DB로 부른다."""
+
+    @asynccontextmanager
+    async def open_db(ctx: object) -> AsyncIterator[Database]:
+        yield db
+
+    with patch.object(bot_cmd, "open_cli_db", open_db):
+        return await bot_cmd._run_bot_remove_cold_path(bot_id, ctx=click.Context(cli))
+
+
 @pytest.mark.parametrize("status", ["created", "running", "legacy"])
-async def test_cold_path_remove_marks_deleted(db, tmp_path, status):
+async def test_cold_path_remove_keeps_the_status(db, tmp_path, status):
+    """꺼졌을 때의 삭제는 ``bots.status`` 를 쓰지 않는다 — 삭제의 의도만 적는다."""
     await _insert(db, BOT_ID, status)
 
-    result = await cold_path_remove_bot(db, BOT_ID, strategies_dir=tmp_path / "s")
+    result = await _remove_offline(db, BOT_ID)
 
     assert result["previous_status"] == status
     assert result["removed"] is True
-    assert await _db_status(db) == "deleted"
+    assert await _db_status(db) == status
 
 
 async def test_cold_path_remove_rejects_deleted_row(db, tmp_path):
     await _insert(db, BOT_ID, "deleted")
 
     with pytest.raises(BotNotFoundError):
-        await cold_path_remove_bot(db, BOT_ID, strategies_dir=tmp_path / "s")
+        await _remove_offline(db, BOT_ID)
 
     assert await _db_status(db) == "deleted"

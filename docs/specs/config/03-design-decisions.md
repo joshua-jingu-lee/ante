@@ -244,8 +244,8 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 서버는 데이터 루트·전략 디렉터리·로그 디렉터리를 `Config.data_root()`·`strategy_dir()`·`log_dir()`로
 얻는다. 세 접근자는 `resolve_path()`와 같은 규칙으로 위 표의 키를 푼다(절대 경로면 그 경로).
-`ante data`·`ante feed`·`ante backtest`의 데이터 루트, `ante update`가 마이그레이션에 넘기는 데이터 루트,
-`ante bot remove`의 서버 없는 경로가 정리하는 전략 디렉터리도 같은 값이다. 전략 디렉터리에는 봇의 실행
+`ante data`·`ante feed`·`ante backtest`의 데이터 루트, `ante update`가 마이그레이션에 넘기는 데이터 루트도
+같은 값이다. 전략 디렉터리에는 봇의 실행
 스냅샷(`.running/`)만 쓰인다. 실행 중인 전략이 읽을 수 있는 파일의 범위(`strategy/file_access.py`의
 `STRATEGIES_ROOT`)는 이 키를 따르지 않고 서버의 작업 디렉터리 기준 `strategies`이므로, 작업 디렉터리가
 `config_dir`과 다르면 두 디렉터리가 갈린다.
