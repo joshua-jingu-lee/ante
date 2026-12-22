@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 
 from ante.bot import Bot, BotStatus
+from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotNotAcceptingSignals, BotNotFoundError
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
 from ante.core import Database
@@ -46,6 +47,7 @@ from tests.unit.test_bot_manager_supervised import (
 ORDER = "ord-1"
 OLD_ID = f"s-{BOT}"
 REVOKE = "DELETE FROM signal_keys"
+UNSAVED = "봇 삭제 기록 실패 — 직접 확인 필요"
 
 
 class Race(Enum):
@@ -257,6 +259,42 @@ async def test_rotate_waking_from_the_meta_during_a_delete_is_not_found(
     if rig.cancel_gate is not None:
         rig.cancel_gate.set()
     await asyncio.wait_for(deleting, 5)
+    await _assert_deleted(rig, bot)
+
+
+async def test_rotate_during_a_delete_whose_intent_was_not_saved_is_not_found(
+    rig: KeyRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """삭제의 의도의 저장이 실패한 삭제 중의 재발급도 거부되고 키가 남지 않는다.
+
+    「삭제로 가는가」의 정본은 감독자의 상태다. DB에는 이 삭제가 아직 없으므로 DB만 보는
+    판정은 새 키를 쓴다. 폐기의 뒤에서 붙들어 그 키를 지울 폐기가 더 없게 한다.
+    """
+    bot, old = await rig.keyed(True, True)
+    assert await rig.rows() == [old]
+
+    async def fail(*_: Any, **__: Any) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(DesiredStore, "save", fail)
+    saving = rig.gate()
+    rig._hold_sql(rig.gated, "UPDATE bots SET status", saving, monkeypatch)
+    deleting = rig.spawn(rig.manager.delete_bot(BOT))
+    await until(lambda: saving.entered.is_set() and rig.notes(UNSAVED))
+    assert [note.message for note in rig.notes(UNSAVED)] == [f"봇 `{BOT}`"]
+    desired = await rig.db.fetch_all(
+        "SELECT desired FROM bot_desired WHERE bot_id = ?", (BOT,)
+    )
+    assert "delete" not in [row["desired"] for row in desired]
+    assert (await rig.row())["status"] != BotStatus.DELETED.value
+    assert await rig.rows() == []
+
+    [answer] = await asyncio.gather(
+        asyncio.wait_for(rig.manager.rotate_signal_key(BOT), 5), return_exceptions=True
+    )
+    saving.release.set()
+    await asyncio.wait_for(deleting, 5)
+    assert (type(answer), await rig.rows()) == (BotNotFoundError, [])
     await _assert_deleted(rig, bot)
 
 
