@@ -84,7 +84,7 @@ ante system halt                   # 전역 거래 긴급 중지 (모든 ACTIVE 
 ante system clear-halt             # 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님). 단일 계좌는 `account activate <account_id>` 사용
 ```
 
-`ante system start`는 지금 실행 중인 인터프리터로 `python -m ante.main`을 띄운다. `ante system stop`은 PID 파일에서 읽은 PID에 SIGTERM을 보낸다.
+`ante system start`는 지금 실행 중인 인터프리터로 `python -m ante.main`을 띄운다. `ante system stop`은 PID 파일에서 읽은 PID에 SIGTERM을 보낸다. 서버가 실행 중이지만 그 값이 CLI 자신의 PID이거나 죽은 PID이면 신호를 보내지 않고 `SERVER_PID_UNREACHABLE`로 끝난다([판정](../config/03-design-decisions.md#10-단일-active-runtime-정책)).
 
 ### `ante account` — 계좌 관리
 
@@ -116,7 +116,6 @@ ante account repair-timezone <account_id> <new_timezone>  # legacy invalid IANA 
 `account create/delete/set-credentials`는 계좌 topology 또는 브로커 초기화 입력을 바꾸므로
 서버 실행 중에는 차단된다. 실행 전 active Ante runtime guard를 확인하고,
 runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 종료한다.
-1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며,
 `account.delete`는 IPC 런타임 커맨드가 아니므로 cold-path CLI에서 직접
 `AccountService.delete()`를 호출한다.
 
@@ -677,8 +676,7 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
 `data.path`·`logging.directory`는 기록하지 않는다 — 기본값(`data`·`logs`)이 `config_dir` 기준으로 풀린다.
 디렉토리 `<dir>/data/`·`<dir>/run/`·`<dir>/logs/`는 설정을 읽지 않고 이 고정 이름으로 만들며, 이미 있는 디렉토리와 그 안의 파일·권한은 그대로 둔다.
 
-1.0 정책상 `config_dir`은 데이터/설정 프로필 경계이며, 단일 active runtime
-정책 하에서 동시 namespace로 사용하지 않는다.
+`config_dir`은 동시 namespace로 사용하지 않는다([단일 active runtime 정책](../config/03-design-decisions.md#10-단일-active-runtime-정책)).
 
 **내부 실행 순서**: 1. 디렉토리 생성 → 2. master bootstrap → 3. test account 생성
 

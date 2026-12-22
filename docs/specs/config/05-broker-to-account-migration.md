@@ -19,8 +19,7 @@
 | `secrets.env`의 `KIS_*` | encrypted `credentials` JSON |
 
 `credentials_ref`, `commission_rate`, `sell_tax_rate`는 이관 후 Account API/DB 필드가
-아니다. Config 문서에서 이 이름이 등장한다면 legacy 설정 입력을 설명하는 용도로만
-사용한다.
+아니다.
 
 **실행 주체:**
 

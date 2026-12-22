@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
-from ante.cli.cold_path import is_pid_running
+from ante.cli.cold_path import is_pid_running, read_server_state
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, format_option
 from ante.cli.main import get_formatter
@@ -23,6 +23,7 @@ from ante.contracts.cli_errors import (
     AlreadyRunningError,
     PidNotFoundError,
     ProcessNotFoundError,
+    ServerPidUnreachableError,
 )
 
 if TYPE_CHECKING:
@@ -62,7 +63,6 @@ def start(ctx: click.Context, config_dir: str | None) -> None:
     from pathlib import Path
 
     from ante.config import Config
-    from ante.main import read_pid_file
 
     fmt = get_formatter(ctx)
 
@@ -77,9 +77,10 @@ def start(ctx: click.Context, config_dir: str | None) -> None:
             resolver_config_dir = Path(root_config_dir)
     config = Config.load(config_dir=resolver_config_dir)
 
-    existing_pid = read_pid_file(config)
-    if existing_pid is not None and _is_process_alive(existing_pid):
-        raise AlreadyRunningError(f"시스템이 이미 실행 중입니다 (pid={existing_pid})")
+    state = read_server_state(config, alive=_is_process_alive)
+    if state.running:
+        shown = f"pid={state.pid}" if state.reachable else state.proof
+        raise AlreadyRunningError(f"시스템이 이미 실행 중입니다 ({shown})")
 
     cmd = [sys.executable, "-m", "ante.main"]
 
@@ -109,17 +110,24 @@ def start(ctx: click.Context, config_dir: str | None) -> None:
 def stop(ctx: click.Context) -> CommandResult:
     """시스템 정상 종료 (SIGTERM)."""
     from ante.config import Config
-    from ante.main import _remove_pid_file, read_pid_file
+    from ante.main import _remove_pid_file
 
     config_dir = ctx.obj.get("config_dir") if ctx.obj else None
     config = Config.load(config_dir=config_dir)
     pid_path = config.runtime_pid_path()
 
-    pid = read_pid_file(config)
+    state = read_server_state(config, alive=_is_process_alive)
+    pid = state.pid
     if pid is None:
         raise PidNotFoundError(f"PID 파일이 없습니다 ({pid_path})")
 
-    if not _is_process_alive(pid):
+    if state.running and not state.reachable:
+        raise ServerPidUnreachableError(
+            "서버가 실행 중이지만 PID 파일의 값이 이 CLI에서 그 서버를 가리키지 않아 "
+            f"종료 시그널을 보내지 않았습니다 (pid={pid}, {state.proof})"
+        )
+
+    if not state.running:
         _remove_pid_file(config)
         raise ProcessNotFoundError(
             f"프로세스가 존재하지 않습니다 (pid={pid}). PID 파일을 정리했습니다."

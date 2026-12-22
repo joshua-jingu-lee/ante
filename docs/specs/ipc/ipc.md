@@ -158,9 +158,8 @@ LIVE `svc.bot_manager`/`svc.eventbus`를 경유해 외부 시그널을 전달하
 ### Cold-path structural 커맨드
 
 서버 topology를 바꾸는 명령은 IPC로 서버에 위임하지 않는다. active Ante runtime이
-살아 있으면 실패하고, 서버 정지 상태에서만 직접 DB를 수정한다. 1.0 정책상 동일 OS
-user/home server 기준으로 active runtime은 항상 단일이며, `config_dir`은 데이터/설정
-프로필 경계지 동시 namespace가 아니다. 명령의 목록은 생성 문서
+살아 있으면 실패하고, 서버 정지 상태에서만 직접 DB를 수정한다(정책은
+[단일 active runtime 정책](../config/03-design-decisions.md#10-단일-active-runtime-정책)). 명령의 목록은 생성 문서
 [cli-execution.md](../../architecture/generated/cli-execution.md)의 `cold_path`이고, 분류의 뜻은
 [cli/03-commands.md](../cli/03-commands.md#실행-분류)가 정한다.
 
@@ -193,10 +192,11 @@ BrokerAdapter disconnect와 DB close가 시작되는 구간이므로 read-only�
 접근 위험이 있어 거부한다.
 
 `stop_accepting()`은 새 연결 수락만 중지하고 소켓 파일을 유지한다. cold-path guard는
-`PID alive AND socket exists`를 active runtime으로 판정하므로, `unlink_socket()`은
-BotManager/DB 종료 이후 lifecycle 마지막 단계에서만 호출된다.
-PID 신호 확인(신호 0)이 권한 오류를 내면 PID가 살아 있는 것으로 본다(프로세스가 있다는
-뜻이다). `system start`·`system stop`·`update`의 서버 실행 판정도 같은 규칙을 쓴다.
+서버의 실행 잠금을 먼저 보고, 잠금이 없으면 살아 있는 PID와 소켓 파일(또는 시작 표식)을,
+값이 CLI 자신의 PID이면 소켓의 응답을 본다([정본](../config/03-design-decisions.md#10-단일-active-runtime-정책)).
+`unlink_socket()`은 BotManager/DB 종료 이후 lifecycle 마지막 단계에서만 호출되며, 그 뒤에도
+잠금이 풀릴 때까지 guard는 거부한다.
+잠금이 없을 때 PID 신호 확인(신호 0)이 권한 오류를 내면 PID가 살아 있는 것으로 본다.
 
 상태는 앞으로만 바뀐다. 허용 전이는 `STOPPED`→`RUNNING`,
 `RUNNING`→`SHUTTING_DOWN`·`DRAINING`·`STOPPED`, `SHUTTING_DOWN`→`DRAINING`·`STOPPED`,

@@ -8,6 +8,7 @@ import errno
 import json
 import logging
 import os
+import socket
 import struct
 import uuid
 from enum import Enum
@@ -156,6 +157,37 @@ async def socket_answers(path: str) -> bool:
     return True
 
 
+def oserror_at(exc: OSError, path: str | Path) -> OSError:
+    """``exc``와 같은 ``errno``와 사유에 경로를 붙인 ``OSError``를 만든다.
+
+    ``errno``가 없으면(너무 긴 소켓 경로) 원래의 문구 뒤에 경로를 붙인다.
+    """
+    if exc.errno is None:
+        return OSError(f"{exc}: '{path}'")
+    return OSError(exc.errno, exc.strerror or os.strerror(exc.errno), str(path))
+
+
+def socket_answers_sync(path: str) -> bool:
+    """이벤트 루프 없이 부르는 ``socket_answers``. 답이 같다.
+
+    대기열이 차서 바로 돌아오는 접속도 듣는 서버가 있는 것으로 센다. 판정할 수
+    없는 ``OSError``에는 경로를 붙여 올린다.
+    """
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(_SOCKET_PROBE_SECONDS)
+        try:
+            probe.connect(path)
+        except (TimeoutError, BlockingIOError):
+            return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            return False
+        except OSError as exc:
+            if exc.errno == errno.ENOTSOCK:
+                return False
+            raise oserror_at(exc, path) from exc
+    return True
+
+
 def _remove_stale_socket(path: Path) -> None:
     """응답하지 않는 낡은 소켓 파일을 지운다."""
     path.unlink(missing_ok=True)
@@ -253,9 +285,8 @@ class IPCServer:
         Python 3.13의 ``asyncio.start_unix_server``는 ``cleanup_socket`` 인자를
         받으며 기본값이 ``True``이다. 본 메서드는 ``cleanup_socket=False``를
         명시적으로 전달해 ``server.close()`` 시 socket 파일이 자동 unlink되지
-        않게 만든다 — 이로써 cold-path guard(``PID alive AND socket exists``)가
-        shutdown 동안에도 'active runtime'을 정확히 판정할 수 있는 race window
-        차단 의도가 유지된다.
+        않게 만든다 — cold-path guard는 실행 잠금이 없을 때 살아 있는 PID와 소켓
+        파일로 'active runtime'을 판정하므로, 소켓 파일은 shutdown 동안에도 남는다.
         """
         if IPCServerState.RUNNING not in IPC_SERVER_STATE_TRANSITIONS[self._state]:
             return
@@ -286,9 +317,9 @@ class IPCServer:
     async def stop_accepting(self) -> None:
         """새 연결 수락 중지. 소켓 파일과 active 연결은 유지.
 
-        cold-path guard(``PID alive AND socket exists``)가 shutdown 동안에도
-        'active runtime'으로 판정하도록, 소켓 파일은 ``unlink_socket()``이
-        호출되기 전까지 유지된다.
+        cold-path guard가 실행 잠금이 없을 때도(살아 있는 PID와 소켓 파일)
+        shutdown 동안 'active runtime'으로 판정하도록, 소켓 파일은
+        ``unlink_socket()``이 호출되기 전까지 유지된다.
 
         listener close 호출 **전**에 state를 ``SHUTTING_DOWN``으로 전환해(표가
         허용할 때만) close 중의 mutating dispatch를 ``SERVICE_UNAVAILABLE``로
