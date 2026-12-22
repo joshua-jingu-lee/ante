@@ -7,7 +7,13 @@
 안에서 그 멤버 둘 이상과 견주는 ``or`` 로 이은 같음의 비교(``==`` 와 ``is``)와
 ``and`` 로 이은 다름의 비교(``!=`` 와 ``is not``)도 ``ALLOWED_COMPARISONS`` 와 같다.
 뜻이 같은 자리는 전이 모델의 이름 붙은 집합을 쓴다. 전이 모델에서 이름이 ``_SHOWN``
-으로 끝나는 정의는 ``NAMED_SHOWN`` 의 키와 같다.
+으로 끝나는 정의는 ``NAMED_SHOWN`` 의 키와 같다. 자금 관리의 리터럴의 값은 전이 모델의
+「살아 있지 않고 삭제되지 않은」 보이는 상태의 값과 같다.
+
+**멤버 하나의 비교**: 연산자가 하나(``==``, ``!=``, ``is``, ``is not``)이고 양쪽
+가운데 멤버가 꼭 하나인 ``Compare`` 의 (파일, 둘러싼 함수, 글)이 중복까지 세어
+``ALLOWED_SINGLE_COMPARISONS`` 와 같다(까닭은 넷째 칸). 멤버 둘 이상의 검사가 센
+``BoolOp`` 에 든 ``Compare`` 는 이 검사에서 뺀다(두 검사가 같은 비교를 세지 않게).
 
 **등록의 확인**: ``src/ante`` 에서 ``_is_registered`` 와 ``_require_registered`` 를
 부르는 자리의 (파일, 둘러싼 함수, 호출의 글)이 ``EXPECTED_REGISTRATION_CALLS`` 와
@@ -75,6 +81,91 @@ ALLOWED_LITERALS = [
 ]
 
 ALLOWED_COMPARISONS: list[tuple[str, str, str, str]] = []
+
+_NOT_BOT = "봇의 상태가 아니다"
+_RUNNING_ONLY = "실행 중만 받는다 — 정지 중의 봇은 새 시그널을 받지 않는다"
+
+ALLOWED_SINGLE_COMPARISONS = [
+    (
+        "src/ante/approval/handlers.py",
+        "_validate_bot_delete",
+        "bot.status != BotStatus.STOPPED",
+        "결재의 봇 삭제의 사전 검증 — approval 08의 사전 검증 표와 approval 03의"
+        " BOT_DELETE가 중지 상태만 받는다",
+    ),
+    (
+        "src/ante/bot/bot.py",
+        "Bot.on_external_signal",
+        "self.status != BotStatus.RUNNING",
+        f"외부 시그널 — {_RUNNING_ONLY}",
+    ),
+    (
+        "src/ante/bot/bot.py",
+        "Bot.on_external_signal",
+        "self.status != BotStatus.RUNNING",
+        f"외부 시그널의 다시 보기 — {_RUNNING_ONLY}",
+    ),
+    (
+        _EXECUTOR,
+        "BotEffects._show",
+        "after is BotStatus.STOPPED",
+        "표시 — 멈춘 때를 적는다",
+    ),
+    (
+        _MANAGER,
+        "BotManager._sweep_skips",
+        "bot.status == BotStatus.RUNNING",
+        "계좌 정지의 정리 — bot 03이 실행 중인 봇의 주문만 건너뛰게 정한다",
+    ),
+    (
+        "src/ante/bot/reconcile_scheduler.py",
+        "ReconcileScheduler.run_once",
+        "bot_info.get('status') == BotStatus.RUNNING",
+        "주기 대사 — 대사의 스펙 15가 실행 중인 봇만 대사한다",
+    ),
+    (
+        "src/ante/cli/commands/init.py",
+        "_test_account_state",
+        "status == 'deleted'",
+        f"{_NOT_BOT} — 계좌의 상태",
+    ),
+    (
+        "src/ante/cli/commands/init.py",
+        "init",
+        "test_account_status == 'deleted'",
+        f"{_NOT_BOT} — 계좌의 상태",
+    ),
+    (
+        "src/ante/cli/commands/ipc_helpers.py",
+        "ipc_send",
+        "response.get('status') == 'error'",
+        f"{_NOT_BOT} — IPC 응답의 상태",
+    ),
+    (
+        "src/ante/cli/commands/signal.py",
+        "_run_connect",
+        "resp.get('status') == 'error'",
+        f"{_NOT_BOT} — IPC 응답의 상태",
+    ),
+    (
+        "src/ante/ipc/registry.py",
+        "_handle_signal_connect",
+        "bot.status != BotStatus.RUNNING",
+        f"시그널 채널의 핸드셰이크 — {_RUNNING_ONLY}",
+    ),
+    (
+        "src/ante/notification/telegram_receiver.py",
+        "TelegramCommandReceiver._cmd_bots",
+        "b['status'] == 'running'",
+        "표시 — 실행 중의 표지",
+    ),
+    (
+        "src/ante/notification/telegram_receiver.py",
+        "TelegramCommandReceiver._cmd_status",
+        "b['status'] == 'running'",
+        "표시 — 실행 중인 봇의 수",
+    ),
+]
 
 _REGISTRATION = frozenset({"_is_registered", "_require_registered"})
 _EDIT = "편집의 몸 — 기다림 뒤에 같은 봇인가를 다시 본다"
@@ -356,6 +447,32 @@ def hand_written_comparisons(sources: dict[str, str]) -> list[tuple[str, str, st
     return sorted(found)
 
 
+_SINGLE_OPS = (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)
+
+
+def single_comparisons(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """멤버가 꼭 하나인 비교의 자리(중복 포함). 둘 이상의 검사가 센 비교는 뺀다."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        nodes = list(_walk(ast.parse(source), ()))
+        counted = {
+            id(value)
+            for node, _ in nodes
+            if isinstance(node, ast.BoolOp) and _member_comparands(node) >= 2
+            for value in node.values
+        }
+        for node, owner in nodes:
+            if (
+                isinstance(node, ast.Compare)
+                and len(node.ops) == 1
+                and isinstance(node.ops[0], _SINGLE_OPS)
+                and id(node) not in counted
+                and sum(_is_member(s) for s in (node.left, *node.comparators)) == 1
+            ):
+                found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
 def defined_names(source: str) -> set[str]:
     names: set[str] = set()
     for stmt in ast.parse(source).body:
@@ -533,6 +650,25 @@ def test_no_hand_written_shown_comparison_outside_the_allowed_sites() -> None:
     assert hand_written_comparisons(_src_sources()) == expected
 
 
+def test_treasury_literal_is_the_lifecycle_model_set() -> None:
+    [text] = [
+        text
+        for path, owner, text in hand_written_sets(_src_sources())
+        if (path, owner) == (_TREASURY, "Treasury._check_bot_stopped")
+    ]
+    wanted = {
+        status.value
+        for status in BotStatus
+        if status not in lifecycle.ALIVE_SHOWN and status is not BotStatus.DELETED
+    }
+    assert set(ast.literal_eval(text)) == wanted
+
+
+def test_single_member_comparisons_are_the_listed_sites() -> None:
+    assert all(reason for *_, reason in ALLOWED_SINGLE_COMPARISONS)
+    assert single_comparisons(_src_sources()) == _rows(ALLOWED_SINGLE_COMPARISONS)
+
+
 def test_excluded_definitions_exist_in_the_lifecycle_model() -> None:
     names = {name for path, name in DEFINITIONS if path == _LIFECYCLE}
     defined = defined_names(_read(_LIFECYCLE))
@@ -643,6 +779,34 @@ def test_control_or_comparison_is_caught() -> None:
         (_MANAGER, "i", "s is BotStatus.RUNNING or s is BotStatus.STOPPING"),
         (_MANAGER, "j", "s is not BotStatus.CREATED and s is not BotStatus.STOPPED"),
     ]
+
+
+def test_control_single_comparison_is_caught_once() -> None:
+    sources = {
+        _MANAGER: "def f(s):\n"
+        "    return s is BotStatus.RUNNING\n"
+        "def g(s):\n"
+        "    return s == BotStatus.RUNNING or s == BotStatus.STOPPING\n"
+        "def h(s):\n"
+        "    return s != 'stopped' and s is not None\n"
+    }
+    assert single_comparisons(sources) == [
+        (_MANAGER, "f", "s is BotStatus.RUNNING"),
+        (_MANAGER, "h", "s != 'stopped'"),
+    ]
+
+
+def test_control_third_same_comparison_is_caught() -> None:
+    sources = _src_sources()
+    path = "src/ante/bot/bot.py"
+    sources[path] = _replace_once(
+        sources[path],
+        "    async def on_external_signal(self, event: object) -> None:\n",
+        "    async def on_external_signal(self, event: object) -> None:\n"
+        "        if self.status != BotStatus.RUNNING:\n"
+        "            return\n",
+    )
+    assert single_comparisons(sources) != _rows(ALLOWED_SINGLE_COMPARISONS)
 
 
 def test_control_new_public_coroutine_is_caught() -> None:
