@@ -628,11 +628,7 @@ def step_violations(
         fresh = s2.stage is not s.stage or s.stage not in BUSY
         if fresh:
             if s2.stage is Stage.DELETING:
-                want: tuple[Step, ...] = (
-                    (DeleteStep.SAVE,)
-                    if s.stage is Stage.DELETE_STALLED
-                    else EXPECTED_DELETE_PLAN
-                )
+                want: tuple[Step, ...] = EXPECTED_DELETE_PLAN
             else:
                 want = EXPECTED_STOP_PLAN[s2.reason]
                 if s.stage is not Stage.RUNNING or isinstance(e, RunEnded):

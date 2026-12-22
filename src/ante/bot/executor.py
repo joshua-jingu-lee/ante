@@ -423,7 +423,9 @@ class BotEffects:
             case CloseGate() | CancelRun():
                 await self.apply(effect)
             case ExpireStops():
-                self._expire_in_step(await self._expire(effect.reason), effect.reason)
+                stops = self._stops
+                expired = await self._expire(effect.reason)
+                self._expire_in_step(stops, expired, effect.reason)
             case CancelOpenOrders():
                 return await self._cancel_orders(isinstance(step, DeleteStep), run)
             case ReclaimReservations():
@@ -462,9 +464,11 @@ class BotEffects:
             case _:
                 assert_never(effect)
 
-    def _expire_in_step(self, expired: list[StopOrder], reason: Reason) -> None:
-        """단계가 만료한 스탑을 정리의 답에, 계좌 정지면 계좌의 정리에도 모은다."""
-        self._stops.extend(expired)
+    def _expire_in_step(
+        self, stops: list[StopOrder], expired: list[StopOrder], reason: Reason
+    ) -> None:
+        """만료한 스탑을 그 단계의 정리의 목록에, 계좌 정지면 계좌의 정리에도 모은다."""
+        stops.extend(expired)
         leave = self._ports.leave_orders
         if expired and reason is Reason.ACCOUNT_SUSPENDED and leave is not None:
             if asyncio.current_task() in self._orphans:
@@ -524,7 +528,8 @@ class BotEffects:
         await treasury.reclaim_bot_reservations(self._bot.bot_id)
 
     async def _refund(self) -> None:
-        """봇의 예산을 환수한다(그 계좌에 없으면 모든 Treasury에서 찾는다)."""
+        """열린 주문이 없음을 본 뒤 예산을 환수한다(계좌에 없으면 모든 Treasury)."""
+        await self._refuse_open_orders()
         manager = self._ports.treasury
         if manager is None:
             return
@@ -543,6 +548,18 @@ class BotEffects:
                     break
         if released > 0:
             logger.info("봇 삭제 시 예산 환수: %s -- %s", bot_id, f"{released:,.0f}")
+
+    async def _refuse_open_orders(self) -> None:
+        """추적기에 그 봇의 열린 주문이 남았으면 예외를 낸다(조회의 예외도 올린다)."""
+        tracker, bot_id = self._ports.tracker, self._bot.bot_id
+        if tracker is None:
+            return
+        records = await tracker.get_open_orders(self._bot.config.account_id)
+        left = [r.order_id for r in records if r.bot_id == bot_id]
+        if left:
+            raise RuntimeError(
+                f"열린 주문이 남아 예산을 환수하지 않는다: {bot_id} — {', '.join(left)}"
+            )
 
     async def _save_deleted(self) -> None:
         """삭제를 저장하고 관리자의 목록에서 뺀다."""

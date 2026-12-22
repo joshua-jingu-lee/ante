@@ -83,7 +83,7 @@ cold-path 전용 명령(`cold_path`)은 이 확인을 DB를 고치기 전에 한
 `AccountService.delete()`를 호출하며, 해당 계좌에 활성(non-deleted) 봇이 남아 있으면
 삭제는 `AccountHasActiveBotsError`로 차단된다(orphan bot 무결성).
 활성 봇이 남아 있으면 `ante bot remove <bot_id> --yes`로 먼저 제거한다. 서버 정지 중에
-접수한 `bot remove`는 서버를 한 번 띄워 끝낸 뒤 계좌를 지운다.
+접수한 `bot remove`는 서버를 띄워 끝낸 뒤 계좌를 지운다.
 
 ### CLI 출력 예시
 

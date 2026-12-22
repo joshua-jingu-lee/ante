@@ -614,21 +614,27 @@ async def test_m8_boot_goes_on_with_a_delete_cut_by_shutdown(boots: Boots) -> No
 
 @pytest.mark.deadline_fact("cap", "종료의 상한이 삭제의 정리를 끊는 칸이다")
 @pytest.mark.deadline_fact("step", "상한이 끊은 삭제의 단계가 버려진다")
-async def test_m8b_boot_without_the_broker_ends_the_delete_and_leaves_the_order(
+async def test_m8b_boot_without_the_broker_stalls_the_delete_and_keeps_the_budget(
     boots: Boots,
 ) -> None:
     """증권사에 연결되지 않은 기동: 취소의 실패가 「봇 정리 미완」으로 나가고 삭제는
-    끝나며, 그 주문은 추적기에서 열린 채 남는다."""
-    await _delete_cut_by_shutdown(boots)
+    멈추며, 그 주문은 추적기에서 열린 채, 예산은 봇에 남는다(#3744)."""
+    server = await _delete_cut_by_shutdown(boots)
+    await server.treasury.set_account_balance(10_000.0)
+    await server.treasury.allocate(BOT, 1_000.0)
     await boots.now.cut(lambda: boots.now.clock.fire_cap())
 
     after = await boots.boot(broker_down=True)
-    await until(lambda: after.manager.get_bot(BOT) is None)
+    await until(lambda: after.sup().state.stage is Stage.DELETE_STALLED)
 
     assert after.cancel_seen == ["ord-1"]
-    assert await boots.bots_status() == "deleted"
+    assert after.manager.get_bot(BOT) is not None
+    assert await boots.bots_status() != "deleted"
+    budget = after.treasury.get_budget(BOT)
+    assert budget is not None and budget.allocated == 1_000.0
     (note,) = after.notes(CLEANUP_TITLE)
     assert "실패 1건" in note.message
+    assert "삭제가 멈춤 — 다시 삭제하세요" in note.message
     record = await after.tracker.get("ord-1")
     assert record is not None and record.status == "open"
 

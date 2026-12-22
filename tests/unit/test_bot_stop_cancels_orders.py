@@ -22,6 +22,7 @@ from ante.bot import (
     BotStatus,
     SignalKeyManager,
 )
+from ante.bot.exceptions import BotStateConflict
 from ante.bot.lifecycle import (
     STEP_DEADLINE_SECONDS,
     DeleteStep,
@@ -495,7 +496,10 @@ def _last(names: list[str], name: str) -> int:
     ["running", "stopped", "error", "running-failing", "created", "created-failing"],
 )
 async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
-    """삭제는 상태마다 열린 주문을 정리한 뒤 떼어낸다(취소의 응답이 폐기·환수 앞)."""
+    """삭제는 상태마다 열린 주문을 정리한 뒤 떼어낸다(취소의 응답이 폐기·환수 앞).
+
+    취소가 거절되어 주문이 열린 채면 환수하지 않고 멈춘다(#3744).
+    """
     treasury = await _treasury(rig)
     _watch_release(rig, treasury)
     keys = _watch_revoke(rig)
@@ -513,26 +517,36 @@ async def test_delete_bot_cancels_open_orders(rig: Rig, state: str) -> None:
     await rig.seed("ord-1")
     rig.log.clear()
 
-    cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    cleanup: StopCleanup | None = None
+    if failing:
+        with pytest.raises(BotStateConflict, match="다시 삭제하세요"):
+            await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
+    else:
+        cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
     notes = list(rig.events("cleanup_failed"))
 
     names = rig.names()
     assert names.count("cancel") == (2 if state == "running-failing" else 1)
     answered = _last(names, "cancel_failed" if failing else "cancelled")
     assert answered < names.index("revoke")
-    assert answered < names.index("release")
-    assert (names.count("revoke"), names.count("release")) == (1, 1)
+    assert names.count("revoke") == 1
     assert keys.revoke.await_count == 1
     assert await rig.status("ord-1") == ("open" if failing else "cancelled")
+    if failing:
+        assert names.count("release") == 0
+        assert BOT in rig.manager._bots
+        assert treasury.get_budget(BOT) is not None
+        (note,) = notes
+        assert "미체결 주문 취소: 0건 (실패 1건," in note.message
+        assert "삭제가 멈춤 — 다시 삭제하세요" in note.message
+        return
+    assert names.count("release") == 1
+    assert answered < names.index("release")
     assert BOT not in rig.manager._bots
     assert treasury.get_budget(BOT) is None
     assert cleanup is not None
-    assert (cleanup.cancelled, cleanup.failed) == ((0, 1) if failing else (1, 0))
-    if failing:
-        (note,) = notes
-        assert "미체결 주문 취소: 0건 (실패 1건," in note.message
-    else:
-        assert notes == []
+    assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    assert notes == []
     with pytest.raises(BotNotFoundError):
         await rig.manager.delete_bot(BOT)
 
