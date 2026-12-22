@@ -36,8 +36,7 @@
 값과 관계없이 오류를 쓰는 하나다.
 
 알려진 한계: 둘러싼 함수의 이름으로 보므로 입구가 도우미를 거쳐 확인하는 것은 잡지
-못한다(배정의 입구 ``_assign_supervised`` 가 키의 폐기를 거쳐 확인한다).
-코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
+못한다. 코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
 같음이 잡는다). 손으로 적은 집합의 검사는 ``.value`` 로 쓴 멤버, 별칭으로 import한
 enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
 ``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
@@ -168,23 +167,10 @@ ALLOWED_SINGLE_COMPARISONS = [
 ]
 
 _REGISTRATION = frozenset({"_is_registered", "_require_registered"})
-_KEY = "키의 폐기와 재발급 — 기다림 뒤에 같은 봇인가를 다시 본다"
+_KEY = "키의 재발급 — 쓰기 바로 앞의 받아들임의 판정, 뒤에 기다림이 없다"
 _DELETING = "「삭제로 가는가」의 판정 — 목록에서 빠졌으면 삭제로 간다"
 
 EXPECTED_REGISTRATION_CALLS = [
-    (
-        _MANAGER,
-        "BotManager._revoke_key_unless_receiving",
-        "self._is_registered(bot)",
-        _KEY,
-    ),
-    (
-        _MANAGER,
-        "BotManager._revoke_stale_key_before_receiving",
-        "self._is_registered(bot)",
-        _KEY,
-    ),
-    (_MANAGER, "BotManager.rotate_signal_key", "self._require_registered(bot)", _KEY),
     (_MANAGER, "BotManager.rotate_signal_key", "self._require_registered(bot)", _KEY),
     (_MANAGER, "BotManager.is_bot_deleting", "self._is_registered(bot)", _DELETING),
     (
@@ -326,6 +312,9 @@ _EDIT = (
     "편집의 몸과 되돌림 — 확인하지 않는다. 삭제된 행은 저장의 문장이, 삭제 중인 봇의"
     " 예산은 자금 관리가 거부한다"
 )
+_REVOKE = (
+    "키의 폐기 — 확인하지 않는다. 문장 하나라 삭제의 폐기와 순서가 바뀌어도 끝이 같다"
+)
 _SWEEP = "계좌 정지의 주문 정리의 도우미 — 봇의 수명주기를 바꾸지 않는다"
 
 OTHER_COROUTINES = {
@@ -339,6 +328,8 @@ OTHER_COROUTINES = {
     "_change_in_edit": _EDIT,
     "_rebind_and_save": _EDIT,
     "_rollback_update": _EDIT,
+    "_revoke_key_unless_receiving": _REVOKE,
+    "_revoke_stale_key_before_receiving": _REVOKE,
     "_edit_in": "감독자 안에서 편집의 몸을 돌린다",
     "_prepare_strategy": "전략의 준비",
     "_save_bot_config": "설정의 저장 — 삭제된 행을 고치지 않는 조건이 문장에 있다",
@@ -855,6 +846,17 @@ def test_control_removed_registration_check_is_caught() -> None:
         _read(_MANAGER),
         "        return bot is not None and not self._is_registered(bot)\n",
         "        return bot is not None\n",
+    )
+    assert calls_of({_MANAGER: source}, _REGISTRATION) != _expected_registration()
+
+
+def test_control_registration_check_in_a_revoke_is_caught() -> None:
+    source = _replace_once(
+        _read(_MANAGER),
+        '        old_meta = getattr(bot._strategy_cls, "meta", None)\n',
+        "        if not self._is_registered(bot):\n"
+        "            return\n"
+        '        old_meta = getattr(bot._strategy_cls, "meta", None)\n',
     )
     assert calls_of({_MANAGER: source}, _REGISTRATION) != _expected_registration()
 

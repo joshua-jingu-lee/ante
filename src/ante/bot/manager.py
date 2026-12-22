@@ -933,7 +933,7 @@ class BotManager:
         self, bot: Bot, strategy_cls: type[Strategy]
     ) -> None:
         """교체로 묶은 전략이 외부 시그널을 받지 않으면 봇의 시그널 키를 폐기한다."""
-        if self._signal_key_manager is None or not self._is_registered(bot):
+        if self._signal_key_manager is None:
             return
         meta = getattr(strategy_cls, "meta", None)
         if getattr(meta, "accepts_external_signals", False):
@@ -944,7 +944,7 @@ class BotManager:
         self, bot: Bot, strategy_cls: type[Strategy]
     ) -> None:
         """새 전략이 받고 지금 묶인 전략이 받지 않으면 봇에 남은 낡은 키를 폐기한다."""
-        if self._signal_key_manager is None or not self._is_registered(bot):
+        if self._signal_key_manager is None:
             return
         new_meta = getattr(strategy_cls, "meta", None)
         if not getattr(new_meta, "accepts_external_signals", False):
@@ -1183,22 +1183,28 @@ class BotManager:
 
         키 관리자가 없으면 ``BotError``. 전략이 외부 시그널을 받지 않으면
         ``create_bot``의 자동 발급과 같은 판정으로 ``BotNotAcceptingSignals``(고아
-        키를 만들지 않는다). 같은 봇의 삭제가 진행 중이면 봇을 찾은 직후와 키를
-        쓰기 직전에 ``BotNotFoundError``. 키를 쓴 뒤 그 봇의 채널 세대를 올리고
-        채널을 닫는다.
+        키를 만들지 않는다). 같은 봇의 삭제가 진행 중이면 다른 거부보다 먼저
+        ``BotNotFoundError`` — 판정은 키를 쓰기 직전에 한 번이고 그 사이에 기다림이
+        없다. 키를 쓴 뒤 그 봇의 채널 세대를 올리고 채널을 닫는다.
         """
         if not self._signal_key_manager:
             raise BotError("SignalKeyManager가 설정되지 않았습니다")
         bot = self._get_bot(bot_id)
-        self._require_registered(bot)
-        meta = await self._strategy_meta(bot)
+        cancelled = False
+        try:
+            meta = await self._strategy_meta(bot)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            if not cancelled:
+                self._require_registered(bot)
         if not getattr(meta, "accepts_external_signals", False):
             raise BotNotAcceptingSignals(
                 f"이 봇의 전략은 외부 시그널을 받지 않습니다: "
                 f"bot_id={bot_id}, strategy_id={bot.config.strategy_id}"
             )
 
-        self._require_registered(bot)
         new_key = await self._signal_key_manager.rotate(bot_id)
         reg = self._signal_channel_registry
         if reg is not None:

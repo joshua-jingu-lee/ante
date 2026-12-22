@@ -26,16 +26,25 @@
 FROM bots`` 는 0이다. 삭제된 행을 고치지 않는 조건은 ``_save_bot_config`` 의 문장에만
 있으므로, 다른 쓰기가 더해지면 삭제된 행을 고치는 길이 다시 열린다.
 
+**시그널 키를 만들고 지우는 자리** (#3748): 같은 문자열 상수에서 ``signal_keys`` 의
+삽입은 ``SignalKeyManager`` 의 ``generate`` 와 ``rotate`` 에, 삭제는 ``rotate`` 와
+``revoke`` 에 하나씩이고 갱신은 0이다. ``ON CONFLICT … DO UPDATE`` 가 든 삽입은 삽입으로
+센다. ``src/ante`` 에서 이름이 ``generate`` 나 ``rotate`` 인 속성은 부르든 넘기든 받는
+쪽의 이름과 관계없이 모두 세어 ``EXPECTED_KEY_ISSUES`` 와 같다(키의 것은 생성의 자동
+발급과 재발급 하나씩, 남은 하나는 보고서의 생성기다). 키의 폐기는 등록을 확인하지
+않으므로, 키를 만드는 다른 길이 더해지면 삭제된 봇에 키가 남는 길이 다시 열린다.
+
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
 
 알려진 한계: ``setattr``, ``__dict__`` 쓰기, ``tests/`` 안의 ``status`` 직접
 대입(여러 테스트가 픽스처로 쓴다), 테이블 기본값(``DEFAULT 'created'``), 상태
 리터럴을 읽는 SQL은 세지 않는다. SQL의 검사는 문자열 상수를 하나씩 본다. f-string과
-``+`` 로 이어 붙인 SQL은 조각마다 보므로, 동사와 ``bots`` 가 한 조각에 있으면 세고
-갈라져 있으면(``f"UPDATE {table}"``) 세지 않는다. 따옴표나 스키마를 붙인 이름
-(``"bots"``, ``main.bots``)도 세지 않는다. 다른 표를 고치면서 ``bots`` 를 읽기만 하는
-문장은 봇의 행의 쓰기가 아니라 세지 않는다. ``status`` 의 검사는 다음도 세지 않는다.
+``+`` 로 이어 붙인 SQL은 조각마다 보므로, 동사와 표의 이름이 한 조각에 있으면 세고
+갈라져 있으면(``f"UPDATE {table}"``) 세지 않는다. 키를 만드는 자리의 검사는
+``getattr`` 로 이름을 문자열로 준 것을 세지 않는다. 다른 표를 고치면서 ``bots`` 를
+읽기만 하는 문장은 봇의 행의 쓰기가 아니라 세지 않는다. ``status`` 의 검사는
+다음도 세지 않는다.
 
 - 열의 이름이 다른 조각에 있는 SQL
 - ``UPDATE OR <conflict> bots`` (고치는 자리의 검사는 센다)
@@ -57,14 +66,40 @@ _MANAGER = "src/ante/bot/manager.py"
 _OFFLINE = "src/ante/cli/commands/bot.py"
 _OFFLINE_DELETE = "_run_bot_remove_cold_path"
 _EXECUTOR = "src/ante/bot/executor.py"
+_KEYS = "src/ante/bot/signal_key.py"
+_FEED = "src/ante/feed/pipeline/orchestrator.py"
 _RECONCILE = "src/ante/bot/reconcile_scheduler.py"
 _BOT_PACKAGE = "src/ante/bot/"
 _TRANSITION_FUNCS = frozenset({"_transition_status", "_require_transition"})
 
-_UPDATE_BOTS = re.compile(r"\bUPDATE\s+BOTS\b")
-_CHANGE_BOTS = re.compile(r"\bUPDATE(?:\s+OR\s+\w+)?\s+BOTS\b")
-_DELETE_BOTS = re.compile(r"\bDELETE\s+FROM\s+BOTS\b")
-_INSERT_BOTS = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+BOTS\b")
+
+def _table(name: str) -> str:
+    """동사 뒤의 표의 이름. 따옴표와 스키마를 붙인 꼴도 맞는다."""
+    quote = r"[\"'`\[\]]?"
+    schema = rf"(?:{quote}\w+{quote}\s*\.\s*)?"
+    return rf"\b\s*{schema}{quote}{name}\b(?!{quote}\s*\.){quote}"
+
+
+def _change(name: str) -> re.Pattern[str]:
+    return re.compile(rf"\bUPDATE(?:\s+OR\s+\w+)?{_table(name)}")
+
+
+def _delete(name: str) -> re.Pattern[str]:
+    return re.compile(rf"\bDELETE\s+FROM{_table(name)}")
+
+
+def _insert(name: str) -> re.Pattern[str]:
+    return re.compile(rf"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO{_table(name)}")
+
+
+_UPDATE_BOTS = re.compile(rf"\bUPDATE{_table('BOTS')}")
+_CHANGE_BOTS = _change("BOTS")
+_DELETE_BOTS = _delete("BOTS")
+_INSERT_BOTS = _insert("BOTS")
+_CHANGE_KEYS = _change("SIGNAL_KEYS")
+_DELETE_KEYS = _delete("SIGNAL_KEYS")
+_INSERT_KEYS = _insert("SIGNAL_KEYS")
+_KEY_ISSUERS = frozenset({"generate", "rotate"})
 
 EXPECTED_STATUS_ASSIGNMENTS = [
     (_BOT, "__init__", "status"),
@@ -82,6 +117,24 @@ EXPECTED_UPDATES = [
 EXPECTED_DELETES: list[tuple[str, str]] = []
 
 EXPECTED_INSERTS = [(_MANAGER, "BotManager._save_bot_config")]
+
+EXPECTED_KEY_INSERTS = [
+    (_KEYS, "SignalKeyManager.generate"),
+    (_KEYS, "SignalKeyManager.rotate"),
+]
+
+EXPECTED_KEY_DELETES = [
+    (_KEYS, "SignalKeyManager.revoke"),
+    (_KEYS, "SignalKeyManager.rotate"),
+]
+
+EXPECTED_KEY_UPDATES: list[tuple[str, str]] = []
+
+EXPECTED_KEY_ISSUES = [
+    (_MANAGER, "BotManager._create_bot", "self._signal_key_manager.generate"),
+    (_MANAGER, "BotManager.rotate_signal_key", "self._signal_key_manager.rotate"),
+    (_FEED, "FeedOrchestrator._save_report", "generator.generate"),
+]
 
 
 def _real_sources() -> dict[str, str]:
@@ -275,6 +328,20 @@ def bot_deletes(sources: dict[str, str]) -> list[tuple[str, str]]:
     return _sites(sources, _DELETE_BOTS)
 
 
+def key_issues(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """이름이 ``generate`` 나 ``rotate`` 인 속성의 자리(부르든 넘기든)."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        tree = ast.parse(source)
+        owner = _owners(tree)
+        found.extend(
+            (path, owner[id(node)], ast.unparse(node))
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr in _KEY_ISSUERS
+        )
+    return sorted(found)
+
+
 def _insert_sql(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     return sorted(
         (path, owner, sql)
@@ -290,7 +357,7 @@ def bot_inserts(sources: dict[str, str]) -> list[tuple[str, str]]:
 def insert_columns(sources: dict[str, str]) -> list[tuple[set[str], set[str]]]:
     found: list[tuple[set[str], set[str]]] = []
     for _, _, sql in _insert_sql(sources):
-        listed = re.search(r"\bINTO\s+BOTS\s*\(([^)]*)\)", sql)
+        listed = re.search(rf"\bINTO{_table('BOTS')}\s*\(([^)]*)\)", sql)
         columns = {c.strip() for c in listed.group(1).split(",")} if listed else set()
         found.append((columns, set(_set_terms(sql))))
     return found
@@ -327,6 +394,17 @@ def test_bots_rows_are_updated_only_in_save_deleted_and_never_deleted():
     assert bot_deletes(sources) == EXPECTED_DELETES
 
 
+def test_signal_keys_are_written_only_in_the_key_manager():
+    sources = _real_sources()
+    assert _sites(sources, _INSERT_KEYS) == EXPECTED_KEY_INSERTS
+    assert _sites(sources, _DELETE_KEYS) == EXPECTED_KEY_DELETES
+    assert _sites(sources, _CHANGE_KEYS) == EXPECTED_KEY_UPDATES
+
+
+def test_keys_are_issued_only_by_the_creation_and_the_rotation():
+    assert key_issues(_real_sources()) == EXPECTED_KEY_ISSUES
+
+
 def _offline_bots_writes(sources: dict[str, str]) -> list[str]:
     """꺼졌을 때의 삭제 함수 안의 ``bots`` 를 쓰는 SQL(``UPDATE``·``INSERT``·
     ``REPLACE``·``DELETE``)."""
@@ -338,7 +416,7 @@ def _offline_bots_writes(sources: dict[str, str]) -> list[str]:
     ]
     writes = re.compile(
         r"\b(?:UPDATE|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)"
-        r"\s+BOTS\b"
+        + _table("BOTS")
     )
     return [
         node.value
@@ -505,7 +583,12 @@ def test_control_extra_status_update_is_caught():
         ("UPDATE bots SET name = ? WHERE bot_id = ?", 1, 0),
         ("update or ignore\\n  bots set name = ?", 1, 0),
         ("DELETE FROM bots WHERE bot_id = ?", 0, 1),
+        ("UPDATE main.bots SET name = ?", 1, 0),
+        ("UPDATE [bots] SET name = ?", 1, 0),
+        ("DELETE FROM 'main' . `bots`", 0, 1),
         ("UPDATE bots_copy SET name = ?", 0, 0),
+        ("UPDATE bots.other SET name = ?", 0, 0),
+        ("DELETE FROM old_bots", 0, 0),
     ],
 )
 def test_control_extra_bots_row_write_is_caught(sql: str, updates: int, deletes: int):
@@ -515,6 +598,71 @@ def test_control_extra_bots_row_write_is_caught(sql: str, updates: int, deletes:
     assert bot_updates(sources) == sorted([*EXPECTED_UPDATES, *[added] * updates])
     assert bot_deletes(sources) == [*EXPECTED_DELETES, *[added] * deletes]
     assert status_updates(sources) == EXPECTED_STATUS_UPDATES
+
+
+@pytest.mark.parametrize("name", ["bots", "signal_keys"])
+@pytest.mark.parametrize("form", ['"{}"', "main.{}", 'main."{}"', '"main"."{}"'])
+def test_control_quoted_and_qualified_names_are_caught(form: str, name: str):
+    table = form.format(name)
+    source = (
+        f"A = 'INSERT INTO {table} (bot_id) VALUES (?)'\n"
+        f"B = 'UPDATE {table} SET bot_id = ?'\n"
+        f"C = 'DELETE FROM {table}'\n"
+    )
+    for pattern in (_insert, _change, _delete):
+        found = _sites({_RECONCILE: source}, pattern(name.upper()))
+        assert found == [(_RECONCILE, "<module>")]
+
+
+@pytest.mark.parametrize(
+    ("sql", "inserts", "deletes", "updates"),
+    [
+        ("INSERT INTO signal_keys (key_id, bot_id) VALUES (?, ?)", 1, 0, 0),
+        ("insert or ignore into signal_keys VALUES (?, ?, ?)", 1, 0, 0),
+        ("REPLACE INTO signal_keys VALUES (?, ?, ?)", 1, 0, 0),
+        ("INSERT INTO signal_keys ON CONFLICT DO UPDATE SET bot_id = ?", 1, 0, 0),
+        ("DELETE FROM signal_keys", 0, 1, 0),
+        ("UPDATE signal_keys SET bot_id = ?", 0, 0, 1),
+        ("INSERT INTO signal_keys_copy VALUES (?)", 0, 0, 0),
+    ],
+)
+def test_control_extra_signal_key_write_is_caught(
+    sql: str, inserts: int, deletes: int, updates: int
+):
+    sources = {
+        _KEYS: _real_sources()[_KEYS],
+        _RECONCILE: f'def _probe(db):\n    db.execute("{sql}")\n',
+    }
+    added = [(_RECONCILE, "_probe")]
+    assert _sites(sources, _INSERT_KEYS) == sorted(
+        EXPECTED_KEY_INSERTS + added * inserts
+    )
+    assert _sites(sources, _DELETE_KEYS) == sorted(
+        EXPECTED_KEY_DELETES + added * deletes
+    )
+    assert _sites(sources, _CHANGE_KEYS) == EXPECTED_KEY_UPDATES + added * updates
+
+
+def test_control_missing_signal_key_write_is_caught():
+    sources = _with(
+        _KEYS,
+        "DELETE FROM signal_keys WHERE bot_id = ? RETURNING key_id",
+        "DELETE FROM signal_keys_copy WHERE bot_id = ? RETURNING key_id",
+    )
+    assert _sites(sources, _DELETE_KEYS) == [(_KEYS, "SignalKeyManager.rotate")]
+
+
+@pytest.mark.parametrize(
+    "line", ["await keys.generate(bot_id)", "issue = self._any.rotate"]
+)
+def test_control_extra_key_issue_is_caught(line: str):
+    sources = _with(
+        _MANAGER,
+        '        logger.info("전략 교체: bot=%s strategy=%s", bot_id, strategy_id)\n',
+        f"        {line}\n",
+    )
+    extra = set(key_issues({_MANAGER: sources[_MANAGER]})) - set(EXPECTED_KEY_ISSUES)
+    assert [owner for _, owner, _ in extra] == ["BotManager._change_in_edit"]
 
 
 def test_control_missing_bots_update_is_caught():

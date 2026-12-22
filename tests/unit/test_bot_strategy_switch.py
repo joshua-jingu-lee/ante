@@ -1663,8 +1663,10 @@ class TestSwitchToReceiverRevokesStaleKey:
         assert bot.status == BotStatus.RUNNING
         assert type(bot.strategy).meta.name == "strat_a"
 
-    @pytest.mark.parametrize("path", ["change", "assign_running"])
-    async def test_deleting_bot_skips_stale_revoke(
+    @pytest.mark.parametrize(
+        ("path", "revokes"), [("change", 0), ("assign_running", 1)]
+    )
+    async def test_switch_refused_by_a_delete_leaves_no_stale_key(
         self,
         manager,
         held,
@@ -1675,7 +1677,9 @@ class TestSwitchToReceiverRevokesStaleKey:
         receivers,
         monkeypatch,
         path,
+        revokes,
     ):
+        """배정의 폐기는 편집 구간 밖이라 삭제와 겹쳐도 돌고, 교체는 거부된다."""
         a, _ = strategies
         s, _ = receivers
         bot, _ = await _bot_with_stale_key(manager, ctx, db, signal_keys, path, a)
@@ -1697,14 +1701,14 @@ class TestSwitchToReceiverRevokesStaleKey:
             await _until(entered.is_set, "삭제의 키 폐기가 관문에 닿음")
             with pytest.raises(BotStateConflict):
                 await asyncio.wait_for(_switch(manager, path, s), 5.0)
-            assert calls == ["bot1"]
-            assert await _key_rows(db) == 1
+            assert calls == ["bot1"] * (1 + revokes)
+            assert await _key_rows(db) == 1 - revokes
             assert bot.config.strategy_id == a
+            assert bot._strategy_cls.meta.name == "strat_a"
         finally:
             gate.set()
             await asyncio.wait_for(deleting, 5.0)
 
-        assert calls == ["bot1"]
         assert await _key_rows(db) == 0
         assert manager.get_bot("bot1") is None
 
