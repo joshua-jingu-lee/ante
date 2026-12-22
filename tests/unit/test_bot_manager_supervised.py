@@ -70,6 +70,7 @@ from ante.eventbus.events import (
     StopOrderExpiredEvent,
 )
 from ante.gateway.stop_order import StopOrderManager
+from ante.main import _wire_bot_status_checkers
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -1309,7 +1310,11 @@ class Receiving(Swallow):
 async def test_late_budget_edit_after_the_delete_refund_writes_no_budget(
     rig: Rig,
 ) -> None:
-    """기한으로 버린 예산 편집이 삭제의 환수 뒤에 깨어나도 예산을 다시 만들지 않는다."""
+    """기한으로 버린 예산 편집이 삭제의 환수 뒤에 깨어나도 예산을 다시 만들지 않는다.
+
+    막는 것은 자금 관리의 거부다 — 운영의 조립과 같은 상태 확인 콜백을 잇는다.
+    """
+    _wire_bot_status_checkers(rig.treasuries, rig.manager)
     await rig.create()
     saving = asyncio.Event()
     rig.gated.by["INSERT INTO bots"] = [saving]

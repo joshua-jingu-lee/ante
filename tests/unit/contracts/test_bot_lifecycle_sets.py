@@ -36,8 +36,8 @@
 값과 관계없이 오류를 쓰는 하나다.
 
 알려진 한계: 둘러싼 함수의 이름으로 보므로 입구가 도우미를 거쳐 확인하는 것은 잡지
-못한다(배정의 입구 ``_assign_supervised`` 가 편집의 몸 ``_rebind_and_save`` 와 키의
-폐기를 거쳐 확인한다). 코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
+못한다(배정의 입구 ``_assign_supervised`` 가 키의 폐기를 거쳐 확인한다).
+코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
 같음이 잡는다). 손으로 적은 집합의 검사는 ``.value`` 로 쓴 멤버, 별칭으로 import한
 enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
 ``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
@@ -168,14 +168,10 @@ ALLOWED_SINGLE_COMPARISONS = [
 ]
 
 _REGISTRATION = frozenset({"_is_registered", "_require_registered"})
-_EDIT = "편집의 몸 — 기다림 뒤에 같은 봇인가를 다시 본다"
 _KEY = "키의 폐기와 재발급 — 기다림 뒤에 같은 봇인가를 다시 본다"
 _DELETING = "「삭제로 가는가」의 판정 — 목록에서 빠졌으면 삭제로 간다"
 
 EXPECTED_REGISTRATION_CALLS = [
-    (_MANAGER, "BotManager._update_in_edit", "self._require_registered(bot)", _EDIT),
-    (_MANAGER, "BotManager._update_in_edit", "self._require_registered(bot)", _EDIT),
-    (_MANAGER, "BotManager._rebind_and_save", "self._require_registered(bot)", _EDIT),
     (
         _MANAGER,
         "BotManager._revoke_key_unless_receiving",
@@ -202,12 +198,6 @@ EXPECTED_REGISTRATION_CALLS = [
         "BotManager._require_registered",
         "self._is_registered(bot)",
         "도우미 — 등록이 아니면 예외로 바꾼다",
-    ),
-    (
-        _MANAGER,
-        "BotManager._rollback_update",
-        "self._is_registered(bot)",
-        "편집의 되돌림 — 지워졌거나 삭제 중인 봇에는 옛 설정을 저장하지 않는다",
     ),
 ]
 
@@ -332,6 +322,10 @@ LIFECYCLE_ENTRIES = (
 )
 "관리자의 수명주기의 입구: 기동, 복원, 생성, 시작, 재개, 정지, 삭제, 배정, 편집, 계좌."
 
+_EDIT = (
+    "편집의 몸과 되돌림 — 확인하지 않는다. 삭제된 행은 저장의 문장이, 삭제 중인 봇의"
+    " 예산은 자금 관리가 거부한다"
+)
 _SWEEP = "계좌 정지의 주문 정리의 도우미 — 봇의 수명주기를 바꾸지 않는다"
 
 OTHER_COROUTINES = {
@@ -341,10 +335,13 @@ OTHER_COROUTINES = {
     "_refuse_suspended_account": "계좌의 상태의 조회",
     "get_signal_key": "키의 조회",
     "validate_signal_key": "키의 대조",
-    "_change_in_edit": "편집의 몸 — 기다림 뒤의 확인은 부르는 _rebind_and_save가 한다",
-    "_edit_in": "감독자 안에서 편집의 몸을 돌린다 — 확인은 편집의 몸이 한다",
+    "_update_in_edit": _EDIT,
+    "_change_in_edit": _EDIT,
+    "_rebind_and_save": _EDIT,
+    "_rollback_update": _EDIT,
+    "_edit_in": "감독자 안에서 편집의 몸을 돌린다",
     "_prepare_strategy": "전략의 준비",
-    "_save_bot_config": "설정의 저장",
+    "_save_bot_config": "설정의 저장 — 삭제된 행을 고치지 않는 조건이 문장에 있다",
     "_notify_cleanup_failure": "알림",
     "_run_suspension_cleanup": _SWEEP,
     "_sweep_round": _SWEEP,
@@ -865,9 +862,11 @@ def test_control_removed_registration_check_is_caught() -> None:
 def test_control_hand_same_bot_check_is_caught() -> None:
     source = _replace_once(
         _read(_MANAGER),
-        "        bot.config = old_config\n        if not self._is_registered(bot):\n",
+        "        bot.config = old_config\n        try:\n",
         "        bot.config = old_config\n"
-        "        if self._bots.get(bot.bot_id) is not bot:\n",
+        "        if self._bots.get(bot.bot_id) is not bot:\n"
+        "            return\n"
+        "        try:\n",
     )
     same, _ = hand_registration_checks(source)
     assert (
