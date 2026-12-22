@@ -76,6 +76,11 @@ class Bot:
         self._run = BotRun(0)
         self._strategy_stopped: bool = False
 
+    @property
+    def deleting(self) -> bool:
+        """삭제의 의도가 받아들여진 봇인가. 삭제가 끝난 뒤에도 참이다."""
+        return self._deleting is not None and self._deleting()
+
     def begin_run(self, number: int) -> BotRun:
         """전략을 새로 만들어 ``on_start`` 를 부르고 감독되는 루프의 실행을 띄운다.
 
@@ -164,7 +169,7 @@ class Bot:
         """그 실행(콜백이 시작될 때의 것)에서 본 봇의 때."""
         return phase_of(
             blocked=self._blocked is not None and self._blocked(),
-            deleting=self._deleting is not None and self._deleting(),
+            deleting=self.deleting,
             closed=run is None or self._run is not run or run.orders_closed,
         )
 

@@ -15,9 +15,10 @@
 ``ALLOWED_SINGLE_COMPARISONS`` 와 같다(까닭은 넷째 칸). 멤버 둘 이상의 검사가 센
 ``BoolOp`` 에 든 ``Compare`` 는 이 검사에서 뺀다(두 검사가 같은 비교를 세지 않게).
 
-**등록의 확인**: ``src/ante`` 에서 ``_is_registered`` 와 ``_require_registered`` 를
-부르는 자리의 (파일, 둘러싼 함수, 호출의 글)이 ``EXPECTED_REGISTRATION_CALLS`` 와
-같다(더해도 빼도 실패한다, 까닭은 넷째 칸). ``BotManager`` 의 코루틴 전부가 수명주기의
+**등록의 확인**: ``src/ante`` 에서 ``_require_registered`` 와 없앤 ``_is_registered``
+를 부르는 자리의 (파일, 둘러싼 함수, 호출의 글)이 ``EXPECTED_REGISTRATION_CALLS`` 와
+같다(더해도 빼도 실패한다, 까닭은 넷째 칸). 남은 하나는 쓰기 앞의 받아들임의 판정이다.
+``BotManager`` 의 코루틴 전부가 수명주기의
 입구 ``LIFECYCLE_ENTRIES``, 그 허용된 부르는 자리, 「그 밖」
 ``OTHER_COROUTINES`` (까닭은 둘째 칸) 가운데 꼭 하나에 든다(더해도 빼도 실패한다).
 이름이 ``_supervised`` 로 끝나는 코루틴은 모두 입구다. 입구의 몸에는 그 호출이 없다.
@@ -27,6 +28,18 @@
 와 ``not in self._bots`` 와 ``self._bots.get(...)`` (바다코끼리 포함)을 ``None`` 과
 견주는 자리(그 id가 있는가)가 ``EXPECTED_ID_LOOKUPS`` 와 같다.
 
+**「삭제로 가는가」의 물음** (#3748): 봇의 그 답은 봇이 쥔 감독자의 상태에서 온다.
+``src/ante`` 에서 이름이 ``deleting`` 이나 ``is_bot_deleting`` 인 속성은 부르든 넘기든
+받는 쪽의 이름과 관계없이 모두 세어 ``EXPECTED_DELETING_READS`` 와 같다. 봇의 콜백
+``_deleting`` 을 읽는 자리는 그 속성의 정의뿐이다. 입구가 도우미를 거쳐 묻는 것도
+도우미의 그 물음이 이 목록이나 등록의 확인의 목록에 걸린다.
+
+**목록에서 빼는 길** (#3748): 이름이 ``_bots`` 인 속성에 쓰는 자리(대입, 칸의 대입과
+``del``, 사전을 바꾸는 메서드의 호출)가 ``EXPECTED_LIST_WRITES`` 와, 빼는 일을 부르거나
+넘기는 자리가 ``EXPECTED_FORGETS`` 와 같다. 빼는 자리는 삭제의 저장 뒤 하나뿐이다 —
+다른 자리가 더해지면 목록에서 빠졌는데 삭제로 가지 않는 봇이 생긴다. 그 저장의 효과가
+삭제로 가는 상태에서만 나오고 그 상태를 떠나지 않는 것은 전수 탐색이 본다.
+
 **감독자 밖의 읽기와 의도**: ``src/ante`` 의 감독자와 전이 모델 밖에서 감독자의
 ``state`` 와 ``handled`` 를 읽는 자리가 ``EXPECTED_OUTSIDE_READS`` 와, 의도
 (``Intent``)를 만드는 자리가 ``EXPECTED_OUTSIDE_INTENTS`` 와 같다.
@@ -35,14 +48,16 @@
 ``EXPECTED_SHOW_CALLS`` 와 같다 — 효과의 적용 하나와, 감독자가 결함으로 닫힐 때 앞의
 값과 관계없이 오류를 쓰는 하나다.
 
-알려진 한계: 둘러싼 함수의 이름으로 보므로 입구가 도우미를 거쳐 확인하는 것은 잡지
-못한다. 코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
+알려진 한계: 둘러싼 함수의 이름으로 보므로 입구가 이미 허용된 자리(``get_bot`` 같은
+조회와 모듈 함수 ``require_budget_target``)를 거쳐 다시 보는 것은 잡지 못한다. 물음과
+목록의 쓰기는 ``getattr`` 로 이름을 문자열로 준 것과 다른 이름에 담은 목록을 세지
+않는다. 코루틴이 아닌 메서드는 가르지 않는다(그 안의 확인은 허용 목록의
 같음이 잡는다). 손으로 적은 집합의 검사는 ``.value`` 로 쓴 멤버, 별칭으로 import한
 enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
 ``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
 문자열 안의 이름도 세지 않는다. 손 꼴의 검사는 두 문장에 걸친 꼴(``bot =
 self._bots.get(...)`` 뒤의 ``bot is None`` — ``_get_bot``, ``is_bot_deleting``,
-``_sweep_skips``)과 도우미의 호출로 다시 보는 것을 세지 않는다. 감독자 밖의 읽기는
+``_sweep_skips``)을 세지 않는다. 감독자 밖의 읽기는
 받는 쪽의 글에 ``sup`` 이 든 속성만 센다(타입이 아니라 이름으로 본다). 의도를 만드는
 자리의 검사는 이름 ``Intent`` 의 호출만 세고 ``lifecycle.Intent(...)`` 같은 속성의 꼴은
 세지 않는다.
@@ -53,6 +68,8 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 from ante.bot import lifecycle
 from ante.bot.config import BotStatus
@@ -168,34 +185,69 @@ ALLOWED_SINGLE_COMPARISONS = [
 
 _REGISTRATION = frozenset({"_is_registered", "_require_registered"})
 _KEY = "키의 재발급 — 쓰기 바로 앞의 받아들임의 판정, 뒤에 기다림이 없다"
-_DELETING = "「삭제로 가는가」의 판정 — 목록에서 빠졌으면 삭제로 간다"
 
 EXPECTED_REGISTRATION_CALLS = [
     (_MANAGER, "BotManager.rotate_signal_key", "self._require_registered(bot)", _KEY),
-    (_MANAGER, "BotManager.is_bot_deleting", "self._is_registered(bot)", _DELETING),
+]
+
+_ASKS = frozenset({"deleting", "is_bot_deleting"})
+
+EXPECTED_DELETING_READS = [
     (
-        _MANAGER,
-        "BotManager._register_supervised",
-        "self._is_registered(bot)",
-        _DELETING,
+        "src/ante/bot/bot.py",
+        "Bot._phase",
+        "self.deleting",
+        "나가는 것의 표의 「삭제로 감」",
     ),
     (
         _MANAGER,
         "BotManager._require_registered",
-        "self._is_registered(bot)",
-        "도우미 — 등록이 아니면 예외로 바꾼다",
+        "bot.deleting",
+        "재발급의 쓰기 앞의 판정 — 삭제로 가면 예외로 바꾼다",
     ),
+    (_MANAGER, "BotManager.is_bot_deleting", "bot.deleting", "이름으로 묻는 물음"),
+    (
+        _MANAGER,
+        "require_budget_target",
+        "manager.is_bot_deleting",
+        "예산을 바꿀 봇의 확인 — 자금 관리의 줄 안의 거부와 결재의 검증이 쓴다",
+    ),
+]
+
+EXPECTED_DELETING_CALLBACK = {("src/ante/bot/bot.py", "Bot.deleting")}
+
+EXPECTED_LIST_WRITES = [
+    (_MANAGER, "BotManager.__init__", "self._bots", "빈 목록으로 시작한다"),
+    (
+        _MANAGER,
+        "BotManager._register_supervised",
+        "self._bots[bot_id]",
+        "등록 — 같은 걸음에서 감독자를 잇는다",
+    ),
+    (
+        _MANAGER,
+        "BotManager._forget",
+        "self._bots[bot.bot_id]",
+        "삭제를 저장한 봇을 뺀다",
+    ),
+    (
+        "src/ante/report/feedback.py",
+        "PerformanceFeedback.__init__",
+        "self._bots",
+        "봇의 목록이 아니다 — 관리자를 쥔다",
+    ),
+]
+
+EXPECTED_FORGETS = [
+    (_EXECUTOR, "BotEffects._save_deleted", "self._ports.forget"),
+    (_EXECUTOR, "BotEffects._save_deleted", "self._ports.forget"),
+    (_EXECUTOR, "BotEffects._step_effect", "self._save_deleted"),
+    (_MANAGER, "BotManager._ports", "self._forget"),
 ]
 
 _FIRST = "입구의 첫 조회 — 기다림 뒤의 다시 보기가 아니다"
 
 EXPECTED_SAME_BOT = [
-    (
-        _MANAGER,
-        "BotManager._is_registered",
-        "self._bots.get(bot.bot_id) is bot",
-        "등록의 확인의 정의",
-    ),
     (
         _MANAGER,
         "BotManager._forget",
@@ -246,9 +298,9 @@ _PREFILTER = (
 EXPECTED_OUTSIDE_READS = [
     (
         _MANAGER,
-        "BotManager._is_registered",
+        "BotManager._register_supervised",
         "supervisor.state",
-        "삭제 중의 판정 — 등록의 확인",
+        "「삭제로 가는가」의 콜백 — 이름이 아니라 그 봇의 감독자의 객체에 묻는다",
     ),
     (_MANAGER, "BotManager._stop_reason_of", "supervisor.state", _SHOWN),
     (_MANAGER, "BotManager._restart_count_supervised", "supervisor.state", _SHOWN),
@@ -486,6 +538,47 @@ def calls_of(
     return sorted(found)
 
 
+def attributes_of(
+    sources: dict[str, str], names: frozenset[str]
+) -> list[tuple[str, str, str]]:
+    """이름이 ``names`` 에 든 속성을 읽는 자리(부르든 넘기든)."""
+    return sorted(
+        (path, owner, ast.unparse(node))
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source), ())
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Load)
+        and node.attr in names
+    )
+
+
+_DICT_CHANGES = frozenset(
+    {"pop", "popitem", "clear", "update", "setdefault", "__delitem__", "__setitem__"}
+)
+
+
+def _is_bots(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "_bots"
+
+
+def list_writes(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """이름이 ``_bots`` 인 속성이나 그 칸을 쓰거나 지우거나, 사전을 바꾸는 자리."""
+    found: list[tuple[str, str, str]] = []
+    for path, source in sources.items():
+        for node, owner in _walk(ast.parse(source), ()):
+            if isinstance(node, ast.Attribute | ast.Subscript):
+                target = node.value if isinstance(node, ast.Subscript) else node
+                wrote = _is_bots(target) and not isinstance(node.ctx, ast.Load)
+                changes = (
+                    isinstance(node, ast.Attribute)
+                    and node.attr in _DICT_CHANGES
+                    and _is_bots(node.value)
+                )
+                if wrote or changes:
+                    found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
 def _is_bots_get(node: ast.expr) -> bool:
     """``self._bots.get(...)`` (바다코끼리로 감싼 것 포함)."""
     if isinstance(node, ast.NamedExpr):
@@ -705,6 +798,20 @@ def test_lifecycle_entries_have_no_hand_same_bot_check() -> None:
     assert not owners & set(LIFECYCLE_ENTRIES)
 
 
+def test_deleting_is_asked_only_at_the_listed_sites() -> None:
+    sources = _src_sources()
+    assert attributes_of(sources, _ASKS) == _rows(EXPECTED_DELETING_READS)
+    callback = attributes_of(sources, frozenset({"_deleting"}))
+    assert {(p, o) for p, o, _ in callback} == EXPECTED_DELETING_CALLBACK
+
+
+def test_a_bot_leaves_the_list_only_after_the_saved_delete() -> None:
+    sources = _src_sources()
+    assert list_writes(sources) == _rows(EXPECTED_LIST_WRITES)
+    names = frozenset({"_forget", "forget", "_save_deleted"})
+    assert attributes_of(sources, names) == EXPECTED_FORGETS
+
+
 def test_outside_reads_of_the_supervisor_are_the_listed_sites() -> None:
     assert outside_reads(_src_sources()) == _rows(EXPECTED_OUTSIDE_READS)
 
@@ -833,10 +940,10 @@ def test_control_registration_check_in_an_entry_is_caught() -> None:
     lines = source.splitlines(keepends=True)
     first = start.body[0]
     indent = " " * first.col_offset
-    lines.insert(first.lineno - 1, f"{indent}self._is_registered(self._bots[bot_id])\n")
+    lines.insert(first.lineno - 1, f"{indent}self._require_registered(bot)\n")
     mutated = "".join(lines)
     assert entry_calls(mutated, LIFECYCLE_ENTRIES)["start_bot"] == [
-        "self._is_registered(self._bots[bot_id])"
+        "self._require_registered(bot)"
     ]
     assert calls_of({_MANAGER: mutated}, _REGISTRATION) != _expected_registration()
 
@@ -844,8 +951,8 @@ def test_control_registration_check_in_an_entry_is_caught() -> None:
 def test_control_removed_registration_check_is_caught() -> None:
     source = _replace_once(
         _read(_MANAGER),
-        "        return bot is not None and not self._is_registered(bot)\n",
-        "        return bot is not None\n",
+        "                self._require_registered(bot)\n",
+        "                pass\n",
     )
     assert calls_of({_MANAGER: source}, _REGISTRATION) != _expected_registration()
 
@@ -859,6 +966,45 @@ def test_control_registration_check_in_a_revoke_is_caught() -> None:
         '        old_meta = getattr(bot._strategy_cls, "meta", None)\n',
     )
     assert calls_of({_MANAGER: source}, _REGISTRATION) != _expected_registration()
+
+
+@pytest.mark.parametrize(
+    ("line", "text"),
+    [
+        ("if self.is_bot_deleting(bot_id):", "self.is_bot_deleting"),
+        ("if self._get_bot(bot_id).deleting:", "self._get_bot(bot_id).deleting"),
+    ],
+)
+def test_control_another_deleting_question_is_caught(line: str, text: str) -> None:
+    head = "    async def _settle_account(\n"
+    source = _replace_once(
+        _read(_MANAGER),
+        head,
+        "    async def _probe(self, bot_id: str) -> None:\n"
+        "        await asyncio.sleep(0)\n"
+        f"        {line}\n"
+        "            return\n\n" + head,
+    )
+    found = attributes_of({_MANAGER: source}, _ASKS)
+    assert (_MANAGER, "BotManager._probe", text) in found
+    assert len(found) == len(attributes_of({_MANAGER: _read(_MANAGER)}, _ASKS)) + 1
+
+
+@pytest.mark.parametrize(
+    ("line", "text"),
+    [
+        ("del self._bots[bot_id]", "self._bots[bot_id]"),
+        ("manager._bots.pop(bot_id, None)", "manager._bots.pop"),
+        ("self._bots = {}", "self._bots"),
+        ("self._bots[bot_id] = bot", "self._bots[bot_id]"),
+        ("bot = self._bots[bot_id]", None),
+        ("bot = self._bots.get(bot_id)", None),
+    ],
+)
+def test_control_another_list_write_is_caught(line: str, text: str | None) -> None:
+    source = f"def _probe(self, manager, bot_id, bot):\n    {line}\n"
+    wanted = [] if text is None else [(_MANAGER, "_probe", text)]
+    assert list_writes({_MANAGER: source}) == wanted
 
 
 def test_control_hand_same_bot_check_is_caught() -> None:

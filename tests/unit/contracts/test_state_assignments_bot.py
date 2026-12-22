@@ -34,6 +34,9 @@ FROM bots`` 는 0이다. 삭제된 행을 고치지 않는 조건은 ``_save_bot
 발급과 재발급 하나씩, 남은 하나는 보고서의 생성기다). 키의 폐기는 등록을 확인하지
 않으므로, 키를 만드는 다른 길이 더해지면 삭제된 봇에 키가 남는 길이 다시 열린다.
 
+파일마다의 트리와 문자열 상수는 소스의 글자로 캐시한다 — 대조군이 바꿔 넣은 소스는
+글자가 달라 다시 읽는다. 캐시한 것은 읽기만 하고, 이 파일의 테스트가 끝나면 비운다.
+
 뒤쪽 대조군은 목록마다 실제 소스에 자리를 하나 더하거나 빼서 판정이 달라지는지
 본다.
 
@@ -55,6 +58,8 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -159,6 +164,19 @@ def _owners(tree: ast.Module) -> dict[int, str]:
     return owner
 
 
+@cache
+def _parsed(source: str) -> tuple[ast.Module, dict[int, str]]:
+    tree = ast.parse(source)
+    return tree, _owners(tree)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _drop_the_cache() -> Iterator[None]:
+    yield
+    _parsed.cache_clear()
+    _constants.cache_clear()
+
+
 def _leaf(owner: str) -> str:
     return owner.rsplit(".", 1)[-1]
 
@@ -190,8 +208,7 @@ def _targets(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[ast.expr]
 def status_assignments(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
     for path in (_BOT, _MANAGER, _EXECUTOR):
-        tree = ast.parse(sources[path])
-        owner = _owners(tree)
+        tree, owner = _parsed(sources[path])
         for node in _assignments(tree):
             if any(
                 isinstance(t, ast.Attribute) and t.attr == "status"
@@ -218,7 +235,7 @@ def bot_status_values_elsewhere(sources: dict[str, str]) -> list[tuple[str, str]
     for path, source in sources.items():
         if path in (_BOT, _MANAGER, _EXECUTOR):
             continue
-        tree = ast.parse(source)
+        tree, _ = _parsed(source)
         for node in _assignments(tree):
             if any(isinstance(t, ast.Attribute) for t in _targets(node)) and (
                 _is_bot_status_value(node.value)
@@ -243,8 +260,7 @@ def _bot_module_sources(sources: dict[str, str]) -> dict[str, str]:
 def transition_calls(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
     for path, source in _bot_module_sources(sources).items():
-        tree = ast.parse(source)
-        owner = _owners(tree)
+        tree, owner = _parsed(source)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and _callee_name(node) in _TRANSITION_FUNCS:
                 second = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
@@ -257,8 +273,7 @@ def transition_function_definitions(
 ) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
     for path, source in _bot_module_sources(sources).items():
-        tree = ast.parse(source)
-        owner = _owners(tree)
+        tree, owner = _parsed(source)
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
@@ -284,15 +299,23 @@ def _set_terms(sql: str) -> dict[str, str]:
     return terms
 
 
+@cache
+def _constants(source: str) -> tuple[tuple[str, str], ...]:
+    """문자열 상수마다 (둘러싼 함수, 정규화한 글)."""
+    tree, owner = _parsed(source)
+    return tuple(
+        (owner[id(node)], _normalized(node.value))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    )
+
+
 def _sql_constants(sources: dict[str, str]) -> list[tuple[str, str, str]]:
-    found: list[tuple[str, str, str]] = []
-    for path, source in sources.items():
-        tree = ast.parse(source)
-        owner = _owners(tree)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                found.append((path, owner[id(node)], _normalized(node.value)))
-    return found
+    return [
+        (path, owner, text)
+        for path, source in sources.items()
+        for owner, text in _constants(source)
+    ]
 
 
 def _status_update_sql(sources: dict[str, str]) -> list[tuple[str, str, str]]:
@@ -332,8 +355,7 @@ def key_issues(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     """이름이 ``generate`` 나 ``rotate`` 인 속성의 자리(부르든 넘기든)."""
     found: list[tuple[str, str, str]] = []
     for path, source in sources.items():
-        tree = ast.parse(source)
-        owner = _owners(tree)
+        tree, owner = _parsed(source)
         found.extend(
             (path, owner[id(node)], ast.unparse(node))
             for node in ast.walk(tree)
@@ -408,7 +430,7 @@ def test_keys_are_issued_only_by_the_creation_and_the_rotation():
 def _offline_bots_writes(sources: dict[str, str]) -> list[str]:
     """꺼졌을 때의 삭제 함수 안의 ``bots`` 를 쓰는 SQL(``UPDATE``·``INSERT``·
     ``REPLACE``·``DELETE``)."""
-    tree = ast.parse(sources[_OFFLINE])
+    tree, _ = _parsed(sources[_OFFLINE])
     (func,) = [
         node
         for node in ast.walk(tree)

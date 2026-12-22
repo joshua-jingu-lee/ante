@@ -1005,6 +1005,43 @@ async def test_m10d_an_accepted_delete_of_a_bot_whose_config_cannot_be_read(
     assert after.factory.created == [BOT]
 
 
+@pytest.mark.parametrize("broken", [False, True], ids=["config", "broken_config"])
+async def test_m10e_a_delete_continued_at_boot_answers_deleting_from_the_start(
+    boots: Boots, broken: bool
+) -> None:
+    """기동이 잇는 삭제의 봇은 복원된 때부터 삭제가 끝난 뒤까지 「삭제로 감」이다."""
+    server = await _running(boots)
+    await server.seed("ord-1")
+    await server.close()
+    await _remove_offline(boots)
+    if broken:
+        await boots.db.execute("UPDATE bots SET config_json = 'not json'")
+    gate = asyncio.Event()
+    seen: list[bool] = []
+
+    def held(target: Server) -> None:
+        target.cancel_gate = gate
+        register = target.manager._register_new_bot
+
+        def watched(*args: Any) -> Any:
+            bot = register(*args)
+            seen.append(target.manager.is_bot_deleting(BOT))
+            return bot
+
+        target.manager._register_new_bot = watched  # type: ignore[method-assign]
+
+    after = await boots.boot(before_boot=held)
+    assert seen == [True]
+    await until(lambda: after.cancel_seen == ["ord-1"])
+    bot = after.manager.get_bot(BOT)
+    assert bot is not None and bot.deleting
+    assert after.manager.is_bot_deleting(BOT)
+    gate.set()
+    await until(lambda: BOT not in after.manager._supervisors)
+    assert after.manager.get_bot(BOT) is None
+    assert bot.deleting
+
+
 async def test_m10b_after_the_acceptance_a_delete_is_the_same_and_start_stop_refuse(
     boots: Boots,
 ) -> None:

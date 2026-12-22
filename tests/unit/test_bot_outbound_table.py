@@ -831,16 +831,14 @@ async def test_a_follow_up_with_a_pending_stop_during_a_delete_logs_the_stop(
 
 
 async def test_deleting_answers_for_the_bot_object_not_the_name(rig: Rig) -> None:
-    """「삭제로 가는가」는 봇 객체로 답한다: 목록의 그 이름이 다른 객체면 참."""
+    """「삭제로 가는가」는 봇 객체로 답한다: 그 이름이 목록에도 등록에도 없어도 참."""
     bot = await rig.create(Probe)
-    deleting = bot._deleting
-    assert deleting is not None and deleting() is False
-    rig.manager._bots[BOT] = object()  # type: ignore[assignment]
-    try:
-        assert deleting() is True
-    finally:
-        rig.manager._bots[BOT] = bot
-    assert deleting() is False
+    assert bot.deleting is False
+    await asyncio.wait_for(rig.manager.delete_bot(BOT), 5.0)
+    await until(lambda: BOT not in rig.manager._supervisors, 10.0)
+    assert rig.manager.get_bot(BOT) is None
+    assert bot.deleting is True
+    assert bot._phase(bot._run) is Phase.DELETING
 
 
 ANSWERS = {
