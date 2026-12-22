@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-17
+> 마지막 갱신: 2026-12-20
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -899,9 +899,8 @@ ante bot create --name <NAME> --strategy <STRATEGY> [OPTIONS]
 
 봇 삭제.
 
-서버가 실행 중이면 기존 IPC 경로를 사용하고, 서버가 정지되어 있으면
-cold-path service가 persisted DB/signal key/snapshot/treasury state를 정리한다.
-서버 실행 중에는 서버의 답을 6분까지 기다린다.
+서버가 실행 중이면 IPC로 삭제하고 서버의 답을 6분까지 기다린다. 서버가 정지되어
+있으면 삭제의 의도만 DB에 적고 「삭제 접수 — 다음 기동에서 정리」로 답한다.
 `--yes` 누락 시 prompt 없이 `CLI_CONFIRMATION_REQUIRED` 에러로 종료한다.
 
 - **필요 scope**: `bot:admin`

@@ -740,11 +740,11 @@ _BOT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         "  }\n"
         "}\n"
     ),
-    ("remove_cold_path", "text"): ("봇 삭제 완료(cold-path): bot-1\n"),
+    ("remove_cold_path", "text"): ("봇 삭제 접수 — 다음 기동에서 정리: bot-1\n"),
     ("remove_cold_path", "json"): (
         "{\n"
         '  "status": "ok",\n'
-        '  "message": "봇 삭제 완료(cold-path): bot-1",\n'
+        '  "message": "봇 삭제 접수 — 다음 기동에서 정리: bot-1",\n'
         '  "data": {\n'
         '    "removed": true,\n'
         '    "cold_path": true\n'

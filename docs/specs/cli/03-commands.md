@@ -268,8 +268,7 @@ ante bot signal-key <bot_id> [--rotate]  # 외부 시그널 키 조회·갱신
 `bot create/start/stop`과 `bot signal-key --rotate`는 서버 BotManager의 인메모리
 `_bots`, 실행 task, EventBus 구독, signal key 연결 상태를 바꾸므로 런타임 IPC 커맨드다.
 `bot remove`는 서버 실행 중에는 IPC로 BotManager에 위임하고, 서버 정지 중에는
-cold-path fallback으로 signal key, 전략 스냅샷, Treasury budget, `bots.status`만
-정리한다. 서버 실행 중 `bot list/info/positions/signal-key` 조회는 IPC로
+삭제의 의도만 DB에 적는다. 서버 실행 중 `bot list/info/positions/signal-key` 조회는 IPC로
 서버의 live 상태를 우선 조회한다. 서버가 정지된 상태에서는 DB의 persisted snapshot만
 읽을 수 있으며, `bot remove` 외 직접 DB 수정으로 봇 상태를 바꾸는 경로는 허용하지 않는다.
 
@@ -307,7 +306,8 @@ stable error code `BOT_STATE_CONFLICT`로 매핑한다(서버 종료 중에 닿�
 IPC error envelope에서 받은 `code`/`message`를 그대로 보존한다.
 
 `bot remove`의 JSON에는 `cleanup`(뜻은 [ipc.md](../ipc/ipc.md)의 Bot 절)이 더해진다. 서버 정지 중의
-삭제는 주문을 정리하지 않으며 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있다.
+삭제는 「봇 삭제 접수 — 다음 기동에서 정리: <bot_id>」로 답하며 `cleanup`의
+`cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. `bot list`의 봇 항목에는 `stop_reason`이 있다.
 서버 정지 중의 `bot list`·`bot info`는 `status`와 `stop_reason`을 저장된 바라는 상태에서 채운다(값은
 [bot/03-design-decisions.md](../bot/03-design-decisions.md)의 「부팅 복원」이 세우는 봇의 것). 삭제가 적힌 봇은 목록에 남고, 돈 적이 없으면
 `created`, 있으면 `stopped`이며 `stop_reason`은 `null`이다(서버 실행 중의 삭제 중인 봇도 같고, 재시작 대기에서 온 삭제만

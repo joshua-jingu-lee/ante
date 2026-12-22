@@ -117,7 +117,7 @@ CREATED → RUNNING → STOPPING → STOPPED → DELETED
 
 **부팅 복원 (#2813)**: 서버 부팅 때 `restore_bots`가 `deleted`가 아닌 봇 행을 메모리에 읽어 들인다.
 - 복원된 봇의 상태는 DB의 `status`와 관계없이 행마다 저장된 바라는 상태로 정한다(서버가 정지된 동안의 `running`·`stopping`은 stale이다). 저장이 없거나 돈 적이 없으면 `created`다. 실행이 저장된 봇은 `stopped`와 `server_restart`다. 정지가 저장된 봇은 `stopped`와 저장된 사유다.
-- 전략은 `create_bot`과 같은 순서로 준비한다(레지스트리 조회 → 등록된 파일에서 로드 → 계좌 exchange 검증 → 스냅샷 생성 → 스냅샷에서 로드). 삭제가 적힌 행은 준비하지 않는다. 삭제된 계좌의 행은 건너뛰고, 정지된 계좌의 행은 복원한다.
+- 전략은 `create_bot`과 같은 순서로 준비한다(레지스트리 조회 → 등록된 파일에서 로드 → 계좌 exchange 검증 → 스냅샷 생성 → 스냅샷에서 로드). 삭제가 적힌 행은 준비하지 않고, 설정을 읽지 못하면 기본값으로 세워 삭제를 이어 간다. 삭제된 계좌의 행은 건너뛰고, 정지된 계좌의 행은 복원한다.
 - 복원은 아래 「전략 배정 규칙」을 검사하지 않는다 — 채택되지 않았거나 폐기된 전략에 이미 묶인 봇도 복원된다.
 - 형식 규칙(#3270) 이전에 저장된 봇 ID도 그대로 복원한다. 다만 스냅샷 경로가 `strategies/.running/` 바로 아래가 아닌 ID(빈 값·`.`·`..`·경로 구분자 포함)는 스냅샷 생성이 실패하므로 아래처럼 그 행만 건너뛴다(03-07).
 - 한 행의 준비가 실패하면(전략 없음·로드 실패·계좌 없음·설정 손상 등) 그 행만 경고 로그를 남기고 건너뛴다. 건너뛴 행은 스냅샷·이벤트 구독·봇 목록에 흔적을 남기지 않는다(스냅샷 삭제가 실패하면 그 디렉터리는 남는다 — 03-07). 그 밖의 예외는 부팅을 멈춘다.
@@ -223,21 +223,16 @@ signal key를 바꾸면 `_bots`, 실행 task, EventBus 구독, 외부 signal cha
 어긋나므로 허용하지 않는다.
 
 `ante bot start/stop/status`의 CLI/IPC 계약은 서버 BotManager 동작과 정렬된다.
-CLI/IPC가 같은 BotManager 인스턴스를 통해 같은 검증·실행·이벤트·감사 경로를
-사용해야 모든 호출자가 같은 봇에 대해 같은 결과를 얻고 같은 audit trail을 남긴다.
 `start`의 계좌 프리셋 필수 인증정보 사전 검증, `BotError` → state conflict 매핑,
 `bot.start`/`bot.stop` audit action 이름, `{"bot": ...}` envelope는 모두 CLI/IPC
-계약에서 가져온다. cold-path fallback이나 직접 DB 수정으로 봇을 시작/중지하는
-경로는 허용하지 않는다.
+계약에서 가져온다.
 
 `bot remove`는 예외적으로 서버 실행 중에는 런타임 IPC, 서버 정지 상태에서는
-cold-path cleanup을 허용한다. cold-path 삭제는 BotManager를 만들지 않고 DB에
-남은 persisted state만 정리하며, 의미는 서버 실행 중의 삭제와
-같다. 즉 broker live 연결이 필요한 포지션 청산은 하지 않고, `signal_keys` 폐기,
-`strategies/.running/{bot_id}` 스냅샷 삭제, Treasury budget 환수, `bots.status =
-'deleted'` 갱신만 수행한다. DB에 `running`/`stopping` 상태가 남아 있어도 서버가
-정지된 상태에서는 실행 task와 EventBus observer가 이미 부재하므로 stale status로
-보고 정리한다. 다음 서버 부팅 시 BotManager는 `deleted` 봇을 로드하지 않는다.
+바라는 상태의 표에 삭제의 의도만 적는 접수를 허용한다. 다음 기동이 서버 실행 중의 삭제의 단계를 모두
+밟는다(위 「부팅 복원」) — 그때까지 시그널 키와 예산이 남는다. 이미 삭제가 접수된 봇의
+삭제는 같은 접수로 답하고, 없는 봇과 삭제가 끝난 봇은 `BOT_NOT_FOUND`다. 알려진 한계: 서버가
+떠 있는가는 쓰기 전에 한 번만 본다 — 그 사이에 뜬 서버가 바라는 상태를 다시 저장하면
+접수가 덮여 봇은 정지된 채 남는다(스스로 시작하지 않으며, 다시 삭제하면 된다).
 
 ### 외부 시그널 채널
 
@@ -323,7 +318,7 @@ Bot이 ExternalSignalEvent를 수신하면:
 | 봇 RUNNING 이탈(graceful stop·자율 ERROR·account-suspend·rule-engine stop·auto-restart·`stop_all`) | 실행이 끝나는 걸음(정지의 실행 끝냄, 실행의 실패)에서 감독자의 효과가 `close_bot(bot_id, "bot_stopped")` | `bot_stopped` |
 | 데몬 shutdown | shutdown sweep에서 봇 stop·DB close **이전에** `close_all("draining")`(channels-before-bots-before-db 불변) | `draining` |
 
-- teardown hook은 **BotManager 계층**(rotate 메서드·감독자의 효과)에만 둔다. pure-DB primitive(`SignalKeyManager.rotate/revoke`)에는 두지 않는다 — cold-path(서버 정지 상태)에서도 도달하는 경로이기 때문이다.
+- teardown hook은 **BotManager 계층**(rotate 메서드·감독자의 효과)에만 둔다. pure-DB primitive(`SignalKeyManager.rotate/revoke`)에는 두지 않는다.
 
 **rotate→teardown 정밀 보장**: rotate 커밋이 active signal 처리 중에 발생해도 in-flight `strategy.on_data` 체인을 mid-chain cancel하면 전략 상태가 손상된다. 따라서 보장을 다음과 같이 정밀화한다.
 

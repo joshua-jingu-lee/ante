@@ -11,20 +11,23 @@ import asyncio
 import json
 import logging
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
+import ante.cli.commands.bot as bot_cmd
 from ante.account.service import AccountService
 from ante.approval.handlers import build_executors, build_validators
 from ante.approval.models import ApprovalStatus
 from ante.approval.service import ApprovalService
 from ante.bot import BotConfig, BotManager
-from ante.bot.cold_path import cold_path_remove_bot
 from ante.bot.exceptions import InvalidBotIdError
 from ante.bot.signal_key import SignalKeyManager
 from ante.cli.main import cli
@@ -38,7 +41,6 @@ from ante.ipc.server import IPCServer, IPCServerState
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.registry import StrategyRegistry
 from ante.strategy.snapshot import StrategySnapshot
-from ante.treasury.treasury import Treasury
 from tests.unit.ipc.test_bot_signal_commands import _set_member
 from tests.unit.test_bot_restore import (
     _account,
@@ -451,23 +453,29 @@ class TestDeleteDoesNotEscape:
         assert other.is_file()
 
     @pytest.mark.parametrize("bot_id", ["", "../../victim", "../../../c"])
-    async def test_cold_path(self, db, tmp_path, layout, bot_id, caplog):
+    async def test_cold_path(self, db, tmp_path, layout, bot_id):
+        """꺼졌을 때의 삭제는 삭제의 의도만 적는다 — 파일에 닿지 않는다(스냅샷의 정리는
+        다음 기동의 삭제가 한다 — 그 길의 칸은 ``test_hot_path``)."""
         other = await self._seed(db, tmp_path, layout, bot_id)
-        treasury = Treasury(db=db, eventbus=EventBus(), account_id="acc-test")
-        await treasury.initialize()
-        await treasury.set_account_balance(1_000_000)
-        await treasury.allocate(bot_id, 250_000)
 
-        with caplog.at_level(logging.WARNING, logger="ante.strategy.snapshot"):
-            result = await cold_path_remove_bot(db, bot_id, strategies_dir=layout)
+        @asynccontextmanager
+        async def open_db(ctx: object) -> AsyncIterator[Database]:
+            yield db
+
+        with patch.object(bot_cmd, "open_cli_db", open_db):
+            result = await bot_cmd._run_bot_remove_cold_path(
+                bot_id, ctx=click.Context(cli)
+            )
 
         assert result["removed"] is True
-        assert result["signal_key_revoked"] is True
-        assert result["budget_released"] == 250_000
+        assert result["signal_key_revoked"] is False
         row = await db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (bot_id,))
-        assert row == {"status": "deleted"}
+        assert row == {"status": "stopped"}
+        saved = await db.fetch_one(
+            "SELECT desired FROM bot_desired WHERE bot_id = ?", (bot_id,)
+        )
+        assert saved == {"desired": "delete"}
         self._assert_nothing_escaped(tmp_path, other)
-        assert any(repr(bot_id) in r.getMessage() for r in caplog.records)
 
     @pytest.mark.parametrize("bot_id", ["", "../../victim"])
     async def test_hot_path(self, db, tmp_path, layout, bot_id):

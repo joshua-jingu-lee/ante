@@ -364,7 +364,8 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 칸 | 전 | 뒤 |
 |----|----|----|
 | `bot stop`의 JSON | `data.bot` | `data.bot`에 더해 `data.cleanup`(`cancelled`, `failed`, `lookup_failed`, `incomplete`, `steps_failed`) |
-| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 주문을 정리하지 않으므로 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0, `lookup_failed`는 `false` |
+| `bot remove`의 JSON | `data.removed`, `data.bot_id` | 더해 `data.cleanup`. 서버가 멈춘 동안의 삭제는 접수만 하므로(아래 칸) `cancelled`·`failed`·`incomplete`·`steps_failed`는 0, `lookup_failed`는 `false` |
+| 서버가 멈춘 동안의 `bot remove` | 시그널 키 폐기, 스냅샷 삭제, 예산 환수, 삭제 표시를 바로 하고(주문은 정리하지 않음) 「봇 삭제 완료(cold-path): <bot_id>」 | 삭제의 의도만 적고 「봇 삭제 접수 — 다음 기동에서 정리: <bot_id>」. `data.signal_key_revoked`는 `false`, `data.budget_released`는 0. 다음 기동이 열린 주문의 취소와 예산 환수까지 삭제의 단계를 모두 밟는다. 그때까지 그 봇은 목록에 남고 그 계좌의 `account delete`는 거부된다 |
 | 실행 중인 봇의 `bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | 성공(실행은 그대로 하나) |
 | 정지 중인 봇의 `bot stop`·`bot start` | `BOT_STATE_CONFLICT`(종료 코드 1) | `bot stop`은 같은 정지의 답을 받아 성공. `bot start`는 그 정지가 끝난 뒤 시작하고 성공(그 사이에 다시 정지하면 `BOT_STATE_CONFLICT`) |
 | 텔레그램 `/stop`과 다른 요청이 겹친 정지의 「봇 중지」 알림 | 먼저 온 정지의 것 | 더 나가거나 빠질 수 있다 — 예: 텔레그램 `/stop`의 정지 중에 시작·재개나 삭제가 오면 나가고, 명령의 정지 뒤 시작을 기다리는 중에 텔레그램 `/stop`이 오면 빠진다(서버 종료 중에는 전달되지 않을 수 있다) |
@@ -391,7 +392,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 정지의 `on_stop` 예외 | 정지는 끝나고 명령은 실패 | 정지는 성공, 예외는 서버 로그 |
 | 전략의 생성자나 `on_start`가 실패하는 `bot start`, 결재의 재개·배정 | `EXECUTION_ERROR`(종료 코드 1), 결재는 실행 실패 | 성공(종료 코드 0, 결재는 승인 완료), 그 실패는 봇의 실행의 실패(「봇 에러」 알림과 자동 재시작 정책) |
 
-- 봇의 바라는 상태와 `stop_reason`은 DB의 새 표에 저장되어 서버가 다시 떠도 남습니다(위 칸). 자동 재시작 대기(에러)인 봇과 삭제가 멈춘 봇은 `null`입니다. 앞 버전으로 내리기 전에 끝나지 않은 봇 삭제를 끝내세요 — 앞 버전은 그 표를 읽지 않아, 내리면 다시 뜬 뒤 모든 봇이 생성됨으로 보이고 끝나지 않은 삭제가 되살아납니다.
+- 봇의 바라는 상태와 `stop_reason`은 DB의 새 표에 저장되어 서버가 다시 떠도 남습니다(위 칸). 자동 재시작 대기(에러)인 봇과 삭제가 멈춘 봇은 `null`입니다. 앞 버전으로 내리기 전에 서버를 한 번 띄워 끝나지 않은 봇 삭제(서버가 멈춘 동안 접수된 삭제 포함)를 끝내세요 — 앞 버전은 그 표를 읽지 않아, 내리면 다시 뜬 뒤 모든 봇이 생성됨으로 보이고 끝나지 않은 삭제가 되살아납니다.
 - 계좌 정지(`account suspend`, `system halt`)는 봇의 정지를 기다리지 않고 돌아옵니다. 그 직후의 `bot list`에는 정지 중(`stopping`)인 봇이 보일 수 있습니다.
 - 설정 수정과 전략 교체에는 30초 기한이 있습니다. 넘기면 「편집이 기한 30초를 넘김 — 반영 여부 확인 필요」로 `BOT_STATE_CONFLICT`입니다.
 
