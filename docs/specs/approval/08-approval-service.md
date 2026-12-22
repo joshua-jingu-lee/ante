@@ -101,7 +101,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 | `strategy_retire` | 전략이 REGISTERED 또는 ADOPTED 상태 | 거부 — 이미 ARCHIVED 상태 |
 | `budget_change` | `params.bot_id`·`params.amount`의 형식(1단계와 같다), 봇이 존재하고 그 계좌의 봇, Treasury 미할당 잔액 ≥ 증액분 | 거부 — 형식 오류, 봇 미존재(`BOT_NOT_FOUND`), 계좌 불일치(`VALIDATION_ERROR`) 또는 자금 부족 |
 | `bot_create` | `params.config`가 `BotConfig`로 변환 가능, 전략이 adopted 상태, 동일 봇 미존재 | 거부 — payload 오류, 전략 미채택 또는 봇 중복 |
-| `bot_delete` | 봇이 stopped 상태, 보유 포지션 없음 | 거부 — 봇 중지 및 포지션 청산 필요 |
+| `bot_delete` | 봇이 존재(상태와 보유 포지션은 보지 않는다) | 거부 — 봇 미존재(`BOT_NOT_FOUND`), 삭제가 멈춤(`BOT_STATE_CONFLICT`) |
 | `bot_change_strategy` | 봇이 쉼(생성됨·중지됨)이고 삭제 중이 아님, 전략이 adopted 상태 | 거부 — 실행 중·정지 중·재시작 대기(에러)·삭제 중이면 `BOT_STATE_CONFLICT`, 또는 전략 미채택 |
 | `bot_resume` | 봇이 존재 — 생성됨·중지됨·에러(재시작 대기)는 시작하고, 실행 중은 그대로 성공, 정지 중은 그 정지 뒤 시작 | 거부 — 봇 미존재. 그 밖의 거부는 표 아래 문단 |
 | `bot_assign_strategy` | 봇이 존재하고 실행 중이거나 쉼(생성됨·중지됨), 삭제 중이 아님, 전략이 adopted 상태 | 거부 — 정지 중·재시작 대기(에러)·삭제 중이면 `BOT_STATE_CONFLICT`, 봇 미존재, 전략 미채택, 실행 중이던 봇의 다시 시작 앞에서 계좌가 정지(봇은 새 전략으로 멈춘 채) |
