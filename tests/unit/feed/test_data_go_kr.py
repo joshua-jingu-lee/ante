@@ -2782,6 +2782,15 @@ _ERROR_ROWS: list[tuple[str, Reply, type[Exception], int, int, str]] = [
     ("401-html", Reply(401, _HTML, "text/html"), _D, 1, 0, "재시도 불가"),
     ("500-html", Reply(500, _HTML, "text/html"), _D, 3, 3, "최종 실패"),
     ("403-partial", Reply(403, "Unauthorized key", _TEXT), _D, 1, 0, "재시도 불가"),
+    # 합성: 실제로 오는 꼴이 아니다. 두 형식이 함께 들면 게이트웨이 형식이 판정한다.
+    (
+        "200-both-formats-synthetic",
+        Reply(200, {**legacy("00"), **GATEWAY_NOT_REGISTERED}),
+        _C,
+        1,
+        0,
+        "SERVICE_KEY",
+    ),
 ]
 
 
@@ -2845,6 +2854,13 @@ _KEY_ROWS: list[tuple[str, Reply, bool | None, str | None]] = [
     ("200-legacy22", Reply(200, legacy("22")), True, None),
     ("200-legacy99", Reply(200, legacy("99")), True, None),
     ("200-legacy20", Reply(200, legacy("20")), True, None),
+    # 합성: 실제로 오는 꼴이 아니다. 두 형식이 함께 들면 게이트웨이 형식이 판정한다.
+    (
+        "200-both-formats-synthetic",
+        Reply(200, {**legacy("00"), **GATEWAY_NOT_REGISTERED}),
+        False,
+        _NOT_REGISTERED_DETAIL,
+    ),
 ]
 
 
@@ -2898,4 +2914,35 @@ class TestValidateCredentialsThroughDecoding:
         assert detail.startswith(
             f"검증 불가 (네트워크): ClientResponseError: {reply.status}, "
         )
+        assert len(dg_stub.requests) == 1
+
+
+class TestErrorBodyReadFailure:
+    """#3710: 오류 상태의 본문 읽기가 실패하면 분류할 본문이 없는 것으로 본다."""
+
+    @pytest.mark.parametrize(
+        ("status", "calls", "waits", "word"),
+        [(403, 1, 0, "재시도 불가 HTTP 에러 (status=403)"), (500, 3, 3, "최종 실패")],
+        ids=["403", "500"],
+    )
+    async def test_fetch_follows_http_policy(
+        self, dg_stub: DataGoKrStub, status: int, calls: int, waits: int, word: str
+    ) -> None:
+        dg_stub.script(Reply(status, truncated=True))
+        source = _stub_source(dg_stub)
+        with patch.object(source, "_backoff_delay", return_value=0.0) as backoff:
+            with pytest.raises(DataGoKrError) as info:
+                await source.fetch_by_date("2026-12-17")
+        assert type(info.value) is DataGoKrError
+        assert word in str(info.value)
+        assert len(dg_stub.requests) == calls
+        assert backoff.call_count == waits
+
+    async def test_key_check_stays_network(self, dg_stub: DataGoKrStub) -> None:
+        dg_stub.script(Reply(403, truncated=True))
+        valid, detail = await _stub_source(dg_stub).validate_credentials()
+        assert valid is None
+        assert detail is not None
+        assert detail.startswith("검증 불가 (네트워크): ")
+        assert "FAKE" not in detail
         assert len(dg_stub.requests) == 1

@@ -74,11 +74,15 @@ def page(items: list[dict], total: int, page_no: int = 1) -> dict:
 
 @dataclass(frozen=True)
 class Reply:
-    """서버가 돌려줄 응답 하나. ``body`` 가 None이면 본문이 없다."""
+    """서버가 돌려줄 응답 하나. ``body`` 가 None이면 본문이 없다.
+
+    ``truncated`` 면 본문을 다 보내기 전에 연결을 끊는다(본문 읽기가 실패한다).
+    """
 
     status: int = 200
     body: Any = None
     content_type: str = "application/json"
+    truncated: bool = False
 
     def render(self) -> web.Response:
         if self.body is None:
@@ -90,6 +94,18 @@ class Reply:
         return web.Response(
             status=self.status, text=text, content_type=self.content_type
         )
+
+
+async def _truncated(request: web.Request, status: int) -> web.StreamResponse:
+    """길이를 200바이트로 알리고 몇 바이트만 보낸 뒤 연결을 끊는다."""
+    resp = web.StreamResponse(status=status)
+    resp.content_type = "application/json"
+    resp.content_length = 200
+    await resp.prepare(request)
+    await resp.write(b'{"OpenAPI_Servi')
+    assert request.transport is not None
+    request.transport.close()
+    return resp
 
 
 class DataGoKrStub:
@@ -117,7 +133,7 @@ class DataGoKrStub:
     def paths(self) -> list[str]:
         return [p for p, _ in self.requests]
 
-    async def _handle(self, request: web.Request) -> web.Response:
+    async def _handle(self, request: web.Request) -> web.StreamResponse:
         with self._lock:
             self.requests.append((request.path, dict(request.query)))
             if not self._replies:
@@ -126,6 +142,8 @@ class DataGoKrStub:
                 reply = self._replies.pop(0)
             else:
                 reply = self._replies[0]
+        if reply.truncated:
+            return await _truncated(request, reply.status)
         return reply.render()
 
     def _run(self) -> None:

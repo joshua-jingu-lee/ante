@@ -50,6 +50,12 @@ _BODIES: list[tuple[str, tuple[Any, str], ResponseKind, ResponseKind | None]] = 
     ("legacy-30", _json(legacy("30")), K.AUTH, K.AUTH),
     ("legacy-31", _json(legacy("31")), K.AUTH, K.AUTH),
     (
+        "both-formats-synthetic",
+        _json({**legacy("00"), **gateway("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")}),
+        K.AUTH,
+        K.AUTH,
+    ),
+    (
         "gw-wrapper-not-object",
         _json({"OpenAPI_ServiceResponse": "x", **legacy("30")}),
         K.AUTH,
@@ -203,8 +209,8 @@ def test_matrix(
 
 
 def test_matrix_size() -> None:
-    assert len(_BODIES) == 46
-    assert len(_CASES) == 460
+    assert len(_BODIES) == 47
+    assert len(_CASES) == 470
     assert len({b for b, *_ in _BODIES}) == len(_BODIES)
 
 
