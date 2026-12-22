@@ -1007,8 +1007,9 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
 
     첫 취소의 구독자 안에서 정지, 계좌 정지, 삭제, 종료 가운데 하나가 들어온다.
     감독자의 실행의 취소는 붙잡아 둔다 — 붙잡지 않으면 그 취소가 묶음을 자르는
-    자리가 차례에 따라 달라진다. 그래서 뒤의 정정과 취소는 막힘, 닫힘, 삭제로 감
-    가운데 어느 때에 판정되어도, 취소는 나가고 정정은 나가지 않아야 한다.
+    자리가 차례에 따라 달라진다. 구독자는 막는 수가 오르자마자 돌아오므로 뒤의
+    정정과 취소는 막힘에서 판정된다(감독자가 의도를 처리하기 전). 막는 수가 내려간
+    뒤의 때(닫힘, 삭제로 감)는 아래 칸이 본다.
     """
     held: list[BotRun] = []
     monkeypatch.setattr(BotRun, "request_cancel", lambda run: held.append(run))
@@ -1033,6 +1034,55 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
         await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), 10.0)
         await until(lambda: bot._run.task is not None and bot._run.task.done(), 10.0)
         assert fired == [True]
+        assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
+        assert _batch(rig, OrderModifyEvent) == []
+        await drive.finish()
+    finally:
+        for run in held:
+            if run.task is not None and not run.task.done():
+                run.task.cancel()
+
+
+@pytest.mark.parametrize(
+    ("how", "phase"),
+    [
+        ("command", Phase.CLOSED),
+        ("suspension", Phase.CLOSED),
+        ("deleting", Phase.DELETING),
+    ],
+)
+async def test_a_run_still_alive_after_the_intent_is_handled_sends_the_drawn_cancel(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, how: str, phase: Phase
+) -> None:
+    """감독자가 의도를 처리한 뒤에도 아직 도는 실행이 꺼낸 취소는 나가고 정정은 버린다.
+
+    실행의 취소를 붙잡아 두어, 실행의 취소를 삼킨 전략처럼 의도가 처리된 뒤에도
+    묶음이 이어진다. 첫 취소의 구독자는 막는 수가 내려가 봇의 때가 닫힘(정지와
+    계좌 정지) 또는 삭제로 감(삭제)이 될 때까지 기다린다 — 뒤의 정정과 취소는 그
+    때에 판정된다. 표의 꺼낸 취소의 그 칸을 버림으로 바꾸면 이 칸이 빨강이다.
+    """
+    held: list[BotRun] = []
+    monkeypatch.setattr(BotRun, "request_cancel", lambda run: held.append(run))
+    drive = Drive(rig, monkeypatch)
+    seen: list[Phase] = []
+
+    async def enter(event: OrderCancelEvent) -> None:
+        if event.order_id != "c-1" or seen:
+            return
+        await drive.close_by(how)
+        supervisor = rig.sup()
+        await until(
+            lambda: not supervisor.blocking and bot._phase(bot._run) is phase, 10.0
+        )
+        seen.append(bot._phase(bot._run))
+
+    rig.bus.subscribe(OrderCancelEvent, enter)
+    try:
+        bot = await rig.create(Batch)
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5.0)
+        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), 10.0)
+        await until(lambda: bot._run.task is not None and bot._run.task.done(), 10.0)
+        assert seen == [phase]
         assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
         assert _batch(rig, OrderModifyEvent) == []
         await drive.finish()

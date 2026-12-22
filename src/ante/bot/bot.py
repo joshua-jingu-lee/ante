@@ -665,7 +665,7 @@ class Bot:
                     "on_step",
                     len(dropped),
                     self.bot_id,
-                    ", ".join(dropped),
+                    ", ".join(map(str, dropped)),
                 )
 
     def get_info(self) -> dict[str, Any]:
