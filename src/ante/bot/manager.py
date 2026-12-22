@@ -827,7 +827,7 @@ class BotManager:
     def is_bot_deleting(self, bot_id: str) -> bool:
         """목록에 있는 봇이 삭제 중이거나 삭제가 멈춘 상태인지 돌려준다."""
         bot = self._bots.get(bot_id)
-        return bot is not None and not self._is_registered(bot)
+        return bot is not None and bot.deleting
 
     def _get_bot(self, bot_id: str) -> Bot:
         """봇 조회. 없으면 예외."""
@@ -836,16 +836,9 @@ class BotManager:
             raise BotNotFoundError(bot_id)
         return bot
 
-    def _is_registered(self, bot: Bot) -> bool:
-        """삭제 중이 아니고 목록에 그대로 있는 봇인지 돌려준다."""
-        supervisor = self._supervisors.get(bot.bot_id)
-        if supervisor is not None and is_deleting(supervisor.state):
-            return False
-        return self._bots.get(bot.bot_id) is bot
-
     def _require_registered(self, bot: Bot) -> None:
-        """삭제 중이거나 목록에서 빠진 봇이면 ``BotNotFoundError``를 올린다."""
-        if not self._is_registered(bot):
+        """삭제 중이거나 삭제된 봇이면 ``BotNotFoundError``를 올린다."""
+        if bot.deleting:
             raise BotNotFoundError(bot.bot_id)
 
     async def _prepare_strategy(
@@ -1360,7 +1353,7 @@ class BotManager:
             signal_lock=self._get_signal_lock(bot_id),
             blocked=lambda: self._blocking(bot_id),
             stop_reason=lambda: self._stop_reason_of(bot_id),
-            deleting=lambda: not self._is_registered(bot),
+            deleting=lambda: is_deleting(supervisor.state),
             status=shown(row)[0],
         )
         self._register_bot_events(bot)

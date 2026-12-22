@@ -1034,13 +1034,12 @@ async def test_m10e_a_delete_continued_at_boot_answers_deleting_from_the_start(
     assert seen == [True]
     await until(lambda: after.cancel_seen == ["ord-1"])
     bot = after.manager.get_bot(BOT)
-    assert bot is not None and bot._deleting is not None
-    assert bot._deleting()
+    assert bot is not None and bot.deleting
     assert after.manager.is_bot_deleting(BOT)
     gate.set()
     await until(lambda: BOT not in after.manager._supervisors)
     assert after.manager.get_bot(BOT) is None
-    assert bot._deleting()
+    assert bot.deleting
 
 
 async def test_m10b_after_the_acceptance_a_delete_is_the_same_and_start_stop_refuse(

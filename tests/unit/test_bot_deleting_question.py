@@ -46,11 +46,6 @@ from tests.unit.test_bot_manager_supervised import (
 ORDER = "ord-1"
 
 
-def asked(bot: Bot) -> bool:
-    """봇 자신의 답."""
-    return bot._deleting is not None and bot._deleting()
-
-
 class AskRig(Rig):
     """띄운 명령과 붙든 관문을 쥐고 정리에서 놓는 틀."""
 
@@ -274,7 +269,7 @@ _MARKS = {
 async def test_every_asker_gets_the_same_answer(rig: AskRig, cell: str) -> None:
     bot = await CELLS[cell](rig)
     going = cell not in ALIVE
-    assert asked(bot) is going
+    assert bot.deleting is going
     assert rig.manager.is_bot_deleting(BOT) is (cell in DELETING)
     assert (rig.manager.get_bot(BOT) is bot) is (cell not in GONE)
     blocked = rig.manager._blocking(BOT)
@@ -296,7 +291,7 @@ async def test_the_bot_leaves_the_list_already_deleting(
 
     def look() -> None:
         listed = rig.manager.get_bot(BOT) is bot
-        seen.append((listed, BOT in rig.manager._supervisors, asked(bot)))
+        seen.append((listed, BOT in rig.manager._supervisors, bot.deleting))
 
     def watched(gone: Bot) -> None:
         look()
@@ -311,6 +306,13 @@ async def test_the_bot_leaves_the_list_already_deleting(
 async def test_a_deleted_bot_does_not_answer_for_the_others(rig: AskRig) -> None:
     gone = await _deleted(rig)
     other = await rig.create(Idle, "bot-b")
-    assert asked(gone) and not asked(other)
+    assert gone.deleting and not other.deleting
     assert not rig.manager.is_bot_deleting("bot-b")
     assert not rig.manager.is_bot_deleting("missing")
+
+
+async def test_a_bot_without_a_supervisor_is_not_deleting(rig: AskRig) -> None:
+    """관리자 없이 만든 봇은 물을 감독자가 없어 거짓이다."""
+    made = await rig.create()
+    alone = Bot(config=made.config, strategy_cls=Idle, ctx=made._ctx, eventbus=rig.bus)
+    assert alone.deleting is False
