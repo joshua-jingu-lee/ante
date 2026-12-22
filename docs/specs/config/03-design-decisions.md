@@ -167,10 +167,10 @@ WebAPI -> DynamicConfigService.update(key, value)
 
 Ante 1.0은 동일 OS user/home server 기준으로 **단일 active runtime server만**
 공식 지원한다. `config_dir`은 데이터/설정 프로필 경계이지 동시 namespace가 아니며,
-서로 다른 `config_dir`로 두 runtime을 띄우는 구성은 보증 범위 밖이다.
+서로 다른 `config_dir`로 두 runtime을 띄우는 구성은 보증 범위 밖이며 1.x 후속 결정 사항이다.
 
 `ante system start`·`ante system stop`·`ante update`와 cold-path 가드("active Ante runtime guard")는
-서버의 실행 여부를 한 규칙으로 판정하며, 아래의 실행 잠금을 먼저, PID 파일을 나중에 읽는다.
+실행 여부를 한 규칙으로 판정하며, 아래의 실행 잠금을 먼저, PID 파일을 나중에 읽는다.
 
 1. 잠금 파일을 만들지 않고 열어 공유 잠금을 기다리지 않고 건다. 다른 프로세스의 배타 잠금에 막히면
    실행 중이다. 걸리면 바로 놓고, 걸리거나 파일이 없으면 「잠금 없음」이다.
@@ -188,15 +188,15 @@ PID 파일을 남긴 채 `SERVER_PID_UNREACHABLE`이다. 나머지는 그 PID에
 재사용된 PID는 실행 중으로 본다. 잠금이 보이지 않거나 잠금을 쥐지 않는 서버 앞에서 값이 CLI 자신의 PID이면
 소켓의 응답으로만 판정하며, IPC를 열기 전의 기동과 새 연결을 막은 뒤의 종료에서는 응답이 없다.
 
-legacy cwd-relative `db/ante.pid`는 판정에 읽지 않는다. 서버가 끝날 때의
+legacy `db/ante.pid`는 판정에 읽지 않는다. 서버가 끝날 때의
 정리는 canonical PID 파일의 값이 자기 PID일 때만 canonical을 지우고 legacy 파일이
-잔존하면 함께 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
+잔존하면 best-effort로 unlink한다. 값이 다르거나 읽을 수 없으면 둘 다 지우지 않는다.
 
 서버 프로세스는 설정 검증(`Config.validate()`)을 아래의 실행 잠금보다 먼저 하며, 검증이 실패하면 잠금 파일·시작 표식·
 PID 파일을 만들지 않고 소켓에 접속하지 않은 채 `ConfigError`(종료 코드 1)로 끝난다(다른 서버가 잠금을 쥐고 있어도 같다).
 서버 프로세스는 시작 표식·PID 파일을 쓰고 DB를 열기 전에, PID 파일 이름에 `.lock`을 붙인
 파일(기본 `run/ante.pid.lock`)에 배타 OS 파일 잠금을 걸고 끝날 때까지 쥔다. 다른 프로세스가
-그 잠금을 쥐고 있으면(CLI의 판정이 잠깐 쥔 공유 잠금도 같다) 「시스템이 이미 실행 중입니다」를 로그에 남기고
+그 잠금을 쥐고 있으면(CLI의 판정이 쥔 공유 잠금도 같다) 「시스템이 이미 실행 중입니다」를 로그에 남기고
 종료 코드 1로 끝나며, 시작 표식·PID 파일·소켓을 건드리지 않는다. 잠금을 잡은 직후 소켓 경로에 접속해 보고, 접속이
 성공하거나 1초 안에 끝나지 않으면 같은 문구·종료 코드 1로 끝난다(잠금을 쥐지 않는
 서버와 겹칠 때). 잠금 파일을 만들거나 잠그지 못해도 기동하지 않고 종료 코드 1로 끝난다.

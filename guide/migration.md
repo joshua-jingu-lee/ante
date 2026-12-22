@@ -413,7 +413,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 죽은 서버가 남긴 PID 파일의 값이 CLI 자신의 PID와 같을 때의 `system start`·`update` | `ALREADY_RUNNING`·`UPDATE_SERVER_RUNNING` | 통과 |
 | 같은 때의 `system stop` | CLI 자신에게 종료 시그널 | `PROCESS_NOT_FOUND`(종료 코드 1), PID 파일을 정리 |
 | 서버가 실행 중이지만 PID 파일의 값이 CLI 자신의 PID이거나 죽은 PID일 때(다른 컨테이너에서 돌린 CLI 등)의 `system stop` | CLI 자신에게 종료 시그널을 보내거나 PID 파일을 지움 | 새 코드 `SERVER_PID_UNREACHABLE`(종료 코드 1). 시그널을 보내지 않고 PID 파일을 남긴다. 서버를 띄운 쪽에서 멈추세요 |
-| 서버의 기동의 처음과 종료의 끝(PID 파일이 없거나 옛 값인 동안) | 실행 중이 아님 | 실행 중으로 거부. 종료를 기다리는 스크립트는 PID 파일이 사라지는 것이 아니라 프로세스가 끝나는 것을 기다리세요 |
+| 서버의 기동의 처음과 종료의 끝(PID 파일이 없거나 옛 값인 동안) | 실행 중이 아님 | 실행 중으로 본다: `system start`·`update`와 구조 변경은 거부. `system stop`은 PID 파일이 없으면 전과 같이 `PID_NOT_FOUND`(종료 코드 1)이고, 옛 값이 CLI 자신의 PID이거나 죽은 PID이면 위 칸의 `SERVER_PID_UNREACHABLE`. 종료를 기다리는 스크립트는 PID 파일이 사라지는 것이 아니라 프로세스가 끝나는 것을 기다리세요 |
 | 잠금 파일을 열거나 걸 수 없을 때 | PID 파일만 보고 판정 | 거부(종료 코드 1). 문구에 잠금 파일의 경로가 있다 |
 
 - 잠금 파일은 서버를 띄운 계정만 열 수 있고 서버가 끝나도 남습니다. 서버를 다른 계정으로 띄운 적이 있어 `Permission denied`로 거부되면, 서버가 멈춘 것을 확인하고 그 파일의 소유자를 서버와 CLI를 돌리는 계정으로 바꾸세요.
