@@ -26,6 +26,7 @@ from ante.feed.sources.data_go_kr import (
     DataGoKrSource,
     ErrorAction,
     classify_error,
+    classify_response,
 )
 from tests.unit.feed.datagokr_stub import (
     GATEWAY_NOT_REGISTERED,
@@ -160,31 +161,31 @@ class TestClassifyError:
         assert classify_error("55") == ErrorAction.RETRY
 
 
-# ── _extract_result_code ─────────────────────────────────────
+# ── classify_response: 기존 형식의 resultCode 추출 ─────────────────
 
 
 class TestExtractResultCode:
-    """응답 resultCode 추출 테스트."""
+    """응답 resultCode 추출 테스트 (성공 상태의 기존 형식)."""
 
     def test_normal_response(self) -> None:
         """정상 응답에서 resultCode를 추출한다."""
         data = _make_response([_make_item()])
-        code, msg = DataGoKrSource._extract_result_code(data)
-        assert code == "00"
-        assert msg == "NORMAL SERVICE."
+        decision = classify_response(200, data, None)
+        assert decision.code == "00"
+        assert decision.message == "NORMAL SERVICE."
 
     def test_error_response(self) -> None:
         """에러 응답에서 resultCode를 추출한다."""
         data = _make_response([], result_code="30", result_msg="KEY_ERROR")
-        code, msg = DataGoKrSource._extract_result_code(data)
-        assert code == "30"
-        assert msg == "KEY_ERROR"
+        decision = classify_response(200, data, None)
+        assert decision.code == "30"
+        assert decision.message == "KEY_ERROR"
 
     def test_missing_header(self) -> None:
         """헤더가 없으면 기본값 99/UNKNOWN을 반환한다."""
-        code, msg = DataGoKrSource._extract_result_code({})
-        assert code == "99"
-        assert msg == "UNKNOWN"
+        decision = classify_response(200, {}, None)
+        assert decision.code == "99"
+        assert decision.message == "UNKNOWN"
 
 
 # ── _extract_items ───────────────────────────────────────────
