@@ -50,7 +50,7 @@ async def test_publish_actions_cancel_carries_strategy_id() -> None:
         )
     ]
 
-    await bot._publish_actions(actions)
+    await bot._publish_actions(actions, run=bot._run)
 
     assert bot._eventbus.publish.await_count == 1
     published = bot._eventbus.publish.await_args_list[0].args[0]
@@ -75,7 +75,7 @@ async def test_publish_actions_modify_carries_strategy_id() -> None:
         )
     ]
 
-    await bot._publish_actions(actions)
+    await bot._publish_actions(actions, run=bot._run)
 
     assert bot._eventbus.publish.await_count == 1
     published = bot._eventbus.publish.await_args_list[0].args[0]
@@ -97,7 +97,7 @@ async def test_publish_actions_mixed_preserve_strategy_id() -> None:
         OrderAction(action="modify", order_id="m-1", quantity=1.0, price=100.0),
     ]
 
-    await bot._publish_actions(actions)
+    await bot._publish_actions(actions, run=bot._run)
 
     published_events = [call.args[0] for call in bot._eventbus.publish.await_args_list]
     assert len(published_events) == 2
