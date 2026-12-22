@@ -27,6 +27,7 @@ from ante.bot.lifecycle import (
     StopStep,
 )
 from ante.bot.outbound import OUTBOUND, PRIORITY, Answer, Kind, Phase, admit
+from ante.bot.run import BotRun
 from ante.core import Database
 from ante.eventbus.events import (
     AccountActivatedEvent,
@@ -979,3 +980,63 @@ async def test_a_callback_called_again_inside_a_follow_up_publish_is_judged_alon
     await drive.step()
     assert _cancels(rig) == ["c-rejected"]
     assert _modifies(rig) == ["m-rejected"]
+
+
+class Batch(Probe):
+    """첫 스텝이 취소, 정정, 취소를 넣고 빈 시그널을 돌려준다."""
+
+    async def on_step(self, context: dict[str, Any]) -> list[Signal]:
+        if not SCRIPT.in_step.is_set():
+            SCRIPT.in_step.set()
+            self.ctx.cancel_order("c-1", "묶음")
+            self.ctx.modify_order("m-1", price=1.0, reason="묶음")
+            self.ctx.cancel_order("c-2", "묶음")
+            return []
+        return await super().on_step(context)
+
+
+def _batch(rig: Rig, kind: type) -> list[str]:
+    return [e.order_id for e in rig.of(kind) if e.reason == "묶음"]
+
+
+@pytest.mark.parametrize("how", ["command", "suspension", "deleting", "shutdown"])
+async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """묶음의 도중에 막는 입구가 들어와도 꺼낸 취소는 모두 나가고 정정은 버린다.
+
+    첫 취소의 구독자 안에서 정지, 계좌 정지, 삭제, 종료 가운데 하나가 들어온다.
+    감독자의 실행의 취소는 붙잡아 둔다 — 붙잡지 않으면 그 취소가 묶음을 자르는
+    자리가 차례에 따라 달라진다. 그래서 뒤의 정정과 취소는 막힘, 닫힘, 삭제로 감
+    가운데 어느 때에 판정되어도, 취소는 나가고 정정은 나가지 않아야 한다.
+    """
+    held: list[BotRun] = []
+    monkeypatch.setattr(BotRun, "request_cancel", lambda run: held.append(run))
+    drive = Drive(rig, monkeypatch)
+    fired: list[bool] = []
+
+    async def enter(event: OrderCancelEvent) -> None:
+        if event.order_id != "c-1" or fired:
+            return
+        fired.append(True)
+        await drive.close_by(how)
+        supervisor = rig.sup()
+        await until(
+            lambda: supervisor.blocking or supervisor.state.stage is not Stage.RUNNING,
+            10.0,
+        )
+
+    rig.bus.subscribe(OrderCancelEvent, enter)
+    try:
+        bot = await rig.create(Batch)
+        await asyncio.wait_for(rig.manager.start_bot(BOT), 5.0)
+        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), 10.0)
+        await until(lambda: bot._run.task is not None and bot._run.task.done(), 10.0)
+        assert fired == [True]
+        assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
+        assert _batch(rig, OrderModifyEvent) == []
+        await drive.finish()
+    finally:
+        for run in held:
+            if run.task is not None and not run.task.done():
+                run.task.cancel()
