@@ -379,6 +379,7 @@ def test_start_stop_start_while_stopping(daemon: DaemonHarness) -> None:
         r"IPC 커맨드 실행 오류: bot\.start",
         times=1,
         traceback=True,
+        exception="BotStateConflict(BOT_STATE_CONFLICT)",
     )
     _, held = _held_stop(daemon)
     start_1 = daemon.spawn_cli("bot", "start", BOT_ID)

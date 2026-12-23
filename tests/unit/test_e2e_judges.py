@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import sys
 import textwrap
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
@@ -51,6 +52,9 @@ STOPPED = f"{AT} [INFO] __main__: {judges.STOPPED_MESSAGE}"
 TRACEBACK = """Traceback (most recent call last):
   File "x.py", line 1, in f
 ValueError: y"""
+CONFLICT = """Traceback (most recent call last):
+  File "x.py", line 1, in f
+ante.bot.exceptions.BotStateConflict: y"""
 CHAINED = f"""{TRACEBACK}
 
 During handling of the above exception, another exception occurred:
@@ -248,15 +252,51 @@ class TestExpectations:
         assert f"{seen}건 (기대 2건)" in findings[0].detail
         assert _judged(*[_line("ERROR", "x")] * 2, expect=(expected,)) == []
 
-    def test_traceback_expectation(self) -> None:
-        expected = LogExpectation("ante.a", "ERROR", "x", traceback=True)
-        for trace in (TRACEBACK, CHAINED, GROUP):
-            assert _judged(_line("ERROR", "x"), trace, expect=(expected,)) == []
+    @pytest.mark.parametrize(
+        ("trace", "exception"),
+        [
+            (TRACEBACK, "ValueError"),
+            (CHAINED, "ValueError"),
+            (GROUP, "ExceptionGroup"),
+            (CONFLICT, "BotStateConflict"),
+            (CONFLICT, "BotStateConflict(BOT_STATE_CONFLICT)"),
+        ],
+        ids=["plain", "chained", "group", "product-name", "product-code"],
+    )
+    def test_traceback_expectation(self, trace: str, exception: str) -> None:
+        expected = LogExpectation(
+            "ante.a", "ERROR", "x", traceback=True, exception=exception
+        )
+        assert _judged(_line("ERROR", "x"), trace, expect=(expected,)) == []
         bare = _judged(_line("ERROR", "x"), expect=(expected,))
         assert _rules(bare) == ["LOG", "EXPECT_LOG"]
 
+    @pytest.mark.parametrize(
+        ("trace", "exception"),
+        [
+            (TRACEBACK, "OSError"),
+            (TRACEBACK, "Value"),
+            (TRACEBACK, "ValueError(BOT_STATE_CONFLICT)"),
+            (CONFLICT, "BotStateConflict(BOT_NOT_FOUND)"),
+            (CONFLICT, "BotNotFoundError"),
+            (TRACEBACK.removesuffix("ValueError: y"), "ValueError"),
+        ],
+        ids=["type", "prefix", "no-code", "code", "product-type", "unreadable"],
+    )
+    def test_same_message_with_another_exception_is_a_violation(
+        self, trace: str, exception: str
+    ) -> None:
+        expected = LogExpectation(
+            "ante.a", "ERROR", "x", traceback=True, exception=exception
+        )
+        findings = _judged(_line("ERROR", "x"), trace, expect=(expected,))
+        assert _rules(findings) == ["LOG", "EXPECT_LOG"]
+        assert exception in findings[1].detail
+
     def test_expected_traceback_does_not_hide_a_second_one(self) -> None:
-        expected = LogExpectation("ante.a", "ERROR", "x", traceback=True)
+        expected = LogExpectation(
+            "ante.a", "ERROR", "x", traceback=True, exception="ValueError"
+        )
         findings = _judged(
             _line("ERROR", "x"), TRACEBACK, TRACEBACK, expect=(expected,)
         )
@@ -265,6 +305,16 @@ class TestExpectations:
     def test_bad_expectation_is_refused(self) -> None:
         with pytest.raises(ValueError, match="times"):
             LogExpectation("ante.a", "ERROR", "x", times=0)
+        for traceback, exception in (
+            (True, ""),
+            (True, "?"),
+            (True, "ValueError: y"),
+            (False, "ValueError"),
+        ):
+            with pytest.raises(ValueError, match="exception"):
+                LogExpectation(
+                    "ante.a", "ERROR", "x", traceback=traceback, exception=exception
+                )
         with pytest.raises(ValueError, match="reason"):
             GapExpectation("R1", "a/b", 1.0, 2.0, " ")
 
@@ -369,6 +419,8 @@ class TestExcerpt:
             "app_secret: abc123",
             "'token': 'abc123'",
             "Bearer abc123",
+            "access_token: Bearer abc123",
+            "authorization=bearer abc123",
             "0123456789abcdef0123456789abcdef",
         ],
     )
@@ -377,6 +429,11 @@ class TestExcerpt:
         assert "abc" not in text
         assert text.startswith("앞 ")
         assert text.endswith(" 뒤")
+
+    def test_long_word_is_not_quadratic(self) -> None:
+        started = time.monotonic()
+        judges.excerpt("a-" * 50_000 + " token=abc123")
+        assert time.monotonic() - started < 5
 
     def test_given_values_are_hidden(self) -> None:
         assert judges.excerpt("a hush b", ["", "hush"]) == "a <redacted> b"
@@ -615,6 +672,19 @@ BREAKS = [
         [("R7", "live/b1/returned", "238.2 != 119.1")],
     ),
     (
+        "one-hundredth-off",
+        ["UPDATE bot_budgets SET available = 666.71 WHERE bot_id = 'b1'"],
+        [("R1", "live/b1", "666.71 != 666.7")],
+    ),
+    (
+        "order-of-another-account",
+        ["UPDATE order_tracker SET account_id = 'virt' WHERE order_id = 'o-part'"],
+        [
+            ("R4", "live/b1/o-part", "추적 없음 != open|partially_filled|expired"),
+            ("R6", "virt/b1/o-part", "1.0 != 0"),
+        ],
+    ),
+    (
         "infinite",
         ["UPDATE positions SET quantity = 9e999 WHERE bot_id = 'v1'"],
         [("R5", "virt/v1/000001", "inf != 1.0")],
@@ -655,6 +725,46 @@ def test_adjusted_symbol_is_left_out_of_the_position_equation(ledger: Path) -> N
         )
         conn.commit()
     assert judge_ledger(ledger) == []
+
+
+@pytest.mark.parametrize(
+    ("bot", "symbol", "account"),
+    [("b2", "000001", "live"), ("b1", "000002", "live"), ("b1", "000001", "virt")],
+    ids=["another-bot", "another-symbol", "another-account"],
+)
+def test_adjustment_elsewhere_does_not_leave_this_position_out(
+    ledger: Path, bot: str, symbol: str, account: str
+) -> None:
+    with closing(sqlite3.connect(ledger)) as conn:
+        conn.execute("UPDATE positions SET quantity = 7 WHERE bot_id = 'b1'")
+        conn.execute(
+            "INSERT INTO trades (trade_id, bot_id, strategy_id, symbol, side,"
+            " quantity, price, status, account_id)"
+            " VALUES ('t9', ?, 's', ?, 'buy', 4, 0, 'adjusted', ?)",
+            (bot, symbol, account),
+        )
+        conn.commit()
+    (finding,) = judge_ledger(ledger)
+    assert (finding.rule, finding.key) == ("R5", "live/b1/000001")
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "same"),
+    [
+        (0.0, 1e-7, True),
+        (0.0, 1e-5, False),
+        (1e9, 1e9 + 0.5, True),
+        (1e9, 1e9 + 2, False),
+    ],
+    ids=["absolute-in", "absolute-out", "relative-in", "relative-out"],
+)
+def test_tolerance(left: float, right: float, same: bool) -> None:
+    assert (
+        GapExpectation("R1", "a/b", left, 0, "r").accepts(
+            judges.Gap("R1", "a/b", right, 0)
+        )
+        is same
+    )
 
 
 def test_unpublished_fill_leaves_only_that_bot_out_of_the_settlement(
@@ -830,7 +940,9 @@ class TestHarness:
         self, env: DaemonHarness, boot: Boot
     ) -> None:
         _change(env.db_path, "UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'")
-        env.expect_log("ante.a", "ERROR", "x", times=2, traceback=True)
+        env.expect_log(
+            "ante.a", "ERROR", "x", times=2, traceback=True, exception="ValueError"
+        )
         env.expect_gap("R5", "live/b1/000001", 4, 3, "까닭")
         boot(_log(_line("ERROR", "x"), TRACEBACK, _line("ERROR", "x"), TRACEBACK))
         env.cleanup()
@@ -876,6 +988,13 @@ class TestHarness:
         boot("", dies=True)
         env.cleanup()
         assert [(f.rule, f.key) for f in env.findings] == [("STOP", "기동 2")]
+
+    def test_log_findings_stay_when_the_daemon_did_not_stop(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        boot(f"{READY}\n{_line('ERROR', 'x')}\n")
+        env.cleanup()
+        assert _rules(env.findings) == ["LOG", "STOP"]
 
     def test_missing_database_is_a_finding(
         self, env: DaemonHarness, boot: Boot

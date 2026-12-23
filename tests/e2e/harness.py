@@ -773,10 +773,14 @@ class DaemonHarness:
         *,
         times: int = 1,
         traceback: bool = False,
+        exception: str = "",
     ) -> None:
-        """이 시나리오가 일부러 내는 오류를 적는다. 문구의 전체와 횟수가 맞아야 한다."""
+        """이 시나리오가 일부러 내는 오류를 적는다. 문구의 전체와 횟수가 맞아야 한다.
+
+        ``traceback``이면 ``exception``에 예외의 이름을 적어야 하고 그것도 맞아야 한다.
+        """
         self._expected_logs.append(
-            judges.LogExpectation(logger, level, pattern, times, traceback)
+            judges.LogExpectation(logger, level, pattern, times, traceback, exception)
         )
 
     def expect_gap(

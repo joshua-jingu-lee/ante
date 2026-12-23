@@ -36,6 +36,7 @@ _TRACEBACK_ROOT = re.compile(
     r"(?:Traceback|  \+ Exception Group Traceback) \(most recent call last\):"
 )
 _EXCEPTION_LINE = re.compile(r"((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::.*)?")
+_EXPECTED_EXCEPTION = re.compile(r"[A-Za-z_]\w*(?:\([A-Z][A-Z0-9_]*\))?")
 _GROUP_MARGIN = "  | "
 _UNKNOWN = "?"
 _CHAIN_LINES = frozenset(
@@ -45,11 +46,11 @@ _CHAIN_LINES = frozenset(
     }
 )
 _SECRET_SHAPES = (
+    re.compile(r"(?i)\bbearer\s+\S+"),
     re.compile(r"\bante_[a-z]+_\S+"),
     re.compile(
-        r"(?i)[\w-]*(?:token|secret|password|key)[\"']?\s*[=:]\s*[\"']?[^\s,\"']+"
+        r"(?i)[\w-]{0,64}(?:token|secret|password|key)[\"']?\s*[=:]\s*[\"']?[^\s,\"']+"
     ),
-    re.compile(r"(?i)\bbearer\s+\S+"),
     re.compile(r"[A-Za-z0-9+_=-]{32,}"),
 )
 _HIDDEN = "<redacted>"
@@ -81,6 +82,11 @@ class LogRecord:
     code: str = ""
 
     @property
+    def raised(self) -> str:
+        """예외의 이름. 제품의 예외면 ``이름(오류 코드)``."""
+        return f"{self.exception}({self.code})" if self.code else self.exception
+
+    @property
     def violates(self) -> bool:
         return self.level in BAD_LEVELS or self.has_traceback
 
@@ -95,15 +101,23 @@ class LogSegment:
 
 @dataclass(frozen=True)
 class LogExpectation:
-    """시나리오가 일부러 내는 오류. 문구는 전체가 맞고 횟수도 같아야 한다."""
+    """시나리오가 일부러 내는 오류. 문구는 전체가 맞고 횟수도 같아야 한다.
+
+    트레이스백을 기대하면 예외의 이름도 적는다 — 같은 문구로 적히는 다른 결함을 받지
+    않기 위해서다. 제품의 예외는 ``이름(오류 코드)``로 코드까지 적을 수 있다.
+    """
 
     logger: str
     level: str
     pattern: str
     times: int = 1
     traceback: bool = False
+    exception: str = ""
 
     def __post_init__(self) -> None:
+        named = _EXPECTED_EXCEPTION.fullmatch(self.exception) is not None
+        if named != self.traceback or (self.exception and not named):
+            raise ValueError("exception은 traceback=True일 때만 예외의 이름을 적는다")
         if self.times < 1:
             raise ValueError("times는 1 이상이어야 한다")
         re.compile(self.pattern)
@@ -114,6 +128,7 @@ class LogExpectation:
             and record.level == self.level
             and record.has_traceback == self.traceback
             and record.tracebacks == int(self.traceback)
+            and self.exception in (record.exception, record.raised)
             and re.fullmatch(self.pattern, record.message) is not None
         )
 
@@ -268,8 +283,7 @@ def judge_log(
                 seen[matched] += 1
                 continue
             source = f"{record.level or '-'} {record.logger or '-'}"
-            code = f"({record.code})" if record.code else ""
-            traceback = f"{record.exception}{code}" if record.has_traceback else "없음"
+            traceback = record.raised if record.has_traceback else "없음"
             detail = f"{source} | 트레이스백 {traceback} | "
             findings.append(
                 Finding("LOG", where, detail + excerpt(record.message, hide))
@@ -277,7 +291,9 @@ def judge_log(
     for expectation, count in zip(expectations, seen, strict=True):
         if count != expectation.times:
             key = f"{expectation.level} {expectation.logger}"
-            detail = f"{expectation.pattern} | {count}건 (기대 {expectation.times}건)"
+            raised = f" | {expectation.exception}" if expectation.exception else ""
+            counted = f"{count}건 (기대 {expectation.times}건)"
+            detail = f"{expectation.pattern}{raised} | {counted}"
             findings.append(Finding("EXPECT_LOG", key, detail))
     return findings
 
@@ -300,7 +316,8 @@ def _same(left: float | str, right: float | str) -> bool:
 
 _RESERVED_STATUS_SQL = ", ".join(f"'{s}'" for s in RESERVED_ORDER_STATUSES)
 
-# 규칙마다 (키, 왼쪽, 오른쪽)을 낸다. 두 표를 견주는 등식은 두 표의 합집합에서 출발한다.
+# 규칙마다 (키, 왼쪽, 오른쪽)을 낸다. R2, R3, R5는 견주는 두 표의 합집합에서 출발한다.
+# R4는 예약에서, R6은 추적기에서, R1과 R7은 예산에서 출발한다.
 LEDGER_QUERIES: dict[str, str] = {
     "R1": """
         SELECT account_id || '/' || bot_id, available,

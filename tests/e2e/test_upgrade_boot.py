@@ -28,6 +28,9 @@ def _expect_what_the_directory_causes(daemon: DaemonHarness) -> None:
 
     실을 수 없는 룰의 계좌 셋(모르는 키, 모르는 룰, 리스트가 아닌 값), 증권사에 닿지
     못하는 실전 계좌 넷, 예약 표가 생기기 전의 예약 하나다(treasury 03의 한계).
+
+    증권사의 예외는 가드가 이름 풀이를 ``gaierror``로 막은 것을 aiohttp가 감싼 것이다
+    (``sitecustomize.py:_guarded_getaddrinfo``, ``kis.py:KISBaseAdapter._issue_token``).
     """
     at = r"effective_index=0\(기본 룰 병합 뒤 위치\), item=dict"
     daemon.expect_log(
@@ -44,6 +47,7 @@ def _expect_what_the_directory_causes(daemon: DaemonHarness) -> None:
         rf"{blocked}: account=up-(badkey|unknown), cause=invalid_item:RuleConfigError",
         times=2,
         traceback=True,
+        exception="RuleConfigError(RULE_CONFIG_ERROR)",
     )
     daemon.expect_log(
         "ante.rule.manager",
@@ -56,6 +60,7 @@ def _expect_what_the_directory_causes(daemon: DaemonHarness) -> None:
         r"Broker 연결 실패: account=up-(live|held|open|freq) — 건너뜀",
         times=4,
         traceback=True,
+        exception="ClientConnectorDNSError",
     )
     daemon.expect_gap(
         "R2", "up-open/b-open", 60_000, 0, "옛 판은 예약을 예산에만 적었다"
