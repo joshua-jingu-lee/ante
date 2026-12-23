@@ -489,7 +489,7 @@ class Stack:
     # ── 판정 ──
 
     def problems(self) -> list[str]:
-        """서지 않는 등식과, 메모리와 DB가 다른 예산과 예약."""
+        """서지 않는 등식과, 메모리와 DB가 다른 예산과 예약(가상은 보유도)."""
         found = ledger_problems(self.path)
         budgets, reservations = _saved(self.path)
         held = {b.bot_id: b for b in self.treasury.list_budgets()}
@@ -505,7 +505,21 @@ class Stack:
         }
         if reserved != reservations:
             found.append(f"예약: 메모리 {reserved} != DB {reservations}")
+        if self.mode == VIRTUAL:
+            found += self._holding_problems()
         return found
+
+    def _holding_problems(self) -> list[str]:
+        """전략이 보는 보유(캐시)와 DB가 다른 것."""
+        cached = sum(
+            p.quantity for p in self.positions.get_positions_sync(BOT) if p.quantity
+        )
+        uri = f"{self.path.as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            [saved] = conn.execute(
+                "SELECT COALESCE(SUM(quantity), 0) FROM positions"
+            ).fetchone()
+        return [] if cached == saved else [f"보유: 메모리 {cached} != DB {saved}"]
 
 
 def _saved(path: Path) -> tuple[dict[str, tuple[float, ...]], dict[str, float]]:
