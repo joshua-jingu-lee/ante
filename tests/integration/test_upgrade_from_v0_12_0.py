@@ -234,6 +234,7 @@ async def test_reused_bot_id_stays_deleted_and_keeps_its_budget(boot: Boot) -> N
         assert await s.bot_manager.is_bot_id_taken("b-reused")
         for act in (
             lambda: s.bot_manager.start_bot("b-reused"),
+            lambda: s.bot_manager.stop_bot("b-reused"),
             lambda: s.bot_manager.delete_bot("b-reused"),
             lambda: treasury.allocate("b-reused", 1),
             lambda: treasury.deallocate("b-reused", 1),
@@ -352,7 +353,10 @@ async def test_trade_frequency_counts_old_fills(
         limit = "Trade frequency limit exceeded: 1 >= 1"
         assert await ask(s, "freq", "buy", 1, 100) == limit
         assert await ask(s, "freq", "sell", 1, 100) is None
-        stopped.at += timedelta(minutes=65)
+        # 55분 뒤는 KST로 다음 날이다. 창이 「오늘」이거나 더 짧으면 여기서 통과한다.
+        stopped.at += timedelta(minutes=55)
+        assert await ask(s, "freq", "buy", 1, 100) == limit
+        stopped.at += timedelta(minutes=10)
         assert await ask(s, "freq", "buy", 1, 100) is None
 
     await boot(body)
