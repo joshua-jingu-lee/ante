@@ -42,13 +42,13 @@
 
 | 한도 | 0의 판정 |
 |---|---|
-| `max_daily_loss_percent` | 당일 실현 손실이 있으면 매수 거부 |
-| `max_exposure_percent`, `max_exposure_amount` | 총 노출이 0을 넘게 되는 매수 거부 |
-| `max_position_percent`, `max_position_amount` | 판정한 포지션 사이즈가 0을 넘는 매수와 매수 정정 거부(하나만 0이어도) |
+| `max_daily_loss_percent` | 당일 실현 손실이 있으면 매수·매수 정정 거부 |
+| `max_exposure_percent`, `max_exposure_amount` | 총 노출이 0을 넘게 되는 매수·매수 정정 거부 |
+| `max_position_percent`, `max_position_amount` | 판정한 포지션 사이즈가 0을 넘는 매수·매수 정정 거부(하나만 0이어도) |
 | `max_unrealized_loss_percent` | 미실현 손실이 있으면 매수 거부 |
 | `max_trades_per_hour` | 매수 거부 |
 
-적지 않은 금액 한도는 없는 한도이고, 적지 않은 나머지는 기본값으로 돈다. 룰을 쓰지 않으려면 `enabled: false`로 끈다.
+적지 않은 금액 한도는 없는 한도이고, 적지 않은 나머지는 기본값으로 돈다. 룰은 `enabled: false`로 끈다.
 
 > **설계 의도 (UnrealizedLossLimitRule)**: 미실현 손익 기반 리스크 모니터링은 Treasury가 아닌 Rule Engine에서 담당한다.
 > 이를 통해 공격적 전략에는 넓은 손실 허용(-20%), 보수적 전략에는 좁은 허용(-5%)을 전략별로 설정할 수 있어 AI 전략의 자유도를 극대화한다.
