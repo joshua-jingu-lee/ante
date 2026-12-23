@@ -36,8 +36,7 @@ canonical DB 경로이다. 기본값은 `<config_dir>/db/ante.db`이며, CWD 기
 
 1. **Writer/Reader 분리**: 쓰기 작업은 writer 연결, 읽기 작업은 reader 연결을 사용하여 WAL 모드의 동시성 이점을 활용
 2. **aiosqlite 래핑**: asyncio 기반 시스템에서 DB I/O가 이벤트 루프를 차단하지 않도록 비동기 래퍼 사용
-3. **dict 반환**: `aiosqlite.Row`를 dict로 변환하여 모듈 간 데이터 전달을 단순화
-4. **자동 커밋**: `execute()` 호출 시 자동 커밋으로 트랜잭션 관리 단순화
+3. **자동 커밋**: `execute()` 호출 시 자동 커밋으로 트랜잭션 관리 단순화
 
 ### 동시성·트랜잭션 invariant (#2365)
 
@@ -63,11 +62,8 @@ BEGIN과 commit 사이 await 경계에서 태스크가 전환되면 트랜잭션
    그 완료를 블록 안에서 await하면, child는 소유 태스크가 아니라 lock 대기에 빠지고
    owner는 child를 기다려 **교착**한다. 트랜잭션 본문의 모든 DB write는 소유 태스크가
    직접 순차 await로 수행한다.
-5. **`execute_script`는 트랜잭션 밖 schema/lifecycle 전용**: Python `executescript`는
-   실행 전에 열린 트랜잭션을 암묵 COMMIT하므로, `transaction()` 소유 태스크가 호출하면
-   진행 중인 트랜잭션을 의도치 않게 커밋해 원자성을 깨뜨린다. 소유 태스크 호출은
-   `RuntimeError`로 차단한다. 마이그레이션·schema 부트스트랩은 트랜잭션 밖에서만
-   `execute_script`를 호출한다.
+5. **`execute_script`는 트랜잭션 밖 schema/lifecycle 전용**: `transaction()` 소유
+   태스크가 부르면 `RuntimeError`다.
 6. **cancellation-safety**: `transaction()` COMMIT/자동커밋 commit이 cancel돼도
    cleanup ROLLBACK을 무조건 시도해 implicit 트랜잭션 잔존을 막는다(다음 lock holder의
    `BEGIN` 보호). cleanup ROLLBACK은 `except` 진입 직후 suspension 없이 곧바로
@@ -80,6 +76,9 @@ BEGIN과 commit 사이 await 경계에서 태스크가 전환되면 트랜잭션
      invariant다. fill 정산 경로는 outbox at-least-once 재전달 + `treasury_fill_dedup`
      멱등 + 재기동 시 메모리 상태 DB 재구축으로 **재기동 시** 자가 수렴한다(즉시 수렴
      아님). 본 절은 이 모호성을 해소하지 않는다.
+7. **읽기는 최신 커밋을 본다**: reader 연결을 쓰는 `fetch_one`·`fetch_all`의 보장이다.
+   커밋이 끝난 뒤 시작한 읽기는 겹치거나 취소되거나 실패한 다른 읽기와 무관하게 그
+   커밋을 본다. 진행 중인 트랜잭션의 변경은 보지 못한다. `immutable=1` 연결은 예외다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 
