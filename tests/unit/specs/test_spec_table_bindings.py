@@ -410,6 +410,16 @@ def _catalog_default_row(row: Row) -> Iterable[Hashable]:
     return out
 
 
+def _zero_limit_keys() -> set[Hashable]:
+    """설정의 검사가 0을 받는 규칙의 key 전부."""
+    return {
+        key
+        for kind, cls in RULE_REGISTRY.items()
+        for key in cls.CONFIG_KEYS
+        if not cls.config_errors({"type": kind, key: 0})
+    }
+
+
 def _catalog_default_keys() -> set[tuple[str, str]]:
     rows = _find_table(
         _RULE_CATALOG, _RULE_CATALOG_SECTION, _RULE_CATALOG_HEADER, label=None
@@ -1349,6 +1359,14 @@ BINDINGS: tuple[Binding, ...] = (
         row_values=_catalog_default_row,
         code_values=_config_default_reads,
         code_only_ok=lambda v: (v[0], v[1]) not in _catalog_default_keys(),  # type: ignore[index]
+    ),
+    Binding(
+        id="rule-catalog-zero-limits",
+        spec=_RULE_CATALOG,
+        section=_RULE_CATALOG_SECTION,
+        header=("한도", "0의 판정"),
+        row_values=lambda row: _ticked(row["한도"]),
+        code_values=_zero_limit_keys,
     ),
     Binding(
         id="audit-targets",

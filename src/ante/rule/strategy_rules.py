@@ -54,7 +54,9 @@ class PositionSizeRule(Rule):
         balance_limit = context.bot_allocated_budget * max_position_percent
         position_limit = min(max_position_amount, balance_limit)
 
-        if total_position_value > position_limit > 0:
+        blocks_all = 0 in (max_position_percent, max_position_amount)
+
+        if total_position_value > position_limit and (blocks_all or position_limit > 0):
             return RuleEvaluation(
                 rule_id=self.rule_id,
                 rule_name=self.name,
