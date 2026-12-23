@@ -22,7 +22,7 @@ case "${OS}" in
         fi
 
         # 디렉토리 준비
-        mkdir -p "${ANTE_HOME}"/{db,data,logs}
+        mkdir -p "${ANTE_HOME}"/{db,data,logs,run,strategies}
         chown -R ante:ante "${ANTE_HOME}"
 
         # 서비스 파일 복사
