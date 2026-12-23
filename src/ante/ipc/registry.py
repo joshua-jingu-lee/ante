@@ -576,16 +576,6 @@ async def _handle_signal_connect(
     if not bot.strategy or not bot.strategy.meta.accepts_external_signals:
         raise BotNotAcceptingSignals(f"Bot {bot_id} does not accept external signals")
 
-    audit_logger = getattr(svc, "audit_logger", None)
-    if audit_logger is not None:
-        await audit_logger.log(
-            member_id="ipc",
-            action="signal.connect",
-            resource=f"bot:{bot_id}",
-            detail="",
-            ip="",
-        )
-
     session_id = uuid4().hex
     reg = getattr(svc, "signal_channel_registry", None)
     if reg is not None:
@@ -597,6 +587,22 @@ async def _handle_signal_connect(
             generation=reg.current_generation(bot_id),
         )
         reg.register(handle)
+
+    audit_logger = getattr(svc, "audit_logger", None)
+    audited = False
+    try:
+        if audit_logger is not None:
+            await audit_logger.log(
+                member_id="ipc",
+                action="signal.connect",
+                resource=f"bot:{bot_id}",
+                detail="",
+                ip="",
+            )
+        audited = True
+    finally:
+        if reg is not None and not audited:
+            reg.unregister(bot_id, session_id)
 
     return {
         "bot_id": bot_id,
