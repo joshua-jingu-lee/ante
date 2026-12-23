@@ -3,16 +3,13 @@
 v0.12.0에서 올리는 운영자는 이 문서에서 올리기 전에 볼 것과 올린 뒤 달라지는 출력을 찾으세요. `--format json` 출력을 스크립트나 에이전트로 읽고 있다면 고쳐야 할 경로도 여기에 있습니다.
 
 > [!NOTE]
-> 이 문서의 「전」은 v0.12.0이고, 「뒤」는 v0.12.0 다음에 나오는 릴리스입니다. 공통 성공 봉투로 옮긴 대상은 `feed`·`init`·`update`와 `signal connect`를 뺀 계약 명령입니다(`system start`는 전부터 봉투를 직접 냅니다). 종료 코드가 바뀌는 명령은 절마다 따로 적고, [바뀌지 않은 것](#-바뀌지-않은-것)의 종료 코드 항목이 그 절들을 가리킵니다. 명령과 옵션의 현재 목록은 [CLI 레퍼런스](cli.md)에 있습니다.
+> 이 문서의 「전」은 v0.12.0이고, 「뒤」는 v0.12.0 다음에 나오는 릴리스입니다. 공통 성공 봉투로 옮긴 대상은 `feed`·`init`·`update`와 `signal connect`를 뺀 계약 명령입니다(`system start`는 전부터 봉투를 직접 냅니다). 명령과 옵션의 현재 목록은 [CLI 레퍼런스](cli.md)에 있습니다.
 
 ## 요약
 
 명령 66개의 JSON 성공 출력이 공통 봉투로 바뀌었습니다. 봉투의 모양은 `{"status": "ok", "message": …, "data": …}`입니다. 전에는 이 명령들이 자기 객체나 배열을 최상위에 그대로 냈습니다. 이제는 그 객체가 키 하나 바뀌지 않고 `data` 아래에 들어가고, 배열은 `data`의 키 하나 아래에 들어갑니다. 이로써 `feed`·`init`·`update`(각자의 JSON을 직접 냅니다)와 `signal connect`(성공 봉투가 없는 스트림)를 뺀 명령의 성공 출력을 같은 방법으로 읽을 수 있습니다.
 
-다음은 바뀌지 않았습니다.
-
-- text 출력. 예외는 [실패 출력](#-실패-출력의-변경)과 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 것뿐입니다.
-- 종료 코드. 바뀌는 명령은 절마다 따로 적고, [바뀌지 않은 것](#-바뀌지-않은-것)의 종료 코드 항목이 그 절들을 가리킵니다.
+올리기 전에 [v0.12.0에서 올리기 전에 볼 것](#v0120에서-올리기-전에-볼-것)을 먼저 읽으세요. text 출력, 종료 코드, 오류 코드, 권한, 값이 바뀌는 자리는 [v0.12.0에서 올린 뒤 달라지는 것](#v0120에서-올린-뒤-달라지는-것)과 그 뒤의 절들에 있습니다.
 
 ```text
 # 전
@@ -38,7 +35,7 @@ v0.12.0에서 올리는 운영자는 이 문서에서 올리기 전에 볼 것�
 | **쓸 수 없는 항목이나 목록이 아닌 규칙.** 등록되지 않은 `type`(꺼진 항목도), 사전이 아닌 항목, 같은 유형의 둘째 항목이 위의 걸리는 값인 것, 규칙 전체가 목록이 아닌 값(`config set`으로 넣은 문자열). 결과는 윗줄과 같다 | 윗줄과 같다. 올리기 전의 값은 꼭 JSON으로 적어 둔다(text에서는 문자열과 목록이 같아 보인다) | 올린 뒤, 서버를 띄우기 전: 이미 저장돼 있고 유효한 유형 하나의 `ante rule update <유형> --account <계좌>` 한 번이 쓸 수 없는 항목을 버리고 `dropped_items`로 알린다. 저장되지 않은 유형을 주면 그 규칙이 기본값으로 새로 생기고, 걸린 유형이면 유지할 파라미터를 모두 적는다. 유효한 유형이 없으면 실제로 둘 규칙을 파라미터까지 적어 저장한다. **목록이 아니던 값은 통째로 버려진다**: `system.toml`에 그 계좌의 규칙이 있으면 그것에서, 없으면 빈 목록에서 다시 시작하므로 적어 둔 유형을 모두 다시 저장하고, 꺼 두었던 유형에는 `--disabled`를 붙인다. 첫 저장 뒤에는 나머지가 없어도 `rule list`가 성공한다. 성공은 다 되살렸다는 뜻이 아니므로 적어 둔 값과 견준다 |
 | **미체결 주문.** v0.12.0의 봇 정지는 증권사의 주문을 취소하지 않는다. 남기고 올리면 새 버전이 그 주문의 예약을 알지 못하고, 날을 넘긴 주문은 만료로 처리된다 | 증권사 앱의 미체결 목록(매수와 매도)으로만 확인한다. v0.12.0에는 미체결을 보는 명령이 없다. `treasury status`의 `total_reserved`는 봇을 멈추면 주문이 살아 있어도 풀리므로, 0이어도 미체결이 없다는 뜻이 아니다 | 봇을 모두 멈추고, 증권사에서 취소하고, 목록이 빈 것을 본 뒤 서버를 멈춘다 |
 | **되살아나는 봇.** v0.12.0의 서버는 다시 뜰 때 봇을 되살리지 않았다. 올리면 DB에 남은 삭제되지 않은 봇이 대부분 「생성됨」으로 돌아온다(시작하지는 않는다). 삭제된 계좌의 봇, 설정이 잘못된 봇, 전략을 준비하지 못한 봇은 건너뛰고 로그 「봇 복원 건너뜀」이 남는다 | 미체결 주문을 비우고 서버를 멈춘 뒤 `ante bot list`, 지우려는 봇마다 `ante bot positions <봇>`(가상 계좌의 보유는 v0.12.0의 DB에 없어 비어 보인다) | 올리기 전에, 보유가 없고 쓰지 않는 봇만 `ante bot remove <봇> --yes`. **보유가 남은 봇은 지우지 않는다** — 멈춘 서버의 삭제는 보유를 묻지도 청산하지도 않고 예산을 환수한다. 지운 ID는 올린 뒤 다시 쓸 수 없다. 돌리던 봇은 올린 뒤 직접 시작한다 |
-| **스탑 주문(`stop`, `stop_limit`)이 처음으로 실제로 발동한다.** v0.12.0에서는 어느 설치에서도 발동하지 않았다. 올린 뒤에는 실전 모드의 `kis-domestic` 계좌에서(증권사의 모의투자 계좌도) 조건이 맞으면 증권사로 주문이 나간다. 가상 계좌는 지금도 발동하지 않는다. 옛 서버에 등록돼 있던 스탑은 넘어오지 않고, 전략이 다시 내는 것부터다 | 전략 파일에서 `stop`과 `stop_limit`을 찾는다(파일의 자리는 `ante strategy info <이름>`) | 봇을 시작하기 전에 트리거 가격과 수량을 다시 본다. 발동을 바라지 않으면 전략을 고쳐 새 버전으로 제출하기 전에는 시작하지 않는다 |
+| **스탑 주문(`stop`, `stop_limit`)이 처음으로 실제로 발동한다.** v0.12.0에서는 어느 설치에서도 발동하지 않았다. 올린 뒤에는 실전 모드의 `kis-domestic` 계좌에서(증권사의 모의투자 계좌도) 조건이 맞으면 증권사로 주문이 나간다. 가상 계좌는 지금도 발동하지 않는다. 옛 서버에 등록돼 있던 스탑은 넘어오지 않고, 전략이 다시 내는 것부터다 | 전략 파일에서 `stop`과 `stop_limit`을 찾는다(파일의 자리는 `ante strategy info <이름>`) | 봇을 시작하기 전에 트리거 가격과 수량을 다시 본다. 발동을 바라지 않으면 전략을 고쳐 전략의 새 버전을 제출하기 전에는 시작하지 않는다 |
 
 ### 설정, 경로, 결재, 전략
 
@@ -154,7 +151,7 @@ ante member register --id agent-2 --type agent --name "새 에이전트" --forma
 
 `instrument list`와 `instrument search`는 빈 결과도 행이 있을 때와 같이 `.data.instruments`(빈 배열) 하나를 냅니다. 전에는 빈 결과일 때 배열이 아니라 객체를 냈습니다(`instrument list`는 `instruments`·`count`, `instrument search`는 `results`·`count`).
 
-`treasury snapshot`은 옵션에 따라 모양이 다릅니다. `--from`/`--to`는 배열이라 `.data.snapshots` 아래에 들어갑니다. 날짜 하나를 조회하면(`--date`) 전부터 객체를 냈고, 그 객체가 `.data` 아래에 키 그대로 들어갑니다.
+`treasury snapshot`은 옵션에 따라 모양이 다릅니다. `--from`/`--to`는 배열이라 `.data.snapshots` 아래에 들어갑니다. 날짜 하나를 조회하면(`--date`) 전부터 객체를 냈고, 그 객체가 `.data` 아래에 키 그대로 들어갑니다. 날짜를 생략했을 때의 변화는 [값이 달라지는 것](#값이-달라지는-것)에 있습니다.
 
 ```bash
 # 전
@@ -329,6 +326,94 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 
 ---
 
+## v0.12.0에서 올린 뒤 달라지는 것
+
+봉투 말고 달라지는 출력과 동작입니다. 봇의 시작·정지·삭제는 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에, 서버가 실행 중인지의 판정은 [서버 실행 여부의 판정](#서버-실행-여부의-판정)에 따로 있습니다.
+
+### 권한
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| `approval review` | `approval:read` | `approval:write` |
+| `broker reconcile --fix` | `broker:read` | `broker:read`에 더해 새 권한 `broker:admin` |
+
+권한이 모자란 에이전트는 `permission_denied`로 거부됩니다. 저장된 권한은 바뀌지 않으므로 `ante member update-scopes`로 더하세요. 이 명령은 목록을 통째로 바꾸므로 기존 권한까지 모두 적습니다. v0.12.0은 `broker:admin`을 모르므로 올린 뒤에 더합니다.
+
+### 없어진 것
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| `update --force` | 서버가 실행 중이어도 진행 | 없는 옵션. `CLI_USAGE_ERROR`(종료 코드 text 2, JSON 1) |
+| `bot create --param` | 값을 저장하지 않고 버림(형식이 틀리면 `BOT_INVALID_PARAM`) | 위와 같음. 코드 `BOT_INVALID_PARAM`도 없음 |
+
+### 거부되는 것
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| `bot create`의 `--id` | 빼면 자동 생성, 형식 검사 없음, 삭제한 ID를 다시 쓸 수 있음 | 필수. 빼거나 영문·숫자·밑줄·하이픈 3자에서 30자가 아니면 `VALIDATION_ERROR`, 삭제한 ID는 `BOT_ALREADY_EXISTS`. 이미 있는 봇은 그대로 |
+| `strategy set-status … --status adopted` | 채택됨 | `STRATEGY_INVALID_STATUS_TRANSITION`(종료 코드 1). 채택은 `strategy_adopt` 결재로만 한다 |
+| 채택되지 않은 전략을 실전 계좌의 봇에, 폐기된 전략을 어느 계좌의 봇에든(가상 포함) 묶기 | 받음 | `STRATEGY_NOT_ADOPTED` |
+| `config set accounts.<계좌>.rules`·`accounts.<계좌>.strategy_rules` | 받음 | `CONFIG_UNSUPPORTED_KEY`. 계좌 규칙은 `rule update`로 고친다 |
+| `rule update`의 그 유형이 읽지 않는 키, 형식 밖의 거래 시간, `enabled`·`type`·`id`를 준 `--param` | 저장됨(거래 시간은 일부만 거부) | `RULE_UPDATE_ERROR`(종료 코드 1) |
+| 규칙을 싣지 못한 계좌의 `rule list`·`rule info` | 드러나지 않음(`rule list`는 종료 코드 0) | `RULE_CONFIG_ERROR`(종료 코드 1) |
+| 정지된 계좌의 `bot start` | 시작됨 | `ACCOUNT_SUSPENDED` |
+| 가상 계좌의 `broker reconcile`(`--fix` 없이도) | 대사함 | `ACCOUNT_RECONCILE_NOT_APPLICABLE` |
+| 기본값과 합쳐 뒤집힌 날짜 구간의 `treasury snapshot`·`treasury portfolio history`(`--from`만 미래 등) | 빈 결과(종료 코드 0) | `INVALID_DATE_RANGE`(종료 코드 1) |
+| `strategy submit`·`strategy validate`의 이름과 버전 | 형식 검사 없음 | 이름은 영문·숫자·`_`·`-` 1자에서 30자, 버전은 숫자 한 마디에서 세 마디(`1.2.0`)만. 한글·공백이 든 이름과 `-rc` 꼬리표는 거부. 등록된 전략은 그대로 |
+| `instrument sync` | `system.toml`의 옛 `[broker]` 절에 앱 키가 있어야 함. 한 시장을 못 받아도 성공 | 앱 키가 필요 없고, 한 시장이라도 못 받으면 실패(종료 코드 1) |
+| `symbol` 값이 없는 행이 있는 `instrument import` | 앞의 행이 저장된 채 실패할 수 있음. `--dry-run`은 성공 | 아무것도 쓰지 않고 실패. `--dry-run`도 `INSTRUMENT_MISSING_COLUMNS`(종료 코드 1) |
+| `member register`·`member update-scopes`의 `--scopes`에 낀 빈 칸(`a,,b`, 끝의 쉼표)이나 공백뿐인 값 | 권한이 지워지거나 줄어듦 | `MEMBER_INVALID_SCOPE` |
+
+### 값이 달라지는 것
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| 봇 정지와 계좌 정지(`account suspend`, `system halt`) | 봇만 멈추고 열린 주문은 증권사에 남음 | 그 봇이나 그 계좌의 열린 주문의 취소를 요청하고 등록된 스탑을 만료시킨다. 계좌 정지는 취소를 기다리지 않고 돌아오며 결과는 알림으로 온다. 서버의 종료는 열린 주문을 취소하지 않는다 |
+| 다시 뜬 서버의 봇 | 목록에 없음 | DB의 봇이 [되살아난다](#돈과-주문) |
+| `rule update`에 적지 않은 것 | `--enabled`를 빼면 켜지고, 그 유형의 항목이 준 파라미터만으로 바뀜 | 켜짐과 꺼짐은 유지된다. 저장된 항목이 유효하면 적지 않은 파라미터도 유지되고(지우는 길은 없다), 싣지 못하던 항목이면 준 파라미터만 남는다. 응답에 `dropped_items`(버린 항목, 없으면 빈 목록)가 있다 |
+| `rule list`·`rule info`가 보이는 규칙 | `system.toml`의 `rules.global`·`rules.strategy`만. 계좌에 저장된 규칙은 보이지 않음 | 그 계좌에 실제로 적용되는 규칙. `rules.global`·`rules.strategy`의 행은 사라진다 |
+| `broker reconcile --fix`의 `fix_applied` | 늘 `true` | 보정을 하는 길을 탔을 때만(봇이 정확히 하나인 계좌) `true`. text에는 「자동 보정: 안 함」 줄이 나온다 |
+| 날짜 없는 `treasury snapshot` | 오늘(UTC)의 것, 없으면 `SNAPSHOT_NOT_FOUND` | 가장 최근 것. 날짜 구간의 기본값과 `treasury portfolio history`의 「오늘」도 UTC에서 KST로 바뀐다 |
+| `trade list`·`report performance`·`strategy summary`·`strategy performance`의 날짜 | UTC | KST(날짜의 조건, 일·주·월의 묶음, `active_days`). `treasury transactions`·`audit list`·`bot logs`는 UTC 그대로 |
+| `strategy performance`의 성과 | 최대 낙폭을 마지막 고점으로 나눔, 거래마다의 샤프 비율, 순손익에서 매도 수수료를 두 번 뺌, 손익 이력이 없는 매도를 수수료만큼의 손실로 셈 | 시작 자본(할당 예산)부터 잰 최대 낙폭(대개 커진다. 모르면 `null`), 일간 수익률의 연환산 샤프 비율(없을 수 있다), 수수료를 한 번만 뺀 순손익, 이력 없는 매도는 손익 0. **올리기 앞뒤의 수치를 견줄 수 없습니다** |
+| `feed config check`의 인증·권한 오류 | 「검증 불가 (네트워크)」나 「유효」 | 「인증 실패」, `valid`는 `false`(구분은 `detail`). 해석할 수 없는 응답은 「검증 불가 (응답 형식)」 |
+
+### 오류 코드와 종료 코드
+
+오류의 `message` 문장이 여러 곳에서 바뀌었습니다(백테스트 실패는 트레이스백 대신 한 줄입니다). `message`가 아니라 `code`로 분기하세요.
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| `system halt`가 일부 계좌를 정지하지 못할 때 | `EXECUTION_ERROR`. 첫 실패에서 멈춰 나머지 계좌가 정지되지 않음 | `ACCOUNT_SUSPEND_ALL_FAILED`. 실패한 계좌를 지나 나머지를 정지한다(종료 코드는 둘 다 1) |
+| `system clear-halt`가 일부 계좌를 재개하지 못할 때 | `EXECUTION_ERROR`, 첫 실패에서 멈춤 | `ACCOUNT_ACTIVATE_ALL_FAILED`, 첫 실패에서 멈춤(종료 코드는 둘 다 1) |
+| 서버가 살아 있는데 연결이 안 될 때 | `IPC_SERVER_NOT_RUNNING` | 시간 초과는 `IPC_TIMEOUT`, 권한 거부 등은 `EXECUTION_ERROR` |
+| 떠 있는 서버가 오류나 시간 초과를 답한 `broker status`·`balance`·`positions`·`reconcile` | 증권사에 직접 연결해 성공(종료 코드 0) | 그 오류(종료 코드 1). 직접 연결은 서버가 멈췄을 때만 한다 |
+| 이미 폐기된 멤버의 폐기, 비활성 멤버의 권한 변경과 토큰 회전 | `EXECUTION_ERROR` | `MEMBER_STATE_CONFLICT` |
+| 서버 실행 중 없는 전략의 `bot create` | `EXECUTION_ERROR` | `STRATEGY_NOT_FOUND` |
+| 서버 실행 중 허용되지 않은 `strategy set-status` | `EXECUTION_ERROR` | `STRATEGY_INVALID_STATUS_TRANSITION` |
+| 증권사의 토큰 발급 응답을 해석하지 못할 때 | `EXECUTION_ERROR` | `BROKER_AUTH_FAILED` |
+| 같은 ID의 계좌 생성이 겹칠 때 | `EXECUTION_ERROR`일 수 있음 | `ACCOUNT_ALREADY_EXISTS` |
+| IPC의 `bot.create`·`bot.update`에 준 범위 밖의 실행 간격과 런타임 값 | `EXECUTION_ERROR` | `VALIDATION_ERROR` |
+| `member`의 비밀 파일 옵션이 디렉터리이거나 읽을 수 없는 파일일 때 | `CLI_USAGE_ERROR`(종료 코드 text 2, JSON 1) | `MEMBER_PASSWORD_FILE_NOT_FOUND`(종료 코드 1) |
+| `--` 뒤에 적은 `--format json`의 사용 오류 | JSON, 종료 코드 1 | 읽지 않는다. text, 종료 코드 2(앞에도 `--format json`이 있으면 그대로) |
+| `instrument sync`의 실패, `update`의 디스크 부족 | JSON 모드에서도 봉투가 없음 | `INSTRUMENT_SYNC_FAILED`, `UPDATE_INSUFFICIENT_DISK_SPACE` |
+| `config set`의 예상 밖 오류 | 코드 없음, 종료 코드 0 | 코드가 있고 종료 코드 1 |
+| 처리되지 않은 예외 | traceback(종료 코드 1) | `EXECUTION_ERROR` 한 줄(종료 코드 1) |
+
+### text 출력
+
+| 칸 | 전 | 뒤 |
+|----|----|----|
+| 거의 모든 명령의 오류 줄(stderr) | `Error: <message>`. `bot`의 IPC 오류와 `config set` 등 일부만 코드가 있었음 | `Error: <code>: <message>` |
+| 인증과 권한의 실패 | 머리 없는 한 줄. 하위 명령 뒤에 적은 `--format json`에서도 stdout이 비어 있음 | `Error: auth_failed: …`처럼 코드가 붙고, 그 자리의 `--format json`에서도 JSON 봉투가 stdout으로 나간다(종료 코드는 둘 다 1) |
+| 빈 결과 등 사전을 그대로 찍던 자리 | `{'message': '등록된 전략 없음', 'strategies': []}` | `등록된 전략 없음` 같은 문장이나 키·값 줄 |
+
+### 더해진 것
+
+새 명령 `broker order-history`, `report list`의 `--limit`·`--offset`, `report performance`·`trade list`·`strategy summary`의 `--account`, `trade list`의 행의 `account_id`가 더해졌습니다.
+
+---
+
 ## ❌ 실패 출력의 변경
 
 JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 나갑니다. text 모드의 실패는 stderr에 `Error: <code>: <message>` 줄을 냅니다. 다음 자리에서는 그 줄의 앞이나 뒤로 줄이 더 나갑니다.
@@ -444,6 +529,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 | 같은 때의 `system stop` | CLI 자신에게 종료 시그널 | `PROCESS_NOT_FOUND`(종료 코드 1), PID 파일을 정리 |
 | 서버가 실행 중이지만 PID 파일의 값이 CLI 자신의 PID이거나 죽은 PID일 때(다른 컨테이너에서 돌린 CLI 등)의 `system stop` | CLI 자신에게 종료 시그널을 보내거나 PID 파일을 지움 | 새 코드 `SERVER_PID_UNREACHABLE`(종료 코드 1). 시그널을 보내지 않고 PID 파일을 남긴다. 서버를 띄운 쪽에서 멈추세요 |
 | 서버의 기동의 처음과 종료의 끝(PID 파일이 없거나 옛 값인 동안) | 실행 중이 아님 | 실행 중으로 본다: `system start`·`update`와 구조 변경은 거부. `system stop`은 PID 파일이 없으면 전과 같이 `PID_NOT_FOUND`(종료 코드 1)이고, 옛 값이 CLI 자신의 PID이거나 죽은 PID이면 위 칸의 `SERVER_PID_UNREACHABLE`. 종료를 기다리는 스크립트는 PID 파일이 사라지는 것이 아니라 프로세스가 끝나는 것을 기다리세요 |
+| 다른 계정으로 띄운 서버가 살아 있고 이 CLI가 시그널을 보낼 수 없을 때 | 실행 중이 아님. `system stop`은 `PROCESS_NOT_FOUND`를 내며 그 서버의 PID 파일을 지움 | 실행 중으로 본다: `system start`·`update`와 구조 변경은 거부되고, 서버가 멈췄다고 보고 직접 하던 명령은 거부되거나 서버로 넘어간다. `system stop`은 `EXECUTION_ERROR`(종료 코드 1)이고 PID 파일이 남는다 |
 | 잠금 파일을 열거나 걸 수 없을 때 | PID 파일만 보고 판정 | 거부(종료 코드 1). 문구에 잠금 파일의 경로가 있다 |
 
 - 잠금 파일은 서버를 띄운 계정만 열 수 있고 서버가 끝나도 남습니다. 서버를 다른 계정으로 띄운 적이 있어 `Permission denied`로 거부되면, 서버가 멈춘 것을 확인하고 그 파일의 소유자를 서버와 CLI를 돌리는 계정으로 바꾸세요.
@@ -453,8 +539,7 @@ JSON 모드의 실패는 다음 모양의 에러 봉투로 stdout에 한 줄로 
 
 ## ✅ 바뀌지 않은 것
 
-- **text 출력** — 위 실패 출력의 접두와 [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경), [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에 적은 것을 빼고 그대로입니다.
-- **종료 코드** — [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경)에 적은 조건의 전략과 [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력)에서 성공과 실패가 바뀐 칸(이미 멈춘 봇의 `bot stop`, 에러인 봇의 `bot update` 등)과 [서버 실행 여부의 판정](#서버-실행-여부의-판정)에 적은 칸을 빼고 이 문서의 명령 모두 그대로입니다.
+- **text 출력과 종료 코드** — [v0.12.0에서 올린 뒤 달라지는 것](#v0120에서-올린-뒤-달라지는-것), [실패 출력의 변경](#-실패-출력의-변경), [`strategy info`의 text 출력 변경](#strategy-info의-text-출력-변경), [봇의 수명주기를 감독자가 맡은 뒤의 출력](#봇의-수명주기를-감독자가-맡은-뒤의-출력), [서버 실행 여부의 판정](#서버-실행-여부의-판정)에 적은 것을 빼고 그대로입니다.
 - **전부터 봉투였던 명령의 JSON** — 다음 명령은 전부터 `{"status": "ok", "message", "data"}`를 냈고 그대로입니다.
   - `account activate`·`create`·`delete`·`repair-timezone`·`suspend`
   - `approval approve`·`cancel`·`cancel-invalid`·`reject`·`reopen`·`request`·`review`
