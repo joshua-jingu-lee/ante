@@ -35,7 +35,7 @@ Treasury는 아래 이벤트로 자금을 정산하고 스냅샷을 저장한다
 | OrderFailedEvent | 80 | **잔여 예약**만 해제 (부분체결 후 실패 시 기체결분 보존) |
 | DailyReportEvent | 80 | 일별 스냅샷 저장 |
 
-> 매수 부분체결 비례 정산(per-fill 차감 · terminal 잔여 회수 · `OrderTracker` terminal 판정 · tracker 부재 시 full-fill fallback)의 상세 의미는 [03-treasury-model.md](03-treasury-model.md) "매수 부분체결 비례 정산"을 따른다. buy 한정 — 매도는 예약 부재로 per-fill 누적 가산이 이미 정확하다(#1947, D5).
+> 매수 부분체결 비례 정산의 상세 의미는 [03-treasury-model.md](03-treasury-model.md) "매수 부분체결 비례 정산"을 따른다.
 
 ### Active-order readiness gate (계층 2, #2396)
 
