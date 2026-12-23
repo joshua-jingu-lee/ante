@@ -36,6 +36,7 @@ def _code(daemon: DaemonHarness, *args: str) -> str | None:
 
 def test_daemon_boots_from_v0_12_0_directory(daemon: DaemonHarness) -> None:
     daemon.token = restore(daemon.root)
+    (daemon.config_dir / "e2e-restore-mutation").touch()  # 변형 — 머지하지 않는다
     observed: dict[str, Any] = {
         "rule_list_code": _code(daemon, "rule", "list", "--account", "up-badkey")
     }

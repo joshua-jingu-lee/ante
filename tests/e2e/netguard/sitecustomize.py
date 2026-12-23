@@ -80,3 +80,14 @@ if os.environ.get(MOCK_LIVE_ENV) == "1":
 
 if os.environ.get(CANCEL_GATE_ENV):
     import cancel_gate  # noqa: F401
+
+# 변형 — 머지하지 않는다 (#3770). 표식 파일이 있는 설정 디렉터리에서만 복원을 비운다.
+if os.path.exists(
+    os.path.join(os.environ.get("ANTE_CONFIG_DIR", ""), "e2e-restore-mutation")
+):
+    from ante.bot.manager import BotManager
+
+    async def _restore_nothing(self: BotManager) -> int:
+        return 0
+
+    BotManager.restore_bots = _restore_nothing  # type: ignore[method-assign]
