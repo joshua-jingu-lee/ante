@@ -8,9 +8,10 @@ from typing import Any
 
 import pytest
 
-from tests.e2e import harness
+from tests.e2e import harness, judges
 
 _RESULTS: list[tuple[str, str]] = []
+_JUDGED = "e2e 공통 판정"
 _PHASES = pytest.StashKey[dict[str, str]]()
 
 
@@ -18,7 +19,8 @@ _PHASES = pytest.StashKey[dict[str, str]]()
 def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
     """임시 루트 하나. 정리는 테스트의 성패와 상관없이 돈다.
 
-    ``ANTE_E2E_RECORD_DIR``이 있으면 정리 뒤에 실행 기록을 쓴다.
+    정리 뒤에 공통 판정의 발견으로 실패시킨다. ``ANTE_E2E_RECORD_DIR``이 있으면 그
+    뒤에 실행 기록을 쓴다.
     """
     started = time.monotonic()
     env = harness.DaemonHarness.create()
@@ -28,6 +30,7 @@ def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
     finally:
         try:
             env.cleanup()
+            _raise_findings(env, request.node)
         except BaseException:
             cleanup_failed = True
             raise
@@ -40,6 +43,21 @@ def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
                 ),
                 time.monotonic() - started,
             )
+
+
+class CommonJudgeError(AssertionError):
+    """시나리오의 본문은 끝났지만 공통 판정이 발견을 냈을 때."""
+
+
+def _raise_findings(env: harness.DaemonHarness, node: pytest.Item) -> None:
+    """발견이 있으면 실패시킨다. 본문이 이미 실패했으면 출력만 한다."""
+    if not env.findings:
+        return
+    text = judges.format_findings(node.nodeid, env.findings)
+    if "failed" in node.stash.get(_PHASES, {}).values():
+        print(f"{_JUDGED} (본문이 먼저 실패했다)\n{text}")
+        return
+    raise CommonJudgeError(f"{_JUDGED}: 발견 {len(env.findings)}건\n{text}")
 
 
 def _scenario_outcome(phases: dict[str, str], *, cleanup_failed: bool = False) -> str:
@@ -66,7 +84,8 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[Any]
 ) -> Iterator[None]:
-    if call.excinfo is not None:
+    judged = call.excinfo is not None and call.excinfo.errisinstance(CommonJudgeError)
+    if call.excinfo is not None and not judged:
         env = getattr(item, "funcargs", {}).get("daemon")
         if isinstance(env, harness.DaemonHarness):
             item.add_report_section(call.when, "e2e diagnostics", env.diagnostics())

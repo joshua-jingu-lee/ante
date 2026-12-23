@@ -189,7 +189,7 @@ def test_an_offline_remove_is_accepted_and_the_next_boot_deletes(
     removed = daemon.cli("bot", "remove", BOT_ID, "--yes")
     offline_list = _listed(daemon)
     offline_info = _shown(daemon)
-    daemon.start(append_log=True)
+    daemon.start()
     gone = wait_until(
         lambda: _listed(daemon), lambda listed: listed == [], seconds=STATE_SECONDS
     )

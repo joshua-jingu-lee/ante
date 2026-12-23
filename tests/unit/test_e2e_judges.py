@@ -1,0 +1,996 @@
+"""e2e의 공통 판정(#3776): 로그의 해석과 기대, 자금과 원장의 등식, 틀의 구조."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextlib
+import io
+import json
+import logging
+import shutil
+import sqlite3
+import sys
+import textwrap
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.core.database import Database
+from ante.core.log.setup import setup_logging
+from ante.eventbus.bus import EventBus
+from ante.trade.fill_outbox import FillOutbox
+from ante.trade.order_tracker import OrderTracker
+from ante.trade.position import PositionHistory
+from ante.trade.recorder import TradeRecorder
+from ante.treasury.treasury import Treasury
+from tests.e2e import harness, judges
+from tests.e2e.harness import DaemonHarness
+from tests.e2e.judges import (
+    Finding,
+    GapExpectation,
+    LogExpectation,
+    LogSegment,
+    judge_ledger,
+    judge_log,
+    parse_log,
+)
+
+pytest_plugins = ["pytester"]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+E2E_DIR = REPO_ROOT / "tests" / "e2e"
+
+AT = "2026-12-23 08:03:44,705"
+READY = f"{AT} [INFO] __main__: {judges.READY_MESSAGE} — 종료 시그널 대기 중"
+STOPPED = f"{AT} [INFO] __main__: {judges.STOPPED_MESSAGE}"
+TRACEBACK = """Traceback (most recent call last):
+  File "x.py", line 1, in f
+ValueError: y"""
+CHAINED = f"""{TRACEBACK}
+
+During handling of the above exception, another exception occurred:
+
+{TRACEBACK}
+
+The above exception was the direct cause of the following exception:
+
+{TRACEBACK}"""
+GROUP = """  + Exception Group Traceback (most recent call last):
+  |   File "x.py", line 1, in f
+  | ExceptionGroup: two (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "x.py", line 2, in g
+    | ValueError: y
+    +------------------------------------"""
+
+
+def _line(level: str, message: str, logger: str = "ante.a") -> str:
+    return f"{AT} [{level}] {logger}: {message}"
+
+
+def _log(*lines: str) -> str:
+    return "\n".join([READY, *lines, STOPPED]) + "\n"
+
+
+def _judged(*lines: str, expect: tuple[LogExpectation, ...] = ()) -> list[Finding]:
+    return judge_log([LogSegment(_log(*lines), ready=True)], expect)
+
+
+def _rules(findings: list[Finding]) -> list[str]:
+    return [f.rule for f in findings]
+
+
+class TestLogViolations:
+    @pytest.mark.parametrize(
+        ("lines", "source"),
+        [
+            ([_line("ERROR", "x")], "ERROR ante.a | 트레이스백 없음"),
+            ([_line("CRITICAL", "x")], "CRITICAL ante.a | 트레이스백 없음"),
+            ([_line("ERROR", "x"), TRACEBACK], "ERROR ante.a | 트레이스백 있음"),
+            ([_line("WARNING", "x"), TRACEBACK], "WARNING ante.a | 트레이스백 있음"),
+            ([_line("DEBUG", "x"), TRACEBACK], "DEBUG ante.a | 트레이스백 있음"),
+            ([_line("WARNING", "x"), GROUP], "WARNING ante.a | 트레이스백 있음"),
+            (
+                [_line("INFO", "x"), "Exception in thread T-1:", TRACEBACK],
+                "INFO ante.a | 트레이스백 있음",
+            ),
+        ],
+        ids=[
+            "error",
+            "critical",
+            "error-traceback",
+            "warning-traceback",
+            "debug-traceback",
+            "exception-group",
+            "outside-logging",
+        ],
+    )
+    def test_violation(self, lines: list[str], source: str) -> None:
+        (finding,) = _judged(*lines)
+        assert (finding.rule, finding.key) == ("LOG", "기동 1")
+        assert finding.detail.startswith(source)
+
+    @pytest.mark.parametrize("trace", [TRACEBACK, GROUP], ids=["plain", "group"])
+    def test_traceback_before_the_first_record(self, trace: str) -> None:
+        segment = LogSegment(trace + "\n" + _log(), ready=True)
+        (finding,) = judge_log([segment])
+        assert finding.detail.startswith("- - | 트레이스백 있음")
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            [],
+            [_line("INFO", "[ERROR] ante.b: 문구 안의 수준")],
+            [_line("WARNING", "x"), "이어지는 줄 [ERROR]"],
+            [_line("INFO", f"앞말 {AT} [ERROR] ante.b: 줄의 처음이 아니다")],
+        ],
+        ids=["clean", "level-in-message", "continuation", "head-in-message"],
+    )
+    def test_not_a_violation(self, lines: list[str]) -> None:
+        assert _judged(*lines) == []
+
+    def test_plain_lines_before_the_first_record_pass(self) -> None:
+        assert judge_log([LogSegment("시작\n" + _log(), ready=True)]) == []
+
+
+class TestParse:
+    def test_message_keeps_lines_before_the_traceback(self) -> None:
+        (record,) = parse_log("\n".join([_line("ERROR", "가"), "나", TRACEBACK]))
+        assert record.message == "가\n나"
+        assert (record.has_traceback, record.tracebacks) == (True, 1)
+
+    @pytest.mark.parametrize(
+        ("trace", "count"),
+        [
+            (TRACEBACK, 1),
+            (CHAINED, 1),
+            (GROUP, 1),
+            (f"{TRACEBACK}\n{TRACEBACK}", 2),
+            (f"{TRACEBACK}\n{GROUP}", 2),
+        ],
+        ids=["one", "chained", "group", "two", "one-and-group"],
+    )
+    def test_counts_unrelated_tracebacks(self, trace: str, count: int) -> None:
+        (record,) = parse_log(_line("ERROR", "x") + "\n" + trace)
+        assert record.tracebacks == count
+
+
+class TestExpectations:
+    ERROR = LogExpectation("ante.a", "ERROR", r"주문 \d+ 실패")
+
+    def test_matching_expectation_is_consumed(self) -> None:
+        assert _judged(_line("ERROR", "주문 12 실패"), expect=(self.ERROR,)) == []
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            [_line("ERROR", "주문 12 실패!")],
+            [_line("ERROR", "앞 주문 12 실패")],
+            [_line("CRITICAL", "주문 12 실패")],
+            [_line("ERROR", "주문 12 실패", logger="ante.a.b")],
+            [_line("ERROR", "주문 12 실패"), TRACEBACK],
+            [_line("ERROR", "주문 12 실패"), "이어지는 줄"],
+        ],
+        ids=["suffix", "prefix", "level", "logger", "traceback", "more-lines"],
+    )
+    def test_near_miss_is_a_violation_and_unused(self, lines: list[str]) -> None:
+        assert _rules(_judged(*lines, expect=(self.ERROR,))) == ["LOG", "EXPECT_LOG"]
+
+    @pytest.mark.parametrize("seen", [0, 1, 3])
+    def test_count_must_match(self, seen: int) -> None:
+        expected = LogExpectation("ante.a", "ERROR", "x", times=2)
+        findings = _judged(*[_line("ERROR", "x")] * seen, expect=(expected,))
+        assert _rules(findings) == ["EXPECT_LOG"]
+        assert f"{seen}건 (기대 2건)" in findings[0].detail
+        assert _judged(*[_line("ERROR", "x")] * 2, expect=(expected,)) == []
+
+    def test_traceback_expectation(self) -> None:
+        expected = LogExpectation("ante.a", "ERROR", "x", traceback=True)
+        for trace in (TRACEBACK, CHAINED, GROUP):
+            assert _judged(_line("ERROR", "x"), trace, expect=(expected,)) == []
+        bare = _judged(_line("ERROR", "x"), expect=(expected,))
+        assert _rules(bare) == ["LOG", "EXPECT_LOG"]
+
+    def test_expected_traceback_does_not_hide_a_second_one(self) -> None:
+        expected = LogExpectation("ante.a", "ERROR", "x", traceback=True)
+        findings = _judged(
+            _line("ERROR", "x"), TRACEBACK, TRACEBACK, expect=(expected,)
+        )
+        assert _rules(findings) == ["LOG", "EXPECT_LOG"]
+
+    def test_bad_expectation_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="times"):
+            LogExpectation("ante.a", "ERROR", "x", times=0)
+        with pytest.raises(ValueError, match="reason"):
+            GapExpectation("R1", "a/b", 1.0, 2.0, " ")
+
+
+class TestSegments:
+    def test_ready_boot_without_ready_line(self) -> None:
+        (finding,) = judge_log([LogSegment(STOPPED, ready=True)])
+        assert (finding.rule, finding.key) == ("BOOT", "기동 1")
+
+    def test_ready_line_twice_in_one_boot(self) -> None:
+        segment = LogSegment(f"{READY}\n{READY}\n{STOPPED}", ready=True)
+        assert _rules(judge_log([segment])) == ["BOOT"]
+
+    def test_ready_line_of_another_boot_does_not_count(self) -> None:
+        both = LogSegment(f"{READY}\n{READY}\n{STOPPED}", ready=True)
+        none = LogSegment(STOPPED, ready=True)
+        findings = judge_log([both, none])
+        assert [(f.rule, f.key) for f in findings] == [
+            ("BOOT", "기동 1"),
+            ("BOOT", "기동 2"),
+        ]
+
+    def test_boot_that_never_got_ready_needs_no_ready_line(self) -> None:
+        assert judge_log([LogSegment("", ready=False)]) == []
+
+    def test_stop_line_of_an_earlier_boot_does_not_count(self) -> None:
+        first = LogSegment(_log(), ready=True)
+        assert judges.stopped_cleanly([first])
+        assert not judges.stopped_cleanly([first, LogSegment(READY, ready=True)])
+        assert not judges.stopped_cleanly([])
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            _line("INFO", judges.STOPPED_MESSAGE),
+            _line("INFO", f"앞말 {judges.STOPPED_MESSAGE}", logger="__main__"),
+            judges.STOPPED_MESSAGE,
+        ],
+        ids=["other-logger", "not-at-start", "not-a-record"],
+    )
+    def test_marker_must_be_the_main_record(self, line: str) -> None:
+        assert not judges.stopped_cleanly([LogSegment(f"{READY}\n{line}", True)])
+
+    def test_markers_are_the_product_messages(self) -> None:
+        source = (REPO_ROOT / "src/ante/main.py").read_text(encoding="utf-8")
+        for message in (judges.READY_MESSAGE, judges.STOPPED_MESSAGE):
+            assert source.count(f'logger.info("{message}') == 1
+
+
+@pytest.fixture
+def product_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[io.StringIO]:
+    """``setup_logging``이 만든 핸들러의 출력. 끝나면 로깅을 되돌린다."""
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    logger_class = logging.getLoggerClass()
+    stream = io.StringIO()
+    monkeypatch.delenv("ANTE_LOG_JSONL", raising=False)
+    monkeypatch.setattr(sys, "stdout", stream)
+    try:
+        setup_logging({"system.log_level": "INFO"})
+        yield stream
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+        logging.setLoggerClass(logger_class)
+
+
+def test_real_handler_output_is_parsed(product_log: io.StringIO) -> None:
+    logger = logging.getLogger("ante.judges.probe")
+    logger.info("[ERROR] 문구")
+    logger.error("오류 %d", 1)
+    logger.critical("치명\n둘째 줄")
+    try:
+        try:
+            raise KeyError("a")
+        except KeyError as exc:
+            raise ValueError("b") from exc
+    except ValueError:
+        logger.warning("경고", exc_info=True)
+    try:
+        raise ExceptionGroup("g", [ValueError("c")])
+    except ExceptionGroup:
+        logger.exception("묶음")
+    records = parse_log(product_log.getvalue())
+    assert [(r.level, r.message, r.has_traceback, r.tracebacks) for r in records] == [
+        ("INFO", "[ERROR] 문구", False, 0),
+        ("ERROR", "오류 1", False, 0),
+        ("CRITICAL", "치명\n둘째 줄", False, 0),
+        ("WARNING", "경고", True, 1),
+        ("ERROR", "묶음", True, 1),
+    ]
+    assert {r.logger for r in records} == {"ante.judges.probe"}
+    assert [r.violates for r in records] == [False, True, True, True, True]
+
+
+class TestExcerpt:
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            "ante_ak_abcDEF123",
+            "api_key=abc123",
+            "app_secret: abc123",
+            "'token': 'abc123'",
+            "Bearer abc123",
+            "0123456789abcdef0123456789abcdef",
+        ],
+    )
+    def test_secret_shapes_are_hidden(self, secret: str) -> None:
+        text = judges.excerpt(f"앞 {secret} 뒤")
+        assert "abc" not in text
+        assert text.startswith("앞 ")
+        assert text.endswith(" 뒤")
+
+    def test_given_values_are_hidden(self) -> None:
+        assert judges.excerpt("a hush b", ["", "hush"]) == "a <redacted> b"
+
+    def test_only_the_front_is_kept(self) -> None:
+        text = judges.excerpt("가" * 500 + "끝")
+        assert len(text) == judges.EXCERPT_CHARS + 1
+        assert "끝" not in text
+
+    def test_traceback_lines_are_not_shown(self) -> None:
+        (finding,) = _judged(_line("ERROR", "x"), TRACEBACK)
+        assert "x.py" not in finding.detail
+        assert "ValueError" not in finding.detail
+
+
+# ── 등식 ────────────────────────────────────────────────────────────────
+
+BUDGET = (
+    "INSERT INTO bot_budgets"
+    " (bot_id, account_id, allocated, available, reserved, spent, returned)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?)"
+)
+TRANSACTION = (
+    "INSERT INTO treasury_transactions (bot_id, account_id, transaction_type, amount)"
+    " VALUES (?, ?, ?, ?)"
+)
+RESERVATION = (
+    "INSERT INTO treasury_reservations (order_id, bot_id, account_id, remaining)"
+    " VALUES (?, ?, ?, ?)"
+)
+ORDER = (
+    "INSERT INTO order_tracker (order_id, account_id, bot_id, strategy_id,"
+    " broker_order_id, symbol, side, ordered_qty, recorded_filled_qty, status,"
+    " submitted_date) VALUES (?, 'live', ?, 's', ?, '000001', ?, ?, ?, ?, '20261223')"
+)
+TRADE = (
+    "INSERT INTO trades (trade_id, bot_id, strategy_id, symbol, side, quantity, price,"
+    " status, commission, order_id, account_id)"
+    " VALUES (?, ?, 's', '000001', ?, ?, ?, ?, ?, ?, ?)"
+)
+POSITION = (
+    "INSERT INTO positions (bot_id, symbol, quantity, account_id)"
+    " VALUES (?, '000001', ?, ?)"
+)
+OUTBOX = "INSERT INTO fill_outbox (fill_dedup_key, payload, published) VALUES (?, ?, ?)"
+
+
+async def _create_schema(path: Path) -> None:
+    db = Database(str(path))
+    await db.connect()
+    try:
+        outbox = FillOutbox(db)
+        await outbox.initialize()
+        tracker = OrderTracker(db, outbox=outbox)
+        await tracker.initialize()
+        history = PositionHistory(db)
+        await history.initialize()
+        await TradeRecorder(db, history).initialize()
+        treasury = Treasury(db, EventBus(), account_id="live", order_tracker=tracker)
+        await treasury.initialize()
+    finally:
+        await db.close()
+
+
+@pytest.fixture(scope="module")
+def schema_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """제품의 초기화가 만든 빈 스키마."""
+    path = tmp_path_factory.mktemp("judges") / "schema.db"
+    asyncio.run(_create_schema(path))
+    return path
+
+
+@pytest.fixture
+def ledger(schema_db: Path, tmp_path: Path) -> Path:
+    """등식 일곱이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
+    path = tmp_path / "ante.db"
+    shutil.copy(schema_db, path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(BUDGET, ("b1", "live", 1000.0, 666.7, 50.0, 402.4, 119.1))
+        conn.execute(BUDGET, ("v1", "virt", 500.0, 399.9, 0.0, 100.1, 0.0))
+        conn.executemany(
+            TRANSACTION,
+            [
+                ("b1", "live", "allocate", 1200.0),
+                ("b1", "live", "deallocate", 200.0),
+                ("b1", "live", "fill", 400.0),
+                ("b1", "live", "bot_stopped_release", 7.0),
+                ("v1", "virt", "allocate", 500.0),
+                ("gone", "live", "allocate", 300.0),
+                ("gone", "live", "release", 300.0),
+            ],
+        )
+        conn.executemany(
+            ORDER,
+            [
+                ("o-full", "b1", "B1", "buy", 3.0, 3.0, "filled"),
+                ("o-part", "b1", "B2", "buy", 4.0, 1.0, "partially_filled"),
+                ("o-sell", "b1", "B3", "sell", 1.0, 1.0, "filled"),
+                ("o-exp", "b1", "B4", "buy", 1.0, 0.0, "expired"),
+            ],
+        )
+        conn.execute(RESERVATION, ("o-part", "b1", "live", 40.0))
+        conn.execute(RESERVATION, ("o-exp", "b1", "live", 10.0))
+        conn.executemany(
+            TRADE,
+            [
+                ("t1", "b1", "buy", 2.0, 100.0, "filled", 1.2, "o-full", "live"),
+                ("t2", "b1", "buy", 1.0, 100.0, "filled", 0.6, "o-full", "live"),
+                ("t3", "b1", "buy", 1.0, 100.0, "filled", 0.6, "o-part", "live"),
+                ("t4", "b1", "sell", 1.0, 120.0, "filled", 0.9, "o-sell", "live"),
+                ("t5", "b1", "buy", 9.0, 100.0, "rejected", 0.0, "o-no", "live"),
+                ("t6", "v1", "buy", 1.0, 100.0, "filled", 0.1, "v-1", "virt"),
+            ],
+        )
+        conn.execute(POSITION, ("b1", 3.0, "live"))
+        conn.execute(POSITION, ("v1", 1.0, "virt"))
+        conn.execute(OUTBOX, ("k1", json.dumps({"bot_id": "b1"}), 1))
+        conn.commit()
+    return path
+
+
+def _change(path: Path, *statements: str) -> None:
+    with closing(sqlite3.connect(path)) as conn:
+        for statement in statements:
+            conn.execute(statement)
+        conn.commit()
+
+
+def test_every_equation_holds(ledger: Path) -> None:
+    assert judge_ledger(ledger) == []
+
+
+def test_every_equation_sees_rows(ledger: Path) -> None:
+    with closing(sqlite3.connect(ledger)) as conn:
+        rows = {
+            r: len(conn.execute(q).fetchall()) for r, q in judges.LEDGER_QUERIES.items()
+        }
+    assert rows == {"R1": 2, "R2": 2, "R3": 3, "R4": 2, "R5": 2, "R6": 4, "R7": 4}
+
+
+BREAKS = [
+    (
+        "available",
+        ["UPDATE bot_budgets SET available = 667.7 WHERE bot_id = 'b1'"],
+        [("R1", "live/b1", "667.7 != 666.7")],
+    ),
+    (
+        "reservation-row-left",
+        [
+            "INSERT INTO treasury_reservations"
+            " (order_id, bot_id, account_id, remaining)"
+            " VALUES ('o-x', 'v1', 'virt', 5.0)"
+        ],
+        [
+            ("R2", "virt/v1", "0.0 != 5.0"),
+            ("R4", "virt/v1/o-x", "추적 없음 != open|partially_filled|expired"),
+        ],
+    ),
+    (
+        "reservation-row-missing",
+        ["DELETE FROM treasury_reservations WHERE order_id = 'o-exp'"],
+        [("R2", "live/b1", "50.0 != 40.0")],
+    ),
+    (
+        "reservation-without-budget",
+        [
+            "UPDATE treasury_reservations SET bot_id = 'gone' WHERE order_id = 'o-exp'",
+            "UPDATE bot_budgets SET reserved = 40, available = 676.7"
+            " WHERE bot_id = 'b1'",
+        ],
+        [("R2", "live/gone", "0 != 10.0")],
+    ),
+    (
+        "allocate-row-missing",
+        ["DELETE FROM treasury_transactions WHERE transaction_type = 'deallocate'"],
+        [("R3", "live/b1", "1000.0 != 1200.0")],
+    ),
+    (
+        "budget-without-any-transaction",
+        ["DELETE FROM treasury_transactions WHERE bot_id = 'v1'"],
+        [("R3", "virt/v1", "500.0 != 0")],
+    ),
+    (
+        "release-row-missing",
+        ["DELETE FROM treasury_transactions WHERE transaction_type = 'release'"],
+        [("R3", "live/gone", "0 != 300.0")],
+    ),
+    (
+        "transaction-of-another-account",
+        ["UPDATE treasury_transactions SET account_id = 'live' WHERE bot_id = 'v1'"],
+        [("R3", "live/v1", "0 != 500.0"), ("R3", "virt/v1", "500.0 != 0")],
+    ),
+    (
+        "reservation-of-a-closed-order",
+        ["UPDATE order_tracker SET status = 'cancelled' WHERE order_id = 'o-part'"],
+        [("R4", "live/b1/o-part", "cancelled != open|partially_filled|expired")],
+    ),
+    (
+        "position-too-large",
+        ["UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'"],
+        [("R5", "live/b1/000001", "4.0 != 3.0")],
+    ),
+    (
+        "position-row-missing",
+        ["DELETE FROM positions WHERE bot_id = 'v1'"],
+        [("R5", "virt/v1/000001", "0 != 1.0")],
+    ),
+    (
+        "position-without-trades",
+        [
+            "INSERT INTO positions (bot_id, symbol, quantity, account_id)"
+            " VALUES ('b1', '000002', 2, 'live')"
+        ],
+        [("R5", "live/b1/000002", "2.0 != 0")],
+    ),
+    (
+        "recorded-quantity",
+        [
+            "UPDATE order_tracker SET recorded_filled_qty = 1.5"
+            " WHERE order_id = 'o-full'"
+        ],
+        [("R6", "live/b1/o-full", "1.5 != 3.0")],
+    ),
+    (
+        "bought-twice",
+        ["UPDATE bot_budgets SET spent = 200.2, available = 299.8 WHERE bot_id = 'v1'"],
+        [("R7", "virt/v1/spent", "200.2 != 100.1")],
+    ),
+    (
+        "sold-twice",
+        [
+            "UPDATE bot_budgets SET returned = 238.2, available = 785.8"
+            " WHERE bot_id = 'b1'"
+        ],
+        [("R7", "live/b1/returned", "238.2 != 119.1")],
+    ),
+    (
+        "infinite",
+        ["UPDATE positions SET quantity = 9e999 WHERE bot_id = 'v1'"],
+        [("R5", "virt/v1/000001", "inf != 1.0")],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("statements", "expected"),
+    [(b[1], b[2]) for b in BREAKS],
+    ids=[b[0] for b in BREAKS],
+)
+def test_broken_ledger(
+    ledger: Path, statements: list[str], expected: list[tuple[str, str, str]]
+) -> None:
+    _change(ledger, *statements)
+    found = [(f.rule, f.key, f.detail) for f in judge_ledger(ledger)]
+    assert sorted(found) == sorted(expected)
+
+
+def test_every_equation_has_a_broken_row() -> None:
+    broken = {rule for _, _, expected in BREAKS for rule, _, _ in expected}
+    assert broken == set(judges.LEDGER_QUERIES)
+
+
+@pytest.mark.parametrize("status", judges.RESERVED_ORDER_STATUSES)
+def test_reservation_may_stay_with_these_statuses(ledger: Path, status: str) -> None:
+    _change(ledger, f"UPDATE order_tracker SET status = '{status}'")
+    assert judge_ledger(ledger) == []
+
+
+def test_adjusted_symbol_is_left_out_of_the_position_equation(ledger: Path) -> None:
+    _change(ledger, "UPDATE positions SET quantity = 7 WHERE bot_id = 'b1'")
+    assert _rules(judge_ledger(ledger)) == ["R5"]
+    with closing(sqlite3.connect(ledger)) as conn:
+        conn.execute(
+            TRADE, ("t9", "b1", "buy", 4.0, 0.0, "adjusted", 0.0, None, "live")
+        )
+        conn.commit()
+    assert judge_ledger(ledger) == []
+
+
+def test_unpublished_fill_leaves_only_that_bot_out_of_the_settlement(
+    ledger: Path,
+) -> None:
+    _change(
+        ledger,
+        "UPDATE bot_budgets SET spent = spent + 10, available = available - 10",
+    )
+    assert _rules(judge_ledger(ledger)) == ["R7", "R7"]
+    with closing(sqlite3.connect(ledger)) as conn:
+        conn.execute(OUTBOX, ("k2", json.dumps({"bot_id": "b1"}), 0))
+        conn.commit()
+    (finding,) = judge_ledger(ledger)
+    assert (finding.rule, finding.key) == ("R7", "virt/v1/spent")
+
+
+class TestUnreadableDatabase:
+    def test_missing_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "none.db"
+        (finding,) = judge_ledger(path)
+        assert (finding.rule, finding.key) == ("DB", "none.db")
+        assert not path.exists()
+
+    def test_not_a_database(self, tmp_path: Path) -> None:
+        path = tmp_path / "ante.db"
+        path.write_bytes(b"not a database" * 100)
+        assert _rules(judge_ledger(path)) == ["DB"]
+
+    def test_empty_file_fails_every_rule(self, tmp_path: Path) -> None:
+        path = tmp_path / "ante.db"
+        path.touch()
+        assert _rules(judge_ledger(path)) == list(judges.LEDGER_QUERIES)
+
+    @pytest.mark.parametrize(
+        ("statement", "rules"),
+        [
+            ("DROP TABLE treasury_reservations", ["R2", "R4"]),
+            ("DROP TABLE fill_outbox", ["R7"]),
+            ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
+            ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
+        ],
+        ids=["no-table", "no-outbox", "no-column", "no-trade-column"],
+    )
+    def test_missing_table_or_column(
+        self, ledger: Path, statement: str, rules: list[str]
+    ) -> None:
+        _change(ledger, statement)
+        findings = judge_ledger(ledger)
+        assert _rules(findings) == rules
+        assert {f.key for f in findings} == {"판정 불가"}
+
+    def test_value_that_cannot_be_compared(self, ledger: Path) -> None:
+        _change(ledger, "UPDATE fill_outbox SET payload = '{', published = 0")
+        (finding,) = judge_ledger(ledger)
+        assert (finding.rule, finding.key) == ("R7", "판정 불가")
+
+
+class TestGapExpectation:
+    BREAK = "UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'"
+
+    def test_exact_gap_is_consumed(self, ledger: Path) -> None:
+        _change(ledger, self.BREAK)
+        expected = GapExpectation("R5", "live/b1/000001", 4, 3, "까닭")
+        assert judge_ledger(ledger, [expected]) == []
+
+    @pytest.mark.parametrize(
+        ("rule", "key", "left", "right"),
+        [
+            ("R5", "live/b1/000001", 5, 3),
+            ("R5", "live/b1/000001", 4, 2),
+            ("R5", "live/b1", 4, 3),
+            ("R6", "live/b1/000001", 4, 3),
+        ],
+        ids=["left", "right", "key", "rule"],
+    )
+    def test_any_difference_is_refused(
+        self, ledger: Path, rule: str, key: str, left: float, right: float
+    ) -> None:
+        _change(ledger, self.BREAK)
+        expected = GapExpectation(rule, key, left, right, "까닭")
+        assert _rules(judge_ledger(ledger, [expected])) == ["R5", "EXPECT_GAP"]
+
+    def test_unused_is_a_finding(self, ledger: Path) -> None:
+        expected = GapExpectation("R5", "live/b1/000001", 4, 3, "까닭")
+        assert _rules(judge_ledger(ledger, [expected])) == ["EXPECT_GAP"]
+
+
+# ── 틀 ──────────────────────────────────────────────────────────────────
+
+
+class _FakeDaemon:
+    """프로세스를 띄우지 않는 가짜 ``Popen``. 로그를 쓰고 준비의 표식을 남긴다."""
+
+    def __init__(self, env: DaemonHarness, text: str, returncode: int | None) -> None:
+        self.env, self.text, self.returncode = env, text, returncode
+        self.pid = 910001
+        self.stdout = self.stderr = None
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> _FakeDaemon:
+        kwargs["stdout"].write(self.text.encode())
+        kwargs["stdout"].flush()
+        self.env.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        self.env.pid_path.write_text(str(self.pid))
+        self.env.socket_path.touch()
+        return self
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+Boot = Callable[..., None]
+
+
+@pytest.fixture
+def env(monkeypatch: pytest.MonkeyPatch, ledger: Path) -> Iterator[DaemonHarness]:
+    """등식이 서는 DB를 둔 하네스. 프로세스도 신호도 쓰지 않는다."""
+    monkeypatch.setattr(harness, "terminate_process_group", lambda *a, **k: "gone")
+    env = DaemonHarness.create()
+    env.token = "hush-token"
+    env.db_path.parent.mkdir()
+    shutil.copy(ledger, env.db_path)
+    monkeypatch.setattr(env, "cli", lambda *a, **k: {})
+    try:
+        yield env
+    finally:
+        env.cleanup()
+
+
+@pytest.fixture
+def boot(env: DaemonHarness, monkeypatch: pytest.MonkeyPatch) -> Boot:
+    """가짜 데몬으로 ``start``를 지난다. ``dies``면 준비 전에 끝난다."""
+
+    def _boot(text: str, *, dies: bool = False) -> None:
+        if env.proc is not None:
+            env.proc.returncode = 0
+        fake = _FakeDaemon(env, text, 1 if dies else None)
+        monkeypatch.setattr(harness.subprocess, "Popen", fake)
+        if dies:
+            with pytest.raises(harness.HarnessError, match="준비 전에 끝났다"):
+                env.start()
+        else:
+            env.start()
+
+    return _boot
+
+
+class TestHarness:
+    def test_clean_run_has_no_findings(self, env: DaemonHarness, boot: Boot) -> None:
+        boot(_log())
+        env.cleanup()
+        assert env.findings == []
+        assert not env.root.exists()
+
+    def test_harness_that_never_started_is_not_judged(self, env: DaemonHarness) -> None:
+        env.db_path.unlink()
+        env.cleanup()
+        assert env.findings == []
+
+    def test_log_and_ledger_findings_are_collected(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        _change(env.db_path, "UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'")
+        boot(_log(_line("ERROR", "x hush-token")))
+        env.cleanup()
+        assert _rules(env.findings) == ["LOG", "R5"]
+        assert "hush" not in env.findings[0].detail
+
+    def test_expectations_reach_the_judges(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        _change(env.db_path, "UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'")
+        env.expect_log("ante.a", "ERROR", "x", times=2, traceback=True)
+        env.expect_gap("R5", "live/b1/000001", 4, 3, "까닭")
+        boot(_log(_line("ERROR", "x"), TRACEBACK, _line("ERROR", "x"), TRACEBACK))
+        env.cleanup()
+        assert env.findings == []
+
+    def test_second_boot_appends_and_is_judged_apart(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        env.daemon_log_path.write_text("stale\n")
+        boot(_log(_line("ERROR", "first")))
+        boot(_log(_line("ERROR", "second")))
+        text = env.daemon_log_path.read_text()
+        assert "stale" not in text
+        assert "first" in text
+        env.cleanup()
+        assert [(f.rule, f.key) for f in env.findings] == [
+            ("LOG", "기동 1"),
+            ("LOG", "기동 2"),
+        ]
+
+    def test_traceback_at_the_start_of_the_second_boot_is_its_own(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        boot(_log())
+        boot(TRACEBACK + "\n" + _log())
+        env.cleanup()
+        (finding,) = env.findings
+        assert finding.key == "기동 2"
+
+    def test_ready_line_is_required_for_each_ready_boot(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        boot(_log())
+        boot(STOPPED + "\n")
+        env.cleanup()
+        assert [(f.rule, f.key) for f in env.findings] == [("BOOT", "기동 2")]
+
+    def test_second_boot_that_died_is_not_a_clean_stop(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        _change(env.db_path, "UPDATE positions SET quantity = 4 WHERE bot_id = 'b1'")
+        boot(_log())
+        boot("", dies=True)
+        env.cleanup()
+        assert [(f.rule, f.key) for f in env.findings] == [("STOP", "기동 2")]
+
+    def test_missing_database_is_a_finding(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        boot(_log())
+        env.db_path.unlink()
+        env.cleanup()
+        assert _rules(env.findings) == ["DB"]
+
+    def test_error_while_judging_is_a_finding_and_root_is_removed(
+        self, env: DaemonHarness, boot: Boot
+    ) -> None:
+        boot(_log())
+        env.daemon_log_path.unlink()
+        env.cleanup()
+        assert _rules(env.findings) == ["JUDGE"]
+        assert not env.root.exists()
+
+
+INNER_ARGS = ("-p", "no:cacheprovider", "-p", "no:asyncio", "--tb=short", "-rA")
+_INNER_CONFTEST = """
+import pytest
+from tests.e2e.conftest import *  # noqa: F403
+from tests.e2e.judges import Finding
+
+
+@pytest.fixture(autouse=True)
+def _found(request, monkeypatch, daemon):
+    if "clean" not in request.node.name:
+        found = [Finding("LOG", "k", "MARK-DETAIL")] * 2
+        monkeypatch.setattr(daemon, "_judge", lambda: found)
+    yield
+"""
+_INNER_TEST = """
+def test_clean(daemon): ...
+
+
+def test_judged(daemon): ...
+
+
+def test_body_fails(daemon):
+    raise RuntimeError("MARK-BODY")
+"""
+
+
+class TestFixture:
+    def test_findings_fail_the_scenario(
+        self,
+        pytester: pytest.Pytester,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        records = tmp_path / "records"
+        monkeypatch.setenv(harness.RECORD_DIR_ENV, str(records))
+        monkeypatch.setattr(
+            harness, "time_limit", lambda seconds: contextlib.nullcontext()
+        )
+        pytester.makeconftest(_INNER_CONFTEST)
+        pytester.makepyfile(test_inner=_INNER_TEST)
+        result = pytester.runpytest_inprocess(*INNER_ARGS)
+        result.assert_outcomes(passed=2, failed=1, errors=1)
+        output = result.stdout.str()
+        for name in ("test_judged", "test_body_fails"):
+            line = f"{judges.MARK} | test_inner.py::{name} | LOG | k | MARK-DETAIL | x2"
+            assert output.count(line) == 1, name
+        assert f"{judges.MARK} | test_inner.py::test_clean" not in output
+        assert output.count("e2e diagnostics") == 1
+        outcomes = {
+            r["nodeid"].partition("::")[2]: r["outcome"]
+            for r in (json.loads(p.read_text("utf-8")) for p in records.glob("*.json"))
+        }
+        assert outcomes == {
+            "test_clean": "passed",
+            "test_judged": "failed",
+            "test_body_fails": "failed",
+        }
+
+
+# 시나리오 파일마다의 (expect_log, expect_gap) 자리의 수. 없는 파일은 (0, 0)이다.
+EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {}
+_EXCEPTION_NAMES = ("expect_log", "expect_gap")
+_OFF_LIMITS = frozenset({"cleanup", "findings"})
+
+
+def _scenario_trees(e2e_dir: Path = E2E_DIR) -> dict[str, ast.Module]:
+    return {
+        path.name: ast.parse(path.read_text(encoding="utf-8"))
+        for path in sorted(e2e_dir.glob("test_*.py"))
+    }
+
+
+def _exception_counts(tree: ast.AST) -> tuple[int, int]:
+    names = [n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)]
+    return names.count(_EXCEPTION_NAMES[0]), names.count(_EXCEPTION_NAMES[1])
+
+
+def _annotation_nodes(tree: ast.AST) -> set[int]:
+    roots: list[ast.AST | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg | ast.AnnAssign):
+            roots.append(node.annotation)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            roots.append(node.returns)
+    return {id(n) for root in roots if root is not None for n in ast.walk(root)}
+
+
+def _bypasses(tree: ast.AST) -> list[str]:
+    """판정을 지나지 않게 하는 꼴: 하네스를 직접 만듦, fixture를 바꿈, 정리에 손댐."""
+    found: list[str] = []
+    annotations = _annotation_nodes(tree)
+    for node in ast.walk(tree):
+        name = getattr(node, "id", None) or getattr(node, "attr", None)
+        if name == "DaemonHarness" and id(node) not in annotations:
+            found.append("DaemonHarness를 직접 쓴다")
+        if isinstance(node, ast.alias) and node.asname and "arness" in node.name:
+            found.append("하네스를 다른 이름으로 들인다")
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            if node.name == "daemon":
+                found.append("daemon을 다시 정의한다")
+            args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            if node.name.startswith("test_") and "daemon" not in {a.arg for a in args}:
+                found.append(f"{node.name}이 daemon을 받지 않는다")
+        if isinstance(node, ast.Constant) and node.value == "daemon":
+            found.append("daemon을 이름으로 가리킨다")
+        if isinstance(node, ast.Attribute) and (
+            node.attr in _OFF_LIMITS
+            or (node.attr.startswith("_") and getattr(node.value, "id", "") == "daemon")
+        ):
+            found.append(f"daemon.{node.attr}에 손댄다")
+    return found
+
+
+class TestStructure:
+    def test_no_scenario_goes_around_the_judges(self) -> None:
+        trees = _scenario_trees()
+        assert trees
+        assert {n: b for n, t in trees.items() if (b := _bypasses(t))} == {}
+
+    def test_there_is_one_conftest(self) -> None:
+        assert list(E2E_DIR.rglob("conftest.py")) == [E2E_DIR / "conftest.py"]
+
+    def test_exception_counts_match_the_table(self) -> None:
+        counts = {n: _exception_counts(t) for n, t in _scenario_trees().items()}
+        assert {n: c for n, c in counts.items() if c != (0, 0)} == EXCEPTION_COUNTS
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "def test_a(daemon):\n    DaemonHarness.create()",
+            "def test_a(daemon):\n    harness.DaemonHarness(root)",
+            "def test_a(daemon):\n    make = DaemonHarness\n    make(root)",
+            "from tests.e2e.harness import DaemonHarness as D",
+            "@pytest.fixture\ndef daemon(): ...",
+            "@pytest.fixture(name='daemon')\ndef other(): ...",
+            "@pytest.mark.parametrize('daemon', [1])\ndef test_a(daemon): ...",
+            "def test_a(tmp_path): ...",
+            "class TestX:\n    def test_a(self): ...",
+            "def test_a(daemon):\n    daemon.cleanup()",
+            "def test_a(daemon):\n    daemon.findings.clear()",
+            "def test_a(daemon):\n    daemon._boots.clear()",
+        ],
+    )
+    def test_bypass_is_found(self, code: str) -> None:
+        assert _bypasses(ast.parse(code))
+
+    def test_plain_scenario_is_not_a_bypass(self) -> None:
+        code = textwrap.dedent(
+            """
+            from tests.e2e.harness import DaemonHarness
+            def _start(daemon: DaemonHarness) -> None: ...
+            def test_a(daemon: DaemonHarness) -> None:
+                daemon.expect_log("a", "ERROR", "x")
+                daemon.expect_gap("R2", "a/b", 1, 0, "r")
+                daemon.start()
+            """
+        )
+        assert _bypasses(ast.parse(code)) == []
+        assert _exception_counts(ast.parse(code)) == (1, 1)
