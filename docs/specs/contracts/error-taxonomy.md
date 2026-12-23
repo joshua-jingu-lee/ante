@@ -185,7 +185,7 @@ CLI error 봉투로, text 모드에서 `Error: <code>: <message>`로 끝난다. 
 
 봇의 시작·정지·삭제는 멱등한 의도다 — 이미 그 상태이거나 그리로 가는 중이면 성공이다(이미 멈춘 봇의 정지 포함). 남는 거부는 다음 기존 코드이고 새 코드는 없다.
 
-- `BOT_NOT_FOUND`(`not_found`): 없는 봇, 삭제 중이거나 삭제가 멈춘 봇의 시작과 정지.
+- `BOT_NOT_FOUND`(`not_found`): 없는 봇, 삭제 중이거나 삭제가 멈춘 봇의 시작과 정지와 시그널 키의 재발급.
 - `BOT_STATE_CONFLICT`(`state_conflict`): 정지 중에 기다리던 시작을 뒤의 정지가 덮음, 서버 종료 중에 봇 관리자까지 닿은 시작, 쉬지 않는 봇(실행 중·정지 중·재시작 대기)의 설정 수정, 편집의 기한 초과와 중단, 정리가 멈춘 삭제.
 
 ## `signal.connect` 스트리밍 신규 코드 분류 (normative)
@@ -218,8 +218,6 @@ category와 트리거(#2334 §5/§9)는 생성 문서
 
 - 신규 4건은 #2334 구현 PR에서 `error_registry.py` `ErrorSpec` 등록의 회귀 lock이다(typed exception `InvalidSignalKey`/`BotNotRunning`/`SignalKeyManagerNotConfigured` → public code).
 - auth lowercase legacy alias(`auth_required` 등)는 signal connect의 CLI-side `@require_auth`에 그대로 적용되며 본 절이 재정의하지 않는다(Legacy alias 정렬).
-
-> coherence minor 해소: `SignalKeyManagerNotConfigured`→`SERVICE_NOT_CONFIGURED` 매핑을 typed-exception 회귀 lock 목록에 포함했고, `BOT_NOT_ACCEPTING_SIGNALS` "이미 등록" 출처를 코드 레지스트리(`error_registry.py`의 `_BOT_NOT_ACCEPTING_SIGNALS_SPEC`, category=`state_conflict` 코드 확인)와 taxonomy 문서 미등재로 명확히 구분했다.
 
 ## Broker external code 분리
 
