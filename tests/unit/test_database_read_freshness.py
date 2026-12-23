@@ -22,6 +22,8 @@ from ante.core import Database
 
 HOWS = ("fetch_one", "fetch_all")
 WAIT = 5.0
+LIMIT = 20.0
+"겹친 채로 도는 본문의 상한. 넘으면 그 읽기를 놓고 실패한다."
 LONG = (
     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 9)"
     " SELECT x, (SELECT COUNT(*) FROM sqlite_master) FROM c"
@@ -101,7 +103,8 @@ async def overlapped(
     task = asyncio.create_task(held.run())
     try:
         await asyncio.wait_for(held.at.wait(), WAIT)
-        yield
+        async with asyncio.timeout(LIMIT):
+            yield
     finally:
         held.go.set()
         await asyncio.wait_for(task, WAIT)

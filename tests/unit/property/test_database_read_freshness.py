@@ -31,6 +31,7 @@ from hypothesis.stateful import (
 from ante.core import Database
 from tests.unit.test_database_read_freshness import (
     HOWS,
+    LIMIT,
     LONG,
     WAIT,
     Held,
@@ -64,7 +65,7 @@ class ReadFreshnessMachine(RuleBasedStateMachine):
         self._run(self._open())
 
     def _run[T](self, coro: Coroutine[Any, Any, T]) -> T:
-        return self._runner.run(coro)
+        return self._runner.run(asyncio.wait_for(coro, LIMIT))
 
     async def _open(self) -> None:
         await self.db.connect()
