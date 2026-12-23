@@ -378,6 +378,7 @@ scripts/
 ├── check_approval_params_reads.py
 ├── check_broad_except.py
 ├── check_comments.py
+├── check_e2e_commands.py
 ├── check_entry_ratchet.py
 ├── check_import_path.py              # 현재 worktree import sanity check
 ├── check_imports.py
@@ -391,6 +392,7 @@ scripts/
 ├── check_test_shards.py
 ├── collect_autopilot_queue.py
 ├── comment_baseline.json
+├── e2e_command_baseline.json
 ├── entry_ratchet_baseline.json
 ├── generate_bot_lifecycle.py         # 봇 수명주기 문서 자동 생성
 ├── generate_bot_outbound.py          # 봇에서 나가는 것의 표 문서 자동 생성
