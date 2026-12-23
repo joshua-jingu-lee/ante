@@ -258,6 +258,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/wheel-env"
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install -e .
 
       - name: Run e2e scenarios on the installed wheel
         if: ${{ startsWith(github.head_ref, 'test/3785-probe') }}

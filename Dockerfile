@@ -23,4 +23,4 @@ RUN pip install --no-cache-dir .
 # 런타임 디렉토리
 RUN mkdir -p config data db
 
-ENTRYPOINT ["python", "-m", "ante.main"]
+ENTRYPOINT ["sh", "-c", "python -m ante.main; exit $?"]
