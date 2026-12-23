@@ -372,6 +372,14 @@ def test_start_stop_start_while_stopping(daemon: DaemonHarness) -> None:
     본다(답의 시기는 스펙이 정하지 않는다). 시작 1이 감독자에 닿았음은 사유가
     ``null``로, 정지 2는 ``command``로 돌아옴으로 본다.
     """
+    # 시작 1의 BOT_STATE_CONFLICT. 서버의 결함에도 쓰는 코드라 오류로 남는다.
+    daemon.expect_log(
+        "ante.ipc.server",
+        "ERROR",
+        r"IPC 커맨드 실행 오류: bot\.start",
+        times=1,
+        traceback=True,
+    )
     _, held = _held_stop(daemon)
     start_1 = daemon.spawn_cli("bot", "start", BOT_ID)
     info = _wait_reason(daemon, None)
