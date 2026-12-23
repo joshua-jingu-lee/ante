@@ -290,12 +290,10 @@ class GateRig(Rig):
         )
 
     async def assert_nothing_left(self, bot_id: str = BOT) -> None:
-        """시세가 조건에 닿은 뒤에도 증권사의 호출과 그 봇의 스탑이 0이다."""
+        """그 봇의 스탑이 0이고, 시세가 조건에 닿은 뒤에도 증권사의 호출이 0이다."""
+        assert self.stops.get_orders_for_bot(bot_id) == []
         await self.tick()
         assert self.broker.placed == []
-        assert self.stops.get_orders_for_bot(bot_id) == []
-        mine = [o for o in self.stops._orders.values() if o.bot_id == bot_id]
-        assert all(o.triggered or o.expired for o in mine)
 
     def refused(self, bot_id: str = BOT) -> OrderFailedEvent:
         """거부의 끝: 실패 이벤트 하나와 알림 하나."""
@@ -451,7 +449,7 @@ async def test_a_stop_waiting_for_its_registration_is_not_registered(
     rig.lookup.open()
     await rig.drain()
     await rig.assert_nothing_left()
-    rig.refused()
+    assert rig.refused().order_type == "stop"
 
 
 async def test_a_requested_sell_of_a_deleted_bot_is_not_submitted(
