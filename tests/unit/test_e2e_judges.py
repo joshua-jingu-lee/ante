@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.core.database import Database
 from ante.core.log.setup import setup_logging
 from ante.eventbus.bus import EventBus
@@ -91,13 +92,25 @@ class TestLogViolations:
         [
             ([_line("ERROR", "x")], "ERROR ante.a | 트레이스백 없음"),
             ([_line("CRITICAL", "x")], "CRITICAL ante.a | 트레이스백 없음"),
-            ([_line("ERROR", "x"), TRACEBACK], "ERROR ante.a | 트레이스백 있음"),
-            ([_line("WARNING", "x"), TRACEBACK], "WARNING ante.a | 트레이스백 있음"),
-            ([_line("DEBUG", "x"), TRACEBACK], "DEBUG ante.a | 트레이스백 있음"),
-            ([_line("WARNING", "x"), GROUP], "WARNING ante.a | 트레이스백 있음"),
+            (
+                [_line("ERROR", "x"), TRACEBACK],
+                "ERROR ante.a | 트레이스백 ValueError | x",
+            ),
+            (
+                [_line("WARNING", "x"), TRACEBACK],
+                "WARNING ante.a | 트레이스백 ValueError | x",
+            ),
+            (
+                [_line("DEBUG", "x"), TRACEBACK],
+                "DEBUG ante.a | 트레이스백 ValueError | x",
+            ),
+            (
+                [_line("WARNING", "x"), GROUP],
+                "WARNING ante.a | 트레이스백 ExceptionGroup | x",
+            ),
             (
                 [_line("INFO", "x"), "Exception in thread T-1:", TRACEBACK],
-                "INFO ante.a | 트레이스백 있음",
+                "INFO ante.a | 트레이스백 ValueError | x",
             ),
         ],
         ids=[
@@ -119,7 +132,8 @@ class TestLogViolations:
     def test_traceback_before_the_first_record(self, trace: str) -> None:
         segment = LogSegment(trace + "\n" + _log(), ready=True)
         (finding,) = judge_log([segment])
-        assert finding.detail.startswith("- - | 트레이스백 있음")
+        assert finding.detail.startswith("- - | 트레이스백 ")
+        assert "트레이스백 없음" not in finding.detail
 
     @pytest.mark.parametrize(
         "lines",
@@ -158,6 +172,51 @@ class TestParse:
     def test_counts_unrelated_tracebacks(self, trace: str, count: int) -> None:
         (record,) = parse_log(_line("ERROR", "x") + "\n" + trace)
         assert record.tracebacks == count
+
+    @pytest.mark.parametrize(
+        ("lines", "kind"),
+        [
+            ([], ""),
+            ([TRACEBACK], "ValueError"),
+            ([TRACEBACK, "둘째 줄", "OSError: 문구의 이어지는 줄"], "ValueError"),
+            ([CHAINED.removesuffix("ValueError: y") + "a.b.LastError: z"], "LastError"),
+            ([GROUP], "ExceptionGroup"),
+            (
+                [TRACEBACK.removesuffix("ValueError: y") + "KeyboardInterrupt"],
+                "KeyboardInterrupt",
+            ),
+            ([TRACEBACK.removesuffix("ValueError: y")], "?"),
+            ([TRACEBACK.removesuffix("ValueError: y") + "문구 sk_secret"], "?"),
+        ],
+        ids=[
+            "none",
+            "plain",
+            "long-message",
+            "chained",
+            "group",
+            "no-message",
+            "cut-off",
+            "not-a-class",
+        ],
+    )
+    def test_exception_kind(self, lines: list[str], kind: str) -> None:
+        (record,) = parse_log("\n".join([_line("ERROR", "x"), *lines]))
+        assert record.exception == kind
+
+    @pytest.mark.parametrize(
+        ("raised", "shown"),
+        [
+            (BotStateConflict, "BotStateConflict(BOT_STATE_CONFLICT)"),
+            (BotNotFoundError, "BotNotFoundError(BOT_NOT_FOUND)"),
+        ],
+    )
+    def test_product_exception_shows_its_error_code(
+        self, raised: type[Exception], shown: str
+    ) -> None:
+        name = f"{raised.__module__}.{raised.__qualname__}"
+        trace = TRACEBACK.removesuffix("ValueError: y") + f"{name}: 비밀 문구"
+        (finding,) = _judged(_line("ERROR", "x"), trace)
+        assert finding.detail == f"ERROR ante.a | 트레이스백 {shown} | x"
 
 
 class TestExpectations:
@@ -330,7 +389,8 @@ class TestExcerpt:
     def test_traceback_lines_are_not_shown(self) -> None:
         (finding,) = _judged(_line("ERROR", "x"), TRACEBACK)
         assert "x.py" not in finding.detail
-        assert "ValueError" not in finding.detail
+        assert "in f" not in finding.detail
+        assert ": y" not in finding.detail
 
 
 # ── 등식 ────────────────────────────────────────────────────────────────

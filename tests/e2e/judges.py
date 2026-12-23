@@ -2,11 +2,12 @@
 
 ``DaemonHarness.cleanup``이 프로세스가 모두 끝난 뒤에 부르고, ``daemon`` fixture가
 발견으로 실패시킨다. 로그의 형식의 정본은 ``ante.core.log.setup``이다. CI의 로그는
-공개이므로 발견에는 규칙과 키와 값, 로그는 문구의 앞부분까지만 싣는다.
+공개이므로 발견에는 규칙과 키와 값, 로그는 문구의 앞부분과 예외의 종류까지만 싣는다.
 """
 
 from __future__ import annotations
 
+import importlib
 import math
 import re
 import sqlite3
@@ -34,6 +35,9 @@ _TRACEBACK_LINE = "Traceback (most recent call last):"
 _TRACEBACK_ROOT = re.compile(
     r"(?:Traceback|  \+ Exception Group Traceback) \(most recent call last\):"
 )
+_EXCEPTION_LINE = re.compile(r"((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::.*)?")
+_GROUP_MARGIN = "  | "
+_UNKNOWN = "?"
 _CHAIN_LINES = frozenset(
     {
         "During handling of the above exception, another exception occurred:",
@@ -62,13 +66,19 @@ class Finding:
 
 @dataclass(frozen=True)
 class LogRecord:
-    """로그 기록 하나. ``tracebacks``는 서로 이어지지 않은 트레이스백의 수다."""
+    """로그 기록 하나. ``tracebacks``는 서로 이어지지 않은 트레이스백의 수다.
+
+    ``exception``은 마지막 트레이스백의 예외의 클래스 이름이다. 읽지 못하면 ``?``,
+    트레이스백이 없으면 비어 있다. ``code``는 그 예외가 제품의 것일 때의 오류 코드다.
+    """
 
     level: str
     logger: str
     message: str
     has_traceback: bool
     tracebacks: int
+    exception: str = ""
+    code: str = ""
 
     @property
     def violates(self) -> bool:
@@ -140,6 +150,32 @@ class GapExpectation:
         )
 
 
+def _exception_name(lines: Sequence[str]) -> str:
+    """마지막 트레이스백의 끝에 적힌 예외의 이름. 문구는 돌려주지 않는다."""
+    tops = [i for i, x in enumerate(lines) if _TRACEBACK_ROOT.fullmatch(x.rstrip())]
+    if not tops:
+        return _UNKNOWN
+    margin = _GROUP_MARGIN if lines[tops[-1]].startswith(" ") else ""
+    body = (line.removeprefix(margin) for line in lines[tops[-1] + 1 :])
+    last = next((line for line in body if line.strip() and line[0] != " "), "")
+    named = _EXCEPTION_LINE.fullmatch(last.rstrip())
+    return named[1] if named is not None else _UNKNOWN
+
+
+def _error_code(name: str) -> str:
+    """제품의 예외면 IPC의 답이 싣는 오류 코드. 찾지 못하면 비운다."""
+    module, _, attribute = name.rpartition(".")
+    if not module.startswith("ante."):
+        return ""
+    try:
+        raised = getattr(importlib.import_module(module), attribute)
+        registry = importlib.import_module("ante.contracts.error_registry")
+        specs = registry.EXCEPTION_TO_SPEC
+        return next((specs[k].code for k in raised.__mro__ if k in specs), "")
+    except (ImportError, AttributeError):
+        return ""
+
+
 @dataclass
 class _Draft:
     level: str
@@ -155,7 +191,16 @@ class _Draft:
         roots = [i for i in marked if self._is_root(lines, i)]
         end = max(marked[0], 1) if marked else len(lines)
         message = "\n".join(lines[:end]).rstrip()
-        return LogRecord(self.level, self.logger, message, bool(marked), len(roots))
+        name = _exception_name(lines) if marked else ""
+        return LogRecord(
+            self.level,
+            self.logger,
+            message,
+            has_traceback=bool(marked),
+            tracebacks=len(roots),
+            exception=name.rpartition(".")[2],
+            code=_error_code(name),
+        )
 
     @staticmethod
     def _is_root(lines: list[str], index: int) -> bool:
@@ -223,7 +268,8 @@ def judge_log(
                 seen[matched] += 1
                 continue
             source = f"{record.level or '-'} {record.logger or '-'}"
-            traceback = "있음" if record.has_traceback else "없음"
+            code = f"({record.code})" if record.code else ""
+            traceback = f"{record.exception}{code}" if record.has_traceback else "없음"
             detail = f"{source} | 트레이스백 {traceback} | "
             findings.append(
                 Finding("LOG", where, detail + excerpt(record.message, hide))
