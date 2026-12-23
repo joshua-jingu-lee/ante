@@ -152,7 +152,7 @@ jobs:
       #   (런북 06 §11)가 남는다. 그래서 위 fail-closed 가드가 태그 생성 이전에 반드시 선행해야 한다.
       - name: Create GitHub Release
         if: steps.semrel.outputs.released == 'true' && inputs.dry_run == false
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           token: ${{ secrets.AUTOMERGE_TOKEN }}
           tag_name: ${{ steps.semrel.outputs.tag }}
