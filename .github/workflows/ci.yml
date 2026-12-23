@@ -223,6 +223,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # release PR에서 빌드한 휠을 새 가상환경에 설치하고 그 안의 ante로 e2e를 돈다
+  # (#3785). pytest는 바깥의 편집 설치에서 돌고, 데몬과 CLI만 설치된 것이다. 다른
+  # PR에서도 결과가 success여야 ci가 집계하므로 조건은 잡이 아니라 단계마다 둔다.
+  wheel-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Skip wheel e2e for non-release PR
+        if: ${{ !startsWith(github.head_ref, 'release/') }}
+        run: echo "Wheel e2e is only required for release PRs."
+
+      - uses: actions/checkout@v7
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+
+      - uses: actions/setup-python@v7
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install test environment
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        run: pip install -e ".[dev]"
+
+      - name: Build package
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        run: |
+          pip install build
+          python -m build
+
+      - name: Install wheel into a clean environment
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl
+
+      - name: Run e2e scenarios on the installed wheel
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        timeout-minutes: 10
+        env:
+          ANTE_E2E_INSTALLED_BIN: ${{ runner.temp }}/wheel-env/bin
+        run: pytest tests/e2e/ -x --tb=short -q -rA
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
@@ -237,6 +280,12 @@ jobs:
         if: ${{ startsWith(github.head_ref, 'release/') }}
         run: docker build -t ante:release-pr .
 
+      # 이미지를 띄워 초기화, 기동, 명령 하나, 정지를 본다 (#3785).
+      - name: Check Docker image
+        if: ${{ startsWith(github.head_ref, 'release/') }}
+        timeout-minutes: 5
+        run: scripts/check_image.sh ante:release-pr
+
   ci:
     name: ci
     runs-on: ubuntu-latest
@@ -244,10 +293,11 @@ jobs:
       - lint
       - test
       - docker-build
+      - wheel-e2e
     if: always()
     steps:
       - name: CI gate
         run: |
-          for r in "${{ needs.lint.result }}" "${{ needs.test.result }}" "${{ needs.docker-build.result }}"; do
+          for r in "${{ needs.lint.result }}" "${{ needs.test.result }}" "${{ needs.docker-build.result }}" "${{ needs.wheel-e2e.result }}"; do
             [ "$r" = "success" ] || { echo "Upstream job failed: $r"; exit 1; }
           done
