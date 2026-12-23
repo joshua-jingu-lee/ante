@@ -23,6 +23,50 @@ CREATED_BOTS = [
 ]
 
 
+def _expect_what_the_directory_causes(daemon: DaemonHarness) -> None:
+    """옛 디렉터리에 일부러 넣은 상태가 내는 오류와 예약의 어긋남.
+
+    실을 수 없는 룰의 계좌 셋(모르는 키, 모르는 룰, 리스트가 아닌 값), 증권사에 닿지
+    못하는 실전 계좌 넷, 예약 표가 생기기 전의 예약 하나다(treasury 03의 한계).
+
+    증권사의 예외는 가드가 이름 풀이를 ``gaierror``로 막은 것을 aiohttp가 감싼 것이다
+    (``sitecustomize.py:_guarded_getaddrinfo``, ``kis.py:KISBaseAdapter._issue_token``).
+    """
+    at = r"effective_index=0\(기본 룰 병합 뒤 위치\), item=dict"
+    daemon.expect_log(
+        "ante.rule.engine",
+        "ERROR",
+        rf"룰 항목을 만들지 못함: account=(up-badkey, {at}, type=daily_loss_limit"
+        rf"|up-unknown, {at}, type=no_such_rule), error=RuleConfigError",
+        times=2,
+    )
+    blocked = "계좌 룰을 로드하지 못해 주문 차단"
+    daemon.expect_log(
+        "ante.rule.manager",
+        "ERROR",
+        rf"{blocked}: account=up-(badkey|unknown), cause=invalid_item:RuleConfigError",
+        times=2,
+        traceback=True,
+        exception="RuleConfigError(RULE_CONFIG_ERROR)",
+    )
+    daemon.expect_log(
+        "ante.rule.manager",
+        "ERROR",
+        rf"{blocked}: account=up-notlist, cause=not_list:str",
+    )
+    daemon.expect_log(
+        "__main__",
+        "WARNING",
+        r"Broker 연결 실패: account=up-(live|held|open|freq) — 건너뜀",
+        times=4,
+        traceback=True,
+        exception="ClientConnectorDNSError",
+    )
+    daemon.expect_gap(
+        "R2", "up-open/b-open", 60_000, 0, "옛 판은 예약을 예산에만 적었다"
+    )
+
+
 def _code(daemon: DaemonHarness, *args: str) -> str | None:
     result = run_json_command(
         daemon.cli_argv(*args),
@@ -35,6 +79,7 @@ def _code(daemon: DaemonHarness, *args: str) -> str | None:
 
 
 def test_daemon_boots_from_v0_12_0_directory(daemon: DaemonHarness) -> None:
+    _expect_what_the_directory_causes(daemon)
     daemon.token = restore(daemon.root)
     observed: dict[str, Any] = {
         "rule_list_code": _code(daemon, "rule", "list", "--account", "up-badkey")

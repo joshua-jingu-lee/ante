@@ -38,6 +38,9 @@ _EXPECTED_DISPATCH_REJECT_CODES = frozenset(
         "BOT_NOT_ACCEPTING_SIGNALS",
         "BOT_SIGNAL_CHANNEL_BUSY",
         "MALFORMED_REQUEST",
+        "BOT_NOT_FOUND",
+        "BOT_ALREADY_EXISTS",
+        "ACCOUNT_SUSPENDED",
     }
 )
 
@@ -116,7 +119,7 @@ def _logged_expected_reject(
         logger.warning("IPC 요청 검증 거부: %s", error["message"])
         return True
     if error["code"] in _EXPECTED_DISPATCH_REJECT_CODES:
-        logger.warning("IPC handshake rejected: %s (%s)", command, error["code"])
+        logger.warning("IPC request rejected: %s (%s)", command, error["code"])
         return True
     return False
 

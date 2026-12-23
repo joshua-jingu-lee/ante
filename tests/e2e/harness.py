@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
+from tests.e2e import judges
+
 E2E_NODEID_PREFIX = "tests/e2e/"
 TEST_TIME_LIMIT_SECONDS = 180.0
 CLI_TIMEOUT_SECONDS = 60.0
@@ -624,6 +626,14 @@ class PendingCli:
         )
 
 
+@dataclass
+class _Boot:
+    """``start`` 한 번: 데몬 로그에서의 시작 위치와 준비까지 갔는가."""
+
+    offset: int
+    ready: bool = False
+
+
 class DaemonHarness:
     """임시 루트 하나와 그 아래에서 도는 CLI·데몬 하위 프로세스."""
 
@@ -654,6 +664,11 @@ class DaemonHarness:
         self._log_file: IO[bytes] | None = None
         self._final_diagnostics: str | None = None
         self.recorder: RunRecorder | None = None
+        self.db_path = self.config_dir / "db" / "ante.db"
+        self.findings: list[judges.Finding] = []
+        self._boots: list[_Boot] = []
+        self._expected_logs: list[judges.LogExpectation] = []
+        self._expected_gaps: list[judges.GapExpectation] = []
 
     @classmethod
     def create(cls) -> DaemonHarness:
@@ -750,17 +765,45 @@ class DaemonHarness:
         self.token = payload["token"]
         return payload
 
-    def start(self, *, append_log: bool = False) -> float:
+    def expect_log(
+        self,
+        logger: str,
+        level: str,
+        pattern: str,
+        *,
+        times: int = 1,
+        traceback: bool = False,
+        exception: str = "",
+    ) -> None:
+        """이 시나리오가 일부러 내는 오류를 적는다. 문구의 전체와 횟수가 맞아야 한다.
+
+        ``traceback``이면 ``exception``에 예외의 이름을 적어야 하고 그것도 맞아야 한다.
+        """
+        self._expected_logs.append(
+            judges.LogExpectation(logger, level, pattern, times, traceback, exception)
+        )
+
+    def expect_gap(
+        self, rule: str, key: str, left: float | str, right: float | str, reason: str
+    ) -> None:
+        """이 시나리오가 아는 등식의 어긋남을 두 값까지 적는다. 쓰이지 않으면 실패다."""
+        self._expected_gaps.append(
+            judges.GapExpectation(rule, key, left, right, reason)
+        )
+
+    def start(self) -> float:
         """``system start``로 데몬을 띄우고 준비를 기다린다. 걸린 초를 돌려준다.
 
-        ``append_log``이면 데몬 로그를 이어 쓴다(재기동). 이전 핸들은 닫는다.
+        데몬 로그는 첫 기동에서 새로 쓰고 그 뒤로는 이어 쓴다. 이전 핸들은 닫는다.
         """
         if self.token is None:
             raise HarnessError("init 전에는 데몬을 띄울 수 없다")
         if self.proc is not None and self.proc.poll() is None:
             raise HarnessError("이전 데몬의 래퍼가 아직 끝나지 않았다")
         self._close_log()
-        self._log_file = open(self.daemon_log_path, "ab" if append_log else "wb")
+        self._log_file = open(self.daemon_log_path, "ab" if self._boots else "wb")
+        boot = _Boot(offset=self.daemon_log_path.stat().st_size)
+        self._boots.append(boot)
         step = self.recorder.begin_start() if self.recorder is not None else None
         started = time.monotonic()
         self.proc = subprocess.Popen(
@@ -791,6 +834,7 @@ class DaemonHarness:
             time.sleep(POLL_SECONDS)
         self.daemon_pid = int(self.pid_path.read_text().strip())
         self.cli("bot", "list")
+        boot.ready = True
         ready = time.monotonic() - started
         if step is not None:
             step["ok"] = True
@@ -821,7 +865,7 @@ class DaemonHarness:
                 f"재기동 전 system stop의 래퍼가 {returncode}로 끝났다\n"
                 + self.diagnostics()
             )
-        return self.start(append_log=True)
+        return self.start()
 
     def _close_log(self) -> None:
         if self._log_file is not None:
@@ -869,7 +913,7 @@ class DaemonHarness:
 
         ``open_only``이면 열린 주문(``open``·``partially_filled``)만 센다.
         """
-        uri = f"file:{self.config_dir / 'db' / 'ante.db'}?mode=ro"
+        uri = f"file:{self.db_path}?mode=ro"
         query = "SELECT COUNT(*) FROM order_tracker WHERE bot_id = ?"
         params: tuple[str, ...] = (bot_id,)
         if open_only:
@@ -906,7 +950,8 @@ class DaemonHarness:
         붙듦을 먼저 푸는 것은 데몬의 종료가 붙든 취소를 기다리며 늦어지지 않게 하기
         위해서다. 띄운 CLI의 파이프도 닫는다. 한 번만 일한다 — 다시 부르면 아무것도
         하지 않고, 거둔 프로세스의 그룹에는 다시 신호를 보내지 않는다(그 pid는 다른
-        프로세스에 다시 쓰였을 수 있다).
+        프로세스에 다시 쓰였을 수 있다). 프로세스가 모두 끝나면 루트를 지우기 전에 공통
+        판정을 ``findings``에 모은다 — 실패시키는 것은 ``daemon`` fixture다.
         """
         signal.setitimer(signal.ITIMER_REAL, 0)
         if self._cleaned:
@@ -928,6 +973,8 @@ class DaemonHarness:
                 for pipe in (proc.stdout, proc.stderr):
                     if pipe is not None:
                         pipe.close()
+            self._close_log()
+            self.findings = self._judge()
         finally:
             self._close_log()
             _RECORDERS.pop(str(self.config_dir), None)
@@ -938,6 +985,30 @@ class DaemonHarness:
                     self._final_diagnostics = self.diagnostics()
                 finally:
                     shutil.rmtree(self.root)
+
+    def _log_segments(self) -> list[judges.LogSegment]:
+        """데몬 로그를 기동마다의 구간으로 나눈다."""
+        raw = self.daemon_log_path.read_bytes()
+        ends = [boot.offset for boot in self._boots[1:]] + [len(raw)]
+        return [
+            judges.LogSegment(
+                raw[boot.offset : end].decode("utf-8", "replace"), boot.ready
+            )
+            for boot, end in zip(self._boots, ends, strict=True)
+        ]
+
+    def _judge(self) -> list[judges.Finding]:
+        """공통 판정. 한 번도 띄우지 않은 하네스는 판정하지 않는다."""
+        if not self._boots:
+            return []
+        secrets = self.recorder.secrets if self.recorder is not None else set()
+        return judges.judge(
+            self._log_segments,
+            self.db_path,
+            logs=self._expected_logs,
+            gaps=self._expected_gaps,
+            hide=[*secrets, self.token or ""],
+        )
 
     def _count_net_attempts(self) -> int | None:
         try:

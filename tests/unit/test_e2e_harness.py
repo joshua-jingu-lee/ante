@@ -457,7 +457,7 @@ class TestRestart:
     ) -> None:
         fake_daemon.start()
         with pytest.raises(harness.HarnessError, match="아직 끝나지 않았다"):
-            fake_daemon.start(append_log=True)
+            fake_daemon.start()
         assert fake_daemon.stop() == 0
 
     def test_cleanup_empties_every_spawned_group(

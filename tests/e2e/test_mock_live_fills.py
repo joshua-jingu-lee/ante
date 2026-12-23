@@ -172,6 +172,13 @@ def _fill_deadline(observed_at: float, polls: int) -> float:
 
 
 def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
+    # 거절 모드의 계좌(REJECT)가 낸 주문 하나.
+    daemon.expect_log(
+        "ante.gateway.gateway",
+        "ERROR",
+        rf"주문 제출 실패: [0-9a-f-]{{36}} — Mock 주문 거부: {SYMBOL} buy"
+        rf" {REJECT.quantity}",
+    )
     daemon.init()
     prices_file = daemon.root / "prices.json"
     prices_file.write_text(

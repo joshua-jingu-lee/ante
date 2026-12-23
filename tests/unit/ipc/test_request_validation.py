@@ -10,6 +10,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ante.account.errors import AccountSuspendedError
+from ante.bot.exceptions import (
+    BotAlreadyExistsError,
+    BotNotFoundError,
+    BotStateConflict,
+)
 from ante.core.account_id import InvalidAccountIdError
 from ante.core.registry import ServiceRegistry
 from ante.ipc import protocol
@@ -250,6 +256,60 @@ async def test_other_validation_error_code_still_logs_exception(
     assert records[0].exc_info is not None
     assert records[0].exc_info[0] is InvalidAccountIdError
     assert records[0].getMessage() == "IPC 커맨드 실행 오류: demo.scoped"
+
+
+def _raising_server(exc: Exception) -> IPCServer:
+    async def handler(svc: Any, request: Any, actor: str) -> dict[str, Any]:
+        raise exc
+
+    registry = CommandRegistry()
+    registry.register(
+        "demo.scoped", handler, is_mutating=False, request_model=_ScopedRequest
+    )
+    server = IPCServer("/tmp/unused.sock", _services(), registry)
+    server._state = IPCServerState.RUNNING
+    return server
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (BotNotFoundError("b1"), "BOT_NOT_FOUND"),
+        (BotAlreadyExistsError("b1"), "BOT_ALREADY_EXISTS"),
+        (AccountSuspendedError("a1"), "ACCOUNT_SUSPENDED"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_plain_refusal_logs_one_warning_without_traceback(
+    exc: Exception, code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    server = _raising_server(exc)
+    response = await server._dispatch(_request("demo.scoped", {"account_id": "a1"}))
+    assert response == {
+        "id": "req-9",
+        "status": "error",
+        "error": {"code": code, "message": str(exc)},
+    }
+    (record,) = _server_records(caplog)
+    assert record.levelname == "WARNING"
+    assert record.exc_info is None
+    assert record.getMessage() == f"IPC request rejected: demo.scoped ({code})"
+
+
+@pytest.mark.asyncio
+async def test_state_conflict_still_logs_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """거부만이 아니라 끝나지 않은 정리와 감독자의 결함에도 쓰는 코드다."""
+    caplog.set_level(logging.DEBUG)
+    server = _raising_server(BotStateConflict("busy"))
+    response = await server._dispatch(_request("demo.scoped", {"account_id": "a1"}))
+    assert response["error"]["code"] == "BOT_STATE_CONFLICT"
+    (record,) = _server_records(caplog)
+    assert record.levelname == "ERROR"
+    assert record.exc_info is not None
+    assert record.getMessage() == "IPC 커맨드 실행 오류: demo.scoped"
 
 
 @pytest.mark.parametrize(
