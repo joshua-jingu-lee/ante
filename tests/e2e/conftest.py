@@ -15,6 +15,11 @@ _JUDGED = "e2e 공통 판정"
 _PHASES = pytest.StashKey[dict[str, str]]()
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """보는 실행에서만: CI의 ``-x``가 첫 실패 뒤를 가리지 않게 끝까지 돈다."""
+    config.option.maxfail = 0
+
+
 @pytest.fixture
 def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
     """임시 루트 하나. 정리는 테스트의 성패와 상관없이 돈다.
