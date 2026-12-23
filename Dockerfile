@@ -18,8 +18,6 @@ ENV TZ=Asia/Seoul
 COPY pyproject.toml ./
 COPY src/ src/
 
-RUN pip install --no-cache-dir .
-
 # 런타임 디렉토리
 RUN mkdir -p config data db
 

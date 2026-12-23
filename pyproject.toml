@@ -26,9 +26,6 @@ dependencies = [
     "packaging",
 ]
 
-[project.scripts]
-ante = "ante.cli.main:cli"
-
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
