@@ -117,7 +117,7 @@ Plan Review의 verdict는 다음 중 하나다.
 
 릴리스 정책은 [06-release.md](06-release.md), 실행 절차는 `/release`가 SSOT다.
 `/release prepare`는 main 브랜치, 클린 워킹 트리, `origin/main` 동기화, open release PR 여부, 마지막 태그 이후 릴리스 대상 커밋을 확인한 뒤 `release/vX.Y.Z` PR을 만든다.
-release PR은 릴리스 메타데이터와 Docker build 검증만 포함하며, merge 전에는 PyPI나 registry에 배포하지 않는다.
+release PR은 릴리스 메타데이터와 Docker image·휠 검증만 포함하며, merge 전에는 PyPI나 registry에 배포하지 않는다.
 `/release publish`는 release PR이 최신 main HEAD로 merge된 뒤 `semantic-release.yml`을 수동 실행하고, GitHub Release가 생성되면 `publish.yml`을 모니터링해 PyPI와 Docker image 배포 결과까지 보고한다.
 
 `/autopilot`, `/implement-issue`, GitHub auto-merge, post-merge automation은 릴리스를 자동으로 시작하지 않는다.

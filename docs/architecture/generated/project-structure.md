@@ -380,6 +380,7 @@ scripts/
 ├── check_comments.py
 ├── check_e2e_commands.py
 ├── check_entry_ratchet.py
+├── check_image.sh
 ├── check_import_path.py              # 현재 worktree import sanity check
 ├── check_imports.py
 ├── check_kis_response_reads.py
