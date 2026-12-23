@@ -6,7 +6,8 @@ import asyncio
 import logging
 import math
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -473,6 +474,16 @@ class Treasury:
             line = self._bot_lines[bot_id] = asyncio.Lock()
         return line
 
+    @asynccontextmanager
+    async def _saving(self, undo: Callable[[], None]) -> AsyncIterator[None]:
+        """저장을 한 트랜잭션으로 묶고, 실패나 취소면 메모리를 ``undo`` 로 되돌린다."""
+        try:
+            async with self._db.transaction():
+                yield
+        except BaseException:
+            undo()
+            raise
+
     async def allocate(self, bot_id: str, amount: float) -> None:
         """봇에 예산 할당. 미할당 자금에서 차감.
 
@@ -497,25 +508,29 @@ class Treasury:
 
         if not math.isfinite(amount) or amount <= 0:
             raise TreasuryInvalidAmountError(amount, operation="allocate")
-        if self._unallocated < amount:
-            raise TreasuryInsufficientUnallocatedError(
-                bot_id, amount, self._unallocated
-            )
-
-        if bot_id not in self._budgets:
-            self._budgets[bot_id] = BotBudget(
+        async with self._db.transaction():
+            if self._unallocated < amount:
+                raise TreasuryInsufficientUnallocatedError(
+                    bot_id, amount, self._unallocated
+                )
+            budget = self._budgets.get(bot_id) or BotBudget(
                 bot_id=bot_id, account_id=self._account_id
             )
-
-        budget = self._budgets[bot_id]
+            now = clock.now(UTC)
+            await self._save_budget(
+                replace(
+                    budget,
+                    allocated=budget.allocated + amount,
+                    available=budget.available + amount,
+                    last_updated=now,
+                )
+            )
+            await self._log_transaction(bot_id, "allocate", amount)
         budget.allocated += amount
         budget.available += amount
-        budget.last_updated = clock.now(UTC)
+        budget.last_updated = now
+        self._budgets[bot_id] = budget
         self._unallocated -= amount
-
-        await self._save_budget(budget)
-        await self._save_state()
-        await self._log_transaction(bot_id, "allocate", amount)
         logger.info(
             "예산 할당: %s -> %s (account=%s)", bot_id, amount, self._account_id
         )
@@ -549,19 +564,26 @@ class Treasury:
         budget = self._budgets.get(bot_id)
         if budget is None:
             raise TreasuryBudgetNotFoundError(bot_id)
-        if budget.available < amount:
-            raise TreasuryDeallocateExceedsAvailableError(
-                bot_id, amount, budget.available
-            )
+        changes: tuple[BotBudget, BotBudget] | None = None
 
-        budget.allocated -= amount
-        budget.available -= amount
-        budget.last_updated = clock.now(UTC)
-        self._unallocated += amount
+        def undo() -> None:
+            if changes is not None:
+                self._revert_budget(budget, *changes)
+                self._unallocated -= amount
 
-        await self._save_budget(budget)
-        await self._save_state()
-        await self._log_transaction(bot_id, "deallocate", amount)
+        async with self._saving(undo):
+            if budget.available < amount:
+                raise TreasuryDeallocateExceedsAvailableError(
+                    bot_id, amount, budget.available
+                )
+            before = replace(budget)
+            budget.allocated -= amount
+            budget.available -= amount
+            budget.last_updated = clock.now(UTC)
+            self._unallocated += amount
+            changes = (before, replace(budget))
+            await self._save_budget(budget)
+            await self._log_transaction(bot_id, "deallocate", amount)
         logger.info(
             "예산 회수: %s <- %s (account=%s)", bot_id, amount, self._account_id
         )
@@ -607,22 +629,20 @@ class Treasury:
         credited = budget.available + budget.reserved if self._is_live() else released
         self._unallocated += credited
 
-        try:
-            async with self._db.transaction():
-                await self._db.execute(
-                    "DELETE FROM bot_budgets WHERE bot_id = ?",
-                    (bot_id,),
-                )
-                await self._db.execute(
-                    "DELETE FROM treasury_reservations "
-                    "WHERE bot_id = ? AND account_id = ?",
-                    (bot_id, self._account_id),
-                )
-        except BaseException:
+        def undo() -> None:
             self._unallocated -= credited
             if from_memory and bot_id not in self._budgets:
                 self._budgets[bot_id] = budget
-            raise
+
+        async with self._saving(undo):
+            await self._db.execute(
+                "DELETE FROM bot_budgets WHERE bot_id = ?",
+                (bot_id,),
+            )
+            await self._db.execute(
+                "DELETE FROM treasury_reservations WHERE bot_id = ? AND account_id = ?",
+                (bot_id, self._account_id),
+            )
 
         pending_orders = [
             oid for oid, (bid, _) in self._reservations.items() if bid == bot_id

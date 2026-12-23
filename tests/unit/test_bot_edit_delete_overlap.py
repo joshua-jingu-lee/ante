@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -277,7 +278,7 @@ class OverlapRig(StallRig):
             case Held.BUDGET_LINE:
                 store = GatedDb(self.db)
                 monkeypatch.setattr(self.treasury, "_db", store)
-                self._hold_sql(store, "INSERT INTO bot_budgets", gate, monkeypatch)
+                self._hold_transaction(store, gate, monkeypatch)
         return gate
 
     async def _occupy(self, gate: Gate) -> None:
@@ -311,6 +312,23 @@ class OverlapRig(StallRig):
             return await real(*args, **kwargs)
 
         monkeypatch.setattr(target, name, held)
+
+    def _hold_transaction(
+        self, store: GatedDb, gate: Gate, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """첫 트랜잭션을 쓰기 잠금의 앞에서 붙든다."""
+        real = store.db.transaction
+        first = [True]
+
+        @asynccontextmanager
+        async def held() -> AsyncIterator[Database]:
+            if first:
+                first.clear()
+                await gate.hold()
+            async with real() as conn:
+                yield conn
+
+        monkeypatch.setattr(store, "transaction", held, raising=False)
 
     def _hold_sql(
         self,

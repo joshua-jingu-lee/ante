@@ -608,9 +608,9 @@ class BotManager:
         kwargs의 None은 무시하고 나머지를 기존 config에 병합해 새 ``BotConfig``로
         저장한다. 현재와 다른 ``account_id``는 ``BotImmutableFieldError``(같은 값은
         통과). ``strategy_id``가 바뀌면 레지스트리·거래소 호환 검증 뒤 실행 코드도
-        교체한다. ``budget``은 그 계좌 Treasury의 ``update_budget``으로 바꾸고,
-        실패하면 설정을 되돌린다(그 사이 다른 수정이 끼었거나, 전략을 바꿨는데 그
-        사이 봇이 시작됐으면 되돌리지 않는다).
+        교체한다. ``budget``은 그 계좌 Treasury의 ``update_budget``으로 바꾼다.
+        저장이나 예산이 실패하면 설정을 되돌린다(그 사이 다른 수정이 끼었거나, 전략을
+        바꿨는데 그 사이 봇이 시작됐으면 되돌리지 않는다).
         """
         return await self._update_supervised(bot_id, kwargs)
 
@@ -669,12 +669,9 @@ class BotManager:
         try:
             await self._save_bot_config(new_config)
         except (Exception, asyncio.CancelledError):
-            if (
-                new_strategy_cls is not None
-                and bot.config is new_config
-                and self._restore_strategy(
-                    bot, old_config.strategy_id, old_strategy_cls
-                )
+            if bot.config is new_config and (
+                new_strategy_cls is None
+                or self._restore_strategy(bot, old_config.strategy_id, old_strategy_cls)
             ):
                 bot.config = old_config
             raise
