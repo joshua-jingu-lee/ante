@@ -224,6 +224,14 @@ class TestCompare:
         assert 'scripts/check_e2e_commands.py "$records" --write' in out
         assert "늘었다" not in out
 
+    def test_both_directions_warn_that_write_adds_names(self, repo: Repo) -> None:
+        repo.names("account credentials set", "bot list", "bot start")
+        code, out = repo.run()
+        assert code == 1, out
+        assert "+ runtime_ipc: rule update" in out
+        assert "- runtime_ipc: bot list" in out
+        assert "--write는 늘어난 이름도 적는다" in out
+
     def test_deleted_command_left_in_baseline_fails(self, repo: Repo) -> None:
         del repo.registry[("rule", "update")]
         code, out = repo.run()

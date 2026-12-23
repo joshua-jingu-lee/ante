@@ -228,6 +228,8 @@ def compare(
         lines.append(_added_hint())
     if removed:
         lines.append(_removed_hint())
+    if added and removed:
+        lines.append("  --write는 늘어난 이름도 적는다 — 늘어난 것을 먼저 정한다.")
     return lines
 
 
