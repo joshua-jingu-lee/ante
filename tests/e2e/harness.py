@@ -49,6 +49,8 @@ CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
 CANCEL_GATE_MARKER_ENV = "ANTE_E2E_CANCEL_GATE_MARKER"
 CANCEL_GATE_ENTERED = "entered"
 CANCEL_GATE_RELEASE = "release"
+INSTALLED_BIN_ENV = "ANTE_E2E_INSTALLED_BIN"
+ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
 OPEN_ORDER_STATUSES = ("open", "partially_filled")
 
 RECORD_DIR_ENV = "ANTE_E2E_RECORD_DIR"
@@ -581,6 +583,21 @@ def ante_src_dir() -> Path:
     return Path(spec.origin).resolve().parent.parent
 
 
+def installed_ante() -> Path | None:
+    """``ANTE_E2E_INSTALLED_BIN``이 가리키는 디렉터리의 ``ante``. 없으면 ``None``.
+
+    변수가 있는데 비었거나 그 자리에 ``ante``가 없으면 멈춘다. 저장소의 소스로
+    물러나면 설치된 것을 돌지 않고도 통과하기 때문이다.
+    """
+    value = os.environ.get(INSTALLED_BIN_ENV)
+    if value is None:
+        return None
+    ante = Path(value).absolute() / "ante"
+    if not value or not ante.is_file():
+        raise HarnessError(f"{INSTALLED_BIN_ENV}={value!r}에 ante가 없다")
+    return ante
+
+
 class PendingCli:
     """기다리지 않고 띄운 CLI 하나. 끝나지 않은 채 시나리오가 끝나면 정리가 끝낸다."""
 
@@ -650,6 +667,7 @@ class DaemonHarness:
         self.daemon_log_path = self.logs_dir / "daemon.log"
         self.net_log_path = root / "net-attempts.jsonl"
         self.net_marker_path = root / "netguard-pids"
+        self.origin_log_path = root / "ante-origins.jsonl"
         self.mock_live_marker_path = root / "mock-live-pids"
         self.cancel_gate_dir = root / "cancel-gate"
         self.cancel_gate_marker_path = root / "cancel-gate-pids"
@@ -703,6 +721,7 @@ class DaemonHarness:
 
         ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을,
         ``cancel_gate``이면 mock 브로커의 취소를 붙드는 끼움(``cancel_gate.py``)을 켠다.
+        설치된 ``ante``로 돌 때는 저장소의 소스를 경로에 넣지 않는다.
         """
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -716,6 +735,9 @@ class DaemonHarness:
             NETGUARD_LOG_ENV: str(self.net_log_path),
             NETGUARD_MARKER_ENV: str(self.net_marker_path),
         }
+        if installed_ante() is not None:
+            env["PYTHONPATH"] = str(NETGUARD_DIR)
+            env[ORIGIN_LOG_ENV] = str(self.origin_log_path)
         if self.allow_mock_live:
             env[MOCK_LIVE_ENV] = "1"
             env[MOCK_LIVE_MARKER_ENV] = str(self.mock_live_marker_path)
@@ -727,7 +749,9 @@ class DaemonHarness:
         return env
 
     def cli_argv(self, *args: str) -> list[str]:
-        return [sys.executable, "-m", "ante", "--format", "json", *args]
+        ante = installed_ante()
+        command = [sys.executable, "-m", "ante"] if ante is None else [str(ante)]
+        return [*command, "--format", "json", *args]
 
     def cli(self, *args: str, expect_failure: bool = False) -> Any:
         """CLI를 JSON 형식으로 부르고 출력을 돌려준다."""
@@ -800,6 +824,7 @@ class DaemonHarness:
             raise HarnessError("init 전에는 데몬을 띄울 수 없다")
         if self.proc is not None and self.proc.poll() is None:
             raise HarnessError("이전 데몬의 래퍼가 아직 끝나지 않았다")
+        self._check_origins()
         self._close_log()
         self._log_file = open(self.daemon_log_path, "ab" if self._boots else "wb")
         boot = _Boot(offset=self.daemon_log_path.stat().st_size)
@@ -834,12 +859,53 @@ class DaemonHarness:
             time.sleep(POLL_SECONDS)
         self.daemon_pid = int(self.pid_path.read_text().strip())
         self.cli("bot", "list")
+        self._check_origins(self.daemon_pid)
         boot.ready = True
         ready = time.monotonic() - started
         if step is not None:
             step["ok"] = True
             step["ready_seconds"] = ready
         return ready
+
+    def _check_origins(self, daemon_pid: int | None = None) -> None:
+        """설치된 ``ante``로 돌 때, 하위 프로세스가 적은 자리가 모두 그 환경의 밑인가.
+
+        데몬을 띄우기 전에는 앞선 CLI의 줄이, 띄운 뒤에는 데몬의 줄이 있어야 한다.
+        """
+        ante = installed_ante()
+        if ante is None:
+            return
+        entries = self._origin_entries()
+        if not entries:
+            raise HarnessError("하위 프로세스가 푼 ante의 자리로 적힌 줄이 없다")
+        installed = ante.parent.parent.resolve()
+        outside = [
+            entry
+            for entry in entries
+            if entry[1] is None
+            or not Path(entry[1]).resolve().is_relative_to(installed)
+        ]
+        if outside:
+            raise HarnessError(f"ante가 설치된 환경의 밖에서 왔다: {outside}")
+        if daemon_pid is not None and daemon_pid not in {pid for pid, _ in entries}:
+            raise HarnessError(f"데몬이 적은 ante의 자리가 없다: pid {daemon_pid}")
+
+    def _origin_entries(self) -> list[tuple[int, str | None]]:
+        """하위 프로세스가 적은 (pid, ``ante``의 자리). 깨진 줄이 있으면 멈춘다."""
+        if not self.origin_log_path.exists():
+            return []
+        entries: list[tuple[int, str | None]] = []
+        text = self.origin_log_path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), start=1):
+            try:
+                entry = json.loads(line)
+                pid, origin = entry["pid"], entry["origin"]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HarnessError(
+                    f"ante의 자리를 적은 기록의 {number}번째 줄이 깨졌다: {line!r}"
+                ) from exc
+            entries.append((pid, origin))
+        return entries
 
     def stop(self) -> int:
         """``system stop`` 뒤 래퍼가 끝나기를 기다려 그 종료 코드를 돌려준다."""

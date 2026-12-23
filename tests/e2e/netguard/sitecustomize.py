@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import socket
@@ -11,6 +12,7 @@ from typing import Any
 
 LOG_ENV = "ANTE_E2E_NETGUARD_LOG"
 MARKER_ENV = "ANTE_E2E_NETGUARD_MARKER"
+ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
 MOCK_LIVE_ENV = "ANTE_E2E_ALLOW_MOCK_LIVE"
 CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
 
@@ -74,6 +76,14 @@ socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign]
 socket.getaddrinfo = _guarded_getaddrinfo
 socket.create_connection = _guarded_create_connection
 _append(_marker_path, str(os.getpid()))
+
+if os.environ.get(ORIGIN_LOG_ENV):
+    _spec = importlib.util.find_spec("ante")
+    _origin = None if _spec is None else _spec.origin
+    _append(
+        os.environ[ORIGIN_LOG_ENV],
+        json.dumps({"pid": os.getpid(), "origin": _origin}, ensure_ascii=False),
+    )
 
 if os.environ.get(MOCK_LIVE_ENV) == "1":
     import mock_live  # noqa: F401
