@@ -144,6 +144,31 @@ def test_jobs_are_as_expected() -> None:
     assert _altered_jobs(CI_WORKFLOW.read_text(encoding="utf-8")) == []
 
 
+# YAML 1.1은 따옴표 없는 on을 참으로 읽는다.
+TOP_LEVEL_KEYS = {"name", True, "permissions", "concurrency", "jobs"}
+
+
+def _extra_top_level_keys(workflow: str) -> set[Any]:
+    return set(yaml.safe_load(workflow)) ^ TOP_LEVEL_KEYS
+
+
+def test_top_level_keys_are_as_expected() -> None:
+    changed = _extra_top_level_keys(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert changed == set(), (
+        f"ci.yml의 최상위 키가 달라졌다: {changed}. defaults나 env는 모든 작업의 단계에"
+        " 걸려, 실패를 삼키는 셸이나 틀의 변수를 단계의 글이 그대로인 채로 넣을 수"
+        " 있다. release PR의 두 작업의 판정이 그대로인지 확인한 뒤 이 파일의"
+        " TOP_LEVEL_KEYS를 고친다."
+    )
+
+
+def test_workflow_wide_shell_is_rejected() -> None:
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    shell = "defaults:\n  run:\n    shell: bash --noprofile --norc {0}\n\njobs:\n"
+    altered = workflow.replace("\njobs:\n", "\n" + shell)
+    assert _extra_top_level_keys(altered) == {"defaults"}
+
+
 E2E = "Run e2e scenarios on the installed wheel"
 WHEEL = "Install wheel into a clean environment"
 IMAGE = "Check Docker image"
@@ -273,6 +298,9 @@ case "$1" in
   run)
     case "$*" in
       *" init "*)
+        if [ "$FAKE_CASE" = init-no-token ]; then
+          echo '{{"recovery_key": "{RECOVERY_KEY}"}}'; exit 0
+        fi
         echo '{{"token": "{TOKEN}", "recovery_key": "{RECOVERY_KEY}"}}'
         echo '{{"token": "{TOKEN}"}}' >&2
         [ "$FAKE_CASE" != init-fails ] || exit 1 ;;
@@ -412,10 +440,19 @@ class TestCheckImage:
         assert "컨테이너 로그의 꼬리\n기동 중\n" in run.output
         assert TOKEN not in run.output
 
-    def test_failed_init_hides_its_output(self, check: Callable[..., Run]) -> None:
-        run = check("init-fails")
+    @pytest.mark.parametrize(
+        ("case", "message"),
+        [
+            ("init-fails", "초기화가 종료 코드 1로 끝났다"),
+            ("init-no-token", "초기화의 응답에 토큰이 없다"),
+        ],
+    )
+    def test_failed_init_hides_its_output(
+        self, check: Callable[..., Run], case: str, message: str
+    ) -> None:
+        run = check(case)
         assert run.returncode == 1
-        assert "초기화가 종료 코드 1로 끝났다" in run.output
+        assert message in run.output
         assert TOKEN not in run.output
         assert RECOVERY_KEY not in run.output
         assert [call.split()[0] for call in run.calls] == ["run", "rm", "volume"]

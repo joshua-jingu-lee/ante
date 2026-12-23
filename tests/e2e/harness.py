@@ -875,23 +875,37 @@ class DaemonHarness:
         ante = installed_ante()
         if ante is None:
             return
-        entries: list[dict[str, Any]] = []
-        if self.origin_log_path.exists():
-            text = self.origin_log_path.read_text(encoding="utf-8")
-            entries = [json.loads(line) for line in text.splitlines()]
+        entries = self._origin_entries()
         if not entries:
             raise HarnessError("하위 프로세스가 푼 ante의 자리로 적힌 줄이 없다")
         installed = ante.parent.parent.resolve()
         outside = [
             entry
             for entry in entries
-            if entry["origin"] is None
-            or not Path(entry["origin"]).resolve().is_relative_to(installed)
+            if entry[1] is None
+            or not Path(entry[1]).resolve().is_relative_to(installed)
         ]
         if outside:
             raise HarnessError(f"ante가 설치된 환경의 밖에서 왔다: {outside}")
-        if daemon_pid is not None and daemon_pid not in {e["pid"] for e in entries}:
+        if daemon_pid is not None and daemon_pid not in {pid for pid, _ in entries}:
             raise HarnessError(f"데몬이 적은 ante의 자리가 없다: pid {daemon_pid}")
+
+    def _origin_entries(self) -> list[tuple[int, str | None]]:
+        """하위 프로세스가 적은 (pid, ``ante``의 자리). 깨진 줄이 있으면 멈춘다."""
+        if not self.origin_log_path.exists():
+            return []
+        entries: list[tuple[int, str | None]] = []
+        text = self.origin_log_path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), start=1):
+            try:
+                entry = json.loads(line)
+                pid, origin = entry["pid"], entry["origin"]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HarnessError(
+                    f"ante의 자리를 적은 기록의 {number}번째 줄이 깨졌다: {line!r}"
+                ) from exc
+            entries.append((pid, origin))
+        return entries
 
     def stop(self) -> int:
         """``system stop`` 뒤 래퍼가 끝나기를 기다려 그 종료 코드를 돌려준다."""
