@@ -143,8 +143,9 @@ async def seed_bots(s: Any, probe: Path) -> str:
         await treasury.allocate(bot_id, allocation)
 
     await create("b-live", "up-live", 4_000_000)
-    for name in ("held", "freq", "open", "zero", "second", "badkey", "cap"):
-        await create(f"b-{name}", f"up-{name}", 1_000_000)
+    for account_id in RULES:
+        if account_id != "up-live":
+            await create(f"b-{account_id[3:]}", account_id, 1_000_000)
     await create("b-stopped", "up-open", 1_000_000)
     await create("b-reused", "up-cap", 500_000)
     await s.bot_manager.delete_bot("b-reused")
