@@ -2,7 +2,8 @@
 """봇에서 나가는 것의 판정의 표 문서 자동 생성/check.
 
 ``src/ante/bot/outbound.py``의 자료(나가는 것의 종류, 봇의 때와 그 우선순위, 답의 표
-``OUTBOUND``)를 읽어 docs/architecture/generated/bot-outbound.md를 생성한다.
+``OUTBOUND``, 게이트웨이의 관문의 표 ``DEPARTURES``)를 읽어
+docs/architecture/generated/bot-outbound.md를 생성한다.
 
 SSOT: ``src/ante/bot/outbound.py``
 -> docs/architecture/generated/bot-outbound.md
@@ -63,6 +64,17 @@ PHASE_NOTES = {
     "(재시작 대기, 쉼, 정리 중)",
     "OPEN": "그 밖",
 }
+DEPARTURE_LABELS = {
+    "SUBMIT": "새 주문의 제출(발동된 스탑의 주문 포함)",
+    "REGISTER_STOP": "스탑의 등록",
+    "MODIFY": "정정의 제출",
+    "CANCEL": "취소의 제출",
+}
+STANDING_LABELS = {
+    "LISTED": "목록에 있음",
+    "DELETING": "삭제로 감(멈춘 삭제 포함)",
+    "ABSENT": "목록에 없음",
+}
 ANSWER_LABELS = {"SEND": "낸다", "KEEP": "둔다", "DROP": "버린다"}
 
 
@@ -109,6 +121,11 @@ def render(m: ModuleType) -> str:
     missing = [(k, p) for k in m.Kind for p in m.Phase if (k, p) not in m.OUTBOUND]
     if missing:
         raise GenerationError(f"표에 빠진 짝: {missing!r}")
+    absent = [
+        (d, s) for d in m.Departure for s in m.Standing if (d, s) not in m.DEPARTURES
+    ]
+    if absent:
+        raise GenerationError(f"관문의 표에 빠진 짝: {absent!r}")
     lines = [
         "# Ante Bot Outbound",
         "",
@@ -161,7 +178,23 @@ def render(m: ModuleType) -> str:
         "- 범위 밖의 액션: `on_step`, `on_start`, `on_data`, 콜백이 띄운 태스크가 넣은 "
         "취소와 정정은 넣을 때는 판정을 지나지 않고 두며 발행 직전에 지난다.",
         "",
+        "## 4. 게이트웨이의 관문",
+        "",
+        "위의 판정을 지나 발행된 것도 증권사로 나가거나 스탑으로 등록되기 직전에 "
+        "게이트웨이(`src/ante/gateway/gateway.py`)가 봇 관리자의 목록에서 본 그 봇의 "
+        "처지를 다시 묻는다. 「버린다」는 주문과 스탑이면 `OrderFailedEvent`와 알림, "
+        "정정이면 `OrderModifyRejectedEvent`로 끝나고 사유는 `bot_deleted`다. "
+        "취소는 묻지 않고 낸다.",
+        "",
+        _row(["나가는 것", *(_label(STANDING_LABELS, s) for s in m.Standing)]),
+        _row(["---"] * (len(m.Standing) + 1)),
     ]
+    for departure in m.Departure:
+        answers = [
+            _label(ANSWER_LABELS, m.DEPARTURES[(departure, s)]) for s in m.Standing
+        ]
+        lines.append(_row([_label(DEPARTURE_LABELS, departure), *answers]))
+    lines.append("")
     return "\n".join(lines)
 
 

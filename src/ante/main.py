@@ -781,6 +781,7 @@ async def _init_gateway(s: Services) -> None:
         stop_order_manager=stop_order_manager,
         order_tracker=s.order_tracker,
         runtime_readiness=s.runtime_readiness,
+        bot_gate=s.bot_manager,
     )
     s.api_gateway.start()
     logger.info("APIGateway 시작 완료")

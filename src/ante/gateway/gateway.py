@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ante.gateway.cache import ResponseCache
 from ante.gateway.rate_limiter import RateLimitConfig, RateLimiter
@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ante.account.readiness import RuntimeReadinessRegistry
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
+    from ante.broker.exceptions import APIError
     from ante.eventbus.bus import EventBus
     from ante.eventbus.events import (
         NotificationEvent,
@@ -23,9 +24,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _NOTIFY_REASON_MAX = 200
+_BOT_DELETED_REASON = "bot_deleted"
 _SUBMIT_CANCELLED_REASON = (
     "증권사 주문 제출 도중에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
 )
+
+
+class BotGate(Protocol):
+    """봇의 것이 증권사로 나가거나 스탑으로 등록되기 직전에 묻는 관문."""
+
+    def refuses(
+        self, bot_id: str, departure: Literal["submit", "register_stop", "modify"]
+    ) -> bool:
+        """그 봇의 것을 내지 않아야 하면 참."""
+        ...
 
 
 def _code_span(value: object, limit: int = _NOTIFY_REASON_MAX) -> str:
@@ -34,6 +46,25 @@ def _code_span(value: object, limit: int = _NOTIFY_REASON_MAX) -> str:
     if len(text) > limit:
         text = text[:limit] + "…"
     return f"`{text}`"
+
+
+def _api_error(reason: str, error_code: str) -> APIError:
+    """사유와 오류 코드를 담은 게이트웨이의 거부."""
+    from ante.broker.exceptions import APIError
+
+    return APIError(reason, error_code=error_code)
+
+
+def _refused_order_message(event: OrderApprovedEvent) -> str:
+    """봇의 관문이 막은 주문의 알림의 본문 — 매도이면 포지션이 남았음을 적는다."""
+    side = "매수" if event.side == "buy" else "매도"
+    lines = [
+        f"봇 {_code_span(event.bot_id)}",
+        f"{side} {_code_span(event.symbol)} {event.quantity:g}주",
+    ]
+    if event.side != "buy":
+        lines.append("포지션이 남아 있습니다 — 직접 확인하세요")
+    return "\n".join(lines)
 
 
 def _log_submitted(
@@ -74,6 +105,7 @@ class APIGateway:
         stop_order_manager: Any | None = None,
         order_tracker: Any | None = None,
         runtime_readiness: RuntimeReadinessRegistry | None = None,
+        bot_gate: BotGate | None = None,
     ) -> None:
         self._account_service = account_service
         self._eventbus = eventbus
@@ -86,6 +118,7 @@ class APIGateway:
         self._stop_order_manager = stop_order_manager
         self._order_tracker = order_tracker
         self._runtime_readiness = runtime_readiness
+        self._bot_gate = bot_gate
 
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
         """AccountService에서 브로커 인스턴스를 획득한다."""
@@ -101,10 +134,17 @@ class APIGateway:
         except Exception:
             return None, True
 
-    async def _modify_status_block(
+    def _ask_bot_gate(
+        self, bot_id: str, departure: Literal["submit", "register_stop", "modify"]
+    ) -> None:
+        """그 봇의 것을 내지 않아야 하면 예외를 올린다 — 뒤에 기다림 없이 바로 낸다."""
+        if self._bot_gate is not None and self._bot_gate.refuses(bot_id, departure):
+            raise _api_error(_BOT_DELETED_REASON, _BOT_DELETED_REASON)
+
+    async def _account_status_block(
         self, account_id: str, *, side: str
     ) -> tuple[str, NotificationEvent] | None:
-        """정정의 ``broker.modify_order`` 직전 계좌 상태 재확인 — 막으면 사유와 알림."""
+        """정정과 스탑 등록의 직전 계좌 상태 재확인 — 막으면 사유와 알림."""
         from ante.account.gate import (
             account_status_block_reason,
             build_not_ready_notification,
@@ -136,7 +176,6 @@ class APIGateway:
             not_ready_reason,
         )
         from ante.account.models import TradingMode
-        from ante.broker.exceptions import APIError
 
         account, fetch_failed = await self._get_account(account_id)
 
@@ -181,7 +220,7 @@ class APIGateway:
             if reason in (ACCOUNT_SUSPENDED_REASON, ACCOUNT_STATUS_UNAVAILABLE_REASON)
             else ACCOUNT_NOT_READY_REASON
         )
-        raise APIError(reason, error_code=error_code)
+        raise _api_error(reason, error_code)
 
     def _get_rate_limiter(self, account_id: str) -> RateLimiter:
         """계좌별 독립 Rate Limiter를 반환한다."""
@@ -333,7 +372,9 @@ class APIGateway:
         ``account_id`` required (``require_account_id``).
         """
         broker = await self._prepare_submit(side, account_id=account_id)
-        broker_order_id = await broker.place_order(
+        broker_order_id = await self._place(
+            broker,
+            bot_id=bot_id,
             symbol=symbol,
             side=side,
             quantity=quantity,
@@ -342,6 +383,27 @@ class APIGateway:
         )
         _log_submitted(bot_id, side, symbol, quantity, broker_order_id, account_id)
         return broker_order_id
+
+    async def _place(
+        self,
+        broker: BrokerAdapter,
+        *,
+        bot_id: str,
+        symbol: str,
+        side: str,
+        quantity: float,
+        order_type: str,
+        price: float | None,
+    ) -> str:
+        """봇의 관문에 묻고 곧바로 제출하는 하나뿐인 자리."""
+        self._ask_bot_gate(bot_id, "submit")
+        return await broker.place_order(
+            symbol=symbol,
+            side=side,
+            quantity=quantity,
+            order_type=order_type,
+            price=price,
+        )
 
     async def _prepare_submit(self, side: str, *, account_id: str) -> BrokerAdapter:
         """계좌 ID 검사·한도 대기·브로커 획득·준비 관문을 차례로 거친 브로커를 준다."""
@@ -416,8 +478,30 @@ class APIGateway:
             )
         return bool(getattr(event, "_virtual_handled", False))
 
+    async def _register_stop(self, stops: Any, event: OrderApprovedEvent) -> None:
+        """계좌 상태와 봇의 관문을 차례로 보고 곧바로 스탑을 등록한다."""
+        blocked = await self._account_status_block(event.account_id, side=event.side)
+        if blocked is not None:
+            await self._eventbus.publish(blocked[1])
+            raise _api_error(blocked[0], blocked[0])
+        self._ask_bot_gate(event.bot_id, "register_stop")
+        await stops.register(
+            order_id=event.order_id,
+            bot_id=event.bot_id,
+            strategy_id=event.strategy_id,
+            symbol=event.symbol,
+            side=event.side,
+            quantity=event.quantity,
+            order_type=event.order_type,
+            stop_price=event.stop_price or 0.0,
+            account_id=event.account_id,
+            limit_price=event.price,
+            exchange=event.exchange,
+        )
+
     async def _on_order_approved(self, event: object) -> None:
         """stop 계열은 StopOrderManager에 등록, 그 밖은 non-LIVE·virtual 아니면 제출."""
+        from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
         from ante.eventbus.events import (
             NotificationEvent,
             OrderApprovedEvent,
@@ -428,48 +512,8 @@ class APIGateway:
         if not isinstance(event, OrderApprovedEvent):
             return
 
-        if event.order_type in ("stop", "stop_limit") and self._stop_order_manager:
-            try:
-                await self._stop_order_manager.register(
-                    order_id=event.order_id,
-                    bot_id=event.bot_id,
-                    strategy_id=event.strategy_id,
-                    symbol=event.symbol,
-                    side=event.side,
-                    quantity=event.quantity,
-                    order_type=event.order_type,
-                    stop_price=event.stop_price or 0.0,
-                    account_id=event.account_id,
-                    limit_price=event.price,
-                    exchange=event.exchange,
-                )
-                return
-            except Exception as e:
-                logger.error("스탑 주문 등록 실패: %s — %s", event.order_id, e)
-                await self._eventbus.publish(
-                    OrderFailedEvent(
-                        account_id=event.account_id,
-                        order_id=event.order_id,
-                        bot_id=event.bot_id,
-                        strategy_id=event.strategy_id,
-                        symbol=event.symbol,
-                        side=event.side,
-                        quantity=event.quantity,
-                        price=event.price or 0.0,
-                        order_type=event.order_type,
-                        error_message=str(e),
-                        exchange=event.exchange,
-                    )
-                )
-                return
-
-        if await self._skips_broker_submit(event):
-            return
-
-        from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
-
         async def _publish_failed(error_code: str, reason: str) -> None:
-            """실패 이벤트를 내고 접수 여부 미상이면 ERROR 알림도 낸다."""
+            """실패 이벤트를 내고 접수 여부 미상과 봇의 관문의 거부이면 알림도 낸다."""
             await self._eventbus.publish(
                 OrderFailedEvent(
                     account_id=event.account_id,
@@ -507,11 +551,35 @@ class APIGateway:
                         category="trade",
                     )
                 )
+            if error_code == _BOT_DELETED_REASON:
+                await self._eventbus.publish(
+                    NotificationEvent(
+                        level="warning",
+                        title="삭제 중이거나 삭제된 봇의 주문을 내지 않음",
+                        message=_refused_order_message(event),
+                        category="trade",
+                    )
+                )
+
+        if event.order_type in ("stop", "stop_limit") and self._stop_order_manager:
+            try:
+                await self._register_stop(self._stop_order_manager, event)
+                return
+            except Exception as e:
+                logger.error("스탑 주문 등록 실패: %s — %s", event.order_id, e)
+                error_code = e.error_code if isinstance(e, APIError) else ""
+                await _publish_failed(error_code, str(e))
+                return
+
+        if await self._skips_broker_submit(event):
+            return
 
         try:
             broker = await self._prepare_submit(event.side, account_id=event.account_id)
             try:
-                broker_order_id = await broker.place_order(
+                broker_order_id = await self._place(
+                    broker,
+                    bot_id=event.bot_id,
                     symbol=event.symbol,
                     side=event.side,
                     quantity=event.quantity,
@@ -549,11 +617,8 @@ class APIGateway:
             )
             await self._publish_submitted(submitted)
         except Exception as e:
-            error_code = ""
-            if isinstance(e, APIError):
-                error_code = e.error_code
-
             logger.error("주문 제출 실패: %s — %s", event.order_id, e)
+            error_code = e.error_code if isinstance(e, APIError) else ""
             await _publish_failed(error_code, str(e))
 
     async def _publish_submitted(self, submitted: OrderSubmittedEvent) -> None:
@@ -790,8 +855,9 @@ class APIGateway:
             rate_limiter = self._get_rate_limiter(account_id)
             await rate_limiter.acquire()
             broker = await self._get_broker(account_id)
-            status_block = await self._modify_status_block(account_id, side=sd)
+            status_block = await self._account_status_block(account_id, side=sd)
             if status_block is None:
+                self._ask_bot_gate(event.bot_id, "modify")
                 ok = await broker.modify_order(
                     record.broker_order_id,
                     quantity=record.ordered_qty,

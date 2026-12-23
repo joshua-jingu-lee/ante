@@ -69,6 +69,7 @@ from ante.bot.lifecycle import (
     step_deadline,
     stop_reason,
 )
+from ante.bot.outbound import Departure, Standing, departs
 from ante.bot.supervisor import (
     EDIT_DEADLINE,
     SUPERSEDED,
@@ -826,8 +827,18 @@ class BotManager:
 
     def is_bot_deleting(self, bot_id: str) -> bool:
         """목록에 있는 봇이 삭제 중이거나 삭제가 멈춘 상태인지 돌려준다."""
+        return self._standing(bot_id) is Standing.DELETING
+
+    def refuses(self, bot_id: str, departure: str) -> bool:
+        """게이트웨이의 관문: 그 봇의 것을 내거나 등록하지 않아야 하면 참이다."""
+        return not departs(Departure(departure), self._standing(bot_id))
+
+    def _standing(self, bot_id: str) -> Standing:
+        """목록에서 본 그 봇의 처지."""
         bot = self._bots.get(bot_id)
-        return bot is not None and bot.deleting
+        if bot is None:
+            return Standing.ABSENT
+        return Standing.DELETING if bot.deleting else Standing.LISTED
 
     def _get_bot(self, bot_id: str) -> Bot:
         """봇 조회. 없으면 예외."""

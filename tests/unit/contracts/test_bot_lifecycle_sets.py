@@ -56,7 +56,7 @@
 enum, 원소가 하나인 리터럴, 멤버와 다른 값이 섞인 리터럴, ``in`` 이 아닌 다른 꼴(예:
 ``match``)은 세지 않는다. 이름(``Name``)으로 가리킨 집합과 다른 이름으로 감싼 호출,
 문자열 안의 이름도 세지 않는다. 손 꼴의 검사는 두 문장에 걸친 꼴(``bot =
-self._bots.get(...)`` 뒤의 ``bot is None`` — ``_get_bot``, ``is_bot_deleting``,
+self._bots.get(...)`` 뒤의 ``bot is None`` — ``_get_bot``, ``_standing``,
 ``_sweep_skips``)을 세지 않는다. 감독자 밖의 읽기는
 받는 쪽의 글에 ``sup`` 이 든 속성만 센다(타입이 아니라 이름으로 본다). 의도를 만드는
 자리의 검사는 이름 ``Intent`` 의 호출만 세고 ``lifecycle.Intent(...)`` 같은 속성의 꼴은
@@ -205,7 +205,12 @@ EXPECTED_DELETING_READS = [
         "bot.deleting",
         "재발급의 쓰기 앞의 판정 — 삭제로 가면 예외로 바꾼다",
     ),
-    (_MANAGER, "BotManager.is_bot_deleting", "bot.deleting", "이름으로 묻는 물음"),
+    (
+        _MANAGER,
+        "BotManager._standing",
+        "bot.deleting",
+        "이름으로 묻는 물음 — 게이트웨이의 관문과 ``is_bot_deleting`` 이 함께 쓴다",
+    ),
     (
         _MANAGER,
         "require_budget_target",

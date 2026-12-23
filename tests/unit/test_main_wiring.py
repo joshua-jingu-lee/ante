@@ -44,6 +44,7 @@ import ante.notification as notification_mod
 import ante.trade as trade_mod
 from ante.account import Account, AccountService, TradingMode
 from ante.account.readiness import ReadinessFlag
+from ante.bot import BotConfig
 from ante.config import Config
 from ante.core import clock
 from ante.db.migrations import run_migrations
@@ -63,6 +64,8 @@ from ante.eventbus.events import (
 )
 from ante.ipc.client import IPCClient
 from ante.notification.base import NotificationAdapter, NotificationLevel
+from ante.strategy import Signal, Strategy, StrategyMeta
+from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_outbox import FillOutboxPublisher
 from tests.conftest import ManualClock
 
@@ -413,6 +416,31 @@ def _capture(s: main_module.Services, *classes: type) -> _Captured:
     return cap
 
 
+class _Resting(Strategy):
+    meta = StrategyMeta(name="resting", version="1.0.0", description="x")
+
+    async def on_step(self, context: dict[str, Any]) -> list[Signal]:
+        return []
+
+
+async def _own_bot(asm: _Assembly, account_id: str) -> None:
+    """실전 계좌에 ``bot-1`` 을 실제로 만든다 — 게이트웨이는 목록의 봇의 것만 낸다."""
+    s = asm.s
+    assert s.bot_manager is not None
+    if s.bot_manager.get_bot("bot-1") is not None:
+        return
+    registry = StrategyRegistry(s.db)
+    await registry.initialize()
+    source = asm.config_dir / "resting.py"
+    source.write_text("", encoding="utf-8")
+    record = await registry.register(source, _Resting.meta)
+    await registry.adopt_via_approval(record.strategy_id)
+    config = BotConfig(
+        bot_id="bot-1", strategy_id=record.strategy_id, account_id=account_id
+    )
+    await s.bot_manager.create_bot(config, _Resting)
+
+
 async def _fund(s: main_module.Services, account_id: str, bot_id: str) -> None:
     """관리자에 없을 수 있는 봇에 예산을 준다(입구의 봇 확인을 거치지 않는 준비)."""
     treasury = s.treasury_manager.get(account_id)
@@ -464,6 +492,7 @@ async def test_live_order_passes_every_gate_main_marked_ready(
     assert s.runtime_readiness.active_trading_ready(
         "live-a", broker_type="kis-domestic", trading_mode=TradingMode.LIVE
     )
+    await _own_bot(asm, "live-a")
     await _fund(s, "live-a", "bot-1")
     cap = _capture(s, OrderSubmittedEvent, OrderRejectedEvent, OrderFailedEvent)
 
@@ -474,6 +503,34 @@ async def test_live_order_passes_every_gate_main_marked_ready(
     assert [e.account_id for e in cap.of(OrderSubmittedEvent)] == ["live-a"]
     placed = [b for b in asm.brokers["live-a"].built if b.placed]
     assert len(placed) == 1
+
+
+async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
+    assemble: AssembleFn,
+) -> None:
+    """조립된 게이트웨이는 관리자의 목록에 없는 봇의 주문과 스탑을 내지 않고, 있는
+    봇의 것은 낸다(봇의 관문의 배선)."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _fund(s, "live-a", "bot-1")
+    cap = _capture(s, OrderSubmittedEvent, OrderFailedEvent)
+
+    await s.eventbus.publish(_request("live-a"))
+    await s.eventbus.publish(_approved_stop_sell("live-a"))
+
+    assert [e.error_code for e in cap.of(OrderFailedEvent)] == ["bot_deleted"] * 2
+    assert [b for b in asm.brokers["live-a"].built if b.placed] == []
+    assert s.stop_order_manager.active_orders == []
+    treasury = s.treasury_manager.get("live-a")
+    assert treasury.get_reservations("bot-1") == {}
+
+    await _own_bot(asm, "live-a")
+    await s.eventbus.publish(_request("live-a"))
+    await s.eventbus.publish(_approved_stop_sell("live-a"))
+
+    assert len(cap.of(OrderFailedEvent)) == 2
+    assert len(cap.of(OrderSubmittedEvent)) == 1
+    assert len(s.stop_order_manager.active_orders) == 1
 
 
 async def test_virtual_order_fills_when_main_marked_ready(
@@ -545,6 +602,7 @@ async def test_live_order_of_leaked_virtual_registration_is_only_submitted(
     asm = await assemble([_kis_account("live-a")])
     s = asm.s
     assert s.virtual_executor._account_service is s.account_service
+    await _own_bot(asm, "live-a")
     await _fund(s, "live-a", "bot-1")
     s.virtual_executor.register_bot("bot-1")
     cap = _capture(
@@ -566,6 +624,7 @@ async def _submit_live_buy(
 ) -> OrderSubmittedEvent:
     """LIVE 계좌에 지정가 매수 1건을 게이트 전 구간으로 흘려 broker 접수까지 보낸다."""
     s = asm.s
+    await _own_bot(asm, account_id)
     await _fund(s, account_id, "bot-1")
     cap = _capture(s, OrderSubmittedEvent, OrderRejectedEvent, OrderFailedEvent)
     await s.eventbus.publish(_request(account_id, quantity=quantity))
@@ -867,6 +926,7 @@ async def test_stop_order_held_by_gateway_expires_in_session_expiry_loop(
     monkeypatch.setattr(main_module, "_stop_session_expiry_loop", _loop_without_wait)
     asm = await assemble([_kis_account("live-a")])
     s = asm.s
+    await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderExpiredEvent)
 
     await s.eventbus.publish(
@@ -2119,6 +2179,7 @@ async def test_stream_failed_at_startup_is_rebuilt_and_its_stop_triggers_on_tick
     assert await _became(lambda: "live-a" in s.stream_integrations)
     integration = s.stream_integrations["live-a"]
     client = integration._stream
+    await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderTriggeredEvent)
     await s.eventbus.publish(_approved_stop_sell("live-a"))
     order = next(iter(s.stop_order_manager._orders.values()))
@@ -2220,6 +2281,7 @@ async def test_live_account_stream_polls_while_disconnected_and_triggers_stop(
     s = asm.s
     integration = s.stream_integrations["live-a"]
     assert integration._gateway is s.api_gateway
+    await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderTriggeredEvent)
     await s.eventbus.publish(_approved_stop_sell("live-a"))
     await integration._stream.tick("000660", 50.0)
