@@ -1560,10 +1560,7 @@ async def test_budget_update_waiting_for_the_write_then_delete_keeps_the_money(
         editing = asyncio.ensure_future(rig.manager.update_bot(BOT, budget=target))
         await until(
             lambda: (
-                held != []
-                and any(s.startswith("INSERT INTO bot_budgets") for s in recorder.sql)
-                and BOT in treasury._budgets
-                and treasury._budgets[BOT].allocated == target
+                held != [] and treasury._bot_line(BOT).locked() and bool(lock._waiters)
             )
         )
         budget = treasury._budgets[BOT]

@@ -1,0 +1,372 @@
+"""봇 예산의 저장과 메모리의 반영이 기대는 사실을 잠그는 구조 테스트 (#3757).
+
+``Treasury`` 의 할당은 커밋 뒤에 메모리에 반영하고, 회수는 먼저 빼고 실패하면 자기의
+증감만 되돌린다. 그 설계가 기대는 것을 줄마다 하나씩 본다.
+
+- 예산의 행(``bot_budgets``)에 쓰는 문장은 저장의 UPSERT와 환수의 DELETE뿐이다.
+- 예산의 저장을 부르는 자리는 모두 트랜잭션 안이다.
+- 미할당에 대입하는 함수는 ``UNALLOCATED`` 의 것뿐이다.
+- 예산을 바꾸는 공개 메서드를 부르는 자리는 ``CALLERS`` 의 것뿐이고, 트랜잭션 안에
+  있지 않다(트랜잭션은 겹치지 못한다).
+- 할당의 트랜잭션의 끝부터 메모리의 반영까지, 회수의 확인부터 첫 저장까지 양보가 없다.
+- ``_allocate`` 와 ``_deallocate`` 는 봇의 줄 안에서만 불린다.
+- 계좌 상태의 저장(``treasury_state``)에 예산과 미할당의 열이 없다.
+
+뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
+"""
+
+from __future__ import annotations
+
+import ast
+import functools
+import re
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SRC = _REPO_ROOT / "src" / "ante"
+_TREASURY = "src/ante/treasury/treasury.py"
+
+UNALLOCATED = {
+    "Treasury.__init__",
+    "Treasury._recalculate_unallocated",
+    "Treasury._allocate",
+    "Treasury._deallocate",
+    "Treasury._deallocate.undo",
+    "Treasury._release_budget",
+    "Treasury._release_budget.undo",
+}
+"미할당에 대입하는 함수."
+
+CALLERS = Counter(
+    {
+        ("src/ante/approval/handlers.py", "update_budget"): 1,
+        ("src/ante/bot/executor.py", "release_budget"): 2,
+        ("src/ante/bot/manager.py", "update_budget"): 1,
+        ("src/ante/ipc/registry.py", "allocate"): 1,
+        ("src/ante/ipc/registry.py", "deallocate"): 1,
+    }
+)
+"예산을 바꾸는 공개 메서드를 부르는 (파일, 메서드)와 그 수."
+
+_ENTRIES = frozenset({"allocate", "deallocate", "update_budget", "release_budget"})
+_WRITE = re.compile(
+    r"\b(INSERT(?: OR \w+)? INTO|REPLACE INTO|UPDATE|DELETE FROM)\s+(\w+)", re.I
+)
+
+
+@functools.cache
+def _read() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (str(path.relative_to(_REPO_ROOT)), path.read_text(encoding="utf-8"))
+        for path in sorted(_SRC.rglob("*.py"))
+    )
+
+
+def _sources() -> dict[str, str]:
+    return dict(_read())
+
+
+def _walk(
+    node: ast.AST, scope: str = "", withs: tuple[str, ...] = ()
+) -> Iterator[tuple[str, tuple[str, ...], ast.AST]]:
+    """노드마다 (둘러싼 함수, 그 함수 안의 둘러싼 ``with`` 의 식들, 노드)."""
+    if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+        scope = f"{scope}.{node.name}" if scope else node.name
+        withs = ()
+    yield scope, withs, node
+    if isinstance(node, ast.With | ast.AsyncWith):
+        for item in node.items:
+            yield from _walk(item, scope, withs)
+        withs = (*withs, *(ast.unparse(item.context_expr) for item in node.items))
+        for statement in node.body:
+            yield from _walk(statement, scope, withs)
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _walk(child, scope, withs)
+
+
+def _in_transaction(withs: tuple[str, ...]) -> bool:
+    return any(".transaction(" in w or "._saving(" in w for w in withs)
+
+
+def budget_writes(sources: dict[str, str]) -> set[tuple[str, str, str]]:
+    """``bot_budgets`` 에 쓰는 문장의 (파일, 함수, 동사)."""
+    return {
+        (name, scope, " ".join(verb.upper().split()))
+        for name, text in sources.items()
+        if "bot_budgets" in text
+        for scope, _, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for verb, table in _WRITE.findall(" ".join(node.value.split()))
+        if table.lower() == "bot_budgets"
+    }
+
+
+def self_calls(text: str, method: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``self.<method>(…)`` 를 부르는 (함수, 둘러싼 ``with`` 의 식들)."""
+    return [
+        (scope, withs)
+        for scope, withs, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == f"self.{method}"
+    ]
+
+
+def unallocated_writers(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """``_unallocated`` 에 대입하는 (파일, 함수)."""
+    return {
+        (name, scope)
+        for name, text in sources.items()
+        if "_unallocated" in text
+        for scope, _, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "_unallocated"
+        and isinstance(node.ctx, ast.Store)
+    }
+
+
+def entry_callers(
+    sources: dict[str, str],
+) -> tuple[Counter[tuple[str, str]], list[tuple[str, str]]]:
+    """공개 메서드를 부르는 자리의 수와, 그 가운데 트랜잭션 안의 것."""
+    found: Counter[tuple[str, str]] = Counter()
+    inside: list[tuple[str, str]] = []
+    for name, text in sources.items():
+        if not any(entry in text for entry in _ENTRIES):
+            continue
+        for _, withs, node in _walk(ast.parse(text)):
+            if isinstance(node, ast.Attribute) and node.attr in _ENTRIES:
+                found[(name, node.attr)] += 1
+                if _in_transaction(withs):
+                    inside.append((name, node.attr))
+    return found, inside
+
+
+def _function(text: str, name: str) -> ast.AsyncFunctionDef:
+    [found] = [
+        node
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == name
+    ]
+    return found
+
+
+def _yields(node: ast.AST) -> bool:
+    return any(
+        isinstance(n, ast.Await | ast.AsyncWith | ast.AsyncFor | ast.Yield)
+        for n in ast.walk(node)
+    )
+
+
+def _block(function: ast.AsyncFunctionDef) -> tuple[ast.AsyncWith, list[ast.stmt]]:
+    """함수의 하나뿐인 트랜잭션과 그 뒤의 문장들."""
+    [at] = [i for i, s in enumerate(function.body) if isinstance(s, ast.AsyncWith)]
+    block = function.body[at]
+    assert isinstance(block, ast.AsyncWith)
+    return block, function.body[at + 1 :]
+
+
+def _stores(statement: ast.stmt) -> set[str]:
+    """그 문장이 대입하는 속성과 항목의 식."""
+    return {
+        ast.unparse(node)
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Attribute | ast.Subscript)
+        and isinstance(node.ctx, ast.Store)
+    }
+
+
+def allocation_is_applied_at_once_after_the_commit(text: str) -> bool:
+    """할당의 메모리 반영은 모두 트랜잭션 뒤이고 그 앞에 양보가 없다."""
+    block, after = _block(_function(text, "_allocate"))
+    applied = [i for i, s in enumerate(after) if _stores(s)]
+    wanted = {
+        "budget.allocated",
+        "budget.available",
+        "budget.last_updated",
+        "self._budgets[bot_id]",
+        "self._unallocated",
+    }
+    return (
+        not any(_stores(s) for s in block.body)
+        and set().union(*(_stores(after[i]) for i in applied)) == wanted
+        and not any(_yields(s) for s in after[: max(applied) + 1])
+    )
+
+
+def deallocation_does_not_yield_from_the_check_to_the_save(text: str) -> bool:
+    """회수의 확인이 트랜잭션의 첫 문장이고 첫 양보는 차감 뒤의 예산의 저장이다."""
+    block, after = _block(_function(text, "_deallocate"))
+    first = next(i for i, s in enumerate(block.body) if _yields(s))
+    head = block.body[:first]
+    return (
+        isinstance(head[0], ast.If)
+        and ast.unparse(head[0].test) == "budget.available < amount"
+        and {"budget.allocated", "budget.available", "self._unallocated"}
+        <= set().union(*(_stores(s) for s in head))
+        and ast.unparse(block.body[first]) == "await self._save_budget(budget)"
+        and not any(_stores(s) for s in [*block.body[first:], *after])
+    )
+
+
+def lines_missing(text: str) -> list[str]:
+    """봇의 줄 밖에서 ``_allocate`` 나 ``_deallocate`` 를 부르는 함수."""
+    missing = []
+    for method in ("_allocate", "_deallocate", "_apply_budget_diff"):
+        for scope, withs in self_calls(text, method):
+            if scope == "Treasury._apply_budget_diff":
+                continue
+            if not any("self._bot_line(" in w for w in withs):
+                missing.append(scope)
+    return missing
+
+
+def state_columns(text: str) -> set[str]:
+    """계좌 상태의 저장 문장이 적는 열."""
+    [statement] = [
+        node.value
+        for node in ast.walk(_function(text, "_save_state"))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "INSERT INTO treasury_state" in node.value
+    ]
+    columns = statement.split("(", 1)[1].split(")", 1)[0]
+    return {column.strip() for column in columns.split(",")}
+
+
+def _edited(old: str, new: str) -> str:
+    text = _sources()[_TREASURY]
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+# ── 지금의 소스 ──
+
+
+def test_only_the_save_and_the_refund_write_the_budget_rows() -> None:
+    assert budget_writes(_sources()) == {
+        (_TREASURY, "Treasury._save_budget", "INSERT INTO"),
+        (_TREASURY, "Treasury._release_budget", "DELETE FROM"),
+    }
+
+
+def test_every_budget_save_runs_inside_a_transaction() -> None:
+    text = _sources()[_TREASURY]
+    outside = [s for s, w in self_calls(text, "_save_budget") if not _in_transaction(w)]
+    assert outside == ["Treasury._persist_fill_settlement"]
+    settling = self_calls(text, "_persist_fill_settlement")
+    assert [s for s, _ in settling] == ["Treasury._on_order_filled"]
+    assert all(_in_transaction(w) for _, w in settling)
+
+
+def test_only_the_listed_functions_assign_the_unallocated_money() -> None:
+    assert unallocated_writers(_sources()) == {(_TREASURY, s) for s in UNALLOCATED}
+
+
+def test_only_the_listed_places_change_a_budget_and_none_is_in_a_transaction() -> None:
+    assert entry_callers(_sources()) == (CALLERS, [])
+
+
+def test_allocation_reaches_memory_right_after_the_commit() -> None:
+    assert allocation_is_applied_at_once_after_the_commit(_sources()[_TREASURY])
+
+
+def test_deallocation_takes_the_money_before_its_first_wait() -> None:
+    assert deallocation_does_not_yield_from_the_check_to_the_save(_sources()[_TREASURY])
+
+
+def test_allocate_and_deallocate_run_inside_the_line_of_the_bot() -> None:
+    assert lines_missing(_sources()[_TREASURY]) == []
+
+
+def test_the_account_state_has_no_budget_or_unallocated_column() -> None:
+    columns = state_columns(_sources()[_TREASURY])
+    assert "account_balance" in columns
+    assert not {
+        c for c in columns if re.search("alloc|available|reserved|spent|returned", c)
+    }
+
+
+# ── 대조군 ──
+
+_AFTER_COMMIT = '            await self._log_transaction(bot_id, "allocate", amount)\n'
+_CHECKED = (
+    "            before = replace(budget)\n            budget.allocated -= amount\n"
+)
+
+
+def test_control_another_statement_writing_the_budget_rows_is_caught() -> None:
+    sources = _sources()
+    sources["src/ante/bot/manager.py"] += (
+        '\n\nX = "UPDATE bot_budgets SET allocated = 0"\n'
+    )
+    assert (
+        "src/ante/bot/manager.py",
+        "",
+        "UPDATE",
+    ) in budget_writes(sources)
+
+
+def test_control_a_save_outside_a_transaction_is_caught() -> None:
+    text = _sources()[_TREASURY] + (
+        "\n\nclass Other:\n    async def save(self):\n"
+        "        await self._save_budget(1)\n"
+    )
+    saves = self_calls(text, "_save_budget")
+    assert [s for s, w in saves if not _in_transaction(w)][-1] == "Other.save"
+
+
+def test_control_another_caller_or_writer_is_caught() -> None:
+    sources = _sources()
+    sources["src/ante/bot/manager.py"] += (
+        "\n\nasync def _give(db, treasury):\n"
+        "    treasury._unallocated = 0\n"
+        "    async with db.transaction():\n"
+        "        async with treasury.line:\n"
+        "            await treasury.allocate('b', 1.0)\n"
+    )
+    found, inside = entry_callers(sources)
+    assert found != CALLERS
+    assert inside == [("src/ante/bot/manager.py", "allocate")]
+    assert ("src/ante/bot/manager.py", "_give") in unallocated_writers(sources)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "        await asyncio.sleep(0)\n",
+        "            self._unallocated -= amount\n",
+    ],
+    ids=["a_wait_before_memory", "memory_before_the_commit"],
+)
+def test_control_allocation_not_applied_right_after_the_commit_is_caught(
+    extra: str,
+) -> None:
+    text = _edited(_AFTER_COMMIT, _AFTER_COMMIT + extra)
+    assert not allocation_is_applied_at_once_after_the_commit(text)
+
+
+def test_control_a_wait_between_the_check_and_the_deallocation_is_caught() -> None:
+    text = _edited(_CHECKED, "            await asyncio.sleep(0)\n" + _CHECKED)
+    assert not deallocation_does_not_yield_from_the_check_to_the_save(text)
+
+
+def test_control_an_allocation_outside_the_line_is_caught() -> None:
+    text = _sources()[_TREASURY] + (
+        "\n\nclass Other:\n    async def give(self):\n"
+        "        await self._allocate('b', 1.0)\n"
+    )
+    assert lines_missing(text) == ["Other.give"]
+
+
+def test_control_a_budget_column_in_the_account_state_is_caught() -> None:
+    text = _edited(
+        "(account_id, account_balance, purchasable_amount,\n"
+        "                total_evaluation, currency,",
+        "(account_id, unallocated, purchasable_amount,\n"
+        "                total_evaluation, currency,",
+    )
+    assert "unallocated" in state_columns(text)

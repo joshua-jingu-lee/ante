@@ -120,6 +120,10 @@ class _ReleaseDownError(Exception):
     """환수의 트랜잭션 안에서 낸 가짜 저장소 오류."""
 
 
+class _SaveDownError(Exception):
+    """할당과 회수의 저장에서 낸 가짜 저장소 오류."""
+
+
 @dataclass
 class _Order:
     """모델이 기억하는 예약 주문."""
@@ -240,6 +244,40 @@ class TreasuryMachine(RuleBasedStateMachine):
     def update_budget(self, bot: str, goal: int) -> None:
         if self._domain(self.treasury.update_budget(bot, float(goal))) and goal > 0:
             self.funded.add(bot)
+
+    @rule(
+        data=st.data(),
+        op=st.sampled_from(("allocate", "deallocate", "update_budget")),
+        amount=amounts,
+        at=st.integers(0, 3),
+    )
+    def failed_save(self, data: st.DataObject, op: str, amount: int, at: int) -> None:
+        """쓰기의 ``at`` 번째 문장이 실패하는 할당·회수·예산 변경(#3757).
+
+        문장은 트랜잭션의 시작, 예산의 저장, 거래 기록, 커밋의 차례다. 거부되면 그
+        문장에 닿지 않을 수 있다. 바뀐 것이 없음은 아래의 불변식(특히 D)이 본다.
+        """
+        bot = data.draw(st.sampled_from(sorted(self.funded) or BOTS), "bot")
+        writer: Any = self._db._writer
+        execute = writer.execute
+        seen = itertools.count()
+
+        async def down(sql: str) -> None:
+            raise _SaveDownError(sql)
+
+        def failing(sql: str, params: Any = ()) -> Any:
+            if sql != "ROLLBACK" and next(seen) == at:
+                return down(sql)
+            return execute(sql, params)
+
+        writer.execute = failing
+        try:
+            applied = self._domain(getattr(self.treasury, op)(bot, float(amount)))
+        except _SaveDownError:
+            applied = False
+        finally:
+            del writer.execute
+        assert not applied or next(seen) == 0, "저장이 실패한 명령이 성공으로 답했다"
 
     @rule(bot=st.sampled_from(BOTS), how=st.sampled_from(ENDINGS), amount=amounts)
     def bot_stopped_or_deleted(self, bot: str, how: str, amount: int) -> None:

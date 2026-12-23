@@ -11,7 +11,9 @@ account 미등록, ``treasury.update_budget`` 내부 예외, ``asyncio.Cancelled
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
+import sqlite3
 from functools import partial
 
 import pytest
@@ -884,6 +886,145 @@ async def _manager_with_treasury(eventbus, db, ctx):
     await manager.initialize()
     await _make_stopped_bot(manager, ctx, account_id="acc-test")
     return manager, treasury
+
+
+class TestUpdateBotSaveFailure:
+    """전략을 바꾸지 않는 수정의 저장이 끝나지 못하면 설정이 되돌아간다 (#3757)."""
+
+    @pytest.mark.parametrize("budget", [{}, {"budget": 100_000.0}])
+    @pytest.mark.parametrize(
+        ("error", "answer"),
+        [
+            (sqlite3.OperationalError("disk I/O error"), sqlite3.OperationalError),
+            (asyncio.CancelledError(), BotStateConflict),
+        ],
+        ids=["fail", "cancel"],
+    )
+    async def test_failed_save_restores_the_config_and_the_retry_saves(
+        self, eventbus, db, ctx, monkeypatch, error, answer, budget
+    ) -> None:
+        manager, treasury = await _manager_with_treasury(eventbus, db, ctx)
+        bot = manager.get_bot("bot1")
+        assert bot is not None
+        old_config = bot.config
+        strategy_cls = bot._strategy_cls
+
+        async def broken_save(config):
+            raise error
+
+        with monkeypatch.context() as patch:
+            patch.setattr(manager, "_save_bot_config", broken_save)
+            with pytest.raises(answer):
+                await manager.update_bot("bot1", interval_seconds=120, **budget)
+        assert bot.config is old_config
+        assert bot.config.interval_seconds == 60
+        assert bot._strategy_cls is strategy_cls
+        assert await _read_db_interval(db, "bot1") == 60
+        assert treasury.get_budget("bot1") is None
+
+        await manager.update_bot("bot1", interval_seconds=120, **budget)
+        assert bot.config.interval_seconds == 120
+        assert await _read_db_interval(db, "bot1") == 120
+
+    @pytest.mark.parametrize("stage", ["save", "budget"])
+    @pytest.mark.deadline_fact(
+        "step", "기한을 넘겨 버려진 편집이 늦게 실패하는 것을 시험한다"
+    )
+    async def test_late_failure_restores_the_config_of_a_restarted_bot(
+        self, eventbus, db, ctx, monkeypatch, stage
+    ) -> None:
+        treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-test")
+        await treasury.initialize()
+        await treasury.set_account_balance(1_000_000)
+        treasuries = _FakeTreasuryManager()
+        treasuries.register("acc-test", treasury)
+        clock = ParkedClock()
+        manager = BotManager(
+            eventbus=eventbus, db=db, treasury_manager=treasuries, sleep=clock.sleep
+        )
+        await manager.initialize()
+        await _make_stopped_bot(manager, ctx, account_id="acc-test")
+        bot = manager.get_bot("bot1")
+        assert bot is not None
+        old_config = bot.config
+        entered, gate = asyncio.Event(), asyncio.Event()
+
+        async def late_failure(*args):
+            entered.set()
+            await gate.wait()
+            raise sqlite3.OperationalError("disk I/O error")
+
+        try:
+            with monkeypatch.context() as patch:
+                if stage == "save":
+                    patch.setattr(manager, "_save_bot_config", late_failure)
+                else:
+                    patch.setattr(treasury, "update_budget", late_failure)
+                updating = asyncio.ensure_future(
+                    manager.update_bot("bot1", interval_seconds=120, budget=1_000.0)
+                )
+                await _until(entered.is_set)
+                await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+                clock.fire(STEP_DEADLINE_SECONDS)
+                with pytest.raises(BotStateConflict):
+                    await asyncio.wait_for(updating, 5)
+                [late] = manager._executors["bot1"].orphans
+            await asyncio.wait_for(manager.start_bot("bot1"), 5)
+            assert bot.config.interval_seconds == 120
+            assert not late.done()
+        finally:
+            gate.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await asyncio.wait_for(late, 5)
+        assert bot.config is old_config
+        assert await _read_db_interval(db, "bot1") == 60
+
+    @pytest.mark.deadline_fact(
+        "step", "기한을 넘겨 버려진 편집이 늦게 실패하는 것을 시험한다"
+    )
+    async def test_late_failure_keeps_the_config_another_update_left(
+        self, eventbus, db, ctx, monkeypatch
+    ) -> None:
+        """늦게 실패한 수정은 그 사이에 바뀐 설정을 옛 설정으로 덮지 않는다."""
+        clock = ParkedClock()
+        manager = BotManager(eventbus=eventbus, db=db, sleep=clock.sleep)
+        await manager.initialize()
+        await _make_stopped_bot(manager, ctx, account_id="acc-test")
+        bot = manager.get_bot("bot1")
+        assert bot is not None
+        entered, gate = asyncio.Event(), asyncio.Event()
+
+        async def late_failure(config):
+            entered.set()
+            await gate.wait()
+            raise sqlite3.OperationalError("disk I/O error")
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(manager, "_save_bot_config", late_failure)
+                updating = asyncio.ensure_future(
+                    manager.update_bot("bot1", interval_seconds=120)
+                )
+                await _until(entered.is_set)
+                await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+                clock.fire(STEP_DEADLINE_SECONDS)
+                with pytest.raises(BotStateConflict):
+                    await asyncio.wait_for(updating, 5)
+                [late] = manager._executors["bot1"].orphans
+            # 감독자는 늦은 편집이 도는 동안 다음 편집을 거부한다. 끼어든 수정은
+            # 설정을 직접 바꿔 흉내 낸다.
+            with pytest.raises(BotStateConflict):
+                await asyncio.wait_for(
+                    manager.update_bot("bot1", interval_seconds=240), 5
+                )
+            other = dataclasses.replace(bot.config, interval_seconds=240)
+            bot.config = other
+            assert not late.done()
+        finally:
+            gate.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await asyncio.wait_for(late, 5)
+        assert bot.config is other
 
 
 class TestUpdateBotRacingDelete:

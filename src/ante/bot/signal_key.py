@@ -90,7 +90,7 @@ class SignalKeyManager:
 
     async def validate_key(self, key: str) -> str | None:
         """키 유효성 검증. 유효하면 bot_id 반환."""
-        row = await self._db.fetch_one(
+        row = await self._db.execute_fetch_one(
             "SELECT bot_id FROM signal_keys WHERE key_id = ?",
             (key,),
         )

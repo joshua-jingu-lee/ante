@@ -27,5 +27,3 @@
 > 인덱스만 증가하며 키 충돌이 없어 정합성 위험이 아니다. 개인 홈서버 fill
 > 볼륨상 장기 비이슈이므로 retention/prune(terminal 주문 dedup row 정리 또는
 > N일 경과 삭제)은 **별도 follow-up 후보**로 분리한다(#1957 bounded scope).
-
-> **참고**: `positions` 테이블은 Trade 모듈이 소유한다. [trade/README.md](../trade/README.md) 참조.
