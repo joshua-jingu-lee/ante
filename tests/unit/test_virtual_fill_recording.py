@@ -1,13 +1,14 @@
 """가상 계좌 체결의 durable 기록 (#2611).
 
 VirtualExecutor 는 OrderFilledEvent 를 발행하기 전에 FillApplier.apply_direct_fill
-로 trades·positions·position_history 를 기록한다. OrderTracker·outbox 는 거치지
-않고 이벤트는 기존과 같은 빈키 직접 발행이다.
+로 trades·positions·position_history 를 기록한다. OrderTracker 는 거치지 않는다.
+같은 트랜잭션으로 outbox 행을 쓰고, 그 자리에서 발행한 뒤 발행됨으로 적는다(#3781).
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from typing import Any
 
 import pytest
@@ -23,7 +24,7 @@ from ante.eventbus.events import (
     OrderValidatedEvent,
 )
 from ante.trade.fill_applier import FillApplier
-from ante.trade.fill_outbox import FillOutbox
+from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
@@ -193,7 +194,7 @@ async def test_virtual_round_trip_is_recorded(stack: _Stack) -> None:
     assert metrics.total_pnl == pytest.approx(1000 - SELL_COMMISSION)
 
     assert await stack.count("order_tracker") == 0
-    assert await stack.count("fill_outbox") == 0
+    assert await _rows(stack) == [("ord-buy:1.0", 1), ("ord-sell:1.0", 1)]
 
     budget = stack.treasury.get_budget(BOT)
     assert budget is not None
@@ -202,13 +203,33 @@ async def test_virtual_round_trip_is_recorded(stack: _Stack) -> None:
     assert budget.reserved == pytest.approx(0.0)
 
 
-async def test_filled_event_is_unchanged_empty_key_direct_publish(
+async def _rows(stack: _Stack) -> list[tuple[str, int]]:
+    """outbox 행의 (키, 발행됨)."""
+    rows = await stack.db.fetch_all(
+        "SELECT fill_dedup_key, published FROM fill_outbox ORDER BY id"
+    )
+    return [(r["fill_dedup_key"], r["published"]) for r in rows]
+
+
+async def test_redelivered_event_is_the_one_published_in_place(stack: _Stack) -> None:
+    """재전달의 이벤트는 그 자리에서 낸 것과 시각과 이벤트의 ID만 다르다."""
+    await stack.bus.publish(_validated("ord-buy", "buy", 70000.0))
+    await stack.db.execute("UPDATE fill_outbox SET published = 0")
+    publisher = FillOutboxPublisher(outbox=stack.outbox, eventbus=stack.bus)
+    assert await publisher.catch_up_once() == 1
+
+    first, second = (asdict(event) for event in stack.of(OrderFilledEvent))
+    changed = {name for name in first if first[name] != second[name]}
+    assert changed == {"event_id", "timestamp"}
+
+
+async def test_filled_event_carries_the_key_of_its_outbox_row(
     stack: _Stack,
 ) -> None:
     await stack.bus.publish(_validated("ord-buy", "buy", 70000.0))
 
     (event,) = stack.of(OrderFilledEvent)
-    assert event.fill_dedup_key == ""
+    assert event.fill_dedup_key == "ord-buy:1.0"
     assert event.broker_order_id == "virtual-ord-buy"
     assert event.commission == pytest.approx(BUY_COMMISSION)
     row = await stack.db.fetch_one("SELECT timestamp FROM trades")
@@ -298,7 +319,7 @@ async def test_direct_fill_publishes_nothing(
 
     assert await stack.applier.apply_direct_fill(**_direct()) is True
     assert published == []
-    assert await stack.count("fill_outbox") == 0
+    assert await _rows(stack) == [("ord-1:2.0", 0)]
     assert await stack.count("order_tracker") == 0
 
 

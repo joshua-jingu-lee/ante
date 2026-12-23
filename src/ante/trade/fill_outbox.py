@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
@@ -54,12 +56,13 @@ class FillOutbox:
     """체결 이벤트 outbox 저장소 (테이블 관리 + txn 내 insert + 발행 마킹).
 
     insert 는 ``FillApplier`` 의 체결 적용 ``Database.transaction()`` 안에서
-    호출되어 recorded/trade/position 과 원자 커밋된다. 발행/마킹은
-    ``FillOutboxPublisher`` 워커가 트랜잭션 밖에서 수행한다.
+    호출되어 recorded/trade/position 과 원자 커밋된다. 발행/마킹은 트랜잭션 밖에서
+    ``FillOutboxPublisher`` 워커가, 가상 체결의 첫 발행은 ``FillApplier`` 가 한다.
     """
 
     def __init__(self, db: Database) -> None:
         self._db = db
+        self._held: set[str] = set()
 
     async def initialize(self) -> None:
         """스키마 생성."""
@@ -119,6 +122,30 @@ class FillOutbox:
                 WHERE id = ?""",
             (row_id,),
         )
+
+    async def mark_key_published(self, fill_dedup_key: str) -> None:
+        """그 키의 row 를 발행 완료로 마킹(그 자리에서 발행한 가상 체결)."""
+        await self._db.execute(
+            """UPDATE fill_outbox
+                  SET published = 1, published_at = datetime('now')
+                WHERE fill_dedup_key = ? AND published = 0""",
+            (fill_dedup_key,),
+        )
+
+    @contextmanager
+    def held(self, fill_dedup_key: str) -> Iterator[None]:
+        """블록 안에서 그 키의 row 를 퍼블리셔가 건너뛰게 한다(메모리에만 있다)."""
+        owned = fill_dedup_key not in self._held
+        self._held.add(fill_dedup_key)
+        try:
+            yield
+        finally:
+            if owned:
+                self._held.discard(fill_dedup_key)
+
+    def is_held(self, fill_dedup_key: str) -> bool:
+        """그 키의 row 를 다른 자리가 발행하고 있는가."""
+        return fill_dedup_key in self._held
 
 
 DEFAULT_DRAIN_INTERVAL = 1.0
@@ -182,14 +209,15 @@ class FillOutboxPublisher:
         return await self._drain()
 
     async def _drain(self) -> int:
-        """미발행 row 를 모두 발행 (publish 성공 → mark 순서). 발행 건수 반환."""
+        """붙들리지 않은 미발행 row 를 모두 발행 (publish → mark). 발행 건수 반환."""
         published = 0
         async with self._drain_lock:
             while True:
                 rows = await self._outbox.fetch_unpublished(limit=100)
-                if not rows:
-                    return published
+                before = published
                 for row in rows:
+                    if self._outbox.is_held(str(row["fill_dedup_key"])):
+                        continue
                     try:
                         await self._publish_row(row)
                     except Exception:
@@ -202,6 +230,8 @@ class FillOutboxPublisher:
                         return published
                     await self._outbox.mark_published(int(row["id"]))
                     published += 1
+                if published == before:
+                    return published
 
     async def _publish_row(self, row: dict[str, Any]) -> None:
         """outbox row payload 를 ``OrderFilledEvent`` 로 복원해 발행."""

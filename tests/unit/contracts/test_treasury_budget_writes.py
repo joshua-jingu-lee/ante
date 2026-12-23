@@ -4,7 +4,9 @@
 증감만 되돌린다. 그 설계가 기대는 것을 줄마다 하나씩 본다.
 
 - 예산의 행(``bot_budgets``)에 쓰는 문장은 저장의 UPSERT와 환수의 DELETE뿐이다.
-- 예산의 저장을 부르는 자리는 모두 트랜잭션 안이다.
+- 예산과 예약의 저장을 부르는 자리는 모두 트랜잭션 안이다.
+- 트랜잭션을 여는 메서드는 ``TRANSACTIONS`` 의 것뿐이다. 「감쌈」인 것은
+  ``run_to_end`` 안에서만 불리고, 아닌 것은 까닭을 적는다 (#3781).
 - 미할당에 대입하는 함수는 ``UNALLOCATED`` 의 것뿐이다.
 - 예산을 바꾸는 공개 메서드를 부르는 자리는 ``CALLERS`` 의 것뿐이고, 트랜잭션 안에
   있지 않다(트랜잭션은 겹치지 못한다).
@@ -51,6 +53,22 @@ CALLERS = Counter(
     }
 )
 "예산을 바꾸는 공개 메서드를 부르는 (파일, 메서드)와 그 수."
+
+WRAPPED = "감쌈"
+TRANSACTIONS = {
+    "Treasury._reserve": WRAPPED,
+    "Treasury._release": WRAPPED,
+    "Treasury._settle_fill": WRAPPED,
+    "Treasury._release_bot_reservations": (
+        "끊는 것은 종료의 상한뿐이고 다음 정지의 회수가 다시 맞춘다"
+    ),
+    "Treasury._allocate": "운영 중에 끊는 길이 없다",
+    "Treasury._deallocate": "운영 중에 끊는 길이 없다",
+    "Treasury._release_budget": (
+        "끊는 것은 종료의 상한뿐이고 봇을 다시 삭제하면 맞는다"
+    ),
+}
+"트랜잭션을 여는 Treasury의 메서드마다 끝까지 도는가, 아니면 그럴 필요가 없는 까닭."
 
 _ENTRIES = frozenset({"allocate", "deallocate", "update_budget", "release_budget"})
 _WRITE = re.compile(
@@ -113,6 +131,38 @@ def self_calls(text: str, method: str) -> list[tuple[str, tuple[str, ...]]]:
         for scope, withs, node in _walk(ast.parse(text))
         if isinstance(node, ast.Call) and ast.unparse(node.func) == f"self.{method}"
     ]
+
+
+def transaction_openers(text: str) -> set[str]:
+    """트랜잭션을 여는 메서드(``_saving`` 은 도우미라 그것을 부르는 쪽을 센다)."""
+    return {
+        scope
+        for scope, _, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Attribute)
+        and node.attr in ("transaction", "_saving")
+        and scope != "Treasury._saving"
+    }
+
+
+def outside_run_to_end(text: str) -> set[str]:
+    """``run_to_end`` 밖에서 쓰이거나 안에서 한 번도 불리지 않는 「감쌈」 메서드."""
+    tree = ast.parse(text)
+    names = {n.rpartition(".")[2] for n, why in TRANSACTIONS.items() if why == WRAPPED}
+    used = Counter(
+        n.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute) and n.attr in names
+    )
+    whole = Counter(
+        argument.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Await)
+        and isinstance(n.value, ast.Call)
+        and ast.unparse(n.value.func) == "run_to_end"
+        for argument in n.value.args
+        if isinstance(argument, ast.Call) and isinstance(argument.func, ast.Attribute)
+    )
+    return {name for name in names if not whole[name] or used[name] != whole[name]}
 
 
 def unallocated_writers(sources: dict[str, str]) -> set[tuple[str, str]]:
@@ -258,8 +308,21 @@ def test_every_budget_save_runs_inside_a_transaction() -> None:
     outside = [s for s, w in self_calls(text, "_save_budget") if not _in_transaction(w)]
     assert outside == ["Treasury._persist_fill_settlement"]
     settling = self_calls(text, "_persist_fill_settlement")
-    assert [s for s, _ in settling] == ["Treasury._on_order_filled"]
+    assert [s for s, _ in settling] == ["Treasury._settle_fill"]
     assert all(_in_transaction(w) for _, w in settling)
+
+
+def test_every_reservation_save_runs_inside_a_transaction() -> None:
+    saves = self_calls(_sources()[_TREASURY], "_persist_reservation")
+    outside = [scope for scope, withs in saves if not _in_transaction(withs)]
+    assert outside == ["Treasury._persist_fill_settlement"]
+
+
+def test_every_transaction_is_listed_and_the_wrapped_ones_run_to_their_end() -> None:
+    text = _sources()[_TREASURY]
+    assert transaction_openers(text) == set(TRANSACTIONS)
+    assert outside_run_to_end(text) == set()
+    assert all(why.strip() for why in TRANSACTIONS.values())
 
 
 def test_only_the_listed_functions_assign_the_unallocated_money() -> None:
@@ -317,6 +380,28 @@ def test_control_a_save_outside_a_transaction_is_caught() -> None:
     )
     saves = self_calls(text, "_save_budget")
     assert [s for s, w in saves if not _in_transaction(w)][-1] == "Other.save"
+
+
+@pytest.mark.parametrize("opener", ["_db.transaction()", "_saving(print)"])
+def test_control_another_transaction_is_caught(opener: str) -> None:
+    text = _sources()[_TREASURY] + (
+        "\n\nclass Other:\n    async def save(self):\n"
+        f"        async with self.{opener}:\n            pass\n"
+    )
+    assert transaction_openers(text) - set(TRANSACTIONS) == {"Other.save"}
+
+
+def test_control_a_wrapped_save_outside_run_to_end_is_caught() -> None:
+    text = _edited(
+        "await run_to_end(self._release(bot_id, order_id))",
+        "await self._release(bot_id, order_id)",
+    )
+    assert outside_run_to_end(text) == {"_release"}
+    text = _sources()[_TREASURY] + (
+        "\n\nclass Other:\n    async def save(self):\n"
+        "        await self._settle_fill(1)\n"
+    )
+    assert outside_run_to_end(text) == {"_settle_fill"}
 
 
 def test_control_another_caller_or_writer_is_caught() -> None:

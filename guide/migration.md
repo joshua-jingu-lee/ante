@@ -413,6 +413,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 | 날짜 없는 `treasury snapshot` | 오늘(UTC)의 것, 없으면 `SNAPSHOT_NOT_FOUND` | 가장 최근 것. 날짜 구간의 기본값과 `treasury portfolio history`의 「오늘」도 UTC에서 KST로 바뀐다 |
 | `trade list`·`report performance`·`strategy summary`·`strategy performance`의 날짜 | UTC | KST(날짜의 조건, 일·주·월의 묶음, `active_days`). `treasury transactions`·`audit list`·`bot logs`는 UTC 그대로 |
 | `strategy performance`의 성과 | 최대 낙폭을 마지막 고점으로 나눔, 거래마다의 샤프 비율, 순손익에서 매도 수수료를 두 번 뺌, 손익 이력이 없는 매도를 수수료만큼의 손실로 셈 | 시작 자본(할당 예산)부터 잰 최대 낙폭(대개 커진다. 모르면 `null`), 일간 수익률의 연환산 샤프 비율(없을 수 있다), 수수료를 한 번만 뺀 순손익, 이력 없는 매도는 손익 0. **올리기 앞뒤의 수치를 견줄 수 없습니다** |
+| 가상 계좌의 `signal connect`의 `fill` 프레임의 `fill_dedup_key` | 빈 문자열 | `order_id:수량` |
 | `feed config check`의 인증·권한 오류 | 「검증 불가 (네트워크)」나 「유효」 | 「인증 실패」, `valid`는 `false`(구분은 `detail`). 해석할 수 없는 응답은 「검증 불가 (응답 형식)」 |
 
 ### 오류 코드와 종료 코드

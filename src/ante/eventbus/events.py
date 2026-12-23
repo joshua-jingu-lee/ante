@@ -197,8 +197,8 @@ class OrderFilledEvent(Event):
     FillApplier 경로는 ``f"{order_id}:{canonical(confirmed_cumulative)}"``
     (CAS RETURNING 확정 누적값 기준)로 채운다. outbox at-least-once 재전달 시
     소비자가 이중처리를 식별·억제하는 데 쓰인다. default ``""`` 로
-    backward-compat 을 유지하며, VirtualProvider 등 outbox 미경유 직접 발행 경로는
-    빈키(``""``)를 그대로 둔다(dedup 비대상 — eventbus 스펙 참조).
+    backward-compat 을 유지하며, outbox 가 없는 구성의 직접 발행만 빈키(``""``)를
+    그대로 둔다(dedup 비대상 — eventbus 스펙 참조). 가상 체결의 누적은 수량이다.
     """
 
     _requires_account_id: ClassVar[bool] = True
