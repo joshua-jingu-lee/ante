@@ -1,8 +1,13 @@
 """제출 중인 주문의 장부와 예산 환수 앞의 확인을 잠그는 구조 테스트 (#3755).
 
-**장부**: ``src/ante`` 에서 ``_submits`` 를 쓰고 지우는 자리는 게이트웨이의
-``_submitting`` 뿐이고(만드는 자리는 ``__init__``) 지우기는 ``finally`` 안이다. 읽는
-자리는 ``pending_submits`` 하나다.
+**장부**: ``src/ante`` 에서 ``_submits`` 를 쓰는 자리는 게이트웨이의 ``_submitting``
+뿐이고(만드는 자리는 ``__init__``) 그 ``finally`` 가 지운다. 먼저 지우는 자리는 제출의
+끝을 알리는 이벤트의 구독자 ``_on_submit_told`` 하나이고, 자기가 낸 이벤트만 본다.
+
+**지우는 때**: 그 이벤트들의 구독자는 ``EXPECTED_SUBSCRIPTIONS`` 의 것뿐이다. 자금과
+기록과 추적기의 우선순위는 장부의 것보다 높고, 봇과 시그널 채널은 우선순위를 주지
+않는다(기본값 0). 버스가 높은 것부터 부르는 것은 조립된 버스에서 동작으로 본다
+(``test_main_wiring.py``).
 
 **덮는 범위**: 제출의 도우미 ``_place`` 는 두 자리 모두 장부에 적은 뒤의 첫 기다림이다.
 승인된 주문의 추적 기록(``_publish_submitted``)과 실패의 처리도 장부를 지우기 앞이다.
@@ -41,9 +46,30 @@ _EXECUTOR = "src/ante/bot/executor.py"
 
 EXPECTED_LEDGER = [
     (_GATEWAY, "APIGateway.__init__", "self._submits"),
-    (_GATEWAY, "APIGateway._submitting", "del self._submits[entry]"),
-    (_GATEWAY, "APIGateway._submitting", "self._submits[entry]"),
-    (_GATEWAY, "APIGateway.pending_submits", "self._submits.values()"),
+    (_GATEWAY, "APIGateway._on_submit_told", "self._submits"),
+    (_GATEWAY, "APIGateway._on_submit_told", "self._submits.discard(submit)"),
+    (_GATEWAY, "APIGateway._submitting", "self._submits.add(submit)"),
+    (_GATEWAY, "APIGateway._submitting", "self._submits.discard(submit)"),
+    (_GATEWAY, "APIGateway.pending_submits", "self._submits"),
+]
+_TREASURY = "src/ante/treasury/treasury.py"
+_RECORDER = "src/ante/trade/recorder.py"
+_STREAM = "src/ante/gateway/stream_integration.py"
+_CHANNEL = "src/ante/bot/signal_channel.py"
+EXPECTED_SUBSCRIPTIONS = [
+    (_MANAGER, "BotManager._register_bot_events", "event_type", ""),
+    (_CHANNEL, "SignalChannel._subscribe_events", "evt", ""),
+    (_GATEWAY, "APIGateway._subscribe_events", "OrderFailedEvent", "1"),
+    (_GATEWAY, "APIGateway._subscribe_events", "OrderSubmittedEvent", "1"),
+    (_STREAM, "StreamIntegration.start", "event_type", ""),
+    (_MAIN, "_subscribe_order_tracker", "OrderFailedEvent", "5"),
+    (_MAIN, "_subscribe_order_tracker", "OrderSubmittedEvent", "5"),
+    (_RECORDER, "TradeRecorder.subscribe", "OrderFailedEvent", "10"),
+    (_TREASURY, "Treasury._subscribe_events", "OrderFailedEvent", "80"),
+]
+EXPECTED_TOLD = [
+    "await self._eventbus.publish(failed)",
+    "await self._publish_submitted",
 ]
 EXPECTED_COVER = {
     "APIGateway._on_order_approved": ("_place", True),
@@ -65,20 +91,69 @@ def ledger_sites(sources: dict[str, str]) -> list[tuple[str, str, str]]:
             use: ast.AST = node
             while isinstance(parents[use], ast.Attribute | ast.Subscript | ast.Call):
                 use = parents[use]
-            deleted = isinstance(parents[use], ast.Delete)
-            text = ast.unparse(use)
-            found.append((path, owner, f"del {text}" if deleted else text))
+            found.append((path, owner, ast.unparse(use)))
     return sorted(found)
 
 
 def cleared_at_the_end(source: str) -> bool:
-    """장부를 지우는 문장이 ``finally`` 의 하나뿐인 문장이다."""
+    """``_submitting`` 의 지우는 문장이 ``finally`` 의 하나뿐인 문장이다."""
     blocks = [
         [ast.unparse(stmt) for stmt in node.finalbody]
         for node in ast.walk(_function(source, "APIGateway._submitting"))
         if isinstance(node, ast.Try)
     ]
-    return blocks == [["del self._submits[entry]"]]
+    return blocks == [["self._submits.discard(submit)"]]
+
+
+def only_its_own_event(source: str) -> bool:
+    """먼저 지우는 구독자가 기다리지 않고 자기가 낸 이벤트의 항목만 고른다."""
+    told = _function(source, "APIGateway._on_submit_told")
+    picked = [n.generators[0] for n in ast.walk(told) if isinstance(n, ast.ListComp)]
+    return isinstance(told, ast.FunctionDef) and [
+        [ast.unparse(test) for test in one.ifs] for one in picked
+    ] == [["s.told is event"]]
+
+
+def subscriptions(sources: dict[str, str]) -> list[tuple[str, str, str, str]]:
+    """제출의 끝을 알리는 이벤트와 이벤트의 묶음의 구독과 그 우선순위."""
+    names = {"OrderSubmittedEvent", "OrderFailedEvent", "evt", "event_type"}
+    found = []
+    for path, source in sources.items():
+        for node, owner in _walk(ast.parse(source)):
+            if not isinstance(node, ast.Call) or _called(node) != "subscribe":
+                continue
+            if not node.args or (event := ast.unparse(node.args[0])) not in names:
+                continue
+            given = [k.value for k in node.keywords if k.arg == "priority"]
+            given += node.args[2:]
+            text = ast.unparse(given[0]) if given else ""
+            for name, value in _constants(source).items():
+                text = value if text == name else text
+            found.append((path, owner, event, text))
+    return sorted(found)
+
+
+def _constants(source: str) -> dict[str, str]:
+    """모듈의 정수 상수의 이름과 값."""
+    return {
+        ast.unparse(stmt.targets[0]): ast.unparse(stmt.value)
+        for stmt in ast.parse(source).body
+        if isinstance(stmt, ast.Assign)
+        and isinstance(stmt.value, ast.Constant)
+        and isinstance(stmt.value.value, int)
+    }
+
+
+def told_then_published(source: str) -> list[str]:
+    """``submit.told`` 에 적은 문장의 바로 다음 문장."""
+    func = _function(source, "APIGateway._on_order_approved")
+    return [
+        ast.unparse(after).split("(submitted)")[0]
+        for block in _blocks(func)
+        for stmt, after in zip(block, block[1:], strict=False)
+        if isinstance(stmt, ast.Assign)
+        and ast.unparse(stmt.targets[0]) == "submit.told"
+    ]
 
 
 def _ledger_bodies(tree: ast.AST) -> Iterator[tuple[str, list[ast.stmt]]]:
@@ -190,6 +265,7 @@ EXPECTED_WIRINGS = [
 def test_the_ledger_is_written_and_cleared_in_one_helper() -> None:
     assert ledger_sites(_sources()) == EXPECTED_LEDGER
     assert cleared_at_the_end(_sources()[_GATEWAY])
+    assert only_its_own_event(_sources()[_GATEWAY])
 
 
 def test_the_ledger_covers_the_submit_and_the_tracking() -> None:
@@ -197,6 +273,11 @@ def test_the_ledger_covers_the_submit_and_the_tracking() -> None:
     assert cover(source) == EXPECTED_COVER
     assert tracked_outside(source) == 1
     assert closed_after_the_failure(source)
+
+
+def test_the_entry_ends_after_the_records_and_before_the_strategies() -> None:
+    assert subscriptions(_sources()) == EXPECTED_SUBSCRIPTIONS
+    assert sorted(told_then_published(_sources()[_GATEWAY])) == EXPECTED_TOLD
 
 
 def test_only_the_refund_releases_a_budget_after_the_check() -> None:
@@ -218,8 +299,9 @@ def test_control_another_use_of_the_ledger_is_caught() -> None:
 
 
 def test_control_a_clear_outside_finally_is_caught() -> None:
-    old = "            yield\n        finally:\n            del self._submits[entry]\n"
-    new = "            yield\n            del self._submits[entry]\n"
+    clear = "            self._submits.discard(submit)\n"
+    old = "            yield\n        finally:\n" + clear
+    new = "            yield\n" + clear
     edited = _changed(_GATEWAY, "        try:\n" + old, "        if True:\n" + new)
     assert not cleared_at_the_end(edited[_GATEWAY])
 
@@ -228,13 +310,12 @@ def test_control_a_clear_outside_finally_is_caught() -> None:
     ("place", "bare", "slow"),
     [
         (
-            "        with self._submitting(bot_id):\n",
+            "        with self._submitting(_Submit(bot_id)):\n",
             "        if True:\n",
             "            await asyncio.sleep(0)\n",
         ),
         (
-            "                ledger.enter_context("
-            "self._submitting(event.bot_id, event.order_id))\n",
+            "                ledger.enter_context(self._submitting(submit))\n",
             "",
             "                await asyncio.sleep(0)\n",
         ),
@@ -246,6 +327,22 @@ def test_control_an_uncovered_or_late_submit_is_caught(
 ) -> None:
     assert cover(_changed(_GATEWAY, place, bare)[_GATEWAY]) != EXPECTED_COVER
     assert cover(_changed(_GATEWAY, place, place + slow)[_GATEWAY]) != EXPECTED_COVER
+
+
+def test_control_a_clear_by_the_order_id_is_caught() -> None:
+    by_id = "s.order_id == event.order_id"
+    edited = _changed(_GATEWAY, "s.told is event", by_id)
+    assert not only_its_own_event(edited[_GATEWAY])
+
+
+@pytest.mark.parametrize("priority", ["0", "7"])
+def test_control_a_moved_clear_or_another_subscriber_is_caught(priority: str) -> None:
+    line = "_SUBMIT_TOLD_PRIORITY = 1\n"
+    moved = _changed(_GATEWAY, line, f"_SUBMIT_TOLD_PRIORITY = {priority}\n")
+    assert subscriptions(moved) != EXPECTED_SUBSCRIPTIONS
+    more = _sources()
+    more[_CHANNEL] += "\n\ndef _p(b, f):\n    b.subscribe(OrderFailedEvent, f, 3)\n"
+    assert subscriptions(more) != EXPECTED_SUBSCRIPTIONS
 
 
 def test_control_a_ledger_closed_before_the_failure_is_caught() -> None:

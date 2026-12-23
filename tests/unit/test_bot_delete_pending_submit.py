@@ -71,6 +71,12 @@ def _signal(side: str) -> Signal:
     )
 
 
+def _external() -> ExternalSignalEvent:
+    return ExternalSignalEvent(
+        account_id=ACCT, bot_id=BOT, signal_id="x", symbol="005930", action="sell"
+    )
+
+
 class BuyOnFill(Idle):
     async def on_fill(self, _fill: Any) -> list[Signal]:
         return [_signal("buy")]
@@ -112,6 +118,27 @@ class Relay(Idle):
 
     async def on_data(self, data: dict[str, Any]) -> list[Signal]:
         return [_signal("sell")]
+
+
+class StuckOnUpdate(SellOnFill):
+    """정한 주문 상태의 통보에서 돌아오지 않는다."""
+
+    status = "submitted"
+    told = Hold()
+
+    async def on_order_update(self, update: dict[str, Any]) -> None:
+        if update["status"] == self.status:
+            await self.told.pass_by()
+
+
+class StuckRelay(Relay, StuckOnUpdate):
+    """외부 시그널에 답하고 제출의 통보에서 돌아오지 않는다."""
+
+
+class StuckOnFailure(StuckOnUpdate):
+    """제출의 실패의 통보에서 돌아오지 않는다."""
+
+    status = "failed"
 
 
 FOLLOW = {"buy": BuyOnFill, "sell": SellOnFill}
@@ -313,10 +340,7 @@ async def test_path_delete_again(rig: SubmitRig, side: str) -> None:
 
 async def test_path_external_signal(rig: SubmitRig) -> None:
     await rig.running(Relay)
-    signal = ExternalSignalEvent(
-        account_id=ACCT, bot_id=BOT, signal_id="x", symbol="005930", action="sell"
-    )
-    await rig.in_flight(rig.bus.publish(signal))
+    await rig.in_flight(rig.bus.publish(_external()))
     await rig.refused_delete()
     rig.assert_stalled()
     await _finishes(rig)
@@ -513,6 +537,16 @@ async def test_the_direct_submit_has_an_entry_without_an_order_id(
     await rig.assert_deleted()
 
 
+async def test_the_direct_submit_that_fails_leaves_no_entry(rig: SubmitRig) -> None:
+    await rig.rested()
+    rig.broker.fails = RuntimeError("결함")
+    with pytest.raises(RuntimeError, match="결함"):
+        await rig.gateway.submit_order(BOT, "005930", "sell", 1.0, account_id=ACCT)
+    assert rig.pending() == []
+    await rig.delete()
+    await rig.assert_deleted()
+
+
 async def test_two_submits_of_one_order_id_have_two_entries(rig: SubmitRig) -> None:
     await rig.rested()
     first, second = Hold(), Hold()
@@ -546,6 +580,76 @@ async def test_two_submits_of_one_order_id_have_two_entries(rig: SubmitRig) -> N
     assert rig.pending() == ["same"]
     await rig.refused_delete()
     second.open()
+    await rig.drain()
+    assert rig.pending() == []
+
+
+@pytest.fixture
+def told(rig: SubmitRig) -> Hold:
+    """전략의 통보를 붙드는 자리. 틀의 닫기가 놓는다."""
+    hold = StuckOnUpdate.told = Hold()
+    hold.close()
+    rig.holds.append(hold)
+    return hold
+
+
+@pytest.mark.parametrize("path", ["follow_up", "external"])
+async def test_a_strategy_stuck_on_the_submit_notice_can_be_deleted(
+    rig: SubmitRig, told: Hold, path: str
+) -> None:
+    if path == "follow_up":
+        await rig.rested(StuckOnUpdate)
+        rig.spawn(rig.bus.publish(fill()))
+    else:
+        await rig.running(StuckRelay)
+        rig.spawn(rig.bus.publish(_external()))
+    await until(lambda: told.seen, WAIT)
+    assert len(await rig.left()) == 1
+    await rig.delete()
+    await rig.assert_deleted()
+    assert rig.broker.cancelled == ["bk-1"]
+    assert not rig.tasks[0].done()
+
+
+async def test_a_strategy_stuck_on_the_failure_notice_can_be_deleted(
+    rig: SubmitRig, told: Hold
+) -> None:
+    await rig.rested(StuckOnFailure)
+    rig.broker.fails = RuntimeError("결함")
+    rig.spawn(rig.bus.publish(fill()))
+    await until(lambda: told.seen, WAIT)
+    await rig.delete()
+    await rig.assert_deleted()
+    assert rig.broker.cancelled == []
+    assert not rig.tasks[0].done()
+
+
+async def test_a_notice_from_another_publisher_leaves_the_entry(
+    rig: SubmitRig,
+) -> None:
+    await rig.rested()
+    await rig.in_flight(rig.ask())
+    (order_id,) = rig.pending()
+    values = {"account_id": ACCT, "bot_id": BOT, "order_id": order_id, "side": "sell"}
+    await rig.bus.publish(OrderFailedEvent(**values))
+    await rig.bus.publish(OrderSubmittedEvent(**values))
+    assert rig.pending() == [order_id]
+    await rig.refused_delete()
+    rig.assert_stalled()
+
+
+async def test_the_reservation_is_freed_before_the_entry_ends(rig: SubmitRig) -> None:
+    await rig.rested()
+    freeing = Hold()
+    rig.holds.append(freeing)
+    freeing.close()
+    rig.bus.subscribe(OrderFailedEvent, lambda _event: freeing.pass_by(), priority=2)
+    rig.broker.fails = RuntimeError("결함")
+    rig.spawn(rig.ask(side="buy"))
+    await until(lambda: freeing.seen, WAIT)
+    assert rig.treasury.get_reservations(BOT) == {}
+    assert len(rig.pending()) == 1
+    freeing.open()
     await rig.drain()
     assert rig.pending() == []
 
@@ -752,8 +856,8 @@ async def test_no_order_of_a_refunded_bot_opens_in_any_order(
         ran = await every.all()
     finally:
         logging.getLogger("ante").setLevel(logging.NOTSET)
-    assert every.ends == {"deleted": 22, "deleted, refused": 7, "stalled": 48}
-    assert ran == 77
+    assert every.ends == {"deleted": 62, "deleted, refused": 7, "stalled": 58}
+    assert ran == 127
     assert set(every.turns.places) == {
         *(f"submit.{p}" for p in ("gate", "response", "record", "recorded", "tail")),
         *(f"delete.{p}" for p in ("start", "read", "found", "ledger", "refund")),

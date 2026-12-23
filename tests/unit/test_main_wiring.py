@@ -564,6 +564,26 @@ async def test_assembled_delete_stalls_while_an_order_is_being_submitted(
         await asyncio.wait_for(asked, 10)
 
 
+async def test_assembled_bus_ends_a_submit_between_the_records_and_the_bots(
+    assemble: AssembleFn,
+) -> None:
+    """조립된 버스는 제출의 끝을 자금과 기록과 추적기, 게이트웨이의 장부, 봇의 차례로
+    알린다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+
+    def order(kind: Any) -> list[str]:
+        names = [h.__qualname__ for _, h in s.eventbus.get_handlers(kind)]
+        return [name.rsplit("<locals>.", 1)[-1] for name in names]
+
+    ledger, bot = "APIGateway._on_submit_told", "Bot.on_order_update"
+    assert order(OrderSubmittedEvent) == ["_on_submitted", ledger, bot]
+    failed = order(OrderFailedEvent)
+    assert failed[-4:] == ["TradeRecorder._on_failed", "_on_terminal", ledger, bot]
+    assert set(failed[:-4]) == {"Treasury._on_order_failed"}
+
+
 async def test_virtual_order_fills_when_main_marked_ready(
     assemble: AssembleFn,
 ) -> None:
