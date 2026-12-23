@@ -70,7 +70,7 @@ Bot → OrderRequestEvent (stop/stop_limit)
   - `STATUS_UNAVAILABLE`(account_service present인데 live 조회 예외/status 미상) → `account_status_unavailable` fail-closed(스냅샷 fallback 금지).
   - `None`(account_service 미구성) 또는 verified non-SUSPENDED → status 축 통과(readiness 축으로 진행).
   - status 3-state 도출은 계층1(`RuleEngine`)과 **동일 공유 헬퍼**(`ante.account.gate.resolve_account_status` / `derive_account_status`)를 쓴다(중복 구현 금지, SSOT).
-- **정정의 재확인**: 게이트웨이의 정정(`OrderModifyEvent`)도 같은 자리(`acquire`·`_get_broker` await 이후, `broker.modify_order` 직전)에서 계좌 상태를 다시 보고, 정지면 `account_suspended`, 조회할 수 없으면 `account_status_unavailable`의 `OrderModifyRejectedEvent`와 운영자 알림 한 건으로 끝낸다.
+- **정정과 스탑 등록의 재확인**: 같은 자리의 정정(`broker.modify_order` 직전)과 스탑 등록 직전에도 계좌 상태를 다시 보고, 정지면 `account_suspended`, 조회 불가면 `account_status_unavailable`의 `OrderModifyRejectedEvent`(등록은 `OrderFailedEvent`)와 알림 한 건으로 끝낸다.
 - **fail-closed**: registry 미주입 / 조회 예외도 `not_ready`로 취급해 차단한다. 런타임 저하(토큰 만료·세션 단절, `is_connected` 미토글)는 계층3 fail-closed가 백스톱이다([must_fix E]).
 
 **reserve 해제 정합 (load-bearing invariant, [must_fix I], normative)**: 계층 3 시점엔 이미 Treasury reserve가 잡혀 있다(계층1·2를 통과한 후 `OrderApprovedEvent`가 발행됐기 때문). 따라서 계층3 거부는 **반드시** `OrderApprovedEvent` payload의 `bot_id` + `order_id` + `account_id`를 보존한 `OrderFailedEvent`로 귀결되어야 한다. Treasury `_on_order_failed`가 이 이벤트를 구독해 `release_reservation(bot_id, order_id)` + `_is_my_event(account_id)`로 reserve를 정확 해제한다(`reserved_amount`는 해제 키가 아니다 — 내부 ledger 조회).

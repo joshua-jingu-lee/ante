@@ -16,7 +16,6 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 - **Rate Limiter**: 계좌마다 하나의 공통 상한(기본 1초 창에 3회, 증권사·실전·모의를 가리지 않는다). 증권사별 한도는 브로커 어댑터가 따로 지킨다([07](../broker-adapter/07-kis-base-adapter.md))
 - **Response Cache**: 계좌별 네임스페이스로 동일 데이터 요청 중복 호출 방지 (시세 데이터 등)
 - 주문과 조회는 계좌의 한도 앞에서 도착 순으로 같은 줄을 선다(우선순위 없음)
-- **계좌별 라우팅**: `account_id` 기반 BrokerAdapter 선택
 
 ## 설계 결정
 
@@ -40,8 +39,6 @@ def _get_rate_limiter(self, account_id: str) -> RateLimiter:
 ```
 
 **근거**:
-- 슬라이딩 윈도우 방식으로 정확한 rate limit 준수
-- asyncio.Lock으로 복수 봇의 동시 요청 직렬화
 - 한 계좌의 호출 폭주가 다른 계좌를 막지 않는다
 - 증권사별 한도는 어댑터가 소유한다(게이트웨이의 한도는 증권사·거래 모드를 보지 않는다)
 
@@ -75,7 +72,6 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 - 봇A와 봇B가 같은 종목 시세를 요청 → 캐시 TTL 안에서는 한 번만 API 호출
 - 주문/체결은 캐싱하지 않음 (항상 최신 상태 필요)
 - 잔고/포지션도 TTL 동안 캐싱 — 체결 이벤트 수신 시 해당 account_id 범위 내 `invalidate()` 호출
-- 계좌별 네임스페이스로 서로 다른 계좌의 시세·잔고 캐시가 충돌하지 않음
 
 ### APIGateway — 통합 게이트웨이 클래스
 
@@ -95,7 +91,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 공개 메서드: `src/ante/gateway/gateway.py`의 `APIGateway`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-**주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다 — 발행하는 이벤트는 아래 "이벤트 연동"의 표를 따른다.
+**주문 처리 라우팅**: `OrderApprovedEvent`를 받으면 먼저 `order_type`이 `stop`·`stop_limit`이고 `StopOrderManager`가 주입돼 있으면 등록으로 보내고(아래 "Stop Order 라우팅"), 그 밖에는 조회한 계좌의 `trading_mode`가 `TradingMode`의 값이고 LIVE가 아니면 제출하지 않으며(아래 "Virtual 주문 라우팅"), 남은 주문은 `submit_order`로 `event.account_id`의 BrokerAdapter에 제출한다. 제출 직전에 봇의 관문(삭제로 가거나 목록에 없는 봇이면 거부 — [bot/03-design-decisions.md](../bot/03-design-decisions.md) 「나가는 것의 판정」)을 지난다 — 발행하는 이벤트는 아래 "이벤트 연동"의 표를 따른다.
 
 정의: `ante.gateway.gateway.APIGateway._on_order_approved` (코드가 정본이다).
 
@@ -105,17 +101,16 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 가상(`trading_mode=VIRTUAL`) 계좌 주문은 **`VirtualExecutor`**(`src/ante/bot/providers/virtual.py`)가 `OrderApprovedEvent`를 priority=60으로 구독해(APIGateway의 50보다 먼저 돈다) **즉시 가상 체결**한다(`broker.place_order` 미경유). APIGateway는 **LIVE 계좌만** broker.place_order를 호출하고, virtual은 `VirtualExecutor` 경로로 처리되어야 한다.
 
-- **`_on_order_approved`는 `trading_mode != LIVE`이면 직접 `broker.place_order` 실행만 deterministic하게 skip한다**(account_service에서 trading_mode 조회). EventBus 동일 priority(=50) 구독순서에 의존하는 'VirtualExecutor consume' 방식은 **금지**(APIGateway가 먼저 등록되면 consume marker 전에 `place_order` 호출되는 race로 `kis-domestic+virtual` 회귀 락이 깨짐). **단 skip은 일반 주문의 `broker.place_order` 경로에만 적용하고, stop/stop_limit 주문의 StopOrderManager 등록 분기는 보존한다** — virtual stop/stop_limit은 VirtualExecutor가 즉시체결하지 않고 StopOrderManager로 등록되어야 trigger 가능하므로(트리거 시 변환 OrderRequestEvent가 계층1 재평가), non-LIVE를 `_on_order_approved` 초입에서 통째 skip하면 어느 핸들러에도 등록되지 않는 회귀가 생긴다.
+- **`_on_order_approved`는 `trading_mode != LIVE`이면 직접 `broker.place_order` 실행만 deterministic하게 skip한다**(account_service에서 trading_mode 조회). EventBus 동일 priority(=50) 구독순서에 의존하는 'VirtualExecutor consume' 방식은 **금지**(APIGateway가 먼저 등록되면 consume marker 전에 `place_order` 호출되는 race로 가상 계좌의 주문이 증권사로 나간다). **단 skip은 일반 주문의 `broker.place_order` 경로에만 적용하고, stop/stop_limit 주문의 StopOrderManager 등록 분기는 보존한다** — virtual stop/stop_limit은 VirtualExecutor가 즉시체결하지 않고 StopOrderManager로 등록되어야 trigger 가능하므로(트리거 시 변환 OrderRequestEvent가 계층1 재평가), non-LIVE를 `_on_order_approved` 초입에서 통째 skip하면 어느 핸들러에도 등록되지 않는 회귀가 생긴다.
 - **`VirtualExecutor`의 처리 기준**: `order_type`이 `stop`·`stop_limit`이 아니고 봇 ID가 `register_bot`으로 등록된 주문만 본다 — 그 밖의 주문은 계좌를 조회하지 않고 돌아간다. 본 주문은 `account_service`가 주입돼 있으면 그 계좌를 한 번 조회해, `trading_mode`가 LIVE로 확인되면 처리하지 않는다: 경고 로그(계좌·봇·주문 ID)만 남기고 `_virtual_handled`를 세우지 않으므로 그 주문은 APIGateway의 제출 경로로 간다(계층3 gateway 재확인을 지나면 제출 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않는다). 그 밖(가상 계좌, 조회 예외, `trading_mode` 미상, `account_service` 미주입)은 `_virtual_handled`를 세우고 처리한다 — 가상 계좌가 아니면 `VirtualExecutor`는 아래 backstop으로 `OrderFailedEvent`를 내고 가상 체결하지 않는다. APIGateway는 자기 조회의 결과로 따로 판정한다 — `trading_mode` 미상이면 실패를 하나 더 내고, 실전으로 읽으면 계층3 gateway 재확인을 거쳐 제출한다. 이 조회는 아래 SUSPENDED backstop이 쓰는 같은 한 번이다.
 - 이 라우팅 덕분에 runtime readiness 면제 매트릭스([account/02-design-decisions.md — D-ACC-09](../account/02-design-decisions.md#d-acc-09-runtime-readiness-축은-accountstatus와-직교한다))에서 virtual의 broker / fill / reconcile 면제가 정합적이다 — 가상 체결은 broker backstop이 불요하다.
-- **#2398 회귀 락**: `kis-domestic + virtual` 주문이 `broker.place_order`를 미호출함을 회귀 테스트로 보장한다.
 - **virtual 시장가 가격 안전(#2398)**: `VirtualExecutor`의 시장가 체결가는 `APIGateway.get_current_price()`(broker 의존)로 조회하며 `OrderApprovedEvent.price`는 시장가 매수에서 `None`이다. broker 장애 중 가격 조회 실패가 `event.price or 0.0` 폴백으로 **0원 체결**되지 않도록, 가격 조회 실패 시 **`OrderFailedEvent`(bot_id/order_id/account_id 보존)로 종결한다(0원 체결 금지)** — 이 지점은 `OrderApprovedEvent` 이후라 시장가 매수 reserve가 잡혀 있을 수 있고 Treasury는 reserve를 **`OrderFailedEvent`로만** 해제하므로, `OrderRejectedEvent`/예외로 끝내면 reserve가 고착된다(계층3 정합과 동일). virtual broker_ready 면제는 이 가격 안전 요구와 짝을 이룬다.
 - **virtual 보유 초과 매도(#3068)**: 가상 계좌에서 그 봇의 포지션(`(account_id, bot_id, symbol)`)의 보유 수량보다 많은 매도(보유 없는 매도 포함)는 체결 없이 `OrderFailedEvent(error_message="virtual_insufficient_holdings", error_code="")`로 주문 전체가 끝난다 — `trades`의 체결 행·포지션·봇 예산은 바뀌지 않는다. 판정은 `FillApplier.apply_direct_fill`이 한다([trade/03-08-fill-recovery.md](../trade/03-08-fill-recovery.md) 「가상 체결 direct 진입점」). LIVE 경로는 이 판정을 하지 않고 브로커가 판정한다.
 - **virtual SUSPENDED in-flight 최종 backstop(#2398 attempt5 P2)**: APIGateway가 virtual 주문을 **silent skip**하므로, 계층3 gateway의 `account_suspended` in-flight 재확인은 **virtual 주문에 도달하지 않는다**. 따라서 virtual 경로의 SUSPENDED in-flight 차단 **최종 backstop은 `VirtualExecutor`**다(LIVE 경로는 계층3 gateway — 경로별 비대칭, [account/02-design-decisions.md — D-ACC-09 §8](../account/02-design-decisions.md#8-accountstatussuspended와-직교-normative) "final backstop은 경로별로 비대칭" 참조). `VirtualExecutor`는 `FillApplier.apply_direct_fill`/`OrderFilledEvent` **직전**, 기존 G9 readiness 차단과 **동일 지점·동일 단일 fetch**에서 **status(SUSPENDED)도 함께** 재확인한다 — verified SUSPENDED → `account_suspended`, `STATUS_UNAVAILABLE`(소스 present + 조회 예외/미상) → `account_status_unavailable` fail-closed, `None`(account_service 미구성)/verified non-SUSPENDED → status 축 통과. 차단 시 `OrderFailedEvent`(reserve 정확 해제, G3) + G6 운영자 알림 1회로 종결하며 0원 체결은 발생하지 않는다(G8). status 3-state 도출은 계층1·계층3와 **동일 공유 헬퍼**(`ante.account.gate.derive_account_status`)를 쓴다(SSOT).
 
-**취소/정정 설계 근거**: 취소는 리스크를 줄이는 행위이므로 RuleEngine 경유 불필요 — `OrderCancelEvent` 수신 시 `event.account_id`로 브로커를 선택하여 직접 전달한다. **`OrderModifyEvent`(주문 정정)는 v1=price-only로 지원한다(#2391).** `OrderModifyEvent`는 EventBus 우선순위상 RuleEngine(priority=100)이 먼저 처리하며, 계좌 상태(정지·조회 불가)·룰 위반·룰 평가 예외·v1 가격 preflight 실패(`modify_invalid_args`) 시 RuleEngine이 사유 `OrderModifyRejectedEvent`를 발행하고 `_consumed` 마커를 설정한다(이 경우 Gateway는 발행하지 않는다). 룰을 통과하면 Gateway(priority=50)가 OrderTracker로 `order_id → broker_order_id`를 변환하고 **broker 호출 전 fail-closed 게이트**를 적용한다: (a) finite `price>0` 아니면 `modify_invalid_args`; (b0) `record.bot_id != event.bot_id`(같은 계좌 내 타 봇 주문)=`modify_not_owner`(봇 격리); (b) `event.quantity==0.0`=price-only(허용), `>0 && != ordered_qty`=`modify_qty_change_unsupported`(#2393), `<0`=`modify_invalid_args`; (c) record status≠`open`(부분체결/터미널/미발견)=`modify_partial_or_terminal_unsupported`; (c') `record.order_type != "limit"`(비지정가/시장가 주문)=`modify_unsupported_order_type`(#2393); (d) buy면 신규가 `≤ order_price` 아니면(예산 증가) `modify_budget_increase_unsupported`(`order_price` 부재 시 buy fail-closed), sell 통과; (d') broker 호출 직전 계좌 상태 재확인([broker-adapter/11-order-flow.md](../broker-adapter/11-order-flow.md) 「정정의 재확인」); (e) broker `ModifyOrgnoUnavailableError`=`modify_orgno_unavailable`. 게이트 통과 시 `broker.modify_order(order_id, quantity=ordered_qty, price=new_price, order_type="limit")`(수량 불변) 위임 → 성공 시 `OrderModifyExecutedEvent`(quantity=원주문 수량, price=신규), broker `False`=`modify_failed`, 기타 예외=`str(e)`. OrderTracker `ordered_qty`는 변경하지 않는다(price-only). 수량 변경·예산증가 buy·부분체결·동시성 등 고급 케이스는 후속(#2393). 실 KIS 정정(`order-rvsecncl` `RVSE_CNCL_DVSN_CD='01'`) live A/B 검증은 사용자 oracle 후속(pending).
+**취소/정정 설계 근거**: 취소는 리스크를 줄이는 행위이므로 RuleEngine 경유 불필요 — `OrderCancelEvent` 수신 시 `event.account_id`로 브로커를 선택하여 직접 전달한다. **`OrderModifyEvent`(주문 정정)는 v1=price-only로 지원한다(#2391).** `OrderModifyEvent`는 EventBus 우선순위상 RuleEngine(priority=100)이 먼저 처리하며, 계좌 상태(정지·조회 불가)·룰 위반·룰 평가 예외·v1 가격 preflight 실패(`modify_invalid_args`) 시 RuleEngine이 사유 `OrderModifyRejectedEvent`를 발행하고 `_consumed` 마커를 설정한다(이 경우 Gateway는 발행하지 않는다). 룰을 통과하면 Gateway(priority=50)가 OrderTracker로 `order_id → broker_order_id`를 변환하고 **broker 호출 전 fail-closed 게이트**를 적용한다: (a) finite `price>0` 아니면 `modify_invalid_args`; (b0) `record.bot_id != event.bot_id`(같은 계좌 내 타 봇 주문)=`modify_not_owner`(봇 격리); (b) `event.quantity==0.0`=price-only(허용), `>0 && != ordered_qty`=`modify_qty_change_unsupported`(#2393), `<0`=`modify_invalid_args`; (c) record status≠`open`(부분체결/터미널/미발견)=`modify_partial_or_terminal_unsupported`; (c') `record.order_type != "limit"`(비지정가/시장가 주문)=`modify_unsupported_order_type`(#2393); (d) buy면 신규가 `≤ order_price` 아니면(예산 증가) `modify_budget_increase_unsupported`(`order_price` 부재 시 buy fail-closed), sell 통과; (d') broker 호출 직전 계좌 상태 재확인([broker-adapter/11-order-flow.md](../broker-adapter/11-order-flow.md) 「정정과 스탑 등록의 재확인」), 이어 봇의 관문이 막으면 `bot_deleted`; (e) broker `ModifyOrgnoUnavailableError`=`modify_orgno_unavailable`. 게이트 통과 시 `broker.modify_order(order_id, quantity=ordered_qty, price=new_price, order_type="limit")`(수량 불변) 위임 → 성공 시 `OrderModifyExecutedEvent`(quantity=원주문 수량, price=신규), broker `False`=`modify_failed`, 기타 예외=`str(e)`. OrderTracker `ordered_qty`는 변경하지 않는다(price-only). 수량 변경·예산증가 buy·부분체결·동시성 등 고급 케이스는 후속(#2393). 실 KIS 정정(`order-rvsecncl` `RVSE_CNCL_DVSN_CD='01'`) live A/B 검증은 사용자 oracle 후속(pending).
 
-**Stop Order 라우팅**: `OrderApprovedEvent`의 `order_type`이 `stop` 또는 `stop_limit`이면 `StopOrderManager.register()`로 라우팅한다. `StopOrderManager`가 설정되지 않은 상태에서는 일반 주문으로 처리.
+**Stop Order 라우팅**: `OrderApprovedEvent`의 `order_type`이 `stop` 또는 `stop_limit`이면 `StopOrderManager.register()`로 라우팅한다. 등록 직전에 계좌 상태(정지·조회 불가면 거부)와 봇의 관문을 차례로 본다. `StopOrderManager`가 설정되지 않은 상태에서는 일반 주문으로 처리.
 
 ### 이벤트 연동
 
@@ -133,7 +128,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | 이벤트 | 설명 |
 |--------|------|
 | `OrderSubmittedEvent` | 증권사에 주문 전송 완료 (원주문 지정가 단가 `price?` 포함 — OrderTracker `order_price` seed, #2391). 이 발행 도중에 처리가 취소되면 같은 이벤트로 OrderTracker 기록을 직접 마친 뒤(이미 있으면 그대로 둔다) 취소를 다시 올린다 — 뒤의 구독자는 부르지 않는다(#3406, [10-commission-info.md](../broker-adapter/10-commission-info.md) 「신규 주문의 재송신 금지」) |
-| `OrderFailedEvent` | 주문 제출 실패 또는 스탑 주문 등록 실패. 브로커가 `error_code="order_outcome_unknown"`(접수 여부 미상)으로 끝낸 제출은 `NotificationEvent`(ERROR, category `trade`, 「주문 접수 여부 미상」)도 한 번 발행한다. 증권사 제출 호출(`broker.place_order`) 도중에 처리가 취소된 제출도 같은 `error_code`로 이 이벤트와 알림을 낸 뒤 취소를 다시 올린다(#2598, [10-commission-info.md](../broker-adapter/10-commission-info.md) 「신규 주문의 재송신 금지」) |
+| `OrderFailedEvent` | 주문 제출 실패 또는 스탑 주문 등록 실패. 봇의 관문이 막으면 `error_code="bot_deleted"`이고 `NotificationEvent`(WARNING, category `trade`)도 한 번 발행한다. 계좌 상태가 막은 스탑의 등록은 그 사유가 `error_code`이고 계좌 관문의 알림을 낸다. 브로커가 `error_code="order_outcome_unknown"`(접수 여부 미상)으로 끝낸 제출은 `NotificationEvent`(ERROR, category `trade`, 「주문 접수 여부 미상」)도 한 번 발행한다. 증권사 제출 호출(`broker.place_order`) 도중에 처리가 취소된 제출도 같은 `error_code`로 이 이벤트와 알림을 낸 뒤 취소를 다시 올린다(#2598, [10-commission-info.md](../broker-adapter/10-commission-info.md) 「신규 주문의 재송신 금지」) |
 | `OrderCancelledEvent` | 주문 취소 완료 |
 | `OrderCancelFailedEvent` | 주문 취소 실패 |
 | `OrderModifyExecutedEvent` | 주문 정정 완료 (v1=price-only, broker 위임 성공, #2391) |
@@ -231,15 +226,13 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 > 소스: [`src/ante/gateway/stream_integration.py`](../../../src/ante/gateway/stream_integration.py)
 
-KISStreamClient로부터 수신된 실시간 시세를 ResponseCache에 반영한다. 캐시 키는 `account_id` 기반 네임스페이스를 사용한다. 스트림이 구독하는 종목은 이 계좌의 활성 스탑 주문(트리거·만료되지 않은 것)의 종목이다.
+KISStreamClient로부터 수신된 실시간 시세를 ResponseCache에 반영한다. 스트림이 구독하는 종목은 이 계좌의 활성 스탑 주문(트리거·만료되지 않은 것)의 종목이다.
 
 끊긴 동안의 REST fallback poll은 실전 계좌에서만 켜진다 — 데몬의 조립이 캐시된 어댑터의 `is_paper`가 `False`인 계좌의 연동에만 게이트웨이를 넘긴다. 모의 계좌는 웹소켓이 끊긴 동안 스탑 주문이 가격을 받지 못하고, 다시 연결되면 틱으로 평가된다. 폴링은 종목마다 한 건씩 차례로 부르고 한 바퀴 뒤 5초 쉰다 — 한 바퀴는 종목 수에 비례해 길어진다. 대상은 지금 세션 안이고 오늘 실 틱으로 확인된 세션의 활성 스탑 주문의 종목이다. 폴링은 주문 제출·취소와 같은 계좌별 호출 한도를 쓰되 한 번에 한 건만 기다리므로, 주문·취소 한 건의 앞에 서는 폴링 요청은 많아야 한 건이다. 폴링의 시세 조회는 회로 차단기에 성공도 실패도 기록하지 않는다 — 그 가격으로 발동한 주문의 제출은 기록한다. 재연결이 폴링을 멈춰도 발동 중의 주문 요청은 끝까지 간다. 끊김의 한 구간에 한 번, 실전과 모의 모두 「실시간 시세 끊김」 알림을 낸다 — 같은 계좌의 연결 이벤트가 다음 알림을 다시 연다.
 
 연동은 구독을 세 시점에 맞춘다(#3161). 봇의 시작·종료 이벤트를 받으면 그 자리에서 맞춘다. 이 계좌의 스탑 주문이 등록·발동·만료되면 곧바로 맞추되, 그 이벤트의 처리기는 백그라운드 작업만 띄우고 돌아간다 — 그래서 발동한 스탑 주문의 주문 요청이 구독 요청의 전송을 기다리지 않는다. 그리고 주기(기본 10초)로 맞춘다. 동기화는 한 번에 하나씩 돌아, 동기화끼리 겹쳐도 같은 종목의 구독 요청을 두 번 보내지 않는다. 연동을 멈추면 남은 이벤트 동기화 작업을 취소한다. 알려진 한계: 스탑 주문의 취소는 이벤트가 없어 다음 주기의 동기화가 해제한다(운영 코드에서 취소를 부르는 곳은 없다). 등록 시점의 현재가로 그 주문을 바로 평가하지 않는다 — 구독 뒤에 들어오는 시세로 평가한다. 스트림이 끊긴 동안 등록한 스탑 주문은 재연결까지 구독되지 않는다. 예외로 끊긴 연결에서는 그 구독 요청이 실패해 늦어도 재연결 뒤 다음 주기의 동기화가 붙이고, 서버의 정상 종료로 끊긴 동안에는 구독을 기억해 두었다가 재연결 때의 재구독이 보낸다.
 
 기동 때 연동이 서지 않는 길이 둘이다(#3337): 접속 승인 키 요청이 실패한 계좌, 그리고 기동 때 증권사 연결이 실패해 연동을 건너뛴 뒤 자가 회복된 계좌. 연동이 없는 동안 그 계좌의 스탑 주문은 등록은 받아들여지지만 시세를 받지 못해 발동하지 않고, 틱이 없어 세션 진입 표지가 켜지지 않으므로 장 종료에 만료되지도 않는다. 데몬은 기동 때 연동이 서지 않은 비면제 계좌마다 「실시간 시세 연결 실패」 알림을 한 번 낸다(알림 스펙의 트리거 표). 기동 루프가 끝난 뒤 뜨는 재시도 태스크 하나가 60초마다 기동 때의 계좌 목록을 돌아, 증권사 준비 상태가 면제되지 않고 증권사가 준비됐으며 연동이 등록되지 않았고 캐시된 증권사 어댑터가 `websocket_url`을 내는 계좌의 연동을 다시 세운다. 캐시된 어댑터만 쓰므로 재시도가 토큰 발급을 부르지 않는다. 간격은 고정이고 횟수의 상한은 없다. 재시도의 실패와 회복은 로그에만 남고 알림을 내지 않는다. 연동의 시작이 끝까지 가지 못하면(실패·취소) 그 연동은 건 이벤트 처리기를 모두 풀고, 클라이언트의 접속이 이미 시작됐으면 끊는다. 연동을 멈출 때도 같은 처리기를 푼다. 그래서 시작 중인 연동을 빼면, 한 계좌에 이벤트 버스에 걸린 연동은 많아야 하나이고 그것은 등록된 연동이다. 재시도로 세운 연동도 기동 때와 같게 체결 통보를 구독하지 않고, 끊긴 동안의 REST 폴링도 기동 때와 같다. 다시 세워진 뒤 활성 스탑 주문의 종목은 위의 시점(이벤트 또는 다음 주기의 동기화, 기본 10초)에 구독 목록에 들어가고, 웹소켓 접속이 되어 있으면 구독 요청이 나간다 — 접속 전에는 목록에 넣기만 하고 접속 때의 재구독이 보낸다. 그동안 등록돼 있던 스탑 주문은 첫 틱에 한꺼번에 평가되어, 이미 발동가를 지난 것은 곧바로 발동한다. 끊김 뒤의 재연결과 같은 동작이고, 연동이 없던 공백은 길 수 있다. 회복이 장 종료를 넘기면, 그동안 틱을 한 번도 받지 못한 스탑 주문은 세션 진입 표지가 없어 장 종료에 만료되지 않고 남았다가 다음 거래일의 첫 틱으로 평가된다 — 하루를 넘는 끊김 뒤의 재연결과 같은 동작이다.
-
-캐시 키 형식은 `{account_id}:price:{symbol}`이다(이전에는 `price:KRX:{symbol}`로 하드코딩했다).
 
 스트림에서 받은 시세의 가격이 불리언이 아닌 유한한 양수가 아니면(0·음수·nan·±inf) 연동은 그 시세를 버린다 — 캐시에 넣지 않고 스탑 주문에 넘기지 않으며, 그래서 그 시세로 `entered_session`을 표시하지도 않는다(#3160). 직전에 캐시에 넣은 시세는 그대로 두어 TTL까지 남는다. REST fallback poll이 받은 가격도 같은 판정으로 걸러 스탑 주문에 넘기지 않는다(그 가격은 게이트웨이의 시세 조회가 먼저 캐시에 넣는다). 버린 시세의 경고 로그는 연동마다 처음 한 번만 경고 수준이고, 그 뒤는 디버그 수준이다. 알려진 한계: 유한하지만 터무니없이 큰 가격은 통과한다. 가격이 0인 시세만 오는 접속도 재접속 간격의 판정에서는 시세를 받은 접속으로 센다(아래 「정상 종료」).
 
