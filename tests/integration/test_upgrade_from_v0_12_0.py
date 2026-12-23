@@ -120,12 +120,12 @@ async def boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
 
 async def ask(
     s: main.Services, name: str, side: str, quantity: int, price: int
-) -> list[tuple[str, str]]:
-    """``up-<name>`` 계좌의 봇 ``b-<name>``의 지정가 주문에 규칙이 낸 답과 사유."""
-    answers: list[tuple[str, str]] = []
+) -> str | None:
+    """``up-<name>`` 계좌의 봇 ``b-<name>``의 지정가 주문의 거부 사유(통과면 None)."""
+    answers: list[Any] = []
 
     async def record(event: Any) -> None:
-        answers.append((type(event).__name__, event.reason))
+        answers.append(event)
 
     kinds = (events.OrderValidatedEvent, events.OrderRejectedEvent)
     for kind in kinds:
@@ -146,7 +146,8 @@ async def ask(
     finally:
         for kind in kinds:
             s.eventbus.unsubscribe(kind, record)
-    return answers
+    (answer,) = answers
+    return answer.reason if isinstance(answer, events.OrderRejectedEvent) else None
 
 
 def mark_live_ready(s: main.Services) -> None:
@@ -278,7 +279,11 @@ async def test_live_positions_are_kept(boot: Boot) -> None:
 
 BLOCKED = "account_not_ready: rules_unavailable"
 OVER = "Position size would exceed limit: "
-# 행 → (계좌, 막힘 원인, [(방향, 수량, 가격, 거부 사유의 앞부분 — None이면 통과)])
+DAILY_LOSS = (
+    "Daily loss limit exceeded: 10.00% > 5.00%. "
+    "Buy orders blocked. Sell orders are still allowed."
+)
+# 행 → (계좌, 막힘 원인, [(방향, 수량, 가격, 거부 사유 — None이면 통과)])
 RULE_ROWS: dict[str, tuple[str, str | None, list[tuple[str, int, int, str | None]]]] = {
     "zero-limit": (
         "zero",
@@ -318,20 +323,11 @@ RULE_ROWS: dict[str, tuple[str, str | None, list[tuple[str, int, int, str | None
         "live",
         None,
         [
-            ("buy", 1, 100, "Daily loss limit exceeded: 10.00% > 5.00%"),
+            ("buy", 1, 100, DAILY_LOSS),
             ("sell", 1, 100, None),
         ],
     ),
 }
-
-
-def assert_answer(answers: list[tuple[str, str]], refusal: str | None) -> None:
-    ((kind, reason),) = answers
-    if refusal is None:
-        assert (kind, reason) == ("OrderValidatedEvent", "")
-    else:
-        assert kind == "OrderRejectedEvent"
-        assert reason.startswith(refusal), reason
 
 
 @pytest.mark.parametrize("row", RULE_ROWS)
@@ -340,10 +336,10 @@ async def test_stored_rules_answer_orders(boot: Boot, row: str) -> None:
 
     async def body(s: main.Services) -> None:
         blocked = s.rule_engine_manager.rules_unavailable_accounts()
-        assert blocked.get(f"up-{name}") == cause
         mark_live_ready(s)
-        for side, quantity, price, refusal in orders:
-            assert_answer(await ask(s, name, side, quantity, price), refusal)
+        answers = [await ask(s, name, *order) for *order, _ in orders]
+        observed = (answers, blocked.get(f"up-{name}"))
+        assert observed == ([refusal for *_, refusal in orders], cause)
 
     await boot(body)
 
@@ -354,10 +350,10 @@ async def test_trade_frequency_counts_old_fills(
     async def body(s: main.Services) -> None:
         mark_live_ready(s)
         limit = "Trade frequency limit exceeded: 1 >= 1"
-        assert_answer(await ask(s, "freq", "buy", 1, 100), limit)
-        assert_answer(await ask(s, "freq", "sell", 1, 100), None)
+        assert await ask(s, "freq", "buy", 1, 100) == limit
+        assert await ask(s, "freq", "sell", 1, 100) is None
         stopped.at += timedelta(minutes=65)
-        assert_answer(await ask(s, "freq", "buy", 1, 100), None)
+        assert await ask(s, "freq", "buy", 1, 100) is None
 
     await boot(body)
 
