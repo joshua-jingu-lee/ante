@@ -107,7 +107,7 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 `system.halt`·`system.clear_halt`는 `ACCOUNT_SUSPEND_ALL_FAILED`·`ACCOUNT_ACTIVATE_ALL_FAILED`로 끝나도 같은 action·resource로 한 건을 남긴다(이미 상태가 바뀐 계좌가 있을 수 있다). detail은 `failed=<계좌 id,…>; changed=<수>; reason=<사유>`다.
 
-`_dispatch`가 남기는 감사는 핸들러가 성공한 뒤에 쓴다. 기록이 실패해도 응답은 핸들러의 성공 결과 그대로다(출력 키·오류 코드 변화 없음). 실패는 오류 로그(메시지는 명령·호출자, 트레이스백은 형제 로그 관례대로 포함)와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「감사 기록 실패」, 본문은 명령 이름만, 예외 문자열 없음)으로 남긴다. 알림의 전달은 알림 설정(텔레그램 사용·최소 레벨·조용한 시간)을 따르고, 전달되지 않아도 오류 로그는 남는다. 알림이 실패해도 응답은 바뀌지 않는다. 그래서 감사 기록 없는 변경이 남을 수 있고 그것을 알림과 로그가 알린다. 핸들러가 넘긴 감사 상세가 사전이 아니면 빈 상세로 기록한다. 핸들러가 실패한 명령은 `_dispatch`가 감사를 남기지 않는다(킬 스위치의 일부 실패는 위 문단대로 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다). 이 정책 밖: `broker.reconcile --fix`는 핸들러가 직접 감사를 쓰고 그 실패가 오류 응답이 된다 / `signal.connect`는 연결을 세우기 전에 감사를 쓰므로, 감사 기록이 실패하면 오류 응답이 되고 연결하지 않는다 / 데몬 없이 도는 CLI의 경로는 이 정책 밖이다.
+`_dispatch`가 남기는 감사는 핸들러가 성공한 뒤에 쓴다. 기록이 실패해도 응답은 핸들러의 성공 결과 그대로다(출력 키·오류 코드 변화 없음). 실패는 오류 로그(메시지는 명령·호출자, 트레이스백은 형제 로그 관례대로 포함)와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「감사 기록 실패」, 본문은 명령 이름만, 예외 문자열 없음)으로 남긴다. 알림의 전달은 알림 설정(텔레그램 사용·최소 레벨·조용한 시간)을 따르고, 전달되지 않아도 오류 로그는 남는다. 알림이 실패해도 응답은 바뀌지 않는다. 그래서 감사 기록 없는 변경이 남을 수 있고 그것을 알림과 로그가 알린다. 핸들러가 넘긴 감사 상세가 사전이 아니면 빈 상세로 기록한다. 핸들러가 실패한 명령은 `_dispatch`가 감사를 남기지 않는다(킬 스위치의 일부 실패는 위 문단대로 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다). 이 정책 밖: `broker.reconcile --fix`는 핸들러가 직접 감사를 쓰고 그 실패가 오류 응답이 된다 / `signal.connect`는 채널을 등록한 뒤 감사를 쓰고, 기록이 실패하면 등록을 빼고 오류로 답하며 스트림을 시작하지 않는다 / 데몬 없이 도는 CLI의 경로는 이 정책 밖이다.
 
 `ante bot start`/`ante bot stop`은 audit action(`bot.start`/`bot.stop`) 이름을
 사용한다. 봇 생애주기 변경은 단일 audit action namespace로 모인다.
@@ -125,7 +125,7 @@ audit detail, audit_log, IPC error envelope, server 로그 어디에도 기록�
 
 `ante signal connect`는 외부 에이전트의 JSON Lines 시그널 스트림을 데몬에서 RUNNING 중인 봇에
 연결하는 long-lived 커맨드다. audit은 **연결 수립 시 1회만** 기록한다. 데몬 핸들러가
-게이트(인증·키 검증·봇 RUNNING 등)를 통과한 직후 `signal.connect` / `bot:{bot_id}`로 단일
+게이트(인증·키 검증·봇 RUNNING 등)를 통과해 채널을 등록한 직후 `signal.connect` / `bot:{bot_id}`로 단일
 기록하며, 이후 흐르는 개별 시그널마다 기록하지 않는다(per-signal audit 금지 — flooding 방지).
 연결 해제/teardown도 상태 변경 액션이 아니므로 기록하지 않는다. audit row의 `member_id`(행위자)는
 client가 핸드셰이크로 보낸 actor(스푸핑 가능)를 신뢰하지 않고, handler가 고정한 sentinel 상수
@@ -134,9 +134,8 @@ client가 핸드셰이크로 보낸 actor(스푸핑 가능)를 신뢰하지 않�
 `system:recovery`와 달리 본 sentinel은 reserved `system:` 네임스페이스를 쓰지 않는 bare
 string `ipc`다(스펙 §8 확정값; `server.py`의 `actor` 기본값 `ipc` 정합). `member register`의
 `system:` prefix 거부 가드가 bare `ipc` 충돌을 막지 못할 가능성은 본 spec PR 범위 밖이며,
-필요 시 별도 후속 이슈로 다룬다. 게이트 실패 시에는 audit을 남기지 않는다(fail-without-audit).
-
-> **BLOCKER 해소 (경로 B)**: spec §8 확정값인 bare string `ipc`를 그대로 반영하되, 기존 audit.md의 reserved `system:` 선례와의 **네임스페이스 차이를 명시적으로 노출**하고 충돌 가능성을 후속 이슈로 이연했다. 코드 사실(`server.py:342` `actor = request.get("actor", "ipc")`)도 bare `ipc`를 이미 사용하므로 spec 계약·코드·문서가 일관된다. "동일 정책" 단언은 "동일 #2113 **원칙**(client 입력 비신뢰)"으로 약화하여 표면 모순을 제거했다(reviewer 왕복 차단).
+필요 시 별도 후속 이슈로 다룬다. 게이트 실패와 연결 자리의 거부(`BOT_SIGNAL_CHANNEL_BUSY`)에는 audit을
+남기지 않는다(fail-without-audit).
 
 ### 구현 방식
 

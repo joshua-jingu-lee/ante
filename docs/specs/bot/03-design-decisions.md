@@ -234,7 +234,7 @@ create_bot(config)
     └─ False → signal_key 없음
   ↓
 [운영 중]
-  → rotate_signal_key(bot_id) — 키 갱신 (커밋 후 NEW signal 미admit; in-flight at-most-one 완료, abort 아님 — ↓ 채널 teardown enforcement)
+  → rotate_signal_key(bot_id) — 키 갱신 (↓ 채널 teardown enforcement)
   → assign_strategy / change_strategy / update_bot(strategy_id) — 새 전략이 받지 않으면 signal_key 폐기; 받는 전략이고 지금 전략이 받지 않으면 다시 묶기 전에 signal_key 폐기, 받는 → 받는은 그대로 (발급 없음 — ↓ 전략 교체와 시그널 키)
   ↓
 remove_bot(bot_id)
@@ -289,8 +289,6 @@ Bot이 ExternalSignalEvent를 수신하면:
 
 > wire/transport 세부(3-phase upgrade, 1:1 framing, `closed.reason` vocab 등)는 [ipc.md](../ipc/ipc.md) streaming 절이 SSOT다. 본 절은 채널 생명주기 **계약**만 정의한다.
 
-기존 스펙은 "키 갱신 시 기존 채널은 즉시 끊긴다"고 단언했으나 **enforcement 메커니즘은 명세되지 않았다**. #2334로 다음을 정규화한다.
-
 **`SignalChannelRegistry`**: 데몬에 상주하는 활성 채널 레지스트리. `bot_id → {session_id → ChannelHandle}` 구조로 활성 시그널 채널을 추적하며, `rotate_signal_key`/`delete_bot`/봇 상태 전이/데몬 shutdown이 봇 단위로 채널을 강제 종료(`close_bot(bot_id, reason)` / `close_all(reason)`)할 수 있게 한다. 데몬 부팅 시 단일 인스턴스를 BotManager·IPC 서버에 공유 주입한다(미사용 환경은 None 허용).
 
 **단일 active connect 정책**: 본 릴리스는 **bot_id당 동시 active 시그널 채널 1개**만 허용한다. 같은 봇에 대한 두 번째 `signal connect` 핸드셰이크는 stable code **`BOT_SIGNAL_CHANNEL_BUSY`**로 거부된다(동시 same-bot 구독의 fan-out·dedup 경합 클래스 제거). 레지스트리는 미래 multi-connect 대비 `session_id` 키를 유지하되, 정책은 현 릴리스에서 single로 잠근다. (코드 분류 SSOT는 [error-taxonomy.md](../contracts/error-taxonomy.md).)
@@ -310,7 +308,7 @@ Bot이 ExternalSignalEvent를 수신하면:
 
 1. teardown은 먼저 `accepting=False`를 set하여 이후 inbound signal admit을 거부한다.
 2. in-flight publish/`on_data` span은 shield되어 완료된다(mid-chain cancel 금지).
-3. 결과 보장 = **"커밋 후 NEW signal은 admit되지 않으며, 옛 키로 진입한 in-flight signal은 최대 1개(at-most-one)까지 정상 완료된다"** — **"in-flight signal abort"가 아니다.** 즉 rotate/delete 직후 새 주문을 유발하는 신규 시그널 주입은 불가능하고, 키 교체에서는 옛 키로 이미 진입한 trailing signal 1개와 그에 따른 trailing fill만 관측될 수 있다. 삭제는 실행 중인 봇이면 정지를 거치므로, 진입한 `on_data`는 끝까지 실행되지만 그것이 돌려준 시그널은 주문 요청으로 발행되지 않는다(위 「정지 뒤의 주문」). 정상 완료되는 1건은 이미 `on_data`를 시작한 시그널이다. `_signal_lock`을 기다리던 시그널은 봇이 RUNNING을 떠났거나 다시 시작됐으면 버려진다(위 「봇 상태 머신」). 송신자가 받는 ack는 처리 여부를 뜻하지 않는다.
+3. 결과 보장 = **"커밋 후 NEW signal은 admit되지 않으며, 옛 키로 진입한 in-flight signal은 최대 1개(at-most-one)까지 정상 완료된다"** — **"in-flight signal abort"가 아니다.** 연결은 키를 키의 쓰기와 같은 줄에서 읽고 그 걸음에서 채널을 등록하므로, 재발급·삭제·정지와 겹친 연결은 거부되거나 닫힌다. 즉 rotate/delete 직후 새 주문을 유발하는 신규 시그널 주입은 불가능하고, 키 교체에서는 옛 키로 이미 진입한 trailing signal 1개와 그에 따른 trailing fill만 관측될 수 있다. 삭제는 실행 중인 봇이면 정지를 거치므로, 진입한 `on_data`는 끝까지 실행되지만 그것이 돌려준 시그널은 주문 요청으로 발행되지 않는다(위 「정지 뒤의 주문」). 정상 완료되는 1건은 이미 `on_data`를 시작한 시그널이다. `_signal_lock`을 기다리던 시그널은 봇이 RUNNING을 떠났거나 다시 시작됐으면 버려진다(위 「봇 상태 머신」). 송신자가 받는 ack는 처리 여부를 뜻하지 않는다.
 
 ### 예외 격리 (D-003)
 

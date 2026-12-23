@@ -166,18 +166,24 @@ class TestSignalKeyRevoke:
 class TestSignalKeyValidate:
     """키 검증 테스트."""
 
-    async def test_validate_valid_key(
-        self, skm: SignalKeyManager, db: MagicMock
-    ) -> None:
-        """유효한 키 → bot_id 반환."""
-        db.fetch_one = AsyncMock(return_value={"bot_id": "bot-001"})
-        bot_id = await skm.validate_key("sk_valid123")
-        assert bot_id == "bot-001"
+    async def test_validate_valid_key(self, stored: SignalKeyManager) -> None:
+        """유효한 키 → 그 키의 bot_id 반환."""
+        key = await stored.generate("bot-001")
+        other = await stored.generate("bot-002")
+        assert await stored.validate_key(key) == "bot-001"
+        assert await stored.validate_key(other) == "bot-002"
 
-    async def test_validate_invalid_key(self, skm: SignalKeyManager) -> None:
+    async def test_validate_invalid_key(self, stored: SignalKeyManager) -> None:
         """무효한 키 → None."""
-        bot_id = await skm.validate_key("sk_invalid")
-        assert bot_id is None
+        await stored.generate("bot-001")
+        assert await stored.validate_key("sk_invalid") is None
+
+    async def test_validate_rotated_key(self, stored: SignalKeyManager) -> None:
+        """재발급하면 옛 키는 None, 새 키는 bot_id."""
+        old = await stored.generate("bot-001")
+        new = await stored.rotate("bot-001")
+        assert await stored.validate_key(old) is None
+        assert await stored.validate_key(new) == "bot-001"
 
 
 # ── BotManager 연동 테스트 ──────────────────────────

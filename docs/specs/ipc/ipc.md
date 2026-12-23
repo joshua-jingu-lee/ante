@@ -134,7 +134,7 @@ maintenance/test 스펙 없이는 제공하지 않는다.
 `signal.connect`는 단일 `ante.sock` 위에서 connection-upgrade(3-phase)로 동작하는 유일한
 streaming 커맨드다. 핸드셰이크 자체는 `is_mutating=False` read-only이며, 일반 요청
 envelope으로 `_dispatch`를 통과해 lifecycle gate와 `required_services`(`bot_manager`)
-preflight를 재사용한다(`validate_signal_key`는 #2334에서 신설되는 `BotManager` 메서드다).
+preflight를 재사용한다.
 핸드셰이크 4-게이트 검증과 wire 계약은 `### Signal connect 스트리밍 프로토콜` 절에서
 정규로 기술한다. 신규 TCP/WS 포트나 두 번째 소켓 파일은 도입하지 않는다.
 
@@ -510,8 +510,8 @@ drift다.
   fill/order_update는 `event.bot_id == bot.bot_id` 필터로 자기 봇만 수신한다
 - **`signal.connect` audit actor sentinel**: connect는 연결당 1회만 audit하며(per-signal
   audit 금지), audit의 member_id는 spoof 가능한 client-supplied `actor`가 아니라 sentinel
-  `ipc`로 기록한다(`server.py`의 `actor` 기본값 정합, #2113). audit 기록은 4-게이트 통과
-  직후 `audit_logger`가 구성된 경우에만 getattr-safe하게 1회 수행한다
+  `ipc`로 기록한다(`server.py`의 `actor` 기본값 정합, #2113). audit 기록은
+  채널을 등록한 뒤 `audit_logger`가 구성된 경우에만 getattr-safe하게 1회 수행하고, 실패하면 등록을 뺀다
 - **요청 크기 제한**: 메시지 최대 크기 1MB — 과도한 페이로드 차단
 - **인자 검증 실패의 입력 비노출**: 요청 모델 검증 실패의 응답과 서버 로그에는 필드 경로와
   검증 종류만 실린다(로그 한 줄도 같은 메시지다). 모르는 키의 이름은 필드 경로로 실리고(인쇄 가능하지 않은 문자는 이스케이프한다),

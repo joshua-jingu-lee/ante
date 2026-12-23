@@ -105,7 +105,7 @@ class SignalChannelRegistry:
     inner dict 는 최대 1개의 active handle 만 갖지만, unregister race 멱등성을 위해
     session_id 키 dict 를 유지한다.
 
-    ``_generations``: ``{bot_id: int}``. rotate/delete teardown 이 bump 해 adopt-time
+    ``_generations``: ``{bot_id: int}``. rotate teardown 이 bump 해 adopt-time
     re-check 로 rotate-in-window 핸드셰이크를 self-close 시킨다.
     """
 
