@@ -32,7 +32,7 @@ v0.12.0에서 올리는 운영자는 이 문서에서 올리기 전에 볼 것�
 | 걸리는 것 | 확인 | 푸는 길 |
 |-----------|------|---------|
 | **읽지 않는 키나 틀린 값이 저장된 계좌 규칙.** 그 유형이 읽지 않는 키(`max_loss_pct`, `max_daily_loss_rate`, `allowed_hours_start` 등), 범위 밖의 값, 형식 밖의 거래 시간, 문자열이 아닌 `id`. 올리면 그 계좌의 주문이 취소 말고 모두 막히고(청산 매도와 정정도 거부된다) 알림이 나간다. v0.12.0도 그 키를 읽지 않았으므로 한도가 의도와 달랐을 수 있다 | 올리기 전: 계좌마다 `ante config get accounts.<계좌>.rules --format json`의 값과 `source`를 적어 두기만 한다(`CONFIG_KEY_NOT_FOUND`이면 해당 없음). 이 버전의 `rule list`는 저장된 규칙을 보이지 않는다. 올린 뒤, 서버를 띄우기 전: 계좌마다 `ante rule list --account <계좌>`. `RULE_CONFIG_ERROR`이면 걸린 것이고, stderr의 로그가 걸린 유형과 키를 하나씩 알린다 | 올리기 전에 고치지 않는다 — v0.12.0의 `rule update`는 틀린 키를 다시 받고, `--disabled`를 빼면 꺼 둔 규칙을 켜고, 서버가 떠 있으면 `source`가 `static`인 계좌의 다른 유형을 잃는다. 올린 뒤, 서버를 띄우기 전: 걸린 유형마다 `ante rule update <유형> --account <계좌> --param <키>=<값>`. **유지할 파라미터를 모두 적는다** — 적지 않은 것은 사라진다. 꺼 둔 규칙은 꺼진 채 남는다. 옛 `max_loss_pct`는 퍼센트이고 `max_daily_loss_percent`는 비율이다. **비율로 적는다**(3퍼센트는 `0.03`, `1`은 100퍼센트). `rule list`가 성공할 때까지 되풀이하고, 값은 `ante config get accounts.<계좌>.rules`로 본다. `source`가 `static`이면 `rule update` 대신 `system.toml`의 그 값을 고친다 |
-| **쓸 수 없는 항목이나 목록이 아닌 규칙.** 등록되지 않은 `type`(꺼진 항목도), 사전이 아닌 항목, 같은 유형의 둘째 항목이 위의 걸리는 값인 것, 규칙 전체가 목록이 아닌 값(`config set`으로 넣은 문자열). 결과는 윗줄과 같다 | 윗줄과 같다. 올리기 전의 값은 꼭 JSON으로 적어 둔다(text에서는 문자열과 목록이 같아 보인다) | 올린 뒤, 서버를 띄우기 전: 이미 저장돼 있고 유효한 유형 하나의 `ante rule update <유형> --account <계좌>` 한 번이 쓸 수 없는 항목을 버리고 `dropped_items`로 알린다. 저장되지 않은 유형을 주면 그 규칙이 기본값으로 새로 생기고, 걸린 유형이면 유지할 파라미터를 모두 적는다. 유효한 유형이 없으면 실제로 둘 규칙을 파라미터까지 적어 저장한다. **목록이 아니던 값은 통째로 버려진다**: `system.toml`에 그 계좌의 규칙이 있으면 그것에서, 없으면 빈 목록에서 다시 시작하므로 적어 둔 유형을 모두 다시 저장하고, 꺼 두었던 유형에는 `--disabled`를 붙인다. 첫 저장 뒤에는 나머지가 없어도 `rule list`가 성공한다. 성공은 다 되살렸다는 뜻이 아니므로 적어 둔 값과 견준다 |
+| **쓸 수 없는 항목이나 목록이 아닌 규칙.** 등록되지 않은 `type`(꺼진 항목도), 사전이 아닌 항목, 같은 유형의 둘째 항목이 위의 걸리는 값인 것, 규칙 전체가 목록이 아닌 값(`config set`으로 넣은 문자열). 결과는 윗줄과 같다 | 윗줄과 같다. 올리기 전의 값은 꼭 JSON으로 적어 둔다(text에서는 문자열과 목록이 같아 보인다) | 올린 뒤, 서버를 띄우기 전: 이미 저장돼 있고 유효한 유형 하나의 `ante rule update <유형> --account <계좌>` 한 번이 쓸 수 없는 항목을 버리고 `dropped_items`로 알린다. 저장되지 않은 유형을 주면 그 규칙이 기본값으로 새로 생기고, 걸린 유형이면 유지할 파라미터를 모두 적는다. 유효한 유형이 없으면 실제로 둘 규칙을 파라미터까지 적어 저장한다. **목록이 아니던 값은 통째로 버려진다**: `system.toml`에 그 계좌의 규칙이 있으면 그것에서, 없으면 빈 목록에서 다시 시작하므로 적어 둔 유형을 모두 다시 저장하고, 꺼 두었던 유형에는 `--disabled`를 붙인다. 첫 저장 뒤에는 나머지가 없어도 `rule list`가 성공한다. 성공은 다 되살렸다는 뜻이 아니므로 적어 둔 값과 견준다. `source`가 `static`이면 `rule update` 대신 `system.toml`에서 그 항목을 지운다 — `rule update`는 `system.toml`의 규칙을 DB로 옮겨 적고, 그 뒤로는 `system.toml`을 고쳐도 듣지 않는다 |
 | **미체결 주문.** v0.12.0의 봇 정지는 증권사의 주문을 취소하지 않는다. 남기고 올리면 새 버전이 그 주문의 예약을 알지 못하고, 날을 넘긴 주문은 만료로 처리된다 | 증권사 앱의 미체결 목록(매수와 매도)으로만 확인한다. v0.12.0에는 미체결을 보는 명령이 없다. `treasury status`의 `total_reserved`는 봇을 멈추면 주문이 살아 있어도 풀리므로, 0이어도 미체결이 없다는 뜻이 아니다 | 봇을 모두 멈추고, 증권사에서 취소하고, 목록이 빈 것을 본 뒤 서버를 멈춘다 |
 | **되살아나는 봇.** v0.12.0의 서버는 다시 뜰 때 봇을 되살리지 않았다. 올리면 DB에 남은 삭제되지 않은 봇이 대부분 「생성됨」으로 돌아온다(시작하지는 않는다). 삭제된 계좌의 봇, 설정이 잘못된 봇, 전략을 준비하지 못한 봇은 건너뛰고 로그 「봇 복원 건너뜀」이 남는다 | 미체결 주문을 비우고 서버를 멈춘 뒤 `ante bot list`, 지우려는 봇마다 `ante bot positions <봇>`(가상 계좌의 보유는 v0.12.0의 DB에 없어 비어 보인다) | 올리기 전에, 보유가 없고 쓰지 않는 봇만 `ante bot remove <봇> --yes`. **보유가 남은 봇은 지우지 않는다** — 멈춘 서버의 삭제는 보유를 묻지도 청산하지도 않고 예산을 환수한다. 지운 ID는 올린 뒤 다시 쓸 수 없다. 돌리던 봇은 올린 뒤 직접 시작한다 |
 | **스탑 주문(`stop`, `stop_limit`)이 처음으로 실제로 발동한다.** v0.12.0에서는 어느 설치에서도 발동하지 않았다. 올린 뒤에는 실전 모드의 `kis-domestic` 계좌에서(증권사의 모의투자 계좌도) 조건이 맞으면 증권사로 주문이 나간다. 가상 계좌는 지금도 발동하지 않는다. 옛 서버에 등록돼 있던 스탑은 넘어오지 않고, 전략이 다시 내는 것부터다 | 전략 파일에서 `stop`과 `stop_limit`을 찾는다(파일의 자리는 `ante strategy info <이름>`) | 봇을 시작하기 전에 트리거 가격과 수량을 다시 본다. 발동을 바라지 않으면 전략을 고쳐 전략의 새 버전을 제출하기 전에는 시작하지 않는다 |
@@ -42,12 +42,12 @@ v0.12.0에서 올리는 운영자는 이 문서에서 올리기 전에 볼 것�
 | 걸리는 것 | 확인 | 푸는 길 |
 |-----------|------|---------|
 | `system.toml`의 `treasury.sync_interval_seconds`, `readiness.self_healing_interval_seconds`·`self_healing_backoff_base_seconds`·`self_healing_backoff_max_seconds`, `reconcile.interval_seconds`(대사가 켜졌을 때)가 유한한 양수가 아니거나, `readiness.self_healing_max_attempts_per_burst`가 양의 정수가 아니거나, `data.path`·`runtime.pid_path`·`runtime.socket_path`가 문자열이 아니거나, `pid_path`가 빈 문자열이다. 서버가 뜨지 않는다(종료 코드 1) | `ante config get <키> --format json`. 따옴표가 붙은 숫자는 `"300"`으로 보인다. `CONFIG_KEY_NOT_FOUND`는 적지 않은 것이라 괜찮다 | 숫자는 따옴표를 떼고, 경로는 문자열로 고친다 |
-| 상대 경로의 데이터·로그·전략 디렉터리가 서버의 작업 디렉터리가 아니라 설정 디렉터리 기준이 된다. `logging.directory`는 새로 읽힌다 | `ante config get data.path`와, 서버를 띄운 디렉터리의 `data/`·`logs/`·`strategies/` | 저장소의 compose는 [Docker로 실행할 때의 데이터·로그 경로](getting-started.md#docker로-실행할-때의-데이터로그-경로). 그 밖은 서버를 멈춘 뒤 절대 경로를 적거나 디렉터리를 옮긴다. systemd는 `ReadWritePaths`가 새 자리를 덮는지 본다 |
+| 상대 경로의 데이터 디렉터리, 로그 디렉터리, `strategy.dir`(봇의 임시 스냅샷)이 서버의 작업 디렉터리가 아니라 설정 디렉터리 기준이 된다. `logging.directory`는 새로 읽힌다 | `ante config get data.path`와, 서버를 띄운 디렉터리의 `data/`·`logs/` | 저장소의 compose는 [Docker로 실행할 때의 데이터·로그 경로](getting-started.md#docker로-실행할-때의-데이터로그-경로). 그 밖은 서버를 멈춘 뒤 데이터와 로그의 절대 경로를 적거나 디렉터리를 옮긴다. systemd는 `ReadWritePaths`가 새 자리를 덮는지 본다. **등록된 전략 파일은 옮기지 않는다** — 등록된 파일 경로로 읽으므로 옮기면 그 전략의 봇이 복원되지 않는다. 상대 경로로 등록된 전략이 있으면 서버를 띄우는 작업 디렉터리도 바꾸지 않는다 |
 | 형식이 맞지 않는 예산 변경·봇 생성의 대기 결재, 이미 채택되거나 폐기된 전략의 채택 결재는 올린 뒤 승인하면 실행이 실패한다 | `ante approval list --status pending --format json` | 서버를 멈추기 전에 처리하거나, 올린 뒤 다시 낸다 |
 | 첫 기동이 등록된 전략마다 그때의 파일 내용을 관리 사본으로 고정한다. 등록 뒤의 편집이 검증 없이 실린다 | `ante strategy info <이름>`의 「파일 경로」와 「등록일」을 파일의 수정 시각과 견준다 | 싣지 않을 편집은 되돌린다 |
 | `run/ante.pid`·`run/ante.pid.lock`·`run/.starting`이 심볼릭 링크이면 서버가 뜨지 않는다 | `ls -l <설정 디렉터리>/run` | 링크를 지운다. 자리는 `runtime.pid_path`로 옮긴다 |
 | 수집 설정의 `blocked_hours`에 시작이 끝보다 늦은 구간이 있으면 `feed start`·`feed run`이 거부된다 | `ante --format json feed status`의 `.feed_dir` 아래 `config.toml` | 자정을 넘는 구간은 둘로 나눈다 |
-| `test` 브로커의 실전 모드 계좌는 연결되지 않는다 | `ante account info <계좌> --format json`의 `.broker_type`·`.trading_mode` | 지우고 다른 ID의 `virtual` 계좌로 다시 만든다 |
+| `test` 브로커의 실전 모드 계좌는 연결되지 않는다 | `ante account info <계좌> --format json`의 `.broker_type`·`.trading_mode` | 서버를 멈춘 뒤 그 계좌의 봇을 먼저 지우고(남아 있으면 계좌가 지워지지 않는다), 계좌를 지우고, 다른 ID의 `virtual` 계좌로 다시 만든다 |
 | 채팅 ID를 `secrets.env`에만 둔 설치도 텔레그램 명령(`/halt`, 결재 버튼 등)을 받기 시작한다. 그룹 ID이면 켜지지 않는다 | `secrets.env`의 `TELEGRAM_CHAT_ID` | 끄는 설정은 알림까지 함께 끄는 `notification.telegram_enabled`뿐이다 |
 
 ### 올리는 차례
@@ -58,7 +58,7 @@ v0.12.0에서 올리는 운영자는 이 문서에서 올리기 전에 볼 것�
 4. DB(`-wal`·`-shm`까지), `system.toml`, `secrets.env`, 전략 파일을 떠 둡니다. `update`의 자동 백업(`<DB>.bak.v0.12.0`)은 DB만 담습니다.
 5. 쓰지 않는 봇을 v0.12.0의 명령으로 정리합니다(위 표의 「되살아나는 봇」).
 6. `ante update --yes --version <새 버전>`으로 올립니다. 컨테이너는 이미지를 바꿉니다. 이번 한 번은 v0.12.0의 코드로 돌고 마이그레이션만 새 버전의 코드로 돕니다. `--force`를 쓰지 마세요(서버를 멈추지 않습니다). `--version`을 빼면 v0.12.0이 의존성으로 선언하지 않은 모듈(`packaging`)을 부릅니다.
-7. 서버를 띄우기 전에 계좌마다 `ante rule list --account <계좌>`를 돌리고, 걸리면 위 표대로 고칩니다. 이미지의 진입점은 서버이므로 컨테이너는 진입점을 바꿔 이 명령만 돌립니다.
+7. 서버를 띄우기 전에 설정 표의 값(따옴표, 데이터와 로그의 경로, 링크)을 고칩니다. 이어서 계좌마다 `ante rule list --account <계좌>`를 돌리고, 걸리면 위 표대로 고칩니다. 이미지의 진입점은 서버이므로 컨테이너는 진입점을 바꿔 이 명령만 돌립니다.
 8. 서버를 띄웁니다.
 9. 스탑 주문을 내는 전략을 다시 본 뒤 봇을 시작합니다.
 
@@ -356,7 +356,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 | 기본값과 합쳐 뒤집힌 날짜 구간의 `treasury snapshot`·`treasury portfolio history`(`--from`만 미래 등) | 빈 결과(종료 코드 0) | `INVALID_DATE_RANGE`(종료 코드 1) |
 | `strategy submit`·`strategy validate`의 이름과 버전 | 형식 검사 없음 | 이름은 영문·숫자·`_`·`-` 1자에서 30자, 버전은 숫자 한 마디에서 세 마디(`1.2.0`)만. 한글·공백이 든 이름과 `-rc` 꼬리표는 거부. 등록된 전략은 그대로 |
 | `instrument sync` | `system.toml`의 옛 `[broker]` 절에 앱 키가 있어야 함. 한 시장을 못 받아도 성공 | 앱 키가 필요 없고, 한 시장이라도 못 받으면 실패(종료 코드 1) |
-| `symbol` 값이 없는 행이 있는 `instrument import` | 앞의 행이 저장된 채 실패할 수 있음. `--dry-run`은 성공 | 아무것도 쓰지 않고 실패. `--dry-run`도 `INSTRUMENT_MISSING_COLUMNS`(종료 코드 1) |
+| KRX가 아닌 행에 `symbol` 값이 없는 `instrument import` | 앞의 행이 저장된 채 실패할 수 있음. `--dry-run`은 그 값이 `null`이거나 CSV의 칸이 빠졌으면 성공 | 아무것도 쓰지 않고 실패. `--dry-run`도 `INSTRUMENT_MISSING_COLUMNS`(종료 코드 1) |
 | `member register`·`member update-scopes`의 `--scopes`에 낀 빈 칸(`a,,b`, 끝의 쉼표)이나 공백뿐인 값 | 권한이 지워지거나 줄어듦 | `MEMBER_INVALID_SCOPE` |
 
 ### 값이 달라지는 것
