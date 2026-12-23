@@ -55,6 +55,13 @@ def _api_error(reason: str, error_code: str) -> APIError:
     return APIError(reason, error_code=error_code)
 
 
+def _log_failure(what: str, order_id: str, error: Exception) -> None:
+    """실패를 오류 로그로 남긴다 — 봇의 관문의 거부는 정상이라 경고다."""
+    refused = getattr(error, "error_code", "") == _BOT_DELETED_REASON
+    level = logging.WARNING if refused else logging.ERROR
+    logger.log(level, "%s: %s — %s", what, order_id, error)
+
+
 def _refused_order_message(event: OrderApprovedEvent) -> str:
     """봇의 관문이 막은 주문의 알림의 본문 — 매도이면 포지션이 남았음을 적는다."""
     side = "매수" if event.side == "buy" else "매도"
@@ -566,7 +573,7 @@ class APIGateway:
                 await self._register_stop(self._stop_order_manager, event)
                 return
             except Exception as e:
-                logger.error("스탑 주문 등록 실패: %s — %s", event.order_id, e)
+                _log_failure("스탑 주문 등록 실패", event.order_id, e)
                 error_code = e.error_code if isinstance(e, APIError) else ""
                 await _publish_failed(error_code, str(e))
                 return
@@ -617,7 +624,7 @@ class APIGateway:
             )
             await self._publish_submitted(submitted)
         except Exception as e:
-            logger.error("주문 제출 실패: %s — %s", event.order_id, e)
+            _log_failure("주문 제출 실패", event.order_id, e)
             error_code = e.error_code if isinstance(e, APIError) else ""
             await _publish_failed(error_code, str(e))
 
@@ -869,7 +876,7 @@ class APIGateway:
             await _reject("modify_orgno_unavailable", symbol=sym, side=sd)
             return
         except Exception as e:
-            logger.error("주문 정정 실패: %s — %s", event.order_id, e)
+            _log_failure("주문 정정 실패", event.order_id, e)
             await _reject(str(e), symbol=sym, side=sd)
             return
 

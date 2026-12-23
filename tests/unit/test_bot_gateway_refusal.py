@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,7 @@ from tests.unit.test_bot_manager_supervised import (
     BOT,
     OTHER,
     Calls,
+    Failing,
     Idle,
     Rig,
     fill,
@@ -84,6 +86,7 @@ class FakeBroker:
         self.modified: list[str] = []
         self.cancelled: list[str] = []
         self.accepts = True
+        self.cancelling = Hold()
 
     async def place_order(self, **kw: Any) -> str:
         self.placed.append(kw)
@@ -95,6 +98,7 @@ class FakeBroker:
 
     async def cancel_order(self, broker_order_id: str) -> bool:
         self.cancelled.append(broker_order_id)
+        await self.cancelling.pass_by()
         return self.accepts
 
 
@@ -220,6 +224,17 @@ class GateRig(Rig):
     async def delete(self) -> None:
         await asyncio.wait_for(self.manager.delete_bot(BOT), QUICK)
 
+    async def held_in_cancel(self, work: Awaitable[Any], stage: Stage) -> None:
+        """그 일의 열린 주문의 취소를 붙들어 봇을 그 단계에 세운다."""
+        self.broker.cancelling.close()
+        self.spawn(work)
+        await until(lambda: self.broker.cancelling.seen, WAIT)
+        assert self.sup().state.stage is stage
+
+    async def let_cancel_go(self) -> None:
+        self.broker.cancelling.open()
+        await self.drain()
+
     async def deleted(self) -> None:
         await self.delete()
         assert self.manager.get_bot(BOT) is None
@@ -249,8 +264,8 @@ class GateRig(Rig):
         )
         await asyncio.wait_for(self.bus.publish(event), QUICK)
 
-    async def ask_stop(self, bot_id: str = BOT) -> None:
-        await self.ask(bot_id, order_type="stop", stop_price=90.0)
+    async def ask_stop(self, bot_id: str = BOT, **kw: Any) -> None:
+        await self.ask(bot_id, **{"order_type": "stop", "stop_price": 90.0, **kw})
 
     async def ask_modify(self, bot_id: str = BOT) -> None:
         event = OrderModifyEvent(
@@ -304,7 +319,8 @@ class GateRig(Rig):
         return failed
 
     async def close(self) -> None:
-        for hold in (self.lookup, self.connect, self.approved):
+        broker = self.broker.cancelling
+        for hold in (self.lookup, self.connect, self.approved, broker):
             hold.open()
         try:
             if self.tasks:
@@ -402,6 +418,81 @@ async def test_each_cell_through_the_gateway(
     else:
         rig.refused()
         assert refused[1] == []
+
+
+@pytest.mark.parametrize(
+    "what", [Departure.SUBMIT, Departure.REGISTER_STOP, Departure.MODIFY]
+)
+async def test_a_running_delete_lets_nothing_out(rig: GateRig, what: Departure) -> None:
+    await rig.rested()
+    await rig.seed(ORDER)
+    await rig.held_in_cancel(rig.delete(), Stage.DELETING)
+    assert rig.manager.is_bot_deleting(BOT)
+    await ASK[what](rig)
+    assert rig.sup().state.stage is Stage.DELETING
+    assert (rig.broker.placed, rig.broker.modified) == ([], [])
+    assert rig.stops.get_orders_for_bot(BOT) == []
+    if what is Departure.MODIFY:
+        (event,) = rig.of(OrderModifyRejectedEvent)
+        assert event.reason == REFUSED
+    else:
+        rig.refused()
+    await rig.let_cancel_go()
+    assert rig.manager.get_bot(BOT) is None
+    await rig.assert_nothing_left()
+
+
+@pytest.mark.parametrize("stage", [Stage.STOPPING, Stage.RESTART_WAIT])
+async def test_a_stopping_or_waiting_bot_is_not_refused(
+    rig: GateRig, stage: Stage
+) -> None:
+    if stage is Stage.STOPPING:
+        await rig.running()
+        await rig.seed(ORDER)
+        await rig.held_in_cancel(rig.manager.stop_bot(BOT), stage)
+    else:
+        await rig.create(Failing)
+        await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
+        await until(lambda: rig.sup().state.stage is stage, WAIT)
+        await rig.seed(ORDER)
+    await rig.ask()
+    await rig.ask_stop()
+    await rig.ask_modify()
+    assert rig.sup().state.stage is stage
+    assert len(rig.broker.placed) == 1
+    assert len(rig.stops.get_orders_for_bot(BOT)) == 1
+    assert rig.broker.modified == [f"bk-{ORDER}"]
+    assert rig.of(OrderFailedEvent) == [] and rig.of(OrderModifyRejectedEvent) == []
+    await rig.let_cancel_go()
+
+
+@pytest.mark.parametrize("standing", list(Standing))
+async def test_a_stop_limit_follows_the_same_row(
+    rig: GateRig, standing: Standing
+) -> None:
+    await _stand(rig, standing)
+    await rig.ask_stop(order_type="stop_limit", price=85.0)
+    if standing is Standing.LISTED:
+        assert len(rig.stops.get_orders_for_bot(BOT)) == 1
+        return
+    await rig.assert_nothing_left()
+    assert rig.refused().order_type == "stop_limit"
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["refused", "broken"])
+@pytest.mark.parametrize(
+    "what", [Departure.SUBMIT, Departure.REGISTER_STOP, Departure.MODIFY]
+)
+async def test_a_refusal_is_a_warning_and_a_failure_is_an_error(
+    rig: GateRig, what: Departure, broken: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _stand(rig, Standing.LISTED if broken else Standing.DELETING)
+    if broken:
+        rig.gateway._bot_gate = BrokenGate()
+    caplog.clear()
+    await ASK[what](rig)
+    levels = [r.levelno for r in caplog.records if r.name == "ante.gateway.gateway"]
+    assert levels == [logging.ERROR if broken else logging.WARNING]
 
 
 @pytest.mark.parametrize("standing", list(Standing))
@@ -671,10 +762,13 @@ async def test_a_suspended_account_keeps_no_stop(rig: GateRig, running: bool) ->
     assert rig.notes(TITLE) == []
 
 
-async def test_an_unreadable_account_refuses_the_stop(rig: GateRig) -> None:
+@pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
+async def test_an_unreadable_account_refuses_the_stop(
+    rig: GateRig, order_type: str
+) -> None:
     await rig.rested()
     rig.approved.close()
-    rig.spawn(rig.ask_stop())
+    rig.spawn(rig.ask_stop(order_type=order_type, price=85.0))
     await until(lambda: rig.approved.seen, WAIT)
     rig.lookup_down = True
     rig.approved.open()
