@@ -1,4 +1,4 @@
-"""봇에서 나가는 것의 판정: 표 ``OUTBOUND`` 가 자료이고 ``admit`` 은 읽기만 한다."""
+"""봇에서 나가는 것의 표 ``OUTBOUND`` 와 게이트웨이의 관문의 표 ``DEPARTURES``."""
 
 from __future__ import annotations
 
@@ -68,6 +68,45 @@ OUTBOUND: dict[tuple[Kind, Phase], Answer] = {
     (Kind.DRAWN_MODIFY, Phase.BLOCKED): Answer.DROP,
 }
 "나가는 것의 종류와 봇의 때마다의 답. 종류와 때의 모든 짝이 한 번씩 있다."
+
+
+class Departure(Enum):
+    """게이트웨이에서 증권사로 나가거나 스탑으로 등록되는 것의 종류."""
+
+    SUBMIT = "submit"
+    REGISTER_STOP = "register_stop"
+    MODIFY = "modify"
+    CANCEL = "cancel"
+
+
+class Standing(Enum):
+    """관리자의 목록에서 본 봇의 처지. 삭제가 멈춘 봇도 삭제로 간다."""
+
+    LISTED = "listed"
+    DELETING = "deleting"
+    ABSENT = "absent"
+
+
+DEPARTURES: dict[tuple[Departure, Standing], Answer] = {
+    (Departure.SUBMIT, Standing.LISTED): Answer.SEND,
+    (Departure.SUBMIT, Standing.DELETING): Answer.DROP,
+    (Departure.SUBMIT, Standing.ABSENT): Answer.DROP,
+    (Departure.REGISTER_STOP, Standing.LISTED): Answer.SEND,
+    (Departure.REGISTER_STOP, Standing.DELETING): Answer.DROP,
+    (Departure.REGISTER_STOP, Standing.ABSENT): Answer.DROP,
+    (Departure.MODIFY, Standing.LISTED): Answer.SEND,
+    (Departure.MODIFY, Standing.DELETING): Answer.DROP,
+    (Departure.MODIFY, Standing.ABSENT): Answer.DROP,
+    (Departure.CANCEL, Standing.LISTED): Answer.SEND,
+    (Departure.CANCEL, Standing.DELETING): Answer.SEND,
+    (Departure.CANCEL, Standing.ABSENT): Answer.SEND,
+}
+"게이트웨이의 관문의 답. 종류와 처지의 모든 짝이 한 번씩 있다."
+
+
+def departs(departure: Departure, standing: Standing) -> bool:
+    """그 처지의 봇의 것이 게이트웨이에서 나가는가."""
+    return DEPARTURES[(departure, standing)] is Answer.SEND
 
 
 def phase_of(*, blocked: bool, deleting: bool, closed: bool) -> Phase:

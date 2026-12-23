@@ -108,9 +108,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 알려진 한계: CRITICAL이 잇달아 들어오면 그 밖의 알림은 그만큼 밀린다. 큐에는 길이 상한이 없어,
 텔레그램 전송이 오래 실패하고 알림이 계속 발행되면 큐가 자랄 수 있다. 실패한 전송은 중복 억제의
 기준이 되지 않으므로(§알림 중복 억제) 그동안 속도 제한 대기 중이 아니면 같은 알림도 발행마다 작업자를
-최대 5초(서식 오류를 평문으로 다시 보내면 10초)씩 쓸 수 있다. 텔레그램이 알린 대기가 길면 그동안
-작업자가 보내지 않으므로 큐가 자랄 수 있고, 종료가 시작될 때 대기가 종료 유예보다 길게 남아 있으면
-남은 알림은 종료 시 버려진다.
+최대 5초(서식 오류를 평문으로 다시 보내면 10초)씩 쓸 수 있다.
 
 ### 알림 트리거 전체 목록
 
@@ -131,6 +129,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | Treasury 잔고 동기화 실패 (기동·브로커 연결 회복 시) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 실시간 시세 끊김 (끊김의 한 구간에 한 번) | gateway (StreamIntegration) | WARNING | system |
+| 삭제 중이거나 삭제된 봇의 주문을 내지 않음 (스탑 등록 포함) | gateway (APIGateway) | WARNING | trade |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |

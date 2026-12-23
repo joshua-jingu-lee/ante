@@ -51,6 +51,26 @@ def test_answer_cells_read_the_judgement(gen: ModuleType) -> None:
     assert row.split(" | ")[1:] == ["버린다", "버린다", "버린다", "둔다 |"]
 
 
+def test_gateway_cells_read_the_departure_table(gen: ModuleType) -> None:
+    text = gen.render(outbound)
+    for departure in outbound.Departure:
+        label = gen.DEPARTURE_LABELS[departure.name]
+        row = next(x for x in text.splitlines() if x.startswith(f"| {label} |"))
+        want = [
+            gen.ANSWER_LABELS[outbound.DEPARTURES[(departure, s)].name]
+            for s in outbound.Standing
+        ]
+        assert row.strip("| ").split(" | ")[1:] == want
+
+
+def test_a_missing_departure_pair_fails_the_generation(gen: ModuleType) -> None:
+    table = dict(outbound.DEPARTURES)
+    del table[(outbound.Departure.MODIFY, outbound.Standing.ABSENT)]
+    broken = SimpleNamespace(**{**vars(outbound), "DEPARTURES": table})
+    with pytest.raises(gen.GenerationError, match="관문의 표에 빠진 짝"):
+        gen.render(broken)
+
+
 def test_a_missing_pair_or_label_fails_the_generation(gen: ModuleType) -> None:
     table = dict(outbound.OUTBOUND)
     del table[(outbound.Kind.CANCEL, outbound.Phase.OPEN)]
