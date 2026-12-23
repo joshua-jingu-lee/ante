@@ -114,15 +114,21 @@ class Mark:
         self.loop = asyncio.get_running_loop()
         self.seen = asyncio.Event()
 
+    @classmethod
+    async def on(cls, db: Database) -> Mark:
+        """그 DB의 읽기 연결에 한 번 등록한다(조회가 열려 있으면 등록할 수 없다)."""
+        made = cls()
+        await db._get_reader().create_function("mark", 0, made)
+        return made
+
     def __call__(self) -> int:
         self.loop.call_soon_threadsafe(self.seen.set)
         return 0
 
 
-async def cancelled(db: Database, how: str) -> None:
-    """읽기 하나를 읽기 스레드가 조회를 시작한 뒤에 취소한다."""
-    mark = Mark()
-    await db._get_reader().create_function("mark", 0, mark)
+async def cancelled(db: Database, how: str, mark: Mark) -> None:
+    """읽기 하나를 취소하고 읽기 스레드가 그 조회를 시작한 것까지 본다."""
+    mark.seen.clear()
     task = asyncio.create_task(getattr(db, how)("SELECT v, mark() FROM t"))
     await asyncio.sleep(0)
     task.cancel()
@@ -197,7 +203,7 @@ async def test_control_the_old_read_is_stale_after_a_cancelled_read(
     db: Database, monkeypatch: pytest.MonkeyPatch, how: str, read: str
 ) -> None:
     use_old_reads(monkeypatch)
-    await cancelled(db, how)
+    await cancelled(db, how, await Mark.on(db))
     await write(db, 1)
     assert await value(db, read) == 0
     assert await value(db, read) == 1
@@ -236,7 +242,7 @@ async def test_an_overlapped_read_sees_the_commit(
 async def test_the_read_after_a_cancelled_read_sees_the_commit(
     db: Database, how: str, read: str
 ) -> None:
-    await cancelled(db, how)
+    await cancelled(db, how, await Mark.on(db))
     await write(db, 1)
     assert await value(db, read) == 1
 
@@ -258,10 +264,11 @@ async def test_the_read_after_a_failed_read_sees_the_commit(
 async def test_a_read_only_connection_sees_the_commit_of_another_connection(
     db: Database, read_only: Database, held: str, read: str
 ) -> None:
+    mark = await Mark.on(read_only)
     async with overlapped(read_only, held):
         await write(db, 1)
         assert await value(read_only, read) == 1
-    await cancelled(read_only, held)
+    await cancelled(read_only, held, mark)
     await write(db, 2)
     assert await value(read_only, read) == 2
 
