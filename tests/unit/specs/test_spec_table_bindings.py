@@ -1514,8 +1514,20 @@ PRIORITY_ORDERS: tuple[PriorityOrder, ...] = (
     PriorityOrder(
         "OrderFailedEvent",
         "Treasury",
-        ("BotManager", "SignalChannel", "TradeRecorder", "_subscribe_order_tracker"),
+        (
+            "APIGateway",
+            "BotManager",
+            "SignalChannel",
+            "TradeRecorder",
+            "_subscribe_order_tracker",
+        ),
         _TREASURY_FIRST,
+    ),
+    PriorityOrder(
+        "OrderSubmittedEvent",
+        "_subscribe_order_tracker",
+        ("APIGateway", "BotManager", "SignalChannel"),
+        "추적 기록이 제출 중에서 빼는 일과 전략 통보보다 먼저다",
     ),
 )
 
