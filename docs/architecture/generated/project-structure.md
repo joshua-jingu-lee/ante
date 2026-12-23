@@ -336,6 +336,8 @@ tests/
 │   ├── netguard/
 │   └── strategies/
 ├── fixtures/
+│   └── upgrade/
+│       └── v0_12_0/
 ├── integration/
 └── unit/                             # 단위 테스트 (pytest + pytest-asyncio)
     ├── cli/
