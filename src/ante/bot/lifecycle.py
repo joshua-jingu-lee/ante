@@ -831,7 +831,8 @@ def _intent_delete(state: Lifecycle, intent: Intent) -> Transition:
     wanted = replace(state, desired=Desired.DELETE, reason=reason)
     if state.stage is Stage.DELETE_STALLED:
         again, effects = _begin(state, Stage.DELETING, DELETE_PLAN, ())
-        return _wait(again, intent), effects
+        same = SaveDesired(Desired.DELETE, state.reason)
+        return _saved(same, (_wait(again, intent), effects))
     if _deleting(state):
         return _wait(state, intent), ()
     if state.stage is Stage.RUNNING:

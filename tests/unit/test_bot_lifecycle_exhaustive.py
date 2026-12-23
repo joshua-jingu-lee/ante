@@ -510,6 +510,27 @@ def test_leaving_the_list_outside_the_delete_is_a_violation() -> None:
     assert not broken(alive, alive)
 
 
+@pytest.mark.parametrize("asked", ["d2", None])
+def test_a_delete_again_without_its_save_is_a_violation(asked: str | None) -> None:
+    """대조: 멈춘 삭제에 온 삭제의 의도에서 저장을 빼거나 사유를 바꾼 걸음."""
+    bot = Bot()
+    bot.intent(Desired.DELETE, "d1", IntentReason.APPROVAL)
+    while bot.state.step is not DeleteStep.SAVE:
+        bot.end_step()
+    bot.end_step(Outcome.FAILED)
+    event = Intent(Desired.DELETE, CMD, asked)
+    s2, effects = step(bot.state, event, bot.policy)
+
+    def broken(*got: Effect) -> bool:
+        found = step_violations(bot.state, event, s2, got)
+        return "10-resave" in {name for name, _ in found}
+
+    kept = [f for f in effects if not isinstance(f, SaveDesired)]
+    assert not broken(*effects)
+    assert broken(*kept)
+    assert broken(*kept, SaveDesired(Desired.DELETE, Reason.COMMAND))
+
+
 def test_a_transition_that_leaves_a_channel_open_is_a_violation() -> None:
     """대조: 닫기를 빼거나, 닫기의 다음에 효과를 넣거나, 닫고 RUNNING으로 끝난다."""
 
@@ -1226,6 +1247,7 @@ def test_case_retry_after_stalled_save_ignores_late_signals() -> None:
     assert effects == (
         ExpireStops(Reason.COMMAND),
         SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, old + 1),
+        SaveDesired(Desired.DELETE, Reason.COMMAND),
     )
     assert bot.state.stage is Stage.DELETING and bot.state.entry == old + 1
     before = bot.state

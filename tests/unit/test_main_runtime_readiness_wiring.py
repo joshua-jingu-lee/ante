@@ -1128,6 +1128,9 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
         def start(self) -> None:
             pass
 
+        def pending_submits(self, bot_id: str) -> list[str]:
+            return []
+
     import ante.broker.kis_stream as kis_stream_mod
     import ante.gateway as gateway_mod
     import ante.gateway.stop_order as stop_order_mod
@@ -1146,6 +1149,7 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     s.bot_manager = SimpleNamespace(
         _context_factory=None,
         set_stop_order_manager=lambda _manager: None,
+        set_pending_submits=lambda _reader: None,
         list_bots=lambda: [],
     )
 
@@ -1596,6 +1600,9 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
         def start(self) -> None:
             pass
 
+        def pending_submits(self, bot_id: str) -> list[str]:
+            return []
+
     import ante.gateway as gateway_mod
     import ante.gateway.stop_order as stop_order_mod
 
@@ -1607,7 +1614,9 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
     s.fill_outbox_publisher = None
     s.virtual_executor = SimpleNamespace(_gateway=None)
     s.bot_manager = SimpleNamespace(
-        _context_factory=None, set_stop_order_manager=lambda _manager: None
+        _context_factory=None,
+        set_stop_order_manager=lambda _manager: None,
+        set_pending_submits=lambda _reader: None,
     )
     # treasury 는 실제 _init_treasury_sync 가 쓰므로 reserve-price-resolver 주입
     # 블록(_init_gateway 후반)도 통과하도록 더블에 메서드를 추가한다.

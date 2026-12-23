@@ -667,6 +667,39 @@ async def test_m9_a_stalled_delete_is_retried_by_each_boot(boots: Boots) -> None
     assert await boots.bots_status() == "deleted"
 
 
+async def test_m9b_a_delete_again_saves_the_intent_a_failed_save_lost(
+    boots: Boots,
+) -> None:
+    """다시 삭제가 삭제의 의도를 다시 저장하고 다음 기동이 그 삭제를 잇는다(#3755)."""
+    server = await boots.first()
+    await server.create(managed.Idle, await boots.register("s1"))
+    await server.start()
+    await asyncio.wait_for(server.manager.stop_bot(BOT), QUICK)
+    await server.seed("ord-1")
+    server.broker_down = True
+    store, tried = server.manager._desired, []
+    save = store.save
+
+    async def first_fails(*args: Any, **kw: Any) -> None:
+        tried.append(args)
+        if len(tried) == 1:
+            raise RuntimeError("저장 실패")
+        await save(*args, **kw)
+
+    store.save = first_fails  # type: ignore[method-assign]
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(server.manager.delete_bot(BOT), QUICK)
+    assert await boots.row() == ("stop", "command", 1)
+    with pytest.raises(BotStateConflict):
+        await asyncio.wait_for(server.manager.delete_bot(BOT), QUICK)
+    assert await boots.row() == ("delete", "command", 1)
+
+    after = await boots.restart()
+    await until(lambda: after.manager.get_bot(BOT) is None)
+    assert after.cancel_seen == ["ord-1"]
+    assert await boots.bots_status() == "deleted"
+
+
 async def test_m12_a_row_saved_before_this_stage_comes_back_created(
     boots: Boots,
 ) -> None:

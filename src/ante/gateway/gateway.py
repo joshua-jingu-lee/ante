@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ante.gateway.cache import ResponseCache
@@ -55,10 +57,20 @@ def _api_error(reason: str, error_code: str) -> APIError:
     return APIError(reason, error_code=error_code)
 
 
+def _refused(error: Exception) -> bool:
+    """봇의 관문의 거부이면 참이다."""
+    return getattr(error, "error_code", "") == _BOT_DELETED_REASON
+
+
+def _drop_refused(ledger: ExitStack[bool | None], error: Exception) -> None:
+    """봇의 관문이 거부한 주문은 제출 중이 아니므로 장부에서 바로 뺀다."""
+    if _refused(error):
+        ledger.close()
+
+
 def _log_failure(what: str, order_id: str, error: Exception) -> None:
     """실패를 오류 로그로 남긴다 — 봇의 관문의 거부는 정상이라 경고다."""
-    refused = getattr(error, "error_code", "") == _BOT_DELETED_REASON
-    level = logging.WARNING if refused else logging.ERROR
+    level = logging.WARNING if _refused(error) else logging.ERROR
     logger.log(level, "%s: %s — %s", what, order_id, error)
 
 
@@ -126,6 +138,7 @@ class APIGateway:
         self._order_tracker = order_tracker
         self._runtime_readiness = runtime_readiness
         self._bot_gate = bot_gate
+        self._submits: dict[object, tuple[str, str]] = {}
 
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
         """AccountService에서 브로커 인스턴스를 획득한다."""
@@ -147,6 +160,23 @@ class APIGateway:
         """그 봇의 것을 내지 않아야 하면 예외를 올린다 — 뒤에 기다림 없이 바로 낸다."""
         if self._bot_gate is not None and self._bot_gate.refuses(bot_id, departure):
             raise _api_error(_BOT_DELETED_REASON, _BOT_DELETED_REASON)
+
+    @contextmanager
+    def _submitting(self, bot_id: str, order_id: str = "") -> Iterator[None]:
+        """제출 하나를 장부에 적고 나갈 때 지운다 — 곧바로 ``_place`` 를 부른다."""
+        entry = object()
+        self._submits[entry] = (bot_id, order_id)
+        try:
+            yield
+        finally:
+            del self._submits[entry]
+
+    def pending_submits(self, bot_id: str) -> list[str]:
+        """증권사에 제출을 시작해 추적 기록이 끝나지 않은 그 봇의 주문 ID.
+
+        호출마다 하나이고, 주문 ID가 없는 직접 제출은 빈 글이다.
+        """
+        return [order for bot, order in self._submits.values() if bot == bot_id]
 
     async def _account_status_block(
         self, account_id: str, *, side: str
@@ -379,15 +409,16 @@ class APIGateway:
         ``account_id`` required (``require_account_id``).
         """
         broker = await self._prepare_submit(side, account_id=account_id)
-        broker_order_id = await self._place(
-            broker,
-            bot_id=bot_id,
-            symbol=symbol,
-            side=side,
-            quantity=quantity,
-            order_type=order_type,
-            price=price,
-        )
+        with self._submitting(bot_id):
+            broker_order_id = await self._place(
+                broker,
+                bot_id=bot_id,
+                symbol=symbol,
+                side=side,
+                quantity=quantity,
+                order_type=order_type,
+                price=price,
+            )
         _log_submitted(bot_id, side, symbol, quantity, broker_order_id, account_id)
         return broker_order_id
 
@@ -581,52 +612,59 @@ class APIGateway:
         if await self._skips_broker_submit(event):
             return
 
-        try:
-            broker = await self._prepare_submit(event.side, account_id=event.account_id)
+        with ExitStack() as ledger:
             try:
-                broker_order_id = await self._place(
-                    broker,
+                broker = await self._prepare_submit(
+                    event.side, account_id=event.account_id
+                )
+                ledger.enter_context(self._submitting(event.bot_id, event.order_id))
+                try:
+                    broker_order_id = await self._place(
+                        broker,
+                        bot_id=event.bot_id,
+                        symbol=event.symbol,
+                        side=event.side,
+                        quantity=event.quantity,
+                        order_type=event.order_type,
+                        price=event.price,
+                    )
+                except asyncio.CancelledError as cancelled:
+                    logger.error(
+                        "주문 제출 도중 취소 — 접수 여부 미상: %s", event.order_id
+                    )
+                    try:
+                        await _publish_failed(
+                            ORDER_OUTCOME_UNKNOWN, _SUBMIT_CANCELLED_REASON
+                        )
+                    finally:
+                        raise cancelled
+                _log_submitted(
+                    event.bot_id,
+                    event.side,
+                    event.symbol,
+                    event.quantity,
+                    broker_order_id,
+                    event.account_id,
+                )
+                submitted = OrderSubmittedEvent(
+                    account_id=event.account_id,
+                    order_id=event.order_id,
                     bot_id=event.bot_id,
+                    strategy_id=event.strategy_id,
+                    broker_order_id=broker_order_id,
                     symbol=event.symbol,
                     side=event.side,
                     quantity=event.quantity,
                     order_type=event.order_type,
                     price=event.price,
+                    exchange=event.exchange,
                 )
-            except asyncio.CancelledError as cancelled:
-                logger.error("주문 제출 도중 취소 — 접수 여부 미상: %s", event.order_id)
-                try:
-                    await _publish_failed(
-                        ORDER_OUTCOME_UNKNOWN, _SUBMIT_CANCELLED_REASON
-                    )
-                finally:
-                    raise cancelled
-            _log_submitted(
-                event.bot_id,
-                event.side,
-                event.symbol,
-                event.quantity,
-                broker_order_id,
-                event.account_id,
-            )
-            submitted = OrderSubmittedEvent(
-                account_id=event.account_id,
-                order_id=event.order_id,
-                bot_id=event.bot_id,
-                strategy_id=event.strategy_id,
-                broker_order_id=broker_order_id,
-                symbol=event.symbol,
-                side=event.side,
-                quantity=event.quantity,
-                order_type=event.order_type,
-                price=event.price,
-                exchange=event.exchange,
-            )
-            await self._publish_submitted(submitted)
-        except Exception as e:
-            _log_failure("주문 제출 실패", event.order_id, e)
-            error_code = e.error_code if isinstance(e, APIError) else ""
-            await _publish_failed(error_code, str(e))
+                await self._publish_submitted(submitted)
+            except Exception as e:
+                _drop_refused(ledger, e)
+                _log_failure("주문 제출 실패", event.order_id, e)
+                error_code = e.error_code if isinstance(e, APIError) else ""
+                await _publish_failed(error_code, str(e))
 
     async def _publish_submitted(self, submitted: OrderSubmittedEvent) -> None:
         """제출 이벤트를 발행한다 — 그 도중 취소되면 추적 기록을 마치고 재전파."""

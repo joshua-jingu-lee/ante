@@ -89,7 +89,7 @@ from ante.strategy.exceptions import StrategyError, StrategyNotAdoptedError
 from ante.strategy.registry import StrategyRegistry, StrategyStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from ante.account.service import AccountService
     from ante.bot.context_factory import StrategyContextFactory
@@ -318,6 +318,7 @@ class BotManager:
         self._creating_bot_ids: set[str] = set()
         self._order_tracker = order_tracker
         self._stop_order_manager: StopOrderManager | None = None
+        self._pending_submits: Callable[[str], Sequence[str]] | None = None
         self._shutting_down = False
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
@@ -335,6 +336,14 @@ class BotManager:
     def set_stop_order_manager(self, manager: StopOrderManager) -> None:
         """봇 정지 때 스탑 주문을 만료시킬 ``StopOrderManager`` 를 주입한다."""
         self._stop_order_manager = manager
+
+    def set_pending_submits(self, reader: Callable[[str], Sequence[str]]) -> None:
+        """그 봇의 제출 중인 주문을 읽는 게이트웨이의 함수를 주입한다."""
+        self._pending_submits = reader
+
+    def _read_pending_submits(self, bot_id: str) -> Sequence[str]:
+        """그 봇의 제출 중인 주문 ID(게이트웨이가 이어지지 않았으면 없음)."""
+        return () if self._pending_submits is None else self._pending_submits(bot_id)
 
     def _get_signal_lock(self, bot_id: str) -> asyncio.Lock:
         """``on_step`` ↔ ``on_external_signal`` 직렬화용 per-bot lock(lazy)."""
@@ -1405,6 +1414,7 @@ class BotManager:
             leave_orders=self._leave_supervised,
             stop_lines=_stop_lines,
             desired=self._desired,
+            pending_submits=lambda: self._read_pending_submits(bot.bot_id),
         )
 
     def _forget(self, bot: Bot) -> None:

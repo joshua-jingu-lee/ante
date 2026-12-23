@@ -783,6 +783,8 @@ async def _init_gateway(s: Services) -> None:
         runtime_readiness=s.runtime_readiness,
         bot_gate=s.bot_manager,
     )
+    if s.bot_manager is not None:
+        s.bot_manager.set_pending_submits(s.api_gateway.pending_submits)
     s.api_gateway.start()
     logger.info("APIGateway 시작 완료")
 
