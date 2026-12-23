@@ -35,10 +35,22 @@
 > - **미실현 손실률** = `(현재 평가액 - 매입 금액) / 봇 할당 예산 × 100` (음수면 손실)
 >   - 매수 평가에서 현재 평가액 − 매입 금액은 봇의 모든 보유 종목의 `보유 수량 × (시세 − 평단)` 합이다. 시세는 Treasury의 잔고 동기화가 받은 종목별 현재가이고(받은 뒤 `2 × 동기화 주기`까지 쓴다), 시장가 매수의 주문 종목만 엔진이 방금 조회한 시세다. 지정가의 주문가는 쓰지 않는다.
 >   - 시세가 없는 보유 종목 가운데 마지막으로 성공한 동기화 뒤에 포지션이 바뀐 종목은 평단으로 친다(그 종목의 미실현 0). 그 밖에 시세가 없거나 낡은 보유 종목이 있으면 매수를 거부한다. 판정은 [07](07-rule-engine-core.md) 「보유 종목 시세 (#3102)」가 SSOT다.
-> - **최근 체결 주문 수** = 직전 60분(`now - 60분` 이후, 경계 포함)에 체결 행(거래 기록의 `status='filled'` 행, 부분 체결 포함)이 하나라도 있는 주문의 수. 주문 식별자가 빈 옛 행은 한 행을 한 건으로 세고, 창의 경계에 걸쳐 체결의 일부만 창 안에 있는 주문도 한 건이다. 범위는 전략별 룰이면 그 계좌의 그 전략, 계좌 룰이면 계좌 전체이고, 매수·매도 체결을 모두 센다. `TradeFrequencyRule`은 이 수가 `max_trades_per_hour` 이상이거나 평가 입력에 이 수가 없으면 매수를 거부한다. 주문 정정의 평가에서는 엔진이 이 룰을 빼고 평가한다.
-> - **매수 정정과 `UnrealizedLossLimitRule`** = 매수 주문의 정정은 엔진이 이 룰을 빼고 평가한다(#3117). v1 게이트웨이가 매수 정정을 수량 불변·원주문 가격 이하로만 받으므로 원주문의 금액을 넘지 않고, 그 주문은 접수 때의 룰 평가를 지났다. 게이트웨이는 정정가를 주문 추적 기록의 원주문 가격과 비교하고 그 값은 정정 뒤에도 바뀌지 않으므로, 가격을 낮춘 주문을 원주문 가격까지 다시 올리는 정정도 이 룰 없이 통과한다(원주문이 접수 때 승인받은 금액 안이다). 손실이 한도를 넘은 봇도 미체결 매수의 가격은 낮출 수 있다. 원주문의 금액을 넘는 정정이 열리면(#2393) 이 제외를 다시 본다. 판정은 [07](07-rule-engine-core.md)이 SSOT다.
+> - **최근 체결 주문 수** = 직전 60분(`now - 60분` 이후, 경계 포함)에 체결 행(거래 기록의 `status='filled'` 행, 부분 체결 포함)이 하나라도 있는 주문의 수. 주문 식별자가 빈 옛 행은 한 행을 한 건으로 세고, 창의 경계에 걸쳐 체결의 일부만 창 안에 있는 주문도 한 건이다. 범위는 전략별 룰이면 그 계좌의 그 전략, 계좌 룰이면 계좌 전체이고, 매수·매도 체결을 모두 센다. `TradeFrequencyRule`은 이 수가 `max_trades_per_hour` 이상이거나 평가 입력에 이 수가 없으면 매수를 거부한다.
+> - **매수 정정과 `UnrealizedLossLimitRule`** = 매수 주문의 정정은 엔진이 이 룰을 빼고 평가한다(#3117). 손실이 한도를 넘은 봇도 미체결 매수의 가격은 낮출 수 있다. 판정은 [07](07-rule-engine-core.md)이 SSOT다.
+
+**한도 0**: 가장 엄한 한도다. 매도와, 엔진이 방향을 채운 매도 정정은 막지 않는다. 음수와 1을 넘는 비율은 설정이 거부한다. 총 자산·전일 총 자산·할당 예산이 0 이하라 판정을 건너뛰는 룰은 한도가 0이어도 건너뛴다(예: 가상 계좌의 총 노출, #3090). `PositionSizeRule`의 0은 건너뛰지 않는다.
+
+| 한도 | 0의 판정 |
+|---|---|
+| `max_daily_loss_percent` | 당일 실현 손실이 있으면 매수 거부 |
+| `max_exposure_percent`, `max_exposure_amount` | 총 노출이 0을 넘게 되는 매수 거부 |
+| `max_position_percent`, `max_position_amount` | 판정한 포지션 사이즈가 0을 넘는 매수와 매수 정정 거부(하나만 0이어도) |
+| `max_unrealized_loss_percent` | 미실현 손실이 있으면 매수 거부 |
+| `max_trades_per_hour` | 매수 거부 |
+
+적지 않은 금액 한도는 없는 한도이고, 적지 않은 나머지는 기본값으로 돈다. 룰을 쓰지 않으려면 `enabled: false`로 끈다.
 
 > **설계 의도 (UnrealizedLossLimitRule)**: 미실현 손익 기반 리스크 모니터링은 Treasury가 아닌 Rule Engine에서 담당한다.
 > 이를 통해 공격적 전략에는 넓은 손실 허용(-20%), 보수적 전략에는 좁은 허용(-5%)을 전략별로 설정할 수 있어 AI 전략의 자유도를 극대화한다.
 
-> **조치의 범위**: 내장 룰은 위반한 주문을 거부한다. 알림(`NOTIFY`)은 `DailyLossLimitRule`·`TotalExposureLimitRule`·`PositionSizeRule`·`UnrealizedLossLimitRule`이 내고, `TradingHoursRule`·`TradeFrequencyRule`은 로그만 남긴다. 내장 룰 가운데 `STOP_BOT`·`HALT_ACCOUNT`를 내는 것은 없다 — 한도를 넘어도 봇·계좌를 자동으로 정지하지 않는다(엔진은 두 조치를 실행할 수 있다 — [04](04-rule-interface.md)·[07](07-rule-engine-core.md)). 정지는 사용자가 수동으로 한다(예: `ante bot stop`, `ante account suspend`, 전 계좌는 `ante system halt`). 봇·계좌의 정지는 그 봇·계좌의 활성 스탑 주문을 만료시키고 미체결 주문에 취소를 요청한다(계좌 정지의 취소는 백그라운드로 한다 — [bot/03](../bot/03-design-decisions.md) 「정지 때의 미체결 주문」).
+> **조치의 범위**: 내장 룰은 위반한 주문을 거부한다. 알림(`NOTIFY`)은 `DailyLossLimitRule`·`TotalExposureLimitRule`·`PositionSizeRule`·`UnrealizedLossLimitRule`이 내고, `TradingHoursRule`·`TradeFrequencyRule`은 로그만 남긴다. 내장 룰 가운데 `STOP_BOT`·`HALT_ACCOUNT`를 내는 것은 없다 — 한도를 넘어도 봇·계좌를 자동으로 정지하지 않는다(엔진은 두 조치를 실행할 수 있다 — [04](04-rule-interface.md)·[07](07-rule-engine-core.md)). 정지는 사용자가 수동으로 한다(예: `ante bot stop`, `ante account suspend`, 전 계좌는 `ante system halt`).
