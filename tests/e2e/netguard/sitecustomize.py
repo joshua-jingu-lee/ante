@@ -75,6 +75,14 @@ socket.getaddrinfo = _guarded_getaddrinfo
 socket.create_connection = _guarded_create_connection
 _append(_marker_path, str(os.getpid()))
 
+# 변형 — 머지하지 않는다. 임시 루트의 표식 파일이 적은 변형을 데몬에만 켠다.
+_mutation_path = os.path.join(os.path.dirname(_marker_path or ""), "judge-mutation")
+if _marker_path and "ante.main" in sys.orig_argv and os.path.exists(_mutation_path):
+    import judge_mutation
+
+    with open(_mutation_path, encoding="utf-8") as _fh:
+        judge_mutation.apply(_fh.read())
+
 if os.environ.get(MOCK_LIVE_ENV) == "1":
     import mock_live  # noqa: F401
 

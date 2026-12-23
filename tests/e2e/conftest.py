@@ -15,6 +15,34 @@ _JUDGED = "e2e 공통 판정"
 _PHASES = pytest.StashKey[dict[str, str]]()
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """변형 — 머지하지 않는다. CI의 ``-x``가 첫 실패 뒤를 가리지 않게 끝까지 돈다."""
+    config.option.maxfail = 0
+
+
+EXPECT_LOG_REMOVED = "expect-log-removed"
+MUTATED = {
+    "test_boot_and_stop": "log-error",
+    "test_budget_shortfall_rejects_order": "lost-task",
+    "test_start_stop_start_while_stopping": EXPECT_LOG_REMOVED,
+    "test_mock_account_market_fill": "R1",
+    "test_assign_and_update_switch_running_code": "R2",
+    "test_halt_stops_bot_and_clear_halt_leaves_it_stopped": "R3",
+    "test_stop_without_gate_does_not_overlap": "R4",
+    "test_a_running_bot_comes_back_stopped_and_starts_only_when_asked": "R5",
+    "test_mock_live_fill_modes": "R6",
+    "test_virtual_bot_sees_its_holding_after_restart": "R7",
+}
+
+
+def _mutate(env: harness.DaemonHarness, node: pytest.Item) -> None:
+    name = MUTATED.get(node.name)
+    if name == EXPECT_LOG_REMOVED:
+        env.expect_log = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    elif name is not None:
+        (env.root / "judge-mutation").write_text(name, encoding="utf-8")
+
+
 @pytest.fixture
 def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
     """임시 루트 하나. 정리는 테스트의 성패와 상관없이 돈다.
@@ -24,6 +52,7 @@ def daemon(request: pytest.FixtureRequest) -> Iterator[harness.DaemonHarness]:
     """
     started = time.monotonic()
     env = harness.DaemonHarness.create()
+    _mutate(env, request.node)
     cleanup_failed = False
     try:
         yield env
