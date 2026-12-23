@@ -23,12 +23,12 @@ from ante.core import Database
 HOWS = ("fetch_one", "fetch_all")
 WAIT = 5.0
 LIMIT = 20.0
-"겹친 채로 도는 본문의 상한. 넘으면 그 읽기를 놓고 실패한다."
+"겹친 본문의 상한(초). 넘으면 정리하고 실패한다."
 LONG = (
     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 9)"
     " SELECT x, (SELECT COUNT(*) FROM sqlite_master) FROM c"
 )
-"붙드는 읽기의 조회: 여러 행이고 DB의 파일을 읽는다."
+"겹치는 읽기의 조회."
 
 
 # ── 틀 ──
@@ -64,7 +64,7 @@ def use_old_reads(patch: pytest.MonkeyPatch, *hows: str) -> None:
 
 
 class Held:
-    """읽기의 코루틴을 읽기 스레드의 답 ``answers`` 개 뒤에 세운다."""
+    """겹치는 읽기 하나."""
 
     def __init__(self, coro: Coroutine[Any, Any, Any], answers: int = 1) -> None:
         self.coro = coro
@@ -98,7 +98,7 @@ class Held:
 async def overlapped(
     db: Database, how: str = "fetch_all", answers: int = 1, sql: str = LONG
 ) -> AsyncIterator[None]:
-    """본문이 도는 동안 공유 읽기 연결에 다른 읽기 하나가 끝나지 않은 채 있다."""
+    """본문을 다른 읽기 하나와 겹쳐 돌린다."""
     held = Held(getattr(db, how)(sql), answers)
     task = asyncio.create_task(held.run())
     try:
@@ -111,7 +111,7 @@ async def overlapped(
 
 
 class Mark:
-    """읽기 스레드가 조회의 안에 들어온 것을 알리는 SQL 함수 ``mark()``."""
+    """조회의 진행을 알리는 SQL 함수 ``mark()``."""
 
     def __init__(self) -> None:
         self.loop = asyncio.get_running_loop()
@@ -119,7 +119,7 @@ class Mark:
 
     @classmethod
     async def on(cls, db: Database) -> Mark:
-        """그 DB의 읽기 연결에 한 번 등록한다(조회가 열려 있으면 등록할 수 없다)."""
+        """그 DB에 등록한다. 테스트마다 처음에 한 번만 한다."""
         made = cls()
         await db._get_reader().create_function("mark", 0, made)
         return made
@@ -130,7 +130,7 @@ class Mark:
 
 
 async def cancelled(db: Database, how: str, mark: Mark) -> None:
-    """읽기 하나를 취소하고 읽기 스레드가 그 조회를 시작한 것까지 본다."""
+    """읽기 하나를 취소하고 취소된 것을 확인한다."""
     mark.seen.clear()
     task = asyncio.create_task(getattr(db, how)("SELECT v, mark() FROM t"))
     await asyncio.sleep(0)
