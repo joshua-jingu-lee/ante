@@ -114,7 +114,7 @@ class TestWithTheVariable:
         assert Path(env.cli_argv()[0]).is_absolute()
         assert Path(env.cli_argv()[0]).samefile(installed / "bin" / "ante")
 
-    @pytest.mark.parametrize("value", ["", "missing"])
+    @pytest.mark.parametrize("value", ["", "missing", "without-ante"])
     def test_an_empty_value_or_a_missing_entry_point_stops(
         self,
         env: DaemonHarness,
@@ -124,6 +124,7 @@ class TestWithTheVariable:
     ) -> None:
         """현재 디렉터리에 ``ante``가 있어도 빈 값은 그것으로 풀리지 않는다."""
         monkeypatch.chdir(installed / "bin")
+        Path("without-ante").mkdir()
         monkeypatch.setenv(harness.INSTALLED_BIN_ENV, value)
         with pytest.raises(HarnessError, match=harness.INSTALLED_BIN_ENV):
             env.cli_argv("bot", "list")
@@ -216,6 +217,65 @@ class TestOriginCheck:
         write(2, origin)
         with pytest.raises(HarnessError, match="설치된 환경의 밖"):
             env.start()
+        assert spawned == []
+
+    def test_a_neighbour_with_the_same_prefix_is_outside(
+        self,
+        env: DaemonHarness,
+        spawned: list[list[str]],
+        write: Write,
+        installed: Path,
+    ) -> None:
+        write(1, Path(f"{installed}2") / "lib" / "ante" / "__init__.py")
+        with pytest.raises(HarnessError, match="설치된 환경의 밖"):
+            env.start()
+        assert spawned == []
+
+    def test_a_link_to_the_repository_is_outside(
+        self,
+        env: DaemonHarness,
+        spawned: list[list[str]],
+        write: Write,
+        installed: Path,
+    ) -> None:
+        link = installed / "ante"
+        link.symlink_to(harness.REPO_ROOT / "src" / "ante", target_is_directory=True)
+        write(1, link / "__init__.py")
+        with pytest.raises(HarnessError, match="설치된 환경의 밖"):
+            env.start()
+        assert spawned == []
+
+    def test_an_environment_behind_a_link_passes(
+        self,
+        env: DaemonHarness,
+        spawned: list[list[str]],
+        write: Write,
+        inside: Path,
+        installed: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        link = installed.parent / "link"
+        link.symlink_to(installed, target_is_directory=True)
+        monkeypatch.setenv(harness.INSTALLED_BIN_ENV, str(link / "bin"))
+        write(DAEMON_PID, inside)
+        env.start()
+        assert len(spawned) == 1
+
+    @pytest.mark.parametrize("line", ['{"pid": 2, "ori', '{"pid": 2}', "[]"])
+    def test_a_broken_line_stops_and_is_shown(
+        self,
+        env: DaemonHarness,
+        spawned: list[list[str]],
+        write: Write,
+        inside: Path,
+        line: str,
+    ) -> None:
+        write(1, inside)
+        with open(env.origin_log_path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        with pytest.raises(HarnessError, match="2번째 줄이 깨졌다") as caught:
+            env.start()
+        assert repr(line) in str(caught.value)
         assert spawned == []
 
     def test_no_line_of_the_daemon_fails(
