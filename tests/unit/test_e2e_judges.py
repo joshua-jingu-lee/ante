@@ -127,9 +127,9 @@ class TestLogViolations:
             [],
             [_line("INFO", "[ERROR] ante.b: 문구 안의 수준")],
             [_line("WARNING", "x"), "이어지는 줄 [ERROR]"],
-            [_line("INFO", f"앞말 {AT} [ERROR] ante.b: 줄의 처음이 아니다")],
+            [_line("INFO", "x"), f"앞말 {AT} [ERROR] ante.b: 줄의 처음이 아니다"],
         ],
-        ids=["clean", "level-in-message", "continuation", "head-in-message"],
+        ids=["clean", "level-in-message", "continuation", "head-inside-a-line"],
     )
     def test_not_a_violation(self, lines: list[str]) -> None:
         assert _judged(*lines) == []
