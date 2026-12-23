@@ -332,12 +332,7 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 
 ### 권한
 
-| 칸 | 전 | 뒤 |
-|----|----|----|
-| `approval review` | `approval:read` | `approval:write` |
-| `broker reconcile --fix` | `broker:read` | `broker:read`에 더해 새 권한 `broker:admin` |
-
-권한이 모자란 에이전트는 `permission_denied`로 거부됩니다. 저장된 권한은 바뀌지 않으므로 `ante member update-scopes`로 더하세요. 이 명령은 목록을 통째로 바꾸므로 기존 권한까지 모두 적습니다. v0.12.0은 `broker:admin`을 모르므로 올린 뒤에 더합니다.
+`approval review`가 요구하는 권한이 `approval:read`에서 `approval:write`로 바뀌고, `broker reconcile --fix`는 `broker:read`에 더해 새 권한 `broker:admin`을 요구합니다. 권한이 모자란 에이전트는 `permission_denied`로 거부됩니다. 저장된 권한은 바뀌지 않으므로 `ante member update-scopes`로 더하세요. 이 명령은 목록을 통째로 바꾸므로 기존 권한까지 모두 적습니다. v0.12.0은 `broker:admin`을 모르므로 올린 뒤에 더합니다.
 
 ### 없어진 것
 
@@ -384,20 +379,17 @@ ante config set system.log_level DEBUG --format json | jq -r '.data.value'
 
 | 칸 | 전 | 뒤 |
 |----|----|----|
-| `system halt`가 일부 계좌를 정지하지 못할 때 | `EXECUTION_ERROR`. 첫 실패에서 멈춰 나머지 계좌가 정지되지 않음 | `ACCOUNT_SUSPEND_ALL_FAILED`. 실패한 계좌를 지나 나머지를 정지한다(종료 코드는 둘 다 1) |
-| `system clear-halt`가 일부 계좌를 재개하지 못할 때 | `EXECUTION_ERROR`, 첫 실패에서 멈춤 | `ACCOUNT_ACTIVATE_ALL_FAILED`, 첫 실패에서 멈춤(종료 코드는 둘 다 1) |
+| `system halt`·`system clear-halt`가 일부 계좌에서 실패할 때 | `EXECUTION_ERROR`. 둘 다 첫 실패에서 멈춘다 — `halt`는 나머지 계좌가 정지되지 않았다 | `halt`는 `ACCOUNT_SUSPEND_ALL_FAILED`이고 실패한 계좌를 지나 나머지를 정지한다. `clear-halt`는 `ACCOUNT_ACTIVATE_ALL_FAILED`이고 첫 실패에서 멈춘다(종료 코드는 전후 모두 1) |
 | 서버가 살아 있는데 연결이 안 될 때 | `IPC_SERVER_NOT_RUNNING` | 시간 초과는 `IPC_TIMEOUT`, 권한 거부 등은 `EXECUTION_ERROR` |
 | 떠 있는 서버가 오류나 시간 초과를 답한 `broker status`·`balance`·`positions`·`reconcile` | 증권사에 직접 연결해 성공(종료 코드 0) | 그 오류(종료 코드 1). 직접 연결은 서버가 멈췄을 때만 한다 |
 | 이미 폐기된 멤버의 폐기, 비활성 멤버의 권한 변경과 토큰 회전 | `EXECUTION_ERROR` | `MEMBER_STATE_CONFLICT` |
-| 서버 실행 중 없는 전략의 `bot create` | `EXECUTION_ERROR` | `STRATEGY_NOT_FOUND` |
-| 서버 실행 중 허용되지 않은 `strategy set-status` | `EXECUTION_ERROR` | `STRATEGY_INVALID_STATUS_TRANSITION` |
+| 서버 실행 중 없는 전략의 `bot create`, 허용되지 않은 `strategy set-status` | `EXECUTION_ERROR` | 차례로 `STRATEGY_NOT_FOUND`, `STRATEGY_INVALID_STATUS_TRANSITION` |
 | 증권사의 토큰 발급 응답을 해석하지 못할 때 | `EXECUTION_ERROR` | `BROKER_AUTH_FAILED` |
 | 같은 ID의 계좌 생성이 겹칠 때 | `EXECUTION_ERROR`일 수 있음 | `ACCOUNT_ALREADY_EXISTS` |
 | IPC의 `bot.create`·`bot.update`에 준 범위 밖의 실행 간격과 런타임 값 | `EXECUTION_ERROR` | `VALIDATION_ERROR` |
 | `member`의 비밀 파일 옵션이 디렉터리이거나 읽을 수 없는 파일일 때 | `CLI_USAGE_ERROR`(종료 코드 text 2, JSON 1) | `MEMBER_PASSWORD_FILE_NOT_FOUND`(종료 코드 1) |
 | `--` 뒤에 적은 `--format json`의 사용 오류 | JSON, 종료 코드 1 | 읽지 않는다. text, 종료 코드 2(앞에도 `--format json`이 있으면 그대로) |
-| `instrument sync`의 실패, `update`의 디스크 부족 | JSON 모드에서도 봉투가 없음 | `INSTRUMENT_SYNC_FAILED`, `UPDATE_INSUFFICIENT_DISK_SPACE` |
-| `config set`의 예상 밖 오류 | 코드 없음, 종료 코드 0 | 코드가 있고 종료 코드 1 |
+| `instrument sync`의 실패, `update`의 디스크 부족, `config set`의 예상 밖 오류 | 코드가 없음. `config set`은 종료 코드 0 | 차례로 `INSTRUMENT_SYNC_FAILED`, `UPDATE_INSUFFICIENT_DISK_SPACE`, 그 오류의 코드. 종료 코드는 모두 1 |
 | 처리되지 않은 예외 | traceback(종료 코드 1) | `EXECUTION_ERROR` 한 줄(종료 코드 1) |
 
 ### text 출력
