@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
@@ -110,7 +110,8 @@ class BotPorts:
     바로 앞에서 ``skipped`` 로 멈춘다. ``forget`` 은 삭제를
     저장한 뒤 관리자의 목록에서 봇을 뺀다. ``leave_orders`` 는 (계좌, 만료한 스탑
     주문)을 계좌의 정리에 넘긴다. ``stop_lines`` 는 정지 알림에 붙일 정리의 줄을 낸다.
-    ``desired`` 는 바라는 상태의 저장소다.
+    ``desired`` 는 바라는 상태의 저장소다. ``pending_submits`` 는 부를 때마다 지금 제출
+    중인 그 봇의 주문 ID를 낸다.
     """
 
     eventbus: EventBus
@@ -130,6 +131,7 @@ class BotPorts:
     leave_orders: Callable[[str, list[StopOrder]], None] | None = None
     stop_lines: Callable[[Tally, tuple[StopOrder, ...]], list[str]] | None = None
     desired: DesiredStore | None = None
+    pending_submits: Callable[[], Sequence[str]] | None = None
 
 
 class BotEffects:
@@ -528,7 +530,7 @@ class BotEffects:
         await treasury.reclaim_bot_reservations(self._bot.bot_id)
 
     async def _refund(self) -> None:
-        """열린 주문이 없음을 본 뒤 예산을 환수한다(계좌에 없으면 모든 Treasury)."""
+        """제출 중이거나 열린 주문이 없으면 예산을 환수한다(없으면 모든 Treasury)."""
         await self._refuse_open_orders()
         manager = self._ports.treasury
         if manager is None:
@@ -550,8 +552,14 @@ class BotEffects:
             logger.info("봇 삭제 시 예산 환수: %s -- %s", bot_id, f"{released:,.0f}")
 
     async def _refuse_open_orders(self) -> None:
-        """추적기에 그 봇의 열린 주문이 남았으면 예외를 낸다(조회의 예외도 올린다)."""
+        """제출 중인 주문, 추적기의 열린 주문의 차례로 읽어 남았으면 예외를 낸다."""
         tracker, bot_id = self._ports.tracker, self._bot.bot_id
+        reader = self._ports.pending_submits
+        if reader is not None and (pending := reader()):
+            ids = ", ".join(order_id or "주문 ID 없음" for order_id in pending)
+            raise RuntimeError(
+                f"제출 중인 주문이 있어 예산을 환수하지 않는다: {bot_id} — {ids}"
+            )
         if tracker is None:
             return
         records = await tracker.get_open_orders(self._bot.config.account_id)

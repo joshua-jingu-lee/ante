@@ -45,6 +45,7 @@ import ante.trade as trade_mod
 from ante.account import Account, AccountService, TradingMode
 from ante.account.readiness import ReadinessFlag
 from ante.bot import BotConfig
+from ante.bot.exceptions import BotStateConflict
 from ante.config import Config
 from ante.core import clock
 from ante.db.migrations import run_migrations
@@ -531,6 +532,56 @@ async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
     assert len(cap.of(OrderFailedEvent)) == 2
     assert len(cap.of(OrderSubmittedEvent)) == 1
     assert len(s.stop_order_manager.active_orders) == 1
+
+
+async def test_assembled_delete_stalls_while_an_order_is_being_submitted(
+    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """조립된 서버에서 제출 중인 주문이 있는 봇의 삭제는 예산을 두고 멈춘다(장부의
+    배선)."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    await _fund(s, "live-a", "bot-1")
+    gate, sent = asyncio.Event(), asyncio.Event()
+
+    async def slow(*_args: Any, **_kwargs: Any) -> str:
+        sent.set()
+        await gate.wait()
+        return "BRK-1"
+
+    monkeypatch.setattr(_FakeBroker, "place_order", slow)
+    asked = asyncio.ensure_future(s.eventbus.publish(_request("live-a")))
+    try:
+        await asyncio.wait_for(sent.wait(), 10)
+        with pytest.raises(BotStateConflict):
+            await asyncio.wait_for(s.bot_manager.delete_bot("bot-1"), 10)
+        budget = s.treasury_manager.get("live-a").get_budget("bot-1")
+        assert budget is not None and budget.allocated == 1_000_000.0
+        assert s.bot_manager.get_bot("bot-1") is not None
+    finally:
+        gate.set()
+        await asyncio.wait_for(asked, 10)
+
+
+async def test_assembled_bus_ends_a_submit_between_the_records_and_the_bots(
+    assemble: AssembleFn,
+) -> None:
+    """조립된 버스는 제출의 끝을 자금과 기록과 추적기, 게이트웨이의 장부, 봇의 차례로
+    알린다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+
+    def order(kind: Any) -> list[str]:
+        names = [h.__qualname__ for _, h in s.eventbus.get_handlers(kind)]
+        return [name.rsplit("<locals>.", 1)[-1] for name in names]
+
+    ledger, bot = "APIGateway._on_submit_told", "Bot.on_order_update"
+    assert order(OrderSubmittedEvent) == ["_on_submitted", ledger, bot]
+    failed = order(OrderFailedEvent)
+    assert failed[-4:] == ["TradeRecorder._on_failed", "_on_terminal", ledger, bot]
+    assert set(failed[:-4]) == {"Treasury._on_order_failed"}
 
 
 async def test_virtual_order_fills_when_main_marked_ready(

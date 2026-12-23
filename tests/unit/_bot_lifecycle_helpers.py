@@ -16,7 +16,8 @@
 실행마다 정확히 한 번 (7) 식별자가 있는 의도는 정확히 한 번 답을 받는다 (8) 같은
 종류의 타이머가 둘 살아 있지 않고 떠나는 단계의 타이머는 지워져 있다 (9) 삭제로 가는
 상태(``is_deleting``)는 되돌아가지 않고, 봇을 관리자의 목록에서 빼는 효과(삭제의 저장)는
-그 상태로 든 걸음만 낸다(#3748).
+그 상태로 든 걸음만 낸다(#3748) (10) 멈춘 삭제에 온 삭제의 의도는 언제나 그 삭제의
+의도를 지금의 사유로 다시 저장한다(#3755).
 덧붙여: 관문 닫기는 걸음의 맨 앞, 단계의 효과 바로 뒤에 번호가 하나 오른 기한,
 정리의 집계는 단계의 끝마다 기대 집계(``expected_tally``)와 같고 답에 실린다,
 실패·미완이 있으면 정리 실패의 알림(정지에서 삭제로 잇는 걸음은 내지 않는다),
@@ -407,7 +408,7 @@ def expected_step_effects(s: Lifecycle) -> list[Effect]:
 def step_violations(
     s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
 ) -> list[tuple[str, str]]:
-    """한 걸음의 불변식(1·2·3·4·6·7·8·9)과 효과 순서의 위반. (이름, 설명)의 목록.
+    """한 걸음의 불변식(1·2·3·4·6·7·8·9·10)과 효과 순서의 위반. (이름, 설명)의 목록.
 
     효과 순서: 관문 닫기는 맨 앞이고, 바라는 상태의 저장이 있으면 답은 모두 그 뒤에
     오고 그 뒤에는 답만 온다(#3718).
@@ -461,6 +462,19 @@ def step_violations(
         check(s2.stage is Stage.DELETED, "3-delete", lambda: f"삭제됨에서 {s2.stage}")
     if is_deleting(s) or any(isinstance(f, SaveDeleted) for f in effects):
         check(is_deleting(s2), "9-list", lambda: f"삭제로 가지 않는 {s2.stage}")
+
+    if s.stage is Stage.DELETE_STALLED and isinstance(e, Intent):
+        want_saves = (
+            [SaveDesired(Desired.DELETE, s.reason)]
+            if e.desired is Desired.DELETE
+            else []
+        )
+        saved = [f for f in effects if isinstance(f, SaveDesired)]
+        check(
+            saved == want_saves,
+            "10-resave",
+            lambda: f"멈춘 삭제의 저장 {saved} != {want_saves}",
+        )
 
     shown = s.shown
     for f in effects:
