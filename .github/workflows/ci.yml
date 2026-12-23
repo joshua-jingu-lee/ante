@@ -203,6 +203,11 @@ jobs:
           ANTE_E2E_RECORD_DIR: ${{ runner.temp }}/e2e-records
         run: pytest tests/e2e/ -x --tb=short -q -rA
 
+      # 기록에서 데몬을 거친 명령을 세어 안 거친 명령의 기준선과 견준다 (#3775).
+      # e2e가 실패하거나 건너뛰어지면 이 단계도 건너뛴다.
+      - name: E2e command map check
+        run: python scripts/check_e2e_commands.py "$RUNNER_TEMP/e2e-records"
+
       - name: Summarize e2e records
         if: ${{ !cancelled() }}
         continue-on-error: true
