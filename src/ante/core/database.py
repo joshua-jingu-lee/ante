@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sqlite3
 import urllib.request
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -41,6 +41,17 @@ def is_primary_key_violation(exc: BaseException) -> bool:
         isinstance(exc, sqlite3.IntegrityError)
         and getattr(exc, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_PRIMARYKEY"
     )
+
+
+def _read_rows(
+    conn: sqlite3.Connection, sql: str, params: tuple[Any, ...], first_only: bool
+) -> list[sqlite3.Row]:
+    """조회를 실행해 행을 받고 커서를 닫는다."""
+    cursor = conn.execute(sql, params)
+    try:
+        return cursor.fetchmany(1) if first_only else cursor.fetchall()
+    finally:
+        cursor.close()
 
 
 class ReadOnlyDatabaseError(RuntimeError):
@@ -249,14 +260,21 @@ class Database:
                 await self._best_effort_rollback(conn)
                 raise
 
+    async def _read(
+        self, sql: str, params: tuple[Any, ...], *, first_only: bool
+    ) -> list[dict[str, Any]]:
+        """조회 하나를 읽기 스레드의 호출 한 번으로 끝낸다."""
+        conn = self._get_reader()
+        call: Callable[..., Awaitable[list[sqlite3.Row]]] = conn._execute
+        rows = await call(_read_rows, conn._conn, sql, params, first_only)
+        return [dict(row) for row in rows]
+
     async def fetch_one(
         self, sql: str, params: tuple[Any, ...] = ()
     ) -> dict[str, Any] | None:
         """단일 행 조회. dict(컬럼명 → 값) 반환."""
-        conn = self._get_reader()
-        async with conn.execute(sql, params) as cursor:
-            row = await cursor.fetchone()
-            return dict(row) if row else None
+        rows = await self._read(sql, params, first_only=True)
+        return rows[0] if rows else None
 
     async def execute_fetch_one(
         self, sql: str, params: tuple[Any, ...] = ()
@@ -318,10 +336,7 @@ class Database:
         self, sql: str, params: tuple[Any, ...] = ()
     ) -> list[dict[str, Any]]:
         """다중 행 조회."""
-        conn = self._get_reader()
-        async with conn.execute(sql, params) as cursor:
-            rows = await cursor.fetchall()
-            return [dict(row) for row in rows]
+        return await self._read(sql, params, first_only=False)
 
     async def execute_script(self, sql: str) -> None:
         """DDL 스크립트 실행 (schema/lifecycle 전용 — 테이블 생성 등).
