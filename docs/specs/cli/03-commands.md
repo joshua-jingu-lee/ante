@@ -269,7 +269,7 @@ ante bot signal-key <bot_id> [--rotate]  # 외부 시그널 키 조회·갱신
 `bot remove`는 서버 실행 중에는 IPC로 BotManager에 위임하고, 서버 정지 중에는
 삭제의 의도만 DB에 적는다. 서버 실행 중 `bot list/info/positions/signal-key` 조회는 IPC로
 서버의 live 상태를 우선 조회한다. 서버가 정지된 상태에서는 DB의 persisted snapshot만
-읽을 수 있으며, `bot remove` 외 직접 DB 수정으로 봇 상태를 바꾸는 경로는 허용하지 않는다.
+읽을 수 있다. `bot remove` 밖의 직접 DB 수정의 금지와 예외는 [bot/03-design-decisions.md](../bot/03-design-decisions.md)를 따른다.
 
 `bot status`는 live-only 조회이며, snapshot
 fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부재하므로 `status`는 호출할 수
