@@ -835,7 +835,18 @@ class TestHarness:
         assert not env.root.exists()
 
 
-INNER_ARGS = ("-p", "no:cacheprovider", "-p", "no:asyncio", "--tb=short", "-rA")
+INNER_ARGS = ("-p", "no:cacheprovider", "-p", "no:asyncio")
+# 안쪽 pytest의 옵션과 출력의 꼴을 바꾸는 바깥의 환경 변수. CI가 있으면 요약이 예외의
+# 문구를 자르지 않아 같은 줄이 한 번 더 찍힌다.
+_OUTER_VARIABLES = (
+    "PYTEST_ADDOPTS",
+    "PYTEST_PLUGINS",
+    "CI",
+    "BUILD_NUMBER",
+    "GITHUB_ACTIONS",
+    "FORCE_COLOR",
+    "NO_COLOR",
+)
 _INNER_CONFTEST = """
 import pytest
 from tests.e2e.conftest import *  # noqa: F403
@@ -861,13 +872,22 @@ def test_body_fails(daemon):
 """
 
 
+def _marked_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if judges.MARK in line]
+
+
 class TestFixture:
+    """출력의 글자가 아니라 단계마다의 보고로 본다(출력의 꼴은 환경마다 다르다)."""
+
     def test_findings_fail_the_scenario(
         self,
         pytester: pytest.Pytester,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
+        for name in _OUTER_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("COLUMNS", "80")
         records = tmp_path / "records"
         monkeypatch.setenv(harness.RECORD_DIR_ENV, str(records))
         monkeypatch.setattr(
@@ -875,14 +895,39 @@ class TestFixture:
         )
         pytester.makeconftest(_INNER_CONFTEST)
         pytester.makepyfile(test_inner=_INNER_TEST)
-        result = pytester.runpytest_inprocess(*INNER_ARGS)
-        result.assert_outcomes(passed=2, failed=1, errors=1)
-        output = result.stdout.str()
-        for name in ("test_judged", "test_body_fails"):
-            line = f"{judges.MARK} | test_inner.py::{name} | LOG | k | MARK-DETAIL | x2"
-            assert output.count(line) == 1, name
-        assert f"{judges.MARK} | test_inner.py::test_clean" not in output
-        assert output.count("e2e diagnostics") == 1
+        result = pytester.inline_run(*INNER_ARGS)
+        reports = {
+            (r.nodeid.partition("::")[2], r.when): r
+            for r in result.getreports("pytest_runtest_logreport")
+        }
+        failed = [key for key, report in reports.items() if report.failed]
+        assert failed == [("test_judged", "teardown"), ("test_body_fails", "call")]
+        assert len(reports) == 9
+
+        raised = {
+            key: _marked_lines(reports[key].longrepr.reprcrash.message)
+            for key in failed
+        }
+        printed = {
+            name: _marked_lines(reports[name, "teardown"].capstdout)
+            for name in ("test_clean", "test_judged", "test_body_fails")
+        }
+        line = f"{judges.MARK} | test_inner.py::{{}} | LOG | k | MARK-DETAIL | x2"
+        assert raised == {
+            ("test_judged", "teardown"): [line.format("test_judged")],
+            ("test_body_fails", "call"): [],
+        }
+        assert printed == {
+            "test_clean": [],
+            "test_judged": [],
+            "test_body_fails": [line.format("test_body_fails")],
+        }
+        diagnosed = [
+            key
+            for key in failed
+            if any("e2e diagnostics" in title for title, _ in reports[key].sections)
+        ]
+        assert diagnosed == [("test_body_fails", "call")]
         outcomes = {
             r["nodeid"].partition("::")[2]: r["outcome"]
             for r in (json.loads(p.read_text("utf-8")) for p in records.glob("*.json"))
