@@ -108,6 +108,14 @@ async def test_settling_never_brings_back_a_refunded_budget(
     assert revived == []
 
 
+async def test_a_fill_of_a_bot_without_a_budget_does_not_wait(boot: Boot) -> None:
+    """예산이 없는 봇의 체결은 차례를 넘기지 않고 지나간다."""
+    stack = await boot()
+    settling = stack.treasury._on_order_filled(bought())
+    with pytest.raises(StopIteration):
+        settling.send(None)
+
+
 # ── 기다림의 자리마다: 취소와 강제 종료 ──
 
 LEGS = [

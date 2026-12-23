@@ -1275,6 +1275,8 @@ class Treasury:
         if not self._is_my_event(event):
             return
 
+        if event.bot_id not in self._budgets:
+            return
         await run_to_end(self._settle_fill(event))
 
     async def _settle_fill(self, event: Any) -> None:
