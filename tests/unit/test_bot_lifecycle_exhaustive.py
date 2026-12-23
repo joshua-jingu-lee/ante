@@ -315,6 +315,36 @@ def halting_violations(
     return [f"멈춤 단계 밖에서 삭제가 멈췄다: {s} {e}"]
 
 
+def channel_violations(
+    s: Lifecycle, e: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+) -> list[str]:
+    """시그널 채널의 연결이 기대는 전이의 사실(#3756).
+
+    채널을 닫는 전이의 끝은 RUNNING이 아니다. RUNNING을 떠나는 전이는 그 자리에서
+    닫거나 실행 끝냄에 들고, 실행 끝냄을 떠나는 전이는 닫는다(삭제로 가는 봇은 삭제의
+    의도의 전이가 닫았다). RUNNING에서 닫는 전이는 닫기의 바로 다음이 표시다 — 그
+    사이에 기다리는 효과가 들면 닫은 뒤의 연결을 아직 받는다.
+    """
+    bad: list[str] = []
+    closes = [i for i, f in enumerate(effects) if isinstance(f, CloseSignalChannel)]
+    if closes and s2.shown is R:
+        bad.append(f"닫고 RUNNING으로 끝났다: {s} {e}")
+    leaves = s.shown is R and s2.shown is not R
+    if leaves and not closes and s2.step is not StopStep.END_RUN:
+        bad.append(f"닫지 않고 RUNNING을 떠났다: {s} {e}")
+    ended = s.step is StopStep.END_RUN and s2.step is not StopStep.END_RUN
+    if ended and not closes and s.desired is not Desired.DELETE:
+        bad.append(f"닫지 않고 실행 끝냄을 떠났다: {s} {e}")
+    deletes = s.desired is not Desired.DELETE and s2.desired is Desired.DELETE
+    if deletes and not closes:
+        bad.append(f"닫지 않고 삭제로 갔다: {s} {e}")
+    for i in closes if s.shown is R else ():
+        after = effects[i + 1] if i + 1 < len(effects) else None
+        if not isinstance(after, ShowStatus) or after.after is R:
+            bad.append(f"닫기의 바로 다음이 표시가 아니다: {s} {e} {after}")
+    return bad
+
+
 def desired_save_violations(
     s: Lifecycle,
     e: Event,
@@ -415,9 +445,11 @@ def test_named_shown_sets_cover_the_status_without_deleted() -> None:
 def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     """모든 도달 상태와 사건: 전함수, 불변식 아홉, 효과 순서, 무시 칸, 표시의 쌍.
 
-    같은 탐색에서 정리의 경계(걸음마다)와 ``can_edit`` (도달 상태마다)도 본다.
+    같은 탐색에서 정리의 경계와 시그널 채널의 닫힘(걸음마다), ``can_edit`` (도달
+    상태마다)도 본다.
     """
     boundaries: list[str] = []
+    channels: list[str] = []
     unsaved: set[Reason] = set()
     reached: set[Saved] = set()
 
@@ -426,12 +458,14 @@ def test_exhaustive_search_holds_invariants(policy: Policy) -> None:
     ) -> None:
         boundaries.extend(cleanup_boundary_violations(s, e, s2, effects))
         boundaries.extend(halting_violations(s, e, s2, effects))
+        channels.extend(channel_violations(s, e, s2, effects))
         if s2 is not s or effects:
             boundaries.extend(desired_save_violations(s, e, s2, effects, unsaved))
             reached.update(saved_values(effects, s2))
 
     out = explore(policy, on_step=on_step)
     assert not boundaries, boundaries[0][:2000]
+    assert not channels, channels[0][:2000]
     assert unsaved == set(UNSAVED_REASONS)
     booted_values: set[Saved] = set()
     for saved in BOOT_SAVED:
@@ -474,6 +508,34 @@ def test_leaving_the_list_outside_the_delete_is_a_violation() -> None:
     assert broken(going, alive)
     assert not broken(going, going, SaveDeleted())
     assert not broken(alive, alive)
+
+
+def test_a_transition_that_leaves_a_channel_open_is_a_violation() -> None:
+    """대조: 닫기를 빼거나, 닫기의 다음에 효과를 넣거나, 닫고 RUNNING으로 끝난다."""
+
+    def broken(
+        bot: Bot, event: Event, s2: Lifecycle, effects: tuple[Effect, ...]
+    ) -> bool:
+        return bool(channel_violations(bot.state, event, s2, effects))
+
+    delete = Intent(Desired.DELETE, CMD, None)
+    failed = RunEnded(running().state.run, RunEnd.EXCEPTION)
+    ended = RunEnded(stopping().state.run, RunEnd.CANCELLED)
+    for bot, event in ((running(), delete), (running(), failed), (stopping(), ended)):
+        s2, effects = step(bot.state, event, bot.policy)
+        assert not broken(bot, event, s2, effects)
+        kept = tuple(f for f in effects if not isinstance(f, CloseSignalChannel))
+        assert broken(bot, event, s2, kept)
+    for event in (delete, failed):
+        bot = running()
+        s2, effects = step(bot.state, event, bot.policy)
+        [at] = [i for i, f in enumerate(effects) if isinstance(f, CloseSignalChannel)]
+        save = SaveDesired(s2.desired, s2.reason)
+        late = (*effects[: at + 1], save, *effects[at + 1 :])
+        assert broken(bot, event, s2, late)
+    bot = running()
+    close = CloseSignalChannel(ChannelClose.BOT_STOPPED)
+    assert broken(bot, failed, bot.state, (close, ShowStatus(E, R)))
 
 
 def test_unnormalized_depth_six_and_normalization_commutes() -> None:
