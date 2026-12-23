@@ -9,19 +9,21 @@ Type=simple
 User=ante
 Group=ante
 WorkingDirectory=/opt/ante
+ExecStartPre=/usr/bin/test -f ${ANTE_CONFIG_DIR}/system.toml
 ExecStart=/opt/ante/.venv/bin/python -m ante.main
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30
 
 # 환경 변수
+Environment=ANTE_CONFIG_DIR=/opt/ante
 EnvironmentFile=-/opt/ante/.env
 
 # 보안 강화
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/ante/db /opt/ante/data /opt/ante/logs
+ReadWritePaths=/opt/ante/db /opt/ante/data /opt/ante/logs /opt/ante/run /opt/ante/strategies
 PrivateTmp=true
 
 # 로깅 (journald)
