@@ -1206,7 +1206,7 @@ class TestDispatchMapping:
             if r.name == "ante.ipc.server"
         ]
         assert records == [
-            ("WARNING", "IPC handshake rejected: test.raise (BOT_NOT_RUNNING)")
+            ("WARNING", "IPC request rejected: test.raise (BOT_NOT_RUNNING)")
         ]
 
     def test_unexpected_code_logs_exception(

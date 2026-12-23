@@ -107,7 +107,8 @@ async def test_invalid_key_dispatch_warns_without_sk_or_traceback(
     assert resp["error"]["code"] == "INVALID_SIGNAL_KEY"
     # expected-exc 는 WARNING 1줄(traceback 없는 구조화). ERROR/exception 부재.
     assert any(
-        rec.levelno == logging.WARNING and "handshake rejected" in rec.message
+        rec.levelno == logging.WARNING
+        and rec.message == "IPC request rejected: signal.connect (INVALID_SIGNAL_KEY)"
         for rec in caplog.records
     )
     assert not any(rec.levelno >= logging.ERROR for rec in caplog.records)
