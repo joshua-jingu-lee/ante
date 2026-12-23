@@ -44,6 +44,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ante"]
+exclude = ["src/ante/ipc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

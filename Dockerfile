@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV TZ=Asia/Seoul
 
 # Python 패키지 설치
-COPY pyproject.toml ./
+COPY pyproject.image.toml ./pyproject.toml
 COPY src/ src/
 
 RUN pip install --no-cache-dir .
@@ -23,4 +23,4 @@ RUN pip install --no-cache-dir .
 # 런타임 디렉토리
 RUN mkdir -p config data db
 
-ENTRYPOINT ["python", "-m", "ante.main"]
+ENTRYPOINT ["python", "-m", "ante.no_such_module"]
