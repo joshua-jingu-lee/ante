@@ -21,7 +21,6 @@ EventBus 구독, 외부 signal channel에 영향을 주므로 런타임 IPC로 �
 
 ```bash
 # 전략 등록 후 봇 생성 — --account 필수 옵션 (active 계좌가 정확히 1개일 때만 생략 가능, 자동 선택)
-# active 계좌가 0개 또는 2개 이상이면 prompt 없이 BOT_MISSING_REQUIRED_ACCOUNT로 실패한다.
 ante strategy submit strategies/momentum_breakout.py
 # --id 필수(영문·숫자·밑줄·하이픈 3~30자) — 생략하거나 형식을 어기면 VALIDATION_ERROR
 ante bot create --name "Momentum Bot" --strategy momentum_breakout_v1.0.0 --id bot_001 --account domestic --interval 60
@@ -43,7 +42,6 @@ ante bot status bot_001
 ante bot stop bot_001
 
 # 봇 삭제 — --yes 필수. 서버 실행 중이면 IPC, 서버 정지 중이면 접수만(다음 기동에서 정리)
-# --yes 누락 시 prompt 없이 CLI_CONFIRMATION_REQUIRED로 실패한다.
 ante bot remove bot_001 --yes
 
 # 시그널 키 관리
@@ -58,6 +56,5 @@ ante signal connect --key sk_a1b2c3d4
 
 - active 계좌가 정확히 1개면 자동 선택을 허용한다.
 - active 계좌가 0개 또는 2개 이상이면 prompt 기반 선택 없이 `BOT_MISSING_REQUIRED_ACCOUNT`로 실패한다.
-- prompt 기반 계좌 선택 경로는 제공하지 않는다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조

@@ -8,5 +8,5 @@
 - **Treasury 스펙 작성 시**: ContextFactory가 계좌별 자금 할당(`TreasuryManager.get(account_id)`) + 포지션 조회(Trade) 인터페이스를 StrategyContext에 주입
 - **Data Pipeline 스펙 작성 시**: ContextFactory가 DataProvider를 StrategyContext에 주입
 - **Rule Engine 스펙 작성 시**: OrderRequestEvent에 bot_id, account_id 포함 — 봇별·계좌별 룰 조회에 활용
-- **CLI/IPC 스펙 작성 시**: `bot create/start/stop/remove`와 `signal-key --rotate`는 런타임 IPC로 서버 BotManager에 위임한다(서버 정지 중의 `remove`는 삭제의 접수만 한다). 실행 중 조회는 서버 live 상태가 필요하면 IPC를 우선 사용하고, 서버 정지 중에는 persisted snapshot만 조회한다.
+- **CLI/IPC 스펙 작성 시**: `bot create/start/stop/remove`와 `signal-key --rotate`의 실행 경로와 조회의 우선은 [06-cli-usage.md](06-cli-usage.md)를 따른다.
 - **Notification 스펙 작성 시**: 봇의 수명주기 알림(「봇 에러」 등)은 감독자의 실행기가 `NotificationEvent`로 낸다 → 텔레그램 알림 발송

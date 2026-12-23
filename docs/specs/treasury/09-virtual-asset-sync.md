@@ -30,22 +30,9 @@ Treasury 동기화는 `trading_mode`에 따라 분기한다:
 - **Live**: 기존대로 `broker.get_account_balance()` + `broker.get_positions()` 사용
 - **Virtual**: Trade DB(`PositionHistory`)에서 해당 `account_id`의 미청산 virtual 포지션을 조회하여 `_purchase_amount`, `_eval_amount` 계산
 
-```
-Virtual 모드 동기화 흐름:
-
-PositionHistory(account_id의 미청산 포지션)
-  → SUM(avg_entry_price × quantity) → _purchase_amount
-  → SUM(current_price × quantity)   → _eval_amount
-  → _external_* = 0 (외부 종목 없음)
-```
-
-현재가(`current_price`) 조회는 서버 초기화 시 주입된 Gateway/DataProvider 기반
-`price_resolver`를 활용한다. 조회 실패 또는 `price_resolver` 미주입 시
-`avg_entry_price` fallback을 허용한다.
+산식, 현재가의 조회, `avg_entry_price` fallback은 [04](04-treasury-interface.md#자산-평가-동기화-계약)를 따른다.
 `price_resolver`가 돌려준 값이 유한한 실수가 아니면(`bool`·수가 아닌 값·NaN·±inf·`float`로 바꿀 수 없는 정수) 조회 실패와 같다 — 그 종목만 `avg_entry_price`로 평가하고 나머지 종목은 그대로 계산한다. 0·음수는 그대로 평가액에 쓴다.
 평가액이나 매입 금액의 합계가 유한하지 않으면 그 동기화는 실패하고, 평가액·매입 금액은 이전 값을 유지한다.
-
-평가액의 fallback으로 쓴 `avg_entry_price`는 동기화 시세(`get_synced_price`)로 기록하지 않는다. 시세의 계약은 [04-treasury-interface.md](04-treasury-interface.md#자산-평가-동기화-계약)의 「동기화 시세 (#3103)」가 SSOT다.
 
 ### 영향 범위
 
@@ -54,14 +41,8 @@ PositionHistory(account_id의 미청산 포지션)
 - `take_snapshot()`: 수정 없음 — `get_summary()` 값에 의존
 - T-1/T-2 조회: 수정 없음 — 스냅샷 데이터에 의존
 
-### 기본 계약 위치
-
-`start_sync`의 퍼블릭 계약은 `src/ante/treasury/treasury.py`의 `Treasury.start_sync` 독스트링과 [04 「자산 평가 동기화 계약」](04-treasury-interface.md#자산-평가-동기화-계약)에 둔다.
-이 문서는 더 이상 별도 변경안이 아니며, 기본 인터페이스에 반영된 설계 배경이다.
-
 ### 설계 원칙
 
-- **Treasury는 포지션을 소유하지 않는다** — 이 원칙은 유지된다. Virtual 동기화에서도 PositionHistory를 *조회만* 하며, 포지션 관리 책임은 Trade 모듈에 있다.
 - **get_summary() 하위 로직은 모드 무관** — 동기화 경로만 다르고, 산출 로직은 동일하다.
 
 ### 동기화 시세의 알려진 한계 (#3103)
