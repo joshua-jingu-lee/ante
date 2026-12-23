@@ -6,12 +6,13 @@ Input: the directory of e2e run records the harness writes when
 command of the CLI registry whose execution class is ``runtime_ipc`` or
 ``long_running``.
 
-A command is reached when a call of it succeeds while the daemon is up. The
-steps of a record are in time order: the daemon is up from a ``start`` step
-whose ``ok`` is true until a successful ``system stop``. A ``cli`` step
-succeeds when its ``failed`` is exactly ``False``. A successful ``start`` step
-reaches ``system start``. The command of a call is the longest registered
-prefix of its ``args``; a call without one is not counted.
+A command is reached when a call of it succeeds while the daemon is up. Steps
+are in recording order (a ``spawn_cli`` call is recorded when its result is
+read): the daemon is up from a ``start`` step whose ``ok`` is true until a
+successful ``system stop``. A ``cli`` step succeeds when
+its ``failed`` is exactly ``False``. A successful ``start`` step reaches
+``system start``. The command of a call is the longest registered prefix of
+its ``args``; a call without one is not counted.
 
 One success is enough: options, branches and the content of the answer are not
 looked at. A daemon that dies without ``system stop`` is only noticed when the

@@ -466,7 +466,12 @@ class TestRepository:
         baseline = checker.load_baseline(REPO_ROOT / checker.BASELINE)
         assert set(baseline) == {"long_running", "runtime_ipc"}
         for cls, names in baseline.items():
-            assert set(names) <= targets[cls], cls
+            gone = sorted(set(names) - targets[cls])
+            assert gone == [], (
+                f"{cls}: {gone}가 레지스트리의 이 분류에 없다(명령이 지워졌거나 "
+                f"이름이나 분류가 바뀌었다). 기준선({checker.BASELINE})의 그 분류에서"
+                " 이 이름을 손으로 지운다."
+            )
 
     def test_baseline_text_is_what_write_makes(self) -> None:
         path = REPO_ROOT / checker.BASELINE
@@ -493,7 +498,7 @@ def _step_problems(workflow: str) -> list[str]:
         problems.append("run")
     if E2E_STEP_NAME not in names[: found[0]]:
         problems.append("order")
-    problems += [key for key in ("if", "continue-on-error") if key in step]
+    problems += sorted(set(step) - {"name", "run"})
     return problems
 
 
@@ -526,6 +531,11 @@ def test_scenarios_write_the_records_the_check_reads() -> None:
             STEP_LINES + "        continue-on-error: true\n",
             "continue-on-error",
             id="continue-on-error",
+        ),
+        pytest.param(
+            STEP_LINES + "        shell: bash --noprofile --norc {0}\n",
+            "shell",
+            id="shell",
         ),
     ],
 )
