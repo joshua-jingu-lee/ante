@@ -1,0 +1,11 @@
+{
+  "note": "토큰, 암호화 키, 비밀번호와 복구 키의 해시, 증권사 인증 정보의 암호문은 모두 build.py가 임시 디렉터리에서 새로 만든 이 테스트만의 가짜다.",
+  "commit": "9d8fa8ce02c82b9e3c3bca22cf622f27ae7902d0",
+  "built_at": "2026-12-23T14:10:29.320743+00:00",
+  "token": "ante_hk_2ndTuox5tih94ca4QvHsTIpqZaxc8zb_STOcSr7lKOg",
+  "encryption_key": "gFJgHoDmRJe2h6Tt4QT3ZgvLnBJKavK1IVRkbsQhC1k=",
+  "sha256": {
+    "build.py": "1c295180866d0680505b92a349bcf0ac587bc20feeca62ca22dafbfecf461129",
+    "ante.sql": "be031de272e321956657cb1bb4e6647a9cb80a18337e9d7ba2b74ca1be132319"
+  }
+}
