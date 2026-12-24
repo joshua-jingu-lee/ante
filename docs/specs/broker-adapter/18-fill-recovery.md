@@ -499,7 +499,8 @@ crash window가 잔존하고 빈 `fill_dedup_key`를 쓴다.)
 - **기동 재전달**: `catch_up_once()`가 미발행 row를 id 오름차순으로 한 번 드레인
   한다. main 기동에서 소비자 구독·체결 catch-up 이후 await하여, commit-후-crash로
   미발행된 이벤트를 재전달한다.
-- **드레인 트리거**: `FillApplier`가 enqueue 직후 `notify()`로 워커를 깨운다.
+- **드레인 트리거**: `FillApplier`가 실전 체결을 enqueue한 직후 `notify()`로 워커를
+  깨운다.
   주기 루프(`start()`)는 통지 누락에 대한 백스톱이다.
 - **graceful stop**: `stop()`은 루프를 취소한다. 미발행 row는 outbox에 durable
   하게 남아 다음 기동의 `catch_up_once`가 재전달한다(무손실).

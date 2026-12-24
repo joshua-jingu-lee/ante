@@ -72,8 +72,8 @@ BEGIN과 commit 사이 await 경계에서 태스크가 전환되면 트랜잭션
    FIFO에 enqueue하므로, ROLLBACK은 enqueue가 보장되고 worker FIFO 직렬성에 의해
    다음 SQL보다 먼저 settle된다. `asyncio.shield`는 사용하지 않는다.
    - **bounded known-limitation**: COMMIT을 기다리는 동안의 취소는 커밋됐는지를 호출자가
-     알 수 없다. 그래서 메모리와 DB를 함께 바꾸는 예약과 예약의 해제와 체결의 반영과
-     정산은 `run_to_end`로 돌아 취소가 그 끝의 뒤에 든다(트랜잭션 안에서는 부르지
+     알 수 없다. 그래서 메모리와 DB를 함께 바꾸는 예약과 예약의 해제와 가상 체결의
+     반영과 정산은 `run_to_end`로 돌아 취소가 그 끝의 뒤에 든다(트랜잭션 안에서는 부르지
      않는다). 그 밖의 쓰기에는 이 모호성이 남는다.
 7. **읽기는 최신 커밋을 본다**: reader 연결을 쓰는 `fetch_one`·`fetch_all`의 보장이다.
    커밋이 끝난 뒤 시작한 읽기는 겹치거나 취소되거나 실패한 다른 읽기와 무관하게 그

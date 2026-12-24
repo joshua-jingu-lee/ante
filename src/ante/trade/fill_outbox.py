@@ -197,7 +197,7 @@ class FillOutboxPublisher:
         self._escalated = False
 
     def notify(self) -> None:
-        """enqueue 직후 호출 — 워커를 깨워 즉시 드레인하게 한다(비동기 트리거)."""
+        """워커를 깨워 즉시 드레인하게 한다(실전의 enqueue 직후, 끊긴 가상 발행 뒤)."""
         self._wakeup.set()
 
     async def catch_up_once(self) -> int:
