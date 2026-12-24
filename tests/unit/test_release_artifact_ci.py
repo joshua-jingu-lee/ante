@@ -1,4 +1,4 @@
-"""release PR에서만 도는 검사의 배선을 모든 PR에서 잠근다 (#3785).
+"""휠과 이미지의 검사의 배선을 모든 PR에서 잠근다 (#3785).
 
 ``ci.yml``의 두 작업의 단계와 조건과 집계, 그리고 ``scripts/check_image.sh``의 판정과
 정리다. 스크립트는 가짜 ``docker``로만 돈다.
@@ -29,30 +29,21 @@ WHEEL_JOB: dict[str, Any] = {
     "runs-on": "ubuntu-latest",
     "timeout-minutes": 20,
     "steps": [
-        {
-            "name": "Skip wheel e2e for non-release PR",
-            "if": OFF_RELEASE,
-            "run": 'echo "Wheel e2e is only required for release PRs."',
-        },
-        {"uses": "actions/checkout", "if": ON_RELEASE},
+        {"uses": "actions/checkout"},
         {
             "uses": "actions/setup-python",
-            "if": ON_RELEASE,
             "with": {"python-version": "3.13", "cache": "pip"},
         },
         {
             "name": "Install test environment",
-            "if": ON_RELEASE,
             "run": 'pip install -e ".[dev]"',
         },
         {
             "name": "Build package",
-            "if": ON_RELEASE,
             "run": "pip install build\npython -m build\n",
         },
         {
             "name": "Install wheel into a clean environment",
-            "if": ON_RELEASE,
             "run": (
                 'python -m venv "$RUNNER_TEMP/wheel-env"\n'
                 '"$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl\n'
@@ -60,7 +51,6 @@ WHEEL_JOB: dict[str, Any] = {
         },
         {
             "name": "Run e2e scenarios on the installed wheel",
-            "if": ON_RELEASE,
             "timeout-minutes": 10,
             "env": {harness.INSTALLED_BIN_ENV: "${{ runner.temp }}/wheel-env/bin"},
             "run": "pytest tests/e2e/ -x --tb=short -q -rA",
@@ -157,7 +147,7 @@ def test_top_level_keys_are_as_expected() -> None:
     assert changed == set(), (
         f"ci.yml의 최상위 키가 달라졌다: {changed}. defaults나 env는 모든 작업의 단계에"
         " 걸려, 실패를 삼키는 셸이나 틀의 변수를 단계의 글이 그대로인 채로 넣을 수"
-        " 있다. release PR의 두 작업의 판정이 그대로인지 확인한 뒤 이 파일의"
+        " 있다. 휠과 이미지의 두 작업의 판정이 그대로인지 확인한 뒤 이 파일의"
         " TOP_LEVEL_KEYS를 고친다."
     )
 
@@ -173,6 +163,7 @@ E2E = "Run e2e scenarios on the installed wheel"
 WHEEL = "Install wheel into a clean environment"
 IMAGE = "Check Docker image"
 CONDITION = f"        if: {ON_RELEASE}\n"
+E2E_LIMIT = "        timeout-minutes: 10\n"
 Alter = Callable[[str], str]
 
 
@@ -210,10 +201,16 @@ ALTERED = [
     pytest.param(_remove(IMAGE), "docker-build", id="image-no-check"),
     pytest.param(_swap("Build package", WHEEL), "wheel-e2e", id="wheel-order"),
     pytest.param(_swap("Build Docker image", IMAGE), "docker-build", id="image-order"),
-    pytest.param(_in_step(E2E, CONDITION, ""), "wheel-e2e", id="wheel-no-if"),
+    pytest.param(
+        _in_step(E2E, E2E_LIMIT, CONDITION + E2E_LIMIT),
+        "wheel-e2e",
+        id="wheel-step-if",
+    ),
     pytest.param(_in_step(IMAGE, CONDITION, ""), "docker-build", id="image-no-if"),
     pytest.param(
-        _in_step(E2E, ON_RELEASE, "${{ false }}"), "wheel-e2e", id="wheel-if-false"
+        _in_step(E2E, E2E_LIMIT, "        if: ${{ false }}\n" + E2E_LIMIT),
+        "wheel-e2e",
+        id="wheel-if-false",
     ),
     pytest.param(
         _in_step(IMAGE, "'release/'", "'test/3785-probe'"),
@@ -221,7 +218,7 @@ ALTERED = [
         id="image-probe-branch",
     ),
     pytest.param(
-        _in_step(E2E, CONDITION, CONDITION + "        continue-on-error: true\n"),
+        _in_step(E2E, E2E_LIMIT, E2E_LIMIT + "        continue-on-error: true\n"),
         "wheel-e2e",
         id="wheel-step-continue",
     ),
