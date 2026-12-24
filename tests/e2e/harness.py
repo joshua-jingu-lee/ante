@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from tests.e2e import judges
+from tests.e2e.netguard import kill_gate
 
 E2E_NODEID_PREFIX = "tests/e2e/"
 TEST_TIME_LIMIT_SECONDS = 180.0
@@ -39,6 +40,8 @@ SOCKET_PATH_MAX_BYTES = 100
 LOG_TAIL_LINES = 80
 
 WAIT_INTERVAL_SECONDS = 0.5
+KILL_HELD_SECONDS = 30.0
+KILL_WAIT_SECONDS = 20.0
 
 NETGUARD_DIR = Path(__file__).resolve().parent / "netguard"
 NETGUARD_LOG_ENV = "ANTE_E2E_NETGUARD_LOG"
@@ -49,6 +52,7 @@ CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
 CANCEL_GATE_MARKER_ENV = "ANTE_E2E_CANCEL_GATE_MARKER"
 CANCEL_GATE_ENTERED = "entered"
 CANCEL_GATE_RELEASE = "release"
+KILL_SITES = tuple(kill_gate.SITES)
 INSTALLED_BIN_ENV = "ANTE_E2E_INSTALLED_BIN"
 ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
 OPEN_ORDER_STATUSES = ("open", "partially_filled")
@@ -324,6 +328,10 @@ class RunRecorder:
         self.steps.append(step)
         return step
 
+    def record_kill(self) -> None:
+        """데몬을 강제로 끝낸 것. 이 뒤로 데몬은 떠 있지 않다."""
+        self.steps.append({"kind": "kill"})
+
     def build(self, nodeid: str, outcome: str, seconds: float) -> dict[str, Any]:
         """연속으로 같은 (인자, 종료 코드, status, code, 실패 기대) 호출은 한 행으로."""
         fold_key = ("args", "returncode", "status", "code", "expect_failure")
@@ -515,6 +523,30 @@ def is_ready(
     return bool(now) and now != before and not starting and sock
 
 
+def check_killed(
+    *,
+    pid: int | None,
+    site: str,
+    killed: Sequence[str],
+    expired: bool,
+    returncode: int | None,
+) -> None:
+    """강제 종료의 판정: 그 데몬이 그 자리에서 한 번 죽었고 래퍼의 끝이 0이 아니다.
+
+    하나라도 아니면 그 조건을 적은 ``HarnessError``를 낸다.
+    """
+    if expired:
+        raise HarnessError("붙듦의 기한이 놓기 전에 지나 죽지 않고 지나갔다")
+    if list(killed) != [f"{pid} {site}"]:
+        raise HarnessError(
+            f"죽은 자리의 줄이 「{pid} {site}」 하나가 아니다: {list(killed)}"
+        )
+    if returncode is None:
+        raise HarnessError("강제 종료 뒤 기한 안에 래퍼가 끝나지 않았다")
+    if returncode == 0:
+        raise HarnessError("강제 종료 뒤 래퍼가 0으로 끝났다")
+
+
 def check_held(
     *,
     entries: Sequence[str],
@@ -671,6 +703,17 @@ class _Boot:
     ready: bool = False
 
 
+@dataclass(frozen=True)
+class _Spawned:
+    """띄운 데몬 하나. ``pid_before``는 띄우기 직전의 PID 파일의 값이다."""
+
+    proc: subprocess.Popen[bytes]
+    boot: _Boot
+    step: dict[str, Any] | None
+    started: float
+    pid_before: str | None
+
+
 class DaemonHarness:
     """임시 루트 하나와 그 아래에서 도는 CLI·데몬 하위 프로세스."""
 
@@ -691,6 +734,8 @@ class DaemonHarness:
         self.mock_live_marker_path = root / "mock-live-pids"
         self.cancel_gate_dir = root / "cancel-gate"
         self.cancel_gate_marker_path = root / "cancel-gate-pids"
+        self.kill_gate_dir = root / "kill-gate"
+        self.dead_db_dir = root / "dead-db"
         self.allow_mock_live = False
         self.cancel_gate = False
         self.token: str | None = None
@@ -705,6 +750,7 @@ class DaemonHarness:
         self.db_path = self.config_dir / "db" / "ante.db"
         self.findings: list[judges.Finding] = []
         self._boots: list[_Boot] = []
+        self._kill_at: str | None = None
         self._expected_logs: list[judges.LogExpectation] = []
         self._expected_gaps: list[judges.GapExpectation] = []
 
@@ -835,36 +881,17 @@ class DaemonHarness:
             judges.GapExpectation(rule, key, left, right, reason)
         )
 
-    def start(self) -> float:
+    def start(self, *, kill_at: str | None = None) -> float:
         """``system start``로 데몬을 띄우고 준비를 기다린다. 걸린 초를 돌려준다.
 
         데몬 로그는 첫 기동에서 새로 쓰고 그 뒤로는 이어 쓴다. 이전 핸들은 닫는다.
+        ``kill_at``(``KILL_SITES``의 하나)이면 그 자리에서 죽는 주입을 이 기동에만
+        싣는다. 붙든 것을 놓아 죽게 하는 것은 ``wait_killed``다.
         """
-        if self.token is None:
-            raise HarnessError("init 전에는 데몬을 띄울 수 없다")
-        if self.proc is not None and self.proc.poll() is None:
-            raise HarnessError("이전 데몬의 래퍼가 아직 끝나지 않았다")
-        self._check_origins()
-        self._close_log()
-        self._log_file = open(self.daemon_log_path, "ab" if self._boots else "wb")
-        boot = _Boot(offset=self.daemon_log_path.stat().st_size)
-        self._boots.append(boot)
-        step = self.recorder.begin_start() if self.recorder is not None else None
-        before = read_pid_value(self.pid_path)
-        started = time.monotonic()
-        self.proc = subprocess.Popen(
-            self.cli_argv("system", "start"),
-            env=self.env(),
-            cwd=self.work_dir,
-            stdin=subprocess.DEVNULL,
-            stdout=self._log_file,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        self._spawned.append(self.proc)
-        deadline = started + READY_DEADLINE_SECONDS
+        spawned = self._spawn_daemon(kill_at)
+        deadline = spawned.started + READY_DEADLINE_SECONDS
         while True:
-            returncode = self.proc.poll()
+            returncode = spawned.proc.poll()
             if returncode is not None:
                 raise HarnessError(
                     f"데몬이 준비 전에 끝났다(래퍼 종료 코드 {returncode})\n"
@@ -873,7 +900,7 @@ class DaemonHarness:
             pid = read_pid_value(self.pid_path)
             starting = self.starting_path.exists()
             sock = self.socket_path.exists()
-            if is_ready(before, pid, starting=starting, sock=sock):
+            if is_ready(spawned.pid_before, pid, starting=starting, sock=sock):
                 break
             if time.monotonic() >= deadline:
                 raise HarnessError(
@@ -885,12 +912,131 @@ class DaemonHarness:
         self.daemon_pid = int(pid)
         self.cli("bot", "list")
         self._check_origins(self.daemon_pid)
-        boot.ready = True
-        ready = time.monotonic() - started
-        if step is not None:
-            step["ok"] = True
-            step["ready_seconds"] = ready
+        self._check_kill_gate(kill_at)
+        spawned.boot.ready = True
+        ready = time.monotonic() - spawned.started
+        if spawned.step is not None:
+            spawned.step["ok"] = True
+            spawned.step["ready_seconds"] = ready
         return ready
+
+    def start_failing(self) -> int:
+        """준비되지 못하고 끝날 기동을 띄워 래퍼의 종료 코드를 돌려준다."""
+        spawned = self._spawn_daemon(None)
+        try:
+            return spawned.proc.wait(timeout=READY_DEADLINE_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            raise HarnessError(
+                f"실패할 기동이 {READY_DEADLINE_SECONDS:g}초 안에 끝나지 않았다\n"
+                + self.diagnostics()
+            ) from exc
+
+    def _spawn_daemon(self, kill_at: str | None) -> _Spawned:
+        """``system start``를 띄운다. 준비도 끝도 기다리지 않는다."""
+        if self.token is None:
+            raise HarnessError("init 전에는 데몬을 띄울 수 없다")
+        if self.proc is not None and self.proc.poll() is None:
+            raise HarnessError("이전 데몬의 래퍼가 아직 끝나지 않았다")
+        self._check_origins()
+        env = self.env()
+        if kill_at is not None:
+            env |= self._kill_env(kill_at)
+        self._kill_at = kill_at
+        self._close_log()
+        self._log_file = open(self.daemon_log_path, "ab" if self._boots else "wb")
+        boot = _Boot(offset=self.daemon_log_path.stat().st_size)
+        self._boots.append(boot)
+        step = self.recorder.begin_start() if self.recorder is not None else None
+        before = read_pid_value(self.pid_path)
+        started = time.monotonic()
+        self.proc = subprocess.Popen(
+            self.cli_argv("system", "start"),
+            env=env,
+            cwd=self.work_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=self._log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self._spawned.append(self.proc)
+        return _Spawned(self.proc, boot, step, started, before)
+
+    def _kill_env(self, site: str) -> dict[str, str]:
+        """그 자리에서 죽는 주입을 켜는 환경. 하네스마다 한 번만 쓴다."""
+        if site not in KILL_SITES:
+            raise HarnessError(f"모르는 강제 종료의 자리: {site!r}")
+        if self.kill_gate_dir.exists():
+            raise HarnessError("강제 종료의 주입은 하네스마다 한 번만 싣는다")
+        self.kill_gate_dir.mkdir()
+        return {
+            kill_gate.GATE_ENV: str(self.kill_gate_dir),
+            kill_gate.SITE_ENV: site,
+        }
+
+    def _kill_gate_lines(self, name: str) -> list[str]:
+        path = self.kill_gate_dir / name
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    def _check_kill_gate(self, kill_at: str | None) -> None:
+        """주입을 켠 기동의 데몬에만 주입이 실렸는가."""
+        loaded = str(self.daemon_pid) in self._kill_gate_lines(kill_gate.PIDS)
+        if kill_at is not None and not loaded:
+            raise HarnessError(
+                "강제 종료의 주입이 데몬에 실리지 않았다\n" + self.diagnostics()
+            )
+        if kill_at is None and loaded:
+            raise HarnessError("켜지 않은 강제 종료의 주입이 데몬에 실렸다")
+
+    def wait_killed(self) -> None:
+        """첫 체결의 입구에 붙들린 데몬을 놓고, 정한 자리에서 죽은 것을 확인한다."""
+        site, proc = self._kill_at, self.proc
+        if site is None or proc is None:
+            raise HarnessError("강제 종료의 주입을 켜고 띄운 데몬이 없다")
+        wait_until(
+            lambda: self._kill_gate_lines(kill_gate.HELD) or proc.poll() is not None,
+            bool,
+            seconds=KILL_HELD_SECONDS,
+            interval=POLL_SECONDS,
+        )
+        if self._kill_gate_lines(kill_gate.HELD) != [str(self.daemon_pid)]:
+            raise HarnessError(
+                "데몬이 첫 체결의 입구에 한 번 붙들리지 않았다\n" + self.diagnostics()
+            )
+        (self.kill_gate_dir / kill_gate.RELEASE).touch()
+        expired = self.kill_gate_dir / kill_gate.EXPIRED
+        wait_until(
+            lambda: proc.poll() is not None or expired.exists(),
+            bool,
+            seconds=KILL_WAIT_SECONDS,
+            interval=POLL_SECONDS,
+        )
+        try:
+            check_killed(
+                pid=self.daemon_pid,
+                site=site,
+                killed=self._kill_gate_lines(kill_gate.KILLED),
+                expired=expired.exists(),
+                returncode=proc.poll(),
+            )
+        except HarnessError as exc:
+            raise HarnessError(f"{exc}\n{self.diagnostics()}") from exc
+        self._kill_at = None
+        if self.recorder is not None:
+            self.recorder.record_kill()
+
+    def dead_db(self) -> Path:
+        """죽은 데몬이 남긴 DB와 WAL의 사본. 원본을 열면 복구를 대신하게 된다."""
+        if self.proc is None or self.proc.poll() is None:
+            raise HarnessError("끝난 데몬이 없다")
+        self.dead_db_dir.mkdir()
+        for suffix in ("", "-wal"):
+            name = self.db_path.name + suffix
+            shutil.copyfile(self.db_path.with_name(name), self.dead_db_dir / name)
+        return self.dead_db_dir / self.db_path.name
+
+    def last_boot_records(self) -> list[judges.LogRecord]:
+        """마지막 기동의 로그의 기록. 구간은 공통 판정과 같은 가름이다."""
+        return judges.parse_log(self._log_segments()[-1].text)
 
     def _check_origins(self, daemon_pid: int | None = None) -> None:
         """설치된 ``ante``로 돌 때, 하위 프로세스가 적은 자리가 모두 그 환경의 밑인가.
