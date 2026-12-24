@@ -387,6 +387,9 @@ _FAKE_DAEMON = """
     (run / "ante.pid").write_text(str(os.getpid()))
     (run / "ante.sock").write_text("")
     while not (run / "stop").exists():
+        if (run / "die").exists():
+            (run / "die").unlink()
+            sys.exit(9)
         time.sleep(0.02)
     for name in ("stop", "ante.sock", "ante.pid"):
         (run / name).unlink()
@@ -445,6 +448,23 @@ class TestRestart:
             f"boot {second_pid}",
             f"bye {second_pid}",
         ]
+
+    def test_start_after_a_death_waits_for_the_new_pid(
+        self, fake_daemon: DaemonHarness
+    ) -> None:
+        """앞의 데몬이 소켓과 PID 파일을 남기고 끝나도 새 데몬의 PID를 읽는다."""
+        fake_daemon.start()
+        first_pid = fake_daemon.daemon_pid
+        assert fake_daemon.proc is not None
+        (fake_daemon.socket_path.parent / "die").touch()
+        assert fake_daemon.proc.wait(timeout=30) == 9
+        assert fake_daemon.socket_path.exists()
+        assert fake_daemon.pid_path.read_text() == str(first_pid)
+
+        fake_daemon.start()
+
+        assert fake_daemon.daemon_pid == fake_daemon.proc.pid != first_pid
+        assert fake_daemon.stop() == 0
 
     def test_fresh_start_truncates_log(self, fake_daemon: DaemonHarness) -> None:
         fake_daemon.daemon_log_path.write_text("stale\n")

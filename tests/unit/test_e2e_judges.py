@@ -6,6 +6,7 @@ import ast
 import asyncio
 import contextlib
 import io
+import itertools
 import json
 import logging
 import shutil
@@ -857,11 +858,16 @@ class TestGapExpectation:
 
 
 class _FakeDaemon:
-    """프로세스를 띄우지 않는 가짜 ``Popen``. 로그를 쓰고 준비의 표식을 남긴다."""
+    """프로세스를 띄우지 않는 가짜 ``Popen``. 로그를 쓰고 준비의 표식을 남긴다.
+
+    PID 파일을 지우지 않으므로 띄울 때마다 다른 PID를 쓴다(틀은 앞의 값과 견준다).
+    """
+
+    PIDS = itertools.count(910001)
 
     def __init__(self, env: DaemonHarness, text: str, returncode: int | None) -> None:
         self.env, self.text, self.returncode = env, text, returncode
-        self.pid = 910001
+        self.pid = next(self.PIDS)
         self.stdout = self.stderr = None
 
     def __call__(self, argv: list[str], **kwargs: Any) -> _FakeDaemon:
@@ -1121,11 +1127,14 @@ class TestFixture:
 # 시나리오 파일마다의 (expect_log, expect_gap) 자리의 수. 없는 파일은 (0, 0)이다.
 EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
     "test_bot_lifecycle_overlap.py": (1, 0),
+    "test_forced_kill.py": (1, 0),
     "test_mock_live_fills.py": (1, 0),
     "test_upgrade_boot.py": (4, 1),
 }
 _EXCEPTION_NAMES = ("expect_log", "expect_gap")
 _OFF_LIMITS = frozenset({"cleanup", "findings"})
+_PROCESS_MODULES = frozenset({"os", "signal", "subprocess"})
+_CLI_CALLS = frozenset({"cli", "spawn_cli", "cli_argv"})
 
 
 def _scenario_trees(e2e_dir: Path = E2E_DIR) -> dict[str, ast.Module]:
@@ -1151,7 +1160,8 @@ def _annotation_nodes(tree: ast.AST) -> set[int]:
 
 
 def _bypasses(tree: ast.AST) -> list[str]:
-    """판정을 지나지 않게 하는 꼴: 하네스를 직접 만듦, fixture를 바꿈, 정리에 손댐."""
+    """판정을 지나지 않게 하는 꼴: 하네스를 직접 만듦, fixture를 바꿈, 정리에 손댐,
+    데몬을 틀 밖에서 띄우거나 끝냄(프로세스를 다루는 모듈, ``system start``)."""
     found: list[str] = []
     annotations = _annotation_nodes(tree)
     for node in ast.walk(tree):
@@ -1173,6 +1183,18 @@ def _bypasses(tree: ast.AST) -> list[str]:
             or (node.attr.startswith("_") and getattr(node.value, "id", "") == "daemon")
         ):
             found.append(f"daemon.{node.attr}에 손댄다")
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names = [a.name for a in node.names]
+            sources = names if isinstance(node, ast.Import) else [node.module or ""]
+            found += [
+                f"{name}을 들인다"
+                for name in sources
+                if name.partition(".")[0] in _PROCESS_MODULES
+            ]
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in _CLI_CALLS:
+            words = [getattr(a, "value", None) for a in node.args[:2]]
+            if words == ["system", "start"]:
+                found.append("system start를 직접 부른다")
     return found
 
 
@@ -1204,6 +1226,13 @@ class TestStructure:
             "def test_a(daemon):\n    daemon.cleanup()",
             "def test_a(daemon):\n    daemon.findings.clear()",
             "def test_a(daemon):\n    daemon._boots.clear()",
+            "import subprocess",
+            "import signal as s",
+            "from os import kill",
+            "import os.path",
+            "def test_a(daemon):\n    daemon.cli('system', 'start')",
+            "def test_a(daemon):\n    daemon.spawn_cli('system', 'start')",
+            "def test_a(daemon):\n    run(daemon.cli_argv('system', 'start'))",
         ],
     )
     def test_bypass_is_found(self, code: str) -> None:
@@ -1217,7 +1246,9 @@ class TestStructure:
             def test_a(daemon: DaemonHarness) -> None:
                 daemon.expect_log("a", "ERROR", "x")
                 daemon.expect_gap("R2", "a/b", 1, 0, "r")
-                daemon.start()
+                daemon.start(kill_at="record")
+                daemon.cli("system", "stop")
+                daemon.spawn_cli("bot", "start", "b")
             """
         )
         assert _bypasses(ast.parse(code)) == []

@@ -62,6 +62,7 @@ def _start(ok: bool = True) -> Step:
 
 
 STOP = _cli("system", "stop")
+KILL = {"kind": "kill"}
 
 
 def _record(*steps: Step, outcome: str = "passed") -> dict[str, Any]:
@@ -106,6 +107,10 @@ class TestReached:
     def test_success_after_restart_is_counted(self) -> None:
         steps = (_start(), STOP, _start(), _cli("bot", "list"))
         assert _reached(*steps) == {"system start", "system stop", "bot list"}
+
+    def test_kill_brings_the_daemon_down_and_a_restart_up(self) -> None:
+        steps = (_start(), KILL, _cli("rule", "update", "x"), _start())
+        assert _reached(*steps, _cli("bot", "list")) == {"system start", "bot list"}
 
     def test_start_after_failed_start_is_allowed(self) -> None:
         steps = (_start(ok=False), _start(), _cli("bot", "list"))
@@ -258,7 +263,14 @@ BAD_RECORDS = [
     pytest.param(_record(outcome="skipped"), "통과하지 않은", id="skipped"),
     pytest.param(_without(GOOD, "outcome"), "통과하지 않은", id="no-outcome"),
     pytest.param(GOOD | {"version": 2}, "읽지 못한 기록", id="version"),
-    pytest.param(_record({"kind": "kill"}), "모르는 kind", id="unknown-kind"),
+    pytest.param(_record({"kind": "pause"}), "모르는 kind", id="unknown-kind"),
+    pytest.param(_record(KILL), "떠 있지 않은 데몬의 kill", id="kill-before-start"),
+    pytest.param(
+        _record(_start(), STOP, KILL), "떠 있지 않은 데몬의 kill", id="kill-after-stop"
+    ),
+    pytest.param(
+        _record(_start(), KILL, KILL), "떠 있지 않은 데몬의 kill", id="kill-twice"
+    ),
     pytest.param(_record({"ok": True}), "모르는 kind", id="no-kind"),
     pytest.param(
         _record(_without(_cli("bot", "list"), "failed")), "'failed'", id="no-failed"

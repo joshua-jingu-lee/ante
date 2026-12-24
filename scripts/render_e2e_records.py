@@ -107,6 +107,8 @@ def _step_row(index: int, step: dict[str, Any]) -> str:
         ready = step.get("ready_seconds")
         state = f"준비 {_number(ready)}초" if step.get("ok") else "준비 실패"
         return f"| {index} | 데몬 시작 | - | - | - | {state} |"
+    if step.get("kind") == "kill":
+        return f"| {index} | 강제 종료 | - | - | - | - |"
     args = step.get("args")
     words = args if isinstance(args, list) else []
     command = _text(shlex.join(str(a) for a in words))
