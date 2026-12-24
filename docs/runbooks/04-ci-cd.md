@@ -83,8 +83,8 @@ PR이 열린 뒤 추가 코드 변경이 발생하면 새 head SHA에서 `/code-
 
 - **트리거**: `pull_request`(사전 게이트) + `push: [main]`(머지 결과물 사후 검증)
 - **결과**: branch protection의 required status check는 `ci` 하나다. `lint`·`test`·`docker-build`·`wheel-e2e`는 `ci`가 fail-closed로 집계하는 upstream job이며 각 결과는 CI run에 계속 노출된다([§3.2.1](#321-rationale--머지-안전망-defense-in-depth)).
-- **release PR 추가 검증**: head branch가 `release/*`이면 Docker image의 build와 기동, 빌드한 휠로 도는 e2e를 함께 검증한다. 이 단계에서는 registry push를 하지 않는다.
-- **main push CI(조합 회귀 사후 검증)**: 목적은 base가 뒤처진 PR들이 각자 green으로 순차 머지될 때 main에 들어온 조합 회귀를 main HEAD의 `lint`·`test` 재실행으로 사후 검출하는 것이다. 이미 머지된 결과물에 대한 run이라 머지를 차단하지 않으며(사전 게이트가 아님), required status check 계약은 불변이다. **발화 조건**: 표준 머지 경로는 `pr-approvals.yml`이 **`AUTOMERGE_TOKEN`(PAT)**으로 enable한 auto-merge다(#2437). PAT 머지가 유발한 `push` 이벤트는 `GITHUB_TOKEN`과 달리 GitHub 재귀 방지 규칙에 걸리지 않아 워크플로우를 발화하므로, main push CI는 **전 머지 경로에서 활성화된다**(이전의 GITHUB_TOKEN auto-merge 시절 '미발화' 단서는 #2437 전환으로 해제됨). `push`(`refs/heads/main`)와 `pull_request`(`refs/pull/N/merge`)는 concurrency 그룹 키(`ci-${{ github.ref }}`)가 분리되어 서로 취소하지 않는다.
+- **release PR 추가 검증**: head branch가 `release/*`이면 Docker image의 build와 기동을 함께 검증한다. 이 단계에서는 registry push를 하지 않는다.
+- **main push CI(조합 회귀 사후 검증)**: 목적은 base가 뒤처진 PR들이 각자 green으로 순차 머지될 때 main에 들어온 조합 회귀를 main HEAD의 `lint`·`test`·`wheel-e2e` 재실행으로 사후 검출하는 것이다. 이미 머지된 결과물에 대한 run이라 머지를 차단하지 않으며(사전 게이트가 아님), required status check 계약은 불변이다. **발화 조건**: 표준 머지 경로는 `pr-approvals.yml`이 **`AUTOMERGE_TOKEN`(PAT)**으로 enable한 auto-merge다(#2437). PAT 머지가 유발한 `push` 이벤트는 `GITHUB_TOKEN`과 달리 GitHub 재귀 방지 규칙에 걸리지 않아 워크플로우를 발화하므로, main push CI는 **전 머지 경로에서 활성화된다**(이전의 GITHUB_TOKEN auto-merge 시절 '미발화' 단서는 #2437 전환으로 해제됨). `push`(`refs/heads/main`)와 `pull_request`(`refs/pull/N/merge`)는 concurrency 그룹 키(`ci-${{ github.ref }}`)가 분리되어 서로 취소하지 않는다.
 
 branch protection repository setting은 이 저장소 밖 운영 설정이므로 워크플로우가 직접 수정하지 않는다.
 
@@ -192,7 +192,7 @@ GitHub branch protection에서 required status checks를 사용할 경우, 각 j
 
 - **fail-closed 집계**: `ci` job은 네 upstream job을 `needs`로 선언하고 `if: always()`로 항상 집계 단계에 진입한다. 이어 각 `needs.*.result`가 모두 `success`인지 검사하므로 하나라도 `failure`, `cancelled`, `skipped`이면 `ci`가 실패한다. #1896에서 보강한 skip 우회 방지 계약은 이 구조에 있다.
 - **안정적인 공개 계약**: branch protection은 집계 결과인 `ci` 하나만 요구한다. upstream job 결과는 CI run에 그대로 노출되고 실패는 `ci`를 통해 차단되므로, 내부 job 이름을 branch protection에 중복 결합하지 않아도 현재 workflow의 upstream failure 차단력은 유지된다.
-- **Docker·휠 범위**: `docker-build`와 `wheel-e2e`도 집계 대상이지만 실제 image build와 기동, 휠의 e2e는 `release/*` PR에서만 수행한다. 비-release PR에서는 안내 메시지만 출력하고 success로 종료되며, 그 결과도 `ci`가 확인한다.
+- **Docker·휠 범위**: `docker-build`와 `wheel-e2e`도 집계 대상이지만 실제 image build와 기동은 `release/*` PR에서만, 휠의 e2e는 모든 PR과 main push에서 수행한다. 비-release PR의 `docker-build`는 안내 메시지만 출력하고 success로 종료되며, 그 결과도 `ci`가 확인한다.
 
 #### 3.2.2 비채택 옵션 (ADR-style)
 
@@ -315,7 +315,7 @@ publish.yml
 ```
 
 main에 머지되었다고 자동 릴리스되지는 않는다.
-release PR에서는 Docker image의 build·기동과 휠의 e2e 검증만 수행하고, registry push는 GitHub Release가 published 된 뒤 `publish.yml`에서만 수행한다.
+release PR에서는 Docker image의 build·기동 검증만 수행하고, registry push는 GitHub Release가 published 된 뒤 `publish.yml`에서만 수행한다.
 
 **릴리스 워크플로우 concurrency 비대칭(#2428)**: `semantic-release.yml`에는 정적 concurrency 그룹을 두어 이중 dispatch 시 동시 태그/버전 계산 경합을 막는다. 입력이 동일한 dispatch 간에는 취소돼도 다음 run이 같은 계산을 하므로 무해하다. 단 입력이 다른 dispatch(예: `semantic-release.yml`의 `declare_major` 선언 릴리스, #2417)가 pending 중 무음 취소되면 그 선언이 소실될 수 있으므로, `declare_major` dispatch는 다른 release run이 없는 상태에서만 실행한다. `publish.yml`에는 concurrency를 **두지 않는다** — concurrency 그룹은 pending run을 최대 1개만 유지하고 새 run이 큐잉되면 기존 pending run을 무음 취소하므로, run이 겹치면(실행 1 + pending 1 상태에서 세 번째 트리거) pending 중이던 릴리스의 run이 새 run으로 대체·무음 취소되어 해당 릴리스의 PyPI/GHCR 배포가 누락된다. 이는 막으려던 `:latest` push 경합(희귀)보다 나쁜 실패 모드다. 릴리스는 수동·순차라 겹침 자체가 실질적으로 없어 직렬화 이득도 없다.
 
