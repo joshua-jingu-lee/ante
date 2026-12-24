@@ -9,21 +9,22 @@ command of the CLI registry whose execution class is ``runtime_ipc`` or
 A command is reached when a call of it succeeds while the daemon is up. Steps
 are in recording order (a ``spawn_cli`` call is recorded when its result is
 read): the daemon is up from a ``start`` step whose ``ok`` is true until a
-successful ``system stop``. A ``cli`` step succeeds when
-its ``failed`` is exactly ``False``. A successful ``start`` step reaches
+successful ``system stop`` or a ``kill`` step (the harness killed it). A
+``cli`` step succeeds when its ``failed`` is exactly ``False``. A successful
+``start`` step reaches
 ``system start``. The command of a call is the longest registered prefix of
 its ``args``; a call without one is not counted.
 
 One success is enough: options, branches and the content of the answer are not
-looked at. A daemon that dies without ``system stop`` is only noticed when the
-same record starts it again (exit 2).
+looked at. A daemon that dies without a ``system stop`` or ``kill`` step is
+only noticed when the same record starts it again (exit 2).
 
 The baseline ``scripts/e2e_command_baseline.json`` maps each execution class
 to the sorted names of its unreached commands. Exit 0: the names equal the
 baseline. Exit 1: any name was added or removed. Exit 2: no record, an
 unreadable record or one of another shape, a scenario that did not pass, a
-start while the daemon is up, ``ante`` imported from another checkout, a bad
-baseline or any unexpected error.
+start while the daemon is up, a kill while it is down, ``ante`` imported from
+another checkout, a bad baseline or any unexpected error.
 """
 
 from __future__ import annotations
@@ -115,12 +116,16 @@ def reached_in(
         if kind == "start":
             if up:
                 raise CheckError(
-                    f"{where}: 성공한 system stop 없이 다시 start가 나온다"
+                    f"{where}: 성공한 system stop이나 kill 없이 다시 start가 나온다"
                     " — 데몬이 기록 없이 죽었다"
                 )
             up = _flag(step, "ok", where)
             if up:
                 reached.add(START)
+        elif kind == "kill":
+            if not up:
+                raise CheckError(f"{where}: 떠 있지 않은 데몬의 kill이 나온다")
+            up = False
         elif kind == "cli":
             args = _args(step, where)
             failed = _flag(step, "failed", where)

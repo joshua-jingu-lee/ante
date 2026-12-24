@@ -118,6 +118,15 @@ def test_summary_and_details(tmp_path: Path) -> None:
     assert out.count("<details>") == 2
 
 
+def test_kill_is_one_row(tmp_path: Path) -> None:
+    start = {"kind": "start", "ok": True, "ready_seconds": 1.0}
+    steps = [start, {"kind": "kill"}, start]
+    _write(tmp_path, "a.json", _record("tests/e2e/t.py::t", "passed", steps))
+    lines = render_mod.render(tmp_path).splitlines()
+    assert "| 2 | 강제 종료 | - | - | - | - |" in lines
+    assert "| <code>tests/e2e/t.py::t</code> | 통과 | 12.50 | 0 | 0 | 1 |" in lines
+
+
 def test_table_cells_are_escaped(tmp_path: Path) -> None:
     _write(
         tmp_path,
