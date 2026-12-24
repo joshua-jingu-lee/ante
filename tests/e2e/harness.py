@@ -749,8 +749,7 @@ class DaemonHarness:
         return env
 
     def cli_argv(self, *args: str) -> list[str]:
-        ante = installed_ante()
-        command = [sys.executable, "-m", "ante"] if ante is None else [str(ante)]
+        command = [sys.executable, "-m", "ante"]
         return [*command, "--format", "json", *args]
 
     def cli(self, *args: str, expect_failure: bool = False) -> Any:
