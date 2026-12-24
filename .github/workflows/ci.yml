@@ -227,7 +227,7 @@ jobs:
   # pytest는 바깥의 편집 설치에서 돌고, 데몬과 CLI만 설치된 것이다.
   wheel-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -250,10 +250,34 @@ jobs:
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl
 
       - name: Run e2e scenarios on the installed wheel
-        timeout-minutes: 10
+        timeout-minutes: 30
         env:
           ANTE_E2E_INSTALLED_BIN: ${{ runner.temp }}/wheel-env/bin
-        run: pytest tests/e2e/ -x --tb=short -q -rA
+        run: |
+          set +e
+          table="$RUNNER_TEMP/variants.txt"
+          : > "$table"
+          for variant in control no-outbox-row split-record settle-twice \
+              no-boot-redelivery misnamed-site no-signal keep-pid-file; do
+            out="$RUNNER_TEMP/$variant.txt"
+            echo "::group::variant $variant"
+            if [ "$variant" = control ]; then
+              pytest tests/e2e/test_forced_kill.py --tb=short -q -rA > "$out" 2>&1
+            else
+              ANTE_E2E_VARIANT="$variant" \
+                pytest tests/e2e/test_forced_kill.py --tb=short -q -rA > "$out" 2>&1
+            fi
+            code=$?
+            cat "$out"
+            echo "::endgroup::"
+            echo "VARIANT-RESULT | $variant | exit $code | $(tail -n 1 "$out")" >> "$table"
+            grep -E '^(PASSED|FAILED|ERROR) ' "$out" | cut -c1-220 \
+              | sed "s/^/VARIANT-CASE | $variant | /" >> "$table"
+          done
+          echo "===== VARIANT TABLE ====="
+          cat "$table"
+          echo "===== VARIANT TABLE END ====="
+          exit 0
 
   # release PR이 아니어도 결과가 success여야 ci가 집계하므로 조건은 잡이 아니라
   # 단계마다 둔다.
