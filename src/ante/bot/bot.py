@@ -356,8 +356,8 @@ class Bot:
 
         outbox at-least-once 재전달 시 같은 fill 의 전략 follow-up 이
         이중 발행되지 않도록 bounded dedup 한다. 비빈키 ``fill_dedup_key`` 가
-        이미 처리됐으면 follow-up 을 skip(early-return). 빈키(VirtualProvider
-        직접발행 등 재전달 없는 단발 경로)는 가드 비대상으로 항상 처리한다.
+        이미 처리됐으면 follow-up 을 skip(early-return). 빈키(outbox 없는
+        구성의 직접발행 = 재전달 없는 단발 경로)는 가드 비대상으로 항상 처리한다.
         ``fill_dedup_key`` 를 ``strategy.on_fill`` dict 로 전달해 전략이 자체
         dedup 할 수 있게 한다(보장은 사용자 코드 책임 = known-limitation).
         """

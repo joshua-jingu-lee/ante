@@ -74,10 +74,10 @@ quantity, price, commission, order_type, exchange, timestamp) -> bool`:
   비교는 `on_trade` 자르기와 같은 `quantity > 보유`이고 허용 오차는 없다. 멱등 판정이 먼저라 같은
   `order_id`의 재호출은 보유와 무관하게 `False`다. 겹친 매도는 락이 직렬화해 둘째가 첫째의 커밋을 본다.
 - 트랜잭션: 같은 `asyncio.Lock` 안에서 단일 `Database.transaction()`으로 insert와
-  포지션 반영을 묶는다. 실패하면 rollback되고 예외가 호출자에게 전파된다.
-- 미발행: OrderTracker CAS·outbox enqueue·`OrderFilledEvent` 발행을 하지 않는다.
-  반환 시점에 락과 트랜잭션은 모두 풀려 있고, 발행은 호출자(`VirtualExecutor`)가
-  그 밖에서 한다(빈키 정책: `broker-adapter/18-fill-recovery.md` §10.5).
+  포지션 반영과 outbox 행을 묶는다. 실패하면 rollback되고 예외가 호출자에게 전파된다.
+- 발행: OrderTracker CAS는 하지 않는다. 락과 트랜잭션이 풀린 뒤 호출자
+  (`VirtualExecutor`)가 `publish_direct`로 발행하고 발행됨으로 적는다
+  (`broker-adapter/18-fill-recovery.md` §10.5).
 
 ### crash 원자성
 

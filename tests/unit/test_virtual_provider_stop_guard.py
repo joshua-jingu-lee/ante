@@ -311,15 +311,13 @@ class TestVirtualProviderStopGuard:
 
 
 class TestVirtualProviderFillDedupKeyPolicy:
-    """#1949: VirtualProvider 직접 발행 경로의 fill_dedup_key 빈키 정책.
+    """가상 체결의 fill_dedup_key 정책 (#3781).
 
-    VirtualExecutor 는 가상 체결을 즉시 1회 직접 발행하며 FillApplier/OrderTracker
-    (CAS) 와 outbox 를 거치지 않는다. 결정적 키(order_id:confirmed_cumulative)의
-    산출 기반(CAS 확정 누적값)이 없고 at-least-once 재전달도 없으므로, dedup 비대상
-    이며 fill_dedup_key 는 빈키("")로 발행한다.
+    가상 체결은 전량이라 수량이 곧 확정 누적이다. 거래와 같은 트랜잭션으로 outbox
+    행을 쓰고 끊기면 재전달하므로, 키는 실전과 같은 ``order_id:수량`` 이다.
     """
 
-    async def test_virtual_fill_has_empty_dedup_key(self, eventbus, ledger):
+    async def test_virtual_fill_carries_the_deterministic_key(self, eventbus, ledger):
         executor = VirtualExecutor(
             eventbus=eventbus,
             commission_rate=0.00015,
@@ -348,5 +346,4 @@ class TestVirtualProviderFillDedupKeyPolicy:
         )
 
         assert len(filled) == 1
-        # 빈키 정책: VirtualProvider 직접 발행은 dedup 비대상.
-        assert filled[0].fill_dedup_key == ""
+        assert filled[0].fill_dedup_key == "ord-virt-1:1.0"

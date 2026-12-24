@@ -524,7 +524,7 @@ class TestTreasuryEmptyKeyNotDeduped:
         """빈키 fill 2회 → 정산 2회 (dedup 비대상, 의도된 동작 고정)."""
         await treasury.allocate("bot1", 2_000_000.0)
 
-        # 빈키 sell 2회 — VirtualProvider 직접발행 정책 (재전달 없음 가정).
+        # 빈키 sell 2회 — outbox 없는 구성의 직접발행 (재전달 없음 가정).
         event = _sell_fill_event(
             order_id="ordX",
             bot_id="bot1",

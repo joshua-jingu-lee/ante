@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from ante.account.readiness import RuntimeReadinessRegistry
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
+    from ante.eventbus.events import OrderFilledEvent
     from ante.gateway.gateway import APIGateway
     from ante.trade.fill_applier import FillApplier
 
@@ -275,71 +277,30 @@ class VirtualExecutor:
 
         trade_amount = fill_price * quantity
         commission = self._commission_info.calculate(side, trade_amount)
-        filled_at = clock.now(UTC)
-
+        filled = OrderFilledEvent(
+            order_id=order_id,
+            broker_order_id=f"virtual-{order_id[:8]}",
+            bot_id=event.bot_id,
+            strategy_id=event.strategy_id,
+            account_id=account_id,
+            symbol=symbol,
+            side=side,
+            quantity=quantity,
+            price=fill_price,
+            commission=commission,
+            order_type=order_type,
+            timestamp=clock.now(UTC),
+            exchange=event.exchange,
+        )
         if self._fill_applier is None:
             logger.warning(
                 "VirtualExecutor: fill_applier 미주입 — 가상 체결을 trades·positions에 "
                 "기록하지 않는다 (order_id=%s)",
                 order_id,
             )
-        else:
-            try:
-                recorded = await self._fill_applier.apply_direct_fill(
-                    account_id=account_id,
-                    order_id=order_id,
-                    bot_id=event.bot_id,
-                    strategy_id=event.strategy_id,
-                    symbol=symbol,
-                    side=side,
-                    quantity=quantity,
-                    price=fill_price,
-                    commission=commission,
-                    order_type=order_type,
-                    exchange=event.exchange,
-                    timestamp=filled_at,
-                )
-            except self._fill_applier.InsufficientHoldingsError:
-                logger.warning(
-                    "Virtual 매도 보유 초과 — 주문 실패 종결 (order_id=%s)", order_id
-                )
-                await self._fail_order(
-                    event, error_message="virtual_insufficient_holdings"
-                )
-                return
-            except Exception:
-                logger.exception(
-                    "Virtual 체결 기록 실패 — 주문 실패 종결 (order_id=%s)", order_id
-                )
-                await self._fail_order(
-                    event, error_message="virtual_fill_record_failed"
-                )
-                return
-            if not recorded:
-                logger.warning(
-                    "Virtual 체결 중복 — 발행 생략 (order_id=%s)",
-                    order_id,
-                )
-                return
-
-        await self._eventbus.publish(
-            OrderFilledEvent(
-                order_id=order_id,
-                broker_order_id=f"virtual-{order_id[:8]}",
-                bot_id=event.bot_id,
-                strategy_id=event.strategy_id,
-                account_id=account_id,
-                symbol=symbol,
-                side=side,
-                quantity=quantity,
-                price=fill_price,
-                commission=commission,
-                order_type=order_type,
-                timestamp=filled_at,
-                fill_dedup_key="",
-                exchange=event.exchange,
-            )
-        )
+            await self._eventbus.publish(filled)
+        elif not await self._deliver(self._fill_applier, event, filled):
+            return
         logger.info(
             "Virtual 체결: %s %s %s qty=%s price=%s commission=%s",
             event.bot_id,
@@ -349,3 +310,49 @@ class VirtualExecutor:
             fill_price,
             commission,
         )
+
+    async def _deliver(
+        self, applier: FillApplier, event: Any, filled: OrderFilledEvent
+    ) -> bool:
+        """체결을 기록하고 그 자리에서 발행한다. 기록하지 못하면 종결하고 거짓."""
+        order_id = filled.order_id
+        with applier.direct_delivery(order_id, filled.quantity) as key:
+            try:
+                recorded = await applier.apply_direct_fill(
+                    account_id=filled.account_id,
+                    order_id=order_id,
+                    bot_id=filled.bot_id,
+                    strategy_id=filled.strategy_id,
+                    symbol=filled.symbol,
+                    side=filled.side,
+                    quantity=filled.quantity,
+                    price=filled.price,
+                    commission=filled.commission,
+                    order_type=filled.order_type,
+                    exchange=filled.exchange,
+                    timestamp=filled.timestamp,
+                )
+            except applier.InsufficientHoldingsError:
+                logger.warning(
+                    "Virtual 매도 보유 초과 — 주문 실패 종결 (order_id=%s)", order_id
+                )
+                await self._fail_order(
+                    event, error_message="virtual_insufficient_holdings"
+                )
+                return False
+            except Exception:
+                logger.exception(
+                    "Virtual 체결 기록 실패 — 주문 실패 종결 (order_id=%s)", order_id
+                )
+                await self._fail_order(
+                    event, error_message="virtual_fill_record_failed"
+                )
+                return False
+            if not recorded:
+                logger.warning(
+                    "Virtual 체결 중복 — 발행 생략 (order_id=%s)",
+                    order_id,
+                )
+                return False
+            await applier.publish_direct(replace(filled, fill_dedup_key=key))
+        return True

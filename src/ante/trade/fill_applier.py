@@ -6,12 +6,16 @@ import asyncio
 import logging
 import math
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 from uuid import uuid4
 
 from ante.account.scoping import require_account_id
 from ante.core import clock
+from ante.core.uncancelled import run_to_end
+from ante.trade.fill_outbox import make_fill_dedup_key
 from ante.trade.models import TradeRecord, TradeStatus
 
 if TYPE_CHECKING:
@@ -19,6 +23,7 @@ if TYPE_CHECKING:
 
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
+    from ante.eventbus.events import OrderFilledEvent
     from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
     from ante.trade.order_tracker import OrderTracker
     from ante.trade.position import PositionHistory
@@ -155,7 +160,6 @@ class FillApplier:
         account_id: str,
     ) -> float:
         """Lock 보유 상태의 공통 코어: 단일 트랜잭션 적용, delta 반환(0 이하면 0.0)."""
-        from ante.trade.fill_outbox import make_fill_dedup_key
         from ante.trade.order_tracker import OrderTrackerRecord
 
         assert isinstance(record, OrderTrackerRecord)
@@ -345,6 +349,21 @@ class FillApplier:
             account_id=validated,
             exchange=exchange or "KRX",
         )
+        if not await run_to_end(self._record_direct(trade)):
+            return False
+        logger.info(
+            "가상 체결 기록: order=%s %s %s qty=%s @ %s commission=%s",
+            order_id,
+            side,
+            symbol,
+            quantity,
+            price,
+            commission,
+        )
+        return True
+
+    async def _record_direct(self, trade: TradeRecord) -> bool:
+        """거래와 보유와 outbox 행을 한 트랜잭션으로 쓴다. 새 거래면 참."""
         async with self._lock:
             with self._position_history.defer_cache():
                 async with self._db.transaction():
@@ -369,7 +388,7 @@ class FillApplier:
                             trade.order_type,
                             trade.reason,
                             trade.commission,
-                            timestamp.isoformat(),
+                            trade.timestamp.isoformat() if trade.timestamp else None,
                             trade.order_id,
                             trade.account_id,
                             trade.currency,
@@ -378,24 +397,67 @@ class FillApplier:
                     )
                     if inserted is None:
                         return False
-                    if side == "sell":
+                    if trade.side == "sell":
                         position = await self._position_history.get_current(
-                            bot_id, symbol, account_id=validated
+                            trade.bot_id, trade.symbol, account_id=trade.account_id
                         )
-                        if quantity > position["quantity"]:
+                        if trade.quantity > position["quantity"]:
                             raise InsufficientHoldingsError(
-                                f"apply_direct_fill: sell quantity {quantity} exceeds "
-                                f"holdings {position['quantity']} "
-                                f"(bot={bot_id}, symbol={symbol})"
+                                f"apply_direct_fill: sell quantity {trade.quantity} "
+                                f"exceeds holdings {position['quantity']} "
+                                f"(bot={trade.bot_id}, symbol={trade.symbol})"
                             )
                     await self._position_history.on_trade(trade)
-        logger.info(
-            "가상 체결 기록: order=%s %s %s qty=%s @ %s commission=%s",
-            order_id,
-            side,
-            symbol,
-            quantity,
-            price,
-            commission,
-        )
+                    if self._outbox is not None:
+                        payload = _direct_payload(trade)
+                        await self._outbox.enqueue(
+                            fill_dedup_key=str(payload["fill_dedup_key"]),
+                            payload=payload,
+                        )
         return True
+
+    @contextmanager
+    def direct_delivery(self, order_id: str, quantity: float) -> Iterator[str]:
+        """가상 체결의 기록과 첫 발행을 감싸고 그 키를 준다(outbox가 없으면 빈키).
+
+        블록 안에서는 퍼블리셔가 그 키의 행을 건너뛴다. 블록이 끊기면 붙든 것을 놓은
+        뒤 퍼블리셔를 깨워 남은 행의 발행을 맡긴다.
+        """
+        if self._outbox is None:
+            yield ""
+            return
+        key = make_fill_dedup_key(order_id, quantity)
+        finished = False
+        try:
+            with self._outbox.held(key):
+                yield key
+            finished = True
+        finally:
+            if not finished and self._publisher is not None:
+                self._publisher.notify()
+
+    async def publish_direct(self, event: OrderFilledEvent) -> None:
+        """기록한 가상 체결을 그 자리에서 발행하고 그 outbox 행을 발행됨으로 적는다."""
+        await self._eventbus.publish(event)
+        if self._outbox is not None and event.fill_dedup_key:
+            await self._outbox.mark_key_published(event.fill_dedup_key)
+
+
+def _direct_payload(trade: TradeRecord) -> dict[str, object]:
+    """가상 체결의 ``OrderFilledEvent`` 생성자 인자 payload(전량이라 수량이 누적)."""
+    order_id = str(trade.order_id)
+    return {
+        "account_id": trade.account_id,
+        "order_id": order_id,
+        "broker_order_id": f"virtual-{order_id[:8]}",
+        "bot_id": trade.bot_id,
+        "strategy_id": trade.strategy_id,
+        "symbol": trade.symbol,
+        "side": trade.side,
+        "quantity": trade.quantity,
+        "price": trade.price,
+        "commission": trade.commission,
+        "order_type": trade.order_type,
+        "fill_dedup_key": make_fill_dedup_key(order_id, trade.quantity),
+        "exchange": trade.exchange,
+    }

@@ -193,9 +193,8 @@ publish 전체**를 감싼다.
 
 ### 5.2 이벤트 전달 durability (#1949 — R4 한계 해소)
 
-이전에는 `OrderFilledEvent`가 **commit 이후** 발행되어, commit ↔ event-publish
-사이 narrow crash window에서 다운스트림 이벤트 전달(Treasury 정산·strategy
-`on_fill` 알림)이 유실될 수 있었다(#1946 R4 bounded-limitation).
+이전에는 commit ↔ event-publish 사이 crash window에서 다운스트림 이벤트
+전달(Treasury 정산·strategy `on_fill` 알림)이 유실될 수 있었다(#1946 R4).
 
 **#1949 transactional outbox로 이 crash window를 닫는다(이벤트 무손실)**: §3의
 체결 적용 트랜잭션 **안**에서 `OrderFilledEvent` payload를 `fill_outbox`
@@ -206,7 +205,7 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
 
 전달 시맨틱은 **at-least-once(무손실)**다. publish↔mark 사이 micro-window에서
 같은 이벤트가 두 번 발행될 수 있으나, 각 이벤트는 결정적 `fill_dedup_key`를 실어
-보낸다. #1949는 outbox 무손실 전달 + 결정적 키 제공까지 책임진다.
+보낸다.
 **positions durability는 #1946에서, 이벤트 전달 durability는 #1949에서 종결**한다.
 
 **소비자 멱등화 (#1957 완료)**: at-least-once 재전달 시 비멱등 소비자의
@@ -226,8 +225,7 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
   **follow-up 후보**다. TradeRecorder의 `trades` insert(`INSERT OR IGNORE`)는
   이미 DB-멱등이나 `NotificationEvent` 재발행이 effect 비멱등이라 가드 대상이다.
 - **Gateway = 무변경**(cache invalidate 멱등). **빈키(`""`) = dedup 비대상**
-  (VirtualProvider의 FillApplier direct 적용 후 직접발행·outbox 미주입 fallback
-  = 재전달 없는 단발 경로).
+  (outbox 미주입 fallback = 재전달 없는 단발 경로).
 
 ## 6. FillReconcileScheduler — 백스톱 폴러
 
@@ -459,8 +457,6 @@ hard barrier**다.
   gate**(§11.6 — capability/config flag 분리, canary 검증 후 활성) 2개이며,
   실전 전환 시 검증 전까지 fallback live 활성을 금지한다(§11.6/§11.7
   known-limitation).
-- **소비자 멱등화**(Treasury txn-dedup·Bot/SignalChannel bounded)는 #1949 범위
-  밖이며 별도 이슈(#1957)에서 해소한다. #1949는 소비자 무변경이다.
 
 ## 10. 체결 이벤트 transactional outbox (#1949)
 
@@ -503,20 +499,24 @@ crash window가 잔존하고 빈 `fill_dedup_key`를 쓴다.)
 - **기동 재전달**: `catch_up_once()`가 미발행 row를 id 오름차순으로 한 번 드레인
   한다. main 기동에서 소비자 구독·체결 catch-up 이후 await하여, commit-후-crash로
   미발행된 이벤트를 재전달한다.
-- **드레인 트리거**: `FillApplier`가 enqueue 직후 `notify()`로 워커를 깨운다.
+- **드레인 트리거**: `FillApplier`가 실전 체결을 enqueue한 직후 `notify()`로 워커를
+  깨운다.
   주기 루프(`start()`)는 통지 누락에 대한 백스톱이다.
 - **graceful stop**: `stop()`은 루프를 취소한다. 미발행 row는 outbox에 durable
   하게 남아 다음 기동의 `catch_up_once`가 재전달한다(무손실).
 
-### 10.5 VirtualProvider 빈키 정책
+### 10.5 가상 체결의 outbox 정책
 
-`VirtualExecutor`(`src/ante/bot/providers/virtual.py`)는 가상 체결의 durable 적용
-(`TradeRecord` + positions)을 `FillApplier`의 direct 진입점(`apply_direct_fill`)
-으로 수행한 뒤, 이벤트를 즉시 1회 직접 발행한다. OrderTracker(CAS)·outbox는
-거치지 않는다. direct 진입점의 멱등 키는 내부 `order_id`(결정적 `trade_id`)다.
-이벤트에는 결정적 키의 산출 기반(CAS 확정 누적값)이 없고 at-least-once 재전달도
-없으므로 dedup 비대상이다 → `fill_dedup_key`는 **빈키(`""`)**로 발행한다.
-소비자(#1957)는 빈키를 "dedup 비대상"으로 본다.
+`VirtualExecutor`(`src/ante/bot/providers/virtual.py`)는 가상 체결을 `FillApplier`의
+direct 진입점(`apply_direct_fill`)으로 적용한다. OrderTracker(CAS)는 거치지 않고,
+멱등 키는 내부 `order_id`(결정적 `trade_id`)다. 가상 체결은 거래와 보유와 outbox 행을
+한 트랜잭션으로 쓰고 그 자리에서 한 번 발행한 뒤 발행됨으로 적는다. 발행이 끝나지
+못한 행은 퍼블리셔나 다음 기동이 재전달한다. 키는 `order_id:수량`이다. 빈키는
+outbox가 없는 구성에만 있다.
+
+알려진 한계: 정지의 답과 재전달의 정산 사이의 가용은 정산 전의 값이다. 그 사이의
+예산 회수는 그만큼 더 될 수 있고, 정산 뒤 가용이 음수가 된다. 퍼블리셔가 다른 체결의
+구독자를 기다리는 동안에는 그 사이가 길어진다.
 
 ## 11. position-derived bounded fallback (모의 당일 체결, #2314)
 

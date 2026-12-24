@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
+from ante.core.uncancelled import run_to_end
 from ante.treasury.exceptions import BotNotStoppedError, DuplicateReservationError
 from ante.treasury.models import BotBudget
 
@@ -738,7 +739,11 @@ class Treasury:
     async def reserve_for_order(
         self, bot_id: str, order_id: str, amount: float
     ) -> bool:
-        """주문 제출 시 자금 예약."""
+        """주문 제출 시 자금 예약. 시작하면 취소는 저장이 끝난 뒤에 든다."""
+        return await run_to_end(self._reserve(bot_id, order_id, amount))
+
+    async def _reserve(self, bot_id: str, order_id: str, amount: float) -> bool:
+        """예약의 확인과 메모리의 차감과 저장. 실패하면 메모리를 되돌린다."""
         if not math.isfinite(amount) or amount <= 0:
             raise ValueError("amount must be positive")
         if order_id in self._reservations:
@@ -774,7 +779,12 @@ class Treasury:
         이다. 부분체결 후 취소/실패라면 이미 체결된 분은 ``_on_order_filled`` 에서
         ``spent`` 로 정산되며 ``reserved`` 에서 차감되었으므로, 여기서는 아직
         정산되지 않은 잔여 예약만 회수해 기체결분을 보존한다.
+        시작하면 취소는 저장이 끝난 뒤에 든다.
         """
+        await run_to_end(self._release(bot_id, order_id))
+
+    async def _release(self, bot_id: str, order_id: str) -> None:
+        """예약의 해제의 메모리와 저장. 실패하면 메모리를 되돌린다."""
         budget = self._budgets.get(bot_id)
         entry = self._reservations.pop(order_id, None)
         remaining = entry[1] if entry else 0.0
@@ -1265,6 +1275,12 @@ class Treasury:
         if not self._is_my_event(event):
             return
 
+        if event.bot_id not in self._budgets:
+            return
+        await run_to_end(self._settle_fill(event))
+
+    async def _settle_fill(self, event: Any) -> None:
+        """체결 하나를 한 트랜잭션으로 정산한다. 실패하면 메모리를 되돌린다."""
         budget = self._budgets.get(event.bot_id)
         if not budget:
             return
