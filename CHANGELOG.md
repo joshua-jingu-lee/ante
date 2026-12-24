@@ -2,6 +2,13728 @@
 
 <!-- version list -->
 
+## v0.13.0 (2026-12-24)
+
+### Bug Fixes
+
+- #3227 사용자에게 보이는 문구 37줄이 조사를 변수 대신 고정 낱말에 붙인다 — 계좌·봇·멤버 ID와 이름의 끝소리와 상관없이 조사가 맞는다
+  ([#3233](https://github.com/joshua-jingu-lee/ante/pull/3233),
+  [`78283cc`](https://github.com/joshua-jingu-lee/ante/commit/78283cc4c0c5d11d3b01879c0e31fc68e17ddd00))
+
+- **account**: #2570 예약 버퍼 컬럼이 없는 옛 행에 마이그레이션이 넣었을 값을 쓴다
+  ([#2891](https://github.com/joshua-jingu-lee/ante/pull/2891),
+  [`6e2a8d9`](https://github.com/joshua-jingu-lee/ante/commit/6e2a8d9879eb77be91f19c72be5de1210e79288f))
+
+- **account**: #2570 예약 버퍼 컬럼이 없는 행을 마이그레이션이 줬을 값으로 로드한다
+  ([#2891](https://github.com/joshua-jingu-lee/ante/pull/2891),
+  [`6e2a8d9`](https://github.com/joshua-jingu-lee/ante/commit/6e2a8d9879eb77be91f19c72be5de1210e79288f))
+
+- **account**: #2629 계좌 삭제의 활성 봇 검사가 조회 실패를 0건으로 읽지 않는다
+  ([#2892](https://github.com/joshua-jingu-lee/ante/pull/2892),
+  [`91a66f8`](https://github.com/joshua-jingu-lee/ante/commit/91a66f88a66c94a31ce0ffa329c62eba12254753))
+
+- **account**: #2667 계좌 활성화·삭제의 DB 쓰기가 실패하면 캐시를 되돌린다
+  ([#2859](https://github.com/joshua-jingu-lee/ante/pull/2859),
+  [`284d962`](https://github.com/joshua-jingu-lee/ante/commit/284d962f1f277e3820b32cddd624387cc0035d6d))
+
+- **account**: #2667 활성화·삭제의 상태 쓰기가 실패하면 캐시를 되돌린다
+  ([#2859](https://github.com/joshua-jingu-lee/ante/pull/2859),
+  [`284d962`](https://github.com/joshua-jingu-lee/ante/commit/284d962f1f277e3820b32cddd624387cc0035d6d))
+
+- **account**: #2730 인증정보 인자의 형식 오류 메시지에서 원문을 빼고 허용 key 판정을 앞으로 옮긴다
+  ([#2848](https://github.com/joshua-jingu-lee/ante/pull/2848),
+  [`4d13d7e`](https://github.com/joshua-jingu-lee/ante/commit/4d13d7e0efddf2b8bc77a55f571ba3ef74c95f31))
+
+- **account**: #2805 test 브로커의 계좌를 가상 거래 전용으로 한다
+  ([#2994](https://github.com/joshua-jingu-lee/ante/pull/2994),
+  [`c8078a6`](https://github.com/joshua-jingu-lee/ante/commit/c8078a6f52b89b1527516ac9a208304f12f25e5e))
+
+- **account**: #2805 test 브로커의 계좌를 실전 모드로 만들 수 없게 한다
+  ([#2994](https://github.com/joshua-jingu-lee/ante/pull/2994),
+  [`c8078a6`](https://github.com/joshua-jingu-lee/ante/commit/c8078a6f52b89b1527516ac9a208304f12f25e5e))
+
+- **account**: #2825 빈 값·공백만의 인증정보를 계좌 생성·수정·봇 시작에서 같은 기준으로 거부한다
+  ([#2989](https://github.com/joshua-jingu-lee/ante/pull/2989),
+  [`e421909`](https://github.com/joshua-jingu-lee/ante/commit/e421909b6fb3fe4fde3b23ef8cbded2ac43b7189))
+
+- **account**: #2825 인증정보의 빈 값과 공백만의 값을 생성·수정·봇 시작에서 같은 기준으로 거부한다
+  ([#2989](https://github.com/joshua-jingu-lee/ante/pull/2989),
+  [`e421909`](https://github.com/joshua-jingu-lee/ante/commit/e421909b6fb3fe4fde3b23ef8cbded2ac43b7189))
+
+- **account**: #2858 계좌 정지의 DB 쓰기가 실패해도 정지가 유지되고 봇이 멈추며, 다시 보낸 정지가 쓰기를 다시 시도한다
+  ([#3044](https://github.com/joshua-jingu-lee/ante/pull/3044),
+  [`1dcc678`](https://github.com/joshua-jingu-lee/ante/commit/1dcc6786ad6498f428677004ccf00a19a4639cd0))
+
+- **account**: #2858 정지의 DB 쓰기가 실패하면 정지를 유지하고 정지 이벤트와 알림을 낸 뒤 다시 보낸 정지가 쓰기를 다시 시도한다
+  ([#3044](https://github.com/joshua-jingu-lee/ante/pull/3044),
+  [`1dcc678`](https://github.com/joshua-jingu-lee/ante/commit/1dcc6786ad6498f428677004ccf00a19a4639cd0))
+
+- **account**: #2895 mock 계좌의 broker_config 가격 값을 계좌 생성에서 검사한다
+  ([#2981](https://github.com/joshua-jingu-lee/ante/pull/2981),
+  [`733ce1e`](https://github.com/joshua-jingu-lee/ante/commit/733ce1e85de12154962b4d0f4c83a908ff653fbf))
+
+- **account**: #2895 mock 계좌의 직접 가격 값을 계좌 생성에서 검사한다
+  ([#2981](https://github.com/joshua-jingu-lee/ante/pull/2981),
+  [`733ce1e`](https://github.com/joshua-jingu-lee/ante/commit/733ce1e85de12154962b4d0f4c83a908ff653fbf))
+
+- **account**: #2924 킬 스위치의 일괄 정지가 실패한 계좌를 넘어 끝까지 시도하고 부분 실패를 오류로 끝낸다
+  ([#3000](https://github.com/joshua-jingu-lee/ante/pull/3000),
+  [`3647bea`](https://github.com/joshua-jingu-lee/ante/commit/3647bea4114351f84bdad5d6212418b167aedb62))
+
+- **account**: #2924 킬 스위치의 일괄 정지가 한 계좌의 실패를 넘어 모든 계좌를 시도하고, 부분 실패를 오류로 알린다
+  ([#3000](https://github.com/joshua-jingu-lee/ante/pull/3000),
+  [`3647bea`](https://github.com/joshua-jingu-lee/ante/commit/3647bea4114351f84bdad5d6212418b167aedb62))
+
+- **account**: #3077 전체 정지가 계좌마다 기록하기 전에 모든 활성 계좌를 메모리에서 정지시킨다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3077 전체 정지가 모든 계좌의 새 주문을 먼저 막고, 그 뒤에 계좌별로 기록·정리한다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3077 전체 정지와 겹친 활성화가 미기록 표시를 지워도 먼저 정지시킨 계좌를 기록하고, 그 사이 삭제된 계좌는 건너뛴다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3509 계좌 생성의 삽입에서 기본 키 위반을 이미 있는 계좌의 등록된 오류로 바꾸고 최초 테스트 계좌는 기존 계좌를 돌려준다 — 겹친 생성의 진 쪽이
+  미분류 오류로 끝나지 않는다 ([#3513](https://github.com/joshua-jingu-lee/ante/pull/3513),
+  [`09c1992`](https://github.com/joshua-jingu-lee/ante/commit/09c19929667531afad9a5fcb2e179bb853802d04))
+
+- **account**: #3509 계좌 생성의 삽입의 기본 키 위반을 이미 있는 계좌의 등록된 오류로 끝내고 최초 테스트 계좌는 기존 계좌를 돌려준다 — 겹침에서 진 쪽이
+  미분류 오류로 끝나지 않는다 ([#3513](https://github.com/joshua-jingu-lee/ante/pull/3513),
+  [`09c1992`](https://github.com/joshua-jingu-lee/ante/commit/09c19929667531afad9a5fcb2e179bb853802d04))
+
+- **account**: #3517 기동의 계좌 초기화가 삭제 상태의 테스트 계좌만 남은 경우 오류의 문구에 복구 안내를 덧붙인다 — 오류의 종류와 코드와 종료 코드는 그대로다
+  ([#3526](https://github.com/joshua-jingu-lee/ante/pull/3526),
+  [`ff8d39e`](https://github.com/joshua-jingu-lee/ante/commit/ff8d39e0d2e6d6b527ff6295d962cce3f52cc289))
+
+- **account**: #3517 삭제 상태의 테스트 계좌만 남은 DB의 기동 실패의 문구에 복구 안내를 덧붙인다 — 다른 ID의 계좌를 만든 뒤 기동하라고 알린다
+  ([#3526](https://github.com/joshua-jingu-lee/ante/pull/3526),
+  [`ff8d39e`](https://github.com/joshua-jingu-lee/ante/commit/ff8d39e0d2e6d6b527ff6295d962cce3f52cc289))
+
+- **account**: #3524 서버의 계좌 정지와 재개가 DB에서 삭제된 계좌의 상태를 덮지 않는다 — 서버 기동과 겹쳐 삭제한 계좌가 되돌아오지 않는다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **account**: #3524 서버의 계좌 정지와 재개는 DB의 그 계좌가 삭제 상태가 아닐 때만 상태를 쓴다 — 서버가 읽은 뒤 삭제된 계좌가 되돌아오지 않는다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **account**: #3524 쓴 뒤의 삭제 여부 확인이 실패하면 삭제가 아닌 것으로 보아 정지와 재개가 전과 같은 길을 탄다 — 정지의 이벤트가 빠지지 않는다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **approval**: #2582 배정·교체 결재가 사전 검증과 실행에서 전략의 채택 상태를 확인한다
+  ([#2841](https://github.com/joshua-jingu-lee/ante/pull/2841),
+  [`8fb7afb`](https://github.com/joshua-jingu-lee/ante/commit/8fb7afb78da68d406a98adaa7801e69e6d849cbc))
+
+- **approval**: #2582 전략 배정·교체 결재가 사전 검증과 실행에서 전략의 채택 상태를 확인한다
+  ([#2841](https://github.com/joshua-jingu-lee/ante/pull/2841),
+  [`8fb7afb`](https://github.com/joshua-jingu-lee/ante/commit/8fb7afb78da68d406a98adaa7801e69e6d849cbc))
+
+- **approval**: #2686 전략 채택 결재가 리포트의 존재를 확인하고, 폐기 결재가 report_id의 누락을 거부한다
+  ([#2914](https://github.com/joshua-jingu-lee/ante/pull/2914),
+  [`2cfa3d1`](https://github.com/joshua-jingu-lee/ante/commit/2cfa3d1b857182159c51e40d84ec4af45ef6996d))
+
+- **approval**: #2686 채택 결재는 없는 리포트를, 폐기 결재는 report_id 누락을 사전 검증에서 거부한다
+  ([#2914](https://github.com/joshua-jingu-lee/ante/pull/2914),
+  [`2cfa3d1`](https://github.com/joshua-jingu-lee/ante/commit/2cfa3d1b857182159c51e40d84ec4af45ef6996d))
+
+- **approval**: #2840 전략 교체 결재의 요청 검증을 봇 관리자와 같은 규칙에 맞춘다 — 실행 중과 정지 중인 봇만 거부한다
+  ([#3374](https://github.com/joshua-jingu-lee/ante/pull/3374),
+  [`0daeae6`](https://github.com/joshua-jingu-lee/ante/commit/0daeae680f8e19a26272c25f35dd282104fcfe54))
+
+- **approval**: #2840 전략 교체 결재의 요청 검증이 실행 중·정지 중인 봇만 거부한다 — 생성 직후·오류 상태의 봇은 받는다
+  ([#3374](https://github.com/joshua-jingu-lee/ante/pull/3374),
+  [`0daeae6`](https://github.com/joshua-jingu-lee/ante/commit/0daeae680f8e19a26272c25f35dd282104fcfe54))
+
+- **approval**: #2933 전략 배정 결재가 없는 봇을 생성 단계에서 거부하고, 실행기 테스트가 실제 실행기를 쓴다
+  ([#2952](https://github.com/joshua-jingu-lee/ante/pull/2952),
+  [`ade05fb`](https://github.com/joshua-jingu-lee/ante/commit/ade05fb16be6d7e0a06a82534a5e8aa98eee5996))
+
+- **approval**: #2933 전략 배정 결재의 검증기가 봇의 존재를 확인하고, 실행기 테스트가 실제 조립을 쓴다
+  ([#2952](https://github.com/joshua-jingu-lee/ante/pull/2952),
+  [`ade05fb`](https://github.com/joshua-jingu-lee/ante/commit/ade05fb16be6d7e0a06a82534a5e8aa98eee5996))
+
+- **approval**: #3116 결재 상태 전이를 읽은 상태일 때만 바꾸는 조건부 갱신으로 옮겨, 겹친 처리에서 한 호출만 전이하고 실행한다
+  ([#3122](https://github.com/joshua-jingu-lee/ante/pull/3122),
+  [`97a5d28`](https://github.com/joshua-jingu-lee/ante/commit/97a5d28cdbe4ec6b11f6b815ef437a07ea419cae))
+
+- **approval**: #3116 결재의 상태 전이가 읽은 상태일 때만 일어나, 겹친 승인·거절이 두 번 실행되거나 상태를 덮어쓰지 않는다
+  ([#3122](https://github.com/joshua-jingu-lee/ante/pull/3122),
+  [`97a5d28`](https://github.com/joshua-jingu-lee/ante/commit/97a5d28cdbe4ec6b11f6b815ef437a07ea419cae))
+
+- **approval**: #3441 등록 상태가 아닌 전략의 채택 결재를 요청 단계에서 거부하고 실행기는 전략을 먼저 바꾼다
+  ([#3445](https://github.com/joshua-jingu-lee/ante/pull/3445),
+  [`a0c99cc`](https://github.com/joshua-jingu-lee/ante/commit/a0c99cc2bc2c6a897d21a7aa88a2974ce31deeef))
+
+- **approval**: #3441 채택 결재가 등록 상태가 아닌 전략을 요청 단계에서 거부하고 전략을 먼저 바꾼다 — 실행이 실패해도 리포트만 채택으로 남지 않는다
+  ([#3445](https://github.com/joshua-jingu-lee/ante/pull/3445),
+  [`a0c99cc`](https://github.com/joshua-jingu-lee/ante/commit/a0c99cc2bc2c6a897d21a7aa88a2974ce31deeef))
+
+- **approval**: #3530 예산 변경 결재의 전결 판정이 변경분을 실제 할당에서 계산한다
+  ([#3537](https://github.com/joshua-jingu-lee/ante/pull/3537),
+  [`1b94af9`](https://github.com/joshua-jingu-lee/ante/commit/1b94af9aeeed5fa285098217c27266453cc2b07c))
+
+- **approval**: #3530 예산 변경 결재의 전결 판정이 변경분을 실제 할당에서 계산한다 — 요청에 적힌 값에 기대지 않는다
+  ([#3537](https://github.com/joshua-jingu-lee/ante/pull/3537),
+  [`1b94af9`](https://github.com/joshua-jingu-lee/ante/commit/1b94af9aeeed5fa285098217c27266453cc2b07c))
+
+- **approval**: #3531 예산 변경과 봇 생성 결재가 받는 형식 밖의 요청을 제출과 재상신과 승인 실행에서 거부한다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3531 예산 변경과 봇 생성의 결재가 형식이 맞지 않는 요청을 제출 때 거부한다 — 승인 실행 때도 같은 판정으로 다시 검사한다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3547 dict가 아닌 매핑의 매개변수를 고치기 전처럼 받고 손으로 만든 예외의 분기를 지운다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3547 예산 변경의 판정을 원값에 먼저 적용하고 원값을 그대로 넘긴다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3575 객체가 아닌 봇 유형의 매개변수를 dict로 넓혀 받지 않고 형식 실패의 검증 주체를 검증기로 적는다
+  ([#3578](https://github.com/joshua-jingu-lee/ante/pull/3578),
+  [`da55fb3`](https://github.com/joshua-jingu-lee/ante/commit/da55fb369a53ad7a81dc98b1ebd1b103c63cc61f))
+
+- **approval**: #3575 봇 유형의 결재의 매개변수를 모델로 읽고 봇 정지에 형식만 보는 검증기를 둔다
+  ([#3578](https://github.com/joshua-jingu-lee/ante/pull/3578),
+  [`da55fb3`](https://github.com/joshua-jingu-lee/ante/commit/da55fb369a53ad7a81dc98b1ebd1b103c63cc61f))
+
+- **approval**: #3575 봇 유형의 결재의 매개변수를 모델로 읽고 봇 정지에 형식의 검증기를 둔다
+  ([#3578](https://github.com/joshua-jingu-lee/ante/pull/3578),
+  [`da55fb3`](https://github.com/joshua-jingu-lee/ante/commit/da55fb369a53ad7a81dc98b1ebd1b103c63cc61f))
+
+- **approval**: #3579 결재가 다루는 계좌의 값의 읽기를 한 입구로 모으고 객체가 아닌 매개변수를 형식의 오류로 거부한다
+  ([#3581](https://github.com/joshua-jingu-lee/ante/pull/3581),
+  [`64ddf91`](https://github.com/joshua-jingu-lee/ante/commit/64ddf916be13b358a27ab782306b069db53e7af6))
+
+- **approval**: #3579 전략의 채택과 폐기와 규칙 변경의 결재의 매개변수를 모델로 읽는다
+  ([#3582](https://github.com/joshua-jingu-lee/ante/pull/3582),
+  [`46848c9`](https://github.com/joshua-jingu-lee/ante/commit/46848c9be1933c687847e96ca8df18f1cfd9c681))
+
+- **approval**: #3593 봇 생성의 결재의 설정을 모델로 읽고 봇 설정의 입구들이 같은 정본을 쓴다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3690 결재의 예산 변경이 IPC의 예산 입구와 같은 확인을 거친다 — 봇의 존재와 계좌의 일치와 삭제 중을 한 함수로
+  ([#3697](https://github.com/joshua-jingu-lee/ante/pull/3697),
+  [`18e23ea`](https://github.com/joshua-jingu-lee/ante/commit/18e23ea5067e83e7e1a5ea414a9dc6b2aee9d44a))
+
+- **approval**: #3690 예산 변경의 입구들이 봇의 존재와 계좌와 삭제 중을 한 함수로 확인한다
+  ([#3697](https://github.com/joshua-jingu-lee/ante/pull/3697),
+  [`18e23ea`](https://github.com/joshua-jingu-lee/ante/commit/18e23ea5067e83e7e1a5ea414a9dc6b2aee9d44a))
+
+- **autopilot**: #2538 큐 수집 완전성 검사·body 복원·두 번째 수집 경로 제거
+  ([#2550](https://github.com/joshua-jingu-lee/ante/pull/2550),
+  [`342e200`](https://github.com/joshua-jingu-lee/ante/commit/342e2006f55230b4b711594d90a523fc304adc44))
+
+- **autopilot**: #2538 큐 수집 출력 축소·인코딩 고정·total_count 검증
+  ([#2550](https://github.com/joshua-jingu-lee/ante/pull/2550),
+  [`342e200`](https://github.com/joshua-jingu-lee/ante/commit/342e2006f55230b4b711594d90a523fc304adc44))
+
+- **autopilot**: #2538 큐 수집 호출에서 QUEUE_FILE을 mktemp로 정의
+  ([#2550](https://github.com/joshua-jingu-lee/ante/pull/2550),
+  [`342e200`](https://github.com/joshua-jingu-lee/ante/commit/342e2006f55230b4b711594d90a523fc304adc44))
+
+- **backtest**: #2633 거래 기록과 이력이 체결된 주문의 유형을 적는다
+  ([#2928](https://github.com/joshua-jingu-lee/ante/pull/2928),
+  [`6906fe5`](https://github.com/joshua-jingu-lee/ante/commit/6906fe59e0ebcc4eb8d1c55ba6d68864d5c8f075))
+
+- **backtest**: #2633 거래 이력의 주문 유형을 실제로 낸 유형으로 적는다
+  ([#2928](https://github.com/joshua-jingu-lee/ante/pull/2928),
+  [`6906fe5`](https://github.com/joshua-jingu-lee/ante/commit/6906fe59e0ebcc4eb8d1c55ba6d68864d5c8f075))
+
+- **backtest**: #2634 MDD 지속 기간을 봉 수가 아니라 일별 곡선의 일수로 센다
+  ([#2930](https://github.com/joshua-jingu-lee/ante/pull/2930),
+  [`0f9bcf4`](https://github.com/joshua-jingu-lee/ante/commit/0f9bcf4c9de3fc4fd743675f1d2897f9c94dd40e))
+
+- **backtest**: #2634 최대 낙폭의 지속 기간을 봉 수가 아니라 일별 곡선의 일수로 센다
+  ([#2930](https://github.com/joshua-jingu-lee/ante/pull/2930),
+  [`0f9bcf4`](https://github.com/joshua-jingu-lee/ante/commit/0f9bcf4c9de3fc4fd743675f1d2897f9c94dd40e))
+
+- **backtest**: #2734 넓은 except를 SystemExit로 다시 던지고 독스트링의 이력 표기를 뺀다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **backtest**: #2734 백테스트의 실패 메시지에 트레이스백 대신 예외의 종류·메시지·전략 파일의 줄만 싣는다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **backtest**: #2734 자식 실패의 message에 트레이스백 대신 종류·메시지·전략 파일 줄만 싣는다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **backtest**: #2794 빈 이력 text가 완성된 안내 문장을 다시 서식에 넣지 않는다
+  ([#2868](https://github.com/joshua-jingu-lee/ante/pull/2868),
+  [`e8633d1`](https://github.com/joshua-jingu-lee/ante/commit/e8633d1059bf698efbff7e043c6754e6bcde321c))
+
+- **backtest**: #3309 백테스트가 전략 파일을 한 번 읽어 검증한 텍스트를 로드한다 — 검증과 로드 사이에 파일이 바뀌어도 검증하지 않은 내용이 실행되지 않는다
+  ([#3314](https://github.com/joshua-jingu-lee/ante/pull/3314),
+  [`de08d01`](https://github.com/joshua-jingu-lee/ante/commit/de08d01042f199417415931203e96f6f554602f0))
+
+- **backtest**: #3309 백테스트가 전략 파일을 한 번 읽어 검증한 텍스트를 로드한다 — 검증과 로드 사이에 파일이 바뀌어도 실행되는 것은 검증한 텍스트다
+  ([#3314](https://github.com/joshua-jingu-lee/ante/pull/3314),
+  [`de08d01`](https://github.com/joshua-jingu-lee/ante/commit/de08d01042f199417415931203e96f6f554602f0))
+
+- **backtest**: #3311 쓰기가 결과 파일 이름을 거부해도 백테스트가 예외로 끝나지 않는다 — 파일을 쓰는 호출 하나만 감싸 저장 실패와 같은 꼴로 건너뛴다
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **bot**: #2573 세대를 올리는 시점을 테스트로 잠그고 버림·무시 로그를 보강한다
+  ([#2594](https://github.com/joshua-jingu-lee/ante/pull/2594),
+  [`1f9e90e`](https://github.com/joshua-jingu-lee/ante/commit/1f9e90ea2ba8f81ba7dcc6e08e49fe0187d1e761))
+
+- **bot**: #2573 정지가 끝난 봇만 ERROR 덮기에서 빼고 표식의 시점을 테스트로 잠근다
+  ([#2602](https://github.com/joshua-jingu-lee/ante/pull/2602),
+  [`2020f79`](https://github.com/joshua-jingu-lee/ante/commit/2020f797b859f68f1da32101f3fa58cf9eaa1ac6))
+
+- **bot**: #2573 정지가 시작된 봇의 on_step·on_data 시그널을 주문 요청으로 발행하지 않는다
+  ([#2602](https://github.com/joshua-jingu-lee/ante/pull/2602),
+  [`2020f79`](https://github.com/joshua-jingu-lee/ante/commit/2020f797b859f68f1da32101f3fa58cf9eaa1ac6))
+
+- **bot**: #2573 정지나 재시작을 건넌 외부 시그널과 옛 루프가 실행되지 않게 한다
+  ([#2594](https://github.com/joshua-jingu-lee/ante/pull/2594),
+  [`1f9e90e`](https://github.com/joshua-jingu-lee/ante/commit/1f9e90ea2ba8f81ba7dcc6e08e49fe0187d1e761))
+
+- **bot**: #2576 가상 시장가가 불리언 아닌 유한 양수가 아닌 가격을 받으면 virtual_market_price_unavailable로 끝낸다
+  ([#2899](https://github.com/joshua-jingu-lee/ante/pull/2899),
+  [`5af4256`](https://github.com/joshua-jingu-lee/ante/commit/5af4256282744e21c5908a6d441aaabc8e85789a))
+
+- **bot**: #2576 가상 실행기가 유효하지 않은 시장가 가격을 정해진 사유로 종결한다
+  ([#2899](https://github.com/joshua-jingu-lee/ante/pull/2899),
+  [`5af4256`](https://github.com/joshua-jingu-lee/ante/commit/5af4256282744e21c5908a6d441aaabc8e85789a))
+
+- **bot**: #2596 오류로 끝난 전략 인스턴스를 버릴 때 on_stop을 한 번 부른다 — 자동 재시작·재개·전략 교체
+  ([#3379](https://github.com/joshua-jingu-lee/ante/pull/3379),
+  [`d80bdde`](https://github.com/joshua-jingu-lee/ante/commit/d80bdde07e31aa346ea660caebcfe897bbd51300))
+
+- **bot**: #2596 오류로 끝난 전략 인스턴스를 버릴 때 정리 콜백을 부른다 — 자동 재시작과 재개와 전략 교체
+  ([#3379](https://github.com/joshua-jingu-lee/ante/pull/3379),
+  [`d80bdde`](https://github.com/joshua-jingu-lee/ante/commit/d80bdde07e31aa346ea660caebcfe897bbd51300))
+
+- **bot**: #2599 정지 중인 봇의 삭제가 열린 주문을 남기지 않는다 — 정지의 완료를 기다린 뒤 정리하고 제한 시간을 넘기면 직접 취소한다
+  ([#3414](https://github.com/joshua-jingu-lee/ante/pull/3414),
+  [`8ec961e`](https://github.com/joshua-jingu-lee/ante/commit/8ec961eb4b3c87c259343d03787a6ff3e8044583))
+
+- **bot**: #2599 정지 중인 봇의 삭제가 정지의 완료를 기다린 뒤 열린 주문을 정리한다
+  ([#3414](https://github.com/joshua-jingu-lee/ante/pull/3414),
+  [`8ec961e`](https://github.com/joshua-jingu-lee/ante/commit/8ec961eb4b3c87c259343d03787a6ff3e8044583))
+
+- **bot**: #2600 계좌 정지가 그 계좌 봇의 예약된 자동 재시작을 취소하고, 재시작 직전에 계좌가 활성인지 다시 본다
+  ([#3022](https://github.com/joshua-jingu-lee/ante/pull/3022),
+  [`7816418`](https://github.com/joshua-jingu-lee/ante/commit/78164182ca06cb9179e8d0632a939f5420b871e9))
+
+- **bot**: #2601 Bot.start가 연속 실패 횟수를 0으로 되돌려, 다시 시작한 봇이 이전 실행의 실패를 이어받지 않는다
+  ([#3023](https://github.com/joshua-jingu-lee/ante/pull/3023),
+  [`b4880ce`](https://github.com/joshua-jingu-lee/ante/commit/b4880cead2bb17c6e2da46d18708dca4ba4a34e6))
+
+- **bot**: #2601 다시 시작한 봇이 이전 실행의 연속 실패 횟수를 이어받지 않는다
+  ([#3023](https://github.com/joshua-jingu-lee/ante/pull/3023),
+  [`b4880ce`](https://github.com/joshua-jingu-lee/ante/commit/b4880cead2bb17c6e2da46d18708dca4ba4a34e6))
+
+- **bot**: #2679 대사 스케줄러의 겹친 시작이 루프를 둘 만들지 않고, 시작 중 정지가 루프를 남기지 않게 한다
+  ([#2886](https://github.com/joshua-jingu-lee/ante/pull/2886),
+  [`4b88062`](https://github.com/joshua-jingu-lee/ante/commit/4b88062906cb10eb72d7c3a6efcd3fd2dc43019d))
+
+- **bot**: #2679 대사 스케줄러의 시작이 겹치거나 시작 도중에 정지해도 루프가 남지 않게 한다
+  ([#2886](https://github.com/joshua-jingu-lee/ante/pull/2886),
+  [`4b88062`](https://github.com/joshua-jingu-lee/ante/commit/4b88062906cb10eb72d7c3a6efcd3fd2dc43019d))
+
+- **bot**: #2697 on_stop이 실패해도 정지를 끝까지 마친다
+  ([#2887](https://github.com/joshua-jingu-lee/ante/pull/2887),
+  [`d862fc2`](https://github.com/joshua-jingu-lee/ante/commit/d862fc20ef635253f8cdaec4b06e621df97f8e0c))
+
+- **bot**: #2697 on_stop이 실패해도 정지를 마치고 규칙을 내린 뒤 예외를 올린다
+  ([#2887](https://github.com/joshua-jingu-lee/ante/pull/2887),
+  [`d862fc2`](https://github.com/joshua-jingu-lee/ante/commit/d862fc20ef635253f8cdaec4b06e621df97f8e0c))
+
+- **bot**: #2698 삭제 중이거나 삭제된 봇에 배정·교체·수정이 쓰지 않는다
+  ([#2860](https://github.com/joshua-jingu-lee/ante/pull/2860),
+  [`154be5f`](https://github.com/joshua-jingu-lee/ante/commit/154be5f26c49e3c78aeb488146d9e33ef138a262))
+
+- **bot**: #2698 삭제된(삭제 중인) 봇에 전략 교체·수정이 쓰지 않게 한다
+  ([#2860](https://github.com/joshua-jingu-lee/ante/pull/2860),
+  [`154be5f`](https://github.com/joshua-jingu-lee/ante/commit/154be5f26c49e3c78aeb488146d9e33ef138a262))
+
+- **bot**: #2700 삭제한 봇 id로 다시 만드는 것을 거부한다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **bot**: #2701 구독 해제 뒤 실패한 삭제의 봇은 다시 삭제만 받는다 — DB 쓰기를 목록 제거보다 먼저, 시작·재개·배정 재시작은 BotStateConflict,
+  자동 재시작은 조용히 그만 ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2701 실패한 봇 삭제가 반쯤 지워진 봇을 다시 띄우지 않는다 — DB 쓰기를 목록 제거보다 먼저 하고, 구독 해제 뒤 실패한 삭제의 봇은 다시 삭제만
+  받는다 (시작·재개·배정 재시작은 BotStateConflict, 자동 재시작은 그만둔다)
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2701 자동 재시작이 계좌 확인 뒤의 상태 확인에서도 끝나지 않은 삭제를 본다 — 계좌 조회를 기다리는 사이에 실패한 삭제의 봇을 띄우지 않는다
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2813 값의 형이 틀린 봇 설정 행도 그 행만 건너뛴다
+  ([#2945](https://github.com/joshua-jingu-lee/ante/pull/2945),
+  [`0736a6c`](https://github.com/joshua-jingu-lee/ante/commit/0736a6c03daa2ae551b65b7eb164e56550300a1a))
+
+- **bot**: #2813 데몬을 재시작하면 DB의 봇을 시작 전 상태로 복원한다
+  ([#2945](https://github.com/joshua-jingu-lee/ante/pull/2945),
+  [`0736a6c`](https://github.com/joshua-jingu-lee/ante/commit/0736a6c03daa2ae551b65b7eb164e56550300a1a))
+
+- **bot**: #2813 데몬이 기동할 때 삭제되지 않은 봇을 시작 전 상태로 복원한다
+  ([#2945](https://github.com/joshua-jingu-lee/ante/pull/2945),
+  [`0736a6c`](https://github.com/joshua-jingu-lee/ante/commit/0736a6c03daa2ae551b65b7eb164e56550300a1a))
+
+- **bot**: #2816 가상 봇의 뷰가 잔고는 봇 예산에서, 보유는 포지션 표에서 읽는다
+  ([#2983](https://github.com/joshua-jingu-lee/ante/pull/2983),
+  [`8707a89`](https://github.com/joshua-jingu-lee/ante/commit/8707a898dc2d7fc54cd2c23a55d34a4af65ebb22))
+
+- **bot**: #2838 되돌리는 사이 봇이 시작되면 되돌리지 않고 원래 오류를 올린다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- **bot**: #2838 전략 배정·교체가 봇이 실행하는 전략 코드도 함께 바꾼다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- **bot**: #2838 전략 배정·교체가 봇이 실행하는 전략 클래스도 함께 바꾼다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- **bot**: #2839 전략의 채택은 결재로만 하고 실전 계좌의 봇은 채택된 전략만 받는다 — 직접 경로의 상태 변경과 봇 배정에 채택 통제를 건다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **bot**: #2839 채택은 결재로만 하고 실전 계좌의 봇에는 채택된 전략만 새로 묶는다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **bot**: #2873 받지 않는 전략으로 바꾸면 봇의 시그널 키를 폐기한다
+  ([#3380](https://github.com/joshua-jingu-lee/ante/pull/3380),
+  [`1930946`](https://github.com/joshua-jingu-lee/ante/commit/19309465115a90844bb5c37b1511f9637b144ce6))
+
+- **bot**: #2873 외부 시그널을 받지 않는 전략으로 바꾸면 그 봇의 시그널 키를 폐기한다 — 옛 키가 되살아나지 않는다
+  ([#3380](https://github.com/joshua-jingu-lee/ante/pull/3380),
+  [`1930946`](https://github.com/joshua-jingu-lee/ante/commit/19309465115a90844bb5c37b1511f9637b144ce6))
+
+- **bot**: #2883 삭제 중인 봇을 시작·재개·자동 재시작이 다시 띄우지 않는다
+  ([#2920](https://github.com/joshua-jingu-lee/ante/pull/2920),
+  [`5cc9649`](https://github.com/joshua-jingu-lee/ante/commit/5cc96490fae4b7d0cd6b82772f59f26329a64319))
+
+- **bot**: #2883 삭제가 진행되는 사이에 시작·재개·자동 재시작이 봇을 다시 띄우지 않는다
+  ([#2920](https://github.com/joshua-jingu-lee/ante/pull/2920),
+  [`5cc9649`](https://github.com/joshua-jingu-lee/ante/commit/5cc96490fae4b7d0cd6b82772f59f26329a64319))
+
+- **bot**: #2921 정지 중인 봇의 시작·재개를 BOT_STATE_CONFLICT로, 삭제 중인 봇의 시그널 키 재발급을 BOT_NOT_FOUND로 거부한다
+  ([#3370](https://github.com/joshua-jingu-lee/ante/pull/3370),
+  [`d716f53`](https://github.com/joshua-jingu-lee/ante/commit/d716f53422517112ba347700c10e7de6b6b3cf6e))
+
+- **bot**: #2921 정지가 진행 중인 봇의 시작과 재개를 거부하고 삭제 중인 봇의 시그널 키 재발급을 거부한다 — 정지가 끝난 뒤에도 실행이 남지 않는다
+  ([#3370](https://github.com/joshua-jingu-lee/ante/pull/3370),
+  [`d716f53`](https://github.com/joshua-jingu-lee/ante/commit/d716f53422517112ba347700c10e7de6b6b3cf6e))
+
+- **bot**: #2931 시그널 키 조회가 외부 시그널을 받지 않는 전략에서 키를 돌려주지 않는다
+  ([#2951](https://github.com/joshua-jingu-lee/ante/pull/2951),
+  [`4b55037`](https://github.com/joshua-jingu-lee/ante/commit/4b55037e6a126c5318f64215ab592f9ec2b7cc78))
+
+- **bot**: #2931 시그널 키 조회가 외부 시그널을 받지 않는 전략이면 키를 돌려주지 않는다
+  ([#2951](https://github.com/joshua-jingu-lee/ante/pull/2951),
+  [`4b55037`](https://github.com/joshua-jingu-lee/ante/commit/4b55037e6a126c5318f64215ab592f9ec2b7cc78))
+
+- **bot**: #2940 오류 처리가 삭제 중인 봇의 재시작을 예약하지 않고, 삭제가 재시작 횟수를 지운다
+  ([#2954](https://github.com/joshua-jingu-lee/ante/pull/2954),
+  [`b74f3fa`](https://github.com/joshua-jingu-lee/ante/commit/b74f3faa13b10250f83360031cca9dd6846ae43c))
+
+- **bot**: #2940 오류 처리가 삭제 중인 봇의 재시작을 예약하지 않고, 성공한 삭제가 재시작 횟수를 지운다
+  ([#2954](https://github.com/joshua-jingu-lee/ante/pull/2954),
+  [`b74f3fa`](https://github.com/joshua-jingu-lee/ante/commit/b74f3faa13b10250f83360031cca9dd6846ae43c))
+
+- **bot**: #3029 계좌 조회 실패로 자동 재시작을 포기하면 운영자에게 알린다
+  ([#3032](https://github.com/joshua-jingu-lee/ante/pull/3032),
+  [`48029f2`](https://github.com/joshua-jingu-lee/ante/commit/48029f2938f4a511ccf0503eb2de3ab932b53b42))
+
+- **bot**: #3029 계좌 조회 실패로 자동 재시작을 하지 않으면 운영자에게 알린다
+  ([#3032](https://github.com/joshua-jingu-lee/ante/pull/3032),
+  [`48029f2`](https://github.com/joshua-jingu-lee/ante/commit/48029f2938f4a511ccf0503eb2de3ab932b53b42))
+
+- **bot**: #3029 자동 재시작 중단 알림은 그 봇이 아직 에러 상태로 등록돼 있을 때만 낸다
+  ([#3032](https://github.com/joshua-jingu-lee/ante/pull/3032),
+  [`48029f2`](https://github.com/joshua-jingu-lee/ante/commit/48029f2938f4a511ccf0503eb2de3ab932b53b42))
+
+- **bot**: #3049 봇 정지가 그 봇의 미체결 주문을 취소하고 스탑 주문을 만료시킨다
+  ([#3072](https://github.com/joshua-jingu-lee/ante/pull/3072),
+  [`418ba92`](https://github.com/joshua-jingu-lee/ante/commit/418ba920b33e3fd1ebff62b31f5a7b1127c86102))
+
+- **bot**: #3049 정지 정리가 스탑 주문을 먼저 만료하고 도중 재시작이면 멈춘다
+  ([#3072](https://github.com/joshua-jingu-lee/ante/pull/3072),
+  [`418ba92`](https://github.com/joshua-jingu-lee/ante/commit/418ba920b33e3fd1ebff62b31f5a7b1127c86102))
+
+- **bot**: #3050 계좌 정지가 브로커를 기다리지 않고 돌아오고, 그 계좌의 열린 주문은 봇의 상태와 무관하게 백그라운드에서 취소한다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **bot**: #3050 계좌 정지가 스탑 주문을 즉시 만료하고 그 계좌의 열린 주문을 봇의 상태와 무관하게 백그라운드에서 취소한다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **bot**: #3050 실패한 정리 회차 뒤에도 그 사이 정지가 예약한 재실행을 돈다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **bot**: #3068 가상 계좌에서 보유를 넘는 매도가 체결되지 않고 주문 전체가 실패로 끝난다
+  ([#3070](https://github.com/joshua-jingu-lee/ante/pull/3070),
+  [`a4d36b3`](https://github.com/joshua-jingu-lee/ante/commit/a4d36b359d47b1576e3fbe0cf7386f9e74117442))
+
+- **bot**: #3081 CREATED 봇의 삭제도 대기 액션 폐기·스탑 만료·열린 주문 취소를 청산보다 먼저 한다
+  ([#3087](https://github.com/joshua-jingu-lee/ante/pull/3087),
+  [`6de4eb2`](https://github.com/joshua-jingu-lee/ante/commit/6de4eb29c5563433974a562e1133aa4d9b0da925))
+
+- **bot**: #3081 서버 재시작 뒤 복원된(CREATED) 봇의 삭제도 그 봇의 열린 주문을 청산보다 먼저 취소한다
+  ([#3087](https://github.com/joshua-jingu-lee/ante/pull/3087),
+  [`6de4eb2`](https://github.com/joshua-jingu-lee/ante/commit/6de4eb29c5563433974a562e1133aa4d9b0da925))
+
+- **bot**: #3108 봇 삭제가 다른 정리가 취소 중인 주문을 건너뛰지 않고 그 취소의 끝을 한 번 기다린 뒤 다시 본다
+  ([#3130](https://github.com/joshua-jingu-lee/ante/pull/3130),
+  [`1f8d540`](https://github.com/joshua-jingu-lee/ante/commit/1f8d5405b888829e8ff2fa62c3ef9eaac0f61d0e))
+
+- **bot**: #3108 봇 삭제가 다른 정리가 취소 중인 주문의 취소가 끝나기를 기다린 뒤 다시 봐, 그 주문이 열린 채 예산이 환수되지 않는다
+  ([#3130](https://github.com/joshua-jingu-lee/ante/pull/3130),
+  [`1f8d540`](https://github.com/joshua-jingu-lee/ante/commit/1f8d5405b888829e8ff2fa62c3ef9eaac0f61d0e))
+
+- **bot**: #3270 봇을 만들 때 봇 ID의 형식을 검사하고 전략 스냅샷이 기준 디렉터리 밖에 쓰거나 지우지 않는다 — 경로 문자가 든 ID로 스냅샷 밖의 디렉터리가
+  지워지지 않는다 (새 봇 ID는 영문·숫자·밑줄·하이픈 3~30자 — 어기면 VALIDATION_ERROR)
+  ([#3273](https://github.com/joshua-jingu-lee/ante/pull/3273),
+  [`105841a`](https://github.com/joshua-jingu-lee/ante/commit/105841afead8843d5dee689f181e652f01c84b18))
+
+- **bot**: #3270 새 봇 ID의 형식을 검사하고 전략 스냅샷이 .running 바로 아래가 아닌 경로에는 쓰지도 지우지도 않는다
+  ([#3273](https://github.com/joshua-jingu-lee/ante/pull/3273),
+  [`105841a`](https://github.com/joshua-jingu-lee/ante/commit/105841afead8843d5dee689f181e652f01c84b18))
+
+- **bot**: #3286 대사 스케줄러의 로그 여덟 줄이 계좌를 싣는다 — 계좌가 여럿이어도 브로커 조회 실패·루프 오류·보정 완료가 어느 계좌의 것인지 알 수 있다
+  ([#3287](https://github.com/joshua-jingu-lee/ante/pull/3287),
+  [`26a1bc9`](https://github.com/joshua-jingu-lee/ante/commit/26a1bc998a98f430c03d2e5f9000a9d1e095c923))
+
+- **bot**: #3290 같은 봇의 삭제가 진행 중이면 둘째 삭제는 아무것도 하지 않고 BOT_NOT_FOUND로 거부된다 — 첫째가 KeyError로 끝나거나 표지가 먼저
+  풀리지 않는다 ([#3294](https://github.com/joshua-jingu-lee/ante/pull/3294),
+  [`2ce78cd`](https://github.com/joshua-jingu-lee/ante/commit/2ce78cd418fa0022d2fa08bd0e40ac1680694808))
+
+- **bot**: #3290 같은 봇의 삭제가 진행 중이면 둘째 삭제를 거부한다 — 겹친 삭제에서 한쪽이 등록되지 않은 예외로 끝나거나 주문이 열린 채 남지 않는다 (인자 검증을
+  지난 둘째 삭제는 BOT_NOT_FOUND) ([#3294](https://github.com/joshua-jingu-lee/ante/pull/3294),
+  [`2ce78cd`](https://github.com/joshua-jingu-lee/ante/commit/2ce78cd418fa0022d2fa08bd0e40ac1680694808))
+
+- **bot**: #3297 봇 생성이 DB 저장 뒤에 목록에 등록한다 — 저장까지가 실패·취소되면 봇이 목록·구독에 남지 않고 이 호출이 만든 스냅샷·가상 실행기 등록을
+  치우며, 같은 id의 생성이 진행 중이면 둘째 생성은 BotAlreadyExistsError
+  ([#3302](https://github.com/joshua-jingu-lee/ante/pull/3302),
+  [`0cc4418`](https://github.com/joshua-jingu-lee/ante/commit/0cc4418422323b6007b9f5cb8440e666415a35d5))
+
+- **bot**: #3297 봇 생성이 DB 저장 뒤에 목록에 등록한다 — 저장이 실패해도 DB에 없는 봇이 목록에 남거나 시작되지 않는다 (같은 ID의 동시 생성은 이미
+  있음으로 거부, 실패한 생성은 스냅샷·가상 실행기 등록을 정리) ([#3302](https://github.com/joshua-jingu-lee/ante/pull/3302),
+  [`0cc4418`](https://github.com/joshua-jingu-lee/ante/commit/0cc4418422323b6007b9f5cb8440e666415a35d5))
+
+- **bot**: #3310 가상 실행기가 계좌의 거래 모드도 확인해 실전 계좌의 주문은 처리하지 않는다 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않고
+  게이트웨이가 제출한다 (조회 실패·메타 미상·계좌 서비스 미주입은 지금처럼 실패로 끝난다)
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **bot**: #3310 가상 실행기가 계좌의 거래 모드를 확인해 실전 계좌의 주문은 처리하지 않는다 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않는다
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **bot**: #3369 정지된 계좌에서 봇의 시작·재개·배정의 재시작을 ACCOUNT_SUSPENDED로 거부한다
+  ([#3375](https://github.com/joshua-jingu-lee/ante/pull/3375),
+  [`a47e796`](https://github.com/joshua-jingu-lee/ante/commit/a47e796a5b222eccb8a038addea1b888e4935cd1))
+
+- **bot**: #3369 정지된 계좌에서 봇의 시작과 재개와 전략 배정의 재시작을 거부한다 — 생성과 자동 재시작과 같은 규칙
+  ([#3375](https://github.com/joshua-jingu-lee/ante/pull/3375),
+  [`a47e796`](https://github.com/joshua-jingu-lee/ante/commit/a47e796a5b222eccb8a038addea1b888e4935cd1))
+
+- **bot**: #3384 받는 전략으로 바꿀 때 지금 전략이 받지 않으면 남은 시그널 키를 다시 묶기 전에 폐기한다
+  ([#3391](https://github.com/joshua-jingu-lee/ante/pull/3391),
+  [`502e301`](https://github.com/joshua-jingu-lee/ante/commit/502e301889ff0215260ba45ad63ce2228f9a39f5))
+
+- **bot**: #3384 외부 시그널을 받는 전략으로 바꿀 때 직전 전략이 받지 않는 전략이었으면 남아 있는 시그널 키를 폐기한다
+  ([#3391](https://github.com/joshua-jingu-lee/ante/pull/3391),
+  [`502e301`](https://github.com/joshua-jingu-lee/ante/commit/502e301889ff0215260ba45ad63ce2228f9a39f5))
+
+- **bot**: #3475 정지 명령이 돌려주는 정리 결과를 그 정지의 세대와 묶는다 — 겹친 정지에서 앞선 정지의 결과를 받거나 자기 결과를 잃지 않는다
+  ([#3485](https://github.com/joshua-jingu-lee/ante/pull/3485),
+  [`b0ca994`](https://github.com/joshua-jingu-lee/ante/commit/b0ca99477cccc1330b0e083c4049abfab28dd682))
+
+- **bot**: #3475 정지의 정리 결과를 그 정지의 세대의 자리에 묶어 겹친 정지가 서로의 결과를 덮거나 지우지 않게 한다
+  ([#3485](https://github.com/joshua-jingu-lee/ante/pull/3485),
+  [`b0ca994`](https://github.com/joshua-jingu-lee/ante/commit/b0ca99477cccc1330b0e083c4049abfab28dd682))
+
+- **bot**: #3477 정지 중의 루프 예외를 경고 로그로 낮춘다 — 사용자의 정지가 봇 에러 알림을 내거나 재시작 횟수를 올리지 않는다
+  ([#3482](https://github.com/joshua-jingu-lee/ante/pull/3482),
+  [`7c56042`](https://github.com/joshua-jingu-lee/ante/commit/7c56042299dfdee21ec7dde59806a130e38e3712))
+
+- **bot**: #3477 정지 중의 루프 예외를 형제 분기처럼 경고 로그로 낮춘다
+  ([#3482](https://github.com/joshua-jingu-lee/ante/pull/3482),
+  [`7c56042`](https://github.com/joshua-jingu-lee/ante/commit/7c56042299dfdee21ec7dde59806a130e38e3712))
+
+- **bot**: #3488 정지 명령의 알림 억제를 그것을 요청한 정지 호출에 묶는다 — 겹친 정지에서 다른 정지가 억제를 가져가지 않는다
+  ([#3499](https://github.com/joshua-jingu-lee/ante/pull/3499),
+  [`5cda639`](https://github.com/joshua-jingu-lee/ante/commit/5cda6392aa189e7977a965be1e6b03aed0bad25c))
+
+- **bot**: #3488 텔레그램 정지의 알림 억제를 그것을 요청한 정지 호출에 묶는다 — 겹친 정지에서 봇 중지 알림의 귀속과 수가 틀리지 않는다
+  ([#3499](https://github.com/joshua-jingu-lee/ante/pull/3499),
+  [`5cda639`](https://github.com/joshua-jingu-lee/ante/commit/5cda6392aa189e7977a965be1e6b03aed0bad25c))
+
+- **bot**: #3492 스텝 시간 초과의 갈래도 옛 세대·정지 중·정지 완료면 경고만 남기고 루프를 끝낸다 — 형제 갈래의 판정과 로그를 도우미 하나로 묶는다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3492 정지 중의 스텝 시간 초과를 경고 로그로 낮춘다 — 정지가 실행 간격만큼 늦거나 봇 에러 알림과 재시작 횟수를 남기지 않는다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3510 성공 스텝의 정지 중 판정에 mypy의 좁힘 오판을 코드 붙은 무시로 둔다
+  ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3510 전략이 정지의 취소를 삼키고 정상으로 돌아온 스텝도 정지 중이면 끝낸다 — 시그널 수 초과는 경고 로그만 남기고 성공한 스텝은 실행 간격을 기다리지
+  않는다 ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3510 정지 중의 시그널 수 초과는 경고 로그만 남기고 성공한 스텝은 실행 간격을 기다리지 않는다
+  ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3532 시그널 수 초과로 거부된 스텝에서 수집한 취소는 그 자리에서 발행하고 정정은 버린다
+  ([#3539](https://github.com/joshua-jingu-lee/ante/pull/3539),
+  [`7480534`](https://github.com/joshua-jingu-lee/ante/commit/7480534cfe9afc74130d802b71a5167236dac98a))
+
+- **bot**: #3532 시그널 수의 초과로 거부된 스텝의 취소를 그 자리에서 발행하고 정정은 버린다 — 취소와 정정이 다음 스텝으로 늦춰지지 않는다
+  ([#3539](https://github.com/joshua-jingu-lee/ante/pull/3539),
+  [`7480534`](https://github.com/joshua-jingu-lee/ante/commit/7480534cfe9afc74130d802b71a5167236dac98a))
+
+- **bot**: #3552 브랜치 리뷰 1회차 — 단계의 실패 결과를 세고, 삭제를 기다리는 정지의 계좌 정지는 표시만 하고, 실행 끝냄에서 시그널 채널을 닫는다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3572 감독자를 닫을 때 끝나지 않은 지금의 단계의 태스크도 실행기의 훅에 넘긴다
+  ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **bot**: #3572 꺼낸 대기 액션을 발행 직전에 표로 판정한다 — 정지 뒤의 정정은 나가지 않고 취소는 어느 때에도 나간다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3572 꺼낸 대기 액션을 발행 직전에 하나씩 판정한다 — 정지가 들어온 뒤 이미 꺼낸 정정이 나가지 않는다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3572 리뷰 반영 — 막는 수가 내려간 뒤의 꺼낸 취소를 동작으로 잠그고 D-022의 덧붙임을 사실에 맞춘다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3572 배정의 다시 시작과 텔레그램의 쉬는 봇의 정지를 감독자의 줄 안에서 판정한다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3572 브랜치 리뷰 1회차 — 테스트 도우미의 import 순서, 닫힌 감독자의 막는 중, 죽을 때의 단계와 타이머의 정리, 낡은 타이머의 취소, 실행기의
+  취소의 계약 ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **bot**: #3572 전략 배정의 끝의 다시 시작을 감독자의 줄 안에서 판정한다 — 그 사이에 든 봇의 정지가 덮이지 않는다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3592 리뷰 1회차 — 종료의 감독자 닫기도 전체 상한 안에, 삭제한 봇의 감독자를 닫고 뺀다
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 리뷰 1회차 — 편집의 답의 보호, 닫힌 채 멈춤의 단계마다의 실패, 정리의 목록, 루프의 로그
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3653 시작 전에 취소된 단계의 코루틴을 닫는다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3658 새 길의 전략 배정도 편집 취소의 답을 같은 도우미로 거친다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3663 대기 액션을 낸 뒤 주문이 닫혔으면 성공의 스텝 이벤트를 내지 않고, 막힌 채 맞은 시간 초과의 칸을 둔다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 새 길에서 정지가 요청되면 감독자가 처리하기 전부터 그 봇의 주문 요청과 대기 액션을 내지 않는다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 새 길에서 정지가 정해진 뒤에는 실행 중인 스텝의 주문 요청과 액션과 스텝 이벤트를 내지 않는다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 새 길의 스텝 이벤트를 내는 자리 하나에서 실행이 열려 있는지 앞뒤로 보고, 연속 실패의 셈과 한도의 기록을 그 뒤로 옮긴다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3673 삭제의 예산 환수를 저장 단계로 옮겨, 환수가 실패하면 삭제가 멈추고 다시 삭제가 환수와 저장을 잇는다
+  ([#3686](https://github.com/joshua-jingu-lee/ante/pull/3686),
+  [`9cbaf86`](https://github.com/joshua-jingu-lee/ante/commit/9cbaf86a259a82515b12a4e294bbd643175598cd))
+
+- **bot**: #3673 예산 환수가 실패하면 삭제가 멈추고 다시 삭제하면 환수와 저장부터 잇는다 — 삭제된 봇에 예산이 남지 않는다
+  ([#3686](https://github.com/joshua-jingu-lee/ante/pull/3686),
+  [`9cbaf86`](https://github.com/joshua-jingu-lee/ante/commit/9cbaf86a259a82515b12a4e294bbd643175598cd))
+
+- **bot**: #3675 새 길에서 실패한 전략 인스턴스의 on_stop이 넣은 대기 액션을 버린다 — 다음 실행에서 나가지 않는다
+  ([#3679](https://github.com/joshua-jingu-lee/ante/pull/3679),
+  [`5d47914`](https://github.com/joshua-jingu-lee/ante/commit/5d479140cd09ec1e6a450e5cc6911cd9bccb11fb))
+
+- **bot**: #3675 실행의 끝에 부르는 on_stop도 그것이 더한 대기 액션을 버리고 경고 로그를 남긴다
+  ([#3679](https://github.com/joshua-jingu-lee/ante/pull/3679),
+  [`5d47914`](https://github.com/joshua-jingu-lee/ante/commit/5d479140cd09ec1e6a450e5cc6911cd9bccb11fb))
+
+- **bot**: #3681 실행 중이거나 정지 중인 봇의 삭제의 정리 결과를 주문 단위로 세고 「봇 정리 미완」 알림을 삭제의 끝에서 한 번 낸다
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3681 정지에서 잇는 삭제의 셈을 주문 단위로 — 조회에 성공한 삭제의 취소가 주문의 끝을 정하고 정리 미완 알림은 삭제의 끝에서 한 번
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3681 정지에서 잇는 삭제의 정리 결과와 정리 미완 알림을 주문 단위로 맞춘 변경을 닫는다
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3683 삭제가 끝나면 감독자의 끝의 훅이 등록부에서 빼고, 멈춘 뒤 늦게 끝난 저장은 삭제됨으로 맞추며, 같은 감독자와 실행기는 한 번만 닫는다
+  ([#3707](https://github.com/joshua-jingu-lee/ante/pull/3707),
+  [`fe73c60`](https://github.com/joshua-jingu-lee/ante/commit/fe73c606648c8bb69cfe09eb66f688a84914e64b))
+
+- **bot**: #3683 삭제가 끝나면 부른 쪽이 취소됐어도 감독자와 실행기가 등록부에서 빠지고, 늦게 끝난 저장은 삭제를 끝난 것으로 맞춘다
+  ([#3707](https://github.com/joshua-jingu-lee/ante/pull/3707),
+  [`fe73c60`](https://github.com/joshua-jingu-lee/ante/commit/fe73c606648c8bb69cfe09eb66f688a84914e64b))
+
+- **bot**: #3689 새 길에서 실행이 실패로 끝나면 감독자가 처리하기 전부터 그 실행의 주문이 닫힌다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3689 새 길에서 실행이 실패를 정하는 자리에서 첫 기다림 전에 끝을 적고 그것을 주문의 닫힘으로 읽는다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3689 시작이 실패해도 봇이 쥔 실행을 바꾸지 않고, 그 실행이 열려 있으면 실패의 끝을 적는다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3691 on_start가 실패한 전략 인스턴스는 그 실패의 자리에서 on_stop을 한 번 받는다 — 다시 시작하지 않고 끝나는 길에서도
+  ([#3704](https://github.com/joshua-jingu-lee/ante/pull/3704),
+  [`399430b`](https://github.com/joshua-jingu-lee/ante/commit/399430b93dbcc489e5f991c31a23adc4726ec1fa))
+
+- **bot**: #3691 on_start가 실패한 전략 인스턴스에 그 실패의 자리에서 on_stop을 한 번 부른다
+  ([#3704](https://github.com/joshua-jingu-lee/ante/pull/3704),
+  [`399430b`](https://github.com/joshua-jingu-lee/ante/commit/399430b93dbcc489e5f991c31a23adc4726ec1fa))
+
+- **bot**: #3691 시작의 실패에서 버리는 인스턴스의 경고 문구를 그 길에 맞추고 begin_run의 독스트링에 적는다
+  ([#3704](https://github.com/joshua-jingu-lee/ante/pull/3704),
+  [`399430b`](https://github.com/joshua-jingu-lee/ante/commit/399430b93dbcc489e5f991c31a23adc4726ec1fa))
+
+- **bot**: #3713 정본 밖에서 알림의 줄을 다시 풀어 쓴 스펙을 줄이고, 건너뛴 주문을 단계의 실패로 세지 않음과 줄의 차례를 본문 전체로 잠근다
+  ([#3721](https://github.com/joshua-jingu-lee/ante/pull/3721),
+  [`a6b295f`](https://github.com/joshua-jingu-lee/ante/commit/a6b295f714dc4914e3791ed960181e9a03301bb7))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3715 막힘의 취소를 지금대로 두고, 루프가 없는 스레드에서 넣은 액션은 범위 밖으로 둔다
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3715 봇에서 나가는 것을 한 판정으로 가른다 — 닫힌 뒤 콜백의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **bot**: #3715 주문이 닫힌 뒤에 봇에서 나가는 것을 표 하나와 판정 하나로 — 닫힌 뒤의 정정과 삭제로 가는 봇의 후속 주문을 버린다
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **bot**: #3718 브랜치 리뷰 1회차 — 설정을 읽을 수 없는 봇의 접수된 삭제도 기동이 끝낸다, 판정과 쓰기 사이의 한계, 옛 문장 둘
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3720 다시 뜬 서버가 정지된 계좌의 주문 정리를 한 번 다시 띄운다 — 기동은 기다리지 않고, 버려진 정리 단계의 늦은 스탑 만료는 계좌에 넘기지 않는다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3744 멈춘 삭제의 다시 삭제가 삭제의 계획 전체를 처음부터 돈다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3744 버려진 단계의 늦은 스탑 만료를 그 단계가 시작한 정리의 목록에 넣는다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3744 열린 주문이 남은 봇의 삭제는 예산을 환수하지 않고 멈춘다 — 다시 삭제는 계획 전체를 처음부터 돌고, 정지의 답에 앞 정지의 늦은 결과가 들지
+  않는다 ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3744 환수 직전에 그 봇의 열린 주문을 다시 읽어 남았으면 삭제를 멈춘다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3755 삭제가 제출 중인 주문이 있는 봇의 예산을 환수하지 않고 다시 삭제가 삭제의 의도를 다시 저장한다
+  ([#3763](https://github.com/joshua-jingu-lee/ante/pull/3763),
+  [`ed068a6`](https://github.com/joshua-jingu-lee/ante/commit/ed068a65abf3372f6ba6b7554efb6cc4ab485eb9))
+
+- **bot**: #3755 제출 중인 주문이 있는 봇의 삭제는 예산을 환수하지 않고 멈추고, 다시 삭제가 삭제의 의도를 다시 저장한다 (둘째 PR)
+  ([#3763](https://github.com/joshua-jingu-lee/ante/pull/3763),
+  [`ed068a6`](https://github.com/joshua-jingu-lee/ante/commit/ed068a65abf3372f6ba6b7554efb6cc4ab485eb9))
+
+- **bot**: 브랜치 리뷰 1회차 — 봇이 없는 정지 계좌의 기동 정리를 잠그고, 늦은 스탑 만료의 스펙 문장을 참으로 고친다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **broker**: #2412 브랜치 리뷰 비차단 5건 반영 (Gate A PASS 후속)
+  ([#2455](https://github.com/joshua-jingu-lee/ante/pull/2455),
+  [`d4ba062`](https://github.com/joshua-jingu-lee/ante/commit/d4ba062ab044d52cca784e0d283da9edabb9460c))
+
+- **broker**: #2632 reconcile --fix의 fix_applied가 보정 경로를 탔는지를 뜻한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **broker**: #2677 열린 회로차단기는 성공으로 닫히지 않고 반열림 시험만 닫는다
+  ([#2749](https://github.com/joshua-jingu-lee/ante/pull/2749),
+  [`58d64b7`](https://github.com/joshua-jingu-lee/ante/commit/58d64b75e754cc3aae7c331fc18ac59f444cca7c))
+
+- **broker**: #2782 도우미의 독스트링에서 이슈 번호를 뺀다
+  ([#3404](https://github.com/joshua-jingu-lee/ante/pull/3404),
+  [`4d99e98`](https://github.com/joshua-jingu-lee/ante/commit/4d99e983e1cef1071ee93d48d8af04293055727f))
+
+- **broker**: #2782 증권사 어댑터의 오류 메시지가 응답 본문의 원문 대신 상태 코드와 요약을 싣는다
+  ([#3404](https://github.com/joshua-jingu-lee/ante/pull/3404),
+  [`4d99e98`](https://github.com/joshua-jingu-lee/ante/commit/4d99e983e1cef1071ee93d48d8af04293055727f))
+
+- **broker**: #2782 증권사 어댑터의 오류 메시지가 응답 본문의 원문을 싣지 않는다 — 오류를 만드는 곳에서 상태 코드와 요약만 싣는다
+  ([#3404](https://github.com/joshua-jingu-lee/ante/pull/3404),
+  [`4d99e98`](https://github.com/joshua-jingu-lee/ante/commit/4d99e983e1cef1071ee93d48d8af04293055727f))
+
+- **broker**: #2783 KIS 주문 내역의 기본 조회 구간을 KST 날짜로 잡고 시계를 한 번 읽는다
+  ([#2850](https://github.com/joshua-jingu-lee/ante/pull/2850),
+  [`123ff75`](https://github.com/joshua-jingu-lee/ante/commit/123ff7552a93488c6759f20a43e3d0766bd13a9f))
+
+- **broker**: #2783 KIS 주문 내역의 기본 조회 구간을 KST 오늘 기준으로 잡는다
+  ([#2850](https://github.com/joshua-jingu-lee/ante/pull/2850),
+  [`123ff75`](https://github.com/joshua-jingu-lee/ante/commit/123ff7552a93488c6759f20a43e3d0766bd13a9f))
+
+- **broker**: #2784 KIS 요청 창과 토큰 쿨다운을 단조 시계로 재고 요청 창을 잠금으로 줄 세운다
+  ([#2867](https://github.com/joshua-jingu-lee/ante/pull/2867),
+  [`25ef273`](https://github.com/joshua-jingu-lee/ante/commit/25ef273bfb0103137365c33c39aae44bdb4532c3))
+
+- **broker**: #2784 KIS 요청 창과 토큰 쿨다운을 단조 시계로 판정하고 요청 창을 잠금으로 줄 세운다
+  ([#2867](https://github.com/joshua-jingu-lee/ante/pull/2867),
+  [`25ef273`](https://github.com/joshua-jingu-lee/ante/commit/25ef273bfb0103137365c33c39aae44bdb4532c3))
+
+- **broker**: #2818 가상 계좌에서의 broker reconcile을 브로커에 연결하기 전에 거부한다
+  ([#2986](https://github.com/joshua-jingu-lee/ante/pull/2986),
+  [`afb44d8`](https://github.com/joshua-jingu-lee/ante/commit/afb44d8c61da25a501071a759477298e9f4ced12))
+
+- **broker**: #2818 가상 계좌의 수동 대사를 브로커 조회 전에 ACCOUNT_RECONCILE_NOT_APPLICABLE로 거부한다
+  ([#2986](https://github.com/joshua-jingu-lee/ante/pull/2986),
+  [`afb44d8`](https://github.com/joshua-jingu-lee/ante/commit/afb44d8c61da25a501071a759477298e9f4ced12))
+
+- **broker**: #2901 KIS 요청이 매 시도의 전송 직전에 인증을 다시 확인한다
+  ([#2912](https://github.com/joshua-jingu-lee/ante/pull/2912),
+  [`696d91d`](https://github.com/joshua-jingu-lee/ante/commit/696d91d7a168ec5760dd1e85e1000fbc61a13517))
+
+- **broker**: #2901 KIS 요청이 매 시도의 헤더를 만들기 직전에 인증을 다시 확인한다
+  ([#2912](https://github.com/joshua-jingu-lee/ante/pull/2912),
+  [`696d91d`](https://github.com/joshua-jingu-lee/ante/commit/696d91d7a168ec5760dd1e85e1000fbc61a13517))
+
+- **broker**: #2911 매수·매도 주문은 접수 여부를 알 수 없는 실패에서 다시 보내지 않고 order_outcome_unknown과 알림으로 끝낸다
+  ([#2999](https://github.com/joshua-jingu-lee/ante/pull/2999),
+  [`c859608`](https://github.com/joshua-jingu-lee/ante/commit/c85960852d421ea75e2ec212d0923613fa1f1540))
+
+- **broker**: #2911 신규 매수·매도 주문은 접수 여부를 알 수 없는 실패에서 다시 보내지 않고 알림으로 끝낸다
+  ([#2999](https://github.com/joshua-jingu-lee/ante/pull/2999),
+  [`c859608`](https://github.com/joshua-jingu-lee/ante/commit/c85960852d421ea75e2ec212d0923613fa1f1540))
+
+- **broker**: #2943 mock 체결 반영을 먼저 검증한 뒤 등록·반영하고 지연 주문은 전량 체결한다
+  ([#2956](https://github.com/joshua-jingu-lee/ante/pull/2956),
+  [`f3c9a91`](https://github.com/joshua-jingu-lee/ante/commit/f3c9a9149341fbe4c0aa3f2818be0ea99d316e5c))
+
+- **broker**: #3001 HTTP 200인데 결과 코드(rt_cd)가 없는 응답에서 신규 매수·매도 주문을 다시 보내지 않는다
+  ([#3004](https://github.com/joshua-jingu-lee/ante/pull/3004),
+  [`ca523c8`](https://github.com/joshua-jingu-lee/ante/commit/ca523c8b91abef0232b19e75adf5de40db204435))
+
+- **broker**: #3001 결과 코드(rt_cd)가 없는 HTTP 200에서는 신규 매수·매도 주문을 다시 보내지 않는다
+  ([#3004](https://github.com/joshua-jingu-lee/ante/pull/3004),
+  [`ca523c8`](https://github.com/joshua-jingu-lee/ante/commit/ca523c8b91abef0232b19e75adf5de40db204435))
+
+- **broker**: #3056 세 어댑터의 주문 접수가 buy·sell이 아닌 side를 부수 효과 전에 BrokerError로 거부한다
+  ([#3062](https://github.com/joshua-jingu-lee/ante/pull/3062),
+  [`eb27f04`](https://github.com/joshua-jingu-lee/ante/commit/eb27f04a8cee8fdb6c255181cd38fdcc27afd686))
+
+- **broker**: #3057 broker order-history가 기본값으로 채운 실제 조회 구간이 뒤집히면 브로커를 부르기 전에 거부한다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **broker**: #3057 order-history가 기본값을 채운 실효 구간의 역전을 브로커 호출 전에 INVALID_DATE_RANGE로 거부한다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **broker**: #3082 KIS 어댑터가 모르는 주문 유형을 시장가 코드로 바꾸지 않고, 증권사 요청 전에 거부한다
+  ([#3088](https://github.com/joshua-jingu-lee/ante/pull/3088),
+  [`876ec6c`](https://github.com/joshua-jingu-lee/ante/commit/876ec6cd5ebca188b4f12176518a53df733316ff))
+
+- **broker**: #3106 KIS 수신 루프가 PINGPONG에 pong으로 응답하고, 서버의 정상 종료 뒤 기다렸다 재연결하며, 한 프레임의 체결가를 모두 읽는다
+  ([#3114](https://github.com/joshua-jingu-lee/ante/pull/3114),
+  [`c0bf683`](https://github.com/joshua-jingu-lee/ante/commit/c0bf683f04a986c6f2b1bcf986a2401a41326c3f))
+
+- **broker**: #3106 KIS 실시간 스트림의 수신 루프가 PINGPONG에 응답하고, 서버의 정상 종료 뒤 기다렸다 재연결하며, 한 프레임의 체결가를 모두 읽는다
+  ([#3114](https://github.com/joshua-jingu-lee/ante/pull/3114),
+  [`c0bf683`](https://github.com/joshua-jingu-lee/ante/commit/c0bf683f04a986c6f2b1bcf986a2401a41326c3f))
+
+- **broker**: #3143 KIS 실시간 스트림이 시세를 받았거나 60초 이상 유지된 접속이 끊겼을 때만 재접속 간격을 처음 값으로 되돌린다
+  ([#3155](https://github.com/joshua-jingu-lee/ante/pull/3155),
+  [`9780be2`](https://github.com/joshua-jingu-lee/ante/commit/9780be21dfe63238e8a9a5d8f2953c5b5c32a8cf))
+
+- **broker**: #3143 KIS 실시간 스트림이 시세를 받았거나 60초 이상 유지된 접속이 끊길 때만 재접속 간격을 1초로 되돌린다
+  ([#3155](https://github.com/joshua-jingu-lee/ante/pull/3155),
+  [`9780be2`](https://github.com/joshua-jingu-lee/ante/commit/9780be21dfe63238e8a9a5d8f2953c5b5c32a8cf))
+
+- **broker**: #3147 KIS 스트림의 예상되는 끊김은 트레이스백 없이 한 줄로 남기고, 시세 프레임 건수 경고의 원문을 앞 80자로 자른다
+  ([#3149](https://github.com/joshua-jingu-lee/ante/pull/3149),
+  [`d9933e6`](https://github.com/joshua-jingu-lee/ante/commit/d9933e6d26ec0f48545edbd63cb921a8616fdbfa))
+
+- **broker**: #3147 KIS 실시간 스트림이 예상되는 끊김을 트레이스백 없이 한 줄로 남기고, 시세 프레임의 건수 경고를 길이 제한으로 자른다
+  ([#3149](https://github.com/joshua-jingu-lee/ante/pull/3149),
+  [`d9933e6`](https://github.com/joshua-jingu-lee/ante/commit/d9933e6d26ec0f48545edbd63cb921a8616fdbfa))
+
+- **broker**: #3147 끊김 경고가 예외 메시지의 앞 80자를 표현으로 실어 줄바꿈이 든 닫기 사유도 한 줄로 남긴다
+  ([#3149](https://github.com/joshua-jingu-lee/ante/pull/3149),
+  [`d9933e6`](https://github.com/joshua-jingu-lee/ante/commit/d9933e6d26ec0f48545edbd63cb921a8616fdbfa))
+
+- **broker**: #3279 KIS 실시간 스트림이 구독·해제 응답의 거부(rt_cd≠"0")를 응답마다 경고 한 줄로 남긴다
+  ([#3283](https://github.com/joshua-jingu-lee/ante/pull/3283),
+  [`cc60fbf`](https://github.com/joshua-jingu-lee/ante/commit/cc60fbf04905a3e2525ed06522a9fea4578ab3e8))
+
+- **broker**: #3279 KIS 실시간 스트림이 구독·해제 응답의 거부를 경고로 남긴다 — 구독이 거부된 종목이 로그 없이 묻히지 않는다
+  ([#3283](https://github.com/joshua-jingu-lee/ante/pull/3283),
+  [`cc60fbf`](https://github.com/joshua-jingu-lee/ante/commit/cc60fbf04905a3e2525ed06522a9fea4578ab3e8))
+
+- **broker**: #3415 UTF-8로 읽히지 않는 응답 본문도 같은 분류를 따른다 — 읽히지 않는 바이트를 대체해 읽고 신규 주문의 서버 오류를 접수 여부 미상으로
+  알린다 ([#3438](https://github.com/joshua-jingu-lee/ante/pull/3438),
+  [`842bad6`](https://github.com/joshua-jingu-lee/ante/commit/842bad6b2d6438bbfceacf80c5a0f4ba12580fc4))
+
+- **broker**: #3415 UTF-8로 읽히지 않는 응답 본문을 대체 문자로 읽고, 디코드하지 못한 200 본문은 해석하지 못한 응답으로 올린다 — 신규 주문의 5xx와
+  그 200이 접수 여부 미상으로 끝난다 ([#3438](https://github.com/joshua-jingu-lee/ante/pull/3438),
+  [`842bad6`](https://github.com/joshua-jingu-lee/ante/commit/842bad6b2d6438bbfceacf80c5a0f4ba12580fc4))
+
+- **broker**: #3418 접속키 발급의 200 응답에서 키를 얻지 못하면 접속키 발급 실패로 끝난다 — 빈 키로 연동이 등록되지 않고 본문의 원문을 싣지 않는다
+  ([#3447](https://github.com/joshua-jingu-lee/ante/pull/3447),
+  [`9ac79c7`](https://github.com/joshua-jingu-lee/ante/commit/9ac79c7788565d6b4787a5e2c5b7681f18660a8b))
+
+- **broker**: #3418 접속키 발급의 200 응답이 키를 주지 못하면 200이 아닌 응답과 같은 접속키 발급 실패로 끝낸다
+  ([#3447](https://github.com/joshua-jingu-lee/ante/pull/3447),
+  [`9ac79c7`](https://github.com/joshua-jingu-lee/ante/commit/9ac79c7788565d6b4787a5e2c5b7681f18660a8b))
+
+- **broker**: #3449 토큰 발급의 200 응답을 해석하지 못하거나 토큰이 문자열이 아니면 인증 실패로 끝난다 — 원시 예외로 끝나지 않고 그 값을 토큰으로 캐시하지
+  않는다 ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **broker**: #3449 토큰 발급의 200이 글자 코덱이 아닌 문자 집합을 선언해도 같은 인증 실패로 끝난다
+  ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **broker**: #3449 토큰 발급의 200이 해석되지 않거나 토큰이 문자열이 아니면 200이 아닌 응답과 같은 인증 실패로 끝난다
+  ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **broker**: #3460 JSON 객체가 아닌 200 본문을 해석하지 못한 응답으로 다룬다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3460 신규 주문의 200 응답의 본문이 비었거나 객체가 아니면 접수 여부 미상으로 알린다 — 해석하지 못한 응답으로 다룬다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3481 신규 주문의 성공 응답에서 주문 번호를 읽지 못하면 접수 여부 미상으로 끝낸다 — 다시 보내지 않고 게이트웨이가 미상 알림을 낸다
+  ([#3498](https://github.com/joshua-jingu-lee/ante/pull/3498),
+  [`b0cdba8`](https://github.com/joshua-jingu-lee/ante/commit/b0cdba875c25857f709b19875762aac4317b2ea2))
+
+- **broker**: #3481 신규 주문의 성공 응답에서 주문 번호를 읽지 못하면 접수 여부 미상으로 끝낸다 — 추적 없이 일반 실패나 제출로 끝나지 않는다
+  ([#3498](https://github.com/joshua-jingu-lee/ante/pull/3498),
+  [`b0cdba8`](https://github.com/joshua-jingu-lee/ante/commit/b0cdba875c25857f709b19875762aac4317b2ea2))
+
+- **broker**: #3481 주문 번호 판정의 응답 칸에 타입을 적어 mypy를 통과시킨다
+  ([#3498](https://github.com/joshua-jingu-lee/ante/pull/3498),
+  [`b0cdba8`](https://github.com/joshua-jingu-lee/ante/commit/b0cdba875c25857f709b19875762aac4317b2ea2))
+
+- **broker**: #3486 토큰 발급의 200이 아닌 응답과 접속키 발급의 본문을 읽거나 해석하지 못하면 같은 발급 실패로 끝낸다
+  ([#3506](https://github.com/joshua-jingu-lee/ante/pull/3506),
+  [`7566452`](https://github.com/joshua-jingu-lee/ante/commit/75664520b08306f771624cee22a0417734d0e8c0))
+
+- **broker**: #3486 토큰 발급의 200이 아닌 응답과 접속키 발급의 응답의 본문을 읽지 못하면 발급 실패로 끝난다 — 원시 예외로 끝나지 않는다
+  ([#3506](https://github.com/joshua-jingu-lee/ante/pull/3506),
+  [`7566452`](https://github.com/joshua-jingu-lee/ante/commit/75664520b08306f771624cee22a0417734d0e8c0))
+
+- **broker**: #3491 KIS 주문과 조회 응답의 본문 해석 단계의 예외를 같은 상태의 다른 해석 실패와 같은 분류로 끝낸다 — 신규 주문의 접수 여부 미상이 일반
+  실패로 알려지지 않는다 ([#3522](https://github.com/joshua-jingu-lee/ante/pull/3522),
+  [`5092d97`](https://github.com/joshua-jingu-lee/ante/commit/5092d97f4c002a36756407f3bf44fb70c3e547c5))
+
+- **broker**: #3491 주문과 조회 응답의 본문을 해석하는 단계의 예외를 같은 상태의 다른 해석 실패와 같은 분류로 끝낸다 — 원시 예외로 끝나지 않는다
+  ([#3522](https://github.com/joshua-jingu-lee/ante/pull/3522),
+  [`5092d97`](https://github.com/joshua-jingu-lee/ante/commit/5092d97f4c002a36756407f3bf44fb70c3e547c5))
+
+- **broker**: #3494 KIS 응답의 메시지 코드가 문자열이 아니면 그 값을 오류에 싣지 않고 200의 거부는 재시도하지 않는다 — 원시 예외로 끝나거나 거부된 주문이
+  다시 보내지지 않는다 ([#3527](https://github.com/joshua-jingu-lee/ante/pull/3527),
+  [`e6e3377`](https://github.com/joshua-jingu-lee/ante/commit/e6e3377b08613ef3b9fec665453a110dc780f323))
+
+- **broker**: #3494 KIS 응답의 메시지 코드가 문자열이 아니면 그 값을 오류에 싣지 않고 HTTP 200의 거부는 재시도하지 않는다 — 원시 예외와 거부된 신규
+  주문의 반복 송신이 없어진다 ([#3527](https://github.com/joshua-jingu-lee/ante/pull/3527),
+  [`e6e3377`](https://github.com/joshua-jingu-lee/ante/commit/e6e3377b08613ef3b9fec665453a110dc780f323))
+
+- **broker**: #3514 KIS 요청의 재시도가 한도 창을 거치고 창의 기록을 인증을 확인한 뒤의 시각으로 한다 — 재시도와 토큰의 재발급이 낀 요청이 한도를 넘어
+  나가지 않는다 ([#3535](https://github.com/joshua-jingu-lee/ante/pull/3535),
+  [`06d810d`](https://github.com/joshua-jingu-lee/ante/commit/06d810dc41567b8fa86ceb8d3d4fa0b7e29a7ef0))
+
+- **broker**: #3514 KIS 요청의 재시도도 백오프 뒤 줄의 맨 뒤에서 요청 창을 지나고 창에는 토큰을 확인한 뒤의 시각을 적는다
+  ([#3535](https://github.com/joshua-jingu-lee/ante/pull/3535),
+  [`06d810d`](https://github.com/joshua-jingu-lee/ante/commit/06d810dc41567b8fa86ceb8d3d4fa0b7e29a7ef0))
+
+- **broker**: #3534 KIS 업무 오류의 메시지가 문자열이 아닌 메시지 필드를 싣지 않고 등록된 문구를 쓴다 — 비정상 응답의 본문 구조가 거래 기록·로그·알림에
+  남지 않는다 ([#3538](https://github.com/joshua-jingu-lee/ante/pull/3538),
+  [`8583138`](https://github.com/joshua-jingu-lee/ante/commit/85831382aa845d08624fc6764aa5aab4aa09c28f))
+
+- **broker**: #3534 KIS 응답의 메시지 필드가 문자열이 아니면 그 값을 오류의 메시지에 싣지 않는다 — 메시지 필드가 빈 응답과 같은 문구를 쓴다
+  ([#3538](https://github.com/joshua-jingu-lee/ante/pull/3538),
+  [`8583138`](https://github.com/joshua-jingu-lee/ante/commit/85831382aa845d08624fc6764aa5aab4aa09c28f))
+
+- **broker**: #3563 KIS 조회의 출력을 모델로 읽고 타입이 다른 값을 해석할 수 없는 응답으로 분류한다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **broker**: #3568 잔고의 합계의 자리가 빈 응답을 해석 오류로 처리하고 문자열이 아닌 거래소 조직번호를 캐시하지 않는다
+  ([#3574](https://github.com/joshua-jingu-lee/ante/pull/3574),
+  [`268ea09`](https://github.com/joshua-jingu-lee/ante/commit/268ea09506db1066dc5cb0cc490bafd3dd2a8b52))
+
+- **broker**: #3568 잔고의 합계의 자리가 빈 응답을 해석할 수 없는 응답으로 처리하고 문자열이 아닌 거래소 조직번호를 캐시하지 않는다
+  ([#3574](https://github.com/joshua-jingu-lee/ante/pull/3574),
+  [`268ea09`](https://github.com/joshua-jingu-lee/ante/commit/268ea09506db1066dc5cb0cc490bafd3dd2a8b52))
+
+- **broker**: #3576 KIS 주문의 조회와 일별 체결의 출력을 모델로 읽고 타입이 다른 값을 해석할 수 없는 응답으로 분류한다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **broker**: #3576 미체결 목록은 가격을, 접기는 고르지 않는 행의 세부를 읽지 않는다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **ci**: #2449 릴리스 가드 근거 문구 정정 + 폴링 시간 표기 통일 + jq 실패 흡수
+  ([#2451](https://github.com/joshua-jingu-lee/ante/pull/2451),
+  [`9b9b637`](https://github.com/joshua-jingu-lee/ante/commit/9b9b6372d4aa739cf474807f74c4f495a8d09c70))
+
+- **ci**: #2449 릴리스→publish 트리거 PAT 전환 + 발화 자기검증
+  ([#2451](https://github.com/joshua-jingu-lee/ante/pull/2451),
+  [`9b9b637`](https://github.com/joshua-jingu-lee/ante/commit/9b9b6372d4aa739cf474807f74c4f495a8d09c70))
+
+- **ci**: #2509 Gate A a1 반영 — 코드 펜스 인식 + 소급 규범 범위 + 폼 문구 일치
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 Gate A a2 반영 — 중첩 펜스 대응 + 런북 자기모순 정정
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 Gate A a3 반영 — 조용한 무동작 관측 + 펜스·체크박스 관용도 정합
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 Gate A a3 반영 — 펜스 안은 헤딩도 체크박스도 아니다
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 HTML 주석 상태 추적 철회 + 체크박스 GFM 공백 요건
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 post-merge 경고에 기계 판독 접두
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 post-merge 두 경고를 독립 조건으로 + §3.4 auto-close 기준 정정
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 post-merge 체크박스 갱신을 완료 조건 절로 한정
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 post-merge 체크박스 갱신을 완료 조건 절로 한정 + 에픽 마커 SSOT
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 갱신할 항목이 없으면 경고하지 않는다 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 경고 문구의 부재 단정 제거 + 관측·치환 결합
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 경고에 이슈 번호 부착 + 04 §5.2에 실패 모드 등재
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 느슨한 항목 판정에도 GFM 공백 요건 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 빈 헤딩·HTML 주석 과대 체크 차단 + 인식 못 한 항목 경고
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 완료 조건 헤딩 경계를 주석이 약속한 만큼 넓힘
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 절 안에서 열린 펜스도 경고 + 마커 문구 정정
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 펜스 경고를 절을 못 찾았을 때로 한정 + §3.4 앵커 한계 명시
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 경계가 낱말 접미사를 막게 + §5.2 실패 모드 축소
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 경계를 열거에서 정의로 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 경계에 연결자 추가 + 계약 서술 sweep 완결
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 경계에서 띄어 쓴 구분자를 되살림 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 들여쓰기 관용도를 펜스와 맞춤 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헤딩 접미사 규칙을 한 문장으로 단순화 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2523 post-merge의 에픽 동기화 경로를 삭제하고 런북의 에픽 자동 동기화 서술을 고친다
+  ([#3024](https://github.com/joshua-jingu-lee/ante/pull/3024),
+  [`cab6043`](https://github.com/joshua-jingu-lee/ante/commit/cab604395e893ac9caa29d6f7feb0a1c4c3565d1))
+
+- **ci**: #2524 워크플로 스크립트 테스트가 매치 없는 glob으로 0건 통과하지 않게 한다
+  ([#3038](https://github.com/joshua-jingu-lee/ante/pull/3038),
+  [`c65ede9`](https://github.com/joshua-jingu-lee/ante/commit/c65ede9235da70b0f8bf74e752c05fb31a3b6d1d))
+
+- **ci**: #3036 갱신 스크립트가 수집 실패와 없는 수집 목록에서 FAIL로 끝나고, 머리말은 로컬 확인용임을 적는다
+  ([#3037](https://github.com/joshua-jingu-lee/ante/pull/3037),
+  [`b8bdda8`](https://github.com/joshua-jingu-lee/ante/commit/b8bdda8ad2a37dfb806fbb4ea7a227407bdd0fc2))
+
+- **cli**: #2575 signal connect가 리다이렉트한 일반 파일 stdin을 읽어 보낸다
+  ([#2937](https://github.com/joshua-jingu-lee/ante/pull/2937),
+  [`12aee26`](https://github.com/joshua-jingu-lee/ante/commit/12aee261b28ccc3b7b7f49a4dde64c3872e208e7))
+
+- **cli**: #2575 signal connect가 표준 입력에 리다이렉트한 일반 파일을 읽는다
+  ([#2937](https://github.com/joshua-jingu-lee/ante/pull/2937),
+  [`12aee26`](https://github.com/joshua-jingu-lee/ante/commit/12aee261b28ccc3b7b7f49a4dde64c3872e208e7))
+
+- **cli**: #2584 treasury snapshot이 날짜 옵션 없이 가장 최근 스냅샷을 돌려주고 기본 날짜를 KST로 잡는다
+  ([#2866](https://github.com/joshua-jingu-lee/ante/pull/2866),
+  [`fa9e2e2`](https://github.com/joshua-jingu-lee/ante/commit/fa9e2e21c4ae26c710b26c84261068734201e0b7))
+
+- **cli**: #2584 treasury snapshot이 날짜를 생략하면 가장 최근 스냅샷을 내고, 오늘을 KST로 잡는다
+  ([#2866](https://github.com/joshua-jingu-lee/ante/pull/2866),
+  [`fa9e2e2`](https://github.com/joshua-jingu-lee/ante/commit/fa9e2e21c4ae26c710b26c84261068734201e0b7))
+
+- **cli**: #2641 명령 밖으로 나온 예외를 진입점 훅 하나가 끝내고 IPC가 레지스트리로 코드를 정한다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2641 명령 밖으로 나온 처리되지 않은 예외를 진입점 훅 하나가 끝낸다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2664 broker 명령이 서버 미기동일 때만 직접 연결로 내려가게 하고 에러 출구를 타입 예외로 옮긴다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2674 report·trade의 포괄 catch가 레지스트리에 코드가 있는 예외를 묶음 코드로 덮지 않는다
+  ([#2957](https://github.com/joshua-jingu-lee/ante/pull/2957),
+  [`daf2c47`](https://github.com/joshua-jingu-lee/ante/commit/daf2c4730be0f6b87805e551f93fc4559339b732))
+
+- **cli**: #2674 trade·report의 포괄 catch가 레지스트리에 코드가 있는 예외를 그대로 올린다
+  ([#2957](https://github.com/joshua-jingu-lee/ante/pull/2957),
+  [`daf2c47`](https://github.com/joshua-jingu-lee/ante/commit/daf2c4730be0f6b87805e551f93fc4559339b732))
+
+- **cli**: #2684 동작하지 않는 bot create --param 옵션과 그 옵션만 내던 오류 코드를 지운다
+  ([#2995](https://github.com/joshua-jingu-lee/ante/pull/2995),
+  [`91edfce`](https://github.com/joshua-jingu-lee/ante/commit/91edfce30e344f0cad295b86d06f205fe706bd94))
+
+- **cli**: #2684 동작하지 않던 bot create --param 옵션을 지운다
+  ([#2995](https://github.com/joshua-jingu-lee/ante/pull/2995),
+  [`91edfce`](https://github.com/joshua-jingu-lee/ante/commit/91edfce30e344f0cad295b86d06f205fe706bd94))
+
+- **cli**: #2718 IPC 헬퍼가 계약과 다른 응답과 비밀 키가 빠진 응답을 UNKNOWN으로 실패시킨다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2718 IPC 헬퍼가 계약과 다른 응답을 결과로 쓰지 않고, 비밀을 내는 명령이 키가 없으면 실패한다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2725 브로커 직접 경로가 연결 해제에 실패해도 DB를 닫는다
+  ([#2870](https://github.com/joshua-jingu-lee/ante/pull/2870),
+  [`62d6c72`](https://github.com/joshua-jingu-lee/ante/commit/62d6c7274e0902c041a7d36eb0b468ebc30013bf))
+
+- **cli**: #2725 브로커 직접 연결 폴백이 연결 해제에 실패해도 DB를 닫는다
+  ([#2870](https://github.com/joshua-jingu-lee/ante/pull/2870),
+  [`62d6c72`](https://github.com/joshua-jingu-lee/ante/commit/62d6c7274e0902c041a7d36eb0b468ebc30013bf))
+
+- **cli**: #2727 strategy info가 스키마가 dict가 아닌 전략의 파라미터를 설명 없이 낸다
+  ([#2903](https://github.com/joshua-jingu-lee/ante/pull/2903),
+  [`861cd35`](https://github.com/joshua-jingu-lee/ante/commit/861cd358ce4404571f899a113ee358d32192bc21))
+
+- **cli**: #2751 출력 래칫의 우회 둘을 닫는다 — print·echo·secho 호출을 세고 위치·** 인자의 OutputContract는 exit 2로 한다
+  ([#2754](https://github.com/joshua-jingu-lee/ante/pull/2754),
+  [`257f12c`](https://github.com/joshua-jingu-lee/ante/commit/257f12cb7a5f39862147c69df70e66d76aa3fb75))
+
+- **cli**: #2753 출력 모드 판독이 처음 만나는 -- 에서 멈춘다
+  ([#2896](https://github.com/joshua-jingu-lee/ante/pull/2896),
+  [`13f6c42`](https://github.com/joshua-jingu-lee/ante/commit/13f6c4249b2a60e59442478bb742b9e7201b6015))
+
+- **cli**: #2759 text 모드의 빈 결과 등을 dict의 표현이 아니라 안내 문장으로 낸다
+  ([#2916](https://github.com/joshua-jingu-lee/ante/pull/2916),
+  [`6c2167f`](https://github.com/joshua-jingu-lee/ante/commit/6c2167f9a4f02803927952617fdd9bd87ea4bf36))
+
+- **cli**: #2773 strategy info가 JSON 모드에서 text 줄을 만들지 않는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy info가 JSON 모드에서 text 줄을 만들지 않는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy info가 JSON 모드에서 text 줄을 만들지 않는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2794 backtest history의 빈 결과 안내가 완성된 문장을 다시 서식에 넣지 않는다
+  ([#2868](https://github.com/joshua-jingu-lee/ante/pull/2868),
+  [`e8633d1`](https://github.com/joshua-jingu-lee/ante/commit/e8633d1059bf698efbff7e043c6754e6bcde321c))
+
+- **cli**: #2795 여섯 명령의 JSON 출력이 결과가 비었을 때도 같은 키를 낸다 — 빈 결과의 안내 키는 그대로 둔다
+  ([#3392](https://github.com/joshua-jingu-lee/ante/pull/3392),
+  [`bca7359`](https://github.com/joshua-jingu-lee/ante/commit/bca7359677b972d2e84918e2e79709189d43c091))
+
+- **cli**: #2795 여섯 명령의 빈 결과가 행이 있을 때와 같은 키를 낸다 — 안내 키 message는 그대로 둔다
+  ([#3392](https://github.com/joshua-jingu-lee/ante/pull/3392),
+  [`bca7359`](https://github.com/joshua-jingu-lee/ante/commit/bca7359677b972d2e84918e2e79709189d43c091))
+
+- **cli**: #2814 rule list와 rule info가 실제로 적용되는 규칙을 보인다 — 서버 기동과 같은 적재를 쓰고 설정 파일의 옛 키 갈래를 지운다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **cli**: #2825 환경변수 채널의 None 좁히기를 남겨 타입 검사를 통과시킨다
+  ([#2989](https://github.com/joshua-jingu-lee/ante/pull/2989),
+  [`e421909`](https://github.com/joshua-jingu-lee/ante/commit/e421909b6fb3fe4fde3b23ef8cbded2ac43b7189))
+
+- **cli**: #2843 인증정보 env·파일 채널의 오류 메시지에서 이름·경로·OS 오류 문구를 뺀다
+  ([#2871](https://github.com/joshua-jingu-lee/ante/pull/2871),
+  [`5442c17`](https://github.com/joshua-jingu-lee/ante/commit/5442c17823768162b16c984cfd06d625668f5561))
+
+- **cli**: #2843 인증정보의 env·파일 옵션의 오류 메시지에서 이름·경로·운영체제의 오류 문구를 뺀다
+  ([#2871](https://github.com/joshua-jingu-lee/ante/pull/2871),
+  [`5442c17`](https://github.com/joshua-jingu-lee/ante/commit/5442c17823768162b16c984cfd06d625668f5561))
+
+- **cli**: #2875 treasury snapshot·portfolio history가 기본값을 채운 뒤 뒤집힌 날짜 구간을 거부한다
+  ([#2958](https://github.com/joshua-jingu-lee/ante/pull/2958),
+  [`f9df3f0`](https://github.com/joshua-jingu-lee/ante/commit/f9df3f0e4aea450be6463fa1955978bd26b40b51))
+
+- **cli**: #2875 treasury snapshot·portfolio history가 기본값을 채운 실효 구간의 역전을 INVALID_DATE_RANGE로 거부한다
+  ([#2958](https://github.com/joshua-jingu-lee/ante/pull/2958),
+  [`f9df3f0`](https://github.com/joshua-jingu-lee/ante/commit/f9df3f0e4aea450be6463fa1955978bd26b40b51))
+
+- **cli**: #2876 member --scopes는 정확히 빈 문자열만 빈 목록으로 받고 빈 조각은 서비스 검증에 맡긴다
+  ([#2915](https://github.com/joshua-jingu-lee/ante/pull/2915),
+  [`dd45fff`](https://github.com/joshua-jingu-lee/ante/commit/dd45fffa524368da01bfc54bcce47fc9b43953e1))
+
+- **cli**: #2876 member의 --scopes가 공백·쉼표만 있는 입력을 빈 목록으로 읽지 않는다
+  ([#2915](https://github.com/joshua-jingu-lee/ante/pull/2915),
+  [`dd45fff`](https://github.com/joshua-jingu-lee/ante/commit/dd45fffa524368da01bfc54bcce47fc9b43953e1))
+
+- **cli**: #2878 member의 비밀 파일 옵션이 디렉터리·읽을 수 없는 파일에서 경로를 출력에 싣지 않는다
+  ([#2980](https://github.com/joshua-jingu-lee/ante/pull/2980),
+  [`1a8cfc2`](https://github.com/joshua-jingu-lee/ante/commit/1a8cfc2153925f5fde46b463aa49d21c13ed6127))
+
+- **cli**: #2878 멤버 비밀 파일 옵션에서 Click의 경로 타입을 떼어 경로가 사용 오류에 실리지 않게 한다
+  ([#2980](https://github.com/joshua-jingu-lee/ante/pull/2980),
+  [`1a8cfc2`](https://github.com/joshua-jingu-lee/ante/commit/1a8cfc2153925f5fde46b463aa49d21c13ed6127))
+
+- **cli**: #2880 비밀 재발급 명령이 결과를 모르는 실패에서 서버가 이미 처리했을 수 있음을 알린다
+  ([#3027](https://github.com/joshua-jingu-lee/ante/pull/3027),
+  [`0b07058`](https://github.com/joshua-jingu-lee/ante/commit/0b070585260b19d17b2ef72a7bc578b9594ce187))
+
+- **cli**: #2884 text 모드에서 dict 표현을 그대로 내던 여섯 명령이 안내 문장과 키·값 줄을 낸다
+  ([#3014](https://github.com/joshua-jingu-lee/ante/pull/3014),
+  [`c9042ba`](https://github.com/joshua-jingu-lee/ante/commit/c9042ba94c512317793469d32e03946dbc3e0cb9))
+
+- **cli**: #2884 text 모드에서 dict 표현을 내던 여섯 자리를 안내 문장과 키·값 줄로 바꾼다
+  ([#3014](https://github.com/joshua-jingu-lee/ante/pull/3014),
+  [`c9042ba`](https://github.com/joshua-jingu-lee/ante/commit/c9042ba94c512317793469d32e03946dbc3e0cb9))
+
+- **cli**: #2917 UTF-8이 아닌 인증정보·비밀·토큰 파일을 기존의 읽기 실패로 받는다
+  ([#2922](https://github.com/joshua-jingu-lee/ante/pull/2922),
+  [`4ff5180`](https://github.com/joshua-jingu-lee/ante/commit/4ff5180edd31a5b21b69673756117d1505974707))
+
+- **cli**: #2917 UTF-8이 아닌 인증정보·비밀·토큰 파일의 디코딩 오류를 읽기 실패로 받는다
+  ([#2922](https://github.com/joshua-jingu-lee/ante/pull/2922),
+  [`4ff5180`](https://github.com/joshua-jingu-lee/ante/commit/4ff5180edd31a5b21b69673756117d1505974707))
+
+- **cli**: #2932 system halt·clear-halt가 응답에 accounts_changed가 없으면 0개 계좌를 성공으로 내지 않는다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **cli**: #2932 system halt·clear-halt가 응답의 accounts_changed를 요구한다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **cli**: #3019 signal connect의 표준 입력이 닫혀 있으면 입력 중계가 회수되지 않는 예외로 끝나지 않고 입력 원천 없음 분기로 간다
+  ([#3021](https://github.com/joshua-jingu-lee/ante/pull/3021),
+  [`25475b6`](https://github.com/joshua-jingu-lee/ante/commit/25475b684450602b51df892ef917731fb83ae2ea))
+
+- **cli**: #3019 signal connect의 표준 입력이 닫혀 있을 때 입력 중계가 회수되지 않는 예외로 끝나지 않는다
+  ([#3021](https://github.com/joshua-jingu-lee/ante/pull/3021),
+  [`25475b6`](https://github.com/joshua-jingu-lee/ante/commit/25475b684450602b51df892ef917731fb83ae2ea))
+
+- **cli**: #3065 strategy info가 사전이 아닌 Mapping 파라미터를 전처럼 키마다 한 줄로 보여 준다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **cli**: #3065 strategy info가 사전이 아닌 파라미터·리스트가 아닌 위험 고지를 한 줄로 보여 주고 로드 실패를 경고 한 줄로 남긴다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **cli**: #3065 strategy info의 text 모드가 Mapping이 아닌 파라미터·리스트가 아닌 위험 고지에서도 성공하고, 파라미터 로드의 실패를 경고로
+  남긴다 ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **cli**: #3166 서버 실행 판정 셋이 PID 신호 확인의 권한 오류를 「실행 중」으로 본다 — 다른 계정이 띄운 서버 옆에서 기동·업데이트·DB 직접 변경이 진행되지
+  않고 서버 정지가 PID 파일을 지우지 않는다 ([#3172](https://github.com/joshua-jingu-lee/ante/pull/3172),
+  [`69087b7`](https://github.com/joshua-jingu-lee/ante/commit/69087b76fc56392f628e800f62d1f134f31d5f86))
+
+- **cli**: #3166 서버 실행 판정이 PID 신호 확인의 권한 오류를 실행 중으로 본다 — 다른 계정이 띄운 서버를 멈춘 것으로 보지 않는다
+  ([#3172](https://github.com/joshua-jingu-lee/ante/pull/3172),
+  [`69087b7`](https://github.com/joshua-jingu-lee/ante/commit/69087b76fc56392f628e800f62d1f134f31d5f86))
+
+- **cli**: #3167 ante update는 서버가 실행 중이면 언제나 거부한다 — --force 옵션을 지운다
+  ([#3178](https://github.com/joshua-jingu-lee/ante/pull/3178),
+  [`1315e25`](https://github.com/joshua-jingu-lee/ante/commit/1315e25d5f01da75e0b1d9a6593585ede09ae278))
+
+- **cli**: #3167 ante update는 서버가 실행 중이면 언제나 거부한다 — 서버를 멈추지 않던 --force 옵션을 지운다
+  ([#3178](https://github.com/joshua-jingu-lee/ante/pull/3178),
+  [`1315e25`](https://github.com/joshua-jingu-lee/ante/commit/1315e25d5f01da75e0b1d9a6593585ede09ae278))
+
+- **cli**: #3170 PID 파일의 값이 0·음수이면 깨진 PID 파일로 보고 신호를 보내지 않는다
+  ([#3173](https://github.com/joshua-jingu-lee/ante/pull/3173),
+  [`08cc4b8`](https://github.com/joshua-jingu-lee/ante/commit/08cc4b80da13100d9cbee586e0afb0b1739a71ae))
+
+- **cli**: #3170 PID 파일의 값이 0이나 음수이면 깨진 PID 파일로 다룬다 — 서버 정지가 그 값으로 종료 신호를 보내지 않는다
+  ([#3173](https://github.com/joshua-jingu-lee/ante/pull/3173),
+  [`08cc4b8`](https://github.com/joshua-jingu-lee/ante/commit/08cc4b80da13100d9cbee586e0afb0b1739a71ae))
+
+- **cli**: #3191 서버의 실행 여부를 실행 잠금으로 먼저 판정하고 자기 자신에게 신호를 보내지 않는다
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **cli**: #3191 서버의 실행 여부를 실행 잠금으로 판정한다 — 낡은 PID 파일 앞에서 자기 자신에게 신호를 보내지 않는다
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **cli**: #3195 ante update의 롤백이 서버 실행 여부를 확인할 수 없으면 실행 중으로 본다 — 패키지는 되돌리고 DB는 덮어쓰지 않는다
+  ([#3199](https://github.com/joshua-jingu-lee/ante/pull/3199),
+  [`dcf3406`](https://github.com/joshua-jingu-lee/ante/commit/dcf340664f6a819d1421cbb2c7a18b5f41e40414))
+
+- **cli**: #3195 업데이트의 마이그레이션 실패 분기에서 서버 실행 판정이 예외면 실행 중으로 보고 패키지만 되돌리며 수동 복구 안내와
+  UPDATE_ROLLBACK_FAILED로 끝난다 ([#3199](https://github.com/joshua-jingu-lee/ante/pull/3199),
+  [`dcf3406`](https://github.com/joshua-jingu-lee/ante/commit/dcf340664f6a819d1421cbb2c7a18b5f41e40414))
+
+- **cli**: #3205 ante update의 마이그레이션 실패에서 서버가 실행 중이거나 판정할 수 없으면 텍스트 안내가 패키지를 되돌렸는지 사실대로 말한다 — 되돌렸으면
+  끝난 패키지 설치 명령을 안내하지 않는다 ([#3206](https://github.com/joshua-jingu-lee/ante/pull/3206),
+  [`3c7420b`](https://github.com/joshua-jingu-lee/ante/commit/3c7420b34f02f5f25dd66666e602061d975c253c))
+
+- **cli**: #3205 ante update의 수동 복구 안내가 패키지를 되돌렸는지 못 되돌렸는지를 사실대로 말한다 — 되돌린 경우 끝난 패키지 설치 명령을 다시 안내하지
+  않는다 ([#3206](https://github.com/joshua-jingu-lee/ante/pull/3206),
+  [`3c7420b`](https://github.com/joshua-jingu-lee/ante/commit/3c7420b34f02f5f25dd66666e602061d975c253c))
+
+- **cli**: #3209 ante update의 롤백 안내 세 줄이 버전을 괄호에 넣어 조사를 「이전 버전」에 붙인다 — 끝 숫자와 무관하게 「으로」가 맞는다
+  ([#3212](https://github.com/joshua-jingu-lee/ante/pull/3212),
+  [`869788c`](https://github.com/joshua-jingu-lee/ante/commit/869788c611dd8049b39990c7c6bccc8ad2a8768a))
+
+- **cli**: #3209 ante update의 롤백 안내 세 줄이 버전을 괄호에 넣어 조사를 「이전 버전」에 붙인다 — 버전의 끝 숫자에 따라 조사가 틀리지 않는다
+  ([#3212](https://github.com/joshua-jingu-lee/ante/pull/3212),
+  [`869788c`](https://github.com/joshua-jingu-lee/ante/commit/869788c611dd8049b39990c7c6bccc8ad2a8768a))
+
+- **cli**: #3210 ante update의 롤백에서 DB 백업의 복원이 운영체제 오류를 내면 롤백 실패와 수동 복구 안내로 끝난다 — 일반 실행 오류 한 줄로 끝나지
+  않고 원인을 경고로 남긴다 ([#3219](https://github.com/joshua-jingu-lee/ante/pull/3219),
+  [`d13897d`](https://github.com/joshua-jingu-lee/ante/commit/d13897d1f0594b72f5b9f1d2615c454b6cf9cd6f))
+
+- **cli**: #3214 ante update의 롤백이 백업을 복사하기 전에 대상 DB의 WAL 부속 파일을 지운다 — 마이그레이션 프로세스가 정리 없이 죽은 경우에도 복원한
+  DB가 백업 시점과 같다 ([#3223](https://github.com/joshua-jingu-lee/ante/pull/3223),
+  [`b5508c4`](https://github.com/joshua-jingu-lee/ante/commit/b5508c46036486fbfca43c14aabcd9e670a0fd55))
+
+- **cli**: #3215 업데이트 전 DB 경로가 비어 있었으면 마이그레이션 실패 뒤의 롤백이 백업 복원 대신 새로 생긴 DB와 부속 파일을 지운다 — 패키지를 되돌리면 롤백
+  완료로 끝나고 없는 백업의 복사를 안내하지 않는다 ([#3232](https://github.com/joshua-jingu-lee/ante/pull/3232),
+  [`0a0b378`](https://github.com/joshua-jingu-lee/ante/commit/0a0b37810f1d50f8c5e43b4c1e8a4699e1f9a375))
+
+- **cli**: #3215 업데이트 전에 DB가 없었으면 마이그레이션 실패 뒤의 롤백이 복원 대신 새로 생긴 DB를 지운다 — 패키지를 되돌렸는데 「자동 롤백 실패」로 끝나거나
+  없는 백업의 복사를 안내하지 않는다 ([#3232](https://github.com/joshua-jingu-lee/ante/pull/3232),
+  [`0a0b378`](https://github.com/joshua-jingu-lee/ante/commit/0a0b37810f1d50f8c5e43b4c1e8a4699e1f9a375))
+
+- **cli**: #3226 ante update의 복구 안내가 명령에 들어가는 경로를 셸 인용으로 감싼다 — 경로에 공백·셸 특수문자가 있어도 붙여 넣은 명령이 쪼개지지 않는다
+  ([#3237](https://github.com/joshua-jingu-lee/ante/pull/3237),
+  [`f6ca7eb`](https://github.com/joshua-jingu-lee/ante/commit/f6ca7ebf38e6369a03343861623feb2bb5511a11))
+
+- **cli**: #3226 ante update의 수동 복구·의존성 복원 안내가 경로를 셸 인용한다 — 설정·DB 경로에 공백·따옴표가 있어도 붙여 넣은 명령이 같은 파일을
+  가리킨다 (공백 없는 ASCII 경로의 출력·JSON은 그대로) ([#3237](https://github.com/joshua-jingu-lee/ante/pull/3237),
+  [`f6ca7eb`](https://github.com/joshua-jingu-lee/ante/commit/f6ca7ebf38e6369a03343861623feb2bb5511a11))
+
+- **cli**: #3227 사용자 문구 37곳이 조사를 변수가 아니라 고정 낱말에 붙인다 — 식별자의 끝소리에 따라 조사가 틀리지 않는다 (JSON 오류 응답의 message
+  문자열이 바뀐다 — 오류 코드·키는 그대로) ([#3233](https://github.com/joshua-jingu-lee/ante/pull/3233),
+  [`78283cc`](https://github.com/joshua-jingu-lee/ante/commit/78283cc4c0c5d11d3b01879c0e31fc68e17ddd00))
+
+- **cli**: #3234 ante update의 롤백이 이번 실행이 만든 백업에서만 DB를 복원한다 — DB 경로가 끊어진 심볼릭 링크면 같은 이름의 오래된 백업으로 덮어쓰지
+  않고 UPDATE_ROLLBACK_FAILED로 끝난다 ([#3248](https://github.com/joshua-jingu-lee/ante/pull/3248),
+  [`df53d91`](https://github.com/joshua-jingu-lee/ante/commit/df53d91157b5fae5ba234d8a1dfc9144d2e82e0b))
+
+- **cli**: #3234 DB 경로를 판정할 수 없으면 업데이트의 롤백이 DB를 복원하지 않는다 — 이번 실행이 백업하지 않았는데 같은 이름의 오래된 백업으로 DB를 덮어쓰고
+  「롤백 완료」로 끝나지 않는다 ([#3248](https://github.com/joshua-jingu-lee/ante/pull/3248),
+  [`df53d91`](https://github.com/joshua-jingu-lee/ante/commit/df53d91157b5fae5ba234d8a1dfc9144d2e82e0b))
+
+- **cli**: #3239 ante update의 복구 안내가 패키지 명령을 실행기가 쓴 인터프리터의 pip으로 적는다 — 셸의 다른 pip으로 다른 환경에 설치하게 하지
+  않는다 ([#3257](https://github.com/joshua-jingu-lee/ante/pull/3257),
+  [`f0e200c`](https://github.com/joshua-jingu-lee/ante/commit/f0e200c19d66524c83d95ff8e406f56f2b75aeee))
+
+- **cli**: #3239 ante update의 복구 안내가 패키지 명령을 실행기와 같은 인터프리터로 적는다 — <인용한 sys.executable> -m pip
+  ([#3257](https://github.com/joshua-jingu-lee/ante/pull/3257),
+  [`f0e200c`](https://github.com/joshua-jingu-lee/ante/commit/f0e200c19d66524c83d95ff8e406f56f2b75aeee))
+
+- **cli**: #3240 feed의 「ante feed init <경로>」 안내 두 곳이 데이터 경로를 셸 인용으로 감싼다 — 경로에 공백·셸 특수문자가 있어도 붙여 넣은
+  명령이 쪼개지지 않는다 ([#3246](https://github.com/joshua-jingu-lee/ante/pull/3246),
+  [`aec232f`](https://github.com/joshua-jingu-lee/ante/commit/aec232f5e839a6def8c486c9fb9376b46622dc87))
+
+- **cli**: #3240 feed의 초기화 안내가 데이터 경로를 셸 인용으로 감싼다 — 경로에 공백·셸 특수문자가 있어도 붙여 넣은 명령이 쪼개지지 않는다
+  ([#3246](https://github.com/joshua-jingu-lee/ante/pull/3246),
+  [`aec232f`](https://github.com/joshua-jingu-lee/ante/commit/aec232f5e839a6def8c486c9fb9376b46622dc87))
+
+- **cli**: #3308 비밀이 든 파일의 코덱 오류를 고정 문구 예외로 바꿀 때 원래의 예외가 원인 사슬에 남지 않는다 — 예외 객체가 파일 내용을 들고 다니지 않는다
+  (다섯 곳; 메시지·오류 코드·종료 코드는 그대로) ([#3312](https://github.com/joshua-jingu-lee/ante/pull/3312),
+  [`c6442e7`](https://github.com/joshua-jingu-lee/ante/commit/c6442e7d95ef1055a40bf772a72cf6029fa5943b))
+
+- **cli**: #3308 비밀이 든 파일의 코덱 오류를 고정 문구 예외로 바꿀 때 원래의 예외를 원인 사슬에 남기지 않는다 — 다섯 곳(feed .env 읽기·쓰기,
+  secrets.env 읽기, 계좌 자격 증명 파일, 멤버 비밀번호 파일)
+  ([#3312](https://github.com/joshua-jingu-lee/ante/pull/3312),
+  [`c6442e7`](https://github.com/joshua-jingu-lee/ante/commit/c6442e7d95ef1055a40bf772a72cf6029fa5943b))
+
+- **cli**: #3395 ante init이 거부되지 않은 실행에서 설정 디렉터리 아래 data·run·logs를 만든다
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **cli**: #3395 디렉터리 이름 상수를 Database 호출들 아래로 옮겨 줄 번호 허용 목록이 밀리지 않게 한다
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **cli**: #3476 strategy set-status의 값 오류 받기를 전이 예외 둘로 좁힌다
+  ([#3484](https://github.com/joshua-jingu-lee/ante/pull/3484),
+  [`ed9ebbb`](https://github.com/joshua-jingu-lee/ante/commit/ed9ebbb1115d3506a8e61547d2218264203c6394))
+
+- **cli**: #3476 서버가 꺼진 strategy set-status가 손상된 전략 행을 상태 전이 충돌로 분류하지 않는다 — 값 오류 받기를 전이 예외 둘로 좁힌다
+  ([#3484](https://github.com/joshua-jingu-lee/ante/pull/3484),
+  [`ed9ebbb`](https://github.com/joshua-jingu-lee/ante/commit/ed9ebbb1115d3506a8e61547d2218264203c6394))
+
+- **cli**: #3487 rule update가 빈 문자열의 --params-json을 JSON object가 아니라고 거부한다
+  ([#3497](https://github.com/joshua-jingu-lee/ante/pull/3497),
+  [`111e6ca`](https://github.com/joshua-jingu-lee/ante/commit/111e6ca88904e51daa9f76245f798b544f300b69))
+
+- **cli**: #3487 rule update가 빈 문자열의 --params-json을 JSON object가 아니라고 거부한다 — 생략한 것으로 받지 않는다
+  ([#3497](https://github.com/joshua-jingu-lee/ante/pull/3497),
+  [`111e6ca`](https://github.com/joshua-jingu-lee/ante/commit/111e6ca88904e51daa9f76245f798b544f300b69))
+
+- **cli**: #3533 삭제 상태의 최초 테스트 계좌에서 초기화 명령의 복구 안내를 따를 수 있는 것으로 바꾼다 — 서버 기동의 안내와 같은 뜻
+  ([#3536](https://github.com/joshua-jingu-lee/ante/pull/3536),
+  [`011e048`](https://github.com/joshua-jingu-lee/ante/commit/011e048a2fc6000fa870e49d82c6c8b8e8177fdd))
+
+- **cli**: #3533 삭제 상태의 테스트 계좌에서 초기화 명령이 서버 기동의 안내와 같은 뜻의 복구 방법을 안내한다
+  ([#3536](https://github.com/joshua-jingu-lee/ante/pull/3536),
+  [`011e048`](https://github.com/joshua-jingu-lee/ante/commit/011e048a2fc6000fa870e49d82c6c8b8e8177fdd))
+
+- **cli**: #3640 approval review는 approval:write를, broker reconcile --fix는 broker:admin을 더 요구한다
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **cli**: #3640 읽기 권한만으로 열리던 상태 변경 명령 둘의 권한을 스펙에 맞추고 그 부류를 구조 테스트로 잠근다
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **config**: #2628 서버가 데이터 루트·전략 디렉터리·로그 디렉터리를 설정 디렉터리 기준으로 푼다
+  ([#3394](https://github.com/joshua-jingu-lee/ante/pull/3394),
+  [`55a56e4`](https://github.com/joshua-jingu-lee/ante/commit/55a56e409462afc11f70ebe4a5b22bbbe19ef49a))
+
+- **config**: #2918 UTF-8이 아닌 비밀 파일의 디코딩 오류가 파일의 바이트를 싣지 않는다
+  ([#2944](https://github.com/joshua-jingu-lee/ante/pull/2944),
+  [`47cc181`](https://github.com/joshua-jingu-lee/ante/commit/47cc181bf863a3a13b15e92d8f06fff3932e1f84))
+
+- **config**: #2918 UTF-8이 아닌 비밀 파일의 오류가 파일의 바이트를 출력에 싣지 않는다
+  ([#2944](https://github.com/joshua-jingu-lee/ante/pull/2944),
+  [`47cc181`](https://github.com/joshua-jingu-lee/ante/commit/47cc181bf863a3a13b15e92d8f06fff3932e1f84))
+
+- **config**: #3002 설정 서비스의 set이 해석되지 않는 이전 값을 덮어쓴다
+  ([#3005](https://github.com/joshua-jingu-lee/ante/pull/3005),
+  [`851b587`](https://github.com/joshua-jingu-lee/ante/commit/851b587b4c861c9f6efdec7faf0bc653c59502a8))
+
+- **config**: #3136 잔고 동기화 주기가 불리언이 아닌 유한한 양수가 아니면 기동의 설정 검사가 ConfigError로 멈춘다
+  ([#3150](https://github.com/joshua-jingu-lee/ante/pull/3150),
+  [`8dd1833`](https://github.com/joshua-jingu-lee/ante/commit/8dd18334e2dadcbaed0a6a24817ae41d088c4826))
+
+- **config**: #3136 잔고 동기화 주기가 유한한 양수가 아니면 기동의 설정 검사가 설정 오류로 시작을 멈춘다
+  ([#3150](https://github.com/joshua-jingu-lee/ante/pull/3150),
+  [`8dd1833`](https://github.com/joshua-jingu-lee/ante/commit/8dd18334e2dadcbaed0a6a24817ae41d088c4826))
+
+- **config**: #3194 자가 복구·대사 주기 다섯 키가 불량이면 기동을 거부하고, 자가 복구 루프는 초 단위 값을 자르지 않는다
+  ([#3203](https://github.com/joshua-jingu-lee/ante/pull/3203),
+  [`4171515`](https://github.com/joshua-jingu-lee/ante/commit/417151581a5912278e048498e81cb0e9b3294b3f))
+
+- **config**: #3194 자가 복구·대사의 주기 설정 다섯 키가 불량이면 기동을 거부한다 — 0·음수에서 루프가 쉬지 않고 돌거나 문자열에서 조용히 멈추지 않는다
+  ([#3203](https://github.com/joshua-jingu-lee/ante/pull/3203),
+  [`4171515`](https://github.com/joshua-jingu-lee/ante/commit/417151581a5912278e048498e81cb0e9b3294b3f))
+
+- **config**: #3196 기동 검사가 data.path·runtime.socket_path의 값이 있으면 문자열인지 본다 — 숫자·불리언이 TypeError나 엉뚱한
+  소켓 이름 대신 설정 오류로 모인다 ([#3207](https://github.com/joshua-jingu-lee/ante/pull/3207),
+  [`32e09d2`](https://github.com/joshua-jingu-lee/ante/commit/32e09d262bfb47d09164f136541a364f46b6e116))
+
+- **config**: #3196 기동 설정 검사가 데이터 경로·소켓 경로의 타입을 본다 — 숫자를 주면 뒤늦은 타입 오류나 이상한 이름의 소켓 대신 설정 오류로 끝난다
+  ([#3207](https://github.com/joshua-jingu-lee/ante/pull/3207),
+  [`32e09d2`](https://github.com/joshua-jingu-lee/ante/commit/32e09d262bfb47d09164f136541a364f46b6e116))
+
+- **config**: #3216 기동 설정 검사가 PID 경로의 빈 문자열을 설정 오류로 거부한다 — 서버가 설정 디렉터리 바깥에 실행 잠금 파일을 남기지 않는다
+  ([#3231](https://github.com/joshua-jingu-lee/ante/pull/3231),
+  [`6c1ce41`](https://github.com/joshua-jingu-lee/ante/commit/6c1ce415217770dbe20381c4a6bea87934e6a2dc))
+
+- **config**: #3216 설정 검증이 runtime.pid_path의 빈 문자열을 값 오류로 보고한다 — 서버는 실행 잠금 파일을 만들기 전에 설정 오류로 끝나고 설정
+  디렉터리 바깥에 파일을 남기지 않는다 ([#3231](https://github.com/joshua-jingu-lee/ante/pull/3231),
+  [`6c1ce41`](https://github.com/joshua-jingu-lee/ante/commit/6c1ce415217770dbe20381c4a6bea87934e6a2dc))
+
+- **config**: #3323 설정 파일이 없을 때 「파일 없음」 경고를 한 프로세스에서 경로마다 한 번만 낸다 — CLI 명령 하나가 같은 경고 두 줄을 표준 오류에
+  2~4번 되풀이하지 않는다 ([#3324](https://github.com/joshua-jingu-lee/ante/pull/3324),
+  [`95b0cf0`](https://github.com/joshua-jingu-lee/ante/commit/95b0cf023d318ad7525272fed87b522adb5b9779))
+
+- **config**: #3323 설정 파일이 없을 때의 경고를 한 프로세스에서 경로마다 한 번만 낸다 — CLI 명령 하나가 표준 오류에 같은 경고를 2~4번 되풀이하지 않는다
+  ([#3324](https://github.com/joshua-jingu-lee/ante/pull/3324),
+  [`95b0cf0`](https://github.com/joshua-jingu-lee/ante/commit/95b0cf023d318ad7525272fed87b522adb5b9779))
+
+- **contracts**: #2638 BROKER_AUTH_FAILED의 분류를 스펙대로 external로 맞춘다
+  ([#2946](https://github.com/joshua-jingu-lee/ante/pull/2946),
+  [`2c892c7`](https://github.com/joshua-jingu-lee/ante/commit/2c892c73e67e30bcd32ea2ffef3e245b4e23afcc))
+
+- **contracts**: #2638 BROKER_AUTH_FAILED의 분류를 스펙대로 external로 하고, 오류 계약 스펙의 예외 이름·permission의 뜻을 코드에
+  맞춘다 ([#2946](https://github.com/joshua-jingu-lee/ante/pull/2946),
+  [`2c892c7`](https://github.com/joshua-jingu-lee/ante/commit/2c892c73e67e30bcd32ea2ffef3e245b4e23afcc))
+
+- **contracts**: #2767 결재 검증과 전략 검증 코드의 의미 문구를 실제로 나가는 범위에 맞춘다
+  ([#3390](https://github.com/joshua-jingu-lee/ante/pull/3390),
+  [`c07533e`](https://github.com/joshua-jingu-lee/ante/commit/c07533e5c0b4e2f6a16e53da748d79cf59213e26))
+
+- **core**: #2628 서버가 데이터·전략·로그 디렉터리를 설정 디렉터리 기준으로 푼다 — 옛 자리에 데이터가 남아 있으면 기동 때 경고한다
+  ([#3394](https://github.com/joshua-jingu-lee/ante/pull/3394),
+  [`55a56e4`](https://github.com/joshua-jingu-lee/ante/commit/55a56e409462afc11f70ebe4a5b22bbbe19ef49a))
+
+- **core**: #2804 KIS 계좌의 실시간 스트림이 켜져 스탑 주문이 틱으로 발동·만료하고, 실시간 체결 통보와 끊긴 동안의 REST 폴링은 끈 채로 둔다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **core**: #2804 스트림 연동에 게이트웨이를 넘기지 않아 끊김 뒤 REST fallback 폴링을 켜지 않는다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **core**: #2804 스트림 연동의 조립 조건과 주소를 어댑터의 websocket_url에서 정한다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **core**: #3109 기동 중의 알림이 텔레그램에 닿는다 — 알림 서비스가 먼저 구독하고, 기동 중에는 쌓았다가 제어 서버가 뜬 뒤 보낸다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **core**: #3109 알림 서비스를 기동 초기에 구독해 기동 중 알림을 쌓고, IPC 서버가 뜬 뒤 백그라운드로 보낸다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **core**: #3120 데몬의 전략 컨텍스트가 저장된 시세를 읽는다 — 시세 저장소를 컨텍스트 팩토리보다 먼저 만든다
+  ([#3123](https://github.com/joshua-jingu-lee/ante/pull/3123),
+  [`e2dd536`](https://github.com/joshua-jingu-lee/ante/commit/e2dd536b49e908354e2bd683c2294b25f1bc7058))
+
+- **core**: #3120 시세 저장소를 코어 초기화의 끝에서 만들어, 데몬의 봇 컨텍스트가 저장된 시세를 읽는다
+  ([#3123](https://github.com/joshua-jingu-lee/ante/pull/3123),
+  [`e2dd536`](https://github.com/joshua-jingu-lee/ante/commit/e2dd536b49e908354e2bd683c2294b25f1bc7058))
+
+- **core**: #3146 데몬 기동이 예외로 끝나면 기동 중 쌓아 둔 알림의 전송을 유예 안에 시도한 뒤 원래 예외로 끝난다
+  ([#3153](https://github.com/joshua-jingu-lee/ante/pull/3153),
+  [`b0c1645`](https://github.com/joshua-jingu-lee/ante/commit/b0c1645d9cc24fe7f308f3a305c77651e70678bd))
+
+- **core**: #3146 데몬 기동이 예외로 끝나면 수신기를 멈추고 쌓인 알림의 전송을 종료 유예 안에서 시도한 뒤 원래 예외를 올린다
+  ([#3153](https://github.com/joshua-jingu-lee/ante/pull/3153),
+  [`b0c1645`](https://github.com/joshua-jingu-lee/ante/commit/b0c1645d9cc24fe7f308f3a305c77651e70678bd))
+
+- **core**: #3148 기동 함수의 모든 출구에서 DB 연결을 닫아 기동이 실패하면 프로세스가 끝난다
+  ([#3158](https://github.com/joshua-jingu-lee/ante/pull/3158),
+  [`0142a5c`](https://github.com/joshua-jingu-lee/ante/commit/0142a5c5ed69c3466ac4263b19b9c116a788b238))
+
+- **core**: #3148 데몬 기동이 예외로 끝나도 DB 연결을 닫아 프로세스가 끝난다 — 실패한 기동이 멈춘 채 남지 않는다
+  ([#3158](https://github.com/joshua-jingu-lee/ante/pull/3158),
+  [`0142a5c`](https://github.com/joshua-jingu-lee/ante/commit/0142a5c5ed69c3466ac4263b19b9c116a788b238))
+
+- **core**: #3171 서버 기동이 실행 잠금으로 같은 설정의 둘째 서버를 거부하고, 종료 정리는 자기 PID 파일·자기 소켓만 지운다
+  ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **core**: #3171 서버 기동이 실행 잠금을 잡고 앞선 서버가 있으면 아무 파일도 건드리지 않고 거부한다 — 종료 정리는 자기 PID 파일과 자기가 바인드한 소켓만
+  지운다 ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **core**: #3176 DB 닫기가 두 연결을 각각 닫는다 — 쓰기 연결의 닫기가 실패·취소돼도 읽기 연결을 닫고 먼저 난 예외를 올린다
+  ([#3177](https://github.com/joshua-jingu-lee/ante/pull/3177),
+  [`c8dd8c3`](https://github.com/joshua-jingu-lee/ante/commit/c8dd8c3c674d32c908f22a5add1049b62e956529))
+
+- **core**: #3176 DB 닫기가 쓰기 연결의 닫기 실패에도 읽기 연결을 닫고 두 속성을 비운 뒤 먼저 난 예외를 올린다(취소 우선)
+  ([#3177](https://github.com/joshua-jingu-lee/ante/pull/3177),
+  [`c8dd8c3`](https://github.com/joshua-jingu-lee/ante/commit/c8dd8c3c674d32c908f22a5add1049b62e956529))
+
+- **core**: #3204 PID 파일·시작 표식은 경로가 링크이면 따라가지 않고 기동을 거부하고, 수집 보고서는 배타 생성으로 이름 자리에 무엇이든 있으면 다음
+  suffix로 넘어간다 ([#3208](https://github.com/joshua-jingu-lee/ante/pull/3208),
+  [`bea9f11`](https://github.com/joshua-jingu-lee/ante/commit/bea9f119c61efd61c2af7d59cc3d6760aa908fd8))
+
+- **core**: #3204 PID 파일·시작 표식은 경로가 링크이면 따라가지 않고 기동을 거부하고, 수집 보고서는 이름이 차 있으면 다음 이름으로 넘어간다 — 링크 너머의
+  파일을 덮어쓰거나 만들지 않는다 ([#3208](https://github.com/joshua-jingu-lee/ante/pull/3208),
+  [`bea9f11`](https://github.com/joshua-jingu-lee/ante/commit/bea9f119c61efd61c2af7d59cc3d6760aa908fd8))
+
+- **core**: #3211 서버 기동은 설정 검증을 실행 잠금보다 먼저 하고, 검증은 PID 경로의 타입도 본다 — 불량 설정이면 잠금 파일·시작 표식·PID 파일을 만들지
+  않고 끝난다 ([#3217](https://github.com/joshua-jingu-lee/ante/pull/3217),
+  [`9ea290f`](https://github.com/joshua-jingu-lee/ante/commit/9ea290f24a4549be68bcae41808a75d9abbb628b))
+
+- **core**: #3211 서버가 설정 검증을 실행 잠금보다 먼저 하고 PID 경로의 타입도 본다 — 설정이 불량이면 잠금 파일·시작 표식·PID 파일을 만들지 않고 설정
+  오류로 끝난다 ([#3217](https://github.com/joshua-jingu-lee/ante/pull/3217),
+  [`9ea290f`](https://github.com/joshua-jingu-lee/ante/commit/9ea290f24a4549be68bcae41808a75d9abbb628b))
+
+- **core**: #3507 (사) business_date_kst 독스트링 첫 줄을 달력 날짜로 고치고 디코드 실패의 200 칸이 그 문구를 담는지 본다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **core**: #3764 겹치거나 취소된 읽기의 뒤에도 읽기 도우미가 방금 커밋된 값을 본다
+  ([#3767](https://github.com/joshua-jingu-lee/ante/pull/3767),
+  [`92da5a7`](https://github.com/joshua-jingu-lee/ante/commit/92da5a7853d9b8a4bcf787567d12072d92372aea))
+
+- **db**: #3162 마이그레이션 모듈의 진입점이 실패해도 DB 연결을 닫아 끝난다 — 업데이트가 멈춘 채 남지 않고, 서버가 실행 중이면 롤백이 DB를 덮어쓰지 않는다
+  ([#3164](https://github.com/joshua-jingu-lee/ante/pull/3164),
+  [`e6fa4c5`](https://github.com/joshua-jingu-lee/ante/commit/e6fa4c5beff1fec1c95b050bac3adbeeb77e875b))
+
+- **db**: #3162 마이그레이션 진입점이 실패 때도 DB를 닫아 프로세스가 끝나고, 업데이트의 롤백은 서버가 실행 중이면 DB를 덮어쓰지 않는다
+  ([#3164](https://github.com/joshua-jingu-lee/ante/pull/3164),
+  [`e6fa4c5`](https://github.com/joshua-jingu-lee/ante/commit/e6fa4c5beff1fec1c95b050bac3adbeeb77e875b))
+
+- **db**: #3245 DB 백업의 정리가 방금 만든 백업보다 수정 시각이 이른 백업만 지운다 — 다른 백업의 수정 시각이 미래여도 방금 만든 백업(업데이트의 롤백 원본)이
+  지워지지 않는다 ([#3250](https://github.com/joshua-jingu-lee/ante/pull/3250),
+  [`68fb3d3`](https://github.com/joshua-jingu-lee/ante/commit/68fb3d3b4a6a34a64c5f35fd0a3e9d3dbd4da4a0))
+
+- **db**: #3245 오래된 백업 정리가 방금 만든 백업보다 수정 시각이 엄격히 이른 백업만 세고 지운다 — 다른 백업의 수정 시각이 미래여도 방금 만든 백업과 업데이트의
+  롤백 원본이 남는다 ([#3250](https://github.com/joshua-jingu-lee/ante/pull/3250),
+  [`68fb3d3`](https://github.com/joshua-jingu-lee/ante/commit/68fb3d3b4a6a34a64c5f35fd0a3e9d3dbd4da4a0))
+
+- **db**: #3259 DB 백업의 정리가 DB 이름을 리터럴로 비교하고 부속 파일을 백업으로 세지 않는다 — 진짜 백업이 일찍 지워지거나 다른 DB의 백업이 지워지지 않는다
+  ([#3261](https://github.com/joshua-jingu-lee/ante/pull/3261),
+  [`f6aaaed`](https://github.com/joshua-jingu-lee/ante/commit/f6aaaed03c7779900d71afd84a1a07dac73876ad))
+
+- **db**: #3259 백업 정리가 DB 이름을 리터럴 접두로 비교하고 부속 파일을 백업으로 세지 않는다 — 이름에 glob 문자가 든 DB도 자기 백업만 정리하고,
+  -wal·-shm·-journal은 세지도 지우지도 않는다 ([#3261](https://github.com/joshua-jingu-lee/ante/pull/3261),
+  [`f6aaaed`](https://github.com/joshua-jingu-lee/ante/commit/f6aaaed03c7779900d71afd84a1a07dac73876ad))
+
+- **db**: #3260 오래된 백업 하나의 수정 시각 읽기·삭제에서 난 운영체제 오류는 경고 한 줄을 남기고 건너뛴다 — 방금 만든 백업이 멀쩡한데 업데이트·마이그레이션이
+  멈추지 않는다 ([#3267](https://github.com/joshua-jingu-lee/ante/pull/3267),
+  [`b1f07b2`](https://github.com/joshua-jingu-lee/ante/commit/b1f07b203b509c856b6666d4ece9402c82d57e1b))
+
+- **db**: #3260 오래된 백업의 정리 중 난 운영체제 오류를 경고로 남기고 건너뛴다 — 방금 만든 백업이 멀쩡한데 ante update와 서버 기동이 백업 실패로 멈추지
+  않는다 ([#3267](https://github.com/joshua-jingu-lee/ante/pull/3267),
+  [`b1f07b2`](https://github.com/joshua-jingu-lee/ante/commit/b1f07b203b509c856b6666d4ece9402c82d57e1b))
+
+- **deploy**: #3770 systemd 단위 파일이 설정 디렉터리를 명시하고, 쓰기 경로와 기동 전의 확인을 구조 테스트로 잠근다 (PR 1)
+  ([#3771](https://github.com/joshua-jingu-lee/ante/pull/3771),
+  [`f55d809`](https://github.com/joshua-jingu-lee/ante/commit/f55d8094a043060b23cbe3debfb2cbda5ef6d633))
+
+- **deploy**: #3770 systemd 단위가 설정 디렉터리를 명시하고 run과 strategies에 쓰며 system.toml이 없으면 뜨지 않는다
+  ([#3771](https://github.com/joshua-jingu-lee/ante/pull/3771),
+  [`f55d809`](https://github.com/joshua-jingu-lee/ante/commit/f55d8094a043060b23cbe3debfb2cbda5ef6d633))
+
+- **deps**: #2672 pydantic 하한을 요청 검증 출구가 쓰는 API가 있는 버전으로 올린다
+  ([#2748](https://github.com/joshua-jingu-lee/ante/pull/2748),
+  [`fd7ba00`](https://github.com/joshua-jingu-lee/ante/commit/fd7ba004ccf2bc4942a14b0a169eeb42c968d1c2))
+
+- **docs**: #3722 명령과 사건의 답의 표에서 기다린 시작의 효과를 정리 뒤까지 밟아 적고, 표의 명령과 사건을 모델의 모음과 맞춰 본다
+  ([#3725](https://github.com/joshua-jingu-lee/ante/pull/3725),
+  [`231f5b0`](https://github.com/joshua-jingu-lee/ante/commit/231f5b0ba7582a9e0aa7369770b3148d77741eb4))
+
+- **docs**: #3722 생성 문서의 머리를 다른 생성 문서와 같은 인용 블록의 꼴로 쓰고, 손으로 더한 샤드 시간의 항목을 되돌린다
+  ([#3725](https://github.com/joshua-jingu-lee/ante/pull/3725),
+  [`231f5b0`](https://github.com/joshua-jingu-lee/ante/commit/231f5b0ba7582a9e0aa7369770b3148d77741eb4))
+
+- **e2e**: #2823 경로 판정을 허용 목록 술어 하나로 닫고 치환기와 방어선이 함께 쓴다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **feed**: #2414 수집 경고 유계화 — type 버킷별 상한 + 전수 정확 집계
+  ([#2456](https://github.com/joshua-jingu-lee/ante/pull/2456),
+  [`64a9301`](https://github.com/joshua-jingu-lee/ante/commit/64a93013c321ca333fd1ec85d6c6dfd957b43334))
+
+- **feed**: #2578 저장 병합에 실패한 단위 뒤로는 그 실행의 checkpoint를 전진시키지 않는다
+  ([#2854](https://github.com/joshua-jingu-lee/ante/pull/2854),
+  [`8f41e3a`](https://github.com/joshua-jingu-lee/ante/commit/8f41e3adfbe1922d28e212baad6b448b35d2430f))
+
+- **feed**: #2635 feed start가 자정을 넘는 blocked_hours 구간(시작 > 끝)을 거부한다
+  ([#2934](https://github.com/joshua-jingu-lee/ante/pull/2934),
+  [`cfb43bf`](https://github.com/joshua-jingu-lee/ante/commit/cfb43bfb93e7a1f891ea27826d31bc8c575a71f8))
+
+- **feed**: #2635 feed start가 자정을 넘는 blocked_hours 창을 스케줄 설정 오류로 거부한다
+  ([#2968](https://github.com/joshua-jingu-lee/ante/pull/2968),
+  [`6c61d27`](https://github.com/joshua-jingu-lee/ante/commit/6c61d2795fbce7620d1b321389045f41dfcebc77))
+
+- **feed**: #2635 feed start가 자정을 넘는 blocked_hours 창을 스케줄 설정 오류로 거부한다
+  ([#2934](https://github.com/joshua-jingu-lee/ante/pull/2934),
+  [`cfb43bf`](https://github.com/joshua-jingu-lee/ante/commit/cfb43bfb93e7a1f891ea27826d31bc8c575a71f8))
+
+- **feed**: #2710 JSON이 아닌 응답을 한 번 재시도로 분류하고 손상된 체크포인트를 없음으로 읽는다
+  ([#2910](https://github.com/joshua-jingu-lee/ante/pull/2910),
+  [`d4dc8fb`](https://github.com/joshua-jingu-lee/ante/commit/d4dc8fbb649bd6011373f2f170d31ee4eeac35c1))
+
+- **feed**: #2710 JSON이 아닌 응답을 한 번 재시도하고, 손상된 체크포인트를 없음으로 읽는다
+  ([#2910](https://github.com/joshua-jingu-lee/ante/pull/2910),
+  [`d4dc8fb`](https://github.com/joshua-jingu-lee/ante/commit/d4dc8fbb649bd6011373f2f170d31ee4eeac35c1))
+
+- **feed**: #2757 feed start가 스케줄 시각만 루프 전에 검증하고 그 오류만 스케줄 오류로 보고한다
+  ([#2904](https://github.com/joshua-jingu-lee/ante/pull/2904),
+  [`9440166`](https://github.com/joshua-jingu-lee/ante/commit/9440166eec77ef211e504181f3ad55c13715f533))
+
+- **feed**: #2757 feed start가 스케줄 시각의 검증 오류만 스케줄 오류로 보고한다
+  ([#2904](https://github.com/joshua-jingu-lee/ante/pull/2904),
+  [`9440166`](https://github.com/joshua-jingu-lee/ante/commit/9440166eec77ef211e504181f3ad55c13715f533))
+
+- **feed**: #2844 DART daily가 진행 기록을 읽지도 쓰지도 않는다 — 멈춘 분기를 다음 backfill이 다시 받는다
+  ([#3385](https://github.com/joshua-jingu-lee/ante/pull/3385),
+  [`376bea1`](https://github.com/joshua-jingu-lee/ante/commit/376bea1ff87c8391cfe3be02de147d7eea09db73))
+
+- **feed**: #2844 DART 매일 수집이 분기의 진행 기록을 읽지도 쓰지도 않는다 — 과거 구간 수집이 멈춘 분기를 건너뛰지 않는다
+  ([#3385](https://github.com/joshua-jingu-lee/ante/pull/3385),
+  [`376bea1`](https://github.com/joshua-jingu-lee/ante/commit/376bea1ff87c8391cfe3be02de147d7eea09db73))
+
+- **feed**: #2906 응답 형식 접두 상수를 ante.feed.config로 옮겨 CLI 시작이 aiohttp를 불러오지 않게 한다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **feed**: #2906 키 검증이 JSON이 아닌 응답에서 실행 오류 대신 검증 불가 (응답 형식)로 끝난다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **feed**: #2906 키 검증이 JSON이 아닌 응답을 받으면 실행 오류 대신 검증 불가로 보고한다 — 남은 응답 모양의 지금 동작을 스펙에 적는다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **feed**: #2925 feed run이 수집을 막는 시간대를 feed start와 같은 검증으로 거부한다
+  ([#3396](https://github.com/joshua-jingu-lee/ante/pull/3396),
+  [`34223df`](https://github.com/joshua-jingu-lee/ante/commit/34223df3b17217a66de204b8a7579526f8836adf))
+
+- **feed**: #2925 feed run이 수집을 막는 시간대의 형식과 순서를 feed start와 같은 검증으로 거부한다
+  ([#3396](https://github.com/joshua-jingu-lee/ante/pull/3396),
+  [`34223df`](https://github.com/joshua-jingu-lee/ante/commit/34223df3b17217a66de204b8a7579526f8836adf))
+
+- **feed**: #2939 DART의 list: null 응답을 뒤따르는 타입 오류가 아니라 명시적 검사로 끝낸다
+  ([#2955](https://github.com/joshua-jingu-lee/ante/pull/2955),
+  [`1913595`](https://github.com/joshua-jingu-lee/ante/commit/19135950da5c99817f3e06df770b61dd61ef48e6))
+
+- **feed**: #2939 DART의 list: null 응답을 목록 추출에서 명시적으로 검사해 DARTError로 끝낸다
+  ([#2955](https://github.com/joshua-jingu-lee/ante/pull/2955),
+  [`1913595`](https://github.com/joshua-jingu-lee/ante/commit/19135950da5c99817f3e06df770b61dd61ef48e6))
+
+- **feed**: #3066 UTF-8이 아닌 feed .env의 읽기 실패가 config set에서도 EXECUTION_ERROR로 끝난다
+  ([#3069](https://github.com/joshua-jingu-lee/ante/pull/3069),
+  [`8aa8176`](https://github.com/joshua-jingu-lee/ante/commit/8aa8176c342225c5ecdadf8e626ba33f3b6a9f20))
+
+- **feed**: #3076 feed config set이 .env를 0600 임시 파일에 쓰고 교체해, 쓰기가 실패해도 기존 키가 남고 새 파일이 넓은 권한으로 남지 않는다
+  ([#3078](https://github.com/joshua-jingu-lee/ante/pull/3078),
+  [`5802a2c`](https://github.com/joshua-jingu-lee/ante/commit/5802a2cf3d0c5ddbad19bc8b4082f2edc4984370))
+
+- **feed**: #3076 feed config set이 .env를 0600 임시 파일에 쓰고 원자 교체해, 쓰기가 실패해도 기존 API 키가 남는다
+  ([#3078](https://github.com/joshua-jingu-lee/ante/pull/3078),
+  [`5802a2c`](https://github.com/joshua-jingu-lee/ante/commit/5802a2cf3d0c5ddbad19bc8b4082f2edc4984370))
+
+- **feed**: #3083 feed config set의 인코딩 실패가 값의 바이트와 .env 안의 위치 대신 고정 문구를 싣는다
+  ([#3085](https://github.com/joshua-jingu-lee/ante/pull/3085),
+  [`4f03cff`](https://github.com/joshua-jingu-lee/ante/commit/4f03cff69ef55a50bcef695b560631bda1b2017e))
+
+- **feed**: #3083 feed config set의 인코딩 실패가 값의 바이트와 위치 대신 고정 문구를 낸다
+  ([#3085](https://github.com/joshua-jingu-lee/ante/pull/3085),
+  [`4f03cff`](https://github.com/joshua-jingu-lee/ante/commit/4f03cff69ef55a50bcef695b560631bda1b2017e))
+
+- **feed**: #3129 DART·data.go.kr 소스의 오류 로그와 키 검증의 사유가 요청 주소에 든 API 키를 남기지 않는다
+  ([#3132](https://github.com/joshua-jingu-lee/ante/pull/3132),
+  [`4f2b455`](https://github.com/joshua-jingu-lee/ante/commit/4f2b455bf647d3a88fe3ec3ee620ac133e74f857))
+
+- **feed**: #3129 DART·data.go.kr 소스의 재시도 경고와 키 검증의 로그·반환 사유가 API 키를 가린 오류 설명을 쓴다
+  ([#3132](https://github.com/joshua-jingu-lee/ante/pull/3132),
+  [`4f2b455`](https://github.com/joshua-jingu-lee/ante/commit/4f2b455bf647d3a88fe3ec3ee620ac133e74f857))
+
+- **feed**: #3141 DART·data.go.kr 소스가 서버의 오류 응답을 인용하는 문구·로그·리포트에도 요청 주소의 API 키를 남기지 않는다
+  ([#3145](https://github.com/joshua-jingu-lee/ante/pull/3145),
+  [`43b7f99`](https://github.com/joshua-jingu-lee/ante/commit/43b7f997024f0fa1915ec7f49f9540f8aa8e3fde))
+
+- **feed**: #3141 서버가 오류 응답에 요청 주소를 되돌려 줘도 그 응답을 인용하는 문구·로그·반환 사유·리포트에 API 키가 남지 않는다
+  ([#3145](https://github.com/joshua-jingu-lee/ante/pull/3145),
+  [`43b7f99`](https://github.com/joshua-jingu-lee/ante/commit/43b7f997024f0fa1915ec7f49f9540f8aa8e3fde))
+
+- **feed**: #3141 전체 건수의 변환 실패 문구를 가린 값으로 다시 만들어, 200자 경계에 걸친 키의 앞 조각이 남지 않는다
+  ([#3145](https://github.com/joshua-jingu-lee/ante/pull/3145),
+  [`43b7f99`](https://github.com/joshua-jingu-lee/ante/commit/43b7f997024f0fa1915ec7f49f9540f8aa8e3fde))
+
+- **feed**: #3174 대상이 없는 심볼릭 링크인 수집 lock을 지우고 재시도한다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **feed**: #3174 수집 lock 값이 양의 정수가 아니면 깨진 lock으로 지우고, 읽지 못하면 지우지 않고 거부한다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **feed**: #3174 수집 lock의 값이 양의 정수가 아니면 깨진 lock으로 지우고, 읽지 못하면 지우지 않고 거부한다 — 잠금 획득이 예외로 끝나지 않는다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **feed**: #3181 수집 잠금을 OS 파일 잠금(flock)으로 바꾼다 — 자기 PID가 남은 낡은 잠금을 거부하지 않고, 만든 직후의 빈 잠금과 남의 잠금을 지우는
+  해제를 없앤다 ([#3189](https://github.com/joshua-jingu-lee/ante/pull/3189),
+  [`d1fbba4`](https://github.com/joshua-jingu-lee/ante/commit/d1fbba4cb344ba005625cc3e2cdfab9e5db43139))
+
+- **feed**: #3181 수집 잠금을 OS 파일 잠금으로 바꾼다 — 죽은 수집이 남긴 잠금이 다음 수집을 막지 않고, 만든 직후의 빈 잠금·남의 잠금을 지우는
+  해제(#3182)가 없어진다 ([#3189](https://github.com/joshua-jingu-lee/ante/pull/3189),
+  [`d1fbba4`](https://github.com/joshua-jingu-lee/ante/commit/d1fbba4cb344ba005625cc3e2cdfab9e5db43139))
+
+- **feed**: #3190 수집 잠금과 서버 실행 잠금이 잠금 경로의 링크를 따라가지 않는다(O_NOFOLLOW) — 링크 너머의 파일을 비우거나 만들지 않고 지금의 열기
+  실패로 거부한다 ([#3202](https://github.com/joshua-jingu-lee/ante/pull/3202),
+  [`45dfd03`](https://github.com/joshua-jingu-lee/ante/commit/45dfd037c1e2dcd3ceb59d126c302fa90b2f45ac))
+
+- **feed**: #3190 수집 잠금과 서버의 실행 잠금은 잠금 경로가 링크이면 따라가지 않고 거부한다 — 링크 너머의 파일을 비우거나 만들지 않는다
+  ([#3202](https://github.com/joshua-jingu-lee/ante/pull/3202),
+  [`45dfd03`](https://github.com/joshua-jingu-lee/ante/commit/45dfd037c1e2dcd3ceb59d126c302fa90b2f45ac))
+
+- **feed**: #3204 수집 보고서는 직렬화를 배타 생성보다 먼저 해, 직렬화가 실패하면 빈 보고서 파일을 남기지 않는다
+  ([#3208](https://github.com/joshua-jingu-lee/ante/pull/3208),
+  [`bea9f11`](https://github.com/joshua-jingu-lee/ante/commit/bea9f119c61efd61c2af7d59cc3d6760aa908fd8))
+
+- **feed**: #3381 DART backfill은 공시 기한에 여유 7일을 더한 날이 지난 분기만 진행 기록에 적는다
+  ([#3411](https://github.com/joshua-jingu-lee/ante/pull/3411),
+  [`286f09f`](https://github.com/joshua-jingu-lee/ante/commit/286f09fca5aad45077a78d046ab9b6ee95347ba3))
+
+- **feed**: #3381 DART backfill이 공시 기한이 지난 분기만 완료로 기록한다 — 기한 전의 분기는 받아 저장하되 진행 기록은 그 앞에서 멈춘다
+  ([#3411](https://github.com/joshua-jingu-lee/ante/pull/3411),
+  [`286f09f`](https://github.com/joshua-jingu-lee/ante/commit/286f09fca5aad45077a78d046ab9b6ee95347ba3))
+
+- **feed**: #3710 수집기를 V3 주소로 바꾸고 오류 상태에서도 본문을 먼저 읽어 한 곳에서 판정한다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: #3710 오류 상태의 본문을 읽지 못하면 분류할 본문이 없는 것으로 보고 HTTP 정책을 따른다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: #3710 주식시세 수집기를 V3 주소로 바꾸고 오류 상태의 본문을 한 곳에서 판정한다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: .feed/instruments.parquet 비원자 write → 중단 시 0바이트 영구 손상 (#2444 형제)
+  ([`5e5ef3c`](https://github.com/joshua-jingu-lee/ante/commit/5e5ef3c11aa5e73931cadd52dcc290cc214be5d8))
+
+- **feed**: Distinguish missing-file modes and clarify stat fallback
+  ([`0743ab6`](https://github.com/joshua-jingu-lee/ante/commit/0743ab66a72baa545bca351a23a4e8d6624b6895))
+
+- **feed**: Preserve instruments target through atomic recovery
+  ([`665ec73`](https://github.com/joshua-jingu-lee/ante/commit/665ec739e1f0dd933d15b5daf57fe4a3e7d60a24))
+
+- **gateway**: #2598 증권사 제출 도중에 끊긴 주문을 접수 여부 미상으로 알리고 취소를 다시 올린다
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **gateway**: #2598 증권사 제출 도중에 봇이 정지되면 그 주문을 접수 여부 미상으로 알린다 — 실패 이벤트와 알림을 낸 뒤 취소를 다시 올린다
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **gateway**: #2713 현재가 조회가 쓰지 않던 exchange 인자를 지운다
+  ([#2853](https://github.com/joshua-jingu-lee/ante/pull/2853),
+  [`4b05015`](https://github.com/joshua-jingu-lee/ante/commit/4b0501563fca1e00c3ffb7ad2b5edc795dbb923e))
+
+- **gateway**: #2713 현재가 조회에서 쓰이지 않는 exchange 인자를 지운다
+  ([#2853](https://github.com/joshua-jingu-lee/ante/pull/2853),
+  [`4b05015`](https://github.com/joshua-jingu-lee/ante/commit/4b0501563fca1e00c3ffb7ad2b5edc795dbb923e))
+
+- **gateway**: #2785 스톱 주문의 시세 처리·등록·만료 sweep이 시각을 입구에서 한 번 읽어 모든 주문 판정에 쓴다
+  ([#2863](https://github.com/joshua-jingu-lee/ante/pull/2863),
+  [`0121a2d`](https://github.com/joshua-jingu-lee/ante/commit/0121a2debb3a3a1577eff5924e05c7a836ecd300))
+
+- **gateway**: #2785 스톱 주문의 처리가 세션 판정에 쓰는 시각을 처리마다 한 번 읽는다
+  ([#2863](https://github.com/joshua-jingu-lee/ante/pull/2863),
+  [`0121a2d`](https://github.com/joshua-jingu-lee/ante/commit/0121a2debb3a3a1577eff5924e05c7a836ecd300))
+
+- **gateway**: #2804 스트림 연동이 체결 통보를 구독·등록하지 않고, 접속키 발급에 10초 시간 제한을 둔다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **gateway**: #2874 스톱 주문의 발동·만료가 이미 종결된 주문을 다시 종결하지 않는다
+  ([#2890](https://github.com/joshua-jingu-lee/ante/pull/2890),
+  [`ead712c`](https://github.com/joshua-jingu-lee/ante/commit/ead712c6903ea1d4155776d0c451607190537ca0))
+
+- **gateway**: #2874 스톱 주문의 발동·만료가 이미 종결된 주문을 다시 처리하지 않는다
+  ([#2890](https://github.com/joshua-jingu-lee/ante/pull/2890),
+  [`ead712c`](https://github.com/joshua-jingu-lee/ante/commit/ead712c6903ea1d4155776d0c451607190537ca0))
+
+- **gateway**: #3107 스트림 구독 동기화에서 봇에 없는 속성을 읽던 죽은 분기와 그 분기만 쓰던 봇 매니저 인자를 지운다
+  ([#3154](https://github.com/joshua-jingu-lee/ante/pull/3154),
+  [`fe474c9`](https://github.com/joshua-jingu-lee/ante/commit/fe474c9099a8db61e80eba27ec3a22d7afa19f34))
+
+- **gateway**: #3107 스트림의 구독 동기화에서 봇에 없는 속성을 읽던 죽은 분기를 지운다 — 구독 대상은 활성 스탑 주문의 종목이다
+  ([#3154](https://github.com/joshua-jingu-lee/ante/pull/3154),
+  [`fe474c9`](https://github.com/joshua-jingu-lee/ante/commit/fe474c9099a8db61e80eba27ec3a22d7afa19f34))
+
+- **gateway**: #3160 스트림 연동이 유효하지 않은 시세(0·음수·nan·±inf)를 버린다 — 0원 틱이 매도 스탑을 발동시키지 않는다
+  ([#3163](https://github.com/joshua-jingu-lee/ante/pull/3163),
+  [`1dfa712`](https://github.com/joshua-jingu-lee/ante/commit/1dfa7126c98b322c99895f9e8c204e45cd4e7dac))
+
+- **gateway**: #3160 실시간 시세의 가격이 0·음수·유한하지 않은 값이면 버린다 — 불량 틱이 스탑 주문을 발동시키지 않는다
+  ([#3163](https://github.com/joshua-jingu-lee/ante/pull/3163),
+  [`1dfa712`](https://github.com/joshua-jingu-lee/ante/commit/1dfa7126c98b322c99895f9e8c204e45cd4e7dac))
+
+- **gateway**: #3161 스탑 주문을 등록·발동·만료하면 시세 구독을 곧바로 맞춘다 — 새 스탑 주문이 다음 주기까지 시세를 기다리지 않는다
+  ([#3169](https://github.com/joshua-jingu-lee/ante/pull/3169),
+  [`33bc07e`](https://github.com/joshua-jingu-lee/ante/commit/33bc07ead3ba0c8847ef8faf374973fb55729a58))
+
+- **gateway**: #3161 스탑 주문의 등록·발동·만료 때 구독 동기화를 곧바로 띄운다 — 새 스탑 주문이 다음 주기까지 시세를 기다리지 않는다
+  ([#3169](https://github.com/joshua-jingu-lee/ante/pull/3169),
+  [`33bc07e`](https://github.com/joshua-jingu-lee/ante/commit/33bc07ead3ba0c8847ef8faf374973fb55729a58))
+
+- **gateway**: #3289 실시간 시세 연동과 KIS 실시간 스트림의 로그 33줄이 계좌를 싣는다 — 계좌가 여럿이어도 끊김·재연결·구독 동기화 오류가 어느 계좌의
+  것인지 알 수 있다 ([#3291](https://github.com/joshua-jingu-lee/ante/pull/3291),
+  [`a0d2e90`](https://github.com/joshua-jingu-lee/ante/commit/a0d2e904f27273565241e5c53e9055b9a527a42b))
+
+- **gateway**: #3292 스트림 끊김·연결 로그가 폴백의 실제 상태를 적는다 — 폴백이 시작되지 않았는데 「REST 폴링 폴백 시작」을, 돌지 않던 폴백을 「중지」로
+  적지 않는다 ([#3296](https://github.com/joshua-jingu-lee/ante/pull/3296),
+  [`4df0833`](https://github.com/joshua-jingu-lee/ante/commit/4df08332c45faf87da57712b09d02eddc67e2a92))
+
+- **gateway**: #3292 스트림이 끊겼을 때의 로그가 폴백의 실제 상태를 적는다 — 폴백이 시작되지 않았는데 「폴백 시작」이 남거나 연결될 때마다 「폴백 중지」가 남지
+  않는다 (끊김의 경고가 두 줄에서 한 줄로) ([#3296](https://github.com/joshua-jingu-lee/ante/pull/3296),
+  [`4df0833`](https://github.com/joshua-jingu-lee/ante/commit/4df08332c45faf87da57712b09d02eddc67e2a92))
+
+- **gateway**: #3337 기동 때 서지 못한 실시간 시세 연동을 60초마다 다시 세우고, 그동안 스탑 주문이 발동하지 않음을 알린다
+  ([#3343](https://github.com/joshua-jingu-lee/ante/pull/3343),
+  [`37d4f98`](https://github.com/joshua-jingu-lee/ante/commit/37d4f98ef4c0d108e110672592ec01f5d02e93a9))
+
+- **gateway**: #3337 기동 때 서지 못한 실시간 시세 연동을 주기적으로 다시 세운다 — 접속 승인 키의 일시 실패나 자가 회복된 계좌에서 스탑 주문이 재시작까지
+  시세를 받지 못하지 않는다 (알림과 스펙에 스탑 주문의 영향을 적는다)
+  ([#3343](https://github.com/joshua-jingu-lee/ante/pull/3343),
+  [`37d4f98`](https://github.com/joshua-jingu-lee/ante/commit/37d4f98ef4c0d108e110672592ec01f5d02e93a9))
+
+- **gateway**: #3400 실시간 시세가 끊긴 동안 실전 계좌의 스탑 주문에 REST 폴링으로 가격을 주고 끊김을 알린다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **gateway**: #3400 실전 계좌만 끊긴 동안 REST 폴링으로 스탑 주문에 가격을 주고 모의와 실전 모두 끊김을 한 번 알린다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **gateway**: #3406 증권사 응답 뒤에 처리가 끊긴 주문도 추적 기록을 남긴 뒤 취소를 다시 올린다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **gateway**: #3406 증권사의 제출 응답을 받은 뒤에 끊긴 주문도 추적 기록을 남긴다 — 기록을 마친 뒤 취소를 다시 올려 정지가 그 주문을 취소한다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **gateway**: #3503 접수 여부 미상 알림이 응답의 유무를 단정하지 않는다 — 응답으로 접수 여부를 확인하지 못했다고 적는다
+  ([#3505](https://github.com/joshua-jingu-lee/ante/pull/3505),
+  [`4969f2b`](https://github.com/joshua-jingu-lee/ante/commit/4969f2b1df9f10ca238726d403f363a4289ae6c1))
+
+- **gateway**: #3503 주문 접수 여부 미상 알림의 문장을 응답의 유무를 단정하지 않는 한 문구로 고친다 — 결과를 읽지 못한 경우에도 사실과 맞는다
+  ([#3505](https://github.com/joshua-jingu-lee/ante/pull/3505),
+  [`4969f2b`](https://github.com/joshua-jingu-lee/ante/commit/4969f2b1df9f10ca238726d403f363a4289ae6c1))
+
+- **gateway**: #3755 봇의 관문의 거부를 경고 로그로 남기고 삭제가 도는 중인 봇의 칸을 더한다
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **gateway**: #3755 삭제로 가거나 목록에 없는 봇의 주문과 스탑을 내지 않고 정지된 계좌의 스탑을 등록하지 않는다
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **gateway**: #3755 삭제로 가거나 목록에 없는 봇의 주문과 스탑을 내지 않고 정지된 계좌의 스탑을 등록하지 않는다 (첫 PR)
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **gateway**: #3755 추적 기록이나 실패의 처리가 끝난 제출은 전략에 알리기 전에 제출 중에서 빠진다
+  ([#3763](https://github.com/joshua-jingu-lee/ante/pull/3763),
+  [`ed068a6`](https://github.com/joshua-jingu-lee/ante/commit/ed068a65abf3372f6ba6b7554efb6cc4ab485eb9))
+
+- **github**: #2462 Gate A r1 — 폼 title 프리필·required 골격 제거·§2 전칭 정정·집행 테스트 신설
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **github**: #2462 Gate A r5 — 폼 필드 결함 8건 정정 + r4 부유 참조 회귀 복구
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **github**: #2462 Gate A r7 — 저장소에 없는 관례를 발명한 것을 되돌린다
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **github**: #2462 Gate A r8 — 거울상 진동 확정 + 남은 구체 결함 5건
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **instrument**: #3332 가져오기가 모든 행의 모양을 쓰기 전에 검사하고 일괄 쓰기를 한 트랜잭션으로 묶는다
+  ([#3335](https://github.com/joshua-jingu-lee/ante/pull/3335),
+  [`18096a3`](https://github.com/joshua-jingu-lee/ante/commit/18096a3b924dbfe4f3d85f41556c2d30f991a84e))
+
+- **instrument**: #3332 종목 가져오기가 모든 행의 모양을 검사하고 한 트랜잭션으로 쓴다 — 중간 행의 잘못이 일부만 저장된 채 묶음 오류로 끝나지 않는다 (종목
+  코드 값이 없는 행의 --dry-run은 거부로 바뀐다) ([#3335](https://github.com/joshua-jingu-lee/ante/pull/3335),
+  [`18096a3`](https://github.com/joshua-jingu-lee/ante/commit/18096a3b924dbfe4f3d85f41556c2d30f991a84e))
+
+- **instrument**: #3352 instrument sync가 상폐 표시와 일괄 쓰기를 한 트랜잭션으로 쓴다 — 일괄 쓰기가 실패하면 상폐 표시만 남은 채 오류로 끝나지
+  않는다 ([#3356](https://github.com/joshua-jingu-lee/ante/pull/3356),
+  [`0f8b23f`](https://github.com/joshua-jingu-lee/ante/commit/0f8b23f0e9ea8e01fb7da66150fef5a6f39f969e))
+
+- **instrument**: #3352 instrument sync의 상폐 표시와 일괄 쓰기를 한 트랜잭션으로 쓴다
+  ([#3356](https://github.com/joshua-jingu-lee/ante/pull/3356),
+  [`0f8b23f`](https://github.com/joshua-jingu-lee/ante/commit/0f8b23f0e9ea8e01fb7da66150fef5a6f39f969e))
+
+- **instrument**: #3357 instrument sync가 설정 파일의 옛 증권사 절 없이 공개 종목 마스터 파일만 받는다 — 토큰 발급을 거치지 않는다
+  ([#3359](https://github.com/joshua-jingu-lee/ante/pull/3359),
+  [`23aa460`](https://github.com/joshua-jingu-lee/ante/commit/23aa460465c41c8c1da6b71167dd139e1371a0dc))
+
+- **instrument**: #3357 instrument sync가 인증 없이 공개 종목 마스터 파일만 받는다 — 설정 파일의 옛 증권사 절에 앱 키가 없어도 실행된다 (토큰
+  발급을 거치지 않는다) ([#3359](https://github.com/joshua-jingu-lee/ante/pull/3359),
+  [`23aa460`](https://github.com/joshua-jingu-lee/ante/commit/23aa460465c41c8c1da6b71167dd139e1371a0dc))
+
+- **instrument**: #3358 instrument sync가 한 시장이라도 받지 못하면 실패로 끝난다 — 받지 못한 시장의 종목을 상폐로 표시하지 않는다 (서버 기동의
+  종목 적재는 그대로) ([#3360](https://github.com/joshua-jingu-lee/ante/pull/3360),
+  [`71cb62d`](https://github.com/joshua-jingu-lee/ante/commit/71cb62d25456ac22250bb7549f799e0f132f77c3))
+
+- **instrument**: #3358 instrument sync가 한 시장이라도 받지 못하면 실패로 끝난다 — 받지 못한 시장의 종목이 전부 상폐로 표시되지 않는다
+  (0건으로 받은 시장 포함) ([#3360](https://github.com/joshua-jingu-lee/ante/pull/3360),
+  [`71cb62d`](https://github.com/joshua-jingu-lee/ante/commit/71cb62d25456ac22250bb7549f799e0f132f77c3))
+
+- **ipc**: #2609 bot.start가 계좌 프리셋의 필수 인증정보를 확인한다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- **ipc**: #2609 bot.start의 사전 확인을 계좌 프리셋의 필수 인증정보로 바꿔 mock 계좌의 봇이 시작되게 한다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- **ipc**: #2632 broker.reconcile의 fix_applied가 보정 경로를 탔을 때만 true이고, 감지만 한 계좌의 --fix는 「자동 보정 : 안 함」을
+  낸다 ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2671 검증 거부를 경고 한 줄로 남기고 모델과 account_id_policy 조합을 등록에서 막고 키 이름을 이스케이프한다
+  ([#2681](https://github.com/joshua-jingu-lee/ante/pull/2681),
+  [`cab4953`](https://github.com/joshua-jingu-lee/ante/commit/cab49538d842a89f3325c0f2d4623453e02b841c))
+
+- **ipc**: #2683 CLI 경로 열이 계약의 ipc_command임을 스펙과 생성 문서에 바로 적는다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2687 IPC 서버의 수명 메서드가 순서 밖의 호출에서 상태를 되돌리거나 남의 소켓 파일을 지우지 않는다
+  ([#2950](https://github.com/joshua-jingu-lee/ante/pull/2950),
+  [`0180c8a`](https://github.com/joshua-jingu-lee/ante/commit/0180c8ab7fd7f0a9e70e60674bffd5be85d8056e))
+
+- **ipc**: #2687 IPCServer 수명주기가 앞으로 가는 전이만 하고 순서 밖 호출은 상태를 바꾸지 않는다
+  ([#2950](https://github.com/joshua-jingu-lee/ante/pull/2950),
+  [`0180c8a`](https://github.com/joshua-jingu-lee/ante/commit/0180c8ab7fd7f0a9e70e60674bffd5be85d8056e))
+
+- **ipc**: #2703 member.update_scopes가 scopes를 생략한 요청을 거부한다
+  ([#2862](https://github.com/joshua-jingu-lee/ante/pull/2862),
+  [`a6ee8ef`](https://github.com/joshua-jingu-lee/ante/commit/a6ee8ef7f81c2245649a690561512a4b7690a556))
+
+- **ipc**: #2703 member.update_scopes의 scopes를 필수로 해 빠뜨린 요청이 권한을 지우지 않게 한다
+  ([#2862](https://github.com/joshua-jingu-lee/ante/pull/2862),
+  [`a6ee8ef`](https://github.com/joshua-jingu-lee/ante/commit/a6ee8ef7f81c2245649a690561512a4b7690a556))
+
+- **ipc**: #2722 bot.update가 0 이하의 예산을 요청 검증에서 거부한다
+  ([#2849](https://github.com/joshua-jingu-lee/ante/pull/2849),
+  [`9c9ada5`](https://github.com/joshua-jingu-lee/ante/commit/9c9ada569d0c24b685a4a297934f9e0dbed11004))
+
+- **ipc**: #2722 bot.update의 budget을 요청 모델에서 0보다 큰 값으로 제한한다
+  ([#2849](https://github.com/joshua-jingu-lee/ante/pull/2849),
+  [`9c9ada5`](https://github.com/joshua-jingu-lee/ante/commit/9c9ada569d0c24b685a4a297934f9e0dbed11004))
+
+- **ipc**: #2724 서버 미기동을 소켓 없음·연결 거부로 좁히고 연결 타임아웃은 IPC_TIMEOUT으로 끝낸다
+  ([#2852](https://github.com/joshua-jingu-lee/ante/pull/2852),
+  [`d7abb68`](https://github.com/joshua-jingu-lee/ante/commit/d7abb68acc1a48608fa6deb816ca5c318b7e218c))
+
+- **ipc**: #2724 서버 미기동의 판정을 소켓 없음·연결 거부로 좁혀 살아 있는 데몬 아래에서 직접 경로로 떨어지지 않게 한다
+  ([#2852](https://github.com/joshua-jingu-lee/ante/pull/2852),
+  [`d7abb68`](https://github.com/joshua-jingu-lee/ante/commit/d7abb68acc1a48608fa6deb816ca5c318b7e218c))
+
+- **ipc**: #2736 broker.order_history가 뒤집힌 날짜 범위를 브로커 호출 전에 INVALID_DATE_RANGE로 거부한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2736 broker.order_history가 뒤집힌 날짜 범위를 브로커 호출 전에 INVALID_DATE_RANGE로 거부한다
+  ([#2929](https://github.com/joshua-jingu-lee/ante/pull/2929),
+  [`047a8de`](https://github.com/joshua-jingu-lee/ante/commit/047a8de7553a3ae25d0526d1b50ca534d0bcb550))
+
+- **ipc**: #2736 broker.order_history가 뒤집힌 날짜 범위를 브로커를 부르기 전에 거부한다
+  ([#2929](https://github.com/joshua-jingu-lee/ante/pull/2929),
+  [`047a8de`](https://github.com/joshua-jingu-lee/ante/commit/047a8de7553a3ae25d0526d1b50ca534d0bcb550))
+
+- **ipc**: #2744 변경 명령이 성공한 뒤 감사 기록이 실패해도 성공으로 응답한다 — 오류 로그와 운영자 알림으로 남긴다
+  ([#3372](https://github.com/joshua-jingu-lee/ante/pull/3372),
+  [`6e11ab1`](https://github.com/joshua-jingu-lee/ante/commit/6e11ab17162d6623685d6824d5965b17f3fac301))
+
+- **ipc**: #2821 system clear-halt의 사유를 감사 기록의 상세에 남긴다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **ipc**: #2821 system clear-halt의 사유를 감사 기록의 상세에 남긴다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **ipc**: #2898 빠진 필수 서비스를 이름순으로 보고한다 ([#2905](https://github.com/joshua-jingu-lee/ante/pull/2905),
+  [`7fb8d42`](https://github.com/joshua-jingu-lee/ante/commit/7fb8d42f496a9340046f0146ed6e4ccc6d9d2624))
+
+- **ipc**: #2898 빠진 필수 서비스를 이름순으로 찾아 보고 대상을 고정한다
+  ([#2905](https://github.com/joshua-jingu-lee/ante/pull/2905),
+  [`7fb8d42`](https://github.com/joshua-jingu-lee/ante/commit/7fb8d42f496a9340046f0146ed6e4ccc6d9d2624))
+
+- **ipc**: #2962 검증 오류 메시지가 프레임 상한을 넘으면 「외 N건」으로 줄여 응답한다
+  ([#2969](https://github.com/joshua-jingu-lee/ante/pull/2969),
+  [`5e922b0`](https://github.com/joshua-jingu-lee/ante/commit/5e922b0ae591d4711d14bbfbd278fb37ab5fc761))
+
+- **ipc**: #2962 검증 오류 메시지가 프레임 상한을 넘지 않게 줄여 응답이 돌아간다
+  ([#2969](https://github.com/joshua-jingu-lee/ante/pull/2969),
+  [`5e922b0`](https://github.com/joshua-jingu-lee/ante/commit/5e922b0ae591d4711d14bbfbd278fb37ab5fc761))
+
+- **ipc**: #2997 config set이 계좌 규칙 key를 CONFIG_UNSUPPORTED_KEY로 거부하고 rule update를 안내한다
+  ([#3003](https://github.com/joshua-jingu-lee/ante/pull/3003),
+  [`78a6765`](https://github.com/joshua-jingu-lee/ante/commit/78a67657a04ad89e77e9b578da8dd743580124a2))
+
+- **ipc**: #2997 config set이 계좌 규칙의 key를 거부하고 rule update를 안내한다
+  ([#3003](https://github.com/joshua-jingu-lee/ante/pull/3003),
+  [`78a6765`](https://github.com/joshua-jingu-lee/ante/commit/78a67657a04ad89e77e9b578da8dd743580124a2))
+
+- **ipc**: #3440 bot.create가 없는 전략을 등록된 코드 STRATEGY_NOT_FOUND로 거부한다 — 형제 경로와 같은 코드
+  ([#3446](https://github.com/joshua-jingu-lee/ante/pull/3446),
+  [`9f012f7`](https://github.com/joshua-jingu-lee/ante/commit/9f012f7e57836756874065d389f2546f924e8dee))
+
+- **ipc**: #3440 bot.create의 없는 전략을 STRATEGY_NOT_FOUND로 거부한다 — 메시지는 그대로
+  ([#3446](https://github.com/joshua-jingu-lee/ante/pull/3446),
+  [`9f012f7`](https://github.com/joshua-jingu-lee/ante/commit/9f012f7e57836756874065d389f2546f924e8dee))
+
+- **ipc**: #3450 bot.create가 봇 ID를 전략보다 먼저 검사한다 — 봇 ID가 틀린 요청은 전략과 무관하게 VALIDATION_ERROR로 끝나고 전략을
+  적재하지 않는다 ([#3473](https://github.com/joshua-jingu-lee/ante/pull/3473),
+  [`6495b43`](https://github.com/joshua-jingu-lee/ante/commit/6495b43924858ee3683d966644e6e4325c891fb6))
+
+- **ipc**: #3450 bot.create가 전략을 찾고 적재하기 전에 봇 ID를 검사한다 — 봇 ID가 없거나 형식을 어기면 전략과 무관하게 VALIDATION_ERROR
+  ([#3473](https://github.com/joshua-jingu-lee/ante/pull/3473),
+  [`6495b43`](https://github.com/joshua-jingu-lee/ante/commit/6495b43924858ee3683d966644e6e4325c891fb6))
+
+- **ipc**: #3493 bot.create 의 요청 모델에 실행 간격의 범위를 두어 범위 밖의 값을 스키마 단계의 VALIDATION_ERROR 로 거부한다
+  ([#3501](https://github.com/joshua-jingu-lee/ante/pull/3501),
+  [`8f3e417`](https://github.com/joshua-jingu-lee/ante/commit/8f3e417bd553daf9dfd343e1198bc991de1e2260))
+
+- **ipc**: #3493 bot.create가 범위 밖의 실행 간격을 스키마 단계의 VALIDATION_ERROR로 거부한다 — 전략을 조회하거나 적재하지 않는다
+  ([#3501](https://github.com/joshua-jingu-lee/ante/pull/3501),
+  [`8f3e417`](https://github.com/joshua-jingu-lee/ante/commit/8f3e417bd553daf9dfd343e1198bc991de1e2260))
+
+- **ipc**: #3502 bot.update 의 요청 모델에 실행 간격과 런타임 제어 넷의 범위를 두어 범위 밖의 값을 스키마 단계의 VALIDATION_ERROR 로
+  거부한다 ([#3511](https://github.com/joshua-jingu-lee/ante/pull/3511),
+  [`c4e4d1a`](https://github.com/joshua-jingu-lee/ante/commit/c4e4d1a6c94e051061141081c3cc707d80be1119))
+
+- **ipc**: #3502 bot.update가 범위 밖의 실행 간격과 런타임 제어의 값을 스키마 단계의 VALIDATION_ERROR로 거부한다 — 봇 관리자의 갱신과 감사
+  기록이 일어나지 않는다 ([#3511](https://github.com/joshua-jingu-lee/ante/pull/3511),
+  [`c4e4d1a`](https://github.com/joshua-jingu-lee/ante/commit/c4e4d1a6c94e051061141081c3cc707d80be1119))
+
+- **ipc**: #3520 bot.update 감사 상세가 null로 보낸 필드를 갱신한 필드로 적지 않는다
+  ([#3523](https://github.com/joshua-jingu-lee/ante/pull/3523),
+  [`33d83d8`](https://github.com/joshua-jingu-lee/ante/commit/33d83d88d7b258b9790eb6370db7aa3544e6f161))
+
+- **ipc**: #3520 bot.update의 감사 기록이 실제로 적용한 필드만 적는다 — null로 보낸 필드가 갱신한 필드로 남지 않는다
+  ([#3523](https://github.com/joshua-jingu-lee/ante/pull/3523),
+  [`33d83d8`](https://github.com/joshua-jingu-lee/ante/commit/33d83d88d7b258b9790eb6370db7aa3544e6f161))
+
+- **ipc**: #3756 시그널 키의 재발급, 삭제, 정지와 겹친 채널 연결이 폐기된 키나 낡은 상태로 남지 않는다
+  ([#3759](https://github.com/joshua-jingu-lee/ante/pull/3759),
+  [`4f9e93e`](https://github.com/joshua-jingu-lee/ante/commit/4f9e93ef71ebaa1ab8aaa9a84c35a1fe1cc09096))
+
+- **ipc**: #3776 정상 거부 셋을 트레이스백 없는 경고 한 줄로 남긴다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **lint**: #2539 Gate A 1회차 지적 반영 — 독스트링 정의 확대·exit 2·RUF102
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **lint**: #2539 Gate A 2회차 반영 — 종료 코드 정의·pre-commit 훅 삭제
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **lint**: #2539 파일 측정 중 모든 예외를 exit 2로 끝낸다
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **member**: #2668 이미 폐기된 멤버의 재폐기를 PermissionError가 아니라 MemberStateConflictError로 거부한다
+  ([#2869](https://github.com/joshua-jingu-lee/ante/pull/2869),
+  [`b240693`](https://github.com/joshua-jingu-lee/ante/commit/b240693302c3997b90bbccf1e85175ca559dba96))
+
+- **member**: #2668 이미 폐기된 멤버의 폐기가 멤버 상태 충돌로 끝난다
+  ([#2869](https://github.com/joshua-jingu-lee/ante/pull/2869),
+  [`b240693`](https://github.com/joshua-jingu-lee/ante/commit/b240693302c3997b90bbccf1e85175ca559dba96))
+
+- **member**: #2877 비활성 멤버의 권한 변경·토큰 회전이 멤버 상태 충돌로 끝난다
+  ([#2913](https://github.com/joshua-jingu-lee/ante/pull/2913),
+  [`cd2588c`](https://github.com/joshua-jingu-lee/ante/commit/cd2588c3aa921d9911a1e4f9361f7def4e99354c))
+
+- **member**: #2877 비활성 멤버의 권한 변경·토큰 회전이 상태 충돌 코드로 끝난다
+  ([#2913](https://github.com/joshua-jingu-lee/ante/pull/2913),
+  [`cd2588c`](https://github.com/joshua-jingu-lee/ante/commit/cd2588c3aa921d9911a1e4f9361f7def4e99354c))
+
+- **member**: #3478 멤버의 상태 조작과 토큰 재발급이 판정이 허용한 상태를 쓰기의 조건으로 둔다
+  ([#3483](https://github.com/joshua-jingu-lee/ante/pull/3483),
+  [`5285487`](https://github.com/joshua-jingu-lee/ante/commit/5285487fadda6b659a422a6fa20a09b0af2cbbd6))
+
+- **member**: #3478 멤버의 상태 조작과 토큰 재발급이 판정이 허용한 상태를 쓰기의 조건으로 쓴다 — 겹친 조작의 결과가 차례로 부른 것과 같다
+  ([#3483](https://github.com/joshua-jingu-lee/ante/pull/3483),
+  [`5285487`](https://github.com/joshua-jingu-lee/ante/commit/5285487fadda6b659a422a6fa20a09b0af2cbbd6))
+
+- **member**: #3495 최초 master의 판정과 삽입을 한 문장으로 하고 같은 ID의 겹친 등록을 등록된 오류로 끝낸다
+  ([#3504](https://github.com/joshua-jingu-lee/ante/pull/3504),
+  [`98adfad`](https://github.com/joshua-jingu-lee/ante/commit/98adfad7a28a45fa9b266b4f850ea8d16ae825a4))
+
+- **member**: #3495 최초 master의 판정과 삽입을 한 문장으로 하고 같은 ID의 겹친 등록을 등록된 오류로 끝낸다 — 겹친 생성이 판정을 함께 통과하지 않는다
+  ([#3504](https://github.com/joshua-jingu-lee/ante/pull/3504),
+  [`98adfad`](https://github.com/joshua-jingu-lee/ante/commit/98adfad7a28a45fa9b266b4f850ea8d16ae825a4))
+
+- **member**: #3508 멤버 등록 서비스가 master 역할의 등록을 거부한다 — 서비스를 직접 부르는 내부 코드도 master를 하나 더 만들지 못한다
+  ([#3512](https://github.com/joshua-jingu-lee/ante/pull/3512),
+  [`d86ea8d`](https://github.com/joshua-jingu-lee/ante/commit/d86ea8dfc720ab8d685f0abd91e80cf00873eee4))
+
+- **notification**: #2625 텔레그램 명령 수신기가 발신과 같은 채팅 id를 쓴다
+  ([#2889](https://github.com/joshua-jingu-lee/ante/pull/2889),
+  [`8ec51ce`](https://github.com/joshua-jingu-lee/ante/commit/8ec51ceecfff311868d59dff719c493fa7900326))
+
+- **notification**: #2625 텔레그램 명령 수신기가 채팅 id를 발신과 같은 비밀 조회로 읽는다
+  ([#2889](https://github.com/joshua-jingu-lee/ante/pull/2889),
+  [`8ec51ce`](https://github.com/joshua-jingu-lee/ante/commit/8ec51ceecfff311868d59dff719c493fa7900326))
+
+- **notification**: #2791 무음 시간대를 KST로 판정하고 리포트 검토 시각을 UTC로 저장한다
+  ([#3388](https://github.com/joshua-jingu-lee/ante/pull/3388),
+  [`8114ead`](https://github.com/joshua-jingu-lee/ante/commit/8114eadee05c89a32713186f208fe8305b2ba940))
+
+- **notification**: #2791 알림을 쉬는 시간대를 한국 시간으로 판정하고 리포트의 검토 시각을 UTC로 저장한다
+  ([#3388](https://github.com/joshua-jingu-lee/ante/pull/3388),
+  [`8114ead`](https://github.com/joshua-jingu-lee/ante/commit/8114eadee05c89a32713186f208fe8305b2ba940))
+
+- **notification**: #2935 텔레그램 위험 명령 확인의 만료를 단조 시계로 잰다
+  ([#2947](https://github.com/joshua-jingu-lee/ante/pull/2947),
+  [`1d22b7e`](https://github.com/joshua-jingu-lee/ante/commit/1d22b7e3c6b8b4dad5bc48eca139955d940626c2))
+
+- **notification**: #3012 텔레그램 폴링이 업데이트 하나의 예외로 같은 묶음의 뒤 명령을 버리지 않고, 실패한 명령에 답한다
+  ([#3013](https://github.com/joshua-jingu-lee/ante/pull/3013),
+  [`3314ab8`](https://github.com/joshua-jingu-lee/ante/commit/3314ab8a8c078b6e8652985f661e324b3ea10268))
+
+- **notification**: #3012 텔레그램 폴링이 업데이트마다 예외를 가두고 실패한 명령의 사용자에게 실패 답을 보낸다
+  ([#3013](https://github.com/joshua-jingu-lee/ante/pull/3013),
+  [`3314ab8`](https://github.com/joshua-jingu-lee/ante/commit/3314ab8a8c078b6e8652985f661e324b3ea10268))
+
+- **notification**: #3109 정지의 기다림 인자를 grace로 바꿔 ASYNC109를 늘리지 않고, main의 C901 기준선을 낮춘다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **notification**: #3110 텔레그램 HTTP 요청이 전체 5초 제한을 쓰고, 전송 실패 로그에 알림 제목을 남긴다
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3110 텔레그램으로 나가는 요청 넷이 모두 전체 5초 제한을 쓰고, 실패 로그에 알림의 제목 줄이 남는다
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3111 [WIP] 결재 콜백과 /stop 확인을 작업자 하나의 줄로 옮기고, 전체 정지 앞에서 대기 중인 작업을 버린다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3111 작업자가 취소 요청을 받으면 다음 작업으로 가지 않고 끝나, 작업이 취소를 삼켜도 수신기 정지가 돌아온다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3111 전체 정지는 결재 작업만 버리고 /stop 확인은 정지 뒤에 원래 순서대로 실행하며, 「처리 중」 응답 실패는 로그만 남긴다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3111 텔레그램 수신기가 결재 실행과 봇 정지를 작업자 줄로 옮겨, 브로커 응답을 기다리는 동안에도 /halt가 곧바로 처리된다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3112 알림을 항상 큐에 넣어 발행자가 텔레그램 전송을 기다리지 않는다 — CRITICAL은 앞선 CRITICAL들 뒤·나머지 앞에서 나간다
+  ([#3159](https://github.com/joshua-jingu-lee/ante/pull/3159),
+  [`ba78d94`](https://github.com/joshua-jingu-lee/ante/commit/ba78d949165970183a084634425083586d989fa0))
+
+- **notification**: #3112 알림을 항상 큐에 넣어 발행자가 텔레그램 전송을 기다리지 않는다 — CRITICAL은 일반 알림보다 먼저 나간다
+  ([#3159](https://github.com/joshua-jingu-lee/ante/pull/3159),
+  [`ba78d94`](https://github.com/joshua-jingu-lee/ante/commit/ba78d949165970183a084634425083586d989fa0))
+
+- **notification**: #3112 정지의 유예 동안 작업자가 살아 있으면 새 알림을 줄에 붙여 순서를 지킨다
+  ([#3159](https://github.com/joshua-jingu-lee/ante/pull/3159),
+  [`ba78d94`](https://github.com/joshua-jingu-lee/ante/commit/ba78d949165970183a084634425083586d989fa0))
+
+- **notification**: #3125 실패가 이어질 때 큐가 자라는 조건을 시간 제한까지 가는 실패로 한정하고, 성공 뒤 재전송이 실패하는 동안의 억제 수를 테스트로
+  잠근다 ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3125 전송에 성공한 알림만 중복 억제의 기준이 된다 — 실패한 알림이 같은 알림의 다음 발행을 막지 않는다
+  ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3125 전송에 실패한 알림은 중복 억제의 기록에 남지 않는다 — 같은 알림의 다음 발행이 창 안에서도 다시 전송된다
+  ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3126 가림 정규식을 봇 토큰의 꼴(/bot<숫자>:…)로 좁혀 /bots 같은 낱말을 바꾸지 않고, 인코딩된 토큰의 직접 치환은 퍼센트
+  부분의 대소문자를 무시한다 ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **notification**: #3126 수신기 두 자리의 트레이스백을 되살리고, 텔레그램 두 모듈의 로거 필터가 메시지와 트레이스백의 봇 토큰을 가린다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **notification**: #3126 텔레그램 로그 필터가 가린 결과가 원문과 다를 때만 예외 정보를 비워, 비밀이 없는 레코드는 로그 파일의 exc 필드와
+  fingerprint를 지킨다 ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **notification**: #3126 텔레그램 요청 실패 로그가 봇 토큰을 가린 예외 설명만 남기고, 수신기 두 자리는 트레이스백을 남기지 않는다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **notification**: #3126 텔레그램 요청의 오류 로그가 요청 주소에 든 봇 토큰을 남기지 않는다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **notification**: #3168 429를 받은 알림의 꺼내기를 시각 비교가 아니라 이번 전송이 새 대기 시각을 남겼는지로 판정한다
+  ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3168 텔레그램 429가 알린 대기 시간 전에는 요청하지 않고 알림을 큐에 남긴다 — 서식 오류 400은 평문으로 한 번 다시 보내고, 실패
+  로그에 오류 설명을 남긴다 ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3168 텔레그램 429의 대기 시각 전에는 요청하지 않고 알림을 줄에 남기며, 서식 오류 400은 평문으로 한 번 다시 보낸다
+  ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3185 텔레그램 폴링·명령 회신·버튼 응답이 실패 응답의 상태·오류 설명·retry_after를 경고로 남긴다
+  ([#3188](https://github.com/joshua-jingu-lee/ante/pull/3188),
+  [`ddd0c26`](https://github.com/joshua-jingu-lee/ante/commit/ddd0c26eb6de2bd621f7960a8f60a46710544964))
+
+- **notification**: #3185 텔레그램 폴링·명령 회신·버튼 응답이 실패 응답의 상태·오류 설명·retry_after를 경고로 남긴다 — 반환 값과 요청 횟수는
+  그대로이고 알림 전송의 대기를 만들지 않는다 ([#3188](https://github.com/joshua-jingu-lee/ante/pull/3188),
+  [`ddd0c26`](https://github.com/joshua-jingu-lee/ante/commit/ddd0c26eb6de2bd621f7960a8f60a46710544964))
+
+- **notification**: #3235 텔레그램 /stop을 봇 ID 없이 보내면 확인 대기 없이 곧바로 사용법을 답한다 — 앞서 요청한 /halt·/clear_halt의
+  확인 대기를 지우지 않는다 ([#3238](https://github.com/joshua-jingu-lee/ante/pull/3238),
+  [`08dfdf8`](https://github.com/joshua-jingu-lee/ante/commit/08dfdf870f9b16657b28abbe8143f942d43cb061))
+
+- **notification**: #3235 텔레그램 /stop을 봇 ID 없이 보내면 확인 대기를 등록하지 않고 사용법을 회신한다 — 앞서 요청한 전체 정지의 확인 대기를
+  지우지 않는다 ([#3238](https://github.com/joshua-jingu-lee/ante/pull/3238),
+  [`08dfdf8`](https://github.com/joshua-jingu-lee/ante/commit/08dfdf870f9b16657b28abbe8143f942d43cb061))
+
+- **notification**: #3243 TELEGRAM_CHAT_ID가 그룹(음수)이면 명령 수신기를 시작하지 않고 그 이유를 경고로 남긴다 — 알림 발송과 개인 대화
+  ID의 수신기 시작은 그대로 ([#3266](https://github.com/joshua-jingu-lee/ante/pull/3266),
+  [`f111b25`](https://github.com/joshua-jingu-lee/ante/commit/f111b25f12a0ce9be5e06df7d6f32133b9bbeb21))
+
+- **notification**: #3243 텔레그램 채팅 ID가 그룹이면 명령 수신기를 시작하지 않고 경고를 남긴다 — 명령 수신은 개인 대화의 채팅 ID일 때만 지원한다고
+  스펙·설치 안내에 적는다 ([#3266](https://github.com/joshua-jingu-lee/ante/pull/3266),
+  [`f111b25`](https://github.com/joshua-jingu-lee/ante/commit/f111b25f12a0ce9be5e06df7d6f32133b9bbeb21))
+
+- **notification**: #3244 텔레그램 /stop이 없는 봇·실행 중이 아닌 봇·봇 관리자 미연결이면 확인 대기를 등록하지 않고 그 자리에서 회신한다 — 앞서
+  요청한 전체 정지·정지 해제·봇 정지의 확인 대기를 덮어쓰지 않는다
+  ([#3256](https://github.com/joshua-jingu-lee/ante/pull/3256),
+  [`dc46d2d`](https://github.com/joshua-jingu-lee/ante/commit/dc46d2d4748f483fd5d274fa75c183e9a2ec08a8))
+
+- **notification**: #3244 텔레그램 /stop이 확인 대기를 등록하기 전에 봇을 검사한다 — 없는 봇·멈춘 봇의 정지 명령이 앞서 요청한 전체 정지의 확인
+  대기를 덮어쓰지 않는다 ([#3256](https://github.com/joshua-jingu-lee/ante/pull/3256),
+  [`dc46d2d`](https://github.com/joshua-jingu-lee/ante/commit/dc46d2d4748f483fd5d274fa75c183e9a2ec08a8))
+
+- **notification**: #3247 텔레그램 수신기가 기동 때 쌓여 있던 메시지·버튼 입력을 실행하지 않고 버린 뒤 건수를 알린다 — 서버가 꺼져 있던 동안 보낸 「정지
+  해제 + 확인」이 재기동 때 실행되지 않는다 ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **notification**: #3247 텔레그램 수신기가 기동 때 쌓인 업데이트를 실행하지 않고 버리고 건수를 허용 채팅에 알린다 — 서버가 꺼져 있던 동안 보낸 정지
+  해제·확인과 확인되지 않은 마지막 묶음이 재기동 때 실행되지 않는다
+  ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **report**: #2817 report performance·trade list·strategy summary에 선택 옵션 --account를 더하고 trade list의
+  행 끝에 account_id를 낸다 ([#3399](https://github.com/joshua-jingu-lee/ante/pull/3399),
+  [`6d01ad7`](https://github.com/joshua-jingu-lee/ante/commit/6d01ad71cccdae190c29bfe9d6477885080a8ec2))
+
+- **report**: #2900 리포트를 보관해도 검토 기록을 보존하고 채택·폐기 결재가 리포트의 존재와 전략의 일치를 검증한다
+  ([#3393](https://github.com/joshua-jingu-lee/ante/pull/3393),
+  [`7f76a94`](https://github.com/joshua-jingu-lee/ante/commit/7f76a94bf6d50a48b387ac6f4b18bf7806e5664e))
+
+- **report**: #2900 보관이 검토 기록을 남기고 채택·폐기 결재가 리포트의 존재와 전략 이름·버전을 대조한다
+  ([#3393](https://github.com/joshua-jingu-lee/ante/pull/3393),
+  [`7f76a94`](https://github.com/joshua-jingu-lee/ante/commit/7f76a94bf6d50a48b387ac6f4b18bf7806e5664e))
+
+- **report**: #3338 report list에 --limit·--offset을 더하고 같은 시각의 리포트를 저장 순서로 고정한다 — 21건째 이후의 리포트를 CLI로
+  볼 수 있다 (옵션 없는 출력과 JSON 키는 그대로) ([#3342](https://github.com/joshua-jingu-lee/ante/pull/3342),
+  [`2d793fb`](https://github.com/joshua-jingu-lee/ante/commit/2d793fb8ec4375688ab284a6b4ac233272534bd7))
+
+- **report**: #3338 report list에 --limit·--offset을 더한다 — 21건째 이후의 리포트를 볼 수 있다 (기본 20건·기본 출력·JSON 키는
+  그대로) ([#3342](https://github.com/joshua-jingu-lee/ante/pull/3342),
+  [`2d793fb`](https://github.com/joshua-jingu-lee/ante/commit/2d793fb8ec4375688ab284a6b4ac233272534bd7))
+
+- **rule**: #2583 규칙 생성 지점이 모르는 key·범위 밖 값·문자열이 아닌 id를 RuleConfigError로 거부한다
+  ([#3026](https://github.com/joshua-jingu-lee/ante/pull/3026),
+  [`f85da1e`](https://github.com/joshua-jingu-lee/ante/commit/f85da1ee63ded9b776eb1af5ee8919af6e44728d))
+
+- **rule**: #2583 규칙이 읽지 않는 key를 rule update의 저장 지점에서 거부한다
+  ([#3026](https://github.com/joshua-jingu-lee/ante/pull/3026),
+  [`f85da1e`](https://github.com/joshua-jingu-lee/ante/commit/f85da1ee63ded9b776eb1af5ee8919af6e44728d))
+
+- **rule**: #2583 규칙이 읽지 않는 키를 설정 단계에서 거부하고, 규칙을 만드는 지점에서 키와 값을 검증한다
+  ([#3026](https://github.com/joshua-jingu-lee/ante/pull/3026),
+  [`f85da1e`](https://github.com/joshua-jingu-lee/ante/commit/f85da1ee63ded9b776eb1af5ee8919af6e44728d))
+
+- **rule**: #2622 실현 손익·전일 총 자산 조회가 수가 아닌 값을 돌려줘도 매도·정정을 막지 않는다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 일일 손실 한도가 그날(KST)의 실현 손익과 오늘 이전의 가장 최근 스냅샷으로 판정한다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 일일 손실 한도가 당일(KST) 실현 손익과 KST 오늘 이전의 최근 스냅샷 총 자산으로 판정한다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 한 주문의 평가가 KST 오늘을 한 번만 읽고, 유한하지 않은 실현 손익을 조회 실패로 다룬다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2729 rule update가 enabled를 생략하면 저장된 값을 유지한다
+  ([#2882](https://github.com/joshua-jingu-lee/ante/pull/2882),
+  [`500ccc5`](https://github.com/joshua-jingu-lee/ante/commit/500ccc50cc64355e67bb8e765d73cdf794ac4b08))
+
+- **rule**: #2814 rule list와 rule info가 서버 기동과 같은 관리자 메서드로 만든 적용 규칙을 보인다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **rule**: #2855 rule update가 params를 저장된 같은 종류의 항목 위에 병합하고 병합한 결과를 다시 검증한다
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #2855 rule update가 요청에 없는 파라미터를 지우지 않는다 — 저장된 항목 위에 병합하고 병합한 결과를 다시 검증한다
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #2936 미회수 매수 가드가 음수의 경과 시간을 0으로 만들 때 경고를 남긴다
+  ([#2949](https://github.com/joshua-jingu-lee/ante/pull/2949),
+  [`00955f8`](https://github.com/joshua-jingu-lee/ante/commit/00955f8c27f8269b5b34473c555d975c4aa7af4a))
+
+- **rule**: #2936 미회수 매수 가드가 음수의 경과를 0으로 깎을 때 경고를 남긴다
+  ([#2949](https://github.com/joshua-jingu-lee/ante/pull/2949),
+  [`00955f8`](https://github.com/joshua-jingu-lee/ante/commit/00955f8c27f8269b5b34473c555d975c4aa7af4a))
+
+- **rule**: #3002 저장된 계좌 규칙이 깨져 있으면 그 계좌만 주문을 막고 알린다
+  ([#3005](https://github.com/joshua-jingu-lee/ante/pull/3005),
+  [`851b587`](https://github.com/joshua-jingu-lee/ante/commit/851b587b4c861c9f6efdec7faf0bc653c59502a8))
+
+- **rule**: #3008 rule update의 params가 규칙 항목 key(type·id·enabled)를 덮거나 정수가 아닌 priority를 저장하지 않고 거부한다
+  ([#3011](https://github.com/joshua-jingu-lee/ante/pull/3011),
+  [`18bcc4c`](https://github.com/joshua-jingu-lee/ante/commit/18bcc4c84b7e087988a0f7177f352c897b871b49))
+
+- **rule**: #3008 rule update의 params가 규칙 항목의 예약된 key를 덮어쓰지 못하게 하고, 정수가 아닌 priority를 거부한다
+  ([#3011](https://github.com/joshua-jingu-lee/ante/pull/3011),
+  [`18bcc4c`](https://github.com/joshua-jingu-lee/ante/commit/18bcc4c84b7e087988a0f7177f352c897b871b49))
+
+- **rule**: #3009 계좌 규칙 재로드는 새 목록을 다 만든 뒤에만 바꿔 끼우고, 기동 로드의 깨진 항목은 그 계좌만 막는다
+  ([#3025](https://github.com/joshua-jingu-lee/ante/pull/3025),
+  [`b6321a3`](https://github.com/joshua-jingu-lee/ante/commit/b6321a3b6f43b0b14c4f39655859578692c6c82d))
+
+- **rule**: #3009 계좌 규칙의 재로드는 다 만든 뒤에만 바꿔 끼우고, 기동 로드에서 항목이 깨져 있으면 그 계좌만 막는다
+  ([#3025](https://github.com/joshua-jingu-lee/ante/pull/3025),
+  [`b6321a3`](https://github.com/joshua-jingu-lee/ante/commit/b6321a3b6f43b0b14c4f39655859578692c6c82d))
+
+- **rule**: #3009 룰 항목 생성 실패 로그의 위치를 기본 룰 병합 뒤 위치라고 밝히고 항목의 파이썬 타입과 type을 함께 남긴다
+  ([#3025](https://github.com/joshua-jingu-lee/ante/pull/3025),
+  [`b6321a3`](https://github.com/joshua-jingu-lee/ante/commit/b6321a3b6f43b0b14c4f39655859578692c6c82d))
+
+- **rule**: #3030 계좌 규칙 차단 기동 알림이 rule update로 풀리는 원인에 문자열이 아닌 id를 더한다
+  ([#3031](https://github.com/joshua-jingu-lee/ante/pull/3031),
+  [`43ac4e1`](https://github.com/joshua-jingu-lee/ante/commit/43ac4e1427a06ef121dd79af9ab84c2d406461c9))
+
+- **rule**: #3030 계좌 규칙 차단의 기동 알림이 rule update로 풀리는 원인에 「문자열이 아닌 id」를 든다
+  ([#3031](https://github.com/joshua-jingu-lee/ante/pull/3031),
+  [`43ac4e1`](https://github.com/joshua-jingu-lee/ante/commit/43ac4e1427a06ef121dd79af9ab84c2d406461c9))
+
+- **rule**: #3034 rule update가 쓸 수 없는 저장 항목을 버리고 저장한다
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3034 rule update가 쓸 수 없는 저장 항목을 버리고 저장해, 깨진 항목으로 막힌 계좌를 CLI로 풀 수 있다
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3034 규칙으로 만들 수 없다고 판정한 예외를 debug 로그로 남긴다
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3034 버린 항목의 원문 위치를 읽은 곳에 따라 적고, 로그 위치를 저장 목록 기준으로 표기한다
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3035 등록되지 않은 type의 저장 항목을 깨진 항목으로 보아 그 계좌를 막는다
+  ([#3040](https://github.com/joshua-jingu-lee/ante/pull/3040),
+  [`d21b986`](https://github.com/joshua-jingu-lee/ante/commit/d21b986780988431f476dca899da3ef20ef43b96))
+
+- **rule**: #3043 데몬 경로의 rule update도 저장값이 없으면 정적 설정의 seed 위에 갱신한다
+  ([#3045](https://github.com/joshua-jingu-lee/ante/pull/3045),
+  [`ab681d4`](https://github.com/joshua-jingu-lee/ante/commit/ab681d48c9d99a7a7e7021bb7b957f427d63e874))
+
+- **rule**: #3047 자금·포지션 조회가 예외로 실패하거나 Treasury가 없으면 룰 엔진이 매수를 거부하고 알린다
+  ([#3051](https://github.com/joshua-jingu-lee/ante/pull/3051),
+  [`0e1cbc8`](https://github.com/joshua-jingu-lee/ante/commit/0e1cbc83b2321244bacae524acfa27b07638c550))
+
+- **rule**: #3047 자금·포지션 조회가 예외로 실패하거나 Treasury가 없으면 매수를 거부하고 알린다
+  ([#3051](https://github.com/joshua-jingu-lee/ante/pull/3051),
+  [`0e1cbc8`](https://github.com/joshua-jingu-lee/ante/commit/0e1cbc83b2321244bacae524acfa27b07638c550))
+
+- **rule**: #3058 같은 계좌의 rule update를 계좌별 잠금으로 직렬화해 겹친 갱신이 모두 저장된다
+  ([#3061](https://github.com/joshua-jingu-lee/ante/pull/3061),
+  [`14ed863`](https://github.com/joshua-jingu-lee/ante/commit/14ed863d6c2927ed8b1fad22c0a1c9765941639e))
+
+- **rule**: #3058 같은 계좌의 rule update를 저장값 읽기부터 저장·재로드까지 계좌별 잠금으로 직렬화한다
+  ([#3061](https://github.com/joshua-jingu-lee/ante/pull/3061),
+  [`14ed863`](https://github.com/joshua-jingu-lee/ante/commit/14ed863d6c2927ed8b1fad22c0a1c9765941639e))
+
+- **rule**: #3091 규칙 평가가 주문 종목의 기존 보유량을 채우고, 포지션 크기 규칙이 매도를 통과시킨다
+  ([#3098](https://github.com/joshua-jingu-lee/ante/pull/3098),
+  [`9b2fdd3`](https://github.com/joshua-jingu-lee/ante/commit/9b2fdd3a23db31b8c866d0e131132007d98bfd55))
+
+- **rule**: #3091 규칙 평가가 주문 종목의 보유량을 채우고 포지션 크기 규칙이 매도를 통과시킨다
+  ([#3098](https://github.com/joshua-jingu-lee/ante/pull/3098),
+  [`9b2fdd3`](https://github.com/joshua-jingu-lee/ante/commit/9b2fdd3a23db31b8c866d0e131132007d98bfd55))
+
+- **rule**: #3097 시장가 매수의 규칙 평가에 현재 시세를 넣고, 시세 조회가 실패하면 매수를 거부한다
+  ([#3101](https://github.com/joshua-jingu-lee/ante/pull/3101),
+  [`f03aabf`](https://github.com/joshua-jingu-lee/ante/commit/f03aabf75f66f4b9e0cfacf481ca685e5cc95517))
+
+- **rule**: #3097 시장가 매수의 규칙 평가에 현재 시세를 넣어, 시장가 매수가 총 노출·포지션 크기 한도를 지나치지 않는다
+  ([#3101](https://github.com/joshua-jingu-lee/ante/pull/3101),
+  [`f03aabf`](https://github.com/joshua-jingu-lee/ante/commit/f03aabf75f66f4b9e0cfacf481ca685e5cc95517))
+
+- **rule**: #3099 거래 빈도 규칙이 직전 60분에 체결이 있었던 주문의 수로 판정하고, 매도는 통과시킨다
+  ([#3104](https://github.com/joshua-jingu-lee/ante/pull/3104),
+  [`3b712aa`](https://github.com/joshua-jingu-lee/ante/commit/3b712aabb4dc5a435a800ab866b0c5cf6eeda4dc))
+
+- **rule**: #3099 거래 빈도 룰의 매수 평가에 직전 60분의 체결 주문 수를 채우고, 매도는 통과·정정은 이 룰을 빼고 평가한다
+  ([#3104](https://github.com/joshua-jingu-lee/ante/pull/3104),
+  [`3b712aa`](https://github.com/joshua-jingu-lee/ante/commit/3b712aabb4dc5a435a800ab866b0c5cf6eeda4dc))
+
+- **rule**: #3102 봇의 미실현 손익을 모든 보유 종목의 동기화 시세로 평가해, 다른 종목 매수와 높은 지정가 매수가 미실현 손실 한도를 지나치지 않게 한다
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **rule**: #3102 봇의 미실현 손익을 모든 보유 종목의 동기화 시세로 평가해, 다른 종목 매수와 높은 지정가 매수가 미실현 손실 한도를 지나치지 않는다
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **rule**: #3117 매수 주문의 정정은 미실현 손실 룰을 빼고 평가한다
+  ([#3152](https://github.com/joshua-jingu-lee/ante/pull/3152),
+  [`66576c3`](https://github.com/joshua-jingu-lee/ante/commit/66576c387f55f53ddec0efb9dd2015a03e51eb90))
+
+- **rule**: #3117 매수 주문의 정정은 미실현 손실 룰을 빼고 평가한다 — 가격을 낮추는 정정이 가짜 손실로 거부되지 않는다
+  ([#3152](https://github.com/joshua-jingu-lee/ante/pull/3152),
+  [`66576c3`](https://github.com/joshua-jingu-lee/ante/commit/66576c387f55f53ddec0efb9dd2015a03e51eb90))
+
+- **rule**: #3140 보유 종목 평가의 누적 미실현 손익이 유한하지 않으면 매수를 거부한다 — 한 종목의 시세가 넘쳐도 미실현 손실 한도가 꺼지지 않는다
+  ([#3156](https://github.com/joshua-jingu-lee/ante/pull/3156),
+  [`ede1a5b`](https://github.com/joshua-jingu-lee/ante/commit/ede1a5b6a8517864ba5ce28029b7712259dbb2de))
+
+- **rule**: #3140 보유 종목 평가의 미실현 손익이 유한하지 않게 되면 매수를 거부한다 — 넘친 합계가 손실 한도를 지나가지 않는다
+  ([#3156](https://github.com/joshua-jingu-lee/ante/pull/3156),
+  [`ede1a5b`](https://github.com/joshua-jingu-lee/ante/commit/ede1a5b6a8517864ba5ce28029b7712259dbb2de))
+
+- **rule**: #3293 규칙 엔진의 로그 여덟 줄이 계좌를 싣는다 — 계좌가 여럿이어도 주문 사전검사의 예상 밖 실패·규칙 재로드가 어느 계좌의 것인지 알 수 있다
+  ([#3295](https://github.com/joshua-jingu-lee/ante/pull/3295),
+  [`17e651b`](https://github.com/joshua-jingu-lee/ante/commit/17e651ba5058eb42678981a9813c7b4d665bbd42))
+
+- **rule**: #3293 규칙 엔진의 로그 여덟 줄이 계좌를 싣는다 — 계좌가 여럿이어도 주문 사전검사의 예상 밖 실패·규칙 재로드가 어느 계좌의 것인지 알 수 있다
+  (사전검사 실패 줄은 봇 ID도) ([#3295](https://github.com/joshua-jingu-lee/ante/pull/3295),
+  [`17e651b`](https://github.com/joshua-jingu-lee/ante/commit/17e651ba5058eb42678981a9813c7b4d665bbd42))
+
+- **rule**: #3336 규칙 변경 결재의 적재 확인이 전략 규칙 원인의 차단이 남았는지도 본다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule**: #3336 승인된 전략별 규칙을 계좌 범위로 저장하고 그 계좌의 엔진에 싣는다 — 규칙 변경 결재가 실행 실패로 끝나지 않고, 적용된 규칙이 재시작과 봇
+  정지를 넘는다 (기동 때 읽지 못하면 그 계좌의 주문을 막는다; rule list의 표시는 따로)
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule**: #3336 승인된 전략별 규칙을 계좌 범위의 동적 설정에 저장하고 그 계좌의 엔진에 싣는다 — 서버 기동 때 저장값을 읽고, 읽지 못한 계좌의 주문을 막는다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule**: #3336 전략 규칙 알림의 문구 둘을 사실에 맞추고 서버 조립의 기동 알림 호출을 테스트로 잠근다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule**: #3346 계좌 규칙 저장값의 읽기가 데이터베이스 오류로 실패하면 저장하지 않고 오류로 돌려준다 — 저장값 전체를 쓰지 않고 다시 쓸 때는 값 없이 경고
+  로그를 남긴다 (저장값 없음·값이 깨짐의 동작·응답·오류 코드는 그대로)
+  ([#3350](https://github.com/joshua-jingu-lee/ante/pull/3350),
+  [`d502f1f`](https://github.com/joshua-jingu-lee/ante/commit/d502f1f5d5ecdfe74ccb626519db492f54aced2a))
+
+- **rule**: #3346 계좌 규칙을 바꿀 때 저장값의 읽기가 데이터베이스 오류로 실패하면 저장하지 않고 오류로 끝난다 — 다른 유형의 계좌 규칙이 덮어써지지 않는다 (깨진
+  저장값을 통째로 다시 쓸 때는 경고 로그를 남긴다) ([#3350](https://github.com/joshua-jingu-lee/ante/pull/3350),
+  [`d502f1f`](https://github.com/joshua-jingu-lee/ante/commit/d502f1f5d5ecdfe74ccb626519db492f54aced2a))
+
+- **rule**: #3353 전략 규칙을 저장할 때 엔진의 적재 상태를 저장 lock 안에서 읽는다 — 같은 계좌와 같은 전략의 규칙 변경 결재 둘이 겹쳐도 먼저 저장한 쪽이
+  거짓 실행 실패로 끝나지 않는다 ([#3355](https://github.com/joshua-jingu-lee/ante/pull/3355),
+  [`6fc4071`](https://github.com/joshua-jingu-lee/ante/commit/6fc407107c9e341c5be75bb4b4898a87e8ee8668))
+
+- **rule**: #3353 전략 규칙을 저장할 때 엔진의 적재 확인을 저장 lock 안에서 한다 — 같은 계좌·같은 전략의 저장 둘이 겹쳐도 먼저 저장한 쪽이 거짓 실행
+  실패로 끝나지 않는다 ([#3355](https://github.com/joshua-jingu-lee/ante/pull/3355),
+  [`6fc4071`](https://github.com/joshua-jingu-lee/ante/commit/6fc407107c9e341c5be75bb4b4898a87e8ee8668))
+
+- **rule**: #3590 거래 시간 규칙의 검사와 생성과 평가가 하나의 해석 함수를 쓴다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3590 거래 시간 규칙의 설정 검사와 생성과 평가가 하나의 해석 함수를 쓴다 — 형식 밖의 값은 저장 전에 거부된다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3714 계좌가 정지됐거나 상태를 읽을 수 없을 때 주문의 정정을 규칙 엔진과 게이트웨이가 거부한다 — 새 주문과 같은 확인을 한 함수로
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **rule**: #3714 주문의 정정이 새 주문과 같은 계좌 상태의 확인을 규칙 엔진과 게이트웨이의 두 층에서 거친다
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **rule**: #3765 포지션 크기의 한도 0은 매수를 모두 거부하고 다른 한도를 없애지 않는다
+  ([#3768](https://github.com/joshua-jingu-lee/ante/pull/3768),
+  [`b1077d1`](https://github.com/joshua-jingu-lee/ante/commit/b1077d189ad7f0699564237c5d015bf770044528))
+
+- **scripts**: #2472 스탬프 캡처를 ISO로 좁힘 + 락 메시지·유계 선언·SSOT 문장 정합
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2472 워크트리 import 가드를 parse_args 뒤로 이동 — --help 회귀 해소
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2540 검증기의 SystemExit가 SKIP으로 새지 않게 한다
+  ([#2556](https://github.com/joshua-jingu-lee/ante/pull/2556),
+  [`896ba5f`](https://github.com/joshua-jingu-lee/ante/commit/896ba5f8372017ddbf64863aaa2f2e9ce0a33804))
+
+- **scripts**: #2572 산문 기준선 값을 올린 변경이 Gate A를 건너뛰지 않게 한다
+  ([#2815](https://github.com/joshua-jingu-lee/ante/pull/2815),
+  [`55a8191`](https://github.com/joshua-jingu-lee/ante/commit/55a8191a24b625d4bc7a94b8065482f0c755ccef))
+
+- **scripts**: #2643 래칫의 ruff 측정에 --ignore-noqa를 더하고 출력을 부류별 전체 비교로 잠근다
+  ([#2651](https://github.com/joshua-jingu-lee/ante/pull/2651),
+  [`e84051f`](https://github.com/joshua-jingu-lee/ante/commit/e84051f2209082b97191c613a73b762f69ca863c))
+
+- **scripts**: #2683 전후 표 도구가 CLI 행 인자의 키 순서를 보존한다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **scripts**: #2683 전후 표 도구가 same_type을 모든 CLI 행의 JSON 타입으로 정하고 시계 값을 고정 표지로 바꾼다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **scripts**: #2683 전후 표 도구가 X | None 안의 Literal·검증 타입도 좁힌 필드로 본다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **scripts**: #2683 전후 표 도구가 이름으로 허용한 행을 따로 세고 봇 계좌를 요청 계좌와 맞춘다
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **scripts**: #2683 전후 표 도구의 --allow-row가 서비스 인자의 타입만 바뀐 행만 허용한다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **scripts**: #3542 늘었을 때의 안내가 같은 키 안에서 줄이거나 그 키를 올리는 길을 적는다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3584 독스트링의 여러 줄은 늘 공백 하나로 잇고 metrics의 독스트링의 줄바꿈의 자리를 옮긴다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **scripts**: #3584 생성기가 조용히 틀린 표를 내는 길을 닫고 머리말을 실제 표기에 맞춘다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **scripts**: #3621 스키마 생성기가 유일 인덱스의 UNIQUE를 DDL 블록에 그대로 낸다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **strategy**: #3263 전략 스냅샷의 정리가 검사·삭제의 운영체제 오류를 경고로 남기고 진행한다 — 지울 수 없는 스냅샷 하나가 서버 기동과 봇 삭제(예산 환수
+  포함)를 막지 않는다 ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3263 전략 스냅샷의 정리가 검사·삭제의 운영체제 오류를 경고로 남기고 진행한다 — 지울 수 없는 스냅샷이 서버 기동과 봇 삭제를 막지 않는다
+  ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3269 전략 로더가 바이트코드 캐시를 읽지도 쓰지도 않고 부를 때마다 디스크의 소스를 컴파일해 실행한다 — 이름·크기·수정 시각(초)이 같은
+  전략으로 바꿔도 옛 코드가 실행되지 않는다 ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3269 전략 로더가 바이트코드 캐시를 읽지도 쓰지도 않는다 — 같은 이름·크기·수정 시각(초)의 전략으로 교체해도 봇이 옛 전략 코드를 실행하지
+  않는다 ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3269 전략 로더가 소스 확장자가 아닌 파일을 다시 거부한다 — 기본 스펙을 만들어 검사를 지난 뒤에 캐시를 쓰지 않는 로더로 바꿔 끼운다
+  ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3274 전략 로더가 검증기와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증을 통과한 파일이 검증기가 보지 못한 코드를 실행하지 않는다
+  ([#3276](https://github.com/joshua-jingu-lee/ante/pull/3276),
+  [`32560cb`](https://github.com/joshua-jingu-lee/ante/commit/32560cb81b6f0cf1316d8de52cdff8e730c9890c))
+
+- **strategy**: #3274 전략 로더가 검증기와 같은 읽기 함수로 읽은 텍스트를 컴파일한다 — 검증한 텍스트와 실행하는 텍스트가 달라지지 않는다
+  ([#3276](https://github.com/joshua-jingu-lee/ante/pull/3276),
+  [`32560cb`](https://github.com/joshua-jingu-lee/ante/commit/32560cb81b6f0cf1316d8de52cdff8e730c9890c))
+
+- **strategy**: #3277 등록된 전략을 관리 사본에서만 로드한다 — 등록 뒤 원본을 고쳐도 봇 생성·복원·전략 교체가 검증·채택한 내용을 로드한다
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3277 전략 제출이 검증한 내용을 관리 사본으로 저장하고 모든 로드가 그 사본에서만 읽는다 — 등록 뒤 원본이 바뀌어도 검증받지 않은 내용이
+  로드되지 않는다 (기존 등록은 첫 기동에서 지금의 내용으로 고정된다)
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3304 전략 검증기가 아주 깊게 중첩된 소스를 예외가 아니라 검증 실패로 돌려준다
+  ([#3307](https://github.com/joshua-jingu-lee/ante/pull/3307),
+  [`a151807`](https://github.com/joshua-jingu-lee/ante/commit/a1518077edfbcac20a03baf6562df4f6d8c273e7))
+
+- **strategy**: #3304 전략 검증기가 아주 깊게 중첩된 소스를 예외가 아니라 검증 실패로 돌려준다 — 제출·검증 명령이 실행 오류가 아니라 검증 실패로 거부하고,
+  기존 등록의 이행이 그 등록을 고정한다 ([#3307](https://github.com/joshua-jingu-lee/ante/pull/3307),
+  [`a151807`](https://github.com/joshua-jingu-lee/ante/commit/a1518077edfbcac20a03baf6562df4f6d8c273e7))
+
+- **strategy**: #3311 새로 제출하는 전략의 이름·버전에 형식 검사를 넣고 백테스트 결과 파일을 쓰는 쪽이 결과 디렉터리 밖을 가리키는 이름을 건너뛴다 — 결과
+  파일이 결과 디렉터리 밖에 쓰이지 않는다 (한글·공백이 든 이름과 꼬리표가 붙은 버전은 새 제출에서 거부; 기존 등록·백테스트에는 형식 검사 없음)
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **strategy**: #3311 새로 제출하는 전략의 이름·버전에 형식 검사를 넣고 백테스트 결과 파일을 쓰는 쪽이 결과 디렉터리 밖을 가리키지 않게 막는다
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **strategy**: #3416 IPC의 전략 상태 변경이 허용되지 않은 전이를 등록된 전이 코드로 거부한다 — 서버가 꺼진 CLI와 같은 코드
+  ([#3439](https://github.com/joshua-jingu-lee/ante/pull/3439),
+  [`493b951`](https://github.com/joshua-jingu-lee/ante/commit/493b9514a481ad7f90534528d735a65bc789a675))
+
+- **strategy**: #3416 허용되지 않은 상태 전이를 전용 예외로 내 IPC도 STRATEGY_INVALID_STATUS_TRANSITION으로 끝낸다
+  ([#3439](https://github.com/joshua-jingu-lee/ante/pull/3439),
+  [`493b951`](https://github.com/joshua-jingu-lee/ante/commit/493b9514a481ad7f90534528d735a65bc789a675))
+
+- **strategy**: #3459 상태 전이가 읽은 상태를 조건으로 쓰고 지면 다시 읽어 판정한다 — 겹쳐도 차례로 부른 결과와 같다
+  ([#3472](https://github.com/joshua-jingu-lee/ante/pull/3472),
+  [`bd76fc0`](https://github.com/joshua-jingu-lee/ante/commit/bd76fc0b7af91d0bd0ee8700847bd0e1a04ed6f6))
+
+- **strategy**: #3459 전략의 상태 전이가 읽은 상태를 조건으로 쓰고 지면 다시 판정한다 — 겹친 전이의 결과가 차례로 부른 것과 같다
+  ([#3472](https://github.com/joshua-jingu-lee/ante/pull/3472),
+  [`bd76fc0`](https://github.com/joshua-jingu-lee/ante/commit/bd76fc0b7af91d0bd0ee8700847bd0e1a04ed6f6))
+
+- **system**: #2821 clear-halt가 사유가 있을 때만 reason 키를 보낸다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **system**: #2821 clear-halt가 사유가 있을 때만 reason 키를 보낸다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **tests**: #2547 error_drift 허용목록의 줄 번호를 B4 적용 뒤 값으로 되돌린다
+  ([#2617](https://github.com/joshua-jingu-lee/ante/pull/2617),
+  [`fdbdf74`](https://github.com/joshua-jingu-lee/ante/commit/fdbdf74c21cad35e99e2ad86a329c0300e138a2c))
+
+- **trade**: #2487 order_tracker.exchange v007 + 영속 계층 exchange 전파
+  ([#2500](https://github.com/joshua-jingu-lee/ante/pull/2500),
+  [`6b4f486`](https://github.com/joshua-jingu-lee/ante/commit/6b4f486bf469ad27099daaf2317262a346eaf688))
+
+- **trade**: #2487 주문 생애주기 이벤트 exchange 전파 19곳 + order_tracker.exchange(v007) + AST 불변식 락
+  ([#2500](https://github.com/joshua-jingu-lee/ante/pull/2500),
+  [`6b4f486`](https://github.com/joshua-jingu-lee/ante/commit/6b4f486bf469ad27099daaf2317262a346eaf688))
+
+- **trade**: #2586 성과 집계가 포지션 이력 없는 매도를 0으로 센다 — 일·주·월 요약과 같은 규칙
+  ([#3389](https://github.com/joshua-jingu-lee/ante/pull/3389),
+  [`477f150`](https://github.com/joshua-jingu-lee/ante/commit/477f15098dd3a215e9c69770371ac4ffa6a2ec08))
+
+- **trade**: #2586 성과 집계가 포지션 이력 행이 없는 매도를 손익 0으로 센다 — 일·주·월 요약과 같은 규칙
+  ([#3389](https://github.com/joshua-jingu-lee/ante/pull/3389),
+  [`477f150`](https://github.com/joshua-jingu-lee/ante/commit/477f15098dd3a215e9c69770371ac4ffa6a2ec08))
+
+- **trade**: #2611 가상 계좌의 체결을 거래 기록과 포지션에 남긴다
+  ([#2812](https://github.com/joshua-jingu-lee/ante/pull/2812),
+  [`1c309c1`](https://github.com/joshua-jingu-lee/ante/commit/1c309c1258015d3a2e71663eda71b4155f12ab63))
+
+- **trade**: #2611 가상 체결을 발행 전에 FillApplier.apply_direct_fill로 기록한다
+  ([#2812](https://github.com/joshua-jingu-lee/ante/pull/2812),
+  [`1c309c1`](https://github.com/joshua-jingu-lee/ante/commit/1c309c1258015d3a2e71663eda71b4155f12ab63))
+
+- **trade**: #2626 운용 성과의 MDD 비율을 시작 자본에서 출발한 곡선으로 잰다
+  ([#2985](https://github.com/joshua-jingu-lee/ante/pull/2985),
+  [`c11dc30`](https://github.com/joshua-jingu-lee/ante/commit/c11dc30e58386fca7f3b7bd3d5a51463ff0babfd))
+
+- **trade**: #2626 운용 성과의 최대 낙폭이 시작 자본에서 출발한 곡선의 고점 대비 하락으로 계산된다
+  ([#2985](https://github.com/joshua-jingu-lee/ante/pull/2985),
+  [`c11dc30`](https://github.com/joshua-jingu-lee/ante/commit/c11dc30e58386fca7f3b7bd3d5a51463ff0babfd))
+
+- **trade**: #2660 성과 조회가 테이블 없음만 빈 결과로 보고 그 밖의 DB 오류는 올린다
+  ([#2851](https://github.com/joshua-jingu-lee/ante/pull/2851),
+  [`9e48013`](https://github.com/joshua-jingu-lee/ante/commit/9e48013439c1648bb85e85415f5c6f0aa11f2124))
+
+- **trade**: #2660 성과 조회는 테이블 없음만 빈 결과로 보고 그 밖의 DB 오류는 올린다
+  ([#2851](https://github.com/joshua-jingu-lee/ante/pull/2851),
+  [`9e48013`](https://github.com/joshua-jingu-lee/ante/commit/9e48013439c1648bb85e85415f5c6f0aa11f2124))
+
+- **trade**: #2705 취소·만료로 종결된 주문에도 같은 영업일의 늦은 체결을 반영하고, 종결 상태를 유지하며, 감시 대상이 있으면 체결을 조회한다
+  ([#3063](https://github.com/joshua-jingu-lee/ante/pull/3063),
+  [`8f40b53`](https://github.com/joshua-jingu-lee/ante/commit/8f40b539aabf76c316ccec7a74e049b12784d3d1))
+
+- **trade**: #2705 취소·만료로 종결된 주문에도 늦은 체결을 반영하고 종결 상태를 유지한다
+  ([#3063](https://github.com/joshua-jingu-lee/ante/pull/3063),
+  [`8f40b53`](https://github.com/joshua-jingu-lee/ante/commit/8f40b539aabf76c316ccec7a74e049b12784d3d1))
+
+- **trade**: #2706 날을 넘긴 부분 체결 주문도 만료시켜 남은 예약을 돌려준다 — 체결 이벤트가 발행되기 전의 주문은 만료에서 뺀다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **trade**: #2706 다음 거래일의 만료가 부분 체결 주문도 만료시킨다 — 미발행 체결이 있는 주문은 발행 뒤의 폴로 미룬다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **trade**: #2707 레코드·결과·캐시의 주문 상태 값을 모든 경로에서 평문 str로 맞춘다
+  ([#2712](https://github.com/joshua-jingu-lee/ante/pull/2712),
+  [`cacb66e`](https://github.com/joshua-jingu-lee/ante/commit/cacb66e25ca92266c876ed52fdc9eeab569a015c))
+
+- **trade**: #2714 TradeRecord.trade_id를 실제 정의역 UUID | str로 선언한다
+  ([#3015](https://github.com/joshua-jingu-lee/ante/pull/3015),
+  [`be82b9e`](https://github.com/joshua-jingu-lee/ante/commit/be82b9efb70263921e90265d019520e52e50215f))
+
+- **trade**: #2714 TradeRecord.trade_id의 선언을 실제로 들어가는 값의 범위(UUID | str)로 맞춘다
+  ([#3015](https://github.com/joshua-jingu-lee/ante/pull/3015),
+  [`be82b9e`](https://github.com/joshua-jingu-lee/ante/commit/be82b9efb70263921e90265d019520e52e50215f))
+
+- **trade**: #2778 종결 표기가 열린 주문만 바꾼다(첫 종결이 이긴다)
+  ([#2865](https://github.com/joshua-jingu-lee/ante/pull/2865),
+  [`2e48b1d`](https://github.com/joshua-jingu-lee/ante/commit/2e48b1ddc6c54f1669a9114d59c017ae80e6e247))
+
+- **trade**: #2778 종결 표기는 열린 상태의 행만 갱신한다(첫 종결이 이긴다)
+  ([#2865](https://github.com/joshua-jingu-lee/ante/pull/2865),
+  [`2e48b1d`](https://github.com/joshua-jingu-lee/ante/commit/2e48b1ddc6c54f1669a9114d59c017ae80e6e247))
+
+- **trade**: #2787 일일 보고 루프가 목표 시각을 정할 때 읽은 날짜로 보고한다
+  ([#2897](https://github.com/joshua-jingu-lee/ante/pull/2897),
+  [`7e20401`](https://github.com/joshua-jingu-lee/ante/commit/7e20401c6808b75a6ac65f43fd0718cdfeb5a401))
+
+- **trade**: #2787 일일 보고가 목표 시각을 정할 때 읽은 날짜로 보고한다
+  ([#2897](https://github.com/joshua-jingu-lee/ante/pull/2897),
+  [`7e20401`](https://github.com/joshua-jingu-lee/ante/commit/7e20401c6808b75a6ac65f43fd0718cdfeb5a401))
+
+- **trade**: #2819 포지션 캐시를 체결 트랜잭션이 커밋된 뒤에만 반영한다
+  ([#2861](https://github.com/joshua-jingu-lee/ante/pull/2861),
+  [`645858f`](https://github.com/joshua-jingu-lee/ante/commit/645858fbf2f215480352f4855c7535764e23f18f))
+
+- **trade**: #2820 가상 체결 진입점이 NaN·무한대 수량·가격을 거부한다
+  ([#2902](https://github.com/joshua-jingu-lee/ante/pull/2902),
+  [`12f730b`](https://github.com/joshua-jingu-lee/ante/commit/12f730b74c24d9eda56bb008d8ae5517e095e9c1))
+
+- **trade**: #2820 가상 체결 진입점이 유한한 양수가 아닌 수량·가격을 거부한다
+  ([#2902](https://github.com/joshua-jingu-lee/ante/pull/2902),
+  [`12f730b`](https://github.com/joshua-jingu-lee/ante/commit/12f730b74c24d9eda56bb008d8ae5517e095e9c1))
+
+- **trade**: #3028 DB에서 읽은 거래 기록의 거래소가 저장값 그대로 돌아온다
+  ([#3033](https://github.com/joshua-jingu-lee/ante/pull/3033),
+  [`0a4bf09`](https://github.com/joshua-jingu-lee/ante/commit/0a4bf09c575cd8dd94cc849e790c15ecf2cfbd23))
+
+- **trade**: #3028 DB에서 읽은 거래 기록이 저장된 거래소를 그대로 돌려준다
+  ([#3033](https://github.com/joshua-jingu-lee/ante/pull/3033),
+  [`0a4bf09`](https://github.com/joshua-jingu-lee/ante/commit/0a4bf09c575cd8dd94cc849e790c15ecf2cfbd23))
+
+- **trade**: #3068 가상 계좌에서 봇의 보유를 넘는 매도는 체결 없이 virtual_insufficient_holdings로 실패한다
+  ([#3070](https://github.com/joshua-jingu-lee/ante/pull/3070),
+  [`a4d36b3`](https://github.com/joshua-jingu-lee/ante/commit/a4d36b359d47b1576e3fbe0cf7386f9e74117442))
+
+- **trade**: #3089 일일 보고 스케줄러를 계좌마다 만들어, 모든 계좌에 일별 스냅샷이 기록되고 일일 손실 한도가 계좌마다 판정한다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- **trade**: #3089 일일 보고 스케줄러를 삭제되지 않은 계좌마다 하나씩 만들어, 둘째 이후 계좌에도 일별 스냅샷이 기록되고 일일 손실 한도가 판정한다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- **trade**: #3089 일일 보고 조립이 eventbus 없이 스케줄러를 만들지 않게 타입을 좁힌다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- **trade**: #3093 일일 보고가 마감 시각의 날짜를 보고해, 23:59 마감 계좌의 00:29 보고가 전날의 체결을 세고 전날 행에 스냅샷을 남긴다
+  ([#3100](https://github.com/joshua-jingu-lee/ante/pull/3100),
+  [`e733412`](https://github.com/joshua-jingu-lee/ante/commit/e7334122d83e31fdaea98116e907cea7cfd35199))
+
+- **trade**: #3093 자정을 넘겨 도는 일일 보고가 마감 시각의 날짜를 다뤄, 전날의 체결이 그 보고에 실린다
+  ([#3100](https://github.com/joshua-jingu-lee/ante/pull/3100),
+  [`e733412`](https://github.com/joshua-jingu-lee/ante/commit/e7334122d83e31fdaea98116e907cea7cfd35199))
+
+- **trade**: #3133 일일 보고가 보고 날짜(KST)의 하루에 체결된 거래를 모두 센다 — 오전 9시 전의 체결이 빠지지 않는다
+  ([#3137](https://github.com/joshua-jingu-lee/ante/pull/3137),
+  [`f166c35`](https://github.com/joshua-jingu-lee/ante/commit/f166c3510ac52ea4aea68845be94cfb1a286f5bb))
+
+- **trade**: #3133 일일 보고가 보고 날짜의 KST 하루 체결을 세고, 실현 손익을 같은 하루로 읽는다
+  ([#3137](https://github.com/joshua-jingu-lee/ante/pull/3137),
+  [`f166c35`](https://github.com/joshua-jingu-lee/ante/commit/f166c3510ac52ea4aea68845be94cfb1a286f5bb))
+
+- **trade**: #3134 성과 요약·active_days·자산 곡선·trade list의 날짜가 KST 하루를 쓴다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **trade**: #3134 성과 요약과 거래 조회의 날짜가 KST 달력 날짜를 따른다 — 오전 9시 전의 체결이 전날로 묶이지 않는다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **trade**: #3280 일일 보고 스케줄러의 로그 여섯 줄이 계좌를 싣는다 — 계좌가 여럿이어도 실행 오류·발행·정지가 어느 계좌의 것인지 로그로 구분된다
+  ([#3282](https://github.com/joshua-jingu-lee/ante/pull/3282),
+  [`e1be341`](https://github.com/joshua-jingu-lee/ante/commit/e1be3410eeb33d7a47222f10499cfc9ce66e0a8b))
+
+- **trade**: #3280 일일 보고 스케줄러의 로그 여섯 줄이 계좌를 싣는다 — 계좌가 여럿이어도 실행 오류·발행·정지가 어느 계좌의 것인지 알 수 있다
+  ([#3282](https://github.com/joshua-jingu-lee/ante/pull/3282),
+  [`e1be341`](https://github.com/joshua-jingu-lee/ante/commit/e1be3410eeb33d7a47222f10499cfc9ce66e0a8b))
+
+- **trade**: #3339 운용 성과의 샤프 비율을 백테스트와 같은 정의로 계산한다 — 일간 수익률과 연환산을 쓰고 같은 함수를 부른다 (값이 지금과 달라진다; 시작 자본이
+  없으면 값을 내지 않는다) ([#3347](https://github.com/joshua-jingu-lee/ante/pull/3347),
+  [`3b08b55`](https://github.com/joshua-jingu-lee/ante/commit/3b08b5592895eaad7de3370cc5bb085df60c3031))
+
+- **trade**: #3339 운용 성과의 샤프 비율을 백테스트와 같은 함수로 KST 일별 실현 손익 곡선에서 계산한다 — 무위험 이자율 인자를 없애고 시작 자본이 없거나 시각
+  없는 매도가 있으면 값을 내지 않는다 ([#3347](https://github.com/joshua-jingu-lee/ante/pull/3347),
+  [`3b08b55`](https://github.com/joshua-jingu-lee/ante/commit/3b08b5592895eaad7de3370cc5bb085df60c3031))
+
+- **trade**: #3382 성과 집계의 순손익이 수수료를 거래마다 한 번만 뺀다 — 이력 행이 있는 매도의 수수료는 그 손익에 이미 빠져 있다
+  ([#3397](https://github.com/joshua-jingu-lee/ante/pull/3397),
+  [`23f62bc`](https://github.com/joshua-jingu-lee/ante/commit/23f62bcc2b469309952eaecc3528e26447293094))
+
+- **trade**: #3382 성과 집계의 순손익이 수수료를 거래마다 한 번만 뺀다 — 이력의 손익에 이미 빠진 매도 수수료를 다시 빼지 않는다
+  ([#3397](https://github.com/joshua-jingu-lee/ante/pull/3397),
+  [`23f62bc`](https://github.com/joshua-jingu-lee/ante/commit/23f62bcc2b469309952eaecc3528e26447293094))
+
+- **trade**: #3625 거래 유형에 스펙이 적는 ADJUSTMENT를 더하고 보정 기록이 enum의 값을 바인딩한다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **trade**: #3625 거래 유형에 스펙이 적는 ADJUSTMENT를 더하고 보정 기록이 enum의 값을 바인딩한다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **treasury**: #2630 예산 변경이 잔액 부족만 「잔액 부족」으로 감싸고 비유한 목표 금액을 입구에서 거부한다
+  ([#2909](https://github.com/joshua-jingu-lee/ante/pull/2909),
+  [`2a7d6dc`](https://github.com/joshua-jingu-lee/ante/commit/2a7d6dcc0d071b9c60d54737738e4a020f1aabeb))
+
+- **treasury**: #2630 예산 변경이 잔액 부족이 아닌 오류를 잔액 부족으로 감싸지 않는다
+  ([#2909](https://github.com/joshua-jingu-lee/ante/pull/2909),
+  [`2a7d6dc`](https://github.com/joshua-jingu-lee/ante/commit/2a7d6dcc0d071b9c60d54737738e4a020f1aabeb))
+
+- **treasury**: #2770 주문별 잔여 예약을 treasury_reservations에 저장하고 재시작 때 복원한다
+  ([#2847](https://github.com/joshua-jingu-lee/ante/pull/2847),
+  [`aa7f64f`](https://github.com/joshua-jingu-lee/ante/commit/aa7f64f0aa7653fa32163d41345efddc86411182))
+
+- **treasury**: #2770 주문별 잔여 예약을 저장하고 재시작 때 복원한다
+  ([#2847](https://github.com/joshua-jingu-lee/ante/pull/2847),
+  [`aa7f64f`](https://github.com/joshua-jingu-lee/ante/commit/aa7f64f0aa7653fa32163d41345efddc86411182))
+
+- **treasury**: #2775 같은 주문 id의 재예약을 아무것도 바꾸기 전에 거부하고 발행 없이 버린다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2775 같은 주문 id의 재예약을 전용 예외로 거부하고 검증 이벤트는 발행 없이 버린다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2775 전용 예외 독스트링에서 이슈 번호를 뺀다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2798 동기화가 마지막 동기화 시각을 매긴 뒤 저장한다
+  ([#2864](https://github.com/joshua-jingu-lee/ante/pull/2864),
+  [`8ac0d5a`](https://github.com/joshua-jingu-lee/ante/commit/8ac0d5a98764b4bca9c1ed626b363444b2c1f137))
+
+- **treasury**: #2798 동기화가 마지막 동기화 시각을 매긴 뒤에 저장해 같은 동기화의 시각이 DB에 들어가게 한다
+  ([#2864](https://github.com/joshua-jingu-lee/ante/pull/2864),
+  [`8ac0d5a`](https://github.com/joshua-jingu-lee/ante/commit/8ac0d5a98764b4bca9c1ed626b363444b2c1f137))
+
+- **treasury**: #2821 자금 원장 목록을 같은 초 안에서 id 역순으로 정렬한다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **treasury**: #2821 자금 원장 목록을 같은 초 안에서 id 역순으로 정렬한다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **treasury**: #2842 만료된 주문의 남은 예약을 부팅 때와 잔고 동기화 주기마다 돌려준다 — 체결되지 않고 장을 넘긴 주문의 예약이 봇을 정지할 때까지 묶여 있지
+  않는다 (업그레이드 뒤 첫 부팅에서 쌓여 있던 만료 주문의 예약이 풀린다)
+  ([#3303](https://github.com/joshua-jingu-lee/ante/pull/3303),
+  [`8736aca`](https://github.com/joshua-jingu-lee/ante/commit/8736aca2ed2201af4a3c534e3d07898da76538a6))
+
+- **treasury**: #2842 만료된 주문의 잔여 예약을 부팅 때와 잔고 동기화 주기마다 회수한다 — 판정은 추적 상태가 만료이고 같은 계좌인 주문뿐, 회수는 취소와 같은
+  release_reservation (동기화 실패와 격리, 추적기 없으면 아무것도 안 함)
+  ([#3303](https://github.com/joshua-jingu-lee/ante/pull/3303),
+  [`8736aca`](https://github.com/joshua-jingu-lee/ante/commit/8736aca2ed2201af4a3c534e3d07898da76538a6))
+
+- **treasury**: #2846 DB 쓰기 실패의 메모리 되돌림을 그 연산의 증감만 되돌리는 것으로 바꾸고, 봇 삭제의 실패에서 예산과 미할당 가산을 되돌린다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **treasury**: #2846 DB 쓰기 실패의 메모리 되돌림이 그 사이 다른 연산의 변경을 덮지 않고, 봇 삭제의 실패에서 미할당 가산을 되돌린다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **treasury**: #2846 다른 연산이 같은 주문의 예약을 바꾸거나 회수했으면 실패한 연산이 예산과 그 항목을 되돌리지 않는다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **treasury**: #3048 봇 정지가 아직 열린 주문의 예약을 회수하지 않는다
+  ([#3053](https://github.com/joshua-jingu-lee/ante/pull/3053),
+  [`388d6ae`](https://github.com/joshua-jingu-lee/ante/commit/388d6aece1a714aed945cbdd579870976478dc4e))
+
+- **treasury**: #3064 예약이 유한한 양수가 아닌 금액을 거부해 봇의 가용 예산이 NaN이 되지 않는다
+  ([#3067](https://github.com/joshua-jingu-lee/ante/pull/3067),
+  [`78450e2`](https://github.com/joshua-jingu-lee/ante/commit/78450e287dd16343e1b10402eb7139da00d221d2))
+
+- **treasury**: #3064 주문 예약이 유한한 양수가 아닌 금액을 거부해 봇의 가용 예산이 NaN이 되지 않는다
+  ([#3067](https://github.com/joshua-jingu-lee/ante/pull/3067),
+  [`78450e2`](https://github.com/joshua-jingu-lee/ante/commit/78450e287dd16343e1b10402eb7139da00d221d2))
+
+- **treasury**: #3092 실전 계좌의 미할당을 이틀 뒤 결제 기준의 예수금에서 봇들의 가용과 예약을 뺀 값으로 계산한다
+  ([#3412](https://github.com/joshua-jingu-lee/ante/pull/3412),
+  [`e2d9402`](https://github.com/joshua-jingu-lee/ante/commit/e2d9402cb4860c9bf529ea9982c2957c90694144))
+
+- **treasury**: #3092 실전 계좌의 미할당이 체결로 바뀌지 않는다 — 현금을 이틀 뒤 결제 기준의 예수금으로 읽고 봇들의 가용과 예약을 뺀다
+  ([#3412](https://github.com/joshua-jingu-lee/ante/pull/3412),
+  [`e2d9402`](https://github.com/joshua-jingu-lee/ante/commit/e2d9402cb4860c9bf529ea9982c2957c90694144))
+
+- **treasury**: #3103 동기화 시세 조회 메서드의 독스트링에서 이력 표기를 뺀다
+  ([#3105](https://github.com/joshua-jingu-lee/ante/pull/3105),
+  [`bff96e9`](https://github.com/joshua-jingu-lee/ante/commit/bff96e9ba1a4306f3b2771ff04f77d8b2a48d257))
+
+- **treasury**: #3103 잔고 동기화가 받은 종목별 현재가를 버리지 않고 받은 시각과 함께 내준다
+  ([#3105](https://github.com/joshua-jingu-lee/ante/pull/3105),
+  [`bff96e9`](https://github.com/joshua-jingu-lee/ante/commit/bff96e9ba1a4306f3b2771ff04f77d8b2a48d257))
+
+- **treasury**: #3135 가상 계좌의 잔고 동기화가 유한한 실수가 아닌 시세를 그 종목만 평단으로 치고, 합계가 유한하지 않으면 그 회차를 실패시킨다
+  ([#3138](https://github.com/joshua-jingu-lee/ante/pull/3138),
+  [`120ad15`](https://github.com/joshua-jingu-lee/ante/commit/120ad15f6f53792abcc9f1841d21b389a7a6d95f))
+
+- **treasury**: #3135 가상 동기화가 유한한 실수가 아닌 시세를 조회 실패처럼 그 종목만 평단으로 치고, 합계가 유한하지 않으면 그 회차를 실패시킨다
+  ([#3138](https://github.com/joshua-jingu-lee/ante/pull/3138),
+  [`120ad15`](https://github.com/joshua-jingu-lee/ante/commit/120ad15f6f53792abcc9f1841d21b389a7a6d95f))
+
+- **treasury**: #3139 시장가 매수 예약의 시세 검사가 공용 가격 판정을 써, 거대한 정수 시세가 처리되지 않은 예외로 주문을 종결 이벤트 없이 남기지 않는다
+  ([#3144](https://github.com/joshua-jingu-lee/ante/pull/3144),
+  [`41204f2`](https://github.com/joshua-jingu-lee/ante/commit/41204f29ff44b3fae6274fef1b906763b4da384b))
+
+- **treasury**: #3139 시장가 매수 예약의 시세 검사가 공용 가격 판정을 써, 거대한 정수 시세에서 그 주문이 예외 없이 거부된다
+  ([#3144](https://github.com/joshua-jingu-lee/ante/pull/3144),
+  [`41204f2`](https://github.com/joshua-jingu-lee/ante/commit/41204f29ff44b3fae6274fef1b906763b4da384b))
+
+- **treasury**: #3285 잔고 동기화 경로의 로그 다섯 줄이 계좌를 싣는다 — 계좌가 여럿이어도 동기화 실패·중복 시작·중지가 어느 계좌의 것인지 알 수 있다
+  ([#3288](https://github.com/joshua-jingu-lee/ante/pull/3288),
+  [`8dd2b76`](https://github.com/joshua-jingu-lee/ante/commit/8dd2b7608576b6fce8616caaba5b46b10caf8562))
+
+- **treasury**: #3285 잔고 동기화 루프의 로그 다섯 줄이 계좌를 싣는다 — 계좌가 여럿이어도 동기화 실패·중지·중복 시작이 어느 계좌의 것인지 알 수 있다
+  ([#3288](https://github.com/joshua-jingu-lee/ante/pull/3288),
+  [`8dd2b76`](https://github.com/joshua-jingu-lee/ante/commit/8dd2b7608576b6fce8616caaba5b46b10caf8562))
+
+- **treasury**: #3673 update_budget이 변경 0이나 미할당 부족으로 끝나기 전에 삭제 중인 봇을 거부한다
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3673 같은 봇의 예산 환수와 할당과 회수를 봇마다 줄 세우고, 삭제 중이거나 삭제가 멈춘 봇의 할당과 회수를 거부한다
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3673 같은 봇의 예산 환수와 할당과 회수를 줄 세우고, 삭제 중인 봇의 예산 변경을 거부한다 (첫 PR)
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3757 저장이 실패한 할당과 회수와 설정 수정이 메모리와 DB에 남지 않는다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **treasury**: #3757 저장이 실패한 할당과 회수와 설정 수정이 오류로 답하고도 메모리나 DB에 남지 않는다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **treasury**: #3781 예산의 저장이 봇의 정지나 서버의 종료와 겹쳐도 끊기지 않는다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **treasury**: #3781 예산이 없는 봇의 체결은 전처럼 차례를 넘기지 않고 지나간다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **treasury**: #3781 체결의 반영과 예산의 저장이 봇의 정지나 서버의 종료와 겹쳐도 예산이 어긋나지 않는다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **treasury,system**: #2821 원장의 같은 초 행을 id로 정렬하고, clear-halt의 사유를 감사 기록에 남긴다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **update**: #2978 packaging을 런타임 의존성으로 선언한다 — 선언 확인 테스트의 허용 목록에서 그 항목을 지운다
+  ([#3368](https://github.com/joshua-jingu-lee/ante/pull/3368),
+  [`b350f30`](https://github.com/joshua-jingu-lee/ante/commit/b350f30c72b6e60d9ecf78f57d0fba4eb53731f6))
+
+- **update**: #3210 롤백의 DB 복원이 운영체제 오류를 내면 롤백 실패로 돌려준다 — 일반 실행 오류 대신 롤백 실패 코드와 수동 복구 안내로 끝난다
+  ([#3219](https://github.com/joshua-jingu-lee/ante/pull/3219),
+  [`d13897d`](https://github.com/joshua-jingu-lee/ante/commit/d13897d1f0594b72f5b9f1d2615c454b6cf9cd6f))
+
+- **update**: #3214 ante update의 롤백은 백업을 복사하기 전에 대상 DB의 -wal·-shm을 지운다 — 정리 없이 끝난 마이그레이션의 커밋이 복원한
+  DB에 다시 적용되지 않고, 수동 복구 안내도 복사 앞에 같은 줄을 둔다
+  ([#3223](https://github.com/joshua-jingu-lee/ante/pull/3223),
+  [`b5508c4`](https://github.com/joshua-jingu-lee/ante/commit/b5508c46036486fbfca43c14aabcd9e670a0fd55))
+
+### Build System
+
+- **docs**: #3645 필드 생성기의 대상에 규칙의 평가 결과와 전략의 검증 결과를 더한다
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **lint**: #2768 TID251을 기본 select로 옮겨 src/의 직접 시계 호출을 일반 ruff check가 막는다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- **lint**: #2768 TID251을 래칫에도 남겨 noqa로 끈 직접 시계 호출까지 막는다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- **lint**: #2768 병합이 되살린 feed 7파일의 TID251 키를 측정 출력으로 다시 지운다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **lint**: #2768 병합이 되살린 feed 7파일의 TID251 키를 측정 출력으로 다시 지운다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **lint**: #2768 병합이 되살린 feed 7파일의 TID251 키를 측정 출력으로 다시 지운다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **lint**: #2768 직접 시계 호출을 ruff TID251(banned-api)로 세고 래칫이 src/의 수를 막는다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **lint**: #2768 직접 시계 호출을 ruff TID251(banned-api)로 세고 래칫이 src/의 수를 막는다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **lint**: #2768 직접 시계 호출을 ruff TID251(banned-api)로 세고 래칫이 src/의 수를 막는다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **lint**: #2768 직접 시계 호출을 ruff TID251(banned-api)로 세고 래칫이 src/의 수를 막는다
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+### Chores
+
+- #2540 주석·이력 참조 삭제 커밋을 .git-blame-ignore-revs에 모은다
+  ([#2590](https://github.com/joshua-jingu-lee/ante/pull/2590),
+  [`c702cac`](https://github.com/joshua-jingu-lee/ante/commit/c702cacf8dfb93d6c3c25e8e4e07a15ccd734642))
+
+- #2547 독스트링 삭제·고쳐 쓰기 커밋을 .git-blame-ignore-revs에 더한다(F4)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- #2752 문서·스펙·절차 문서에서 ante-oracle의 이름과 그것을 근거로 한 서술을 지운다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- #3623 작업 브랜치를 연다 ([#3644](https://github.com/joshua-jingu-lee/ante/pull/3644),
+  [`22e5e20`](https://github.com/joshua-jingu-lee/ante/commit/22e5e20e24eba10127ed60236057f1c767702e4a))
+
+- #3640 작업 브랜치 시작 ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **autopilot**: #2458 Gate A attempt 3 반영 — SSOT 주석 2건 과잉 단언 정정
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2458 Gate A attempt 4 반영 — 문서 간 SSOT 소유권 단언 표면 제거
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2458 Gate A 메타 판정 반영 — 프로세스 맵 원복 + 역사 서술 제거
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2458 Gate A 재수정 — 다섯째 표면 반영 + legacy 문안·각주·정렬 대칭 정정
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2458 큐 포함 라벨 집합을 enhancement로 재정 + 이슈 템플릿 정합
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2458 큐 포함 라벨 집합을 enhancement로 재정 + 템플릿 정합
+  ([#2465](https://github.com/joshua-jingu-lee/ante/pull/2465),
+  [`6273c58`](https://github.com/joshua-jingu-lee/ante/commit/6273c5818238d48f623397a097243854836f4083))
+
+- **autopilot**: #2460 포함 대상 라벨 집합의 집행 표면 소유 정정 — 불변식 정의역 한정 + 3단계 4번 판정 입력 지목
+  ([#2494](https://github.com/joshua-jingu-lee/ante/pull/2494),
+  [`34f983a`](https://github.com/joshua-jingu-lee/ante/commit/34f983adbd2184d69cc41c9942898d26a3796714))
+
+- **autopilot**: #2461 Gate A 수정 — 2단계 제외 리포트 증적 + 재부착 중복 방지 + dry-run 예상 판정 + enum 폐쇄 + 재확인 일반화 +
+  승계 정본 계층 ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — area 단독 편입 하류 유계 선언 + 승계 예외 열거 보완
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — dry-run 열거·승계 적용범위·enum 독립성·판정 축소·재확인 항목 한정
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — dry-run 인자 설명을 2단계 범위로 정합화
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — dry-run 인자 약속 정합화 + 루프 1번 제외 행동 명시
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — feature 승계 트리거 통일 + 루프 순서(open PR 선행) + 다음 단계 enum 폐쇄
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — §4.1 경로 규칙 우선 + dry-run 유계 scope + 중복 재확인 문단 삭제
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — §4.1 해제 주체 명시 + dry-run 한계 유계 선언
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — §6 해제 규칙 정합 + 검증 경로 결과 분류 + 한도 컷 소유 포인터
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 루프 1번 과잉 주장 제거 + 포인터 한정어 범위 분리
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 루프 5번 행동 절 명시(라벨 무부착·deferred-dependency)
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 보류 코멘트 예외에 예산 초과·인프라 오류 추가
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 불변식 배치 범위 한정 + dry-run 후행 검사 열거
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 사유 enum revise-plan 짝 + 루프 3번 needs-triage 한정
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 선행 의존 재확인을 이슈 검증 앞으로(큐 후보 판정 선행 원칙)
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 절 불릿 순서 확정 + feature 병기 승계 배선 + 보류 트리거 예외 명시
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 Gate A 수정 — 판정 규칙 실행 절차 배선 + 다음 단계 enum + feature reopen 순서
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 메타 리뷰 일괄 수정 — 정본/포인터 계약 확정 + 인접 표면 정합 (E2'~E12)
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 사유 enum 어휘 일치 — revise-plan 접두 제거
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 사유 enum 정정 — revise-plan 제거(루프 계속 상태, 종결 사유 아님)
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 선제 수정 — 제외 단계 소유 확정 + 진입 포인터 확장 + 승계 독립 항목화·명칭 참조 + §4.1 축소
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 축소 재설계 — attempt 5 보조 처방 제거·계획 범위 환원 (enum 짝 1값만 완결)
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 큐 선별·정렬 미정의 입력 3종 재정 — 타입 라벨 부재 area 편입 / 우선순위 중복 최고 적용 / legacy feature 승계
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2461 큐 선별·정렬의 미정의 입력 3종 재정 — 타입 라벨 없음 / 우선순위 중복 / legacy feature 승계
+  ([#2493](https://github.com/joshua-jingu-lee/ante/pull/2493),
+  [`6e4bac4`](https://github.com/joshua-jingu-lee/ante/commit/6e4bac49c1340dfab4b9fd1575c726cc982a62ae))
+
+- **autopilot**: #2521 Gate A a1 반영 — §4 process 행 재작성 + 제외 목록 순서 정렬
+  ([#2522](https://github.com/joshua-jingu-lee/ante/pull/2522),
+  [`d0441eb`](https://github.com/joshua-jingu-lee/ante/commit/d0441eb7680b8d70bc4a7aea449e6044b0e59d8f))
+
+- **autopilot**: #2521 Gate A a2 반영 — §4 process 행 면제 조항 복원 + 테스트·락 범주 + 타입 축 명시
+  ([#2522](https://github.com/joshua-jingu-lee/ante/pull/2522),
+  [`d0441eb`](https://github.com/joshua-jingu-lee/ante/commit/d0441eb7680b8d70bc4a7aea449e6044b0e59d8f))
+
+- **autopilot**: #2521 process 라벨 등재 + 기본 제외 대상 편입
+  ([#2522](https://github.com/joshua-jingu-lee/ante/pull/2522),
+  [`d0441eb`](https://github.com/joshua-jingu-lee/ante/commit/d0441eb7680b8d70bc4a7aea449e6044b0e59d8f))
+
+- **autopilot**: #2521 운영 장치 이슈의 자동 구현 큐 편입 차단 — process 라벨 등재 + 기본 제외 대상 편입
+  ([#2522](https://github.com/joshua-jingu-lee/ante/pull/2522),
+  [`d0441eb`](https://github.com/joshua-jingu-lee/ante/commit/d0441eb7680b8d70bc4a7aea449e6044b0e59d8f))
+
+- **autopilot**: #2538 큐 수집 호출을 테스트 붙은 스크립트로 이전
+  ([#2550](https://github.com/joshua-jingu-lee/ante/pull/2550),
+  [`342e200`](https://github.com/joshua-jingu-lee/ante/commit/342e2006f55230b4b711594d90a523fc304adc44))
+
+- **bot**: #3425 정리 중단 경고가 원인을 재시작으로 단정하지 않는다
+  ([#3443](https://github.com/joshua-jingu-lee/ante/pull/3443),
+  [`5651330`](https://github.com/joshua-jingu-lee/ante/commit/565133057ef42bf4d80d3ddd9f10d8970db04c30))
+
+- **bot**: #3425 정지 주문 정리가 멈출 때의 경고가 원인을 재시작으로 단정하지 않는다
+  ([#3443](https://github.com/joshua-jingu-lee/ante/pull/3443),
+  [`5651330`](https://github.com/joshua-jingu-lee/ante/commit/565133057ef42bf4d80d3ddd9f10d8970db04c30))
+
+- **bot**: #3451 정리 중단 경고에 시작할 때와 지금의 상태·세대를 함께 싣는다
+  ([#3465](https://github.com/joshua-jingu-lee/ante/pull/3465),
+  [`85a933c`](https://github.com/joshua-jingu-lee/ante/commit/85a933ca1b966ff6e8097cfee261998165f8271b))
+
+- **bot**: #3451 정지 주문 정리의 중단 경고가 시작할 때와 지금의 상태와 세대를 함께 남긴다
+  ([#3465](https://github.com/joshua-jingu-lee/ante/pull/3465),
+  [`85a933c`](https://github.com/joshua-jingu-lee/ante/commit/85a933ca1b966ff6e8097cfee261998165f8271b))
+
+- **bot**: #3663 작업 시작 ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **broker**: #2943 mock 어댑터의 체결 반영을 원자적으로 하고 지연 주문이 접수 때의 모드를 기억한다
+  ([#2956](https://github.com/joshua-jingu-lee/ante/pull/2956),
+  [`f3c9a91`](https://github.com/joshua-jingu-lee/ante/commit/f3c9a9149341fbe4c0aa3f2818be0ea99d316e5c))
+
+- **broker**: #3056 브로커 어댑터의 주문 접수가 유효하지 않은 side를 부수 효과 전에 거부한다
+  ([#3062](https://github.com/joshua-jingu-lee/ante/pull/3062),
+  [`eb27f04`](https://github.com/joshua-jingu-lee/ante/commit/eb27f04a8cee8fdb6c255181cd38fdcc27afd686))
+
+- **broker**: #3082 KIS 어댑터가 모르는 주문 유형을 시장가 코드로 바꾸지 않고, 증권사 요청 전에 거부한다
+  ([#3088](https://github.com/joshua-jingu-lee/ante/pull/3088),
+  [`876ec6c`](https://github.com/joshua-jingu-lee/ante/commit/876ec6cd5ebca188b4f12176518a53df733316ff))
+
+- **broker**: #3383 KIS의 공식 요청 한도를 근거로 어댑터와 게이트웨이의 한도 창을 초 단위로 바꾼다 — 실전 초당 3건과 모의 초당 1건
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3383 어댑터의 창을 1.15초에 실전 3회와 모의 1회로, 게이트웨이의 기본 한도를 1초에 3회로 바꾸고 게이트웨이의 한도 장치가 깬 뒤 창을 다시
+  본다 ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3560 응답 읽기의 기준선을 내리고 입구 다섯과 접속키의 함수의 읽기 0을 잠근다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **ci**: #2524 post-merge 완료 조건 파서를 커밋 파일로 옮기고 테스트로 지킨다
+  ([#3038](https://github.com/joshua-jingu-lee/ante/pull/3038),
+  [`c65ede9`](https://github.com/joshua-jingu-lee/ante/commit/c65ede9235da70b0f8bf74e752c05fb31a3b6d1d))
+
+- **ci**: #2524 post-merge 완료 조건 파서를 커밋된 파일로 옮기고 테스트와 진단 표면을 붙인다
+  ([#3038](https://github.com/joshua-jingu-lee/ante/pull/3038),
+  [`c65ede9`](https://github.com/joshua-jingu-lee/ante/commit/c65ede9235da70b0f8bf74e752c05fb31a3b6d1d))
+
+- **ci**: #2535 지침 산문 줄 수 래칫 — 늘면 CI 실패
+  ([#2549](https://github.com/joshua-jingu-lee/ante/pull/2549),
+  [`8f77077`](https://github.com/joshua-jingu-lee/ante/commit/8f7707706820e1f68f9b348c54fe0606145fe5a6))
+
+- **ci**: #2762 _fail의 독스트링이 사라진 만큼 docstring_lines 기준선을 6598로 낮춘다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **ci**: #2762 _fail의 독스트링이 사라진 만큼 docstring_lines 기준선을 6598로 낮춘다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **ci**: #2762 _fail의 독스트링이 사라진 만큼 docstring_lines 기준선을 6598로 낮춘다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **ci**: #2762 _fail의 독스트링이 사라진 만큼 docstring_lines 기준선을 6598로 낮춘다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **ci**: #2762 NON_ERROR_EXITS를 종료의 수가 아니라 허용하는 식의 집합으로 조인다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **ci**: #2762 NON_ERROR_EXITS를 종료의 수가 아니라 허용하는 식의 집합으로 조인다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **ci**: #2762 NON_ERROR_EXITS를 종료의 수가 아니라 허용하는 식의 집합으로 조인다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **ci**: #2762 system start의 종료 둘을 래칫 cli_exits의 허용 목록으로 뺀다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **ci**: #2762 system start의 종료 둘을 래칫 cli_exits의 허용 목록으로 뺀다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **ci**: #2762 system start의 종료 둘을 래칫 cli_exits의 허용 목록으로 뺀다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **ci**: #2762 system start의 종료 둘을 래칫 cli_exits의 허용 목록으로 뺀다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **ci**: #2786 단위 테스트를 네 샤드로 나눠 돌리고 test 잡이 합집합·중복·합친 커버리지를 판정한다
+  ([#2790](https://github.com/joshua-jingu-lee/ante/pull/2790),
+  [`de27c76`](https://github.com/joshua-jingu-lee/ante/commit/de27c76fc30c6083b00772eeb0d79342e8b53991))
+
+- **ci**: #2786 단위 테스트를 샤드 넷으로 나눠 돌리고 합집합·커버리지를 test 잡이 판정한다
+  ([#2790](https://github.com/joshua-jingu-lee/ante/pull/2790),
+  [`de27c76`](https://github.com/joshua-jingu-lee/ante/commit/de27c76fc30c6083b00772eeb0d79342e8b53991))
+
+- **ci**: #2793 단위 테스트 샤드를 다섯으로 늘리고 샤드 검사가 --shards를 숫자만 받고 커버리지 자료 수를 세며 manifest 경로를 절대화한다
+  ([#3016](https://github.com/joshua-jingu-lee/ante/pull/3016),
+  [`a963c41`](https://github.com/joshua-jingu-lee/ante/commit/a963c414f9e73a00cbb1a6d36a3950392e722385))
+
+- **ci**: #2793 단위 테스트 샤드를 다섯으로 늘리고 샤드 검사기의 인자·커버리지 자료 수·manifest 경로를 잠근다
+  ([#3016](https://github.com/joshua-jingu-lee/ante/pull/3016),
+  [`a963c41`](https://github.com/joshua-jingu-lee/ante/commit/a963c414f9e73a00cbb1a6d36a3950392e722385))
+
+- **ci**: #3036 단위 테스트 샤드를 파일별 소요 시간 기록으로 고르게 나눈다
+  ([#3037](https://github.com/joshua-jingu-lee/ante/pull/3037),
+  [`b8bdda8`](https://github.com/joshua-jingu-lee/ante/commit/b8bdda8ad2a37dfb806fbb4ea7a227407bdd0fc2))
+
+- **ci**: #3036 첫 CI 산출물로 만든 샤드 소요 시간 기록과 그 검사를 넣는다
+  ([#3037](https://github.com/joshua-jingu-lee/ante/pull/3037),
+  [`b8bdda8`](https://github.com/joshua-jingu-lee/ante/commit/b8bdda8ad2a37dfb806fbb4ea7a227407bdd0fc2))
+
+- **ci**: #3641 넓은 except 래칫 작업 시작 ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+- **ci**: #3701 단위 테스트의 조각을 다섯에서 여덟으로 늘린다
+  ([#3702](https://github.com/joshua-jingu-lee/ante/pull/3702),
+  [`cad0bbd`](https://github.com/joshua-jingu-lee/ante/commit/cad0bbde6d2dd7e01879c900fbf60281ad1b8035))
+
+- **ci**: #3701 단위 테스트의 조각을 다섯에서 여덟으로 늘린다 — 조각이 시간 제한에 닿지 않게
+  ([#3702](https://github.com/joshua-jingu-lee/ante/pull/3702),
+  [`cad0bbd`](https://github.com/joshua-jingu-lee/ante/commit/cad0bbde6d2dd7e01879c900fbf60281ad1b8035))
+
+- **ci**: #3712 테스트 조각의 소요 시간의 기록을 여덟 조각의 실행에서 다시 쓴다
+  ([#3742](https://github.com/joshua-jingu-lee/ante/pull/3742),
+  [`b81cc20`](https://github.com/joshua-jingu-lee/ante/commit/b81cc20ff9f155ce7c84e05099ecc572c0e31062))
+
+- **cli**: #2641 에러 출구 래칫 검사기와 기준선을 들인다
+  ([#2652](https://github.com/joshua-jingu-lee/ante/pull/2652),
+  [`ff74fd3`](https://github.com/joshua-jingu-lee/ante/commit/ff74fd316fcc872a57da9b790b612bd1c171544b))
+
+- **cli**: #2664 에러 출구 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2738 래칫·lint 기준선을 측정으로 낮추고 intended_no_code 아홉 항목을 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 래칫·lint 기준선을 측정으로 낮추고 intended_no_code 아홉 항목을 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 래칫·lint 기준선을 측정으로 낮추고 intended_no_code 아홉 항목을 지운다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 래칫·lint 기준선을 측정으로 낮추고 intended_no_code 아홉 항목을 지운다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 래칫·lint 기준선을 측정으로 낮추고 intended_no_code 아홉 항목을 지운다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2941 낡은 테스트 독스트링·스펙의 줄 번호 참조·쓰이지 않는 인자·예외 독스트링의 분류 표기를 정리한다
+  ([#2967](https://github.com/joshua-jingu-lee/ante/pull/2967),
+  [`21da298`](https://github.com/joshua-jingu-lee/ante/commit/21da298b53891ffd1c8a30bddc096421436d3e3a))
+
+- **cli**: #2975 계좌 명령의 런타임 가드에서 쓰이지 않는 fmt 인자를 지운다
+  ([#2982](https://github.com/joshua-jingu-lee/ante/pull/2982),
+  [`33d3f10`](https://github.com/joshua-jingu-lee/ante/commit/33d3f1062fc000879ebe11f67742ff64aa84aa0a))
+
+- **cli**: #3364 instrument sync 도움말과 get_instruments 독스트링을 공개 종목 마스터 파일로 고치고 CLI 참조 문서를 재생성한다
+  ([#3366](https://github.com/joshua-jingu-lee/ante/pull/3366),
+  [`10f4939`](https://github.com/joshua-jingu-lee/ante/commit/10f4939af174410c1cf6401a430d97cdac9a5b45))
+
+- **cli**: #3364 instrument sync의 도움말이 공개 종목 마스터 파일로 받는다고 적는다 — CLI 참조 문서를 재생성한다
+  ([#3366](https://github.com/joshua-jingu-lee/ante/pull/3366),
+  [`10f4939`](https://github.com/joshua-jingu-lee/ante/commit/10f4939af174410c1cf6401a430d97cdac9a5b45))
+
+- **cli**: #3395 ante init이 데이터·런타임·로그 디렉터리를 만든다 — 경로 키는 기록하지 않고 스펙을 그 계약으로 고친다
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **config**: #3221 경로 해석 코드·init 템플릿·테스트 독스트링이 설정·IPC 스펙을 줄 번호 대신 절 이름으로 가리킨다 — 스펙이 자라도 다른 절을 가리키지
+  않는다 ([#3222](https://github.com/joshua-jingu-lee/ante/pull/3222),
+  [`b468d7f`](https://github.com/joshua-jingu-lee/ante/commit/b468d7f92216e34a68fed44253fa1408e6133a95))
+
+- **contracts**: #2976 CLI 계약의 kind를 동작에 닿는 두 값(envelope·stream)으로 줄인다
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **contracts**: #2976 ContractKind를 envelope·stream 둘로 줄이고 레지스트리 94곳을 envelope로 바꾼다
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **core**: #3351 서버 기동의 종목 동기화 skip 로그가 자가 회복에 위임한다고 적지 않는다 — 자가 회복은 종목 마스터를 받지 않고 서버는 기동 때만 받는다
+  ([#3354](https://github.com/joshua-jingu-lee/ante/pull/3354),
+  [`2b09cce`](https://github.com/joshua-jingu-lee/ante/commit/2b09cce7f9016eb85fd05097c6dad20f72d96947))
+
+- **core**: #3351 종목 동기화 skip 로그를 사실에 맞춘다 — 자가 회복은 종목 마스터를 받지 않고 다음 기동 때 다시 시도한다
+  ([#3354](https://github.com/joshua-jingu-lee/ante/pull/3354),
+  [`2b09cce`](https://github.com/joshua-jingu-lee/ante/commit/2b09cce7f9016eb85fd05097c6dad20f72d96947))
+
+- **core**: #3351 종목 동기화 skip 로그의 뒷구절을 「서버는 기동 때만 받는다」로 한정한다 — 다음 기동에 연결된 계좌가 없으면 다시 시도하지 않는다
+  ([#3354](https://github.com/joshua-jingu-lee/ante/pull/3354),
+  [`2b09cce`](https://github.com/joshua-jingu-lee/ante/commit/2b09cce7f9016eb85fd05097c6dad20f72d96947))
+
+- **core**: #3361 서버 기동에서 연결된 증권사 계좌가 없어 종목 동기화를 건너뛸 때 그 사실을 로그로 남긴다
+  ([#3362](https://github.com/joshua-jingu-lee/ante/pull/3362),
+  [`faf19f6`](https://github.com/joshua-jingu-lee/ante/commit/faf19f67d1f16d488a9f34f22f39a916e8ccf871))
+
+- **core**: #3361 서버 기동에서 연결된 증권사 계좌가 없으면 종목 동기화를 건너뛴 사실을 INFO 한 줄로 남긴다
+  ([#3362](https://github.com/joshua-jingu-lee/ante/pull/3362),
+  [`faf19f6`](https://github.com/joshua-jingu-lee/ante/commit/faf19f67d1f16d488a9f34f22f39a916e8ccf871))
+
+- **core**: #3417 KST 영업일 계산을 공통 시간 모듈 하나로 둔다
+  ([#3432](https://github.com/joshua-jingu-lee/ante/pull/3432),
+  [`a99e748`](https://github.com/joshua-jingu-lee/ante/commit/a99e748af29d71ba25fee8001638f8e8b46b4790))
+
+- **core**: #3417 KST 영업일의 계산을 공통 시간 모듈의 함수 하나로 모은다
+  ([#3432](https://github.com/joshua-jingu-lee/ante/pull/3432),
+  [`a99e748`](https://github.com/joshua-jingu-lee/ante/commit/a99e748af29d71ba25fee8001638f8e8b46b4790))
+
+- **debt**: #2486 src/ 죽은 follow-up 참조 정리 — 거짓 서술 3건 제거 + 드리프트 앵커 6건 + 면제 정책 leaf 실존 테스트
+  ([#2499](https://github.com/joshua-jingu-lee/ante/pull/2499),
+  [`e9b8f30`](https://github.com/joshua-jingu-lee/ante/commit/e9b8f301dc11dc7f564d8461f9834884019169bb))
+
+- **deps**: #2977 소스가 직접 import하는 pydantic-core·numpy·pandas를 의존성으로 선언한다
+  ([#2993](https://github.com/joshua-jingu-lee/ante/pull/2993),
+  [`837d742`](https://github.com/joshua-jingu-lee/ante/commit/837d74266110322f2b5376aedfe65112058a110b))
+
+- **deps**: #2977 직접 import하는 pydantic-core·numpy·pandas를 런타임 의존성으로 선언하고 테스트로 잠근다
+  ([#2993](https://github.com/joshua-jingu-lee/ante/pull/2993),
+  [`837d742`](https://github.com/joshua-jingu-lee/ante/commit/837d74266110322f2b5376aedfe65112058a110b))
+
+- **deps**: Bump docker/build-push-action from 7.3.0 to 7.4.0
+  ([#2527](https://github.com/joshua-jingu-lee/ante/pull/2527),
+  [`2e0a335`](https://github.com/joshua-jingu-lee/ante/commit/2e0a3351fbb9a079ebb348900c3179c6430ecf87))
+
+- **deps**: Bump docker/login-action from 4.4.0 to 4.6.0
+  ([#2453](https://github.com/joshua-jingu-lee/ante/pull/2453),
+  [`b9e1966`](https://github.com/joshua-jingu-lee/ante/commit/b9e1966bbb252d2db335ec05a6ff4aba38062ce3))
+
+- **deps**: Bump docker/login-action from 4.6.0 to 4.7.0
+  ([#2530](https://github.com/joshua-jingu-lee/ante/pull/2530),
+  [`f358b93`](https://github.com/joshua-jingu-lee/ante/commit/f358b93962f47516fcc409a2996ad39b262ff238))
+
+- **deps**: Bump docker/login-action from 4.7.0 to 4.8.0
+  ([#2532](https://github.com/joshua-jingu-lee/ante/pull/2532),
+  [`ed35c4a`](https://github.com/joshua-jingu-lee/ante/commit/ed35c4a50d6998bf90537ab18bebd80290e29334))
+
+- **deps**: Bump docker/setup-buildx-action from 4.2.0 to 4.3.0
+  ([#2482](https://github.com/joshua-jingu-lee/ante/pull/2482),
+  [`960df33`](https://github.com/joshua-jingu-lee/ante/commit/960df3310bd15f5800615846155f80d70722a2e9))
+
+- **deps**: Bump docker/setup-buildx-action from 4.3.0 to 4.4.1
+  ([#2528](https://github.com/joshua-jingu-lee/ante/pull/2528),
+  [`a29d783`](https://github.com/joshua-jingu-lee/ante/commit/a29d783e187a5e9a3859429f117f796f0774a212))
+
+- **deps**: Bump pypa/gh-action-pypi-publish from 1.14.1 to 1.14.2
+  ([#2452](https://github.com/joshua-jingu-lee/ante/pull/2452),
+  [`584d033`](https://github.com/joshua-jingu-lee/ante/commit/584d03398cee8407fb7d0670bb28644af3a6aa6f))
+
+- **deps**: Bump pypa/gh-action-pypi-publish from 1.14.2 to 1.14.3
+  ([#2529](https://github.com/joshua-jingu-lee/ante/pull/2529),
+  [`b2ac59c`](https://github.com/joshua-jingu-lee/ante/commit/b2ac59c4db145ce57e7b497f59c4fcdada51c72b))
+
+- **deps**: Bump softprops/action-gh-release from 3.0.2 to 3.0.3
+  ([#2501](https://github.com/joshua-jingu-lee/ante/pull/2501),
+  [`d898dd8`](https://github.com/joshua-jingu-lee/ante/commit/d898dd849f94addddd9d939699150265930a7753))
+
+- **deps**: Bump softprops/action-gh-release from 3.0.3 to 3.0.4
+  ([#2531](https://github.com/joshua-jingu-lee/ante/pull/2531),
+  [`7837744`](https://github.com/joshua-jingu-lee/ante/commit/78377440743b5a73409b1588a9d4dc684d7d7d13))
+
+- **deps**: Bump softprops/action-gh-release from 3.0.4 to 3.0.5
+  ([#3489](https://github.com/joshua-jingu-lee/ante/pull/3489),
+  [`f917b35`](https://github.com/joshua-jingu-lee/ante/commit/f917b350839609fc140369bf1c4767f0186011b5))
+
+- **deps**: Bump softprops/action-gh-release from 3.0.5 to 3.0.6
+  ([#3650](https://github.com/joshua-jingu-lee/ante/pull/3650),
+  [`b0f6e12`](https://github.com/joshua-jingu-lee/ante/commit/b0f6e12ed56ec28e3afdf0c8f17341f8bae9a651))
+
+- **deps**: Bump softprops/action-gh-release from 3.0.6 to 3.1.0
+  ([#3782](https://github.com/joshua-jingu-lee/ante/pull/3782),
+  [`5de3bac`](https://github.com/joshua-jingu-lee/ante/commit/5de3bac125021a1da8b665473d03ea4ddf510cca))
+
+- **docs**: #2412 guide/cli.md 선행 drift 해소 (생성물 재생성만)
+  ([#2455](https://github.com/joshua-jingu-lee/ante/pull/2455),
+  [`d4ba062`](https://github.com/joshua-jingu-lee/ante/commit/d4ba062ab044d52cca784e0d283da9edabb9460c))
+
+- **docs**: #2663 project-structure 생성기를 이름순 정렬로 바꾸고 tests 절을 디렉터리까지만 싣는다
+  ([#2693](https://github.com/joshua-jingu-lee/ante/pull/2693),
+  [`7afd71c`](https://github.com/joshua-jingu-lee/ante/commit/7afd71c74c4409bcb1ef4cc1c7825a5388b6e547))
+
+- **docs**: #3624 생성 문서의 프로젝트 구조에 경고의 종류의 모듈을 더한다
+  ([#3633](https://github.com/joshua-jingu-lee/ante/pull/3633),
+  [`9bd619b`](https://github.com/joshua-jingu-lee/ante/commit/9bd619b488017f83a4bda0706074b7e12b94f706))
+
+- **e2e**: #2823 요약 표의 명령을 인자 경계가 보이게 쓰고 project-structure를 재생성한다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **github**: #2462 이슈 템플릿 타입 축 커버리지 — 폼 4종 신설 + perf 분리 + §1.2 prefix 결정 규칙
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **ipc**: #2665 진입 래칫에 요청 모델 축의 세 키를 더한다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **lint**: #2539 ruff PGH003·PGH004·RUF100 활성화와 기존 위반 수정
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **lint**: #2539 주석 검사기와 기준선 도입 — 새 주석을 CI에서 차단한다
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **lint**: #2615 스펙 코드 블록 기준선을 낮춘 변경을 baseline-lowered로 판정하고 CI에 검사를 더한다
+  ([#2647](https://github.com/joshua-jingu-lee/ante/pull/2647),
+  [`881ee6a`](https://github.com/joshua-jingu-lee/ante/commit/881ee6a0d06b2e3b4f0ea7328dea2de8f828a447))
+
+- **lint**: #2615 스펙의 python·sql 블록 줄 수와 .py 줄 인용 수를 기준선으로 잠근다
+  ([#2647](https://github.com/joshua-jingu-lee/ante/pull/2647),
+  [`881ee6a`](https://github.com/joshua-jingu-lee/ante/commit/881ee6a0d06b2e3b4f0ea7328dea2de8f828a447))
+
+- **lint**: #2615 줄 인용의 숫자를 ASCII 숫자로 한정한다
+  ([#2647](https://github.com/joshua-jingu-lee/ante/pull/2647),
+  [`881ee6a`](https://github.com/joshua-jingu-lee/ante/commit/881ee6a0d06b2e3b4f0ea7328dea2de8f828a447))
+
+- **lint**: #2629 계좌 서비스의 BLE001 기준선을 낮춘다
+  ([#2892](https://github.com/joshua-jingu-lee/ante/pull/2892),
+  [`91a66f8`](https://github.com/joshua-jingu-lee/ante/commit/91a66f88a66c94a31ce0ffa329c62eba12254753))
+
+- **lint**: #2642 import 경계 검사기와 기준선을 들인다
+  ([#2649](https://github.com/joshua-jingu-lee/ante/pull/2649),
+  [`a01dc9d`](https://github.com/joshua-jingu-lee/ante/commit/a01dc9d360be937b85ef48ef30c3938a2d495998))
+
+- **lint**: #2643 BLE001·ASYNC·S608·C901과 mypy --strict 오류를 파일별 기준선으로 잠근다
+  ([#2651](https://github.com/joshua-jingu-lee/ante/pull/2651),
+  [`e84051f`](https://github.com/joshua-jingu-lee/ante/commit/e84051f2209082b97191c613a73b762f69ca863c))
+
+- **lint**: #2643 린트 규칙 넷과 mypy --strict 오류를 파일별 기준선으로 잠근다
+  ([#2651](https://github.com/joshua-jingu-lee/ante/pull/2651),
+  [`e84051f`](https://github.com/joshua-jingu-lee/ante/commit/e84051f2209082b97191c613a73b762f69ca863c))
+
+- **lint**: #2709 feed·backtest·data·core의 mypy 기준선 키를 지운다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **lint**: #2709 PR B 모듈의 mypy 기준선 키를 지운다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **lint**: #2719 account·member의 mypy 기준선 키를 지운다
+  ([#2739](https://github.com/joshua-jingu-lee/ante/pull/2739),
+  [`f9ecf2f`](https://github.com/joshua-jingu-lee/ante/commit/f9ecf2f7fe4eaea2756218949947b71ce8f64ec0))
+
+- **lint**: #2719 approval·treasury·strategy의 mypy 기준선 키를 지운다
+  ([#2728](https://github.com/joshua-jingu-lee/ante/pull/2728),
+  [`371838d`](https://github.com/joshua-jingu-lee/ante/commit/371838d955bb71a016c75e345e72d3d76d156cd4))
+
+- **lint**: #2719 bot·broker의 mypy 기준선 키를 지운다
+  ([#2733](https://github.com/joshua-jingu-lee/ante/pull/2733),
+  [`899a1a6`](https://github.com/joshua-jingu-lee/ante/commit/899a1a69cc4a0605c25fb77c1998650b6ebf9381))
+
+- **lint**: #2719 feed·ipc_helpers·middleware의 mypy 기준선 키를 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **lint**: #2719 ipc/registry·server의 mypy 기준선 키를 지운다
+  ([#2745](https://github.com/joshua-jingu-lee/ante/pull/2745),
+  [`db6ca19`](https://github.com/joshua-jingu-lee/ante/commit/db6ca19fb9c08cb4411912f2b8cfd45845991a70))
+
+- **lint**: #2719 mypy strict를 전역으로 켜고 래칫의 mypy 부분을 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **lint**: #2719 report·backtest의 mypy 기준선 키를 지운다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **lint**: #2719 고친 15파일의 mypy 기준선 키를 지운다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **lint**: #2719 되돌린 report·backtest의 mypy 기준선 키를 되살린다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **lint**: #3111 수신기 파일의 C901 기준선을 지운다(콜백 처리를 나눠 복잡도 초과가 없어졌다)
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **lint**: #3641 넓은 except의 수를 기준선으로 고정한다 (늘면 CI가 실패한다)
+  ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+- **lint**: #3641 넓은 except의 수를 파일별 기준선으로 재는 검사기를 둔다 (288곳, 72파일)
+  ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+- **notification**: #3111 최종 상태 — 결재 콜백·/stop 확인은 작업자 하나의 줄, 전체 정지는 결재 작업만 버리고 /stop 확인은 정지 뒤 원래 순서로
+  실행 ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **process**: #2469 Gate A 수정 — epic base ref 신선도 + 근거 정밀화 + porcelain 분기 + effort 순서 + E3 승격 완화 +
+  포인터 접두 ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 Gate A 수정 — legacy 증적 전이 + verdict 소유권 + epic 하위 한정 + 교정 후 재산출
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 Gate A 수정 — 수행 트리 바인딩 + 레벨 토큰 축 한정 + 증적 기록성 + 재호출 이슈 단위
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 Gate A 수정 — 원장 단일화 + 확인 locus 한정 + E4 base 명시 + range 밖 non-blocking + 귀속 정정
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 Gate A 호출 규범 확정 — effort 하한·리뷰 범위·clean worktree·모드 플래그
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 Gate A 호출 규범 확정 — effort 하한·리뷰 범위·clean worktree·모드 플래그 정본화
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2469 축소 재설계 — 보조 처방 3종 통합·삭제로 계획 범위 환원
+  ([#2492](https://github.com/joshua-jingu-lee/ante/pull/2492),
+  [`07a558d`](https://github.com/joshua-jingu-lee/ante/commit/07a558d27c1a16117f1a70adba3f303b26a365fd))
+
+- **process**: #2478 D-020 공개 기여 정책 적용 ([#2479](https://github.com/joshua-jingu-lee/ante/pull/2479),
+  [`87325dc`](https://github.com/joshua-jingu-lee/ante/commit/87325dcceb72f377a3ef33e6225ad73936726cb1))
+
+- **process**: #2534 문서 전용·AST 불변 변경에 Gate A 미적용 — 판정 스크립트
+  ([#2548](https://github.com/joshua-jingu-lee/ante/pull/2548),
+  [`a240905`](https://github.com/joshua-jingu-lee/ante/commit/a24090570c8115dffb6c0edbc5ac852e454860b8))
+
+- **process**: #2537 main 커밋 차단과 pytest 파이프 차단 가드
+  ([#2552](https://github.com/joshua-jingu-lee/ante/pull/2552),
+  [`fed63a6`](https://github.com/joshua-jingu-lee/ante/commit/fed63a627e5e50bf7f14f320b160702091f2d777))
+
+- **process**: #2537 pytest 파이프 판정을 문자열 규칙으로 교체
+  ([#2552](https://github.com/joshua-jingu-lee/ante/pull/2552),
+  [`fed63a6`](https://github.com/joshua-jingu-lee/ante/commit/fed63a627e5e50bf7f14f320b160702091f2d777))
+
+- **process**: #2537 pytest 파이프 판정을 조각 맨 앞 명령 위치로 한정
+  ([#2552](https://github.com/joshua-jingu-lee/ante/pull/2552),
+  [`fed63a6`](https://github.com/joshua-jingu-lee/ante/commit/fed63a627e5e50bf7f14f320b160702091f2d777))
+
+- **process**: #2537 거부 사유를 mktemp 예시와 조각 원문으로 수정
+  ([#2552](https://github.com/joshua-jingu-lee/ante/pull/2552),
+  [`fed63a6`](https://github.com/joshua-jingu-lee/ante/commit/fed63a627e5e50bf7f14f320b160702091f2d777))
+
+- **process**: #2537 브랜치 리뷰 3회차 결함 수정 ([#2552](https://github.com/joshua-jingu-lee/ante/pull/2552),
+  [`fed63a6`](https://github.com/joshua-jingu-lee/ante/commit/fed63a627e5e50bf7f14f320b160702091f2d777))
+
+- **process**: #2540 리뷰 범위 판정에 주석 기준선 감소 부류 추가
+  ([#2556](https://github.com/joshua-jingu-lee/ante/pull/2556),
+  [`896ba5f`](https://github.com/joshua-jingu-lee/ante/commit/896ba5f8372017ddbf64863aaa2f2e9ce0a33804))
+
+- **process**: #2546 산문 기준선을 측정값 4995로 낮춘다
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **process**: #2572 산문 기준선 값을 올린 변경이 Gate A를 건너뛰지 않게 한다
+  ([#2815](https://github.com/joshua-jingu-lee/ante/pull/2815),
+  [`55a8191`](https://github.com/joshua-jingu-lee/ante/commit/55a8191a24b625d4bc7a94b8065482f0c755ccef))
+
+- **ratchet**: #2664 broker 이전으로 줄어든 래칫·lint 기준선을 측정값으로 낮춘다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **ratchet**: #2683 account 두 명령을 모델 없는 명령의 기준선에서 뺀다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **ratchet**: #2683 approval 6개 명령의 기준선을 실측으로 낮춘다
+  ([#2716](https://github.com/joshua-jingu-lee/ante/pull/2716),
+  [`20c4925`](https://github.com/joshua-jingu-lee/ante/commit/20c4925f6a75507afbc04e4dcb0664e73491e47b))
+
+- **ratchet**: #2683 member 명령 9개를 모델 없는 명령의 기준선에서 뺀다
+  ([#2704](https://github.com/joshua-jingu-lee/ante/pull/2704),
+  [`65d1d36`](https://github.com/joshua-jingu-lee/ante/commit/65d1d3645fd11c8f4f1d1f1ee897b07f199ac6d1))
+
+- **ratchet**: #2683 strategy.set_status를 모델 없는 명령의 기준선에서 뺀다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **ratchet**: #2738 ⑧-4 feed 출구 이전만큼 기준선을 측정 출력으로 낮춘다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **ratchet**: #2738 ⑧-4 feed 출구 이전만큼 기준선을 측정 출력으로 낮춘다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **ratchet**: #2738 ⑧-4 feed 출구 이전만큼 기준선을 측정 출력으로 낮춘다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **ratchet**: #2738 관문 출구 이전 뒤 기준선과 레지스트리 밖 집합을 실측으로 낮춘다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **ratchet**: #2738 관문 출구 이전 뒤 기준선과 레지스트리 밖 집합을 실측으로 낮춘다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **ratchet**: #2738 관문 출구 이전 뒤 기준선과 레지스트리 밖 집합을 실측으로 낮춘다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **ratchet**: #2738 관문 출구 이전 뒤 기준선과 레지스트리 밖 집합을 실측으로 낮춘다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **ratchet**: #2738 지운 출구 함수 둘의 독스트링만큼 docstring_lines 기준선을 낮춘다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **ratchet**: #2738 지운 출구 함수 둘의 독스트링만큼 docstring_lines 기준선을 낮춘다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **ratchet**: #2738 지운 출구 함수 둘의 독스트링만큼 docstring_lines 기준선을 낮춘다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **ratchet**: #2738 지운 출구 함수 둘의 독스트링만큼 docstring_lines 기준선을 낮춘다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **repo**: #2833 blame 무시 목록에 독스트링 고쳐 쓰기 R2(#2829) 커밋을 더한다
+  ([#2973](https://github.com/joshua-jingu-lee/ante/pull/2973),
+  [`dbcb3dc`](https://github.com/joshua-jingu-lee/ante/commit/dbcb3dc559b9063decef8ee2018c4cfa76bab166))
+
+- **rule**: #3590 거래 시간 규칙의 설정 해석 작업 착수
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **scripts**: #2472 generate_cli_reference에 --check 미러 + 동기화 가드 처방 정합
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2472 생성 산출물 동기화 가드 표면 제거 — generate_cli_reference에 --check 미러
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2540 리뷰 범위 부류의 정의를 판정 스크립트로 옮긴다
+  ([#2556](https://github.com/joshua-jingu-lee/ante/pull/2556),
+  [`896ba5f`](https://github.com/joshua-jingu-lee/ante/commit/896ba5f8372017ddbf64863aaa2f2e9ce0a33804))
+
+- **scripts**: #2540 리뷰 범위 판정에 기준선 감소 부류를 더한다
+  ([#2556](https://github.com/joshua-jingu-lee/ante/pull/2556),
+  [`896ba5f`](https://github.com/joshua-jingu-lee/ante/commit/896ba5f8372017ddbf64863aaa2f2e9ce0a33804))
+
+- **scripts**: #2547 docstring_excess가 {}이 되었으므로 독스트링 총 줄 수 기준선을 없앤다(F1)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **scripts**: #2615 스펙의 코드 블록과 줄 번호 인용을 기준선으로 잠근다
+  ([#2647](https://github.com/joshua-jingu-lee/ante/pull/2647),
+  [`881ee6a`](https://github.com/joshua-jingu-lee/ante/commit/881ee6a0d06b2e3b4f0ea7328dea2de8f828a447))
+
+- **scripts**: #2663 project-structure를 이름순으로 정렬하고 tests/ 절은 디렉터리까지만 싣는다
+  ([#2693](https://github.com/joshua-jingu-lee/ante/pull/2693),
+  [`7afd71c`](https://github.com/joshua-jingu-lee/ante/commit/7afd71c74c4409bcb1ef4cc1c7825a5388b6e547))
+
+- **scripts**: #2664 account·member 이전 뒤의 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **scripts**: #2664 entry·lint 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2685](https://github.com/joshua-jingu-lee/ante/pull/2685),
+  [`201f4bf`](https://github.com/joshua-jingu-lee/ante/commit/201f4bf08e37668bc02e3a3df0a488c5b043fe98))
+
+- **scripts**: #2664 래칫·lint 기준선을 측정 출력으로 낮춘다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **scripts**: #2664 래칫·lint·import 기준선을 측정 출력으로 낮춘다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **scripts**: #2664 래칫·lint·주석 기준선을 측정 출력으로 낮춘다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **scripts**: #2673 기준선을 측정 출력으로 다시 쓴다
+  ([#2689](https://github.com/joshua-jingu-lee/ante/pull/2689),
+  [`3976b43`](https://github.com/joshua-jingu-lee/ante/commit/3976b43568fd21c253859acbe6ce03325e0d3246))
+
+- **scripts**: #2673 기준선을 측정 출력으로 다시 쓴다
+  ([#2682](https://github.com/joshua-jingu-lee/ante/pull/2682),
+  [`72d7af1`](https://github.com/joshua-jingu-lee/ante/commit/72d7af1119fbd180d9f9a3d8c8c7bcdf3c29701a))
+
+- **scripts**: #2683 bot·signal 이전 뒤의 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **scripts**: #2683 broker 이전 뒤의 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **scripts**: #2683 main 병합 뒤 lazy_imports 기준선을 측정 출력으로 낮춘다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **scripts**: #2683 treasury·rule·config 이전 뒤의 래칫 기준선을 측정 출력으로 낮춘다
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **scripts**: #2683 전후 표 도구와 요청 집합, 그 도구의 테스트를 지운다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **scripts**: #2692 import·lint·comment 기준선을 이동 뒤 실측으로 다시 쓴다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **scripts**: #2738 ⑧-1 뒤의 측정으로 기준선을 낮춘다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **scripts**: #2738 ⑧-5 래칫 자리 2의 제외를 CommandResult(data=…)에도 적용한다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **scripts**: #2738 ⑧-5 래칫 자리 2의 제외를 CommandResult(data=…)에도 적용한다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **scripts**: #2738 ⑧-5 래칫의 _emit_auth_error 분기와 그 테스트를 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **scripts**: #2738 ⑧-5 래칫의 _emit_auth_error 분기와 그 테스트를 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **scripts**: #2738 병합 트리의 측정으로 docstring_lines를 6612에서 6611로 낮춘다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **scripts**: #2832 python 기준선을 병합된 트리에서 잰 값(473 → 171)으로 낮춘다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **scripts**: #2907 #2830 스펙 코드 블록 기준선 python을 138에서 137로 내린다 — api-gateway의 _get_rate_limiter 블록이
+  한 줄 줄었다 ([#3378](https://github.com/joshua-jingu-lee/ante/pull/3378),
+  [`daa7966`](https://github.com/joshua-jingu-lee/ante/commit/daa79666248c490f6d9be946f984ba92ea1d79f8))
+
+- **scripts**: #3542 병합된 트리에서 approval 키의 스펙 낱말 수 기준선을 다시 잰 값으로 맞춘다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3542 스펙 낱말 수 기준선을 낮춘 변경을 판정 스크립트가 baseline-lowered로 본다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3542 스펙 낱말 수를 모듈별 기준선과 비교하는 검사기와 기준선을 더한다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3545 스펙의 상대 링크가 git이 추적하는 파일을 가리키는지 보는 검사기를 들인다
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- **scripts**: #3548 KIS 어댑터의 함수별 dict 읽기를 기준선으로 고정하는 검사기를 들인다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **scripts**: #3555 설정의 기본값 문서를 DEFAULTS에서 생성하는 생성기와 그 문서를 들인다
+  ([#3556](https://github.com/joshua-jingu-lee/ante/pull/3556),
+  [`8448d71`](https://github.com/joshua-jingu-lee/ante/commit/8448d71ffddee427568c0943c9e6f83f961b87db))
+
+- **scripts**: #3563 KIS 응답 읽기의 기준선에서 조회의 여섯 키를 빼고 입구의 목록에 모델 넷을 더한다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **scripts**: #3583 CLI의 실행 분류 문서를 계약 레지스트리에서 생성하는 생성기와 그 문서를 들인다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **scripts**: #3588 거래 기록을 dataclass 필드의 표의 대상에 더하고 필드의 설명을 속성 독스트링에 둔다
+  ([#3598](https://github.com/joshua-jingu-lee/ante/pull/3598),
+  [`b4055b8`](https://github.com/joshua-jingu-lee/ante/commit/b4055b840ea42ecd7127d4446f62d254c1bf26ef))
+
+- **scripts**: #3600 계좌와 봇 설정과 전략 레코드를 dataclass 필드의 표의 대상에 더하고 필드의 설명을 속성 독스트링에 둔다
+  ([#3604](https://github.com/joshua-jingu-lee/ante/pull/3604),
+  [`b9556cf`](https://github.com/joshua-jingu-lee/ante/commit/b9556cfbf62b8b43081ce3a1abed50a32302b4b3))
+
+- **scripts**: #3600 규칙 판정의 입력을 dataclass 필드의 표의 대상에 더하고 필드의 설명을 속성 독스트링에 둔다
+  ([#3606](https://github.com/joshua-jingu-lee/ante/pull/3606),
+  [`8d3a722`](https://github.com/joshua-jingu-lee/ante/commit/8d3a72243f6e8b655f91364b947383f580957cc8))
+
+- **scripts**: #3653 감독자의 넓은 except가 하나 줄어 기준선을 내린다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **spec**: #3757 낱말의 기준선의 bot 값을 잰 값 7951로 바로잡는다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **specs**: #3542 스펙의 낱말 수를 모듈별 기준선으로 고정한다 — 늘면 CI가 실패한다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **specs**: #3543 스펙의 낱말 수 기준선의 키 열을 잰 값으로 내린다
+  ([#3562](https://github.com/joshua-jingu-lee/ante/pull/3562),
+  [`92fda9d`](https://github.com/joshua-jingu-lee/ante/commit/92fda9d26fa2b786a22f0ea6c236c514946ad29f))
+
+- **specs**: #3545 낱말 수 기준선을 잰 값으로 내린다 — 열다섯 모듈과 스펙 인덱스의 키
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3545 스펙의 상대 링크가 추적되는 파일을 가리키는지 보는 검사기를 들이고 끊어진 링크 둘을 고친다
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- **specs**: #3555 설정의 기본값의 표를 정본에서 내는 생성기를 들인다 — 스펙의 손으로 쓴 표는 뒤의 PR에서 지운다
+  ([#3556](https://github.com/joshua-jingu-lee/ante/pull/3556),
+  [`8448d71`](https://github.com/joshua-jingu-lee/ante/commit/8448d71ffddee427568c0943c9e6f83f961b87db))
+
+- **specs**: #3583 CLI의 실행 분류의 표를 계약 레지스트리에서 생성하고 스펙의 표를 견주던 드리프트 테스트를 지운다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **specs**: #3584 dataclass의 필드의 표를 소스에서 내는 생성기를 들이고 스탑 주문과 백테스트의 필드에 설명의 독스트링을 둔다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **specs**: #3584 지운 표 셋만큼 스펙의 낱말 수의 기준선을 내린다
+  ([#3586](https://github.com/joshua-jingu-lee/ante/pull/3586),
+  [`d05a1df`](https://github.com/joshua-jingu-lee/ante/commit/d05a1df49d240c80b64da6e90935c28f6e15da0d))
+
+- **specs**: #3587 성과 지표와 전략 리포트와 백테스트 거래의 필드의 표를 소스에서 생성하고 설명의 독스트링을 둔다
+  ([#3594](https://github.com/joshua-jingu-lee/ante/pull/3594),
+  [`04e1f91`](https://github.com/joshua-jingu-lee/ante/commit/04e1f910b06896552bff29758bb03f4f8f0fcfe9))
+
+- **specs**: #3587 지운 표 셋만큼 스펙의 낱말 수의 기준선을 내린다
+  ([#3596](https://github.com/joshua-jingu-lee/ante/pull/3596),
+  [`99c4de5`](https://github.com/joshua-jingu-lee/ante/commit/99c4de5583b4c75cdd4ea6cca3affd69ca1c8b3e))
+
+- **specs**: #3588 거래 기록의 필드의 표를 소스에서 생성하고 설명의 독스트링을 둔다
+  ([#3598](https://github.com/joshua-jingu-lee/ante/pull/3598),
+  [`b4055b8`](https://github.com/joshua-jingu-lee/ante/commit/b4055b840ea42ecd7127d4446f62d254c1bf26ef))
+
+- **specs**: #3588 거래 모듈의 스펙의 낱말 수의 기준선을 잰 값으로 내린다
+  ([#3603](https://github.com/joshua-jingu-lee/ante/pull/3603),
+  [`181b3c3`](https://github.com/joshua-jingu-lee/ante/commit/181b3c376a98cb235a7f68fd1613facd8eea894e))
+
+- **specs**: #3600 계좌와 봇 설정과 전략 레코드의 필드의 표를 소스에서 생성하고 설명의 독스트링을 둔다
+  ([#3604](https://github.com/joshua-jingu-lee/ante/pull/3604),
+  [`b9556cf`](https://github.com/joshua-jingu-lee/ante/commit/b9556cfbf62b8b43081ce3a1abed50a32302b4b3))
+
+- **specs**: #3600 규칙 판정의 입력의 필드의 표를 소스에서 생성하고 설명의 독스트링을 둔다
+  ([#3606](https://github.com/joshua-jingu-lee/ante/pull/3606),
+  [`8d3a722`](https://github.com/joshua-jingu-lee/ante/commit/8d3a72243f6e8b655f91364b947383f580957cc8))
+
+- **specs**: #3612 문서 A의 낱말 수 기준선 열 키를 잰 값으로 내린다
+  ([#3618](https://github.com/joshua-jingu-lee/ante/pull/3618),
+  [`3dee92e`](https://github.com/joshua-jingu-lee/ante/commit/3dee92eda0e5d1b4413c3a9d53fb2717b2bc7adb))
+
+- **specs**: #3612 병합된 트리에서 낱말 수 기준선 열 키를 다시 잰다
+  ([#3618](https://github.com/joshua-jingu-lee/ante/pull/3618),
+  [`3dee92e`](https://github.com/joshua-jingu-lee/ante/commit/3dee92eda0e5d1b4413c3a9d53fb2717b2bc7adb))
+
+- **specs**: #3613 남은 dataclass 열 클래스의 필드 표를 소스에서 생성하고 계약인 필드에 독스트링을 단다
+  ([#3614](https://github.com/joshua-jingu-lee/ante/pull/3614),
+  [`427ad3c`](https://github.com/joshua-jingu-lee/ante/commit/427ad3cf70c2decf2aa3309e6e2f63e997b52233))
+
+- **specs**: #3613 남은 dataclass의 필드 표 열을 소스에서 생성하고 계약인 필드에 독스트링을 둔다
+  ([#3614](https://github.com/joshua-jingu-lee/ante/pull/3614),
+  [`427ad3c`](https://github.com/joshua-jingu-lee/ante/commit/427ad3cf70c2decf2aa3309e6e2f63e997b52233))
+
+- **specs**: #3621 낱말 수 기준선의 여덟 키를 잰 값으로 내린다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3621 낱말 수 기준선의 여덟 키를 잰 값으로 내린다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3621 낱말 수 기준선의 여덟 키를 잰 값으로 내린다
+  ([#3636](https://github.com/joshua-jingu-lee/ante/pull/3636),
+  [`6300dc5`](https://github.com/joshua-jingu-lee/ante/commit/6300dc562ca0d8e827dc69fb158d4cbe9489d368))
+
+- **specs**: #3621 낱말 수 기준선의 여섯 키를 잰 값으로 내린다
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3621 스키마 생성기가 유일 인덱스를 그대로 내고 표에만 있던 계약을 독스트링으로 옮긴다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **specs**: #3622 이벤트 카탈로그를 소스에서 생성하고 이벤트의 독스트링에서 발행자의 머리를 걷는다
+  ([#3627](https://github.com/joshua-jingu-lee/ante/pull/3627),
+  [`f1ebe5a`](https://github.com/joshua-jingu-lee/ante/commit/f1ebe5a165f187cd43e85b8d8690fd7709d479cc))
+
+- **specs**: #3622 표를 인용하던 테스트의 문구를 고치고 낱말 수 기준선을 내린다
+  ([#3631](https://github.com/joshua-jingu-lee/ante/pull/3631),
+  [`17f8e32`](https://github.com/joshua-jingu-lee/ante/commit/17f8e32d1d7ebb3bd4eaa81e7fc99f9709de47a3))
+
+- **specs**: #3623 낱말 수 기준선의 ipc 키를 4514에서 3347로 내린다
+  ([#3632](https://github.com/joshua-jingu-lee/ante/pull/3632),
+  [`6631e39`](https://github.com/joshua-jingu-lee/ante/commit/6631e391ba2166097c5df4f72bf6674d3fd9c631))
+
+- **tests**: #2738 ⑧-5 보존 표 도구를 지운다 ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **tests**: #2738 ⑧-5 보존 표 도구를 지운다 ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **tests**: #2752 oracle 탐침을 근거·출처로 드는 테스트 서술을 지운다
+  ([#2766](https://github.com/joshua-jingu-lee/ante/pull/2766),
+  [`14d89e3`](https://github.com/joshua-jingu-lee/ante/commit/14d89e320101fbb30fc1635ef2533abf8ac4d780))
+
+- **tests**: #2752 단어만으로 된 oracle 가운데 데이터를 sample로 바꾼다
+  ([#2766](https://github.com/joshua-jingu-lee/ante/pull/2766),
+  [`14d89e3`](https://github.com/joshua-jingu-lee/ante/commit/14d89e320101fbb30fc1635ef2533abf8ac4d780))
+
+- **tests**: #2752 테스트 데이터·함수 이름의 oracle 토큰을 sample로 바꾸고 탐침을 근거로 든 서술을 지운다
+  ([#2766](https://github.com/joshua-jingu-lee/ante/pull/2766),
+  [`14d89e3`](https://github.com/joshua-jingu-lee/ante/commit/14d89e320101fbb30fc1635ef2533abf8ac4d780))
+
+- **tests**: #2752 토큰 안의 oracle을 sample로 정치환한다
+  ([#2766](https://github.com/joshua-jingu-lee/ante/pull/2766),
+  [`14d89e3`](https://github.com/joshua-jingu-lee/ante/commit/14d89e320101fbb30fc1635ef2533abf8ac4d780))
+
+- **tests**: #3225 테스트 독스트링 여섯 파일이 cli·bot 스펙을 줄 번호 대신 절 이름으로 가리킨다 — 스펙이 자라도 다른 절을 가리키지 않는다
+  ([#3229](https://github.com/joshua-jingu-lee/ante/pull/3229),
+  [`fba04fc`](https://github.com/joshua-jingu-lee/ante/commit/fba04fce97abaeed30bd2bc78b605476c37d5e5a))
+
+- **tests**: #3236 server.py:322/323 을 가리키던 29줄을 지금의 오류 코드 결정 경로로 고친다
+  ([#3242](https://github.com/joshua-jingu-lee/ante/pull/3242),
+  [`c8fc7cc`](https://github.com/joshua-jingu-lee/ante/commit/c8fc7ccd6ba4291dfd5cb07f5844969f09d497c6))
+
+- **tests**: #3236 treasury typed reject text 모드 독스트링이 단언이 재는 종료 코드만 말한다
+  ([#3242](https://github.com/joshua-jingu-lee/ante/pull/3242),
+  [`c8fc7cc`](https://github.com/joshua-jingu-lee/ante/commit/c8fc7ccd6ba4291dfd5cb07f5844969f09d497c6))
+
+- **tests**: #3236 나머지 62줄의 「파일.py:줄 번호」 참조를 심볼 이름으로 바꾸고 낡은 서술을 고친다
+  ([#3242](https://github.com/joshua-jingu-lee/ante/pull/3242),
+  [`c8fc7cc`](https://github.com/joshua-jingu-lee/ante/commit/c8fc7ccd6ba4291dfd5cb07f5844969f09d497c6))
+
+- **tests**: #3236 테스트 독스트링·주석 91줄이 코드를 줄 번호 대신 심볼 이름으로 가리킨다 — 줄마다 서술을 지금의 코드와 대조해 낡은 서술은 고치거나 지웠다
+  ([#3242](https://github.com/joshua-jingu-lee/ante/pull/3242),
+  [`c8fc7cc`](https://github.com/joshua-jingu-lee/ante/commit/c8fc7ccd6ba4291dfd5cb07f5844969f09d497c6))
+
+- **tests**: #3241 member.* 8 주석이 그 수를 표의 행 수가 아니라 baseline 에 남아 있던 수로 적는다 — §Account 표 아래 문단·평가 키로
+  표현을 바로잡았다 ([#3249](https://github.com/joshua-jingu-lee/ante/pull/3249),
+  [`015c06d`](https://github.com/joshua-jingu-lee/ante/commit/015c06dcab29a468c331b8e18096b7b4fd1c54a2))
+
+- **tests**: #3241 테스트 독스트링·주석 24줄이 스펙·가이드를 줄 번호 대신 절 이름으로 가리킨다 — 줄마다 서술을 지금의 스펙·단언과 대조해 낡은 서술은 고치거나
+  지웠다 ([#3249](https://github.com/joshua-jingu-lee/ante/pull/3249),
+  [`015c06d`](https://github.com/joshua-jingu-lee/ante/commit/015c06dcab29a468c331b8e18096b7b4fd1c54a2))
+
+- **tests**: #3241 테스트 독스트링·주석 24줄이 스펙·가이드를 줄 번호 대신 절 이름으로 가리킨다 — 줄마다 서술을 지금의 스펙과 대조해 거짓이 된 서술(백테스트
+  키 parity·후속 wiring·mock 메시지)은 단언에 맞게 고쳤다
+  ([#3249](https://github.com/joshua-jingu-lee/ante/pull/3249),
+  [`015c06d`](https://github.com/joshua-jingu-lee/ante/commit/015c06dcab29a468c331b8e18096b7b4fd1c54a2))
+
+- **tests**: #3253 테스트 독스트링·주석 15줄이 코드를 줄 번호 대신 심볼 이름으로 가리킨다 — 가리키던 코드가 없는 서술은 지우고, baseline lock
+  독스트링을 단언(크기 0)에 맞춘다 ([#3258](https://github.com/joshua-jingu-lee/ante/pull/3258),
+  [`03e1b72`](https://github.com/joshua-jingu-lee/ante/commit/03e1b72835d8f2d086844a978dba5cfefb7f3337))
+
+- **tests**: #3507 브랜치 리뷰가 넘긴 테스트와 독스트링의 nit 일곱을 닫는다 — 살아남던 변형 셋을 잡고 어긋난 이름과 독스트링을 고친다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **tests**: #3601 조각의 소요 시간의 기록을 최근 CI 실행의 산출물로 다시 쓴다
+  ([#3602](https://github.com/joshua-jingu-lee/ante/pull/3602),
+  [`5117da1`](https://github.com/joshua-jingu-lee/ante/commit/5117da1842f66a74b3a9d1d1b11d3ded8ba92e54))
+
+### Code Style
+
+- **broker**: #3560 kis_response.py의 모듈 독스트링을 상한 3줄 안으로 줄인다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker**: #3576 kis_response 모듈 독스트링을 상한(3줄) 안으로 줄인다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+### Continuous Integration
+
+- #2484 tests/integration 회귀 락 8건을 test job에 편입
+  ([#2496](https://github.com/joshua-jingu-lee/ante/pull/2496),
+  [`5f95d5b`](https://github.com/joshua-jingu-lee/ante/commit/5f95d5b7714dd6ba647cfea4ed986515fa50f9f4))
+
+- #2484 문서화된 게이트를 CI에 집행 — 생성 산출물 --check 3종 + tests/integration 편입
+  ([#2496](https://github.com/joshua-jingu-lee/ante/pull/2496),
+  [`5f95d5b`](https://github.com/joshua-jingu-lee/ante/commit/5f95d5b7714dd6ba647cfea4ed986515fa50f9f4))
+
+- #2484 생성 산출물 동기화 게이트를 lint job에 배선 + Gate B 예시 동기화
+  ([#2496](https://github.com/joshua-jingu-lee/ante/pull/2496),
+  [`5f95d5b`](https://github.com/joshua-jingu-lee/ante/commit/5f95d5b7714dd6ba647cfea4ed986515fa50f9f4))
+
+- #2487 주문 생애주기 이벤트 exchange 전파 15곳 (engine·treasury·virtual)
+  ([#2500](https://github.com/joshua-jingu-lee/ante/pull/2500),
+  [`6b4f486`](https://github.com/joshua-jingu-lee/ante/commit/6b4f486bf469ad27099daaf2317262a346eaf688))
+
+- #3542 lint 단계에서 스펙 낱말 수 검사기를 돌린다 ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- #3545 스펙의 상대 링크의 검사를 CI의 한 단계로 돌린다 — 스펙의 낱말 수 검사의 옆
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- #3548 lint 잡에 KIS 응답 읽기 검사 단계를 더한다 ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- #3555 생성 문서의 동기화 검사에 설정의 기본값 문서의 --check를 더한다
+  ([#3556](https://github.com/joshua-jingu-lee/ante/pull/3556),
+  [`8448d71`](https://github.com/joshua-jingu-lee/ante/commit/8448d71ffddee427568c0943c9e6f83f961b87db))
+
+- #3583 생성 문서의 동기화 검사에 CLI 실행 분류 문서의 --check를 더한다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- #3584 생성 문서의 단계에서 dataclass의 필드의 표를 확인한다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- #3788 빌드한 휠로 도는 e2e를 모든 PR과 main push에서 돈다
+  ([#3790](https://github.com/joshua-jingu-lee/ante/pull/3790),
+  [`7d9c58b`](https://github.com/joshua-jingu-lee/ante/commit/7d9c58bc0dd4d86b8284c9086968a96bd9e84373))
+
+- **approval**: #3547 결재 모듈의 매개변수 dict 읽기를 파일:함수 키로 세는 래칫을 들인다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **e2e**: #2542 test 작업에서 e2e 시나리오를 돌리고 런북과 구조 문서를 맞춘다
+  ([#2616](https://github.com/joshua-jingu-lee/ante/pull/2616),
+  [`075933f`](https://github.com/joshua-jingu-lee/ante/commit/075933f3dad1b00e15ab9c5a1f1cd7e73e470aac))
+
+- **ipc**: #2683 생성 문서 --check 단계에 IPC 명령 생성기를 더하고 기준선을 낮춘다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **lint**: #3641 lint 잡에 넓은 except 검사 단계를 더하고 프로젝트 구조 문서를 다시 만든다
+  ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+### Documentation
+
+- #2509 §6 전칭·헤딩 규칙과 §5.2 용어를 코드에 맞춤 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- #2591 docs/superpowers 스테이징 초안의 추적을 해제하고 프로젝트 구조 문서를 재생성한다
+  ([#2964](https://github.com/joshua-jingu-lee/ante/pull/2964),
+  [`87eb84e`](https://github.com/joshua-jingu-lee/ante/commit/87eb84e9f8324f5189fdac32e91cc63bb70e5459))
+
+- #2769 생성 문서에 tests/unit/property/ 줄을 더한다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- #2769 생성 문서에 tests/unit/property/ 줄을 더한다
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- #2832 지운 블록을 줄 번호로 가리키던 인용과 프리셋 블록을 가리키던 문구를 절 이름으로 고친다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- #3065 마이그레이션 안내의 strategy info 변경을 조건 정의로 다시 쓰고 스펙의 성공 보장을 text 모드로 좁힌다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- #3065 스펙 문단을 내장 타입·Mapping 기준으로 좁히고 마이그레이션 안내에 strategy info의 text 출력 변경 셋을 적는다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- #3766 v0.13.0 릴리스 후보 감사의 문서 묶음 — 안내서의 올리기 전 절차와 스펙에 적는 한계
+  ([#3769](https://github.com/joshua-jingu-lee/ante/pull/3769),
+  [`6998677`](https://github.com/joshua-jingu-lee/ante/commit/69986779ad530ee4124861d7e7eb45454336c1ed))
+
+- #3766 한도의 값을 고르는 단계와 정지 뒤의 스탑의 문장을 독립 대조에 맞춰 좁힌다
+  ([#3769](https://github.com/joshua-jingu-lee/ante/pull/3769),
+  [`6998677`](https://github.com/joshua-jingu-lee/ante/commit/69986779ad530ee4124861d7e7eb45454336c1ed))
+
+- #3785 런북의 낡은 낱말을 release PR의 휠과 이미지의 확인에 맞추고 생성 문서를 갱신한다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **account**: #2629 계좌 삭제의 활성 봇 검사가 실패하면 삭제하지 않는다고 적는다
+  ([#2892](https://github.com/joshua-jingu-lee/ante/pull/2892),
+  [`91a66f8`](https://github.com/joshua-jingu-lee/ante/commit/91a66f88a66c94a31ce0ffa329c62eba12254753))
+
+- **account**: #2667 활성화·삭제의 상태 쓰기가 실패하면 캐시를 되돌린다고 적는다
+  ([#2859](https://github.com/joshua-jingu-lee/ante/pull/2859),
+  [`284d962`](https://github.com/joshua-jingu-lee/ante/commit/284d962f1f277e3820b32cddd624387cc0035d6d))
+
+- **account**: #2683 broker IPC의 계좌 ID 검증을 요청 모델로 적고 E 버킷을 닫는다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **account**: #2683 IPC 계좌 ID 검증이 요청 모델에서 일어남을 적는다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **account**: #2683 treasury allocate·deallocate의 계좌 ID 정렬을 요청 모델로 적는다
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **account**: #2683 계좌 ID 검증 문장을 요청 모델을 받는 명령으로 한정한다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **account**: #2858 정지의 DB 쓰기가 실패하면 정지를 유지하고 이벤트를 내며 다시 보낸 정지가 쓰기를 다시 시도한다
+  ([#3044](https://github.com/joshua-jingu-lee/ante/pull/3044),
+  [`1dcc678`](https://github.com/joshua-jingu-lee/ante/commit/1dcc6786ad6498f428677004ccf00a19a4639cd0))
+
+- **account**: #2924 일괄 정지는 실패한 계좌를 넘어 끝까지 시도하고 부분 실패를 오류로 끝낸다고 적는다
+  ([#3000](https://github.com/joshua-jingu-lee/ante/pull/3000),
+  [`3647bea`](https://github.com/joshua-jingu-lee/ante/commit/3647bea4114351f84bdad5d6212418b167aedb62))
+
+- **account**: #3046 DB 쓰기가 실패한 정지가 CLI 조회에 활성으로 보인다는 것과 그때의 조치를 스펙에 적는다
+  ([#3052](https://github.com/joshua-jingu-lee/ante/pull/3052),
+  [`7357e65`](https://github.com/joshua-jingu-lee/ante/commit/7357e65dd09a059199946f69f9afd26a643c229a))
+
+- **account**: #3046 DB 쓰기가 실패한 정지가 재시작 전까지 CLI에 활성으로 보인다는 것과 그때의 조치를 스펙에 적는다
+  ([#3052](https://github.com/joshua-jingu-lee/ante/pull/3052),
+  [`7357e65`](https://github.com/joshua-jingu-lee/ante/commit/7357e65dd09a059199946f69f9afd26a643c229a))
+
+- **account**: #3054 계좌 이벤트 표의 구독자·발행 시점과 AccountService 메서드 표를 지금의 코드에 맞춘다
+  ([#3059](https://github.com/joshua-jingu-lee/ante/pull/3059),
+  [`1187c3c`](https://github.com/joshua-jingu-lee/ante/commit/1187c3c437d38f279dbb875453776e018c1d116f))
+
+- **account**: #3077 전체 정지가 먼저 정지시킨 계좌는 겹친 활성화·정지가 표시를 지워도 기록하고, 진행 중에는 킬 스위치가 이긴다고 적는다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3077 전체 정지가 모든 활성 계좌를 먼저 메모리에서 정지시킨 뒤 계좌마다 기록한다고 적는다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3420 계좌 ID 계약 결정표에 계좌 옵션을 받는 명령 아홉을 더한다 — 범위를 CLI 명령 트리로 정의하고 지금의 수 31을 집계 문단 한 곳에서만
+  말한다 ([#3430](https://github.com/joshua-jingu-lee/ante/pull/3430),
+  [`5063108`](https://github.com/joshua-jingu-lee/ante/commit/506310854d0cdb65de8bd7bb5b9aad32849c7ad7))
+
+- **account**: #3517 계좌 스펙의 최초 테스트 계좌 생성 행에 삭제 상태만 남은 경우와 기동의 복구 안내를 적는다
+  ([#3526](https://github.com/joshua-jingu-lee/ante/pull/3526),
+  [`ff8d39e`](https://github.com/joshua-jingu-lee/ante/commit/ff8d39e0d2e6d6b527ff6295d962cce3f52cc289))
+
+- **account**: #3518 계좌의 cold-path 명령이 서버 실행 여부를 한 번만 확인하는 한계와 서버 기동과 겹쳤을 때의 결과와 대처를 스펙에 적는다
+  ([#3525](https://github.com/joshua-jingu-lee/ante/pull/3525),
+  [`799d0cc`](https://github.com/joshua-jingu-lee/ante/commit/799d0cce5ea22ffb57d6c890cec9c44e6f8eaf65))
+
+- **account**: #3524 계좌 서비스 스펙의 정지·재개·전체 정지·전체 해제 행과 오류 목록, 계좌 CLI 스펙의 알려진 한계의 줄을 고친 뒤의 사실에 맞춘다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **agent**: #2546 import 경계·스키마 생성·ruff·lint 래칫이 강제하는 규칙을 모듈 규약에서 지우고 줄인다(D3·D4·R5·R6)
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **agent**: #2546 mypy strict가 강제하는 타입 힌트 규칙을 모듈 규약에서 지운다(D1·D2)
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **agent**: #2546 독립 대조 반영 — 예외 무시 금지를 되살리고 로컬 검증·ASYNC 범위·큐 수집 참조를 검사의 실제 범위로 고친다
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **agent**: #2546 생성 산출물 --check가 강제하는 동기화 절차를 지침에서 지우고 새 생성기 규칙을 검사의 범위로 줄인다(D5·D6·D7·R7·R8)
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **agent**: #2546 큐 수집 스크립트가 강제하는 수집 규칙을 지우고 blocking·sqlite3·커버리지 문장을 검사의 범위로 줄인다(D9·R1·R2·R4·R9)
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **agent**: #3545 지침의 스펙 진입점을 모듈의 README로 고친다 — README가 없는 모듈은 그 모듈의 이름의 파일
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **api-gateway**: #3755 게이트웨이가 제출과 실패의 이벤트를 구독해 제출 중에서 빼는 차례를 구독의 표에 적는다
+  ([#3763](https://github.com/joshua-jingu-lee/ante/pull/3763),
+  [`ed068a6`](https://github.com/joshua-jingu-lee/ante/commit/ed068a65abf3372f6ba6b7554efb6cc4ab485eb9))
+
+- **approval**: #2686 전략 폐기의 리포트 상태를 archived로 적고 채택·폐기의 사전 검증을 표에 더한다
+  ([#2914](https://github.com/joshua-jingu-lee/ante/pull/2914),
+  [`2cfa3d1`](https://github.com/joshua-jingu-lee/ante/commit/2cfa3d1b857182159c51e40d84ec4af45ef6996d))
+
+- **approval**: #2692 결재 처리기의 정의 자리를 스펙 두 문장에 반영하고 생성 문서를 다시 만든다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **approval**: #3116 결재 상태 전이는 읽은 상태일 때만 일어나고, 겹친 처리의 진 쪽은 순차 호출과 같은 오류로 거부된다
+  ([#3122](https://github.com/joshua-jingu-lee/ante/pull/3122),
+  [`97a5d28`](https://github.com/joshua-jingu-lee/ante/commit/97a5d28cdbe4ec6b11f6b815ef437a07ea419cae))
+
+- **approval**: #3423 봇 삭제 결재의 예산 환수를 자금 스펙의 미할당 산식으로 가리킨다 — 가상은 할당액, 실전은 가용과 예약의 합
+  ([#3428](https://github.com/joshua-jingu-lee/ante/pull/3428),
+  [`e6eb225`](https://github.com/joshua-jingu-lee/ante/commit/e6eb22510b2b889fe26a200bb30a37bdb8b862e3))
+
+- **approval**: #3441 결재 유형 열거의 채택 행을 전략 먼저 리포트 뒤의 순서로 맞춘다
+  ([#3445](https://github.com/joshua-jingu-lee/ante/pull/3445),
+  [`a0c99cc`](https://github.com/joshua-jingu-lee/ante/commit/a0c99cc2bc2c6a897d21a7aa88a2974ce31deeef))
+
+- **approval**: #3441 채택 결재는 등록 상태의 전략만 요청하고 실행기는 전략을 먼저 바꾼다고 스펙에 적는다
+  ([#3445](https://github.com/joshua-jingu-lee/ante/pull/3445),
+  [`a0c99cc`](https://github.com/joshua-jingu-lee/ante/commit/a0c99cc2bc2c6a897d21a7aa88a2974ce31deeef))
+
+- **approval**: #3454 봇 삭제 결재의 실행을 실제의 soft delete에 맞춘다
+  ([#3462](https://github.com/joshua-jingu-lee/ante/pull/3462),
+  [`6dfee38`](https://github.com/joshua-jingu-lee/ante/commit/6dfee38cbbf30c8b5b7b868c3919526f2275ee99))
+
+- **approval**: #3530 예산 변경의 전결 조건을 실제 할당과의 변경분 기준으로 스펙과 설정 예시에 적는다
+  ([#3537](https://github.com/joshua-jingu-lee/ante/pull/3537),
+  [`1b94af9`](https://github.com/joshua-jingu-lee/ante/commit/1b94af9aeeed5fa285098217c27266453cc2b07c))
+
+- **approval**: #3531 예산 변경과 봇 생성 결재의 형식 검사를 사전 검증 표와 구현 현황에 적는다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3579 객체가 아닌 매개변수와 문자열이 아닌 계좌의 거부를 스펙에 적는다
+  ([#3581](https://github.com/joshua-jingu-lee/ante/pull/3581),
+  [`64ddf91`](https://github.com/joshua-jingu-lee/ante/commit/64ddf916be13b358a27ab782306b069db53e7af6))
+
+- **approval**: #3579 결재 요청 생성의 독스트링을 지금의 동작에 맞추고 객체가 아닌 매개변수의 고정 문장을 한 상수로 모은다
+  ([#3581](https://github.com/joshua-jingu-lee/ante/pull/3581),
+  [`64ddf91`](https://github.com/joshua-jingu-lee/ante/commit/64ddf916be13b358a27ab782306b069db53e7af6))
+
+- **approval**: #3579 전략의 채택과 폐기의 매개변수의 형식의 거부를 스펙에 적는다
+  ([#3582](https://github.com/joshua-jingu-lee/ante/pull/3582),
+  [`46848c9`](https://github.com/joshua-jingu-lee/ante/commit/46848c9be1933c687847e96ca8df18f1cfd9c681))
+
+- **approval**: #3690 결재의 예산 변경이 봇의 존재와 계좌와 삭제 중을 확인하는 규칙을 스펙에 적는다
+  ([#3697](https://github.com/joshua-jingu-lee/ante/pull/3697),
+  [`18e23ea`](https://github.com/joshua-jingu-lee/ante/commit/18e23ea5067e83e7e1a5ea414a9dc6b2aee9d44a))
+
+- **approval**: #3744 봇 삭제의 결재가 중지 상태와 포지션을 사전 검증에서만 보는 것을 적는다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **approval**: #3744 봇 삭제의 실행이 상태와 포지션을 다시 보지 않는 것을 표에 맞춘다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **approval**: #3744 삭제가 멈춘 뒤 포지션이 생긴 봇의 결재를 끝내는 길을 적는다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **architecture**: #2612 프로젝트 구조 문서를 재생성한다
+  ([#3010](https://github.com/joshua-jingu-lee/ante/pull/3010),
+  [`0668e65`](https://github.com/joshua-jingu-lee/ante/commit/0668e6501268c0356dbae7a23f83578989d10635))
+
+- **architecture**: #2641 새 모듈과 테스트를 생성 프로젝트 구조에 반영한다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **architecture**: #2654 새 테스트 파일 둘을 프로젝트 구조 생성 문서에 반영한다
+  ([#2661](https://github.com/joshua-jingu-lee/ante/pull/2661),
+  [`571a6a6`](https://github.com/joshua-jingu-lee/ante/commit/571a6a6e4535767954205265f4a0a05c87a5aa3d))
+
+- **architecture**: #2657 새 테스트 파일 둘을 프로젝트 구조 생성 문서에 반영한다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **architecture**: #2664 project-structure.md를 다시 만든다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **architecture**: #2664 project-structure.md를 다시 만든다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **architecture**: #2664 project-structure.md에 새 특성 테스트를 반영한다
+  ([#2685](https://github.com/joshua-jingu-lee/ante/pull/2685),
+  [`201f4bf`](https://github.com/joshua-jingu-lee/ante/commit/201f4bf08e37668bc02e3a3df0a488c5b043fe98))
+
+- **architecture**: #2664 에러 코드 표를 레지스트리에서 생성하고 CI가 --check로 대조한다 (PR ⑨)
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- **architecture**: #2665 project-structure.md를 다시 만든다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **architecture**: #2683 account 특성 테스트 파일로 project-structure를 다시 만든다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **architecture**: #2683 병합에 남은 충돌 표지를 지우고 project-structure를 main의 생성기로 다시 만든다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **architecture**: #2683 새 테스트·도구 파일로 project-structure를 다시 만든다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **architecture**: #2688 새 테스트 파일 둘을 프로젝트 구조 생성 문서에 반영한다
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **architecture**: #3542 프로젝트 구조 생성 문서에 새 검사기와 기준선을 싣는다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **architecture**: #3545 프로젝트 구조 문서를 다시 생성한다 — 링크 검사기가 트리에 든다
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- **architecture**: #3545 프로젝트 구조의 생성 문서를 다시 만든다 — 지운 호환 안내 파일 15개가 트리에서 빠진다
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **architecture**: #3548 프로젝트 구조 생성 문서를 다시 생성한다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **architecture**: #3552 프로젝트 구조의 생성 문서에 봇 수명주기 전이 함수 모듈을 싣는다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **architecture**: #3555 프로젝트 구조 문서를 다시 생성하고 아키텍처 인덱스에 설정의 기본값 문서를 잇는다
+  ([#3556](https://github.com/joshua-jingu-lee/ante/pull/3556),
+  [`8448d71`](https://github.com/joshua-jingu-lee/ante/commit/8448d71ffddee427568c0943c9e6f83f961b87db))
+
+- **architecture**: #3566 생성 문서(프로젝트 구조)에 bot/run.py를 더한다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **architecture**: #3572 생성 문서의 프로젝트 구조에 봇 감독자 모듈을 더한다
+  ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **architecture**: #3583 프로젝트 구조 문서를 다시 생성하고 아키텍처 인덱스에 CLI 실행 분류 문서를 잇는다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **architecture**: #3584 dataclass의 필드의 표를 아키텍처 문서와 프로젝트 구조에 잇는다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **architecture**: #3621 구조 문서에 feed 쪽의 빠진 설명 여덟 줄을 채운다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **architecture**: #3622 생성 문서의 목록에 이벤트 카탈로그를 더한다
+  ([#3627](https://github.com/joshua-jingu-lee/ante/pull/3627),
+  [`f1ebe5a`](https://github.com/joshua-jingu-lee/ante/commit/f1ebe5a165f187cd43e85b8d8690fd7709d479cc))
+
+- **backtest**: #2585 거래 손익 추정을 평균단가 방식이라고 적는다
+  ([#2608](https://github.com/joshua-jingu-lee/ante/pull/2608),
+  [`1b6e433`](https://github.com/joshua-jingu-lee/ante/commit/1b6e43322b062bcdeefc1ca4dd1874f48a51605b))
+
+- **backtest**: #2633 BacktestTrade 핵심 필드에 order_type을 더한다
+  ([#2928](https://github.com/joshua-jingu-lee/ante/pull/2928),
+  [`6906fe5`](https://github.com/joshua-jingu-lee/ante/commit/6906fe59e0ebcc4eb8d1c55ba6d68864d5c8f075))
+
+- **backtest**: #2634 MDD 지속 기간을 일별 곡선에서 센다고 적는다
+  ([#2930](https://github.com/joshua-jingu-lee/ante/pull/2930),
+  [`0f9bcf4`](https://github.com/joshua-jingu-lee/ante/commit/0f9bcf4c9de3fc4fd743675f1d2897f9c94dd40e))
+
+- **backtest**: #2734 자식 실패의 message에 트레이스백 대신 종류·메시지·전략 줄만 싣는다고 적는다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **bot**: #2573 옛 루프 문단에서 코드와 다른 문장을 지우고 세대를 적는 시점을 정확히 쓴다
+  ([#2594](https://github.com/joshua-jingu-lee/ante/pull/2594),
+  [`1f9e90e`](https://github.com/joshua-jingu-lee/ante/commit/1f9e90ea2ba8f81ba7dcc6e08e49fe0187d1e761))
+
+- **bot**: #2596 버려지는 전략 인스턴스의 on_stop을 스펙에 적는다 — 오류 뒤 재시작·재개·전략 교체
+  ([#3379](https://github.com/joshua-jingu-lee/ante/pull/3379),
+  [`d80bdde`](https://github.com/joshua-jingu-lee/ante/commit/d80bdde07e31aa346ea660caebcfe897bbd51300))
+
+- **bot**: #2599 정지 중인 봇의 삭제가 정지의 완료를 기다린 뒤 주문을 정리한다
+  ([#3414](https://github.com/joshua-jingu-lee/ante/pull/3414),
+  [`8ec961e`](https://github.com/joshua-jingu-lee/ante/commit/8ec961eb4b3c87c259343d03787a6ff3e8044583))
+
+- **bot**: #2697 on_stop 실패 문단의 기록·전이·발행 순서를 코드와 맞춘다
+  ([#2887](https://github.com/joshua-jingu-lee/ante/pull/2887),
+  [`d862fc2`](https://github.com/joshua-jingu-lee/ante/commit/d862fc20ef635253f8cdaec4b06e621df97f8e0c))
+
+- **bot**: #2697 정지의 on_stop 실패 시 정지를 끝내는 계약을 적는다
+  ([#2887](https://github.com/joshua-jingu-lee/ante/pull/2887),
+  [`d862fc2`](https://github.com/joshua-jingu-lee/ante/commit/d862fc20ef635253f8cdaec4b06e621df97f8e0c))
+
+- **bot**: #2701 구독 해제 뒤 실패한 삭제의 봇은 다시 삭제만 받는다 — DB 레코드 삭제가 목록 제거보다 먼저, 재부팅의 한계
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2701 끝나지 않은 삭제의 봇에서 바뀌지 않는 동작을 「이 규칙 전과 같다」로
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2701 재부팅 한계를 멈춘 단계에 따라 예산·시그널 키가 일부 또는 전부 정리된 채로, 그 앞의 실패는 거부가 걸리지 않은 봇에 한해
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2701 재삭제와 부팅 복원의 단정을 조건으로 — 또 실패하면 거부가 남고, 복원이 건너뛴 봇은 되살아나지 않는다
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2839 계좌 서비스가 없는 관리자의 판정 문장을 머지 시점에 참인 꼴로 고친다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **bot**: #2927 서버 재시작 뒤 봇을 자동으로 시작하지 않는다 — 스펙의 「후속 이슈」 문구를 그 사실로 고친다
+  ([#3403](https://github.com/joshua-jingu-lee/ante/pull/3403),
+  [`7a9dfd9`](https://github.com/joshua-jingu-lee/ante/commit/7a9dfd994b7b74f335da8a5f339c212b1e4f7041))
+
+- **bot**: #3029 계좌 조회 실패로 자동 재시작을 하지 않을 때의 알림을 스펙에 적는다
+  ([#3032](https://github.com/joshua-jingu-lee/ante/pull/3032),
+  [`48029f2`](https://github.com/joshua-jingu-lee/ante/commit/48029f2938f4a511ccf0503eb2de3ab932b53b42))
+
+- **bot**: #3081 삭제가 CREATED 봇의 열린 주문도 직접 취소한다고 스펙에 적는다
+  ([#3087](https://github.com/joshua-jingu-lee/ante/pull/3087),
+  [`6de4eb2`](https://github.com/joshua-jingu-lee/ante/commit/6de4eb29c5563433974a562e1133aa4d9b0da925))
+
+- **bot**: #3270 새 봇 ID의 형식 규칙과 전략 스냅샷 경로의 방어를 스펙에 적는다
+  ([#3273](https://github.com/joshua-jingu-lee/ante/pull/3273),
+  [`105841a`](https://github.com/joshua-jingu-lee/ante/commit/105841afead8843d5dee689f181e652f01c84b18))
+
+- **bot**: #3290 같은 봇의 삭제가 진행 중이면 둘째 삭제는 BOT_NOT_FOUND로 거부된다는 문장을 delete_bot 행에 더한다
+  ([#3294](https://github.com/joshua-jingu-lee/ante/pull/3294),
+  [`2ce78cd`](https://github.com/joshua-jingu-lee/ante/commit/2ce78cd418fa0022d2fa08bd0e40ac1680694808))
+
+- **bot**: #3290 겹친 둘째 삭제의 BOT_NOT_FOUND를 handle_positions 검증을 지난 요청으로 한정한다
+  ([#3294](https://github.com/joshua-jingu-lee/ante/pull/3294),
+  [`2ce78cd`](https://github.com/joshua-jingu-lee/ante/commit/2ce78cd418fa0022d2fa08bd0e40ac1680694808))
+
+- **bot**: #3297 create_bot의 순서를 「저장 → 목록 등록 → 시그널 키」로 적고, 저장까지의 실패·취소 때 정리와 생성 중인 id의 거부를 적는다
+  ([#3302](https://github.com/joshua-jingu-lee/ante/pull/3302),
+  [`0cc4418`](https://github.com/joshua-jingu-lee/ante/commit/0cc4418422323b6007b9f5cb8440e666415a35d5))
+
+- **bot**: #3442 제한 시간을 넘긴 삭제의 청산과 늦게 끝난 정지의 알림을 봇 스펙에 알려진 한계로 적는다
+  ([#3444](https://github.com/joshua-jingu-lee/ante/pull/3444),
+  [`3983d24`](https://github.com/joshua-jingu-lee/ante/commit/3983d2442f105135a61b0858028334da47a04a7d))
+
+- **bot**: #3474 정지 때의 정리가 도중에 멈추면 결과의 건수가 그때까지의 것이라는 점을 알려진 한계에 적는다
+  ([#3479](https://github.com/joshua-jingu-lee/ante/pull/3479),
+  [`dbae779`](https://github.com/joshua-jingu-lee/ante/commit/dbae779b0cc2e57b1735100e6cb75f36822088c9))
+
+- **bot**: #3477 정지 중의 루프 예외 문장의 주어를 스텝 시간 초과가 아닌 예외로 좁히고 시간 초과 갈래의 한계를 적는다
+  ([#3482](https://github.com/joshua-jingu-lee/ante/pull/3482),
+  [`7c56042`](https://github.com/joshua-jingu-lee/ante/commit/7c56042299dfdee21ec7dde59806a130e38e3712))
+
+- **bot**: #3477 정지 중의 루프 예외를 경고 로그로 낮춘다는 것을 D-003과 「정지 뒤의 주문」에 적는다
+  ([#3482](https://github.com/joshua-jingu-lee/ante/pull/3482),
+  [`7c56042`](https://github.com/joshua-jingu-lee/ante/commit/7c56042299dfdee21ec7dde59806a130e38e3712))
+
+- **bot**: #3492 정지 뒤의 주문과 예외 격리에서 스텝 시간 초과 갈래의 한정과 알려진 한계를 지운다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3510 정지 뒤의 주문과 max_signals_per_step 설명에 정지 중의 초과·성공 스텝 갈래를 적는다
+  ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3532 시그널 수 초과로 거부된 스텝의 대기 액션 처리를 스펙에 적는다
+  ([#3539](https://github.com/joshua-jingu-lee/ante/pull/3539),
+  [`7480534`](https://github.com/joshua-jingu-lee/ante/commit/7480534cfe9afc74130d802b71a5167236dac98a))
+
+- **bot**: #3572 꺼낸 대기 액션의 발행 직전의 판정을 표와 스펙에 적는다 — 꺼낸 취소는 어느 때에도 나가고 꺼낸 정정은 열림에서만 나간다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3600 봇 설정의 전략 ID의 독스트링을 더한다
+  ([#3604](https://github.com/joshua-jingu-lee/ante/pull/3604),
+  [`b9556cf`](https://github.com/joshua-jingu-lee/ante/commit/b9556cfbf62b8b43081ce3a1abed50a32302b4b3))
+
+- **bot**: #3654 봇의 수명주기를 감독자가 소유하는 운영의 스펙을 적는다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3654 안내서에 감독자 전환 뒤의 출력을 적고 e2e에 멈춘 사유의 단언을 더한다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3654 테스트 고려사항의 on_stop 실패와 안내서의 서버 정지 중 멈춘 사유를 실제 출력에 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3663 정지가 요청되면 감독자가 처리하기 전부터 그 봇의 주문이 닫힌다는 규칙을 스펙에 적는다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 주문이 닫히기 전에 수집한 취소·정정 액션을 대상 밖으로 하고, 시그널 수 초과의 문장에 정지가 요청된 경우를 더한다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 주문이 닫힌 스텝은 시간 초과와 시그널 수 초과의 스텝 이벤트도 내지 않고 연속 실패로 세지 않는다고 적는다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3671 계좌 서비스가 없는 관리자의 계좌 정지 거부를 받은 이벤트로 좁혀 적는다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3673 삭제의 예산 환수를 저장 단계로 옮기고, 환수가 실패하면 삭제가 멈춘다고 스펙에 적는다
+  ([#3686](https://github.com/joshua-jingu-lee/ante/pull/3686),
+  [`9cbaf86`](https://github.com/joshua-jingu-lee/ante/commit/9cbaf86a259a82515b12a4e294bbd643175598cd))
+
+- **bot**: #3675 on_stop을 부르는 모든 자리에서 on_stop이 더한 대기 액션을 버리고, 재시작 대기로 가는 실패는 on_stop 앞의 것만 둔다고 스펙에
+  적는다 ([#3679](https://github.com/joshua-jingu-lee/ante/pull/3679),
+  [`5d47914`](https://github.com/joshua-jingu-lee/ante/commit/5d479140cd09ec1e6a450e5cc6911cd9bccb11fb))
+
+- **bot**: #3676 생성자나 on_start가 실패하는 시작, 재개, 배정의 재시작은 성공으로 답하고 그 실패는 실행의 실패다
+  ([#3696](https://github.com/joshua-jingu-lee/ante/pull/3696),
+  [`c0c4c38`](https://github.com/joshua-jingu-lee/ante/commit/c0c4c383fbedfc73249c6f8e9f5dd1127cc954c8))
+
+- **bot**: #3676 생성자나 on_start가 실패하는 시작, 재개, 배정의 재시작은 성공으로 답하고 그 실패는 실행의 실패다 — 스펙을 결정대로 고치고 옛 길의 두
+  칸을 새 길로 옮긴다 ([#3696](https://github.com/joshua-jingu-lee/ante/pull/3696),
+  [`c0c4c38`](https://github.com/joshua-jingu-lee/ante/commit/c0c4c383fbedfc73249c6f8e9f5dd1127cc954c8))
+
+- **bot**: #3681 실행 중이거나 정지 중인 봇의 삭제는 정지와 삭제의 정리를 한 정리로 센다 — 주문의 끝의 상태와 정리 미완 알림의 한 번을 스펙에 적는다
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3682 정지 중에 겹친 요청과 「봇 중지」 알림의 사유를 스펙에 한계로 적고 겹침의 표를 새 길의 테스트로 잠근다
+  ([#3699](https://github.com/joshua-jingu-lee/ante/pull/3699),
+  [`8944601`](https://github.com/joshua-jingu-lee/ante/commit/894460168bcd6546f3cfe3068a86889cabc6cefb))
+
+- **bot**: #3682 정지 중에 겹친 요청의 「봇 중지」 알림의 사유를 한계로 적는다
+  ([#3699](https://github.com/joshua-jingu-lee/ante/pull/3699),
+  [`8944601`](https://github.com/joshua-jingu-lee/ante/commit/894460168bcd6546f3cfe3068a86889cabc6cefb))
+
+- **bot**: #3682 텔레그램 정지와 겹친 정지의 알림을 한 방향이 아니라 bot 03의 한계로 가리킨다
+  ([#3699](https://github.com/joshua-jingu-lee/ante/pull/3699),
+  [`8944601`](https://github.com/joshua-jingu-lee/ante/commit/894460168bcd6546f3cfe3068a86889cabc6cefb))
+
+- **bot**: #3683 기한을 넘긴 저장이 늦게 성공하면 삭제가 끝난 것으로 맞춰지고 그 뒤의 다시 삭제는 봇이 없다고 답한다
+  ([#3707](https://github.com/joshua-jingu-lee/ante/pull/3707),
+  [`fe73c60`](https://github.com/joshua-jingu-lee/ante/commit/fe73c606648c8bb69cfe09eb66f688a84914e64b))
+
+- **bot**: #3689 실행이 실패로 끝나면 감독자가 처리하기 전부터 그 봇의 주문이 닫힌다 — 실패의 나열은 재시작 정책 한 곳에
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3689 주문이 닫힌 스텝이 내지 않는 이벤트를 성공과 시간 초과와 시그널 수 초과로 좁히고, 실패의 나열에 묶인 전략의 검사를 더한다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3691 on_start가 실패한 전략 인스턴스는 그 실패에서 곧바로 on_stop을 받는다 — 스펙의 문장을 고친다
+  ([#3704](https://github.com/joshua-jingu-lee/ante/pull/3704),
+  [`399430b`](https://github.com/joshua-jingu-lee/ante/commit/399430b93dbcc489e5f991c31a23adc4726ec1fa))
+
+- **bot**: #3705 옛 길만 말하던 문장을 지우고 옛 메서드의 이름을 일반의 낱말로 바꾼다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 옛 길만 말하던 문장을 지우고 옛 메서드의 이름을 일반의 낱말로 바꾼다
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3705 옛 시작의 이름을 말하던 스펙 문장을 고치고 생성 문서와 기준선을 지운 코드에 맞춘다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 이벤트 카탈로그의 만드는 곳에서 관리자를 뺀다(생성기로 다시 만듦)
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 이벤트 카탈로그의 만드는 곳에서 관리자를 뺀다(생성기로 다시 만듦)
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3708 on_stop을 받은 전략 인스턴스의 체결 통보와 실패한 시작의 「봇 시작」 알림의 차례를 스펙에 적고 새 길의 테스트로 잠근다
+  ([#3717](https://github.com/joshua-jingu-lee/ante/pull/3717),
+  [`81b5518`](https://github.com/joshua-jingu-lee/ante/commit/81b55182a35862c63b13bea83a874f5366418637))
+
+- **bot**: #3708 on_stop을 받은 전략 인스턴스의 체결 통보와 실패한 시작의 「봇 시작」 알림의 차례를 스펙에 적는다
+  ([#3717](https://github.com/joshua-jingu-lee/ante/pull/3717),
+  [`81b5518`](https://github.com/joshua-jingu-lee/ante/commit/81b55182a35862c63b13bea83a874f5366418637))
+
+- **bot**: #3708 「봇 시작」은 「봇 에러」보다 먼저라는 차례만 적고 막는 요청을 이름으로 적는다
+  ([#3717](https://github.com/joshua-jingu-lee/ante/pull/3717),
+  [`81b5518`](https://github.com/joshua-jingu-lee/ante/commit/81b55182a35862c63b13bea83a874f5366418637))
+
+- **bot**: #3713 정리 결과에서 주문의 취소 실패와 정리 단계의 실패를 가르는 알림의 줄과 JSON의 키를 스펙에 적는다
+  ([#3721](https://github.com/joshua-jingu-lee/ante/pull/3721),
+  [`a6b295f`](https://github.com/joshua-jingu-lee/ante/commit/a6b295f714dc4914e3791ed960181e9a03301bb7))
+
+- **bot**: #3718 브랜치 리뷰 1회차 — 되풀이의 낱말을 줄이고 CHANGELOG를 main과 같게, 표의 설명 한 줄, 옛 삭제로 지운 봇이 되살아나지 않는 칸
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 브랜치 리뷰 1회차 — 되풀이의 낱말을 줄이고 CHANGELOG를 main과 같게, 표의 설명 한 줄, 옛 삭제로 지운 봇이 되살아나지 않는 칸
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 브랜치 리뷰 1회차 — 되풀이의 낱말을 줄이고 CHANGELOG를 main과 같게, 표의 설명 한 줄, 옛 삭제로 지운 봇이 되살아나지 않는 칸
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 브랜치 리뷰 1회차 — 되풀이의 낱말을 줄이고 CHANGELOG를 main과 같게, 표의 설명 한 줄, 옛 삭제로 지운 봇이 되살아나지 않는 칸
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 상태 머신의 생성 문서를 다시 만든다 — 한도 소진의 효과에서 저장의 자리만 끝으로
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 상태 머신의 생성 문서를 다시 만든다 — 한도 소진의 효과에서 저장의 자리만 끝으로
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 상태 머신의 생성 문서를 다시 만든다 — 한도 소진의 효과에서 저장의 자리만 끝으로
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 상태 머신의 생성 문서를 다시 만든다 — 한도 소진의 효과에서 저장의 자리만 끝으로
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 상태 머신의 생성 문서를 다시 만든다 — 한도 소진의 효과에서 저장의 자리만 끝으로
+  ([#3732](https://github.com/joshua-jingu-lee/ante/pull/3732),
+  [`d3abad0`](https://github.com/joshua-jingu-lee/ante/commit/d3abad02e80c683c405e7a5ac2ee2b855f1d0546))
+
+- **bot**: #3718 서버가 꺼져 있을 때의 봇 삭제는 삭제의 의도만 적고 다음 기동이 삭제의 단계를 모두 밟는다 (스펙)
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3720 계좌의 정리를 기동이 한 번 띄우고, 정리의 소유와 기한, 버려진 단계의 늦은 만료를 스펙에 적는다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3722 부팅 복원의 고친 문장에 돈 적이 없는 봇의 경우를 되살린다
+  ([#3740](https://github.com/joshua-jingu-lee/ante/pull/3740),
+  [`9f28636`](https://github.com/joshua-jingu-lee/ante/commit/9f286368a7ab9d92d4a69eb371ad569aed672bfe))
+
+- **bot**: #3722 생성 문서의 기다림의 칸에 그 의도를 받은 뒤의 끝을 싣고, 쉬는 봇의 정지를 빈 집계로 적는다
+  ([#3740](https://github.com/joshua-jingu-lee/ante/pull/3740),
+  [`9f28636`](https://github.com/joshua-jingu-lee/ante/commit/9f286368a7ab9d92d4a69eb371ad569aed672bfe))
+
+- **bot**: #3722 스펙 bot 03의 손으로 쓴 상태 머신의 사실을 생성 문서의 표로 가리키고 낱말의 기준선을 내린다
+  ([#3740](https://github.com/joshua-jingu-lee/ante/pull/3740),
+  [`9f28636`](https://github.com/joshua-jingu-lee/ante/commit/9f286368a7ab9d92d4a69eb371ad569aed672bfe))
+
+- **bot**: #3722 스펙의 상태 전이의 손 그림을 걷어내고 생성 문서의 보이는 상태의 전이의 표를 가리킨다
+  ([#3740](https://github.com/joshua-jingu-lee/ante/pull/3740),
+  [`9f28636`](https://github.com/joshua-jingu-lee/ante/commit/9f286368a7ab9d92d4a69eb371ad569aed672bfe))
+
+- **bot**: #3722 스펙의 수명주기의 절이 생성 문서를 가리킨다 — 겹치는 문장을 지우고 생성 문서가 기다림의 끝과 빈 집계를 싣는다 (셋째 PR)
+  ([#3740](https://github.com/joshua-jingu-lee/ante/pull/3740),
+  [`9f28636`](https://github.com/joshua-jingu-lee/ante/commit/9f286368a7ab9d92d4a69eb371ad569aed672bfe))
+
+- **bot**: #3744 열린 주문이 남은 삭제는 예산을 환수하지 않고 멈춘다 — 스펙을 먼저 고친다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3748 삭제가 끝난 봇의 행은 늦은 편집이 고치지 않는다 — 전략 교체의 문장
+  ([#3749](https://github.com/joshua-jingu-lee/ante/pull/3749),
+  [`f1a3fc9`](https://github.com/joshua-jingu-lee/ante/commit/f1a3fc9feff2b388488c27dd79588ea358abe874))
+
+- **bot**: #3748 삭제와 겹쳐도 시그널 키는 폐기된다 — 전략 교체와 삭제의 문장에서 닫히는 한계 둘을 지운다
+  ([#3750](https://github.com/joshua-jingu-lee/ante/pull/3750),
+  [`aaea9e5`](https://github.com/joshua-jingu-lee/ante/commit/aaea9e55a32a197949d8bd396e2d03470d33fc7a))
+
+- **bot**: #3755 삭제가 제출 중인 주문도 열린 주문으로 세고 다시 삭제가 의도를 다시 저장함을 적는다
+  ([#3763](https://github.com/joshua-jingu-lee/ante/pull/3763),
+  [`ed068a6`](https://github.com/joshua-jingu-lee/ante/commit/ed068a65abf3372f6ba6b7554efb6cc4ab485eb9))
+
+- **bot**: #3755 삭제로 가거나 없는 봇의 주문과 스탑은 게이트웨이가 거부하고 정지된 계좌의 스탑은 등록을 거부한다고 적는다
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **broker**: #2541 mock 추가로 낡은 주석·독스트링을 제자리에서 고친다
+  ([#2559](https://github.com/joshua-jingu-lee/ante/pull/2559),
+  [`f438e16`](https://github.com/joshua-jingu-lee/ante/commit/f438e165cf8cfe17fb2f26fce527bd6efa026f74))
+
+- **broker**: #2705 만료 시점을 제출일 뒤 첫 성공 폴로 바로잡고, 카치업 독스트링에 감시 대상을 넣는다
+  ([#3063](https://github.com/joshua-jingu-lee/ante/pull/3063),
+  [`8f40b53`](https://github.com/joshua-jingu-lee/ante/commit/8f40b539aabf76c316ccec7a74e049b12784d3d1))
+
+- **broker**: #2705 만료된 주문의 감시 기간 문장이 어느 날을 가리키는지 분명히 한다
+  ([#3063](https://github.com/joshua-jingu-lee/ante/pull/3063),
+  [`8f40b53`](https://github.com/joshua-jingu-lee/ante/commit/8f40b539aabf76c316ccec7a74e049b12784d3d1))
+
+- **broker**: #2908 토큰 재인증 서술을 선제 재발급만 하는 코드에 맞춘다
+  ([#2991](https://github.com/joshua-jingu-lee/ante/pull/2991),
+  [`d165fe4`](https://github.com/joshua-jingu-lee/ante/commit/d165fe409d890a2227ea54e4a71517ac3c1382b3))
+
+- **broker**: #2911 매수·매도 주문은 접수 여부를 알 수 없는 실패에서 다시 보내지 않는다고 스펙에 적는다
+  ([#2999](https://github.com/joshua-jingu-lee/ante/pull/2999),
+  [`c859608`](https://github.com/joshua-jingu-lee/ante/commit/c85960852d421ea75e2ec212d0923613fa1f1540))
+
+- **broker**: #3001 결과 코드(rt_cd)가 없는 HTTP 200 응답을 신규 주문의 접수 여부 미상 목록에 더한다
+  ([#3004](https://github.com/joshua-jingu-lee/ante/pull/3004),
+  [`ca523c8`](https://github.com/joshua-jingu-lee/ante/commit/ca523c8b91abef0232b19e75adf5de40db204435))
+
+- **broker**: #3056 어댑터가 buy·sell이 아닌 side를 요청 전에 BrokerError로 거부한다고 스펙에 적는다
+  ([#3062](https://github.com/joshua-jingu-lee/ante/pull/3062),
+  [`eb27f04`](https://github.com/joshua-jingu-lee/ante/commit/eb27f04a8cee8fdb6c255181cd38fdcc27afd686))
+
+- **broker**: #3383 거짓이 되는 옛 한도 표기(모의 분에 5회, per-minute)를 스펙과 독스트링에서 지운다 — 값의 정본은 어댑터 스펙 07
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3383 어댑터와 게이트웨이의 호출 한도의 창을 초 단위로 적고 증권사 공식 한도의 출처를 스펙에 남긴다
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3415 읽히지 않는 응답 본문의 바이트는 대체 문자로 읽고, 디코드하지 못한 200 본문은 해석하지 못한 응답으로 본다
+  ([#3438](https://github.com/joshua-jingu-lee/ante/pull/3438),
+  [`842bad6`](https://github.com/joshua-jingu-lee/ante/commit/842bad6b2d6438bbfceacf80c5a0f4ba12580fc4))
+
+- **broker**: #3460 에러 분류 절에 덧붙인 문장을 지운다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3460 해석 실패 예외 문장의 조건을 Content-Type이 JSON인 200으로 좁힌다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3460 해석하지 못한 200 응답에 JSON 객체가 아닌 본문(빈 본문 포함)을 더한다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3481 신규 주문의 접수 여부 미상 칸에 주문 번호를 읽지 못한 성공 응답을 더한다
+  ([#3498](https://github.com/joshua-jingu-lee/ante/pull/3498),
+  [`b0cdba8`](https://github.com/joshua-jingu-lee/ante/commit/b0cdba875c25857f709b19875762aac4317b2ea2))
+
+- **broker**: #3490 해석하지 못한 200 응답이 차단기의 실패로 기록되지 않는다는 문단을 CircuitBreaker 절에 더한다
+  ([#3496](https://github.com/joshua-jingu-lee/ante/pull/3496),
+  [`e2d37a0`](https://github.com/joshua-jingu-lee/ante/commit/e2d37a0e00dd94c8ff633e7a1303386a6076b3ea))
+
+- **broker**: #3494 메시지 코드가 문자열이 아닌 HTTP 200의 거부는 코드가 없는 응답과 같은 메시지와 오류 코드로 쓰고 재시도하지 않는다고 스펙에 적는다
+  ([#3527](https://github.com/joshua-jingu-lee/ante/pull/3527),
+  [`e6e3377`](https://github.com/joshua-jingu-lee/ante/commit/e6e3377b08613ef3b9fec665453a110dc780f323))
+
+- **broker**: #3514 KIS 요청의 재시도도 요청 창을 다시 지나고 창의 기록은 토큰을 확인한 뒤의 시각이라고 스펙 07에 적는다
+  ([#3535](https://github.com/joshua-jingu-lee/ante/pull/3535),
+  [`06d810d`](https://github.com/joshua-jingu-lee/ante/commit/06d810dc41567b8fa86ceb8d3d4fa0b7e29a7ef0))
+
+- **ci**: #2484 §4 로컬 사전 검증에 tests/integration 추가 — test job 배선과 동기화
+  ([#2496](https://github.com/joshua-jingu-lee/ante/pull/2496),
+  [`5f95d5b`](https://github.com/joshua-jingu-lee/ante/commit/5f95d5b7714dd6ba647cfea4ed986515fa50f9f4))
+
+- **ci**: #2484 §4 로컬 사전 검증에 생성 산출물 --check 3종 추가 — lint job 배선과 동기화
+  ([#2496](https://github.com/joshua-jingu-lee/ante/pull/2496),
+  [`5f95d5b`](https://github.com/joshua-jingu-lee/ante/commit/5f95d5b7714dd6ba647cfea4ed986515fa50f9f4))
+
+- **ci**: #2509 post-merge 헬퍼 주석을 불변식으로 압축 + §6 앞으로의 귀결
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 §5.2 item-not-matched 설명과 복구 3번 정합
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 §5.2 펜스 경고의 두 방향을 갈라 적음
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 불변식 4가 경고 3종을 다 적게 + 런북 범위 정합
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 불변식 4의 두 경고 가드를 갈라 적음 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 서술을 코드 범위로 좁힘 — 소급 미정정·절 경계·경고 뜻
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 옛 치환 범위와 경고 발화 조건을 코드에 맞춤
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헬퍼 주석·§5.2에서 이슈 번호와 거짓 근거 제거
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헬퍼 주석의 마지막 미서술 규칙 보완 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #2509 헬퍼 주석이 락 계약 전부를 덮게 정정 ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **cli**: #2540 bot signal-key 도움말의 이력 참조 삭제에 맞춰 guide/cli.md를 다시 만든다
+  ([#2590](https://github.com/joshua-jingu-lee/ante/pull/2590),
+  [`c702cac`](https://github.com/joshua-jingu-lee/ante/commit/c702cacf8dfb93d6c3c25e8e4e07a15ccd734642))
+
+- **cli**: #3183 위험 명령 표와 목록에 ante data delete를 넣는다
+  ([#3186](https://github.com/joshua-jingu-lee/ante/pull/3186),
+  [`a51617c`](https://github.com/joshua-jingu-lee/ante/commit/a51617c97f217ee8c18f1cf6a6ba3d9ac7a3a638))
+
+- **cli**: #3191 서버의 실행 여부를 실행 잠금으로 판정하는 규칙을 스펙에 적는다
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **cli**: #3191 스펙에 다중 runtime의 후속 결정을 되살리고 안내서의 기동과 종료의 칸에서 stop을 따로 적는다
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **cli**: #3224 ante init 한정 문단의 run/ 생성 문장을 runtime 경로가 기본값일 때로 한정한다
+  ([#3230](https://github.com/joshua-jingu-lee/ante/pull/3230),
+  [`06ce48b`](https://github.com/joshua-jingu-lee/ante/commit/06ce48be1367c4cd9f7d30863947f42afe32f3f6))
+
+- **cli**: #3224 CLI 스펙의 ante init 절에 아직 구현되지 않은 계약의 한정을 더한다 — data.path·logging.directory 기록과
+  data/run/logs 디렉토리 생성은 미구현이고 지금은 다섯 키와 설정 디렉토리·db/만 만든다
+  ([#3230](https://github.com/joshua-jingu-lee/ante/pull/3230),
+  [`06ce48b`](https://github.com/joshua-jingu-lee/ante/commit/06ce48be1367c4cd9f7d30863947f42afe32f3f6))
+
+- **cli**: #3224 CLI 스펙의 ante init 절에 아직 구현되지 않은 계약의 한정을 더한다 — 지금 기록하는 키와 만드는 디렉터리를 사실대로 적는다
+  ([#3230](https://github.com/joshua-jingu-lee/ante/pull/3230),
+  [`06ce48b`](https://github.com/joshua-jingu-lee/ante/commit/06ce48be1367c4cd9f7d30863947f42afe32f3f6))
+
+- **cli**: #3419 rule update의 --params-json 도움말에 병합의 안내를 더한다
+  ([#3436](https://github.com/joshua-jingu-lee/ante/pull/3436),
+  [`af13fec`](https://github.com/joshua-jingu-lee/ante/commit/af13fec2155b03661b57da2de9abab5d6d5c1aeb))
+
+- **cli**: #3422 기간 요약의 합산 문장에 --account가 없을 때의 한정을 붙이고 인증 면제 표의 낡은 줄 번호를 이름으로 바꾼다
+  ([#3431](https://github.com/joshua-jingu-lee/ante/pull/3431),
+  [`77d0e91`](https://github.com/joshua-jingu-lee/ante/commit/77d0e915900465bb9d33e0c300dbb447ca9f94cd))
+
+- **cli**: #3455 rule update에서 두 파라미터 옵션에 같은 key를 주면 --param이 이긴다고 적는다
+  ([#3468](https://github.com/joshua-jingu-lee/ante/pull/3468),
+  [`831e400`](https://github.com/joshua-jingu-lee/ante/commit/831e4001111eecdbbf241cf2fdc721cf7fb2032f))
+
+- **cli**: #3461 멤버 권한 문단의 나열 뒤에 「의 여섯」을 더해 master-only와 서비스의 확인이 여섯을 가리킴을 분명히 한다
+  ([#3464](https://github.com/joshua-jingu-lee/ante/pull/3464),
+  [`0529648`](https://github.com/joshua-jingu-lee/ante/commit/0529648b0b99324abd0df42a12a931a208001a0a))
+
+- **cli**: #3461 멤버 권한 문단의 나열을 서비스가 확인하는 여섯 명령으로 고치고 이모지 변경의 확인의 자리를 따로 적는다
+  ([#3464](https://github.com/joshua-jingu-lee/ante/pull/3464),
+  [`0529648`](https://github.com/joshua-jingu-lee/ante/commit/0529648b0b99324abd0df42a12a931a208001a0a))
+
+- **cli**: #3624 계좌 삭제의 도움말과 테스트의 독스트링이 확인 옵션의 정본을 가리킨다
+  ([#3635](https://github.com/joshua-jingu-lee/ante/pull/3635),
+  [`b25d62c`](https://github.com/joshua-jingu-lee/ante/commit/b25d62c6a550180a830d5e10fd774075d9783415))
+
+- **cli**: #3640 생성 문서 guide/cli.md를 다시 만든다 (approval review의 scope)
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **code**: #3608 계좌 삭제의 독스트링이 실제로 내는 이벤트를 적는다
+  ([#3609](https://github.com/joshua-jingu-lee/ante/pull/3609),
+  [`e64d2ba`](https://github.com/joshua-jingu-lee/ante/commit/e64d2bac7f800c548be40736eebb6e2b00f473ec))
+
+- **code**: #3608 메서드의 표에만 있던 계약을 그 메서드의 독스트링으로 옮긴다
+  ([#3609](https://github.com/joshua-jingu-lee/ante/pull/3609),
+  [`e64d2ba`](https://github.com/joshua-jingu-lee/ante/commit/e64d2bac7f800c548be40736eebb6e2b00f473ec))
+
+- **code**: #3612 감사 로그의 조회에 정렬과 필터의 계약을 적는다
+  ([#3615](https://github.com/joshua-jingu-lee/ante/pull/3615),
+  [`67cf73c`](https://github.com/joshua-jingu-lee/ante/commit/67cf73c16e2a936169f79d40bb29bd8a2df328d8))
+
+- **code**: #3612 거래·규칙·리포트·종목·봇의 메서드 독스트링에 스펙의 표에만 있던 계약을 옮긴다
+  ([#3615](https://github.com/joshua-jingu-lee/ante/pull/3615),
+  [`67cf73c`](https://github.com/joshua-jingu-lee/ante/commit/67cf73c16e2a936169f79d40bb29bd8a2df328d8))
+
+- **code**: #3612 리뷰를 받아 봇과 대사와 감사 로그의 독스트링을 코드의 사실에 맞춘다
+  ([#3615](https://github.com/joshua-jingu-lee/ante/pull/3615),
+  [`67cf73c`](https://github.com/joshua-jingu-lee/ante/commit/67cf73c16e2a936169f79d40bb29bd8a2df328d8))
+
+- **code**: #3612 메서드의 표에만 있던 계약을 독스트링으로 옮긴다 (거래, 규칙, 리포트, 종목, 감사, 봇)
+  ([#3615](https://github.com/joshua-jingu-lee/ante/pull/3615),
+  [`67cf73c`](https://github.com/joshua-jingu-lee/ante/commit/67cf73c16e2a936169f79d40bb29bd8a2df328d8))
+
+- **code**: #3612 메서드의 표에만 있던 계약을 독스트링으로 옮긴다 (백테스트, 데이터, 이벤트 버스, 알림 등)
+  ([#3616](https://github.com/joshua-jingu-lee/ante/pull/3616),
+  [`b2e565b`](https://github.com/joshua-jingu-lee/ante/commit/b2e565b34a237c22654a0d4d8efa2311da932843))
+
+- **code**: #3612 백테스트와 이벤트 버스와 CLI 출력과 텔레그램 수신기의 독스트링을 본문의 글자에 맞춘다
+  ([#3616](https://github.com/joshua-jingu-lee/ante/pull/3616),
+  [`b2e565b`](https://github.com/joshua-jingu-lee/ante/commit/b2e565b34a237c22654a0d4d8efa2311da932843))
+
+- **code**: #3612 증권사 어댑터와 게이트웨이와 CLI와 설정과 데이터와 이벤트 버스와 멤버와 알림과 전략 문맥의 독스트링에 표에만 있던 계약을 옮긴다
+  ([#3616](https://github.com/joshua-jingu-lee/ante/pull/3616),
+  [`b2e565b`](https://github.com/joshua-jingu-lee/ante/commit/b2e565b34a237c22654a0d4d8efa2311da932843))
+
+- **code**: #3612 코드 B의 독스트링에 스펙의 메서드 표에만 있던 계약을 옮긴다
+  ([#3616](https://github.com/joshua-jingu-lee/ante/pull/3616),
+  [`b2e565b`](https://github.com/joshua-jingu-lee/ante/commit/b2e565b34a237c22654a0d4d8efa2311da932843))
+
+- **code**: #3613 계좌 ID의 거부 조건과 데이터 디렉터리의 층을 코드대로 적는다
+  ([#3614](https://github.com/joshua-jingu-lee/ante/pull/3614),
+  [`427ad3c`](https://github.com/joshua-jingu-lee/ante/commit/427ad3cf70c2decf2aa3309e6e2f63e997b52233))
+
+- **code**: #3621 시계, 자금 요약, 성과 지표, 백테스트 결과의 표에만 있던 계약을 독스트링으로 옮긴다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **config**: #2997 config set이 계좌 규칙 key를 거부하고 rule update를 안내한다고 적는다
+  ([#3003](https://github.com/joshua-jingu-lee/ante/pull/3003),
+  [`78a6765`](https://github.com/joshua-jingu-lee/ante/commit/78a67657a04ad89e77e9b578da8dd743580124a2))
+
+- **config**: #3136 잔고 동기화 주기가 유한한 양수가 아니면 기동의 설정 검사가 멈춘다는 문장을 더한다
+  ([#3150](https://github.com/joshua-jingu-lee/ante/pull/3150),
+  [`8dd1833`](https://github.com/joshua-jingu-lee/ante/commit/8dd18334e2dadcbaed0a6a24817ae41d088c4826))
+
+- **config**: #3194 설정 유효성 검증 절에 자가 복구·대사 주기 다섯 키의 기동 검사 규칙을 적는다
+  ([#3203](https://github.com/joshua-jingu-lee/ante/pull/3203),
+  [`4171515`](https://github.com/joshua-jingu-lee/ante/commit/417151581a5912278e048498e81cb0e9b3294b3f))
+
+- **config**: #3211 설정 검증이 실행 잠금보다 먼저 오고 PID 경로도 타입 검사 대상임을 적는다
+  ([#3217](https://github.com/joshua-jingu-lee/ante/pull/3217),
+  [`9ea290f`](https://github.com/joshua-jingu-lee/ante/commit/9ea290f24a4549be68bcae41808a75d9abbb628b))
+
+- **config**: #3216 설정 검증 메서드의 독스트링이 PID 경로의 빈 값 검사를 적는다
+  ([#3231](https://github.com/joshua-jingu-lee/ante/pull/3231),
+  [`6c1ce41`](https://github.com/joshua-jingu-lee/ante/commit/6c1ce415217770dbe20381c4a6bea87934e6a2dc))
+
+- **config**: #3216 설정 검증이 runtime.pid_path의 빈 문자열을 값 오류로 보고한다고 적는다 — 다른 경로 키의 빈 문자열은 그대로 검사하지 않는다
+  ([#3231](https://github.com/joshua-jingu-lee/ante/pull/3231),
+  [`6c1ce41`](https://github.com/joshua-jingu-lee/ante/commit/6c1ce415217770dbe20381c4a6bea87934e6a2dc))
+
+- **contracts**: #2664 에러 코드 표를 레지스트리에서 생성하고 스펙의 손 표를 걷는다
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- **contracts**: #2976 CLI 계약의 kind 어휘를 envelope·stream 둘로 적는다
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **contracts**: #2976 offline-factory §2.2가 없는 read-only 표의 정본을 가리키지 않게 한다
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **contracts**: #2976 offline-factory §2.2에 registry에는 read-only 축이 없다고 적는다
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **core**: #2641 IPC 서버의 코드 결정을 getattr로 적은 독스트링 20곳을 고친다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **core**: #2768 「시계」 절에 ManualClock·manual_clock과 feed의 이전을 적는다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 「시계」 절에 ManualClock·manual_clock과 feed의 이전을 적는다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 「시계」 절에 ManualClock·manual_clock과 feed의 이전을 적는다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **core**: #2768 「시계」 표의 SystemClock을 src/의 유일한 구현으로 고치고 테스트 대역을 가리킨다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 「시계」 표의 SystemClock을 src/의 유일한 구현으로 고치고 테스트 대역을 가리킨다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 「시계」 표의 SystemClock을 src/의 유일한 구현으로 고치고 테스트 대역을 가리킨다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **core**: #2768 스펙 core.md에 「시계」 절을 더하고 project-structure.md를 다시 만든다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 스펙 core.md에 「시계」 절을 더하고 project-structure.md를 다시 만든다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 스펙 core.md에 「시계」 절을 더하고 project-structure.md를 다시 만든다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **core**: #2768 스펙 core.md에 「시계」 절을 더하고 project-structure.md를 다시 만든다
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- **core**: #2768 시계 절에 교체 함수의 사용 범위와 PR 3 뒤의 사실을 적는다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 시계 절에 교체 함수의 사용 범위와 PR 3 뒤의 사실을 적는다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 시계 절의 옮긴 모듈 문장을 PR 4 뒤의 사실로
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 시계 절의 옮긴 모듈 문장을 PR 4 뒤의 사실로
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 시계 절의 옮긴 모듈 문장을 PR 5 뒤의 사실로(남은 것은 cli·ipc·main.py)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #3357 거래소 어휘 SSOT 표의 instrument sync 코드 경로를 fetch_public_instruments로 맞춘다
+  ([#3359](https://github.com/joshua-jingu-lee/ante/pull/3359),
+  [`23aa460`](https://github.com/joshua-jingu-lee/ante/commit/23aa460465c41c8c1da6b71167dd139e1371a0dc))
+
+- **data-feed**: #2635 blocked_hours 구간은 시작 ≤ 끝이어야 한다
+  ([#2968](https://github.com/joshua-jingu-lee/ante/pull/2968),
+  [`6c61d27`](https://github.com/joshua-jingu-lee/ante/commit/6c61d2795fbce7620d1b321389045f41dfcebc77))
+
+- **data-feed**: #2635 blocked_hours 구간은 시작 ≤ 끝이어야 한다
+  ([#2934](https://github.com/joshua-jingu-lee/ante/pull/2934),
+  [`cfb43bf`](https://github.com/joshua-jingu-lee/ante/commit/cfb43bfb93e7a1f891ea27826d31bc8c575a71f8))
+
+- **db**: #3245 backup_db 독스트링의 보존 규칙을 새 정리 규칙에 맞춘다 — 방금 만든 백업보다 수정 시각이 이른 백업만 최신 MAX_BACKUPS-1개를
+  남긴다 ([#3250](https://github.com/joshua-jingu-lee/ante/pull/3250),
+  [`68fb3d3`](https://github.com/joshua-jingu-lee/ante/commit/68fb3d3b4a6a34a64c5f35fd0a3e9d3dbd4da4a0))
+
+- **decisions**: #2547 D-021의 독스트링 장치 서술을 소유자별 상한과 ast-identical의 줄 수 조건에 맞춘다(F3)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **decisions**: #2752 D-021에서 ante-oracle 조율 문장을 지운다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- **decisions**: #3542 D-021 운영 원칙에 스펙 낱말 수 동결을 더한다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **decisions**: #3551 D-022 봇 수명주기의 단일 소유를 결정 기록으로 적는다
+  ([#3558](https://github.com/joshua-jingu-lee/ante/pull/3558),
+  [`77b0ada`](https://github.com/joshua-jingu-lee/ante/commit/77b0ada2c99726de329f5f3154218272d17af40d))
+
+- **decisions**: #3572 D-022에 구현 뒤의 사실 셋을 덧붙인다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **decisions**: D-020 도구 중립 개발·기여 원칙 확정
+  ([#2477](https://github.com/joshua-jingu-lee/ante/pull/2477),
+  [`48a6c15`](https://github.com/joshua-jingu-lee/ante/commit/48a6c1571e3065b5e4a55e90f54c72866dba1733))
+
+- **decisions**: D-020 도구 중립 기여 거버넌스 초안
+  ([#2477](https://github.com/joshua-jingu-lee/ante/pull/2477),
+  [`48a6c15`](https://github.com/joshua-jingu-lee/ante/commit/48a6c1571e3065b5e4a55e90f54c72866dba1733))
+
+- **decisions**: D-020 운영 원칙 확정 ([#2477](https://github.com/joshua-jingu-lee/ante/pull/2477),
+  [`48a6c15`](https://github.com/joshua-jingu-lee/ante/commit/48a6c1571e3065b5e4a55e90f54c72866dba1733))
+
+- **eventbus**: #3622 이벤트의 독스트링에서 발행자의 머리를 걷고 필드의 사실을 단다
+  ([#3627](https://github.com/joshua-jingu-lee/ante/pull/3627),
+  [`f1ebe5a`](https://github.com/joshua-jingu-lee/ante/commit/f1ebe5a165f187cd43e85b8d8690fd7709d479cc))
+
+- **feed**: #2637 일별 재무 행에 순이익만 그대로 기록된다는 것을 지표 계산 규칙에 적는다
+  ([#2992](https://github.com/joshua-jingu-lee/ante/pull/2992),
+  [`7a4ab0f`](https://github.com/joshua-jingu-lee/ante/commit/7a4ab0f3e7e34650cff5eb1bf3392115a99e2771))
+
+- **feed**: #3018 DART 접수일의 출처를 fnlttMultiAcnt 응답의 rcept_no로 고쳐 적는다
+  ([#3020](https://github.com/joshua-jingu-lee/ante/pull/3020),
+  [`78aa061`](https://github.com/joshua-jingu-lee/ante/commit/78aa0618f37356a474d48a9f4d6b2efa80adfe86))
+
+- **feed**: #3076 feed config set이 .env를 0600 임시 파일에 쓰고 원자 교체한다고 스펙에 적는다
+  ([#3078](https://github.com/joshua-jingu-lee/ante/pull/3078),
+  [`5802a2c`](https://github.com/joshua-jingu-lee/ante/commit/5802a2cf3d0c5ddbad19bc8b4082f2edc4984370))
+
+- **feed**: #3381 DART backfill은 공시 기한에 여유 7일을 더한 날이 지난 분기만 진행 기록에 적는다
+  ([#3411](https://github.com/joshua-jingu-lee/ante/pull/3411),
+  [`286f09f`](https://github.com/joshua-jingu-lee/ante/commit/286f09fca5aad45077a78d046ab9b6ee95347ba3))
+
+- **feed**: #3381 매일 수집만 돌리는 설치의 사업보고서 기한 직전과 당일 누락을 알려진 한계로 적는다
+  ([#3411](https://github.com/joshua-jingu-lee/ante/pull/3411),
+  [`286f09f`](https://github.com/joshua-jingu-lee/ante/commit/286f09fca5aad45077a78d046ab9b6ee95347ba3))
+
+- **feed**: #3710 장애 대응 스펙의 재시도 분류가 분류된 본문의 우선을 따르게 하고 지운 이름을 지금의 이름으로 바꾼다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: #3710 주식시세 API의 V3 경로와 오류 응답의 두 본문 형식을 스펙에 적는다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **gateway,backtest**: #3584 스탑 주문과 백테스트의 결과와 설정의 필드에 속성 독스트링을 두고 필드의 표를 생성한다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **guide**: #2584 treasury snapshot의 날짜 생략 시 동작을 가장 최근 스냅샷으로 고친다
+  ([#2866](https://github.com/joshua-jingu-lee/ante/pull/2866),
+  [`fa9e2e2`](https://github.com/joshua-jingu-lee/ante/commit/fa9e2e21c4ae26c710b26c84261068734201e0b7))
+
+- **guide**: #2628 Docker 설치가 데이터·로그 볼륨을 계속 쓰려면 system.toml에 두 줄을 적는다고 안내한다
+  ([#3394](https://github.com/joshua-jingu-lee/ante/pull/3394),
+  [`55a56e4`](https://github.com/joshua-jingu-lee/ante/commit/55a56e409462afc11f70ebe4a5b22bbbe19ef49a))
+
+- **guide**: #2684 CLI 레퍼런스와 오류 코드 표를 다시 생성한다
+  ([#2995](https://github.com/joshua-jingu-lee/ante/pull/2995),
+  [`91edfce`](https://github.com/joshua-jingu-lee/ante/commit/91edfce30e344f0cad295b86d06f205fe706bd94))
+
+- **guide**: #2773 CLI JSON 출력 마이그레이션 안내를 쓴다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2773 CLI JSON 출력 마이그레이션 안내의 자리를 만든다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2773 CLI JSON 출력의 마이그레이션 안내를 더한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2773 text 실패의 에러 줄을 「첫 줄」이 아니라 「그 줄의 앞이나 뒤」로 적는다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2773 ⑦-가 리뷰의 사실(signal connect의 실패 봉투, system start의 Ctrl+C 종료 0, message 키의 자리)을 안내에
+  맞춘다 ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2773 브랜치 리뷰 반영 — 안내의 거짓 전칭을 좁히고 config set 예시를 실제 키로 바꾼다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **guide**: #2795 이전 안내서에 여섯 명령의 빈 결과가 행과 같은 키를 낸다고 적는다
+  ([#3392](https://github.com/joshua-jingu-lee/ante/pull/3392),
+  [`bca7359`](https://github.com/joshua-jingu-lee/ante/commit/bca7359677b972d2e84918e2e79709189d43c091))
+
+- **guide**: #3046 기록되지 못한 정지가 CLI 조회에 활성으로 보일 때 정지를 다시 보낸다고 적는다
+  ([#3052](https://github.com/joshua-jingu-lee/ante/pull/3052),
+  [`7357e65`](https://github.com/joshua-jingu-lee/ante/commit/7357e65dd09a059199946f69f9afd26a643c229a))
+
+- **guide**: #3065 마이그레이션 안내의 strategy info 예외를 성공 출력으로 고치고 종료 코드 줄이 그 예외를 가리키게 한다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **guide**: #3191 바뀐 서버 실행 판정과 잠금 파일의 복구, 옛 서버를 다루는 차례를 적는다
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **guide**: #3272 전략 가이드의 봇 생성 옵션 표와 흐름 그림에 --id·--name을 더한다
+  ([#3275](https://github.com/joshua-jingu-lee/ante/pull/3275),
+  [`94022d1`](https://github.com/joshua-jingu-lee/ante/commit/94022d10af6ae21c2a022c5ec53dca5e6c7f8274))
+
+- **guide**: #3421 시작 가이드의 ante init 산출물 개수를 나열에 맞춰 8가지로 고친다
+  ([#3427](https://github.com/joshua-jingu-lee/ante/pull/3427),
+  [`95c7f80`](https://github.com/joshua-jingu-lee/ante/commit/95c7f8080c49bdb2cb34dd5cae658b3dc6dbad30))
+
+- **guide**: #3453 ante init 출력 예시 셋을 실제 출력의 두 블록 꼴로 고친다
+  ([#3466](https://github.com/joshua-jingu-lee/ante/pull/3466),
+  [`4e99572`](https://github.com/joshua-jingu-lee/ante/commit/4e99572c2b53aa649c389470c368172e1695054d))
+
+- **guide**: #3590 거래 시간 규칙의 설정에 저장된 형식 밖의 값을 업그레이드 전에 볼 것으로 적는다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **guide**: #3744 열린 주문이 남은 봇의 삭제가 멈추는 것과 끝나는 길을 안내한다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **guide**: #3758 v0.12.0에서 올리기 전에 볼 것과 올리는 차례를 싣는다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 v0.12.0에서 올리는 운영자의 안내 — 올리기 전에 볼 것과 올린 뒤 달라지는 출력
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 v0.12.0에서 올린 뒤 달라지는 것을 싣고 요약과 가리키는 자리를 고친다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 v0.12.0이 틀린 규칙 값을 다루던 방식의 문장 셋을 정확하게 고친다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 등록된 전략 파일은 옮기지 않게 하고 올리기 전의 표의 빠진 전제를 채운다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 마이그레이션 안내의 「전」을 v0.12.0 기준으로 맞춘다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 올린 뒤의 표에서 짝이 되는 행을 합쳐 늘어난 줄을 줄인다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 옮긴 거래 시간 규칙의 절에서 빠진 「알림이 나간다」를 규칙의 행에 되살린다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3758 저장된 규칙을 고칠 때 한도가 조용히 느슨해지는 경우를 모두 적는다
+  ([#3760](https://github.com/joshua-jingu-lee/ante/pull/3760),
+  [`cd44636`](https://github.com/joshua-jingu-lee/ante/commit/cd446360e3f67384c56ae55a454aae93879c2a07))
+
+- **guide**: #3765 다른 유형의 한도 0이 v0.12.0과 달라지는 자리를 적는다
+  ([#3768](https://github.com/joshua-jingu-lee/ante/pull/3768),
+  [`b1077d1`](https://github.com/joshua-jingu-lee/ante/commit/b1077d189ad7f0699564237c5d015bf770044528))
+
+- **guide**: #3765 일일 손실의 한도가 어제의 스냅샷이 없을 때도 판정하게 된 것을 적는다
+  ([#3768](https://github.com/joshua-jingu-lee/ante/pull/3768),
+  [`b1077d1`](https://github.com/joshua-jingu-lee/ante/commit/b1077d189ad7f0699564237c5d015bf770044528))
+
+- **guide**: #3765 포지션 크기의 한도 0이 저장된 계좌의 확인과 푸는 길
+  ([#3768](https://github.com/joshua-jingu-lee/ante/pull/3768),
+  [`b1077d1`](https://github.com/joshua-jingu-lee/ante/commit/b1077d189ad7f0699564237c5d015bf770044528))
+
+- **guide**: #3766 지웠던 ID로 다시 만든 봇과 둘째 항목의 한도 0을 푸는 길을 안내서에 싣는다
+  ([#3769](https://github.com/joshua-jingu-lee/ante/pull/3769),
+  [`6998677`](https://github.com/joshua-jingu-lee/ante/commit/69986779ad530ee4124861d7e7eb45454336c1ed))
+
+- **instrument**: #3357 instrument sync가 인증 없이 공개 종목 마스터 파일만 받는다고 스펙에 적는다
+  ([#3359](https://github.com/joshua-jingu-lee/ante/pull/3359),
+  [`23aa460`](https://github.com/joshua-jingu-lee/ante/commit/23aa460465c41c8c1da6b71167dd139e1371a0dc))
+
+- **instrument**: #3358 instrument sync는 한 시장이라도 받지 못하면 실패로 끝나고 상폐 표시와 등록·갱신을 하지 않는다
+  ([#3360](https://github.com/joshua-jingu-lee/ante/pull/3360),
+  [`71cb62d`](https://github.com/joshua-jingu-lee/ante/commit/71cb62d25456ac22250bb7549f799e0f132f77c3))
+
+- **ipc**: #2632 broker.reconcile 응답의 fix_applied를 「보정 경로를 탔다」로 정한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2671 키 이름 이스케이프와 검증 거부의 경고 수준을 스펙에 적는다
+  ([#2681](https://github.com/joshua-jingu-lee/ante/pull/2681),
+  [`cab4953`](https://github.com/joshua-jingu-lee/ante/commit/cab49538d842a89f3325c0f2d4623453e02b841c))
+
+- **ipc**: #2683 Handler taxonomy 문장에서 정본을 등록으로 바로 적는다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 Handler taxonomy 표를 생성 문서로 넘기고 근거 열의 서술을 옮긴다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 IPC 명령 표를 코드에서 생성하고 Handler taxonomy의 손 표를 걷는다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 signal.connect 핸드셰이크의 요청 모델 검증과 bot create의 계좌 ID 정렬 자리를 적는다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **ipc**: #2683 낡은 서술과 옛 정책 이름의 테스트를 정리한다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **ipc**: #2703 member.update_scopes의 scopes를 필수 인자로 명시한다
+  ([#2862](https://github.com/joshua-jingu-lee/ante/pull/2862),
+  [`a6ee8ef`](https://github.com/joshua-jingu-lee/ante/commit/a6ee8ef7f81c2245649a690561512a4b7690a556))
+
+- **ipc**: #2736 broker.order_history의 뒤집힌 날짜 범위를 핸들러가 INVALID_DATE_RANGE로 거부한다고 정한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2736 broker.order_history의 뒤집힌 날짜 범위를 핸들러가 INVALID_DATE_RANGE로 거부한다고 정한다
+  ([#2929](https://github.com/joshua-jingu-lee/ante/pull/2929),
+  [`047a8de`](https://github.com/joshua-jingu-lee/ante/commit/047a8de7553a3ae25d0526d1b50ca534d0bcb550))
+
+- **ipc**: #3166 PID 신호 확인의 권한 오류를 「살아 있음」으로 보는 규칙을 적는다
+  ([#3172](https://github.com/joshua-jingu-lee/ante/pull/3172),
+  [`69087b7`](https://github.com/joshua-jingu-lee/ante/commit/69087b76fc56392f628e800f62d1f134f31d5f86))
+
+- **ipc**: #3440 bot.create 행에 없는 전략의 오류 코드 STRATEGY_NOT_FOUND를 적는다
+  ([#3446](https://github.com/joshua-jingu-lee/ante/pull/3446),
+  [`9f012f7`](https://github.com/joshua-jingu-lee/ante/commit/9f012f7e57836756874065d389f2546f924e8dee))
+
+- **ipc**: #3493 IPC 명령 생성 문서의 bot.create 행을 재생성한다
+  ([#3501](https://github.com/joshua-jingu-lee/ante/pull/3501),
+  [`8f3e417`](https://github.com/joshua-jingu-lee/ante/commit/8f3e417bd553daf9dfd343e1198bc991de1e2260))
+
+- **ipc**: #3502 IPC 명령 생성 문서의 BotUpdateFields 행을 재생성한다
+  ([#3511](https://github.com/joshua-jingu-lee/ante/pull/3511),
+  [`c4e4d1a`](https://github.com/joshua-jingu-lee/ante/commit/c4e4d1a6c94e051061141081c3cc707d80be1119))
+
+- **ipc**: #3623 지운 표를 가리키던 생성기의 머리말과 테스트의 문구를 고친다
+  ([#3632](https://github.com/joshua-jingu-lee/ante/pull/3632),
+  [`6631e39`](https://github.com/joshua-jingu-lee/ante/commit/6631e391ba2166097c5df4f72bf6674d3fd9c631))
+
+- **issue**: #2509 §6에 옛 정규식을 그대로 적고 헤딩 제목 규칙을 성문화
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **logging**: #2888 로그 운영 스위치의 출처를 프로세스 환경 변수로 좁혀 적는다
+  ([#2990](https://github.com/joshua-jingu-lee/ante/pull/2990),
+  [`a580f1f`](https://github.com/joshua-jingu-lee/ante/commit/a580f1fe4e104aed4ca63544396af674b98db526))
+
+- **logging**: #2888 로그의 운영 스위치는 프로세스 환경 변수에서만 읽는다고 적는다
+  ([#2990](https://github.com/joshua-jingu-lee/ante/pull/2990),
+  [`a580f1f`](https://github.com/joshua-jingu-lee/ante/commit/a580f1fe4e104aed4ca63544396af674b98db526))
+
+- **member**: #2885 비밀번호 변경을 master 전용이 아니라 본인 확인 연산으로 적는다 — 진입점이 없음을 밝힌다
+  ([#3398](https://github.com/joshua-jingu-lee/ante/pull/3398),
+  [`f2a910c`](https://github.com/joshua-jingu-lee/ante/commit/f2a910cbc9921c8c816f956d68a47c0df70e0769))
+
+- **member**: #3424 멤버 권한 모델의 나열 셋을 서비스 스펙과 코드에 맞춘다
+  ([#3429](https://github.com/joshua-jingu-lee/ante/pull/3429),
+  [`b2781fe`](https://github.com/joshua-jingu-lee/ante/commit/b2781fe5a46268597559b9e1acdefea570ed87ab))
+
+- **member**: #3478 멤버의 상태 조작이 둘 겹쳐도 차례로 부른 결과와 같다는 것을 스펙에 적는다
+  ([#3483](https://github.com/joshua-jingu-lee/ante/pull/3483),
+  [`5285487`](https://github.com/joshua-jingu-lee/ante/commit/5285487fadda6b659a422a6fa20a09b0af2cbbd6))
+
+- **member**: #3495 이모지의 중복 검사와 자동 배정이 읽은 뒤 따로 쓴다는 알려진 한계를 적는다
+  ([#3504](https://github.com/joshua-jingu-lee/ante/pull/3504),
+  [`98adfad`](https://github.com/joshua-jingu-lee/ante/commit/98adfad7a28a45fa9b266b4f850ea8d16ae825a4))
+
+- **member**: #3519 멤버 스펙의 불변식 1이 master 역할의 검증 위치를 코드로 적고 테이블에 제약이 없음을 적는다
+  ([#3521](https://github.com/joshua-jingu-lee/ante/pull/3521),
+  [`35a68c2`](https://github.com/joshua-jingu-lee/ante/commit/35a68c20144564ae233344c9e529402b736c5805))
+
+- **member**: #3623 update_scopes의 독스트링에 빈 목록이 모든 scope를 지운다는 것을 적는다
+  ([#3628](https://github.com/joshua-jingu-lee/ante/pull/3628),
+  [`bd5d04c`](https://github.com/joshua-jingu-lee/ante/commit/bd5d04cae81ecc90efb92a5ee15e98031c43d2e8))
+
+- **notification**: #3110 시간 제한을 넘은 알림은 전달 여부를 알 수 없고 실패로 본다고 바로잡는다
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3110 텔레그램 요청의 전체 5초 시간 제한을 스펙에 적는다
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3125 전송에 성공한 알림만 중복 억제의 기준이 된다 — 실패한 전송은 같은 알림의 다음 발행을 억제하지 않는다
+  ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3125 종료 중 그 자리 전송의 대기가 실패하는 동안에 한정됨을 적는다
+  ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3146 기동이 예외로 끝나면 쌓인 알림의 전송을 유예 안에 시도한다
+  ([#3153](https://github.com/joshua-jingu-lee/ante/pull/3153),
+  [`b0c1645`](https://github.com/joshua-jingu-lee/ante/commit/b0c1645d9cc24fe7f308f3a305c77651e70678bd))
+
+- **notification**: #3168 큐 절의 꺼내기 판정을 「전송 전과 다른 대기 시각」으로, 종료 문장을 「대기가 유예보다 길게 남으면」으로 한정한다
+  ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3168 텔레그램 429 대기·서식 오류 평문 재전송·실패 로그 규칙을 스펙에 적는다
+  ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3185 실패 응답의 본문을 읽다 오류가 나면 연결 실패와 같은 경고로 남는다는 경계와 getUpdates ok 판정의 객체 본문 한정을
+  스펙에 적는다 ([#3188](https://github.com/joshua-jingu-lee/ante/pull/3188),
+  [`ddd0c26`](https://github.com/joshua-jingu-lee/ante/commit/ddd0c26eb6de2bd621f7960a8f60a46710544964))
+
+- **notification**: #3185 텔레그램 수신기의 폴링·회신과 버튼 응답이 실패 응답의 상태·설명·retry_after를 경고로 남긴다는 스펙
+  ([#3188](https://github.com/joshua-jingu-lee/ante/pull/3188),
+  [`ddd0c26`](https://github.com/joshua-jingu-lee/ante/commit/ddd0c26eb6de2bd621f7960a8f60a46710544964))
+
+- **notification**: #3243 그룹 채팅 ID로 수신기가 꺼져 있던 동안 남은 메시지·버튼 입력은 개인 대화 ID로 바꿔 재기동할 때 기동 때의 비움으로 버려진다고
+  지원 범위에 적는다 ([#3266](https://github.com/joshua-jingu-lee/ante/pull/3266),
+  [`f111b25`](https://github.com/joshua-jingu-lee/ante/commit/f111b25f12a0ce9be5e06df7d6f32133b9bbeb21))
+
+- **notification**: #3243 텔레그램 명령 수신은 개인 대화의 채팅 ID일 때만 동작한다고 스펙과 설치 안내에 적는다 — 그룹 ID이면 알림만 가고 명령 수신은
+  기동 때 경고와 함께 꺼진다 ([#3266](https://github.com/joshua-jingu-lee/ante/pull/3266),
+  [`f111b25`](https://github.com/joshua-jingu-lee/ante/commit/f111b25f12a0ce9be5e06df7d6f32133b9bbeb21))
+
+- **notification**: #3244 2단계 확인에 확인 대기가 사용자마다 하나이고 할 일이 없는 위험 명령은 앞선 대기를 건드리지 않는다고 적는다
+  ([#3256](https://github.com/joshua-jingu-lee/ante/pull/3256),
+  [`dc46d2d`](https://github.com/joshua-jingu-lee/ante/commit/dc46d2d4748f483fd5d274fa75c183e9a2ec08a8))
+
+- **notification**: #3247 텔레그램 수신기가 기동 때 쌓인 업데이트를 실행하지 않고 버리고 건수를 알린다 — 확인 제한은 처리 시각으로 잰다
+  ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **notification**: #3503 주문 접수 여부 미상 알림의 트리거 행을 접수 여부를 알 수 없는 실패 전체로 고친다
+  ([#3505](https://github.com/joshua-jingu-lee/ante/pull/3505),
+  [`4969f2b`](https://github.com/joshua-jingu-lee/ante/commit/4969f2b1df9f10ca238726d403f363a4289ae6c1))
+
+- **process**: #2457 /code-review 능력 서술 정정 — 인자 문법 관측 분리
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 /code-review 능력 서술 정합 — target/base 축 분리
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 E4 리뷰 통과 조건을 Gate A 규칙 참조로 정정
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A attempt 10 — 스코프 요건 제거, 순수 능력 서술만 남김
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A attempt 11 — 자기모순 근거 제거 + 형제 finding 제외를 판정 가능한 조건으로
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A attempt 8 3건 — effort 서술 복원 + 미정의 필드 제거 + E3 조건부화
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A attempt 9 3건 — 통과 요건 복원 + 형제 finding 조건부 제외 + 잠정 기본값
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 규범 내부 정합 — 근거 긍정화 + base 산출·재호출 형태 명시
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 범위 이탈 되돌림 — 능력 서술 정합화만 남김
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 인자 금지를 효과 기준으로 재정의 + 인용 리터럴 정정
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 호출 규범과 인자 문법 관측을 2층으로 분리
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 호출 규범만 서술 — CLI 인자 의미 서술 표면 제거
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2457 Gate A 호출 형태를 range 단일 형태로 수렴 + effort 하한·런북 축소
+  ([#2471](https://github.com/joshua-jingu-lee/ante/pull/2471),
+  [`c20d278`](https://github.com/joshua-jingu-lee/ante/commit/c20d2789252792b3f692a03a53022c7e13bebea6))
+
+- **process**: #2459 fetch 도달성 유계 선언을 기존 유계 근사 문형에 정합
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 Gate A 7R — 계수 매처 선택 규칙화 + 하니스 상호작용 3건 명시
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 Gate A 8R — 정본 형태 `-e` 전달 + 계수 시맨틱 3종 + 집행 블록 자리
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 T4 분리(#2472) — 락 설계 규칙만 남기고 3파일 원복
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 범위 축소 — 실행 시점 전제·보조 3종·반출 의무 제거, 축소분은 #2473
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 스탬프 판정 스니펫 제거 + 정본 형태에 생산자 liveness 추가
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 실행 시점 전제 집행 규칙 이관 + fetch 생산자 규칙 오적용 철회
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 완료 코멘트 h4 헤딩 부여 + 매처 귀속·개행 붕괴 귀속 정정
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 정본 형태 템플릿이 계수 매처 선택을 강제하도록 교정
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 정본 형태를 ERE 기본으로 + 생산자 rc 중화, 섹션 불변 스니펫 제거
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 회귀 락 규칙 셸 시맨틱 결함 5건 정정 — set -e 부정형·pipefail SIGPIPE
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 회귀 락 규칙 자기위반 7건 정정 — 스탬프 예외·ERE·배타 범위·bash 고정
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 회귀 락 설계 규칙 성문화 — 작성·집행·검증 3계층
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 회귀 락 설계 규칙 성문화 — 정본 판정 형태 + 3계층 (보조 처방은 #2473)
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2459 회귀 락 판정 idiom을 정본 형태 하나로 수렴 + 스탬프 예외 기계화
+  ([#2474](https://github.com/joshua-jingu-lee/ante/pull/2474),
+  [`5512e3c`](https://github.com/joshua-jingu-lee/ante/commit/5512e3cfc7c5ab2083c322b64116ff121ec62a7d))
+
+- **process**: #2464 create temp report directory
+  ([#2483](https://github.com/joshua-jingu-lee/ante/pull/2483),
+  [`152d3f5`](https://github.com/joshua-jingu-lee/ante/commit/152d3f566ac62e339a01cb9d65deb1ecd712d950))
+
+- **process**: #2464 remove stale temp process map
+  ([#2483](https://github.com/joshua-jingu-lee/ante/pull/2483),
+  [`152d3f5`](https://github.com/joshua-jingu-lee/ante/commit/152d3f566ac62e339a01cb9d65deb1ecd712d950))
+
+- **process**: #2464 untrack stale process map
+  ([#2483](https://github.com/joshua-jingu-lee/ante/pull/2483),
+  [`152d3f5`](https://github.com/joshua-jingu-lee/ante/commit/152d3f566ac62e339a01cb9d65deb1ecd712d950))
+
+- **process**: #2467 Gate A 호출 규범을 범위 밖 재호출 표면 3곳에 반영
+  ([#2512](https://github.com/joshua-jingu-lee/ante/pull/2512),
+  [`28838de`](https://github.com/joshua-jingu-lee/ante/commit/28838de157b3b91bfd4854fe6ff03891186c8010))
+
+- **process**: #2472 §7 regenerate 목록 비대칭 해소 — CLI reference 한 줄 추가
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **process**: #2472 잔여 조건절 정합 — 「전용 check 명령이 있는 산출물」 제거
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **process**: #2473 A축 — 락 base ref 갱신 전제를 ref-agnostic 한 문장으로 성문화
+  ([#2498](https://github.com/joshua-jingu-lee/ante/pull/2498),
+  [`56caf31`](https://github.com/joshua-jingu-lee/ante/commit/56caf314f1d62d7fc014dc1ec330925f787777cc))
+
+- **process**: #2475 정본 형태 문단의 하위 항목 수식 정정 — 넷 → 다섯
+  ([#2513](https://github.com/joshua-jingu-lee/ante/pull/2513),
+  [`409730f`](https://github.com/joshua-jingu-lee/ante/commit/409730f55c023791bbf34d9c284c6fcdbd1ff486))
+
+- **process**: #2480 align required check contract
+  ([#2481](https://github.com/joshua-jingu-lee/ante/pull/2481),
+  [`7810d0f`](https://github.com/joshua-jingu-lee/ante/commit/7810d0f1bac53ecb58694da02d974df42c7919e9))
+
+- **process**: #2488 §4를 저장소 라벨 등록부로 완비
+  ([#2519](https://github.com/joshua-jingu-lee/ante/pull/2519),
+  [`3edd337`](https://github.com/joshua-jingu-lee/ante/commit/3edd337014534cd9ecb8a0e631c705192800513c))
+
+- **process**: #2490 이슈 검증 선행 서술에 라벨 판정 한정 부착
+  ([#2517](https://github.com/joshua-jingu-lee/ante/pull/2517),
+  [`85ec8db`](https://github.com/joshua-jingu-lee/ante/commit/85ec8dbef0419a2588d487ac656a0db623d4baeb))
+
+- **process**: #2536 이미 강제되는 규칙·중복 조항·회귀 락 설계 규칙 삭제
+  ([#2551](https://github.com/joshua-jingu-lee/ante/pull/2551),
+  [`ed6052f`](https://github.com/joshua-jingu-lee/ante/commit/ed6052f753d57dd32a8be2171c1d902a07fd8755))
+
+- **process**: #2539 이슈 없이 커밋 가능한 예외에서 「주석 추가」를 뺀다
+  ([#2555](https://github.com/joshua-jingu-lee/ante/pull/2555),
+  [`52ca93f`](https://github.com/joshua-jingu-lee/ante/commit/52ca93f98dbb77b20d17ed06f706626c5adfc350))
+
+- **process**: #2546 검사가 대신하게 된 규칙을 지침 문서에서 지운다
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **references**: #2605 외부 API 디렉터리의 대시보드 디자인 README를 지운다
+  ([#2607](https://github.com/joshua-jingu-lee/ante/pull/2607),
+  [`78ff75d`](https://github.com/joshua-jingu-lee/ante/commit/78ff75d41fb50f08403eec0575fd435756faa876))
+
+- **release**: #2450 06 런북 §2·§8 OIDC 실증 정합 + 액션 버전 라벨 표면 제거
+  ([#2454](https://github.com/joshua-jingu-lee/ante/pull/2454),
+  [`a36f6ab`](https://github.com/joshua-jingu-lee/ante/commit/a36f6ab20bc83de3ecb1ea1d28a3519dce748b13))
+
+- **release**: #2450 §8 trusted publisher 등록 검증 경로 정정 (provenance 조회) + 게이트 종류 정밀화
+  ([#2454](https://github.com/joshua-jingu-lee/ante/pull/2454),
+  [`a36f6ab`](https://github.com/joshua-jingu-lee/ante/commit/a36f6ab20bc83de3ecb1ea1d28a3519dce748b13))
+
+- **release**: #2450 §8 등록 이탈 실패 모드 정정 — environment 개명은 무성 제약 상실
+  ([#2454](https://github.com/joshua-jingu-lee/ante/pull/2454),
+  [`a36f6ab`](https://github.com/joshua-jingu-lee/ante/commit/a36f6ab20bc83de3ecb1ea1d28a3519dce748b13))
+
+- **release**: #2450 런북 06 §2·§8 OIDC 실증 정합 + 액션 버전 라벨 표면 제거
+  ([#2454](https://github.com/joshua-jingu-lee/ante/pull/2454),
+  [`a36f6ab`](https://github.com/joshua-jingu-lee/ante/commit/a36f6ab20bc83de3ecb1ea1d28a3519dce748b13))
+
+- **report**: #3587 전략 리포트의 실행 ID의 독스트링에서 비어 있지 않은 --run만 payload를 이긴다고 적는다
+  ([#3594](https://github.com/joshua-jingu-lee/ante/pull/3594),
+  [`04e1f91`](https://github.com/joshua-jingu-lee/ante/commit/04e1f910b06896552bff29758bb03f4f8f0fcfe9))
+
+- **rule**: #2622 당일 실현 손익은 매도 행에 기록된 pnl의 합이고, 실전 체결은 수수료를 기록하지 않는다고 적는다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 당일 실현 손익의 수수료 반영을 적고, 하루를 자르는 기준이 다른 일일 보고와의 동일 문장을 뺀다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 일일 손실 한도의 당일 손익을 KST 하루의 실현 손익으로, 분모를 KST 오늘 이전의 최근 스냅샷으로 적는다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2806 규칙 카탈로그에 조치의 범위를 적는다 — 내장 룰은 거부와 알림까지이고 봇·계좌를 자동으로 정지하지 않는다
+  ([#3402](https://github.com/joshua-jingu-lee/ante/pull/3402),
+  [`c1762a2`](https://github.com/joshua-jingu-lee/ante/commit/c1762a25df1d6e445495568e4872e2d4d796503e))
+
+- **rule**: #2855 rule update의 params를 병합으로 적는다 — 깨진 첫 항목은 요청의 값으로 다시 쓰는 것을 알려진 한계로 둔다
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #3009 계좌 규칙 목록을 만들지 못했을 때 기동은 그 계좌만 막고 재로드는 이전 목록을 유지한다고 적는다
+  ([#3025](https://github.com/joshua-jingu-lee/ante/pull/3025),
+  [`b6321a3`](https://github.com/joshua-jingu-lee/ante/commit/b6321a3b6f43b0b14c4f39655859578692c6c82d))
+
+- **rule**: #3034 rule update가 쓸 수 없는 저장 항목을 버리고 저장한다고 스펙에 적는다
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3035 등록되지 않았거나 없는 type의 저장 항목을 깨진 항목으로 적는다
+  ([#3040](https://github.com/joshua-jingu-lee/ante/pull/3040),
+  [`d21b986`](https://github.com/joshua-jingu-lee/ante/commit/d21b986780988431f476dca899da3ef20ef43b96))
+
+- **rule**: #3041 rule update 응답의 dropped_items 모양을 스펙에 정한다
+  ([#3042](https://github.com/joshua-jingu-lee/ante/pull/3042),
+  [`b3328e6`](https://github.com/joshua-jingu-lee/ante/commit/b3328e64235d2099372713dc13b52966fac71f74))
+
+- **rule**: #3043 rule update가 두 경로 모두 저장값이 없으면 seed 위에 갱신한다고 적는다
+  ([#3045](https://github.com/joshua-jingu-lee/ante/pull/3045),
+  [`ab681d4`](https://github.com/joshua-jingu-lee/ante/commit/ab681d48c9d99a7a7e7021bb7b957f427d63e874))
+
+- **rule**: #3047 판정 입력 조회 실패 시 매수를 거부하는 정책을 스펙에 적는다
+  ([#3051](https://github.com/joshua-jingu-lee/ante/pull/3051),
+  [`0e1cbc8`](https://github.com/joshua-jingu-lee/ante/commit/0e1cbc83b2321244bacae524acfa27b07638c550))
+
+- **rule**: #3058 같은 계좌의 rule update가 한 프로세스 안에서 직렬화된다는 것과 프로세스 사이의 한계를 스펙에 적는다
+  ([#3061](https://github.com/joshua-jingu-lee/ante/pull/3061),
+  [`14ed863`](https://github.com/joshua-jingu-lee/ante/commit/14ed863d6c2927ed8b1fad22c0a1c9765941639e))
+
+- **rule**: #3091 평가 입력의 current_position 출처와 포지션 크기 규칙의 매도 허용을 적는다
+  ([#3098](https://github.com/joshua-jingu-lee/ante/pull/3098),
+  [`9b2fdd3`](https://github.com/joshua-jingu-lee/ante/commit/9b2fdd3a23db31b8c866d0e131132007d98bfd55))
+
+- **rule**: #3097 시장가 매수의 규칙 평가가 주입된 시세를 쓰고, 조회 실패는 매수 거부임을 스펙에 적는다
+  ([#3101](https://github.com/joshua-jingu-lee/ante/pull/3101),
+  [`f03aabf`](https://github.com/joshua-jingu-lee/ante/commit/f03aabf75f66f4b9e0cfacf481ca685e5cc95517))
+
+- **rule**: #3099 거래 빈도 룰이 세는 최근 체결 주문 수의 단위·기간·범위·매도·정정 취급을 스펙에 적는다
+  ([#3104](https://github.com/joshua-jingu-lee/ante/pull/3104),
+  [`3b712aa`](https://github.com/joshua-jingu-lee/ante/commit/3b712aabb4dc5a435a800ab866b0c5cf6eeda4dc))
+
+- **rule**: #3117 매수 정정의 전제를 원주문의 금액을 넘지 않는다로 고치고, 낮춘 주문을 원주문 가격까지 다시 올리는 정정이 통과한다는 것을 적고 잠근다
+  ([#3152](https://github.com/joshua-jingu-lee/ante/pull/3152),
+  [`66576c3`](https://github.com/joshua-jingu-lee/ante/commit/66576c387f55f53ddec0efb9dd2015a03e51eb90))
+
+- **rule**: #3117 매수 주문의 정정은 미실현 손실 룰을 빼고 평가한다는 것과 그 전제를 스펙에 적는다
+  ([#3152](https://github.com/joshua-jingu-lee/ante/pull/3152),
+  [`66576c3`](https://github.com/joshua-jingu-lee/ante/commit/66576c387f55f53ddec0efb9dd2015a03e51eb90))
+
+- **rule**: #3346 rule update의 저장값 읽기 서술을 조회가 해석 불가로 돌려주는 값(JSON 구문 오류·NaN·Inf)으로 한정한다
+  ([#3350](https://github.com/joshua-jingu-lee/ante/pull/3350),
+  [`d502f1f`](https://github.com/joshua-jingu-lee/ante/commit/d502f1f5d5ecdfe74ccb626519db492f54aced2a))
+
+- **rule**: #3455 rule update의 두 파라미터 옵션에 같은 key를 함께 주면 개별 지정이 이긴다는 것을 스펙에 적고 테스트로 잠근다
+  ([#3468](https://github.com/joshua-jingu-lee/ante/pull/3468),
+  [`831e400`](https://github.com/joshua-jingu-lee/ante/commit/831e4001111eecdbbf241cf2fdc721cf7fb2032f))
+
+- **rule**: #3590 거래 시간 규칙이 받는 설정의 형식을 규칙 카탈로그에 적는다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3590 규칙 카탈로그의 거래 시간 행에서 설정을 읽는 조건을 계좌의 시각으로 적는다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3600 규칙 판정의 입력의 독스트링을 엔진이 채우는 방식으로만 좁힌다
+  ([#3606](https://github.com/joshua-jingu-lee/ante/pull/3606),
+  [`8d3a722`](https://github.com/joshua-jingu-lee/ante/commit/8d3a72243f6e8b655f91364b947383f580957cc8))
+
+- **rule**: #3714 정정의 계좌 상태 확인을 종목과 방향을 채운 뒤에 둔다고 흐름의 차례를 맞춘다
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **rule**: #3714 주문의 정정도 새 주문과 같은 계좌 상태의 확인을 거친다고 스펙에 적는다
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **rule-engine**: #3002 깨진 계좌 규칙 저장값은 그 계좌만 rules_unavailable로 막는다
+  ([#3005](https://github.com/joshua-jingu-lee/ante/pull/3005),
+  [`851b587`](https://github.com/joshua-jingu-lee/ante/commit/851b587b4c861c9f6efdec7faf0bc653c59502a8))
+
+- **runbook**: #2509 §6 에픽 체크리스트 서술을 코드와 일치시킴
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **runbook**: #2523 에픽 본문 비갱신 서술을 하위 이슈 머지 경로로 좁힌다
+  ([#3024](https://github.com/joshua-jingu-lee/ante/pull/3024),
+  [`cab6043`](https://github.com/joshua-jingu-lee/ante/commit/cab604395e893ac9caa29d6f7feb0a1c4c3565d1))
+
+- **runbook**: #2546 런북 04의 낡은 import 게이트 후보 절과 CI 명령 사본 둘을 ci.yml을 가리키는 한 줄로 바꾼다(D8·R10·R11)
+  ([#2834](https://github.com/joshua-jingu-lee/ante/pull/2834),
+  [`b01ce81`](https://github.com/joshua-jingu-lee/ante/commit/b01ce816a0731ec4212ec6d0c119eafda18ced8c))
+
+- **runbook**: #3788 휠의 e2e가 도는 자리의 낱말을 고친다
+  ([#3790](https://github.com/joshua-jingu-lee/ante/pull/3790),
+  [`7d9c58b`](https://github.com/joshua-jingu-lee/ante/commit/7d9c58bc0dd4d86b8284c9086968a96bd9e84373))
+
+- **runbooks**: #2663 tests/ 파일 목록은 git ls-files로 본다고 고친다
+  ([#2693](https://github.com/joshua-jingu-lee/ante/pull/2693),
+  [`7afd71c`](https://github.com/joshua-jingu-lee/ante/commit/7afd71c74c4409bcb1ef4cc1c7825a5388b6e547))
+
+- **runbooks**: #2752 이슈 검증 게이트 대상의 라벨 서술을 예시로 되돌린다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- **runbooks**: #2752 이슈 검증 게이트 서술에서 ante-oracle 출처 이름을 뺀다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- **scripts**: #2540 리뷰 범위 부류의 서술을 실제 규칙에 맞춘다
+  ([#2556](https://github.com/joshua-jingu-lee/ante/pull/2556),
+  [`896ba5f`](https://github.com/joshua-jingu-lee/ante/commit/896ba5f8372017ddbf64863aaa2f2e9ce0a33804))
+
+- **scripts**: #3542 스펙 낱말 수 검사기의 알려진 한계를 모듈별 비교에 맞춘다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3641 넓은 except 검사기의 독스트링에 세지 않는 경계를 적는다
+  ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+- **spec**: #2541 mock 브로커 타입 — 가상 전용, 가격 파일 주입
+  ([#2554](https://github.com/joshua-jingu-lee/ante/pull/2554),
+  [`72b3540`](https://github.com/joshua-jingu-lee/ante/commit/72b3540f8d7cb7a5d742f3710dee1b39b1c76347))
+
+- **spec**: #2553 (mock, live)는 제품에서 거부되고 시나리오 하네스의 주입으로만 열린다는 것과 실전 경로의 체결 모드를 적는다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **spec**: #2553 mock의 지연 모드를 주문 뒤 주문 이력 조회의 N번째 호출에 체결하는 것으로 정한다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **spec**: #2575 signal connect가 리다이렉트한 파일을 파이프와 같이 읽는다
+  ([#2937](https://github.com/joshua-jingu-lee/ante/pull/2937),
+  [`12aee26`](https://github.com/joshua-jingu-lee/ante/commit/12aee261b28ccc3b7b7f49a4dde64c3872e208e7))
+
+- **spec**: #2582 배정·교체 결재의 채택 상태 검증 출처를 전략 레지스트리로 하고 교체 결재에 행을 더한다
+  ([#2841](https://github.com/joshua-jingu-lee/ante/pull/2841),
+  [`8fb7afb`](https://github.com/joshua-jingu-lee/ante/commit/8fb7afb78da68d406a98adaa7801e69e6d849cbc))
+
+- **spec**: #2583 규칙 생성 지점이 모르는 key·범위 밖 값·문자열이 아닌 id를 거부해 그 계좌를 막는다고 적는다
+  ([#3026](https://github.com/joshua-jingu-lee/ante/pull/3026),
+  [`f85da1e`](https://github.com/joshua-jingu-lee/ante/commit/f85da1ee63ded9b776eb1af5ee8919af6e44728d))
+
+- **spec**: #2583 규칙 설정 예시의 키를 코드의 정본 키로 고치고, 규칙이 읽지 않는 key는 rule update가 거부한다고 적는다
+  ([#3026](https://github.com/joshua-jingu-lee/ante/pull/3026),
+  [`f85da1e`](https://github.com/joshua-jingu-lee/ante/commit/f85da1ee63ded9b776eb1af5ee8919af6e44728d))
+
+- **spec**: #2598 제출 도중에 정지된 주문의 예약을 푸는 주체를 바로 적는다 — 게이트웨이가 아니라 그 실패 이벤트로 풀린다
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **spec**: #2598 증권사 제출 도중의 취소를 접수 여부 미상으로 알린다고 적는다 — 응답 뒤의 창과 이중 취소는 알려진 한계
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **spec**: #2609 bot.start의 사전 확인을 계좌 프리셋의 필수 인증정보로 바꾼다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- **spec**: #2609 ipc.md의 사전 확인 조건에서 명령 이름으로 읽히는 표기를 고친다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- **spec**: #2611 가상 체결도 FillApplier의 direct 진입점으로 기록한다고 스펙을 고친다
+  ([#2812](https://github.com/joshua-jingu-lee/ante/pull/2812),
+  [`1c309c1`](https://github.com/joshua-jingu-lee/ante/commit/1c309c1258015d3a2e71663eda71b4155f12ab63))
+
+- **spec**: #2612 1.0 계좌 구성도를 Account 개요에 통합하고 구성도 문서를 지운다
+  ([#3010](https://github.com/joshua-jingu-lee/ante/pull/3010),
+  [`0668e65`](https://github.com/joshua-jingu-lee/ante/commit/0668e6501268c0356dbae7a23f83578989d10635))
+
+- **spec**: #2612 1.0 계좌 구성도를 지우고 호환 앵커와 프리셋 링크를 개요의 비교 표로 돌린다
+  ([#3010](https://github.com/joshua-jingu-lee/ante/pull/3010),
+  [`0668e65`](https://github.com/joshua-jingu-lee/ante/commit/0668e6501268c0356dbae7a23f83578989d10635))
+
+- **spec**: #2612 Account 개요에 1.0 시점 계좌 구성 비교 표를 둔다
+  ([#3010](https://github.com/joshua-jingu-lee/ante/pull/3010),
+  [`0668e65`](https://github.com/joshua-jingu-lee/ante/commit/0668e6501268c0356dbae7a23f83578989d10635))
+
+- **spec**: #2655 계좌 ID 검증 정의의 자리를 ante.core.account_id로 고친다
+  ([#2666](https://github.com/joshua-jingu-lee/ante/pull/2666),
+  [`0e95d89`](https://github.com/joshua-jingu-lee/ante/commit/0e95d89b7704816b1d17bce1fef640fecbc5493b))
+
+- **spec**: #2664 broker 직접 연결 폴백을 서버 미기동으로 한정하는 경계를 적는다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **spec**: #2679 대사 스펙의 multi-broker pool 미래형 문장을 완료형으로 고친다
+  ([#2886](https://github.com/joshua-jingu-lee/ante/pull/2886),
+  [`4b88062`](https://github.com/joshua-jingu-lee/ante/commit/4b88062906cb10eb72d7c3a6efcd3fd2dc43019d))
+
+- **spec**: #2684 bot create의 --param 옵션과 그 힌트 문장을 지운다
+  ([#2995](https://github.com/joshua-jingu-lee/ante/pull/2995),
+  [`91edfce`](https://github.com/joshua-jingu-lee/ante/commit/91edfce30e344f0cad295b86d06f205fe706bd94))
+
+- **spec**: #2700 삭제한 봇 id는 다시 쓸 수 없다고 적는다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **spec**: #2706 다음 거래일의 만료가 부분 체결 주문도 만료시킨다 — 미발행 체결이 있는 주문은 뺀다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **spec**: #2706 메서드 목록의 만료 줄에 outbox 주입 조건을 적는다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **spec**: #2714 TradeRecord.trade_id의 타입을 UUID | str로 적고 읽기 경로의 문자열 대체를 밝힌다
+  ([#3015](https://github.com/joshua-jingu-lee/ante/pull/3015),
+  [`be82b9e`](https://github.com/joshua-jingu-lee/ante/commit/be82b9efb70263921e90265d019520e52e50215f))
+
+- **spec**: #2718 CLI IPC 헬퍼가 계약과 다른 응답을 UNKNOWN으로 실패시킨다고 적는다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **spec**: #2724 서버 미기동을 소켓 없음·연결 거부로 좁히고 그 밖의 연결 실패 행을 더한다
+  ([#2852](https://github.com/joshua-jingu-lee/ante/pull/2852),
+  [`d7abb68`](https://github.com/joshua-jingu-lee/ante/commit/d7abb68acc1a48608fa6deb816ca5c318b7e218c))
+
+- **spec**: #2729 rule update에서 enabled를 생략하면 저장된 값을 유지한다
+  ([#2882](https://github.com/joshua-jingu-lee/ante/pull/2882),
+  [`500ccc5`](https://github.com/joshua-jingu-lee/ante/commit/500ccc50cc64355e67bb8e765d73cdf794ac4b08))
+
+- **spec**: #2751 CLI 성공 출력의 봉투를 계약의 envelope 값으로 정한다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **spec**: #2762 CLI 에러 봉투의 details를 정의한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **spec**: #2762 CLI 에러 봉투의 details를 정의한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **spec**: #2762 CLI 에러 봉투의 details를 정의한다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **spec**: #2762 signal connect의 verbatim passthrough에 한계를 적는다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **spec**: #2762 signal connect의 verbatim passthrough에 한계를 적는다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **spec**: #2762 signal connect의 verbatim passthrough에 한계를 적는다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **spec**: #2762 signal connect의 연결 실패 text 출력에 Error: <code>: 접두가 붙는다고 적는다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **spec**: #2762 signal connect의 연결 실패 text 출력에 Error: <code>: 접두가 붙는다고 적는다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **spec**: #2762 signal connect의 연결 실패 text 출력에 Error: <code>: 접두가 붙는다고 적는다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **spec**: #2762 signal connect의 연결 실패 text 출력에 Error: <code>: 접두가 붙는다고 적는다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **spec**: #2762 브랜치 리뷰 반영 — 보조 필드 절의 reserved 선언과 details 출구의 범위
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **spec**: #2762 브랜치 리뷰 반영 — 보조 필드 절의 reserved 선언과 details 출구의 범위
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **spec**: #2762 브랜치 리뷰 반영 — 보조 필드 절의 reserved 선언과 details 출구의 범위
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **spec**: #2770 주문별 잔여 예약을 treasury_reservations에 영속하고 재시작 때 복원한다고 적는다
+  ([#2847](https://github.com/joshua-jingu-lee/ante/pull/2847),
+  [`aa7f64f`](https://github.com/joshua-jingu-lee/ante/commit/aa7f64f0aa7653fa32163d41345efddc86411182))
+
+- **spec**: #2773 bot 06의 status 예시 주석에 CLI JSON의 data.bot을 적는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 bot 06의 status 예시 주석에 CLI JSON의 data.bot을 적는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 bot 06의 status 예시 주석에 CLI JSON의 data.bot을 적는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 bot 06의 status 예시 주석에 CLI JSON의 data.bot을 적는다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **spec**: #2773 bot start·stop·status 응답의 {"bot": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 bot start·stop·status 응답의 {"bot": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 bot start·stop·status 응답의 {"bot": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 bot start·stop·status 응답의 {"bot": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **spec**: #2773 broker order-history 응답의 {"orders": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 broker order-history 응답의 {"orders": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 broker order-history 응답의 {"orders": ...} 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 IPC 스펙의 order-history 셀을 IPC 응답의 서술로 되돌리고 broker 테스트 주석을 고친다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 IPC 스펙의 order-history 셀을 IPC 응답의 서술로 되돌리고 broker 테스트 주석을 고친다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 IPC 스펙의 order-history 셀을 IPC 응답의 서술로 되돌리고 broker 테스트 주석을 고친다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 raw token의 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 raw token의 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 raw token의 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 raw token의 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **spec**: #2773 raw token의 위치를 IPC result와 CLI JSON으로 나눠 적는다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **spec**: #2773 배열 payload의 data_key 이름 규칙을 적고 IPC passthrough 문장을 고친다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **spec**: #2773 배열 payload의 data_key 이름 규칙을 적고 IPC passthrough 문장을 고친다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **spec**: #2773 배열 payload의 data_key 이름 규칙을 적고 IPC passthrough 문장을 고친다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **spec**: #2773 배열 payload의 data_key 이름 규칙을 적고 IPC passthrough 문장을 고친다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **spec**: #2773 배열 payload의 data_key 이름 규칙을 적고 IPC passthrough 문장을 고친다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **spec**: #2778 종결 표기는 열린 상태의 행만 갱신한다(첫 종결이 이긴다)
+  ([#2865](https://github.com/joshua-jingu-lee/ante/pull/2865),
+  [`2e48b1d`](https://github.com/joshua-jingu-lee/ante/commit/2e48b1ddc6c54f1669a9114d59c017ae80e6e247))
+
+- **spec**: #2782 증권사 어댑터의 오류 메시지가 응답 본문의 원문 대신 요약을 싣는다고 적는다
+  ([#3404](https://github.com/joshua-jingu-lee/ante/pull/3404),
+  [`4d99e98`](https://github.com/joshua-jingu-lee/ante/commit/4d99e983e1cef1071ee93d48d8af04293055727f))
+
+- **spec**: #2783 KIS 주문 내역의 기본 조회 구간을 KST 오늘과 그 달력 7일 전 사이로 적는다
+  ([#2850](https://github.com/joshua-jingu-lee/ante/pull/2850),
+  [`123ff75`](https://github.com/joshua-jingu-lee/ante/commit/123ff7552a93488c6759f20a43e3d0766bd13a9f))
+
+- **spec**: #2784 KIS 토큰 쿨다운을 단조 시계의 마감으로 판정한다
+  ([#2867](https://github.com/joshua-jingu-lee/ante/pull/2867),
+  [`25ef273`](https://github.com/joshua-jingu-lee/ante/commit/25ef273bfb0103137365c33c39aae44bdb4532c3))
+
+- **spec**: #2785 스톱 주문의 세션 판정 시각을 처리마다 한 번 읽는다고 적는다
+  ([#2863](https://github.com/joshua-jingu-lee/ante/pull/2863),
+  [`0121a2d`](https://github.com/joshua-jingu-lee/ante/commit/0121a2debb3a3a1577eff5924e05c7a836ecd300))
+
+- **spec**: #2804 KIS 웹소켓 포트를 공식 값으로 고치고, 스트림 연동의 대상과 꺼진 체결 통보를 적는다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **spec**: #2804 웹소켓이 끊긴 동안의 REST fallback 폴링은 지금 꺼져 있다고 적는다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- **spec**: #2805 test 브로커도 가상 전용이라고 적는다
+  ([#2994](https://github.com/joshua-jingu-lee/ante/pull/2994),
+  [`c8078a6`](https://github.com/joshua-jingu-lee/ante/commit/c8078a6f52b89b1527516ac9a208304f12f25e5e))
+
+- **spec**: #2813 부팅 때 봇을 created로 복원하는 단계를 IPC 앞으로 옮겨 적는다
+  ([#2945](https://github.com/joshua-jingu-lee/ante/pull/2945),
+  [`0736a6c`](https://github.com/joshua-jingu-lee/ante/commit/0736a6c03daa2ae551b65b7eb164e56550300a1a))
+
+- **spec**: #2816 가상 봇의 뷰가 잔고는 봇 예산에서, 보유는 포지션 표에서 읽는다고 고친다
+  ([#2983](https://github.com/joshua-jingu-lee/ante/pull/2983),
+  [`8707a89`](https://github.com/joshua-jingu-lee/ante/commit/8707a898dc2d7fc54cd2c23a55d34a4af65ebb22))
+
+- **spec**: #2818 가상 계좌의 수동 대사를 ACCOUNT_RECONCILE_NOT_APPLICABLE로 거부한다고 정한다
+  ([#2986](https://github.com/joshua-jingu-lee/ante/pull/2986),
+  [`afb44d8`](https://github.com/joshua-jingu-lee/ante/commit/afb44d8c61da25a501071a759477298e9f4ced12))
+
+- **spec**: #2825 인증정보의 빈 값과 공백만의 값을 같은 기준으로 거부한다고 적는다
+  ([#2989](https://github.com/joshua-jingu-lee/ante/pull/2989),
+  [`e421909`](https://github.com/joshua-jingu-lee/ante/commit/e421909b6fb3fe4fde3b23ef8cbded2ac43b7189))
+
+- **spec**: #2831 스펙의 의사코드 둘(주문 승인 처리·결재 실행기의 초기화)을 이름만 가리키게 줄인다
+  ([#3301](https://github.com/joshua-jingu-lee/ante/pull/3301),
+  [`2ebafa9`](https://github.com/joshua-jingu-lee/ante/commit/2ebafa971b197d20fa56243f7e7c6bbb7b1a04d3))
+
+- **spec**: #2831 스펙의 의사코드 둘(주문 승인 처리·결재 실행기의 초기화)을 이름만 가리키게 줄인다 — 코드와 달라진 사본이 스펙에 남지 않는다
+  ([#3301](https://github.com/joshua-jingu-lee/ante/pull/3301),
+  [`2ebafa9`](https://github.com/joshua-jingu-lee/ante/commit/2ebafa971b197d20fa56243f7e7c6bbb7b1a04d3))
+
+- **spec**: #2831 주문 처리 라우팅 문장이 발행 결과를 단정하지 않고 「이벤트 연동」 표를 가리킨다
+  ([#3301](https://github.com/joshua-jingu-lee/ante/pull/3301),
+  [`2ebafa9`](https://github.com/joshua-jingu-lee/ante/commit/2ebafa971b197d20fa56243f7e7c6bbb7b1a04d3))
+
+- **spec**: #2832 스펙의 python 코드 블록 가운데 코드의 사본을 지우고 코드를 가리키게 한다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **spec**: #2838 전략 배정·교체가 전략 ID와 실행 코드를 함께 바꾼다고 적는다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- **spec**: #2846 Treasury의 트랜잭션 실패 되돌림을 그 연산이 바꾼 만큼으로 적고 봇 삭제의 실패 되돌림을 더한다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **spec**: #2874 스톱 주문의 종결은 한 번만 일어난다는 문장을 더한다
+  ([#2890](https://github.com/joshua-jingu-lee/ante/pull/2890),
+  [`ead712c`](https://github.com/joshua-jingu-lee/ante/commit/ead712c6903ea1d4155776d0c451607190537ca0))
+
+- **spec**: #2880 비밀 재발급 명령의 결과 미상 실패에 안내를 덧붙이는 규칙을 적는다
+  ([#3027](https://github.com/joshua-jingu-lee/ante/pull/3027),
+  [`0b07058`](https://github.com/joshua-jingu-lee/ante/commit/0b070585260b19d17b2ef72a7bc578b9594ce187))
+
+- **spec**: #2895 mock 계좌의 broker_config 가격 값을 계좌 생성에서 검사한다고 적는다
+  ([#2981](https://github.com/joshua-jingu-lee/ante/pull/2981),
+  [`733ce1e`](https://github.com/joshua-jingu-lee/ante/commit/733ce1e85de12154962b4d0f4c83a908ff653fbf))
+
+- **spec**: #2979 FUNDAMENTAL_SCHEMA 표가 일별·분기 행에 채워지는 roe·debt_to_equity·net_income·revenue를 채우는 것으로
+  적는다 ([#3006](https://github.com/joshua-jingu-lee/ante/pull/3006),
+  [`9f7298e`](https://github.com/joshua-jingu-lee/ante/commit/9f7298e2d4a66c192cd61cb742d11dfb49f67a2a))
+
+- **spec**: #3008 rule update의 params가 규칙 항목 key(type·id·enabled)를 담거나 priority가 정수가 아니면 거부한다고 적는다
+  ([#3011](https://github.com/joshua-jingu-lee/ante/pull/3011),
+  [`18bcc4c`](https://github.com/joshua-jingu-lee/ante/commit/18bcc4c84b7e087988a0f7177f352c897b871b49))
+
+- **spec**: #3012 텔레그램 명령 수신기가 묶음 안의 업데이트를 하나씩 격리해 처리한다고 적는다
+  ([#3013](https://github.com/joshua-jingu-lee/ante/pull/3013),
+  [`3314ab8`](https://github.com/joshua-jingu-lee/ante/commit/3314ab8a8c078b6e8652985f661e324b3ea10268))
+
+- **spec**: #3049 봇 정지가 그 봇의 미체결 주문을 취소하고 스탑 주문을 만료시킨다
+  ([#3072](https://github.com/joshua-jingu-lee/ante/pull/3072),
+  [`418ba92`](https://github.com/joshua-jingu-lee/ante/commit/418ba920b33e3fd1ebff62b31f5a7b1127c86102))
+
+- **spec**: #3050 계좌 정지가 스탑 주문을 즉시 만료하고 그 계좌의 열린 주문을 백그라운드에서 취소한다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **spec**: #3055 결재 approve·reject의 --format, 오프라인 조립 factory의 책임, broker_type 값을 코드에 맞춘다
+  ([#3060](https://github.com/joshua-jingu-lee/ante/pull/3060),
+  [`dbe1336`](https://github.com/joshua-jingu-lee/ante/commit/dbe1336811366a4f714c7d3f449497c2fb56b833))
+
+- **spec**: #3055 계약 README의 factory 책임·비책임 요약을 오프라인 조립 문서와 맞춘다
+  ([#3060](https://github.com/joshua-jingu-lee/ante/pull/3060),
+  [`dbe1336`](https://github.com/joshua-jingu-lee/ante/commit/dbe1336811366a4f714c7d3f449497c2fb56b833))
+
+- **spec**: #3055 오프라인 조립 문서의 Status 줄과 §2.3 불릿을 고친 §2.1과 맞춘다
+  ([#3060](https://github.com/joshua-jingu-lee/ante/pull/3060),
+  [`dbe1336`](https://github.com/joshua-jingu-lee/ante/commit/dbe1336811366a4f714c7d3f449497c2fb56b833))
+
+- **spec**: #3065 strategy info가 사전이 아닌 파라미터·리스트가 아닌 위험 고지에서도 성공하고 로드 실패를 경고 한 줄로 남긴다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **spec**: #3068 가상 계좌의 보유를 넘는 매도는 체결 없이 virtual_insufficient_holdings로 실패 종결한다
+  ([#3070](https://github.com/joshua-jingu-lee/ante/pull/3070),
+  [`a4d36b3`](https://github.com/joshua-jingu-lee/ante/commit/a4d36b359d47b1576e3fbe0cf7386f9e74117442))
+
+- **spec**: #3082 KIS 주문 유형 매핑 표에 없는 값은 증권사 요청 전에 BrokerError로 거부한다
+  ([#3088](https://github.com/joshua-jingu-lee/ante/pull/3088),
+  [`876ec6c`](https://github.com/joshua-jingu-lee/ante/commit/876ec6cd5ebca188b4f12176518a53df733316ff))
+
+- **spec**: #3089 일일 성과 요약과 DailyReportScheduler를 계좌마다 하나로 적고, 알림 본문 첫 줄에 계좌를 넣는다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- **spec**: #3093 일일 보고 날짜와 스냅샷 날짜는 마감 시각의 날짜이고, 실행 시각이 자정을 넘으면 전날을 보고한다
+  ([#3100](https://github.com/joshua-jingu-lee/ante/pull/3100),
+  [`e733412`](https://github.com/joshua-jingu-lee/ante/commit/e7334122d83e31fdaea98116e907cea7cfd35199))
+
+- **spec**: #3102 봇의 미실현 손익을 모든 보유 종목의 동기화 시세로 평가하는 판정을 적는다
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **spec**: #3106 KIS 수신 루프의 PINGPONG 응답·정상 종료 뒤 재연결·여러 건 시세 프레임을 적는다
+  ([#3114](https://github.com/joshua-jingu-lee/ante/pull/3114),
+  [`c0bf683`](https://github.com/joshua-jingu-lee/ante/commit/c0bf683f04a986c6f2b1bcf986a2401a41326c3f))
+
+- **spec**: #3107 실시간 시세 연동의 구독 대상을 활성 스탑 주문의 종목으로 적는다
+  ([#3154](https://github.com/joshua-jingu-lee/ante/pull/3154),
+  [`fe474c9`](https://github.com/joshua-jingu-lee/ante/commit/fe474c9099a8db61e80eba27ec3a22d7afa19f34))
+
+- **spec**: #3108 봇 삭제는 다른 정리가 취소 중인 주문을 그 취소가 끝날 때까지 한 번 기다린 뒤 다시 본다
+  ([#3130](https://github.com/joshua-jingu-lee/ante/pull/3130),
+  [`1f8d540`](https://github.com/joshua-jingu-lee/ante/commit/1f8d5405b888829e8ff2fa62c3ef9eaac0f61d0e))
+
+- **spec**: #3109 알림 서비스를 기동 초기에 구독하고, 기동 중 알림은 쌓았다가 IPC 서버가 뜬 뒤 보낸다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **spec**: #3109 초기화 순서 목록에서 알림 서비스 구독을 DynamicConfig 뒤·AccountService 앞에 두고, 알림 처리 행을 지금의 분기에 맞춘다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **spec**: #3111 텔레그램 수신기의 결재 콜백과 /stop 확인을 작업자 하나가 도착 순서대로 실행하고, 전체 정지는 대기 중인 작업을 버린다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **spec**: #3112 알림은 항상 큐에 넣고 발행자는 전송을 기다리지 않는다 — CRITICAL은 앞선 CRITICAL들 뒤·나머지 앞에서 나간다
+  ([#3159](https://github.com/joshua-jingu-lee/ante/pull/3159),
+  [`ba78d94`](https://github.com/joshua-jingu-lee/ante/commit/ba78d949165970183a084634425083586d989fa0))
+
+- **spec**: #3118 시스템 초기화 순서 목록을 실제 기동 순서에 맞춘다 — Trade가 Treasury보다, BotManager가 APIGateway보다 먼저이고
+  마이그레이션·서비스·피드·승인 단계를 넣는다 ([#3119](https://github.com/joshua-jingu-lee/ante/pull/3119),
+  [`f859e46`](https://github.com/joshua-jingu-lee/ante/commit/f859e464c9b9674a58f7b10326a49412f3433243))
+
+- **spec**: #3120 초기화 순서 목록에서 ParquetStore를 6단계 끝으로 옮긴다
+  ([#3123](https://github.com/joshua-jingu-lee/ante/pull/3123),
+  [`e2dd536`](https://github.com/joshua-jingu-lee/ante/commit/e2dd536b49e908354e2bd683c2294b25f1bc7058))
+
+- **spec**: #3126 가리는 것은 주소 꼴의 봇 토큰과 요청 네 자리가 아는 토큰 값이고, 예외를 가린 레코드에 한해 exc 필드가 빠진다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **spec**: #3126 로그 파일에서 exc 필드가 빠지는 것은 예외에 봇 토큰이 든 텔레그램 레코드에 한한다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **spec**: #3126 텔레그램 요청 실패 로그는 봇 토큰이 든 요청 주소와 트레이스백을 남기지 않는다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **spec**: #3126 텔레그램 요청 실패 로그의 봇 토큰은 메시지와 트레이스백에서 가리고, 두 모듈의 JSONL 레코드에는 exc 필드가 실리지 않는다
+  ([#3131](https://github.com/joshua-jingu-lee/ante/pull/3131),
+  [`f36ab78`](https://github.com/joshua-jingu-lee/ante/commit/f36ab785f4a9183bacab2c4aadb3c036e219ce9e))
+
+- **spec**: #3129 피드 소스의 로그·반환 사유·CLI 사유 문자열에 요청 주소의 API 키가 나타나지 않는다고 좁혀 정한다
+  ([#3132](https://github.com/joshua-jingu-lee/ante/pull/3132),
+  [`4f2b455`](https://github.com/joshua-jingu-lee/ante/commit/4f2b455bf647d3a88fe3ec3ee620ac133e74f857))
+
+- **spec**: #3134 성과 요약·거래 조회의 날짜는 KST 달력 날짜다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **spec**: #3140 보유 종목 평가의 누적 미실현 손익이 유한하지 않으면 매수를 거부한다는 조건과 새 상세 값을 적는다
+  ([#3156](https://github.com/joshua-jingu-lee/ante/pull/3156),
+  [`ede1a5b`](https://github.com/joshua-jingu-lee/ante/commit/ede1a5b6a8517864ba5ce28029b7712259dbb2de))
+
+- **spec**: #3141 피드 소스가 서버의 오류 응답을 인용하는 문구에서도 API 키를 가린다는 문장으로 민감 정보 문단을 좁혀 쓴다
+  ([#3145](https://github.com/joshua-jingu-lee/ante/pull/3145),
+  [`43b7f99`](https://github.com/joshua-jingu-lee/ante/commit/43b7f997024f0fa1915ec7f49f9540f8aa8e3fde))
+
+- **spec**: #3142 자정을 넘겨 도는 일일 보고의 스냅샷이 실행 시각의 평가액을 쓴다는 알려진 한계를 적는다
+  ([#3151](https://github.com/joshua-jingu-lee/ante/pull/3151),
+  [`53f32eb`](https://github.com/joshua-jingu-lee/ante/commit/53f32eb264cbfad07ba5a6d2307bd980b389bb66))
+
+- **spec**: #3143 실시간 스트림의 재접속 간격은 시세를 받았거나 60초 이상 유지된 접속이 끊길 때만 1초로 돌아간다
+  ([#3155](https://github.com/joshua-jingu-lee/ante/pull/3155),
+  [`9780be2`](https://github.com/joshua-jingu-lee/ante/commit/9780be21dfe63238e8a9a5d8f2953c5b5c32a8cf))
+
+- **spec**: #3160 스트림의 유효하지 않은 시세(0·음수·nan·±inf)를 연동이 버린다는 규칙을 실시간 시세 연동 절에 적는다
+  ([#3163](https://github.com/joshua-jingu-lee/ante/pull/3163),
+  [`1dfa712`](https://github.com/joshua-jingu-lee/ante/commit/1dfa7126c98b322c99895f9e8c204e45cd4e7dac))
+
+- **spec**: #3161 실시간 시세 연동의 구독 동기화 시점을 적는다 — 스탑 주문의 등록·발동·만료 때 곧바로 맞춘다
+  ([#3169](https://github.com/joshua-jingu-lee/ante/pull/3169),
+  [`33bc07e`](https://github.com/joshua-jingu-lee/ante/commit/33bc07ead3ba0c8847ef8faf374973fb55729a58))
+
+- **spec**: #3167 ante update는 서버가 실행 중으로 판정되면 거부하고 --force 옵션을 두지 않는다
+  ([#3178](https://github.com/joshua-jingu-lee/ante/pull/3178),
+  [`1315e25`](https://github.com/joshua-jingu-lee/ante/commit/1315e25d5f01da75e0b1d9a6593585ede09ae278))
+
+- **spec**: #3171 서버 프로세스의 실행 잠금·앞쪽 접속 확인과 자기 PID 파일·소켓만 지우는 종료 정리를 정한다
+  ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **spec**: #3174 대상이 없는 링크인 수집 lock은 깨진 lock으로 본다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **spec**: #3174 수집 lock 파일을 읽을 수 없거나 값이 양의 정수가 아닐 때의 처리를 정한다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **spec**: #3181 수집의 동시 실행 방지를 OS 파일 잠금으로 고쳐 쓴다
+  ([#3189](https://github.com/joshua-jingu-lee/ante/pull/3189),
+  [`d1fbba4`](https://github.com/joshua-jingu-lee/ante/commit/d1fbba4cb344ba005625cc3e2cdfab9e5db43139))
+
+- **spec**: #3190 두 잠금은 잠금 경로의 마지막 구성 요소가 링크이면 따라가지 않고 거부한다 — 하드 링크는 알려진 한계
+  ([#3202](https://github.com/joshua-jingu-lee/ante/pull/3202),
+  [`45dfd03`](https://github.com/joshua-jingu-lee/ante/commit/45dfd037c1e2dcd3ceb59d126c302fa90b2f45ac))
+
+- **spec**: #3195 ante update 마이그레이션 실패 시 서버 실행 여부를 확인할 수 없으면 DB를 복원하지 않는다
+  ([#3199](https://github.com/joshua-jingu-lee/ante/pull/3199),
+  [`dcf3406`](https://github.com/joshua-jingu-lee/ante/commit/dcf340664f6a819d1421cbb2c7a18b5f41e40414))
+
+- **spec**: #3195 수동 복구 안내는 텍스트 출력에만 나온다고 한정한다
+  ([#3199](https://github.com/joshua-jingu-lee/ante/pull/3199),
+  [`dcf3406`](https://github.com/joshua-jingu-lee/ante/commit/dcf340664f6a819d1421cbb2c7a18b5f41e40414))
+
+- **spec**: #3215 ante update 절에 업데이트 전 DB 경로가 비어 있던 경우의 롤백(복원 대신 새 DB 삭제)을 적는다
+  ([#3232](https://github.com/joshua-jingu-lee/ante/pull/3232),
+  [`0a0b378`](https://github.com/joshua-jingu-lee/ante/commit/0a0b37810f1d50f8c5e43b4c1e8a4699e1f9a375))
+
+- **spec**: #3234 업데이트 명령이 DB를 백업하지 않았고 DB 경로가 비어 있음도 확인하지 못했으면 롤백은 DB를 건드리지 않고
+  UPDATE_ROLLBACK_FAILED로 끝난다 ([#3248](https://github.com/joshua-jingu-lee/ante/pull/3248),
+  [`df53d91`](https://github.com/joshua-jingu-lee/ante/commit/df53d91157b5fae5ba234d8a1dfc9144d2e82e0b))
+
+- **spec**: #3279 실시간 스트림의 수신 루프 목록에 구독·해제 응답의 거부 경고를 더한다
+  ([#3283](https://github.com/joshua-jingu-lee/ante/pull/3283),
+  [`cc60fbf`](https://github.com/joshua-jingu-lee/ante/commit/cc60fbf04905a3e2525ed06522a9fea4578ab3e8))
+
+- **spec**: #3304 깊은 중첩 행의 클래스 칸이 읽기·구문 분석 단계의 MemoryError 전부를 가리키게 고친다
+  ([#3307](https://github.com/joshua-jingu-lee/ante/pull/3307),
+  [`a151807`](https://github.com/joshua-jingu-lee/ante/commit/a1518077edfbcac20a03baf6562df4f6d8c273e7))
+
+- **spec**: #3304 전략 검증기의 「파싱 가능 여부」에 아주 깊게 중첩된 소스의 행을 더한다
+  ([#3307](https://github.com/joshua-jingu-lee/ante/pull/3307),
+  [`a151807`](https://github.com/joshua-jingu-lee/ante/commit/a1518077edfbcac20a03baf6562df4f6d8c273e7))
+
+- **spec**: #3309 백테스트는 전략 파일을 한 번 읽어 검증한 텍스트를 로드한다 — 검증기가 판정과 읽은 텍스트를 함께 돌려주는 진입을 갖는다
+  ([#3314](https://github.com/joshua-jingu-lee/ante/pull/3314),
+  [`de08d01`](https://github.com/joshua-jingu-lee/ante/commit/de08d01042f199417415931203e96f6f554602f0))
+
+- **spec**: #3310 가상 실행기가 비켜선 실전 주문의 제출을 계층3 gateway 재확인을 지난 경우로 한정한다
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **spec**: #3310 가상 실행기의 처리 기준 문장의 결과를 가상 실행기 쪽으로 한정하고 APIGateway의 판정이 따로임을 적는다
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **spec**: #3310 가상 실행기의 처리 기준을 적는다 — 거래 모드가 실전으로 확인된 계좌의 주문은 처리하지 않고 경고만 남긴다, 구독 우선순위를 코드(60)에 맞춘다
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **spec**: #3311 전략 이름·버전의 형식과 백테스트 결과 파일을 쓰는 쪽의 방어를 적는다
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **spec**: #3315 결재 서비스 스펙의 「실행 결과 기록」 의사코드를 지우고 실행 단계를 두 문장과 코드의 이름으로 가리킨다
+  ([#3318](https://github.com/joshua-jingu-lee/ante/pull/3318),
+  [`deb5848`](https://github.com/joshua-jingu-lee/ante/commit/deb5848125eb94fadd166201b6c2e3174d8b6fde))
+
+- **spec**: #3315 결재 서비스 스펙의 「실행 결과 기록」 의사코드를 지우고 실행 단계를 두 문장과 코드의 이름으로 가리킨다 — 코드와 달라진 사본이 스펙에 남지
+  않는다 ([#3318](https://github.com/joshua-jingu-lee/ante/pull/3318),
+  [`deb5848`](https://github.com/joshua-jingu-lee/ante/commit/deb5848125eb94fadd166201b6c2e3174d8b6fde))
+
+- **spec**: #3315 실행 단계 괄호의 동사를 「저장하지 않는다」로 고친다 — 건너뛰는 것은 DB에 쓰는 일뿐이다
+  ([#3318](https://github.com/joshua-jingu-lee/ante/pull/3318),
+  [`deb5848`](https://github.com/joshua-jingu-lee/ante/commit/deb5848125eb94fadd166201b6c2e3174d8b6fde))
+
+- **spec**: #3316 결재 유형 표의 예산 변경·규칙 변경 행이 계좌의 자금·규칙 객체를 거친다고 적고 params 예시에 account_id를 넣는다 (rules는
+  목록 꼴) ([#3317](https://github.com/joshua-jingu-lee/ante/pull/3317),
+  [`50ae153`](https://github.com/joshua-jingu-lee/ante/commit/50ae15333ac4a12b0d6765adab747fb932ee3557))
+
+- **spec**: #3319 결재 CLI 스펙의 예산 변경 예시 둘(요청·재상신)의 --params에 계좌 ID를 넣는다 — 예시대로 실행해도 계좌 ID 오류로 거부되지 않는다
+  ([#3320](https://github.com/joshua-jingu-lee/ante/pull/3320),
+  [`daabd68`](https://github.com/joshua-jingu-lee/ante/commit/daabd6866353d0992f2e13ef6898fbb7d4d48dc6))
+
+- **spec**: #3321 게이트웨이 스펙의 가상 주문 라우팅 절에서 지난 상태를 지금의 일처럼 적은 문장 하나를 지운다
+  ([#3322](https://github.com/joshua-jingu-lee/ante/pull/3322),
+  [`3069448`](https://github.com/joshua-jingu-lee/ante/commit/30694487ad72e44c252e9183d39af47b501d841b))
+
+- **spec**: #3325 결재 열거형 표의 예산 변경·규칙 변경 행이 계좌의 Treasury·RuleEngine을 거친다고 적는다 — 결재 유형 표와 같게 실행기의 이름을
+  가리킨다 ([#3326](https://github.com/joshua-jingu-lee/ante/pull/3326),
+  [`4bf9d8d`](https://github.com/joshua-jingu-lee/ante/commit/4bf9d8d0bd0ae703a71a477b228ba1c84905228f))
+
+- **spec**: #3327 결재 서비스 스펙의 사전 검증 의사코드를 지우고 문장과 코드의 이름으로 가리킨다 — 검증기가 결과 하나를 돌려주는 것처럼 그린 사본이 스펙에 남지
+  않는다 ([#3328](https://github.com/joshua-jingu-lee/ante/pull/3328),
+  [`8208782`](https://github.com/joshua-jingu-lee/ante/commit/8208782d77ef1ac8d1eba2a1f818a8a09a404a8e))
+
+- **spec**: #3332 종목 가져오기 명령이 쓰기 전에 모든 행을 검사하고 한 트랜잭션으로 쓴다고 적는다
+  ([#3335](https://github.com/joshua-jingu-lee/ante/pull/3335),
+  [`18096a3`](https://github.com/joshua-jingu-lee/ante/commit/18096a3b924dbfe4f3d85f41556c2d30f991a84e))
+
+- **spec**: #3333 결재 서비스 스펙의 「자동 실행」 절의 첫 문장을 코드에 맞춘다 — 실행기 조회를 예외가 나는 꼴로 적지 않고 같은 파일의 「실행 결과 기록」을
+  가리킨다 ([#3334](https://github.com/joshua-jingu-lee/ante/pull/3334),
+  [`d23d60a`](https://github.com/joshua-jingu-lee/ante/commit/d23d60a52bda9bbe5da60394268a296604c493df))
+
+- **spec**: #3336 전략별 규칙을 계좌 범위의 동적 설정에 저장하고 기동 때 싣는다는 것을 적는다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **spec**: #3337 계좌당 연동 하나의 불변식을 시작 중인 연동을 뺀 경우로 한정한다
+  ([#3343](https://github.com/joshua-jingu-lee/ante/pull/3343),
+  [`37d4f98`](https://github.com/joshua-jingu-lee/ante/commit/37d4f98ef4c0d108e110672592ec01f5d02e93a9))
+
+- **spec**: #3337 기동 때 서지 못한 실시간 시세 연동의 재시도·알림·회복 직후의 평가를 적는다
+  ([#3343](https://github.com/joshua-jingu-lee/ante/pull/3343),
+  [`37d4f98`](https://github.com/joshua-jingu-lee/ante/commit/37d4f98ef4c0d108e110672592ec01f5d02e93a9))
+
+- **spec**: #3338 report list의 --limit·--offset 옵션과 list_reports의 같은 시각 정렬(저장 순서)을 적는다
+  ([#3342](https://github.com/joshua-jingu-lee/ante/pull/3342),
+  [`2d793fb`](https://github.com/joshua-jingu-lee/ante/commit/2d793fb8ec4375688ab284a6b4ac233272534bd7))
+
+- **spec**: #3339 운용 성과의 샤프 비율을 백테스트와 같은 정의(KST 일별 실현 손익 곡선의 일간 수익률, sqrt(252) 연환산, 무위험 이자율 0)로 적는다
+  ([#3347](https://github.com/joshua-jingu-lee/ante/pull/3347),
+  [`3b08b55`](https://github.com/joshua-jingu-lee/ante/commit/3b08b5592895eaad7de3370cc5bb085df60c3031))
+
+- **spec**: #3340 봇 정지 결재가 실행 중·오류가 아닌 봇에서 실패가 아니라 성공으로 끝난다는 것을 결재 유형 표에 적는다
+  ([#3341](https://github.com/joshua-jingu-lee/ante/pull/3341),
+  [`184770f`](https://github.com/joshua-jingu-lee/ante/commit/184770fcc8feca90d4f6f86bb783b2e320d40bba))
+
+- **spec**: #3346 계좌 규칙 저장값의 읽기가 데이터베이스 오류로 끝나면 rule update가 저장하지 않고 오류로 끝나고, 저장값 전체를 쓰지 않고 다시 쓸 때
+  경고 로그를 남긴다고 적는다 ([#3350](https://github.com/joshua-jingu-lee/ante/pull/3350),
+  [`d502f1f`](https://github.com/joshua-jingu-lee/ante/commit/d502f1f5d5ecdfe74ccb626519db492f54aced2a))
+
+- **spec**: #3348 사전 검증 문장이 등급 셋과 warn만 reviews에 첨부됨을 적는다 — fail은 요청을 만들지 않는다
+  ([#3349](https://github.com/joshua-jingu-lee/ante/pull/3349),
+  [`514410c`](https://github.com/joshua-jingu-lee/ante/commit/514410cafcda170eaaff1c8d5f414b38b4c9d210))
+
+- **spec**: #3352 bulk_upsert의 캐시 갱신에서 delisted로 상폐 표시한 종목을 제외한다고 적는다
+  ([#3356](https://github.com/joshua-jingu-lee/ante/pull/3356),
+  [`0f8b23f`](https://github.com/joshua-jingu-lee/ante/commit/0f8b23f0e9ea8e01fb7da66150fef5a6f39f969e))
+
+- **spec**: #3352 instrument sync의 상폐 표시와 등록·갱신을 한 트랜잭션으로 적는다
+  ([#3356](https://github.com/joshua-jingu-lee/ante/pull/3356),
+  [`0f8b23f`](https://github.com/joshua-jingu-lee/ante/commit/0f8b23f0e9ea8e01fb7da66150fef5a6f39f969e))
+
+- **spec**: #3353 lock 안에서 하는 것을 엔진의 적재 상태를 읽는 것으로 적는다
+  ([#3355](https://github.com/joshua-jingu-lee/ante/pull/3355),
+  [`6fc4071`](https://github.com/joshua-jingu-lee/ante/commit/6fc407107c9e341c5be75bb4b4898a87e8ee8668))
+
+- **spec**: #3353 전략 규칙 key의 쓰기가 그 계좌 엔진의 적재 확인까지 한 번에 하나씩 진행함을 적는다
+  ([#3355](https://github.com/joshua-jingu-lee/ante/pull/3355),
+  [`6fc4071`](https://github.com/joshua-jingu-lee/ante/commit/6fc407107c9e341c5be75bb4b4898a87e8ee8668))
+
+- **spec**: #3395 ante init이 data·run·logs 디렉터리를 만들고 data.path·logging.directory는 기록하지 않는 계약으로 고친다
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **spec**: #3395 member 스펙 init 흐름의 「아직 구현되지 않음」 한정을 지우고 가이드 문장과 테스트 패치 정리를 고친다
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **spec**: #3406 남는 한계의 이벤트 이력을 DB의 event_log로 좁힌다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **spec**: #3406 증권사 응답 뒤에 끊긴 제출은 추적 기록을 마친 뒤 취소를 다시 올린다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **spec**: #3449 토큰 발급의 200이 해석되지 않거나 토큰이 문자열이 아니면 같은 인증 실패로 끝난다
+  ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **spec**: #3534 KIS 업무 오류의 메시지 폴백 규약에 문자열이 아닌 메시지 필드를 더한다
+  ([#3538](https://github.com/joshua-jingu-lee/ante/pull/3538),
+  [`8583138`](https://github.com/joshua-jingu-lee/ante/commit/85831382aa845d08624fc6764aa5aab4aa09c28f))
+
+- **spec**: #3654 결재 열거형과 bot 03, bot 05의 되풀이를 덜고 정지 중의 시작과 전략 교체의 빈 칸을 채운다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3654 결재의 봇 유형의 실행 실패를 bot 03의 BotManager 절로 모은다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3654 결재의 봇 정지가 닫힌 감독자에서 내는 예외를 닫힌 까닭마다 나눠 적는다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3654 결재의 전략 교체와 재개, 알림 목록, 실행 루프, on_stop 호출 시점, cleanup의 꼴을 새 길에 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3654 결재의 전략 배정의 실행과 안내서의 바뀐 시작, 정지, 알림의 칸을 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3654 결재의 정지와 재개, 텔레그램 /stop, 수명주기 알림, 삭제의 청산을 새 길의 동작에 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **spec**: #3715 봇에서 나가는 것의 판정을 한 문단으로 모은다 — 때 넷과 그 우선순위, 답 셋, 남는 한계
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **spec**: #3715 판정을 지나는 자리를 이름으로 적고 생성 문서가 싣는 되풀이를 지운다 — 남는 한계는 삭제로 가는 봇 하나
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **spec**: #3718 기동이 저장된 바라는 상태와 사유로 봇을 세운다는 문장 — 멈춘 사유의 값 server_restart, 지운 한계 둘, 새 알림
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **spec**: #3718 기동이 저장된 바라는 상태와 사유로 봇을 세운다는 문장 — 멈춘 사유의 값 server_restart, 지운 한계 둘, 새 알림
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **spec**: #3718 기동이 저장된 바라는 상태와 사유로 봇을 세운다는 문장 — 멈춘 사유의 값 server_restart, 지운 한계 둘, 새 알림
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **spec**: #3718 기동이 저장된 바라는 상태와 사유로 봇을 세운다는 문장 — 멈춘 사유의 값 server_restart, 지운 한계 둘, 새 알림
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **spec**: #3718 저장의 자리와 저장이 닿기 전에 서버가 멈출 때의 한계를 한 문장으로 — 되풀이를 줄인다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **spec**: #3718 저장의 자리와 저장이 닿기 전에 서버가 멈출 때의 한계를 한 문장으로 — 되풀이를 줄인다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **spec**: #3718 저장의 자리와 저장이 닿기 전에 서버가 멈출 때의 한계를 한 문장으로 — 되풀이를 줄인다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **spec**: #3718 저장의 자리와 저장이 닿기 전에 서버가 멈출 때의 한계를 한 문장으로 — 되풀이를 줄인다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **spec**: #3756 시그널 채널의 연결은 채널을 등록한 뒤 감사를 남기고 겹친 연결은 거부되거나 닫힌다
+  ([#3759](https://github.com/joshua-jingu-lee/ante/pull/3759),
+  [`4f9e93e`](https://github.com/joshua-jingu-lee/ante/commit/4f9e93ef71ebaa1ab8aaa9a84c35a1fe1cc09096))
+
+- **spec**: #3757 저장이 실패한 설정 수정과 예산의 할당과 회수의 동작을 적는다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **spec**: #3764 읽기는 최신 커밋을 본다는 불변식을 core 스펙에 더한다
+  ([#3767](https://github.com/joshua-jingu-lee/ante/pull/3767),
+  [`92da5a7`](https://github.com/joshua-jingu-lee/ante/commit/92da5a7853d9b8a4bcf787567d12072d92372aea))
+
+- **spec**: #3765 규칙의 한도 0의 뜻을 적는다 — 가장 엄한 한도이고 매도는 막지 않는다
+  ([#3768](https://github.com/joshua-jingu-lee/ante/pull/3768),
+  [`b1077d1`](https://github.com/joshua-jingu-lee/ante/commit/b1077d189ad7f0699564237c5d015bf770044528))
+
+- **spec**: #3766 릴리스 후보 감사가 찾은 한계 여섯과 반례가 있는 문장을 사실대로 적는다
+  ([#3769](https://github.com/joshua-jingu-lee/ante/pull/3769),
+  [`6998677`](https://github.com/joshua-jingu-lee/ante/commit/69986779ad530ee4124861d7e7eb45454336c1ed))
+
+- **spec**: #3781 가상 체결의 outbox 정책과 취소를 끝까지 미루는 저장의 규칙을 적는다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **spec**: #3781 끝까지 도는 저장과 드레인 트리거의 문장을 실제의 범위로 좁힌다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **specs**: #2547 point-in-time 원칙과 지표 계산 규칙을 메타 리뷰 문안으로 바꾼다
+  ([#2603](https://github.com/joshua-jingu-lee/ante/pull/2603),
+  [`45c72c4`](https://github.com/joshua-jingu-lee/ante/commit/45c72c43e763d390186ae0928e27bbee3d3668b7))
+
+- **specs**: #2547 point-in-time 원칙의 기준을 공시 접수일로 맞춘다
+  ([#2603](https://github.com/joshua-jingu-lee/ante/pull/2603),
+  [`45c72c4`](https://github.com/joshua-jingu-lee/ante/commit/45c72c43e763d390186ae0928e27bbee3d3668b7))
+
+- **specs**: #2547 실행 분류 대응과 파생 지표 계산 규칙을 스펙으로 옮긴다
+  ([#2603](https://github.com/joshua-jingu-lee/ante/pull/2603),
+  [`45c72c4`](https://github.com/joshua-jingu-lee/ante/commit/45c72c43e763d390186ae0928e27bbee3d3668b7))
+
+- **specs**: #2547 지표 계산 규칙을 계산기가 읽는 컬럼으로 정의한다
+  ([#2603](https://github.com/joshua-jingu-lee/ante/pull/2603),
+  [`45c72c4`](https://github.com/joshua-jingu-lee/ante/commit/45c72c43e763d390186ae0928e27bbee3d3668b7))
+
+- **specs**: #2547 지표 계산 규칙의 접수일 판정과 대체 날짜를 코드대로 적는다
+  ([#2603](https://github.com/joshua-jingu-lee/ante/pull/2603),
+  [`45c72c4`](https://github.com/joshua-jingu-lee/ante/commit/45c72c43e763d390186ae0928e27bbee3d3668b7))
+
+- **specs**: #2586 포지션 이력 행이 없는 매도의 실현 손익을 0으로 센다고 적는다
+  ([#3389](https://github.com/joshua-jingu-lee/ante/pull/3389),
+  [`477f150`](https://github.com/joshua-jingu-lee/ante/commit/477f15098dd3a215e9c69770371ac4ffa6a2ec08))
+
+- **specs**: #2615 코드의 사본인 sql 블록 15개를 생성 DB 스키마 문서를 가리키는 말로 바꾼다
+  ([#2648](https://github.com/joshua-jingu-lee/ante/pull/2648),
+  [`e816d60`](https://github.com/joshua-jingu-lee/ante/commit/e816d60dc457e8dd9a5f6b44880565dc3d7665e7))
+
+- **specs**: #2621 일일 손실 한도의 대체 분모를 알려진 한계로 적는다 (이슈를 가리키던 두 문장)
+  ([#3649](https://github.com/joshua-jingu-lee/ante/pull/3649),
+  [`6086c34`](https://github.com/joshua-jingu-lee/ante/commit/6086c349afd12aada74cc9697c535944ae18e50a))
+
+- **specs**: #2628 서버의 데이터 루트·전략 디렉터리·로그 디렉터리를 설정 디렉터리 기준으로 적는다
+  ([#3394](https://github.com/joshua-jingu-lee/ante/pull/3394),
+  [`55a56e4`](https://github.com/joshua-jingu-lee/ante/commit/55a56e409462afc11f70ebe4a5b22bbbe19ef49a))
+
+- **specs**: #2637 일별 행에 기록되는 net_income을 지표 계산 규칙에 적는다
+  ([#2992](https://github.com/joshua-jingu-lee/ante/pull/2992),
+  [`7a4ab0f`](https://github.com/joshua-jingu-lee/ante/commit/7a4ab0f3e7e34650cff5eb1bf3392115a99e2771))
+
+- **specs**: #2638 MEMBER_INVALID_SCOPE의 예외 이름과 permission 분류의 뜻을 코드에 맞춘다
+  ([#2946](https://github.com/joshua-jingu-lee/ante/pull/2946),
+  [`2c892c7`](https://github.com/joshua-jingu-lee/ante/commit/2c892c73e67e30bcd32ea2ffef3e245b4e23afcc))
+
+- **specs**: #2639 suspend_all·system.halt 응답 모양과 LiveDataProvider 서술을 코드에 맞춘다
+  ([#2923](https://github.com/joshua-jingu-lee/ante/pull/2923),
+  [`ca6975c`](https://github.com/joshua-jingu-lee/ante/commit/ca6975c59fdedbbc71919df06993e778b0a0cd44))
+
+- **specs**: #2641 단일 에러 출구 문장을 더하고 AUTH_FAILED의 뜻을 좁힌다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **specs**: #2641 단일 출구 문장을 Click 예외가 아닌 Exception으로 좁힌다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **specs**: #2656 trades의 symbol_name을 걷어내고 sql 블록을 생성 문서로 돌린다
+  ([#2658](https://github.com/joshua-jingu-lee/ante/pull/2658),
+  [`0dc23c2`](https://github.com/joshua-jingu-lee/ante/commit/0dc23c2081443f1da71bff22f116a32db67830de))
+
+- **specs**: #2664 envelopes.md의 text 모드 오류 줄을 Error: <code>: <message>로 고친다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **specs**: #2664 strategy list의 --status 거부 코드를 03에 적고 대표 lock 참조를 절로 고친다 (PR ⑨ 리뷰 반영)
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- **specs**: #2664 에러 코드 손 표를 걷고 생성 문서를 가리킨다 (PR ⑨)
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- **specs**: #2665 ipc.md에 요청 모델 검증 자리와 출구를 적는다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **specs**: #2673 feed 명령 정의의 자리를 cli/commands/feed.py로 적는다
+  ([#2689](https://github.com/joshua-jingu-lee/ante/pull/2689),
+  [`3976b43`](https://github.com/joshua-jingu-lee/ante/commit/3976b43568fd21c253859acbe6ce03325e0d3246))
+
+- **specs**: #2673 대사 스케줄러의 자리를 Bot 모듈로 적는다
+  ([#2682](https://github.com/joshua-jingu-lee/ante/pull/2682),
+  [`72d7af1`](https://github.com/joshua-jingu-lee/ante/commit/72d7af1119fbd180d9f9a3d8c8c7bcdf3c29701a))
+
+- **specs**: #2683 ipc.md의 args·인자 검증 실패 행이 모든 명령의 요청 모델을 적는다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **specs**: #2687 IPCServer 수명주기의 허용 전이와 순서 밖 호출을 정한다
+  ([#2950](https://github.com/joshua-jingu-lee/ante/pull/2950),
+  [`0180c8a`](https://github.com/joshua-jingu-lee/ante/commit/0180c8ab7fd7f0a9e70e60674bffd5be85d8056e))
+
+- **specs**: #2738 CLI IPC 헬퍼 계약을 타입 예외와 진입점 훅의 문장으로 바꾼다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **specs**: #2738 CLI IPC 헬퍼 계약을 타입 예외와 진입점 훅의 문장으로 바꾼다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **specs**: #2738 CLI IPC 헬퍼 계약을 타입 예외와 진입점 훅의 문장으로 바꾼다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **specs**: #2738 CLI IPC 헬퍼 계약을 타입 예외와 진입점 훅의 문장으로 바꾼다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **specs**: #2738 CLI IPC 헬퍼 계약을 타입 예외와 진입점 훅의 문장으로 바꾼다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **specs**: #2738 ⑧-5 02-design-decisions.md의 낡은 middleware.py 줄 번호 참조를 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **specs**: #2738 ⑧-5 02-design-decisions.md의 낡은 middleware.py 줄 번호 참조를 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **specs**: #2738 ⑧-5 envelopes.md의 text 모드 문장을 남은 출구와 멱등 접두 규칙에 맞춘다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **specs**: #2738 ⑧-5 envelopes.md의 text 모드 문장을 남은 출구와 멱등 접두 규칙에 맞춘다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **specs**: #2738 인증 관문이 예외를 던지고 진입점 훅이 봉투를 낸다는 문장으로 고친다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **specs**: #2738 인증 관문이 예외를 던지고 진입점 훅이 봉투를 낸다는 문장으로 고친다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **specs**: #2738 인증 관문이 예외를 던지고 진입점 훅이 봉투를 낸다는 문장으로 고친다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **specs**: #2738 인증 관문이 예외를 던지고 진입점 훅이 봉투를 낸다는 문장으로 고친다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **specs**: #2742 E 행의 read-family 가리킴을 #1657로, 오류 코드 결정의 정본을 helpers로 고친다
+  ([#2971](https://github.com/joshua-jingu-lee/ante/pull/2971),
+  [`f9d9952`](https://github.com/joshua-jingu-lee/ante/commit/f9d995209ab9107eb42dc0c0c3f7aab03fa5aa81))
+
+- **specs**: #2742 계좌 서비스의 오류 코드 결정 서술과 계좌 id 계약의 follow-up 후보 행을 지금에 맞춘다
+  ([#2971](https://github.com/joshua-jingu-lee/ante/pull/2971),
+  [`f9d9952`](https://github.com/joshua-jingu-lee/ante/commit/f9d995209ab9107eb42dc0c0c3f7aab03fa5aa81))
+
+- **specs**: #2744 감사 실패 문단의 오류 로그와 알림 전달 서술을 사실대로 고친다
+  ([#3372](https://github.com/joshua-jingu-lee/ante/pull/3372),
+  [`6e11ab1`](https://github.com/joshua-jingu-lee/ante/commit/6e11ab17162d6623685d6824d5965b17f3fac301))
+
+- **specs**: #2744 변경 명령의 성공 뒤 감사 기록이 실패해도 성공으로 응답하고 오류 로그와 운영자 알림으로 남긴다고 적는다
+  ([#3372](https://github.com/joshua-jingu-lee/ante/pull/3372),
+  [`6e11ab1`](https://github.com/joshua-jingu-lee/ante/commit/6e11ab17162d6623685d6824d5965b17f3fac301))
+
+- **specs**: #2751 standard 계약의 CommandResult는 진입점 훅이 직렬화한다
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **specs**: #2752 ante-oracle을 가리키는 이력과 계약 근거 서술을 지운다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- **specs**: #2767 도메인 없는 CLI 입력 계약 위반의 CLI_* 문장을 새 코드에 대한 처방으로 고친다
+  ([#3390](https://github.com/joshua-jingu-lee/ante/pull/3390),
+  [`c07533e`](https://github.com/joshua-jingu-lee/ante/commit/c07533e5c0b4e2f6a16e53da748d79cf59213e26))
+
+- **specs**: #2767 에러 코드의 명명 규칙을 등록된 코드에 맞춘다
+  ([#3390](https://github.com/joshua-jingu-lee/ante/pull/3390),
+  [`c07533e`](https://github.com/joshua-jingu-lee/ante/commit/c07533e5c0b4e2f6a16e53da748d79cf59213e26))
+
+- **specs**: #2767 에러 코드의 명명 규칙을 등록된 코드에 맞춘다 — 접두는 등록된 코드에서 도출하고 두 코드의 설명을 바로잡는다
+  ([#3390](https://github.com/joshua-jingu-lee/ante/pull/3390),
+  [`c07533e`](https://github.com/joshua-jingu-lee/ante/commit/c07533e5c0b4e2f6a16e53da748d79cf59213e26))
+
+- **specs**: #2791 무음 시간대는 한국 시간으로 판정하고 검토 시각은 UTC로 저장한다고 적는다
+  ([#3388](https://github.com/joshua-jingu-lee/ante/pull/3388),
+  [`8114ead`](https://github.com/joshua-jingu-lee/ante/commit/8114eadee05c89a32713186f208fe8305b2ba940))
+
+- **specs**: #2795 같은 명령의 JSON data는 결과의 유무와 무관하게 같은 키를 낸다고 적는다
+  ([#3392](https://github.com/joshua-jingu-lee/ante/pull/3392),
+  [`bca7359`](https://github.com/joshua-jingu-lee/ante/commit/bca7359677b972d2e84918e2e79709189d43c091))
+
+- **specs**: #2810 backtest run의 실행 분류를 offline에서 external process로 코드에 맞춘다
+  ([#2972](https://github.com/joshua-jingu-lee/ante/pull/2972),
+  [`926530c`](https://github.com/joshua-jingu-lee/ante/commit/926530c75847f1cfa5920b2245a5e05efc1366f1))
+
+- **specs**: #2814 rule list와 rule info가 서버 기동과 같은 해석으로 만든 적용 규칙을 보인다고 적는다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **specs**: #2817 기간 요약과 거래 목록은 기본이 모든 계좌이고 --account로 한 계좌로 좁힌다
+  ([#3399](https://github.com/joshua-jingu-lee/ante/pull/3399),
+  [`6d01ad7`](https://github.com/joshua-jingu-lee/ante/commit/6d01ad71cccdae190c29bfe9d6477885080a8ec2))
+
+- **specs**: #2832 account 데이터 모델의 낡은 사본 셋(Account·BrokerPreset·_BROKER_REGISTRY)을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 account 데이터 모델의 코드와 같은 사본 셋을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 account 에러 클래스의 낡은 사본을 지우고 코드와 에러 코드 문서를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 AccountService 생성자 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 api-gateway의 캐시 키 주석 블록을 산문 한 줄로 바꾼다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 APIGateway._get_broker의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 ApprovalRequest의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 audit의 AuditLogger 생성자 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 BotStepCompletedEvent의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 BROKER_REGISTRY 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 CommissionInfo 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 Database 생성자의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 Instrument 모델 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 KISDomesticAdapter 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 Member 모델의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 RuleEngine 생성자의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 RuleEngineManager 생성자의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 ServiceRegistry의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 TestBrokerAdapter 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 Treasury 생성자의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 TreasuryManager의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 감사 로그 정리 루프의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 결재 만료 루프의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2832 백테스트 to_dict·_validate_config의 낡은 사본을 지우고 코드를 가리킨다
+  ([#2835](https://github.com/joshua-jingu-lee/ante/pull/2835),
+  [`b371a55`](https://github.com/joshua-jingu-lee/ante/commit/b371a55ba3f8ef6c26591f585b98f2ab9e9936c1))
+
+- **specs**: #2836 증권사 어댑터를 거치는 주문은 체결의 증분마다 상태 filled의 거래 행을 하나 만든다고 거래 기록 스펙에 적는다
+  ([#3367](https://github.com/joshua-jingu-lee/ante/pull/3367),
+  [`8730c11`](https://github.com/joshua-jingu-lee/ante/commit/8730c11dfe1871e9d8341a39dc534ae462c08a9a))
+
+- **specs**: #2840 전략 교체 결재의 봇 상태 규칙을 실행 중·정지 중만 거부로 적고 배정·교체 결재의 알려진 한계 둘을 적는다
+  ([#3374](https://github.com/joshua-jingu-lee/ante/pull/3374),
+  [`0daeae6`](https://github.com/joshua-jingu-lee/ante/commit/0daeae680f8e19a26272c25f35dd282104fcfe54))
+
+- **specs**: #2844 daily가 받는 분기를 「분기 끝 날짜가 오늘 이하인」 분기로 적고 낡은 테스트 문장 둘을 고친다
+  ([#3385](https://github.com/joshua-jingu-lee/ante/pull/3385),
+  [`376bea1`](https://github.com/joshua-jingu-lee/ante/commit/376bea1ff87c8391cfe3be02de147d7eea09db73))
+
+- **specs**: #2844 daily는 체크포인트를 읽지도 쓰지도 않는다고 적는다 — 체크포인트는 backfill만 올린다
+  ([#3385](https://github.com/joshua-jingu-lee/ante/pull/3385),
+  [`376bea1`](https://github.com/joshua-jingu-lee/ante/commit/376bea1ff87c8391cfe3be02de147d7eea09db73))
+
+- **specs**: #2872 봇의 스냅샷 디렉터리는 작업 사본이며 전략 교체 뒤 옛 파일이 남을 수 있다고 적는다 — 정리는 삭제와 생성·복원의 실패, 시스템 시작 때
+  ([#3371](https://github.com/joshua-jingu-lee/ante/pull/3371),
+  [`01dfe0a`](https://github.com/joshua-jingu-lee/ante/commit/01dfe0a04a488fd361f2db2966f20176a08d9c4d))
+
+- **specs**: #2873 받지 않는 전략으로 바꾸면 봇의 시그널 키를 폐기한다고 적는다
+  ([#3380](https://github.com/joshua-jingu-lee/ante/pull/3380),
+  [`1930946`](https://github.com/joshua-jingu-lee/ante/commit/19309465115a90844bb5c37b1511f9637b144ce6))
+
+- **specs**: #2875 broker order-history의 동일 계약 나열에서 treasury snapshot을 뺀다
+  ([#2958](https://github.com/joshua-jingu-lee/ante/pull/2958),
+  [`f9df3f0`](https://github.com/joshua-jingu-lee/ante/commit/f9df3f0e4aea450be6463fa1955978bd26b40b51))
+
+- **specs**: #2875 treasury snapshot·portfolio history가 기본값을 채운 실효 구간의 역전을 거부한다고 적는다
+  ([#2958](https://github.com/joshua-jingu-lee/ante/pull/2958),
+  [`f9df3f0`](https://github.com/joshua-jingu-lee/ante/commit/f9df3f0e4aea450be6463fa1955978bd26b40b51))
+
+- **specs**: #2881 IPC 응답의 필수 키는 부재가 틀린 사실이 되는 키에만 요구한다고 적는다
+  ([#3387](https://github.com/joshua-jingu-lee/ante/pull/3387),
+  [`1c20846`](https://github.com/joshua-jingu-lee/ante/commit/1c2084629f9e2787ba717e85a2e0a112bd8fbf74))
+
+- **specs**: #2893 일일 보고 직후 벽시계가 되돌아가면 이미 보고한 날을 다시 보고할 수 있다고 적는다
+  ([#3376](https://github.com/joshua-jingu-lee/ante/pull/3376),
+  [`4443110`](https://github.com/joshua-jingu-lee/ante/commit/4443110bf56d8493e97a4c97ac012dad75928b4b))
+
+- **specs**: #2900 리포트 보관이 검토 기록을 남기고 채택·폐기 결재가 리포트의 전략 이름·버전을 대조한다고 적는다
+  ([#3393](https://github.com/joshua-jingu-lee/ante/pull/3393),
+  [`7f76a94`](https://github.com/joshua-jingu-lee/ante/commit/7f76a94bf6d50a48b387ac6f4b18bf7806e5664e))
+
+- **specs**: #2906 키 검증의 두 검증 불가 갈래를 HTTP 상태로 정확히 가른다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **specs**: #2906 키 검증의 응답 형식 갈래와 남은 응답 모양 셋의 지금 동작을 적는다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **specs**: #2907 #2830 요청 한도 스펙을 코드에 맞춘다 — 게이트웨이는 계좌마다 공통 상한, 증권사별 한도는 어댑터가 계좌마다 지키고 주문에 우선권이 없다
+  ([#3378](https://github.com/joshua-jingu-lee/ante/pull/3378),
+  [`daa7966`](https://github.com/joshua-jingu-lee/ante/commit/daa79666248c490f6d9be946f984ba92ea1d79f8))
+
+- **specs**: #2907 #2830 요청 한도의 스펙을 코드에 맞춘다 — 게이트웨이는 계좌마다 공통 상한만 두고 증권사별 한도는 어댑터가 지킨다
+  ([#3378](https://github.com/joshua-jingu-lee/ante/pull/3378),
+  [`daa7966`](https://github.com/joshua-jingu-lee/ante/commit/daa79666248c490f6d9be946f984ba92ea1d79f8))
+
+- **specs**: #2921 정지 중인 봇은 시작·재개를 받지 않고 삭제 중인 봇의 시그널 키 재발급은 BOT_NOT_FOUND로 거부한다고 봇 스펙에 적는다
+  ([#3370](https://github.com/joshua-jingu-lee/ante/pull/3370),
+  [`d716f53`](https://github.com/joshua-jingu-lee/ante/commit/d716f53422517112ba347700c10e7de6b6b3cf6e))
+
+- **specs**: #2925 수집을 막는 시간대를 feed run도 시작할 때 검증해 거부한다고 적는다
+  ([#3396](https://github.com/joshua-jingu-lee/ante/pull/3396),
+  [`34223df`](https://github.com/joshua-jingu-lee/ante/commit/34223df3b17217a66de204b8a7579526f8836adf))
+
+- **specs**: #2926 signal connect의 표준 입력을 읽을 수 없으면 채널이 받기 전용으로 남는다고 적는다
+  ([#3377](https://github.com/joshua-jingu-lee/ante/pull/3377),
+  [`1b5c26b`](https://github.com/joshua-jingu-lee/ante/commit/1b5c26ba590ad1554f35e6686fc645af2d3fc04a))
+
+- **specs**: #2933 전략 배정 결재의 사전 검증이 봇의 존재를 확인한다
+  ([#2952](https://github.com/joshua-jingu-lee/ante/pull/2952),
+  [`ade05fb`](https://github.com/joshua-jingu-lee/ante/commit/ade05fb16be6d7e0a06a82534a5e8aa98eee5996))
+
+- **specs**: #2941 CLI 스펙의 middleware.py 줄 번호 참조 넷을 심볼 이름으로 바꾼다
+  ([#2967](https://github.com/joshua-jingu-lee/ante/pull/2967),
+  [`21da298`](https://github.com/joshua-jingu-lee/ante/commit/21da298b53891ffd1c8a30bddc096421436d3e3a))
+
+- **specs**: #2942 지운 해외 프리셋 행의 값을 1.1 초안 값으로 남긴다
+  ([#2966](https://github.com/joshua-jingu-lee/ante/pull/2966),
+  [`a40297e`](https://github.com/joshua-jingu-lee/ante/commit/a40297ea44731ccaf5e685927ca2de076b2f63b2))
+
+- **specs**: #2942 코드와 다른 스펙 문장 넷을 코드와 데이터 모델 문서에 맞춘다
+  ([#2966](https://github.com/joshua-jingu-lee/ante/pull/2966),
+  [`a40297e`](https://github.com/joshua-jingu-lee/ante/commit/a40297ea44731ccaf5e685927ca2de076b2f63b2))
+
+- **specs**: #2942 코드와 다른 스펙 문장을 코드에 맞춘다 — 계좌 id 도우미·오프라인 조립 예시·해외 프리셋·결재 CLI의 옵션
+  ([#2966](https://github.com/joshua-jingu-lee/ante/pull/2966),
+  [`a40297e`](https://github.com/joshua-jingu-lee/ante/commit/a40297ea44731ccaf5e685927ca2de076b2f63b2))
+
+- **specs**: #2960 결재 이력의 action 어휘를 코드가 기록하는 열세 값에 맞춘다
+  ([#2974](https://github.com/joshua-jingu-lee/ante/pull/2974),
+  [`66bfb99`](https://github.com/joshua-jingu-lee/ante/commit/66bfb992ac9b51ac2240b209fdf63216588d6abc))
+
+- **specs**: #2961 backfill의 방어 가드 범위를 data.go.kr 날짜 루프로 좁히고 nice 적용 시점을 feed start로 적는다
+  ([#2968](https://github.com/joshua-jingu-lee/ante/pull/2968),
+  [`6c61d27`](https://github.com/joshua-jingu-lee/ante/commit/6c61d2795fbce7620d1b321389045f41dfcebc77))
+
+- **specs**: #2961 data-feed·data-pipeline 스펙의 문장 넷을 코드의 지금 동작에 맞춘다
+  ([#2968](https://github.com/joshua-jingu-lee/ante/pull/2968),
+  [`6c61d27`](https://github.com/joshua-jingu-lee/ante/commit/6c61d2795fbce7620d1b321389045f41dfcebc77))
+
+- **specs**: #2962 검증 오류 메시지가 메시지 최대 크기를 넘으면 「외 N건」으로 줄인다고 적는다
+  ([#2969](https://github.com/joshua-jingu-lee/ante/pull/2969),
+  [`5e922b0`](https://github.com/joshua-jingu-lee/ante/commit/5e922b0ae591d4711d14bbfbd278fb37ab5fc761))
+
+- **specs**: #2965 오류 분류 문서의 「후속 작업과 분리」 표에서 끝난 후속 작업을 정리한다
+  ([#2970](https://github.com/joshua-jingu-lee/ante/pull/2970),
+  [`a15a325`](https://github.com/joshua-jingu-lee/ante/commit/a15a32517238139f9b9a174fe59908d45c7fdc01))
+
+- **specs**: #3057 broker order-history가 기본값을 채운 실효 구간의 역전을 브로커 호출 전에 거부한다고 적는다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **specs**: #3192 리소스 보호 머리말을 「세 가지 보호 장치」로, ante data delete의 --type을 선택 표기로 고친다
+  ([#3198](https://github.com/joshua-jingu-lee/ante/pull/3198),
+  [`ec2415d`](https://github.com/joshua-jingu-lee/ante/commit/ec2415d0451fcbbe0d1f0528bc593c8ce709752d))
+
+- **specs**: #3196 설정 개요·validate 행이 검사 대상을 경로 설정 넷과 주기 설정으로 한정한다 — 「전체 검증」 전칭을 걷어낸다
+  ([#3207](https://github.com/joshua-jingu-lee/ante/pull/3207),
+  [`32e09d2`](https://github.com/joshua-jingu-lee/ante/commit/32e09d262bfb47d09164f136541a364f46b6e116))
+
+- **specs**: #3196 설정 검증 절이 코드가 실제로 검사하는 경로 키 넷의 타입만 적고, 읽지 않는 parquet.base_path를 이관 alias로 적지 않는다
+  ([#3207](https://github.com/joshua-jingu-lee/ante/pull/3207),
+  [`32e09d2`](https://github.com/joshua-jingu-lee/ante/commit/32e09d262bfb47d09164f136541a364f46b6e116))
+
+- **specs**: #3197 일일 보고·스냅샷의 실행 시각 표에서 정의되지 않은 해외 프리셋 행을 지우고, 마감 시각을 KST로 읽는다는 지금의 동작과 한계를 적는다
+  ([#3200](https://github.com/joshua-jingu-lee/ante/pull/3200),
+  [`610276d`](https://github.com/joshua-jingu-lee/ante/commit/610276d4d1014747a44b2c552f143343ccb42bd5))
+
+- **specs**: #3204 시작 표식·PID 파일 경로가 링크이면 따라가지 않고 기동을 거부하고, 수집 보고서는 이름 자리에 무엇이든 있으면 다음 suffix로 넘어간다
+  ([#3208](https://github.com/joshua-jingu-lee/ante/pull/3208),
+  [`bea9f11`](https://github.com/joshua-jingu-lee/ante/commit/bea9f119c61efd61c2af7d59cc3d6760aa908fd8))
+
+- **specs**: #3299 자금 스펙의 시장가 매수 예약 버퍼 기본값 열거에 mock=0을 더한다
+  ([#3300](https://github.com/joshua-jingu-lee/ante/pull/3300),
+  [`7b27550`](https://github.com/joshua-jingu-lee/ante/commit/7b27550780580d3e573e38411a6ada8ee4c168c4))
+
+- **specs**: #3363 종목 마스터의 출처를 공개 종목 마스터 파일로 고치고 토큰 발급 경로 열거의 instrument sync를 서버 기동의 종목 적재로 바꾼다
+  ([#3365](https://github.com/joshua-jingu-lee/ante/pull/3365),
+  [`288bb42`](https://github.com/joshua-jingu-lee/ante/commit/288bb4250ef9006b2be92363347b12fc25d09620))
+
+- **specs**: #3369 정지된 계좌에서 봇의 시작·재개·배정의 재시작을 ACCOUNT_SUSPENDED로 거부한다고 적는다
+  ([#3375](https://github.com/joshua-jingu-lee/ante/pull/3375),
+  [`a47e796`](https://github.com/joshua-jingu-lee/ante/commit/a47e796a5b222eccb8a038addea1b888e4935cd1))
+
+- **specs**: #3382 순손익은 수수료를 거래마다 한 번 뺀다 — 이력의 손익에 매도 수수료가 이미 빠져 있다
+  ([#3397](https://github.com/joshua-jingu-lee/ante/pull/3397),
+  [`23f62bc`](https://github.com/joshua-jingu-lee/ante/commit/23f62bcc2b469309952eaecc3528e26447293094))
+
+- **specs**: #3384 받는 전략으로 바꿀 때 지금 전략이 받지 않으면 남은 시그널 키를 다시 묶기 전에 폐기한다고 적는다
+  ([#3391](https://github.com/joshua-jingu-lee/ante/pull/3391),
+  [`502e301`](https://github.com/joshua-jingu-lee/ante/commit/502e301889ff0215260ba45ad63ce2228f9a39f5))
+
+- **specs**: #3400 끊긴 동안의 REST 폴링을 실전 계좌만 켜고 모의는 끊김을 알리는 동작으로 스펙을 고친다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **specs**: #3400 낱말 수를 맞추려고 지운 문장을 되살리고 late-ccld 회계 제외의 한정 문장을 새 면제와 맞게 고친다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **specs**: #3400 확인된 거래일의 문단을 밖에서 보이는 말로 고치고 멈춤이 보호된 제출을 기다리는 테스트를 더한다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **specs**: #3543 문장 끝의 이슈 번호의 꼬리표를 떼고 낡은 이름 넷을 지금의 이름으로 고친다
+  ([#3562](https://github.com/joshua-jingu-lee/ante/pull/3562),
+  [`92fda9d`](https://github.com/joshua-jingu-lee/ante/commit/92fda9d26fa2b786a22f0ea6c236c514946ad29f))
+
+- **specs**: #3543 스펙의 낡은 함수 이름 넷을 지금의 이름으로 고친다
+  ([#3562](https://github.com/joshua-jingu-lee/ante/pull/3562),
+  [`92fda9d`](https://github.com/joshua-jingu-lee/ante/commit/92fda9d26fa2b786a22f0ea6c236c514946ad29f))
+
+- **specs**: #3543 스펙의 문장 끝의 이슈 번호의 꼬리표를 스크립트로 뗀다
+  ([#3562](https://github.com/joshua-jingu-lee/ante/pull/3562),
+  [`92fda9d`](https://github.com/joshua-jingu-lee/ante/commit/92fda9d26fa2b786a22f0ea6c236c514946ad29f))
+
+- **specs**: #3545 끊어진 상대 링크 둘을 고치고 logging·trade의 낱말 수 기준선을 내린다
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- **specs**: #3545 모듈마다의 호환 안내 파일 15개를 지우고 진입점을 README로 옮긴다
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3545 모듈마다의 호환 안내 파일 15개를 지운다 — README가 없는 8개 모듈의 파일은 계약의 본문이라 남긴다
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3545 호환 안내 파일로 가던 앵커 없는 링크를 모듈의 README로 바꾼다
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3545 호환 안내 파일을 설명하는 문장을 지운다 — 하위 문서의 머리 줄의 토막, 각 README의 안내 줄과 표의 행, 스펙 인덱스의 문단
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3545 호환 안내 파일의 절로 가던 앵커 링크 넷과 코드 블록 안의 경로 하나를 그 내용이 있는 하위 문서로 옮긴다
+  ([#3557](https://github.com/joshua-jingu-lee/ante/pull/3557),
+  [`78679e0`](https://github.com/joshua-jingu-lee/ante/commit/78679e0e1b492b7873089251f1235dd3ac832d0e))
+
+- **specs**: #3555 설정의 기본값의 손으로 쓴 표를 지우고 생성 문서를 가리킨다 — 스펙의 낱말 수 기준선 config를 3014로 내린다
+  ([#3559](https://github.com/joshua-jingu-lee/ante/pull/3559),
+  [`44edca5`](https://github.com/joshua-jingu-lee/ante/commit/44edca5ae00e2b15419622614d5dae238b8aa6a0))
+
+- **specs**: #3563 조회의 분류의 문장을 읽는 금액·수량·종목 코드로 좁히고 매수 가능의 필드 교체의 자리를 모델의 입구로 고친다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **specs**: #3563 조회의 출력의 값이 타입이 다르거나 읽을 수 없으면 JSONDecodeError로 끝난다고 적는다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **specs**: #3567 strategy 스펙의 낡은 문장 셋을 지금의 코드에 맞게 고친다
+  ([#3570](https://github.com/joshua-jingu-lee/ante/pull/3570),
+  [`b8c3e6f`](https://github.com/joshua-jingu-lee/ante/commit/b8c3e6f67861e6454d5a7b73d7977dd569a18fc9))
+
+- **specs**: #3568 거래소 조직번호의 생략 조건과 잔고의 합계의 자리를 머지 시점에 참이게 고친다
+  ([#3574](https://github.com/joshua-jingu-lee/ante/pull/3574),
+  [`268ea09`](https://github.com/joshua-jingu-lee/ante/commit/268ea09506db1066dc5cb0cc490bafd3dd2a8b52))
+
+- **specs**: #3575 봇 유형의 결재가 봇 ID와 전략 ID의 형식을 같은 모델로 검사한다는 문장과 봇 정지의 사전 검증 행을 더한다
+  ([#3578](https://github.com/joshua-jingu-lee/ante/pull/3578),
+  [`da55fb3`](https://github.com/joshua-jingu-lee/ante/commit/da55fb369a53ad7a81dc98b1ebd1b103c63cc61f))
+
+- **specs**: #3576 주문의 조회와 일별 체결의 출력의 값이 타입이 다르면 JSONDecodeError로 끝난다고 적는다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **specs**: #3583 CLI의 실행 분류의 명령 표를 지우고 생성 문서를 가리킨다
+  ([#3599](https://github.com/joshua-jingu-lee/ante/pull/3599),
+  [`b457e70`](https://github.com/joshua-jingu-lee/ante/commit/b457e70ef0134c4dc5d2efb3a7b1f3b1b8765aca))
+
+- **specs**: #3583 스펙의 CLI의 실행 분류의 명령 표를 지우고 생성 문서를 가리킨다
+  ([#3599](https://github.com/joshua-jingu-lee/ante/pull/3599),
+  [`b457e70`](https://github.com/joshua-jingu-lee/ante/commit/b457e70ef0134c4dc5d2efb3a7b1f3b1b8765aca))
+
+- **specs**: #3583 실행 분류의 표에만 있던 사실 넷을 그 명령의 절로 옮긴다
+  ([#3599](https://github.com/joshua-jingu-lee/ante/pull/3599),
+  [`b457e70`](https://github.com/joshua-jingu-lee/ante/commit/b457e70ef0134c4dc5d2efb3a7b1f3b1b8765aca))
+
+- **specs**: #3584 스탑 주문과 백테스트의 결과와 설정의 손으로 쓴 필드의 표를 지우고 생성 문서를 가리킨다
+  ([#3586](https://github.com/joshua-jingu-lee/ante/pull/3586),
+  [`d05a1df`](https://github.com/joshua-jingu-lee/ante/commit/d05a1df49d240c80b64da6e90935c28f6e15da0d))
+
+- **specs**: #3584 스탑 주문과 백테스트의 손으로 쓴 필드의 표를 지우고 생성 문서를 가리킨다
+  ([#3586](https://github.com/joshua-jingu-lee/ante/pull/3586),
+  [`d05a1df`](https://github.com/joshua-jingu-lee/ante/commit/d05a1df49d240c80b64da6e90935c28f6e15da0d))
+
+- **specs**: #3587 성과 지표와 전략 리포트와 백테스트 거래의 손으로 쓴 필드의 표를 지우고 생성 문서를 가리킨다
+  ([#3596](https://github.com/joshua-jingu-lee/ante/pull/3596),
+  [`99c4de5`](https://github.com/joshua-jingu-lee/ante/commit/99c4de5583b4c75cdd4ea6cca3affd69ca1c8b3e))
+
+- **specs**: #3588 거래 기록의 필드의 표를 지우고 사유에 대한 스펙의 문장을 코드에 맞춘다
+  ([#3603](https://github.com/joshua-jingu-lee/ante/pull/3603),
+  [`181b3c3`](https://github.com/joshua-jingu-lee/ante/commit/181b3c376a98cb235a7f68fd1613facd8eea894e))
+
+- **specs**: #3588 거래 기록의 필드의 표를 지우고 사유와 주문 ID의 문장을 코드에 맞춘다
+  ([#3603](https://github.com/joshua-jingu-lee/ante/pull/3603),
+  [`181b3c3`](https://github.com/joshua-jingu-lee/ante/commit/181b3c376a98cb235a7f68fd1613facd8eea894e))
+
+- **specs**: #3589 시그널의 거래 세션의 칸에서 연장 세션의 약속을 내린다 - 지금은 정규 세션만 지원한다
+  ([#3591](https://github.com/joshua-jingu-lee/ante/pull/3591),
+  [`d1da7d3`](https://github.com/joshua-jingu-lee/ante/commit/d1da7d34b5e11e43203fc7a50cc580d219a433d2))
+
+- **specs**: #3589 시그널의 거래 세션의 칸에서 연장 세션의 약속을 내린다 — 지금은 정규 세션만 지원한다
+  ([#3591](https://github.com/joshua-jingu-lee/ante/pull/3591),
+  [`d1da7d3`](https://github.com/joshua-jingu-lee/ante/commit/d1da7d34b5e11e43203fc7a50cc580d219a433d2))
+
+- **specs**: #3589 시그널의 거래 세션의 칸에서 일반 주문과 스탑 주문을 나눠 적는다
+  ([#3591](https://github.com/joshua-jingu-lee/ante/pull/3591),
+  [`d1da7d3`](https://github.com/joshua-jingu-lee/ante/commit/d1da7d34b5e11e43203fc7a50cc580d219a433d2))
+
+- **specs**: #3593 봇 생성의 결재의 설정의 텍스트 키와 실행 때의 계좌의 형식 검사를 적는다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **specs**: #3600 계좌와 봇 설정과 전략 레코드의 필드의 표를 지우고 생성 문서를 가리킨다
+  ([#3605](https://github.com/joshua-jingu-lee/ante/pull/3605),
+  [`9edcb36`](https://github.com/joshua-jingu-lee/ante/commit/9edcb360f873442710a3670e68f4bb57e7b0c800))
+
+- **specs**: #3600 규칙 판정의 입력의 필드의 표를 지우고 생성 문서를 가리킨다
+  ([#3607](https://github.com/joshua-jingu-lee/ante/pull/3607),
+  [`e3b7792`](https://github.com/joshua-jingu-lee/ante/commit/e3b77926f3e8fac17022521e382d9fa0a61f839e))
+
+- **specs**: #3608 서비스의 공개 메서드의 표 일곱을 지우고 소스를 가리킨다
+  ([#3610](https://github.com/joshua-jingu-lee/ante/pull/3610),
+  [`3ffea1f`](https://github.com/joshua-jingu-lee/ante/commit/3ffea1f44b11cafba74e45aac3acdfd6715c3452))
+
+- **specs**: #3612 남은 메서드와 생성자의 표 32개를 지우고 소스를 가리킨다 (게이트웨이, 백테스트, 증권사, CLI, 설정, 데이터, 이벤트 버스, 멤버, 알림,
+  전략) ([#3619](https://github.com/joshua-jingu-lee/ante/pull/3619),
+  [`7fc8f24`](https://github.com/joshua-jingu-lee/ante/commit/7fc8f244e6ba090ba4bd7879e9b7f65ba0672f41))
+
+- **specs**: #3612 메서드와 생성자의 표 27개를 지우고 소스를 가리킨다 (감사, 봇, 종목, 리포트, 규칙, 거래, 결재, 코어, IPC, 자금)
+  ([#3618](https://github.com/joshua-jingu-lee/ante/pull/3618),
+  [`3dee92e`](https://github.com/joshua-jingu-lee/ante/commit/3dee92eda0e5d1b4413c3a9d53fb2717b2bc7adb))
+
+- **specs**: #3612 문서 A의 메서드와 생성자의 표를 지우고 소스를 가리킨다 (작업 중)
+  ([#3618](https://github.com/joshua-jingu-lee/ante/pull/3618),
+  [`3dee92e`](https://github.com/joshua-jingu-lee/ante/commit/3dee92eda0e5d1b4413c3a9d53fb2717b2bc7adb))
+
+- **specs**: #3612 문서 B의 메서드와 생성자의 표를 지우고 소스를 가리킨다
+  ([#3619](https://github.com/joshua-jingu-lee/ante/pull/3619),
+  [`7fc8f24`](https://github.com/joshua-jingu-lee/ante/commit/7fc8f244e6ba090ba4bd7879e9b7f65ba0672f41))
+
+- **specs**: #3612 표에만 있던 계약 셋을 문장으로 남기고 낱말 수 기준선 열한 키를 잰 값으로 내린다
+  ([#3619](https://github.com/joshua-jingu-lee/ante/pull/3619),
+  [`7fc8f24`](https://github.com/joshua-jingu-lee/ante/commit/7fc8f244e6ba090ba4bd7879e9b7f65ba0672f41))
+
+- **specs**: #3613 남은 dataclass의 필드 표 열을 지우고 생성 문서를 가리킨다
+  ([#3617](https://github.com/joshua-jingu-lee/ante/pull/3617),
+  [`a81fc29`](https://github.com/joshua-jingu-lee/ante/commit/a81fc29f491affec8dd57e986c295f4481021129))
+
+- **specs**: #3621 계좌의 명령과 수정할 수 있는 필드의 표를 지우고 생성 문서와 소스를 가리킨다
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3621 나머지 표 아홉을 지우고 소스의 심볼과 독스트링을 가리킨다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3621 나머지 표 아홉을 지우고 소스의 심볼과 독스트링을 가리킨다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3621 나머지 표 아홉을 지우고 소스의 심볼과 독스트링을 가리킨다
+  ([#3636](https://github.com/joshua-jingu-lee/ante/pull/3636),
+  [`6300dc5`](https://github.com/joshua-jingu-lee/ante/commit/6300dc562ca0d8e827dc69fb158d4cbe9489d368))
+
+- **specs**: #3621 데이터 피드와 로그와 증권사와 데이터 파이프라인의 표를 지우고 정본을 가리킨다
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3621 리뷰의 nit 다섯을 반영해 가리키는 문장을 코드에 맞게 좁힌다
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3621 스펙의 나머지 표 아홉을 지우고 정본을 가리킨다 (거래, 리포트, 결재, 게이트웨이, 규칙, 전략, 자금, 백테스트)
+  ([#3636](https://github.com/joshua-jingu-lee/ante/pull/3636),
+  [`6300dc5`](https://github.com/joshua-jingu-lee/ante/commit/6300dc562ca0d8e827dc69fb158d4cbe9489d368))
+
+- **specs**: #3621 스펙의 표 열다섯을 지우고 정본을 가리킨다 (계좌, 데이터 피드, 로그, 증권사, 데이터 파이프라인, 코어)
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3621 지운 표를 가리키던 문장 셋을 정본으로 돌리고 낡은 말투를 걷는다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3621 지운 표를 가리키던 문장 셋을 정본으로 돌리고 낡은 말투를 걷는다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3621 지운 표를 가리키던 문장 셋을 정본으로 돌리고 낡은 말투를 걷는다
+  ([#3636](https://github.com/joshua-jingu-lee/ante/pull/3636),
+  [`6300dc5`](https://github.com/joshua-jingu-lee/ante/commit/6300dc562ca0d8e827dc69fb158d4cbe9489d368))
+
+- **specs**: #3621 코어의 PRAGMA와 시계의 표를 지우고 소스를 가리킨다
+  ([#3634](https://github.com/joshua-jingu-lee/ante/pull/3634),
+  [`0c2e925`](https://github.com/joshua-jingu-lee/ante/commit/0c2e925b0968d934098cffdb68b741b5ab35461f))
+
+- **specs**: #3622 리뷰 1회차를 반영해 멤버와 알림의 문장을 고친다
+  ([#3631](https://github.com/joshua-jingu-lee/ante/pull/3631),
+  [`17f8e32`](https://github.com/joshua-jingu-lee/ante/commit/17f8e32d1d7ebb3bd4eaa81e7fc99f9709de47a3))
+
+- **specs**: #3622 봇과 증권사의 알림의 문장을 코드의 category대로 고친다
+  ([#3631](https://github.com/joshua-jingu-lee/ante/pull/3631),
+  [`17f8e32`](https://github.com/joshua-jingu-lee/ante/commit/17f8e32d1d7ebb3bd4eaa81e7fc99f9709de47a3))
+
+- **specs**: #3622 봇의 알림의 문장을 운영의 경로로 좁힌다
+  ([#3631](https://github.com/joshua-jingu-lee/ante/pull/3631),
+  [`17f8e32`](https://github.com/joshua-jingu-lee/ante/commit/17f8e32d1d7ebb3bd4eaa81e7fc99f9709de47a3))
+
+- **specs**: #3622 이벤트의 표 열넷을 지우고 이벤트 카탈로그를 가리킨다
+  ([#3631](https://github.com/joshua-jingu-lee/ante/pull/3631),
+  [`17f8e32`](https://github.com/joshua-jingu-lee/ante/commit/17f8e32d1d7ebb3bd4eaa81e7fc99f9709de47a3))
+
+- **specs**: #3623 CLI 명령별 scope의 자리를 생성 문서의 scope 열로 맞춘다
+  ([#3644](https://github.com/joshua-jingu-lee/ante/pull/3644),
+  [`22e5e20`](https://github.com/joshua-jingu-lee/ante/commit/22e5e20e24eba10127ed60236057f1c767702e4a))
+
+- **specs**: #3623 IPC 명령의 표 열둘을 지우고 생성 문서와 핸들러를 가리킨다
+  ([#3632](https://github.com/joshua-jingu-lee/ante/pull/3632),
+  [`6631e39`](https://github.com/joshua-jingu-lee/ante/commit/6631e391ba2166097c5df4f72bf6674d3fd9c631))
+
+- **specs**: #3623 ipc.md의 명령의 표 열둘을 지우고 생성 문서와 핸들러를 가리킨다
+  ([#3632](https://github.com/joshua-jingu-lee/ante/pull/3632),
+  [`6631e39`](https://github.com/joshua-jingu-lee/ante/commit/6631e391ba2166097c5df4f72bf6674d3fd9c631))
+
+- **specs**: #3623 멤버 스펙의 도메인별 scope 표를 지우고 정본을 가리킨다
+  ([#3644](https://github.com/joshua-jingu-lee/ante/pull/3644),
+  [`22e5e20`](https://github.com/joshua-jingu-lee/ante/commit/22e5e20e24eba10127ed60236057f1c767702e4a))
+
+- **specs**: #3623 스펙의 도메인별 권한의 표를 지우고 정본을 가리킨다 (가이드의 표는 테스트로 권한 어휘와 묶는다)
+  ([#3644](https://github.com/joshua-jingu-lee/ante/pull/3644),
+  [`22e5e20`](https://github.com/joshua-jingu-lee/ante/commit/22e5e20e24eba10127ed60236057f1c767702e4a))
+
+- **specs**: #3624 결재 이력의 액션의 표를 지우고 HistoryAction을 가리킨다
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **specs**: #3624 경고의 종류의 표를 지우고 정본 WarningType을 가리킨다
+  ([#3633](https://github.com/joshua-jingu-lee/ante/pull/3633),
+  [`9bd619b`](https://github.com/joshua-jingu-lee/ante/commit/9bd619b488017f83a4bda0706074b7e12b94f706))
+
+- **specs**: #3624 앞 PR의 리뷰가 넘긴 문서의 nit 둘을 고친다 (경고의 종류의 규범, 정지 해제의 성공 응답)
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **specs**: #3624 정지 해제의 성공 응답이 처리 메서드의 성공의 문구를 가리킨다고 밝힌다
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **specs**: #3624 텔레그램의 지원 명령의 표를 지우고 명령의 목록을 가리킨다
+  ([#3630](https://github.com/joshua-jingu-lee/ante/pull/3630),
+  [`e8ae3f6`](https://github.com/joshua-jingu-lee/ante/commit/e8ae3f6f5c108802c4fe0d18b6f27b2c6df3d00c))
+
+- **specs**: #3624 확인 옵션의 표를 지우고 CONFIRMATION_REQUIRED_PATHS를 가리킨다
+  ([#3635](https://github.com/joshua-jingu-lee/ante/pull/3635),
+  [`b25d62c`](https://github.com/joshua-jingu-lee/ante/commit/b25d62c6a550180a830d5e10fd774075d9783415))
+
+- **specs**: #3625 구독의 표에 빠진 행 넷을 코드의 사실로 더하고, 시그널 채널의 절의 수를 바로잡는다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 리뷰 1회차 — 일일 리포트의 행과 자금의 이끄는 문장을 코드의 사실로, 시그널 연결의 낡은 「머지 후」 주의 넷을 지금의 사실로
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 증권사 프리셋의 표 두 벌을 한 벌로 — broker-adapter/06의 표를 지우고 account/03을 가리킨다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 증권사 프리셋의 표 두 벌을 한 벌로 — broker-adapter/06의 표를 지우고 account/03을 가리킨다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3625 코어의 이벤트의 표를 지우고 계좌 스펙을 가리키며, 닫힌 이슈에 대한 낡은 주의를 지운다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3640 broker의 admin에 대사 보정을 두고 두 명령의 권한을 적는다
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **specs**: #3645 감사 조회와 종목과 CLI의 표 여섯을 지우고 생성된 CLI 레퍼런스와 소스를 가리킨다
+  ([#3648](https://github.com/joshua-jingu-lee/ante/pull/3648),
+  [`9ae9b6f`](https://github.com/joshua-jingu-lee/ante/commit/9ae9b6fc2c2630d38547c0571237fa3310cf753a))
+
+- **specs**: #3645 감사의 기록 대상의 표 위의 문장에 등록 밖에서 직접 남기는 기록 셋을 적는다
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **specs**: #3645 감사의 기록 대상의 표를 action과 resource의 두 열로 줄이고 필드의 표 둘을 생성 문서로 가리킨다
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **specs**: #3645 게이트웨이와 증권사 어댑터와 자금의 메서드와 속성과 TTL의 표를 지우고 소스를 가리킨다
+  ([#3647](https://github.com/joshua-jingu-lee/ante/pull/3647),
+  [`ac7ac61`](https://github.com/joshua-jingu-lee/ante/commit/ac7ac61a30304b89fc3883fe46b7a52a61292f23))
+
+- **specs**: #3645 게이트웨이의 TTL의 근거에서 숫자를 빼고 RateLimitConfig를 필드로 가리킨다
+  ([#3647](https://github.com/joshua-jingu-lee/ante/pull/3647),
+  [`ac7ac61`](https://github.com/joshua-jingu-lee/ante/commit/ac7ac61a30304b89fc3883fe46b7a52a61292f23))
+
+- **specs**: #3645 계좌 ID와 데이터 파이프라인과 알림의 값과 함수의 표를 지우고 소스를 가리킨다
+  ([#3647](https://github.com/joshua-jingu-lee/ante/pull/3647),
+  [`ac7ac61`](https://github.com/joshua-jingu-lee/ante/commit/ac7ac61a30304b89fc3883fe46b7a52a61292f23))
+
+- **specs**: #3645 데이터 피드의 표 셋을 지우고 CLI 레퍼런스와 소스를 가리킨다
+  ([#3648](https://github.com/joshua-jingu-lee/ante/pull/3648),
+  [`9ae9b6f`](https://github.com/joshua-jingu-lee/ante/commit/9ae9b6fc2c2630d38547c0571237fa3310cf753a))
+
+- **specs**: #3645 생성 문서와 소스를 베낀 표 열여섯을 지우고 정본을 가리킨다 (이벤트, 권장 priority, CLI 옵션, 감사 조회, 데이터 피드) — 주문
+  흐름의 그림을 코드의 사실로 ([#3648](https://github.com/joshua-jingu-lee/ante/pull/3648),
+  [`9ae9b6f`](https://github.com/joshua-jingu-lee/ante/commit/9ae9b6fc2c2630d38547c0571237fa3310cf753a))
+
+- **specs**: #3645 소스를 가리키는 쪽의 표를 지우는 작업을 시작한다
+  ([#3647](https://github.com/joshua-jingu-lee/ante/pull/3647),
+  [`ac7ac61`](https://github.com/joshua-jingu-lee/ante/commit/ac7ac61a30304b89fc3883fe46b7a52a61292f23))
+
+- **specs**: #3645 소스를 베낀 메서드와 속성과 값의 표 열넷을 지우고 정본을 가리킨다 (게이트웨이, 증권사 어댑터, 자금, 계좌 ID, 데이터 파이프라인, 알림)
+  ([#3647](https://github.com/joshua-jingu-lee/ante/pull/3647),
+  [`ac7ac61`](https://github.com/joshua-jingu-lee/ante/commit/ac7ac61a30304b89fc3883fe46b7a52a61292f23))
+
+- **specs**: #3645 이벤트의 표 여섯과 권장 priority의 표를 지우고 이벤트 카탈로그와 차례의 선언을 가리킨다
+  ([#3648](https://github.com/joshua-jingu-lee/ante/pull/3648),
+  [`9ae9b6f`](https://github.com/joshua-jingu-lee/ante/commit/9ae9b6fc2c2630d38547c0571237fa3310cf753a))
+
+- **specs**: #3652 계좌 정지는 킬 스위치 알림을 정지 이벤트보다 먼저 내고, 발행이 끊긴 정지는 다시 보낸 정지가 끝까지 낸다
+  ([#3659](https://github.com/joshua-jingu-lee/ante/pull/3659),
+  [`59de501`](https://github.com/joshua-jingu-lee/ante/commit/59de50170166d3924a003c6ef5f3a552bdbd057e))
+
+- **specs**: #3656 ipc 스펙의 전과 뒤의 표를 지우고 지금의 규칙만 정의에 남긴다
+  ([#3657](https://github.com/joshua-jingu-lee/ante/pull/3657),
+  [`d52f0cd`](https://github.com/joshua-jingu-lee/ante/commit/d52f0cd83254e93bca956adc7f24107c68b736b5))
+
+- **specs**: #3656 봇의 정지와 삭제의 CLI 기한, 삭제 중인 봇의 시작의 BOT_NOT_FOUND, 회수를 부르는 주체를 적는다
+  ([#3657](https://github.com/joshua-jingu-lee/ante/pull/3657),
+  [`d52f0cd`](https://github.com/joshua-jingu-lee/ante/commit/d52f0cd83254e93bca956adc7f24107c68b736b5))
+
+- **strategy**: #2839 봇 배정 규칙을 직접 경로와 결재 경로로 갈라 적는다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **strategy**: #2839 채택은 결재로만, 실전 계좌의 봇은 채택된 전략만 받는다고 스펙에 적는다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **strategy**: #3263 스냅샷 재복사 위치를 「같은 경로」 대신 「그 봇의 스냅샷 디렉터리」로 적는다
+  ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3263 스냅샷 정리 실패 문장을 결과의 단정 대신 기제로 적는다
+  ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3263 전략 스냅샷의 정리는 best-effort — 검사·삭제의 운영체제 오류는 경고 뒤 진행한다
+  ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3269 전략 로더는 부를 때마다 소스를 컴파일해 실행하고 바이트코드 캐시를 읽지도 쓰지도 않는다고 스펙에 적는다
+  ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3274 로더가 검증기와 같은 읽기 함수로 읽은 텍스트를 컴파일한다고 적는다
+  ([#3276](https://github.com/joshua-jingu-lee/ante/pull/3276),
+  [`32560cb`](https://github.com/joshua-jingu-lee/ante/commit/32560cb81b6f0cf1316d8de52cdff8e730c9890c))
+
+- **strategy**: #3277 등록된 전략의 내용은 관리 사본으로 고정한다 — 원본 편집은 등록된 전략에 영향이 없다
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3277 제출의 사본 정리 문장을 코드의 경계로 좁힌다 — 행을 쓰는 단계의 인터럽트는 사본을 남긴다
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3416 허용되지 않은 상태 전이는 CLI와 IPC 두 경로 모두 STRATEGY_INVALID_STATUS_TRANSITION으로 거부한다
+  ([#3439](https://github.com/joshua-jingu-lee/ante/pull/3439),
+  [`493b951`](https://github.com/joshua-jingu-lee/ante/commit/493b9514a481ad7f90534528d735a65bc789a675))
+
+- **strategy**: #3458 update_status가 전이표 위반을 전용 예외로 거부함과 business_date_kst가 주말과 휴일을 거르지 않는 KST 날짜임을
+  독스트링에 적는다 ([#3480](https://github.com/joshua-jingu-lee/ante/pull/3480),
+  [`f545301`](https://github.com/joshua-jingu-lee/ante/commit/f545301cdd72466078c955c78877d8462410b378))
+
+- **strategy**: #3459 같은 전략의 전이가 겹쳐도 차례로 부른 것과 같은 결과가 된다고 레지스트리 스펙에 적는다
+  ([#3472](https://github.com/joshua-jingu-lee/ante/pull/3472),
+  [`bd76fc0`](https://github.com/joshua-jingu-lee/ante/commit/bd76fc0b7af91d0bd0ee8700847bd0e1a04ed6f6))
+
+- **trade**: #2626 운용 성과 MDD의 시작 자본과 분모를 스펙에 적는다
+  ([#2985](https://github.com/joshua-jingu-lee/ante/pull/2985),
+  [`c11dc30`](https://github.com/joshua-jingu-lee/ante/commit/c11dc30e58386fca7f3b7bd3d5a51463ff0babfd))
+
+- **trade**: #2705 종결된 주문도 같은 영업일의 늦은 체결을 반영하고 종결 상태를 유지하며, 감시 대상이 있으면 체결을 조회한다고 스펙에 적는다
+  ([#3063](https://github.com/joshua-jingu-lee/ante/pull/3063),
+  [`8f40b53`](https://github.com/joshua-jingu-lee/ante/commit/8f40b539aabf76c316ccec7a74e049b12784d3d1))
+
+- **trade**: #2819 포지션 캐시는 체결 트랜잭션이 커밋된 뒤에만 반영한다고 명시한다
+  ([#2861](https://github.com/joshua-jingu-lee/ante/pull/2861),
+  [`645858f`](https://github.com/joshua-jingu-lee/ante/commit/645858fbf2f215480352f4855c7535764e23f18f))
+
+- **trade**: #2820 가상 체결 진입점이 유한한 양수가 아닌 수량·가격을 거부한다고 적는다
+  ([#2902](https://github.com/joshua-jingu-lee/ante/pull/2902),
+  [`12f730b`](https://github.com/joshua-jingu-lee/ante/commit/12f730b74c24d9eda56bb008d8ae5517e095e9c1))
+
+- **trade**: #2894 보유를 넘는 매도 체결의 기록의 의미를 포지션 이력 스펙에 적는다 — 거래 기록은 증권사의 사실, 포지션은 봇의 장부
+  ([#3405](https://github.com/joshua-jingu-lee/ante/pull/3405),
+  [`72faffb`](https://github.com/joshua-jingu-lee/ante/commit/72faffb01c8378819c2e51435fd308f973e260d3))
+
+- **trade**: #3133 일일 보고가 보고 날짜의 KST 하루 체결을 세고 실현 손익을 KST 하루 조회로 읽는다고 적는다
+  ([#3137](https://github.com/joshua-jingu-lee/ante/pull/3137),
+  [`f166c35`](https://github.com/joshua-jingu-lee/ante/commit/f166c3510ac52ea4aea68845be94cfb1a286f5bb))
+
+- **trade**: #3433 계좌 ID 유효성 문장의 주어를 기간 요약 함수 셋으로 밝힌다
+  ([#3437](https://github.com/joshua-jingu-lee/ante/pull/3437),
+  [`89cd052`](https://github.com/joshua-jingu-lee/ante/commit/89cd0524c71f31d1adfe4aefa60b6bce963927f9))
+
+- **trade**: #3433 성과 추적기 스펙에 기간 요약이 계좌 ID가 유효하지 않은 행도 센다는 것을 적는다
+  ([#3437](https://github.com/joshua-jingu-lee/ante/pull/3437),
+  [`89cd052`](https://github.com/joshua-jingu-lee/ante/commit/89cd0524c71f31d1adfe4aefa60b6bce963927f9))
+
+- **trade**: #3452 거래 기록기 스펙에 get_trades가 빼는 행과 그 한계를 적는다
+  ([#3463](https://github.com/joshua-jingu-lee/ante/pull/3463),
+  [`95dd9e7`](https://github.com/joshua-jingu-lee/ante/commit/95dd9e7bc42d2a37046078fab7d6661d389aa59a))
+
+- **trade**: #3588 거래 기록의 주문 ID의 독스트링을 좁히고 시각의 독스트링을 더한다
+  ([#3598](https://github.com/joshua-jingu-lee/ante/pull/3598),
+  [`b4055b8`](https://github.com/joshua-jingu-lee/ante/commit/b4055b840ea42ecd7127d4446f62d254c1bf26ef))
+
+- **trade,report,backtest**: #3587 성과 지표와 전략 리포트와 백테스트 거래의 필드에 속성 독스트링을 두고 생성기의 대상에 더한다
+  ([#3594](https://github.com/joshua-jingu-lee/ante/pull/3594),
+  [`04e1f91`](https://github.com/joshua-jingu-lee/ante/commit/04e1f910b06896552bff29758bb03f4f8f0fcfe9))
+
+- **treasury**: #2775 같은 주문 id의 재예약 거부와 검증 이벤트의 버림을 스펙에 적는다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2842 만료된 주문의 잔여 예약을 부팅·잔고 동기화 주기에 회수한다고 적는다
+  ([#3303](https://github.com/joshua-jingu-lee/ante/pull/3303),
+  [`8736aca`](https://github.com/joshua-jingu-lee/ante/commit/8736aca2ed2201af4a3c534e3d07898da76538a6))
+
+- **treasury**: #3048 봇 정지는 열린 주문의 잔여 예약을 회수하지 않는다
+  ([#3053](https://github.com/joshua-jingu-lee/ante/pull/3053),
+  [`388d6ae`](https://github.com/joshua-jingu-lee/ante/commit/388d6aece1a714aed945cbdd579870976478dc4e))
+
+- **treasury**: #3092 실전 미할당을 D+2 예수금에서 봇들의 가용과 예약을 뺀 값으로 적는다
+  ([#3412](https://github.com/joshua-jingu-lee/ante/pull/3412),
+  [`e2d9402`](https://github.com/joshua-jingu-lee/ante/commit/e2d9402cb4860c9bf529ea9982c2957c90694144))
+
+- **treasury**: #3103 잔고 동기화가 받은 종목별 현재가를 받은 시각과 함께 내주는 계약을 적는다
+  ([#3105](https://github.com/joshua-jingu-lee/ante/pull/3105),
+  [`bff96e9`](https://github.com/joshua-jingu-lee/ante/commit/bff96e9ba1a4306f3b2771ff04f77d8b2a48d257))
+
+- **treasury**: #3135 가상 동기화가 유한한 실수가 아닌 시세를 조회 실패로 보고, 합계가 유한하지 않으면 그 회차를 실패시킨다고 적는다
+  ([#3138](https://github.com/joshua-jingu-lee/ante/pull/3138),
+  [`120ad15`](https://github.com/joshua-jingu-lee/ante/commit/120ad15f6f53792abcc9f1841d21b389a7a6d95f))
+
+- **treasury**: #3135 동기화 시세의 값 검사 문장을 합계 유한성 검사에 맞게 좁힌다
+  ([#3138](https://github.com/joshua-jingu-lee/ante/pull/3138),
+  [`120ad15`](https://github.com/joshua-jingu-lee/ante/commit/120ad15f6f53792abcc9f1841d21b389a7a6d95f))
+
+- **treasury**: #3434 수동 잔고 설정이 음수(미수)인 예수금을 바로잡지 못하는 한계를 자금 스펙에 적는다
+  ([#3435](https://github.com/joshua-jingu-lee/ante/pull/3435),
+  [`f5a7390`](https://github.com/joshua-jingu-lee/ante/commit/f5a73901229598d632c2a2454c4440966636f18c))
+
+- **treasury**: #3673 삭제 중이거나 삭제가 멈춘 봇의 예산 변경 거부와 같은 봇의 환수와 할당과 회수의 차례를 스펙에 적는다
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+### Features
+
+- **account**: #3652 킬 스위치 알림을 계좌 정지 이벤트보다 먼저 내고, 발행이 끊긴 정지는 다시 보낸 정지가 끝까지 낸다
+  ([#3659](https://github.com/joshua-jingu-lee/ante/pull/3659),
+  [`59de501`](https://github.com/joshua-jingu-lee/ante/commit/59de50170166d3924a003c6ef5f3a552bdbd057e))
+
+- **account**: #3652 킬 스위치 알림을 계좌 정지 이벤트보다 먼저 내고, 발행이 끊긴 정지를 다시 보내면 끝까지 간다 — 운영의 전환 전 준비
+  ([#3659](https://github.com/joshua-jingu-lee/ante/pull/3659),
+  [`59de501`](https://github.com/joshua-jingu-lee/ante/commit/59de50170166d3924a003c6ef5f3a552bdbd057e))
+
+- **bot**: #3566 봇의 한 번의 실행의 객체 BotRun을 들인다 — 아직 쓰는 곳은 없다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3572 봇 감독자의 코어를 들인다 — 봇마다의 큐와 태스크, 실행기의 프로토콜, 타이머의 토큰, 막는 수, 재진입, 닫힌 채 멈춤 (배선 없음)
+  ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **bot**: #3572 봇 수명주기의 감독자의 코어를 들인다 — 배선 없음
+  ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **bot**: #3656 봇의 정지와 삭제의 CLI 기한을 늘리고, 삭제 중인 봇의 시작을 BOT_NOT_FOUND로 내고, 정지의 회수를 봇 관리자로 옮긴다 — 운영의 전환
+  전 준비 ([#3657](https://github.com/joshua-jingu-lee/ante/pull/3657),
+  [`d52f0cd`](https://github.com/joshua-jingu-lee/ante/commit/d52f0cd83254e93bca956adc7f24107c68b736b5))
+
+- **bot**: #3656 정지와 삭제의 CLI 기한을 늘리고, 삭제 중인 봇의 시작을 BOT_NOT_FOUND로 내고, 정지의 회수를 옛 길의 봇 관리자로 옮긴다
+  ([#3657](https://github.com/joshua-jingu-lee/ante/pull/3657),
+  [`d52f0cd`](https://github.com/joshua-jingu-lee/ante/commit/d52f0cd83254e93bca956adc7f24107c68b736b5))
+
+- **bot**: #3713 정리 결과에서 주문의 취소 실패와 정리 단계의 실패를 가른다 — 알림에 「정리 단계 실패」 줄, JSON에 steps_failed
+  ([#3721](https://github.com/joshua-jingu-lee/ante/pull/3721),
+  [`a6b295f`](https://github.com/joshua-jingu-lee/ante/commit/a6b295f714dc4914e3791ed960181e9a03301bb7))
+
+- **bot**: #3713 정리 결과에서 주문의 취소 실패와 정리 단계의 실패를 가른다 — 알림에 줄 하나, JSON에 키 steps_failed
+  ([#3721](https://github.com/joshua-jingu-lee/ante/pull/3721),
+  [`a6b295f`](https://github.com/joshua-jingu-lee/ante/commit/a6b295f714dc4914e3791ed960181e9a03301bb7))
+
+- **bot**: #3718 기동이 행마다 저장된 바라는 상태와 사유로 봇을 세운다 — 표의 생성, 저장소의 배선, 꺼져 있을 때의 목록과 정보
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 기동이 행마다 저장된 바라는 상태와 사유로 봇을 세운다 — 표의 생성, 저장소의 배선, 꺼져 있을 때의 목록과 정보
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 기동이 행마다 저장된 바라는 상태와 사유로 봇을 세운다 — 표의 생성, 저장소의 배선, 꺼져 있을 때의 목록과 정보
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 기동이 행마다 저장된 바라는 상태와 사유로 봇을 세운다 — 표의 생성, 저장소의 배선, 꺼져 있을 때의 목록과 정보
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 꺼졌을 때의 봇 삭제를 접수로 바꾸고 다음 기동이 정리한다 — 따로 된 구현을 지운다 (셋째 PR)
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 다시 뜬 서버가 저장된 바라는 상태에서 봇의 상태와 멈춘 사유를 복원한다 — 어떤 봇도 스스로 시작하지 않는다 (둘째 PR)
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 바라는 상태의 저장소와 실행기의 저장을 더한다 — 저장소를 받지 않은 실행기는 지금처럼 아무것도 쓰지 않는다
+  ([#3727](https://github.com/joshua-jingu-lee/ante/pull/3727),
+  [`f3e00ba`](https://github.com/joshua-jingu-lee/ante/commit/f3e00ba7bfec72bb387a1adff2243e8d3e0361bb))
+
+- **bot**: #3718 봇의 바라는 상태를 쓰는 저장의 모듈과 실행기의 저장 — 운영의 배선은 다음 PR (첫 PR)
+  ([#3727](https://github.com/joshua-jingu-lee/ante/pull/3727),
+  [`f3e00ba`](https://github.com/joshua-jingu-lee/ante/commit/f3e00ba7bfec72bb387a1adff2243e8d3e0361bb))
+
+- **bot**: #3718 서버가 꺼져 있을 때의 봇 삭제를 바라는 상태 「삭제」의 접수로 — 따로 된 구현을 지운다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3720 기동이 정지된 계좌마다 주문 정리를 한 번 띄우고, 버려진 정리 단계의 늦은 스탑 만료를 계좌에 넘기지 않는다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **broker**: #2412 ante broker order-history read-only 명령 신설
+  ([#2455](https://github.com/joshua-jingu-lee/ante/pull/2455),
+  [`d4ba062`](https://github.com/joshua-jingu-lee/ante/commit/d4ba062ab044d52cca784e0d283da9edabb9460c))
+
+- **broker**: #2541 mock 브로커 타입 — 가상 전용, 가격 파일 주입
+  ([#2559](https://github.com/joshua-jingu-lee/ante/pull/2559),
+  [`f438e16`](https://github.com/joshua-jingu-lee/ante/commit/f438e165cf8cfe17fb2f26fce527bd6efa026f74))
+
+- **broker**: #2553 mock의 지연 모드가 주문 뒤 주문 이력 조회의 delay_polls번째 호출에 체결한다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **ci**: #2524 완료 조건 경고 태그를 post-merge 코멘트에 싣는다
+  ([#3038](https://github.com/joshua-jingu-lee/ante/pull/3038),
+  [`c65ede9`](https://github.com/joshua-jingu-lee/ante/commit/c65ede9235da70b0f8bf74e752c05fb31a3b6d1d))
+
+- **cli**: #2738 훅의 text 줄에 멱등 접두 규칙을 둔다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **cli**: #2751 account list·info·credentials·set-credentials의 JSON을 standard 봉투로 낸다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2751 account 명령 넷의 JSON 출력을 success envelope으로 옮긴다(raw_legacy → standard)
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2751 CommandResult와 진입점 출력 훅을 둔다
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **cli**: #2762 signal connect의 연결 실패 다섯 자리를 기존 IPC 예외로 옮겨 진입점 훅이 출력한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 signal connect의 연결 실패 다섯 자리를 기존 IPC 예외로 옮겨 진입점 훅이 출력한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 signal connect의 연결 실패 다섯 자리를 기존 IPC 예외로 옮겨 진입점 훅이 출력한다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 signal connect의 연결 실패 다섯 자리를 기존 IPC 예외로 옮겨 진입점 훅이 출력한다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **cli**: #2762 signal connect의 연결 실패를 공통 에러 출구로 옮기고 system start의 종료를 래칫의 허용 목록으로 뺀다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **cli**: #2762 strategy validate·submit의 실패 일곱 자리를 타입 예외와 details로 옮긴다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 strategy validate·submit의 실패 일곱 자리를 타입 예외와 details로 옮긴다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 strategy validate·submit의 실패 일곱 자리를 타입 예외와 details로 옮긴다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 STRATEGY_VALIDATION_FAILED의 예외 클래스 StrategyValidationFailedError를 등록한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 STRATEGY_VALIDATION_FAILED의 예외 클래스 StrategyValidationFailedError를 등록한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 STRATEGY_VALIDATION_FAILED의 예외 클래스 StrategyValidationFailedError를 등록한다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 에러 봉투에 details를 열고 strategy의 실패 출구를 공통 에러 출구로 옮긴다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 에러 봉투의 details와 text 상세 줄을 싣는 틀을 둔다(출력 무변경)
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 에러 봉투의 details와 text 상세 줄을 싣는 틀을 둔다(출력 무변경)
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 에러 봉투의 details와 text 상세 줄을 싣는 틀을 둔다(출력 무변경)
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2773 audit·config·report·rule·system 열두 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest·data·instrument·trade 명령의 JSON 성공 출력을 success envelope으로 옮긴다(raw_legacy →
+  standard) ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 backtest·data·instrument·trade 열네 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest·data·instrument·trade 열네 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot 명령의 JSON 출력을 success envelope으로 옮긴다(raw_legacy → standard)
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 bot 아홉 명령의 JSON을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 bot 아홉 명령의 JSON을 standard 봉투로 낸다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot 아홉 명령의 JSON을 standard 봉투로 낸다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 bot 아홉 명령의 JSON을 standard 봉투로 낸다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 CommandResult의 text가 줄을 돌려주는 callable도 받고 훅은 text 모드에서만 부른다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 member 일곱·approval 셋의 JSON을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 member 일곱·approval 셋의 JSON을 standard 봉투로 낸다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 member 일곱·approval 셋의 JSON을 standard 봉투로 낸다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 member 일곱·approval 셋의 JSON을 standard 봉투로 낸다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 member 일곱·approval 셋의 JSON을 standard 봉투로 낸다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 member·approval 명령의 JSON 출력을 success envelope으로 옮긴다(raw_legacy → standard)
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 strategy 여섯 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy 여섯 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy 여섯 명령의 JSON 성공 출력을 standard 봉투로 낸다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 text를 지연 평가로 받고 audit·config·report·rule·system 명령의 JSON 성공 출력을 success envelope으로
+  옮긴다 ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 treasury 일곱·broker 다섯 명령의 JSON을 standard 봉투로 낸다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 treasury 일곱·broker 다섯 명령의 JSON을 standard 봉투로 낸다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 treasury 일곱·broker 다섯 명령의 JSON을 standard 봉투로 낸다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 treasury·broker·strategy 명령의 JSON 성공 출력을 success envelope으로 옮긴다(raw_legacy →
+  standard) ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2817 기간 요약·거래 목록·전략 요약에 계좌 옵션을 더한다 — 기본은 모든 계좌 그대로이고 거래 목록의 JSON 행에 계좌 ID를 덧붙인다
+  ([#3399](https://github.com/joshua-jingu-lee/ante/pull/3399),
+  [`6d01ad7`](https://github.com/joshua-jingu-lee/ante/commit/6d01ad71cccdae190c29bfe9d6477885080a8ec2))
+
+- **core**: #2768 ante.core.clock — Clock
+  Protocol·SystemClock·now(tz)·monotonic()·set_clock·use_clock
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 ante.core.clock — Clock
+  Protocol·SystemClock·now(tz)·monotonic()·set_clock·use_clock
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 ante.core.clock — Clock
+  Protocol·SystemClock·now(tz)·monotonic()·set_clock·use_clock
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **core**: #2768 ante.core.clock — Clock
+  Protocol·SystemClock·now(tz)·monotonic()·set_clock·use_clock
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **docs**: #3715 봇에서 나가는 것의 판정의 표를 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **docs**: #3722 봇의 상태 머신의 요약을 전이 모델에서 생성한다 — 생성기와 생성 문서, CI의 어긋남 확인 (첫 PR)
+  ([#3725](https://github.com/joshua-jingu-lee/ante/pull/3725),
+  [`231f5b0`](https://github.com/joshua-jingu-lee/ante/commit/231f5b0ba7582a9e0aa7369770b3148d77741eb4))
+
+- **docs**: #3722 봇의 전이 모델에서 수명주기의 요약 문서를 내는 생성기를 들이고 CI가 어긋남을 잡게 한다 — 스펙의 손으로 쓴 절은 뒤의 PR에서 지운다
+  ([#3725](https://github.com/joshua-jingu-lee/ante/pull/3725),
+  [`231f5b0`](https://github.com/joshua-jingu-lee/ante/commit/231f5b0ba7582a9e0aa7369770b3148d77741eb4))
+
+- **github**: #2462 docs·test·chore·perf 이슈 폼 신설 — UI 등록 경로의 타입 축 커버리지
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **ipc**: #2665 system.halt·system.clear_halt가 요청 모델을 받는다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2665 요청 모델 기반 클래스와 _dispatch의 검증 자리를 들인다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2683 등록 표에서 IPC 명령 문서를 만드는 생성기를 들인다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **rule**: #3041 rule update 응답이 버린 저장 항목의 위치와 유형 이름을 dropped_items로 알린다
+  ([#3042](https://github.com/joshua-jingu-lee/ante/pull/3042),
+  [`b3328e6`](https://github.com/joshua-jingu-lee/ante/commit/b3328e64235d2099372713dc13b52966fac71f74))
+
+- **rule**: #3041 rule update의 응답이 버린 저장 항목을 알린다
+  ([#3042](https://github.com/joshua-jingu-lee/ante/pull/3042),
+  [`b3328e6`](https://github.com/joshua-jingu-lee/ante/commit/b3328e64235d2099372713dc13b52966fac71f74))
+
+- **scripts**: #2547 ast-identical에 「독스트링 줄 수가 base보다 늘지 않았다」를 더한다(F2)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **scripts**: #2547 주석 검사기에 소유자별 독스트링 길이 상한을 더한다
+  ([#2593](https://github.com/joshua-jingu-lee/ante/pull/2593),
+  [`c914e68`](https://github.com/joshua-jingu-lee/ante/commit/c914e68a5483c38a6d997d491130fd9383d672d3))
+
+- **scripts**: #3584 dataclass의 필드의 표를 소스에서 읽어 내는 생성기를 들인다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **scripts**: #3622 이벤트 카탈로그의 생성기를 두고 CI에서 검사한다
+  ([#3627](https://github.com/joshua-jingu-lee/ante/pull/3627),
+  [`f1ebe5a`](https://github.com/joshua-jingu-lee/ante/commit/f1ebe5a165f187cd43e85b8d8690fd7709d479cc))
+
+### Refactoring
+
+- #2709 account·audit·bot·gateway·member·rule·strategy·treasury·update의 mypy --strict 오류를 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **account,member**: #2657 계좌·멤버 상태에 전이표를 두고 상태 변경을 한 함수로 모은다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **approval**: #2654 ApprovalStatus에 전이표를 두고 결재 상태 변경을 한 함수로 모은다
+  ([#2661](https://github.com/joshua-jingu-lee/ante/pull/2661),
+  [`571a6a6`](https://github.com/joshua-jingu-lee/ante/commit/571a6a6e4535767954205265f4a0a05c87a5aa3d))
+
+- **approval**: #2692 main.py의 결재 실행기와 검증기를 approval 모듈로 옮긴다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **approval**: #2692 main.py의 결재 실행기와 검증기를 approval.handlers로 옮긴다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **approval**: #2709 approval 모듈의 mypy --strict 오류를 주석으로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **approval**: #3531 예산 변경의 금액 형식 판정을 전결 평가기와 같은 함수 하나로 쓴다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3547 예산 변경 결재의 매개변수를 한 모델로 읽고 결재 매개변수 처리의 고정 자료와 읽기 래칫을 들인다 — 운영 경로의 동작은 그대로
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3547 예산 변경의 검증기와 실행기와 전결 평가기가 BudgetChangeParams 한 모델로 읽는다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3593 간격의 타입과 범위를 core의 작은 모듈에 두고 바뀌는 칸 71을 덮어쓰기에 더한다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3593 봇 생성의 결재의 설정을 모델로 읽는다 (중단 지점)
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3624 결재 이력의 액션을 enum 하나로 모으고 스펙의 표를 지운다 (값은 그대로)
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **approval**: #3624 결재 이력의 액션을 HistoryAction 하나로 모은다 (값은 그대로)
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **approval**: #3658 결재의 봇 정지가 사유 approval을 넘긴다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+-
+  **approval,account,member,report,notification,instrument,audit,eventbus,data,strategy,backtest,core**:
+  #2768 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **autopilot**: #2538 메타 리뷰 narrow-scope — 승인 계획으로 축소
+  ([#2550](https://github.com/joshua-jingu-lee/ante/pull/2550),
+  [`342e200`](https://github.com/joshua-jingu-lee/ante/commit/342e2006f55230b4b711594d90a523fc304adc44))
+
+- **backtest**: #2709 backtest 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **bot**: #2673 대사 스케줄러를 bot/reconcile_scheduler.py로 옮겨 broker->bot 간선을 없앤다
+  ([#2682](https://github.com/joshua-jingu-lee/ante/pull/2682),
+  [`72d7af1`](https://github.com/joshua-jingu-lee/ante/commit/72d7af1119fbd180d9f9a3d8c8c7bcdf3c29701a))
+
+- **bot**: #2699 BotStatus에 전이표를 두고 봇 상태 변경을 한 함수로 모은다
+  ([#2702](https://github.com/joshua-jingu-lee/ante/pull/2702),
+  [`646a8a3`](https://github.com/joshua-jingu-lee/ante/commit/646a8a3c4ec0b14a9f5576d849765a3f8b22e9f7))
+
+- **bot**: #3336 봇 관리자의 쓰이지 않던 전략 규칙 적재·제거 코드를 지운다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **bot**: #3552 봇 수명주기의 상태·사건·효과·정책의 타입과 정리의 표를 들인다 — 배선 없음
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3552 봇 수명주기의 순수 전이 함수 step과 기동의 생성 함수 restore를 들인다 — 배선 없음
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3552 봇 수명주기의 순수 전이 함수와 전수 탐색과 속성 테스트를 들인다 — 배선 없음
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3552 전이 함수 모듈의 독스트링을 모듈 상한 3줄에 맞춘다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3566 봇과 봇 관리자가 실행의 객체를 쓴다 — 세대의 정수의 비교를 정체성으로 바꾼다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3566 봇의 한 번의 실행을 객체로 분리하고 세대의 정수의 비교를 정체성으로 바꾼다 — 동작은 그대로
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3592 S2a의 둘째 PR을 닫는다 — 관리자의 새 길과 그 테스트
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 감독자의 실제 실행기와 기본 동작을 들인다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3592 감독자의 실제 실행기와 기본 동작을 들인다 (운영의 동작은 그대로)
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3592 관리자에 supervised 분기를 들인다 (운영의 동작은 그대로)
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 관리자에 감독자의 새 길을 들인다 (운영의 동작은 그대로)
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 실행기의 효과 나눔을 줄이고 독스트링·린트 래칫을 맞춘다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3611 가라앉기 대기의 실패를 결과로 보고 종료 뒤의 정지를 잠근다
+  ([#3651](https://github.com/joshua-jingu-lee/ante/pull/3651),
+  [`9626772`](https://github.com/joshua-jingu-lee/ante/commit/9626772a3639494c6d2c7b871a67eca414f07d90))
+
+- **bot**: #3611 새 길에서 계좌의 정지와 재개가 감독자를 거친다 — 호출은 봇의 정지를 기다리지 않는다
+  ([#3651](https://github.com/joshua-jingu-lee/ante/pull/3651),
+  [`9626772`](https://github.com/joshua-jingu-lee/ante/commit/9626772a3639494c6d2c7b871a67eca414f07d90))
+
+- **bot**: #3653 새 길에 편집의 기한, 늦은 주문 취소의 낡음, 문맥 안의 전략 배정 거부를 들인다 — 운영의 전환 전 손질
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3653 새 길에 편집의 기한, 늦은 취소의 낡음, 문맥 안의 배정 거부를 들인다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3653 수명주기에 삭제 중이거나 삭제됨의 술어 is_deleting을 둔다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3654 운영의 봇 관리자를 새 길로 바꾸고 입구에 정리 결과와 멈춘 사유를 싣는다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3654 운영의 봇 수명주기를 감독자의 길로 전환하고, 입구에 정리 결과와 멈춘 사유를 싣는다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3658 새 길에 건너뛴 주문의 셈, 정리 결과의 꼴, 멈춘 사유의 판정, 편집 취소의 답을 들인다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3658 새 길에 건너뛴 주문의 줄, 멈춘 사유의 판정, 편집 취소의 답을 갖추고 관리자 수준의 빈 칸을 메운다 — 운영의 전환 전 준비
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3669 봇 관리자의 기본값을 새 길로 뒤집고, 깨지는 테스트의 생성 자리는 옛 길을 명시해 붙든다
+  ([#3672](https://github.com/joshua-jingu-lee/ante/pull/3672),
+  [`f4280de`](https://github.com/joshua-jingu-lee/ante/commit/f4280de4cb9c11d26be16bf26ee32314ffd07a9e))
+
+- **bot**: #3669 착수 ([#3672](https://github.com/joshua-jingu-lee/ante/pull/3672),
+  [`f4280de`](https://github.com/joshua-jingu-lee/ante/commit/f4280de4cb9c11d26be16bf26ee32314ffd07a9e))
+
+- **bot**: #3673 실행기의 단계 실행 독스트링에 멈춤 단계의 첫 실패에서 멈춤을 적는다
+  ([#3686](https://github.com/joshua-jingu-lee/ante/pull/3686),
+  [`9cbaf86`](https://github.com/joshua-jingu-lee/ante/commit/9cbaf86a259a82515b12a4e294bbd643175598cd))
+
+- **bot**: #3705 Bot의 옛 시작과 정지와 루프와 옛 전이 함수를 지운다 — 상태를 쓰는 자리는 실행기의 한 함수 (넷째 PR)
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 Bot의 옛 시작과 정지와 실행 루프와 그 도우미와 표지를 지운다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 관리자의 옛 갈래와 처리기와 정리와 재시작과 표지를 지운다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 관리자의 옛 갈래와 처리기와 정리와 재시작과 표지를 지운다
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3705 관리자의 옛 길과 표지와 생성자 인자 supervised를 지운다 — 운영의 두 자리는 인자 없이 관리자를 만든다 (셋째 PR)
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3705 봇 상태의 옛 전이의 표와 옛 전이 함수를 지운다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 수정과 교체의 몸을 편집 구간의 함수로 떼고 생성자 인자 supervised와 trade_service와 삭제의 인자를 지운다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 수정과 교체의 몸을 편집 구간의 함수로 떼고 생성자 인자 supervised와 trade_service와 삭제의 인자를 지운다
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝, 답의 앞으로 보낸다 — 함수 하나가 맡는다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝, 답의 앞으로 보낸다 — 함수 하나가 맡는다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝, 답의 앞으로 보낸다 — 함수 하나가 맡는다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝, 답의 앞으로 보낸다 — 함수 하나가 맡는다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝, 답의 앞으로 보낸다 — 함수 하나가 맡는다
+  ([#3732](https://github.com/joshua-jingu-lee/ante/pull/3732),
+  [`d3abad0`](https://github.com/joshua-jingu-lee/ante/commit/d3abad02e80c683c405e7a5ac2ee2b855f1d0546))
+
+- **bot**: #3718 바라는 상태의 저장을 그 전이의 효과의 끝으로 옮긴다 — 저장의 기다림이 표시와 발행과 스탑 만료를 늦추지 않게
+  ([#3732](https://github.com/joshua-jingu-lee/ante/pull/3732),
+  [`d3abad0`](https://github.com/joshua-jingu-lee/ante/commit/d3abad02e80c683c405e7a5ac2ee2b855f1d0546))
+
+- **bot**: #3718 복원의 보이는 상태를 Bot의 생성자가 받는다 — 실행기의 show_restored를 걷어내고, 등록 직후 봇과 감독자의 보이는 상태가 같은 칸과
+  시작의 저장이 종료에 잘린 칸 ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 복원의 보이는 상태를 Bot의 생성자가 받는다 — 실행기의 show_restored를 걷어내고, 등록 직후 봇과 감독자의 보이는 상태가 같은 칸과
+  시작의 저장이 종료에 잘린 칸 ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 복원의 보이는 상태를 Bot의 생성자가 받는다 — 실행기의 show_restored를 걷어내고, 등록 직후 봇과 감독자의 보이는 상태가 같은 칸과
+  시작의 저장이 종료에 잘린 칸 ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 복원의 보이는 상태를 Bot의 생성자가 받는다 — 실행기의 show_restored를 걷어내고, 등록 직후 봇과 감독자의 보이는 상태가 같은 칸과
+  시작의 저장이 종료에 잘린 칸 ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3722 보이는 상태의 손 비교를 이름 붙은 집합 셋으로 모으고 등록의 확인의 자리를 허용 목록으로 잠근다 (둘째 PR)
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3722 보이는 상태의 이름 붙은 집합 셋을 전이 모델에 두고 쓰는 자리 다섯이 그것을 쓴다 — 옛 전이의 표를 지워 전이표를 하나로
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3748 「삭제로 가는가」를 그 봇의 감독자에 묻고 등록의 도우미를 지운다 — 손으로 넣은 등록 확인이 11에서 1이 된다 (셋째 PR)
+  ([#3751](https://github.com/joshua-jingu-lee/ante/pull/3751),
+  [`6f98b07`](https://github.com/joshua-jingu-lee/ante/commit/6f98b07377fdf3fa2195f4968ae11d25ab1e9551))
+
+- **bot**: #3748 「삭제로 가는가」를 그 봇의 감독자의 상태에 묻고 등록의 확인을 하나로 줄인다
+  ([#3751](https://github.com/joshua-jingu-lee/ante/pull/3751),
+  [`6f98b07`](https://github.com/joshua-jingu-lee/ante/commit/6f98b07377fdf3fa2195f4968ae11d25ab1e9551))
+
+- **bot**: #3748 삭제된 봇의 행을 고치지 않는 조건을 저장의 문장에 두고 편집의 등록 확인 넷을 지운다
+  ([#3749](https://github.com/joshua-jingu-lee/ante/pull/3749),
+  [`f1a3fc9`](https://github.com/joshua-jingu-lee/ante/commit/f1a3fc9feff2b388488c27dd79588ea358abe874))
+
+- **bot**: #3748 삭제된 봇의 행을 고치지 않는 조건을 저장의 문장에 두고 편집의 등록 확인 넷을 지운다 (첫 PR)
+  ([#3749](https://github.com/joshua-jingu-lee/ante/pull/3749),
+  [`f1a3fc9`](https://github.com/joshua-jingu-lee/ante/commit/f1a3fc9feff2b388488c27dd79588ea358abe874))
+
+- **bot**: #3748 시그널 키의 폐기와 발급을 문장 하나로 만들고 등록 확인 셋을 지운다 — 삭제와 겹쳐도 키가 남지 않는다 (둘째 PR)
+  ([#3750](https://github.com/joshua-jingu-lee/ante/pull/3750),
+  [`aaea9e5`](https://github.com/joshua-jingu-lee/ante/commit/aaea9e55a32a197949d8bd396e2d03470d33fc7a))
+
+- **bot**: #3748 시그널 키의 폐기와 발급을 문장 하나로 만들고 키의 등록 확인 셋을 지운다
+  ([#3750](https://github.com/joshua-jingu-lee/ante/pull/3750),
+  [`aaea9e5`](https://github.com/joshua-jingu-lee/ante/commit/aaea9e55a32a197949d8bd396e2d03470d33fc7a))
+
+- **bot,broker**: #2547 봇·브로커의 독스트링을 상한 안으로 고쳐 쓴다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **broker**: #2709 broker 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **broker**: #3057 주문 이력 기본 구간을 「지금」을 받는 공유 순수 함수로 올리고 KIS 어댑터가 쓴다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **broker**: #3548 KIS 공통 응답을 KISResponse 모델 한 입구로 읽는다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **broker**: #3548 KIS 공통 응답을 모델 한 입구로 읽고 응답 dict의 직접 읽기를 함수별 래칫으로 고정한다 — 동작은 그대로
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **broker**: #3560 KIS 신규 주문의 출력과 연속 조회와 토큰과 접속키의 응답을 모델로 읽는다 — 동작은 그대로
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker**: #3560 신규 주문의 출력·연속 조회·토큰·접속키의 응답을 모델 넷으로 읽는다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker,gateway**: #2768 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **broker,gateway**: #2768 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **broker,trade,feed**: #2657 회로차단기에 전이표 검사를 두고 결과 분류 enum 둘에 빈 전이표를 둔다
+  ([#2676](https://github.com/joshua-jingu-lee/ante/pull/2676),
+  [`6e67851`](https://github.com/joshua-jingu-lee/ante/commit/6e67851e97bcc58b108dd84ba21d7117f2a1f2c6))
+
+- **ci**: #2509 A축으로 스코프 축소 + fenceOpenedInSection 미리셋 수정
+  ([#2525](https://github.com/joshua-jingu-lee/ante/pull/2525),
+  [`69492e6`](https://github.com/joshua-jingu-lee/ante/commit/69492e61e16b76ca72b1c36cc608cd93f28777c5))
+
+- **ci**: #3036 교집합 공집합 판정을 건수 합 0 하나로 닫는다
+  ([#3037](https://github.com/joshua-jingu-lee/ante/pull/3037),
+  [`b8bdda8`](https://github.com/joshua-jingu-lee/ante/commit/b8bdda8ad2a37dfb806fbb4ea7a227407bdd0fc2))
+
+- **cli**: #2540 cli의 주석을 전부 지우고 줄 번호 허용목록을 맞춘다
+  ([#2581](https://github.com/joshua-jingu-lee/ante/pull/2581),
+  [`0c89c07`](https://github.com/joshua-jingu-lee/ante/commit/0c89c07573f63fcbc3b051b61a6899dfc0b3fc7e))
+
+- **cli**: #2540 cli의 주석을 전부 지운다 ([#2581](https://github.com/joshua-jingu-lee/ante/pull/2581),
+  [`0c89c07`](https://github.com/joshua-jingu-lee/ante/commit/0c89c07573f63fcbc3b051b61a6899dfc0b3fc7e))
+
+- **cli**: #2547 CLI의 독스트링을 상한 안으로 고쳐 쓰고 줄 번호 허용목록을 맞춘다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **cli**: #2547 독스트링을 상한 안으로 줄이고 줄 번호 허용목록을 맞춘다
+  ([#2617](https://github.com/joshua-jingu-lee/ante/pull/2617),
+  [`fdbdf74`](https://github.com/joshua-jingu-lee/ante/commit/fdbdf74c21cad35e99e2ad86a329c0300e138a2c))
+
+- **cli**: #2547 모듈·클래스·함수 독스트링을 상한 안으로 줄인다
+  ([#2617](https://github.com/joshua-jingu-lee/ante/pull/2617),
+  [`fdbdf74`](https://github.com/joshua-jingu-lee/ante/commit/fdbdf74c21cad35e99e2ad86a329c0300e138a2c))
+
+- **cli**: #2547 요약 줄이 코드와 다른 private 독스트링 셋을 고쳐 쓰기 목록으로 되돌린다
+  ([#2617](https://github.com/joshua-jingu-lee/ante/pull/2617),
+  [`fdbdf74`](https://github.com/joshua-jingu-lee/ante/commit/fdbdf74c21cad35e99e2ad86a329c0300e138a2c))
+
+- **cli**: #2547 코드와 다른 남은 줄을 지우고 init `_fail`을 고쳐 쓰기 목록으로 되돌린다
+  ([#2617](https://github.com/joshua-jingu-lee/ante/pull/2617),
+  [`fdbdf74`](https://github.com/joshua-jingu-lee/ante/commit/fdbdf74c21cad35e99e2ad86a329c0300e138a2c))
+
+- **cli**: #2641 ipc_send가 세 경우를 ClickException의 타입 예외로 던진다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2664 account·member의 에러 출구를 타입 예외로 옮기고 코드 넷을 등록한다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 account의 에러 출구를 타입 예외로 옮긴다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 approval·bot의 에러 출구를 타입 예외로 옮기고 코드 일곱을 등록한다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **cli**: #2664 approval·bot의 에러 출구를 타입 예외로 옮긴다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **cli**: #2664 backtest·data·instrument의 에러 출구를 타입 예외로 옮긴다
+  ([#2685](https://github.com/joshua-jingu-lee/ante/pull/2685),
+  [`201f4bf`](https://github.com/joshua-jingu-lee/ante/commit/201f4bf08e37668bc02e3a3df0a488c5b043fe98))
+
+- **cli**: #2664 broker의 에러 출구를 타입 예외로 옮기고 직접 연결 폴백을 서버 미기동으로 좁힌다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2664 config·rule·system·audit·init·update의 에러 출구를 타입 예외로 옮기고 스펙을 어기던 출구 넷을 맞춘다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **cli**: #2664 config·rule·system·init·update와 instrument sync의 에러 출구를 타입 예외로 옮긴다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **cli**: #2664 member의 에러 출구를 타입 예외로 옮긴다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 rule update의 포괄 catch가 레지스트리가 아는 예외만 그대로 올린다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **cli**: #2664 strategy submit 등록 단계의 text 출구가 JSON 출력과 같은 코드를 낸다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 trade·report의 에러 출구를 타입 예외로 옮기고 보존 표 도구를 들인다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 trade·report의 에러 출구를 타입 예외로 옮긴다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 treasury·strategy의 에러 출구를 타입 예외로 옮기고 코드 일곱을 등록한다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 treasury·strategy의 에러 출구를 타입 예외로 옮긴다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2673 feed 명령 모듈을 cli/commands/feed.py로 옮겨 feed->cli 간선을 없앤다
+  ([#2689](https://github.com/joshua-jingu-lee/ante/pull/2689),
+  [`3976b43`](https://github.com/joshua-jingu-lee/ante/commit/3976b43568fd21c253859acbe6ce03325e0d3246))
+
+- **cli**: #2674 report submit의 성공 반환을 저장의 try 밖으로 옮긴다
+  ([#2957](https://github.com/joshua-jingu-lee/ante/pull/2957),
+  [`daf2c47`](https://github.com/joshua-jingu-lee/ante/commit/daf2c4730be0f6b87805e551f93fc4559339b732))
+
+- **cli**: #2719 account 명령의 mypy --strict 오류를 주석으로 없앤다
+  ([#2739](https://github.com/joshua-jingu-lee/ante/pull/2739),
+  [`f9ecf2f`](https://github.com/joshua-jingu-lee/ante/commit/f9ecf2f7fe4eaea2756218949947b71ce8f64ec0))
+
+- **cli**: #2719 account·member 명령 파일의 mypy --strict 오류를 없앤다
+  ([#2739](https://github.com/joshua-jingu-lee/ante/pull/2739),
+  [`f9ecf2f`](https://github.com/joshua-jingu-lee/ante/commit/f9ecf2f7fe4eaea2756218949947b71ce8f64ec0))
+
+- **cli**: #2719 approval 명령의 mypy --strict 오류를 주석으로 없앤다
+  ([#2728](https://github.com/joshua-jingu-lee/ante/pull/2728),
+  [`371838d`](https://github.com/joshua-jingu-lee/ante/commit/371838d955bb71a016c75e345e72d3d76d156cd4))
+
+- **cli**: #2719 approval·treasury·strategy 명령 파일의 mypy --strict 오류를 없앤다
+  ([#2728](https://github.com/joshua-jingu-lee/ante/pull/2728),
+  [`371838d`](https://github.com/joshua-jingu-lee/ante/commit/371838d955bb71a016c75e345e72d3d76d156cd4))
+
+- **cli**: #2719 bot 명령의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2733](https://github.com/joshua-jingu-lee/ante/pull/2733),
+  [`899a1a6`](https://github.com/joshua-jingu-lee/ante/commit/899a1a69cc4a0605c25fb77c1998650b6ebf9381))
+
+- **cli**: #2719 bot·broker 명령 파일의 mypy --strict 오류를 없앤다
+  ([#2733](https://github.com/joshua-jingu-lee/ante/pull/2733),
+  [`899a1a6`](https://github.com/joshua-jingu-lee/ante/commit/899a1a69cc4a0605c25fb77c1998650b6ebf9381))
+
+- **cli**: #2719 broker 명령의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2733](https://github.com/joshua-jingu-lee/ante/pull/2733),
+  [`899a1a6`](https://github.com/joshua-jingu-lee/ante/commit/899a1a69cc4a0605c25fb77c1998650b6ebf9381))
+
+- **cli**: #2719 cli/formatter·main의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **cli**: #2719 cli/middleware의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2719 feed·ipc_helpers의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2719 main·ipc·cli 공용 파일과 명령 파일 열의 mypy --strict 오류를 없앤다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **cli**: #2719 member 명령의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2739](https://github.com/joshua-jingu-lee/ante/pull/2739),
+  [`f9ecf2f`](https://github.com/joshua-jingu-lee/ante/commit/f9ecf2f7fe4eaea2756218949947b71ce8f64ec0))
+
+- **cli**: #2719 report·backtest를 닫고 init·config를 본문 표기로 되돌린다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **cli**: #2719 strategy 명령의 mypy --strict 오류를 주석으로 없앤다
+  ([#2728](https://github.com/joshua-jingu-lee/ante/pull/2728),
+  [`371838d`](https://github.com/joshua-jingu-lee/ante/commit/371838d955bb71a016c75e345e72d3d76d156cd4))
+
+- **cli**: #2719 treasury 명령의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2728](https://github.com/joshua-jingu-lee/ante/pull/2728),
+  [`371838d`](https://github.com/joshua-jingu-lee/ante/commit/371838d955bb71a016c75e345e72d3d76d156cd4))
+
+- **cli**: #2719 남은 strict 오류 21건을 없애고 mypy strict를 전역으로 켠다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2719 명령 파일 열 개의 mypy --strict 오류를 주석으로 없앤다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **cli**: #2719 줄 번호로 잠긴 allowlist 줄이 움직이지 않게 주석을 고친다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **cli**: #2727 호출되지 않는 도우미 둘을 지우고 기준선을 내린다
+  ([#2903](https://github.com/joshua-jingu-lee/ante/pull/2903),
+  [`861cd35`](https://github.com/joshua-jingu-lee/ante/commit/861cd358ce4404571f899a113ee358d32192bc21))
+
+- **cli**: #2738 account의 _exit_with_error 20곳을 타입 예외로 옮기고 알려진 한계 여섯을 등록한다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **cli**: #2738 cold-path 가드와 _validators 세 도우미가 타입 예외를 던진다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **cli**: #2738 feed 명령의 에러 출구를 타입 예외로 옮기고 코드 14종을 등록한다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 IPC 예외 셋의 기반을 Exception으로 바꾸고 코드 복원 블록 열을 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 IPC 예외 셋의 기반을 Exception으로 바꾸고 코드 복원 블록 열을 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 IPC 예외 셋의 기반을 Exception으로 바꾸고 코드 복원 블록 열을 지운다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 IPC 예외 셋의 기반을 Exception으로 바꾸고 코드 복원 블록 열을 지운다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 IPC 예외 셋의 기반을 Exception으로 바꾸고 코드 복원 블록 열을 지운다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 IPC 예외의 기반을 Exception으로 바꾸고 복원 블록 10을 지운다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 ⑧-4 feed 명령의 에러 출구를 타입 예외로 옮긴다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 ⑧-4 feed 명령의 에러 출구를 타입 예외로 옮긴다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 ⑧-4 feed 명령의 에러 출구를 타입 예외로 옮긴다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 ⑧-5 feed 헬퍼 여섯이 쓰지 않는 fmt 인자를 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 ⑧-5 feed 헬퍼 여섯이 쓰지 않는 fmt 인자를 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 남은 코드 셋을 등록하고 emit_cli_error·Family A 판정·보존 표 도구를 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 인증·DB 암호화 키 관문의 출구를 타입 예외와 진입점 훅으로 옮긴다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 인증·DB 암호화 키 관문이 타입 예외를 던지고 진입점 훅이 봉투를 만든다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 인증·DB 암호화 키 관문이 타입 예외를 던지고 진입점 훅이 봉투를 만든다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 인증·DB 암호화 키 관문이 타입 예외를 던지고 진입점 훅이 봉투를 만든다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 인증·DB 암호화 키 관문이 타입 예외를 던지고 진입점 훅이 봉투를 만든다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 훅의 접두를 멱등으로 하고 접두를 넣던 출구 20곳과 cold-path 가드를 타입 예외로 옮긴다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **cli**: #2751 이미 standard인 account 명령 5개가 CommandResult를 돌려준다
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **cli**: #2751 출력 래칫 — raw_legacy 계약과 명령의 직접 출력을 기준선으로 고정한다
+  ([#2754](https://github.com/joshua-jingu-lee/ante/pull/2754),
+  [`257f12c`](https://github.com/joshua-jingu-lee/ante/commit/257f12cb7a5f39862147c69df70e66d76aa3fb75))
+
+- **cli**: #2751 출력 훅 — 명령이 CommandResult를 돌려주고 진입점이 직렬화한다(account 5개, 출력 무변경)
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **cli**: #2751 표의 text를 table_lines로 뽑고 CommandResult.text를 검증한다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2773 backtest history의 행 분기를 지연 text로 바꾸고 text의 줄이 str인지 검사한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2773 backtest history의 행 분기를 지연 text로 바꾸고 text의 줄이 str인지 검사한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 CommandResult의 text가 튜플인지 보고 data·text를 repr에서 뺀다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 CommandResult의 text가 튜플인지 보고 data·text를 repr에서 뺀다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 CommandResult의 text가 튜플인지 보고 data·text를 repr에서 뺀다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 CommandResult의 text가 튜플인지 보고 data·text를 repr에서 뺀다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 CommandResult의 text가 튜플인지 보고 data·text를 repr에서 뺀다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 envelope 필드·EnvelopeForm·raw_legacy 래칫을 지우고 훅의 규칙을 계약의 kind로 옮긴다(출력 0바이트 변경)
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 OutputContract.envelope·EnvelopeForm·래칫 키 raw_legacy_contracts를 지우고 훅이 kind ==
+  "stream"을 거절한다 ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2773 OutputContract.envelope·EnvelopeForm·래칫 키 raw_legacy_contracts를 지우고 훅이 kind ==
+  "stream"을 거절한다 ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 strategy info·backtest run·history의 is_json 분기를 지연 text로 바꾼다(출력 0바이트 변경)
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy info의 text 경로에서 부분 출력 보존 분기를 걷는다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy info의 text 경로에서 부분 출력 보존 분기를 걷는다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy info의 text 경로에서 부분 출력 보존 분기를 걷는다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 strategy validate가 CommandResult를 돌려준다(출력 0바이트 변경)
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy validate가 CommandResult를 돌려준다(출력 0바이트 변경)
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy validate가 CommandResult를 돌려준다(출력 0바이트 변경)
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 계약이 있는 모든 leaf의 반환 주석이 CommandResult임을 정적 테스트로 잠근다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2773 계약이 있는 모든 leaf의 반환 주석이 CommandResult임을 정적 테스트로 잠근다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 브랜치 리뷰 반영 — 스펙의 거짓 전칭을 좁히고 스트림 계약의 집합을 잠근다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2773 브랜치 리뷰 반영 — 스펙의 거짓 전칭을 좁히고 스트림 계약의 집합을 잠근다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 스펙에서 envelope 필드·EnvelopeForm·raw_legacy를 걷고 조건을 「계약이 있고 kind가 stream이 아닌 명령」으로 바꾼다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2773 스펙에서 envelope 필드·EnvelopeForm·raw_legacy를 걷고 조건을 「계약이 있고 kind가 stream이 아닌 명령」으로 바꾼다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2773 이미 standard인 bot create·remove가 CommandResult를 돌려준다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 이미 standard인 bot create·remove가 CommandResult를 돌려준다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 이미 standard인 bot create·remove가 CommandResult를 돌려준다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 이미 standard인 bot create·remove가 CommandResult를 돌려준다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 이미 standard인 member·approval 명령 열둘이 CommandResult를 돌려준다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 이미 standard인 member·approval 명령 열둘이 CommandResult를 돌려준다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 이미 standard인 member·approval 명령 열둘이 CommandResult를 돌려준다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 이미 standard인 member·approval 명령 열둘이 CommandResult를 돌려준다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 이미 standard인 member·approval 명령 열둘이 CommandResult를 돌려준다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 이미 standard인 treasury allocate·deallocate가 CommandResult를 돌려준다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 이미 standard인 treasury allocate·deallocate가 CommandResult를 돌려준다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 이미 standard인 treasury allocate·deallocate가 CommandResult를 돌려준다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #3311 제출의 근거·리스크 읽기를 함수로 나눈다 — 복잡도 래칫을 올리지 않는다
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **cli**: #3624 확인이 필요한 명령의 경로를 상수 하나로 두고 스펙의 표를 지운다 (동작은 그대로)
+  ([#3635](https://github.com/joshua-jingu-lee/ante/pull/3635),
+  [`b25d62c`](https://github.com/joshua-jingu-lee/ante/commit/b25d62c6a550180a830d5e10fd774075d9783415))
+
+- **config**: #3336 값이 깨진 행의 분류를 동적 설정 서비스의 read로 옮기고 rule->config 간선을 기준선에서 되돌린다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **contracts**: #2540 contracts의 주석을 전부 지운다
+  ([#2563](https://github.com/joshua-jingu-lee/ante/pull/2563),
+  [`bfa3cae`](https://github.com/joshua-jingu-lee/ante/commit/bfa3cae7d77406916403647148fc7729f82df4c3))
+
+- **contracts**: #2547 모듈·클래스·속성 독스트링을 상한 안으로 줄인다
+  ([#2606](https://github.com/joshua-jingu-lee/ante/pull/2606),
+  [`2952641`](https://github.com/joshua-jingu-lee/ante/commit/2952641373ea5631127563374942b506fade0b61))
+
+- **contracts**: #2664 CLI_ERRORS를 공개 목록 밖에 두고 모듈의 예외 클래스 집합과 같은지 본다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **contracts**: #2664 ErrorSpec에 설명 필드를 더하고 스펙 표의 의미 문구 24개를 옮긴다 (PR ⑨)
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- **contracts**: #2738 ⑧-5 emit_cli_error를 지운다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **contracts**: #2738 ⑧-5 emit_cli_error를 지운다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **contracts**: #2738 ⑧-5 ModifyOrgnoUnavailableError 항목을 EXCEPTION_TO_SPEC 끝으로 옮긴다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **contracts**: #2738 ⑧-5 ModifyOrgnoUnavailableError 항목을 EXCEPTION_TO_SPEC 끝으로 옮긴다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **contracts**: #2738 ⑧-5 남은 코드 셋을 등록하고 래칫 자리 2를 success의 data= 사전 밖으로 좁힌다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **contracts**: #2738 ⑧-5 남은 코드 셋을 등록하고 래칫 자리 2를 success의 data= 사전 밖으로 좁힌다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **contracts**: #2941 쓰이지 않는 fallback_message 인자를 지우고 예외 독스트링의 분류를 레지스트리 값에 맞춘다
+  ([#2967](https://github.com/joshua-jingu-lee/ante/pull/2967),
+  [`21da298`](https://github.com/joshua-jingu-lee/ante/commit/21da298b53891ffd1c8a30bddc096421436d3e3a))
+
+- **contracts**: #3624 확인 옵션이 필요한 명령의 경로의 정본 CONFIRMATION_REQUIRED_PATHS를 둔다
+  ([#3635](https://github.com/joshua-jingu-lee/ante/pull/3635),
+  [`b25d62c`](https://github.com/joshua-jingu-lee/ante/commit/b25d62c6a550180a830d5e10fd774075d9783415))
+
+- **contracts,feed,strategy,data**: #2547 B군의 독스트링을 상한 안으로 고쳐 쓴다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **core**: #2540 account·core·strategy 등 나머지 모듈의 주석을 전부 지운다
+  ([#2569](https://github.com/joshua-jingu-lee/ante/pull/2569),
+  [`d469a43`](https://github.com/joshua-jingu-lee/ante/commit/d469a436cbe90acbe8dbf1608fcb90d3599a7ffc))
+
+- **core**: #2540 ipc·main·feed의 주석을 전부 지운다
+  ([#2588](https://github.com/joshua-jingu-lee/ante/pull/2588),
+  [`6d6acaa`](https://github.com/joshua-jingu-lee/ante/commit/6d6acaaf4d412b4b60ca614bbbc10571cc70805a))
+
+- **core**: #2540 독스트링과 문자열 문장에 남은 이력 참조를 고쳐 써서 없앤다
+  ([#2590](https://github.com/joshua-jingu-lee/ante/pull/2590),
+  [`c702cac`](https://github.com/joshua-jingu-lee/ante/commit/c702cacf8dfb93d6c3c25e8e4e07a15ccd734642))
+
+- **core**: #2540 독스트링의 이력 참조 가운데 토큰만 지우면 되는 것을 지운다
+  ([#2589](https://github.com/joshua-jingu-lee/ante/pull/2589),
+  [`4c661d8`](https://github.com/joshua-jingu-lee/ante/commit/4c661d8238042d39ad8e95891a435794fd9ecbe9))
+
+- **core**: #2540 주문 경로 모듈의 주석을 전부 지운다 ([#2566](https://github.com/joshua-jingu-lee/ante/pull/2566),
+  [`d063974`](https://github.com/joshua-jingu-lee/ante/commit/d063974b64cbde90ce4f57529f564591133b8f9b))
+
+- **core**: #2540 지운 라벨을 되살리고 한정이 빠진 고쳐 쓰기를 바로잡는다
+  ([#2590](https://github.com/joshua-jingu-lee/ante/pull/2590),
+  [`c702cac`](https://github.com/joshua-jingu-lee/ante/commit/c702cacf8dfb93d6c3c25e8e4e07a15ccd734642))
+
+- **core**: #2547 market_data_vocab의 남은 D2 둘을 삭제안대로 적용한다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **core**: #2547 private 함수 독스트링을 한 줄로 줄인다 (bot, broker, gateway, rule, trade, treasury, ipc, main)
+  ([#2645](https://github.com/joshua-jingu-lee/ante/pull/2645),
+  [`4759264`](https://github.com/joshua-jingu-lee/ante/commit/4759264ee6039a01b892c00f9a00d7d6b949acc1))
+
+- **core**: #2547 private 함수의 독스트링을 한 줄로 줄인다 (contracts, feed, 그 밖)
+  ([#2604](https://github.com/joshua-jingu-lee/ante/pull/2604),
+  [`abfd2a9`](https://github.com/joshua-jingu-lee/ante/commit/abfd2a99c415b9eddd62acbb6626b5df8d313226))
+
+- **core**: #2547 남은 독스트링을 상한 안으로 줄이고 총 줄 수 래칫을 소유자별 상한으로 바꾼다(동작 불변)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **core**: #2547 모듈·클래스·public 함수 독스트링을 상한 안으로 줄인다 (account, core, data, member, strategy 등)
+  ([#2613](https://github.com/joshua-jingu-lee/ante/pull/2613),
+  [`c65f0cb`](https://github.com/joshua-jingu-lee/ante/commit/c65f0cb3939ff6db24404495b3311c50f2927cd0))
+
+- **core**: #2547 상한을 넘는 독스트링 가운데 고쳐 써야 하는 것을 상한 안으로 줄인다(R1, 동작 불변)
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **core**: #2547 조립 경로의 private 독스트링 일곱을 상한 안으로 고쳐 쓴다(R2, 동작 불변)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **core**: #2547 지워진 문단을 가리키거나 한정을 잃은 남은 문장을 정리한다 (B3-D2)
+  ([#2613](https://github.com/joshua-jingu-lee/ante/pull/2613),
+  [`c65f0cb`](https://github.com/joshua-jingu-lee/ante/commit/c65f0cb3939ff6db24404495b3311c50f2927cd0))
+
+- **core**: #2653 sqlite3 예외 타입을 core에서 재수출하고 직접 import를 없앤다
+  ([#2659](https://github.com/joshua-jingu-lee/ante/pull/2659),
+  [`91d3734`](https://github.com/joshua-jingu-lee/ante/commit/91d37341e6688bba63974ad34a6bac00c804ef26))
+
+- **core**: #2653 sqlite3 예외 타입을 core에서 재수출한다
+  ([#2659](https://github.com/joshua-jingu-lee/ante/pull/2659),
+  [`91d3734`](https://github.com/joshua-jingu-lee/ante/commit/91d37341e6688bba63974ad34a6bac00c804ef26))
+
+- **core**: #2655 계좌 ID 검증과 AccountError를 core로 옮겨 eventbus를 큰 순환에서 뺀다
+  ([#2666](https://github.com/joshua-jingu-lee/ante/pull/2666),
+  [`0e95d89`](https://github.com/joshua-jingu-lee/ante/commit/0e95d89b7704816b1d17bce1fef640fecbc5493b))
+
+- **core**: #2655 계좌 ID 검증을 core로 내려 eventbus·broker가 account에 의존하지 않게 한다
+  ([#2666](https://github.com/joshua-jingu-lee/ante/pull/2666),
+  [`0e95d89`](https://github.com/joshua-jingu-lee/ante/commit/0e95d89b7704816b1d17bce1fef640fecbc5493b))
+
+- **core**: #2657 계좌·멤버 상태에 전이표를 두고 상태 변경을 한 함수로 모은다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **core**: #2657 회로차단기 상태와 결과 분류 enum 둘에 전이표를 둔다
+  ([#2676](https://github.com/joshua-jingu-lee/ante/pull/2676),
+  [`6e67851`](https://github.com/joshua-jingu-lee/ante/commit/6e67851e97bcc58b108dd84ba21d7117f2a1f2c6))
+
+- **core**: #2673 feed CLI를 cli 아래로 옮겨 모듈 순환을 0으로 만든다
+  ([#2689](https://github.com/joshua-jingu-lee/ante/pull/2689),
+  [`3976b43`](https://github.com/joshua-jingu-lee/ante/commit/3976b43568fd21c253859acbe6ce03325e0d3246))
+
+- **core**: #2673 대사 스케줄러를 bot으로 옮겨 큰 모듈 순환을 없앤다
+  ([#2682](https://github.com/joshua-jingu-lee/ante/pull/2682),
+  [`72d7af1`](https://github.com/joshua-jingu-lee/ante/commit/72d7af1119fbd180d9f9a3d8c8c7bcdf3c29701a))
+
+- **core**: #2688 리포트 상태와 IPC 서버 상태에 지금 허용하는 전이 그대로의 전이표를 둔다
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **core**: #2709 approval·trade·report·notification·broker·eventbus 등의 mypy --strict 오류를 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **core**: #2709 core/database.py의 mypy --strict 오류를 주석으로 없앤다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **core**: #2709 feed·backtest·data·core의 mypy --strict 오류를 없앤다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **core**: #2768 ante.core.clock과 직접 시계 호출의 금지 래칫을 들인다(호출 자리 무변경)
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- **core**: #2768 approval·member·notification·eventbus 등 나머지 모듈의 직접 시계 호출을 ante.core.clock으로 옮긴다(동작
+  무변경) ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 broker·gateway·trade·treasury·bot·rule의 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 cli·ipc·main.py의 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- **core**: #2768 cli·ipc·main의 직접 시계 호출을 옮기고 TID251을 일반 린트로 올린다(끝 상태)
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- **core**: #2879 「테이블 없음」 판별을 공용 술어 is_missing_table 하나로 모은다
+  ([#3007](https://github.com/joshua-jingu-lee/ante/pull/3007),
+  [`e8849bb`](https://github.com/joshua-jingu-lee/ante/commit/e8849bb5ba68a11367b9e5db3d2f72391ae98e70))
+
+- **core**: #2879 「테이블 없음」 판별을 공용 술어 하나로 모으고 리터럴의 위치를 테스트로 잠근다
+  ([#3007](https://github.com/joshua-jingu-lee/ante/pull/3007),
+  [`e8849bb`](https://github.com/joshua-jingu-lee/ante/commit/e8849bb5ba68a11367b9e5db3d2f72391ae98e70))
+
+- **core**: #3102 동기화 시세 상태 상수를 ante.core.price로 옮겨 rule->treasury 간선을 되돌린다
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **core**: #3339 백테스트의 샤프 비율 계산을 ante.core.sharpe로 옮긴다 — 백테스트의 값은 바뀌지 않는다
+  ([#3347](https://github.com/joshua-jingu-lee/ante/pull/3347),
+  [`3b08b55`](https://github.com/joshua-jingu-lee/ante/commit/3b08b5592895eaad7de3370cc5bb085df60c3031))
+
+- **data**: #2709 data 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **data**: #3624 경고의 종류를 enum 하나로 모으고 스펙의 표를 지운다 (값은 그대로)
+  ([#3633](https://github.com/joshua-jingu-lee/ante/pull/3633),
+  [`9bd619b`](https://github.com/joshua-jingu-lee/ante/commit/9bd619b488017f83a4bda0706074b7e12b94f706))
+
+- **data**: #3624 저장소와 피드의 파이프라인의 경고의 종류를 WarningType의 참조로 바꾼다 (값의 글자는 그대로)
+  ([#3633](https://github.com/joshua-jingu-lee/ante/pull/3633),
+  [`9bd619b`](https://github.com/joshua-jingu-lee/ante/commit/9bd619b488017f83a4bda0706074b7e12b94f706))
+
+- **eventbus**: #2709 eventbus/events.py의 mypy --strict 오류를 주석으로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **feed**: #2547 모듈·클래스·public 함수 독스트링을 상한 안으로 줄인다
+  ([#2610](https://github.com/joshua-jingu-lee/ante/pull/2610),
+  [`f27e32c`](https://github.com/joshua-jingu-lee/ante/commit/f27e32cf4dc62928682d501619b9518d4f774a45))
+
+- **feed**: #2709 feed 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2711](https://github.com/joshua-jingu-lee/ante/pull/2711),
+  [`062bd59`](https://github.com/joshua-jingu-lee/ante/commit/062bd59418c625476fb2f8ecdb93e2b74685b46a))
+
+- **feed**: #2710 응답 해석과 분류를 두 소스에서 같은 모양의 헬퍼로 뺀다
+  ([#2910](https://github.com/joshua-jingu-lee/ante/pull/2910),
+  [`d4dc8fb`](https://github.com/joshua-jingu-lee/ante/commit/d4dc8fbb649bd6011373f2f170d31ee4eeac35c1))
+
+- **feed**: #2768 feed의 직접 시계 호출 14곳을 ante.core.clock으로 옮기고 시계 패치를 manual_clock으로 바꾼다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **feed**: #2768 feed의 직접 시계 호출 14곳을 ante.core.clock으로 옮기고 시계 패치를 manual_clock으로 바꾼다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **feed**: #2768 feed의 직접 시계 호출 14곳을 ante.core.clock으로 옮기고 시계 패치를 manual_clock으로 바꾼다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **feed**: #2768 feed의 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경, 테스트는 manual_clock으로)
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **gateway**: #2547 _on_order_approved의 요약을 분기대로 고친다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **gateway**: #2598 승인 처리가 사전 단계와 증권사 제출 호출을 나눠 부른다 — 동작은 그대로
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **gateway**: #2636 쓰이지 않는 _SingleBrokerAccountService를 지운다
+  ([#2919](https://github.com/joshua-jingu-lee/ante/pull/2919),
+  [`08eeca1`](https://github.com/joshua-jingu-lee/ante/commit/08eeca1c278bcaf85fe072282acd7dc2e7945b12))
+
+- **gateway**: #3406 제출 이벤트의 발행과 취소 처리를 작은 메서드로 나눈다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **gateway,trade,ipc**: #2547 주문 경로의 독스트링을 고쳐 쓰고 금지 문장을 되살린다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **github**: #2462 Gate A r2 축소 재설계 — 집행 테스트 분리 + 전칭 4건 정정
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **github**: #2462 Gate A r3 축소 — 축 B 분리 + config.yml로 D-020 집행
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **github**: #2462 Gate A r4 — 폼 중심 최소 축소 (사용자 판단)
+  ([#2510](https://github.com/joshua-jingu-lee/ante/pull/2510),
+  [`46aed90`](https://github.com/joshua-jingu-lee/ante/commit/46aed90ad3fd5a51701bfe38cf5c41a1ce5d96ce))
+
+- **ipc**: #2547 계좌 대사 핸들러의 독스트링을 상한 안으로 고쳐 쓴다(R2, 동작 불변)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **ipc**: #2547 모듈·클래스·public 함수 독스트링을 상한 안으로 줄인다 (ipc, main)
+  ([#2620](https://github.com/joshua-jingu-lee/ante/pull/2620),
+  [`eec436e`](https://github.com/joshua-jingu-lee/ante/commit/eec436e53fead4438c802b02bdf82f075c350208))
+
+- **ipc**: #2641 _dispatch가 에러 레지스트리로 오류 코드를 정한다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **ipc**: #2665 런타임이 읽지 않는 result_kind·result_key·cross_validators를 지운다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2665 요청 모델의 틀을 들이고 system 명령군을 옮긴다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2671 요청 검증 실패를 경고 한 줄로 남기고, 모델과 account_id_policy의 조합을 등록에서 막고, 키 이름의 제어문자를 이스케이프한다
+  ([#2681](https://github.com/joshua-jingu-lee/ante/pull/2681),
+  [`cab4953`](https://github.com/joshua-jingu-lee/ante/commit/cab49538d842a89f3325c0f2d4623453e02b841c))
+
+- **ipc**: #2683 account 명령이 요청 모델을 받고 계좌 ID 검증을 모델의 필드 타입으로 옮긴다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **ipc**: #2683 account.suspend·account.activate가 요청 모델을 받는다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **ipc**: #2683 account_id_policy 장치를 지운다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **ipc**: #2683 approval 명령 6개가 요청 모델을 받고 CLI가 requester를 보내지 않는다
+  ([#2716](https://github.com/joshua-jingu-lee/ante/pull/2716),
+  [`20c4925`](https://github.com/joshua-jingu-lee/ante/commit/20c4925f6a75507afbc04e4dcb0664e73491e47b))
+
+- **ipc**: #2683 approval 명령이 요청 모델을 받고 CLI가 읽히지 않던 requester를 보내지 않는다
+  ([#2716](https://github.com/joshua-jingu-lee/ante/pull/2716),
+  [`20c4925`](https://github.com/joshua-jingu-lee/ante/commit/20c4925f6a75507afbc04e4dcb0664e73491e47b))
+
+- **ipc**: #2683 approval 핸들러의 서비스 반환값 이름을 요청 모델과 가른다
+  ([#2716](https://github.com/joshua-jingu-lee/ante/pull/2716),
+  [`20c4925`](https://github.com/joshua-jingu-lee/ante/commit/20c4925f6a75507afbc04e4dcb0664e73491e47b))
+
+- **ipc**: #2683 bot·signal 명령이 요청 모델을 받고 CLI가 읽히지 않던 params를 보내지 않는다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **ipc**: #2683 bot·signal 명령이 요청 모델을 받고 전후 표 도구의 same_type 판정을 고친다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **ipc**: #2683 broker 명령이 요청 모델을 받고 account_id_policy 장치를 지운다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **ipc**: #2683 broker 명령이 요청 모델을 받는다 ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **ipc**: #2683 member 명령 9개가 요청 모델을 받는다
+  ([#2704](https://github.com/joshua-jingu-lee/ante/pull/2704),
+  [`65d1d36`](https://github.com/joshua-jingu-lee/ante/commit/65d1d3645fd11c8f4f1d1f1ee897b07f199ac6d1))
+
+- **ipc**: #2683 member 명령이 요청 모델을 받고 비밀값 인자를 SecretStr로 받는다
+  ([#2704](https://github.com/joshua-jingu-lee/ante/pull/2704),
+  [`65d1d36`](https://github.com/joshua-jingu-lee/ante/commit/65d1d3645fd11c8f4f1d1f1ee897b07f199ac6d1))
+
+- **ipc**: #2683 strategy.set_status가 요청 모델을 받고, CLI 계약 대조 테스트와 전후 표 도구를 들인다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **ipc**: #2683 strategy.set_status가 요청 모델을 받는다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **ipc**: #2683 treasury·rule·config 명령이 요청 모델을 받는다
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **ipc**: #2683 ⑧의 브랜치 리뷰가 넘긴 정리 여섯을 한다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 등록에 요청 모델을 필수로 하고 모델 없는 검증 생략 분기를 지운다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **ipc**: #2683 브랜치 리뷰 권고를 반영한다 ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 요청 모델을 등록의 필수 인자로 하고 전후 표 도구를 지운다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **ipc**: #2719 ipc/protocol·client의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **ipc**: #2719 ipc/registry·server의 mypy --strict 오류를 없앤다
+  ([#2745](https://github.com/joshua-jingu-lee/ante/pull/2745),
+  [`db6ca19`](https://github.com/joshua-jingu-lee/ante/commit/db6ca19fb9c08cb4411912f2b8cfd45845991a70))
+
+- **ipc**: #2719 ipc/registry의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2745](https://github.com/joshua-jingu-lee/ante/pull/2745),
+  [`db6ca19`](https://github.com/joshua-jingu-lee/ante/commit/db6ca19fb9c08cb4411912f2b8cfd45845991a70))
+
+- **ipc**: #2719 ipc/server의 mypy --strict 오류를 주석으로 없앤다
+  ([#2745](https://github.com/joshua-jingu-lee/ante/pull/2745),
+  [`db6ca19`](https://github.com/joshua-jingu-lee/ante/commit/db6ca19fb9c08cb4411912f2b8cfd45845991a70))
+
+- **main**: #2719 main.py의 mypy --strict 오류를 주석과 cast로 없앤다
+  ([#2720](https://github.com/joshua-jingu-lee/ante/pull/2720),
+  [`aa58adc`](https://github.com/joshua-jingu-lee/ante/commit/aa58adc645a4d106afea42ced94b61b8ae71be08))
+
+- **main**: #3673 Treasury의 상태 확인 콜백을 모듈 함수로 꺼낸다(동작은 그대로)
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **member**: #2657 suspend·reactivate 안의 중복 지연 import를 지운다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **notification**: #2709 notification 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **notification**: #3624 텔레그램 명령을 목록 하나로 모으고 스펙의 표를 지운다 (동작은 그대로)
+  ([#3630](https://github.com/joshua-jingu-lee/ante/pull/3630),
+  [`e8ae3f6`](https://github.com/joshua-jingu-lee/ante/commit/e8ae3f6f5c108802c4fe0d18b6f27b2c6df3d00c))
+
+- **notification**: #3624 텔레그램 명령을 목록 하나에 모은다 (디스패치와 응답은 그대로)
+  ([#3630](https://github.com/joshua-jingu-lee/ante/pull/3630),
+  [`e8ae3f6`](https://github.com/joshua-jingu-lee/ante/commit/e8ae3f6f5c108802c4fe0d18b6f27b2c6df3d00c))
+
+- **report**: #2709 report 모듈의 mypy --strict 오류를 주석과 문자열 cast로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **report,ipc**: #2688 리포트 상태와 IPC 서버 상태에 모든 쌍을 담은 전이표를 두고 상태를 쓰는 자리를 구조 테스트로 잠근다
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **rule**: #2855 쓸 수 없는 항목의 판정을 술어로 꺼낸다 — 동작 불변
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #3002 해제를 헬퍼로 나누고 initialize_all 독스트링을 상한 안으로 줄인다
+  ([#3005](https://github.com/joshua-jingu-lee/ante/pull/3005),
+  [`851b587`](https://github.com/joshua-jingu-lee/ante/commit/851b587b4c861c9f6efdec7faf0bc653c59502a8))
+
+- **rule**: #3336 엔진의 메모리에만 전략 규칙을 쓰던 update_rules·set_bot_strategy_resolver·bot_strategy_resolver를
+  지운다 ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule,treasury,approval**: #2547 룰·자금 경로의 private 독스트링을 고쳐 쓴다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+- **trade**: #2547 모듈·클래스·public 함수 독스트링을 상한 안으로 줄인다 (bot, broker, gateway, rule, trade, treasury)
+  ([#2646](https://github.com/joshua-jingu-lee/ante/pull/2646),
+  [`759f7a5`](https://github.com/joshua-jingu-lee/ante/commit/759f7a539fd7ddfc2fabd23c91a222862ca43769))
+
+- **trade**: #2547 체결 적용 코어의 독스트링을 상한 안으로 고쳐 쓴다(R2, 동작 불변)
+  ([#2829](https://github.com/joshua-jingu-lee/ante/pull/2829),
+  [`028f67c`](https://github.com/joshua-jingu-lee/ante/commit/028f67cf4d0e4a779c5149c54c5cdffa761c6136))
+
+- **trade**: #2707 주문 추적기 상태를 OrderStatus enum과 전이표로 바꾸고 상태를 쓰는 자리를 표에 묶는다
+  ([#2712](https://github.com/joshua-jingu-lee/ante/pull/2712),
+  [`cacb66e`](https://github.com/joshua-jingu-lee/ante/commit/cacb66e25ca92266c876ed52fdc9eeab569a015c))
+
+- **trade**: #2709 order_tracker.py의 마지막 mypy --strict 오류를 주석으로 없앤다
+  ([#2721](https://github.com/joshua-jingu-lee/ante/pull/2721),
+  [`9348189`](https://github.com/joshua-jingu-lee/ante/commit/9348189ab8cbbe8e38495dc5ea6e228f4188c33b))
+
+- **trade**: #2709 trade 모듈의 mypy --strict 오류를 주석으로 없앤다
+  ([#2715](https://github.com/joshua-jingu-lee/ante/pull/2715),
+  [`af36f61`](https://github.com/joshua-jingu-lee/ante/commit/af36f61a63abf3c55c37c2a797f71b3304c3269d))
+
+- **trade**: #3406 제출 이벤트로 추적을 기록하는 본문을 추적기의 공개 메서드로 옮긴다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **trade,treasury,bot,rule**: #2768 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **trade,treasury,bot,rule**: #2768 직접 시계 호출을 ante.core.clock으로 옮긴다(동작 무변경)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **treasury**: #2770 봇 정지 회수의 본문을 도우미로 떼어 복잡도 래칫을 지킨다
+  ([#2847](https://github.com/joshua-jingu-lee/ante/pull/2847),
+  [`aa7f64f`](https://github.com/joshua-jingu-lee/ante/commit/aa7f64f0aa7653fa32163d41345efddc86411182))
+
+- **treasury**: #3592 봇 정지의 예약 회수를 공개 메서드로 뽑는다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **treasury,bot,gateway,cli**: #2547 R1 브랜치 리뷰를 반영한다
+  ([#2824](https://github.com/joshua-jingu-lee/ante/pull/2824),
+  [`7255e78`](https://github.com/joshua-jingu-lee/ante/commit/7255e78b75b90b6cee06a2ed3bd5908259be6495))
+
+### Testing
+
+- #2540 P1b fail-closed 테스트 열 개 모두 예외 가짜의 호출을 단언
+  ([#2557](https://github.com/joshua-jingu-lee/ante/pull/2557),
+  [`697e673`](https://github.com/joshua-jingu-lee/ante/commit/697e673da0bd8daccee1cbfe601ac5b8160cd9e9))
+
+- #2540 P1b 쓸모없는 억제 주석 제거와 시그널 오류 프레임 단언 완화
+  ([#2557](https://github.com/joshua-jingu-lee/ante/pull/2557),
+  [`697e673`](https://github.com/joshua-jingu-lee/ante/commit/697e673da0bd8daccee1cbfe601ac5b8160cd9e9))
+
+- #2540 P1b 예외 가짜의 호출 단언 추가와 kis 독스트링 범위 정정
+  ([#2557](https://github.com/joshua-jingu-lee/ante/pull/2557),
+  [`697e673`](https://github.com/joshua-jingu-lee/ante/commit/697e673da0bd8daccee1cbfe601ac5b8160cd9e9))
+
+- #2540 P1b 주석 문구 단언 제거와 fail-closed 예외 타입 잠금
+  ([#2557](https://github.com/joshua-jingu-lee/ante/pull/2557),
+  [`697e673`](https://github.com/joshua-jingu-lee/ante/commit/697e673da0bd8daccee1cbfe601ac5b8160cd9e9))
+
+- #2582 배정·교체 결재가 채택되지 않은 전략을 통과시키는 재현을 실제 결재 초기화로 고정한다
+  ([#2841](https://github.com/joshua-jingu-lee/ante/pull/2841),
+  [`8fb7afb`](https://github.com/joshua-jingu-lee/ante/commit/8fb7afb78da68d406a98adaa7801e69e6d849cbc))
+
+- #2592 가드가 dir_fd 기준 상대 경로를 저장소의 config/로 오인하지 않게 한다
+  ([#2618](https://github.com/joshua-jingu-lee/ante/pull/2618),
+  [`55a1969`](https://github.com/joshua-jingu-lee/ante/commit/55a1969a39b4c0c522ba6675583bfa9f7d1a8a11))
+
+- #2592 기본 config_dir의 revoke_command 테스트가 ANTE_CONFIG_DIR이 없는 환경을 선언한다
+  ([#2618](https://github.com/joshua-jingu-lee/ante/pull/2618),
+  [`55a1969`](https://github.com/joshua-jingu-lee/ante/commit/55a1969a39b4c0c522ba6675583bfa9f7d1a8a11))
+
+- #2592 상대 경로 os.open의 면제를 shutil이 부른 경우로 좁힌다
+  ([#2618](https://github.com/joshua-jingu-lee/ante/pull/2618),
+  [`55a1969`](https://github.com/joshua-jingu-lee/ante/commit/55a1969a39b4c0c522ba6675583bfa9f7d1a8a11))
+
+- #2592 테스트가 실제 설정 디렉터리와 저장소의 config/에 닿지 못하게 한다
+  ([#2618](https://github.com/joshua-jingu-lee/ante/pull/2618),
+  [`55a1969`](https://github.com/joshua-jingu-lee/ante/commit/55a1969a39b4c0c522ba6675583bfa9f7d1a8a11))
+
+- #2609 bot.start의 사전 확인을 계좌 프리셋의 필수 인증정보로 잠근다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- #2611 가상 체결이 trades·positions에 남는다는 실패하는 테스트를 더한다
+  ([#2812](https://github.com/joshua-jingu-lee/ante/pull/2812),
+  [`1c309c1`](https://github.com/joshua-jingu-lee/ante/commit/1c309c1258015d3a2e71663eda71b4155f12ab63))
+
+- #2664 에러 코드 생성 문서의 생성기 테스트를 먼저 둔다 (PR ⑨)
+  ([#2772](https://github.com/joshua-jingu-lee/ante/pull/2772),
+  [`f6baaa8`](https://github.com/joshua-jingu-lee/ante/commit/f6baaa8853b21e8ef699f4b1f8c5bdf18eae18c4))
+
+- #2738 ⑧-5 지운 ipc_error_code 부착을 서술하던 테스트 독스트링·주석과 반환 주석을 사실에 맞춘다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- #2738 ⑧-5 지운 ipc_error_code 부착을 서술하던 테스트 독스트링·주석과 반환 주석을 사실에 맞춘다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- #2752 테스트 독스트링 4곳에서 ante-oracle 탐침 근거 서술을 뺀다
+  ([#2764](https://github.com/joshua-jingu-lee/ante/pull/2764),
+  [`06e66e5`](https://github.com/joshua-jingu-lee/ante/commit/06e66e53347ca42d3e5d6967811201166d26cf63))
+
+- #2768 factory drift allowlist의 init·report 줄 번호를 import 한 줄만큼 옮긴다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- #2768 ipc kill switch·treasury CLI 출력의 시계 패치를 manual_clock으로 옮긴다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- #2768 ManualClock과 manual_clock 픽스처의 테스트를 먼저 쓴다(픽스처 없음으로 빨강)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- #2768 ManualClock과 manual_clock 픽스처의 테스트를 먼저 쓴다(픽스처 없음으로 빨강)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- #2768 ManualClock과 manual_clock 픽스처의 테스트를 먼저 쓴다(픽스처 없음으로 빨강)
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- #2768 tests/conftest.py에 ManualClock과 manual_clock 픽스처를 둔다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- #2768 tests/conftest.py에 ManualClock과 manual_clock 픽스처를 둔다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- #2768 tests/conftest.py에 ManualClock과 manual_clock 픽스처를 둔다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- #2768 tests/conftest.py의 autouse 가드 — 테스트가 바꾼 시계를 되돌리지 않으면 되돌리고 그 테스트를 실패시킨다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- #2768 tests/conftest.py의 autouse 가드 — 테스트가 바꾼 시계를 되돌리지 않으면 되돌리고 그 테스트를 실패시킨다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- #2768 tests/conftest.py의 autouse 가드 — 테스트가 바꾼 시계를 되돌리지 않으면 되돌리고 그 테스트를 실패시킨다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- #2768 tests/conftest.py의 autouse 가드 — 테스트가 바꾼 시계를 되돌리지 않으면 되돌리고 그 테스트를 실패시킨다
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- #2768 Treasury 동기화 시각의 저장 순서 xfail을 #2798로 잇고 준비 단계를 pytest.fail로 지킨다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- #2768 Treasury의 벽시계 값과 인증 토큰의 만료를 고정 시계로 단언한다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- #2768 가드 회귀 락의 백그라운드 태스크 사례를 태스크 하나로 줄여 취소 순서에 기대지 않게 한다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- #2768 가드 회귀 락의 백그라운드 태스크 사례를 태스크 하나로 줄여 취소 순서에 기대지 않게 한다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- #2768 가드 회귀 락의 백그라운드 태스크 사례를 태스크 하나로 줄여 취소 순서에 기대지 않게 한다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- #2768 가드 회귀 락의 백그라운드 태스크 사례를 태스크 하나로 줄여 취소 순서에 기대지 않게 한다
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- #2768 브랜치 리뷰 반영 — 토큰 만료 경계·보존 cutoff의 출처를 잠그고 린트가 보지 못하는 꼴을 스펙에 더한다
+  ([#2799](https://github.com/joshua-jingu-lee/ante/pull/2799),
+  [`2699416`](https://github.com/joshua-jingu-lee/ante/commit/269941639077880ed31c6a1662c88129e5b4326c))
+
+- #2768 시계 가드를 pytest_runtest_teardown 래퍼로 옮겨 모든 픽스처의 정리 뒤에 검사한다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- #2768 시계 가드를 pytest_runtest_teardown 래퍼로 옮겨 모든 픽스처의 정리 뒤에 검사한다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- #2768 시계 가드를 pytest_runtest_teardown 래퍼로 옮겨 모든 픽스처의 정리 뒤에 검사한다
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- #2768 시계 가드를 pytest_runtest_teardown 래퍼로 옮겨 모든 픽스처의 정리 뒤에 검사한다
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- #2804 EGW00133 재시도 테스트의 브로커 대역이 websocket_url을 갖지 않게 한다
+  ([#3094](https://github.com/joshua-jingu-lee/ante/pull/3094),
+  [`de630bd`](https://github.com/joshua-jingu-lee/ante/commit/de630bd1f746460449bee04b71fc1a225942a864))
+
+- #2838 update_bot의 저장 실패가 전략 클래스와 id를 함께 되돌리는지 본다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- #2838 결재의 채택 검증 테스트가 등록하는 전략 파일을 로드 가능한 전략으로 바꾼다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- #2838 전략 배정·교체 뒤에도 옛 전략 코드로 도는 것을 재현한다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- #3049 stop_bot 의 정리 결과 반환과 set_stop_order_manager 배선에 테스트 더블을 맞춘다
+  ([#3072](https://github.com/joshua-jingu-lee/ante/pull/3072),
+  [`418ba92`](https://github.com/joshua-jingu-lee/ante/commit/418ba920b33e3fd1ebff62b31f5a7b1127c86102))
+
+- #3084 늦은 체결 테스트의 로그 단언이 루트 로그 수준과 무관해지고, 규칙 갱신 IPC 테스트가 소켓 디렉터리를 남기지 않는다
+  ([#3086](https://github.com/joshua-jingu-lee/ante/pull/3086),
+  [`cbb094b`](https://github.com/joshua-jingu-lee/ante/commit/cbb094bfa9c80add5cf55fdd1ecfc74e97ff1069))
+
+- #3089 둘째 계좌의 일일 손실 한도 테스트를 #2622 뒤의 판정(KST 오늘 이전 스냅샷 분모·당일 실현 손익)에 맞춘다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- #3089 일일 보고가 계좌마다 스케줄러·스냅샷·손실 한도 판정·종료·알림 첫 줄을 갖는지 재현한다
+  ([#3096](https://github.com/joshua-jingu-lee/ante/pull/3096),
+  [`a4257bc`](https://github.com/joshua-jingu-lee/ante/commit/a4257bcc5b2dbfa2d22b163ab9a314a93a7f5295))
+
+- #3193 feed 거부 테스트가 조율기 생성·스케줄 루프·우선순위 변경을 모의하고, update 성공 경로 테스트가 실제 pip freeze를 띄우지 않는다 — 지워진
+  --force의 이름도 걷어낸다 ([#3201](https://github.com/joshua-jingu-lee/ante/pull/3201),
+  [`4b297aa`](https://github.com/joshua-jingu-lee/ante/commit/4b297aad7da624b888ac336351d5ad24ada3c80e))
+
+- #3204 PID 파일·시작 표식·수집 보고서의 경로가 링크일 때 링크 너머를 바꾸거나 만들지 않는 것을 재현한다
+  ([#3208](https://github.com/joshua-jingu-lee/ante/pull/3208),
+  [`bea9f11`](https://github.com/joshua-jingu-lee/ante/commit/bea9f119c61efd61c2af7d59cc3d6760aa908fd8))
+
+- #3209 롤백 성공 경로의 텍스트 단언이 「롤백 완료」만이 아니라 고친 문구 전체를 본다
+  ([#3212](https://github.com/joshua-jingu-lee/ante/pull/3212),
+  [`869788c`](https://github.com/joshua-jingu-lee/ante/commit/869788c611dd8049b39990c7c6bccc8ad2a8768a))
+
+- #3227 조사가 변수에 붙던 문구 37줄을 잠근 테스트의 기대 문구를 새 문구로 바꾼다 — 텔레그램 /stop 회신과 계좌 조회 not-found 문구의 정확 일치 단언을
+  더한다 ([#3233](https://github.com/joshua-jingu-lee/ante/pull/3233),
+  [`78283cc`](https://github.com/joshua-jingu-lee/ante/commit/78283cc4c0c5d11d3b01879c0e31fc68e17ddd00))
+
+- #3426 살아남는 변형 넷을 잡는 테스트를 더한다 — 예외로 끝난 정지의 완료 표시, 실전 환수의 예약 포함, 본전 매도의 순손익, 빈 결과 JSON 둘
+  ([#3448](https://github.com/joshua-jingu-lee/ante/pull/3448),
+  [`187d33b`](https://github.com/joshua-jingu-lee/ante/commit/187d33b7a2a07af717676322ce143759a653d6e8))
+
+- #3426 최근 수정 넷의 리뷰가 남긴 살아남는 변형 다섯을 잡는 테스트를 더한다
+  ([#3448](https://github.com/joshua-jingu-lee/ante/pull/3448),
+  [`187d33b`](https://github.com/joshua-jingu-lee/ante/commit/187d33b7a2a07af717676322ce143759a653d6e8))
+
+- #3458 리뷰가 넘긴 테스트 nit 다섯을 닫는다 — 전용 예외로 받기, 공용 시계 픽스처, 빈 결과 키 대칭의 짝, 독스트링의 fault 나열, 거부 문구의 사전
+  ([#3480](https://github.com/joshua-jingu-lee/ante/pull/3480),
+  [`f545301`](https://github.com/joshua-jingu-lee/ante/commit/f545301cdd72466078c955c78877d8462410b378))
+
+- #3458 브랜치 리뷰가 넘긴 테스트와 독스트링의 nit 일곱을 닫는다 — 살아남던 변형 둘을 잡고 낡은 독스트링을 고친다
+  ([#3480](https://github.com/joshua-jingu-lee/ante/pull/3480),
+  [`f545301`](https://github.com/joshua-jingu-lee/ante/commit/f545301cdd72466078c955c78877d8462410b378))
+
+- #3694 누수의 갈고리가 닫은 직후의 연결을 누수로 세지 않는다 — 닫힌 연결은 일꾼이 끝나기를 기다린 뒤에도 살아 있을 때만 센다
+  ([#3711](https://github.com/joshua-jingu-lee/ante/pull/3711),
+  [`039a115`](https://github.com/joshua-jingu-lee/ante/commit/039a1158cb257091556d8d7ca5aba0212db72639))
+
+- #3694 누수의 갈고리가 닫힌 연결은 일꾼의 끝을 기다린 뒤에도 살아 있을 때만 센다
+  ([#3711](https://github.com/joshua-jingu-lee/ante/pull/3711),
+  [`039a115`](https://github.com/joshua-jingu-lee/ante/commit/039a1158cb257091556d8d7ca5aba0212db72639))
+
+- #3694 누수의 갈고리가 안쪽 실행에서 아무것도 하지 않고, 감시가 출력을 바꿔 걸며, 빈 닫힘에도 경로를 읽고, 잠금 테스트가 하위 그룹을 늘 끝낸다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- #3694 누수의 갈고리의 남은 nit 넷을 먼저 잠근다 — 안쪽 실행, 감시의 출력, 빈 닫힘의 경로, 하위 그룹의 정리
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- #3694 닫은 연결의 일꾼이 세션의 끝 직후에 끝나는 틈을 결정적으로 만드는 잠금 칸을 더한다
+  ([#3711](https://github.com/joshua-jingu-lee/ante/pull/3711),
+  [`039a115`](https://github.com/joshua-jingu-lee/ante/commit/039a1158cb257091556d8d7ca5aba0212db72639))
+
+- #3694 닫히지 않은 DB 연결이 있어도 pytest가 끝나고 실패로 보고되는지 잠그는 테스트
+  ([#3700](https://github.com/joshua-jingu-lee/ante/pull/3700),
+  [`1c2bb1e`](https://github.com/joshua-jingu-lee/ante/commit/1c2bb1ec8d181c5e5389668e4ba833cfde6f859e))
+
+- #3694 루트 로거의 수준을 ERROR로 두는 칸이 본문 안에서 되돌린다 — 봇의 경고의 검사가 본문의 끝에서 로거를 볼 수 있게
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- #3694 세션의 끝에 닫히지 않은 DB 연결을 멈추고 세션을 실패로 만드는 갈고리와 종료의 감시
+  ([#3700](https://github.com/joshua-jingu-lee/ante/pull/3700),
+  [`1c2bb1e`](https://github.com/joshua-jingu-lee/ante/commit/1c2bb1ec8d181c5e5389668e4ba833cfde6f859e))
+
+- #3694 쓰기 잠금의 대기자를 곧바로 세던 셋을 기한이 있는 조건 대기로 바꾼다
+  ([#3698](https://github.com/joshua-jingu-lee/ante/pull/3698),
+  [`ba72032`](https://github.com/joshua-jingu-lee/ante/commit/ba72032f08ffb6f0a3cf039d76ee73b0aaf8b3ca))
+
+- #3694 잠금 칸의 일꾼을 잠이 아니라 사건으로 붙들어 닫은 직후의 틈을 시간과 무관하게 만든다
+  ([#3711](https://github.com/joshua-jingu-lee/ante/pull/3711),
+  [`039a115`](https://github.com/joshua-jingu-lee/ante/commit/039a1158cb257091556d8d7ca5aba0212db72639))
+
+- #3694 테스트가 DB를 닫지 않고 끝나도 pytest가 끝나고 그 누수가 실패로 드러난다 — 세션의 끝의 갈고리와 종료의 감시
+  ([#3700](https://github.com/joshua-jingu-lee/ante/pull/3700),
+  [`1c2bb1e`](https://github.com/joshua-jingu-lee/ante/commit/1c2bb1ec8d181c5e5389668e4ba833cfde6f859e))
+
+- #3770 v0.12.0의 설정 디렉터리로 기동한 상태를 안내서의 표대로 단언한다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3770 v0.12.0의 설정 디렉터리로 기동한 상태를 안내서의 표대로 단언한다
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- #3770 v0.12.0의 설정 디렉터리로 기동한 상태를 안내서의 표대로 단언한다
+  ([#3773](https://github.com/joshua-jingu-lee/ante/pull/3773),
+  [`322d93b`](https://github.com/joshua-jingu-lee/ante/commit/322d93b5937eedab92cf842bf1c1a6a0c8495e51))
+
+- #3770 v0.12.0이 만든 디렉터리로 실제 데몬이 뜨는 e2e 하나
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3770 v0.12.0이 만든 디렉터리로 실제 데몬이 뜨는 e2e 하나
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- #3770 v0.12.0이 만든 설정 디렉터리로 지금의 서버를 기동해 안내서의 표의 상태를 단언한다 — 픽스처와 통합 테스트 (PR 2)
+  ([#3773](https://github.com/joshua-jingu-lee/ante/pull/3773),
+  [`322d93b`](https://github.com/joshua-jingu-lee/ante/commit/322d93b5937eedab92cf842bf1c1a6a0c8495e51))
+
+- #3770 v0.12.0이 만든 설정 디렉터리의 픽스처와 만드는 스크립트
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3770 v0.12.0이 만든 설정 디렉터리의 픽스처와 만드는 스크립트
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- #3770 v0.12.0이 만든 설정 디렉터리의 픽스처와 만드는 스크립트
+  ([#3773](https://github.com/joshua-jingu-lee/ante/pull/3773),
+  [`322d93b`](https://github.com/joshua-jingu-lee/ante/commit/322d93b5937eedab92cf842bf1c1a6a0c8495e51))
+
+- #3770 거래 빈도의 창이 60분임을 잠그고 다시 만든 봇의 정지의 거부를 더한다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3770 거래 빈도의 창이 60분임을 잠그고 다시 만든 봇의 정지의 거부를 더한다
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- #3770 거래 빈도의 창이 60분임을 잠그고 다시 만든 봇의 정지의 거부를 더한다
+  ([#3773](https://github.com/joshua-jingu-lee/ante/pull/3773),
+  [`322d93b`](https://github.com/joshua-jingu-lee/ante/commit/322d93b5937eedab92cf842bf1c1a6a0c8495e51))
+
+- #3770 규칙의 답과 막힘 원인을 한 단언으로 묶고 생성 문서를 갱신한다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3770 규칙의 답과 막힘 원인을 한 단언으로 묶고 생성 문서를 갱신한다
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- #3770 규칙의 답과 막힘 원인을 한 단언으로 묶고 생성 문서를 갱신한다
+  ([#3773](https://github.com/joshua-jingu-lee/ante/pull/3773),
+  [`322d93b`](https://github.com/joshua-jingu-lee/ante/commit/322d93b5937eedab92cf842bf1c1a6a0c8495e51))
+
+- #3776 fixture의 판정 테스트가 출력의 줄의 수가 아니라 단계마다의 보고를 본다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3776 느려짐을 보는 행의 길이를 줄인다 ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3776 줄 안의 기록의 머리가 새 기록이 아님을 이어지는 줄로 확인한다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- #3785 설치된 자리의 견줌과 토큰 없는 초기화와 워크플로의 최상위 키의 칸을 더한다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **account**: #2570 컬럼 추가가 잠금으로 실패한 실행의 예약 버퍼 재현 테스트
+  ([#2891](https://github.com/joshua-jingu-lee/ante/pull/2891),
+  [`6e2a8d9`](https://github.com/joshua-jingu-lee/ante/commit/6e2a8d9879eb77be91f19c72be5de1210e79288f))
+
+- **account**: #2629 활성 봇 검사 실패 시 삭제하지 않음을 잠근다
+  ([#2892](https://github.com/joshua-jingu-lee/ante/pull/2892),
+  [`91a66f8`](https://github.com/joshua-jingu-lee/ante/commit/91a66f88a66c94a31ce0ffa329c62eba12254753))
+
+- **account**: #2655 계좌 ID 검증의 동작을 특성 테스트로 잠근다
+  ([#2666](https://github.com/joshua-jingu-lee/ante/pull/2666),
+  [`0e95d89`](https://github.com/joshua-jingu-lee/ante/commit/0e95d89b7704816b1d17bce1fef640fecbc5493b))
+
+- **account**: #2667 상태 쓰기 실패 뒤 캐시가 어긋나는 것을 재현한다
+  ([#2859](https://github.com/joshua-jingu-lee/ante/pull/2859),
+  [`284d962`](https://github.com/joshua-jingu-lee/ante/commit/284d962f1f277e3820b32cddd624387cc0035d6d))
+
+- **account**: #2730 인증정보 인자가 잘못된 모양일 때 오류 메시지에 값이 실리지 않음을 고정한다
+  ([#2848](https://github.com/joshua-jingu-lee/ante/pull/2848),
+  [`4d13d7e`](https://github.com/joshua-jingu-lee/ante/commit/4d13d7e0efddf2b8bc77a55f571ba3ef74c95f31))
+
+- **account**: #2858 정지의 DB 쓰기 실패가 정지를 유지하고 이벤트를 내며 재전송이 쓰기를 다시 시도하는지 잠근다
+  ([#3044](https://github.com/joshua-jingu-lee/ante/pull/3044),
+  [`1dcc678`](https://github.com/joshua-jingu-lee/ante/commit/1dcc6786ad6498f428677004ccf00a19a4639cd0))
+
+- **account**: #2895 mock 계좌의 잘못된 broker_config 가격을 계좌 생성이 거부하는지 재현한다
+  ([#2981](https://github.com/joshua-jingu-lee/ante/pull/2981),
+  [`733ce1e`](https://github.com/joshua-jingu-lee/ante/commit/733ce1e85de12154962b4d0f4c83a908ff653fbf))
+
+- **account**: #2924 일괄 정지·활성화의 부분 실패를 잠그는 테스트와 새 오류 두 개를 더한다
+  ([#3000](https://github.com/joshua-jingu-lee/ante/pull/3000),
+  [`3647bea`](https://github.com/joshua-jingu-lee/ante/commit/3647bea4114351f84bdad5d6212418b167aedb62))
+
+- **account**: #3077 전체 정지가 정지 이벤트 구독자보다 먼저 모든 활성 계좌를 막는지 잠근다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3077 정지 이벤트 구독자에 들어오지 않으면 회귀 테스트가 멈추지 않고 실패한다
+  ([#3079](https://github.com/joshua-jingu-lee/ante/pull/3079),
+  [`cee63b8`](https://github.com/joshua-jingu-lee/ante/commit/cee63b8f42b0c62050ff118d71fd12678d6e868c))
+
+- **account**: #3456 계좌 ID 계약 결정표와 CLI 명령 트리의 일치를 잠그는 테스트를 더한다
+  ([#3467](https://github.com/joshua-jingu-lee/ante/pull/3467),
+  [`8d12a28`](https://github.com/joshua-jingu-lee/ante/commit/8d12a28859dc0dec7557192daaebcf05cc46a163))
+
+- **account**: #3509 겹친 계좌 생성의 진 쪽이 등록된 오류와 기존 계좌로 끝나는지 실패하는 테스트를 더한다
+  ([#3513](https://github.com/joshua-jingu-lee/ante/pull/3513),
+  [`09c1992`](https://github.com/joshua-jingu-lee/ante/commit/09c19929667531afad9a5fcb2e179bb853802d04))
+
+- **account**: #3509 삭제 상태 행과 차례로 부른 중복의 계좌 생성 오류를 대조 테스트로 잠근다
+  ([#3513](https://github.com/joshua-jingu-lee/ante/pull/3513),
+  [`09c1992`](https://github.com/joshua-jingu-lee/ante/commit/09c19929667531afad9a5fcb2e179bb853802d04))
+
+- **account**: #3517 삭제 상태의 테스트 계좌만 남은 DB에서 기동의 계좌 초기화 오류가 복구 안내를 담는지 본다
+  ([#3526](https://github.com/joshua-jingu-lee/ante/pull/3526),
+  [`ff8d39e`](https://github.com/joshua-jingu-lee/ante/commit/ff8d39e0d2e6d6b527ff6295d962cce3f52cc289))
+
+- **account**: #3524 서버가 읽은 뒤 DB에서 삭제된 계좌에 서버의 정지·재개·전체 정지·전체 해제가 삭제 상태를 덮지 않는지 잠그는 테스트를 먼저 더한다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **account**: #3524 쓴 뒤의 삭제 여부 확인이 실패해도 정지와 재개가 평소의 길을 타는지 잠그는 테스트를 먼저 더한다
+  ([#3529](https://github.com/joshua-jingu-lee/ante/pull/3529),
+  [`7f43a71`](https://github.com/joshua-jingu-lee/ante/commit/7f43a714fec34d6bab57de9decaac16f9304d9a4))
+
+- **account,member**: #2657 계좌·멤버 상태 전이의 특성 테스트를 먼저 들인다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **approval**: #2654 결재 상태 전이의 특성 테스트를 먼저 들인다
+  ([#2661](https://github.com/joshua-jingu-lee/ante/pull/2661),
+  [`571a6a6`](https://github.com/joshua-jingu-lee/ante/commit/571a6a6e4535767954205265f4a0a05c87a5aa3d))
+
+- **approval**: #2654 전이 함수 호출 자리마다 다음 상태와 동작 이름까지 잠근다
+  ([#2661](https://github.com/joshua-jingu-lee/ante/pull/2661),
+  [`571a6a6`](https://github.com/joshua-jingu-lee/ante/commit/571a6a6e4535767954205265f4a0a05c87a5aa3d))
+
+- **approval**: #2686 채택의 없는 리포트와 report_id 없는 폐기를 사전 검증이 거부해야 함을 잠근다
+  ([#2914](https://github.com/joshua-jingu-lee/ante/pull/2914),
+  [`2cfa3d1`](https://github.com/joshua-jingu-lee/ante/commit/2cfa3d1b857182159c51e40d84ec4af45ef6996d))
+
+- **approval**: #2692 결재 실행기와 검증기의 지금 동작을 특성 테스트로 고정한다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **approval**: #2692 기존 버그의 지금 동작을 잠근 특성 테스트에 이슈 번호를 붙인다
+  ([#2694](https://github.com/joshua-jingu-lee/ante/pull/2694),
+  [`afd0d81`](https://github.com/joshua-jingu-lee/ante/commit/afd0d81daa88b3d0c72ad7e380dd9c63730ae17b))
+
+- **approval**: #2840 생성 직후·오류 상태의 봇에 대한 전략 교체 결재가 요청 단계에서 거부되는 것을 재현한다
+  ([#3374](https://github.com/joshua-jingu-lee/ante/pull/3374),
+  [`0daeae6`](https://github.com/joshua-jingu-lee/ante/commit/0daeae680f8e19a26272c25f35dd282104fcfe54))
+
+- **approval**: #3116 겹친 결재 처리의 재현 테스트 — 한 호출만 전이하고 진 쪽은 순차 호출과 같은 오류를 받는다
+  ([#3122](https://github.com/joshua-jingu-lee/ante/pull/3122),
+  [`97a5d28`](https://github.com/joshua-jingu-lee/ante/commit/97a5d28cdbe4ec6b11f6b815ef437a07ea419cae))
+
+- **approval**: #3441 등록 상태가 아닌 전략의 채택 결재 거부와 실행기의 순서를 재현한다
+  ([#3445](https://github.com/joshua-jingu-lee/ante/pull/3445),
+  [`a0c99cc`](https://github.com/joshua-jingu-lee/ante/commit/a0c99cc2bc2c6a897d21a7aa88a2974ce31deeef))
+
+- **approval**: #3457 결재의 전략 채택·폐기를 손으로 복제한 옛 테스트 세 파일을 지운다
+  ([#3469](https://github.com/joshua-jingu-lee/ante/pull/3469),
+  [`a64f5bb`](https://github.com/joshua-jingu-lee/ante/commit/a64f5bb91686a04c7be05efd5751b0bb0c526cee))
+
+- **approval**: #3530 예산 변경 결재의 전결 판정이 실제 할당을 기준으로 하는지 잠그는 테스트를 더한다
+  ([#3537](https://github.com/joshua-jingu-lee/ante/pull/3537),
+  [`1b94af9`](https://github.com/joshua-jingu-lee/ante/commit/1b94af9aeeed5fa285098217c27266453cc2b07c))
+
+- **approval**: #3531 예산 변경과 봇 생성 결재가 받는 형식 밖의 요청을 제출과 재상신과 승인 실행에서 막는지 잠근다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3531 형식이 맞지 않는 예산 변경의 전결 방어를 평가기를 직접 부르는 테스트로 옮기고 봇 ID가 없던 입력을 채운다
+  ([#3540](https://github.com/joshua-jingu-lee/ante/pull/3540),
+  [`9f70140`](https://github.com/joshua-jingu-lee/ante/commit/9f7014012eb5d043df7cefbcc517a6ff1f6919f2))
+
+- **approval**: #3547 결재 매개변수 처리의 고정 자료를 고치기 전의 코드에서 뽑는다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3547 예산 변경 결재의 속성 테스트를 고치기 전의 코드에서 통과시킨다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3547 예산 변경의 세 자리가 같은 모델을 읽는 것과 검증기와 실행기의 같은 형식 판정을 표로 잠근다
+  ([#3564](https://github.com/joshua-jingu-lee/ante/pull/3564),
+  [`7a666eb`](https://github.com/joshua-jingu-lee/ante/commit/7a666ebc203f61832c58428eb6f53059ac4e0fd5))
+
+- **approval**: #3575 봇 유형의 결재의 형식 밖 칸을 고르는 술어와 표·속성·덮어쓰기 견줌의 테스트를 먼저 더한다
+  ([#3578](https://github.com/joshua-jingu-lee/ante/pull/3578),
+  [`da55fb3`](https://github.com/joshua-jingu-lee/ante/commit/da55fb369a53ad7a81dc98b1ebd1b103c63cc61f))
+
+- **approval**: #3579 계좌의 한 입구와 객체가 아닌 매개변수의 기대를 먼저 잠근다
+  ([#3581](https://github.com/joshua-jingu-lee/ante/pull/3581),
+  [`64ddf91`](https://github.com/joshua-jingu-lee/ante/commit/64ddf916be13b358a27ab782306b069db53e7af6))
+
+- **approval**: #3579 재상신의 길의 거짓인 객체가 아닌 매개변수의 칸을 표에 잠근다
+  ([#3581](https://github.com/joshua-jingu-lee/ante/pull/3581),
+  [`64ddf91`](https://github.com/joshua-jingu-lee/ante/commit/64ddf916be13b358a27ab782306b069db53e7af6))
+
+- **approval**: #3579 전략의 채택과 폐기와 규칙 변경의 모델의 기대를 먼저 잠근다
+  ([#3582](https://github.com/joshua-jingu-lee/ante/pull/3582),
+  [`46848c9`](https://github.com/joshua-jingu-lee/ante/commit/46848c9be1933c687847e96ca8df18f1cfd9c681))
+
+- **approval**: #3593 결재용 검사기의 params.py 키의 목록에 봇 생성의 입구를 더한다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3593 봇 생성의 결재의 설정의 표 테스트를 먼저 둔다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3593 봇 생성의 속성 테스트와 결재용 검사기의 기준선과 프로젝트 구조의 생성 문서
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3593 봇 생성의 속성 테스트의 생성기를 형식이 맞는 설정에서 키를 바꾸는 꼴로 한다
+  ([#3597](https://github.com/joshua-jingu-lee/ante/pull/3597),
+  [`a6731b0`](https://github.com/joshua-jingu-lee/ante/commit/a6731b0eb226f923e6ebc65509834193a02012e9))
+
+- **approval**: #3624 결재 이력의 액션이 정본 하나에서 오는지 잠그는 구조 테스트를 먼저 둔다
+  ([#3639](https://github.com/joshua-jingu-lee/ante/pull/3639),
+  [`a0dcff6`](https://github.com/joshua-jingu-lee/ante/commit/a0dcff6e45bd46e45d205f1133ec2ede023fbee1))
+
+- **approval**: #3690 결재의 예산 변경과 IPC의 예산 입구가 봇의 존재와 계좌를 확인하는지 잠근다 (빨강)
+  ([#3697](https://github.com/joshua-jingu-lee/ante/pull/3697),
+  [`18e23ea`](https://github.com/joshua-jingu-lee/ante/commit/18e23ea5067e83e7e1a5ea414a9dc6b2aee9d44a))
+
+- **backtest**: #2633 체결 기록·이력·결과 JSON의 주문 유형 재현 테스트
+  ([#2928](https://github.com/joshua-jingu-lee/ante/pull/2928),
+  [`6906fe5`](https://github.com/joshua-jingu-lee/ante/commit/6906fe59e0ebcc4eb8d1c55ba6d68864d5c8f075))
+
+- **backtest**: #2634 MDD 지속 기간이 일수로 세어지는지 잠근다
+  ([#2930](https://github.com/joshua-jingu-lee/ante/pull/2930),
+  [`0f9bcf4`](https://github.com/joshua-jingu-lee/ante/commit/0f9bcf4c9de3fc4fd743675f1d2897f9c94dd40e))
+
+- **backtest**: #2734 자식 실패의 message에 트레이스백이 실리지 않음을 재현한다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **backtest**: #2734 전략 프레임의 가장 안쪽 줄과 CLI 봉투의 message를 잠근다
+  ([#2987](https://github.com/joshua-jingu-lee/ante/pull/2987),
+  [`2c3bc8f`](https://github.com/joshua-jingu-lee/ante/commit/2c3bc8f9f94f2d2239833fec02f9e34e6373a6a2))
+
+- **backtest**: #2794 빈 이력 text가 전략 이름을 그대로 내는지 매개변수 사례로 잠근다
+  ([#2868](https://github.com/joshua-jingu-lee/ante/pull/2868),
+  [`e8633d1`](https://github.com/joshua-jingu-lee/ante/commit/e8633d1059bf698efbff7e043c6754e6bcde321c))
+
+- **backtest**: #3220 백테스트 단위 테스트 네 파일이 임시 디렉터리의 데이터 경로로 서비스를 실행한다 — 테스트를 돌린 작업 디렉터리에 결과 파일을 남기지 않는다
+  ([#3228](https://github.com/joshua-jingu-lee/ante/pull/3228),
+  [`33d4cd5`](https://github.com/joshua-jingu-lee/ante/commit/33d4cd59358a5e530f97d08255eb29cd32b55340))
+
+- **backtest**: #3220 백테스트 단위 테스트 세 파일의 서비스도 임시 디렉터리의 데이터 경로로 실행한다 — 작업 디렉터리에 결과 파일을 남기지 않는다
+  ([#3228](https://github.com/joshua-jingu-lee/ante/pull/3228),
+  [`33d4cd5`](https://github.com/joshua-jingu-lee/ante/commit/33d4cd59358a5e530f97d08255eb29cd32b55340))
+
+- **backtest**: #3220 진행률 테스트의 서비스가 임시 디렉터리의 데이터 경로로 실행해 작업 디렉터리에 결과 파일을 남기지 않는다
+  ([#3228](https://github.com/joshua-jingu-lee/ante/pull/3228),
+  [`33d4cd5`](https://github.com/joshua-jingu-lee/ante/commit/33d4cd59358a5e530f97d08255eb29cd32b55340))
+
+- **backtest**: #3309 백테스트가 전략 파일을 한 번 읽어 검증한 텍스트를 로드하는지 잠근다 — 로더가 넘겨받은 텍스트를 같은 모듈 이름·파일로 컴파일하는지도
+  ([#3314](https://github.com/joshua-jingu-lee/ante/pull/3314),
+  [`de08d01`](https://github.com/joshua-jingu-lee/ante/commit/de08d01042f199417415931203e96f6f554602f0))
+
+- **bot**: #2540 bot·broker에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2565](https://github.com/joshua-jingu-lee/ante/pull/2565),
+  [`c29d91a`](https://github.com/joshua-jingu-lee/ante/commit/c29d91a5f3732753d2186c99bb477355ae408d0f))
+
+- **bot**: #2547 bot에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **bot**: #2547 join 이 cancel 한 task 를 끝까지 기다린 뒤 돌아오는 것을 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **bot**: #2573 주문 관문의 바뀐 줄 전수 변형을 테스트로 닫는다
+  ([#2602](https://github.com/joshua-jingu-lee/ante/pull/2602),
+  [`2020f79`](https://github.com/joshua-jingu-lee/ante/commit/2020f797b859f68f1da32101f3fa58cf9eaa1ac6))
+
+- **bot**: #2576 가상 시장가가 유효하지 않은 가격을 받으면 실패로 끝나는 재현 테스트를 둔다
+  ([#2899](https://github.com/joshua-jingu-lee/ante/pull/2899),
+  [`5af4256`](https://github.com/joshua-jingu-lee/ante/commit/5af4256282744e21c5908a6d441aaabc8e85789a))
+
+- **bot**: #2596 오류로 끝난 전략 인스턴스를 버릴 때 on_stop이 한 번 불리는지 잠근다 — 수정 전 11건 실패
+  ([#3379](https://github.com/joshua-jingu-lee/ante/pull/3379),
+  [`d80bdde`](https://github.com/joshua-jingu-lee/ante/commit/d80bdde07e31aa346ea660caebcfe897bbd51300))
+
+- **bot**: #2599 삭제가 직접 정리하는 갈래에서도 예산 환수가 취소의 뒤인지 잠근다
+  ([#3414](https://github.com/joshua-jingu-lee/ante/pull/3414),
+  [`8ec961e`](https://github.com/joshua-jingu-lee/ante/commit/8ec961eb4b3c87c259343d03787a6ff3e8044583))
+
+- **bot**: #2599 정지 중인 봇의 삭제가 열린 주문 전부를 정리하는지 잠근다
+  ([#3414](https://github.com/joshua-jingu-lee/ante/pull/3414),
+  [`8ec961e`](https://github.com/joshua-jingu-lee/ante/commit/8ec961eb4b3c87c259343d03787a6ff3e8044583))
+
+- **bot**: #2600 정지된 계좌의 봇이 자동 재시작되지 않는지 보는 재현 테스트
+  ([#3022](https://github.com/joshua-jingu-lee/ante/pull/3022),
+  [`7816418`](https://github.com/joshua-jingu-lee/ante/commit/78164182ca06cb9179e8d0632a939f5420b871e9))
+
+- **bot**: #2601 다시 시작한 봇이 연속 실패 횟수를 0에서 세는지 확인하는 재현 테스트를 더한다
+  ([#3023](https://github.com/joshua-jingu-lee/ante/pull/3023),
+  [`b4880ce`](https://github.com/joshua-jingu-lee/ante/commit/b4880cead2bb17c6e2da46d18708dca4ba4a34e6))
+
+- **bot**: #2673 스케줄러 경고 로그의 로거 이름을 클래스의 모듈로 단언한다
+  ([#2682](https://github.com/joshua-jingu-lee/ante/pull/2682),
+  [`72d7af1`](https://github.com/joshua-jingu-lee/ante/commit/72d7af1119fbd180d9f9a3d8c8c7bcdf3c29701a))
+
+- **bot**: #2679 겹친 시작·시작 중 정지·건너뜀 경고 문구의 재현 테스트를 더한다
+  ([#2886](https://github.com/joshua-jingu-lee/ante/pull/2886),
+  [`4b88062`](https://github.com/joshua-jingu-lee/ante/commit/4b88062906cb10eb72d7c3a6efcd3fd2dc43019d))
+
+- **bot**: #2697 on_stop 실패 뒤에도 정지가 끝나는지 재현 테스트를 먼저 둔다
+  ([#2887](https://github.com/joshua-jingu-lee/ante/pull/2887),
+  [`d862fc2`](https://github.com/joshua-jingu-lee/ante/commit/d862fc20ef635253f8cdaec4b06e621df97f8e0c))
+
+- **bot**: #2698 교체·수정과 삭제가 겹치는 순서의 재현 테스트를 더한다
+  ([#2860](https://github.com/joshua-jingu-lee/ante/pull/2860),
+  [`154be5f`](https://github.com/joshua-jingu-lee/ante/commit/154be5f26c49e3c78aeb488146d9e33ef138a262))
+
+- **bot**: #2698 삭제가 실패해 남은 봇에 배정·수정·재삭제가 성공하는지 잠근다
+  ([#2860](https://github.com/joshua-jingu-lee/ante/pull/2860),
+  [`154be5f`](https://github.com/joshua-jingu-lee/ante/commit/154be5f26c49e3c78aeb488146d9e33ef138a262))
+
+- **bot**: #2699 봇 상태 전이의 특성 테스트를 먼저 둔다
+  ([#2702](https://github.com/joshua-jingu-lee/ante/pull/2702),
+  [`646a8a3`](https://github.com/joshua-jingu-lee/ante/commit/646a8a3c4ec0b14a9f5576d849765a3f8b22e9f7))
+
+- **bot**: #2700 main에서 들어온 테스트 셋을 삭제한 id의 재사용 거부에 맞춘다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **bot**: #2700 봇 매니저를 만드는 mock DB 하네스에 fetch_one을 더한다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **bot**: #2700 저장된 키를 가진 매니저 도우미의 mock DB에 fetch_one을 더한다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **bot**: #2701 구독 해제 뒤 실패한 삭제의 재현 — DB 쓰기 실패 뒤 재삭제·시작·재개·배정 재시작·자동 재시작
+  ([#3298](https://github.com/joshua-jingu-lee/ante/pull/3298),
+  [`b936a96`](https://github.com/joshua-jingu-lee/ante/commit/b936a9619c74d17f24e8d0d3a5ea6a2fdcf35a5c))
+
+- **bot**: #2813 데몬 재시작 뒤 봇 복원의 재현 테스트 ([#2945](https://github.com/joshua-jingu-lee/ante/pull/2945),
+  [`0736a6c`](https://github.com/joshua-jingu-lee/ante/commit/0736a6c03daa2ae551b65b7eb164e56550300a1a))
+
+- **bot**: #2816 가상 컨텍스트가 봇 예산·포지션 표를 읽는지 재현하는 테스트를 더한다
+  ([#2983](https://github.com/joshua-jingu-lee/ante/pull/2983),
+  [`8707a89`](https://github.com/joshua-jingu-lee/ante/commit/8707a898dc2d7fc54cd2c23a55d34a4af65ebb22))
+
+- **bot**: #2839 가짜 DB로 봇을 만드는 시그널 키 회전 테스트에 빈 조회를 더한다
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **bot**: #2873 받지 않는 전략으로 바꾼 봇의 시그널 키가 남는 것을 재현한다
+  ([#3380](https://github.com/joshua-jingu-lee/ante/pull/3380),
+  [`1930946`](https://github.com/joshua-jingu-lee/ante/commit/19309465115a90844bb5c37b1511f9637b144ce6))
+
+- **bot**: #2883 삭제가 진행되는 사이의 시작·재개·자동 재시작 재현 테스트
+  ([#2920](https://github.com/joshua-jingu-lee/ante/pull/2920),
+  [`5cc9649`](https://github.com/joshua-jingu-lee/ante/commit/5cc96490fae4b7d0cd6b82772f59f26329a64319))
+
+- **bot**: #2883 상태 전이 계약 대조군의 앵커를 start_bot의 새 확인 줄에 맞춘다
+  ([#2920](https://github.com/joshua-jingu-lee/ante/pull/2920),
+  [`5cc9649`](https://github.com/joshua-jingu-lee/ante/commit/5cc96490fae4b7d0cd6b82772f59f26329a64319))
+
+- **bot**: #2921 정지 중인 봇의 시작·재개 거부와 삭제 중인 봇의 시그널 키 재발급 거부를 잠그는 테스트를 먼저 더한다
+  ([#3370](https://github.com/joshua-jingu-lee/ante/pull/3370),
+  [`d716f53`](https://github.com/joshua-jingu-lee/ante/commit/d716f53422517112ba347700c10e7de6b6b3cf6e))
+
+- **bot**: #2931 시그널 키 조회가 현재 전략의 메타를 보는지 재현한다
+  ([#2951](https://github.com/joshua-jingu-lee/ante/pull/2951),
+  [`4b55037`](https://github.com/joshua-jingu-lee/ante/commit/4b55037e6a126c5318f64215ab592f9ec2b7cc78))
+
+- **bot**: #2940 삭제 중 오류의 재시작 예약과 삭제 뒤 남는 재시작 횟수의 재현 테스트
+  ([#2954](https://github.com/joshua-jingu-lee/ante/pull/2954),
+  [`b74f3fa`](https://github.com/joshua-jingu-lee/ante/commit/b74f3faa13b10250f83360031cca9dd6846ae43c))
+
+- **bot**: #3029 계좌 조회 실패로 재시작을 포기할 때의 알림과 비활성 경로의 무알림을 잠근다
+  ([#3032](https://github.com/joshua-jingu-lee/ante/pull/3032),
+  [`48029f2`](https://github.com/joshua-jingu-lee/ante/commit/48029f2938f4a511ccf0503eb2de3ab932b53b42))
+
+- **bot**: #3049 정지 정리의 이중 호출·결과 섞임 변형을 잡고 e2e에 정지 취소 계좌를 더한다
+  ([#3072](https://github.com/joshua-jingu-lee/ante/pull/3072),
+  [`418ba92`](https://github.com/joshua-jingu-lee/ante/commit/418ba920b33e3fd1ebff62b31f5a7b1127c86102))
+
+- **bot**: #3050 계좌 정지의 백그라운드 주문 정리를 재현하는 테스트를 더한다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **bot**: #3050 구독자가 취소로 끝나도 정리 태스크가 뜨는지 고정한다
+  ([#3080](https://github.com/joshua-jingu-lee/ante/pull/3080),
+  [`54cc558`](https://github.com/joshua-jingu-lee/ante/commit/54cc558ee03ff05f2976a98edcc51fda292d90c0))
+
+- **bot**: #3081 CREATED 봇 삭제가 열린 주문을 청산보다 먼저 취소하는지 잠근다
+  ([#3087](https://github.com/joshua-jingu-lee/ante/pull/3087),
+  [`6de4eb2`](https://github.com/joshua-jingu-lee/ante/commit/6de4eb29c5563433974a562e1133aa4d9b0da925))
+
+- **bot**: #3108 다른 정리가 취소 중인 주문을 봇 삭제가 기다린 뒤 다시 보는 것을 잠근다
+  ([#3130](https://github.com/joshua-jingu-lee/ante/pull/3130),
+  [`1f8d540`](https://github.com/joshua-jingu-lee/ante/commit/1f8d5405b888829e8ff2fa62c3ef9eaac0f61d0e))
+
+- **bot**: #3270 두 글자 봇 ID를 쓰는 기존 테스트의 데이터를 새 봇 ID 형식에 맞춘다
+  ([#3273](https://github.com/joshua-jingu-lee/ante/pull/3273),
+  [`105841a`](https://github.com/joshua-jingu-lee/ante/commit/105841afead8843d5dee689f181e652f01c84b18))
+
+- **bot**: #3286 대사 스케줄러의 로그 여덟 줄이 계좌를 싣는지 확인하는 테스트를 더한다
+  ([#3287](https://github.com/joshua-jingu-lee/ante/pull/3287),
+  [`26a1bc9`](https://github.com/joshua-jingu-lee/ante/commit/26a1bc998a98f430c03d2e5f9000a9d1e095c923))
+
+- **bot**: #3290 같은 봇의 삭제가 겹칠 때 둘째가 BOT_NOT_FOUND로 거부되고 첫째가 정상으로 끝남을 잠근다
+  ([#3294](https://github.com/joshua-jingu-lee/ante/pull/3294),
+  [`2ce78cd`](https://github.com/joshua-jingu-lee/ante/commit/2ce78cd418fa0022d2fa08bd0e40ac1680694808))
+
+- **bot**: #3310 등록이 남은 봇 ID의 실전 계좌 주문이 가상으로 체결되지 않고 제출만 되는지 잠근다 (수정 전 실패)
+  ([#3313](https://github.com/joshua-jingu-lee/ante/pull/3313),
+  [`822142a`](https://github.com/joshua-jingu-lee/ante/commit/822142a1d43d397b0708c6e4caff2a54c716cd1a))
+
+- **bot**: #3369 정지된 계좌에서 봇의 시작·재개·배정의 재시작이 받아들여짐을 재현한다
+  ([#3375](https://github.com/joshua-jingu-lee/ante/pull/3375),
+  [`a47e796`](https://github.com/joshua-jingu-lee/ante/commit/a47e796a5b222eccb8a038addea1b888e4935cd1))
+
+- **bot**: #3384 받지 않는 전략의 봇에 남은 시그널 키가 받는 전략으로 바꿀 때 폐기되는지 본다
+  ([#3391](https://github.com/joshua-jingu-lee/ante/pull/3391),
+  [`502e301`](https://github.com/joshua-jingu-lee/ante/commit/502e301889ff0215260ba45ad63ce2228f9a39f5))
+
+- **bot**: #3425 정리 중단 경고가 원인을 재시작으로 단정하지 않음을 잠근다
+  ([#3443](https://github.com/joshua-jingu-lee/ante/pull/3443),
+  [`5651330`](https://github.com/joshua-jingu-lee/ante/commit/565133057ef42bf4d80d3ddd9f10d8970db04c30))
+
+- **bot**: #3426 계좌 정지와 삭제가 겹치는 장면의 취소 사유가 삭제 자신의 정리임을 단언한다
+  ([#3448](https://github.com/joshua-jingu-lee/ante/pull/3448),
+  [`187d33b`](https://github.com/joshua-jingu-lee/ante/commit/187d33b7a2a07af717676322ce143759a653d6e8))
+
+- **bot**: #3451 정리 중단 경고가 시작할 때와 지금의 상태·세대를 싣는지 본다
+  ([#3465](https://github.com/joshua-jingu-lee/ante/pull/3465),
+  [`85a933c`](https://github.com/joshua-jingu-lee/ante/commit/85a933ca1b966ff6e8097cfee261998165f8271b))
+
+- **bot**: #3475 겹친 정지에서 각 정지 명령이 자기 정지의 정리 결과를 받는지 확인하는 테스트를 더한다
+  ([#3485](https://github.com/joshua-jingu-lee/ante/pull/3485),
+  [`b0ca994`](https://github.com/joshua-jingu-lee/ante/commit/b0ca99477cccc1330b0e083c4049abfab28dd682))
+
+- **bot**: #3477 정지 중에 취소를 다른 예외로 바꾼 루프와 실행 중의 루프 예외를 잠근다
+  ([#3482](https://github.com/joshua-jingu-lee/ante/pull/3482),
+  [`7c56042`](https://github.com/joshua-jingu-lee/ante/commit/7c56042299dfdee21ec7dde59806a130e38e3712))
+
+- **bot**: #3488 정지의 알림 억제가 그것을 요청한 정지에만 걸리는지 확인하는 재현 테스트
+  ([#3499](https://github.com/joshua-jingu-lee/ante/pull/3499),
+  [`5cda639`](https://github.com/joshua-jingu-lee/ante/commit/5cda6392aa189e7977a965be1e6b03aed0bad25c))
+
+- **bot**: #3492 실행 중 한도의 대조 테스트에서 대기 함수의 내부 동작에 기대는 단언을 지운다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3492 정지 중에 스텝 시간 초과의 갈래로 간 루프의 세 장면과 실행 중 한도의 대조를 더한다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3492 한도 장면의 로그 단언이 앞선 실행 중 시간 초과 두 번의 경고를 세게 한다
+  ([#3500](https://github.com/joshua-jingu-lee/ante/pull/3500),
+  [`011b6be`](https://github.com/joshua-jingu-lee/ante/commit/011b6be0e9a1fb823de1160b197ec35ce21a5591))
+
+- **bot**: #3507 (바) 정지 태스크를 실패 갈래에서도 취소하고 기다리며 겹친 on_stop 전략과 등록 코드를 하나로 합친다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **bot**: #3510 삭제가 끝난 뒤의 시그널 수 초과 갈래를 잠그고 성공 갈래의 판정에서 무시 주석을 없앤다
+  ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3510 정지 중의 시그널 수 초과·성공 스텝 갈래의 재현 테스트를 더한다
+  ([#3515](https://github.com/joshua-jingu-lee/ante/pull/3515),
+  [`194b45e`](https://github.com/joshua-jingu-lee/ante/commit/194b45e2fa701d32291181a70c5bc8139f1311ee))
+
+- **bot**: #3532 게이트웨이 테스트의 가짜 주문 기록을 정정이 증권사까지 닿는 값으로 채운다
+  ([#3539](https://github.com/joshua-jingu-lee/ante/pull/3539),
+  [`7480534`](https://github.com/joshua-jingu-lee/ante/commit/7480534cfe9afc74130d802b71a5167236dac98a))
+
+- **bot**: #3532 시그널 수 초과로 거부된 스텝의 취소와 정정을 다루는 테스트를 더한다
+  ([#3539](https://github.com/joshua-jingu-lee/ante/pull/3539),
+  [`7480534`](https://github.com/joshua-jingu-lee/ante/commit/7480534cfe9afc74130d802b71a5167236dac98a))
+
+- **bot**: #3552 봇 수명주기 전이 함수의 전수 탐색과 속성 테스트와 표의 테스트를 먼저 들인다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3552 브랜치 리뷰 1회차 — 계획의 모든 단계에 들어갔는지와 실행마다의 채널 닫기를 걸음마다 검사한다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3552 탐색에 정리의 집계 누적 검사를 더하고 속성 테스트의 사건 고르기를 실행 경로 쪽으로 기울인다
+  ([#3565](https://github.com/joshua-jingu-lee/ante/pull/3565),
+  [`d1b73ec`](https://github.com/joshua-jingu-lee/ante/commit/d1b73ec95f31b4f25568b66856d557ab7b0bea9f))
+
+- **bot**: #3566 RUNNING에서 다시 부른 start의 on_start가 실패하는 칸을 base의 관측값으로 고정한다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3566 내부의 이름을 실행의 객체를 따라 고친다 — 치환의 스크립트로만, 기대는 그대로
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3566 실행의 해시의 테스트를 정리의 중단의 정체성의 판정으로 바꾼다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3566 정지와 시작이 겹치는 칸 넷을 base의 관측값으로 고정한다
+  ([#3571](https://github.com/joshua-jingu-lee/ante/pull/3571),
+  [`2a40051`](https://github.com/joshua-jingu-lee/ante/commit/2a40051a112799e644008003ab485f4220bd3c12))
+
+- **bot**: #3572 묶음의 도중에 정지가 들어와도 꺼낸 정정이 나가지 않음을 단언한다 (빨강)
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3572 배정의 편집 뒤에 든 정지와 텔레그램의 쉬는 봇의 정지가 다시 시작에 덮이지 않는 칸 — 고치기 전 빨강
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3572 봇 감독자의 사례 테스트와 전이 함수와의 합치의 속성 테스트를 먼저 들인다 — 모듈이 없어 수집 오류
+  ([#3577](https://github.com/joshua-jingu-lee/ante/pull/3577),
+  [`3d07a17`](https://github.com/joshua-jingu-lee/ante/commit/3d07a172a9d925926166c39642ebf833bea13b28))
+
+- **bot**: #3572 자금 관리의 손으로 적은 상태의 집합을 전이 모델에 묶고 멤버 하나의 비교를 허용 목록으로 잠근다
+  ([#3741](https://github.com/joshua-jingu-lee/ante/pull/3741),
+  [`9416962`](https://github.com/joshua-jingu-lee/ante/commit/94169629e628fc3cdb2aee927eab8c68c9278b19))
+
+- **bot**: #3572 편집 중에 처리된 정지와 정지로 읽히는 계좌가 겹쳐도 배정은 성공한다 — 사전 거름을 지우는 변형에서 빨강
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3592 can_edit과 정리의 경계의 검사를 정책마다의 전수 탐색 한 번에 얹는다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3592 관리자의 새 길 테스트의 뼈대 — 운영의 생성 자리에 supervised가 없다
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 관리자의 새 길의 결정의 칸마다 테스트 (빨강)
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 리뷰 1회차 — 멈춘 편집에서도 종료의 상한, 삭제한 봇의 감독자 정리 (빨강)
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 문맥 술어의 사례가 변형에서 매달리지 않게 하고 종료 중의 주문 취소를 드러낸다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3592 새 길의 합치의 속성 테스트, 기본값과 종료의 전체 상한의 사례
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 속성 테스트에 기한을 넘기는 단계와 명령의 답의 끝을 더한다
+  ([#3626](https://github.com/joshua-jingu-lee/ante/pull/3626),
+  [`5bfae7e`](https://github.com/joshua-jingu-lee/ante/commit/5bfae7ead363b182f587bfe158bfe54288db2774))
+
+- **bot**: #3592 실행기와 감독자의 새 API, can_edit, 기한의 합을 잠근다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3592 실행기의 사례가 정해진 양보의 횟수가 아니라 조건을 기다린다
+  ([#3620](https://github.com/joshua-jingu-lee/ante/pull/3620),
+  [`794bfbb`](https://github.com/joshua-jingu-lee/ante/commit/794bfbb284d340a6010a243567a57ecca0e774f9))
+
+- **bot**: #3611 새 길의 계좌 정지와 재개의 칸을 먼저 쓴다 (빨강)
+  ([#3651](https://github.com/joshua-jingu-lee/ante/pull/3651),
+  [`9626772`](https://github.com/joshua-jingu-lee/ante/commit/9626772a3639494c6d2c7b871a67eca414f07d90))
+
+- **bot**: #3653 삭제의 답 뒤 닫기에서 줄에 남은 의도가 BOT_NOT_FOUND를 받는다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3653 새 길의 결정 셋과 손질을 잠그는 테스트 — 뒤집음, 이름만, 새로 든 것
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3653 실행기의 가짜 취소 포트가 낡음의 인자 없이도 불린다
+  ([#3655](https://github.com/joshua-jingu-lee/ante/pull/3655),
+  [`6ead371`](https://github.com/joshua-jingu-lee/ante/commit/6ead3715d55c1494b15ff1ebc4e37b2d78b0e4e8))
+
+- **bot**: #3654 IPC 디스패치와 결재의 정지의 기존 테스트를 새 길의 출력에 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3654 배선과 출력을 고정한 기존 테스트를 새 길의 출력에 맞춘다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3654 운영의 입구가 새 길의 관리자에서 내는 답을 잡는 재현 테스트를 더한다
+  ([#3661](https://github.com/joshua-jingu-lee/ante/pull/3661),
+  [`fde29f4`](https://github.com/joshua-jingu-lee/ante/commit/fde29f44e8045277b69350b1ba2bb0db43a76493))
+
+- **bot**: #3656 정지와 삭제의 기한, 삭제 중인 봇의 시작의 코드, 회수의 자리와 차례를 잠근다
+  ([#3657](https://github.com/joshua-jingu-lee/ante/pull/3657),
+  [`d52f0cd`](https://github.com/joshua-jingu-lee/ante/commit/d52f0cd83254e93bca956adc7f24107c68b736b5))
+
+- **bot**: #3658 #3572의 표에서 관리자 수준의 테스트가 없던 칸을 메운다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3658 멈춘 사유의 표에 삭제 중의 표지가 사유보다 먼저임을 가르는 행을 더한다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3658 새 길에서 정지가 계좌 정리와 같은 주문을 겹쳐 취소하면 건너뛴 주문의 줄이 나와야 한다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3658 새 길의 건너뜀의 셈, 집계의 다섯 칸, 정리 결과의 꼴, 편집 취소의 답, 멈춘 사유의 판정을 실패하는 테스트로 먼저 둔다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3658 예산 갱신의 저장이 쓰기 잠금의 줄에 선 동안 삭제돼도 예산과 미할당이 어긋나지 않음을 잠근다
+  ([#3660](https://github.com/joshua-jingu-lee/ante/pull/3660),
+  [`4586f71`](https://github.com/joshua-jingu-lee/ante/commit/4586f71a552e148e53cb5e189c168fc1182a4f39))
+
+- **bot**: #3662 새 길의 계좌 정지 정리에 실패의 알림, 재실행의 회차, 재확인 중 시작의 건너뜀, 정리의 범위를 잠근다
+  ([#3666](https://github.com/joshua-jingu-lee/ante/pull/3666),
+  [`731f508`](https://github.com/joshua-jingu-lee/ante/commit/731f50851bbdfff483f1bba5e5c5469dcc2c2f35))
+
+- **bot**: #3662 새 길의 손실 통제 칸 테스트의 작업 시작
+  ([#3666](https://github.com/joshua-jingu-lee/ante/pull/3666),
+  [`731f508`](https://github.com/joshua-jingu-lee/ante/commit/731f50851bbdfff483f1bba5e5c5469dcc2c2f35))
+
+- **bot**: #3662 새 길의 정지에 회수의 계좌, 자기 주문만 취소, 대기 액션의 폐기와 유지, 붙잡힌 on_data의 버림을 잠근다
+  ([#3666](https://github.com/joshua-jingu-lee/ante/pull/3666),
+  [`731f508`](https://github.com/joshua-jingu-lee/ante/commit/731f50851bbdfff483f1bba5e5c5469dcc2c2f35))
+
+- **bot**: #3662 옛 길의 테스트로만 잡히던 손실 통제의 칸 아홉을 새 길의 테스트로 먼저 옮긴다
+  ([#3666](https://github.com/joshua-jingu-lee/ante/pull/3666),
+  [`731f508`](https://github.com/joshua-jingu-lee/ante/commit/731f50851bbdfff483f1bba5e5c5469dcc2c2f35))
+
+- **bot**: #3663 삭제의 칸은 삭제가 끝나기를 기다린다 ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 새 길에서 정지가 요청된 뒤의 주문 요청과 대기 액션의 칸을 둔다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 새 길의 루프에서 기다림 뒤의 기록마다 정지가 요청되면 기록하지 않는 칸을 두고, 전략의 클래스 속성을 테스트 뒤에 되돌린다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3663 잠금을 기다리는 동안과 실행 간격 동안의 정지의 칸을 둔다
+  ([#3670](https://github.com/joshua-jingu-lee/ante/pull/3670),
+  [`df67eb9`](https://github.com/joshua-jingu-lee/ante/commit/df67eb994def141cab629b78a13b66a2a39f7804))
+
+- **bot**: #3665 새 길의 게이트웨이 칸 테스트 착수 ([#3668](https://github.com/joshua-jingu-lee/ante/pull/3668),
+  [`87cb352`](https://github.com/joshua-jingu-lee/ante/commit/87cb3528bf48bf651ddcfd4d07929bbed8842fd5))
+
+- **bot**: #3665 실제 관문과 가짜 증권사를 붙인 새 길의 틀과 칸의 테스트
+  ([#3668](https://github.com/joshua-jingu-lee/ante/pull/3668),
+  [`87cb352`](https://github.com/joshua-jingu-lee/ante/commit/87cb3528bf48bf651ddcfd4d07929bbed8842fd5))
+
+- **bot**: #3665 실제 관문과 증권사 결과로만 잡히던 손실 통제의 칸 여섯을 새 길의 테스트로 옮긴다
+  ([#3668](https://github.com/joshua-jingu-lee/ante/pull/3668),
+  [`87cb352`](https://github.com/joshua-jingu-lee/ante/commit/87cb3528bf48bf651ddcfd4d07929bbed8842fd5))
+
+- **bot**: #3665 일어나지 않음을 보기 전에 일어난 사건을 기다리고, 변형에서 기한 없이 곧바로 빨강이 되게 한다
+  ([#3668](https://github.com/joshua-jingu-lee/ante/pull/3668),
+  [`87cb352`](https://github.com/joshua-jingu-lee/ante/commit/87cb3528bf48bf651ddcfd4d07929bbed8842fd5))
+
+- **bot**: #3669 붙든 두 생성 자리의 형 무시 주석 끝에 잘못 붙은 쉼표를 걷어낸다
+  ([#3672](https://github.com/joshua-jingu-lee/ante/pull/3672),
+  [`f4280de`](https://github.com/joshua-jingu-lee/ante/commit/f4280de4cb9c11d26be16bf26ee32314ffd07a9e))
+
+- **bot**: #3669 인자 없이 만든 봇 관리자가 봇을 감독자로 등록함을 잠근다
+  ([#3672](https://github.com/joshua-jingu-lee/ante/pull/3672),
+  [`f4280de`](https://github.com/joshua-jingu-lee/ante/commit/f4280de4cb9c11d26be16bf26ee32314ffd07a9e))
+
+- **bot**: #3671 CLI와 IPC의 오류 동등 파일을 새 길로 풀고 가짜 봇 대신 실제 봇을 만든다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 결재 재개가 받은 계좌 정지로 거부되는 칸을 새 길의 입구 테스트에 둔다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 계좌 상태 파일을 새 길로 풀고 옛 재시작 타이머의 칸을 정리한다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 관리자 메서드 파일을 새 길로 풀고 위조한 오류 상태를 실제 실패로 바꾼다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 복원 테스트의 닻이 쉼을 확인하고 앞선 사건까지 기다리게 한다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 복원 테스트의 옛 재시작 자리 단언을 감독자의 타이머 관측으로 바꾼다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 봇 알림 테스트를 새 길로 풀고 실제 봇의 시작과 정지와 실패로 본다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 삭제 예산 파일을 새 길로 풀고 행 삭제의 칸만 옛 길에 좁게 둔다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 상태 충돌 파일을 새 길로 풀고 답이 바뀐 네 칸을 고쳐 쓴다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 수정의 원자성 파일을 새 길로 풀고 삭제와의 끼어듦을 새 길의 차례로 고쳐 쓴다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 시그널 채널의 실패 닫기를 새 길의 실제 실패로 본다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 실행기의 회수와 옛 구독의 동등 테스트를 지운다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 옛 길에 붙든 테스트 파일 열넷을 새 길로 푼다 — 깨지던 38칸을 고쳐 쓰거나 지우거나 좁게 옛 길에 둔다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 인자 없는 관리자의 칸을 되살리고 공개된 관측으로 길을 판정한다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 전략 일관성의 차례 테스트를 새 길로 풀고 정지와 시작을 이벤트로 적는다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 전략 일관성의 차례 테스트의 정리를 finally 에 둔다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 전략 채택 결재 파일을 새 길로 풀고 재시작 대기의 교체를 실행 실패로 본다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 차례 넘김의 횟수로 끊던 기다림을 시간의 상한이 있는 조건 대기로 바꾼다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 테스트가 만든 관리자를 단언이 실패해도 멈추고 행 삭제의 갈래만 옛 길에 둔다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3671 텔레그램 증권사 대기 파일을 새 길로 풀고 정지 계좌의 재개를 실행 실패로 본다
+  ([#3677](https://github.com/joshua-jingu-lee/ante/pull/3677),
+  [`031e707`](https://github.com/joshua-jingu-lee/ante/commit/031e70719cd3c8ccaebd409ffbaa93f79eee0196))
+
+- **bot**: #3673 삭제의 예산 환수가 실패한 봇이 멈추고 다시 삭제가 환수하는지 잡는 테스트를 먼저 둔다(빨강)
+  ([#3686](https://github.com/joshua-jingu-lee/ante/pull/3686),
+  [`9cbaf86`](https://github.com/joshua-jingu-lee/ante/commit/9cbaf86a259a82515b12a4e294bbd643175598cd))
+
+- **bot**: #3673 저장을 기다리는 예산 갱신 뒤의 삭제 테스트가 환수의 진입으로도 다음 걸음을 잇게 한다
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **bot**: #3674 상태 전이 테스트 파일을 새 길로 푼다 — 재시작 대기와 정지 중을 실제로 만들고 바뀐 답을 표와 스펙대로 고쳐 쓴다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3674 옛 길에 붙든 재시작과 전이의 두 테스트 파일을 새 길로 푼다 — 깨지던 58칸을 고쳐 쓰거나 지우거나 좁게 옛 길에 둔다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3674 잠든 것이 없는 쿨다운을 깨우던 공허한 단언을 지우고, 삭제의 의도 뒤에 닿는 재시작의 때를 실제로 만든다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3674 재시작 테스트 파일을 새 길로 푼다 — 멈춰 있는 가짜 sleep으로 재시작 대기를 만들고 옛 이름 대신 관측으로 단언한다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3674 재시작 테스트 파일의 머리에 새 길과 멈춰 있는 가짜 sleep과 옛 길에 남는 칸을 적는다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3674 재시작과 상태 전이 테스트를 새 길로 푸는 작업을 시작한다
+  ([#3685](https://github.com/joshua-jingu-lee/ante/pull/3685),
+  [`515188f`](https://github.com/joshua-jingu-lee/ante/commit/515188fbd4c0b7017f7caed521f4a58fe57f740a))
+
+- **bot**: #3675 새 길에서 버려지는 전략 인스턴스의 on_stop이 더한 대기 액션이 나가지 않음을 잠그는 테스트를 더한다
+  ([#3679](https://github.com/joshua-jingu-lee/ante/pull/3679),
+  [`5d47914`](https://github.com/joshua-jingu-lee/ante/commit/5d479140cd09ec1e6a450e5cc6911cd9bccb11fb))
+
+- **bot**: #3676 옛 길에 붙든 생성자와 on_start의 실패의 두 칸을 새 길로 옮기고 입구의 답 셋을 잠근다
+  ([#3696](https://github.com/joshua-jingu-lee/ante/pull/3696),
+  [`c0c4c38`](https://github.com/joshua-jingu-lee/ante/commit/c0c4c383fbedfc73249c6f8e9f5dd1127cc954c8))
+
+- **bot**: #3676 입구의 틀의 정리가 실패해도 DB를 닫는다
+  ([#3696](https://github.com/joshua-jingu-lee/ante/pull/3696),
+  [`c0c4c38`](https://github.com/joshua-jingu-lee/ante/commit/c0c4c383fbedfc73249c6f8e9f5dd1127cc954c8))
+
+- **bot**: #3678 test_bot.py를 새 길로 푸는 작업을 시작한다
+  ([#3687](https://github.com/joshua-jingu-lee/ante/pull/3687),
+  [`ba2b694`](https://github.com/joshua-jingu-lee/ante/commit/ba2b6947f097d746dcf031a9b9ed4b35ed52d44b))
+
+- **bot**: #3678 test_bot.py의 붙든 자리를 풀고 깨지던 33칸을 새 길로 고쳐 쓰거나 지우거나 좁게 옛 길에 둔다
+  ([#3687](https://github.com/joshua-jingu-lee/ante/pull/3687),
+  [`ba2b694`](https://github.com/joshua-jingu-lee/ante/commit/ba2b6947f097d746dcf031a9b9ed4b35ed52d44b))
+
+- **bot**: #3678 버린 옛 실행의 테스트가 같은 스텝의 남은 시그널, 한도 직전의 시간 초과, 다시 멈춘 봇까지 받게 한다
+  ([#3687](https://github.com/joshua-jingu-lee/ante/pull/3687),
+  [`ba2b694`](https://github.com/joshua-jingu-lee/ante/commit/ba2b6947f097d746dcf031a9b9ed4b35ed52d44b))
+
+- **bot**: #3678 새 길의 삭제를 기다리는 자리에 기한을 둔다
+  ([#3692](https://github.com/joshua-jingu-lee/ante/pull/3692),
+  [`689dec1`](https://github.com/joshua-jingu-lee/ante/commit/689dec151d2205ce5e1f3e382a000034a4744188))
+
+- **bot**: #3678 옛 길에 붙든 test_bot.py를 새 길로 푼다 — 정지 뒤의 주문과 시그널의 클래스의 깨지던 33칸 (첫 PR)
+  ([#3687](https://github.com/joshua-jingu-lee/ante/pull/3687),
+  [`ba2b694`](https://github.com/joshua-jingu-lee/ante/commit/ba2b6947f097d746dcf031a9b9ed4b35ed52d44b))
+
+- **bot**: #3678 옛 길에 붙든 test_bot_strategy_switch.py를 새 길로 푼다 — 전략 교체와 삭제의 경합의 깨지던 37칸
+  ([#3692](https://github.com/joshua-jingu-lee/ante/pull/3692),
+  [`689dec1`](https://github.com/joshua-jingu-lee/ante/commit/689dec151d2205ce5e1f3e382a000034a4744188))
+
+- **bot**: #3678 전략 교체의 테스트 파일 머리에 새 길의 공용 관리자와 옛 길의 칸을 적는다
+  ([#3692](https://github.com/joshua-jingu-lee/ante/pull/3692),
+  [`689dec1`](https://github.com/joshua-jingu-lee/ante/commit/689dec151d2205ce5e1f3e382a000034a4744188))
+
+- **bot**: #3678 전략 교체의 테스트 파일을 새 길로 푸는 작업을 시작한다
+  ([#3692](https://github.com/joshua-jingu-lee/ante/pull/3692),
+  [`689dec1`](https://github.com/joshua-jingu-lee/ante/commit/689dec151d2205ce5e1f3e382a000034a4744188))
+
+- **bot**: #3678 전략 교체의 테스트 파일의 붙든 자리를 풀고 깨지던 칸을 새 길로 고쳐 쓴다
+  ([#3692](https://github.com/joshua-jingu-lee/ante/pull/3692),
+  [`689dec1`](https://github.com/joshua-jingu-lee/ante/commit/689dec151d2205ce5e1f3e382a000034a4744188))
+
+- **bot**: #3678 정지와 삭제 뒤 루프 예외의 테스트를 넓혀 오류 문구 없음과 재시작 횟수 0까지 잠근다
+  ([#3687](https://github.com/joshua-jingu-lee/ante/pull/3687),
+  [`ba2b694`](https://github.com/joshua-jingu-lee/ante/commit/ba2b6947f097d746dcf031a9b9ed4b35ed52d44b))
+
+- **bot**: #3680 계좌 정리의 건너뜀과 다시 돎의 재시도를 새 길의 관문 테스트로 잠근다
+  ([#3688](https://github.com/joshua-jingu-lee/ante/pull/3688),
+  [`0a6516a`](https://github.com/joshua-jingu-lee/ante/commit/0a6516a225405d0dacef5b6a13b9144817dec532))
+
+- **bot**: #3680 계좌 정리의 결과와 실패 알림의 분류, 계좌 줄, 등급, 예외 정보를 새 길의 테스트 넷에 더한다
+  ([#3688](https://github.com/joshua-jingu-lee/ante/pull/3688),
+  [`0a6516a`](https://github.com/joshua-jingu-lee/ante/commit/0a6516a225405d0dacef5b6a13b9144817dec532))
+
+- **bot**: #3680 계좌 정지의 정지와 삭제의 겹침이 같은 주문에서 실제로 만나게 한다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 기한을 넘긴 정지의 취소와 계좌 정리의 겹침을 새 길에서 잠그고 첫 PR의 리뷰가 넘긴 것을 정리한다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 둘째 PR의 작업을 시작한다 ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 붙든 틀을 바꾸기 전에 둘째 PR의 지움 열 칸을 지운다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 새 길의 테스트가 이미 잠그는 옛 길의 칸 45를 지운다
+  ([#3688](https://github.com/joshua-jingu-lee/ante/pull/3688),
+  [`0a6516a`](https://github.com/joshua-jingu-lee/ante/commit/0a6516a225405d0dacef5b6a13b9144817dec532))
+
+- **bot**: #3680 옛 길에 붙든 정지의 주문 취소 파일의 틀을 새 길로 푼다 — 남은 칸을 고쳐 쓰고 손실 통제의 빈 칸을 채운다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 옛 길의 겹친 칸을 지우는 작업을 시작한다
+  ([#3688](https://github.com/joshua-jingu-lee/ante/pull/3688),
+  [`0a6516a`](https://github.com/joshua-jingu-lee/ante/commit/0a6516a225405d0dacef5b6a13b9144817dec532))
+
+- **bot**: #3680 정지의 주문 취소 파일에서 새 길의 테스트가 이미 잠그는 옛 길의 칸 45를 지우고, 빠져 있던 사실 셋과 알림의 단언을 새 길에 더한다 (첫 PR)
+  ([#3688](https://github.com/joshua-jingu-lee/ante/pull/3688),
+  [`0a6516a`](https://github.com/joshua-jingu-lee/ante/commit/0a6516a225405d0dacef5b6a13b9144817dec532))
+
+- **bot**: #3680 정지의 주문 취소 파일의 붙든 틀을 풀고 남은 칸을 새 길의 사실로 고쳐 쓴다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3680 틀의 정리가 종료의 상한을 깨우지 않고 봇의 닫기를 실제로 기다리며 stop_all의 예외를 올린다
+  ([#3693](https://github.com/joshua-jingu-lee/ante/pull/3693),
+  [`59ccb38`](https://github.com/joshua-jingu-lee/ante/commit/59ccb38195e0b03aa6c6d77c27db8174a4012b77))
+
+- **bot**: #3681 삭제의 취소 단계의 끝의 규칙을 집계의 칸마다 잠근다 — 조회 성공의 건너뜀을 바꾸는 규칙 포함, 정리 미완 알림은 삭제마다 많아야 한 번
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3681 예외로 끝난 삭제의 취소가 앞의 취소 실패를 두고 단계의 실패 하나를 더하는 칸을 잠근다
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3681 정지에서 잇는 삭제의 셈을 주문 단위로 잠그는 칸과 스펙의 문장에서 적은 기대 집계의 함수를 먼저 둔다 (빨강)
+  ([#3703](https://github.com/joshua-jingu-lee/ante/pull/3703),
+  [`66485d5`](https://github.com/joshua-jingu-lee/ante/commit/66485d58bd90c97f6d86cb77012530669f1b2f57))
+
+- **bot**: #3682 겹침의 칸의 태스크 정리를 finally에 기한과 함께 두고 12행의 시작을 실제의 입구로
+  ([#3699](https://github.com/joshua-jingu-lee/ante/pull/3699),
+  [`8944601`](https://github.com/joshua-jingu-lee/ante/commit/894460168bcd6546f3cfe3068a86889cabc6cefb))
+
+- **bot**: #3682 정지 중에 겹친 요청의 「봇 중지」 알림의 사유를 새 길에서 잠근다
+  ([#3699](https://github.com/joshua-jingu-lee/ante/pull/3699),
+  [`8944601`](https://github.com/joshua-jingu-lee/ante/commit/894460168bcd6546f3cfe3068a86889cabc6cefb))
+
+- **bot**: #3683 닫기의 답의 코드를 잠그고 끝의 훅이 던지는 길을 잠그며, 스펙 문장을 다시 삭제하기 전의 늦은 저장으로 좁힌다
+  ([#3707](https://github.com/joshua-jingu-lee/ante/pull/3707),
+  [`fe73c60`](https://github.com/joshua-jingu-lee/ante/commit/fe73c606648c8bb69cfe09eb66f688a84914e64b))
+
+- **bot**: #3683 삭제를 부른 쪽의 취소, 멈춘 뒤 늦게 끝난 저장, 서버 종료 중의 늦은 저장에서 등록부와 닫기를 잠근다
+  ([#3707](https://github.com/joshua-jingu-lee/ante/pull/3707),
+  [`fe73c60`](https://github.com/joshua-jingu-lee/ante/commit/fe73c606648c8bb69cfe09eb66f688a84914e64b))
+
+- **bot**: #3689 새 길에서 실패로 끝난 실행의 시그널 처리와 주문 요청이 막히는지 갈래마다 잠근다 (빨강)
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3689 실패 뒤의 시그널을 옛 길에 붙들어 잠그던 두 칸을 지운다 — 새 길의 칸이 단언을 받는다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3689 재시작의 on_start가 실패한 뒤 닫힌 채 멈춤의 정리가 그 인스턴스를 멈추는 것과 실패를 알리는 동안 잠금을 얻은 시그널이 버려지는 것을 잠근다
+  ([#3695](https://github.com/joshua-jingu-lee/ante/pull/3695),
+  [`8c7a296`](https://github.com/joshua-jingu-lee/ante/commit/8c7a29630394d0d9bbb818404d25ff45ee94cf36))
+
+- **bot**: #3691 on_start가 실패한 인스턴스가 다시 시작하지 않고 끝나는 길 다섯에서 on_stop을 한 번 받는지 잠근다 (빨강)
+  ([#3704](https://github.com/joshua-jingu-lee/ante/pull/3704),
+  [`399430b`](https://github.com/joshua-jingu-lee/ante/commit/399430b93dbcc489e5f991c31a23adc4726ec1fa))
+
+- **bot**: #3694 caplog의 수준을 ERROR로 올리던 칸 셋을 WARNING으로 받는다(검사가 봇의 로거를 볼 수 있게)
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 main(f3e00ba7) 병합 뒤 전역의 검사를 켠 채 전체 단위와 통합 테스트가 오류 없이 통과한다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 검사가 봇의 로거를 볼 수 없게 된 칸을 오류로 만들고, 기계의 정리는 상한과 기한의 경고 0을 따로 본다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 관리자의 가짜 시계가 잠을 건 자리로 잠을 셋으로 가르고 정리는 「그 밖」만 깨우는 공용 도우미를 둔다
+  ([#3706](https://github.com/joshua-jingu-lee/ante/pull/3706),
+  [`94e6618`](https://github.com/joshua-jingu-lee/ante/commit/94e661875e8beb3bbb3696317aa621aab4a68851))
+
+- **bot**: #3694 깨우는 도우미의 자리를 보는 검사가 그 이름이 든 파일만 읽는다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 마지막 조각(다2)의 검증을 마친다 — 전역의 검사를 켠 채 전체 단위와 통합 테스트가 통과한다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 바라는 상태의 저장의 틀이 쥔 쓰기가 끝나기를 기다린 뒤 실행기를 닫는다 — 정리가 종료의 상한에 닿지 않게
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 바라는 상태의 저장의 틀이 진행 중의 단계와 정지가 끝나기까지 기다린 뒤 닫는다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 봇의 로거를 볼 수 없게 만든 칸이 오류인지 먼저 잠근다 — 수준을 올림, 전파를 끔, 로거를 끔
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 봇의 상한과 기한의 경고를 잡는 검사의 잠금 테스트를 먼저 쓴다 — 문구의 집합, 종류를 받는 표지, 깨우는 도우미의 자리, 등록
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 봇의 테스트가 종료의 상한이나 정리 단계의 기한에 닿으면 실패한다 — 전역의 검사와 종류를 받는 표지, 틀이 닫기를 기다리지 않던 칸 여덟
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 봇이 종료의 상한이나 단계의 기한에 닿은 칸을 실패로 만드는 전역의 검사와 종류를 받는 표지를 넣고, 그 사실을 시험하는 칸에 표지를 단다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 새 길의 테스트 틀의 정리가 봇이 닫히기를 기다린다 — 가짜 시계의 잠을 건 자리로 가르고 종료의 상한과 단계의 기한은 깨우지 않는다
+  ([#3706](https://github.com/joshua-jingu-lee/ante/pull/3706),
+  [`94e6618`](https://github.com/joshua-jingu-lee/ante/commit/94e661875e8beb3bbb3696317aa621aab4a68851))
+
+- **bot**: #3694 취소를 삼키는 닫기를 거두는 기다림에 기한이 있는지 먼저 잠근다
+  ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3694 틀 다섯의 정리가 「그 밖」의 잠만 깨우며 봇의 닫기를 기다리고 모든 가짜 시계에서 fire_all을 없앤다
+  ([#3706](https://github.com/joshua-jingu-lee/ante/pull/3706),
+  [`94e6618`](https://github.com/joshua-jingu-lee/ante/commit/94e661875e8beb3bbb3696317aa621aab4a68851))
+
+- **bot**: #3694 틀이나 칸이 단계를 닫지 않아 경고를 내던 칸을 고친다 — 실행기의 틀은 진행 중의 단계를, 텔레그램의 틀은 가짜 시계로 단계의 끝을, 삭제의 칸은
+  다른 봇의 삭제의 끝을 기다린다 ([#3728](https://github.com/joshua-jingu-lee/ante/pull/3728),
+  [`ffd1bf5`](https://github.com/joshua-jingu-lee/ante/commit/ffd1bf5bab1034df36ed072f0d78070b05ffbb32))
+
+- **bot**: #3705 test_bot의 옛 시작과 정지와 루프와 복원의 칸을 관리자의 새 길과 재기동의 복원으로 옮긴다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 가드의 여섯 칸을 새 길의 관리자로 옮기고 연속 시그널 초과가 한도까지 세어지는지 잠근다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 계좌 정리가 목록을 읽은 뒤 닫힌 주문은 취소하지 않고 세지 않는다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 계좌 정리가 목록을 읽은 뒤 닫힌 주문은 취소하지 않고 세지 않는다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 관리자에 옛 길의 이름이 없고 src와 tests에 인자 supervised가 없음을 구조 테스트로 잠근다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 관리자에 옛 길의 이름이 없고 src와 tests에 인자 supervised가 없음을 구조 테스트로 잠근다
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3705 구조 테스트의 알려진 한계에서 같은 이름의 함수가 있는 모듈을 바로 적는다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 구조 테스트의 알려진 한계에서 같은 이름의 함수가 있는 모듈을 바로 적는다
+  ([#3724](https://github.com/joshua-jingu-lee/ante/pull/3724),
+  [`71e4b39`](https://github.com/joshua-jingu-lee/ante/commit/71e4b39445f271cbb705315ee9dd7ca21332d720))
+
+- **bot**: #3705 다시 시작의 시작 이벤트를 내는 동안 온 시그널은 새 길에서 주문 요청이 된다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 다시 시작의 시작 이벤트를 내는 동안 온 시그널은 새 길에서 주문 요청이 된다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 붙든 on_data는 정지와 다시 시작을 지나도 새 길에서 주문을 내지 않는다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 붙든 on_data는 정지와 다시 시작을 지나도 새 길에서 주문을 내지 않는다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 상태를 쓰는 자리를 실행기의 표시 하나로 좁히고 Bot과 설정의 옛 이름, 지운 인자, 상태 비교, 관리자의 구독을 구조 테스트로 잠근다
+  ([#3726](https://github.com/joshua-jingu-lee/ante/pull/3726),
+  [`ee20629`](https://github.com/joshua-jingu-lee/ante/commit/ee206297419cb4908adfbbd9821a5e44dc904593))
+
+- **bot**: #3705 새 길의 시간 초과의 칸이 실제로 멈춘 스텝과 짧은 시간 제한으로 조건을 만든다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 새 길의 시간 초과의 칸이 실제로 멈춘 스텝과 짧은 시간 제한으로 조건을 만든다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 새 길이 받거나 새 길에서 뜻이 없는 옛 길의 칸을 지운다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 새 길이 받거나 새 길에서 뜻이 없는 옛 길의 칸을 지운다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 설정만 바꾼 전략의 시작 거부를 새 길의 시작 함수로 옮긴다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 설정의 라운드트립과 깨진 행의 건너뜀 아홉 칸을 재기동의 복원으로 옮긴다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 스탑 주문 이벤트의 전략 전달 다섯 칸을 새 길의 관리자로 시작하고 버스로 낸다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 스텝 이벤트의 필드 일곱 칸을 새 길의 관리자로 옮기고 기대값은 그대로 둔다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 실행 간격을 기다리는 동안 봇의 잠금이 풀려 있음을 잠금의 상태로 단언한다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 연속 시간 초과의 끝과 늦은 편집의 되돌리지 않음을 새 길에서 잠근다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 연속 시간 초과의 끝과 늦은 편집의 되돌리지 않음을 새 길에서 잠근다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 옛 길에 남은 테스트를 새 길로 옮기고 테스트에서 생성자 인자 supervised를 뗀다 (둘째 PR)
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 옛 길의 칸과 청산과 행 삭제의 칸을 test_bot에서 지운다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 옛 길의 칸과 청산과 행 삭제의 칸을 test_bot에서 지운다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 옛 길의 테스트로만 잠겨 있던 사실을 새 길의 테스트로 먼저 쓰고, 대응이 확인된 옛 칸과 청산 삭제의 칸을 지운다 (첫 PR)
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 잠금을 기다린 뒤 실행이 바뀌면 새 길의 스텝은 돌지 않는다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 잠금을 기다린 뒤 실행이 바뀌면 새 길의 스텝은 돌지 않는다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 전략 교체 뒤 재로드의 일관 세 칸을 재기동의 복원으로 옮긴다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 청산 삭제와 행 삭제의 칸과 그 옛 틀을 지운다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3705 청산 삭제와 행 삭제의 칸과 그 옛 틀을 지운다
+  ([#3709](https://github.com/joshua-jingu-lee/ante/pull/3709),
+  [`a739a31`](https://github.com/joshua-jingu-lee/ante/commit/a739a3198659e5e1f444934e199a72d29d21f0cf))
+
+- **bot**: #3705 테스트에서 관리자의 인자 supervised를 뗀다
+  ([#3716](https://github.com/joshua-jingu-lee/ante/pull/3716),
+  [`e761cb2`](https://github.com/joshua-jingu-lee/ante/commit/e761cb2bce80e39a43fdc968417d0348816840b3))
+
+- **bot**: #3708 on_stop을 받은 인스턴스의 체결과 실패한 시작의 「봇 시작」의 차례를 새 길의 테스트로 잠근다
+  ([#3717](https://github.com/joshua-jingu-lee/ante/pull/3717),
+  [`81b5518`](https://github.com/joshua-jingu-lee/ante/commit/81b55182a35862c63b13bea83a874f5366418637))
+
+- **bot**: #3713 정리 결과의 주문의 실패와 단계의 실패를 가르는 알림의 줄과 JSON의 키를 먼저 잠근다 (빨강)
+  ([#3721](https://github.com/joshua-jingu-lee/ante/pull/3721),
+  [`a6b295f`](https://github.com/joshua-jingu-lee/ante/commit/a6b295f714dc4914e3791ed960181e9a03301bb7))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3715 봇에서 나가는 것의 표를 칸마다 적는다 — 고치기 전의 동작에서 바뀌는 칸은 빨강
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3715 삭제를 멈추는 칸에 단계의 기한의 표지를 단다 — main의 기한 검사에 맞춘다
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **bot**: #3718 기동의 매트릭스 — 관리자를 닫고 같은 DB로 새 관리자를 세워 표의 행마다 상태와 사유와 시작의 답과 삭제의 끝을 본다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 기동의 매트릭스 — 관리자를 닫고 같은 DB로 새 관리자를 세워 표의 행마다 상태와 사유와 시작의 답과 삭제의 끝을 본다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 기동의 매트릭스 — 관리자를 닫고 같은 DB로 새 관리자를 세워 표의 행마다 상태와 사유와 시작의 답과 삭제의 끝을 본다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 기동의 매트릭스 — 관리자를 닫고 같은 DB로 새 관리자를 세워 표의 행마다 상태와 사유와 시작의 답과 삭제의 끝을 본다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 꺼졌을 때의 삭제는 의도만 적고 접수로 답한다 — 빨강 먼저 (M10, M10b, M10c와 꺼졌을 때의 삭제의 칸)
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 상한의 깨움은 표지가 붙은 칸이 준다 — 시작의 저장이 이제 실제로 기다려 감독자가 센 의도의 수를 시작의 뒤에서 본다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 상한의 깨움은 표지가 붙은 칸이 준다 — 시작의 저장이 이제 실제로 기다려 감독자가 센 의도의 수를 시작의 뒤에서 본다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 상한의 깨움은 표지가 붙은 칸이 준다 — 시작의 저장이 이제 실제로 기다려 감독자가 센 의도의 수를 시작의 뒤에서 본다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 상한의 깨움은 표지가 붙은 칸이 준다 — 시작의 저장이 이제 실제로 기다려 감독자가 센 의도의 수를 시작의 뒤에서 본다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 실행기가 저장의 실패와 기한을 삼키는 것과 전수 탐색의 출발점을 양쪽으로 잠근다
+  ([#3727](https://github.com/joshua-jingu-lee/ante/pull/3727),
+  [`f3e00ba`](https://github.com/joshua-jingu-lee/ante/commit/f3e00ba7bfec72bb387a1adff2243e8d3e0361bb))
+
+- **bot**: #3718 저장 뒤에는 답만 온다는 불변식과 붙든 저장 아래의 칸을 먼저 둔다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 저장 뒤에는 답만 온다는 불변식과 붙든 저장 아래의 칸을 먼저 둔다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 저장 뒤에는 답만 온다는 불변식과 붙든 저장 아래의 칸을 먼저 둔다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 저장 뒤에는 답만 온다는 불변식과 붙든 저장 아래의 칸을 먼저 둔다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 저장 뒤에는 답만 온다는 불변식과 붙든 저장 아래의 칸을 먼저 둔다
+  ([#3732](https://github.com/joshua-jingu-lee/ante/pull/3732),
+  [`d3abad0`](https://github.com/joshua-jingu-lee/ante/commit/d3abad02e80c683c405e7a5ac2ee2b855f1d0546))
+
+- **bot**: #3718 저장을 전이의 끝으로 옮긴 PR과 main을 병합한 뒤의 틀 — 곧 실패하는 전략은 실행 중을 기다리지 않고, 입구의 틀은 운영의 배선으로
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 저장을 전이의 끝으로 옮긴 PR과 main을 병합한 뒤의 틀 — 곧 실패하는 전략은 실행 중을 기다리지 않고, 입구의 틀은 운영의 배선으로
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 저장을 전이의 끝으로 옮긴 PR과 main을 병합한 뒤의 틀 — 곧 실패하는 전략은 실행 중을 기다리지 않고, 입구의 틀은 운영의 배선으로
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 저장을 전이의 끝으로 옮긴 PR과 main을 병합한 뒤의 틀 — 곧 실패하는 전략은 실행 중을 기다리지 않고, 입구의 틀은 운영의 배선으로
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 저장의 차례의 불변식을 양쪽으로 — 답은 모두 저장의 뒤에 온다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 저장의 차례의 불변식을 양쪽으로 — 답은 모두 저장의 뒤에 온다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 저장의 차례의 불변식을 양쪽으로 — 답은 모두 저장의 뒤에 온다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 저장의 차례의 불변식을 양쪽으로 — 답은 모두 저장의 뒤에 온다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3718 저장의 차례의 불변식을 양쪽으로 — 답은 모두 저장의 뒤에 온다
+  ([#3732](https://github.com/joshua-jingu-lee/ante/pull/3732),
+  [`d3abad0`](https://github.com/joshua-jingu-lee/ante/commit/d3abad02e80c683c405e7a5ac2ee2b855f1d0546))
+
+- **bot**: #3718 전수 탐색의 출발점에 저장이 낼 수 있는 값을 더하고 저장의 국소 불변식과 기동의 표, 도달 상태의 수를 잠근다
+  ([#3727](https://github.com/joshua-jingu-lee/ante/pull/3727),
+  [`f3e00ba`](https://github.com/joshua-jingu-lee/ante/commit/f3e00ba7bfec72bb387a1adff2243e8d3e0361bb))
+
+- **bot**: #3718 표를 이름하고 만드는 문장은 저장 모듈에만 — 꺼져 있을 때의 조회의 이은 열을 저장 모듈의 상수로
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **bot**: #3718 표를 이름하고 만드는 문장은 저장 모듈에만 — 꺼져 있을 때의 조회의 이은 열을 저장 모듈의 상수로
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **bot**: #3718 표를 이름하고 만드는 문장은 저장 모듈에만 — 꺼져 있을 때의 조회의 이은 열을 저장 모듈의 상수로
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3718 표를 이름하고 만드는 문장은 저장 모듈에만 — 꺼져 있을 때의 조회의 이은 열을 저장 모듈의 상수로
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **bot**: #3720 기동의 계좌 정리와 버려진 단계의 늦은 스탑 만료를 빨강으로 먼저 잠근다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3720 정리의 기한의 칸에서 표지 없는 기한 깨우기를 뺀다 — 잠든 것이 없음이 잠금이다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **bot**: #3722 or로 이은 상태의 비교의 검사가 is와 is not으로 쓴 비교도 잡는다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3722 관리자의 코루틴 전부를 입구와 허용된 자리와 그 밖으로 가르고, or로 이은 상태의 비교도 손으로 적은 집합으로 센다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3722 보이는 상태의 집합과 등록의 확인과 표시 함수의 자리, 다른 파일의 전이표의 등록을 잠그는 테스트를 먼저 둔다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **bot**: #3744 열린 주문이 남은 삭제와 다시 삭제와 늦은 스탑 만료의 기대를 먼저 적는다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3744 환수가 도는 길마다와 여러 봇의 주문이 섞인 계좌에서 삭제가 멈추는 것을 잠근다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3744 환수가 불린 자리에 열린 주문이 없다는 속성을 메모리의 가짜 위에서 본다
+  ([#3747](https://github.com/joshua-jingu-lee/ante/pull/3747),
+  [`47e974f`](https://github.com/joshua-jingu-lee/ante/commit/47e974f781c8f7d4618327688ffb15bcf7e39620))
+
+- **bot**: #3748 「삭제로 가는가」의 답을 봇의 때마다 잠근다
+  ([#3751](https://github.com/joshua-jingu-lee/ante/pull/3751),
+  [`6f98b07`](https://github.com/joshua-jingu-lee/ante/commit/6f98b07377fdf3fa2195f4968ae11d25ab1e9551))
+
+- **bot**: #3748 목록에서 빼는 효과는 삭제로 가는 상태에서만 나온다를 전수 탐색이 본다
+  ([#3751](https://github.com/joshua-jingu-lee/ante/pull/3751),
+  [`6f98b07`](https://github.com/joshua-jingu-lee/ante/commit/6f98b07377fdf3fa2195f4968ae11d25ab1e9551))
+
+- **bot**: #3748 봇 상태의 구조 테스트가 파싱한 트리를 소스의 글자로 캐시한다
+  ([#3751](https://github.com/joshua-jingu-lee/ante/pull/3751),
+  [`6f98b07`](https://github.com/joshua-jingu-lee/ante/commit/6f98b07377fdf3fa2195f4968ae11d25ab1e9551))
+
+- **bot**: #3748 봇의 행을 고치는 문장이 삭제의 저장 하나이고 지우는 문장이 없음을 잠근다
+  ([#3749](https://github.com/joshua-jingu-lee/ante/pull/3749),
+  [`f1a3fc9`](https://github.com/joshua-jingu-lee/ante/commit/f1a3fc9feff2b388488c27dd79588ea358abe874))
+
+- **bot**: #3748 시그널 키를 만들고 지우는 문장과 발급을 부르는 자리를 잠근다
+  ([#3750](https://github.com/joshua-jingu-lee/ante/pull/3750),
+  [`aaea9e5`](https://github.com/joshua-jingu-lee/ante/commit/aaea9e55a32a197949d8bd396e2d03470d33fc7a))
+
+- **bot**: #3752 삭제의 의도의 저장이 실패한 삭제 중의 재발급도 거부되고 키가 남지 않음을 잠근다
+  ([#3753](https://github.com/joshua-jingu-lee/ante/pull/3753),
+  [`a32fdd5`](https://github.com/joshua-jingu-lee/ante/commit/a32fdd59965778e579ffcc917b20def20985c9bb))
+
+- **bot**: #3755 봇의 스탑이 0임을 시세가 닿기 전에 먼저 본다
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **bot**: #3756 시그널 채널의 연결이 기대는 사실을 구조 테스트로 잠근다
+  ([#3759](https://github.com/joshua-jingu-lee/ante/pull/3759),
+  [`4f9e93e`](https://github.com/joshua-jingu-lee/ante/commit/4f9e93ef71ebaa1ab8aaa9a84c35a1fe1cc09096))
+
+- **bot**: #3757 늦게 실패한 설정 수정이 그 사이에 바뀐 설정을 덮지 않음을 잠근다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **bot**: #3781 겹침의 틀이 가상 계좌의 보유의 메모리와 DB도 견준다
+  ([#3791](https://github.com/joshua-jingu-lee/ante/pull/3791),
+  [`125516e`](https://github.com/joshua-jingu-lee/ante/commit/125516e749b3e8338ef6a24b1b73cfc259ed4ec0))
+
+- **bot**: 브랜치 리뷰 1회차 — 텔레그램의 쉬는 봇의 정지가 배정의 기대값의 판정을 지나는 칸, 삭제 중인 봇의 편집의 되돌림이 저장을 건너뛰는 칸
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **broker**: #2540 reconcile 오프라인 경로가 포지션을 보정하지 않음을 저장 상태로 잠근다
+  ([#2579](https://github.com/joshua-jingu-lee/ante/pull/2579),
+  [`a23b4a1`](https://github.com/joshua-jingu-lee/ante/commit/a23b4a1e219da832f1fbaddd74c27004b50592eb))
+
+- **broker**: #2547 broker 공통·fill_scheduler·test 어댑터에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **broker**: #2547 KIS 어댑터에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **broker**: #2657 회로차단기 상태 전이의 특성 테스트를 먼저 들인다
+  ([#2676](https://github.com/joshua-jingu-lee/ante/pull/2676),
+  [`6e67851`](https://github.com/joshua-jingu-lee/ante/commit/6e67851e97bcc58b108dd84ba21d7117f2a1f2c6))
+
+- **broker**: #2677 열린 회로차단기의 성공이 차단기를 닫지 않음을 먼저 잠근다
+  ([#2749](https://github.com/joshua-jingu-lee/ante/pull/2749),
+  [`58d64b7`](https://github.com/joshua-jingu-lee/ante/commit/58d64b75e754cc3aae7c331fc18ac59f444cca7c))
+
+- **broker**: #2782 어댑터의 오류 메시지에 응답 본문의 원문이 실리지 않음을 잠그는 테스트를 더한다
+  ([#3404](https://github.com/joshua-jingu-lee/ante/pull/3404),
+  [`4d99e98`](https://github.com/joshua-jingu-lee/ante/commit/4d99e983e1cef1071ee93d48d8af04293055727f))
+
+- **broker**: #2783 KIS 주문 내역의 기본 구간이 KST 날짜인지와 시계를 한 번 읽는지 재현한다
+  ([#2850](https://github.com/joshua-jingu-lee/ante/pull/2850),
+  [`123ff75`](https://github.com/joshua-jingu-lee/ante/commit/123ff7552a93488c6759f20a43e3d0766bd13a9f))
+
+- **broker**: #2784 KIS 요청 창과 토큰 쿨다운의 시계 재현 테스트
+  ([#2867](https://github.com/joshua-jingu-lee/ante/pull/2867),
+  [`25ef273`](https://github.com/joshua-jingu-lee/ante/commit/25ef273bfb0103137365c33c39aae44bdb4532c3))
+
+- **broker**: #2901 KIS 요청이 보내는 순간의 토큰이 만료 여유 밖인지 재현한다
+  ([#2912](https://github.com/joshua-jingu-lee/ante/pull/2912),
+  [`696d91d`](https://github.com/joshua-jingu-lee/ante/commit/696d91d7a168ec5760dd1e85e1000fbc61a13517))
+
+- **broker**: #2901 쿨다운 중이면 요청 창 줄에 들기 전에 실패하는지 잠근다
+  ([#2912](https://github.com/joshua-jingu-lee/ante/pull/2912),
+  [`696d91d`](https://github.com/joshua-jingu-lee/ante/commit/696d91d7a168ec5760dd1e85e1000fbc61a13517))
+
+- **broker**: #2911 매수·매도 주문이 접수 여부 미상 실패에서 다시 보내지 않는지 잠그는 재현 테스트
+  ([#2999](https://github.com/joshua-jingu-lee/ante/pull/2999),
+  [`c859608`](https://github.com/joshua-jingu-lee/ante/commit/c85960852d421ea75e2ec212d0923613fa1f1540))
+
+- **broker**: #2943 mock 체결 반영의 원자성과 지연 주문의 접수 모드를 잠근다
+  ([#2956](https://github.com/joshua-jingu-lee/ante/pull/2956),
+  [`f3c9a91`](https://github.com/joshua-jingu-lee/ante/commit/f3c9a9149341fbe4c0aa3f2818be0ea99d316e5c))
+
+- **broker**: #3001 결과 코드(rt_cd)가 없는 HTTP 200에서 신규 주문이 다시 보내지는 것을 재현한다
+  ([#3004](https://github.com/joshua-jingu-lee/ante/pull/3004),
+  [`ca523c8`](https://github.com/joshua-jingu-lee/ante/commit/ca523c8b91abef0232b19e75adf5de40db204435))
+
+- **broker**: #3056 세 어댑터가 buy·sell이 아닌 side를 부수 효과 전에 거부하는지 재현한다
+  ([#3062](https://github.com/joshua-jingu-lee/ante/pull/3062),
+  [`eb27f04`](https://github.com/joshua-jingu-lee/ante/commit/eb27f04a8cee8fdb6c255181cd38fdcc27afd686))
+
+- **broker**: #3057 한쪽만 준 날짜가 기본 구간과 합쳐 뒤집히는 재현 테스트를 더하고 기존 한쪽 지정 테스트의 시계를 고정한다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **broker**: #3082 KIS 어댑터가 모르는 주문 유형을 전송 전에 거부하는지 잠근다
+  ([#3088](https://github.com/joshua-jingu-lee/ante/pull/3088),
+  [`876ec6c`](https://github.com/joshua-jingu-lee/ante/commit/876ec6cd5ebca188b4f12176518a53df733316ff))
+
+- **broker**: #3106 KIS 수신 루프의 PINGPONG·정상 종료·여러 건 프레임 재현 테스트
+  ([#3114](https://github.com/joshua-jingu-lee/ante/pull/3114),
+  [`c0bf683`](https://github.com/joshua-jingu-lee/ante/commit/c0bf683f04a986c6f2b1bcf986a2401a41326c3f))
+
+- **broker**: #3106 pong 송신 실패 테스트가 정상 종료 경로와 섞이지 않게 첫 소켓을 열어 둔다
+  ([#3114](https://github.com/joshua-jingu-lee/ante/pull/3114),
+  [`c0bf683`](https://github.com/joshua-jingu-lee/ante/commit/c0bf683f04a986c6f2b1bcf986a2401a41326c3f))
+
+- **broker**: #3147 KIS 스트림 끊김 로그의 트레이스백과 건수 경고의 길이를 재현한다
+  ([#3149](https://github.com/joshua-jingu-lee/ante/pull/3149),
+  [`d9933e6`](https://github.com/joshua-jingu-lee/ante/commit/d9933e6d26ec0f48545edbd63cb921a8616fdbfa))
+
+- **broker**: #3329 체결 대사 스케줄러 테스트가 영업일을 고정 시각에서 계산하고 시계를 그 시각에 고정한다 — KST 자정을 넘기는 실행에서 실패하지 않는다
+  ([#3331](https://github.com/joshua-jingu-lee/ante/pull/3331),
+  [`56e4e49`](https://github.com/joshua-jingu-lee/ante/commit/56e4e498e5468805e5b320dd26d1fd40157cab68))
+
+- **broker**: #3329 체결 대사 스케줄러 테스트의 고정 날짜를 그 파일의 날짜 리터럴과 겹치지 않는 날로 옮긴다 — 타임스탬프 정규화 테스트 셋이 약해지지 않는다
+  ([#3331](https://github.com/joshua-jingu-lee/ante/pull/3331),
+  [`56e4e49`](https://github.com/joshua-jingu-lee/ante/commit/56e4e498e5468805e5b320dd26d1fd40157cab68))
+
+- **broker**: #3329 체결 대사 스케줄러 테스트의 영업일을 고정 시각에서 계산하고 시계를 그 시각에 고정한다 — 수집과 실행 사이에 KST 자정이 지나도 결과가 같다
+  ([#3331](https://github.com/joshua-jingu-lee/ante/pull/3331),
+  [`56e4e49`](https://github.com/joshua-jingu-lee/ante/commit/56e4e498e5468805e5b320dd26d1fd40157cab68))
+
+- **broker**: #3383 기존 테스트의 창과 한도의 리터럴을 1.15초 창과 실전 3회와 모의 1회로 고치고 봇 정리의 테스트 하나에 한도 설정을 넘겨 실제 대기를
+  없앤다 ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3383 동시 요청의 테스트가 창의 길이만큼만 기다리는지도 본다
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3383 어댑터의 1.15초 창과 게이트웨이의 1초 창과 깬 뒤 다시 보는 한도 장치를 잠그는 테스트를 더한다
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3383 주문 유형 가드의 대조군 테스트 하나의 요청 한도 대기를 없앤다 — 단언은 그대로
+  ([#3528](https://github.com/joshua-jingu-lee/ante/pull/3528),
+  [`e2f34cf`](https://github.com/joshua-jingu-lee/ante/commit/e2f34cfc3be8e9820f820edf9bae5e291dcd2b03))
+
+- **broker**: #3415 UTF-8로 읽히지 않는 응답 본문의 분류를 같은 칸의 대조와 맞추는 재현 테스트
+  ([#3438](https://github.com/joshua-jingu-lee/ante/pull/3438),
+  [`842bad6`](https://github.com/joshua-jingu-lee/ante/commit/842bad6b2d6438bbfceacf80c5a0f4ba12580fc4))
+
+- **broker**: #3418 접속키 발급의 200 응답이 키를 주지 못하면 접속키 발급 실패로 끝나는지 본다
+  ([#3447](https://github.com/joshua-jingu-lee/ante/pull/3447),
+  [`9ac79c7`](https://github.com/joshua-jingu-lee/ante/commit/9ac79c7788565d6b4787a5e2c5b7681f18660a8b))
+
+- **broker**: #3449 글자 코덱이 아닌 문자 집합을 선언한 200의 칸을 더한다
+  ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **broker**: #3449 토큰 발급의 200이 토큰을 주지 못하는 칸의 재현 테스트
+  ([#3471](https://github.com/joshua-jingu-lee/ante/pull/3471),
+  [`3eb8d32`](https://github.com/joshua-jingu-lee/ante/commit/3eb8d32b075e5351e49de9993398b11208aba193))
+
+- **broker**: #3458 200 칸의 메시지 차이와 접속키 발급 중의 취소 전파를 잠근다
+  ([#3480](https://github.com/joshua-jingu-lee/ante/pull/3480),
+  [`f545301`](https://github.com/joshua-jingu-lee/ante/commit/f545301cdd72466078c955c78877d8462410b378))
+
+- **broker**: #3460 JSON 객체가 아닌 200 본문의 재현 테스트를 더한다
+  ([#3470](https://github.com/joshua-jingu-lee/ante/pull/3470),
+  [`4db90d6`](https://github.com/joshua-jingu-lee/ante/commit/4db90d649c77e523a90dbfbad82f41ee24b5d9ab))
+
+- **broker**: #3481 신규 주문의 성공 응답에서 주문 번호를 읽지 못한 경우의 재현 테스트
+  ([#3498](https://github.com/joshua-jingu-lee/ante/pull/3498),
+  [`b0cdba8`](https://github.com/joshua-jingu-lee/ante/commit/b0cdba875c25857f709b19875762aac4317b2ea2))
+
+- **broker**: #3486 토큰·접속키 발급의 본문을 읽거나 해석하지 못하는 칸이 같은 발급 실패로 끝나는지 본다
+  ([#3506](https://github.com/joshua-jingu-lee/ante/pull/3506),
+  [`7566452`](https://github.com/joshua-jingu-lee/ante/commit/75664520b08306f771624cee22a0417734d0e8c0))
+
+- **broker**: #3491 본문 해석 단계의 다른 예외가 같은 상태의 대조와 같은 분류로 끝나는지 잠근다 — 수정 전 실패
+  ([#3522](https://github.com/joshua-jingu-lee/ante/pull/3522),
+  [`5092d97`](https://github.com/joshua-jingu-lee/ante/commit/5092d97f4c002a36756407f3bf44fb70c3e547c5))
+
+- **broker**: #3491 신규 주문의 본문을 받는 단계의 시간 초과와 끊김이 상태 코드마다 접수 여부 미상과 요청 한 번으로 끝나는지 잠근다
+  ([#3522](https://github.com/joshua-jingu-lee/ante/pull/3522),
+  [`5092d97`](https://github.com/joshua-jingu-lee/ante/commit/5092d97f4c002a36756407f3bf44fb70c3e547c5))
+
+- **broker**: #3494 문자열이 아닌 메시지 코드의 KIS 응답이 오류에 그 값을 싣지 않고 정해진 분류로 끝나는지 보는 실패하는 테스트를 더한다
+  ([#3527](https://github.com/joshua-jingu-lee/ante/pull/3527),
+  [`e6e3377`](https://github.com/joshua-jingu-lee/ante/commit/e6e3377b08613ef3b9fec665453a110dc780f323))
+
+- **broker**: #3494 새 테스트의 칸 이름을 중립 번호로 바꾸고 토큰 오류의 다음 키가 한도 초과 코드인 칸의 쿨다운 기록을 잠근다
+  ([#3527](https://github.com/joshua-jingu-lee/ante/pull/3527),
+  [`e6e3377`](https://github.com/joshua-jingu-lee/ante/commit/e6e3377b08613ef3b9fec665453a110dc780f323))
+
+- **broker**: #3507 (마) 주문 번호를 읽지 못한 성공 응답이 차단기에 성공으로 기록되는지 앞선 실패 둘을 둔 채로 본다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **broker**: #3514 재시도와 토큰 재발급이 낀 요청이 요청 창의 한도와 도착 순서를 지키는지 가짜 단조 시계로 잠근다
+  ([#3535](https://github.com/joshua-jingu-lee/ante/pull/3535),
+  [`06d810d`](https://github.com/joshua-jingu-lee/ante/commit/06d810dc41567b8fa86ceb8d3d4fa0b7e29a7ef0))
+
+- **broker**: #3534 문자열이 아닌 KIS 메시지 필드가 오류의 메시지에 실리는 결함을 재현한다
+  ([#3538](https://github.com/joshua-jingu-lee/ante/pull/3538),
+  [`8583138`](https://github.com/joshua-jingu-lee/ante/commit/85831382aa845d08624fc6764aa5aab4aa09c28f))
+
+- **broker**: #3548 KIS 공통 응답 처리의 고치기 전 결과를 고정 자료로 뽑고 견준다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **broker**: #3548 KIS 공통 응답 처리의 속성 테스트를 들인다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **broker**: #3548 속성 테스트의 생성기가 뜻 있는 값에 닿는지 find로 확인한다
+  ([#3553](https://github.com/joshua-jingu-lee/ante/pull/3553),
+  [`b45f4d2`](https://github.com/joshua-jingu-lee/ante/commit/b45f4d2362ad8a38c5e3696ad2e22aec8a0c480b))
+
+- **broker**: #3560 신규 주문의 출력·연속 조회·토큰·접속키의 고정 자료를 고치기 전의 코드에서 뽑는다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker**: #3560 신규 주문의 출력·연속 조회·토큰·접속키의 속성 테스트를 더한다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker**: #3560 토큰·접속키의 속성 테스트의 생성기가 한도 초과의 코드와 유효한 토큰에 닿게 한다
+  ([#3561](https://github.com/joshua-jingu-lee/ante/pull/3561),
+  [`6f1fa1b`](https://github.com/joshua-jingu-lee/ante/commit/6f1fa1bd17522205f41d7b4f7604038d904fe628))
+
+- **broker**: #3563 바뀌는 칸과 뒤의 기대를 칸의 이름에서 계산해 두 고정 자료에 겹친다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **broker**: #3563 조회의 출력의 입력 표와 고치기 전의 코드에서 뽑은 고정 자료를 더한다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **broker**: #3563 조회의 출력의 표 테스트와 속성 테스트를 더하고 연속 조회의 닫힌 예외를 JSONDecodeError로 바꾼다
+  ([#3569](https://github.com/joshua-jingu-lee/ante/pull/3569),
+  [`7488a3a`](https://github.com/joshua-jingu-lee/ante/commit/7488a3ad202b3a8822161ef23d12bf2979ed64d4))
+
+- **broker**: #3568 빈 합계의 자리와 문자열이 아닌 조직번호의 칸을 바뀌는 칸의 자료에 더한다
+  ([#3574](https://github.com/joshua-jingu-lee/ante/pull/3574),
+  [`268ea09`](https://github.com/joshua-jingu-lee/ante/commit/268ea09506db1066dc5cb0cc490bafd3dd2a8b52))
+
+- **broker**: #3576 미체결 목록의 가격과 고르지 않는 일별 체결의 행의 세부를 읽지 않음을 잠근다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **broker**: #3576 바뀌는 칸과 뒤의 기대를 칸의 이름에서 계산해 고정 자료에 겹친다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **broker**: #3576 주문의 조회와 일별 체결의 입력 표와 고치기 전의 코드에서 뽑은 고정 자료를 더한다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **broker**: #3576 주문의 조회와 일별 체결의 표 테스트와 속성 테스트를 더한다
+  ([#3580](https://github.com/joshua-jingu-lee/ante/pull/3580),
+  [`4ec8b4f`](https://github.com/joshua-jingu-lee/ante/commit/4ec8b4f71d78872966611140c72719d98bf62f5a))
+
+- **broker,gateway**: #2768 시계 패치를 manual_clock으로 옮긴다(#2669를 고정 시각으로 닫는다)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **broker,gateway**: #2768 시계 패치를 manual_clock으로 옮긴다(#2669를 고정 시각으로 닫는다)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **ci**: #2524 펜스·헤딩의 들여쓰기 상한 3칸을 각각 잠근다
+  ([#3038](https://github.com/joshua-jingu-lee/ante/pull/3038),
+  [`c65ede9`](https://github.com/joshua-jingu-lee/ante/commit/c65ede9235da70b0f8bf74e752c05fb31a3b6d1d))
+
+- **ci**: #2786 샤드 분할 함수와 샤드 목록 검사기를 들이고 그 성질을 잠근다
+  ([#2790](https://github.com/joshua-jingu-lee/ante/pull/2790),
+  [`de27c76`](https://github.com/joshua-jingu-lee/ante/commit/de27c76fc30c6083b00772eeb0d79342e8b53991))
+
+- **ci**: #2793 샤드 검사의 --shards 숫자 검증·커버리지 자료 수·manifest 경로·matrix 길이를 잠그는 테스트를 먼저 더한다
+  ([#3016](https://github.com/joshua-jingu-lee/ante/pull/3016),
+  [`a963c41`](https://github.com/joshua-jingu-lee/ante/commit/a963c414f9e73a00cbb1a6d36a3950392e722385))
+
+- **ci**: #2793 커버리지 자료 파일이 샤드 수보다 많을 때도 실패함을 잠그고 ci.yml 파싱을 테스트 안으로 옮긴다
+  ([#3016](https://github.com/joshua-jingu-lee/ante/pull/3016),
+  [`a963c41`](https://github.com/joshua-jingu-lee/ante/commit/a963c414f9e73a00cbb1a6d36a3950392e722385))
+
+- **ci**: #3036 샤드를 소요 시간 기록으로 나누는 분할·기록 읽기·갱신 스크립트·시간 기록 옵션의 재현 테스트
+  ([#3037](https://github.com/joshua-jingu-lee/ante/pull/3037),
+  [`b8bdda8`](https://github.com/joshua-jingu-lee/ante/commit/b8bdda8ad2a37dfb806fbb4ea7a227407bdd0fc2))
+
+- **ci**: #3701 기록 갱신 스크립트의 기본 조각 수를 CI의 matrix 길이에 잠근다
+  ([#3702](https://github.com/joshua-jingu-lee/ante/pull/3702),
+  [`cad0bbd`](https://github.com/joshua-jingu-lee/ante/commit/cad0bbde6d2dd7e01879c900fbf60281ad1b8035))
+
+- **ci**: #3775 CI의 단계의 키를 name과 run으로 잠그고 지운 명령의 실패에 할 일을 적는다
+  ([#3778](https://github.com/joshua-jingu-lee/ante/pull/3778),
+  [`a04afc1`](https://github.com/joshua-jingu-lee/ante/commit/a04afc118880ba425c26a197a0136616066f7555))
+
+- **ci**: #3775 e2e의 기록에서 실제 데몬을 거친 CLI 명령을 세고, 안 거친 명령의 기준선을 잠근다
+  ([#3778](https://github.com/joshua-jingu-lee/ante/pull/3778),
+  [`a04afc1`](https://github.com/joshua-jingu-lee/ante/commit/a04afc118880ba425c26a197a0136616066f7555))
+
+- **ci**: #3775 e2e의 기록에서 실제 데몬을 거친 명령을 세는 검사와 안 거친 명령의 기준선
+  ([#3778](https://github.com/joshua-jingu-lee/ante/pull/3778),
+  [`a04afc1`](https://github.com/joshua-jingu-lee/ante/commit/a04afc118880ba425c26a197a0136616066f7555))
+
+- **ci**: #3775 test 잡의 e2e 뒤에 기능 지도의 검사를 더하고 셈의 로직과 단계를 단위 테스트로 잠근다
+  ([#3778](https://github.com/joshua-jingu-lee/ante/pull/3778),
+  [`a04afc1`](https://github.com/joshua-jingu-lee/ante/commit/a04afc118880ba425c26a197a0136616066f7555))
+
+- **ci**: #3775 늘고 준 것이 함께 나오면 기준선을 다시 쓰기 전에 늘어난 것을 먼저 정하라고 알린다
+  ([#3778](https://github.com/joshua-jingu-lee/ante/pull/3778),
+  [`a04afc1`](https://github.com/joshua-jingu-lee/ante/commit/a04afc118880ba425c26a197a0136616066f7555))
+
+- **ci**: #3785 release PR에서 빌드한 휠과 이미지로 초기화부터 기동까지를 돈다 — 설치된 것을 돌았음을 틀이 확인한다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **ci**: #3785 release PR의 CI가 빌드한 휠로 e2e를 돌고 이미지를 띄워 본다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **ci**: #3788 빌드한 휠로 도는 e2e를 모든 PR과 main push에서 돈다
+  ([#3790](https://github.com/joshua-jingu-lee/ante/pull/3790),
+  [`7d9c58b`](https://github.com/joshua-jingu-lee/ante/commit/7d9c58bc0dd4d86b8284c9086968a96bd9e84373))
+
+- **ci**: #3788 휠의 작업에 release의 조건이 없다고 잠근다
+  ([#3790](https://github.com/joshua-jingu-lee/ante/pull/3790),
+  [`7d9c58b`](https://github.com/joshua-jingu-lee/ante/commit/7d9c58bc0dd4d86b8284c9086968a96bd9e84373))
+
+- **cli**: #2540 account·approval·broker·treasury 명령에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2579](https://github.com/joshua-jingu-lee/ante/pull/2579),
+  [`a23b4a1`](https://github.com/joshua-jingu-lee/ante/commit/a23b4a1e219da832f1fbaddd74c27004b50592eb))
+
+- **cli**: #2540 bot·strategy·middleware·update 명령에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2568](https://github.com/joshua-jingu-lee/ante/pull/2568),
+  [`72e3ac5`](https://github.com/joshua-jingu-lee/ante/commit/72e3ac57bc9ad5739948adb6a52b572e7e82699c))
+
+- **cli**: #2540 S5 (가) 테스트가 명령의 끝 모양을 굳히지 않게 하고 면제 방향을 잠근다
+  ([#2568](https://github.com/joshua-jingu-lee/ante/pull/2568),
+  [`72e3ac5`](https://github.com/joshua-jingu-lee/ante/commit/72e3ac57bc9ad5739948adb6a52b572e7e82699c))
+
+- **cli**: #2540 S5 (나) 블록 원문의 문장마다 빠진 요소를 잠근다
+  ([#2579](https://github.com/joshua-jingu-lee/ante/pull/2579),
+  [`a23b4a1`](https://github.com/joshua-jingu-lee/ante/commit/a23b4a1e219da832f1fbaddd74c27004b50592eb))
+
+- **cli**: #2540 S5 (나) 테스트의 끝 모양 단언을 걷어내고 config_dir을 격리한다
+  ([#2579](https://github.com/joshua-jingu-lee/ante/pull/2579),
+  [`a23b4a1`](https://github.com/joshua-jingu-lee/ante/commit/a23b4a1e219da832f1fbaddd74c27004b50592eb))
+
+- **cli**: #2540 S5 (나) 테스트의 단언 폭을 블록 제약 문장과 맞춘다
+  ([#2579](https://github.com/joshua-jingu-lee/ante/pull/2579),
+  [`a23b4a1`](https://github.com/joshua-jingu-lee/ante/commit/a23b4a1e219da832f1fbaddd74c27004b50592eb))
+
+- **cli**: #2540 줄 번호 허용목록을 주석 삭제 뒤의 줄에 맞춘다
+  ([#2581](https://github.com/joshua-jingu-lee/ante/pull/2581),
+  [`0c89c07`](https://github.com/joshua-jingu-lee/ante/commit/0c89c07573f63fcbc3b051b61a6899dfc0b3fc7e))
+
+- **cli**: #2540 허용목록 설명 주석에서 cli 줄 번호를 모두 지운다
+  ([#2581](https://github.com/joshua-jingu-lee/ante/pull/2581),
+  [`0c89c07`](https://github.com/joshua-jingu-lee/ante/commit/0c89c07573f63fcbc3b051b61a6899dfc0b3fc7e))
+
+- **cli**: #2540 허용목록 설명에서 낡은 줄 번호 서술을 지운다
+  ([#2581](https://github.com/joshua-jingu-lee/ante/pull/2581),
+  [`0c89c07`](https://github.com/joshua-jingu-lee/ante/commit/0c89c07573f63fcbc3b051b61a6899dfc0b3fc7e))
+
+- **cli**: #2575 signal connect의 일반 파일 stdin 재현 테스트
+  ([#2937](https://github.com/joshua-jingu-lee/ante/pull/2937),
+  [`12aee26`](https://github.com/joshua-jingu-lee/ante/commit/12aee261b28ccc3b7b7f49a4dde64c3872e208e7))
+
+- **cli**: #2584 treasury snapshot 기본값·portfolio history 기본 구간의 날짜 기준을 고정하는 재현 테스트
+  ([#2866](https://github.com/joshua-jingu-lee/ante/pull/2866),
+  [`fa9e2e2`](https://github.com/joshua-jingu-lee/ante/commit/fa9e2e21c4ae26c710b26c84261068734201e0b7))
+
+- **cli**: #2641 text 모드 standalone_mode=False와 두 코드의 등록을 잠근다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2641 text 모드의 출구를 예외 타입마다 잠근다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2641 단일 에러 출구의 경계와 생성 테스트 둘을 더한다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **cli**: #2641 래칫 검사기의 종료 코드, 등록 코드, 대상 범위, 출력 전체를 테스트로 잠근다
+  ([#2652](https://github.com/joshua-jingu-lee/ante/pull/2652),
+  [`ff74fd3`](https://github.com/joshua-jingu-lee/ante/commit/ff74fd316fcc872a57da9b790b612bd1c171544b))
+
+- **cli**: #2641 래칫 검사기의 판별 조건을 경계값 양쪽에서 잠근다
+  ([#2652](https://github.com/joshua-jingu-lee/ante/pull/2652),
+  [`ff74fd3`](https://github.com/joshua-jingu-lee/ante/commit/ff74fd316fcc872a57da9b790b612bd1c171544b))
+
+- **cli**: #2641 레지스트리 파일의 코드 자리, 사전의 뒤쪽 code 키, CI 단계의 존재를 테스트로 잠근다
+  ([#2652](https://github.com/joshua-jingu-lee/ante/pull/2652),
+  [`ff74fd3`](https://github.com/joshua-jingu-lee/ante/commit/ff74fd316fcc872a57da9b790b612bd1c171544b))
+
+- **cli**: #2664 account·member 명령의 실패 경로 특성 테스트를 더한다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 approval·bot의 실패 경로를 특성 테스트로 잠근다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **cli**: #2664 approval·bot의 옮긴 출구의 text 기대값을 고치고 새 등록을 표로 잠근다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **cli**: #2664 backtest·data·instrument 실패 경로 특성 테스트를 더한다
+  ([#2685](https://github.com/joshua-jingu-lee/ante/pull/2685),
+  [`201f4bf`](https://github.com/joshua-jingu-lee/ante/commit/201f4bf08e37668bc02e3a3df0a488c5b043fe98))
+
+- **cli**: #2664 backtest·data의 text 오류 줄 기대값을 Error: <code>: <message>로 고친다
+  ([#2685](https://github.com/joshua-jingu-lee/ante/pull/2685),
+  [`201f4bf`](https://github.com/joshua-jingu-lee/ante/commit/201f4bf08e37668bc02e3a3df0a488c5b043fe98))
+
+- **cli**: #2664 bot 읽기 명령의 IPC 예외 대역을 ipc_send가 실제로 던지는 타입 예외로 바꾼다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **cli**: #2664 broker reconcile --fix의 예상 밖 오류 출구를 잠근다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2664 broker 명령의 IPC 결과별 출력과 직접 연결 여부를 잠근다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2664 broker 테스트의 IPC 예외 대역을 실제 타입 예외로 바꾼다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2664 config·rule·signal·system·init·update와 instrument sync의 실패 경로를 특성 테스트로 잠근다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **cli**: #2664 IPC 요청 계약 테스트의 broker reconcile --fix 행에 JSON 짝을 둔다
+  ([#2726](https://github.com/joshua-jingu-lee/ante/pull/2726),
+  [`6593f24`](https://github.com/joshua-jingu-lee/ante/commit/6593f24a66ff227f423fb3c928db168070403aca))
+
+- **cli**: #2664 member IPC 라우팅 테스트의 서버 미기동 대역을 타입 예외로 바꾼다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 pydantic 문서 URL의 버전 자리를 설치된 버전에서 만든다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 strategy set-status가 IPC 밖의 ClickException도 IPC_ERROR로 끝나는 것을 잠근다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 text 모드로만 지나던 account·member 출구에 JSON 짝을 더한다
+  ([#2735](https://github.com/joshua-jingu-lee/ante/pull/2735),
+  [`206b129`](https://github.com/joshua-jingu-lee/ante/commit/206b1295d5384ed34016b1f9a8f222e49dc31057))
+
+- **cli**: #2664 trade·report 실패 경로 특성 테스트와 보존 표 도구를 들인다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 trade·report의 text 오류 줄 기대값을 Error: <code>: <message>로 고친다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 treasury IPC 등가 테스트의 옛 IPC 예외 대역을 IPCRemoteError로 바꾼다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 treasury·strategy의 실패 경로를 특성 테스트로 잠근다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 treasury·strategy의 옮긴 출구의 text 기대값을 고치고 새 등록을 표로 잠근다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 기록기와 CLI 예외 등록을 직접 잠근다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 보존 표 도구가 스스로 판정할 것을 넓힌다
+  ([#2678](https://github.com/joshua-jingu-lee/ante/pull/2678),
+  [`df611b2`](https://github.com/joshua-jingu-lee/ante/commit/df611b23c916149b4beb656acd3df3096e94e739))
+
+- **cli**: #2664 보존 표의 짝이 될 treasury JSON 호출과 submit 등록 단계의 text 출구를 잠근다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **cli**: #2664 옮긴 출구의 text 기대값과 의도한 동작 변경 넷의 기대값을 고친다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **cli**: #2673 feed 명령 모듈의 로거 이름·수준과 명령 경로를 특성 테스트로 고정한다
+  ([#2689](https://github.com/joshua-jingu-lee/ante/pull/2689),
+  [`3976b43`](https://github.com/joshua-jingu-lee/ante/commit/3976b43568fd21c253859acbe6ce03325e0d3246))
+
+- **cli**: #2674 포괄 catch가 레지스트리 코드를 덮는 것을 재현한다
+  ([#2957](https://github.com/joshua-jingu-lee/ante/pull/2957),
+  [`daf2c47`](https://github.com/joshua-jingu-lee/ante/commit/daf2c4730be0f6b87805e551f93fc4559339b732))
+
+- **cli**: #2683 CLI 계약 대조 테스트의 모델 판정에 모르는 키 거부의 짝을 둔다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **cli**: #2683 Family C의 runtime_ipc 텍스트 판정을 지운다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **cli**: #2684 bot create --param이 사용 오류로 거부되는지 확인한다
+  ([#2995](https://github.com/joshua-jingu-lee/ante/pull/2995),
+  [`91edfce`](https://github.com/joshua-jingu-lee/ante/commit/91edfce30e344f0cad295b86d06f205fe706bd94))
+
+- **cli**: #2718 approval cancel-invalid의 IPC 대역을 계약의 모양으로 바꾼다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2718 IPC 클라이언트 대역의 응답을 계약의 모양(result)으로 바꾼다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2718 system 바이트 고정의 대역을 계약의 모양으로 바꾸고 비밀 누락 셀의 출력을 통째로 단언한다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2718 계약과 다른 IPC 응답과 비밀 키가 빠진 응답의 재현 테스트를 더한다
+  ([#2856](https://github.com/joshua-jingu-lee/ante/pull/2856),
+  [`a7a9287`](https://github.com/joshua-jingu-lee/ante/commit/a7a92874a87968a1c2ffad04032324746c1a0f85))
+
+- **cli**: #2725 직접 연결 폴백의 정리 실패에도 DB가 닫히는지 재현한다
+  ([#2870](https://github.com/joshua-jingu-lee/ante/pull/2870),
+  [`62d6c72`](https://github.com/joshua-jingu-lee/ante/commit/62d6c7274e0902c041a7d36eb0b468ebc30013bf))
+
+- **cli**: #2727 스키마가 None인 전략의 strategy info 출력을 바이트로 고정한다
+  ([#2903](https://github.com/joshua-jingu-lee/ante/pull/2903),
+  [`861cd35`](https://github.com/joshua-jingu-lee/ante/commit/861cd358ce4404571f899a113ee358d32192bc21))
+
+- **cli**: #2738 cold-path 가드와 신규 account_id 검증의 실패 경로를 두 모드로 잠근다
+  ([#2741](https://github.com/joshua-jingu-lee/ante/pull/2741),
+  [`2e81f6e`](https://github.com/joshua-jingu-lee/ante/commit/2e81f6e4ffa586f3a2fc7b8d84dcb72a8fb882d1))
+
+- **cli**: #2738 IPC 오류 셋을 받는 명령의 빈 셀과 원격 EXECUTION_ERROR·빈 메시지 출구를 잠근다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 IPC 오류 셋을 받는 명령의 빈 셀과 원격 EXECUTION_ERROR·빈 메시지 출구를 잠근다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 IPC 오류 셋을 받는 명령의 빈 셀과 원격 EXECUTION_ERROR·빈 메시지 출구를 잠근다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 IPC 오류 셋을 받는 명령의 빈 셀과 원격 EXECUTION_ERROR·빈 메시지 출구를 잠근다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 IPC 오류 셋을 받는 명령의 빈 셀과 원격 EXECUTION_ERROR·빈 메시지 출구를 잠근다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 IPC 오류를 모사하던 ClickException 대역을 IPC 타입 예외로 바꾼다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 IPC 오류를 모사하던 ClickException 대역을 IPC 타입 예외로 바꾼다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 IPC 오류를 모사하던 ClickException 대역을 IPC 타입 예외로 바꾼다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 IPC 오류를 모사하던 ClickException 대역을 IPC 타입 예외로 바꾼다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 IPC 오류를 모사하던 ClickException 대역을 IPC 타입 예외로 바꾼다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 ⑧-4 feed 출구 특성 테스트 — 출구 21곳을 두 모드로 잠근다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 ⑧-4 feed 출구 특성 테스트 — 출구 21곳을 두 모드로 잠근다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 ⑧-4 feed 출구 특성 테스트 — 출구 21곳을 두 모드로 잠근다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 레지스트리 전수 테스트가 IPC 클라이언트 예외를 메시지와 함께 만든다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 레지스트리 전수 테스트가 IPC 클라이언트 예외를 메시지와 함께 만든다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 레지스트리 전수 테스트가 IPC 클라이언트 예외를 메시지와 함께 만든다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 레지스트리 전수 테스트가 IPC 클라이언트 예외를 메시지와 함께 만든다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 레지스트리 전수 테스트가 IPC 클라이언트 예외를 메시지와 함께 만든다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 빈 원격 메시지 셀을 복원 블록이 있던 아홉 명령·config set·대표 명령 다섯의 두 모드로 넓힌다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 빈 원격 메시지 셀을 복원 블록이 있던 아홉 명령·config set·대표 명령 다섯의 두 모드로 넓힌다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 빈 원격 메시지 셀을 복원 블록이 있던 아홉 명령·config set·대표 명령 다섯의 두 모드로 넓힌다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 빈 원격 메시지 셀을 복원 블록이 있던 아홉 명령·config set·대표 명령 다섯의 두 모드로 넓힌다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 빈 원격 메시지 셀을 복원 블록이 있던 아홉 명령·config set·대표 명령 다섯의 두 모드로 넓힌다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **cli**: #2738 인증·DB 암호화 키 관문 출구의 지금 출력과 본문 미실행을 잠근다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 인증·DB 암호화 키 관문 출구의 지금 출력과 본문 미실행을 잠근다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 인증·DB 암호화 키 관문 출구의 지금 출력과 본문 미실행을 잠근다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 인증·DB 암호화 키 관문 출구의 지금 출력과 본문 미실행을 잠근다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2738 콜백 가드를 걷은 leaf에서 enforce_scope의 인증 없음 출구를 덮는다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **cli**: #2738 콜백 가드를 걷은 leaf에서 enforce_scope의 인증 없음 출구를 덮는다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **cli**: #2738 콜백 가드를 걷은 leaf에서 enforce_scope의 인증 없음 출구를 덮는다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **cli**: #2738 콜백 가드를 걷은 leaf에서 enforce_scope의 인증 없음 출구를 덮는다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **cli**: #2751 account 9개 명령의 출력 바이트를 24 사례로 고정한다
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **cli**: #2751 account의 출력 drift 테스트 파일을 지운다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2751 CommandResult를 돌려주는 leaf의 계약은 standard다
+  ([#2760](https://github.com/joshua-jingu-lee/ante/pull/2760),
+  [`cbfe194`](https://github.com/joshua-jingu-lee/ante/commit/cbfe19456e3e2817760af904679109ab6072e08d))
+
+- **cli**: #2751 fmt.table의 출력 바이트를 고정한다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2751 기준선 밖 명령 모듈의 leaf는 CommandResult를 돌려준다
+  ([#2771](https://github.com/joshua-jingu-lee/ante/pull/2771),
+  [`6ce4740`](https://github.com/joshua-jingu-lee/ante/commit/6ce47403ad0408348731945d560359f5fee20d33))
+
+- **cli**: #2751 출력 래칫 두 키의 실패하는 테스트를 먼저 쓴다
+  ([#2754](https://github.com/joshua-jingu-lee/ante/pull/2754),
+  [`257f12c`](https://github.com/joshua-jingu-lee/ante/commit/257f12cb7a5f39862147c69df70e66d76aa3fb75))
+
+- **cli**: #2753 출력 모드 판독이 -- 에서 멈추는지 잠그는 재현 테스트
+  ([#2896](https://github.com/joshua-jingu-lee/ante/pull/2896),
+  [`13f6c42`](https://github.com/joshua-jingu-lee/ante/commit/13f6c4249b2a60e59442478bb742b9e7201b6015))
+
+- **cli**: #2759 broker.py의 줄 이동에 맞춰 직접 DB 생성 허용 목록의 줄을 고친다
+  ([#2916](https://github.com/joshua-jingu-lee/ante/pull/2916),
+  [`6c2167f`](https://github.com/joshua-jingu-lee/ante/commit/6c2167f9a4f02803927952617fdd9bd87ea4bf36))
+
+- **cli**: #2759 text 줄을 dict의 표현으로 정한 자리를 AST로 잠근다
+  ([#2916](https://github.com/joshua-jingu-lee/ante/pull/2916),
+  [`6c2167f`](https://github.com/joshua-jingu-lee/ante/commit/6c2167f9a4f02803927952617fdd9bd87ea4bf36))
+
+- **cli**: #2759 빈 결과 등의 text 기대값을 안내 문장 한 줄로 바꾼다
+  ([#2916](https://github.com/joshua-jingu-lee/ante/pull/2916),
+  [`6c2167f`](https://github.com/joshua-jingu-lee/ante/commit/6c2167f9a4f02803927952617fdd9bd87ea4bf36))
+
+- **cli**: #2762 signal connect 연결 실패 다섯 자리의 빠진 사례를 지금 동작으로 고정한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 signal connect 연결 실패 다섯 자리의 빠진 사례를 지금 동작으로 고정한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 signal connect 연결 실패 다섯 자리의 빠진 사례를 지금 동작으로 고정한다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 signal connect 연결 실패 다섯 자리의 빠진 사례를 지금 동작으로 고정한다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **cli**: #2762 signal.py가 fmt.error를 부르지 않고 데몬 거부를 IPCRemoteError로 올린다고 고정한다
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 signal.py가 fmt.error를 부르지 않고 데몬 거부를 IPCRemoteError로 올린다고 고정한다
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 signal.py가 fmt.error를 부르지 않고 데몬 거부를 IPCRemoteError로 올린다고 고정한다
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2762 signal.py가 fmt.error를 부르지 않고 데몬 거부를 IPCRemoteError로 올린다고 고정한다
+  ([#2797](https://github.com/joshua-jingu-lee/ante/pull/2797),
+  [`dacd169`](https://github.com/joshua-jingu-lee/ante/commit/dacd1695c6e67b5840dd965e11c796beaaacc6e6))
+
+- **cli**: #2762 전체 실행에서 드러난 옛 strategy 실패 출력의 단언 셋을 새 모양으로
+  ([#2807](https://github.com/joshua-jingu-lee/ante/pull/2807),
+  [`56318b8`](https://github.com/joshua-jingu-lee/ante/commit/56318b8988670c0f538954bdef98a1cafdf36be4))
+
+- **cli**: #2762 전체 실행에서 드러난 옛 strategy 실패 출력의 단언 셋을 새 모양으로
+  ([#2803](https://github.com/joshua-jingu-lee/ante/pull/2803),
+  [`4ac7f2d`](https://github.com/joshua-jingu-lee/ante/commit/4ac7f2df13cac7c78e757c17bd3695d53029d8c1))
+
+- **cli**: #2762 전체 실행에서 드러난 옛 strategy 실패 출력의 단언 셋을 새 모양으로
+  ([#2801](https://github.com/joshua-jingu-lee/ante/pull/2801),
+  [`cfd7abd`](https://github.com/joshua-jingu-lee/ante/commit/cfd7abd4ab8315d19039009aac26a7e99123cedb))
+
+- **cli**: #2773 audit·config·report·rule·system 명령의 출력 바이트를 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 audit·config·report·rule·system의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest history 빈 결과의 중괄호 든 전략 이름 출력을 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest history 빈 결과의 중괄호 든 전략 이름 출력을 고정한다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 backtest·data·instrument·trade 명령의 출력 바이트를 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest·data·instrument·trade 명령의 출력 바이트를 고정한다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 backtest·data·instrument·trade의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 backtest·data·instrument·trade의 출력 drift 테스트 파일을 지운다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot 명령의 출력 바이트를 고정한다 ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 bot 명령의 출력 바이트를 고정한다 ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot 명령의 출력 바이트를 고정한다 ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 bot 명령의 출력 바이트를 고정한다 ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 bot 신호 키가 출력에 나타나는 횟수를 잠근다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 bot 신호 키가 출력에 나타나는 횟수를 잠근다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot 신호 키가 출력에 나타나는 횟수를 잠근다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 bot 신호 키가 출력에 나타나는 횟수를 잠근다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 bot의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 bot의 출력 drift 테스트 파일을 지운다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 bot의 출력 drift 테스트 파일을 지운다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 bot의 출력 drift 테스트 파일을 지운다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 broker.py의 직접 Database 생성 허용 목록 줄 번호를 전환 뒤 위치로 옮긴다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 broker.py의 직접 Database 생성 허용 목록 줄 번호를 전환 뒤 위치로 옮긴다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 broker.py의 직접 Database 생성 허용 목록 줄 번호를 전환 뒤 위치로 옮긴다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 member·approval 명령의 출력 바이트를 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 member·approval 명령의 출력 바이트를 고정한다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 member·approval 명령의 출력 바이트를 고정한다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 member·approval 명령의 출력 바이트를 고정한다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 member·approval 명령의 출력 바이트를 고정한다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 member·approval의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 member·approval의 출력 drift 테스트 파일을 지운다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 member·approval의 출력 drift 테스트 파일을 지운다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 member·approval의 출력 drift 테스트 파일을 지운다
+  ([#2780](https://github.com/joshua-jingu-lee/ante/pull/2780),
+  [`116c119`](https://github.com/joshua-jingu-lee/ante/commit/116c119d6c64df17debed79bc58e8c74c3db0920))
+
+- **cli**: #2773 member·approval의 출력 drift 테스트 파일을 지운다
+  ([#2777](https://github.com/joshua-jingu-lee/ante/pull/2777),
+  [`b40aa07`](https://github.com/joshua-jingu-lee/ante/commit/b40aa0715b5e4ff0d293ae2576206ce55cf02931))
+
+- **cli**: #2773 strategy 명령군의 성공·실패 출력을 바이트로 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy 명령군의 성공·실패 출력을 바이트로 고정한다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy 명령군의 성공·실패 출력을 바이트로 고정한다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 strategy의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 strategy의 출력 drift 테스트 파일을 지운다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 strategy의 출력 drift 테스트 파일을 지운다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 treasury·broker 명령의 출력 바이트를 고정한다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 treasury·broker 명령의 출력 바이트를 고정한다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 treasury·broker 명령의 출력 바이트를 고정한다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 treasury·broker의 출력 drift 테스트 파일을 지운다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 treasury·broker의 출력 drift 테스트 파일을 지운다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 treasury·broker의 출력 drift 테스트 파일을 지운다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2773 지운 treasury·broker drift 파일을 가리키던 독스트링을 바이트 고정 테스트로 고친다
+  ([#2800](https://github.com/joshua-jingu-lee/ante/pull/2800),
+  [`a844b83`](https://github.com/joshua-jingu-lee/ante/commit/a844b83a97fd413960449877561f6969a0e45b75))
+
+- **cli**: #2773 지운 treasury·broker drift 파일을 가리키던 독스트링을 바이트 고정 테스트로 고친다
+  ([#2796](https://github.com/joshua-jingu-lee/ante/pull/2796),
+  [`bfd2f8a`](https://github.com/joshua-jingu-lee/ante/commit/bfd2f8a0951c3848608a837c9cd151b58992eaf9))
+
+- **cli**: #2773 지운 treasury·broker drift 파일을 가리키던 독스트링을 바이트 고정 테스트로 고친다
+  ([#2789](https://github.com/joshua-jingu-lee/ante/pull/2789),
+  [`df47ce4`](https://github.com/joshua-jingu-lee/ante/commit/df47ce4a0cd549002e1ee012b1373cb83f3c00a7))
+
+- **cli**: #2795 여섯 명령의 빈 결과가 행의 결과와 같은 키를 내는지 고정한다
+  ([#3392](https://github.com/joshua-jingu-lee/ante/pull/3392),
+  [`bca7359`](https://github.com/joshua-jingu-lee/ante/commit/bca7359677b972d2e84918e2e79709189d43c091))
+
+- **cli**: #2843 인증정보 env·파일 채널의 오류 메시지가 이름·경로를 싣지 않는 것을 잠근다
+  ([#2871](https://github.com/joshua-jingu-lee/ante/pull/2871),
+  [`5442c17`](https://github.com/joshua-jingu-lee/ante/commit/5442c17823768162b16c984cfd06d625668f5561))
+
+- **cli**: #2875 기본값을 채운 뒤 뒤집힌 구간의 재현 테스트를 더한다
+  ([#2958](https://github.com/joshua-jingu-lee/ante/pull/2958),
+  [`f9df3f0`](https://github.com/joshua-jingu-lee/ante/commit/f9df3f0e4aea450be6463fa1955978bd26b40b51))
+
+- **cli**: #2876 공백·쉼표만 있는 --scopes가 빈 목록이 되지 않음을 잠근다
+  ([#2915](https://github.com/joshua-jingu-lee/ante/pull/2915),
+  [`dd45fff`](https://github.com/joshua-jingu-lee/ante/commit/dd45fffa524368da01bfc54bcce47fc9b43953e1))
+
+- **cli**: #2878 멤버 비밀 파일 옵션의 디렉터리·권한 없음 경우를 읽기 실패 출구로 잠근다
+  ([#2980](https://github.com/joshua-jingu-lee/ante/pull/2980),
+  [`1a8cfc2`](https://github.com/joshua-jingu-lee/ante/commit/1a8cfc2153925f5fde46b463aa49d21c13ed6127))
+
+- **cli**: #2880 비밀 재발급 명령의 결과 미상 실패에 안내가 붙는지 확인하는 테스트를 더한다
+  ([#3027](https://github.com/joshua-jingu-lee/ante/pull/3027),
+  [`0b07058`](https://github.com/joshua-jingu-lee/ante/commit/0b070585260b19d17b2ef72a7bc578b9594ce187))
+
+- **cli**: #2884 text 모드 dict 표현 여섯 자리의 새 출력과 빈 허용 목록을 먼저 잠근다
+  ([#3014](https://github.com/joshua-jingu-lee/ante/pull/3014),
+  [`c9042ba`](https://github.com/joshua-jingu-lee/ante/commit/c9042ba94c512317793469d32e03946dbc3e0cb9))
+
+- **cli**: #2917 UTF-8이 아닌 인증정보·비밀·토큰 파일의 재현 테스트
+  ([#2922](https://github.com/joshua-jingu-lee/ante/pull/2922),
+  [`4ff5180`](https://github.com/joshua-jingu-lee/ante/commit/4ff5180edd31a5b21b69673756117d1505974707))
+
+- **cli**: #2932 킬 스위치 응답에 accounts_changed가 없을 때를 재현한다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **cli**: #2941 지운 emit_cli_error를 서술하던 테스트 독스트링·주석을 지금의 공통 출구로 고친다
+  ([#2967](https://github.com/joshua-jingu-lee/ante/pull/2967),
+  [`21da298`](https://github.com/joshua-jingu-lee/ante/commit/21da298b53891ffd1c8a30bddc096421436d3e3a))
+
+- **cli**: #3019 닫힌 표준 입력에서 입력 중계가 예외 없이 대기하는지 재현 테스트를 더한다
+  ([#3021](https://github.com/joshua-jingu-lee/ante/pull/3021),
+  [`25475b6`](https://github.com/joshua-jingu-lee/ante/commit/25475b684450602b51df892ef917731fb83ae2ea))
+
+- **cli**: #3057 broker CLI의 직접 Database 생성 허용 목록 줄 번호를 import 추가에 맞춘다
+  ([#3074](https://github.com/joshua-jingu-lee/ante/pull/3074),
+  [`7bb3f83`](https://github.com/joshua-jingu-lee/ante/commit/7bb3f831ea2eede93316362e42001bc3602b851e))
+
+- **cli**: #3065 strategy info가 사전이 아닌 파라미터·문자열 위험 고지·로드 실패에서 내는 출력을 재현한다
+  ([#3073](https://github.com/joshua-jingu-lee/ante/pull/3073),
+  [`1c481e0`](https://github.com/joshua-jingu-lee/ante/commit/1c481e03525fd82d443f51dec18f60349dc2b4b3))
+
+- **cli**: #3134 trade list 끝 경계 테스트가 KST 하루의 마지막 순간과 다음 날 첫 순간을 잠근다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **cli**: #3134 보정 행 테스트의 조회 날짜가 저장 시각의 KST 날짜다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **cli**: #3166 PID 신호 확인의 권한 오류를 「실행 중」으로 보는 판정·명령 결과를 잠근다
+  ([#3172](https://github.com/joshua-jingu-lee/ante/pull/3172),
+  [`69087b7`](https://github.com/joshua-jingu-lee/ante/commit/69087b76fc56392f628e800f62d1f134f31d5f86))
+
+- **cli**: #3167 서버 실행 중 거부 테스트가 업데이트 실행기를 모의하고 불리지 않았음을 단언한다
+  ([#3178](https://github.com/joshua-jingu-lee/ante/pull/3178),
+  [`1315e25`](https://github.com/joshua-jingu-lee/ante/commit/1315e25d5f01da75e0b1d9a6593585ede09ae278))
+
+- **cli**: #3170 PID 파일의 0·음수 값에 대한 재현 테스트
+  ([#3173](https://github.com/joshua-jingu-lee/ante/pull/3173),
+  [`08cc4b8`](https://github.com/joshua-jingu-lee/ante/commit/08cc4b80da13100d9cbee586e0afb0b1739a71ae))
+
+- **cli**: #3184 거부를 단언하는 테스트 아홉이 뒤쪽의 신호·서버 기동·패키지 설치를 모의하고 불리지 않았음을 먼저 단언한다
+  ([#3187](https://github.com/joshua-jingu-lee/ante/pull/3187),
+  [`bdb6eb5`](https://github.com/joshua-jingu-lee/ante/commit/bdb6eb5c531a0bc5d241fe7d9901b38e1825b8ba))
+
+- **cli**: #3191 서버 실행 판정의 표와 전수를 먼저 적는다(고치기 전에 실패한다)
+  ([#3746](https://github.com/joshua-jingu-lee/ante/pull/3746),
+  [`d757b04`](https://github.com/joshua-jingu-lee/ante/commit/d757b04c57afec812aee2c5311d8fab4e1423e48))
+
+- **cli**: #3195 마이그레이션 실패 분기의 재판정 예외에서 롤백이 빠지는 것을 재현한다
+  ([#3199](https://github.com/joshua-jingu-lee/ante/pull/3199),
+  [`dcf3406`](https://github.com/joshua-jingu-lee/ante/commit/dcf340664f6a819d1421cbb2c7a18b5f41e40414))
+
+- **cli**: #3205 마이그레이션 실패에서 서버가 실행 중이거나 판정할 수 없을 때 패키지 롤백의 성공·실패를 텍스트 안내가 구별하는지 잠근다
+  ([#3206](https://github.com/joshua-jingu-lee/ante/pull/3206),
+  [`3c7420b`](https://github.com/joshua-jingu-lee/ante/commit/3c7420b34f02f5f25dd66666e602061d975c253c))
+
+- **cli**: #3215 업데이트 전 DB 경로가 비어 있던 롤백의 재현 테스트 — 수정 전 14 failed
+  ([#3232](https://github.com/joshua-jingu-lee/ante/pull/3232),
+  [`0a0b378`](https://github.com/joshua-jingu-lee/ante/commit/0a0b37810f1d50f8c5e43b4c1e8a4699e1f9a375))
+
+- **cli**: #3226 ante update 복구 안내의 경로가 공백·따옴표가 있어도 한 인자로 남는지 잠근다
+  ([#3237](https://github.com/joshua-jingu-lee/ante/pull/3237),
+  [`f6ca7eb`](https://github.com/joshua-jingu-lee/ante/commit/f6ca7ebf38e6369a03343861623feb2bb5511a11))
+
+- **cli**: #3234 끊어진 링크에서 오래된 백업으로 덮어쓰지 않고 DB를 건드리지 않는 롤백을 잠근다 (수정 전 8 failed)
+  ([#3248](https://github.com/joshua-jingu-lee/ante/pull/3248),
+  [`df53d91`](https://github.com/joshua-jingu-lee/ante/commit/df53d91157b5fae5ba234d8a1dfc9144d2e82e0b))
+
+- **cli**: #3239 ante update 복구 안내의 패키지 줄이 실행기와 같은 인터프리터를 적는지 잠근다
+  ([#3257](https://github.com/joshua-jingu-lee/ante/pull/3257),
+  [`f0e200c`](https://github.com/joshua-jingu-lee/ante/commit/f0e200c19d66524c83d95ff8e406f56f2b75aeee))
+
+- **cli**: #3240 feed 미초기화 안내가 공백·한글·작은따옴표 데이터 경로를 한 인자로 인용하는지 재현한다
+  ([#3246](https://github.com/joshua-jingu-lee/ante/pull/3246),
+  [`aec232f`](https://github.com/joshua-jingu-lee/ante/commit/aec232f5e839a6def8c486c9fb9376b46622dc87))
+
+- **cli**: #3252 treasury allocate의 text 모드 거부 테스트가 종료 코드와 함께 출력의 오류 줄을 단언한다 — 다른 오류 코드·미분류 예외·암호화 키
+  누락으로 끝나면 실패한다 ([#3255](https://github.com/joshua-jingu-lee/ante/pull/3255),
+  [`0e3aa26`](https://github.com/joshua-jingu-lee/ante/commit/0e3aa267b9c447bc9e64fca989bd778bb442e954))
+
+- **cli**: #3308 비밀이 든 파일의 고정 문구 예외에 원래의 코덱 예외가 원인 사슬로 붙지 않음을 다섯 자리에서 잠근다
+  ([#3312](https://github.com/joshua-jingu-lee/ante/pull/3312),
+  [`c6442e7`](https://github.com/joshua-jingu-lee/ante/commit/c6442e7d95ef1055a40bf772a72cf6029fa5943b))
+
+- **cli**: #3395 ante init이 data·run·logs를 만들고 기록 키·재진입·출력은 그대로임을 잠근다(수정 전 5 failed)
+  ([#3401](https://github.com/joshua-jingu-lee/ante/pull/3401),
+  [`0380ba7`](https://github.com/joshua-jingu-lee/ante/commit/0380ba781eacaa64d9b03436dcec8952591e1827))
+
+- **cli**: #3419 rule update의 두 파라미터 옵션 도움말이 병합을 안내하는지 확인한다
+  ([#3436](https://github.com/joshua-jingu-lee/ante/pull/3436),
+  [`af13fec`](https://github.com/joshua-jingu-lee/ante/commit/af13fec2155b03661b57da2de9abab5d6d5c1aeb))
+
+- **cli**: #3476 서버가 꺼진 strategy set-status의 손상된 전략 행 분류를 잠그는 테스트를 더한다
+  ([#3484](https://github.com/joshua-jingu-lee/ante/pull/3484),
+  [`ed9ebbb`](https://github.com/joshua-jingu-lee/ante/commit/ed9ebbb1115d3506a8e61547d2218264203c6394))
+
+- **cli**: #3487 계정이 있는 상태에서 빈 --params-json과 --param을 함께 주면 저장하지 않음을 단언한다
+  ([#3497](https://github.com/joshua-jingu-lee/ante/pull/3497),
+  [`111e6ca`](https://github.com/joshua-jingu-lee/ante/commit/111e6ca88904e51daa9f76245f798b544f300b69))
+
+- **cli**: #3487 빈 문자열의 --params-json이 검증 오류로 끝나고 저장하지 않음을 단언한다
+  ([#3497](https://github.com/joshua-jingu-lee/ante/pull/3497),
+  [`111e6ca`](https://github.com/joshua-jingu-lee/ante/commit/111e6ca88904e51daa9f76245f798b544f300b69))
+
+- **cli**: #3507 (가) rule update 도움말의 생략 문구를 명령 객체의 옵션 help에서 읽는다 — 도움말의 형식과 줄바꿈 폭에 기대지 않는다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **cli**: #3533 삭제 상태의 테스트 계좌에서 초기화 명령의 안내가 따를 수 있는 복구 방법인지 확인하는 테스트를 더한다
+  ([#3536](https://github.com/joshua-jingu-lee/ante/pull/3536),
+  [`011e048`](https://github.com/joshua-jingu-lee/ante/commit/011e048a2fc6000fa870e49d82c6c8b8e8177fdd))
+
+- **cli**: #3533 초기화 명령의 파일에서 밀린 직접 DB 생성의 허용 목록 줄 번호를 지금의 자리로 맞춘다
+  ([#3536](https://github.com/joshua-jingu-lee/ante/pull/3536),
+  [`011e048`](https://github.com/joshua-jingu-lee/ante/commit/011e048a2fc6000fa870e49d82c6c8b8e8177fdd))
+
+- **cli**: #3583 명령마다의 실행 분류를 스펙의 표에서 찾던 테스트의 독스트링을 계약 레지스트리를 가리키게 고친다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **cli**: #3640 read 권한만으로 상태를 바꾸는 명령이 열리지 않음을 잠그는 구조 테스트
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **cli**: #3640 구조 테스트의 설명을 감사의 실제 뜻으로 좁히고 대역의 인자와 속성 꼴의 enforce_scope를 본다
+  ([#3642](https://github.com/joshua-jingu-lee/ante/pull/3642),
+  [`a39c1e5`](https://github.com/joshua-jingu-lee/ante/commit/a39c1e5884b907870397b85c3482808a540fcf17))
+
+- **config**: #2628 서버와 CLI의 데이터 루트·전략 디렉터리·로그 디렉터리를 작업 디렉터리를 바꿔 가며 잠근다
+  ([#3394](https://github.com/joshua-jingu-lee/ante/pull/3394),
+  [`55a56e4`](https://github.com/joshua-jingu-lee/ante/commit/55a56e409462afc11f70ebe4a5b22bbbe19ef49a))
+
+- **config**: #2918 UTF-8이 아닌 비밀 파일의 디코딩 오류가 바이트를 싣는 것을 재현한다
+  ([#2944](https://github.com/joshua-jingu-lee/ante/pull/2944),
+  [`47cc181`](https://github.com/joshua-jingu-lee/ante/commit/47cc181bf863a3a13b15e92d8f06fff3932e1f84))
+
+- **config**: #3071 동적 log_level 테스트가 끝나면 루트 로거 레벨을 테스트 전 값으로 되돌린다
+  ([#3075](https://github.com/joshua-jingu-lee/ante/pull/3075),
+  [`9a9b82d`](https://github.com/joshua-jingu-lee/ante/commit/9a9b82d9fe6410e96fffe1a2b91dde600a8c85d7))
+
+- **config**: #3071 동적 log_level 테스트가 루트 로거의 레벨을 남기지 않고, 규칙 로드 테스트가 검사 구간의 로그만 본다
+  ([#3075](https://github.com/joshua-jingu-lee/ante/pull/3075),
+  [`9a9b82d`](https://github.com/joshua-jingu-lee/ante/commit/9a9b82d9fe6410e96fffe1a2b91dde600a8c85d7))
+
+- **config**: #3196 data.path·runtime.socket_path의 비문자열 값이 기동 검사를 지나는 것을 재현한다
+  ([#3207](https://github.com/joshua-jingu-lee/ante/pull/3207),
+  [`32e09d2`](https://github.com/joshua-jingu-lee/ante/commit/32e09d262bfb47d09164f136541a364f46b6e116))
+
+- **config**: #3216 빈 PID 경로가 설정 오류로 거부되고 설정 디렉터리의 부모에 잠금 파일이 남지 않는지 잠근다 — 다른 경로 키의 빈 문자열은 통과 그대로
+  ([#3231](https://github.com/joshua-jingu-lee/ante/pull/3231),
+  [`6c1ce41`](https://github.com/joshua-jingu-lee/ante/commit/6c1ce415217770dbe20381c4a6bea87934e6a2dc))
+
+- **config**: #3323 설정 파일이 없는 설정 디렉터리에서 「파일 없음」 경고가 경로마다 한 번만 나오는지 확인하는 재현 테스트를 더한다
+  ([#3324](https://github.com/joshua-jingu-lee/ante/pull/3324),
+  [`95b0cf0`](https://github.com/joshua-jingu-lee/ante/commit/95b0cf023d318ad7525272fed87b522adb5b9779))
+
+- **contracts**: #2540 레지스트리 내부 정합과 ReadOnlyDatabaseError 코드를 테스트로 잠근다
+  ([#2562](https://github.com/joshua-jingu-lee/ante/pull/2562),
+  [`0ef6b56`](https://github.com/joshua-jingu-lee/ante/commit/0ef6b56f3b32ae8d0871107ae4de1af2d0141848))
+
+- **contracts**: #2641 IPC 응답 코드 보존 조사를 테스트로 고정한다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **contracts**: #2644 멤버 정의를 닫고 키 모양과 양성 대조군을 잠근다
+  ([#2650](https://github.com/joshua-jingu-lee/ante/pull/2650),
+  [`bee0da4`](https://github.com/joshua-jingu-lee/ante/commit/bee0da4df9a42e156a8a0fcacf77ae4638cfe00c))
+
+- **contracts**: #2644 밑줄로 시작하는 이름의 대입이 있는 enum을 표 없음으로 닫는다
+  ([#2650](https://github.com/joshua-jingu-lee/ante/pull/2650),
+  [`bee0da4`](https://github.com/joshua-jingu-lee/ante/commit/bee0da4df9a42e156a8a0fcacf77ae4638cfe00c))
+
+- **contracts**: #2644 클래스 머리와 직속 문을 닫고 실제 트리의 멤버를 런타임과 대조한다
+  ([#2650](https://github.com/joshua-jingu-lee/ante/pull/2650),
+  [`bee0da4`](https://github.com/joshua-jingu-lee/ante/commit/bee0da4df9a42e156a8a0fcacf77ae4638cfe00c))
+
+- **contracts**: #2657 상태 enum 래칫 기준선에서 AccountStatus·MemberStatus를 지운다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **contracts**: #2657 상태 enum 래칫 기준선에서 CircuitState·TradeStatus·QuarterStatus를 지운다
+  ([#2676](https://github.com/joshua-jingu-lee/ante/pull/2676),
+  [`6e67851`](https://github.com/joshua-jingu-lee/ante/commit/6e67851e97bcc58b108dd84ba21d7117f2a1f2c6))
+
+- **contracts**: #2657 전이 함수 앞의 기존 검사를 메서드마다 리터럴로 잠근다
+  ([#2670](https://github.com/joshua-jingu-lee/ante/pull/2670),
+  [`57f0c7f`](https://github.com/joshua-jingu-lee/ante/commit/57f0c7fa16c8f412093d2b734f67b85615a35bde))
+
+- **contracts**: #2664 bot.py의 intended_no_code 줄 앵커 여덟을 맞춘다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **contracts**: #2664 config의 종료 0 경로를 intended_no_code에서 지우고 줄 앵커를 맞춘다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **contracts**: #2674 report submit의 직접 Database 생성 줄 번호를 import 추가에 맞춘다
+  ([#2957](https://github.com/joshua-jingu-lee/ante/pull/2957),
+  [`daf2c47`](https://github.com/joshua-jingu-lee/ante/commit/daf2c4730be0f6b87805e551f93fc4559339b732))
+
+- **contracts**: #2688 구조 테스트가 세지 않는 쓰기 모양을 알려진 한계에 더한다
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **contracts**: #2688 상태 enum 전이표 기준선에서 ReportStatus와 IPCServerState를 지운다 (3 → 1)
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **contracts**: #2699 상태 enum 래칫의 기준선을 빈 집합으로 둔다
+  ([#2702](https://github.com/joshua-jingu-lee/ante/pull/2702),
+  [`646a8a3`](https://github.com/joshua-jingu-lee/ante/commit/646a8a3c4ec0b14a9f5576d849765a3f8b22e9f7))
+
+- **contracts**: #2725 계좌 서비스 생성의 Database 직접 생성 줄 번호를 따라 옮긴다
+  ([#2870](https://github.com/joshua-jingu-lee/ante/pull/2870),
+  [`62d6c72`](https://github.com/joshua-jingu-lee/ante/commit/62d6c7274e0902c041a7d36eb0b468ebc30013bf))
+
+- **contracts**: #2738 ⑧-5 allowlist의 intended_no_code·known_drift_fmt_error_no_code 절과 Family A 판정을
+  지운다 ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **contracts**: #2738 ⑧-5 allowlist의 intended_no_code·known_drift_fmt_error_no_code 절과 Family A 판정을
+  지운다 ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **contracts**: #2738 ⑧-5 ModifyOrgnoUnavailableError의 EXCEPTION_TO_SPEC 항목을 잠근다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **contracts**: #2738 ⑧-5 ModifyOrgnoUnavailableError의 EXCEPTION_TO_SPEC 항목을 잠근다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **contracts**: #2775 DuplicateReservationError를 오류 분류 drift 허용 목록에 둔다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **contracts**: #2817 report submit의 직접 DB 생성 허용 줄 번호를 import 추가로 밀린 위치에 맞춘다
+  ([#3399](https://github.com/joshua-jingu-lee/ante/pull/3399),
+  [`6d01ad7`](https://github.com/joshua-jingu-lee/ante/commit/6d01ad71cccdae190c29bfe9d6477885080a8ec2))
+
+- **contracts**: #2818 폴백 대사의 Database 직접 생성 허용 줄 번호를 옮긴 줄로 맞춘다
+  ([#2986](https://github.com/joshua-jingu-lee/ante/pull/2986),
+  [`afb44d8`](https://github.com/joshua-jingu-lee/ante/commit/afb44d8c61da25a501071a759477298e9f4ced12))
+
+- **contracts**: #2918 init.py의 import 한 줄만큼 직접 Database 생성 허용 줄 번호를 옮긴다
+  ([#2944](https://github.com/joshua-jingu-lee/ante/pull/2944),
+  [`47cc181`](https://github.com/joshua-jingu-lee/ante/commit/47cc181bf863a3a13b15e92d8f06fff3932e1f84))
+
+- **contracts**: #2976 ContractKind 어휘를 envelope·stream 둘로 고정하는 테스트
+  ([#2996](https://github.com/joshua-jingu-lee/ante/pull/2996),
+  [`a7cecfa`](https://github.com/joshua-jingu-lee/ante/commit/a7cecfaf3563b68986aefbc78aed7cc536870008))
+
+- **contracts**: #3068 가상 체결의 내부 신호 InsufficientHoldingsError를 오류 코드 미등록 허용 목록에 둔다
+  ([#3070](https://github.com/joshua-jingu-lee/ante/pull/3070),
+  [`a4d36b3`](https://github.com/joshua-jingu-lee/ante/commit/a4d36b359d47b1576e3fbe0cf7386f9e74117442))
+
+- **contracts**: #3583 스펙의 실행 분류의 표를 레지스트리와 견주던 드리프트 테스트와 허용 목록과 표의 파서를 지운다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **contracts**: #3583 지운 표의 파서와 스펙의 실행 분류의 표를 가리키던 테스트의 독스트링을 생성 문서를 가리키게 고친다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **contracts**: #3621 지표의 드리프트 테스트에서 스펙의 표를 읽는 파서와 테스트 둘을 지운다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **contracts**: #3624 확인 옵션이 필요한 명령의 경로를 Click의 명령 트리와 대조하는 구조 테스트를 더한다
+  ([#3635](https://github.com/joshua-jingu-lee/ante/pull/3635),
+  [`b25d62c`](https://github.com/joshua-jingu-lee/ante/commit/b25d62c6a550180a830d5e10fd774075d9783415))
+
+- **contracts**: #3755 증권사로 나가는 자리와 스탑의 등록의 자리, 그 앞의 물음과 배선을 구조 테스트로 잠근다
+  ([#3762](https://github.com/joshua-jingu-lee/ante/pull/3762),
+  [`1130a9f`](https://github.com/joshua-jingu-lee/ante/commit/1130a9f84b3915e1e4399e80fe2a403e5ac28c44))
+
+- **core**: #2540 account·member·strategy 등에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2567](https://github.com/joshua-jingu-lee/ante/pull/2567),
+  [`01df9ba`](https://github.com/joshua-jingu-lee/ante/commit/01df9babbc87c4bb40da4706ba81160f47af5ad8))
+
+- **core**: #2540 main.py 제약 잠금의 리뷰 지적(전 계좌·teardown)과 원문 대조 누락을 고친다
+  ([#2580](https://github.com/joshua-jingu-lee/ante/pull/2580),
+  [`7ff311a`](https://github.com/joshua-jingu-lee/ante/commit/7ff311a13753d0c745b3397d0c0037de0fc421b8))
+
+- **core**: #2540 main.py의 조립·기동·종료에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2580](https://github.com/joshua-jingu-lee/ante/pull/2580),
+  [`7ff311a`](https://github.com/joshua-jingu-lee/ante/commit/7ff311a13753d0c745b3397d0c0037de0fc421b8))
+
+- **core**: #2540 넓은 except 열 곳의 fail-closed 의도를 테스트로 잠근다
+  ([#2557](https://github.com/joshua-jingu-lee/ante/pull/2557),
+  [`697e673`](https://github.com/joshua-jingu-lee/ante/commit/697e673da0bd8daccee1cbfe601ac5b8160cd9e9))
+
+- **core**: #2540 표본에서 잠기지 않은 제약 19개를 테스트로 잠근다
+  ([#2558](https://github.com/joshua-jingu-lee/ante/pull/2558),
+  [`3e4c727`](https://github.com/joshua-jingu-lee/ante/commit/3e4c7274b588b64f0a0d37ad23629c0e2299087a))
+
+- **core**: #2547 3회차 감사의 남은 칸을 잠근다 ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **core**: #2547 A1 제약의 남은 요소를 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **core**: #2547 A1 제약의 양방향·경계·칸을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **core**: #2547 메타 리뷰 기준으로 남은 정의역·경로·상태를 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **core**: #2644 상태 enum마다 전이표가 있는지 기준선으로 잠근다
+  ([#2650](https://github.com/joshua-jingu-lee/ante/pull/2650),
+  [`bee0da4`](https://github.com/joshua-jingu-lee/ante/commit/bee0da4df9a42e156a8a0fcacf77ae4638cfe00c))
+
+- **core**: #2653 sqlite3 예외 재수출의 동일성과 sqlite_files 상한 0을 먼저 건다
+  ([#2659](https://github.com/joshua-jingu-lee/ante/pull/2659),
+  [`91d3734`](https://github.com/joshua-jingu-lee/ante/commit/91d37341e6688bba63974ad34a6bac00c804ef26))
+
+- **core**: #2768 ante.core.clock의 단위 테스트를 먼저 쓴다(모듈 없음으로 빨강)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **core**: #2768 ante.core.clock의 단위 테스트를 먼저 쓴다(모듈 없음으로 빨강)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **core**: #2768 ante.core.clock의 단위 테스트를 먼저 쓴다(모듈 없음으로 빨강)
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **core**: #2768 ante.core.clock의 단위 테스트를 먼저 쓴다(모듈 없음으로 빨강)
+  ([#2774](https://github.com/joshua-jingu-lee/ante/pull/2774),
+  [`4239939`](https://github.com/joshua-jingu-lee/ante/commit/4239939ca5160a93873fbb23874f5838774f5ae5))
+
+- **core**: #2879 「테이블 없음」 판별 술어와 리터럴 위치를 잠그는 테스트를 더한다
+  ([#3007](https://github.com/joshua-jingu-lee/ante/pull/3007),
+  [`e8849bb`](https://github.com/joshua-jingu-lee/ante/commit/e8849bb5ba68a11367b9e5db3d2f72391ae98e70))
+
+- **core**: #3148 기동이 DB 연결 뒤에서 실패하면 DB가 닫히고 프로세스가 종료 코드 1로 끝나는지 재현한다
+  ([#3158](https://github.com/joshua-jingu-lee/ante/pull/3158),
+  [`0142a5c`](https://github.com/joshua-jingu-lee/ante/commit/0142a5c5ed69c3466ac4263b19b9c116a788b238))
+
+- **core**: #3176 쓰기 연결 닫기가 실패해도 읽기 연결이 닫히고 두 속성이 비는지 잠근다
+  ([#3177](https://github.com/joshua-jingu-lee/ante/pull/3177),
+  [`c8dd8c3`](https://github.com/joshua-jingu-lee/ante/commit/c8dd8c3c674d32c908f22a5add1049b62e956529))
+
+- **core**: #3211 불량 설정의 기동이 잠금·접속 확인·표식·PID 파일 전에 끝나고 PID 경로의 타입을 본다는 재현 테스트
+  ([#3217](https://github.com/joshua-jingu-lee/ante/pull/3217),
+  [`9ea290f`](https://github.com/joshua-jingu-lee/ante/commit/9ea290f24a4549be68bcae41808a75d9abbb628b))
+
+- **core**: #3211 순서 테스트는 초기화 진입을 표식 예외로 막고 호출 목록 전체를 비교하며, 스펙 문장은 「아래의 실행 잠금」을 가리킨다
+  ([#3217](https://github.com/joshua-jingu-lee/ante/pull/3217),
+  [`9ea290f`](https://github.com/joshua-jingu-lee/ante/commit/9ea290f24a4549be68bcae41808a75d9abbb628b))
+
+- **core**: #3264 읽기 전용 연결이 SQLite가 아닌 실제 파일에서 「file is not a database」를 immutable fallback 없이 재전파하고
+  연결 스레드를 남기지 않는다는 것을 잠근다 ([#3265](https://github.com/joshua-jingu-lee/ante/pull/3265),
+  [`13b45a1`](https://github.com/joshua-jingu-lee/ante/commit/13b45a1a01fe563d3b0a9d9dc2246d66c018bd63))
+
+- **core**: #3351 종목 동기화 skip 로그가 자가 회복 위임을 적지 않음을 단언하는 테스트를 더한다
+  ([#3354](https://github.com/joshua-jingu-lee/ante/pull/3354),
+  [`2b09cce`](https://github.com/joshua-jingu-lee/ante/commit/2b09cce7f9016eb85fd05097c6dad20f72d96947))
+
+- **core**: #3361 연결된 증권사 계좌가 없을 때 종목 동기화 skip 로그를 잠그는 재현 테스트
+  ([#3362](https://github.com/joshua-jingu-lee/ante/pull/3362),
+  [`faf19f6`](https://github.com/joshua-jingu-lee/ante/commit/faf19f67d1f16d488a9f34f22f39a916e8ccf871))
+
+- **core**: #3417 KST 영업일이 공통 시간 모듈의 함수 하나임을 고정하는 테스트
+  ([#3432](https://github.com/joshua-jingu-lee/ante/pull/3432),
+  [`a99e748`](https://github.com/joshua-jingu-lee/ante/commit/a99e748af29d71ba25fee8001638f8e8b46b4790))
+
+- **core**: #3764 겹친 채로 도는 본문과 속성 테스트의 걸음에 상한을 둔다
+  ([#3767](https://github.com/joshua-jingu-lee/ante/pull/3767),
+  [`92da5a7`](https://github.com/joshua-jingu-lee/ante/commit/92da5a7853d9b8a4bcf787567d12072d92372aea))
+
+- **core**: #3764 새 테스트의 독스트링을 보장과 영향의 말로 줄인다
+  ([#3767](https://github.com/joshua-jingu-lee/ante/pull/3767),
+  [`92da5a7`](https://github.com/joshua-jingu-lee/ante/commit/92da5a7853d9b8a4bcf787567d12072d92372aea))
+
+- **core**: #3764 읽기 도우미의 꼴과 넘기는 SQL을 구조로 잠그고 읽기의 최신성을 속성 테스트로 본다
+  ([#3767](https://github.com/joshua-jingu-lee/ante/pull/3767),
+  [`92da5a7`](https://github.com/joshua-jingu-lee/ante/commit/92da5a7853d9b8a4bcf787567d12072d92372aea))
+
+- **data**: #3624 경고의 종류의 정본 WarningType과 흩어진 리터럴을 잡는 구조 테스트를 둔다
+  ([#3633](https://github.com/joshua-jingu-lee/ante/pull/3633),
+  [`9bd619b`](https://github.com/joshua-jingu-lee/ante/commit/9bd619b488017f83a4bda0706074b7e12b94f706))
+
+- **db**: #3162 마이그레이션 진입점이 실패 때 DB를 닫고 끝나는지, 서버 실행 중 롤백이 DB를 덮어쓰지 않는지 잠근다
+  ([#3164](https://github.com/joshua-jingu-lee/ante/pull/3164),
+  [`e6fa4c5`](https://github.com/joshua-jingu-lee/ante/commit/e6fa4c5beff1fec1c95b050bac3adbeeb77e875b))
+
+- **db**: #3245 미래·같은 수정 시각의 백업이 있어도 방금 만든 백업과 롤백 원본이 남는다는 재현 테스트
+  ([#3250](https://github.com/joshua-jingu-lee/ante/pull/3250),
+  [`68fb3d3`](https://github.com/joshua-jingu-lee/ante/commit/68fb3d3b4a6a34a64c5f35fd0a3e9d3dbd4da4a0))
+
+- **db**: #3259 백업 정리가 부속 파일을 세지 않고 DB 이름을 리터럴로 비교하는지 재현 테스트
+  ([#3261](https://github.com/joshua-jingu-lee/ante/pull/3261),
+  [`f6aaaed`](https://github.com/joshua-jingu-lee/ante/commit/f6aaaed03c7779900d71afd84a1a07dac73876ad))
+
+- **db**: #3260 오래된 백업 정리의 운영체제 오류가 백업·업데이트·마이그레이션을 멈추지 않는지 재현한다
+  ([#3267](https://github.com/joshua-jingu-lee/ante/pull/3267),
+  [`b1f07b2`](https://github.com/joshua-jingu-lee/ante/commit/b1f07b203b509c856b6666d4ece9402c82d57e1b))
+
+- **deploy**: #3770 단위 파일과 설치 스크립트의 쓰기 경로를 구조 테스트로 잠근다
+  ([#3771](https://github.com/joshua-jingu-lee/ante/pull/3771),
+  [`f55d809`](https://github.com/joshua-jingu-lee/ante/commit/f55d8094a043060b23cbe3debfb2cbda5ef6d633))
+
+- **deps**: #2977 소스가 import하는 서드파티 배포가 런타임 의존성으로 선언됐는지 잠근다
+  ([#2993](https://github.com/joshua-jingu-lee/ante/pull/2993),
+  [`837d742`](https://github.com/joshua-jingu-lee/ante/commit/837d74266110322f2b5376aedfe65112058a110b))
+
+- **docs**: #3722 봇 수명주기 생성 문서의 대표 상태와 --check를 잠그는 테스트를 먼저 쓴다
+  ([#3725](https://github.com/joshua-jingu-lee/ante/pull/3725),
+  [`231f5b0`](https://github.com/joshua-jingu-lee/ante/commit/231f5b0ba7582a9e0aa7369770b3148d77741eb4))
+
+- **e2e**: #2542 데몬 구동 시나리오 하네스와 첫 시나리오를 더한다
+  ([#2616](https://github.com/joshua-jingu-lee/ante/pull/2616),
+  [`075933f`](https://github.com/joshua-jingu-lee/ante/commit/075933f3dad1b00e15ab9c5a1f1cd7e73e470aac))
+
+- **e2e**: #2542 데몬을 하위 프로세스로 띄우는 시나리오 하네스를 더한다
+  ([#2616](https://github.com/joshua-jingu-lee/ante/pull/2616),
+  [`075933f`](https://github.com/joshua-jingu-lee/ante/commit/075933f3dad1b00e15ab9c5a1f1cd7e73e470aac))
+
+- **e2e**: #2542 부팅·정지와 가상 계좌 왕복 시나리오를 더한다
+  ([#2616](https://github.com/joshua-jingu-lee/ante/pull/2616),
+  [`075933f`](https://github.com/joshua-jingu-lee/ante/commit/075933f3dad1b00e15ab9c5a1f1cd7e73e470aac))
+
+- **e2e**: #2553 mock 브로커의 주문이 실전 경로를 지나는 시나리오를 더하고 지연 체결을 조회 횟수로 바꾼다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **e2e**: #2553 지연 계좌가 둘째 폴에서 체결되고 둘째 폴이 부분 체결을 다시 반영하지 않음을 시나리오에 더한다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **e2e**: #2553 하네스의 테스트 주입으로 (mock, live) 계좌를 열고 즉시·부분·거절의 체결이 실전 경로를 지나는 시나리오를 더한다
+  ([#2837](https://github.com/joshua-jingu-lee/ante/pull/2837),
+  [`9a79131`](https://github.com/joshua-jingu-lee/ante/commit/9a79131415ff67ad6d33f484cfb6d6dc7bd28c33))
+
+- **e2e**: #2609 mock 계좌의 봇이 시작되고 시장가 매수가 가격 파일의 가격으로 체결된다
+  ([#2826](https://github.com/joshua-jingu-lee/ante/pull/2826),
+  [`64b226c`](https://github.com/joshua-jingu-lee/ante/commit/64b226c974108438b2a9ffae29c30c2f92857d4d))
+
+- **e2e**: #2611 가상 왕복 시나리오에 trade list·report performance 단언을 더한다
+  ([#2812](https://github.com/joshua-jingu-lee/ante/pull/2812),
+  [`1c309c1`](https://github.com/joshua-jingu-lee/ante/commit/1c309c1258015d3a2e71663eda71b4155f12ab63))
+
+- **e2e**: #2641 실제 데몬이 거부한 명령이 원래 코드와 exit 1로 끝나는지 본다
+  ([#2662](https://github.com/joshua-jingu-lee/ante/pull/2662),
+  [`2cbbb5d`](https://github.com/joshua-jingu-lee/ante/commit/2cbbb5d4b6ed598f9c51efdb7cf5bfcc76dffd46))
+
+- **e2e**: #2665 실제 데몬에 모르는 키를 보낸 system.clear_halt가 VALIDATION_ERROR로 끝난다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **e2e**: #2808 데몬 구동 시나리오 넷을 더해 다섯을 채우고 그 수를 잠근다
+  ([#2822](https://github.com/joshua-jingu-lee/ante/pull/2822),
+  [`877b2bf`](https://github.com/joshua-jingu-lee/ante/commit/877b2bfd2c6dd4ee52694704551110748b54c29e))
+
+- **e2e**: #2808 데몬 시나리오의 수를 AST로 세어 다섯 이상으로 잠근다
+  ([#2822](https://github.com/joshua-jingu-lee/ante/pull/2822),
+  [`877b2bf`](https://github.com/joshua-jingu-lee/ante/commit/877b2bfd2c6dd4ee52694704551110748b54c29e))
+
+- **e2e**: #2808 브랜치 리뷰 반영 — 시점에 기대는 단언 둘과 하네스의 정리
+  ([#2822](https://github.com/joshua-jingu-lee/ante/pull/2822),
+  [`877b2bf`](https://github.com/joshua-jingu-lee/ante/commit/877b2bfd2c6dd4ee52694704551110748b54c29e))
+
+- **e2e**: #2808 예산 부족·규칙 거절·킬 스위치·재시작 뒤 보존 시나리오 넷을 더한다
+  ([#2822](https://github.com/joshua-jingu-lee/ante/pull/2822),
+  [`877b2bf`](https://github.com/joshua-jingu-lee/ante/commit/877b2bfd2c6dd4ee52694704551110748b54c29e))
+
+- **e2e**: #2816 재시작 뒤 가상 봇의 첫 체결이 보유의 매도인지 확인한다
+  ([#2983](https://github.com/joshua-jingu-lee/ante/pull/2983),
+  [`8707a89`](https://github.com/joshua-jingu-lee/ante/commit/8707a898dc2d7fc54cd2c23a55d34a4af65ebb22))
+
+- **e2e**: #2823 경로 허용 목록·nodeid·방어선·모든 토큰·호출 판정을 실패하는 테스트로 잠근다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **e2e**: #2823 시나리오 실행 기록을 CI가 남기고 PR의 체크에서 볼 수 있게 한다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **e2e**: #2823 시나리오마다 실행 기록을 남기고 CI가 요약 표와 아티팩트로 올린다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **e2e**: #2823 실행 기록의 내용과 경로·토큰 차단을 실패하는 테스트로 잠근다
+  ([#2828](https://github.com/joshua-jingu-lee/ante/pull/2828),
+  [`b5efc25`](https://github.com/joshua-jingu-lee/ante/commit/b5efc251c1885690b42546120334b30507fff706))
+
+- **e2e**: #2827 e2e 기록이 시간 한도·정리 실패를 남기고, 가릴 비밀의 수집을 넓힌다
+  ([#2963](https://github.com/joshua-jingu-lee/ante/pull/2963),
+  [`a23e06a`](https://github.com/joshua-jingu-lee/ante/commit/a23e06ad370577458caa3271bf052c9532267720))
+
+- **e2e**: #2827 시간 한도·정리 실패·비밀 키 모양의 실행 기록 재현 테스트를 더한다
+  ([#2963](https://github.com/joshua-jingu-lee/ante/pull/2963),
+  [`a23e06a`](https://github.com/joshua-jingu-lee/ante/commit/a23e06ad370577458caa3271bf052c9532267720))
+
+- **e2e**: #2827 실행 기록이 시간 한도·정리 실패를 반영하고 비밀 키 모양을 넓게 모은다
+  ([#2963](https://github.com/joshua-jingu-lee/ante/pull/2963),
+  [`a23e06a`](https://github.com/joshua-jingu-lee/ante/commit/a23e06ad370577458caa3271bf052c9532267720))
+
+- **e2e**: #2838 실행 중인 봇에 결재로 전략을 배정하면 다음 체결이 새 전략의 수량이다
+  ([#2845](https://github.com/joshua-jingu-lee/ante/pull/2845),
+  [`1c78b28`](https://github.com/joshua-jingu-lee/ante/commit/1c78b282765347f24de911160dc2683d462e2cf0))
+
+- **e2e**: #2938 mock 데몬 시나리오가 외부 접속 0건·거래 기록·포지션을 단언한다
+  ([#2959](https://github.com/joshua-jingu-lee/ante/pull/2959),
+  [`667673a`](https://github.com/joshua-jingu-lee/ante/commit/667673ad7ef14c9db5812bfcb8da3a8f447bfced))
+
+- **e2e**: #2943 mock 실전 경로의 체결 대기 기한을 폴 주기와 지연 횟수에서 계산한다
+  ([#2956](https://github.com/joshua-jingu-lee/ante/pull/2956),
+  [`f3c9a91`](https://github.com/joshua-jingu-lee/ante/commit/f3c9a9149341fbe4c0aa3f2818be0ea99d316e5c))
+
+- **e2e**: #2943 체결 대기의 여유를 60초로 늘리고 남은 기한에 하한을 둔다
+  ([#2956](https://github.com/joshua-jingu-lee/ante/pull/2956),
+  [`f3c9a91`](https://github.com/joshua-jingu-lee/ante/commit/f3c9a9149341fbe4c0aa3f2818be0ea99d316e5c))
+
+- **e2e**: #3718 명령으로 멈춘 봇은 서버를 다시 띄운 뒤 정지됨과 사유 command로 돌아온다 — 재시작의 시나리오의 기대를 바뀌는 동작의 표의 4행에 맞춘다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **e2e**: #3718 서버 재시작의 데몬 시나리오 둘 — 돌던 봇의 재시작, 꺼진 동안의 삭제 뒤 기동
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **e2e**: #3719 끝의 단언의 대조를 칸마다 뒤집는 꼴로 넓히고 겹침의 판정의 네 조건을 단위 테스트로 잠근다
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3719 봇 수명주기의 겹침의 데몬 시나리오 넷 — 정지와 삭제, 시작과 정지의 연타, 정지 중의 시작, 킬 스위치와 시작
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3719 봇 수명주기의 겹침의 데몬 시나리오 넷과 대조군
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3719 붙듦의 끼움과 기다리지 않고 띄우는 CLI의 단위 테스트를 먼저 쓴다
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3719 틀에 취소를 붙드는 끼움과 기다리지 않고 띄우는 CLI를 더한다
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3719 틀의 정리가 한 번만 일하게 한다 — 거둔 그룹에 다시 신호를 보내지 않고 루트를 다시 만들지 않는다
+  ([#3731](https://github.com/joshua-jingu-lee/ante/pull/3731),
+  [`66a5351`](https://github.com/joshua-jingu-lee/ante/commit/66a5351231459983875ded5ea16315c61d6422ed))
+
+- **e2e**: #3770 v0.12.0이 만든 설정 디렉터리로 실제 데몬이 뜨고 봇이 복원되는 것을 본다 (PR 3)
+  ([#3779](https://github.com/joshua-jingu-lee/ante/pull/3779),
+  [`6d2e2da`](https://github.com/joshua-jingu-lee/ante/commit/6d2e2dadbc1d21d3605522be1f4cf8df1073a733))
+
+- **e2e**: #3776 로그의 발견에 예외의 종류와 오류 코드를 싣는다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **e2e**: #3776 모든 시나리오에 붙는 공통 판정 — 데몬의 로그의 기대하지 않은 오류와 자금·원장의 등식 일곱을 틀이 확인한다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **e2e**: #3776 모든 시나리오에 붙는 공통 판정 둘을 틀에 넣는다 - 데몬의 로그, 자금과 원장의 등식
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **e2e**: #3776 시나리오가 일부러 내는 오류와 옛 디렉터리의 예약의 어긋남을 기대로 적는다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **e2e**: #3776 트레이스백의 기대가 예외의 이름까지 견준다
+  ([#3784](https://github.com/joshua-jingu-lee/ante/pull/3784),
+  [`470893f`](https://github.com/joshua-jingu-lee/ante/commit/470893f59540e3c550c39ae047e2479f38a2eb3b))
+
+- **e2e**: #3785 변수가 없을 때의 틀의 명령줄과 환경을 이음매를 넣기 전에 잠근다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **e2e**: #3785 환경 변수 하나로 설치된 ante를 돌고, 돌린 것이 설치된 것인지 틀이 확인한다
+  ([#3787](https://github.com/joshua-jingu-lee/ante/pull/3787),
+  [`df7c295`](https://github.com/joshua-jingu-lee/ante/commit/df7c2952ab3c8bcd6218b05a8b13c8c428e2a01e))
+
+- **e2e**: #3792 가상 매수의 자리 셋에서 죽고 다시 뜨는 시나리오와 기동 실패의 시나리오
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 강제 종료의 시나리오의 예약의 기대를 계좌의 요율로 적는다
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 거래 중 데몬을 정한 자리에서 강제로 끝내고 다시 띄워 자금과 원장의 등식을 본다
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 남은 소켓과 PID 파일을 새 데몬의 준비로 읽지 않는다
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 성공하는 칸은 짧은 기한에 기대지 않는다
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 실행 기록의 강제 종료를 명령 지도와 요약이 읽는다
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **e2e**: #3792 정한 자리에서 데몬을 강제로 끝내는 주입과 그 틀
+  ([#3795](https://github.com/joshua-jingu-lee/ante/pull/3795),
+  [`c8f5f5f`](https://github.com/joshua-jingu-lee/ante/commit/c8f5f5f53d873ca38edd1b8c3b916e968bcd603e))
+
+- **eventbus**: #2768 이벤트의 기본 타임스탬프가 주입된 시계를 생성 시점에 읽는지 검사한다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **feed**: #2414 TestBoundedWarnings 블록 위치 교정 — #2117 회귀 3건 재부모화 해소
+  ([#2456](https://github.com/joshua-jingu-lee/ante/pull/2456),
+  [`64a9301`](https://github.com/joshua-jingu-lee/ante/commit/64a93013c321ca333fd1ec85d6c6dfd957b43334))
+
+- **feed**: #2540 비표준 월 legacy 행 제거를 그 행만 있는 입력으로 잠근다
+  ([#2587](https://github.com/joshua-jingu-lee/ante/pull/2587),
+  [`da13492`](https://github.com/joshua-jingu-lee/ante/commit/da13492370761247037fe20a2727b454558c9d26))
+
+- **feed**: #2540 지표 유효일의 행 단위 분류를 정의역 표로 잠근다
+  ([#2587](https://github.com/joshua-jingu-lee/ante/pull/2587),
+  [`da13492`](https://github.com/joshua-jingu-lee/ante/commit/da13492370761247037fe20a2727b454558c9d26))
+
+- **feed**: #2540 지표·daily drain 테스트 입력이 변형과 원본을 가르게 한다
+  ([#2587](https://github.com/joshua-jingu-lee/ante/pull/2587),
+  [`da13492`](https://github.com/joshua-jingu-lee/ante/commit/da13492370761247037fe20a2727b454558c9d26))
+
+- **feed**: #2578 중간 단위의 저장 병합 실패 뒤 checkpoint 전진을 재현한다
+  ([#2854](https://github.com/joshua-jingu-lee/ante/pull/2854),
+  [`8f41e3a`](https://github.com/joshua-jingu-lee/ante/commit/8f41e3adfbe1922d28e212baad6b448b35d2430f))
+
+- **feed**: #2635 자정을 넘는 blocked_hours 창의 거부를 잠근다
+  ([#2968](https://github.com/joshua-jingu-lee/ante/pull/2968),
+  [`6c61d27`](https://github.com/joshua-jingu-lee/ante/commit/6c61d2795fbce7620d1b321389045f41dfcebc77))
+
+- **feed**: #2635 자정을 넘는 blocked_hours 창의 거부를 잠근다
+  ([#2934](https://github.com/joshua-jingu-lee/ante/pull/2934),
+  [`cfb43bf`](https://github.com/joshua-jingu-lee/ante/commit/cfb43bfb93e7a1f891ea27826d31bc8c575a71f8))
+
+- **feed**: #2637 일별 행에 as-of로 결합한 net_income만 남는 것을 잠근다
+  ([#2992](https://github.com/joshua-jingu-lee/ante/pull/2992),
+  [`7a4ab0f`](https://github.com/joshua-jingu-lee/ante/commit/7a4ab0f3e7e34650cff5eb1bf3392115a99e2771))
+
+- **feed**: #2710 JSON이 아닌 응답과 손상된 체크포인트의 재현 테스트
+  ([#2910](https://github.com/joshua-jingu-lee/ante/pull/2910),
+  [`d4dc8fb`](https://github.com/joshua-jingu-lee/ante/commit/d4dc8fbb649bd6011373f2f170d31ee4eeac35c1))
+
+- **feed**: #2756 스케줄러 루프 테스트의 시계를 고정한다(KST 23:58·23:59·00:00·00:01)
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **feed**: #2756 스케줄러 루프 테스트의 시계를 고정한다(KST 23:58·23:59·00:00·00:01)
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **feed**: #2756 스케줄러 루프 테스트의 시계를 고정한다(KST 23:58·23:59·00:00·00:01)
+  ([#2781](https://github.com/joshua-jingu-lee/ante/pull/2781),
+  [`d085718`](https://github.com/joshua-jingu-lee/ante/commit/d085718dac9f905fd8124f10c32e97df01f06aaa))
+
+- **feed**: #2757 feed start가 스케줄과 무관한 ValueError를 스케줄 오류로 보고하는 것을 재현한다
+  ([#2904](https://github.com/joshua-jingu-lee/ante/pull/2904),
+  [`9440166`](https://github.com/joshua-jingu-lee/ante/commit/9440166eec77ef211e504181f3ad55c13715f533))
+
+- **feed**: #2844 daily가 진행 기록을 읽거나 쓰면 실패하는 테스트를 둔다
+  ([#3385](https://github.com/joshua-jingu-lee/ante/pull/3385),
+  [`376bea1`](https://github.com/joshua-jingu-lee/ante/commit/376bea1ff87c8391cfe3be02de147d7eea09db73))
+
+- **feed**: #2906 키 검증이 JSON이 아닌 응답에서 검증 불가 (응답 형식)로 끝나는지 먼저 잠근다
+  ([#3386](https://github.com/joshua-jingu-lee/ante/pull/3386),
+  [`d517568`](https://github.com/joshua-jingu-lee/ante/commit/d517568ee2e592e0eb9c31e79177b515244a6a40))
+
+- **feed**: #2925 feed run이 잘못된 수집 차단 시간대를 시작 전에 거부하는지 잠근다
+  ([#3396](https://github.com/joshua-jingu-lee/ante/pull/3396),
+  [`34223df`](https://github.com/joshua-jingu-lee/ante/commit/34223df3b17217a66de204b8a7579526f8836adf))
+
+- **feed**: #2939 DART의 list: null 응답이 명시적 검사로 끝나는지 재현한다
+  ([#2955](https://github.com/joshua-jingu-lee/ante/pull/2955),
+  [`1913595`](https://github.com/joshua-jingu-lee/ante/commit/19135950da5c99817f3e06df770b61dd61ef48e6))
+
+- **feed**: #3066 UTF-8이 아닌 feed .env에서 일곱 명령이 같은 오류 코드로 끝나는지 잠근다
+  ([#3069](https://github.com/joshua-jingu-lee/ante/pull/3069),
+  [`8aa8176`](https://github.com/joshua-jingu-lee/ante/commit/8aa8176c342225c5ecdadf8e626ba33f3b6a9f20))
+
+- **feed**: #3076 feed config set의 실패가 .env를 보존하고 키 바이트가 0600 파일에만 쓰이는지 잠근다
+  ([#3078](https://github.com/joshua-jingu-lee/ante/pull/3078),
+  [`5802a2c`](https://github.com/joshua-jingu-lee/ante/commit/5802a2cf3d0c5ddbad19bc8b4082f2edc4984370))
+
+- **feed**: #3083 feed config set의 인코딩 실패가 고정 문구로 끝나는지 text·JSON 둘 다 잠근다
+  ([#3085](https://github.com/joshua-jingu-lee/ante/pull/3085),
+  [`4f03cff`](https://github.com/joshua-jingu-lee/ante/commit/4f03cff69ef55a50bcef695b560631bda1b2017e))
+
+- **feed**: #3129 소스의 로그·반환 사유·예외·CLI 출력에 가짜 API 키가 없음을 서버 동작 × 진입점 × 키의 곱으로 잠근다
+  ([#3132](https://github.com/joshua-jingu-lee/ante/pull/3132),
+  [`4f2b455`](https://github.com/joshua-jingu-lee/ante/commit/4f2b455bf647d3a88fe3ec3ee620ac133e74f857))
+
+- **feed**: #3129 연결 시간 초과 칸이 서버가 붙잡는 요청을 받았다는 신호를 기다린 뒤 진입하고, 원래 예외의 종류를 단언한다
+  ([#3132](https://github.com/joshua-jingu-lee/ante/pull/3132),
+  [`4f2b455`](https://github.com/joshua-jingu-lee/ante/commit/4f2b455bf647d3a88fe3ec3ee620ac133e74f857))
+
+- **feed**: #3141 짧은 키에서 고유번호·한도 분류도 원래 값으로 하는지 확인한다
+  ([#3145](https://github.com/joshua-jingu-lee/ante/pull/3145),
+  [`43b7f99`](https://github.com/joshua-jingu-lee/ante/commit/43b7f997024f0fa1915ec7f49f9540f8aa8e3fde))
+
+- **feed**: #3174 수집 lock 값·읽기 오류의 재현 테스트를 더한다
+  ([#3175](https://github.com/joshua-jingu-lee/ante/pull/3175),
+  [`8933fa7`](https://github.com/joshua-jingu-lee/ante/commit/8933fa73c6a9ae7d49b1851342ca9a5da444cf70))
+
+- **feed**: #3181 수집 잠금을 OS 파일 잠금으로 잠그는 테스트를 먼저 쓴다
+  ([#3189](https://github.com/joshua-jingu-lee/ante/pull/3189),
+  [`d1fbba4`](https://github.com/joshua-jingu-lee/ante/commit/d1fbba4cb344ba005625cc3e2cdfab9e5db43139))
+
+- **feed**: #3181 실행이 정상·예외·취소로 끝난 뒤 lock 파일이 남는 것과 거부된 획득이 연 fd를 닫는 것을 단언한다
+  ([#3189](https://github.com/joshua-jingu-lee/ante/pull/3189),
+  [`d1fbba4`](https://github.com/joshua-jingu-lee/ante/commit/d1fbba4cb344ba005625cc3e2cdfab9e5db43139))
+
+- **feed**: #3190 잠금 경로가 링크이면 거부하고 링크 너머에 쓰거나 만들지 않음을 보는 재현 테스트(수집·서버)
+  ([#3202](https://github.com/joshua-jingu-lee/ante/pull/3202),
+  [`45dfd03`](https://github.com/joshua-jingu-lee/ante/commit/45dfd037c1e2dcd3ceb59d126c302fa90b2f45ac))
+
+- **feed**: #3193 거부 테스트가 조율기 생성·스케줄 루프·우선순위 변경을 모의하고 불리지 않았음을 먼저 단언한다
+  ([#3201](https://github.com/joshua-jingu-lee/ante/pull/3201),
+  [`4b297aa`](https://github.com/joshua-jingu-lee/ante/commit/4b297aad7da624b888ac336351d5ad24ada3c80e))
+
+- **feed**: #3381 DART backfill이 공시 기한과 여유가 지난 뒤에만 진행 기록을 올리는지 잠근다
+  ([#3411](https://github.com/joshua-jingu-lee/ante/pull/3411),
+  [`286f09f`](https://github.com/joshua-jingu-lee/ante/commit/286f09fca5aad45077a78d046ab9b6ee95347ba3))
+
+- **feed**: #3710 V3 주소와 오류 상태의 본문 해석을 실제 디코딩 경로로 잠근다 (빨강)
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: #3710 두 형식이 함께 든 본문의 차례와 오류 상태의 본문 읽기 실패를 잠근다 (빨강)
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **feed**: #3710 응답 판정의 표를 상태 열 개와 본문 변형의 행렬과 속성 테스트로 잠근다
+  ([#3743](https://github.com/joshua-jingu-lee/ante/pull/3743),
+  [`1be8b17`](https://github.com/joshua-jingu-lee/ante/commit/1be8b1729a72dd94f7376e97f9e05594de62d522))
+
+- **gateway**: #2547 gateway에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **gateway**: #2598 제출 앞의 취소 테스트가 한도 대기의 진입을 사건으로 기다린다 — 양보 횟수에 기대지 않는다
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **gateway**: #2598 증권사 제출 도중에 끊긴 주문의 실패 이벤트·알림·예약을 잠근다 — 수정 전에는 넷이 실패한다
+  ([#3410](https://github.com/joshua-jingu-lee/ante/pull/3410),
+  [`aae63ed`](https://github.com/joshua-jingu-lee/ante/commit/aae63ed76c108a5bbbdf3c39928c7b711a7d4f9f))
+
+- **gateway**: #2713 현재가 조회가 exchange 인자를 받지 않는지 확인하는 테스트를 더한다
+  ([#2853](https://github.com/joshua-jingu-lee/ante/pull/2853),
+  [`4b05015`](https://github.com/joshua-jingu-lee/ante/commit/4b0501563fca1e00c3ffb7ad2b5edc795dbb923e))
+
+- **gateway**: #2785 스톱 주문의 한 처리가 시각을 한 번 읽는지 재현한다
+  ([#2863](https://github.com/joshua-jingu-lee/ante/pull/2863),
+  [`0121a2d`](https://github.com/joshua-jingu-lee/ante/commit/0121a2debb3a3a1577eff5924e05c7a836ecd300))
+
+- **gateway**: #2874 한 스톱 주문에 종결이 둘 나가는 다섯 경합을 재현한다
+  ([#2890](https://github.com/joshua-jingu-lee/ante/pull/2890),
+  [`ead712c`](https://github.com/joshua-jingu-lee/ante/commit/ead712c6903ea1d4155776d0c451607190537ca0))
+
+- **gateway**: #3107 실제 봇이 있어도 스트림 구독 대상은 활성 스탑 주문의 종목뿐임을 지우기 전에 잠근다
+  ([#3154](https://github.com/joshua-jingu-lee/ante/pull/3154),
+  [`fe474c9`](https://github.com/joshua-jingu-lee/ante/commit/fe474c9099a8db61e80eba27ec3a22d7afa19f34))
+
+- **gateway**: #3160 유효하지 않은 스트림 시세가 스탑 주문·캐시·거래일 표시에 닿지 않는다는 재현 테스트
+  ([#3163](https://github.com/joshua-jingu-lee/ante/pull/3163),
+  [`1dfa712`](https://github.com/joshua-jingu-lee/ante/commit/1dfa7126c98b322c99895f9e8c204e45cd4e7dac))
+
+- **gateway**: #3161 스탑 주문의 등록·발동·만료 직후 구독 동기화를 잠그는 재현 테스트
+  ([#3169](https://github.com/joshua-jingu-lee/ante/pull/3169),
+  [`33bc07e`](https://github.com/joshua-jingu-lee/ante/commit/33bc07ead3ba0c8847ef8faf374973fb55729a58))
+
+- **gateway**: #3289 실시간 시세 연동·KIS 스트림의 로그가 계좌를 싣는지 잠그는 테스트
+  ([#3291](https://github.com/joshua-jingu-lee/ante/pull/3291),
+  [`a0d2e90`](https://github.com/joshua-jingu-lee/ante/commit/a0d2e904f27273565241e5c53e9055b9a527a42b))
+
+- **gateway**: #3292 스트림 끊김·연결 로그가 폴백의 실제 상태를 따르는지 잠그는 재현 테스트
+  ([#3296](https://github.com/joshua-jingu-lee/ante/pull/3296),
+  [`4df0833`](https://github.com/joshua-jingu-lee/ante/commit/4df08332c45faf87da57712b09d02eddc67e2a92))
+
+- **gateway**: #3337 기동 때 서지 못한 실시간 시세 연동의 재시도·되돌리기·알림을 잠근다 (수정 전 실패)
+  ([#3343](https://github.com/joshua-jingu-lee/ante/pull/3343),
+  [`37d4f98`](https://github.com/joshua-jingu-lee/ante/commit/37d4f98ef4c0d108e110672592ec01f5d02e93a9))
+
+- **gateway**: #3400 끊긴 동안의 폴링의 조립·알림·한도 공유·차단기·확인된 거래일·발동의 보호를 잠그는 테스트를 먼저 더한다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **gateway**: #3406 증권사 응답 뒤에 끊긴 제출이 추적 기록을 남기는지 고정한다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **gateway**: #3503 접수 여부 미상 알림의 셋째 줄을 새 문구로 잠근다 — 전문 비교와 결과를 읽지 못한 응답의 사슬
+  ([#3505](https://github.com/joshua-jingu-lee/ante/pull/3505),
+  [`4969f2b`](https://github.com/joshua-jingu-lee/ante/commit/4969f2b1df9f10ca238726d403f363a4289ae6c1))
+
+- **gateway**: #3507 (나) 시간 초과 테스트의 절 머리와 이름을 사실 서술로 고친다 — 문구가 바뀐 뒤에도 그대로라고 적지 않는다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **instrument**: #3332 가져오기의 둘째 행부터의 행 모양 거부와 일괄 쓰기의 원자성을 잠그는 재현 테스트
+  ([#3335](https://github.com/joshua-jingu-lee/ante/pull/3335),
+  [`18096a3`](https://github.com/joshua-jingu-lee/ante/commit/18096a3b924dbfe4f3d85f41556c2d30f991a84e))
+
+- **instrument**: #3332 캐시 TTL 테스트의 가짜 DB가 트랜잭션 도우미를 흉내 내도록 준비 한 줄을 더한다
+  ([#3335](https://github.com/joshua-jingu-lee/ante/pull/3335),
+  [`18096a3`](https://github.com/joshua-jingu-lee/ante/commit/18096a3b924dbfe4f3d85f41556c2d30f991a84e))
+
+- **instrument**: #3352 instrument sync가 실패하면 상폐 표시도 남지 않음을 단언한다
+  ([#3356](https://github.com/joshua-jingu-lee/ante/pull/3356),
+  [`0f8b23f`](https://github.com/joshua-jingu-lee/ante/commit/0f8b23f0e9ea8e01fb7da66150fef5a6f39f969e))
+
+- **instrument**: #3357 instrument sync가 설정 없이 공개 종목 마스터만 받는 것을 잠그는 테스트와 어댑터의 공개 받기
+  ([#3359](https://github.com/joshua-jingu-lee/ante/pull/3359),
+  [`23aa460`](https://github.com/joshua-jingu-lee/ante/commit/23aa460465c41c8c1da6b71167dd139e1371a0dc))
+
+- **instrument**: #3358 한 시장만 받지 못한 instrument sync의 재현 테스트
+  ([#3360](https://github.com/joshua-jingu-lee/ante/pull/3360),
+  [`71cb62d`](https://github.com/joshua-jingu-lee/ante/commit/71cb62d25456ac22250bb7549f799e0f132f77c3))
+
+- **instrument**: #3364 instrument sync 도움말이 공개 종목 마스터 파일을 말하는지 확인하는 테스트
+  ([#3366](https://github.com/joshua-jingu-lee/ante/pull/3366),
+  [`10f4939`](https://github.com/joshua-jingu-lee/ante/commit/10f4939af174410c1cf6401a430d97cdac9a5b45))
+
+- **integration**: #2495 통합 테스트 단계에 시간 제한을 두고, 틀린 키 테스트의 기한 없는 await를 3초로 감싼다
+  ([#3664](https://github.com/joshua-jingu-lee/ante/pull/3664),
+  [`6d4e14d`](https://github.com/joshua-jingu-lee/ante/commit/6d4e14d584af198f5e55c9109e4d51d7f2eea89f))
+
+- **ipc**: #2540 ipc·feed 제약 테스트를 주석 원문의 요소까지 잠근다
+  ([#2587](https://github.com/joshua-jingu-lee/ante/pull/2587),
+  [`da13492`](https://github.com/joshua-jingu-lee/ante/commit/da13492370761247037fe20a2727b454558c9d26))
+
+- **ipc**: #2540 ipc·feed에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2587](https://github.com/joshua-jingu-lee/ante/pull/2587),
+  [`da13492`](https://github.com/joshua-jingu-lee/ante/commit/da13492370761247037fe20a2727b454558c9d26))
+
+- **ipc**: #2547 IPC 독스트링이 말하는 제약을 동작으로 잠근다
+  ([#2619](https://github.com/joshua-jingu-lee/ante/pull/2619),
+  [`da40742`](https://github.com/joshua-jingu-lee/ante/commit/da4074293b5d0afe4bfe2c4743714ff4f13a7150))
+
+- **ipc**: #2547 IPC와 조립 경로의 독스트링 제약을 테스트로 잠근다
+  ([#2619](https://github.com/joshua-jingu-lee/ante/pull/2619),
+  [`da40742`](https://github.com/joshua-jingu-lee/ante/commit/da4074293b5d0afe4bfe2c4743714ff4f13a7150))
+
+- **ipc**: #2547 비밀값·signal key 비노출을 끝나는 경로 전부로 잠근다
+  ([#2619](https://github.com/joshua-jingu-lee/ante/pull/2619),
+  [`da40742`](https://github.com/joshua-jingu-lee/ante/commit/da4074293b5d0afe4bfe2c4743714ff4f13a7150))
+
+- **ipc**: #2632 감지만 한 계좌의 --fix가 fix_applied=true와 「0건 수행」을 내는 것을 재현한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2665 system.halt·system.clear_halt의 지금 동작을 특성 테스트로 잠근다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2665 요청 모델이 있는 모든 명령의 정의역 밖 인자 거부를 모델에서 생성한다
+  ([#2675](https://github.com/joshua-jingu-lee/ante/pull/2675),
+  [`df6eeae`](https://github.com/joshua-jingu-lee/ante/commit/df6eeaed474acfe5f58b91b4d22145e8b9ec65b4))
+
+- **ipc**: #2671 검증 거부 로그 수준·모델과 account_id_policy 등록·키 이름 이스케이프를 잠근다
+  ([#2681](https://github.com/joshua-jingu-lee/ante/pull/2681),
+  [`cab4953`](https://github.com/joshua-jingu-lee/ante/commit/cab49538d842a89f3325c0f2d4623453e02b841c))
+
+- **ipc**: #2683 account.suspend·account.activate 특성 테스트와 요청 집합
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **ipc**: #2683 approval 명령 6개의 특성 테스트와 전후 표 요청 집합을 더한다
+  ([#2716](https://github.com/joshua-jingu-lee/ante/pull/2716),
+  [`20c4925`](https://github.com/joshua-jingu-lee/ante/commit/20c4925f6a75507afbc04e4dcb0664e73491e47b))
+
+- **ipc**: #2683 bot·signal 명령의 특성 테스트와 요청 집합
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **ipc**: #2683 broker 명령의 특성 테스트와 요청 집합
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **ipc**: #2683 IPC 명령 생성기의 표기·결정성·--check 테스트를 먼저 둔다
+  ([#2743](https://github.com/joshua-jingu-lee/ante/pull/2743),
+  [`1d038a8`](https://github.com/joshua-jingu-lee/ante/commit/1d038a843ac979fa1325e0104af443ffe3416890))
+
+- **ipc**: #2683 IsoDate의 검증 오류 문구가 입력값 없는 고정 문구임을 잠근다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **ipc**: #2683 member 명령 9개의 특성 테스트와 요청 집합
+  ([#2704](https://github.com/joshua-jingu-lee/ante/pull/2704),
+  [`65d1d36`](https://github.com/joshua-jingu-lee/ante/commit/65d1d3645fd11c8f4f1d1f1ee897b07f199ac6d1))
+
+- **ipc**: #2683 request_model 없이 등록하면 TypeError임을 잠근다 (failing check)
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **ipc**: #2683 signal.connect를 따로 등록하는 테스트가 요청 모델을 함께 등록한다
+  ([#2723](https://github.com/joshua-jingu-lee/ante/pull/2723),
+  [`3f360c6`](https://github.com/joshua-jingu-lee/ante/commit/3f360c6406c6aa9a80c5470581de936e7e609197))
+
+- **ipc**: #2683 strategy.set_status 특성 테스트, CLI 계약 대조 테스트, 전후 표 도구와 요청 집합을 들인다
+  ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **ipc**: #2683 treasury·rule·config 명令의 특성 테스트
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **ipc**: #2683 treasury·rule·config의 요청 집합과 전후 표 도구가 응답의 시각 값을 고정한다
+  ([#2732](https://github.com/joshua-jingu-lee/ante/pull/2732),
+  [`1ab4855`](https://github.com/joshua-jingu-lee/ante/commit/1ab48558a70e3d400f169020e3892ea437d6774b))
+
+- **ipc**: #2683 계좌 ID 위반의 오류 문구가 입력값을 싣지 않음을 모델에서 잠근다
+  ([#2696](https://github.com/joshua-jingu-lee/ante/pull/2696),
+  [`7523c19`](https://github.com/joshua-jingu-lee/ante/commit/7523c19db7109e8a96100fe960aec8ad4f27e920))
+
+- **ipc**: #2683 모델 없이 등록하던 테스트 픽스처에 요청 모델을 준다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **ipc**: #2683 전후 표 도구의 판정을 보강한다 ([#2691](https://github.com/joshua-jingu-lee/ante/pull/2691),
+  [`f9bfb44`](https://github.com/joshua-jingu-lee/ante/commit/f9bfb442212c5b77a96e191c054945b38b7aab38))
+
+- **ipc**: #2703 scopes를 생략한 member.update_scopes는 거부되고 CLI의 빈 --scopes는 빈 목록을 명시한다
+  ([#2862](https://github.com/joshua-jingu-lee/ante/pull/2862),
+  [`a6ee8ef`](https://github.com/joshua-jingu-lee/ante/commit/a6ee8ef7f81c2245649a690561512a4b7690a556))
+
+- **ipc**: #2722 bot.update의 0 이하 budget 거부와 null budget 전달을 잠그는 테스트를 더한다
+  ([#2849](https://github.com/joshua-jingu-lee/ante/pull/2849),
+  [`9c9ada5`](https://github.com/joshua-jingu-lee/ante/commit/9c9ada569d0c24b685a4a297934f9e0dbed11004))
+
+- **ipc**: #2724 연결 타임아웃·권한 거부가 서버 미기동으로 분류되는 것을 재현한다
+  ([#2852](https://github.com/joshua-jingu-lee/ante/pull/2852),
+  [`d7abb68`](https://github.com/joshua-jingu-lee/ante/commit/d7abb68acc1a48608fa6deb816ca5c318b7e218c))
+
+- **ipc**: #2736 뒤집힌 날짜 범위가 브로커까지 가는 것을 재현한다
+  ([#2984](https://github.com/joshua-jingu-lee/ante/pull/2984),
+  [`ab5a91b`](https://github.com/joshua-jingu-lee/ante/commit/ab5a91b4479f412d3ce81d8a6d39c721befa946d))
+
+- **ipc**: #2736 뒤집힌 날짜 범위가 브로커까지 가는 것을 재현한다
+  ([#2929](https://github.com/joshua-jingu-lee/ante/pull/2929),
+  [`047a8de`](https://github.com/joshua-jingu-lee/ante/commit/047a8de7553a3ae25d0526d1b50ca534d0bcb550))
+
+- **ipc**: #2818 실전 계좌 대조군이 #2632의 fix_applied(봇 1개 경로는 fix와 같다)를 기대하게 한다
+  ([#2986](https://github.com/joshua-jingu-lee/ante/pull/2986),
+  [`afb44d8`](https://github.com/joshua-jingu-lee/ante/commit/afb44d8c61da25a501071a759477298e9f4ced12))
+
+- **ipc**: #2821 clear-halt의 사유가 감사 상세에 남는 것을 기대로 고친다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **ipc**: #2821 clear-halt의 사유가 감사 상세에 남는 것을 기대로 고친다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **ipc**: #2898 빠진 서비스가 둘이면 이름순 첫 서비스를 보고하는지 확인한다
+  ([#2905](https://github.com/joshua-jingu-lee/ante/pull/2905),
+  [`7fb8d42`](https://github.com/joshua-jingu-lee/ante/commit/7fb8d42f496a9340046f0146ed6e4ccc6d9d2624))
+
+- **ipc**: #2962 프레임 상한을 넘는 검증 오류 메시지의 재현 테스트를 더한다
+  ([#2969](https://github.com/joshua-jingu-lee/ante/pull/2969),
+  [`5e922b0`](https://github.com/joshua-jingu-lee/ante/commit/5e922b0ae591d4711d14bbfbd278fb37ab5fc761))
+
+- **ipc**: #2997 config set이 계좌 규칙 key를 받아들이는 재현 테스트
+  ([#3003](https://github.com/joshua-jingu-lee/ante/pull/3003),
+  [`78a6765`](https://github.com/joshua-jingu-lee/ante/commit/78a67657a04ad89e77e9b578da8dd743580124a2))
+
+- **ipc**: #3041 rule.update 응답 키 집합 고정에 dropped_items를 더한다
+  ([#3042](https://github.com/joshua-jingu-lee/ante/pull/3042),
+  [`b3328e6`](https://github.com/joshua-jingu-lee/ante/commit/b3328e64235d2099372713dc13b52966fac71f74))
+
+- **ipc**: #3171 소켓 교체 테스트가 원래 파일을 하드링크로 붙잡아 inode 번호 재사용에 흔들리지 않게 하고, 바인드 직전 거부 테스트는 실행 루프에 닿으면 곧바로
+  실패한다 ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **ipc**: #3416 strategy.set_status의 허용되지 않은 전이가 IPC에서도 STRATEGY_INVALID_STATUS_TRANSITION으로 끝나는지
+  잠근다 ([#3439](https://github.com/joshua-jingu-lee/ante/pull/3439),
+  [`493b951`](https://github.com/joshua-jingu-lee/ante/commit/493b9514a481ad7f90534528d735a65bc789a675))
+
+- **ipc**: #3440 bot.create의 없는 전략이 STRATEGY_NOT_FOUND로 나가는지 재현 테스트를 둔다
+  ([#3446](https://github.com/joshua-jingu-lee/ante/pull/3446),
+  [`9f012f7`](https://github.com/joshua-jingu-lee/ante/commit/9f012f7e57836756874065d389f2546f924e8dee))
+
+- **ipc**: #3450 bot.create가 전략보다 봇 ID를 먼저 검사하는지 재는 재현 테스트
+  ([#3473](https://github.com/joshua-jingu-lee/ante/pull/3473),
+  [`6495b43`](https://github.com/joshua-jingu-lee/ante/commit/6495b43924858ee3683d966644e6e4325c891fb6))
+
+- **ipc**: #3493 bot.create 의 범위 밖 실행 간격이 스키마 단계의 VALIDATION_ERROR 로 거부됨을 고정한다
+  ([#3501](https://github.com/joshua-jingu-lee/ante/pull/3501),
+  [`8f3e417`](https://github.com/joshua-jingu-lee/ante/commit/8f3e417bd553daf9dfd343e1198bc991de1e2260))
+
+- **ipc**: #3502 bot.update 의 범위 밖 다섯 필드가 스키마 단계의 VALIDATION_ERROR 로 거부됨을 고정한다
+  ([#3511](https://github.com/joshua-jingu-lee/ante/pull/3511),
+  [`c4e4d1a`](https://github.com/joshua-jingu-lee/ante/commit/c4e4d1a6c94e051061141081c3cc707d80be1119))
+
+- **ipc**: #3507 (라) bot.create audit 테스트의 독스트링을 가짜의 다른 ID라고 바로 적고 하네스의 load를 __init__에서 선언한다
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **ipc**: #3520 bot.update 감사 상세가 null이 아닌 필드만 적는지 확인하는 테스트를 더한다
+  ([#3523](https://github.com/joshua-jingu-lee/ante/pull/3523),
+  [`33d83d8`](https://github.com/joshua-jingu-lee/ante/commit/33d83d88d7b258b9790eb6370db7aa3544e6f161))
+
+- **ipc**: #3520 null 필드의 bot.update 감사 상세를 잠근 기존 테스트 일곱의 기대를 결정에 맞춘다
+  ([#3523](https://github.com/joshua-jingu-lee/ante/pull/3523),
+  [`33d83d8`](https://github.com/joshua-jingu-lee/ante/commit/33d83d88d7b258b9790eb6370db7aa3544e6f161))
+
+- **ipc,member**: #3623 스펙의 표를 지우기 전에 코드와 묶는 테스트 다섯을 더한다
+  ([#3628](https://github.com/joshua-jingu-lee/ante/pull/3628),
+  [`bd5d04c`](https://github.com/joshua-jingu-lee/ante/commit/bd5d04cae81ecc90efb92a5ee15e98031c43d2e8))
+
+- **lint**: #2719 mypy의 정확한 고정을 단언하고 검토 범위 픽스처를 새 기준선 형식으로 바꾼다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **lint**: #3641 넓은 except 검사기의 테스트를 먼저 둔다
+  ([#3643](https://github.com/joshua-jingu-lee/ante/pull/3643),
+  [`82b790e`](https://github.com/joshua-jingu-lee/ante/commit/82b790e6a1753b38ff564e95dccdc292d5de77dd))
+
+- **logging**: #2888 비밀 파일에만 적은 JSONL 게이트는 핸들러를 붙이지 않는다
+  ([#2990](https://github.com/joshua-jingu-lee/ante/pull/2990),
+  [`a580f1f`](https://github.com/joshua-jingu-lee/ante/commit/a580f1fe4e104aed4ca63544396af674b98db526))
+
+- **main**: #2547 조립 경로 독스트링이 말하는 제약을 동작으로 잠근다
+  ([#2619](https://github.com/joshua-jingu-lee/ante/pull/2619),
+  [`da40742`](https://github.com/joshua-jingu-lee/ante/commit/da4074293b5d0afe4bfe2c4743714ff4f13a7150))
+
+- **main**: #2706 추적기가 체결 반영기와 같은 outbox를 쥐는지 조립 테스트로 잠그고 발행 정체의 범위를 스펙에 적는다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **main**: #3146 기동 실패 테스트가 sys.modules의 로그 설정 함수를 바꾸고 루트 로그 상태의 누수를 잡는다
+  ([#3153](https://github.com/joshua-jingu-lee/ante/pull/3153),
+  [`b0c1645`](https://github.com/joshua-jingu-lee/ante/commit/b0c1645d9cc24fe7f308f3a305c77651e70678bd))
+
+- **main**: #3146 기동이 예외로 끝날 때 쌓인 알림의 전송을 실제 기동 함수로 재현한다
+  ([#3153](https://github.com/joshua-jingu-lee/ante/pull/3153),
+  [`b0c1645`](https://github.com/joshua-jingu-lee/ante/commit/b0c1645d9cc24fe7f308f3a305c77651e70678bd))
+
+- **main**: #3171 다른 기술이 실행 잠금을 쥐면 서버 기동이 아무 파일도 건드리지 않고 종료 코드 1로 끝나는지 본다
+  ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **main**: #3171 바인드 직전 확인의 거부가 기동 실패 정리로 끝나 자기 PID 파일만 지우고 잠금을 푸는지 본다
+  ([#3180](https://github.com/joshua-jingu-lee/ante/pull/3180),
+  [`e46efcf`](https://github.com/joshua-jingu-lee/ante/commit/e46efcf6af86cf4e7baae8cbe5f05932dac20a1d))
+
+- **main**: #3400 is_paper를 내지 않는 어댑터의 연동은 게이트웨이를 받지 않는다는 테스트를 더한다
+  ([#3573](https://github.com/joshua-jingu-lee/ante/pull/3573),
+  [`cbca443`](https://github.com/joshua-jingu-lee/ante/commit/cbca443ccd668c6698bc5cd8fe52a65a7f11c898))
+
+- **main**: #3406 조립된 게이트웨이가 조립의 주문 추적기를 쥐는지 고정한다
+  ([#3413](https://github.com/joshua-jingu-lee/ante/pull/3413),
+  [`2fde045`](https://github.com/joshua-jingu-lee/ante/commit/2fde045a8293552ed466a7a2f295e4b2ac244cb2))
+
+- **main**: #3690 기동이 Treasury마다 봇의 확인을 잇는지 잠그고, 관리자에 없는 봇에 예산을 주던 준비를 입구의 확인 밖으로 옮긴다
+  ([#3697](https://github.com/joshua-jingu-lee/ante/pull/3697),
+  [`18e23ea`](https://github.com/joshua-jingu-lee/ante/commit/18e23ea5067e83e7e1a5ea414a9dc6b2aee9d44a))
+
+- **member**: #2668 이미 폐기된 멤버의 재폐기가 상태 충돌로 끝나야 함을 잠근다
+  ([#2869](https://github.com/joshua-jingu-lee/ante/pull/2869),
+  [`b240693`](https://github.com/joshua-jingu-lee/ante/commit/b240693302c3997b90bbccf1e85175ca559dba96))
+
+- **member**: #2877 비활성 멤버의 권한 변경·토큰 회전이 상태 충돌로 끝나는지 잠근다
+  ([#2913](https://github.com/joshua-jingu-lee/ante/pull/2913),
+  [`cd2588c`](https://github.com/joshua-jingu-lee/ante/commit/cd2588c3aa921d9911a1e4f9361f7def4e99354c))
+
+- **member**: #3478 멤버의 상태 조작이 둘 겹쳐도 차례로 부른 결과와 같다는 불변식 테스트를 더한다
+  ([#3483](https://github.com/joshua-jingu-lee/ante/pull/3483),
+  [`5285487`](https://github.com/joshua-jingu-lee/ante/commit/5285487fadda6b659a422a6fa20a09b0af2cbbd6))
+
+- **member**: #3495 겹친 멤버 생성이 유일성의 판정을 함께 통과하지 않는지 잠근다
+  ([#3504](https://github.com/joshua-jingu-lee/ante/pull/3504),
+  [`98adfad`](https://github.com/joshua-jingu-lee/ante/commit/98adfad7a28a45fa9b266b4f850ea8d16ae825a4))
+
+- **member**: #3508 등록 서비스가 master 역할을 거부하고 행·토큰·이벤트를 남기지 않음을 잠근다
+  ([#3512](https://github.com/joshua-jingu-lee/ante/pull/3512),
+  [`d86ea8d`](https://github.com/joshua-jingu-lee/ante/commit/d86ea8dfc720ab8d685f0abd91e80cf00873eee4))
+
+- **member**: #3623 scope의 drift 테스트를 가이드의 scope 표와 어휘의 대조로 돌린다
+  ([#3644](https://github.com/joshua-jingu-lee/ante/pull/3644),
+  [`22e5e20`](https://github.com/joshua-jingu-lee/ante/commit/22e5e20e24eba10127ed60236057f1c767702e4a))
+
+- **notification**: #2625 채팅 id가 비밀 파일에만 있을 때 명령 수신기가 켜지는지 잠근다
+  ([#2889](https://github.com/joshua-jingu-lee/ante/pull/2889),
+  [`8ec51ce`](https://github.com/joshua-jingu-lee/ante/commit/8ec51ceecfff311868d59dff719c493fa7900326))
+
+- **notification**: #2791 무음 시간대의 KST 판정과 검토 시각의 UTC 저장을 재현한다
+  ([#3388](https://github.com/joshua-jingu-lee/ante/pull/3388),
+  [`8114ead`](https://github.com/joshua-jingu-lee/ante/commit/8114eadee05c89a32713186f208fe8305b2ba940))
+
+- **notification**: #2935 벽시계 조정에도 위험 명령 확인의 만료가 맞는지 재현한다
+  ([#2947](https://github.com/joshua-jingu-lee/ante/pull/2947),
+  [`1d22b7e`](https://github.com/joshua-jingu-lee/ante/commit/1d22b7e3c6b8b4dad5bc48eca139955d940626c2))
+
+- **notification**: #3012 텔레그램 폴링 묶음에서 한 업데이트의 예외가 뒤 업데이트를 버리는 것을 재현한다
+  ([#3013](https://github.com/joshua-jingu-lee/ante/pull/3013),
+  [`3314ab8`](https://github.com/joshua-jingu-lee/ante/commit/3314ab8a8c078b6e8652985f661e324b3ea10268))
+
+- **notification**: #3109 기동 중 알림이 텔레그램에 닿고 종료가 쌓인 알림을 기다리는지 재현한다
+  ([#3115](https://github.com/joshua-jingu-lee/ante/pull/3115),
+  [`814d238`](https://github.com/joshua-jingu-lee/ante/commit/814d238b56cc9b5126fc0ec04b99e8104c509cb5))
+
+- **notification**: #3110 전송 실패(비 200) 로그의 알림 제목과 비밀값 부재를 잠근다
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3110 텔레그램 요청의 전체 시간 제한 재현 테스트
+  ([#3121](https://github.com/joshua-jingu-lee/ante/pull/3121),
+  [`dfb8987`](https://github.com/joshua-jingu-lee/ante/commit/dfb8987e6b220fb0e0c22a1b98f51f493fa10267))
+
+- **notification**: #3111 브로커를 기다리는 결재 승인·/stop 확인 동안 /halt·/confirm이 처리되는지 재현한다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3111 작업자의 결과 회신이 실패해도 다음 작업이 처리되고 줄이 빈다
+  ([#3124](https://github.com/joshua-jingu-lee/ante/pull/3124),
+  [`7706004`](https://github.com/joshua-jingu-lee/ante/commit/77060041feb7343be8f6c8250385a75c77510eb6))
+
+- **notification**: #3112 발행이 막힌 전송을 기다리지 않는지와 CRITICAL 줄·정지 경합을 잠근다
+  ([#3159](https://github.com/joshua-jingu-lee/ante/pull/3159),
+  [`ba78d94`](https://github.com/joshua-jingu-lee/ante/commit/ba78d949165970183a084634425083586d989fa0))
+
+- **notification**: #3125 실패한 전송 뒤 창 안의 재발행이 다시 시도되는지 재현한다
+  ([#3165](https://github.com/joshua-jingu-lee/ante/pull/3165),
+  [`c4cfab7`](https://github.com/joshua-jingu-lee/ante/commit/c4cfab7b710050cfe42d3bf99c755cf442a196f6))
+
+- **notification**: #3127 무음 시간 테스트가 시계 대역으로 로컬 12:00에 고정되고, 창 밖 발송과 자정을 넘는 창을 판정 표로 확인한다
+  ([#3128](https://github.com/joshua-jingu-lee/ante/pull/3128),
+  [`528d7c9`](https://github.com/joshua-jingu-lee/ante/commit/528d7c992845400b6ea4a84bc836ad778702197d))
+
+- **notification**: #3168 텔레그램 429 대기·서식 오류 재전송·작업자 대기의 재현 테스트
+  ([#3179](https://github.com/joshua-jingu-lee/ante/pull/3179),
+  [`e36b0eb`](https://github.com/joshua-jingu-lee/ante/commit/e36b0eb5361c050d52a66faee651dcd142bbcd6f))
+
+- **notification**: #3235 봇 ID 없는 텔레그램 정지 명령이 확인 대기 없이 사용법을 답하고 앞의 전체 정지·해제 대기를 지우지 않음을 잠근다
+  ([#3238](https://github.com/joshua-jingu-lee/ante/pull/3238),
+  [`08dfdf8`](https://github.com/joshua-jingu-lee/ante/commit/08dfdf870f9b16657b28abbe8143f942d43cb061))
+
+- **notification**: #3244 없는·멈춘 봇의 /stop이 앞선 확인 대기를 덮어쓰지 않고 그 자리에서 회신하는 재현 테스트
+  ([#3256](https://github.com/joshua-jingu-lee/ante/pull/3256),
+  [`dc46d2d`](https://github.com/joshua-jingu-lee/ante/commit/dc46d2d4748f483fd5d274fa75c183e9a2ec08a8))
+
+- **notification**: #3247 결재 버튼 테스트의 어댑터 가짜도 닫힌 로컬 주소를 쓴다 — 회신이 대체되지 않아도 실제 텔레그램 주소로 나가지 않는다
+  ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **notification**: #3247 기동 때 쌓인 텔레그램 업데이트를 실행하지 않고 버리는지 재는 재현 테스트 — 지금 코드에서 16건 실패
+  ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **notification**: #3247 텔레그램 수신기 테스트가 닫힌 로컬 주소를 쓰고 기동 때 첫 getUpdates에 빈 결과를 준다 — 비움 호출이 더해져도 실제
+  주소로 나가지 않는다 ([#3262](https://github.com/joshua-jingu-lee/ante/pull/3262),
+  [`b5692ff`](https://github.com/joshua-jingu-lee/ante/commit/b5692ff39541a82360d283cef567a4a454537e26))
+
+- **notification**: #3624 텔레그램 명령의 목록의 구조 테스트와 위험 명령의 동작 테스트를 더한다
+  ([#3630](https://github.com/joshua-jingu-lee/ante/pull/3630),
+  [`e8ae3f6`](https://github.com/joshua-jingu-lee/ante/commit/e8ae3f6f5c108802c4fe0d18b6f27b2c6df3d00c))
+
+- **report**: #2817 두 계좌의 거래가 섞인 DB로 세 명령의 --account를 재현한다
+  ([#3399](https://github.com/joshua-jingu-lee/ante/pull/3399),
+  [`6d01ad7`](https://github.com/joshua-jingu-lee/ante/commit/6d01ad71cccdae190c29bfe9d6477885080a8ec2))
+
+- **report**: #2900 보관이 검토 기록을 남기고 채택·폐기 결재가 리포트를 대조하는지 확인하는 테스트를 더한다
+  ([#3393](https://github.com/joshua-jingu-lee/ante/pull/3393),
+  [`7f76a94`](https://github.com/joshua-jingu-lee/ante/commit/7f76a94bf6d50a48b387ac6f4b18bf7806e5664e))
+
+- **report**: #3338 report list의 --limit·--offset과 같은 시각 정렬을 실제 DB로 잠그는 테스트를 먼저 더한다
+  ([#3342](https://github.com/joshua-jingu-lee/ante/pull/3342),
+  [`2d793fb`](https://github.com/joshua-jingu-lee/ante/commit/2d793fb8ec4375688ab284a6b4ac233272534bd7))
+
+- **report,ipc**: #2688 리포트 상태와 IPC 서버 상태의 모든 쌍이 지금 통과함을 특성 테스트로 잠근다
+  ([#2690](https://github.com/joshua-jingu-lee/ante/pull/2690),
+  [`c11b6db`](https://github.com/joshua-jingu-lee/ante/commit/c11b6db5798e67722ef997b49d9738190aa14bb6))
+
+- **rule**: #2540 gateway·rule·trade·treasury에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2564](https://github.com/joshua-jingu-lee/ante/pull/2564),
+  [`c6bda99`](https://github.com/joshua-jingu-lee/ante/commit/c6bda99ce537a12574c859af6ad0d59a4d01b3f9))
+
+- **rule**: #2547 rule·treasury에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **rule**: #2622 UTC 호스트 시계 fixture가 시계 인스턴스를 그대로 돌려준다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 미실현 손익 주입 테스트의 가짜 TradeService가 당일 실현 손익으로 수를 돌려준다
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2622 일일 손실 한도가 당일 실현 손익과 KST 오늘 이전의 스냅샷을 읽는지 잠그는 재현 테스트
+  ([#3095](https://github.com/joshua-jingu-lee/ante/pull/3095),
+  [`3acd814`](https://github.com/joshua-jingu-lee/ante/commit/3acd8149c7b26a74aedb14bf5d3b1114005dd55b))
+
+- **rule**: #2814 rule list와 rule info가 엔진과 같은 적용 규칙을 보이는지 잠그는 재현 테스트를 더한다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **rule**: #2814 막힌 계좌 테스트의 원문 비노출 단언을 표준 출력과 오류 메시지로 좁힌다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **rule**: #2814 바뀐 조회에 맞춰 규칙 명령의 기존 테스트 세 곳을 고친다
+  ([#3373](https://github.com/joshua-jingu-lee/ante/pull/3373),
+  [`66ab0d6`](https://github.com/joshua-jingu-lee/ante/commit/66ab0d6f338fb928f59bd64f5360b1a3c70a811a))
+
+- **rule**: #2855 rule update가 저장된 파라미터를 병합으로 남기는지 잠그는 재현 테스트
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #2855 병합 경로에서도 생략한 enabled가 저장값을 유지하는지 잠근다
+  ([#3408](https://github.com/joshua-jingu-lee/ante/pull/3408),
+  [`e1df237`](https://github.com/joshua-jingu-lee/ante/commit/e1df2376f04999c731acbd5cf355a2cb57d84c9b))
+
+- **rule**: #2936 미래 제출 시각의 경과에 경고가 남는지 확인하는 재현 테스트
+  ([#2949](https://github.com/joshua-jingu-lee/ante/pull/2949),
+  [`00955f8`](https://github.com/joshua-jingu-lee/ante/commit/00955f8c27f8269b5b34473c555d975c4aa7af4a))
+
+- **rule**: #3002 저장된 계좌 규칙이 깨진 계좌의 주문 통과와 rule update 덮어쓰기를 재현한다
+  ([#3005](https://github.com/joshua-jingu-lee/ante/pull/3005),
+  [`851b587`](https://github.com/joshua-jingu-lee/ante/commit/851b587b4c861c9f6efdec7faf0bc653c59502a8))
+
+- **rule**: #3008 rule update params의 예약 key·비정수 priority 거부 회귀 테스트
+  ([#3011](https://github.com/joshua-jingu-lee/ante/pull/3011),
+  [`18bcc4c`](https://github.com/joshua-jingu-lee/ante/commit/18bcc4c84b7e087988a0f7177f352c897b871b49))
+
+- **rule**: #3009 계좌 규칙 목록의 깨진 항목에 대한 재로드·기동 로드 재현 테스트를 더한다
+  ([#3025](https://github.com/joshua-jingu-lee/ante/pull/3025),
+  [`b6321a3`](https://github.com/joshua-jingu-lee/ante/commit/b6321a3b6f43b0b14c4f39655859578692c6c82d))
+
+- **rule**: #3030 기동 알림이 문자열이 아닌 id를 해제 원인으로 적는지와 그 차단이 rule update로 풀리는지 잠근다
+  ([#3031](https://github.com/joshua-jingu-lee/ante/pull/3031),
+  [`43ac4e1`](https://github.com/joshua-jingu-lee/ante/commit/43ac4e1427a06ef121dd79af9ab84c2d406461c9))
+
+- **rule**: #3034 rule update가 쓸 수 없는 저장 항목을 버리고 푸는 재현 테스트
+  ([#3039](https://github.com/joshua-jingu-lee/ante/pull/3039),
+  [`33497ef`](https://github.com/joshua-jingu-lee/ante/commit/33497ef138aca25844dbb6898dbf62391040324c))
+
+- **rule**: #3035 등록되지 않은 type의 저장 항목이 계좌를 막고 rule update로 버려지는 것을 고정한다
+  ([#3040](https://github.com/joshua-jingu-lee/ante/pull/3040),
+  [`d21b986`](https://github.com/joshua-jingu-lee/ante/commit/d21b986780988431f476dca899da3ef20ef43b96))
+
+- **rule**: #3041 rule update 응답의 dropped_items 재현 테스트
+  ([#3042](https://github.com/joshua-jingu-lee/ante/pull/3042),
+  [`b3328e6`](https://github.com/joshua-jingu-lee/ante/commit/b3328e64235d2099372713dc13b52966fac71f74))
+
+- **rule**: #3043 데몬 경로 rule update가 seed 위에 갱신하는지 재현 테스트를 더한다
+  ([#3045](https://github.com/joshua-jingu-lee/ante/pull/3045),
+  [`ab681d4`](https://github.com/joshua-jingu-lee/ante/commit/ab681d48c9d99a7a7e7021bb7b957f427d63e874))
+
+- **rule**: #3047 매수 승인 경로 테스트의 준비에 정상 값 Treasury를 넣는다
+  ([#3051](https://github.com/joshua-jingu-lee/ante/pull/3051),
+  [`0e1cbc8`](https://github.com/joshua-jingu-lee/ante/commit/0e1cbc83b2321244bacae524acfa27b07638c550))
+
+- **rule**: #3047 판정 입력 조회 실패 시 매수 거부 재현 테스트를 더한다
+  ([#3051](https://github.com/joshua-jingu-lee/ante/pull/3051),
+  [`0e1cbc8`](https://github.com/joshua-jingu-lee/ante/commit/0e1cbc83b2321244bacae524acfa27b07638c550))
+
+- **rule**: #3058 같은 계좌에 겹친 rule update 두 건의 변경이 모두 저장되는지 실제 IPC 서버로 재현한다
+  ([#3061](https://github.com/joshua-jingu-lee/ante/pull/3061),
+  [`14ed863`](https://github.com/joshua-jingu-lee/ante/commit/14ed863d6c2927ed8b1fad22c0a1c9765941639e))
+
+- **rule**: #3071 규칙 로드의 값 부재 단언이 준비 뒤 검사 구간의 로그만 본다
+  ([#3075](https://github.com/joshua-jingu-lee/ante/pull/3075),
+  [`9a9b82d`](https://github.com/joshua-jingu-lee/ante/commit/9a9b82d9fe6410e96fffe1a2b91dde600a8c85d7))
+
+- **rule**: #3084 #3043·#3058 IPC 테스트가 만든 소켓 디렉터리를 finally에서 지운다
+  ([#3086](https://github.com/joshua-jingu-lee/ante/pull/3086),
+  [`cbb094b`](https://github.com/joshua-jingu-lee/ante/commit/cbb094bfa9c80add5cf55fdd1ecfc74e97ff1069))
+
+- **rule**: #3091 보유량을 채운 포지션 크기 판정과 매도 통과의 재현 테스트
+  ([#3098](https://github.com/joshua-jingu-lee/ante/pull/3098),
+  [`9b2fdd3`](https://github.com/joshua-jingu-lee/ante/commit/9b2fdd3a23db31b8c866d0e131132007d98bfd55))
+
+- **rule**: #3097 시장가 매수의 규칙 평가가 시세를 쓰고 조회 실패를 거부하는지 재현 테스트를 먼저 둔다
+  ([#3101](https://github.com/joshua-jingu-lee/ante/pull/3101),
+  [`f03aabf`](https://github.com/joshua-jingu-lee/ante/commit/f03aabf75f66f4b9e0cfacf481ca685e5cc95517))
+
+- **rule**: #3099 거래 빈도 룰이 최근 체결 주문 수를 받지 못하는 것을 엔진 경로로 재현한다
+  ([#3104](https://github.com/joshua-jingu-lee/ante/pull/3104),
+  [`3b712aa`](https://github.com/joshua-jingu-lee/ante/commit/3b712aabb4dc5a435a800ab866b0c5cf6eeda4dc))
+
+- **rule**: #3102 보유 종목 시세 판정의 재현 테스트 (수정 전 54 failed)
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **rule**: #3117 손실 없는 봇의 매수 가격을 낮추는 정정이 가짜 미실현 손실로 거부되는 것을 재현한다
+  ([#3152](https://github.com/joshua-jingu-lee/ante/pull/3152),
+  [`66576c3`](https://github.com/joshua-jingu-lee/ante/commit/66576c387f55f53ddec0efb9dd2015a03e51eb90))
+
+- **rule**: #3281 입력 검증 테스트 21곳의 가로채기 실패 문구가 주문 경로가 실제로 부르는 _query_order_symbol_position을 가리킨다
+  ([#3284](https://github.com/joshua-jingu-lee/ante/pull/3284),
+  [`70bb7e7`](https://github.com/joshua-jingu-lee/ante/commit/70bb7e719aae72726d04313998e08343f25ff29f))
+
+- **rule**: #3293 규칙 엔진의 로그 줄이 계좌를 싣는지 확인하는 테스트를 더한다
+  ([#3295](https://github.com/joshua-jingu-lee/ante/pull/3295),
+  [`17e651b`](https://github.com/joshua-jingu-lee/ante/commit/17e651ba5058eb42678981a9813c7b4d665bbd42))
+
+- **rule**: #3336 저장값 읽기 오류 테스트가 저장 helper의 읽기만 실패시킨다
+  ([#3345](https://github.com/joshua-jingu-lee/ante/pull/3345),
+  [`2c40cd8`](https://github.com/joshua-jingu-lee/ante/commit/2c40cd88ec2cf856ce224bfc69b4d41148d09bff))
+
+- **rule**: #3346 계좌 규칙 저장값의 읽기가 데이터베이스 오류로 실패하는 경우와 통째로 다시 쓰는 경우의 경고를 확인하는 테스트를 더한다 (수정 전에는 실패)
+  ([#3350](https://github.com/joshua-jingu-lee/ante/pull/3350),
+  [`d502f1f`](https://github.com/joshua-jingu-lee/ante/commit/d502f1f5d5ecdfe74ccb626519db492f54aced2a))
+
+- **rule**: #3353 겹친 전략 규칙 저장에서 먼저 저장한 쪽이 실패하지 않음을 잠그는 재현 테스트를 더한다
+  ([#3355](https://github.com/joshua-jingu-lee/ante/pull/3355),
+  [`6fc4071`](https://github.com/joshua-jingu-lee/ante/commit/6fc407107c9e341c5be75bb4b4898a87e8ee8668))
+
+- **rule**: #3455 두 파라미터 옵션에 같은 key를 주면 --param의 값이 저장되는 것을 잠근다
+  ([#3468](https://github.com/joshua-jingu-lee/ante/pull/3468),
+  [`831e400`](https://github.com/joshua-jingu-lee/ante/commit/831e4001111eecdbbf241cf2fdc721cf7fb2032f))
+
+- **rule**: #3590 거래 시간 규칙의 설정 부류마다의 검사와 해석을 잠그는 테스트
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3590 리뷰 nit — 안내서의 종료 코드 문장과 속성 테스트의 부류 4, 시간대의 길을 보강한다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3590 속성 테스트가 순서가 맞는 구간을 더 자주 만든다
+  ([#3667](https://github.com/joshua-jingu-lee/ante/pull/3667),
+  [`09ccdb9`](https://github.com/joshua-jingu-lee/ante/commit/09ccdb9faeac97af7943d6fba2e60dade4c100ce))
+
+- **rule**: #3714 정정의 계좌 상태 확인에 상태의 겹침 칸 셋을 더하고, 게이트웨이의 거부 알림의 발행을 확인 밖으로 옮긴다
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **rule**: #3714 정지된 계좌와 상태를 조회할 수 없는 계좌의 정정이 두 층에서 거부되고 취소는 지나가는 것을 잠그는 테스트를 먼저 더한다
+  ([#3723](https://github.com/joshua-jingu-lee/ante/pull/3723),
+  [`4782e4b`](https://github.com/joshua-jingu-lee/ante/commit/4782e4b0a174989f911b7c7c8cfe66bbcce48712))
+
+- **scripts**: #2472 새 --check 규범에 전수 회귀 락 + B3 stale 산출물 클래스 정리
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2472 전수 락을 AST 판정으로 전환 — 실행 부작용·헬퍼 false FAIL 제거
+  ([#2476](https://github.com/joshua-jingu-lee/ante/pull/2476),
+  [`b97f621`](https://github.com/joshua-jingu-lee/ante/commit/b97f621a29b2011cbc9068b19fc0b35c7ed793cf))
+
+- **scripts**: #2547 Click 판정이 데코레이터 위치와 무관함을 잠근다
+  ([#2593](https://github.com/joshua-jingu-lee/ante/pull/2593),
+  [`c914e68`](https://github.com/joshua-jingu-lee/ante/commit/c914e68a5483c38a6d997d491130fd9383d672d3))
+
+- **scripts**: #2572 산문 기준선 값을 올린 변경이 SKIP되는 것을 실패하는 테스트로 잡는다
+  ([#2815](https://github.com/joshua-jingu-lee/ante/pull/2815),
+  [`55a8191`](https://github.com/joshua-jingu-lee/ante/commit/55a8191a24b625d4bc7a94b8065482f0c755ccef))
+
+- **scripts**: #2615 여는 fence의 하한 세 글자를 테스트로 잠근다
+  ([#2647](https://github.com/joshua-jingu-lee/ante/pull/2647),
+  [`881ee6a`](https://github.com/joshua-jingu-lee/ante/commit/881ee6a0d06b2e3b4f0ea7328dea2de8f828a447))
+
+- **scripts**: #2642 TYPE_CHECKING 경계·SQLite 다중 이름 행을 더하고 판정 출력을 리터럴로 비교한다
+  ([#2649](https://github.com/joshua-jingu-lee/ante/pull/2649),
+  [`a01dc9d`](https://github.com/joshua-jingu-lee/ante/commit/a01dc9d360be937b85ef48ef30c3938a2d495998))
+
+- **scripts**: #2642 기준선 형식 행과 순환 판정 행이 자기 검사로만 갈리게 한다
+  ([#2649](https://github.com/joshua-jingu-lee/ante/pull/2649),
+  [`a01dc9d`](https://github.com/joshua-jingu-lee/ante/commit/a01dc9d360be937b85ef48ef30c3938a2d495998))
+
+- **scripts**: #2643 래칫 검사기의 계약 문장을 원문 리터럴로 잠근다
+  ([#2651](https://github.com/joshua-jingu-lee/ante/pull/2651),
+  [`e84051f`](https://github.com/joshua-jingu-lee/ante/commit/e84051f2209082b97191c613a73b762f69ca863c))
+
+- **scripts**: #2663 project-structure 생성기의 이름순 정렬과 tests/ 절 깊이를 잠근다
+  ([#2693](https://github.com/joshua-jingu-lee/ante/pull/2693),
+  [`7afd71c`](https://github.com/joshua-jingu-lee/ante/commit/7afd71c74c4409bcb1ef4cc1c7825a5388b6e547))
+
+- **scripts**: #2683 래칫의 요청 키 셋이 측정과 기준선 모두에서 끝 상태임을 잠근다
+  ([#2740](https://github.com/joshua-jingu-lee/ante/pull/2740),
+  [`4f9241c`](https://github.com/joshua-jingu-lee/ante/commit/4f9241c909a26c5d151ea3cb62a47452f141c2fe))
+
+- **scripts**: #2683 저장소의 요청 키 두 개가 끝 상태(빈 값)임을 잠근다
+  ([#2737](https://github.com/joshua-jingu-lee/ante/pull/2737),
+  [`adfd271`](https://github.com/joshua-jingu-lee/ante/commit/adfd271bb24e87162a975caf2fa85749b2a841f2))
+
+- **scripts**: #2738 래칫 자리 2 축소의 짝 — success의 data= 사전은 자리가 아니다 (base에서 실패)
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **scripts**: #2738 래칫 자리 2 축소의 짝 — success의 data= 사전은 자리가 아니다 (base에서 실패)
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **scripts**: #2738 보존 표의 text 형식을 접두가 없던 줄로 좁히고 허용 코드를 인자로 받는다
+  ([#2765](https://github.com/joshua-jingu-lee/ante/pull/2765),
+  [`05d243b`](https://github.com/joshua-jingu-lee/ante/commit/05d243b10cdfbe93e71078e4c19d53e40f3fdea3))
+
+- **scripts**: #2738 보존 표의 text 형식을 접두가 없던 줄로 좁히고 허용 코드를 인자로 받는다
+  ([#2761](https://github.com/joshua-jingu-lee/ante/pull/2761),
+  [`88624cf`](https://github.com/joshua-jingu-lee/ante/commit/88624cff7483d7f533848105c9097619378ce591))
+
+- **scripts**: #2738 보존 표의 text 형식을 접두가 없던 줄로 좁히고 허용 코드를 인자로 받는다
+  ([#2758](https://github.com/joshua-jingu-lee/ante/pull/2758),
+  [`3df4d61`](https://github.com/joshua-jingu-lee/ante/commit/3df4d61d3e47bb72b134bf1827e39eff902d4cb1))
+
+- **scripts**: #2738 보존 표의 text 형식을 접두가 없던 줄로 좁히고 허용 코드를 인자로 받는다
+  ([#2755](https://github.com/joshua-jingu-lee/ante/pull/2755),
+  [`6dac34d`](https://github.com/joshua-jingu-lee/ante/commit/6dac34d9284028c646a0be81a9444680a89e34de))
+
+- **scripts**: #2738 보존 표의 text 형식을 접두가 없던 줄로 좁히고 허용 코드를 인자로 받는다
+  ([#2750](https://github.com/joshua-jingu-lee/ante/pull/2750),
+  [`8d8706c`](https://github.com/joshua-jingu-lee/ante/commit/8d8706c63de1b12a005cfaf3e6613e79b72fab2d))
+
+- **scripts**: #3542 다른 값이 그대로인 채 새 모듈만 생긴 경우를 더한다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3542 스펙 낱말 수 검사기의 테스트를 먼저 더한다
+  ([#3549](https://github.com/joshua-jingu-lee/ante/pull/3549),
+  [`06fe30b`](https://github.com/joshua-jingu-lee/ante/commit/06fe30b6555932238cbb4b3d372cacdbc27b7185))
+
+- **scripts**: #3545 스펙의 상대 링크의 검사기를 위한 실패하는 테스트를 더한다
+  ([#3554](https://github.com/joshua-jingu-lee/ante/pull/3554),
+  [`c5402a9`](https://github.com/joshua-jingu-lee/ante/commit/c5402a97d08d4674c4c7186a9f780b2cbb81e2d1))
+
+- **scripts**: #3555 설정의 기본값 문서 생성기의 표기·정렬·--check 테스트를 먼저 들인다
+  ([#3556](https://github.com/joshua-jingu-lee/ante/pull/3556),
+  [`8448d71`](https://github.com/joshua-jingu-lee/ante/commit/8448d71ffddee427568c0943c9e6f83f961b87db))
+
+- **scripts**: #3583 CLI의 실행 분류 문서 생성기의 표기·정렬·건수·--check 테스트를 먼저 들인다
+  ([#3595](https://github.com/joshua-jingu-lee/ante/pull/3595),
+  [`467615e`](https://github.com/joshua-jingu-lee/ante/commit/467615ede52e82c3faff6108f3d4be349147cf37))
+
+- **scripts**: #3584 dataclass의 필드의 표의 생성기의 전용 테스트를 먼저 둔다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **scripts**: #3584 생성기의 머리말과 독스트링의 접기와 꺾쇠와 비문자열과 기본값의 대조를 잠근다
+  ([#3585](https://github.com/joshua-jingu-lee/ante/pull/3585),
+  [`97939f2`](https://github.com/joshua-jingu-lee/ante/commit/97939f2edd9c9ac75963414bbce1a1aa147d1933))
+
+- **scripts**: #3587 생성기의 대상에 성과 지표와 전략 리포트와 백테스트 거래를 기대하고 생성 문서의 절을 대상의 이름으로 잠근다
+  ([#3594](https://github.com/joshua-jingu-lee/ante/pull/3594),
+  [`04e1f91`](https://github.com/joshua-jingu-lee/ante/commit/04e1f910b06896552bff29758bb03f4f8f0fcfe9))
+
+- **scripts**: #3588 dataclass 필드의 표의 대상의 기대값에 거래 기록을 더한다
+  ([#3598](https://github.com/joshua-jingu-lee/ante/pull/3598),
+  [`b4055b8`](https://github.com/joshua-jingu-lee/ante/commit/b4055b840ea42ecd7127d4446f62d254c1bf26ef))
+
+- **scripts**: #3600 생성기의 대상에 계좌와 봇 설정과 전략 레코드를 기대한다
+  ([#3604](https://github.com/joshua-jingu-lee/ante/pull/3604),
+  [`b9556cf`](https://github.com/joshua-jingu-lee/ante/commit/b9556cfbf62b8b43081ce3a1abed50a32302b4b3))
+
+- **scripts**: #3600 생성기의 대상에 규칙 판정의 입력을 기대한다
+  ([#3606](https://github.com/joshua-jingu-lee/ante/pull/3606),
+  [`8d3a722`](https://github.com/joshua-jingu-lee/ante/commit/8d3a72243f6e8b655f91364b947383f580957cc8))
+
+- **scripts**: #3613 생성기의 대상에 열 클래스를 기대한다
+  ([#3614](https://github.com/joshua-jingu-lee/ante/pull/3614),
+  [`427ad3c`](https://github.com/joshua-jingu-lee/ante/commit/427ad3cf70c2decf2aa3309e6e2f63e997b52233))
+
+- **scripts**: #3621 스키마 생성기가 유일 인덱스를 그대로 내는지 본다
+  ([#3629](https://github.com/joshua-jingu-lee/ante/pull/3629),
+  [`38f2d86`](https://github.com/joshua-jingu-lee/ante/commit/38f2d867b56300a4e64e04336d8093d0723d9e74))
+
+- **scripts**: #3622 이벤트 카탈로그의 생성기의 테스트를 먼저 둔다
+  ([#3627](https://github.com/joshua-jingu-lee/ante/pull/3627),
+  [`f1ebe5a`](https://github.com/joshua-jingu-lee/ante/commit/f1ebe5a165f187cd43e85b8d8690fd7709d479cc))
+
+- **signal**: #2700 봇을 만드는 통합 하네스가 파일 DB를 쓴다
+  ([#2988](https://github.com/joshua-jingu-lee/ante/pull/2988),
+  [`5d71743`](https://github.com/joshua-jingu-lee/ante/commit/5d717430d3ee82bdde703e5284a756baf59f7d8e))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3739](https://github.com/joshua-jingu-lee/ante/pull/3739),
+  [`7f43df8`](https://github.com/joshua-jingu-lee/ante/commit/7f43df8d2573d9b7ba591081f83285cac639168f))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3737](https://github.com/joshua-jingu-lee/ante/pull/3737),
+  [`a673f18`](https://github.com/joshua-jingu-lee/ante/commit/a673f18281e54c599b7daa4cb681f7a11ae1d20f))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3736](https://github.com/joshua-jingu-lee/ante/pull/3736),
+  [`bda571c`](https://github.com/joshua-jingu-lee/ante/commit/bda571cd2b4f60fa6c7fd726c5f1cbea509bbce4))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3734](https://github.com/joshua-jingu-lee/ante/pull/3734),
+  [`467133e`](https://github.com/joshua-jingu-lee/ante/commit/467133e50bc0126b0b280a2363d57701a02addb3))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3733](https://github.com/joshua-jingu-lee/ante/pull/3733),
+  [`aae63e8`](https://github.com/joshua-jingu-lee/ante/commit/aae63e88772ab90e21e406784aa972cef17107ff))
+
+- **spec**: #3715 스펙 표의 대조에서 생성자를 건너뛴 봇에 콜백의 범위의 자리를 둔다
+  ([#3729](https://github.com/joshua-jingu-lee/ante/pull/3729),
+  [`8617a7f`](https://github.com/joshua-jingu-lee/ante/commit/8617a7f71c955868d5c4b713c0587a6c818c2cfb))
+
+- **specs**: #3625 subscribe 호출의 스캔을 한 번만 한다 (새 테스트의 직렬 시간 약 0.6초)
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 구독과 이벤트의 표를 기록용 버스로 잰 배선과 묶고, subscribe 배선의 닫힘을 검사한다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 구독과 이벤트의 표를 코드의 실제 배선과 테스트로 묶고 빠진 행을 더한다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 구독과 이벤트의 표의 묶음을 마친다 (둘 가운데 둘째 PR)
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 리뷰 1회차 — 면제 행렬이 레지스트리 밖의 종류도 돌고, 비교를 조이고, 프리셋의 가리킴을 account/03으로
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 리뷰 1회차 — 면제 행렬이 레지스트리 밖의 종류도 돌고, 비교를 조이고, 프리셋의 가리킴을 account/03으로
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3625 스펙에 남기는 표를 표 주도의 테스트로 코드의 값과 묶는다 (거래 유형의 enum에 값 하나, 프리셋의 표를 한 벌로)
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3625 스펙에 남기는 표의 값을 코드와 견주는 표 주도 테스트를 더한다
+  ([#3638](https://github.com/joshua-jingu-lee/ante/pull/3638),
+  [`10b1c3f`](https://github.com/joshua-jingu-lee/ante/commit/10b1c3f9f19959be8f7e0c967a290ead08c33c24))
+
+- **specs**: #3625 스펙에 남기는 표의 값을 코드와 견주는 표 주도 테스트를 더한다
+  ([#3637](https://github.com/joshua-jingu-lee/ante/pull/3637),
+  [`9d900a9`](https://github.com/joshua-jingu-lee/ante/commit/9d900a94a840e1fc8804c05db1b7a127dfc1936a))
+
+- **specs**: #3645 규칙 카탈로그의 칸에 「기본」이 적힌 수와 읽은 기본값의 수가 같다고 단언한다
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **specs**: #3645 남기는 표를 코드와 묶는다 (구독자의 우선순위의 차례, 주문 상태의 변환, 규칙의 기본값, 감사의 기록 대상) — 필드의 표 둘은 생성 문서로
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **specs**: #3645 작업 브랜치를 연다 ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **specs**: #3645 주문 상태의 변환, 결재 유형, 규칙 카탈로그, 감사의 기록 대상의 표와 구독자의 우선순위의 차례를 코드와 묶는다
+  ([#3646](https://github.com/joshua-jingu-lee/ante/pull/3646),
+  [`0d47b6b`](https://github.com/joshua-jingu-lee/ante/commit/0d47b6baebb1b026fe81f669fc7735b14f9025a0))
+
+- **strategy**: #2839 결재를 거치지 않는 경로의 채택 통제 재현 테스트와 예외 타입
+  ([#3407](https://github.com/joshua-jingu-lee/ante/pull/3407),
+  [`247aa9d`](https://github.com/joshua-jingu-lee/ante/commit/247aa9d3cc15808d2694dabdbd1ebf0d32b4ff3a))
+
+- **strategy**: #3263 스냅샷 정리의 검사·삭제 실패가 기동·봇 삭제·복원 사유를 막는 재현 테스트
+  ([#3268](https://github.com/joshua-jingu-lee/ante/pull/3268),
+  [`b51f77b`](https://github.com/joshua-jingu-lee/ante/commit/b51f77bc935fc447af5d22ea6ae14b569d6c890f))
+
+- **strategy**: #3269 낡은 바이트코드 캐시가 있어도 로더와 전략 교체가 디스크의 새 소스를 실행하는지 잠근다 — 수정 전 코드에서 7건 실패
+  ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3269 소스 확장자가 아닌 전략 파일(.txt·.bak·확장자 없음·.pyw·.PY)을 로더가 수정 전과 같은 메시지로 거부하는지 잠근다
+  ([#3271](https://github.com/joshua-jingu-lee/ante/pull/3271),
+  [`90065b3`](https://github.com/joshua-jingu-lee/ante/commit/90065b352b5d7b67e4eed0ac8254f3fcbabb9376))
+
+- **strategy**: #3277 등록 뒤 원본이 바뀌어도 각 로드 경로가 제출 때의 내용을 로드하는지 본다
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3277 옛 등록부 DDL을 코드의 DDL에서 새 열만 빼 만든다
+  ([#3278](https://github.com/joshua-jingu-lee/ante/pull/3278),
+  [`33ce1f6`](https://github.com/joshua-jingu-lee/ante/commit/33ce1f6e39b0e225afe24db675a1957bb3917673))
+
+- **strategy**: #3304 아주 깊게 중첩된 소스가 고정 문구의 검증 실패로 거부되는지 잠근다
+  ([#3307](https://github.com/joshua-jingu-lee/ante/pull/3307),
+  [`a151807`](https://github.com/joshua-jingu-lee/ante/commit/a1518077edfbcac20a03baf6562df4f6d8c273e7))
+
+- **strategy**: #3311 이름에 경로 문자가 든 새 제출은 검증 실패로 거부된다 — 기존 테스트의 기대를 바꾸고 이행 쪽 단언을 더한다
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **strategy**: #3311 전략 이름·버전의 형식 검사와 백테스트 결과 파일 방어의 재현 테스트
+  ([#3330](https://github.com/joshua-jingu-lee/ante/pull/3330),
+  [`bc2b75a`](https://github.com/joshua-jingu-lee/ante/commit/bc2b75a84c0d6973110682597177a8b7bc94249e))
+
+- **strategy**: #3459 같은 전략의 겹친 전이가 차례로 부른 결과와 같은지 실패하는 테스트로 재현한다
+  ([#3472](https://github.com/joshua-jingu-lee/ante/pull/3472),
+  [`bd76fc0`](https://github.com/joshua-jingu-lee/ante/commit/bd76fc0b7af91d0bd0ee8700847bd0e1a04ed6f6))
+
+- **strategy**: #3507 (아) 전이 겹침의 케이스마다 두 호출이 모두 전략 행을 읽었는지 본다 — 형제 멤버 테스트와 같은 꼴
+  ([#3516](https://github.com/joshua-jingu-lee/ante/pull/3516),
+  [`8ea7211`](https://github.com/joshua-jingu-lee/ante/commit/8ea721131e2e906ac8659a81c3364633556e0b0e))
+
+- **system**: #2821 clear-halt CLI 송신 고정을 사유 포함 값으로 고친다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **system**: #2821 clear-halt CLI 송신 고정을 사유 포함 값으로 고친다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **tools**: #2664 text 형식의 EXECUTION_ERROR 접두는 같은 인자의 JSON 봉투가 그 코드일 때만 센다
+  ([#2708](https://github.com/joshua-jingu-lee/ante/pull/2708),
+  [`200baf2`](https://github.com/joshua-jingu-lee/ante/commit/200baf24083ac1e80cff4d1818eb0421a5061fed))
+
+- **tools**: #2664 보존 표 기록기가 실행 환경의 경로를 자리표시자로 기록한다
+  ([#2695](https://github.com/joshua-jingu-lee/ante/pull/2695),
+  [`38f7ece`](https://github.com/joshua-jingu-lee/ante/commit/38f7ece726439285b6b3bd8c7d69e6ef8c6227e9))
+
+- **tools**: #2664 보존 표의 EXECUTION_ERROR 접두는 같은 인자의 JSON 오류 봉투가 짝일 때만 text 형식이다
+  ([#2717](https://github.com/joshua-jingu-lee/ante/pull/2717),
+  [`b85fa8f`](https://github.com/joshua-jingu-lee/ante/commit/b85fa8f4a7cec440b7037a0372d0a9a9b7fa2af9))
+
+- **trade**: #2487 exchange 전파 불변식 락 + e2e 회귀 락
+  ([#2500](https://github.com/joshua-jingu-lee/ante/pull/2500),
+  [`6b4f486`](https://github.com/joshua-jingu-lee/ante/commit/6b4f486bf469ad27099daaf2317262a346eaf688))
+
+- **trade**: #2547 trade에서 잠기지 않은 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **trade**: #2547 주문·자금 경로의 독스트링 제약을 테스트로 잠근다
+  ([#2640](https://github.com/joshua-jingu-lee/ante/pull/2640),
+  [`e3185c0`](https://github.com/joshua-jingu-lee/ante/commit/e3185c0a7df0b7f3741ec6ffaa4a5843de26a236))
+
+- **trade**: #2586 이력 행이 없는 매도를 집계와 일·주·월 요약이 같은 값으로 세는지 잠근다
+  ([#3389](https://github.com/joshua-jingu-lee/ante/pull/3389),
+  [`477f150`](https://github.com/joshua-jingu-lee/ante/commit/477f15098dd3a215e9c69770371ac4ffa6a2ec08))
+
+- **trade**: #2660 성과 조회가 테이블 없음 밖의 DB 오류를 삼키는지 재현한다
+  ([#2851](https://github.com/joshua-jingu-lee/ante/pull/2851),
+  [`9e48013`](https://github.com/joshua-jingu-lee/ante/commit/9e48013439c1648bb85e85415f5c6f0aa11f2124))
+
+- **trade**: #2706 날을 넘긴 부분 체결의 만료와 미발행 체결 가드를 테스트로 먼저 잠근다
+  ([#3409](https://github.com/joshua-jingu-lee/ante/pull/3409),
+  [`19bab9e`](https://github.com/joshua-jingu-lee/ante/commit/19bab9e05f06a106dca468e0d137d327bfd213f7))
+
+- **trade**: #2707 주문 추적기 상태 쓰기의 특성 테스트와 49쌍 동작 테스트를 더한다
+  ([#2712](https://github.com/joshua-jingu-lee/ante/pull/2712),
+  [`cacb66e`](https://github.com/joshua-jingu-lee/ante/commit/cacb66e25ca92266c876ed52fdc9eeab569a015c))
+
+- **trade**: #2714 trade_id 선언 잠금과 두 변환 함수의 UUID 파싱·문자열 대체 테스트를 더한다
+  ([#3015](https://github.com/joshua-jingu-lee/ante/pull/3015),
+  [`be82b9e`](https://github.com/joshua-jingu-lee/ante/commit/be82b9efb70263921e90265d019520e52e50215f))
+
+- **trade**: #2769 OrderTracker 주문 상태 전이의 상태 기계를 더한다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 규칙마다 만들 수 있는 변화를 단언하고 #2705 테스트를 설계 중립으로, #2706 테스트를 지운다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 기계가 찾은 결함 셋(#2705·#2706·종결 상태 덮어쓰기)의 최소 순서를 결정적 테스트로 옮겨 xfail(strict)로 잠근다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 만료 규칙의 빈도를 누르고 다른 계좌의 만료를 더해 밟는 전이 쌍을 늘린다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 상태 값 검사를 바뀐 행으로 좁혀 시간을 줄이고 주문 수량을 줄여 전량 체결을 늘린다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 종결 상태 덮어쓰기의 xfail을 등록된 #2778로 가리킨다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2769 주문 상태 전이를 상태 기반 속성 테스트로 검사한다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **trade**: #2778 종결된 행은 뒤에 온 종결 표기로 바뀌지 않는다는 기대를 잠근다
+  ([#2865](https://github.com/joshua-jingu-lee/ante/pull/2865),
+  [`2e48b1d`](https://github.com/joshua-jingu-lee/ante/commit/2e48b1ddc6c54f1669a9114d59c017ae80e6e247))
+
+- **trade**: #2787 일일 보고 루프가 벽시계 조정에도 목표 시각의 날짜로 보고하는지 재현한다
+  ([#2897](https://github.com/joshua-jingu-lee/ante/pull/2897),
+  [`7e20401`](https://github.com/joshua-jingu-lee/ante/commit/7e20401c6808b75a6ac65f43fd0718cdfeb5a401))
+
+- **trade**: #2819 롤백된 체결이 포지션 캐시에 남는 것을 재현한다
+  ([#2861](https://github.com/joshua-jingu-lee/ante/pull/2861),
+  [`645858f`](https://github.com/joshua-jingu-lee/ante/commit/645858fbf2f215480352f4855c7535764e23f18f))
+
+- **trade**: #2820 가상 체결 진입점이 NaN·무한대 수량·가격을 거부하는지 확인한다
+  ([#2902](https://github.com/joshua-jingu-lee/ante/pull/2902),
+  [`12f730b`](https://github.com/joshua-jingu-lee/ante/commit/12f730b74c24d9eda56bb008d8ae5517e095e9c1))
+
+- **trade**: #3028 DB에서 읽은 거래 기록의 거래소 왕복 재현 테스트를 더한다
+  ([#3033](https://github.com/joshua-jingu-lee/ante/pull/3033),
+  [`0a4bf09`](https://github.com/joshua-jingu-lee/ante/commit/0a4bf09c575cd8dd94cc849e790c15ecf2cfbd23))
+
+- **trade**: #3068 보유를 넘는 가상 매도가 체결 없이 실패로 끝나는지 재현한다
+  ([#3070](https://github.com/joshua-jingu-lee/ante/pull/3070),
+  [`a4d36b3`](https://github.com/joshua-jingu-lee/ante/commit/a4d36b359d47b1576e3fbe0cf7386f9e74117442))
+
+- **trade**: #3084 늦은 체결 로그 단언이 준비 단계의 레코드를 세지 않아 루트 로그 레벨과 무관하게 같은 결과를 낸다
+  ([#3086](https://github.com/joshua-jingu-lee/ante/pull/3086),
+  [`cbb094b`](https://github.com/joshua-jingu-lee/ante/commit/cbb094bfa9c80add5cf55fdd1ecfc74e97ff1069))
+
+- **trade**: #3093 23:59 마감 계좌의 00:29 보고가 전날을 다루는지와 16:00 보고의 날짜가 그대로인지 확인하는 재현 테스트
+  ([#3100](https://github.com/joshua-jingu-lee/ante/pull/3100),
+  [`e733412`](https://github.com/joshua-jingu-lee/ante/commit/e7334122d83e31fdaea98116e907cea7cfd35199))
+
+- **trade**: #3133 일일 보고가 KST 하루의 체결을 세는지 실제 DB와 시계 대역으로 확인한다
+  ([#3137](https://github.com/joshua-jingu-lee/ante/pull/3137),
+  [`f166c35`](https://github.com/joshua-jingu-lee/ante/commit/f166c3510ac52ea4aea68845be94cfb1a286f5bb))
+
+- **trade**: #3134 #3133의 trade list 같은 날짜 테스트가 KST 하루를 잠근다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **trade**: #3134 SQL 날짜 함수를 지나는 경계 행을 밀리초 정밀도로 둔다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **trade**: #3134 성과 요약·거래 조회가 KST 하루로 묶는지 재현한다
+  ([#3157](https://github.com/joshua-jingu-lee/ante/pull/3157),
+  [`abff7b5`](https://github.com/joshua-jingu-lee/ante/commit/abff7b59ad1553bab609fefde2f25f2eb2b37e96))
+
+- **trade**: #3251 fill_outbox 손상 서명 테스트가 리터럴 대신 제품 술어로 잰다 — 두 손상 문구는 손상 판정이 참이고 읽기 전용 fallback 판정이
+  거짓이다 ([#3254](https://github.com/joshua-jingu-lee/ante/pull/3254),
+  [`2e7e244`](https://github.com/joshua-jingu-lee/ante/commit/2e7e2449ae6478638f13533335a8c3d8d7c5282d))
+
+- **trade**: #3280 일일 보고 스케줄러의 모든 로그가 계좌를 싣는지 확인하는 테스트를 더한다
+  ([#3282](https://github.com/joshua-jingu-lee/ante/pull/3282),
+  [`e1be341`](https://github.com/joshua-jingu-lee/ante/commit/e1be3410eeb33d7a47222f10499cfc9ce66e0a8b))
+
+- **trade**: #3382 수수료가 있는 매수와 매도의 순손익이 매도 수수료를 두 번 빼는 것을 재현한다
+  ([#3397](https://github.com/joshua-jingu-lee/ante/pull/3397),
+  [`23f62bc`](https://github.com/joshua-jingu-lee/ante/commit/23f62bcc2b469309952eaecc3528e26447293094))
+
+- **trade,bot**: #2768 시계 패치를 manual_clock으로 옮긴다
+  ([#2792](https://github.com/joshua-jingu-lee/ante/pull/2792),
+  [`09a5128`](https://github.com/joshua-jingu-lee/ante/commit/09a5128b5caedc107291017ec9665e72b1451387))
+
+- **trade,bot**: #2768 시계 패치를 manual_clock으로 옮긴다
+  ([#2788](https://github.com/joshua-jingu-lee/ante/pull/2788),
+  [`cce0a57`](https://github.com/joshua-jingu-lee/ante/commit/cce0a5707d0eed4efb6b6baf8edae3c06628c21a))
+
+- **treasury**: #2630 update_budget의 거부 원인별 오류 코드를 잠그는 재현 테스트
+  ([#2909](https://github.com/joshua-jingu-lee/ante/pull/2909),
+  [`2a7d6dc`](https://github.com/joshua-jingu-lee/ante/commit/2a7d6dcc0d071b9c60d54737738e4a020f1aabeb))
+
+- **treasury**: #2769 hypothesis를 dev 의존성에 고정하고 Treasury 자금 보존의 상태 기계를 더한다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **treasury**: #2769 hypothesis를 dev 의존성에 고정하고 Treasury 자금 보존의 상태 기계를 더한다
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- **treasury**: #2769 규칙이 실제 경로를 지나도록 금액 단위·규칙 묶음·재시작 빈도를 맞춘다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **treasury**: #2769 규칙이 실제 경로를 지나도록 금액 단위·규칙 묶음·재시작 빈도를 맞춘다
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- **treasury**: #2769 자금 보존을 상태 기반 속성 테스트로 검사한다(hypothesis 도입)
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- **treasury**: #2769 재시작 기계의 F3을 leaked 몫으로 좁히고 #2770 xfail을 마지막 단언의 AssertionError로 한정한다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **treasury**: #2769 재시작 기계의 F3을 leaked 몫으로 좁히고 #2770 xfail을 마지막 단언의 AssertionError로 한정한다
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- **treasury**: #2769 재시작 뒤 예약 유실(#2770)의 최소 순서를 결정적 테스트로 옮겨 xfail(strict)로 잠근다
+  ([#2779](https://github.com/joshua-jingu-lee/ante/pull/2779),
+  [`6e66c07`](https://github.com/joshua-jingu-lee/ante/commit/6e66c07a7d1be12a2e7635ec5ed7cf03c90836a0))
+
+- **treasury**: #2769 재시작 뒤 예약 유실(#2770)의 최소 순서를 결정적 테스트로 옮겨 xfail(strict)로 잠근다
+  ([#2776](https://github.com/joshua-jingu-lee/ante/pull/2776),
+  [`f59f94f`](https://github.com/joshua-jingu-lee/ante/commit/f59f94fe4f5a5cb83b9f26ac230e7aec950d3a71))
+
+- **treasury**: #2770 재시작 뒤 주문별 예약이 복원되지 않는 경로를 실패하는 테스트로 고정한다
+  ([#2847](https://github.com/joshua-jingu-lee/ante/pull/2847),
+  [`aa7f64f`](https://github.com/joshua-jingu-lee/ante/commit/aa7f64f0aa7653fa32163d41345efddc86411182))
+
+- **treasury**: #2775 같은 주문 id의 재예약·재검증 이벤트 재현 테스트를 더한다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2775 속성 테스트에 열린 주문 id의 재예약 규칙을 더한다
+  ([#2857](https://github.com/joshua-jingu-lee/ante/pull/2857),
+  [`d9a81f4`](https://github.com/joshua-jingu-lee/ante/commit/d9a81f496b23990bbd363d0d46f15b4d1936dbaa))
+
+- **treasury**: #2798 동기화 시각이 다시 읽기와 새 인스턴스에서 같은 동기화의 값인지 본다
+  ([#2864](https://github.com/joshua-jingu-lee/ante/pull/2864),
+  [`8ac0d5a`](https://github.com/joshua-jingu-lee/ante/commit/8ac0d5a98764b4bca9c1ed626b363444b2c1f137))
+
+- **treasury**: #2821 같은 초의 원장 행의 순서와 페이지 경계를 재현한다
+  ([#2953](https://github.com/joshua-jingu-lee/ante/pull/2953),
+  [`14fd75d`](https://github.com/joshua-jingu-lee/ante/commit/14fd75de0b0b9f74fc1ffeec5e485541c2a86431))
+
+- **treasury**: #2821 같은 초의 원장 행의 순서와 페이지 경계를 재현한다
+  ([#2948](https://github.com/joshua-jingu-lee/ante/pull/2948),
+  [`38d0a14`](https://github.com/joshua-jingu-lee/ante/commit/38d0a14f67fd131c101abe3d02a8acc8d1879f59))
+
+- **treasury**: #2842 만료된 주문의 예약 회수 재현 테스트 (수정 전 15 failed)
+  ([#3303](https://github.com/joshua-jingu-lee/ante/pull/3303),
+  [`8736aca`](https://github.com/joshua-jingu-lee/ante/commit/8736aca2ed2201af4a3c534e3d07898da76538a6))
+
+- **treasury**: #2846 다른 연산이 같은 주문의 예약을 회수한 뒤 실패한 연산의 되돌림을 재현한다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **treasury**: #2846 실패한 연산의 되돌림이 그 사이 다른 연산의 변경을 지우는 겹침을 재현한다
+  ([#3017](https://github.com/joshua-jingu-lee/ante/pull/3017),
+  [`564b30d`](https://github.com/joshua-jingu-lee/ante/commit/564b30d8b2843f11d44ed2a7c317580d6d720e96))
+
+- **treasury**: #3064 유한하지 않은 예약 금액이 예산을 NaN으로 만드는 재현 테스트
+  ([#3067](https://github.com/joshua-jingu-lee/ante/pull/3067),
+  [`78450e2`](https://github.com/joshua-jingu-lee/ante/commit/78450e287dd16343e1b10402eb7139da00d221d2))
+
+- **treasury**: #3092 실전 미할당이 체결로 바뀌지 않음을 잠그는 재현 테스트를 더한다
+  ([#3412](https://github.com/joshua-jingu-lee/ante/pull/3412),
+  [`e2d9402`](https://github.com/joshua-jingu-lee/ante/commit/e2d9402cb4860c9bf529ea9982c2957c90694144))
+
+- **treasury**: #3102 start_sync가 성공한 동기화의 범위를 지우는지 잠근다
+  ([#3113](https://github.com/joshua-jingu-lee/ante/pull/3113),
+  [`0b173b8`](https://github.com/joshua-jingu-lee/ante/commit/0b173b86ad6ea479618d159df8881524f0560270))
+
+- **treasury**: #3103 잔고 동기화 시세의 기록·낡음·정리를 재현하는 테스트를 더한다
+  ([#3105](https://github.com/joshua-jingu-lee/ante/pull/3105),
+  [`bff96e9`](https://github.com/joshua-jingu-lee/ante/commit/bff96e9ba1a4306f3b2771ff04f77d8b2a48d257))
+
+- **treasury**: #3139 시장가 매수 예약이 거대한 정수·불리언 시세를 기존 사유로 거부하는지 재현한다
+  ([#3144](https://github.com/joshua-jingu-lee/ante/pull/3144),
+  [`41204f2`](https://github.com/joshua-jingu-lee/ante/commit/41204f29ff44b3fae6274fef1b906763b4da384b))
+
+- **treasury**: #3213 잔고 동기화 테스트가 고정 50ms 대신 주기 끝을 기다린다 — 느린 러너에서 첫 주기 전에 단언에 닿지 않는다
+  ([#3218](https://github.com/joshua-jingu-lee/ante/pull/3218),
+  [`83dc5dd`](https://github.com/joshua-jingu-lee/ante/commit/83dc5dd6b6f57b77cebd76ca66aabcb563c61652))
+
+- **treasury**: #3285 잔고 동기화 경로의 로그가 계좌를 싣는지 확인하는 재현 테스트
+  ([#3288](https://github.com/joshua-jingu-lee/ante/pull/3288),
+  [`8dd2b76`](https://github.com/joshua-jingu-lee/ante/commit/8dd2b7608576b6fce8616caaba5b46b10caf8562))
+
+- **treasury**: #3305 만료 예약 회수의 조회 예외 테스트를 예외를 내는 주문(첫·둘째)으로 파라미터화한다
+  ([#3306](https://github.com/joshua-jingu-lee/ante/pull/3306),
+  [`06ec28c`](https://github.com/joshua-jingu-lee/ante/commit/06ec28cbbafb2aa120131320cd7350eb33952ee0))
+
+- **treasury**: #3673 같은 봇의 환수와 할당의 겹침과 삭제 중인 봇의 예산 변경을 잡는 테스트를 먼저 둔다(빨강)
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3673 삭제 중이거나 삭제가 멈춘 봇의 예산 변경이 변경 0이나 미할당 부족으로 먼저 끝나는 칸을 잡는다(빨강)
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3673 실패한 환수 뒤에 줄에서 기다리던 환수가 되돌려진 예산을 가져가는 칸을 더한다
+  ([#3684](https://github.com/joshua-jingu-lee/ante/pull/3684),
+  [`8168d3c`](https://github.com/joshua-jingu-lee/ante/commit/8168d3cdaa8b1c2950f7634bbd8eb2f3adbb4083))
+
+- **treasury**: #3748 서버의 조립을 지난 자금 관리자가 모두 삭제 중인 봇의 예산 갱신을 거부함을 잠근다
+  ([#3749](https://github.com/joshua-jingu-lee/ante/pull/3749),
+  [`f1a3fc9`](https://github.com/joshua-jingu-lee/ante/commit/f1a3fc9feff2b388488c27dd79588ea358abe874))
+
+- **treasury**: #3757 저장이 실패하는 할당과 회수와 예산 변경을 자금 보존의 속성 테스트에 더한다
+  ([#3761](https://github.com/joshua-jingu-lee/ante/pull/3761),
+  [`5eaa1c3`](https://github.com/joshua-jingu-lee/ante/commit/5eaa1c3a9d66e43557919e303e96d68e7175c77a))
+
+- **update**: #3193 성공 경로 테스트가 의존성 스냅샷을 모의하고 지워진 --force를 테스트 이름·독스트링에서 뺀다
+  ([#3201](https://github.com/joshua-jingu-lee/ante/pull/3201),
+  [`4b297aa`](https://github.com/joshua-jingu-lee/ante/commit/4b297aad7da624b888ac336351d5ad24ada3c80e))
+
+- **update**: #3210 롤백의 DB 복원 복사가 OS 오류를 낼 때 롤백 실패로 끝나는지 재현한다
+  ([#3219](https://github.com/joshua-jingu-lee/ante/pull/3219),
+  [`d13897d`](https://github.com/joshua-jingu-lee/ante/commit/d13897d1f0594b72f5b9f1d2615c454b6cf9cd6f))
+
+- **update**: #3214 정리 없이 끝난 마이그레이션의 WAL이 롤백 뒤 다시 적용되는 것을 재현한다 — DB 경로 없이 롤백 함수를 부르는 기존 테스트 둘은 임시
+  디렉터리에서 돈다 ([#3223](https://github.com/joshua-jingu-lee/ante/pull/3223),
+  [`b5508c4`](https://github.com/joshua-jingu-lee/ante/commit/b5508c46036486fbfca43c14aabcd9e670a0fd55))
+
+
 ## v0.12.0 (2026-07-28)
 
 ### Bug Fixes
