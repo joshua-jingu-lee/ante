@@ -92,5 +92,14 @@ if os.environ.get(MOCK_LIVE_ENV) == "1":
 if os.environ.get(CANCEL_GATE_ENV):
     import cancel_gate  # noqa: F401
 
+_variant = os.environ.get("ANTE_E2E_VARIANT")
+if _variant:
+    import variant
+
+    variant.inner(_variant)
+
 if os.environ.get(KILL_GATE_ENV):
     import kill_gate  # noqa: F401
+
+if _variant:
+    variant.outer(_variant)

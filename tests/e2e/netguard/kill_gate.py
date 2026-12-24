@@ -112,10 +112,13 @@ def install(
 
 if os.environ.get(GATE_ENV):
     _site = os.environ[SITE_ENV]
+    _variant = os.environ.get("ANTE_E2E_VARIANT")
+    if _variant == "misnamed-site":
+        SITES = {k: (m, c, f"{n}_gone") for k, (m, c, n) in SITES.items()}
     install(
         _site,
         Path(os.environ[GATE_ENV]),
-        kill=os.kill,
+        kill=(lambda pid, signum: None) if _variant == "no-signal" else os.kill,
         hold=resolve(HOLD),
         target=resolve(SITES[_site]),
     )

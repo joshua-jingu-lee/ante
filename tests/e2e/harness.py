@@ -812,6 +812,9 @@ class DaemonHarness:
             env[CANCEL_GATE_MARKER_ENV] = str(self.cancel_gate_marker_path)
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
+        variant = os.environ.get("ANTE_E2E_VARIANT")
+        if variant:
+            env["ANTE_E2E_VARIANT"] = variant
         return env
 
     def cli_argv(self, *args: str) -> list[str]:
