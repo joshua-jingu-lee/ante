@@ -10,6 +10,9 @@
 공통 판정은 미발행의 체결이 남은 봇의 정산을 건너뛴다. 그래서 다시 뜬 직후의 미발행과
 기동의 재전달의 줄은 여기서 본다. 줄까지 보는 것은, 재전달이 빠져도 주기의 발행이 곧
 같은 행을 발행하기 때문이다.
+
+예약과 쓴 금액의 수수료는 출처가 다르다(스펙 account 03): 예약은 계좌의 요율(이 계좌는
+0), 가상 체결은 ``VirtualExecutor``의 기본값이다.
 """
 
 from __future__ import annotations
@@ -27,7 +30,8 @@ from tests.e2e.test_bot_lifecycle_overlap import assert_outcome, assert_outcome_
 
 STRATEGY_PATH = Path(__file__).resolve().parent / "strategies" / "limit_buy_once.py"
 BOT_ID = "e2e-kill"
-COST = 70000 + 70000 * 0.00015
+RESERVED = 70000
+SPENT = 70000 + 70000 * 0.00015
 FILL_SECONDS = 30.0
 REDELIVERY = "기동 outbox 재전달"
 UPDATE_CHECKER_MODULE = "ante.update.checker"
@@ -58,18 +62,18 @@ def _state(
     }
 
 
-RESERVED_ONLY = _state(trades=0, unpublished=0, fills=0, spent=0, reserved=COST)
-SETTLED = _state(trades=1, unpublished=0, fills=1, spent=COST, reserved=0)
+RESERVED_ONLY = _state(trades=0, unpublished=0, fills=0, spent=0, reserved=RESERVED)
+SETTLED = _state(trades=1, unpublished=0, fills=1, spent=SPENT, reserved=0)
 # 자리마다의 (죽은 직후, 다시 띄운 뒤, 기동의 재전달의 줄).
 AFTER_KILL: dict[str, tuple[dict[str, float], dict[str, float], list[str]]] = {
     "record": (RESERVED_ONLY, RESERVED_ONLY, []),
     "deliver": (
-        _state(trades=1, unpublished=1, fills=0, spent=0, reserved=COST),
+        _state(trades=1, unpublished=1, fills=0, spent=0, reserved=RESERVED),
         SETTLED,
         [f"{REDELIVERY}: 1건"],
     ),
     "mark": (
-        _state(trades=1, unpublished=1, fills=1, spent=COST, reserved=0),
+        _state(trades=1, unpublished=1, fills=1, spent=SPENT, reserved=0),
         SETTLED,
         [f"{REDELIVERY}: 1건"],
     ),
