@@ -362,10 +362,8 @@ class TestCheckKilled:
 
 
 @pytest.fixture
-def armed(env: DaemonHarness, play: Play, monkeypatch: pytest.MonkeyPatch) -> Play:
+def armed(env: DaemonHarness, play: Play) -> Play:
     """주입을 켜고 띄운 대역. 준비 뒤의 걸음을 받는다."""
-    monkeypatch.setattr(harness, "KILL_HELD_SECONDS", 0.2)
-    monkeypatch.setattr(harness, "KILL_WAIT_SECONDS", 0.2)
 
     def _armed(*steps: Callable[[], int | None]) -> _FakeDaemon:
         def _ready() -> None:
@@ -466,9 +464,11 @@ class TestHarness:
         env: DaemonHarness,
         armed: Play,
         tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
         after: Callable[[DaemonHarness], None],
         message: str,
     ) -> None:
+        monkeypatch.setattr(harness, "KILL_WAIT_SECONDS", 0.2)
         env.recorder = harness.RunRecorder(env.root, tmp_path)
         armed(lambda: _write(env, kill_gate.HELD, NEW_PID), lambda: after(env))
         with pytest.raises(HarnessError, match=message):
@@ -477,8 +477,13 @@ class TestHarness:
 
     @pytest.mark.parametrize("returncode", [None, 0, 1])
     def test_a_daemon_that_is_never_held_fails(
-        self, env: DaemonHarness, armed: Play, returncode: int | None
+        self,
+        env: DaemonHarness,
+        armed: Play,
+        monkeypatch: pytest.MonkeyPatch,
+        returncode: int | None,
     ) -> None:
+        monkeypatch.setattr(harness, "KILL_HELD_SECONDS", 0.2)
         armed(lambda: returncode)
         with pytest.raises(HarnessError, match="붙들리지 않았다"):
             env.wait_killed()
