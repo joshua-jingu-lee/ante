@@ -495,6 +495,26 @@ def session_failure_reason(results: Sequence[tuple[str, str]]) -> str | None:
     return None
 
 
+def read_pid_value(path: Path) -> str | None:
+    """PID 파일의 값. 파일이 없으면 ``None``, 쓰는 도중이면 빈 문자열일 수 있다."""
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
+def is_ready(
+    before: str | None, now: str | None, *, starting: bool, sock: bool
+) -> bool:
+    """준비의 판정. ``before``와 ``now``는 띄우기 직전과 지금의 PID 파일의 값이다.
+
+    강제 종료는 PID 파일과 소켓을 남긴다. 그래서 띄우기 직전에 값이 있었으면 지금의
+    값이 그것과 달라야 한다. 지금의 값이 없거나 비었으면 준비가 아니다. 부르는 쪽은
+    PID, ``.starting``, 소켓의 차례로 읽는다(데몬은 ``.starting``을 PID보다 먼저 쓴다).
+    """
+    return bool(now) and now != before and not starting and sock
+
+
 def check_held(
     *,
     entries: Sequence[str],
@@ -830,6 +850,7 @@ class DaemonHarness:
         boot = _Boot(offset=self.daemon_log_path.stat().st_size)
         self._boots.append(boot)
         step = self.recorder.begin_start() if self.recorder is not None else None
+        before = read_pid_value(self.pid_path)
         started = time.monotonic()
         self.proc = subprocess.Popen(
             self.cli_argv("system", "start"),
@@ -849,7 +870,10 @@ class DaemonHarness:
                     f"데몬이 준비 전에 끝났다(래퍼 종료 코드 {returncode})\n"
                     + self.diagnostics()
                 )
-            if self.socket_path.exists() and not self.starting_path.exists():
+            pid = read_pid_value(self.pid_path)
+            starting = self.starting_path.exists()
+            sock = self.socket_path.exists()
+            if is_ready(before, pid, starting=starting, sock=sock):
                 break
             if time.monotonic() >= deadline:
                 raise HarnessError(
@@ -857,7 +881,8 @@ class DaemonHarness:
                     + self.diagnostics()
                 )
             time.sleep(POLL_SECONDS)
-        self.daemon_pid = int(self.pid_path.read_text().strip())
+        assert pid is not None
+        self.daemon_pid = int(pid)
         self.cli("bot", "list")
         self._check_origins(self.daemon_pid)
         boot.ready = True

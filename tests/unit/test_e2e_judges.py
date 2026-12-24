@@ -6,6 +6,7 @@ import ast
 import asyncio
 import contextlib
 import io
+import itertools
 import json
 import logging
 import shutil
@@ -857,11 +858,16 @@ class TestGapExpectation:
 
 
 class _FakeDaemon:
-    """프로세스를 띄우지 않는 가짜 ``Popen``. 로그를 쓰고 준비의 표식을 남긴다."""
+    """프로세스를 띄우지 않는 가짜 ``Popen``. 로그를 쓰고 준비의 표식을 남긴다.
+
+    PID 파일을 지우지 않으므로 띄울 때마다 다른 PID를 쓴다(틀은 앞의 값과 견준다).
+    """
+
+    PIDS = itertools.count(910001)
 
     def __init__(self, env: DaemonHarness, text: str, returncode: int | None) -> None:
         self.env, self.text, self.returncode = env, text, returncode
-        self.pid = 910001
+        self.pid = next(self.PIDS)
         self.stdout = self.stderr = None
 
     def __call__(self, argv: list[str], **kwargs: Any) -> _FakeDaemon:
