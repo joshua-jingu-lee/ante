@@ -24,6 +24,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
+from uuid import uuid4
 
 from tests.e2e import judges
 from tests.e2e.netguard import kill_gate
@@ -68,6 +69,8 @@ ROOT_MARK = "<root>"
 REDACTED = "<redacted>"
 SECRET_KEYS = frozenset({"token", "api_key", "secret", "password"})
 SECRET_SUFFIXES = ("_token", "_secret", "_key")
+SECRET_OPTIONS = frozenset({"--recovery-key", "--key"})
+UNKNOWN_APPROVAL_TYPE = "e2e_retired_type"
 
 
 class HarnessError(AssertionError):
@@ -120,6 +123,21 @@ def run_json_command(
 
     ``env``의 설정 디렉터리가 기록 중인 하네스의 것이면 호출을 그 기록에 남긴다.
     """
+    result, parsed = _run_recorded(
+        argv, env=env, cwd=cwd, expect_failure=expect_failure, timeout=timeout
+    )
+    return _judge_result(result, parsed=parsed, expect_failure=expect_failure)
+
+
+def _run_recorded(
+    argv: Sequence[str],
+    *,
+    env: dict[str, str],
+    cwd: Path,
+    expect_failure: bool,
+    timeout: float = CLI_TIMEOUT_SECONDS,
+) -> tuple[CliResult, bool]:
+    """명령을 실행하고 기록한다. 결과와 stdout이 JSON 하나였는가를 판정 없이 준다."""
     recorder = _RECORDERS.get(env.get("ANTE_CONFIG_DIR", ""))
     started = time.monotonic()
     try:
@@ -133,12 +151,14 @@ def run_json_command(
             timeout=timeout,
             check=False,
         )
-    except BaseException:
+    except BaseException as exc:
         if recorder is not None:
             elapsed = time.monotonic() - started
             recorder.record_cli(argv, None, None, elapsed, expect_failure)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            exc.cmd = mask_secret_args(argv)
         raise
-    return judge_json_command(
+    return _read_result(
         argv,
         proc.returncode,
         proc.stdout,
@@ -160,6 +180,28 @@ def judge_json_command(
     expect_failure: bool,
 ) -> CliResult:
     """끝난 명령의 stdout을 JSON 하나로 읽어 기록하고 성공과 실패를 판정한다."""
+    result, parsed = _read_result(
+        argv,
+        returncode,
+        stdout,
+        stderr,
+        recorder=recorder,
+        seconds=seconds,
+        expect_failure=expect_failure,
+    )
+    return _judge_result(result, parsed=parsed, expect_failure=expect_failure)
+
+
+def _read_result(
+    argv: Sequence[str],
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    *,
+    recorder: RunRecorder | None,
+    seconds: float,
+    expect_failure: bool,
+) -> tuple[CliResult, bool]:
     try:
         payload: Any = json.loads(stdout)
         parsed = True
@@ -170,7 +212,12 @@ def judge_json_command(
         recorder.record_cli(
             argv, returncode, payload, seconds, expect_failure, parsed=parsed
         )
-    result = CliResult(tuple(argv), returncode, payload, stdout, stderr)
+    return CliResult(tuple(argv), returncode, payload, stdout, stderr), parsed
+
+
+def _judge_result(
+    result: CliResult, *, parsed: bool, expect_failure: bool
+) -> CliResult:
     if expect_failure:
         if not result.failed:
             raise CliCallError(_describe("실패가 기대됐지만 성공했다", result))
@@ -182,9 +229,39 @@ def judge_json_command(
     return result
 
 
+def outcome_of(result: CliResult) -> str:
+    """성공이면 ``ok``, 실패면 응답의 오류 코드. 둘 다 아니면 예외다."""
+    if not isinstance(result.payload, dict):
+        raise CliCallError(_describe("stdout이 JSON 객체 하나가 아니다", result))
+    if not result.failed:
+        return "ok"
+    code = result.payload.get("code")
+    if not isinstance(code, str) or not code:
+        raise CliCallError(_describe("실패의 응답에 오류 코드가 없다", result))
+    return code
+
+
+def mask_secret_args(args: Sequence[str]) -> list[str]:
+    """``SECRET_OPTIONS``의 값을 가린 인자. 다음 인자와 ``옵션=값``의 꼴을 본다."""
+    masked: list[str] = []
+    hide = False
+    for arg in args:
+        option, sep, _ = arg.partition("=")
+        if hide:
+            masked.append(REDACTED)
+            hide = False
+        elif sep and option in SECRET_OPTIONS:
+            masked.append(f"{option}={REDACTED}")
+        else:
+            masked.append(arg)
+            hide = arg in SECRET_OPTIONS
+    return masked
+
+
 def _describe(headline: str, result: CliResult) -> str:
     return (
-        f"{headline}\n argv: {list(result.argv)}\n returncode: {result.returncode}\n"
+        f"{headline}\n argv: {mask_secret_args(result.argv)}\n"
+        f" returncode: {result.returncode}\n"
         f" stdout:\n{result.stdout}\n stderr:\n{result.stderr[-4000:]}"
     )
 
@@ -289,11 +366,15 @@ class RunRecorder:
         return value if is_allowed_string(value) else REDACTED
 
     def command_args(self, argv: Sequence[str]) -> list[str]:
-        """인터프리터와 ``-m ante --format json`` 접두를 뺀 명령의 인자."""
+        """인터프리터와 ``-m ante --format json`` 접두를 뺀 명령의 인자.
+
+        비밀값을 받는 옵션의 값은 가린다. 그 밖의 자리에 비밀값이 보이면
+        ``save_record``가 기록을 버린다.
+        """
         args = [str(a) for a in argv[1:]]
         if tuple(args[: len(ANTE_CLI_PREFIX)]) == ANTE_CLI_PREFIX:
             args = args[len(ANTE_CLI_PREFIX) :]
-        return [self.sanitize(a) for a in args]
+        return [self.sanitize(a) for a in mask_secret_args(args)]
 
     def record_cli(
         self,
@@ -627,6 +708,18 @@ def adopt_strategy(daemon: DaemonHarness, strategy_id: str) -> None:
     assert strategy_id in [s["strategy_id"] for s in adopted["strategies"]], adopted
 
 
+def insert_unknown_approval(db_path: Path) -> str:
+    """유형이 목록 밖인 대기 결재 한 행을 넣고 그 id를 준다. DB를 새로 만들지 않는다."""
+    approval_id = str(uuid4())
+    with closing(sqlite3.connect(f"file:{db_path}?mode=rw", uri=True)) as conn, conn:
+        conn.execute(
+            "INSERT INTO approvals (id, type, status, requester, title)"
+            " VALUES (?, ?, 'pending', 'e2e', 'e2e retired type')",
+            (approval_id, UNKNOWN_APPROVAL_TYPE),
+        )
+    return approval_id
+
+
 def ante_src_dir() -> Path:
     """``ante`` 패키지를 담은 디렉터리(설정을 풀지 않고 위치만 찾는다)."""
     spec = importlib.util.find_spec("ante")
@@ -819,15 +912,48 @@ class DaemonHarness:
         command = [sys.executable, "-m", "ante"] if ante is None else [str(ante)]
         return [*command, "--format", "json", *args]
 
-    def cli(self, *args: str, expect_failure: bool = False) -> Any:
-        """CLI를 JSON 형식으로 부르고 출력을 돌려준다."""
+    def _env_as(self, token: str | None) -> dict[str, str]:
+        env = self.env()
+        return env if token is None else env | {"ANTE_MEMBER_TOKEN": token}
+
+    def cli(
+        self, *args: str, expect_failure: bool = False, token: str | None = None
+    ) -> Any:
+        """CLI를 JSON 형식으로 부르고 출력을 돌려준다. ``token``은 이 호출에만 쓴다."""
         result = run_json_command(
             self.cli_argv(*args),
-            env=self.env(),
+            env=self._env_as(token),
             cwd=self.work_dir,
             expect_failure=expect_failure,
         )
         return result.payload
+
+    def outcome(
+        self, *args: str, expect_failure: bool = False, token: str | None = None
+    ) -> str:
+        """CLI를 부르고 성공이면 ``ok``, 실패면 오류 코드를 준다.
+
+        기대와 달라도 예외를 내지 않으므로 값은 끝의 단언에 넣는다(버리면 구조 테스트가
+        잡는다). ``expect_failure``는 정상의 제품에서 기대하는 쪽이고 기록에만 남는다.
+        JSON 객체가 아닌 출력, 코드가 없는 실패, 시간 초과는 예외다.
+        """
+        result, _ = _run_recorded(
+            self.cli_argv(*args),
+            env=self._env_as(token),
+            cwd=self.work_dir,
+            expect_failure=expect_failure,
+        )
+        return outcome_of(result)
+
+    def add_unknown_approval(self) -> str:
+        """유형이 목록 밖인 대기 결재를 DB에 직접 넣고 id를 준다(CLI로는 만들 수 없다).
+
+        쓰기가 데몬과 겹치지 않게 데몬이 떠 있으면 거부한다. 표는 제품이 만든다.
+        """
+        if self.proc is not None and self.proc.poll() is None:
+            raise HarnessError("데몬이 떠 있는 동안에는 DB에 행을 넣지 않는다")
+        self.cli("approval", "list")
+        return insert_unknown_approval(self.db_path)
 
     def spawn_cli(self, *args: str) -> PendingCli:
         """CLI를 JSON 형식으로 띄우고 끝나기를 기다리지 않는다.

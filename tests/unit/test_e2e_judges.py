@@ -1134,7 +1134,7 @@ EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
 _EXCEPTION_NAMES = ("expect_log", "expect_gap")
 _OFF_LIMITS = frozenset({"cleanup", "findings"})
 _PROCESS_MODULES = frozenset({"os", "signal", "subprocess"})
-_CLI_CALLS = frozenset({"cli", "spawn_cli", "cli_argv"})
+_CLI_CALLS = frozenset({"cli", "spawn_cli", "cli_argv", "outcome"})
 
 
 def _scenario_trees(e2e_dir: Path = E2E_DIR) -> dict[str, ast.Module]:
@@ -1161,7 +1161,8 @@ def _annotation_nodes(tree: ast.AST) -> set[int]:
 
 def _bypasses(tree: ast.AST) -> list[str]:
     """판정을 지나지 않게 하는 꼴: 하네스를 직접 만듦, fixture를 바꿈, 정리에 손댐,
-    데몬을 틀 밖에서 띄우거나 끝냄(프로세스를 다루는 모듈, ``system start``)."""
+    데몬을 틀 밖에서 띄우거나 끝냄(프로세스를 다루는 모듈, ``system start``),
+    기대와 달라도 예외를 내지 않는 ``outcome``의 값을 버림."""
     found: list[str] = []
     annotations = _annotation_nodes(tree)
     for node in ast.walk(tree):
@@ -1195,6 +1196,9 @@ def _bypasses(tree: ast.AST) -> list[str]:
             words = [getattr(a, "value", None) for a in node.args[:2]]
             if words == ["system", "start"]:
                 found.append("system start를 직접 부른다")
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            if getattr(node.value.func, "attr", "") == "outcome":
+                found.append("outcome의 값을 버린다")
     return found
 
 
@@ -1233,6 +1237,9 @@ class TestStructure:
             "def test_a(daemon):\n    daemon.cli('system', 'start')",
             "def test_a(daemon):\n    daemon.spawn_cli('system', 'start')",
             "def test_a(daemon):\n    run(daemon.cli_argv('system', 'start'))",
+            "def test_a(daemon):\n    a = daemon.outcome('system', 'start')",
+            "def test_a(daemon):\n    daemon.outcome('bot', 'start', 'b')",
+            "def _stop(env):\n    env.outcome('bot', 'stop', 'b')",
         ],
     )
     def test_bypass_is_found(self, code: str) -> None:
@@ -1249,6 +1256,8 @@ class TestStructure:
                 daemon.start(kill_at="record")
                 daemon.cli("system", "stop")
                 daemon.spawn_cli("bot", "start", "b")
+                seen = {"start": daemon.outcome("bot", "start", "b")}
+                assert daemon.outcome("bot", "stop", "b") == "ok"
             """
         )
         assert _bypasses(ast.parse(code)) == []
