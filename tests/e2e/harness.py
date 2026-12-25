@@ -53,6 +53,8 @@ CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
 CANCEL_GATE_MARKER_ENV = "ANTE_E2E_CANCEL_GATE_MARKER"
 CANCEL_GATE_ENTERED = "entered"
 CANCEL_GATE_RELEASE = "release"
+OPERATOR_FAULT_ENV = "ANTE_E2E_OPERATOR_FAULT"
+OPERATOR_FAULT_MARKER_ENV = "ANTE_E2E_OPERATOR_FAULT_MARKER"
 KILL_SITES = tuple(kill_gate.SITES)
 INSTALLED_BIN_ENV = "ANTE_E2E_INSTALLED_BIN"
 ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
@@ -903,6 +905,9 @@ class DaemonHarness:
         if self.cancel_gate:
             env[CANCEL_GATE_ENV] = str(self.cancel_gate_dir)
             env[CANCEL_GATE_MARKER_ENV] = str(self.cancel_gate_marker_path)
+        if os.environ.get(OPERATOR_FAULT_ENV):
+            env[OPERATOR_FAULT_ENV] = os.environ[OPERATOR_FAULT_ENV]
+            env[OPERATOR_FAULT_MARKER_ENV] = str(self.root / "operator-fault-pids")
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
         return env
@@ -1039,6 +1044,7 @@ class DaemonHarness:
         self.cli("bot", "list")
         self._check_origins(self.daemon_pid)
         self._check_kill_gate(kill_at)
+        self._check_operator_fault()
         spawned.boot.ready = True
         ready = time.monotonic() - spawned.started
         if spawned.step is not None:
@@ -1112,6 +1118,14 @@ class DaemonHarness:
             )
         if kill_at is None and loaded:
             raise HarnessError("켜지 않은 강제 종료의 주입이 데몬에 실렸다")
+
+    def _check_operator_fault(self) -> None:
+        if not os.environ.get(OPERATOR_FAULT_ENV):
+            return
+        marker = self.root / "operator-fault-pids"
+        pids = marker.read_text(encoding="utf-8").split() if marker.exists() else []
+        if str(self.daemon_pid) not in pids:
+            raise HarnessError("변형이 데몬에 실리지 않았다\n" + self.diagnostics())
 
     def wait_killed(self) -> None:
         """첫 체결의 입구에 붙들린 데몬을 놓고, 정한 자리에서 죽은 것을 확인한다."""
