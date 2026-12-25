@@ -911,6 +911,7 @@ class _FakeProc:
 
     def __init__(self, pid: int) -> None:
         self.pid = pid
+        self.stdin = None
         self.stdout = None
         self.stderr = None
         self.returncode = 0
