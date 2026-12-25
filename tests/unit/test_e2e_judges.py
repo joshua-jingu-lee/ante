@@ -1240,6 +1240,7 @@ class TestStructure:
             "def test_a(daemon):\n    daemon.spawn_cli('system', 'start')",
             "def test_a(daemon):\n    run(daemon.cli_argv('system', 'start'))",
             "def test_a(daemon):\n    a = daemon.outcome('system', 'start')",
+            "def test_a(daemon):\n    s = daemon.open_stream('system', 'start')",
             "def test_a(daemon):\n    daemon.outcome('bot', 'start', 'b')",
             "def _stop(env):\n    env.outcome('bot', 'stop', 'b')",
         ],
@@ -1258,6 +1259,7 @@ class TestStructure:
                 daemon.start(kill_at="record")
                 daemon.cli("system", "stop")
                 daemon.spawn_cli("bot", "start", "b")
+                daemon.open_stream("signal", "connect", "--key", "k")
                 seen = {"start": daemon.outcome("bot", "start", "b")}
                 assert daemon.outcome("bot", "stop", "b") == "ok"
             """
