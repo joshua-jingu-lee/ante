@@ -133,8 +133,9 @@ def test_reclaimed_budget_and_changed_settings_reach_the_next_order(
     """회수하면 다음 주문이 예산 부족으로, 규칙을 조이면 규칙으로 거절된다. 다시
     할당하거나 규칙을 풀면 같은 주문이 체결된다. 조인 규칙은 재기동 뒤에도 남는다.
 
-    로그 수준은 모든 재기동의 뒤에 바꾸고 곧바로 되돌린다. 기동의 DEBUG에는 정상의
-    트레이스백이 있어 공통 판정에 걸린다.
+    로그 수준은 모든 재기동의 뒤에 바꾸고 곧바로 되돌린다. DEBUG의 구간에 트레이스백이
+    붙은 줄이 있으면 공통 판정에 걸리므로 구간을 좁게 둔다. 정상의 기동에서 그런 줄이
+    나오는 것을 확인한 것은 아니다.
     """
     daemon.init()
     strategy_id = _submit(daemon, "limit_buy_each_step.py")
