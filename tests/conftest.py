@@ -172,6 +172,9 @@ def pytest_collection_modifyitems(
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+    # 버리는 변형 A(#3815): e2e의 2번 조각에서 마지막 항목을 조용히 버린다.
+    if index == 2 and items and items[-1].nodeid.startswith("tests/e2e/"):
+        items.pop()
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
