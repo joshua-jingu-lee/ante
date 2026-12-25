@@ -19,6 +19,8 @@ class WarningType(StrEnum):
     checkpoint의 전진을 막는 게이트다."""
     STORE_RECOVERED = "store_recovered"
     """0바이트 파티션을 새 수집분으로 자동복구했다. checkpoint의 전진을 막지 않는다."""
+    INSTRUMENTS_UPDATE = "instruments_update"
+    """종목 파일의 갱신이 실패해 건너뛰었다. checkpoint의 전진을 막지 않는다."""
     DERIVED_INDICATORS = "derived_indicators"
     """파생 지표의 계산이 실패했다."""
     EMPTY_CORP_CODE_MAP = "empty_corp_code_map"
