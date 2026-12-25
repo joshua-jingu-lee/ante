@@ -135,6 +135,7 @@ ROE = 당기순이익 / 자본총계
 - 일별 행마다, 결합 키가 그 행의 `date` 이하(같은 날 포함)인 분기 행 가운데 결합 키가 가장 늦은 행 하나의 `net_income`·`total_equity`·`total_debt`를 계산에 쓴다. 그 행에서 null인 값을 다른 분기 행의 값으로 채우지 않는다.
 - 계산기는 일별 행을 다시 쓸 때 `FUNDAMENTAL_SCHEMA`(`ante.data.schemas`)에 있는 열만 남긴다. 그래서 결합에 쓴 분기 행의 `net_income`이 계산한 지표와 함께 일별 행에 그대로 기록되고, `total_equity`·`total_debt`는 일별 행에 기록되지 않는다. 다시 쓴 일별 행 가운데 결합한 분기 행이 없거나 그 행의 `net_income`이 null인 행은 `net_income`이 null이다. fundamental의 natural key는 `(date, source)`라([04-schema.md](04-schema.md)) `date`가 같은 일별 행과 분기 행은 서로 다른 행으로 남는다.
 - 분기 행의 결합 키는 `available_date`다. `available_date`가 null이거나 열이 없으면 `date`에 일수를 더한 날이며, 일수는 `date`의 월이 3·6·9월이면 45일, 12월이면 90일이다. 이 둘로 결합 키가 정해지지 않는 분기 행은 결합하지 않는다.
+- 알려진 한계(#2627): 분기 행의 `date`는 사업연도(`bsns_year`)와 `reprt_code`마다 고정된 달(3·6·9·12월)로 정한 말일이라, 12월 결산이 아닌 회사의 실제 회계기간의 끝과 다를 수 있다. `available_date`가 없으면 결합 키도 이 `date`로 정해진다.
 - TTM(최근 4분기 합산)이나 연환산을 하지 않는다.
 - 분모가 0이거나 null이면 그 지표는 null이다.
 
