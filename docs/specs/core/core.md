@@ -284,7 +284,7 @@ symbol shape 신규 입력 형태)만 SSOT로 소유한다. 나머지 축은 각
 | **C** | `tick` / `fundamental` data_type | OHLCV가 아닌 데이터 유형 | `docs/specs/data-pipeline/01·02·03` | 별개 축. timeframe이 아니라 data_type. 본 계약 밖 |
 | **D** | write-ownership (`<1d`+`tick`=Collector / `1d`+`fundamental`=DataFeed) | 파티션 쓰기 소유자 | `docs/specs/data-pipeline/02-write-ownership.md` | 별개 축. 어느 모듈이 쓰는가의 소유권 분배이며 입력 vocabulary 계약이 아니다 |
 | **E** | 신규 입력 strict ASCII 검증 vs legacy parquet path migration 판별 | 신규 입력 경계 vs 기존 경로 호환 | 신규 입력=본 절(`### KRX symbol shape`), legacy path migration 판별=`src/ante/data/store.py`(`\d` 보존) | 신규 입력 형태만 본 계약 SSOT. legacy 경로 판별 regex는 별개 축(아래 "Legacy 호환 정책") |
-| **F** | fundamental cadence/periodicity (`quarterly`/`annual`) | 재무 데이터 주기 | (현재 `dataset.timeframe` 필드에 overload — 정리는 후보 D deferral) | **별개 축. 본 canonical OHLCV-timeframe 계약에 포함하지 않는다.** 현재 `dataset.timeframe` 필드에 overload된 cross-surface 불일치는 #1612가 만든 것이 아니다. 본 절은 "fundamental cadence는 OHLCV bar timeframe과 별개 축이며 그 필드 의미 정리는 후보 D" 까지만 명문화하고 값 정의·필드 재설계는 하지 않는다 |
+| **F** | fundamental cadence/periodicity (`quarterly`/`annual`) | 재무 데이터 주기 | — | **별개 축. 본 canonical OHLCV-timeframe 계약에 포함하지 않는다.** |
 
 (D-016 `### exchange vs market vs source vs broker_type` 절과 동형 구조: 같은 리터럴이라도
 어느 축의 값인지에 따라 규율 SSOT가 다르며 값을 섞지 않는다.)
@@ -309,7 +309,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 | `data validate` CLI | `{1m,5m,15m,1h,1d}` | non-zero exit + 구조화 error payload | enforcement·에러코드는 **#1605 정렬 사안** |
 | `feed inject` | `{1m,5m,15m,1h,1d}` | 거부 (구조화 error) | enforcement·에러 계층은 **#1606 정렬 사안** |
 | Instrument import KRX symbol | **exchange=KRX일 때** `^[0-9]{6}$` (축 E 신규 입력); 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`)는 symbol-shape 미적용(1.0 비목표) | non-zero exit + 구조화 error payload (exchange=KRX 행에 한함) | symbol shape enforcement는 **#1611 정렬 사안**. ingress = `src/ante/cli/commands/instrument.py` import handler |
-| Data dataset `timeframe` filter | `{1m,5m,15m,1h,1d}` | **400 (기구현)** | `timeframe`은 #1594에서 vocabulary 외 값 **400 거부 기구현**. `symbol`은 별개 축 — datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 **exact-match 필터로만** 처리한다(매칭 데이터 미존재 시 **200 empty**, legacy out-of-vocab symbol dir(`ohlcv/<tf>/KRX/<sym>`)이 저장돼 있으면 그 dataset을 반환 — 아래 "Legacy out-of-vocabulary 호환 정책"과 정합). `symbol` vocabulary 거부 자체는 **#1594 아님**, exchange-aware symbol SSOT 후속(#1613 코드 SSOT 체인) **정렬 사안** |
+| Data dataset `timeframe` filter | `{1m,5m,15m,1h,1d}` | `data list`가 `DATA_INVALID_FILTER`로 거부 | `symbol`은 별개 축 — datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 **exact-match 필터로만** 처리한다(매칭 데이터 미존재 시 **빈 목록**, legacy out-of-vocab symbol dir(`ohlcv/<tf>/KRX/<sym>`)이 저장돼 있으면 그 dataset을 반환 — 아래 "Legacy out-of-vocabulary 호환 정책"과 정합). `symbol` vocabulary 거부 자체는 **#1594 아님**, exchange-aware symbol SSOT 후속(#1613 코드 SSOT 체인) **정렬 사안** |
 | Live DataCollector write·경로 생성 | **OHLCV `{1m,5m,15m,1h}`만** (`1d`는 write-ownership상 DataFeed 소유라 제외, `tick`은 별도 data_type라 제외) | enforcement 구현 (#1614 완료, `src/ante/data/collector.py:_is_valid_ingress`) | ingress enforcement는 `_is_valid_ingress`가 `is_valid_timeframe`(#1613), `timeframe != "1d"` write-ownership guard, `is_krx_symbol`(#1613) 검사로 구현 (#1614 완료, #1613 derive). 본 행은 "Collector write vocabulary는 OHLCV `{1m,5m,15m,1h}`로 한정(축 D상 `1d`·축 C상 `tick` 제외)" 경계만 명시 |
 
 판정 보조 노트:
@@ -320,8 +320,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
   표 축 B에 따라 `10s`/`30s`는 timeframe vocabulary가 아니라 subminute 파티셔닝
   해상도(`data-feed/04-schema.md` 규율)다.
 - 시나리오 3(`quarterly`/`annual`이 canonical timeframe인가): 축 F에 따라 fundamental
-  cadence는 OHLCV bar timeframe과 별개 축이며, 본 canonical 계약에 포함하지 않는다
-  (`dataset.timeframe` 필드 overload 정리는 후보 D deferral).
+  cadence는 OHLCV bar timeframe과 별개 축이며, 본 canonical 계약에 포함하지 않는다.
 - 시나리오 4(Collector가 `1d`를 쓰는가): 축 D(write-ownership, `data-pipeline/02`
   규율)에 따라 `1d`는 DataFeed 소유이며 Collector write vocabulary는 OHLCV
   `{1m,5m,15m,1h}`로 한정된다.
@@ -353,10 +352,9 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 | Instrument import KRX symbol shape enforcement (primary 소비자 — exchange=KRX 행 symbol 검증 경계) | `src/ante/cli/commands/instrument.py` import handler (`instrument_import`, import row 검증 루프 — 현재 `is_canonical(exchange)`로 exchange만 검증하고 KRX symbol shape는 미검증; #1611이 exchange=KRX 행에 symbol shape 검증 추가 대상) | #1611 |
 | legacy parquet path migration KRX 판별 (축 E legacy 판별 — 신규 입력 검증과 별개 축) | `src/ante/data/store.py:34` `_KRX_SYMBOL_PATTERN`(`^\d{6}$`) + `:74` `migrate_parquet_paths` | **축 E legacy 판별 — #1611 enforcement 대상 아님** (store.py legacy 호환 무손상 보존, "Legacy out-of-vocabulary 호환 정책" 규율) |
 | RuleEngine OrderRequestEvent KRX numeric preflight (#1299 기존 동작) | `src/ante/rule/engine.py:55` `_KRX_NUMERIC_SYMBOL_PATTERN`(`^[0-9]{6}$`) OrderRequestEvent preflight | **#1299 기존 동작 — 본 SSOT 도입으로 동작 불변, #1611 아님** |
-| Data dataset `timeframe` filter (기구현 400) | `src/ante/data/datasets.py` timeframe validation | #1594 |
-| Data dataset `symbol` filter (exact-match·미거부 — 독립 행) | `src/ante/data/datasets.py` datasets `symbol` query (datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 exact-match 필터로만 처리 — 미매칭 시 200 empty, legacy out-of-vocab symbol dir이 저장돼 있으면 그 dataset 반환; **#1594 아님**, Legacy 호환 정책과 정합) | **#1613 코드 SSOT 체인** (exchange-aware symbol SSOT 후속 정렬 사안) |
+| Data dataset `timeframe` filter | `src/ante/data/datasets.py` timeframe validation | #1594 |
+| Data dataset `symbol` filter (exact-match·미거부 — 독립 행) | `src/ante/data/datasets.py` datasets `symbol` query (datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 exact-match 필터로만 처리 — 미매칭 시 빈 목록, legacy out-of-vocab symbol dir이 저장돼 있으면 그 dataset 반환; **#1594 아님**, Legacy 호환 정책과 정합) | **#1613 코드 SSOT 체인** (exchange-aware symbol SSOT 후속 정렬 사안) |
 | **Live DataCollector write·경로 생성** (OHLCV `{1m,5m,15m,1h}`만, `1d`·`tick` 제외 — 독립 행) | `src/ante/data/collector.py:61-150` `DataCollector.start/add_data/_collect_loop/_flush` live write | **#1614** (Depends on #1613) |
-| fundamental cadence `dataset.timeframe` overload reconciliation (축 F — 후보 D deferral 행) | fundamental dataset 표현 정리 | **후보 D** (deferral, 사람 등록 surface) |
 
 ## 시계
 
