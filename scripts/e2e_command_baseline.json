@@ -4,16 +4,10 @@
     "signal connect"
   ],
   "runtime_ipc": [
-    "account activate",
-    "account suspend",
     "bot signal-key",
     "broker balance",
     "broker order-history",
     "broker positions",
-    "broker status",
-    "config set",
-    "rule update",
-    "strategy set-status",
-    "treasury deallocate"
+    "broker status"
   ]
 }
