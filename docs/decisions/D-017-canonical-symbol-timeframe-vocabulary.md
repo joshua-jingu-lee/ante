@@ -72,6 +72,12 @@ A~F, per-surface 허용/거부·에러 계약 매트릭스, legacy 호환 정책
   OHLCV-timeframe 계약은 `quarterly`/`annual`을 포함하지 않으며, 축 F를 "별개 축,
   필드 의미 정리는 후보 D" 까지만 명문화한다. 후보 D 이슈는 plan-preflight 계약상
   자동 생성하지 않고(사람 등록 surface) 경계만 명시·deferral한다.
+
+  > **정정 (#2485, 2026-12-25)**: 지금 코드에서 재무 데이터셋의 `timeframe`은 빈
+  > 문자열이고(`src/ante/data/datasets.py`), 재무 parquet은 월별 파티션으로
+  > 저장된다(`src/ante/data/store.py`). 「후보 D」의 미룸은 이 정정으로 닫는다.
+  > 아래 표의 「후보 D」 행과 마지막 문단의 「후보 D」도 같다.
+
 - 기존 분산 SSOT를 core.md 단일 계약으로 수렴시킨 이유: 인라인 SSOT 표기·분산된
   normative 서술이 여러 스펙에 흩어져 있으면 drift가 누적된다. core.md 절을 단일
   참조점으로 두고 영향 스펙은 pointer-line으로 가리키게 하여 SSOT 위치를 단일화한다
@@ -94,6 +100,11 @@ A~F, per-surface 허용/거부·에러 계약 매트릭스, legacy 호환 정책
 | Data dataset `symbol` filter (exact-match·미거부) | datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 exact-match 필터로만 처리 — 미매칭 200 empty, legacy out-of-vocab symbol dir 저장 시 그 dataset 반환 (Legacy 호환 정책과 정합, **#1594 아님**) — exchange-aware symbol SSOT 후속 정렬 | **#1613 코드 SSOT 체인** |
 | **Live DataCollector write·경로 생성** (OHLCV `{1m,5m,15m,1h}`만, `1d`·`tick` 제외) | 누락 소비자 ingress enforcement 추적 폐쇄 | **#1614** (Depends on #1613) |
 | fundamental cadence `dataset.timeframe` overload reconciliation (축 F) | fundamental dataset 표현 ↔ #1594 datasets 조회 OHLCV-only 400 cross-surface 불일치 docs 정합화 | **후보 D** (deferral, 사람 등록) |
+
+> **정정 (#2485, 2026-12-25)**: 이 문서의 「400」과 「200 empty」는 `GET /api/data/datasets`의
+> 응답이며, HTTP 서버는 [D-018](D-018-core-interface-cli-ipc.md)에서 제거하기로 했다. 지금은
+> `ante data list`가 vocabulary 외 `timeframe`을 `DATA_INVALID_FILTER`로 거부하고, 맞는
+> 데이터가 없으면 빈 목록을 돌려준다(`src/ante/cli/commands/data.py`).
 
 본 ADR과 영향 스펙(data-pipeline/data-feed/strategy)은 core.md
 `## Canonical Symbol/Timeframe Vocabulary` 절을 단일 참조점으로 가리킨다. 영향
