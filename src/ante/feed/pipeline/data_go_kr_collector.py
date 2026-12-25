@@ -207,7 +207,7 @@ class DataGoKrCollector:
         rows_written += self._store_ohlcv(df, store, symbols, target_date, warns)
         rows_written += self._store_fundamental(df, store, symbols)
 
-        instruments_written = self._store_instruments(df, store)
+        instruments_written = self._update_instruments(df, store, target_date, warns)
 
         logger.info(
             "data.go.kr 수집 완료: date=%s symbols=%d rows=%d instruments=%d",
@@ -270,6 +270,37 @@ class DataGoKrCollector:
     _INSTRUMENTS_COLUMNS = ("symbol", "exchange", "name", "market")
 
     @classmethod
+    def _update_instruments(
+        cls,
+        df: pl.DataFrame,
+        store: ParquetStore,
+        target_date: str,
+        warns: list[dict[str, Any]],
+    ) -> int:
+        """종목 파일을 갱신하고, 실패하면 경고를 남기고 0을 반환한다."""
+        try:
+            return cls._store_instruments(df, store)
+        except (Exception, pl.exceptions.PanicException) as exc:
+            logger.warning(
+                "data.go.kr instruments: date=%s 갱신 실패 — 이번 갱신을 건너뜀, "
+                "기존 파일이 있으면 그대로 (%s)",
+                target_date,
+                exc,
+            )
+            warns.append(
+                {
+                    "date": target_date,
+                    "source": "data_go_kr",
+                    "type": WarningType.INSTRUMENTS_UPDATE,
+                    "message": (
+                        "종목 파일(.feed/instruments.parquet) 갱신 실패 — 이번 갱신을 "
+                        f"건너뜀, 기존 파일이 있으면 그대로: {exc}"
+                    ),
+                }
+            )
+            return 0
+
+    @classmethod
     def _store_instruments(cls, df: pl.DataFrame, store: ParquetStore) -> int:
         """종목 메타데이터를 `.feed/instruments.parquet`에 upsert한다."""
         if "srtnCd" not in df.columns:
@@ -322,13 +353,6 @@ class DataGoKrCollector:
             except FileNotFoundError:
                 merged = new_df
                 preserve_existing_mode = False
-            except Exception as exc:
-                logger.warning(
-                    "data.go.kr instruments: 기존 파일 읽기 실패 — 보존, "
-                    "write 건너뜀 (%s)",
-                    exc,
-                )
-                return 0
             else:
                 merged = cls._merge_instruments(existing, new_df)
         else:
