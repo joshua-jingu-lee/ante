@@ -36,8 +36,8 @@ master가 아니면 `PermissionError`를 발생시킨다.
 별도 정책 이슈에서 reserved scope `member:admin`을 활성화한 뒤 표면을 정렬한다.
 
 `member list`, `member info`, `member list-invalid-roles`는 조회 명령이므로 본
-master-only 정책의 적용 대상이 아니다. `member reset-password`와
-`member regenerate-recovery-key`는 인증 수단이 recovery key 또는 현재 패스워드
+master-only 정책의 적용 대상이 아니다. `member reset-password`,
+`member regenerate-recovery-key`, `member recover-token`은 인증 수단이 recovery key 또는 현재 패스워드
 자체이므로 별도 공개 명령 allowlist 경로를 따른다
 ([cli/03-commands.md — 공개 명령 allowlist](../cli/03-commands.md#공개-명령-allowlist--인증-면제) 참조).
 
@@ -129,6 +129,19 @@ ante member rotate-token strategy-dev-01
 # 새 토큰: ante_ak_3f7x...
 ```
 
+### `ante member recover-token`
+
+master가 자기 토큰을 현재 패스워드로 다시 받는다. 현재 패스워드는 stdin prompt가 아니라
+`--password-env <ENV_NAME>` 또는 `--password-file <PATH>`로 전달한다. 입력이 잘못됐을 때의
+오류는 `regenerate-recovery-key`와 같다.
+
+```
+$ ante member recover-token --password-env ANTE_PASSWORD
+#   기존 토큰이 즉시 무효화되었습니다.
+#   새 토큰: ante_hk_5r9w...
+#   이 토큰은 다시 표시되지 않습니다.
+```
+
 ### `ante member reset-password`
 
 새 패스워드는 stdin prompt가 아니라 `--new-password-env <ENV_NAME>` 또는
@@ -141,13 +154,13 @@ $ export ANTE_NEW_PASSWORD='새-패스워드-원문'
 $ ante member reset-password \
     --recovery-key ANTE-RK-7F3X-... \
     --new-password-env ANTE_NEW_PASSWORD
-# ✅ 패스워드가 변경되었습니다.
+# ✅ 패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. 'ante member recover-token'으로 새 토큰을 받으세요.
 
 # 또는 파일에서 새 패스워드 읽기
 $ ante member reset-password \
     --recovery-key ANTE-RK-7F3X-... \
     --new-password-file /run/secrets/ante_new_password
-# ✅ 패스워드가 변경되었습니다.
+# ✅ 패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. 'ante member recover-token'으로 새 토큰을 받으세요.
 ```
 
 `--new-password-env`/`--new-password-file` 모두 누락이면 prompt 없이 `CLI_MISSING_REQUIRED_INPUT`

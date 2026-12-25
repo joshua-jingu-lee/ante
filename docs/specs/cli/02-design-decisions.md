@@ -169,7 +169,7 @@ CLI는 해당 규칙을 command 실행 전에 적용하는 표면이다.
 `get_member_id`(시그니처와 설명은 소스의 독스트링이 정본이다).
 인증이 없거나(`auth_required`) 실패하면(`auth_failed`) 진입점 훅이 오류 봉투를 내고 종료 코드 1로 끝낸다.
 
-**인증 면제 커맨드 경로**: `ante init`, `ante member reset-password`, `ante member regenerate-recovery-key` (토큰 없이 실행 가능)
+**인증 면제 커맨드 경로**: `ante init`, `ante member reset-password`, `ante member regenerate-recovery-key`, `ante member recover-token` (토큰 없이 실행 가능)
 
 **Auth error envelope code 정책 (SSOT reference)**:
 
@@ -200,7 +200,7 @@ exit 1로 종료한다. CLI 표면 가드(`@require_scope`)는 `member:admin` sc
 1.0에서는 **reserved (현재 미사용)**이다. agent 위임이 필요해지면 별도 정책
 이슈에서 reserved scope를 활성화한 뒤 표면을 정렬한다.
 
-`ante member reset-password`와 `ante member regenerate-recovery-key`는 인증
+`ante member reset-password`, `ante member regenerate-recovery-key`, `ante member recover-token`은 인증
 수단이 recovery key 또는 현재 패스워드 자체이므로 위 master-only 정책과 별도로
 공개 명령 allowlist 경로([03-commands.md — 공개 명령 allowlist](03-commands.md#공개-명령-allowlist--인증-면제))를 따른다.
 
@@ -235,7 +235,7 @@ CLI는 default-deny + allowlist (opt-out) 정책을 적용한다. 새 명령 추
 
 **게이트-면제 메타 경로 (allowlist와 분리)**:
 
-다음 경로는 "공개 명령 allowlist"(4개 명령)와는 별개로 인증 게이트 자체가 적용되지
+다음 경로는 "공개 명령 allowlist"(5개 명령)와는 별개로 인증 게이트 자체가 적용되지
 않는다. 어떤 명령에 대해서도 평등하게 적용되는 메타 입력이기 때문이다.
 
 | 게이트-면제 경로 | 사유 | 코드 cite |
@@ -245,7 +245,7 @@ CLI는 default-deny + allowlist (opt-out) 정책을 적용한다. 새 명령 추
 | `ante --version` | `@click.version_option`(`src/ante/cli/main.py:94`)이 root 콜백 진입 전 처리. 메타데이터 출력. | 동일. |
 | Click resilient parsing 경로 | `click`이 자동완성(shell completion) 등을 위해 명시적으로 `ctx.resilient_parsing=True`로 옵션 파싱을 시도할 때. 이 모드에서는 부작용을 일으키지 않아야 한다. **nested `--help`는 click 버전에 따라 부모 콜백 invoke 시점에 `resilient_parsing`이 `True`가 아닐 수 있으므로 위 nested help 행과 별도로 다룬다.** | `authenticate_member(ctx)`는 `ctx.resilient_parsing`이 True면 즉시 return하여 인증을 건너뛴다(`src/ante/cli/middleware.py`의 `authenticate_member`). `AuthenticatedGroup` factory(#1404 적용)도 동일 가드를 갖는다. |
 
-이 면제 경로는 4개 명령 allowlist와 다른 결로 운영된다.
+이 면제 경로는 5개 명령 allowlist와 다른 결로 운영된다.
 
 - **공개 명령 allowlist**: 명령 자체가 인증 없이 실행되어야 하는 부트스트랩/복구 경로.
   명령 추가 시 도메인 invariant(재진입 가드, 현재 패스워드 요구 등) 검증이 필요하다.
@@ -350,6 +350,6 @@ CLI 명령 시그니처의 SSOT는 [03-commands.md](03-commands.md)다.
 3. 서버의 `IPCServer`가 수신 → `ServiceRegistry`의 서비스 실행 → EventBus 이벤트 전파
 4. 결과를 CLI에 반환하여 출력
 
-`ante member reset-password`와 `ante member regenerate-recovery-key`처럼 인증 면제
+`ante member reset-password`, `ante member regenerate-recovery-key`, `ante member recover-token`처럼 인증 면제
 recovery 커맨드가 서버 실행 중 런타임 경로를 사용할 때는 토큰 대신 recovery key 또는
 현재 패스워드를 서버 서비스가 검증한다.

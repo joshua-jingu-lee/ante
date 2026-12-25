@@ -1,4 +1,4 @@
-"""member 12개 명령 × 성공 분기 × {text, json}의 출력 바이트를 고정한다 (#2773).
+"""member 13개 명령 × 성공 분기 × {text, json}의 출력 바이트를 고정한다 (#2773).
 
 비교 대상은 stdout과 stderr를 합친 ``result.output`` 전체다. 서버 가동 여부
 (``is_active_runtime``)로 갈리는 명령은 IPC 분기와 직접 실행 분기를 각각
@@ -20,6 +20,7 @@ from ante.member.service import InvalidRoleScan
 
 _TOKEN_REGISTER = "fresh-token-xyz"
 _TOKEN_ROTATE = "new-token-abc"
+_TOKEN_RECOVER = "recovered-token-abc"
 _RECOVERY_KEY = "fresh-recovery-key-xyz"
 _PASSWORD_ENV = "ANTE_TEST_MEMBER_BYTES_PASSWORD"
 _CONFIG_DIR = "/nonexistent/ante-fixture"
@@ -97,6 +98,9 @@ _CASES: dict[str, tuple[list[str], bool]] = {
         "regenerate_recovery_key",
         ["member", "regenerate-recovery-key", "--password-env", _PASSWORD_ENV],
     ),
+    **_runtime_cases(
+        "recover_token", ["member", "recover-token", "--password-env", _PASSWORD_ENV]
+    ),
 }
 
 _SECRETS: dict[str, str] = {
@@ -106,6 +110,8 @@ _SECRETS: dict[str, str] = {
     "rotate_token_direct": _TOKEN_ROTATE,
     "regenerate_recovery_key_ipc": _RECOVERY_KEY,
     "regenerate_recovery_key_direct": _RECOVERY_KEY,
+    "recover_token_ipc": _TOKEN_RECOVER,
+    "recover_token_direct": _TOKEN_RECOVER,
 }
 
 _IPC_RESULTS: dict[str, dict[str, Any]] = {
@@ -129,6 +135,7 @@ _IPC_RESULTS: dict[str, dict[str, Any]] = {
     "rotate_token": {"member_id": "agent-1", "token": _TOKEN_ROTATE},
     "reset_password": {},
     "regenerate_recovery_key": {"recovery_key": _RECOVERY_KEY},
+    "recover_token": {"member_id": "test-master", "token": _TOKEN_RECOVER},
 }
 
 
@@ -148,6 +155,8 @@ def _prepare_service(branch: str, svc: AsyncMock) -> None:
     svc.reactivate.return_value = _member("agent-1")
     svc.revoke.return_value = _member("agent-1", status="revoked")
     svc.rotate_token.return_value = (_member("agent-1"), _TOKEN_ROTATE)
+    svc.get_master.return_value = _MASTER
+    svc.recover_token.return_value = (_MASTER, _TOKEN_RECOVER)
     svc.get.return_value = _member(
         "agent-1",
         emoji="🦊",
@@ -204,10 +213,20 @@ def _invoke_case(
     async def _create_service(ctx: Any = None) -> AsyncIterator[AsyncMock]:
         yield svc
 
+    @asynccontextmanager
+    async def _create_service_with_db(ctx: Any = None) -> AsyncIterator[Any]:
+        yield svc, AsyncMock()
+
     full_args = ["--format", "json", *args] if mode == "json" else list(args)
     with ExitStack() as stack:
         stack.enter_context(
             patch("ante.cli.commands.member._create_service", new=_create_service)
+        )
+        stack.enter_context(
+            patch(
+                "ante.cli.commands.member._create_service_with_db",
+                new=_create_service_with_db,
+            )
         )
         stack.enter_context(
             patch("ante.cli.cold_path.is_active_runtime", return_value=active)
@@ -578,19 +597,27 @@ _MEMBER_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         "  }\n"
         "}\n"
     ),
-    ("reset_password_ipc", "text"): ("패스워드가 변경되었습니다.\n"),
+    ("reset_password_ipc", "text"): (
+        "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+        "'ante member recover-token'으로 새 토큰을 받으세요.\n"
+    ),
     ("reset_password_ipc", "json"): (
         "{\n"
         '  "status": "ok",\n'
-        '  "message": "패스워드가 변경되었습니다.",\n'
+        '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
+        "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
         '  "data": {}\n'
         "}\n"
     ),
-    ("reset_password_direct", "text"): ("패스워드가 변경되었습니다.\n"),
+    ("reset_password_direct", "text"): (
+        "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+        "'ante member recover-token'으로 새 토큰을 받으세요.\n"
+    ),
     ("reset_password_direct", "json"): (
         "{\n"
         '  "status": "ok",\n'
-        '  "message": "패스워드가 변경되었습니다.",\n'
+        '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
+        "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
         '  "data": {}\n'
         "}\n"
     ),
@@ -626,6 +653,36 @@ _MEMBER_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         "  }\n"
         "}\n"
     ),
+    ("recover_token_ipc", "text"): (
+        "  기존 토큰이 즉시 무효화되었습니다.\n"
+        "  새 토큰: recovered-token-abc\n"
+        "  이 토큰은 다시 표시되지 않습니다.\n"
+    ),
+    ("recover_token_ipc", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "member_id": "test-master",\n'
+        '    "token": "recovered-token-abc"\n'
+        "  }\n"
+        "}\n"
+    ),
+    ("recover_token_direct", "text"): (
+        "  기존 토큰이 즉시 무효화되었습니다.\n"
+        "  새 토큰: recovered-token-abc\n"
+        "  이 토큰은 다시 표시되지 않습니다.\n"
+    ),
+    ("recover_token_direct", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "",\n'
+        '  "data": {\n'
+        '    "member_id": "test-master",\n'
+        '    "token": "recovered-token-abc"\n'
+        "  }\n"
+        "}\n"
+    ),
 }
 
 
@@ -634,7 +691,7 @@ class TestMemberOutputBytes:
         assert set(_MEMBER_OUTPUT_BYTES) == {
             (branch, mode) for branch in _CASES for mode in ("text", "json")
         }
-        assert len(_MEMBER_OUTPUT_BYTES) == 46
+        assert len(_MEMBER_OUTPUT_BYTES) == 50
 
     @pytest.mark.parametrize(
         ("branch", "mode"), [(b, m) for b in _CASES for m in ("text", "json")]

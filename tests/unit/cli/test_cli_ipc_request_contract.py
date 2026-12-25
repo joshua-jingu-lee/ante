@@ -71,6 +71,7 @@ ROWS: tuple[Row, ...] = (
         PW,
     ),
     Row(("member", "regenerate-recovery-key"), ("--password-env", PASSWORD_ENV), PW),
+    Row(("member", "recover-token"), ("--password-env", PASSWORD_ENV), PW),
     *_rows(
         "bot create",
         ("--name", "n", "--strategy", "s", "--account", ACCOUNT),
@@ -287,7 +288,7 @@ def _judge(registry: CommandRegistry, command: str, args: Any) -> None:
 
 def test_rows_cover_every_runtime_ipc_contract() -> None:
     contracts = _runtime_contracts()
-    assert len(contracts) == 40
+    assert len(contracts) == 41
     assert {row.path for row in ROWS} == set(contracts)
 
 
@@ -295,7 +296,7 @@ def test_sent_commands_are_every_registered_command_but_the_stream(
     sent: list[Sent],
 ) -> None:
     registered = set(_registry().commands)
-    assert len(registered) == 42
+    assert len(registered) == 43
     assert {item.command for item in sent} == registered - STREAM_COMMANDS
 
 

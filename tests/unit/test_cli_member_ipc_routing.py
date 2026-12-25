@@ -192,6 +192,26 @@ class TestIpcFirstRouting:
         payload = json.loads(result.output)["data"]
         assert payload["recovery_key"] == SECRET_RECOVERY_KEY
 
+    def test_recover_token_ipc_sends_the_password_only(self) -> None:
+        """recover-token은 패스워드만 보내고 대상은 서버가 정한다."""
+        ipc_send = AsyncMock(
+            return_value={"member_id": "master", "token": SECRET_TOKEN}
+        )
+        with (
+            patch("ante.cli.cold_path.is_active_runtime", return_value=True),
+            patch("ante.cli.commands.ipc_helpers.ipc_send", new=ipc_send),
+            patch.dict("os.environ", {"ANTE_REGEN_PW": "current-pw-value"}),
+        ):
+            result = _invoke(
+                ["member", "recover-token", "--password-env", "ANTE_REGEN_PW"]
+            )
+        assert result.exit_code == 0, result.output
+        assert ipc_send.await_args.args == (
+            "member.recover_token",
+            {"password": "current-pw-value"},
+        )
+        assert "actor" not in ipc_send.await_args.kwargs
+
     def test_reset_password_ipc_sends_secret_only(self) -> None:
         """(a) reset-password IPC 경로가 secret 만 보내고 master-lookup 은
         서버가 수행(client member_id 미전송)."""
@@ -384,6 +404,11 @@ class TestRegisterIpcErrorCode:
 _MALFORMED = "IPC 응답이 계약과 다릅니다"
 _TIMEOUT = "서버 응답 시간 초과"
 
+_RECOVER_HINT = (
+    "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
+    "있으니 'ante member recover-token' 명령으로 다시 받으세요."
+)
+
 _SECRET_MISSING = [
     pytest.param(
         ["member", "register", "--id", "new-agent", "--type", "agent"],
@@ -401,6 +426,20 @@ _SECRET_MISSING = [
         "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
         "있으니 'ante member rotate-token target' 명령으로 다시 재발급하세요.",
         id="rotate-token",
+    ),
+    pytest.param(
+        ["member", "rotate-token", "master"],
+        {"member_id": "master"},
+        ("새 토큰:",),
+        _RECOVER_HINT,
+        id="rotate-own-token",
+    ),
+    pytest.param(
+        ["member", "recover-token", "--password-env", "ANTE_REGEN_PW"],
+        {"member_id": "master"},
+        ("새 토큰:",),
+        _RECOVER_HINT,
+        id="recover-token",
     ),
     pytest.param(
         ["member", "regenerate-recovery-key", "--password-env", "ANTE_REGEN_PW"],

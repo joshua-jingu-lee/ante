@@ -33,6 +33,7 @@ leaf 이름이 우연히 같은 명령은 면제 대상이 아니다).
 | `ante init` | `("init",)` | 부트스트랩: 시스템 파일 골격, master 계정, test account를 1회 생성한다. 토큰 자체가 아직 발급되지 않은 상태. 재진입 가드(`init` 콜백이 파일·master 계정·테스트 계좌가 모두 있으면 `CliAlreadyInitializedError`로 거부하는 분기, 테스트 `test_state1_all_exist_rejects`)가 이미 init된 시스템에서 명령을 거부한다. |
 | `ante member reset-password --recovery-key ...` | `("member", "reset-password")` | 패스워드 분실 복구. recovery key 자체가 인증 수단이다. 서버 측에서 recovery key 해시를 검증한 뒤 새 패스워드를 적용한다. |
 | `ante member regenerate-recovery-key (--password-env\|--password-file)` | `("member", "regenerate-recovery-key")` | recovery key 재발급. 현재 패스워드 입력이 인증 수단이다(코드 invariant). |
+| `ante member recover-token (--password-env\|--password-file)` | `("member", "recover-token")` | master 자신의 토큰 재발급. 현재 패스워드 입력이 인증 수단이다. 서버 측에서 활성인 master인지와 패스워드 해시를 검증한다. |
 
 **후보에서 제거**: `ante login` — CLI는 `ANTE_MEMBER_TOKEN` 환경변수 모델이며 별도
 `login` 명령은 spec과 코드 모두에 존재하지 않는다(`grep -rn 'name="login"|@.*group.command.*login' src/ante/cli/` 결과 empty).
@@ -59,7 +60,7 @@ allowlist 후보에서 제거한다.
 1. 본 allowlist 표에 행 추가 (명령, 경로 tuple, 근거)
 2. 코드의 `_AUTH_EXEMPT_COMMAND_PATHS`에 동일 tuple 등록
 3. 인증 없이 호출되어도 안전한지 도메인별 invariant(예: `ante init`의 재진입 가드,
-   `regenerate-recovery-key`의 현재 패스워드 요구) 검증
+   `regenerate-recovery-key`와 `recover-token`의 현재 패스워드 요구) 검증
 
 ## 실행 분류
 
@@ -244,6 +245,16 @@ JSON 출력이 필요하면 root 전역 옵션을 사용한다:
 
 - `--password-env` 또는 `--password-file` 중 정확히 하나를 사용한다.
 - prompt 기반 현재 패스워드 입력은 제거되었다.
+
+#### `ante member recover-token` 입력 계약
+
+```bash
+ante member recover-token \
+  (--password-env ENV_NAME | --password-file PATH)
+```
+
+- `--password-env` 또는 `--password-file` 중 정확히 하나를 사용한다.
+- 대상은 항상 master이며 멤버 ID를 받지 않는다.
 
 ### `ante bot` — 봇 관리
 
@@ -730,6 +741,7 @@ ante member set-emoji <member_id> <emoji>               # 멤버 이모지 설�
 ante member update-scopes <member_id> --scopes <comma-separated scopes>  # 멤버 권한 범위 변경 (master-only)
 ante member reset-password --recovery-key <key> (--new-password-env ENV_NAME | --new-password-file PATH)  # 비밀번호 초기화 (공개 명령 allowlist — recovery key가 인증 수단)
 ante member regenerate-recovery-key (--password-env ENV_NAME | --password-file PATH)  # 복구 키 재발급 (공개 명령 allowlist — 현재 패스워드가 인증 수단)
+ante member recover-token (--password-env ENV_NAME | --password-file PATH)  # master 자신의 토큰 재발급 (공개 명령 allowlist — 현재 패스워드가 인증 수단)
 ```
 
 `member list/info`와 `member list-invalid-roles`는 오프라인 조회가 가능하다. 단,

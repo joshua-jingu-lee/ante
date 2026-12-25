@@ -74,7 +74,7 @@ def test_commands_property(registry: CommandRegistry) -> None:
 
 
 def test_register_all_handlers() -> None:
-    """register_all_handlers가 42개 핸들러를 등록 (account.delete 제외).
+    """register_all_handlers가 43개 핸들러를 등록 (account.delete 제외).
 
     `account.delete`는 1.0 IPC 계약에서 제거되어 cold-path CLI에서 직접
     AccountService를 호출한다.
@@ -107,7 +107,7 @@ def test_register_all_handlers() -> None:
     """
     registry = CommandRegistry()
     register_all_handlers(registry)
-    assert len(registry.commands) == 42
+    assert len(registry.commands) == 43
 
     expected = {
         "system.halt",
@@ -140,6 +140,7 @@ def test_register_all_handlers() -> None:
         "member.rotate_token",
         "member.reset_password",
         "member.regenerate_recovery_key",
+        "member.recover_token",
         "config.set",
         "approval.request",
         "approval.approve",
@@ -161,7 +162,7 @@ def test_register_all_handlers() -> None:
 
 
 def test_register_all_handlers_taxonomy() -> None:
-    """등록된 42개 핸들러의 mutating/read-only taxonomy가 스펙과 일치한다.
+    """등록된 43개 핸들러의 mutating/read-only taxonomy가 스펙과 일치한다.
 
     Refs #1712: ``bot.start`` / ``bot.stop`` mutating, ``bot.status``
     read-only — 생성 문서 ``docs/architecture/generated/ipc-commands.md`` 와 같은 값.
@@ -205,6 +206,7 @@ def test_register_all_handlers_taxonomy() -> None:
         "member.rotate_token",
         "member.reset_password",
         "member.regenerate_recovery_key",
+        "member.recover_token",
         "config.set",
         "approval.request",
         "approval.approve",
@@ -227,7 +229,7 @@ def test_register_all_handlers_taxonomy() -> None:
         "signal.connect",
     }
 
-    assert len(mutating) == 32
+    assert len(mutating) == 33
     assert len(read_only) == 10
     assert mutating | read_only == set(registry.commands)
 
@@ -1548,6 +1550,7 @@ class TestRegisteredCommandsMetadataCompleteness:
             "member.rotate_token",
             "member.reset_password",
             "member.regenerate_recovery_key",
+            "member.recover_token",
             "approval.approve",
             "approval.reject",
             "approval.cancel",
@@ -1576,13 +1579,13 @@ class TestRegisteredCommandsMetadataCompleteness:
                 "override는 본 이슈 범위가 아님"
             )
 
-    def test_iter_specs_returns_all_42_specs(self, loaded: CommandRegistry) -> None:
-        """``iter_specs``가 42 commands 모두를 ``CommandSpec`` 인스턴스로
+    def test_iter_specs_returns_all_43_specs(self, loaded: CommandRegistry) -> None:
+        """``iter_specs``가 43 commands 모두를 ``CommandSpec`` 인스턴스로
         반환한다 (#2112: 28→32, bot.* read 4건; #2113: 32→40, member admin
         mutation 8건 추가; #2334/#2336 PR#1: 40→41, ``signal.connect``;
         #2412: 41→42, ``broker.order_history``)."""
         specs = loaded.iter_specs()
-        assert len(specs) == 42
+        assert len(specs) == 43
         assert all(isinstance(s, CommandSpec) for s in specs)
         # 등록 순서 보존(dict insertion order).
         assert [s.name for s in specs] == loaded.commands

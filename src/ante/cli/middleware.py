@@ -30,12 +30,14 @@ _AUTH_EXEMPT_COMMAND_PATHS: set[tuple[str, ...]] = {
     ("init",),
     ("member", "reset-password"),
     ("member", "regenerate-recovery-key"),
+    ("member", "recover-token"),
 }
 
 _ENCRYPTION_EXEMPT_COMMAND_PATHS: set[tuple[str, ...]] = {
     ("init",),
     ("member", "reset-password"),
     ("member", "regenerate-recovery-key"),
+    ("member", "recover-token"),
     ("feed", "init"),
 }
 

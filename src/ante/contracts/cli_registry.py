@@ -243,8 +243,15 @@ MEMBER_CONTRACTS: tuple[CliCommandContract, ...] = (
         execution="runtime_ipc",
         ipc_command="member.regenerate_recovery_key",
     ),
+    CliCommandContract(
+        path=("member", "recover-token"),
+        auth=AuthContract(mode="public", scopes=frozenset()),
+        output=OutputContract(kind="envelope"),
+        execution="runtime_ipc",
+        ipc_command="member.recover_token",
+    ),
 )
-"""Member domain 12 leaf 의 contract tuple.
+"""Member domain 13 leaf 의 contract tuple.
 """
 
 
@@ -871,9 +878,9 @@ def get_contract(path: tuple[str, ...]) -> CliCommandContract | None:
 def all_contracts() -> Iterator[CliCommandContract]:
     """등록된 모든 contract 를 dict 순회 순서로 yield 한다.
 
-    account 9 + member 12 + bot 11 + approval 10 + treasury
+    account 9 + member 13 + bot 11 + approval 10 + treasury
     9 + strategy 7 + data 6 + report 5 + broker 5 + system 5 + instrument
-    4 + config 3 + rule 3 + trade 2 + backtest 2 + audit 1 + signal 1 = 95
+    4 + config 3 + rule 3 + trade 2 + backtest 2 + audit 1 + signal 1 = 96
     entries 가 등록되어 있다.
     """
     yield from CLI_COMMAND_REGISTRY.values()

@@ -31,6 +31,10 @@ v0.12.0에서 바로 올려도 해당합니다.
 |----|----|----|
 | 실행에 실패한(`execution_failed`) 결재의 거절 | `rejected`. 요청자가 `approval reopen`으로 다시 올릴 수 있음 | `abandoned`로 종결된다. `approval reject`의 `.data.status`도 `abandoned`다. 그 결재의 `approval reopen`은 오류로 끝나므로, 고쳐서 올리려면 새 결재를 낸다. `pending`인 결재의 거절은 그대로 `rejected`다 |
 | 결재의 `status` | `pending`, `approved`, `execution_failed`, `rejected`, `on_hold`, `expired`, `cancelled` | `abandoned`가 는다(`approval list`·`info`·`audit-types`의 출력, `--status`, 처리 완료 알림의 「결과」). 전에 `rejected`로 끝난 건은 바뀌지 않는다 |
+| 만료된 토큰의 오류 문구(코드 `auth_failed`는 그대로) | 누구에게나 `ante member rotate-token`을 안내 | master에게는 `ante member recover-token`을, 그 밖의 멤버에게는 master의 `ante member rotate-token`을 안내한다 |
+| 일치하는 멤버가 없는 토큰의 오류 문구(코드 `auth_failed`는 그대로) | `인증 실패: 인증 실패` | 재발급이나 패스워드 재설정으로 무효가 됐을 수 있다는 설명과 다시 받는 길이 붙는다 |
+| `member reset-password`의 성공 문구(`message`와 text 출력) | `패스워드가 변경되었습니다.` | 그 뒤에 기존 토큰이 무효가 됐다는 것과 `ante member recover-token`의 안내가 붙는다 |
+| 새 명령 `member recover-token` | 없음 | master가 현재 패스워드(`--password-env` 또는 `--password-file`)로 자기 토큰을 다시 받는다. 새 토큰은 `.data.token`에 한 번만 나오고 옛 토큰은 즉시 무효가 된다 |
 
 ## v0.12.0에서 올리기 전에 볼 것
 

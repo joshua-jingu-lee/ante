@@ -97,6 +97,7 @@ class RecoveryKeyManager:
         if not member.password_hash or not verify_password(
             password, member.password_hash
         ):
+            await self._publish_auth_failed(member.member_id, "패스워드 불일치")
             from ante.member.errors import MemberInvalidRecoveryCredentialError
 
             raise MemberInvalidRecoveryCredentialError(

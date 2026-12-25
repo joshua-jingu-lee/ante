@@ -12,6 +12,7 @@
     "broker positions",
     "broker status",
     "config set",
+    "member recover-token",
     "rule update",
     "strategy set-status",
     "treasury deallocate"

@@ -21,6 +21,7 @@ MemberService는 내부적으로 책임을 분리하여 `AuthService`(인증), `
 | 작업 | 필수 후처리 |
 |------|-------------|
 | `rotate_token` | 기존 토큰 해시 폐기. 새 토큰은 1회만 반환 |
+| `recover_token` | 기존 토큰 해시 폐기 + 보안 알림 + 감사 로그. 새 토큰은 1회만 반환 |
 | `reset_password`, `change_password` | 보안 알림 |
 | `regenerate_recovery_key` | 기존 recovery key 폐기 + 보안 알림 |
 | `register`, `update_emoji`, `update_scopes`, `reactivate` | 감사 로그와 member 이벤트 발행 |
@@ -58,6 +59,8 @@ def _assert_invariants(self, member: Member, action: str) -> None:
 - `reset_password`와 `regenerate_recovery_key`는 인증 수단이 recovery key/현재
   패스워드 자체이므로 master 토큰을 요구하지 않는 공개 명령 allowlist 경로다
   ([cli/03-commands.md — 공개 명령 allowlist](../cli/03-commands.md#공개-명령-allowlist--인증-면제) 참조).
+- `recover_token`도 공개 명령 allowlist 경로다. 활성인 master의 토큰만, 그 master의 현재
+  패스워드로만 재발급한다. 확인한 패스워드가 쓰기 전에 바뀌면 토큰을 쓰지 않는다.
 - `change_password`는 호출자 인자 없이 본인의 현재 패스워드를 확인하는 서비스
   메서드이고 `_assert_master`를 거치지 않는다. CLI·IPC 진입점이 없다 — 진입점을
   만들 때 권한 모델을 정한다.

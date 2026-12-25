@@ -1030,6 +1030,13 @@ _SECRET_COMMANDS = [
         "현재 패스워드 입력이 필요합니다.",
         id="regenerate-recovery-key",
     ),
+    pytest.param(
+        ["member", "recover-token"],
+        "--password-env",
+        "--password-file",
+        "현재 패스워드 입력이 필요합니다.",
+        id="recover-token",
+    ),
 ]
 
 
@@ -1337,6 +1344,10 @@ _MEMBER_COMMANDS = [
         ["member", "regenerate-recovery-key", "--password-env", "FAKE_PW_ENV"],
         id="regenerate-recovery-key",
     ),
+    pytest.param(
+        ["member", "recover-token", "--password-env", "FAKE_PW_ENV"],
+        id="recover-token",
+    ),
 ]
 
 
@@ -1379,6 +1390,7 @@ def test_member_ipc_error_skips_the_cold_path(mode: str, args: list[str]) -> Non
         patch(_ACTIVE, return_value=True),
         _send(IPCServerNotRunningError(_SERVER_DOWN)),
         patch(_MEMBER_CM, new=_open),
+        patch(f"{_MEMBER_CM}_with_db", new=_open),
         env={"FAKE_PW_ENV": _PASSWORD},
     )
     assert result.exit_code == 1

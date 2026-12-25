@@ -52,6 +52,7 @@ __all__ = [
     "IPCRequest",
     "IsoDate",
     "MemberReactivateRequest",
+    "MemberRecoverTokenRequest",
     "MemberRegenerateRecoveryKeyRequest",
     "MemberRegisterRequest",
     "MemberResetPasswordRequest",
@@ -163,6 +164,10 @@ class MemberResetPasswordRequest(IPCRequest):
 
 
 class MemberRegenerateRecoveryKeyRequest(IPCRequest):
+    password: SecretStr
+
+
+class MemberRecoverTokenRequest(IPCRequest):
     password: SecretStr
 
 

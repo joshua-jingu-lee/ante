@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-20
+> 마지막 갱신: 2026-12-25
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -101,6 +101,7 @@ Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명�
   - [ante member rotate-token](#ante-member-rotate-token)
   - [ante member reset-password](#ante-member-reset-password)
   - [ante member regenerate-recovery-key](#ante-member-regenerate-recovery-key)
+  - [ante member recover-token](#ante-member-recover-token)
 - [rule — 거래 룰 조회·관리.](#rule-거래-룰-조회관리)
   - [ante rule list](#ante-rule-list)
   - [ante rule info](#ante-rule-info)
@@ -235,6 +236,7 @@ ante [OPTIONS] <command>
 | `ante member rotate-token` | 토큰 재발급 (기존 토큰 즉시 무효화). | master-only | H(master) |
 | `ante member reset-password` | Recovery Key로 패스워드 리셋 (인증 불필요). | — | — |
 | `ante member regenerate-recovery-key` | Recovery Key 재발급 (인증 불필요). | — | — |
+| `ante member recover-token` | 현재 패스워드로 master 자신의 토큰 재발급 (인증 불필요). | — | — |
 | `ante rule list` | 룰 목록 조회. | `rule:read` | H·A |
 | `ante rule info` | 룰 상세 정보 조회. | `rule:read` | H·A |
 | `ante rule update` | 계좌 룰 설정 수정. | `rule:admin` | H·A |
@@ -2149,6 +2151,29 @@ Recovery Key 재발급 (인증 불필요).
 
 ```bash
 ante member regenerate-recovery-key [OPTIONS]
+```
+
+**Options:**
+
+| 옵션 | 필수 | 타입 | 기본값 | 설명 |
+|------|------|------|--------|------|
+| `--password-env` | - | TEXT | — | 현재 패스워드를 담은 환경변수의 *이름* (값이 아닌 변수명만 받음) |
+| `--password-file` | - | TEXT | — | 현재 패스워드를 담은 파일의 경로 (파일 내용 strip) |
+
+
+### ante member recover-token
+
+현재 패스워드로 master 자신의 토큰 재발급 (인증 불필요).
+
+현재 패스워드는 ``--password-env <ENV_NAME>`` 또는 ``--password-file <PATH>``로만
+받으며, 둘 다 없거나 둘 다 지정하면 prompt 없이 ``CLI_MISSING_REQUIRED_INPUT``로
+실패한다. 기존 토큰은 즉시 무효가 된다.
+
+- **필요 scope**: —
+- **토큰**: 인증 불필요
+
+```bash
+ante member recover-token [OPTIONS]
 ```
 
 **Options:**

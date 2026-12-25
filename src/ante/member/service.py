@@ -215,7 +215,7 @@ class MemberService:
     ) -> None:
         """``token_ttl_days``(일)는 새 토큰의 만료 시각을 정한다.
 
-        마스터 부트스트랩, 등록, 토큰 재발급의 세 곳에서 쓰인다.
+        마스터 부트스트랩, 등록, 토큰 재발급, 토큰 복구의 네 곳에서 쓰인다.
         """
         self._db = db
         self._eventbus = eventbus
@@ -510,6 +510,17 @@ class MemberService:
         )
         return _row_to_member(row) if row else None
 
+    async def get_master(self) -> Member:
+        """master 멤버를 역할로 찾는다(가장 나중에 만든 행). 없으면 ``ValueError``."""
+        row = await self._db.fetch_one(
+            "SELECT * FROM members WHERE role = ? ORDER BY created_at DESC LIMIT 1",
+            (MemberRole.MASTER,),
+        )
+        if row is None:
+            msg = "master 멤버가 존재하지 않습니다"
+            raise ValueError(msg)
+        return _row_to_member(row)
+
     async def list_members(
         self,
         member_type: str | None = None,
@@ -750,6 +761,42 @@ class MemberService:
 
         await self._eventbus.publish(
             MemberTokenRotatedEvent(member_id=member_id, rotated_by=rotated_by)
+        )
+        return result
+
+    async def recover_token(self, member_id: str, password: str) -> tuple[Member, str]:
+        """현재 패스워드로 master 자신의 토큰을 재발급한다. 기존 토큰 즉시 무효화.
+
+        확인한 패스워드가 쓰기 전에 바뀌면 쓰지 않고 틀린 패스워드로 거부한다.
+
+        Raises:
+            MemberInvalidRecoveryCredentialError: 패스워드 불일치.
+            PermissionError: 대상이 활성인 human master가 아님.
+        """
+        member = await self._auth_service.authenticate_password(member_id, password)
+        await self._auth_service.assert_master(member)
+        result = await self._token_manager.rotate_token(
+            member, member_id, password_hash=member.password_hash
+        )
+        if result is None:
+            await self._auth_service.reject_password(member_id)
+
+        from ante.eventbus.events import MemberTokenRotatedEvent, NotificationEvent
+
+        await self._eventbus.publish(
+            MemberTokenRotatedEvent(member_id=member_id, rotated_by=member_id)
+        )
+        await self._eventbus.publish(
+            NotificationEvent(
+                level="warning",
+                title="토큰 복구",
+                message=(
+                    f"멤버 `{member_id}`의 토큰이 패스워드 확인으로 재발급되었습니다.\n"
+                    "기존 토큰은 무효화되었습니다.\n"
+                    "본인이 아닌 경우 즉시 recovery key로 패스워드를 재설정하세요."
+                ),
+                category="security",
+            )
         )
         return result
 

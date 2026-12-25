@@ -8,9 +8,9 @@
    ``code="DB_ENCRYPTION_KEY_MISSING"``, traceback 미노출.
 2. ``ANTE_DB_ENCRYPTION_KEY`` 환경변수가 Fernet canonical 형식 위반 → exit 1,
    JSON envelope ``code="DB_ENCRYPTION_KEY_INVALID"``, traceback 미노출.
-3. 면제 4 경로 (``("init",)`` / ``("member", "reset-password")`` /
-   ``("member", "regenerate-recovery-key")`` / ``("feed", "init")``) 는 키 누락
-   상태에서도 chokepoint 를 우회한다.
+3. 면제 5 경로 (``("init",)`` / ``("member", "reset-password")`` /
+   ``("member", "regenerate-recovery-key")`` / ``("member", "recover-token")`` /
+   ``("feed", "init")``) 는 키 누락 상태에서도 chokepoint 를 우회한다.
 4. 3 표면 회귀: ``bot list`` / ``treasury status`` / ``broker status``
    각각이 키 누락 시 traceback/timeout 대신 동일 envelope 으로 정합된다.
 
@@ -335,19 +335,20 @@ class TestChokepointInvalidKey:
 
 
 class TestEncryptionExemptPaths:
-    """``_ENCRYPTION_EXEMPT_COMMAND_PATHS`` 4 경로는 키 누락 시에도 우회한다."""
+    """``_ENCRYPTION_EXEMPT_COMMAND_PATHS`` 5 경로는 키 누락 시에도 우회한다."""
 
     def test_exempt_paths_match_normative_set(self) -> None:
-        """SSOT: encryption exempt 4 경로가 정확히 일치한다."""
+        """SSOT: encryption exempt 5 경로가 정확히 일치한다."""
         assert _ENCRYPTION_EXEMPT_COMMAND_PATHS == {
             ("init",),
             ("member", "reset-password"),
             ("member", "regenerate-recovery-key"),
+            ("member", "recover-token"),
             ("feed", "init"),
         }
 
     def test_encryption_exempt_paths_resolve_to_real_leaves(self) -> None:
-        """면제 4 튜플 전건이 실제 Click leaf 로 존재한다.
+        """면제 5 튜플 전건이 실제 Click leaf 로 존재한다.
 
         ``_ENCRYPTION_EXEMPT_COMMAND_PATHS`` 는 문자열 literal 집합이라 CLI
         트리 개편에 따라 drift 해도 정적으로는 잡히지 않는다. 실제 leaf

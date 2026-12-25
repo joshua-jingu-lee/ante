@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import click
 
+from ante.audit import AuditLogger
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, format_option
 from ante.cli.main import get_formatter
@@ -24,6 +25,7 @@ from ante.cli.middleware import (
 )
 
 if TYPE_CHECKING:
+    from ante.core.database import Database
     from ante.member.service import MemberService
 from ante.contracts.cli_errors import (
     CliConfirmationRequiredError,
@@ -46,6 +48,10 @@ _REGISTER_UNKNOWN_OUTCOME = (
 _ROTATE_TOKEN_UNKNOWN_OUTCOME = (
     "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
     "있으니 'ante member rotate-token {member_id}' 명령으로 다시 재발급하세요."
+)
+_RECOVER_TOKEN_UNKNOWN_OUTCOME = (
+    "토큰 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 토큰은 무효일 수 "
+    "있으니 'ante member recover-token' 명령으로 다시 받으세요."
 )
 _RECOVERY_KEY_UNKNOWN_OUTCOME = (
     "복구 키 재발급이 서버에서 이미 처리됐을 수 있습니다. 기존 복구 키는 무효일 "
@@ -119,6 +125,15 @@ async def _create_service(
     ctx: click.Context | None = None,
 ) -> AsyncIterator[MemberService]:
     """CLI용 ``MemberService`` async context manager."""
+    async with _create_service_with_db(ctx) as (service, _):
+        yield service
+
+
+@asynccontextmanager
+async def _create_service_with_db(
+    ctx: click.Context | None = None,
+) -> AsyncIterator[tuple[MemberService, Database]]:
+    """``MemberService``와 그것이 쓰는 DB를 함께 내준다."""
     from ante.eventbus.bus import EventBus
     from ante.member.service import MemberService as _MemberService
 
@@ -133,7 +148,22 @@ async def _create_service(
         eventbus = EventBus()
         service = _MemberService(db, eventbus)
         await service.initialize()
-        yield service
+        yield service, db
+
+
+async def _audit_token_recovery(db: Database, member_id: str, detail: str) -> None:
+    """직접 실행한 토큰 복구의 감사를 한 건 남긴다(실패는 로그만)."""
+    try:
+        audit_logger = AuditLogger(db=db)
+        await audit_logger.initialize()
+        await audit_logger.log(
+            member_id="system:recovery",
+            action="member.recover_token",
+            resource=f"member:{member_id}",
+            detail=detail,
+        )
+    except Exception:
+        logger.exception("토큰 복구의 감사 기록 실패")
 
 
 @member.command("list")
@@ -691,8 +721,10 @@ def member_rotate_token(ctx: click.Context, member_id: str) -> CommandResult:
                 {"member_id": member_id},
                 actor=actor,
                 required=("token",),
-                unknown_outcome=_ROTATE_TOKEN_UNKNOWN_OUTCOME.format(
-                    member_id=member_id
+                unknown_outcome=(
+                    _RECOVER_TOKEN_UNKNOWN_OUTCOME
+                    if member_id == actor
+                    else _ROTATE_TOKEN_UNKNOWN_OUTCOME.format(member_id=member_id)
                 ),
             )
             return {"member_id": payload.get("member_id", member_id)}, payload["token"]
@@ -777,7 +809,12 @@ def member_reset_password(
 
     _run(_run_reset())
 
-    return CommandResult(message="패스워드가 변경되었습니다.")
+    return CommandResult(
+        message=(
+            "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+            "'ante member recover-token'으로 새 토큰을 받으세요."
+        )
+    )
 
 
 @member.command("regenerate-recovery-key")
@@ -847,5 +884,75 @@ def member_regenerate_recovery_key(
             f"  새 복구 키: {new_key}",
             "",
             "  안전한 곳에 보관하세요. 이 키는 다시 표시되지 않습니다.",
+        ),
+    )
+
+
+@member.command("recover-token")
+@click.option(
+    "--password-env",
+    "password_env",
+    default=None,
+    help="현재 패스워드를 담은 환경변수의 *이름* (값이 아닌 변수명만 받음)",
+)
+@click.option(
+    "--password-file",
+    "password_file",
+    default=None,
+    metavar="PATH",
+    help="현재 패스워드를 담은 파일의 경로 (파일 내용 strip)",
+)
+@click.pass_context
+def member_recover_token(
+    ctx: click.Context,
+    password_env: str | None,
+    password_file: str | None,
+) -> CommandResult:
+    """현재 패스워드로 master 자신의 토큰 재발급 (인증 불필요).
+
+    현재 패스워드는 ``--password-env <ENV_NAME>`` 또는 ``--password-file <PATH>``로만
+    받으며, 둘 다 없거나 둘 다 지정하면 prompt 없이 ``CLI_MISSING_REQUIRED_INPUT``로
+    실패한다. 기존 토큰은 즉시 무효가 된다.
+    """
+    password = _resolve_secret_non_interactive(
+        get_formatter(ctx),
+        env_name=password_env,
+        file_path=password_file,
+        env_option_label="--password-env",
+        file_option_label="--password-file",
+        missing_input_message="현재 패스워드 입력이 필요합니다.",
+    )
+
+    async def _run_recover() -> tuple[str, str]:
+        from ante.cli.cold_path import is_active_runtime
+        from ante.cli.commands.ipc_helpers import ipc_send
+
+        if is_active_runtime():
+            payload = await ipc_send(
+                "member.recover_token",
+                {"password": password},
+                required=("token",),
+                unknown_outcome=_RECOVER_TOKEN_UNKNOWN_OUTCOME,
+            )
+            return payload.get("member_id", ""), payload["token"]
+
+        async with _create_service_with_db(ctx) as (service, db):
+            master_id = (await service.get_master()).member_id
+            try:
+                _, token = await service.recover_token(master_id, password)
+            except PermissionError:
+                await _audit_token_recovery(db, master_id, "token recovery denied")
+                raise
+            await _audit_token_recovery(db, master_id, "token recovered via password")
+            return master_id, token
+
+    member_id, token = _run(_run_recover())
+
+    return CommandResult(
+        data={"member_id": member_id, "token": token},
+        text=(
+            "  기존 토큰이 즉시 무효화되었습니다.",
+            f"  새 토큰: {token}",
+            "  이 토큰은 다시 표시되지 않습니다.",
         ),
     )
