@@ -14,6 +14,7 @@ class ApprovalStatus(StrEnum):
     APPROVED = "approved"
     EXECUTION_FAILED = "execution_failed"
     REJECTED = "rejected"
+    ABANDONED = "abandoned"
     ON_HOLD = "on_hold"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
@@ -30,11 +31,12 @@ APPROVAL_STATUS_TRANSITIONS: dict[str, set[str]] = {
     ApprovalStatus.APPROVED: {ApprovalStatus.EXECUTION_FAILED},
     ApprovalStatus.EXECUTION_FAILED: {
         ApprovalStatus.APPROVED,
-        ApprovalStatus.REJECTED,
+        ApprovalStatus.ABANDONED,
         ApprovalStatus.ON_HOLD,
         ApprovalStatus.CANCELLED,
     },
     ApprovalStatus.REJECTED: {ApprovalStatus.PENDING},
+    ApprovalStatus.ABANDONED: set(),
     ApprovalStatus.ON_HOLD: {ApprovalStatus.PENDING, ApprovalStatus.CANCELLED},
     ApprovalStatus.EXPIRED: set(),
     ApprovalStatus.CANCELLED: set(),

@@ -42,6 +42,11 @@ _ACCOUNT_SCOPED_APPROVAL_TYPES: frozenset[str] = frozenset(
 
 _VALID_APPROVAL_TYPES: frozenset[str] = frozenset(t.value for t in ApprovalType)
 
+_REJECT_TARGETS: dict[str, ApprovalStatus] = {
+    ApprovalStatus.PENDING: ApprovalStatus.REJECTED,
+    ApprovalStatus.EXECUTION_FAILED: ApprovalStatus.ABANDONED,
+}
+
 
 def _require_object(params: Any) -> None:
     """객체가 아닌 매개변수는 고정 문장의 ApprovalValidationError."""
@@ -86,8 +91,7 @@ def _check_approve(id: str, request: ApprovalRequest | None) -> ApprovalRequest:
 
 def _check_reject(id: str, request: ApprovalRequest | None) -> ApprovalRequest:
     request = _require_found(id, request)
-    rejectable = (ApprovalStatus.PENDING, ApprovalStatus.EXECUTION_FAILED)
-    if request.status not in rejectable:
+    if request.status not in _REJECT_TARGETS:
         raise ApprovalStatusConflictError(
             id,
             current_status=str(request.status),
@@ -378,7 +382,7 @@ class ApprovalService:
             }
         )
 
-        status = _transition_status(request, ApprovalStatus.REJECTED, "reject")
+        status = _transition_status(request, _REJECT_TARGETS[read_status], "reject")
         won = await self._db.execute_fetch_one(
             """UPDATE approvals
                SET status = ?, resolved_at = ?, resolved_by = ?,
@@ -410,13 +414,13 @@ class ApprovalService:
             ApprovalResolvedEvent(
                 approval_id=id,
                 approval_type=request.type,
-                resolution=ApprovalStatus.REJECTED,
+                resolution=status,
                 resolved_by=resolved_by,
             )
         )
         if not suppress_notification:
             await self._publish_resolved_notification(
-                id, request.type, ApprovalStatus.REJECTED, resolved_by
+                id, request.type, status, resolved_by
             )
 
         return request

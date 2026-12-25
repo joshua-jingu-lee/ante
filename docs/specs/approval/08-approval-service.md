@@ -127,11 +127,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 정의: `ante.approval.service.ApprovalService._execute_approved` (코드가 정본이다).
 
-`execution_failed` 상태에서는 원인 해소 후 다음 전환이 가능하다:
-- `approve()` → 재승인하여 executor 재실행
-- `reject()` → 거절 처리
-- `hold()` → 보류 전환
-- `cancel()` → 철회
+`execution_failed` 상태에서 가능한 전환은 [06-status-flow.md](06-status-flow.md)를 따른다.
 
 ### Administrative cancellation (#1472 SPLIT-D)
 
@@ -155,7 +151,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
   로서 차단한다.
 - 처리 가능 상태는 `pending`, `on_hold`, `execution_failed` 한정 (일반
   `cancel()` 과 동일한 status flow edge `pending|on_hold|execution_failed →
-  cancelled` 를 재사용한다). 종결 상태(approved/rejected/cancelled/expired)
+  cancelled` 를 재사용한다). 종결 상태(approved/rejected/abandoned/cancelled/expired)
   는 `ValueError` 로 거부한다.
 - status 는 `cancelled` 로, `resolved_by`/`resolved_at` 은 호출자가 전달한
   `resolved_by` 값(IPC `actor`) 로 기록된다.
@@ -177,7 +173,3 @@ member id 는 IPC `actor` 로 전달되어 service `resolved_by` 와 AuditLogger
 resource=f"approval:{id}", detail=request.type)` 를 호출한다.
 `ServiceRegistry.audit_logger` 가 `None` (테스트/legacy 환경) 이면 audit
 호출은 skip 되며, service `history` append 가 fallback 추적 경로다.
-
-**Status flow** — 신규 edge 가 도입되지 않는다. 기존
-`pending|on_hold|execution_failed → cancelled` edge 를 재사용한다
-([06-status-flow.md](06-status-flow.md) 참고).

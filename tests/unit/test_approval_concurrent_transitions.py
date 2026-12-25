@@ -159,6 +159,32 @@ class TestApproveRaces:
         assert executor.calls == 1
         assert await _status(db, req.id) == "approved"
 
+    async def test_reject_that_read_pending_loses_to_failed_execution(self, db):
+        async def _fail(params: dict[str, Any]) -> None:
+            raise RuntimeError("executor boom")
+
+        service = ApprovalService(
+            db=db, eventbus=EventBus(), executors={"bot_stop": _fail}
+        )
+        await service.initialize()
+        req = await _create(service)
+        first, second = await _race(
+            service,
+            lambda: service.reject(req.id, "telegram"),
+            lambda: service.approve(req.id, "cli"),
+        )
+        assert second.status == "execution_failed"
+        assert isinstance(first, ApprovalStatusConflictError)
+        assert first.current_status == "execution_failed"
+        assert first.requested_action == "reject"
+        assert await _status(db, req.id) == "execution_failed"
+        stored = await service.get(req.id)
+        assert [h["action"] for h in stored.history] == [
+            "created",
+            "approved",
+            "execution_failed",
+        ]
+
     async def test_approve_loses_to_reject(self, svc, db, executor):
         req = await _create(svc)
         first, _ = await _race(
