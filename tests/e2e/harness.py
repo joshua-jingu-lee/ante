@@ -155,8 +155,7 @@ def _run_recorded(
         if recorder is not None:
             elapsed = time.monotonic() - started
             recorder.record_cli(argv, None, None, elapsed, expect_failure)
-        if isinstance(exc, subprocess.TimeoutExpired):
-            exc.cmd = mask_secret_args(argv)
+        _mask_timeout(exc, argv)
         raise
     return _read_result(
         argv,
@@ -258,11 +257,51 @@ def mask_secret_args(args: Sequence[str]) -> list[str]:
     return masked
 
 
+def _mask_timeout(exc: BaseException, argv: Sequence[str]) -> None:
+    """시간 초과의 문구에 실리는 인자의 비밀값을 가린다."""
+    if isinstance(exc, subprocess.TimeoutExpired):
+        exc.cmd = mask_secret_args(argv)
+        exc.args = (exc.cmd, exc.timeout)
+
+
+def _secret_arg_values(args: Sequence[str]) -> set[str]:
+    """``mask_secret_args``가 가린 값."""
+    values: set[str] = set()
+    for arg, masked in zip(args, mask_secret_args(args), strict=True):
+        if masked != arg:
+            values.add(arg if masked == REDACTED else arg.partition("=")[2])
+    return values - {""}
+
+
 def _describe(headline: str, result: CliResult) -> str:
+    return _describe_call(
+        headline,
+        result.argv,
+        result.returncode,
+        result.stdout,
+        result.stderr,
+        payload=result.payload,
+    )
+
+
+def _describe_call(
+    headline: str,
+    argv: Sequence[str],
+    returncode: int | None,
+    stdout: str,
+    stderr: str,
+    *,
+    payload: Any = None,
+) -> str:
+    """실패의 문구. 인자의 비밀값과 응답의 비밀값은 출력에서도 가린다."""
+    secrets = _secret_arg_values(argv)
+    _collect_secrets(payload, secrets)
+    for secret in sorted(secrets, key=len, reverse=True):
+        stdout = stdout.replace(secret, REDACTED)
+        stderr = stderr.replace(secret, REDACTED)
     return (
-        f"{headline}\n argv: {mask_secret_args(result.argv)}\n"
-        f" returncode: {result.returncode}\n"
-        f" stdout:\n{result.stdout}\n stderr:\n{result.stderr[-4000:]}"
+        f"{headline}\n argv: {mask_secret_args(argv)}\n returncode: {returncode}\n"
+        f" stdout:\n{stdout}\n stderr:\n{stderr[-4000:]}"
     )
 
 
@@ -768,12 +807,13 @@ class PendingCli:
         if self._output is None:
             try:
                 self._output = self.proc.communicate(timeout=timeout)
-            except BaseException:
+            except BaseException as exc:
                 if self._recorder is not None:
                     elapsed = time.monotonic() - self._started
                     self._recorder.record_cli(
                         self.argv, None, None, elapsed, expect_failure
                     )
+                _mask_timeout(exc, self.argv)
                 raise
         stdout, stderr = self._output
         assert self.proc.returncode is not None
@@ -785,6 +825,111 @@ class PendingCli:
             recorder=self._recorder,
             seconds=time.monotonic() - self._started,
             expect_failure=expect_failure,
+        )
+
+
+def json_lines(data: bytes) -> list[dict[str, Any]]:
+    """끝난 줄을 JSON 객체로 읽는다. 쓰는 도중인 마지막 줄은 뺀다.
+
+    끝난 줄이 JSON 객체가 아니면 ``ValueError``다. 빈 줄은 건너뛴다.
+    """
+    lines: list[dict[str, Any]] = []
+    for raw in data.split(b"\n")[:-1]:
+        if not raw.strip():
+            continue
+        line = json.loads(raw)
+        if not isinstance(line, dict):
+            raise ValueError("줄이 JSON 객체가 아니다")
+        lines.append(line)
+    return lines
+
+
+class StreamCli:
+    """표준 입력과 출력으로 JSON 줄을 주고받는 CLI 하나.
+
+    끝내는 것은 명령이나 데몬이다. 시나리오는 ``finish``로 그 끝을 확인하고, 그때
+    기록에 남는다. 끝나지 않은 채 시나리오가 끝나면 정리가 끝낸다.
+    """
+
+    def __init__(
+        self,
+        proc: subprocess.Popen[str],
+        argv: tuple[str, ...],
+        recorder: RunRecorder | None,
+        stdout_path: Path,
+        stderr_path: Path,
+    ) -> None:
+        self.proc = proc
+        self.argv = argv
+        self.stdout_path = stdout_path
+        self.stderr_path = stderr_path
+        self._recorder = recorder
+        self._started = time.monotonic()
+
+    def send(self, message: dict[str, Any]) -> None:
+        """한 줄을 보낸다."""
+        assert self.proc.stdin is not None
+        try:
+            self.proc.stdin.write(json.dumps(message) + "\n")
+            self.proc.stdin.flush()
+        except OSError as exc:
+            raise CliCallError(self._describe("줄을 보내지 못했다")) from exc
+
+    def wait_line(
+        self, match: Callable[[dict[str, Any]], bool], *, seconds: float
+    ) -> dict[str, Any]:
+        """처음부터 받은 줄 가운데 ``match``가 참인 첫 줄을 기한까지 기다린다.
+
+        기한이 지나거나, 그런 줄이 없이 명령이 끝나거나, JSON 객체가 아닌 줄이
+        나오면 실패다.
+        """
+        ended = False
+
+        def _find() -> dict[str, Any] | None:
+            nonlocal ended
+            ended = self.proc.poll() is not None
+            try:
+                lines = json_lines(self.stdout_path.read_bytes())
+            except ValueError as exc:
+                text = self._describe("stdout의 줄이 JSON 객체가 아니다")
+                raise CliCallError(text) from exc
+            return next((line for line in lines if match(line)), None)
+
+        line = wait_until(
+            _find,
+            lambda found: found is not None or ended,
+            seconds=seconds,
+            interval=POLL_SECONDS,
+        )
+        if line is not None:
+            return line
+        why = "없이 스트림이 끝났다" if ended else f"{seconds:g}초 안에 오지 않았다"
+        raise CliCallError(self._describe(f"기다린 줄이 {why}"))
+
+    def finish(self, *, timeout: float = CLI_TIMEOUT_SECONDS) -> None:
+        """스스로 끝나기를 기다려 기록한다. 종료 코드가 0이 아니면 실패다."""
+        try:
+            returncode = self.proc.wait(timeout=timeout)
+        except BaseException as exc:
+            self._record(None)
+            _mask_timeout(exc, self.argv)
+            raise
+        self._record(returncode)
+        if returncode != 0:
+            raise CliCallError(self._describe("스트림이 0이 아닌 코드로 끝났다"))
+
+    def _record(self, returncode: int | None) -> None:
+        if self._recorder is not None:
+            elapsed = time.monotonic() - self._started
+            self._recorder.record_cli(self.argv, returncode, None, elapsed, False)
+
+    def _describe(self, headline: str) -> str:
+        return _describe_call(
+            headline,
+            self.argv,
+            self.proc.poll(),
+            self.stdout_path.read_text(encoding="utf-8", errors="replace"),
+            self.stderr_path.read_text(encoding="utf-8", errors="replace"),
         )
 
 
@@ -975,6 +1120,29 @@ class DaemonHarness:
         )
         self._spawned.append(proc)
         return PendingCli(proc, tuple(argv), self.recorder)
+
+    def open_stream(self, *args: str) -> StreamCli:
+        """JSON 줄을 주고받는 CLI를 띄운다. 입력은 파이프, 출력은 루트 아래의 파일이다.
+
+        ``spawn_cli``처럼 새 세션으로 띄워 정리 목록에 넣는다.
+        """
+        argv = self.cli_argv(*args)
+        stem = f"stream-{len(self._spawned)}"
+        stdout_path, stderr_path = self.root / f"{stem}.out", self.root / f"{stem}.err"
+        with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
+            proc = subprocess.Popen(
+                argv,
+                env=self.env(),
+                cwd=self.work_dir,
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
+                text=True,
+                encoding="utf-8",
+                start_new_session=True,
+            )
+        self._spawned.append(proc)
+        return StreamCli(proc, tuple(argv), self.recorder, stdout_path, stderr_path)
 
     def init(self) -> dict[str, Any]:
         payload = self.cli("init")
@@ -1311,10 +1479,11 @@ class DaemonHarness:
         """타이머를 끄고, 붙든 취소를 풀고, 띄운 프로세스 그룹을 비우고, 루트를 지운다.
 
         붙듦을 먼저 푸는 것은 데몬의 종료가 붙든 취소를 기다리며 늦어지지 않게 하기
-        위해서다. 띄운 CLI의 파이프도 닫는다. 한 번만 일한다 — 다시 부르면 아무것도
-        하지 않고, 거둔 프로세스의 그룹에는 다시 신호를 보내지 않는다(그 pid는 다른
-        프로세스에 다시 쓰였을 수 있다). 프로세스가 모두 끝나면 루트를 지우기 전에 공통
-        판정을 ``findings``에 모은다 — 실패시키는 것은 ``daemon`` fixture다.
+        위해서다. 띄운 CLI의 파이프도 닫는다(이미 끊겼어도 끝까지 간다). 한 번만 일한다
+        — 다시 부르면 아무것도 하지 않고, 거둔 프로세스의 그룹에는 다시 신호를 보내지
+        않는다(그 pid는 다른 프로세스에 다시 쓰였을 수 있다). 프로세스가 모두 끝나면
+        루트를 지우기 전에 공통 판정을 ``findings``에 모은다 — 실패시키는 것은
+        ``daemon`` fixture다.
         """
         signal.setitimer(signal.ITIMER_REAL, 0)
         if self._cleaned:
@@ -1333,9 +1502,10 @@ class DaemonHarness:
                 terminate_process_group(proc.pid, reap=proc.poll)
                 proc.wait(timeout=GROUP_KILL_SECONDS)
                 self._reaped.add(id(proc))
-                for pipe in (proc.stdout, proc.stderr):
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
                     if pipe is not None:
-                        pipe.close()
+                        with suppress(OSError):
+                            pipe.close()
             self._close_log()
             self.findings = self._judge()
         finally:
