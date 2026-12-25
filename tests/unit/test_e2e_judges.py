@@ -1126,8 +1126,10 @@ class TestFixture:
 
 # 시나리오 파일마다의 (expect_log, expect_gap) 자리의 수. 없는 파일은 (0, 0)이다.
 EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
+    "test_approval_outcomes.py": (3, 0),
     "test_bot_lifecycle_overlap.py": (1, 0),
     "test_forced_kill.py": (1, 0),
+    "test_member_operations.py": (2, 0),
     "test_mock_live_fills.py": (1, 0),
     "test_upgrade_boot.py": (4, 1),
 }
