@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from ante.member.auth import get_token_type, hash_token, verify_password
+from ante.member.errors import MemberInvalidRecoveryCredentialError
 from ante.member.models import Member, MemberRole, MemberStatus, MemberType
 from ante.member.token_manager import TokenManager
 
@@ -50,7 +51,11 @@ class AuthService:
         )
         if not row:
             await self._publish_auth_failed("", "토큰과 일치하는 멤버 없음")
-            msg = "인증 실패"
+            msg = (
+                "토큰이 유효하지 않습니다. 재발급이나 패스워드 재설정으로 무효가 "
+                "됐을 수 있습니다. master는 'ante member recover-token'으로 다시 "
+                "받고, 그 밖의 멤버는 master에게 재발급을 요청하세요."
+            )
             raise PermissionError(msg)
 
         from ante.member.service import _row_to_member
@@ -74,7 +79,16 @@ class AuthService:
         expiry_status = TokenManager.check_token_expiry(member)
         if expiry_status == "expired":
             await self._publish_auth_failed(member.member_id, "토큰 만료")
-            msg = "토큰이 만료되었습니다. 'ante member rotate-token'으로 갱신하세요."
+            if member.role == MemberRole.MASTER:
+                msg = (
+                    "토큰이 만료되었습니다. 'ante member recover-token'으로 "
+                    "다시 받으세요."
+                )
+            else:
+                msg = (
+                    "토큰이 만료되었습니다. master가 'ante member rotate-token'으로 "
+                    "재발급해야 합니다."
+                )
             raise PermissionError(msg)
         if expiry_status == "expiring_soon":
             logger.warning(
@@ -108,13 +122,23 @@ class AuthService:
         if not member.password_hash or not verify_password(
             password, member.password_hash
         ):
-            await self._publish_auth_failed(member_id, "패스워드 불일치")
-            msg = "인증 실패"
-            raise PermissionError(msg)
+            await self.reject_password(member_id)
 
         await self._assert_member_role_known(member)
 
         return member
+
+    async def reject_password(self, member_id: str) -> NoReturn:
+        """패스워드 불일치를 이벤트와 알림으로 내고 거부한다."""
+        await self._publish_auth_failed(member_id, "패스워드 불일치")
+        raise MemberInvalidRecoveryCredentialError("현재 패스워드가 일치하지 않습니다")
+
+    async def assert_master(self, member: Member) -> None:
+        """대상이 master가 아니면 인증 실패를 내고 거부한다."""
+        if member.role != MemberRole.MASTER:
+            await self._publish_auth_failed(member.member_id, "master 전용 인증")
+            msg = "토큰 복구는 master만 가능합니다"
+            raise PermissionError(msg)
 
     async def _assert_member_role_known(self, member: Member) -> None:
         """``member.role`` 이 ``MemberRole`` enum SSOT 의 멤버인지 검증한다."""

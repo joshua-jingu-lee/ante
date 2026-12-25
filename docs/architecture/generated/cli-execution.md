@@ -7,7 +7,7 @@ CLI 계약 레지스트리(`src/ante/contracts/cli_registry.py`)에 등록된 �
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_cli_execution.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_cli_execution.py --check`
 
-- 명령: **95**개 (`bootstrap` **0** / `offline` **47** / `runtime_ipc` **40** / `cold_path` **4** / `long_running` **4**)
+- 명령: **96**개 (`bootstrap` **0** / `offline` **47** / `runtime_ipc` **41** / `cold_path` **4** / `long_running` **4**)
 
 실행 분류의 뜻은 [cli/03-commands.md](../../specs/cli/03-commands.md)에, IPC 명령의 대상 서비스는 [IPC 명령](ipc-commands.md)에 있습니다. CLI 계약 레지스트리에 없는 명령은 이 표에 없습니다.
 
@@ -70,6 +70,7 @@ CLI 계약 레지스트리(`src/ante/contracts/cli_registry.py`)에 등록된 �
 | `ante member list` | `offline` | — |
 | `ante member list-invalid-roles` | `offline` | — |
 | `ante member reactivate` | `runtime_ipc` | `member.reactivate` |
+| `ante member recover-token` | `runtime_ipc` | `member.recover_token` |
 | `ante member regenerate-recovery-key` | `runtime_ipc` | `member.regenerate_recovery_key` |
 | `ante member register` | `runtime_ipc` | `member.register` |
 | `ante member reset-password` | `runtime_ipc` | `member.reset_password` |

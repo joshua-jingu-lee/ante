@@ -103,6 +103,7 @@ Scope는 `도메인:권한` 형식입니다. 에이전트 등록 시 필요한 s
 | 상황 | 명령어 |
 |------|--------|
 | 토큰 재발급 (기존 즉시 무효화) | `ante member rotate-token <MEMBER_ID>` |
+| master 자신의 토큰이 만료됐거나 무효가 됐을 때 | `ante member recover-token --password-file <PATH>` |
 | 에이전트 일시 정지 | `ante member suspend <MEMBER_ID>` |
 | 에이전트 재활성화 | `ante member reactivate <MEMBER_ID>` |
 | 에이전트 영구 폐기 | `ante member revoke <MEMBER_ID> --yes` |

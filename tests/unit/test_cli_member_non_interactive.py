@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -54,6 +55,10 @@ def _invoke_cli(args: list[str]):  # noqa: ANN202
             env={"ANTE_MEMBER_TOKEN": ""},
             catch_exceptions=False,
         )
+
+
+async def _no_audit(*args: object) -> None:
+    """감사 기록의 대역."""
 
 
 def _patch_create_service(
@@ -618,6 +623,80 @@ class TestMemberRegenerateRecoveryKeyEnvFile:
         service.regenerate_recovery_key.assert_not_awaited()
         data = json.loads(result.output)
         assert data["code"] == "MEMBER_PASSWORD_FILE_NOT_FOUND"
+
+
+class TestMemberRecoverTokenEnvFile:
+    """`member recover-token`의 입력은 `regenerate-recovery-key`와 같다 (#3805)."""
+
+    @pytest.fixture
+    def service(self, monkeypatch) -> Iterator[MagicMock]:  # noqa: ANN001
+        service = MagicMock()
+        service.get_master = AsyncMock(return_value=_make_master())
+        service.recover_token = AsyncMock(return_value=(_make_master(), "issued"))
+
+        @asynccontextmanager
+        async def fake_factory(ctx=None):  # noqa: ANN001, ANN202
+            yield service, MagicMock()
+
+        monkeypatch.setattr("ante.cli.cold_path.is_active_runtime", lambda: False)
+        monkeypatch.setattr("ante.cli.commands.member._audit_token_recovery", _no_audit)
+        monkeypatch.setattr(
+            "ante.cli.commands.member._create_service_with_db", fake_factory
+        )
+        yield service
+
+    @pytest.mark.parametrize("channel", ["env", "file"])
+    def test_one_channel_passes_the_stripped_password(
+        self,
+        service: MagicMock,
+        monkeypatch,  # noqa: ANN001
+        tmp_path,  # noqa: ANN001
+        channel: str,
+    ) -> None:
+        monkeypatch.setenv("ANTE_PASSWORD", " current-1 \n")
+        path = tmp_path / "password"
+        path.write_text(" current-1 \n", encoding="utf-8")
+        value = "ANTE_PASSWORD" if channel == "env" else str(path)
+        result = _invoke_cli(
+            ["member", "recover-token", f"--password-{channel}", value]
+        )
+        assert result.exit_code == 0, result.output
+        service.recover_token.assert_awaited_once_with("master", "current-1")
+
+    @pytest.mark.parametrize(
+        ("options", "code"),
+        [
+            ([], "CLI_MISSING_REQUIRED_INPUT"),
+            (["env:SET", "file:set"], "CLI_MISSING_REQUIRED_INPUT"),
+            (["env:UNSET"], "MEMBER_PASSWORD_ENV_NOT_SET"),
+            (["env:BLANK"], "MEMBER_PASSWORD_ENV_NOT_SET"),
+            (["file:missing"], "MEMBER_PASSWORD_FILE_NOT_FOUND"),
+            (["file:blank"], "MEMBER_PASSWORD_FILE_NOT_FOUND"),
+        ],
+    )
+    def test_bad_input_fails_before_the_service(
+        self,
+        service: MagicMock,
+        monkeypatch,  # noqa: ANN001
+        tmp_path,  # noqa: ANN001
+        options: list[str],
+        code: str,
+    ) -> None:
+        monkeypatch.setenv("ANTE_PW_SET", "current-1")
+        monkeypatch.setenv("ANTE_PW_BLANK", "  ")
+        monkeypatch.delenv("ANTE_PW_UNSET", raising=False)
+        (tmp_path / "set").write_text("current-1", encoding="utf-8")
+        (tmp_path / "blank").write_text("\n", encoding="utf-8")
+        args = ["--format", "json", "member", "recover-token"]
+        for option in options:
+            channel, name = option.split(":")
+            value = f"ANTE_PW_{name}" if channel == "env" else str(tmp_path / name)
+            args += [f"--password-{channel}", value]
+        result = _invoke_cli(args)
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.output)["code"] == code
+        assert "current-1" not in result.output
+        service.recover_token.assert_not_awaited()
 
 
 # ── prompt 사용 금지 회귀 ─────────────────────────────

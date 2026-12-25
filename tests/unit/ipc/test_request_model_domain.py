@@ -83,6 +83,7 @@ SECRET_FIELDS: frozenset[tuple[str, str]] = frozenset(
         ("MemberResetPasswordRequest", "recovery_key"),
         ("MemberResetPasswordRequest", "new_password"),
         ("MemberRegenerateRecoveryKeyRequest", "password"),
+        ("MemberRecoverTokenRequest", "password"),
         ("SignalConnectRequest", "key"),
     }
 )

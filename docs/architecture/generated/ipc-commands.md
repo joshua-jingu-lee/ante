@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_ipc_commands.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_ipc_commands.py --check`
 
-- 명령: **42**개 (mutating **32** / read-only **10**)
+- 명령: **43**개 (mutating **33** / read-only **10**)
 
 분류·`required_services`·`audit_action`·요청 모델은 등록에서, CLI 경로는 CLI 계약에서 그 명령을 `ipc_command`로 가진 경로에서 얻습니다. 그런 경로가 없는 등록 명령(`bot.signal_key.rotate`, `signal.connect`)을 어느 CLI 경로가 보내는지는 [ipc.md](../../specs/ipc/ipc.md)의 런타임 커맨드 절에서 봅니다.
 
@@ -41,6 +41,7 @@
 | `broker.status` | read-only | `account` | — | `BrokerStatusRequest` | `account_id: AccountId` (필수) | `ante broker status` |
 | `config.set` | mutating | `dynamic_config` | — | `ConfigSetRequest` | `key: str` (필수)<br>`value: str` (필수)<br>`category: str = "user"` | `ante config set` |
 | `member.reactivate` | mutating | `audit_logger`, `member_service` | `member.reactivate` | `MemberReactivateRequest` | `member_id: str` (필수) | `ante member reactivate` |
+| `member.recover_token` | mutating | `audit_logger`, `member_service` | `member.recover_token` | `MemberRecoverTokenRequest` | `password: SecretStr` (필수) | `ante member recover-token` |
 | `member.regenerate_recovery_key` | mutating | `audit_logger`, `member_service` | `member.regenerate_recovery_key` | `MemberRegenerateRecoveryKeyRequest` | `password: SecretStr` (필수) | `ante member regenerate-recovery-key` |
 | `member.register` | mutating | `audit_logger`, `member_service` | `member.register` | `MemberRegisterRequest` | `member_id: str` (필수)<br>`member_type: str` (필수)<br>`org: str = "default"`<br>`name: str = ""`<br>`scopes: list[str] = []` | `ante member register` |
 | `member.reset_password` | mutating | `audit_logger`, `member_service` | `member.reset_password` | `MemberResetPasswordRequest` | `recovery_key: SecretStr` (필수)<br>`new_password: SecretStr` (필수) | `ante member reset-password` |

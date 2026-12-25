@@ -7,6 +7,7 @@ import pytest
 from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import MemberAuthFailedEvent, NotificationEvent
+from ante.member.errors import MemberInvalidRecoveryCredentialError
 from ante.member.service import MemberService
 
 
@@ -59,6 +60,32 @@ class TestRecoveryAuthFailedNotification:
         assert evt.title == "인증 실패"
         assert "`owner`" in evt.message
         assert "recovery key" in evt.message
+
+    async def test_notification_on_wrong_password_for_recovery_key(
+        self, service, eventbus
+    ):
+        """복구 키 재발급의 틀린 패스워드도 이벤트 하나와 알림 하나를 낸다."""
+        seen: list[object] = []
+        eventbus.subscribe(NotificationEvent, seen.append)
+        eventbus.subscribe(MemberAuthFailedEvent, seen.append)
+        await service.bootstrap_master("owner", "pass123")
+
+        with pytest.raises(
+            MemberInvalidRecoveryCredentialError,
+            match="^현재 패스워드가 일치하지 않습니다$",
+        ):
+            await service.regenerate_recovery_key("owner", "wrong")
+
+        event, notice = seen
+        assert isinstance(event, MemberAuthFailedEvent)
+        assert (event.member_id, event.reason) == ("owner", "패스워드 불일치")
+        assert isinstance(notice, NotificationEvent)
+        assert (notice.level, notice.title, notice.category) == (
+            "warning",
+            "인증 실패",
+            "member",
+        )
+        assert notice.message == "멤버 `owner`\n사유: 패스워드 불일치"
 
     async def test_no_auth_failed_notification_on_valid_recovery_key(
         self, service, eventbus

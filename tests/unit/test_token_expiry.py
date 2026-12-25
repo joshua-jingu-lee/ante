@@ -94,6 +94,40 @@ class TestTokenExpiryOnAuth:
             await svc.authenticate(token)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("member_type", "role", "guide"),
+        [
+            ("human", "master", "'ante member recover-token'으로 다시 받으세요."),
+            (
+                "human",
+                "admin",
+                "master가 'ante member rotate-token'으로 재발급해야 합니다.",
+            ),
+            (
+                "agent",
+                "default",
+                "master가 'ante member rotate-token'으로 재발급해야 합니다.",
+            ),
+        ],
+    )
+    async def test_expired_token_message_names_the_way_that_works(
+        self, member_type: str, role: str, guide: str
+    ):
+        """만료의 문구는 그 멤버에게 실제로 되는 길을 안내한다 (#3805)."""
+        token = generate_token(member_type)
+        past = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        row = _make_member_row(token=token, token_expires_at=past)
+        row.update(type=member_type, role=role)
+        db = AsyncMock()
+        db.fetch_one = AsyncMock(return_value=row)
+        eventbus = MagicMock()
+        eventbus.publish = AsyncMock()
+
+        with pytest.raises(PermissionError) as caught:
+            await MemberService(db, eventbus).authenticate(token)
+        assert str(caught.value) == f"토큰이 만료되었습니다. {guide}"
+
+    @pytest.mark.asyncio
     async def test_no_expiry_field_ok(self):
         """token_expires_at이 빈 문자열이면 만료 체크 스킵."""
         token = generate_token(MemberType.AGENT)

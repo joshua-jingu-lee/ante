@@ -44,6 +44,7 @@ from ante.ipc.requests import (
     ConfigSetRequest,
     IPCRequest,
     MemberReactivateRequest,
+    MemberRecoverTokenRequest,
     MemberRegenerateRecoveryKeyRequest,
     MemberRegisterRequest,
     MemberResetPasswordRequest,
@@ -954,6 +955,46 @@ async def _handle_member_regenerate_recovery_key(
     }
 
 
+async def _audit_denied_token_recovery(svc: ServiceRegistry, master_id: str) -> None:
+    """토큰 복구의 거부를 감사에 한 건 남긴다(감사 실패는 로그만)."""
+    try:
+        await svc.audit_logger.log(
+            member_id=_RECOVERY_AUDIT_MEMBER_ID,
+            action="member.recover_token",
+            resource=f"member:{master_id}",
+            detail="token recovery denied",
+            ip="",
+        )
+    except Exception:
+        logger.exception("토큰 복구 거부의 감사 기록 실패")
+
+
+async def _handle_member_recover_token(
+    svc: ServiceRegistry, request: MemberRecoverTokenRequest, actor: str
+) -> dict[str, Any]:
+    """현재 패스워드로 master 토큰 재발급 IPC handler (auth-exempt)."""
+    member = getattr(svc, "member_service", None)
+    if member is None:
+        raise RuntimeError("member service not configured")
+    password = request.password.get_secret_value()
+    master_id = (await member.get_master()).member_id
+    try:
+        updated, token = await member.recover_token(master_id, password)
+    except PermissionError:
+        await _audit_denied_token_recovery(svc, master_id)
+        raise
+    return {
+        "member_id": updated.member_id,
+        "token": token,
+        "_audit_detail": {
+            "resource": f"member:{master_id}",
+            "detail": "token recovered via password",
+            "ip": "",
+            "member_id": _RECOVERY_AUDIT_MEMBER_ID,
+        },
+    }
+
+
 async def _handle_config_set(
     svc: ServiceRegistry, request: ConfigSetRequest, actor: str
 ) -> dict[str, Any]:
@@ -1410,6 +1451,14 @@ def register_all_handlers(registry: CommandRegistry) -> None:
         required_services=frozenset({"member_service", "audit_logger"}),
         audit_action="member.regenerate_recovery_key",
         request_model=MemberRegenerateRecoveryKeyRequest,
+    )
+    registry.register(
+        "member.recover_token",
+        _handle_member_recover_token,
+        is_mutating=True,
+        required_services=frozenset({"member_service", "audit_logger"}),
+        audit_action="member.recover_token",
+        request_model=MemberRecoverTokenRequest,
     )
     registry.register(
         "config.set",

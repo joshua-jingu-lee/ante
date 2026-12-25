@@ -126,7 +126,7 @@ ante init --member-id owner --name "홈트레이더"
 **패스워드 / 토큰 / Recovery Key** 3개는 DB에 해시로만 저장되며 **1회만** 화면에 표시됩니다. 반드시 안전한 곳에 복사해 두세요.
 
 - **토큰**은 이후 모든 CLI 명령에 필요합니다.
-- **패스워드**는 human 인증 복구 명령에 사용됩니다.
+- **패스워드**는 human 인증 복구 명령과, 만료되거나 무효가 된 master 토큰을 다시 받는 `ante member recover-token`에 사용됩니다.
 - **Recovery Key**는 패스워드 분실 시 유일한 복구 수단입니다.
 
 ### 재실행 (멱등성)
