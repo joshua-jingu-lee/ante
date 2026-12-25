@@ -1,4 +1,4 @@
-"""단위 테스트 샤드 분할과 샤드 목록 검사의 성질 (#2786)."""
+"""단위 테스트와 e2e의 샤드 분할과 샤드 목록 검사의 성질 (#2786, #3815)."""
 
 from __future__ import annotations
 
@@ -71,18 +71,27 @@ def test_assignment_is_deterministic():
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
-def _ci_shard_matrix() -> list[object]:
+SUITE_JOBS = {"test-shard": "unit", "e2e-shard": "e2e", "wheel-e2e": "e2e"}
+
+
+def _ci_shard_matrix(job: str = "test-shard") -> list[object]:
     data = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    return list(data["jobs"]["test-shard"]["strategy"]["matrix"]["shard"])
+    return list(data["jobs"][job]["strategy"]["matrix"]["shard"])
 
 
-def test_ci_shard_matrix_is_one_to_n():
-    matrix = _ci_shard_matrix()
+@pytest.mark.parametrize("job", SUITE_JOBS)
+def test_ci_shard_matrix_is_one_to_n(job):
+    matrix = _ci_shard_matrix(job)
     assert matrix == list(range(1, len(matrix) + 1))
 
 
-def test_update_default_shards_matches_the_ci_matrix():
-    assert _load_updater().DEFAULT_SHARDS == len(_ci_shard_matrix())
+@pytest.mark.parametrize(("job", "suite"), SUITE_JOBS.items())
+def test_update_default_shards_matches_the_ci_matrix(job, suite):
+    assert _load_updater().DEFAULT_SHARDS[suite] == len(_ci_shard_matrix(job))
+
+
+def test_every_suite_has_a_default_shard_count():
+    assert set(_load_updater().DEFAULT_SHARDS) == set(shards.SUITES)
 
 
 def test_largest_shard_is_at_most_twice_the_mean():
@@ -257,6 +266,84 @@ def test_check_fails_when_the_collected_file_is_absent(tmp_path, capsys):
     )
     assert code == 1
     assert "collected list not found" in capsys.readouterr().out
+
+
+# ── e2e의 샤드 목록 검사 (#3815) ─────────────────────────────────────────
+
+E2E_COLLECT_OUTPUT = COLLECT_OUTPUT.replace("tests/unit/", "tests/e2e/")
+E2E_GOOD = {
+    name: [nodeid.replace("tests/unit/", "tests/e2e/") for nodeid in ids]
+    for name, ids in GOOD.items()
+}
+E2E_FIRST = E2E_GOOD["test-shard-1.txt"]
+E2E_SECOND = E2E_GOOD["test-shard-2.txt"]
+
+
+def _run_suite(
+    tmp_path: Path,
+    lists: dict[str, list[str]],
+    *suite: str,
+    collected: str = E2E_COLLECT_OUTPUT,
+) -> int:
+    """커버리지 자료 없이 검사를 돌린다."""
+    collect = tmp_path / "collect.txt"
+    collect.write_text(collected, encoding="utf-8")
+    manifest_dir = tmp_path / "artifacts"
+    manifest_dir.mkdir()
+    for name, ids in lists.items():
+        (manifest_dir / name).write_text(
+            "".join(f"{i}\n" for i in ids), encoding="utf-8"
+        )
+    argv = ["--shards", "2", "--collected", str(collect)]
+    return shards.main([*argv, "--manifest-dir", str(manifest_dir), *suite])
+
+
+def test_e2e_check_passes_without_coverage_files(tmp_path, capsys):
+    assert _run_suite(tmp_path, E2E_GOOD, "--suite", "e2e") == 0
+    out = capsys.readouterr().out
+    assert "OK: 2 shards ran 4 tests == 4 collected" in out
+    assert "coverage" not in out
+
+
+@pytest.mark.parametrize(
+    ("second", "message"),
+    [
+        pytest.param(
+            E2E_SECOND[:1], "1 collected test(s) ran in no shard", id="missing"
+        ),
+        pytest.param([], "2 collected test(s) ran in no shard", id="empty-list"),
+        pytest.param(
+            [*E2E_SECOND, E2E_FIRST[0]],
+            "1 test(s) ran in more than one shard",
+            id="duplicate",
+        ),
+        pytest.param(None, "expected 2 shard lists, found 1", id="no-list"),
+    ],
+)
+def test_e2e_check_fails_on_a_broken_partition(tmp_path, capsys, second, message):
+    lists = {"test-shard-1.txt": E2E_FIRST}
+    if second is not None:
+        lists["test-shard-2.txt"] = second
+    assert _run_suite(tmp_path, lists, "--suite", "e2e") == 1
+    out = capsys.readouterr().out
+    assert message in out
+    assert "FAIL: shard lists do not partition the e2e tests" in out
+
+
+@pytest.mark.parametrize(
+    "collected", ["no tests ran\n", COLLECT_OUTPUT], ids=["empty", "only-unit"]
+)
+def test_e2e_check_fails_when_no_e2e_test_is_collected(tmp_path, capsys, collected):
+    assert _run_suite(tmp_path, {}, "--suite", "e2e", collected=collected) == 1
+    assert "collected list is empty" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("suite", [(), ("--suite", "unit")], ids=["default", "unit"])
+def test_unit_check_still_requires_coverage_files(tmp_path, capsys, suite):
+    assert _run_suite(tmp_path, GOOD, *suite, collected=COLLECT_OUTPUT) == 1
+    out = capsys.readouterr().out
+    assert "expected 2 coverage files, found 0" in out
+    assert "FAIL: shard lists do not partition the unit tests" in out
 
 
 # ── 소요 시간 기록으로 고르게 나누기 (#3036) ─────────────────────────────
@@ -573,7 +660,7 @@ def _updater_args(tmp_path: Path, *extra: str) -> tuple[list[str], Path]:
 
 def test_updater_fails_when_collection_fails(tmp_path, capsys, monkeypatch):
     updater = _load_updater()
-    monkeypatch.setattr(updater, "_collect_now", lambda: (2, UPDATE_COLLECTED))
+    monkeypatch.setattr(updater, "_collect_now", lambda prefix: (2, UPDATE_COLLECTED))
     argv, output = _updater_args(tmp_path)
     assert updater.main(argv) == 1
     assert "FAIL: pytest --collect-only exited 2" in capsys.readouterr().out
@@ -585,6 +672,81 @@ def test_updater_fails_when_the_collected_file_is_absent(tmp_path, capsys):
     assert _load_updater().main(argv) == 1
     assert "FAIL: collected list not found" in capsys.readouterr().out
     assert not output.exists()
+
+
+# ── 기록 갱신은 그 suite의 행만 바꾼다 (#3815) ────────────────────────────
+
+SUITE_ROWS = {
+    "unit": {"tests/unit/test_a.py": 120, "tests/unit/test_c.py": 7},
+    "e2e": {"tests/e2e/test_a.py": 13750, "tests/e2e/test_c.py": 350},
+}
+OTHER_SUITE = {"unit": "e2e", "e2e": "unit"}
+
+
+def _update_suite(
+    tmp_path: Path, suite: str, rows: dict[str, int], before: str | None
+) -> tuple[int, Path]:
+    """행을 두 샤드에 나눠 담은 산출물로 ``--suite``의 갱신을 돌린다."""
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    ordered = sorted(rows.items())
+    for index in (1, 2):
+        text = shards.record_text(dict(ordered[index - 1 :: 2]))
+        (artifacts / f"durations-shard-{index}.json").write_text(text, encoding="utf-8")
+    collected = tmp_path / "collect.txt"
+    collected.write_text(
+        "".join(f"{path}::t\n" for path in SUITE_ROWS[suite]), encoding="utf-8"
+    )
+    output = tmp_path / "shard_durations.json"
+    if before is not None:
+        output.write_text(before, encoding="utf-8")
+    argv = [str(artifacts), "--suite", suite, "--shards", "2"]
+    argv += ["--collected", str(collected), "--output", str(output)]
+    return _load_updater().main(argv), output
+
+
+@pytest.mark.parametrize("suite", sorted(SUITE_ROWS))
+def test_updater_replaces_only_the_rows_of_its_suite(tmp_path, suite):
+    other = SUITE_ROWS[OTHER_SUITE[suite]]
+    stale = {f"tests/{suite}/test_a.py": 1, f"tests/{suite}/test_gone.py": 9}
+    before = shards.record_text({**other, **stale})
+    code, output = _update_suite(tmp_path, suite, SUITE_ROWS[suite], before)
+    assert code == 0
+    assert shards.load_record(output) == {**other, **SUITE_ROWS[suite]}
+
+
+@pytest.mark.parametrize("suite", sorted(SUITE_ROWS))
+def test_updater_writes_a_new_file_when_there_is_none(tmp_path, suite):
+    code, output = _update_suite(tmp_path, suite, SUITE_ROWS[suite], None)
+    assert code == 0
+    assert shards.load_record(output) == SUITE_ROWS[suite]
+
+
+@pytest.mark.parametrize("suite", sorted(SUITE_ROWS))
+def test_updater_rejects_rows_of_another_suite(tmp_path, capsys, suite):
+    other = SUITE_ROWS[OTHER_SUITE[suite]]
+    before = shards.record_text(other)
+    rows = {**SUITE_ROWS[suite], **other}
+    code, output = _update_suite(tmp_path, suite, rows, before)
+    assert code == 1
+    assert f"not under tests/{suite}/" in capsys.readouterr().out
+    assert output.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("name", ["json_error", "wrong_version", "negative"])
+@pytest.mark.parametrize("suite", sorted(SUITE_ROWS))
+def test_updater_keeps_a_broken_record_and_says_how_to_recover(
+    tmp_path, capsys, suite, name
+):
+    payload = BROKEN_RECORDS[name]
+    before = payload if isinstance(payload, str) else json.dumps(payload)
+    code, output = _update_suite(tmp_path, suite, SUITE_ROWS[suite], before)
+    assert code == 1
+    assert output.read_bytes() == before.encode("utf-8")
+    out = capsys.readouterr().out
+    assert f"git checkout -- {output}" in out
+    assert "--suite unit" in out
+    assert "--suite e2e" in out
 
 
 # ── pytest 옵션 --shard-durations (#3036) ─────────────────────────────────
