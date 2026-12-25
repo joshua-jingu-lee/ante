@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -74,10 +75,26 @@ def _scenario_outcome(phases: dict[str, str], *, cleanup_failed: bool = False) -
     return "unknown"
 
 
+_PROBE_B = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """버리는 변형 B: 편집 설치의 2번 조각의 마지막 시나리오에 표시한다."""
+    editable = not os.environ.get(harness.INSTALLED_BIN_ENV)
+    if editable and items and config.getoption("--shard", default=None) == "2/2":
+        items[-1].stash[_PROBE_B] = True
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     with harness.time_limit(harness.TEST_TIME_LIMIT_SECONDS):
-        return (yield)
+        result = yield
+    if item.stash.get(_PROBE_B, False):
+        raise AssertionError("변형 B(#3815): 마지막 시나리오를 실패시킨다")
+    return result
 
 
 @pytest.hookimpl(wrapper=True)
