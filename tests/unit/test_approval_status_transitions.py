@@ -6,7 +6,7 @@
 목록)이고, 이전 상태는 원시 SQL로 DB에 넣어 서비스가 DB에서 읽은
 ``str`` 형태로 보게 한다.
 
-뒤쪽은 전이표가 리터럴로 적은 13쌍과 같은지, 전이 함수가 7×7=49쌍에서
+뒤쪽은 전이표가 리터럴로 적은 13쌍과 같은지, 전이 함수가 8×8=64쌍에서
 13쌍만 통과시키는지, ``expire_stale`` 이 행마다 전이 함수를 지나는지 본다.
 """
 
@@ -35,6 +35,7 @@ ALL_STATUSES = (
     "approved",
     "execution_failed",
     "rejected",
+    "abandoned",
     "on_hold",
     "expired",
     "cancelled",
@@ -294,13 +295,16 @@ async def test_approve_allows(service, db, prev):
     assert await _stored_status(service, approval_id) == "approved"
 
 
-@pytest.mark.parametrize("prev", ["pending", "execution_failed"])
-async def test_reject_allows(service, db, resolved, prev):
+@pytest.mark.parametrize(
+    ("prev", "target"),
+    [("pending", "rejected"), ("execution_failed", "abandoned")],
+)
+async def test_reject_allows(service, db, resolved, prev, target):
     approval_id = await _request_in(service, db, prev)
     result = await service.reject(approval_id, reject_reason="사유")
-    assert result.status == "rejected"
-    assert await _stored_status(service, approval_id) == "rejected"
-    assert resolved == ["rejected"]
+    assert result.status == target
+    assert await _stored_status(service, approval_id) == target
+    assert resolved == [target]
 
 
 async def test_reopen_allows(service, db):
@@ -404,6 +408,33 @@ async def test_create_auto_approved_with_failing_executor(db, eventbus, resolved
     assert resolved == ["execution_failed"]
 
 
+async def test_reject_after_auto_approved_execution_failure_abandons(
+    db, eventbus, resolved
+):
+    svc = await _make_service(
+        db, eventbus, {"bot_stop": _failing_executor}, _auto_approve_bot_stop()
+    )
+    created = await svc.create(
+        type="bot_stop",
+        requester=REQUESTER,
+        title="전결 실패 뒤 거절",
+        params={"bot_id": "bot-1"},
+    )
+    assert created.status == "execution_failed"
+
+    result = await svc.reject(created.id, reject_reason="사유")
+
+    assert result.status == "abandoned"
+    assert await _stored_status(svc, created.id) == "abandoned"
+    assert await _stored_actions(svc, created.id) == [
+        "created",
+        "approved",
+        "execution_failed",
+        "rejected",
+    ]
+    assert resolved == ["execution_failed", "abandoned"]
+
+
 async def test_execute_approved_failure_marks_execution_failed(db, eventbus, resolved):
     svc = await _make_service(db, eventbus, {"strategy_adopt": _failing_executor})
     approval_id = await _request_in(svc, db, "pending")
@@ -468,7 +499,7 @@ ALLOWED_PAIRS = {
     ("pending", "expired"),
     ("approved", "execution_failed"),
     ("execution_failed", "approved"),
-    ("execution_failed", "rejected"),
+    ("execution_failed", "abandoned"),
     ("execution_failed", "on_hold"),
     ("execution_failed", "cancelled"),
     ("rejected", "pending"),
@@ -488,7 +519,7 @@ def test_transition_table_equals_the_thirteen_literal_pairs():
     }
     assert pairs == ALLOWED_PAIRS
     assert len(ALLOWED_PAIRS) == 13
-    assert len(ALL_PAIRS) == 49
+    assert len(ALL_PAIRS) == 64
 
 
 def _request_with(status: Any) -> ApprovalRequest:
@@ -499,7 +530,7 @@ def _request_with(status: Any) -> ApprovalRequest:
 
 @pytest.mark.parametrize("as_enum", [True, False], ids=["enum", "str"])
 @pytest.mark.parametrize(("current", "target"), ALL_PAIRS)
-def test_transition_status_over_all_49_pairs(current, target, as_enum):
+def test_transition_status_over_all_64_pairs(current, target, as_enum):
     request = _request_with(ApprovalStatus(current) if as_enum else current)
     if (current, target) in ALLOWED_PAIRS:
         returned = _transition_status(request, ApprovalStatus(target), "act")

@@ -175,8 +175,8 @@ def _bot_db(**methods: Any) -> Any:
             ["approval", "list", "--status", "nope"],
             "APPROVAL_INVALID_STATUS",
             "잘못된 status 값: 'nope'. 허용값: "
-            "['approved', 'cancelled', 'execution_failed', 'expired', "
-            "'on_hold', 'pending', 'rejected']",
+            "['abandoned', 'approved', 'cancelled', 'execution_failed', "
+            "'expired', 'on_hold', 'pending', 'rejected']",
             id="list-invalid-status",
         ),
         pytest.param(
@@ -192,8 +192,8 @@ def _bot_db(**methods: Any) -> Any:
             ["approval", "audit-types", "--status", "nope"],
             "APPROVAL_INVALID_STATUS",
             "잘못된 status 값: 'nope'. 허용값: "
-            "['approved', 'cancelled', 'execution_failed', 'expired', "
-            "'on_hold', 'pending', 'rejected']",
+            "['abandoned', 'approved', 'cancelled', 'execution_failed', "
+            "'expired', 'on_hold', 'pending', 'rejected']",
             id="audit-types-invalid-status",
         ),
     ],

@@ -24,7 +24,7 @@ ante approval request \
 ### `ante approval list`
 
 ```
-ante approval list [--status pending|approved|rejected|cancelled|on_hold|expired|execution_failed] [--type budget_change] [--db-path <path>] [--format json]
+ante approval list [--status pending|approved|rejected|abandoned|cancelled|on_hold|expired|execution_failed] [--type budget_change] [--db-path <path>] [--format json]
 ```
 
 ### `ante approval info <id>`
@@ -67,7 +67,7 @@ ante approval reopen <id> \
 
 ### `ante approval approve <id>` / `ante approval reject <id>`
 
-사용자가 CLI에서 직접 승인·거절할 때 사용. Dashboard와 외부 메신저가 주요 경로이지만, CLI도 지원한다.
+사용자가 CLI에서 직접 승인·거절할 때 사용. Dashboard와 외부 메신저가 주요 경로이지만, CLI도 지원한다. 실행에 실패한(`execution_failed`) 결재의 거절은 `rejected`가 아니라 종결 상태 `abandoned`로 끝난다.
 
 ```
 ante approval approve <id> [--format json]
@@ -83,7 +83,7 @@ ante approval reject <id> --reason "현 시점 리스크 과다" [--format json]
 
 ```
 ante approval audit-types \
-  [--status pending|approved|rejected|cancelled|on_hold|expired|execution_failed] \
+  [--status pending|approved|rejected|abandoned|cancelled|on_hold|expired|execution_failed] \
   [--db-path <path>] \
   [--format json]
 ```
