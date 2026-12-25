@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -16,6 +17,7 @@ from multidict import CIMultiDict
 from yarl import URL
 
 from ante.data.store import ParquetStore
+from ante.data.warning_types import WarningType
 from ante.feed.pipeline.data_go_kr_collector import DataGoKrCollector
 from ante.feed.sources.base import RateLimiter
 from ante.feed.sources.data_go_kr import (
@@ -1407,6 +1409,19 @@ def _read_instruments(store: ParquetStore):
     return path, pl.read_parquet(path)
 
 
+def _instruments_warns(warns: list[dict]) -> list[dict]:
+    """warns 목록에서 instruments_update 타입만 추출한다."""
+    return [w for w in warns if w.get("type") == "instruments_update"]
+
+
+def _stored_partition_rows(store: ParquetStore, symbol: str) -> int:
+    """저장된 시세와 재무의 행의 합."""
+    return sum(
+        store.read(symbol, timeframe, data_type=data_type, exchange="KRX").height
+        for timeframe, data_type in (("1d", "ohlcv"), ("krx", "fundamental"))
+    )
+
+
 class TestCollectorInstrumentsStore:
     """#2020: data.go.kr 수집 시 .feed/instruments.parquet upsert."""
 
@@ -1421,8 +1436,9 @@ class TestCollectorInstrumentsStore:
             source=_FakeSource([_raw_inst("005930", "삼성전자", "KOSPI")])
         )
 
-        await collector.collect("20260102", store)
+        _, _, _, warns = await collector.collect("20260102", store)
 
+        assert _instruments_warns(warns) == []
         path, df = _read_instruments(store)
         assert path == tmp_path / ".feed" / "instruments.parquet"
         assert df is not None
@@ -1559,14 +1575,16 @@ class TestCollectorInstrumentsStore:
             source=_FakeSource([_raw_inst("005930", "삼성전자", "KOSPI")])
         )
 
-        try:
-            await collector.collect("20260102", store)
-        except OSError:
-            pass
+        rows, stored_ok, symbols, warns = await collector.collect("20260102", store)
 
         assert instrument_attempts == [tmp_path / ".feed" / "instruments.parquet"]
+        assert not instrument_attempts[0].exists()
         assert store.list_symbols("1d") == ["005930"]
         assert store.list_symbols(data_type="fundamental") == ["005930"]
+        assert stored_ok is True
+        assert symbols == {"005930"}
+        assert rows == _stored_partition_rows(store, "005930") == 2
+        assert [w["date"] for w in _instruments_warns(warns)] == ["20260102"]
 
     @pytest.mark.asyncio
     async def test_instruments_rows_not_counted_in_rows_written(
@@ -1756,13 +1774,21 @@ class TestCollectorInstrumentsStore:
         corrupt = b"corrupt-not-parquet"
         path.write_bytes(corrupt)
 
-        written = DataGoKrCollector._store_instruments(
-            pl.DataFrame([_raw_inst("005930", "삼성전자", "KOSPI")]), store
+        warns: list[dict[str, Any]] = []
+
+        written = DataGoKrCollector._update_instruments(
+            pl.DataFrame([_raw_inst("005930", "삼성전자", "KOSPI")]),
+            store,
+            "20260102",
+            warns,
         )
 
         assert written == 0
         assert path.read_bytes() == corrupt
         assert list(path.parent.glob("*.tmp")) == []
+        assert [(w["type"], w["date"]) for w in warns] == [
+            (WarningType.INSTRUMENTS_UPDATE, "20260102")
+        ]
 
     def test_instruments_stat_failure_uses_normal_preserve_path(
         self, tmp_path, caplog, monkeypatch
@@ -1803,6 +1829,200 @@ class TestCollectorInstrumentsStore:
         }
         assert not any("복구" in r.message for r in caplog.records)
         assert list(path.parent.glob("*.tmp")) == []
+
+
+# ── DataGoKrCollector: 종목 파일의 실패와 주 수집 (#2526) ──────
+
+
+class _DatedInstrumentSource:
+    """요청한 날짜의 종목 한 행을 돌려주는 가짜 source."""
+
+    def __init__(self, *extra: dict) -> None:
+        self._extra = extra
+
+    async def fetch(self, target_date: str) -> list[dict]:
+        bas_dt = target_date.replace("-", "")
+        return [
+            {**item, "basDt": bas_dt}
+            for item in (_raw_inst("005930", "삼성전자", "KOSPI"), *self._extra)
+        ]
+
+
+def _break_instruments(store: ParquetStore, failure: str) -> tuple[Path, bytes]:
+    """종목 파일의 갱신이 ``failure`` 단계에서 실패하게 두고 (경로, 바이트)를 준다."""
+    path = store.base_path / ".feed" / "instruments.parquet"
+    path.parent.mkdir(parents=True)
+    existing = {
+        "symbol": "000660",
+        "exchange": "KRX",
+        "name": "기존종목",
+        "market": "KOSPI",
+    }
+
+    if failure == "read":
+        path.write_bytes(b"corrupt-not-parquet")
+        with pytest.raises(pl.exceptions.PolarsError):
+            pl.read_parquet(path)
+    elif failure == "schema":
+        pl.DataFrame(
+            [{**existing, "symbol": ["000660"]}],
+            schema_overrides={"symbol": pl.List(pl.Utf8)},
+        ).write_parquet(path)
+        readable = pl.read_parquet(path)
+        with pytest.raises(pl.exceptions.PolarsError):
+            DataGoKrCollector._merge_instruments(readable, pl.DataFrame([existing]))
+    else:
+        assert failure == "write"
+        pl.DataFrame([existing]).write_parquet(path)
+        original_write = store._atomic_write_parquet
+
+        def _fail_instruments(df, target, *args, **kwargs):  # type: ignore[no-untyped-def]
+            if Path(target).name == "instruments.parquet":
+                raise OSError("disk full")
+            return original_write(df, target, *args, **kwargs)
+
+        store._atomic_write_parquet = _fail_instruments  # type: ignore[method-assign]
+    return path, path.read_bytes()
+
+
+class TestInstrumentsFailureKeepsCollection:
+    """종목 파일의 읽기·병합·쓰기의 실패는 주 수집을 멈추지 않고 경고로 남는다."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["schema", "write", "read"])
+    async def test_backfill_advances_when_instruments_update_fails(
+        self, tmp_path, failure: str
+    ) -> None:
+        """진행 기록이 마지막 날짜까지 가고 행 수와 종목이 집계된다."""
+        from ante.feed.pipeline.backfill_runner import BackfillRunner, _RunContext
+        from ante.feed.pipeline.checkpoint import Checkpoint
+
+        store = ParquetStore(base_path=tmp_path)
+        path, before = _break_instruments(store, failure)
+        checkpoint = Checkpoint(tmp_path / ".feed", "data_go_kr", "ohlcv")
+        ctx = _RunContext()
+
+        await BackfillRunner(
+            data_go_kr_collector=DataGoKrCollector(source=_DatedInstrumentSource())
+        )._collect_data_go_kr(
+            ["2026-01-05", "2026-01-06"],
+            {},
+            store,
+            checkpoint,
+            ctx,
+            lambda _config, _date: False,
+            lambda _config: False,
+            None,
+        )
+
+        assert ctx.failures == []
+        assert checkpoint.get_last_date() == "2026-01-06"
+        assert ctx.rows_written == _stored_partition_rows(store, "005930") == 4
+        assert ctx.success_symbols == {"005930"}
+        assert ctx.data_types == {"ohlcv", "fundamental"}
+        result = ctx.to_result("backfill", datetime(2026, 1, 7, tzinfo=UTC))
+        assert result.warnings_by_type["instruments_update"] == 2
+        assert [w["date"] for w in _instruments_warns(result.warnings)] == [
+            "2026-01-05",
+            "2026-01-06",
+        ]
+        assert path.read_bytes() == before
+        assert list(path.parent.glob("*.tmp")) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["schema", "write", "read"])
+    async def test_daily_report_carries_instruments_update_warning(
+        self, tmp_path, failure: str
+    ) -> None:
+        """일별 실행의 리포트가 성공 집계와 경고를 함께 싣는다."""
+        from ante.feed.pipeline.daily_runner import DailyRunner
+        from ante.feed.report.generator import ReportGenerator
+
+        store = ParquetStore(base_path=tmp_path)
+        path, before = _break_instruments(store, failure)
+        feed_dir = tmp_path / ".feed"
+
+        result = await DailyRunner(
+            data_go_kr_collector=DataGoKrCollector(source=_DatedInstrumentSource()),
+            store=store,
+        ).run(
+            tmp_path,
+            {},
+            feed_dir,
+            datetime(2026, 1, 6, tzinfo=UTC),
+            lambda _config, _date: False,
+            target_date="2026-01-05",
+        )
+        report = ReportGenerator(feed_dir).generate(result)
+
+        assert report["failures"] == []
+        assert report["summary"]["symbols_success"] == 1
+        assert report["summary"]["rows_written"] >= 2
+        assert report["summary"]["data_types"] == ["fundamental", "ohlcv"]
+        assert report["summary"]["warnings_by_type"]["instruments_update"] == 1
+        (warning,) = _instruments_warns(report["warnings"])
+        assert warning["date"] == "2026-01-05"
+        assert warning["source"] == "data_go_kr"
+        assert ".feed/instruments.parquet" in warning["message"]
+        assert path.read_bytes() == before
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["schema", "write", "read"])
+    async def test_instruments_failure_keeps_other_warnings(
+        self, tmp_path, failure: str
+    ) -> None:
+        """그날의 다른 검증 경고가 종목 파일의 경고와 함께 실린다."""
+        store = ParquetStore(base_path=tmp_path)
+        _break_instruments(store, failure)
+        collector = DataGoKrCollector(source=_DatedInstrumentSource(_raw("INVALID")))
+
+        _, stored_ok, symbols, warns = await collector.collect("2026-01-05", store)
+
+        assert stored_ok is True
+        assert symbols == {"005930"}
+        assert sorted(w["type"] for w in warns) == [
+            "instruments_update",
+            "invalid_symbol",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_instruments_update_does_not_swallow_cancellation(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """종목 파일의 갱신 중의 취소는 경고로 바뀌지 않고 그대로 나간다."""
+
+        def _cancel(df, store):  # type: ignore[no-untyped-def]
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(
+            DataGoKrCollector, "_store_instruments", staticmethod(_cancel)
+        )
+        collector = DataGoKrCollector(source=_DatedInstrumentSource())
+
+        with pytest.raises(asyncio.CancelledError):
+            await collector.collect("2026-01-05", ParquetStore(base_path=tmp_path))
+
+    @pytest.mark.asyncio
+    async def test_instruments_update_survives_polars_panic(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """``Exception``의 하위가 아닌 polars의 패닉도 수집을 끊지 않는다."""
+
+        def _panic(df, store):  # type: ignore[no-untyped-def]
+            raise pl.exceptions.PanicException("boom")
+
+        monkeypatch.setattr(
+            DataGoKrCollector, "_store_instruments", staticmethod(_panic)
+        )
+        store = ParquetStore(base_path=tmp_path)
+        collector = DataGoKrCollector(source=_DatedInstrumentSource())
+
+        rows, stored_ok, symbols, warns = await collector.collect("2026-01-05", store)
+
+        assert rows == _stored_partition_rows(store, "005930") == 2
+        assert stored_ok is True
+        assert symbols == {"005930"}
+        assert [w["type"] for w in warns] == ["instruments_update"]
 
 
 # ── validate_credentials (#2046) ──────────────────────────────
