@@ -8,7 +8,7 @@
 계좌의 주문 이력은 CLI로 읽지 않는다(그 조회도 mock의 횟수에 든다). 체결 대기의 기한은
 계좌마다 예약이 보인 시각부터 필요한 폴 수 × 폴 주기 + 여유로 잰다. 지연 계좌 하나는
 체결 전에 봇을 정지해, 정지가 미체결 주문을 취소하고 두 번째 폴 뒤에도 체결이 없음을
-본다(#3049).
+본다(#3049). 즉시 체결의 계좌에서는 증권사 조회 넷이 그 체결을 반영하는지도 본다(#3800).
 
 알려진 한계: 시나리오가 KST 자정을 걸치면 주문 추적기가 열린 부분 체결 주문을
 만료로 처리할 수 있다. 재시작 뒤의 복구는 다루지 않는다(mock 장부는 메모리뿐이다).
@@ -163,6 +163,26 @@ def _account_balance(daemon: DaemonHarness, case: LiveCase) -> float:
 
 def _reconcile(daemon: DaemonHarness, case: LiveCase) -> dict[str, Any]:
     return dict(daemon.cli("broker", "reconcile", "--account", case.account_id))
+
+
+def _assert_broker_view(daemon: DaemonHarness, case: LiveCase) -> None:
+    """증권사 조회 넷이 전량 체결된 주문 하나를 반영한다. 즉시 체결의 계좌에만 쓴다."""
+    account = ("--account", case.account_id)
+    info = daemon.cli("account", "info", case.account_id)["data"]
+    paid = case.order_amount * (1 + float(info["buy_commission_rate"]))
+    status = daemon.cli("broker", "status", *account)["data"]
+    assert (status["connected"], status["healthy"]) == (True, True), status
+    balance = daemon.cli("broker", "balance", *account)["data"]
+    assert balance["stock_value"] == pytest.approx(case.order_amount), balance
+    assert balance["cash"] == pytest.approx(case.initial_cash - paid), balance
+    positions = daemon.cli("broker", "positions", *account)["data"]["positions"]
+    assert [(p["symbol"], p["quantity"]) for p in positions] == [
+        (SYMBOL, float(case.quantity))
+    ], positions
+    orders = daemon.cli("broker", "order-history", *account)["data"]["orders"]
+    assert [
+        (o["symbol"], o["side"], o["status"], o["filled_quantity"]) for o in orders
+    ] == [(SYMBOL, "buy", "filled", float(case.quantity))], orders
 
 
 def _fill_deadline(observed_at: float, polls: int) -> float:
@@ -336,6 +356,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     for case in (IMMEDIATE, PARTIAL):
         reconciled = _reconcile(daemon, case)
         assert reconciled["data"]["discrepancies"] == [], reconciled
+    _assert_broker_view(daemon, IMMEDIATE)
 
     fills = wait_until(
         lambda: _fills(daemon, DELAYED),

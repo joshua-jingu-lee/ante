@@ -1,13 +1,4 @@
 {
-  "long_running": [
-    "backtest run",
-    "signal connect"
-  ],
-  "runtime_ipc": [
-    "bot signal-key",
-    "broker balance",
-    "broker order-history",
-    "broker positions",
-    "broker status"
-  ]
+  "long_running": [],
+  "runtime_ipc": []
 }

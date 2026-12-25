@@ -868,7 +868,7 @@ class _FakeDaemon:
     def __init__(self, env: DaemonHarness, text: str, returncode: int | None) -> None:
         self.env, self.text, self.returncode = env, text, returncode
         self.pid = next(self.PIDS)
-        self.stdout = self.stderr = None
+        self.stdin = self.stdout = self.stderr = None
 
     def __call__(self, argv: list[str], **kwargs: Any) -> _FakeDaemon:
         kwargs["stdout"].write(self.text.encode())
@@ -1136,7 +1136,7 @@ EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
 _EXCEPTION_NAMES = ("expect_log", "expect_gap")
 _OFF_LIMITS = frozenset({"cleanup", "findings"})
 _PROCESS_MODULES = frozenset({"os", "signal", "subprocess"})
-_CLI_CALLS = frozenset({"cli", "spawn_cli", "cli_argv", "outcome"})
+_CLI_CALLS = frozenset({"cli", "spawn_cli", "cli_argv", "outcome", "open_stream"})
 
 
 def _scenario_trees(e2e_dir: Path = E2E_DIR) -> dict[str, ast.Module]:

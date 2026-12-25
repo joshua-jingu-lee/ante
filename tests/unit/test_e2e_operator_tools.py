@@ -377,6 +377,7 @@ class _Pipe(io.StringIO):
     def __init__(self, *, broken: bool = False) -> None:
         super().__init__()
         self.broken = broken
+        self.closes_broken = False
         self.sent = ""
 
     def flush(self) -> None:
@@ -385,8 +386,10 @@ class _Pipe(io.StringIO):
         self.sent = self.getvalue()
 
     def close(self) -> None:
+        was_open = not self.closed
         super().close()
-        if self.broken:
+        if self.broken and was_open:
+            self.closes_broken = True
             raise BrokenPipeError
 
 
@@ -467,8 +470,11 @@ class TestStream:
     def test_a_broken_input_is_a_failure_that_hides_the_key(
         self, env: DaemonHarness
     ) -> None:
+        stream = _stream(env, broken=True)
         with pytest.raises(CliCallError, match="보내지 못했다") as caught:
-            _stream(env, broken=True).send({"type": "ping"})
+            stream.send({"type": "ping"})
+        with pytest.raises(BrokenPipeError):
+            stream.proc.stdin.close()  # type: ignore[union-attr]
         assert SIGNAL_KEY not in str(caught.value)
 
     def test_the_first_matching_line_is_given(self, env: DaemonHarness) -> None:
@@ -572,7 +578,7 @@ class TestOpenStream:
 
         def _popen(argv: list[str], **kwargs: Any) -> _FakeProc:
             calls.append({"argv": argv, **kwargs})
-            return _FakeProc(argv, broken=len(calls) == 1)
+            return _FakeProc(argv)
 
         def _terminate(pid: int, *, reap: Any) -> str:
             for proc in env._spawned:
@@ -581,7 +587,8 @@ class TestOpenStream:
 
         monkeypatch.setattr(harness.subprocess, "Popen", _popen)
         monkeypatch.setattr(harness, "terminate_process_group", _terminate)
-        monkeypatch.setattr(harness.signal, "setitimer", lambda *args: None)
+        no_timer = SimpleNamespace(setitimer=lambda *args: None, ITIMER_REAL=0)
+        monkeypatch.setattr(harness, "signal", no_timer)
         return calls
 
     def test_input_is_a_pipe_and_output_is_a_file_under_the_root(
@@ -605,9 +612,10 @@ class TestOpenStream:
         self, env: DaemonHarness, spawned: list[dict[str, Any]]
     ) -> None:
         procs = [env.open_stream(*CONNECT).proc for _ in range(2)]
-        assert [p.stdin.broken for p in procs] == [True, False]  # type: ignore[union-attr]
+        procs[0].stdin.broken = True  # type: ignore[union-attr]
         env.cleanup()
         for proc in procs:
             for pipe in (proc.stdin, proc.stdout, proc.stderr):
                 assert pipe is not None and pipe.closed
+        assert procs[0].stdin.closes_broken  # type: ignore[union-attr]
         assert not env.root.exists()
