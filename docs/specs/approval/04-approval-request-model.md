@@ -8,7 +8,7 @@
 
 - `id`: UUID
 - `type`: 요청 유형 (아래 표 참조)
-- `status`: pending | approved | execution_failed | rejected | on_hold | expired | cancelled
+- `status`: pending | approved | execution_failed | rejected | abandoned | on_hold | expired | cancelled
 - `requester`: 요청자 식별 (예: "agent", "agent:strategy-dev")
 - `title`: 요청 제목 (사람이 읽을 수 있는 요약)
 - `body`: 본문 (사유, 현황 분석, 기대 효과 등 자유 형식)

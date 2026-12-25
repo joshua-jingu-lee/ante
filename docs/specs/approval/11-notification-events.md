@@ -39,7 +39,7 @@ ID: `{id}`
 
 **데이터 수집**:
 - `approval_type` → 결재 유형
-- `resolution` → 처리 결과 (approved, rejected, cancelled, expired 등)
+- `resolution` → 처리 결과 (approved, rejected, abandoned, cancelled, expired 등)
 - `resolved_by` → 처리자
 - `approval_id` → 문서 ID
 - `title` → 요청 제목
@@ -66,6 +66,7 @@ ID: `{id}`
 | 결과 | 승인(`approve:{id}`) 응답 | 거절(`reject:{id}`) 응답 |
 |------|-----------------|----------------|
 | 성공 | `✅ 결재 승인 완료\n제목: {title}\nID: {id}` | `❌ 결재 거절 완료\n제목: {title}\nID: {id}\n사유: {reason}` |
+| 실행 실패한 결재의 거절 | — | `❌ 실행 실패한 결재 종결 완료\n제목: {title}\nID: {id}\n사유: {reason}` |
 | executor 실행 실패 | `⚠️ 승인되었으나 실행 실패\n제목: {title}\nID: {id}\n사유: {error}` | — |
 | 이미 처리됨 | `ℹ️ 이미 처리된 결재입니다 ({status})\nID: {id}` | 동일 |
 | 만료됨 | `ℹ️ 만료된 결재입니다\nID: {id}` | 동일 |

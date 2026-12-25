@@ -79,7 +79,7 @@ Notification 모듈은 양방향 통신을 지원한다. `TelegramAdapter`가 �
 Agent가 결재 요청을 생성한 후 **스스로 철회**할 수 있다. 시장 상황이 변하거나 전략을 재검토해야 할 때 불필요한 결재가 사용자의 판단 대기열에 남지 않도록 한다.
 
 - `pending`·`on_hold`·`execution_failed` 상태에서만 철회 가능하다(`_check_cancel`, `APPROVAL_STATUS_TRANSITIONS`).
-- 이미 처리된(`approved`, `rejected`, `expired`) 요청은 철회할 수 없다.
+- 이미 처리된(`approved`, `rejected`, `abandoned`, `expired`) 요청은 철회할 수 없다.
 - 철회 시 요청자만 철회할 수 있다 (본인이 올린 결재만 회수).
 
 ### 감사 이력
