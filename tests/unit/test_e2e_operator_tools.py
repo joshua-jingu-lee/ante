@@ -494,10 +494,15 @@ class TestStream:
         assert stream.wait_line(bool, seconds=30) == {"type": "ack"}
 
     def test_a_line_written_just_before_the_end_is_seen(
-        self, env: DaemonHarness
+        self, env: DaemonHarness, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        stream = _stream(env, 0)
-        stream.stdout_path.write_text('{"type": "closed"}\n')
+        stream = _stream(env)
+
+        def _end() -> int:
+            stream.stdout_path.write_text('{"type": "closed"}\n')
+            return 0
+
+        monkeypatch.setattr(stream.proc, "poll", _end)
         assert stream.wait_line(bool, seconds=0) == {"type": "closed"}
 
     def test_a_missing_line_fails_at_the_deadline(self, env: DaemonHarness) -> None:
