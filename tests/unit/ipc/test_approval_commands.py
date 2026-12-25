@@ -154,10 +154,12 @@ async def test_approve_passes_the_actor_and_audits() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reject_passes_the_reason_and_audits() -> None:
+@pytest.mark.parametrize("status", ["rejected", "abandoned"])
+async def test_reject_passes_the_reason_and_audits(status: str) -> None:
     harness = _Harness()
+    harness.approval.reject.return_value = _approval(status=status)
     response = await harness.send("approval.reject", {"id": "apr-9", "reason": "r-2"})
-    assert response == _ok({"id": "apr-9", "status": "rejected"})
+    assert response == _ok({"id": "apr-9", "status": status})
     harness.approval.reject.assert_awaited_once_with(
         "apr-9", resolved_by="ops-lead", reject_reason="r-2"
     )

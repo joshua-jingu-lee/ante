@@ -73,6 +73,7 @@ class TestModels:
         assert ApprovalStatus.PENDING == "pending"
         assert ApprovalStatus.APPROVED == "approved"
         assert ApprovalStatus.REJECTED == "rejected"
+        assert ApprovalStatus.ABANDONED == "abandoned"
         assert ApprovalStatus.ON_HOLD == "on_hold"
         assert ApprovalStatus.EXPIRED == "expired"
         assert ApprovalStatus.CANCELLED == "cancelled"
@@ -1019,6 +1020,26 @@ class TestValidationModels:
         assert ApprovalType.BOT_DELETE == "bot_delete"
 
 
+async def _failing_service(db, eventbus) -> ApprovalService:
+    """budget_change의 실행이 늘 실패하는 서비스."""
+
+    async def _fail(params: dict) -> None:
+        raise RuntimeError("실패")
+
+    svc = ApprovalService(db=db, eventbus=eventbus, executors={"budget_change": _fail})
+    await svc.initialize()
+    return svc
+
+
+async def _create_budget_change(svc: ApprovalService, title: str) -> ApprovalRequest:
+    return await svc.create(
+        type="budget_change",
+        requester="agent",
+        title=title,
+        params={"account_id": "acc-test", "bot_id": "bot-1", "amount": 25000000},
+    )
+
+
 class TestExecutionFailed:
     async def test_executor_failure_transitions_to_execution_failed(self, db, eventbus):
         """executor 실패 시 execution_failed 상태로 전환."""
@@ -1112,7 +1133,7 @@ class TestExecutionFailed:
         assert any(h["action"] == "executed" for h in success.history)
 
     async def test_reject_after_execution_failed(self, db, eventbus):
-        """execution_failed 상태에서 거절 가능."""
+        """execution_failed 상태의 거절은 abandoned로 끝나고 기록이 남는다."""
 
         async def failing_executor(params: dict) -> None:
             msg = "실패"
@@ -1131,11 +1152,51 @@ class TestExecutionFailed:
             title="거절 테스트",
             params={"account_id": "acc-test", "bot_id": "bot-1", "amount": 25000000},
         )
-        await svc.approve(req.id)
-        rejected = await svc.reject(req.id, reject_reason="원인 해소 불가")
+        await svc.approve(req.id, resolved_by="approver")
+        await svc.reject(req.id, resolved_by="closer", reject_reason="원인 해소 불가")
 
-        assert rejected.status == "rejected"
-        assert rejected.reject_reason == "원인 해소 불가"
+        stored = await svc.get(req.id)
+        assert stored.status == "abandoned"
+        assert stored.reject_reason == "원인 해소 불가"
+        assert stored.resolved_by == "closer"
+        assert [(h["action"], h["actor"]) for h in stored.history] == [
+            ("created", "agent"),
+            ("approved", "approver"),
+            ("execution_failed", "approver"),
+            ("rejected", "closer"),
+        ]
+        assert stored.history[-1]["detail"] == "원인 해소 불가"
+        assert stored.history[-1]["at"] == stored.resolved_at
+
+    async def test_reopen_after_execution_failed_and_reject_fails(self, db, eventbus):
+        """실행 실패 뒤 거절한 건은 요청자도 재상신할 수 없다."""
+        svc = await _failing_service(db, eventbus)
+        req = await _create_budget_change(svc, "재상신 불가")
+        await svc.approve(req.id)
+        await svc.reject(req.id)
+
+        with pytest.raises(ValueError) as excinfo:
+            await svc.reopen(req.id, requester="agent")
+
+        assert str(excinfo.value) == (
+            "rejected 상태에서만 reopen 가능 (현재: abandoned)"
+        )
+        assert (await svc.get(req.id)).status == "abandoned"
+
+    async def test_list_filter_separates_abandoned_from_rejected(self, db, eventbus):
+        """실행 실패 뒤의 거절과 처음부터의 거절이 상태 필터로 갈린다."""
+        svc = await _failing_service(db, eventbus)
+        failed = await _create_budget_change(svc, "실행 실패 뒤 거절")
+        await svc.approve(failed.id)
+        await svc.reject(failed.id)
+        pending = await _create_budget_change(svc, "처음부터 거절")
+        await svc.reject(pending.id)
+
+        abandoned = await svc.list_approvals(status="abandoned")
+        rejected = await svc.list_approvals(status="rejected")
+
+        assert [r.id for r in abandoned] == [failed.id]
+        assert [r.id for r in rejected] == [pending.id]
 
     async def test_hold_after_execution_failed(self, db, eventbus):
         """execution_failed 상태에서 보류 가능."""
@@ -1657,6 +1718,29 @@ class TestSuppressNotification:
         await service.reject(req.id)
 
         assert len(notifications) == 1
+
+    async def test_reject_after_execution_failed_notifies_abandoned(self, db, eventbus):
+        """실행 실패 뒤 거절의 알림은 실제로 간 상태를 결과로 싣는다."""
+        from ante.eventbus.events import NotificationEvent
+
+        messages: list[str] = []
+
+        async def on_notification(event: NotificationEvent) -> None:
+            if event.category == "approval" and event.title == "결재 처리 완료":
+                messages.append(event.message)
+
+        svc = await _failing_service(db, eventbus)
+        req = await _create_budget_change(svc, "종결 알림")
+        await svc.approve(req.id)
+        eventbus.subscribe(NotificationEvent, on_notification)
+        await svc.reject(req.id, resolved_by="closer")
+
+        assert messages == [
+            "유형: `budget_change`\n"
+            "결과: *abandoned*\n"
+            "처리자: `closer`\n"
+            f"ID: `{req.id}`"
+        ]
 
 
 class TestListSearch:

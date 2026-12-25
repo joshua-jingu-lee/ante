@@ -11,6 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ante.approval.service import ApprovalService
+from ante.core.database import Database
+from ante.eventbus.bus import EventBus
 from ante.notification.base import NotificationLevel
 from ante.notification.telegram import TelegramAdapter
 from ante.notification.telegram_receiver import TelegramCommandReceiver
@@ -67,6 +70,25 @@ async def receiver(adapter, approval_service):
     )
     yield r
     await r.stop()
+
+
+@pytest.fixture
+async def failing_approval_service(tmp_path):
+    """실행기가 늘 실패하는 진짜 ApprovalService."""
+
+    async def _fail(params: dict) -> None:
+        raise RuntimeError("executor boom")
+
+    db = Database(str(tmp_path / "approval.db"))
+    await db.connect()
+    try:
+        service = ApprovalService(
+            db=db, eventbus=EventBus(), executors={"bot_stop": _fail}
+        )
+        await service.initialize()
+        yield service
+    finally:
+        await db.close()
 
 
 # ── TelegramAdapter.send_with_buttons ─────────────
@@ -236,9 +258,51 @@ class TestCallbackQuery:
         await receiver._jobs.join()
 
         reply_text = receiver._reply.call_args[0][1]
-        assert "❌ 결재 거절 완료" in reply_text
-        assert "제목: 예산 증액" in reply_text
-        assert "사유: 사용자 거절" in reply_text
+        assert reply_text == (
+            "❌ 결재 거절 완료\n제목: 예산 증액\nID: abc123\n사유: 사용자 거절"
+        )
+
+    async def test_reject_callback_after_execution_failed(
+        self, adapter, failing_approval_service
+    ):
+        """실행 실패한 결재의 거절은 진짜 서비스를 지나 종결 문구로 답한다."""
+        request = await failing_approval_service.create(
+            type="bot_stop",
+            requester="agent",
+            title="봇 중지",
+            params={"bot_id": "b1"},
+        )
+        failed = await failing_approval_service.approve(request.id)
+        assert failed.status == "execution_failed"
+
+        receiver = TelegramCommandReceiver(
+            adapter=adapter,
+            allowed_user_ids=[12345],
+            approval_service=failing_approval_service,
+        )
+        receiver._reply = AsyncMock()
+        try:
+            await receiver._handle_update(
+                {
+                    "callback_query": {
+                        "id": "cb2",
+                        "from": {"id": 12345},
+                        "message": {"chat": {"id": 100}},
+                        "data": f"reject:{request.id}",
+                    }
+                }
+            )
+            await asyncio.wait_for(receiver._jobs.join(), timeout=5)
+        finally:
+            await receiver.stop()
+
+        receiver._reply.assert_awaited_once_with(
+            100,
+            "❌ 실행 실패한 결재 종결 완료\n"
+            "제목: 봇 중지\n"
+            f"ID: {request.id}\n"
+            "사유: 사용자 거절",
+        )
 
     async def test_callback_unauthorized(self, receiver, adapter):
         """미인가 사용자의 콜백은 거부된다."""

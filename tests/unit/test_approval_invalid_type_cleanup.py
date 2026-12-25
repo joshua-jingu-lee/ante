@@ -9,7 +9,7 @@ administrative cleanup API 의 invariant 를 검증한다:
   의 row 만 반환하며, 정상 type row 는 절대 결과에 포함되지 않는다.
 - ``status`` 필터가 정상 동작한다 (예: ``pending`` 만 조회).
 - ``cancel_invalid_type_request`` 는 정상 type row 를 거부한다.
-- 종결 상태(approved/rejected/cancelled/expired) row 를 거부한다.
+- 종결 상태(approved/rejected/abandoned/cancelled/expired) row 를 거부한다.
 - 처리 가능 상태(pending/on_hold/execution_failed) 의 invalid row 는 status
   → ``cancelled`` 로 전이되고 history 에 ``cancelled_invalid_type`` 액션이
   append 된다.
@@ -265,6 +265,7 @@ class TestCancelInvalidTypeRequestRejection:
         [
             ApprovalStatus.APPROVED,
             ApprovalStatus.REJECTED,
+            "abandoned",
             ApprovalStatus.CANCELLED,
             ApprovalStatus.EXPIRED,
         ],

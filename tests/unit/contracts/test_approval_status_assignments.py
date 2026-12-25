@@ -160,7 +160,7 @@ def test_transition_function_call_sites():
         ("create", "ApprovalStatus.APPROVED", "'create'"),
         ("expire_stale", "ApprovalStatus.EXPIRED", "'expire_stale'"),
         ("hold", "ApprovalStatus.ON_HOLD", "'hold'"),
-        ("reject", "ApprovalStatus.REJECTED", "'reject'"),
+        ("reject", "_REJECT_TARGETS[read_status]", "'reject'"),
         ("reopen", "ApprovalStatus.PENDING", "'reopen'"),
         ("resume", "ApprovalStatus.PENDING", "'resume'"),
     ]
