@@ -189,7 +189,8 @@ def test_a_recovery_key_replaces_the_password_and_the_token(
     daemon: DaemonHarness,
 ) -> None:
     """복구 키를 다시 받으면 옛 키는 거부된다. 새 키로 패스워드를 바꾸면 마스터의 토큰이
-    무효가 되고 새 패스워드가 통한다. 끝의 정지는 등록해 둔 에이전트의 토큰으로 한다."""
+    무효가 되고 새 패스워드가 통한다. 마스터는 토큰 없이 새 패스워드로 새 토큰을 받는다.
+    옛 토큰은 그 뒤에도 무효다. 끝의 정지는 등록해 둔 에이전트의 토큰으로 한다."""
     issued = daemon.init()
     old_key, owner = str(issued["recovery_key"]), str(issued["token"])
     current = daemon.root / "current-password"
@@ -201,6 +202,14 @@ def test_a_recovery_key_replaces_the_password_and_the_token(
         "ante.ipc.server",
         "ERROR",
         r"IPC 커맨드 실행 오류: member\.reset_password",
+        traceback=True,
+        exception=f"MemberInvalidRecoveryCredentialError({BAD_RECOVERY})",
+    )
+    # 재설정의 앞의 패스워드로 부른 토큰 복구. 위와 같다.
+    daemon.expect_log(
+        "ante.ipc.server",
+        "ERROR",
+        r"IPC 커맨드 실행 오류: member\.recover_token",
         traceback=True,
         exception=f"MemberInvalidRecoveryCredentialError({BAD_RECOVERY})",
     )
@@ -225,12 +234,28 @@ def test_a_recovery_key_replaces_the_password_and_the_token(
         "member", "regenerate-recovery-key", "--password-file", str(new)
     )
 
+    # 빈 토큰은 토큰이 없는 것과 같다.
+    recover = ("member", "recover-token", "--password-file")
+    seen["recover: old password"] = daemon.outcome(
+        *recover, str(current), token="", expect_failure=True
+    )
+    recovered = str(daemon.cli(*recover, str(new), token="")["data"]["token"])
+    seen["recovered: new token"] = daemon.outcome(
+        "member", "update-scopes", CLOSER, "--scopes", "system:admin", token=recovered
+    )
+    seen["recovered: old token"] = _set_balance(
+        daemon, 1200, owner, expect_failure=True
+    )
+
     expected = {
         "old key": BAD_RECOVERY,
         "owner before": "ok",
         "new key": "ok",
         "owner after": "auth_failed",
         "new password": "ok",
+        "recover: old password": BAD_RECOVERY,
+        "recovered: new token": "ok",
+        "recovered: old token": "auth_failed",
     }
     assert_outcome(seen, expected)
     assert_outcome_rejects(
@@ -242,6 +267,9 @@ def test_a_recovery_key_replaces_the_password_and_the_token(
             "new key": BAD_RECOVERY,
             "owner after": "ok",
             "new password": BAD_RECOVERY,
+            "recover: old password": "ok",
+            "recovered: new token": "auth_failed",
+            "recovered: old token": "ok",
         },
     )
     _finish(daemon)
