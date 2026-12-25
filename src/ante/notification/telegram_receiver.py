@@ -411,8 +411,13 @@ class TelegramCommandReceiver:
                 reject_reason="사용자 거절",
                 suppress_notification=True,
             )
+            headline = (
+                "❌ 실행 실패한 결재 종결 완료"
+                if request.status == "abandoned"
+                else "❌ 결재 거절 완료"
+            )
             return (
-                f"❌ 결재 거절 완료\n"
+                f"{headline}\n"
                 f"제목: {request.title}\n"
                 f"ID: {approval_id}\n"
                 f"사유: 사용자 거절"

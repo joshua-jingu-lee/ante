@@ -265,7 +265,7 @@ class TestCancelInvalidTypeRequestRejection:
         [
             ApprovalStatus.APPROVED,
             ApprovalStatus.REJECTED,
-            "abandoned",
+            ApprovalStatus.ABANDONED,
             ApprovalStatus.CANCELLED,
             ApprovalStatus.EXPIRED,
         ],
