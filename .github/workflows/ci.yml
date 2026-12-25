@@ -249,6 +249,30 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel-env"
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl
 
+      # 임시: #3800의 보는 실행. 머지하지 않는다. 표만 내고 늘 성공으로 끝난다.
+      - name: Probe operator scenarios
+        timeout-minutes: 12
+        continue-on-error: true
+        env:
+          ANTE_E2E_INSTALLED_BIN: ${{ runner.temp }}/wheel-env/bin
+        run: |
+          set +e
+          faults="none suspend revoke rotate scopes"
+          for fault in $faults; do
+            echo "PROBE-3800 RUN $fault"
+            if [ "$fault" = none ]; then
+              unset ANTE_E2E_OPERATOR_FAULT
+            else
+              export ANTE_E2E_OPERATOR_FAULT="$fault"
+            fi
+            pytest tests/e2e/test_member_operations.py \
+              tests/e2e/test_approval_outcomes.py \
+              --tb=short -q -rA --junitxml="$RUNNER_TEMP/probe-$fault.xml"
+            echo "$?" > "$RUNNER_TEMP/probe-$fault.exit"
+          done
+          python tests/e2e/netguard/probe_table.py "$RUNNER_TEMP" $faults
+          exit 0
+
       - name: Run e2e scenarios on the installed wheel
         timeout-minutes: 10
         env:
