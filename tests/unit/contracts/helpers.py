@@ -146,7 +146,7 @@ class AuthMetadata:
 
     - ``is_public``: ``path in _AUTH_EXEMPT_COMMAND_PATHS``.
       ``init`` / ``member reset-password`` / ``member regenerate-recovery-key``
-      3 path 가 등재되어 있다.
+      / ``member recover-token`` 4 path 가 등재되어 있다.
     - ``is_master``: callback 의 ``_require_master_applied == True``
       attribute (``@require_master`` 가 부착).
     - ``scopes``: callback 의 ``_required_scopes`` tuple

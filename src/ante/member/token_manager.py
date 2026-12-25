@@ -42,11 +42,16 @@ class TokenManager:
         return token, t_hash, expires_at
 
     async def rotate_token(
-        self, member: Member, rotated_by: str = ""
+        self,
+        member: Member,
+        rotated_by: str = "",
+        *,
+        password_hash: str | None = None,
     ) -> tuple[Member, str] | None:
         """토큰 재발급. 기존 토큰 즉시 무효화. 새 TTL 적용.
 
         쓰는 순간 멤버가 활성이 아니면 아무것도 바꾸지 않고 ``None`` 을 돌려준다.
+        ``password_hash``를 주면 저장된 패스워드 해시가 그것과 다를 때도 같다.
         """
         if member.status != MemberStatus.ACTIVE:
             raise MemberStateConflictError(
@@ -59,8 +64,15 @@ class TokenManager:
 
         won = await self._db.execute_fetch_one(
             "UPDATE members SET token_hash = ?, token_expires_at = ? "
-            "WHERE member_id = ? AND status = ? RETURNING member_id",
-            (t_hash, expires_at, member.member_id, MemberStatus.ACTIVE),
+            "WHERE member_id = ? AND status = ? "
+            "AND password_hash IS COALESCE(?, password_hash) RETURNING member_id",
+            (
+                t_hash,
+                expires_at,
+                member.member_id,
+                MemberStatus.ACTIVE,
+                password_hash,
+            ),
         )
         if won is None:
             return None

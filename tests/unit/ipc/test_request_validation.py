@@ -202,7 +202,7 @@ def test_registration_has_no_account_id_policy() -> None:
 def test_all_runtime_handlers_are_still_registered() -> None:
     registry = CommandRegistry()
     register_all_handlers(registry)
-    assert len(registry.iter_specs()) == 42
+    assert len(registry.iter_specs()) == 43
 
 
 def _server_records(

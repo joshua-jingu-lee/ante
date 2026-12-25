@@ -94,7 +94,9 @@ def _make_member_service_mock() -> MagicMock:
     svc.rotate_token = AsyncMock()
     svc.reset_password = AsyncMock()
     svc.regenerate_recovery_key = AsyncMock()
+    svc.recover_token = AsyncMock()
     svc.list_members = AsyncMock()
+    svc.get_master = AsyncMock()
     return svc
 
 
@@ -701,8 +703,13 @@ _SECRET_HANDLERS: dict[str, tuple[dict[str, Any], str, str | None]] = {
         "regenerate_recovery_key",
         "recovery_key",
     ),
+    "member.recover_token": ({"password": SECRET_PASSWORD}, "recover_token", "token"),
 }
-_RECOVERY_COMMANDS = {"member.reset_password", "member.regenerate_recovery_key"}
+_RECOVERY_COMMANDS = {
+    "member.reset_password",
+    "member.regenerate_recovery_key",
+    "member.recover_token",
+}
 _ENDINGS = ("ok", "service_raises", "audit_raises", "master_lookup_raises")
 _SECRET_CASES = [
     pytest.param(command, ending, id=f"{command}-{ending}")
@@ -732,6 +739,9 @@ async def test_member_secret_absent_on_every_ending_path(
     member_service.rotate_token.return_value = (_make_member("alice"), SECRET_TOKEN)
     member_service.reset_password.return_value = None
     member_service.regenerate_recovery_key.return_value = SECRET_RECOVERY_KEY
+    master = _make_member("master-bob", role=MemberRole.MASTER)
+    member_service.get_master.return_value = master
+    member_service.recover_token.return_value = (master, SECRET_TOKEN)
     audit_logger = _make_audit_logger_mock()
     service_call = getattr(member_service, service_attr)
     if ending == "service_raises":
@@ -740,6 +750,7 @@ async def test_member_secret_absent_on_every_ending_path(
         audit_logger.log.side_effect = RuntimeError("audit store unavailable")
     elif ending == "master_lookup_raises":
         member_service.list_members.return_value = []
+        member_service.get_master.side_effect = ValueError("master 없음")
     svc = _make_service_registry(
         member_service=member_service, audit_logger=audit_logger
     )
@@ -797,9 +808,67 @@ async def test_member_secret_absent_on_every_ending_path(
     _assert_no_secret("\n".join(notify_parts))
 
 
+@pytest.mark.parametrize("audit_fails", [False, True])
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.asyncio
+async def test_denied_token_recovery_is_audited_once_without_secrets(
+    socket_path: str, caplog: pytest.LogCaptureFixture, typed: bool, audit_fails: bool
+) -> None:
+    """토큰 복구의 거부는 핸들러가 한 건을 남기고 원래 오류를 그대로 낸다."""
+    from ante.member.errors import MemberInvalidRecoveryCredentialError
+
+    member_service = _make_member_service_mock()
+    member_service.get_master.return_value = _make_member(
+        "master-bob", role=MemberRole.MASTER
+    )
+    member_service.recover_token.side_effect = (
+        MemberInvalidRecoveryCredentialError("거부")
+        if typed
+        else PermissionError("거부")
+    )
+    audit_logger = _make_audit_logger_mock()
+    if audit_fails:
+        audit_logger.log.side_effect = RuntimeError("audit store unavailable")
+    svc = _make_service_registry(
+        member_service=member_service, audit_logger=audit_logger
+    )
+    cmd_registry = CommandRegistry()
+    register_all_handlers(cmd_registry)
+    server = IPCServer(socket_path, svc, cmd_registry)
+    await server.start()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            response = await server._dispatch(
+                {
+                    "id": "1",
+                    "command": "member.recover_token",
+                    "args": {"password": SECRET_PASSWORD},
+                    "actor": "attacker-spoofed-actor",
+                }
+            )
+    finally:
+        await server.stop()
+
+    code = "MEMBER_INVALID_RECOVERY_CREDENTIAL" if typed else "EXECUTION_ERROR"
+    assert response == {
+        "id": "1",
+        "status": "error",
+        "error": {"code": code, "message": "거부"},
+    }
+    audit_logger.log.assert_awaited_once_with(
+        member_id=_RECOVERY_AUDIT_MEMBER_ID,
+        action="member.recover_token",
+        resource="member:master-bob",
+        detail="token recovery denied",
+        ip="",
+    )
+    _assert_no_secret(_log_records_blob(caplog))
+
+
 @pytest.mark.parametrize(
     ("command", "args", "service_attr"),
     [
+        ("member.recover_token", {"password": SECRET_PASSWORD}, "recover_token"),
         (
             "member.reset_password",
             {
@@ -856,5 +925,6 @@ async def test_recovery_request_with_a_member_id_is_rejected(
         },
     }
     member_service.list_members.assert_not_awaited()
+    member_service.get_master.assert_not_awaited()
     getattr(member_service, service_attr).assert_not_awaited()
     audit_logger.log.assert_not_awaited()

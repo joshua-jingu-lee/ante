@@ -93,8 +93,8 @@ class MemberInvalidRecoveryCredentialError(MemberError, ValueError, PermissionEr
     """recovery credential validation 거부.
 
     ``reset_password`` 가 잘못된 recovery key 를 받았을 때, 또는
-    ``regenerate_recovery_key`` 가 잘못된 현재 패스워드를 받았을 때 raise
-    한다.
+    ``regenerate_recovery_key`` 나 ``authenticate_password`` 가 잘못된 현재
+    패스워드를 받았을 때 raise 한다.
 
     클래스 레벨 ``code`` 속성은 CLI/IPC envelope 이 안정 코드
     ``"MEMBER_INVALID_RECOVERY_CREDENTIAL"`` 로 surface 하도록 한다.

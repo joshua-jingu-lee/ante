@@ -168,7 +168,7 @@ LIVE `svc.bot_manager`/`svc.eventbus`를 경유해 외부 시그널을 전달하
 
 ### 서버 정지 maintenance fallback
 
-`member register/set-emoji/suspend/reactivate/revoke/rotate-token/reset-password/regenerate-recovery-key`는
+`member register/set-emoji/suspend/reactivate/revoke/rotate-token/reset-password/regenerate-recovery-key/recover-token`은
 서버 실행 중 런타임 IPC 대상이다. 같은 `config_dir`의 서버가 정지된 상태에서는
 bootstrap, recovery, 비상 revoke 같은 운영 복구를 위해 CLI가 MemberService를 직접
 생성할 수 있다. 이 fallback은 account cold-path처럼 서버 topology를 바꾸지는 않지만,
@@ -239,15 +239,15 @@ IPC command 분리는 별도 이슈 범위다.
 거부된다([15-reconciliation.md](../broker-adapter/15-reconciliation.md)).
 
 `account.delete`처럼 1.0 IPC 계약에서 제외되어 `CommandRegistry`에 등록되지 않는 명령은
-taxonomy 대상이 아니다. `member.*` 9개(`member.update_scopes` + admin mutation 8개)는 모두
+taxonomy 대상이 아니다. `member.*` 10개(`member.update_scopes` + admin mutation 9개)는 모두
 `register_all_handlers()`에 wiring되어 있으며, CLI는 서버 실행 중 runtime IPC로 위임하고 서버
 정지 시 maintenance fallback으로 `MemberService`를 직접 생성한다(IPC-first + 서버 정지 fallback,
 #2113).
 
-`member.register` / `member.rotate_token`의 발급 토큰과 `member.regenerate_recovery_key`의 새
+`member.register` / `member.rotate_token` / `member.recover_token`의 발급 토큰과 `member.regenerate_recovery_key`의 새
 recovery key는 사용자 표시용 result에만 담고 audit detail / audit_log / IPC error envelope /
 server 로그 어디에도 노출하지 않는다. `member.reset_password`가 받는 recovery key와 새 패스워드도
-result·audit detail·server 로그에 싣지 않는다. `member.reset_password` / `member.regenerate_recovery_key`는
+result·audit detail·server 로그에 싣지 않는다. `member.reset_password` / `member.regenerate_recovery_key` / `member.recover_token`은
 auth-exempt이므로 대상 master member_id를 client가 아니라 서버 handler에서 master-lookup으로
 해석하고, audit의 member_id는 client actor(스푸핑 가능)가 아니라 handler가 고정한 sentinel 상수로
 기록한다.
@@ -498,7 +498,7 @@ drift다.
 - **소켓·runtime dir 파일 권한**: 소켓 파일은 생성 시 `0o600`(소유자만 읽기/쓰기), runtime
   디렉터리(`<config_dir>/run/`)는 `0o700`으로 생성·강제한다(umask에 의존하지 않으며, 기존
   디렉터리도 권한을 검증한다) — 로컬 머신의 다른 사용자 접근 차단
-- **인증 이중화 불필요**: 일반 CLI는 이미 `ANTE_MEMBER_TOKEN`으로 인증 + Member scope 확인을 수행하므로, IPC 계층에서 재인증하지 않는다. IPC는 별도 permission vocabulary를 소유하지 않고 `actor` 필드로 감사 추적만 전달한다. `member reset-password`처럼 인증 면제 recovery 커맨드는 토큰 대신 recovery key 또는 현재 패스워드를 서버 서비스가 검증한다
+- **인증 이중화 불필요**: 일반 CLI는 이미 `ANTE_MEMBER_TOKEN`으로 인증 + Member scope 확인을 수행하므로, IPC 계층에서 재인증하지 않는다. IPC는 별도 permission vocabulary를 소유하지 않고 `actor` 필드로 감사 추적만 전달한다. `member reset-password`와 `member recover-token`처럼 인증 면제 recovery 커맨드는 토큰 대신 recovery key 또는 현재 패스워드를 서버 서비스가 검증한다
 - **`signal.connect` 키 검증은 데몬-side**: 실질 인가는 signal key 검증이며,
   `validate_signal_key`를 데몬 핸들러에서 `svc.bot_manager` 경유로 수행한다. CLI
   `@require_auth`는 "CLI 명령 실행 여부"만 게이트한다. signal key(`sk_` 접두)는 audit

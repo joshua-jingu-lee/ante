@@ -213,12 +213,13 @@ CLI envelope과 IPC envelope은 **표면별 1회만** wrapping 된다. 한 응�
   키가 `result`에 없으면 코드가 `UNKNOWN`이고 메시지가 응답 내용을 싣지 않는 고정
   문구인 `IPCRemoteError`로 실패한다. 호출자는 키의 부재가 틀린 사실이 되는 키에만
   요구한다. 지금 요구하는 키는 킬 스위치의 두 명령의 `accounts_changed`와 비밀을
-  발급·재발급하는 네 명령의 키(`token`·`recovery_key`·`signal_key`)다. 목록 키는
+  발급·재발급하는 다섯 명령의 키(`token`·`recovery_key`·`signal_key`)다. 목록 키는
   요구하지 않고 기본값(빈 목록)으로 읽는다(예: `bot list`의 `bots`, `bot positions`·
   `broker positions`의 `positions`, `broker order-history`의 `orders`) — 키가 없는
   응답은 목록이 빈 것과 같게 처리된다(`broker order-history`의 JSON 출력은 그 키가
   빠진 채로 나간다). 비밀을 발급·재발급하는 명령(`member register`·
-  `member rotate-token`·`member regenerate-recovery-key`·`bot signal-key --rotate`)은
+  `member rotate-token`·`member recover-token`·`member regenerate-recovery-key`·
+  `bot signal-key --rotate`)은
   결과를 모르는 실패(시간 초과·계약 위반 응답)에서 코드를 그대로 두고, 메시지 뒤에
   ` — <서버에서 이미 처리됐을 수 있다는 안내와 확인·재발급 방법>`을 덧붙인다.
   덧붙이는 안내는 명령마다 고정된 문구와 사용자가 넘긴 인자뿐이며 응답 내용을 싣지

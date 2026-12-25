@@ -137,6 +137,8 @@ $ ante init --member-id owner --name "홈트레이더"
 4. 패스워드 갱신 + 텔레그램 알림: "master 패스워드가 변경되었습니다"
 
 5. 기존 토큰 무효화
+
+6. 새 패스워드로 `ante member recover-token`을 실행해 새 토큰을 받는다
 ```
 
 입력 계약 SSOT는 [cli/02-design-decisions.md — 비대화형 입력 계약](../cli/02-design-decisions.md#비대화형-입력-계약-cli-non-interactive-input-contract)을 따른다.
@@ -309,8 +311,8 @@ $ ante init --member-id owner --name "홈트레이더"
 
 **보안 고려**:
 - 토큰과 recovery key 모두 **1회만 표시**된다. 시스템 내에는 해시만 저장.
-- 토큰 분실 시 `ante member rotate-token`으로 재발급 가능 (인증된 상태에서).
-- 토큰 TTL은 기본 90일. 만료 시 `rotate-token`으로 갱신.
+- 토큰 TTL은 기본 90일.
+- 토큰을 분실했거나 토큰이 만료되면 master의 토큰은 `ante member recover-token`으로 다시 받고, 다른 멤버의 토큰은 master가 `ante member rotate-token`으로 재발급한다.
 
 ### 이모지 시스템
 

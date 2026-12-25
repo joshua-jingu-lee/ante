@@ -62,3 +62,24 @@ category: security
 기존 세션이 무효화되었습니다.
 본인이 아닌 경우 즉시 recovery key를 재발급하세요.
 ```
+
+### 4. 토큰 복구
+
+> 소스: `src/ante/member/service.py` — MemberService
+
+**트리거**: `recover_token()` 성공 시
+**데이터 수집**: member_id
+
+**발행 메시지**:
+
+```
+level: warning
+title: 토큰 복구
+category: security
+
+멤버 `{member_id}`의 토큰이 패스워드 확인으로 재발급되었습니다.
+기존 토큰은 무효화되었습니다.
+본인이 아닌 경우 즉시 recovery key로 패스워드를 재설정하세요.
+```
+
+이 명령의 감사 기록은 데몬의 실행 여부와 관계없이 남는다.

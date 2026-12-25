@@ -1819,7 +1819,7 @@ def test_repository_request_and_output_keys_toward_the_end_state(source: str) ->
         assert measurement.cli_direct_ipc_send == baseline.cli_direct_ipc_send
         assert measurement.cli_direct_output == baseline.cli_direct_output
     else:
-        assert sum(measurement.cli_direct_ipc_send.values()) <= 39
+        assert sum(measurement.cli_direct_ipc_send.values()) <= 40
         assert sum(measurement.cli_direct_output.values()) <= DIRECT_OUTPUT_CEILING
 
 

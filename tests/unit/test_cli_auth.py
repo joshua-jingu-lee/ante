@@ -230,6 +230,16 @@ class TestNestedAuthExempt:
         assert result.exit_code == 0, result.output
         assert "인증 실패" not in result.output
 
+    def test_member_recover_token_help_exempt_with_stale_token(
+        self, runner, monkeypatch, tmp_path
+    ):
+        """stale ANTE_MEMBER_TOKEN 환경에서 `recover-token --help` 통과."""
+        monkeypatch.setenv("ANTE_MEMBER_TOKEN", "sk_stale_invalid")
+        monkeypatch.setenv("ANTE_TOKEN_FILE", str(tmp_path / "no-such-token"))
+        result = runner.invoke(cli, ["member", "recover-token", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "인증 실패" not in result.output
+
     def test_member_list_still_requires_auth_with_stale_token(
         self, runner, monkeypatch, tmp_path
     ):
@@ -269,6 +279,7 @@ class TestLeafNameCollisionNotExempt:
         assert ("init",) in _AUTH_EXEMPT_COMMAND_PATHS
         assert ("member", "reset-password") in _AUTH_EXEMPT_COMMAND_PATHS
         assert ("member", "regenerate-recovery-key") in _AUTH_EXEMPT_COMMAND_PATHS
+        assert ("member", "recover-token") in _AUTH_EXEMPT_COMMAND_PATHS
         # feed init은 면제 아님
         assert ("feed", "init") not in _AUTH_EXEMPT_COMMAND_PATHS
 

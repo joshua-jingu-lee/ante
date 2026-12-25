@@ -287,8 +287,13 @@ class TestAuthenticate:
     async def test_authenticate_wrong_token(self, service):
         await service.bootstrap_master("owner", "pass123")
         await service.register("agent-01", MemberType.AGENT, registered_by="owner")
-        with pytest.raises(PermissionError, match="인증 실패"):
+        with pytest.raises(PermissionError) as caught:
             await service.authenticate("ante_ak_nonexistent_token")
+        assert str(caught.value) == (
+            "토큰이 유효하지 않습니다. 재발급이나 패스워드 재설정으로 무효가 됐을 수 "
+            "있습니다. master는 'ante member recover-token'으로 다시 받고, 그 밖의 "
+            "멤버는 master에게 재발급을 요청하세요."
+        )
 
     async def test_authenticate_suspended_member(self, service):
         await service.bootstrap_master("owner", "pass123")
@@ -322,8 +327,13 @@ class TestAuthenticatePassword:
 
     async def test_wrong_password(self, service):
         await service.bootstrap_master("owner", "pass123")
-        with pytest.raises(PermissionError, match="인증 실패"):
+        with pytest.raises(
+            PermissionError, match="^현재 패스워드가 일치하지 않습니다$"
+        ) as caught:
             await service.authenticate_password("owner", "wrong")
+        assert getattr(caught.value, "code", None) == (
+            "MEMBER_INVALID_RECOVERY_CREDENTIAL"
+        )
 
     async def test_agent_cannot_password_auth(self, service):
         await service.bootstrap_master("owner", "pass123")

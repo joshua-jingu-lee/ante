@@ -237,10 +237,10 @@ def test_account_entries_registered_after_1846() -> None:
 
 
 def test_member_entries_registered_after_1847_sub_pr_1() -> None:
-    """#1847 sub-PR 1 가 member 12 leaf entry 를 등록했음을 lock 한다.
+    """#1847 sub-PR 1 가 member 13 leaf entry 를 등록했음을 lock 한다.
 
     본 단언은 #1847 sub-PR 1 가 member migration 을 완료한 시점부터
-    lock 된다. 12 entry 의 정확한 ``OutputContract`` / ``AuthContract``
+    lock 된다. 13 entry 의 정확한 ``OutputContract`` / ``AuthContract``
     정합 검증은 :mod:`tests.unit.contracts.test_cli_registry_auth_drift`
     (Family A/B/C) 와 :mod:`tests.unit.test_member_cli_output_bytes`
     가 책임진다.
@@ -258,10 +258,11 @@ def test_member_entries_registered_after_1847_sub_pr_1() -> None:
         ("member", "rotate-token"),
         ("member", "reset-password"),
         ("member", "regenerate-recovery-key"),
+        ("member", "recover-token"),
     }
     registered = set(CLI_COMMAND_REGISTRY.keys())
     assert expected_member_paths.issubset(registered), (
-        f"member 12 entry 가 모두 등록되어야 한다 (#1847 sub-PR 1). "
+        f"member 13 entry 가 모두 등록되어야 한다 (#1847 sub-PR 1). "
         f"누락: {sorted(expected_member_paths - registered)}"
     )
 

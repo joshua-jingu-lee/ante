@@ -635,23 +635,25 @@ _SPEC_PATH = (
 
 
 class TestSpecAllowlistDrift:
-    """spec ``docs/specs/cli/03-commands.md``의 공개 명령 4개가 코드와 일치."""
+    """spec ``docs/specs/cli/03-commands.md``의 공개 명령 5개가 코드와 일치."""
 
     def test_exempt_paths_match_spec_named_commands(self) -> None:
-        """코드의 ``_AUTH_EXEMPT_COMMAND_PATHS`` 3개 + ``--version``이 spec과 일치."""
-        # 코드 SSOT (3 tuple)
+        """코드의 ``_AUTH_EXEMPT_COMMAND_PATHS`` 4개 + ``--version``이 spec과 일치."""
+        # 코드 SSOT (4 tuple)
         assert _AUTH_EXEMPT_COMMAND_PATHS == {
             ("init",),
             ("member", "reset-password"),
             ("member", "regenerate-recovery-key"),
+            ("member", "recover-token"),
         }
 
-        # spec 본문에서 4개 공개 명령이 모두 등재되어 있는지 확인
+        # spec 본문에서 5개 공개 명령이 모두 등재되어 있는지 확인
         spec_text = _SPEC_PATH.read_text(encoding="utf-8")
         assert "ante --version" in spec_text
         assert "ante init" in spec_text
         assert "ante member reset-password" in spec_text
         assert "ante member regenerate-recovery-key" in spec_text
+        assert "ante member recover-token" in spec_text
 
         # 후보 제거 항목이 다시 spec에 들어오면 즉시 발견
         assert "ante login" not in spec_text or "후보에서 제거" in spec_text

@@ -65,6 +65,9 @@ class _Harness:
         )
         member.reset_password = AsyncMock(return_value=None)
         member.regenerate_recovery_key = AsyncMock(return_value="rk-new")
+        master = _member("master-bob", type=MemberType.HUMAN, role=MemberRole.MASTER)
+        member.get_master = AsyncMock(return_value=master)
+        member.recover_token = AsyncMock(return_value=(master, "tok-recovered"))
         self.member = member
         self.audit_logger = MagicMock()
         self.audit_logger.log = AsyncMock(return_value=None)
@@ -106,6 +109,8 @@ class _Harness:
             "list_members",
             "reset_password",
             "regenerate_recovery_key",
+            "get_master",
+            "recover_token",
         ):
             getattr(self.member, name).assert_not_awaited()
         self.audit_logger.log.assert_not_awaited()
@@ -285,11 +290,29 @@ async def test_regenerate_recovery_key_passes_a_plain_string_to_the_service() ->
 
 
 @pytest.mark.asyncio
+async def test_recover_token_passes_a_plain_string_to_the_service() -> None:
+    harness = _Harness()
+    response = await harness.send("member.recover_token", {"password": PASSWORD})
+    assert response == _ok({"member_id": "master-bob", "token": "tok-recovered"})
+    harness.member.recover_token.assert_awaited_once_with("master-bob", "pw-fixed-3")
+    passed = harness.member.recover_token.await_args.args
+    assert [type(value) for value in passed] == [str, str]
+    harness.audit_logger.log.assert_awaited_once_with(
+        member_id="system:recovery",
+        action="member.recover_token",
+        resource="member:master-bob",
+        detail="token recovered via password",
+        ip="",
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("command", "args"),
     [
         ("member.reset_password", {"recovery_key": "", "new_password": ""}),
         ("member.regenerate_recovery_key", {"password": ""}),
+        ("member.recover_token", {"password": ""}),
     ],
 )
 async def test_empty_secrets_reach_the_service(
@@ -371,6 +394,7 @@ async def test_missing_member_id_is_rejected_in_full() -> None:
     [
         ("member.reset_password", {"recovery_key": "rk-fixed-1"}, "new_password"),
         ("member.regenerate_recovery_key", {}, "password"),
+        ("member.recover_token", {}, "password"),
     ],
 )
 async def test_missing_secret_is_rejected(
@@ -388,6 +412,8 @@ async def test_missing_secret_is_rejected(
     [
         ("member.reset_password", {"recovery_key": 7, "new_password": "MARKSEC01x"}),
         ("member.regenerate_recovery_key", {"password": "MARKSEC02x", "zz": 1}),
+        ("member.recover_token", {"password": ["MARKSEC03x"]}),
+        ("member.recover_token", {"password": "MARKSEC04x"}),
     ],
 )
 async def test_secret_is_not_in_the_response_or_the_log(
@@ -397,6 +423,7 @@ async def test_secret_is_not_in_the_response_or_the_log(
     harness = _Harness()
     harness.member.reset_password.side_effect = ValueError("bad credential")
     harness.member.regenerate_recovery_key.side_effect = ValueError("bad credential")
+    harness.member.recover_token.side_effect = ValueError("bad credential")
     response = await harness.send(command, args)
     assert response["status"] == "error", response
     assert "MARKSEC0" not in json.dumps(response, ensure_ascii=False)
