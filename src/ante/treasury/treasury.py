@@ -17,6 +17,7 @@ from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
+from ante.eventbus.events import OrderValidatedEvent
 from ante.treasury.exceptions import BotNotStoppedError, DuplicateReservationError
 from ante.treasury.models import BotBudget
 
@@ -882,18 +883,18 @@ class Treasury:
         return account_id == self._account_id
 
     async def _on_order_validated(self, event: object) -> None:
-        """승인/거부 발행 — 매수 실패는 예외 대신 terminal ``OrderRejectedEvent`` 로."""
-        from ante.eventbus.events import (
-            OrderApprovedEvent,
-            OrderRejectedEvent,
-            OrderValidatedEvent,
-        )
-
+        """검증된 주문을 승인으로 넘긴다."""
         if not isinstance(event, OrderValidatedEvent):
             return
 
         if not self._is_my_event(event):
             return
+
+        await self._approve(event)
+
+    async def _approve(self, event: OrderValidatedEvent) -> None:
+        """승인/거부 발행 — 매수 실패는 예외 대신 terminal ``OrderRejectedEvent`` 로."""
+        from ante.eventbus.events import OrderApprovedEvent, OrderRejectedEvent
 
         if event.order_id in self._reservations:
             self._log_duplicate_validated(event.order_id, event.bot_id)
