@@ -6,8 +6,8 @@ import asyncio
 import logging
 import math
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -233,6 +233,7 @@ class Treasury:
         self._bot_lines: dict[str, asyncio.Lock] = {}
         self._unallocated: float = 0.0
         self._reservations: dict[str, tuple[str, float]] = {}
+        self._in_submission: list[str] = []
         self._sync_task: asyncio.Task[None] | None = None
         self._sync_interval_seconds: object = None
         self._synced_prices: dict[str, tuple[float, float]] = {}
@@ -883,14 +884,24 @@ class Treasury:
         return account_id == self._account_id
 
     async def _on_order_validated(self, event: object) -> None:
-        """검증된 주문을 승인으로 넘긴다."""
+        """검증된 주문을 제출 중으로 적은 채 승인하고 그 처리가 끝나기를 기다린다."""
         if not isinstance(event, OrderValidatedEvent):
             return
 
         if not self._is_my_event(event):
             return
 
-        await self._approve(event)
+        with self._submitting(event.order_id):
+            await self._approve(event)
+
+    @contextmanager
+    def _submitting(self, order_id: str) -> Iterator[None]:
+        """주문을 제출 중으로 적고 나갈 때 하나만 지운다(같은 ID가 겹칠 수 있다)."""
+        self._in_submission.append(order_id)
+        try:
+            yield
+        finally:
+            self._in_submission.remove(order_id)
 
     async def _approve(self, event: OrderValidatedEvent) -> None:
         """승인/거부 발행 — 매수 실패는 예외 대신 terminal ``OrderRejectedEvent`` 로."""
@@ -1468,7 +1479,7 @@ class Treasury:
         await self.release_reservation(event.bot_id, event.order_id)
 
     async def reclaim_bot_reservations(self, bot_id: str) -> None:
-        """그 봇의 예약 가운데 닫힌 주문의 것을 회수한다(열린 주문의 예약은 둔다)."""
+        """그 봇의 닫힌 주문의 예약을 회수한다(제출 중이거나 열린 것은 둔다)."""
         looked_up = list(self.get_reservations(bot_id))
         if not looked_up:
             return
@@ -1497,7 +1508,9 @@ class Treasury:
         )
 
     async def _order_still_open(self, order_id: str) -> bool:
-        """추적기에서 열린 주문이거나 조회가 실패한 주문이면 참이다."""
+        """제출 중이거나 추적기에서 열린 주문이거나 조회가 실패한 주문이면 참이다."""
+        if order_id in self._in_submission:
+            return True
         if self._order_tracker is None:
             return False
         try:
