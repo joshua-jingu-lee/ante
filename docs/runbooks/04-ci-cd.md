@@ -170,7 +170,7 @@ GitHub branch protection에서 required status checks를 사용할 경우, 각 j
 **D-020 필수 운영값**
 
 - `Issues`: collaborators only
-- `Discussions`: 비활성화
+- `Discussions`: 활성화(유지관리자의 조사 자료와 설계 논의용 — 외부 지원 창구로 운영하지 않는다)
 - `Private vulnerability reporting`: 활성화
 
 **두 lane 공통 보호 권장값**
