@@ -290,8 +290,11 @@ async def test_path_resting(rig: SubmitRig, side: str) -> None:
 async def test_path_running(rig: SubmitRig, side: str) -> None:
     await rig.running(FOLLOW[side])
     await rig.in_flight(rig.bus.publish(fill()))
+    held = rig.treasury.get_reservations(BOT)
+    assert len(held) == int(side == "buy")
     await rig.refused_delete()
     rig.assert_stalled()
+    assert rig.treasury.get_reservations(BOT) == held
     await _finishes(rig)
 
 
