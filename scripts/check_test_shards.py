@@ -1,16 +1,19 @@
-"""단위 테스트 샤드의 분할과, 샤드 목록이 전체를 빠짐없이 나눴는지의 검사 (#2786).
+"""테스트 샤드의 분할과, 샤드 목록이 전체를 빠짐없이 나눴는지의 검사 (#2786, #3815).
 
 ``tests/conftest.py``가 ``--shard``의 해석과 분할에 이 모듈의 함수를 쓴다.
 분할은 ``tests/shard_durations.json``의 파일별 소요 시간(정수 센티초)으로
 샤드의 부하를 고르게 맞춘다(#3036). 기록이 없거나 깨졌거나 수집된 파일과
 겹치지 않으면 파일 경로의 crc32로 나눈다. 어느 쪽이든 파일 하나는 정확히
 한 샤드에 든다.
-CI의 ``test`` 잡은 이 파일을 스크립트로 실행해 샤드들이 실행한 테스트의
-목록을 ``pytest --collect-only -q``의 전체 목록과 견주고, 커버리지 자료 파일이
-샤드마다 하나씩 있는지 센다. 하나라도 어긋나면 exit 1이다.
+CI의 ``test`` 잡과 ``e2e`` 잡은 이 파일을 스크립트로 실행해 샤드들이 실행한
+테스트의 목록을 ``pytest --collect-only -q``의 전체 목록과 견준다. ``--suite``가
+볼 경로를 정하고, ``unit``(기본)이면 커버리지 자료 파일이 샤드마다 하나씩
+있는지도 센다. 하나라도 어긋나면 exit 1이다.
 
     python scripts/check_test_shards.py --shards 8 \\
         --collected collect-unit.txt --manifest-dir shard-artifacts
+    python scripts/check_test_shards.py --suite e2e --shards 2 \\
+        --collected collect-e2e.txt --manifest-dir e2e-shard-artifacts
 """
 
 from __future__ import annotations
@@ -21,10 +24,23 @@ import re
 import sys
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
+
+class Suite(NamedTuple):
+    """나누어 돌리는 테스트 묶음의 경로와, 커버리지 자료를 요구하는지."""
+
+    prefix: str
+    coverage: bool
+
+
+SUITES = {
+    "unit": Suite(prefix="tests/unit/", coverage=True),
+    "e2e": Suite(prefix="tests/e2e/", coverage=False),
+}
+DEFAULT_SUITE = "unit"
 MANIFEST_GLOB = "test-shard-*.txt"
 COVERAGE_GLOB = "coverage-shard-*.data"
-NODEID_LINE = re.compile(r"^tests/unit/.*::")
 DIFF_LIMIT = 20
 RECORD_PATH = Path(__file__).resolve().parents[1] / "tests" / "shard_durations.json"
 RECORD_VERSION = 1
@@ -128,18 +144,27 @@ def resolve_manifest(value: str, base: str | Path) -> Path:
     return path if path.is_absolute() else Path(base) / path
 
 
-def collected_nodeids(text: str) -> list[str]:
-    """``--collect-only -q`` 출력에서 단위 테스트 nodeid 줄만 정렬해 돌려준다."""
-    return sorted(line for line in text.splitlines() if NODEID_LINE.match(line))
+def collected_nodeids(
+    text: str, prefix: str = SUITES[DEFAULT_SUITE].prefix
+) -> list[str]:
+    """``--collect-only -q`` 출력에서 ``prefix`` 아래의 nodeid 줄만 정렬해 돌려준다."""
+    return sorted(
+        line
+        for line in text.splitlines()
+        if line.startswith(prefix) and "::" in line[len(prefix) :]
+    )
 
 
 def check(
     collected: list[str],
     manifests: dict[str, list[str]],
     shards: int,
-    coverage_files: int,
+    coverage_files: int | None,
 ) -> list[str]:
-    """어긋남을 사람이 읽을 줄로 돌려준다. 빈 목록이면 통과다."""
+    """어긋남을 사람이 읽을 줄로 돌려준다. 빈 목록이면 통과다.
+
+    ``coverage_files``가 None이면 커버리지 자료의 수를 보지 않는다.
+    """
     if shards < 1:
         return [f"shard count must be >= 1, got {shards}"]
     if not collected:
@@ -150,7 +175,7 @@ def check(
             f"expected {shards} shard lists, found {len(manifests)}: "
             f"{sorted(manifests)}"
         )
-    if coverage_files != shards:
+    if coverage_files is not None and coverage_files != shards:
         errors.append(
             f"expected {shards} coverage files, found {coverage_files} "
             f"({COVERAGE_GLOB})"
@@ -181,6 +206,7 @@ def _read_lines(path: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", choices=sorted(SUITES), default=DEFAULT_SUITE)
     parser.add_argument("--shards", required=True, help="number of shards")
     parser.add_argument(
         "--collected", required=True, type=Path, help="--collect-only -q output"
@@ -193,24 +219,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL: shard count is not an integer: {args.shards!r}")
         return 1
     shards = int(args.shards)
+    suite = SUITES[args.suite]
     if not args.collected.is_file():
         print(f"FAIL: collected list not found: {args.collected}")
         return 1
-    collected = collected_nodeids(args.collected.read_text(encoding="utf-8"))
+    text = args.collected.read_text(encoding="utf-8")
+    collected = collected_nodeids(text, suite.prefix)
     manifests = {
         path.name: _read_lines(path)
         for path in sorted(args.manifest_dir.glob(MANIFEST_GLOB))
     }
-    coverage_files = len(list(args.manifest_dir.glob(COVERAGE_GLOB)))
+    coverage_files = None
+    if suite.coverage:
+        coverage_files = len(list(args.manifest_dir.glob(COVERAGE_GLOB)))
     errors = check(collected, manifests, shards, coverage_files)
     if errors:
-        print("FAIL: shard lists do not partition the unit tests")
+        print(f"FAIL: shard lists do not partition the {args.suite} tests")
         print("\n".join(errors))
         return 1
     total = sum(len(ids) for ids in manifests.values())
+    coverage = "" if coverage_files is None else f", {coverage_files} coverage files"
     print(
         f"OK: {shards} shards ran {total} tests == {len(collected)} collected, "
-        f"no duplicates, {coverage_files} coverage files"
+        f"no duplicates{coverage}"
     )
     return 0
 
