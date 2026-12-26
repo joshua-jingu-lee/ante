@@ -371,7 +371,6 @@ class Desk(Stack):
             ),
             sleep=self.parked.sleep,
         )
-        manager.set_stop_order_manager(self.stops)
         manager.set_pending_submits(self.gateway.pending_submits)
         self.gateway._bot_gate = manager
         await manager.initialize()

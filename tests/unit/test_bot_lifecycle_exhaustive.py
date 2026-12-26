@@ -46,12 +46,11 @@ from ante.bot.lifecycle import (
     Deadline,
     DeleteStep,
     Desired,
+    DropActions,
     Effect,
     Event,
-    ExpireStops,
     Intent,
     IntentReason,
-    LeaveOrdersToAccount,
     Lifecycle,
     Notify,
     NotifyKind,
@@ -131,10 +130,10 @@ WITHOUT_SAVE = frozenset({Saved(Desired.STOP, Reason.COMMAND, never_ran=True)})
 
 EXPECTED_STEP_EFFECTS = {
     StopStep.END_RUN: (CloseGate, CancelRun),
-    StopStep.EXPIRE_STOPS: (ExpireStops,),
+    StopStep.DROP_ACTIONS: (DropActions,),
     StopStep.CANCEL_ORDERS: (CancelOpenOrders,),
     StopStep.RECLAIM: (ReclaimReservations,),
-    DeleteStep.EXPIRE_STOPS: (ExpireStops,),
+    DeleteStep.DROP_ACTIONS: (DropActions,),
     DeleteStep.CANCEL_ORDERS: (CancelOpenOrders,),
     DeleteStep.DETACH: (
         Unsubscribe,
@@ -714,10 +713,10 @@ def test_row1_intent_stop_from_running() -> None:
     entered = [
         f
         for f in log
-        if isinstance(f, (ExpireStops, CancelOpenOrders, ReclaimReservations))
+        if isinstance(f, (DropActions, CancelOpenOrders, ReclaimReservations))
     ]
     assert entered == [
-        ExpireStops(Reason.TELEGRAM),
+        DropActions(),
         CancelOpenOrders(),
         ReclaimReservations(),
     ]
@@ -735,8 +734,7 @@ def test_row2_account_suspended_from_running() -> None:
         CancelRun(run),
         SetTimer(DEADLINE, StopStep.END_RUN, 1),
         CancelTimer(RESET),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        LeaveOrdersToAccount(),
+        DropActions(),
         SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
         ShowStatus(R, SG),
     )
@@ -745,15 +743,14 @@ def test_row2_account_suspended_from_running() -> None:
         CancelRun(run),
         SetTimer(DEADLINE, StopStep.END_RUN, 1),
         CancelTimer(RESET),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        LeaveOrdersToAccount(),
+        DropActions(),
         ShowStatus(R, SG),
         SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
     )
     assert_only_the_save_moved(effects, new, old)
     log = bot.finish()
     assert CancelOpenOrders() not in log
-    assert ExpireStops(Reason.ACCOUNT_SUSPENDED) in log
+    assert DropActions() in log
     assert ReclaimReservations() in log
     assert bot.state.desired is Desired.STOP and bot.state.account_suspended
 
@@ -763,20 +760,18 @@ def test_row2_account_suspended_from_restart_wait() -> None:
     effects = bot.send(AccountSuspended())
     old = (
         CancelTimer(RESTART),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        LeaveOrdersToAccount(),
+        DropActions(),
         SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
         ShowStatus(E, SG),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, StopStep.DROP_ACTIONS, 1),
     )
     new = (
         CancelTimer(RESTART),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        LeaveOrdersToAccount(),
+        DropActions(),
         ShowStatus(E, SG),
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, StopStep.DROP_ACTIONS, 1),
         SaveDesired(Desired.STOP, Reason.ACCOUNT_SUSPENDED),
     )
     assert_only_the_save_moved(effects, new, old)
@@ -797,7 +792,7 @@ def test_row3_shutdown_ends_run_and_reclaims_only() -> None:
     assert bot.state.desired is Desired.RUN and bot.state.reason is Reason.SHUTDOWN
     log = bot.finish()
     assert not [
-        f for f in log if isinstance(f, (ExpireStops, CancelOpenOrders, SaveDesired))
+        f for f in log if isinstance(f, (DropActions, CancelOpenOrders, SaveDesired))
     ]
     assert ReclaimReservations() in log
     assert Notify(NotifyKind.STOPPED, Reason.SHUTDOWN) in log
@@ -827,8 +822,8 @@ def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
         ShowStatus(E, SG),
         Publish(PublishKind.EXHAUSTED),
         Notify(NotifyKind.EXHAUSTED),
-        ExpireStops(Reason.RESTART_EXHAUSTED),
-        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, StopStep.DROP_ACTIONS, 1),
     )
     new = (
         CloseGate(run),
@@ -841,8 +836,8 @@ def test_row4_restart_exhausted_cleans_orders_and_stops(policy: Policy) -> None:
         ShowStatus(E, SG),
         Publish(PublishKind.EXHAUSTED),
         Notify(NotifyKind.EXHAUSTED),
-        ExpireStops(Reason.RESTART_EXHAUSTED),
-        SetTimer(DEADLINE, StopStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, StopStep.DROP_ACTIONS, 1),
         SaveDesired(Desired.STOP, Reason.RESTART_EXHAUSTED),
     )
     assert_only_the_save_moved(effects, new, old)
@@ -860,13 +855,13 @@ def test_row5_delete_from_idle_has_no_callback() -> None:
     old = (
         CloseSignalChannel(ChannelClose.DELETED),
         SaveDesired(Desired.DELETE, Reason.APPROVAL),
-        ExpireStops(Reason.APPROVAL),
-        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, DeleteStep.DROP_ACTIONS, 1),
     )
     new = (
         CloseSignalChannel(ChannelClose.DELETED),
-        ExpireStops(Reason.APPROVAL),
-        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, 1),
+        DropActions(),
+        SetTimer(DEADLINE, DeleteStep.DROP_ACTIONS, 1),
         SaveDesired(Desired.DELETE, Reason.APPROVAL),
     )
     assert_only_the_save_moved(effects, new, old)
@@ -965,12 +960,9 @@ def test_restore_stop_and_delete() -> None:
     )
 
 
-def test_idle_account_suspended_only_expires_stops() -> None:
+def test_idle_account_suspended_only_drops_the_actions() -> None:
     bot = Bot()
-    assert bot.send(AccountSuspended()) == (
-        ExpireStops(Reason.ACCOUNT_SUSPENDED),
-        LeaveOrdersToAccount(),
-    )
+    assert bot.send(AccountSuspended()) == (DropActions(),)
     assert bot.state.account_suspended and bot.state.stage is Stage.IDLE
 
 
@@ -1245,8 +1237,8 @@ def test_case_retry_after_stalled_save_ignores_late_signals() -> None:
     assert Notify(NotifyKind.CLEANUP_FAILED) in bot.effects
     effects = bot.intent(Desired.DELETE, "d2")
     assert effects == (
-        ExpireStops(Reason.COMMAND),
-        SetTimer(DEADLINE, DeleteStep.EXPIRE_STOPS, old + 1),
+        DropActions(),
+        SetTimer(DEADLINE, DeleteStep.DROP_ACTIONS, old + 1),
         SaveDesired(Desired.DELETE, Reason.COMMAND),
     )
     assert bot.state.stage is Stage.DELETING and bot.state.entry == old + 1
@@ -1408,7 +1400,7 @@ def stop_into_delete(
     assert bot.state.step is StopStep.RECLAIM
     log.extend(bot.end_step(reclaim))
     assert bot.state.stage is Stage.DELETING
-    assert bot.state.step is DeleteStep.EXPIRE_STOPS
+    assert bot.state.step is DeleteStep.DROP_ACTIONS
     log.extend(bot.end_step())
     assert bot.state.step is DeleteStep.CANCEL_ORDERS
     return bot, log

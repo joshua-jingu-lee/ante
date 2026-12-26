@@ -41,7 +41,6 @@ from ante.eventbus.events import (
     OrderCancelEvent,
 )
 from ante.gateway import APIGateway
-from ante.gateway.stop_order import StopOrderManager
 from ante.member.models import Member
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
 from ante.strategy.registry import StrategyRegistry
@@ -50,7 +49,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
 from tests.unit import test_bot_manager_supervised as managed
-from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
+from tests.unit._bot_supervisor_fakes import ParkedClock, hold_drop, stop_all_waiting
 from tests.unit.test_account_suspend_all_blocks_first import _buy, _rule_engine
 from tests.unit.test_bot_desired_save import HeldDb
 from tests.unit.test_bot_supervised_account import spy_cleanups
@@ -129,7 +128,6 @@ class Server:
         self.bus = EventBus()
         self.clock = ParkedClock()
         self.tracker = OrderTracker(db=db)
-        self.stops = StopOrderManager(eventbus=self.bus)
         self.treasuries = TreasuryManager(db=db, eventbus=self.bus)
         self.accounts = AccountService(db=db, eventbus=self.bus)
         self.factory = Factory()
@@ -145,7 +143,6 @@ class Server:
     async def open(self) -> None:
         await self.accounts.initialize()
         await self.tracker.initialize()
-        self.stops.start()
         self.treasury = Treasury(
             db=self.db, eventbus=self.bus, account_id=ACCT, order_tracker=self.tracker
         )
@@ -160,7 +157,6 @@ class Server:
             order_tracker=self.tracker,
             sleep=self.clock.sleep,
         )
-        self.manager.set_stop_order_manager(self.stops)
         self.registered: list[tuple[str, BotStatus, BotStatus]] = []
         register = self.manager._register_supervised
 
@@ -292,14 +288,11 @@ class Server:
         if self.closed:
             return
         self.closed = True
-        try:
-            self._release()
-            if self.pending:
-                await asyncio.wait_for(
-                    asyncio.gather(*self.pending, return_exceptions=True), QUICK
-                )
-        finally:
-            await self.stops.stop()
+        self._release()
+        if self.pending:
+            await asyncio.wait_for(
+                asyncio.gather(*self.pending, return_exceptions=True), QUICK
+            )
 
 
 async def _noop() -> None:
@@ -1160,7 +1153,7 @@ async def _suspended_with_an_order(boots: Boots) -> Server:
     return server
 
 
-def _spied(found: list[list[tuple[str, list[Any]]]]) -> Callable[[Server], None]:
+def _spied(found: list[list[str]]) -> Callable[[Server], None]:
     """기동 앞에 새 서버의 계좌 정리를 띄우는 호출을 적게 한다(``found`` 에 목록)."""
 
     def spy(server: Server) -> None:
@@ -1169,16 +1162,21 @@ def _spied(found: list[list[tuple[str, list[Any]]]]) -> Callable[[Server], None]
     return spy
 
 
-def _held_expiry(server: Server, gate: asyncio.Event, entered: list[str]) -> None:
-    """새 서버의 스탑 만료를 ``gate`` 가 열릴 때까지 붙든다(들어온 봇을 적는다)."""
-    real = server.stops.expire_for_bot
+def _held_drop(server: Server, gate: asyncio.Event, entered: list[str]) -> None:
+    """새 서버의 봇의 대기 액션의 버림을 ``gate`` 가 열릴 때까지 붙든다(봇을 적는다)."""
+    register = server.manager._register_supervised
 
-    async def held(bot_id: str, reason: str) -> list[Any]:
-        entered.append(bot_id)
-        await gate.wait()
-        return await real(bot_id, reason)
+    def held(*args: Any) -> Any:
+        bot = register(*args)
 
-    server.stops.expire_for_bot = held  # type: ignore[method-assign]
+        async def wait() -> None:
+            entered.append(bot.bot_id)
+            await gate.wait()
+
+        hold_drop(server.manager._executors[bot.bot_id], wait)
+        return bot
+
+    server.manager._register_supervised = held  # type: ignore[method-assign]
 
 
 async def test_a_new_buy_is_refused_on_a_suspended_account_before_the_boot_sweep(
@@ -1231,13 +1229,13 @@ async def test_m6_the_boot_sweep_of_a_suspended_account_without_orders_is_silent
     server = await _running(boots)
     await asyncio.wait_for(server.accounts.suspend(ACCT, "t", "t"), QUICK)
     await until(lambda: _shown(server) == ("stopped", "account_suspended"))
-    found: list[list[tuple[str, list[Any]]]] = []
+    found: list[list[str]] = []
 
     after = await boots.restart(before_boot=_spied(found))
     [calls] = found
     await until(lambda: calls != [] and after.manager._suspension_cleanups == {})
 
-    assert calls == [(ACCT, [])]
+    assert calls == [ACCT]
     assert after.notes(SWEEP_TITLE) == []
 
 
@@ -1249,11 +1247,11 @@ async def test_the_boot_sweep_runs_once_after_the_bots_settle_without_waiting(
     await _suspended_with_an_order(boots)
     gate = asyncio.Event()
     entered: list[str] = []
-    found: list[list[tuple[str, list[Any]]]] = []
+    found: list[list[str]] = []
 
     def held(server: Server) -> None:
         server.cancel_gate = asyncio.Event()
-        _held_expiry(server, gate, entered)
+        _held_drop(server, gate, entered)
         _spied(found)(server)
 
     after = await boots.restart(before_boot=held)
@@ -1265,14 +1263,13 @@ async def test_the_boot_sweep_runs_once_after_the_bots_settle_without_waiting(
         assert calls == []
         gate.set()
         await until(lambda: after.cancel_seen == ["ord-1"])
-        assert calls == [(ACCT, [])]
-        assert after.manager._left_stops == {}
+        assert calls == [ACCT]
     finally:
         gate.set()
         assert after.cancel_gate is not None
         after.cancel_gate.set()
     await until(lambda: after.manager._suspension_cleanups == {})
-    assert calls == [(ACCT, [])]
+    assert calls == [ACCT]
     assert len(after.notes(SWEEP_TITLE)) == 1
 
 

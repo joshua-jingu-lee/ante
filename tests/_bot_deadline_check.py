@@ -38,7 +38,6 @@ PHRASES: dict[str, str] = {
     "봇 정리 단계 버림: %s %s": STEP,
     "봇 편집 버림: %s": STEP,
     "봇 편집이 기한을 넘김: %s": STEP,
-    "봇 스탑 주문 만료가 기한을 넘김: %s": STEP,
     "봇 닫힌 채 멈춤의 %s가 기한을 넘김: %s": STEP,
 }
 _HANDLER_FLAG = "ante_deadline_check"

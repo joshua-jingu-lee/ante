@@ -27,9 +27,7 @@ from ante.bot.lifecycle import (
     CancelRun,
     CloseGate,
     DeleteStep,
-    ExpireStops,
     Outcome,
-    Reason,
     Stage,
     Step,
     StepEffect,
@@ -446,8 +444,6 @@ async def test_k_approval_delete_of_a_stalled_bot_validates_and_finishes(
 def _effect(kind: type[StepEffect]) -> StepEffect:
     if kind in (CloseGate, CancelRun):
         return kind(1)  # type: ignore[call-arg]
-    if kind is ExpireStops:
-        return ExpireStops(Reason.COMMAND)
     return kind()
 
 

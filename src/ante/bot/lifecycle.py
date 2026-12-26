@@ -6,12 +6,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import TYPE_CHECKING, assert_never
+from typing import assert_never
 
 from ante.bot.config import BotStatus
-
-if TYPE_CHECKING:
-    from ante.gateway.stop_order import StopOrder
 
 BOT_NOT_FOUND = "BOT_NOT_FOUND"
 BOT_STATE_CONFLICT = "BOT_STATE_CONFLICT"
@@ -53,7 +50,7 @@ class StopStep(Enum):
     """정지의 단계."""
 
     END_RUN = "end_run"
-    EXPIRE_STOPS = "expire_stops"
+    DROP_ACTIONS = "drop_actions"
     CANCEL_ORDERS = "cancel_orders"
     RECLAIM = "reclaim"
 
@@ -61,7 +58,7 @@ class StopStep(Enum):
 class DeleteStep(Enum):
     """삭제의 단계."""
 
-    EXPIRE_STOPS = "expire_stops"
+    DROP_ACTIONS = "drop_actions"
     CANCEL_ORDERS = "cancel_orders"
     DETACH = "detach"
     SAVE = "save"
@@ -201,7 +198,7 @@ class Saved:
     desired: Desired
     reason: Reason
     never_ran: bool
-    delete_from: DeleteStep = DeleteStep.EXPIRE_STOPS
+    delete_from: DeleteStep = DeleteStep.DROP_ACTIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,20 +303,13 @@ class CallOnStop:
 
 
 @dataclass(frozen=True, slots=True)
-class ExpireStops:
-    """스탑 주문을 만료시킨다."""
-
-    reason: Reason
+class DropActions:
+    """대기 액션(아직 내지 않은 취소와 정정)을 버린다."""
 
 
 @dataclass(frozen=True, slots=True)
 class CancelOpenOrders:
     """열린 주문을 취소한다."""
-
-
-@dataclass(frozen=True, slots=True)
-class LeaveOrdersToAccount:
-    """열린 주문을 계좌의 정리에 맡긴다."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,14 +409,12 @@ class Reply:
     ok: bool
     tally: Tally | None
     code: str | None
-    details: tuple[StopOrder, ...] = ()
-    "집계가 있는 답에 감독자가 싣는 실행기의 정리의 자세한 것."
 
 
 type StepEffect = (
     CloseGate
     | CancelRun
-    | ExpireStops
+    | DropActions
     | CancelOpenOrders
     | ReclaimReservations
     | Unsubscribe
@@ -441,7 +429,6 @@ type Effect = (
     StepEffect
     | StartRun
     | CallOnStop
-    | LeaveOrdersToAccount
     | SaveDesired
     | ShowStatus
     | Publish
@@ -456,7 +443,7 @@ type Transition = tuple[Lifecycle, tuple[Effect, ...]]
 
 _ROW_STOP: tuple[StopStep, ...] = (
     StopStep.END_RUN,
-    StopStep.EXPIRE_STOPS,
+    StopStep.DROP_ACTIONS,
     StopStep.CANCEL_ORDERS,
     StopStep.RECLAIM,
 )
@@ -468,19 +455,19 @@ STOP_PLAN: dict[Reason, tuple[StopStep, ...]] = {
     Reason.RULE_ENGINE: _ROW_STOP,
     Reason.ACCOUNT_SUSPENDED: (
         StopStep.END_RUN,
-        StopStep.EXPIRE_STOPS,
+        StopStep.DROP_ACTIONS,
         StopStep.RECLAIM,
     ),
     Reason.SHUTDOWN: (StopStep.END_RUN, StopStep.RECLAIM),
     Reason.RESTART_EXHAUSTED: (
-        StopStep.EXPIRE_STOPS,
+        StopStep.DROP_ACTIONS,
         StopStep.CANCEL_ORDERS,
         StopStep.RECLAIM,
     ),
 }
 
 DELETE_PLAN: tuple[DeleteStep, ...] = (
-    DeleteStep.EXPIRE_STOPS,
+    DeleteStep.DROP_ACTIONS,
     DeleteStep.CANCEL_ORDERS,
     DeleteStep.DETACH,
     DeleteStep.SAVE,
@@ -488,10 +475,10 @@ DELETE_PLAN: tuple[DeleteStep, ...] = (
 
 STEP_EFFECTS: dict[Step, tuple[type[StepEffect], ...]] = {
     StopStep.END_RUN: (CloseGate, CancelRun),
-    StopStep.EXPIRE_STOPS: (ExpireStops,),
+    StopStep.DROP_ACTIONS: (DropActions,),
     StopStep.CANCEL_ORDERS: (CancelOpenOrders,),
     StopStep.RECLAIM: (ReclaimReservations,),
-    DeleteStep.EXPIRE_STOPS: (ExpireStops,),
+    DeleteStep.DROP_ACTIONS: (DropActions,),
     DeleteStep.CANCEL_ORDERS: (CancelOpenOrders,),
     DeleteStep.DETACH: (
         Unsubscribe,
@@ -692,8 +679,6 @@ def _make(kind: type[StepEffect], state: Lifecycle) -> StepEffect:
     """단계의 효과 하나를 지금의 상태로 채운다."""
     if issubclass(kind, (CloseGate, CancelRun)):
         return kind(state.run)
-    if issubclass(kind, ExpireStops):
-        return kind(state.reason)
     return kind()
 
 
@@ -1046,14 +1031,14 @@ def _on_restart_count_reset(state: Lifecycle) -> Transition:
 
 
 def _on_account_suspended(state: Lifecycle) -> Transition:
-    """계좌 정지. 스탑은 즉시 만료하고 열린 주문은 계좌의 정리에 맡긴다."""
+    """계좌 정지. 대기 액션을 곧바로 버리고 열린 주문은 계좌의 정리에 맡긴다."""
     if state.stage is Stage.DELETED:
         return state, ()
     flagged = replace(state, account_suspended=True)
     if _deleting(state):
         return flagged, ()
     reason = Reason.ACCOUNT_SUSPENDED
-    now = (ExpireStops(reason), LeaveOrdersToAccount())
+    now = (DropActions(),)
     save = SaveDesired(Desired.STOP, reason)
     wanted = replace(flagged, desired=Desired.STOP, reason=reason)
     if state.stage is Stage.RUNNING:

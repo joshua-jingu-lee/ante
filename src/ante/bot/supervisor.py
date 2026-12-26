@@ -9,8 +9,8 @@ import itertools
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol, assert_never, cast
+from dataclasses import dataclass
+from typing import Any, Protocol, assert_never, cast
 
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
@@ -53,9 +53,6 @@ logger = logging.getLogger(__name__)
 
 type Outside = Intent | RunEnded | AccountSuspended | AccountResumed | Shutdown
 type Transit = Callable[[Lifecycle, Event, Policy], Transition]
-
-if TYPE_CHECKING:
-    from ante.gateway.stop_order import StopOrder
 
 _ACTIVE: ContextVar[BotSupervisor | None] = ContextVar("bot_supervisor", default=None)
 _BUSY = (Stage.STOPPING, Stage.DELETING)
@@ -102,10 +99,6 @@ class EffectExecutor(Protocol):
 
     async def fail_closed(self) -> str:
         """관문을 닫고 실행을 멈춘 뒤 대기자에게 줄 오류 코드를 낸다."""
-        raise NotImplementedError
-
-    def details(self) -> tuple[StopOrder, ...]:
-        """집계가 있는 답에 실을 지금의 정리의 자세한 것."""
         raise NotImplementedError
 
 
@@ -215,7 +208,6 @@ class BotSupervisor:
         self._editing: _Edit | None = None
         self._edit_task: asyncio.Task[None] | None = None
         self._late_edit: asyncio.Task[None] | None = None
-        self._was_busy = False
         self._settling: list[asyncio.Future[None]] = []
 
     @property
@@ -368,7 +360,6 @@ class BotSupervisor:
         if item.expect is not None and item.expect != self._handled:
             self._supersede(item)
             return True
-        self._was_busy = self._state.stage in _BUSY
         gone = self._state.stage is Stage.DELETED
         try:
             self._state, effects = self._transition(
@@ -564,11 +555,9 @@ class BotSupervisor:
             self._queue.put_nowait(item)
 
     def _answer(self, reply: Reply) -> None:
-        """요청의 future를 푼다. 정리를 닫는 답에는 실행기의 자세한 것을 싣는다."""
+        """요청의 future를 푼다."""
         future = self._waiting.pop(reply.request_id, None)
         if future is not None and not future.done():
-            if reply.tally is not None and self._was_busy:
-                reply = replace(reply, details=self._executor.details())
             future.set_result(reply)
 
     async def _die(self) -> None:

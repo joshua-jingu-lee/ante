@@ -52,7 +52,11 @@ from ante.bot.run import BotRun
 from ante.eventbus import EventBus
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
 from tests._bot_deadline_check import PHRASES
-from tests.unit._bot_supervisor_fakes import stop_all_waiting, wait_closing
+from tests.unit._bot_supervisor_fakes import (
+    hold_drop,
+    stop_all_waiting,
+    wait_closing,
+)
 from tests.unit.test_bot_manager_supervised import (
     Clock,
     FakeDataProvider,
@@ -87,19 +91,18 @@ class FakeDb:
         return None
 
 
-class FakeStops:
-    """스탑 주문의 만료: 붙잡으면 풀 때까지 끝나지 않는다(단계의 기한을 넘긴다)."""
+class DropHold:
+    """액션 버림의 손잡이: 붙잡으면 풀 때까지 끝나지 않는다(단계의 기한을 넘긴다)."""
 
     def __init__(self) -> None:
         self.holding = False
         self.gates: list[asyncio.Event] = []
 
-    async def expire_for_bot(self, bot_id: str, reason: str) -> list[Any]:
+    async def wait(self) -> None:
         if self.holding:
             gate = asyncio.Event()
             self.gates.append(gate)
             await gate.wait()
-        return []
 
     def release(self) -> None:
         for gate in self.gates:
@@ -171,7 +174,7 @@ class SupervisedMachine(RuleBasedStateMachine):
         self.commands: list[asyncio.Task[Any]] = []
         self.handed: list[Effect] = []
         self.runs: list[BotRun] = []
-        self.stops = FakeStops()
+        self.drops = DropHold()
 
     def _run(self, coro: Coroutine[Any, Any, Any]) -> Any:
         return self.loop.run_until_complete(coro)
@@ -188,7 +191,6 @@ class SupervisedMachine(RuleBasedStateMachine):
                 sleep=self.clock.sleep,
             )
             await manager.initialize()
-            manager.set_stop_order_manager(self.stops)  # type: ignore[arg-type]
             config = BotConfig(
                 bot_id=BOT,
                 strategy_id="s-p",
@@ -235,6 +237,7 @@ class SupervisedMachine(RuleBasedStateMachine):
         executor.apply = applied  # type: ignore[method-assign]
         executor.run_step = stepped  # type: ignore[method-assign]
         bot.begin_run = began
+        hold_drop(executor, self.drops.wait)
 
     def teardown(self) -> None:
         try:
@@ -251,8 +254,8 @@ class SupervisedMachine(RuleBasedStateMachine):
             self.loop.close()
 
     async def _shut(self) -> None:
-        self.stops.holding = False
-        self.stops.release()
+        self.drops.holding = False
+        self.drops.release()
         for made in Ctl.made:
             made.released = True
             made.wake.set()
@@ -326,12 +329,12 @@ class SupervisedMachine(RuleBasedStateMachine):
 
     @rule(on=st.booleans())
     def hold_steps(self, on: bool) -> None:
-        """스탑 만료의 단계를 붙잡거나 붙잡은 것을 푼다(늦게 끝나는 단계)."""
+        """액션 버림의 단계를 붙잡거나 붙잡은 것을 푼다(늦게 끝나는 단계)."""
 
         async def go() -> None:
-            self.stops.holding = on
+            self.drops.holding = on
             if not on:
-                self.stops.release()
+                self.drops.release()
             await drain(self.manager)
 
         self._run(go())

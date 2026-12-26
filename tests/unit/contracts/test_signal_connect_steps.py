@@ -152,7 +152,7 @@ FACTS = {
         "BotEffects.apply",
         frozenset({"self._show", "self._close_channel"}),
         [
-            "await self._expire_now",
+            "await self._drop_now",
             "self._show",
             "await self._save_desired",
             "await self._publish",
@@ -169,7 +169,7 @@ SYNC = [
     (_CHANNELS, "SignalChannelRegistry.register"),
     (_CHANNELS, "SignalChannelRegistry.unregister"),
     (_EXECUTOR, "BotEffects._close_channel"),
-    (_EXECUTOR, "BotEffects._observe"),
+    (_EXECUTOR, "BotEffects._state"),
     (_EXECUTOR, "BotEffects._show"),
 ]
 "기다릴 수 없는 함수: 등록, 채널 닫기, 상태의 표시."

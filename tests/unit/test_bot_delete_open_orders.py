@@ -26,10 +26,12 @@ from ante.bot.lifecycle import (
     Step,
     StopStep,
 )
+from ante.bot.manager import StopCleanup
 from ante.core import Database
 from ante.eventbus.events import AccountSuspendedEvent, OrderCancelEvent
 from ante.strategy import StrategyContext
 from ante.treasury import Treasury
+from tests.unit._bot_supervisor_fakes import hold_drop, restore_drop
 from tests.unit.test_bot_delete_refund_stall import BALANCE, BUDGET, CLEANUP, StallRig
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -433,15 +435,16 @@ async def test_d_delete_again_runs_the_whole_plan(rig: OrderRig) -> None:
     await rig.assert_deleted()
 
 
-async def test_d_delete_again_starts_from_the_stop_expiry(rig: OrderRig) -> None:
+async def test_d_delete_again_starts_from_the_drop(rig: OrderRig) -> None:
     await rig.funded(ORDER)
     rig.accepts = False
     await rig.refused_delete()
-    stop_id = await rig.register_stop()
+    bot = rig.manager._bots[BOT]
+    bot._ctx.cancel_order("ord-held", "대기 액션")
     rig.accepts = True
     cleanup = await rig.delete()
-    assert [o.stop_order_id for o in cleanup.stop_orders] == [stop_id]
-    assert await rig.stops.expire_for_bot(BOT, "bot_stopped") == []
+    assert (cleanup.cancelled, cleanup.failed) == (1, 0)
+    assert bot._ctx._pending_actions == []
     await rig.assert_deleted()
 
 
@@ -704,52 +707,56 @@ async def test_path_a_late_end_of_the_save_step_keeps_the_budget(
     await rig.assert_deleted()
 
 
-# ── H, I: 버려진 스탑 만료의 결과 ──
+# ── H, I: 버려진 액션 버림의 늦은 결과 ──
 
 
-def _hold_expiry(rig: OrderRig) -> list[asyncio.Event]:
-    """스탑의 만료를 부를 때마다 관문 하나에 묶는다. 관문을 부른 차례로 낸다."""
+def _hold_drops(rig: OrderRig) -> list[asyncio.Event]:
+    """버림을 부를 때마다 관문 하나에 묶고, 열리면 예외로 끝낸다. 부른 차례로 낸다."""
     gates: list[asyncio.Event] = []
-    original = rig.stops.expire_for_bot
+    executor = rig.manager._executors[BOT]
 
-    async def slow(bot_id: str, why: str) -> Any:
+    async def fails_late() -> None:
         gate = asyncio.Event()
         gates.append(gate)
         await gate.wait()
-        return await original(bot_id, why)
+        if gate is gates[0]:
+            raise RuntimeError("늦은 버림의 가짜 결함")
 
     def restore() -> None:
-        rig.stops.expire_for_bot = original  # type: ignore[method-assign]
+        restore_drop(executor)
         for gate in gates:
             gate.set()
 
-    rig.stops.expire_for_bot = slow  # type: ignore[method-assign]
+    hold_drop(executor, fails_late)
     rig.releases.append(restore)
     return gates
 
 
-async def _stop_with_expiry_overrun(
+def _stopped_note(cancelled: int) -> str:
+    return f"봇 `{BOT}` 중지 완료\n미체결 주문 취소: {cancelled}건 (실패 0건)"
+
+
+async def _stop_with_drop_overrun(
     rig: OrderRig, gates: list[asyncio.Event]
 ) -> asyncio.Future[Any]:
-    """정지를 띄우고 스탑 만료의 단계가 붙들린 채 그 기한을 넘긴다."""
+    """정지를 띄우고 액션 버림의 단계가 붙들린 채 그 기한을 넘긴다."""
     stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
     rig.asked.append(stopping)
     await until(
         lambda: len(gates) == 1 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1, WAIT
     )
-    assert rig.sup().state.step is StopStep.EXPIRE_STOPS
+    assert rig.sup().state.step is StopStep.DROP_ACTIONS
     rig.clock.fire(STEP_DEADLINE_SECONDS)
     return stopping
 
 
-@pytest.mark.deadline_fact("step", "정지의 스탑 만료 단계가 기한을 넘기는 칸이다")
-async def test_h_a_late_expiry_is_not_in_the_next_stop(rig: OrderRig) -> None:
+@pytest.mark.deadline_fact("step", "정지의 액션 버림 단계가 기한을 넘기는 칸이다")
+async def test_h_a_late_step_is_not_in_the_next_stop(rig: OrderRig) -> None:
     await rig.create()
     await rig.start()
-    await rig.register_stop()
-    gates = _hold_expiry(rig)
-    first = await asyncio.wait_for(await _stop_with_expiry_overrun(rig, gates), QUICK)
-    assert (first.stop_orders, first.incomplete) == ((), 1)
+    gates = _hold_drops(rig)
+    first = await asyncio.wait_for(await _stop_with_drop_overrun(rig, gates), QUICK)
+    assert first == StopCleanup(incomplete=1)
     await rig.start()
     second = asyncio.ensure_future(rig.manager.stop_bot(BOT))
     rig.asked.append(second)
@@ -757,24 +764,21 @@ async def test_h_a_late_expiry_is_not_in_the_next_stop(rig: OrderRig) -> None:
     late = await rig.abandoned()
     gates[0].set()
     await _finish(late)
-    assert rig.sup().state.step is StopStep.EXPIRE_STOPS
+    assert rig.sup().state.step is StopStep.DROP_ACTIONS
     gates[1].set()
     done = await asyncio.wait_for(second, QUICK)
-    assert done.stop_orders == ()
-    assert "스탑 주문 만료: 0건" in rig.notes(STOPPED_TITLE)[-1].message
+    assert done == StopCleanup()
+    assert rig.notes(STOPPED_TITLE)[-1].message == _stopped_note(0)
 
 
-@pytest.mark.deadline_fact("step", "정지의 스탑 만료 단계가 기한을 넘기는 칸이다")
-async def test_i_a_late_expiry_is_in_the_answer_of_its_own_stop(
-    rig: OrderRig,
-) -> None:
+@pytest.mark.deadline_fact("step", "정지의 액션 버림 단계가 기한을 넘기는 칸이다")
+async def test_i_a_late_step_adds_nothing_to_its_own_stop(rig: OrderRig) -> None:
     await rig.create()
     await rig.start()
-    stop_id = await rig.register_stop()
     await rig.seed(ORDER)
     rig.cancel_gate = asyncio.Event()
-    gates = _hold_expiry(rig)
-    stopping = await _stop_with_expiry_overrun(rig, gates)
+    gates = _hold_drops(rig)
+    stopping = await _stop_with_drop_overrun(rig, gates)
     await until(lambda: rig.cancel_seen == [ORDER], WAIT)
     late = await rig.abandoned()
     gates[0].set()
@@ -782,5 +786,5 @@ async def test_i_a_late_expiry_is_in_the_answer_of_its_own_stop(
     assert not stopping.done()
     rig.cancel_gate.set()
     done = await asyncio.wait_for(stopping, QUICK)
-    assert [o.stop_order_id for o in done.stop_orders] == [stop_id]
-    assert "스탑 주문 만료: 1건" in rig.notes(STOPPED_TITLE)[-1].message
+    assert done == StopCleanup(cancelled=1, incomplete=1)
+    assert rig.notes(STOPPED_TITLE)[-1].message == _stopped_note(1)
