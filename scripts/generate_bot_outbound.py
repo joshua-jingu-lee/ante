@@ -174,7 +174,7 @@ def render(m: ModuleType) -> str:
         "같은 막힘에서 취소가 묶음의 앞이면 대기 액션에 남고 도중이면 나간다.",
         "- 정리가 그때까지 쌓인 대기 액션을 버리는 것: 정리의 계획(`src/ante/bot/"
         "lifecycle.py`의 `STOP_PLAN`, `DELETE_PLAN`, `STEP_EFFECTS`)의 "
-        "스탑 만료 단계가 정한다.",
+        "액션 버림 단계가 정한다.",
         "- 범위 밖의 액션: `on_step`, `on_start`, `on_data`, 콜백이 띄운 태스크가 넣은 "
         "취소와 정정은 넣을 때는 판정을 지나지 않고 두며 발행 직전에 지난다.",
         "",
