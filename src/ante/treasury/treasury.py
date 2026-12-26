@@ -777,6 +777,8 @@ class Treasury:
 
         try:
             async with self._db.transaction():
+                if self._budgets.get(bot_id) is not budget:
+                    return False
                 await self._save_budget(budget)
                 await self._persist_reservation(order_id)
         except BaseException:
@@ -1352,6 +1354,8 @@ class Treasury:
 
         try:
             async with self._db.transaction():
+                if self._budgets.get(bot_id) is not budget:
+                    return
                 if event.fill_dedup_key:
                     inserted = await self._db.execute_fetch_one(
                         """INSERT OR IGNORE INTO treasury_fill_dedup
