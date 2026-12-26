@@ -15,6 +15,7 @@ import pytest
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
 from ante.broker.mock import MockBrokerAdapter
 from ante.eventbus.events import NotificationEvent, OrderRejectedEvent
+from ante.rule.defaults import resolve_effective_rules
 from ante.trade.reconciler import PositionReconciler
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -187,6 +188,23 @@ async def test_an_order_outside_the_hours_is_refused_and_told(
     await desk.give(stop_limit("sell"))
     assert len(await desk.open_orders()) == int(accepted)
     assert desk.titles() == ([] if accepted else [LOST])
+
+
+@pytest.mark.parametrize(("hour", "accepted"), [(8, False), (9, True)])
+async def test_the_hours_rule_refuses_first_and_silently(
+    desk: Desk, hands: Hands, hour: int, accepted: bool
+) -> None:
+    """기본 규칙이 실린 실전 국내 계좌의 8시 45분은 증권사에 닿기 전에 거부된다."""
+    desk.exchange.hours = True
+    desk.engine.load_rules_from_config(resolve_effective_rules(desk.account, None))
+    at = datetime(2026, 12, 30, hour, 45, tzinfo=KST)
+    hands.clock.advance((at - hands.clock.now(UTC)) / timedelta(seconds=1))
+    await desk.give(stop_limit("sell"))
+    assert len(desk.exchange.sent) == int(accepted)
+    assert desk.script.statuses() == ["submitted" if accepted else "rejected"]
+    assert desk.titles() == []
+    rows = await desk.trades.get_trades(bot_id=BOT)
+    assert [str(r.status) for r in rows] == ([] if accepted else ["rejected"])
 
 
 async def test_a_hanging_sell_holds_the_quantity_until_its_cancel(desk: Desk) -> None:

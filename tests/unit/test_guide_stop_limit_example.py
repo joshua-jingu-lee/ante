@@ -1,17 +1,20 @@
 """안내의 손절 예시를 문서에서 읽어 그대로 실행한다 (#3867).
 
 예시는 ``guide/strategy.md`` 의 코드 블록이다. 정적 검증기를 지난 파일을 실제 로더로
-올리고, 봇부터 국내 어댑터까지 실제인 틀에서 스텝을 돌린다.
+올리고, 봇부터 국내 어댑터까지 실제인 틀에서 스텝을 돌린다. 규칙 엔진에는 실전 국내
+계좌의 기본 규칙(거래 시간)이 실려 있다.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
 
+from ante.eventbus.events import OrderRejectedEvent
+from ante.rule.defaults import resolve_effective_rules
 from ante.strategy import Strategy
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.validator import StrategyValidator
@@ -48,6 +51,14 @@ def at(hands: Hands, day: int, hour: int, minute: int = 0) -> None:
     hands.clock.advance((when - hands.clock.now(UTC)) / timedelta(seconds=1))
 
 
+def with_default_rules(desk: Desk) -> Desk:
+    """조립처럼 저장한 규칙이 없는 계좌의 기본 규칙을 싣는다."""
+    rules = resolve_effective_rules(desk.account, None)
+    assert [r["type"] for r in rules] == ["trading_hours"]
+    desk.engine.load_rules_from_config(rules)
+    return desk
+
+
 async def boot(hands: Hands, strategy: type[Strategy], *, holding: bool = True) -> Desk:
     """보유 열 주를 만든 뒤 예시의 봇을 같은 DB 위에 올린다."""
     seeded = await hands.boot()
@@ -55,7 +66,7 @@ async def boot(hands: Hands, strategy: type[Strategy], *, holding: bool = True) 
         await seeded.hold()
     await seeded.shut()
     hands.exchange.sent.clear()
-    return await hands.boot(strategy)
+    return with_default_rules(await hands.boot(strategy))
 
 
 async def steps(desk: Desk, count: int = 1) -> int:
@@ -86,7 +97,7 @@ async def test_it_places_the_stop_once_a_day(
     )
     hands.exchange.close()
 
-    at(hands, 30, 8, 30)
+    at(hands, 30, 9)
     [yesterday] = desk.bot._ctx.get_open_orders()
     assert yesterday["submitted_date"] == "20261229"
     assert await steps(desk, 3) == 2
@@ -100,7 +111,7 @@ async def test_it_does_not_place_again_after_a_restart(
     desk = await boot(hands, strategy)
     assert await steps(desk) == 1
     await desk.shut()
-    again = await hands.boot(strategy)
+    again = with_default_rules(await hands.boot(strategy))
     assert await steps(again, 3) == 1
 
 
@@ -131,13 +142,13 @@ async def test_a_restart_forgets_the_refusal(
     hands.exchange.refusals = [NO, NO]
     assert await steps(desk, 3) == 1
     await desk.shut()
-    again = await hands.boot(strategy)
+    again = with_default_rules(await hands.boot(strategy))
     assert await steps(again, 3) == 2
 
 
 @pytest.mark.parametrize(
     ("hour", "minute", "count"),
-    [(0, 30, 0), (8, 29, 0), (8, 30, 1), (15, 29, 1), (15, 30, 0), (23, 0, 0)],
+    [(0, 30, 0), (8, 30, 0), (8, 59, 0), (9, 0, 1), (15, 29, 1), (15, 30, 0)],
 )
 async def test_it_places_only_inside_the_hours(
     hands: Hands, strategy: type[Strategy], hour: int, minute: int, count: int
@@ -147,11 +158,31 @@ async def test_it_places_only_inside_the_hours(
     assert await steps(desk, 2) == count
 
 
-async def test_the_date_is_right_before_nine_in_korea(
+async def test_a_bot_running_before_the_hours_places_when_they_begin(
     hands: Hands, strategy: type[Strategy]
 ) -> None:
-    """한국 시각 8시 40분은 UTC로 어제다. 그때 낸 것을 9시 뒤에도 오늘의 것으로 본다."""
+    """장 전부터 도는 봇은 기다렸다가 거래 시간에 들어서면 한 번 낸다.
+
+    규칙이 받기 전에 내면 거부되고 그날 멈춰, 하루 종일 손절이 없다.
+    """
     desk = await boot(hands, strategy)
+    for hour, minute in ((8, 30), (8, 59)):
+        at(hands, 30, hour, minute)
+        assert await steps(desk, 2) == 0
+    assert desk.script.updates == []
+    for hour, minute in ((9, 0), (9, 30), (15, 29)):
+        at(hands, 30, hour, minute)
+        assert await steps(desk, 2) == 1
+    assert desk.seen[OrderRejectedEvent] == []
+
+
+async def test_the_date_is_the_korean_one(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    """거래 시간을 앞당긴 계좌의 8시 40분은 UTC로 어제다. 9시 뒤에도 오늘의 것이다."""
+    desk = await boot(hands, strategy)
+    desk.account.trading_hours_start = "08:30"
+    strategy.open_at = time(8, 30)  # type: ignore[attr-defined]
     at(hands, 30, 8, 40)
     assert hands.clock.now(UTC).day == 29
     assert await steps(desk, 2) == 1
