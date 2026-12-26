@@ -19,9 +19,10 @@ from ante.broker.exceptions import (
     BrokerError,
     CircuitOpenError,
 )
-from ante.broker.kis import KISDomesticAdapter
+from ante.broker.kis import DEFAULT_BACKOFF_BASE, KISDomesticAdapter
 from ante.broker.models import StopLimitTerms
 from ante.core.time import business_date_kst
+from tests.conftest import ManualClock
 from tests.unit._kis_wire import ACCEPTED, Wire, adapter, refused
 from tests.unit.test_kis_order_outcome_unknown import Outcome, _Ctx, _status
 
@@ -166,14 +167,14 @@ async def test_an_unusable_price_still_cancels_with_the_old_body(
 
 
 async def test_an_old_body_only_cancel_is_retried_as_before() -> None:
-    """값을 쓸 수 없는 취소의 거부는 지금의 길(재시도와 기록)이다."""
+    """값을 쓸 수 없는 취소의 거부는 재시도하고, 차단기에는 적지 않는다."""
     wire = Wire(refused(UNREGISTERED))
     made = adapter(wire)
     counted = failures(made)
     result = await outcome(
         made.cancel_order("777", stop_limit=StopLimitTerms(NAN, 69_500.0))
     )
-    assert (result, wire.bodies, counted) == (UNREGISTERED, [OLD] * 4, [4])
+    assert (result, wire.bodies, counted) == (UNREGISTERED, [OLD] * 4, [0])
 
 
 async def test_paper_modify_and_buyable_do_not_take_it() -> None:
@@ -202,48 +203,48 @@ def no_rt_cd(code: str, **extra: Any) -> Outcome:
     return _status(200, json.dumps({"msg_cd": code, "msg1": "fake", **extra}))
 
 
-# 첫 본문의 답(그 뒤의 답은 성공) → 보낸 본문의 차례, 결과, 차단기에 적힌 실패
+# 첫 본문의 답(그 뒤의 답은 성공) → 보낸 본문의 차례, 결과
 FIRST_ANSWERS = {
-    "성공": ([ACCEPTED], [NEW], True, 0),
-    "200, 등록되지 않은 코드": ([refused(UNREGISTERED)], [NEW, OLD], True, 0),
-    "200, 영구 코드": ([refused(PERMANENT)], [NEW, OLD], True, 0),
-    "500, 등록되지 않은 코드": ([refused(UNREGISTERED, 500)], [NEW, OLD], True, 0),
-    "500, 영구 코드": ([refused(PERMANENT, 500)], [NEW, OLD], True, 0),
-    "504, 등록되지 않은 코드": ([refused(UNREGISTERED, 504)], [NEW, OLD], True, 0),
-    "500, rt_cd가 null": ([refused(UNREGISTERED, 500, None)], [NEW, OLD], True, 0),
-    "400, 등록되지 않은 코드": ([refused(UNREGISTERED, 400)], [NEW, OLD], True, 0),
-    "429, 등록되지 않은 코드": ([refused(UNREGISTERED, 429)], [NEW, OLD], True, 0),
-    "200, 일시 코드": ([refused(TRANSIENT)], [NEW, NEW], True, 1),
-    "500, 일시 코드": ([refused(TRANSIENT, 500)], [NEW, NEW], True, 1),
-    "일시 코드가 이어짐": ([refused(TRANSIENT)] * 4, [NEW] * 4, TRANSIENT, 4),
-    "200, 토큰 코드": ([refused(TOKEN)], [NEW], TOKEN, 0),
-    "500, 토큰 코드": ([refused(TOKEN, 500)], [NEW, NEW], True, 1),
-    "시간 초과": ([timeout], [NEW, NEW], True, 1),
-    "시간 초과가 이어짐": ([timeout] * 4, [NEW] * 4, "", 4),
-    "500, 코드 없음": ([_status(500)], [NEW, NEW], True, 1),
-    "500, rt_cd가 빈 글": ([refused(UNREGISTERED, 500, "")], [NEW, NEW], True, 1),
-    "200, rt_cd 없음": ([no_rt_cd(UNREGISTERED)], [NEW, NEW], True, 1),
-    "200, rt_cd가 null": ([no_rt_cd(UNREGISTERED, rt_cd=None)], [NEW, NEW], True, 1),
-    "200, rt_cd 없음과 영구 코드": ([no_rt_cd(PERMANENT)], [NEW], PERMANENT, 0),
-    "200, 글자가 아닌 코드": ([refused(None)], [NEW], "", 0),
+    "성공": ([ACCEPTED], [NEW], True),
+    "200, 등록되지 않은 코드": ([refused(UNREGISTERED)], [NEW, OLD], True),
+    "200, 영구 코드": ([refused(PERMANENT)], [NEW, OLD], True),
+    "500, 등록되지 않은 코드": ([refused(UNREGISTERED, 500)], [NEW, OLD], True),
+    "500, 영구 코드": ([refused(PERMANENT, 500)], [NEW, OLD], True),
+    "504, 등록되지 않은 코드": ([refused(UNREGISTERED, 504)], [NEW, OLD], True),
+    "500, rt_cd가 null": ([refused(UNREGISTERED, 500, None)], [NEW, OLD], True),
+    "400, 등록되지 않은 코드": ([refused(UNREGISTERED, 400)], [NEW, OLD], True),
+    "429, 등록되지 않은 코드": ([refused(UNREGISTERED, 429)], [NEW, OLD], True),
+    "200, 일시 코드": ([refused(TRANSIENT)], [NEW, NEW], True),
+    "500, 일시 코드": ([refused(TRANSIENT, 500)], [NEW, NEW], True),
+    "일시 코드가 이어짐": ([refused(TRANSIENT)] * 4, [NEW] * 4, TRANSIENT),
+    "200, 토큰 코드": ([refused(TOKEN)], [NEW], TOKEN),
+    "500, 토큰 코드": ([refused(TOKEN, 500)], [NEW, NEW], True),
+    "시간 초과": ([timeout], [NEW, NEW], True),
+    "시간 초과가 이어짐": ([timeout] * 4, [NEW] * 4, ""),
+    "500, 코드 없음": ([_status(500)], [NEW, NEW], True),
+    "500, rt_cd가 빈 글": ([refused(UNREGISTERED, 500, "")], [NEW, NEW], True),
+    "200, rt_cd 없음": ([no_rt_cd(UNREGISTERED)], [NEW, NEW], True),
+    "200, rt_cd가 null": ([no_rt_cd(UNREGISTERED, rt_cd=None)], [NEW, NEW], True),
+    "200, rt_cd 없음과 영구 코드": ([no_rt_cd(PERMANENT)], [NEW], PERMANENT),
+    "200, 글자가 아닌 코드": ([refused(None)], [NEW], ""),
 }
 
 
 @pytest.mark.parametrize(
-    ("answers", "bodies", "result", "recorded"),
+    ("answers", "bodies", "result"),
     FIRST_ANSWERS.values(),
     ids=FIRST_ANSWERS.keys(),
 )
 async def test_when_the_old_body_follows(
-    answers: list[Outcome], bodies: list[Mapping[str, str]], result: Any, recorded: int
+    answers: list[Outcome], bodies: list[Mapping[str, str]], result: Any
 ) -> None:
-    """첫 본문이 거부된 칸에서만 옛 본문이 나간다."""
+    """첫 본문이 거부된 칸에서만 옛 본문이 나가고, 어느 칸도 차단기에 적지 않는다."""
     wire = Wire(*answers, ACCEPTED)
     made = adapter(wire)
     counted = failures(made)
     assert await outcome(made.cancel_order("777", stop_limit=TERMS)) == result
     assert wire.bodies == bodies
-    assert counted == [recorded]
+    assert counted == [0]
 
 
 async def test_two_refused_bodies_leave_no_record() -> None:
@@ -261,7 +262,7 @@ async def test_two_refused_bodies_leave_no_record() -> None:
     ids=["transient", "coded-500", "timeout"],
 )
 async def test_the_two_bodies_share_the_retries(before: int, then: Outcome) -> None:
-    """첫 본문이 몇 번 쓰고 거부되든 요청은 다섯, 실패는 넷이고 뒤의 매도가 나간다."""
+    """첫 본문이 몇 번 쓰고 거부되든 요청은 다섯이고 뒤의 매도가 나간다."""
     wire = Wire(*[refused(TRANSIENT)] * before, refused(UNREGISTERED), then)
     made = adapter(wire)
     counted = failures(made)
@@ -269,7 +270,7 @@ async def test_the_two_bodies_share_the_retries(before: int, then: Outcome) -> N
     assert await outcome(made.cancel_order("777", stop_limit=TERMS)) is not True
 
     assert wire.bodies == [NEW] * (before + 1) + [OLD] * (4 - before)
-    assert counted == [4]
+    assert counted == [0]
     assert made.circuit_breaker.state == "closed"
     wire.script = [ACCEPTED]
     assert await made.place_order("005930", "sell", 3) == "0000001"
@@ -278,16 +279,10 @@ async def test_the_two_bodies_share_the_retries(before: int, then: Outcome) -> N
 @pytest.mark.parametrize("retries", [0, 1, 5])
 async def test_the_shared_limit_follows_the_setting(retries: int) -> None:
     wire = Wire(refused(UNREGISTERED), refused(TRANSIENT))
-    made = adapter(
-        wire,
-        **{
-            "retry.max_retries_order": retries,
-            "circuit_breaker.failure_threshold": 100,
-        },
-    )
+    made = adapter(wire, **{"retry.max_retries_order": retries})
     counted = failures(made)
     await outcome(made.cancel_order("777", stop_limit=TERMS))
-    assert (len(wire.sent), counted) == (retries + 2, [retries + 1])
+    assert (len(wire.sent), counted) == (retries + 2, [0])
 
 
 async def test_the_waits_of_both_bodies_are_the_waits_of_one(
@@ -306,52 +301,112 @@ async def test_the_waits_of_both_bodies_are_the_waits_of_one(
     assert waits == [1.0, 2.0, 4.0]
 
 
-def half_open(made: KISDomesticAdapter) -> None:
-    """차단기를 연 뒤 회복 시간이 지난 것으로 둔다."""
-    for _ in range(5):
+# ── 취소와 차단기 (#3867) ──
+
+BREAKERS = ("closed", "open", "elapsed", "half_open")
+ANSWERS: dict[str, tuple[list[Outcome], Any]] = {
+    "accepted": ([ACCEPTED], True),
+    "refused": ([refused(UNREGISTERED)], UNREGISTERED),
+    "silent": ([timeout], ""),
+}
+CANCELS = {
+    "both-bodies": TERMS,
+    "old-body-only": StopLimitTerms(limit_price=69_000.0, stop_price=None),
+}
+
+
+def breaker_values(made: KISDomesticAdapter) -> tuple[str, int, float]:
+    """읽어도 상태가 바뀌지 않는 차단기의 값."""
+    breaker = made.circuit_breaker
+    return breaker._state.value, breaker._failure_count, breaker._last_failure_time
+
+
+def put_breaker(made: KISDomesticAdapter, state: str, clock: ManualClock) -> None:
+    """실패를 쌓아 차단기를 그 상태에 둔다. ``elapsed`` 는 아무도 다시 보지 않은 것."""
+    for _ in range(4 if state == "closed" else 5):
         made.circuit_breaker.record_failure()
-    made.circuit_breaker._recovery_timeout = 0.0
-    assert made.circuit_breaker.state is CircuitState.HALF_OPEN
-    made.circuit_breaker._recovery_timeout = 60.0
+    clock.advance(59.0 if state == "open" else 61.0)
+    if state == "half_open":
+        assert made.circuit_breaker.state is CircuitState.HALF_OPEN
 
 
-# 앞서 쌓인 실패(없으면 반열림), 첫 바디의 거부 앞의 일시 코드의 수, 끝의 상태
-CONTINUED = [
-    pytest.param(4, 1, "open", id="threshold"),
-    pytest.param(2, 3, "open", id="threshold-late"),
-    pytest.param(None, 1, "open", id="half-open"),
-    pytest.param(None, 0, "closed", id="half-open-refused-at-once"),
-]
-
-
-@pytest.mark.parametrize(("before", "transient", "state"), CONTINUED)
-async def test_the_second_body_goes_out_after_the_breaker_opened(
-    before: int | None, transient: int, state: str
+@pytest.mark.parametrize("terms", CANCELS.values(), ids=CANCELS.keys())
+@pytest.mark.parametrize("answer", ANSWERS)
+@pytest.mark.parametrize("state", BREAKERS)
+async def test_a_stop_limit_cancel_ignores_the_breaker(
+    state: str, answer: str, terms: StopLimitTerms, manual_clock: ManualClock
 ) -> None:
-    """취소의 도중에 차단기가 열려도 그 취소의 둘째 바디는 나간다."""
-    wire = Wire(*[refused(TRANSIENT)] * transient, refused(UNREGISTERED), ACCEPTED)
+    """어느 상태에서나 나가고, 실패는 값을 바꾸지 않고, 성공은 열린 것을 닫지 않는다."""
+    script, result = ANSWERS[answer]
+    wire = Wire(*script)
     made = adapter(wire)
-    if before is None:
-        half_open(made)
-    for _ in range(before or 0):
-        made.circuit_breaker.record_failure()
-    counted = failures(made)
+    put_breaker(made, state, manual_clock)
+    before = breaker_values(made)
 
+    assert await outcome(made.cancel_order("777", stop_limit=terms)) == result
+
+    assert wire.sent
+    recorded = answer == "accepted" and state in ("closed", "half_open")
+    assert breaker_values(made) == (("closed", 0, before[2]) if recorded else before)
+
+    wire.script, sent = [ACCEPTED], len(wire.sent)
+    order = made.place_order("005930", "sell", 3)
+    if state == "open":
+        with pytest.raises(CircuitOpenError):
+            await order
+        assert len(wire.sent) == sent
+    else:
+        assert await order == "0000001"
+        assert breaker_values(made)[:2] == ("closed", 0)
+
+
+async def test_a_breaker_that_opens_midway_does_not_stop_the_cancel() -> None:
+    """첫 바디의 답을 기다리는 동안 다른 요청이 차단기를 열어도 둘째 바디가 나간다."""
+    wire = Wire()
+    made = adapter(wire)
+
+    def open_then_refuse() -> Any:
+        for _ in range(5):
+            made.circuit_breaker.record_failure()
+        return refused(UNREGISTERED)()
+
+    wire.script = [open_then_refuse, ACCEPTED]
     assert await made.cancel_order("777", stop_limit=TERMS)
-
-    assert wire.bodies == [NEW] * (transient + 1) + [OLD]
-    assert counted == [transient]
-    assert made.circuit_breaker.state == state
+    assert wire.bodies == [NEW, OLD]
+    assert breaker_values(made)[0] == "open"
 
 
-async def test_the_failures_of_the_second_body_are_still_recorded() -> None:
-    wire = Wire(refused(UNREGISTERED), refused(TRANSIENT))
+@pytest.mark.parametrize("answer", ["refused", "silent"])
+async def test_many_failed_cancels_leave_the_market_sell_open(answer: str) -> None:
+    """취소 열이 잇달아 실패해도 모두 나가고, 같은 계좌의 시장가 매도가 나간다."""
+    script, result = ANSWERS[answer]
+    wire = Wire(*script)
     made = adapter(wire)
-    half_open(made)
-    counted = failures(made)
-    assert await outcome(made.cancel_order("777", stop_limit=TERMS)) == TRANSIENT
-    assert (wire.bodies, counted) == ([NEW] + [OLD] * 4, [4])
-    assert made.circuit_breaker.state == "open"
+    for number in range(10):
+        cancel = made.cancel_order(str(number), stop_limit=TERMS)
+        assert await outcome(cancel) == result
+    assert {body["ORGN_ODNO"] for body in wire.bodies} == {str(n) for n in range(10)}
+
+    wire.script = [ACCEPTED]
+    assert await made.place_order("005930", "sell", 3) == "0000001"
+
+
+@pytest.mark.parametrize("before", [0, 1, 2, 3])
+async def test_the_longest_cancel_takes_57_seconds(
+    before: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """요청마다 시간 초과까지, 재시도마다 백오프까지 흘린 시간의 합이 57초다."""
+    wire = Wire(*[timeout] * before, refused(UNREGISTERED), timeout)
+    made = adapter(wire)
+    made._retry_handler._backoff_base = DEFAULT_BACKOFF_BASE
+    elapsed = [0.0]
+
+    async def sleep(seconds: float) -> None:
+        elapsed[0] += seconds
+
+    monkeypatch.setattr("ante.broker.kis.asyncio.sleep", sleep)
+    await outcome(made.cancel_order("777", stop_limit=TERMS))
+    assert elapsed[0] + len(wire.sent) * made._timeout_order == 57.0
 
 
 CALLS = {
@@ -361,7 +416,7 @@ CALLS = {
         "005930", "sell", 3, "stop_limit", 69_000.0, 69_500.0
     ),
     "cancel": lambda a: a.cancel_order("777"),
-    "stop_limit-cancel": lambda a: a.cancel_order("777", stop_limit=TERMS),
+    "modify": lambda a: a.modify_order("777", quantity=3, price=69_000.0),
 }
 
 
@@ -369,6 +424,7 @@ CALLS = {
 async def test_an_open_breaker_lets_nothing_out(call: Any) -> None:
     wire = Wire()
     made = adapter(wire)
+    made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
     for _ in range(5):
         made.circuit_breaker.record_failure()
     with pytest.raises(CircuitOpenError):
@@ -378,9 +434,10 @@ async def test_an_open_breaker_lets_nothing_out(call: Any) -> None:
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
 async def test_each_call_asks_the_breaker_once(call: Any) -> None:
-    """재시도가 있어도, 바디가 둘이어도 부름 하나는 차단기를 처음에 한 번만 본다."""
+    """재시도가 있어도 부름 하나는 차단기를 처음에 한 번만 본다."""
     wire = Wire(refused(TRANSIENT), refused(UNREGISTERED), ACCEPTED)
     made = adapter(wire)
+    made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
     asked: list[int] = []
     check = made.circuit_breaker.check
 
@@ -428,7 +485,7 @@ async def test_overlapping_cancels_do_not_share_the_retries() -> None:
     held = Wire(refused(UNREGISTERED), refused(TRANSIENT))
     other = Wire(*[refused(TRANSIENT)] * 3, refused(UNREGISTERED), refused(TRANSIENT))
     session = PerOrder(held, other)
-    made = adapter(session, **{"circuit_breaker.failure_threshold": 100})
+    made = adapter(session)
     counted = failures(made)
     waiting = asyncio.create_task(outcome(made.cancel_order("held", stop_limit=TERMS)))
     try:
@@ -440,7 +497,7 @@ async def test_overlapping_cancels_do_not_share_the_retries() -> None:
         await asyncio.wait_for(waiting, 5)
     assert [b["ORD_DVSN"] for b in other.bodies] == ["22"] * 4 + ["01"]
     assert [b["ORD_DVSN"] for b in held.bodies] == ["22"] + ["01"] * 4
-    assert counted == [8]
+    assert counted == [0]
 
 
 # 답(이어짐) → 요청 수, 결과, 차단기에 적힌 실패
@@ -477,19 +534,34 @@ async def test_a_refused_stop_limit_order_is_not_sent_again(
     assert (len(wire.sent), counted) == (sends, [recorded])
 
 
-@pytest.mark.parametrize("what", ["market", "limit", "cancel"])
-async def test_the_retries_of_other_types_stay(what: str) -> None:
-    """같은 거부에서 시장가와 지정가의 주문과 취소는 전처럼 네 번 보내고 넷을 적는다."""
-    wire = Wire(refused(UNREGISTERED))
+# 이어지는 답 → (요청 수, 적힌 실패): 시장가와 지정가, 신규 스톱지정가, 취소와 정정
+UNCHANGED: dict[str, tuple[Outcome, tuple[int, int], tuple[int, int], tuple[int, int]]]
+UNCHANGED = {
+    "accepted": (ACCEPTED, (1, 0), (1, 0), (1, 0)),
+    "200-unregistered": (refused(UNREGISTERED), (4, 4), (1, 0), (4, 4)),
+    "200-permanent": (refused(PERMANENT), (1, 0), (1, 0), (1, 0)),
+    "200-transient": (refused(TRANSIENT), (4, 4), (4, 4), (4, 4)),
+    "200-token": (refused(TOKEN), (1, 0), (1, 0), (1, 0)),
+    "500-unregistered": (refused(UNREGISTERED, 500), (1, 1), (1, 1), (4, 4)),
+    "500-transient": (refused(TRANSIENT, 500), (4, 4), (4, 4), (4, 4)),
+    "500-no-code": (_status(500), (1, 1), (1, 1), (4, 4)),
+    "timeout": (timeout, (1, 1), (1, 1), (4, 4)),
+    "200-no-rt-cd": (no_rt_cd(UNREGISTERED), (1, 1), (1, 1), (4, 4)),
+}
+
+
+@pytest.mark.parametrize("answer", UNCHANGED)
+@pytest.mark.parametrize("what", CALLS)
+async def test_the_other_calls_still_use_the_breaker(what: str, answer: str) -> None:
+    """스톱지정가의 취소가 아닌 부름의 요청과 기록의 수는 #3867 앞의 값 그대로다."""
+    script, order, stop_limit, change = UNCHANGED[answer]
+    wire = Wire(script)
     made = adapter(wire)
+    made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
     counted = failures(made)
-    call = (
-        made.cancel_order("777")
-        if what == "cancel"
-        else made.place_order("005930", "sell", 3, what, 69_000.0)
-    )
-    assert await outcome(call) == UNREGISTERED
-    assert (len(wire.sent), counted) == (4, [4])
+    await outcome(CALLS[what](made))
+    expected = {"stop_limit": stop_limit, "cancel": change, "modify": change}
+    assert (len(wire.sent), *counted) == expected.get(what, order)
 
 
 async def test_the_log_of_the_second_body_names_the_code(

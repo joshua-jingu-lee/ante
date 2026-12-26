@@ -9,7 +9,15 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from ante.account.gate import (
+    ACCOUNT_NOT_READY_REASON,
+    ACCOUNT_STATUS_UNAVAILABLE_REASON,
+    ACCOUNT_SUSPENDED_REASON,
+)
+from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN
 from ante.broker.models import StopLimitTerms
+from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
+from ante.eventbus.events import NotificationEvent
 from ante.gateway.cache import ResponseCache
 from ante.gateway.rate_limiter import RateLimitConfig, RateLimiter
 
@@ -19,16 +27,22 @@ if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
     from ante.broker.exceptions import APIError
     from ante.eventbus.bus import EventBus
-    from ante.eventbus.events import (
-        NotificationEvent,
-        OrderApprovedEvent,
-        OrderSubmittedEvent,
-    )
+    from ante.eventbus.events import OrderApprovedEvent, OrderSubmittedEvent
 
 logger = logging.getLogger(__name__)
 
 _NOTIFY_REASON_MAX = 200
 _BOT_DELETED_REASON = "bot_deleted"
+_TOLD_REASONS = frozenset(
+    {
+        ACCOUNT_NOT_READY_REASON,
+        ACCOUNT_STATUS_UNAVAILABLE_REASON,
+        ACCOUNT_SUSPENDED_REASON,
+        ORDER_OUTCOME_UNKNOWN,
+        _BOT_DELETED_REASON,
+    }
+)
+"제 알림이 따로 있는 주문 실패의 오류 코드."
 _SUBMIT_TOLD_PRIORITY = 1
 _SUBMIT_CANCELLED_REASON = (
     "증권사 주문 제출 도중에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
@@ -98,6 +112,23 @@ def _refused_order_message(event: OrderApprovedEvent) -> str:
     return "\n".join(lines)
 
 
+def _stop_limit_failed_message(event: OrderApprovedEvent, reason: str) -> str:
+    """내지 못한 스톱지정가의 알림의 본문 — 매도이면 손절이 없음을 적는다."""
+    selling = event.side != "buy"
+    lines = [
+        f"계좌 {_code_span(event.account_id)} · 봇 {_code_span(event.bot_id)}",
+        f"{'매도' if selling else '매수'} {_code_span(event.symbol)} "
+        f"{event.quantity:g}주",
+    ]
+    if selling:
+        lines.append("손절이 걸리지 않았습니다 — 직접 확인하세요")
+    lines.append(f"사유: {_code_span(reason)}")
+    lines.append(
+        f"같은 주문의 실패는 {NOTICE_INTERVAL_HOURS}시간 동안 다시 알리지 않습니다."
+    )
+    return "\n".join(lines)
+
+
 def _log_submitted(
     bot_id: str,
     side: str,
@@ -151,6 +182,7 @@ class APIGateway:
         self._runtime_readiness = runtime_readiness
         self._bot_gate = bot_gate
         self._submits: set[_Submit] = set()
+        self._stop_failures_told = NoticeInterval()
 
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
         """AccountService에서 브로커 인스턴스를 획득한다."""
@@ -569,11 +601,28 @@ class APIGateway:
             exchange=event.exchange,
         )
 
+    async def _tell_stop_limit_failed(
+        self, event: OrderApprovedEvent, error_code: str, reason: str
+    ) -> None:
+        """제 알림이 없는 실패의 스톱지정가를 알린다. 같은 것은 간격마다 한 번."""
+        if event.order_type != "stop_limit" or error_code in _TOLD_REASONS:
+            return
+        key = (event.bot_id, event.strategy_id, event.symbol, event.side, error_code)
+        with self._stop_failures_told.claim(key) as due:
+            if due:
+                await self._eventbus.publish(
+                    NotificationEvent(
+                        level="warning" if event.side == "buy" else "error",
+                        title="스톱지정가를 내지 못함 — 직접 확인 필요",
+                        message=_stop_limit_failed_message(event, reason),
+                        category="trade",
+                    )
+                )
+
     async def _on_order_approved(self, event: object) -> None:
         """stop 계열은 StopOrderManager에 등록, 그 밖은 non-LIVE·virtual 아니면 제출."""
-        from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
+        from ante.broker.exceptions import APIError
         from ante.eventbus.events import (
-            NotificationEvent,
             OrderApprovedEvent,
             OrderFailedEvent,
             OrderSubmittedEvent,
@@ -585,7 +634,7 @@ class APIGateway:
         submit = _Submit(event.bot_id, event.order_id)
 
         async def _publish_failed(error_code: str, reason: str) -> None:
-            """실패 이벤트를 내고 접수 여부 미상과 봇의 관문의 거부이면 알림도 낸다."""
+            """실패 이벤트를 내고, 접수 여부 미상과 봇의 거부와 스톱지정가면 알림도."""
             submit.told = failed = OrderFailedEvent(
                 account_id=event.account_id,
                 order_id=event.order_id,
@@ -631,6 +680,7 @@ class APIGateway:
                         category="trade",
                     )
                 )
+            await self._tell_stop_limit_failed(event, error_code, reason)
 
         if event.order_type in ("stop", "stop_limit") and self._stop_order_manager:
             try:
