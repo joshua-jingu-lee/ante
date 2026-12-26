@@ -516,7 +516,7 @@ _OS_NAMES = {
     "O_CREAT",
     "O_EXCL",
 }
-_API_TEXT = re.compile(r"/uapi|\b[A-Z]{4,5}\d{4,8}[A-Z]?\b|\bwss?://")
+_API_TEXT = re.compile(r"/uapi|\bHHDFS\d{8}\b|\b[A-Z]{4}\d{4}[A-Z]\b|\bwss?://")
 _ENV_NAMES = [
     "KIS_PROBE_APP_KEY",
     "KIS_PROBE_APP_SECRET",
@@ -546,7 +546,8 @@ def _import_problems(tree: ast.Module) -> list[str]:
 
 
 def _transport_problems(tree: ast.Module) -> list[str]:
-    sent: list[tuple[str, str, bool]] = []
+    sent: list[tuple[str, list[str], list[str]]] = []
+    built: list[str] = []
     session_uses = 0
     problems = []
     for node in ast.walk(tree):
@@ -554,7 +555,7 @@ def _transport_problems(tree: ast.Module) -> list[str]:
             owner = ast.unparse(node.value)
             if node.attr == "_session":
                 session_uses += 1
-            if owner == "session":
+            if owner == "session" and node.attr != "_retry_connection":
                 problems.append(f"세션을 직접 쓴다: {node.attr}")
             if owner == "aiohttp" and node.attr not in _AIOHTTP_NAMES:
                 problems.append(f"aiohttp.{node.attr}")
@@ -568,21 +569,36 @@ def _transport_problems(tree: ast.Module) -> list[str]:
         ):
             problems.append(f"호출 {name}")
         if ast.unparse(node.func).startswith("self._session."):
-            stays = any(
-                k.arg == "allow_redirects" and ast.unparse(k.value) == "False"
+            keywords = [
+                f"{k.arg}={ast.unparse(k.value)}"
+                if k.arg == "allow_redirects"
+                else str(k.arg)
                 for k in node.keywords
-            )
-            sent.append((name, ast.unparse(node.args[0]), stays))
+            ]
+            sent.append((name, [ast.unparse(a) for a in node.args], sorted(keywords)))
+        if ast.unparse(node.func).startswith("aiohttp."):
+            built.append(ast.unparse(node))
     expected = [
-        ("get", "BASE_URLS[self._env] + query.path", True),
-        ("post", "BASE_URLS[self._env] + TOKEN_PATH", True),
+        (
+            "get",
+            ["BASE_URLS[self._env] + query.path"],
+            ["allow_redirects=False", "headers", "params"],
+        ),
+        (
+            "post",
+            ["BASE_URLS[self._env] + TOKEN_PATH"],
+            ["allow_redirects=False", "json"],
+        ),
     ]
     if sorted(sent) != expected:
         problems.append(f"전송 {sorted(sent)}")
     if session_uses != 3:
         problems.append(f"세션의 자리 {session_uses}")
-    if ast.unparse(tree).count("aiohttp.ClientSession(") != 1:
-        problems.append("세션을 여럿 만든다")
+    if sorted(built) != [
+        "aiohttp.ClientSession(timeout=timeout)",
+        "aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)",
+    ]:
+        problems.append(f"세션을 만드는 꼴 {built}")
     return problems
 
 
@@ -664,6 +680,26 @@ _STRUCTURE_MUTATIONS = {
     "리다이렉트를 따라간다": (
         "                headers=headers,\n                allow_redirects=False,\n",
         "                headers=headers,\n",
+    ),
+    "TLS 검증을 끈 세션": (
+        "aiohttp.ClientSession(timeout=timeout)",
+        "aiohttp.ClientSession(timeout=timeout, connector=None)",
+    ),
+    "TLS 검증을 끈 전송": (
+        "                headers=headers,\n",
+        "                headers=headers,\n                ssl=False,\n",
+    ),
+    "프록시의 환경 변수를 따른다": (
+        "aiohttp.ClientSession(timeout=timeout)",
+        "aiohttp.ClientSession(timeout=timeout, trust_env=True)",
+    ),
+    "전송에 프록시를 준다": (
+        "                headers=headers,\n",
+        "                headers=headers,\n                proxy='http://127.0.0.1',\n",
+    ),
+    "인자를 풀어서 넘긴다": (
+        "                headers=headers,\n",
+        "                headers=headers,\n                **{},\n",
     ),
     "표 밖의 경로": (
         'TOKEN_PATH = "/oauth2/tokenP"\n',
@@ -1122,7 +1158,7 @@ class TestFailures:
                 kept = {"body"} if status == 500 else {"body_omitted", "body_bytes"}
                 assert set(page["response"]) == {"status", "headers"} | kept
         assert result.json("daily.json")[0]["response"]["status"] == 200
-        assert [s.path for s in broker.seen if "elsewhere" in s.path] == []
+        assert len(broker.queries()) == 3
 
     @pytest.mark.parametrize(
         ("handler", "says"),
@@ -1359,10 +1395,33 @@ class TestFiles:
     def test_refuses_a_place_named_after_a_secret(
         self, broker: FakeBroker, tmp_path: Path, go: Go
     ) -> None:
-        result = go("--out", str(tmp_path / f"acct-{CANO}"))
-        assert result.code == 2
+        for place in (tmp_path, tmp_path / "home"):
+            result = go("--out", str(place / f"acct-{CANO}"))
+            assert result.code == 2
+            assert "KIS_PROBE_ACCOUNT_NO" in result.err
+            assert "--out" in result.err
+            result.assert_clean()
         assert broker.seen == []
-        result.assert_clean()
+
+    def test_a_home_named_after_the_holder_is_fine(
+        self,
+        broker: FakeBroker,
+        tmp_path: Path,
+        go: Go,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        home = tmp_path / "gildong"
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("KIS_PROBE_HOLDER_NAME", "Gildong")
+        argv = ["--env", "live", "--query", "price", CONFIRM]
+        assert probe.main(argv) == 0
+        broker.clock.elapsed += 60
+        assert go("--query", "price", "--out", str(home / "x")).code == 0
+        broker.clock.elapsed += 60
+        refused = go("--query", "price", "--out", str(home / "gildong"))
+        assert refused.code == 2
+        assert "KIS_PROBE_HOLDER_NAME" in refused.err
+        assert "gildong" not in refused.err.lower()
 
     def test_modes_times_and_no_overwrite(self, go: Go, broker: FakeBroker) -> None:
         result = go("--query", "price")
@@ -1403,6 +1462,129 @@ class TestFiles:
         assert stat.S_IMODE(mode) == 0o600
 
 
+# ── 토큰을 받기 전의 겹침 검사와 되풀이의 멈춤 ──────────────────────────────
+
+
+def _keys(node: Any) -> set[str]:
+    if isinstance(node, dict):
+        inner = [_keys(v) for k, v in node.items() if k not in ("body", "params")]
+        return set(node).union(*inner)
+    return set().union(*map(_keys, node)) if isinstance(node, list) else set()
+
+
+class TestCollision:
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("KIS_PROBE_HOLDER_NAME", "Name"),
+            ("KIS_PROBE_HOLDER_NAME", "request"),
+            ("KIS_PROBE_HOLDER_NAME", "모의"),
+            ("KIS_PROBE_HOLDER_NAME", "문자"),
+            ("KIS_PROBE_HOLDER_NAME", "객체"),
+            ("KIS_PROBE_ACCOUNT_NO", "2026122657"),
+            ("KIS_PROBE_ACCOUNT_NO", "2026122757"),
+        ],
+    )
+    def test_refused_before_any_request(
+        self,
+        name: str,
+        value: str,
+        go: Go,
+        broker: FakeBroker,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        args = ["--watch-minutes", "840"]
+        broker.clock.start = datetime(2026, 12, 26, 14, 0, tzinfo=UTC)
+        monkeypatch.setenv(name, value)
+        result = go(*args)
+        assert result.code == 2
+        assert name in result.err
+        assert value not in result.err.replace(name, "")
+        assert broker.seen == []
+        assert result.dirs == []
+
+    def test_blank_records_cover_every_written_word(
+        self, go: Go, broker: FakeBroker, tmp_path: Path
+    ) -> None:
+        broker.handlers["dailyprice"] = _echo(200, "text/html")
+        broker.handlers["inquire-asking-price"] = _drop
+        argv = ["--env", "paper", "--out", str(tmp_path / "x"), CONFIRM]
+        blank = _keys(probe.blank_records(probe.parse_options(argv)))
+        written: set[str] = set()
+        for env in ("live", "paper"):
+            result = go(env=env)
+            assert result.code == 0
+            for path in result.files.values():
+                written |= _keys(json.loads(path.read_text(encoding="utf-8")))
+            broker.clock.elapsed += 60
+        assert {"error", "skipped", "body", "body_omitted"} <= written
+        assert written - blank == set()
+
+
+def _failing(code: str, status: int = 200) -> Handler:
+    body = {"rt_cd": "1", "msg_cd": code, "msg1": "x"}
+    return lambda _: web.json_response(body, status=status)
+
+
+class TestRepeatedErrors:
+    def _watch(self, go: Go, *args: str) -> Result:
+        return go("--watch-minutes", "10", "--interval", "60", *args)
+
+    @pytest.mark.parametrize(
+        ("handler", "says"),
+        [
+            (_failing("EGW00121"), "EGW00121"),
+            (_failing("EGW00121", 500), "EGW00121"),
+            (_failing(CANO), "[가림:계좌번호]"),
+            (lambda _: web.Response(status=401), "HTTP 401"),
+        ],
+    )
+    def test_same_error_five_rounds_stops(
+        self, handler: Handler, says: str, go: Go, broker: FakeBroker
+    ) -> None:
+        broker.handlers["price"] = broker.handlers["inquire-asking-price"] = handler
+        result = self._watch(go)
+        assert result.code == 1
+        assert says in result.err
+        result.assert_clean()
+        assert len(broker.queries()) == 10
+        assert len(result.text("price.jsonl").splitlines()) == 5
+        assert [s.path for s in broker.seen].count("/oauth2/tokenP") == 1
+
+    @pytest.mark.parametrize(
+        "handler",
+        [
+            _failing("EGW00201"),
+            lambda _: web.Response(status=502),
+            _drop,
+            lambda _: web.json_response({"rt_cd": "0", "msg_cd": "MCA00000"}),
+        ],
+        ids=["초당 건수", "502", "끊김", "성공"],
+    )
+    def test_passing_trouble_does_not_stop(
+        self, handler: Handler, go: Go, broker: FakeBroker
+    ) -> None:
+        broker.handlers["price"] = handler
+        assert self._watch(go, "--query", "price").code == 0
+        assert len(broker.queries()) == 10
+
+    def test_one_healthy_query_keeps_going(self, go: Go, broker: FakeBroker) -> None:
+        broker.handlers["inquire-asking-price"] = _failing("EGW00121")
+        assert self._watch(go).code == 0
+        assert len(broker.queries()) == 20
+
+    def test_count_starts_over_after_a_success(
+        self, go: Go, broker: FakeBroker
+    ) -> None:
+        def mostly(request: web.Request) -> web.Response:
+            healthy = len(broker.queries()) % 5 == 0
+            return (_default if healthy else _failing("EGW00121"))(request)
+
+        broker.handlers["price"] = mostly
+        assert self._watch(go, "--query", "price").code == 0
+        assert len(broker.queries()) == 10
+
+
 # ── T8 도움말과 알림 ────────────────────────────────────────────────────────
 
 
@@ -1433,6 +1615,11 @@ class TestHelp:
             "23:30 (서머타임 22:30)",
             "모의투자의 키로 된다",
             "공개 이슈나 PR에 붙이지 않는다",
+            "구두점이 낀 이름",
+            "차례가 바뀐 이름",
+            "base64, 16진수, HTML 엔티티, 전각 숫자",
+            "사람이 한 번 훑어본다",
+            "5번 연달아 돌려주면 멈춘다",
             "NASD는 실전에서는 미국 전체, 모의투자에서는 나스닥만이다",
         ):
             assert words in text

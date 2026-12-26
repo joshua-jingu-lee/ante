@@ -281,6 +281,17 @@ MAX_WATCH_MINUTES = 14 * 60
 MIN_SECRET_LENGTH = 16
 TOKEN_RATE_LIMITED = "EGW00133"
 TOKEN_EXPIRED = "EGW00123"
+MAX_REPEATED_ERROR_ROUNDS = 5
+ANTE_TRANSIENT_CODES = frozenset({"APBK0600", "APBK0601", "APBK0602", "EGW00201"})
+SKIP_UNSUPPORTED = "미지원: 모의투자가 지원하지 않는 조회다"
+SKIP_NO_LAST = "부르지 않음: 같은 실행에서 받은 price의 last가 없다"
+BODY_OMITTED = "JSON 객체가 아니다"
+SECRET_LABELS: dict[str, str] = {
+    "앱 키": ENV_APP_KEY,
+    "앱 시크릿": ENV_APP_SECRET,
+    "계좌번호": ENV_ACCOUNT_NO,
+    "이름": ENV_HOLDER_NAME,
+}
 
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:[./][A-Z]{1,2})?")
 _ACCOUNT_NO = re.compile(r"(\d{8})-?(\d{2})", re.ASCII)
@@ -420,7 +431,16 @@ class Redactor:
 
     def leaks(self, text: str) -> bool:
         """알고 있는 값이 하나라도 있는가 (마지막 관문)."""
-        return any(pattern.search(text) for pattern, _ in self._rules)
+        return bool(self.found(text))
+
+    def found(self, text: str) -> list[str]:
+        """글에 든 값의 환경 변수의 이름. 토큰은 ``토큰``으로 적는다."""
+        labels = [
+            label.removeprefix("[가림:").removesuffix("]")
+            for pattern, label in self._rules
+            if pattern.search(text)
+        ]
+        return list(dict.fromkeys(SECRET_LABELS.get(x, x) for x in labels))
 
     def body(self, payload: dict[str, Any], query: Query) -> Any:
         """응답의 본문을 가린다. 계좌 조회는 명세에 있는 칸의 값만 남긴다."""
@@ -487,6 +507,19 @@ def refuse_repository(out: Path) -> Path:
             "결과의 자리가 git 저장소 안입니다. --out으로 저장소 밖을 고르세요.", 2
         )
     return resolved
+
+
+def refuse_secret_place(out: Path, redactor: Redactor) -> None:
+    """홈 디렉터리의 앞부분은 빼고, 고른 자리에 가릴 값이 있으면 거부한다."""
+    home = Path.home().resolve()
+    chosen = out.relative_to(home) if out.is_relative_to(home) else out
+    found = redactor.found(str(chosen))
+    if found:
+        raise ProbeError(
+            f"결과의 자리에 환경 변수 {', '.join(found)}의 값이 들어 있습니다. "
+            "--out으로 그 값이 없는 자리를 고르세요.",
+            2,
+        )
 
 
 class Store:
@@ -620,7 +653,7 @@ class Client:
         token = (payload or {}).get("access_token")
         if status != 200 or not isinstance(token, str) or not _is_secret_shaped(token):
             detail = f"HTTP {status}, 코드 {code or '없음'}"
-            raise ProbeError(f"토큰을 받지 못했습니다: {detail}")
+            raise ProbeError(f"토큰을 받지 못했습니다: {self._redactor.scrub(detail)}")
         self._redactor.add_secret(token, "토큰")
         self._credentials.token = token
 
@@ -661,10 +694,11 @@ class Client:
                 status = response.status
                 received = response.headers
         except (aiohttp.ClientError, OSError) as exc:
-            record.update(_received_at(), error=type(exc).__name__)
+            name = self._redactor.scrub(type(exc).__name__)
+            record.update(_received_at(_utcnow()), error=name)
             return Reply(record)
         payload = parse_object(raw)
-        record.update(_received_at())
+        record.update(_received_at(_utcnow()))
         record["response"] = {
             "status": status,
             "headers": {
@@ -680,12 +714,11 @@ class Client:
         self, query: Query, payload: dict[str, Any] | None, length: int
     ) -> dict[str, Any]:
         if payload is None:
-            return {"body_omitted": "JSON 객체가 아니다", "body_bytes": length}
+            return {"body_omitted": BODY_OMITTED, "body_bytes": length}
         return {"body": self._redactor.body(payload, query)}
 
 
-def _received_at() -> dict[str, str]:
-    now = _utcnow()
+def _received_at(now: datetime) -> dict[str, str]:
     return {
         "received_at_utc": now.isoformat(timespec="milliseconds"),
         "received_at_new_york": now.astimezone(NEW_YORK).isoformat(
@@ -708,6 +741,74 @@ class Options:
     out: Path
 
 
+def blank_records(options: Options) -> list[Any]:
+    """받은 값이 없는 기록. 스크립트가 쓰는 고정된 낱말과 날짜만 있다."""
+    now = _utcnow()
+    end = now + timedelta(minutes=options.watch_minutes or 0)
+    midnights = [
+        moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        for moment in (now, end)
+    ]
+    dates = [_received_at(moment) for moment in midnights]
+    dates += [
+        {"date": moment.astimezone(zone).date().isoformat()}
+        for moment in (now, end)
+        for zone in (UTC, NEW_YORK)
+    ]
+    masks = ["문자열 1자", "숫자 1자", "칸의 이름 1자", "토큰", *SECRET_LABELS]
+    return [
+        dates,
+        [f"[가림:{mask}]" for mask in masks],
+        [
+            {
+                "request": {
+                    "name": query.name,
+                    "method": "GET",
+                    "path": query.path,
+                    "tr_id": query.tr_id(options.env),
+                    "params": dict.fromkeys(query.template(options.env), ""),
+                },
+                "error": "",
+                "response": {
+                    "status": 200,
+                    "headers": dict.fromkeys(KEPT_HEADERS, ""),
+                    "body": dict.fromkeys(RESPONSE_FIELDS.get(query.name, ()), ""),
+                    "body_omitted": BODY_OMITTED,
+                    "body_bytes": 0,
+                },
+                "skipped": [SKIP_UNSUPPORTED, SKIP_NO_LAST],
+            }
+            for query in options.queries
+        ],
+    ]
+
+
+def refuse_colliding_values(options: Options, redactor: Redactor) -> None:
+    """빈 기록이 마지막 관문에 걸리면 토큰을 받기 전에 끝낸다."""
+    found = redactor.found(to_json(blank_records(options), indent=2))
+    if found:
+        raise ProbeError(
+            f"환경 변수 {', '.join(found)}의 값이 기록의 고정된 낱말이나 날짜와 "
+            "겹쳐 결과를 쓸 수 없습니다. 아무 요청도 보내지 않았습니다.\n"
+            f"{ENV_HOLDER_NAME}라면 성까지 든 이름을 적거나, 비우고 결과를 직접 "
+            "훑어보세요.",
+            2,
+        )
+
+
+def error_key(reply: Reply) -> str | None:
+    """되풀이의 멈춤에서 세는 오류. 잠깐의 오류와 코드 없는 5xx는 세지 않는다."""
+    response = reply.record.get("response")
+    if response is None:
+        return None
+    status = response["status"]
+    if status == 200 and (reply.payload or {}).get("rt_cd") == "0":
+        return None
+    if reply.code:
+        return None if reply.code in ANTE_TRANSIENT_CODES else reply.code
+    return f"HTTP {status}" if 400 <= status < 500 else None
+
+
 class Runner:
     """고른 조회를 차례로 부르고 결과를 남긴다."""
 
@@ -718,8 +819,10 @@ class Runner:
         client: Client,
         store: Store,
         say: Callable[[str], None],
+        hide: Callable[[str], str],
     ) -> None:
         self._options = options
+        self._hide = hide
         self._client = client
         self._store = store
         self._say = say
@@ -740,10 +843,10 @@ class Runner:
 
     def _skip_reason(self, query: Query) -> str | None:
         if query.tr_id(self._options.env) is None:
-            return "미지원: 모의투자가 지원하지 않는 조회다"
+            return SKIP_UNSUPPORTED
         needs_last = "{last}" in query.template(self._options.env).values()
         if needs_last and "{last}" not in self._values:
-            return "부르지 않음: 같은 실행에서 받은 price의 last가 없다"
+            return SKIP_NO_LAST
         return None
 
     def _report(self, query: Query, reply: Reply) -> None:
@@ -805,14 +908,26 @@ class Runner:
         started = _monotonic()
         deadline = started + minutes * 60
         tick = started
+        last_error: str | None = None
+        rounds = 0
         while active and tick < deadline:
             while (remaining := tick - _monotonic()) > 0:
                 await _sleep(remaining)
+            errors: set[str | None] = set()
             for query in active:
                 reply = await self._client.fetch(query, self._params(query))
                 self._store.append(query.name, reply.record)
                 self._report(query, reply)
                 self._stop_if_expired(reply)
+                errors.add(error_key(reply))
+            error = errors.pop() if len(errors) == 1 else None
+            rounds = rounds + 1 if error is not None and error == last_error else 1
+            last_error = error
+            if error is not None and rounds >= MAX_REPEATED_ERROR_ROUNDS:
+                raise ProbeError(
+                    f"모든 조회가 같은 오류({self._hide(error)})를 {rounds}번 연달아 "
+                    "돌려줘 멈춥니다. 토큰이나 키가 거부된 것일 수 있습니다."
+                )
             tick += self._options.interval
             while tick < _monotonic():
                 tick += self._options.interval
@@ -905,6 +1020,13 @@ def help_epilog() -> str:
         "  되풀이하는 동안에도 서버를 켜지 않는다. 그 뒤에 서버의 호출이 인증 오류로",
         "  계속 실패하면 서버를 다시 시작한다.",
         "",
+        "되풀이를 멈추는 때:",
+        f"  토큰의 만료({TOKEN_EXPIRED})면 바로 멈춘다. 인증의 실패를 뜻하는 다른",
+        "  코드는 확인하지 못했다(Ante의 오류 코드의 표에 없다). 그래서 모든 조회가",
+        f"  같은 오류를 {MAX_REPEATED_ERROR_ROUNDS}번 연달아 돌려주면 멈춘다.",
+        "  Ante가 잠깐의 오류로 보는 코드",
+        f"  ({', '.join(sorted(ANTE_TRANSIENT_CODES))})는 세지 않는다.",
+        "",
         "물음 1. 프리마켓과 애프터마켓에 현재가와 호가가 갱신되는가 (실전의 키):",
         "  호가는 모의투자에 없고 현재가의 응답에는 시각의 칸이 없어 실전의 키가",
         "  필요하다. 프리마켓의 시작과 정규장의 시작의 앞뒤에 되풀이하고 last, tvol,",
@@ -925,8 +1047,12 @@ def help_epilog() -> str:
         "  한 번 실행은 조회마다 JSON 한 파일, 되풀이는 조회마다 JSONL 한 파일이다.",
         "  넘길 것은 그 안의 가린 파일뿐이다. 보유 종목과 금액은 가리지 않으므로",
         "  여전히 개인 자료다. 공개 이슈나 PR에 붙이지 않는다.",
+        "",
+        "가림의 한계:",
         "  이름의 환경 변수를 주지 않으면, 명세에 있는 칸에 실려 온 이름은 가리지",
-        "  못한다.",
+        "  못한다. 주더라도 구두점이 낀 이름과 성과 이름의 차례가 바뀐 이름은 찾지",
+        "  못한다. 계좌번호와 이름과 키가 base64, 16진수, HTML 엔티티, 전각 숫자로",
+        "  바뀌어 오면 찾지 못한다. 결과를 넘기기 전에 사람이 한 번 훑어본다.",
     ]
     return "\n".join(lines)
 
@@ -1064,10 +1190,11 @@ async def run(
     try:
         timeout = aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
+            session._retry_connection = False
             client = Client(session, options.env, credentials, redactor)
             await client.issue_token()
             say(f"결과의 자리: {store.directory}")
-            runner = Runner(options, credentials, client, store, say)
+            runner = Runner(options, credentials, client, store, say, redactor.scrub)
             if options.watch_minutes is None:
                 await runner.once()
             else:
@@ -1095,8 +1222,8 @@ def main(argv: list[str] | None = None) -> int:
             query.account and query.tr_id(options.env) for query in options.queries
         )
         credentials = read_credentials(needs_account, redactor)
-        if redactor.leaks(str(options.out)):
-            raise ProbeError("결과의 자리의 이름에 가릴 값이 들어 있습니다.", 2)
+        refuse_secret_place(options.out, redactor)
+        refuse_colliding_values(options, redactor)
         say(
             "주의: 토큰을 새로 발급받습니다. 끝날 때까지 이 앱 키를 쓰는 서버를 "
             "켜지 마세요."
@@ -1108,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         asyncio.run(run(options, credentials, redactor, say))
     except ProbeError as exc:
-        print(redactor.scrub(str(exc)), file=sys.stderr)
+        print(exc, file=sys.stderr)
         return exc.exit_code
     except KeyboardInterrupt:
         print("중단했습니다.", file=sys.stderr)
