@@ -36,7 +36,7 @@
 |---|---|
 | 프리셋의 행 | [account/03](../account/03-data-model.md#broker_presets)의 `BROKER_PRESETS` 표 |
 | 두 레지스트리의 키(프리셋과 같은 집합) | [05](05-broker-registry.md) |
-| 가상 전용인지 | [12 「가상 전용」](12-test-broker-adapter.md#가상-전용), [account/02](../account/02-design-decisions.md), [account/03](../account/03-data-model.md#broker_registry), [account/04](../account/04-account-service.md#가상-전용-브로커-타입) |
+| 가상 전용인지 | [05](05-broker-registry.md), [12 「가상 전용」](12-test-broker-adapter.md#가상-전용), [account/02](../account/02-design-decisions.md), [account/03](../account/03-data-model.md#broker_registry), [account/04](../account/04-account-service.md#가상-전용-브로커-타입) |
 | 어댑터의 API, 인증, 호출 한도 | 새 어댑터 문서와 이 README의 목록 |
 | 받는 주문 유형 | [04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)의 표, [strategy/03-02 「주문 유형과 계좌」](../strategy/03-02-signal-fields.md#주문-유형과-계좌) |
 | `stop_limit`을 받으면 주문 내역의 칸 넷과 감시의 기준(장의 끝, 보낸 값의 꼴) | [04](04-broker-adapter-interface.md)의 스톱지정가의 칸의 표, [18 6.4절](18-fill-recovery.md#64-스톱지정가의-감시-3858) |
