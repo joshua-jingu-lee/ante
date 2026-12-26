@@ -585,6 +585,21 @@ async def test_assembled_bus_ends_a_submit_between_the_records_and_the_bots(
     assert set(failed[:-4]) == {"Treasury._on_order_failed"}
 
 
+async def test_assembled_bus_hands_an_approval_to_two_handlers(
+    assemble: AssembleFn,
+) -> None:
+    """#3816: 조립하고 봇을 등록한 뒤 승인 이벤트의 구독자는 가상 실행기와 게이트웨이
+    둘이다(정지의 예약 회수가 이 둘이 끝까지 처리한다는 사실에 기댄다)."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    handlers = [h for _, h in s.eventbus.get_handlers(OrderApprovedEvent)]
+    assert handlers == [
+        s.virtual_executor._on_order_approved,
+        s.api_gateway._on_order_approved,
+    ]
+
+
 async def test_virtual_order_fills_when_main_marked_ready(
     assemble: AssembleFn,
 ) -> None:
