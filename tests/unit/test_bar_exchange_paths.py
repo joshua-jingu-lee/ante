@@ -302,6 +302,17 @@ async def test_the_cache_keeps_two_markets_apart(world: _World) -> None:
             assert _closes(frame) == _marked(exchange)
 
 
+async def test_accounts_reading_the_same_exchange_share_the_cache(
+    world: _World,
+) -> None:
+    """``TEST`` 계좌는 ``KRX`` 계좌가 받아 둔 봉을 캐시에서 받는다."""
+    world.add(_account(account_id="korea"), _Bars(CLOSES["KRX"]))
+    world.add(_account("test", account_id="test"), _Bars(900.0))
+    for account_id in ("korea", "test"):
+        frame = await world.context(account_id).get_ohlcv(SYMBOL, "1d", LIMIT)
+        assert _closes(frame) == _marked("KRX")
+
+
 @pytest.mark.parametrize("service", [False, True], ids=["no-service", "not-found"])
 async def test_without_an_account_the_bars_are_krx(
     world: _World, service: bool
