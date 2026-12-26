@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     outputs:
@@ -138,7 +138,7 @@ jobs:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.data
         run: >-
-          pytest tests/unit/ -x -n auto --maxschedchunk=1 --tb=short -q
+          pytest tests/unit/ -n auto --maxschedchunk=1 --tb=short -v --durations=20
           --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --shard-manifest=test-shard-${{ matrix.shard }}.txt
           --shard-durations=durations-shard-${{ matrix.shard }}.json
