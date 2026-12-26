@@ -2,7 +2,7 @@
 
 - 받는 유형을 적은 자리는 어댑터 셋과 가상 계좌의 정의뿐이고, 등록된 어댑터마다
   자기 정의가 있다.
-- 유형을 ``"stop"`` 과 견주는 자리는 뒤 단계가 지울 둘뿐이다.
+- 유형을 ``"stop"`` 과 견주는 자리는 없다(#3867).
 - 검증 이벤트는 규칙 엔진이 유형을 본 뒤에만 내고, 승인 이벤트는 자금만 낸다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 실패하는지 본다.
@@ -25,10 +25,7 @@ from ante.broker.registry import BROKER_REGISTRY
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 _DEFINITION = "accepted_order_types"
 
-STOP_SITES = {
-    ("gateway/gateway.py", "APIGateway._on_order_approved"),
-    ("treasury/treasury.py", "Treasury._approve"),
-}
+STOP_SITES: set[tuple[str, str]] = set()
 DEFINITION_SITES = {
     ("broker/kis.py", "KISDomesticAdapter.accepted_order_types"),
     ("broker/mock.py", "MockBrokerAdapter.accepted_order_types"),
@@ -221,7 +218,7 @@ def test_the_accepted_types_are_written_only_in_the_definitions() -> None:
     assert definition_sites(_sources()) == DEFINITION_SITES
 
 
-def test_stop_is_compared_only_where_a_later_step_removes_it() -> None:
+def test_stop_is_compared_nowhere() -> None:
     assert stop_sites(_sources()) == STOP_SITES
 
 
@@ -238,9 +235,7 @@ def test_an_order_is_validated_and_approved_only_behind_the_check() -> None:
 def test_no_order_goes_around_the_rules_and_the_budget() -> None:
     sources = _sources()
     assert direct_submits(sources) == set()
-    assert stop_registrations(sources) == {
-        ("gateway/gateway.py", "APIGateway._register_stop")
-    }
+    assert stop_registrations(sources) == set()
 
 
 def test_paper_is_read_in_one_place() -> None:

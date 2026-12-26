@@ -1,7 +1,6 @@
 """게이트웨이가 내지 못한 스톱지정가를 까닭마다 사람에게 알린다 (#3867).
 
-규칙 엔진, 자금, 게이트웨이, 스탑 관리자가 실제이고 증권사만 가짜다. 지금의 등록의
-실패와, 관리자가 없는 게이트웨이의 제출의 실패를 함께 본다.
+규칙 엔진, 자금, 게이트웨이, 추적기가 실제이고 증권사만 가짜다.
 """
 
 from __future__ import annotations
@@ -100,10 +99,6 @@ class Gate:
         return True
 
 
-async def _stopped(made: Chain) -> None:
-    await made.stops.stop()
-
-
 async def _suspended(made: Chain) -> None:
     made.account.status = AccountStatus.SUSPENDED
 
@@ -120,15 +115,11 @@ async def _deleting(made: Chain) -> None:
 
 
 async def _broken(made: Chain) -> None:
-    async def register(**_: Any) -> str:
-        raise RuntimeError("등록의 가짜 실패")
-
-    made.stops.register = register  # type: ignore[method-assign, assignment]
+    made.broker.error = RuntimeError("제출의 가짜 실패")
 
 
 def _submit(error: Exception) -> Callable[[Chain], Any]:
     async def prepare(made: Chain) -> None:
-        made.gateway._stop_order_manager = None
         made.broker.error = error
 
     return prepare
@@ -138,48 +129,27 @@ async def _no_broker(made: Chain) -> None:
     async def get_broker(account_id: str) -> Any:
         raise BrokerError("연결 없음")
 
-    made.gateway._stop_order_manager = None
     made.gateway._account_service.get_broker = get_broker  # type: ignore[method-assign]
 
 
-async def _submit_suspended(made: Chain) -> None:
-    made.gateway._stop_order_manager = None
-    await _suspended(made)
-
-
-async def _submit_unreadable(made: Chain) -> None:
-    made.gateway._stop_order_manager = None
-    await _unreadable(made)
-
-
-async def _submit_not_ready(made: Chain) -> None:
-    made.gateway._stop_order_manager = None
+async def _not_ready(made: Chain) -> None:
     made.gateway._runtime_readiness = None
 
 
-async def _submit_deleting(made: Chain) -> None:
-    made.gateway._stop_order_manager = None
-    await _deleting(made)
-
-
 CAUSES = {
-    "manager-stopped": (_stopped, "", TITLE),
-    "register-raises": (_broken, "", TITLE),
+    "raises": (_broken, "", TITLE),
     "suspended": (_suspended, "account_suspended", BLOCKED),
     "unreadable": (_unreadable, "account_status_unavailable", BLOCKED),
     "deleting": (_deleting, "bot_deleted", DELETED),
-    "submit-refused": (
+    "refused": (
         _submit(APIError("거부", error_code="APBK0919")),
         "APBK0919",
         TITLE,
     ),
-    "submit-wrong-value": (_submit(BrokerError("값이 틀림")), "", TITLE),
-    "submit-no-broker": (_no_broker, "", TITLE),
-    "submit-suspended": (_submit_suspended, "account_suspended", BLOCKED),
-    "submit-unreadable": (_submit_unreadable, "account_status_unavailable", BLOCKED),
-    "submit-not-ready": (_submit_not_ready, "account_not_ready", BLOCKED),
-    "submit-deleting": (_submit_deleting, "bot_deleted", DELETED),
-    "submit-unknown": (
+    "wrong-value": (_submit(BrokerError("값이 틀림")), "", TITLE),
+    "no-broker": (_no_broker, "", TITLE),
+    "not-ready": (_not_ready, "account_not_ready", BLOCKED),
+    "unknown": (
         _submit(APIError("모름", error_code=ORDER_OUTCOME_UNKNOWN)),
         ORDER_OUTCOME_UNKNOWN,
         UNKNOWN,
@@ -206,12 +176,6 @@ async def test_the_other_types_have_no_such_notice(chain: Chain, kind: str) -> N
     assert titles(chain) == []
 
 
-async def test_a_registered_stop_limit_is_not_told(chain: Chain) -> None:
-    await send(chain)
-    assert len(chain.stops.active_orders) == 1
-    assert titles(chain) == []
-
-
 @pytest.mark.parametrize(
     ("side", "level", "name", "last"),
     [
@@ -233,7 +197,7 @@ async def test_the_notice_says_what_was_not_placed(
         f"계좌 `{ACCT}` · 봇 `{BOT}`",
         f"{name} `{SYMBOL}` 3주",
         *last,
-        "사유: `등록의 가짜 실패`",
+        "사유: `제출의 가짜 실패`",
         "같은 주문의 실패는 6시간 동안 다시 알리지 않습니다.",
     ]
     assert order == ["실패", "알림"]

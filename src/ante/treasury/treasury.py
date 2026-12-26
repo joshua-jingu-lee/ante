@@ -1020,25 +1020,6 @@ class Treasury:
             )
             return
 
-        if event.side == "buy" and event.order_type in ("stop", "stop_limit"):
-            await self._eventbus.publish(
-                OrderApprovedEvent(
-                    account_id=event.account_id,
-                    order_id=event.order_id,
-                    bot_id=event.bot_id,
-                    strategy_id=event.strategy_id,
-                    symbol=event.symbol,
-                    side=event.side,
-                    quantity=event.quantity,
-                    price=event.price,
-                    order_type=event.order_type,
-                    stop_price=event.stop_price,
-                    reserved_amount=0.0,
-                    exchange=event.exchange,
-                )
-            )
-            return
-
         if event.side == "buy" and event.order_type == "market" and event.price is None:
             resolver = self._order_reserve_price_resolver
             if resolver is None:

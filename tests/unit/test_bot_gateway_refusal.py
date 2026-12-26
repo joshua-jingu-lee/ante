@@ -1,8 +1,9 @@
-"""삭제로 가거나 목록에 없는 봇의 주문과 스탑을 게이트웨이가 내지 않는다 (#3755).
+"""삭제로 가거나 목록에 없는 봇의 주문을 게이트웨이가 내지 않는다 (#3755).
 
 실제 관리자, 규칙 엔진, 자금 관리, 게이트웨이, 추적기, 스탑 관리자와 SQLite DB 위에서
 보고 증권사와 계좌 조회만 가짜다. 표 ``DEPARTURES`` 의 칸을 모두 게이트웨이를 지나는
-동작으로 보고, 손실 통제의 칸은 끝에서 증권사의 호출과 남은 스탑이 0임을 본다.
+동작으로 보고(스탑의 등록은 묻는 자리가 없어 뺀다, #3867), 손실 통제의 칸은 끝에서
+증권사의 호출과 남은 스탑이 0임을 본다.
 """
 
 from __future__ import annotations
@@ -97,7 +98,7 @@ class FakeBroker:
         self.modified.append(broker_order_id)
         return True
 
-    async def cancel_order(self, broker_order_id: str) -> bool:
+    async def cancel_order(self, broker_order_id: str, **_: Any) -> bool:
         self.cancelled.append(broker_order_id)
         await self.cancelling.pass_by()
         return self.accepts
@@ -168,7 +169,6 @@ class GateRig(Rig):
             account_service=service,
             eventbus=self.bus,
             rate_config=RateLimitConfig(max_requests=1000, window_seconds=60),
-            stop_order_manager=self.stops,
             order_tracker=self.tracker,
             runtime_readiness=ready,
             bot_gate=self.manager,
@@ -374,9 +374,13 @@ async def _stand(rig: GateRig, standing: Standing) -> None:
 
 ASK: dict[Departure, Callable[[GateRig], Awaitable[None]]] = {
     Departure.SUBMIT: GateRig.ask,
-    Departure.REGISTER_STOP: GateRig.ask_stop,
     Departure.MODIFY: GateRig.ask_modify,
     Departure.CANCEL: GateRig.ask_cancel,
+}
+REFUSABLE = {
+    "submit": GateRig.ask,
+    "stop_limit": GateRig.ask_stop,
+    "modify": GateRig.ask_modify,
 }
 
 
@@ -402,7 +406,7 @@ def test_the_table_has_every_pair_and_the_agreed_answers() -> None:
 
 
 @pytest.mark.parametrize("standing", list(Standing))
-@pytest.mark.parametrize("what", list(Departure))
+@pytest.mark.parametrize("what", list(ASK))
 async def test_each_cell_through_the_gateway(
     rig: GateRig, what: Departure, standing: Standing
 ) -> None:
@@ -423,19 +427,17 @@ async def test_each_cell_through_the_gateway(
         assert refused[1] == []
 
 
-@pytest.mark.parametrize(
-    "what", [Departure.SUBMIT, Departure.REGISTER_STOP, Departure.MODIFY]
-)
-async def test_a_running_delete_lets_nothing_out(rig: GateRig, what: Departure) -> None:
+@pytest.mark.parametrize("what", REFUSABLE)
+async def test_a_running_delete_lets_nothing_out(rig: GateRig, what: str) -> None:
     await rig.rested()
     await rig.seed(ORDER)
     await rig.held_in_cancel(rig.delete(), Stage.DELETING)
     assert rig.manager.is_bot_deleting(BOT)
-    await ASK[what](rig)
+    await REFUSABLE[what](rig)
     assert rig.sup().state.stage is Stage.DELETING
     assert (rig.broker.placed, rig.broker.modified) == ([], [])
     assert rig.stops.get_orders_for_bot(BOT) == []
-    if what is Departure.MODIFY:
+    if what == "modify":
         (event,) = rig.of(OrderModifyRejectedEvent)
         assert event.reason == REFUSED
     else:
@@ -462,8 +464,8 @@ async def test_a_stopping_or_waiting_bot_is_not_refused(
     await rig.ask_stop()
     await rig.ask_modify()
     assert rig.sup().state.stage is stage
-    assert len(rig.broker.placed) == 1
-    assert len(rig.stops.get_orders_for_bot(BOT)) == 1
+    assert [p["order_type"] for p in rig.broker.placed] == ["market", "stop_limit"]
+    assert rig.stops.get_orders_for_bot(BOT) == []
     assert rig.broker.modified == [f"bk-{ORDER}"]
     assert rig.of(OrderFailedEvent) == [] and rig.of(OrderModifyRejectedEvent) == []
     await rig.let_cancel_go()
@@ -476,24 +478,23 @@ async def test_a_stop_limit_follows_the_same_row(
     await _stand(rig, standing)
     await rig.ask_stop()
     if standing is Standing.LISTED:
-        assert len(rig.stops.get_orders_for_bot(BOT)) == 1
+        [placed] = rig.broker.placed
+        assert (placed["order_type"], placed["stop_price"]) == ("stop_limit", 90.0)
         return
     await rig.assert_nothing_left()
     assert rig.refused().order_type == "stop_limit"
 
 
 @pytest.mark.parametrize("broken", [False, True], ids=["refused", "broken"])
-@pytest.mark.parametrize(
-    "what", [Departure.SUBMIT, Departure.REGISTER_STOP, Departure.MODIFY]
-)
+@pytest.mark.parametrize("what", REFUSABLE)
 async def test_a_refusal_is_a_warning_and_a_failure_is_an_error(
-    rig: GateRig, what: Departure, broken: bool, caplog: pytest.LogCaptureFixture
+    rig: GateRig, what: str, broken: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     await _stand(rig, Standing.LISTED if broken else Standing.DELETING)
     if broken:
         rig.gateway._bot_gate = BrokenGate()
     caplog.clear()
-    await ASK[what](rig)
+    await REFUSABLE[what](rig)
     levels = [r.levelno for r in caplog.records if r.name == "ante.gateway.gateway"]
     assert levels == [logging.ERROR if broken else logging.WARNING]
 
@@ -517,7 +518,7 @@ async def test_direct_submit_raises_without_an_event(
 # ── 손실 통제의 전용 칸 ──
 
 
-async def test_a_late_stop_of_a_deleted_bot_is_not_registered(rig: GateRig) -> None:
+async def test_a_late_stop_of_a_deleted_bot_is_not_submitted(rig: GateRig) -> None:
     await rig.rested(StopOnFill)
     rig.lookup.close()
     rig.spawn(rig.bus.publish(fill()))
@@ -529,7 +530,7 @@ async def test_a_late_stop_of_a_deleted_bot_is_not_registered(rig: GateRig) -> N
     assert rig.refused().order_type == "stop_limit"
 
 
-async def test_a_stop_waiting_for_its_registration_is_not_registered(
+async def test_a_stop_waiting_for_its_submit_is_not_submitted(
     rig: GateRig,
 ) -> None:
     await rig.rested(StopOnFill)
@@ -564,9 +565,9 @@ async def test_a_requested_sell_of_a_deleted_bot_is_not_submitted(
 async def test_a_triggered_stop_of_a_deleted_bot_is_not_submitted(
     rig: GateRig,
 ) -> None:
+    """시스템에 등록하는 자리가 없는 지금은 관리자에 직접 넣는다(#3867)."""
     await rig.rested()
-    await rig.ask_stop()
-    assert len(rig.stops.get_orders_for_bot(BOT)) == 1
+    await rig.register_stop()
     rig.lookup.close()
     rig.spawn(rig.tick())
     await until(lambda: rig.lookup.seen, WAIT)
@@ -574,7 +575,7 @@ async def test_a_triggered_stop_of_a_deleted_bot_is_not_submitted(
     rig.lookup.open()
     await rig.drain()
     await rig.assert_nothing_left()
-    assert rig.refused().order_type == "limit"
+    assert rig.refused().order_type == "market"
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
@@ -665,7 +666,7 @@ async def test_a_broken_question_fails_the_submit(rig: GateRig, side: str) -> No
     assert rig.treasury.get_reservations(BOT) == {}
 
 
-async def test_a_broken_question_fails_the_registration(rig: GateRig) -> None:
+async def test_a_broken_question_fails_the_stop_limit(rig: GateRig) -> None:
     await rig.rested()
     rig.gateway._bot_gate = BrokenGate()
     await rig.ask_stop()
@@ -741,24 +742,26 @@ async def test_the_cancel_of_the_account_sweep_goes_out(
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
-# ── 정지된 계좌의 스탑 ──
+# ── 정지된 계좌의 스톱지정가 ──
 
 
 @pytest.mark.parametrize("running", [False, True], ids=["resting", "running"])
 async def test_a_suspended_account_keeps_no_stop(rig: GateRig, running: bool) -> None:
+    """걸려 있던 것은 취소하고, 늦은 후속은 계좌의 정지로 거부한다."""
     if running:
         await rig.running(StopOnFill)
     else:
         await rig.rested(StopOnFill)
     await rig.ask_stop()
-    assert len(rig.stops.get_orders_for_account(ACCT)) == 1
+    assert len(await rig.tracker.get_open_orders(ACCT)) == 1
     rig.approved.close()
     rig.spawn(rig.bus.publish(fill()))
     await until(lambda: rig.approved.seen, WAIT)
     await rig.suspend()
     rig.approved.open()
     await rig.drain()
-    assert rig.stops.get_orders_for_account(ACCT) == []
+    assert (len(rig.broker.placed), rig.broker.cancelled) == (1, ["bk-1"])
+    assert await rig.tracker.get_open_orders(ACCT) == []
     (failed,) = rig.of(OrderFailedEvent)
     assert failed.error_code == failed.error_message == "account_suspended"
     assert len(rig.notes(ACCOUNT_TITLE)) == 1
@@ -783,7 +786,7 @@ async def test_an_unreadable_account_refuses_the_stop(rig: GateRig) -> None:
     rig.lookup_down = True
     rig.approved.open()
     await rig.drain()
-    assert rig.stops.get_orders_for_account(ACCT) == []
+    assert rig.broker.placed == []
     (failed,) = rig.of(OrderFailedEvent)
     assert failed.error_code == "account_status_unavailable"
     assert len(rig.notes(ACCOUNT_TITLE)) == 1

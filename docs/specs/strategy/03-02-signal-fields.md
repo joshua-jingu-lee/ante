@@ -8,12 +8,12 @@
 
 필드: [`Signal`](../../architecture/generated/dataclass-fields.md#signal) (코드에서 생성된다).
 
-`trading_session`은 지금 정규 세션만 지원한다 — 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문은 정규장의 주문 구분으로 나가고 스탑 주문은 정규 세션으로 등록된다.
+`trading_session`은 지금 정규 세션만 지원한다 — 이 값을 읽는 코드가 없어 `"extended"`를 넣어도 주문은 정규장의 주문 구분으로 나간다.
 
 **근거**:
 - `reason`은 이벤트 로그의 주문 요청 이벤트에 남고 체결 행에는 없다([`TradeRecord`](../trade/03-01-trade-record.md)).
 - 불변(frozen) 객체로 핸들러 간 전달 시 안전
-- `stop_limit`은 on_step() 호출 사이에도 시세로 발동하고, 발동하면 시장가가 아닌 지정가로 나간다 — 가격이 지정가를 지나가면 체결되지 않는다
+- `stop_limit`은 증권사에 걸려 on_step() 호출 사이에도 발동하고, 발동하면 시장가가 아닌 지정가로 나간다 — 가격이 지정가를 지나가면 체결되지 않는다
 
 ### 주문 유형과 계좌
 
@@ -21,23 +21,12 @@
 
 백테스트는 `market`, `limit`, `stop_limit`을 받는다.
 
-- `stop_limit`은 시그널을 낸 스텝의 봉의 가격으로 한 번만 판정하고, 조건이 맞지 않으면 그 주문은 끝난다. 실전투자에서는 등록된 채 뒤의 시세로 발동하므로 결과가 다르다.
+- `stop_limit`은 시그널을 낸 스텝의 봉의 가격으로 한 번만 판정하고, 조건이 맞지 않으면 그 주문은 끝난다. 실전투자에서는 증권사에 걸린 채 뒤의 시세로 발동하므로 결과가 다르다.
 - `stop`은 모르는 유형으로 보아 경고 로그를 남기고 체결하지 않는다. 결과에는 손절이 없었다는 표시가 없고 수익률이 손절 없이 계산된다.
 
-### 매수 stop / stop_limit 자금 처리 약속 (#1337)
+### 매수 stop_limit의 예산 (#3867)
 
-`stop`은 규칙 엔진이 앞에서 거부해 아래에 닿지 않는다.
-
-매수 `stop` / `stop_limit` 주문은 가격 조건이 충족되어야 실제 매수가 시작된다. 이는 한국 증권사 예약주문 표준 처리 방식과 일치한다.
-
-- **등록만으로는 자금이 잠기지 않는다.** 사용자(또는 다른 봇)는 같은 자금에 대해 다른 매수 주문을 자유롭게 걸 수 있다.
-- **트리거 시점에 처음 자금이 검증된다.** 시세가 `stop_price`를 건드리면 stop 주문은 일반 매수 주문(시장가 또는 지정가)으로 변환되고, 이때부터 보통의 매수 주문과 동일한 자금 검증·잠금 절차를 거친다.
-- **여러 매수 주문을 동시에 걸어두면**, 가장 먼저 발동되는 주문부터 처리되고 그 시점에 자금이 부족하면 나머지는 거부될 수 있다.
-- **취소·만료 시 별도 자금 해제 작업이 없다.** 잠근 게 없으므로 풀 것도 없다.
-
-매도 stop은 보유 포지션 기반이므로 본 약속과 무관하다.
-
-상세 invariant 및 모듈 분담은 [`treasury/04-treasury-interface.md`](../treasury/04-treasury-interface.md)의 "Reserve 정책" 섹션과 [`api-gateway/api-gateway.md`](../api-gateway/api-gateway.md)의 "StopOrderManager — 자금 처리 정책 (#1337)" 섹션을 참조한다.
+매수 `stop_limit`은 낼 때 지정가로 예산을 잡는다. 걸어 둔 만큼 그 봇의 다른 매수에 쓸 예산이 줄고, 모자라면 거부된다. 취소와 접수의 실패에서 풀리고, 장이 끝나 사라진 주문의 예산은 다음 날의 만료 뒤에 풀린다. 매도는 예산을 잡지 않는다. 전이의 표는 [`treasury/04-treasury-interface.md`](../treasury/04-treasury-interface.md)의 「매수 `stop_limit`의 예약」이 정본이다.
 
 ### 시장가 매수 자금 처리 약속 (#1333)
 
@@ -45,8 +34,8 @@
 공식 지원 시그니처다. 전략 작성자는 시장가 매수에 임의 limit hint 를 넣을
 필요가 없다.
 
-- **즉시 실행 주문은 제출 전에 자금이 잠긴다.** stop 주문 처럼 trigger 대기 단계가
-  없으므로 `OrderApprovedEvent` 발행 전에 Treasury 가 reserve 금액을 산정한다.
+- **즉시 실행 주문은 제출 전에 자금이 잠긴다.**
+  `OrderApprovedEvent` 발행 전에 Treasury 가 reserve 금액을 산정한다.
 - **현재가는 reserve estimate 일 뿐 주문가가 아니다.** Treasury 는 account-scoped
   resolver (`APIGateway.get_current_price`) 로 현재가를 조회해 `quantity * quote *
   (1 + market_order_reserve_buffer_rate)` 식으로 보수적으로 잠근다. resolved

@@ -1,7 +1,7 @@
-"""주문 요청부터 체결·제출·스탑 등록까지를 실제로 이은 틀 (#3853).
+"""주문 요청부터 체결·제출·추적까지를 실제로 이은 틀 (#3853, #3867).
 
-규칙 엔진, 자금, 가상 실행기, 게이트웨이, 스탑 관리자와 SQLite DB가 실제이고, 증권사와
-계좌 조회와 시세만 가짜다.
+규칙 엔진, 자금, 가상 실행기, 게이트웨이, 추적기, 스탑 관리자와 SQLite DB가 실제이고,
+증권사와 계좌 조회와 시세만 가짜다.
 """
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ from ante.eventbus.events import (
 from ante.gateway.gateway import APIGateway
 from ante.gateway.rate_limiter import RateLimitConfig
 from ante.gateway.stop_order import StopOrderManager
+from ante.main import _subscribe_order_tracker
 from ante.rule.engine import RuleEngine
+from ante.trade.order_tracker import OrderTracker
 from ante.treasury.treasury import Treasury
 from tests.unit._readiness_gate_helpers import ready_registry
 
@@ -92,11 +94,13 @@ class Chain:
         )
         self.engine.set_market_price_resolver(self._price)
         self.stops = StopOrderManager(self.bus)
+        self.tracker = OrderTracker(db)
+        _subscribe_order_tracker(self.bus, self.tracker)
         self.gateway = APIGateway(
             account_service=service,
             eventbus=self.bus,
             rate_config=RateLimitConfig(max_requests=1000, window_seconds=60),
-            stop_order_manager=self.stops,
+            order_tracker=self.tracker,
             runtime_readiness=ready,
         )
         quotes: Any = SimpleNamespace(get_current_price=self._price)
@@ -110,6 +114,7 @@ class Chain:
             self.executor.register_bot(BOT)
 
     async def start(self) -> None:
+        await self.tracker.initialize()
         await self.treasury.initialize()
         await self.treasury.set_account_balance(10_000_000.0)
         await self.treasury.allocate(BOT, 10_000_000.0)

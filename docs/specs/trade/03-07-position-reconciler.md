@@ -133,7 +133,8 @@ broker fill-level 데이터 계약이 필요한 out-of-scope 다.
 **bounded known-limitation(총량 기반 검출 지연, normative):** broker 포지션은 **총량**
 만 제공하므로 "self 매도 vs 진짜 외부 청산"을 총량만으로 완전 분해할 수 없다 —
 buy-side #1950 R2-1 과 동형이다. `deficit <= sell_capacity` 로 self 로 분류된 구간 안에
-숨은 진짜 외부 매도(`internal_qty > broker_qty` + sell capacity 로 판별)는 즉시 external
+숨은 진짜 외부 매도(`internal_qty > broker_qty` + sell capacity 로 판별. 발동을 기다리는
+매도 `stop_limit`의 잔량도 capacity에 든다, #3867)는 즉시 external
 로 검출되지 않고, 매칭 ante 매도 주문이 해소(완전 체결 → `get_open_orders` 이탈, 또는
 EOD `expire_stale` → terminal)되는 시점까지 검출이 **지연**된다(bounded — 지연 ≤ EOD).
 이는 #1945 류 캐스케이드 회피·원장 우회 차단을 external-detection 완전성보다 우선하는

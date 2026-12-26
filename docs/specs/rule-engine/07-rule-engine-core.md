@@ -48,12 +48,12 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 RuleEngine은 `OrderRequestEvent` 처리 시 active-order readiness gate(계층 1)를 적용한다. 이는 [account/02-design-decisions.md — D-ACC-09](../account/02-design-decisions.md#d-acc-09-runtime-readiness-축은-accountstatus와-직교한다)의 3계층 defense-in-depth(단일 EventBus 파이프라인이지만 단일 chokepoint 가정을 금지) 중 가장 상류다.
 
 - **위치**: `account_id` 필터(`event.account_id != self._account_id`) 직후, 기존 preflight 게이트 군(#1297~#1318)과 동형 위치에서 `runtime_readiness.active_trading_ready(account_id)`를 체크한다(아래 OrderRequestEvent preflight 도메인 검증보다 먼저, RuleContext 생성·Treasury 조회 이전).
-- **거부**: `not_ready`이거나 **`AccountStatus.SUSPENDED`(user kill-switch)**면 `_build_safe_rejected_event(reason="account_not_ready: <missing_flags>" | "account_suspended")`를 발행하고 return한다(try/catch-all + safe-builder로 audit trail 보장). **SUSPENDED 동반 조회 필수(P1)**: `StopOrderManager._trigger_order` 변환 `OrderRequestEvent` 등 봇 상태(BotManager 중지)를 우회하는 경로가 있어, readiness가 ready여도 suspended 계좌 주문이 승인되는 kill-switch 우회를 계층1에서 차단한다(`RuleContext.account_status`는 dead field라 `account_service`에서 직접 status 조회).
+- **거부**: `not_ready`이거나 **`AccountStatus.SUSPENDED`(user kill-switch)**면 `_build_safe_rejected_event(reason="account_not_ready: <missing_flags>" | "account_suspended")`를 발행하고 return한다(try/catch-all + safe-builder로 audit trail 보장). **SUSPENDED 동반 조회 필수(P1)**: 봇이 멈추기 전에 이미 발행된 `OrderRequestEvent`는 봇 상태(BotManager 중지)를 지나지 않아, readiness가 ready여도 suspended 계좌 주문이 승인되는 kill-switch 우회를 계층1에서 차단한다(`RuleContext.account_status`는 dead field라 `account_service`에서 직접 status 조회).
 - **규칙 로드 실패**: 기동 때 계좌 룰 저장값이나 전략별 룰 저장값([09-rule-management.md — 전략별 룰](09-rule-management.md#전략별-룰))을 읽지 못했거나 그 항목으로 룰을 만들지 못한 엔진(`rules_unavailable`)은 같은 위치에서 `_build_safe_rejected_event(reason="account_not_ready: rules_unavailable")`와 `build_not_ready_notification`을 발행하고 return한다. 원인은 계좌 룰과 전략별 룰로 따로 두고 둘 중 하나라도 있으면 막는다(`rules_unavailable_cause`는 계좌 룰의 원인만 보인다). readiness registry의 플래그가 아니라 엔진의 상태이며, 계층 2·3은 이 사유를 보지 않는다(신규 주문 승인은 이 엔진의 `OrderValidatedEvent`를 거쳐야만 한다). **registry의 not_ready와 달리 정정도 막는다** — `OrderModifyEvent`를 같은 사유의 `OrderModifyRejectedEvent` + `_consumed`로 거부한다(룰이 빈 엔진은 정정을 평가 없이 통과시키기 때문이다). 청산 SELL은 아래 청산 SELL 비대칭 정책과 같이 거부한다.
 - **룰 목록을 만들지 못함**: 계좌 룰 목록은 broker_type 기본 룰과 합치고, 항목마다 룰을 만들고, `priority`로 정렬하는 것을 끝까지 마친 뒤에만 엔진에 넣는다. 그 도중에 예외가 나면(사전이 아닌 항목, 정수와 비교할 수 없는 `priority`, 해시할 수 없는 `type`, 규칙이 읽지 않는 key, 범위 밖·NaN·Inf 값, 문자열이 아닌 `id`, 없거나 등록된 문자열이 아닌 `type` 등 — 마지막 넷은 `enabled`와 무관하게 검사한다) 기동에서는 그 계좌만 계좌 룰 없이 `rules_unavailable`(원인 `invalid_item`)로 두고, 다른 계좌와 데몬은 뜬다. 실행 중 재로드에서는 이전 목록을 그대로 두고(이미 `rules_unavailable`인 엔진은 막힌 채로) 오류 로그와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「계좌 규칙을 다시 읽지 못함 — 이전 규칙 유지」, 저장값 원문 없음)을 낸다. 해제: 비교할 수 없는 `priority`, 규칙이 읽지 않는 key, 범위 밖 값, 문자열이 아닌 `id`로 막힌 계좌는 그 항목의 type으로 `ante rule update`를 한 번 하면(그런 type이 여럿이면 type마다 한 번) 풀린다. `rule update`는 저장하기 전에 룰로 만들 수 없고 `rule update`로도 고칠 수 없는 항목을 저장값에서 버린다. 사전이 아닌 항목, `type`이 없거나 등록된 문자열이 아닌 항목(해시할 수 없는 `type` 포함, 첫 항목이어도), 등록된 같은 type의 둘째 이후 항목 가운데 룰로 만들다 예외가 나거나 만든 룰의 `priority`가 정수·실수가 아닌 것이다(`enabled`와 무관). 그래서 이 셋으로 막힌 계좌는 어느 type으로든 `rule update`를 한 번 하면 풀린다. 등록된 type마다 첫 항목은 깨져 있어도 버리지 않고(그 type으로 `rule update`를 하면 풀린다), 같은 type의 멀쩡한 둘째 이후 항목도 버리지 않는다. 버린 항목이 있으면 저장이 성공한 뒤에 위치와 타입 이름만 담은(값 없음) 경고 로그를 남기고, 데몬을 거친 `rule update`(IPC)에서는 운영자 알림(`NotificationEvent(level="warning", category="system")`)을 한 건 낸다. 버린 항목의 위치와 유형 이름은 CLI·IPC 응답의 `dropped_items`에도 실린다(모양은 [09-rule-management.md — Static TOML seed](09-rule-management.md#static-toml-seed)). 버린 항목의 원문은 dynamic 저장값에서 읽었으면 `ante config history accounts.<account_id>.rules`의 이전 값에, 정적 config의 seed에서 읽었으면 설정 파일에 남는다.
 - **효과**: Treasury `reserve_for_order` 이전 차단이라 reserve 누수가 없다(가장 깨끗한 차단).
 - **fail-closed**: registry 미주입 / 조회 예외도 `not_ready`로 취급해 차단한다. 멀티계좌 중 1개만 ready면 그 계좌만 통과한다.
-- **stop order 재진입**: `_trigger_order` → 변환 `OrderRequestEvent`도 계층1을 통과하므로 트리거 시점 readiness로 재평가된다(별도 처리 불요).
+- **평가는 낼 때 한 번 (#3867)**: `stop_limit`은 낼 때의 보유로 한 번 평가하고 발동 때 다시 보지 않는다.
 
 **청산 SELL 비대칭 정책 ([must_fix D], R4 확정, normative)**: 사유에 청산 표지(`liquidation:`)가 붙은 SELL도 계층1을 통과한다(표지를 붙이는 src의 생산자는 없고, 전략의 시그널의 사유로도 닿는다). 표지는 거부의 알림의 문구만 바꾸고 거부의 여부는 같다. broker `not_ready` 시 청산 SELL은 **거부**한다 — 체결 추적이 불가하면 #2395와 동일 위험이므로 SELL을 면제하지 않는다. 단 반드시 다음을 보장한다.
 
@@ -97,7 +97,7 @@ Reject payload 정규화 (`_build_safe_rejected_event`):
 
 OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price`/`stop_price`/`quantity`)을 모두 통과한 뒤, RuleContext 생성과 룰 평가 **이전에** 미복구 self-order 반복 매수 가드를 평가한다.
 
-매수 주문이 제출됐으나 내부 체결 복구가 지연/실패해 `positions`가 0으로 고정되면(#2314), 전략 컨텍스트가 계속 `quantity=0`을 관측해 동일 매수를 반복 제출할 수 있다. 이는 #1945 인시던트의 핵심 캐스케이드(반복매수 → 예산 소진 → 외부매수 오분류 → 재매도)의 진입 경로다. 본 가드는 미복구 self-order가 잔존하는 동안 동일 매수의 중복 제출을 차단한다.
+매수 주문이 제출됐으나 내부 체결 복구가 지연/실패해 `positions`가 0으로 고정되면(#2314), 전략 컨텍스트가 계속 `quantity=0`을 관측해 동일 매수를 반복 제출할 수 있다. 이는 #1945 인시던트의 핵심 캐스케이드(반복매수 → 예산 소진 → 외부매수 오분류 → 재매도)의 진입 경로다. 본 가드는 미복구 self-order가 잔존하는 동안 동일 매수의 중복 제출을 차단한다. 발동을 기다리는 매수 `stop_limit`도 열린 지정가와 같이 미복구 주문이다(#3867).
 
 **차단룰 (normative)**: 새 `buy` `OrderRequestEvent`를 다음 **4개 조건 모두(AND)** 성립 시 `OrderRejectedEvent`로 거부한다.
 
@@ -123,9 +123,9 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 미복구 매수 가드 뒤, RuleContext를 만들기 전에 엔진은 룰 판정 입력을 조회한다. Treasury에서 `get_summary`·`get_budget(bot_id)`(`bot_id`가 있을 때)·`get_prev_day_snapshot(KST 오늘)`을, TradeService에서 봇 포지션(`get_positions`)과 계좌의 KST 오늘 실현 손익(`get_realized_pnl`)을 읽는다. 이 조회는 `buy`·`sell` 모두 수행한다. 최근 체결 주문 수(`count_filled_orders`, [06](06-rule-catalog.md) 「용어 산식」)는 앞의 조회와 시세 조회(#3097)가 모두 실패하지 않은 매수에서, 켜진 `TradeFrequencyRule`이 있는 계층(계좌 룰이면 계좌 범위, 그 전략의 룰이면 전략 범위)만 읽는다.
 
 - **매수 거부**: `side == "buy"`이고 Treasury가 주입되지 않았거나 Treasury 조회 중 하나라도 예외를 던지면 `_build_safe_rejected_event(reason="account_not_ready: treasury_unavailable")`와 `build_not_ready_notification`을 한 건씩 발행하고 룰 평가 없이 return한다. 포지션·실현 손익·최근 체결 주문 수 조회가 예외를 던지면(최근 체결 주문 수는 `bool`이 아닌 0 이상의 `int`가 아니어도) 같은 모양으로 사유가 `account_not_ready: positions_unavailable`이다. 둘 다 실패하면 사유는 `treasury_unavailable`이다.
-- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막힌다. 그 순간 트리거된 실전투자 계좌의 스탑 매수는 다시 걸리지 않는다(readiness 차단과 같은 성질).
+- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막힌다.
 - **사유 토큰은 둘뿐**: 어느 조회가 실패했는지는 사유에 담지 않고 warning 로그로 남긴다. 알림의 중복 묶음 키가 장애 동안 바뀌지 않게 하기 위해서다.
-- **매도·정정은 불변**: `side == "sell"`(청산 매도·스탑 매도 트리거 포함)과 `OrderModifyEvent`는 실패한 값을 `0.0`으로 채워 룰을 평가하고, 최근 체결 주문 수는 조회하지 않는다.
+- **매도·정정은 불변**: `side == "sell"`(청산 매도 포함)과 `OrderModifyEvent`는 실패한 값을 `0.0`으로 채워 룰을 평가하고, 최근 체결 주문 수는 조회하지 않는다.
 - **실패가 아닌 것**: 조회가 성공했지만 값이 없는 경우(오늘 이전 스냅샷 없음, 봇 예산 없음)와 TradeService 미주입은 지금처럼 `0.0`으로 채우며 거부 사유가 아니다. 오늘 이전 스냅샷이 없거나 그 `total_asset`이 0 이하·비유한이면 일일 손실 판정은 건너뛰고, 계좌에 켜진 `DailyLossLimitRule`이 있을 때만 주문마다 warning 로그(계좌·스냅샷 날짜·값)를 남긴다. 대체 분모는 두지 않는다(한계).
 
 ### 시장가 매수 시세 (#3097)
@@ -134,7 +134,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 
 `side == "buy"`이고 `order_type == "market"`인 주문은 평가 입력의 현재가를 주입된 시세 조회로 채운다. 운영 조립은 계좌마다 Treasury가 시장가 예약에 쓰는 것과 같은 게이트웨이 현재가 조회(`APIGateway.get_current_price(symbol, account_id=)`)를 `RuleEngineManager.set_market_price_resolver(account_id, resolver)`로 넣는다.
 
-- **조회하지 않는 주문**: 매도(청산·손절·스탑 매도 발동 포함), 지정가·`stop_limit`, 정정은 조회하지 않고 [05](05-rule-context.md)의 `current_price`의 뜻대로 채운다.
+- **조회하지 않는 주문**: 매도(청산·손절 포함), 지정가·`stop_limit`, 정정은 조회하지 않고 [05](05-rule-context.md)의 `current_price`의 뜻대로 채운다.
 - **판정 순서**: Treasury 조회가 실패하지 않았을 때만 시세를 조회하고, 그다음 포지션·실현 손익을 조회하고, 그때까지 실패가 없는 매수에서만 최근 체결 주문 수(#3099)를 조회한다. #3047의 실패가 하나라도 있으면 그 거부(`account_not_ready: <토큰>`과 알림)가 이긴다. 그렇지 않고 시세 조회가 실패했으면 룰 평가 없이 `market_buy_quote_unavailable: <상세>`로 거부하고 알림은 내지 않는다.
 - **사유**: Treasury가 같은 실패에 쓰는 접두와 같다. 이 사유는 `account_not_ready:` 토큰이 아니다. 거부되면 `OrderValidatedEvent`가 나가지 않아 Treasury는 조회하지 않으므로, 사유는 전략에 한 번만 보인다.
 

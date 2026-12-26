@@ -1,9 +1,9 @@
-"""증권사로 나가거나 스탑으로 등록되는 자리와 그 앞의 물음을 잠그는 구조 테스트 (#3755).
+"""증권사로 나가는 자리와 그 앞의 물음을 잠그는 구조 테스트 (#3755).
 
 **자리**: ``src/ante`` 에서 이름이 ``place_order`` 와 ``modify_order`` 인 속성은 부르든
-넘기든 ``EXPECTED_BROKER_SITES`` 와, 스탑의 등록(``stop_price`` 를 넘기는 ``register``
-의 호출)은 ``EXPECTED_REGISTER_SITES`` 와, 스탑 관리자의 ``_orders`` 에 쓰는 자리는
-``EXPECTED_ORDER_WRITES`` 와 같다.
+넘기든 ``EXPECTED_BROKER_SITES`` 와, 스탑 관리자의 ``_orders`` 에 쓰는 자리는
+``EXPECTED_ORDER_WRITES`` 와 같다. 스탑을 등록하는 자리는 없다(#3867 —
+``test_stop_limit_departure.py`` 가 별명까지 본다).
 
 **물음**: 게이트웨이가 봇의 관문에 묻는 자리는 ``EXPECTED_ASKS`` 와 같고, 물은 문장의
 바로 다음 문장이 그 일의 호출이며 그 사이와 호출의 인자에 기다림이 없다. 묻는 도우미와
@@ -12,11 +12,10 @@
 **배선**: ``APIGateway`` 를 만드는 자리는 ``_init_gateway`` 하나이고 ``bot_gate`` 에 봇
 관리자를 넘긴다. 게이트웨이의 패키지는 ``ante.bot`` 을 import하지 않는다.
 
-**계좌 정지 뒤의 스탑의 등록**: 등록은 계좌 확인 뒤 다른 기다림 없이 이어지고(막힌
-갈래는 예외로 끝난다), 확인의 기다림은 계좌를 얻는 것 하나다. ``register`` 는 첫 기다림
-앞에서 ``_orders`` 에 넣는다. ``AccountService`` 의 ``get`` 은 메모리의 계좌를 기다림
-없이 주고, ``suspend`` 와 ``suspend_all`` 은 메모리의 상태를 DB 쓰기와 이벤트보다 먼저
-바꾼다(그 앞의 기다림은 ``suspend`` 의 ``get`` 하나다).
+**계좌 정지 뒤의 확인**: 정정의 계좌 확인의 기다림은 계좌를 얻는 것 하나다.
+``register`` 는 첫 기다림 앞에서 ``_orders`` 에 넣는다. ``AccountService`` 의 ``get`` 은
+메모리의 계좌를 기다림 없이 주고, ``suspend`` 와 ``suspend_all`` 은 메모리의 상태를 DB
+쓰기와 이벤트보다 먼저 바꾼다(그 앞의 기다림은 ``suspend`` 의 ``get`` 하나다).
 
 알려진 한계: 이름으로 본다 — ``getattr`` 에 문자열로 준 이름과 ``**`` 로 넘긴
 ``stop_price`` 는 세지 않는다. 뒤쪽 대조군은 실제 소스를 고쳐 판정이 달라지는지 본다.
@@ -42,7 +41,7 @@ EXPECTED_BROKER_SITES = [
     (_GATEWAY, "APIGateway._on_order_modify", "modify_order"),
     (_GATEWAY, "APIGateway._place", "place_order"),
 ]
-EXPECTED_REGISTER_SITES = [(_GATEWAY, "APIGateway._register_stop")]
+EXPECTED_REGISTER_SITES: list[tuple[str, str]] = []
 EXPECTED_ORDER_WRITES = [
     ("StopOrderManager.__init__", "self._orders"),
     ("StopOrderManager.cancel", "self._orders[stop_order_id]"),
@@ -50,7 +49,6 @@ EXPECTED_ORDER_WRITES = [
 ]
 EXPECTED_ASKS = {
     "APIGateway._place": ("submit", "place_order"),
-    "APIGateway._register_stop": ("register_stop", "register"),
     "APIGateway._on_order_modify": ("modify", "modify_order"),
 }
 
@@ -250,25 +248,6 @@ def bot_imports(sources: dict[str, str]) -> list[str]:
     return found
 
 
-def registration_waits(source: str) -> list[str]:
-    """계좌 확인과 등록 사이에서 등록으로 이어지는 길의 기다림."""
-    body = _function(source, "APIGateway._register_stop").body
-    calls = [_awaited_call(stmt) for stmt in body]
-    start = calls.index("_account_status_block")
-    end = calls.index("register")
-    waits = []
-    for stmt in body[start + 1 : end]:
-        if (
-            isinstance(stmt, ast.If)
-            and not stmt.orelse
-            and isinstance(stmt.body[-1], ast.Raise)
-        ):
-            waits += _awaits(stmt.test)
-        else:
-            waits += _awaits(stmt)
-    return [ast.unparse(wait) for wait in waits]
-
-
 def check_waits(source: str) -> list[list[str]]:
     """계좌 확인의 도우미 둘의 기다림."""
     names = ("_account_status_block", "_get_account")
@@ -317,7 +296,7 @@ def test_orders_reach_the_broker_from_the_listed_sites() -> None:
     assert broker_sites(_sources()) == EXPECTED_BROKER_SITES
 
 
-def test_stops_are_registered_from_the_listed_site() -> None:
+def test_no_stop_is_registered() -> None:
     assert register_sites(_sources()) == EXPECTED_REGISTER_SITES
 
 
@@ -360,12 +339,11 @@ def test_the_gateway_does_not_import_the_bot() -> None:
     assert bot_imports(_sources()) == []
 
 
-# ── 계좌 정지 뒤의 등록 ──
+# ── 계좌 정지 뒤의 확인 ──
 
 
-def test_the_stop_is_registered_right_after_the_account_check() -> None:
+def test_the_account_check_waits_only_for_the_account() -> None:
     source = _sources()[_GATEWAY]
-    assert registration_waits(source) == []
     assert check_waits(source) == [
         ["await self._get_account(account_id)"],
         ["await get(account_id)"],
@@ -406,7 +384,7 @@ def test_control_a_new_write_of_the_stop_list_is_caught() -> None:
     assert order_writes(more) != EXPECTED_ORDER_WRITES
 
 
-@pytest.mark.parametrize("kind", ["submit", "register_stop", "modify"])
+@pytest.mark.parametrize("kind", ["submit", "modify"])
 def test_control_a_wait_after_the_question_is_caught(kind: str) -> None:
     source = _sources()[_GATEWAY]
     (line,) = (
@@ -425,12 +403,6 @@ def test_control_an_unwired_or_second_gateway_is_caught() -> None:
     second = _sources()
     second[_MANAGER] += "\n\ndef _probe():\n    return APIGateway()\n"
     assert len(gateway_makers(second)) == 2
-
-
-def test_control_a_wait_between_the_check_and_the_registration_is_caught() -> None:
-    line = '        self._ask_bot_gate(event.bot_id, "register_stop")\n'
-    slow = _changed(_GATEWAY, line, "        await asyncio.sleep(0)\n" + line)
-    assert registration_waits(slow[_GATEWAY]) == ["await asyncio.sleep(0)"]
 
 
 def test_control_a_late_put_or_a_late_suspension_is_caught() -> None:

@@ -136,6 +136,7 @@ class _Order:
     tracked: bool
     qty: int
     price: int
+    kind: str
     filled: int = 0
 
 
@@ -416,9 +417,13 @@ class TreasuryMachine(RuleBasedStateMachine):
 
     # ── 주문 ────────────────────────────────────────────────────────
 
-    @rule(data=st.data(), spec=st.tuples(quantities, prices, st.booleans()))
+    @rule(
+        data=st.data(),
+        spec=st.tuples(quantities, prices, st.booleans()),
+        kind=st.sampled_from(["limit", "stop_limit"]),
+    )
     def reserve_for_order(
-        self, data: st.DataObject, spec: tuple[int, int, bool]
+        self, data: st.DataObject, spec: tuple[int, int, bool], kind: str
     ) -> None:
         """매수 주문의 예약. 주문 id는 매번 새로 만든다(같은 id는 ``reserve_again``).
 
@@ -441,12 +446,14 @@ class TreasuryMachine(RuleBasedStateMachine):
                     broker_order_id=f"bk-{order_id}",
                     symbol="005930",
                     side="buy",
-                    order_type="limit",
+                    order_type=kind,
                     ordered_qty=float(qty),
                     submitted_date="2026-11-23",
+                    order_price=float(price),
+                    stop_price=float(price) if kind == "stop_limit" else None,
                 )
             )
-        self.open_orders[order_id] = _Order(bot, tracked, qty, price)
+        self.open_orders[order_id] = _Order(bot, tracked, qty, price, kind)
         self.order_bot[order_id] = bot
 
     @precondition(lambda self: bool(self.open_orders))
@@ -491,7 +498,7 @@ class TreasuryMachine(RuleBasedStateMachine):
             "quantity": float(qty),
             "price": float(price),
             "commission": qty * price * BUY_RATE,
-            "order_type": "limit",
+            "order_type": order.kind,
             "fill_dedup_key": key,
         }
         order.filled = cumulative

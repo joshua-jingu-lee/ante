@@ -71,10 +71,89 @@ class MyStrategy(Strategy):
 
 일반 스탑(`"stop"`)은 없습니다. 손절은 둘 가운데 하나로 냅니다.
 
-- **`stop_limit`**: `price`(지정가)와 `stop_price`(조건 가격)가 모두 있어야 합니다. 전략의 스텝 사이에도 시세로 발동합니다. 급락해서 가격이 지정가 아래로 지나가면 체결되지 않을 수 있습니다. 봇이 멈추거나 장이 끝나면 만료되므로 다시 내야 합니다.
+- **`stop_limit`**: `price`(지정가)와 `stop_price`(조건 가격)가 모두 있어야 합니다. 증권사에 걸리는 주문이라 전략의 스텝 사이에도 발동합니다. 급락해서 가격이 지정가 아래로 지나가면 체결되지 않을 수 있습니다. 장이 끝나면 사라지므로 날마다 다시 내야 합니다([스톱지정가로 손절 걸기](#스톱지정가로-손절-걸기)).
 - **스텝에서 가격을 보고 시장가를 내기**: 어느 계좌에서나 됩니다. 봇이 멈춰 있으면 이것도 듣지 않습니다.
 
 백테스트의 `stop_limit`은 시그널을 낸 봉의 가격으로 한 번만 판정합니다. 걸어 두고 뒤의 시세로 발동하는 실전투자와 결과가 다릅니다. 가상 모드로도 미리 볼 수 없습니다.
+
+#### 스톱지정가로 손절 걸기
+
+- **내는 시간**: 계좌의 거래 시간 안에서 냅니다. 실전 국내 계좌에는 거래 시간 규칙이 기본으로 켜져 있고 기본 시간은 09:00에서 15:30입니다. 그 밖에 내면 증권사에 닿기 전에 규칙이 거부하고, **이 거부에는 알림이 없습니다**(전략의 `rejected`와 거래 내역에만 남습니다). 규칙을 끄거나 시간을 넓힌 계좌에서도 증권사가 받는 시간(08:30에서 15:30. 증권사들의 고객 안내로 확인한 수준입니다) 밖이면 증권사가 거부하고 「스톱지정가를 내지 못함 — 직접 확인 필요」 알림이 옵니다.
+- **발동과 만료는 알리지 않습니다.** 발동해도 체결되지 않으면 같은 주문이 지정가로 남아 열려 있습니다. 장이 끝나 사라진 주문은 `get_open_orders()`에 다음 날까지 남으므로 `submitted_date`가 오늘인지 봅니다.
+- **매수**는 낼 때 지정가로 예산을 잡습니다.
+- **정정은 거부됩니다.** 취소하고 다시 냅니다.
+- **걸어 둔 매도는 매도 가능 수량을 묶습니다.** 같은 보유의 시장가 매도가 증권사에서 거부될 수 있습니다(추론입니다. 증권사의 문장으로 확인하지 못했습니다). 먼저 취소하고, `on_order_update`의 `cancelled`를 본 뒤 팝니다. 그 사이에는 손절이 없습니다.
+- **봇을 멈추면 취소를 요청하지만, 서버를 끄면 증권사에 남습니다.** 다시 띄운 뒤 시작하지 않은 봇을 멈추는 것으로는 취소되지 않습니다. 취소가 닿는 길은 계좌 정지, 봇 삭제, 봇을 시작한 뒤 정지, 증권사에서 직접 하는 것입니다. 계좌가 이미 정지돼 있으면 다시 정지해도 취소하지 않으므로, 봇을 지우거나 계좌를 활성화한 뒤 다시 정지합니다.
+
+아래는 **매도를 스톱지정가로만 내는 전략의 예**입니다. `open_at`과 `close_at` 사이에서, 오늘의 손절이 걸려 있지 않을 때만 냅니다. 전략은 계좌의 거래 시간을 읽을 수 없으므로 두 값에 기본 시간을 적었습니다. 계좌의 거래 시간이나 거래 시간 규칙을 바꿨으면 함께 바꾸세요. 규칙보다 이르게 내면 거부되고 그날 멈춥니다.
+
+```python
+from datetime import time, timedelta, timezone
+
+from ante.strategy.base import Signal, Strategy, StrategyMeta
+
+
+class DailyStopLoss(Strategy):
+    meta = StrategyMeta(
+        name="daily_stop_loss",
+        version="1.0.0",
+        description="보유 종목에 날마다 손절을 건다",
+        symbols=["005930"],
+    )
+    kst = timezone(timedelta(hours=9))
+    open_at, close_at = time(9), time(15, 30)  # 계좌의 거래 시간에 맞춘다
+    stops = {"005930": (57000, 56500)}  # 종목: (조건 가격, 지정가). 호가 단위에 맞춘다
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.today = ""
+        self.tried = {}  # 종목: 매도가 접수되거나 거부된 날
+
+    async def on_step(self, context):
+        now = context["timestamp"].astimezone(self.kst)
+        self.today = now.strftime("%Y%m%d")
+        if not self.open_at <= now.time() < self.close_at:
+            return []
+        placed = {
+            order["symbol"]
+            for order in self.ctx.get_open_orders()
+            if order["side"] == "sell"
+            and order["order_type"] == "stop_limit"
+            and order["submitted_date"] == self.today
+        }
+        signals = []
+        for symbol, (stop, limit) in self.stops.items():
+            quantity = self.ctx.get_positions().get(symbol, {}).get("quantity", 0)
+            if quantity <= 0 or symbol in placed:
+                continue
+            if self.tried.get(symbol) == self.today:
+                continue
+            signals.append(
+                Signal(
+                    symbol=symbol,
+                    side="sell",
+                    quantity=quantity,
+                    order_type="stop_limit",
+                    price=limit,
+                    stop_price=stop,
+                    reason="오늘의 손절",
+                )
+            )
+        return signals
+
+    async def on_order_update(self, update):
+        counted = ("submitted", "rejected", "failed")
+        if update["side"] == "sell" and update["status"] in counted:
+            self.tried[update["symbol"]] = self.today
+```
+
+거부되거나 실패한 날에는 그 종목의 손절을 다시 내지 않습니다. 까닭을 고치기 전에 스텝마다 같은 주문을 되풀이해 내지 않으려는 것입니다. **대가는 그날 손절이 없는 것입니다.** 알림이 없는 거부도 있으므로 `ante trade list --bot <봇 ID>`에서 `rejected`와 `failed`를 확인하고 직접 정하세요.
+
+`on_order_update`에는 주문 유형이 없습니다. 시장가 매도를 섞으면 그 매도가 접수되거나 거부된 날에도 손절을 다시 걸지 않습니다. 종목마다 하루에 하나만 걸므로 건 뒤에 더 산 수량은 덮지 않고, 취소된 뒤나 다 판 뒤 같은 날 다시 산 것에도 그날은 다시 걸지 않습니다. 전략이 취소하고 다시 걸게 고치려면 `cancelled`에서 그 종목의 기억(`tried`)을 지웁니다.
+
+그 밖에 손절이 비는 때가 있습니다. 장이 시작한 뒤 그날의 첫 스텝까지, 그리고 밤사이와 시간외에는 걸려 있지 않습니다. 예시는 휴장일과 늦게 여는 날을 모르므로 첫 시도가 거부되면 그날 내내 비고, 그런 날마다 알림이 옵니다.
+
+접수된 날도 적어 두는 것은, 추적 기록이 저장되지 않은 주문이 `get_open_orders()`에 보이지 않아 스텝마다 같은 손절을 또 내는 것을 막기 위해서입니다. 이 기억은 메모리에만 있습니다. 봇을 다시 시작하면 `get_open_orders()`로만 판단하므로, 거부된 날이면 한 번 더 내고, 추적 기록이 없는 주문이 증권사에 걸려 있으면 같은 손절을 하나 더 냅니다. 「스톱지정가의 추적 기록이 없음 — 직접 확인 필요」 알림을 받았으면 봇을 다시 시작하기 전에 증권사에서 확인하세요.
 
 ### 전략에서 사용할 수 있는 API
 

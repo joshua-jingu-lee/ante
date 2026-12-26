@@ -8,7 +8,9 @@
 계좌의 주문 이력은 CLI로 읽지 않는다(그 조회도 mock의 횟수에 든다). 체결 대기의 기한은
 계좌마다 예약이 보인 시각부터 필요한 폴 수 × 폴 주기 + 여유로 잰다. 지연 계좌 하나는
 체결 전에 봇을 정지해, 정지가 미체결 주문을 취소하고 두 번째 폴 뒤에도 체결이 없음을
-본다(#3049). 즉시 체결의 계좌에서는 증권사 조회 넷이 그 체결을 반영하는지도 본다(#3800).
+본다(#3049). 그 봇은 닿지 않는 조건 가격의 매수 스톱지정가도 함께 건다: 대기 중에 두
+주문의 금액이 예약되고, 정지가 둘을 취소하고, 예약이 0이 된다(#3867). 즉시 체결의
+계좌에서는 증권사 조회 넷이 그 체결을 반영하는지도 본다(#3800).
 
 알려진 한계: 시나리오가 KST 자정을 걸치면 주문 추적기가 열린 부분 체결 주문을
 만료로 처리할 수 있다. 재시작 뒤의 복구는 다루지 않는다(mock 장부는 메모리뿐이다).
@@ -17,23 +19,28 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
+from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
 from tests.e2e.harness import (
+    OPEN_ORDER_STATUSES,
     DaemonHarness,
     adopt_strategy,
     run_json_command,
     wait_until,
 )
+from tests.e2e.judges import judge_ledger
 
 SYMBOL = "000001"
 PRICE = 10000
-STRATEGY_TEMPLATE = '''"""e2e 실전 경로 전략: 지정가로 한 번만 산다."""
+STRATEGY_TEMPLATE = '''"""e2e 실전 경로 전략: 지정가(와 스톱지정가)로 한 번만 산다."""
 
 from __future__ import annotations
 
@@ -43,7 +50,7 @@ from ante.strategy.base import Signal, Strategy, StrategyMeta
 
 
 class LimitBuyOnce(Strategy):
-    """첫 스텝에 지정가 매수 신호를 한 번 낸다."""
+    """첫 스텝에 지정가 매수와, 수량이 있으면 매수 스톱지정가를 한 번 낸다."""
 
     meta = StrategyMeta(
         name="{name}",
@@ -57,11 +64,11 @@ class LimitBuyOnce(Strategy):
     )
 
     async def on_step(self, context: dict[str, Any]) -> list[Signal]:
-        """아직 신호를 낸 적이 없으면 지정가로 산다."""
+        """아직 신호를 낸 적이 없으면 산다."""
         if getattr(self, "_sent", False):
             return []
         self._sent = True
-        return [
+        signals = [
             Signal(
                 symbol="{symbol}",
                 side="buy",
@@ -70,8 +77,21 @@ class LimitBuyOnce(Strategy):
                 price={price},
             )
         ]
+        if {stop_quantity}:
+            signals.append(
+                Signal(
+                    symbol="{symbol}",
+                    side="buy",
+                    quantity={stop_quantity},
+                    order_type="stop_limit",
+                    price={stop_limit},
+                    stop_price={stop_price},
+                )
+            )
+        return signals
 '''
 BUDGET = 500_000
+STOP_PRICE, STOP_LIMIT = 12_000, 12_100
 SUBMIT_DEADLINE_SECONDS = 30.0
 POLL_MARGIN_SECONDS = 60.0
 MIN_FILL_WAIT_SECONDS = 10.0
@@ -88,6 +108,7 @@ class LiveCase:
     quantity: int
     initial_cash: int
     extra_config: tuple[str, ...] = ()
+    stop_quantity: int = 0
 
     @property
     def bot_id(self) -> str:
@@ -99,16 +120,48 @@ class LiveCase:
 
     @property
     def order_amount(self) -> float:
-        return float(PRICE * self.quantity)
+        """낸 주문의 금액. 스톱지정가는 조건 가격이 아니라 지정가로 센다."""
+        return float(PRICE * self.quantity + STOP_LIMIT * self.stop_quantity)
 
 
 IMMEDIATE = LiveCase("liveimm", "immediate", 2, 3_000_000)
 PARTIAL = LiveCase("livepart", "partial", 4, 3_100_000)
 REJECT = LiveCase("liverej", "reject", 3, 3_200_000)
 DELAYED = LiveCase("livedel", "delayed", 5, 3_300_000, (f"delay_polls={DELAY_POLLS}",))
-STOPPED = LiveCase("livestop", "delayed", 6, 3_400_000, (f"delay_polls={DELAY_POLLS}",))
+STOPPED = LiveCase(
+    "livestop",
+    "delayed",
+    6,
+    3_400_000,
+    (f"delay_polls={DELAY_POLLS}",),
+    stop_quantity=2,
+)
 CASES = (IMMEDIATE, PARTIAL, REJECT, DELAYED, STOPPED)
 OPEN_CASES = (IMMEDIATE, PARTIAL, DELAYED, STOPPED)
+
+
+def _strategy_source(case: LiveCase) -> str:
+    return STRATEGY_TEMPLATE.format(
+        name=case.strategy_name,
+        symbol=SYMBOL,
+        quantity=case.quantity,
+        price=PRICE,
+        stop_quantity=case.stop_quantity,
+        stop_limit=STOP_LIMIT,
+        stop_price=STOP_PRICE,
+    )
+
+
+def _open_orders(db_path: Path, bot_id: str) -> list[tuple[str, float | None]]:
+    """열린 주문의 유형과 조건 가격(데몬의 DB를 읽기 전용으로 연다)."""
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT order_type, stop_price FROM order_tracker"
+            " WHERE bot_id = ? AND status IN (?, ?) ORDER BY order_type",
+            (bot_id, *OPEN_ORDER_STATUSES),
+        ).fetchall()
+    return [(str(kind), stop) for kind, stop in rows]
 
 
 def _create_account_args(case: LiveCase, prices_file: str) -> list[str]:
@@ -222,12 +275,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
         assert created["status"] == "ok", created
         source = daemon.root / f"{case.strategy_name}.py"
         source.write_text(
-            STRATEGY_TEMPLATE.format(
-                name=case.strategy_name,
-                symbol=SYMBOL,
-                quantity=case.quantity,
-                price=PRICE,
-            ),
+            _strategy_source(case),
             encoding="utf-8",
         )
         submitted = daemon.cli("strategy", "submit", str(source))
@@ -291,15 +339,27 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
 
     tracked = wait_until(
         lambda: daemon.tracked_orders(STOPPED.bot_id),
-        lambda count: count == 1,
+        lambda count: count == 2,
         seconds=SUBMIT_DEADLINE_SECONDS,
     )
-    assert tracked == 1
+    assert tracked == 2
+    assert _open_orders(daemon.db_path, STOPPED.bot_id) == [
+        ("limit", None),
+        ("stop_limit", float(STOP_PRICE)),
+    ]
+    findings = wait_until(
+        lambda: judge_ledger(daemon.db_path),
+        lambda found: found == [],
+        seconds=SUBMIT_DEADLINE_SECONDS,
+    )
+    assert findings == []
     stopped = daemon.cli("bot", "stop", STOPPED.bot_id)
     assert stopped["data"]["bot"]["status"] == "stopped", stopped
+    cleanup = stopped["data"]["cleanup"]
+    assert (cleanup["cancelled"], cleanup["failed"]) == (2, 0), cleanup
     assert daemon.tracked_orders(STOPPED.bot_id) == 0
     stopped_trades = _trades(daemon, STOPPED)
-    assert [t["status"] for t in stopped_trades] == ["cancelled"], stopped_trades
+    assert [t["status"] for t in stopped_trades] == ["cancelled"] * 2, stopped_trades
     assert _budget(daemon, STOPPED)["reserved"] == 0
 
     rejected_trades = wait_until(

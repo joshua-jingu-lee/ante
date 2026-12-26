@@ -226,7 +226,7 @@ class FakeBroker:
         self.placed.append(f"BK{len(self.placed) + 1}-{clock.now(UTC).timestamp()}")
         return self.placed[-1]
 
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(self, order_id: str, **_: Any) -> bool:
         accepted = self.cancels.pop(0) if self.cancels else True
         if accepted:
             self.cancelled.append(order_id)
@@ -288,6 +288,7 @@ class Stack:
     def __init__(self, path: Path, mode: str) -> None:
         self.path = path
         self.mode = mode
+        self.kind = "limit"
         self.desk = Desk()
         self.broker = FakeBroker()
         self.manager: BotManager | None = None
@@ -395,7 +396,8 @@ class Stack:
             side=side,
             quantity=quantity,
             price=price,
-            order_type="limit",
+            order_type=self.kind,
+            stop_price=price if self.kind == "stop_limit" else None,
             exchange="KRX",
         )
 

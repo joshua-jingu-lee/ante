@@ -206,8 +206,6 @@ async def test_a_cancel_after_a_restart_carries_the_original_prices(
         ("limit", {}),
         ("limit", {"stop_price": 69_500.0}),
         ("market", {"price": None}),
-        ("stop_limit", {"stop_price": None}),
-        ("stop_limit", {"price": None}),
     ],
 )
 async def test_any_other_cancel_passes_the_order_number_alone(
@@ -225,6 +223,23 @@ async def test_any_other_cancel_passes_the_order_number_alone(
     made = gateway(broker, tracker, EventBus())
     assert await made.cancel_order(event.order_id, account_id=ACCT)
     assert calls == [((event.broker_order_id,), {})]
+
+
+@pytest.mark.parametrize("blank", [["stop_price"], ["price"], ["price", "stop_price"]])
+async def test_a_stop_limit_record_without_a_price_still_passes_the_breaker(
+    tracker: OrderTracker, blank: list[str]
+) -> None:
+    """값이 빈 추적 행의 취소도 차단기가 열린 채로 나간다. 바디는 옛 것 하나다."""
+    event = submitted(**dict.fromkeys(blank))
+    await tracker.open_submitted(event)
+    wire = Wire()
+    broker = adapter(wire)
+    for _ in range(broker.circuit_breaker._failure_threshold):
+        broker.circuit_breaker.record_failure()
+    made = gateway(broker, tracker, EventBus())
+    assert await made.cancel_order(event.order_id, account_id=ACCT)
+    ((_, body),) = wire.sent
+    assert (body["ORD_DVSN"], "CNDT_PRIC" in body) == ("01", False)
 
 
 # ── 열린 주문의 조회 ──

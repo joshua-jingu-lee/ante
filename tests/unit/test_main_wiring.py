@@ -64,7 +64,6 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
     OrderValidatedEvent,
     StopOrderExpiredEvent,
-    StopOrderRegisteredEvent,
     StopOrderTriggeredEvent,
     StreamConnectedEvent,
     StreamDisconnectedEvent,
@@ -524,15 +523,15 @@ async def test_live_order_passes_every_gate_main_marked_ready(
 async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
     assemble: AssembleFn,
 ) -> None:
-    """조립된 게이트웨이는 관리자의 목록에 없는 봇의 주문과 스탑을 내지 않고, 있는
-    봇의 것은 낸다(봇의 관문의 배선)."""
+    """조립된 게이트웨이는 관리자의 목록에 없는 봇의 주문과 스톱지정가를 내지 않고,
+    있는 봇의 것은 낸다(봇의 관문의 배선). 스탑 관리자에는 아무것도 가지 않는다."""
     asm = await assemble([_kis_account("live-a")])
     s = asm.s
     await _fund(s, "live-a", "bot-1")
     cap = _capture(s, OrderSubmittedEvent, OrderFailedEvent)
 
     await s.eventbus.publish(_request("live-a"))
-    await s.eventbus.publish(_approved_stop_sell("live-a"))
+    await s.eventbus.publish(_approved_stop_limit_sell("live-a"))
 
     assert [e.error_code for e in cap.of(OrderFailedEvent)] == ["bot_deleted"] * 2
     assert [b for b in asm.brokers["live-a"].built if b.placed] == []
@@ -542,11 +541,12 @@ async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
 
     await _own_bot(asm, "live-a")
     await s.eventbus.publish(_request("live-a"))
-    await s.eventbus.publish(_approved_stop_sell("live-a"))
+    await s.eventbus.publish(_approved_stop_limit_sell("live-a"))
 
     assert len(cap.of(OrderFailedEvent)) == 2
-    assert len(cap.of(OrderSubmittedEvent)) == 1
-    assert len(s.stop_order_manager.active_orders) == 1
+    kinds = [(e.order_type, e.stop_price) for e in cap.of(OrderSubmittedEvent)]
+    assert kinds == [("limit", None), ("stop_limit", 95.0)]
+    assert s.stop_order_manager.active_orders == []
 
 
 async def test_assembled_delete_stalls_while_an_order_is_being_submitted(
@@ -985,10 +985,10 @@ async def _signal_connect(asm: _Assembly, key: str = "signal-key") -> dict[str, 
     return response
 
 
-async def test_stop_order_held_by_gateway_expires_in_session_expiry_loop(
+async def test_registered_stop_expires_in_session_expiry_loop(
     assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """APIGateway 로 등록된 스탑 주문이 세션 만료 루프의 sweep 에서 만료된다."""
+    """관리자에 등록된 스탑 주문이 세션 만료 루프의 sweep 에서 만료된다."""
     from ante.gateway.stop_order import StopOrderManager
 
     session_open = {"value": True}
@@ -1010,19 +1010,7 @@ async def test_stop_order_held_by_gateway_expires_in_session_expiry_loop(
     await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderExpiredEvent)
 
-    await s.eventbus.publish(
-        OrderApprovedEvent(
-            account_id="live-a",
-            order_id="stop-1",
-            bot_id="bot-1",
-            strategy_id="strategy-1",
-            symbol="005930",
-            side="buy",
-            quantity=1.0,
-            order_type="stop",
-            stop_price=200.0,
-        )
-    )
+    await _register_stop(s, side="buy", stop_price=200.0)
     await s.stop_order_manager.on_price_update(
         "005930", 100.0, account_id="live-a", is_exchange_tick=True
     )
@@ -2232,7 +2220,7 @@ def _collect_notes(notes: list[NotificationEvent]) -> Callable[[_Assembly], None
     return _hook
 
 
-def _approved_stop_sell(account_id: str) -> OrderApprovedEvent:
+def _approved_stop_limit_sell(account_id: str) -> OrderApprovedEvent:
     return OrderApprovedEvent(
         account_id=account_id,
         order_id="stop-1",
@@ -2241,8 +2229,26 @@ def _approved_stop_sell(account_id: str) -> OrderApprovedEvent:
         symbol="005930",
         side="sell",
         quantity=1.0,
-        order_type="stop",
+        order_type="stop_limit",
+        price=94.0,
         stop_price=95.0,
+    )
+
+
+async def _register_stop(
+    s: main_module.Services, *, side: str = "sell", stop_price: float = 95.0
+) -> None:
+    """스탑 관리자에 직접 등록한다. 조립에는 등록하는 자리가 없다(#3867)."""
+    await s.stop_order_manager.register(
+        order_id="stop-1",
+        bot_id="bot-1",
+        strategy_id="strategy-1",
+        symbol="005930",
+        side=side,
+        quantity=1.0,
+        order_type="stop",
+        stop_price=stop_price,
+        account_id="live-a",
     )
 
 
@@ -2262,7 +2268,7 @@ async def test_stream_failed_at_startup_is_rebuilt_and_its_stop_triggers_on_tick
     client = integration._stream
     await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderTriggeredEvent)
-    await s.eventbus.publish(_approved_stop_sell("live-a"))
+    await _register_stop(s)
     order = next(iter(s.stop_order_manager._orders.values()))
     assert order.entered_session is False
 
@@ -2364,7 +2370,7 @@ async def test_live_account_stream_polls_while_disconnected_and_triggers_stop(
     assert integration._gateway is s.api_gateway
     await _own_bot(asm, "live-a")
     cap = _capture(s, StopOrderTriggeredEvent)
-    await s.eventbus.publish(_approved_stop_sell("live-a"))
+    await _register_stop(s)
     await integration._stream.tick("000660", 50.0)
     assert cap.of(StopOrderTriggeredEvent) == []
     monkeypatch.setattr(_FakeBroker, "quote", 90.0)
@@ -3190,14 +3196,21 @@ async def _reasons_of(s: main_module.Services, order_id: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("account_id", ["test", "live-a"], ids=["virtual", "live"])
+@pytest.mark.parametrize(
+    ("account_id", "order_type"),
+    [("test", "limit"), ("live-a", "limit"), ("live-a", "stop_limit")],
+    ids=["virtual", "live", "live-stop-limit"],
+)
 async def test_reason_of_a_filled_order_is_readable_after_retention(
-    assemble: AssembleFn, manual_clock: ManualClock, account_id: str
+    assemble: AssembleFn,
+    manual_clock: ManualClock,
+    account_id: str,
+    order_type: str,
 ) -> None:
     """보존 기간이 지나 정리된 뒤에도 체결의 거래 행의 ``order_id``로 사유의 원문을
     읽는다. 체결의 이벤트는 지워진다. 실전은 증권사 접수, 추적, 체결의 반영을 지난다."""
     live = account_id == "live-a"
-    asm = await assemble([_kis_account("live-a")] if live else [])
+    asm = await assemble([_kis_account("live-a", is_paper=False)] if live else [])
     s = asm.s
     if live:
         await _own_bot(asm, account_id)
@@ -3205,7 +3218,11 @@ async def test_reason_of_a_filled_order_is_readable_after_retention(
         s.virtual_executor.register_bot("bot-1")
     await _fund(s, account_id, "bot-1")
     cap = _capture(s, OrderSubmittedEvent, OrderFilledEvent)
-    request = replace(_request(account_id), reason=_REASON)
+    request = replace(
+        _request(account_id, order_type=order_type),
+        reason=_REASON,
+        stop_price=95.0 if order_type == "stop_limit" else None,
+    )
 
     await s.eventbus.publish(request)
     if live:
@@ -3280,10 +3297,10 @@ _REFUSALS = {
     ),
     "live-treasury": _Refusal("live-a", "rejected", "insufficient_budget", False),
     "live-submit": _Refusal("live-a", "failed", "broker down"),
-    "live-stop-register": _Refusal(
+    "live-stop-limit": _Refusal(
         "live-a",
         "failed",
-        "StopOrderManager stopped",
+        "broker down",
         order={"order_type": "stop_limit", "price": 205.0, "stop_price": 200.0},
     ),
     "virtual-type": _Refusal(
@@ -3332,8 +3349,6 @@ async def test_refused_order_leads_to_the_request_after_retention(
         await _fund(s, case.account_id, "bot-1")
     monkeypatch.setattr(_FakeBroker, "place_order", _down)
     monkeypatch.setattr(s.api_gateway, "get_current_price", _down)
-    if name == "live-stop-register":
-        await s.stop_order_manager.stop()
     request = replace(_request(case.account_id), reason=_REASON, **case.order)
 
     await s.eventbus.publish(request)
@@ -3348,96 +3363,6 @@ async def test_refused_order_leads_to_the_request_after_retention(
 
     assert await _logged(s, _REFUSED_EVENT[case.status]) == []
     assert await _reasons_of(s, trade["order_id"]) == [_REASON]
-
-
-async def test_refused_triggered_stop_leads_to_its_own_request(
-    assemble: AssembleFn,
-    manual_clock: ManualClock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#3837: 발동된 스탑의 주문이 실패하면 거래 행의 ``order_id``는 발동이 낸 새
-    요청이고, 그 요청의 사유는 스탑 ID다."""
-    from ante.gateway.stop_order import StopOrderManager
-
-    monkeypatch.setattr(
-        StopOrderManager,
-        "_is_session_type_active_now",
-        lambda self, session_type, now: True,
-    )
-    monkeypatch.setattr(_FakeBroker, "place_order", _down)
-    asm = await assemble([_kis_account("live-a", is_paper=False)])
-    s = asm.s
-    await _own_bot(asm, "live-a")
-    await _fund(s, "live-a", "bot-1")
-    cap = _capture(s, StopOrderRegisteredEvent)
-    request = replace(
-        _request("live-a", order_type="stop_limit", price=205.0),
-        stop_price=200.0,
-        reason=_REASON,
-    )
-    await s.eventbus.publish(request)
-    (registered,) = cap.of(StopOrderRegisteredEvent)
-
-    await s.stop_order_manager.on_price_update("005930", 201.0, account_id="live-a")
-
-    (trade,) = await _trade_rows(s, "failed")
-    assert trade["reason"].startswith("broker down")
-    await _clean_after_retention(s, manual_clock)
-
-    assert trade["order_id"] != str(request.event_id)
-    assert await _reasons_of(s, trade["order_id"]) == [
-        f"stop_triggered: {registered.stop_order_id}"
-    ]
-
-
-async def test_triggered_stop_keeps_both_requests_after_retention(
-    assemble: AssembleFn,
-    manual_clock: ManualClock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """발동된 스탑 주문의 요청의 사유는 스탑 ID이고, 전략의 원문은 등록 때의 요청에
-    있다. 둘은 남고 스탑 ID와 등록의 짝을 적은 이벤트는 지워진다."""
-    from ante.gateway.stop_order import StopOrderManager
-
-    monkeypatch.setattr(
-        StopOrderManager,
-        "_is_session_type_active_now",
-        lambda self, session_type, now: True,
-    )
-    asm = await assemble([_kis_account("live-a", is_paper=False)])
-    s = asm.s
-    await _own_bot(asm, "live-a")
-    await _fund(s, "live-a", "bot-1")
-    cap = _capture(s, StopOrderRegisteredEvent, OrderSubmittedEvent)
-    request = replace(
-        _request("live-a", order_type="stop_limit", price=205.0),
-        stop_price=200.0,
-        reason=_REASON,
-    )
-    await s.eventbus.publish(request)
-    (registered,) = cap.of(StopOrderRegisteredEvent)
-
-    await s.stop_order_manager.on_price_update("005930", 201.0, account_id="live-a")
-
-    (submitted,) = cap.of(OrderSubmittedEvent)
-    both = [
-        (str(request.event_id), _REASON),
-        (submitted.order_id, f"stop_triggered: {registered.stop_order_id}"),
-    ]
-
-    async def requests() -> list[tuple[str, str]]:
-        return [
-            (row["event_id"], row["payload"]["reason"])
-            for row in await _logged(s, "OrderRequestEvent")
-        ]
-
-    assert await requests() == both
-    assert len(await _logged(s, "StopOrderRegisteredEvent")) == 1
-
-    await _clean_after_retention(s, manual_clock)
-
-    assert await requests() == both
-    assert await _logged(s, "StopOrderRegisteredEvent") == []
 
 
 async def test_external_signal_text_is_kept_after_retention(

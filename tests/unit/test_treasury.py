@@ -1482,8 +1482,8 @@ class TestMarketBuyQuoteResolver:
         assert resolver_calls == []
 
     async def test_buy_stop_does_not_reach_market_resolver(self, db, eventbus):
-        """buy stop 분기 (#1337) 가 진입 우선순위 1로 유지되어 #1333 resolver
-        분기에 도달하지 않는다 — Stop Condition 반영.
+        """규칙 엔진을 거치지 않고 온 buy stop 은 #1333 resolver 분기에 도달하지
+        않고, 예약할 가격이 없어 거부된다(#3867).
         """
         resolver_calls: list = []
 
@@ -1516,15 +1516,13 @@ class TestMarketBuyQuoteResolver:
             )
         )
 
-        # #1337: stop 은 트리거 전이라 reserve 0 으로 즉시 OrderApproved.
-        assert len(rejected) == 0
-        assert len(approved) == 1
-        assert approved[0].reserved_amount == 0.0
+        assert approved == []
+        assert [e.reason.split(":")[0] for e in rejected] == ["reserve_amount_invalid"]
         # resolver 는 호출되지 않는다.
         assert resolver_calls == []
 
     async def test_buy_stop_limit_does_not_reach_market_resolver(self, db, eventbus):
-        """buy stop_limit 도 #1337 분기 우선순위 1 유지 — resolver 미호출."""
+        """buy stop_limit 은 시세가 아니라 지정가로 예약한다 — resolver 미호출."""
         resolver_calls: list = []
 
         async def resolver(symbol: str) -> float:
@@ -1555,7 +1553,9 @@ class TestMarketBuyQuoteResolver:
         )
 
         assert len(approved) == 1
-        assert approved[0].reserved_amount == 0.0
+        assert approved[0].reserved_amount == pytest.approx(
+            910.0 * (1 + t.buy_commission_rate)
+        )
         assert resolver_calls == []
 
     @pytest.mark.parametrize(
