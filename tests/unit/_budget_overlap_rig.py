@@ -212,18 +212,25 @@ class Probe:
 
 
 class FakeBroker:
-    """주문을 받아 번호를 주는 증권사. ``cancels`` 의 답을 차례로 준다(없으면 참)."""
+    """주문을 받아 번호를 주는 증권사. ``cancels`` 의 답을 차례로 준다(없으면 참).
+
+    ``cancelled`` 는 취소를 받아들인 주문의 번호다.
+    """
 
     def __init__(self) -> None:
         self.placed: list[str] = []
         self.cancels: list[bool] = []
+        self.cancelled: list[str] = []
 
     async def place_order(self, **_: Any) -> str:
         self.placed.append(f"BK{len(self.placed) + 1}-{clock.now(UTC).timestamp()}")
         return self.placed[-1]
 
-    async def cancel_order(self, _: str) -> bool:
-        return self.cancels.pop(0) if self.cancels else True
+    async def cancel_order(self, order_id: str) -> bool:
+        accepted = self.cancels.pop(0) if self.cancels else True
+        if accepted:
+            self.cancelled.append(order_id)
+        return accepted
 
     async def disconnect(self) -> None:
         return None
