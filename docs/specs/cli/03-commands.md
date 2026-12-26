@@ -705,11 +705,11 @@ ante init [--member-id owner] [--name Owner] [--dir <경로>]
   - master row 없음 → master bootstrap 실행 (비밀값 즉시 출력하여 후속 단계 실패 시에도 복구 가능)
   - test account row 없음 → test account 생성
 
-**옵셔널 도메인 입력 (Telegram / KIS 실계좌 / DataFeed):**
+**옵셔널 도메인 입력 (Telegram / 실거래 계좌 / DataFeed):**
 
 `ante init`은 이들을 다루지 않는다. 필요 시 다음 명령을 사용한다:
 
-- KIS 실계좌: 서버 정지 상태에서 `ante account create --broker-type kis-domestic --account-id <id> --name <name> --trading-mode live` 등 [비대화형 시그니처](#ante-account--계좌-관리)로 실행
+- 실거래 계좌: 서버 정지 상태에서 [비대화형 시그니처](#ante-account--계좌-관리)로 실행(예: `ante account create --broker-type kis-domestic --account-id <id> --name <name> --trading-mode live` 등)
 - Telegram: `<dir>/secrets.env` 직접 편집 (`TELEGRAM_BOT_TOKEN=`, `TELEGRAM_CHAT_ID=`)
 - DataFeed API 키: `ante feed config set ANTE_DATAGOKR_API_KEY <key>` / `ANTE_DART_API_KEY`
   ([비대화형 입력 계약의 명시적 예외](02-design-decisions.md#비대화형-입력-계약-cli-non-interactive-input-contract))
