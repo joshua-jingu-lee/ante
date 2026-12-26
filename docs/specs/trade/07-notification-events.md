@@ -77,7 +77,7 @@ Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한�
 | kis-domestic | 15:30 | Asia/Seoul | 16:00 KST |
 | test·mock | 23:59 | Asia/Seoul | 다음 날 00:29 KST |
 
-> 알려진 한계: 지금 일일 보고는 계좌의 `timezone`을 읽지 않는다 — `trading_hours_end`를 계좌의 시간대가 아니라 KST로 읽는다. 다른 시간대의 계좌는 그 계좌가 생길 때 다룬다([03-04 「날짜의 시간대」](03-04-performance-tracker.md#날짜의-시간대)).
+> 알려진 한계: 지금 일일 보고는 계좌의 `timezone`을 읽지 않는다 — `trading_hours_end`를 계좌의 시간대가 아니라 KST로 읽는다. 하루의 기준은 계좌의 시간대로 정했으나 아직 구현하지 않았다([03-04 「날짜의 시간대」](03-04-performance-tracker.md#날짜의-시간대)).
 
 보고 날짜(`report_date`, 조회하는 하루, 알림 제목의 날짜)는 마감 시각(`trading_hours_end`)의 날짜다. 실행 시각이 자정을 넘으면(예: 23:59 마감 → 다음 날 00:29) 전날을 보고한다.
 

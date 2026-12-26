@@ -3,7 +3,7 @@
 > Ante 설계 결정 기록.
 > 인덱스: [README.md](README.md)
 > 상태: **확정** (유지관리자의 결정)
-> 관계: [D-ACC-01과 D-ACC-02](../specs/account/02-design-decisions.md)가 기대는 Account의 정의를 정한다. [D-016](D-016-canonical-exchange-vocabulary.md)의 거래소의 어휘와 계약은 바꾸지 않는다. 해외 거래의 설계 논의 [Discussion #3803](https://github.com/joshua-jingu-lee/ante/discussions/3803)에서 나왔다.
+> 관계: [D-ACC-01과 D-ACC-02](../specs/account/02-design-decisions.md)가 기대는 Account의 정의를 정한다. [D-016](D-016-canonical-exchange-vocabulary.md)의 거래소의 어휘와 계약은 바꾸지 않는다. 해외 거래의 설계 논의 [Discussion #3803](https://github.com/joshua-jingu-lee/ante/discussions/3803)에서 나왔다. 한국투자증권의 미국 통장의 결정은 [D-024](D-024-kis-overseas-account.md)에 있다.
 
 **결정**: Account라는 엔티티는 기술이나 API의 단위가 아니라 실제 통장의 개념으로 본다. 같은 증권사를 쓰더라도 원화로 한국 거래소를 거래하는 통장과 해외 거래소를 거래하는 통장은 서로 다른 Account다. 은행의 원화 통장과 외화 통장이 다른 것과 같다.
 
@@ -32,11 +32,11 @@
 
 | 물음 | 정하는 곳 |
 |---|---|
-| 계좌의 `exchange` 한 값의 계약을 그대로 둘지, 고친다면 어떤 꼴로 할지(D-ACC-01, D-016) | Discussion #3803의 「계좌와 거래소의 대응」(2번) |
-| 전략의 거래소와 계좌의 거래소의 호환 검사(D-ACC-03) | 같은 항목 |
-| 데이터를 읽는 거래소의 키(D-ACC-04) | 같은 항목 |
-| 종목이 어느 거래소인지 찾는 자리 | 같은 항목 |
-| `exchange`와 `currency`를 계좌의 정체성으로 보고 생성 뒤 바꾸지 못하게 한 정책(D-ACC-06) | `exchange`는 같은 항목에서, `currency`는 다음 행의 통화의 물음과 함께 정한다 |
+| 계좌의 `exchange` 한 값의 계약을 그대로 둘지, 고친다면 어떤 꼴로 할지(D-ACC-01, D-016) | 한국투자증권의 미국 통장은 정했다: [D-024](D-024-kis-overseas-account.md)의 2(미국 시장 전체를 이르는 값 하나). 국내 통장에 거래소가 둘 이상 열리는 경우와 다른 증권사의 통장은 정하지 않았다(아래 넥스트레이드의 행, Discussion #3804) |
+| 전략의 거래소와 계좌의 거래소의 호환 검사(D-ACC-03) | 한국투자증권의 미국 통장은 정했다: D-024의 2(전략도 그 한 값을 쓴다). 그 밖의 통장은 첫 행과 같다 |
+| 데이터를 읽는 거래소의 키(D-ACC-04) | 한국투자증권의 미국 통장은 정했다: D-024의 2와 5(시세의 경로도 그 한 값을 쓴다). 그 밖의 통장은 첫 행과 같다 |
+| 종목이 어느 거래소인지 찾는 자리 | 한국투자증권의 미국 통장은 정했다: D-024의 2(어댑터가 증권사의 종목 마스터에서 찾는다). 그 밖의 통장은 첫 행과 같다 |
+| `exchange`와 `currency`를 계좌의 정체성으로 보고 생성 뒤 바꾸지 못하게 한 정책(D-ACC-06) | D-024는 이 정책을 다루지 않으며 정책은 지금 그대로다. `exchange`의 몫은 열린 논의가 없고, `currency`는 다음 행의 통화의 물음과 함께 정한다 |
 | 해외 통장이 통화를 여럿 가질 수 있는지 | Discussion #3803의 「정할 것」 절의 끝. 지금의 Account는 통화가 하나다 |
 | 넥스트레이드의 지원 | Discussion #3803의 「계좌와 거래소의 대응」(2번), [Discussion #3804](https://github.com/joshua-jingu-lee/ante/discussions/3804)의 「국내와 미국의 차례」(4번)와 「통합 거래소의 표현」(5번). 지원 여부는 미정이다 |
 | 실제 통장 하나를 여러 Account로 등록할 수 있는지(예: 가상과 실전) | 열린 논의가 없다 |

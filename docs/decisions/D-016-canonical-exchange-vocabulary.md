@@ -2,7 +2,7 @@
 
 > Ante 설계 결정 기록.
 > 인덱스: [README.md](README.md)
-> 관계: Account의 정의는 [D-023](D-023-account-is-a-bankbook.md)이 정한다. 이 기록의 어휘와 계약은 그대로이고, 계좌의 `exchange`를 한 값으로 두는 모델을 그대로 둘지, 고친다면 어떤 꼴로 할지는 D-023의 「아직 정하지 않은 것」에 있다.
+> 관계: Account의 정의는 [D-023](D-023-account-is-a-bankbook.md)이 정한다. [D-024](D-024-kis-overseas-account.md)가 한국투자증권의 미국 통장에 쓸, 미국 시장 전체를 이르는 값 하나를 이 어휘에 더하기로 했다. 그 값의 이름과 기존의 `NYSE`, `NASDAQ`, `AMEX`를 어떻게 둘지는 아직 정하지 않았고, 계약 본문(core.md)과 코드의 어휘는 지금 다섯 그대로다.
 
 **결정**: Ante 전역에서 `exchange`가 의미하는 canonical vocabulary와 적용 범위를
 **단일 계약(SSOT)으로 확정**한다. 계약 본문(canonical set, wildcard 정책,
