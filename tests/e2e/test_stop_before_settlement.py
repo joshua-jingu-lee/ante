@@ -292,7 +292,9 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_before_its_settlement(
     before, after = cell.entries
     since = _held_since(daemon, before, cell.seconds)
     seen: dict[str, Any] = {
-        "held: trades": _trades(daemon),
+        "held: trades": wait_until(
+            lambda: _trades(daemon), bool, seconds=SETTLE_SECONDS
+        ),
         "held: funds": _funds(daemon, cell),
     }
 
