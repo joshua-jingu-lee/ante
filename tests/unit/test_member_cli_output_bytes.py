@@ -23,6 +23,7 @@ _TOKEN_ROTATE = "new-token-abc"
 _TOKEN_RECOVER = "recovered-token-abc"
 _RECOVERY_KEY = "fresh-recovery-key-xyz"
 _PASSWORD_ENV = "ANTE_TEST_MEMBER_BYTES_PASSWORD"
+_SHORT_PASSWORD_ENV = "ANTE_TEST_MEMBER_BYTES_SHORT_PASSWORD"
 _CONFIG_DIR = "/nonexistent/ante-fixture"
 
 _MASTER = Member(
@@ -95,6 +96,17 @@ _CASES: dict[str, tuple[list[str], bool]] = {
         ],
     ),
     **_runtime_cases(
+        "reset_password_short",
+        [
+            "member",
+            "reset-password",
+            "--recovery-key",
+            "test-recovery-key",
+            "--new-password-env",
+            _SHORT_PASSWORD_ENV,
+        ],
+    ),
+    **_runtime_cases(
         "regenerate_recovery_key",
         ["member", "regenerate-recovery-key", "--password-env", _PASSWORD_ENV],
     ),
@@ -134,6 +146,7 @@ _IPC_RESULTS: dict[str, dict[str, Any]] = {
     "revoke": {"member_id": "agent-1", "status": "revoked"},
     "rotate_token": {"member_id": "agent-1", "token": _TOKEN_ROTATE},
     "reset_password": {},
+    "reset_password_short": {},
     "regenerate_recovery_key": {"recovery_key": _RECOVERY_KEY},
     "recover_token": {"member_id": "test-master", "token": _TOKEN_RECOVER},
 }
@@ -237,7 +250,11 @@ def _invoke_case(
         result = CliRunner(mix_stderr=mix_stderr).invoke(
             cli,
             full_args,
-            env={"ANTE_MEMBER_TOKEN": "", _PASSWORD_ENV: "current-password-456"},
+            env={
+                "ANTE_MEMBER_TOKEN": "",
+                _PASSWORD_ENV: "current-password-456",
+                _SHORT_PASSWORD_ENV: "short-7",
+            },
             catch_exceptions=False,
         )
     return result, ipc_send
@@ -606,7 +623,9 @@ _MEMBER_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "status": "ok",\n'
         '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
         "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
-        '  "data": {}\n'
+        '  "data": {\n'
+        '    "warnings": []\n'
+        "  }\n"
         "}\n"
     ),
     ("reset_password_direct", "text"): (
@@ -618,7 +637,43 @@ _MEMBER_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "status": "ok",\n'
         '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
         "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
-        '  "data": {}\n'
+        '  "data": {\n'
+        '    "warnings": []\n'
+        "  }\n"
+        "}\n"
+    ),
+    ("reset_password_short_ipc", "text"): (
+        "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+        "'ante member recover-token'으로 새 토큰을 받으세요.\n"
+        "경고: 새 패스워드가 8자 미만입니다. 8자 이상으로 다시 바꾸기를 권합니다.\n"
+    ),
+    ("reset_password_short_ipc", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
+        "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
+        '  "data": {\n'
+        '    "warnings": [\n'
+        '      "새 패스워드가 8자 미만입니다. 8자 이상으로 다시 바꾸기를 권합니다."\n'
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    ),
+    ("reset_password_short_direct", "text"): (
+        "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+        "'ante member recover-token'으로 새 토큰을 받으세요.\n"
+        "경고: 새 패스워드가 8자 미만입니다. 8자 이상으로 다시 바꾸기를 권합니다.\n"
+    ),
+    ("reset_password_short_direct", "json"): (
+        "{\n"
+        '  "status": "ok",\n'
+        '  "message": "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. '
+        "'ante member recover-token'으로 새 토큰을 받으세요.\",\n"
+        '  "data": {\n'
+        '    "warnings": [\n'
+        '      "새 패스워드가 8자 미만입니다. 8자 이상으로 다시 바꾸기를 권합니다."\n'
+        "    ]\n"
+        "  }\n"
         "}\n"
     ),
     ("regenerate_recovery_key_ipc", "text"): (
@@ -691,7 +746,7 @@ class TestMemberOutputBytes:
         assert set(_MEMBER_OUTPUT_BYTES) == {
             (branch, mode) for branch in _CASES for mode in ("text", "json")
         }
-        assert len(_MEMBER_OUTPUT_BYTES) == 50
+        assert len(_MEMBER_OUTPUT_BYTES) == 54
 
     @pytest.mark.parametrize(
         ("branch", "mode"), [(b, m) for b in _CASES for m in ("text", "json")]

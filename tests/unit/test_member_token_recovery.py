@@ -555,3 +555,103 @@ def test_get_master_returns_the_latest_row_the_siblings_use(world: World) -> Non
         assert siblings[0].member_id == "new"
 
     world.run(body)
+
+
+RESET_MESSAGE = (
+    "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+    "'ante member recover-token'으로 새 토큰을 받으세요."
+)
+SHORT_WARNING = "새 패스워드가 8자 미만입니다. 8자 이상으로 다시 바꾸기를 권합니다."
+
+
+def _reset(world: World, password: str, recovery_key: str | None = None) -> Result:
+    return world.cli(
+        "member",
+        "reset-password",
+        "--recovery-key",
+        world.recovery_key if recovery_key is None else recovery_key,
+        "--new-password-env",
+        PASSWORD_ENV,
+        password=password,
+    )
+
+
+def _assert_reset(result: Result, warnings: list[str]) -> None:
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "status": "ok",
+        "message": RESET_MESSAGE,
+        "data": {"warnings": warnings},
+    }
+
+
+@PATHS
+@pytest.mark.parametrize(
+    ("password", "warnings"),
+    [
+        ("abcdefg", [SHORT_WARNING]),
+        ("abcdefgh", []),
+        ("  abcdefg  ", [SHORT_WARNING]),
+        ("가나다라마바사", [SHORT_WARNING]),
+    ],
+    ids=["seven", "eight", "seven_padded", "seven_hangul"],
+)
+def test_reset_warns_below_eight_characters(
+    world: World, live: bool, password: str, warnings: list[str]
+) -> None:
+    """공백을 뗀 글자 수가 8 미만일 때만 경고한다. 두 길이 같다."""
+    world.live = live
+    _assert_reset(_reset(world, password), warnings)
+
+
+@PATHS
+def test_reset_warns_for_a_short_password_from_a_file(
+    world: World, tmp_path: Path, live: bool
+) -> None:
+    world.live = live
+    source = tmp_path / "new-password"
+    source.write_text("abcdefg\n", encoding="utf-8")
+    result = world.cli(
+        "member",
+        "reset-password",
+        "--recovery-key",
+        world.recovery_key,
+        "--new-password-file",
+        str(source),
+    )
+    _assert_reset(result, [SHORT_WARNING])
+
+
+@PATHS
+def test_a_short_password_is_accepted_and_never_shown(
+    world: World, caplog: pytest.LogCaptureFixture, live: bool
+) -> None:
+    """막지 않는다 — 그 패스워드로 토큰을 받는다. 값은 어디에도 나오지 않는다."""
+    world.live = live
+    password = f"~{secrets.token_hex(3)}"
+    assert len(password) == 7
+
+    with caplog.at_level("DEBUG"):
+        reset = _reset(world, password)
+
+    assert reset.exit_code == 0, reset.output
+    _assert_secret_free(
+        [password],
+        reset.stdout,
+        reset.stderr,
+        caplog.text,
+        repr(world.events),
+        repr(_audit(world)),
+    )
+    recovered = world.recover(password)
+    assert recovered.exit_code == 0, recovered.output
+    token = json.loads(recovered.stdout)["data"]["token"]
+    assert world.register("after", token).exit_code == 0
+
+
+@PATHS
+def test_a_refused_reset_does_not_warn(world: World, live: bool) -> None:
+    world.live = live
+    result = _reset(world, "abcdefg", recovery_key="ANTE-RK-WRONG")
+    assert _code(result) == "MEMBER_INVALID_RECOVERY_CREDENTIAL"
+    assert SHORT_WARNING not in result.stdout + result.stderr
