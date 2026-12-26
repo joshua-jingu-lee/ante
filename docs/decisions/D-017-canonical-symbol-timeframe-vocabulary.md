@@ -2,6 +2,7 @@
 
 > Ante 설계 결정 기록.
 > 인덱스: [README.md](README.md)
+> 관계: 이 기록의 종목 형식은 `KRX`에 한하고 미국 종목의 형식은 정하지 않았다. 한국투자증권의 미국 통장([D-024](D-024-kis-overseas-account.md))의 종목 형식은 에픽 [#3848](https://github.com/joshua-jingu-lee/ante/issues/3848)의 4단계에서 정한다.
 
 **결정**: Ante 전역에서 OHLCV bar `timeframe`과 신규 입력 `symbol`이 의미하는
 canonical vocabulary와 적용 범위를 **단일 계약(SSOT)으로 확정**한다. 계약 본문
