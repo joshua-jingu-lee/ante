@@ -14,8 +14,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 
-from ante.account.scoping import require_account_id
+from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.core import clock
+from ante.core.database import DatabaseError
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import OrderValidatedEvent
@@ -185,6 +186,7 @@ _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 _EXPIRED_ORDER_STATUS = "expired"
 BOT_DELETING_STATUS: Final = "deleting"
 _ROUNDING = 1e-6
+_UNREADABLE = (DatabaseError, InvalidAccountIdError, TypeError, ValueError)
 
 
 class Treasury:
@@ -1365,7 +1367,7 @@ class Treasury:
                 if event.side == "buy" and self._order_tracker is not None:
                     record = await self._order_tracker.get(order_id)
                     if record is not None and self._order_closed(record):
-                        others = await self._awaiting_cost(order_id)
+                        others = await self._others_cost(order_id)
                 before = replace(budget)
                 reservation_snapshot = self._reservations.get(order_id)
                 marked = order_id in self._released
@@ -1385,6 +1387,19 @@ class Treasury:
                 self._revert_budget(budget, before, after)
                 self._restore_reservation(order_id, reservation_snapshot, marked)
             raise
+
+    async def _others_cost(self, order_id: str) -> float:
+        """같은 주문의 다른 체결의 몫. 읽지 못하면 경고하고 남은 예약 전부로 본다."""
+        try:
+            return await self._awaiting_cost(order_id)
+        except _UNREADABLE:
+            logger.warning(
+                "정산을 기다리는 다른 체결을 읽지 못했다 -- 남은 예약을 모두 둔다: "
+                "order_id=%s",
+                order_id,
+                exc_info=True,
+            )
+            return math.inf
 
     def _order_closed(self, record: OrderTrackerRecord) -> bool:
         """전량 체결됐거나 종결됐거나 해제가 정산을 기다리는 몫만 남긴 주문인가."""

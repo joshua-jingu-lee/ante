@@ -51,7 +51,7 @@ RELEASES = {
 ASKS = {
     "Treasury._release": "_awaiting_cost",
     "Treasury._release_bot_reservations": "_order_still_open",
-    "Treasury._settle_fill": "_awaiting_cost",
+    "Treasury._settle_fill": "_others_cost",
 }
 "트랜잭션 안에서 다시 묻는 함수와 그 물음."
 SETTLES = ("_apply_fill_settlement", "_settle_buy_fill", "_settle_buy_full_fill")
@@ -73,7 +73,7 @@ SHARED_DB = {"FillApplier", "FillOutbox", "OrderTracker", "TreasuryManager"}
 
 def asks(sources: dict[str, str]) -> set[tuple[str, str, str]]:
     """몫이나 발행 대기의 행을 묻는 (파일, 함수, 물음)."""
-    names = ("_awaiting_cost", "awaiting_fills", "unpublished_fills")
+    names = ("_awaiting_cost", "_others_cost", "awaiting_fills", "unpublished_fills")
     return {
         (path, owner, node.attr)
         for path, source in sources.items()
@@ -197,7 +197,8 @@ def databases(sources: dict[str, str]) -> dict[str, set[str]]:
 
 EXPECTED_ASKS = {
     (_TREASURY, "Treasury._release", "_awaiting_cost"),
-    (_TREASURY, "Treasury._settle_fill", "_awaiting_cost"),
+    (_TREASURY, "Treasury._others_cost", "_awaiting_cost"),
+    (_TREASURY, "Treasury._settle_fill", "_others_cost"),
     (_TREASURY, "Treasury._awaiting_cost", "awaiting_fills"),
     (
         "src/ante/trade/order_tracker.py",

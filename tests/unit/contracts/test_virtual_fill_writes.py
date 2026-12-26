@@ -48,6 +48,7 @@ AWAITED = frozenset(
         "self._db.execute_fetch_one",
         "self._save_budget",
         "self._awaiting_cost",
+        "self._others_cost",
         "self._persist_reservation",
         "self._persist_fill_settlement",
         "self._order_tracker.get",

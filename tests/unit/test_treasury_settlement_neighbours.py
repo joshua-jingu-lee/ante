@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from ante.core.account_id import InvalidAccountIdError
+from ante.core.database import DatabaseError
 from ante.eventbus.events import (
     OrderCancelledEvent,
     OrderFailedEvent,
@@ -441,6 +442,42 @@ async def test_a_cancelled_fill_that_never_publishes_stays_held(boot: Boot) -> N
     await within(manager.stop_bot(BOT))
     assert_only_the_fills_are_held(stack, order_id, cost)
     assert released(stack) == []
+
+
+@pytest.mark.parametrize("broken", ["{", "{}", "[]", "lookup"])
+async def test_a_settlement_that_cannot_read_the_other_fill_keeps_the_rest(
+    boot: Boot, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    """자기 정산은 끝나 지출에 들고, 다른 몫은 알 수 없으므로 남은 예약을 모두 둔다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    order_id, placed = await buy(stack)
+    await stack.fill(placed, FIRST, PRICE)
+    await stack.fill(placed, LOT, PRICE)
+    rows = await stack.outbox.fetch_unpublished()
+    if broken == "lookup":
+
+        async def down(_: str) -> Any:
+            raise DatabaseError("읽기 실패")
+
+        stack.outbox.unpublished_fills = down  # type: ignore[method-assign]
+        await settle_one(stack)
+    else:
+        await stack.db.execute(
+            "UPDATE fill_outbox SET payload = ? WHERE id = ?", (broken, rows[1]["id"])
+        )
+        assert await stack.publisher.catch_up_once() == 1
+    kept = (ALLOCATED - RESERVED, RESERVED - A_COST, A_COST)
+    assert funds(stack) == kept
+    assert stack.treasury.get_reservations(BOT) == {
+        order_id: pytest.approx(RESERVED - A_COST)
+    }
+    [warned] = [
+        r for r in caplog.records if "다른 체결을 읽지 못했다" in r.getMessage()
+    ]
+    assert (warned.levelname, order_id in warned.getMessage()) == ("WARNING", True)
+    await within(manager.stop_bot(BOT))
+    assert funds(stack) == kept
 
 
 async def _broken(*_: Any) -> None:
