@@ -378,6 +378,29 @@ async def test_the_share_counts_only_the_unsettled_buys_of_the_order(
         assert await stack.treasury._awaiting_cost(order_id) == cost + 8.0
 
 
+async def test_a_row_that_waited_for_days_still_holds_its_share(boot: Boot) -> None:
+    """발행이 오래 막힌 뒤에 취소돼도 체결분은 풀리지 않는다."""
+    stack = await boot(fund=True)
+    order_id, _, cost = await partly_filled(stack)
+    await stack.db.execute(
+        "UPDATE fill_outbox SET created_at = datetime('now', '-400 days')"
+    )
+    await cancelled(stack, order_id)
+    assert_only_the_fills_are_held(stack, order_id, cost)
+
+
+async def test_a_virtual_row_in_its_first_delivery_holds_its_share(boot: Boot) -> None:
+    """첫 발행이 붙든 가상의 행도 정산되기 전에는 몫에 든다."""
+    stack = await boot(VIRTUAL, fund=True)
+    order_id = await unsettled(stack)
+    before = funds(stack)
+    [row] = await stack.outbox.fetch_unpublished()
+    with stack.outbox.held(row["fill_dedup_key"]):
+        await stack.treasury.release_reservation(BOT, order_id)
+    assert funds(stack) == before
+    assert set(stack.treasury.get_reservations(BOT)) == {order_id}
+
+
 async def test_a_settled_row_waiting_for_its_mark_holds_nothing(boot: Boot) -> None:
     """정산은 끝났고 발행됨의 표시만 남은 체결의 몫은 취소가 붙들지 않는다."""
     stack = await boot(fund=True)
@@ -456,11 +479,7 @@ async def test_a_settlement_that_cannot_read_the_other_fill_keeps_the_rest(
     await stack.fill(placed, LOT, PRICE)
     rows = await stack.outbox.fetch_unpublished()
     if broken == "lookup":
-
-        async def down(_: str) -> Any:
-            raise DatabaseError("읽기 실패")
-
-        stack.outbox.unpublished_fills = down  # type: ignore[method-assign]
+        stack.outbox.unpublished_fills = _lookup_down  # type: ignore[method-assign]
         await settle_one(stack)
     else:
         await stack.db.execute(
@@ -478,6 +497,61 @@ async def test_a_settlement_that_cannot_read_the_other_fill_keeps_the_rest(
     assert (warned.levelname, order_id in warned.getMessage()) == ("WARNING", True)
     await within(manager.stop_bot(BOT))
     assert funds(stack) == kept
+
+
+async def _lookup_down(_: str) -> Any:
+    raise DatabaseError("읽기 실패")
+
+
+@pytest.mark.parametrize("freed_by", ["stop", "shutdown", "expiry", "delete"])
+async def test_a_failed_lookup_in_the_last_settlement_is_freed_by(
+    boot: Boot, freed_by: str
+) -> None:
+    """마지막 정산의 조회가 한 번 실패하면 남은 예약은 다음의 푸는 길이 푼다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    treasury = stack.treasury
+    order_id, placed = await buy(stack)
+    await stack.tracker.mark_terminal(order_id, "expired")
+    await stack.fill(placed, FIRST, PRICE)
+    read = stack.outbox.unpublished_fills
+    stack.outbox.unpublished_fills = _lookup_down  # type: ignore[method-assign]
+    assert await stack.publisher.catch_up_once() == 1
+    stack.outbox.unpublished_fills = read  # type: ignore[method-assign]
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED - A_COST, A_COST)
+    if freed_by == "stop":
+        await within(manager.stop_bot(BOT))
+    elif freed_by == "shutdown":
+        await within(_shutdown(stack.services()))
+    elif freed_by == "expiry":
+        await treasury._release_expired_reservations()
+    else:
+        await within(manager.delete_bot(BOT))
+        assert treasury.get_budget(BOT) is None
+        assert treasury.get_reservations(BOT) == {}
+        return
+    assert_ended(stack, A_COST)
+
+
+async def test_a_broken_row_holds_the_whole_reservation_until_the_delete(
+    boot: Boot,
+) -> None:
+    """행이 깨진 주문은 취소와 정지와 만료의 회수가 풀지 않고 삭제만 푼다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    order_id, _, _ = await partly_filled(stack)
+    await stack.db.execute("UPDATE fill_outbox SET payload = '{'")
+    held = (ALLOCATED - RESERVED, RESERVED, 0.0)
+    await within(manager.stop_bot(BOT))
+    assert await _status(stack, order_id) == "cancelled"
+    assert funds(stack) == held
+    assert await stack.publisher.catch_up_once() == 0
+    await stack.treasury._release_expired_reservations()
+    await stack.treasury.reclaim_bot_reservations(BOT)
+    assert funds(stack) == held
+    await within(manager.delete_bot(BOT))
+    assert stack.treasury.get_budget(BOT) is None
+    assert stack.treasury.get_reservations(BOT) == {}
 
 
 async def _broken(*_: Any) -> None:
