@@ -74,6 +74,11 @@ def _require_found(id: str, request: ApprovalRequest | None) -> ApprovalRequest:
     return request
 
 
+def _is_overdue(expires_at: str, now: str) -> bool:
+    """UTC ISO 시각 ``now``가 기한을 지났는지 본다(빈 기한은 기한 없음)."""
+    return bool(expires_at) and expires_at < now
+
+
 def _check_approve(id: str, request: ApprovalRequest | None) -> ApprovalRequest:
     request = _require_found(id, request)
     if request.type not in _VALID_APPROVAL_TYPES:
@@ -278,7 +283,9 @@ class ApprovalService:
             created_at=now,
         )
 
-        auto_approved = await self._auto_approve.should_auto_approve(type, params)
+        auto_approved = await self._auto_approve.should_auto_approve(
+            type, params
+        ) and not _is_overdue(expires_at, now)
         if auto_approved:
             _transition_status(request, ApprovalStatus.APPROVED, "create")
             request.resolved_at = now
@@ -316,11 +323,14 @@ class ApprovalService:
         *,
         suppress_notification: bool = False,
     ) -> ApprovalRequest:
-        """결재 승인 + 자동 실행."""
+        """결재 승인 + 자동 실행. 기한이 지난 요청은 거부한다."""
         request = _check_approve(id, await self.get(id))
         read_status = request.status
 
         now = clock.now(UTC).isoformat()
+        if _is_overdue(request.expires_at, now):
+            await self._refuse_overdue(request, now)
+
         request.history.append(
             {
                 "action": HistoryAction.APPROVED,
@@ -688,62 +698,82 @@ class ApprovalService:
         now = clock.now(UTC).isoformat()
 
         rows = await self._db.fetch_all(
-            """SELECT * FROM approvals
-               WHERE status = ? AND expires_at != '' AND expires_at < ?""",
-            (ApprovalStatus.PENDING, now),
+            "SELECT * FROM approvals WHERE status = ? AND expires_at != ''",
+            (ApprovalStatus.PENDING,),
         )
 
         count = 0
         for row in rows:
-            request = self._row_to_request(row)
-            request.history.append(
-                {
-                    "action": HistoryAction.EXPIRED,
-                    "actor": "system",
-                    "at": now,
-                    "detail": "",
-                }
-            )
-
-            read_status = request.status
-            status = _transition_status(request, ApprovalStatus.EXPIRED, "expire_stale")
-            won = await self._db.execute_fetch_one(
-                """UPDATE approvals
-                   SET status = ?, resolved_at = ?, resolved_by = ?,
-                       history = ?
-                   WHERE id = ? AND status = ?
-                   RETURNING id""",
-                (
-                    status,
-                    now,
-                    "system",
-                    json.dumps(request.history, ensure_ascii=False),
-                    request.id,
-                    read_status,
-                ),
-            )
-            if won is None:
-                logger.debug("만료 처리 건너뜀 (상태가 바뀜): %s", request.id)
-                continue
-
-            from ante.eventbus.events import ApprovalResolvedEvent
-
-            await self._eventbus.publish(
-                ApprovalResolvedEvent(
-                    approval_id=request.id,
-                    approval_type=request.type,
-                    resolution=ApprovalStatus.EXPIRED,
-                    resolved_by="system",
-                )
-            )
-            await self._publish_resolved_notification(
-                request.id, request.type, ApprovalStatus.EXPIRED, "system"
-            )
-            count += 1
+            if _is_overdue(row["expires_at"], now):
+                count += await self._expire_one(self._row_to_request(row), now)
 
         if count:
             logger.info("만료 처리: %d건", count)
         return count
+
+    async def _expire_one(self, request: ApprovalRequest, now: str) -> bool:
+        """pending 요청 한 건을 만료로 바꾸고 알린다. 상태가 바뀌었으면 False."""
+        request.history.append(
+            {
+                "action": HistoryAction.EXPIRED,
+                "actor": "system",
+                "at": now,
+                "detail": "",
+            }
+        )
+
+        read_status = request.status
+        status = _transition_status(request, ApprovalStatus.EXPIRED, "expire_stale")
+        won = await self._db.execute_fetch_one(
+            """UPDATE approvals
+               SET status = ?, resolved_at = ?, resolved_by = ?,
+                   history = ?
+               WHERE id = ? AND status = ?
+               RETURNING id""",
+            (
+                status,
+                now,
+                "system",
+                json.dumps(request.history, ensure_ascii=False),
+                request.id,
+                read_status,
+            ),
+        )
+        if won is None:
+            logger.debug("만료 처리 건너뜀 (상태가 바뀜): %s", request.id)
+            return False
+
+        from ante.eventbus.events import ApprovalResolvedEvent
+
+        await self._eventbus.publish(
+            ApprovalResolvedEvent(
+                approval_id=request.id,
+                approval_type=request.type,
+                resolution=ApprovalStatus.EXPIRED,
+                resolved_by="system",
+            )
+        )
+        await self._publish_resolved_notification(
+            request.id, request.type, ApprovalStatus.EXPIRED, "system"
+        )
+        return True
+
+    async def _refuse_overdue(self, request: ApprovalRequest, now: str) -> NoReturn:
+        """기한이 지난 승인을 거부한다. pending이면 그 건을 먼저 만료 처리한다."""
+        if request.status == ApprovalStatus.PENDING:
+            await self._expire_one(request, now)
+            await self._raise_lost(
+                request.id, lambda r: _check_approve(request.id, r), "approve"
+            )
+        raise ApprovalStatusConflictError(
+            request.id,
+            current_status=str(request.status),
+            requested_action="approve",
+            message=(
+                f"결재 '{request.id}' 의 만료 기한이 지나 승인할 수 없습니다. "
+                "거절하거나 철회한 뒤 새 결재를 올리세요."
+            ),
+        )
 
     async def get(self, id: str) -> ApprovalRequest | None:
         """단건 조회."""

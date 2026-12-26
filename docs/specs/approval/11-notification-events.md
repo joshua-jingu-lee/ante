@@ -46,7 +46,7 @@ ID: `{id}`
 - `reject_reason` → 거절 사유 (거절 시)
 - 예외 발생 여부 → executor 실행 실패, 이미 처리됨, 만료됨, ID 없음
 
-**중복 알림 방지 정책**: 텔레그램에서 처리된 경우(결재 인라인 버튼 callback `approve:{id}`/`reject:{id}`)는 직접 응답(reply)만 발송하고 NotificationEvent는 발행하지 않는다. CLI 등 텔레그램 외 채널에서 처리된 경우에만 NotificationEvent를 발행한다. 이를 통해 사용자는 어떤 채널에서 처리하든 정확히 1번만 메시지를 수신한다.
+**중복 알림 방지 정책**: 텔레그램에서 처리된 경우(결재 인라인 버튼 callback `approve:{id}`/`reject:{id}`)는 직접 응답(reply)만 발송하고 NotificationEvent는 발행하지 않는다. CLI 등 텔레그램 외 채널에서 처리된 경우에만 NotificationEvent를 발행한다. 이를 통해 사용자는 어떤 채널에서 처리하든 정확히 1번만 메시지를 수신한다. 예외: 텔레그램에서 승인하려던 결재가 기한이 지나 만료되면, 만료의 처리자는 `system`이므로 직접 응답과 함께 NotificationEvent도 발행한다.
 
 **NotificationEvent 발행** (CLI 등 텔레그램 외 채널에서 처리 시):
 

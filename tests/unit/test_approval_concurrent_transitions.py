@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import re
+from datetime import UTC, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -341,10 +342,15 @@ class TestExpireRaces:
             await receiver.stop()
 
     async def test_expire_loses_to_approve(
-        self, svc, db, executor, resolved_events, caplog
+        self, svc, db, executor, resolved_events, caplog, manual_clock
     ):
-        req = await _create(svc, expires_at=PAST)
+        """기한 안에서 시작한 승인이, 기한이 지난 뒤에 읽은 만료보다 먼저 쓴다."""
+        deadline = (manual_clock.now(UTC) + timedelta(hours=1)).isoformat()
+        req = await _create(svc, expires_at=deadline)
         orig = db.fetch_all
+        orig_write = db.execute_fetch_one
+        writing = asyncio.Event()
+        write = asyncio.Event()
         read = asyncio.Event()
         release = asyncio.Event()
 
@@ -354,13 +360,31 @@ class TestExpireRaces:
             await release.wait()
             return rows
 
+        async def _paused_write(sql, params=()):
+            if not writing.is_set():
+                writing.set()
+                await write.wait()
+            return await orig_write(sql, params)
+
         db.fetch_all = _paused_fetch_all
-        task = asyncio.create_task(svc.expire_stale())
-        await read.wait()
-        await svc.approve(req.id, "cli")
-        release.set()
-        with caplog.at_level(logging.DEBUG, logger="ante.approval.service"):
-            assert await task == 0
+        db.execute_fetch_one = _paused_write
+        approving = asyncio.create_task(svc.approve(req.id, "cli"))
+        expiring = None
+        try:
+            await asyncio.wait_for(writing.wait(), 10.0)
+            manual_clock.advance(7200)
+            expiring = asyncio.create_task(svc.expire_stale())
+            await asyncio.wait_for(read.wait(), 10.0)
+            write.set()
+            await asyncio.wait_for(approving, 10.0)
+            with caplog.at_level(logging.DEBUG, logger="ante.approval.service"):
+                release.set()
+                assert await asyncio.wait_for(expiring, 10.0) == 0
+        finally:
+            for task in (approving, expiring):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
         assert await _status(db, req.id) == "approved"
         assert executor.calls == 1
         assert [e.resolution for e in resolved_events] == ["approved"]

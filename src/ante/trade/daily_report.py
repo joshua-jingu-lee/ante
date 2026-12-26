@@ -167,7 +167,7 @@ class DailyReportScheduler:
 
         today_ante_eval = 0.0
         ante_purchase_amount = 0.0
-        yesterday_ante_eval = 0.0
+        yesterday_ante_eval: float | None = None
 
         if self._treasury:
             summary = self._treasury.get_summary()
@@ -178,10 +178,10 @@ class DailyReportScheduler:
             if prev_snapshot:
                 yesterday_ante_eval = prev_snapshot["ante_eval_amount"]
 
-        daily_pnl = today_ante_eval - net_trade_amount - yesterday_ante_eval
-        daily_return = (
-            daily_pnl / yesterday_ante_eval if yesterday_ante_eval != 0 else 0.0
-        )
+        daily_pnl = 0.0
+        if yesterday_ante_eval is not None:
+            daily_pnl = today_ante_eval - net_trade_amount - yesterday_ante_eval
+        daily_return = daily_pnl / yesterday_ante_eval if yesterday_ante_eval else 0.0
         unrealized_pnl = today_ante_eval - ante_purchase_amount
 
         if self._treasury:
