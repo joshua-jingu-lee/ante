@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,11 +17,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MAX_SYMBOL_BYTES = 255
+
 _OHLCV_REQUIRED_FIELDS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
 class InjectSymbolError(ValueError):
-    """주입할 수 없는 종목. 저장소의 경로가 되지 않거나 공백·제어 문자가 섞였다."""
+    """주입할 수 없는 종목. 저장소의 경로가 되지 않거나 앞뒤 공백 등이 섞였다."""
 
     code = "FEED_INJECT_INVALID_SYMBOL"
 
@@ -121,7 +124,12 @@ class FeedInjector:
             return
         if symbol != symbol.strip() or not symbol.isprintable():
             raise InjectSymbolError(
-                f"유효하지 않은 종목 코드: {symbol!r} (앞뒤 공백이나 제어 문자)"
+                f"유효하지 않은 종목 코드: {symbol!r} "
+                "(앞뒤 공백이나 화면에 찍히지 않는 문자)"
+            )
+        if len(os.fsencode(symbol)) > _MAX_SYMBOL_BYTES:
+            raise InjectSymbolError(
+                f"유효하지 않은 종목 코드: {symbol!r} ({_MAX_SYMBOL_BYTES}바이트 초과)"
             )
         try:
             self._store.resolve_path(symbol, timeframe, exchange=exchange)
