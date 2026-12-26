@@ -1106,6 +1106,8 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
 
     accounts = [
         _account("test", broker_type="test", trading_mode=TradingMode.VIRTUAL),
+        _account("mock", broker_type="mock", trading_mode=TradingMode.VIRTUAL),
+        _account("virt-kis", trading_mode=TradingMode.VIRTUAL),
         _account("live-ok"),
         _account("live-fail"),
     ]
@@ -1114,8 +1116,9 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
 
     await main_module._init_gateway(s)
 
-    # virtual/test: 면제 no-op ready, get_broker 미호출(KIS 재노출 차단).
-    assert s.runtime_readiness.is_ready("test", ReadinessFlag.BROKER)
+    # virtual/test/mock: 면제 no-op ready, get_broker 미호출(KIS 재노출 차단).
+    for exempt in ("test", "mock", "virt-kis"):
+        assert s.runtime_readiness.is_ready(exempt, ReadinessFlag.BROKER)
     # LIVE 성공: connect 시점 broker_ready.
     assert s.runtime_readiness.is_ready("live-ok", ReadinessFlag.BROKER)
     # LIVE 실패: not_ready + reason.
@@ -1126,7 +1129,8 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
     )
     # 면제 계좌 broker 는 connect 단계에서 조회되지 않아야 한다.
     connect_ids = {c.args[0] for c in s.account_service.get_broker.call_args_list}
-    assert "test" not in connect_ids
+    assert connect_ids == {"live-ok", "live-fail"}
+    assert s.account_service.get_cached_broker.call_args_list == []
 
 
 # ── #3361: 연결된 증권사 계좌 0 → 종목 동기화 skip 로그 ─────────────────────
