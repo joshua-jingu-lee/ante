@@ -39,7 +39,7 @@ _EXPECTED_RECORDERS: dict[str, set[str]] = {
     "CANCELLED": {"cancel"},
     "CANCELLED_INVALID_TYPE": {"cancel_invalid_type_request"},
     "REVIEW_ADDED": {"add_review"},
-    "EXPIRED": {"expire_stale"},
+    "EXPIRED": {"_expire_one"},
     "EXECUTED": {"_execute_approved"},
     "EXECUTION_FAILED": {"_execute_approved"},
     "NO_EXECUTOR": {"_execute_approved"},

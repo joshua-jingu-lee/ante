@@ -22,6 +22,7 @@ from ante.eventbus.events import (
     ApprovalCreatedEvent,
     ApprovalResolvedEvent,
 )
+from ante.main import _approval_expire_loop
 
 # ── Fixtures ─────────────────────────────────────────
 
@@ -642,17 +643,18 @@ class TestExpire:
         assert len(requests) == 1
         assert any(h["action"] == "expired" for h in requests[0].history)
 
-    async def test_expire_skips_non_pending(self, service):
+    async def test_expire_skips_non_pending(self, service, manual_clock):
         """pending이 아닌 요청은 만료 처리 안 함."""
-        past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+        deadline = (manual_clock.now(UTC) + timedelta(hours=1)).isoformat()
         req = await service.create(
             type="budget_change",
             requester="agent",
             title="이미 승인됨",
-            expires_at=past,
+            expires_at=deadline,
             params={"account_id": "acc-test"},
         )
-        await service.approve(req.id)
+        assert (await service.approve(req.id)).status == "approved"
+        manual_clock.advance(7200)
 
         count = await service.expire_stale()
         assert count == 0
@@ -712,21 +714,22 @@ class TestExpire:
 
 
 class TestExpireLoop:
+    """실제 루프(``main._approval_expire_loop``)를 부른다."""
+
     @staticmethod
-    async def _expire_loop(approval_service, interval: float = 300.0):
-        """main._approval_expire_loop과 동일한 로직 (테스트용 복제)."""
+    async def _stop_after_two_calls(task, calls):
+        """두 번 불릴 때까지(최대 10초) 기다린 뒤 루프를 거둔다."""
         import asyncio
 
-        while True:
-            await asyncio.sleep(interval)
-            try:
-                expired = await approval_service.expire_stale()
-                if expired:
-                    pass  # 로깅 생략
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                pass  # 로깅 생략
+        async def _poll():
+            while calls() < 2 and not task.done():
+                await asyncio.sleep(0.005)
+
+        try:
+            await asyncio.wait_for(_poll(), 10.0)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def test_expire_loop_calls_expire_stale(self):
         """만료 스케줄러가 주기적으로 expire_stale()을 호출한다."""
@@ -742,17 +745,11 @@ class TestExpireLoop:
 
         fake_service = FakeApprovalService()
         task = asyncio.create_task(
-            self._expire_loop(fake_service, interval=0.01),
+            _approval_expire_loop(fake_service, interval=0.01),
             name="test-expire-loop",
         )
 
-        # 짧은 interval로 최소 2회 호출될 때까지 대기
-        await asyncio.sleep(0.05)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await self._stop_after_two_calls(task, lambda: call_count)
 
         assert call_count >= 2
 
@@ -773,16 +770,11 @@ class TestExpireLoop:
 
         fake_service = FlakyApprovalService()
         task = asyncio.create_task(
-            self._expire_loop(fake_service, interval=0.01),
+            _approval_expire_loop(fake_service, interval=0.01),
             name="test-expire-loop-error",
         )
 
-        await asyncio.sleep(0.05)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await self._stop_after_two_calls(task, lambda: call_count)
 
         # 첫 번째에서 예외가 발생해도 두 번째 이후 호출이 이루어져야 한다
         assert call_count >= 2

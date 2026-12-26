@@ -150,6 +150,7 @@ def test_transition_function_call_sites():
     assert calls == [
         ("_execute_approved", "ApprovalStatus.EXECUTION_FAILED", "'execute'"),
         ("_execute_approved", "ApprovalStatus.EXECUTION_FAILED", "'execute'"),
+        ("_expire_one", "ApprovalStatus.EXPIRED", "'expire_stale'"),
         ("approve", "ApprovalStatus.APPROVED", "'approve'"),
         ("cancel", "ApprovalStatus.CANCELLED", "'cancel'"),
         (
@@ -158,7 +159,6 @@ def test_transition_function_call_sites():
             "'cancel_invalid_type_request'",
         ),
         ("create", "ApprovalStatus.APPROVED", "'create'"),
-        ("expire_stale", "ApprovalStatus.EXPIRED", "'expire_stale'"),
         ("hold", "ApprovalStatus.ON_HOLD", "'hold'"),
         ("reject", "_REJECT_TARGETS[read_status]", "'reject'"),
         ("reopen", "ApprovalStatus.PENDING", "'reopen'"),
