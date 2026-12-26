@@ -271,7 +271,10 @@ async def test_a_fill_of_an_order_read_at_the_start_reads_no_record(
     await bench.order("0000000003", side="buy", order_type="limit")
     tracker: Any = Lookups(bench.tracker)
     bench.scheduler._tracker = tracker
-    rows = [filled(f"000000000{n}", sll_buy_dvsn_cd="02") for n in (1, 2, 3)]
+    rows = [
+        filled(f"000000000{n}", sll_buy_dvsn_cd="02", ord_qty=quantity)
+        for n, quantity in ((1, "10"), (2, "11"), (3, "11"))
+    ]
     assert await bench.poll(*rows) == []
     held = await bench.positions.get_current("bot1", SYMBOL, account_id="acct1")
     assert (held["quantity"], tracker.asked, tracker.found) == (30.0, [], [])
