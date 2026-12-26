@@ -34,6 +34,7 @@ v0.12.0에서 바로 올려도 해당합니다.
 | 만료된 토큰의 오류 문구(코드 `auth_failed`는 그대로) | 누구에게나 `ante member rotate-token`을 안내 | master에게는 `ante member recover-token`을, 그 밖의 멤버에게는 master의 `ante member rotate-token`을 안내한다 |
 | 일치하는 멤버가 없는 토큰의 오류 문구(코드 `auth_failed`는 그대로) | `인증 실패: 인증 실패` | 재발급이나 패스워드 재설정으로 무효가 됐을 수 있다는 설명과 다시 받는 길이 붙는다 |
 | `member reset-password`의 성공 문구(`message`와 text 출력) | `패스워드가 변경되었습니다.` | 그 뒤에 기존 토큰이 무효가 됐다는 것과 `ante member recover-token`의 안내가 붙는다 |
+| `member reset-password`의 JSON의 `data`와 text 출력 | `data`가 `{}` | `.data.warnings`(문자열의 배열)가 늘 있다. 새 패스워드가 8자 미만이면 경고 하나가 담기고 text에는 둘째 줄로 나온다. 재설정은 그대로 성공한다 |
 | 새 명령 `member recover-token` | 없음 | master가 현재 패스워드(`--password-env` 또는 `--password-file`)로 자기 토큰을 다시 받는다. 새 토큰은 `.data.token`에 한 번만 나오고 옛 토큰은 즉시 무효가 된다 |
 
 ## v0.12.0에서 올리기 전에 볼 것

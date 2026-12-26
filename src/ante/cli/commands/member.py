@@ -40,6 +40,11 @@ from ante.member.models import MemberRole
 logger = logging.getLogger(__name__)
 
 _MASTER_REQUIRED_MESSAGE = "권한이 없습니다: master만 수행할 수 있습니다."
+_RECOMMENDED_PASSWORD_LENGTH = 8
+_SHORT_PASSWORD_WARNING = (
+    f"새 패스워드가 {_RECOMMENDED_PASSWORD_LENGTH}자 미만입니다. "
+    f"{_RECOMMENDED_PASSWORD_LENGTH}자 이상으로 다시 바꾸기를 권합니다."
+)
 _REGISTER_UNKNOWN_OUTCOME = (
     "멤버 등록이 서버에서 이미 처리됐을 수 있습니다. "
     "'ante member info {member_id}' 명령으로 확인하고, 등록돼 있으면 "
@@ -776,7 +781,8 @@ def member_reset_password(
 
     새 패스워드는 ``--new-password-env <ENV_NAME>`` 또는
     ``--new-password-file <PATH>``로만 받으며, 둘 다 없거나 둘 다 지정하면 prompt
-    없이 ``CLI_MISSING_REQUIRED_INPUT``로 실패한다.
+    없이 ``CLI_MISSING_REQUIRED_INPUT``로 실패한다. 8자 미만이면 경고를 내고
+    그대로 바꾼다.
     """
     fmt = get_formatter(ctx)
     new_password = _resolve_secret_non_interactive(
@@ -809,11 +815,17 @@ def member_reset_password(
 
     _run(_run_reset())
 
+    warnings: list[str] = []
+    if len(new_password) < _RECOMMENDED_PASSWORD_LENGTH:
+        warnings.append(_SHORT_PASSWORD_WARNING)
+    message = (
+        "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
+        "'ante member recover-token'으로 새 토큰을 받으세요."
+    )
     return CommandResult(
-        message=(
-            "패스워드가 변경되었습니다. 기존 토큰은 무효화되었습니다. "
-            "'ante member recover-token'으로 새 토큰을 받으세요."
-        )
+        data={"warnings": warnings},
+        message=message,
+        text=(message, *(f"경고: {warning}" for warning in warnings)),
     )
 
 

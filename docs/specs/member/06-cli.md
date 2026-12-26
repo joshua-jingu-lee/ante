@@ -167,6 +167,12 @@ $ ante member reset-password \
 (또는 도메인 specialize 코드)으로 실패한다. 환경변수가 설정되지 않으면 `MEMBER_PASSWORD_ENV_NOT_SET`,
 파일이 존재하지 않으면 `MEMBER_PASSWORD_FILE_NOT_FOUND`로 실패한다.
 
+새 패스워드가 앞뒤 공백을 뗀 뒤 8자 미만이면 재설정은 성공하고 경고를 한 번 낸다. 막지 않는다.
+JSON은 `data.warnings`(문자열의 배열, 없으면 `[]`)로, text는 성공 문구 다음 줄로 낸다. 데몬이
+떠 있든 아니든 같다. 경고에 패스워드의 값을 싣지 않는다. 근거는 리눅스의 관례다:
+`pam_pwquality`의 최소 길이의 기본값이 8이고, root에게는 기본으로 메시지만 낸다. 마스터는 이
+시스템의 관리자다.
+
 ### `ante member regenerate-recovery-key`
 
 현재 패스워드는 stdin prompt가 아니라 `--password-env <ENV_NAME>` 또는
