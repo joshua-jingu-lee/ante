@@ -2,6 +2,7 @@
 
 > Ante 설계 결정 기록.
 > 인덱스: [README.md](README.md)
+> 관계: Account의 정의는 [D-023](D-023-account-is-a-bankbook.md)이 정한다. 이 기록의 어휘와 계약은 그대로이고, 계좌의 `exchange`를 한 값으로 두는 모델을 어떤 꼴로 고칠지는 D-023의 「아직 정하지 않은 것」에 있다.
 
 **결정**: Ante 전역에서 `exchange`가 의미하는 canonical vocabulary와 적용 범위를
 **단일 계약(SSOT)으로 확정**한다. 계약 본문(canonical set, wildcard 정책,
