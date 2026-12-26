@@ -83,32 +83,32 @@ class TestComputeFingerprint:
 
     def test_single_ante_frame(self) -> None:
         """단일 ante 모듈 프레임 → 정상 fingerprint."""
-        tb = _make_tb_with_modules([("ante.broker.kis_stream", "handle_reconnect")])
-        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis_stream")
-        assert result == "ConnectionError@ante.broker.kis_stream:handle_reconnect"
+        tb = _make_tb_with_modules([("ante.broker.kis", "_send_http")])
+        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis")
+        assert result == "ConnectionError@ante.broker.kis:_send_http"
 
     def test_multiple_ante_frames_picks_most_recent(self) -> None:
         """여러 ante 프레임이 있으면 가장 최근(깊은) 프레임 선택."""
         tb = _make_tb_with_modules(
             [
                 ("ante.bot.manager", "start"),
-                ("ante.broker.kis_stream", "handle_reconnect"),
+                ("ante.broker.kis", "_send_http"),
             ]
         )
-        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis_stream")
-        assert result == "ConnectionError@ante.broker.kis_stream:handle_reconnect"
+        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis")
+        assert result == "ConnectionError@ante.broker.kis:_send_http"
 
     def test_external_frame_between_ante_frames(self) -> None:
         """외부 프레임이 가장 안쪽이면 건너뛰고 최근 ante 프레임 선택."""
         tb = _make_tb_with_modules(
             [
                 ("ante.bot.manager", "start"),
-                ("ante.broker.kis_stream", "handle_reconnect"),
+                ("ante.broker.kis", "_send_http"),
                 ("asyncio.tasks", "run"),
             ]
         )
-        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis_stream")
-        assert result == "ConnectionError@ante.broker.kis_stream:handle_reconnect"
+        result = compute_fingerprint(ConnectionError, tb, "ante.broker.kis")
+        assert result == "ConnectionError@ante.broker.kis:_send_http"
 
     def test_no_ante_frame_falls_back_to_logger_name(self) -> None:
         """ante 프레임이 전혀 없으면 logger_name으로 폴백한다."""

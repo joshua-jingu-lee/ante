@@ -59,9 +59,6 @@
       "BLE001": 1,
       "C901": 1
     },
-    "src/ante/broker/kis_stream.py": {
-      "BLE001": 1
-    },
     "src/ante/cli/cold_path.py": {
       "BLE001": 1
     },

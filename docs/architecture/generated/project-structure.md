@@ -101,7 +101,6 @@ src/ante/
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
 │   ├── kis_response.py
-│   ├── kis_stream.py                 # KISStreamClient — KIS WebSocket 실시간 시세/체결 통보
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
 │   ├── models.py                     # CommissionInfo dataclass
 │   ├── order_registry.py             # OrderRegistry — 주문 상태 추적 (SQLite)
@@ -248,8 +247,7 @@ src/ante/
 │   ├── gateway.py                    # APIGateway — rate limit, 캐시, 이벤트 기반 주문
 │   ├── queue.py                      # OrderQueue — 주문 큐 관리
 │   ├── rate_limiter.py               # RateLimiter — 호출 빈도 제한
-│   ├── stop_order.py                 # StopOrderManager — 스탑 주문 에뮬레이션 (KRX 대응)
-│   └── stream_integration.py
+│   └── stop_order.py                 # StopOrderManager — 스탑 주문 에뮬레이션 (KRX 대응)
 ├── instrument/
 │   ├── __init__.py
 │   ├── models.py                     # Instrument — 종목 메타데이터 (frozen dataclass)

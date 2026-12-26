@@ -145,7 +145,6 @@ def _services(
             return result
         broker = AsyncMock()
         broker.connect = AsyncMock()
-        broker.websocket_url = None
         cached[account_id] = broker
         return broker
 
@@ -1038,56 +1037,6 @@ def test_self_healing_loop_backs_off_between_attempts() -> None:
 # ── broker_ready connect 시점 mark (init_gateway 발췌 경로) ─────────────────
 
 
-class _FakeKISStreamClient:
-    """KISStreamClient 더블 — 생성 인자를 기록하고 외부에 접속하지 않는다 (#2804)."""
-
-    instances: list[_FakeKISStreamClient] = []
-    connect_errors: dict[str, BaseException] = {}
-
-    def __init__(
-        self,
-        websocket_url: str,
-        app_key: str,
-        app_secret: str,
-        approval_key: str | None = None,
-        eventbus: Any = None,
-        ping_interval: float = 30.0,
-        *,
-        account_id: str = "",
-    ) -> None:
-        self.websocket_url = websocket_url
-        self.account_id = account_id
-        self.disconnected = False
-        self.subscribe_execution_calls = 0
-        _FakeKISStreamClient.instances.append(self)
-
-    is_connected = False
-    subscribed_symbols: set[str] = set()
-
-    def on_price(self, callback: Any) -> None:
-        return None
-
-    def on_execution(self, callback: Any) -> None:
-        return None
-
-    async def connect(self) -> None:
-        error = _FakeKISStreamClient.connect_errors.get(self.account_id)
-        if error is not None:
-            raise error
-
-    async def disconnect(self) -> None:
-        self.disconnected = True
-
-    async def subscribe_execution(self) -> None:
-        self.subscribe_execution_calls += 1
-
-    async def subscribe(self, symbol: str) -> bool:
-        return True
-
-    async def unsubscribe(self, symbol: str) -> None:
-        return None
-
-
 def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """_init_gateway connect 루프만 검증하도록 후속 단계·게이트웨이 더블을 깐다."""
 
@@ -1105,7 +1054,6 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(main_module, "_init_reconcile_scheduler", _noop)
     monkeypatch.setattr(main_module, "_init_daily_report_scheduler", _noop)
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
-    monkeypatch.setattr(main_module, "_start_stream_retry", _noop_sync)
     # #2405: _init_gateway 가 create_task 로 띄우는 세션 만료 루프를 중립화한다.
     # 실루프는 ``while True: await asyncio.sleep(60)`` 이라 prod 에선 정상이나,
     # EGW00133 backoff 검증을 위해 asyncio.sleep 을 patch 하는 테스트에서는
@@ -1123,9 +1071,7 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
 
     class _FakeGateway:
         def __init__(self, **kwargs: Any) -> None:
-            from ante.gateway.cache import ResponseCache
-
-            self._cache = ResponseCache()
+            pass
 
         def start(self) -> None:
             pass
@@ -1133,15 +1079,11 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
         def pending_submits(self, bot_id: str) -> list[str]:
             return []
 
-    import ante.broker.kis_stream as kis_stream_mod
     import ante.gateway as gateway_mod
     import ante.gateway.stop_order as stop_order_mod
 
-    _FakeKISStreamClient.instances = []
-    _FakeKISStreamClient.connect_errors = {}
     monkeypatch.setattr(gateway_mod, "APIGateway", _FakeGateway)
     monkeypatch.setattr(stop_order_mod, "StopOrderManager", _FakeStopOrderManager)
-    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _FakeKISStreamClient)
     s.treasury_manager = None
     s.performance_tracker = None
     s.trade_recorder = None
@@ -1163,6 +1105,8 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
 
     accounts = [
         _account("test", broker_type="test", trading_mode=TradingMode.VIRTUAL),
+        _account("mock", broker_type="mock", trading_mode=TradingMode.VIRTUAL),
+        _account("virt-kis", trading_mode=TradingMode.VIRTUAL),
         _account("live-ok"),
         _account("live-fail"),
     ]
@@ -1171,8 +1115,9 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
 
     await main_module._init_gateway(s)
 
-    # virtual/test: 면제 no-op ready, get_broker 미호출(KIS 재노출 차단).
-    assert s.runtime_readiness.is_ready("test", ReadinessFlag.BROKER)
+    # virtual/test/mock: 면제 no-op ready, get_broker 미호출(KIS 재노출 차단).
+    for exempt in ("test", "mock", "virt-kis"):
+        assert s.runtime_readiness.is_ready(exempt, ReadinessFlag.BROKER)
     # LIVE 성공: connect 시점 broker_ready.
     assert s.runtime_readiness.is_ready("live-ok", ReadinessFlag.BROKER)
     # LIVE 실패: not_ready + reason.
@@ -1183,7 +1128,8 @@ async def test_init_gateway_broker_ready_marks(monkeypatch: pytest.MonkeyPatch) 
     )
     # 면제 계좌 broker 는 connect 단계에서 조회되지 않아야 한다.
     connect_ids = {c.args[0] for c in s.account_service.get_broker.call_args_list}
-    assert "test" not in connect_ids
+    assert connect_ids == {"live-ok", "live-fail"}
+    assert s.account_service.get_cached_broker.call_args_list == []
 
 
 # ── #3361: 연결된 증권사 계좌 0 → 종목 동기화 skip 로그 ─────────────────────
@@ -1320,7 +1266,6 @@ async def test_init_gateway_get_broker_egw00133_retry_then_ready(
 
     connected_broker = AsyncMock()
     connected_broker.connect = AsyncMock()
-    connected_broker.websocket_url = None
     state = {"fails": 1}
 
     async def _get_broker(account_id: str) -> Any:
@@ -1348,154 +1293,6 @@ async def test_init_gateway_get_broker_egw00133_retry_then_ready(
     assert slept == [60]
     # 둘째 attempt 성공 → broker_ready.
     assert s.runtime_readiness.is_ready("live-1", ReadinessFlag.BROKER)
-
-
-# ── #2804: 스트림 연동의 조립 조건과 주소 ──────────────────────────────────
-
-
-def _ws_broker(url: str | None) -> Any:
-    broker = AsyncMock()
-    broker.connect = AsyncMock()
-    broker.websocket_url = url
-    return broker
-
-
-async def _stop_stream_integrations(s: Any) -> None:
-    for integration in list(s.stream_integrations.values()):
-        await integration.stop()
-
-
-def _stream_stage_ids(mock: Any) -> list[str]:
-    return [c.args[0] for c in mock.call_args_list]
-
-
-@pytest.mark.asyncio
-async def test_init_gateway_registers_stream_for_live_kis_with_adapter_url(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#2804 (a): LIVE kis-domestic 계좌는 어댑터의 websocket_url로 등록된다."""
-    url = "ws://ops.koreainvestment.com:31000"
-    s = _services(brokers={"live-1": _ws_broker(url)})
-    s.eventbus.subscribe = MagicMock()
-    s.account_service.list = AsyncMock(return_value=[_account("live-1")])
-    _stub_init_gateway_followups(s, monkeypatch)
-
-    await main_module._init_gateway(s)
-    try:
-        assert list(s.stream_integrations) == ["live-1"]
-        assert [c.websocket_url for c in _FakeKISStreamClient.instances] == [url]
-        assert [c.account_id for c in _FakeKISStreamClient.instances] == ["live-1"]
-        assert _FakeKISStreamClient.instances[0].subscribe_execution_calls == 0
-    finally:
-        await _stop_stream_integrations(s)
-    assert _FakeKISStreamClient.instances[0].disconnected
-
-
-@pytest.mark.asyncio
-async def test_init_gateway_skips_stream_for_exempt_accounts_without_broker_lookup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#2804 (b): 가상·test·mock 계좌는 스트림이 없고 브로커도 조회하지 않는다."""
-    s = _services()
-    s.eventbus.subscribe = MagicMock()
-    accounts = [
-        _account("virt-kis", trading_mode=TradingMode.VIRTUAL),
-        _account("test", broker_type="test", trading_mode=TradingMode.VIRTUAL),
-        _account("mock", broker_type="mock", trading_mode=TradingMode.VIRTUAL),
-    ]
-    s.account_service.list = AsyncMock(return_value=accounts)
-    _stub_init_gateway_followups(s, monkeypatch)
-
-    await main_module._init_gateway(s)
-
-    assert s.stream_integrations == {}
-    assert _FakeKISStreamClient.instances == []
-    assert s.account_service.get_broker.call_args_list == []
-    assert s.account_service.get_cached_broker.call_args_list == []
-
-
-@pytest.mark.asyncio
-async def test_init_gateway_skips_stream_when_adapter_has_no_websocket_url(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#2804 (c): 어댑터의 websocket_url이 None이면 등록하지 않는다."""
-    s = _services(brokers={"live-1": _ws_broker(None)})
-    s.eventbus.subscribe = MagicMock()
-    s.account_service.list = AsyncMock(
-        return_value=[_account("live-1", broker_type="test")]
-    )
-    _stub_init_gateway_followups(s, monkeypatch)
-
-    await main_module._init_gateway(s)
-
-    assert s.stream_integrations == {}
-    assert _FakeKISStreamClient.instances == []
-
-
-@pytest.mark.asyncio
-async def test_init_gateway_stream_connect_timeout_leaves_only_that_account_rest(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """#2804 (d): 한 계좌의 connect 시간 초과는 그 계좌만 미등록·경고·알림 1건."""
-    import logging
-
-    from ante.eventbus.events import NotificationEvent
-
-    s = _services(
-        brokers={
-            "live-a": _ws_broker("ws://ops.koreainvestment.com:21000"),
-            "live-b": _ws_broker("ws://ops.koreainvestment.com:21000"),
-        }
-    )
-    s.eventbus.subscribe = MagicMock()
-    s.account_service.list = AsyncMock(
-        return_value=[_account("live-a"), _account("live-b")]
-    )
-    _stub_init_gateway_followups(s, monkeypatch)
-    _FakeKISStreamClient.connect_errors = {"live-a": TimeoutError()}
-
-    with caplog.at_level(logging.WARNING, logger="ante.main"):
-        await main_module._init_gateway(s)
-    try:
-        assert list(s.stream_integrations) == ["live-b"]
-        failures = [
-            r
-            for r in caplog.records
-            if r.getMessage() == "StreamIntegration 초기화 실패: account=live-a"
-        ]
-        assert len(failures) == 1
-        notifications = [
-            c.args[0]
-            for c in s.eventbus.publish.await_args_list
-            if isinstance(c.args[0], NotificationEvent)
-            and c.args[0].title == "실시간 시세 연결 실패"
-        ]
-        assert len(notifications) == 1
-        assert "live-a" in notifications[0].message
-        assert "스탑 주문은 발동하지 않" in notifications[0].message
-        assert "1분마다 다시 시도" in notifications[0].message
-    finally:
-        await _stop_stream_integrations(s)
-
-
-@pytest.mark.asyncio
-async def test_init_gateway_not_ready_live_skips_stream_broker_lookup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#2804 (e): not_ready LIVE 계좌는 스트림 단계에서 브로커를 조회하지 않는다."""
-    s = _services(brokers={"live-down": RuntimeError("conn refused")})
-    s.eventbus.subscribe = MagicMock()
-    s.account_service.list = AsyncMock(return_value=[_account("live-down")])
-    _stub_init_gateway_followups(s, monkeypatch)
-
-    await main_module._init_gateway(s)
-
-    assert not s.runtime_readiness.is_ready("live-down", ReadinessFlag.BROKER)
-    assert _stream_stage_ids(s.account_service.get_broker) == ["live-down"]
-    assert s.account_service.get_cached_broker.call_args_list == []
-    assert s.stream_integrations == {}
-    assert _FakeKISStreamClient.instances == []
 
 
 # ── #2399 Codex P2(attempt 2): 후속 broker-backed init 에서 not_ready 계좌 skip ─
@@ -1564,7 +1361,7 @@ def test_broker_not_ready_live_helper_semantics() -> None:
 
 
 def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """treasury/fill/reconcile 는 **실제 실행**하고, 주변 인프라(stream·instruments·
+    """treasury/fill/reconcile 는 **실제 실행**하고, 주변 인프라(instruments·
     context·outbox·daily·self-healing)만 noop 으로 깐다. P2 회귀(후속 broker-backed
     init 의 get_broker 추가 호출 여부)를 end-to-end 로 관측하기 위함."""
 
@@ -1575,12 +1372,10 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
         return None
 
     monkeypatch.setattr(main_module, "_sync_instruments", _noop)
-    monkeypatch.setattr(main_module, "_init_stream_integration", _noop)
     monkeypatch.setattr(main_module, "_init_context_factory", _noop_sync)
     monkeypatch.setattr(main_module, "_init_fill_outbox_publisher", _noop)
     monkeypatch.setattr(main_module, "_init_daily_report_scheduler", _noop)
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
-    monkeypatch.setattr(main_module, "_start_stream_retry", _noop_sync)
     # #2405: _init_gateway 가 create_task 로 띄우는 세션 만료 루프를 중립화한다.
     # 실루프는 ``while True: await asyncio.sleep(60)`` 이라 prod 에선 정상이나,
     # EGW00133 backoff 검증을 위해 asyncio.sleep 을 patch 하는 테스트에서는
@@ -1633,7 +1428,7 @@ async def test_init_gateway_not_ready_live_no_extra_get_broker_in_followups(
 ) -> None:
     """#2399 Codex P2(attempt 2) 핵심 회귀 락: startup connect 에서 EGW00133 소진으로
     broker not_ready 가 된 LIVE 계좌는, 후속 broker-backed init(treasury LIVE sync·
-    fill recovery·reconcile·stream)에서 ``get_broker`` 를 **추가 호출하지 않는다**.
+    fill recovery·reconcile)에서 ``get_broker`` 를 **추가 호출하지 않는다**.
 
     startup 전체에서 그 계좌 get_broker 시도는 connect 단계 bounded retry 횟수뿐
     (후속 0). 이전엔 후속 단계가 또 get_broker 를 호출해 EGW00133 1/min 제한을
@@ -1670,7 +1465,7 @@ async def test_init_gateway_not_ready_live_no_extra_get_broker_in_followups(
     await main_module._init_gateway(s)
 
     # live-down get_broker 호출 = connect 단계 bounded retry(1 + MAX_RETRIES)뿐.
-    # 후속 단계(treasury/fill/reconcile/stream)는 추가 호출 0(P2 핵심).
+    # 후속 단계(treasury/fill/reconcile)는 추가 호출 0(P2 핵심).
     down_calls = [
         c
         for c in s.account_service.get_broker.call_args_list
@@ -2394,128 +2189,6 @@ async def test_self_healing_default_config_waits_are_unchanged(
     assert s.account_service.get_broker.await_count == 5
     assert delays == [5, 10, 20, 40, 60]
     assert all(type(d) is int for d in delays)
-
-
-# ── #3337: 시세 연동 재시도의 대상과 태스크 ─────────────────────────────────
-
-
-def _retry_services(monkeypatch: pytest.MonkeyPatch) -> Any:
-    import ante.broker.kis_stream as kis_stream_mod
-    from ante.eventbus.bus import EventBus
-    from ante.gateway.cache import ResponseCache
-
-    s = _services(brokers={"live-1": _ws_broker("ws://ops.koreainvestment.com:31000")})
-    s.eventbus = EventBus()
-    s.api_gateway = SimpleNamespace(_cache=ResponseCache())
-    _FakeKISStreamClient.instances = []
-    _FakeKISStreamClient.connect_errors = {}
-    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _FakeKISStreamClient)
-    return s
-
-
-@pytest.mark.asyncio
-async def test_stream_retry_skips_account_whose_broker_is_not_ready(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """캐시된 어댑터가 있어도 증권사가 준비되지 않은 계좌는 재시도가 연동을 만들지
-    않고, 준비되면 만든다."""
-    s = _retry_services(monkeypatch)
-    await s.account_service.get_broker("live-1")
-    s.runtime_readiness.mark_not_ready("live-1", ReadinessFlag.BROKER, "reconnect")
-
-    await main_module._retry_stream_integrations(s, [_account("live-1")])
-
-    assert _FakeKISStreamClient.instances == []
-    assert s.stream_integrations == {}
-
-    s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
-    await main_module._retry_stream_integrations(s, [_account("live-1")])
-    try:
-        assert list(s.stream_integrations) == ["live-1"]
-        assert len(_FakeKISStreamClient.instances) == 1
-    finally:
-        await _stop_stream_integrations(s)
-
-
-@pytest.mark.asyncio
-async def test_stream_retry_skips_account_without_cached_adapter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """캐시된 어댑터가 없으면 재시도는 어댑터를 만들지 않고 건너뛴다."""
-    s = _retry_services(monkeypatch)
-    s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
-
-    await main_module._retry_stream_integrations(s, [_account("live-1")])
-
-    assert s.account_service.get_broker.await_count == 0
-    assert _FakeKISStreamClient.instances == []
-    assert s.stream_integrations == {}
-
-
-@pytest.mark.asyncio
-async def test_stream_retry_task_starts_once_and_only_for_non_exempt_accounts() -> None:
-    """재시도 태스크는 비면제 계좌가 있을 때만 뜨고, 떠 있으면 다시 띄우지 않는다."""
-    s = _services()
-    virtual = _account("kv", trading_mode=TradingMode.VIRTUAL)
-
-    main_module._start_stream_retry(s, [virtual])
-    assert s.stream_retry_task is None
-
-    main_module._start_stream_retry(s, [virtual, _account("live-1")])
-    task = s.stream_retry_task
-    try:
-        assert task is not None
-        assert task.get_name() == "stream-integration-retry"
-        main_module._start_stream_retry(s, [_account("live-1")])
-        assert s.stream_retry_task is task
-    finally:
-        assert task is not None
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_start_account_stream_empty_approval_key_is_a_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    kis_stream_external_guard: Any,
-) -> None:
-    """#3418: 200인데 접속키가 빈 응답은 시작 실패다(거짓, 미등록)."""
-    import json
-    import logging
-
-    import aiohttp
-
-    from ante.broker.kis_stream import KISStreamClient
-    from ante.gateway.cache import ResponseCache
-    from tests.unit.test_kis_undecodable_body import MARKER, _Session
-
-    body = json.dumps({"approval_key": "", "echo": MARKER}).encode()
-    monkeypatch.setattr(
-        aiohttp,
-        "ClientSession",
-        lambda *a, **k: _Session(200, body, "application/json"),
-    )
-    monkeypatch.setattr(
-        KISStreamClient,
-        "_get_approval_key",
-        kis_stream_external_guard.original_get_approval_key,
-    )
-    s = _services(brokers={"live-1": _ws_broker("ws://ops.koreainvestment.com:31000")})
-    s.eventbus.subscribe = MagicMock()
-    s.eventbus.unsubscribe = MagicMock()
-    s.api_gateway = SimpleNamespace(_cache=ResponseCache())
-    await s.account_service.get_broker("live-1")
-
-    with caplog.at_level(logging.WARNING, logger="ante.main"):
-        started = await main_module._start_account_stream(s, _account("live-1"), None)
-    try:
-        assert started is False
-        assert s.stream_integrations == {}
-        assert "WebSocket 접속키 발급 실패: HTTP 200: 응답 본문 생략" in caplog.text
-        assert MARKER not in caplog.text
-    finally:
-        await _stop_stream_integrations(s)
 
 
 # ── #3818: 회복 알림의 기억은 그 기동의 것이다 ────────────────────────────────

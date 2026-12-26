@@ -400,7 +400,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 12. TreasuryManager 초기화                 # 계좌별 Treasury 생성, 11단계의 OrderTracker 주입
 13. RuleEngineManager 초기화               # 계좌별 RuleEngine 생성 (AccountService + Treasury + Trade 주입)
 14. BotManager 초기화                      # EventBus + StrategySnapshot, 컨텍스트 팩토리는 15단계에서 주입
-15. APIGateway 초기화                      # 브로커 연결·실시간 시세, 컨텍스트 팩토리 주입, 잔고 동기화 시작, 체결 복구·대사 스케줄러, 시세 연동 재시도
+15. APIGateway 초기화                      # 브로커 연결, 컨텍스트 팩토리 주입, 잔고 동기화 시작, 체결 복구·대사 스케줄러
 16. BotManager.restore_bots()              # 삭제되지 않은 봇을 created로 복원 (시작하지 않음)
 17. 피드 초기화                            # 데이터 디렉터리 생성, Data Pipeline(6단계의 ParquetStore, APIGateway가 있을 때 DataCollector), BacktestService, ReportStore
 18. 승인 서비스 초기화                     # ApprovalService + 만료 스케줄러
@@ -411,7 +411,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 
 봇 복원(16단계)은 APIGateway·컨텍스트 팩토리가 준비된 뒤, 승인·알림 수신기·IPC가 요청을 받기 전에 돈다. IPC보다 먼저 복원해야 복원 전의 틈에 같은 id의 `bot create`가 DB의 옛 행을 덮지 않는다. 복원은 봇을 시작하지 않는다 — 서버 재시작 뒤 봇은 사람이나 Agent가 `bot start`로 시작한다.
 
-NotificationService는 계좌·거래·APIGateway 초기화보다 먼저 구독해, 그 단계들이 내는 기동 실패 알림(브로커 연결 실패·실시간 시세 연결 실패·잔고 동기화 실패 등)을 받는다. 기동 중에는 전송을 기다리지 않고 쌓기만 하므로, 텔레그램이 응답하지 않아도 IPC 서버가 늦게 뜨지 않는다.
+NotificationService는 계좌·거래·APIGateway 초기화보다 먼저 구독해, 그 단계들이 내는 기동 실패 알림(브로커 연결 실패·잔고 동기화 실패 등)을 받는다. 기동 중에는 전송을 기다리지 않고 쌓기만 하므로, 텔레그램이 응답하지 않아도 IPC 서버가 늦게 뜨지 않는다.
 
 계좌 topology는 10~15단계에서 서버 시작 시점의 DB 상태를 기준으로 고정된다.
 계좌 생성/삭제/credentials·broker_config·commission 변경은 cold-path 전용이며, 서버 실행 중

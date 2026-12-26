@@ -151,7 +151,7 @@ async def test_barrier_fill_before_reconcile_no_misclassification(stack, eventbu
     """fill 복구가 position reconcile 보다 선행하면, reconciler 가 ante 체결을
     "외부 매수" 로 오분류하지 않는다.
 
-    시나리오: paper 주문 100주 제출 → 다운타임 중 체결(스트림 못 받음) →
+    시나리오: paper 주문 100주 제출 → 다운타임 중 체결 →
     재기동 카치업이 먼저 100주 복구 → 이후 reconcile 은 내부=브로커=100 →
     불일치 없음(PositionMismatchEvent 미발행).
     """
@@ -369,11 +369,11 @@ async def test_reconcile_scheduler_initial_skip_then_periodic_normal(stack, even
     assert mismatches[0].reason == "외부 매수"
 
 
-# ── 스트림 + 폴 이중경로 → 포지션 1회만 ──────────────
+# ── 같은 누적의 두 번 관측 → 포지션 1회만 ──────────────
 
 
-async def test_stream_and_poll_position_applied_once(stack, eventbus):
-    """submit → 스트림 증분 + 폴 같은 주문 체결 통보 → 포지션 1회만."""
+async def test_applied_cumulative_and_poll_position_applied_once(stack, eventbus):
+    """submit → 이미 반영된 누적을 폴이 다시 관측 → 포지션 1회만."""
     filled: list[OrderFilledEvent] = []
 
     async def _fh(e):
@@ -386,11 +386,11 @@ async def test_stream_and_poll_position_applied_once(stack, eventbus):
         eventbus, stack["tracker"], order_id="ord-1", broker_order_id="0001", qty=50.0
     )
 
-    # 스트림: 50주 증분.
-    await stack["applier"].apply_stream_increment(
+    # 누적 50 반영.
+    await stack["applier"].apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
-        increment=50.0,
+        observed_cumulative=50.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
@@ -413,7 +413,7 @@ async def test_stream_and_poll_position_applied_once(stack, eventbus):
 
 
 async def test_1945_regression_paper_poll_recovery(stack, eventbus):
-    """#1945 직격: paper 계좌에서 스트림 체결 통보 없이 폴로 체결을 복구하면,
+    """#1945 직격: paper 계좌에서 폴로 체결을 복구하면,
     positions 가 정확해지고 반복 buy/외부매수 오분류/반복 sell 연쇄가 발생하지
     않는다.
 
