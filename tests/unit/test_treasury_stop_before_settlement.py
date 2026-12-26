@@ -295,11 +295,15 @@ async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
 
 
 @both
+@pytest.mark.parametrize("failed", ["running", "stopped"])
 @pytest.mark.parametrize("freed_by", ["stop", "shutdown"])
 async def test_a_fill_whose_settlement_failed_is_freed_by_the_next_stop(
-    boot: Boot, mode: str, freed_by: str
+    boot: Boot, mode: str, freed_by: str, failed: str
 ) -> None:
-    """발행됐지만 정산되지 않은 체결의 예약은 정지가 풀고, 쓴 돈이 가용으로 보인다."""
+    """발행됐지만 정산되지 않은 체결의 예약은 정지가 풀고, 쓴 돈이 가용으로 보인다.
+
+    실행 중에 정산이 실패했으면 그 실행의 정지가, 멈춘 뒤였으면 다음 실행의 정지가 푼다.
+    """
     stack = await boot(mode, fund=True)
     manager = await stack.manage()
     await unsettled(stack)
@@ -308,14 +312,16 @@ async def test_a_fill_whose_settlement_failed_is_freed_by_the_next_stop(
     async def broken(*_: Any) -> None:
         raise RuntimeError("저장 실패")
 
-    await within(manager.stop_bot(BOT))
+    if failed == "stopped":
+        await within(manager.stop_bot(BOT))
     stack.treasury._persist_fill_settlement = broken  # type: ignore[method-assign]
     assert await stack.publisher.catch_up_once() == 1
     stack.treasury._persist_fill_settlement = persist  # type: ignore[method-assign]
     assert funds(stack) == (ALLOCATED - COST, COST, 0.0)
-    await within(manager.stop_bot(BOT))
-    assert funds(stack) == (ALLOCATED - COST, COST, 0.0)
-    await manager.start_bot(BOT)
+    if failed == "stopped":
+        await within(manager.stop_bot(BOT))
+        assert funds(stack) == (ALLOCATED - COST, COST, 0.0)
+        await manager.start_bot(BOT)
     if freed_by == "stop":
         await within(manager.stop_bot(BOT))
     else:

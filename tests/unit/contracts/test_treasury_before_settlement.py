@@ -4,7 +4,8 @@
   반영에서 추적 기록의 갱신과 발행 대기의 행은 한 트랜잭션 블록에 있다(가상의 것은
   ``test_virtual_fill_writes.py`` 가 본다).
 - **지워짐**: 발행됨으로 적는 문장은 ``EXPECTED_MARKS`` 의 둘에만 있고, 그 둘을 부르는
-  자리는 같은 블록에서 발행을 기다린 뒤다. 발행 대기의 행을 지우는 문장은 없다.
+  함수에는 그 줄보다 앞에 발행을 기다리는 줄이 있다. 줄의 차례만 본다 — 발행이 실패해도
+  발행됨으로 적는 것은 여기서 보이지 않고 동작 테스트가 잡는다. 행을 지우는 문장은 없다.
 - **읽음**: ``awaiting_settlement`` 를 읽는 자리는 ``EXPECTED_READS`` 의 셋이다. 정지의
   판정은 추적기를 읽은 뒤에, 만료의 회수는 예약의 항목을 읽기 전에 읽는다.
 - **배선**: 조립은 추적기와 체결 반영과 퍼블리셔에 같은 발행 대기를, 자금 관리에 그
@@ -112,7 +113,7 @@ def row_changes(sources: dict[str, str]) -> list[tuple[str, str]]:
 
 
 def markers(sources: dict[str, str]) -> list[tuple[str, str, str]]:
-    """발행됨으로 적는 것을 부르는 (파일, 함수, 앞에서 기다린 발행). 없으면 빈 글."""
+    """발행됨으로 적는 것을 부르는 (파일, 함수, 앞줄에서 기다린 발행). 없으면 빈 글."""
     found = []
     for path, source in sources.items():
         if "mark_published" not in source and "mark_key_published" not in source:
