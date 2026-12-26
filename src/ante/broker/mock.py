@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ante.broker.base import BrokerAdapter, ensure_order_side
+from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
 from ante.broker.exceptions import BrokerError, OrderNotFoundError
 from ante.broker.models import CommissionInfo
 from ante.core import clock
@@ -161,6 +162,11 @@ class MockBrokerAdapter(BrokerAdapter):
             sell_commission_rate=config.get("sell_commission_rate", 0.00195),
         )
 
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """시장가와 지정가. 가격의 조건을 흉내 내지 않는다."""
+        return frozenset({"market", "limit"})
+
     async def connect(self) -> None:
         """Mock 연결 (항상 성공). 멱등: 이미 연결됐으면 no-op."""
         if self.is_connected:
@@ -237,6 +243,7 @@ class MockBrokerAdapter(BrokerAdapter):
     ) -> str:
         """주문 접수 및 시뮬레이션 체결."""
         ensure_order_side(side)
+        ensure_order_type(order_type, self.accepted_order_types(self.config))
         if self._fill_mode == FillMode.REJECT:
             msg = f"Mock 주문 거부: {symbol} {side} {quantity}"
             raise BrokerError(msg)

@@ -127,9 +127,9 @@ class Chain:
         for kind in RECORDED:
             self.bus.subscribe(kind, self._record)
 
-    async def ask(self, order_type: Any, side: str = "sell", **over: Any) -> None:
+    async def ask(self, kind: Any, side: str = "sell", **over: Any) -> None:
         """주문 하나를 낸다. 가격 둘은 어느 유형에서나 유효한 값이다."""
-        priced = order_type not in ("market", "stop")
+        priced = kind not in ("market", "stop")
         await self.bus.publish(
             OrderRequestEvent(
                 **{
@@ -139,7 +139,7 @@ class Chain:
                     "symbol": SYMBOL,
                     "side": side,
                     "quantity": 1.0,
-                    "order_type": order_type,
+                    "order_type": kind,
                     "price": PRICE if priced else None,
                     "stop_price": PRICE,
                     **over,

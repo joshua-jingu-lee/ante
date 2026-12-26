@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ante.account.models import TradingMode
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
+from ante.broker.order_types import VIRTUAL_ORDER_TYPES
 from ante.core import clock
 from ante.strategy.base import OrderView
 
@@ -207,9 +208,6 @@ class VirtualExecutor:
         if not isinstance(event, OrderApprovedEvent):
             return
 
-        if event.order_type in ("stop", "stop_limit"):
-            return
-
         if event.bot_id not in self._bot_ids:
             return
 
@@ -232,6 +230,12 @@ class VirtualExecutor:
         side = event.side
         quantity = event.quantity
         order_type = event.order_type
+
+        if not isinstance(order_type, str) or order_type not in VIRTUAL_ORDER_TYPES:
+            await self._fail_order(
+                event, error_message="virtual_order_type_not_accepted"
+            )
+            return
 
         blocked_reason = await self._gate_blocked_reason(
             account_id, fetched, fetch_failed=fetch_failed

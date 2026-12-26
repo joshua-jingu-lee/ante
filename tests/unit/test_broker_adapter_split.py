@@ -254,8 +254,8 @@ class TestKISDomesticAdapterAPI:
         return resp
 
     async def test_place_order_stop_raises(self, adapter):
-        """stop 주문 시 ValueError."""
-        with pytest.raises(ValueError, match="stop"):
+        """없는 유형인 stop은 BrokerError."""
+        with pytest.raises(BrokerError, match="stop"):
             await adapter.place_order("005930", "buy", 10, order_type="stop")
 
 

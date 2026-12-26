@@ -225,9 +225,9 @@ class TestKISAdapterMapping:
         assert data["ORD_UNPR"] == "70000"
 
     async def test_stop_order_raises(self):
-        """stop 주문은 ValueError."""
+        """없는 유형인 stop은 BrokerError."""
         adapter = KISAdapter(KIS_CONFIG)
-        with pytest.raises(ValueError, match="stop"):
+        with pytest.raises(BrokerError, match="stop"):
             await adapter.place_order("005930", "buy", 10, order_type="stop")
 
     def test_normalize_symbol(self):
@@ -466,8 +466,8 @@ class TestKISAdapterAPI:
         assert order_id == "0001234567"
 
     async def test_place_order_stop_raises(self, adapter):
-        """stop 주문 시 ValueError."""
-        with pytest.raises(ValueError, match="stop"):
+        """없는 유형인 stop은 BrokerError."""
+        with pytest.raises(BrokerError, match="stop"):
             await adapter.place_order("005930", "buy", 10, order_type="stop")
 
     async def test_cancel_order(self, adapter):

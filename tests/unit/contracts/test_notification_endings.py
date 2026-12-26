@@ -50,6 +50,7 @@ EVENTS = {
     "청산 차단: account not_ready — 수동 청산 필요": _ORDER,
     "주문 접수 여부 미상": _ORDER,
     "삭제 중이거나 삭제된 봇의 주문을 내지 않음": _ORDER,
+    "받지 않는 주문 유형 — 주문을 내지 않음": _ORDER,
     "주문 취소 실패": _ORDER,
     "Rule warning: {}": _ORDER,
     "체결 over-attribution 의심 (모의 fallback)": _CHECK,

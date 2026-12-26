@@ -69,7 +69,8 @@ class StopOnFill(Idle):
                 symbol="005930",
                 side="sell",
                 quantity=1.0,
-                order_type="stop",
+                order_type="stop_limit",
+                price=85.0,
                 stop_price=90.0,
             )
         ]
@@ -137,6 +138,7 @@ class GateRig(Rig):
             account_id=ACCT,
             status=AccountStatus.ACTIVE,
             broker_type="kis-domestic",
+            broker_config={"is_paper": False},
             trading_mode=TradingMode.LIVE,
             currency="KRW",
             exchange="KRX",
@@ -265,7 +267,8 @@ class GateRig(Rig):
         await asyncio.wait_for(self.bus.publish(event), QUICK)
 
     async def ask_stop(self, bot_id: str = BOT, **kw: Any) -> None:
-        await self.ask(bot_id, **{"order_type": "stop", "stop_price": 90.0, **kw})
+        stop = {"order_type": "stop_limit", "stop_price": 90.0, "price": 85.0}
+        await self.ask(bot_id, **{**stop, **kw})
 
     async def ask_modify(self, bot_id: str = BOT) -> None:
         event = OrderModifyEvent(
@@ -471,7 +474,7 @@ async def test_a_stop_limit_follows_the_same_row(
     rig: GateRig, standing: Standing
 ) -> None:
     await _stand(rig, standing)
-    await rig.ask_stop(order_type="stop_limit", price=85.0)
+    await rig.ask_stop()
     if standing is Standing.LISTED:
         assert len(rig.stops.get_orders_for_bot(BOT)) == 1
         return
@@ -523,7 +526,7 @@ async def test_a_late_stop_of_a_deleted_bot_is_not_registered(rig: GateRig) -> N
     rig.lookup.open()
     await rig.drain()
     await rig.assert_nothing_left()
-    assert rig.refused().order_type == "stop"
+    assert rig.refused().order_type == "stop_limit"
 
 
 async def test_a_stop_waiting_for_its_registration_is_not_registered(
@@ -540,7 +543,7 @@ async def test_a_stop_waiting_for_its_registration_is_not_registered(
     rig.lookup.open()
     await rig.drain()
     await rig.assert_nothing_left()
-    assert rig.refused().order_type == "stop"
+    assert rig.refused().order_type == "stop_limit"
 
 
 async def test_a_requested_sell_of_a_deleted_bot_is_not_submitted(
@@ -571,7 +574,7 @@ async def test_a_triggered_stop_of_a_deleted_bot_is_not_submitted(
     rig.lookup.open()
     await rig.drain()
     await rig.assert_nothing_left()
-    assert rig.refused().order_type == "market"
+    assert rig.refused().order_type == "limit"
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
@@ -762,13 +765,20 @@ async def test_a_suspended_account_keeps_no_stop(rig: GateRig, running: bool) ->
     assert rig.notes(TITLE) == []
 
 
-@pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
-async def test_an_unreadable_account_refuses_the_stop(
-    rig: GateRig, order_type: str
-) -> None:
+async def test_a_plain_stop_never_reaches_the_gateway(rig: GateRig) -> None:
+    """일반 스탑은 규칙 엔진이 거부해 등록도 관문의 거부도 없다."""
+    await rig.rested()
+    await rig.ask_stop(order_type="stop", price=None)
+    (rejected,) = rig.of(OrderRejectedEvent)
+    assert rejected.reason.startswith("Order type not accepted by this account: 'stop'")
+    assert rig.of(OrderFailedEvent) == []
+    await rig.assert_nothing_left()
+
+
+async def test_an_unreadable_account_refuses_the_stop(rig: GateRig) -> None:
     await rig.rested()
     rig.approved.close()
-    rig.spawn(rig.ask_stop(order_type=order_type, price=85.0))
+    rig.spawn(rig.ask_stop())
     await until(lambda: rig.approved.seen, WAIT)
     rig.lookup_down = True
     rig.approved.open()

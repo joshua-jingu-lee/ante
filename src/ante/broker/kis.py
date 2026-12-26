@@ -11,7 +11,7 @@ from collections import OrderedDict, deque
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
-from ante.broker.base import BrokerAdapter, ensure_order_side
+from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
 from ante.broker.circuit_breaker import CircuitBreaker, cb_exempt
 from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
@@ -26,7 +26,6 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     AuthenticationError,
-    BrokerError,
     CircuitOpenError,
     ModifyOrgnoUnavailableError,
     OrderNotFoundError,
@@ -51,7 +50,7 @@ from ante.core import clock
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     import aiohttp
 
@@ -120,6 +119,8 @@ _PSBL_ORDER_TR_ID_PAPER = "VTTC8908R"
 _PSBL_ORDER_TR_ID_LIVE = "TTTC8908R"
 
 _AUTH_PATH = "/oauth2/tokenP"
+
+_ORD_DVSN = {"market": "01", "limit": "00"}
 
 
 _TokenCacheKey = tuple[str, str, str]
@@ -321,6 +322,12 @@ class KISRetryHandler:
         await asyncio.sleep(wait)
 
 
+def reads_paper(config: Mapping[str, Any]) -> bool:
+    """모의투자인지. 값이 없으면 모의이고, 있으면 그 값의 참 거짓으로 읽는다."""
+    value: bool = config.get("is_paper", True)
+    return value
+
+
 class KISBaseAdapter(BrokerAdapter):
     """KIS Open API 공통 레이어 (인증, HTTP, 에러 처리, 재시도, 서킷브레이커).
 
@@ -338,7 +345,7 @@ class KISBaseAdapter(BrokerAdapter):
         self.app_key: str = config["app_key"]
         self.app_secret: str = config["app_secret"]
         self.account_no: str = config["account_no"]
-        self.is_paper: bool = config.get("is_paper", True)
+        self.is_paper: bool = reads_paper(config)
         self._eventbus = eventbus
 
         if self.is_paper:
@@ -915,6 +922,13 @@ class KISDomesticAdapter(KISBaseAdapter):
 
         self._krx_fwdg_orgno_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """시장가와 지정가, 실전투자이면 스톱지정가도."""
+        if reads_paper(broker_config):
+            return frozenset({"market", "limit"})
+        return frozenset({"market", "limit", "stop_limit"})
+
     def _balance_params(self) -> dict[str, str]:
         """잔고 조회 공통 파라미터."""
         return {
@@ -1035,12 +1049,12 @@ class KISDomesticAdapter(KISBaseAdapter):
         price: float | None = None,
         stop_price: float | None = None,
     ) -> str:
-        """주문 접수. KIS는 stop order 미지원."""
+        """주문 접수. 스톱지정가는 직접 내지 않는다."""
         ensure_order_side(side)
-        if order_type in ("stop", "stop_limit"):
+        if order_type == "stop_limit":
             raise ValueError(
-                f"KIS does not support {order_type} orders natively. "
-                "Use StopOrderManager for stop order emulation."
+                "stop_limit orders are not submitted directly. "
+                "StopOrderManager converts them to limit orders."
             )
 
         if side == "buy":
@@ -1104,16 +1118,8 @@ class KISDomesticAdapter(KISBaseAdapter):
 
     def _map_order_type(self, order_type: str) -> str:
         """KIS ORD_DVSN 코드 매핑."""
-        mapping = {
-            "market": "01",
-            "limit": "00",
-            "conditional": "02",
-            "best": "03",
-            "priority": "04",
-        }
-        if not isinstance(order_type, str) or order_type not in mapping:
-            raise BrokerError(f"지원하지 않는 주문 유형: {order_type!r}")
-        return mapping[order_type]
+        ensure_order_type(order_type, frozenset(_ORD_DVSN))
+        return _ORD_DVSN[order_type]
 
     def _map_order_status(self, status_code: str) -> str:
         """KIS 주문 상태 코드 매핑."""
