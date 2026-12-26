@@ -7,6 +7,7 @@ import os
 import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -231,6 +232,7 @@ class Services:
     strategy_snapshot: Any = None
     api_gateway: Any = None
     stream_integrations: dict[str, Any] = field(default_factory=dict)
+    stream_down_since: dict[str, datetime] = field(default_factory=dict)
     reconcile_schedulers: dict[str, Any] = field(default_factory=dict)
     fill_schedulers: dict[str, Any] = field(default_factory=dict)
     fill_catch_up_failed_accounts: set[str] = field(default_factory=set)
@@ -1380,6 +1382,7 @@ async def _init_stream_integration(
         stop_order_manager=stop_order_manager,
         gateway=gateway,
         fill_applier=s.fill_applier,
+        down_since=s.stream_down_since.get(account_id),
     )
 
     await integration.start()
@@ -1436,6 +1439,7 @@ async def _publish_stream_failure(
     else:
         cause = "실시간 시세 연동을 시작하지 못했습니다."
         retry = "1분마다 다시 시도합니다."
+    s.stream_down_since[account_id] = clock.now(UTC)
     await s.eventbus.publish(
         NotificationEvent(
             level="error",
