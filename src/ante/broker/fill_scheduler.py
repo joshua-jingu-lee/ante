@@ -273,6 +273,7 @@ class FillReconcileScheduler:
         )
 
         applied = 0
+        filled: list[tuple[str, str]] = []
         for item in history:
             broker_order_id = str(item.get("order_id", ""))
             if not broker_order_id:
@@ -298,6 +299,7 @@ class FillReconcileScheduler:
             )
             if delta > 0:
                 applied += 1
+                filled.append((broker_order_id, item_date))
 
         applied += await self._apply_position_fallback()
 
@@ -305,7 +307,7 @@ class FillReconcileScheduler:
         self._expire_stale_fallback_verify(before_date=today)
         self._last_success_poll_date = today
         await self._watch_stop_limits(
-            history, open_orders, watch, from_date=from_date, today=today
+            history, open_orders, watch, filled, from_date=from_date, today=today
         )
         return applied
 
@@ -322,13 +324,19 @@ class FillReconcileScheduler:
         history: list[dict[str, Any]],
         open_orders: list[OrderTrackerRecord],
         late_orders: list[OrderTrackerRecord],
+        filled: list[tuple[str, str]],
         *,
         from_date: str,
         today: str,
     ) -> None:
         """스톱지정가의 감시를 판정하고 알린다(spec 18 §6.4)."""
         with self._logging_watch_failure():
-            opened = [o for o in open_orders if o.order_type == "stop_limit"]
+            joined = await self._filled_since_start(
+                filled, [*open_orders, *late_orders]
+            )
+            opened = [
+                o for o in [*open_orders, *joined] if o.order_type == "stop_limit"
+            ]
             late = [o for o in late_orders if o.order_type == "stop_limit"]
             poll = WatchedPoll(
                 at=clock.now(UTC),
@@ -359,6 +367,19 @@ class FillReconcileScheduler:
                     if self._eventbus is not None:
                         await self._eventbus.publish(event)
                     self._stop_limit_watch.remember(finding)
+
+    async def _filled_since_start(
+        self, filled: list[tuple[str, str]], read: list[OrderTrackerRecord]
+    ) -> list[OrderTrackerRecord]:
+        """폴이 시작한 뒤에 적혔고 이 폴에서 체결이 반영된 주문."""
+        known = {(o.broker_order_id, o.submitted_date) for o in read}
+        records = [
+            await self._tracker.find_by_broker_order(self._account_id, number, date)
+            for number, date in filled
+            if (number, date) not in known
+        ]
+        ids = {o.order_id for o in read}
+        return [r for r in records if r is not None and r.order_id not in ids]
 
     def _symbol_label(self, symbol: str) -> str:
         """알림에 적는 종목의 표기."""

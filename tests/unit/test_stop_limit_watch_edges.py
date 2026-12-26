@@ -225,6 +225,7 @@ class Lookups:
     def __init__(self, tracker: Any) -> None:
         self._real = tracker
         self.asked: list[str] = []
+        self.found: list[str] = []
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._real, name)
@@ -232,6 +233,10 @@ class Lookups:
     async def lookup_order_id(self, account: str, number: str, day: str) -> Any:
         self.asked.append(number)
         return await self._real.lookup_order_id(account, number, day)
+
+    async def find_by_broker_order(self, account: str, number: str, day: str) -> Any:
+        self.found.append(number)
+        return await self._real.find_by_broker_order(account, number, day)
 
 
 @pytest.mark.parametrize(
@@ -255,6 +260,21 @@ async def test_a_number_is_looked_up_only_for_a_match(
         await bench.poll(own(), row)
     assert tracker.asked == ["0000000077"] * asked
     assert bench.broker.calls == 4
+
+
+async def test_a_fill_of_an_order_read_at_the_start_reads_no_record(
+    bench: Bench,
+) -> None:
+    await bench.order(side="buy")
+    late = await bench.order("0000000002", side="buy", order_type="limit")
+    await bench.tracker.mark_terminal(late, OrderStatus.CANCELLED)
+    await bench.order("0000000003", side="buy", order_type="limit")
+    tracker: Any = Lookups(bench.tracker)
+    bench.scheduler._tracker = tracker
+    rows = [filled(f"000000000{n}", sll_buy_dvsn_cd="02") for n in (1, 2, 3)]
+    assert await bench.poll(*rows) == []
+    held = await bench.positions.get_current("bot1", SYMBOL, account_id="acct1")
+    assert (held["quantity"], tracker.asked, tracker.found) == (30.0, [], [])
 
 
 @pytest.mark.parametrize("name", ALERTS)

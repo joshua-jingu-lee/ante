@@ -224,6 +224,41 @@ async def test_b8_a_failed_poll_is_not_counted(bench: Bench) -> None:
     assert await bench.poll() == C
 
 
+@pytest.mark.parametrize(
+    ("over", "row", "expected"),
+    [
+        pytest.param({}, filled(stpm_cndt_pric=""), B, id="blank"),
+        pytest.param({}, filled(stpm_cndt_pric="901"), B, id="other"),
+        pytest.param({}, filled(), NONE, id="same"),
+        pytest.param({}, filled(stpm_cndt_pric="", rjct_qty="4"), D, id="rejected"),
+        pytest.param({}, filled(stpm_cndt_pric="", tot_ccld_qty="3"), B, id="part"),
+        pytest.param(
+            {"order_type": "limit", "stop_price": None},
+            filled(stpm_cndt_pric=""),
+            NONE,
+            id="limit",
+        ),
+    ],
+)
+async def test_b4_an_order_recorded_and_filled_within_one_poll_is_watched(
+    bench: Bench, over: Raw, row: Raw, expected: Alerts
+) -> None:
+    """이력의 조회가 도는 동안 제출이 적히고 그 폴에서 체결이 반영된다."""
+    await bench.order("0000000005", order_type="limit", stop_price=None)
+    real = bench.broker.get_order_history
+
+    async def submitted_meanwhile(**dates: Any) -> list[dict[str, Any]]:
+        await bench.order(**over)
+        return await real(**dates)
+
+    bench.broker.get_order_history = submitted_meanwhile
+    assert await bench.poll(row) == expected
+    record = await bench.tracker.get("ord-1")
+    assert record is not None and record.recorded_filled_qty > 0
+    bench.broker.get_order_history = real
+    assert await bench.poll(row) == NONE
+
+
 # ── 다 ──
 
 

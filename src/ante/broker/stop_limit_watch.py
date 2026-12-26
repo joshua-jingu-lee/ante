@@ -80,7 +80,11 @@ class HistoryRow:
 
 @dataclass(frozen=True, slots=True)
 class WatchedPoll:
-    """폴 하나의 재료. 주문은 폴이 시작할 때 읽은 ``stop_limit``뿐이다."""
+    """폴 하나의 재료. 주문은 ``stop_limit``뿐이다.
+
+    ``open_orders``는 폴이 시작할 때 열려 있던 주문과, 그 뒤에 적혀 이 폴에서 체결이
+    반영된 주문이다.
+    """
 
     at: datetime
     from_date: str

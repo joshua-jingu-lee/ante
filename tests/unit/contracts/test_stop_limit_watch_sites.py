@@ -30,6 +30,7 @@ WATCH, POLLER = "broker/stop_limit_watch.py", "broker/fill_scheduler.py"
 FOUR = {"original_order_id", "stop_price", "rejected_quantity", "cancelled"}
 POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 STEP = (POLLER, "FillReconcileScheduler._watch_stop_limits")
+JOINED = (POLLER, "FillReconcileScheduler._filled_since_start")
 CLI = ("cli/commands/broker.py", "order_history._run_order_history")
 IPC = ("ipc/registry.py", "_handle_broker_order_history")
 
@@ -98,7 +99,7 @@ def reached(sources: _Sources) -> set[str]:
     return {
         ast.unparse(node.func)
         for site, node in _nodes({POLLER: sources[POLLER]})
-        if site == STEP
+        if site in (STEP, JOINED)
         and isinstance(node, ast.Call)
         and ast.unparse(node.func).startswith("self.")
     }
@@ -132,6 +133,8 @@ def test_the_watch_only_reads() -> None:
     assert reached(_sources()) == {
         "self._logging_watch_failure",
         "self._tracker.lookup_order_id",
+        "self._tracker.find_by_broker_order",
+        "self._filled_since_start",
         "self._stop_limit_watch.suspects",
         "self._stop_limit_watch.judge",
         "self._stop_limit_watch.remember",
