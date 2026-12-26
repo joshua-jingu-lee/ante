@@ -12,6 +12,7 @@ import ast
 import asyncio
 import dataclasses
 import json
+import logging
 import shutil
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC
@@ -32,7 +33,7 @@ from ante.core import clock
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import OrderSubmittedEvent, OrderValidatedEvent
-from ante.main import _subscribe_order_tracker
+from ante.main import _init_fill_outbox_publisher, _subscribe_order_tracker
 from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
@@ -40,7 +41,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury.treasury import Treasury
-from tests.e2e import harness
+from tests.e2e import harness, judges
 from tests.e2e import test_stop_before_settlement as scenario
 from tests.e2e.harness import DaemonHarness
 from tests.e2e.judges import judge_ledger
@@ -101,6 +102,7 @@ class FakeDaemon:
         self.reads_waiting = reads_waiting
         self.cell = scenario.VIRTUAL
         self.strategy_id = ""
+        self.down = False
 
     def run(self, work: Callable[[Services], Awaitable[Any]]) -> None:
         async def _run() -> None:
@@ -168,9 +170,26 @@ class FakeDaemon:
         return Services(bus, treasury, strategies, applier, publisher)
 
     def boot(self) -> float:
+        """처음이면 잔고를 넣고, 멈췄다 다시 뜬 것이면 제품의 기동의 재전달을 부른다."""
+        if self.down:
+            self.down = False
+            self.run(self._redeliver)
+            return 0.0
         cash = float(scenario.INITIAL_CASH)
         self.run(lambda s: s.treasury.set_account_balance(cash))
         return 0.0
+
+    async def _redeliver(self, s: Services) -> None:
+        try:
+            await _init_fill_outbox_publisher(
+                SimpleNamespace(fill_outbox_publisher=s.publisher)  # type: ignore[arg-type]
+            )
+        finally:
+            await s.publisher.stop()
+
+    def stop(self) -> int:
+        self.down = True
+        return 0
 
     def request(self, *args: str) -> dict[str, Any]:
         params = args[args.index("--params") + 1]
@@ -224,6 +243,9 @@ class FakeDaemon:
         return {"bot": {"status": "stopped"}, "cleanup": StopCleanup().payload()}
 
     def settle(self) -> None:
+        """놓인 발행. 멈춰 있으면 다음 기동이 한다."""
+        if self.down:
+            return
         self.run(lambda s: s.publisher.catch_up_once())
 
     def cli(self, *args: str) -> dict[str, Any]:
@@ -239,7 +261,9 @@ class FakeDaemon:
 
 
 @pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDaemon]:
+def fake(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> Iterator[FakeDaemon]:
     """데몬만 대역인 하네스. ``cleanup``은 신호를 다루므로 부르지 않는다."""
     monkeypatch.delenv(harness.INSTALLED_BIN_ENV, raising=False)
     monkeypatch.delenv(harness.RECORD_DIR_ENV, raising=False)
@@ -250,13 +274,21 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDaemon]:
     def _cli(*args: str, **kwargs: Any) -> Any:
         return daemon.cli(*args) if args[:2] in RUNTIME else real_cli(*args, **kwargs)
 
+    def _records() -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(logger=r.name, message=r.getMessage())
+            for r in caplog.records
+        ]
+
     def _release() -> None:
         real_release()
         daemon.settle()
 
     monkeypatch.setattr(made, "cli", _cli)
     monkeypatch.setattr(made, "start", daemon.boot)
-    monkeypatch.setattr(made, "stop", lambda: 0)
+    monkeypatch.setattr(made, "stop", daemon.stop)
+    monkeypatch.setattr(made, "last_boot_records", _records)
+    caplog.set_level(logging.INFO, logger="ante.main")
     monkeypatch.setattr(made, "release_settlements", _release)
     for name in ("BALANCE_SYNC_SECONDS", "SETTLE_SECONDS"):
         monkeypatch.setattr(scenario, name, 0.0)
@@ -311,6 +343,41 @@ def test_a_delivery_that_was_not_held_is_noticed(fake: FakeDaemon) -> None:
     assert _wrong_cells(raised.value) == {
         "stopped: still held": ((1, True, 0), scenario.LIVE.held)
     }
+
+
+def _run_shutdown(fake: FakeDaemon) -> None:
+    scenario.test_a_server_stopped_before_the_settlement_keeps_the_reservation(fake.env)
+
+
+def test_the_shutdown_scenario_reads_what_the_cli_prints(fake: FakeDaemon) -> None:
+    _run_shutdown(fake)
+    assert judge_ledger(fake.env.db_path) == []
+
+
+def test_a_release_before_the_shutdown_is_read(fake: FakeDaemon) -> None:
+    """회수가 발행 대기를 읽지 않으면 멈춘 뒤의 자금과 회수의 거래 기록이 어긋난다."""
+    fake.reads_waiting = False
+    with pytest.raises(AssertionError) as raised:
+        _run_shutdown(fake)
+    assert _wrong_cells(raised.value) == {
+        "down: funds": (scenario.RELEASED, scenario.RESERVED),
+        "booted: released by the stop": (1, 0),
+    }
+
+
+def test_a_judge_that_refuses_the_reservation_is_noticed(
+    fake: FakeDaemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4가 정산을 기다리는 예약을 받지 않으면 멈춘 DB의 등식의 칸만 어긋난다."""
+    old = "WHEN COALESCE(o.status, 'filled') = 'filled' AND EXISTS ("
+    query = judges.LEDGER_QUERIES["R4"]
+    assert query.count(old) == 1
+    refusing = query.replace(old, "WHEN 0 AND EXISTS (")
+    monkeypatch.setitem(judges.LEDGER_QUERIES, "R4", refusing)
+    with pytest.raises(AssertionError) as raised:
+        _run_shutdown(fake)
+    said = ("R4", "추적 없음 != open|partially_filled|expired")
+    assert _wrong_cells(raised.value) == {"down: ledger": ([said], [])}
 
 
 def test_only_what_needs_the_daemon_is_faked() -> None:

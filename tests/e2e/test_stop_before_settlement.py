@@ -12,6 +12,10 @@
 기다리는 매수의 예약을 남긴다. 두 계좌의 매수 수수료율은 0이라 예약은 주문 금액이고,
 가상 체결은 ``VirtualExecutor``의 기본 요율의 수수료를 함께 쓴다.
 
+붙든 채 서버까지 멈추는 칸은 가상만 있고 「재시작 뒤의 예약」을 본다: 예약은 DB에 남고
+다음 기동의 재전달이 지출로 옮긴다. 멈춘 DB에 공통 판정의 등식을 바로 물어, 정산을
+기다리는 예약을 판정이 받아들이는지도 본다(끝의 판정이 볼 때는 정산돼 있다).
+
 값은 모두 모아 두고 데몬을 멈춘 뒤에 단언한다 — 어긋나도 공통 판정이 돌게 하기
 위해서다. 알려진 한계: KST 자정을 걸치면 주문 추적기가 체결 앞의 매수를 만료로 처리할
 수 있다.
@@ -29,6 +33,7 @@ import pytest
 
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
 from tests.e2e.harness import DaemonHarness, adopt_strategy, wait_until
+from tests.e2e.judges import MAIN_LOGGERS, judge_ledger
 from tests.e2e.netguard.cancel_gate import HOLD_SECONDS
 from tests.e2e.test_bot_lifecycle_overlap import (
     CLEAN,
@@ -44,6 +49,7 @@ INITIAL_CASH = 1_000_000
 ALLOCATION = 500_000
 BALANCE_SYNC_SECONDS = 20.0
 SETTLE_SECONDS = 15.0
+REDELIVERY = "기동 outbox 재전달"
 UPDATE_CHECKER_MODULE = "ante.update.checker"
 
 RESERVED = (PRICE, ALLOCATION - PRICE, 0)
@@ -64,7 +70,7 @@ class Cell:
 
     @property
     def settled(self) -> tuple[float, float, float]:
-        return (0, ALLOCATION - self.spent, self.spent)
+        return (0, round(ALLOCATION - self.spent, 6), round(self.spent, 6))
 
     @property
     def held(self) -> tuple[int, bool, int]:
@@ -205,9 +211,10 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_before_its_settlement(
     daemon.release_settlements()
     print(f"STOP-BEFORE-SETTLEMENT | 붙듦부터 놓음까지 {held_seconds:.1f}초")
 
-    settled = (0, round(cell.settled[1], 6), round(cell.settled[2], 6))
     seen["settled: funds"] = wait_until(
-        lambda: _funds(daemon, cell), lambda f: f == settled, seconds=SETTLE_SECONDS
+        lambda: _funds(daemon, cell),
+        lambda f: f == cell.settled,
+        seconds=SETTLE_SECONDS,
     )
     seen["settled: fills"] = _recorded(daemon, "fill")
     seen["settled: released by the stop"] = _recorded(daemon, "bot_stopped_release")
@@ -222,7 +229,7 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_before_its_settlement(
         "stopped: released by the stop": 0,
         "stopped: still held": cell.held,
         "stopped: within the hold": True,
-        "settled: funds": settled,
+        "settled: funds": cell.settled,
         "settled: fills": 1,
         "settled: released by the stop": 0,
         "daemon stop": 0,
@@ -246,7 +253,74 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_before_its_settlement(
             "daemon stop": 1,
         },
     )
+    _assert_no_network(daemon)
+
+
+def _assert_no_network(daemon: DaemonHarness) -> None:
     unexpected = [
         a for a in daemon.net_attempts() if UPDATE_CHECKER_MODULE not in a["modules"]
     ]
     assert unexpected == []
+
+
+def _redelivered(daemon: DaemonHarness) -> list[str]:
+    """마지막 기동의 재전달의 줄."""
+    return [
+        record.message
+        for record in daemon.last_boot_records()
+        if record.logger in MAIN_LOGGERS and record.message.startswith(REDELIVERY)
+    ]
+
+
+def test_a_server_stopped_before_the_settlement_keeps_the_reservation(
+    daemon: DaemonHarness,
+) -> None:
+    """붙든 채 봇과 서버를 멈추면 예약이 남고, 놓고 다시 띄우면 재전달이 정산한다."""
+    cell = VIRTUAL
+    _run_bot(daemon, cell)
+    before, after = cell.entries
+    _held_since(daemon, before, cell.seconds)
+    daemon.cli("bot", "stop", BOT_ID)
+    _held_since(daemon, after, SETTLE_SECONDS)
+
+    seen: dict[str, Any] = {"down: daemon stop": daemon.stop()}
+    seen["down: funds"] = _funds(daemon, cell)
+    seen["down: still held"] = _held(daemon)
+    seen["down: ledger"] = [(f.rule, f.detail) for f in judge_ledger(daemon.db_path)]
+    daemon.release_settlements()
+
+    daemon.start()
+    seen["booted: redelivered"] = _redelivered(daemon)
+    seen["booted: funds"] = _funds(daemon, cell)
+    seen["booted: fills"] = _recorded(daemon, "fill")
+    seen["booted: released by the stop"] = _recorded(daemon, "bot_stopped_release")
+    seen["daemon stop"] = daemon.stop()
+
+    expected = {
+        "down: daemon stop": 0,
+        "down: funds": RESERVED,
+        "down: still held": cell.held,
+        "down: ledger": [],
+        "booted: redelivered": [f"{REDELIVERY}: 1건"],
+        "booted: funds": cell.settled,
+        "booted: fills": 1,
+        "booted: released by the stop": 0,
+        "daemon stop": 0,
+    }
+    assert_outcome(seen, expected)
+    assert_outcome_rejects(
+        seen,
+        expected,
+        {
+            "down: daemon stop": 1,
+            "down: funds": RELEASED,
+            "down: still held": (after, True, 0),
+            "down: ledger": [("R4", "추적 없음 != open|partially_filled|expired")],
+            "booted: redelivered": [],
+            "booted: funds": RESERVED,
+            "booted: fills": 0,
+            "booted: released by the stop": 1,
+            "daemon stop": 1,
+        },
+    )
+    _assert_no_network(daemon)
