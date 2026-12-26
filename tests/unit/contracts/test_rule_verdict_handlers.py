@@ -114,7 +114,7 @@ def _body(function: _Function) -> list[ast.stmt]:
     return [
         statement
         for statement in function.body
-        if not isinstance(statement, ast.ImportFrom)
+        if not isinstance(statement, ast.Import | ast.ImportFrom)
         and not (
             isinstance(statement, ast.Expr)
             and isinstance(statement.value, ast.Constant)

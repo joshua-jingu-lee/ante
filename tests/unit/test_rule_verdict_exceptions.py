@@ -12,7 +12,9 @@
 - ``ACCOUNT_FIELDS``: ``RuleContext`` 의 필드 설명이 기본값을 정한 계좌의 필드.
 - ``OWN_REASON``: 실패의 사유를 스펙이 따로 정한 조회.
 - ``WORDING``: 사유의 글을 만드는 변환. 대신하는 글이 들어갈 뿐 판정은 같다.
-- ``CLAIM``: 정정의 거부를 확정하는 표시 자체.
+- ``CLAIM``: 정정의 거부를 확정하는 문장과 그것을 부르는 자리.
+- ``UNSAID``: 거부의 사유를 만들고 내는 자리. 그 정정은 나가지 않지만 전략이 사유를
+  받지 못한다(실제 버스의 발행은 예외를 올리지 않는다).
 - ``Marks.aside``: 시세 조회의 태스크가 끝난 뒤의 정리. 판정은 결과를 따로 읽는다.
 """
 
@@ -94,7 +96,15 @@ WORDING: set[Call] = {
     ("_safe_repr", "render("),
     ("_safe_order_id", "str("),
 }
-CLAIM: set[Call] = {("_consume", "")}
+CLAIM: set[Call] = {
+    ("_consume", ""),
+    ("_refuse_failed_modify", "_consume("),
+    ("guarded", "refuse("),
+}
+UNSAID: set[Call] = {
+    ("_reject_modify", "OrderModifyRejectedEvent("),
+    ("_reject_modify", "self._eventbus.publish("),
+}
 
 UNREACHED: dict[Call, str] = {
     ("_safe_str", "repr("): "문자열이 아닌 값의 글",
@@ -110,8 +120,10 @@ UNREACHED: dict[Call, str] = {
     ("_tell_refusal", "logger.exception("): "거부를 낸 뒤의 알림의 실패",
     ("_tell_refusal", "_safe_str(event.bot_id)"): "거부를 낸 뒤의 알림의 실패",
     ("guarded", "logger.exception("): "거부를 부르다 난 예외",
+    ("guarded", "getattr("): "거부를 부르다 난 예외",
+    ("guarded", "_safe_str("): "거부를 부르다 난 예외",
 }
-"""표의 갈래가 부르지 않는 호출. 아래의 이중 실패의 칸이 셋을 지난다."""
+"""표의 갈래가 예외 없이 돌 때 부르지 않는 호출."""
 
 
 def _listed(site: Site, calls: Any) -> Call | None:
@@ -173,6 +185,11 @@ class _Cell:
         return self.claimed or self.early.outcome != (0, 0, [])
 
     @property
+    def exploded(self) -> bool:
+        """룰이 이미 예외를 내, 거부를 부르는 장치의 안에서 또 예외가 나는 칸이다."""
+        return self.scenario.name == "exploded"
+
+    @property
     def evaluated(self) -> int:
         return len(self.made.scripted.seen) if self.made.scripted else 0
 
@@ -188,10 +205,10 @@ def _problem(
     error = NEW_ERROR if lane == NEW else MODIFY_ERROR
     refused = (0, 0, [error])
     if cell.decided:
-        return _after_the_verdict(cell, error)
+        return _after_the_verdict(cell, site, error)
     if site.function in ("guarded", "_refuse_failed_request", "_refuse_failed_modify"):
         return None if outcome in (refused, (0, 0, [])) else f"거부의 뒤: {outcome}"
-    if cell.scenario.name == "exploded" and outcome == (0, 0, []):
+    if cell.exploded and outcome == (0, 0, []):
         return None
     if aside or _listed(site, WORDING):
         same = (*outcome[:2], len(outcome[2])) == (*base[0][:2], len(base[0][2]))
@@ -216,13 +233,15 @@ def _problem(
     return None if outcome == refused else f"{outcome}"
 
 
-def _after_the_verdict(cell: _Cell, error: str) -> str | None:
+def _after_the_verdict(cell: _Cell, site: Site, error: str) -> str | None:
     """판정이 난 뒤의 예외: 판정은 바뀌지 않고 정정의 거부는 하나다."""
     assert cell.seen is not None and cell.early is not None
     before, after = cell.early, cell.seen
     kept = [before.reasons]
     if cell.scenario.lane == NEW:
         kept.append([*before.reasons, error])
+    elif not (after.reasons or _listed(site, UNSAID) or cell.exploded):
+        return "거부의 사유가 없다"
     if after.reasons not in kept:
         return f"판정의 뒤의 거부: {after.reasons}"
     if after.validated != before.validated or after.sent != before.validated:

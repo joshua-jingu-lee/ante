@@ -14,7 +14,7 @@ Gateway pass-through까지 보강이 전파되는지 잠근다:
 - (b) RuleEngine 룰 평가 예외 거부 → 동일
 - (c) rule 통과 → Gateway not-implemented 거부도 enriched (same-instance pass-through)
 - (d) order_tracker 미주입 → "" graceful (무회귀)
-- (e) record 미발견(None) → "" graceful
+- (e) record 미발견(None) → "" graceful, 조회의 예외 → "" 로 거부 (#3901)
 - (f) account 불일치 record → enrich 안 함(no-op)
 - (g) RuleEngine/RuleEngineManager 기존 생성자(order_tracker 미전달) 무회귀
 """
@@ -283,10 +283,10 @@ async def test_record_not_found_keeps_empty_graceful(
     assert received[0].side == ""
 
 
-async def test_record_lookup_unrelated_exception_keeps_empty_graceful(
+async def test_record_lookup_exception_rejects_with_empty_symbol_side(
     mock_account_service: AsyncMock,
 ) -> None:
-    """tracker 조회가 어떤 예외로 실패해도 핸들러는 "" 로 계속 진행한다."""
+    """tracker 조회가 예외로 실패하면 룰이 없어도 빈 symbol/side 로 거부한다 (#3901)."""
 
     class _UnrelatedLookupError(Exception):
         pass
@@ -295,7 +295,6 @@ async def test_record_lookup_unrelated_exception_keeps_empty_graceful(
     tracker = AsyncMock()
     tracker.get = AsyncMock(side_effect=_UnrelatedLookupError("tracker down"))
     engine = _make_engine(mock_account_service, eventbus, tracker)
-    engine.add_account_rule(_RejectingRule("rejecter", {"type": "test"}))
 
     received: list[OrderModifyRejectedEvent] = []
     eventbus.subscribe(OrderModifyRejectedEvent, lambda e: received.append(e))
@@ -305,7 +304,7 @@ async def test_record_lookup_unrelated_exception_keeps_empty_graceful(
 
     tracker.get.assert_awaited_once_with("ord-2045")
     assert len(received) == 1
-    assert received[0].reason == "modify rejected for test"
+    assert received[0].reason == "Rule evaluation error"
     assert received[0].symbol == ""
     assert received[0].side == ""
 
