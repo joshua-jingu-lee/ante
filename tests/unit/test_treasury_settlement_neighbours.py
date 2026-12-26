@@ -625,20 +625,29 @@ async def test_a_stop_frees_what_is_left_when_it_gets_the_lock(boot: Boot) -> No
     assert released(stack) == [(4_000.0, "2건 예약 해제, 0건 유지(열린 주문)")]
 
 
-async def test_a_stop_overlapping_a_release_frees_and_records_nothing_twice(
-    boot: Boot,
+@pytest.mark.parametrize("by", ["stop", "expiry"])
+async def test_a_reclaim_overlapping_a_release_frees_and_records_nothing_twice(
+    boot: Boot, caplog: pytest.LogCaptureFixture, by: str
 ) -> None:
+    """앞의 해제가 다 푼 예약은 잠금을 기다린 회수가 풀지도, 풀었다고 적지도 않는다."""
     stack = await boot(fund=True)
     order_id, _ = await buy(stack)
-    await stack.tracker.mark_terminal(order_id, "cancelled")
+    await stack.tracker.mark_terminal(order_id, "expired")
+    treasury = stack.treasury
     async with stack.db.transaction():
-        first = asyncio.create_task(stack.treasury.release_reservation(BOT, order_id))
+        first = asyncio.create_task(treasury.release_reservation(BOT, order_id))
         await until(lambda: stack.db._write_lock._waiters, "해제가 잠금을 기다린다")
-        stop = asyncio.create_task(stack.treasury.reclaim_bot_reservations(BOT))
+        second = asyncio.create_task(
+            treasury.reclaim_bot_reservations(BOT)
+            if by == "stop"
+            else treasury._release_expired_reservations()
+        )
         await until(lambda: len(stack.db._write_lock._waiters or ()) == 2, "회수도")
-    assert await within(first) == pytest.approx(RESERVED)
-    await within(stop)
+    with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
+        assert await within(first) == pytest.approx(RESERVED)
+        await within(second)
     assert released(stack) == []
+    assert [m for m in caplog.messages if "예약 회수" in m or "예약 해제" in m] == []
     assert_ended(stack, 0.0)
 
 
