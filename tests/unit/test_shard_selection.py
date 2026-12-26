@@ -45,7 +45,7 @@ def test_repository_has_unit_test_files():
     assert "tests/unit/test_shard_selection.py" in FILES
 
 
-@pytest.mark.parametrize("total", range(1, 9))
+@pytest.mark.parametrize("total", range(1, 13))
 def test_every_file_lands_in_exactly_one_shard(total):
     buckets: dict[int, list[str]] = {i: [] for i in range(1, total + 1)}
     for path in FILES:
@@ -399,7 +399,7 @@ BROKEN_RECORDS = {
 }
 
 
-@pytest.mark.parametrize("total", range(1, 9))
+@pytest.mark.parametrize("total", range(1, 13))
 @pytest.mark.parametrize("state", sorted(RECORD_STATES))
 def test_assignment_is_a_partition_for_every_record_state(state, total):
     counts, record = RECORD_STATES[state]
@@ -408,7 +408,7 @@ def test_assignment_is_a_partition_for_every_record_state(state, total):
     assert all(1 <= index <= total for index in assignment.values())
 
 
-@pytest.mark.parametrize("total", range(1, 9))
+@pytest.mark.parametrize("total", range(1, 13))
 @pytest.mark.parametrize("name", sorted(BROKEN_RECORDS))
 def test_broken_record_falls_back_to_the_hash_split(tmp_path, name, total):
     record = shards.load_record(_write_record(tmp_path, BROKEN_RECORDS[name]))
