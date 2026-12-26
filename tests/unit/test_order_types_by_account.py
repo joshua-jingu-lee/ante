@@ -10,13 +10,18 @@ from typing import Any
 import pytest
 
 from ante.account.models import Account, TradingMode
+from ante.account.presets import BROKER_PRESETS
+from ante.account.service import AccountService
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
 from ante.broker.order_types import account_order_types
 from ante.broker.test import TestBrokerAdapter
+from ante.cli.commands.account import _resolve_credentials
+from ante.contracts.cli_errors import AccountUnknownCredentialKeyError
 from ante.core import clock
 from ante.core.database import Database
+from ante.eventbus.bus import EventBus
 from ante.eventbus.events import (
     Event,
     NotificationEvent,
@@ -188,6 +193,64 @@ def test_the_definition_reads_the_same_server_as_the_adapter(
     assert server in adapter.base_url
     assert account_order_types("kis-domestic", config, LIVE) == accepted
     assert account_order_types("kis-domestic", config, VIRTUAL) == {"market", "limit"}
+
+
+ABSENT = object()
+PAPER_VALUES = (ABSENT, True, False, None, 0, 1, "", "false", "true")
+
+
+@pytest.mark.parametrize("stored", PAPER_VALUES, ids=lambda v: f"config-{v!r:.8}")
+@pytest.mark.parametrize("secret", PAPER_VALUES, ids=lambda v: f"credential-{v!r:.8}")
+async def test_paper_kept_in_the_credentials_only_narrows_the_definition(
+    tmp_path: Any, secret: Any, stored: Any
+) -> None:
+    """어댑터는 인증정보까지 합쳐 읽고 정의는 설정만 읽는다.
+
+    답은 인증정보에만 거짓 값이 있을 때만 갈리고, 그때 정의는 모의투자로 읽어 덜
+    받는다. 어댑터의 서버가 받지 않는 유형을 정의가 받는 칸은 없다.
+    """
+    saved = make_account(
+        ACCT, broker_config={} if stored is ABSENT else {"is_paper": stored}
+    )
+    saved.credentials = {
+        **KIS_KEYS,
+        **({} if secret is ABSENT else {"is_paper": secret}),
+    }
+    db = Database(str(tmp_path / "accounts.db"))
+    await db.connect()
+    try:
+        service = AccountService(db=db, eventbus=EventBus())
+        await service.initialize()
+        await service.create(saved)
+        adapter = await service._build_broker_adapter(ACCT)
+        read = await service.get(ACCT)
+    finally:
+        await db.close()
+
+    accepted = account_order_types("kis-domestic", read.broker_config, LIVE)
+    by_server = {"market", "limit"} | (
+        {"stop_limit"} if "openapi." in adapter.base_url else set()
+    )
+    splits = stored is ABSENT and secret is not ABSENT and not secret
+
+    assert (accepted != by_server) is splits
+    assert accepted <= by_server
+    if splits:
+        assert accepted == {"market", "limit"}
+
+
+def test_no_command_keeps_paper_in_the_credentials() -> None:
+    """인증정보의 키는 프리셋의 필수 키뿐이고 그 안에 모의 여부가 없다."""
+    keys = {k for p in BROKER_PRESETS.values() for k in p.required_credentials}
+    assert keys and "is_paper" not in keys
+    with pytest.raises(AccountUnknownCredentialKeyError):
+        _resolve_credentials(
+            fmt=None,  # type: ignore[arg-type]
+            required_keys=sorted(keys),
+            direct_pairs=("is_paper=false",),
+            env_pairs=(),
+            file_pairs=(),
+        )
 
 
 @pytest.mark.parametrize("config", [None, "is_paper=false", [("is_paper", False)]])
