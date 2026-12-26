@@ -32,6 +32,7 @@ class ApprovalStatusConflictError(ApprovalError, ValueError):
     - ``rejected`` 상태에서 ``reject`` 재시도 (이미 거절됨)
     - ``approved`` 상태에서 ``approve`` 재시도 (이미 승인됨)
     - ``cancelled`` 상태에서 ``approve``/``reject`` 시도
+    - 기한이 지난 ``execution_failed`` 의 ``approve`` (``message`` 로 문구를 준다)
     """
 
     code: str = "APPROVAL_STATUS_CONFLICT"
@@ -41,11 +42,13 @@ class ApprovalStatusConflictError(ApprovalError, ValueError):
         approval_id: str,
         current_status: str,
         requested_action: str,
+        message: str = "",
     ) -> None:
         self.approval_id = approval_id
         self.current_status = current_status
         self.requested_action = requested_action
         super().__init__(
-            f"결재 '{approval_id}' 상태 '{current_status}' 에서 "
+            message
+            or f"결재 '{approval_id}' 상태 '{current_status}' 에서 "
             f"'{requested_action}' 작업을 수행할 수 없습니다."
         )

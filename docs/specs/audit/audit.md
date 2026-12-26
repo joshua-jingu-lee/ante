@@ -164,8 +164,8 @@ async def _approve(ctx, approval_id):
 retention_days = 90    # 기본 90일. 0이면 무기한 보존
 ```
 
-`AuditLogger.cleanup(retention_days)` 메서드를 추가하고, `main.py`에서 하루 1회 주기적 태스크로 실행한다.
+보존 기간이 0보다 크면 서버는 `AuditLogger.cleanup(retention_days)`를 기동 뒤 한 번, 그 뒤 하루에 한 번 부른다.
 
-정의: `ante.main._audit_cleanup_loop` (코드가 정본이다).
+정의: `ante.main._retention_cleanup_loop` (코드가 정본이다).
 
 중요 이벤트(킬 스위치, 결재 등)는 감사 로그와 별개로 각 도메인의 소유 저장소에도 남을 수 있다. 결재 상태 전이는 Approval history가 추적하고, 알림 발송 이력은 별도 `notification_history` 테이블을 두지 않고 텔레그램 채팅방 자체를 운영 이력으로 본다.
