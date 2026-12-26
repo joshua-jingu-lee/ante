@@ -97,14 +97,18 @@ def _old_resolve_effective_rules(
 # ── 앞뒤의 비교 ──────────────────────────────────────────
 
 
-def _account(broker_type: str, account_id: str = "acc-3894") -> Account:
+def _account(
+    broker_type: str,
+    account_id: str = "acc-3894",
+    mode: TradingMode = TradingMode.VIRTUAL,
+) -> Account:
     return Account(
         account_id=account_id,
         name="정의의 계좌",
         exchange="KRX",
         currency="KRW",
         broker_type=broker_type,
-        trading_mode=TradingMode.VIRTUAL,
+        trading_mode=mode,
     )
 
 
@@ -153,15 +157,15 @@ def test_trading_readiness_equals_the_old_judgement_everywhere() -> None:
 
 
 def test_effective_rules_equal_the_old_merge_everywhere() -> None:
-    cells = list(itertools.product(TYPES, range(len(STORED))))
-    assert len(cells) == 56
+    cells = list(itertools.product(TYPES, TradingMode, range(len(STORED))))
+    assert len(cells) == 112
     different = []
-    for broker_type, index in cells:
-        account, stored = _account(broker_type), STORED[index]
+    for broker_type, mode, index in cells:
+        account, stored = _account(broker_type, mode=mode), STORED[index]
         new = json.dumps(resolve_effective_rules(account, stored))
         old = json.dumps(_old_resolve_effective_rules(account, stored))
         if new != old:
-            different.append((broker_type, stored, new, old))
+            different.append((broker_type, mode, stored, new, old))
     assert different == []
 
 
