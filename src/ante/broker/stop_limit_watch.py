@@ -238,10 +238,8 @@ class StopLimitWatch:
 
         if seen.confirmed:
             return
-        if row is not None:
-            seen.missing_polls = 0
+        seen.missing_polls = seen.missing_polls + 1 if row is None else 0
         if row is None:
-            seen.missing_polls += 1
             if seen.missing_polls >= _MISSING_POLLS and not seen.told_missing:
                 yield Finding(FindingKind.MISSING, (order,))
         elif row.stop_price is None or _stop_differs(row.stop_price, order):
