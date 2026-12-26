@@ -15,7 +15,6 @@ from tests.unit._stop_limit_bench import (
     ENDED,
     MISSING,
     PRICE,
-    TODAY,
     UNKNOWN,
     YESTERDAY,
     Alerts,
@@ -194,7 +193,7 @@ async def test_a10_a_fill_seen_before_the_record_is_not_told(bench: Bench) -> No
 
 async def test_a11_todays_row_does_not_link_to_yesterdays_order(bench: Bench) -> None:
     await bench.order(submitted_date=YESTERDAY)
-    rows = (own(ord_dt=YESTERDAY), stranger(**LINKED), stranger(ord_dt=TODAY))
+    rows = (own(ord_dt=YESTERDAY), stranger(**LINKED), filled("0000000078"))
     for _ in range(3):
         assert await bench.poll(*rows) == NONE
 
