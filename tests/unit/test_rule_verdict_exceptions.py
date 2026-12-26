@@ -300,7 +300,7 @@ async def test_a_call_that_always_fails_never_opens_the_way(
 async def test_a_cancellation_is_raised_as_it_is(
     made: Bench, scenario: Scenario
 ) -> None:
-    """취소는 거부로 바꾸지 않고 그대로 올린다. 그 뒤로 나가는 것도 없다."""
+    """취소는 거부로 바꾸지 않고 그대로 올린다. 그 뒤로 승인도 요청도 없다."""
     marks = instrument(made)
     path = await _walk(made, marks, scenario)
     aside = set(marks.aside)
@@ -314,9 +314,7 @@ async def test_a_cancellation_is_raised_as_it_is(
             await cell.run(turn, error=asyncio.CancelledError)
         except asyncio.CancelledError:
             assert cell.seen is not None and cell.early is not None
-            if cell.seen.outcome[0] == cell.early.outcome[0] and (
-                cell.seen.reasons == cell.early.reasons
-            ):
+            if cell.seen.outcome == cell.early.outcome:
                 continue
         kept.append(str(site)[:120])
     assert kept == []

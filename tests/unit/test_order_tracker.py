@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ante.core.database import Database
+from ante.core.database import Database, OperationalError
 from ante.trade.fill_outbox import FillOutbox, make_fill_dedup_key
 from ante.trade.order_tracker import OrderTracker
 
@@ -281,6 +281,14 @@ async def test_mark_terminal_preserves_filled(tracker):
     assert (await tracker.get("ord-1")).status == "filled"
     await tracker.mark_terminal("ord-1", "cancelled")
     assert (await tracker.get("ord-1")).status == "filled"
+
+
+async def test_get_raises_a_db_error_and_returns_none_only_for_no_record(tracker, db):
+    """읽지 못한 것은 기록이 없는 것과 다르다 — 부르는 쪽이 가를 수 있게 올린다."""
+    assert await tracker.get("ord-1") is None
+    await db.execute("DROP TABLE order_tracker")
+    with pytest.raises(OperationalError):
+        await tracker.get("ord-1")
 
 
 async def test_mark_terminal_rejects_non_terminal_status(tracker):

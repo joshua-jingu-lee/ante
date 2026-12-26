@@ -3,7 +3,8 @@
 - ``src/ante/rule`` 의 구독은 모두 분류표에 있고, 주문을 판정하는 처리기는 그 장치를
   쓴다.
 - 정정의 거부는 한 곳에서만 만든다.
-- 넓은 ``except`` 의 자리는 까닭과 함께 적은 목록과 같다.
+- 판정의 길의 파일에서 예외를 받는 자리는 종류와 무관하게 까닭과 함께 적은 목록과
+  같다.
 - 장치가 기대는 사실과 차례가 지켜진다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 붉어지는지 본다.
@@ -39,27 +40,82 @@ OTHERS = {
     ),
 }
 
-BROAD_EXCEPTS = {
-    (_ENGINE, "_await_or_nan"): (1, "조회의 실패를 값이 아닌 수로 바꾼다"),
-    (_ENGINE, "_safe_str"): (1, "글의 변환"),
-    (_ENGINE, "_safe_repr"): (1, "글의 변환"),
-    (_ENGINE, "_safe_order_id"): (2, "글의 변환"),
-    (_ENGINE, "_fails_closed.decorate.guarded"): (2, "예외를 거부로, 그 실패는 로그로"),
-    (_ENGINE, "RuleEngine._build_rules"): (1, "원인을 남기고 다시 올린다"),
-    (_ENGINE, "RuleEngine._sorted_rules"): (1, "원인을 남기고 다시 올린다"),
-    (_ENGINE, "RuleEngine._query_treasury_data"): (3, "매수는 거부, 그 밖은 채움"),
-    (_ENGINE, "RuleEngine._query_order_symbol_position"): (
-        1,
+_ANY = "Exception"
+_VALUES = "(OverflowError, ValueError, TypeError)"
+_RULES = "rule/global_rules.py"
+_GATE = "account/gate.py"
+_VERDICT_FILES = (
+    _ENGINE,
+    _RULES,
+    "rule/strategy_rules.py",
+    "rule/base.py",
+    _GATE,
+)
+"""판정이 도는 소스. 처리기, 룰, 계좌의 상태와 준비의 확인이다."""
+
+EXCEPTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
+    (_ENGINE, "_await_or_nan"): ((_ANY,), "조회의 실패를 값이 아닌 수로 바꾼다"),
+    (_ENGINE, "_changed_after"): (
+        ("(ValueError, TypeError, OverflowError)",),
+        "읽을 수 없는 시각은 바뀌지 않은 것이라 매수를 거부한다",
+    ),
+    (_ENGINE, "_is_finite_quantity"): ((_VALUES,), "유한한 수가 아니다"),
+    (_ENGINE, "_coerce_finite_optional_price"): ((_VALUES,), "거부에 싣는 값의 변환"),
+    (_ENGINE, "_safe_str"): ((_ANY,), "글의 변환"),
+    (_ENGINE, "_safe_repr"): ((_ANY,), "글의 변환"),
+    (_ENGINE, "_safe_order_id"): ((_ANY, _ANY), "글의 변환"),
+    (_ENGINE, "_fails_closed.decorate.guarded"): (
+        (_ANY, _ANY),
+        "예외를 거부로, 그 실패는 로그로",
+    ),
+    (_ENGINE, "RuleEngine._build_rules"): ((_ANY,), "원인을 남기고 다시 올린다"),
+    (_ENGINE, "RuleEngine._sorted_rules"): ((_ANY,), "원인을 남기고 다시 올린다"),
+    (_ENGINE, "RuleEngine._query_treasury_data"): (
+        (_ANY, _ANY, _ANY),
         "매수는 거부, 그 밖은 채움",
     ),
-    (_ENGINE, "RuleEngine._resolve_account_meta"): (1, "제 사유로 거부"),
-    (_ENGINE, "RuleEngine._tell_refusal"): (1, "거부를 낸 뒤의 알림"),
-    (_ENGINE, "RuleEngine._on_order_request"): (1, "계좌의 필드의 기본값"),
-    (_ENGINE, "RuleEngine._on_order_modify"): (1, "계좌의 필드의 기본값"),
-    (_ENGINE, "RuleEngine._swap_account_rules"): (1, "이전 룰을 그대로 둔다"),
-    (_ENGINE, "RuleEngine._reload_strategy_rules"): (1, "이전 룰을 그대로 둔다"),
+    (_ENGINE, "RuleEngine._query_order_symbol_position"): (
+        (_ANY,),
+        "매수는 거부, 그 밖은 채움",
+    ),
+    (_ENGINE, "RuleEngine._changed_since_sync"): (
+        ("(ValueError, TypeError)",),
+        "읽을 수 없는 동기화의 범위는 바뀌지 않은 것이라 매수를 거부한다",
+    ),
+    (_ENGINE, "RuleEngine._unrecovered_buy_age_seconds"): (
+        ("(ValueError, TypeError)",),
+        "읽을 수 없는 제출 시각은 미복구 매수로 세지 않는다(스펙)",
+    ),
+    (_ENGINE, "RuleEngine._resolve_account_meta"): ((_ANY,), "제 사유로 거부"),
+    (_ENGINE, "RuleEngine._tell_refusal"): ((_ANY,), "거부를 낸 뒤의 알림"),
+    (_ENGINE, "RuleEngine._on_order_request"): ((_ANY,), "계좌의 필드의 기본값"),
+    (_ENGINE, "RuleEngine._execute_actions"): (
+        ("AccountDeletedException",),
+        "거부를 낸 뒤의 조치",
+    ),
+    (_ENGINE, "RuleEngine._on_order_modify"): ((_ANY,), "계좌의 필드의 기본값"),
+    (_ENGINE, "RuleEngine._swap_account_rules"): ((_ANY,), "이전 룰을 그대로 둔다"),
+    (_ENGINE, "RuleEngine._reload_strategy_rules"): (
+        (_ANY,),
+        "이전 룰을 그대로 둔다",
+    ),
+    (_ENGINE, "RuleEngine._on_config_changed"): (
+        ("(json.JSONDecodeError, TypeError)",),
+        "이전 룰을 그대로 둔다",
+    ),
+    (_RULES, "_is_finite_numeric"): ((_VALUES,), "설정의 검사"),
+    (_RULES, "_parse_trading_hours"): (("ValueError",), "설정의 검사"),
+    (_RULES, "TradingHoursRule.__init__"): (("ValueError",), "설정의 검사"),
+    (_RULES, "TradingHoursRule.validate_config"): (("ValueError",), "설정의 검사"),
+    (_RULES, "TradingHoursRule.evaluate"): (
+        ("(ZoneInfoNotFoundError, ValueError)",),
+        "모르는 시간대는 거부한다",
+    ),
+    (_GATE, "resolve_account_status"): ((_ANY,), "읽지 못한 상태는 거부한다"),
+    (_GATE, "not_ready_reason"): ((_ANY,), "막은 뒤의 사유의 글"),
+    (_GATE, "active_trading_blocked"): ((_ANY,), "읽지 못한 준비는 막는다"),
 }
-"""``rule/engine.py`` 에서 ``Exception`` 을 받는 자리의 수와 까닭."""
+"""예외를 받는 자리마다 받는 종류(소스의 차례)와 까닭."""
 
 type _Sources = Mapping[str, str]
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -167,14 +223,18 @@ def modify_refusal_sites(sources: _Sources) -> set[tuple[str, str]]:
     }
 
 
-def broad_excepts(sources: _Sources) -> Counter[tuple[str, str]]:
-    """엔진의 파일에서 ``Exception`` 이나 그보다 넓은 것을 받는 자리."""
-    found: Counter[tuple[str, str]] = Counter()
-    for path, owner, node in _nodes(sources, _ENGINE):
-        if isinstance(node, ast.ExceptHandler):
-            kinds = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
-            if any(_name(kind) in ("", "Exception", "BaseException") for kind in kinds):
-                found[path, owner] += 1
+def excepts(sources: _Sources) -> dict[tuple[str, str], tuple[str, ...]]:
+    """판정의 길의 파일에서 예외를 받는 자리마다 그 종류. ``suppress`` 도 센다."""
+    found: dict[tuple[str, str], tuple[str, ...]] = {}
+    for start in _VERDICT_FILES:
+        for path, owner, node in _nodes(sources, start):
+            if isinstance(node, ast.ExceptHandler):
+                kind = ast.unparse(node.type) if node.type else ""
+            elif isinstance(node, ast.Call) and _name(node.func) == "suppress":
+                kind = ast.unparse(node)
+            else:
+                continue
+            found[path, owner] = (*found.get((path, owner), ()), kind)
     return found
 
 
@@ -244,9 +304,9 @@ def test_a_modify_is_refused_in_one_place() -> None:
     assert modify_refusal_sites(_sources()) == {(_ENGINE, "RuleEngine._reject_modify")}
 
 
-def test_the_broad_excepts_are_the_listed_ones() -> None:
-    listed = {site: count for site, (count, _) in BROAD_EXCEPTS.items()}
-    assert dict(broad_excepts(_sources())) == listed
+def test_the_exceptions_are_taken_only_at_the_listed_places() -> None:
+    listed = {site: kinds for site, (kinds, _) in EXCEPTS.items()}
+    assert excepts(_sources()) == listed
 
 
 def test_the_order_events_have_only_the_known_receivers() -> None:
@@ -321,21 +381,36 @@ def test_a_new_subscription_in_another_file_is_found() -> None:
     assert unclassified(changed) == {("OrderModifyEvent", "peek")}
 
 
+_LOOKUP = "            record = await self._order_tracker.get(event.order_id)\n"
+_EVALUATION = "                evaluation = rule.evaluate(context)\n"
+
+
+@pytest.mark.parametrize("kind", ["Exception", "TimeoutError", "(KeyError, OSError)"])
 @pytest.mark.parametrize(
-    "kind", ["Exception", "BaseException", "(ValueError, Exception)"]
+    ("line", "owner"),
+    [(_LOOKUP, "_on_order_modify"), (_EVALUATION, "evaluate")],
 )
-def test_a_new_broad_except_is_found(kind: str) -> None:
-    line = "            record = await self._order_tracker.get(event.order_id)\n"
-    swallowed = (
-        "            try:\n"
-        "                record = await self._order_tracker.get(event.order_id)\n"
-        f"            except {kind}:\n"
-        "                record = None\n"
-    )
-    found = broad_excepts(_changed(_ENGINE, line, swallowed))
-    assert found - broad_excepts(_sources()) == Counter(
-        {(_ENGINE, "RuleEngine._on_order_modify"): 1}
-    )
+def test_a_new_except_of_any_kind_is_found(line: str, owner: str, kind: str) -> None:
+    pad = line[: len(line) - len(line.lstrip())]
+    taken = f"{pad}try:\n    {line}{pad}except {kind}:\n{pad}    return\n"
+    site = (_ENGINE, f"RuleEngine.{owner}")
+    found = excepts(_changed(_ENGINE, line, taken))
+    before = excepts(_sources())
+    assert Counter(found[site]) - Counter(before.get(site, ())) == Counter([kind])
+    assert {s for s in found if found[s] != before.get(s)} == {site}
+
+
+@pytest.mark.parametrize("call", ["contextlib.suppress", "suppress"])
+def test_a_suppressed_exception_is_found(call: str) -> None:
+    taken = f"            with {call}(KeyError):\n    {_LOOKUP}"
+    found = excepts(_changed(_ENGINE, _LOOKUP, taken))
+    assert f"{call}(KeyError)" in found[_ENGINE, "RuleEngine._on_order_modify"]
+
+
+def test_a_wider_except_in_a_rule_is_found() -> None:
+    old = "except (ZoneInfoNotFoundError, ValueError):"
+    changed = _changed(_RULES, old, "except (ZoneInfoNotFoundError, KeyError):")
+    assert excepts(changed) != excepts(_sources())
 
 
 def _reordered_refusal(text: str) -> str:

@@ -22,6 +22,8 @@ from ante.account.readiness import ReadinessFlag, RuntimeReadinessRegistry
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     ConfigChangedEvent,
+    OrderModifyEvent,
+    OrderModifyRejectedEvent,
     OrderRejectedEvent,
     OrderRequestEvent,
 )
@@ -213,6 +215,33 @@ async def test_preflight_failure_logs_its_own_account_and_bot(
     assert rejected[0].reason == _PREFLIGHT_REASON
     assert rejected[0].bot_id == "bot-b"
     assert rejected[0].order_id == str(request.event_id)
+
+
+async def test_modify_failure_logs_its_account_bot_order_and_cause(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """판정하다 실패한 정정의 줄은 계좌, 봇, 주문과 예외를 싣는다. 거부의 사유는
+    고정된 글이라 까닭은 이 줄에만 남는다."""
+    bus = EventBus()
+    engine = _engine(bus, "acc-B", _registry("acc-B"))
+    engine.start()
+    engine.evaluate = _raise
+    rejected: list[OrderModifyRejectedEvent] = []
+    bus.subscribe(OrderModifyRejectedEvent, lambda e: rejected.append(e))
+
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+    await bus.publish(
+        OrderModifyEvent(
+            account_id="acc-B", bot_id="bot-b", order_id="ord-b", price=1.0
+        )
+    )
+
+    assert [e.reason for e in rejected] == ["Rule evaluation error"]
+    [error] = _records(caplog, "ERROR")
+    message = error.getMessage()
+    assert all(part in message for part in ("order=ord-b", "bot=bot-b", "acc-B"))
+    assert error.exc_info is not None
+    assert str(error.exc_info[1]) == "simulated evaluate failure"
 
 
 async def test_safe_fallback_publish_failure_logs_account_and_bot(
