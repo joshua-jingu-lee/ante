@@ -1,7 +1,9 @@
-"""스톱지정가를 증권사로 내고 취소하는 길이 기대는 자리를 소스에서 잠근다 (#3856).
+"""스톱지정가를 증권사로 내고 취소하는 길의 자리를 소스에서 잠근다 (#3856, #3867).
 
 - 조건 가격의 필드를 적는 자리는 요청과 취소의 둘이다.
 - 거부의 처리를 켜는 키워드를 요청 함수에 넘기는 자리는 스톱지정가의 셋이다.
+- 차단기를 건너뛰는 표시를 켜는 자리는 스톱지정가의 취소 하나이고, 그 취소를 부르는
+  자리는 어댑터의 취소 하나다.
 - 증권사의 취소를 부르는 자리는 게이트웨이의 하나이고, 이름이 같은 다른 호출은 없다.
 - 추적 레코드를 만드는 자리는 셋이고 저마다 모든 칸을 적는다.
 
@@ -28,6 +30,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 KIS, TRACKER = "broker/kis.py", "trade/order_tracker.py"
 ORDER_BODY = (KIS, "KISDomesticAdapter._build_order_data")
 CANCEL_BODY = (KIS, "KISDomesticAdapter._cancel_stop_limit")
+CANCEL = (KIS, "KISDomesticAdapter.cancel_order")
 PLACE = (KIS, "KISDomesticAdapter.place_order")
 RECORDS = {
     (TRACKER, "OrderTrackerRecord.from_row"),
@@ -54,6 +57,35 @@ def refusal_keyword_sites(sources: _Sources) -> Counter[_Site]:
         and node.func.attr.startswith("_request")
         and site[1] != "KISBaseAdapter._request"
         and any(k.arg in ("stop_limit", None) for k in node.keywords)
+    )
+
+
+def past_breaker_sites(sources: _Sources) -> Counter[_Site]:
+    """차단기를 건너뛰는 표시를 켤 수 있는 자리.
+
+    키워드, 속성의 대입, 이름의 문자열, 이름 없이 넘기는 셋째 인자와 펼친 인자를 센다.
+    """
+    found: Counter[_Site] = Counter()
+    for site, node in _nodes(sources):
+        if isinstance(node, ast.keyword):
+            found[site] += node.arg == "past_breaker"
+        elif isinstance(node, ast.Attribute):
+            stored = isinstance(node.ctx, ast.Store)
+            found[site] += stored and node.attr == "past_breaker"
+        elif isinstance(node, ast.Constant):
+            found[site] += node.value == "past_breaker"
+        elif isinstance(node, ast.Call) and "_StopLimitCall" in ast.unparse(node.func):
+            spread = any(isinstance(a, ast.Starred) for a in node.args)
+            unnamed = any(k.arg is None for k in node.keywords)
+            found[site] += len(node.args) > 2 or spread or unnamed
+    return +found
+
+
+def stop_limit_cancel_sites(sources: _Sources) -> Counter[_Site]:
+    return Counter(
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Attribute) and node.attr == "_cancel_stop_limit"
     )
 
 
@@ -88,6 +120,11 @@ def test_only_a_stop_limit_turns_the_refusal_rule_on() -> None:
     assert refusal_keyword_sites(_sources()) == {PLACE: 1, CANCEL_BODY: 2}
 
 
+def test_only_the_stop_limit_cancel_passes_the_breaker() -> None:
+    assert past_breaker_sites(_sources()) == {CANCEL_BODY: 1}
+    assert stop_limit_cancel_sites(_sources()) == {CANCEL: 1}
+
+
 def test_the_broker_cancel_is_called_in_one_place() -> None:
     gateway = "gateway/gateway.py"
     assert cancel_sites(_sources()) == {
@@ -115,6 +152,46 @@ def test_a_wider_refusal_rule_is_found() -> None:
     old = 'await self._request("POST", url, tr_id, json_data=modify_data)'
     changed = _changed(KIS, old, old[:-1] + ", stop_limit=None)")
     assert refusal_keyword_sites(changed) != refusal_keyword_sites(_sources())
+
+
+PLAIN_CANCEL = 'await self._request("POST", url, tr_id, json_data=cancel_data)'
+NEW_ORDER = "stop_limit=_StopLimitCall(_clearly_refused),"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            PLAIN_CANCEL,
+            PLAIN_CANCEL[:-1]
+            + ", stop_limit=_StopLimitCall(_cancel_refused, past_breaker=True))",
+        ),
+        (NEW_ORDER, "stop_limit=_StopLimitCall(_clearly_refused, 0, True),"),
+        (NEW_ORDER, "stop_limit=_StopLimitCall(_clearly_refused, **more),"),
+        (
+            "        if not call.past_breaker:\n",
+            "        call.past_breaker = True\n        if not call.past_breaker:\n",
+        ),
+        (
+            "        if not call.past_breaker:\n",
+            '        setattr(call, "past_breaker", 1)\n'
+            "        if not call.past_breaker:\n",
+        ),
+    ],
+    ids=["limit-cancel", "positional", "spread", "assigned", "setattr"],
+)
+def test_another_way_past_the_breaker_is_found(old: str, new: str) -> None:
+    changed = _changed(KIS, old, new)
+    assert past_breaker_sites(changed) != past_breaker_sites(_sources())
+
+
+def test_a_limit_cancel_through_the_stop_limit_cancel_is_found() -> None:
+    changed = _changed(
+        KIS,
+        PLAIN_CANCEL,
+        "await self._cancel_stop_limit(url, tr_id, cancel_data, NONE)",
+    )
+    assert stop_limit_cancel_sites(changed) != stop_limit_cancel_sites(_sources())
 
 
 def test_a_second_broker_cancel_is_found() -> None:
