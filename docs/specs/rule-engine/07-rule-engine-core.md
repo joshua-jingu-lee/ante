@@ -84,9 +84,9 @@ Reject payload 정규화 (`_build_safe_rejected_event`):
 
 계좌가 받는 유형은 [broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)이 정본이다. 거부의 사유는 `Order type not accepted by this account: 'stop' (accepted: limit, market)`의 꼴로 받는 유형을 적는다. 유형이 문자열이 아니면 사유는 `Invalid order type`으로 시작한다. 둘 다 거래 행과 전략의 `rejected`가 거부마다 남고, 거부 뒤에 알림 「받지 않는 주문 유형 — 주문을 내지 않음」을 발행한다(매도는 error, 매수는 warning).
 
-- 같은 봇, 전략, 종목, 방향, 유형의 알림은 하루에 한 번 발행한다. 하루는 한국 시각의 날짜다.
+- 같은 봇, 전략, 종목, 방향, 유형의 알림은 서버가 떠 있는 동안 하루에 한 번 발행한다. 하루는 한국 시각의 날짜다. 서버를 다시 띄우면 같은 날에도 다시 발행한다.
 - 알림을 만들거나 발행하는 호출이 실패하면 거부는 그대로 하나이고, 다음 거부에서 다시 발행한다.
-- 알려진 한계: 무음 시간대이거나 최소 수준에 걸리거나 텔레그램이 꺼진 때에 발행된 알림은 버려지고, 그날은 다시 발행하지 않는다.
+- 알려진 한계: 무음 시간대이거나 최소 수준에 걸리거나 텔레그램이 꺼진 때에 발행된 알림은 버려지고, 서버가 떠 있는 동안 그날은 다시 발행하지 않는다.
 
 ### 미복구 매수 가드 (#2315)
 
@@ -121,7 +121,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 미복구 매수 가드 뒤, RuleContext를 만들기 전에 엔진은 룰 판정 입력을 조회한다. Treasury에서 `get_summary`·`get_budget(bot_id)`(`bot_id`가 있을 때)·`get_prev_day_snapshot(KST 오늘)`을, TradeService에서 봇 포지션(`get_positions`)과 계좌의 KST 오늘 실현 손익(`get_realized_pnl`)을 읽는다. 이 조회는 `buy`·`sell` 모두 수행한다. 최근 체결 주문 수(`count_filled_orders`, [06](06-rule-catalog.md) 「용어 산식」)는 앞의 조회와 시세 조회(#3097)가 모두 실패하지 않은 매수에서, 켜진 `TradeFrequencyRule`이 있는 계층(계좌 룰이면 계좌 범위, 그 전략의 룰이면 전략 범위)만 읽는다.
 
 - **매수 거부**: `side == "buy"`이고 Treasury가 주입되지 않았거나 Treasury 조회 중 하나라도 예외를 던지면 `_build_safe_rejected_event(reason="account_not_ready: treasury_unavailable")`와 `build_not_ready_notification`을 한 건씩 발행하고 룰 평가 없이 return한다. 포지션·실현 손익·최근 체결 주문 수 조회가 예외를 던지면(최근 체결 주문 수는 `bool`이 아닌 0 이상의 `int`가 아니어도) 같은 모양으로 사유가 `account_not_ready: positions_unavailable`이다. 둘 다 실패하면 사유는 `treasury_unavailable`이다.
-- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막히고, 그 순간 트리거된 스탑 매수는 다시 걸리지 않는다(readiness 차단과 같은 성질).
+- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막힌다. 그 순간 트리거된 실전투자 계좌의 스탑 매수는 다시 걸리지 않는다(readiness 차단과 같은 성질).
 - **사유 토큰은 둘뿐**: 어느 조회가 실패했는지는 사유에 담지 않고 warning 로그로 남긴다. 알림의 중복 묶음 키가 장애 동안 바뀌지 않게 하기 위해서다.
 - **매도·정정은 불변**: `side == "sell"`(청산 매도·스탑 매도 트리거 포함)과 `OrderModifyEvent`는 실패한 값을 `0.0`으로 채워 룰을 평가하고, 최근 체결 주문 수는 조회하지 않는다.
 - **실패가 아닌 것**: 조회가 성공했지만 값이 없는 경우(오늘 이전 스냅샷 없음, 봇 예산 없음)와 TradeService 미주입은 지금처럼 `0.0`으로 채우며 거부 사유가 아니다. 오늘 이전 스냅샷이 없거나 그 `total_asset`이 0 이하·비유한이면 일일 손실 판정은 건너뛰고, 계좌에 켜진 `DailyLossLimitRule`이 있을 때만 주문마다 warning 로그(계좌·스냅샷 날짜·값)를 남긴다. 대체 분모는 두지 않는다(한계).

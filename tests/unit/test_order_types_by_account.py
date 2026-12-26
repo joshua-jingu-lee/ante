@@ -362,6 +362,17 @@ async def test_the_next_korean_day_tells_again(virtual: Chain, fixed: Fixed) -> 
     assert virtual.counts() == {"거부": 3, "알림": 2}
 
 
+async def test_a_restarted_engine_tells_again_on_the_same_day(
+    fixed: Fixed, build: Build
+) -> None:
+    """알린 것의 기억은 엔진의 메모리뿐이라 재기동 뒤에는 같은 날에도 다시 알린다."""
+    for _ in range(2):
+        chain = await build(account("kis-domestic", VIRTUAL))
+        await chain.ask("stop")
+        await chain.ask("stop")
+        assert chain.counts() == {"거부": 2, "알림": 1}
+
+
 @pytest.mark.parametrize("broken", ["build", "publish"])
 async def test_a_failed_notice_leaves_one_rejection_and_is_tried_again(
     virtual: Chain, monkeypatch: pytest.MonkeyPatch, broken: str
