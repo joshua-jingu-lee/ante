@@ -279,7 +279,7 @@ jobs:
   # e2e-shard와 같고, 휠은 조각마다 빌드한다.
   wheel-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -320,6 +320,14 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/wheel-env"
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl
+
+      # 버리는 변형 (#3829). 늘 성공으로 끝난다. 판정은 로그의 표로 한다.
+      - name: Probe stop before settlement scenario
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 40
+        env:
+          ANTE_E2E_INSTALLED_BIN: ${{ runner.temp }}/wheel-env/bin
+        run: python scripts/probe_3829.py "$RUNNER_TEMP/probe"
 
       - name: Run e2e scenarios on the installed wheel
         timeout-minutes: 10

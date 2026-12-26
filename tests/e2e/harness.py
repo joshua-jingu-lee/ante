@@ -28,7 +28,9 @@ from typing import IO, Any
 from uuid import uuid4
 
 from tests.e2e import judges
-from tests.e2e.netguard import cancel_gate, clock_shift, kill_gate
+from tests.e2e.netguard import cancel_gate, clock_shift, kill_gate, variant
+
+variant.patch_judge(judges)
 
 E2E_NODEID_PREFIX = "tests/e2e/"
 TEST_TIME_LIMIT_SECONDS = 180.0
@@ -1090,9 +1092,20 @@ class DaemonHarness:
         if self._clock_shift is not None:
             env[clock_shift.SHIFT_ENV] = repr(self._clock_shift)
             env[clock_shift.MARKER_ENV] = str(self.clock_marker_path)
+        name = os.environ.get(variant.VARIANT_ENV)
+        if name:
+            env[variant.VARIANT_ENV] = name
+            env[variant.MARKER_ENV] = str(self.root / "variant-pids")
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
         return env
+
+    def _check_variant(self) -> None:
+        if os.environ.get(variant.VARIANT_ENV) not in variant.PRODUCT:
+            return
+        path = self.root / "variant-pids"
+        if str(self.daemon_pid) not in _filled_lines(path):
+            raise HarnessError("변형이 데몬에 실리지 않았다\n" + self.diagnostics())
 
     def cli_argv(self, *args: str) -> list[str]:
         ante = installed_ante()
@@ -1275,6 +1288,7 @@ class DaemonHarness:
         self._check_holds()
         self._check_kill_gate(kill_at)
         self._check_clock()
+        self._check_variant()
         spawned.boot.ready = True
         ready = time.monotonic() - spawned.started
         if spawned.step is not None:
