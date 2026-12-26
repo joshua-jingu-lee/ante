@@ -151,7 +151,6 @@ class GatewayRig(AccountRig):
         try:
             await self.shut()
         finally:
-            await self.stops.stop()
             self.gateway.stop()
             await asyncio.wait_for(self.db.close(), 5.0)
 

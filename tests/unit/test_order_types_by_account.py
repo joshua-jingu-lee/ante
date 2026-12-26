@@ -67,7 +67,6 @@ async def build(tmp_path: Any) -> AsyncIterator[Build]:
     finally:
         for db, chain in opened:
             try:
-                await chain.stops.stop()
                 chain.gateway.stop()
             finally:
                 await db.close()

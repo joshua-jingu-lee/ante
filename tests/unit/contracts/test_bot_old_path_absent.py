@@ -203,9 +203,6 @@ _ORDER_UPDATE_EVENTS = (
     "OrderCancelFailedEvent",
     "OrderModifyExecutedEvent",
     "OrderModifyRejectedEvent",
-    "StopOrderRegisteredEvent",
-    "StopOrderTriggeredEvent",
-    "StopOrderExpiredEvent",
 )
 
 EXPECTED_SUBSCRIPTIONS = frozenset(
@@ -540,11 +537,11 @@ def test_control_extra_subscription_is_caught():
 def test_control_missing_subscription_is_caught():
     source = _replace_once(
         _read(_MANAGER),
-        "            StopOrderExpiredEvent,\n        ):\n"
+        "            OrderModifyRejectedEvent,\n        ):\n"
         "            self._eventbus.subscribe(event_type, bot.on_order_update)\n",
         "        ):\n"
         "            self._eventbus.subscribe(event_type, bot.on_order_update)\n",
     )
     assert EXPECTED_SUBSCRIPTIONS - subscriptions(source) == {
-        ("StopOrderExpiredEvent", "bot.on_order_update")
+        ("OrderModifyRejectedEvent", "bot.on_order_update")
     }

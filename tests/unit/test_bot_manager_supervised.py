@@ -2,7 +2,7 @@
 
 운영은 이 길을 켠다(구조 테스트, #3654). 새 길의 관리자는 봇마다 감독자 하나와 실제
 실행기 하나를 두고, 명령을 감독자의 의도로 넣는다. 결정의 칸(①–⑩, D1–D4, D6)마다
-실제 ``EventBus``, SQLite DB, ``OrderTracker``, ``StopOrderManager``, Treasury 위에서
+실제 ``EventBus``, SQLite DB, ``OrderTracker``, Treasury 위에서
 본다. 시간은 관리자에 주입한 가짜 시계뿐이다(감독자의 타이머와 실행기의 기다림).
 """
 
@@ -67,9 +67,7 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderFilledEvent,
     OrderRequestEvent,
-    StopOrderExpiredEvent,
 )
-from ante.gateway.stop_order import StopOrderManager
 from ante.main import _wire_bot_status_checkers
 from ante.strategy import (
     DataProvider,
@@ -280,7 +278,6 @@ class Rig:
         self.bus = EventBus()
         self.clock = Clock()
         self.tracker = OrderTracker(db=db)
-        self.stops = StopOrderManager(eventbus=self.bus)
         self.treasuries = TreasuryManager(db=db, eventbus=self.bus)
         self.gated = GatedDb(db)
         self.log: list[Any] = []
@@ -289,7 +286,6 @@ class Rig:
 
     async def setup(self, **kwargs: Any) -> None:
         await self.tracker.initialize()
-        self.stops.start()
         treasury = Treasury(
             db=self.db, eventbus=self.bus, account_id=ACCT, order_tracker=self.tracker
         )
@@ -307,7 +303,6 @@ class Rig:
             BotStepCompletedEvent,
             NotificationEvent,
             OrderRequestEvent,
-            StopOrderExpiredEvent,
             OrderCancelEvent,
         ):
             self.bus.subscribe(kind, self._record)
@@ -381,19 +376,6 @@ class Rig:
             order_price=10_000.0,
         )
 
-    async def register_stop(self, bot_id: str = BOT) -> str:
-        return await self.stops.register(
-            order_id=f"req-{bot_id}",
-            bot_id=bot_id,
-            strategy_id=f"s-{bot_id}",
-            symbol="005930",
-            side="sell",
-            quantity=5.0,
-            order_type="stop",
-            stop_price=9_000.0,
-            account_id=ACCT,
-        )
-
     async def shut(self) -> None:
         for strategy in Swallow.made:
             strategy.release.set()
@@ -408,15 +390,12 @@ class Rig:
         await turn()
 
     async def close(self) -> None:
-        """정리하고, 정리가 실패해도 스탑 관리자와 DB를 닫는다."""
+        """정리하고, 정리가 실패해도 DB를 닫는다."""
         try:
             if hasattr(self, "manager"):
                 await self.shut()
         finally:
-            try:
-                await self.stops.stop()
-            finally:
-                await asyncio.wait_for(self.db.close(), 5.0)
+            await asyncio.wait_for(self.db.close(), 5.0)
 
 
 class Raiser:

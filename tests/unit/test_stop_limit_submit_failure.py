@@ -63,7 +63,6 @@ async def chain(tmp_path: Path, manual_clock: ManualClock) -> AsyncIterator[Chai
         yield made
     finally:
         try:
-            await made.stops.stop()
             made.gateway.stop()
         finally:
             await db.close()

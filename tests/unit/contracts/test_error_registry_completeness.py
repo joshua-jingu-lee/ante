@@ -112,14 +112,9 @@ def test_cli_errors_tuple_is_exactly_the_module_exception_classes() -> None:
 
 def test_codes_registered_last_resolve_to_their_own_spec() -> None:
     from ante.broker.exceptions import ModifyOrgnoUnavailableError
-    from ante.gateway.stop_order import StopOrderManagerStoppedError
 
-    for cls in (ModifyOrgnoUnavailableError, StopOrderManagerStoppedError):
-        assert error_spec_for_exception(make_instance(cls)).code == cls.code
+    cls = ModifyOrgnoUnavailableError
+    assert error_spec_for_exception(make_instance(cls)).code == cls.code
     spec = error_registry.EXCEPTION_TO_SPEC.get(ModifyOrgnoUnavailableError)
     assert spec is not None and spec.category == "state_conflict"
-    assert {
-        "BROKER_MODIFY_ORGNO_UNAVAILABLE",
-        "CLI_USAGE_ERROR",
-        "STOP_ORDER_MANAGER_STOPPED",
-    } <= registry_codes()
+    assert {"BROKER_MODIFY_ORGNO_UNAVAILABLE", "CLI_USAGE_ERROR"} <= registry_codes()

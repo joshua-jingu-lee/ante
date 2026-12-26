@@ -1329,19 +1329,7 @@ BINDINGS: tuple[Binding, ...] = (
         section="##### 일반 주문 상태값",
         header=_ORDER_UPDATE_HEADER,
         row_values=_order_update_rows,
-        code_values=lambda: {
-            s for s in _order_update_samples() if not s[0].startswith("stop_")
-        },
-    ),
-    Binding(
-        id="stop-order-update-statuses",
-        spec=_ORDER_UPDATE,
-        section="##### 스탑 주문 상태값 (#1336)",
-        header=_ORDER_UPDATE_HEADER,
-        row_values=_order_update_rows,
-        code_values=lambda: {
-            s for s in _order_update_samples() if s[0].startswith("stop_")
-        },
+        code_values=lambda: set(_order_update_samples()),
     ),
     Binding(
         id="rule-catalog-tiers",

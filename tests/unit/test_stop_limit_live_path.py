@@ -1,7 +1,6 @@
 """실전의 stop_limit이 증권사의 주문으로 나가고, 걸리거나 드러난다 (#3867).
 
-유형과 진입점의 표와, 승인된 뒤의 끝의 표를 칸마다 본다. 스탑 관리자에 닿는 것은
-어느 칸에서나 0이다.
+유형과 진입점의 표와, 승인된 뒤의 끝의 표를 칸마다 본다.
 """
 
 from __future__ import annotations
@@ -85,7 +84,6 @@ async def test_an_accepted_stop_limit_hangs_at_the_broker(
     assert (order.side, order.submitted_date) == (side, "20261229")
     assert list(desk.reserved()) == ([order.order_id] if side == "buy" else [])
     assert desk.script.statuses() == ["submitted"]
-    assert desk.registered() == 0
     assert quiet(desk)
 
 
@@ -106,7 +104,6 @@ async def test_the_other_types_keep_their_bodies(
     [order] = await desk.open_orders()
     assert (order.order_type, order.stop_price) == (kind, None)
     assert len(desk.reserved()) == int(side == "buy")
-    assert desk.registered() == 0
     assert quiet(desk)
 
 
@@ -123,7 +120,6 @@ async def test_a_type_nobody_takes_is_refused_before_the_budget(
     assert desk.titles() == [UNACCEPTED]
     [row] = await desk.trades.get_trades(bot_id=BOT)
     assert row.status is TradeStatus.REJECTED
-    assert desk.registered() == 0
 
 
 # ── 승인된 뒤의 끝 ──
@@ -210,7 +206,6 @@ async def test_an_order_that_did_not_hang_is_told_once(
     assert (row.status, row.order_type) == (TradeStatus.FAILED, "stop_limit")
     assert (desk.reserved(), await desk.open_orders()) == ({}, [])
     assert desk.available() == desk.treasury.get_budget(BOT).allocated  # type: ignore[union-attr]
-    assert desk.registered() == 0
 
 
 @pytest.mark.parametrize(

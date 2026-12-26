@@ -52,9 +52,7 @@ _SUBMIT_CANCELLED_REASON = (
 class BotGate(Protocol):
     """봇의 것이 증권사로 나가기 직전에 묻는 관문."""
 
-    def refuses(
-        self, bot_id: str, departure: Literal["submit", "register_stop", "modify"]
-    ) -> bool:
+    def refuses(self, bot_id: str, departure: Literal["submit", "modify"]) -> bool:
         """그 봇의 것을 내지 않아야 하면 참."""
         ...
 
@@ -237,7 +235,7 @@ class APIGateway:
             return None, True
 
     def _ask_bot_gate(
-        self, bot_id: str, departure: Literal["submit", "register_stop", "modify"]
+        self, bot_id: str, departure: Literal["submit", "modify"]
     ) -> None:
         """그 봇의 것을 내지 않아야 하면 예외를 올린다 — 뒤에 기다림 없이 바로 낸다."""
         if self._bot_gate is not None and self._bot_gate.refuses(bot_id, departure):

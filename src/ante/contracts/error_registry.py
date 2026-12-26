@@ -492,11 +492,6 @@ _BROKER_MODIFY_ORGNO_UNAVAILABLE_SPEC: Final[ErrorSpec] = ErrorSpec(
     category="state_conflict",
 )
 
-_STOP_ORDER_MANAGER_STOPPED_SPEC: Final[ErrorSpec] = ErrorSpec(
-    code="STOP_ORDER_MANAGER_STOPPED",
-    category="service_unavailable",
-)
-
 
 _STRATEGY_NOT_FOUND_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="STRATEGY_NOT_FOUND",
