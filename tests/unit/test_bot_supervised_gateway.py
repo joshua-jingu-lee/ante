@@ -37,7 +37,6 @@ from ante.eventbus.events import (
     OrderCancelFailedEvent,
     OrderCancelledEvent,
     OrderModifyEvent,
-    StopOrderExpiredEvent,
 )
 from ante.gateway import APIGateway, RateLimitConfig
 from ante.main import _subscribe_order_tracker
@@ -227,7 +226,6 @@ async def test_exhausted_stop_cancels_through_the_gateway(
     bot._max_consecutive_failures = 1
     await grig.seed("ord-1")
     await _reserve(grig)
-    await grig.register_stop()
     grig.broker.results["bk-ord-1"] = RESULTS[result]
     await asyncio.wait_for(grig.manager.start_bot(BOT), 5)
     await until(lambda: grig.notes(STOPPED_TITLE) != [])
@@ -235,13 +233,12 @@ async def test_exhausted_stop_cancels_through_the_gateway(
     assert bot.status is BotStatus.STOPPED
     assert grig.broker.calls == ["bk-ord-1"]
     assert grig.broker.completed == ["bk-ord-1"]
-    assert [e.reason for e in grig.of(StopOrderExpiredEvent)] == ["bot_stopped"]
     [note] = grig.notes(STOPPED_TITLE)
     lines = note.message.split("\n")
     ok = result == "ok"
     assert await grig.status("ord-1") == ("cancelled" if ok else "open")
     line = f"미체결 주문 취소: {int(ok)}건 (실패 {int(not ok)}건)"
-    assert line in lines
+    assert lines == [f"봇 `{BOT}` 중지 완료", line]
     assert len(grig.notes(CLEANUP_TITLE)) == (0 if ok else 1)
     reservations = {} if ok else {"ord-1": RESERVED}
     assert grig.treasury.get_reservations(BOT) == reservations
@@ -455,7 +452,7 @@ async def test_rerun_retries_the_cancel_that_failed_in_the_first_round(
     assert "미체결 주문 취소: 0건 (실패 1건)" in first.message.split("\n")
     assert "미체결 주문 취소: 1건 (실패 0건)" in second.message.split("\n")
     assert await grig.status("ord-1") == "cancelled"
-    assert grig.manager._suspension_rerun == {}
+    assert grig.manager._suspension_rerun == set()
 
 
 async def test_rerun_after_a_failed_round_still_sweeps_and_cancels(
@@ -469,12 +466,12 @@ async def test_rerun_after_a_failed_round_still_sweeps_and_cancels(
     entered: list[str] = []
     sweep = grig.manager._sweep_account
 
-    async def first_breaks(account_id: str, expired: tuple[Any, ...]) -> Any:
+    async def first_breaks(account_id: str) -> Any:
         entered.append(account_id)
         if len(entered) == 1:
             await hold.wait()
             raise RuntimeError("정리의 가짜 결함")
-        return await sweep(account_id, expired)
+        return await sweep(account_id)
 
     monkeypatch.setattr(grig.manager, "_sweep_account", first_breaks)
     try:
@@ -496,7 +493,7 @@ async def test_rerun_after_a_failed_round_still_sweeps_and_cancels(
     assert await grig.status("ord-1") == "cancelled"
     [result] = grig.sweeps()
     assert "미체결 주문 취소: 1건 (실패 0건)" in result.message.split("\n")
-    assert grig.manager._suspension_rerun == {}
+    assert grig.manager._suspension_rerun == set()
 
 
 # ── 칸 14: 취소된 정리 태스크도 등록부를 비운다 ──
@@ -522,7 +519,7 @@ async def test_cancelled_sweep_leaves_no_registry_entry(grig: GatewayRig) -> Non
         await until(first.done)
         assert first.cancelled()
         assert grig.manager._suspension_cleanups == {}
-        assert grig.manager._suspension_rerun == {}
+        assert grig.manager._suspension_rerun == set()
         assert grig.manager._cancelling_order_ids == {}
         assert await grig.status("ord-1") == "open"
     finally:

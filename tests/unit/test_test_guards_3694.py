@@ -48,7 +48,6 @@ EXPECTED_PHRASES = {
     "봇 정리 단계 버림: %s %s": "step",
     "봇 편집 버림: %s": "step",
     "봇 편집이 기한을 넘김: %s": "step",
-    "봇 스탑 주문 만료가 기한을 넘김: %s": "step",
     "봇 닫힌 채 멈춤의 %s가 기한을 넘김: %s": "step",
 }
 DEADLINE_WORDS = re.compile("상한|기한|단계 버림|편집 버림")

@@ -1150,7 +1150,6 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     s.virtual_executor = SimpleNamespace(_gateway=None)
     s.bot_manager = SimpleNamespace(
         _context_factory=None,
-        set_stop_order_manager=lambda _manager: None,
         set_pending_submits=lambda _reader: None,
         list_bots=lambda: [],
     )
@@ -1617,7 +1616,6 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
     s.virtual_executor = SimpleNamespace(_gateway=None)
     s.bot_manager = SimpleNamespace(
         _context_factory=None,
-        set_stop_order_manager=lambda _manager: None,
         set_pending_submits=lambda _reader: None,
     )
     # treasury 는 실제 _init_treasury_sync 가 쓰므로 reserve-price-resolver 주입

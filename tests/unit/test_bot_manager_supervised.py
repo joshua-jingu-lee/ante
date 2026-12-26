@@ -37,10 +37,10 @@ from ante.bot.lifecycle import (
     STEP_DEADLINE_SECONDS,
     AccountSuspended,
     Desired,
+    DropActions,
     Event,
     Intent,
     IntentReason,
-    LeaveOrdersToAccount,
     Lifecycle,
     Policy,
     Reason,
@@ -322,7 +322,6 @@ class Rig:
             order_tracker=self.tracker,
             **kwargs,
         )
-        manager.set_stop_order_manager(self.stops)
         return manager
 
     async def _record(self, event: object) -> None:
@@ -644,15 +643,15 @@ def _tail(log: list[Any]) -> list[str]:
     ]
 
 
-async def test_3_restart_exhausted_expires_and_cancels_then_stops(rig: Rig) -> None:
+async def test_3_restart_exhausted_drops_and_cancels_then_stops(rig: Rig) -> None:
     bot = await rig.create(Failing)
     await rig.seed("ord-1")
-    await rig.register_stop()
+    bot._ctx.cancel_order("ord-pending", "대기 액션")
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
     await _exhaust(rig, 2)
     assert bot.status is BotStatus.STOPPED
     assert len(rig.of(BotRestartExhaustedEvent)) == 1
-    assert [e.reason for e in rig.of(StopOrderExpiredEvent)] == ["bot_stopped"]
+    assert bot._ctx._pending_actions == []
     assert rig.cancel_seen == ["ord-1"]
     assert rig.clock.live(COOLDOWN) == 0
 
@@ -736,18 +735,15 @@ async def test_5_swallowed_cancel_moves_on_after_the_run_deadline(rig: Rig) -> N
     assert rig.of(OrderRequestEvent) == []
 
 
-async def test_6_stop_returns_the_tally_and_the_expired_stops(rig: Rig) -> None:
+async def test_6_stop_returns_the_tally_and_notifies_its_lines(rig: Rig) -> None:
     await rig.create()
     await rig.start()
     await rig.seed("ord-1")
-    stop = await rig.register_stop()
     cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
     assert cleanup is not None
     assert (cleanup.cancelled, cleanup.failed, cleanup.incomplete) == (1, 0, 0)
-    assert [o.stop_order_id for o in cleanup.stop_orders] == [stop]
     [note] = rig.notes(STOPPED_TITLE)
-    lines = [f"봇 `{BOT}` 중지 완료", *cleanup.summary_lines()]
-    assert note.message == "\n".join(lines)
+    assert note.message == f"봇 `{BOT}` 중지 완료\n미체결 주문 취소: 1건 (실패 0건)"
     assert rig.notes(CLEANUP_TITLE) == []
 
 
@@ -781,11 +777,9 @@ async def test_d3_delete_returns_the_same_shape_of_tally(rig: Rig) -> None:
     await rig.create()
     await rig.start()
     await rig.seed("ord-1")
-    stop = await rig.register_stop()
     cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
     assert cleanup is not None
     assert (cleanup.cancelled, cleanup.failed, cleanup.incomplete) == (1, 0, 0)
-    assert [o.stop_order_id for o in cleanup.stop_orders] == [stop]
     assert rig.manager.get_bot(BOT) is None
     row = await rig.db.fetch_one("SELECT status FROM bots WHERE bot_id = ?", (BOT,))
     assert row is not None and row["status"] == "deleted"
@@ -1382,7 +1376,7 @@ async def test_close_cancels_the_step_even_if_the_supervisor_swallows_the_cancel
     entered: list[object] = []
 
     async def apply(effect: Any) -> None:
-        if isinstance(effect, LeaveOrdersToAccount):
+        if isinstance(effect, DropActions):
             entered.append(effect)
             try:
                 await hold.wait()
@@ -2498,13 +2492,12 @@ def test_cleanup_splits_the_order_failures_from_the_step_failures(
     orders: int, steps: int
 ) -> None:
     """#3713: 알림의 줄은 주문의 실패만, 단계의 실패는 다음 줄, JSON은 둘을 가른다."""
-    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps), ())
+    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps))
     payload = cleanup.payload()
     assert (payload["failed"], payload["steps_failed"]) == (orders + steps, steps)
     expected = [f"미체결 주문 취소: 0건 (실패 {orders}건)"]
     if steps:
         expected.append(f"정리 단계 실패: {steps}건")
-    expected.append("스탑 주문 만료: 0건")
     assert cleanup.summary_lines() == expected
 
 
@@ -2513,6 +2506,6 @@ def test_cleanup_failed_key_keeps_the_sum_of_both_failures(
     orders: int, steps: int
 ) -> None:
     """#3713: 기존 키 ``failed``는 주문의 실패와 단계의 실패의 합 그대로다."""
-    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps), ())
+    cleanup = manager_module._cleanup_of(Tally(failed=orders, steps_failed=steps))
     assert cleanup.failed == orders + steps
     assert cleanup.payload()["failed"] == orders + steps
