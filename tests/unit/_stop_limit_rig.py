@@ -17,12 +17,14 @@ from typing import Any
 
 import pytest
 
+from ante.account.models import AccountStatus
 from ante.bot import BotConfig, BotManager
 from ante.bot.manager import StopCleanup
 from ante.bot.providers.live import LiveOrderView, LivePortfolioView
 from ante.broker.fill_scheduler import FillReconcileScheduler, business_date_kst
 from ante.core import clock
 from ante.eventbus.events import (
+    AccountSuspendedEvent,
     Event,
     ExternalSignalEvent,
     NotificationEvent,
@@ -225,6 +227,8 @@ class Script:
     cancels: list[str] = field(default_factory=list)
     modifies: list[tuple[str, float]] = field(default_factory=list)
     cancel_on: str = ""
+    boom: bool = False
+    stuck: asyncio.Event | None = None
     updates: list[dict[str, Any]] = field(default_factory=list)
     steps: int = 0
 
@@ -249,6 +253,13 @@ class Script:
             )
 
             async def on_step(self, context: Any) -> list[Signal]:
+                if script.boom:
+                    raise RuntimeError("전략의 가짜 실패")
+                while script.stuck is not None and not script.stuck.is_set():
+                    try:
+                        await script.stuck.wait()
+                    except asyncio.CancelledError:
+                        continue
                 return script.act(self.ctx)
 
             async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
@@ -430,6 +441,21 @@ class Desk(Stack):
         asked = self.seen[OrderRequestEvent][before:]
         return [str(event.event_id) for event in asked]
 
+    async def suspend(self) -> None:
+        """계좌를 정지하고 봇들의 처리와 계좌의 정리까지 기다린다."""
+        self.account.status = AccountStatus.SUSPENDED
+        event = AccountSuspendedEvent(account_id=ACCOUNT, reason="t", suspended_by="t")
+        await within(self.bus.publish(event))
+        await self.swept()
+
+    async def swept(self) -> None:
+        manager = self.manager
+        assert manager is not None
+        await until(
+            lambda: not manager._settling and manager._suspension_cleanups == {},
+            "계좌의 정리",
+        )
+
     # ── 체결 ──
 
     async def poll(self) -> None:
@@ -492,7 +518,8 @@ class Desk(Stack):
     async def shut(self) -> None:
         """붙든 것을 놓고 봇과 서비스를 닫는다."""
         self.exchange.gate.set()
-        self.script.step.set()
+        if self.script.stuck is not None:
+            self.script.stuck.set()
         try:
             if self.manager is not None:
                 await stop_all_waiting(self.manager, self.parked)
