@@ -21,6 +21,7 @@ from ante.eventbus.events import (
     OrderFilledEvent,
     OrderRejectedEvent,
 )
+from ante.main import _shutdown
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
@@ -353,6 +354,21 @@ async def test_a_row_that_cannot_be_read_stops_the_refund_and_is_named(
     assert stack.treasury.unallocated == UNALLOCATED
     assert count(stack.path, "bot_budgets") == 1
     assert count(stack.path, "treasury_reservations") == 1
+
+
+async def test_a_shutdown_and_a_boot_keep_the_reservation_of_a_row_that_cannot_be_read(
+    boot: Boot,
+) -> None:
+    stack = await boot(fund=True)
+    await stack.manage()
+    await _full(stack)
+    await _break(stack, "{")
+    await within(_shutdown(stack.services()))
+    again = await boot()
+    await again.treasury._release_expired_reservations()
+    assert funds(again) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    with pytest.raises(RuntimeError, match="예산을 환수하지 않는다"):
+        await again.treasury.release_budget(BOT)
 
 
 async def test_the_row_of_another_bot_or_a_sell_does_not_stop_the_refund(
