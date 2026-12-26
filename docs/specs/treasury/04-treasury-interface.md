@@ -71,13 +71,13 @@
   float 경계에서만 `float` 로 변환한다 (기존 commission/budget float 계약과 일관).
 - resolved quote 는 reserve estimate 일 뿐 주문 가격이 아니다. Treasury 는
   `OrderApprovedEvent.price` 를 `None` 그대로 유지하며, BrokerAdapter 는 시장가
-  주문 계약을 그대로 사용한다 (KIS 국내: `ORD_DVSN="01"`, `ORD_UNPR="0"`).
+  주문 계약을 그대로 사용한다 (본문은 [broker-adapter/08 「order-cash 주문 바디 계약」](../broker-adapter/08-kis-domestic-adapter.md#order-cash-주문-바디-계약-2344)).
 - resolver 미주입 또는 resolver 호출이 예외를 raise 하면 Treasury 는 broker
   호출 전 terminal `OrderRejectedEvent(reason="market_buy_quote_unavailable: ...")`
   를 발행한다. EventBus handler 예외로 삼키면 안 된다.
 - `market_order_reserve_buffer_rate` 는 Account-level 정책 (`Account` 필드,
   cold-path) 이며 broker_config 에 들어가지 않는다. 기본값은 BrokerPreset 이
-  제공한다 (`kis-domestic=0.005`, `test=0`, `mock=0`).
+  제공한다 ([`BROKER_PRESETS`](../account/03-data-model.md#broker_presets)의 표).
 
 **시장가 매수 shortfall 정산 invariant (#1333)**:
 

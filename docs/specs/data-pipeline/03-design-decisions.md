@@ -140,7 +140,7 @@ override가 없으면 이 root를 사용한다.
 봇 운영 중 실시간 시세 데이터를 수집하여 Parquet에 적재한다.
 APIGateway를 통해 시세를 조회하고, 메모리 버퍼에 적재 후 일정 조건에서 ParquetStore로 flush한다.
 
-**쓰기 대상**: 1d 미만 타임프레임(`1m`, `5m`, `15m`, `1h`)과 틱 데이터만 수집한다. 일봉(`1d`) 이상은 DataFeed 소유이므로 Collector는 쓰지 않는다. KIS API가 일봉 데이터를 반환하더라도 폐기한다.
+**쓰기 대상**: 1d 미만 타임프레임(`1m`, `5m`, `15m`, `1h`)과 틱 데이터만 수집한다. 일봉(`1d`) 이상은 DataFeed 소유이므로 Collector는 쓰지 않는다. 증권사 API가 일봉 데이터를 반환하더라도 폐기한다.
 
 공개 메서드: `src/ante/data/collector.py`의 `DataCollector`(시그니처와 설명은 소스의 독스트링이 정본이다).
 

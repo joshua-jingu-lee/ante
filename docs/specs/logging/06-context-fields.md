@@ -59,7 +59,7 @@ logger.info(
 
 | 경로 | 권장 필드 |
 |---|---|
-| `ante.broker.*` (KIS 어댑터, 주문) | `account_id`, `order_id`, `symbol` |
+| `ante.broker.*` (브로커 어댑터, 주문) | `account_id`, `order_id`, `symbol` |
 | `ante.bot.*` (봇 수명주기) | `bot_id`, `strategy_id` |
 | `ante.trade.*` (체결·포지션) | `account_id`, `order_id`, `symbol` |
 | `ante.rule.*` (룰 평가) | `account_id`, `bot_id` |
@@ -71,7 +71,7 @@ logger.info(
 **절대 주입하지 말아야 할 값**:
 - 토큰 원본 (`ante_hk_*`, `ante_ak_*`, KIS APP_SECRET 등)
 - 비밀번호·해시 원본
-- KIS 계좌번호 원본 (마스킹 후 주입 또는 생략)
+- 증권사 계좌번호 원본 (마스킹 후 주입 또는 생략)
 - 세션 쿠키
 
 호출자 책임으로 마스킹 후 주입한다. 로깅 인프라는 주입된 값을 그대로 직렬화하므로, 필터링이나 redaction을 수행하지 않는다.
