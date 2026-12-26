@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,7 +19,17 @@ from ante.rule.defaults import resolve_effective_rules
 from ante.strategy import Strategy
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.validator import StrategyValidator
-from tests.unit._stop_limit_rig import KST, LOST, LOT, NO, Desk, Hands, hands, signal
+from tests.unit._stop_limit_rig import (
+    KST,
+    LOST,
+    LOT,
+    NO,
+    UNTRACKED,
+    Desk,
+    Hands,
+    hands,
+    signal,
+)
 
 __all__ = ["hands"]
 
@@ -190,6 +201,52 @@ async def test_the_date_is_the_korean_one(
     assert await steps(desk, 2) == 1
 
 
+def _losing_records(desk: Desk) -> None:
+    async def fail(**_: Any) -> None:
+        raise RuntimeError("저장의 가짜 실패")
+
+    desk.tracker.open = fail  # type: ignore[method-assign, assignment]
+
+
+async def test_an_order_without_a_record_is_not_placed_again(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    """추적 기록이 저장되지 않아 조회에 없어도 그날은 하나다. 다음 날 다시 낸다."""
+    desk = await boot(hands, strategy)
+    _losing_records(desk)
+    hands.exchange.holding = None
+    assert await steps(desk, 6) == 1
+    assert desk.bot._ctx.get_open_orders() == []
+    assert desk.titles() == [UNTRACKED]
+    at(hands, 30, 9)
+    assert await steps(desk, 3) == 2
+
+
+async def test_a_restart_places_again_what_has_no_record(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    """다시 시작하면 조회로만 판단해, 기록이 없는 주문이 걸려 있어도 또 낸다."""
+    desk = await boot(hands, strategy)
+    _losing_records(desk)
+    hands.exchange.holding = None
+    assert await steps(desk, 2) == 1
+    await desk.shut()
+    again = with_default_rules(await hands.boot(strategy))
+    assert await steps(again, 3) == 2
+
+
+async def test_a_cancelled_stop_is_not_placed_again_that_day(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    desk = await boot(hands, strategy)
+    assert await steps(desk) == 1
+    [order] = await desk.open_orders()
+    desk.bot._ctx.cancel_order(order.order_id)
+    await desk.step()
+    assert await desk.status(order.order_id) == "cancelled"
+    assert await steps(desk, 2) == 1
+
+
 async def test_it_does_nothing_without_a_holding(
     hands: Hands, strategy: type[Strategy]
 ) -> None:
@@ -212,14 +269,15 @@ async def test_what_was_bought_after_the_stop_is_not_covered(
     assert await steps(desk, 2) == 0
 
 
-async def test_another_refused_sell_stops_it_for_the_day(
-    hands: Hands, strategy: type[Strategy]
+@pytest.mark.parametrize("refused", [True, False])
+async def test_another_sell_stops_it_for_the_day(
+    hands: Hands, strategy: type[Strategy], refused: bool
 ) -> None:
-    """주문 갱신에는 유형이 없어, 섞은 시장가 매도가 거부된 날에도 걸지 않는다."""
+    """주문 갱신에는 유형이 없어, 시장가 매도를 섞은 날에는 손절을 걸지 않는다."""
     desk = await boot(hands, strategy)
     at(hands, 29, 10, 1)
     desk.bot.strategy.today = "20261229"  # type: ignore[union-attr]
-    hands.exchange.refusals = [NO]
+    hands.exchange.refusals = [NO] if refused else []
     await desk.bot._publish_signals([signal("market", "sell")], run=desk.bot._run)
     desk.exchange.sent.clear()
     assert await steps(desk, 2) == 0

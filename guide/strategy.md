@@ -107,7 +107,7 @@ class DailyStopLoss(Strategy):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.today = ""
-        self.refused = {}
+        self.tried = {}  # 종목: 매도가 접수되거나 거부된 날
 
     async def on_step(self, context):
         now = context["timestamp"].astimezone(self.kst)
@@ -126,7 +126,7 @@ class DailyStopLoss(Strategy):
             quantity = self.ctx.get_positions().get(symbol, {}).get("quantity", 0)
             if quantity <= 0 or symbol in placed:
                 continue
-            if self.refused.get(symbol) == self.today:
+            if self.tried.get(symbol) == self.today:
                 continue
             signals.append(
                 Signal(
@@ -142,13 +142,16 @@ class DailyStopLoss(Strategy):
         return signals
 
     async def on_order_update(self, update):
-        if update["side"] == "sell" and update["status"] in ("rejected", "failed"):
-            self.refused[update["symbol"]] = self.today
+        counted = ("submitted", "rejected", "failed")
+        if update["side"] == "sell" and update["status"] in counted:
+            self.tried[update["symbol"]] = self.today
 ```
 
 거부되거나 실패한 날에는 그 종목의 손절을 다시 내지 않습니다. 까닭을 고치기 전에 스텝마다 같은 주문을 되풀이해 내지 않으려는 것입니다. **대가는 그날 손절이 없는 것입니다.** 알림이 없는 거부도 있으므로 `ante trade list --bot <봇 ID>`에서 `rejected`와 `failed`를 확인하고 직접 정하세요.
 
-`on_order_update`에는 주문 유형이 없습니다. 시장가 매도를 섞으면 그 매도가 거부된 날에도 손절을 다시 걸지 않습니다. 종목마다 하루에 하나만 걸므로 건 뒤에 더 산 수량은 덮지 않습니다. 거부된 날의 기억은 메모리에만 있어, 봇을 다시 시작하면 한 번 더 냅니다.
+`on_order_update`에는 주문 유형이 없습니다. 시장가 매도를 섞으면 그 매도가 접수되거나 거부된 날에도 손절을 다시 걸지 않습니다. 종목마다 하루에 하나만 걸므로 건 뒤에 더 산 수량은 덮지 않고, 취소된 뒤에도 그날은 다시 걸지 않습니다.
+
+접수된 날도 적어 두는 것은, 추적 기록이 저장되지 않은 주문이 `get_open_orders()`에 보이지 않아 스텝마다 같은 손절을 또 내는 것을 막기 위해서입니다. 이 기억은 메모리에만 있습니다. 봇을 다시 시작하면 `get_open_orders()`로만 판단하므로, 거부된 날이면 한 번 더 내고, 추적 기록이 없는 주문이 증권사에 걸려 있으면 같은 손절을 하나 더 냅니다. 「스톱지정가의 추적 기록이 없음 — 직접 확인 필요」 알림을 받았으면 봇을 다시 시작하기 전에 증권사에서 확인하세요.
 
 ### 전략에서 사용할 수 있는 API
 
