@@ -12,6 +12,9 @@ fill_position_fallback_enabled = true
 
 [db]
 path = "db/ante.db"
+# 이벤트 로그 보존 기간 (일). 주문 요청과 외부 시그널은 이 기간과 상관없이 남는다.
+# 0이면 무기한 보존
+event_log_retention_days = 30
 
 [data]
 # 상대 경로는 설정 디렉터리 기준이다. 저장소의 docker-compose.yml로 띄우면

@@ -84,7 +84,9 @@ async def services(
     """계좌 둘로 조립한 서버의 구성요소(서버의 태스크와 소켓은 없다)."""
     cfg = tmp_path / "cfg"
     cfg.mkdir()
-    (cfg / "system.toml").write_text("[audit]\nretention_days = 0\n")
+    (cfg / "system.toml").write_text(
+        "[audit]\nretention_days = 0\n\n[db]\nevent_log_retention_days = 0\n"
+    )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("ANTE_CONFIG_DIR", str(cfg))
     monkeypatch.setattr(core_log_mod, "setup_logging", lambda config: None)

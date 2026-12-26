@@ -92,7 +92,8 @@ TABLE_DESCRIPTIONS: dict[str, str] = {
 # ── 보존 정책 매핑 ──────────────────────────────────────────────────────
 
 RETENTION_POLICIES: dict[str, str] = {
-    "event_log": "정리 미배선",
+    "event_log": "30일 후 삭제 (`db.event_log_retention_days`). "
+    "`OrderRequestEvent`, `ExternalSignalEvent`는 영구 보존",
     "position_history": "영구 보존",
     "trades": "영구 보존",
     "treasury_transactions": "영구 보존",

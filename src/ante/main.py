@@ -256,6 +256,7 @@ class Services:
     ipc_server: Any = None
     approval_expire_task: asyncio.Task | None = None  # type: ignore[type-arg]
     audit_cleanup_task: asyncio.Task | None = None  # type: ignore[type-arg]
+    event_log_cleanup_task: asyncio.Task | None = None  # type: ignore[type-arg]
     stop_session_expiry_task: asyncio.Task | None = None  # type: ignore[type-arg]
     stream_retry_task: asyncio.Task | None = None  # type: ignore[type-arg]
     stop_order_manager: Any = None
@@ -492,17 +493,12 @@ async def _init_services(s: Services) -> None:
     s.audit_logger = AuditLogger(db=s.db)
     await s.audit_logger.initialize()
 
-    retention_days = s.config.get("audit.retention_days", 90)
-    if retention_days > 0:
-        s.audit_cleanup_task = asyncio.create_task(
-            _retention_cleanup_loop("감사 로그", s.audit_logger, retention_days),
-            name="audit-cleanup",
-        )
-        logger.info(
-            "감사 로그 정리 스케줄러 시작 (보존: %d일, 주기: 24시간)", retention_days
-        )
-    else:
-        logger.info("감사 로그 자동 정리 비활성화 (retention_days=0)")
+    s.audit_cleanup_task = _start_retention_cleanup(
+        "감사 로그", s.audit_logger, s.config.get("audit.retention_days", 90)
+    )
+    s.event_log_cleanup_task = _start_retention_cleanup(
+        "이벤트 로그", s.event_history, s.config.get("db.event_log_retention_days", 30)
+    )
 
     logger.info("AuditLogger 초기화 완료")
 
@@ -1868,6 +1864,23 @@ async def _init_approval(s: Services) -> None:
     logger.info("결재 만료 스케줄러 시작 (주기: 300초)")
 
 
+def _start_retention_cleanup(
+    label: str, store: Any, retention_days: int
+) -> asyncio.Task[None] | None:
+    """보존 일수를 로그로 내고 정리 태스크를 띄운다. 0 이하면 띄우지 않는다."""
+    if retention_days <= 0:
+        logger.info("%s 자동 정리 비활성화 (retention_days=%d)", label, retention_days)
+        return None
+    task = asyncio.create_task(
+        _retention_cleanup_loop(label, store, retention_days),
+        name=f"retention-cleanup:{label}",
+    )
+    logger.info(
+        "%s 정리 스케줄러 시작 (보존: %d일, 주기: 24시간)", label, retention_days
+    )
+    return task
+
+
 async def _retention_cleanup_loop(
     label: str,
     store: Any,
@@ -2216,16 +2229,24 @@ async def _run(s: Services) -> None:
         logger.error("Shutdown 30초 타임아웃 — 강제 종료")
 
 
-async def _stop_audit_cleanup(s: Services) -> None:
-    """감사 로그의 정리 태스크를 취소하고 끝나기를 기다린다."""
-    if s.audit_cleanup_task is None or s.audit_cleanup_task.done():
-        return
-    s.audit_cleanup_task.cancel()
-    try:
-        await s.audit_cleanup_task
-    except asyncio.CancelledError:
-        pass
-    logger.info("감사 로그 정리 스케줄러 종료")
+async def _stop_retention_cleanups(s: Services) -> None:
+    """감사 로그와 이벤트 로그의 정리 태스크를 취소하고 끝나기를 기다린다."""
+    running = [
+        (label, task)
+        for label, task in (
+            ("감사 로그", s.audit_cleanup_task),
+            ("이벤트 로그", s.event_log_cleanup_task),
+        )
+        if task is not None and not task.done()
+    ]
+    for _, task in running:
+        task.cancel()
+    for label, task in running:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        logger.info("%s 정리 스케줄러 종료", label)
 
 
 async def _shutdown(s: Services) -> None:
@@ -2251,7 +2272,7 @@ async def _shutdown(s: Services) -> None:
     if s.notification_service is not None:
         await s.notification_service.stop()
 
-    await _stop_audit_cleanup(s)
+    await _stop_retention_cleanups(s)
 
     if s.approval_expire_task and not s.approval_expire_task.done():
         s.approval_expire_task.cancel()
@@ -2430,7 +2451,7 @@ async def _close_db_on_exit(s: Services) -> None:
     """기동 함수의 출구에서 정리를 거둔 뒤 DB를 닫고 닫기의 예외는 로그로 남긴다."""
     if s.db is None:
         return
-    await _stop_audit_cleanup(s)
+    await _stop_retention_cleanups(s)
     try:
         await s.db.close()
     except Exception:
