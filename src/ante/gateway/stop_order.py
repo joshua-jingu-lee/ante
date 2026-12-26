@@ -89,7 +89,7 @@ class StopOrderManager:
     """스탑 주문 에뮬레이션 매니저.
 
     - 스탑 주문 등록/취소/조회
-    - 실시간 시세 기반 트리거 판단
+    - 받은 시세로 트리거 판단
     - 세션 종료 시 미트리거 주문 만료
     """
 
@@ -265,15 +265,13 @@ class StopOrderManager:
         account_id: str,
         is_exchange_tick: bool = True,
     ) -> None:
-        """실시간 시세 수신 시 트리거 판단.
+        """받은 시세로 트리거를 판단한다.
 
         매수 스탑: 현재가 >= stop_price → 트리거
         매도 스탑: 현재가 <= stop_price → 트리거
 
-        multi-account 환경에서는 각 계좌마다 별도의 ``KISStreamClient``
-        인스턴스를 가지므로, tick 이 들어온 stream 의 ``account_id`` 만
-        매칭되는 stop order 를 평가한다. 다른 계좌의 stop order 는 같은
-        symbol 이라도 무시된다.
+        ``account_id`` 가 같은 stop order 만 평가한다. 다른 계좌의 stop order 는
+        같은 symbol 이라도 무시된다.
         """
         from ante.account.scoping import require_account_id
 

@@ -373,7 +373,7 @@
 
 알림 발송 트리거.
 
-- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.gateway.gateway`, `ante.gateway.stream_integration`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`
+- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.gateway.gateway`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -687,30 +687,6 @@ KIS API circuit breaker 상태 변경.
 | `bot_id` | `str` | `""` |  |
 | `strategy_id` | `str` | `""` |  |
 | `symbol` | `str` | `""` |  |
-| `reason` | `str` | `""` |  |
-
-## StreamConnectedEvent
-
-WebSocket 연결 성공.
-
-- 만드는 곳: `ante.broker.kis_stream`
-
-| 필드 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `account_id` | `str` | `""` |  |
-| `broker` | `str` | `""` |  |
-| `url` | `str` | `""` |  |
-
-## StreamDisconnectedEvent
-
-WebSocket 연결 해제.
-
-- 만드는 곳: `ante.broker.kis_stream`
-
-| 필드 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `account_id` | `str` | `""` |  |
-| `broker` | `str` | `""` |  |
 | `reason` | `str` | `""` |  |
 
 ## AccountSuspendedEvent

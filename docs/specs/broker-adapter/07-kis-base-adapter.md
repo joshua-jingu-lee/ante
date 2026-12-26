@@ -14,7 +14,7 @@ KISBaseAdapter는 한국투자증권 Open API의 국내/해외 공통 로직을 
 |------|------|
 | OAuth2 인증 | 토큰 발급·갱신·만료 관리 (동일 APP KEY) |
 | HTTP 클라이언트 | aiohttp 세션, 헤더 구성, 에러 파싱 |
-| 요청 창 | 한 프로세스 안에서 계좌마다(계좌마다 어댑터가 하나) 단조 시계의 미끄러지는 창으로 센다 — 어느 1.15초 구간에도 실전 3회·모의 1회 이하(`_rate_limit_per_window`; 1초에 전송·도착의 흔들림 여유 0.15초를 더함). 넘치면 기다린다. 요청 함수(`_request_with_cont`)가 보내는 요청을 모두 센다(첫 시도와 재시도, 연속조회의 쪽마다) — 그 함수를 지나지 않는 것(토큰 발급·웹소켓·종목 마스터 파일의 내려받기)은 세지 않는다. 재시도는 백오프를 기다린 뒤 줄의 맨 뒤에 선다. 창에 적는 시각은 창이 빈 뒤 토큰을 확인한(만료 여유 안이면 재발급을 기다린) 뒤의 시각이다. 데몬 없이 도는 CLI의 직접 연결은 별도 프로세스의 별도 어댑터라 창도 따로다. 주문과 조회는 도착 순으로 같은 줄을 선다. 같은 앱 키를 쓰는 계좌가 둘이면 창도 둘이다. 게이트웨이의 계좌별 공통 상한과 따로 걸린다 |
+| 요청 창 | 한 프로세스 안에서 계좌마다(계좌마다 어댑터가 하나) 단조 시계의 미끄러지는 창으로 센다 — 어느 1.15초 구간에도 실전 3회·모의 1회 이하(`_rate_limit_per_window`; 1초에 전송·도착의 흔들림 여유 0.15초를 더함). 넘치면 기다린다. 요청 함수(`_request_with_cont`)가 보내는 요청을 모두 센다(첫 시도와 재시도, 연속조회의 쪽마다) — 그 함수를 지나지 않는 것(토큰 발급·종목 마스터 파일의 내려받기)은 세지 않는다. 재시도는 백오프를 기다린 뒤 줄의 맨 뒤에 선다. 창에 적는 시각은 창이 빈 뒤 토큰을 확인한(만료 여유 안이면 재발급을 기다린) 뒤의 시각이다. 데몬 없이 도는 CLI의 직접 연결은 별도 프로세스의 별도 어댑터라 창도 따로다. 주문과 조회는 도착 순으로 같은 줄을 선다. 같은 앱 키를 쓰는 계좌가 둘이면 창도 둘이다. 게이트웨이의 계좌별 공통 상한과 따로 걸린다 |
 | CircuitBreaker | 장애 감지·차단·복구 상태 머신. **어댑터 전역 단일**(주문 경로 보호 우선)이며 주문·조회 모든 경로가 공유한다. **late-ccld(`get_order_history`) `TimeoutError`는 회계에서 제외**(호출측 opt-out)되어 체결이력 폴 타임아웃이 무관한 treasury 동기화·주문 경로를 broker-wide 로 차단하지 않는다(#2350, [10-commission-info.md](10-commission-info.md)). |
 | 재시도 로직 | 지수 백오프 + 에러 분류 기반 재시도. 재시도는 백오프를 기다린 뒤 요청 창을 다시 지나 나간다(「요청 창」). 매수·매도 주문 TR은 접수 여부를 알 수 없는 실패(시간 초과·연결 오류·등록된 KIS 코드가 없는 HTTP 500·502·503·504·해석하지 못한 HTTP 200 본문(디코드하지 못했거나 JSON 객체가 아닌 것, 빈 본문 포함)·결과 코드(`rt_cd`)가 없거나 빈 값(`null`·빈 문자열)인 HTTP 200 본문·주문 번호가 없거나 비어 있거나 문자열이 아닌 성공 응답)에서 다시 보내지 않고 `order_outcome_unknown`으로 끝낸다. 스톱지정가의 거부는 따로 다룬다(둘 다 [10-commission-info.md](10-commission-info.md) 「에러 처리 및 재시도」) |
 | Base URL 결정 | `broker_config.is_paper`에 따라 실전/모의 도메인 분기 |
@@ -27,15 +27,12 @@ KISBaseAdapter는 한국투자증권 Open API의 국내/해외 공통 로직을 
 | 항목 | 실전투자 | 모의투자 |
 |------|----------|----------|
 | REST Base URL | `https://openapi.koreainvestment.com:9443` | `https://openapivts.koreainvestment.com:29443` |
-| WebSocket URL | `ws://ops.koreainvestment.com:21000` | `ws://ops.koreainvestment.com:31000` |
 | 어댑터의 요청 한도 | 1.15초 창에 3회 | 1.15초 창에 1회 |
 | 인증 방식 | OAuth2 (`client_credentials` grant) | 동일 |
 | 토큰 유효기간 | 24시간 | 동일 |
 | 인증 엔드포인트 | `/oauth2/tokenP` | 동일 |
 
 증권사의 공식 한도는 REST 실전 1초당 18건·모의 1초당 1건이고 단위는 앱 키(종합계좌 8자리)다(공지 「API 호출 유량 안내 (REST, 웹소켓) (2026.04.20 기준)」). 신규 고객은 신청 뒤 3일 동안 실전 초당 3건이다(공지 「[중요] 한국투자증권 Open API 신규 고객 초당 호출 제한 안내」). 한 어댑터의 창 안에서 실전 3회는 두 한도를 모두 만족하고(데몬 없이 도는 CLI의 직접 연결과 같은 앱 키의 다른 계좌는 창이 따로라 합계는 보장하지 않는다) 모의 1회는 공식 한도와 같다. 증권사 쪽 창의 방식과 반복 초과의 벌칙은 공식 문서에서 확인하지 못했다.
-
-> WebSocket 포트의 근거: KIS 공식 `open-trading-api` 저장소의 `kis_devlp.yaml`이 `ops`(실전)를 `:21000`, `vops`(모의)를 `:31000`으로 적는다.
 
 ### HTTP/Business 에러 분류 (`_handle_response`)
 
@@ -45,7 +42,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
 
 규약:
 
-1. HTTP status != 200이면 응답 body를 텍스트(또는 bytes → utf-8)로 읽고 JSON 파싱을 시도한다. 텍스트는 `Content-Type`에 밝힌 `charset`(없으면 UTF-8)으로 읽고, 읽히지 않는 바이트는 대체 문자로 바꾼다(#3415) — 토큰 발급과 WebSocket 접속키 발급의 200이 아닌 응답도 같다.
+1. HTTP status != 200이면 응답 body를 텍스트(또는 bytes → utf-8)로 읽고 JSON 파싱을 시도한다. 텍스트는 `Content-Type`에 밝힌 `charset`(없으면 UTF-8)으로 읽고, 읽히지 않는 바이트는 대체 문자로 바꾼다(#3415) — 토큰 발급의 200이 아닌 응답도 같다.
 2. 파싱 결과가 dict이고 `rt_cd not in ("", "0")`이면 broker business error로 승격해
    `APIError(error_code=msg_cd, status_code=<http>, retryable=...)` 형태로 raise한다.
 3. JSON 파싱 실패, body 부재, 또는 `rt_cd == "0"`이면 generic `HTTP <status>: <요약>` `APIError`로 fallback한다. `<요약>`은 `describe_error_body`(`src/ante/broker/error_codes.py`)가 정한다: 파싱 결과가 dict이고 `msg1`(없으면 `error_description`)이 있으면 그 값, 코드 필드(`msg_cd`, 없으면 `error_code`)만 있으면 `응답 코드 <code>`, 그 밖에는 `응답 본문 생략`. 이 경로는 `msg_cd`를 분류에 쓰지 않는다.
@@ -56,7 +53,7 @@ KIS API는 broker-side business failure(예: 원주문번호 오류, 잘못된 �
    4. 그 외 unknown msg_cd → HTTP status retryable 기준에 위임.
 5. **메시지 비공백 보장 (#2324)**: business error 승격 시 `msg1`이 문자열이 아니거나 빈 문자열/공백이면 `get_error_message(msg_cd)`로 폴백해 `APIError`의 error_message가 절대 비어 있으면 안 된다. 미등록 코드도 `알 수 없는 에러 ({msg_cd})`로 코드가 보존된 triage-able 메시지가 된다. (generic `HTTP <status>: <요약>` fallback 경로는 해당 없음.)
 
-어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다. 토큰 발급(아래 (3))과 WebSocket 접속키 발급(`WebSocket 접속키 발급 실패: HTTP <status>: <요약>`)의 실패도 같다.
+어댑터가 HTTP 응답으로 만드는 인증·API 오류의 메시지는 응답 본문의 원문을 싣지 않는다 — 상태 코드, 본문에서 꺼낸 메시지 코드·메시지 필드, 고정 요약만 싣는다. 토큰 발급(아래 (3))의 실패도 같다.
 
 HTTP 200 + `rt_cd != "0"` 경로는 기존 동작을 유지하며 별도로 `error_code = msg_cd`만 설정한다 (status_code 미설정) — `msg_cd`가 문자열이 아니면(`null` 포함) 코드가 없는 응답과 같은 메시지·오류 코드로 쓰고 재시도하지 않는다. `rt_cd`가 없거나 빈 값(`null`·빈 문자열)인 응답도 같은 값의 `APIError`가 되며, 매수·매도 TR에서는 재시도 루프가 이를 접수 여부 미상으로 끝낸다([10-commission-info.md](10-commission-info.md) 「신규 주문의 재송신 금지」).
 

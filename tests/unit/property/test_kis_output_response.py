@@ -1,4 +1,4 @@
-"""KIS 신규 주문의 출력·연속 조회·토큰·접속키의 속성 테스트 (#3560).
+"""KIS 신규 주문의 출력·연속 조회·토큰의 속성 테스트 (#3560).
 
 응답의 변형(본문의 타입과 깊이, 필드의 유무와 타입, 상태 코드, Content-Type)을
 생성해 불변식을 본다. 같은 불변식의 고정 변형 표는
@@ -8,8 +8,7 @@
   한 번이다. 출력 어디에 심은 표식도 ``str(예외)``에 없다.
 - 토큰: 성공이거나 ``AuthenticationError``·``TokenRateLimitError``다. 실패했을 때
   「응답의 코드가 한도 초과의 코드」와 「한도 초과의 예외」와 「쿨다운의 기록」은 같다.
-- 접속키: 성공이거나 ``RuntimeError``다.
-- 토큰·접속키: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
+- 토큰: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
 - 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563) 요청 수는 최대 쪽 수 이하다.
 """
@@ -20,7 +19,7 @@ import asyncio
 import json
 from typing import Any
 
-from hypothesis import HealthCheck, find, given, settings
+from hypothesis import find, given
 from hypothesis import strategies as st
 
 from ante.broker.error_codes import TOKEN_RATE_LIMIT_MSG_CODE
@@ -54,7 +53,6 @@ _keys = st.sampled_from(
         "KRX_FWDG_ORD_ORGNO",
         "output",
         "access_token",
-        "approval_key",
         *_ECHOED,
         "echo",
         MARKER,
@@ -102,7 +100,6 @@ _auth_values = _json_values | st.fixed_dictionaries(
     {},
     optional={
         "access_token": _json_values | st.just("FAKE-TOKEN-3560"),
-        "approval_key": _json_values | st.just("FAKE-APPROVAL-3560"),
         "msg_cd": _codes,
         "error_code": _codes,
         "msg1": _json_values,
@@ -169,21 +166,6 @@ def test_token_rate_limit_iff_rate_code_iff_cooldown(
     assert rate_code == (type(run.exc) is TokenRateLimitError)
     assert rate_code == run.extra["cooldown_recorded"]
     assert MARKER not in str(run.exc)
-
-
-@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(status=_auth_statuses, body=_auth_bodies, content_type=_content_types)
-def test_approval_key_ends_in_runtime_error_without_echo(
-    status: int, body: bytes, content_type: str, kis_stream_external_guard: Any
-) -> None:
-    original = kis_stream_external_guard.original_get_approval_key
-    run = _run(matrix.run_approval(original, status, body, content_type))
-    assert run.sends == 1
-    if run.exc is None:
-        assert isinstance(run.value, str) and run.value
-    else:
-        assert type(run.exc) is RuntimeError, repr(run.exc)
-        assert MARKER not in str(run.exc)
 
 
 _cursor = _json_values | st.sampled_from(["", "   ", " FK3560 "])

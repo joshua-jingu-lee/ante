@@ -64,9 +64,6 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
     OrderValidatedEvent,
     StopOrderExpiredEvent,
-    StopOrderTriggeredEvent,
-    StreamConnectedEvent,
-    StreamDisconnectedEvent,
 )
 from ante.ipc.client import IPCClient
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -102,15 +99,11 @@ def _kis_account(
 class _FakeBroker:
     """BrokerAdapter 더블. 연결·주문·해제를 기록한다."""
 
-    websocket_url: str | None = None
-    paper_default: bool | None = True
-    quote = 100.0
+    is_paper = True
 
     def __init__(self, account_id: str, factory: _BrokerFactory) -> None:
         self.account_id = account_id
         self.account_no = "1234567890"
-        if type(self).paper_default is not None:
-            self.is_paper = type(self).paper_default
         self._factory = factory
         self.placed: list[dict[str, Any]] = []
         self.disconnected = False
@@ -139,7 +132,7 @@ class _FakeBroker:
         return []
 
     async def get_current_price(self, symbol: str) -> float:
-        return type(self).quote
+        return 100.0
 
     async def place_order(self, *args: Any, **kwargs: Any) -> str:
         self.placed.append({"args": args, **kwargs})
@@ -481,6 +474,38 @@ def _request(
         order_type=order_type,
         price=price,
         reason="",
+    )
+
+
+def _approved_stop_limit_sell(account_id: str) -> OrderApprovedEvent:
+    return OrderApprovedEvent(
+        account_id=account_id,
+        order_id="stop-1",
+        bot_id="bot-1",
+        strategy_id="strategy-1",
+        symbol="005930",
+        side="sell",
+        quantity=1.0,
+        order_type="stop_limit",
+        price=94.0,
+        stop_price=95.0,
+    )
+
+
+async def _register_stop(
+    s: main_module.Services, *, side: str = "sell", stop_price: float = 95.0
+) -> None:
+    """스탑 관리자에 직접 등록한다. 조립에는 등록하는 자리가 없다(#3867)."""
+    await s.stop_order_manager.register(
+        order_id="stop-1",
+        bot_id="bot-1",
+        strategy_id="strategy-1",
+        symbol="005930",
+        side=side,
+        quantity=1.0,
+        order_type="stop",
+        stop_price=stop_price,
+        account_id="live-a",
     )
 
 
@@ -1366,120 +1391,6 @@ async def test_ipc_server_listens_on_overridden_socket_path(
     assert response["error"]["code"] == "BOT_NOT_FOUND"
 
 
-# ── _init_gateway 의 스트림 연동 (#2804) ──────────────────────────────────────
-
-
-class _RecordingStreamClient:
-    """KISStreamClient 더블. 생성 인자와 해제를 기록하고 외부에 접속하지 않는다."""
-
-    instances: list[_RecordingStreamClient] = []
-
-    def __init__(self, websocket_url: str, *args: Any, **kwargs: Any) -> None:
-        self.websocket_url = websocket_url
-        self.account_id = kwargs.get("account_id", "")
-        self.disconnected = False
-        _RecordingStreamClient.instances.append(self)
-
-    is_connected = False
-    subscribed_symbols: set[str] = set()
-
-    def on_price(self, callback: Any) -> None:
-        return None
-
-    def on_execution(self, callback: Any) -> None:
-        return None
-
-    async def connect(self) -> None:
-        return None
-
-    async def disconnect(self) -> None:
-        self.disconnected = True
-
-    async def subscribe_execution(self) -> None:
-        return None
-
-    async def subscribe(self, symbol: str) -> bool:
-        return True
-
-    async def unsubscribe(self, symbol: str) -> None:
-        return None
-
-
-async def test_live_account_stream_is_registered_and_closed_on_shutdown(
-    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """LIVE kis-domestic 계좌는 어댑터의 URL로 스트림이 등록되고 종료가 해제한다.
-
-    가상 계좌에는 스트림이 없다."""
-    import ante.broker.kis_stream as kis_stream_mod
-
-    url = "ws://ops.koreainvestment.com:31000"
-    _RecordingStreamClient.instances = []
-    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _RecordingStreamClient)
-    monkeypatch.setattr(_FakeBroker, "websocket_url", url)
-    asm = await assemble(
-        [_kis_account("live-a"), _kis_account("virt-a", mode=TradingMode.VIRTUAL)]
-    )
-
-    assert list(asm.s.stream_integrations) == ["live-a"]
-    clients = _RecordingStreamClient.instances
-    assert [(c.account_id, c.websocket_url) for c in clients] == [("live-a", url)]
-
-    await _shutdown_in_test(asm)
-
-    assert _RecordingStreamClient.instances[0].disconnected
-
-
-async def test_assembled_stream_does_not_poll_gateway_after_disconnect(
-    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """조립된 스트림 연동은 끊김 뒤에도 REST 폴링을 시작하지 않는다 (#2804).
-
-    폴링은 주문과 같은 계좌별 호출 한도를 써서 주문을 늦추므로 켜지 않는다."""
-    import ante.broker.kis_stream as kis_stream_mod
-    from ante.eventbus.events import StreamDisconnectedEvent
-
-    _RecordingStreamClient.instances = []
-    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _RecordingStreamClient)
-    monkeypatch.setattr(
-        _FakeBroker, "websocket_url", "ws://ops.koreainvestment.com:31000"
-    )
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    assert s.api_gateway is not None
-    price_calls: list[str] = []
-
-    async def _price(symbol: str, *, account_id: str) -> float:
-        price_calls.append(symbol)
-        return 100.0
-
-    monkeypatch.setattr(s.api_gateway, "get_current_price", _price)
-    await s.eventbus.publish(
-        OrderApprovedEvent(
-            account_id="live-a",
-            order_id="stop-1",
-            bot_id="bot-1",
-            strategy_id="strategy-1",
-            symbol="005930",
-            side="sell",
-            quantity=1.0,
-            order_type="stop",
-            stop_price=50.0,
-        )
-    )
-    integration = s.stream_integrations["live-a"]
-
-    await s.eventbus.publish(
-        StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="test")
-    )
-    for _ in range(20):
-        await asyncio.sleep(0)
-
-    assert price_calls == []
-    assert integration._fallback_task is None
-    assert not integration.is_fallback_active
-
-
 # ── _init_gateway 의 기동 순서와 readiness ────────────────────────────────────
 
 
@@ -1741,6 +1652,33 @@ async def test_shutdown_stops_stop_order_manager_between_ipc_gate_and_bots(
     await _shutdown_in_test(asm)
 
     assert order == ["stop_accepting", "stop", "stop_all"]
+
+
+async def test_shutdown_closes_rule_engines_between_bots_and_brokers(
+    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """종료 때 규칙 엔진의 정리는 봇 전체 중지 뒤, 증권사 연결 해제 앞이다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    order: list[str] = []
+
+    def _track(obj: Any, name: str) -> None:
+        real = getattr(obj, name)
+
+        async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            order.append(name)
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(obj, name, _wrapped)
+
+    [broker] = asm.brokers["live-a"].built
+    _track(broker, "disconnect")
+    _track(s.rule_engine_manager, "aclose")
+    _track(s.bot_manager, "stop_all")
+
+    await _shutdown_in_test(asm)
+
+    assert order == ["stop_all", "aclose", "disconnect"]
 
 
 async def test_shutdown_disconnects_only_already_connected_brokers(
@@ -2039,22 +1977,6 @@ async def test_startup_broker_connect_failure_reaches_telegram(
     await _wait_for(lambda: "Broker 연결 실패" in telegram.titles)
 
 
-async def test_startup_stream_init_failure_reaches_telegram(
-    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """실시간 시세 연동 초기화가 실패하면 해제 뒤 「실시간 시세 연결 실패」가 닿는다."""
-
-    async def _fail(*args: Any, **kwargs: Any) -> None:
-        raise RuntimeError("stream down")
-
-    monkeypatch.setattr(main_module, "_init_stream_integration", _fail)
-    monkeypatch.setattr(_FakeBroker, "websocket_url", "ws://stream.invalid:1")
-    telegram = _FakeTelegram()
-    await assemble([_kis_account("live-a")], telegram=telegram)
-
-    await _wait_for(lambda: "실시간 시세 연결 실패" in telegram.titles)
-
-
 async def test_startup_treasury_sync_failure_reaches_telegram(
     assemble: AssembleFn,
 ) -> None:
@@ -2098,539 +2020,6 @@ async def test_blocked_telegram_does_not_delay_startup(
     await _wait_for(lambda: "Broker 연결 실패" in telegram.titles)
 
 
-# ── 기동 때 서지 못한 실시간 시세 연동의 재시도 (#3337) ───────────────────────
-
-
-class _RetryStreamClient:
-    """KISStreamClient 더블. ``fail`` 이 참인 동안 접속이 실패한다(외부 접속 없음)."""
-
-    instances: list[_RetryStreamClient] = []
-    fail = False
-    connect_calls = 0
-
-    def __init__(self, websocket_url: str, *args: Any, **kwargs: Any) -> None:
-        self.account_id = kwargs.get("account_id", "")
-        self.price_callbacks: list[Any] = []
-        self.on_execution_calls = 0
-        self.subscribe_execution_calls = 0
-        self.symbols: set[str] = set()
-        self.is_connected = False
-        _RetryStreamClient.instances.append(self)
-
-    @property
-    def subscribed_symbols(self) -> set[str]:
-        return set(self.symbols)
-
-    def on_price(self, callback: Any) -> None:
-        self.price_callbacks.append(callback)
-
-    def on_execution(self, callback: Any) -> None:
-        self.on_execution_calls += 1
-
-    async def connect(self) -> None:
-        _RetryStreamClient.connect_calls += 1
-        if _RetryStreamClient.fail:
-            raise RuntimeError("접속 승인 키 요청 실패 (가짜)")
-        self.is_connected = True
-
-    async def disconnect(self) -> None:
-        self.is_connected = False
-
-    async def subscribe_execution(self) -> None:
-        self.subscribe_execution_calls += 1
-
-    async def subscribe(self, symbol: str) -> bool:
-        self.symbols.add(symbol)
-        return True
-
-    async def unsubscribe(self, symbol: str) -> None:
-        self.symbols.discard(symbol)
-
-    async def tick(self, symbol: str, price: float) -> None:
-        for callback in self.price_callbacks:
-            await callback(symbol, price)
-
-
-_HEAL_FAST = {
-    "readiness": {
-        "self_healing_interval_seconds": 0.01,
-        "self_healing_backoff_base_seconds": 0.01,
-        "self_healing_backoff_max_seconds": 0.01,
-    }
-}
-
-
-@pytest.fixture
-def retry_stream(monkeypatch: pytest.MonkeyPatch) -> type[_RetryStreamClient]:
-    """가짜 스트림을 깔고 재시도 간격을 0으로, 세션 판정을 정규장 안으로 둔다."""
-    import ante.broker.kis_stream as kis_stream_mod
-    from ante.gateway.stop_order import StopOrderManager
-
-    _RetryStreamClient.instances = []
-    _RetryStreamClient.fail = False
-    _RetryStreamClient.connect_calls = 0
-    monkeypatch.setattr(kis_stream_mod, "KISStreamClient", _RetryStreamClient)
-    monkeypatch.setattr(
-        _FakeBroker, "websocket_url", "ws://ops.koreainvestment.com:31000"
-    )
-    monkeypatch.setattr(
-        main_module, "STREAM_RETRY_INTERVAL_SECONDS", 0.0, raising=False
-    )
-    monkeypatch.setattr(
-        StopOrderManager,
-        "_is_session_type_active_now",
-        lambda self, session_type, now: True,
-    )
-    return _RetryStreamClient
-
-
-async def _became(predicate: Callable[[], bool], *, guard: float = 5.0) -> bool:
-    """``predicate`` 가 ``guard`` 초 안에 참이 되면 참."""
-    try:
-        await _wait_for(predicate, guard=guard)
-    except TimeoutError:
-        return False
-    return True
-
-
-def _stream_owners_on_bus(s: main_module.Services) -> dict[int, dict[type, int]]:
-    """이벤트 버스에 걸린 StreamIntegration 인스턴스별·이벤트 종류별 처리기 수."""
-    from ante.gateway.stream_integration import StreamIntegration
-
-    assert s.eventbus is not None
-    owners: dict[int, dict[type, int]] = {}
-    for event_type, handlers in s.eventbus._handlers.items():
-        for _, handler in handlers:
-            owner = getattr(handler, "__self__", None)
-            if isinstance(owner, StreamIntegration):
-                per_type = owners.setdefault(id(owner), {})
-                per_type[event_type] = per_type.get(event_type, 0) + 1
-    return owners
-
-
-def _stream_notes(notes: list[NotificationEvent]) -> list[NotificationEvent]:
-    return [n for n in notes if n.title == "실시간 시세 연결 실패"]
-
-
-def _collect_notes(notes: list[NotificationEvent]) -> Callable[[_Assembly], None]:
-    def _hook(asm: _Assembly) -> None:
-        assert asm.s.eventbus is not None
-        asm.s.eventbus.subscribe(NotificationEvent, notes.append, priority=-1000)
-
-    return _hook
-
-
-def _approved_stop_limit_sell(account_id: str) -> OrderApprovedEvent:
-    return OrderApprovedEvent(
-        account_id=account_id,
-        order_id="stop-1",
-        bot_id="bot-1",
-        strategy_id="strategy-1",
-        symbol="005930",
-        side="sell",
-        quantity=1.0,
-        order_type="stop_limit",
-        price=94.0,
-        stop_price=95.0,
-    )
-
-
-async def _register_stop(
-    s: main_module.Services, *, side: str = "sell", stop_price: float = 95.0
-) -> None:
-    """스탑 관리자에 직접 등록한다. 조립에는 등록하는 자리가 없다(#3867)."""
-    await s.stop_order_manager.register(
-        order_id="stop-1",
-        bot_id="bot-1",
-        strategy_id="strategy-1",
-        symbol="005930",
-        side=side,
-        quantity=1.0,
-        order_type="stop",
-        stop_price=stop_price,
-        account_id="live-a",
-    )
-
-
-async def test_stream_failed_at_startup_is_rebuilt_and_its_stop_triggers_on_tick(
-    assemble: AssembleFn, retry_stream: type[_RetryStreamClient]
-) -> None:
-    """기동 때 접속이 실패한 계좌는 재시도가 연동을 세우고, 그 계좌의 스탑 주문이
-    그 연동의 틱으로 세션 진입 표지를 얻고 발동한다."""
-    retry_stream.fail = True
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    assert s.stream_integrations == {}
-    retry_stream.fail = False
-
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    integration = s.stream_integrations["live-a"]
-    client = integration._stream
-    await _own_bot(asm, "live-a")
-    cap = _capture(s, StopOrderTriggeredEvent)
-    await _register_stop(s)
-    order = next(iter(s.stop_order_manager._orders.values()))
-    assert order.entered_session is False
-
-    await client.tick("005930", 100.0)
-    assert order.entered_session is True
-    assert cap.of(StopOrderTriggeredEvent) == []
-    await client.tick("005930", 90.0)
-
-    assert [e.account_id for e in cap.of(StopOrderTriggeredEvent)] == ["live-a"]
-
-
-async def test_stream_is_built_after_broker_self_heals(
-    assemble: AssembleFn, retry_stream: type[_RetryStreamClient]
-) -> None:
-    """기동 때 증권사 연결이 실패한 계좌는 회복 전에는 연동을 만들지 않고, 자가
-    회복 뒤 재시도가 연동을 세운다."""
-    asm = await assemble(
-        [_kis_account("live-a")],
-        static=_HEAL_FAST,
-        connect_errors={"live-a": RuntimeError("connect refused")},
-    )
-    s = asm.s
-    down = asm.brokers["live-a"]
-    startup_connects = down.connects
-    assert await _became(lambda: down.connects > startup_connects + 2)
-    assert retry_stream.instances == []
-    assert s.stream_integrations == {}
-
-    down.connect_error = None
-
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    assert len(retry_stream.instances) == 1
-
-
-async def test_repeated_stream_failures_leave_no_handler_and_success_leaves_one(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """실패가 이어지는 동안 재시도 태스크는 살아 있고 이벤트 버스에 연동의 처리기가
-    없다. 성공하면 계좌에 연동 하나가 이벤트 종류마다 처리기 하나로 걸리고, 그
-    연동은 체결 통보를 구독하지 않으며 끊김 뒤에도 폴링하지 않는다. 재시도는
-    증권사 어댑터를 새로 조회하지 않는다."""
-    retry_stream.fail = True
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    broker_lookups: list[str] = []
-    real_get_broker = s.account_service.get_broker
-
-    async def _get_broker(account_id: str) -> Any:
-        broker_lookups.append(account_id)
-        return await real_get_broker(account_id)
-
-    monkeypatch.setattr(s.account_service, "get_broker", _get_broker)
-
-    assert await _became(lambda: retry_stream.connect_calls >= 4)
-    task = getattr(s, "stream_retry_task", None)
-    assert task is not None and not task.done()
-    assert s.stream_integrations == {}
-    assert _stream_owners_on_bus(s) == {}
-
-    retry_stream.fail = False
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    for _ in range(50):
-        await asyncio.sleep(0)
-
-    integration = s.stream_integrations["live-a"]
-    owners = _stream_owners_on_bus(s)
-    assert list(owners) == [id(integration)]
-    assert len(owners[id(integration)]) == 7
-    assert set(owners[id(integration)].values()) == {1}
-    assert broker_lookups == []
-    client = integration._stream
-    assert client.subscribe_execution_calls == 0
-    assert client.on_execution_calls == 0
-    assert integration._gateway is None
-    await s.eventbus.publish(
-        StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="test")
-    )
-    assert integration.is_fallback_active is False
-
-
-def _outage_notes(notes: list[NotificationEvent]) -> list[NotificationEvent]:
-    return [n for n in notes if n.title == "실시간 시세 끊김"]
-
-
-async def test_live_account_stream_polls_while_disconnected_and_triggers_stop(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """실전 계좌의 연동은 게이트웨이를 받아, 끊긴 동안 폴링의 가격으로 오늘 확인된
-    세션의 매도 스탑을 발동하고 끊김을 한 번 알린다."""
-    monkeypatch.setattr(_FakeBroker, "paper_default", False)
-    notes: list[NotificationEvent] = []
-    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
-    s = asm.s
-    integration = s.stream_integrations["live-a"]
-    assert integration._gateway is s.api_gateway
-    await _own_bot(asm, "live-a")
-    cap = _capture(s, StopOrderTriggeredEvent)
-    await _register_stop(s)
-    await integration._stream.tick("000660", 50.0)
-    assert cap.of(StopOrderTriggeredEvent) == []
-    monkeypatch.setattr(_FakeBroker, "quote", 90.0)
-
-    for _ in range(2):
-        await s.eventbus.publish(
-            StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="t")
-        )
-
-    assert await _became(lambda: bool(cap.of(StopOrderTriggeredEvent)))
-    assert [e.account_id for e in cap.of(StopOrderTriggeredEvent)] == ["live-a"]
-    assert len(_outage_notes(notes)) == 1
-
-
-async def test_live_account_stream_rebuilt_by_retry_gets_gateway(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """재시도가 세운 실전 계좌의 연동도 게이트웨이를 받는다."""
-    monkeypatch.setattr(_FakeBroker, "paper_default", False)
-    retry_stream.fail = True
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    assert s.stream_integrations == {}
-    retry_stream.fail = False
-
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    assert s.stream_integrations["live-a"]._gateway is s.api_gateway
-
-
-async def test_adapter_without_paper_flag_gets_no_gateway(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``is_paper`` 를 내지 않는 어댑터의 연동은 게이트웨이를 받지 않는다."""
-    monkeypatch.setattr(_FakeBroker, "paper_default", None)
-    asm = await assemble([_kis_account("live-a")])
-    broker = asm.brokers["live-a"].built[-1]
-    assert not hasattr(broker, "is_paper")
-
-    assert asm.s.stream_integrations["live-a"]._gateway is None
-
-
-async def test_paper_account_stream_alerts_disconnect_once_without_polling(
-    assemble: AssembleFn, retry_stream: type[_RetryStreamClient]
-) -> None:
-    """모의 계좌의 연동은 게이트웨이를 받지 않고, 끊김을 알림으로 한 번 알린다."""
-    notes: list[NotificationEvent] = []
-    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
-    s = asm.s
-    integration = s.stream_integrations["live-a"]
-    assert integration._gateway is None
-
-    for _ in range(2):
-        await s.eventbus.publish(
-            StreamDisconnectedEvent(account_id="live-a", broker="kis", reason="t")
-        )
-
-    assert integration.is_fallback_active is False
-    outages = _outage_notes(notes)
-    assert len(outages) == 1
-    assert outages[0].level == "warning"
-    assert "스탑 주문은 발동하지 않습니다" in outages[0].message
-
-
-async def test_shutdown_ends_stream_retry_before_stopping_integrations(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """종료는 재시도 태스크를 끝낸 뒤에 연동을 멈춘다."""
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    task = getattr(s, "stream_retry_task", None)
-    assert task is not None
-    integration = s.stream_integrations["live-a"]
-    real_stop = integration.stop
-    seen: list[bool] = []
-
-    async def _stop() -> None:
-        seen.append(task.done())
-        await real_stop()
-
-    monkeypatch.setattr(integration, "stop", _stop)
-
-    await _shutdown_in_test(asm)
-
-    assert task.done()
-    assert seen == [True]
-
-
-async def test_stream_failure_alert_is_sent_once_per_account_with_stop_impact(
-    assemble: AssembleFn, retry_stream: type[_RetryStreamClient]
-) -> None:
-    """접속 실패의 길과 증권사 미준비의 길은 각각 「실시간 시세 연결 실패」를 한 번
-    내고, 문구에 스탑 주문의 영향을 적는다. 재시도의 실패는 알림을 더하지 않는다."""
-    notes: list[NotificationEvent] = []
-    retry_stream.fail = True
-    asm = await assemble(
-        [_kis_account("live-a"), _kis_account("live-b")],
-        static=_HEAL_FAST,
-        connect_errors={"live-b": RuntimeError("connect refused")},
-        before_gateway=_collect_notes(notes),
-    )
-    down = asm.brokers["live-b"]
-    startup_connects = down.connects
-    assert await _became(lambda: retry_stream.connect_calls >= 4)
-    assert await _became(lambda: down.connects > startup_connects + 2)
-
-    alerts = _stream_notes(notes)
-    by_account = {
-        account_id: [n.message for n in alerts if account_id in n.message]
-        for account_id in ("live-a", "live-b")
-    }
-    assert len(alerts) == 2
-    assert len(by_account["live-a"]) == 1
-    assert len(by_account["live-b"]) == 1
-    for message in (by_account["live-a"][0], by_account["live-b"][0]):
-        assert "스탑 주문은 발동하지 않" in message
-    assert "1분마다 다시 시도" in by_account["live-a"][0]
-    assert "증권사 연결이 회복된 뒤 1분마다 다시 시도" in by_account["live-b"][0]
-
-
-def _recovery_notes(notes: list[NotificationEvent]) -> list[NotificationEvent]:
-    return [n for n in notes if n.title == "실시간 시세 복구"]
-
-
-def _stream_event(kind: type[Any], account_id: str = "live-a") -> Any:
-    extra = {"reason": "t"} if kind is StreamDisconnectedEvent else {"url": "ws://t"}
-    return kind(account_id=account_id, broker="kis", **extra)
-
-
-@pytest.mark.parametrize("broker_down", [False, True])
-async def test_stream_failed_at_startup_reports_recovery_after_60s_hold(
-    manual_clock: ManualClock,
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    broker_down: bool,
-) -> None:
-    """「연결 실패」를 알린 계좌는 등록이나 연결만으로는 복구를 알리지 않고, 연결이
-    60초 유지되면 한 번 알린다. 끊긴 때는 「연결 실패」의 시각이다."""
-    notes: list[NotificationEvent] = []
-    retry_stream.fail = not broker_down
-    asm = await assemble(
-        [_kis_account("live-a")],
-        static=_HEAL_FAST,
-        connect_errors=(
-            {"live-a": RuntimeError("connect refused")} if broker_down else {}
-        ),
-        before_gateway=_collect_notes(notes),
-    )
-    s = asm.s
-    assert len(_stream_notes(notes)) == 1
-    assert s.stream_integrations == {}
-
-    manual_clock.advance(100)
-    retry_stream.fail = False
-    asm.brokers["live-a"].connect_error = None
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    integration = s.stream_integrations["live-a"]
-    manual_clock.advance(25)
-    await integration._notify_recovery()
-    assert _recovery_notes(notes) == []
-
-    await s.eventbus.publish(_stream_event(StreamConnectedEvent))
-    await integration._notify_recovery()
-    manual_clock.advance(59)
-    await integration._notify_recovery()
-    assert _recovery_notes(notes) == []
-
-    manual_clock.advance(1)
-    await integration._notify_recovery()
-    await integration._notify_recovery()
-
-    assert [n.message for n in _recovery_notes(notes)] == [
-        "계좌 live-a의 실시간 시세가 12:00:00에 끊긴 뒤 12:02:05에 다시 연결돼 "
-        "1분 이상 유지되고 있습니다. 끊겨 있던 시간은 모두 2분 5초입니다."
-    ]
-    assert _outage_notes(notes) == []
-
-
-async def test_rebuilt_stream_failing_first_reports_outage_then_recovery(
-    manual_clock: ManualClock,
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-) -> None:
-    """다시 세운 연동의 첫 접속이 실패하면 끊김은 그 시각으로 한 번 알리고, 뒤의
-    복구는 「연결 실패」의 시각부터 센다."""
-    notes: list[NotificationEvent] = []
-    retry_stream.fail = True
-    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
-    s = asm.s
-    retry_stream.fail = False
-    assert await _became(lambda: "live-a" in s.stream_integrations)
-    integration = s.stream_integrations["live-a"]
-
-    manual_clock.advance(90)
-    await s.eventbus.publish(_stream_event(StreamDisconnectedEvent))
-    manual_clock.advance(30)
-    await s.eventbus.publish(_stream_event(StreamDisconnectedEvent))
-    await s.eventbus.publish(_stream_event(StreamConnectedEvent))
-    manual_clock.advance(60)
-    await integration._notify_recovery()
-
-    [outage] = _outage_notes(notes)
-    assert outage.message.startswith(
-        "계좌 live-a의 실시간 시세 연결이 12:01:30에 끊겼습니다."
-    )
-    [recovery] = _recovery_notes(notes)
-    assert "12:00:00에 끊긴 뒤 12:02:00에 다시 연결돼" in recovery.message
-    assert "모두 2분입니다." in recovery.message
-
-
-async def test_stream_started_at_boot_sends_no_recovery_for_first_connection(
-    manual_clock: ManualClock,
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-) -> None:
-    """정상 기동한 계좌의 첫 연결은 60초 유지돼도 복구를 알리지 않는다."""
-    notes: list[NotificationEvent] = []
-    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
-    integration = asm.s.stream_integrations["live-a"]
-    await asm.s.eventbus.publish(_stream_event(StreamConnectedEvent))
-    manual_clock.advance(60)
-    await integration._notify_recovery()
-
-    assert _recovery_notes(notes) == []
-
-
-async def test_registered_stream_is_not_rebuilt_by_retry(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """정상 기동한 계좌의 연동은 재시도가 다시 만들지 않고 증권사를 조회하지 않는다."""
-    notes: list[NotificationEvent] = []
-    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
-    s = asm.s
-    integration = s.stream_integrations["live-a"]
-    broker_lookups: list[str] = []
-    real_get_broker = s.account_service.get_broker
-
-    async def _get_broker(account_id: str) -> Any:
-        broker_lookups.append(account_id)
-        return await real_get_broker(account_id)
-
-    monkeypatch.setattr(s.account_service, "get_broker", _get_broker)
-
-    for _ in range(200):
-        await asyncio.sleep(0)
-
-    assert len(retry_stream.instances) == 1
-    assert s.stream_integrations == {"live-a": integration}
-    assert list(_stream_owners_on_bus(s)) == [id(integration)]
-    assert broker_lookups == []
-    assert _stream_notes(notes) == []
-
-
 async def test_boot_wires_every_treasury_to_check_budget_targets(
     assemble: AssembleFn,
 ) -> None:
@@ -2651,12 +2040,16 @@ async def test_boot_wires_every_treasury_to_check_budget_targets(
 
 # ── 「계좌 거래 준비 회복」 알림 (#3818) ──────────────────────────────────────
 
+_HEAL_FAST = {
+    "readiness": {
+        "self_healing_interval_seconds": 0.01,
+        "self_healing_backoff_base_seconds": 0.01,
+        "self_healing_backoff_max_seconds": 0.01,
+    }
+}
 _BROKER_DOWN = {"live-a": RuntimeError("connect refused")}
 _READY_TITLE = "계좌 거래 준비 회복"
-_READY_TAIL = (
-    "킬 스위치나 거래 규칙으로 막힌 주문, 실시간 시세의 끊김은 이것으로 "
-    "풀리지 않습니다."
-)
+_READY_TAIL = "킬 스위치나 거래 규칙으로 막힌 주문은 이것으로 풀리지 않습니다."
 _BROKER_ENDED = "끝난 문제: Broker 연결 실패. 증권사에 다시 연결했습니다."
 _SYNC_ENDED = (
     "끝난 문제: Treasury 잔고 동기화 실패. 잔고 동기화를 다시 시작했습니다. "
@@ -2673,7 +2066,6 @@ class _RecoveryRun:
     def __init__(self) -> None:
         self.notes: list[NotificationEvent] = []
         self.ready_at_notice: list[bool] = []
-        self.streams_at_notice: list[list[str]] = []
         self.sync_down = False
         self.asm: _Assembly
 
@@ -2700,7 +2092,6 @@ class _RecoveryRun:
         self.notes.append(note)
         if note.title == _READY_TITLE:
             self.ready_at_notice.append(self.ready("live-a"))
-            self.streams_at_notice.append(list(self.s.stream_integrations))
 
     def ready(self, account_id: str, mode: TradingMode = TradingMode.LIVE) -> bool:
         return self.s.runtime_readiness.active_trading_ready(
@@ -2764,16 +2155,13 @@ def _fail_reconcile(monkeypatch: pytest.MonkeyPatch, down: dict[str, bool]) -> N
 
 async def test_broker_back_with_sync_failing_once_notifies_only_after_sync_starts(
     assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """실제 루프: 증권사만 돌아오고 동기화가 한 번 실패한 시도에서는 알리지 않고,
-    다음 시도에서 한 번 알린다. 준비가 서는 곳은 자가 회복의 함수 안뿐이고 그때 시세
-    연동은 아직이다."""
-    monkeypatch.setattr(main_module, "STREAM_RETRY_INTERVAL_SECONDS", 3600.0)
+    다음 시도에서 한 번 알린다. 준비가 서는 곳은 자가 회복의 함수 안뿐이다."""
     run = _RecoveryRun()
     results: list[tuple[bool, bool, int]] = []
-    became_ready: list[tuple[bool, list[str]]] = []
+    became_ready: list[bool] = []
     inside = False
     real_recover = main_module._self_healing_recover_account
 
@@ -2798,7 +2186,7 @@ async def test_broker_back_with_sync_failing_once_notifies_only_after_sync_start
             before = run.ready("live-a")
             real_mark(account_id, flag)
             if run.ready("live-a") and not before:
-                became_ready.append((inside, list(asm.s.stream_integrations)))
+                became_ready.append(inside)
 
         monkeypatch.setattr(asm.s.runtime_readiness, "mark_ready", _mark)
 
@@ -2815,7 +2203,7 @@ async def test_broker_back_with_sync_failing_once_notifies_only_after_sync_start
 
     await _wait_for(lambda: any(recovered for _, recovered, _ in results))
 
-    assert became_ready == [(True, [])]
+    assert became_ready == [True]
     assert [r for r in results if r[0]] == [(True, False, 0), (True, True, 1)]
     assert len(run.of("Treasury 잔고 동기화 실패")) == 1
 
@@ -3137,32 +2525,31 @@ async def test_first_sync_result_is_not_part_of_the_ready_notice(
     assert len(recovery.notes) == before
 
 
-async def test_ready_notice_precedes_the_stream_of_a_broker_down_account(
-    assemble: AssembleFn,
-    retry_stream: type[_RetryStreamClient],
-    recovery: _RecoveryRun,
-    monkeypatch: pytest.MonkeyPatch,
+# ── 시세를 듣는 태스크도 그 알림도 없다 (#3870) ───────────────────────────────
+
+
+@pytest.mark.parametrize("broker_down", [False, True], ids=["connected", "down"])
+async def test_boot_starts_no_market_stream_and_announces_none(
+    assemble: AssembleFn, recovery: _RecoveryRun, broker_down: bool
 ) -> None:
-    """기동에 증권사가 끊긴 계좌의 회복 알림이 나갈 때 시세 연동은 아직 서지 않았고
-    「실시간 시세 복구」도 나가지 않았다. 연동은 그 뒤의 재시도가 세운다. 본문은
-    끊김이 풀리지 않는다고 적는다."""
-    monkeypatch.setattr(main_module, "STREAM_RETRY_INTERVAL_SECONDS", 3600.0)
+    """실전투자 계좌의 기동은 시세의 태스크를 띄우지 않고 그 알림을 내지 않는다. 연결이
+    실패한 계좌의 「Broker 연결 실패」와 회복의 알림은 하나씩 그대로 나간다."""
     await assemble(
-        [_kis_account("live-a")],
-        connect_errors=_BROKER_DOWN,
+        [_kis_account("live-a", is_paper=False)],
+        connect_errors=_BROKER_DOWN if broker_down else None,
         before_gateway=recovery.before_gateway,
     )
-    assert len(recovery.of("실시간 시세 연결 실패")) == 1
-    recovery.broker_returns()
+    tasks = asyncio.all_tasks()
+    assert recovery.s.stop_session_expiry_task in tasks
+    assert [t.get_name() for t in tasks if t.get_name().startswith("stream-")] == []
 
+    recovery.broker_returns()
     assert await recovery.attempt() is True
 
-    assert recovery.streams_at_notice == [[]]
-    assert recovery.of("실시간 시세 복구") == []
-    assert "실시간 시세의 끊김은 이것으로 풀리지 않습니다." in recovery.bodies[0]
-    account = await recovery.s.account_service.get("live-a")
-    await main_module._retry_stream_integrations(recovery.s, [account])
-    assert list(recovery.s.stream_integrations) == ["live-a"]
+    assert [n.title for n in recovery.notes if "실시간 시세" in n.title] == []
+    assert [n.title for n in recovery.notes if n.level != "debug"] == (
+        ["Broker 연결 실패", _READY_TITLE] if broker_down else []
+    )
 
 
 # ── 이벤트 로그의 보존과 사유의 원문 (#3828) ──────────────────────────────────

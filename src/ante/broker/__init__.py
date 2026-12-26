@@ -13,7 +13,6 @@ from ante.broker.exceptions import (
 )
 from ante.broker.fill_scheduler import FillReconcileScheduler, business_date_kst
 from ante.broker.kis import KISAdapter, KISBaseAdapter, KISDomesticAdapter
-from ante.broker.kis_stream import KISStreamClient
 from ante.broker.mock import MockBrokerAdapter
 from ante.broker.models import CommissionInfo
 from ante.broker.order_registry import OrderRegistry
@@ -40,7 +39,6 @@ __all__ = [
     "business_date_kst",
     "KISBaseAdapter",
     "KISDomesticAdapter",
-    "KISStreamClient",
     "MockBrokerAdapter",
     "OrderNotFoundError",
     "OrderRegistry",
