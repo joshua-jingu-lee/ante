@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 _OHLCV_REQUIRED_FIELDS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
+class InjectSymbolError(ValueError):
+    """주입할 수 없는 종목. 저장소의 경로가 되지 않거나 공백·제어 문자가 섞였다."""
+
+
 class FeedInjector:
     """외부 CSV 파일이나 DataFrame에서 과거 데이터를 DataStore에 주입한다.
 
@@ -40,16 +44,18 @@ class FeedInjector:
         timeframe: str = "1d",
         source: str = "external",
         format_hint: str | None = None,
+        exchange: str = "KRX",
     ) -> int:
-        """CSV 파일을 읽어 DataStore에 주입한다.
+        """CSV 파일을 읽어 ``exchange`` 의 경로에 주입한다.
 
         Returns:
             주입된 행 수.
 
         Raises:
             FileNotFoundError: CSV 파일이 존재하지 않을 때.
-            ValueError: 스키마 검증 실패 시.
+            ValueError: 종목이나 거래소가 잘못됐거나 스키마 검증 실패 시.
         """
+        self._check_symbol(symbol, timeframe, exchange)
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"CSV 파일을 찾을 수 없습니다: {path}")
@@ -66,7 +72,7 @@ class FeedInjector:
 
         self._validate(normalized)
 
-        self._store.write(symbol, timeframe, normalized)
+        self._store.write(symbol, timeframe, normalized, exchange=exchange)
         logger.info(
             "CSV 주입 완료: %d행, %s → %s/%s",
             len(normalized),
@@ -82,15 +88,17 @@ class FeedInjector:
         symbol: str,
         timeframe: str = "1d",
         source: str = "external",
+        exchange: str = "KRX",
     ) -> int:
-        """DataFrame을 직접 주입한다.
+        """DataFrame을 ``exchange`` 의 경로에 직접 주입한다.
 
         Returns:
             주입된 행 수.
 
         Raises:
-            ValueError: 스키마 검증 실패 시.
+            ValueError: 종목이나 거래소가 잘못됐거나 스키마 검증 실패 시.
         """
+        self._check_symbol(symbol, timeframe, exchange)
         if df.is_empty():
             return 0
 
@@ -101,9 +109,22 @@ class FeedInjector:
 
         self._validate(df)
 
-        self._store.write(symbol, timeframe, df)
+        self._store.write(symbol, timeframe, df, exchange=exchange)
         logger.info("DataFrame 주입 완료: %d행, %s/%s", len(df), symbol, timeframe)
         return len(df)
+
+    def _check_symbol(self, symbol: str, timeframe: str, exchange: str) -> None:
+        """``KRX`` 가 아닌 종목이 저장소의 경로가 되는 이름인지 본다."""
+        if exchange == "KRX":
+            return
+        if symbol != symbol.strip() or not symbol.isprintable():
+            raise InjectSymbolError(
+                f"유효하지 않은 종목 코드: {symbol!r} (앞뒤 공백이나 제어 문자)"
+            )
+        try:
+            self._store.resolve_path(symbol, timeframe, exchange=exchange)
+        except ValueError as e:
+            raise InjectSymbolError(f"유효하지 않은 종목 코드: {symbol!r} ({e})") from e
 
     def _validate(self, df: pl.DataFrame) -> None:
         """DataFrame에 대해 스키마 + 비즈니스 계층 검증을 수행한다."""
