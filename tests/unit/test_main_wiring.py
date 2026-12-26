@@ -3284,7 +3284,13 @@ _REFUSALS = {
         "live-a",
         "failed",
         "StopOrderManager stopped",
-        order={"order_type": "stop", "price": None, "stop_price": 200.0},
+        order={"order_type": "stop_limit", "price": 205.0, "stop_price": 200.0},
+    ),
+    "virtual-type": _Refusal(
+        "test",
+        "rejected",
+        "Order type not accepted by this account: 'stop_limit'",
+        order={"order_type": "stop_limit", "price": 205.0, "stop_price": 200.0},
     ),
     "virtual-rule": _Refusal(
         "test", "rejected", "Position size would exceed limit", small_limit=True
@@ -3314,7 +3320,7 @@ async def test_refused_order_leads_to_the_request_after_retention(
     if case.small_limit:
         rules.append({"type": "position_size", "max_position_amount": 1.0})
     asm = await assemble(
-        [_kis_account("live-a")] if live else [],
+        [_kis_account("live-a", is_paper=False)] if live else [],
         static={"accounts": {case.account_id: {"rules": rules}}},
     )
     s = asm.s
@@ -3359,13 +3365,13 @@ async def test_refused_triggered_stop_leads_to_its_own_request(
         lambda self, session_type, now: True,
     )
     monkeypatch.setattr(_FakeBroker, "place_order", _down)
-    asm = await assemble([_kis_account("live-a")])
+    asm = await assemble([_kis_account("live-a", is_paper=False)])
     s = asm.s
     await _own_bot(asm, "live-a")
     await _fund(s, "live-a", "bot-1")
     cap = _capture(s, StopOrderRegisteredEvent)
     request = replace(
-        _request("live-a", order_type="stop", price=None),
+        _request("live-a", order_type="stop_limit", price=205.0),
         stop_price=200.0,
         reason=_REASON,
     )

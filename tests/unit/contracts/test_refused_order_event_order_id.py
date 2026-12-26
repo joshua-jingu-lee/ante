@@ -154,7 +154,8 @@ def test_every_refusal_carries_the_request_id(modules: dict[str, ast.Module]) ->
 def test_every_helper_is_handed_the_received_event(
     modules: dict[str, ast.Module],
 ) -> None:
-    """만드는 함수를 부르는 자리(가상의 실패, 자금의 승인 등)도 받은 이벤트를 넘긴다."""
+    """만드는 함수를 부르는 자리(가상의 실패, 규칙의 유형과 가격의 거부, 자금의
+    승인)도 받은 이벤트를 넘긴다."""
     found = {
         path: _handover_violations(path, module) for path, module in modules.items()
     }
@@ -162,6 +163,7 @@ def test_every_helper_is_handed_the_received_event(
     assert [item for _, wrong in found.values() for item in wrong] == []
     assert {path for path, (count, _) in found.items() if count} == {
         "src/ante/bot/providers/virtual.py",
+        "src/ante/rule/engine.py",
         "src/ante/treasury/treasury.py",
     }
 
