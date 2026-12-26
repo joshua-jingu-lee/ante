@@ -68,10 +68,10 @@ RuleEngine은 RuleContext 생성과 룰 평가 이전에 `OrderRequestEvent` pay
 
 검증 항목:
 - `side`: `"buy"` | `"sell"`만 허용 (그 외 거부)
-- `order_type`: 허용 집합(`limit` / `market` / `stop` / `stop_limit`) 외 거부
+- `order_type`: 그 계좌가 받는 유형 외 거부 (아래 「받지 않는 주문 유형」)
 - `symbol`: KRX numeric 형식 (6자리 숫자) 검증
 - `price`: `limit` / `stop_limit`은 finite positive (`None` / `0` / `-x` / `NaN` / `±inf` 거부). `market`은 `None` 허용
-- `stop_price`: `stop` / `stop_limit`은 `None` 거부; 제공된 `stop_price`는 finite positive (`0` / 음수 / `NaN` / `±inf` / non-number 거부)
+- `stop_price`: `stop_limit`은 `None` 거부; 제공된 `stop_price`는 finite positive (`0` / 음수 / `NaN` / `±inf` / non-number 거부)
 - `quantity`: finite positive (`0` / `-x` / `NaN` / `±inf` 거부)
 
 Reject payload 정규화 (`_build_safe_rejected_event`):
@@ -79,6 +79,16 @@ Reject payload 정규화 (`_build_safe_rejected_event`):
 - non-finite/non-number `quantity`는 `0.0`으로 정규화 (sqlite `trades.quantity REAL NOT NULL` 호환).
 - non-finite/non-number `price`는 `None`으로 정규화 (sqlite `trades.price REAL nullable` 호환).
 - reason 문자열은 `_safe_repr`로 안전 조립하며 `0` / `0.0` / `-0.0` 부호와 값을 그대로 보존한다.
+
+### 받지 않는 주문 유형
+
+계좌가 받는 유형은 [broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)이 정본이다. 거부의 사유는 `Order type not accepted by this account: 'stop' (accepted: limit, market)`의 꼴로 받는 유형을 적는다. 유형이 문자열이 아니면 사유는 `Invalid order type`으로 시작한다. 둘 다 거래 행과 전략의 `rejected`가 거부마다 남고, 거부 뒤에 알림 「받지 않는 주문 유형 — 주문을 내지 않음」을 발행한다(매도는 error, 매수는 warning).
+
+계좌가 받는 `stop_limit`이 `price`나 `stop_price`의 값으로 거부되면(위 검증 항목) 알림 「스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요」를 거부 뒤에 발행한다(수준은 위와 같다). 다른 유형의 가격의 거부에는 알림이 없다. 아래는 두 알림에 모두 적용된다.
+
+- 같은 봇, 전략, 종목, 방향, 유형의 알림은 거부의 사유가 달라도 마지막 발행에서 6시간이 지나야 다시 발행한다. 서버를 다시 띄우면 그 안에도 다시 발행한다.
+- 알림을 만들거나 발행하는 호출이 실패하면 거부는 그대로 하나이고, 다음 거부에서 다시 발행한다.
+- 알려진 한계: 무음 시간대이거나 최소 수준에 걸리거나 텔레그램이 꺼진 때에 발행된 알림과 전송에 실패한 알림은 다음 발행(6시간 뒤의 거부)까지 다시 오지 않는다. 규칙 엔진은 알림이 전달됐는지 알지 못한다. 거부가 드물고 늘 무음 시간대 안에서 나면(예: 하루에 한 번 밤에만 도는 봇) 다시 발행한 알림도 매번 버려질 수 있다.
 
 ### 미복구 매수 가드 (#2315)
 
@@ -113,7 +123,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 미복구 매수 가드 뒤, RuleContext를 만들기 전에 엔진은 룰 판정 입력을 조회한다. Treasury에서 `get_summary`·`get_budget(bot_id)`(`bot_id`가 있을 때)·`get_prev_day_snapshot(KST 오늘)`을, TradeService에서 봇 포지션(`get_positions`)과 계좌의 KST 오늘 실현 손익(`get_realized_pnl`)을 읽는다. 이 조회는 `buy`·`sell` 모두 수행한다. 최근 체결 주문 수(`count_filled_orders`, [06](06-rule-catalog.md) 「용어 산식」)는 앞의 조회와 시세 조회(#3097)가 모두 실패하지 않은 매수에서, 켜진 `TradeFrequencyRule`이 있는 계층(계좌 룰이면 계좌 범위, 그 전략의 룰이면 전략 범위)만 읽는다.
 
 - **매수 거부**: `side == "buy"`이고 Treasury가 주입되지 않았거나 Treasury 조회 중 하나라도 예외를 던지면 `_build_safe_rejected_event(reason="account_not_ready: treasury_unavailable")`와 `build_not_ready_notification`을 한 건씩 발행하고 룰 평가 없이 return한다. 포지션·실현 손익·최근 체결 주문 수 조회가 예외를 던지면(최근 체결 주문 수는 `bool`이 아닌 0 이상의 `int`가 아니어도) 같은 모양으로 사유가 `account_not_ready: positions_unavailable`이다. 둘 다 실패하면 사유는 `treasury_unavailable`이다.
-- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막히고, 그 순간 트리거된 스탑 매수는 다시 걸리지 않는다(readiness 차단과 같은 성질).
+- **룰 구성과 무관**: 최근 체결 주문 수를 뺀 조회는 계좌·전략에 켜진 룰이 그 값을 읽는지와 상관없이 거부한다. 손실 룰을 하나도 켜지 않은 계좌와 가상 계좌도 조회 장애 동안 매수가 막힌다. 그 순간 트리거된 실전투자 계좌의 스탑 매수는 다시 걸리지 않는다(readiness 차단과 같은 성질).
 - **사유 토큰은 둘뿐**: 어느 조회가 실패했는지는 사유에 담지 않고 warning 로그로 남긴다. 알림의 중복 묶음 키가 장애 동안 바뀌지 않게 하기 위해서다.
 - **매도·정정은 불변**: `side == "sell"`(청산 매도·스탑 매도 트리거 포함)과 `OrderModifyEvent`는 실패한 값을 `0.0`으로 채워 룰을 평가하고, 최근 체결 주문 수는 조회하지 않는다.
 - **실패가 아닌 것**: 조회가 성공했지만 값이 없는 경우(오늘 이전 스냅샷 없음, 봇 예산 없음)와 TradeService 미주입은 지금처럼 `0.0`으로 채우며 거부 사유가 아니다. 오늘 이전 스냅샷이 없거나 그 `total_asset`이 0 이하·비유한이면 일일 손실 판정은 건너뛰고, 계좌에 켜진 `DailyLossLimitRule`이 있을 때만 주문마다 warning 로그(계좌·스냅샷 날짜·값)를 남긴다. 대체 분모는 두지 않는다(한계).
@@ -124,7 +134,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 
 `side == "buy"`이고 `order_type == "market"`인 주문은 평가 입력의 현재가를 주입된 시세 조회로 채운다. 운영 조립은 계좌마다 Treasury가 시장가 예약에 쓰는 것과 같은 게이트웨이 현재가 조회(`APIGateway.get_current_price(symbol, account_id=)`)를 `RuleEngineManager.set_market_price_resolver(account_id, resolver)`로 넣는다.
 
-- **조회하지 않는 주문**: 매도(청산·손절·스탑 매도 발동 포함), 지정가·`stop_limit`, `stop` 등록, 정정은 조회하지 않고 [05](05-rule-context.md)의 `current_price`의 뜻대로 채운다. `stop` 매수는 등록 때 조회하지 않고, 발동 때 나가는 시장가 주문이 다시 평가될 때 조회한다.
+- **조회하지 않는 주문**: 매도(청산·손절·스탑 매도 발동 포함), 지정가·`stop_limit`, 정정은 조회하지 않고 [05](05-rule-context.md)의 `current_price`의 뜻대로 채운다.
 - **판정 순서**: Treasury 조회가 실패하지 않았을 때만 시세를 조회하고, 그다음 포지션·실현 손익을 조회하고, 그때까지 실패가 없는 매수에서만 최근 체결 주문 수(#3099)를 조회한다. #3047의 실패가 하나라도 있으면 그 거부(`account_not_ready: <토큰>`과 알림)가 이긴다. 그렇지 않고 시세 조회가 실패했으면 룰 평가 없이 `market_buy_quote_unavailable: <상세>`로 거부하고 알림은 내지 않는다.
 - **사유**: Treasury가 같은 실패에 쓰는 접두와 같다. 이 사유는 `account_not_ready:` 토큰이 아니다. 거부되면 `OrderValidatedEvent`가 나가지 않아 Treasury는 조회하지 않으므로, 사유는 전략에 한 번만 보인다.
 

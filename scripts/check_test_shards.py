@@ -10,7 +10,7 @@ CI의 ``test`` 잡과 ``e2e`` 잡은 이 파일을 스크립트로 실행해 샤
 볼 경로를 정하고, ``unit``(기본)이면 커버리지 자료 파일이 샤드마다 하나씩
 있는지도 센다. 하나라도 어긋나면 exit 1이다.
 
-    python scripts/check_test_shards.py --shards 8 \\
+    python scripts/check_test_shards.py --shards 12 \\
         --collected collect-unit.txt --manifest-dir shard-artifacts
     python scripts/check_test_shards.py --suite e2e --shards 2 \\
         --collected collect-e2e.txt --manifest-dir e2e-shard-artifacts

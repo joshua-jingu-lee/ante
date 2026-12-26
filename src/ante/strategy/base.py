@@ -103,12 +103,12 @@ class Signal:
     """`"buy"` 또는 `"sell"`. 그 밖의 값은 주문이 되지 않는다."""
     quantity: float
     order_type: str = "market"
-    """`"market"`·`"limit"`·`"stop"`·`"stop_limit"` 가운데 하나.
+    """`"market"`·`"limit"`·`"stop_limit"` 가운데 계좌가 받는 유형.
     그 밖의 값은 체결되지 않는다."""
     price: float | None = None
     """`limit`·`stop_limit`의 지정가. 없으면 그 주문은 체결되지 않는다."""
     stop_price: float | None = None
-    """`stop`·`stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다."""
+    """`stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다."""
     reason: str = ""
     trading_session: str = "regular"
     """봇은 이 값을 주문 요청에 옮기지 않는다."""

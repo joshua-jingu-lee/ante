@@ -42,6 +42,9 @@ StrategyContext에 주입되는 인터페이스. 라이브/백테스트/모의�
 | `remaining_qty` | `float` | 미체결 잔량 (`ordered_qty - recorded_filled_qty`, 음수면 0) |
 | `status` | `str` | `open` / `partially_filled` (terminal은 목록에서 제외됨) |
 | `submitted_at` | `str \| None` | 주문 제출 시각 (ISO8601, nullable) |
+| `order_type` | `str` | 주문 유형 |
+| `stop_price` | `float \| None` | 스톱지정가의 조건 가격. `stop_limit`이 아니거나 이 칸이 생기기 전에 낸 주문이면 `None` |
+| `submitted_date` | `str` | 주문을 낸 한국 날짜 (`YYYYMMDD`) |
 
 - **`amount`(예약 금액) 제외**: 예약 금액은 Treasury 도메인(`treasury` reserved)이지 주문 가시성(OrderView)이 아니다. OpenOrder 스키마는 **수량 기반**이다.
 - **scope = ante 제출 한정**: LIVE는 OrderTracker(ante 제출 미체결/체결 SSOT)를 경유하므로, 수동/외부 주문은 반영되지 않는다. 전략의 "미체결" 정의 = ante가 제출한 주문 한정.

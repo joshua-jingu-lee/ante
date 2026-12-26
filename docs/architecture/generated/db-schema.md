@@ -58,7 +58,7 @@ erDiagram
 | 14 | [reports](#reports) | `report` | 전략 리포트 | 21 |
 | 15 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
 | 16 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
-| 17 | [order_tracker](#order_tracker) | `trade` |  | 18 |
+| 17 | [order_tracker](#order_tracker) | `trade` |  | 19 |
 | 18 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
 | 19 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
 | 20 | [trades](#trades) | `trade` | 체결 기록 | 17 |
@@ -441,6 +441,7 @@ CREATE TABLE IF NOT EXISTS order_tracker (
     ordered_qty         REAL NOT NULL DEFAULT 0.0,
     order_price         REAL,
     exchange            TEXT,
+    stop_price          REAL,
     recorded_filled_qty REAL NOT NULL DEFAULT 0.0,
     avg_fill_price      REAL NOT NULL DEFAULT 0.0,
     status              TEXT NOT NULL DEFAULT 'open',

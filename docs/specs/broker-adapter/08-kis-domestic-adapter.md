@@ -60,14 +60,15 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 | `CANO` | `account_no[:8]` | 종합계좌번호 |
 | `ACNT_PRDT_CD` | `account_no[8:10]` | 계좌상품코드 |
 | `PDNO` | `normalize_symbol(symbol)` (6자리) | 종목코드 |
-| `ORD_DVSN` | `order_type` 매핑(시장가 `'01'`/지정가 `'00'` 등) | 주문구분 |
+| `ORD_DVSN` | `order_type` 매핑(시장가 `'01'`/지정가 `'00'`/스톱지정가 `'22'`) | 주문구분 |
 | `ORD_QTY` | `str(int(quantity))` | 주문수량 |
-| `ORD_UNPR` | 시장가 `'0'` / 지정가 `str(int(price))` | 주문단가 |
+| `ORD_UNPR` | 시장가 `'0'` / 지정가와 스톱지정가 `str(int(price))` | 주문단가 |
 | `EXCG_ID_DVSN_CD` | `'KRX'` | 거래소ID구분코드(국내 KRX 기본·NXT/SOR 미지원) |
+| `CNDT_PRIC` | `str(int(stop_price))`. 스톱지정가에만 싣고 다른 유형의 바디에는 이 필드가 없다 | 조건가격 |
 
 - **출처**: [KIS open-trading-api `order_cash.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/order_cash/order_cash.py). 공식 예제는 `order_cash()` 인자로 `excg_id_dvsn_cd`를 필수로 받고 누락 시 `ValueError`로 가드하며, 요청 바디에 `"EXCG_ID_DVSN_CD": excg_id_dvsn_cd`로 포함한다. ante 이전 바디에는 이 필드가 빠져 공식 현행 계약과 drift 상태였다.
 - **`40910000` 인과 caveat**: 2026-06-11 KST 모의 smoke에서 #2342 TR ID 갱신 후에도 모의 매수가 `40910000 모의투자 주문이 불가한 계좌입니다`로 실패했다. 본 계약 정합이 그 실패의 직접 원인인지는 **미확정**이며, 머지 후 다음 거래일 모의 smoke(`buy 1 → fill/position → sell 1 → flatten`)로 검증한다. 지속 실패 시 계좌 자격/provisioning 가설은 별도 이슈로 분리한다(본 이슈는 contract drift 해소로 종결). 한편 `40910000`은 계좌 자격/모의 신청 상태 거절이라 재시도해도 결과가 동일하므로 PERMANENT(`is_retryable_msg_code → False`)로 분류한다(#2361: 3세션 일관 관측, 무익 재시도 차단).
-- **비목표(`SLL_TYPE`/`CNDT_PRIC`)**: 공식 예제 바디에는 `SLL_TYPE`(매도유형)·`CNDT_PRIC`(조건가격)이 존재하나, 필수 `ValueError` 가드는 `EXCG_ID_DVSN_CD`에만 있고 거절 근거 관측이 없어 본 PR 비목표다. 추측성 빈 문자열 필드 추가는 행동 변화 위험만 있으므로 제외하며, 거절 근거가 관측되면 후속 이슈로 다룬다.
+- **비목표(`SLL_TYPE`, 시장가와 지정가의 `CNDT_PRIC`)**: 공식 예제 바디에는 `SLL_TYPE`(매도유형)·`CNDT_PRIC`(조건가격)이 존재하나, 필수 `ValueError` 가드는 `EXCG_ID_DVSN_CD`에만 있고 거절 근거 관측이 없어 싣지 않는다. 추측성 빈 문자열 필드 추가는 행동 변화 위험만 있으므로 제외하며, 거절 근거가 관측되면 후속 이슈로 다룬다.
 
 ### order-rvsecncl 취소 바디 계약 (#2345, #2346)
 
@@ -95,6 +96,30 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 - **bounded / known-limitation**: 캐시는 `OrderedDict` + maxlen으로 무한 증가·stale 누적을 막는다. **in-process 한정**이라 재기동 시 캐시가 소실되며, 그 경우 miss로 처리되어 필드를 생략한다(추정값을 전송하지 않으므로 안전). cross-process/외부주문 취소의 원천 확보는 영속화(Option A) 또는 검증된 조회 원천을 별도 이슈로 다룬다.
 
 > 출처: [KIS open-trading-api `order_rvsecncl.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/order_rvsecncl/order_rvsecncl.py)의 demo 분기가 `VTTC0013U`(실전 `TTTC0013U`)를 사용하고 신세대 body에서 `EXCG_ID_DVSN_CD`를 `[필수]`로 가드한다. `KRX_FWDG_ORD_ORGNO`는 레거시였던 `VTTC0803U`/`TTTC0803U` 시절부터 원주문별 값으로 전송하던 필드로, 신세대 0013U body에서도 동일하게 사용한다. 취소 tr_id `0803U→0013U` 마이그레이션과 `EXCG_ID_DVSN_CD` 동반은 2026-06-12 라이브 A/B(both_ok — (A) 레거시 `0803U` 정상 / (B) 신세대 `0013U + EXCG_ID_DVSN_CD=KRX` 정상)로 검증해 단일 신세대 경로를 채택했다(#2346 — 레거시 fallback 이중화는 YAGNI 기각).
+
+### 스톱지정가의 요청과 취소 (#3856)
+
+`stop_limit`은 `ORD_DVSN` `'22'`, `ORD_UNPR`에 지정가, `CNDT_PRIC`에 조건 가격을 실어 낸다. 나머지 필드는 위의 두 표와 같다.
+
+- **보내지 않는 것**: 지정가와 조건 가격이 저마다 유한한 양수이고 정수로 잘라 1 이상이어야 한다. 아니면 요청 앞에서 `BrokerError`다. 모의투자의 `stop_limit`도 요청 앞에서 `BrokerError`다. 정정과 매수가능 조회는 `stop_limit`을 `BrokerError`로 거부한다.
+- **취소**: 원주문의 값([04 「`cancel_order()`의 `stop_limit` 인자」](04-broker-adapter-interface.md#받는-주문-유형))을 받으면 두 바디를 차례로 쓴다.
+
+| 차례 | `ORD_DVSN` | `ORD_UNPR` | `CNDT_PRIC` |
+|---|---|---|---|
+| 첫 바디 | `'22'` | 원주문의 지정가 | 원주문의 조건 가격 |
+| 둘째 바디(첫 바디가 거부됐을 때만) | `'01'` | `'0'` | 없음 — 위의 취소 표와 같다 |
+
+둘째의 결과가 취소의 결과다. 무엇을 거부로 보는지, 재시도 횟수, 차단기의 기록은 [10 「스톱지정가의 거부」](10-commission-info.md#에러-처리-및-재시도)가 정본이다. 받은 값 가운데 하나라도 없거나 위의 검사를 지나지 못하면 예외 없이 둘째 바디만 보낸다.
+
+증권사의 동작의 확인 수준(2026-12-26):
+
+| 수준 | 내용 |
+|---|---|
+| 원문(개발자 포털의 명세) | 주문의 주문 구분에 `22`(스톱지정가)가 있고 `CNDT_PRIC`은 `22`일 때 필수다. 정정취소의 요청이 `22`와 `CNDT_PRIC`(선택)을 받는다. 매수가능 조회의 주문 구분 목록에는 `22`가 없다 |
+| 해석 | 발동 앞뒤의 주문번호가 같다. 같다고 적은 문장은 없다 |
+| 확인하지 못했다 | 취소에 넣을 주문 구분과 조건 가격의 값, 둘째 바디의 `'01'`이 스톱지정가의 취소에 통하는지, 취소 거부의 HTTP 상태와 코드, 모의투자가 스톱지정가를 받는지 |
+
+사실의 정본은 [#3844](https://github.com/joshua-jingu-lee/ante/issues/3844)의 「스톱지정가의 사실」이다.
 
 ### order-rvsecncl 정정 바디 계약 (#2391, v1=price-only)
 
@@ -185,17 +210,17 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 
 ### KIS 주문 유형 매핑
 
-KISDomesticAdapter는 `order_type` 문자열을 KIS ORD_DVSN 코드로 매핑한다. `stop`/`stop_limit`이 전달되면 `ValueError`를 발생시킨다 (상위 계층에서 변환 후 호출해야 함). 표에 없는 값(대소문자가 다른 값·문자열이 아닌 값 포함)은 증권사 요청 전에 `BrokerError`로 거부한다. 주문 접수에서는 `stop`/`stop_limit`의 `ValueError`가 먼저다.
+KISDomesticAdapter는 `order_type` 문자열을 KIS ORD_DVSN 코드로 매핑한다. 표에 없는 값(`stop`, 대소문자가 다른 값·문자열이 아닌 값 포함)은 증권사 요청 전에 `BrokerError`로 거부한다.
 
 | order_type | ORD_DVSN | 설명 |
 |------------|----------|------|
 | `'market'` | `'01'` | 시장가 |
 | `'limit'` | `'00'` | 지정가 |
-| `'conditional'` | `'02'` | 조건부지정가 |
-| `'best'` | `'03'` | 최유리지정가 |
-| `'priority'` | `'04'` | 최우선지정가 |
+| `'stop_limit'` | `'22'` | 스톱지정가. 주문 접수와 취소에만 쓴다 |
 
 > KIS는 추가로 `05` 장전시간외, `06` 장후시간외, `07` 시간외단일가, `11`~`16` IOC/FOK 변형(실전투자 전용)을 지원한다.
+
+계좌가 받는 유형은 모의 여부에 따라 다르다([04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)). 모의투자는 `stop_limit`을 받지 않는다. 근거는 약하다 — 공식 문장은 확인하지 못했고, 실제로 내 보고 거부된 기록이 공개 저장소 한 곳에 있다(2026-12-26). 모의 여부는 어댑터가 서버를 고를 때와 같은 함수로 읽는다: `is_paper`가 없으면 모의이고, 있으면 그 값의 참 거짓이다(`None`과 `0`은 실전, 문자열 `"false"`는 모의).
 
 **시장가 매수와 Treasury reserve estimate 분리 (#1333)**: 시장가 매수 시 KIS
 주문 파라미터는 `ORD_DVSN="01"`, `ORD_UNPR="0"` 계약을 그대로 유지한다.

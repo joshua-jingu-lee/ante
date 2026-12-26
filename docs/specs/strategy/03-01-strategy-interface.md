@@ -104,8 +104,10 @@
 
 ##### 스탑 주문 상태값 (#1336)
 
-스탑 주문 (`stop` / `stop_limit`)은 KRX가 네이티브 지원하지 않으므로
-`StopOrderManager`가 에뮬레이션한다. 등록·발동·만료 세 시점 모두
+실전투자 계좌의 스탑 주문(`stop_limit`)은 아직 `StopOrderManager`가
+에뮬레이션한다(증권사의 주문으로 바꾸기로 했다 —
+[D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 아래 상태 셋은
+실전투자 계좌의 `stop_limit`에만 난다. 등록·발동·만료 세 시점 모두
 `on_order_update`로 전달된다 (정책: 일반 주문과 동일 채널, 별도 콜백
 신설 금지).
 

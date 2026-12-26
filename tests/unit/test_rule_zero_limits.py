@@ -433,8 +433,6 @@ ROWS: dict[str, tuple[Step | None, Step, str]] = {
     "market-buy": (None, _ask("buy", "market"), SMALL),
     "added-market-buy": (_hold, _ask("buy", "market"), HELD),
     "stop-limit-buy-registers": (None, _ask("buy", "stop_limit"), SMALL),
-    "stop-buy-registers": (None, _ask("buy", "stop"), PASSES),
-    "stop-buy-fires": (_registered("buy", "stop"), Road.tick, SMALL),
     "stop-limit-buy-fires": (_registered("buy", "stop_limit"), Road.tick, SMALL),
     "buy-modify": (_open_buy, _modify(1.0), SMALL),
     "buy-modify-without-quantity": (_open_buy, _modify(0.0), PASSES),
@@ -445,9 +443,7 @@ ROWS: dict[str, tuple[Step | None, Step, str]] = {
         _ask("sell", "market", reason="liquidation: t"),
         PASSES,
     ),
-    "stop-sell-registers": (_hold, _ask("sell", "stop"), PASSES),
     "stop-limit-sell-registers": (_hold, _ask("sell", "stop_limit"), PASSES),
-    "stop-sell-fires": (_registered("sell", "stop"), Road.tick, PASSES),
     "stop-limit-sell-fires": (_registered("sell", "stop_limit"), Road.tick, PASSES),
     "sell-modify": (_open_sell, _modify(1.0), PASSES),
     "sell-modify-without-quantity": (_open_sell, _modify(0.0), PASSES),
@@ -482,6 +478,24 @@ async def test_each_order_by_each_shape(
     if shape in ZERO:
         assert road.refused()[0].endswith("> 0.00")
     assert road.violations() == int(row != "buy-modify")
+    assert road.treasury.get_reservations(BOT) == {}
+
+
+@TIERS
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_plain_stop_is_refused_whatever_the_limit(
+    road: Road, shape: str, side: str, strategy: bool
+) -> None:
+    """일반 스탑은 한도의 꼴과 무관하게 크기의 규칙에 닿기 전에 거부된다."""
+    await _hold(road)
+    road.rule(SHAPES[shape][0], strategy=strategy)
+
+    await road.ask(side, "stop")
+
+    (rejected,) = road.rejected
+    assert rejected.reason.startswith("Order type not accepted by this account: 'stop'")
+    assert (road.refused(), road.violations(), road.went()) == ([], 0, 0)
     assert road.treasury.get_reservations(BOT) == {}
 
 

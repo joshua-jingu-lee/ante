@@ -8,10 +8,16 @@ import json
 import logging
 from abc import abstractmethod
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
-from ante.broker.base import BrokerAdapter, ensure_order_side
+from ante.broker.base import (
+    BrokerAdapter,
+    ensure_order_side,
+    ensure_order_type,
+    ensure_stop_limit_prices,
+)
 from ante.broker.circuit_breaker import CircuitBreaker, cb_exempt
 from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
@@ -26,7 +32,6 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     AuthenticationError,
-    BrokerError,
     CircuitOpenError,
     ModifyOrgnoUnavailableError,
     OrderNotFoundError,
@@ -46,12 +51,12 @@ from ante.broker.kis_response import (
     KISResponse,
     KISTokenResponse,
 )
-from ante.broker.models import CommissionInfo
+from ante.broker.models import CommissionInfo, StopLimitTerms
 from ante.core import clock
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     import aiohttp
 
@@ -120,6 +125,10 @@ _PSBL_ORDER_TR_ID_PAPER = "VTTC8908R"
 _PSBL_ORDER_TR_ID_LIVE = "TTTC8908R"
 
 _AUTH_PATH = "/oauth2/tokenP"
+
+_ORD_DVSN = {"market": "01", "limit": "00", "stop_limit": "22"}
+
+_MODIFIABLE_ORDER_TYPES = frozenset(_ORD_DVSN) - {"stop_limit"}
 
 
 _TokenCacheKey = tuple[str, str, str]
@@ -234,6 +243,40 @@ def _order_outcome_unknown(error: Exception) -> bool:
     return False
 
 
+def _refused_with_code(error: Exception) -> bool:
+    """일시 코드와 토큰 코드가 아닌 오류 코드가 붙은 ``APIError``인지."""
+    return (
+        isinstance(error, APIError)
+        and bool(error.error_code)
+        and error.error_code not in TRANSIENT_MSG_CODES
+        and error.error_code != TOKEN_RATE_LIMIT_MSG_CODE
+    )
+
+
+def _clearly_refused(error: Exception) -> bool:
+    """증권사가 분명히 거부한 응답인지(접수 여부를 모르는 실패는 아니다)."""
+    return _refused_with_code(error) and not _order_outcome_unknown(error)
+
+
+def _cancel_refused(error: Exception) -> bool:
+    """취소의 첫 바디가 거부된 응답인지(HTTP 상태는 보지 않는다)."""
+    return _refused_with_code(error) and not getattr(error, _RT_CD_MISSING_ATTR, False)
+
+
+@dataclass
+class _StopLimitCall:
+    """스톱지정가의 요청 하나. ``refused``인 실패는 재시도와 차단기 기록 없이 끝난다."""
+
+    refused: Callable[[Exception], bool]
+    retries_used: int = 0
+    continued: bool = False
+
+    def enter(self, breaker: CircuitBreaker) -> None:
+        """시작하는 요청이면 차단기를 본다. 이어지는 시도는 다시 보지 않는다."""
+        if not self.continued:
+            breaker.check()
+
+
 class KISErrorClassifier:
     """KIS API 에러를 분류하여 재시도/즉시실패/서킷브레이크를 결정한다."""
 
@@ -321,6 +364,12 @@ class KISRetryHandler:
         await asyncio.sleep(wait)
 
 
+def reads_paper(config: Mapping[str, Any]) -> bool:
+    """모의투자인지. 값이 없으면 모의이고, 있으면 그 값의 참 거짓으로 읽는다."""
+    value: bool = config.get("is_paper", True)
+    return value
+
+
 class KISBaseAdapter(BrokerAdapter):
     """KIS Open API 공통 레이어 (인증, HTTP, 에러 처리, 재시도, 서킷브레이커).
 
@@ -338,7 +387,7 @@ class KISBaseAdapter(BrokerAdapter):
         self.app_key: str = config["app_key"]
         self.app_secret: str = config["app_secret"]
         self.account_no: str = config["account_no"]
-        self.is_paper: bool = config.get("is_paper", True)
+        self.is_paper: bool = reads_paper(config)
         self._eventbus = eventbus
 
         if self.is_paper:
@@ -649,10 +698,17 @@ class KISBaseAdapter(BrokerAdapter):
         tr_id: str,
         params: dict[str, str] | None = None,
         json_data: dict[str, Any] | None = None,
+        *,
+        stop_limit: _StopLimitCall | None = None,
     ) -> dict[str, Any]:
         """API 요청 공통 래퍼 (circuit breaker + 재시도 + 타임아웃)."""
         body, _ = await self._request_with_cont(
-            method, url, tr_id, params=params, json_data=json_data
+            method,
+            url,
+            tr_id,
+            params=params,
+            json_data=json_data,
+            stop_limit=stop_limit,
         )
         return body
 
@@ -666,9 +722,11 @@ class KISBaseAdapter(BrokerAdapter):
         cont_header: str = "",
         *,
         cb_exempt_timeout: bool = False,
+        stop_limit: _StopLimitCall | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """API 요청 공통 래퍼 (circuit breaker + 재시도 + 타임아웃)."""
-        self._circuit_breaker.check()
+        """API 요청 공통 래퍼. 이어지는 ``stop_limit``은 차단기를 다시 보지 않는다."""
+        call = stop_limit or _StopLimitCall(lambda _: False)
+        call.enter(self._circuit_breaker)
         await self._ensure_authenticated()
 
         max_retries = self._get_max_retries(url, tr_id)
@@ -676,7 +734,8 @@ class KISBaseAdapter(BrokerAdapter):
         last_error: Exception | None = None
         exempt = cb_exempt.get()
 
-        for attempt in range(max_retries + 1):
+        for attempt in range(call.retries_used, max_retries + 1):
+            call.retries_used = attempt
             await self._rate_limit_wait()
             headers = self._get_headers(tr_id)
             if cont_header:
@@ -689,6 +748,8 @@ class KISBaseAdapter(BrokerAdapter):
                     self._circuit_breaker.record_success()
                 return result
             except Exception as e:
+                if call.refused(e):
+                    raise
                 retryable, record_failure = KISErrorClassifier.classify(e)
                 unknown = tr_id in _NEW_ORDER_TR_IDS and _order_outcome_unknown(e)
                 if not retryable and not unknown:
@@ -832,7 +893,9 @@ class KISBaseAdapter(BrokerAdapter):
         ...
 
     @abstractmethod
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(
+        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+    ) -> bool:
         """주문 취소."""
         ...
 
@@ -914,6 +977,13 @@ class KISDomesticAdapter(KISBaseAdapter):
         )
 
         self._krx_fwdg_orgno_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
+
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """시장가와 지정가, 실전투자이면 스톱지정가도."""
+        if reads_paper(broker_config):
+            return frozenset({"market", "limit"})
+        return frozenset({"market", "limit", "stop_limit"})
 
     def _balance_params(self) -> dict[str, str]:
         """잔고 조회 공통 파라미터."""
@@ -1035,13 +1105,8 @@ class KISDomesticAdapter(KISBaseAdapter):
         price: float | None = None,
         stop_price: float | None = None,
     ) -> str:
-        """주문 접수. KIS는 stop order 미지원."""
+        """주문 접수. 스톱지정가의 분명한 거부는 다시 보내지 않는다."""
         ensure_order_side(side)
-        if order_type in ("stop", "stop_limit"):
-            raise ValueError(
-                f"KIS does not support {order_type} orders natively. "
-                "Use StopOrderManager for stop order emulation."
-            )
 
         if side == "buy":
             tr_id = "VTTC0012U" if self.is_paper else "TTTC0012U"
@@ -1049,9 +1114,20 @@ class KISDomesticAdapter(KISBaseAdapter):
             tr_id = "VTTC0011U" if self.is_paper else "TTTC0011U"
 
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/order-cash"
-        order_data = self._build_order_data(symbol, side, quantity, order_type, price)
+        order_data = self._build_order_data(
+            symbol, side, quantity, order_type, price, stop_price
+        )
 
-        result = await self._request("POST", url, tr_id, json_data=order_data)
+        if order_type == "stop_limit":
+            result = await self._request(
+                "POST",
+                url,
+                tr_id,
+                json_data=order_data,
+                stop_limit=_StopLimitCall(_clearly_refused),
+            )
+        else:
+            result = await self._request("POST", url, tr_id, json_data=order_data)
         order_output = KISOrderOutput.from_body(result)
         broker_order_id = order_output.order_id
         if broker_order_id is None:
@@ -1087,33 +1163,34 @@ class KISDomesticAdapter(KISBaseAdapter):
         quantity: float,
         order_type: str,
         price: float | None,
+        stop_price: float | None = None,
     ) -> dict[str, str]:
-        """KIS 주문 데이터 구성."""
+        """KIS 주문 데이터 구성. 받지 않는 유형과 쓸 수 없는 가격은 거부한다."""
+        ord_dvsn = self._map_order_type(
+            order_type, self.accepted_order_types(self.config)
+        )
         data = {
             "CANO": self.account_no[:8],
             "ACNT_PRDT_CD": self.account_no[8:10],
             "PDNO": self.normalize_symbol(symbol),
-            "ORD_DVSN": self._map_order_type(order_type),
+            "ORD_DVSN": ord_dvsn,
             "ORD_QTY": str(int(quantity)),
             "ORD_UNPR": "0",
             "EXCG_ID_DVSN_CD": DEFAULT_EXCG_ID_DVSN_CD,
         }
         if order_type == "limit" and price is not None:
             data["ORD_UNPR"] = str(int(price))
+        elif order_type == "stop_limit":
+            limit, stop = ensure_stop_limit_prices(price, stop_price)
+            data |= {"ORD_UNPR": str(limit), "CNDT_PRIC": str(stop)}
         return data
 
-    def _map_order_type(self, order_type: str) -> str:
-        """KIS ORD_DVSN 코드 매핑."""
-        mapping = {
-            "market": "01",
-            "limit": "00",
-            "conditional": "02",
-            "best": "03",
-            "priority": "04",
-        }
-        if not isinstance(order_type, str) or order_type not in mapping:
-            raise BrokerError(f"지원하지 않는 주문 유형: {order_type!r}")
-        return mapping[order_type]
+    def _map_order_type(
+        self, order_type: str, accepted: frozenset[str] = _MODIFIABLE_ORDER_TYPES
+    ) -> str:
+        """KIS ORD_DVSN 코드 매핑. 정정과 매수가능 조회는 스톱지정가를 받지 않는다."""
+        ensure_order_type(order_type, accepted)
+        return _ORD_DVSN[order_type]
 
     def _map_order_status(self, status_code: str) -> str:
         """KIS 주문 상태 코드 매핑."""
@@ -1127,7 +1204,9 @@ class KISDomesticAdapter(KISBaseAdapter):
         }
         return mapping.get(status_code, "unknown")
 
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(
+        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+    ) -> bool:
         """주문 취소.
 
         body 에 원주문별 ``KRX_FWDG_ORD_ORGNO``(한국거래소전송주문조직번호)를
@@ -1135,6 +1214,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         둔 인메모리 캐시에서 가져오며, 순수 dict 조회로 네트워크/추가 조회를 하지
         않는다. 캐시 miss 또는 제출 영업일 불일치(odno 재사용 등) 시에는 필드를
         생략한다(기존 동작 유지).
+        ``stop_limit``의 두 값을 쓸 수 있으면 그 값을 실은 body 를 먼저 보낸다.
         """
         tr_id = "VTTC0013U" if self.is_paper else "TTTC0013U"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/order-rvsecncl"
@@ -1158,9 +1238,37 @@ class KISDomesticAdapter(KISBaseAdapter):
                 order_id,
                 "miss" if cached is None else "stale-date",
             )
-        await self._request("POST", url, tr_id, json_data=cancel_data)
+        prices = stop_limit.truncated() if stop_limit is not None else None
+        if prices is None:
+            await self._request("POST", url, tr_id, json_data=cancel_data)
+        else:
+            await self._cancel_stop_limit(url, tr_id, cancel_data, prices)
         logger.info("주문 취소 성공: %s", order_id)
         return True
+
+    async def _cancel_stop_limit(
+        self, url: str, tr_id: str, plain: dict[str, str], prices: tuple[int, int]
+    ) -> None:
+        """원주문의 값을 실어 취소하고, 거부되면 남은 재시도로 ``plain``을 보낸다."""
+        first = _StopLimitCall(_cancel_refused)
+        body = plain | {
+            "ORD_DVSN": _ORD_DVSN["stop_limit"],
+            "ORD_UNPR": str(prices[0]),
+            "CNDT_PRIC": str(prices[1]),
+        }
+        try:
+            await self._request("POST", url, tr_id, json_data=body, stop_limit=first)
+            return
+        except APIError as e:
+            if not first.refused(e):
+                raise
+            logger.warning(
+                "스톱지정가의 값을 실은 취소가 거부돼 옛 바디로 보낸다: %s — %s",
+                plain["ORGN_ODNO"],
+                e,
+            )
+        second = _StopLimitCall(_clearly_refused, first.retries_used, continued=True)
+        await self._request("POST", url, tr_id, json_data=plain, stop_limit=second)
 
     async def modify_order(
         self,

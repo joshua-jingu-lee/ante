@@ -80,7 +80,9 @@ _KST = timezone(timedelta(hours=9))
 _CREDS = {"app_key": "k", "app_secret": "s", "account_no": "1234567890"}
 
 
-def _kis_account(account_id: str, *, mode: TradingMode = TradingMode.LIVE) -> Account:
+def _kis_account(
+    account_id: str, *, mode: TradingMode = TradingMode.LIVE, is_paper: bool = True
+) -> Account:
     return Account(
         account_id=account_id,
         name=account_id,
@@ -91,7 +93,7 @@ def _kis_account(account_id: str, *, mode: TradingMode = TradingMode.LIVE) -> Ac
         trading_mode=mode,
         broker_type="kis-domestic",
         credentials=dict(_CREDS),
-        broker_config={"is_paper": True},
+        broker_config={"is_paper": is_paper},
         buy_commission_rate=Decimal("0"),
         sell_commission_rate=Decimal("0"),
         market_order_reserve_buffer_rate=Decimal("0"),
@@ -3309,13 +3311,13 @@ async def test_triggered_stop_keeps_both_requests_after_retention(
         "_is_session_type_active_now",
         lambda self, session_type, now: True,
     )
-    asm = await assemble([_kis_account("live-a")])
+    asm = await assemble([_kis_account("live-a", is_paper=False)])
     s = asm.s
     await _own_bot(asm, "live-a")
     await _fund(s, "live-a", "bot-1")
     cap = _capture(s, StopOrderRegisteredEvent, OrderSubmittedEvent)
     request = replace(
-        _request("live-a", order_type="stop", price=None),
+        _request("live-a", order_type="stop_limit", price=205.0),
         stop_price=200.0,
         reason=_REASON,
     )

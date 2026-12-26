@@ -16,7 +16,22 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`get_account_balance()`의 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
 
-**`place_order()` 참고사항**: `stop`/`stop_limit` 주문은 BrokerAdapter가 직접 실행하지 않는다. KRX는 stop order를 네이티브로 지원하지 않으므로, 상위 계층(StopOrderManager)이 가격 모니터링 후 market/limit으로 변환하여 호출한다. 향후 네이티브 stop을 지원하는 브로커(예: Interactive Brokers) 구현 시 이 파라미터를 직접 활용할 수 있다.
+#### 받는 주문 유형
+
+어댑터는 증권사가 받는 주문 유형만 받는다([D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 어댑터의 답은 클래스 메서드 `accepted_order_types(broker_config)`이고, 정의가 없으면 빈 집합이다. 계좌의 답은 `src/ante/broker/order_types.py`의 `account_order_types`이며 증권사에 연결하지 않는다. 알려진 한계: 모의 여부(`is_paper`)가 인증정보에만 저장된 계좌는 모의투자로 읽는다. 지금의 명령은 그 키를 인증정보에 쓰지 않는다. 받지 않는 유형은 규칙 엔진이 예산을 잡기 전에 거부한다([rule-engine/07](../rule-engine/07-rule-engine-core.md#받지-않는-주문-유형)).
+
+| 계좌 | 받는 유형 |
+|---|---|
+| 가상 계좌(증권사와 무관) | `market`, `limit` |
+| `kis-domestic`, 실전투자 | `market`, `limit`, `stop_limit` |
+| `kis-domestic`, 모의투자 | `market`, `limit` |
+| `mock` | `market`, `limit`, `stop_limit` |
+| `test` | `market`, `limit` |
+| 정의가 없는 어댑터의 실전 계좌 | 없음 — 모든 주문을 거부한다 |
+
+`mock`과 `test` 어댑터의 `place_order()`는 받지 않는 유형을 `BrokerError`로 거부한다. 실전투자의 국내 어댑터와 `mock`의 `place_order()`는 `stop_limit`을 받는다([08](08-kis-domestic-adapter.md#스톱지정가의-요청과-취소-3856), [12](12-test-broker-adapter.md#스톱지정가의-대기-주문-3856)). 다만 게이트웨이는 아직 실전투자의 `stop_limit`을 어댑터에 넘기지 않고 `StopOrderManager`에 등록한다. 관리자가 가격을 지켜보다가 `limit`으로 바꿔 낸다.
+
+**`cancel_order()`의 `stop_limit` 인자 (#3856)**: 원주문이 스톱지정가이면 그 지정가와 조건 가격(`StopLimitTerms`)을 키워드 `stop_limit`으로 넘긴다. 기본은 없음이다. 국내 어댑터만 그 값을 쓰고, `mock`과 `test`는 받고 쓰지 않는다.
 
 **`place_order()`의 `side` 거부 (#3056)**: `side`가 `"buy"`·`"sell"`이 아니면 어댑터는 체결 시뮬레이션·증권사 요청 전에 `BrokerError`로 거부한다. 대소문자를 바꿔 받지 않는다. 게이트웨이는 다른 `place_order` 실패와 같이 `OrderFailedEvent`로 끝낸다. 정상 경로에서는 규칙 엔진 preflight가 먼저 거부한다(방어 보강).
 

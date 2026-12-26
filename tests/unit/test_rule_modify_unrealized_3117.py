@@ -49,12 +49,18 @@ class _M(_H):
         super().__init__(db, clk, live=live)
         mode = TradingMode.LIVE if live else TradingMode.VIRTUAL
         broker_type = "kis-domestic" if live else "test"
+        account = make_account(
+            ACCT,
+            broker_type=broker_type,
+            trading_mode=mode,
+            broker_config={"is_paper": False},
+        )
         self.engine = RuleEngine(
             eventbus=self.bus,
             account_id=ACCT,
             treasury=self.treasury,
             trade_service=self.trade_service,
-            account=make_account(ACCT, broker_type=broker_type, trading_mode=mode),
+            account=account,
             runtime_readiness=ready_registry(
                 ACCT, broker_type=broker_type, trading_mode=mode
             ),
@@ -64,9 +70,7 @@ class _M(_H):
         self.broker.modify_order = AsyncMock(return_value=True)
         service = AsyncMock()
         service.get_broker = AsyncMock(return_value=self.broker)
-        service.get = AsyncMock(
-            return_value=make_account(ACCT, broker_type=broker_type, trading_mode=mode)
-        )
+        service.get = AsyncMock(return_value=account)
         self.gateway = APIGateway(
             account_service=service,
             eventbus=self.bus,

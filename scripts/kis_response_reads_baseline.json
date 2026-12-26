@@ -1,7 +1,8 @@
 {
-  "kis.py:KISBaseAdapter.__init__": 13,
+  "kis.py:KISBaseAdapter.__init__": 12,
   "kis.py:KISBaseAdapter._send_http": 2,
   "kis.py:KISDomesticAdapter.__init__": 5,
+  "kis.py:KISDomesticAdapter._cancel_stop_limit": 2,
   "kis.py:KISDomesticAdapter._collect_instruments": 6,
   "kis.py:KISDomesticAdapter._download_master": 4,
   "kis.py:KISDomesticAdapter._fold_order_history": 1,
@@ -10,6 +11,7 @@
   "kis.py:KISDomesticAdapter.cancel_order": 1,
   "kis.py:KISDomesticAdapter.modify_order": 2,
   "kis.py:_token_cooldown_until": 1,
+  "kis.py:reads_paper": 1,
   "kis_response.py:KISApprovalResponse.from_payload": 1,
   "kis_response.py:KISBalanceSummary.from_body": 8,
   "kis_response.py:KISBuyable.from_body": 6,

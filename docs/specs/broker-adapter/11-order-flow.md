@@ -26,20 +26,21 @@ Bot → OrderRequestEvent (market/limit)
 몇 번 관측하든 포지션은 정확히 한 번 반영된다. 상세는
 [18-fill-recovery.md](18-fill-recovery.md)를 참조한다.
 
-### stop/stop_limit 주문 (에뮬레이션)
+### stop_limit 주문 (실전투자의 에뮬레이션)
 
-매수 stop / stop_limit은 등록 시점에 자금을 잠그지 않고, 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. 매도 stop은 자금 reserve와 무관하다.
+실전투자 계좌의 `stop_limit`만 이 길로 간다. 그 밖의 계좌의 `stop_limit`과 모든 `stop`은 규칙 엔진이 거부한다([04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)).
+
+매수 stop_limit은 등록 시점에 자금을 잠그지 않고, 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. 매도 stop_limit은 자금 reserve와 무관하다.
 
 ```
-Bot → OrderRequestEvent (stop/stop_limit)
+Bot → OrderRequestEvent (stop_limit)
   → RuleEngine 검증 → OrderValidatedEvent
   → Treasury 분기 처리:
-        - 매수 stop/stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
-        - 매도 stop/stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
+        - 매수 stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
+        - 매도 stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
   → StopOrderManager에 등록 (가격 모니터링 대기. 자금 잠금 없음.)
   ↓
 [가격 모니터링 중 — stop_price 도달 시]
-  → stop → market 주문으로 변환된 OrderRequestEvent 발행
   → stop_limit → limit 주문으로 변환된 OrderRequestEvent 발행 (price 사용)
   → 변환 주문이 일반 매수 흐름 진입:
         RuleEngine 검증 → OrderValidatedEvent

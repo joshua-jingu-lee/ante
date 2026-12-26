@@ -169,6 +169,7 @@
 | `order_type` | `str` | `""` |  |
 | `price` | `float \| None` | `None` |  |
 | `exchange` | `str` | `"KRX"` |  |
+| `stop_price` | `float \| None` | `None` |  |
 
 ## OrderFilledEvent
 

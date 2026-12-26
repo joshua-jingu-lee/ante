@@ -38,6 +38,7 @@
 
 **매수 stop / stop_limit no-reserve invariant (#1337)**:
 
+- `stop`은 규칙 엔진이 앞에서 거부해 여기에 닿지 않는다.
 - 매수 stop / stop_limit 주문은 등록 시점에 자금을 잠그지 않는다. 따라서 사용자(또는 다른 봇)는 같은 자금에 대해 다른 매수 주문을 자유롭게 걸 수 있다.
 - 트리거 시점에 StopOrderManager가 발행하는 변환된 `OrderRequestEvent`(market/limit)가 RuleEngine → Treasury를 거치며 그때 처음 reserve가 호출된다. 자금 부족이면 일반 매수 주문 실패와 동일하게 거부된다.
 - 등록 단계에서 자금을 잠그지 않았으므로 stop 주문 취소·만료 시 Treasury 호출은 불필요하다. StopOrderManager는 stop 주문 목록에서 항목 제거만 수행한다.
