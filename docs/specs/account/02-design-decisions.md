@@ -63,7 +63,7 @@ if strategy.meta.exchange != "*" and strategy.meta.exchange != account.exchange:
 - 백테스트는 계좌 없이도 실행 가능해야 함 ("이 전략을 NYSE 데이터로 돌려보자"가 계좌 생성 전에도 가능)
 - 데이터의 자연 키는 `(exchange, symbol, timeframe)`이지 `account_id`가 아님
 
-Data Store는 `exchange/symbol/timeframe`으로 파티셔닝한다. 봇이 자기 계좌의 exchange를 키로 읽는 것이 이 결정의 방향이나, 지금의 `LiveDataProvider.get_ohlcv`는 Data Store를 읽을 때 거래소를 넘기지 않아 기본값 `KRX`의 경로를 읽는다([D-023](../../decisions/D-023-account-is-a-bankbook.md)의 「아직 정하지 않은 것」).
+Data Store는 exchange, symbol, timeframe으로 나눈다. 봇이 자기 계좌의 exchange를 키로 읽는 것이 이 결정의 방향이나, 지금의 `LiveDataProvider.get_ohlcv`는 Data Store를 읽을 때 거래소를 넘기지 않아 기본값 `KRX`의 경로를 읽는다([D-023](../../decisions/D-023-account-is-a-bankbook.md)의 「아직 정하지 않은 것」).
 
 ### D-ACC-05: ante init에서 계좌를 어떻게 다루는가
 
