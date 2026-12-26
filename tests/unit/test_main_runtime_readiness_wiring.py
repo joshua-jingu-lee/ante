@@ -24,6 +24,8 @@ import ante.broker.fill_scheduler as fill_scheduler_mod
 import ante.main as main_module
 from ante.account.models import TradingMode
 from ante.account.readiness import ReadinessFlag, RuntimeReadinessRegistry
+from ante.eventbus.bus import EventBus
+from ante.eventbus.events import NotificationEvent
 
 
 def _account(
@@ -2516,3 +2518,33 @@ async def test_start_account_stream_empty_approval_key_is_a_failure(
         assert MARKER not in caplog.text
     finally:
         await _stop_stream_integrations(s)
+
+
+# ── #3818: 회복 알림의 기억은 그 기동의 것이다 ────────────────────────────────
+
+
+async def test_restart_forgets_problems_announced_before() -> None:
+    """앞 기동이 알린 문제에는 새 기동의 회복 알림이 없고, 앞 기동의 회복은 알린다."""
+
+    def _boot() -> tuple[Any, list[str]]:
+        s = _services()
+        s.eventbus = EventBus()
+        titles: list[str] = []
+        s.eventbus.subscribe(NotificationEvent, lambda e: titles.append(e.title))
+        s.runtime_readiness.mark_ready("live-1", ReadinessFlag.BROKER)
+        return s, titles
+
+    account = _account("live-1")
+    old, old_titles = _boot()
+    working = old.treasury_manager
+    old.treasury_manager = SimpleNamespace(get=MagicMock(side_effect=KeyError))
+    await main_module._init_treasury_sync(old, [account])
+    assert old_titles == ["Treasury 잔고 동기화 실패"]
+
+    new, new_titles = _boot()
+    assert await main_module._self_healing_recover_account(new, account) is True
+    assert new_titles == []
+
+    old.treasury_manager = working
+    assert await main_module._self_healing_recover_account(old, account) is True
+    assert old_titles == ["Treasury 잔고 동기화 실패", "계좌 거래 준비 회복"]

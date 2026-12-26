@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from ante.broker.circuit_breaker import cb_exempt
 from ante.core import clock
 from ante.core.price import is_valid_price
+from ante.core.time import duration_text, kst_clock_texts
 from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
@@ -29,19 +30,6 @@ DEFAULT_SYNC_INTERVAL = 10.0
 RECOVERY_HOLD_SECONDS = 60.0
 
 _KST = timezone(timedelta(hours=9))
-
-
-def _downtime_text(downtime: timedelta) -> str:
-    """끊겨 있던 시간을 큰 단위부터 둘까지 적는다(0인 둘째 단위는 뺀다)."""
-    rest = int(downtime.total_seconds())
-    if rest < 1:
-        return "1초 미만"
-    counts = []
-    for unit, size in (("일", 86400), ("시간", 3600), ("분", 60), ("초", 1)):
-        count, rest = divmod(rest, size)
-        counts.append((count, unit))
-    first = next(i for i, (count, _) in enumerate(counts) if count)
-    return " ".join(f"{n}{unit}" for n, unit in counts[first : first + 2] if n)
 
 
 class StreamIntegration:
@@ -380,16 +368,15 @@ class StreamIntegration:
         up, held_from = self._reconnected
         if clock.monotonic() - held_from < RECOVERY_HOLD_SECONDS:
             return None
-        down = self._outage_since.astimezone(_KST)
-        form = "%H:%M:%S" if down.date() == up.date() else "%m-%d %H:%M:%S"
-        downtime = _downtime_text(self._downtime)
+        down_text, up_text = kst_clock_texts(self._outage_since, up)
+        downtime = duration_text(self._downtime)
         self._outage_notified = False
         self._outage_since = None
         self._downtime = timedelta()
         self._reconnected = None
         return (
-            f"계좌 {self._account_id}의 실시간 시세가 {down:{form}}에 끊긴 뒤 "
-            f"{up:{form}}에 다시 연결돼 1분 이상 유지되고 있습니다. "
+            f"계좌 {self._account_id}의 실시간 시세가 {down_text}에 끊긴 뒤 "
+            f"{up_text}에 다시 연결돼 1분 이상 유지되고 있습니다. "
             f"끊겨 있던 시간은 모두 {downtime}입니다."
         )
 

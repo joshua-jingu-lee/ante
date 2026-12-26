@@ -183,6 +183,9 @@ per-account 4개 플래그를 둔다. 디폴트 초기값은 `not_ready`이며, 
 - **startup 실패** (`get_broker` / `connect` / `start` 예외 → continue): 해당 플래그 `mark_not_ready(reason=EGW00133 / timeout / ...)`.
 - **회복 전이원**: `_reconnect_broker`는 `update()` 가드(`mark_runtime_started` 후 차단)로 런타임 unreachable이라 회복 경로로 쓸 수 없다. 회복 전이원은 (a) `get_broker()` lazy cache-miss connect 성공 hook, 또는 (b) **신규 self-healing background retry loop**(net-new)다.
 - **회복 시 self-healing 재등록**: broker 회복 후 fill_recovery + reconcile + treasury_sync를 **idempotent re-register**한 뒤 전부 성공 시 플래그를 ready로 전이한다. `catch_up_once`는 멱등(#1946 barrier `s.fill_catch_up_failed_accounts` 보존)이라 재등록이 안전하다.
+- **회복 알림**: 「Broker 연결 실패」나 「Treasury 잔고 동기화 실패」를 알린 계좌의 `active_trading_ready`가 self-healing으로 참이 되면 「계좌 거래 준비 회복」을 한 번 알린다. 일부 플래그만 ready가 된 동안에는 알리지 않는다. 필요한 플래그가 모두 ready가 된 뒤에는 플래그를 내리는 경로가 없어, 기동마다 계좌당 많아야 한 번이다. 문제의 시각과 길이는 처음 알린 때부터이고, 두 문제를 모두 알렸으면 이른 쪽이다.
+  - 거부의 사유가 위 플래그 이름인(예: `account_not_ready: treasury_sync_ready`) 「주문 차단: account not_ready」의 바탕은 이 회복으로 끝난다. 킬 스위치와 거래 규칙의 차단, 실시간 시세의 끊김은 풀리지 않는다. 잔고 동기화는 다시 시작했을 뿐 첫 결과는 아직 모른다.
+  - 한계: 두 알림 없이 `not_ready`였던 계좌(예: 체결 복구만 실패)의 회복은 알리지 않는다. 서버를 다시 띄우면 그 전에 알린 문제의 회복은 알리지 않는다.
 
 #### (6) self-healing liveness invariant ([must_fix C], R3, normative)
 
