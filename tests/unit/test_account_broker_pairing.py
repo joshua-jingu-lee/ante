@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import dataclasses
 import itertools
 import json
 import logging
@@ -32,7 +33,7 @@ from ante.account.errors import (
     InvalidBrokerTypeError,
     InvalidExchangeError,
 )
-from ante.account.models import Account
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
 from ante.bot import BotConfig, BotManager, BotStatus
@@ -220,10 +221,22 @@ class TestCreate:
 
     @pytest.mark.parametrize(
         ("currency", "timezone"),
-        [("", "Asia/Seoul"), ("KRW", ""), ("KRW", None)],
-        ids=["blank-currency", "blank-timezone", "none-timezone"],
+        [
+            ("", "Asia/Seoul"),
+            ("KRW", ""),
+            ("KRW", None),
+            ("krw", "Asia/Seoul"),
+            ("KRW ", "Asia/Seoul"),
+        ],
+        ids=[
+            "blank-currency",
+            "blank-timezone",
+            "none-timezone",
+            "lower-case-currency",
+            "trailing-space",
+        ],
     )
-    async def test_blank_values_are_refused(
+    async def test_values_are_compared_letter_by_letter(
         self, db: Database, service: AccountService, currency: str, timezone: Any
     ) -> None:
         with pytest.raises(AccountError) as caught:
@@ -232,6 +245,66 @@ class TestCreate:
             )
         assert caught.value.code == MISMATCH
         assert await _row(db, "blank") is None
+
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            ("NYSE", "KRW", "Asia/Seoul"),
+            ("KRX", "USD", "Asia/Seoul"),
+            ("KRX", "KRW", "Asia/Tokyo"),
+        ],
+        ids=FIELDS,
+    )
+    async def test_live_accounts_are_checked_too(
+        self, db: Database, service: AccountService, cell: tuple[str, str, str]
+    ) -> None:
+        with pytest.raises(AccountBrokerMismatchError):
+            await service.create(
+                _account("live", "kis-domestic", *cell, trading_mode=TradingMode.LIVE)
+            )
+        assert service.get_sync("live") is None
+        assert await _row(db, "live") is None
+        created = await service.create(
+            _account("live", "kis-domestic", *DOMESTIC, trading_mode=TradingMode.LIVE)
+        )
+        assert created.trading_mode is TradingMode.LIVE
+
+    async def test_a_new_preset_is_paired_without_naming_it(
+        self,
+        db: Database,
+        service: AccountService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """국내가 아닌 실제 시장의 프리셋을 더하면 그 값과 견준다."""
+        monkeypatch.setitem(
+            BROKER_PRESETS,
+            "us-probe",
+            dataclasses.replace(
+                BROKER_PRESETS["kis-domestic"],
+                exchange="US",
+                currency="USD",
+                timezone="America/New_York",
+                required_credentials=[],
+            ),
+        )
+        for number, cell in enumerate(
+            [
+                ("NYSE", "USD", "America/New_York"),
+                ("US", "KRW", "America/New_York"),
+                ("US", "USD", "Asia/Seoul"),
+                ("US", "USD", "US/Eastern"),
+                DOMESTIC,
+            ]
+        ):
+            with pytest.raises(AccountBrokerMismatchError):
+                await service.create(_account(f"bad-{number}", "us-probe", *cell))
+        await service.create(
+            _account("good", "us-probe", "US", "USD", "America/New_York")
+        )
+        with pytest.raises(AccountBrokerMismatchError):
+            await service.update("good", timezone="Asia/Seoul")
+        row = await _row(db, "good")
+        assert row is not None and row["timezone"] == "America/New_York"
 
     @pytest.mark.parametrize("exchange", ["LSE", "*", ""])
     async def test_unknown_exchange_stays_a_vocabulary_error(
@@ -368,6 +441,34 @@ class TestTimezoneRepair:
         row = await _row(db, "acc")
         assert row is not None and row["timezone"] == new
 
+    @pytest.mark.parametrize("mode", list(TradingMode))
+    @pytest.mark.parametrize("suspended", [False, True], ids=["active", "suspended"])
+    @pytest.mark.parametrize("running", [False, True], ids=["cold", "running"])
+    @pytest.mark.parametrize(
+        "extra", [{}, {"name": "바뀐 이름"}], ids=["alone", "with-name"]
+    )
+    async def test_refused_in_every_state(
+        self,
+        db: Database,
+        service: AccountService,
+        mode: TradingMode,
+        suspended: bool,
+        running: bool,
+        extra: dict[str, Any],
+    ) -> None:
+        """거래 모드, 상태, 서버의 실행, 함께 고치는 칸과 상관없이 거부한다."""
+        await service.create(
+            _account("acc", "kis-domestic", *DOMESTIC, trading_mode=mode)
+        )
+        if suspended:
+            await service.suspend("acc", reason="시험", suspended_by="t")
+        if running:
+            service.mark_runtime_started()
+        before = await _snapshot(db, service, "acc")
+        with pytest.raises(AccountBrokerMismatchError):
+            await service.update("acc", timezone="Asia/Tokyo", **extra)
+        assert await _snapshot(db, service, "acc") == before
+
     async def test_none_is_refused_before_memory_changes(
         self, db: Database, service: AccountService
     ) -> None:
@@ -490,6 +591,37 @@ class TestStoredRows:
         assert ("ante account create" in line) is bool(
             {"exchange", "currency"} & set(fields)
         )
+
+    async def test_the_warning_carries_no_secret_and_is_not_repeated(
+        self, db: Database, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """글 전체를 견준다. 초기화 뒤의 조회는 경고를 더하지 않는다."""
+        await _seed_table(db)
+        for account_id, status in (("acc", "active"), ("gone", "deleted")):
+            await _store(
+                db, account_id, "kis-domestic", "NYSE", "USD", "ROK", status=status
+            )
+        await db.execute(
+            "UPDATE accounts SET broker_config=?",
+            (json.dumps({"account_product": "secret-config"}),),
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            service = await _boot(db)
+            for _ in range(2):
+                await service.get("acc")
+                await service.get("gone")
+                await service.list()
+                await service.list(AccountStatus.DELETED)
+        assert _warnings(caplog) == [
+            "ACCOUNT_BROKER_MISMATCH_STORED: 저장된 계좌가 증권사 타입의 프리셋과 "
+            "다릅니다(그대로 씁니다): account_id=acc broker_type=kis-domestic "
+            "exchange 'NYSE'(필요한 값 'KRX'), currency 'USD'(필요한 값 'KRW'), "
+            "timezone 'ROK'(필요한 값 'Asia/Seoul'). "
+            "시간대는 서버를 끈 상태에서 `ante account repair-timezone acc "
+            "Asia/Seoul`로 고치세요. "
+            "거래소와 통화는 고칠 수 없으니 `ante account create`로 새 계좌를 만드세요."
+        ]
 
     async def test_matching_rows_are_silent(
         self,

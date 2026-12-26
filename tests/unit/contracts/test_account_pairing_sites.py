@@ -3,7 +3,9 @@
 - 짝을 견주는 함수는 프리셋만 읽는다. 가상 전용의 집합도 증권사 타입의 이름도 읽지
   않는다(e2e 하네스가 그 집합을 바꿔 끼운다).
 - ``accounts`` 표에 거래소나 통화나 시간대를 쓰는 문장은 생성의 ``INSERT`` 와 수정의
-  ``UPDATE`` 둘뿐이고, 두 메서드가 짝을 견주는 함수를 지난다.
+  ``UPDATE`` 둘뿐이고, 두 메서드가 짝을 견주는 함수를 지난다. 스키마가 붙은 이름,
+  ``+`` 로 이은 글, 끼워 넣은 표와 칸의 이름까지 본다. 동사와 표 이름이 서로 다른
+  식에 있는 문장(``join``, 변수에 든 동사)은 보지 못한다.
 - 거래소의 값을 셋 이상 글자로 적은 집합이나 목록은 어휘의 파일 밖에 없다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -43,11 +45,13 @@ WRITERS = Counter(
 "``accounts`` 의 세 칸을 쓰는 문장의 (파일, 메서드, 동사)와 그 수."
 
 _WRITE = re.compile(
-    r"\b(INSERT(?: OR \w+)? INTO|REPLACE INTO|UPDATE(?: OR \w+)?)\s+[\"`\[]?accounts\b",
+    r"\b(INSERT(?: OR \w+)? INTO|REPLACE INTO|UPDATE(?: OR \w+)?)\s+"
+    r"(?:[\"`\[]?\w+[\"`\]]?\s*\.\s*)?[\"`\[]?(?:accounts\b|\ufffd|%s|\{\w*\})[\"`\]]?",
     re.I,
 )
 _COLUMN = re.compile(r"\b(exchange|currency|timezone)\b", re.I)
 _HOLE = "\N{REPLACEMENT CHARACTER}"
+_SLOT = re.compile(rf"{_HOLE}|%s|\{{\w*\}}")
 
 
 @functools.cache
@@ -63,24 +67,29 @@ def _sources() -> dict[str, str]:
 
 
 def _walk(node: ast.AST, scope: str = "") -> Iterator[tuple[str, ast.AST]]:
-    """노드마다 (둘러싼 함수, 노드). f-string의 조각은 따로 내지 않는다."""
+    """노드마다 (둘러싼 함수, 노드). 한 글로 읽은 식의 조각은 따로 내지 않는다."""
     if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
         scope = f"{scope}.{node.name}" if scope else node.name
     yield scope, node
-    if isinstance(node, ast.JoinedStr):
+    if not isinstance(node, ast.Constant) and _text(node) is not None:
         return
     for child in ast.iter_child_nodes(node):
         yield from _walk(child, scope)
 
 
 def _text(node: ast.AST) -> str | None:
-    """문자열의 글. f-string의 끼운 자리는 ``_HOLE`` 로 둔다."""
+    """문자열의 글. ``+`` 로 이은 것도 읽고 모르는 자리는 ``_HOLE`` 로 둔다."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):
         return "".join(
             str(v.value) if isinstance(v, ast.Constant) else _HOLE for v in node.values
         )
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left), _text(node.right)
+        if left is None and right is None:
+            return None
+        return (_HOLE if left is None else left) + (_HOLE if right is None else right)
     return None
 
 
@@ -88,8 +97,6 @@ def account_writes(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
     """``accounts`` 의 세 칸을 쓰는 문장. 칸을 끼워 넣는 문장도 센다."""
     out: Counter[tuple[str, str, str]] = Counter()
     for name, source in sources.items():
-        if "accounts" not in source:
-            continue
         for scope, node in _walk(ast.parse(source)):
             text = _text(node)
             if text is None:
@@ -97,7 +104,10 @@ def account_writes(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
             for match in _WRITE.finditer(text):
                 rest = text[match.end() :]
                 verb = " ".join(match[1].upper().split())
-                if _COLUMN.search(rest) or _HOLE in rest or not rest.strip():
+                unlisted = verb != "UPDATE" and not rest.lstrip().startswith("(")
+                if _COLUMN.search(rest) or _SLOT.search(rest) or unlisted:
+                    out[(name, scope, verb)] += 1
+                elif not rest.strip():
                     out[(name, scope, verb)] += 1
     return out
 
@@ -217,8 +227,30 @@ def test_control_naming_a_type() -> None:
         '"UPDATE accounts SET timezone=? WHERE account_id=?"',
         'f"UPDATE accounts SET {column}=? WHERE account_id=?"',
         '"INSERT OR REPLACE INTO accounts (account_id, currency) VALUES (?, ?)"',
+        '"INSERT INTO accounts VALUES (?, ?)"',
+        '"UPDATE main.accounts SET timezone=?"',
+        '\'UPDATE "main"."accounts" SET timezone=?\'',
+        '"UPDATE " + "accounts SET timezone=?"',
+        '"UPDATE accounts SET " + column',
+        'f"UPDATE {column} SET timezone=?"',
+        '"UPDATE %s SET timezone=?" % column',
+        '"UPDATE {} SET timezone=?".format(column)',
+        '" ".join(["UPDATE accounts", column])',
     ],
-    ids=["update", "column-in-a-hole", "replace"],
+    ids=[
+        "update",
+        "column-in-a-hole",
+        "replace",
+        "no-column-list",
+        "schema",
+        "quoted-schema",
+        "joined-with-plus",
+        "column-joined",
+        "table-in-a-hole",
+        "percent",
+        "format",
+        "nothing-after-the-table",
+    ],
 )
 def test_control_another_writer(statement: str) -> None:
     anchor = "    async def _is_deleted_in_db("
