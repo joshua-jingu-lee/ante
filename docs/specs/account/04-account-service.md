@@ -53,6 +53,16 @@
 
 제품에는 이 거부를 끄는 스위치가 없다. 데몬 구동 시나리오의 하네스는 자기 하위 프로세스에 싣는 테스트 주입으로 `(mock, live)`만 연다([broker-adapter/12-test-broker-adapter.md](../broker-adapter/12-test-broker-adapter.md#가상-전용)).
 
+### 증권사 타입과의 짝
+
+실제 시장에 붙는 증권사 타입(프리셋의 거래소가 `TEST`가 아닌 타입)의 계좌는 `exchange`와 `currency`와 `timezone`이 [프리셋](03-data-model.md#broker_presets)의 값과 글자까지 같아야 한다. 다르면 `AccountBrokerMismatchError`(`ACCOUNT_BROKER_MISMATCH`)로 거부하고, 메시지에 어긋난 칸과 필요한 값을 적는다.
+
+- **계좌 생성**: `_persist_account`가 거래소의 어휘와 등록된 타입을 확인한 뒤 셋을 견준다.
+- **시간대의 수정**: `update`가 `timezone`을 받으면 IANA 이름인지 확인한 뒤 그 칸만 견준다. `repair_timezone`도 이 길을 지난다.
+- **저장된 행**: 어긋난 행은 거부하지 않고 경고만 한다. `initialize`가 저장된 값을 그대로 싣고 계좌마다 경고 로그를 한 줄 남긴다. IANA 이름이 아닌 시간대는 따로 알리므로 이 경고에 넣지 않는다.
+
+뜻이 같은 다른 이름의 시간대(`ROK`)도 새로 쓸 때 거부한다. 거래 시간과 수수료율은 견주지 않는다. 프리셋의 거래소가 `TEST`인 타입과 프리셋에 없는 옛 타입의 행은 짝을 보지 않는다.
+
 ### 런타임 구조 변경 차단
 
 브로커 어댑터와 계좌별 consumer(Treasury, RuleEngine, Gateway, BotManager)는 서버 시작 시점의
@@ -101,6 +111,7 @@ CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_n
 
 - `AccountDeletedException`: DELETED 계좌 수정/정지/활성화 시도 시
 - `AccountImmutableFieldError`: 불변 필드 수정 시도 시 (exchange, currency, trading_mode, broker_type)
+- `AccountBrokerMismatchError`: 거래소·통화·시간대가 증권사 타입의 프리셋과 다를 때
 - `AccountAlreadySuspendedError`: 이미 정지된 계좌 재정지 시도 시 (409)
 - `AccountStructuralChangeRequiresStoppedServerError`: 런타임 구조 변경 차단
 - `AccountHasActiveBotsError`: delete() 시 활성(non-deleted) 봇 잔존 시 (꺼진 채 삭제가 접수된 봇 포함, orphan bot 무결성)

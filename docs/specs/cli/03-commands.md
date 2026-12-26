@@ -111,7 +111,7 @@ ante account set-credentials <account_id> \
 ante account suspend <account_id> --reason <사유>  # 계좌 거래 정지
 ante account activate <account_id>            # 계좌 거래 재개
 ante account delete <account_id> --yes        # 계좌 삭제 (cold-path 전용, 연결된 봇이 없을 때만)
-ante account repair-timezone <account_id> <new_timezone>  # legacy invalid IANA timezone 행 복구 (cold-path 전용)
+ante account repair-timezone <account_id> <new_timezone>  # 계좌의 시간대 고치기. 실제 시장에 붙는 증권사 타입은 프리셋의 시간대만 받는다 (cold-path 전용)
 ```
 
 `account create/delete/set-credentials`는 계좌 topology 또는 브로커 초기화 입력을 바꾸므로

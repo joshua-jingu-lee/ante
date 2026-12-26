@@ -96,10 +96,10 @@ BEGIN과 commit 사이 await 경계에서 태스크가 전환되면 트랜잭션
 ### Canonical set
 
 ```
-CanonicalExchange = {KRX, NYSE, NASDAQ, AMEX, TEST}
+CanonicalExchange = {KRX, NYSE, NASDAQ, AMEX, TEST, US}
 ```
 
-- canonical exchange 값은 **대문자 고정 집합**이다. 위 5종이 신규 입력 검증 vocabulary 전체다.
+- canonical exchange 값은 **대문자 고정 집합**이다. 위 값이 신규 입력 검증 vocabulary 전체다.
 - 대소문자 정규화·별칭(alias)·사용자 정의 exchange set은 1.0 비목표다. 입력은 위 리터럴과
   정확히 일치해야 한다.
 - 코드 레벨 SSOT(상수 단일화)는 #1576의 범위다. 본 절은 값 집합 자체의 계약만 고정한다.
@@ -126,24 +126,26 @@ canonical-known(=검증 vocabulary)과 1.0 시점 account preset이 실제 제�
 | `NYSE` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `NASDAQ` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `AMEX` | O | X | canonical-known이나 1.0 account preset 미제공 |
+| `US` | O | X | 미국 시장 전체를 이르는 값. 1.0 account preset 미제공 |
 
 canonical-known은 신규 입력이 거부되지 않아야 하는 vocabulary이고, account preset 제공 여부는
-"1.0에서 실제 계좌를 만들 수 있는가"와 별개 차원이다. `NYSE/NASDAQ/AMEX`는 canonical vocabulary
-이지만 1.0 account preset은 `KRX`,`TEST`만 제공한다.
+"1.0에서 실제 계좌를 만들 수 있는가"와 별개 차원이다. `NYSE/NASDAQ/AMEX/US`는 canonical vocabulary
+이지만 1.0 account preset은 `KRX`,`TEST`만 제공한다. 전략과 계좌의 `exchange`는 글자까지 같아야 하므로
+`NYSE`와 `NASDAQ`과 `AMEX`를 적은 전략은 `US` 계좌에 붙지 않는다.
 
 이 둘은 **별개의 두 축**이다:
-- **축 A — exchange-vocabulary 유효성**: 신규 입력 값이 canonical 5종(`{KRX, NYSE, NASDAQ, AMEX, TEST}`)
-  안인지로 판정한다. canonical 5종은 어떤 표면에서도 "invalid exchange"로 거부되지 않는다.
+- **축 A — exchange-vocabulary 유효성**: 신규 입력 값이 어휘(`{KRX, NYSE, NASDAQ, AMEX, TEST, US}`)
+  안인지로 판정한다. 어휘의 값은 어떤 표면에서도 "invalid exchange"로 거부되지 않는다.
   오직 non-canonical(예: `SAMPLE_INVALID_EXCHANGE`)만 invalid-exchange 거부 대상이다.
-- **축 B — 1.0 운영/preset 가용성**: 1.0 account preset은 `KRX`,`TEST`만 제공한다. canonical
-  이지만 1.0 preset이 없는 값(`NYSE/NASDAQ/AMEX`)을 특정 경로(예: preset 기반 `account create`)로
-  계좌 생성할 수 있는지는 preset/broker-config 제약이며, 이는 invalid-exchange 거부가 **아니다**
-  (별개 에러/제약 차원).
+- **축 B — 1.0 운영/preset 가용성**: 1.0 account preset은 `KRX`,`TEST`만 제공한다. 실제 시장에
+  붙는 증권사 타입의 계좌를 프리셋과 다른 거래소(예: `kis-domestic`에 `NYSE`)로 만들면
+  `ACCOUNT_BROKER_MISMATCH`로 거부하며([정본](../account/04-account-service.md#증권사-타입과의-짝)),
+  이는 invalid-exchange 거부가 **아니다**.
 
-**불변식**: 어떤 표면도 canonical 5종 값을 "invalid exchange"로 거부하지 않는다. 표면별
+**불변식**: 어떤 표면도 어휘의 값을 "invalid exchange"로 거부하지 않는다. 표면별
 제약(1.0 preset 미제공, cold-path 409, read legacy 호환 등)은 exchange-vocabulary 유효성(축 A)과
 구분되는 별개 축이다. (#1578 구현자는 이 불변식으로 자가검증한다: canonical 입력 `exchange="NYSE"`가
-서비스 검증 에러가 되면 축 A 위반이다.)
+어휘의 오류(`InvalidExchangeError`)가 되면 축 A 위반이다.)
 
 ### exchange vs market vs source vs broker_type
 
@@ -151,7 +153,7 @@ canonical-known은 신규 입력이 거부되지 않아야 하는 vocabulary이�
 
 | 차원 | 값 예 | 의미 | exchange와의 관계 |
 |------|-------|------|-------------------|
-| `exchange` | `KRX`, `NYSE`, `NASDAQ`, `AMEX`, `TEST` | 거래소 (canonical vocabulary) | — |
+| `exchange` | `KRX`, `NYSE`, `NASDAQ`, `AMEX`, `TEST`, `US` | 거래소 (canonical vocabulary) | — |
 | market / category | `KOSPI`, `KOSDAQ`, `KONEX` | KRX 내부 시장구분 | **거래소가 아니다.** `exchange=KRX`의 하위 market. exchange 자리에 올 수 없다 |
 | `source` | `data_go_kr`, `dart`, `yahoo` | 데이터 출처 | exchange와 별개 차원. 검증·경로에서 교차하지 않는다 |
 | `broker_type` | 등록된 브로커 타입([`BROKER_PRESETS`](../account/03-data-model.md#broker_presets)의 표) | 브로커 어댑터 종류 | exchange와 별개 차원. preset이 broker_type→exchange를 매핑할 뿐 동일하지 않다(`test`·`mock` → `TEST`) |
@@ -163,7 +165,7 @@ canonical-known은 신규 입력이 거부되지 않아야 하는 vocabulary이�
 검증은 **표면별로 분리**된다. 같은 vocabulary라도 어느 경계에서 어떤 에러 계약으로 거부되는지는
 표면마다 다르다.
 
-**범위 불변식**: 본 절은 exchange-vocabulary 유효성 계약(canonical 5종 비거부 / `*` 규칙 /
+**범위 불변식**: 본 절은 exchange-vocabulary 유효성 계약(어휘의 값 비거부 / `*` 규칙 /
 legacy read 호환 / 에러 계층 409·422·non-zero / 축 A·B)을 정의한다. surface별 source 지원·
 preset wiring·enforcement·구현 동작·정렬은 #1577(완료)/#1578에 위임되며 본 절에서 완전 명세하지
 않는다. #1577(완료)/#1578 구현자는 본 절의 vocabulary 계약을 상위 기준으로 삼고 surface 동작을 그
@@ -173,9 +175,9 @@ surface 운영/소스/핸들러 디테일은 후속 이슈 정렬 사안으로 �
 | 표면 | canonical | `*` | non-canonical 신규 입력 거부 계약 | 비고 |
 |------|-----------|-----|-----------------------------------|------|
 | Instrument CLI `list`/`import` | 허용 | 거부 | non-zero exit + 구조화 error payload (`{status:"error", code, message}`) | #1577 완료 (`INSTRUMENT_INVALID_EXCHANGE`). **주 신규 입력 표면** (거부 코드는 `INSTRUMENT_INVALID_EXCHANGE`) |
-| Instrument CLI `sync` | 허용 (vocabulary 측면은 동일: canonical 5종만 유효, non-canonical 거부) | 거부 | non-zero exit + 구조화 error payload | **source-bound 표면.** `sync`는 KIS API(KRX 도메인)에서만 마스터를 가져와 전달 `exchange`를 저장 라벨로 쓴다(`src/ante/cli/commands/instrument.py`의 `sync`→`KISAdapter.fetch_public_instruments`, `docs/specs/instrument/` source 계약). 따라서 canonical이지만 source 미지원 exchange(`NYSE/NASDAQ/AMEX` 등 비-KRX)에 대한 sync 동작·에러 계약은 **source-supported-exchange 정렬 사안으로 #1577 외부의 별도 잔여 사안**(backtest `--exchange`처럼 spec-vs-implementation gap). 본 SSOT는 "sync는 source-bound이며 source 미지원 canonical 값 처리 계약은 #1577" 까지만 명시하고 완전 명세하지 않는다 |
-| Account CLI preset (`account create` 등) | canonical 5종은 invalid-exchange로 거부되지 않음 (축 A); preset 미제공 canonical 값은 축 B 제약 | 거부 | non-zero exit | 축 A: `*`/non-canonical은 거부. 축 B: canonical이지만 1.0 preset 미제공 값(`NYSE/NASDAQ/AMEX`)은 **preset/broker 가용성 제약**이지 invalid-exchange 거부가 아니다(별개 차원). 구체적 preset wiring(어떤 preset이 어떤 exchange를 자동 구성하는가)은 축 B canonical-known 표·축 B 정의를 상위 기준으로 삼아 **#1578에서 정렬**한다 — 본 행은 vocabulary 계약(축 A 비거부 / `*`·non-canonical 거부)만 명시한다 |
-| AccountService (생성/검증) | canonical 5종 허용 (축 A: non-canonical만 서비스 검증 에러) | 거부 | 서비스 검증 에러 | `exchange`는 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」). canonical 5종은 서비스 exchange 검증에서 거부되지 않는다. 1.0 account preset이 `NYSE/NASDAQ/AMEX`를 미제공하는 것은 **축 B(preset/broker 가용성) 제약**이며 "invalid exchange 거부"가 아니다(별개 차원) |
+| Instrument CLI `sync` | 허용 (vocabulary 측면은 동일: 어휘의 값만 유효, non-canonical 거부) | 거부 | non-zero exit + 구조화 error payload | **source-bound 표면.** `sync`는 KIS API(KRX 도메인)에서만 마스터를 가져와 전달 `exchange`를 저장 라벨로 쓴다(`src/ante/cli/commands/instrument.py`의 `sync`→`KISAdapter.fetch_public_instruments`, `docs/specs/instrument/` source 계약). 따라서 canonical이지만 source 미지원 exchange(`NYSE/NASDAQ/AMEX/US` 등 비-KRX)에 대한 sync 동작·에러 계약은 **source-supported-exchange 정렬 사안으로 #1577 외부의 별도 잔여 사안**(backtest `--exchange`처럼 spec-vs-implementation gap). 본 SSOT는 "sync는 source-bound이며 source 미지원 canonical 값 처리 계약은 #1577" 까지만 명시하고 완전 명세하지 않는다 |
+| Account CLI preset (`account create` 등) | 어휘의 값은 invalid-exchange로 거부되지 않음 (축 A); preset 미제공 canonical 값은 축 B 제약 | 거부 | non-zero exit | 축 A: `*`/non-canonical은 거부. 축 B: canonical이지만 1.0 preset 미제공 값(`NYSE/NASDAQ/AMEX/US`)은 **preset/broker 가용성 제약**이지 invalid-exchange 거부가 아니다(별개 차원). 구체적 preset wiring(어떤 preset이 어떤 exchange를 자동 구성하는가)은 축 B canonical-known 표·축 B 정의를 상위 기준으로 삼아 **#1578에서 정렬**한다 — 본 행은 vocabulary 계약(축 A 비거부 / `*`·non-canonical 거부)만 명시한다 |
+| AccountService (생성/검증) | 어휘의 값 허용 (축 A). 실제 시장에 붙는 증권사 타입은 프리셋의 거래소만 (축 B) | 거부 | 서비스 검증 에러 | `exchange`는 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」). 어휘의 값은 어휘의 오류로 거부되지 않는다. 증권사 타입과 맞지 않는 거래소는 **축 B 제약**이며 `ACCOUNT_BROKER_MISMATCH`로 거부한다([정본](../account/04-account-service.md#증권사-타입과의-짝)) |
 | Account CLI — `account create` (cold-path 계좌 생성) | — | — | **cold-path 차단 계층은 409** (계좌 생성은 cold-path 전용, `exchange` 포함 입력 무관) | 진입 가드의 구체 동작은 #1578에서 정렬한다 |
 | Account CLI/IPC — structural/identity 변경 (`exchange` 등) | — | — | **structural/identity 변경 차단 계층은 409** | `exchange`는 생성 후 수정 불가 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」)이므로 런타임 변경 시도는 cold-path 계층(409)에서 차단된다. structural 필드 집합·가드 구현은 #1578에서 정렬한다 |
 | Account CLI/IPC — mutable-only (`name`/`timezone`/`trading_hours_start`/`trading_hours_end`) | — | — | (exchange 검증 범위 밖) | **409 아님 — 런타임 허용 계층.** mutable-only 업데이트는 정상 런타임 경로이며 cold-path 409로 차단되지 않는다. mutable 필드 집합의 구현 정렬은 #1578에 위임한다 |
@@ -193,7 +195,7 @@ surface 운영/소스/핸들러 디테일은 후속 이슈 정렬 사안으로 �
 - 시나리오 2(`SAMPLE_INVALID_EXCHANGE`가 신규 입력에서 거부되어야 하는가): Instrument CLI
   `list`/`import`(및 vocabulary 측면에서 동일한 `sync`) 행에 따라 non-canonical 신규 입력은
   non-zero exit + 구조화 error payload로 거부되어야 한다(enforcement는 #1577 완료). `sync`의
-  source 미지원 canonical 값(`NYSE/NASDAQ/AMEX` 등 비-KRX) 처리 계약은 source-bound 표면
+  source 미지원 canonical 값(`NYSE/NASDAQ/AMEX/US` 등 비-KRX) 처리 계약은 source-bound 표면
   사안으로 #1577 외부의 별도 잔여 사안이다 — 본 SSOT 단독으로는 vocabulary 거부(non-canonical)만 판정한다.
 - 시나리오 3(`KOSPI`는 exchange인가): "exchange vs market vs source vs broker_type" 절에 따라
   `KOSPI`는 exchange가 아니라 KRX 내부 market/category다.
@@ -257,7 +259,7 @@ CanonicalTimeframe = [1m, 5m, 15m, 1h, 1d]
 - KRX symbol shape(`^[0-9]{6}$`)는 **resolved exchange == `KRX`인 신규 입력
   경계에만** 적용된다. 즉 신규 입력 symbol이 KRX exchange에 귀속될 때만 6자리
   ASCII digit(`^[0-9]{6}$`) 형태 계약을 적용한다.
-- 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST` 등 D-016 canonical exchange)의
+- 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`/`US` 등 D-016 canonical exchange)의
   symbol format은 **1.0 비목표이며 본 SSOT가 제약하지 않는다** — 예:
   `exchange=NYSE`의 `AAPL`은 본 계약의 symbol-shape 사유로 거부되지 않는다.
   (resolved exchange가 KRX가 아니면 symbol shape 검증을 적용하지 않는다.)
@@ -308,7 +310,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 | Backtest programmatic API | `{1m,5m,15m,1h,1d}` | 검증 에러 | enforcement·에러 계층은 **#1604 정렬 사안** |
 | `data validate` CLI | `{1m,5m,15m,1h,1d}` | non-zero exit + 구조화 error payload | enforcement·에러코드는 **#1605 정렬 사안** |
 | `feed inject` | `{1m,5m,15m,1h,1d}` | 거부 (구조화 error) | enforcement·에러 계층은 **#1606 정렬 사안** |
-| Instrument import KRX symbol | **exchange=KRX일 때** `^[0-9]{6}$` (축 E 신규 입력); 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`)는 symbol-shape 미적용(1.0 비목표) | non-zero exit + 구조화 error payload (exchange=KRX 행에 한함) | symbol shape enforcement는 **#1611 정렬 사안**. ingress = `src/ante/cli/commands/instrument.py` import handler |
+| Instrument import KRX symbol | **exchange=KRX일 때** `^[0-9]{6}$` (축 E 신규 입력); 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`/`US`)는 symbol-shape 미적용(1.0 비목표) | non-zero exit + 구조화 error payload (exchange=KRX 행에 한함) | symbol shape enforcement는 **#1611 정렬 사안**. ingress = `src/ante/cli/commands/instrument.py` import handler |
 | Data dataset `timeframe` filter | `{1m,5m,15m,1h,1d}` | `data list`가 `DATA_INVALID_FILTER`로 거부 | `symbol`은 별개 축 — datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 **exact-match 필터로만** 처리한다(매칭 데이터 미존재 시 **빈 목록**, legacy out-of-vocab symbol dir(`ohlcv/<tf>/KRX/<sym>`)이 저장돼 있으면 그 dataset을 반환 — 아래 "Legacy out-of-vocabulary 호환 정책"과 정합). `symbol` vocabulary 거부 자체는 **#1594 아님**, exchange-aware symbol SSOT 후속(#1613 코드 SSOT 체인) **정렬 사안** |
 | Live DataCollector write·경로 생성 | **OHLCV `{1m,5m,15m,1h}`만** (`1d`는 write-ownership상 DataFeed 소유라 제외, `tick`은 별도 data_type라 제외) | enforcement 구현 (#1614 완료, `src/ante/data/collector.py:_is_valid_ingress`) | ingress enforcement는 `_is_valid_ingress`가 `is_valid_timeframe`(#1613), `timeframe != "1d"` write-ownership guard, `is_krx_symbol`(#1613) 검사로 구현 (#1614 완료, #1613 derive). 본 행은 "Collector write vocabulary는 OHLCV `{1m,5m,15m,1h}`로 한정(축 D상 `1d`·축 C상 `tick` 제외)" 경계만 명시 |
 

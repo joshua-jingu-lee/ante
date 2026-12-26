@@ -25,9 +25,9 @@
 
 - `account_id`: 영문+숫자+하이픈, 3–30자
 - `name`: 표시 이름
-- `exchange`: "KRX", "NYSE", "NASDAQ", "TEST"
-- `currency`: "KRW", "USD"
-- `timezone`: "Asia/Seoul", "America/New_York"
+- `exchange`: 거래소. [어휘](../core/core.md#canonical-exchange-vocabulary)의 값
+- `currency`: 통화의 ISO 4217 코드
+- `timezone`: 시간대의 IANA 이름. 위의 둘과 함께 [증권사 타입과의 짝](04-account-service.md#증권사-타입과의-짝)의 규칙을 따른다
 - `trading_hours_start`: "09:00" (현지 시간, HH:MM)
 - `trading_hours_end`: "15:30" (현지 시간, HH:MM)
 - `trading_mode`: VIRTUAL / LIVE
@@ -63,11 +63,7 @@
 > 입력 무관 409(invariant I1, 422 아님)다.
 > mutable-only 필드(`name`/`timezone`/`trading_hours_start`/`trading_hours_end`)는
 > 런타임 허용이며 409가 아니다. 1.0 preset은 `KRX`,`TEST`만 제공한다
-> (canonical-known 5종과 별개). 표면별 정렬은 #1578에서 다룬다.
-> 참고: 이 문서의 `exchange` 설명에 남아 있는 `{KRX, NYSE, NASDAQ, TEST}` 나열은
-> canonical-known 5종(`{KRX, NYSE, NASDAQ, AMEX, TEST}`) 대비 **`AMEX` 누락 drift**다.
-> 이 이슈(#1575)는 normative 값 집합을 재작성하지 않으며, account schema/서비스 검증의
-> canonical 정렬(`AMEX` 포함 여부 포함)은 #1578에서 수행한다.
+> (어휘의 값과 별개). 표면별 정렬은 #1578에서 다룬다.
 
 ### BrokerPreset
 

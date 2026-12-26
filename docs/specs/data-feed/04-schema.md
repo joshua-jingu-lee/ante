@@ -21,7 +21,7 @@ DataFeed는 `ante.data.schemas`를 직접 import하여 사용한다. 스키마�
 `.feed/instruments.parquet`는 같은 디렉토리의 임시 파일을 완성한 뒤 원자적으로 교체한다. 확실히 0바이트인 legacy 파일은 없는 파일처럼 취급해 신규 수집분으로 복구하며, 신규 파일과 복구본의 mode는 `0644`다. 유효한 기존 파일은 기존 mode를 보존한다. 파일 크기 확인에 실패해도 0바이트로 간주하지 않고 정상 읽기 경로를 따른다. 읽기, 병합, 쓰기가 실패하면 이번 갱신을 건너뛰고 기존 파일이 있으면 그대로 둔다. 시세와 재무의 저장과 집계, 진행 기록은 이 실패로 멈추지 않는다. 실패는 수집 리포트에 `instruments_update` 경고로 남고, 이 경고는 진행 기록의 전진을 막지 않는다. 복구 경고는 교체가 성공한 뒤에만 기록한다.
 
 > canonical exchange 계약 SSOT: [core.md `## Canonical Exchange Vocabulary`](../core/core.md#canonical-exchange-vocabulary).
-> `exchange`(canonical 5종)와 `market`(`KOSPI`/`KOSDAQ`/`KONEX`, KRX 내부 시장구분)은 별개 차원이며
+> `exchange`(어휘의 값)와 `market`(`KOSPI`/`KOSDAQ`/`KONEX`, KRX 내부 시장구분)은 별개 차원이며
 > 값을 섞지 않는다. 표면별 enforcement 정렬은 #1578에서 다룬다.
 
 ### 파일 규격

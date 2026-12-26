@@ -65,6 +65,10 @@ ante account set-credentials <account_id> \
   --credential-env app_secret=KIS_APP_SECRET \
   --credential account_no=5012XXXX-01
 
+# 시간대 고치기 (cold-path 전용)
+# 실제 시장에 붙는 증권사 타입은 프리셋의 시간대만 받는다 (04-account-service.md 「증권사 타입과의 짝」)
+ante account repair-timezone <account_id> <new_timezone>
+
 # 시스템 전역 Kill Switch
 ante system halt                    # 전체 거래 정지 (모든 ACTIVE 계좌를 SUSPENDED로 전환)
 ante system clear-halt              # 전역 정지 해제 (모든 SUSPENDED 계좌를 ACTIVE로 복구; 봇 자동 재시작 아님)
