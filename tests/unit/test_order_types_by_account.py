@@ -13,6 +13,7 @@ from ante.account.models import Account, TradingMode
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
+from ante.broker.models import StopLimitTerms
 from ante.broker.order_types import account_order_types
 from ante.broker.test import TestBrokerAdapter
 from ante.core import clock
@@ -471,3 +472,14 @@ async def test_a_dropped_notice_is_not_published_again_that_day(
         await service.stop()
     assert telegram.titles == sent
     assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+async def test_the_test_broker_ignores_the_terms_of_a_cancel() -> None:
+    """``test`` 는 스톱지정가의 값을 받고 쓰지 않는다. 체결되지 않은 주문이 취소된다."""
+    broker = TestBrokerAdapter({})
+    order = await broker.place_order("000001", "buy", 1)
+    broker._orders[order].status = "pending"
+    terms = StopLimitTerms(limit_price=890.0, stop_price=900.0)
+
+    assert await broker.cancel_order(order, stop_limit=terms)
+    assert not await broker.cancel_order(order, stop_limit=terms)
