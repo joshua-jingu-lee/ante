@@ -235,3 +235,103 @@ async def test_command_made_accounts_read_the_same_bars_as_before(
         assert _closes(frame) == _closes(_bars(900.0))
         assert world.gateway.asked == [BEFORE_GATEWAY]
         assert world.gateway.bar_keys() == [BEFORE_KEY]
+
+
+READS = {
+    "KRX": "KRX",
+    "TEST": "KRX",
+    "US": "US",
+    "NYSE": "NYSE",
+    "NASDAQ": "NASDAQ",
+    "AMEX": "AMEX",
+    "LSE": "LSE",
+}
+"계좌에 저장된 거래소와 그 계좌의 봇이 읽는 봉의 거래소."
+
+
+def test_the_table_covers_the_vocabulary() -> None:
+    assert set(READS) == set(CLOSES) == CANONICAL_EXCHANGES | {"LSE"}
+
+
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+@pytest.mark.parametrize(("exchange", "read"), READS.items())
+async def test_store_gateway_and_cache_key_use_one_exchange(
+    world: _World, exchange: str, read: str, mode: TradingMode
+) -> None:
+    """저장소에 있으면 그 거래소의 봉이고, 없으면 같은 거래소로 게이트웨이에 간다."""
+    world.add(_account("mock", mode, exchange=exchange), _Bars(900.0))
+    context = world.context("acc")
+
+    await context.get_ohlcv(SYMBOL, "1d", limit=LIMIT)
+    assert world.store.asked == [read]
+    assert world.gateway.asked == [BEFORE_GATEWAY | {"exchange": read}]
+    assert world.gateway.bar_keys() == [f"ohlcv:{read}:{SYMBOL}:1d:{LIMIT}"]
+
+    world.store.put(*CLOSES)
+    frame = await context.get_ohlcv(SYMBOL, "1d", limit=LIMIT)
+    assert _closes(frame) == _marked(read)
+    assert world.store.asked == [read, read]
+    assert len(world.gateway.asked) == 1
+
+
+async def test_missing_bars_are_not_looked_up_in_another_exchange(
+    world: _World,
+) -> None:
+    world.store.put("KRX", "NYSE", "NASDAQ", "AMEX", "TEST")
+    world.add(_account("mock", exchange="US"))
+    frame = await world.context("acc").get_ohlcv(SYMBOL, "1d", limit=LIMIT)
+    assert frame.is_empty()
+    assert world.store.asked == ["US"]
+    assert [call["exchange"] for call in world.gateway.asked] == ["US"]
+
+
+async def test_indicators_are_computed_from_the_same_bars(world: _World) -> None:
+    world.store.put(*CLOSES)
+    world.add(_account("mock", exchange="US"))
+    result = await world.context("acc").get_indicator(SYMBOL, "sma", {"length": 3})
+    assert [values[-1] for values in result.values()] == [CLOSES["US"] + 1]
+
+
+async def test_the_cache_keeps_two_markets_apart(world: _World) -> None:
+    """같은 종목 코드의 봉을 두 시장의 계좌가 잇따라 물어도 제 것을 받는다."""
+    world.add(_account(account_id="korea"), _Bars(CLOSES["KRX"]))
+    world.add(_account("mock", account_id="usa", exchange="US"), _Bars(CLOSES["US"]))
+    for _ in range(2):
+        for account_id, exchange in (("korea", "KRX"), ("usa", "US")):
+            frame = await world.context(account_id).get_ohlcv(SYMBOL, "1d", LIMIT)
+            assert _closes(frame) == _marked(exchange)
+
+
+@pytest.mark.parametrize("service", [False, True], ids=["no-service", "not-found"])
+async def test_without_an_account_the_bars_are_krx(
+    world: _World, service: bool
+) -> None:
+    world.store.put(*CLOSES)
+    context = world.context("acc", service=service)
+    assert _closes(await context.get_ohlcv(SYMBOL, "1d", LIMIT)) == _marked("KRX")
+
+
+@pytest.mark.parametrize(
+    ("changed", "read"),
+    [
+        ({"exchange": "NYSE"}, "NYSE"),
+        (
+            {"exchange": "TEST", "currency": "USD", "timezone": "America/New_York"},
+            "KRX",
+        ),
+        ({"timezone": "America/New_York"}, "KRX"),
+        ({"timezone": "ROK"}, "KRX"),
+        ({"timezone": "Not/AZone"}, "KRX"),
+        ({"currency": "USD"}, "KRX"),
+    ],
+)
+async def test_mismatched_domestic_account_reads_its_stored_exchange(
+    world: _World, changed: dict[str, str], read: str
+) -> None:
+    """어긋난 채 저장된 계좌는 거래소만 따른다. 봉이 없어도 예외가 없다."""
+    world.add(_account("kis-domestic", LIVE, **changed))
+    context = world.context("acc")
+    assert (await context.get_ohlcv(SYMBOL, "1d", LIMIT)).is_empty()
+    world.store.put(*CLOSES)
+    assert _closes(await context.get_ohlcv(SYMBOL, "1d", LIMIT)) == _marked(read)
+    assert world.store.asked == [read, read]
