@@ -430,6 +430,39 @@ async def test_limit_2_the_watch_rests_while_the_poll_fails(
     assert await bench.poll(*rows) == [(ENDED, ("1",))]
 
 
+@pytest.mark.parametrize("recorded", ["before", "during"])
+async def test_limit_2_a_fill_applied_by_a_failing_poll_is_not_checked(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, recorded: str
+) -> None:
+    """주문이 폴의 시작 전이나 도중에 적혔고, 체결을 반영한 뒤 만료가 실패한다."""
+    await bench.order("0000000005", order_type="limit", stop_price=None)
+    real = bench.broker.get_order_history
+
+    async def submitted_meanwhile(**dates: Any) -> list[dict[str, Any]]:
+        await bench.order(side="buy")
+        return await real(**dates)
+
+    row = filled(sll_buy_dvsn_cd="02", stpm_cndt_pric="")
+    with monkeypatch.context() as patched:
+        if recorded == "before":
+            await bench.order(side="buy")
+        else:
+            patched.setattr(bench.broker, "get_order_history", submitted_meanwhile)
+        failing = AsyncMock(side_effect=RuntimeError("fake"))
+        patched.setattr(bench.tracker, "expire_stale", failing)
+        with pytest.raises(RuntimeError, match="fake"):
+            await bench.poll(row)
+    record = await bench.tracker.get("ord-1")
+    assert record is not None and record.status == OrderStatus.FILLED
+    held = await bench.positions.get_current("bot1", SYMBOL, account_id="acct1")
+    assert held["quantity"] == 10.0
+    trades = (await bench.rows())["trades"]
+    assert [(t["order_id"], t["quantity"]) for t in trades] == [("ord-1", 10.0)]
+    for _ in range(3):
+        await bench.poll(row)
+    assert (bench.broker.calls, bench.alerts) == (4, [])
+
+
 async def test_limit_3_a_new_poller_tells_it_again(bench: Bench) -> None:
     await bench.order()
     first = bench.scheduler
