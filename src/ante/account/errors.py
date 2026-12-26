@@ -44,12 +44,22 @@ class InvalidBrokerTypeError(AccountError):
 class InvalidExchangeError(AccountError):
     """canonical vocabulary에 없는 exchange (`*`/non-canonical).
 
-    account 입력 경계는 ``ante.core.exchange`` SSOT의 canonical 5종만
+    account 입력 경계는 ``ante.core.exchange`` SSOT의 어휘의 값만
     허용한다(core.md ``## Canonical Exchange Vocabulary`` 축 A). `*` 는
     ``StrategyMeta.exchange`` 전용 wildcard이므로 account 표면에서는 거부된다.
     """
 
     code: str = "VALIDATION_ERROR"
+
+
+class AccountBrokerMismatchError(AccountError):
+    """거래소나 통화나 시간대가 증권사 타입의 프리셋과 다름.
+
+    프리셋의 거래소가 ``TEST`` 가 아닌 타입의 계좌를 만들거나 시간대를 고칠 때
+    raise 한다. 거래소가 어휘에 없는 것은 ``InvalidExchangeError`` 다.
+    """
+
+    code: str = "ACCOUNT_BROKER_MISMATCH"
 
 
 class InvalidBrokerConfigError(AccountError):

@@ -2,6 +2,7 @@
 
 from ante.account.errors import (
     AccountAlreadyExistsError,
+    AccountBrokerMismatchError,
     AccountDeletedException,
     AccountError,
     AccountImmutableFieldError,
@@ -50,6 +51,7 @@ __all__ = [
     "ALL_FLAGS",
     "Account",
     "AccountAlreadyExistsError",
+    "AccountBrokerMismatchError",
     "AccountDeletedException",
     "AccountError",
     "AccountImmutableFieldError",
