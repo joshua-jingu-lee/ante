@@ -1770,3 +1770,48 @@ class TestNoticeSymbolName:
             NotificationEvent,
         ]
         assert len(corrections) == 1
+
+    @staticmethod
+    def _accounts(exchange):
+        from types import SimpleNamespace
+
+        found = {"acc": SimpleNamespace(exchange=exchange)} if exchange else {}
+        return SimpleNamespace(get_sync=found.get)
+
+    @pytest.mark.parametrize(
+        ("exchange", "name"),
+        [("KRX", "한국 이름"), ("US", "미국 이름"), (None, "한국 이름")],
+        ids=["krx", "us", "not-found"],
+    )
+    async def test_the_name_is_looked_up_in_the_stored_exchange(self, exchange, name):
+        events, _ = await _three_notices(account_service=self._accounts(exchange))
+        assert _notices(events) == _account_texts(name)
+
+    @pytest.mark.parametrize("exchange", ["TEST", "NYSE"])
+    async def test_a_name_missing_in_that_exchange_leaves_the_code(self, exchange):
+        """``TEST`` 도 저장된 값 그대로 찾는다. 봉의 규칙을 쓰지 않는다."""
+        events, _ = await _three_notices(account_service=self._accounts(exchange))
+        assert [
+            text.replace(" (한국 이름)", "") for _, text in _account_texts("한국 이름")
+        ] == [text for _, text in _notices(events)]
+
+    @pytest.mark.parametrize("exchange", ["KRX", "US", None])
+    async def test_nothing_but_the_text_depends_on_the_exchange(self, exchange):
+        def facts(events):
+            return [
+                (e.level, e.title, e.category)
+                if isinstance(e, NotificationEvent)
+                else {
+                    k: v
+                    for k, v in vars(e).items()
+                    if k not in ("event_id", "timestamp")
+                }
+                for e in events
+            ]
+
+        before, before_corrections = await _three_notices()
+        events, corrections = await _three_notices(
+            account_service=self._accounts(exchange)
+        )
+        assert facts(events) == facts(before)
+        assert corrections == before_corrections != []
