@@ -750,11 +750,6 @@ def blank_records(options: Options) -> list[Any]:
         for moment in (now, end)
     ]
     dates = [_received_at(moment) for moment in midnights]
-    dates += [
-        {"date": moment.astimezone(zone).date().isoformat()}
-        for moment in (now, end)
-        for zone in (UTC, NEW_YORK)
-    ]
     masks = ["문자열 1자", "숫자 1자", "칸의 이름 1자", "토큰", *SECRET_LABELS]
     return [
         dates,
