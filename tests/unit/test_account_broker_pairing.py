@@ -12,7 +12,8 @@ import itertools
 import json
 import logging
 import sqlite3
-from contextlib import closing
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, closing
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,11 +35,21 @@ from ante.account.errors import (
 from ante.account.models import Account
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
+from ante.bot import BotConfig, BotManager, BotStatus
 from ante.contracts.error_registry import EXCEPTION_TO_SPEC
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.member.models import Member, MemberRole, MemberStatus, MemberType
+from ante.strategy import (
+    DataProvider,
+    OrderView,
+    PortfolioView,
+    StrategyContext,
+    StrategyMeta,
+)
 from ante.strategy.exceptions import IncompatibleExchangeError
+from ante.strategy.loader import StrategyLoader
+from ante.strategy.registry import StrategyRegistry
 from ante.strategy.validator import StrategyValidator, validate_exchange
 from tests.fixtures.upgrade import MANIFEST, restore
 
@@ -419,6 +430,17 @@ ROWS: dict[str, tuple[tuple[str, str, str, str], str, tuple[str, ...]]] = {
 }
 "행마다 (타입, 세 칸), 상태, 경고가 이르는 칸."
 
+KEPT = (
+    "exchange",
+    "currency",
+    "timezone",
+    "alias",
+    "all-three",
+    "broken-tz",
+    "old-type",
+)
+"어긋난 채 저장돼도 전과 같이 쓰는 계좌의 ``ROWS`` 의 열쇠."
+
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
@@ -501,7 +523,7 @@ class TestStoredRows:
         assert row is not None
         assert tuple(row[f] for f in FIELDS) == ("NYSE", "USD", "Asia/Seoul")
 
-    @pytest.mark.parametrize("key", ["exchange", "currency", "timezone", "alias"])
+    @pytest.mark.parametrize("key", KEPT)
     async def test_other_fields_stay_editable(self, db: Database, key: str) -> None:
         cell = ROWS[key][0]
         await _seed_table(db)
@@ -539,6 +561,141 @@ class TestStoredRows:
             assert (row["exchange"], row["currency"], row["timezone"]) == ROWS[key][0][
                 1:
             ]
+
+
+class _Data(DataProvider):
+    async def get_ohlcv(self, symbol, timeframe="1d", limit=100):
+        raise AssertionError("봇이 데이터를 읽었다")
+
+    async def get_current_price(self, symbol):
+        return 100.0
+
+    async def get_indicator(self, symbol, indicator, params=None):
+        return {}
+
+
+class _Portfolio(PortfolioView):
+    def get_positions(self, bot_id):
+        return {}
+
+    def get_balance(self, bot_id):
+        return {"total": 0.0, "available": 0.0}
+
+
+class _Orders(OrderView):
+    def get_open_orders(self, bot_id):
+        return []
+
+
+class _Contexts:
+    def create(self, config: BotConfig) -> StrategyContext:
+        return StrategyContext(
+            bot_id=config.bot_id,
+            data_provider=_Data(),
+            portfolio=_Portfolio(),
+            order_view=_Orders(),
+        )
+
+
+@asynccontextmanager
+async def _daemon(db: Database) -> AsyncIterator[tuple[AccountService, BotManager]]:
+    """같은 DB 위에 계좌 서비스와 봇 관리자를 새로 세운다(재기동). 끝에 멈춘다."""
+    bus = EventBus()
+    accounts = AccountService(db, bus)
+    await accounts.initialize()
+    manager = BotManager(
+        eventbus=bus,
+        db=db,
+        context_factory=_Contexts(),  # type: ignore[arg-type]
+        account_service=accounts,
+    )
+    await manager.initialize()
+    try:
+        yield accounts, manager
+    finally:
+        await asyncio.wait_for(manager.stop_all(), timeout=10)
+
+
+@pytest.mark.parametrize("key", KEPT)
+class TestMismatchedAccountKeepsWorking:
+    """어긋난 채 저장된 계좌의 정지와 재개, 삭제, 재기동, 봇은 전과 같다."""
+
+    @pytest.fixture
+    async def stored(self, db: Database, key: str) -> dict[str, Any]:
+        await _seed_table(db)
+        await _store(db, "acc", *ROWS[key][0])
+        row = await _row(db, "acc")
+        assert row is not None
+        return row
+
+    @staticmethod
+    async def _changed(db: Database, stored: dict[str, Any]) -> dict[str, Any]:
+        """저장된 때와 달라진 칸. 고친 시각은 뺀다."""
+        row = await _row(db, "acc")
+        assert row is not None
+        return {k: v for k, v in row.items() if v != stored[k] and k != "updated_at"}
+
+    async def test_suspend_and_activate(
+        self, db: Database, stored: dict[str, Any]
+    ) -> None:
+        service = await _boot(db)
+        await service.suspend("acc", reason="시험", suspended_by="t")
+        assert await self._changed(db, stored) == {"status": "suspended"}
+        await service.activate("acc", activated_by="t")
+        assert await self._changed(db, stored) == {}
+
+    async def test_delete(self, db: Database, stored: dict[str, Any]) -> None:
+        service = await _boot(db)
+        await service.delete("acc", deleted_by="t")
+        assert await self._changed(db, stored) == {"status": "deleted"}
+        assert await (await _boot(db)).list() == []
+
+    async def test_reads_after_restarts(
+        self, db: Database, stored: dict[str, Any], key: str
+    ) -> None:
+        first = await (await _boot(db)).get("acc")
+        service = await _boot(db)
+        assert await service.get("acc") == first
+        assert await service.list() == [first]
+        assert (first.broker_type, *(getattr(first, f) for f in FIELDS)) == ROWS[key][0]
+        assert await self._changed(db, stored) == {}
+
+    async def test_bot_is_created_started_and_restored(
+        self, db: Database, stored: dict[str, Any], tmp_path: Path
+    ) -> None:
+        source = tmp_path / "any_market.py"
+        source.write_text(
+            "from ante.strategy import Strategy, StrategyMeta\n\n\n"
+            "class AnyMarket(Strategy):\n"
+            "    meta = StrategyMeta(\n"
+            '        name="any_market", version="1.0.0", description="d", '
+            'exchange="*"\n'
+            "    )\n\n"
+            "    async def on_step(self, context):\n"
+            "        return []\n",
+            encoding="utf-8",
+        )
+        registry = StrategyRegistry(db)
+        await registry.initialize()
+        record = await registry.register(
+            source, StrategyMeta(name="any_market", version="1.0.0", description="d")
+        )
+        config = BotConfig(
+            bot_id="bot-1", strategy_id=record.strategy_id, account_id="acc"
+        )
+        async with _daemon(db) as (_, manager):
+            await manager.create_bot(config, StrategyLoader.load(source))
+            await manager.start_bot("bot-1")
+            bot = manager.get_bot("bot-1")
+            assert bot is not None and bot.status is BotStatus.RUNNING
+
+        async with _daemon(db) as (_, manager):
+            assert await manager.restore_bots() == 1
+            bot = manager.get_bot("bot-1")
+            assert bot is not None and bot.config.account_id == "acc"
+            await manager.start_bot("bot-1")
+            assert bot.status is BotStatus.RUNNING
+        assert await self._changed(db, stored) == {}
 
 
 class TestStrategyExchange:
