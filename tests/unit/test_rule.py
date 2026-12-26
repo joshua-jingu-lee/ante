@@ -2,13 +2,14 @@
 
 import asyncio
 import math
-from datetime import time
+from datetime import date, time
 from unittest.mock import AsyncMock
 
 import pytest
 
 from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.readiness import ReadinessFlag, RuntimeReadinessRegistry
+from ante.core.time import account_zone
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     OrderRejectedEvent,
@@ -5779,7 +5780,7 @@ class TestRuleEngineTreasuryIntegration:
         engine = RuleEngine(
             eventbus=EventBus(), treasury=mock_treasury, account_id="acc-test"
         )
-        data, failure = await engine._query_treasury_data()
+        data, failure = await engine._query_treasury_data("", date(2026, 1, 2))
         assert failure is None
         assert data["total_pnl"] == 500000.0
         assert data["total_asset"] == 100000000.0
@@ -5796,7 +5797,10 @@ class TestRuleEngineTreasuryIntegration:
         engine = RuleEngine(
             eventbus=EventBus(), trade_service=trade_service, account_id="acc-test"
         )
-        assert await engine._query_daily_realized_pnl() == -300000.0
+        got = await engine._query_daily_realized_pnl(
+            date(2026, 1, 2), account_zone("Asia/Seoul")
+        )
+        assert got == -300000.0
         kwargs = trade_service.get_realized_pnl.await_args.kwargs
         assert kwargs["account_id"] == "acc-test"
         assert kwargs["start"].utcoffset() == timedelta(hours=9)
@@ -5807,7 +5811,7 @@ class TestRuleEngineTreasuryIntegration:
     async def test_query_treasury_data_none(self):
         """Treasury가 None이면 기본값과 실패 표시를 반환."""
         engine = RuleEngine(eventbus=EventBus(), treasury=None, account_id="acc-test")
-        data, failure = await engine._query_treasury_data()
+        data, failure = await engine._query_treasury_data("", date(2026, 1, 2))
         assert all(v == 0.0 for v in data.values())
         assert failure == "treasury_unavailable"
 
@@ -5820,7 +5824,7 @@ class TestRuleEngineTreasuryIntegration:
         engine = RuleEngine(
             eventbus=EventBus(), treasury=mock_treasury, account_id="acc-test"
         )
-        data, failure = await engine._query_treasury_data()
+        data, failure = await engine._query_treasury_data("", date(2026, 1, 2))
         assert all(v == 0.0 for v in data.values())
         assert failure == "treasury_unavailable"
 

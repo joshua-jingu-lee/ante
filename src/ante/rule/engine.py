@@ -9,7 +9,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.account.errors import AccountDeletedException
@@ -23,6 +23,7 @@ from ante.core.price import (
     SYNCED_PRICE_NON_FINITE_VALUATION,
     SYNCED_PRICE_STALE,
 )
+from ante.core.time import account_zone, day_bounds, local_date
 from ante.eventbus.events import NotificationEvent, OrderModifyRejectedEvent
 from ante.rule.base import (
     EvaluationResult,
@@ -62,7 +63,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_KST = timezone(timedelta(hours=9))
 
 _MARKET_PRICE_TIMEOUT_SECONDS = 10.0
 
@@ -691,7 +691,7 @@ class RuleEngine:
         return overall, reason, actions
 
     async def _query_treasury_data(
-        self, bot_id: str = "", today: date | None = None
+        self, bot_id: str, today: date
     ) -> tuple[dict[str, float], str | None]:
         """Treasury 값과, 미주입·조회 예외면 ``treasury_unavailable``을 돌려준다."""
         failure: str | None = None
@@ -724,8 +724,7 @@ class RuleEngine:
                 logger.warning("Treasury 봇 예산 조회 실패: bot=%s", bot_id)
 
         try:
-            day = today or clock.now(_KST).date()
-            snapshot = await self._treasury.get_prev_day_snapshot(day.isoformat())
+            snapshot = await self._treasury.get_prev_day_snapshot(today.isoformat())
         except Exception:
             failure = "treasury_unavailable"
             logger.warning("Treasury 전일 스냅샷 조회 실패: %s", self._account_id)
@@ -756,18 +755,18 @@ class RuleEngine:
         )
 
     async def _query_daily_realized_pnl(
-        self, today: date | None = None
+        self, today: date, zone: tzinfo
     ) -> float | None:
-        """KST 하루의 계좌 실현 손익. 조회 예외·비수·비유한 값이면 ``None``."""
+        """계좌의 하루의 실현 손익. 조회 예외·비수·비유한 값이면 ``None``."""
         if self._trade_service is None:
             return 0.0
-        start = datetime.combine(today or clock.now(_KST).date(), time(), tzinfo=_KST)
+        start, end = day_bounds(today, zone)
         service = self._trade_service
         value = await _await_or_nan(
             lambda: service.get_realized_pnl(
                 account_id=self._account_id,
                 start=start,
-                end=start + timedelta(days=1),
+                end=end,
             )
         )
         if isinstance(value, (int, float)) and math.isfinite(value):
@@ -1349,7 +1348,8 @@ class RuleEngine:
                     "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
                 )
 
-        today = clock.now(_KST).date()
+        zone = account_zone(account_timezone)
+        today = local_date(clock.now(UTC), zone)
         treasury_data, input_failure = await self._query_treasury_data(
             bot_id=event.bot_id, today=today
         )
@@ -1373,7 +1373,7 @@ class RuleEngine:
             position = (0.0, 0.0, [])
             input_failure = input_failure or "positions_unavailable"
         unrealized_pnl, current_position, holdings = position
-        daily_pnl = await self._query_daily_realized_pnl(today)
+        daily_pnl = await self._query_daily_realized_pnl(today, zone)
         if daily_pnl is None:
             daily_pnl = 0.0
             input_failure = input_failure or "positions_unavailable"
@@ -1657,7 +1657,8 @@ class RuleEngine:
                     "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
                 )
 
-        today = clock.now(_KST).date()
+        zone = account_zone(account_timezone)
+        today = local_date(clock.now(UTC), zone)
         treasury_data, _ = await self._query_treasury_data(
             bot_id=event.bot_id, today=today
         )
@@ -1671,7 +1672,7 @@ class RuleEngine:
             )
             or 0.0
         )
-        daily_pnl = await self._query_daily_realized_pnl(today) or 0.0
+        daily_pnl = await self._query_daily_realized_pnl(today, zone) or 0.0
 
         context = RuleContext(
             bot_id=event.bot_id,

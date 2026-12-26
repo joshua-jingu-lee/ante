@@ -596,7 +596,7 @@ class DailyReportEvent(Event):
 
     account_id: str = ""
     report_date: str = ""
-    """대상 날짜(``YYYY-MM-DD``, KST)."""
+    """대상 날짜(``YYYY-MM-DD``, 계좌의 시간대)."""
     trade_count: int = 0
     has_trades: bool = False
     """``trade_count > 0``."""

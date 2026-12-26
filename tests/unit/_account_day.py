@@ -337,6 +337,9 @@ class Books:
         for part in (self.positions, self.recorder, self.tracker, self.outbox):
             await part.initialize()
         await self.treasury.initialize()
+        if self.treasury.get_budget(BOT) is None:
+            await self.treasury.set_account_balance(1_000_000.0)
+            await self.treasury.allocate(BOT, 1_000_000.0)
         self.engine.add_account_rule(self.seen)
         self.engine.add_account_rule(
             DailyLossLimitRule("limit", {"max_daily_loss_percent": 0.05})

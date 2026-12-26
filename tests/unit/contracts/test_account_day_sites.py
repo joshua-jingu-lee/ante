@@ -207,18 +207,25 @@ def _walk(node: ast.AST, scope: str = "") -> Iterator[tuple[str, ast.AST]]:
         yield from _walk(child, scope)
 
 
+@functools.cache
+def _of_source(source: str) -> Counter[tuple[str, str]]:
+    """소스 하나의 (함수, 세는 것)과 그 수. 받은 것을 고치지 않는다."""
+    tree = ast.parse(source)
+    skipped = _docstrings(tree)
+    return Counter(
+        (scope, kind)
+        for scope, node in _walk(tree)
+        if id(node) not in skipped
+        for kind in _kinds(node)
+    )
+
+
 def day_sites(sources: dict[str, str]) -> Counter[Site]:
     """(파일, 함수, 세는 것)과 그 수. 모듈 수준은 함수가 빈 글이다."""
     found: Counter[Site] = Counter()
     for name, source in sources.items():
-        tree = ast.parse(source)
-        skipped = _docstrings(tree)
-        found.update(
-            (name, scope, kind)
-            for scope, node in _walk(tree)
-            if id(node) not in skipped
-            for kind in _kinds(node)
-        )
+        for (scope, kind), count in _of_source(source).items():
+            found[name, scope, kind] = count
     return found
 
 
