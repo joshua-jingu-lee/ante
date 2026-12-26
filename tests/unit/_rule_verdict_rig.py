@@ -11,19 +11,21 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import dataclasses
 import functools
 import inspect
 import sys
 import types
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import ante.rule.engine as engine_module
+from ante.account.errors import AccountDeletedException
 from ante.account.models import AccountStatus
 from ante.core import clock
 from ante.eventbus.events import (
@@ -124,6 +126,14 @@ class Inputs:
     fail: set[str] = field(default_factory=set)
     held: float = 3.0
     synced: tuple[float | None, str | None] = (950.0, None)
+    updated_at: str = ""
+    snapshot: Any = field(
+        default_factory=lambda: {
+            "snapshot_date": "2026-12-28",
+            "total_asset": 4_000_000.0,
+        }
+    )
+    realized: Any = -17.0
 
     def _asked(self, name: str) -> None:
         if name in self.fail:
@@ -141,9 +151,9 @@ class Inputs:
         self._asked(BUDGET)
         return _Budget(1_000_000.0)
 
-    async def get_prev_day_snapshot(self, before: str) -> dict[str, Any]:
+    async def get_prev_day_snapshot(self, before: str) -> Any:
         self._asked(SNAPSHOT)
-        return {"snapshot_date": "2026-12-28", "total_asset": 4_000_000.0}
+        return self.snapshot
 
     def get_synced_price(self, symbol: str) -> tuple[float | None, str | None]:
         self._asked(SYNCED)
@@ -151,18 +161,18 @@ class Inputs:
 
     def get_last_sync_coverage(self) -> tuple[datetime, frozenset[str]]:
         self._asked(COVERAGE)
-        return clock.now(engine_module.UTC), frozenset()
+        return clock.now(UTC) - timedelta(hours=1), frozenset()
 
     async def get_positions(self, bot_id: str, **_: Any) -> list[_Position]:
         self._asked(POSITIONS)
         return [
             _Position(SYMBOL, self.held, 900.0),
-            _Position("000660", 2.0, 900.0),
+            _Position("000660", 2.0, 900.0, self.updated_at),
         ]
 
-    async def get_realized_pnl(self, **_: Any) -> float:
+    async def get_realized_pnl(self, **_: Any) -> Any:
         self._asked(REALIZED)
-        return -17.0
+        return self.realized
 
     async def count_filled_orders(self, **_: Any) -> int:
         self._asked(COUNT)
@@ -176,7 +186,7 @@ class _Accounts:
         self._real = real
         self.fail_from = 0
         self.asked = 0
-        self.suspended = 0
+        self.deleted = False
 
     async def get(self, account_id: str) -> Any:
         self.asked += 1
@@ -185,7 +195,8 @@ class _Accounts:
         return await self._real.get(account_id)
 
     async def suspend(self, account_id: str, **_: Any) -> None:
-        self.suspended += 1
+        if self.deleted:
+            raise AccountDeletedException(account_id)
 
 
 @dataclass
@@ -261,16 +272,18 @@ class Bench:
         self.engine: Any = desk.engine
         self.order_id = ""
         self._events: list[Event] = []
+        self._before = 0
+        self.scripted: ScriptedRule | None = None
         desk.bus.use(self._events.append)
         desk.bus._handlers.pop(BotStopEvent, None)
         self._ready = self.engine._runtime_readiness
         self.accounts = _Accounts(self.engine._account_service)
-        self.engine._account_service = self.accounts
         self.reset()
 
     def reset(self) -> None:
         engine = self.engine
         self.inputs = Inputs()
+        self.scripted = None
         engine._treasury = self.inputs
         engine._trade_service = self.inputs
         engine._account = self.desk.account
@@ -280,14 +293,19 @@ class Bench:
         engine._strategy_rules = {}
         engine._market_price_inflight = {}
         engine._refusals_told._told.clear()
+        engine._instrument_service = None
+        engine._account_service = self.accounts
         self.desk.account.status = AccountStatus.ACTIVE
         self.accounts.fail_from = 0
+        self.accounts.deleted = False
 
-    def rule(self, result: RuleResult, action: RuleAction | None = None) -> Any:
+    def rule(
+        self, result: RuleResult, action: RuleAction | None = None
+    ) -> ScriptedRule:
         """계좌 룰 하나를 끼운다."""
-        scripted = ScriptedRule(result, action)
-        self.engine.add_account_rule(scripted)
-        return scripted
+        self.scripted = ScriptedRule(result, action)
+        self.engine.add_account_rule(self.scripted)
+        return self.scripted
 
     async def rest(self, side: str) -> None:
         """정정할 지정가 주문을 실제의 길로 걸어 둔다."""
@@ -321,28 +339,44 @@ class Bench:
         }
         return OrderModifyEvent(**given)
 
-    async def publish(self, event: Any) -> Seen:
-        """이벤트 하나를 실제 버스에 내고, 그 뒤에 나간 것을 모은다."""
-        for placed in self.desk.exchange.orders.values():
-            placed.open = True
-        self.accounts.asked = 0
-        self._events.clear()
-        self.desk.script.updates.clear()
-        before = len(self.desk.exchange.sent)
-        await self.desk.bus.publish(event)
+    async def _forget(self, order_id: str) -> None:
+        """낸 주문을 추적 기록에서 지워 다음 칸의 호출의 차례가 같게 한다."""
+        await self.desk.db.execute(
+            "DELETE FROM order_tracker WHERE order_id = ?", (order_id,)
+        )
+
+    def so_far(self, event: Any) -> Seen:
+        """이벤트를 낸 뒤 지금까지 나간 것."""
         order_id = (
             event.order_id
             if isinstance(event, OrderModifyEvent)
             else str(event.event_id)
         )
-        seen = Seen(
+        return Seen(
             [e for e in self._events if e is not event],
             list(self.desk.script.updates),
-            len(self.desk.exchange.sent) - before,
+            len(self.desk.exchange.sent) - self._before,
             order_id,
         )
-        seen.assert_addressed()
-        return seen
+
+    async def publish(self, event: Any) -> Seen:
+        """이벤트 하나를 실제 버스에 내고, 그 뒤에 나간 것을 모은다.
+
+        발행이 취소로 끝나도 모은 것은 ``last`` 에 남는다.
+        """
+        for placed in self.desk.exchange.orders.values():
+            placed.open = True
+        self.accounts.asked = 0
+        self._events.clear()
+        self.desk.script.updates.clear()
+        self._before = len(self.desk.exchange.sent)
+        try:
+            await self.desk.bus.publish(event)
+        finally:
+            self.last = self.so_far(event)
+            if isinstance(event, OrderRequestEvent):
+                await self._forget(self.last.order_id)
+        return self.last
 
 
 @asynccontextmanager
@@ -412,31 +446,53 @@ class _Marker(ast.NodeTransformer):
 
 
 class Marks:
-    """지난 자리의 기록과, 예외를 낼 자리."""
+    """지난 자리의 기록과, 예외를 낼 차례.
 
-    def __init__(self) -> None:
-        self.sites: list[Site] = []
+    ``hit`` 의 차례(그 이벤트에서 몇 번째로 부른 호출인가)로 고른다. 같은 자리를 여러
+    번 부르면 부를 때마다 따로 고를 수 있다. ``aside`` 는 태스크의 밖(끝난 태스크의
+    뒤처리)에서 부른 차례다.
+    """
+
+    def __init__(self, sites: tuple[Site, ...]) -> None:
+        self.sites = sites
         self.hit: list[int] = []
+        self.aside: set[int] = set()
         self.armed: int | None = None
+        self.always: int | None = None
         self.error: type[BaseException] = InjectedError
         self.fired = False
+        self.on_fire: Callable[[], None] = lambda: None
 
     def at(self, mark: int) -> None:
+        turn = len(self.hit)
         self.hit.append(mark)
-        if mark == self.armed:
+        if asyncio.current_task() is None:
+            self.aside.add(turn)
+        if turn == self.armed or mark == self.always:
+            if not self.fired:
+                self.on_fire()
             self.fired = True
             raise self.error(str(self.sites[mark]))
 
+    def path(self) -> list[Site]:
+        return [self.sites[mark] for mark in self.hit]
+
     @contextmanager
     def raising(
-        self, mark: int, error: type[BaseException] = InjectedError
+        self,
+        turn: int | None = None,
+        *,
+        always: int | None = None,
+        error: type[BaseException] = InjectedError,
     ) -> Iterator[None]:
-        """블록 안에서 그 자리의 호출이 예외를 낸다."""
-        self.armed, self.error, self.fired = mark, error, False
+        """블록 안의 ``turn`` 번째 호출(또는 그 자리의 호출 전부)이 예외를 낸다."""
+        self.hit.clear()
+        self.aside.clear()
+        self.armed, self.always, self.error, self.fired = turn, always, error, False
         try:
             yield
         finally:
-            self.armed = None
+            self.armed = self.always = None
 
 
 @functools.cache
@@ -449,9 +505,8 @@ def _marked_code() -> tuple[types.CodeType, tuple[Site, ...]]:
 
 def instrument(made: Bench) -> Marks:
     """그 엔진을 표지를 단 사본의 것으로 바꾸고 구독을 새로 건다."""
-    marks = Marks()
     code, sites = _marked_code()
-    marks.sites = list(sites)
+    marks = Marks(sites)
     module = types.ModuleType("rule_engine_marked")
     module.__dict__["__at__"] = marks.at
     sys.modules[module.__name__] = module

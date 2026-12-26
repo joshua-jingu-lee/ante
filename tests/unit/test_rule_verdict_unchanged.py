@@ -57,7 +57,9 @@ async def _cell(made: Bench, lane: str, side: str, situation: str, result: str) 
     elif situation != "plain":
         made.inputs.fail = {situation}
     event = made.request(side, **price) if lane == NEW else made.modify(**price)
-    return "\n".join((await made.publish(event)).trace())
+    seen = await made.publish(event)
+    seen.assert_addressed()
+    return "\n".join(seen.trace())
 
 
 async def table(made: Bench, lane: str, side: str) -> dict[str, str]:
