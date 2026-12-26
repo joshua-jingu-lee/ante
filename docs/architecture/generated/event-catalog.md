@@ -22,7 +22,7 @@
 
 신규 주문 요청.
 
-- 만드는 곳: `ante.bot.bot`, `ante.gateway.stop_order`
+- 만드는 곳: `ante.bot.bot`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -36,7 +36,7 @@
 | `price` | `float \| None` | `None` |  |
 | `stop_price` | `float \| None` | `None` |  |
 | `reason` | `str` | `""` |  |
-| `exchange` | `str` | `"KRX"` | 봇은 계좌의 거래소로, 스탑 주문이 바꾼 주문은 스탑 주문의 거래소로 채운다. |
+| `exchange` | `str` | `"KRX"` | 봇이 계좌의 거래소로 채운다. |
 
 ## OrderCancelEvent
 
@@ -636,58 +636,6 @@ KIS API circuit breaker 상태 변경.
 | `symbol` | `str` | `""` |  |
 | `side` | `str` | `""` |  |
 | `error_message` | `str` | `""` |  |
-
-## StopOrderRegisteredEvent
-
-스탑 주문 등록.
-
-- 만드는 곳: `ante.gateway.stop_order`
-
-| 필드 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `account_id` | `str` | `""` |  |
-| `stop_order_id` | `str` | `""` |  |
-| `bot_id` | `str` | `""` |  |
-| `strategy_id` | `str` | `""` |  |
-| `symbol` | `str` | `""` |  |
-| `side` | `str` | `""` |  |
-| `quantity` | `float` | `0.0` |  |
-| `order_type` | `str` | `""` |  |
-| `stop_price` | `float` | `0.0` |  |
-| `limit_price` | `float \| None` | `None` |  |
-
-## StopOrderTriggeredEvent
-
-스탑 주문 트리거.
-
-- 만드는 곳: `ante.gateway.stop_order`
-
-| 필드 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `account_id` | `str` | `""` |  |
-| `stop_order_id` | `str` | `""` |  |
-| `bot_id` | `str` | `""` |  |
-| `strategy_id` | `str` | `""` |  |
-| `symbol` | `str` | `""` |  |
-| `side` | `str` | `""` |  |
-| `quantity` | `float` | `0.0` |  |
-| `trigger_price` | `float` | `0.0` |  |
-| `converted_order_type` | `str` | `""` |  |
-
-## StopOrderExpiredEvent
-
-스탑 주문 만료.
-
-- 만드는 곳: `ante.gateway.stop_order`
-
-| 필드 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `account_id` | `str` | `""` |  |
-| `stop_order_id` | `str` | `""` |  |
-| `bot_id` | `str` | `""` |  |
-| `strategy_id` | `str` | `""` |  |
-| `symbol` | `str` | `""` |  |
-| `reason` | `str` | `""` |  |
 
 ## AccountSuspendedEvent
 
