@@ -953,6 +953,7 @@ class KISDomesticAdapter(KISBaseAdapter):
     broker_id: str = "kis-domestic"
     broker_name: str = "한국투자증권 국내"
     broker_short_name: str = "KIS"
+    purchasable_probe_symbol: str = "005930"
 
     def __init__(
         self,
