@@ -513,7 +513,7 @@ CLI `--help`와 사람용 출력 헤더로 노출해 오독만 줄인다.
 - 주문 시각이 소실된다. `timestamp`는 영업일(일자)까지다.
 - `price`는 체결단가와 주문단가를 한 칸에 혼합한다(어느 쪽인지 표시 없음).
 - `timestamp` 어휘가 어댑터마다 다르다(KIS는 `YYYYMMDD`, 그 외는 ISO).
-- `broker_type`이 `test`인 계좌의 어댑터는 `--from`/`--to`를 무시한다.
+- `broker_type`이 `test`나 `mock`인 계좌의 어댑터는 `--from`/`--to`를 무시한다.
 - KIS 3개월 경계를 가로지르는 구간은 split 조회 없이 시작일 기준 단일 쿼리로
   처리되어 결과가 불완전할 수 있다(bounded known-limitation —
   [08-kis-domestic-adapter.md](../broker-adapter/08-kis-domestic-adapter.md#inquire-daily-ccld-tr-id-매핑-2349)).

@@ -17,6 +17,7 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         default_account_id="test",
         default_name="테스트",
         required_credentials=["app_key", "app_secret"],
+        default_rule_types=(),
     ),
     "kis-domestic": BrokerPreset(
         exchange="KRX",
@@ -30,6 +31,7 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         default_account_id="domestic",
         default_name="국내 주식",
         required_credentials=["app_key", "app_secret", "account_no"],
+        default_rule_types=("trading_hours",),
     ),
     "mock": BrokerPreset(
         exchange="TEST",
@@ -43,6 +45,7 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         default_account_id="mock",
         default_name="모의",
         required_credentials=[],
+        default_rule_types=(),
     ),
 }
 

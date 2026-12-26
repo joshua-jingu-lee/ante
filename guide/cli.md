@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-26
+> 마지막 갱신: 2026-12-27
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -1189,7 +1189,7 @@ ante broker positions --account <ACCOUNT_ID>
 
 - ``timestamp`` 어휘가 어댑터마다 다르다 (KIS ``YYYYMMDD``, 그 외 ISO).
 
-- ``broker_type`` 이 ``test`` 인 계좌는 ``--from``/``--to`` 를 무시한다.
+- ``broker_type`` 이 ``test`` 나 ``mock`` 인 계좌는 ``--from``/``--to`` 를 무시한다.
 
 - KIS 3개월 경계를 가로지르는 구간은 결과가 불완전할 수 있다.
 

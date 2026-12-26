@@ -151,8 +151,6 @@ _SNAPSHOT_MIGRATION_COLUMNS = [
 
 _SNAPSHOT_RETENTION_DAYS = 365 * 5
 
-_PURCHASABLE_PROBE_SYMBOL = "005930"
-
 
 def _safe_repr(value: object) -> str:
     """거부 사유에 싣는 ``repr`` — 문자열 변환 상한을 넘는 정수는 고정 문구로."""
@@ -1846,7 +1844,7 @@ class Treasury:
         balance_data = await broker.get_account_balance()
         await self.sync_balance(balance_data)
 
-        buyable = await broker.get_buyable(_PURCHASABLE_PROBE_SYMBOL)
+        buyable = await broker.get_buyable(broker.purchasable_probe_symbol)
         self._purchasable_amount = buyable.get(
             "order_buyable_amount", self._purchasable_amount
         )

@@ -196,6 +196,7 @@ class TestBrokerAdapter(BrokerAdapter):
     broker_id: str = "test"
     broker_name: str = "테스트 브로커"
     broker_short_name: str = "TEST"
+    purchasable_probe_symbol: str = "005930"
 
     def __init__(self, config: dict[str, Any]) -> None:
         config.setdefault("exchange", "TEST")

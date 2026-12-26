@@ -52,6 +52,8 @@ class FakeBroker:
     따라 get_buyable stub을 제공한다(BrokerAdapter subclass는 아니다).
     """
 
+    purchasable_probe_symbol = "005930"
+
     def __init__(
         self,
         balance: dict | None = None,
@@ -116,6 +118,8 @@ class FakePositionHistory:
 
 class FailingBroker:
     """동기화 실패 시나리오용 (get_account_balance 실패)."""
+
+    purchasable_probe_symbol = "005930"
 
     def __init__(self) -> None:
         self.call_count = 0

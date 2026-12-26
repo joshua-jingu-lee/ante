@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from ante.account.models import TradingMode
+from ante.account.presets import BROKER_PRESETS
 
 
 class ReadinessFlag(StrEnum):
@@ -33,21 +34,14 @@ def is_flag_exempt(
 ) -> bool:
     """``(broker_type, trading_mode)`` pair 에서 ``flag`` 가 면제(항상 ready)인가.
 
-    면제 매트릭스 (D-ACC-09 §4, normative). 열: broker / treasury_sync /
-    fill_reconcile / reconcile.
-
-    - ``(test, virtual)``·``(mock, virtual)`` → 면제 / 요구 / 면제 / 면제
-    - ``(kis-domestic, virtual)``→ 면제 / 요구 / 면제 / 면제
-    - ``(kis-domestic, live)``   → 요구 / 요구 / 요구 / 요구
+    D-ACC-09 §4 (normative): ``BROKER_PRESETS`` 에 있는 타입의 가상 계좌는
+    ``treasury_sync_ready`` 를 뺀 셋이 면제다. 실전 계좌와 프리셋에 없는 타입은
+    넷 다 요구다(fail-closed).
     """
     if flag is ReadinessFlag.TREASURY_SYNC:
         return False
 
-    return trading_mode == TradingMode.VIRTUAL and broker_type in {
-        "test",
-        "kis-domestic",
-        "mock",
-    }
+    return trading_mode == TradingMode.VIRTUAL and broker_type in BROKER_PRESETS
 
 
 @dataclass
