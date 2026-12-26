@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, time, timedelta, timezone, tzinfo
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,6 +28,7 @@ from ante.eventbus.events import (
     Event,
     NotificationEvent,
     OrderApprovedEvent,
+    OrderFailedEvent,
     OrderRejectedEvent,
 )
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -537,3 +540,48 @@ async def test_a_dropped_notice_is_not_published_again_that_day(
         await service.stop()
     assert telegram.titles == sent
     assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+# ── 가상 실행기의 계좌 조회가 실패할 때 ──
+
+
+async def _executor_without_account(build: Build) -> Chain:
+    """실행기에 잘못 남은 실전 봇이고, 실행기의 계좌 조회만 실패하는 길."""
+    chain = await build(account("kis-domestic", LIVE, is_paper=False))
+    chain.executor.register_bot(BOT)
+
+    async def down(_: str) -> Account:
+        raise RuntimeError("계좌 조회의 가짜 실패")
+
+    lookup: Any = SimpleNamespace(get=down)
+    chain.executor._account_service = lookup
+    return chain
+
+
+async def test_a_failed_lookup_leaves_a_stop_limit_to_the_gateway(
+    build: Build, caplog: pytest.LogCaptureFixture
+) -> None:
+    """실패의 통보 없이 등록 하나로 끝나, 전략이 손절을 다시 내지 않는다."""
+    chain = await _executor_without_account(build)
+
+    with caplog.at_level(logging.WARNING, logger="ante.bot.providers.virtual"):
+        await chain.bus.publish(approved("stop_limit"))
+
+    assert chain.counts() == {"등록": 1, "등록 통보": 1}
+    (record,) = [r for r in caplog.records if r.name == "ante.bot.providers.virtual"]
+    assert record.levelno == logging.WARNING
+    assert "ord-1" in record.getMessage()
+
+
+@pytest.mark.parametrize("kind", ["market", "limit"])
+async def test_a_failed_lookup_still_fails_the_other_types(
+    build: Build, kind: str
+) -> None:
+    """시장가와 지정가의 조회 실패는 전과 같이 실행기의 실패로 끝난다."""
+    chain = await _executor_without_account(build)
+
+    await chain.bus.publish(approved(kind))
+
+    assert chain.counts() == {"실패": 1, "알림": 1, "제출": 1}
+    (failed,) = chain.seen[OrderFailedEvent]
+    assert failed.error_code == "account_status_unavailable"
