@@ -120,6 +120,7 @@ DEFAULT_DESCRIPTIONS: dict[str, str] = {
     "scripts/generate_event_catalog.py": "이벤트 카탈로그 문서 자동 생성",
     "scripts/generate_ipc_commands.py": "IPC 명령 문서 자동 생성",
     "scripts/generate_project_structure.py": "프로젝트 구조 Agent INDEX 생성/check",
+    "scripts/probe_kis_overseas.py": "해외 주식의 실제 응답을 받는 읽기 전용 조회",
     "src/ante": "Python 백엔드 패키지",
     "src/ante/cli/commands/approval.py": (
         "ante approval approve/audit-types/cancel/cancel-invalid/info/list/"
