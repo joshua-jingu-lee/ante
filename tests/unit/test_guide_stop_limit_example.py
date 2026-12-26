@@ -201,6 +201,55 @@ async def test_the_date_is_the_korean_one(
     assert await steps(desk, 2) == 1
 
 
+async def test_a_day_that_refuses_is_told_every_day(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    """휴장일처럼 첫 시도가 거부되는 날에는 하루 종일 비고, 날마다 알림이 하나다."""
+    desk = await boot(hands, strategy)
+    hands.exchange.refusals = [NO, NO]
+    for day in (1, 2):
+        at(hands, 29 + day, 9)
+        assert await steps(desk, 3) == day
+        at(hands, 29 + day, 15)
+        assert await steps(desk, 3) == day
+        assert desk.titles() == [LOST] * day
+
+
+async def test_what_was_bought_again_after_the_sale_is_not_covered(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    desk = await boot(hands, strategy)
+    assert await steps(desk) == 1
+    hands.exchange.fill(LOT)
+    await desk.poll()
+    assert desk.bot._ctx.get_positions() == {}
+    await desk.bot._publish_signals([signal("limit")], run=desk.bot._run)
+    hands.exchange.fill(LOT)
+    await desk.poll()
+    assert desk.bot._ctx.get_positions() != {}
+    desk.exchange.sent.clear()
+    assert await steps(desk, 2) == 0
+
+
+async def test_forgetting_at_a_cancel_places_it_again(
+    hands: Hands, strategy: type[Strategy]
+) -> None:
+    """안내가 적은 고침: ``cancelled`` 에서 그 종목의 기억을 지우면 다시 건다."""
+
+    class Again(strategy):  # type: ignore[misc, valid-type]
+        async def on_order_update(self, update: dict[str, Any]) -> None:
+            await super().on_order_update(update)
+            if update["status"] == "cancelled":
+                self.tried.pop(update["symbol"], None)
+
+    desk = await boot(hands, Again)
+    assert await steps(desk) == 1
+    [order] = await desk.open_orders()
+    desk.bot._ctx.cancel_order(order.order_id)
+    await desk.step()
+    assert await steps(desk, 2) == 2
+
+
 def _losing_records(desk: Desk) -> None:
     async def fail(**_: Any) -> None:
         raise RuntimeError("저장의 가짜 실패")

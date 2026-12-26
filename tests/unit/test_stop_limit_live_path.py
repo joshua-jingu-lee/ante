@@ -235,10 +235,10 @@ async def test_the_notice_of_a_refused_submit(
 MAY_FIRE = "접수됐으면 장이 끝날 때까지 발동할 수 있습니다."
 
 
-def _unknown_message(desk: Desk, order_id: str, reason: str, *more: str) -> list[str]:
+def _unknown_message(order_id: str, side: str, reason: str, *more: str) -> list[str]:
     return [
         f"계좌 `{ACCOUNT}` · 봇 `{BOT}` · 주문 `{order_id}`",
-        f"매수 `{SYMBOL}` 10주",
+        f"{'매수' if side == 'buy' else '매도'} `{SYMBOL}` 10주",
         "증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. "
         "증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.",
         *more,
@@ -248,8 +248,14 @@ def _unknown_message(desk: Desk, order_id: str, reason: str, *more: str) -> list
 
 @pytest.mark.parametrize(
     ("made", "more"),
-    [(signal("limit"), []), (signal("market"), []), (stop_limit(), [MAY_FIRE])],
-    ids=["limit", "market", "stop_limit"],
+    [
+        (signal("limit"), []),
+        (signal("market"), []),
+        (stop_limit(), [MAY_FIRE]),
+        (signal("limit", "sell"), []),
+        (stop_limit("sell"), [MAY_FIRE]),
+    ],
+    ids=["limit", "market", "stop_limit", "limit-sell", "stop_limit-sell"],
 )
 async def test_an_unknown_outcome_says_that_a_stop_limit_may_still_fire(
     desk: Desk, made: Any, more: list[str]
@@ -260,7 +266,7 @@ async def test_an_unknown_outcome_says_that_a_stop_limit_may_still_fire(
     [failed] = desk.seen[OrderFailedEvent]
     [note] = desk.seen[NotificationEvent]
     assert note.message.splitlines() == _unknown_message(
-        desk, order_id, failed.error_message, *more
+        order_id, made.side, failed.error_message, *more
     )
 
 
@@ -472,6 +478,37 @@ async def test_a_submit_cut_after_the_answer_is_checked_too(
     assert cleanup.cancelled == int(saved)
     assert len(desk.exchange.cancel_bodies) == int(saved)
     assert desk.reserved() == {}
+
+
+@pytest.mark.parametrize("saved", [True, False])
+async def test_a_stop_while_the_record_is_read_is_not_held(
+    desk: Desk, saved: bool
+) -> None:
+    """읽는 도중에 끊기면 실행이 취소로 끝난다. 기록이 없었어도 알림이 빠지는 한계다."""
+    entered = asyncio.Event()
+
+    async def get(order_id: str) -> Any:
+        if not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        return await desk.tracker.get(order_id)
+
+    if not saved:
+        await _save_fails(desk)
+    desk.gateway._order_tracker = _Reads(desk.tracker, get)
+    run = desk.bot._run.task
+    desk.script.signals = [stop_limit(), stop_limit()]
+    desk.script.step.set()
+    await within(entered.wait())
+
+    cleanup = await desk.stop()
+
+    assert run is not None and run.cancelled()
+    assert len(desk.exchange.placed) == 1
+    assert cleanup.incomplete == 0
+    assert (cleanup.cancelled, len(desk.exchange.cancel_bodies)) == (int(saved),) * 2
+    assert desk.seen[OrderFailedEvent] == []
+    assert UNTRACKED not in desk.titles()
 
 
 # ── 가격의 경계, 분명한 거부의 되풀이 ──

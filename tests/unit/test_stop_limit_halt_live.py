@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from ante.account.errors import AccountAlreadySuspendedError
 from ante.account.models import AccountStatus
 from ante.account.service import AccountService
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS, Stage
@@ -254,6 +255,52 @@ async def test_an_account_halt_cancels_only_after_the_bots_settled(
     assert desk.problems() == []
 
 
+@pytest.mark.parametrize("halt", ["stop", "account"])
+@pytest.mark.parametrize("entry", ["fill", "external"])
+async def test_a_submit_waiting_for_its_answer_outlives_the_halt(
+    desk: Desk, entry: str, halt: str
+) -> None:
+    """알려진 한계: 콜백이 낸 제출은 정지가 끊지 않고, 정지의 결과에도 들지 않는다.
+
+    주문은 정지 뒤에도 증권사에 살아 있고 추적 기록과 예약이 남는다.
+    """
+    desk.exchange.gate.clear()
+    late = asyncio.ensure_future(desk.enter(entry, stop_limit()))
+    await until(lambda: desk.exchange.waiting == 1, "제출의 답을 기다림")
+
+    if halt == "stop":
+        cleanup = await desk.stop()
+        assert (cleanup.cancelled, cleanup.failed, cleanup.incomplete) == (0, 0, 0)
+    else:
+        await desk.suspend()
+    desk.exchange.gate.set()
+    await within(late)
+
+    assert bodies(desk) == []
+    assert not {CLEANUP, SWEEP} & set(desk.titles())
+    [order] = await desk.open_orders()
+    assert (order.order_type, order.status) == ("stop_limit", "open")
+    assert desk.reserved() == {order.order_id: COST}
+    assert desk.problems() == []
+
+
+@pytest.mark.parametrize("halt", RESTING)
+async def test_the_rest_of_a_partly_filled_order_is_cancelled(
+    desk: Desk, halt: str
+) -> None:
+    [order_id] = await desk.give(stop_limit())
+    desk.exchange.fill(4.0)
+    await desk.poll()
+    assert await desk.status(order_id) == "partially_filled"
+
+    await HALTS[halt](desk)
+
+    assert bodies(desk) == [("1", "22")]
+    assert await desk.status(order_id) == "cancelled"
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - 4.0 * LIMIT)
+    assert desk.problems() == []
+
+
 # ── 실패한 취소, 장이 끝난 뒤 ──
 
 
@@ -281,6 +328,58 @@ async def test_a_stop_after_the_close_counts_the_refused_cancel(
     assert (cleanup.cancelled, cleanup.failed) == (0, 1)
     assert CLEANUP in desk.titles()
     assert list(desk.reserved().values()) == [COST]
+
+
+@pytest.mark.parametrize("halt", ["stop", "account"])
+async def test_an_order_of_yesterday_is_asked_and_its_refusal_is_told(
+    desk: Desk, hands: Hands, halt: str
+) -> None:
+    """만료로 적기 전이면 어제의 주문에도 취소를 내고, 그 거부가 알림에 든다."""
+    [order_id] = await desk.give(stop_limit())
+    desk.exchange.close()
+    hands.clock.advance(24 * 3600)
+
+    await HALTS[halt](desk)
+
+    assert bodies(desk) == [("1", "22"), ("1", "01")]
+    assert await desk.status(order_id) == "open"
+    title = SWEEP if halt == "account" else CLEANUP
+    [note] = [n for n in desk.seen[NotificationEvent] if n.title == title]
+    assert note.level == "warning"
+    assert "미체결 주문 취소: 0건 (실패 1건" in note.message
+
+
+@pytest.mark.parametrize("way", ["activate", "delete"])
+async def test_an_account_already_suspended_needs_another_way(
+    desk: Desk, way: str
+) -> None:
+    """이미 정지된 계좌의 다시 정지는 취소 0이다. 활성화 뒤의 정지와 삭제는 닿는다."""
+    [order_id] = await desk.give(stop_limit())
+    service = AccountService(desk.db, desk.bus)
+    await service.initialize()
+    await service.create(_make_account(ACCOUNT))
+    desk.exchange.cancels = [NO, NO]
+    desk.account.status = AccountStatus.SUSPENDED
+    await within(service.suspend(ACCOUNT, "t", "t"))
+    await desk.swept()
+    assert await desk.status(order_id) == "open"
+    first = len(bodies(desk))
+
+    with pytest.raises(AccountAlreadySuspendedError):
+        await service.suspend(ACCOUNT, "t", "t")
+    [again] = await service.suspend_all(reason="t", suspended_by="t")
+    await desk.swept()
+    assert again["changed"] is False
+    assert len(bodies(desk)) == first
+
+    if way == "activate":
+        await within(service.activate(ACCOUNT, "t"))
+        await within(service.suspend(ACCOUNT, "t", "t"))
+        await desk.swept()
+    else:
+        await _delete(desk)
+    assert len(bodies(desk)) == first + 1
+    assert await desk.status(order_id) == "cancelled"
 
 
 # ── 서버 종료와 재기동 ──
