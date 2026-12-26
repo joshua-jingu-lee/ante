@@ -11,6 +11,10 @@
 **쓰고 읽는 자리**: 표지를 쓰는 자리는 ``_submitting`` 하나이고 ``finally`` 가 지운다.
 읽는 자리는 ``_order_still_open`` 의 첫 문장이다(추적기를 읽는 기다림의 앞).
 
+**예약의 표**: 표를 바꾸는 함수는 ``EXPECTED_WRITES`` 의 것뿐이고, 예약을 만들거나 푸는
+함수를 부르는 자리는 ``EXPECTED_CALLS`` 의 것뿐이다. 조립한 버스의 구독자는
+``test_main_wiring.py`` 가 본다.
+
 알려진 한계: 이름으로 본다. 다른 클래스의 메서드 안은 ``ROOTS`` 에 적은 것만 본다.
 뒤쪽 대조군은 실제 소스를 고쳐 판정이 달라지는지 본다.
 """
@@ -37,6 +41,7 @@ _TREASURY = "src/ante/treasury/treasury.py"
 _VIRTUAL = "src/ante/bot/providers/virtual.py"
 _BUS = "src/ante/eventbus/bus.py"
 _TRACKER = "src/ante/trade/order_tracker.py"
+_EXECUTOR = "src/ante/bot/executor.py"
 
 EXPECTED_RESERVES = [(_TREASURY, "Treasury._approve")] * 2
 EXPECTED_SUBSCRIBERS = [
@@ -49,6 +54,35 @@ EXPECTED_MARKS = [
     ("Treasury._submitting", "self._in_submission.append(order_id)"),
     ("Treasury._submitting", "self._in_submission.remove(order_id)"),
 ]
+EXPECTED_WRITES = {
+    (_TREASURY, f"Treasury.{name}")
+    for name in (
+        "__init__",
+        "_load_from_db",
+        "_release",
+        "_release_bot_reservations",
+        "_release_budget",
+        "_reserve",
+        "_restore_reservation",
+        "_settle_buy_fill",
+        "_settle_buy_full_fill",
+        "load_from_db",
+    )
+}
+EXPECTED_CALLS = [
+    (_EXECUTOR, "BotEffects._reclaim", "reclaim_bot_reservations"),
+    (_EXECUTOR, "BotEffects._refund", "release_budget"),
+    (_EXECUTOR, "BotEffects._refund", "release_budget"),
+    (_TREASURY, "Treasury._on_order_cancelled", "release_reservation"),
+    (_TREASURY, "Treasury._on_order_failed", "release_reservation"),
+    (_TREASURY, "Treasury._release_expired_reservations", "release_reservation"),
+    (_TREASURY, "Treasury.reclaim_bot_reservations", "_release_bot_reservations"),
+    (_TREASURY, "Treasury.release_budget", "_release_budget"),
+    (_TREASURY, "Treasury.release_reservation", "_release"),
+    (_TREASURY, "Treasury.reserve_for_order", "_reserve"),
+]
+"예약을 만들거나 푸는 함수를 부르는 (파일, 함수, 이름)."
+READS = frozenset({"get", "items", "keys", "values"})
 ROOTS = [
     (_TREASURY, "Treasury", "_on_order_validated"),
     (_GATEWAY, "APIGateway", "_on_order_approved"),
@@ -192,6 +226,34 @@ def marks(sources: dict[str, str]) -> list[tuple[str, str]]:
     return sorted(found)
 
 
+def table_writes(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """예약의 표를 읽는 것이 아니라 바꾸는 (파일, 함수)."""
+    found = set()
+    for path, source in sources.items():
+        if "_reservations" not in source:
+            continue
+        tree = ast.parse(source)
+        parents = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+        for node, owner in _walk(tree):
+            if not isinstance(node, ast.Attribute) or node.attr != "_reservations":
+                continue
+            use = parents[node]
+            stored = not isinstance(node.ctx, ast.Load) or (
+                isinstance(use, ast.Subscript) and not isinstance(use.ctx, ast.Load)
+            )
+            if stored or (isinstance(use, ast.Attribute) and use.attr not in READS):
+                found.add((path, owner))
+    return found
+
+
+def reservation_calls(sources: dict[str, str]) -> list[tuple[str, str, str]]:
+    """예약을 만들거나 푸는 함수의 이름이 나오는 (파일, 함수, 이름)."""
+    names = {name for *_, name in EXPECTED_CALLS}
+    return sorted(
+        (path, owner, name) for name in names for path, owner in named(sources, name)
+    )
+
+
 def mark_shape(source: str) -> list[str]:
     """표지의 컨텍스트 매니저의 문장들과, 판정의 첫 문장."""
     mark = _function(source, "Treasury._submitting")
@@ -228,7 +290,35 @@ def test_the_mark_is_written_once_and_read_before_the_tracker() -> None:
     assert mark_shape(_sources()[_TREASURY]) == EXPECTED_SHAPE
 
 
+def test_the_table_is_changed_and_released_only_here() -> None:
+    assert table_writes(_sources()) == EXPECTED_WRITES
+    assert reservation_calls(_sources()) == EXPECTED_CALLS
+
+
 # ── 대조군 ──
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "self._reservations[order_id] = (bot_id, amount)",
+        "self._reservations.pop(order_id)",
+        "del self._reservations[order_id]",
+        "self._reservations = {}",
+    ],
+)
+def test_control_another_write_of_the_table_is_caught(body: str) -> None:
+    line = "    def get_reservations(self, bot_id: str)"
+    more = f"    def _p(self, order_id, bot_id, amount):\n        {body}\n\n"
+    edited = _changed(_TREASURY, line, more + line)
+    assert table_writes(edited) - EXPECTED_WRITES == {(_TREASURY, "Treasury._p")}
+
+
+@pytest.mark.parametrize("name", sorted({name for *_, name in EXPECTED_CALLS}))
+def test_control_another_release_or_reserve_is_caught(name: str) -> None:
+    sources = _sources()
+    sources[_MANAGER] += f"\n\nasync def _p(t):\n    await t.{name}('b')\n"
+    assert reservation_calls(sources) != EXPECTED_CALLS
 
 
 def test_control_another_reservation_is_caught() -> None:
