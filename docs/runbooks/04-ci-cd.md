@@ -191,7 +191,7 @@ GitHub branch protection에서 required status checks를 사용할 경우, 각 j
 `ci`는 branch protection에 등록하는 단일 required context다. `lint`·`test`·`docker-build`·`e2e-shard`·`wheel-e2e`·`e2e`는 별도 required context가 아니지만 `.github/workflows/ci.yml`의 upstream job으로 계속 실행되며, `ci`가 여섯 결과를 모두 집계한다.
 
 - **fail-closed 집계**: `ci` job은 여섯 upstream job을 `needs`로 선언하고 `if: always()`로 항상 집계 단계에 진입한다. 이어 각 `needs.*.result`가 모두 `success`인지 검사하므로 하나라도 `failure`, `cancelled`, `skipped`이면 `ci`가 실패한다. #1896에서 보강한 skip 우회 방지 계약은 이 구조에 있다.
-- **e2e 조각의 집계**: `e2e-shard`(편집 설치)와 `wheel-e2e`(설치한 휠)는 e2e 시나리오를 조각으로 나눠 도는 matrix job이고, `e2e`는 두 실행의 분할 검사와 명령 지도 검사를 한다. `e2e`에는 job 수준의 `if`가 없어, 조각이 실패하면 `e2e`가 `skipped`가 되고 `ci`가 실패한다. 조각은 시작할 때 빈 목록을 올리고 시나리오가 통과했을 때만 실행한 목록으로 덮으므로, 실패한 조각의 목록은 비어 있고 분할 검사가 그것을 실패로 본다.
+- **e2e 조각의 집계**: `e2e-shard`(편집 설치)와 `wheel-e2e`(설치한 휠)는 e2e 시나리오를 조각으로 나눠 도는 matrix job이고, `e2e`는 두 실행의 분할 검사와 명령 지도 검사를 한다. `e2e`에는 job 수준의 `if`가 없어, 조각이 실패하면 `e2e`가 `skipped`가 되고 `ci`가 실패한다. 조각은 시작할 때 빈 목록을 올리고 시나리오가 통과했을 때만 실행한 목록으로 덮으므로, 시나리오가 실패한 조각의 목록은 비어 있고 분할 검사가 그것을 실패로 본다.
 - **안정적인 공개 계약**: branch protection은 집계 결과인 `ci` 하나만 요구한다. upstream job 결과는 CI run에 그대로 노출되고 실패는 `ci`를 통해 차단되므로, 내부 job 이름을 branch protection에 중복 결합하지 않아도 현재 workflow의 upstream failure 차단력은 유지된다.
 - **Docker·휠 범위**: `docker-build`와 `wheel-e2e`도 집계 대상이지만 실제 image build와 기동은 `release/*` PR에서만, 휠의 e2e는 모든 PR과 main push에서 수행한다. 비-release PR의 `docker-build`는 안내 메시지만 출력하고 success로 종료되며, 그 결과도 `ci`가 확인한다.
 
