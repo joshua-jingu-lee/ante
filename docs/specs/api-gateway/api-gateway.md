@@ -101,8 +101,8 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 가상(`trading_mode=VIRTUAL`) 계좌 주문은 **`VirtualExecutor`**(`src/ante/bot/providers/virtual.py`)가 `OrderApprovedEvent`를 priority=60으로 구독해(APIGateway의 50보다 먼저 돈다) **즉시 가상 체결**한다(`broker.place_order` 미경유). APIGateway는 **LIVE 계좌만** broker.place_order를 호출하고, virtual은 `VirtualExecutor` 경로로 처리되어야 한다.
 
-- **`_on_order_approved`는 `trading_mode != LIVE`이면 직접 `broker.place_order` 실행만 deterministic하게 skip한다**(account_service에서 trading_mode 조회). EventBus 동일 priority(=50) 구독순서에 의존하는 'VirtualExecutor consume' 방식은 **금지**(APIGateway가 먼저 등록되면 consume marker 전에 `place_order` 호출되는 race로 가상 계좌의 주문이 증권사로 나간다). **단 skip은 일반 주문의 `broker.place_order` 경로에만 적용하고, stop/stop_limit 주문의 StopOrderManager 등록 분기는 보존한다** — virtual stop/stop_limit은 VirtualExecutor가 즉시체결하지 않고 StopOrderManager로 등록되어야 trigger 가능하므로(트리거 시 변환 OrderRequestEvent가 계층1 재평가), non-LIVE를 `_on_order_approved` 초입에서 통째 skip하면 어느 핸들러에도 등록되지 않는 회귀가 생긴다.
-- **`VirtualExecutor`의 처리 기준**: `order_type`이 `stop`·`stop_limit`이 아니고 봇 ID가 `register_bot`으로 등록된 주문만 본다 — 그 밖의 주문은 계좌를 조회하지 않고 돌아간다. 본 주문은 `account_service`가 주입돼 있으면 그 계좌를 한 번 조회해, `trading_mode`가 LIVE로 확인되면 처리하지 않는다: 경고 로그(계좌·봇·주문 ID)만 남기고 `_virtual_handled`를 세우지 않으므로 그 주문은 APIGateway의 제출 경로로 간다(계층3 gateway 재확인을 지나면 제출 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않는다). 그 밖(가상 계좌, 조회 예외, `trading_mode` 미상, `account_service` 미주입)은 `_virtual_handled`를 세우고 처리한다 — 가상 계좌가 아니면 `VirtualExecutor`는 아래 backstop으로 `OrderFailedEvent`를 내고 가상 체결하지 않는다. APIGateway는 자기 조회의 결과로 따로 판정한다 — `trading_mode` 미상이면 실패를 하나 더 내고, 실전으로 읽으면 계층3 gateway 재확인을 거쳐 제출한다. 이 조회는 아래 SUSPENDED backstop이 쓰는 같은 한 번이다.
+- **`_on_order_approved`는 `trading_mode != LIVE`이면 직접 `broker.place_order` 실행만 deterministic하게 skip한다**(account_service에서 trading_mode 조회). EventBus 동일 priority(=50) 구독순서에 의존하는 'VirtualExecutor consume' 방식은 **금지**(APIGateway가 먼저 등록되면 consume marker 전에 `place_order` 호출되는 race로 가상 계좌의 주문이 증권사로 나간다). skip은 일반 주문의 `broker.place_order` 경로에만 적용한다. 가상 계좌의 `stop`과 `stop_limit`은 규칙 엔진이 앞에서 거부하므로 승인되지 않는다([broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)).
+- **`VirtualExecutor`의 처리 기준**: 봇 ID가 `register_bot`으로 등록된 주문만 본다 — 그 밖의 주문은 계좌를 조회하지 않고 돌아간다. 본 주문은 `account_service`가 주입돼 있으면 그 계좌를 한 번 조회해, `trading_mode`가 LIVE로 확인되면 처리하지 않는다: 경고 로그(계좌·봇·주문 ID)만 남기고 `_virtual_handled`를 세우지 않으므로 그 주문은 APIGateway의 제출 경로로 간다(계층3 gateway 재확인을 지나면 제출 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않는다). 그 밖(가상 계좌, 조회 예외, `trading_mode` 미상, `account_service` 미주입)은 `_virtual_handled`를 세우고 처리한다 — 가상 계좌가 아니면 `VirtualExecutor`는 아래 backstop으로 `OrderFailedEvent`를 내고 가상 체결하지 않는다. APIGateway는 자기 조회의 결과로 따로 판정한다 — `trading_mode` 미상이면 실패를 하나 더 내고, 실전으로 읽으면 계층3 gateway 재확인을 거쳐 제출한다. 이 조회는 아래 SUSPENDED backstop이 쓰는 같은 한 번이다. 처리하기로 한 주문의 유형을 가상 계좌가 받지 않으면 `OrderFailedEvent(error_message="virtual_order_type_not_accepted")`로 끝낸다.
 - 이 라우팅 덕분에 runtime readiness 면제 매트릭스([account/02-design-decisions.md — D-ACC-09](../account/02-design-decisions.md#d-acc-09-runtime-readiness-축은-accountstatus와-직교한다))에서 virtual의 broker / fill / reconcile 면제가 정합적이다 — 가상 체결은 broker backstop이 불요하다.
 - **virtual 시장가 가격 안전(#2398)**: `VirtualExecutor`의 시장가 체결가는 `APIGateway.get_current_price()`(broker 의존)로 조회하며 `OrderApprovedEvent.price`는 시장가 매수에서 `None`이다. broker 장애 중 가격 조회 실패가 `event.price or 0.0` 폴백으로 **0원 체결**되지 않도록, 가격 조회 실패 시 **`OrderFailedEvent`(bot_id/order_id/account_id 보존)로 종결한다(0원 체결 금지)** — 이 지점은 `OrderApprovedEvent` 이후라 시장가 매수 reserve가 잡혀 있을 수 있고 Treasury는 reserve를 **`OrderFailedEvent`로만** 해제하므로, `OrderRejectedEvent`/예외로 끝내면 reserve가 고착된다(계층3 정합과 동일). virtual broker_ready 면제는 이 가격 안전 요구와 짝을 이룬다.
 - **virtual 보유 초과 매도(#3068)**: 가상 계좌에서 그 봇의 포지션(`(account_id, bot_id, symbol)`)의 보유 수량보다 많은 매도(보유 없는 매도 포함)는 체결 없이 `OrderFailedEvent(error_message="virtual_insufficient_holdings", error_code="")`로 주문 전체가 끝난다 — `trades`의 체결 행·포지션·봇 예산은 바뀌지 않는다. 판정은 `FillApplier.apply_direct_fill`이 한다([trade/03-08-fill-recovery.md](../trade/03-08-fill-recovery.md) 「가상 체결 direct 진입점」). LIVE 경로는 이 판정을 하지 않고 브로커가 판정한다.
@@ -110,7 +110,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 **취소/정정 설계 근거**: 취소는 리스크를 줄이는 행위이므로 RuleEngine 경유 불필요 — `OrderCancelEvent` 수신 시 `event.account_id`로 브로커를 선택하여 직접 전달한다. **`OrderModifyEvent`(주문 정정)는 v1=price-only로 지원한다(#2391).** `OrderModifyEvent`는 EventBus 우선순위상 RuleEngine(priority=100)이 먼저 처리하며, 계좌 상태(정지·조회 불가)·룰 위반·룰 평가 예외·v1 가격 preflight 실패(`modify_invalid_args`) 시 RuleEngine이 사유 `OrderModifyRejectedEvent`를 발행하고 `_consumed` 마커를 설정한다(이 경우 Gateway는 발행하지 않는다). 룰을 통과하면 Gateway(priority=50)가 OrderTracker로 `order_id → broker_order_id`를 변환하고 **broker 호출 전 fail-closed 게이트**를 적용한다: (a) finite `price>0` 아니면 `modify_invalid_args`; (b0) `record.bot_id != event.bot_id`(같은 계좌 내 타 봇 주문)=`modify_not_owner`(봇 격리); (b) `event.quantity==0.0`=price-only(허용), `>0 && != ordered_qty`=`modify_qty_change_unsupported`(#2393), `<0`=`modify_invalid_args`; (c) record status≠`open`(부분체결/터미널/미발견)=`modify_partial_or_terminal_unsupported`; (c') `record.order_type != "limit"`(비지정가/시장가 주문)=`modify_unsupported_order_type`(#2393); (d) buy면 신규가 `≤ order_price` 아니면(예산 증가) `modify_budget_increase_unsupported`(`order_price` 부재 시 buy fail-closed), sell 통과; (d') broker 호출 직전 계좌 상태 재확인([broker-adapter/11-order-flow.md](../broker-adapter/11-order-flow.md) 「정정과 스탑 등록의 재확인」), 이어 봇의 관문이 막으면 `bot_deleted`; (e) broker `ModifyOrgnoUnavailableError`=`modify_orgno_unavailable`. 게이트 통과 시 `broker.modify_order(order_id, quantity=ordered_qty, price=new_price, order_type="limit")`(수량 불변) 위임 → 성공 시 `OrderModifyExecutedEvent`(quantity=원주문 수량, price=신규), broker `False`=`modify_failed`, 기타 예외=`str(e)`. OrderTracker `ordered_qty`는 변경하지 않는다(price-only). 수량 변경·예산증가 buy·부분체결·동시성 등 고급 케이스는 후속(#2393). 실 KIS 정정(`order-rvsecncl` `RVSE_CNCL_DVSN_CD='01'`) live A/B 검증은 사용자 oracle 후속(pending).
 
-**Stop Order 라우팅**: `OrderApprovedEvent`의 `order_type`이 `stop` 또는 `stop_limit`이면 `StopOrderManager.register()`로 라우팅한다. 등록 직전에 계좌 상태(정지·조회 불가면 거부)와 봇의 관문을 차례로 본다.
+**Stop Order 라우팅**: `OrderApprovedEvent`의 `order_type`이 `stop` 또는 `stop_limit`이면 `StopOrderManager.register()`로 라우팅한다. `stop`은 규칙 엔진이 앞에서 거부해 닿지 않는다. 등록 직전에 계좌 상태(정지·조회 불가면 거부)와 봇의 관문을 차례로 본다.
 
 ### 이벤트 연동
 
@@ -151,7 +151,7 @@ StrategyContext에 주입되어 전략이 데이터를 조회할 때 사용.
 
 > 소스: [`src/ante/gateway/stop_order.py`](../../../src/ante/gateway/stop_order.py)
 
-KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세를 모니터링하여 트리거 조건 충족 시 시장가/지정가 주문으로 변환한다. `account_id`를 추적하여 계좌별로 스탑 주문을 관리한다.
+실전투자 계좌의 `stop_limit`을 실시간 시세로 지켜보다가 트리거 조건이 충족되면 지정가 주문으로 변환한다. 증권사의 주문으로 바꾸기로 했다([D-025](../../decisions/D-025-order-types-follow-the-broker.md)). `account_id`를 추적하여 계좌별로 스탑 주문을 관리한다.
 
 필드: [`StopOrder`](../../architecture/generated/dataclass-fields.md#stoporder) (코드에서 생성된다).
 
@@ -161,7 +161,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 - 매수 스탑: 현재가 >= stop_price
 - 매도 스탑: 현재가 <= stop_price
 
-**주문 변환**: stop → market, stop_limit → limit (limit_price 사용)
+**주문 변환**: stop → market, stop_limit → limit (limit_price 사용). `stop`은 규칙 엔진이 앞에서 거부해 닿지 않는다.
 
 **세션 관리**: 정규 세션(09:00-15:30 KST), 확장 세션(08:30-18:00 KST). 세션 외 시간에는 트리거하지 않음. 지금 등록되는 스탑 주문은 모두 정규 세션이다(시그널의 세션 값이 등록까지 전달되지 않는다). 틱 처리(`on_price_update`)·등록(`register`)·만료 sweep(`check_session_expiry`)은 세션 판정과 등록 시각에 쓰는 시각을 처리마다 한 번 읽어 그 처리의 모든 주문에 쓴다.
 
@@ -210,7 +210,7 @@ KRX는 네이티브 스탑 주문을 지원하지 않으므로, 실시간 시세
 
 ### StopOrderManager — 자금 처리 정책 (#1337)
 
-매수 stop / stop_limit 주문의 자금 처리는 한국 증권사 예약주문 표준과 일치한다. 본 정책은 GitHub 이슈 #1337 사용자 승인(2026-05-08) 결정에 따른다.
+매수 stop / stop_limit 주문의 자금 처리는 한국 증권사 예약주문 표준과 일치한다. 본 정책은 GitHub 이슈 #1337 사용자 승인(2026-05-08) 결정에 따른다. `stop`은 규칙 엔진이 앞에서 거부해 아래에 닿지 않는다.
 
 | 단계 | Treasury 호출 | 동작 |
 |------|---------------|------|

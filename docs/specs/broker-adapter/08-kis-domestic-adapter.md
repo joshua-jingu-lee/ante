@@ -185,17 +185,16 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 
 ### KIS 주문 유형 매핑
 
-KISDomesticAdapter는 `order_type` 문자열을 KIS ORD_DVSN 코드로 매핑한다. `stop`/`stop_limit`이 전달되면 `ValueError`를 발생시킨다 (상위 계층에서 변환 후 호출해야 함). 표에 없는 값(대소문자가 다른 값·문자열이 아닌 값 포함)은 증권사 요청 전에 `BrokerError`로 거부한다. 주문 접수에서는 `stop`/`stop_limit`의 `ValueError`가 먼저다.
+KISDomesticAdapter는 `order_type` 문자열을 KIS ORD_DVSN 코드로 매핑한다. 주문 접수에 `stop_limit`이 전달되면 `ValueError`를 발생시킨다 (상위 계층에서 변환 후 호출해야 함). 그 밖에 표에 없는 값(`stop`, 대소문자가 다른 값·문자열이 아닌 값 포함)은 증권사 요청 전에 `BrokerError`로 거부한다.
 
 | order_type | ORD_DVSN | 설명 |
 |------------|----------|------|
 | `'market'` | `'01'` | 시장가 |
 | `'limit'` | `'00'` | 지정가 |
-| `'conditional'` | `'02'` | 조건부지정가 |
-| `'best'` | `'03'` | 최유리지정가 |
-| `'priority'` | `'04'` | 최우선지정가 |
 
 > KIS는 추가로 `05` 장전시간외, `06` 장후시간외, `07` 시간외단일가, `11`~`16` IOC/FOK 변형(실전투자 전용)을 지원한다.
+
+계좌가 받는 유형은 모의 여부에 따라 다르다([04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)). 모의투자는 `stop_limit`을 받지 않는다. 근거는 약하다 — 공식 문장은 확인하지 못했고, 실제로 내 보고 거부된 기록이 공개 저장소 한 곳에 있다(2026-12-26). 모의 여부는 어댑터가 서버를 고를 때와 같은 함수로 읽는다: `is_paper`가 없으면 모의이고, 있으면 그 값의 참 거짓이다(`None`과 `0`은 실전, 문자열 `"false"`는 모의).
 
 **시장가 매수와 Treasury reserve estimate 분리 (#1333)**: 시장가 매수 시 KIS
 주문 파라미터는 `ORD_DVSN="01"`, `ORD_UNPR="0"` 계약을 그대로 유지한다.
