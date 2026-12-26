@@ -15,7 +15,7 @@
 
 **결정**: 3번. 각 계좌가 자신의 연동 정보를 완결적으로 소유하면, 특정 증권사의 규칙(예: KIS의 국내/해외 동일 계좌번호)이 시스템 전체로 누출되지 않는다.
 
-Account의 정의는 [D-023](../../decisions/D-023-account-is-a-bankbook.md)이 기준이다. `exchange`를 포함한 지금의 [데이터 모델](03-data-model.md#account)은 그대로이며, 아직 정하지 않은 것은 D-023에 있다.
+Account의 정의는 [D-023](../../decisions/D-023-account-is-a-bankbook.md)이 기준이다. `exchange`를 포함한 지금의 [데이터 모델](03-data-model.md#account)은 그대로이며, 아직 정하지 않은 것은 D-023에 있다. 한국투자증권의 미국 통장의 거래소의 자리는 [D-024](../../decisions/D-024-kis-overseas-account.md)가 정했다.
 
 ### D-ACC-02: KIS 국내/해외가 같은 계좌번호인데 왜 분리하는가
 
@@ -63,7 +63,7 @@ if strategy.meta.exchange != "*" and strategy.meta.exchange != account.exchange:
 - 백테스트는 계좌 없이도 실행 가능해야 함 ("이 전략을 NYSE 데이터로 돌려보자"가 계좌 생성 전에도 가능)
 - 데이터의 자연 키는 `(exchange, symbol, timeframe)`이지 `account_id`가 아님
 
-Data Store는 exchange, symbol, timeframe으로 나눈다. 봇이 자기 계좌의 exchange를 키로 읽는 것이 이 결정의 방향이나, 지금의 `LiveDataProvider.get_ohlcv`는 Data Store를 읽을 때 거래소를 넘기지 않아 기본값 `KRX`의 경로를 읽는다([D-023](../../decisions/D-023-account-is-a-bankbook.md)의 「아직 정하지 않은 것」).
+Data Store는 exchange, symbol, timeframe으로 나눈다. 봇이 자기 계좌의 exchange를 키로 읽는 것이 이 결정의 방향이나, 지금의 `LiveDataProvider.get_ohlcv`는 Data Store를 읽을 때 거래소를 넘기지 않아 기본값 `KRX`의 경로를 읽는다. 한국투자증권의 미국 통장에서는 이 길이 그 통장의 거래소 값을 받게 하기로 했다([D-024](../../decisions/D-024-kis-overseas-account.md)).
 
 ### D-ACC-05: ante init에서 계좌를 어떻게 다루는가
 

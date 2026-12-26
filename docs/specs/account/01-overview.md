@@ -47,7 +47,7 @@ Member (owner, agent-01, ...)         ← 여러 Account에 연결
     ├── Treasury (USD)
     ├── Rule Engine (MDD 10%, 일일 손실 3%)
     ├── Bot [...]
-    └── Instrument (NYSE 종목)
+    └── Instrument (미국 종목)
 
 독립 모듈 (Account 밖)
 ├── Strategy Registry (전략 정의, exchange 메타데이터)

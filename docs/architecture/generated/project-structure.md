@@ -464,6 +464,7 @@ docs/
 │   ├── D-021-trust-pyramid-governance.md
 │   ├── D-022-bot-lifecycle-single-ownership.md
 │   ├── D-023-account-is-a-bankbook.md
+│   ├── D-024-kis-overseas-account.md
 │   └── README.md                     # 설계 결정 인덱스
 ├── references/                       # 외부 참조 문서
 │   └── external-apis/
