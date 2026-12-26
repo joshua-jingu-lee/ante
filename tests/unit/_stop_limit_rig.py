@@ -304,10 +304,10 @@ WATCHED: tuple[type[Event], ...] = (
 class Desk(Stack):
     """실전투자 계좌의 봇 하나와 그 주문의 길 전부."""
 
-    def __init__(self, path: Path, exchange: Exchange) -> None:
+    def __init__(self, path: Path, exchange: Exchange, broker: Any = None) -> None:
         super().__init__(path, LIVE)
         self.exchange = exchange
-        self.broker: Any = adapter(exchange)  # type: ignore[arg-type]
+        self.broker: Any = broker or adapter(exchange)  # type: ignore[arg-type]
         self.script = Script()
         self.parked = ParkedClock()
         self.seen: dict[type[Event], list[Any]] = {kind: [] for kind in WATCHED}
@@ -419,12 +419,14 @@ class Desk(Stack):
         await until(lambda: self.script.steps > done, "스텝의 끝")
 
     async def enter(self, entry: str, *signals: Signal) -> None:
-        """시그널을 스텝, 체결의 후속, 외부 시그널 가운데 하나로 낸다."""
+        """시그널과 취소를 스텝, 체결, 외부 시그널(취소는 주문 갱신도)로 낸다."""
         self.script.signals = list(signals)
         if entry == "step":
             await self.step()
         elif entry == "fill":
             await within(self.bot.on_order_filled(self.a_fill()))
+        elif entry == "update":
+            await within(self.bot.on_order_update(an_update()))
         else:
             await within(self.bot.on_external_signal(an_external_signal()))
 
@@ -533,6 +535,12 @@ def an_external_signal() -> ExternalSignalEvent:
     )
 
 
+def an_update() -> OrderSubmittedEvent:
+    return OrderSubmittedEvent(
+        account_id=ACCOUNT, bot_id=BOT, order_id="other", symbol=SYMBOL, side="buy"
+    )
+
+
 class Hands:
     """기동을 여러 번 할 수 있는 한 벌: 시계, 증권사, DB 파일."""
 
@@ -540,6 +548,7 @@ class Hands:
         self.path = path
         self.clock = ManualClock(at)
         self.exchange = Exchange()
+        self.broker: Any = None
         self.opened: list[Desk] = []
 
     async def boot(
@@ -547,7 +556,7 @@ class Hands:
     ) -> Desk:
         """새 서비스들을 같은 DB 파일과 증권사 위에 올린다."""
         fresh = not self.opened
-        desk = Desk(self.path, self.exchange)
+        desk = Desk(self.path, self.exchange, self.broker)
         await desk.open(fund=fresh)
         self.opened.append(desk)
         await desk.manage(strategy, start=start)
