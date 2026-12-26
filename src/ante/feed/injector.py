@@ -22,6 +22,8 @@ _OHLCV_REQUIRED_FIELDS = ["timestamp", "open", "high", "low", "close", "volume"]
 class InjectSymbolError(ValueError):
     """주입할 수 없는 종목. 저장소의 경로가 되지 않거나 공백·제어 문자가 섞였다."""
 
+    code = "FEED_INJECT_INVALID_SYMBOL"
+
 
 class FeedInjector:
     """외부 CSV 파일이나 DataFrame에서 과거 데이터를 DataStore에 주입한다.
