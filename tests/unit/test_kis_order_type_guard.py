@@ -140,12 +140,13 @@ async def test_limit_order_carries_price(is_paper: bool) -> None:
 
 
 @pytest.mark.parametrize("is_paper", [True, False])
-async def test_place_order_stop_limit_keeps_value_error(is_paper: bool) -> None:
-    """주문 접수에서 stop_limit은 아직 ValueError이고 아무 요청도 보내지 않는다."""
+async def test_place_order_stop_limit_without_a_stop_price_is_not_sent(
+    is_paper: bool,
+) -> None:
+    """조건 가격이 없는 stop_limit은 BrokerError이고 아무 요청도 보내지 않는다."""
     adapter, session = _make(is_paper=is_paper)
 
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(BrokerError):
         await adapter.place_order("005930", "buy", 1, "stop_limit", 70_000.0)
 
-    assert not isinstance(excinfo.value, BrokerError)
     _assert_nothing_sent(adapter, session)

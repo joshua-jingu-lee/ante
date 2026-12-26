@@ -239,6 +239,9 @@ class TestLiveOrderView:
             "remaining_qty",
             "status",
             "submitted_at",
+            "order_type",
+            "stop_price",
+            "submitted_date",
         }
         assert "amount" not in o
         assert o["order_id"] == "ord-1"

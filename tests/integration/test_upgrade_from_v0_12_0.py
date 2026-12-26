@@ -207,7 +207,7 @@ def test_fixture_is_what_build_py_wrote(tmp_path: Path) -> None:
 async def test_migration_keeps_old_orders(boot: Boot, tmp_path: Path) -> None:
     async def body(s: main.Services) -> None:
         rows = await s.db.fetch_all("SELECT seq FROM schema_version ORDER BY seq")
-        assert [row["seq"] for row in rows] == [1, 2, 3, 4, 5, 6, 7]
+        assert [row["seq"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8]
         columns = await s.db.fetch_all("PRAGMA table_info(order_tracker)")
         assert "exchange" in [column["name"] for column in columns]
         order = await s.order_tracker.get("o-live-1")

@@ -65,7 +65,7 @@ class Chain:
     def __init__(self, db: Database, account: Account) -> None:
         self.account = account
         self.bus = EventBus()
-        self.broker = FakeBroker()
+        self.broker: Any = FakeBroker()
         self.reserved: list[str] = []
         self.seen: dict[type[Event], list[Any]] = {kind: [] for kind in RECORDED}
         live = account.trading_mode == TradingMode.LIVE
@@ -169,7 +169,7 @@ class Chain:
     async def _get(self, account_id: str) -> Account:
         return self.account
 
-    async def _get_broker(self, account_id: str) -> FakeBroker:
+    async def _get_broker(self, account_id: str) -> Any:
         return self.broker
 
     async def _price(self, symbol: str, **_: Any) -> float:
