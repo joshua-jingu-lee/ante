@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from datetime import UTC, datetime
@@ -27,7 +28,7 @@ from ante.data.normalizer import DataNormalizer
 from ante.data.retention import RetentionPolicy
 from ante.data.store import ParquetStore
 from ante.eventbus.bus import EventBus
-from ante.feed.injector import FeedInjector
+from ante.feed.injector import FeedInjector, InjectSymbolError
 from ante.gateway.gateway import APIGateway
 from ante.member.models import Member, MemberRole, MemberType
 
@@ -251,6 +252,8 @@ BAD_SYMBOLS = {
     "escape": "AA\x1bPL",
     "delete": "AAPL\x7f",
     "zero-width": "AAPL\u200b",
+    "too-long": "A" * 256,
+    "too-long-korean": "가" * 86,
 }
 
 
@@ -266,6 +269,18 @@ def test_unusable_symbol_is_refused_before_the_file_is_read(
     assert sorted(p.name for p in data.parent.iterdir() if p.suffix == ".csv") == [
         csv.name
     ]
+
+
+@pytest.mark.parametrize("symbol", ["A" * 255, "가" * 85], ids=["ascii", "korean"])
+async def test_the_longest_directory_name_is_accepted(
+    bars: Path, data: Path, symbol: str
+) -> None:
+    """종목은 디렉터리의 이름이고 한도는 255바이트다. 확장자가 붙지 않는다."""
+    assert len(os.fsencode(symbol)) == 255
+    result = _inject(bars, data, symbol, "--exchange", "US", fmt="json")
+    assert result.exit_code == 0, result.output
+    assert _files(data) == [f"ohlcv/1d/US/{symbol}/2026-01.parquet"]
+    assert await _bot_closes(data, "US", symbol) == [105.0, 110.0]
 
 
 @pytest.mark.parametrize("symbol", ["BRK.B", "BF-B", "A B", "애플"])
@@ -309,12 +324,16 @@ def _frame() -> pl.DataFrame:
     ("symbol", "exchange"),
     [("AAPL", "LSE"), ("AAPL", "../x"), ("../x", "KRX")]
     + [(symbol, "US") for symbol in BAD_SYMBOLS.values()],
+    ids=["unknown-exchange", "exchange-path", "krx-path", *BAD_SYMBOLS],
 )
 def test_injecting_a_frame_refuses_the_same_values(
     data: Path, symbol: str, exchange: str
 ) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as caught:
         _injector(data).inject_dataframe(_frame(), symbol, exchange=exchange)
+    if exchange == "US":
+        assert isinstance(caught.value, InjectSymbolError)
+        assert caught.value.code == "FEED_INJECT_INVALID_SYMBOL"
     assert not data.exists()
 
 
