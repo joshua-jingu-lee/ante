@@ -202,6 +202,24 @@ def _order_type_refusal_notification(
     )
 
 
+def _stop_limit_price_notification(
+    account_id: str, event: OrderRequestEvent, reason: str
+) -> NotificationEvent:
+    """스톱지정가의 두 가격이 없거나 쓸 수 없어 거부한 알림."""
+    selling = event.side == "sell"
+    return NotificationEvent(
+        level="error" if selling else "warning",
+        title="스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요",
+        message=(
+            f"계좌 {_code_span(account_id)} · 봇 {_code_span(event.bot_id)}\n"
+            f"{'매도' if selling else '매수'} {_code_span(event.symbol)}\n"
+            "지정가(`price`)와 조건 가격(`stop_price`)이 모두 있어야 합니다.\n"
+            f"사유: {_code_span(reason)}\n" + _refusal_notice_pace()
+        ),
+        category="trade",
+    )
+
+
 def _exception_detail(exc: BaseException) -> str:
     """예외의 ``str``, 비면 타입 이름, ``str``이 실패하면 placeholder."""
     return _safe_repr(exc, str) or type(exc).__name__
@@ -985,6 +1003,22 @@ class RuleEngine:
         )
         return True
 
+    async def _refuse_price(self, event: OrderRequestEvent, reason: str) -> None:
+        """가격의 값이 틀린 주문의 거부를 낸다. 스톱지정가이면 사람에게도 알린다."""
+        await self._eventbus.publish(
+            _build_safe_rejected_event(
+                account_id=self._account_id,
+                event=event,
+                reason=reason,
+            )
+        )
+        if event.order_type != "stop_limit":
+            return
+        await self._tell_refusal(
+            event,
+            lambda: _stop_limit_price_notification(self._account_id, event, reason),
+        )
+
     async def _tell_refusal(
         self, event: OrderRequestEvent, build: Callable[[], NotificationEvent]
     ) -> None:
@@ -1159,13 +1193,7 @@ class RuleEngine:
                     f"Missing price for {_safe_str(event.order_type)} order: "
                     f"price is required for limit and stop_limit orders"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.order_type == "stop_limit" and event.stop_price is None:
@@ -1173,13 +1201,7 @@ class RuleEngine:
                     f"Missing stop_price for {_safe_str(event.order_type)} order: "
                     f"stop_price is required for stop_limit orders"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.stop_price is not None and not _is_finite_quantity(
@@ -1189,13 +1211,7 @@ class RuleEngine:
                     f"Invalid stop_price: {_safe_repr(event.stop_price)} "
                     f"(stop_price must be a finite number when provided)"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.stop_price is not None and event.stop_price < 0:
@@ -1203,26 +1219,14 @@ class RuleEngine:
                     f"Negative stop_price: {event.stop_price} "
                     f"(stop_price must be positive)"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.stop_price is not None and event.stop_price == 0:
                 reason = (
                     f"Zero stop_price: {event.stop_price} (stop_price must be positive)"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if not _is_finite_quantity(event.quantity):
@@ -1244,35 +1248,17 @@ class RuleEngine:
                     f"Invalid price: {_safe_repr(event.price)} "
                     f"(price must be a finite number when provided)"
                 )
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.price is not None and event.price < 0:
                 reason = f"Negative price: {event.price} (price must be positive)"
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.price is not None and event.price == 0:
                 reason = f"Zero price: {event.price} (price must be positive)"
-                await self._eventbus.publish(
-                    _build_safe_rejected_event(
-                        account_id=self._account_id,
-                        event=event,
-                        reason=reason,
-                    )
-                )
+                await self._refuse_price(event, reason)
                 return
 
             if event.quantity < 0:

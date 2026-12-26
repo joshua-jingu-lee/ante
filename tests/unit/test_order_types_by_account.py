@@ -538,6 +538,82 @@ async def test_the_rejection_comes_before_the_notice(virtual: Chain) -> None:
     assert order == ["거부", "알림"]
 
 
+PRICE_TITLE = "스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요"
+WRONG = (None, 0, -1.0, float("nan"), float("inf"), "100")
+
+
+@pytest.fixture
+async def real(fixed: Fixed, build: Build) -> Chain:
+    return await build(account("kis-domestic", LIVE, is_paper=False))
+
+
+@pytest.mark.parametrize(("side", "level"), [("sell", "error"), ("buy", "warning")])
+@pytest.mark.parametrize("field", ["price", "stop_price"])
+@pytest.mark.parametrize("value", WRONG, ids=repr)
+async def test_a_stop_limit_with_a_wrong_price_is_told(
+    real: Chain, side: str, level: str, field: str, value: Any
+) -> None:
+    for _ in range(3):
+        await real.ask("stop_limit", side, **{field: value})
+
+    assert real.counts() == {"거부": 3, "알림": 1}
+    (note,) = real.seen[NotificationEvent]
+    assert (note.level, note.title, note.category) == (level, PRICE_TITLE, "trade")
+    reason = real.seen[OrderRejectedEvent][0].reason
+    assert field in reason
+    assert note.message.splitlines() == [
+        f"계좌 `{ACCT}` · 봇 `{BOT}`",
+        f"{'매도' if side == 'sell' else '매수'} `{SYMBOL}`",
+        "지정가(`price`)와 조건 가격(`stop_price`)이 모두 있어야 합니다.",
+        f"사유: `{reason}`",
+        "같은 주문의 거부는 6시간 동안 다시 알리지 않습니다.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "over"),
+    [
+        ("limit", {"price": None}),
+        ("limit", {"price": 0}),
+        ("limit", {"price": float("nan")}),
+        ("market", {"stop_price": -1.0}),
+        ("stop_limit", {"quantity": 0}),
+        ("stop_limit", {"symbol": "bad"}),
+    ],
+)
+async def test_the_other_wrong_values_stay_untold(
+    real: Chain, kind: str, over: dict[str, Any]
+) -> None:
+    await real.ask(kind, **over)
+    assert real.counts() == {"거부": 1}
+
+
+async def test_a_wrong_price_is_told_again_after_the_interval_and_not_lost(
+    real: Chain, fixed: Fixed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """실패한 알림은 거부를 바꾸지 않고 다음에 다시, 성공한 뒤에는 6시간 뒤에 다시다."""
+
+    def fail(*_: Any) -> NotificationEvent:
+        raise RuntimeError("알림의 가짜 실패")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine_module, "_stop_limit_price_notification", fail)
+        await real.ask("stop_limit", price=None)
+    assert real.counts() == {"거부": 1}
+    told = {0: 1, 5: 1, 6: 2}
+    for hours, notices in told.items():
+        fixed.at = NOON + timedelta(hours=hours)
+        await real.ask("stop_limit", price=None)
+        assert real.counts()["알림"] == notices
+
+
+async def test_an_unaccepted_stop_limit_is_told_by_its_type(virtual: Chain) -> None:
+    """받지 않는 계좌에서는 가격이 없어도 유형의 거부와 그 알림이 먼저다."""
+    await virtual.ask("stop_limit", price=None)
+    (note,) = virtual.seen[NotificationEvent]
+    assert note.title == TITLE
+
+
 class Telegram(NotificationAdapter):
     """전송을 붙들 수 있는 가짜 텔레그램."""
 
