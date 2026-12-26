@@ -53,7 +53,7 @@
   "src/ante/ipc/client.py": 1,
   "src/ante/ipc/registry.py": 2,
   "src/ante/ipc/server.py": 7,
-  "src/ante/main.py": 24,
+  "src/ante/main.py": 23,
   "src/ante/member/service.py": 2,
   "src/ante/notification/service.py": 3,
   "src/ante/notification/telegram.py": 2,
