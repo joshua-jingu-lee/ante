@@ -269,6 +269,7 @@ class _StopLimitCall:
 
     refused: Callable[[Exception], bool]
     retries_used: int = 0
+    continued: bool = False
 
 
 class KISErrorClassifier:
@@ -718,8 +719,9 @@ class KISBaseAdapter(BrokerAdapter):
         cb_exempt_timeout: bool = False,
         stop_limit: _StopLimitCall | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """API 요청 공통 래퍼. ``stop_limit``이 있으면 그 재시도 횟수를 이어 쓴다."""
-        self._circuit_breaker.check()
+        """API 요청 공통 래퍼. 이어지는 ``stop_limit``은 차단기를 다시 보지 않는다."""
+        if stop_limit is None or not stop_limit.continued:
+            self._circuit_breaker.check()
         await self._ensure_authenticated()
 
         max_retries = self._get_max_retries(url, tr_id)
@@ -1261,7 +1263,7 @@ class KISDomesticAdapter(KISBaseAdapter):
                 plain["ORGN_ODNO"],
                 e,
             )
-        second = _StopLimitCall(_clearly_refused, first.retries_used)
+        second = _StopLimitCall(_clearly_refused, first.retries_used, continued=True)
         await self._request("POST", url, tr_id, json_data=plain, stop_limit=second)
 
     async def modify_order(
