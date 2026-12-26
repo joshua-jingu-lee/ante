@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import random
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -101,6 +102,64 @@ def test_largest_shard_is_at_most_twice_the_mean():
         counts[shards.shard_of(path, total) - 1] += 1
     assert min(counts) > 0
     assert max(counts) <= 2 * len(FILES) / total
+
+
+# ── 조각 안에서 테스트를 워커에 하나씩 준다 (#3891) ───────────────────────
+
+
+def _unit_run_problems(workflow: str) -> list[str]:
+    """``test-shard``의 단위 테스트 명령이 테스트를 하나씩 나누지 않는 까닭."""
+    steps = yaml.safe_load(workflow)["jobs"]["test-shard"]["steps"]
+    runs = [
+        step["run"] for step in steps if "pytest tests/unit/" in step.get("run", "")
+    ]
+    if len(runs) != 1:
+        return [f"expected one unit test step, found {len(runs)}"]
+    args = shlex.split(runs[0])
+    problems = []
+    if ("-n", "auto") not in zip(args, args[1:], strict=False):
+        problems.append("-n auto is missing")
+    chunks = [arg for arg in args if arg.startswith("--maxschedchunk")]
+    if chunks != ["--maxschedchunk=1"]:
+        problems.append(f"expected --maxschedchunk=1, found {chunks}")
+    if any(arg.startswith("--dist") for arg in args):
+        problems.append("--maxschedchunk only works with the default --dist")
+    return problems
+
+
+def _unit_workflow(*commands: str) -> str:
+    steps = [{"uses": "actions/checkout@v7"}, *({"run": run} for run in commands)]
+    return yaml.safe_dump({"jobs": {"test-shard": {"steps": steps}}})
+
+
+ONE_BY_ONE = "pytest tests/unit/ -x -n auto --maxschedchunk=1 -q"
+
+
+def test_ci_hands_unit_tests_to_workers_one_at_a_time():
+    assert _unit_run_problems(CI_WORKFLOW.read_text(encoding="utf-8")) == []
+
+
+def test_one_at_a_time_check_accepts_the_option():
+    assert _unit_run_problems(_unit_workflow(ONE_BY_ONE)) == []
+
+
+@pytest.mark.parametrize(
+    ("commands", "message"),
+    [
+        ([ONE_BY_ONE.replace(" --maxschedchunk=1", "")], "--maxschedchunk=1, found []"),
+        ([ONE_BY_ONE.replace("chunk=1", "chunk=8")], "found ['--maxschedchunk=8']"),
+        ([ONE_BY_ONE + " --maxschedchunk=8"], "'--maxschedchunk=8']"),
+        ([ONE_BY_ONE + " --dist worksteal"], "default --dist"),
+        ([ONE_BY_ONE.replace(" -n auto", "")], "-n auto is missing"),
+        ([], "found 0"),
+        ([ONE_BY_ONE, ONE_BY_ONE], "found 2"),
+    ],
+    ids=["absent", "eight", "overridden", "worksteal", "no_workers", "none", "two"],
+)
+def test_one_at_a_time_check_rejects(commands, message):
+    problems = _unit_run_problems(_unit_workflow(*commands))
+    assert len(problems) == 1
+    assert message in problems[0]
 
 
 @pytest.mark.parametrize("value", ["1/1", "1/4", "4/4", "3/8"])
