@@ -127,7 +127,7 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 ### 4.2 컬럼
 
 테이블 정의: [`order_tracker`](../../architecture/generated/db-schema.md#order_tracker) (코드의 DDL에서 생성된다).
-`recorded_filled_qty`는 줄지 않는다(CAS의 `recorded_filled_qty < ?` — `OrderTracker.record_fill`). `avg_fill_price`는 마지막으로 반영한 관측의 평균 체결가다. `status`는 `OrderStatus`의 값이다. `bot_id`·`strategy_id`는 체결 이벤트를 복원하는 라우팅 정체성이다.
+`recorded_filled_qty`는 줄지 않는다(CAS의 `recorded_filled_qty < ?` — `OrderTracker.record_fill`). `avg_fill_price`는 마지막으로 반영한 관측의 평균 체결가다. `status`는 `OrderStatus`의 값이다. `bot_id`·`strategy_id`는 체결 이벤트를 복원하는 라우팅 정체성이다. `stop_price`는 스톱지정가의 조건 가격이고, 다른 유형과 이 칸이 생기기 전의 행은 빈 값이다(#3856).
 
 ### 4.3 메서드
 

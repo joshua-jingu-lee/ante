@@ -49,6 +49,8 @@ v0.12.0에서 바로 올려도 해당합니다.
 | 가상 모드의 계좌와 모의투자 계좌의 `stop_limit` | 모의투자는 발동했고, 가상 모드는 등록만 되고 발동하지 않았다 | 거부된다. 실전투자 계좌의 `stop_limit`은 그대로다 |
 | 계좌가 받지 않는 유형의 거부 | 사유가 `Invalid order type`으로 시작하고 알림이 없었다 | 사유가 `Order type not accepted by this account`로 시작하고 받는 유형을 적는다. 「받지 않는 주문 유형 — 주문을 내지 않음」 알림이 온다(매도는 error, 매수는 warning). 같은 주문은 하루에 한 번 알린다 |
 | `stop`을 쓴 전략의 백테스트 | 조건이 맞으면 체결됐다 | 체결되지 않고 로그의 경고만 남는다 |
+| 미체결 주문의 칸(전략의 `ctx.get_open_orders()`, `signal connect`의 `open_orders`) | 여덟 칸 | 뒤에 `order_type`, `stop_price`, `submitted_date`가 는다. 올리기 전에 낸 주문의 `stop_price`는 `null`이다 |
+| DB의 `order_tracker` 표 | `stop_price` 칸이 없음 | 첫 기동의 마이그레이션(순번 8)이 칸을 더한다. 있던 행은 빈 값이다 |
 
 ### 없어진 스탑 주문
 
