@@ -29,7 +29,7 @@ source_path=...)`를 호출한다. `strategy_cls`는 JSON params에 저장하지
 
 ### 만료 스케줄러
 
-`expire_stale()`은 **주기적 스케줄러**로 호출한다. `main.py`의 `asyncio` 이벤트 루프에서 5분 간격 태스크로 등록한다.
+`expire_stale()`은 **주기적 스케줄러**로 호출한다. `main.py`의 `asyncio` 이벤트 루프에서 5분 간격 태스크로 등록한다. `approve()`도 기한이 지난 `pending` 요청을 만나면 그 건을 만료 처리하고 승인을 거부한다.
 
 정의: `ante.main._approval_expire_loop` (코드가 정본이다).
 

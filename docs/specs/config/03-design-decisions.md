@@ -296,6 +296,8 @@ AuditLogger가 공유하는 canonical DB이다. 예외적으로 다른 DB를 볼
 
 `reconcile.interval_seconds`는 대사가 켜져 있을 때만 같은 규칙으로 검사한다. `[reconcile]`이 표가 아니면 빈 표로 보고, `reconcile.enabled`는 값의 참거짓으로 판정하며 키가 없으면 켜짐이다(문자열 `"false"`도 켜짐). 키가 없으면 기본값 `1800`이다.
 
+`audit.retention_days`는 불리언이 아닌 정수가 아니면 같은 `ConfigError`로 시작을 멈춘다. 키가 없으면 기본값 `90`이다.
+
 **근거**:
 - 시작 시 검증으로 런타임 에러 방지
 - Pydantic Settings 도입은 현재 불필요 (설정 항목이 적고, 의존성 추가 대비 이점 부족)

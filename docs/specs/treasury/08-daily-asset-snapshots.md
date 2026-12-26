@@ -34,7 +34,7 @@ Account 모듈의 `trading_hours_end` + 여유 시간(30분)을 기준으로 한
 | kis-domestic | 15:30 | Asia/Seoul | 16:00 KST |
 | test·mock | 23:59 | Asia/Seoul | 다음 날 00:29 KST |
 
-스냅샷 시각을 KST로 읽는 것과 그 한계는 일일 보고와 같다 — [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각).
+스냅샷 시각을 KST로 읽는 것과 그 한계, 그 시각에 서버가 꺼져 있던 날의 한계는 일일 보고와 같다 — [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각).
 
 `snapshot_date`는 보고 날짜, 곧 마감 시각의 날짜다. 스냅샷 시각이 자정을 넘어도 전날 행에 쓴다.
 

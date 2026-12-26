@@ -81,6 +81,8 @@ Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한�
 
 보고 날짜(`report_date`, 조회하는 하루, 알림 제목의 날짜)는 마감 시각(`trading_hours_end`)의 날짜다. 실행 시각이 자정을 넘으면(예: 23:59 마감 → 다음 날 00:29) 전날을 보고한다.
 
+> 알려진 한계: 실행 시각에 서버가 꺼져 있던 날은 보고도 스냅샷도 만들지 않고, 서버를 다시 띄워도 채우지 않는다. 그 사이의 손익은 다음 날의 `daily_pnl`에 들지 않는다.
+
 > 알려진 한계: 스케줄러는 보고한 날짜를 기억하지 않고 매번 지금의 벽시계로 다음 실행 시각을 잡는다 — 보고 직후 벽시계가 앞선 실행 시각 앞으로 되돌아가면 이미 보고한 날(그 앞의 날일 수도 있다)을 다시 보고할 수 있다. 그때 그 날의 일일 이벤트가 다시 발행되고, 그 날의 스냅샷은 다시 보고하는 때의 값으로 덮어쓰며(다음 날 일일 손실 한도의 분모가 바뀔 수 있다 — [treasury/08](../treasury/08-daily-asset-snapshots.md)), 알림도 다시 나갈 수 있다.
 
 #### 이벤트 발행
@@ -125,7 +127,7 @@ DailyReportScheduler가 이벤트 발행 시 아래 산식으로 성과 필드�
 
 > 기간 수익률은 일별 수익률의 기하평균으로 산출: `(1 + r₁) × (1 + r₂) × ... × (1 + rₙ) - 1`
 
-**첫 스냅샷 (전일 데이터 없음)**: `daily_pnl = 0`, `daily_return = 0`
+**어제 날짜의 스냅샷이 없는 날 (첫 스냅샷, 전날만 빠진 날)**: `daily_pnl = 0`, `daily_return = 0`
 
 > DailyReportScheduler는 전일 스냅샷을 Treasury에서 조회하여 `어제 ante_eval_amount`를 참조한다.
 > Virtual 모드에서의 `ante_eval_amount` 갱신 정책: [treasury/09-virtual-asset-sync.md — D-TRS-01](../treasury/09-virtual-asset-sync.md)
