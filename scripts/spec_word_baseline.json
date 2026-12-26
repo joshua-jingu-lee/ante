@@ -1,11 +1,11 @@
 {
   "README.md": 320,
   "account": 11535,
-  "api-gateway": 3978,
+  "api-gateway": 3960,
   "approval": 5459,
   "audit": 979,
   "backtest": 1517,
-  "bot": 8027,
+  "bot": 8001,
   "broker-adapter": 17758,
   "cli": 9115,
   "config": 2671,
@@ -13,7 +13,7 @@
   "core": 4374,
   "data-feed": 6340,
   "data-pipeline": 2450,
-  "eventbus": 1887,
+  "eventbus": 1857,
   "instrument": 737,
   "ipc": 3434,
   "logging": 2736,
@@ -21,7 +21,7 @@
   "notification": 3147,
   "report-store": 389,
   "rule-engine": 6538,
-  "strategy": 7390,
+  "strategy": 7386,
   "trade": 6418,
   "treasury": 5389
 }

@@ -48,7 +48,6 @@ EXPECTED_PHRASES = {
     "봇 정리 단계 버림: %s %s": "step",
     "봇 편집 버림: %s": "step",
     "봇 편집이 기한을 넘김: %s": "step",
-    "봇 스탑 주문 만료가 기한을 넘김: %s": "step",
     "봇 닫힌 채 멈춤의 %s가 기한을 넘김: %s": "step",
 }
 DEADLINE_WORDS = re.compile("상한|기한|단계 버림|편집 버림")
@@ -564,7 +563,7 @@ def _phases(reprec: Any) -> dict[tuple[str, str], str]:
 def test_the_check_catches_exactly_the_cap_and_step_warnings_of_ante_bot(
     request: pytest.FixtureRequest,
 ) -> None:
-    """검사가 잡는 문구가 ``src/ante/bot`` 의 상한과 기한의 경고 여덟과 같다."""
+    """검사가 잡는 문구가 ``src/ante/bot`` 의 상한과 기한의 경고 일곱과 같다."""
     found = _bot_warnings()
     deadline = {t for t in found if DEADLINE_WORDS.search(t)}
 

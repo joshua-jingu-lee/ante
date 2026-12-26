@@ -815,8 +815,6 @@ async def _init_gateway(s: Services) -> None:
     stop_order_manager.start()
 
     s.stop_order_manager = stop_order_manager
-    if s.bot_manager is not None:
-        s.bot_manager.set_stop_order_manager(stop_order_manager)
     s.stop_session_expiry_task = asyncio.create_task(
         _stop_session_expiry_loop(stop_order_manager),
         name="stop-session-expiry",

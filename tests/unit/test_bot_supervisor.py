@@ -100,13 +100,13 @@ async def until_queued(rig: Rig) -> None:
     raise AssertionError("타이머의 사건이 큐에 들지 않았다")
 
 
-async def stopping_at_expire(rig: Rig) -> None:
+async def stopping_at_drop(rig: Rig) -> None:
     await running(rig)
     rig.sup.put(intent(Desired.STOP))
     await drain(rig.sup)
     rig.sup.put(RunEnded(1, RunEnd.CANCELLED))
     await drain(rig.sup)
-    assert rig.sup.state.step is StopStep.EXPIRE_STOPS
+    assert rig.sup.state.step is StopStep.DROP_ACTIONS
 
 
 async def test_a_queued_restart_due_reaches_step_before_later_intent(
@@ -176,7 +176,7 @@ async def test_b_replaced_deadline_never_reaches_step(rig: Rig) -> None:
     entry = rig.sup.state.entry
     rig.timers.fire(new)
     await drain(rig.sup)
-    assert rig.recorder.events[seen:] == [DeadlineEvent(StopStep.EXPIRE_STOPS, entry)]
+    assert rig.recorder.events[seen:] == [DeadlineEvent(StopStep.DROP_ACTIONS, entry)]
 
 
 @pytest.mark.parametrize(
@@ -266,14 +266,14 @@ async def test_d_outside_ask_waits_for_the_reply(rig: Rig) -> None:
 
 
 async def test_e_step_exception_ends_the_step_as_failed(rig: Rig) -> None:
-    await stopping_at_expire(rig)
+    await stopping_at_drop(rig)
     entry = rig.sup.state.entry
     (fake,) = rig.executor.pending_steps()
-    assert fake.step is StopStep.EXPIRE_STOPS
+    assert fake.step is StopStep.DROP_ACTIONS
     fake.result.set_exception(RuntimeError("단계의 가짜 실패"))
     await drain(rig.sup)
     assert (
-        StepEnded(StopStep.EXPIRE_STOPS, entry, Outcome.FAILED, Tally())
+        StepEnded(StopStep.DROP_ACTIONS, entry, Outcome.FAILED, Tally())
         in rig.recorder.events
     )
 
@@ -281,7 +281,7 @@ async def test_e_step_exception_ends_the_step_as_failed(rig: Rig) -> None:
 async def test_f_overdue_step_goes_to_the_hook_and_its_late_end_is_ignored(
     rig: Rig,
 ) -> None:
-    await stopping_at_expire(rig)
+    await stopping_at_drop(rig)
     entry = rig.sup.state.entry
     (fake,) = rig.executor.pending_steps()
     rig.timers.fire(rig.timers.latest(TimerKind.DEADLINE))
@@ -289,7 +289,7 @@ async def test_f_overdue_step_goes_to_the_hook_and_its_late_end_is_ignored(
     assert rig.sup.state.step is StopStep.CANCEL_ORDERS
     assert len(rig.executor.abandoned) == 1
     step_, task = rig.executor.abandoned[0]
-    assert step_ is StopStep.EXPIRE_STOPS
+    assert step_ is StopStep.DROP_ACTIONS
     assert task is fake.task
     assert not task.done()
     state = rig.sup.state
@@ -297,7 +297,7 @@ async def test_f_overdue_step_goes_to_the_hook_and_its_late_end_is_ignored(
     fake.result.set_result((Outcome.OK, Tally(cancelled=1)))
     await drain(rig.sup)
     before, event, result = rig.recorder.calls[-1]
-    assert event == StepEnded(StopStep.EXPIRE_STOPS, entry, Outcome.OK, Tally(1))
+    assert event == StepEnded(StopStep.DROP_ACTIONS, entry, Outcome.OK, Tally(1))
     assert result == (before, ())
     assert rig.sup.state == state
     assert len(rig.executor.handed) == handed
@@ -346,14 +346,14 @@ async def test_g_death_without_waiters_still_fails_closed(rig: Rig) -> None:
 async def test_g_death_abandons_the_step_in_flight_and_cancels_timers(
     rig: Rig,
 ) -> None:
-    await stopping_at_expire(rig)
+    await stopping_at_drop(rig)
     (fake,) = rig.executor.pending_steps()
     deadline = rig.timers.latest(TimerKind.DEADLINE)
     rig.recorder.raise_on = lambda e: isinstance(e, AccountResumed)
     rig.sup.put(AccountResumed())
     await drain(rig.sup)
     assert rig.executor.fail_closed_calls == 1
-    assert rig.executor.abandoned == [(StopStep.EXPIRE_STOPS, fake.task)]
+    assert rig.executor.abandoned == [(StopStep.DROP_ACTIONS, fake.task)]
     assert deadline in rig.timers.cancelled
 
 
@@ -412,10 +412,10 @@ async def test_boot_hands_the_saved_delete_step_and_close_abandons_it() -> None:
     made.sup.start()
     await drain(made.sup)
     (fake,) = made.executor.pending_steps()
-    assert fake.step is DeleteStep.EXPIRE_STOPS
+    assert fake.step is DeleteStep.DROP_ACTIONS
     made.timers.honor = True
     await made.sup.close()
-    assert made.executor.abandoned == [(DeleteStep.EXPIRE_STOPS, fake.task)]
+    assert made.executor.abandoned == [(DeleteStep.DROP_ACTIONS, fake.task)]
     await settle(made)
 
 
@@ -505,12 +505,7 @@ async def test_3683_raising_deleted_hook_fails_closed() -> None:
         await shut(made)
 
 
-# ── 새 길의 API (#3592): 가라앉기, 편집, 처리한 의도의 수, 답의 자세한 것, 문맥 ──
-
-
-class DetailedExecutor(FakeExecutor):
-    def details(self) -> tuple[Any, ...]:
-        return ("stop-1",)
+# ── 새 길의 API (#3592): 가라앉기, 편집, 처리한 의도의 수, 문맥 ──
 
 
 async def test_settled_waits_for_the_blocking_event_and_leaving_stopping(
@@ -617,24 +612,6 @@ async def test_expected_run_with_the_count_it_expects_reaches_step(rig: Rig) -> 
     assert reply is not None and reply.ok and reply.code is None
     assert rig.sup.handled == mark + 1
     assert rig.sup.state.stage is Stage.RUNNING
-
-
-async def test_reply_with_a_tally_carries_the_executor_details() -> None:
-    made = make_rig(SAVED_STOP, POLICY, DetailedExecutor())
-    made.sup.start()
-    run = made.sup.put(intent(Desired.RUN, "r1"))
-    await drain(made.sup)
-    assert run is not None and run.result().details == ()
-    stop = made.sup.put(intent(Desired.STOP, "s1"))
-    await drain(made.sup)
-    made.sup.put(RunEnded(1, RunEnd.CANCELLED))
-    await drain(made.sup)
-    while made.executor.pending_steps():
-        made.executor.pending_steps()[0].result.set_result((Outcome.OK, Tally()))
-        await drain(made.sup)
-    assert stop is not None
-    assert stop.result() == Reply("s1", True, Tally(), None, ("stop-1",))
-    await shut(made)
 
 
 async def test_in_supervisor_is_true_in_any_bot_context(rig: Rig) -> None:
@@ -892,7 +869,7 @@ async def test_close_cancels_a_step_handed_after_a_swallowed_cancel() -> None:
     gate.set()
     await asyncio.wait_for(closing, 1)
     [(step_, task)] = executor.abandoned
-    assert step_ is StopStep.EXPIRE_STOPS
+    assert step_ is StopStep.DROP_ACTIONS
     await drain_turns()
     assert task.cancelled()
     for timer in sup._timers.values():

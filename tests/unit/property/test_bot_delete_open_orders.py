@@ -34,7 +34,7 @@ from ante.eventbus import EventBus
 from ante.eventbus.events import AccountSuspendedEvent, OrderCancelEvent
 from ante.strategy import StrategyContext
 from tests.unit._bot_supervisor_fakes import stop_all_waiting, wait_closing
-from tests.unit.property.test_bot_supervised_machine import FakeDb, FakeStops, _Heard
+from tests.unit.property.test_bot_supervised_machine import FakeDb, _Heard
 from tests.unit.test_bot_manager_supervised import (
     Clock,
     FakeDataProvider,
@@ -178,7 +178,6 @@ class OpenOrdersMachine(RuleBasedStateMachine):
             )
             self.manager = manager
             await manager.initialize()
-            manager.set_stop_order_manager(FakeStops())  # type: ignore[arg-type]
             config = BotConfig(bot_id=BOT, strategy_id="s-p", account_id=ACCT)
             ctx = StrategyContext(
                 bot_id=BOT,

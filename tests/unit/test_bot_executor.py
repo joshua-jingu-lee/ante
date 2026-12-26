@@ -24,10 +24,12 @@ from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
     SHUTDOWN_TOTAL_DEADLINE_SECONDS,
     STEP_DEADLINE_SECONDS,
+    AccountResumed,
     AccountSuspended,
     CancelRun,
     DeleteStep,
     Desired,
+    DropActions,
     Event,
     Intent,
     IntentReason,
@@ -64,9 +66,7 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderFilledEvent,
     OrderRequestEvent,
-    StopOrderExpiredEvent,
 )
-from ante.gateway.stop_order import StopOrder, StopOrderManager
 from ante.strategy import (
     DataProvider,
     OrderView,
@@ -80,6 +80,7 @@ from ante.strategy.snapshot import StrategySnapshot
 from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
+from tests.unit._bot_supervisor_fakes import break_drop, restore_drop
 
 ACCT = "acc-test"
 BOT = "bot-a"
@@ -243,7 +244,6 @@ class Rig:
         self.tmp_path = tmp_path
         self.bus = EventBus()
         self.tracker = OrderTracker(db=db)
-        self.stops = StopOrderManager(eventbus=self.bus)
         self.treasuries = TreasuryManager(db=db, eventbus=EventBus())
         self.keys = SignalKeyManager(db)
         self.snapshot = StrategySnapshot(tmp_path / "strategies")
@@ -258,13 +258,11 @@ class Rig:
         self.unsubscribed = 0
         self.released: list[str] = []
         self.forgotten = 0
-        self.left: list[tuple[str, list[StopOrder]]] = []
 
     async def setup(self) -> None:
         await self.db.execute_script(BOT_SCHEMA)
         await self.tracker.initialize()
         await self.keys.initialize()
-        self.stops.start()
         treasury = Treasury(db=self.db, eventbus=EventBus(), account_id=ACCT)
         await treasury.initialize()
         await treasury.set_account_balance(10_000_000.0)
@@ -278,7 +276,6 @@ class Rig:
             BotRestartExhaustedEvent,
             NotificationEvent,
             OrderRequestEvent,
-            StopOrderExpiredEvent,
         ):
             self.bus.subscribe(kind, self._record)
 
@@ -334,7 +331,6 @@ class Rig:
         ports = BotPorts(
             eventbus=self.bus,
             db=self.gated,  # type: ignore[arg-type]
-            stop_orders=self.stops,
             tracker=self.tracker,
             cancel_order=self.cancel,
             treasury=self.treasuries,
@@ -343,8 +339,7 @@ class Rig:
             virtual=self,
             unsubscribe=self._unsubscribe,
             forget=self._forget,
-            leave_orders=lambda a, s: self.left.append((a, list(s))),
-            stop_lines=lambda t, s: [f"lines {t.cancelled} {len(s)}"],
+            stop_lines=lambda t: [f"lines {t.cancelled}"],
         )
         self.executor = BotEffects(self.bot, ports, sleep=self.exec_clock.sleep)
         self.sup = BotSupervisor(
@@ -386,18 +381,11 @@ class Rig:
             order_price=10_000.0,
         )
 
-    async def register_stop(self) -> str:
-        return await self.stops.register(
-            order_id=f"req-{BOT}",
-            bot_id=BOT,
-            strategy_id="s1",
-            symbol="005930",
-            side="sell",
-            quantity=5.0,
-            order_type="stop",
-            stop_price=9_000.0,
-            account_id=ACCT,
-        )
+    def pend(self) -> None:
+        self.bot._ctx.cancel_order("ord-pending", "대기 액션")
+
+    def pending(self) -> list[str]:
+        return [a.order_id for a in self.bot._ctx._pending_actions]
 
     def intent(self, desired: Desired, reason: IntentReason = IntentReason.COMMAND):
         return asyncio.ensure_future(self.sup.ask(desired, reason))
@@ -485,22 +473,21 @@ async def test_cancel_run_requests_without_waiting(rig: Rig) -> None:
 async def test_stop_runs_every_step_on_real_components(rig: Rig) -> None:
     rig.build()
     await rig.running()
-    stop = await rig.register_stop()
+    rig.pend()
     await rig.seed("ord-1")
     await rig.treasury.reserve_for_order(BOT, "ord-closed", 50_000.0)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert reply is not None and reply.ok
     assert reply.tally == Tally(cancelled=1)
-    assert [o.stop_order_id for o in reply.details] == [stop]
+    assert rig.pending() == []
     assert rig.cancels == [("ord-1", False)]
     assert rig.bot.status is BotStatus.STOPPED
     assert rig.bot.stopped_at is not None
     assert Calls.stops == 1
     assert rig.treasury.get_reservations(BOT) == {}
-    assert [e.reason for e in rig.of(StopOrderExpiredEvent)] == ["bot_stopped"]
     assert len(rig.of(BotStoppedEvent)) == 1
     (note,) = rig.notes("봇 중지")
-    assert note.message == f"봇 `{BOT}` 중지 완료\nlines 1 1"
+    assert note.message == f"봇 `{BOT}` 중지 완료\nlines 1"
 
 
 async def test_telegram_stop_sends_no_stop_notification(rig: Rig) -> None:
@@ -538,10 +525,7 @@ async def test_step_failure_is_counted_and_notified_once(rig: Rig) -> None:
     rig.build()
     await rig.running()
 
-    async def broken(bot_id: str, reason: str) -> list[StopOrder]:
-        raise RuntimeError("expire boom")
-
-    rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
+    break_drop(rig.executor)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert reply is not None and reply.ok
     assert reply.tally == Tally(steps_failed=1)
@@ -709,7 +693,7 @@ async def test_d1_fail_closed_cleans_once_and_refuses_after(rig: Rig) -> None:
     rig.build()
     await rig.running()
     run = rig.bot._run
-    stop = await rig.register_stop()
+    rig.pend()
     await rig.seed("ord-1")
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
@@ -724,10 +708,14 @@ async def test_d1_fail_closed_cleans_once_and_refuses_after(rig: Rig) -> None:
     )
     assert Calls.stops == 1
     assert rig.cancels == [("ord-1", False)]
-    assert [o.stop_order_id for o in rig.stops.active_orders] == []
-    assert [e.stop_order_id for e in rig.of(StopOrderExpiredEvent)] == [stop]
+    assert rig.pending() == []
     (note,) = rig.notes("봇 감독자 결함 — 닫힌 채 멈춤")
     assert note.level == "error"
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        "미체결 주문 취소: 1건 (실패 0건, 조회 실패 0건, 미완 0건)\n"
+        "서버를 다시 띄울 때까지 이 봇의 명령은 거부된다"
+    )
     assert rig.sup.state.stage is Stage.RUNNING
     assert rig.sup_clock.live(RESTART_SECONDS) == 0
     for desired in Desired:
@@ -747,10 +735,7 @@ async def test_d1_cleanup_failure_sends_the_failure_notice(rig: Rig) -> None:
     rig.build()
     await rig.running()
 
-    async def broken(bot_id: str, reason: str) -> list[StopOrder]:
-        raise RuntimeError("expire boom")
-
-    rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
+    break_drop(rig.executor)
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
@@ -804,39 +789,48 @@ async def test_close_returns_at_once_when_tasks_end(rig: Rig) -> None:
     assert closing.result() == 0
 
 
-async def test_account_suspended_leaves_expired_stops_to_the_account(
-    rig: Rig,
+DROP_FAILED = f"봇 대기 액션 버림 실패: {BOT}"
+
+
+def _drop_failures(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.levelname for r in caplog.records if r.getMessage().startswith(DROP_FAILED)
+    ]
+
+
+async def test_a_drop_outside_a_step_ends_its_error_in_the_log(
+    rig: Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """계좌 정지의 즉시 버림의 예외는 실행기에서 error 로그로 끝나고 새지 않는다."""
     rig.build()
-    await rig.running()
-    stop = await rig.register_stop()
-    rig.sup.put(AccountSuspended())
-    await until(lambda: rig.left != [])
-    assert [(a, [o.stop_order_id for o in s]) for a, s in rig.left] == [(ACCT, [stop])]
-    assert [e.reason for e in rig.of(StopOrderExpiredEvent)] == ["account_suspended"]
+    break_drop(rig.executor)
+    await rig.executor.apply(DropActions())
+    assert _drop_failures(caplog) == ["ERROR"]
 
 
-@pytest.mark.deadline_fact("step", "스탑 주문 만료가 기한을 넘기는 것을 시험한다")
-async def test_account_suspended_expiry_past_its_deadline_is_kept(rig: Rig) -> None:
+@pytest.mark.parametrize("state", ["running", "idle"])
+async def test_a_suspension_goes_on_after_its_drop_raises(
+    rig: Rig, state: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """버림이 예외를 내도 감독자는 살아 있고 그 걸음의 남은 효과와 단계가 이어진다."""
     rig.build()
-    await rig.running()
-    gate = asyncio.Event()
-
-    async def slow(bot_id: str, reason: str) -> list[StopOrder]:
-        await gate.wait()
-        return []
-
-    rig.stops.expire_for_bot = slow  # type: ignore[method-assign]
+    running = state == "running"
+    if running:
+        await rig.running()
+    break_drop(rig.executor)
     rig.sup.put(AccountSuspended())
-    await until(lambda: rig.exec_clock.live(STEP_DEADLINE_SECONDS) == 1)
-    assert rig.left == []
-    rig.exec_clock.fire(STEP_DEADLINE_SECONDS)
-    await until(lambda: rig.left != [])
-    assert rig.left == [(ACCT, [])]
-    assert len(rig.executor.orphans) == 1
-    gate.set()
-    await until(lambda: rig.executor.orphans == frozenset())
-    assert rig.executor.orphans == frozenset()
+    await until(
+        lambda: not rig.sup.blocking and rig.sup.state.stage is Stage.IDLE,
+        5,
+    )
+    assert rig.sup.state.account_suspended
+    assert _drop_failures(caplog) == ["ERROR"]
+    assert rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") == []
+    assert rig.bot.status is (BotStatus.STOPPED if running else BotStatus.CREATED)
+    assert rig.sup.state.tally == Tally(steps_failed=int(running))
+    restore_drop(rig.executor)
+    rig.sup.put(AccountResumed())
+    await rig.running()
 
 
 @pytest.mark.parametrize("blocked", [True, False], ids=["blocked", "open"])
@@ -1099,22 +1093,24 @@ async def test_shutdown_during_a_command_stop_still_cancels_orders(
 # ── 리뷰 1회차: 닫힌 채 멈춤의 단계, 주문마다의 실패, 정리의 목록, 루프의 로그 ──
 
 
-async def test_d1_cleanup_cancels_orders_even_if_expiry_raises(rig: Rig) -> None:
+async def test_d1_cleanup_cancels_orders_even_if_the_drop_raises(rig: Rig) -> None:
     rig.build()
     await rig.running()
     await rig.seed("ord-1")
 
-    async def broken(bot_id: str, reason: str) -> list[StopOrder]:
-        raise RuntimeError("expire boom")
-
-    rig.stops.expire_for_bot = broken  # type: ignore[method-assign]
+    break_drop(rig.executor)
     rig.transition.raise_on = lambda e: isinstance(e, Intent)
     await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
     assert rig.cancels == [("ord-1", False)]
     assert Calls.stops == 1
     (note,) = rig.of(NotificationEvent)[-1:]
-    assert "스탑 주문 만료: 실패" in note.message
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        "대기 액션 버림: 실패\n"
+        "미체결 주문 취소: 1건 (실패 0건, 조회 실패 0건, 미완 0건)\n"
+        "서버를 다시 띄울 때까지 이 봇의 명령은 거부된다"
+    )
 
 
 async def test_d1_cleanup_calls_on_stop_even_if_cancel_raises(rig: Rig) -> None:
@@ -1130,8 +1126,11 @@ async def test_d1_cleanup_calls_on_stop_even_if_cancel_raises(rig: Rig) -> None:
     await until(lambda: rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요") != [])
     assert Calls.stops == 1
     (note,) = rig.notes("봇 감독자 결함 — 정리 실패, 직접 확인 필요")
-    assert "미체결 주문 취소: 실패" in note.message
-    assert "스탑 주문 만료: 0건" in note.message
+    assert note.message == (
+        f"봇 `{BOT}`\n"
+        "미체결 주문 취소: 실패\n"
+        "서버를 다시 띄울 때까지 이 봇의 명령은 거부된다"
+    )
 
 
 async def test_cancel_orders_continue_after_one_order_raises(rig: Rig) -> None:
@@ -1222,35 +1221,24 @@ async def test_cleanup_alert_line_without_skips_has_no_skip_count(rig: Rig) -> N
 async def test_d3_idle_stop_reply_carries_no_earlier_cleanup(rig: Rig) -> None:
     rig.build()
     await rig.running()
-    stop = await rig.register_stop()
+    await rig.seed("ord-1")
     first = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
-    assert first is not None
-    assert [o.stop_order_id for o in first.details] == [stop]
+    assert first is not None and first.tally == Tally(cancelled=1)
     idle = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
-    assert idle is not None and idle.ok and idle.details == ()
+    assert idle is not None and idle.ok and idle.tally == Tally()
 
 
 async def test_d3_two_cleanups_in_a_row_do_not_mix(rig: Rig) -> None:
     rig.build()
     await rig.running()
-    one = await rig.register_stop()
+    await rig.seed("ord-1")
     first = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     await rig.running()
-    two = await rig.stops.register(
-        order_id="req-two",
-        bot_id=BOT,
-        strategy_id="s1",
-        symbol="000660",
-        side="sell",
-        quantity=1.0,
-        order_type="stop",
-        stop_price=8_000.0,
-        account_id=ACCT,
-    )
+    await rig.seed("ord-2")
+    await rig.seed("ord-3")
     second = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     assert first is not None and second is not None
-    assert [o.stop_order_id for o in first.details] == [one]
-    assert [o.stop_order_id for o in second.details] == [two]
+    assert (first.tally, second.tally) == (Tally(cancelled=1), Tally(cancelled=2))
 
 
 async def _abandon_cancel_step(rig: Rig) -> asyncio.Event:
@@ -1372,10 +1360,6 @@ async def test_loop_restores_the_signal_overflow_logs(
     assert f"Signal 수 초과 — 정정 액션 1건 버림: {BOT}" in messages
 
 
-async def _broken_expire(bot_id: str, reason: str) -> list[StopOrder]:
-    raise RuntimeError("expire boom")
-
-
 @pytest.mark.parametrize("order_failed", [False, True])
 async def test_cleanup_alert_puts_the_step_failures_on_the_next_line(
     rig: Rig, order_failed: bool
@@ -1386,7 +1370,7 @@ async def test_cleanup_alert_puts_the_step_failures_on_the_next_line(
     await rig.seed("ord-1")
     if order_failed:
         rig.outcomes["ord-1"] = "failed"
-    rig.stops.expire_for_bot = _broken_expire  # type: ignore[method-assign]
+    break_drop(rig.executor)
     reply = await asyncio.wait_for(rig.sup.ask(Desired.STOP, IntentReason.COMMAND), 2)
     orders = int(order_failed)
     assert reply is not None
