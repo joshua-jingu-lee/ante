@@ -32,7 +32,11 @@ from ante.contracts.cli_registry import all_contracts
 from ante.core import clock
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
-from ante.eventbus.events import OrderSubmittedEvent, OrderValidatedEvent
+from ante.eventbus.events import (
+    OrderCancelledEvent,
+    OrderSubmittedEvent,
+    OrderValidatedEvent,
+)
 from ante.main import _init_fill_outbox_publisher, _subscribe_order_tracker
 from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_applier import FillApplier
@@ -78,6 +82,16 @@ ORDER = {
     "order_type": "limit",
     "exchange": "TEST",
 }
+LOT = {
+    **ORDER,
+    "order_id": "order-2",
+    "bot_id": scenario.PARTIAL.bot_id,
+    "strategy_id": "e2e_limit_buy_lot_once_v0.1.0",
+    "quantity": 4.0,
+}
+ORDERS = {scenario.BOT_ID: (ORDER, 1.0), scenario.PARTIAL.bot_id: (LOT, 2.0)}
+"봇마다의 (주문, 체결 수량)."
+UNRESERVED = ("R9", "예약 없음 != 예약 있음")
 each_cell = pytest.mark.parametrize(
     "cell", [scenario.VIRTUAL, scenario.LIVE], ids=["virtual", "live"]
 )
@@ -94,6 +108,13 @@ class Services:
     publisher: FillOutboxPublisher
 
 
+def _kind(cell: scenario.Cell) -> dict[str, Any]:
+    return {
+        "broker_type": "mock" if cell.live else "test",
+        "trading_mode": TradingMode.LIVE if cell.live else TradingMode.VIRTUAL,
+    }
+
+
 class FakeDaemon:
     """데몬이 있어야 하는 명령의 답. 서비스는 부를 때마다 DB에서 새로 연다."""
 
@@ -104,18 +125,29 @@ class FakeDaemon:
         self.strategy_id = ""
         self.down = False
 
-    def run(self, work: Callable[[Services], Awaitable[Any]]) -> None:
+    def cell_of(self, bot_id: str) -> scenario.Cell:
+        return next(c for c in self.cell.together if c.bot_id == bot_id)
+
+    def run(
+        self,
+        work: Callable[[Services], Awaitable[Any]],
+        cell: scenario.Cell | None = None,
+    ) -> None:
+        """서비스를 열어 일을 하나 한다. 일이 받는 자금 관리는 그 계좌의 것이다."""
+
         async def _run() -> None:
             db, bus = Database(str(self.env.db_path)), EventBus()
             await db.connect()
             try:
-                await work(await self._services(db, bus))
+                await work(await self._services(db, bus, cell or self.cell))
             finally:
                 await db.close()
 
         asyncio.run(_run())
 
-    async def _services(self, db: Database, bus: EventBus) -> Services:
+    async def _services(
+        self, db: Database, bus: EventBus, cell: scenario.Cell
+    ) -> Services:
         outbox, positions = FillOutbox(db), PositionHistory(db)
         tracker = OrderTracker(db, outbox=outbox if self.reads_waiting else None)
         for service in (outbox, tracker, positions):
@@ -124,24 +156,11 @@ class FakeDaemon:
         await recorder.initialize()
         recorder.subscribe(bus)
         _subscribe_order_tracker(bus, tracker)
-        account_id = self.cell.account_id
-        live = self.cell.live
-        kind: dict[str, Any] = {
-            "broker_type": "mock" if live else "test",
-            "trading_mode": TradingMode.LIVE if live else TradingMode.VIRTUAL,
+        treasuries = {
+            one.account_id: await self._treasury(db, bus, tracker, one)
+            for one in self.cell.together
         }
-        ready = ready_registry(account_id, **kind)
-        treasury = Treasury(
-            db,
-            bus,
-            account_id=account_id,
-            buy_commission_rate=float(
-                BROKER_PRESETS[kind["broker_type"]].buy_commission_rate
-            ),
-            order_tracker=tracker,
-            runtime_readiness=ready,
-        )
-        await treasury.initialize()
+        treasury = treasuries[cell.account_id]
         strategies = StrategyRegistry(db)
         await strategies.initialize()
         publisher = FillOutboxPublisher(outbox=outbox, eventbus=bus)
@@ -153,21 +172,38 @@ class FakeDaemon:
             outbox=outbox,
             publisher=publisher,
         )
-        if not live:
-            account = make_account(account_id, **kind)
+        if not cell.live:
+            account = make_account(cell.account_id, **_kind(cell))
             accounts: Any = SimpleNamespace(
                 get=AsyncMock(return_value=account),
                 peek_status=lambda _: account.status,
             )
             executor = VirtualExecutor(
                 bus,
-                runtime_readiness=ready,
+                runtime_readiness=ready_registry(cell.account_id, **_kind(cell)),
                 account_service=accounts,
                 fill_applier=applier,
             )
             executor.register_bot(scenario.BOT_ID)
             executor.subscribe()
         return Services(bus, treasury, strategies, applier, publisher)
+
+    async def _treasury(
+        self, db: Database, bus: EventBus, tracker: OrderTracker, cell: scenario.Cell
+    ) -> Treasury:
+        kind = _kind(cell)
+        treasury = Treasury(
+            db,
+            bus,
+            account_id=cell.account_id,
+            buy_commission_rate=float(
+                BROKER_PRESETS[kind["broker_type"]].buy_commission_rate
+            ),
+            order_tracker=tracker,
+            runtime_readiness=ready_registry(cell.account_id, **kind),
+        )
+        await treasury.initialize()
+        return treasury
 
     def boot(self) -> float:
         """처음이면 잔고를 넣고, 멈췄다 다시 뜬 것이면 제품의 기동의 재전달을 부른다."""
@@ -176,7 +212,8 @@ class FakeDaemon:
             self.run(self._redeliver)
             return 0.0
         cash = float(scenario.INITIAL_CASH)
-        self.run(lambda s: s.treasury.set_account_balance(cash))
+        for cell in self.cell.together:
+            self.run(lambda s: s.treasury.set_account_balance(cash), cell)
         return 0.0
 
     async def _redeliver(self, s: Services) -> None:
@@ -201,33 +238,41 @@ class FakeDaemon:
         return {}
 
     def allocate(self, bot_id: str, amount: str, *_: str) -> dict[str, Any]:
-        self.run(lambda s: s.treasury.allocate(bot_id, float(amount)))
+        cell = self.cell_of(bot_id)
+        self.run(lambda s: s.treasury.allocate(bot_id, float(amount)), cell)
         return {}
 
     def _enter(self) -> None:
+        """끼움에 든 발행 한 줄. 퍼블리셔는 하나를 붙든 동안 다음 것을 내지 않는다."""
+        if self.cell.live and self.env.settle_entries():
+            return
         with (self.env.settle_gate_dir / cancel_gate.ENTERED).open("a") as fh:
             fh.write("1 fill\n")
 
-    def start_bot(self, *_: str) -> dict[str, Any]:
+    def start_bot(self, bot_id: str) -> dict[str, Any]:
         """매수 하나가 체결로 기록되고 그 발행이 끼움에 든다."""
-        self.run(self._buy)
+        cell = self.cell_of(bot_id)
+        self.run(lambda s: self._buy(s, cell), cell)
         self._enter()
         return {}
 
-    async def _buy(self, s: Services) -> None:
-        order = {**ORDER, "account_id": self.cell.account_id}
-        if self.cell.live:
-            cost = float(scenario.PRICE)
-            assert await s.treasury.reserve_for_order(scenario.BOT_ID, "order-1", cost)
+    async def _buy(self, s: Services, cell: scenario.Cell) -> None:
+        fields, filled = ORDERS[cell.bot_id]
+        order = {**fields, "account_id": cell.account_id}
+        if cell.live:
+            price = float(scenario.PRICE)
+            assert await s.treasury.reserve_for_order(
+                cell.bot_id, order["order_id"], price * order["quantity"]
+            )
             await s.bus.publish(OrderSubmittedEvent(**order, broker_order_id="B1"))
             applied = await s.applier.apply_cumulative(
-                account_id=self.cell.account_id,
+                account_id=cell.account_id,
                 broker_order_id="B1",
-                observed_cumulative=1.0,
-                avg_price=cost,
+                observed_cumulative=filled,
+                avg_price=price,
                 submitted_date=business_date_kst(clock.now(UTC)),
             )
-            assert applied == 1.0
+            assert applied == filled
             return
 
         async def cut(_event: Any) -> None:
@@ -237,10 +282,24 @@ class FakeDaemon:
         await s.bus.publish(OrderValidatedEvent(**order))
 
     def stop_bot(self, bot_id: str) -> dict[str, Any]:
-        self.run(lambda s: s.treasury.reclaim_bot_reservations(bot_id))
+        """부분 체결로 열려 있는 주문은 취소가 접수되고, 그 뒤 닫힌 예약을 회수한다."""
+        cell = self.cell_of(bot_id)
+        cancelled = int(cell is scenario.PARTIAL)
+
+        async def stop(s: Services) -> None:
+            if cancelled:
+                await s.bus.publish(
+                    OrderCancelledEvent(
+                        account_id=cell.account_id, order_id="order-2", bot_id=bot_id
+                    )
+                )
+            await s.treasury.reclaim_bot_reservations(bot_id)
+
+        self.run(stop, cell)
         if not self.cell.live:
             self._enter()
-        return {"bot": {"status": "stopped"}, "cleanup": StopCleanup().payload()}
+        cleanup = StopCleanup(cancelled=cancelled).payload()
+        return {"bot": {"status": "stopped"}, "cleanup": cleanup}
 
     def settle(self) -> None:
         """놓인 발행. 멈춰 있으면 다음 기동이 한다."""
@@ -327,10 +386,15 @@ def test_a_release_by_the_stop_is_read(fake: FakeDaemon, cell: scenario.Cell) ->
     fake.reads_waiting = False
     with pytest.raises(AssertionError) as raised:
         _run(fake, cell)
+    partial = {
+        "partial stopped: funds": (scenario.RELEASED, (140_000, 360_000, 0)),
+        "partial stopped: ledger": ([UNRESERVED] * 2, []),
+    }
     assert _wrong_cells(raised.value) == {
         "stopped: funds": (scenario.RELEASED, scenario.RESERVED),
         "stopped: released by the stop": (1, 0),
         "settled: released by the stop": (1, 0),
+        **(partial if cell.live else {}),
     }
     assert judge_ledger(fake.env.db_path) == []
 
@@ -361,6 +425,7 @@ def test_a_release_before_the_shutdown_is_read(fake: FakeDaemon) -> None:
         _run_shutdown(fake)
     assert _wrong_cells(raised.value) == {
         "down: funds": (scenario.RELEASED, scenario.RESERVED),
+        "down: ledger": ([UNRESERVED], []),
         "booted: released by the stop": (1, 0),
     }
 
@@ -369,7 +434,7 @@ def test_a_judge_that_refuses_the_reservation_is_noticed(
     fake: FakeDaemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R4가 정산을 기다리는 예약을 받지 않으면 멈춘 DB의 등식의 칸만 어긋난다."""
-    old = "WHEN COALESCE(o.status, 'filled') = 'filled' AND EXISTS ("
+    old = "WHEN EXISTS ("
     query = judges.LEDGER_QUERIES["R4"]
     assert query.count(old) == 1
     refusing = query.replace(old, "WHEN 0 AND EXISTS (")
