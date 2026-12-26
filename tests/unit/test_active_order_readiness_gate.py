@@ -1919,9 +1919,9 @@ class TestVirtualRoutingMarkerP2:
 
     @pytest.mark.parametrize("order_type", ["limit", "market", "stop_limit"])
     @pytest.mark.parametrize("gateway_first", [False, True])
-    @pytest.mark.parametrize("unknown", ["lookup-failed", "mode-missing"])
+    @pytest.mark.parametrize("unknown", ["lookup-failed", None, "paper"])
     async def test_an_order_the_executor_ended_is_not_submitted(
-        self, unknown: str, gateway_first: bool, order_type: str
+        self, unknown: str | None, gateway_first: bool, order_type: str
     ) -> None:
         """실행기만 계좌를 확인하지 못하고 게이트웨이는 실전으로 읽어도 실패 하나,
         알림 하나, 증권사의 요청 0이다(#3867)."""
@@ -1941,7 +1941,7 @@ class TestVirtualRoutingMarkerP2:
             code = "account_status_unavailable"
         else:
             blank = make_account(ACCOUNT, trading_mode=TradingMode.LIVE)
-            blank.trading_mode = None  # type: ignore[assignment]
+            blank.trading_mode = unknown  # type: ignore[assignment]
             vexec_svc.get = AsyncMock(return_value=blank)
             code = "account_not_ready"
         event = self._approved_of(order_type)
