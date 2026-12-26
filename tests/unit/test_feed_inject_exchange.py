@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -336,6 +337,17 @@ async def test_injecting_again_replaces_bars_of_the_same_time(
     fixed.write_text(HEADER + "2026-01-02,1,4,1,3,7\n", encoding="utf-8")
     assert _inject(fixed, data, "AAPL", "--exchange", "US").exit_code == 0
     assert await _bot_closes(data, "US", "AAPL") == [3.0, 110.0]
+
+
+def test_removing_the_printed_directory_removes_only_those_bars(
+    bars: Path, data: Path
+) -> None:
+    """통째로 지우는 법이다. 출력의 경로는 데이터 디렉터리 기준이다."""
+    assert _inject(bars, data, "005930").exit_code == 0
+    result = _inject(bars, data, "AAPL", "--exchange", "US")
+    (printed,) = re.findall(r"^Written to (.+)/$", result.stdout, re.M)
+    shutil.rmtree(data / printed)
+    assert _files(data) == ["ohlcv/1d/KRX/005930/2026-01.parquet"]
 
 
 OLD = "2020-01-02 00:00:00,100,110,90,105,1000\n"
