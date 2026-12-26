@@ -988,7 +988,8 @@ def read_credentials(needs_account: bool, redactor: Redactor) -> Credentials:
 def help_epilog() -> str:
     """조회의 표와 환경 변수의 목록을 코드의 표에서 만든다."""
     lines = [
-        "저장소의 가상 환경처럼 aiohttp가 있는 파이썬으로 실행한다.",
+        "이 저장소의 가상 환경의 파이썬으로 실행한다. 재전송을 끌 수 없는 aiohttp",
+        "버전이라는 오류를 만나도 그 가상 환경에서 다시 실행한다.",
         "",
         "부르는 조회 (모두 GET):",
     ]
@@ -1181,11 +1182,16 @@ async def run(
     say: Callable[[str], None],
 ) -> None:
     """토큰을 한 번 받고 조회를 부른다."""
-    store = Store(options.out, options.env, redactor)
-    try:
-        timeout = aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            session._retry_connection = False
+    timeout = aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        if not hasattr(session, "_retry_connection"):
+            raise ProbeError(
+                "이 aiohttp 버전에서는 끊긴 조회의 재전송을 끌 수 없습니다. "
+                "아무 요청도 보내지 않았습니다. 저장소의 가상 환경에서 실행하세요."
+            )
+        session._retry_connection = False
+        store = Store(options.out, options.env, redactor)
+        try:
             client = Client(session, options.env, credentials, redactor)
             await client.issue_token()
             say(f"결과의 자리: {store.directory}")
@@ -1194,14 +1200,14 @@ async def run(
                 await runner.once()
             else:
                 await runner.watch(options.watch_minutes)
-    finally:
-        store.close()
-        if store.directory.exists():
-            say(f"결과: {store.directory}")
-            say(
-                "넘길 것은 이 디렉터리 안의 가린 파일뿐입니다. 보유 종목과 금액이 "
-                "남아 있으니 공개 이슈나 PR에 붙이지 마세요."
-            )
+        finally:
+            store.close()
+            if store.directory.exists():
+                say(f"결과: {store.directory}")
+                say(
+                    "넘길 것은 이 디렉터리 안의 가린 파일뿐입니다. 보유 종목과 금액이 "
+                    "남아 있으니 공개 이슈나 PR에 붙이지 마세요."
+                )
 
 
 def main(argv: list[str] | None = None) -> int:

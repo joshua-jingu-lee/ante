@@ -1278,6 +1278,26 @@ class TestFailures:
         assert len(broker.queries()) == 3
         result.assert_clean()
 
+    def test_session_that_cannot_stop_resending_is_refused(
+        self,
+        go: Go,
+        broker: FakeBroker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        real_init = aiohttp.ClientSession.__init__
+
+        def without_switch(self: Any, *args: Any, **kwargs: Any) -> None:
+            real_init(self, *args, **kwargs)
+            del self._retry_connection
+
+        monkeypatch.setattr(aiohttp.ClientSession, "__init__", without_switch)
+        result = go()
+        assert result.code == 1
+        assert "재전송을 끌 수 없습니다" in result.err
+        assert broker.seen == []
+        assert not (tmp_path / "out").exists()
+
     def test_interrupt_has_no_traceback(
         self, go: Go, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1619,6 +1639,7 @@ class TestHelp:
             "차례가 바뀐 이름",
             "base64, 16진수, HTML 엔티티, 전각 숫자",
             "사람이 한 번 훑어본다",
+            "버전이라는 오류를 만나도 그 가상 환경에서",
             "5번 연달아 돌려주면 멈춘다",
             "NASD는 실전에서는 미국 전체, 모의투자에서는 나스닥만이다",
         ):
