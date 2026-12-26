@@ -27,8 +27,8 @@ from typing import Any
 
 import pytest
 
-from ante.account.models import Account
-from ante.eventbus.events import OrderModifyRejectedEvent
+from ante.account.models import Account, AccountStatus
+from ante.eventbus.events import NotificationEvent, OrderModifyRejectedEvent
 from ante.rule.base import RuleResult
 from tests.unit._rule_verdict_rig import (
     BUDGET,
@@ -520,6 +520,42 @@ async def test_an_unreadable_order_record_refuses_the_modify(
     assert (rejected.symbol, rejected.side, rejected.price) == ("", "", 990.0)
     record = await made.desk.tracker.get(made.order_id)
     assert record is not None and record.status == "open"
+
+
+@pytest.mark.parametrize(
+    ("state", "own"),
+    [
+        ("suspended", "account_suspended"),
+        ("unreadable", "account_status_unavailable"),
+    ],
+)
+async def test_an_unreadable_record_hides_the_account_status_of_the_refusal(
+    made: Bench, monkeypatch: pytest.MonkeyPatch, state: str, own: str
+) -> None:
+    """한계: 계좌의 상태로 막힐 정정도 주문 기록을 읽지 못하면 그 거부 하나로 끝난다.
+
+    계좌 상태의 사유와 운영자 알림은 나가지 않는다. 기록을 읽으면 둘 다 나간다.
+    """
+
+    async def broken(order_id: str) -> None:
+        raise RuntimeError("기록을 읽지 못함")
+
+    await made.rest("sell")
+    if state == "suspended":
+        made.desk.account.status = AccountStatus.SUSPENDED
+    else:
+        made.accounts.fail_from = 1
+    seen = await made.publish(made.modify())
+    assert (seen.outcome, len(seen.of(NotificationEvent))) == ((0, 0, [own]), 1)
+
+    monkeypatch.setattr(
+        made.engine, "_order_tracker", type("T", (), {"get": staticmethod(broken)})
+    )
+    seen = await made.publish(made.modify())
+    assert (seen.outcome, len(seen.of(NotificationEvent))) == (
+        (0, 0, [MODIFY_ERROR]),
+        0,
+    )
 
 
 @pytest.mark.parametrize("record", ["none", "other_account", "no_tracker"])
