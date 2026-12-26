@@ -11,7 +11,7 @@ import pytest
 
 from ante.broker.kis import DEFAULT_MAX_PAGINATION_PAGES
 from ante.broker.mock import FillMode, MockBrokerAdapter
-from ante.broker.stop_limit_watch import StopLimitWatch
+from ante.broker.stop_limit_watch import HELD_MAX, StopLimitWatch
 from ante.eventbus.events import NotificationEvent
 from ante.notification.service import NotificationService
 from ante.trade.order_tracker import OrderStatus
@@ -185,6 +185,78 @@ async def test_only_the_failed_one_of_two_alerts_is_told_again(
     assert told(bus.sent) == [*both, failed]
 
 
+async def test_a_failed_alert_of_an_order_already_filled_is_told(bench: Bench) -> None:
+    """다음 폴에는 열린 주문이 없어 이력도 읽지 않는다."""
+    await bench.order(side="buy")
+    bus = Bus(1, 2)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    row = filled(sll_buy_dvsn_cd="02", stpm_cndt_pric="")
+    for _ in range(5):
+        await bench.poll(row)
+    assert bench.broker.calls == 1
+    assert (bus.tries, told(bus.sent)) == (3, [(PRICE, ("1",))])
+
+
+async def test_a_failed_alert_of_a_cancel_is_told_after_1530(bench: Bench) -> None:
+    await bench.order()
+    bus = Bus(1)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    gone = own(cncl_yn="Y")
+    await bench.poll(gone, after=5.5 * 3600 - 90)
+    await bench.poll(gone)
+    assert (bus.tries, bus.sent) == (1, [])
+    for _ in range(3):
+        await bench.poll(gone)
+    assert (bus.tries, told(bus.sent)) == (2, [(ENDED, ("1",))])
+
+
+async def test_a_held_alert_is_told_as_it_was_judged(bench: Bench) -> None:
+    """들고 있는 동안 행이 바뀌어도 처음 본 것을 적고, 그 주문의 다른 알림은 더 없다."""
+    await bench.order()
+    bus = Bus(1)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    await bench.poll(own(rjct_qty="4", stpm_cndt_pric=""))
+    for _ in range(3):
+        await bench.poll(own(cncl_yn="Y", stpm_cndt_pric=""))
+    assert told(bus.sent) == [(ENDED, ("1",))]
+    assert "거부 수량 4주" in bus.sent[0].message
+
+
+async def test_a_failing_watch_still_tells_what_it_holds(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await bench.order()
+    bus = Bus(1)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    await bench.poll(REJECTED)
+    monkeypatch.setattr(StopLimitWatch, "judge", lambda *_: 1 / 0)
+    await bench.poll(REJECTED)
+    assert told(bus.sent) == [(ENDED, ("1",))]
+
+
+async def test_what_is_held_is_bounded_and_every_alert_is_tried_once(
+    bench: Bench, caplog: pytest.LogCaptureFixture
+) -> None:
+    """한 폴의 알림은 모두 한 번은 낸다. 넘치면 다음 판정에서 오래된 것을 버린다."""
+    count = HELD_MAX + 3
+    for n in range(1, count + 1):
+        await bench.order(f"{n:010d}", side="buy")
+    bus = Bus(*range(1, count + 1))
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    rows = [
+        filled(f"{n:010d}", sll_buy_dvsn_cd="02", stpm_cndt_pric="")
+        for n in range(1, count + 1)
+    ]
+    await bench.poll(*rows)
+    assert (bus.tries, bus.sent) == (count, [])
+    await bench.order("0000000900", side="buy")
+    await bench.poll(own("0000000900", sll_buy_dvsn_cd="02"))
+    assert told(bus.sent) == [(PRICE, (str(n),)) for n in range(4, count + 1)]
+    dropped = [r for r in caplog.records if "내지 못한 알림을 버림" in r.getMessage()]
+    assert [r.levelname for r in dropped] == ["WARNING"]
+    assert bench.scheduler._stop_limit_watch.held == ()
+
+
 async def test_an_alert_that_cannot_be_written_is_told_by_the_next_poll(
     bench: Bench,
 ) -> None:
@@ -324,6 +396,19 @@ async def test_limit_1_a_cancel_after_1530_is_missed(bench: Bench) -> None:
     assert record is not None and record.status == "open"
 
 
+async def test_limit_1_a_wider_gap_between_polls_misses_more(bench: Bench) -> None:
+    """15:25에 처음 보인 취소. 실패한 폴의 백오프로 둘째가 15:33이면 알리지 않는다."""
+    await bench.order()
+    gone = own(cncl_yn="Y")
+    assert await bench.poll(gone, after=5.5 * 3600 - 300) == []
+    bench.broker.error = ConnectionError("down")
+    with pytest.raises(ConnectionError):
+        await bench.poll(gone)
+    bench.broker.error = None
+    for _ in range(3):
+        assert await bench.poll(gone, after=420.0) == []
+
+
 @pytest.mark.parametrize("where", ["history", "apply"])
 async def test_limit_2_the_watch_rests_while_the_poll_fails(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, where: str
@@ -353,6 +438,20 @@ async def test_limit_3_a_new_poller_tells_it_again(bench: Bench) -> None:
     assert await bench.poll(REJECTED) == [(ENDED, ("1",))]
     bench.scheduler = first
     assert await bench.poll(REJECTED) == []
+
+
+async def test_limit_3_a_new_poller_does_not_hold_the_failed_alert(
+    bench: Bench,
+) -> None:
+    await bench.order(side="buy")
+    bus = Bus(1)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    row = filled(sll_buy_dvsn_cd="02", stpm_cndt_pric="")
+    await bench.poll(row)
+    bench.scheduler = bench.new_scheduler(eventbus=bus)
+    for _ in range(3):
+        await bench.poll(row)
+    assert (bus.tries, bus.sent) == (1, [])
 
 
 async def test_limit_4_a_cut_history_looks_like_a_missing_order(bench: Bench) -> None:

@@ -30,6 +30,7 @@ WATCH, POLLER = "broker/stop_limit_watch.py", "broker/fill_scheduler.py"
 FOUR = {"original_order_id", "stop_price", "rejected_quantity", "cancelled"}
 POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 STEP = (POLLER, "FillReconcileScheduler._watch_stop_limits")
+TELL = (POLLER, "FillReconcileScheduler._tell_stop_limits")
 JOINED = (POLLER, "FillReconcileScheduler._filled_since_start")
 CLI = ("cli/commands/broker.py", "order_history._run_order_history")
 IPC = ("ipc/registry.py", "_handle_broker_order_history")
@@ -99,7 +100,7 @@ def reached(sources: _Sources) -> set[str]:
     return {
         ast.unparse(node.func)
         for site, node in _nodes({POLLER: sources[POLLER]})
-        if site in (STEP, JOINED)
+        if site in (STEP, JOINED, TELL)
         and isinstance(node, ast.Call)
         and ast.unparse(node.func).startswith("self.")
     }
@@ -125,8 +126,11 @@ def test_every_adapter_that_takes_a_stop_limit_gives_the_four_columns() -> None:
 
 def test_the_watch_runs_once_at_the_end_of_a_poll() -> None:
     assert watched_last(_sources())
-    for name in ("suspects", "judge", "remember"):
+    for name in ("suspects", "judge"):
         assert [site for site, _ in calls(_sources(), name)] == [STEP]
+    assert [site for site, _ in calls(_sources(), "remember")] == [TELL]
+    tells = [site for site, _ in calls(_sources(), "_tell_stop_limits")]
+    assert tells == [POLL, STEP]
 
 
 def test_the_watch_only_reads() -> None:
@@ -135,6 +139,7 @@ def test_the_watch_only_reads() -> None:
         "self._tracker.lookup_order_id",
         "self._tracker.find_by_broker_order",
         "self._filled_since_start",
+        "self._tell_stop_limits",
         "self._stop_limit_watch.suspects",
         "self._stop_limit_watch.judge",
         "self._stop_limit_watch.remember",
@@ -183,8 +188,8 @@ def test_an_earlier_or_second_watch_is_found() -> None:
 
 
 def test_a_write_from_the_watch_is_found() -> None:
-    old = "                    self._stop_limit_watch.remember(finding)\n"
-    extra = '                    await self._tracker.mark_terminal("x", "cancelled")\n'
+    old = "                self._stop_limit_watch.remember(finding)\n"
+    extra = '                await self._tracker.mark_terminal("x", "cancelled")\n'
     changed = _changed(POLLER, old, extra + old)
     assert "self._tracker.mark_terminal" in reached(changed)
 

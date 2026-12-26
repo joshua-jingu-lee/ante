@@ -260,6 +260,7 @@ class FillReconcileScheduler:
             self._account_id, self._late_fill_watch_since(today)
         )
         if not open_orders and not self._fallback_verify and not watch:
+            await self._tell_stop_limits()
             return 0
 
         candidate_dates = [o.submitted_date for o in open_orders]
@@ -360,13 +361,18 @@ class FillReconcileScheduler:
                 )
                 is None
             ]
-            for finding in self._stop_limit_watch.judge(poll, unknown):
-                with self._logging_watch_failure():
-                    event = notification(finding, self._symbol_label)
-                    logger.error("%s\n%s", event.title, event.message)
-                    if self._eventbus is not None:
-                        await self._eventbus.publish(event)
-                    self._stop_limit_watch.remember(finding)
+            self._stop_limit_watch.judge(poll, unknown)
+        await self._tell_stop_limits()
+
+    async def _tell_stop_limits(self) -> None:
+        """감시가 들고 있는 일을 알린다. 실패한 것은 남아 다음 폴에서 다시 난다."""
+        for finding in self._stop_limit_watch.held:
+            with self._logging_watch_failure():
+                event = notification(finding, self._symbol_label)
+                logger.error("%s\n%s", event.title, event.message)
+                if self._eventbus is not None:
+                    await self._eventbus.publish(event)
+                self._stop_limit_watch.remember(finding)
 
     async def _filled_since_start(
         self, filled: list[tuple[str, str]], read: list[OrderTrackerRecord]

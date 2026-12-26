@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _KST = timezone(timedelta(hours=9))
 _REPEATED_POLLS = 2
 _MISSING_POLLS = 3
+HELD_MAX = 100
 
 type _Key = tuple[str, str]
 
@@ -107,6 +108,10 @@ class FindingKind(Enum):
     CANCELLED = auto()
 
 
+_ENDINGS = frozenset({FindingKind.REJECTED, FindingKind.CANCELLED})
+_CONFIRMING = frozenset({FindingKind.REJECTED, FindingKind.STOP_PRICE})
+
+
 @dataclass(frozen=True, slots=True)
 class Finding:
     """알릴 일 하나와 걸린 주문, 근거가 된 행."""
@@ -114,6 +119,10 @@ class Finding:
     kind: FindingKind
     orders: tuple[OrderTrackerRecord, ...]
     row: HistoryRow | None = None
+
+    @property
+    def order_ids(self) -> set[str]:
+        return {order.order_id for order in self.orders}
 
 
 @dataclass(slots=True)
@@ -151,29 +160,48 @@ def _regular_close(order: OrderTrackerRecord) -> datetime:
 
 
 class StopLimitWatch:
-    """폴마다의 판정과 그 기억. 알린 것은 ``remember``를 불러야 기억한다."""
+    """폴마다의 판정과 그 기억.
+
+    판정한 일은 ``held``에 들고 있고, 알린 뒤에 ``remember``를 불러야 빠지고 「알린
+    일」이 된다.
+    """
 
     def __init__(self) -> None:
         self._orders: dict[str, _Seen] = {}
         self._row_polls: dict[_Key, int] = {}
         self._told_rows: set[_Key] = set()
+        self._held: list[Finding] = []
+
+    @property
+    def held(self) -> tuple[Finding, ...]:
+        """아직 알리지 못한 일. 오래된 것부터다."""
+        return tuple(self._held)
 
     def suspects(self, poll: WatchedPoll) -> list[HistoryRow]:
         """대상 주문과 맞아떨어지는 남의 번호의 체결. 추적기가 아는지는 보지 않는다."""
         own = {_order_key(order) for order in poll.targets}
+        held = {finding.row.key for finding in self._held if finding.row is not None}
         return [
             row
             for row in poll.rows
             if row.filled_quantity > 0
             and row.key not in own
             and row.key not in self._told_rows
+            and row.key not in held
             and self._matches(poll, row)[0]
         ]
 
-    def judge(
-        self, poll: WatchedPoll, unknown: Collection[HistoryRow]
-    ) -> list[Finding]:
-        """폴 하나를 판정한다. ``unknown``은 추적기가 모르는 ``suspects``의 행이다."""
+    def judge(self, poll: WatchedPoll, unknown: Collection[HistoryRow]) -> None:
+        """폴 하나를 판정해 알릴 일을 ``held``에 더한다.
+
+        ``unknown``은 추적기가 모르는 ``suspects``의 행이다. 전부터 들고 있던 것이
+        ``HELD_MAX``를 넘으면 오래된 것부터 버린다.
+        """
+        if dropped := self._held[:-HELD_MAX]:
+            self._held = self._held[-HELD_MAX:]
+            logger.warning(
+                "스톱지정가의 감시가 내지 못한 알림을 버림: %d건", len(dropped)
+            )
         self._told_rows = {k for k in self._told_rows if k[1] >= poll.from_date}
         self._orders = {
             order.order_id: self._orders.get(order.order_id) or _Seen()
@@ -182,21 +210,24 @@ class StopLimitWatch:
         findings = list(self._unknown_fills(poll, unknown))
         for order in poll.open_orders:
             findings.extend(self._own_order(poll, order, self._orders[order.order_id]))
-        return findings
+        self._held.extend(findings)
 
     def remember(self, finding: Finding) -> None:
         """알린 일을 적는다. 다음 폴부터 같은 일을 알리지 않는다."""
+        self._held = [held for held in self._held if held is not finding]
         if finding.kind is FindingKind.UNKNOWN_FILL:
             if finding.row is not None:
                 self._told_rows.add(finding.row.key)
             return
         for order in finding.orders:
-            seen = self._orders[order.order_id]
+            seen = self._orders.get(order.order_id)
+            if seen is None:
+                continue
             if finding.kind is FindingKind.MISSING:
                 seen.told_missing = True
-            if finding.kind in (FindingKind.REJECTED, FindingKind.CANCELLED):
+            if finding.kind in _ENDINGS:
                 seen.told_ended = True
-            if finding.kind in (FindingKind.REJECTED, FindingKind.STOP_PRICE):
+            if finding.kind in _CONFIRMING:
                 seen.confirmed = True
 
     @staticmethod
@@ -227,7 +258,9 @@ class StopLimitWatch:
         """자기 행의 조건 가격과 있음(나), 거부와 취소(다)."""
         row = next((r for r in poll.rows if r.key == _order_key(order)), None)
         self._warn_unknown(order, row, seen)
-        if row is not None and row.rejected and not seen.told_ended:
+        held = {f.kind for f in self._held if order.order_id in f.order_ids}
+        ended = seen.told_ended or not held.isdisjoint(_ENDINGS)
+        if row is not None and row.rejected and not ended:
             yield Finding(FindingKind.REJECTED, (order,), row)
             return
 
@@ -235,16 +268,17 @@ class StopLimitWatch:
         seen.cancelled_polls = 0 if cancel is None else seen.cancelled_polls + 1
         if (
             seen.cancelled_polls >= _REPEATED_POLLS
-            and not seen.told_ended
+            and not ended
             and poll.at < _regular_close(order)
         ):
             yield Finding(FindingKind.CANCELLED, (order,), cancel)
 
-        if seen.confirmed:
+        if seen.confirmed or not held.isdisjoint(_CONFIRMING):
             return
         seen.missing_polls = seen.missing_polls + 1 if row is None else 0
         if row is None:
-            if seen.missing_polls >= _MISSING_POLLS and not seen.told_missing:
+            told = seen.told_missing or FindingKind.MISSING in held
+            if seen.missing_polls >= _MISSING_POLLS and not told:
                 yield Finding(FindingKind.MISSING, (order,))
         elif row.stop_price is None or _stop_differs(row.stop_price, order):
             yield Finding(FindingKind.STOP_PRICE, (order,), row)
