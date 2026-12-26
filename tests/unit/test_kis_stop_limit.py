@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError, BrokerError
+from ante.broker.circuit_breaker import CircuitState
+from ante.broker.exceptions import (
+    ORDER_OUTCOME_UNKNOWN,
+    APIError,
+    BrokerError,
+    CircuitOpenError,
+)
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.models import StopLimitTerms
 from ante.core.time import business_date_kst
@@ -298,6 +304,94 @@ async def test_the_waits_of_both_bodies_are_the_waits_of_one(
     made._retry_handler._backoff_base = 1.0
     await outcome(made.cancel_order("777", stop_limit=TERMS))
     assert waits == [1.0, 2.0, 4.0]
+
+
+def half_open(made: KISDomesticAdapter) -> None:
+    """차단기를 연 뒤 회복 시간이 지난 것으로 둔다."""
+    for _ in range(5):
+        made.circuit_breaker.record_failure()
+    made.circuit_breaker._recovery_timeout = 0.0
+    assert made.circuit_breaker.state is CircuitState.HALF_OPEN
+    made.circuit_breaker._recovery_timeout = 60.0
+
+
+# 앞서 쌓인 실패(없으면 반열림), 첫 바디의 거부 앞의 일시 코드의 수, 끝의 상태
+CONTINUED = [
+    pytest.param(4, 1, "open", id="threshold"),
+    pytest.param(2, 3, "open", id="threshold-late"),
+    pytest.param(None, 1, "open", id="half-open"),
+    pytest.param(None, 0, "closed", id="half-open-refused-at-once"),
+]
+
+
+@pytest.mark.parametrize(("before", "transient", "state"), CONTINUED)
+async def test_the_second_body_goes_out_after_the_breaker_opened(
+    before: int | None, transient: int, state: str
+) -> None:
+    """취소의 도중에 차단기가 열려도 그 취소의 둘째 바디는 나간다."""
+    wire = Wire(*[refused(TRANSIENT)] * transient, refused(UNREGISTERED), ACCEPTED)
+    made = adapter(wire)
+    if before is None:
+        half_open(made)
+    for _ in range(before or 0):
+        made.circuit_breaker.record_failure()
+    counted = failures(made)
+
+    assert await made.cancel_order("777", stop_limit=TERMS)
+
+    assert wire.bodies == [NEW] * (transient + 1) + [OLD]
+    assert counted == [transient]
+    assert made.circuit_breaker.state == state
+
+
+async def test_the_failures_of_the_second_body_are_still_recorded() -> None:
+    wire = Wire(refused(UNREGISTERED), refused(TRANSIENT))
+    made = adapter(wire)
+    half_open(made)
+    counted = failures(made)
+    assert await outcome(made.cancel_order("777", stop_limit=TERMS)) == TRANSIENT
+    assert (wire.bodies, counted) == ([NEW] + [OLD] * 4, [4])
+    assert made.circuit_breaker.state == "open"
+
+
+CALLS = {
+    "market": lambda a: a.place_order("005930", "sell", 3),
+    "limit": lambda a: a.place_order("005930", "sell", 3, "limit", 69_000.0),
+    "stop_limit": lambda a: a.place_order(
+        "005930", "sell", 3, "stop_limit", 69_000.0, 69_500.0
+    ),
+    "cancel": lambda a: a.cancel_order("777"),
+    "stop_limit-cancel": lambda a: a.cancel_order("777", stop_limit=TERMS),
+}
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+async def test_an_open_breaker_lets_nothing_out(call: Any) -> None:
+    wire = Wire()
+    made = adapter(wire)
+    for _ in range(5):
+        made.circuit_breaker.record_failure()
+    with pytest.raises(CircuitOpenError):
+        await call(made)
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+async def test_each_call_asks_the_breaker_once(call: Any) -> None:
+    """재시도가 있어도, 바디가 둘이어도 부름 하나는 차단기를 처음에 한 번만 본다."""
+    wire = Wire(refused(TRANSIENT), refused(UNREGISTERED), ACCEPTED)
+    made = adapter(wire)
+    asked: list[int] = []
+    check = made.circuit_breaker.check
+
+    def spy() -> None:
+        asked.append(len(wire.sent))
+        check()
+
+    made.circuit_breaker.check = spy  # type: ignore[method-assign]
+    await outcome(call(made))
+    assert asked == [0]
+    assert len(wire.sent) > 1
 
 
 class Held(_Ctx):

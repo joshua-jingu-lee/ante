@@ -3,25 +3,34 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, time, timedelta, timezone, tzinfo
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ante.account.models import Account, TradingMode
+from ante.account.presets import BROKER_PRESETS
+from ante.account.service import AccountService
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
 from ante.broker.models import StopLimitTerms
 from ante.broker.order_types import account_order_types
 from ante.broker.test import TestBrokerAdapter
+from ante.cli.commands.account import _resolve_credentials
+from ante.contracts.cli_errors import AccountUnknownCredentialKeyError
 from ante.core import clock
 from ante.core.database import Database
+from ante.eventbus.bus import EventBus
 from ante.eventbus.events import (
     Event,
     NotificationEvent,
     OrderApprovedEvent,
+    OrderFailedEvent,
     OrderRejectedEvent,
 )
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -191,6 +200,64 @@ def test_the_definition_reads_the_same_server_as_the_adapter(
     assert account_order_types("kis-domestic", config, VIRTUAL) == {"market", "limit"}
 
 
+ABSENT = object()
+PAPER_VALUES = (ABSENT, True, False, None, 0, 1, "", "false", "true")
+
+
+@pytest.mark.parametrize("stored", PAPER_VALUES, ids=lambda v: f"config-{v!r:.8}")
+@pytest.mark.parametrize("secret", PAPER_VALUES, ids=lambda v: f"credential-{v!r:.8}")
+async def test_paper_kept_in_the_credentials_only_narrows_the_definition(
+    tmp_path: Any, secret: Any, stored: Any
+) -> None:
+    """어댑터는 인증정보까지 합쳐 읽고 정의는 설정만 읽는다.
+
+    답은 인증정보에만 거짓 값이 있을 때만 갈리고, 그때 정의는 모의투자로 읽어 덜
+    받는다. 어댑터의 서버가 받지 않는 유형을 정의가 받는 칸은 없다.
+    """
+    saved = make_account(
+        ACCT, broker_config={} if stored is ABSENT else {"is_paper": stored}
+    )
+    saved.credentials = {
+        **KIS_KEYS,
+        **({} if secret is ABSENT else {"is_paper": secret}),
+    }
+    db = Database(str(tmp_path / "accounts.db"))
+    await db.connect()
+    try:
+        service = AccountService(db=db, eventbus=EventBus())
+        await service.initialize()
+        await service.create(saved)
+        adapter = await service._build_broker_adapter(ACCT)
+        read = await service.get(ACCT)
+    finally:
+        await db.close()
+
+    accepted = account_order_types("kis-domestic", read.broker_config, LIVE)
+    by_server = {"market", "limit"} | (
+        {"stop_limit"} if "openapi." in adapter.base_url else set()
+    )
+    splits = stored is ABSENT and secret is not ABSENT and not secret
+
+    assert (accepted != by_server) is splits
+    assert accepted <= by_server
+    if splits:
+        assert accepted == {"market", "limit"}
+
+
+def test_no_command_keeps_paper_in_the_credentials() -> None:
+    """인증정보의 키는 프리셋의 필수 키뿐이고 그 안에 모의 여부가 없다."""
+    keys = {k for p in BROKER_PRESETS.values() for k in p.required_credentials}
+    assert keys and "is_paper" not in keys
+    with pytest.raises(AccountUnknownCredentialKeyError):
+        _resolve_credentials(
+            fmt=None,  # type: ignore[arg-type]
+            required_keys=sorted(keys),
+            direct_pairs=("is_paper=false",),
+            env_pairs=(),
+            file_pairs=(),
+        )
+
+
 @pytest.mark.parametrize("config", [None, "is_paper=false", [("is_paper", False)]])
 def test_a_config_that_is_not_a_mapping_is_read_as_empty(config: object) -> None:
     assert account_order_types("kis-domestic", config, LIVE) == {"market", "limit"}
@@ -326,8 +393,27 @@ async def test_the_notice_names_the_order(
         f"계좌 `{ACCT}` · 봇 `{BOT}`",
         f"{label} `{SYMBOL}` · 유형 `stop`",
         "받는 유형: `limit`, `market`",
-        "같은 주문의 거부는 하루에 한 번 알립니다.",
+        "같은 주문의 거부는 6시간 동안 다시 알리지 않습니다.",
     ]
+
+
+@pytest.mark.parametrize("kind", ["", " ", "market ", "Market"])
+@pytest.mark.parametrize("name", ["virtual-kis", "kis-real"])
+async def test_a_blank_or_padded_type_is_not_read_as_market(
+    build: Build, name: str, kind: str
+) -> None:
+    chain = await build(ACCOUNTS[name][0])
+    await chain.ask(kind)
+    assert chain.counts() == REFUSED
+
+
+async def test_the_notice_keeps_its_shape_with_odd_values(virtual: Chain) -> None:
+    """긴 값은 줄이고 백틱은 지워, 전송의 길이 제한과 서식을 깨지 않는다."""
+    await virtual.ask("st`op" + "x" * 5000, symbol="0`05930")
+
+    (note,) = virtual.seen[NotificationEvent]
+    line = note.message.splitlines()[1]
+    assert line == f"매도 `005930` · 유형 `{('stop' + 'x' * 5000)[:200]}…`"
 
 
 @pytest.mark.parametrize("kind", ["stop", None, [], {"a": 1}])
@@ -360,15 +446,104 @@ async def test_each_part_of_the_order_is_told_on_its_own(
     assert virtual.counts() == {"거부": 4, "알림": 2}
 
 
-async def test_the_next_korean_day_tells_again(virtual: Chain, fixed: Fixed) -> None:
-    fixed.at = NOON.replace(hour=23, minute=59)
+async def test_the_same_order_is_told_again_after_six_hours(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """다시 세는 것은 마지막 발행부터이고, 지난 기억은 지운다."""
+    told = [1, 1, 2, 2, 3]
+    minutes = [0, 359, 360, 719, 720]
+    for at, notices in zip(minutes, told, strict=True):
+        fixed.at = NOON + timedelta(minutes=at)
+        if at == 0:
+            await virtual.ask("stop", symbol="000660")
+        await virtual.ask("stop")
+        assert len(virtual.seen[NotificationEvent]) == notices + 1, at
+    assert len(virtual.engine._refusals_told) == 1
+
+
+async def test_refusals_through_the_night_are_told_in_the_daytime(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """밤에 시작해 쉬지 않고 거부돼도 날마다 낮에 발행이 있다.
+
+    무음 시간대가 자정을 덮으면 밤의 알림은 버려진다. 날이 바뀔 때마다 한 번이면
+    그 한 번이 늘 밤에 나서 사람에게 가지 않는다.
+    """
+    start = NOON.replace(hour=23, minute=30)
+    at: list[datetime] = []
+    virtual.bus.subscribe(NotificationEvent, lambda _: at.append(fixed.at))
+    for step in range(4 * 24 * 6):
+        fixed.at = start + timedelta(minutes=10 * step)
+        await virtual.ask("stop")
+
+    gaps = {later - earlier for earlier, later in itertools.pairwise(at)}
+    assert gaps == {timedelta(hours=6)}
+    days = {(start + timedelta(days=n)).date() for n in range(1, 4)}
+    assert {t.date() for t in at if 7 <= t.hour < 23} >= days
+
+
+async def test_refusals_only_at_night_are_all_told_at_night(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """알려진 한계: 엔진은 무음을 보지 않는다. 밤에만 거부되면 낮의 발행이 없다."""
+    at: list[datetime] = []
+    virtual.bus.subscribe(NotificationEvent, lambda _: at.append(fixed.at))
+    nights = [NOON.replace(hour=2) + timedelta(days=n) for n in range(5)]
+    for fixed.at in nights:
+        await virtual.ask("stop")
+
+    assert at == nights
+    assert [t for t in at if 7 <= t.hour < 23] == []
+
+
+async def test_a_clock_that_goes_back_does_not_silence_the_notice(
+    virtual: Chain, fixed: Fixed
+) -> None:
     await virtual.ask("stop")
-    fixed.at += timedelta(minutes=1)
+    fixed.at = NOON - timedelta(days=2)
     await virtual.ask("stop")
     assert virtual.counts() == {"거부": 2, "알림": 2}
-    fixed.at = fixed.at.replace(hour=9)
     await virtual.ask("stop")
     assert virtual.counts() == {"거부": 3, "알림": 2}
+
+
+async def test_a_cancelled_notice_is_told_at_the_next_refusal(
+    virtual: Chain, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """발행 도중 끊긴 알림은 알린 것으로 치지 않는다."""
+    publish = virtual.bus.publish
+    entered = asyncio.Event()
+
+    async def stuck(event: Event) -> None:
+        if isinstance(event, NotificationEvent):
+            entered.set()
+            await asyncio.Event().wait()
+        await publish(event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(virtual.bus, "publish", stuck)
+        work = asyncio.create_task(virtual.ask("stop"))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+        finally:
+            work.cancel()
+            (ended,) = await asyncio.gather(work, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError)
+    assert virtual.counts() == {"거부": 1}
+
+    await virtual.ask("stop")
+    assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+async def test_a_restarted_engine_tells_again_within_the_interval(
+    fixed: Fixed, build: Build
+) -> None:
+    """알린 것의 기억은 엔진의 메모리뿐이라 재기동 뒤에는 간격 안에서도 다시 알린다."""
+    for _ in range(2):
+        chain = await build(account("kis-domestic", VIRTUAL))
+        await chain.ask("stop")
+        await chain.ask("stop")
+        assert chain.counts() == {"거부": 2, "알림": 1}
 
 
 @pytest.mark.parametrize("broken", ["build", "publish"])
@@ -406,6 +581,97 @@ async def test_the_rejection_comes_before_the_notice(virtual: Chain) -> None:
     assert order == ["거부", "알림"]
 
 
+PRICE_TITLE = "스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요"
+WRONG = (None, 0, -1.0, float("nan"), float("inf"), "100")
+
+
+@pytest.fixture
+async def real(fixed: Fixed, build: Build) -> Chain:
+    return await build(account("kis-domestic", LIVE, is_paper=False))
+
+
+@pytest.mark.parametrize(("side", "level"), [("sell", "error"), ("buy", "warning")])
+@pytest.mark.parametrize("field", ["price", "stop_price"])
+@pytest.mark.parametrize("value", WRONG, ids=repr)
+async def test_a_stop_limit_with_a_wrong_price_is_told(
+    real: Chain, side: str, level: str, field: str, value: Any
+) -> None:
+    for _ in range(3):
+        await real.ask("stop_limit", side, **{field: value})
+
+    assert real.counts() == {"거부": 3, "알림": 1}
+    (note,) = real.seen[NotificationEvent]
+    assert (note.level, note.title, note.category) == (level, PRICE_TITLE, "trade")
+    reason = real.seen[OrderRejectedEvent][0].reason
+    assert field in reason
+    assert note.message.splitlines() == [
+        f"계좌 `{ACCT}` · 봇 `{BOT}`",
+        f"{'매도' if side == 'sell' else '매수'} `{SYMBOL}`",
+        "지정가(`price`)와 조건 가격(`stop_price`)이 모두 있어야 합니다.",
+        f"사유: `{reason}`",
+        "같은 주문의 거부는 6시간 동안 다시 알리지 않습니다.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "over"),
+    [
+        ("limit", {"price": None}),
+        ("limit", {"price": 0}),
+        ("limit", {"price": float("nan")}),
+        ("market", {"stop_price": -1.0}),
+        ("stop_limit", {"quantity": 0}),
+        ("stop_limit", {"symbol": "bad"}),
+    ],
+)
+async def test_the_other_wrong_values_stay_untold(
+    real: Chain, kind: str, over: dict[str, Any]
+) -> None:
+    await real.ask(kind, **over)
+    assert real.counts() == {"거부": 1}
+
+
+async def test_a_wrong_price_is_told_again_after_the_interval_and_not_lost(
+    real: Chain, fixed: Fixed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """실패한 알림은 거부를 바꾸지 않고 다음에 다시, 성공한 뒤에는 6시간 뒤에 다시다."""
+
+    def fail(*_: Any) -> NotificationEvent:
+        raise RuntimeError("알림의 가짜 실패")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine_module, "_stop_limit_price_notification", fail)
+        await real.ask("stop_limit", price=None)
+    assert real.counts() == {"거부": 1}
+    told = {0: 1, 5: 1, 6: 2}
+    for hours, notices in told.items():
+        fixed.at = NOON + timedelta(hours=hours)
+        await real.ask("stop_limit", price=None)
+        assert real.counts()["알림"] == notices
+
+
+async def test_another_reason_of_the_same_order_waits_for_the_interval(
+    real: Chain, fixed: Fixed
+) -> None:
+    """지정가를 고친 뒤 조건 가격이 틀려도 6시간 안에는 둘째 알림이 없다."""
+    await real.ask("stop_limit", price=None)
+    await real.ask("stop_limit", stop_price=None)
+    first, second = real.seen[OrderRejectedEvent]
+    assert first.reason != second.reason
+    assert real.counts() == {"거부": 2, "알림": 1}
+
+    fixed.at = NOON + timedelta(hours=6)
+    await real.ask("stop_limit", stop_price=None)
+    assert real.counts() == {"거부": 3, "알림": 2}
+
+
+async def test_an_unaccepted_stop_limit_is_told_by_its_type(virtual: Chain) -> None:
+    """받지 않는 계좌에서는 가격이 없어도 유형의 거부와 그 알림이 먼저다."""
+    await virtual.ask("stop_limit", price=None)
+    (note,) = virtual.seen[NotificationEvent]
+    assert note.title == TITLE
+
+
 class Telegram(NotificationAdapter):
     """전송을 붙들 수 있는 가짜 텔레그램."""
 
@@ -414,6 +680,7 @@ class Telegram(NotificationAdapter):
         self.gate.set()
         self.started = asyncio.Event()
         self.titles: list[str] = []
+        self.accepts = True
 
     async def send(self, level: NotificationLevel, message: str) -> bool:
         return True
@@ -428,7 +695,21 @@ class Telegram(NotificationAdapter):
         self.started.set()
         await self.gate.wait()
         self.titles.append(title)
-        return True
+        return self.accepts
+
+
+async def until_idle(service: NotificationService) -> None:
+    """줄에 넣은 알림을 작업자가 모두 처리할 때까지 기다린다."""
+
+    async def poll() -> None:
+        while service._queue or service._critical or not _rested(service._drain_task):
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), 5)
+
+
+def _rested(task: asyncio.Task[None] | None) -> bool:
+    return task is None or task.done()
 
 
 async def test_a_stuck_notice_does_not_hold_the_next_order(virtual: Chain) -> None:
@@ -458,20 +739,94 @@ async def test_a_stuck_notice_does_not_hold_the_next_order(virtual: Chain) -> No
     ],
     ids=["control", "min-level", "quiet-hours", "telegram-off"],
 )
-async def test_a_dropped_notice_is_not_published_again_that_day(
-    virtual: Chain, muted: dict[str, Any], sent: list[str]
+async def test_a_dropped_notice_waits_for_the_next_interval(
+    virtual: Chain, fixed: Fixed, muted: dict[str, Any], sent: list[str]
 ) -> None:
-    """알려진 한계: 보내지 않고 버린 알림은 그날 다시 발행되지 않는다."""
+    """알려진 한계: 보내지 않고 버린 알림은 6시간 뒤의 거부까지 다시 발행되지 않는다."""
     telegram = Telegram()
-    service = NotificationService(adapter=telegram, eventbus=virtual.bus, **muted)
+    service = NotificationService(
+        adapter=telegram, eventbus=virtual.bus, dedup_window=0, **muted
+    )
     service.subscribe()
     try:
         await virtual.ask("stop")
         await virtual.ask("stop")
+        await until_idle(service)
+        assert telegram.titles == sent
+        assert virtual.counts() == {"거부": 2, "알림": 1}
+        fixed.at = NOON + timedelta(hours=6)
+        await virtual.ask("stop")
+        assert virtual.counts() == {"거부": 3, "알림": 2}
     finally:
         await service.stop()
-    assert telegram.titles == sent
-    assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+async def test_a_notice_that_failed_to_send_waits_for_the_next_interval(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """알려진 한계: 전송의 실패는 규칙 엔진이 모른다."""
+    telegram = Telegram()
+    telegram.accepts = False
+    service = NotificationService(
+        adapter=telegram, eventbus=virtual.bus, dedup_window=0
+    )
+    service.subscribe()
+    try:
+        for hours, tries in ((0, 1), (5, 1), (6, 2)):
+            fixed.at = NOON + timedelta(hours=hours)
+            await virtual.ask("stop")
+            await until_idle(service)
+            assert len(telegram.titles) == tries
+    finally:
+        await service.stop()
+
+
+# ── 가상 실행기의 계좌 조회가 실패할 때 ──
+
+
+async def _executor_without_account(build: Build) -> Chain:
+    """실행기에 잘못 남은 실전 봇이고, 실행기의 계좌 조회만 실패하는 길."""
+    chain = await build(account("kis-domestic", LIVE, is_paper=False))
+    chain.executor.register_bot(BOT)
+
+    async def down(_: str) -> Account:
+        raise RuntimeError("계좌 조회의 가짜 실패")
+
+    lookup: Any = SimpleNamespace(get=down)
+    chain.executor._account_service = lookup
+    return chain
+
+
+async def test_a_failed_lookup_leaves_a_stop_limit_to_the_gateway(
+    build: Build, caplog: pytest.LogCaptureFixture
+) -> None:
+    """실패의 통보 없이 등록 하나로 끝나, 전략이 손절을 다시 내지 않는다."""
+    chain = await _executor_without_account(build)
+
+    with caplog.at_level(logging.WARNING, logger="ante.bot.providers.virtual"):
+        await chain.bus.publish(approved("stop_limit"))
+
+    assert chain.counts() == {"등록": 1, "등록 통보": 1}
+    (record,) = [r for r in caplog.records if r.name == "ante.bot.providers.virtual"]
+    assert record.levelno == logging.WARNING
+    assert "ord-1" in record.getMessage()
+
+
+@pytest.mark.parametrize("kind", ["market", "limit"])
+async def test_a_failed_lookup_still_fails_the_other_types(
+    build: Build, kind: str
+) -> None:
+    """시장가와 지정가의 조회 실패는 전과 같이 실행기의 실패로 끝난다.
+
+    게이트웨이의 제출도 함께 나간다. 전부터 있던 동작이고 옳다고 정한 것이 아니다.
+    """
+    chain = await _executor_without_account(build)
+
+    await chain.bus.publish(approved(kind))
+
+    assert chain.counts() == {"실패": 1, "알림": 1, "제출": 1}
+    (failed,) = chain.seen[OrderFailedEvent]
+    assert failed.error_code == "account_status_unavailable"
 
 
 async def test_the_test_broker_ignores_the_terms_of_a_cancel() -> None:
