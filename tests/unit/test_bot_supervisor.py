@@ -66,10 +66,18 @@ from tests.unit._bot_supervisor_fakes import (
     make_rig,
     settle,
     shut,
+    timers_honoring_at_exit,
 )
 
 SAVED_STOP = Saved(Desired.STOP, Reason.COMMAND, never_ran=True)
 POLICY = Policy(2, True)
+
+
+@pytest.fixture(autouse=True)
+async def _timers_end_with_the_test() -> AsyncIterator[None]:
+    """실패한 테스트의 루프도 닫히게 한다(루프가 닫히기 전에 정리되도록 비동기다)."""
+    with timers_honoring_at_exit():
+        yield
 
 
 @pytest.fixture
@@ -858,15 +866,17 @@ async def test_close_cancels_a_step_handed_after_a_swallowed_cancel() -> None:
             raise asyncio.CancelledError
 
     executor.hook = hook
-    sup.put(intent(Desired.STOP))
-    await drain_turns()
-    sup.put(RunEnded(1, RunEnd.CANCELLED))
-    await drain_turns()
-    assert entered == [PublishKind.STARTED]
-    closing = asyncio.ensure_future(sup.close())
-    await drain_turns()
-    assert not closing.done()
-    gate.set()
+    try:
+        sup.put(intent(Desired.STOP))
+        await drain_turns()
+        sup.put(RunEnded(1, RunEnd.CANCELLED))
+        await drain_turns()
+        assert entered == [PublishKind.STARTED]
+        closing = asyncio.ensure_future(sup.close())
+        await drain_turns()
+        assert not closing.done()
+    finally:
+        gate.set()
     await asyncio.wait_for(closing, 1)
     [(step_, task)] = executor.abandoned
     assert step_ is StopStep.DROP_ACTIONS

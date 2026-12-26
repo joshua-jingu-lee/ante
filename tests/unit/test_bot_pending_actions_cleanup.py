@@ -72,6 +72,7 @@ TABLE: dict[str, dict[str, str]] = {
     "account_running": {},
     "account_wait": {"ending": RUN_FAILED},
     "account_idle": {"ending": NO_RUN},
+    "account_again": {"ending": NO_RUN},
     "account_stopping": {"ending": NO_RUN, "order": CANCELLING},
     "kill_running": {},
     "kill_idle": {"ending": NO_RUN},
@@ -302,6 +303,19 @@ async def _halt_idle(world: World, halt: Callable[[World], Awaitable[None]]) -> 
     await halt(world)
 
 
+async def _halt_again(world: World) -> None:
+    """이미 정지된 계좌에 정지가 다시 온다: 첫 정지 뒤 콜백이 둔 것도 버린다."""
+    await world.idle()
+    await _suspend(world)
+    await world.settled()
+    assert world.pending() == [] and world.rig.sup().state.account_suspended
+    world.at_cancel.clear()
+    await world.rig.seed("ord-third")
+    await world.fill()
+    assert world.pending() == [FILL]
+    await _suspend(world)
+
+
 async def _in_the_cancels(world: World) -> asyncio.Future[Any]:
     """열린 주문의 취소가 답을 기다리는 동안 콜백이 취소를 넣은 정지."""
     await world.running()
@@ -355,6 +369,7 @@ PATHS: dict[str, Callable[[World], Awaitable[None]]] = {
     "account_running": lambda w: _halt_running(w, _suspend),
     "account_wait": _halt_wait,
     "account_idle": lambda w: _halt_idle(w, _suspend),
+    "account_again": _halt_again,
     "account_stopping": _halt_stopping,
     "kill_running": lambda w: _halt_running(w, _kill),
     "kill_idle": lambda w: _halt_idle(w, _kill),

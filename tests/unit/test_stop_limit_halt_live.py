@@ -21,6 +21,8 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderCancelFailedEvent,
     OrderFilledEvent,
+    OrderRejectedEvent,
+    OrderRequestEvent,
 )
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -439,3 +441,51 @@ async def test_a_fill_after_a_restart_is_carried_on(hands: Hands) -> None:
     assert await again.status(order_id) == "filled"
     positions: Any = again.positions.get_positions_sync(BOT, account_id=ACCOUNT)
     assert [(p.quantity, p.avg_entry_price) for p in positions] == [(LOT, LIMIT)]
+
+
+# ── 정지된 계좌의 봇이 낸 주문 요청 (#3871) ──
+
+KINDS = ["market", "limit", "stop_limit"]
+
+
+def _order(kind: str, side: str) -> Any:
+    return stop_limit(side) if kind == "stop_limit" else signal(kind, side)
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_follow_up_after_an_account_halt_is_rejected_by_the_rules(
+    desk: Desk, kind: str, side: str
+) -> None:
+    """정지된 계좌의 봇의 체결 콜백이 낸 요청은 버스에 나가도 규칙 엔진이 거부한다."""
+    await desk.suspend()
+
+    await desk.enter("fill", _order(kind, side))
+
+    assert [e.order_type for e in desk.seen[OrderRequestEvent]] == [kind]
+    assert [e.reason for e in desk.seen[OrderRejectedEvent]] == ["account_suspended"]
+    assert desk.exchange.sent == []
+    assert (desk.reserved(), await desk.open_orders()) == ({}, [])
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_order_past_the_rules_is_refused_by_the_gateway_after_the_halt(
+    desk: Desk, kind: str, side: str
+) -> None:
+    """규칙 엔진을 지난 요청도 제출 직전에 계좌가 정지돼 있으면 게이트웨이가 막는다."""
+    get_broker = desk.accounts.get_broker
+
+    async def suspended(account_id: str) -> Any:
+        desk.account.status = AccountStatus.SUSPENDED
+        return await get_broker(account_id)
+
+    desk.accounts.get_broker = suspended
+
+    await desk.enter("fill", _order(kind, side))
+
+    assert [e.order_type for e in desk.seen[OrderRequestEvent]] == [kind]
+    assert desk.seen[OrderRejectedEvent] == []
+    assert desk.codes() == ["account_suspended"]
+    assert desk.exchange.sent == []
+    assert (desk.reserved(), await desk.open_orders()) == ({}, [])
