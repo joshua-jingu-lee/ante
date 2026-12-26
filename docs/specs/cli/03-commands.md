@@ -498,7 +498,7 @@ strict zero-padded 검증). 어댑터 경계가 요구하는 압축 `YYYYMMDD`�
 폴백 경계는 형제 명령과 같다. `IPC_SERVER_NOT_RUNNING`에서만 직접 연결로 내려가고,
 `IPC_TIMEOUT`과 서버 error envelope은 폴백 없이 원본 코드/메시지로 노출한다.
 
-출력은 BrokerAdapter가 정규화한 8키다: `order_id` / `symbol` / `side` /
+출력은 BrokerAdapter가 정규화한 행에서 고른 8키다: `order_id` / `symbol` / `side` /
 `quantity` / `filled_quantity` / `price` / `status` / `timestamp`. 응답 payload는
 항상 `{"orders": [...]}`(IPC `result`에서는 최상위, CLI `--format json`에서는
 `data.orders`)이며, 빈 결과도 `{"orders": []}`로 통일한다.
@@ -508,7 +508,8 @@ CLI `--help`와 사람용 출력 헤더로 노출해 오독만 줄인다.
 
 - 취소된 주문이 `status="pending"`으로 보인다. 조회 구분이 전체(`CCLD_DVSN="00"`)라
   취소·미체결 행이 함께 오는데 상태는 체결수량 기준 2값으로만 접힌다.
-- 정정/취소 구분과 원주문 번호가 소실되어 정정 행을 원주문과 구별할 수 없다.
+- 정정/취소 구분과 원주문 번호는 어댑터가 읽지만 공개 출력이 내지 않아 정정 행을
+  원주문과 구별할 수 없다.
 - 주문 시각이 소실된다. `timestamp`는 영업일(일자)까지다.
 - `price`는 체결단가와 주문단가를 한 칸에 혼합한다(어느 쪽인지 표시 없음).
 - `timestamp` 어휘가 어댑터마다 다르다(KIS는 `YYYYMMDD`, 그 외는 ISO).

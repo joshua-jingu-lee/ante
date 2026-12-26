@@ -32,8 +32,9 @@ ante broker reconcile --account <account_id> [--fix]
 `reconcile`의 `--fix`는 `broker:read`에 더해 `broker:admin`을 요구한다.
 
 `order-history`는 `BrokerAdapter.get_order_history()`를 노출하는 read-only 표면이다.
-반환 row는 어댑터가 정규화한 8키(`order_id`/`symbol`/`side`/`quantity`/
-`filled_quantity`/`price`/`status`/`timestamp`)이며 증권사 원시 응답 필드는 어댑터
+출력의 행은 어댑터가 정규화한 행에서 고른 8키(`order_id`/`symbol`/`side`/`quantity`/
+`filled_quantity`/`price`/`status`/`timestamp`)다. 어댑터의 행에만 있는 스톱지정가의
+네 칸([04](04-broker-adapter-interface.md))은 CLI와 IPC가 내지 않는다. 증권사 원시 응답 필드는 어댑터
 경계를 넘지 않는다. `--from`/`--to`는 공개 표면 어휘인 ISO `YYYY-MM-DD`로 받고,
 어댑터가 요구하는 압축 `YYYYMMDD`로의 변환은 어댑터 호출 직전 **모든 경로**(런타임
 IPC 핸들러 / 서버 정지 시 직접 연결 폴백)가 공유하는 단일 헬퍼

@@ -75,7 +75,7 @@ def order_expected(row: dict[str, Any], with_prices: bool) -> dict[str, Any]:
 
 
 def fold_expected(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """고치기 전의 ``_fold_order_history``의 식."""
+    """고치기 전의 ``_fold_order_history``의 식과, 원시 칸이 없는 네 칸(#3858)."""
     folded: dict[tuple[str, str], dict[str, Any]] = {}
     for item in rows:
         odno = str(item.get("odno", ""))
@@ -104,6 +104,10 @@ def fold_expected(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "price": price,
                 "status": "filled" if cum_qty > 0 else "pending",
                 "timestamp": ord_dt,
+                "original_order_id": "",
+                "stop_price": None,
+                "rejected_quantity": None,
+                "cancelled": None,
             }
     return list(folded.values())
 
