@@ -14,22 +14,45 @@ from typing import Any
 
 import pytest
 
+from ante.bot.exceptions import BotStateConflict
+from ante.eventbus.events import (
+    OrderApprovedEvent,
+    OrderCancelledEvent,
+    OrderFilledEvent,
+    OrderRejectedEvent,
+)
 from tests.unit._budget_overlap_rig import (
+    ACCOUNT,
     ALLOCATED,
     BOT,
     LIVE,
+    RESERVING,
+    VIRTUAL,
+    Probe,
     Stack,
+    copy_files,
     count,
     until,
     within,
 )
+from tests.unit.test_bot_gateway_refusal import Hold
+from tests.unit.test_treasury_budget_serial import HeldTransaction
 from tests.unit.test_treasury_settlement_neighbours import (
+    FIRST,
     LOT,
     PRICE,
     RESERVED,
     buy,
+    cancelled,
+    settle_and_fail,
+    settle_one,
 )
-from tests.unit.test_treasury_stop_before_settlement import funds, never_publishes
+from tests.unit.test_treasury_stop_before_settlement import (
+    OTHER,
+    funds,
+    never_publishes,
+    unsettled,
+)
 
 CASH = 10_000_000.0
 UNALLOCATED = CASH - ALLOCATED
@@ -128,5 +151,553 @@ async def test_a_failed_refund_leaves_no_reservation_without_an_owner(
         await within(deleting)
     stack.db.execute = execute  # type: ignore[method-assign]
     assert funds(stack) == (ALLOCATED, 0.0, 0.0)
+    assert treasury.get_reservations(BOT) == {}
     assert treasury.unallocated == UNALLOCATED
-    assert stack.problems() == []
+    [row] = await stack.db.fetch_all("SELECT available, reserved FROM bot_budgets")
+    assert row == {"available": ALLOCATED, "reserved": 0.0}
+
+
+# ── 체결의 상태마다: 실전과 가상, 실행 중과 쉬는 봇 ──
+
+
+async def _full(stack: Stack) -> float:
+    _, placed = await buy(stack)
+    await stack.fill(placed, LOT, PRICE)
+    return SPENT
+
+
+async def _open_part(stack: Stack) -> float:
+    """남은 수량은 삭제가 취소한다."""
+    _, placed = await buy(stack)
+    await stack.fill(placed, FIRST, PRICE)
+    return FIRST * PRICE
+
+
+async def _two_fills(stack: Stack) -> float:
+    _, placed = await buy(stack)
+    await stack.fill(placed, FIRST, PRICE)
+    await stack.fill(placed, LOT, PRICE)
+    return SPENT
+
+
+async def _first_settled(stack: Stack) -> float:
+    await _two_fills(stack)
+    await settle_one(stack)
+    assert funds(stack)[2] == FIRST * PRICE
+    return SPENT
+
+
+async def _two_orders(stack: Stack) -> float:
+    await _full(stack)
+    _, placed = await buy(stack, 1_000.0)
+    await stack.fill(placed, FIRST, 1_000.0)
+    return SPENT + FIRST * 1_000.0
+
+
+async def _over_the_reservation(stack: Stack) -> float:
+    _, placed = await buy(stack)
+    await stack.fill(placed, LOT, 60_000.0)
+    return LOT * 60_000.0
+
+
+async def _over_the_budget(stack: Stack) -> float:
+    """미할당에 더할 값이 음수다. 정산한 뒤의 가용과 같다."""
+    _, placed = await buy(stack)
+    await stack.fill(placed, LOT, 120_000.0)
+    return LOT * 120_000.0
+
+
+async def _settled_unmarked(stack: Stack) -> float:
+    """정산은 끝났고 발행됨의 표시만 남았다."""
+    await _full(stack)
+    [row] = await stack.outbox.fetch_unpublished()
+    await stack.publisher._publish_row(row)
+    assert funds(stack)[2] == SPENT
+    return SPENT
+
+
+async def _settled(stack: Stack) -> float:
+    await _full(stack)
+    assert await stack.publisher.catch_up_once() == 1
+    return SPENT
+
+
+async def _settlement_failed(stack: Stack) -> float:
+    """발행됨으로 적혀 기다리는 체결이 아니다. 쓴 돈까지 돌아온다(알려진 한계)."""
+    await _full(stack)
+    await settle_and_fail(stack)
+    return 0.0
+
+
+async def _nothing(stack: Stack) -> float:
+    return 0.0
+
+
+async def _virtual_waiting(stack: Stack) -> float:
+    await unsettled(stack)
+    return 0.0
+
+
+async def _virtual_settled(stack: Stack) -> float:
+    await stack.order("buy", PRICE)
+    assert funds(stack)[2] > 0
+    return 0.0
+
+
+Prepare = Callable[[Stack], Awaitable[float]]
+STATES: list[tuple[str, Prepare]] = [
+    (LIVE, _full),
+    (LIVE, _open_part),
+    (LIVE, _two_fills),
+    (LIVE, _first_settled),
+    (LIVE, _two_orders),
+    (LIVE, _over_the_reservation),
+    (LIVE, _over_the_budget),
+    (LIVE, _settled_unmarked),
+    (LIVE, _settled),
+    (LIVE, _settlement_failed),
+    (LIVE, _nothing),
+    (VIRTUAL, _virtual_waiting),
+    (VIRTUAL, _virtual_settled),
+]
+
+
+@pytest.mark.parametrize("bot", ["running", "stopped"])
+@pytest.mark.parametrize(
+    ("mode", "prepare"), STATES, ids=[f"{m}{p.__name__}" for m, p in STATES]
+)
+async def test_a_delete_gives_back_all_but_the_money_already_spent(
+    boot: Boot, mode: str, prepare: Prepare, bot: str
+) -> None:
+    """뒤늦은 재전달은 지운 봇에 아무것도 쓰지 않고 미할당도 바꾸지 않는다."""
+    stack = await boot(mode, fund=True)
+    manager = await stack.manage()
+    spent = await prepare(stack)
+    if bot == "stopped":
+        await within(manager.stop_bot(BOT))
+    await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+    await stack.publisher.catch_up_once()
+    assert await stack.outbox.fetch_unpublished() == []
+    assert_gone(stack, CASH - spent)
+
+
+async def test_a_delete_that_meets_an_open_order_gives_back_nothing(
+    boot: Boot,
+) -> None:
+    """취소가 거절된 주문이 남으면 환수가 없고, 다시 삭제가 체결분만 빼고 돌려준다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    spent = await _open_part(stack)
+    stack.broker.cancels = [False] * 5
+    with pytest.raises(BotStateConflict):
+        await within(manager.delete_bot(BOT))
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert stack.treasury.unallocated == UNALLOCATED
+    assert count(stack.path, "treasury_reservations") == 1
+    stack.broker.cancels = []
+    await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+
+
+async def test_a_delete_ends_while_the_delivery_is_stuck(boot: Boot) -> None:
+    """체결의 구독자가 멈춰 있어도 삭제가 끝나고, 놓은 뒤에도 값이 그대로다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    spent = await _full(stack)
+    hold = Hold()
+    hold.close()
+
+    async def stuck(_: Any) -> None:
+        await hold.pass_by()
+
+    stack.bus.subscribe(OrderFilledEvent, stuck, priority=1_000)
+    draining = asyncio.create_task(stack.publisher.catch_up_once())
+    try:
+        await until(lambda: hold.seen, "드레인이 구독자를 기다린다")
+        await within(manager.delete_bot(BOT))
+        assert not hold.gate.is_set()
+        assert_gone(stack, CASH - spent)
+    finally:
+        hold.open()
+        await within(draining)
+    assert_gone(stack, CASH - spent)
+
+
+# ── 읽지 못하는 행 ──
+
+
+async def _break(stack: Stack, payload: str) -> str:
+    [row] = await stack.outbox.fetch_unpublished()
+    await stack.db.execute("UPDATE fill_outbox SET payload = ?", (payload,))
+    return str(row["fill_dedup_key"])
+
+
+@pytest.mark.parametrize("payload", ["{", "{}", "[]"])
+async def test_a_row_that_cannot_be_read_stops_the_refund_and_is_named(
+    boot: Boot, caplog: pytest.LogCaptureFixture, payload: str
+) -> None:
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    await _full(stack)
+    key = await _break(stack, payload)
+    held = (ALLOCATED - RESERVED, RESERVED, 0.0)
+    with pytest.raises(RuntimeError, match="예산을 환수하지 않는다") as refused:
+        await stack.treasury.release_budget(BOT)
+    assert key in str(refused.value)
+    with pytest.raises(BotStateConflict, match="다시 삭제하세요"):
+        await within(manager.delete_bot(BOT))
+    [logged] = [r for r in caplog.records if "봇 정리 효과 실패" in r.getMessage()]
+    assert logged.exc_info is not None and key in str(logged.exc_info[1])
+    assert funds(stack) == held
+    assert stack.treasury.unallocated == UNALLOCATED
+    assert count(stack.path, "bot_budgets") == 1
+    assert count(stack.path, "treasury_reservations") == 1
+
+
+async def test_the_row_of_another_bot_or_a_sell_does_not_stop_the_refund(
+    boot: Boot,
+) -> None:
+    """읽지 못하는 행은 그 봇의 매수의 것만 삭제를 막는다."""
+    stack = await boot(fund=True)
+    await stack.treasury.allocate(OTHER, ALLOCATED)
+    await _full(stack)
+    await _break(stack, "{")
+    assert await stack.treasury.release_budget(OTHER) == ALLOCATED
+    assert stack.treasury.unallocated == UNALLOCATED
+    await stack.db.execute("UPDATE order_tracker SET side = 'sell'")
+    assert await stack.treasury.release_budget(BOT) == ALLOCATED
+
+
+async def test_a_virtual_refund_reads_no_fill(boot: Boot) -> None:
+    stack = await boot(VIRTUAL, fund=True)
+    await unsettled(stack)
+    await _break(stack, "{")
+    seen = _count_reads(stack)
+    assert await stack.treasury.release_budget(BOT) == ALLOCATED
+    assert seen == []
+    assert_gone(stack, CASH)
+
+
+@pytest.mark.parametrize(("prepare", "reads"), [(_nothing, 1), (_two_fills, 4)])
+async def test_a_live_refund_adds_at_most_four_reads_for_one_order(
+    boot: Boot, prepare: Prepare, reads: int
+) -> None:
+    """기다리는 체결이 없으면 발행 대기 한 번이다."""
+    stack = await boot(fund=True)
+    await prepare(stack)
+    seen = _count_reads(stack)
+    await stack.treasury.release_budget(BOT)
+    assert len(seen) == reads
+
+
+def _count_reads(stack: Stack) -> list[str]:
+    seen: list[str] = []
+
+    def counted(call: Callable[..., Any]) -> Callable[..., Any]:
+        async def read(sql: str, *args: Any) -> Any:
+            seen.append(sql)
+            return await call(sql, *args)
+
+        return read
+
+    for name in ("fetch_all", "fetch_one", "execute_fetch_all", "execute_fetch_one"):
+        setattr(stack.db, name, counted(getattr(stack.db, name)))
+    return seen
+
+
+async def test_the_recorded_fill_carries_what_the_share_counts(boot: Boot) -> None:
+    """몫은 행의 값으로 센다. 빠진 값은 0으로 읽히므로 기록이 늘 담아야 한다."""
+    stack = await boot(fund=True)
+    order_id, placed = await buy(stack)
+    await stack.fill(placed, FIRST, PRICE)
+    [fill] = await stack.outbox.unpublished_fills(order_id)
+    [row] = await stack.outbox.fetch_unpublished()
+    assert (fill.account_id, fill.side, fill.quantity, fill.price) == (
+        ACCOUNT,
+        "buy",
+        FIRST,
+        PRICE,
+    )
+    assert fill.fill_dedup_key == row["fill_dedup_key"]
+
+
+# ── 저장의 실패와 재기동 ──
+
+
+@pytest.mark.parametrize("cut", ["save", "lookup"])
+async def test_a_failed_refund_changes_nothing_and_the_next_one_finishes(
+    boot: Boot, cut: str
+) -> None:
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    spent = await _full(stack)
+    db, name = stack.db, "execute" if cut == "save" else "fetch_all"
+    call = getattr(db, name)
+
+    async def broken(sql: str, *args: Any) -> Any:
+        if "DELETE FROM treasury_reservations" in sql or "fill_outbox" in sql:
+            raise RuntimeError("DB 실패")
+        return await call(sql, *args)
+
+    setattr(db, name, broken)
+    with pytest.raises(BotStateConflict):
+        await within(manager.delete_bot(BOT))
+    setattr(db, name, call)
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert stack.treasury.unallocated == UNALLOCATED
+    assert count(stack.path, "bot_budgets") == 1
+    assert count(stack.path, "treasury_reservations") == 1
+    await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+
+
+async def test_nothing_is_given_back_before_the_commit(
+    boot: Boot, tmp_path: Path
+) -> None:
+    """커밋 앞에서 죽으면 예산이 남고, 다시 삭제가 쓴 돈만 빼고 돌려준다."""
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    held = stack.watch.hold(RESERVING)
+    deleting = asyncio.create_task(stack.treasury.release_budget(BOT))
+    try:
+        await within(held.entered.wait())
+        assert stack.treasury.unallocated == UNALLOCATED
+        assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+        copy_files(stack.path, tmp_path / "killed")
+    finally:
+        held.release()
+        await within(deleting)
+    assert_gone(stack, CASH - spent)
+    again = await boot(folder="killed")
+    assert funds(again) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert again.treasury.unallocated == pytest.approx(UNALLOCATED)
+    assert await again.treasury.release_budget(BOT) == ALLOCATED
+    assert_gone(again, CASH - spent)
+
+
+async def test_a_redelivery_after_a_kill_writes_nothing_for_the_deleted_bot(
+    boot: Boot, tmp_path: Path
+) -> None:
+    """환수 뒤에 다시 띄우면 미할당은 저장된 잔고로 계산되고 동기화가 바로잡는다."""
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    await stack.treasury.release_budget(BOT)
+    copy_files(stack.path, tmp_path / "killed")
+    again = await boot(folder="killed")
+    assert await again.publisher.catch_up_once() == 1
+    assert_gone(again, CASH)
+    await again.treasury.sync_balance({"cash_d2": CASH - spent})
+    assert_gone(again, CASH - spent)
+
+
+# ── 알려진 한계: 다음 동기화까지 어긋난다 ──
+
+
+async def _sync(stack: Stack, cash: float) -> None:
+    await stack.treasury.sync_balance({"cash_d2": cash})
+
+
+async def test_a_balance_that_already_paid_leaves_less_until_the_next_sync(
+    boot: Boot,
+) -> None:
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    await _sync(stack, CASH - spent)
+    await stack.treasury.release_budget(BOT)
+    assert_gone(stack, CASH - 2 * spent)
+    await _sync(stack, CASH - spent)
+    assert_gone(stack, CASH - spent)
+
+
+async def test_a_buy_recorded_after_the_refund_leaves_more_until_the_next_sync(
+    boot: Boot,
+) -> None:
+    stack = await boot(fund=True)
+    order_id, placed = await buy(stack)
+    await cancelled(stack, order_id)
+    await stack.treasury.release_budget(BOT)
+    await stack.fill(placed, LOT, PRICE)
+    assert await stack.publisher.catch_up_once() == 1
+    assert_gone(stack, CASH)
+    await _sync(stack, CASH - SPENT)
+    assert_gone(stack, CASH - SPENT)
+
+
+async def test_an_unsettled_sell_leaves_less_until_the_next_sync(boot: Boot) -> None:
+    stack = await boot(fund=True)
+    spent = await _settled(stack)
+    placed = await stack.order("sell", PRICE, LOT)
+    await stack.fill(placed, LOT, 60_000.0)
+    await stack.treasury.release_budget(BOT)
+    assert_gone(stack, CASH - spent)
+    assert await stack.publisher.catch_up_once() == 1
+    paid = CASH - spent + LOT * 60_000.0
+    await _sync(stack, paid)
+    assert_gone(stack, paid)
+
+
+async def test_a_buy_whose_settlement_failed_leaves_more_until_the_next_sync(
+    boot: Boot,
+) -> None:
+    stack = await boot(fund=True)
+    await _settlement_failed(stack)
+    await stack.treasury.release_budget(BOT)
+    assert_gone(stack, CASH)
+    await _sync(stack, CASH - SPENT)
+    assert_gone(stack, CASH - SPENT)
+
+
+# ── 삭제된 예산을 만난 정산과 예약 ──
+
+
+def _listen(stack: Stack) -> list[str]:
+    """승인과 거부의 이벤트."""
+    heard: list[str] = []
+
+    async def approved(_: Any) -> None:
+        heard.append("approved")
+
+    async def rejected(event: Any) -> None:
+        heard.append(event.reason.partition(":")[0])
+
+    stack.bus.subscribe(OrderApprovedEvent, approved)
+    stack.bus.subscribe(OrderRejectedEvent, rejected)
+    return heard
+
+
+def _reserve(stack: Stack) -> Any:
+    return stack.bus.publish(stack.validated("late", "buy", 1_000.0))
+
+
+@pytest.mark.parametrize("by", ["settlement", "reservation"])
+async def test_a_refund_that_goes_first_leaves_nothing_to_write(
+    boot: Boot, by: str
+) -> None:
+    """환수 뒤에 잠금을 얻은 정산은 쓰지 않고, 예약은 거부로 끝난다."""
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    heard = _listen(stack)
+    async with stack.db.transaction():
+        deleting = asyncio.create_task(stack.treasury.release_budget(BOT))
+        await until(lambda: stack.db._write_lock._waiters, "환수가 잠금을 기다린다")
+        late = asyncio.create_task(
+            stack.publisher.catch_up_once() if by == "settlement" else _reserve(stack)
+        )
+        await until(lambda: len(stack.db._write_lock._waiters or ()) == 2, "그 뒤에")
+    await within(asyncio.gather(deleting, late))
+    assert_gone(stack, CASH - spent)
+    assert heard == ([] if by == "settlement" else ["insufficient_budget"])
+    assert count(stack.path, "treasury_fill_dedup") == 0
+    assert count(stack.path, "treasury_transactions WHERE bot_id = 'bot-a'") == 2
+    assert stack.treasury._in_submission == []
+
+
+@pytest.mark.parametrize("by", ["settlement", "reservation"])
+async def test_the_next_budget_of_the_same_bot_is_left_alone(
+    boot: Boot, by: str
+) -> None:
+    """지운 예산을 잡은 정산과 예약은 같은 ID로 다시 할당된 예산에도 쓰지 않는다."""
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    heard = _listen(stack)
+    held = HeldTransaction(stack.db)
+    late = asyncio.create_task(
+        stack.publisher.catch_up_once() if by == "settlement" else _reserve(stack)
+    )
+    try:
+        await within(held.entered.wait())
+        await within(stack.treasury.release_budget(BOT))
+        await within(stack.treasury.allocate(BOT, 300_000.0))
+    finally:
+        held.restore()
+        await within(late)
+    assert heard == ([] if by == "settlement" else ["insufficient_budget"])
+    assert funds(stack) == (300_000.0, 0.0, 0.0)
+    assert stack.treasury.get_reservations(BOT) == {}
+    assert stack.treasury.unallocated == CASH - spent - 300_000.0
+    [row] = await stack.db.fetch_all("SELECT available, spent FROM bot_budgets")
+    assert row == {"available": 300_000.0, "spent": 0.0}
+    assert count(stack.path, "treasury_reservations") == 0
+
+
+# ── 환수의 기다림마다 ──
+
+LAUNCHES = ["settle", "reserve", "cancel", "reclaim", "sync", "late fill"]
+
+
+async def _swept(folder: Path, by: str, at: int) -> tuple[int, float, list[str]]:
+    """환수의 ``at`` 번째 기다림에 하나를 띄우고 끝까지 간다(0이면 띄우지 않는다)."""
+    folder.mkdir()
+    stack = await Stack(folder / "ledger.db", LIVE).open(fund=True)
+    treasury = stack.treasury
+    found: list[str] = []
+    launched: list[asyncio.Task[Any]] = []
+    try:
+        order_id, placed = await buy(stack)
+        if by != "late fill":
+            await stack.fill(placed, FIRST, PRICE)
+        spent = FIRST * PRICE
+
+        def launch() -> Any:
+            if by == "settle":
+                return stack.publisher.catch_up_once()
+            if by == "reserve":
+                return _reserve(stack)
+            if by == "cancel":
+                return stack.bus.publish(
+                    OrderCancelledEvent(
+                        account_id=ACCOUNT, order_id=order_id, bot_id=BOT
+                    )
+                )
+            if by == "reclaim":
+                return treasury.reclaim_bot_reservations(BOT)
+            if by == "sync":
+                return _sync(stack, CASH - spent)
+            return stack.fill(placed, FIRST, PRICE)
+
+        def reached(number: int) -> None:
+            if by != "late fill" and treasury.unallocated > CASH - spent + 1e-3:
+                found.append(f"미할당 {treasury.unallocated}")
+            if number == at:
+                loop = asyncio.get_running_loop()
+                launched.append(asyncio.Task(launch(), loop=loop))
+
+        probe = Probe(stack.watch, at_site=reached)
+        await probe.run(treasury.release_budget(BOT))
+        await within(asyncio.gather(*launched))
+        assert len(launched) == int(at > 0)
+        after = treasury.unallocated
+        await stack.publisher.catch_up_once()
+        assert_gone(stack, after)
+        await _sync(stack, CASH - spent)
+        assert_gone(stack, CASH - spent)
+        return len(probe.sites), after, [f"{at}: {problem}" for problem in found]
+    finally:
+        await stack.close()
+
+
+@pytest.mark.parametrize("by", LAUNCHES)
+async def test_anything_at_any_wait_of_the_refund_adds_up(
+    tmp_path: Path, by: str
+) -> None:
+    """지운 봇의 예산과 예약에 아무것도 쓰이지 않고, 미할당은 겹침이 없던 값이다.
+
+    동기화의 잔고는 그 체결을 이미 담은 것이고, 환수가 쓰기 잠금을
+    얻은 뒤의 체결은 환수의 뒤에 기록된다.
+    """
+    sites, _, found = await _swept(tmp_path / "0", by, 0)
+    assert sites > 5
+    after = set()
+    for at in range(1, sites + 1):
+        _, value, problems = await _swept(tmp_path / str(at), by, at)
+        after.add(round(value, 2))
+        found += problems
+    assert found == []
+    spent = FIRST * PRICE
+    if by == "sync":
+        assert after == {CASH - 2 * spent, CASH - spent}
+    elif by == "late fill":
+        assert after == {CASH}
+    else:
+        assert after == {CASH - spent}
