@@ -105,6 +105,7 @@ from ante.contracts.cli_errors import (
     DataValidateInvalidSymbolError,
     DataValidateInvalidTimeframeError,
     FeedFileNotFoundError,
+    FeedInjectInvalidExchangeError,
     FeedInjectInvalidSymbolError,
     FeedInjectInvalidTimeframeError,
     FeedInjectValidationError,
@@ -1091,6 +1092,11 @@ _FILE_NOT_FOUND_SPEC: Final[ErrorSpec] = ErrorSpec(
     category="validation",
 )
 
+_FEED_INJECT_INVALID_EXCHANGE_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="FEED_INJECT_INVALID_EXCHANGE",
+    category="validation",
+)
+
 _FEED_INJECT_INVALID_SYMBOL_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="FEED_INJECT_INVALID_SYMBOL",
     category="validation",
@@ -1281,6 +1287,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     ConfigInvalidValueError: _CONFIG_INVALID_VALUE_SPEC,
     ConfigUnsupportedKeyError: _CONFIG_UNSUPPORTED_KEY_SPEC,
     FeedFileNotFoundError: _FILE_NOT_FOUND_SPEC,
+    FeedInjectInvalidExchangeError: _FEED_INJECT_INVALID_EXCHANGE_SPEC,
     FeedInjectInvalidSymbolError: _FEED_INJECT_INVALID_SYMBOL_SPEC,
     FeedInjectInvalidTimeframeError: _FEED_INJECT_INVALID_TIMEFRAME_SPEC,
     FeedInjectValidationError: _FEED_INJECT_VALIDATION_ERROR_SPEC,

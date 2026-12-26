@@ -355,26 +355,23 @@ def test_data_commands_and_retention_only_see_krx_bars(
     options = ("--timeframe", "1m", "--exchange", exchange)
     assert _inject(csv, data, "005930", *options).exit_code == 0
     seen = exchange == "KRX"
-
     store = ParquetStore(data)
-    assert store.get_storage_usage()["1m"] > 0
-    usage = _data_command(data, "storage")
-    assert "1m" in usage.stdout
-    listed = json.loads(_data_command(data, "list").stdout) if not seen else None
-    if listed is not None:
-        assert listed["datasets"] == [] and listed["count"] == 0
-    else:
-        assert list_datasets(store)["total"] == 1
+
+    usage = json.loads(_data_command(data, "storage").stdout)["data"]
+    assert store.get_storage_usage()["1m"] > 0 and "1m" in usage["by_timeframe"]
+
+    assert list_datasets(store)["total"] == (1 if seen else 0)
     info = _data_command(data, "info", "005930__1m")
-    assert (info.exit_code == 0) is seen
-    checked = json.loads(_data_command(data, "validate", "--timeframe", "1m").stdout)
-    assert checked["summary"]["total_files"] == (1 if seen else 0)
+    checked = _data_command(data, "validate", "--timeframe", "1m")
+    files = json.loads(checked.stdout)["data"]["summary"]["total_files"]
+    assert (info.exit_code == 0, files) == ((True, 1) if seen else (False, 0))
     if not seen:
-        assert _code(info, "json") == "DATASET_NOT_FOUND"
+        listed = json.loads(_data_command(data, "list").stdout)["data"]
+        assert listed == {"datasets": [], "count": 0}
         deleted = _data_command(data, "delete", "005930__1m", "--yes")
-        assert _code(deleted, "json") == "DATASET_NOT_FOUND"
-    assert RetentionPolicy(store).enforce(datetime(2026, 1, 1, tzinfo=UTC)) == (
-        {"1m": 1} if seen else {}
-    )
-    left = [] if seen else ["ohlcv/1m/US/005930/2020-01.parquet"]
-    assert _files(data) == left
+        for refused in (info, deleted):
+            assert json.loads(refused.stdout)["code"] == "DATASET_NOT_FOUND"
+
+    removed = RetentionPolicy(store).enforce(datetime(2026, 1, 1, tzinfo=UTC))
+    assert removed == ({"1m": 1} if seen else {})
+    assert _files(data) == ([] if seen else ["ohlcv/1m/US/005930/2020-01.parquet"])
