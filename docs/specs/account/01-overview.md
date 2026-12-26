@@ -5,6 +5,7 @@
 # 개요
 
 Account는 **거래소·통화·브로커·수수료·인증 정보를 하나로 묶는 최상위 엔티티**다.
+Account는 실제 통장의 개념이다([D-023](../../decisions/D-023-account-is-a-bankbook.md)).
 봇, Treasury, Rule Engine이 계좌에 종속되어 배타적으로 관리되며, 시장별 차이는 계좌 안에 캡슐화된다.
 
 **주요 기능**:
