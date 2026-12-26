@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,40 @@ def _fill_event(row: dict[str, Any]) -> OrderFilledEvent:
         raise
 
 
+def _is_amount(value: object) -> bool:
+    """0 이상의 유한한 수인지(bool은 아니다) 예외 없이 판정한다."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    return 0 <= value <= sys.float_info.max
+
+
+def _is_countable(payload: dict[str, Any], key: str) -> bool:
+    """그 체결의 비용을 셀 칸이 모두 있고 쓸 수 있는가. 매도는 금액을 보지 않는다."""
+    if payload.get("fill_dedup_key") != key:
+        return False
+    if payload.get("order_id") != key.rpartition(":")[0]:
+        return False
+    if payload.get("side") != "buy":
+        return payload.get("side") == "sell"
+    quantity, price = payload.get("quantity"), payload.get("price")
+    commission = payload.get("commission", 0.0)
+    if not (_is_amount(quantity) and _is_amount(price) and _is_amount(commission)):
+        return False
+    cost = float(quantity or 0) * float(price or 0) + float(commission)
+    return bool(quantity) and _is_amount(cost)
+
+
+def _countable_fill(row: dict[str, Any]) -> OrderFilledEvent:
+    """row 를 복원하되 비용을 셀 수 없으면 키를 붙인 ``ValueError`` 를 낸다."""
+    event = _fill_event(row)
+    key = str(row["fill_dedup_key"])
+    if not _is_countable(json.loads(row["payload"]), key):
+        error = ValueError("체결의 비용을 셀 수 없는 행이다")
+        error.add_note(f"fill_dedup_key={key}")
+        raise error
+    return event
+
+
 class FillOutbox:
     """체결 이벤트 outbox 저장소 (테이블 관리 + txn 내 insert + 발행 마킹).
 
@@ -112,7 +147,7 @@ class FillOutbox:
         return sorted({str(r["fill_dedup_key"]).rpartition(":")[0] for r in rows})
 
     async def unpublished_fills(self, order_id: str) -> list[OrderFilledEvent]:
-        """그 주문의 미발행 체결을 기록된 차례로. 다른 주문의 행은 풀지 않는다."""
+        """그 주문의 미발행 체결을 기록된 차례로. 비용을 셀 수 없는 행은 예외다."""
         prefix = f"{order_id}:"
         rows = await self._db.fetch_all(
             """SELECT fill_dedup_key, payload FROM fill_outbox
@@ -121,7 +156,7 @@ class FillOutbox:
             (len(prefix), prefix),
         )
         return [
-            _fill_event(row)
+            _countable_fill(row)
             for row in rows
             if str(row["fill_dedup_key"]).rpartition(":")[0] == order_id
         ]

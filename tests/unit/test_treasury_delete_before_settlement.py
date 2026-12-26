@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -420,6 +421,176 @@ def _count_reads(stack: Stack) -> list[str]:
     for name in ("fetch_all", "fetch_one", "execute_fetch_all", "execute_fetch_one"):
         setattr(stack.db, name, counted(getattr(stack.db, name)))
     return seen
+
+
+# ── 몫을 세는 값이 빠지거나 쓸 수 없는 행 ──
+
+UNUSABLE: dict[str, dict[str, Any]] = {
+    "no side": {"side": None},
+    "unknown side": {"side": "BUY"},
+    "no quantity": {"quantity": None},
+    "zero quantity": {"quantity": 0.0},
+    "negative quantity": {"quantity": -LOT},
+    "text quantity": {"quantity": "10"},
+    "true quantity": {"quantity": True},
+    "endless quantity": {"quantity": float("inf")},
+    "no price": {"price": None},
+    "negative price": {"price": -PRICE},
+    "text price": {"price": "50000"},
+    "price that is not a number": {"price": float("nan")},
+    "endless cost": {"quantity": 1e200, "price": 1e200},
+    "text commission": {"commission": "1"},
+    "negative commission": {"commission": -1.0},
+    "no key": {"fill_dedup_key": None},
+    "key of another fill": {"fill_dedup_key": "other:1.0"},
+    "no order": {"order_id": None},
+    "another order": {"order_id": "other"},
+    "no account": {"account_id": None},
+}
+"``None`` 은 그 칸이 없는 행이다."
+FILTERED: dict[str, dict[str, Any]] = {
+    "sell": {"side": "sell"},
+    "sell without amounts": {"side": "sell", "quantity": None, "price": None},
+    "another account": {"account_id": "other"},
+}
+
+unusable = pytest.mark.parametrize("changed", UNUSABLE.values(), ids=list(UNUSABLE))
+filtered = pytest.mark.parametrize("changed", FILTERED.values(), ids=list(FILTERED))
+
+
+async def _change(stack: Stack, changed: dict[str, Any]) -> str:
+    """맨 뒤의 미발행 행의 칸을 바꾸거나 없애고 그 행의 키를 준다."""
+    row = (await stack.outbox.fetch_unpublished())[-1]
+    payload = {**json.loads(row["payload"]), **changed}
+    payload = {name: value for name, value in payload.items() if value is not None}
+    await stack.db.execute(
+        "UPDATE fill_outbox SET payload = ? WHERE id = ?",
+        (json.dumps(payload), row["id"]),
+    )
+    return str(row["fill_dedup_key"])
+
+
+@unusable
+async def test_an_unusable_row_stops_the_refund_and_is_named(
+    boot: Boot, changed: dict[str, Any]
+) -> None:
+    stack = await boot(fund=True)
+    await _two_fills(stack)
+    key = await _change(stack, changed)
+    with pytest.raises(RuntimeError, match="예산을 환수하지 않는다") as refused:
+        await stack.treasury.release_budget(BOT)
+    assert key in str(refused.value)
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert stack.treasury.unallocated == UNALLOCATED
+
+
+@unusable
+async def test_an_unusable_row_is_not_freed_by_a_cancel_or_a_stop(
+    boot: Boot, changed: dict[str, Any]
+) -> None:
+    """발행되기 전의 취소와 정지와 만료의 회수는 남은 예약을 모두 남긴다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    await _open_part(stack)
+    [order_id] = stack.treasury.get_reservations(BOT)
+    await _change(stack, changed)
+    await within(manager.stop_bot(BOT))
+    assert stack.broker.cancelled != []
+    await stack.treasury._release_expired_reservations()
+    await stack.treasury.reclaim_bot_reservations(BOT)
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: RESERVED})
+
+
+@unusable
+async def test_an_unusable_row_leaves_the_rest_to_the_settlement_of_another_fill(
+    boot: Boot, caplog: pytest.LogCaptureFixture, changed: dict[str, Any]
+) -> None:
+    """닫힌 주문의 앞선 정산은 자기 몫만 지출로 옮기고 남은 예약을 모두 둔다."""
+    stack = await boot(fund=True)
+    await _two_fills(stack)
+    await _change(stack, changed)
+    await settle_one(stack)
+    first = FIRST * PRICE
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED - first, first)
+    assert sum("다른 체결을 읽지 못했다" in m for m in caplog.messages) == 1
+
+
+async def test_a_repaired_row_lets_the_bot_be_deleted(
+    boot: Boot, caplog: pytest.LogCaptureFixture
+) -> None:
+    """깨진 행은 드레인마다 경고를 남기고, 고치면 삭제가 쓴 돈만 빼고 돌려준다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    spent = await _full(stack)
+    [row] = await stack.outbox.fetch_unpublished()
+    key = await _break(stack, "{")
+    for _ in range(2):
+        assert await stack.publisher.catch_up_once() == 0
+    warned = [m for m in caplog.messages if "outbox 발행 실패" in m and key in m]
+    assert len(warned) == 2
+    with pytest.raises(BotStateConflict):
+        await within(manager.delete_bot(BOT))
+    await stack.db.execute("UPDATE fill_outbox SET payload = ?", (row["payload"],))
+    await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+
+
+async def test_a_row_without_a_price_is_held_only_until_it_is_published(
+    boot: Boot,
+) -> None:
+    """되살릴 수는 있는 행은 발행을 막지 않고, 발행되면 0원으로 정산된다."""
+    stack = await boot(fund=True)
+    await _full(stack)
+    await _change(stack, {"price": None})
+    with pytest.raises(RuntimeError, match="예산을 환수하지 않는다"):
+        await stack.treasury.release_budget(BOT)
+    assert await stack.publisher.catch_up_once() == 1
+    assert funds(stack) == (ALLOCATED, 0.0, 0.0)
+    await stack.treasury.release_budget(BOT)
+    assert_gone(stack, CASH)
+
+
+@filtered
+@pytest.mark.parametrize("by", ["cancel", "settlement", "delete"])
+async def test_a_row_that_is_not_a_buy_of_the_account_stops_nothing(
+    boot: Boot, changed: dict[str, Any], by: str
+) -> None:
+    """매도와 다른 계좌의 행은 읽지 못한 것이 아니라 세지 않는 것이다."""
+    stack = await boot(fund=True)
+    await _two_fills(stack)
+    [order_id] = stack.treasury.get_reservations(BOT)
+    await _change(stack, changed)
+    first = FIRST * PRICE
+    if by == "delete":
+        await stack.treasury.release_budget(BOT)
+        assert_gone(stack, CASH - first)
+    elif by == "cancel":
+        await cancelled(stack, order_id)
+        assert funds(stack) == (ALLOCATED - first, first, 0.0)
+    else:
+        await settle_one(stack)
+        assert funds(stack) == (ALLOCATED - first, 0.0, first)
+
+
+@pytest.mark.parametrize("price", [PRICE, 33.337, 0.0])
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+async def test_every_row_the_applier_writes_can_be_read(
+    boot: Boot, mode: str, price: float
+) -> None:
+    """실제 반영이 쓴 행은 모두 읽힌다. 실전은 체결가 없이 온 통보를 0원으로 적는다."""
+    stack = await boot(mode, fund=True)
+    if mode == VIRTUAL:
+        order_id = await unsettled(stack, price or PRICE)
+        count_of = 1
+    else:
+        order_id, placed = await buy(stack)
+        for cumulative in (0.5, FIRST, LOT):
+            await stack.fill(placed, cumulative, price)
+        count_of = 3
+    fills = await stack.outbox.unpublished_fills(order_id)
+    assert len(fills) == count_of
+    assert {fill.side for fill in fills} == {"buy"}
 
 
 async def test_the_recorded_fill_carries_what_the_share_counts(boot: Boot) -> None:
