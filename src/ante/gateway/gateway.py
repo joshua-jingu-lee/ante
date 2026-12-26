@@ -9,6 +9,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from ante.broker.models import StopLimitTerms
 from ante.gateway.cache import ResponseCache
 from ante.gateway.rate_limiter import RateLimitConfig, RateLimiter
 
@@ -525,7 +526,14 @@ class APIGateway:
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
-        return await broker.cancel_order(record.broker_order_id)
+        terms: dict[str, StopLimitTerms] = {}
+        if (
+            record.order_type == "stop_limit"
+            and record.order_price is not None
+            and record.stop_price is not None
+        ):
+            terms["stop_limit"] = StopLimitTerms(record.order_price, record.stop_price)
+        return await broker.cancel_order(record.broker_order_id, **terms)
 
     async def _skips_broker_submit(self, event: OrderApprovedEvent) -> bool:
         """계좌가 LIVE가 아니거나 계좌를 모르는데 가상 실행기가 처리했으면 참이다."""
@@ -683,6 +691,9 @@ class APIGateway:
                     order_type=event.order_type,
                     price=event.price,
                     exchange=event.exchange,
+                    stop_price=(
+                        event.stop_price if event.order_type == "stop_limit" else None
+                    ),
                 )
                 submit.told = submitted
                 await self._publish_submitted(submitted)

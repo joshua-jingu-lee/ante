@@ -172,6 +172,7 @@ class OrderSubmittedEvent(Event):
     ``order_price`` seed 출처다. 주문 정정(modify) v1(price-only)에서 buy 가격↓
     fail-closed 판정(``new_price ≤ order_price``)에 쓰인다. market/미지정 주문은
     ``None`` 이며, gateway 가 publish 시 ``OrderApprovedEvent.price`` 로 채운다.
+    ``stop_price`` 는 스톱지정가의 조건 가격이고 다른 유형은 ``None`` 이다.
     """
 
     _requires_account_id: ClassVar[bool] = True
@@ -187,6 +188,7 @@ class OrderSubmittedEvent(Event):
     order_type: str = ""
     price: float | None = None
     exchange: str = "KRX"
+    stop_price: float | None = None
 
 
 @dataclass(frozen=True)
