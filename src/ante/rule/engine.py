@@ -75,6 +75,8 @@ _VALID_ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
 _NOTIFY_VALUE_MAX = 200
 
+_REFUSAL_NOTICE_INTERVAL = timedelta(hours=6)
+
 
 async def _await_or_nan(call: Callable[[], Awaitable[object]]) -> object:
     """``call()``을 기다린 값을, 예외면 ``math.nan``을 돌려준다."""
@@ -175,6 +177,12 @@ def _order_type_refusal_reason(order_type: object, accepted: frozenset[str]) -> 
     )
 
 
+def _refusal_notice_pace() -> str:
+    """같은 거부를 다시 알리는 간격을 적은 알림의 끝줄."""
+    hours = _REFUSAL_NOTICE_INTERVAL // timedelta(hours=1)
+    return f"같은 주문의 거부는 {hours}시간 동안 다시 알리지 않습니다."
+
+
 def _order_type_refusal_notification(
     account_id: str, event: OrderRequestEvent, accepted: frozenset[str]
 ) -> NotificationEvent:
@@ -188,8 +196,7 @@ def _order_type_refusal_notification(
             f"계좌 {_code_span(account_id)} · 봇 {_code_span(event.bot_id)}\n"
             f"{'매도' if selling else '매수'} {_code_span(event.symbol)} · "
             f"유형 {_code_span(event.order_type)}\n"
-            f"받는 유형: {listed}\n"
-            "같은 주문의 거부는 하루에 한 번 알립니다."
+            f"받는 유형: {listed}\n" + _refusal_notice_pace()
         ),
         category="trade",
     )
@@ -297,7 +304,7 @@ class RuleEngine:
         self._market_price_resolver: Callable[[str], Awaitable[float]] | None = None
         self._market_price_inflight: dict[str, tuple[asyncio.Task[Any], float]] = {}
         self._closed = False
-        self._type_refusals: tuple[date, set[tuple[str, ...]]] | None = None
+        self._refusals_told: dict[tuple[str, ...], datetime] = {}
 
     @property
     def account_id(self) -> str:
@@ -972,17 +979,21 @@ class RuleEngine:
                 reason=_order_type_refusal_reason(kind, accepted),
             )
         )
-        await self._tell_order_type_refusal(event, accepted)
+        await self._tell_refusal(
+            event,
+            lambda: _order_type_refusal_notification(self._account_id, event, accepted),
+        )
         return True
 
-    async def _tell_order_type_refusal(
-        self, event: OrderRequestEvent, accepted: frozenset[str]
+    async def _tell_refusal(
+        self, event: OrderRequestEvent, build: Callable[[], NotificationEvent]
     ) -> None:
-        """같은 주문의 거부를 하루에 한 번 알린다. 실패하면 다음 거부에서 다시."""
-        today = clock.now(_KST).date()
-        if self._type_refusals is None or self._type_refusals[0] != today:
-            self._type_refusals = (today, set())
-        told = self._type_refusals[1]
+        """거부를 알린다. 같은 주문은 간격이 지나야 다시, 실패하면 다음 거부에서."""
+        now = clock.now(UTC)
+        told = self._refusals_told
+        for key, at in list(told.items()):
+            if not timedelta(0) <= now - at < _REFUSAL_NOTICE_INTERVAL:
+                del told[key]
         key = tuple(
             _safe_str(part)
             for part in (
@@ -995,23 +1006,20 @@ class RuleEngine:
         )
         if key in told:
             return
-        told.add(key)
+        told[key] = now
         published = False
         try:
-            await self._eventbus.publish(
-                _order_type_refusal_notification(self._account_id, event, accepted)
-            )
+            await self._eventbus.publish(build())
             published = True
         except Exception:
             logger.exception(
-                "받지 않는 주문 유형의 알림 실패 — 다음 거부에서 다시 알린다: "
-                "account=%s bot=%s",
+                "거부의 알림 실패 — 다음 거부에서 다시 알린다: account=%s bot=%s",
                 self._account_id,
                 _safe_str(event.bot_id),
             )
         finally:
             if not published:
-                told.discard(key)
+                told.pop(key, None)
 
     async def _on_order_request(self, event: object) -> None:
         """OrderRequestEvent 수신 시 룰 평가 후 결과 이벤트 발행."""

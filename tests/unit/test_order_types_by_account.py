@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, time, timedelta, timezone, tzinfo
@@ -383,7 +384,7 @@ async def test_the_notice_names_the_order(
         f"계좌 `{ACCT}` · 봇 `{BOT}`",
         f"{label} `{SYMBOL}` · 유형 `stop`",
         "받는 유형: `limit`, `market`",
-        "같은 주문의 거부는 하루에 한 번 알립니다.",
+        "같은 주문의 거부는 6시간 동안 다시 알리지 않습니다.",
     ]
 
 
@@ -417,21 +418,84 @@ async def test_each_part_of_the_order_is_told_on_its_own(
     assert virtual.counts() == {"거부": 4, "알림": 2}
 
 
-async def test_the_next_korean_day_tells_again(virtual: Chain, fixed: Fixed) -> None:
-    fixed.at = NOON.replace(hour=23, minute=59)
+async def test_the_same_order_is_told_again_after_six_hours(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """다시 세는 것은 마지막 발행부터이고, 지난 기억은 지운다."""
+    told = [1, 1, 2, 2, 3]
+    minutes = [0, 359, 360, 719, 720]
+    for at, notices in zip(minutes, told, strict=True):
+        fixed.at = NOON + timedelta(minutes=at)
+        if at == 0:
+            await virtual.ask("stop", symbol="000660")
+        await virtual.ask("stop")
+        assert len(virtual.seen[NotificationEvent]) == notices + 1, at
+    assert len(virtual.engine._refusals_told) == 1
+
+
+async def test_refusals_through_the_night_are_told_in_the_daytime(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """밤에 시작해 쉬지 않고 거부돼도 날마다 낮에 발행이 있다.
+
+    무음 시간대가 자정을 덮으면 밤의 알림은 버려진다. 날이 바뀔 때마다 한 번이면
+    그 한 번이 늘 밤에 나서 사람에게 가지 않는다.
+    """
+    start = NOON.replace(hour=23, minute=30)
+    at: list[datetime] = []
+    virtual.bus.subscribe(NotificationEvent, lambda _: at.append(fixed.at))
+    for step in range(4 * 24 * 6):
+        fixed.at = start + timedelta(minutes=10 * step)
+        await virtual.ask("stop")
+
+    gaps = {later - earlier for earlier, later in itertools.pairwise(at)}
+    assert gaps == {timedelta(hours=6)}
+    days = {(start + timedelta(days=n)).date() for n in range(1, 4)}
+    assert {t.date() for t in at if 7 <= t.hour < 23} >= days
+
+
+async def test_a_clock_that_goes_back_does_not_silence_the_notice(
+    virtual: Chain, fixed: Fixed
+) -> None:
     await virtual.ask("stop")
-    fixed.at += timedelta(minutes=1)
+    fixed.at = NOON - timedelta(days=2)
     await virtual.ask("stop")
     assert virtual.counts() == {"거부": 2, "알림": 2}
-    fixed.at = fixed.at.replace(hour=9)
     await virtual.ask("stop")
     assert virtual.counts() == {"거부": 3, "알림": 2}
 
 
-async def test_a_restarted_engine_tells_again_on_the_same_day(
+async def test_a_cancelled_notice_is_told_at_the_next_refusal(
+    virtual: Chain, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """발행 도중 끊긴 알림은 알린 것으로 치지 않는다."""
+    publish = virtual.bus.publish
+    entered = asyncio.Event()
+
+    async def stuck(event: Event) -> None:
+        if isinstance(event, NotificationEvent):
+            entered.set()
+            await asyncio.Event().wait()
+        await publish(event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(virtual.bus, "publish", stuck)
+        work = asyncio.create_task(virtual.ask("stop"))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+        finally:
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+    assert virtual.counts() == {"거부": 1}
+
+    await virtual.ask("stop")
+    assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+async def test_a_restarted_engine_tells_again_within_the_interval(
     fixed: Fixed, build: Build
 ) -> None:
-    """알린 것의 기억은 엔진의 메모리뿐이라 재기동 뒤에는 같은 날에도 다시 알린다."""
+    """알린 것의 기억은 엔진의 메모리뿐이라 재기동 뒤에는 간격 안에서도 다시 알린다."""
     for _ in range(2):
         chain = await build(account("kis-domestic", VIRTUAL))
         await chain.ask("stop")
@@ -482,6 +546,7 @@ class Telegram(NotificationAdapter):
         self.gate.set()
         self.started = asyncio.Event()
         self.titles: list[str] = []
+        self.accepts = True
 
     async def send(self, level: NotificationLevel, message: str) -> bool:
         return True
@@ -496,7 +561,21 @@ class Telegram(NotificationAdapter):
         self.started.set()
         await self.gate.wait()
         self.titles.append(title)
-        return True
+        return self.accepts
+
+
+async def until_idle(service: NotificationService) -> None:
+    """줄에 넣은 알림을 작업자가 모두 처리할 때까지 기다린다."""
+
+    async def poll() -> None:
+        while service._queue or service._critical or not _rested(service._drain_task):
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), 5)
+
+
+def _rested(task: asyncio.Task[None] | None) -> bool:
+    return task is None or task.done()
 
 
 async def test_a_stuck_notice_does_not_hold_the_next_order(virtual: Chain) -> None:
@@ -526,20 +605,46 @@ async def test_a_stuck_notice_does_not_hold_the_next_order(virtual: Chain) -> No
     ],
     ids=["control", "min-level", "quiet-hours", "telegram-off"],
 )
-async def test_a_dropped_notice_is_not_published_again_that_day(
-    virtual: Chain, muted: dict[str, Any], sent: list[str]
+async def test_a_dropped_notice_waits_for_the_next_interval(
+    virtual: Chain, fixed: Fixed, muted: dict[str, Any], sent: list[str]
 ) -> None:
-    """알려진 한계: 보내지 않고 버린 알림은 그날 다시 발행되지 않는다."""
+    """알려진 한계: 보내지 않고 버린 알림은 6시간 뒤의 거부까지 다시 발행되지 않는다."""
     telegram = Telegram()
-    service = NotificationService(adapter=telegram, eventbus=virtual.bus, **muted)
+    service = NotificationService(
+        adapter=telegram, eventbus=virtual.bus, dedup_window=0, **muted
+    )
     service.subscribe()
     try:
         await virtual.ask("stop")
         await virtual.ask("stop")
+        await until_idle(service)
+        assert telegram.titles == sent
+        assert virtual.counts() == {"거부": 2, "알림": 1}
+        fixed.at = NOON + timedelta(hours=6)
+        await virtual.ask("stop")
+        assert virtual.counts() == {"거부": 3, "알림": 2}
     finally:
         await service.stop()
-    assert telegram.titles == sent
-    assert virtual.counts() == {"거부": 2, "알림": 1}
+
+
+async def test_a_notice_that_failed_to_send_waits_for_the_next_interval(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """알려진 한계: 전송의 실패는 규칙 엔진이 모른다."""
+    telegram = Telegram()
+    telegram.accepts = False
+    service = NotificationService(
+        adapter=telegram, eventbus=virtual.bus, dedup_window=0
+    )
+    service.subscribe()
+    try:
+        for hours, tries in ((0, 1), (5, 1), (6, 2)):
+            fixed.at = NOON + timedelta(hours=hours)
+            await virtual.ask("stop")
+            await until_idle(service)
+            assert len(telegram.titles) == tries
+    finally:
+        await service.stop()
 
 
 # ── 가상 실행기의 계좌 조회가 실패할 때 ──
