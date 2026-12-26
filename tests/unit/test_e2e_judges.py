@@ -1208,6 +1208,7 @@ EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
     "test_forced_kill.py": (1, 0),
     "test_member_operations.py": (3, 0),
     "test_mock_live_fills.py": (1, 0),
+    "test_stop_in_submission.py": (1, 0),
     "test_upgrade_boot.py": (4, 2),
 }
 _EXCEPTION_NAMES = ("expect_log", "expect_gap")
