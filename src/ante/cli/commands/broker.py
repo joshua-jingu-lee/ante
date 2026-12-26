@@ -16,6 +16,10 @@ from ante.cli.formatter import CommandResult, table_lines
 from ante.cli.main import get_formatter
 from ante.cli.middleware import enforce_scope, require_auth, require_scope
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
+from ante.contracts.order_history import (
+    PUBLIC_ORDER_HISTORY_COLUMNS,
+    public_order_history,
+)
 from ante.core import clock
 from ante.core.time import default_order_history_range
 
@@ -289,7 +293,7 @@ def order_history(
 
     - 취소된 주문도 ``status=pending`` 으로 보인다 (상태가 체결수량 기준 2값).
 
-    - 정정/취소 구분과 원주문 번호가 소실되어 정정 행을 구별할 수 없다.
+    - 정정/취소 구분과 원주문 번호를 내지 않아 정정 행을 구별할 수 없다.
 
     - 주문 시각이 소실된다 (``timestamp`` 는 영업일 단위).
 
@@ -339,13 +343,11 @@ def order_history(
             from ante.core.time import iso_to_kis_date
 
             async with _direct_broker(validated_account_id) as (adapter, _):
-                return cast(
-                    "list[dict[str, Any]]",
-                    await adapter.get_order_history(
-                        iso_to_kis_date(from_date),
-                        iso_to_kis_date(to_date),
-                    ),
+                rows = await adapter.get_order_history(
+                    iso_to_kis_date(from_date),
+                    iso_to_kis_date(to_date),
                 )
+                return public_order_history(rows)
 
         result = {"orders": _run(_run_order_history())}
 
@@ -354,16 +356,7 @@ def order_history(
     if not orders:
         return CommandResult(data=result, text=("  주문/체결 이력 없음",))
 
-    columns = [
-        "order_id",
-        "symbol",
-        "side",
-        "quantity",
-        "filled_quantity",
-        "price",
-        "status",
-        "timestamp",
-    ]
+    columns = list(PUBLIC_ORDER_HISTORY_COLUMNS)
     notice = (
         "  ※ status 는 체결수량 기준 2값(filled/pending)이라 "
         "취소 주문도 pending 으로 보입니다. price 는 체결가/주문가 혼합, "

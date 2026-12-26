@@ -65,6 +65,15 @@ def _amount_blank_zero(value: Any) -> float:
     return 0.0 if amount == 0 and not isinstance(value, str) else amount
 
 
+def _cancelled(flag: Any, *quantities: Any) -> bool | None:
+    """취소의 표시. 참의 근거가 없고 세 칸을 모두 읽지 못하면 ``None``(모름)."""
+    mark = text_or_empty(flag).strip()
+    amounts = [a for a in map(_amount_or_none, quantities) if a is not None]
+    if mark == "Y" or any(amount > 0 for amount in amounts):
+        return True
+    return False if mark or amounts else None
+
+
 def _text(value: object) -> str:
     """문자열이면 그 값, 아니면 해석 오류."""
     if not isinstance(value, str):
@@ -437,8 +446,9 @@ class KISFillRow:
 
     행이 객체가 아니거나, 문자열의 필드가 문자열이 아니거나, 수가 유한한 수로
     읽히지 않으면 해석 오류(``json.JSONDecodeError``)다. 없거나 null·빈 문자열인
-    수는 0, 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문 수량을
-    읽지 않고 ``""``·``""``·0으로 둔다.
+    수는 0, 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문 수량과
+    아래의 네 칸을 읽지 않고 빈 값으로 둔다. 원주문번호, 조건 가격, 거부 수량, 취소의
+    표시는 못 읽어도 해석 오류가 아니다(``""``나 ``None``).
     """
 
     order_id: str
@@ -450,6 +460,10 @@ class KISFillRow:
     filled_amount: float
     avg_price: float
     order_price: float
+    original_order_id: str = ""
+    stop_price: float | None = None
+    rejected_quantity: float | None = None
+    cancelled: bool | None = None
 
     @classmethod
     def from_row(cls, row: object, *, details: bool = True) -> KISFillRow | None:
@@ -459,6 +473,7 @@ class KISFillRow:
         order_id = _text(row.get("odno", ""))
         if not order_id:
             return None
+        stop_price = _amount_or_none(row.get("stpm_cndt_pric")) if details else None
         return cls(
             order_id=order_id,
             order_date=_text(row.get("ord_dt", "")),
@@ -469,4 +484,12 @@ class KISFillRow:
             filled_amount=_amount_blank_zero(row.get("tot_ccld_amt")),
             avg_price=_amount_blank_zero(row.get("avg_prvs")),
             order_price=_amount_blank_zero(row.get("ord_unpr")),
+            original_order_id=text_or_empty(row.get("orgn_odno")) if details else "",
+            stop_price=stop_price if stop_price and stop_price > 0 else None,
+            rejected_quantity=_amount_or_none(row.get("rjct_qty")) if details else None,
+            cancelled=_cancelled(
+                row.get("cncl_yn"), row.get("cncl_cfrm_qty"), row.get("cnc_cfrm_qty")
+            )
+            if details
+            else None,
         )
