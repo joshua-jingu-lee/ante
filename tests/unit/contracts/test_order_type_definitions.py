@@ -194,8 +194,8 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
         ),
         (
             "broker/kis.py",
-            'if order_type == "stop_limit":',
-            'if order_type == "stop":',
+            'elif order_type == "stop_limit":',
+            'elif order_type == "stop":',
         ),
         (
             "backtest/executor.py",

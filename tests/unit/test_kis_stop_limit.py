@@ -250,7 +250,9 @@ async def test_two_refused_bodies_leave_no_record() -> None:
 
 @pytest.mark.parametrize("before", [0, 1, 2, 3])
 @pytest.mark.parametrize(
-    "then", [refused(TRANSIENT), refused(UNREGISTERED, 500), timeout], ids=str
+    "then",
+    [refused(TRANSIENT), refused(UNREGISTERED, 500), timeout],
+    ids=["transient", "coded-500", "timeout"],
 )
 async def test_the_two_bodies_share_the_retries(before: int, then: Outcome) -> None:
     """첫 본문이 몇 번 쓰고 거부되든 요청은 다섯, 실패는 넷이고 뒤의 매도가 나간다."""
