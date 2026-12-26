@@ -22,6 +22,7 @@ from ante.core.database import DatabaseError
 from ante.eventbus.events import OrderFilledEvent
 from ante.main import _shutdown
 from ante.strategy import StrategyContext
+from ante.trade.fill_outbox import make_fill_dedup_key
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
@@ -510,3 +511,133 @@ def _stopping(stack: Stack, how: str) -> Coroutine[Any, Any, Any]:
     if how == "stop":
         return stack.manager.stop_bot(BOT)
     return suspend(stack) if how == "suspend" else _shutdown(stack.services())
+
+
+# ── 끝난 주문, 만료의 회수, 발행 대기의 많은 행과 오래된 행 ──
+
+LOT = 10.0
+LATE = 4.0
+LOT_COST = round(LOT * COST, 4)
+LATE_SPENT = LATE * PRICE
+
+
+async def ended(stack: Stack, status: str = "expired") -> tuple[str, str]:
+    """체결 없이 끝난 실전 매수 하나의 (주문의 ID, 증권사의 번호). 예약은 남아 있다."""
+    known = set(stack.treasury.get_reservations(BOT))
+    placed = await stack.order("buy", PRICE, LOT)
+    (order_id,) = set(stack.treasury.get_reservations(BOT)) - known
+    await stack.tracker.mark_terminal(order_id, status)
+    return order_id, placed
+
+
+async def add_rows(stack: Stack, *orders: str) -> None:
+    """다른 주문들의 미발행 행. 드레인하지 않는 칸에서만 쓴다."""
+    async with stack.db.transaction():
+        for order in orders:
+            await stack.outbox.enqueue(
+                fill_dedup_key=make_fill_dedup_key(order, 1.0), payload={}
+            )
+
+
+@pytest.mark.parametrize("status", ["expired", "cancelled"])
+async def test_a_stop_keeps_the_reservation_of_an_ended_order_with_a_late_fill(
+    boot: Boot, status: str
+) -> None:
+    """끝난 주문이라도 늦은 부분 체결이 발행을 기다리면 남고, 정산 뒤의 정지가 푼다."""
+    stack = await boot(LIVE, fund=True)
+    manager = await stack.manage()
+    order_id, placed = await ended(stack, status)
+    await stack.fill(placed, LATE, PRICE)
+    record = await stack.tracker.get(order_id)
+    assert record is not None
+    assert (record.status, record.recorded_filled_qty) == (status, LATE)
+    before = funds(stack)
+    assert before == (ALLOCATED - LOT_COST, LOT_COST, 0.0)
+    await within(manager.stop_bot(BOT))
+    assert funds(stack) == before
+    assert released(stack) == []
+    assert await stack.publisher.catch_up_once() == 1
+    await manager.start_bot(BOT)
+    await within(manager.stop_bot(BOT))
+    assert funds(stack) == (ALLOCATED - LATE_SPENT, 0.0, LATE_SPENT)
+    assert stack.problems() == []
+
+
+async def test_a_failed_lookup_keeps_the_reservation_of_an_expired_order(
+    boot: Boot, caplog: pytest.LogCaptureFixture
+) -> None:
+    """만료의 회수도 발행 대기를 읽지 못하면 풀지 않고, 다음 회차가 다시 본다."""
+    stack = await boot(LIVE, fund=True)
+    _, placed = await ended(stack)
+    await stack.fill(placed, LATE, PRICE)
+    before = funds(stack)
+    read = stack.outbox.unpublished_order_ids
+
+    async def down() -> list[str]:
+        raise DatabaseError("읽기 실패")
+
+    stack.outbox.unpublished_order_ids = down  # type: ignore[method-assign]
+    await stack.treasury._release_expired_reservations()
+    assert funds(stack) == before
+    assert sum("만료 주문 예약 회수 실패" in m for m in caplog.messages) == 1
+    stack.outbox.unpublished_order_ids = read  # type: ignore[method-assign]
+    assert await stack.publisher.catch_up_once() == 1
+    await stack.treasury._release_expired_reservations()
+    assert funds(stack) == (ALLOCATED - LATE_SPENT, 0.0, LATE_SPENT)
+
+
+async def test_a_held_expiry_does_not_hold_the_other_expired_orders(
+    boot: Boot,
+) -> None:
+    """하나를 미뤄도 그 앞과 뒤의 만료된 주문의 예약은 그 회차에 풀린다."""
+    stack = await boot(LIVE, fund=True)
+    await stack.treasury.allocate(BOT, 2 * ALLOCATED)
+    await ended(stack)
+    waiting, placed = await ended(stack)
+    await ended(stack)
+    await stack.fill(placed, LATE, PRICE)
+    assert list(stack.treasury.get_reservations(BOT))[1] == waiting
+    await stack.treasury._release_expired_reservations()
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({waiting: LOT_COST})
+    assert funds(stack) == (3 * ALLOCATED - LOT_COST, LOT_COST, 0.0)
+
+
+@both
+@pytest.mark.parametrize("backlog", ["old", "many"])
+async def test_an_old_row_or_one_among_many_still_keeps_the_reservation(
+    boot: Boot, mode: str, backlog: str
+) -> None:
+    """발행이 오래 막혔거나 행이 많이 밀려도 그 매수의 예약은 남는다."""
+    stack = await boot(mode, fund=True)
+    manager = await stack.manage()
+    if backlog == "many":
+        await add_rows(stack, *(f"before-{n}" for n in range(150)))
+    order_id = await unsettled(stack)
+    if backlog == "many":
+        await add_rows(stack, *(f"after-{n}" for n in range(150)))
+    else:
+        await stack.db.execute(
+            "UPDATE fill_outbox SET created_at = datetime('now', '-400 days')"
+        )
+    before = funds(stack)
+    await within(manager.stop_bot(BOT))
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: COST})
+    assert funds(stack) == before
+    assert released(stack) == []
+
+
+@pytest.mark.parametrize("freed_by", ["stop", "expiry"])
+async def test_the_row_of_a_similar_order_does_not_hold_the_reservation(
+    boot: Boot, freed_by: str
+) -> None:
+    """ID의 일부만 같은 주문의 미발행 행은 끝난 주문의 예약을 붙들지 않는다."""
+    stack = await boot(LIVE, fund=True)
+    manager = await stack.manage()
+    order_id, _ = await ended(stack)
+    await add_rows(stack, f"{order_id}2", order_id[:-1], f"a:{order_id}", order_id[1:])
+    if freed_by == "stop":
+        await within(manager.stop_bot(BOT))
+    else:
+        await stack.treasury._release_expired_reservations()
+    assert stack.treasury.get_reservations(BOT) == {}
+    assert funds(stack) == (ALLOCATED, 0.0, 0.0)
