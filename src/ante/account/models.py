@@ -102,6 +102,7 @@ class BrokerPreset:
     default_account_id: str
     default_name: str
     required_credentials: list[str]
+    default_rule_types: tuple[str, ...]
 
 
 def is_blank_credential(value: Any) -> bool:

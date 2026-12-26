@@ -301,7 +301,7 @@ def order_history(
 
     - ``timestamp`` 어휘가 어댑터마다 다르다 (KIS ``YYYYMMDD``, 그 외 ISO).
 
-    - ``broker_type`` 이 ``test`` 인 계좌는 ``--from``/``--to`` 를 무시한다.
+    - ``broker_type`` 이 ``test`` 나 ``mock`` 인 계좌는 ``--from``/``--to`` 를 무시한다.
 
     - KIS 3개월 경계를 가로지르는 구간은 결과가 불완전할 수 있다.
     """

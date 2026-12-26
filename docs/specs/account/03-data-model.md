@@ -72,6 +72,7 @@
 소스: `src/ante/account/models.py`
 
 - `market_order_reserve_buffer_rate`: #1333: Account 의 ``market_order_reserve_buffer_rate`` 초기값.
+- `default_rule_types`: 자동으로 붙는 기본 룰의 유형. 기본값이 없는 필수 칸이다.
 
 ### BROKER_PRESETS
 
@@ -82,11 +83,11 @@
 - `BROKER_PRESETS["mock"].required_credentials`: 가상 전용
 - `BROKER_PRESETS`: kis-overseas 프리셋은 1.0 BROKER_REGISTRY 가 미지원이므로 본 1.0 stage 에서는 정의하지 않는다 (#1333). 1.1 KISOverseasAdapter 도입 시 함께 추가하며, ``market_order_reserve_buffer_rate`` 는 그때 시장 사례에 맞춰 결정한다. legacy DB 의 ``broker_type='kis-overseas'`` row 는 ``accounts.market_order_reserve_buffer_rate`` DDL default(0.005) 를 그대로 유지한다.
 
-| broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials |
-|-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|
-| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `test` | `테스트` | `app_key`, `app_secret` |
-| `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.015% | 0.195% | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` |
-| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `mock` | `모의` | 없음(`[]`) |
+| broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
+|-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|--------------------|
+| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
+| `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.015% | 0.195% | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
+| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
 
 프리셋 수수료는 어댑터 config와 Treasury에만 쓰인다. 가상 계좌의 체결 수수료는 `VirtualExecutor`의 기본값이다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 

@@ -170,7 +170,7 @@ per-account 4개 플래그를 둔다. 디폴트 초기값은 `not_ready`이며, 
 
 #### (4) 면제 매트릭스 ([must_fix A], normative)
 
-면제 키는 코드 실제 분기축에 정렬한다. `broker_type ∈ {test, kis-domestic, mock}`이며 `virtual`은 `broker_type`이 아니라 `TradingMode` 값이다. `treasury_sync_ready`의 분기축은 `trading_mode`(VIRTUAL → broker=None Trade-DB sync / LIVE → get_broker 의존)이고, broker / fill / reconcile_ready의 분기축은 connect 성공 여부다.
+면제 키는 코드 실제 분기축에 정렬한다. `trading_mode`가 `virtual`이고 `broker_type`이 [`BROKER_PRESETS`](03-data-model.md#broker_presets)에 있는 계좌는 `treasury_sync_ready`를 뺀 셋이 면제다. 아래 표는 이 정의를 등록된 타입마다 편 것이다. `virtual`은 `broker_type`이 아니라 `TradingMode` 값이다. `treasury_sync_ready`의 분기축은 `trading_mode`(VIRTUAL → broker=None Trade-DB sync / LIVE → get_broker 의존)이고, broker / fill / reconcile_ready의 분기축은 connect 성공 여부다.
 
 | broker_type | trading_mode | broker_ready | treasury_sync_ready | fill_reconcile_ready | reconcile_ready |
 |---|---|---|---|---|---|
@@ -180,7 +180,7 @@ per-account 4개 플래그를 둔다. 디폴트 초기값은 `not_ready`이며, 
 | mock | virtual | 면제 | 요구 | 면제 | 면제 |
 
 - virtual은 broker API를 미호출하므로(주문은 `VirtualExecutor`가 가상 체결, [api-gateway.md](../api-gateway/api-gateway.md) "Virtual 주문 라우팅" 참조) broker / fill / reconcile이 무의미하다. test도 동일하다. **단, virtual broker_ready 면제는 VirtualExecutor의 시장가 가격 안전(가격 조회 실패 시 0원 체결 금지·terminal reject, api-gateway.md 참조)과 짝을 이룬다** — broker 장애 중 virtual 시장가 0원 체결 회귀 방지. **virtual / test fill·reconcile은 broker-backed 스케줄러를 등록하지 않고 registry에 no-op으로 ready mark(면제)한다([must_fix H] 재정의 / R2 정합)** — broker-backed 등록을 유지하면 `_init_fill_recovery_schedulers`/`_init_reconcile_scheduler`이 `get_broker`를 호출해 virtual을 KIS 토큰/connect 실패에 **재노출**하여 readiness 분리 전제가 붕괴되기 때문이다. readiness SSOT는 registry 단독이므로 broker-backed dict에 virtual key가 없어도 drift가 없다(registry no-op mark가 단일 권위). LIVE 계좌만 broker-backed 스케줄러 등록 → registry mark.
-- `BROKER_REGISTRY` 미래 타입의 default 정책은 **fail-closed**다(매트릭스에 미지정인 `(broker_type, trading_mode)` pair는 모든 플래그를 요구로 취급).
+- 미래 타입의 default 정책은 **fail-closed**다. 프리셋에 없는 타입은 거래 모드와 무관하게 넷 다 요구다. 프리셋을 더한 타입의 가상 계좌는 면제되고 표에 행을 더한다. 실전은 늘 넷 다 요구다.
 - `mock`과 `test`는 가상 전용이라 `(mock, live)`·`(test, live)` 행을 두지 않는다. 그 조합은 계좌 생성과 어댑터 조립에서 거부되며([broker-adapter/12-test-broker-adapter.md](../broker-adapter/12-test-broker-adapter.md#가상-전용)), 매트릭스에서는 위 fail-closed 기본 정책을 따른다. 시나리오 하네스의 테스트 주입으로 열린 `(mock, live)` 계좌도 이 기본 정책(넷 다 요구)을 따른다.
 
 #### (5) 자동전이 ([must_fix B], normative)

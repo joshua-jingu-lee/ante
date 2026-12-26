@@ -327,6 +327,7 @@ def _preset_cells() -> set[Hashable]:
             "default_account_id": p.default_account_id,
             "default_name": p.default_name,
             "required_credentials": tuple(p.required_credentials),
+            "default_rule_types": tuple(p.default_rule_types),
         }
         out |= {(broker_type, column, value) for column, value in values.items()}
     return out
@@ -337,6 +338,7 @@ def _preset_row(row: Row) -> Iterable[Hashable]:
     broker_type = _plain(row["broker_type"])
     start, end = row["trading_hours"].split("–")
     credentials = row["required_credentials"]
+    rule_types = row["default_rule_types"]
     values: dict[str, object] = {
         "exchange": _plain(row["exchange"]),
         "currency": _plain(row["currency"]),
@@ -350,6 +352,9 @@ def _preset_row(row: Row) -> Iterable[Hashable]:
         "required_credentials": ()
         if credentials.startswith("없음")
         else tuple(_ticked(credentials)),
+        "default_rule_types": ()
+        if rule_types == "없음"
+        else tuple(_ticked(rule_types)),
     }
     return [(broker_type, column, value) for column, value in values.items()]
 
@@ -1231,6 +1236,7 @@ BINDINGS: tuple[Binding, ...] = (
             "default_account_id",
             "default_name",
             "required_credentials",
+            "default_rule_types",
         ),
         row_values=_preset_row,
         code_values=_preset_cells,

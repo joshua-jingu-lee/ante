@@ -36,6 +36,8 @@ async def treasury(manual_clock: Any, db: Database) -> Treasury:
 
 
 class _Broker:
+    purchasable_probe_symbol = "005930"
+
     def __init__(self, positions: list[dict[str, Any]]) -> None:
         self.positions = positions
         self.fail_balance = False
