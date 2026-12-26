@@ -995,12 +995,15 @@ class DaemonHarness:
         self.cancel_gate_marker_path = root / "cancel-gate-pids"
         self.order_gate_dir = root / "order-gate"
         self.order_gate_marker_path = root / "order-gate-pids"
+        self.settle_gate_dir = root / "settle-gate"
+        self.settle_gate_marker_path = root / "settle-gate-pids"
         self.kill_gate_dir = root / "kill-gate"
         self.clock_marker_path = root / "clock-shift-pids"
         self.dead_db_dir = root / "dead-db"
         self.allow_mock_live = False
         self.cancel_gate = False
         self.order_gate = False
+        self.settle_gate = False
         self.token: str | None = None
         self.proc: subprocess.Popen[bytes] | None = None
         self._spawned: list[subprocess.Popen[Any]] = []
@@ -1030,6 +1033,7 @@ class DaemonHarness:
                 harness.logs_dir,
                 harness.cancel_gate_dir,
                 harness.order_gate_dir,
+                harness.settle_gate_dir,
             ):
                 path.mkdir()
             size = len(os.fsencode(harness.socket_path))
@@ -1051,8 +1055,8 @@ class DaemonHarness:
         """하위 프로세스의 환경. ``os.environ``을 복사하지 않는다.
 
         ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을,
-        ``cancel_gate``와 ``order_gate``이면 mock 브로커의 취소와 주문의 제출을 붙드는
-        끼움(``cancel_gate.py``)을,
+        ``cancel_gate``와 ``order_gate``이면 mock 브로커의 취소와 주문의 제출을,
+        ``settle_gate``이면 정산의 발행을 붙드는 끼움(``cancel_gate.py``)을,
         ``set_clock`` 뒤에는 시계를 옮기는 끼움(``clock_shift.py``)을 켠다.
         설치된 ``ante``로 돌 때는 저장소의 소스를 경로에 넣지 않는다.
         """
@@ -1080,6 +1084,9 @@ class DaemonHarness:
         if self.order_gate:
             env[cancel_gate.ORDER_GATE_ENV] = str(self.order_gate_dir)
             env[cancel_gate.ORDER_MARKER_ENV] = str(self.order_gate_marker_path)
+        if self.settle_gate:
+            env[cancel_gate.SETTLE_GATE_ENV] = str(self.settle_gate_dir)
+            env[cancel_gate.SETTLE_MARKER_ENV] = str(self.settle_gate_marker_path)
         if self._clock_shift is not None:
             env[clock_shift.SHIFT_ENV] = repr(self._clock_shift)
             env[clock_shift.MARKER_ENV] = str(self.clock_marker_path)
@@ -1333,10 +1340,11 @@ class DaemonHarness:
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
     def _check_holds(self) -> None:
-        """취소와 주문의 제출을 붙드는 끼움이 켠 것만 데몬에 실렸는가."""
+        """취소와 주문의 제출과 정산을 붙드는 끼움이 켠 것만 데몬에 실렸는가."""
         for name, on, pids in (
             ("취소를 붙드는 끼움", self.cancel_gate, self.cancel_gate_pids()),
             ("주문의 제출을 붙드는 끼움", self.order_gate, self.order_gate_pids()),
+            ("정산의 발행을 붙드는 끼움", self.settle_gate, self.settle_gate_pids()),
         ):
             loaded = self.daemon_pid in pids
             if on and not loaded:
@@ -1529,6 +1537,10 @@ class DaemonHarness:
         """주문의 제출을 붙드는 끼움이 감싸기를 마친 하위 프로세스의 pid."""
         return {int(line) for line in _filled_lines(self.order_gate_marker_path)}
 
+    def settle_gate_pids(self) -> set[int]:
+        """정산의 발행을 붙드는 끼움이 감싸기를 마친 하위 프로세스의 pid."""
+        return {int(line) for line in _filled_lines(self.settle_gate_marker_path)}
+
     def cancel_entries(self) -> list[str]:
         """끼움에 들어온 취소의 줄(pid와 주문 번호). 붙든 것과 지난 것을 모두 센다."""
         return _filled_lines(self.cancel_gate_dir / CANCEL_GATE_ENTERED)
@@ -1536,6 +1548,10 @@ class DaemonHarness:
     def order_entries(self) -> list[str]:
         """끼움에 들어온 제출의 줄(pid와 받은 인자). 붙든 것과 지난 것을 모두 센다."""
         return _filled_lines(self.order_gate_dir / CANCEL_GATE_ENTERED)
+
+    def settle_entries(self) -> list[str]:
+        """끼움에 들어온 발행의 줄(pid와 체결). 붙든 것과 지난 것을 모두 센다."""
+        return _filled_lines(self.settle_gate_dir / CANCEL_GATE_ENTERED)
 
     def cancel_released(self) -> bool:
         return (self.cancel_gate_dir / CANCEL_GATE_RELEASE).exists()
@@ -1552,6 +1568,14 @@ class DaemonHarness:
         """붙든 제출을 풀고, 그 뒤의 제출도 곧바로 지나게 한다(여러 번 불러도 같다)."""
         self.order_gate_dir.mkdir(parents=True, exist_ok=True)
         (self.order_gate_dir / CANCEL_GATE_RELEASE).touch()
+
+    def settle_released(self) -> bool:
+        return (self.settle_gate_dir / CANCEL_GATE_RELEASE).exists()
+
+    def release_settlements(self) -> None:
+        """붙든 발행을 풀고, 그 뒤의 발행도 곧바로 지나게 한다(여러 번 불러도 같다)."""
+        self.settle_gate_dir.mkdir(parents=True, exist_ok=True)
+        (self.settle_gate_dir / CANCEL_GATE_RELEASE).touch()
 
     def tracked_orders(self, bot_id: str, *, open_only: bool = True) -> int:
         """데몬 DB의 주문 추적기에서 그 봇의 주문 수(읽기 전용으로 연다).
@@ -1610,6 +1634,9 @@ class DaemonHarness:
             if self.order_gate and self.order_gate_dir.is_dir():
                 with suppress(OSError):
                     self.release_orders()
+            if self.settle_gate and self.settle_gate_dir.is_dir():
+                with suppress(OSError):
+                    self.release_settlements()
             procs = list(self._spawned)
             if self.proc is not None and self.proc not in procs:
                 procs.append(self.proc)

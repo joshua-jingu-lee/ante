@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -2703,3 +2704,53 @@ async def test_persistent_publish_failure_keeps_reservation(db, manual_clock):
     assert (await _row_of(db))["status"] == "partially_filled"
     assert treasury.get_reservations("bot-1") == {"ord-1": 100_000.0}
     assert _funds(treasury) == (900_000.0, 100_000.0, 0.0)
+
+
+async def _late_fill_recorded(db):
+    """만료로 적힌 주문에 늦은 체결이 기록되고 발행되지 않은 상태."""
+    tracker, app, publisher, treasury = await _guarded_stack(db, EventBus())
+    assert await tracker.expire_stale(ACCT, LATE_TODAY) == 1
+    broker = FakeBroker(history=[_late_item(LATE_YESTERDAY, 4.0)])
+    assert await _late_sched(broker, tracker, app)._poll_and_apply() == 1
+    row = await _row_of(db)
+    assert (row["status"], row["recorded_filled_qty"]) == ("expired", 4.0)
+    return tracker, publisher, treasury
+
+
+@pytest.mark.parametrize("manual_clock", [LATE_AT], indirect=True)
+async def test_a_late_fill_holds_the_expiry_reclaim_until_published(db, manual_clock):
+    """만료 뒤에 기록된 체결이 발행될 때까지 회수도 기동도 그 예약을 풀지 않는다."""
+    from ante.treasury import Treasury
+
+    tracker, publisher, treasury = await _late_fill_recorded(db)
+    await treasury._release_expired_reservations()
+    assert _funds(treasury) == (900_000.0, 100_000.0, 0.0)
+    booted = Treasury(db, EventBus(), account_id=ACCT, order_tracker=tracker)
+    await booted.initialize()
+    assert _funds(booted) == (900_000.0, 100_000.0, 0.0)
+
+    assert await publisher.catch_up_once() == 1
+    assert _funds(treasury) == (900_000.0, 60_000.0, 40_000.0)
+    await treasury._release_expired_reservations()
+    assert _funds(treasury) == (960_000.0, 0.0, 40_000.0)
+    assert treasury.get_reservations("bot-1") == {}
+
+
+@pytest.mark.parametrize("manual_clock", [LATE_AT], indirect=True)
+async def test_the_expiry_reclaim_reads_the_share_after_the_outbox(
+    db, manual_clock, caplog
+):
+    """발행 대기를 읽는 사이에 정산되면 남은 몫만 회수했다고 적는다."""
+    tracker, publisher, treasury = await _late_fill_recorded(db)
+    read = tracker.awaiting_settlement
+
+    async def settled_meanwhile():
+        await publisher.catch_up_once()
+        return await read()
+
+    tracker.awaiting_settlement = settled_meanwhile
+    with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
+        await treasury._release_expired_reservations()
+    assert _funds(treasury) == (960_000.0, 0.0, 40_000.0)
+    [line] = [m for m in caplog.messages if m.startswith("만료 주문 예약 회수:")]
+    assert line == f"만료 주문 예약 회수: 1건, 60,000원 (account={ACCT})"

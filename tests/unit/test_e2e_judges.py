@@ -25,7 +25,7 @@ from ante.bot.exceptions import BotNotFoundError, BotStateConflict
 from ante.core.database import Database
 from ante.core.log.setup import setup_logging
 from ante.eventbus.bus import EventBus
-from ante.trade.fill_outbox import FillOutbox
+from ante.trade.fill_outbox import FillOutbox, make_fill_dedup_key
 from ante.trade.order_tracker import OPEN_STATUSES, TERMINAL_STATUSES, OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
@@ -765,6 +765,94 @@ def test_reservation_may_stay_with_these_statuses(ledger: Path, status: str) -> 
     assert judge_ledger(ledger) == []
 
 
+WAITING = [
+    ("o-x", "v1", "virt", None),
+    ("o-full", "b1", "live", "filled"),
+]
+"체결이 정산을 기다릴 수 있는 예약의 (주문, 봇, 계좌, 추적 상태)."
+each_waiting = pytest.mark.parametrize(
+    ("order", "bot", "account", "status"), WAITING, ids=["untracked", "filled"]
+)
+
+
+def _reserve(path: Path, order: str, bot: str, account: str) -> None:
+    """그 주문의 예약 하나와 그만큼의 예산. R1과 R2는 선 채로 있다."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(RESERVATION, (order, bot, account, 5.0))
+        conn.execute(
+            "UPDATE bot_budgets SET reserved = reserved + 5, available = available - 5"
+            " WHERE bot_id = ?",
+            (bot,),
+        )
+        conn.commit()
+
+
+def _fill_row(path: Path, key: str, bot: str, published: int = 0) -> None:
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(OUTBOX, (key, json.dumps({"bot_id": bot}), published))
+        conn.commit()
+
+
+@each_waiting
+def test_reservation_of_an_unsettled_fill_may_stay(
+    ledger: Path, order: str, bot: str, account: str, status: str | None
+) -> None:
+    """그 주문의 미발행 체결이 있으면 예약이 남아도 되고, 없으면 어긋남이다."""
+    _reserve(ledger, order, bot, account)
+    (finding,) = judge_ledger(ledger)
+    seen = status or "추적 없음"
+    assert (finding.rule, finding.key, finding.detail) == (
+        "R4",
+        f"{account}/{bot}/{order}",
+        f"{seen} != open|partially_filled|expired",
+    )
+    _fill_row(ledger, make_fill_dedup_key(order, 1.0), bot)
+    assert judge_ledger(ledger) == []
+
+
+@each_waiting
+@pytest.mark.parametrize(
+    ("key", "published"),
+    [
+        ("{0}:1.0", 1),
+        ("{1}z:1.0", 0),
+        ("{0}2:1.0", 0),
+        ("a:{0}:1.0", 0),
+        ("{0}:a:1.0", 0),
+        ("{0}", 0),
+    ],
+    ids=["published", "another", "longer", "suffix", "prefix", "no-quantity"],
+)
+def test_another_row_does_not_cover_the_reservation(
+    ledger: Path,
+    order: str,
+    bot: str,
+    account: str,
+    status: str | None,
+    key: str,
+    published: int,
+) -> None:
+    """이미 발행된 행과 다른 주문의 행은 그 예약을 받아들이게 하지 않는다."""
+    _reserve(ledger, order, bot, account)
+    _fill_row(ledger, key.format(order, order[:-1]), bot, published)
+    (finding,) = judge_ledger(ledger)
+    assert (finding.rule, finding.key) == ("R4", f"{account}/{bot}/{order}")
+
+
+@pytest.mark.parametrize("status", ["cancelled", "rejected", "failed"])
+def test_an_unsettled_fill_does_not_cover_a_closed_order(
+    ledger: Path, status: str
+) -> None:
+    """취소와 거부와 실패로 끝난 주문의 예약은 미발행 체결이 있어도 어긋남이다."""
+    _change(
+        ledger,
+        f"UPDATE order_tracker SET status = '{status}' WHERE order_id = 'o-part'",
+    )
+    _fill_row(ledger, make_fill_dedup_key("o-part", 1.0), "b1")
+    (finding,) = judge_ledger(ledger)
+    assert (finding.rule, finding.key) == ("R4", "live/b1/o-part")
+
+
 def test_open_statuses_are_those_of_the_product() -> None:
     assert len(judges.OPEN_ORDER_STATUSES) == len(OPEN_STATUSES)
     assert set(judges.OPEN_ORDER_STATUSES) == OPEN_STATUSES
@@ -881,7 +969,7 @@ class TestUnreadableDatabase:
         ("statement", "rules"),
         [
             ("DROP TABLE treasury_reservations", ["R2", "R4", "R8"]),
-            ("DROP TABLE fill_outbox", ["R7"]),
+            ("DROP TABLE fill_outbox", ["R4", "R7"]),
             ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
             ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
         ],
