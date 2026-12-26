@@ -863,6 +863,8 @@ def _loaded_text() -> str:
             HOLDER,
             "표 길순",
             double_escaped,
+            quote(HOLDER),
+            quote(quote(HOLDER)),
             APP_KEY,
             quote(APP_KEY, safe=""),
             APP_SECRET,
@@ -893,6 +895,7 @@ _ACCOUNT_BODY = {
             "null_new": None,
             f"k_{CANO}": "1",
             f"{HOLDER}": "1",
+            STRANGER: "1",
             "nested_new": {"deep": [{"approval_key": APPROVAL_KEY, "pdno": STRANGER}]},
         }
     ],
@@ -917,6 +920,7 @@ class TestRedaction:
         result = go()
         assert result.code == 0
         assert len(result.files) == 8
+        assert result.logs != "", "디버그 로그가 잡히지 않으면 아래의 단언이 비어 있다"
         result.assert_clean()
         for name in ("balance", "fills"):
             assert STRANGER not in result.text(f"{name}.json")
@@ -964,6 +968,7 @@ class TestRedaction:
             True,
             None,
         )
+        assert row["[가림:칸의 이름 5자]"] == "[가림:문자열 1자]"
         assert row["nested_new"] == {
             "deep": [
                 {"approval_key": "[가림:문자열 30자]", "pdno": "[가림:문자열 5자]"}
@@ -1114,7 +1119,8 @@ class TestFailures:
                 assert page["error"] == status
             else:
                 assert page["response"]["status"] == status
-                assert ("body" in page["response"]) == (status == 500)
+                kept = {"body"} if status == 500 else {"body_omitted", "body_bytes"}
+                assert set(page["response"]) == {"status", "headers"} | kept
         assert result.json("daily.json")[0]["response"]["status"] == 200
         assert [s.path for s in broker.seen if "elsewhere" in s.path] == []
 
