@@ -180,7 +180,7 @@ API Key Status
 **동작:**
 1. 타임프레임, 거래소, 종목의 차례로 확인한다. 파일을 읽기 전이다
    - 거래소(`--exchange`, 기본값 `KRX`)가 [어휘](../core/core.md#canonical-exchange-vocabulary)의 값이 아니면 `FEED_INJECT_INVALID_EXCHANGE`로 거부한다
-   - 종목이 `KRX`에서 여섯 자리 숫자가 아니면 `FEED_INJECT_INVALID_SYMBOL`로 거부한다. 다른 거래소에서는 비었거나, 앞뒤에 공백이 있거나, 제어 문자가 들었거나, 저장소가 경로로 받지 않는 값을 같은 코드로 거부한다
+   - 종목이 `KRX`에서 여섯 자리 숫자가 아니면 `FEED_INJECT_INVALID_SYMBOL`로 거부한다. 다른 거래소에서는 비었거나, 앞뒤에 공백이 있거나, 화면에 찍히지 않는 문자가 들었거나, 이름이 255바이트를 넘거나, 저장소가 경로로 받지 않는 값을 같은 코드로 거부한다
 2. CSV 파일 로드
 3. Normalizer로 스키마 정규화 (YahooNormalizer, DefaultNormalizer 등 `--source`에 따라 선택)
 4. 4계층 검증 (validate.py)
