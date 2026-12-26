@@ -12,7 +12,6 @@
   "kis.py:KISDomesticAdapter.modify_order": 2,
   "kis.py:_token_cooldown_until": 1,
   "kis.py:reads_paper": 1,
-  "kis_response.py:KISApprovalResponse.from_payload": 1,
   "kis_response.py:KISBalanceSummary.from_body": 8,
   "kis_response.py:KISBuyable.from_body": 6,
   "kis_response.py:KISFillRow.from_row": 15,

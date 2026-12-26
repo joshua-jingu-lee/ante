@@ -17,7 +17,6 @@ dependencies = [
     # ``Group.no_args_is_help`` exit-code semantics that LeafAwareGroup/
     # authenticated_group rely on (#1404). Migration is tracked as a follow-up.
     "click>=8.1,<8.2",
-    "websockets>=13.0",
     # cryptography 47/48 arm64 wheels SIGILL on Docker/Apple Silicon (#1293)
     "cryptography>=44.0,<47",
     "pydantic-core",
