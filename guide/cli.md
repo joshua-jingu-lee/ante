@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-25
+> 마지막 갱신: 2026-12-26
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -2120,7 +2120,8 @@ Recovery Key로 패스워드 리셋 (인증 불필요).
 
 새 패스워드는 ``--new-password-env <ENV_NAME>`` 또는
 ``--new-password-file <PATH>``로만 받으며, 둘 다 없거나 둘 다 지정하면 prompt
-없이 ``CLI_MISSING_REQUIRED_INPUT``로 실패한다.
+없이 ``CLI_MISSING_REQUIRED_INPUT``로 실패한다. 8자 미만이면 경고를 내고
+그대로 바꾼다.
 
 - **필요 scope**: —
 - **토큰**: 인증 불필요
