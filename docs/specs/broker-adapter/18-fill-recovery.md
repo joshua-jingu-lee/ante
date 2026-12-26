@@ -7,7 +7,7 @@
 
 ## 1. 문제 정의
 
-ante가 제출한 주문은 (모의투자·실전투자, 스트림 유무와 무관하게) 내부 체결·
+ante가 제출한 주문은 (모의투자·실전투자 모두) 내부 체결·
 포지션에 일관되게 반영되어야 한다. 그렇지 않으면 `positions`가 0으로 고정되고, 전략이
 보유를 인지하지 못해 동일 주문을 반복 제출하며, 대사(reconciler)가 미복구
 체결을 "외부 매수"로 오분류하는 연쇄가 발생한다 (#1945 인시던트).
@@ -114,7 +114,7 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 - **PK = 내부 `order_id`** (`OrderSubmittedEvent`의 ante `uuid4` 주문 ID — 생성상
   전역 유일). CAS는 `WHERE order_id=:oid` 단일 행이라 모호성이 없다.
 - `(account_id, broker_order_id, submitted_date)` = **UNIQUE 인덱스 + 조회 키**
-  (poll/stream 관측 → 내부 `order_id` 매핑용). 조회는 「열린 행이면서
+  (폴의 관측 → 내부 `order_id` 매핑용). 조회는 「열린 행이면서
   `submitted_date <= 관측일`」 또는 「상태와 무관하게 `submitted_date == 관측일`」인
   행으로 한정하고, 그 가운데 `submitted_date`가 가장 늦은 1건을 고른다. 종결된 행은
   같은 영업일의 체결만 이어 받으므로 영업일 재사용 충돌이 닫힌다. 영업일은
@@ -235,8 +235,8 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
   reconcile·fill poll이 동일 큐 공유)을 보호한다.
 - `get_order_history` window는 **EOD 만료 전** 추적 open 주문의 가장 이른
   `submitted_date` 이후를 덮도록 잡고 pagination·당일 필터를 처리한다
-  (stream-before-seed race도 폴이 멱등 흡수). 만료가 이 open을 먼저 제거해
-  window를 좁히지 않는다 (§6.1 poll-first, §8 참조). 감시 대상이 있으면 그
+  (추적 기록이 적히기 전에 본 체결은 무시되고 다음 폴이 멱등 흡수한다).
+  만료가 이 open을 먼저 제거해 window를 좁히지 않는다 (§6.1 poll-first, §8 참조). 감시 대상이 있으면 그
   `submitted_date`도 window에 넣는다.
 
 ### 6.1 기동 카치업 (catch_up_once)

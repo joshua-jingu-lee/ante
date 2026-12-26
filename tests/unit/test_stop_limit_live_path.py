@@ -107,6 +107,22 @@ async def test_the_other_types_keep_their_bodies(
     assert quiet(desk)
 
 
+@pytest.mark.parametrize(
+    ("kind", "division"), [("market", "01"), ("limit", "00"), ("stop_limit", "22")]
+)
+async def test_an_extended_session_goes_out_as_a_regular_order(
+    desk: Desk, kind: str, division: str
+) -> None:
+    """「``"extended"`` 를 넣어도 정규장의 주문 구분으로 나간다」(strategy/03-02)."""
+    stop = STOP if kind == "stop_limit" else None
+    for session in ("regular", "extended"):
+        await desk.give(signal(kind, stop_price=stop, trading_session=session))
+
+    regular, extended = desk.exchange.placed
+    assert extended == regular
+    assert extended["ORD_DVSN"] == division
+
+
 @pytest.mark.parametrize("entry", ENTRIES)
 @pytest.mark.parametrize("kind", ["stop", "STOP_LIMIT", "trailing", None])
 async def test_a_type_nobody_takes_is_refused_before_the_budget(
