@@ -65,6 +65,14 @@ def _expect_what_the_directory_causes(daemon: DaemonHarness) -> None:
     daemon.expect_gap(
         "R2", "up-open/b-open", 60_000, 0, "옛 판은 예약을 예산에만 적었다"
     )
+    for order in ("b-open/o-open", "b-stopped/o-stopped"):
+        daemon.expect_gap(
+            "R8",
+            f"up-open/{order}",
+            "예약 없음",
+            "예약 있음",
+            "예약 표가 생기기 전의 버전에서 연 매수라 주문별 예약의 행이 없다",
+        )
 
 
 def _code(daemon: DaemonHarness, *args: str) -> str | None:

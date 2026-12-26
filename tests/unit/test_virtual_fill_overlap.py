@@ -192,13 +192,21 @@ async def restarted(boot: Boot, mode: str, folder: str, chain: str = "") -> list
         await stack.close()
 
 
+def uncovered(order_id: str) -> str:
+    """취소가 접수됐고 추적기의 종결 표기 전에 끊긴 주문에 남는 판정의 한 줄.
+
+    예약을 푸는 일과 종결 표기가 따로 저장된다. 가용은 맞고 추적기의 상태만 늦다.
+    """
+    return f"R8 {ACCOUNT}/{BOT}/{order_id}: 예약 없음 != 예약 있음"
+
+
 async def cut(
     boot: Boot, folder: str, leg: tuple[str, str, str], at: int, *, stays: bool
-) -> list[str]:
-    """``at`` 번째 자리에서 끊은 뒤 끝까지 가서 서지 않는 것.
+) -> tuple[list[str], list[str]]:
+    """``at`` 번째 자리에서 끊은 뒤 끝까지 가서 서지 않는 것과, 접수된 취소.
 
     ``stays`` 면 서버가 떠 있어 재전달과 다음 주문의 저장이 오고, 아니면 정지의 회수
-    뒤에 곧 종료한다.
+    뒤에 곧 종료한다. 접수된 취소는 끊긴 그 기동의 증권사가 받은 것이다.
     """
     mode, chain, side = leg
     stack = await boot(mode, folder)
@@ -214,7 +222,8 @@ async def cut(
     finally:
         await stack.close()
     after = await restarted(boot, mode, folder, chain)
-    return found + [f"재기동 뒤 {problem}" for problem in after]
+    found += [f"재기동 뒤 {problem}" for problem in after]
+    return found, stack.broker.cancelled
 
 
 def assert_passes(sites: list[Site], saves: tuple[frozenset[str], ...]) -> None:
@@ -228,6 +237,15 @@ def assert_passes(sites: list[Site], saves: tuple[frozenset[str], ...]) -> None:
     assert missing == []
 
 
+def assert_late(late: dict[Any, int], chain: str) -> None:
+    """``uncovered`` 를 받은 자리마다 그때까지 접수된 취소가 하나다.
+
+    취소의 사슬에는 그런 자리가 있어야 한다.
+    """
+    assert {at: count for at, count in late.items() if count != 1} == {}
+    assert bool(late) == (chain == "cancel")
+
+
 @each_leg
 async def test_budget_adds_up_after_a_cut_at_any_wait(
     boot: Boot,
@@ -237,7 +255,11 @@ async def test_budget_adds_up_after_a_cut_at_any_wait(
     side: str,
     saves: tuple[frozenset[str], ...],
 ) -> None:
-    """사슬이 기다리는 자리마다 취소해도 예산과 거래와 보유의 등식이 선다."""
+    """사슬이 기다리는 자리마다 취소해도 예산과 거래와 보유의 등식이 선다.
+
+    취소의 사슬에서만, 취소가 접수된 뒤의 자리에서 그 주문의 ``uncovered`` 를 받는다.
+    판정마다 그 한 줄뿐이어야 한다.
+    """
     before = await prepare(boot, mode, chain, side)
     copy_files(before, tmp_path / "whole")
     stack = await boot(mode, "whole")
@@ -248,16 +270,22 @@ async def test_budget_adds_up_after_a_cut_at_any_wait(
     await stack.close()
     assert_passes(probe.sites, saves)
 
-    broken = {}
+    broken, late = {}, {}
     for at in range(1, len(probe.sites) + 1):
         for stays in (True, False):
             folder = f"{at}{stays}"
             copy_files(before, tmp_path / folder)
             leg = (mode, chain, side)
-            if found := await cut(boot, folder, leg, at, stays=stays):
+            found, cancelled = await cut(boot, folder, leg, at, stays=stays)
+            line = uncovered("o1")
+            known = [line] * stays + [f"재기동 뒤 {line}"]
+            if chain == "cancel" and found == known:
+                late[(at, stays)] = len(cancelled)
+            elif found:
                 broken[(at, stays)] = found
     places = len({at for at, _ in broken})
     assert broken == {}, f"자리 {len(probe.sites)} 가운데 {places}"
+    assert_late(late, chain)
 
 
 @each_leg
@@ -269,24 +297,33 @@ async def test_budget_adds_up_after_a_kill_at_any_wait(
     side: str,
     saves: tuple[frozenset[str], ...],
 ) -> None:
-    """사슬이 기다리는 자리마다 프로세스가 죽어도 다음 기동 뒤 등식이 선다."""
+    """사슬이 기다리는 자리마다 프로세스가 죽어도 다음 기동 뒤 등식이 선다.
+
+    취소의 사슬에서 받는 것은 취소하는 테스트와 같다.
+    """
     before = await prepare(boot, mode, chain, side)
     copy_files(before, tmp_path / "whole")
     stack = await boot(mode, "whole")
+    cancelled = {}
 
     def snapshot(at: int) -> None:
         copy_files(stack.path, tmp_path / str(at))
+        cancelled[at] = len(stack.broker.cancelled)
 
     probe = Probe(stack.watch, at_site=snapshot)
     await probe.run(chain_of(stack, chain, side))
     await stack.close()
     assert_passes(probe.sites, saves)
 
-    broken = {}
+    broken, late = {}, {}
     for at in range(1, len(probe.sites) + 1):
-        if found := await restarted(boot, mode, str(at), chain):
+        found = await restarted(boot, mode, str(at), chain)
+        if chain == "cancel" and found == [uncovered("o1")]:
+            late[at] = cancelled[at]
+        elif found:
             broken[at] = found
     assert broken == {}, f"자리 {len(probe.sites)} 가운데 {len(broken)}"
+    assert_late(late, chain)
 
 
 # ── 정지의 길마다: 실제 봇 관리자와 서버의 종료 ──
@@ -485,11 +522,15 @@ async def test_reservation_overlapping_a_stop_adds_up(
 async def test_releasing_a_reservation_overlapping_a_stop_adds_up(
     boot: Boot, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """전략의 취소가 낸 예약의 해제가 봇의 정지와 겹쳐도 예산의 등식이 선다."""
+    """전략의 취소가 낸 예약의 해제가 봇의 정지와 겹쳐도 예산의 등식이 선다.
+
+    증권사가 첫 취소를 받았고 정지가 다시 낸 취소는 받지 않아 주문이 추적기에 열린 채
+    남는다. 그 주문의 ``uncovered`` 한 줄만 받는다.
+    """
     stack = await boot(LIVE, fund=True)
     manager = await stack.manage()
     await stack.publisher.start()
-    await stack.order("buy", 50_000.0, 10.0)
+    placed = await stack.order("buy", 50_000.0, 10.0)
     [order_id] = stack.treasury.get_reservations(BOT)
     stack.broker.cancels = [True, False]
     held = stack.watch.hold(RESERVING)
@@ -499,12 +540,13 @@ async def test_releasing_a_reservation_overlapping_a_stop_adds_up(
     await manager.start_bot(BOT)
     await stack.fill(await stack.order("buy", 1_000.0), 1.0, 1_000.0)
     await stack.publisher.catch_up_once()
-    assert stack.problems() == []
+    assert stack.broker.cancelled == [placed]
+    assert stack.problems() == [uncovered(order_id)]
     await within(_shutdown(stack.services()))
     after = await boot(LIVE)
     await after.publisher.catch_up_once()
     await after.treasury.reclaim_bot_reservations(BOT)
-    assert after.problems() == []
+    assert after.problems() == [uncovered(order_id)]
     assert_quiet(caplog)
 
 
