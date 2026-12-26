@@ -43,9 +43,6 @@
 | `OrderCancelFailedEvent` | 주문 취소 실패 통보 | `on_order_update()` (status="cancel_failed") |
 | `OrderModifyExecutedEvent` | 주문 정정 완료 통보 (v1=price-only, #2391) | `on_order_update()` (status="modified") |
 | `OrderModifyRejectedEvent` | 주문 정정 거부 통보 | `on_order_update()` (status="modify_rejected") |
-| `StopOrderRegisteredEvent` | 스탑 주문 등록 통보 (지금 나지 않음, #3867) | `on_order_update()` (status="stop_registered") |
-| `StopOrderTriggeredEvent` | 스탑 주문 발동 통보 (지금 나지 않음, #3867) | `on_order_update()` (status="stop_triggered") |
-| `StopOrderExpiredEvent` | 스탑 주문 만료 통보 (지금 나지 않음, #3867) | `on_order_update()` (status="stop_expired") |
 | `ExternalSignalEvent` | 외부 AI Agent 시그널 | `on_data()` → Signal 발행 |
 | `BotStopEvent` | RuleEngine 등에서 발행한 봇 중지 요청 | — (BotManager가 그 봇의 감독자에 정지의 의도(사유 `rule_engine`)를 넣는다) |
 | `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 그 계좌의 감독자마다 계좌 정지를 넣는다) |
@@ -53,8 +50,8 @@
 
 ### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)
 
-`ante signal connect`(데몬-위임 스트리밍, #2334)가 활성화되면, 위 `OrderFilledEvent` 및 10종 `order_update` 이벤트(`OrderSubmittedEvent`/`OrderRejectedEvent`/`OrderCancelledEvent`/`OrderFailedEvent`/`OrderCancelFailedEvent`/`OrderModifyExecutedEvent`/`OrderModifyRejectedEvent`/`StopOrderRegisteredEvent`/`StopOrderTriggeredEvent`/`StopOrderExpiredEvent`)는 **데몬-resident `SignalChannel`이 동일한 `svc.eventbus` 인스턴스에서 추가로 구독**하여 connect된 외부 AI Agent에게 outbound 프레임(`fill`/`order_update`)으로 중계한다. 봇 본체의 전략 콜백(`on_fill()`/`on_order_update()`) 구독과 **같은 단일 데몬 EventBus** 위에서 병렬로 동작하며, 구독 위치만 데몬-side로 명시될 뿐 **이벤트 vocab·`order_update` 10종 status·`ExternalSignalEvent` flow는 동일 패턴 유지**(SSOT 재확인).
+`ante signal connect`(데몬-위임 스트리밍, #2334)가 활성화되면, 위 `OrderFilledEvent` 및 7종 `order_update` 이벤트(`OrderSubmittedEvent`/`OrderRejectedEvent`/`OrderCancelledEvent`/`OrderFailedEvent`/`OrderCancelFailedEvent`/`OrderModifyExecutedEvent`/`OrderModifyRejectedEvent`)는 **데몬-resident `SignalChannel`이 동일한 `svc.eventbus` 인스턴스에서 추가로 구독**하여 connect된 외부 AI Agent에게 outbound 프레임(`fill`/`order_update`)으로 중계한다. 봇 본체의 전략 콜백(`on_fill()`/`on_order_update()`) 구독과 **같은 단일 데몬 EventBus** 위에서 병렬로 동작하며, 구독 위치만 데몬-side로 명시될 뿐 **이벤트 vocab·`order_update` 7종 status·`ExternalSignalEvent` flow는 동일 패턴 유지**(SSOT 재확인).
 
-- 구독 대상(불변): `OrderFilledEvent → fill`, 10종 `order_update`(status vocab `submitted｜rejected｜cancelled｜failed｜cancel_failed｜modified｜modify_rejected｜stop_registered｜stop_triggered｜stop_expired`). `event.bot_id`가 connect된 봇과 일치하는 프레임만 중계.
+- 구독 대상(불변): `OrderFilledEvent → fill`, 7종 `order_update`(status vocab `submitted｜rejected｜cancelled｜failed｜cancel_failed｜modified｜modify_rejected`). `event.bot_id`가 connect된 봇과 일치하는 프레임만 중계.
 - 인바운드 `ExternalSignalEvent`(위 표 참조)는 데몬 `svc.eventbus`에 publish되어 `bot.on_external_signal` → `strategy.on_data` 경로로 동일하게 처리된다.
 - outbound 프레임 shape·delivery·backpressure 계약의 SSOT는 [`docs/specs/ipc/ipc.md`](../ipc/ipc.md)의 스트리밍 절이다.

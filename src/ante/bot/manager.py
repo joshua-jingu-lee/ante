@@ -1241,9 +1241,6 @@ class BotManager:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.subscribe(OrderFilledEvent, bot.on_order_filled)
@@ -1256,9 +1253,6 @@ class BotManager:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.subscribe(event_type, bot.on_order_update)
 
@@ -1274,9 +1268,6 @@ class BotManager:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.unsubscribe(OrderFilledEvent, bot.on_order_filled)
@@ -1289,9 +1280,6 @@ class BotManager:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.unsubscribe(event_type, bot.on_order_update)
 

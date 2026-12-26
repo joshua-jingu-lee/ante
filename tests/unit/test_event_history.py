@@ -1,6 +1,7 @@
 """EventHistoryStore 단위 테스트."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -400,3 +401,61 @@ async def test_row_of_a_removed_event_type_is_still_readable(db, store):
         "reason": "closed",
     }
     assert await store.count(event_type="StreamDisconnectedEvent") == 1
+
+
+_OLD_STOPS = {
+    "StopOrderRegisteredEvent": {
+        "account_id": "acc-live",
+        "stop_order_id": "stop-0123456789ab",
+        "bot_id": "bot-1",
+        "strategy_id": "s1",
+        "symbol": "005930",
+        "side": "sell",
+        "quantity": 3.0,
+        "order_type": "stop",
+        "stop_price": 95.0,
+        "limit_price": None,
+    },
+    "StopOrderTriggeredEvent": {
+        "account_id": "acc-live",
+        "stop_order_id": "stop-0123456789ab",
+        "bot_id": "bot-1",
+        "trigger_price": 94.0,
+        "converted_order_type": "market",
+    },
+    "StopOrderExpiredEvent": {
+        "account_id": "acc-live",
+        "stop_order_id": "stop-ba9876543210",
+        "bot_id": "bot-2",
+        "reason": "session_ended",
+    },
+}
+
+
+async def test_old_stop_rows_read_the_same_and_leave_with_the_retention(
+    db, store, manual_clock
+):
+    """옛 스탑의 행 셋은 글 그대로 조회되고, 보존 기간이 지나면 지워진다(#3871)."""
+    at = clock.now(UTC) - timedelta(days=10)
+    for number, (kind, payload) in enumerate(_OLD_STOPS.items()):
+        await db.execute(
+            "INSERT INTO event_log (event_id, event_type, timestamp, payload)"
+            " VALUES (?, ?, ?, ?)",
+            (f"old-{number}", kind, at.isoformat(), json.dumps(payload)),
+        )
+
+    rows = await store.query()
+    assert [(r["event_type"], r["payload"]) for r in reversed(rows)] == list(
+        _OLD_STOPS.items()
+    )
+    for kind, payload in _OLD_STOPS.items():
+        [row] = await store.query(event_type=kind, since=at, until=at)
+        assert (row["timestamp"], row["payload"]) == (at.isoformat(), payload)
+        assert await store.count(event_type=kind) == 1
+    mine = await store.query(payload_filter={"bot_id": "bot-1"})
+    assert [r["event_type"] for r in mine] == list(_OLD_STOPS)[1::-1]
+
+    assert await store.cleanup(30) == 0
+    manual_clock.advance(25 * 24 * 3600)
+    assert await store.cleanup(30) == 3
+    assert await store.count() == 0

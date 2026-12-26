@@ -1,9 +1,8 @@
 """삭제로 가거나 목록에 없는 봇의 주문을 게이트웨이가 내지 않는다 (#3755).
 
-실제 관리자, 규칙 엔진, 자금 관리, 게이트웨이, 추적기, 스탑 관리자와 SQLite DB 위에서
+실제 관리자, 규칙 엔진, 자금 관리, 게이트웨이, 추적기와 SQLite DB 위에서
 보고 증권사와 계좌 조회만 가짜다. 표 ``DEPARTURES`` 의 칸을 모두 게이트웨이를 지나는
-동작으로 보고(스탑의 등록은 묻는 자리가 없어 뺀다, #3867), 손실 통제의 칸은 끝에서
-증권사의 호출과 남은 스탑이 0임을 본다.
+동작으로 보고, 손실 통제의 칸은 끝에서 증권사의 호출이 0임을 본다.
 """
 
 from __future__ import annotations
@@ -174,7 +173,6 @@ class GateRig(Rig):
             bot_gate=self.manager,
         )
         self.gateway.start()
-        self.stops._is_in_session = lambda *a: True  # type: ignore[method-assign]
         self.bus.subscribe(OrderApprovedEvent, self._approved, priority=90)
         self.bus.subscribe(OrderModifyEvent, self._approved, priority=75)
         for kind in (
@@ -302,15 +300,8 @@ class GateRig(Rig):
             lambda: not manager._settling and manager._suspension_cleanups == {}, WAIT
         )
 
-    async def tick(self) -> None:
-        await asyncio.wait_for(
-            self.stops.on_price_update("005930", 80.0, account_id=ACCT), QUICK
-        )
-
-    async def assert_nothing_left(self, bot_id: str = BOT) -> None:
-        """그 봇의 스탑이 0이고, 시세가 조건에 닿은 뒤에도 증권사의 호출이 0이다."""
-        assert self.stops.get_orders_for_bot(bot_id) == []
-        await self.tick()
+    def assert_nothing_left(self) -> None:
+        """증권사의 주문의 호출이 0이다."""
         assert self.broker.placed == []
 
     def refused(self, bot_id: str = BOT) -> OrderFailedEvent:
@@ -387,7 +378,6 @@ REFUSABLE = {
 def _went(rig: GateRig) -> dict[Departure, int]:
     return {
         Departure.SUBMIT: len(rig.broker.placed),
-        Departure.REGISTER_STOP: len(rig.stops.get_orders_for_bot(BOT)),
         Departure.MODIFY: len(rig.broker.modified),
         Departure.CANCEL: len(rig.broker.cancelled),
     }
@@ -401,12 +391,12 @@ EXPECTED = {
 
 
 def test_the_table_has_every_pair_and_the_agreed_answers() -> None:
-    assert len(EXPECTED) == 12
+    assert len(EXPECTED) == 9
     assert {k: v is Answer.SEND for k, v in DEPARTURES.items()} == EXPECTED
 
 
 @pytest.mark.parametrize("standing", list(Standing))
-@pytest.mark.parametrize("what", list(ASK))
+@pytest.mark.parametrize("what", list(Departure))
 async def test_each_cell_through_the_gateway(
     rig: GateRig, what: Departure, standing: Standing
 ) -> None:
@@ -436,7 +426,6 @@ async def test_a_running_delete_lets_nothing_out(rig: GateRig, what: str) -> Non
     await REFUSABLE[what](rig)
     assert rig.sup().state.stage is Stage.DELETING
     assert (rig.broker.placed, rig.broker.modified) == ([], [])
-    assert rig.stops.get_orders_for_bot(BOT) == []
     if what == "modify":
         (event,) = rig.of(OrderModifyRejectedEvent)
         assert event.reason == REFUSED
@@ -444,7 +433,7 @@ async def test_a_running_delete_lets_nothing_out(rig: GateRig, what: str) -> Non
         rig.refused()
     await rig.let_cancel_go()
     assert rig.manager.get_bot(BOT) is None
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
 
 
 @pytest.mark.parametrize("stage", [Stage.STOPPING, Stage.RESTART_WAIT])
@@ -465,7 +454,6 @@ async def test_a_stopping_or_waiting_bot_is_not_refused(
     await rig.ask_modify()
     assert rig.sup().state.stage is stage
     assert [p["order_type"] for p in rig.broker.placed] == ["market", "stop_limit"]
-    assert rig.stops.get_orders_for_bot(BOT) == []
     assert rig.broker.modified == [f"bk-{ORDER}"]
     assert rig.of(OrderFailedEvent) == [] and rig.of(OrderModifyRejectedEvent) == []
     await rig.let_cancel_go()
@@ -481,7 +469,7 @@ async def test_a_stop_limit_follows_the_same_row(
         [placed] = rig.broker.placed
         assert (placed["order_type"], placed["stop_price"]) == ("stop_limit", 90.0)
         return
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     assert rig.refused().order_type == "stop_limit"
 
 
@@ -526,7 +514,7 @@ async def test_a_late_stop_of_a_deleted_bot_is_not_submitted(rig: GateRig) -> No
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     assert rig.refused().order_type == "stop_limit"
 
 
@@ -543,7 +531,7 @@ async def test_a_stop_waiting_for_its_submit_is_not_submitted(
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     assert rig.refused().order_type == "stop_limit"
 
 
@@ -557,25 +545,9 @@ async def test_a_requested_sell_of_a_deleted_bot_is_not_submitted(
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     assert rig.refused().side == "sell"
     assert await rig.tracker.get_open_orders(ACCT) == []
-
-
-async def test_a_triggered_stop_of_a_deleted_bot_is_not_submitted(
-    rig: GateRig,
-) -> None:
-    """시스템에 등록하는 자리가 없는 지금은 관리자에 직접 넣는다(#3867)."""
-    await rig.rested()
-    await rig.register_stop()
-    rig.lookup.close()
-    rig.spawn(rig.tick())
-    await until(lambda: rig.lookup.seen, WAIT)
-    await rig.deleted()
-    rig.lookup.open()
-    await rig.drain()
-    await rig.assert_nothing_left()
-    assert rig.refused().order_type == "market"
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
@@ -590,7 +562,7 @@ async def test_an_approved_order_of_a_deleted_bot_is_not_submitted(
     await rig.deleted()
     rig.connect.open()
     await rig.drain()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     assert rig.refused().side == side
     assert rig.treasury.get_reservations(BOT) == {}
 
@@ -601,7 +573,7 @@ async def test_an_approved_buy_of_a_stalled_delete_frees_its_reservation(
     await rig.stalled()
     before = rig.treasury.get_available(BOT)
     await rig.ask(side="buy")
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     rig.refused()
     assert len(rig.of(OrderRejectedEvent)) == 0
     assert rig.treasury.get_reservations(BOT) == {}
@@ -629,7 +601,7 @@ async def test_orders_of_a_stalled_delete_stay_inside(rig: GateRig) -> None:
     await rig.stalled()
     await rig.ask()
     await rig.ask_stop()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     failed = rig.of(OrderFailedEvent)
     assert [e.error_code for e in failed] == [REFUSED, REFUSED]
     assert len(rig.notes(TITLE)) == 2
@@ -639,7 +611,7 @@ async def test_orders_of_an_unknown_bot_stay_inside(rig: GateRig) -> None:
     await rig.rested()
     await rig.ask(GHOST)
     await rig.ask_stop(GHOST)
-    await rig.assert_nothing_left(GHOST)
+    rig.assert_nothing_left()
     failed = rig.of(OrderFailedEvent)
     assert [e.error_code for e in failed] == [REFUSED, REFUSED]
 
@@ -660,7 +632,7 @@ async def test_a_broken_question_fails_the_submit(rig: GateRig, side: str) -> No
     await rig.rested()
     rig.gateway._bot_gate = BrokenGate()
     await rig.ask(side=side)
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     (failed,) = rig.of(OrderFailedEvent)
     assert "가짜 결함" in failed.error_message
     assert rig.treasury.get_reservations(BOT) == {}
@@ -670,7 +642,7 @@ async def test_a_broken_question_fails_the_stop_limit(rig: GateRig) -> None:
     await rig.rested()
     rig.gateway._bot_gate = BrokenGate()
     await rig.ask_stop()
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
     (failed,) = rig.of(OrderFailedEvent)
     assert "가짜 결함" in failed.error_message
 
@@ -775,7 +747,7 @@ async def test_a_plain_stop_never_reaches_the_gateway(rig: GateRig) -> None:
     (rejected,) = rig.of(OrderRejectedEvent)
     assert rejected.reason.startswith("Order type not accepted by this account: 'stop'")
     assert rig.of(OrderFailedEvent) == []
-    await rig.assert_nothing_left()
+    rig.assert_nothing_left()
 
 
 async def test_an_unreadable_account_refuses_the_stop(rig: GateRig) -> None:

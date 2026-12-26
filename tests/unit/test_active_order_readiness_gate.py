@@ -389,15 +389,13 @@ class TestLayer1RuleEngine:
         assert len(cap.rejected) == 1
         assert cap.rejected[0].reason.startswith("account_not_ready")
 
-    async def test_stop_trigger_reentry_regated(self) -> None:
-        """stop order 재진입 재게이트: 트리거 변환 OrderRequestEvent(일반
-        order_type)도 계층1 gate 를 통과(ready)/차단(not_ready)한다(트리거 시점
-        readiness 재평가)."""
-        # not_ready → 변환 주문 차단.
+    async def test_each_request_is_gated_again(self) -> None:
+        """요청마다 그때의 readiness 로 계층1 gate 를 통과(ready)하거나
+        차단(not_ready)된다."""
+        # not_ready → 차단.
         bus = EventBus()
         cap = _capture(bus)
         engine = self._engine(bus, registry=not_ready_registry(ACCOUNT))
-        # StopOrderManager 트리거가 발행하는 변환 일반 주문(market) 모사.
         await engine._on_order_request(_request(side="buy", order_type="market"))
         assert len(cap.rejected) == 1
         assert cap.rejected[0].reason.startswith("account_not_ready")

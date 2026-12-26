@@ -214,9 +214,6 @@ class SignalChannel:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.subscribe(OrderFilledEvent, self._on_fill)
@@ -228,9 +225,6 @@ class SignalChannel:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.subscribe(evt, self._on_order_update)
 
@@ -245,9 +239,6 @@ class SignalChannel:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.unsubscribe(OrderFilledEvent, self._on_fill)
@@ -259,9 +250,6 @@ class SignalChannel:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.unsubscribe(evt, self._on_order_update)
 
@@ -313,9 +301,6 @@ class SignalChannel:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         status = ""
@@ -340,16 +325,6 @@ class SignalChannel:
             reason = event.reason
         elif isinstance(event, OrderModifyRejectedEvent):
             status = "modify_rejected"
-            reason = event.reason
-        elif isinstance(event, StopOrderRegisteredEvent):
-            status = "stop_registered"
-            order_id = event.stop_order_id
-        elif isinstance(event, StopOrderTriggeredEvent):
-            status = "stop_triggered"
-            order_id = event.stop_order_id
-        elif isinstance(event, StopOrderExpiredEvent):
-            status = "stop_expired"
-            order_id = event.stop_order_id
             reason = event.reason
 
         if status:

@@ -33,12 +33,8 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderRequestEvent,
     OrderSubmittedEvent,
-    StopOrderExpiredEvent,
-    StopOrderRegisteredEvent,
-    StopOrderTriggeredEvent,
 )
 from ante.gateway.rate_limiter import RateLimitConfig
-from ante.gateway.stop_order import StopOrderManager
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal, Strategy, StrategyContext, StrategyMeta
 from ante.trade.order_tracker import OrderTrackerRecord
@@ -295,9 +291,6 @@ WATCHED: tuple[type[Event], ...] = (
     OrderFailedEvent,
     OrderRejectedEvent,
     NotificationEvent,
-    StopOrderRegisteredEvent,
-    StopOrderTriggeredEvent,
-    StopOrderExpiredEvent,
 )
 
 
@@ -334,8 +327,6 @@ class Desk(Stack):
         self.engine.set_market_price_resolver(self._price)
         self.treasury._order_reserve_price_resolver = self._price
         self.engine.start()
-        self.stops = StopOrderManager(self.bus)
-        self.stops.start()
         self.poller = FillReconcileScheduler(
             broker=self.broker,
             order_tracker=self.tracker,
@@ -500,15 +491,6 @@ class Desk(Stack):
 
     def available(self) -> float:
         return self.treasury.get_available(BOT)
-
-    def registered(self) -> int:
-        """스탑 관리자에 닿은 것의 수."""
-        kinds = (
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
-        )
-        return len(self.stops.active_orders) + sum(len(self.seen[k]) for k in kinds)
 
     async def stop(self) -> StopCleanup:
         assert self.manager is not None

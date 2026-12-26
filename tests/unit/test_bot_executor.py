@@ -1,6 +1,6 @@
 """봇 감독자의 실제 실행기(``ante.bot.executor.BotEffects``)의 사례 (#3592).
 
-실제 감독자, ``EventBus``, SQLite DB, ``OrderTracker``, ``StopOrderManager``, Treasury,
+실제 감독자, ``EventBus``, SQLite DB, ``OrderTracker``, Treasury,
 ``SignalKeyManager``, ``StrategySnapshot`` 위에서 효과마다 부르는 것과 실패의 결과를
 본다. 열린 주문의 취소는 관리자의 몫이라 주입한 가짜가 대신한다. 시간은 가짜 시계뿐이다
 (감독자의 타이머와 실행기의 기다림에 따로 주입한다).
