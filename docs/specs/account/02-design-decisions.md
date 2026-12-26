@@ -15,7 +15,7 @@
 
 **결정**: 3번. 각 계좌가 자신의 연동 정보를 완결적으로 소유하면, 특정 증권사의 규칙(예: KIS의 국내/해외 동일 계좌번호)이 시스템 전체로 누출되지 않는다.
 
-Account의 정의는 [D-023](../../decisions/D-023-account-is-a-bankbook.md)이 기준이다. `exchange`를 포함한 지금의 [데이터 모델](03-data-model.md#account)은 그대로이며, 다시 정할 것은 D-023의 「아직 정하지 않은 것」에 있다.
+Account의 정의는 [D-023](../../decisions/D-023-account-is-a-bankbook.md)이 기준이다. `exchange`를 포함한 지금의 [데이터 모델](03-data-model.md#account)은 그대로이며, 아직 정하지 않은 것은 D-023에 있다.
 
 ### D-ACC-02: KIS 국내/해외가 같은 계좌번호인데 왜 분리하는가
 
