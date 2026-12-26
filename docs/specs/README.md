@@ -14,7 +14,7 @@
 | `audit` | [audit/audit.md](audit/audit.md) | 감사 로그 기록과 조회 |
 | `backtest` | [README.md](backtest/README.md) | 백테스트 실행, 결과 모델, 리포트 연계 |
 | `bot` | [README.md](bot/README.md) | 봇 실행 수명주기, 외부 시그널 처리 |
-| `broker-adapter` | [README.md](broker-adapter/README.md) | 브로커 어댑터 인터페이스, KIS/Test Broker |
+| `broker-adapter` | [README.md](broker-adapter/README.md) | 브로커 어댑터의 인터페이스와 어댑터별 문서 |
 | `cli` | [README.md](cli/README.md) | CLI 명령 체계와 서비스 진입점 |
 | `config` | [README.md](config/README.md) | 설정 계층, 동적 설정 관리 |
 | `contracts` | [README.md](contracts/README.md) | CLI/IPC envelope 형태, vocabulary, drift helper 등 외부 표면 계약 SSOT 인덱스 |

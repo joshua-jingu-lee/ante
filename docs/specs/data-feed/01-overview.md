@@ -38,5 +38,5 @@ DataFeed는 DataStore의 **소비자**다. 저장과 정규화를 DataStore에 �
 
 ### BrokerAdapter와의 관계
 
-DataFeed는 증권사 API(KIS)를 사용하지 않으며 APIGateway를 경유하지 않는다.
+DataFeed는 증권사 API를 사용하지 않으며 APIGateway를 경유하지 않는다.
 공공 데이터 API(data.go.kr, DART) 전용 Rate Limiter를 자체 보유한다.
