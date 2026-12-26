@@ -262,7 +262,7 @@ def never_publishes(stack: Stack, order_id: str) -> None:
 
 @both
 async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
-    boot: Boot, mode: str
+    boot: Boot, caplog: pytest.LogCaptureFixture, mode: str
 ) -> None:
     """정지, 종료, 재기동이 풀지 않는다. 가용은 뒤에 줄 선 체결까지의 예약만큼 작다."""
     stack = await boot(mode, fund=True)
@@ -271,6 +271,8 @@ async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
     never_publishes(stack, orders[0])
     tied = (ALLOCATED - 2 * COST, 2 * COST, 0.0)
     assert await stack.publisher.catch_up_once() == 0
+    [warned] = [r for r in caplog.records if "outbox 발행 실패" in r.getMessage()]
+    assert (warned.levelname, orders[0] in warned.getMessage()) == ("WARNING", True)
     for _ in range(2):
         await within(manager.stop_bot(BOT))
         assert funds(stack) == tied
@@ -461,17 +463,19 @@ async def test_a_fill_that_commits_while_the_tracker_is_read_is_kept(
 async def test_a_stop_ends_while_the_delivery_is_stuck(
     boot: Boot, mode: str, how: str
 ) -> None:
-    """체결의 구독자가 멈춰 드레인이 끝나지 않아도 정지가 끝나고, 놓은 뒤 정산된다."""
+    """앞선 체결의 구독자가 멈춰 있어도 정지가 끝나고, 놓은 뒤 둘 다 정산된다."""
     stack = await boot(mode, fund=True)
     manager = await stack.manage()
     await add_bot(stack)
     hold = Hold()
     hold.close()
 
-    async def stuck(_event: Any) -> None:
-        await hold.pass_by()
+    orders = [await unsettled(stack), await unsettled(stack)]
 
-    order_id = await unsettled(stack)
+    async def stuck(event: Any) -> None:
+        if event.order_id == orders[0]:
+            await hold.pass_by()
+
     stack.bus.subscribe(OrderFilledEvent, stuck, priority=1_000)
     await stack.publisher.start()
     stack.publisher.notify()
@@ -483,15 +487,16 @@ async def test_a_stop_ends_while_the_delivery_is_stuck(
         assert manager._supervisors[BOT].state.stage is Stage.IDLE
         other = manager._supervisors[OTHER].state.stage
         assert (other is Stage.IDLE) == (how != "stop")
-        assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: COST})
-        assert funds(stack) == (ALLOCATED - COST, COST, 0.0)
+        assert set(stack.treasury.get_reservations(BOT)) == set(orders)
+        assert funds(stack) == (ALLOCATED - 2 * COST, 2 * COST, 0.0)
     finally:
         hold.open()
     if how == "shutdown":
         stack = await boot(mode)
-        assert await stack.publisher.catch_up_once() == 1
+        assert await stack.publisher.catch_up_once() == 2
     await until(lambda: not stack.treasury.get_reservations(BOT), "정산됐다")
-    assert funds(stack) == (ALLOCATED - SPENT[mode], 0.0, SPENT[mode])
+    spent = 2 * SPENT[mode]
+    assert funds(stack) == (ALLOCATED - spent, 0.0, spent)
 
 
 def _stopping(stack: Stack, how: str) -> Coroutine[Any, Any, Any]:
