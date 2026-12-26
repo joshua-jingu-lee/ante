@@ -15,7 +15,7 @@
   "src/ante/bot/signal_channel.py": 2,
   "src/ante/bot/supervisor.py": 7,
   "src/ante/broker/base.py": 1,
-  "src/ante/broker/fill_scheduler.py": 2,
+  "src/ante/broker/fill_scheduler.py": 3,
   "src/ante/broker/kis.py": 4,
   "src/ante/broker/kis_stream.py": 6,
   "src/ante/cli/cold_path.py": 1,

@@ -107,6 +107,7 @@ src/ante/
 │   ├── order_registry.py             # OrderRegistry — 주문 상태 추적 (SQLite)
 │   ├── order_types.py
 │   ├── registry.py
+│   ├── stop_limit_watch.py
 │   └── test.py
 ├── cli/
 │   ├── commands/
@@ -156,6 +157,7 @@ src/ante/
 │   ├── errors.py
 │   ├── helpers.py
 │   ├── ipc_client_errors.py
+│   ├── order_history.py
 │   ├── request_errors.py
 │   └── vocab.py
 ├── core/

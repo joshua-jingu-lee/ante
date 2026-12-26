@@ -5,11 +5,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import APIError, CircuitOpenError
+from ante.broker.stop_limit_watch import (
+    HistoryRow,
+    StopLimitWatch,
+    WatchedPoll,
+    notification,
+)
+from ante.core import clock
 from ante.core.account_id import require_account_id
 from ante.core.time import business_date_kst as business_date_kst
 
@@ -127,6 +136,7 @@ class FillReconcileScheduler:
         self._running = False
         self._fallback_verify: dict[str, _FallbackVerifyEntry] = {}
         self._last_success_poll_date: str | None = None
+        self._stop_limit_watch = StopLimitWatch()
 
     @property
     def account_id(self) -> str:
@@ -242,7 +252,7 @@ class FillReconcileScheduler:
                 consecutive_transient_failures = 0
 
     async def _poll_and_apply(self) -> int:
-        """**poll-first**: open·감시(만료 전) → history 1콜 → fallback → EOD 만료."""
+        """open·감시(만료 전) → history 1콜 → fallback → 만료 → 스톱지정가의 감시."""
         today = business_date_kst()
 
         open_orders = await self._tracker.get_open_orders(self._account_id)
@@ -294,7 +304,67 @@ class FillReconcileScheduler:
         await self._tracker.expire_stale(self._account_id, before_date=today)
         self._expire_stale_fallback_verify(before_date=today)
         self._last_success_poll_date = today
+        await self._watch_stop_limits(
+            history, open_orders, watch, from_date=from_date, today=today
+        )
         return applied
+
+    @contextmanager
+    def _logging_watch_failure(self) -> Iterator[None]:
+        """감시의 실패를 로그로만 남긴다(취소의 예외는 그대로 나간다)."""
+        try:
+            yield
+        except Exception:
+            logger.exception("스톱지정가의 감시 실패: account=%s", self._account_id)
+
+    async def _watch_stop_limits(
+        self,
+        history: list[dict[str, Any]],
+        open_orders: list[OrderTrackerRecord],
+        late_orders: list[OrderTrackerRecord],
+        *,
+        from_date: str,
+        today: str,
+    ) -> None:
+        """스톱지정가의 감시를 판정하고 알린다(spec 18 §6.4)."""
+        with self._logging_watch_failure():
+            opened = [o for o in open_orders if o.order_type == "stop_limit"]
+            late = [o for o in late_orders if o.order_type == "stop_limit"]
+            poll = WatchedPoll(
+                at=clock.now(UTC),
+                from_date=from_date,
+                open_orders=opened,
+                late_orders=late,
+                rows=[
+                    HistoryRow.from_item(
+                        item,
+                        _normalize_history_date(str(item.get("timestamp", "")))
+                        or today,
+                    )
+                    for item in (history if opened or late else [])
+                ],
+            )
+            unknown = [
+                row
+                for row in self._stop_limit_watch.suspects(poll)
+                if await self._tracker.lookup_order_id(
+                    self._account_id, row.order_id, row.date
+                )
+                is None
+            ]
+            for finding in self._stop_limit_watch.judge(poll, unknown):
+                with self._logging_watch_failure():
+                    event = notification(finding, self._symbol_label)
+                    logger.error("%s\n%s", event.title, event.message)
+                    if self._eventbus is not None:
+                        await self._eventbus.publish(event)
+                    self._stop_limit_watch.remember(finding)
+
+    def _symbol_label(self, symbol: str) -> str:
+        """알림에 적는 종목의 표기."""
+        if self._instrument_service is None:
+            return f"`{symbol}`"
+        return self._instrument_service.format_label(symbol, markdown=True)
 
     def _late_fill_watch_since(self, today: str) -> str:
         """감시 창의 시작(오늘 첫 성공 폴 전이면 어제의 KST 자정)을 UTC 문자열로."""
