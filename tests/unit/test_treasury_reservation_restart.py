@@ -944,6 +944,8 @@ RECLAIM_LOG = "만료 주문 예약 회수"
 class SyncBroker:
     """잔고 동기화가 성공하는 가짜 증권사."""
 
+    purchasable_probe_symbol = "005930"
+
     def __init__(self) -> None:
         self.call_count = 0
 

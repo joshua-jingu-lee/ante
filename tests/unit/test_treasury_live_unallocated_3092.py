@@ -56,6 +56,8 @@ class D2Broker:
     ``cash``는 ``cash_on_fill``이면 체결 즉시, 아니면 ``settle()`` 때 바뀐다.
     """
 
+    purchasable_probe_symbol = "005930"
+
     def __init__(self, cash: float = CASH, *, cash_on_fill: bool = True) -> None:
         self.cash = cash
         self.cash_on_fill = cash_on_fill

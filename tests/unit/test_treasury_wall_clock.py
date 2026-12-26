@@ -42,6 +42,8 @@ async def treasury(manual_clock: Any, db: Database) -> Treasury:
 
 
 class _Broker:
+    purchasable_probe_symbol = "005930"
+
     async def get_account_balance(self) -> dict[str, float]:
         return {
             "cash": 5_000_000.0,

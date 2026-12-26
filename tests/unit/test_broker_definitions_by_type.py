@@ -6,28 +6,38 @@
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import itertools
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
 
+from ante.account.errors import (
+    AccountReconcileNotApplicableError,
+    InvalidBrokerTypeError,
+)
 from ante.account.gate import active_trading_blocked, not_ready_reason
-from ante.account.models import Account, TradingMode
+from ante.account.models import Account, BrokerPreset, TradingMode
+from ante.account.presets import BROKER_PRESETS
 from ante.account.readiness import (
     ALL_FLAGS,
     ReadinessFlag,
     RuntimeReadinessRegistry,
     is_flag_exempt,
 )
+from ante.account.service import AccountService
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import BalanceSyncedEvent
 from ante.rule.defaults import resolve_effective_rules
+from ante.rule.engine import RULE_REGISTRY, build_rules
 from ante.treasury.treasury import Treasury
 
 REGISTERED = ("kis-domestic", "test", "mock")
@@ -210,3 +220,135 @@ async def test_registered_adapters_ask_with_the_same_single_symbol(
 
     assert adapter.get_buyable.await_args_list == [call("005930")]
     assert [e.purchasable_amount for e in synced] == [70.0]
+
+
+async def test_the_adapter_decides_the_symbol_asked(
+    treasury: Treasury, synced: list[BalanceSyncedEvent]
+) -> None:
+    adapter = _offline(SimpleNamespace(purchasable_probe_symbol="PROBE-3894"))
+
+    await treasury._do_sync(adapter, _history())
+
+    assert adapter.get_buyable.await_args_list == [call("PROBE-3894")]
+    assert [e.purchasable_amount for e in synced] == [70.0]
+
+
+async def test_an_adapter_without_a_symbol_keeps_the_previous_amount(
+    treasury: Treasury,
+    synced: list[BalanceSyncedEvent],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    adapter = _offline(SimpleNamespace())
+    treasury._purchasable_amount = 7_777.0
+
+    treasury.start_sync(adapter, _history(), interval_seconds=0)
+    async with asyncio.timeout(5):
+        while adapter.get_account_balance.await_count < 2:
+            await asyncio.sleep(0)
+    await treasury.stop_sync()
+
+    failures = [r for r in caplog.records if "잔고 동기화 실패" in r.getMessage()]
+    assert failures
+    assert failures[0].exc_info is not None
+    assert failures[0].exc_info[0] is AttributeError
+    adapter.get_buyable.assert_not_awaited()
+    assert treasury._purchasable_amount == 7_777.0
+    assert synced == []
+
+
+# ── 프리셋이 정한다 ──────────────────────────────────────
+
+
+NEW_TYPE = "new-broker-3894"
+
+
+def test_a_new_preset_brings_its_exemption_and_default_rules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preset = dataclasses.replace(
+        BROKER_PRESETS["kis-domestic"],
+        default_rule_types=("trading_hours", "daily_loss_limit"),
+    )
+    monkeypatch.setitem(BROKER_PRESETS, NEW_TYPE, preset)
+
+    exempt = {
+        mode: {
+            f
+            for f in ALL_FLAGS
+            if is_flag_exempt(f, broker_type=NEW_TYPE, trading_mode=mode)
+        }
+        for mode in TradingMode
+    }
+
+    assert exempt == {
+        TradingMode.VIRTUAL: set(ALL_FLAGS) - {ReadinessFlag.TREASURY_SYNC},
+        TradingMode.LIVE: set(),
+    }
+    assert resolve_effective_rules(_account(NEW_TYPE), None) == [
+        {"type": "trading_hours", "enabled": True},
+        {"type": "daily_loss_limit", "enabled": True},
+    ]
+
+
+@pytest.mark.parametrize("broker_type", REGISTERED)
+def test_without_its_preset_a_type_has_no_exemption_and_no_default_rule(
+    monkeypatch: pytest.MonkeyPatch, broker_type: str
+) -> None:
+    monkeypatch.delitem(BROKER_PRESETS, broker_type)
+
+    for flag, mode in itertools.product(ALL_FLAGS, TradingMode):
+        assert not is_flag_exempt(flag, broker_type=broker_type, trading_mode=mode)
+    assert resolve_effective_rules(_account(broker_type), None) == []
+
+
+def test_every_default_rule_type_can_be_built() -> None:
+    names = [n for p in BROKER_PRESETS.values() for n in p.default_rule_types]
+    assert names
+    assert set(names) <= set(RULE_REGISTRY)
+    for broker_type, preset in BROKER_PRESETS.items():
+        rules = build_rules(resolve_effective_rules(_account(broker_type), None))
+        assert sorted(type(r).__name__ for r in rules) == sorted(
+            RULE_REGISTRY[n].__name__ for n in preset.default_rule_types
+        )
+
+
+def test_a_preset_must_say_its_default_rules() -> None:
+    preset = BROKER_PRESETS["kis-domestic"]
+    values = {f.name: getattr(preset, f.name) for f in dataclasses.fields(preset)}
+    assert BrokerPreset(**values) == preset
+    del values["default_rule_types"]
+    with pytest.raises(TypeError, match="default_rule_types"):
+        BrokerPreset(**values)
+
+
+def test_changing_one_result_leaves_the_next_account_alone() -> None:
+    first = resolve_effective_rules(_account("kis-domestic"), None)
+    first[0]["enabled"] = False
+    first.clear()
+
+    assert resolve_effective_rules(_account("kis-domestic", "acc-2"), None) == [
+        {"type": "trading_hours", "enabled": True}
+    ]
+    assert BROKER_PRESETS["kis-domestic"].default_rule_types == ("trading_hours",)
+
+
+async def test_an_old_virtual_type_passes_the_reconcile_check_but_has_no_adapter(
+    db: Database,
+) -> None:
+    service = AccountService(db=db, eventbus=EventBus())
+    await service.initialize()
+    account = _account("kis-domestic")
+    account.credentials = {"app_key": "k", "app_secret": "s", "account_no": "1-01"}
+    await service.create(account)
+    with pytest.raises(AccountReconcileNotApplicableError):
+        await service.ensure_reconcile_applicable(account.account_id)
+    await db.execute(
+        "UPDATE accounts SET broker_type = ? WHERE account_id = ?",
+        ("no-such-broker-3894", account.account_id),
+    )
+    restarted = AccountService(db=db, eventbus=EventBus())
+    await restarted.initialize()
+
+    await restarted.ensure_reconcile_applicable(account.account_id)
+    with pytest.raises(InvalidBrokerTypeError):
+        await restarted.get_broker(account.account_id)

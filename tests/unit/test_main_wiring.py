@@ -99,6 +99,7 @@ class _FakeBroker:
     """BrokerAdapter 더블. 연결·주문·해제를 기록한다."""
 
     is_paper = True
+    purchasable_probe_symbol = "005930"
 
     def __init__(self, account_id: str, factory: _BrokerFactory) -> None:
         self.account_id = account_id

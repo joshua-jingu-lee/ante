@@ -1822,6 +1822,8 @@ class TestTreasurySummary:
         await treasury.allocate("bot1", 5_000_000.0)
 
         class _Broker:
+            purchasable_probe_symbol = "005930"
+
             async def get_account_balance(self):
                 return {
                     "cash": 10_000_000.0,

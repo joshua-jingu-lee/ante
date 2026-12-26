@@ -1603,6 +1603,7 @@ def test_broker_preset_test_values():
     # #1333: market buy reserve buffer 기본값. test는 결정적 거동을 위해 0.
     assert preset.market_order_reserve_buffer_rate == Decimal("0")
     assert preset.required_credentials == ["app_key", "app_secret"]
+    assert preset.default_rule_types == ()
 
 
 def test_broker_preset_kis_domestic_values():
@@ -1615,6 +1616,7 @@ def test_broker_preset_kis_domestic_values():
     # #1333: market buy reserve buffer 기본값 0.5%.
     assert preset.market_order_reserve_buffer_rate == Decimal("0.005")
     assert "app_key" in preset.required_credentials
+    assert preset.default_rule_types == ("trading_hours",)
 
 
 def test_broker_preset_mock_values():
@@ -1631,6 +1633,7 @@ def test_broker_preset_mock_values():
     assert preset.default_account_id == "mock"
     assert preset.default_name == "모의"
     assert preset.required_credentials == []
+    assert preset.default_rule_types == ()
 
 
 # ── #1333: market_order_reserve_buffer_rate ──────────────
