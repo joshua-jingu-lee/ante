@@ -7,6 +7,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from ante.broker.kis import KISDomesticAdapter
 
 _fold = KISDomesticAdapter._fold_order_history
@@ -166,8 +170,8 @@ def test_fold_empty():
     assert _fold([]) == []
 
 
-def test_folded_rows_have_only_the_eight_normalized_keys():
-    """fold 결과 row 는 정규화 8키뿐이고 KIS 원시 필드는 남지 않는다."""
+def test_folded_rows_have_only_the_twelve_normalized_keys():
+    """fold 결과 row 는 정규화 12키뿐이고 KIS 원시 필드는 남지 않는다 (#3858)."""
     raw = {
         "odno": "0001",
         "orgn_odno": "",
@@ -200,4 +204,48 @@ def test_folded_rows_have_only_the_eight_normalized_keys():
             "price",
             "status",
             "timestamp",
+            "original_order_id",
+            "stop_price",
+            "rejected_quantity",
+            "cancelled",
         }
+
+
+_NAN = float("nan")
+
+
+@pytest.mark.parametrize(
+    ("raw", "name", "expected"),
+    [
+        ({"orgn_odno": "0000000007"}, "original_order_id", "0000000007"),
+        ({"orgn_odno": 7}, "original_order_id", ""),
+        ({}, "original_order_id", ""),
+        ({"stpm_cndt_pric": "0069500"}, "stop_price", 69_500.0),
+        ({"stpm_cndt_pric": "-1"}, "stop_price", None),
+        ({"stpm_cndt_pric": "0"}, "stop_price", None),
+        ({"stpm_cndt_pric": _NAN}, "stop_price", None),
+        ({"stpm_cndt_pric": True}, "stop_price", None),
+        ({}, "stop_price", None),
+        ({"rjct_qty": "0"}, "rejected_quantity", 0.0),
+        ({"rjct_qty": "3"}, "rejected_quantity", 3.0),
+        ({"rjct_qty": ""}, "rejected_quantity", None),
+        ({"rjct_qty": [3]}, "rejected_quantity", None),
+        ({}, "rejected_quantity", None),
+        ({"cncl_yn": "Y"}, "cancelled", True),
+        ({"cncl_yn": " Y "}, "cancelled", True),
+        ({"cncl_yn": "N"}, "cancelled", False),
+        ({"cncl_yn": "", "cncl_cfrm_qty": "0"}, "cancelled", False),
+        ({"cncl_yn": "", "cnc_cfrm_qty": "0"}, "cancelled", False),
+        ({"cncl_yn": "N", "cncl_cfrm_qty": "2"}, "cancelled", True),
+        ({"cnc_cfrm_qty": "2", "cncl_cfrm_qty": "0"}, "cancelled", True),
+        ({"cncl_yn": "", "cncl_cfrm_qty": "", "cnc_cfrm_qty": "x"}, "cancelled", None),
+        ({"cncl_yn": True, "cncl_cfrm_qty": True}, "cancelled", None),
+        ({}, "cancelled", None),
+    ],
+)
+def test_the_four_columns_of_a_stop_limit(
+    raw: dict[str, Any], name: str, expected: Any
+) -> None:
+    """못 읽는 값은 해석 오류가 아니다. 거부와 취소는 0과 모름을 가른다 (#3858)."""
+    (row,) = _fold([{"odno": "0001", "ord_dt": "20260529", **raw}])
+    assert (row[name], type(row[name])) == (expected, type(expected))

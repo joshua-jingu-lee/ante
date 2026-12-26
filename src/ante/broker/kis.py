@@ -1607,6 +1607,10 @@ class KISDomesticAdapter(KISBaseAdapter):
             "price": fill_price,
             "status": "filled" if cum_qty > 0 else "pending",
             "timestamp": fill.order_date,
+            "original_order_id": fill.original_order_id,
+            "stop_price": fill.stop_price,
+            "rejected_quantity": fill.rejected_quantity,
+            "cancelled": fill.cancelled,
         }
 
 

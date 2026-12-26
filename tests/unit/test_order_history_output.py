@@ -21,6 +21,10 @@ from ante.broker.base import BrokerAdapter
 from ante.broker.mock import MockBrokerAdapter
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
+from ante.contracts.order_history import (
+    PUBLIC_ORDER_HISTORY_COLUMNS,
+    public_order_history,
+)
 from ante.core import clock
 from tests.conftest import ManualClock
 from tests.unit._kis_wire import Wire, adapter
@@ -221,3 +225,25 @@ async def test_the_ipc_result_of_the_mock_adapter() -> None:
 def test_the_cli_prints_the_rows_of_the_mock_adapter() -> None:
     down = AsyncMock(side_effect=IPCServerNotRunningError("not running"))
     assert run(asyncio.run(mock()), down, "--format", "json") == MOCK_JSON
+
+
+# ── 고르는 함수 ──
+
+
+def test_only_the_public_columns_of_a_row_are_chosen() -> None:
+    row = dict.fromkeys((*PUBLIC_ORDER_HISTORY_COLUMNS, "stop_price", "cancelled"), 1)
+    three = {"side": "buy", "order_id": "o-1", "symbol": "005930"}
+    chosen = public_order_history([row, three, {}])
+    assert [list(r) for r in chosen] == [
+        list(PUBLIC_ORDER_HISTORY_COLUMNS),
+        ["order_id", "symbol", "side"],
+        [],
+    ]
+    assert chosen[1] == three
+
+
+def test_the_heading_of_the_cli_table_is_the_public_columns() -> None:
+    down = AsyncMock(side_effect=IPCServerNotRunningError("not running"))
+    heading = run(kis(), down).splitlines()[1]
+    names = tuple(name.strip() for name in heading.split("|"))
+    assert names == PUBLIC_ORDER_HISTORY_COLUMNS

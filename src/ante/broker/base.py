@@ -197,6 +197,7 @@ class BrokerAdapter(ABC):
             [{"order_id": str, "symbol": str, "side": str,
               "quantity": float, "filled_quantity": float,
               "price": float, "status": str, "timestamp": str}, ...]
+            국내 어댑터와 ``mock``은 스톱지정가의 네 칸을 더한다(스펙 04).
         """
         ...
 

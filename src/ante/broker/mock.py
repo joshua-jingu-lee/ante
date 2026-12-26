@@ -113,7 +113,11 @@ class MockPosition:
 
 @dataclass
 class MockOrder:
-    """Mock 주문 기록. ``stop_price``는 아직 발동하지 않은 스톱지정가에만 있다."""
+    """Mock 주문 기록.
+
+    ``stop_price``는 아직 발동하지 않은 스톱지정가에만 있고, ``sent_stop_price``는
+    발동한 뒤에도 남는다.
+    """
 
     order_id: str
     symbol: str
@@ -125,6 +129,7 @@ class MockOrder:
     status: str
     created_at: datetime = field(default_factory=lambda: clock.now(UTC))
     stop_price: float | None = None
+    sent_stop_price: float | None = None
 
 
 class MockBrokerAdapter(BrokerAdapter):
@@ -274,7 +279,7 @@ class MockBrokerAdapter(BrokerAdapter):
         )
 
         if order_type == "stop_limit":
-            order.stop_price = stop_price
+            order.stop_price = order.sent_stop_price = stop_price
             self._trigger_if_touched(order)
             self._orders[order_id] = order
             logger.info("Mock 스톱지정가 접수: %s %s %s", order_id, side, symbol)
@@ -384,6 +389,12 @@ class MockBrokerAdapter(BrokerAdapter):
                     "price": order.price,
                     "status": order.status,
                     "timestamp": order.created_at.isoformat(),
+                    "original_order_id": "",
+                    "stop_price": order.sent_stop_price,
+                    "rejected_quantity": order.quantity - order.filled_quantity
+                    if order.status == "rejected"
+                    else 0.0,
+                    "cancelled": order.status == "cancelled",
                 }
             )
         return results

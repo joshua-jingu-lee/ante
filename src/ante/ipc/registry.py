@@ -15,6 +15,7 @@ from ante.account.errors import (
 from ante.account.models import missing_required_credentials
 from ante.account.presets import BROKER_PRESETS
 from ante.contracts.cli_errors import ConfigUnsupportedKeyError, InvalidDateRangeError
+from ante.contracts.order_history import public_order_history
 from ante.core import clock
 from ante.ipc.requests import (
     AccountActivateRequest,
@@ -1165,7 +1166,8 @@ async def _handle_broker_order_history(
     from_date = iso_to_kis_date(request.from_date)
     to_date = iso_to_kis_date(request.to_date)
     broker = await svc.account.get_broker(request.account_id)
-    return {"orders": await broker.get_order_history(from_date, to_date)}
+    rows = await broker.get_order_history(from_date, to_date)
+    return {"orders": public_order_history(rows)}
 
 
 def _broker_reconcile_envelope(
