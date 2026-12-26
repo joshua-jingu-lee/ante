@@ -1,4 +1,4 @@
-"""주문의 제출과 취소를 붙드는 끼움과 그 틀 (#3827). 서버와 신호 없이 돈다."""
+"""제출과 취소와 정산의 발행을 붙드는 끼움과 그 틀 (#3827). 서버와 신호 없이 돈다."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import textwrap
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -163,10 +163,56 @@ class TestGate:
         assert list(tmp_path.iterdir()) == []
 
 
+class TestManyTargets:
+    """한 끼움이 두 클래스를 감쌀 때의 표지."""
+
+    TARGETS = (("gate_a", "A", "send"), ("gate_b", "B", "send"))
+
+    @staticmethod
+    def _modules(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[type]:
+        made = []
+        for name in names:
+
+            async def send(self: Any, value: str) -> str:
+                return value
+
+            cls = type(name, (), {"send": send})
+            module = ModuleType(f"gate_{name.lower()}")
+            setattr(module, name, cls)
+            monkeypatch.setitem(sys.modules, module.__name__, module)
+            made.append(cls)
+        return made
+
+    def test_both_are_held_in_one_place_and_marked_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        classes = self._modules(monkeypatch, "A", "B")
+        cancel_gate.install_all(self.TARGETS, tmp_path, str(tmp_path / "pids"))
+        assert _lines(tmp_path / "pids") == [str(os.getpid())]
+        (tmp_path / cancel_gate.RELEASE).touch()
+        said = [asyncio.run(cls().send(cls.__name__)) for cls in classes]
+        assert said == ["A", "B"]
+        entered = _lines(tmp_path / cancel_gate.ENTERED)
+        assert entered == [f"{os.getpid()} A", f"{os.getpid()} B"]
+
+    @pytest.mark.parametrize("missing", [0, 1], ids=["first", "last"])
+    def test_one_that_cannot_be_wrapped_leaves_no_marker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: int
+    ) -> None:
+        delattr(self._modules(monkeypatch, "A", "B")[missing], "send")
+        with pytest.raises(cancel_gate.CancelGateError):
+            cancel_gate.install_all(self.TARGETS, tmp_path, str(tmp_path / "pids"))
+        assert list(tmp_path.iterdir()) == []
+
+
 # ── 틀 ──────────────────────────────────────────────────────────────────
 
-GATES = ("cancel", "order")
-NAMES = {"cancel": "취소를 붙드는 끼움", "order": "주문의 제출을 붙드는 끼움"}
+GATES = ("cancel", "order", "settle")
+NAMES = {
+    "cancel": "취소를 붙드는 끼움",
+    "order": "주문의 제출을 붙드는 끼움",
+    "settle": "정산의 발행을 붙드는 끼움",
+}
 each_gate = pytest.mark.parametrize("gate", GATES)
 
 
@@ -204,7 +250,7 @@ class TestEnv:
         }
 
     @pytest.mark.parametrize(
-        "gates", [(), ("cancel",), ("order",), GATES], ids="-".join
+        "gates", [(), ("cancel",), ("order",), ("settle",), GATES], ids="-".join
     )
     def test_a_child_of_that_environment_wraps_only_what_is_on(
         self, env: DaemonHarness, gates: tuple[str, ...]
@@ -214,10 +260,16 @@ class TestEnv:
         code = """
             import json, os
             from ante.broker.mock import MockBrokerAdapter as broker
+            from ante.trade.fill_applier import FillApplier
+            from ante.trade.fill_outbox import FillOutboxPublisher
             wrapped = [
-                gate for gate, name in (("cancel", "cancel_order"),
-                                        ("order", "place_order"))
-                if hasattr(getattr(broker, name), "__wrapped__")
+                gate for gate, methods in (
+                    ("cancel", [broker.cancel_order]),
+                    ("order", [broker.place_order]),
+                    ("settle", [FillOutboxPublisher._publish_row,
+                                FillApplier.publish_direct]),
+                )
+                if all(hasattr(method, "__wrapped__") for method in methods)
             ]
             print(json.dumps([os.getpid(), wrapped]))
         """
@@ -237,23 +289,31 @@ class TestEnv:
 
 
 class TestRelease:
-    def test_the_two_gates_are_released_apart(self, env: DaemonHarness) -> None:
-        def _released() -> tuple[bool, bool]:
-            return env.cancel_released(), env.order_released()
+    def test_the_gates_are_released_apart(self, env: DaemonHarness) -> None:
+        def _released() -> tuple[bool, bool, bool]:
+            return env.cancel_released(), env.order_released(), env.settle_released()
 
-        assert _released() == (False, False)
+        assert _released() == (False, False, False)
         env.release_orders()
         env.release_orders()
-        assert _released() == (False, True)
+        assert _released() == (False, True, False)
         env.release_cancels()
-        assert _released() == (True, True)
+        assert _released() == (True, True, False)
+        env.release_settlements()
+        env.release_settlements()
+        assert _released() == (True, True, True)
 
     def test_entries_are_read_apart(self, env: DaemonHarness) -> None:
         assert (env.cancel_entries(), env.order_entries()) == ([], [])
         (env.order_gate_dir / cancel_gate.ENTERED).write_text("1 a\n2 b\n")
         assert (env.cancel_entries(), env.order_entries()) == ([], ["1 a", "2 b"])
+        assert env.settle_entries() == []
+        (env.settle_gate_dir / cancel_gate.ENTERED).write_text("3 c\n")
+        assert (env.order_entries(), env.settle_entries()) == (["1 a", "2 b"], ["3 c"])
 
-    @pytest.mark.parametrize("gates", [("cancel",), ("order",), GATES], ids="-".join)
+    @pytest.mark.parametrize(
+        "gates", [("cancel",), ("order",), ("settle",), GATES], ids="-".join
+    )
     def test_cleanup_releases_every_gate_before_ending_the_processes(
         self,
         env: DaemonHarness,
@@ -306,7 +366,7 @@ class TestStart:
         env.start()
 
     @pytest.mark.parametrize(
-        "gates", [(), ("cancel",), ("order",), GATES], ids="-".join
+        "gates", [(), ("cancel",), ("order",), ("settle",), GATES], ids="-".join
     )
     def test_the_daemon_carries_what_is_on(
         self,

@@ -1,22 +1,24 @@
-"""e2e 하위 프로세스에서 mock 브로커의 취소와 주문의 제출을 파일의 신호로 붙든다.
+"""e2e 하위 프로세스에서 취소와 주문의 제출과 정산의 발행을 파일의 신호로 붙든다.
 
-``sitecustomize``가 하네스의 환경 변수를 볼 때만 이 모듈을 import한다. 대상
-(``cancel_order``, ``place_order``)마다 환경 변수와 붙듦의 디렉터리와 표지가 따로이고,
-켠 것만 감싼다. 들어온 호출마다 디렉터리의 ``entered``에 한 줄(pid와 받은 인자)을
+``sitecustomize``가 하네스의 환경 변수를 볼 때만 이 모듈을 import한다. 끼움(``GATES``)
+마다 환경 변수와 붙듦의 디렉터리와 표지가 따로이고, 켠 것만 감싼다. 취소와 제출은 mock
+브로커의 메서드 하나, 정산은 체결 이벤트를 발행하는 메서드 둘(퍼블리셔와 가상 체결의 첫
+발행)이다. 들어온 호출마다 디렉터리의 ``entered``에 한 줄(pid와 받은 인자)을
 쓰고, 같은 디렉터리에 ``release`` 파일이 생기거나 자체의 기한이 지날 때까지 이벤트
 루프를 막지 않고 기다린 뒤 원래의 함수를 부른다. 한 번 풀리면 그 뒤의 호출은 곧바로
-지난다. 표지 파일에 pid를 남기는 일은 감싸기를 마친 뒤의 마지막 일이다 — 함수의 이름이
-바뀌어 감싸지 못하면 표지가 남지 않고, 기동이 「끼움이 데몬에 실리지 않았다」로
-실패한다.
+지난다. 표지 파일에 pid를 남기는 일은 그 끼움의 대상을 모두 감싼 뒤의 마지막 일이다 —
+함수의 이름이 바뀌어 하나라도 감싸지 못하면 표지가 남지 않고, 기동이 「끼움이 데몬에
+실리지 않았다」로 실패한다.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import inspect
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,22 @@ TARGET = "cancel_order"
 ORDER_GATE_ENV = "ANTE_E2E_ORDER_GATE_DIR"
 ORDER_MARKER_ENV = "ANTE_E2E_ORDER_GATE_MARKER"
 ORDER_TARGET = "place_order"
+SETTLE_GATE_ENV = "ANTE_E2E_SETTLE_GATE_DIR"
+SETTLE_MARKER_ENV = "ANTE_E2E_SETTLE_GATE_MARKER"
+_BROKER = ("ante.broker.mock", "MockBrokerAdapter")
+GATES = (
+    (GATE_ENV, MARKER_ENV, ((*_BROKER, TARGET),)),
+    (ORDER_GATE_ENV, ORDER_MARKER_ENV, ((*_BROKER, ORDER_TARGET),)),
+    (
+        SETTLE_GATE_ENV,
+        SETTLE_MARKER_ENV,
+        (
+            ("ante.trade.fill_outbox", "FillOutboxPublisher", "_publish_row"),
+            ("ante.trade.fill_applier", "FillApplier", "publish_direct"),
+        ),
+    ),
+)
+"끼움마다의 (디렉터리의 환경 변수, 표지의 환경 변수, 감쌀 (모듈, 클래스, 메서드))."
 HOLD_SECONDS = 60.0
 POLL_SECONDS = 0.05
 
@@ -79,17 +97,20 @@ def install(
         _append(Path(marker_path), str(os.getpid()))
 
 
-for _gate_env, _marker_env, _target in (
-    (GATE_ENV, MARKER_ENV, TARGET),
-    (ORDER_GATE_ENV, ORDER_MARKER_ENV, ORDER_TARGET),
-):
+def install_all(
+    targets: Iterable[tuple[str, str, str]], gate_dir: Path, marker_path: str | None
+) -> None:
+    """끼움 하나의 대상을 모두 감싼다. 표지는 마지막 대상을 감싼 뒤에 한 번 남긴다."""
+    *others, last = [
+        (getattr(importlib.import_module(module), cls), name)
+        for module, cls, name in targets
+    ]
+    for owner, name in others:
+        install(owner, gate_dir, None, target=name)
+    install(last[0], gate_dir, marker_path, target=last[1])
+
+
+for _gate_env, _marker_env, _targets in GATES:
     _gate_dir = os.environ.get(_gate_env)
     if _gate_dir:
-        from ante.broker.mock import MockBrokerAdapter
-
-        install(
-            MockBrokerAdapter,
-            Path(_gate_dir),
-            os.environ.get(_marker_env),
-            target=_target,
-        )
+        install_all(_targets, Path(_gate_dir), os.environ.get(_marker_env))
