@@ -469,12 +469,7 @@ class BotEffects:
                 if ports.snapshot is not None:
                     ports.snapshot.cleanup(bot_id)
             case RefundBudget():
-                self._unreadable_fills = False
-                try:
-                    await self._refund()
-                except UnreadableFillsError:
-                    self._unreadable_fills = True
-                    raise
+                await self._refund_or_note()
             case _:
                 assert_never(effect)
 
@@ -540,6 +535,15 @@ class BotEffects:
         except KeyError:
             return
         await treasury.reclaim_bot_reservations(self._bot.bot_id)
+
+    async def _refund_or_note(self) -> None:
+        """환수하고, 체결을 읽지 못해 멈췄으면 그 까닭을 적어 둔다."""
+        self._unreadable_fills = False
+        try:
+            await self._refund()
+        except UnreadableFillsError:
+            self._unreadable_fills = True
+            raise
 
     async def _refund(self) -> None:
         """제출 중이거나 열린 주문이 없으면 예산을 환수한다(없으면 모든 Treasury)."""
