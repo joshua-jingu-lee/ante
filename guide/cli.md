@@ -497,6 +497,7 @@ boundary 양쪽에서 차단한다.
   ``ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER``: 서버 실행 중
   차단 (cold-path).
 - ``ACCOUNT_INVALID_TIMEZONE``: ``new_timezone`` 이 IANA 등록 누락.
+- ``ACCOUNT_BROKER_MISMATCH``: ``new_timezone`` 이 증권사 타입의 프리셋과 다름.
 - ``ACCOUNT_NOT_FOUND``: ``account_id`` 가 존재하지 않음.
 
 - **필요 scope**: `account:write`

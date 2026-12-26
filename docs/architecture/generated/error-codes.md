@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py --check`
 
-- 코드: **160**개 (예외 클래스 매핑 있음 **153** / 없음 **7**)
+- 코드: **161**개 (예외 클래스 매핑 있음 **154** / 없음 **7**)
 
 코드·분류·종료 코드·의미는 그 코드의 `ErrorSpec`의 `code`·`category`·`exit_code`·`description`에서, 예외 클래스는 `EXCEPTION_TO_SPEC`에서 그 코드를 가진 `ErrorSpec`에 연결된 클래스에서 얻습니다. 예외 클래스가 `—`인 코드는 `EXCEPTION_TO_SPEC`에 연결된 클래스가 없고, 의미가 `—`인 코드는 `description`이 비어 있습니다. 분류의 뜻과 명명 규칙은 [error-taxonomy.md](../../specs/contracts/error-taxonomy.md)에서 봅니다.
 
@@ -19,6 +19,7 @@
 | `ACCOUNT_ALREADY_DELETED` | `state_conflict` | 1 | `ante.contracts.cli_errors.AccountAlreadyDeletedError` | — |
 | `ACCOUNT_ALREADY_EXISTS` | `state_conflict` | 1 | `ante.account.errors.AccountAlreadyExistsError` | — |
 | `ACCOUNT_ALREADY_SUSPENDED` | `state_conflict` | 1 | `ante.account.errors.AccountAlreadySuspendedError` | — |
+| `ACCOUNT_BROKER_MISMATCH` | `validation` | 1 | `ante.account.errors.AccountBrokerMismatchError` | 계좌의 거래소·통화·시간대가 증권사 타입의 프리셋과 다름 |
 | `ACCOUNT_CREDENTIAL_ENV_NOT_SET` | `validation` | 1 | `ante.contracts.cli_errors.AccountCredentialEnvNotSetError` | `--credential-env`이 참조한 환경변수가 설정되지 않음 |
 | `ACCOUNT_CREDENTIAL_FILE_NOT_FOUND` | `validation` | 1 | `ante.contracts.cli_errors.AccountCredentialFileNotFoundError` | `--credential-file`이 가리키는 파일이 존재하지 않음 |
 | `ACCOUNT_DELETED` | `state_conflict` | 1 | `ante.account.errors.AccountDeletedError` | — |

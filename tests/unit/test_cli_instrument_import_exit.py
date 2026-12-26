@@ -749,7 +749,7 @@ _REGISTERED_CODE_UNCHANGED = [
         ],
         "INSTRUMENT_INVALID_EXCHANGE",
         "유효하지 않은 거래소: 'KOSPI' (행 3, symbol='X'). "
-        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST",
+        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST, US",
         id="missing-symbol-then-invalid-exchange",
     ),
     pytest.param(
@@ -766,7 +766,7 @@ _REGISTERED_CODE_UNCHANGED = [
         [{"symbol": "AAPL", "exchange": _NASDAQ}, {"symbol": "MSFT"}],
         "INSTRUMENT_INVALID_EXCHANGE",
         "유효하지 않은 거래소: '' (행 2, symbol='MSFT'). "
-        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST",
+        "허용 값: AMEX, KRX, NASDAQ, NYSE, TEST, US",
         id="missing-exchange-row2",
     ),
     pytest.param(
