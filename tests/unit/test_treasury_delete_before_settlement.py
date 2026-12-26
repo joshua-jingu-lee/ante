@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from ante.bot.exceptions import BotStateConflict
+from ante.core.database import DatabaseError
 from ante.eventbus.events import (
     OrderApprovedEvent,
     OrderCancelledEvent,
@@ -23,6 +24,7 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
 )
 from ante.main import _shutdown
+from ante.treasury.exceptions import UnreadableFillsError
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
@@ -265,6 +267,36 @@ async def _late_after_a_reclaim(stack: Stack) -> float:
     return await _late_fill(stack, order_id, placed)
 
 
+async def _closed_as(stack: Stack, status: str) -> float:
+    spent = await _open_part(stack)
+    [order_id] = stack.treasury.get_reservations(BOT)
+    await stack.tracker.mark_terminal(order_id, status)
+    return spent
+
+
+async def _failed_part(stack: Stack) -> float:
+    return await _closed_as(stack, "failed")
+
+
+async def _rejected_part(stack: Stack) -> float:
+    return await _closed_as(stack, "rejected")
+
+
+async def _whole_numbers(stack: Stack) -> float:
+    """수량과 가격이 정수로 적힌 행이다."""
+    _, placed = await buy(stack)
+    await stack.fill(placed, int(LOT), int(PRICE))
+    [row] = await stack.outbox.fetch_unpublished()
+    assert '"price": 50000,' in row["payload"]
+    return SPENT
+
+
+async def _fractional(stack: Stack) -> float:
+    _, placed = await buy(stack)
+    await stack.fill(placed, LOT, 33_333.71)
+    return 333_337.1
+
+
 async def _nothing(stack: Stack) -> float:
     return 0.0
 
@@ -295,6 +327,10 @@ STATES: list[tuple[str, Prepare]] = [
     (LIVE, _late_after_a_cancel),
     (LIVE, _late_after_an_expiry),
     (LIVE, _late_after_a_reclaim),
+    (LIVE, _failed_part),
+    (LIVE, _rejected_part),
+    (LIVE, _whole_numbers),
+    (LIVE, _fractional),
     (LIVE, _nothing),
     (VIRTUAL, _virtual_waiting),
     (VIRTUAL, _virtual_settled),
@@ -308,7 +344,10 @@ STATES: list[tuple[str, Prepare]] = [
 async def test_a_delete_gives_back_all_but_the_money_already_spent(
     boot: Boot, mode: str, prepare: Prepare, bot: str
 ) -> None:
-    """뒤늦은 재전달은 지운 봇에 아무것도 쓰지 않고 미할당도 바꾸지 않는다."""
+    """뒤늦은 재전달은 지운 봇에 아무것도 쓰지 않고 미할당도 바꾸지 않는다.
+
+    거래 기록 ``release`` 의 금액은 미할당에 더한 값이 아니라 할당액이다.
+    """
     stack = await boot(mode, fund=True)
     manager = await stack.manage()
     spent = await prepare(stack)
@@ -316,6 +355,9 @@ async def test_a_delete_gives_back_all_but_the_money_already_spent(
         await within(manager.stop_bot(BOT))
     await within(manager.delete_bot(BOT))
     assert_gone(stack, CASH - spent)
+    assert await stack.db.fetch_all(
+        "SELECT amount FROM treasury_transactions WHERE transaction_type = 'release'"
+    ) == [{"amount": ALLOCATED}]
     await stack.publisher.catch_up_once()
     assert await stack.outbox.fetch_unpublished() == []
     assert_gone(stack, CASH - spent)
@@ -603,6 +645,17 @@ async def test_a_row_without_a_price_is_held_only_until_it_is_published(
     assert_gone(stack, CASH)
 
 
+async def test_a_row_whose_key_column_is_broken_does_not_stop_the_refund(
+    boot: Boot,
+) -> None:
+    """추적 기록의 주문과 이어지지 않는 행은 봇의 것으로 찾지 못한다(알려진 한계)."""
+    stack = await boot(fund=True)
+    await _full(stack)
+    await stack.db.execute("UPDATE fill_outbox SET fill_dedup_key = 'broken'")
+    await stack.treasury.release_budget(BOT)
+    assert_gone(stack, CASH)
+
+
 @filtered
 @pytest.mark.parametrize("by", ["cancel", "settlement", "delete"])
 async def test_a_row_that_is_not_a_buy_of_the_account_stops_nothing(
@@ -688,6 +741,58 @@ async def test_a_failed_refund_changes_nothing_and_the_next_one_finishes(
     assert count(stack.path, "bot_budgets") == 1
     assert count(stack.path, "treasury_reservations") == 1
     await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+
+
+READS = {
+    "the waiting orders": ("fetch_all", "SELECT fill_dedup_key FROM fill_outbox"),
+    "the orders of the bot": ("fetch_all", "SELECT order_id FROM order_tracker"),
+    "the fills": ("fetch_all", "SELECT fill_dedup_key, payload FROM fill_outbox"),
+    "the settled keys": ("execute_fetch_all", "FROM treasury_fill_dedup"),
+}
+
+
+@pytest.mark.parametrize("read", READS.values(), ids=list(READS))
+async def test_a_database_error_in_any_read_gives_back_nothing(
+    boot: Boot, read: tuple[str, str]
+) -> None:
+    """제품의 조회가 내는 오류로도 몫을 0으로 보지 않는다. 다시 삭제하면 끝난다."""
+    stack = await boot(fund=True)
+    manager = await stack.manage()
+    spent = await _full(stack)
+    await within(manager.stop_bot(BOT))
+    name, wanted = read
+    call = getattr(stack.db, name)
+    seen = 0
+
+    async def broken(sql: str, *args: Any) -> Any:
+        nonlocal seen
+        if wanted in " ".join(sql.split()):
+            seen += 1
+            raise DatabaseError("disk I/O error")
+        return await call(sql, *args)
+
+    setattr(stack.db, name, broken)
+    with pytest.raises((UnreadableFillsError, DatabaseError)):
+        await stack.treasury.release_budget(BOT)
+    with pytest.raises(BotStateConflict):
+        await within(manager.delete_bot(BOT))
+    setattr(stack.db, name, call)
+    assert seen == 2
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    assert stack.treasury.unallocated == UNALLOCATED
+    await within(manager.delete_bot(BOT))
+    assert_gone(stack, CASH - spent)
+
+
+async def test_a_budget_only_in_the_database_is_given_back_the_same_way(
+    boot: Boot,
+) -> None:
+    """메모리에 없는 예산도 행의 가용과 예약에서 기다리는 금액을 뺀다."""
+    stack = await boot(fund=True)
+    spent = await _full(stack)
+    del stack.treasury._budgets[BOT]
+    assert await stack.treasury.release_budget(BOT) == ALLOCATED
     assert_gone(stack, CASH - spent)
 
 
