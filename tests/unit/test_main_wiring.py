@@ -2680,10 +2680,7 @@ async def test_boot_wires_every_treasury_to_check_budget_targets(
 
 _BROKER_DOWN = {"live-a": RuntimeError("connect refused")}
 _READY_TITLE = "계좌 거래 준비 회복"
-_READY_TAIL = (
-    "킬 스위치나 거래 규칙으로 막힌 주문, 실시간 시세의 끊김은 이것으로 "
-    "풀리지 않습니다."
-)
+_READY_TAIL = "킬 스위치나 거래 규칙으로 막힌 주문은 이것으로 풀리지 않습니다."
 _BROKER_ENDED = "끝난 문제: Broker 연결 실패. 증권사에 다시 연결했습니다."
 _SYNC_ENDED = (
     "끝난 문제: Treasury 잔고 동기화 실패. 잔고 동기화를 다시 시작했습니다. "
@@ -3190,6 +3187,33 @@ async def test_ready_notice_precedes_the_stream_of_a_broker_down_account(
     account = await recovery.s.account_service.get("live-a")
     await main_module._retry_stream_integrations(recovery.s, [account])
     assert list(recovery.s.stream_integrations) == ["live-a"]
+
+
+# ── 시세를 듣는 태스크도 그 알림도 없다 (#3870) ───────────────────────────────
+
+
+@pytest.mark.parametrize("broker_down", [False, True], ids=["connected", "down"])
+async def test_boot_starts_no_market_stream_and_announces_none(
+    assemble: AssembleFn, recovery: _RecoveryRun, broker_down: bool
+) -> None:
+    """실전투자 계좌의 기동은 시세의 태스크를 띄우지 않고 그 알림을 내지 않는다. 연결이
+    실패한 계좌의 「Broker 연결 실패」와 회복의 알림은 하나씩 그대로 나간다."""
+    await assemble(
+        [_kis_account("live-a", is_paper=False)],
+        connect_errors=_BROKER_DOWN if broker_down else None,
+        before_gateway=recovery.before_gateway,
+    )
+    tasks = asyncio.all_tasks()
+    assert recovery.s.stop_session_expiry_task in tasks
+    assert [t.get_name() for t in tasks if t.get_name().startswith("stream-")] == []
+
+    recovery.broker_returns()
+    assert await recovery.attempt() is True
+
+    assert [n.title for n in recovery.notes if "실시간 시세" in n.title] == []
+    assert [n.title for n in recovery.notes if n.level != "debug"] == (
+        ["Broker 연결 실패", _READY_TITLE] if broker_down else []
+    )
 
 
 # ── 이벤트 로그의 보존과 사유의 원문 (#3828) ──────────────────────────────────
