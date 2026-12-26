@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
-import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from ante.core import clock
 from ante.eventbus.events import Event
 
 if TYPE_CHECKING:
     from ante.core.database import Database
 
-logger = logging.getLogger(__name__)
+RETAINED_EVENT_TYPES = frozenset({"OrderRequestEvent", "ExternalSignalEvent"})
+_CLEANUP_BATCH_SIZE = 500
 
 EVENT_LOG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS event_log (
@@ -157,20 +158,34 @@ class EventHistoryStore:
         row = await self._db.fetch_one(sql, tuple(params))
         return int(row["cnt"]) if row else 0
 
-    async def cleanup(self, retention_days: int = 30) -> int:
-        """보존 기간 초과 이벤트 삭제. 삭제 전 같은 조건으로 센 건수를 반환한다."""
-        result = await self._db.fetch_one(
-            """SELECT COUNT(*) as cnt FROM event_log
-               WHERE timestamp < datetime('now', ?)""",
-            (f"-{retention_days} days",),
-        )
-        count = result["cnt"] if result else 0
+    async def cleanup(self, retention_days: int) -> int:
+        """보존 기간이 지난 이벤트를 ``RETAINED_EVENT_TYPES``만 빼고 삭제한다.
 
-        if count > 0:
-            await self._db.execute(
-                """DELETE FROM event_log
-                   WHERE timestamp < datetime('now', ?)""",
-                (f"-{retention_days} days",),
-            )
-            logger.info("이벤트 로그 정리: %d건 삭제", count)
-        return count
+        한 묶음씩 읽고 지우며 묶음마다 커밋한다. 0 이하면 지우지 않는다.
+        삭제 건수를 반환한다.
+        """
+        if retention_days <= 0:
+            return 0
+        cutoff = (clock.now(UTC) - timedelta(days=retention_days)).isoformat()
+        after = ("", 0)
+        deleted = 0
+        while rows := await self._db.fetch_all(
+            """SELECT id, event_type, timestamp FROM event_log
+               WHERE timestamp < ? AND (timestamp, id) > (?, ?)
+               ORDER BY timestamp, id LIMIT ?""",
+            (cutoff, *after, _CLEANUP_BATCH_SIZE),
+        ):
+            expired = [
+                row["id"]
+                for row in rows
+                if row["event_type"] not in RETAINED_EVENT_TYPES
+            ]
+            if expired:
+                await self._db.execute(
+                    "DELETE FROM event_log WHERE id IN"
+                    " (SELECT value FROM json_each(?))",
+                    (json.dumps(expired),),
+                )
+                deleted += len(expired)
+            after = (rows[-1]["timestamp"], rows[-1]["id"])
+        return deleted

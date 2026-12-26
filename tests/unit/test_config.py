@@ -409,36 +409,45 @@ class TestSiblingIntervalValidate:
         )
 
 
-_RETENTION_KEY = "audit.retention_days"
-_RETENTION_ERROR = f"Invalid value for {_RETENTION_KEY}: expected integer"
+def _retention_error(key: str) -> str:
+    return f"Invalid value for {key}: expected integer"
 
 
+@pytest.mark.parametrize(
+    ("key", "default"),
+    [("audit.retention_days", 90), ("db.event_log_retention_days", 30)],
+)
 class TestRetentionDaysValidate:
-    """감사 로그의 보존 일수의 기동 검사 (Refs #3822)."""
+    """감사 로그와 이벤트 로그의 보존 일수의 기동 검사 (Refs #3822, #3828)."""
 
     @pytest.mark.parametrize(
         "value", [True, False, "90", 90.0, 0.5, float("nan"), []], ids=repr
     )
-    def test_rejects_non_integer(self, value: object) -> None:
+    def test_rejects_non_integer(self, key: str, default: int, value: object) -> None:
         """불리언이 아닌 정수가 아니면 ConfigError로 거부한다."""
-        message = _validation_message(_static_for(_RETENTION_KEY, value))
-        assert message == f"Configuration validation failed:\n  - {_RETENTION_ERROR}"
+        message = _validation_message(_static_for(key, value))
+        assert (
+            message == f"Configuration validation failed:\n  - {_retention_error(key)}"
+        )
 
     @pytest.mark.parametrize("value", [-1, 0, 1, 90], ids=repr)
-    def test_accepts_integer(self, value: object) -> None:
+    def test_accepts_integer(self, key: str, default: int, value: object) -> None:
         """0 이하도 통과한다(정리를 끄는 값이다)."""
-        assert _validation_message(_static_for(_RETENTION_KEY, value)) is None
+        assert _validation_message(_static_for(key, value)) is None
 
-    def test_missing_key_uses_default(self) -> None:
-        """키가 없으면 기본값 90으로 통과한다."""
-        assert _validation_message({"audit": {}}) is None
-        assert Config(static={}, secrets={}).get(_RETENTION_KEY) == 90
+    def test_missing_key_uses_default(self, key: str, default: int) -> None:
+        """키가 없으면 기본값으로 통과한다."""
+        assert _validation_message({key.split(".")[0]: {}}) is None
+        assert Config(static={}, secrets={}).get(key) == default
 
     @pytest.mark.parametrize("literal", ["true", '"90"', "90.0"])
-    def test_rejects_from_toml(self, tmp_path: Path, literal: str) -> None:
+    def test_rejects_from_toml(
+        self, tmp_path: Path, key: str, default: int, literal: str
+    ) -> None:
         """TOML이 실제로 내는 불량 값도 거부한다."""
-        (tmp_path / "system.toml").write_text(f"[audit]\nretention_days = {literal}\n")
-        with pytest.raises(ConfigError, match=_RETENTION_ERROR):
+        section, name = key.split(".")
+        (tmp_path / "system.toml").write_text(f"[{section}]\n{name} = {literal}\n")
+        with pytest.raises(ConfigError, match=_retention_error(key)):
             Config.load(config_dir=tmp_path).validate()
 
 

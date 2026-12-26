@@ -696,7 +696,7 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `order_registry` | 영구 보존 |
 | `dynamic_config` | 영구 보존 |
 | `dynamic_config_history` | 영구 보존 |
-| `event_log` | 정리 미배선 |
+| `event_log` | 30일 후 삭제 (`db.event_log_retention_days`). `OrderRequestEvent`, `ExternalSignalEvent`는 영구 보존 |
 | `instruments` | 영구 보존 |
 | `members` | 영구 보존 |
 | `reports` | 영구 보존 |

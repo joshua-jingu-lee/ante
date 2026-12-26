@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import io
 import logging
 import shutil
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -46,6 +47,7 @@ from ante.account import Account, AccountService, TradingMode
 from ante.account.readiness import ReadinessFlag
 from ante.bot import BotConfig
 from ante.bot.exceptions import BotStateConflict
+from ante.bot.signal_channel import SignalChannel
 from ante.config import Config
 from ante.core import clock
 from ante.db.migrations import run_migrations
@@ -53,13 +55,16 @@ from ante.eventbus.events import (
     BotStoppedEvent,
     NotificationEvent,
     OrderApprovedEvent,
+    OrderCancelEvent,
     OrderFailedEvent,
     OrderFilledEvent,
+    OrderModifyEvent,
     OrderRejectedEvent,
     OrderRequestEvent,
     OrderSubmittedEvent,
     OrderValidatedEvent,
     StopOrderExpiredEvent,
+    StopOrderRegisteredEvent,
     StopOrderTriggeredEvent,
     StreamConnectedEvent,
     StreamDisconnectedEvent,
@@ -138,6 +143,12 @@ class _FakeBroker:
     async def place_order(self, *args: Any, **kwargs: Any) -> str:
         self.placed.append({"args": args, **kwargs})
         return f"BRK-{self.account_id}-{len(self.placed)}"
+
+    async def cancel_order(self, order_id: str) -> bool:
+        return True
+
+    async def modify_order(self, order_id: str, **kwargs: Any) -> bool:
+        return True
 
 
 @dataclass
@@ -377,6 +388,7 @@ async def _force_close(s: main_module.Services) -> None:
         s.readiness_self_healing_task,
         s.stop_session_expiry_task,
         s.audit_cleanup_task,
+        s.event_log_cleanup_task,
         s.approval_expire_task,
     ):
         if task is not None and not task.done():
@@ -3143,3 +3155,224 @@ async def test_ready_notice_precedes_the_stream_of_a_broker_down_account(
     account = await recovery.s.account_service.get("live-a")
     await main_module._retry_stream_integrations(recovery.s, [account])
     assert list(recovery.s.stream_integrations) == ["live-a"]
+
+
+# ── 이벤트 로그의 보존과 사유의 원문 (#3828) ──────────────────────────────────
+
+_REASON = '5일선 돌파: "거래량" 2.3배\n둘째 줄'
+
+
+async def _logged(s: main_module.Services, event_type: str) -> list[dict[str, Any]]:
+    """이벤트 로그에 저장된 그 타입의 행을 저장된 차례로 돌려준다."""
+    rows = await s.event_history.query(event_type=event_type, limit=1000)
+    return list(reversed(rows))
+
+
+async def _trade_rows(s: main_module.Services, status: str) -> list[dict[str, Any]]:
+    return await s.db.fetch_all(
+        "SELECT trade_id, order_id, reason FROM trades WHERE status = ?", (status,)
+    )
+
+
+async def _clean_after_retention(s: main_module.Services, clk: ManualClock) -> None:
+    clk.advance(31 * 86400)
+    await s.event_history.cleanup(30)
+
+
+async def _reasons_of(s: main_module.Services, order_id: str) -> list[str]:
+    """거래 행의 ``order_id``와 ``event_id``가 같은 주문 요청의 사유."""
+    return [
+        row["payload"]["reason"]
+        for row in await _logged(s, "OrderRequestEvent")
+        if row["event_id"] == order_id
+    ]
+
+
+@pytest.mark.parametrize("account_id", ["test", "live-a"], ids=["virtual", "live"])
+async def test_reason_of_a_filled_order_is_readable_after_retention(
+    assemble: AssembleFn, manual_clock: ManualClock, account_id: str
+) -> None:
+    """보존 기간이 지나 정리된 뒤에도 체결의 거래 행의 ``order_id``로 사유의 원문을
+    읽는다. 체결의 이벤트는 지워진다. 실전은 증권사 접수, 추적, 체결의 반영을 지난다."""
+    live = account_id == "live-a"
+    asm = await assemble([_kis_account("live-a")] if live else [])
+    s = asm.s
+    if live:
+        await _own_bot(asm, account_id)
+    else:
+        s.virtual_executor.register_bot("bot-1")
+    await _fund(s, account_id, "bot-1")
+    cap = _capture(s, OrderSubmittedEvent, OrderFilledEvent)
+    request = replace(_request(account_id), reason=_REASON)
+
+    await s.eventbus.publish(request)
+    if live:
+        (submitted,) = cap.of(OrderSubmittedEvent)
+        assert await _apply_fill(asm, submitted, 10.0) == 10.0
+        await _wait_for(lambda: bool(cap.of(OrderFilledEvent)))
+
+    (trade,) = await _trade_rows(s, "filled")
+    assert trade["order_id"] == str(request.event_id)
+    assert await _reasons_of(s, trade["order_id"]) == [_REASON]
+    assert await _logged(s, "OrderFilledEvent") != []
+
+    await _clean_after_retention(s, manual_clock)
+
+    assert await _reasons_of(s, trade["order_id"]) == [_REASON]
+    assert await _logged(s, "OrderFilledEvent") == []
+
+
+@pytest.mark.parametrize("status", ["cancelled", "modified"])
+async def test_cancel_and_modify_rows_lead_to_the_request_after_retention(
+    assemble: AssembleFn, manual_clock: ManualClock, status: str
+) -> None:
+    """취소와 정정의 거래 행도 ``order_id``가 원래의 주문 요청의 ID이고, 그 행에는
+    취소와 정정의 사유가 든다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    await _fund(s, "live-a", "bot-1")
+    request = replace(_request("live-a"), reason=_REASON)
+    await s.eventbus.publish(request)
+    common = {
+        "account_id": "live-a",
+        "bot_id": "bot-1",
+        "strategy_id": "strategy-1",
+        "order_id": str(request.event_id),
+        "reason": "마음을 바꿈",
+    }
+
+    if status == "cancelled":
+        await s.eventbus.publish(OrderCancelEvent(**common))
+    else:
+        await s.eventbus.publish(OrderModifyEvent(**common, quantity=10.0, price=90.0))
+
+    (trade,) = await _trade_rows(s, status)
+    assert trade["order_id"] == str(request.event_id)
+    assert trade["reason"] == "마음을 바꿈"
+
+    await _clean_after_retention(s, manual_clock)
+
+    assert await _reasons_of(s, trade["order_id"]) == [_REASON]
+
+
+@pytest.mark.parametrize(
+    ("status", "event_type"),
+    [("rejected", "OrderRejectedEvent"), ("failed", "OrderFailedEvent")],
+)
+async def test_refused_order_loses_its_link_to_the_request_after_retention(
+    assemble: AssembleFn,
+    manual_clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    event_type: str,
+) -> None:
+    """거부와 실패의 거래 행에는 ``order_id``가 없어 같은 ID의 이벤트로 요청을 찾는다.
+    보존 기간이 지나면 요청은 남고 그 이벤트는 없다."""
+
+    async def refuse(_broker: Any, *_args: Any, **_kwargs: Any) -> str:
+        raise RuntimeError("broker down")
+
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    if status == "failed":
+        await _fund(s, "live-a", "bot-1")
+        monkeypatch.setattr(_FakeBroker, "place_order", refuse)
+    request = replace(_request("live-a"), reason=_REASON)
+
+    await s.eventbus.publish(request)
+
+    (trade,) = await _trade_rows(s, status)
+    assert trade["order_id"] is None
+    (link,) = await _logged(s, event_type)
+    assert link["event_id"] == trade["trade_id"]
+    assert link["payload"]["order_id"] == str(request.event_id)
+
+    await _clean_after_retention(s, manual_clock)
+
+    assert await _reasons_of(s, str(request.event_id)) == [_REASON]
+    assert await _logged(s, event_type) == []
+
+
+async def test_triggered_stop_keeps_both_requests_after_retention(
+    assemble: AssembleFn,
+    manual_clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """발동된 스탑 주문의 요청의 사유는 스탑 ID이고, 전략의 원문은 등록 때의 요청에
+    있다. 둘은 남고 스탑 ID와 등록의 짝을 적은 이벤트는 지워진다."""
+    from ante.gateway.stop_order import StopOrderManager
+
+    monkeypatch.setattr(
+        StopOrderManager,
+        "_is_session_type_active_now",
+        lambda self, session_type, now: True,
+    )
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    await _fund(s, "live-a", "bot-1")
+    cap = _capture(s, StopOrderRegisteredEvent, OrderSubmittedEvent)
+    request = replace(
+        _request("live-a", order_type="stop", price=None),
+        stop_price=200.0,
+        reason=_REASON,
+    )
+    await s.eventbus.publish(request)
+    (registered,) = cap.of(StopOrderRegisteredEvent)
+
+    await s.stop_order_manager.on_price_update("005930", 201.0, account_id="live-a")
+
+    (submitted,) = cap.of(OrderSubmittedEvent)
+    both = [
+        (str(request.event_id), _REASON),
+        (submitted.order_id, f"stop_triggered: {registered.stop_order_id}"),
+    ]
+
+    async def requests() -> list[tuple[str, str]]:
+        return [
+            (row["event_id"], row["payload"]["reason"])
+            for row in await _logged(s, "OrderRequestEvent")
+        ]
+
+    assert await requests() == both
+    assert len(await _logged(s, "StopOrderRegisteredEvent")) == 1
+
+    await _clean_after_retention(s, manual_clock)
+
+    assert await requests() == both
+    assert await _logged(s, "StopOrderRegisteredEvent") == []
+
+
+async def test_external_signal_text_is_kept_after_retention(
+    assemble: AssembleFn, manual_clock: ManualClock
+) -> None:
+    """외부 시그널의 근거, 신뢰도, 부가 정보의 원문은 보존 기간 뒤에도 남는다."""
+    asm = await assemble([], before_gateway=_seed_signal_bot_row)
+    s = asm.s
+    bot = s.bot_manager.get_bot("bot-1")
+    channel = SignalChannel(
+        bot=bot,
+        eventbus=s.eventbus,
+        ctx=SimpleNamespace(),
+        output_stream=io.StringIO(),
+    )
+    extra = {"source": "뉴스", "scores": [0.25, 3], "note": {"본문": _REASON}}
+
+    await channel._handle_signal(
+        {
+            "type": "signal",
+            "symbol": "005930",
+            "side": "buy",
+            "reason": _REASON,
+            "confidence": 0.87,
+            **extra,
+        }
+    )
+    await _clean_after_retention(s, manual_clock)
+
+    (row,) = await _logged(s, "ExternalSignalEvent")
+    assert row["payload"]["reason"] == _REASON
+    assert float(row["payload"]["confidence"]) == 0.87
+    assert row["payload"]["metadata"] == extra

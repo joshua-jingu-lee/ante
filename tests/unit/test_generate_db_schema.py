@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from ante.config.defaults import DEFAULTS
+from ante.eventbus.history import RETAINED_EVENT_TYPES
 from ante.treasury.treasury import _SNAPSHOT_RETENTION_DAYS
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "generate_db_schema.py"
@@ -48,12 +49,17 @@ def test_retention_policies_match_the_code() -> None:
     assert rest == 0
     assert policies["treasury_daily_snapshots"] == f"{years}년 후 삭제"
     assert policies["dynamic_config_history"] == "영구 보존"
-    assert policies["event_log"] == "정리 미배선"
+    days = DEFAULTS["db.event_log_retention_days"]
+    assert policies["event_log"].startswith(
+        f"{days}일 후 삭제 (`db.event_log_retention_days`). "
+    )
+    kept = re.findall(r"`(\w+Event)`", policies["event_log"])
+    assert set(kept) == RETAINED_EVENT_TYPES
 
 
 def test_unwired_cleanups_have_no_caller() -> None:
-    """이벤트 로그와 설정 이력의 정리를 ``src``에서 부르는 자리가 없다. 생기면 보존
-    정책의 표를 함께 고친다."""
+    """설정 이력의 정리를 ``src``에서 부르는 자리가 없고, 보존 기간의 정리를 부르는
+    자리는 루프 하나다. 바뀌면 보존 정책의 표를 함께 고친다."""
     src = _SCRIPT_PATH.parents[1] / "src" / "ante"
     calls = {
         ast.unparse(node.func)
@@ -67,12 +73,17 @@ def test_unwired_cleanups_have_no_caller() -> None:
     assert calls - snapshots == {"store.cleanup"}
 
 
-def test_only_the_audit_log_is_passed_to_the_cleanup_loop() -> None:
+def test_only_the_audit_and_event_logs_are_passed_to_the_cleanup_loop() -> None:
     main = _SCRIPT_PATH.parents[1] / "src" / "ante" / "main.py"
-    stores = [
-        ast.unparse(node.args[1])
+    calls = [
+        (ast.unparse(node.func), ast.unparse(node.args[1]))
         for node in ast.walk(ast.parse(main.read_text(encoding="utf-8")))
         if isinstance(node, ast.Call)
-        and ast.unparse(node.func) == "_retention_cleanup_loop"
+        and ast.unparse(node.func)
+        in {"_start_retention_cleanup", "_retention_cleanup_loop"}
     ]
-    assert stores == ["s.audit_logger"]
+    assert sorted(calls) == [
+        ("_retention_cleanup_loop", "store"),
+        ("_start_retention_cleanup", "s.audit_logger"),
+        ("_start_retention_cleanup", "s.event_history"),
+    ]
