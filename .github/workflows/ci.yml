@@ -112,6 +112,8 @@ jobs:
   # 약 12분에서 14분(어림)으로 제한의 60%(15분) 아래다. 고르게 나눠도 러너의 편차는
   # 남는다: 가장 긴 샤드가 평균의 1.03배에서 1.20배였고, 느린 러너를 만난 실행은
   # 1.41배 이상이었다(#3863).
+  # --maxschedchunk=1은 테스트를 워커에 하나씩 준다. 수집 순서에서 가까운 긴 테스트
+  # 여럿이 한 묶음으로 한 워커에 몰리지 않게 한다(#3891).
   test-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -136,7 +138,7 @@ jobs:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.data
         run: >-
-          pytest tests/unit/ -x -n auto --tb=short -q
+          pytest tests/unit/ -x -n auto --maxschedchunk=1 --tb=short -q
           --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --shard-manifest=test-shard-${{ matrix.shard }}.txt
           --shard-durations=durations-shard-${{ matrix.shard }}.json
