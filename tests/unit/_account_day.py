@@ -435,13 +435,14 @@ async def load(db: Database) -> AccountService:
 
 
 @asynccontextmanager
-async def books(path: Path, given: Account) -> AsyncIterator[Books]:
-    """계좌를 저장하고 다시 읽어 조립한다."""
+async def books(path: Path, given: Account | None) -> AsyncIterator[Books]:
+    """계좌를 저장하고 다시 읽어 조립한다. ``None`` 이면 있는 DB 를 다시 연다."""
     db = Database(str(path))
     await db.connect()
     try:
         await load(db)
-        await store(db, given)
+        if given is not None:
+            await store(db, given)
         accounts = await load(db)
         made = Books(db, accounts, await accounts.get(ACCT))
         try:

@@ -14,28 +14,38 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
+import ante.main as main_module
 import ante.rule.engine as engine_module
+from ante.account.errors import AccountStructuralChangeRequiresStoppedServerError
 from ante.core import clock
+from ante.core import time as day_module
+from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.trade.daily_report import DailyReportScheduler, compute_report_time
 from tests.conftest import ManualClock
 from tests.unit._account_day import (
     ACCT,
+    BROKEN,
+    NEW_YORK,
     ORDERS,
+    SEOUL,
     Asked,
     Waits,
     account,
     asked,
     books,
+    load,
     old_next_run,
     old_pnl_window,
     old_today,
     old_trade_window,
     utc,
 )
+from tests.unit.test_account_broker_pairing import ROWS
 
 DAY, TICK = timedelta(days=1), timedelta(microseconds=1)
 FIRST, LAST = date(2024, 1, 1), date(2037, 12, 31)
@@ -228,6 +238,48 @@ def _recording(reported: list[str]) -> Any:
     return publish
 
 
+KOREAN = {
+    "seoul": SEOUL,
+    "rok": "ROK",
+    "unknown": BROKEN,
+    "path": "../etc/passwd",
+    "directory": "America",
+    "empty": "",
+    "long": "A" * 5_000,
+    "nul": "Asia/Seoul\0",
+    "surrogate": "\udcff",
+}
+
+
+@pytest.mark.parametrize("name", list(KOREAN.values()), ids=list(KOREAN))
+def test_the_new_functions_equal_the_old_formula_on_every_day(name: str) -> None:
+    """모든 날의 자정의 앞뒤와 정오에서 날짜와, 질의에 넘어가는 창의 글이 같다."""
+    zone = day_module.account_zone(name)
+    wrong, seen = [], 0
+    for day in every_day():
+        start, end = day_module.day_bounds(day, zone)
+        old_start, old_end = old_pnl_window(day)
+        _, old_last = old_trade_window(day)
+        if (asked(start), asked(end), asked(end.astimezone(UTC) - TICK)) != (
+            asked(old_start),
+            asked(old_end),
+            asked(old_last),
+        ):
+            wrong.append(day)
+        midnight = old_start.astimezone(UTC)
+        noon = midnight + timedelta(hours=12)
+        for moment in (midnight - TICK, midnight, midnight + TICK, noon):
+            if day_module.local_date(moment, zone) != old_today(moment):
+                wrong.append(moment)
+            seen += 1
+    assert (wrong, seen) == ([], 5114 * 4)
+
+
+def test_a_time_without_a_zone_has_no_day() -> None:
+    with pytest.raises(ValueError):
+        day_module.local_date(datetime(2026, 1, 2), day_module.account_zone(SEOUL))
+
+
 # ── 하루의 셈이 실패하면 거부된다 ──
 
 
@@ -254,3 +306,428 @@ class TestAFailedDayRefuses:
         assert (made.passed, made.refused) == ([], [reason])
         assert (made.treasury.before, made.trades.windows) == ([], [])
         assert getattr(event, "_consumed", False) is (lane == "modify")
+
+    @pytest.mark.parametrize("part", ["account_zone", "local_date", "day_bounds"])
+    @pytest.mark.parametrize("side", ["buy", "sell"])
+    @pytest.mark.parametrize(
+        ("lane", "reason"), [("modify", MODIFY_ERROR), ("new", NEW_ERROR)]
+    )
+    async def test_each_function_of_the_day_fails(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        lane: str,
+        side: str,
+        reason: str,
+        part: str,
+    ) -> None:
+        made = Asked(account())
+        calls = []
+
+        def broken(*args: Any) -> Any:
+            calls.append(args)
+            raise OSError("no day")
+
+        monkeypatch.setattr(engine_module, part, broken)
+        await made.bus.publish(ORDERS[lane](side))
+        assert len(calls) == 1
+        assert (made.passed, made.refused) == ([], [reason])
+
+    @pytest.mark.parametrize("lane", list(ORDERS))
+    async def test_an_unreadable_account_is_refused_before_the_day(
+        self, lane: str
+    ) -> None:
+        accounts = SimpleNamespace(get=AsyncMock(side_effect=RuntimeError("no row")))
+        made = Asked(account(), accounts)
+        await made.bus.publish(ORDERS[lane]("buy"))
+        [reason] = made.refused
+        assert "account_status_unavailable" in reason
+        assert (made.passed, made.treasury.before, made.trades.windows) == ([], [], [])
+
+
+# ── 뉴욕의 계좌 ──
+
+
+def new_york(close: str = "20:00") -> Any:
+    return account("mock", NEW_YORK, close=close)
+
+
+SEASONS = {
+    # (전날의 행, 한국 자정의 15분 앞, 15분 뒤, 판정, 다음 현지 날의 00:30)
+    "winter": (
+        "2026-01-13",
+        "2026-01-14T14:45",
+        "2026-01-14T15:15",
+        "2026-01-14T15:30",
+        "2026-01-15T05:30",
+        "2026-01-14",
+    ),
+    "summer": (
+        "2026-07-14",
+        "2026-07-15T14:45",
+        "2026-07-15T15:15",
+        "2026-07-15T15:30",
+        "2026-07-16T04:30",
+        "2026-07-15",
+    ),
+}
+
+
+class TestNewYork:
+    @pytest.mark.parametrize("season", list(SEASONS))
+    async def test_one_day_over_the_korean_midnight_is_one_window(
+        self, tmp_path: Path, season: str
+    ) -> None:
+        """한국의 자정의 앞뒤로 3퍼센트씩 잃으면 6퍼센트로 거부된다."""
+        before, first, second, at, *_ = SEASONS[season]
+        manual = ManualClock(utc(at))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", new_york()) as made:
+                await made.snapshot(before, 1_000_000.0)
+                await made.lose(30_000.0, utc(first))
+                await made.lose(30_000.0, utc(second))
+                for lane in ORDERS:
+                    context = await made.judge(lane)
+                    assert context.daily_pnl == -60_000.0
+                    assert context.prev_day_total_asset == 1_000_000.0
+                    [reason] = made.refused
+                    assert "Daily loss limit exceeded: 6.00% > 5.00%" in reason
+                    await made.judge(lane, "sell")
+                    assert made.refused == []
+                start, end = old_pnl_window(old_today(utc(at)))
+                old = await made.trades.get_realized_pnl(
+                    account_id=ACCT, start=start, end=end
+                )
+        assert old == -30_000.0, "옛 산식으로는 3퍼센트라 통과했다"
+
+    @pytest.mark.parametrize("season", list(SEASONS))
+    async def test_the_local_midnight_starts_a_new_day(
+        self, tmp_path: Path, season: str
+    ) -> None:
+        before, first, second, _, tomorrow, day = SEASONS[season]
+        manual = ManualClock(utc(tomorrow))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", new_york()) as made:
+                await made.snapshot(before, 1_000_000.0)
+                await made.snapshot(day, 940_000.0)
+                await made.lose(30_000.0, utc(first))
+                await made.lose(30_000.0, utc(second))
+                for lane in ORDERS:
+                    context = await made.judge(lane)
+                    assert made.refused == []
+                    assert context.daily_pnl == 0.0
+                    assert context.prev_day_total_asset == 940_000.0
+
+    @pytest.mark.parametrize(
+        ("day", "start", "end", "hours"),
+        [
+            ("2026-03-08", "2026-03-08T05:00", "2026-03-09T04:00", 23),
+            ("2026-11-01", "2026-11-01T04:00", "2026-11-02T05:00", 25),
+            ("2026-01-14", "2026-01-14T05:00", "2026-01-15T05:00", 24),
+        ],
+    )
+    async def test_the_length_of_the_day(
+        self, tmp_path: Path, day: str, start: str, end: str, hours: int
+    ) -> None:
+        """하루의 처음과 끝의 체결은 그 날에 한 번만 센다. 이웃한 날의 것은 빠진다."""
+        first, after = utc(start), utc(end)
+        assert after - first == timedelta(hours=hours)
+        with clock.use_clock(ManualClock(first)):
+            async with books(tmp_path / "a.db", new_york()) as made:
+                for amount, at in (
+                    (1.0, first - TICK),
+                    (2.0, first),
+                    (4.0, after - TICK),
+                    (8.0, after),
+                ):
+                    await made.lose(amount, at)
+                got = {}
+                for name, at in (
+                    ("before", first - TICK),
+                    ("first", first),
+                    ("last", after - TICK),
+                    ("after", after),
+                ):
+                    with clock.use_clock(ManualClock(at)):
+                        for lane in ORDERS:
+                            context = await made.judge(lane)
+                            got[name, lane] = context.daily_pnl
+                await made.scheduler.run_once(date.fromisoformat(day))
+        expected = {"before": -1.0, "first": -6.0, "last": -6.0, "after": -8.0}
+        assert got == {(n, lane): v for n, v in expected.items() for lane in ORDERS}
+        [report], [notice] = made.reports, made.notices
+        # 판 것 둘과, 뒤의 둘을 판 것보다 한 시간 앞에 산 것 둘이다
+        assert (report.report_date, report.trade_count) == (day, 4)
+        assert "실현 손익: -$6.00" in notice.message
+
+    @pytest.mark.parametrize(
+        ("start", "woke", "delays"),
+        [
+            (
+                "2026-03-06T17:00",
+                [
+                    "2026-03-07T01:30",
+                    "2026-03-08T01:30",
+                    "2026-03-09T00:30",
+                    "2026-03-10T00:30",
+                    "2026-03-11T00:30",
+                ],
+                [8.5, 24, 23, 24, 24],
+            ),
+            (
+                "2026-10-30T16:00",
+                [
+                    "2026-10-31T00:30",
+                    "2026-11-01T00:30",
+                    "2026-11-02T01:30",
+                    "2026-11-03T01:30",
+                    "2026-11-04T01:30",
+                ],
+                [8.5, 24, 25, 24, 24],
+            ),
+        ],
+        ids=["spring", "autumn"],
+    )
+    async def test_five_days_of_reports_over_a_clock_change(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        start: str,
+        woke: list[str],
+        delays: list[float],
+    ) -> None:
+        """마감 ``20:00``. 늘 현지 ``20:30`` 에 돌고 같은 날을 두 번 보고하지 않는다."""
+        manual = ManualClock(utc(start))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", new_york()) as made:
+                waits = Waits(monkeypatch, manual)
+                await waits.loop(made.scheduler, 5)
+        assert waits.woke == [utc(at) for at in woke]
+        assert waits.delays == [hours * 3600.0 for hours in delays]
+        first = date.fromisoformat(start[:10])
+        assert [e.report_date for e in made.reports] == [
+            (first + n * DAY).isoformat() for n in range(5)
+        ]
+
+    @pytest.mark.parametrize(
+        ("close", "start", "woke", "days"),
+        [
+            (
+                "23:59",
+                "2026-01-14T17:00",
+                ["2026-01-15T05:29", "2026-01-16T05:29"],
+                ["2026-01-14", "2026-01-15"],
+            ),
+            # 02:30 은 2026-03-08 에 없다
+            (
+                "02:00",
+                "2026-03-07T08:00",
+                ["2026-03-08T07:30", "2026-03-09T06:30", "2026-03-10T06:30"],
+                ["2026-03-08", "2026-03-09", "2026-03-10"],
+            ),
+            # 01:30 은 2026-11-01 에 두 번 온다
+            (
+                "01:00",
+                "2026-10-31T06:00",
+                ["2026-11-01T05:30", "2026-11-02T06:30", "2026-11-03T06:30"],
+                ["2026-11-01", "2026-11-02", "2026-11-03"],
+            ),
+        ],
+        ids=["after-midnight", "missing-time", "repeated-time"],
+    )
+    async def test_the_run_of_unusual_closes(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        close: str,
+        start: str,
+        woke: list[str],
+        days: list[str],
+    ) -> None:
+        manual = ManualClock(utc(start))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", new_york(close)) as made:
+                waits = Waits(monkeypatch, manual)
+                await waits.loop(made.scheduler, len(woke))
+        assert waits.woke == [utc(at) for at in woke]
+        assert [e.report_date for e in made.reports] == days
+
+    async def test_the_reported_row_is_the_next_days_denominator(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """실제 루프가 남긴 행을 다음 날의 새 주문과 정정이 분모로 읽는다. 사흘."""
+        manual = ManualClock(utc("2026-03-07T17:00"))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", new_york()) as made:
+                waits = Waits(monkeypatch, manual)
+                for turn in range(3):
+                    made.treasury._eval_amount = 1_000_000.0 + turn
+                    await waits.loop(made.scheduler, 1)
+                    # 보고가 돈 저녁에는 아직 그 앞의 날의 행이다
+                    evening = await made.judge("new")
+                    assert evening.prev_day_total_asset == (
+                        1_000_000.0 + turn - 1 if turn else 0.0
+                    )
+                    manual.advance(12 * 3600.0)
+                    await made.lose(60_000.0, clock.now(UTC))
+                    for lane in ORDERS:
+                        context = await made.judge(lane)
+                        assert context.prev_day_total_asset == 1_000_000.0 + turn
+                        assert context.daily_pnl == -60_000.0
+                        [reason] = made.refused
+                        assert "Daily loss limit exceeded" in reason
+                    manual.advance(3600.0)
+                rows = [
+                    (r["snapshot_date"], r["total_asset"]) for r in await made.rows()
+                ]
+        assert rows == [
+            ("2026-03-07", 1_000_000.0),
+            ("2026-03-08", 1_000_001.0),
+            ("2026-03-09", 1_000_002.0),
+        ]
+
+
+# ── 조립: 스케줄러와 엔진이 같은 날을 쓴다 ──
+
+
+def _hours(start: str, days: int) -> list[datetime]:
+    first = utc(start)
+    return [first + timedelta(hours=n) for n in range(24 * days)]
+
+
+MOMENTS = [
+    *_hours("2026-03-05T00:00", 7),
+    *_hours("2026-07-13T00:00", 7),
+    *_hours("2026-10-29T00:00", 7),
+    *(
+        utc(midnight) + tick
+        for midnight in (
+            "2026-07-15T15:00",
+            "2026-07-15T04:00",
+            "2026-03-08T05:00",
+            "2026-03-09T04:00",
+            "2026-11-01T04:00",
+            "2026-11-02T05:00",
+        )
+        for tick in (-TICK, 0 * TICK, TICK)
+    ),
+]
+ASSEMBLED = {
+    "seoul": (SEOUL, SEOUL, SEOUL),
+    "new-york": (NEW_YORK, NEW_YORK, NEW_YORK),
+    "alias": ("ROK", "ROK", SEOUL),
+    "broken": (BROKEN, "KST", SEOUL),
+}
+
+
+class TestAssembly:
+    @pytest.mark.parametrize("key", list(ASSEMBLED))
+    async def test_the_report_and_the_limit_use_the_same_day(
+        self, caplog: pytest.LogCaptureFixture, key: str
+    ) -> None:
+        """실제 배선이 만든 스케줄러와 실제 엔진. 세 주의 모든 시와 자정의 앞뒤."""
+        stored, named, real = ASSEMBLED[key]
+        given = account("test", stored)
+        windows: list[tuple[str, str]] = []
+        reported: list[str] = []
+
+        async def get_trades(*, from_date: Any, to_date: Any, **_: Any) -> list[Any]:
+            windows.append((asked(from_date), asked(to_date)))
+            return []
+
+        services = main_module.Services(
+            eventbus=SimpleNamespace(publish=_recording(reported)),  # type: ignore[arg-type]
+            account_service=SimpleNamespace(list=AsyncMock(return_value=[given])),
+            trade_recorder=SimpleNamespace(get_trades=get_trades),
+        )
+        caplog.set_level("INFO", logger="ante.trade.daily_report")
+        await main_module._init_daily_report_scheduler(services)
+        scheduler = services.daily_report_schedulers[ACCT]
+        assert scheduler._task is not None and not scheduler._task.done()
+        await scheduler.stop()
+        [line] = [m for m in caplog.messages if "DailyReportScheduler start" in m]
+        assert line.endswith(f"report_time: 16:00 {named})")
+
+        made = Asked(given)
+        wrong = []
+        for moment in MOMENTS:
+            with clock.use_clock(ManualClock(moment)):
+                await scheduler.run_once()
+                got = {await made.ask(lane, "buy") for lane in ORDERS}
+            today = moment.astimezone(ZoneInfo(real)).date().isoformat()
+            [(before, start, end)] = got
+            last = asked(utc(end[:-6]) - TICK)
+            if (reported.pop(), before, windows.pop()) != (today, today, (start, last)):
+                wrong.append(moment)
+        assert wrong == []
+
+    @pytest.mark.parametrize("key", list(ROWS))
+    async def test_every_stored_mismatch_still_gets_its_report(
+        self, tmp_path: Path, key: str
+    ) -> None:
+        """어긋난 채 저장된 계좌의 표의 줄마다 스케줄러가 시작한다."""
+        given = account("kis-domestic")
+        given.exchange, given.currency, given.timezone = ROWS[key][0][1:]
+        async with books(tmp_path / "a.db", given) as made:
+            task = made.scheduler._task
+            assert task is not None and not task.done()
+
+
+# ── 시간대를 고친 계좌 ──
+
+
+async def test_repairing_the_timezone_keeps_the_stored_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """남은 행의 날짜와 값은 그대로다. 고친 뒤 첫 하루의 분모는 하루 앞의 행이고,
+    같은 날짜의 보고가 다시 돌면 그 행을 덮는다."""
+    path = tmp_path / "a.db"
+    manual = ManualClock(utc("2026-01-05T00:00"))
+    with clock.use_clock(manual):
+        async with books(path, account("test", SEOUL, close="23:59")) as made:
+            waits = Waits(monkeypatch, manual)
+            for turn in range(3):
+                made.treasury._eval_amount = 1_000.0 + turn
+                await waits.loop(made.scheduler, 1)
+            left = await made.rows()
+        assert [(r["snapshot_date"], r["total_asset"]) for r in left] == [
+            ("2026-01-05", 1_000.0),
+            ("2026-01-06", 1_001.0),
+            ("2026-01-07", 1_002.0),
+        ]
+
+        db = Database(str(path))
+        await db.connect()
+        try:
+            await (await load(db)).repair_timezone(ACCT, NEW_YORK)
+        finally:
+            await db.close()
+
+        async with books(path, None) as made:
+            assert made.account.timezone == NEW_YORK
+            assert await made.rows() == left
+            # 뉴욕의 2026-01-07 10:29 다. 가장 최근의 행이 오늘의 날짜를 달고 있다
+            for lane in ORDERS:
+                assert (await made.judge(lane)).prev_day_total_asset == 1_001.0
+            made.treasury._eval_amount = 2_000.0
+            waits = Waits(monkeypatch, manual)
+            await waits.loop(made.scheduler, 1)
+            assert waits.woke == [utc("2026-01-08T05:29")]
+            assert [e.report_date for e in made.reports] == ["2026-01-07"]
+            *kept, last = await made.rows()
+            assert kept == left[:2]
+            assert (last["snapshot_date"], last["total_asset"]) == (
+                "2026-01-07",
+                2_000.0,
+            )
+            for lane in ORDERS:
+                assert (await made.judge(lane)).prev_day_total_asset == 2_000.0
+
+
+async def test_the_timezone_stays_while_the_server_runs(tmp_path: Path) -> None:
+    async with books(tmp_path / "a.db", account()) as made:
+        made.accounts.mark_runtime_started()
+        with pytest.raises(AccountStructuralChangeRequiresStoppedServerError):
+            await made.accounts.repair_timezone(ACCT, NEW_YORK)
+        assert (await made.accounts.get(ACCT)).timezone == SEOUL
+        row = await made.db.fetch_one("SELECT timezone FROM accounts")
+        assert row is not None and row["timezone"] == SEOUL
