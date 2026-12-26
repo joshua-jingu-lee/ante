@@ -26,6 +26,7 @@ from ante import main
 from ante.account import service as service_module
 from ante.account.crypto import encrypt_credentials
 from ante.account.errors import (
+    AccountBrokerMismatchError,
     AccountError,
     InvalidBrokerTypeError,
     InvalidExchangeError,
@@ -33,6 +34,7 @@ from ante.account.errors import (
 from ante.account.models import Account
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
+from ante.contracts.error_registry import EXCEPTION_TO_SPEC
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.member.models import Member, MemberRole, MemberStatus, MemberType
@@ -599,6 +601,11 @@ def _repair(config_dir: Path, new_timezone: str, fmt: str) -> Any:
         return CliRunner(mix_stderr=False).invoke(
             cli, [*args, "account", "repair-timezone", "acc", new_timezone]
         )
+
+
+def test_the_refusal_is_registered_as_a_validation_error() -> None:
+    spec = EXCEPTION_TO_SPEC[AccountBrokerMismatchError]
+    assert (spec.code, spec.category, spec.exit_code) == (MISMATCH, "validation", 1)
 
 
 class TestRepairCommand:
