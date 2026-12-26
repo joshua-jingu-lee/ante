@@ -11,6 +11,10 @@
 - 예산을 바꾸는 공개 메서드를 부르는 자리는 ``CALLERS`` 의 것뿐이고, 트랜잭션 안에
   있지 않다(트랜잭션은 겹치지 못한다).
 - 할당의 트랜잭션의 끝부터 메모리의 반영까지, 회수의 확인부터 첫 저장까지 양보가 없다.
+- 환수는 트랜잭션 안에서 정산을 기다리는 몫을 읽고, 커밋 뒤에 가용과 예약을 읽어 양보
+  없이 메모리에 반영한다 (#3847).
+- 예산의 객체를 넣고 빼는 함수는 ``SLOTS`` 의 것뿐이고, 잠금을 기다리기 전에 예산을 잡는
+  정산과 예약은 트랜잭션의 첫 문장에서 그것이 아직 그 봇의 예산인지 본다 (#3847).
 - ``_allocate`` 와 ``_deallocate`` 는 봇의 줄 안에서만 불린다.
 - 계좌 상태의 저장(``treasury_state``)에 예산과 미할당의 열이 없다.
 
@@ -39,9 +43,23 @@ UNALLOCATED = {
     "Treasury._deallocate",
     "Treasury._deallocate.undo",
     "Treasury._release_budget",
-    "Treasury._release_budget.undo",
 }
 "미할당에 대입하는 함수."
+
+SLOTS = {
+    "Treasury.__init__",
+    "Treasury._allocate",
+    "Treasury._load_from_db",
+    "Treasury._release_budget",
+    "Treasury.load_from_db",
+}
+"봇의 예산의 객체를 넣거나 빼는 함수."
+
+LATE = {"_reserve": "return False", "_settle_fill": "return"}
+"잠금 앞에서 예산을 잡는 함수와, 그 예산이 지워졌을 때의 끝."
+
+IN_LINE = {"_deallocate", "_release_budget"}
+"봇의 줄이 환수와 겹치지 않게 해, 잠금 앞에서 잡은 예산을 그대로 쓰는 함수."
 
 CALLERS = Counter(
     {
@@ -247,6 +265,100 @@ def allocation_is_applied_at_once_after_the_commit(text: str) -> bool:
     )
 
 
+_REFUNDED = {
+    "self._unallocated",
+    "self._budgets.pop",
+    "self._reservations.pop",
+    "self._released.discard",
+}
+"환수가 메모리에서 바꾸는 것."
+
+
+def _refunds(node: ast.AST) -> set[str]:
+    """그 안에서 바꾸는 환수의 메모리."""
+    names = {
+        ast.unparse(n.func if isinstance(n, ast.Call) else n)
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        or (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store))
+    }
+    return names & _REFUNDED
+
+
+def refund_is_applied_at_once_after_the_commit(text: str) -> bool:
+    """환수의 메모리는 커밋 뒤에만 바뀌고, 그 앞에 양보와 앞서 읽은 값이 없다."""
+    function = _function(text, "_release_budget")
+    block, after = _block(function)
+    until_commit = function.body[: function.body.index(block) + 1]
+    applied = [i for i, s in enumerate(after) if _refunds(s)]
+    return (
+        not any(_refunds(s) for s in until_commit)
+        and not any(
+            name in ast.unparse(s)
+            for s in until_commit
+            for name in ("budget.available", "budget.reserved")
+        )
+        and set().union(*(_refunds(after[i]) for i in applied)) == _REFUNDED
+        and not any(_yields(s) for s in after[: max(applied) + 1])
+    )
+
+
+def share_asked_by_the_refund(text: str) -> list[tuple[str, bool, str]]:
+    """삭제의 몫을 묻는 (함수, 트랜잭션 안인가, 트랜잭션의 첫 문장)."""
+    block, _ = _block(_function(text, "_release_budget"))
+    return [
+        (scope, _in_transaction(withs), ast.unparse(block.body[0]))
+        for scope, withs in self_calls(text, "_bot_awaiting_cost")
+    ]
+
+
+def slot_changes(text: str) -> set[str]:
+    """예산의 표에 넣거나 빼는 함수."""
+    return {
+        scope
+        for scope, _, node in _walk(ast.parse(text))
+        if (
+            isinstance(node, ast.Attribute | ast.Subscript)
+            and not isinstance(node.ctx, ast.Load)
+            and ast.unparse(node).partition("[")[0] == "self._budgets"
+        )
+        or (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and ast.unparse(node.func.value) == "self._budgets"
+            and node.func.attr not in ("get", "items", "values", "keys")
+        )
+    }
+
+
+def budgets_taken_before_the_lock(text: str) -> set[str]:
+    """트랜잭션을 열면서 그 밖에서 봇의 예산을 잡는 함수."""
+    taken = {
+        scope
+        for scope, withs, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "self._budgets.get"
+        and not _in_transaction(withs)
+    }
+    return {
+        scope.removeprefix("Treasury.") for scope in taken & transaction_openers(text)
+    }
+
+
+def end_of_a_deleted_budget(text: str, name: str) -> list[str]:
+    """트랜잭션의 첫 문장이 같은 예산인지의 확인이면 그 끝의 문장들."""
+    [block] = [
+        n for n in ast.walk(_function(text, name)) if isinstance(n, ast.AsyncWith)
+    ]
+    first = block.body[0]
+    if (
+        not isinstance(first, ast.If)
+        or ast.unparse(first.test) != "self._budgets.get(bot_id) is not budget"
+    ):
+        return []
+    return [ast.unparse(s) for s in first.body]
+
+
 def deallocation_does_not_yield_from_the_check_to_the_save(text: str) -> bool:
     """회수의 확인이 트랜잭션의 첫 문장이고 첫 양보는 차감 뒤의 예산의 저장이다."""
     block, after = _block(_function(text, "_deallocate"))
@@ -335,6 +447,25 @@ def test_only_the_listed_places_change_a_budget_and_none_is_in_a_transaction() -
 
 def test_allocation_reaches_memory_right_after_the_commit() -> None:
     assert allocation_is_applied_at_once_after_the_commit(_sources()[_TREASURY])
+
+
+def test_the_refund_reaches_memory_right_after_the_commit() -> None:
+    assert refund_is_applied_at_once_after_the_commit(_sources()[_TREASURY])
+
+
+def test_the_refund_asks_the_share_first_in_its_transaction() -> None:
+    asked = "awaiting = await self._bot_awaiting_cost(bot_id) if live else 0.0"
+    assert share_asked_by_the_refund(_sources()[_TREASURY]) == [
+        ("Treasury._release_budget", True, asked)
+    ]
+
+
+def test_a_budget_taken_before_the_lock_is_checked_after_it() -> None:
+    text = _sources()[_TREASURY]
+    assert slot_changes(text) == SLOTS
+    assert budgets_taken_before_the_lock(text) == {*LATE, *IN_LINE}
+    for name, end in LATE.items():
+        assert end_of_a_deleted_budget(text, name) == [end]
 
 
 def test_deallocation_takes_the_money_before_its_first_wait() -> None:
@@ -432,6 +563,88 @@ def test_control_allocation_not_applied_right_after_the_commit_is_caught(
 ) -> None:
     text = _edited(_AFTER_COMMIT, _AFTER_COMMIT + extra)
     assert not allocation_is_applied_at_once_after_the_commit(text)
+
+
+_POPPED = "        self._budgets.pop(bot_id, None)\n"
+_CREDIT = "        self._unallocated += held - awaiting if live else released\n"
+_HELD = "        held = budget.available + budget.reserved\n"
+_OPENED = "        live = self._is_live()\n        async with self._db.transaction():\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (_POPPED, "        await asyncio.sleep(0)\n" + _POPPED),
+        (_CREDIT + _POPPED, _CREDIT + "        await self._save_state()\n" + _POPPED),
+        (_OPENED, _POPPED + _OPENED),
+        (_OPENED, _OPENED + "            self._unallocated += 1.0\n"),
+        (_OPENED, _HELD + _OPENED),
+        (_POPPED, ""),
+    ],
+    ids=[
+        "a_wait_before_memory",
+        "a_save_between",
+        "budget_taken_before",
+        "credited_inside",
+        "value_read_before",
+        "budget_left",
+    ],
+)
+def test_control_a_refund_not_applied_right_after_the_commit_is_caught(
+    old: str, new: str
+) -> None:
+    assert not refund_is_applied_at_once_after_the_commit(_edited(old, new))
+
+
+def test_control_a_share_asked_elsewhere_is_caught() -> None:
+    ask = "awaiting = await self._bot_awaiting_cost(bot_id) if live else 0.0\n"
+    moved = _edited(f"{_OPENED}            {ask}", f"        {ask}{_OPENED}")
+    [(_, inside, _)] = share_asked_by_the_refund(moved)
+    assert not inside
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        (
+            "_reserve",
+            "is not budget:\n                    return False\n",
+            "is None:\n                    return False\n",
+        ),
+        (
+            "_reserve",
+            "is not budget:\n                    return False\n",
+            "is not budget:\n                    return True\n",
+        ),
+        (
+            "_settle_fill",
+            "                if self._budgets.get(bot_id) is not budget:\n"
+            "                    return\n",
+            "",
+        ),
+    ],
+    ids=["only_there", "approved", "not_checked"],
+)
+def test_control_a_deleted_budget_that_is_used_is_caught(
+    name: str, old: str, new: str
+) -> None:
+    assert end_of_a_deleted_budget(_edited(old, new), name) != [LATE[name]]
+
+
+def test_control_a_release_that_takes_the_budget_before_the_lock_is_caught() -> None:
+    line = "                budget = self._budgets.get(bot_id)\n"
+    share = "                awaiting = await self._awaiting_cost(order_id)\n"
+    opened = "            async with self._db.transaction():\n" + share
+    text = _edited(opened + line, line.removeprefix("    ") + opened)
+    assert budgets_taken_before_the_lock(text) - {*LATE, *IN_LINE} == {"_release"}
+
+
+def test_control_another_place_that_puts_a_budget_back_is_caught() -> None:
+    text = _sources()[_TREASURY] + (
+        "\n\nclass Other:\n    def back(self, bot_id, budget):\n"
+        "        self._budgets[bot_id] = budget\n"
+    )
+    assert slot_changes(text) - SLOTS == {"Other.back"}
 
 
 def test_control_a_wait_between_the_check_and_the_deallocation_is_caught() -> None:

@@ -60,6 +60,7 @@ from ante.eventbus.events import (
     BotStoppedEvent,
     NotificationEvent,
 )
+from ante.treasury.exceptions import UnreadableFillsError
 
 if TYPE_CHECKING:
     from ante.bot.bot import Bot
@@ -159,11 +160,17 @@ class BotEffects:
         self._stops: list[StopOrder] = []
         self._left: list[StopOrder] = []
         self._busy = False
+        self._unreadable_fills = False
 
     @property
     def orphans(self) -> frozenset[asyncio.Task[Any]]:
         """끊지 않고 쥐고 있는 끝나지 않은 태스크들."""
         return frozenset(self._orphans)
+
+    @property
+    def unreadable_fills(self) -> bool:
+        """마지막 환수가 정산을 기다리는 체결을 읽지 못해 멈췄는가."""
+        return self._unreadable_fills
 
     def attach(self, supervisor: Supervised) -> None:
         """효과를 넘길 감독자를 잇는다(실행의 끝을 넣고 지금의 상태를 읽는다)."""
@@ -462,7 +469,7 @@ class BotEffects:
                 if ports.snapshot is not None:
                     ports.snapshot.cleanup(bot_id)
             case RefundBudget():
-                await self._refund()
+                await self._refund_or_note()
             case _:
                 assert_never(effect)
 
@@ -528,6 +535,15 @@ class BotEffects:
         except KeyError:
             return
         await treasury.reclaim_bot_reservations(self._bot.bot_id)
+
+    async def _refund_or_note(self) -> None:
+        """환수하고, 체결을 읽지 못해 멈췄으면 그 까닭을 적어 둔다."""
+        self._unreadable_fills = False
+        try:
+            await self._refund()
+        except UnreadableFillsError:
+            self._unreadable_fills = True
+            raise
 
     async def _refund(self) -> None:
         """제출 중이거나 열린 주문이 없으면 예산을 환수한다(없으면 모든 Treasury)."""

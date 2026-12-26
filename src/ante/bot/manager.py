@@ -121,6 +121,11 @@ CREATE TABLE IF NOT EXISTS bots (
 CREATE INDEX IF NOT EXISTS idx_bots_account_id ON bots(account_id);
 """
 
+_UNREADABLE_FILLS = (
+    " (정산을 기다리는 체결의 기록을 읽지 못해 삭제하지 못했습니다. "
+    "되풀이되면 서버 로그의 오류를 확인하세요)"
+)
+
 _PERSISTED_BOT_CONFIG_FIELDS: tuple[str, ...] = (
     "interval_seconds",
     "auto_restart",
@@ -1476,8 +1481,10 @@ class BotManager:
                 f"반영 여부 확인 필요: {bot_id}"
             )
         if code is None:
+            executor = self._executors.get(bot_id)
+            cause = _UNREADABLE_FILLS if executor and executor.unreadable_fills else ""
             return BotStateConflict(
-                f"삭제가 끝나지 않은 봇입니다 — 다시 삭제하세요: {bot_id}"
+                f"삭제가 끝나지 않은 봇입니다 — 다시 삭제하세요: {bot_id}{cause}"
             )
         return BotStateConflict(f"지금 상태에서 받을 수 없는 요청입니다: {bot_id}")
 
