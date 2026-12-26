@@ -19,6 +19,7 @@ from ante.eventbus.events import (
     OrderFailedEvent,
     OrderFilledEvent,
 )
+from ante.trade.fill_outbox import FillOutbox
 from ante.trade.order_tracker import OPEN_STATUSES, OrderTracker
 from ante.treasury import Treasury, TreasuryDeallocateExceedsAvailableError
 
@@ -515,6 +516,7 @@ async def test_failed_fill_keeps_reservation_made_during_its_write(
 async def test_failed_reserve_after_bot_stop_took_it_does_not_revert(
     db: Database,
 ) -> None:
+    """저장 중인 예약은 정지가 가져가지 못하고, 저장이 실패하면 풀 것이 없다."""
     node = await funded(db)
     reached, gate = asyncio.Event(), asyncio.Event()
     original = node.treasury._persist_reservation
@@ -529,11 +531,8 @@ async def test_failed_reserve_after_bot_stop_took_it_does_not_revert(
         )
         await reached.wait()
         stopping = asyncio.create_task(node.treasury.reclaim_bot_reservations(BOT))
-        for _ in range(200):
-            if not node.treasury.get_reservations(BOT):
-                break
-            await asyncio.sleep(0.01)
-        assert node.treasury.get_reservations(BOT) == {}
+        await until(lambda: db._write_lock._waiters)
+        assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
         gate.set()
         with pytest.raises(RuntimeError):
             await reserving
@@ -544,20 +543,33 @@ async def test_failed_reserve_after_bot_stop_took_it_does_not_revert(
     assert await full_row(db) == (ALLOCATED, 0.0, 0.0)
     assert node.treasury.get_reservations(BOT) == {}
     assert await stored(db) == {}
-    assert await stop_releases(db) == [RESERVED]
+    assert await stop_releases(db) == []
 
 
+@pytest.mark.parametrize("qty", [4, QTY], ids=["open", "awaiting"])
 async def test_failed_partial_fill_after_bot_stop_took_rest_stays_consistent(
-    db: Database,
+    db: Database, qty: int
 ) -> None:
+    """실패한 정산은 온전히 되돌아가고, 열렸거나 발행을 기다리는 예약은 남는다."""
     node = await funded(db)
     await reserve(node, tracked=True)
-    await node.tracker.record_fill(ORDER, 4.0, PRICE)
+    await node.tracker.record_fill(ORDER, float(qty), PRICE)
+    if qty == QTY:
+        node.tracker._outbox = outbox = FillOutbox(db)
+        await outbox.initialize()
+        payload = {
+            "account_id": ACCOUNT_ID,
+            "side": "buy",
+            "quantity": float(qty),
+            "price": PRICE,
+            "fill_dedup_key": f"{ORDER}:{qty}",
+        }
+        await outbox.enqueue(fill_dedup_key=f"{ORDER}:{qty}", payload=payload)
     reached, gate = asyncio.Event(), asyncio.Event()
 
     with patch.object(node.treasury, "_log_transaction", gated_log(reached, gate)):
         settling = asyncio.create_task(
-            node.treasury._on_order_filled(buy_fill_event(4, 4))
+            node.treasury._on_order_filled(buy_fill_event(qty, qty))
         )
         await reached.wait()
         stopping = asyncio.create_task(
@@ -569,14 +581,14 @@ async def test_failed_partial_fill_after_bot_stop_took_rest_stays_consistent(
         gate.set()
         with pytest.raises(RuntimeError):
             await settling
-        assert await stopping == RESERVED - 4 * PRICE
+        assert await stopping == {}
 
     budget = budget_of(node)
     memory = (budget.available, budget.reserved, budget.spent)
-    assert memory == (ALLOCATED - 4 * PRICE, 0.0, 4 * PRICE)
+    assert memory == (ALLOCATED - RESERVED, RESERVED, 0.0)
     assert await full_row(db) == memory
-    assert node.treasury.get_reservations(BOT) == {}
-    assert await stored(db) == {}
+    assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
+    assert await stored(db) == {ORDER: RESERVED}
 
 
 async def test_failed_bot_release_reverts_only_orders_still_released(
@@ -899,7 +911,6 @@ async def test_bot_stop_releases_amount_settled_during_tracker_lookup(
     await reserve(node, tracked=True)
     first = 4 * PRICE
     await node.tracker.record_fill(ORDER, 4.0, PRICE)
-    await node.tracker.mark_terminal(ORDER, "cancelled")
     reached, gate = asyncio.Event(), asyncio.Event()
     original_get = node.tracker.get
 
@@ -914,6 +925,7 @@ async def test_bot_stop_releases_amount_settled_during_tracker_lookup(
         await asyncio.wait_for(reached.wait(), timeout=5)
         await node.treasury._on_order_filled(buy_fill_event(4, 4))
         assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED - first}
+        await node.tracker.mark_terminal(ORDER, "cancelled")
         gate.set()
         await stopping
 
@@ -1040,9 +1052,9 @@ async def test_restart_releases_rest_of_partially_filled_expired(
 ) -> None:
     node = await funded(db)
     await reserve(node, tracked=True)
-    await expire(node)
     first = 4 * PRICE
     await fill(node, 4, 4, PRICE)
+    await expire(node)
     record = await node.tracker.get(ORDER)
     assert record is not None and record.status == "expired"
     assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED - first}
@@ -1284,7 +1296,7 @@ async def _overlap_partial_fill(node: Node) -> None:
     [
         (_overlap_cancel, 0.0, []),
         (stop, 0.0, []),
-        (_overlap_partial_fill, 4 * PRICE, ["1건, 60,000원"]),
+        (_overlap_partial_fill, 4 * PRICE, []),
     ],
     ids=["cancel", "bot_stop", "partial_fill"],
 )
@@ -1348,11 +1360,11 @@ async def test_failed_reclaim_keeps_sync_and_retries_next_round(
     original = node.treasury.release_reservation
     calls: list[str] = []
 
-    async def failing_once(bot_id: str, order_id: str) -> None:
+    async def failing_once(bot_id: str, order_id: str) -> float:
         calls.append(order_id)
         if len(calls) == 1:
             raise RuntimeError("io")
-        await original(bot_id, order_id)
+        return await original(bot_id, order_id)
 
     broker = SyncBroker()
     with (

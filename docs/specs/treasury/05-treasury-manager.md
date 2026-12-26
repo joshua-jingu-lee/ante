@@ -30,9 +30,9 @@ Treasury는 아래 이벤트로 자금을 정산하고 스냅샷을 저장한다
 | 구독 이벤트 | priority | 처리 내용 |
 |------------|----------|----------|
 | OrderValidatedEvent | 80 | 룰 검증 통과 후 자금 예약. 예산 부족 시 OrderRejectedEvent 발행, 성공 시 OrderApprovedEvent 발행 |
-| OrderFilledEvent | 80 | 매수: fill(delta)마다 실비용만큼 예약 차감(비례 정산), terminal에서만 잔여 예약 회수. 매도: 회수 금액을 가용 예산에 복원. 거래 이력 기록 |
-| OrderCancelledEvent | 80 | **잔여 예약**만 해제 (부분체결 후 취소 시 기체결분 보존) |
-| OrderFailedEvent | 80 | **잔여 예약**만 해제 (부분체결 후 실패 시 기체결분 보존) |
+| OrderFilledEvent | 80 | 매수: fill(delta)마다 실비용만큼 예약 차감(비례 정산), terminal에서만 잔여 예약 회수(정산을 기다리는 다른 체결의 몫은 남긴다). 매도: 회수 금액을 가용 예산에 복원. 거래 이력 기록 |
+| OrderCancelledEvent | 80 | **잔여 예약**만 해제 (부분체결 후 취소 시 기체결분 보존, 정산을 기다리는 체결분의 예약도 남긴다) |
+| OrderFailedEvent | 80 | **잔여 예약**만 해제 (부분체결 후 실패 시 기체결분 보존, 정산을 기다리는 체결분의 예약도 남긴다) |
 | DailyReportEvent | 80 | 일별 스냅샷 저장 |
 
 > 매수 부분체결 비례 정산의 상세 의미는 [03-treasury-model.md](03-treasury-model.md) "매수 부분체결 비례 정산"을 따른다.

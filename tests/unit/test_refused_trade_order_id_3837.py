@@ -41,7 +41,7 @@ from ante.member.models import Member
 from ante.report.feedback import PerformanceFeedback
 from ante.trade.daily_report import KST, DailyReportScheduler
 from ante.trade.fill_applier import FillApplier
-from ante.trade.fill_outbox import FillOutbox
+from ante.trade.fill_outbox import FillOutbox, make_fill_dedup_key
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
@@ -215,10 +215,12 @@ def test_old_rows_stay_empty_and_trade_info_shows_both(
 # ── 그 칸만 다른 DB들의 조회와 판정 ───────────────────────────────────────
 
 _FILLED_ORDER = "o-buy"
+_WAITING_ORDER = "o-waiting"
 _VARIANTS: dict[str, dict[str, str | None]] = {
     "empty": {"rejected": None, "failed": None},
     "request": {"rejected": "req-rejected", "failed": "req-failed"},
     "same-as-fill": {"rejected": _FILLED_ORDER, "failed": _FILLED_ORDER},
+    "same-as-waiting": {"rejected": _WAITING_ORDER, "failed": _WAITING_ORDER},
 }
 
 
@@ -226,6 +228,8 @@ async def _seed(path: Path) -> None:
     """체결 셋, 취소, 정정, 대사 보정, 거부, 실패의 행과 자금의 장부를 만든다.
 
     대사 보정은 다른 종목에 둔다(같은 종목이면 보유의 등식이 그 종목을 건너뛴다).
+    정산을 기다리는 체결은 다른 봇에 둔다(같은 봇이면 정산의 등식이 그 봇을 건너뛴다).
+    거래의 조회가 세는 것을 바꾸지 않게 그 체결의 거래 행은 만들지 않는다.
     """
     db = Database(str(path))
     await db.connect()
@@ -298,8 +302,37 @@ async def _seed(path: Path) -> None:
             "INSERT INTO treasury_reservations (order_id, bot_id, account_id,"
             " remaining) VALUES ('o-open', 'bot-1', 'acc-1', 100.0)"
         )
+        await _add_waiting_fill(db, outbox)
     finally:
         await db.close()
+
+
+async def _add_waiting_fill(db: Database, outbox: FillOutbox) -> None:
+    """둘째 봇의 정산을 기다리는 매수 체결과 그 예약. 등식 R9가 보는 행이다."""
+    async with db.transaction():
+        await db.execute(
+            "INSERT INTO bot_budgets (bot_id, account_id, allocated, available,"
+            " reserved, spent, returned)"
+            " VALUES ('bot-2', 'acc-1', 500.0, 400.0, 100.0, 0.0, 0.0)"
+        )
+        await db.execute(
+            "INSERT INTO treasury_transactions (bot_id, account_id, transaction_type,"
+            " amount) VALUES ('bot-2', 'acc-1', 'allocate', 500.0)"
+        )
+        await db.execute(
+            "INSERT INTO treasury_reservations (order_id, bot_id, account_id,"
+            " remaining) VALUES (?, 'bot-2', 'acc-1', 100.0)",
+            (_WAITING_ORDER,),
+        )
+        key = make_fill_dedup_key(_WAITING_ORDER, 1.0)
+        fill = {
+            "account_id": "acc-1",
+            "bot_id": "bot-2",
+            "order_id": _WAITING_ORDER,
+            "side": "buy",
+            "fill_dedup_key": key,
+        }
+        await outbox.enqueue(fill_dedup_key=key, payload=fill)
 
 
 async def _read(path: Path, at: datetime) -> dict[str, Any]:
@@ -360,7 +393,7 @@ async def _read(path: Path, at: datetime) -> dict[str, Any]:
 
 @pytest.fixture
 def variants(tmp_path: Path, manual_clock: ManualClock) -> dict[str, Path]:
-    """거부와 실패의 행의 ``order_id``만 다른 DB 셋의 설정 디렉터리."""
+    """거부와 실패의 행의 ``order_id``만 다른 DB 넷의 설정 디렉터리."""
     template = tmp_path / "template.db"
     asyncio.run(_seed(template))
     made: dict[str, Path] = {}
@@ -406,6 +439,7 @@ def test_variants_differ_only_in_the_refused_rows(variants: dict[str, Path]) -> 
         _rows(variants["empty"], others)
         == _rows(variants["request"], others)
         == _rows(variants["same-as-fill"], others)
+        == _rows(variants["same-as-waiting"], others)
     )
 
 
@@ -427,6 +461,7 @@ def test_trade_queries_do_not_depend_on_the_refused_order_id(
         assert {row["status"] for row in base[history]} >= set(_REFUSED)
     assert read["request"] == base
     assert read["same-as-fill"] == base
+    assert read["same-as-waiting"] == base
 
 
 @pytest.mark.parametrize("as_json", [True, False], ids=["json", "text"])

@@ -13,6 +13,9 @@
 - D: DB의 ``bot_budgets``·``treasury_state``·``treasury_reservations``가 메모리 값과
   같다
 - E: 이벤트 핸들러 예외 0건(실제 ``EventBus``는 예외를 로그로만 남긴다)
+- F6(#3847): 주문의 남은 예약은, 정산을 기다리는 체결의 비용과 그것이 기록될 때 남아
+  있던 예약 가운데 작은 쪽보다 작지 않다. 닫힌 주문은 기다리는 체결이 없으면 예약의
+  항목이 없다. 표지가 있는 주문은 항목이 있다
 - F5(재시작 기계): 같은 DB로 새 ``Treasury``를 올리면 다섯 값과 미배분, 주문별 예약
   표가 같다(#2770)
 
@@ -54,6 +57,7 @@ from ante.eventbus.events import (
     OrderFailedEvent,
     OrderFilledEvent,
 )
+from ante.trade.fill_outbox import FillOutbox
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury.exceptions import DuplicateReservationError, TreasuryError
 from ante.treasury.treasury import Treasury
@@ -149,6 +153,9 @@ class TreasuryMachine(RuleBasedStateMachine):
         self.open_orders: dict[str, _Order] = {}
         self.order_bot: dict[str, str] = {}
         self.keyed_fills: list[OrderFilledEvent] = []
+        # 기록됐고 정산되지 않은 체결(기록된 차례)과, 주문마다 풀리면 안 되는 금액.
+        self.waiting: list[OrderFilledEvent] = []
+        self.owed: dict[str, float] = {}
         # 예산 레코드가 있는 봇(모델). 배분 성공으로 생기고 예산 해제로 없어진다.
         self.funded: set[str] = set()
         self.steps = 0
@@ -166,7 +173,9 @@ class TreasuryMachine(RuleBasedStateMachine):
     def _start(self) -> None:
         """새 버스·OrderTracker·Treasury를 같은 DB에 올린다(재시작에도 쓴다)."""
         self.bus = RecordingEventBus(self.handler_errors)
-        self.tracker = OrderTracker(db=self._db)
+        self.outbox = FillOutbox(self._db)
+        self._run(self.outbox.initialize())
+        self.tracker = OrderTracker(db=self._db, outbox=self.outbox)
         self._run(self.tracker.initialize())
         self.treasury = Treasury(
             db=self._db,
@@ -196,6 +205,23 @@ class TreasuryMachine(RuleBasedStateMachine):
             if v.bot_id == bot_id and not (untracked_only and v.tracked)
         ]:
             del self.open_orders[order_id]
+
+    def _waiting_cost(self, order_id: str) -> float:
+        return sum(
+            e.quantity * e.price + e.commission
+            for e in self.waiting
+            if e.order_id == order_id
+        )
+
+    def _settle_first(self) -> None:
+        """맨 앞의 기다리는 체결을 발행하고 발행됨으로 적는다."""
+        event = self.waiting.pop(0)
+        self._publish(event)
+        self._run(self.outbox.mark_key_published(event.fill_dedup_key))
+        cost = event.quantity * event.price + event.commission
+        self.owed[event.order_id] = max(0.0, self.owed.get(event.order_id, 0.0) - cost)
+        if event.bot_id in self.funded:
+            self.keyed_fills.append(event)
 
     def _budget_values(self) -> dict[str, tuple[float, ...]]:
         return {
@@ -286,9 +312,9 @@ class TreasuryMachine(RuleBasedStateMachine):
         한 규칙으로 묶는 이유: hypothesis는 인자가 적은 규칙을 앞에 두고 앞의 규칙을
         자주 고른다. 따로 두면 주문을 닫는 이 둘이 걸음의 3할을 차지했다.
 
-        정지는 추적기에서 열린 주문의 예약을 남기고 미추적 주문의 예약만 회수한다
-        (#3048). 그래서 정지 뒤에도 추적 주문의 체결·취소·실패가 이어진다. 삭제는
-        그 봇의 주문을 모두 닫는다.
+        정지는 추적기에서 열린 주문과 정산을 기다리는 체결이 있는 주문의 예약을 남기고
+        그 밖의 예약만 회수한다(#3048, #3829). 그래서 정지 뒤에도 추적 주문의
+        체결·취소·실패가 이어진다. 삭제는 그 봇의 주문을 모두 닫는다.
 
         삭제의 갈래(#3673): 환수가 한 번 실패한 뒤 다시 환수, 같은 봇의 환수 둘이나
         환수와 할당이 겹침(첫 트랜잭션을 관문으로 붙잡고 둘째를 띄운다).
@@ -309,19 +335,23 @@ class TreasuryMachine(RuleBasedStateMachine):
                 self._run(self.treasury.release_budget(bot))
             self.funded.discard(bot)
             self._close_bot_orders(bot)
+            for event in self.waiting:
+                if event.bot_id == bot:
+                    self.owed[event.order_id] = 0.0
             if allocated:
                 self.funded.add(bot)
             return
         table = self.treasury.get_reservations(bot)
+        waiting = {e.order_id for e in self.waiting}
         kept = {
-            o: table[o]
-            for o, v in self.open_orders.items()
-            if v.bot_id == bot and v.tracked and o in table
+            o: amount
+            for o, amount in table.items()
+            if o in waiting or (o in self.open_orders and self.open_orders[o].tracked)
         }
         self._run(self.treasury.reclaim_bot_reservations(bot))
         after = self.treasury.get_reservations(bot)
         assert {o: after.get(o) for o in kept} == kept, (
-            "정지가 열린 주문의 예약을 회수했다"
+            "정지가 열렸거나 정산을 기다리는 주문의 예약을 회수했다"
         )
         assert set(after) <= set(kept), f"정지가 남긴 예약 {after} != 열린 주문 {kept}"
         self._close_bot_orders(bot, untracked_only=True)
@@ -433,7 +463,11 @@ class TreasuryMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self.open_orders))
     @rule(data=st.data())
     def buy_fill(self, data: st.DataObject) -> None:
-        """예약 주문의 매수 체결. 추적 주문은 부분 체결, 미추적은 전량 체결."""
+        """예약 주문의 매수 체결. 추적 주문은 부분 체결, 미추적은 전량 체결.
+
+        추적 주문의 체결은 발행 대기의 행과 함께 기록되고, 바로 정산되거나 미뤄진다.
+        정산은 기록된 차례를 지키므로 바로 정산하면 앞서 미룬 것도 함께 정산한다.
+        """
         order_id = data.draw(st.sampled_from(sorted(self.open_orders)), "order")
         order = self.open_orders[order_id]
         left = order.qty - order.filled
@@ -445,30 +479,54 @@ class TreasuryMachine(RuleBasedStateMachine):
         cumulative = order.filled + qty
         key = ""
         if order.tracked:
-            self._run(
-                self.tracker.record_fill(order_id, float(cumulative), float(price))
-            )
             key = f"{order_id}:{cumulative}"
-        event = OrderFilledEvent(
-            account_id=ACCOUNT_ID,
-            order_id=order_id,
-            broker_order_id=f"bk-{order_id}",
-            bot_id=order.bot_id,
-            strategy_id="s1",
-            symbol="005930",
-            side="buy",
-            quantity=float(qty),
-            price=float(price),
-            commission=qty * price * BUY_RATE,
-            order_type="limit",
-            fill_dedup_key=key,
-        )
-        self._publish(event)
+        fields: dict[str, Any] = {
+            "account_id": ACCOUNT_ID,
+            "order_id": order_id,
+            "broker_order_id": f"bk-{order_id}",
+            "bot_id": order.bot_id,
+            "strategy_id": "s1",
+            "symbol": "005930",
+            "side": "buy",
+            "quantity": float(qty),
+            "price": float(price),
+            "commission": qty * price * BUY_RATE,
+            "order_type": "limit",
+            "fill_dedup_key": key,
+        }
         order.filled = cumulative
-        if key:
-            self.keyed_fills.append(event)
         if cumulative >= order.qty:
             del self.open_orders[order_id]
+        event = OrderFilledEvent(**fields)
+        if not key:
+            self._publish(event)
+            return
+        self._run(self._record(order_id, cumulative, fields))
+        self.waiting.append(event)
+        left_reserved = self.treasury.get_reservations(order.bot_id).get(order_id, 0.0)
+        self.owed[order_id] = min(left_reserved, self._waiting_cost(order_id))
+        if not data.draw(st.booleans(), "deferred"):
+            while self.waiting:
+                self._settle_first()
+
+    async def _record(
+        self, order_id: str, cumulative: int, fields: dict[str, Any]
+    ) -> None:
+        """실제 반영처럼 추적 기록의 누적과 발행 대기의 행을 한 트랜잭션으로 쓴다."""
+        async with self._db.transaction():
+            await self.tracker.record_fill(
+                order_id, float(cumulative), float(fields["price"])
+            )
+            await self.outbox.enqueue(
+                fill_dedup_key=fields["fill_dedup_key"], payload=fields
+            )
+
+    @precondition(lambda self: bool(self.waiting))
+    @rule(count=st.integers(1, 3))
+    def settle(self, count: int) -> None:
+        """미뤄 둔 체결을 앞에서부터 하나나 몇 개만 정산한다."""
+        for _ in range(min(count, len(self.waiting))):
+            self._settle_first()
 
     @rule(bot=st.sampled_from(BOTS), spec=st.tuples(quantities, prices, st.booleans()))
     def sell_fill(self, bot: str, spec: tuple[int, int, bool]) -> None:
@@ -513,11 +571,11 @@ class TreasuryMachine(RuleBasedStateMachine):
         order_id = data.draw(st.sampled_from(sorted(self.order_bot)), "order")
         bot = self.order_bot[order_id]
         order = self.open_orders.pop(order_id, None)
+        event_type = OrderFailedEvent if failed else OrderCancelledEvent
+        self._publish(event_type(account_id=ACCOUNT_ID, order_id=order_id, bot_id=bot))
         if order is not None and order.tracked:
             status = "failed" if failed else "cancelled"
             self._run(self.tracker.mark_terminal(order_id, status))
-        event_type = OrderFailedEvent if failed else OrderCancelledEvent
-        self._publish(event_type(account_id=ACCOUNT_ID, order_id=order_id, bot_id=bot))
 
     # ── 불변식 ──────────────────────────────────────────────────────
 
@@ -587,6 +645,19 @@ class TreasuryMachine(RuleBasedStateMachine):
         assert reserved == self._reservation_table(), (
             "D: treasury_reservations != 메모리"
         )
+
+    @invariant()
+    def f6_waiting_share(self) -> None:
+        table = self._reservation_table()
+        for order_id, owed in self.owed.items():
+            left = table.get(order_id, ("", 0.0))[1]
+            assert left >= owed or _close(left, owed), (
+                f"F6: {order_id} 예약 {left} < 정산을 기다리는 몫 {owed}"
+            )
+        waiting = {e.order_id for e in self.waiting}
+        idle = set(table) - set(self.open_orders) - waiting
+        assert idle == set(), f"F6: 닫힌 주문의 예약 {idle}"
+        assert self.treasury._released <= set(table), "F6: 항목이 없는 표지"
 
     @invariant()
     def e_no_handler_errors(self) -> None:

@@ -543,7 +543,7 @@ async def add_rows(stack: Stack, *orders: str) -> None:
 async def test_a_stop_keeps_the_reservation_of_an_ended_order_with_a_late_fill(
     boot: Boot, status: str
 ) -> None:
-    """끝난 주문이라도 늦은 부분 체결이 발행을 기다리면 남고, 정산 뒤의 정지가 푼다."""
+    """끝난 주문이라도 늦은 부분 체결이 발행을 기다리면 남고, 그 정산이 모두 푼다."""
     stack = await boot(LIVE, fund=True)
     manager = await stack.manage()
     order_id, placed = await ended(stack, status)
@@ -557,16 +557,15 @@ async def test_a_stop_keeps_the_reservation_of_an_ended_order_with_a_late_fill(
     assert funds(stack) == before
     assert released(stack) == []
     assert await stack.publisher.catch_up_once() == 1
-    await manager.start_bot(BOT)
-    await within(manager.stop_bot(BOT))
     assert funds(stack) == (ALLOCATED - LATE_SPENT, 0.0, LATE_SPENT)
+    assert stack.treasury.get_reservations(BOT) == {}
     assert stack.problems() == []
 
 
 async def test_a_failed_lookup_keeps_the_reservation_of_an_expired_order(
     boot: Boot, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """만료의 회수도 발행 대기를 읽지 못하면 풀지 않고, 다음 회차가 다시 본다."""
+    """만료의 회수도 발행 대기를 읽지 못하면 풀지 않고, 그 체결의 정산이 푼다."""
     stack = await boot(LIVE, fund=True)
     _, placed = await ended(stack)
     await stack.fill(placed, LATE, PRICE)
@@ -581,8 +580,9 @@ async def test_a_failed_lookup_keeps_the_reservation_of_an_expired_order(
     assert funds(stack) == before
     assert sum("만료 주문 예약 회수 실패" in m for m in caplog.messages) == 1
     stack.outbox.unpublished_order_ids = read  # type: ignore[method-assign]
-    assert await stack.publisher.catch_up_once() == 1
     await stack.treasury._release_expired_reservations()
+    assert funds(stack) == before
+    assert await stack.publisher.catch_up_once() == 1
     assert funds(stack) == (ALLOCATED - LATE_SPENT, 0.0, LATE_SPENT)
 
 

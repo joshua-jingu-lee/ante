@@ -2730,8 +2730,6 @@ async def test_a_late_fill_holds_the_expiry_reclaim_until_published(db, manual_c
     assert _funds(booted) == (900_000.0, 100_000.0, 0.0)
 
     assert await publisher.catch_up_once() == 1
-    assert _funds(treasury) == (900_000.0, 60_000.0, 40_000.0)
-    await treasury._release_expired_reservations()
     assert _funds(treasury) == (960_000.0, 0.0, 40_000.0)
     assert treasury.get_reservations("bot-1") == {}
 
@@ -2740,7 +2738,7 @@ async def test_a_late_fill_holds_the_expiry_reclaim_until_published(db, manual_c
 async def test_the_expiry_reclaim_reads_the_share_after_the_outbox(
     db, manual_clock, caplog
 ):
-    """발행 대기를 읽는 사이에 정산되면 남은 몫만 회수했다고 적는다."""
+    """발행 대기를 읽는 사이의 정산이 예약을 모두 풀면 회수했다고 적지 않는다."""
     tracker, publisher, treasury = await _late_fill_recorded(db)
     read = tracker.awaiting_settlement
 
@@ -2752,5 +2750,4 @@ async def test_the_expiry_reclaim_reads_the_share_after_the_outbox(
     with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
         await treasury._release_expired_reservations()
     assert _funds(treasury) == (960_000.0, 0.0, 40_000.0)
-    [line] = [m for m in caplog.messages if m.startswith("만료 주문 예약 회수:")]
-    assert line == f"만료 주문 예약 회수: 1건, 60,000원 (account={ACCT})"
+    assert [m for m in caplog.messages if m.startswith("만료 주문 예약 회수")] == []

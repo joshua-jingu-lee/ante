@@ -510,7 +510,7 @@ def schema_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def ledger(schema_db: Path, tmp_path: Path) -> Path:
-    """등식 여덟이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
+    """등식 아홉이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
     path = tmp_path / "ante.db"
     shutil.copy(schema_db, path)
     with closing(sqlite3.connect(path)) as conn:
@@ -569,6 +569,7 @@ def test_every_equation_holds(ledger: Path) -> None:
 
 
 def test_every_equation_sees_rows(ledger: Path) -> None:
+    """R9는 정산을 기다리는 체결이 있어야 행이 있다. 그 행은 아래의 칸이 넣고 본다."""
     with closing(sqlite3.connect(ledger)) as conn:
         rows = {
             r: len(conn.execute(q).fetchall()) for r, q in judges.LEDGER_QUERIES.items()
@@ -582,6 +583,7 @@ def test_every_equation_sees_rows(ledger: Path) -> None:
         "R6": 4,
         "R7": 4,
         "R8": 1,
+        "R9": 0,
     }
 
 
@@ -734,6 +736,17 @@ BREAKS = [
         ],
         [("R8", "live/b1/o-part", "예약 0 != 예약 있음")],
     ),
+    (
+        "full-fill-waiting-without-reservation",
+        [
+            "UPDATE order_tracker SET terminal_at = datetime('now')"
+            " WHERE order_id = 'o-full'",
+            "INSERT INTO fill_outbox (fill_dedup_key, payload) VALUES ('o-full:3.0',"
+            ' \'{"account_id": "live", "bot_id": "b1", "order_id": "o-full",'
+            ' "side": "buy"}\')',
+        ],
+        [("R9", "live/b1/o-full:3.0", "예약 없음 != 예약 있음")],
+    ),
 ]
 
 
@@ -840,17 +853,84 @@ def test_another_row_does_not_cover_the_reservation(
 
 
 @pytest.mark.parametrize("status", ["cancelled", "rejected", "failed"])
-def test_an_unsettled_fill_does_not_cover_a_closed_order(
-    ledger: Path, status: str
-) -> None:
-    """취소와 거부와 실패로 끝난 주문의 예약은 미발행 체결이 있어도 어긋남이다."""
+def test_an_unsettled_fill_covers_a_closed_order(ledger: Path, status: str) -> None:
+    """취소와 거부와 실패로 끝난 주문의 예약은 미발행 체결이 있는 동안만 받는다."""
     _change(
         ledger,
         f"UPDATE order_tracker SET status = '{status}' WHERE order_id = 'o-part'",
     )
-    _fill_row(ledger, make_fill_dedup_key("o-part", 1.0), "b1")
     (finding,) = judge_ledger(ledger)
     assert (finding.rule, finding.key) == ("R4", "live/b1/o-part")
+    _fill_row(ledger, make_fill_dedup_key("o-part", 1.0), "b1")
+    assert judge_ledger(ledger) == []
+
+
+NO_RESERVATION = [("R9", "live/b1/o-full:3.0", "예약 없음 != 예약 있음")]
+
+
+def _waiting(path: Path) -> None:
+    """09:00:05에 기록되고 정산을 기다리는 ``o-full`` 의 체결의 행."""
+    payload = {"account_id": "live", "bot_id": "b1", "order_id": "o-full"}
+    with closing(sqlite3.connect(path)) as conn:
+        row = ("o-full:3.0", json.dumps({**payload, "side": "buy"}), 0)
+        conn.execute(OUTBOX, row)
+        conn.execute("UPDATE fill_outbox SET created_at = '2026-12-23 09:00:05'")
+        conn.commit()
+
+
+def _judged_ledger(path: Path) -> list[tuple[str, str, str]]:
+    return [(f.rule, f.key, f.detail) for f in judge_ledger(path)]
+
+
+def test_a_waiting_buy_needs_a_reservation(ledger: Path) -> None:
+    """다른 봇이 가진 같은 주문의 예약은 세지 않는다."""
+    _waiting(ledger)
+    assert _judged_ledger(ledger) == NO_RESERVATION
+    _reserve(ledger, "o-full", "b1", "live")
+    assert judge_ledger(ledger) == []
+    _change(
+        ledger,
+        "UPDATE treasury_reservations SET bot_id = 'v1' WHERE order_id = 'o-full'",
+    )
+    assert NO_RESERVATION[0] in _judged_ledger(ledger)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "INSERT INTO treasury_fill_dedup (fill_dedup_key) VALUES ('o-full:3.0')",
+        "UPDATE fill_outbox SET published = 1",
+        "UPDATE fill_outbox SET payload = json_set(payload, '$.side', 'sell')",
+        "UPDATE fill_outbox SET payload = json_set(payload, '$.bot_id', 'gone')",
+    ],
+    ids=["settled", "published", "sell", "no-budget"],
+)
+def test_a_fill_that_waits_for_nothing_needs_no_reservation(
+    ledger: Path, statement: str
+) -> None:
+    _waiting(ledger)
+    _change(ledger, statement)
+    assert judge_ledger(ledger) == []
+
+
+@pytest.mark.parametrize("status", sorted(TERMINAL_STATUSES))
+@pytest.mark.parametrize(
+    ("ended", "late"),
+    [("09:00:04", True), ("09:00:05", True), ("09:00:06", False)],
+    ids=["after", "same-second", "before"],
+)
+def test_only_a_fill_after_the_end_of_an_order_needs_no_reservation(
+    ledger: Path, status: str, ended: str, late: bool
+) -> None:
+    """끝난 뒤의 체결만 뺀다. 전량 체결은 체결과 같은 초에 끝나므로 언제나 본다."""
+    _change(
+        ledger,
+        f"UPDATE order_tracker SET status = '{status}',"
+        f" terminal_at = '2026-12-23 {ended}' WHERE order_id = 'o-full'",
+    )
+    _waiting(ledger)
+    skipped = late and status != "filled"
+    assert _judged_ledger(ledger) == ([] if skipped else NO_RESERVATION)
 
 
 def test_open_statuses_are_those_of_the_product() -> None:
@@ -968,12 +1048,13 @@ class TestUnreadableDatabase:
     @pytest.mark.parametrize(
         ("statement", "rules"),
         [
-            ("DROP TABLE treasury_reservations", ["R2", "R4", "R8"]),
-            ("DROP TABLE fill_outbox", ["R4", "R7"]),
+            ("DROP TABLE treasury_reservations", ["R2", "R4", "R8", "R9"]),
+            ("DROP TABLE fill_outbox", ["R4", "R7", "R9"]),
+            ("DROP TABLE treasury_fill_dedup", ["R9"]),
             ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
             ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
         ],
-        ids=["no-table", "no-outbox", "no-column", "no-trade-column"],
+        ids=["no-table", "no-outbox", "no-dedup", "no-column", "no-trade-column"],
     )
     def test_missing_table_or_column(
         self, ledger: Path, statement: str, rules: list[str]
@@ -985,8 +1066,11 @@ class TestUnreadableDatabase:
 
     def test_value_that_cannot_be_compared(self, ledger: Path) -> None:
         _change(ledger, "UPDATE fill_outbox SET payload = '{', published = 0")
-        (finding,) = judge_ledger(ledger)
-        assert (finding.rule, finding.key) == ("R7", "판정 불가")
+        findings = judge_ledger(ledger)
+        assert [(f.rule, f.key) for f in findings] == [
+            ("R7", "판정 불가"),
+            ("R9", "판정 불가"),
+        ]
 
 
 class TestGapExpectation:
