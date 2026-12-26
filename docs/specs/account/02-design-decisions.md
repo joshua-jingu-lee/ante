@@ -15,15 +15,20 @@
 
 **결정**: 3번. 각 계좌가 자신의 연동 정보를 완결적으로 소유하면, 특정 증권사의 규칙(예: KIS의 국내/해외 동일 계좌번호)이 시스템 전체로 누출되지 않는다.
 
+Account의 정의는 [D-023](../../decisions/D-023-account-is-a-bankbook.md)이 기준이다. `exchange`를 포함한 지금의 [데이터 모델](03-data-model.md#account)은 그대로이며, 다시 정할 것은 D-023의 「아직 정하지 않은 것」에 있다.
+
 ### D-ACC-02: KIS 국내/해외가 같은 계좌번호인데 왜 분리하는가
 
-KIS에서는 국내·해외 주식이 동일한 계좌번호와 APP KEY를 공유한다. 그러나 Ante에서는 별도 Account로 분리한다.
+KIS에서는 국내·해외 주식이 동일한 계좌번호와 APP KEY를 공유한다. 그러나 Ante에서는 별도 Account로 분리한다. Account는 실제 통장의 개념이기 때문이다([D-023](../../decisions/D-023-account-is-a-bankbook.md)).
 
-**이유**:
-- API 경로, TR ID, 필수 파라미터가 완전히 다름 (domestic-stock vs overseas-stock)
-- 예수금이 통화별로 분리 관리됨 (원화 vs USD)
-- 다른 증권사(예: Interactive Brokers)는 완전히 별개의 인증·계좌 체계를 가질 수 있음
-- credentials 중복 저장은 허용 — 확장성을 위한 의도적 선택
+**Account가 따로인 이유**: 원화로 한국 거래소를 거래하는 통장과 해외 거래소를 거래하는 통장은 서로 다른 통장이다. 원화 예탁금과 외화 예수금은 따로 잡힌다. D-023은 통화를 Account를 가르는 기준으로 정하지 않는다.
+
+**같은 계좌번호가 기준이 아닌 이유**:
+- 번호를 어떻게 주는지는 증권사의 사정이다. 다른 증권사(예: Interactive Brokers)는 완전히 별개의 인증·계좌 체계를 가질 수 있다
+
+**Account를 나누는 이유가 아닌 것**:
+- API 경로, TR ID, 필수 파라미터의 차이 (domestic-stock vs overseas-stock) — 어댑터가 따로인 이유다
+- credentials 중복 저장 — 나눈 결과로 허용하는, 확장성을 위한 의도적 선택이다
 
 ### D-ACC-03: Strategy는 왜 Account 밖인가
 
@@ -58,7 +63,7 @@ if strategy.meta.exchange != "*" and strategy.meta.exchange != account.exchange:
 - 백테스트는 계좌 없이도 실행 가능해야 함 ("이 전략을 NYSE 데이터로 돌려보자"가 계좌 생성 전에도 가능)
 - 데이터의 자연 키는 `(exchange, symbol, timeframe)`이지 `account_id`가 아님
 
-Data Store는 `exchange/symbol/timeframe`으로 파티셔닝하며, 봇이 데이터를 조회할 때 자기 계좌의 exchange를 키로 사용한다.
+Data Store는 `exchange/symbol/timeframe`으로 파티셔닝한다. 봇이 자기 계좌의 exchange를 키로 읽는 것이 이 결정의 방향이나, 지금의 `LiveDataProvider.get_ohlcv`는 Data Store를 읽을 때 거래소를 넘기지 않아 기본값 `KRX`의 경로를 읽는다([D-023](../../decisions/D-023-account-is-a-bankbook.md)의 「아직 정하지 않은 것」).
 
 ### D-ACC-05: ante init에서 계좌를 어떻게 다루는가
 
