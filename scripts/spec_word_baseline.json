@@ -5,7 +5,7 @@
   "approval": 5455,
   "audit": 979,
   "backtest": 1517,
-  "bot": 7932,
+  "bot": 7950,
   "broker-adapter": 15866,
   "cli": 9108,
   "config": 2669,
@@ -23,5 +23,5 @@
   "rule-engine": 6377,
   "strategy": 7322,
   "trade": 6359,
-  "treasury": 4959
+  "treasury": 5033
 }

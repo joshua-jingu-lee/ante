@@ -10,7 +10,7 @@ on:
     branches:
       - main
       - 'epic/**'
-  # 머지 결과물(main HEAD)에서 lint/test와 휠의 e2e를 재실행해 base가 뒤처진 PR들의
+  # 머지 결과물(main HEAD)에서 lint/test와 e2e를 재실행해 base가 뒤처진 PR들의
   # 순차 auto-merge로 생긴 조합 회귀를 사후 검출한다 (#2428).
   push:
     branches:
@@ -194,19 +194,69 @@ jobs:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
         run: pytest tests/integration/ -x --tb=short -q
 
+  # e2e 시나리오를 파일 단위로 나눠 러너 둘에서 돌린다 (#3815). 조각은 둘이다. 한 줄로
+  # 돌면 편집 설치가 약 410초, 휠이 약 450초로 단계의 제한 10분에 가깝고, 가장 긴
+  # 시나리오 하나가 137초라 더 나눠도 얻는 것이 적다. 나누는 법은 test-shard와 같다.
+  # 한 조각이 실패해도 다른 조각의 결과와 기록을 보도록 fail-fast를 끈다.
+  e2e-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
+    steps:
+      # 빈 목록을 먼저 올리고 시나리오가 통과했을 때만 진짜 목록으로 덮는다. 실패한
+      # 조각의 목록은 비어 있으므로 e2e 잡의 분할 검사가 실패한다.
+      - name: Create an empty shard list
+        run: touch "$RUNNER_TEMP/test-shard-${{ matrix.shard }}.txt"
+
+      - name: Upload an empty shard list
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - id: count
+        run: echo "shards=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
+
       # 시나리오마다 실행 기록(JSON)을 남기고, 실패해도 잡의 요약에 표로 쓰고
-      # 아티팩트 e2e-records로 올린다 (#2823). 기록에는 출력 원문·토큰·로컬
+      # 아티팩트 e2e-records-<i>로 올린다 (#2823). 기록에는 출력 원문·토큰·로컬
       # 절대 경로가 없다.
       - name: Run e2e scenarios
         timeout-minutes: 10
         env:
           ANTE_E2E_RECORD_DIR: ${{ runner.temp }}/e2e-records
-        run: pytest tests/e2e/ -x --tb=short -q -rA
+        run: >-
+          pytest tests/e2e/ -x --tb=short -q -rA --durations=0
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --shard-manifest=test-shard-${{ matrix.shard }}.txt
+          --shard-durations=durations-shard-${{ matrix.shard }}.json
 
-      # 기록에서 데몬을 거친 명령을 세어 안 거친 명령의 기준선과 견준다 (#3775).
-      # e2e가 실패하거나 건너뛰어지면 이 단계도 건너뛴다.
-      - name: E2e command map check
-        run: python scripts/check_e2e_commands.py "$RUNNER_TEMP/e2e-records"
+      - name: Upload the shard list
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: |
+            test-shard-${{ matrix.shard }}.txt
+            durations-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
       - name: Summarize e2e records
         if: ${{ !cancelled() }}
@@ -218,19 +268,38 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-records
+          name: e2e-records-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-records/
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 3
 
   # 빌드한 휠을 새 가상환경에 설치하고 그 안의 ante로 e2e를 돈다 (#3785, #3788).
-  # pytest는 바깥의 편집 설치에서 돌고, 데몬과 CLI만 설치된 것이다.
+  # pytest는 바깥의 편집 설치에서 돌고, 데몬과 CLI만 설치된 것이다. 조각과 빈 목록은
+  # e2e-shard와 같고, 휠은 조각마다 빌드한다.
   wheel-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Create an empty shard list
+        run: touch "$RUNNER_TEMP/test-shard-${{ matrix.shard }}.txt"
 
+      - name: Upload an empty shard list
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-e2e-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -238,6 +307,9 @@ jobs:
 
       - name: Install test environment
         run: pip install -e ".[dev]"
+
+      - id: count
+        run: echo "shards=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
 
       - name: Build package
         run: |
@@ -253,7 +325,86 @@ jobs:
         timeout-minutes: 10
         env:
           ANTE_E2E_INSTALLED_BIN: ${{ runner.temp }}/wheel-env/bin
-        run: pytest tests/e2e/ -x --tb=short -q -rA
+        run: >-
+          pytest tests/e2e/ -x --tb=short -q -rA --durations=0
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --shard-manifest=test-shard-${{ matrix.shard }}.txt
+          --shard-durations=durations-shard-${{ matrix.shard }}.json
+
+      - name: Upload the shard list
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-e2e-shard-${{ matrix.shard }}
+          path: |
+            test-shard-${{ matrix.shard }}.txt
+            durations-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  # 두 실행의 조각이 시나리오 전체를 빠짐없이 한 번씩 돌았는지 보고, 합친 기록으로
+  # 명령 지도를 검사한다 (#3815). 이 잡에는 잡 수준의 if를 두지 않는다. 앞 잡의 조각이
+  # 하나라도 실패하면 이 잡이 건너뛰어지고, ci가 그 skipped를 실패로 집계한다.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [e2e-shard, wheel-e2e]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-records-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/e2e-records
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-shard-*
+          merge-multiple: true
+          path: e2e-shard-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheel-e2e-shard-*
+          merge-multiple: true
+          path: wheel-e2e-shard-artifacts
+
+      - name: Check shards partition the e2e scenarios
+        env:
+          SHARDS: ${{ needs.e2e-shard.outputs.shards }}
+        run: |
+          pytest tests/e2e/ --collect-only -q -p no:xdist > collect-e2e.txt
+          python scripts/check_test_shards.py --suite e2e --shards "$SHARDS" \
+            --collected collect-e2e.txt --manifest-dir e2e-shard-artifacts
+
+      - name: Check shards partition the e2e scenarios on the wheel
+        env:
+          SHARDS: ${{ needs.wheel-e2e.outputs.shards }}
+        run: |
+          python scripts/check_test_shards.py --suite e2e --shards "$SHARDS" \
+            --collected collect-e2e.txt --manifest-dir wheel-e2e-shard-artifacts
+
+      # 기록에서 데몬을 거친 명령을 세어 안 거친 명령의 기준선과 견준다 (#3775).
+      - name: E2e command map check
+        run: python scripts/check_e2e_commands.py "$RUNNER_TEMP/e2e-records"
+
+      # 명령 지도 검사가 실패했을 때 그 안내문이 이 이름의 산출물을 받는다.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records
+          path: ${{ runner.temp }}/e2e-records/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
 
   # release PR이 아니어도 결과가 success여야 ci가 집계하므로 조건은 잡이 아니라
   # 단계마다 둔다.
@@ -284,11 +435,13 @@ jobs:
       - lint
       - test
       - docker-build
+      - e2e-shard
       - wheel-e2e
+      - e2e
     if: always()
     steps:
       - name: CI gate
         run: |
-          for r in "${{ needs.lint.result }}" "${{ needs.test.result }}" "${{ needs.docker-build.result }}" "${{ needs.wheel-e2e.result }}"; do
+          for r in "${{ needs.lint.result }}" "${{ needs.test.result }}" "${{ needs.docker-build.result }}" "${{ needs.e2e-shard.result }}" "${{ needs.wheel-e2e.result }}" "${{ needs.e2e.result }}"; do
             [ "$r" = "success" ] || { echo "Upstream job failed: $r"; exit 1; }
           done
