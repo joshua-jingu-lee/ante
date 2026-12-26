@@ -605,6 +605,7 @@ async def test_live_data_provider_get_indicator():
             timeframe: str = "1d",
             limit: int = 100,
             *,
+            exchange: str,
             account_id: str = "",
         ) -> list[dict[str, float]]:
             rng = np.random.default_rng(42)
@@ -635,6 +636,7 @@ async def test_live_data_provider_get_indicator():
     provider = LiveDataProvider(
         gateway=FakeGateway(),  # type: ignore[arg-type]
         account_id="acc-test",
+        exchange="KRX",
     )
     result = await provider.get_indicator("005930", "rsi", {"length": 14})
     assert "rsi" in result
@@ -651,6 +653,7 @@ async def test_live_data_provider_get_indicator_empty_ohlcv():
             timeframe: str = "1d",
             limit: int = 100,
             *,
+            exchange: str,
             account_id: str = "",
         ) -> list:
             return []
@@ -665,6 +668,7 @@ async def test_live_data_provider_get_indicator_empty_ohlcv():
     provider = LiveDataProvider(
         gateway=FakeGateway(),  # type: ignore[arg-type]
         account_id="acc-test",
+        exchange="KRX",
     )
     result = await provider.get_indicator("005930", "sma")
     assert result == {}
@@ -683,6 +687,7 @@ async def test_live_data_provider_get_ohlcv():
             timeframe: str = "1d",
             limit: int = 100,
             *,
+            exchange: str,
             account_id: str = "",
         ) -> list:
             return expected_data
@@ -697,6 +702,7 @@ async def test_live_data_provider_get_ohlcv():
     provider = LiveDataProvider(
         gateway=FakeGateway(),  # type: ignore[arg-type]
         account_id="acc-test",
+        exchange="KRX",
     )
     result = await provider.get_ohlcv("005930")
     assert isinstance(result, pl.DataFrame)

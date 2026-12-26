@@ -24,6 +24,7 @@ from ante.contracts.cli_errors import (
     ConfigInvalidValueError,
     ConfigUnsupportedKeyError,
     FeedFileNotFoundError,
+    FeedInjectInvalidExchangeError,
     FeedInjectInvalidSymbolError,
     FeedInjectInvalidTimeframeError,
     FeedInjectValidationError,
@@ -741,7 +742,8 @@ def _load_latest_report(
 
 @feed.command("inject")
 @click.argument("path", type=click.Path(exists=True))
-@click.option("--symbol", required=True, help="종목 코드 (6자리)")
+@click.option("--symbol", required=True, help="종목 코드 (KRX는 6자리 숫자)")
+@click.option("--exchange", default="KRX", help="봉의 거래소 (기본값: KRX)")
 @click.option("--timeframe", default="1d", help="타임프레임 (기본값: 1d)")
 @click.option("--source", default="external", help="데이터 소스 식별자")
 @click.option("--data-path", default=None, help=_DATA_PATH_HELP)
@@ -752,13 +754,19 @@ def feed_inject(
     ctx: click.Context,
     path: str,
     symbol: str,
+    exchange: str,
     timeframe: str,
     source: str,
     data_path: str | None,
 ) -> None:
-    """외부 CSV 파일에서 과거 데이터를 수동 주입한다."""
+    """외부 CSV 파일에서 과거 데이터를 수동 주입한다.
+
+    KRX가 아닌 거래소에 넣은 봉은 data list, info, validate, delete와 보존 정리가
+    다루지 않는다.
+    """
     from pathlib import Path as _Path
 
+    from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
     from ante.core.market_data_vocab import (
         CANONICAL_TIMEFRAMES,
         is_krx_symbol,
@@ -766,7 +774,7 @@ def feed_inject(
     )
     from ante.data.normalizer import DataNormalizer
     from ante.data.store import ParquetStore
-    from ante.feed.injector import FeedInjector
+    from ante.feed.injector import FeedInjector, InjectSymbolError
 
     data_path = resolve_data_path(ctx, data_path)
     fmt = get_formatter(ctx)
@@ -778,7 +786,13 @@ def feed_inject(
             f"허용 값: {', '.join(CANONICAL_TIMEFRAMES)}"
         )
 
-    if not is_krx_symbol(symbol):
+    if not is_canonical(exchange):
+        raise FeedInjectInvalidExchangeError(
+            f"유효하지 않은 거래소: {exchange!r}. "
+            f"허용 값: {', '.join(sorted(CANONICAL_EXCHANGES))}"
+        )
+
+    if exchange == "KRX" and not is_krx_symbol(symbol):
         raise FeedInjectInvalidSymbolError(
             f"유효하지 않은 종목 코드: {symbol!r} (KRX 6자리 숫자)"
         )
@@ -793,9 +807,12 @@ def feed_inject(
             symbol=symbol,
             timeframe=timeframe,
             source=source,
+            exchange=exchange,
         )
     except FileNotFoundError as e:
         raise FeedFileNotFoundError(str(e)) from e
+    except InjectSymbolError as e:
+        raise FeedInjectInvalidSymbolError(str(e)) from e
     except ValueError as e:
         raise FeedInjectValidationError(str(e)) from e
 
@@ -810,7 +827,7 @@ def feed_inject(
             }
         )
     else:
-        written = store.resolve_path(symbol, timeframe, exchange="KRX")
+        written = store.resolve_path(symbol, timeframe, exchange=exchange)
         try:
             written_display = written.relative_to(_Path(data_path))
         except ValueError:

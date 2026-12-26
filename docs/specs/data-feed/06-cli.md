@@ -173,17 +173,22 @@ API Key Status
 ──────────────────────────────────────────────────
 ```
 
-### `ante feed inject <path> --symbol <종목> [--timeframe <주기>] [--source <소스>]`
+### `ante feed inject <path> --symbol <종목> [--exchange <거래소>] [--timeframe <주기>] [--source <소스>]`
 
 외부 파일(CSV 등)에서 과거 데이터를 수동 주입한다. DataStore의 ParquetStore를 통해 저장하며, 쓰기 소유권 규칙을 따른다.
 
 **동작:**
-1. CSV 파일 로드
-2. Normalizer로 스키마 정규화 (YahooNormalizer, DefaultNormalizer 등 `--source`에 따라 선택)
-3. 4계층 검증 (validate.py)
-4. ParquetStore.write()로 저장
+1. 타임프레임, 거래소, 종목의 차례로 확인한다. 파일을 읽기 전이다
+   - 거래소(`--exchange`, 기본값 `KRX`)가 [어휘](../core/core.md#canonical-exchange-vocabulary)의 값이 아니면 `FEED_INJECT_INVALID_EXCHANGE`로 거부한다
+   - 종목이 `KRX`에서 여섯 자리 숫자가 아니면 `FEED_INJECT_INVALID_SYMBOL`로 거부한다. 다른 거래소에서는 비었거나, 앞뒤에 공백이 있거나, 화면에 찍히지 않는 문자가 들었거나, 이름이 255바이트를 넘거나, 저장소가 경로로 받지 않는 값을 같은 코드로 거부한다
+2. CSV 파일 로드
+3. Normalizer로 스키마 정규화 (YahooNormalizer, DefaultNormalizer 등 `--source`에 따라 선택)
+4. 4계층 검증 (validate.py)
+5. ParquetStore.write()로 그 거래소의 경로에 저장
 
 옵션: [CLI 레퍼런스의 `ante feed inject`](../../../guide/cli.md#ante-feed-inject) (코드에서 생성된다).
+
+**한계:** `data list`, `data info`, `data validate`, `data delete`와 보존 정리는 봉을 `KRX`의 것만 다룬다. 다른 거래소에 주입한 봉은 `data storage`의 용량에는 든다. 잘못 넣은 봉은 같은 시각의 봉을 다시 주입하면 덮이고, 통째로 지우려면 텍스트 출력의 `Written to`에 나온 디렉터리를 지운다.
 
 **출력 예시:**
 ```
@@ -192,7 +197,7 @@ $ ante feed inject samsung_2024.csv --symbol 005930
 Loaded 245 rows from samsung_2024.csv
 Normalized: source=external, schema=OHLCV
 Validated: 245 rows passed
-Written to ohlcv/1d/krx/005930/
+Written to ohlcv/1d/KRX/005930/
 
 Injected 245 rows for 005930 (1d)
 ```

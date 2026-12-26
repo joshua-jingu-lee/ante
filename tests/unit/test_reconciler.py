@@ -1662,3 +1662,156 @@ class TestAccountLevelDetection:
 
         assert len(notif_events) == 1
         assert "종목: `005930`\n" in notif_events[0].message
+
+
+# ── 알림의 종목명을 찾는 거래소 (#3899) ─────────────────
+
+
+_NAMES = {"KRX": "한국 이름", "US": "미국 이름"}
+
+
+def _label_reconciler(eventbus, *, held, open_qty=0.0, **extra):
+    """100주를 가진 봇 하나와 두 거래소에 같은 종목 코드가 든 종목 마스터."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from ante.instrument.models import Instrument
+    from ante.instrument.service import InstrumentService
+
+    instruments = InstrumentService(db=MagicMock())
+    instruments._cache = {
+        ("005930", exchange): Instrument(symbol="005930", exchange=exchange, name=name)
+        for exchange, name in _NAMES.items()
+    }
+    position = SimpleNamespace(symbol="005930", quantity=held, avg_entry_price=70000.0)
+    trades = AsyncMock()
+    trades.get_positions.return_value = [position]
+    trades.get_all_positions.return_value = [position]
+    trades.correct_position.return_value = {"symbol": "005930"}
+    tracker = AsyncMock()
+    tracker.get_open_orders_for.return_value = [
+        SimpleNamespace(ordered_qty=open_qty, recorded_filled_qty=0.0)
+    ]
+    reconciler = PositionReconciler(
+        trade_service=trades,
+        eventbus=eventbus,
+        order_tracker=tracker,
+        instrument_service=instruments,
+        **extra,
+    )
+    return reconciler, trades
+
+
+def _account_texts(name):
+    """알림 셋의 (제목, 글). 글은 고치기 전의 것을 옮긴 것이고 종목명만 받는다."""
+    label = f"`005930` ({name})"
+    return [
+        (
+            "포지션 불일치",
+            f"계좌: `acc` · 봇: `bot-1` · 종목: {label}\n"
+            "내부: 100주 · 브로커: 50주\n사유: 외부 일부 매도",
+        ),
+        (
+            "포지션 동기화 지연",
+            f"계좌: `acc` · 봇: `bot-1` · 종목: {label}\n"
+            "내부: 100주 · 브로커: 130주\n"
+            "사유: ante 미반영 체결 (체결 반영 대기 — 자동 보정 없음)",
+        ),
+        (
+            "계좌 단위 포지션 불일치",
+            f"계좌: `acc` · 종목: {label}\n"
+            "내부 합산: 100주 · 브로커: 50주\n"
+            "사유: 계좌 단위 수량 불일치 (다중봇 귀속 ambiguous — "
+            "자동 보정 보류, 수동 확인 필요)",
+        ),
+    ]
+
+
+async def _three_notices(**extra):
+    """알림 셋을 내고 (이벤트 전부, 보정의 인자)를 돌려준다."""
+    bus = EventBus()
+    seen: list = []
+    for kind in (NotificationEvent, PositionMismatchEvent, ReconcileEvent):
+        bus.subscribe(kind, seen.append)
+    corrections = []
+    for broker_qty, open_qty, level in (
+        (50, 0.0, "bot"),
+        (130, 30.0, "bot"),
+        (50, 0.0, "account"),
+    ):
+        reconciler, trades = _label_reconciler(
+            bus, held=100.0, open_qty=open_qty, **extra
+        )
+        positions = [{"symbol": "005930", "quantity": broker_qty, "avg_price": 1.0}]
+        if level == "bot":
+            await reconciler.reconcile("bot-1", positions, account_id="acc")
+        else:
+            await reconciler.detect_account_level(positions, account_id="acc")
+        corrections += [call.kwargs for call in trades.correct_position.call_args_list]
+    return seen, corrections
+
+
+def _notices(events):
+    return [(e.title, e.message) for e in events if isinstance(e, NotificationEvent)]
+
+
+class TestNoticeSymbolName:
+    """대사 알림 셋의 종목명은 계좌에 저장된 거래소로 찾는다."""
+
+    async def test_without_an_account_service_the_text_is_as_before(self):
+        events, corrections = await _three_notices()
+        assert _notices(events) == _account_texts("한국 이름")
+        assert [type(e) for e in events] == [
+            PositionMismatchEvent,
+            NotificationEvent,
+            ReconcileEvent,
+            PositionMismatchEvent,
+            NotificationEvent,
+            NotificationEvent,
+        ]
+        assert len(corrections) == 1
+
+    @staticmethod
+    def _accounts(exchange):
+        from types import SimpleNamespace
+
+        found = {"acc": SimpleNamespace(exchange=exchange)} if exchange else {}
+        return SimpleNamespace(get_sync=found.get)
+
+    @pytest.mark.parametrize(
+        ("exchange", "name"),
+        [("KRX", "한국 이름"), ("US", "미국 이름"), (None, "한국 이름")],
+        ids=["krx", "us", "not-found"],
+    )
+    async def test_the_name_is_looked_up_in_the_stored_exchange(self, exchange, name):
+        events, _ = await _three_notices(account_service=self._accounts(exchange))
+        assert _notices(events) == _account_texts(name)
+
+    @pytest.mark.parametrize("exchange", ["TEST", "NYSE"])
+    async def test_a_name_missing_in_that_exchange_leaves_the_code(self, exchange):
+        """``TEST`` 도 저장된 값 그대로 찾는다. 봉의 규칙을 쓰지 않는다."""
+        events, _ = await _three_notices(account_service=self._accounts(exchange))
+        assert [
+            text.replace(" (한국 이름)", "") for _, text in _account_texts("한국 이름")
+        ] == [text for _, text in _notices(events)]
+
+    @pytest.mark.parametrize("exchange", ["KRX", "US", None])
+    async def test_nothing_but_the_text_depends_on_the_exchange(self, exchange):
+        def facts(events):
+            return [
+                (e.level, e.title, e.category)
+                if isinstance(e, NotificationEvent)
+                else {
+                    k: v
+                    for k, v in vars(e).items()
+                    if k not in ("event_id", "timestamp")
+                }
+                for e in events
+            ]
+
+        before, before_corrections = await _three_notices()
+        events, corrections = await _three_notices(
+            account_service=self._accounts(exchange)
+        )
+        assert facts(events) == facts(before)
+        assert corrections == before_corrections != []

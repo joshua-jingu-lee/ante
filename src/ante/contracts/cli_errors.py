@@ -48,6 +48,7 @@ __all__ = [
     "DataValidateInvalidTimeframeError",
     "DatasetNotFoundError",
     "FeedFileNotFoundError",
+    "FeedInjectInvalidExchangeError",
     "FeedInjectInvalidSymbolError",
     "FeedInjectInvalidTimeframeError",
     "FeedInjectValidationError",
@@ -282,6 +283,10 @@ class FeedFileNotFoundError(Exception):
     code = "FILE_NOT_FOUND"
 
 
+class FeedInjectInvalidExchangeError(Exception):
+    code = "FEED_INJECT_INVALID_EXCHANGE"
+
+
 class FeedInjectInvalidSymbolError(Exception):
     code = "FEED_INJECT_INVALID_SYMBOL"
 
@@ -502,6 +507,7 @@ CLI_ERRORS: tuple[type[Exception], ...] = (
     DataValidateInvalidTimeframeError,
     DatasetNotFoundError,
     FeedFileNotFoundError,
+    FeedInjectInvalidExchangeError,
     FeedInjectInvalidSymbolError,
     FeedInjectInvalidTimeframeError,
     FeedInjectValidationError,

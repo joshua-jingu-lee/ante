@@ -1049,6 +1049,7 @@ async def _init_reconcile_scheduler(s: Services) -> None:
         eventbus=s.eventbus,
         order_tracker=s.order_tracker,
         instrument_service=s.instrument_service,
+        account_service=s.account_service,
     )
 
     started: list[str] = []
@@ -1085,6 +1086,7 @@ def _build_reconciler(s: Services) -> Any:
         eventbus=s.eventbus,
         order_tracker=s.order_tracker,
         instrument_service=s.instrument_service,
+        account_service=s.account_service,
     )
 
 
@@ -1971,6 +1973,7 @@ async def _init_ipc(s: Services) -> None:
         eventbus=s.eventbus,
         order_tracker=s.order_tracker,
         instrument_service=s.instrument_service,
+        account_service=s.account_service,
     )
 
     service_registry = ServiceRegistry(
