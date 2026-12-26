@@ -3258,43 +3258,136 @@ async def test_cancel_and_modify_rows_lead_to_the_request_after_retention(
     assert await _reasons_of(s, trade["order_id"]) == [_REASON]
 
 
-@pytest.mark.parametrize(
-    ("status", "event_type"),
-    [("rejected", "OrderRejectedEvent"), ("failed", "OrderFailedEvent")],
-)
-async def test_refused_order_loses_its_link_to_the_request_after_retention(
+async def _down(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("broker down")
+
+
+@dataclass(frozen=True)
+class _Refusal:
+    """거부나 실패로 끝나는 주문 하나. ``reason``은 뜻한 자리를 지났음을 보인다."""
+
+    account_id: str
+    status: str
+    reason: str
+    funded: bool = True
+    small_limit: bool = False
+    order: dict[str, Any] = field(default_factory=dict)
+
+
+_REFUSALS = {
+    "live-rule": _Refusal(
+        "live-a", "rejected", "Position size would exceed limit", small_limit=True
+    ),
+    "live-treasury": _Refusal("live-a", "rejected", "insufficient_budget", False),
+    "live-submit": _Refusal("live-a", "failed", "broker down"),
+    "live-stop-register": _Refusal(
+        "live-a",
+        "failed",
+        "StopOrderManager stopped",
+        order={"order_type": "stop_limit", "price": 205.0, "stop_price": 200.0},
+    ),
+    "virtual-type": _Refusal(
+        "test",
+        "rejected",
+        "Order type not accepted by this account: 'stop_limit'",
+        order={"order_type": "stop_limit", "price": 205.0, "stop_price": 200.0},
+    ),
+    "virtual-rule": _Refusal(
+        "test", "rejected", "Position size would exceed limit", small_limit=True
+    ),
+    "virtual-no-price": _Refusal(
+        "test",
+        "failed",
+        "virtual_market_price_unavailable",
+        order={"order_type": "market", "price": None, "side": "sell"},
+    ),
+}
+_REFUSED_EVENT = {"rejected": "OrderRejectedEvent", "failed": "OrderFailedEvent"}
+
+
+@pytest.mark.parametrize("name", _REFUSALS)
+async def test_refused_order_leads_to_the_request_after_retention(
     assemble: AssembleFn,
     manual_clock: ManualClock,
     monkeypatch: pytest.MonkeyPatch,
-    status: str,
-    event_type: str,
+    name: str,
 ) -> None:
-    """거부와 실패의 거래 행에는 ``order_id``가 없어 같은 ID의 이벤트로 요청을 찾는다.
-    보존 기간이 지나면 요청은 남고 그 이벤트는 없다."""
-
-    async def refuse(_broker: Any, *_args: Any, **_kwargs: Any) -> str:
-        raise RuntimeError("broker down")
-
-    asm = await assemble([_kis_account("live-a")])
+    """#3837: 거부와 실패의 거래 행도 ``order_id``가 원래의 주문 요청의 ID다. 보존
+    기간이 지나 거부와 실패의 이벤트가 지워진 뒤에도 그 행에서 사유의 원문을 읽는다."""
+    case = _REFUSALS[name]
+    live = case.account_id == "live-a"
+    rules: list[dict[str, Any]] = [{"type": "trading_hours", "enabled": False}]
+    if case.small_limit:
+        rules.append({"type": "position_size", "max_position_amount": 1.0})
+    asm = await assemble(
+        [_kis_account("live-a", is_paper=False)] if live else [],
+        static={"accounts": {case.account_id: {"rules": rules}}},
+    )
     s = asm.s
-    await _own_bot(asm, "live-a")
-    if status == "failed":
-        await _fund(s, "live-a", "bot-1")
-        monkeypatch.setattr(_FakeBroker, "place_order", refuse)
-    request = replace(_request("live-a"), reason=_REASON)
+    if live:
+        await _own_bot(asm, "live-a")
+    else:
+        s.virtual_executor.register_bot("bot-1")
+    if case.funded:
+        await _fund(s, case.account_id, "bot-1")
+    monkeypatch.setattr(_FakeBroker, "place_order", _down)
+    monkeypatch.setattr(s.api_gateway, "get_current_price", _down)
+    if name == "live-stop-register":
+        await s.stop_order_manager.stop()
+    request = replace(_request(case.account_id), reason=_REASON, **case.order)
 
     await s.eventbus.publish(request)
 
-    (trade,) = await _trade_rows(s, status)
-    assert trade["order_id"] is None
-    (link,) = await _logged(s, event_type)
-    assert link["event_id"] == trade["trade_id"]
-    assert link["payload"]["order_id"] == str(request.event_id)
+    (trade,) = await _trade_rows(s, case.status)
+    assert trade["reason"].startswith(case.reason)
+    assert trade["order_id"] == str(request.event_id)
+    (refused,) = await _logged(s, _REFUSED_EVENT[case.status])
+    assert refused["event_id"] == trade["trade_id"]
 
     await _clean_after_retention(s, manual_clock)
 
-    assert await _reasons_of(s, str(request.event_id)) == [_REASON]
-    assert await _logged(s, event_type) == []
+    assert await _logged(s, _REFUSED_EVENT[case.status]) == []
+    assert await _reasons_of(s, trade["order_id"]) == [_REASON]
+
+
+async def test_refused_triggered_stop_leads_to_its_own_request(
+    assemble: AssembleFn,
+    manual_clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3837: 발동된 스탑의 주문이 실패하면 거래 행의 ``order_id``는 발동이 낸 새
+    요청이고, 그 요청의 사유는 스탑 ID다."""
+    from ante.gateway.stop_order import StopOrderManager
+
+    monkeypatch.setattr(
+        StopOrderManager,
+        "_is_session_type_active_now",
+        lambda self, session_type, now: True,
+    )
+    monkeypatch.setattr(_FakeBroker, "place_order", _down)
+    asm = await assemble([_kis_account("live-a", is_paper=False)])
+    s = asm.s
+    await _own_bot(asm, "live-a")
+    await _fund(s, "live-a", "bot-1")
+    cap = _capture(s, StopOrderRegisteredEvent)
+    request = replace(
+        _request("live-a", order_type="stop_limit", price=205.0),
+        stop_price=200.0,
+        reason=_REASON,
+    )
+    await s.eventbus.publish(request)
+    (registered,) = cap.of(StopOrderRegisteredEvent)
+
+    await s.stop_order_manager.on_price_update("005930", 201.0, account_id="live-a")
+
+    (trade,) = await _trade_rows(s, "failed")
+    assert trade["reason"].startswith("broker down")
+    await _clean_after_retention(s, manual_clock)
+
+    assert trade["order_id"] != str(request.event_id)
+    assert await _reasons_of(s, trade["order_id"]) == [
+        f"stop_triggered: {registered.stop_order_id}"
+    ]
 
 
 async def test_triggered_stop_keeps_both_requests_after_retention(
