@@ -86,9 +86,7 @@ ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도
 포지션은 내부 기록이 권위이고, 브로커의 잔고와 비교하거나 그 값으로 덮어쓰지 않는다. 판정은
 `AccountService.ensure_reconcile_applicable()` 한 곳에 있고, IPC `broker.reconcile`과 서버가 꺼졌을
 때의 CLI 경로가 같이 지난다. `--fix` 유무와 계좌의 봇 수와 무관하다. 판정이 매트릭스를 따르므로
-매트릭스에 없는 브로커 타입의 가상 계좌는 거부되지 않는다 — 지금 등록된 브로커 타입(`test`,
-`kis-domestic`, `mock`)은 모두 매트릭스에 있어 해당하는 계좌가 없고, 새 브로커 타입을 등록할 때
-다시 살핀다.
+프리셋에 없는 옛 타입의 가상 계좌는 이 거부에 걸리지 않고 어댑터 조립에서 거부된다.
 
 **blast radius 경계 (normative, #2350)**: 이 공유 circuit breaker 는 어댑터
 인스턴스(=계좌)당 단일이며, 같은 계좌의 `FillReconcileScheduler`(체결 폴)와
