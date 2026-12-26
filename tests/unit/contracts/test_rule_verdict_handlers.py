@@ -4,7 +4,7 @@
   쓴다.
 - 정정의 거부는 한 곳에서만 만든다.
 - 넓은 ``except`` 의 자리는 까닭과 함께 적은 목록과 같다.
-- 장치가 기대는 사실(누가 그 이벤트를 받는가, 무엇을 먼저 하는가)이 그대로다.
+- 장치가 기대는 사실과 차례가 지켜진다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 붉어지는지 본다.
 """
@@ -179,7 +179,7 @@ def broad_excepts(sources: _Sources) -> Counter[tuple[str, str]]:
 
 
 def claims(sources: _Sources) -> set[tuple[str, str, str]]:
-    """정정을 더 나가지 않게 하는 표시를 다루는 자리와 그 문장."""
+    """정정의 거부를 다루는 자리와 그 문장."""
     return {
         (path, owner, ast.unparse(node))
         for path, owner, node in _nodes(sources)
@@ -196,10 +196,10 @@ def disorders(sources: _Sources) -> list[str]:
     found = []
     first = _body(_function(sources, _ENGINE, "_reject_modify"))[0]
     if ast.unparse(first) != "_consume(event)":
-        found.append("거부의 확정이 거부의 발행보다 먼저가 아니다")
+        found.append("거부의 메서드의 차례")
     first = _body(_function(sources, _ENGINE, "_refuse_failed_modify"))[0]
     if ast.unparse(first) != "decided = _consume(event)":
-        found.append("예외를 받은 뒤의 첫 문장이 거부의 확정이 아니다")
+        found.append("예외를 거부로 끝내는 메서드의 차례")
     guarded = _body(_function(sources, _ENGINE, "guarded"))
     if len(guarded) != 1 or not isinstance(guarded[0], ast.Try):
         return [*found, "장치가 처리기를 통째로 감싸지 않는다"]
@@ -210,14 +210,14 @@ def disorders(sources: _Sources) -> list[str]:
     if not isinstance(inner, ast.Try) or [ast.unparse(s) for s in inner.body] != [
         "await refuse(self, event, exc)"
     ]:
-        found.append("예외를 받은 뒤의 첫 문장이 거부가 아니다")
+        found.append("장치의 차례")
     asked = _body(_function(sources, _GATEWAY, "_on_order_modify"))
     before = [s for s in asked if not isinstance(s, ast.FunctionDef)][:2]
     if [ast.unparse(s) for s in before] != [
         "if not isinstance(event, OrderModifyEvent):\n    return",
         "if getattr(event, '_consumed', False):\n    return",
     ]:
-        found.append("다음 단계가 거부된 정정인지를 먼저 보지 않는다")
+        found.append("게이트웨이의 차례")
     return found
 
 
@@ -249,8 +249,8 @@ def test_the_broad_excepts_are_the_listed_ones() -> None:
     assert dict(broad_excepts(_sources())) == listed
 
 
-def test_the_order_events_have_no_other_receiver() -> None:
-    """판정을 받을 이벤트를 규칙보다 먼저 받거나 규칙 없이 받는 곳이 없다."""
+def test_the_order_events_have_only_the_known_receivers() -> None:
+    """주문과 정정의 이벤트를 받는 곳이 아는 곳뿐이다."""
     found = {
         (event, path, handler): rank
         for (path, event, handler), rank in subscriptions(_sources()).items()
@@ -264,7 +264,7 @@ def test_the_order_events_have_no_other_receiver() -> None:
 
 
 def test_the_modify_event_is_named_only_by_its_sender_and_receivers() -> None:
-    """이름을 변수에 담아 구독하는 곳이 생기면 위의 검사가 보지 못한다."""
+    """위의 검사가 보지 못하는 꼴의 구독이 없다."""
     named = {
         path
         for path, _, node in _nodes(_sources())
@@ -274,7 +274,8 @@ def test_the_modify_event_is_named_only_by_its_sender_and_receivers() -> None:
     assert named == {"bot/bot.py", _GATEWAY, _ENGINE}
 
 
-def test_a_refused_modify_is_never_released() -> None:
+def test_a_refused_modify_stays_refused() -> None:
+    """거부된 정정은 풀리지 않는다."""
     assert claims(_sources()) == {
         (_ENGINE, "_consume", "getattr(event, '_consumed', False)"),
         (_ENGINE, "_consume", "object.__setattr__(event, '_consumed', True)"),
@@ -286,7 +287,8 @@ def test_a_refused_modify_is_never_released() -> None:
     }
 
 
-def test_the_refusal_comes_first() -> None:
+def test_the_guard_keeps_its_order() -> None:
+    """장치가 기대는 차례가 지켜진다."""
     assert disorders(_sources()) == []
 
 
@@ -336,16 +338,16 @@ def test_a_new_broad_except_is_found(kind: str) -> None:
     )
 
 
-def _published_first(text: str) -> str:
-    """거부를 낸 뒤에야 확정한다."""
+def _reordered_refusal(text: str) -> str:
+    """거부의 메서드의 차례를 바꾼다."""
     start = text.index("        _consume(event)\n")
     end = text.index("\n    @", start)
     moved = text[start:end].removeprefix("        _consume(event)\n")
     return f"{text[:start]}{moved.rstrip()}\n        _consume(event)\n{text[end:]}"
 
 
-def _logged_first(text: str) -> str:
-    """예외를 받아 로그부터 남긴다."""
+def _reordered_failure(text: str) -> str:
+    """예외를 거부로 끝내는 메서드의 차례를 바꾼다."""
     line = "        decided = _consume(event)\n"
     return text.replace(line, f'        logger.error("정정")\n{line}')
 
@@ -358,15 +360,15 @@ def _swallows_cancellation(text: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "change", [_published_first, _logged_first, _swallows_cancellation]
+    "change", [_reordered_refusal, _reordered_failure, _swallows_cancellation]
 )
-def test_a_refusal_that_comes_later_is_found(change: Callable[[str], str]) -> None:
+def test_a_guard_out_of_order_is_found(change: Callable[[str], str]) -> None:
     text = _sources()[_ENGINE]
     changed = change(text)
     assert changed != text
     assert len(disorders({**_sources(), _ENGINE: changed})) == 1
 
 
-def test_a_next_stage_that_does_not_ask_is_found() -> None:
+def test_a_gateway_out_of_order_is_found() -> None:
     line = 'if getattr(event, "_consumed", False):\n            return\n'
     assert len(disorders(_changed(_GATEWAY, line, "pass\n"))) == 1
