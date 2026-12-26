@@ -130,7 +130,8 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 실시간 시세 끊김 (끊김의 한 구간에 한 번 — 다시 연결돼 60초 유지될 때까지가 한 구간) | gateway (StreamIntegration) | WARNING | system |
 | 삭제 중이거나 삭제된 봇의 주문을 내지 않음 (스탑 등록 포함) | gateway (APIGateway) | WARNING | trade |
-| 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다 하루에 한 번) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
+| 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
+| 스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요 (같은 간격) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
 | 실시간 시세 복구 (끊김이나 기동 때의 연결 실패를 알린 뒤 다시 연결돼 60초 유지됐을 때 한 번) | gateway (StreamIntegration) | INFO | system |
 | 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |

@@ -222,6 +222,16 @@ class VirtualExecutor:
             )
             return
 
+        if fetch_failed and event.order_type == "stop_limit":
+            logger.warning(
+                "VirtualExecutor: 계좌 조회 실패 — stop_limit은 게이트웨이에 맡긴다 "
+                "(account=%s, bot=%s, order_id=%s)",
+                event.account_id,
+                event.bot_id,
+                event.order_id,
+            )
+            return
+
         object.__setattr__(event, "_virtual_handled", True)
 
         order_id = event.order_id
