@@ -390,8 +390,8 @@ class APIGateway:
         symbol: str,
         timeframe: str = "1d",
         limit: int = 100,
-        exchange: str = "KRX",
         *,
+        exchange: str,
         account_id: str,
     ) -> list[dict[str, Any]]:
         """과거 봉 데이터 조회 (캐시 우선).

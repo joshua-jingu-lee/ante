@@ -13,6 +13,7 @@ from ante.bot.providers.virtual import (
     VirtualOrderView,
     VirtualPortfolioView,
 )
+from ante.core.exchange import bar_exchange
 from ante.strategy.base import OrderView, PortfolioView
 from ante.strategy.context import StrategyContext
 
@@ -134,24 +135,34 @@ class StrategyContextFactory:
             )
         return self._live_trade_history
 
+    def _bar_exchange(self, config: BotConfig) -> str:
+        """봇 계좌의 봉의 거래소. 계좌 서비스나 계좌가 없으면 ``KRX``."""
+        if self._account_service is None:
+            return "KRX"
+        account = self._account_service.get_sync(config.account_id)
+        return "KRX" if account is None else bar_exchange(account.exchange)
+
+    def _build_data_provider(self, config: BotConfig) -> DataProvider:
+        """봇별 LiveDataProvider(게이트웨이가 없으면 공유 data_provider)."""
+        if self._api_gateway is None:
+            return self._data_provider
+        from ante.gateway.data_provider import LiveDataProvider
+
+        return LiveDataProvider(
+            gateway=self._api_gateway,
+            parquet_store=self._parquet_store,
+            account_id=config.account_id,
+            exchange=self._bar_exchange(config),
+        )
+
     def _create_live_context(self, config: BotConfig) -> StrategyContext:
         """Live 봇용 StrategyContext 생성."""
         portfolio = self._get_live_portfolio(config)
         order_view = self._resolve_live_order_view(config)
 
-        data_provider = self._data_provider
-        if self._api_gateway is not None:
-            from ante.gateway.data_provider import LiveDataProvider
-
-            data_provider = LiveDataProvider(
-                gateway=self._api_gateway,
-                parquet_store=self._parquet_store,
-                account_id=config.account_id,
-            )
-
         ctx = StrategyContext(
             bot_id=config.bot_id,
-            data_provider=data_provider,
+            data_provider=self._build_data_provider(config),
             portfolio=portfolio,
             order_view=order_view,
             trade_history=self._resolve_live_trade_history(config),
@@ -166,19 +177,9 @@ class StrategyContextFactory:
         if self._virtual_executor:
             self._virtual_executor.register_bot(config.bot_id)
 
-        data_provider = self._data_provider
-        if self._api_gateway is not None:
-            from ante.gateway.data_provider import LiveDataProvider
-
-            data_provider = LiveDataProvider(
-                gateway=self._api_gateway,
-                parquet_store=self._parquet_store,
-                account_id=config.account_id,
-            )
-
         ctx = StrategyContext(
             bot_id=config.bot_id,
-            data_provider=data_provider,
+            data_provider=self._build_data_provider(config),
             portfolio=virtual_portfolio,
             order_view=VirtualOrderView(),
         )
