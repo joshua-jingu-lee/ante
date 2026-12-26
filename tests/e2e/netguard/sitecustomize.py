@@ -16,6 +16,7 @@ ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
 MOCK_LIVE_ENV = "ANTE_E2E_ALLOW_MOCK_LIVE"
 CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
 KILL_GATE_ENV = "ANTE_E2E_KILL_GATE_DIR"
+CLOCK_SHIFT_ENV = "ANTE_E2E_CLOCK_SHIFT_SECONDS"
 
 _log_path = os.environ.get(LOG_ENV)
 _marker_path = os.environ.get(MARKER_ENV)
@@ -94,3 +95,6 @@ if os.environ.get(CANCEL_GATE_ENV):
 
 if os.environ.get(KILL_GATE_ENV):
     import kill_gate  # noqa: F401
+
+if os.environ.get(CLOCK_SHIFT_ENV):
+    import clock_shift  # noqa: F401

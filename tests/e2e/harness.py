@@ -22,12 +22,13 @@ import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 from uuid import uuid4
 
 from tests.e2e import judges
-from tests.e2e.netguard import kill_gate
+from tests.e2e.netguard import clock_shift, kill_gate
 
 E2E_NODEID_PREFIX = "tests/e2e/"
 TEST_TIME_LIMIT_SECONDS = 180.0
@@ -759,6 +760,18 @@ def insert_unknown_approval(db_path: Path) -> str:
     return approval_id
 
 
+def insert_snapshot(
+    db_path: Path, account_id: str, day: date, total_asset: float
+) -> None:
+    """그날의 자산 스냅샷 한 행을 넣는다. 적지 않은 칸은 0이다. DB를 만들지 않는다."""
+    with closing(sqlite3.connect(f"file:{db_path}?mode=rw", uri=True)) as conn, conn:
+        conn.execute(
+            "INSERT INTO treasury_daily_snapshots"
+            " (account_id, snapshot_date, total_asset) VALUES (?, ?, ?)",
+            (account_id, day.isoformat(), total_asset),
+        )
+
+
 def ante_src_dir() -> Path:
     """``ante`` 패키지를 담은 디렉터리(설정을 풀지 않고 위치만 찾는다)."""
     spec = importlib.util.find_spec("ante")
@@ -973,6 +986,7 @@ class DaemonHarness:
         self.cancel_gate_dir = root / "cancel-gate"
         self.cancel_gate_marker_path = root / "cancel-gate-pids"
         self.kill_gate_dir = root / "kill-gate"
+        self.clock_marker_path = root / "clock-shift-pids"
         self.dead_db_dir = root / "dead-db"
         self.allow_mock_live = False
         self.cancel_gate = False
@@ -989,6 +1003,7 @@ class DaemonHarness:
         self.findings: list[judges.Finding] = []
         self._boots: list[_Boot] = []
         self._kill_at: str | None = None
+        self._clock_shift: float | None = None
         self._expected_logs: list[judges.LogExpectation] = []
         self._expected_gaps: list[judges.GapExpectation] = []
 
@@ -1024,7 +1039,8 @@ class DaemonHarness:
         """하위 프로세스의 환경. ``os.environ``을 복사하지 않는다.
 
         ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을,
-        ``cancel_gate``이면 mock 브로커의 취소를 붙드는 끼움(``cancel_gate.py``)을 켠다.
+        ``cancel_gate``이면 mock 브로커의 취소를 붙드는 끼움(``cancel_gate.py``)을,
+        ``set_clock`` 뒤에는 시계를 옮기는 끼움(``clock_shift.py``)을 켠다.
         설치된 ``ante``로 돌 때는 저장소의 소스를 경로에 넣지 않는다.
         """
         env = {
@@ -1048,6 +1064,9 @@ class DaemonHarness:
         if self.cancel_gate:
             env[CANCEL_GATE_ENV] = str(self.cancel_gate_dir)
             env[CANCEL_GATE_MARKER_ENV] = str(self.cancel_gate_marker_path)
+        if self._clock_shift is not None:
+            env[clock_shift.SHIFT_ENV] = repr(self._clock_shift)
+            env[clock_shift.MARKER_ENV] = str(self.clock_marker_path)
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
         return env
@@ -1095,10 +1114,34 @@ class DaemonHarness:
 
         쓰기가 데몬과 겹치지 않게 데몬이 떠 있으면 거부한다. 표는 제품이 만든다.
         """
-        if self.proc is not None and self.proc.poll() is None:
-            raise HarnessError("데몬이 떠 있는 동안에는 DB에 행을 넣지 않는다")
+        self._refuse_while_up("DB에 행을 넣지 않는다")
         self.cli("approval", "list")
         return insert_unknown_approval(self.db_path)
+
+    def add_snapshot(self, account_id: str, day: date, total_asset: float) -> None:
+        """그날의 자산 스냅샷을 DB에 직접 넣는다. 데몬이 떠 있으면 거부한다.
+
+        표는 제품이 만든다. 데몬이 한 번 뜬 뒤에 부른다.
+        """
+        self._refuse_while_up("DB에 행을 넣지 않는다")
+        insert_snapshot(self.db_path, account_id, day, total_asset)
+
+    def set_clock(self, at: datetime) -> None:
+        """이 뒤에 띄우는 CLI와 데몬의 시계를 옮긴다. 지금이 ``at``이 된다.
+
+        시계는 그 뒤로 실제의 빠르기로 간다. 이미 뜬 데몬의 시계는 바꿀 수 없으므로
+        데몬이 떠 있으면 거부한다. 재기동은 ``stop``, ``set_clock``, ``start``로 한다.
+        """
+        self._refuse_while_up("시계를 옮기지 않는다")
+        self._clock_shift = (at - datetime.now(UTC)).total_seconds()
+
+    def now(self) -> datetime:
+        """지금 띄우는 하위 프로세스의 시계가 가리킬 시각(UTC)."""
+        return datetime.now(UTC) + timedelta(seconds=self._clock_shift or 0.0)
+
+    def _refuse_while_up(self, what: str) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            raise HarnessError(f"데몬이 떠 있는 동안에는 {what}")
 
     def spawn_cli(self, *args: str) -> PendingCli:
         """CLI를 JSON 형식으로 띄우고 끝나기를 기다리지 않는다.
@@ -1207,6 +1250,7 @@ class DaemonHarness:
         self.cli("bot", "list")
         self._check_origins(self.daemon_pid)
         self._check_kill_gate(kill_at)
+        self._check_clock()
         spawned.boot.ready = True
         ready = time.monotonic() - spawned.started
         if spawned.step is not None:
@@ -1280,6 +1324,36 @@ class DaemonHarness:
             )
         if kill_at is None and loaded:
             raise HarnessError("켜지 않은 강제 종료의 주입이 데몬에 실렸다")
+
+    def _clock_marks(self) -> list[tuple[int, float]]:
+        """시계를 옮긴 하위 프로세스가 적은 (pid, 차이). 적은 차례대로다."""
+        if not self.clock_marker_path.exists():
+            return []
+        text = self.clock_marker_path.read_text(encoding="utf-8")
+        marks = (line.split() for line in text.splitlines())
+        return [(int(pid), float(shift)) for pid, shift in marks]
+
+    def clock_pids(self) -> set[int]:
+        """시계를 옮기는 끼움이 설치를 마친 하위 프로세스의 pid."""
+        return {pid for pid, _ in self._clock_marks()}
+
+    def _check_clock(self) -> None:
+        """데몬의 시계가 정한 만큼 옮겨졌는가. 정하지 않았으면 그대로여야 한다.
+
+        pid가 다시 쓰일 수 있어 그 pid의 마지막 줄을 본다.
+        """
+        loaded = dict(self._clock_marks()).get(self.daemon_pid or 0)
+        if loaded == self._clock_shift:
+            return
+        if self._clock_shift is None:
+            raise HarnessError("정하지 않은 시계의 끼움이 데몬에 실렸다")
+        if loaded is None:
+            raise HarnessError(
+                "시계를 옮기는 끼움이 데몬에 실리지 않았다\n" + self.diagnostics()
+            )
+        raise HarnessError(
+            f"데몬이 옮긴 시계의 차이가 다르다: {loaded} (기대 {self._clock_shift})"
+        )
 
     def wait_killed(self) -> None:
         """첫 체결의 입구에 붙들린 데몬을 놓고, 정한 자리에서 죽은 것을 확인한다."""
