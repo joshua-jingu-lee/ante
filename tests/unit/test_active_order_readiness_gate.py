@@ -2052,11 +2052,10 @@ class TestVirtualRoutingMarkerP2:
 
     @pytest.mark.parametrize("mode", [TradingMode.LIVE, TradingMode.VIRTUAL])
     @pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
-    async def test_stop_orders_are_ignored_without_lookup(
+    async def test_stop_orders_fail_only_on_a_virtual_account(
         self, mode: TradingMode, order_type: str
     ) -> None:
-        """스탑 계열 승인은 계좌의 거래 모드와 무관하게 가상 실행기가 조회 없이
-        무시한다."""
+        """스탑의 승인은 가상 계좌에서만 실패로 끝나고, 실전이면 건드리지 않는다."""
         bus = EventBus()
         cap = _capture(bus)
         svc = _account_service(make_account(ACCOUNT, trading_mode=mode))
@@ -2069,9 +2068,12 @@ class TestVirtualRoutingMarkerP2:
 
         await executor._on_order_approved(ev)
 
-        assert getattr(ev, "_virtual_handled", False) is False
-        svc.get.assert_not_awaited()
-        assert cap.failed == [] and cap.filled == []
+        virtual = mode is TradingMode.VIRTUAL
+        assert getattr(ev, "_virtual_handled", False) is virtual
+        assert [e.error_message for e in cap.failed] == (
+            ["virtual_order_type_not_accepted"] if virtual else []
+        )
+        assert cap.filled == []
 
     async def test_unregistered_bot_order_is_ignored_without_lookup(self) -> None:
         """등록되지 않은 봇의 주문은 계좌를 조회하지 않고 돌아간다."""

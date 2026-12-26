@@ -19,7 +19,7 @@
 | [D-010](D-010.md) | Agent 친화적 설계 원칙 | 2026-03-12 | Agent가 독립적으로 탐색·학습·사용 가능한 구조 |
 | [D-011](D-011.md) | 설정 관리 전략 | 2026-03-12 | 정적 설정 / 비밀값 / 동적 설정의 3계층 분리 |
 | [D-012](D-012.md) | 포지션 소유권 및 자금/리스크 관심사 분리 | 2026-03-12 | 포지션은 Trade, 예산은 Treasury, 리스크는 Rule Engine |
-| [D-013](D-013.md) | Stop Order 에뮬레이션 | - | Stop/Stop-Limit 주문을 시스템 내에서 에뮬레이션 |
+| [D-013](D-013.md) | Stop Order 에뮬레이션 | - | D-025로 대체됨. Stop/Stop-Limit 주문을 시스템 내에서 에뮬레이션 |
 | [D-014](D-014.md) | 설정 API 구조 — Config API 단일화 | 2026-03-23 | 설정 화면은 기존 Config API로 일원화 |
 | [D-015](D-015-default-deny-auth-gate.md) | default-deny 인증 게이트 | 2026-05-11 | Web/CLI 모두 default-deny + allowlist (opt-out), middleware=인증·dependency=scope |
 | [D-016](D-016-canonical-exchange-vocabulary.md) | canonical exchange vocabulary | 2026-05-15 | Ante 전역 canonical exchange 집합·wildcard·legacy 호환 계약 SSOT |
@@ -31,6 +31,7 @@
 | [D-022](D-022-bot-lifecycle-single-ownership.md) | 봇 수명주기의 단일 소유 | 2026-12-11 | 봇마다 감독자 하나가 수명주기의 상태를 쓰고 바깥은 바라는 상태만 적으며, 판정은 순수 전이 함수 하나에 둔다 |
 | [D-023](D-023-account-is-a-bankbook.md) | Account는 통장이다 | 2026-12-26 | Account를 API의 단위가 아니라 실제 통장의 개념으로 보며, 거래소는 Account를 가르는 기준이 아니다 |
 | [D-024](D-024-kis-overseas-account.md) | 한국투자증권 해외 주식 통장(미국)의 일곱 결정 | 2026-12-26 | 이 통장의 거래소는 미국 시장 전체를 이르는 한 값이다. 모든 계좌와 어댑터의 원칙 둘: 하루는 계좌의 시간대의 달력 날짜, 어댑터는 증권사가 받는 주문 유형만 받는다 |
+| [D-025](D-025-order-types-follow-the-broker.md) | 주문 유형은 증권사가 주는 것을 따른다 | 2026-12-26 | D-013을 대체한다. 받지 않는 유형은 예산을 잡기 전에 거부하고, 일반 스탑을 없애고, 스톱지정가는 증권사의 주문 구분으로 낸다 |
 
 ## 사용 규칙
 

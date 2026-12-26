@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ante.account.models import Account, AccountStatus
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.readiness import ReadinessFlag, RuntimeReadinessRegistry
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
@@ -91,7 +91,9 @@ def mock_account_service():
         name="국내주식",
         exchange="KRX",
         currency="KRW",
-        broker_type="test",
+        broker_type="kis-domestic",
+        broker_config={"is_paper": False},
+        trading_mode=TradingMode.LIVE,
         status=AccountStatus.ACTIVE,
     )
     service.get = AsyncMock(return_value=account)
@@ -100,9 +102,10 @@ def mock_account_service():
 
 
 def _gate_ready_registry(account_id: str = "domestic") -> RuntimeReadinessRegistry:
-    """#2398 계층1 gate 통과용 ready registry((test, virtual) → treasury_sync)."""
+    """#2398 계층1 gate 통과용 ready registry(모든 플래그)."""
     reg = RuntimeReadinessRegistry()
-    reg.mark_ready(account_id, ReadinessFlag.TREASURY_SYNC)
+    for flag in ReadinessFlag:
+        reg.mark_ready(account_id, flag)
     return reg
 
 
@@ -1256,7 +1259,7 @@ class TestRuleEngineEventBus:
         RuleEngine을 통과해 Treasury 예약 → broker adapter 호출까지 진행되어
         broker 실패 4건이 누적되었다.
         Signal.order_type의 설명에 따라 order_type은
-        "market" | "limit" | "stop" | "stop_limit"만 허용된다.
+        계좌가 받는 유형만 허용된다(#3853).
         """
         rejected: list[OrderRejectedEvent] = []
         validated: list[OrderValidatedEvent] = []
@@ -1299,8 +1302,10 @@ class TestRuleEngineEventBus:
         assert len(rejected) == 1
 
         ev = rejected[0]
-        assert "Invalid order type" in ev.reason
-        assert "'trail'" in ev.reason
+        assert ev.reason == (
+            "Order type not accepted by this account: 'trail' "
+            "(accepted: limit, market, stop_limit)"
+        )
         assert ev.account_id == "domestic"
         assert ev.bot_id == "bot1"
         assert ev.strategy_id == "s1"
@@ -2008,7 +2013,7 @@ class TestRuleEngineEventBus:
     async def test_rule_engine_rejects_stop_order_without_stop_price(
         self, engine, eventbus, monkeypatch, side
     ):
-        """order_type='stop'이고 stop_price=None이면 룰 평가 이전에 거부한다.
+        """order_type='stop_limit'이고 stop_price=None이면 룰 평가 이전에 거부한다.
 
         회귀(#1301): 버그 — Signal.order_type='stop',
         side='sell', stop_price=None 주문이 RuleEngine→OrderApproved→
@@ -2046,8 +2051,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side=side,
             quantity=10.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=None,
             exchange="KRX",
             reason="A7 sample stop-without-stop_price regression",
@@ -2068,7 +2073,7 @@ class TestRuleEngineEventBus:
         assert ev.symbol == "005930"
         assert ev.side == side
         assert ev.quantity == 10.0
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
         assert ev.exchange == "KRX"
         assert ev.order_id == str(order.event_id)
 
@@ -2137,7 +2142,7 @@ class TestRuleEngineEventBus:
     async def test_rule_engine_accepts_stop_order_with_stop_price(
         self, engine, eventbus
     ):
-        """order_type='stop'이고 stop_price가 지정되면 본 게이트를 통과한다."""
+        """order_type='stop_limit'이고 stop_price가 지정되면 본 게이트를 통과한다."""
         validated: list[OrderValidatedEvent] = []
         rejected: list[OrderRejectedEvent] = []
         eventbus.subscribe(OrderValidatedEvent, lambda e: validated.append(e))
@@ -2150,8 +2155,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="sell",
             quantity=10.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=950.0,
             exchange="KRX",
             reason="stop with stop_price should pass gate",
@@ -2161,7 +2166,7 @@ class TestRuleEngineEventBus:
         assert len(rejected) == 0
         assert len(validated) == 1
         assert validated[0].symbol == "005930"
-        assert validated[0].order_type == "stop"
+        assert validated[0].order_type == "stop_limit"
         assert validated[0].stop_price == 950.0
 
     async def test_rule_engine_accepts_market_order_without_stop_price(
@@ -3381,7 +3386,7 @@ class TestRuleEngineEventBus:
     async def test_rule_engine_rejects_negative_stop_price_stop(
         self, engine, eventbus, monkeypatch, bad_stop_price, bad_side
     ):
-        """stop_price<0 + order_type='stop'이면 룰 평가/Treasury 조회 이전에 거부.
+        """stop_price<0 + order_type='stop_limit'이면 룰 평가/Treasury 조회 이전에 거부.
 
         회귀(#1319): 버그 — Signal.stop_price=-1000, side='buy',
         order_type='stop', quantity=1 주문이 RuleEngine→OrderValidatedEvent→
@@ -3430,8 +3435,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side=bad_side,
             quantity=1,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=bad_stop_price,
             exchange="KRX",
             reason="A7 sample negative-stop_price regression",
@@ -3451,12 +3456,12 @@ class TestRuleEngineEventBus:
         assert ev.strategy_id == "s1"
         assert ev.symbol == "005930"
         assert ev.side == bad_side
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
         assert ev.exchange == "KRX"
         assert ev.quantity == 1.0
         assert ev.order_id == str(order.event_id)
-        # stop 주문이므로 price=None 보존
-        assert ev.price is None
+        # 지정가는 그대로 보존된다
+        assert ev.price == 49000.0
 
     async def test_rule_engine_rejects_negative_stop_price_stop_limit(
         self, engine, eventbus, monkeypatch
@@ -3574,8 +3579,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=1.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=float("nan"),
             exchange="KRX",
             reason="A7 sample NaN-stop_price regression",
@@ -3591,7 +3596,7 @@ class TestRuleEngineEventBus:
         ev = rejected[0]
         assert "Invalid stop_price" in ev.reason
         assert "nan" in ev.reason.lower()
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
         assert ev.order_id == str(order.event_id)
 
     @pytest.mark.parametrize("bad_stop_price", [float("inf"), float("-inf")])
@@ -3637,8 +3642,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=1.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=bad_stop_price,
             exchange="KRX",
             reason="A7 sample inf-stop_price regression",
@@ -3654,7 +3659,7 @@ class TestRuleEngineEventBus:
         ev = rejected[0]
         assert "Invalid stop_price" in ev.reason
         assert "inf" in ev.reason.lower()
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
 
     @pytest.mark.parametrize(
         "bad_stop_price", ["abc", [1, 2], {"k": "v"}, True, 10**400]
@@ -3706,8 +3711,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=1.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=bad_stop_price,  # type: ignore[arg-type]
             exchange="KRX",
             reason="A7 sample non-number-stop_price regression",
@@ -3750,8 +3755,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=1.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=good_stop_price,
             exchange="KRX",
             reason="positive stop_price should pass negative-stop_price gate",
@@ -3761,7 +3766,7 @@ class TestRuleEngineEventBus:
         assert len(rejected) == 0
         assert len(validated) == 1
         assert validated[0].stop_price == good_stop_price
-        assert validated[0].order_type == "stop"
+        assert validated[0].order_type == "stop_limit"
 
     @pytest.mark.parametrize(
         ("bad_stop_price", "bad_side"),
@@ -3770,7 +3775,7 @@ class TestRuleEngineEventBus:
     async def test_rule_engine_rejects_zero_stop_price_stop(
         self, engine, eventbus, monkeypatch, bad_stop_price, bad_side
     ):
-        """stop_price==0 + order_type='stop'이면 룰 평가/Treasury 조회 이전에 거부.
+        """stop_price==0 + order_type='stop_limit'이면 룰 평가·조회 이전에 거부.
 
         회귀(#1320): 버그 — Signal.stop_price=0,
         order_type='stop' 주문이 RuleEngine→OrderValidatedEvent까지 진행되어
@@ -3823,8 +3828,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side=bad_side,
             quantity=1,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=bad_stop_price,
             exchange="KRX",
             reason="A7 sample zero-stop_price regression",
@@ -3846,12 +3851,12 @@ class TestRuleEngineEventBus:
         assert ev.strategy_id == "s1"
         assert ev.symbol == "005930"
         assert ev.side == bad_side
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
         assert ev.exchange == "KRX"
         assert ev.quantity == 1.0
         assert ev.order_id == str(order.event_id)
-        # stop 주문이므로 price=None 보존
-        assert ev.price is None
+        # 지정가는 그대로 보존된다
+        assert ev.price == 49000.0
 
     async def test_rule_engine_rejects_zero_stop_price_stop_limit(
         self, engine, eventbus, monkeypatch
@@ -3945,8 +3950,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=1.0,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=good_stop_price,
             exchange="KRX",
             reason="positive stop_price should pass zero-stop_price gate",
@@ -3956,7 +3961,7 @@ class TestRuleEngineEventBus:
         assert len(rejected) == 0
         assert len(validated) == 1
         assert validated[0].stop_price == good_stop_price
-        assert validated[0].order_type == "stop"
+        assert validated[0].order_type == "stop_limit"
 
     async def test_rule_engine_zero_stop_price_fires_before_negative_quantity_gate(
         self, engine, eventbus, monkeypatch
@@ -4013,8 +4018,8 @@ class TestRuleEngineEventBus:
             symbol="005930",
             side="buy",
             quantity=-1,
-            order_type="stop",
-            price=None,
+            order_type="stop_limit",
+            price=49000.0,
             stop_price=0,
             exchange="KRX",
             reason="zero stop_price + negative quantity cross-field gate ordering",
@@ -4033,7 +4038,7 @@ class TestRuleEngineEventBus:
         assert "Negative quantity" not in ev.reason
         # audit 보존: 음수 finite quantity가 그대로 payload에 실린다.
         assert ev.quantity == -1.0
-        assert ev.order_type == "stop"
+        assert ev.order_type == "stop_limit"
         assert ev.order_id == str(order.event_id)
 
     @pytest.mark.parametrize("bad_quantity", [-1, -100, -0.5, -0.001])
@@ -4333,14 +4338,14 @@ class TestRuleEngineEventBus:
                 "trail",
                 1000.0,
                 None,
-                "Invalid order type",
+                "Order type not accepted by this account",
             ),
             # #1301 stop_price 게이트: NaN quantity + stop_price=None
             (
                 float("nan"),
                 "buy",
-                "stop",
-                None,
+                "stop_limit",
+                1000.0,
                 None,
                 "Missing stop_price",
             ),
@@ -4937,8 +4942,8 @@ class TestRuleEngineEventBus:
                 symbol="005930",
                 side="sell",
                 quantity=1.0,
-                order_type="stop",
-                price=None,
+                order_type="stop_limit",
+                price=49000.0,
                 stop_price=bad_stop_price,
             )
         )

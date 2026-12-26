@@ -62,7 +62,7 @@
   "src/ante/notification/telegram_receiver.py": 11,
   "src/ante/report/draft.py": 2,
   "src/ante/rule/config_update.py": 2,
-  "src/ante/rule/engine.py": 20,
+  "src/ante/rule/engine.py": 21,
   "src/ante/rule/manager.py": 5,
   "src/ante/strategy/loader.py": 1,
   "src/ante/strategy/registry.py": 5,

@@ -105,6 +105,7 @@ src/ante/
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
 │   ├── models.py                     # CommissionInfo dataclass
 │   ├── order_registry.py             # OrderRegistry — 주문 상태 추적 (SQLite)
+│   ├── order_types.py
 │   ├── registry.py
 │   └── test.py
 ├── cli/
@@ -465,6 +466,7 @@ docs/
 │   ├── D-022-bot-lifecycle-single-ownership.md
 │   ├── D-023-account-is-a-bankbook.md
 │   ├── D-024-kis-overseas-account.md
+│   ├── D-025-order-types-follow-the-broker.md
 │   └── README.md                     # 설계 결정 인덱스
 ├── references/                       # 외부 참조 문서
 │   └── external-apis/

@@ -34,7 +34,7 @@ def _is_valid_quantity(value: object) -> bool:
 
 
 def _is_limit_priced(signal: Signal) -> bool:
-    """스톱 변환 뒤 지정가로 체결되는 주문(``limit``·``stop_limit``)인지 판정."""
+    """지정가로 체결되는 주문(``limit``·``stop_limit``)인지 판정."""
     return signal.order_type in ("limit", "stop_limit")
 
 
@@ -300,16 +300,6 @@ class BacktestExecutor:
                 )
                 return False
             triggered = price <= limit if is_buy else price >= limit
-        elif order_type == "stop":
-            if stop is None:
-                logger.warning(
-                    "invalid stop order: missing stop_price — symbol=%s side=%s "
-                    "(미체결)",
-                    signal.symbol,
-                    signal.side,
-                )
-                return False
-            triggered = price >= stop if is_buy else price <= stop
         elif order_type == "stop_limit":
             if stop is None or limit is None:
                 logger.warning(

@@ -28,14 +28,11 @@ _OK = json.dumps(
     }
 )
 
-_INVALID = ["LIMIT", "limt", "", None, 1, []]
+_INVALID = ["LIMIT", "limt", "stop", "conditional", "best", "priority", "", None, 1, []]
 
 _VALID = {
     "market": "01",
     "limit": "00",
-    "conditional": "02",
-    "best": "03",
-    "priority": "04",
 }
 
 
@@ -81,7 +78,7 @@ async def test_place_order_rejects_unknown_type_before_any_send(
 
 
 @pytest.mark.parametrize("is_paper", [True, False])
-@pytest.mark.parametrize("order_type", [*_INVALID, "stop"])
+@pytest.mark.parametrize("order_type", [*_INVALID, "stop_limit"])
 async def test_get_buyable_rejects_unknown_type_before_price_lookup(
     is_paper: bool, order_type: object
 ) -> None:
@@ -115,7 +112,7 @@ def test_map_order_type_valid_codes(order_type: str, code: str) -> None:
     assert adapter._map_order_type(order_type) == code
 
 
-@pytest.mark.parametrize("order_type", [*_INVALID, "stop"])
+@pytest.mark.parametrize("order_type", [*_INVALID, "stop_limit"])
 def test_map_order_type_rejects_unknown(order_type: object) -> None:
     """표에 없는 값은 TypeError가 아니라 BrokerError다."""
     adapter, _ = _make(is_paper=True)
@@ -142,13 +139,13 @@ async def test_limit_order_carries_price(is_paper: bool) -> None:
     assert session.sends == 2
 
 
-@pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
-async def test_place_order_stop_types_keep_value_error(order_type: str) -> None:
-    """주문 접수에서 stop/stop_limit은 기존처럼 ValueError다."""
-    adapter, session = _make(is_paper=True)
+@pytest.mark.parametrize("is_paper", [True, False])
+async def test_place_order_stop_limit_keeps_value_error(is_paper: bool) -> None:
+    """주문 접수에서 stop_limit은 아직 ValueError이고 아무 요청도 보내지 않는다."""
+    adapter, session = _make(is_paper=is_paper)
 
     with pytest.raises(ValueError) as excinfo:
-        await adapter.place_order("005930", "buy", 1, order_type, 70_000.0)
+        await adapter.place_order("005930", "buy", 1, "stop_limit", 70_000.0)
 
     assert not isinstance(excinfo.value, BrokerError)
     _assert_nothing_sent(adapter, session)

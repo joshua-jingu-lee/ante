@@ -28,8 +28,7 @@ class BacktestTrade:
     """시그널의 `reason`."""
     exchange: str = "KRX"
     order_type: str = "market"
-    """체결된 주문의 유형 `"market"` / `"limit"` — 스톱은 라이브의 스톱 변환과 같은
-    규칙(`stop` → `"market"`, `stop_limit` → `"limit"`)."""
+    """체결된 주문의 유형 `"market"` / `"limit"` — `stop_limit`은 `"limit"`이다."""
 
 
 @dataclass
