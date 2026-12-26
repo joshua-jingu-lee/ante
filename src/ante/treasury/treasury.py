@@ -1479,7 +1479,7 @@ class Treasury:
         await self.release_reservation(event.bot_id, event.order_id)
 
     async def reclaim_bot_reservations(self, bot_id: str) -> None:
-        """그 봇의 닫힌 주문의 예약을 회수한다(제출 중이거나 열린 것은 둔다)."""
+        """그 봇의 닫힌 주문의 예약을 회수한다. 정산을 기다리는 매수의 것은 둔다."""
         looked_up = list(self.get_reservations(bot_id))
         if not looked_up:
             return
@@ -1508,13 +1508,16 @@ class Treasury:
         )
 
     async def _order_still_open(self, order_id: str) -> bool:
-        """제출 중이거나 추적기에서 열린 주문이거나 조회가 실패한 주문이면 참이다."""
+        """제출 중이거나 열렸거나 정산을 기다리거나 조회가 실패한 주문이면 참이다."""
         if order_id in self._in_submission:
             return True
         if self._order_tracker is None:
             return False
         try:
             record = await self._order_tracker.get(order_id)
+            if record is not None and record.status in _OPEN_ORDER_STATUSES:
+                return True
+            return order_id in await self._order_tracker.awaiting_settlement()
         except Exception:
             logger.warning(
                 "봇 정지: 주문 %s 의 추적 조회 실패 -- 예약 유지",
@@ -1522,10 +1525,9 @@ class Treasury:
                 exc_info=True,
             )
             return True
-        return record is not None and record.status in _OPEN_ORDER_STATUSES
 
     async def _release_expired_reservations(self) -> None:
-        """추적기가 이 계좌에서 만료로 표기한 주문의 잔여 예약을 회수한다."""
+        """이 계좌의 만료 주문 가운데 정산을 기다리지 않는 것의 예약을 회수한다."""
         tracker = self._order_tracker
         if tracker is None:
             return
@@ -1542,6 +1544,8 @@ class Treasury:
                 ):
                     expired.append(order_id)
             for order_id in expired:
+                if order_id in await tracker.awaiting_settlement():
+                    continue
                 entry = self._reservations.get(order_id)
                 if entry is None:
                     continue
