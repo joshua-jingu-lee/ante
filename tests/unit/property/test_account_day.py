@@ -35,10 +35,34 @@ from tests.unit._account_day import (
 )
 
 DAY, TICK = timedelta(days=1), timedelta(microseconds=1)
-zones = st.sampled_from([SEOUL, NEW_YORK, SANTIAGO])
-moments = st.datetimes(
-    datetime(2024, 1, 1), datetime(2037, 12, 31), timezones=st.just(UTC)
+NAMES = (SEOUL, NEW_YORK, SANTIAGO)
+FIRST, LAST = datetime(2024, 1, 1), datetime(2037, 12, 31)
+
+
+def _clock_changes() -> list[datetime]:
+    """뉴욕과 산티아고의 서머타임이 바뀌는 날의 UTC 정오."""
+    noons = [
+        FIRST.replace(hour=12, tzinfo=UTC) + n * DAY for n in range((LAST - FIRST).days)
+    ]
+    return [
+        noon
+        for name in (NEW_YORK, SANTIAGO)
+        for noon in noons
+        if (noon - DAY).astimezone(ZoneInfo(name)).utcoffset()
+        != noon.astimezone(ZoneInfo(name)).utcoffset()
+    ]
+
+
+zones = st.sampled_from(NAMES)
+moments = st.one_of(
+    st.datetimes(FIRST, LAST, timezones=st.just(UTC)),
+    st.builds(
+        lambda noon, away: noon + away,
+        st.sampled_from(_clock_changes()),
+        st.timedeltas(timedelta(hours=-36), timedelta(hours=36)),
+    ),
 )
+"임의의 시각. 반은 서머타임이 바뀌는 날의 둘레에서 고른다."
 closes = st.times().map(lambda t: t.strftime("%H:%M"))
 
 

@@ -13,8 +13,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
-from zoneinfo import ZoneInfo
+from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 
@@ -273,6 +273,29 @@ def test_the_new_functions_equal_the_old_formula_on_every_day(name: str) -> None
                 wrong.append(moment)
             seen += 1
     assert (wrong, seen) == ([], 5114 * 4)
+
+
+@pytest.mark.parametrize(
+    ("error", "caught"),
+    [
+        (ZoneInfoNotFoundError("no key"), True),
+        (ValueError("bad value"), True),
+        (PermissionError("no file"), True),
+        (RuntimeError("something else"), False),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_which_errors_mean_the_korean_day(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, caught: bool
+) -> None:
+    """찾지 못함, 값의 오류, 파일을 여는 오류만 한국 시각이 된다. 그 밖은 올린다."""
+    monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=error))
+    if not caught:
+        with pytest.raises(type(error)):
+            day_module.account_zone(NEW_YORK)
+        return
+    zone = day_module.account_zone(NEW_YORK)
+    assert zone.utcoffset(None) == timedelta(hours=9)
 
 
 def test_a_time_without_a_zone_has_no_day() -> None:
