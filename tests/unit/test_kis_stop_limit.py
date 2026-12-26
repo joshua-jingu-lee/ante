@@ -300,35 +300,52 @@ async def test_the_waits_of_both_bodies_are_the_waits_of_one(
     assert waits == [1.0, 2.0, 4.0]
 
 
-class PerOrder(Wire):
-    """원주문번호마다 각본이 따로인 세션."""
+class Held(_Ctx):
+    """풀릴 때까지 답을 붙드는 응답."""
 
-    def __init__(self, **scripts: Wire) -> None:
+    def __init__(self, ctx: _Ctx, reached: asyncio.Event, gate: asyncio.Event) -> None:
+        super().__init__(ctx._outcome)
+        self.reached, self.gate = reached, gate
+
+    async def __aenter__(self) -> Any:
+        self.reached.set()
+        await self.gate.wait()
+        return await super().__aenter__()
+
+
+class PerOrder(Wire):
+    """원주문번호마다 각본이 따로이고, ``held`` 의 첫 답을 붙드는 세션."""
+
+    def __init__(self, held: Wire, other: Wire) -> None:
         super().__init__()
-        self.scripts = scripts
+        self.scripts = {"held": held, "other": other}
+        self.reached, self.gate = asyncio.Event(), asyncio.Event()
 
     def post(
         self, url: str, headers: Mapping[str, str], json: Mapping[str, Any]
     ) -> _Ctx:
-        return self.scripts[json["ORGN_ODNO"]].post(url, headers, json)
+        ctx = self.scripts[json["ORGN_ODNO"]].post(url, headers, json)
+        first = json["ORGN_ODNO"] == "held" and not self.reached.is_set()
+        return Held(ctx, self.reached, self.gate) if first else ctx
 
 
 async def test_overlapping_cancels_do_not_share_the_retries() -> None:
-    slow = Wire(*[refused(TRANSIENT)] * 3, refused(UNREGISTERED), refused(TRANSIENT))
-    quick = Wire(refused(UNREGISTERED), refused(TRANSIENT))
-    made = adapter(
-        PerOrder(a=slow, b=quick), **{"circuit_breaker.failure_threshold": 100}
-    )
+    """한 취소의 첫 요청이 답을 기다리는 동안 다른 취소가 재시도를 다 써도 그대로다."""
+    held = Wire(refused(UNREGISTERED), refused(TRANSIENT))
+    other = Wire(*[refused(TRANSIENT)] * 3, refused(UNREGISTERED), refused(TRANSIENT))
+    session = PerOrder(held, other)
+    made = adapter(session, **{"circuit_breaker.failure_threshold": 100})
     counted = failures(made)
-    await asyncio.wait_for(
-        asyncio.gather(
-            outcome(made.cancel_order("a", stop_limit=TERMS)),
-            outcome(made.cancel_order("b", stop_limit=TERMS)),
-        ),
-        10,
-    )
-    assert [b["ORD_DVSN"] for b in slow.bodies] == ["22"] * 4 + ["01"]
-    assert [b["ORD_DVSN"] for b in quick.bodies] == ["22"] + ["01"] * 4
+    waiting = asyncio.create_task(outcome(made.cancel_order("held", stop_limit=TERMS)))
+    try:
+        await asyncio.wait_for(session.reached.wait(), 5)
+        await asyncio.wait_for(outcome(made.cancel_order("other", stop_limit=TERMS)), 5)
+        assert len(held.sent) == 1
+    finally:
+        session.gate.set()
+        await asyncio.wait_for(waiting, 5)
+    assert [b["ORD_DVSN"] for b in other.bodies] == ["22"] * 4 + ["01"]
+    assert [b["ORD_DVSN"] for b in held.bodies] == ["22"] + ["01"] * 4
     assert counted == [8]
 
 
