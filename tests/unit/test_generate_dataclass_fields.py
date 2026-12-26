@@ -322,7 +322,6 @@ def test_unknown_target_in_collect_fails(gen: ModuleType) -> None:
 def test_targets_are_a_module_tuple(gen: ModuleType) -> None:
     assert isinstance(gen.TARGETS, tuple)
     assert gen.TARGETS == (
-        ("src/ante/gateway/stop_order.py", "StopOrder"),
         ("src/ante/backtest/result.py", "BacktestResult"),
         ("src/ante/backtest/config.py", "BacktestConfig"),
         ("src/ante/backtest/result.py", "BacktestTrade"),

@@ -67,7 +67,6 @@ async def _trade(env: DaemonHarness, *, extra: str | None = None) -> None:
         if extra is not None:
             await chain.ask(extra, "buy")
             assert len(chain.seen[OrderFilledEvent]) == 1
-        await chain.stops.stop()
     finally:
         await db.close()
 

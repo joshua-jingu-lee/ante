@@ -157,6 +157,12 @@ class TestSignal:
         assert s.price is None
         assert s.stop_price is None
         assert s.reason == ""
+        assert s.trading_session == "regular"
+
+    def test_signal_extended_session(self):
+        """Signal은 준 세션을 그대로 담는다."""
+        s = Signal("005930", "buy", 10.0, trading_session="extended")
+        assert s.trading_session == "extended"
 
 
 # ── Strategy ABC ──────────────────────────────────

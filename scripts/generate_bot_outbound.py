@@ -65,8 +65,7 @@ PHASE_NOTES = {
     "OPEN": "그 밖",
 }
 DEPARTURE_LABELS = {
-    "SUBMIT": "새 주문의 제출(발동된 스탑의 주문 포함)",
-    "REGISTER_STOP": "스탑의 등록",
+    "SUBMIT": "새 주문의 제출",
     "MODIFY": "정정의 제출",
     "CANCEL": "취소의 제출",
 }
@@ -180,9 +179,9 @@ def render(m: ModuleType) -> str:
         "",
         "## 4. 게이트웨이의 관문",
         "",
-        "위의 판정을 지나 발행된 것도 증권사로 나가거나 스탑으로 등록되기 직전에 "
+        "위의 판정을 지나 발행된 것도 증권사로 나가기 직전에 "
         "게이트웨이(`src/ante/gateway/gateway.py`)가 봇 관리자의 목록에서 본 그 봇의 "
-        "처지를 다시 묻는다. 「버린다」는 주문과 스탑이면 `OrderFailedEvent`와 알림, "
+        "처지를 다시 묻는다. 「버린다」는 주문이면 `OrderFailedEvent`와 알림, "
         "정정이면 `OrderModifyRejectedEvent`로 끝나고 사유는 `bot_deleted`다. "
         "취소는 묻지 않고 낸다.",
         "",

@@ -71,10 +71,9 @@ OUTBOUND: dict[tuple[Kind, Phase], Answer] = {
 
 
 class Departure(Enum):
-    """게이트웨이에서 증권사로 나가거나 스탑으로 등록되는 것의 종류."""
+    """게이트웨이에서 증권사로 나가는 것의 종류."""
 
     SUBMIT = "submit"
-    REGISTER_STOP = "register_stop"
     MODIFY = "modify"
     CANCEL = "cancel"
 
@@ -91,9 +90,6 @@ DEPARTURES: dict[tuple[Departure, Standing], Answer] = {
     (Departure.SUBMIT, Standing.LISTED): Answer.SEND,
     (Departure.SUBMIT, Standing.DELETING): Answer.DROP,
     (Departure.SUBMIT, Standing.ABSENT): Answer.DROP,
-    (Departure.REGISTER_STOP, Standing.LISTED): Answer.SEND,
-    (Departure.REGISTER_STOP, Standing.DELETING): Answer.DROP,
-    (Departure.REGISTER_STOP, Standing.ABSENT): Answer.DROP,
     (Departure.MODIFY, Standing.LISTED): Answer.SEND,
     (Departure.MODIFY, Standing.DELETING): Answer.DROP,
     (Departure.MODIFY, Standing.ABSENT): Answer.DROP,

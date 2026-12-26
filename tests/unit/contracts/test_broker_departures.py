@@ -1,9 +1,7 @@
 """증권사로 나가는 자리와 그 앞의 물음을 잠그는 구조 테스트 (#3755).
 
 **자리**: ``src/ante`` 에서 이름이 ``place_order`` 와 ``modify_order`` 인 속성은 부르든
-넘기든 ``EXPECTED_BROKER_SITES`` 와, 스탑 관리자의 ``_orders`` 에 쓰는 자리는
-``EXPECTED_ORDER_WRITES`` 와 같다. 스탑을 등록하는 자리는 없다(#3867 —
-``test_stop_limit_departure.py`` 가 별명까지 본다).
+넘기든 ``EXPECTED_BROKER_SITES`` 와 같다. 스탑을 등록하는 자리는 없다(#3867).
 
 **물음**: 게이트웨이가 봇의 관문에 묻는 자리는 ``EXPECTED_ASKS`` 와 같고, 물은 문장의
 바로 다음 문장이 그 일의 호출이며 그 사이와 호출의 인자에 기다림이 없다. 묻는 도우미와
@@ -13,9 +11,9 @@
 관리자를 넘긴다. 게이트웨이의 패키지는 ``ante.bot`` 을 import하지 않는다.
 
 **계좌 정지 뒤의 확인**: 정정의 계좌 확인의 기다림은 계좌를 얻는 것 하나다.
-``register`` 는 첫 기다림 앞에서 ``_orders`` 에 넣는다. ``AccountService`` 의 ``get`` 은
-메모리의 계좌를 기다림 없이 주고, ``suspend`` 와 ``suspend_all`` 은 메모리의 상태를 DB
-쓰기와 이벤트보다 먼저 바꾼다(그 앞의 기다림은 ``suspend`` 의 ``get`` 하나다).
+``AccountService`` 의 ``get`` 은 메모리의 계좌를 기다림 없이 주고, ``suspend`` 와
+``suspend_all`` 은 메모리의 상태를 DB 쓰기와 이벤트보다 먼저 바꾼다(그 앞의 기다림은
+``suspend`` 의 ``get`` 하나다).
 
 알려진 한계: 이름으로 본다 — ``getattr`` 에 문자열로 준 이름과 ``**`` 로 넘긴
 ``stop_price`` 는 세지 않는다. 뒤쪽 대조군은 실제 소스를 고쳐 판정이 달라지는지 본다.
@@ -32,7 +30,6 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _GATEWAY = "src/ante/gateway/gateway.py"
-_STOPS = "src/ante/gateway/stop_order.py"
 _MANAGER = "src/ante/bot/manager.py"
 _ACCOUNTS = "src/ante/account/service.py"
 _MAIN = "src/ante/main.py"
@@ -42,18 +39,12 @@ EXPECTED_BROKER_SITES = [
     (_GATEWAY, "APIGateway._place", "place_order"),
 ]
 EXPECTED_REGISTER_SITES: list[tuple[str, str]] = []
-EXPECTED_ORDER_WRITES = [
-    ("StopOrderManager.__init__", "self._orders"),
-    ("StopOrderManager.cancel", "self._orders[stop_order_id]"),
-    ("StopOrderManager.register", "self._orders[stop_order_id]"),
-]
 EXPECTED_ASKS = {
     "APIGateway._place": ("submit", "place_order"),
     "APIGateway._on_order_modify": ("modify", "modify_order"),
 }
 
 _Func = ast.FunctionDef | ast.AsyncFunctionDef
-_MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
 
 
 @functools.cache
@@ -142,40 +133,6 @@ def register_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
     )
 
 
-def _is_orders(node: ast.AST) -> bool:
-    return isinstance(node, ast.Attribute) and node.attr == "_orders"
-
-
-def order_writes(source: str) -> list[tuple[str, str]]:
-    found = []
-    for node, owner in _walk(ast.parse(source)):
-        if isinstance(node, ast.Attribute | ast.Subscript) and not isinstance(
-            node.ctx, ast.Load
-        ):
-            target = node.value if isinstance(node, ast.Subscript) else node
-            if _is_orders(target):
-                found.append((owner, ast.unparse(node)))
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in _MUTATORS
-            and _is_orders(node.func.value)
-        ):
-            found.append((owner, ast.unparse(node)))
-    return sorted(found)
-
-
-def outside_order_writes(sources: dict[str, str]) -> list[tuple[str, str]]:
-    """스탑 관리자 밖에서 받는 쪽의 글에 ``stop`` 이 든 ``_orders`` 의 쓰기."""
-    return [
-        (path, text)
-        for path, source in sources.items()
-        if path != _STOPS
-        for _, text in order_writes(source)
-        if "stop" in text
-    ]
-
-
 def asks(source: str) -> dict[str, tuple[str, str]]:
     """묻는 자리마다 (물은 종류, 바로 다음 문장이 기다리는 호출의 이름)."""
     tree = ast.parse(source)
@@ -257,17 +214,6 @@ def check_waits(source: str) -> list[list[str]]:
     ]
 
 
-def puts_before_waiting(source: str) -> bool:
-    """``register`` 가 몸의 문장으로 넣고 그 앞에 기다림이 없다."""
-    body = _function(source, "StopOrderManager.register").body
-    for index, stmt in enumerate(body):
-        if isinstance(stmt, ast.Assign) and any(
-            isinstance(t, ast.Subscript) and _is_orders(t.value) for t in stmt.targets
-        ):
-            return _awaits(*body[:index], stmt) == []
-    return False
-
-
 def waits_before_suspended(source: str, name: str) -> list[str]:
     """메모리의 상태를 바꾸는 최상위 문장까지의 기다림."""
     body = _function(source, f"AccountService.{name}").body
@@ -298,11 +244,6 @@ def test_orders_reach_the_broker_from_the_listed_sites() -> None:
 
 def test_no_stop_is_registered() -> None:
     assert register_sites(_sources()) == EXPECTED_REGISTER_SITES
-
-
-def test_the_stop_list_is_written_at_the_listed_sites() -> None:
-    assert order_writes(_sources()[_STOPS]) == EXPECTED_ORDER_WRITES
-    assert outside_order_writes(_sources()) == []
 
 
 # ── 물음 ──
@@ -348,7 +289,6 @@ def test_the_account_check_waits_only_for_the_account() -> None:
         ["await self._get_account(account_id)"],
         ["await get(account_id)"],
     ]
-    assert puts_before_waiting(_sources()[_STOPS])
 
 
 def test_a_suspension_changes_the_memory_first() -> None:
@@ -376,14 +316,6 @@ def test_control_a_new_registration_is_caught() -> None:
     assert register_sites(sources) != EXPECTED_REGISTER_SITES
 
 
-def test_control_a_new_write_of_the_stop_list_is_caught() -> None:
-    sources = _sources()
-    sources[_MANAGER] += "\n\ndef _probe(stops, o):\n    stops._orders['x'] = o\n"
-    assert outside_order_writes(sources) == [(_MANAGER, "stops._orders['x']")]
-    more = sources[_STOPS] + "\n\ndef _probe(m, o):\n    m._orders.update(o)\n"
-    assert order_writes(more) != EXPECTED_ORDER_WRITES
-
-
 @pytest.mark.parametrize("kind", ["submit", "modify"])
 def test_control_a_wait_after_the_question_is_caught(kind: str) -> None:
     source = _sources()[_GATEWAY]
@@ -405,10 +337,7 @@ def test_control_an_unwired_or_second_gateway_is_caught() -> None:
     assert len(gateway_makers(second)) == 2
 
 
-def test_control_a_late_put_or_a_late_suspension_is_caught() -> None:
-    put = "        self._orders[stop_order_id] = order\n"
-    late = _changed(_STOPS, put, "        await asyncio.sleep(0)\n" + put)
-    assert not puts_before_waiting(late[_STOPS])
+def test_control_a_late_suspension_is_caught() -> None:
     line = "        if account.status == AccountStatus.ACTIVE:\n            status ="
     slow = _changed(_ACCOUNTS, line, "        await asyncio.sleep(0)\n" + line)
     assert len(waits_before_suspended(slow[_ACCOUNTS], "suspend")) == 2

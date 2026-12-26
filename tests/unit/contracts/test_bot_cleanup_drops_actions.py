@@ -60,8 +60,7 @@ def cleanup_stops(sources: _Sources) -> list[_Site]:
     """봇 정리가 스탑에 닿는 자리."""
     bots = {path: text for path, text in sources.items() if path.startswith("bot/")}
     known = takes(bots, {*MANAGER_NAMES, MODULE, EXPIRE, INJECTION})
-    outside = {p: t for p, t in sources.items() if p != "gateway/stop_order.py"}
-    return sorted({*known, *takes(outside, {EXPIRE, INJECTION})})
+    return sorted({*known, *takes(sources, {EXPIRE, INJECTION})})
 
 
 def drops(sources: _Sources) -> list[_Site]:
@@ -108,7 +107,7 @@ def test_control_a_stop_in_the_cleanup_is_found(line: str) -> None:
 
 
 def test_control_an_injection_in_the_assembly_is_found() -> None:
-    line = "    s.stop_order_manager = stop_order_manager\n"
+    line = "    s.api_gateway.start()\n"
     back = "    s.bot_manager.set_stop_order_manager(stop_order_manager)\n"
     changed = _changed("main.py", line, line + back)
     assert cleanup_stops(changed) == [("main.py", "_init_gateway")]

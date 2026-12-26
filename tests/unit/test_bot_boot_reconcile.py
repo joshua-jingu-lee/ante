@@ -116,7 +116,7 @@ class LostAtExit(HeldDb):
 
 
 class Server:
-    """한 번의 서버: 같은 DB 위의 새 버스, 추적기, 스탑 관리자, 계좌, 예산, 관리자.
+    """한 번의 서버: 같은 DB 위의 새 버스, 추적기, 계좌, 예산, 관리자.
 
     ``broker_down`` 이면 취소를 받아 적기만 하고 주문을 닫지 않는다(증권사에 연결되지
     않은 기동). ``cancel_gate`` 가 있으면 그 관문이 열릴 때까지 취소가 멈추고, 닫는
@@ -275,7 +275,7 @@ class Server:
             await self._finish()
 
     async def close(self) -> None:
-        """붙든 것을 모두 놓고 닫는다. 정리가 실패해도 스탑 관리자를 멈춘다."""
+        """붙든 것을 모두 놓고 닫는다. 정리가 실패해도 관문을 놓는다."""
         if self.closed:
             return
         try:

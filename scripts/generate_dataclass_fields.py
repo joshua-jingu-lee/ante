@@ -42,7 +42,6 @@ GENERATE_COMMAND = (
 )
 
 TARGETS: tuple[tuple[str, str], ...] = (
-    ("src/ante/gateway/stop_order.py", "StopOrder"),
     ("src/ante/backtest/result.py", "BacktestResult"),
     ("src/ante/backtest/config.py", "BacktestConfig"),
     ("src/ante/backtest/result.py", "BacktestTrade"),

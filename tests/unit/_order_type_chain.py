@@ -1,6 +1,6 @@
 """주문 요청부터 체결·제출·추적까지를 실제로 이은 틀 (#3853, #3867).
 
-규칙 엔진, 자금, 가상 실행기, 게이트웨이, 추적기, 스탑 관리자와 SQLite DB가 실제이고,
+규칙 엔진, 자금, 가상 실행기, 게이트웨이, 추적기와 SQLite DB가 실제이고,
 증권사와 계좌 조회와 시세만 가짜다.
 """
 
@@ -23,11 +23,9 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderRequestEvent,
     OrderValidatedEvent,
-    StopOrderRegisteredEvent,
 )
 from ante.gateway.gateway import APIGateway
 from ante.gateway.rate_limiter import RateLimitConfig
-from ante.gateway.stop_order import StopOrderManager
 from ante.main import _subscribe_order_tracker
 from ante.rule.engine import RuleEngine
 from ante.trade.order_tracker import OrderTracker
@@ -45,7 +43,6 @@ RECORDED: tuple[type[Event], ...] = (
     OrderApprovedEvent,
     OrderFailedEvent,
     OrderFilledEvent,
-    StopOrderRegisteredEvent,
     NotificationEvent,
 )
 
@@ -93,7 +90,6 @@ class Chain:
             runtime_readiness=ready,
         )
         self.engine.set_market_price_resolver(self._price)
-        self.stops = StopOrderManager(self.bus)
         self.tracker = OrderTracker(db)
         _subscribe_order_tracker(self.bus, self.tracker)
         self.gateway = APIGateway(
@@ -127,7 +123,6 @@ class Chain:
         self.treasury.reserve_for_order = counted  # type: ignore[method-assign]
         self.engine.start()
         self.executor.subscribe()
-        self.stops.start()
         self.gateway.start()
         for kind in RECORDED:
             self.bus.subscribe(kind, self._record)
@@ -162,8 +157,6 @@ class Chain:
                 "예약": len(self.reserved),
                 "체결": len(self.seen[OrderFilledEvent]),
                 "제출": len(self.broker.placed),
-                "등록": len(self.stops.active_orders),
-                "등록 통보": len(self.seen[StopOrderRegisteredEvent]),
                 "알림": len(self.seen[NotificationEvent]),
             }
         )

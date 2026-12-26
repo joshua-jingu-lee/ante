@@ -400,9 +400,6 @@ class Bot:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         bot_id = getattr(event, "bot_id", None)
@@ -464,36 +461,6 @@ class Bot:
                 "status": "modify_rejected",
                 "symbol": event.symbol,
                 "side": event.side,
-                "reason": event.reason,
-            }
-        elif isinstance(event, StopOrderRegisteredEvent):
-            update = {
-                "order_id": event.stop_order_id,
-                "stop_order_id": event.stop_order_id,
-                "status": "stop_registered",
-                "symbol": event.symbol,
-                "side": event.side,
-                "quantity": event.quantity,
-                "stop_price": event.stop_price,
-                "limit_price": event.limit_price,
-            }
-        elif isinstance(event, StopOrderTriggeredEvent):
-            update = {
-                "order_id": event.stop_order_id,
-                "stop_order_id": event.stop_order_id,
-                "status": "stop_triggered",
-                "symbol": event.symbol,
-                "side": event.side,
-                "quantity": event.quantity,
-                "trigger_price": event.trigger_price,
-                "converted_order_type": event.converted_order_type,
-            }
-        elif isinstance(event, StopOrderExpiredEvent):
-            update = {
-                "order_id": event.stop_order_id,
-                "stop_order_id": event.stop_order_id,
-                "status": "stop_expired",
-                "symbol": event.symbol,
                 "reason": event.reason,
             }
 
