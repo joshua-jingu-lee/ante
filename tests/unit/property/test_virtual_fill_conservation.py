@@ -102,8 +102,17 @@ class VirtualFillMachine(RuleBasedStateMachine):
 
     @rule(redeliver=st.booleans())
     def stop(self, redeliver: bool) -> None:
-        """봇의 정지의 회수. 서버가 떠 있으면 끊긴 체결이 재전달된다."""
-        self._runner.run(self.stack.treasury.reclaim_bot_reservations(BOT))
+        """봇의 정지의 회수. 서버가 떠 있으면 끊긴 체결이 재전달된다.
+
+        정산의 발행을 기다리는 매수의 예약만 그대로 남는다 (#3829).
+        """
+        treasury = self.stack.treasury
+        waiting = self._runner.run(self.stack.tracker.awaiting_settlement())
+        held = treasury.get_reservations(BOT)
+        self._runner.run(treasury.reclaim_bot_reservations(BOT))
+        assert treasury.get_reservations(BOT) == {
+            order: amount for order, amount in held.items() if order in waiting
+        }
         if redeliver:
             self._runner.run(self.stack.publisher.catch_up_once())
 

@@ -320,6 +320,8 @@ _OPEN_STATUS_SQL = ", ".join(f"'{s}'" for s in OPEN_ORDER_STATUSES)
 
 # 규칙마다 (키, 왼쪽, 오른쪽)을 낸다. R2, R3, R5는 견주는 두 표의 합집합에서 출발한다.
 # R4는 예약에서, R6과 R8은 추적기에서, R1과 R7은 예산에서 출발한다.
+# R4는 추적 기록이 없거나 filled인 주문의 예약을, 그 주문의 미발행 체결이 있으면 받는다.
+# 체결의 키는 「주문:누적」이고 누적에는 콜론이 없다.
 # R8은 R4의 반대 방향이다. 부분 체결은 예약을 넘겨 체결되면 남은 예약이 0일 수 있다.
 LEDGER_QUERIES: dict[str, str] = {
     "R1": """
@@ -354,6 +356,14 @@ LEDGER_QUERIES: dict[str, str] = {
         SELECT r.account_id || '/' || r.bot_id || '/' || r.order_id,
                COALESCE(o.status, '추적 없음'),
                CASE WHEN o.status IN ({_RESERVED_STATUS_SQL}) THEN o.status
+                    WHEN COALESCE(o.status, 'filled') = 'filled' AND EXISTS (
+                        SELECT 1 FROM fill_outbox f
+                        WHERE f.published = 0
+                          AND substr(f.fill_dedup_key, 1, length(r.order_id) + 1)
+                              = r.order_id || ':'
+                          AND instr(substr(f.fill_dedup_key, length(r.order_id) + 2),
+                                    ':') = 0
+                    ) THEN COALESCE(o.status, '추적 없음')
                     ELSE '{"|".join(RESERVED_ORDER_STATUSES)}' END
         FROM treasury_reservations r
         LEFT JOIN order_tracker o

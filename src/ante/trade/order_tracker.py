@@ -645,6 +645,12 @@ class OrderTracker:
         )
         return OrderTrackerRecord.from_row(row) if row else None
 
+    async def awaiting_settlement(self) -> frozenset[str]:
+        """체결이 기록됐고 그 이벤트의 발행이 끝나지 않은 주문(outbox가 없으면 없다)."""
+        if self._outbox is None:
+            return frozenset()
+        return frozenset(await self._outbox.unpublished_order_ids())
+
     async def expire_stale(self, account_id: str, before_date: str) -> int:
         """``submitted_date < before_date`` 인 열린 주문을 ``expired`` 로 표기한다.
 
@@ -654,9 +660,7 @@ class OrderTracker:
         """
         validated = require_account_id(account_id, context="order_tracker.expire_stale")
         async with self._db.transaction():
-            held: list[str] = []
-            if self._outbox is not None:
-                held = await self._outbox.unpublished_order_ids()
+            held = await self.awaiting_settlement()
             expired = await self._db.execute_fetch_all(
                 """UPDATE order_tracker
                    SET status = ?, terminal_at = ?
@@ -671,7 +675,7 @@ class OrderTracker:
                     before_date,
                     OrderStatus.OPEN,
                     OrderStatus.PARTIALLY_FILLED,
-                    json.dumps(held),
+                    json.dumps(sorted(held)),
                 ),
             )
         count = len(expired)
