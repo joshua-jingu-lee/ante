@@ -256,15 +256,17 @@ object.__setattr__(event, "_consumed", True)
 - **SQLite 영속화**: `EventHistoryStore`를 EventBus 미들웨어(`bus.use(store.record)`)로 연결하여 모든 발행 이벤트를 `event_log` 테이블에 비동기 기록
   - 컬럼: `id` (PK), `event_id`, `event_type`, `timestamp`, `payload` (JSON), `created_at`
   - 인덱스: `idx_event_log_type` (event_type), `idx_event_log_timestamp` (timestamp)
-  - 주문 관련 이벤트는 주문 추적/감사에 필수
-- **보존 정책**: 30일 이상 이벤트는 주기적 삭제 (설정 가능)
+  - 주문 관련 이벤트는 보존 기간 안의 주문 추적/감사에 필수
+- **보존 정책**: 주문 요청(`OrderRequestEvent`)과 외부 시그널(`ExternalSignalEvent`)은 지우지 않는다. 외부 시그널의 근거와 부가 정보의 원문도 그대로 남는다. 나머지는 보존 기간이 지나면 지운다
+  - 기동 뒤 한 번, 그 뒤 하루에 한 번 지운다
+  - 기간은 `db.event_log_retention_days`(기본 30일)이고 0 이하면 지우지 않는다
 
 공개 메서드: `src/ante/eventbus/history.py`의 `EventHistoryStore`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 **활용**:
 - CLI/리포트에서 이벤트 타임라인 조회
-- 주문 흐름 추적 (OrderRequest → ... → OrderFilled 전체 경로)
-- 장애 분석 시 이벤트 재현
+- 보존 기간 안의 주문 흐름 추적 (OrderRequest → ... → OrderFilled 전체 경로). 그 뒤에는 주문 요청만 남는다
+- 보존 기간 안의 장애 분석 시 이벤트 재현
 
 ## 주문 흐름과 EventBus 상호작용
 

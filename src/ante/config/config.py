@@ -44,7 +44,7 @@ _POSITIVE_NUMBER_KEYS = (
     "readiness.self_healing_backoff_base_seconds",
     "readiness.self_healing_backoff_max_seconds",
 )
-_INT_KEYS = ("audit.retention_days",)
+_INT_KEYS = ("audit.retention_days", "db.event_log_retention_days")
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
 _OPTIONAL_STR_KEYS = ("data.path", "runtime.pid_path", "runtime.socket_path")
 _NON_EMPTY_STR_KEYS = ("runtime.pid_path",)

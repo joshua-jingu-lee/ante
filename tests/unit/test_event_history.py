@@ -1,10 +1,11 @@
 """EventHistoryStore 단위 테스트."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from ante.core import Database
+from ante.core import Database, clock
 from ante.eventbus.events import BotStartedEvent, OrderRequestEvent
 from ante.eventbus.history import EventHistoryStore
 
@@ -262,3 +263,118 @@ async def test_query_keyword_only_until_offset_payload_filter(store):
     count_sig = inspect.signature(store.count)
     assert count_sig.parameters["until"].kind == inspect.Parameter.KEYWORD_ONLY
     assert count_sig.parameters["payload_filter"].kind == inspect.Parameter.KEYWORD_ONLY
+
+
+# ── #3828: 보존 기간이 지난 이벤트의 정리 ────────────────────────────────────
+
+BATCH = 500
+
+
+async def _started(store, at, bot_id="b"):
+    await store.record(BotStartedEvent(bot_id=bot_id, account_id="acc", timestamp=at))
+
+
+async def _bots(store):
+    rows = await store.query(event_type="BotStartedEvent", limit=10_000)
+    return [r["payload"]["bot_id"] for r in reversed(rows)]
+
+
+@pytest.mark.parametrize("microsecond", [0, 1, 999_999])
+async def test_cleanup_keeps_the_row_at_the_cutoff(store, manual_clock, microsecond):
+    """기준과 같은 시각은 남고 1마이크로초 앞은 지운다."""
+    manual_clock.advance(microsecond / 1_000_000)
+    cutoff = clock.now(UTC) - timedelta(days=30)
+    assert cutoff.microsecond == microsecond
+    await _started(store, cutoff - timedelta(microseconds=1), "before")
+    await _started(store, cutoff, "at")
+    await _started(store, cutoff + timedelta(microseconds=1), "after")
+
+    assert await store.cleanup(30) == 1
+
+    assert await _bots(store) == ["at", "after"]
+
+
+@pytest.mark.parametrize("retention_days", [0, -1])
+async def test_cleanup_without_retention_deletes_nothing(
+    store, manual_clock, retention_days
+):
+    """0 이하는 지우지 않는다. 같은 행을 1일로는 지운다."""
+    await _started(store, clock.now(UTC) - timedelta(days=400))
+
+    assert await store.cleanup(retention_days) == 0
+    assert await _bots(store) == ["b"]
+    assert await store.cleanup(1) == 1
+
+
+async def _fill(db, count, event_type, at):
+    async with db.transaction():
+        for _ in range(count):
+            await db.execute(
+                "INSERT INTO event_log (event_id, event_type, timestamp, payload)"
+                " VALUES ('e', ?, ?, '{\"bot_id\": \"x\"}')",
+                (event_type, at.isoformat()),
+            )
+
+
+async def test_cleanup_passes_a_batch_of_one_timestamp(db, store, manual_clock):
+    """같은 시각의 행이 한 묶음을 넘어도 모두 지운다."""
+    old = clock.now(UTC) - timedelta(days=40)
+    await _fill(db, 2 * BATCH + 1, "BotStartedEvent", old)
+
+    assert await store.cleanup(30) == 2 * BATCH + 1
+
+    assert await store.count() == 0
+
+
+async def test_cleanup_passes_batches_of_kept_rows_once(
+    db, store, manual_clock, monkeypatch
+):
+    """남길 행만 든 묶음 뒤의 행도 지운다. 남긴 행을 묶음마다 다시 읽지 않는다."""
+    old = clock.now(UTC) - timedelta(days=40)
+    await _fill(db, 2 * BATCH, "OrderRequestEvent", old)
+    await _fill(db, BATCH + 1, "BotStartedEvent", old + timedelta(seconds=1))
+    read = []
+    original = db.fetch_all
+
+    async def counted(sql, params=()):
+        rows = await original(sql, params)
+        read.append(len(rows))
+        return rows
+
+    monkeypatch.setattr(db, "fetch_all", counted)
+
+    assert await store.cleanup(30) == BATCH + 1
+
+    assert sum(read) == 3 * BATCH + 1
+    assert max(read) == BATCH
+    assert await store.count(event_type="OrderRequestEvent") == 2 * BATCH
+    assert await store.count() == 2 * BATCH
+
+
+async def test_another_write_commits_between_batches(
+    db, store, manual_clock, monkeypatch
+):
+    """정리의 도중에 기다리던 다른 쓰기는 정리가 끝나기 전에 커밋된다."""
+    old = clock.now(UTC) - timedelta(days=40)
+    await _fill(db, 3 * BATCH, "BotStartedEvent", old)
+    left = []
+    writers = []
+
+    async def write():
+        await store.record(OrderRequestEvent(symbol="new", account_id="acc"))
+        left.append(await store.count(event_type="BotStartedEvent"))
+
+    original = db.execute
+
+    async def execute(sql, params=()):
+        if sql.startswith("DELETE") and not writers:
+            writers.append(asyncio.create_task(write()))
+        await original(sql, params)
+
+    monkeypatch.setattr(db, "execute", execute)
+    try:
+        assert await asyncio.wait_for(store.cleanup(30), 30.0) == 3 * BATCH
+    finally:
+        await asyncio.wait_for(asyncio.gather(*writers), 30.0)
+
+    assert len(left) == 1 and left[0] > 0
