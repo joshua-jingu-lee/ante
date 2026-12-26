@@ -271,6 +271,11 @@ class _StopLimitCall:
     retries_used: int = 0
     continued: bool = False
 
+    def enter(self, breaker: CircuitBreaker) -> None:
+        """시작하는 요청이면 차단기를 본다. 이어지는 시도는 다시 보지 않는다."""
+        if not self.continued:
+            breaker.check()
+
 
 class KISErrorClassifier:
     """KIS API 에러를 분류하여 재시도/즉시실패/서킷브레이크를 결정한다."""
@@ -720,15 +725,14 @@ class KISBaseAdapter(BrokerAdapter):
         stop_limit: _StopLimitCall | None = None,
     ) -> tuple[dict[str, Any], str]:
         """API 요청 공통 래퍼. 이어지는 ``stop_limit``은 차단기를 다시 보지 않는다."""
-        if stop_limit is None or not stop_limit.continued:
-            self._circuit_breaker.check()
+        call = stop_limit or _StopLimitCall(lambda _: False)
+        call.enter(self._circuit_breaker)
         await self._ensure_authenticated()
 
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
         exempt = cb_exempt.get()
-        call = stop_limit or _StopLimitCall(lambda _: False)
 
         for attempt in range(call.retries_used, max_retries + 1):
             call.retries_used = attempt
