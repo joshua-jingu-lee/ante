@@ -6,8 +6,9 @@
 - **지워짐**: 발행됨으로 적는 문장은 ``EXPECTED_MARKS`` 의 둘에만 있고, 그 둘을 부르는
   함수에는 그 줄보다 앞에 발행을 기다리는 줄이 있다. 줄의 차례만 본다 — 발행이 실패해도
   발행됨으로 적는 것은 여기서 보이지 않고 동작 테스트가 잡는다. 행을 지우는 문장은 없다.
-- **읽음**: ``awaiting_settlement`` 를 읽는 자리는 ``EXPECTED_READS`` 의 셋이다. 정지의
-  판정은 추적기를 읽은 뒤에, 만료의 회수는 예약의 항목을 읽기 전에 읽는다.
+- **읽음**: ``awaiting_settlement`` 를 읽는 자리는 ``EXPECTED_READS`` 의 넷이다. 정지의
+  판정은 추적기를 읽은 뒤에, 만료의 회수는 예약의 항목을 읽기 전에 읽는다. 삭제의 몫은
+  환수의 쓰기 트랜잭션 안에서 읽는다(``test_treasury_budget_writes.py``).
 - **배선**: 조립은 추적기와 체결 반영과 퍼블리셔에 같은 발행 대기를, 자금 관리에 그
   추적기를 넘긴다. 빠지면 빈 집합으로 읽힌다.
 
@@ -50,6 +51,7 @@ EXPECTED_MARKERS = [
 ]
 "발행됨으로 적는 (파일, 함수, 그 앞에서 기다린 발행)."
 EXPECTED_READS = [
+    (_TRACKER, "OrderTracker.buys_awaiting_settlement"),
     (_TRACKER, "OrderTracker.expire_stale"),
     (_TREASURY, "Treasury._order_still_open"),
     (_TREASURY, "Treasury._release_expired_reservations"),

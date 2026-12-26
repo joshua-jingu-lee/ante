@@ -1,8 +1,11 @@
 """「정산을 기다리는 몫」을 읽고 남기는 자리가 기대는 사실을 잠그는 구조 테스트 (#3847).
 
 - **자리**: 예약을 푸는 함수는 ``RELEASES`` 의 다섯이다. 그 가운데 둘은 몫을, 하나는
-  주문이 닫혔는지를 ``ASKS`` 의 자리에서 다시 묻는다. 봇의 삭제와 가상의 일괄 정산은
-  묻지 않는다.
+  주문이 닫혔는지를 ``ASKS`` 의 자리에서 다시 묻는다. 실전의 봇의 삭제는 봇의 매수마다
+  몫을 묻고(차례는 ``test_treasury_budget_writes.py`` 가 본다), 가상의 일괄 정산은 묻지
+  않는다.
+- **봇의 주문**: 삭제는 추적 기록으로 봇의 매수를 찾는다. 실전의 체결은 추적 기록이 있는
+  주문의 것만 기록되고, 추적 기록은 지워지지 않으며 봇과 방향이 바뀌지 않는다.
 - **차례**: 묻는 자리는 모두 트랜잭션 안이다. 예약의 항목을 읽는 것과 메모리를 바꾸는
   것은 마지막 물음의 뒤이고, 바꾸기 시작한 뒤 끝날 때까지 기다림이 없다.
 - **비용**: 몫과 정산은 같은 함수로 비용을 센다. 몫은 추적기의 발행 대기와 멱등 표를
@@ -19,6 +22,7 @@
 from __future__ import annotations
 
 import ast
+import re
 
 import pytest
 
@@ -184,6 +188,37 @@ def virtual_trade_id(source: str) -> str:
     return found
 
 
+def recorders(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """체결의 행을 발행 대기에 넣는 (파일, 함수)."""
+    return {
+        (path, owner)
+        for path, source in sources.items()
+        if "enqueue" in source
+        for node, owner in _walk(ast.parse(source))
+        if _called(node) == "enqueue"
+    }
+
+
+def tracker_changes(sources: dict[str, str]) -> set[str]:
+    """추적 기록의 행을 지우거나 그 봇과 방향과 계좌를 바꾸는 문장."""
+    texts = {
+        " ".join(node.value.split())
+        for source in sources.values()
+        if "order_tracker" in source
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    return {
+        text
+        for text in texts
+        if re.search(r"DELETE FROM order_tracker\b", text)
+        or re.search(
+            r"UPDATE order_tracker SET(?:(?! WHERE ).)*\b(?:bot_id|side|account_id) =",
+            text,
+        )
+    }
+
+
 def databases(sources: dict[str, str]) -> dict[str, set[str]]:
     """조립이 만드는 것마다 넘긴 ``Database``."""
     found: dict[str, set[str]] = {}
@@ -197,6 +232,7 @@ def databases(sources: dict[str, str]) -> dict[str, set[str]]:
 
 EXPECTED_ASKS = {
     (_TREASURY, "Treasury._release", "_awaiting_cost"),
+    (_TREASURY, "Treasury._bot_awaiting_cost", "_awaiting_cost"),
     (_TREASURY, "Treasury._others_cost", "_awaiting_cost"),
     (_TREASURY, "Treasury._settle_fill", "_others_cost"),
     (_TREASURY, "Treasury._awaiting_cost", "awaiting_fills"),
@@ -245,6 +281,14 @@ def test_the_share_and_the_settlement_count_the_same_cost() -> None:
 def test_a_virtual_order_has_only_one_fill() -> None:
     assert virtual_fills(_sources()) == [(_VIRTUAL, "VirtualExecutor._deliver")]
     assert virtual_trade_id(_sources()[_APPLIER]) == TRADE_ID
+
+
+def test_a_live_fill_belongs_to_a_tracked_order_for_good() -> None:
+    assert recorders(_sources()) == {
+        (_APPLIER, "FillApplier._apply_locked"),
+        (_APPLIER, "FillApplier._record_direct"),
+    }
+    assert tracker_changes(_sources()) == set()
 
 
 def test_the_assembly_gives_them_one_database() -> None:
@@ -357,6 +401,20 @@ def test_control_a_second_virtual_fill_is_caught() -> None:
         _APPLIER, 'f"virtual:{order_id}"', 'f"virtual:{order_id}:{quantity}"'
     )
     assert virtual_trade_id(edited[_APPLIER]) != TRADE_ID
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM order_tracker WHERE status = 'expired'",
+        "UPDATE order_tracker SET status = ?, bot_id = ? WHERE order_id = ?",
+    ],
+)
+def test_control_a_tracked_order_that_leaves_its_bot_is_caught(sql: str) -> None:
+    sources = _sources()
+    sources[_MANAGER] += f"\n\nX = {sql!r}\n\nasync def _p(o):\n    await o.enqueue()\n"
+    assert tracker_changes(sources) == {sql}
+    assert (_MANAGER, "_p") in recorders(sources)
 
 
 @pytest.mark.parametrize(
