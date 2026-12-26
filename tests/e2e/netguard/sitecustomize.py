@@ -91,7 +91,9 @@ if os.environ.get(ORIGIN_LOG_ENV):
 if os.environ.get(MOCK_LIVE_ENV) == "1":
     import mock_live  # noqa: F401
 
-if os.environ.get(CANCEL_GATE_ENV) or os.environ.get(ORDER_GATE_ENV):
+if (
+    os.environ.get(CANCEL_GATE_ENV) or os.environ.get(ORDER_GATE_ENV)
+) and os.environ.get("ANTE_E2E_VARIANT") != "v5":
     import cancel_gate  # noqa: F401
 
 if os.environ.get(KILL_GATE_ENV):
@@ -99,3 +101,6 @@ if os.environ.get(KILL_GATE_ENV):
 
 if os.environ.get(CLOCK_SHIFT_ENV):
     import clock_shift  # noqa: F401
+
+if os.environ.get("ANTE_E2E_VARIANT"):
+    import variant  # noqa: F401
