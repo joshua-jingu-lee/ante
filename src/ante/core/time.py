@@ -1,9 +1,10 @@
-"""UTC ISO 8601 직렬화 / 압축 날짜 변환 helper."""
+"""UTC ISO 8601 직렬화 / 압축 날짜 변환 / 계좌의 하루 helper."""
 
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ante.core import clock
 
@@ -64,7 +65,36 @@ def iso_to_kis_date(value: str | None) -> str | None:
     return value.replace("-", "")
 
 
-_KST = timezone(timedelta(hours=9))
+_KST = timezone(timedelta(hours=9), "KST")
+
+
+def account_zone(name: str) -> tzinfo:
+    """계좌의 ``timezone`` 이 이르는 시간대. IANA 이름이 아니면 한국 시각이다.
+
+    그 이름의 시간대를 읽지 못해도 한국 시각이다. 경고는 계좌를 읽는 쪽이 낸다.
+    """
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return _KST
+
+
+def local_date(moment: datetime, zone: tzinfo) -> date:
+    """``moment`` 의 ``zone`` 의 달력 날짜. 시간대가 없는 시각이면 ``ValueError``."""
+    if moment.utcoffset() is None:
+        raise ValueError(f"local_date needs an aware datetime. got {moment!r}")
+    return moment.astimezone(zone).date()
+
+
+def day_bounds(day: date, zone: tzinfo) -> tuple[datetime, datetime]:
+    """``day`` 의 시작(포함)과 끝(제외) — 그 날과 다음 날의 ``zone`` 의 자정.
+
+    하루는 23시간이나 25시간일 수 있다. 길이는 UTC 로 바꾼 뒤에 셈한다.
+    """
+    start, end = (
+        datetime.combine(d, time(), tzinfo=zone) for d in (day, day + timedelta(days=1))
+    )
+    return start, end
 
 
 def default_order_history_range(now: datetime) -> tuple[date, date]:
@@ -110,10 +140,13 @@ def kst_clock_texts(start: datetime, end: datetime) -> tuple[str, str]:
 
 __all__ = [
     "InvalidIsoDateError",
+    "account_zone",
     "business_date_kst",
+    "day_bounds",
     "default_order_history_range",
     "duration_text",
     "format_utc",
     "iso_to_kis_date",
     "kst_clock_texts",
+    "local_date",
 ]
