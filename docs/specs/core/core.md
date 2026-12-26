@@ -375,6 +375,15 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 - 알려진 한계: 표준 라이브러리의 핸들러가 안에서 읽는 시계는 주입되지 않는다. `core/log/handlers.py`의 `DateNamedTimedRotatingFileHandler`는 파일 이름과 `doRollover`에서 이 모듈의 시계를 읽지만, 상속한 `TimedRotatingFileHandler`의 `__init__`·`shouldRollover`는 `time.time()`을 읽는다. 그래서 회전의 판정은 실제 시계를 따른다.
 - 알려진 한계: `instrument/service.py`는 단조 값 `0.0`을 「캐시를 불러온 적 없음」 표시로 쓴다. 단조 값이 0에서 시작하는 시계를 주입하면 캐시가 늘 만료로 보인다.
 
+## 계좌의 하루
+
+일일 보고와 일별 자산 스냅샷과 일일 손실 한도의 하루는 그 계좌의 `timezone`의 달력 날짜다([D-024](../../decisions/D-024-kis-overseas-account.md)의 3). 시작은 그 날짜의 현지 자정이고(포함), 끝은 다음 날짜의 현지 자정이다(제외). 그래서 서머타임이 바뀌는 날은 23시간이나 25시간일 수 있다.
+
+공개 함수: `src/ante/core/time.py`의 `account_zone`·`local_date`·`day_bounds`(설명은 소스의 독스트링이 정본이다).
+
+- `timezone`이 IANA 이름이 아니면 한국 시각의 하루로 센다.
+- 계좌의 `timezone`을 고쳐도 이미 남은 스냅샷의 날짜는 고치지 않는다. 그 행은 그때의 하루의 값이다. 같은 날짜의 보고가 다시 돌면 그 행을 덮는다. 대가: 고친 뒤 첫 하루의 일일 손실 한도의 분모가 하루 앞의 행일 수 있다.
+
 ## Logging 연계
 
 시스템 로그 인프라는 별도 모듈 스펙 [logging/README.md](../logging/README.md)로 분리되어 있다. Core는 시스템 초기화 순서상 로깅 설정(`setup_logging`)을 Database 이전 단계에서 수행한다.
