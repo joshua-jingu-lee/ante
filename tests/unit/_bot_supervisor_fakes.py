@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import enum
 import sys
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import FrameType
 from typing import Any
@@ -93,6 +94,25 @@ class FakeExecutor:
         return [s for s in self.steps if not s.result.done()]
 
 
+_watched: list[FakeTimers] | None = None
+
+
+@contextmanager
+def timers_honoring_at_exit() -> Iterator[None]:
+    """안에서 만든 ``FakeTimers`` 가 나갈 때 모두 취소를 따르게 한다.
+
+    켜지 않으면 닫기 앞에서 실패한 테스트의 루프의 닫기가 타이머를 영영 기다린다.
+    """
+    global _watched
+    before, _watched = _watched, []
+    try:
+        yield
+    finally:
+        for timers in _watched:
+            timers.honor = True
+        _watched = before
+
+
 @dataclass
 class FakeTimers:
     """기한의 초를 타이머마다 다른 값으로 주고, 그 값으로 가짜 sleep을 깨운다.
@@ -109,6 +129,10 @@ class FakeTimers:
     cancelled: set[float] = field(default_factory=set)
     honor: bool = False
     others: list[tuple[float, asyncio.Future[None]]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if _watched is not None:
+            _watched.append(self)
 
     def delay(self, effect: SetTimer) -> float:
         self.count += 1

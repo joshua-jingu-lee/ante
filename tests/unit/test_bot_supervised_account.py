@@ -688,6 +688,47 @@ async def test_stop_overlapping_the_sweep_reports_the_skipped_order(rig: Rig) ->
     await until(lambda: rig.manager._suspension_cleanups == {})
 
 
+@pytest.mark.parametrize("state", ["running", "idle"])
+async def test_a_sweep_overlapping_the_delete_reports_the_order_the_delete_cancels(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """계좌 정지에 삭제가 이어져 삭제가 먼저 낸 취소: 요청은 한 번이고 주문은 취소되며,
+    계좌의 정리는 자기가 취소하지 않은 주문으로 알린다."""
+    await make_bot(rig)
+    if state == "running":
+        await rig.start()
+    await rig.seed("ord-1")
+    rig.cancel_gate = asyncio.Event()
+    sweep = rig.manager._sweep_account
+
+    async def after_the_delete_asked(account_id: str) -> Any:
+        await until(lambda: rig.cancel_seen != [], 5)
+        return await sweep(account_id)
+
+    monkeypatch.setattr(rig.manager, "_sweep_account", after_the_delete_asked)
+    await _publish(rig, _suspended())
+    deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
+    try:
+        await until(lambda: rig.notes(SWEEP_TITLE) != [], 5)
+        assert not deleting.done()
+    finally:
+        rig.cancel_gate.set()
+        await asyncio.wait({deleting}, timeout=5)
+    cleanup = deleting.result()
+    await until(lambda: rig.manager._suspension_cleanups == {}, 5)
+
+    assert cleanup is not None and (cleanup.cancelled, cleanup.failed) == (1, 0)
+    asked = [(e.order_id, e.reason) for e in rig.of(OrderCancelEvent)]
+    assert asked == [("ord-1", "bot_stopped")]
+    record = await rig.tracker.get("ord-1")
+    assert record is not None and record.status == "cancelled"
+    [note] = rig.notes(SWEEP_TITLE)
+    assert note.level == "warning"
+    assert note.message == (
+        f"계좌 `{ACCT}`\n미체결 주문 취소: 0건 (실패 0건)\n{SKIPPED_LINE}"
+    )
+
+
 async def test_table_account_suspension_in_restart_wait_stops_via_stopping(
     rig: Rig,
 ) -> None:

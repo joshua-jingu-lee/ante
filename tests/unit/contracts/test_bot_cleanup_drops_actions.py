@@ -3,6 +3,7 @@
 - **스탑**: ``bot/`` 은 스탑 관리자를 들여오지도 부르지도 않고, 봇의 스탑을 만료시키는
   ``expire_for_bot`` 을 꺼내는 자리는 소스 전체에 없다. 봇 관리자에 스탑 관리자를 넘기는
   주입 함수의 이름도 없다.
+- **기다림**: 버림과 그 본체에는 기다림이 없다. 즉시 버림에 기한이 없는 근거다.
 - **버림**: 대기 액션을 정리로서 버리는 ``_drop_actions`` 를 꺼내는 자리는 셋이다(단계,
   단계 밖, 닫힌 채 멈춤).
 
@@ -81,6 +82,40 @@ def test_the_actions_are_dropped_from_three_places() -> None:
     assert drops(_sources()) == DROPS
 
 
+CONTEXT = "strategy/context.py"
+BODIES = [(EXECUTOR, "_drop_actions"), (CONTEXT, "_drain_actions")]
+CALLS = {
+    "len",
+    "logger.warning",
+    "self._bot._ctx._drain_actions",
+    "self._pending_actions.clear",
+    "self._pending_actions.copy",
+}
+WAITS = (ast.Await, ast.AsyncFor, ast.AsyncWith, ast.Yield, ast.YieldFrom)
+
+
+def waits(sources: _Sources) -> list[str]:
+    """버림과 그 본체가 기다리는 자리와, 아는 동기 호출 밖의 호출."""
+    found = []
+    for path, name in BODIES:
+        [body] = [
+            node
+            for node in ast.walk(ast.parse(sources[path]))
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and node.name == name
+        ]
+        for node in ast.walk(body):
+            if isinstance(node, WAITS) or getattr(node, "is_async", 0):
+                found.append(f"{name}: {type(node).__name__}")
+            elif isinstance(node, ast.Call) and ast.unparse(node.func) not in CALLS:
+                found.append(f"{name}: {ast.unparse(node.func)}")
+    return found
+
+
+def test_the_drop_waits_for_nothing() -> None:
+    assert waits(_sources()) == []
+
+
 # ── 대조군 ──
 
 _DROP = "        dropped = self._bot._ctx._drain_actions()\n        if dropped:\n"
@@ -127,3 +162,23 @@ def test_control_a_lost_drop_is_found() -> None:
     line = "                await self._drop_actions()\n"
     changed = _changed(EXECUTOR, line, "                pass\n")
     assert drops(changed) == DROPS[:2]
+
+
+@pytest.mark.parametrize(
+    ("line", "seen"),
+    [
+        ("await asyncio.sleep(0)", ["Await", "asyncio.sleep"]),
+        ("async with self._lock: pass", ["AsyncWith"]),
+        ("async for _ in self._bot: pass", ["AsyncFor"]),
+        ("self._bot.block()", ["self._bot.block"]),
+    ],
+)
+def test_control_a_wait_in_the_drop_is_found(line: str, seen: list[str]) -> None:
+    changed = _changed(EXECUTOR, _DROP, f"        {line}\n{_DROP}")
+    assert waits(changed) == [f"_drop_actions: {what}" for what in seen]
+
+
+def test_control_a_wait_in_the_drain_is_found() -> None:
+    line = "        actions = self._pending_actions.copy()\n"
+    changed = _changed(CONTEXT, line, line + "        time.sleep(1)\n")
+    assert waits(changed) == ["_drain_actions: time.sleep"]
