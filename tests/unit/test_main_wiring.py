@@ -2627,3 +2627,519 @@ async def test_boot_wires_every_treasury_to_check_budget_targets(
             await asyncio.wait_for(treasury.allocate("bot-ghost", 1.0), 5)
         assert treasury.get_budget("bot-ghost") is None
         assert treasury.unallocated == pytest.approx(10_000_000.0)
+
+
+# ── 「계좌 거래 준비 회복」 알림 (#3818) ──────────────────────────────────────
+
+_BROKER_DOWN = {"live-a": RuntimeError("connect refused")}
+_READY_TITLE = "계좌 거래 준비 회복"
+_READY_TAIL = (
+    "킬 스위치나 거래 규칙으로 막힌 주문, 실시간 시세의 끊김은 이것으로 "
+    "풀리지 않습니다."
+)
+_BROKER_ENDED = "끝난 문제: Broker 연결 실패. 증권사에 다시 연결했습니다."
+_SYNC_ENDED = (
+    "끝난 문제: Treasury 잔고 동기화 실패. 잔고 동기화를 다시 시작했습니다. "
+    "첫 결과는 아직 확인하지 않았습니다."
+)
+
+
+class _RecoveryRun:
+    """기동의 문제와 자가 회복의 시도를 하나씩 밀며 알림을 모은다.
+
+    ``sync_down`` 이 참인 동안 모든 계좌의 잔고 동기화 시작이 실패한다.
+    """
+
+    def __init__(self) -> None:
+        self.notes: list[NotificationEvent] = []
+        self.ready_at_notice: list[bool] = []
+        self.streams_at_notice: list[list[str]] = []
+        self.sync_down = False
+        self.asm: _Assembly
+
+    @property
+    def s(self) -> main_module.Services:
+        return self.asm.s
+
+    def before_gateway(self, asm: _Assembly) -> None:
+        self.asm = asm
+        assert asm.s.eventbus is not None
+        asm.s.eventbus.subscribe(NotificationEvent, self._on_note, priority=-1000)
+        for treasury in asm.s.treasury_manager.list_all():
+            treasury.start_sync = self._guarded(treasury.start_sync)
+
+    def _guarded(self, start: Callable[..., None]) -> Callable[..., None]:
+        def _start_sync(*args: Any, **kwargs: Any) -> None:
+            if self.sync_down:
+                raise RuntimeError("sync down")
+            start(*args, **kwargs)
+
+        return _start_sync
+
+    def _on_note(self, note: NotificationEvent) -> None:
+        self.notes.append(note)
+        if note.title == _READY_TITLE:
+            self.ready_at_notice.append(self.ready("live-a"))
+            self.streams_at_notice.append(list(self.s.stream_integrations))
+
+    def ready(self, account_id: str, mode: TradingMode = TradingMode.LIVE) -> bool:
+        return self.s.runtime_readiness.active_trading_ready(
+            account_id, broker_type="kis-domestic", trading_mode=mode
+        )
+
+    def of(self, title: str) -> list[NotificationEvent]:
+        return [n for n in self.notes if n.title == title]
+
+    @property
+    def bodies(self) -> list[str]:
+        return [n.message for n in self.of(_READY_TITLE)]
+
+    def broker_returns(self, account_id: str = "live-a") -> None:
+        self.asm.brokers[account_id].connect_error = None
+
+    async def attempt(self, account_id: str = "live-a") -> bool:
+        account = await self.s.account_service.get(account_id)
+        return await main_module._self_healing_recover_account(self.s, account)
+
+
+@pytest.fixture
+def recovery(monkeypatch: pytest.MonkeyPatch) -> _RecoveryRun:
+    """자가 회복의 루프를 띄우지 않는다. 시도는 ``attempt`` 로만 일어난다."""
+    monkeypatch.setattr(
+        main_module, "_start_readiness_self_healing", lambda s, accounts: None
+    )
+    return _RecoveryRun()
+
+
+def _fail_fill(monkeypatch: pytest.MonkeyPatch, down: dict[str, bool]) -> None:
+    class _Fill:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        async def catch_up_once(self) -> Any:
+            return fill_scheduler_mod.CatchUpResult(
+                succeeded=not down["value"], applied=0
+            )
+
+        async def start(self) -> None:
+            return None
+
+        async def stop(self) -> None:
+            return None
+
+    monkeypatch.setattr(fill_scheduler_mod, "FillReconcileScheduler", _Fill)
+
+
+def _fail_reconcile(monkeypatch: pytest.MonkeyPatch, down: dict[str, bool]) -> None:
+    base = scheduler_mod.ReconcileScheduler
+
+    class _Reconcile(base):  # type: ignore[misc, valid-type]
+        async def start(self) -> None:
+            if down["value"]:
+                raise RuntimeError("reconcile down")
+            await super().start()
+
+    monkeypatch.setattr(scheduler_mod, "ReconcileScheduler", _Reconcile)
+
+
+async def test_broker_back_with_sync_failing_once_notifies_only_after_sync_starts(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """실제 루프: 증권사만 돌아오고 동기화가 한 번 실패한 시도에서는 알리지 않고,
+    다음 시도에서 한 번 알린다. 준비가 서는 곳은 자가 회복의 함수 안뿐이고 그때 시세
+    연동은 아직이다."""
+    monkeypatch.setattr(main_module, "STREAM_RETRY_INTERVAL_SECONDS", 3600.0)
+    run = _RecoveryRun()
+    results: list[tuple[bool, bool, int]] = []
+    became_ready: list[tuple[bool, list[str]]] = []
+    inside = False
+    real_recover = main_module._self_healing_recover_account
+
+    async def _recover(s: main_module.Services, account: Account) -> bool:
+        nonlocal inside
+        inside = True
+        try:
+            recovered = await real_recover(s, account)
+        finally:
+            inside = False
+        broker_ready = s.runtime_readiness.is_ready("live-a", ReadinessFlag.BROKER)
+        results.append((broker_ready, recovered, len(run.bodies)))
+        if broker_ready:
+            run.sync_down = False
+        return recovered
+
+    def _hook(asm: _Assembly) -> None:
+        run.before_gateway(asm)
+        real_mark = asm.s.runtime_readiness.mark_ready
+
+        def _mark(account_id: str, flag: ReadinessFlag) -> None:
+            before = run.ready("live-a")
+            real_mark(account_id, flag)
+            if run.ready("live-a") and not before:
+                became_ready.append((inside, list(asm.s.stream_integrations)))
+
+        monkeypatch.setattr(asm.s.runtime_readiness, "mark_ready", _mark)
+
+    monkeypatch.setattr(main_module, "_self_healing_recover_account", _recover)
+    await assemble(
+        [_kis_account("live-a")],
+        static=_HEAL_FAST,
+        connect_errors=_BROKER_DOWN,
+        before_gateway=_hook,
+    )
+    assert len(run.of("Broker 연결 실패")) == 1
+    run.sync_down = True
+    run.broker_returns()
+
+    await _wait_for(lambda: any(recovered for _, recovered, _ in results))
+
+    assert became_ready == [(True, [])]
+    assert [r for r in results if r[0]] == [(True, False, 0), (True, True, 1)]
+    assert len(run.of("Treasury 잔고 동기화 실패")) == 1
+
+
+async def test_broker_failure_ends_with_one_ready_notice(
+    manual_clock: ManualClock, assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """Broker 연결 실패만 알린 계좌: 한 건이고, 알림이 나갈 때 준비는 참이다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    manual_clock.advance(100)
+    assert await recovery.attempt() is False
+    assert recovery.bodies == []
+    manual_clock.advance(25)
+    recovery.broker_returns()
+
+    assert await recovery.attempt() is True
+    assert await recovery.attempt() is True
+
+    [note] = recovery.of(_READY_TITLE)
+    assert (note.level, note.category) == ("info", "system")
+    assert note.message == "\n".join(
+        [
+            "계좌 live-a의 거래 준비가 12:02:05에 돌아왔습니다. 문제를 처음 알린 "
+            "시각은 12:00:00이고, 걸린 시간은 2분 5초입니다.",
+            _BROKER_ENDED,
+            _READY_TAIL,
+        ]
+    )
+    assert recovery.ready_at_notice == [True]
+
+
+async def test_virtual_sync_failure_ends_with_one_ready_notice(
+    manual_clock: ManualClock, assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """가상 계좌의 동기화 실패만 알렸으면 본문은 그 문제만 싣는다."""
+    recovery.sync_down = True
+    await assemble(
+        [_kis_account("kv-a", mode=TradingMode.VIRTUAL)],
+        before_gateway=recovery.before_gateway,
+    )
+    manual_clock.advance(60)
+    recovery.sync_down = False
+
+    assert await recovery.attempt("kv-a") is True
+
+    assert recovery.bodies == [
+        "\n".join(
+            [
+                "계좌 kv-a의 거래 준비가 12:01:00에 돌아왔습니다. 문제를 처음 알린 "
+                "시각은 12:00:00이고, 걸린 시간은 1분입니다.",
+                _SYNC_ENDED,
+                _READY_TAIL,
+            ]
+        )
+    ]
+
+
+async def test_both_failures_end_with_one_notice_from_the_earliest(
+    manual_clock: ManualClock, assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """둘 다 알렸으면 한 건에 두 줄이 표의 순서로 들고, 시각은 이른 쪽이다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    manual_clock.advance(100)
+    recovery.broker_returns()
+    recovery.sync_down = True
+    assert await recovery.attempt() is False
+    assert recovery.bodies == []
+    manual_clock.advance(25)
+    recovery.sync_down = False
+
+    assert await recovery.attempt() is True
+
+    assert recovery.bodies == [
+        "\n".join(
+            [
+                "계좌 live-a의 거래 준비가 12:02:05에 돌아왔습니다. 문제를 처음 알린 "
+                "시각은 12:00:00이고, 걸린 시간은 2분 5초입니다.",
+                _BROKER_ENDED,
+                _SYNC_ENDED,
+                _READY_TAIL,
+            ]
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        ReadinessFlag.TREASURY_SYNC,
+        ReadinessFlag.FILL_RECONCILE,
+        ReadinessFlag.RECONCILE,
+    ],
+)
+async def test_no_ready_notice_while_another_flag_is_down(
+    assemble: AssembleFn,
+    recovery: _RecoveryRun,
+    monkeypatch: pytest.MonkeyPatch,
+    flag: ReadinessFlag,
+) -> None:
+    """증권사가 돌아와도 나머지 준비 하나가 실패하는 동안은 0건, 성공하면 한 건이다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    down = {"value": True}
+    recovery.sync_down = flag is ReadinessFlag.TREASURY_SYNC
+    if flag is ReadinessFlag.FILL_RECONCILE:
+        _fail_fill(monkeypatch, down)
+    if flag is ReadinessFlag.RECONCILE:
+        _fail_reconcile(monkeypatch, down)
+    recovery.broker_returns()
+
+    for _ in range(2):
+        assert await recovery.attempt() is False
+        assert recovery.s.runtime_readiness.not_ready_flags("live-a") == [flag]
+        assert recovery.bodies == []
+
+    down["value"] = False
+    recovery.sync_down = False
+    assert await recovery.attempt() is True
+    assert len(recovery.bodies) == 1
+    assert recovery.ready_at_notice == [True]
+
+
+async def test_no_ready_notice_without_a_problem_notice(
+    assemble: AssembleFn, recovery: _RecoveryRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """멀쩡한 계좌와 체결 복구만 실패한 계좌의 회복은 알리지 않는다. 그 사이의 주문은
+    「주문 차단」만 낸다. 옆 계좌의 문제는 그 계좌의 회복에만 실린다."""
+    await assemble(
+        [_kis_account("live-a"), _kis_account("live-b"), _kis_account("live-c")],
+        connect_errors=_BROKER_DOWN,
+        fill_succeeds={"live-b": False},
+        before_gateway=recovery.before_gateway,
+    )
+    assert recovery.ready("live-c")
+    assert await recovery.attempt("live-c") is True
+    assert not recovery.ready("live-b")
+    await _own_bot(recovery.asm, "live-b")
+    await _fund(recovery.s, "live-b", "bot-1")
+    await recovery.s.eventbus.publish(_request("live-b"))
+    [blocked] = recovery.of("주문 차단: account not_ready")
+    assert "(사유: account_not_ready: fill_reconcile_ready)" in blocked.message
+
+    _fail_fill(monkeypatch, {"value": False})
+    assert await recovery.attempt("live-b") is True
+    assert recovery.bodies == []
+
+    recovery.broker_returns()
+    assert await recovery.attempt("live-a") is True
+    [body] = recovery.bodies
+    assert body.startswith("계좌 live-a의 ")
+
+
+async def test_blocked_buy_goes_through_after_the_ready_notice(
+    assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """회복 전의 매수는 준비의 플래그를 사유로 거부되고, 회복 알림 뒤에는 제출된다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    recovery.broker_returns()
+    recovery.sync_down = True
+    assert await recovery.attempt() is False
+    await _own_bot(recovery.asm, "live-a")
+    await _fund(recovery.s, "live-a", "bot-1")
+    cap = _capture(recovery.s, OrderSubmittedEvent, OrderRejectedEvent)
+    await recovery.s.eventbus.publish(_request("live-a"))
+    assert [e.reason for e in cap.of(OrderRejectedEvent)] == [
+        "account_not_ready: treasury_sync_ready"
+    ]
+    [blocked] = recovery.of("주문 차단: account not_ready")
+    assert "(사유: account_not_ready: treasury_sync_ready)" in blocked.message
+    assert cap.of(OrderSubmittedEvent) == []
+    assert recovery.bodies == []
+
+    recovery.sync_down = False
+    assert await recovery.attempt() is True
+    assert len(recovery.bodies) == 1
+    submitted = await _submit_live_buy(recovery.asm, "live-a")
+    assert submitted.account_id == "live-a"
+
+
+@pytest.mark.parametrize(
+    ("block", "reason"),
+    [
+        ("kill_switch", "account_suspended"),
+        ("rules", "account_not_ready: rules_unavailable"),
+    ],
+)
+async def test_ready_notice_does_not_lift_kill_switch_or_rule_block(
+    assemble: AssembleFn, recovery: _RecoveryRun, block: str, reason: str
+) -> None:
+    """정지된 계좌와 규칙으로 막힌 계좌도 준비의 회복을 알리지만 매수는 거부된다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    await _own_bot(recovery.asm, "live-a")
+    await _fund(recovery.s, "live-a", "bot-1")
+    if block == "kill_switch":
+        await recovery.s.account_service.suspend("live-a", reason="t", suspended_by="t")
+    else:
+        recovery.s.rule_engine_manager.get("live-a").mark_rules_unavailable("not_dict")
+    recovery.broker_returns()
+
+    assert await recovery.attempt() is True
+
+    [body] = recovery.bodies
+    assert body.splitlines()[-1] == _READY_TAIL
+    cap = _capture(recovery.s, OrderSubmittedEvent, OrderRejectedEvent)
+    await recovery.s.eventbus.publish(_request("live-a"))
+    assert [e.reason for e in cap.of(OrderRejectedEvent)] == [reason]
+    assert cap.of(OrderSubmittedEvent) == []
+
+
+async def test_sync_failure_is_announced_per_failed_start_and_keeps_first_time(
+    manual_clock: ManualClock, assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """증권사가 준비된 계좌: 기동과 두 시도의 실패가 세 건이고 처음의 시각을 지킨다."""
+    recovery.sync_down = True
+    await assemble([_kis_account("live-a")], before_gateway=recovery.before_gateway)
+    assert len(recovery.of("Treasury 잔고 동기화 실패")) == 1
+    for count in (2, 3):
+        manual_clock.advance(30)
+        assert await recovery.attempt() is False
+        assert len(recovery.of("Treasury 잔고 동기화 실패")) == count
+    manual_clock.advance(30)
+    recovery.sync_down = False
+
+    assert await recovery.attempt() is True
+
+    [body] = recovery.bodies
+    assert body.splitlines()[0] == (
+        "계좌 live-a의 거래 준비가 12:01:30에 돌아왔습니다. 문제를 처음 알린 시각은 "
+        "12:00:00이고, 걸린 시간은 1분 30초입니다."
+    )
+
+
+async def test_sync_failure_is_not_announced_while_broker_is_down(
+    assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """기동에 증권사가 끊긴 계좌: 동기화에 닿지 않은 동안은 없고, 증권사가 돌아온
+    시도와 그다음 시도의 실패가 두 건이다."""
+    recovery.sync_down = True
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    assert await recovery.attempt() is False
+    assert recovery.of("Treasury 잔고 동기화 실패") == []
+    recovery.broker_returns()
+    for count in (1, 2):
+        assert await recovery.attempt() is False
+        assert len(recovery.of("Treasury 잔고 동기화 실패")) == count
+
+
+@pytest.mark.parametrize(
+    "manual_clock", [datetime(2026, 1, 2, 23, 59, tzinfo=_KST)], indirect=True
+)
+async def test_ready_notice_across_midnight_carries_dates(
+    manual_clock: ManualClock, assemble: AssembleFn, recovery: _RecoveryRun
+) -> None:
+    """처음 알린 날과 돌아온 날이 다르면 두 시각에 날짜가 든다."""
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    manual_clock.advance(120)
+    recovery.broker_returns()
+
+    assert await recovery.attempt() is True
+
+    [body] = recovery.bodies
+    assert body.splitlines()[0] == (
+        "계좌 live-a의 거래 준비가 01-03 00:01:00에 돌아왔습니다. 문제를 처음 알린 "
+        "시각은 01-02 23:59:00이고, 걸린 시간은 2분입니다."
+    )
+
+
+async def test_first_sync_result_is_not_part_of_the_ready_notice(
+    assemble: AssembleFn,
+    recovery: _RecoveryRun,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """회복 뒤 첫 잔고 조회가 실패해도 준비는 참이고 알림은 늘지 않는다. 본문은 첫
+    결과를 확인하지 않았다고 적는다."""
+
+    async def _down(self: _FakeBroker) -> dict[str, float]:
+        raise RuntimeError("balance down")
+
+    recovery.sync_down = True
+    await assemble([_kis_account("live-a")], before_gateway=recovery.before_gateway)
+    monkeypatch.setattr(_FakeBroker, "get_account_balance", _down)
+    recovery.sync_down = False
+    caplog.clear()
+
+    assert await recovery.attempt() is True
+    before = len(recovery.notes)
+    await _wait_for(lambda: "잔고 동기화 실패 -- 이전 값 유지" in caplog.text)
+
+    assert "첫 결과는 아직 확인하지 않았습니다." in recovery.bodies[0]
+    assert recovery.ready("live-a")
+    assert len(recovery.notes) == before
+
+
+async def test_ready_notice_precedes_the_stream_of_a_broker_down_account(
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    recovery: _RecoveryRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """기동에 증권사가 끊긴 계좌의 회복 알림이 나갈 때 시세 연동은 아직 서지 않았고
+    「실시간 시세 복구」도 나가지 않았다. 연동은 그 뒤의 재시도가 세운다. 본문은
+    끊김이 풀리지 않는다고 적는다."""
+    monkeypatch.setattr(main_module, "STREAM_RETRY_INTERVAL_SECONDS", 3600.0)
+    await assemble(
+        [_kis_account("live-a")],
+        connect_errors=_BROKER_DOWN,
+        before_gateway=recovery.before_gateway,
+    )
+    assert len(recovery.of("실시간 시세 연결 실패")) == 1
+    recovery.broker_returns()
+
+    assert await recovery.attempt() is True
+
+    assert recovery.streams_at_notice == [[]]
+    assert recovery.of("실시간 시세 복구") == []
+    assert "실시간 시세의 끊김은 이것으로 풀리지 않습니다." in recovery.bodies[0]
+    account = await recovery.s.account_service.get("live-a")
+    await main_module._retry_stream_integrations(recovery.s, [account])
+    assert list(recovery.s.stream_integrations) == ["live-a"]
