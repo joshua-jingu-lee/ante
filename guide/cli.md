@@ -2831,6 +2831,9 @@ ante feed status [OPTIONS]
 
 외부 CSV 파일에서 과거 데이터를 수동 주입한다.
 
+KRX가 아닌 거래소에 넣은 봉은 data list, info, validate, delete와 보존 정리가
+다루지 않는다.
+
 - **필요 scope**: `data:write`
 - **토큰**: 🔑 Human(무제한) / Agent(scope 필요)
 
@@ -2848,7 +2851,8 @@ ante feed inject <PATH> --symbol <SYMBOL> [OPTIONS]
 
 | 옵션 | 필수 | 타입 | 기본값 | 설명 |
 |------|------|------|--------|------|
-| `--symbol` | O | TEXT | — | 종목 코드 (6자리) |
+| `--symbol` | O | TEXT | — | 종목 코드 (KRX는 6자리 숫자) |
+| `--exchange` | - | TEXT | KRX | 봉의 거래소 (기본값: KRX) |
 | `--timeframe` | - | TEXT | 1d | 타임프레임 (기본값: 1d) |
 | `--source` | - | TEXT | external | 데이터 소스 식별자 |
 | `--data-path` | - | TEXT | — | 데이터 저장소 경로 (미지정 시 config_dir 기반) |
