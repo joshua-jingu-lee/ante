@@ -463,6 +463,40 @@ async def test_limit_2_a_fill_applied_by_a_failing_poll_is_not_checked(
     assert (bench.broker.calls, bench.alerts) == (4, [])
 
 
+async def test_limit_2_a_fill_applied_before_the_server_stops_is_not_checked(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """체결을 반영한 뒤 만료에 서 있는 폴이 취소되고, 새 폴러가 이어받는다."""
+    reached = asyncio.Event()
+
+    async def stand(*_: Any, **__: Any) -> int:
+        reached.set()
+        await asyncio.Event().wait()
+        return 0
+
+    await bench.order(side="buy")
+    row = filled(sll_buy_dvsn_cd="02", stpm_cndt_pric="")
+    with monkeypatch.context() as patched:
+        patched.setattr(bench.tracker, "expire_stale", stand)
+        polling = asyncio.create_task(bench.poll(row))
+        try:
+            await asyncio.wait_for(reached.wait(), 10)
+        finally:
+            polling.cancel()
+            await asyncio.gather(polling, return_exceptions=True)
+    assert polling.cancelled()
+    record = await bench.tracker.get("ord-1")
+    assert record is not None and record.status == OrderStatus.FILLED
+    trades = (await bench.rows())["trades"]
+    assert [(t["order_id"], t["quantity"]) for t in trades] == [("ord-1", 10.0)]
+
+    bench.scheduler = bench.new_scheduler()
+    await bench.order("0000000005", order_type="limit", stop_price=None)
+    for _ in range(3):
+        assert await bench.poll(row) == []
+    assert (bench.broker.calls, bench.alerts) == (4, [])
+
+
 async def test_limit_3_a_new_poller_tells_it_again(bench: Bench) -> None:
     await bench.order()
     first = bench.scheduler
