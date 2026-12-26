@@ -166,6 +166,7 @@ class TradeRecorder:
             order_type=event.order_type,
             reason=event.reason,
             timestamp=event.timestamp,
+            order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
         )
@@ -190,6 +191,7 @@ class TradeRecorder:
             order_type=event.order_type,
             reason=event.error_message,
             timestamp=event.timestamp,
+            order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
         )

@@ -78,8 +78,8 @@ class TradeRecord:
     거부·실패·취소·정정의 행은 그 이벤트를 만든 시각, 대사 보정의 행은 보정을
     기록한 시각."""
     order_id: str | None = None
-    """내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. 거부·실패·대사 보정의 행은
-    None이다."""
+    """내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. v0.13.0까지 저장된
+    거부·실패의 행은 None이고, 대사 보정의 행은 None일 수 있다."""
     exchange: str = "KRX"
     account_id: str = ""
     currency: str = "KRW"

@@ -85,6 +85,10 @@ def _reasons(
 ) -> list[tuple[str, str, str]]:
     """거절된 거래마다의 (유형, 방향, 사유)."""
     infos = [daemon.cli("trade", "info", t["trade_id"])["data"] for t in rejected]
+    for info in infos:
+        assert info["status"] == "rejected", info
+        assert info["order_id"], info
+        assert info["order_id"] != info["trade_id"], info
     return sorted((i["order_type"], i["side"], i["reason"]) for i in infos)
 
 
