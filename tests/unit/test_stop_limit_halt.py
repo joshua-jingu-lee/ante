@@ -77,6 +77,7 @@ class World:
         self.rig, self.kind = rig, kind
         self.trace: list[str] = []
         self.closed_at_lookup: list[bool] = []
+        self.after_reclaim: list[dict[str, float]] = []
         self.broker = Broker(self.trace)
         rig.broker = self.broker  # type: ignore[assignment]
 
@@ -115,6 +116,7 @@ class World:
         async def reclaim_bot_reservations(bot_id: str) -> None:
             self.trace.append("reclaim")
             await reclaim(bot_id)
+            self.after_reclaim.append(dict(self.treasury.get_reservations(bot_id)))
 
         self.rig.tracker.get_open_orders = get_open_orders  # type: ignore[method-assign]
         self.treasury.reclaim_bot_reservations = (  # type: ignore[method-assign]
@@ -278,6 +280,18 @@ async def test_the_reclaim_comes_after_the_cancels(world: World, halt: str) -> N
     first = world.trace.index("reclaim")
     last = max(i for i, t in enumerate(world.trace) if t.startswith("cancel"))
     assert last < first, world.trace
+    assert world.treasury.get_reservations(BOT) == {}
+
+
+@pytest.mark.parametrize("halt", ["account", "kill"])
+async def test_an_account_halt_reclaims_before_the_cancels(
+    world: World, halt: str
+) -> None:
+    """회수가 앞이어도 열린 주문의 예약은 남고, 뒤이은 취소가 그것을 푼다."""
+    await world.ready(halt)
+    await world.halt(halt)
+    assert world.trace == ["reclaim", "lookup", *(f"cancel {o}" for o in ORDERS)]
+    assert world.after_reclaim == [dict.fromkeys(ORDERS, AMOUNT)]
     assert world.treasury.get_reservations(BOT) == {}
 
 
