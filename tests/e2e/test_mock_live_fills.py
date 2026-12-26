@@ -310,6 +310,9 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert [(t["status"], t["quantity"]) for t in rejected_trades] == [
         ("failed", float(REJECT.quantity))
     ], rejected_trades
+    failed = daemon.cli("trade", "info", rejected_trades[0]["trade_id"])["data"]
+    assert failed["order_id"], failed
+    assert failed["order_id"] != failed["trade_id"], failed
     assert _budget(daemon, REJECT)["reserved"] == 0
     assert daemon.cli("bot", "status", REJECT.bot_id)["data"]["bot"]["status"] == (
         "running"
