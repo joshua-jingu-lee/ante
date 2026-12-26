@@ -224,7 +224,8 @@ def _accepted_order_types() -> set[Hashable]:
         ],
         "kis-domestic, 실전투자": [("kis-domestic", real, TradingMode.LIVE)],
         "kis-domestic, 모의투자": [("kis-domestic", paper, TradingMode.LIVE)],
-        "mock, test": [(kind, {}, TradingMode.LIVE) for kind in ("mock", "test")],
+        "mock": [("mock", {}, TradingMode.LIVE)],
+        "test": [("test", {}, TradingMode.LIVE)],
         "정의가 없는 어댑터의 실전 계좌": [("nobody", real, TradingMode.LIVE)],
     }
     return {

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ante.core.price import is_valid_price
+
 
 @dataclass(frozen=True)
 class CommissionInfo:
@@ -29,3 +31,21 @@ class CommissionInfo:
         if side == "sell":
             return filled_value * self.sell_commission_rate
         return filled_value * self.buy_commission_rate
+
+
+@dataclass(frozen=True)
+class StopLimitTerms:
+    """스톱지정가 주문의 지정가와 조건 가격."""
+
+    limit_price: float | None
+    stop_price: float | None
+
+    def truncated(self) -> tuple[int, int] | None:
+        """정수로 자른 지정가와 조건 가격.
+
+        둘 가운데 하나라도 유한한 양수가 아니거나 자른 값이 1보다 작으면 ``None``.
+        """
+        if not is_valid_price(self.limit_price) or not is_valid_price(self.stop_price):
+            return None
+        limit, stop = int(self.limit_price), int(self.stop_price)
+        return (limit, stop) if min(limit, stop) >= 1 else None

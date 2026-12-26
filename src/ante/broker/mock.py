@@ -12,11 +12,17 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
+from ante.broker.base import (
+    BrokerAdapter,
+    ensure_order_side,
+    ensure_order_type,
+    ensure_stop_limit_prices,
+)
 from ante.broker.exceptions import BrokerError, OrderNotFoundError
-from ante.broker.models import CommissionInfo
+from ante.broker.models import CommissionInfo, StopLimitTerms
 from ante.core import clock
 from ante.core.price import is_valid_price
+from ante.core.time import business_date_kst
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +113,7 @@ class MockPosition:
 
 @dataclass
 class MockOrder:
-    """Mock 주문 기록."""
+    """Mock 주문 기록. ``stop_price``는 아직 발동하지 않은 스톱지정가에만 있다."""
 
     order_id: str
     symbol: str
@@ -118,6 +124,7 @@ class MockOrder:
     order_type: str
     status: str
     created_at: datetime = field(default_factory=lambda: clock.now(UTC))
+    stop_price: float | None = None
 
 
 class MockBrokerAdapter(BrokerAdapter):
@@ -164,8 +171,8 @@ class MockBrokerAdapter(BrokerAdapter):
 
     @classmethod
     def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
-        """시장가와 지정가. 가격의 조건을 흉내 내지 않는다."""
-        return frozenset({"market", "limit"})
+        """시장가와 지정가와 스톱지정가."""
+        return frozenset({"market", "limit", "stop_limit"})
 
     async def connect(self) -> None:
         """Mock 연결 (항상 성공). 멱등: 이미 연결됐으면 no-op."""
@@ -247,6 +254,10 @@ class MockBrokerAdapter(BrokerAdapter):
         if self._fill_mode == FillMode.REJECT:
             msg = f"Mock 주문 거부: {symbol} {side} {quantity}"
             raise BrokerError(msg)
+        if order_type == "stop_limit":
+            ensure_stop_limit_prices(price, stop_price)
+            if side == "sell":
+                self._check_sellable(symbol, quantity)
 
         order_id = str(uuid.uuid4())[:8]
         exec_price = price if price is not None else self._get_price(symbol)
@@ -261,6 +272,13 @@ class MockBrokerAdapter(BrokerAdapter):
             order_type=order_type,
             status="pending",
         )
+
+        if order_type == "stop_limit":
+            order.stop_price = stop_price
+            self._trigger_if_touched(order)
+            self._orders[order_id] = order
+            logger.info("Mock 스톱지정가 접수: %s %s %s", order_id, side, symbol)
+            return order_id
 
         if self._fill_mode == FillMode.DELAYED:
             self._orders[order_id] = order
@@ -283,7 +301,9 @@ class MockBrokerAdapter(BrokerAdapter):
         )
         return order_id
 
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(
+        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+    ) -> bool:
         """주문 취소."""
         order = self._orders.get(order_id)
         if order is None:
@@ -306,6 +326,8 @@ class MockBrokerAdapter(BrokerAdapter):
         order = self._orders.get(order_id)
         if order is None:
             raise OrderNotFoundError(f"주문을 찾을 수 없음: {order_id}")
+        if order.order_type == "stop_limit":
+            raise BrokerError(f"스톱지정가 주문은 정정할 수 없음: {order_id}")
         if order.status in ("filled", "cancelled", "rejected"):
             return False
         if price is not None:
@@ -346,8 +368,10 @@ class MockBrokerAdapter(BrokerAdapter):
         from_date: str | None = None,
         to_date: str | None = None,
     ) -> list[dict[str, Any]]:
-        """주문/체결 이력 조회. 지연 모드의 주문은 정해진 차례의 조회에서 체결된다."""
+        """주문/체결 이력 조회. 스톱지정가의 끝과 지연 주문의 체결과 발동을 진행한다."""
+        self._expire_stop_limits()
         self._advance_delayed()
+        self._trigger_stop_limits()
         results = []
         for order in self._orders.values():
             results.append(
@@ -402,6 +426,46 @@ class MockBrokerAdapter(BrokerAdapter):
         """테스트용: 체결 모드 변경."""
         self._fill_mode = mode
 
+    def _expire_stop_limits(self) -> None:
+        """접수일(한국 날짜)이 지난 스톱지정가의 남은 수량을 취소로 끝낸다."""
+        today = business_date_kst()
+        for order in self._orders.values():
+            if (
+                order.order_type == "stop_limit"
+                and order.status in ("pending", "partially_filled")
+                and business_date_kst(order.created_at) < today
+            ):
+                order.status = "cancelled"
+                self._polls_left.pop(order.order_id, None)
+
+    def _trigger_stop_limits(self) -> None:
+        """대기 중인 스톱지정가마다 발동을 판정한다."""
+        for order in self._orders.values():
+            if order.status == "pending" and order.stop_price is not None:
+                self._trigger_if_touched(order)
+
+    def _trigger_if_touched(self, order: MockOrder) -> None:
+        """현재가가 조건 가격에 닿았으면 체결 모드의 지정가로 효력을 준다."""
+        stop, now = order.stop_price, self._get_price(order.symbol)
+        if stop is None or (now < stop if order.side == "buy" else now > stop):
+            return
+        order.stop_price = None
+        self._advance_stop_limit(order, delayed=self._fill_mode == FillMode.DELAYED)
+
+    def _advance_stop_limit(self, order: MockOrder, *, delayed: bool) -> None:
+        """발동한 스톱지정가를 체결하거나 지연에 넣고, 보유가 모자라면 거부로 끝낸다."""
+        quantity = self._calculate_fill_quantity(order.quantity)
+        try:
+            if not delayed:
+                self._execute_fill(order, quantity, order.price)
+                return
+            if order.side == "sell":
+                self._check_sellable(order.symbol, quantity)
+            self._polls_left[order.order_id] = self._delay_polls
+        except BrokerError as exc:
+            order.status = "rejected"
+            logger.warning("Mock 스톱지정가 거부: %s — %s", order.order_id, exc)
+
     def _advance_delayed(self) -> None:
         """지연 주문마다 남은 조회 수를 줄이고, 0이 된 주문을 체결한다."""
         for order_id, remaining in list(self._polls_left.items()):
@@ -410,7 +474,10 @@ class MockBrokerAdapter(BrokerAdapter):
                 continue
             del self._polls_left[order_id]
             order = self._orders[order_id]
-            self._execute_fill(order, order.quantity, order.price)
+            if order.order_type == "stop_limit":
+                self._advance_stop_limit(order, delayed=False)
+            else:
+                self._execute_fill(order, order.quantity, order.price)
 
     def _calculate_fill_quantity(self, quantity: float) -> float:
         """체결 모드에 따른 체결 수량 계산."""

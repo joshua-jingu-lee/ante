@@ -18,6 +18,7 @@ from ante.account.service import AccountService
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
+from ante.broker.models import StopLimitTerms
 from ante.broker.order_types import account_order_types
 from ante.broker.test import TestBrokerAdapter
 from ante.cli.commands.account import _resolve_credentials
@@ -137,7 +138,7 @@ ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
     ),
     "live-mock": (
         account("mock", LIVE),
-        [PLACED, PLACED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+        [PLACED, PLACED, REFUSED, REGISTERED, REFUSED, REFUSED, REFUSED],
     ),
     "live-test": (
         account("test", LIVE),
@@ -262,8 +263,16 @@ def test_a_config_that_is_not_a_mapping_is_read_as_empty(config: object) -> None
     assert account_order_types("kis-domestic", config, LIVE) == {"market", "limit"}
 
 
-@pytest.mark.parametrize("build_adapter", [MockBrokerAdapter, TestBrokerAdapter])
-@pytest.mark.parametrize("kind", ["stop", "stop_limit", "LIMIT", None, []])
+@pytest.mark.parametrize(
+    ("build_adapter", "kind"),
+    [
+        *((MockBrokerAdapter, kind) for kind in ("stop", "LIMIT", None, [])),
+        *(
+            (TestBrokerAdapter, kind)
+            for kind in ("stop", "stop_limit", "LIMIT", None, [])
+        ),
+    ],
+)
 async def test_the_fake_brokers_refuse_a_type_they_do_not_take(
     build_adapter: Callable[[dict[str, Any]], Any], kind: Any
 ) -> None:
@@ -818,3 +827,14 @@ async def test_a_failed_lookup_still_fails_the_other_types(
     assert chain.counts() == {"실패": 1, "알림": 1, "제출": 1}
     (failed,) = chain.seen[OrderFailedEvent]
     assert failed.error_code == "account_status_unavailable"
+
+
+async def test_the_test_broker_ignores_the_terms_of_a_cancel() -> None:
+    """``test`` 는 스톱지정가의 값을 받고 쓰지 않는다. 체결되지 않은 주문이 취소된다."""
+    broker = TestBrokerAdapter({})
+    order = await broker.place_order("000001", "buy", 1)
+    broker._orders[order].status = "pending"
+    terms = StopLimitTerms(limit_price=890.0, stop_price=900.0)
+
+    assert await broker.cancel_order(order, stop_limit=terms)
+    assert not await broker.cancel_order(order, stop_limit=terms)
