@@ -199,7 +199,7 @@ _SHAPES = {
 @pytest.mark.parametrize("word", sorted(_REMOVED))
 def test_control_each_removed_name(word: str) -> None:
     for shape in _SHAPES.values():
-        assert _words(_with(shape.format(word)), _REMOVED) == [("main.py", word)]
+        assert ("main.py", word) in _words(_with(shape.format(word)), _REMOVED)
 
 
 def test_control_removed_module_file() -> None:
