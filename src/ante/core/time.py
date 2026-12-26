@@ -88,10 +88,32 @@ def business_date_kst(when: datetime | None = None) -> str:
     return moment.astimezone(_KST).strftime("%Y%m%d")
 
 
+def duration_text(duration: timedelta) -> str:
+    """걸린 시간을 큰 단위부터 둘까지 적는다(0인 둘째 단위는 뺀다)."""
+    rest = int(duration.total_seconds())
+    if rest < 1:
+        return "1초 미만"
+    counts = []
+    for unit, size in (("일", 86400), ("시간", 3600), ("분", 60), ("초", 1)):
+        count, rest = divmod(rest, size)
+        counts.append((count, unit))
+    first = next(i for i, (count, _) in enumerate(counts) if count)
+    return " ".join(f"{n}{unit}" for n, unit in counts[first : first + 2] if n)
+
+
+def kst_clock_texts(start: datetime, end: datetime) -> tuple[str, str]:
+    """두 시각의 한국 시간 표기. 날짜가 같으면 시각만, 다르면 월-일을 붙인다."""
+    first, last = start.astimezone(_KST), end.astimezone(_KST)
+    form = "%H:%M:%S" if first.date() == last.date() else "%m-%d %H:%M:%S"
+    return first.strftime(form), last.strftime(form)
+
+
 __all__ = [
     "InvalidIsoDateError",
     "business_date_kst",
     "default_order_history_range",
+    "duration_text",
     "format_utc",
     "iso_to_kis_date",
+    "kst_clock_texts",
 ]

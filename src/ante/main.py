@@ -22,6 +22,7 @@ from ante.account.readiness import (
 from ante.bot.manager import require_budget_target
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
+from ante.core.time import duration_text, kst_clock_texts
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
 from ante.ipc.server import oserror_at, socket_answers
@@ -233,6 +234,7 @@ class Services:
     api_gateway: Any = None
     stream_integrations: dict[str, Any] = field(default_factory=dict)
     stream_down_since: dict[str, datetime] = field(default_factory=dict)
+    readiness_problems: dict[str, dict[str, datetime]] = field(default_factory=dict)
     reconcile_schedulers: dict[str, Any] = field(default_factory=dict)
     fill_schedulers: dict[str, Any] = field(default_factory=dict)
     fill_catch_up_failed_accounts: set[str] = field(default_factory=set)
@@ -300,6 +302,54 @@ def _mark_runtime_not_ready(
     """registry not_ready mark. registry 미주입 환경에서는 no-op."""
     if s.runtime_readiness is not None:
         s.runtime_readiness.mark_not_ready(account_id, flag, reason)
+
+
+_BROKER_PROBLEM = "Broker 연결 실패"
+_TREASURY_PROBLEM = "Treasury 잔고 동기화 실패"
+
+_READINESS_ENDINGS = (
+    (_BROKER_PROBLEM, "증권사에 다시 연결했습니다."),
+    (
+        _TREASURY_PROBLEM,
+        "잔고 동기화를 다시 시작했습니다. 첫 결과는 아직 확인하지 않았습니다.",
+    ),
+)
+
+
+def _remember_readiness_problem(s: Services, account_id: str, title: str) -> None:
+    """계좌에 문제를 처음 알린 시각을 적는다(같은 제목이 되풀이되면 그대로)."""
+    problems = s.readiness_problems.setdefault(account_id, {})
+    problems.setdefault(title, clock.now(UTC))
+
+
+async def _notify_readiness_recovered(s: Services, account_id: str) -> None:
+    """문제를 알렸던 계좌면 기억을 비우고 「계좌 거래 준비 회복」 알림을 낸다."""
+    problems = s.readiness_problems.pop(account_id, None)
+    if not problems or s.eventbus is None:
+        return
+    since, now = min(problems.values()), clock.now(UTC)
+    since_text, now_text = kst_clock_texts(since, now)
+    lines = [
+        f"계좌 {account_id}의 거래 준비가 {now_text}에 돌아왔습니다. 문제를 처음 "
+        f"알린 시각은 {since_text}이고, 걸린 시간은 {duration_text(now - since)}입니다."
+    ]
+    lines.extend(
+        f"끝난 문제: {title}. {ending}"
+        for title, ending in _READINESS_ENDINGS
+        if title in problems
+    )
+    lines.append(
+        "킬 스위치나 거래 규칙으로 막힌 주문, 실시간 시세의 끊김은 이것으로 "
+        "풀리지 않습니다."
+    )
+    await s.eventbus.publish(
+        NotificationEvent(
+            level="info",
+            title="계좌 거래 준비 회복",
+            message="\n".join(lines),
+            category="system",
+        )
+    )
 
 
 def _mark_fill_reconcile_global_skip(s: Services, accounts: list[Any]) -> None:
@@ -820,10 +870,11 @@ async def _init_gateway(s: Services) -> None:
             from ante.eventbus.events import NotificationEvent
 
             if s.eventbus is not None:
+                _remember_readiness_problem(s, account.account_id, _BROKER_PROBLEM)
                 await s.eventbus.publish(
                     NotificationEvent(
                         level="error",
-                        title="Broker 연결 실패",
+                        title=_BROKER_PROBLEM,
                         message=(
                             f"계좌 {account.account_id} 브로커 연결에 실패했습니다."
                             " 주문 실행이 불가능할 수 있습니다."
@@ -1237,11 +1288,14 @@ async def _self_healing_recover_account(s: Services, account: Any) -> bool:
     if broker_just_recovered:
         _mark_runtime_ready(s, account_id, ReadinessFlag.BROKER)
         logger.info("Readiness self-healing: broker 회복 — account=%s", account_id)
-    return s.runtime_readiness.active_trading_ready(
+    ready = s.runtime_readiness.active_trading_ready(
         account_id,
         broker_type=account.broker_type,
         trading_mode=account.trading_mode,
     )
+    if ready:
+        await _notify_readiness_recovered(s, account_id)
+    return ready
 
 
 async def _readiness_self_healing_loop(s: Services, targets: list[Any]) -> None:
@@ -1684,10 +1738,11 @@ async def _init_treasury_sync(s: Services, accounts: list[Any]) -> None:
             from ante.eventbus.events import NotificationEvent
 
             if s.eventbus is not None:
+                _remember_readiness_problem(s, account.account_id, _TREASURY_PROBLEM)
                 await s.eventbus.publish(
                     NotificationEvent(
                         level="error",
-                        title="Treasury 잔고 동기화 실패",
+                        title=_TREASURY_PROBLEM,
                         message=(
                             f"계좌 {account.account_id} Treasury 잔고 동기화에"
                             " 실패했습니다. 봇 운영 시 잔고 불일치가"

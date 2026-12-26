@@ -2856,6 +2856,6 @@ async def test_recovery_shows_dates_when_outage_crosses_midnight(
     ],
 )
 def test_downtime_text(seconds: float, text: str) -> None:
-    from ante.gateway.stream_integration import _downtime_text
+    from ante.core.time import duration_text
 
-    assert _downtime_text(timedelta(seconds=seconds)) == text
+    assert duration_text(timedelta(seconds=seconds)) == text
