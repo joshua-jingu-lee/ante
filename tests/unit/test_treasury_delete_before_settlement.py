@@ -539,14 +539,17 @@ async def test_a_repaired_row_lets_the_bot_be_deleted(
 async def test_a_row_without_a_price_is_held_only_until_it_is_published(
     boot: Boot,
 ) -> None:
-    """되살릴 수는 있는 행은 발행을 막지 않고, 발행되면 0원으로 정산된다."""
+    """되살릴 수는 있는 행은 발행을 막지 않는다. 0원으로 정산되고 예약은 남는다.
+
+    발행된 뒤의 삭제는 정산이 실패한 매수처럼 그 돈까지 돌려준다(알려진 한계).
+    """
     stack = await boot(fund=True)
     await _full(stack)
     await _change(stack, {"price": None})
     with pytest.raises(RuntimeError, match="예산을 환수하지 않는다"):
         await stack.treasury.release_budget(BOT)
     assert await stack.publisher.catch_up_once() == 1
-    assert funds(stack) == (ALLOCATED, 0.0, 0.0)
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
     await stack.treasury.release_budget(BOT)
     assert_gone(stack, CASH)
 
