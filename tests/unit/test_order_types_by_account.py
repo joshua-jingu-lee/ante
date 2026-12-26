@@ -473,6 +473,20 @@ async def test_refusals_through_the_night_are_told_in_the_daytime(
     assert {t.date() for t in at if 7 <= t.hour < 23} >= days
 
 
+async def test_refusals_only_at_night_are_all_told_at_night(
+    virtual: Chain, fixed: Fixed
+) -> None:
+    """알려진 한계: 엔진은 무음을 보지 않는다. 밤에만 거부되면 낮의 발행이 없다."""
+    at: list[datetime] = []
+    virtual.bus.subscribe(NotificationEvent, lambda _: at.append(fixed.at))
+    nights = [NOON.replace(hour=2) + timedelta(days=n) for n in range(5)]
+    for fixed.at in nights:
+        await virtual.ask("stop")
+
+    assert at == nights
+    assert [t for t in at if 7 <= t.hour < 23] == []
+
+
 async def test_a_clock_that_goes_back_does_not_silence_the_notice(
     virtual: Chain, fixed: Fixed
 ) -> None:
@@ -504,7 +518,8 @@ async def test_a_cancelled_notice_is_told_at_the_next_refusal(
             await asyncio.wait_for(entered.wait(), 5)
         finally:
             work.cancel()
-            await asyncio.gather(work, return_exceptions=True)
+            (ended,) = await asyncio.gather(work, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError)
     assert virtual.counts() == {"거부": 1}
 
     await virtual.ask("stop")
@@ -624,6 +639,21 @@ async def test_a_wrong_price_is_told_again_after_the_interval_and_not_lost(
         fixed.at = NOON + timedelta(hours=hours)
         await real.ask("stop_limit", price=None)
         assert real.counts()["알림"] == notices
+
+
+async def test_another_reason_of_the_same_order_waits_for_the_interval(
+    real: Chain, fixed: Fixed
+) -> None:
+    """지정가를 고친 뒤 조건 가격이 틀려도 6시간 안에는 둘째 알림이 없다."""
+    await real.ask("stop_limit", price=None)
+    await real.ask("stop_limit", stop_price=None)
+    first, second = real.seen[OrderRejectedEvent]
+    assert first.reason != second.reason
+    assert real.counts() == {"거부": 2, "알림": 1}
+
+    fixed.at = NOON + timedelta(hours=6)
+    await real.ask("stop_limit", stop_price=None)
+    assert real.counts() == {"거부": 3, "알림": 2}
 
 
 async def test_an_unaccepted_stop_limit_is_told_by_its_type(virtual: Chain) -> None:
