@@ -3,8 +3,9 @@
 고정 자료(``tests/fixtures/kis_order_query_baseline.json``)는 고치기 전의 코드에서
 ``tests.unit.kis_order_query_matrix``로 한 번 뽑았다.
 ``tests.unit.kis_order_query_changes``가 칸의 이름에서 고른 칸만 뒤의 기대로 덮고,
-나머지 칸은 고정 자료와 같아야 한다. 어긋나는 칸은 코드를 고친다 — 고정 자료를
-다시 뽑지 않는다. 세션은 모두 가짜다.
+나머지 칸은 고정 자료와 같아야 한다. 일별 체결의 행에 더해진 네 칸(#3858)은 이 표의
+원시 행에 없으므로 늘 빈 값이고, 그 값을 기대에 더한다. 어긋나는 칸은 코드를
+고친다 — 고정 자료를 다시 뽑지 않는다. 세션은 모두 가짜다.
 """
 
 from __future__ import annotations
@@ -20,6 +21,13 @@ from tests.unit import kis_order_query_matrix as matrix
 
 _CELLS = matrix.cells()
 
+_NOT_GIVEN = {
+    "original_order_id": "",
+    "stop_price": None,
+    "rejected_quantity": None,
+    "cancelled": None,
+}
+
 
 @pytest.fixture(scope="module")
 def _baseline() -> dict[str, dict[str, Any]]:
@@ -31,7 +39,10 @@ def _baseline() -> dict[str, dict[str, Any]]:
 
 def _expected(name: str, baseline: dict[str, dict[str, Any]]) -> dict[str, Any]:
     after = changes.after(name)
-    return baseline[name] if after is None else after
+    expected = baseline[name] if after is None else after
+    if not (name.startswith("history__") and isinstance(expected.get("value"), list)):
+        return expected
+    return {**expected, "value": [{**row, **_NOT_GIVEN} for row in expected["value"]]}
 
 
 def test_cell_names_match_the_fixture(_baseline: dict[str, dict[str, Any]]) -> None:
