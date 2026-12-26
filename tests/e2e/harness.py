@@ -28,7 +28,7 @@ from typing import IO, Any
 from uuid import uuid4
 
 from tests.e2e import judges
-from tests.e2e.netguard import clock_shift, kill_gate
+from tests.e2e.netguard import clock_shift, kill_gate, variant
 
 E2E_NODEID_PREFIX = "tests/e2e/"
 TEST_TIME_LIMIT_SECONDS = 180.0
@@ -1064,12 +1064,32 @@ class DaemonHarness:
         if self.cancel_gate:
             env[CANCEL_GATE_ENV] = str(self.cancel_gate_dir)
             env[CANCEL_GATE_MARKER_ENV] = str(self.cancel_gate_marker_path)
-        if self._clock_shift is not None:
-            env[clock_shift.SHIFT_ENV] = repr(self._clock_shift)
-            env[clock_shift.MARKER_ENV] = str(self.clock_marker_path)
+        name = os.environ.get(variant.VARIANT_ENV)
+        if name:
+            env[variant.VARIANT_ENV] = name
+            env[variant.MARKER_ENV] = str(self.root / "variant-pids")
+        if name != "v6":
+            env |= self._clock_env()
         if self.token is not None:
             env["ANTE_MEMBER_TOKEN"] = self.token
         return env
+
+    def _clock_env(self) -> dict[str, str]:
+        if self._clock_shift is None:
+            return {}
+        return {
+            clock_shift.SHIFT_ENV: repr(self._clock_shift),
+            clock_shift.MARKER_ENV: str(self.clock_marker_path),
+        }
+
+    def _check_variant(self) -> None:
+        name = os.environ.get(variant.VARIANT_ENV)
+        if name not in variant.PRODUCT:
+            return
+        path = self.root / "variant-pids"
+        pids = path.read_text(encoding="utf-8").split() if path.exists() else []
+        if str(self.daemon_pid) not in pids:
+            raise HarnessError("변형이 데몬에 실리지 않았다\n" + self.diagnostics())
 
     def cli_argv(self, *args: str) -> list[str]:
         ante = installed_ante()
@@ -1251,6 +1271,7 @@ class DaemonHarness:
         self._check_origins(self.daemon_pid)
         self._check_kill_gate(kill_at)
         self._check_clock()
+        self._check_variant()
         spawned.boot.ready = True
         ready = time.monotonic() - spawned.started
         if spawned.step is not None:
@@ -1276,7 +1297,7 @@ class DaemonHarness:
         if self.proc is not None and self.proc.poll() is None:
             raise HarnessError("이전 데몬의 래퍼가 아직 끝나지 않았다")
         self._check_origins()
-        env = self.env()
+        env = self.env() | self._clock_env()
         if kill_at is not None:
             env |= self._kill_env(kill_at)
         self._kill_at = kill_at

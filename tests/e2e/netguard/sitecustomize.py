@@ -96,5 +96,8 @@ if os.environ.get(CANCEL_GATE_ENV):
 if os.environ.get(KILL_GATE_ENV):
     import kill_gate  # noqa: F401
 
-if os.environ.get(CLOCK_SHIFT_ENV):
+if os.environ.get(CLOCK_SHIFT_ENV) and os.environ.get("ANTE_E2E_VARIANT") != "v5":
     import clock_shift  # noqa: F401
+
+if os.environ.get("ANTE_E2E_VARIANT"):
+    import variant  # noqa: F401
