@@ -4,6 +4,7 @@
 - 감시를 부르는 자리는 폴의 하나이고 체결의 반영과 만료의 뒤다.
 - 감시는 주문, 취소, 체결의 반영, 추적기의 쓰기를 부르지 않는다.
 - 알림의 제목 넷은 감시의 모듈에 리터럴로 있다.
+- 감시의 장 마감 시각은 계좌의 ``trading_hours_end`` 에서 읽지 않는다.
 - 이력을 밖으로 내는 자리는 CLI와 IPC의 둘이고 둘 다 고르는 함수를 지난다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 달라지는지 본다.
@@ -14,6 +15,8 @@ from __future__ import annotations
 import ast
 import inspect
 from pathlib import Path
+
+import pytest
 
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit._stop_limit_bench import ENDED, MISSING, PRICE, UNKNOWN
@@ -33,6 +36,18 @@ STEP = (POLLER, "FillReconcileScheduler._watch_stop_limits")
 TELL = (POLLER, "FillReconcileScheduler._tell_stop_limits")
 JOINED = (POLLER, "FillReconcileScheduler._filled_since_start")
 CLI = ("cli/commands/broker.py", "order_history._run_order_history")
+ASSEMBLY = ("main.py", "_register_fill_scheduler_for_account")
+CLOSE = "trading_hours_end"
+GIVEN = {
+    "broker",
+    "order_tracker",
+    "fill_applier",
+    "account_id",
+    "trade_service",
+    "eventbus",
+    "fallback_enabled",
+    "instrument_service",
+}
 IPC = ("ipc/registry.py", "_handle_broker_order_history")
 
 
@@ -116,6 +131,36 @@ def imported(sources: _Sources, path: str) -> set[str]:
     }
 
 
+def close_readers(sources: _Sources) -> set[_Site]:
+    """감시, 폴러, 폴러의 조립에서 계좌의 거래 종료 시각을 이름이나 글자로 쓰는 자리."""
+    places = {path: sources[path] for path in (WATCH, POLLER, ASSEMBLY[0])}
+    return {
+        site
+        for site, node in _nodes(places)
+        if (site[0] != ASSEMBLY[0] or site == ASSEMBLY)
+        and CLOSE
+        in {
+            getattr(node, "attr", None),
+            getattr(node, "id", None),
+            getattr(node, "arg", None),
+            getattr(node, "value", None),
+        }
+    }
+
+
+def given_to_the_poller(sources: _Sources) -> list[tuple[_Site, set[str]]]:
+    """폴러를 만드는 자리와 넘기는 인자의 이름. 이름 없는 인자는 그 글이다."""
+    return [
+        (
+            site,
+            {ast.unparse(arg) for arg in node.args}
+            | {k.arg or ast.unparse(k.value) for k in node.keywords},
+        )
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Call) and _name(node.func) == "FillReconcileScheduler"
+    ]
+
+
 def test_every_adapter_that_takes_a_stop_limit_gives_the_four_columns() -> None:
     modules = stop_limit_modules()
     assert modules == {"broker/kis.py", "broker/mock.py"}
@@ -152,6 +197,15 @@ def test_the_watch_only_reads() -> None:
         if isinstance(node, ast.Await | ast.AsyncFunctionDef)
     ]
     assert waits == []
+
+
+def test_the_watch_does_not_read_the_close_from_the_account() -> None:
+    """「15:30은 계좌의 ``trading_hours_end`` 에서 읽지 않는다」(adapter/18).
+
+    도우미를 거친 값도 잡으려고 인자의 이름을 고정한다. 인자를 더하면 목록도 고친다.
+    """
+    assert close_readers(_sources()) == set()
+    assert given_to_the_poller(_sources()) == [(ASSEMBLY, GIVEN)]
 
 
 def test_the_four_titles_are_written_in_the_watch() -> None:
@@ -201,3 +255,48 @@ def test_a_history_that_skips_the_choice_is_found() -> None:
         '    return {"orders": rows}\n',
     )
     assert [s for s, _ in calls(changed, "public_order_history")] == [CLI]
+
+
+_CLOSE_LINE = "    return day.replace(hour=15, minute=30, tzinfo=_KST)\n"
+_WATCH_LINE = "        self._stop_limit_watch = StopLimitWatch()\n"
+_LAST_GIVEN = "        fallback_enabled=fallback_enabled,\n"
+_MAKING = "    scheduler = FillReconcileScheduler(\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "where"),
+    [
+        (
+            WATCH,
+            _CLOSE_LINE,
+            "    return _at(day, order.trading_hours_end)\n",
+            "_regular_close",
+        ),
+        (
+            POLLER,
+            _WATCH_LINE,
+            '        self._close = getattr(broker, "trading_hours_end")\n'
+            + _WATCH_LINE,
+            "FillReconcileScheduler.__init__",
+        ),
+        (
+            ASSEMBLY[0],
+            _MAKING,
+            "    close = account.trading_hours_end\n" + _MAKING,
+            ASSEMBLY[1],
+        ),
+    ],
+    ids=["watch", "poller", "assembly"],
+)
+def test_a_close_read_from_the_account_is_found(
+    path: str, old: str, new: str, where: str
+) -> None:
+    assert close_readers(_changed(path, old, new)) == {(path, where)}
+
+
+@pytest.mark.parametrize("extra", ["close=_close_of(account)", "**_more(account)"])
+def test_another_thing_given_to_the_poller_is_found(extra: str) -> None:
+    changed = _changed(ASSEMBLY[0], _LAST_GIVEN, f"{_LAST_GIVEN}        {extra},\n")
+    [(site, given)] = given_to_the_poller(changed)
+    assert site == ASSEMBLY
+    assert len(given - GIVEN) == 1

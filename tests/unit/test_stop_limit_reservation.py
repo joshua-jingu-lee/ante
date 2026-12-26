@@ -96,6 +96,36 @@ async def test_a_failed_submit_releases_it(desk: Desk, answer: Any) -> None:
     assert desk.problems() == []
 
 
+async def test_an_unknown_submit_the_broker_took_fills_without_a_reservation(
+    desk: Desk,
+) -> None:
+    """「접수 여부 미상 — 실제로 접수됐으면 예약 없이 체결될 수 있다」(treasury/04).
+
+    증권사가 주문을 받고 답만 잃는다. 추적되는 다른 지정가가 폴러를 조회하게 한다.
+    """
+    exchange = desk.exchange
+
+    def taken_but_unanswered() -> TimeoutError:
+        exchange._place(exchange.sent[-1][1])
+        return TimeoutError()
+
+    [tracked] = await desk.give(signal("limit"))
+    exchange.refusals = [taken_but_unanswered]
+    await desk.give(stop_limit())
+    assert desk.codes() == ["order_outcome_unknown"]
+    [_, taken] = exchange.orders
+    assert exchange.orders[taken].open
+    assert set(desk.reserved()) == {tracked}
+
+    exchange.fill(LOT, odno=taken)
+    asked = exchange.queries
+    await desk.poll()
+
+    assert exchange.queries == asked + 1
+    assert exchange.orders[taken].row["tot_ccld_qty"] == f"{LOT:g}"
+    assert set(desk.reserved()) == {tracked}
+
+
 # ── 취소 ──
 
 
