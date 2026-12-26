@@ -31,10 +31,10 @@ class LiveDataProvider(DataProvider):
     과거 봉 데이터는 ParquetStore에서 읽고, 현재가는 APIGateway 캐시를 활용한다.
     ParquetStore에 데이터가 없으면 APIGateway 경유로 폴백한다.
 
-    ``account_id`` 는 kw-only required 이며, 내부 ``_gateway.get_*`` 호출 시
-    명시 전달된다. strategy 인터페이스 (``StrategyContext.get_ohlcv``) 는
-    변경되지 않으며, ``StrategyContextFactory.create()`` 가 봇별로 새
-    인스턴스를 생성해 closure 방식으로 account_id 를 격리한다.
+    ``account_id`` 와 봉의 거래소 ``exchange`` 는 kw-only required 다. 저장소의 읽기와
+    게이트웨이의 봉 조회에 같은 거래소를 넘긴다. strategy 인터페이스
+    (``StrategyContext.get_ohlcv``) 는 둘을 받지 않고, ``StrategyContextFactory`` 가
+    봇별로 새 인스턴스를 만들어 격리한다.
     """
 
     def __init__(
@@ -43,6 +43,7 @@ class LiveDataProvider(DataProvider):
         parquet_store: ParquetStore | None = None,
         *,
         account_id: str,
+        exchange: str,
     ) -> None:
         from ante.account.scoping import require_account_id
 
@@ -51,6 +52,7 @@ class LiveDataProvider(DataProvider):
         self._gateway = gateway
         self._store = parquet_store
         self._account_id = account_id
+        self._exchange = exchange
 
     async def get_ohlcv(
         self,
@@ -69,7 +71,9 @@ class LiveDataProvider(DataProvider):
         """
         if self._store is not None:
             try:
-                df = self._store.read(symbol, timeframe, limit=limit)
+                df = self._store.read(
+                    symbol, timeframe, limit=limit, exchange=self._exchange
+                )
                 if not df.is_empty():
                     return df
                 logger.warning(
@@ -89,6 +93,7 @@ class LiveDataProvider(DataProvider):
             symbol,
             timeframe=timeframe,
             limit=limit,
+            exchange=self._exchange,
             account_id=self._account_id,
         )
         return _dicts_to_ohlcv_df(records)

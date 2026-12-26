@@ -462,7 +462,7 @@ class TestAPIGateway:
         from ante.account.errors import InvalidAccountIdError
 
         with pytest.raises(InvalidAccountIdError):
-            await gateway.get_ohlcv("005930", account_id="")
+            await gateway.get_ohlcv("005930", exchange="KRX", account_id="")
 
     async def test_get_positions_rejects_empty_account_id(self, gateway):
         from ante.account.errors import InvalidAccountIdError
@@ -832,7 +832,7 @@ class TestLiveDataProvider:
         mock_gateway = AsyncMock()
         mock_gateway.get_current_price = AsyncMock(return_value=50000.0)
 
-        provider = LiveDataProvider(mock_gateway, account_id="acc-test")
+        provider = LiveDataProvider(mock_gateway, account_id="acc-test", exchange="KRX")
         price = await provider.get_current_price("005930")
         assert price == 50000.0
         # SPLIT-3 (#1242): account_id 명시 전달
@@ -846,12 +846,12 @@ class TestLiveDataProvider:
 
         mock_gateway = AsyncMock()
         mock_gateway.get_ohlcv = AsyncMock(return_value=[{"close": 50000.0}])
-        provider = LiveDataProvider(mock_gateway, account_id="acc-test")
+        provider = LiveDataProvider(mock_gateway, account_id="acc-test", exchange="KRX")
         result = await provider.get_ohlcv("005930")
         assert isinstance(result, pl.DataFrame)
         assert result.to_dicts() == [{"close": 50000.0}]
         mock_gateway.get_ohlcv.assert_called_once_with(
-            "005930", timeframe="1d", limit=100, account_id="acc-test"
+            "005930", timeframe="1d", limit=100, exchange="KRX", account_id="acc-test"
         )
 
     async def test_get_ohlcv_reads_from_parquet_store(self):
@@ -873,14 +873,19 @@ class TestLiveDataProvider:
         mock_store.read = MagicMock(return_value=df)
 
         provider = LiveDataProvider(
-            mock_gateway, parquet_store=mock_store, account_id="acc-test"
+            mock_gateway,
+            parquet_store=mock_store,
+            account_id="acc-test",
+            exchange="KRX",
         )
         result = await provider.get_ohlcv("005930", timeframe="1d", limit=50)
 
         assert isinstance(result, pl.DataFrame)
         assert len(result) == 1
         assert result["close"][0] == 50000.0
-        mock_store.read.assert_called_once_with("005930", "1d", limit=50)
+        mock_store.read.assert_called_once_with(
+            "005930", "1d", limit=50, exchange="KRX"
+        )
         mock_gateway.get_ohlcv.assert_not_called()
 
     async def test_get_ohlcv_fallback_to_gateway_when_store_empty(self):
@@ -893,7 +898,10 @@ class TestLiveDataProvider:
         mock_store.read = MagicMock(return_value=pl.DataFrame())
 
         provider = LiveDataProvider(
-            mock_gateway, parquet_store=mock_store, account_id="acc-test"
+            mock_gateway,
+            parquet_store=mock_store,
+            account_id="acc-test",
+            exchange="KRX",
         )
         result = await provider.get_ohlcv("005930")
 
@@ -912,7 +920,10 @@ class TestLiveDataProvider:
         mock_store.read = MagicMock(side_effect=Exception("parquet read error"))
 
         provider = LiveDataProvider(
-            mock_gateway, parquet_store=mock_store, account_id="acc-test"
+            mock_gateway,
+            parquet_store=mock_store,
+            account_id="acc-test",
+            exchange="KRX",
         )
         result = await provider.get_ohlcv("005930")
 
@@ -924,7 +935,7 @@ class TestLiveDataProvider:
         """OHLCV 데이터 없을 때 빈 dict 반환."""
         mock_gateway = AsyncMock()
         mock_gateway.get_ohlcv = AsyncMock(return_value=[])
-        provider = LiveDataProvider(mock_gateway, account_id="acc-test")
+        provider = LiveDataProvider(mock_gateway, account_id="acc-test", exchange="KRX")
         result = await provider.get_indicator("005930", "sma")
         assert result == {}
 
@@ -934,7 +945,7 @@ class TestLiveDataProvider:
 
         mock_gateway = AsyncMock()
         with pytest.raises(InvalidAccountIdError):
-            LiveDataProvider(mock_gateway, account_id="")
+            LiveDataProvider(mock_gateway, account_id="", exchange="KRX")
 
     async def test_per_bot_isolation_passes_distinct_account_ids(self):
         """SPLIT-3 (#1242): 봇별로 인스턴스를 만들면 각자의 account_id 가
@@ -942,8 +953,8 @@ class TestLiveDataProvider:
         mock_gateway = AsyncMock()
         mock_gateway.get_current_price = AsyncMock(return_value=50000.0)
 
-        provider_a = LiveDataProvider(mock_gateway, account_id="acc-a")
-        provider_b = LiveDataProvider(mock_gateway, account_id="acc-b")
+        provider_a = LiveDataProvider(mock_gateway, account_id="acc-a", exchange="KRX")
+        provider_b = LiveDataProvider(mock_gateway, account_id="acc-b", exchange="KRX")
 
         await provider_a.get_current_price("005930")
         await provider_b.get_current_price("005930")

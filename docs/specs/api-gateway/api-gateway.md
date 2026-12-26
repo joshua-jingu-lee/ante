@@ -60,7 +60,7 @@ def _get_rate_limiter(self, account_id: str) -> RateLimiter:
 
 > 소스: [`src/ante/gateway/cache.py`](../../../src/ante/gateway/cache.py)
 
-TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지한다. **캐시 키에 `account_id`를 네임스페이스로 포함**하여 계좌별로 캐시를 분리한다.
+TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지한다. **캐시 키에 `account_id`를 네임스페이스로 포함**하여 계좌별로 캐시를 분리한다. 봉은 예외다. 키가 계좌 대신 거래소로 나뉘고(`ohlcv:{exchange}:{symbol}:{timeframe}:{limit}`), 같은 거래소의 봉을 읽는 계좌끼리 나눠 쓴다.
 
 **캐시 키 형식**: `{account_id}:{endpoint}:{symbol}` (예: `acc-001:price:005930`)
 
@@ -144,12 +144,12 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 StrategyContext에 주입되어 전략이 데이터를 조회할 때 사용.
 내부적으로 APIGateway의 캐시를 활용하여 중복 API 호출 방지. `account_id`를 기반으로 올바른 브로커를 통해 데이터를 조회한다.
 
-공개 메서드: `src/ante/gateway/data_provider.py`의 `LiveDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다). `get_ohlcv`는 ParquetStore의 읽기가 비었을 때뿐 아니라 실패했을 때도 APIGateway로 내려간다.
+공개 메서드: `src/ante/gateway/data_provider.py`의 `LiveDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다). `get_ohlcv`는 ParquetStore의 읽기가 비었을 때뿐 아니라 실패했을 때도 APIGateway로 내려간다. 두 곳에 넘기는 거래소는 [D-ACC-04](../account/02-design-decisions.md#d-acc-04-data-store와-backtest는-왜-account-밖인가)가 정한다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 
 ## 타 모듈 설계 시 참고
 
-- **Bot 스펙**: DataProviderFactory.create_live()가 LiveDataProvider 생성
+- **Bot 스펙**: `StrategyContextFactory`가 LiveDataProvider 생성
 - **Backtest 스펙**: BacktestDataProvider는 APIGateway를 거치지 않고 Parquet 직접 읽기
 - **Data Pipeline 스펙**: 수집된 데이터를 Parquet에 적재하는 별도 경로
