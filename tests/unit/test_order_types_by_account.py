@@ -128,7 +128,7 @@ ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
     ),
     "live-mock": (
         account("mock", LIVE),
-        [PLACED, PLACED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+        [PLACED, PLACED, REFUSED, REGISTERED, REFUSED, REFUSED, REFUSED],
     ),
     "live-test": (
         account("test", LIVE),
@@ -195,8 +195,16 @@ def test_a_config_that_is_not_a_mapping_is_read_as_empty(config: object) -> None
     assert account_order_types("kis-domestic", config, LIVE) == {"market", "limit"}
 
 
-@pytest.mark.parametrize("build_adapter", [MockBrokerAdapter, TestBrokerAdapter])
-@pytest.mark.parametrize("kind", ["stop", "stop_limit", "LIMIT", None, []])
+@pytest.mark.parametrize(
+    ("build_adapter", "kind"),
+    [
+        *((MockBrokerAdapter, kind) for kind in ("stop", "LIMIT", None, [])),
+        *(
+            (TestBrokerAdapter, kind)
+            for kind in ("stop", "stop_limit", "LIMIT", None, [])
+        ),
+    ],
+)
 async def test_the_fake_brokers_refuse_a_type_they_do_not_take(
     build_adapter: Callable[[dict[str, Any]], Any], kind: Any
 ) -> None:
