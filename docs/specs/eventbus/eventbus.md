@@ -56,8 +56,7 @@ override하면, `Event.__post_init__` 이 다음을 수행한다:
   `OrderModifyRejectedEvent`, `OrderValidatedEvent`, `OrderRejectedEvent`,
   `OrderApprovedEvent`, `OrderSubmittedEvent`, `OrderFilledEvent`,
   `OrderCancelledEvent`, `OrderFailedEvent`
-- Stop order / 취소 실패: `OrderCancelFailedEvent`, `StopOrderRegisteredEvent`,
-  `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`
+- 취소 실패: `OrderCancelFailedEvent`
 - 봇 lifecycle: `BotStartedEvent`, `BotStopEvent`, `BotStoppedEvent`,
   `BotErrorEvent`, `BotStepCompletedEvent`, `BotRestartExhaustedEvent` —
   `BotStopEvent` (#2145) 는 봇 중지 요청으로, 발행자(`RuleEngine`)가
@@ -285,27 +284,5 @@ Bot._publish_signals()
 > **account_id 전파 규칙**: `OrderRequestEvent`에서 시작된 `account_id`는 주문 흐름의 모든 후속 이벤트에 그대로 전파된다. 각 핸들러는 수신한 이벤트의 `account_id`를 변경 없이 다음 이벤트로 전달한다.
 
 이벤트: [이벤트 카탈로그](../../architecture/generated/event-catalog.md) (코드에서 생성된다).
-
-#### Stop Order
-
-> #3867: 스탑 주문을 등록하는 자리가 없어 아래 이벤트 셋은 지금 발행되지 않는다.
->
-> #1336: `StopOrderRegisteredEvent`, `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`는 모두 `_requires_account_id: ClassVar[bool] = True`
-> 마커를 갖는 account-scoped 이벤트로, `account_id` 가 첫 데이터 필드이며
-> `Event.__post_init__` 이 invalid fallback (`""`, `"default"`, 형식 위반)
-> 을 거부한다. `BotManager` 가 본 이벤트들을 `Bot.on_order_update` 에
-> 구독하여 전략 콜백 (`status="stop_registered" | "stop_triggered" |
-> "stop_expired"`) 으로 변환하고, `SignalChannel` 도 외부 채널에 동일한
-> `{type:"order_update", ...}` 메시지로 전달한다.
->
-> `StopOrderExpiredEvent.reason` 허용 값 (현재 코드 기준):
->
-> - `"session_ended"`: `check_session_expiry()` 가 거래 세션 종료를 감지하고
->   미트리거 주문을 만료시킬 때.
-> - `"manager_stopped"`: `StopOrderManager.stop()` 이 매니저를 중지시키며
->   활성 주문을 일괄 만료시킬 때.
->
-> 추후 `"manual_cancel"` 등 다른 reason 도입은 별도 이슈로 분리한다 (현재
-> `cancel()` 은 expired event 를 발행하지 않음).
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조

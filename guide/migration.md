@@ -81,7 +81,7 @@ v0.12.0에서 바로 올려도 해당합니다.
 
 | 칸 | 전 | 뒤 |
 |----|----|----|
-| 전략에 오는 상태 | `stop_registered`, `stop_triggered`, `stop_expired` | 오지 않는다. 다른 주문과 같은 `submitted`, `rejected`, `failed`, `cancelled`, `cancel_failed`가 오고, 정정하면 `modify_rejected`가 온다 |
+| 전략과 `signal connect`에 오는 상태 | `stop_registered`, `stop_triggered`, `stop_expired` | 오지 않는다. 다른 주문과 같은 `submitted`, `rejected`, `failed`, `cancelled`, `cancel_failed`가 오고, 정정하면 `modify_rejected`가 온다 |
 | 매수의 예산 | 발동할 때 잡았다 | 낼 때 지정가로 잡는다. 걸어 둔 만큼 다른 매수에 쓸 예산이 준다 |
 | 규칙의 평가 | 등록할 때와 발동할 때 두 번 | 낼 때의 보유로 한 번 평가하고 발동 때 다시 보지 않는다 |
 | 발동했지만 체결되지 않음 | 새 지정가 주문이 열렸다 | 같은 주문이 지정가로 남아 열려 있다 |
@@ -99,7 +99,12 @@ v0.12.0에서 바로 올려도 해당합니다.
 
 옮기는 법:
 
-1. 전략에서 `stop_registered`, `stop_triggered`, `stop_expired`를 찾아 그 분기를 없앱니다. 손절이 오늘 걸려 있는지는 [스톱지정가로 손절 걸기](strategy.md#스톱지정가로-손절-걸기)의 예시처럼 봅니다.
+1. 전략과 `signal connect`를 듣는 프로그램에서 `stop_registered`, `stop_triggered`, `stop_expired`를 찾아 그 분기를 없앱니다. 세 상태는 없어졌고, 기다리는 코드는 오류 없이 아무것도 받지 못합니다.
+   - `stop_registered`는 `submitted`로 바꿉니다.
+   - `stop_triggered`는 짝이 없습니다. 열린 주문과 체결로 압니다.
+   - `stop_expired`는 짝이 없습니다. 열린 주문의 `submitted_date`로 압니다.
+
+   손절이 오늘 걸려 있는지는 [스톱지정가로 손절 걸기](strategy.md#스톱지정가로-손절-걸기)의 예시처럼 봅니다.
 2. 매수 스톱지정가를 여럿 거는 전략은 그 금액의 합만큼 예산이 있는지 봅니다.
 3. 손절을 걸어 둔 채 시장가로 파는 전략은 먼저 취소하고 `cancelled`를 본 뒤 팔게 고칩니다.
 4. 장 전에 스탑을 내던 전략은 계좌의 거래 시간(기본 09:00부터)에 들어선 뒤에 내게 고칩니다.
