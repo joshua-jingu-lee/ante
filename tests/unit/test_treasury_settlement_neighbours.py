@@ -24,7 +24,7 @@ from tests.unit.test_treasury_stop_before_settlement import funds
 
 PRICE = 50_000.0
 LOT = 10.0
-RESERVED = LOT * PRICE * 1.00015
+RESERVED = round(LOT * PRICE * 1.00015, 4)
 FIRST = 4.0
 Boot = Callable[..., Awaitable[Stack]]
 
