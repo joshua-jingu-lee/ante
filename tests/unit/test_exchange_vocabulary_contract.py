@@ -10,14 +10,14 @@ per-surface 테스트(#1576/#1577/#1583/#1584/#1585 merged)를 보완하는
      성공 처리되지 않는다(#1561 재현 통합 고정).
   2. ``*`` 는 **StrategyMeta 표면에서만** 허용되고 그 외 모든 신규 입력
      경계에서 거부된다.
-  3. canonical 5종이 각 표면의 *exchange-vocabulary 게이트*(축 A)에서
+  3. 어휘의 값이 각 표면의 *exchange-vocabulary 게이트*(축 A)에서
      invalid-exchange로 거부되지 **않는다**.
   4. 표면 파생 집합이 SSOT(``ante.core.exchange``)에서 파생됨을 구조적으로
      고정한다(``validator.VALID_EXCHANGES`` 값 동등, ``store._KNOWN_EXCHANGES``
      identity).
 
 **test-only — src/ante 무변경**. canonical 리터럴(KRX/NYSE/NASDAQ/AMEX/
-TEST)은 테스트에 하드코딩하지 않고 전부 ``CANONICAL_EXCHANGES`` 를 import·
+TEST/US)은 테스트에 하드코딩하지 않고 전부 ``CANONICAL_EXCHANGES`` 를 import·
 parametrize한다(테스트가 SSOT를 추종). 의도된 단일 상수
 ``SAMPLE``/``"*"``/``"TEST"`` 만 리터럴로 둔다. 표면별 에러코드 문자열·
 표면별 세부 거동·axis B(preset/source 가용성)·legacy out-of-vocab read
@@ -442,7 +442,7 @@ class TestWildcardRejectionMatrix:
         assert not _has_exchange_error(_validate_strategy(tmp_path, WILDCARD))
 
 
-# ── TestCanonicalAcceptanceMatrix — canonical 5종 게이트 통과(축 A) ──
+# ── TestCanonicalAcceptanceMatrix — 어휘의 값의 게이트 통과(축 A) ──
 
 
 class TestCanonicalAcceptanceMatrix:

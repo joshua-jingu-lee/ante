@@ -13,6 +13,7 @@ from ante.account.errors import (
     AccountActivateAllFailedError,
     AccountAlreadyExistsError,
     AccountAlreadySuspendedError,
+    AccountBrokerMismatchError,
     AccountDeletedError,
     AccountHasActiveBotsError,
     AccountImmutableFieldError,
@@ -233,6 +234,12 @@ _ACCOUNT_ALREADY_EXISTS_SPEC: Final[ErrorSpec] = ErrorSpec(
 _ACCOUNT_INVALID_BROKER_TYPE_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="ACCOUNT_INVALID_BROKER_TYPE",
     category="validation",
+)
+
+_ACCOUNT_BROKER_MISMATCH_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="ACCOUNT_BROKER_MISMATCH",
+    category="validation",
+    description="계좌의 거래소·통화·시간대가 증권사 타입의 프리셋과 다름",
 )
 
 _ACCOUNT_INVALID_EXCHANGE_SPEC: Final[ErrorSpec] = ErrorSpec(
@@ -1122,6 +1129,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     AccountNotFoundError: _ACCOUNT_NOT_FOUND_SPEC,
     AccountAlreadyExistsError: _ACCOUNT_ALREADY_EXISTS_SPEC,
     InvalidBrokerTypeError: _ACCOUNT_INVALID_BROKER_TYPE_SPEC,
+    AccountBrokerMismatchError: _ACCOUNT_BROKER_MISMATCH_SPEC,
     InvalidExchangeError: _ACCOUNT_INVALID_EXCHANGE_SPEC,
     InvalidBrokerConfigError: _ACCOUNT_INVALID_BROKER_CONFIG_SPEC,
     MissingCredentialsError: _ACCOUNT_MISSING_CREDENTIALS_SPEC,

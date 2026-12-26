@@ -153,12 +153,12 @@ async def test_create_wildcard_exchange_raises(service):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exchange", sorted(CANONICAL_EXCHANGES))
 async def test_create_canonical_exchange_passes_service_gate(service, exchange):
-    """canonical 5종은 _persist_account exchange 게이트를 통과 (축 A).
+    """어휘의 값은 _persist_account exchange 게이트를 통과 (축 A).
 
     service layer 직접 생성으로 exchange 게이트만 검증한다 — preset/
     credential 결합(축 B)이 테스트 의미를 왜곡하지 않도록 모든 케이스가
     test preset을 충족하는 broker_type="test" + test credentials를 쓴다
-    (NYSE/NASDAQ/AMEX는 exchange 게이트 통과만 확인). canonical 5종은
+    (NYSE/NASDAQ/AMEX/US는 exchange 게이트 통과만 확인). 어휘의 값은
     어떤 경우에도 invalid exchange로 거부되지 않는다.
     """
     account = _make_account(account_id=f"acct-{exchange.lower()}", exchange=exchange)
@@ -1477,6 +1477,7 @@ async def test_create_seed_account_accepts_seed_kis_domestic(service):
     preset = BROKER_PRESETS["kis-domestic"]
     account = _make_account(
         account_id=preset.default_account_id,
+        exchange=preset.exchange,
         broker_type="kis-domestic",
         credentials={k: "test" for k in preset.required_credentials},
     )

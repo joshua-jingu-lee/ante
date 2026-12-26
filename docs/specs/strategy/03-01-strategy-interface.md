@@ -21,7 +21,7 @@
 | `author_id` | `str` | `"agent"` | 작성자 ID (예: `"strategy-dev-01"`) |
 | `symbols` | `list[str] \| None` | `None` | 대상 종목 (`None`이면 봇 설정에서 지정) |
 | `timeframe` | `str` | `"1d"` | 기본 타임프레임 (canonical: `1m`, `5m`, `15m`, `1h`, `1d` — core.md `## Canonical Symbol/Timeframe Vocabulary`. exact-literal 5종, alias·추가 timeframe 없음) |
-| `exchange` | `str` | `"KRX"` | 대상 거래소. 유효 값: `"KRX"`, `"NYSE"`, `"NASDAQ"`, `"AMEX"`, `"TEST"`, `"*"`. `"*"`는 시장 무관(범용) 전략 |
+| `exchange` | `str` | `"KRX"` | 대상 거래소. 유효 값: `"KRX"`, `"NYSE"`, `"NASDAQ"`, `"AMEX"`, `"TEST"`, `"US"`, `"*"`. `"*"`는 시장 무관(범용) 전략 |
 | `accepts_external_signals` | `bool` | `False` | 외부 시그널 수신 가능 여부. `True`인 전략만 시그널 채널 연결 허용 |
 
 #### exchange 필드 의미
@@ -32,6 +32,7 @@
 | `"NYSE"` | NYSE 전용 | exchange=NYSE인 계좌만 |
 | `"NASDAQ"` | NASDAQ 전용 | exchange=NASDAQ인 계좌만 |
 | `"AMEX"` | AMEX 전용 | exchange=AMEX인 계좌만 |
+| `"US"` | 미국 시장 전체 | exchange=US인 계좌만 |
 | `"TEST"` | 테스트 전용 | exchange=TEST인 계좌만 |
 | `"*"` | 시장 무관 | 모든 계좌 |
 
@@ -50,6 +51,8 @@
 | `"KRX"` | `NYSE` | **거부** — IncompatibleExchangeError |
 | `"NYSE"` | `NYSE` | 허용 |
 | `"NYSE"` | `KRX` | **거부** |
+| `"US"` | `US` | 허용 |
+| `"NYSE"`, `"NASDAQ"`, `"AMEX"` | `US` | **거부** |
 | `"*"` | `KRX` | 허용 |
 | `"*"` | `NYSE` | 허용 |
 | `"*"` | `TEST` | 허용 |

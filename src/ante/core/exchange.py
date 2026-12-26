@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 CANONICAL_EXCHANGES: frozenset[str] = frozenset(
-    {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"}
+    {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US"}
 )
 
 STRATEGY_WILDCARD: str = "*"
@@ -12,7 +12,7 @@ STRATEGY_EXCHANGES: frozenset[str] = CANONICAL_EXCHANGES | {STRATEGY_WILDCARD}
 
 
 def is_canonical(value: str) -> bool:
-    """``value`` 가 canonical exchange 5종 중 하나인지 (exact-literal).
+    """``value`` 가 canonical exchange 어휘의 값인지 (exact-literal).
 
     `*` 는 canonical exchange가 아니므로 ``False`` 다. 대소문자/별칭
     정규화는 수행하지 않는다 — 입력은 canonical 리터럴과 정확히
@@ -22,7 +22,7 @@ def is_canonical(value: str) -> bool:
 
 
 def is_strategy_allowed(value: str) -> bool:
-    """``value`` 가 strategy 표면(canonical 5종 ∪ {`*`})에서 허용되는지.
+    """``value`` 가 strategy 표면(어휘의 값 ∪ {`*`})에서 허용되는지.
 
     ``StrategyMeta.exchange`` 전용 wildcard `*` 를 포함한다. 대소문자/
     별칭 정규화는 수행하지 않는다 (exact-literal).

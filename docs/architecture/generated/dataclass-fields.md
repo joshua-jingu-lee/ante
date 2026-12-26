@@ -17,9 +17,9 @@
 |---|---|---|---|
 | `account_id` | `str` | — | 계좌의 고유 ID(영문·숫자·하이픈, 3자 이상 30자 이하). 형식과 정책은 `ante.core.account_id`가 정한다. |
 | `name` | `str` | — |  |
-| `exchange` | `str` | — | 대상 거래소 코드. 새로 만들 때 `CANONICAL_EXCHANGES`의 값(`KRX`·`NYSE`·`NASDAQ`·`AMEX`·`TEST`)만 받는다. |
-| `currency` | `str` | — | 거래 통화의 ISO 4217 코드(예: `KRW`). |
-| `timezone` | `str` | `"Asia/Seoul"` | 거래소 현지 시간대의 IANA 이름. 새로 만들 때와 고칠 때 검사한다. |
+| `exchange` | `str` | — | 대상 거래소 코드. 새로 만들 때 `CANONICAL_EXCHANGES`의 값만 받는다. 실제 시장에 붙는 증권사 타입은 프리셋의 거래소만 받는다. |
+| `currency` | `str` | — | 거래 통화의 ISO 4217 코드(예: `KRW`). 실제 시장에 붙는 증권사 타입은 새로 만들 때 프리셋의 통화만 받는다. |
+| `timezone` | `str` | `"Asia/Seoul"` | 거래소 현지 시간대의 IANA 이름. 새로 만들 때와 고칠 때 검사한다. 실제 시장에 붙는 증권사 타입은 프리셋의 시간대만 받는다. |
 | `timezone_invalid` | `bool` | `False` | DB에서 읽을 때 저장된 시간대가 IANA 이름이 아니면 켜진다. 시간대를 유효한 값으로 고치면(`ante account repair-timezone`) 꺼진다. |
 | `trading_hours_start` | `str` | `"09:00"` | 거래 시작 시각(현지 시간, `HH:MM`). |
 | `trading_hours_end` | `str` | `"15:30"` | 거래 종료 시각(현지 시간, `HH:MM`). |

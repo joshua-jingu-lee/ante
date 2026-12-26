@@ -31,7 +31,7 @@ _MASTER = Member(
     scopes=[],
 )
 
-_EXCHANGES = "AMEX, KRX, NASDAQ, NYSE, TEST"
+_EXCHANGES = "AMEX, KRX, NASDAQ, NYSE, TEST, US"
 _TIMEFRAMES = "1m, 5m, 15m, 1h, 1d"
 
 

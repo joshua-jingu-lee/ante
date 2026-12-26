@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,7 @@ from ante.account.crypto import decrypt_credentials, encrypt_credentials
 from ante.account.errors import (
     AccountActivateAllFailedError,
     AccountAlreadyExistsError,
+    AccountBrokerMismatchError,
     AccountDeletedException,
     AccountHasActiveBotsError,
     AccountImmutableFieldError,
@@ -105,6 +107,70 @@ def _register_brokers() -> None:
     _BROKER_REGISTRY["test"] = TestBrokerAdapter
     _BROKER_REGISTRY["kis-domestic"] = KISAdapter
     _BROKER_REGISTRY["mock"] = MockBrokerAdapter
+
+
+def _broker_mismatches(broker_type: str, values: Mapping[str, Any]) -> dict[str, Any]:
+    """프리셋과 글자가 다른 칸마다 필요한 값을 돌려준다."""
+    preset = BROKER_PRESETS.get(broker_type)
+    if preset is None or preset.exchange == "TEST":
+        return {}
+    required = {field: getattr(preset, field) for field in values}
+    return {f: value for f, value in required.items() if values[f] != value}
+
+
+def _paired_values(account: Account) -> dict[str, Any]:
+    """증권사 타입과 짝이 맞아야 하는 칸의 값."""
+    return {
+        "exchange": account.exchange,
+        "currency": account.currency,
+        "timezone": account.timezone,
+    }
+
+
+def _describe_mismatches(values: Mapping[str, Any], required: Mapping[str, Any]) -> str:
+    """어긋난 칸마다 지금 값과 필요한 값을 적는다."""
+    return ", ".join(
+        f"{field} {values[field]!r}(필요한 값 {value!r})"
+        for field, value in required.items()
+    )
+
+
+def _reject_broker_mismatch(broker_type: str, values: Mapping[str, Any]) -> None:
+    """프리셋과 다른 칸이 있으면 모두 적어 거부한다."""
+    required = _broker_mismatches(broker_type, values)
+    if required:
+        raise AccountBrokerMismatchError(
+            f"broker_type '{broker_type}'의 프리셋과 맞지 않습니다: "
+            f"{_describe_mismatches(values, required)}"
+        )
+
+
+def _warn_stored_mismatch(account: Account) -> None:
+    """저장된 계좌가 프리셋과 다르면 경고를 한 줄 남긴다."""
+    values = _paired_values(account)
+    if account.timezone_invalid:
+        del values["timezone"]
+    required = _broker_mismatches(account.broker_type, values)
+    if not required:
+        return
+    guides = []
+    if "timezone" in required:
+        guides.append(
+            "시간대는 서버를 끈 상태에서 `ante account repair-timezone "
+            f"{account.account_id} {required['timezone']}`로 고치세요."
+        )
+    if required.keys() - {"timezone"}:
+        guides.append(
+            "거래소와 통화는 고칠 수 없으니 `ante account create`로 새 계좌를 만드세요."
+        )
+    logger.warning(
+        "ACCOUNT_BROKER_MISMATCH_STORED: 저장된 계좌가 증권사 타입의 프리셋과 "
+        "다릅니다(그대로 씁니다): account_id=%s broker_type=%s %s. %s",
+        account.account_id,
+        account.broker_type,
+        _describe_mismatches(values, required),
+        " ".join(guides),
+    )
 
 
 def _reject_virtual_only_broker_in_live(account: Account) -> None:
@@ -265,6 +331,7 @@ class AccountService:
             account = _row_to_account(row)
             if account.timezone_invalid:
                 invalid_timezone_account_ids.append(account.account_id)
+            _warn_stored_mismatch(account)
             self._accounts[account.account_id] = account
         logger.info("AccountService 초기화 완료: %d개 계좌 로드", len(self._accounts))
         if invalid_timezone_account_ids:
@@ -281,6 +348,7 @@ class AccountService:
             AccountStructuralChangeRequiresStoppedServerError: 서버 실행 중
                 호출됨. 다른 어떤 검사보다 먼저 평가된다 (invariant S2).
             AccountAlreadyExistsError: 같은 account_id가 있음(삭제 상태 포함).
+            AccountBrokerMismatchError: 거래소·통화·시간대가 프리셋과 다름.
             InvalidBrokerTypeError: 모르는 broker_type, 또는 가상 전용 타입을 live로.
         """
         self._guard_cold_path_create()
@@ -348,6 +416,7 @@ class AccountService:
                 f"유효하지 않은 broker_type: '{account.broker_type}'. "
                 f"가능한 값: {list(BROKER_PRESETS.keys())}"
             )
+        _reject_broker_mismatch(account.broker_type, _paired_values(account))
         _reject_virtual_only_broker_in_live(account)
         _reject_invalid_mock_prices(account)
 
@@ -495,6 +564,8 @@ class AccountService:
         timezone_update = fields.get("timezone")
         if timezone_update is not None:
             validate_iana_timezone(timezone_update)
+        if "timezone" in fields:
+            _reject_broker_mismatch(account.broker_type, {"timezone": timezone_update})
         broker_invalidating = {
             "credentials",
             "broker_config",
