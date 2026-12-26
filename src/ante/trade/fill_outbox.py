@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
+from ante.core.account_id import InvalidAccountIdError
 from ante.core.database import DatabaseError
 
 if TYPE_CHECKING:
@@ -54,10 +55,14 @@ def make_fill_dedup_key(order_id: str, confirmed_cumulative: float) -> str:
 
 
 def _fill_event(row: dict[str, Any]) -> OrderFilledEvent:
-    """outbox row payload 를 ``OrderFilledEvent`` 로 복원한다."""
+    """outbox row 를 ``OrderFilledEvent`` 로 복원한다. 실패한 예외에 키를 붙인다."""
     from ante.eventbus.events import OrderFilledEvent
 
-    return OrderFilledEvent(**json.loads(row["payload"]))
+    try:
+        return OrderFilledEvent(**json.loads(row["payload"]))
+    except (InvalidAccountIdError, TypeError, ValueError) as exc:
+        exc.add_note(f"fill_dedup_key={row['fill_dedup_key']}")
+        raise
 
 
 class FillOutbox:

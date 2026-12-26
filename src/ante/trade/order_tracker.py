@@ -669,6 +669,20 @@ class OrderTracker:
             return []
         return await self._outbox.unpublished_fills(order_id)
 
+    async def buys_awaiting_settlement(self, account_id: str, bot_id: str) -> list[str]:
+        """그 봇의 매수 가운데 발행이 끝나지 않은 체결이 있는 주문(종결 포함)."""
+        awaiting = await self.awaiting_settlement()
+        if not awaiting:
+            return []
+        rows = await self._db.fetch_all(
+            """SELECT order_id FROM order_tracker
+                 WHERE account_id = ? AND bot_id = ? AND side = 'buy'
+                   AND order_id IN (SELECT value FROM json_each(?))
+                 ORDER BY order_id""",
+            (account_id, bot_id, json.dumps(sorted(awaiting))),
+        )
+        return [str(row["order_id"]) for row in rows]
+
     async def expire_stale(self, account_id: str, before_date: str) -> int:
         """``submitted_date < before_date`` 인 열린 주문을 ``expired`` 로 표기한다.
 

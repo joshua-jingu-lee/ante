@@ -605,10 +605,9 @@ class Treasury:
     async def release_budget(self, bot_id: str) -> float:
         """봇 예산을 환수하고 budget 레코드를 삭제한다.
 
-        미할당에는 가상은 할당액, 실전은 가용과 예약의 합을 더한다.
-        봇 삭제 시 호출된다. bot_status_checker를 우회하여 어떤 상태에서든
-        환수가 가능하다 (delete_bot에서 이미 봇을 중지한 뒤 호출하므로).
-        같은 봇의 환수·할당·회수와 차례로 처리된다.
+        미할당에는 가상은 할당액, 실전은 가용과 예약의 합에서 정산을 기다리는 매수의
+        금액을 뺀 값을 커밋 뒤에 더한다. 봇을 멈춘 뒤의 삭제가 부르므로 상태를
+        확인하지 않고, 같은 봇의 환수·할당·회수와 차례로 처리된다.
 
         Returns:
             그 봇의 할당액(``allocated``). budget이 없으면 0.0.
@@ -617,10 +616,9 @@ class Treasury:
             return await self._release_budget(bot_id)
 
     async def _release_budget(self, bot_id: str) -> float:
-        """봇의 줄 안의 환수."""
-        budget = self._budgets.pop(bot_id, None)
-        from_memory = budget is not None
-        if not budget:
+        """봇의 줄 안의 환수. 메모리는 커밋 뒤에 기다림 없이 바꾼다."""
+        budget = self._budgets.get(bot_id)
+        if budget is None:
             row = await self._db.fetch_one(
                 "SELECT * FROM bot_budgets WHERE bot_id = ? AND account_id = ?",
                 (bot_id, self._account_id),
@@ -639,16 +637,9 @@ class Treasury:
             else:
                 return 0.0
 
-        released = budget.allocated
-        credited = budget.available + budget.reserved if self._is_live() else released
-        self._unallocated += credited
-
-        def undo() -> None:
-            self._unallocated -= credited
-            if from_memory and bot_id not in self._budgets:
-                self._budgets[bot_id] = budget
-
-        async with self._saving(undo):
+        live = self._is_live()
+        async with self._db.transaction():
+            awaiting = await self._bot_awaiting_cost(bot_id) if live else 0.0
             await self._db.execute(
                 "DELETE FROM bot_budgets WHERE bot_id = ?",
                 (bot_id,),
@@ -658,6 +649,10 @@ class Treasury:
                 (bot_id, self._account_id),
             )
 
+        released = budget.allocated
+        held = budget.available + budget.reserved
+        self._unallocated += held - awaiting if live else released
+        self._budgets.pop(bot_id, None)
         pending_orders = [
             oid for oid, (bid, _) in self._reservations.items() if bid == bot_id
         ]
@@ -854,6 +849,25 @@ class Treasury:
         )
         done = {str(row["fill_dedup_key"]) for row in settled}
         return sum(_fill_cost(f) for f in fills if f.fill_dedup_key not in done)
+
+    async def _bot_awaiting_cost(self, bot_id: str) -> float:
+        """그 봇의 매수들의 기다리는 몫의 합. 트랜잭션 안에서만 부른다."""
+        tracker = self._order_tracker
+        if tracker is None:
+            return 0.0
+        total = 0.0
+        for order_id in await tracker.buys_awaiting_settlement(
+            self._account_id, bot_id
+        ):
+            try:
+                total += await self._awaiting_cost(order_id)
+            except _UNREADABLE as exc:
+                key = ", ".join(getattr(exc, "__notes__", [])) or order_id
+                raise RuntimeError(
+                    "정산을 기다리는 체결을 읽지 못해 예산을 환수하지 않는다: "
+                    f"{bot_id} — {key}"
+                ) from exc
+        return total
 
     def get_reservations(self, bot_id: str) -> dict[str, float]:
         """특정 봇의 미체결 예약 내역 조회.
