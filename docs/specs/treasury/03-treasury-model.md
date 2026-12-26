@@ -66,25 +66,27 @@
   (체결가가 잔여 예약분을 초과 — 시장가 가격 변동 등. 기존 시장가 reserve shortfall
   동작 보존, audit warning 유지)
 
-**terminal 판정**은 `OrderTracker`(`recorded_filled_qty >= ordered_qty`)로 한다.
+**terminal 판정**은 `OrderTracker`의 누적(`recorded_filled_qty >= ordered_qty`)이나 종결 상태, 또는
+예약의 해제가 체결분을 남긴 주문인지로 한다.
 `FillApplier`가 `record_fill()` 커밋 후 `OrderFilledEvent`를 발행하므로 Treasury가
 보는 tracker 상태는 이번 fill을 이미 포함한다. terminal이면 잔여 예약(`remaining_
-reserved`, under-fill surplus)을 `reserved → available`로 회수하고 추적 entry를
-제거한다. 중간 partial이면 entry를 유지해 다음 fill 정산에 이월한다.
+reserved`, under-fill surplus)에서 정산을 기다리는 같은 주문의 다른 체결의 비용을 남긴
+나머지를 `reserved → available`로 회수하고, 남길 것이 없으면 추적 entry를
+제거한다. 그래서 닫힌 주문의 마지막 정산이 남은 예약을 푼다. 중간 partial이면 entry를 유지해 다음 fill 정산에 이월한다.
 
 **OrderTracker 부재 fallback**: `OrderTracker.get(order_id)`가 `None`인 주문(예:
 `VirtualProvider`가 OrderTracker에 seed 없이 직접 발행하는 단일 full-fill 이벤트)은
 기존 full-fill pop-once semantics(전액 예약 차감 + surplus/shortfall 1회 정산)로
 fallback한다. 단일 full-fill엔 pop-once가 정확하다.
 
-**취소/실패**: 부분체결 후 취소/실패 시 이미 체결된 분은 위 per-fill
+**취소/실패**: 부분체결 후 취소/실패 시 이미 정산된 분은 위 per-fill
 정산으로 `spent`에 반영되어 `reserved`에서 빠진 상태이므로, **잔여 예약만** 회수해
-기체결분을 보존한다. 봇 정지의 회수는 추적기에서 열린(`open`·`partially_filled`) 주문과 제출 중인 매수와 정산의 발행을 기다리는 매수의 잔여
-예약을 남기고, 그 밖의 잔여 예약만 회수한다. 제출 중은 Treasury가 그 매수를 예약하기 전부터 승인 이벤트의 발행이 돌아올
+기체결분을 보존한다. 체결이 기록되고 정산을 기다리는 체결분의 예약은 취소와 실패와 만료의 회수가 남기고, 그 정산이 지출로 옮긴다. 봇 정지의 회수는 추적기에서 열린(`open`·`partially_filled`) 주문과 제출 중인 매수와 정산의 발행을 기다리는 매수의 잔여
+예약을 남기고, 그 밖의 잔여 예약만 회수한다. 판정은 확인을 모두 마친 뒤 저장의 트랜잭션 안에서 다시 본 상태로 한다. 제출 중은 Treasury가 그 매수를 예약하기 전부터 승인 이벤트의 발행이 돌아올
 때까지다(실전과 가상). 그 제출이 실패하면 실패의 처리가 예약을 풀고, 그 저장이 실패하면 예약은 남는다. 정산의 발행을 기다리는 것은 체결이 기록되고 그 체결 이벤트의 발행이 끝나지 않은 동안이다(실전과 가상 — [broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §10). 회수의 거래 기록은 제출 중인 매수와 정산의 발행을 기다리는 매수도 열린 주문으로 센다.
 정지의 회수가 지난 뒤 처리가 끝났는데 추적 기록 없이 남은 예약(정산의 발행을 기다리는 매수의 것은 빼고)은 그 봇을 다시 실행한 뒤의 정지, 실행 중의 서버 종료, 삭제가 푼다.
 쉬는 봇의 정지와 만료의 회수는 풀지 않는다. 알려진 한계: 그 주문이 증권사에 살아 있어도 풀리고, 그 뒤에는 그 금액이 다시 쓸 수 있는 돈으로 보인다.
-알려진 한계: 체결 이벤트의 발행이 계속 실패하는 동안 그 매수와 뒤에 줄 선 체결의 매수의 예약은 봇 정지와 서버 종료의 회수와 재시작이 풀지 않고 삭제가 푼다. 그동안 가용은 그 예약만큼 작다. 퍼블리셔의 경고 로그가 드러낸다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §8). 발행됐지만 정산이 예외로 끝난 체결의 예약은 남고, 그 뒤에 실행 중인 봇의 정지나 서버 종료가 풀면 그 금액이 다시 쓸 수 있는 돈으로 보인다.
+알려진 한계: 체결 이벤트의 발행이 계속 실패하는 동안 그 매수와 뒤에 줄 선 체결의 매수의 예약은 봇 정지와 서버 종료의 회수와 재시작이 풀지 않고 삭제가 푼다. 취소된 매수도 체결분의 예약은 남는다. 그동안 가용은 그 예약만큼 작다. 퍼블리셔의 경고 로그가 드러낸다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §8). 발행됐지만 정산이 예외로 끝난 체결의 예약은 남고, 그 뒤에 실행 중인 봇의 정지나 서버 종료, 같은 주문의 마지막 정산, 취소와 실패와 만료의 해제, 삭제가 풀면 그 금액이 다시 쓸 수 있는 돈으로 보인다.
 봇 정지 회수는 정지의 마지막 단계(예약 회수)가 부른다. 그 단계가 기한 30초를 넘기면 끊지 않고 쥔 회수가 늦게 끝나며 예약을 풀고, 그것도 멈추면 그 봇의 다음 정지나 삭제가 푼다.
 추적기가 만료(`expired`)로 표기한 주문의 잔여 예약은 Treasury가 부팅(`initialize()`) 때와
 잔고 동기화 주기마다 같은 회수(`release_reservation()`)로 돌려준다. 부분 체결된 뒤

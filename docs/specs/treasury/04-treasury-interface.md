@@ -79,8 +79,8 @@
 
 - `OrderFilledEvent` 수신 시 Treasury 는 실제 체결 비용
   (`event.price * event.quantity + event.commission`) 으로 정산한다.
-- `actual_cost <= reserved_amount` 면 잔여 reserve 를 `available` 로 환수한다
-  (기존 거동).
+- `actual_cost <= reserved_amount` 면 잔여 reserve 를 `available` 로 환수한다.
+  정산을 기다리는 같은 주문의 다른 체결의 비용은 남긴다.
 - `actual_cost > reserved_amount` 면 초과분을 `available` 에서 추가 차감한다 —
   결과적으로 `available` 이 음수가 될 수 있다. 음수는 정상 운영 상태가 아니지만
   시장가 매수의 가격 변동을 정확히 정산하기 위해 허용한다. 다음 매수 reserve 가
