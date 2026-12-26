@@ -26,7 +26,7 @@ from ante.core.database import Database
 from ante.core.log.setup import setup_logging
 from ante.eventbus.bus import EventBus
 from ante.trade.fill_outbox import FillOutbox
-from ante.trade.order_tracker import OrderTracker
+from ante.trade.order_tracker import OPEN_STATUSES, TERMINAL_STATUSES, OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury.treasury import Treasury
@@ -510,7 +510,7 @@ def schema_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def ledger(schema_db: Path, tmp_path: Path) -> Path:
-    """등식 일곱이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
+    """등식 여덟이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
     path = tmp_path / "ante.db"
     shutil.copy(schema_db, path)
     with closing(sqlite3.connect(path)) as conn:
@@ -573,8 +573,22 @@ def test_every_equation_sees_rows(ledger: Path) -> None:
         rows = {
             r: len(conn.execute(q).fetchall()) for r, q in judges.LEDGER_QUERIES.items()
         }
-    assert rows == {"R1": 2, "R2": 2, "R3": 3, "R4": 2, "R5": 2, "R6": 4, "R7": 4}
+    assert rows == {
+        "R1": 2,
+        "R2": 2,
+        "R3": 3,
+        "R4": 2,
+        "R5": 2,
+        "R6": 4,
+        "R7": 4,
+        "R8": 1,
+    }
 
+
+PART_RELEASED = (
+    "UPDATE bot_budgets SET reserved = 10, available = 706.7 WHERE bot_id = 'b1'"
+)
+"o-part의 예약이 풀린 예산. 다른 등식은 모두 선다."
 
 BREAKS = [
     (
@@ -683,12 +697,42 @@ BREAKS = [
         [
             ("R4", "live/b1/o-part", "추적 없음 != open|partially_filled|expired"),
             ("R6", "virt/b1/o-part", "1.0 != 0"),
+            ("R8", "virt/b1/o-part", "예약 없음 != 예약 있음"),
         ],
     ),
     (
         "infinite",
         ["UPDATE positions SET quantity = 9e999 WHERE bot_id = 'v1'"],
         [("R5", "virt/v1/000001", "inf != 1.0")],
+    ),
+    (
+        "open-buy-without-reservation",
+        [
+            "DELETE FROM treasury_reservations WHERE order_id = 'o-part'",
+            PART_RELEASED,
+        ],
+        [("R8", "live/b1/o-part", "예약 없음 != 예약 있음")],
+    ),
+    (
+        "open-buy-reserved-by-another-bot",
+        [
+            "UPDATE treasury_reservations SET bot_id = 'gone'"
+            " WHERE order_id = 'o-part'",
+            PART_RELEASED,
+        ],
+        [
+            ("R2", "live/gone", "0 != 40.0"),
+            ("R8", "live/b1/o-part", "예약 없음 != 예약 있음"),
+        ],
+    ),
+    (
+        "open-buy-with-nothing-reserved",
+        [
+            "UPDATE treasury_reservations SET remaining = 0 WHERE order_id = 'o-part'",
+            "UPDATE order_tracker SET status = 'open' WHERE order_id = 'o-part'",
+            PART_RELEASED,
+        ],
+        [("R8", "live/b1/o-part", "예약 0 != 예약 있음")],
     ),
 ]
 
@@ -713,7 +757,40 @@ def test_every_equation_has_a_broken_row() -> None:
 
 @pytest.mark.parametrize("status", judges.RESERVED_ORDER_STATUSES)
 def test_reservation_may_stay_with_these_statuses(ledger: Path, status: str) -> None:
-    _change(ledger, f"UPDATE order_tracker SET status = '{status}'")
+    _change(
+        ledger,
+        f"UPDATE order_tracker SET status = '{status}'"
+        " WHERE order_id IN (SELECT order_id FROM treasury_reservations)",
+    )
+    assert judge_ledger(ledger) == []
+
+
+def test_open_statuses_are_those_of_the_product() -> None:
+    assert len(judges.OPEN_ORDER_STATUSES) == len(OPEN_STATUSES)
+    assert set(judges.OPEN_ORDER_STATUSES) == OPEN_STATUSES
+
+
+@pytest.mark.parametrize(
+    ("order", "status"),
+    [("o-sell", s) for s in sorted(OPEN_STATUSES)]
+    + [("o-full", s) for s in sorted(TERMINAL_STATUSES)],
+)
+def test_sells_and_closed_buys_need_no_reservation(
+    ledger: Path, order: str, status: str
+) -> None:
+    _change(
+        ledger,
+        f"UPDATE order_tracker SET status = '{status}' WHERE order_id = '{order}'",
+    )
+    assert judge_ledger(ledger) == []
+
+
+def test_partially_filled_buy_may_have_nothing_left_reserved(ledger: Path) -> None:
+    _change(
+        ledger,
+        "UPDATE treasury_reservations SET remaining = 0 WHERE order_id = 'o-part'",
+        PART_RELEASED,
+    )
     assert judge_ledger(ledger) == []
 
 
@@ -803,7 +880,7 @@ class TestUnreadableDatabase:
     @pytest.mark.parametrize(
         ("statement", "rules"),
         [
-            ("DROP TABLE treasury_reservations", ["R2", "R4"]),
+            ("DROP TABLE treasury_reservations", ["R2", "R4", "R8"]),
             ("DROP TABLE fill_outbox", ["R7"]),
             ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
             ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
@@ -1131,7 +1208,7 @@ EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
     "test_forced_kill.py": (1, 0),
     "test_member_operations.py": (3, 0),
     "test_mock_live_fills.py": (1, 0),
-    "test_upgrade_boot.py": (4, 1),
+    "test_upgrade_boot.py": (4, 2),
 }
 _EXCEPTION_NAMES = ("expect_log", "expect_gap")
 _OFF_LIMITS = frozenset({"cleanup", "findings"})

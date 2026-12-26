@@ -1,4 +1,4 @@
-"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 일곱.
+"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 여덟.
 
 ``DaemonHarness.cleanup``이 프로세스가 모두 끝난 뒤에 부르고, ``daemon`` fixture가
 발견으로 실패시킨다. 로그의 형식의 정본은 ``ante.core.log.setup``이다. CI의 로그는
@@ -26,7 +26,8 @@ BAD_LEVELS = frozenset({"ERROR", "CRITICAL"})
 EXCERPT_CHARS = 160
 ABSOLUTE_TOLERANCE = 1e-6
 RELATIVE_TOLERANCE = 1e-9
-RESERVED_ORDER_STATUSES = ("open", "partially_filled", "expired")
+OPEN_ORDER_STATUSES = ("open", "partially_filled")
+RESERVED_ORDER_STATUSES = (*OPEN_ORDER_STATUSES, "expired")
 
 _RECORD_HEAD = re.compile(
     r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} \[([A-Z]+)\] (\S+): (.*)"
@@ -315,9 +316,11 @@ def _same(left: float | str, right: float | str) -> bool:
 
 
 _RESERVED_STATUS_SQL = ", ".join(f"'{s}'" for s in RESERVED_ORDER_STATUSES)
+_OPEN_STATUS_SQL = ", ".join(f"'{s}'" for s in OPEN_ORDER_STATUSES)
 
 # 규칙마다 (키, 왼쪽, 오른쪽)을 낸다. R2, R3, R5는 견주는 두 표의 합집합에서 출발한다.
-# R4는 예약에서, R6은 추적기에서, R1과 R7은 예산에서 출발한다.
+# R4는 예약에서, R6과 R8은 추적기에서, R1과 R7은 예산에서 출발한다.
+# R8은 R4의 반대 방향이다. 부분 체결은 예약을 넘겨 체결되면 남은 예약이 0일 수 있다.
 LEDGER_QUERIES: dict[str, str] = {
     "R1": """
         SELECT account_id || '/' || bot_id, available,
@@ -396,6 +399,18 @@ LEDGER_QUERIES: dict[str, str] = {
                           WHERE f.published = 0
                             AND json_extract(f.payload, '$.bot_id') = b.bot_id)
     """,
+    "R8": f"""
+        SELECT o.account_id || '/' || o.bot_id || '/' || o.order_id,
+               CASE WHEN r.order_id IS NULL THEN '예약 없음'
+                    WHEN o.status != 'open' OR r.remaining > 0 THEN '예약 있음'
+                    ELSE '예약 0' END,
+               '예약 있음'
+        FROM order_tracker o
+        LEFT JOIN treasury_reservations r
+               ON r.order_id = o.order_id AND r.account_id = o.account_id
+              AND r.bot_id = o.bot_id
+        WHERE o.side = 'buy' AND o.status IN ({_OPEN_STATUS_SQL})
+    """,
 }
 
 
@@ -428,7 +443,7 @@ def read_gaps(db_path: Path) -> tuple[list[Gap], list[Finding]]:
 def judge_ledger(
     db_path: Path, expectations: Sequence[GapExpectation] = ()
 ) -> list[Finding]:
-    """등식 일곱을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
+    """등식 여덟을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
     gaps, findings = read_gaps(db_path)
     used: set[int] = set()
     for gap in gaps:

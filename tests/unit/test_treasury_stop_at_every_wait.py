@@ -1,15 +1,13 @@
 """제출의 기다림마다 정지의 예약 회수가 끼어도 예약과 가용이 맞는다 (#3816).
 
 검증된 매수 하나의 처리가 기다리는 자리를 모두 세고, 자리마다 새 서비스와 DB에서 그
-자리에 회수를 띄운 뒤 끝까지 간다. 끝에는 열린 매수마다 예약이 있고, 원장의 등식과
-메모리와 DB의 일치가 선다. 예약을 남기는 방법은 보지 않는다.
+자리에 회수를 띄운 뒤 끝까지 간다. 끝에는 원장의 등식과 메모리와 DB의 일치가 선다.
+열린 매수마다 예약이 있음은 그 등식의 R8이 본다. 예약을 남기는 방법은 보지 않는다.
 """
 
 from __future__ import annotations
 
 import asyncio
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -28,18 +26,6 @@ from tests.unit._budget_overlap_rig import (
 ORDER = "o1"
 PRICE = 50_000.0
 COST = PRICE * 1.00015
-UNCOVERED = """
-    SELECT o.order_id FROM order_tracker o
-    WHERE o.side = 'buy' AND o.status IN ('open', 'partially_filled')
-      AND NOT EXISTS (SELECT 1 FROM treasury_reservations r
-                      WHERE r.order_id = o.order_id AND r.account_id = o.account_id)
-"""
-"예약이 없는 열린 매수."
-
-
-def _uncovered(path: Path) -> list[str]:
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
-        return [str(row[0]) for row in conn.execute(UNCOVERED)]
 
 
 async def _refuse(**_: Any) -> str:
@@ -84,7 +70,6 @@ class Pass:
         held = list(stack.treasury.get_reservations(BOT))
         if held != ([ORDER] if self.end == "accepted" else []):
             self.found.append(f"끝의 예약 {held}")
-        self.found += [f"예약 없는 열린 매수 {o}" for o in _uncovered(stack.path)]
         self.found += stack.problems()
         return len(probe.sites)
 
