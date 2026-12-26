@@ -265,7 +265,10 @@ def never_publishes(stack: Stack, order_id: str) -> None:
 async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
     boot: Boot, caplog: pytest.LogCaptureFixture, mode: str
 ) -> None:
-    """정지, 종료, 재기동이 풀지 않는다. 가용은 뒤에 줄 선 체결까지의 예약만큼 작다."""
+    """정지, 종료, 재기동이 풀지 않는다. 가용은 뒤에 줄 선 체결까지의 예약만큼 작다.
+
+    실전의 삭제는 두 체결의 금액을 미할당에 더하지 않는다.
+    """
     stack = await boot(mode, fund=True)
     manager = await stack.manage()
     orders = [await unsettled(stack), await unsettled(stack)]
@@ -292,7 +295,8 @@ async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
     await within(manager.delete_bot(BOT))
     assert stack.treasury.get_budget(BOT) is None
     assert stack.treasury.get_reservations(BOT) == {}
-    assert stack.treasury.unallocated == pytest.approx(unallocated + ALLOCATED)
+    given_back = ALLOCATED - (2 * PRICE if mode == LIVE else 0.0)
+    assert stack.treasury.unallocated == unallocated + given_back
 
 
 @both

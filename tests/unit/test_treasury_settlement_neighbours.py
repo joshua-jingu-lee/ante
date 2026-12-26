@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from ante.bot.exceptions import BotStateConflict
 from ante.core.account_id import InvalidAccountIdError
 from ante.core.database import DatabaseError
 from ante.eventbus.events import (
@@ -533,10 +534,10 @@ async def test_a_failed_lookup_in_the_last_settlement_is_freed_by(
     assert_ended(stack, A_COST)
 
 
-async def test_a_broken_row_holds_the_whole_reservation_until_the_delete(
+async def test_a_broken_row_holds_the_whole_reservation_and_stops_the_delete(
     boot: Boot,
 ) -> None:
-    """행이 깨진 주문은 취소와 정지와 만료의 회수가 풀지 않고 삭제만 푼다."""
+    """행이 깨진 주문은 취소와 정지와 만료의 회수도, 실전의 삭제도 풀지 않는다."""
     stack = await boot(fund=True)
     manager = await stack.manage()
     order_id, _, _ = await partly_filled(stack)
@@ -549,9 +550,12 @@ async def test_a_broken_row_holds_the_whole_reservation_until_the_delete(
     await stack.treasury._release_expired_reservations()
     await stack.treasury.reclaim_bot_reservations(BOT)
     assert funds(stack) == held
-    await within(manager.delete_bot(BOT))
-    assert stack.treasury.get_budget(BOT) is None
-    assert stack.treasury.get_reservations(BOT) == {}
+    unallocated = stack.treasury.unallocated
+    with pytest.raises(BotStateConflict, match="다시 삭제하세요"):
+        await within(manager.delete_bot(BOT))
+    assert funds(stack) == held
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: RESERVED})
+    assert stack.treasury.unallocated == unallocated
 
 
 async def _broken(*_: Any) -> None:
