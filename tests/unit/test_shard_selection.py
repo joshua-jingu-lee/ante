@@ -546,6 +546,17 @@ def test_committed_record_overlaps_the_unit_test_files():
     )
 
 
+def test_committed_record_overlaps_the_e2e_test_files():
+    record = shards.load_record(shards.RECORD_PATH)
+    assert record is not None
+    e2e = (REPO_ROOT / "tests" / "e2e").glob("test_*.py")
+    files = {path.relative_to(REPO_ROOT).as_posix() for path in e2e}
+    assert set(record) & files, (
+        "the record shares no file with tests/e2e — the split would fall back to "
+        "the hash; rebuild it with scripts/update_test_shard_durations.py --suite e2e"
+    )
+
+
 # ── 기록 갱신 스크립트 (#3036) ────────────────────────────────────────────
 
 
