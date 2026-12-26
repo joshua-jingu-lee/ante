@@ -134,7 +134,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 실시간 시세 끊김 (끊김의 한 구간에 한 번 — 다시 연결돼 60초 유지될 때까지가 한 구간) | gateway (StreamIntegration) | WARNING | system |
 | 삭제 중이거나 삭제된 봇의 주문을 내지 않음 | gateway (APIGateway) | WARNING | trade |
-| 스톱지정가를 내지 못함 — 직접 확인 필요 (제출 실패. 계좌의 정지나 준비 안 됨, 삭제 중인 봇, 접수 여부 미상이 까닭이면 그 알림만. 봇·전략·종목·방향·오류 코드마다, 마지막 발행에서 6시간이 지나야 다시) | gateway (APIGateway) | 매도 ERROR, 매수 WARNING | trade |
+| 스톱지정가를 내지 못함 — 직접 확인 필요 (제출 실패. 계좌의 정지나 확인 실패나 준비 안 됨, 삭제 중인 봇, 접수 여부 미상이 까닭이면 그 알림만. 봇·전략·종목·방향·오류 코드마다, 마지막 발행에서 6시간이 지나야 다시) | gateway (APIGateway) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 추적 기록이 없음 — 직접 확인 필요 (접수된 주문마다 한 번) | gateway (APIGateway) | ERROR | trade |
 | 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요 (같은 간격) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |

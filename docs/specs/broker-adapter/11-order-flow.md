@@ -45,7 +45,7 @@ Bot → OrderRequestEvent (stop_limit)
 |---|---|---|
 | 접수 | 걸림 | `OrderSubmittedEvent`, 열린 주문의 조회 |
 | 값의 검사, 증권사의 거부, 연결 없음 | 없음 | `OrderFailedEvent`, 알림 「스톱지정가를 내지 못함 — 직접 확인 필요」 |
-| 계좌의 정지나 준비 안 됨 | 없음 | `OrderFailedEvent`, 계좌 관문의 알림 |
+| 계좌의 정지나 확인 실패나 준비 안 됨 | 없음 | `OrderFailedEvent`, 계좌 관문의 알림 |
 | 삭제 중인 봇 | 없음 | `OrderFailedEvent`, 알림 「삭제 중이거나 삭제된 봇의 주문을 내지 않음」 |
 | 접수 여부 미상, 제출 도중의 정지 | 모름 | `OrderFailedEvent`, 알림 「주문 접수 여부 미상」 |
 | 제출 앞의 대기(호출 한도, 브로커 얻기, 계좌 확인)에서 정지가 끊음 | 없음 | 없다([10](10-commission-info.md) 「신규 주문의 재송신 금지」). 매수의 예약은 정지의 회수가 푼다 |
