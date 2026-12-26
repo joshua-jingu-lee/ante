@@ -30,6 +30,7 @@ from tests.unit._budget_overlap_rig import (
     VIRTUAL,
     Stack,
     copy_files,
+    ledger_problems,
     signal,
     until,
     within,
@@ -215,6 +216,7 @@ async def test_every_way_of_stopping_keeps_it_until_it_settles(
         await within(suspend(stack))
     else:
         await within(_shutdown(stack.services()))
+        assert ledger_problems(stack.path, unpublished=1) == []
         stack = await boot(mode)
     assert manager._supervisors[BOT].state.stage is Stage.IDLE
     assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: COST})
