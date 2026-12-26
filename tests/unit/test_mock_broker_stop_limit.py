@@ -202,9 +202,13 @@ async def test_a_missing_holding_ends_as_rejected(mode: str, when: str) -> None:
         assert await poll(made) == [(order, "pending", 0.0), (other, "pending", 0.0)]
     made._positions[SYMBOL].quantity = 1.0
     before = await money(made)
-    for _ in range(3):
-        rows = await poll(made)
-    assert rows == [(order, "rejected", 0.0), (other, "pending", 0.0)]
+    if when == "fill":
+        await poll(made)
+    for _ in range(2):
+        assert await poll(made) == [
+            (order, "rejected", 0.0),
+            (other, "pending", 0.0),
+        ]
     assert await money(made) == before
     assert made._polls_left == {}
 
