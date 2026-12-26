@@ -13,7 +13,7 @@ from typing import Any
 
 from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
 from ante.broker.exceptions import BrokerError, OrderNotFoundError
-from ante.broker.models import CommissionInfo
+from ante.broker.models import CommissionInfo, StopLimitTerms
 from ante.core import clock
 
 logger = logging.getLogger(__name__)
@@ -409,7 +409,9 @@ class TestBrokerAdapter(BrokerAdapter):
         )
         return order_id
 
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(
+        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+    ) -> bool:
         """미체결 주문 취소."""
         order = self._orders.get(order_id)
         if order is None:

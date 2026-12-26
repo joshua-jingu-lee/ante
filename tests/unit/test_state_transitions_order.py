@@ -218,7 +218,8 @@ async def test_open_order_dict_json_is_unchanged(tracker):
         '{"order_id": "ord-1", "symbol": "005930", "side": "buy",'
         ' "ordered_qty": 10.0, "recorded_filled_qty": 0.0,'
         ' "remaining_qty": 10.0, "status": "open",'
-        ' "submitted_at": "2026-01-05T09:00:00+09:00"}'
+        ' "submitted_at": "2026-01-05T09:00:00+09:00",'
+        ' "order_type": "limit", "stop_price": null, "submitted_date": "20260105"}'
     )
     assert record.to_open_order_dict()["status"] == "open"
 

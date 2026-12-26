@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS order_tracker (
     ordered_qty         REAL NOT NULL DEFAULT 0.0,
     order_price         REAL,
     exchange            TEXT,
+    stop_price          REAL,
     recorded_filled_qty REAL NOT NULL DEFAULT 0.0,
     avg_fill_price      REAL NOT NULL DEFAULT 0.0,
     status              TEXT NOT NULL DEFAULT 'open',
@@ -134,10 +135,12 @@ class OrderTrackerRecord:
     submitted_date: str
     order_price: float | None = None
     exchange: str | None = None
+    stop_price: float | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> OrderTrackerRecord:
         raw_price = row.get("order_price")
+        raw_stop = row.get("stop_price")
         return cls(
             order_id=row["order_id"],
             account_id=row["account_id"],
@@ -155,6 +158,7 @@ class OrderTrackerRecord:
             submitted_date=row["submitted_date"],
             order_price=float(raw_price) if raw_price is not None else None,
             exchange=row.get("exchange"),
+            stop_price=float(raw_stop) if raw_stop is not None else None,
         )
 
     def to_open_order_dict(self) -> dict[str, object]:
@@ -177,6 +181,9 @@ class OrderTrackerRecord:
             "remaining_qty": remaining if remaining > 0 else 0.0,
             "status": self.status,
             "submitted_at": self.submitted_at,
+            "order_type": self.order_type,
+            "stop_price": self.stop_price,
+            "submitted_date": self.submitted_date,
         }
 
 
@@ -247,6 +254,7 @@ class OrderTracker:
         submitted_at: str | None = None,
         order_price: float | None = None,
         exchange: str | None = None,
+        stop_price: float | None = None,
     ) -> None:
         """``OrderSubmittedEvent`` 로 추적 주문 seed.
 
@@ -261,9 +269,9 @@ class OrderTracker:
             """INSERT INTO order_tracker
                    (order_id, account_id, bot_id, strategy_id, broker_order_id,
                     symbol, side, order_type, ordered_qty, order_price, exchange,
-                    recorded_filled_qty, avg_fill_price, status, submitted_at,
-                    submitted_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)
+                    stop_price, recorded_filled_qty, avg_fill_price, status,
+                    submitted_at, submitted_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)
                ON CONFLICT DO NOTHING
                RETURNING order_id""",
             (
@@ -278,6 +286,7 @@ class OrderTracker:
                 ordered_qty,
                 order_price,
                 exchange,
+                stop_price,
                 OrderStatus.OPEN,
                 submitted_at,
                 submitted_date,
@@ -301,6 +310,7 @@ class OrderTracker:
                 submitted_date=submitted_date,
                 order_price=order_price,
                 exchange=exchange,
+                stop_price=stop_price,
             )
             self._open_cache[self._cache_key(record)] = record
         logger.debug(
@@ -338,6 +348,7 @@ class OrderTracker:
             submitted_at=event.timestamp.isoformat() if event.timestamp else None,
             order_price=event.price,
             exchange=event.exchange,
+            stop_price=event.stop_price,
         )
 
     async def record_fill(
@@ -462,6 +473,7 @@ class OrderTracker:
                 submitted_date=record.submitted_date,
                 order_price=record.order_price,
                 exchange=record.exchange,
+                stop_price=record.stop_price,
             )
             return
 

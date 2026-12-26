@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ante.broker.exceptions import BrokerError
-
-if TYPE_CHECKING:
-    from ante.broker.models import CommissionInfo
+from ante.broker.models import CommissionInfo, StopLimitTerms
 
 ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
@@ -24,6 +22,19 @@ def ensure_order_type(order_type: object, accepted: frozenset[str]) -> None:
     """``order_type``이 ``accepted``의 문자열이 아니면 ``BrokerError``를 낸다."""
     if not isinstance(order_type, str) or order_type not in accepted:
         raise BrokerError(f"지원하지 않는 주문 유형: {order_type!r}")
+
+
+def ensure_stop_limit_prices(
+    price: float | None, stop_price: float | None
+) -> tuple[int, int]:
+    """정수로 자른 지정가와 조건 가격. 쓸 수 없는 값이면 ``BrokerError``를 낸다."""
+    prices = StopLimitTerms(price, stop_price).truncated()
+    if prices is None:
+        raise BrokerError(
+            "스톱지정가의 지정가와 조건 가격은 1 이상의 유한한 수여야 함: "
+            f"지정가 {price!r}, 조건 가격 {stop_price!r}"
+        )
+    return prices
 
 
 class BrokerAdapter(ABC):
@@ -120,8 +131,13 @@ class BrokerAdapter(ABC):
         ...
 
     @abstractmethod
-    async def cancel_order(self, order_id: str) -> bool:
+    async def cancel_order(
+        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+    ) -> bool:
         """주문 취소.
+
+        Args:
+            stop_limit: 원주문이 스톱지정가이면 그 지정가와 조건 가격
 
         Returns:
             성공 여부

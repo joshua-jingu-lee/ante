@@ -612,6 +612,9 @@ async def test_to_open_order_dict_schema(tracker):
         "remaining_qty",
         "status",
         "submitted_at",
+        "order_type",
+        "stop_price",
+        "submitted_date",
     }
     assert "amount" not in d
     assert d["ordered_qty"] == 100.0

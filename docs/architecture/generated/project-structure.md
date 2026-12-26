@@ -197,7 +197,8 @@ src/ante/
 │   │   ├── v004_strategy_status_simplify.py
 │   │   ├── v005_trades_timestamp_isoformat.py
 │   │   ├── v006_order_tracker_order_price.py
-│   │   └── v007_order_tracker_exchange.py
+│   │   ├── v007_order_tracker_exchange.py
+│   │   └── v008_order_tracker_stop_price.py
 │   ├── __init__.py
 │   ├── backup.py
 │   └── migrations.py

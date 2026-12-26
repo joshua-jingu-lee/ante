@@ -25,9 +25,6 @@ from ante.broker.registry import BROKER_REGISTRY
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 _DEFINITION = "accepted_order_types"
 
-NOT_SUBMITTED_YET = {"stop_limit"}
-"정의는 받지만 어댑터가 아직 직접 내지 않는 유형. #3844의 S2a가 지운다."
-
 STOP_SITES = {
     ("gateway/gateway.py", "APIGateway._on_order_approved"),
     ("treasury/treasury.py", "Treasury._approve"),
@@ -217,8 +214,7 @@ def test_every_registered_adapter_has_its_own_definition() -> None:
 
 def test_the_definition_and_the_broker_codes_have_the_same_types() -> None:
     accepted = KISDomesticAdapter.accepted_order_types({"is_paper": False})
-    assert accepted - NOT_SUBMITTED_YET == set(_ORD_DVSN)
-    assert NOT_SUBMITTED_YET <= accepted
+    assert accepted == set(_ORD_DVSN)
 
 
 def test_the_accepted_types_are_written_only_in_the_definitions() -> None:
@@ -270,8 +266,8 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
         ),
         (
             "broker/kis.py",
-            'if order_type == "stop_limit":',
-            'if order_type == "stop":',
+            'elif order_type == "stop_limit":',
+            'elif order_type == "stop":',
         ),
         (
             "backtest/executor.py",
