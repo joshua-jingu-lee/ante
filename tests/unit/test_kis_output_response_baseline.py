@@ -1,4 +1,4 @@
-"""KIS 신규 주문의 출력·연속 조회·토큰·접속키의 결과가 고정 자료와 칸마다 같다 (#3560).
+"""KIS 신규 주문의 출력·연속 조회·토큰의 결과가 고정 자료와 칸마다 같다 (#3560).
 
 고정 자료(``tests/fixtures/kis_output_response_baseline.json``)는 고치기 전의 코드에서
 ``tests.unit.kis_output_matrix``로 한 번 뽑았다. #3563이 바꾼 연속 조회의 칸은
@@ -35,7 +35,7 @@ def test_cell_names_match_the_fixture(_baseline: dict[str, dict[str, Any]]) -> N
 
 def test_table_size_and_kinds() -> None:
     assert 300 <= len(_CELLS) <= 450
-    assert {c.kind for c in _CELLS} == {"order", "page", "token", "approval"}
+    assert {c.kind for c in _CELLS} == {"order", "page", "token"}
 
 
 _ORGNO_CELLS = frozenset(
@@ -69,11 +69,8 @@ def test_only_the_page_and_orgno_cells_change(
 async def test_cell_matches_the_fixture(
     cell: matrix.Cell,
     _baseline: dict[str, dict[str, Any]],
-    kis_stream_external_guard: Any,
 ) -> None:
-    result = await matrix.run_cell(
-        cell, kis_stream_external_guard.original_get_approval_key
-    )
+    result = await matrix.run_cell(cell)
     assert result == _expected(cell.name, _baseline)
 
 

@@ -59,9 +59,8 @@ class ResponseCache:
         substring match → prefix-exact match. multi-account
         환경에서 ``"balance"`` 같은 substring 으로 다른 namespace 의 cache 가
         함께 지워지는 cross-account leakage 를 차단한다. 호출 사이트
-        (``stream_integration._on_execution``,
-        ``gateway._on_order_filled``) 는 이미 ``f"{account_id}:..."`` 형태로
-        prefix 를 명시하고 있어 회귀 영향 없음.
+        (``gateway._on_order_filled``) 는 ``f"{account_id}:..."`` 형태로 prefix 를
+        명시한다.
         """
         if not pattern:
             self._cache.clear()

@@ -54,14 +54,12 @@ EXPECTED_LEDGER = [
 ]
 _TREASURY = "src/ante/treasury/treasury.py"
 _RECORDER = "src/ante/trade/recorder.py"
-_STREAM = "src/ante/gateway/stream_integration.py"
 _CHANNEL = "src/ante/bot/signal_channel.py"
 EXPECTED_SUBSCRIPTIONS = [
     (_MANAGER, "BotManager._register_bot_events", "event_type", ""),
     (_CHANNEL, "SignalChannel._subscribe_events", "evt", ""),
     (_GATEWAY, "APIGateway._subscribe_events", "OrderFailedEvent", "1"),
     (_GATEWAY, "APIGateway._subscribe_events", "OrderSubmittedEvent", "1"),
-    (_STREAM, "StreamIntegration.start", "event_type", ""),
     (_MAIN, "_subscribe_order_tracker", "OrderFailedEvent", "5"),
     (_MAIN, "_subscribe_order_tracker", "OrderSubmittedEvent", "5"),
     (_RECORDER, "TradeRecorder.subscribe", "OrderFailedEvent", "10"),

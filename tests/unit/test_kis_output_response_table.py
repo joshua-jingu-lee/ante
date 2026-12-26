@@ -1,4 +1,4 @@
-"""KIS 신규 주문의 출력·연속 조회·토큰·접속키의 불변식을 변형의 표로 잠근다 (#3560).
+"""KIS 신규 주문의 출력·연속 조회·토큰의 불변식을 변형의 표로 잠근다 (#3560).
 
 같은 불변식의 속성 테스트(``tests/unit/property/test_kis_output_response.py``)는
 hypothesis가 있어야 돈다. 이 표는 hypothesis 없이 돈다. 세션은 모두 가짜다.
@@ -7,8 +7,7 @@ hypothesis가 있어야 돈다. 이 표는 hypothesis 없이 돈다. 세션은 �
   한 번이다. 출력 어디에 심은 표식도 ``str(예외)``에 없다.
 - 토큰: 성공이거나 ``AuthenticationError``·``TokenRateLimitError``다. 실패했을 때
   「응답의 코드가 한도 초과의 코드」와 「한도 초과의 예외」와 「쿨다운의 기록」은 같다.
-- 접속키: 성공이거나 ``RuntimeError``다.
-- 토큰·접속키: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
+- 토큰: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
 - 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563), 요청 수는 최대 쪽 수를
   넘지 않는다.
@@ -141,45 +140,6 @@ async def test_token_rate_limit_iff_rate_code_iff_cooldown(
     assert rate_code == (type(run.exc) is TokenRateLimitError)
     assert rate_code == run.extra["cooldown_recorded"]
     assert MARKER not in str(run.exc)
-
-
-_APPROVAL_BODIES: list[tuple[str, bytes]] = [
-    *((name, body) for name, body in _TOKEN_BODIES if not name.startswith("token_")),
-    ("key_null", _jb({"approval_key": None, "echo": MARKER})),
-    ("key_int", _jb({"approval_key": 3560})),
-    ("key_empty", _jb({"approval_key": "", "echo": MARKER})),
-    ("key_list", _jb({"approval_key": [MARKER]})),
-    ("key_ok", _jb({"approval_key": "FAKE-APPROVAL-3560"})),
-]
-_APPROVAL_CASES = [
-    (f"{name}_{status}_{ct.split('/')[1]}", status, body, ct)
-    for name, body in _APPROVAL_BODIES
-    for status in (200, 400, 500)
-    for ct in (JSON_CT, HTML_CT)
-]
-
-
-@pytest.mark.parametrize(
-    ("case", "status", "body", "content_type"),
-    _APPROVAL_CASES,
-    ids=[c[0] for c in _APPROVAL_CASES],
-)
-async def test_approval_key_ends_in_runtime_error_without_echo(
-    case: str,
-    status: int,
-    body: bytes,
-    content_type: str,
-    kis_stream_external_guard: Any,
-) -> None:
-    run = await matrix.run_approval(
-        kis_stream_external_guard.original_get_approval_key, status, body, content_type
-    )
-    assert run.sends == 1
-    if run.exc is None:
-        assert isinstance(run.value, str) and run.value
-    else:
-        assert type(run.exc) is RuntimeError, repr(run.exc)
-        assert MARKER not in str(run.exc)
 
 
 async def test_pagination_ends_in_the_closed_exception_set() -> None:

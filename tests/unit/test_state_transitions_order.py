@@ -489,21 +489,21 @@ async def test_cancel_committed_before_fill_applies_the_fill(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
     await tracker.mark_terminal("ord-1", "cancelled")
-    cumulative = await applier.apply_cumulative(
+    first = await applier.apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
-    increment = await applier.apply_stream_increment(
+    second = await applier.apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
-        increment=4.0,
+        observed_cumulative=8.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
-    assert (cumulative, increment) == (4.0, 4.0)
+    assert (first, second) == (4.0, 4.0)
     assert await _state(db) == ("cancelled", False, 8.0)
     assert await _trade_count(db) == 2
     assert _cached_ids(tracker) == []
@@ -531,19 +531,19 @@ async def test_cancel_after_partial_fill_is_cancelled(db, tracker):
 async def test_cache_mirrors_partial_and_evicts_filled(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
-    await applier.apply_stream_increment(
+    await applier.apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
-        increment=4.0,
+        observed_cumulative=4.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
     (record,) = tracker.get_open_orders_for_bot_sync(ACCT, BOT)
     assert (record.status, record.recorded_filled_qty) == ("partially_filled", 4.0)
-    await applier.apply_stream_increment(
+    await applier.apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
-        increment=6.0,
+        observed_cumulative=10.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
