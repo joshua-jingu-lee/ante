@@ -200,7 +200,10 @@ def test_the_watch_only_reads() -> None:
 
 
 def test_the_watch_does_not_read_the_close_from_the_account() -> None:
-    """「15:30은 계좌의 ``trading_hours_end`` 에서 읽지 않는다」(adapter/18)."""
+    """「15:30은 계좌의 ``trading_hours_end`` 에서 읽지 않는다」(adapter/18).
+
+    도우미를 거친 값도 잡으려고 인자의 이름을 고정한다. 인자를 더하면 목록도 고친다.
+    """
     assert close_readers(_sources()) == set()
     assert given_to_the_poller(_sources()) == [(ASSEMBLY, GIVEN)]
 
