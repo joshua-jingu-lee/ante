@@ -67,6 +67,8 @@ def _assert_rejected_without_effect(
     info = daemon.cli("trade", "info", row["trade_id"])["data"]
     assert info["status"] == "rejected"
     assert info["reason"].startswith(reason_prefix), info
+    assert info["order_id"], info
+    assert info["order_id"] != info["trade_id"], info
 
     budgets = daemon.cli("treasury", "budgets", "--account", "test")
     (budget,) = [b for b in budgets["data"]["budgets"] if b["bot_id"] == BOT_ID]
