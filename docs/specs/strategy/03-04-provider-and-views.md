@@ -48,6 +48,7 @@ StrategyContext에 주입되는 인터페이스. 라이브/백테스트/모의�
 
 - **`amount`(예약 금액) 제외**: 예약 금액은 Treasury 도메인(`treasury` reserved)이지 주문 가시성(OrderView)이 아니다. OpenOrder 스키마는 **수량 기반**이다.
 - **scope = ante 제출 한정**: LIVE는 OrderTracker(ante 제출 미체결/체결 SSOT)를 경유하므로, 수동/외부 주문은 반영되지 않는다. 전략의 "미체결" 정의 = ante가 제출한 주문 한정.
+- **장이 끝난 `stop_limit` (#3867)**: 증권사에서 사라진 뒤에도 다음 날 추적기가 만료로 적을 때까지 목록에 남는다. 오늘 낸 것인지는 `submitted_date`로 가린다. `submitted_at`은 UTC라 한국 시각 오전 9시 앞에는 날짜가 어긋난다.
 - **가시성 한계 (known-limitation)**:
   - **cross-step만 보장**: 이전 step에서 제출돼 `OrderSubmittedEvent`로 OrderTracker에 seed된 주문만 가시. 같은 step 안에서 이벤트 발행 전 연속 제출하는 intra-step 중복은 미가시(전략 책임, submit-side pending guard는 별도 후속 범위).
   - **cold-cache best-effort**: LIVE는 OrderTracker의 sync 인메모리 캐시(commit된 DB 미러)에서 조회한다. startup warm 완료 전에는 빈 결과가 가능하다. DB가 진리원이며 잔여 안전망은 reconciler.

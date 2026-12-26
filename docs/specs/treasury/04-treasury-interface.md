@@ -24,33 +24,36 @@
 
 ### Reserve 정책 (`_on_order_validated`)
 
-`OrderValidatedEvent` 수신 시 Treasury가 자금을 잠그는지 여부는 주문 종류에 따라 다르다. 본 정책은 한국 증권사 예약주문 표준(예약주문 등록 시점에 잔고를 체크하지 않고, 본주문 전환 시점에 자금 검증)과 일치한다.
+`OrderValidatedEvent` 수신 시 Treasury가 자금을 잠그는지 여부는 주문 종류에 따라 다르다.
 
-| `side` | `order_type` / `price` | 등록 시점 동작 | 비고 |
+| `side` | `order_type` / `price` | 낼 때의 동작 | 비고 |
 |--------|------------------------|---------------|------|
-| `buy` | `limit` (price 명시) | `reserve_for_order(...)` 호출 후 `OrderApprovedEvent(reserved_amount>0)` 발행 | `quantity * price * (1 + buy_commission_rate)` 만큼 잠금 (기존 산식). |
+| `buy` | `limit`, `stop_limit` (price 명시) | `reserve_for_order(...)` 호출 후 `OrderApprovedEvent(reserved_amount>0)` 발행 | `quantity * price * (1 + buy_commission_rate)` 만큼 잠금 (기존 산식). |
 | `buy` | `market` + `price=None` | account-scoped quote resolver 호출 → reserve 산정 후 `OrderApprovedEvent(price=None, reserved_amount>0)` 발행 | resolver 가 반환한 현재가에 `market_order_reserve_buffer_rate` 와 `buy_commission_rate` 를 함께 반영해 보수적으로 잠근다. resolved quote 는 `OrderApprovedEvent.price` 에 넣지 않고 reserve estimate 로만 사용한다. resolver 미주입/예외 시 terminal `OrderRejectedEvent(reason="market_buy_quote_unavailable: ...")` 로 종료. |
 | `buy` | `market` (price 명시) | `reserve_for_order(...)` 호출 후 `OrderApprovedEvent(reserved_amount>0)` 발행 | 기존 산식 (`quantity * price * (1 + buy_commission_rate)`). |
-| `buy` | `stop`, `stop_limit` | **자금 잠금 없이** `OrderApprovedEvent(reserved_amount=0.0)` 발행 | 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. `price=None` 이어도 거부하지 않는다. **분기 우선순위 1** — market buy quote resolver 분기보다 먼저 평가된다. |
 | `sell` | 모든 타입 | 자금 잠금 없이 즉시 `OrderApprovedEvent(reserved_amount=0.0)` | 매도는 보유 포지션 기반이므로 reserve 대상이 아님. |
 
 **같은 `order_id`의 재예약 (#2775)**: `reserve_for_order`는 그 `order_id`의 예약 항목이 남아 있으면 예산·예약 표·DB를 바꾸지 않고 `DuplicateReservationError`(`ValueError`의 하위 클래스)로 거부한다. `_on_order_validated`는 그런 이벤트를 오류 로그만 남기고 승인·거부 이벤트 없이 버린다 — 거부를 내면 같은 id의 살아 있는 첫 주문이 종결되고, 승인을 다시 내면 중복 제출된다. 이미 예약 항목이 있는 id면 계좌 준비성 게이트보다 먼저 버리므로 준비되지 않은 계좌의 거부도 나가지 않는다. 시장가 매수의 기준가 조회를 기다리는 사이 같은 id가 먼저 예약한 경우도 예약 메서드의 거부로 같게 버린다. 유계 한계: 주문이 종결돼 예약 항목이 빠진 뒤 같은 id가 다시 오면 감지하지 못한다.
 
-**매수 stop / stop_limit no-reserve invariant (#1337)**:
+**매수 `stop_limit`의 예약 (#3867)**: 낼 때 지정가로 잡는다. 조건 가격은 산식에 들지 않고, 모자라면 지정가처럼 거부한다. 푸는 길도 지정가의 것 그대로다. `stop`은 규칙 엔진이 앞에서 거부해 여기에 닿지 않는다.
 
-- `stop`은 규칙 엔진이 앞에서 거부해 여기에 닿지 않는다.
-- 매수 stop / stop_limit 주문은 등록 시점에 자금을 잠그지 않는다. 따라서 사용자(또는 다른 봇)는 같은 자금에 대해 다른 매수 주문을 자유롭게 걸 수 있다.
-- 트리거 시점에 StopOrderManager가 발행하는 변환된 `OrderRequestEvent`(market/limit)가 RuleEngine → Treasury를 거치며 그때 처음 reserve가 호출된다. 자금 부족이면 일반 매수 주문 실패와 동일하게 거부된다.
-- 등록 단계에서 자금을 잠그지 않았으므로 stop 주문 취소·만료 시 Treasury 호출은 불필요하다. StopOrderManager는 stop 주문 목록에서 항목 제거만 수행한다.
-- Treasury가 stop 주문에 대해 reserve 계산 로직을 갖지 않는다. 트리거 변환 이벤트에 "이미 reserved" 플래그 같은 새 필드도 도입하지 않는다 — 등록 시점에 reserve 자체를 안 하므로 플래그가 불필요하다.
-- StopOrderManager는 Treasury를 직접 호출하지 않는다. 두 모듈은 자금 처리상 직교한다.
-
-배경 및 사용자 정책 결정 근거는 GitHub 이슈 #1337 본문 "정책 결정 (사용자 승인, 2026-05-08)" 섹션을 참조한다.
+| 때 | 예약 |
+|---|---|
+| 접수의 실패 | 푼다 |
+| 접수 여부 미상 | 푼다. 실제로 접수됐으면 예약 없이 체결될 수 있다 |
+| 취소 | 푼다. 정산을 기다리는 체결분만 남고, 그 정산이 지출로 옮긴다 |
+| 취소가 접수된 뒤에 관측된 체결 | 이미 풀렸으므로 가용에서 바로 뺀다 |
+| 발동과 체결 | 체결분을 지출로 옮긴다. 전량이면 남은 것을 푼다 |
+| 장이 끝남, 접수 뒤의 거부, 밖에서의 취소 | 그대로 묶인다. 다음 날 추적기가 만료로 적은 뒤([18 §8](../broker-adapter/18-fill-recovery.md)) 만료 회수가 푼다 |
+| 제출 앞의 대기에서 정지가 끊음, 추적 기록의 저장 실패 | 봇 정지의 회수가 푼다 |
+| 재기동 | 그대로다. 추적기의 열린 주문과 짝이 맞는다 |
+| 정지에서 취소가 실패 | 열린 주문이므로 남는다 |
+| 봇의 삭제 | 열린 주문이 남았으면 환수하지 않고 멈춘다 |
 
 **시장가 매수 quote resolver invariant (#1333)**:
 
-- 시장가 매수 (`order_type="market"`, `price=None`) 는 즉시 실행 주문이므로 stop
-  처럼 trigger 대기 없이 제출 전 자금을 잠가야 한다.
+- 시장가 매수 (`order_type="market"`, `price=None`) 는 즉시 실행 주문이므로
+  제출 전 자금을 잠가야 한다.
 - Treasury 는 account-scoped resolver
   (`Callable[[str], Awaitable[float]]`) 를 통해 현재가를 조회한다. 기본 경로는
   `APIGateway.get_current_price(symbol, account_id=...)` 이며 `_init_gateway()`

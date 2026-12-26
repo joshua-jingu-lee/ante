@@ -26,38 +26,36 @@ Bot → OrderRequestEvent (market/limit)
 몇 번 관측하든 포지션은 정확히 한 번 반영된다. 상세는
 [18-fill-recovery.md](18-fill-recovery.md)를 참조한다.
 
-### stop_limit 주문 (실전투자의 에뮬레이션)
+### stop_limit 주문 (#3867)
 
-실전투자 계좌의 `stop_limit`만 이 길로 간다. 그 밖의 계좌의 `stop_limit`과 모든 `stop`은 규칙 엔진이 거부한다([04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)).
-
-매수 stop_limit은 등록 시점에 자금을 잠그지 않고, 트리거 발동 후 변환된 일반 매수 주문이 정상 reserve 절차를 거친다. 매도 stop_limit은 자금 reserve와 무관하다.
+실전투자 계좌와 실전 모드의 `mock` 계좌의 `stop_limit`은 지정가와 같은 길로 증권사에 나간다. 그 밖의 계좌의 `stop_limit`과 모든 `stop`은 규칙 엔진이 예산을 잡기 전에 거부한다([04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)).
 
 ```
 Bot → OrderRequestEvent (stop_limit)
-  → RuleEngine 검증 → OrderValidatedEvent
-  → Treasury 분기 처리:
-        - 매수 stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
-        - 매도 stop_limit  → reserve 없이 OrderApprovedEvent(reserved_amount=0.0)
-  → StopOrderManager에 등록 (가격 모니터링 대기. 자금 잠금 없음.)
-  ↓
-[가격 모니터링 중 — stop_price 도달 시]
-  → stop_limit → limit 주문으로 변환된 OrderRequestEvent 발행 (price 사용)
-  → 변환 주문이 일반 매수 흐름 진입:
-        RuleEngine 검증 → OrderValidatedEvent
-        → Treasury reserve_for_order (매수 시 처음 자금 잠금)
-        → OrderApprovedEvent (reserved_amount > 0)
-        → BrokerAdapter.place_order()
-  → 이하 동일 (체결 → 정산)
+  → RuleEngine 검증 (낼 때 한 번) → OrderValidatedEvent
+  → Treasury 자금 예약 (매수이면 지정가로) → OrderApprovedEvent
+  → APIGateway → BrokerAdapter.place_order(stop_price=조건 가격)
+  → 주문번호 반환 → OrderSubmittedEvent → OrderTracker.open(…) → 추적 기록의 확인
+  → 증권사가 가격을 지켜보고 발동 → 체결 확인 → 정산 (지정가와 같다)
 ```
 
-**자금 처리 invariant (#1337)**:
+**받아들인 `stop_limit`은 증권사에 걸리거나 거부가 드러난다.**
 
-- 등록 시점 자금 잠금 없음. 사용자(또는 다른 봇)는 같은 자금으로 다른 매수 주문을 자유롭게 걸 수 있다.
-- 트리거 변환 주문은 일반 `OrderRequestEvent`와 구분되지 않으므로 RuleEngine/Treasury는 변환 주문을 stop이 아닌 일반 주문으로 처리해 한 번만 reserve를 수행한다 (double reserve 방지).
-- 트리거 시점에 자금 부족이면 일반 매수 주문 실패와 동일하게 거부된다.
-- stop 주문 취소·만료 시 Treasury 호출 불필요 (잠근 게 없으므로 풀 것도 없음).
+| 끝 | 증권사 | 드러나는 것 |
+|---|---|---|
+| 접수 | 걸림 | `OrderSubmittedEvent`, 열린 주문의 조회 |
+| 값의 검사, 증권사의 거부, 연결 없음 | 없음 | `OrderFailedEvent`, 알림 「스톱지정가를 내지 못함 — 직접 확인 필요」 |
+| 계좌의 정지나 준비 안 됨 | 없음 | `OrderFailedEvent`, 계좌 관문의 알림 |
+| 삭제 중인 봇 | 없음 | `OrderFailedEvent`, 알림 「삭제 중이거나 삭제된 봇의 주문을 내지 않음」 |
+| 접수 여부 미상, 제출 도중의 정지 | 모름 | `OrderFailedEvent`, 알림 「주문 접수 여부 미상」 |
+| 제출 앞의 대기(호출 한도, 브로커 얻기, 계좌 확인)에서 정지가 끊음 | 없음 | 없다([10](10-commission-info.md) 「신규 주문의 재송신 금지」). 매수의 예약은 정지의 회수가 푼다 |
+| 접수 뒤 추적 기록이 없음 | 걸림 | `OrderSubmittedEvent`, 알림 「스톱지정가의 추적 기록이 없음 — 직접 확인 필요」 |
+| 접수 뒤의 거부나 밖에서의 취소 | 사라짐 | 스톱지정가의 감시([18 §6.4](18-fill-recovery.md#64-스톱지정가의-감시-3858)) |
 
-상세 모듈 분담은 [`treasury/04-treasury-interface.md`](../treasury/04-treasury-interface.md)의 "Reserve 정책" 섹션과 [`api-gateway/api-gateway.md`](../api-gateway/api-gateway.md)의 "StopOrderManager — 자금 처리 정책 (#1337)" 섹션을 참조한다.
+- 접수 시간 밖이면 증권사가 거부한다. 받는 시간은 08:30에서 15:30이다(증권사들의 고객 안내로 확인한 수준).
+- 서버를 끄거나 다시 띄워도 증권사에 남는다. 추적기가 유형, 조건 가격, 낸 날을 이어받는다.
+- 열린 `stop_limit`이 있는 동안 체결의 폴([18](18-fill-recovery.md))이 이력을 조회한다. 열린 지정가와 같다.
+- 매수의 예약은 [treasury/04](../treasury/04-treasury-interface.md)의 「매수 `stop_limit`의 예약」이 정본이다.
 
 ### Active-order readiness gate (계층 3, 최후보루, #2396)
 
@@ -71,7 +69,7 @@ Bot → OrderRequestEvent (stop_limit)
   - `STATUS_UNAVAILABLE`(account_service present인데 live 조회 예외/status 미상) → `account_status_unavailable` fail-closed(스냅샷 fallback 금지).
   - `None`(account_service 미구성) 또는 verified non-SUSPENDED → status 축 통과(readiness 축으로 진행).
   - status 3-state 도출은 계층1(`RuleEngine`)과 **동일 공유 헬퍼**(`ante.account.gate.resolve_account_status` / `derive_account_status`)를 쓴다(중복 구현 금지, SSOT).
-- **정정과 스탑 등록의 재확인**: 같은 자리의 정정(`broker.modify_order` 직전)과 스탑 등록 직전에도 계좌 상태를 다시 보고, 정지면 `account_suspended`, 조회 불가면 `account_status_unavailable`의 `OrderModifyRejectedEvent`(등록은 `OrderFailedEvent`)와 알림 한 건으로 끝낸다.
+- **정정의 재확인**: 같은 자리의 정정(`broker.modify_order` 직전)에도 계좌 상태를 다시 보고, 정지면 `account_suspended`, 조회 불가면 `account_status_unavailable`의 `OrderModifyRejectedEvent`와 알림 한 건으로 끝낸다.
 - **fail-closed**: registry 미주입 / 조회 예외도 `not_ready`로 취급해 차단한다. 런타임 저하(토큰 만료·세션 단절, `is_connected` 미토글)는 계층3 fail-closed가 백스톱이다([must_fix E]).
 
 **reserve 해제 정합 (load-bearing invariant, [must_fix I], normative)**: 계층 3 시점엔 이미 Treasury reserve가 잡혀 있다(계층1·2를 통과한 후 `OrderApprovedEvent`가 발행됐기 때문). 따라서 계층3 거부는 **반드시** `OrderApprovedEvent` payload의 `bot_id` + `order_id` + `account_id`를 보존한 `OrderFailedEvent`로 귀결되어야 한다. Treasury `_on_order_failed`가 이 이벤트를 구독해 `release_reservation(bot_id, order_id)` + `_is_my_event(account_id)`로 reserve를 정확 해제한다(`reserved_amount`는 해제 키가 아니다 — 내부 ledger 조회).

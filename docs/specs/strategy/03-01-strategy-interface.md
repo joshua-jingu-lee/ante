@@ -73,7 +73,7 @@
 
 3. **`on_fill()`, `on_order_update()`, `on_position_corrected()`, `on_data()` 선택적 이벤트 핸들러**
    - `on_fill()`: 체결 통보로 포지션 추적 + **후속 주문 발행** (매수 체결 → 손절/익절 즉시 등록)
-   - `on_order_update()`: 주문 접수 시 order_id 획득, 거부/취소 시 대응 (예: 스탑 주문 재등록)
+   - `on_order_update()`: 주문 접수 시 order_id 획득, 거부/취소 시 대응
    - `on_position_corrected()`: 대사(Reconciliation)에 의한 포지션 보정 통보 — 전략 내부 상태 갱신
    - `on_data()`: 외부 시그널 채널을 통해 수신된 데이터/주문 지시로 **즉시 주문 발행**. 아웃소싱 전략의 핵심 진입점
    - `on_fill()`과 `on_data()`는 `list[Signal]`을 반환 — 빈 리스트면 후속 주문 없음
@@ -86,9 +86,8 @@
 #### on_order_update 알림 명세
 
 `Bot.on_order_update`가 변환하여 전략에 전달하는 `update: dict[str, Any]`의
-`status` 값과 dict 키 명세는 다음과 같다. 일반 주문과 스탑 주문 모두 동일한
-콜백으로 전달되며, 별도 콜백(`on_stop_order_update` 등)은 신설하지 않는다
-(시장 표준 패턴 + 전략 작성자 부담 최소화).
+`status` 값과 dict 키 명세는 다음과 같다. `stop_limit`도
+같은 콜백으로 전달되며, 별도 콜백은 두지 않는다.
 
 ##### 일반 주문 상태값
 
@@ -102,14 +101,19 @@
 | `modified` | 정정 완료 (v1=price-only, broker 위임 성공, #2391) | `OrderModifyExecutedEvent` | `order_id`, `status`, `symbol`, `side`, `quantity`(원주문 수량 유지), `reason` |
 | `modify_rejected` | 정정 거부 (룰 거부 / 룰 예외 / 계좌 상태 / v1 fail-closed 사유) | `OrderModifyRejectedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 
+##### 스톱지정가 (#3867)
+
+`stop_limit`은 증권사의 주문이고, 전략에는 위의 일반 주문의 상태만 온다.
+
+- 발동과 만료는 알리지 않는다. 전략은 `ctx.get_open_orders()`의 `order_type`, `stop_price`, `submitted_date`로 안다([03-04](03-04-provider-and-views.md)).
+- 발동했지만 체결되지 않은 주문은 같은 주문이 지정가로 남아 열려 있다. 부분 체결도 같은 주문의 체결이고, 남은 수량은 장이 끝나면 사라진다(발동 앞뒤의 주문번호가 같다는 것은 해석이다 — [#3844](https://github.com/joshua-jingu-lee/ante/issues/3844)).
+- 취소는 듣는다. 정정은 `modify_unsupported_order_type`으로 거부된다 — 취소하고 다시 낸다.
+- 전략의 취소는 증권사의 답을 기다리고, 그동안 뒤의 액션이 밀린다. 스텝, 체결의 콜백, 주문 갱신의 콜백, 외부 시그널에서 낸 것이 모두 그렇다.
+- 걸린 매도는 매도 가능 수량을 묶어 같은 보유의 다른 매도가 증권사에서 거부될 수 있다(추론 — 증권사의 문장으로 확인하지 못했다). 전략은 취소하고 `cancelled`를 본 뒤 판다.
+
 ##### 스탑 주문 상태값 (#1336)
 
-실전투자 계좌의 스탑 주문(`stop_limit`)은 아직 `StopOrderManager`가
-에뮬레이션한다(증권사의 주문으로 바꾸기로 했다 —
-[D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 아래 상태 셋은
-실전투자 계좌의 `stop_limit`에만 난다. 등록·발동·만료 세 시점 모두
-`on_order_update`로 전달된다 (정책: 일반 주문과 동일 채널, 별도 콜백
-신설 금지).
+아래 상태 셋은 지금 나지 않는다(#3867). `StopOrderManager`에 등록하는 자리가 없고, [#3844](https://github.com/joshua-jingu-lee/ante/issues/3844)의 뒤 단계가 지운다.
 
 | `status` | 발생 시점 | 변환 원본 이벤트 | 필수 키 |
 |---|---|---|---|
@@ -132,18 +136,3 @@
 - 만료(`stop_expired`) 알림의 `reason` 허용 값: `"session_ended"`,
   `"manager_stopped"`, `"bot_stopped"`, `"account_suspended"` (현재 코드 기준). 추후 `manual_cancel` 등
   도입은 별도 이슈로 분리한다.
-- 스탑 알림에는 자금 reserve 정보가 포함되지 않는다 (#1337 정책: 매수 stop은
-  등록 시점 자금 잠금 없음, 트리거 시점 잠금).
-
-활용 예시 — "스탑 주문 재등록":
-
-```python
-async def on_order_update(self, update):
-    if update["status"] == "stop_expired" and update["reason"] == "session_ended":
-        # 다음 세션에서 동일 stop 주문 다시 등록
-        ...
-    elif update["status"] == "stop_triggered":
-        # 발동된 stop의 변환 주문 자체 라이프사이클은
-        # 별도 OrderSubmittedEvent 등으로 통보된다
-        ...
-```

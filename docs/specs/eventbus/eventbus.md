@@ -292,6 +292,8 @@ Bot._publish_signals()
 
 #### Stop Order
 
+> #3867: 스탑 주문을 등록하는 자리가 없어 아래 이벤트 셋은 지금 발행되지 않는다.
+>
 > #1336: `StopOrderRegisteredEvent`, `StopOrderTriggeredEvent`, `StopOrderExpiredEvent`는 모두 `_requires_account_id: ClassVar[bool] = True`
 > 마커를 갖는 account-scoped 이벤트로, `account_id` 가 첫 데이터 필드이며
 > `Event.__post_init__` 이 invalid fallback (`""`, `"default"`, 형식 위반)
