@@ -55,7 +55,7 @@
 
 ### 증권사 타입과의 짝
 
-실제 시장에 붙는 증권사 타입(프리셋의 거래소가 `TEST`가 아닌 타입)의 계좌는 새로 만들 때와 시간대를 고칠 때 `exchange`와 `currency`와 `timezone`이 [프리셋](03-data-model.md#broker_presets)의 값과 글자까지 같아야 한다. 다르면 `AccountBrokerMismatchError`(`ACCOUNT_BROKER_MISMATCH`)로 거부하고, 메시지에 어긋난 칸과 필요한 값을 적는다.
+실제 시장에 붙는 증권사 타입(프리셋의 거래소가 `TEST`가 아닌 타입)의 계좌는 새로 만들 때는 `exchange`와 `currency`와 `timezone`이, 시간대를 고칠 때는 `timezone`이 [프리셋](03-data-model.md#broker_presets)의 값과 글자까지 같아야 한다. 다르면 `AccountBrokerMismatchError`(`ACCOUNT_BROKER_MISMATCH`)로 거부하고, 메시지에 어긋난 칸과 필요한 값을 적는다.
 
 - **계좌 생성**: `_persist_account`가 거래소의 어휘와 등록된 타입을 확인한 뒤 셋을 견준다.
 - **시간대의 수정**: `update`가 `timezone`을 받으면 IANA 이름인지 확인한 뒤 그 칸만 견준다. `repair_timezone`도 이 길을 지난다.
