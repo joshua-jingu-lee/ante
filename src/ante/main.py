@@ -1344,6 +1344,7 @@ async def _init_daily_report_scheduler(s: Services) -> None:
                 report_time=compute_report_time(account.trading_hours_end),
                 currency=account.currency,
                 treasury=treasury,
+                account_timezone=account.timezone,
             )
             await scheduler.start()
         except Exception:
