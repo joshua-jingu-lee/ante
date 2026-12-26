@@ -25,6 +25,11 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 CI_STEP_NAME = "E2e command map check"
 CI_RUN = 'python scripts/check_e2e_commands.py "$RUNNER_TEMP/e2e-records"'
 E2E_STEP_NAME = "Run e2e scenarios"
+PARTITION_STEP_NAMES = (
+    "Check shards partition the e2e scenarios",
+    "Check shards partition the e2e scenarios on the wheel",
+)
+RECORDS_DIR = "${{ runner.temp }}/e2e-records"
 
 Capsys = pytest.CaptureFixture[str]
 Step = dict[str, Any]
@@ -495,9 +500,13 @@ class TestRepository:
         assert registry == {c.path: c.execution for c in all_contracts()}
 
 
+def _steps(workflow: str, job: str) -> list[Step]:
+    return list(yaml.safe_load(workflow)["jobs"][job]["steps"])
+
+
 def _step_problems(workflow: str) -> list[str]:
-    """``test`` 잡에서 이 검사의 단계가 어긋난 점."""
-    steps = yaml.safe_load(workflow)["jobs"]["test"]["steps"]
+    """``e2e`` 잡에서 이 검사의 단계가 어긋난 점."""
+    steps = _steps(workflow, "e2e")
     names = [step.get("name") for step in steps]
     found = [i for i, s in enumerate(steps) if SCRIPT.name in str(s.get("run", ""))]
     if len(found) != 1 or names.count(CI_STEP_NAME) != 1:
@@ -508,7 +517,7 @@ def _step_problems(workflow: str) -> list[str]:
         problems.append("name")
     if step.get("run") != CI_RUN:
         problems.append("run")
-    if E2E_STEP_NAME not in names[: found[0]]:
+    if not set(PARTITION_STEP_NAMES) <= set(names[: found[0]]):
         problems.append("order")
     problems += sorted(set(step) - {"name", "run"})
     return problems
@@ -517,16 +526,26 @@ def _step_problems(workflow: str) -> list[str]:
 STEP_LINES = f"      - name: {CI_STEP_NAME}\n        run: {CI_RUN}\n"
 
 
-def test_ci_runs_the_check_once_after_the_scenarios() -> None:
+def test_ci_runs_the_check_once_after_the_partition_checks() -> None:
     assert _step_problems(CI_WORKFLOW.read_text(encoding="utf-8")) == []
 
 
 def test_scenarios_write_the_records_the_check_reads() -> None:
-    steps = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["test"][
-        "steps"
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    shard = _steps(workflow, "e2e-shard")
+    (run,) = [s for s in shard if s.get("name") == E2E_STEP_NAME]
+    assert run["env"][harness.RECORD_DIR_ENV] == RECORDS_DIR
+    (upload,) = [
+        s["with"] for s in shard if s.get("with", {}).get("path") == f"{RECORDS_DIR}/"
     ]
-    (step,) = [s for s in steps if s.get("name") == E2E_STEP_NAME]
-    assert step["env"][harness.RECORD_DIR_ENV] == "${{ runner.temp }}/e2e-records"
+    assert upload["name"] == "e2e-records-${{ matrix.shard }}"
+    (download,) = [
+        s["with"]
+        for s in _steps(workflow, "e2e")
+        if s.get("with", {}).get("pattern") == "e2e-records-*"
+    ]
+    assert download["path"] == RECORDS_DIR
+    assert download["merge-multiple"] is True
 
 
 @pytest.mark.parametrize(
@@ -557,9 +576,10 @@ def test_ci_step_assertion_rejects_altered_workflow(altered: str, problem: str) 
     assert problem in _step_problems(workflow.replace(STEP_LINES, altered))
 
 
-def test_ci_step_assertion_rejects_a_step_before_the_scenarios() -> None:
+@pytest.mark.parametrize("name", PARTITION_STEP_NAMES)
+def test_ci_step_assertion_rejects_a_step_before_a_partition_check(name: str) -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    anchor = f"      - name: {E2E_STEP_NAME}\n"
+    anchor = f"      - name: {name}\n"
     assert workflow.count(anchor) == 1
     moved = workflow.replace(STEP_LINES, "").replace(anchor, STEP_LINES + anchor)
     assert _step_problems(moved) == ["order"]

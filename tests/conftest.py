@@ -63,7 +63,7 @@ def _register_path_plugin(config: pytest.Config, name: str, path: Path) -> None:
     manager.register(module, name)
 
 
-# ── 단위 테스트 샤드 (#2786) ──────────────────────────────────────────────
+# ── 테스트 샤드 (#2786, #3815) ────────────────────────────────────────────
 #
 # --shard=<i>/<n>은 테스트 파일을 n개로 나눠 i번째만 남긴다. 나누는 법은
 # tests/shard_durations.json의 파일별 소요 시간으로 부하를 고르게 맞추고, 기록이
@@ -95,7 +95,7 @@ _SHARD_TOOLS = _load_shard_tools()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("ante-shards", "unit test shards (#2786)")
+    group = parser.getgroup("ante-shards", "test shards (#2786, #3815)")
     group.addoption(
         "--shard",
         default=None,
