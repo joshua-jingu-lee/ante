@@ -1,4 +1,4 @@
-"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 여덟.
+"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 아홉.
 
 ``DaemonHarness.cleanup``이 프로세스가 모두 끝난 뒤에 부르고, ``daemon`` fixture가
 발견으로 실패시킨다. 로그의 형식의 정본은 ``ante.core.log.setup``이다. CI의 로그는
@@ -319,10 +319,16 @@ _RESERVED_STATUS_SQL = ", ".join(f"'{s}'" for s in RESERVED_ORDER_STATUSES)
 _OPEN_STATUS_SQL = ", ".join(f"'{s}'" for s in OPEN_ORDER_STATUSES)
 
 # 규칙마다 (키, 왼쪽, 오른쪽)을 낸다. R2, R3, R5는 견주는 두 표의 합집합에서 출발한다.
-# R4는 예약에서, R6과 R8은 추적기에서, R1과 R7은 예산에서 출발한다.
-# R4는 추적 기록이 없거나 filled인 주문의 예약을, 그 주문의 미발행 체결이 있으면 받는다.
+# R4는 예약에서, R6과 R8은 추적기에서, R1과 R7은 예산에서, R9는 미발행 체결에서
+# 출발한다.
+# R4는 닫혔거나 추적 기록이 없는 주문의 예약을, 그 주문의 미발행 체결이 있으면 받는다.
 # 체결의 키는 「주문:누적」이고 누적에는 콜론이 없다.
 # R8은 R4의 반대 방향이다. 부분 체결은 예약을 넘겨 체결되면 남은 예약이 0일 수 있다.
+# R9는 정산을 기다리는 매수에 예약의 행이 있는지 본다. 멱등 표에 키가 있으면 정산은
+# 끝났고 표시만 남은 것이다. 취소, 만료, 실패, 거부로 끝난 뒤(같은 초를 포함해) 기록된
+# 체결은 예약이 이미 풀렸을 수 있어 뺀다. 전량 체결의 종결 시각은 체결과 함께 적히므로
+# 빼지 않는다.
+# 알려진 한계: 예약을 다 쓰고도 더 체결된 시장가 매수의 뒤 체결은 어긋남으로 나온다.
 LEDGER_QUERIES: dict[str, str] = {
     "R1": """
         SELECT account_id || '/' || bot_id, available,
@@ -356,7 +362,7 @@ LEDGER_QUERIES: dict[str, str] = {
         SELECT r.account_id || '/' || r.bot_id || '/' || r.order_id,
                COALESCE(o.status, '추적 없음'),
                CASE WHEN o.status IN ({_RESERVED_STATUS_SQL}) THEN o.status
-                    WHEN COALESCE(o.status, 'filled') = 'filled' AND EXISTS (
+                    WHEN EXISTS (
                         SELECT 1 FROM fill_outbox f
                         WHERE f.published = 0
                           AND substr(f.fill_dedup_key, 1, length(r.order_id) + 1)
@@ -421,6 +427,26 @@ LEDGER_QUERIES: dict[str, str] = {
               AND r.bot_id = o.bot_id
         WHERE o.side = 'buy' AND o.status IN ({_OPEN_STATUS_SQL})
     """,
+    "R9": """
+        SELECT b.account_id || '/' || b.bot_id || '/' || f.fill_dedup_key,
+               CASE WHEN r.order_id IS NULL THEN '예약 없음' ELSE '예약 있음' END,
+               '예약 있음'
+        FROM fill_outbox f
+        JOIN bot_budgets b
+          ON b.bot_id = json_extract(f.payload, '$.bot_id')
+         AND b.account_id = json_extract(f.payload, '$.account_id')
+        LEFT JOIN treasury_reservations r
+               ON r.order_id = json_extract(f.payload, '$.order_id')
+              AND r.account_id = b.account_id AND r.bot_id = b.bot_id
+        LEFT JOIN order_tracker o
+               ON o.order_id = json_extract(f.payload, '$.order_id')
+              AND o.account_id = b.account_id
+        WHERE f.published = 0 AND json_extract(f.payload, '$.side') = 'buy'
+          AND f.fill_dedup_key NOT IN (SELECT fill_dedup_key FROM treasury_fill_dedup)
+          AND NOT (COALESCE(o.status, '') IN
+                       ('cancelled', 'expired', 'failed', 'rejected')
+                   AND f.created_at >= o.terminal_at)
+    """,
 }
 
 
@@ -453,7 +479,7 @@ def read_gaps(db_path: Path) -> tuple[list[Gap], list[Finding]]:
 def judge_ledger(
     db_path: Path, expectations: Sequence[GapExpectation] = ()
 ) -> list[Finding]:
-    """등식 여덟을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
+    """등식 아홉을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
     gaps, findings = read_gaps(db_path)
     used: set[int] = set()
     for gap in gaps:

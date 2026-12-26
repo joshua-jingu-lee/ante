@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 
-from ante.account.scoping import require_account_id
+from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.core import clock
+from ante.core.database import DatabaseError
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import OrderValidatedEvent
@@ -27,7 +29,8 @@ if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
-    from ante.trade.order_tracker import OrderTracker
+    from ante.eventbus.events import OrderFilledEvent
+    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
     from ante.trade.position import PositionHistory
 
 logger = logging.getLogger(__name__)
@@ -174,9 +177,16 @@ def _is_finite_number(value: object) -> TypeGuard[int | float]:
         return False
 
 
+def _fill_cost(event: OrderFilledEvent) -> float:
+    """매수 체결 하나의 실비용(체결 금액과 수수료)."""
+    return event.quantity * event.price + event.commission
+
+
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 _EXPIRED_ORDER_STATUS = "expired"
 BOT_DELETING_STATUS: Final = "deleting"
+_ROUNDING = 1e-6
+_UNREADABLE = (DatabaseError, InvalidAccountIdError, TypeError, ValueError)
 
 
 class Treasury:
@@ -233,6 +243,7 @@ class Treasury:
         self._bot_lines: dict[str, asyncio.Lock] = {}
         self._unallocated: float = 0.0
         self._reservations: dict[str, tuple[str, float]] = {}
+        self._released: set[str] = set()
         self._in_submission: list[str] = []
         self._sync_task: asyncio.Task[None] | None = None
         self._sync_interval_seconds: object = None
@@ -652,6 +663,7 @@ class Treasury:
         ]
         for oid in pending_orders:
             self._reservations.pop(oid, None)
+            self._released.discard(oid)
 
         await self._save_state()
         await self._log_transaction(
@@ -770,46 +782,76 @@ class Treasury:
         except BaseException:
             if self._entry_kept(order_id, previous, (bot_id, amount)):
                 self._revert_budget(budget, before, after)
-                self._restore_reservation(order_id, previous)
+                self._restore_reservation(order_id, previous, False)
             raise
         return True
 
-    async def release_reservation(self, bot_id: str, order_id: str) -> None:
-        """주문 취소/실패 시 **잔여 예약**만 해제.
+    async def release_reservation(self, bot_id: str, order_id: str) -> float:
+        """주문 취소/실패/만료 시 미체결분의 예약만 해제하고 푼 금액을 돌려준다.
 
-        ``self._reservations[order_id][1]`` 은 잔여 예약(``remaining_reserved``)
-        이다. 부분체결 후 취소/실패라면 이미 체결된 분은 ``_on_order_filled`` 에서
-        ``spent`` 로 정산되며 ``reserved`` 에서 차감되었으므로, 여기서는 아직
-        정산되지 않은 잔여 예약만 회수해 기체결분을 보존한다.
+        이미 정산된 체결분은 ``spent`` 로 옮겨져 잔여 예약에 없다. 기록됐지만 정산을
+        기다리는 체결분은 예약에 남기고, 그 정산이 지출로 옮긴다.
         시작하면 취소는 저장이 끝난 뒤에 든다.
         """
-        await run_to_end(self._release(bot_id, order_id))
+        return await run_to_end(self._release(bot_id, order_id))
 
-    async def _release(self, bot_id: str, order_id: str) -> None:
-        """예약의 해제의 메모리와 저장. 실패하면 메모리를 되돌린다."""
-        budget = self._budgets.get(bot_id)
-        entry = self._reservations.pop(order_id, None)
-        remaining = entry[1] if entry else 0.0
-        settle = budget if budget is not None and remaining > 0 else None
-        changes: tuple[BotBudget, BotBudget] | None = None
-        if settle is not None:
-            before = replace(settle)
-            settle.reserved = max(0.0, settle.reserved - remaining)
-            settle.available += remaining
-            settle.last_updated = clock.now(UTC)
-            changes = (before, replace(settle))
-
+    async def _release(self, bot_id: str, order_id: str) -> float:
+        """정산을 기다리는 몫을 남긴 예약의 해제. 실패하면 메모리를 되돌린다."""
+        undo: Callable[[], None] | None = None
         try:
             async with self._db.transaction():
-                if settle is not None:
-                    await self._save_budget(settle)
+                awaiting = await self._awaiting_cost(order_id)
+                budget = self._budgets.get(bot_id)
+                entry = self._reservations.pop(order_id, None)
+                marked = order_id in self._released
+                self._released.discard(order_id)
+                remaining = entry[1] if entry else 0.0
+                kept = min(remaining, awaiting) if budget is not None else 0.0
+                freed = remaining - kept
+                if entry is not None and kept > 0:
+                    self._reservations[order_id] = (entry[0], kept)
+                    self._released.add(order_id)
+                left = self._reservations.get(order_id)
+                before = replace(budget) if budget is not None else None
+                if budget is not None and freed > 0:
+                    budget.reserved = max(0.0, budget.reserved - freed)
+                    budget.available += freed
+                    budget.last_updated = clock.now(UTC)
+                after = replace(budget) if budget is not None else None
+
+                def undo() -> None:
+                    if self._entry_kept(order_id, entry, left):
+                        if budget and before and after:
+                            self._revert_budget(budget, before, after)
+                        self._restore_reservation(order_id, entry, marked)
+
+                if budget is not None and freed > 0:
+                    await self._save_budget(budget)
                 await self._persist_reservation(order_id)
         except BaseException:
-            if self._entry_kept(order_id, entry, None):
-                if settle is not None and changes is not None:
-                    self._revert_budget(settle, *changes)
-                self._restore_reservation(order_id, entry)
+            if undo is not None:
+                undo()
             raise
+        return freed
+
+    async def _awaiting_cost(self, order_id: str) -> float:
+        """그 매수의 기록됐고 정산되지 않은 체결의 비용. 트랜잭션 안에서만 부른다."""
+        if self._order_tracker is None:
+            return 0.0
+        fills = [
+            fill
+            for fill in await self._order_tracker.awaiting_fills(order_id)
+            if fill.side == "buy" and fill.account_id == self._account_id
+        ]
+        if not fills:
+            return 0.0
+        settled = await self._db.execute_fetch_all(
+            "SELECT fill_dedup_key FROM treasury_fill_dedup "
+            "WHERE fill_dedup_key IN (SELECT value FROM json_each(?))",
+            (json.dumps([fill.fill_dedup_key for fill in fills]),),
+        )
+        done = {str(row["fill_dedup_key"]) for row in settled}
+        return sum(_fill_cost(f) for f in fills if f.fill_dedup_key not in done)
 
     def get_reservations(self, bot_id: str) -> dict[str, float]:
         """특정 봇의 미체결 예약 내역 조회.
@@ -845,13 +887,16 @@ class Treasury:
         )
 
     def _restore_reservation(
-        self, order_id: str, entry: tuple[str, float] | None
+        self, order_id: str, entry: tuple[str, float] | None, marked: bool
     ) -> None:
-        """rollback 시 예약 표의 그 주문 항목을 연산 전 값(없었으면 부재)으로."""
+        """rollback 시 그 주문의 예약 항목과 표지를 연산 전으로(없었으면 부재)."""
+        self._released.discard(order_id)
         if entry is None:
             self._reservations.pop(order_id, None)
-        else:
-            self._reservations[order_id] = entry
+            return
+        self._reservations[order_id] = entry
+        if marked:
+            self._released.add(order_id)
 
     def _entry_kept(
         self,
@@ -1302,6 +1347,7 @@ class Treasury:
         before: BotBudget | None = None
         after: BotBudget | None = None
         reservation_snapshot: tuple[str, float] | None = None
+        marked = False
         left: tuple[str, float] | None = None
 
         try:
@@ -1317,11 +1363,15 @@ class Treasury:
                     if inserted is None:
                         return
                 record = None
+                others: float | None = None
                 if event.side == "buy" and self._order_tracker is not None:
                     record = await self._order_tracker.get(order_id)
+                    if record is not None and self._order_closed(record):
+                        others = await self._others_cost(order_id)
                 before = replace(budget)
                 reservation_snapshot = self._reservations.get(order_id)
-                fill_value = self._apply_fill_settlement(event, budget, record)
+                marked = order_id in self._released
+                fill_value = self._apply_fill_settlement(event, budget, record, others)
                 after = replace(budget)
                 left = self._reservations.get(order_id)
                 await self._persist_fill_settlement(event, budget, fill_value)
@@ -1335,20 +1385,40 @@ class Treasury:
                 and self._entry_kept(order_id, reservation_snapshot, left)
             ):
                 self._revert_budget(budget, before, after)
-                self._restore_reservation(order_id, reservation_snapshot)
+                self._restore_reservation(order_id, reservation_snapshot, marked)
             raise
 
+    async def _others_cost(self, order_id: str) -> float:
+        """같은 주문의 다른 체결의 몫. 읽지 못하면 경고하고 남은 예약 전부로 본다."""
+        try:
+            return await self._awaiting_cost(order_id)
+        except _UNREADABLE:
+            logger.warning(
+                "정산을 기다리는 다른 체결을 읽지 못했다 -- 남은 예약을 모두 둔다: "
+                "order_id=%s",
+                order_id,
+                exc_info=True,
+            )
+            return math.inf
+
+    def _order_closed(self, record: OrderTrackerRecord) -> bool:
+        """전량 체결됐거나 종결됐거나 해제가 정산을 기다리는 몫만 남긴 주문인가."""
+        return (
+            0 < record.ordered_qty <= record.recorded_filled_qty
+            or record.status not in _OPEN_ORDER_STATUSES
+            or record.order_id in self._released
+        )
+
     def _apply_fill_settlement(
-        self, event: Any, budget: BotBudget, record: Any
+        self, event: Any, budget: BotBudget, record: Any, others: float | None
     ) -> float:
         """체결 정산의 메모리 갱신(await 없음)을 하고 체결 금액을 돌려준다."""
         fill_value: float = event.quantity * event.price
-        commission = event.commission
 
         if event.side == "buy":
-            self._settle_buy_fill(event, budget, record, fill_value, commission)
+            self._settle_buy_fill(event, budget, record, others)
         else:
-            actual_proceeds = fill_value - commission
+            actual_proceeds = fill_value - event.commission
             budget.returned += actual_proceeds
             budget.available += actual_proceeds
 
@@ -1383,16 +1453,11 @@ class Treasury:
             target.last_updated = before.last_updated
 
     def _settle_buy_fill(
-        self,
-        event: Any,
-        budget: BotBudget,
-        record: Any,
-        fill_value: float,
-        commission: float,
+        self, event: Any, budget: BotBudget, record: Any, others: float | None
     ) -> None:
-        """매수 체결 비례 정산 + terminal 잔여 회수(tracker 기록이 없으면 일괄 정산)."""
+        """매수 체결의 비례 정산. 닫힌 주문(``others`` 가 있다)이면 그 몫만 남긴다."""
         order_id = event.order_id
-        actual_cost = fill_value + commission
+        actual_cost = _fill_cost(event)
 
         if record is None:
             self._settle_buy_full_fill(event, budget, actual_cost)
@@ -1407,8 +1472,8 @@ class Treasury:
         remaining -= covered
 
         shortfall = actual_cost - covered
-        if shortfall > 0:
-            budget.available -= shortfall
+        budget.available -= shortfall
+        if shortfall > _ROUNDING:
             logger.warning(
                 "market_order_reserve_shortfall: bot=%s order=%s "
                 "shortfall=%s actual=%s (available may be negative)",
@@ -1418,22 +1483,23 @@ class Treasury:
                 f"{actual_cost:,.2f}",
             )
 
-        terminal = record.ordered_qty > 0 and (
-            record.recorded_filled_qty >= record.ordered_qty
-        )
-        if terminal:
-            if remaining > 0:
-                budget.reserved = max(0.0, budget.reserved - remaining)
-                budget.available += remaining
-            self._reservations.pop(order_id, None)
-        elif entry is not None:
+        if others is not None:
+            kept = min(remaining, others)
+            budget.reserved = max(0.0, budget.reserved - (remaining - kept))
+            budget.available += remaining - kept
+            remaining = kept
+        if entry is not None and (others is None or remaining > 0):
             self._reservations[order_id] = (entry[0], remaining)
+        else:
+            self._reservations.pop(order_id, None)
+            self._released.discard(order_id)
 
     def _settle_buy_full_fill(
         self, event: Any, budget: BotBudget, actual_cost: float
     ) -> None:
         """tracker 부재 매수 full-fill pop-once 정산 (R1-2 fallback)."""
         entry = self._reservations.pop(event.order_id, None)
+        self._released.discard(event.order_id)
         reserved_amount = entry[1] if entry else 0.0
         budget.reserved = max(0.0, budget.reserved - reserved_amount)
         budget.spent += actual_cost
@@ -1485,24 +1551,24 @@ class Treasury:
             return
 
         closed = [oid for oid in looked_up if not await self._order_still_open(oid)]
-        current = self.get_reservations(bot_id)
-        pending = {oid: current[oid] for oid in closed if oid in current}
-        if not pending:
+        if not closed:
             return
-        held = len(current) - len(pending)
-
-        total_released = await self._release_bot_reservations(bot_id, pending)
+        freed = await self._release_bot_reservations(bot_id, closed)
+        if not freed:
+            return
+        held = len(self.get_reservations(bot_id))
+        total_released = sum(freed.values())
 
         await self._log_transaction(
             bot_id=bot_id,
             tx_type="bot_stopped_release",
             amount=total_released,
-            description=f"{len(pending)}건 예약 해제, {held}건 유지(열린 주문)",
+            description=f"{len(freed)}건 예약 해제, {held}건 유지(열린 주문)",
         )
         logger.info(
             "봇 정지 예약 해제: %s -- %d건, %s원, 유지 %d건",
             bot_id,
-            len(pending),
+            len(freed),
             f"{total_released:,.0f}",
             held,
         )
@@ -1549,9 +1615,10 @@ class Treasury:
                 entry = self._reservations.get(order_id)
                 if entry is None:
                     continue
-                await self.release_reservation(entry[0], order_id)
-                count += 1
-                total += entry[1]
+                freed = await self.release_reservation(entry[0], order_id)
+                if freed > 0:
+                    count += 1
+                    total += freed
         except Exception:
             logger.warning(
                 "만료 주문 예약 회수 실패 -- 다음 회차에 다시 본다 (account=%s)",
@@ -1567,41 +1634,45 @@ class Treasury:
             )
 
     async def _release_bot_reservations(
-        self, bot_id: str, pending: dict[str, float]
-    ) -> float:
-        """봇의 잔여 예약을 표·행·예산에서 한 트랜잭션으로 회수하고 그 합을 돌려준다."""
-        total_released = 0.0
-        for order_id, amount in pending.items():
-            self._reservations.pop(order_id, None)
-            total_released += amount
-
-        budget = self._budgets.get(bot_id)
+        self, bot_id: str, order_ids: Collection[str]
+    ) -> dict[str, float]:
+        """봇의 예약 가운데 다시 보아도 닫힌 것을 한 트랜잭션으로 풀고 푼 것을 준다."""
+        freed: dict[str, float] = {}
+        marked: set[str] = set()
+        budget: BotBudget | None = None
         changes: tuple[BotBudget, BotBudget] | None = None
-        if budget:
-            before = replace(budget)
-            budget.reserved = max(0.0, budget.reserved - total_released)
-            budget.available += total_released
-            budget.last_updated = clock.now(UTC)
-            changes = (before, replace(budget))
-
         try:
             async with self._db.transaction():
-                if budget:
+                closed = [o for o in order_ids if not await self._order_still_open(o)]
+                current = self.get_reservations(bot_id)
+                freed = {oid: current[oid] for oid in closed if oid in current}
+                marked = self._released & freed.keys()
+                for order_id in freed:
+                    self._reservations.pop(order_id, None)
+                    self._released.discard(order_id)
+                budget = self._budgets.get(bot_id)
+                if budget and freed:
+                    total = sum(freed.values())
+                    before = replace(budget)
+                    budget.reserved = max(0.0, budget.reserved - total)
+                    budget.available += total
+                    budget.last_updated = clock.now(UTC)
+                    changes = (before, replace(budget))
                     await self._save_budget(budget)
-                for order_id in pending:
+                for order_id in freed:
                     await self._persist_reservation(order_id)
         except BaseException:
             kept = [
                 oid
-                for oid, amount in pending.items()
+                for oid, amount in freed.items()
                 if self._entry_kept(oid, (bot_id, amount), None)
             ]
             if budget and changes is not None:
-                self._revert_budget(budget, *self._kept_share(changes, pending, kept))
-            for order_id in kept:
-                self._restore_reservation(order_id, (bot_id, pending[order_id]))
+                self._revert_budget(budget, *self._kept_share(changes, freed, kept))
+            for oid in kept:
+                self._restore_reservation(oid, (bot_id, freed[oid]), oid in marked)
             raise
-        return total_released
+        return freed
 
     @staticmethod
     def _kept_share(
@@ -1992,6 +2063,7 @@ class Treasury:
         """
         self._budgets.clear()
         self._reservations.clear()
+        self._released.clear()
         await self._load_from_db()
 
     async def _load_from_db(self) -> None:

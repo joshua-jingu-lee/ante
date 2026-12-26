@@ -270,12 +270,7 @@ class _StopLimitCall:
 
     refused: Callable[[Exception], bool]
     retries_used: int = 0
-    continued: bool = False
-
-    def enter(self, breaker: CircuitBreaker) -> None:
-        """시작하는 요청이면 차단기를 본다. 이어지는 시도는 다시 보지 않는다."""
-        if not self.continued:
-            breaker.check()
+    past_breaker: bool = False
 
 
 class KISErrorClassifier:
@@ -713,6 +708,11 @@ class KISBaseAdapter(BrokerAdapter):
         )
         return body
 
+    def _check_breaker(self, call: _StopLimitCall) -> None:
+        """차단기가 열려 있으면 요청을 막는다. 건너뛰는 요청이면 보지 않는다."""
+        if not call.past_breaker:
+            self._circuit_breaker.check()
+
     async def _request_with_cont(
         self,
         method: str,
@@ -725,9 +725,9 @@ class KISBaseAdapter(BrokerAdapter):
         cb_exempt_timeout: bool = False,
         stop_limit: _StopLimitCall | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """API 요청 공통 래퍼. 이어지는 ``stop_limit``은 차단기를 다시 보지 않는다."""
+        """API 요청 공통 래퍼. ``past_breaker``면 차단기를 보지도 실패를 적지도 않음."""
         call = stop_limit or _StopLimitCall(lambda _: False)
-        call.enter(self._circuit_breaker)
+        self._check_breaker(call)
         await self._ensure_authenticated()
 
         max_retries = self._get_max_retries(url, tr_id)
@@ -759,6 +759,7 @@ class KISBaseAdapter(BrokerAdapter):
                 if (
                     record_failure
                     and not exempt
+                    and not call.past_breaker
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
                 ):
                     self._circuit_breaker.record_failure()
@@ -1239,37 +1240,39 @@ class KISDomesticAdapter(KISBaseAdapter):
                 order_id,
                 "miss" if cached is None else "stale-date",
             )
-        prices = stop_limit.truncated() if stop_limit is not None else None
-        if prices is None:
+        if stop_limit is None:
             await self._request("POST", url, tr_id, json_data=cancel_data)
         else:
-            await self._cancel_stop_limit(url, tr_id, cancel_data, prices)
+            await self._cancel_stop_limit(url, tr_id, cancel_data, stop_limit)
         logger.info("주문 취소 성공: %s", order_id)
         return True
 
     async def _cancel_stop_limit(
-        self, url: str, tr_id: str, plain: dict[str, str], prices: tuple[int, int]
+        self, url: str, tr_id: str, plain: dict[str, str], terms: StopLimitTerms
     ) -> None:
-        """원주문의 값을 실어 취소하고, 거부되면 남은 재시도로 ``plain``을 보낸다."""
-        first = _StopLimitCall(_cancel_refused)
-        body = plain | {
-            "ORD_DVSN": _ORD_DVSN["stop_limit"],
-            "ORD_UNPR": str(prices[0]),
-            "CNDT_PRIC": str(prices[1]),
-        }
-        try:
-            await self._request("POST", url, tr_id, json_data=body, stop_limit=first)
-            return
-        except APIError as e:
-            if not first.refused(e):
-                raise
-            logger.warning(
-                "스톱지정가의 값을 실은 취소가 거부돼 옛 바디로 보낸다: %s — %s",
-                plain["ORGN_ODNO"],
-                e,
-            )
-        second = _StopLimitCall(_clearly_refused, first.retries_used, continued=True)
-        await self._request("POST", url, tr_id, json_data=plain, stop_limit=second)
+        """차단기 없이 취소한다. ``terms``의 바디가 거부되면 ``plain``을 보낸다."""
+        call = _StopLimitCall(lambda _: False, past_breaker=True)
+        prices = terms.truncated()
+        if prices is not None:
+            call.refused = _cancel_refused
+            body = plain | {
+                "ORD_DVSN": _ORD_DVSN["stop_limit"],
+                "ORD_UNPR": str(prices[0]),
+                "CNDT_PRIC": str(prices[1]),
+            }
+            try:
+                await self._request("POST", url, tr_id, json_data=body, stop_limit=call)
+                return
+            except APIError as e:
+                if not call.refused(e):
+                    raise
+                logger.warning(
+                    "스톱지정가의 값을 실은 취소가 거부돼 옛 바디로 보낸다: %s — %s",
+                    plain["ORGN_ODNO"],
+                    e,
+                )
+            call.refused = _clearly_refused
+        await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
 
     async def modify_order(
         self,

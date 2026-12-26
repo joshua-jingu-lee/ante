@@ -52,6 +52,7 @@ EVENTS = {
     "삭제 중이거나 삭제된 봇의 주문을 내지 않음": _ORDER,
     "받지 않는 주문 유형 — 주문을 내지 않음": _ORDER,
     "스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요": _CHECK,
+    "스톱지정가를 내지 못함 — 직접 확인 필요": _CHECK,
     "주문 취소 실패": _ORDER,
     "Rule warning: {}": _ORDER,
     "체결 over-attribution 의심 (모의 fallback)": _CHECK,

@@ -357,11 +357,11 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
   여러 날에 걸친다. 감시 대상의 조회는
   `idx_order_tracker_open(account_id, status)` 인덱스를 탄다.
 - **Treasury 귀결**: 늦은 체결은 기존 `OrderFilledEvent` 정산식을 그대로 탄다
-  ([treasury/03-treasury-model.md](../treasury/03-treasury-model.md)). 취소된 매수는
-  예약이 이미 회수돼 `covered=0`이므로 체결액 전부가 `available`에서 빠지고
+  ([treasury/03-treasury-model.md](../treasury/03-treasury-model.md)). 취소된 매수의
+  취소 뒤에 기록된 체결은 예약이 이미 회수돼 `covered=0`이므로 체결액 전부가 `available`에서 빠지고
   `spent`에 더해진다(가용이 모자라면 음수가 되고 shortfall 경고가 난다). 만료된
   매수의 남은 예약은 다음 잔고 동기화 주기나 부팅 때 회수된다. 회수 전에 온 체결은
-  남은 예약에서 차감되고, 회수 뒤에 온 체결은 취소된 매수와 같이 `available`에서
+  남은 예약에서 차감되고 그 주문의 마지막 정산이 나머지를 회수한다. 회수 뒤에 온 체결은 취소된 매수와 같이 `available`에서
   빠진다. 매도는 예약이 없어
   `returned`·`available`에 더해진다.
 - **이벤트**: `OrderFilledEvent`는 outbox로 한 번 나가고, 종결 이벤트는 다시 나가지

@@ -15,6 +15,7 @@ from ante.core.database import DatabaseError
 if TYPE_CHECKING:
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
+    from ante.eventbus.events import OrderFilledEvent
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,13 @@ def make_fill_dedup_key(order_id: str, confirmed_cumulative: float) -> str:
     키를 내므로, outbox 재전달 시 소비자가 중복을 식별할 수 있다.
     """
     return f"{order_id}:{canonical_cumulative(confirmed_cumulative)}"
+
+
+def _fill_event(row: dict[str, Any]) -> OrderFilledEvent:
+    """outbox row payload 를 ``OrderFilledEvent`` 로 복원한다."""
+    from ante.eventbus.events import OrderFilledEvent
+
+    return OrderFilledEvent(**json.loads(row["payload"]))
 
 
 class FillOutbox:
@@ -97,6 +105,21 @@ class FillOutbox:
             "SELECT fill_dedup_key FROM fill_outbox WHERE published = 0"
         )
         return sorted({str(r["fill_dedup_key"]).rpartition(":")[0] for r in rows})
+
+    async def unpublished_fills(self, order_id: str) -> list[OrderFilledEvent]:
+        """그 주문의 미발행 체결을 기록된 차례로. 다른 주문의 행은 풀지 않는다."""
+        prefix = f"{order_id}:"
+        rows = await self._db.fetch_all(
+            """SELECT fill_dedup_key, payload FROM fill_outbox
+                WHERE published = 0 AND substr(fill_dedup_key, 1, ?) = ?
+                ORDER BY id""",
+            (len(prefix), prefix),
+        )
+        return [
+            _fill_event(row)
+            for row in rows
+            if str(row["fill_dedup_key"]).rpartition(":")[0] == order_id
+        ]
 
     async def fetch_unpublished(self, limit: int = 100) -> list[dict[str, Any]]:
         """미발행 outbox row 를 id 오름차순으로 조회 (발행 순서 보존)."""
@@ -235,10 +258,7 @@ class FillOutboxPublisher:
 
     async def _publish_row(self, row: dict[str, Any]) -> None:
         """outbox row payload 를 ``OrderFilledEvent`` 로 복원해 발행."""
-        from ante.eventbus.events import OrderFilledEvent
-
-        payload = json.loads(row["payload"])
-        await self._eventbus.publish(OrderFilledEvent(**payload))
+        await self._eventbus.publish(_fill_event(row))
 
     async def start(self) -> None:
         """주기 드레인 루프 시작 (catch_up_once 와 별개 background task)."""

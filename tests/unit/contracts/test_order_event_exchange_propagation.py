@@ -123,7 +123,7 @@ class StarUnpackExemption:
 _STAR_UNPACK_EXEMPTIONS: tuple[StarUnpackExemption, ...] = (
     StarUnpackExemption(
         call_module="src/ante/trade/fill_outbox.py",
-        call_function="_publish_row",
+        call_function="_fill_event",
         payload_module="src/ante/trade/fill_applier.py",
         payload_class="FillApplier",
         payload_function="_build_payload",
