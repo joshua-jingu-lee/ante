@@ -1440,11 +1440,7 @@ class Treasury:
     def _settle_buy_fill(
         self, event: Any, budget: BotBudget, record: Any, others: float | None
     ) -> None:
-        """매수 체결 비례 정산. 닫힌 주문이면 ``others`` 만 남기고 나머지를 푼다.
-
-        ``others`` 는 정산을 기다리는 같은 주문의 다른 체결의 비용이고, 열린 주문이면
-        ``None`` 이다. tracker 기록이 없으면 일괄 정산한다.
-        """
+        """매수 체결의 비례 정산. 닫힌 주문(``others`` 가 있다)이면 그 몫만 남긴다."""
         order_id = event.order_id
         actual_cost = _fill_cost(event)
 
