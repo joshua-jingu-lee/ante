@@ -25,7 +25,7 @@ from types import ModuleType
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DURATIONS_GLOB = "durations-shard-*.json"
 DURATIONS_NAME = re.compile(r"durations-shard-([0-9]+)\.json")
-DEFAULT_SHARDS = {"unit": 8, "e2e": 2}
+DEFAULT_SHARDS = {"unit": 12, "e2e": 2}
 
 
 def _load_shards() -> ModuleType:
