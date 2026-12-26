@@ -106,6 +106,13 @@ async def _suspended(made: Chain) -> None:
     made.account.status = AccountStatus.SUSPENDED
 
 
+async def _unreadable(made: Chain) -> None:
+    async def get(account_id: str) -> Any:
+        raise RuntimeError("계좌를 읽지 못함")
+
+    made.gateway._account_service.get = get  # type: ignore[method-assign]
+
+
 async def _deleting(made: Chain) -> None:
     made.gateway._bot_gate = Gate()  # type: ignore[assignment]
 
@@ -138,6 +145,11 @@ async def _submit_suspended(made: Chain) -> None:
     await _suspended(made)
 
 
+async def _submit_unreadable(made: Chain) -> None:
+    made.gateway._stop_order_manager = None
+    await _unreadable(made)
+
+
 async def _submit_not_ready(made: Chain) -> None:
     made.gateway._stop_order_manager = None
     made.gateway._runtime_readiness = None
@@ -152,6 +164,7 @@ CAUSES = {
     "manager-stopped": (_stopped, "", TITLE),
     "register-raises": (_broken, "", TITLE),
     "suspended": (_suspended, "account_suspended", BLOCKED),
+    "unreadable": (_unreadable, "account_status_unavailable", BLOCKED),
     "deleting": (_deleting, "bot_deleted", DELETED),
     "submit-refused": (
         _submit(APIError("거부", error_code="APBK0919")),
@@ -161,6 +174,7 @@ CAUSES = {
     "submit-wrong-value": (_submit(BrokerError("값이 틀림")), "", TITLE),
     "submit-no-broker": (_no_broker, "", TITLE),
     "submit-suspended": (_submit_suspended, "account_suspended", BLOCKED),
+    "submit-unreadable": (_submit_unreadable, "account_status_unavailable", BLOCKED),
     "submit-not-ready": (_submit_not_ready, "account_not_ready", BLOCKED),
     "submit-deleting": (_submit_deleting, "bot_deleted", DELETED),
     "submit-unknown": (
