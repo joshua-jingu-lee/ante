@@ -41,6 +41,23 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`get_order_history()` 반환 형식**: `[{"order_id": "...", "symbol": "005930", "side": "buy", "quantity": 100, "filled_quantity": 100, "price": 1000.0, "status": "filled", "timestamp": "..."}, ...]`
 
+**`get_order_history()`의 스톱지정가의 칸 (#3858)**: 국내 어댑터와 `mock`의 행에는 네 칸이 더 있다. 감시([18 §6.4](18-fill-recovery.md#64-스톱지정가의-감시-3858))가 읽고, CLI와 IPC의 출력에는 나오지 않는다([14](14-cli.md)). 국내 어댑터에서 네 칸을 읽지 못한 것은 해석 오류가 아니다.
+
+| 칸 | 국내 어댑터의 원천(`inquire-daily-ccld`의 `output1`) | 값 |
+|---|---|---|
+| `original_order_id` | `orgn_odno` | 원주문번호의 문자열. 없거나 문자열이 아니면 `""` |
+| `stop_price` | `stpm_cndt_pric` | 조건 가격. 없거나 읽지 못하거나 0보다 크지 않으면 `None` |
+| `rejected_quantity` | `rjct_qty` | 거부 수량. 없거나 읽지 못하면 `None`(모름) |
+| `cancelled` | `cncl_yn`, `cncl_cfrm_qty`, `cnc_cfrm_qty` | `cncl_yn`이 `Y`이거나 두 수량 가운데 하나라도 0보다 크면 `True`. 그렇지 않고 셋 모두 없거나 비었거나 읽지 못하면 `None`(모름). 나머지는 `False` |
+
+증권사의 자료의 확인 수준(2026-12-26):
+
+| 수준 | 내용 |
+|---|---|
+| 원문(개발자 포털의 명세) | 표의 칸이 응답에 있다. 칸의 뜻의 설명은 없다 |
+| 원문끼리 다르다 | 취소확인수량의 이름이 포털의 명세와 응답 예시에서는 `cncl_cfrm_qty`이고 공식 샘플에서는 `cnc_cfrm_qty`다. 그래서 둘 다 읽는다 |
+| 확인하지 못했다 | 두 이름 가운데 실제로 오는 것, `cncl_yn`이 취소가 아닐 때의 값, 발동한 주문과 자동으로 취소된 주문이 이력에 보이는 꼴, 실전의 당일 이력이 얼마나 늦게 보이는지 |
+
 **`get_order_history()` 날짜 인자 어휘 (#2412)**: `from_date`/`to_date`는 **압축 `YYYYMMDD`**(예: `"20260701"`) 문자열이며, 이것이 어댑터 계약의 단일 어휘다 — 어댑터는 ISO `YYYY-MM-DD`를 해석하지 않는다(새 어댑터도 자체 ISO 파싱을 추가하지 않는다). 공개 표면(CLI `ante broker order-history --from/--to`, IPC `broker.order_history` args)의 어휘는 ISO `YYYY-MM-DD`이고, 압축형으로의 변환은 **어댑터 호출 직전 모든 경로**(IPC 핸들러 / CLI 직접 연결 폴백)가 공유 헬퍼 하나 `ante.core.time.iso_to_kis_date`(`src/ante/core/time.py`)를 통과해 수행한다. `None`은 "미지정"이며 어댑터가 기본 구간을 산출한다. KIS 어댑터의 기본 구간(KST 오늘−7일 ~ KST 오늘)은 「지금」을 받는 순수 함수 `ante.core.time.default_order_history_range` 하나로 정하고, IPC 핸들러와 CLI는 같은 함수로 빈 쪽을 채운 실효 구간의 역전을 브로커 호출 전에 `INVALID_DATE_RANGE`로 거부한다(#3057). 이때도 어댑터에는 받은 값(`None` 포함)을 그대로 넘긴다. 어댑터가 ISO를 받을 수 있다고 가정하면 KIS 구현의 3개월 경계 판정 같은 **문자열 사전순 비교**가 예외도 경고도 없이 조용히 어긋난다(`08-kis-domestic-adapter.md` · `14-cli.md` · `docs/specs/cli/03-commands.md` `broker order-history` 절 참조).
 
 **`get_account_balance()` vs `get_buyable()` 분리 (#2384)**: `purchasable_amount`(주문가능액)의 SSOT는 `get_buyable()`이 반환하는 `order_buyable_amount`(KIS `inquire-psbl-order`의 `nrcvb_buy_amt` — 미수 미사용 매수가능금액, 보수값)다. 무인자 `get_account_balance()`(`inquire-balance`)는 종목 컨텍스트가 없어 주문가능액을 산출할 수 없고, `inquire-balance`의 `psbl_sbst_amt`(예수금 대용가능금액=대용증권 평가 기반)는 현금-only 계좌에서 정상적으로 0이므로 주문가능액과 의미가 다르다(#2384 근본원인). 따라서 `psbl_sbst_amt`는 `get_account_balance()`의 `substitute_amount` 키로 보존하고 `purchasable_amount`로 덮어쓰지 않으며, `get_account_balance()` 반환 dict에서 `purchasable_amount` 키는 **제거**한다(무인자 메서드가 못 구하므로 '없는 게 진실'; CLI/Treasury는 `.get()`/별도 주입으로 처리). 주문가능액은 종목/단가/주문구분을 입력으로 받는 별도 `@abstractmethod` `get_buyable()`로 조회한다. 모의 rate-limit을 위해 두 호출은 분리되어 호출처가 빈도를 독립 제어한다. **결제일(T+2) 반영 매수가능금액은 본 계약 범위 밖이다**(`account/11-scope-out.md:11` 연기 유지 — 결제일 미반영 단순 주문가능액만).

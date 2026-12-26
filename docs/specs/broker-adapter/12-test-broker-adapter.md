@@ -113,6 +113,15 @@ ante account create --broker-type mock --trading-mode live \
 
 시장가와 지정가의 주문에는 당일의 끝이 없다.
 
+이력의 행의 네 칸([04](04-broker-adapter-interface.md), #3858):
+
+| 칸 | 값 |
+|---|---|
+| `original_order_id` | `""` |
+| `stop_price` | 낸 조건 가격. 발동하거나 끝난 뒤에도 그대로다. 다른 유형은 `None` |
+| `rejected_quantity` | `rejected`이면 체결되지 않은 수량, 아니면 0 |
+| `cancelled` | `cancelled`이면 `True` |
+
 ### 가격 주입 파일
 
 가격은 데몬 프로세스 밖에서 파일로 주입한다. 파일 경로는 `broker_config`의 `prices_file`(문자열, 절대 경로)로 넘긴다.

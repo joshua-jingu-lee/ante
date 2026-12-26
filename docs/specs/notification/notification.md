@@ -123,6 +123,10 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 봇 감독자 결함 — 닫힌 채 멈춤 (한 번의 정리에 실패가 있으면 제목은 「봇 감독자 결함 — 정리 실패, 직접 확인 필요」) | bot (감독자의 실행기) | ERROR | bot |
 | 주문 취소 실패 | trade (TradeRecorder) | ERROR | trade |
 | 주문 접수 여부 미상 (매수·매도 주문의 접수 여부를 알 수 없는 실패 — 응답 없음·결과를 판정하지 못한 응답, 제출 도중의 취소) | gateway (APIGateway) | ERROR | trade |
+| 스톱지정가와 맞아떨어지는 모르는 체결 — 직접 확인 필요 (이력의 행마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
+| 스톱지정가의 조건 가격이 다름 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
+| 스톱지정가가 증권사의 주문 내역에 없음 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
+| 스톱지정가가 증권사에서 거부되거나 취소됨 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
 | 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
