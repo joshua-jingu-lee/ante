@@ -118,7 +118,7 @@ ante account create --broker-type mock --trading-mode live \
 | 칸 | 값 |
 |---|---|
 | `original_order_id` | `""` |
-| `stop_price` | 낸 조건 가격. 발동하거나 끝난 뒤에도 그대로다. 다른 유형은 `None` |
+| `stop_price` | 낸 조건 가격. 발동하거나 끝난 뒤에도 그대로다(해석이다. 실제 증권사에서 발동 뒤에도 남는지는 확인하지 못했다). 다른 유형은 `None` |
 | `rejected_quantity` | `rejected`이면 체결되지 않은 수량, 아니면 0 |
 | `cancelled` | `cancelled`이면 `True` |
 

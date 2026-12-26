@@ -476,6 +476,17 @@ async def test_limit_4_a_cut_history_looks_like_a_missing_order(bench: Bench) ->
     assert await bench.poll() == []
 
 
+async def test_limit_a_history_later_than_three_polls_is_a_false_alarm(
+    bench: Bench,
+) -> None:
+    await bench.order()
+    await bench.order("0000000002")
+    late = (own(), own("0000000002"))
+    assert [await bench.poll() for _ in range(2)] == [[], []]
+    assert await bench.poll() == [(MISSING, ("1",)), (MISSING, ("2",))]
+    assert [await bench.poll(*late) for _ in range(2)] == [[], []]
+
+
 async def test_limit_5_a_blank_price_of_a_triggered_order(bench: Bench) -> None:
     """확인한 폴러는 조용하고, 처음 보는 폴러는 알린다. 본문이 그 경우를 적는다."""
     await bench.order()
