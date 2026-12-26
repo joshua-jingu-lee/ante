@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
     from ante.instrument.service import InstrumentService
     from ante.trade.order_tracker import OrderTracker
@@ -30,6 +31,7 @@ class PositionReconciler:
         eventbus: EventBus,
         order_tracker: OrderTracker | None = None,
         instrument_service: InstrumentService | None = None,
+        account_service: AccountService | None = None,
     ) -> None:
         """``order_tracker``가 없으면 자기 체결·미귀속 보유를 판정하지 않는다.
 
@@ -39,12 +41,20 @@ class PositionReconciler:
         self._eventbus = eventbus
         self._order_tracker = order_tracker
         self._instrument_service = instrument_service
+        self._account_service = account_service
 
-    def _symbol_label(self, symbol: str) -> str:
-        """알림 메시지용 ``\\`{symbol}\\` (종목명)`` 병기 라벨(markdown)."""
-        if self._instrument_service is not None:
-            return self._instrument_service.format_label(symbol, markdown=True)
-        return f"`{symbol}`"
+    def _symbol_label(self, account_id: str, symbol: str) -> str:
+        """알림용 ``\\`{symbol}\\` (종목명)`` 라벨. 계좌를 못 찾으면 ``KRX`` 의 이름."""
+        if self._instrument_service is None:
+            return f"`{symbol}`"
+        account = (
+            self._account_service.get_sync(account_id)
+            if self._account_service is not None
+            else None
+        )
+        return self._instrument_service.format_label(
+            symbol, "KRX" if account is None else account.exchange, markdown=True
+        )
 
     async def reconcile(
         self,
@@ -208,7 +218,7 @@ class PositionReconciler:
                     title="포지션 불일치",
                     message=(
                         f"계좌: `{account_id}` · 봇: `{bot_id}` · "
-                        f"종목: {self._symbol_label(symbol)}\n"
+                        f"종목: {self._symbol_label(account_id, symbol)}\n"
                         f"내부: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
                         f"사유: {reason}"
                     ),
@@ -352,7 +362,8 @@ class PositionReconciler:
                     level="critical",
                     title="계좌 단위 포지션 불일치",
                     message=(
-                        f"계좌: `{account_id}` · 종목: {self._symbol_label(symbol)}\n"
+                        f"계좌: `{account_id}` · "
+                        f"종목: {self._symbol_label(account_id, symbol)}\n"
                         f"내부 합산: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
                         "사유: 계좌 단위 수량 불일치 (다중봇 귀속 ambiguous — "
                         "자동 보정 보류, 수동 확인 필요)"
@@ -411,7 +422,7 @@ class PositionReconciler:
                 title="포지션 동기화 지연",
                 message=(
                     f"계좌: `{account_id}` · 봇: `{bot_id}` · "
-                    f"종목: {self._symbol_label(symbol)}\n"
+                    f"종목: {self._symbol_label(account_id, symbol)}\n"
                     f"내부: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
                     f"사유: {REASON_SELF_SUBMITTED} "
                     "(체결 반영 대기 — 자동 보정 없음)"
