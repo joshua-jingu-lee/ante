@@ -58,6 +58,9 @@ SLOTS = {
 LATE = {"_reserve": "return False", "_settle_fill": "return"}
 "잠금 앞에서 예산을 잡는 함수와, 그 예산이 지워졌을 때의 끝."
 
+IN_LINE = {"_deallocate", "_release_budget"}
+"봇의 줄이 환수와 겹치지 않게 해, 잠금 앞에서 잡은 예산을 그대로 쓰는 함수."
+
 CALLERS = Counter(
     {
         ("src/ante/approval/handlers.py", "update_budget"): 1,
@@ -328,6 +331,20 @@ def slot_changes(text: str) -> set[str]:
     }
 
 
+def budgets_taken_before_the_lock(text: str) -> set[str]:
+    """트랜잭션을 열면서 그 밖에서 봇의 예산을 잡는 함수."""
+    taken = {
+        scope
+        for scope, withs, node in _walk(ast.parse(text))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "self._budgets.get"
+        and not _in_transaction(withs)
+    }
+    return {
+        scope.removeprefix("Treasury.") for scope in taken & transaction_openers(text)
+    }
+
+
 def end_of_a_deleted_budget(text: str, name: str) -> list[str]:
     """트랜잭션의 첫 문장이 같은 예산인지의 확인이면 그 끝의 문장들."""
     [block] = [
@@ -446,6 +463,7 @@ def test_the_refund_asks_the_share_first_in_its_transaction() -> None:
 def test_a_budget_taken_before_the_lock_is_checked_after_it() -> None:
     text = _sources()[_TREASURY]
     assert slot_changes(text) == SLOTS
+    assert budgets_taken_before_the_lock(text) == {*LATE, *IN_LINE}
     for name, end in LATE.items():
         assert end_of_a_deleted_budget(text, name) == [end]
 
@@ -611,6 +629,14 @@ def test_control_a_deleted_budget_that_is_used_is_caught(
     name: str, old: str, new: str
 ) -> None:
     assert end_of_a_deleted_budget(_edited(old, new), name) != [LATE[name]]
+
+
+def test_control_a_release_that_takes_the_budget_before_the_lock_is_caught() -> None:
+    line = "                budget = self._budgets.get(bot_id)\n"
+    share = "                awaiting = await self._awaiting_cost(order_id)\n"
+    opened = "            async with self._db.transaction():\n" + share
+    text = _edited(opened + line, line.removeprefix("    ") + opened)
+    assert budgets_taken_before_the_lock(text) - {*LATE, *IN_LINE} == {"_release"}
 
 
 def test_control_another_place_that_puts_a_budget_back_is_caught() -> None:
