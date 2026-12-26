@@ -445,7 +445,7 @@ async def _init_services(s: Services) -> None:
     retention_days = s.config.get("audit.retention_days", 90)
     if retention_days > 0:
         s.audit_cleanup_task = asyncio.create_task(
-            _audit_cleanup_loop(s.audit_logger, retention_days),
+            _retention_cleanup_loop("감사 로그", s.audit_logger, retention_days),
             name="audit-cleanup",
         )
         logger.info(
@@ -1813,22 +1813,23 @@ async def _init_approval(s: Services) -> None:
     logger.info("결재 만료 스케줄러 시작 (주기: 300초)")
 
 
-async def _audit_cleanup_loop(
-    audit_logger: Any,
+async def _retention_cleanup_loop(
+    label: str,
+    store: Any,
     retention_days: int,
     interval: float = 86400.0,
 ) -> None:
-    """보존 기간 초과 감사 로그를 주기적으로 삭제."""
+    """보존 기간이 지난 기록을 먼저 한 번, 그 뒤 주기마다 삭제."""
     while True:
-        await asyncio.sleep(interval)
         try:
-            deleted = await audit_logger.cleanup(retention_days)
+            deleted = await store.cleanup(retention_days)
             if deleted:
-                logger.info("감사 로그 정리 완료: %d건 삭제", deleted)
+                logger.info("%s 정리 완료: %d건 삭제", label, deleted)
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("감사 로그 정리 스케줄러 오류")
+            logger.exception("%s 정리 스케줄러 오류", label)
+        await asyncio.sleep(interval)
 
 
 async def _approval_expire_loop(
@@ -2160,6 +2161,18 @@ async def _run(s: Services) -> None:
         logger.error("Shutdown 30초 타임아웃 — 강제 종료")
 
 
+async def _stop_audit_cleanup(s: Services) -> None:
+    """감사 로그의 정리 태스크를 취소하고 끝나기를 기다린다."""
+    if s.audit_cleanup_task is None or s.audit_cleanup_task.done():
+        return
+    s.audit_cleanup_task.cancel()
+    try:
+        await s.audit_cleanup_task
+    except asyncio.CancelledError:
+        pass
+    logger.info("감사 로그 정리 스케줄러 종료")
+
+
 async def _shutdown(s: Services) -> None:
     """종료 정리 — cold-path race window 를 막는 순서로 서비스를 멈춘다."""
     logger.info("Ante 종료 시작")
@@ -2183,13 +2196,7 @@ async def _shutdown(s: Services) -> None:
     if s.notification_service is not None:
         await s.notification_service.stop()
 
-    if s.audit_cleanup_task and not s.audit_cleanup_task.done():
-        s.audit_cleanup_task.cancel()
-        try:
-            await s.audit_cleanup_task
-        except asyncio.CancelledError:
-            pass
-        logger.info("감사 로그 정리 스케줄러 종료")
+    await _stop_audit_cleanup(s)
 
     if s.approval_expire_task and not s.approval_expire_task.done():
         s.approval_expire_task.cancel()
@@ -2365,9 +2372,10 @@ async def _flush_notifications_on_startup_failure(s: Services) -> None:
 
 
 async def _close_db_on_exit(s: Services) -> None:
-    """기동 함수의 출구에서 DB 연결을 닫고 닫기의 예외는 로그로 남긴다."""
+    """기동 함수의 출구에서 정리를 거둔 뒤 DB를 닫고 닫기의 예외는 로그로 남긴다."""
     if s.db is None:
         return
+    await _stop_audit_cleanup(s)
     try:
         await s.db.close()
     except Exception:

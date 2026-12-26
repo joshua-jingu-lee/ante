@@ -4,7 +4,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-12-20
+> 마지막 갱신: 2026-12-26
 
 - 테이블: **26**개
 - 인덱스: **33**개
@@ -688,15 +688,15 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 |--------|------|
 | `accounts` | 영구 보존 |
 | `approvals` | 영구 보존 |
-| `audit_log` | 영구 보존 |
+| `audit_log` | 90일 후 삭제 (`audit.retention_days`) |
 | `backtest_runs` | 영구 보존 |
 | `bot_desired` | 영구 보존 |
 | `bots` | 영구 보존 |
 | `signal_keys` | 영구 보존 |
 | `order_registry` | 영구 보존 |
 | `dynamic_config` | 영구 보존 |
-| `dynamic_config_history` | 90일 후 삭제 |
-| `event_log` | 30일 후 삭제 |
+| `dynamic_config_history` | 영구 보존 |
+| `event_log` | 정리 미배선 |
 | `instruments` | 영구 보존 |
 | `members` | 영구 보존 |
 | `reports` | 영구 보존 |
@@ -710,6 +710,6 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `treasury_transactions` | 영구 보존 |
 | `treasury_fill_dedup` | 영구 보존 (#1957 — prune/retention은 follow-up) |
 | `treasury_state` | 영구 보존 |
-| `treasury_daily_snapshots` | 영구 보존 |
+| `treasury_daily_snapshots` | 5년 후 삭제 |
 | `treasury_reservations` | 예약이 회수·정산으로 끝나면 삭제 (#2770) |
 

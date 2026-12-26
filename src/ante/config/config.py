@@ -7,7 +7,7 @@ import math
 import os
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from ante.config.defaults import DEFAULTS
 from ante.config.exceptions import ConfigError
@@ -28,9 +28,14 @@ def _is_positive_finite_number(value: object) -> bool:
     return math.isfinite(number) and number > 0
 
 
+def _is_int(value: object) -> TypeGuard[int]:
+    """불리언이 아닌 정수인지 판정한다."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _is_positive_int(value: object) -> bool:
     """불리언이 아닌 양의 정수인지 판정한다."""
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return _is_int(value) and value > 0
 
 
 _POSITIVE_NUMBER_KEYS = (
@@ -39,6 +44,7 @@ _POSITIVE_NUMBER_KEYS = (
     "readiness.self_healing_backoff_base_seconds",
     "readiness.self_healing_backoff_max_seconds",
 )
+_INT_KEYS = ("audit.retention_days",)
 _POSITIVE_INT_KEYS = ("readiness.self_healing_max_attempts_per_burst",)
 _OPTIONAL_STR_KEYS = ("data.path", "runtime.pid_path", "runtime.socket_path")
 _NON_EMPTY_STR_KEYS = ("runtime.pid_path",)
@@ -295,7 +301,7 @@ class Config:
         return value
 
     def _interval_errors(self) -> list[str]:
-        """백그라운드 루프의 주기·횟수 설정에서 불량 값의 오류 문구를 모은다."""
+        """루프의 주기·횟수·보존 일수 설정에서 불량 값의 오류 문구를 모은다."""
         number = "positive finite number"
         checks = [
             (key, _is_positive_finite_number(self.get(key)), number)
@@ -305,6 +311,7 @@ class Config:
             (key, _is_positive_int(self.get(key)), "positive integer")
             for key in _POSITIVE_INT_KEYS
         ]
+        checks += [(key, _is_int(self.get(key)), "integer") for key in _INT_KEYS]
         enabled, interval = _reconcile_interval(self.get("reconcile", {}))
         if enabled:
             valid = _is_positive_finite_number(interval)
@@ -330,7 +337,7 @@ class Config:
         return errors
 
     def validate(self) -> None:
-        """경로 설정의 타입·PID 경로의 빈 값과 주기 설정의 값을 검증. 시작 시 호출."""
+        """경로의 타입·PID 경로의 빈 값과 주기·보존 설정의 값을 검증. 시작 시 호출."""
         errors: list[str] = []
 
         required_static: list[tuple[str, type]] = [

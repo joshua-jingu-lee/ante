@@ -92,7 +92,7 @@ TABLE_DESCRIPTIONS: dict[str, str] = {
 # ── 보존 정책 매핑 ──────────────────────────────────────────────────────
 
 RETENTION_POLICIES: dict[str, str] = {
-    "event_log": "30일 후 삭제",
+    "event_log": "정리 미배선",
     "position_history": "영구 보존",
     "trades": "영구 보존",
     "treasury_transactions": "영구 보존",
@@ -102,9 +102,10 @@ RETENTION_POLICIES: dict[str, str] = {
     "members": "영구 보존",
     "instruments": "영구 보존",
     "signal_keys": "영구 보존",
-    "dynamic_config_history": "90일 후 삭제",
+    "dynamic_config_history": "영구 보존",
     "sessions": "만료 후 삭제",
-    "audit_log": "영구 보존",
+    "audit_log": "90일 후 삭제 (`audit.retention_days`)",
+    "treasury_daily_snapshots": "5년 후 삭제",
 }
 
 DEFAULT_RETENTION = "영구 보존"

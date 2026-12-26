@@ -185,6 +185,7 @@ async def test_server_init_trading_uses_config_dir_strategies(
 
     monkeypatch.setattr(core_log_mod, "setup_logging", lambda config: None)
     monkeypatch.setattr(snapshot_mod, "StrategySnapshot", fake_snapshot)
+    (cfg / "system.toml").write_text("[audit]\nretention_days = 0\n")
     s = main_module.Services(config=Config.load(config_dir=cfg))
     try:
         await main_module._init_core(s)

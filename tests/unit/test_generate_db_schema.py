@@ -1,7 +1,11 @@
+import ast
 import importlib.util
 import io
 import re
 from pathlib import Path
+
+from ante.config.defaults import DEFAULTS
+from ante.treasury.treasury import _SNAPSHOT_RETENTION_DAYS
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "generate_db_schema.py"
 _SPEC = importlib.util.spec_from_file_location("generate_db_schema", _SCRIPT_PATH)
@@ -33,3 +37,42 @@ def test_ddl_block_keeps_unique_indexes() -> None:
     generate_db_schema._write_ddl(out, tables, indexes)
 
     assert len(unique_re.findall(out.getvalue())) == source_count
+
+
+def test_retention_policies_match_the_code() -> None:
+    """지우는 표의 일수는 코드의 값이고, 부르지 않는 정리는 지운다고 적지 않는다."""
+    policies = generate_db_schema.RETENTION_POLICIES
+    days = DEFAULTS["audit.retention_days"]
+    assert policies["audit_log"] == f"{days}일 후 삭제 (`audit.retention_days`)"
+    years, rest = divmod(_SNAPSHOT_RETENTION_DAYS, 365)
+    assert rest == 0
+    assert policies["treasury_daily_snapshots"] == f"{years}년 후 삭제"
+    assert policies["dynamic_config_history"] == "영구 보존"
+    assert policies["event_log"] == "정리 미배선"
+
+
+def test_unwired_cleanups_have_no_caller() -> None:
+    """이벤트 로그와 설정 이력의 정리를 ``src``에서 부르는 자리가 없다. 생기면 보존
+    정책의 표를 함께 고친다."""
+    src = _SCRIPT_PATH.parents[1] / "src" / "ante"
+    calls = {
+        ast.unparse(node.func)
+        for path in src.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"cleanup", "cleanup_history"}
+    }
+    snapshots = {"ports.snapshot.cleanup", "self._snapshot.cleanup"}
+    assert calls - snapshots == {"store.cleanup"}
+
+
+def test_only_the_audit_log_is_passed_to_the_cleanup_loop() -> None:
+    main = _SCRIPT_PATH.parents[1] / "src" / "ante" / "main.py"
+    stores = [
+        ast.unparse(node.args[1])
+        for node in ast.walk(ast.parse(main.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "_retention_cleanup_loop"
+    ]
+    assert stores == ["s.audit_logger"]
