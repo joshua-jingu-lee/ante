@@ -231,6 +231,40 @@ async def _settlement_failed(stack: Stack) -> float:
     return 0.0
 
 
+async def _late_fill(stack: Stack, order_id: str, placed: str) -> float:
+    """예약이 이미 풀린 주문에 체결이 기록되고 정산을 기다린다.
+
+    증권사에 걸려 있던 매수가 늦게 체결되면 닿는 상태다. 기다리는 금액은 예약의 항목이
+    아니라 추적 기록과 발행 대기로 찾아야 한다.
+    """
+    assert stack.treasury.get_reservations(BOT) == {}
+    assert funds(stack) == (ALLOCATED, 0.0, 0.0)
+    await stack.fill(placed, LOT, PRICE)
+    assert await stack.tracker.awaiting_settlement() == {order_id}
+    return SPENT
+
+
+async def _late_after_a_cancel(stack: Stack) -> float:
+    order_id, placed = await buy(stack)
+    await cancelled(stack, order_id)
+    return await _late_fill(stack, order_id, placed)
+
+
+async def _late_after_an_expiry(stack: Stack) -> float:
+    order_id, placed = await buy(stack)
+    await stack.tracker.mark_terminal(order_id, "expired")
+    await stack.treasury._release_expired_reservations()
+    return await _late_fill(stack, order_id, placed)
+
+
+async def _late_after_a_reclaim(stack: Stack) -> float:
+    """해제 없이 종결로만 적힌 주문의 예약을 정지의 회수가 푼 뒤다."""
+    order_id, placed = await buy(stack)
+    await stack.tracker.mark_terminal(order_id, "cancelled")
+    await stack.treasury.reclaim_bot_reservations(BOT)
+    return await _late_fill(stack, order_id, placed)
+
+
 async def _nothing(stack: Stack) -> float:
     return 0.0
 
@@ -258,6 +292,9 @@ STATES: list[tuple[str, Prepare]] = [
     (LIVE, _settled_unmarked),
     (LIVE, _settled),
     (LIVE, _settlement_failed),
+    (LIVE, _late_after_a_cancel),
+    (LIVE, _late_after_an_expiry),
+    (LIVE, _late_after_a_reclaim),
     (LIVE, _nothing),
     (VIRTUAL, _virtual_waiting),
     (VIRTUAL, _virtual_settled),
@@ -384,6 +421,18 @@ async def test_the_row_of_another_bot_or_a_sell_does_not_stop_the_refund(
     assert stack.treasury.unallocated == UNALLOCATED
     await stack.db.execute("UPDATE order_tracker SET side = 'sell'")
     assert await stack.treasury.release_budget(BOT) == ALLOCATED
+
+
+async def test_the_row_of_the_same_bot_in_another_account_does_not_stop_the_refund(
+    boot: Boot,
+) -> None:
+    """다른 계좌에 적힌 주문은 봇의 ID가 같아도 그 계좌의 것이라 읽지 않는다."""
+    stack = await boot(fund=True)
+    await _full(stack)
+    await _break(stack, "{")
+    await stack.db.execute("UPDATE order_tracker SET account_id = 'other'")
+    assert await stack.treasury.release_budget(BOT) == ALLOCATED
+    assert_gone(stack, CASH)
 
 
 async def test_a_virtual_refund_reads_no_fill(boot: Boot) -> None:
