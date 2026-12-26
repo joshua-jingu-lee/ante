@@ -17,6 +17,7 @@ from ante.account.gate import account_status_block_reason, build_not_ready_notif
 from ante.broker.order_types import account_order_types
 from ante.core import clock
 from ante.core.market_data_vocab import is_krx_symbol
+from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
 from ante.core.price import (
     SYNCED_PRICE_MISSING,
     SYNCED_PRICE_NON_FINITE_VALUATION,
@@ -74,8 +75,6 @@ STORED_APPLIED_ON_RESTART = "저장됐고 재기동 때 적용된다"
 _VALID_ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
 _NOTIFY_VALUE_MAX = 200
-
-_REFUSAL_NOTICE_INTERVAL = timedelta(hours=6)
 
 
 async def _await_or_nan(call: Callable[[], Awaitable[object]]) -> object:
@@ -179,8 +178,7 @@ def _order_type_refusal_reason(order_type: object, accepted: frozenset[str]) -> 
 
 def _refusal_notice_pace() -> str:
     """같은 거부를 다시 알리는 간격을 적은 알림의 끝줄."""
-    hours = _REFUSAL_NOTICE_INTERVAL // timedelta(hours=1)
-    return f"같은 주문의 거부는 {hours}시간 동안 다시 알리지 않습니다."
+    return f"같은 주문의 거부는 {NOTICE_INTERVAL_HOURS}시간 동안 다시 알리지 않습니다."
 
 
 def _order_type_refusal_notification(
@@ -322,7 +320,7 @@ class RuleEngine:
         self._market_price_resolver: Callable[[str], Awaitable[float]] | None = None
         self._market_price_inflight: dict[str, tuple[asyncio.Task[Any], float]] = {}
         self._closed = False
-        self._refusals_told: dict[tuple[str, ...], datetime] = {}
+        self._refusals_told = NoticeInterval()
 
     @property
     def account_id(self) -> str:
@@ -1023,11 +1021,6 @@ class RuleEngine:
         self, event: OrderRequestEvent, build: Callable[[], NotificationEvent]
     ) -> None:
         """거부를 알린다. 같은 주문은 간격이 지나야 다시, 실패하면 다음 거부에서."""
-        now = clock.now(UTC)
-        told = self._refusals_told
-        for key, at in list(told.items()):
-            if not timedelta(0) <= now - at < _REFUSAL_NOTICE_INTERVAL:
-                del told[key]
         key = tuple(
             _safe_str(part)
             for part in (
@@ -1038,22 +1031,16 @@ class RuleEngine:
                 event.order_type,
             )
         )
-        if key in told:
-            return
-        told[key] = now
-        published = False
         try:
-            await self._eventbus.publish(build())
-            published = True
+            with self._refusals_told.claim(key) as due:
+                if due:
+                    await self._eventbus.publish(build())
         except Exception:
             logger.exception(
                 "거부의 알림 실패 — 다음 거부에서 다시 알린다: account=%s bot=%s",
                 self._account_id,
                 _safe_str(event.bot_id),
             )
-        finally:
-            if not published:
-                told.pop(key, None)
 
     async def _on_order_request(self, event: object) -> None:
         """OrderRequestEvent 수신 시 룰 평가 후 결과 이벤트 발행."""

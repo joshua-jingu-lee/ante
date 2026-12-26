@@ -707,6 +707,11 @@ class KISBaseAdapter(BrokerAdapter):
         )
         return body
 
+    def _check_breaker(self, call: _StopLimitCall) -> None:
+        """차단기가 열려 있으면 요청을 막는다. 건너뛰는 요청이면 보지 않는다."""
+        if not call.past_breaker:
+            self._circuit_breaker.check()
+
     async def _request_with_cont(
         self,
         method: str,
@@ -721,8 +726,7 @@ class KISBaseAdapter(BrokerAdapter):
     ) -> tuple[dict[str, Any], str]:
         """API 요청 공통 래퍼. ``past_breaker``면 차단기를 보지도 실패를 적지도 않음."""
         call = stop_limit or _StopLimitCall(lambda _: False)
-        if not call.past_breaker:
-            self._circuit_breaker.check()
+        self._check_breaker(call)
         await self._ensure_authenticated()
 
         max_retries = self._get_max_retries(url, tr_id)
