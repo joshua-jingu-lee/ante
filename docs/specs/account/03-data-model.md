@@ -94,11 +94,6 @@
 
 프리셋 수수료는 어댑터 config와 Treasury에만 쓰인다. 가상 계좌의 체결 수수료는 `VirtualExecutor`의 기본값이다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
-> **향후 지원**: `kis-overseas` 는 1.0 단계에서 BROKER_REGISTRY 가 미지원이므로
-> BROKER_PRESETS 에 정의하지 않는다. KISOverseasAdapter 구현, `BROKER_REGISTRY`
-> 등록, 그리고 그에 맞는 `market_order_reserve_buffer_rate` 결정은 1.1 이후로
-> 미룬다. 향후 `ib` (Interactive Brokers) 등 프리셋 추가로 대응.
-
 ### BROKER_REGISTRY
 
 정의: `ante.account.service._BROKER_REGISTRY` (코드가 정본이다).

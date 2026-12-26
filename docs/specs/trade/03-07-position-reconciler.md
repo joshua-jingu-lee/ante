@@ -204,12 +204,10 @@ force-write 로 인한 실거래 오매도를 영구 방지). carryover 의 수�
 
 ## position-derived fallback 과의 관계 (#2314, normative)
 
-KIS 모의 당일 체결은 레거시 tr_id `VTTC8001R` 의 `get_order_history`(결제기준)가
-0건을 주는 동안 잔고(`get_positions`, 체결기준)만 즉시 반영된다(신 tr_id
-`VTTC0081R`(#2349)은 **모의** 당일 체결을 반환함이 모의 라이브(#2317 + #2353)로
-확인됨 — **모의 한정·실전 `TTTC0081R` 미검증**; 단, position-derived fallback 은
-KIS 공식 일별 원장 지연 가능성에 대해 백스톱 지연/유실에 무관히 멱등 백업으로
-유지된다).
+모의투자의 당일 체결은 이력 조회(`get_order_history`)보다 잔고(`get_positions`)에 먼저
+반영될 수 있다. 늦는 정도는 조회의 거래 코드의 세대에 따라 다르다: 옛 코드는 당일 0건이고,
+지금의 코드는 모의에서 당일 체결을 주는 것이 관측됐다(공식 보증은 아니다). 실전은
+미검증이다([broker-adapter/18 2.1절](../broker-adapter/18-fill-recovery.md#21-백스톱-보증의-모의-당일-예외-2314)).
 이 모의 당일 gap을 닫기 위해
 broker-adapter 측에 **잔고-역도출 fallback**(position-derived bounded fallback,
 [`../broker-adapter/18-fill-recovery.md`](../broker-adapter/18-fill-recovery.md) §11)이 정의된다. 이 fallback 은 reconciler 의

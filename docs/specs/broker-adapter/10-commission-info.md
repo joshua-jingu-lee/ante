@@ -82,4 +82,4 @@ KISBaseAdapter는 지수 백오프 방식의 재시도 로직을 내장한다. �
 - 한 요청의 재시도 상한을 취소의 두 바디가 나눠 쓴다. 기본값(`DEFAULT_MAX_RETRIES_ORDER`)에서 취소 하나가 보내는 요청은 많아야 다섯이다.
 - 신규 `stop_limit`과 시장가와 지정가의 주문과 취소는 차단기를 본다. 대가: 증권사가 답하지 않으면 `stop_limit`의 취소마다 끝까지 기다려 정지의 결과의 알림이 늦다.
 
-**오퍼레이션별 기본값**: `src/ante/broker/kis.py`의 `DEFAULT_MAX_RETRIES_*`·`DEFAULT_BACKOFF_BASE`·`DEFAULT_TIMEOUT_*`·`DEFAULT_CB_*` 상수와 `KISBaseAdapter.__init__`이 읽는 `broker_config` 키(`retry.*`·`timeout.*`·`circuit_breaker.*`, 시간은 초).
+**오퍼레이션별 기본값**: `src/ante/broker/kis.py`의 `DEFAULT_MAX_RETRIES_*`·`DEFAULT_BACKOFF_BASE`·`DEFAULT_TIMEOUT_*`·`DEFAULT_CB_*` 상수와 `KISBaseAdapter.__init__`이 읽는 `broker_config` 키(`retry.*`·`timeout.*`·`circuit_breaker.*`, 시간은 초). 기본값에서 KIS의 취소 한 번은 HTTP만 최대 47초(시도 4회 × 10초, 시도 사이 1·2·4초), `stop_limit`의 취소는 최대 약 57초(요청 다섯과 대기 7초)이고 토큰 갱신과 호출 한도 대기가 더해진다.
