@@ -62,7 +62,7 @@ STORED: tuple[Any, ...] = (
     [],
     [{"type": "trading_hours", "enabled": False}],
     [{"enabled": True, "type": "trading_hours", "allowed_hours": "10:00-11:00"}],
-    [{"type": "position_size", "max_position_percent": 10.0}],
+    [{"type": "position_size", "max_position_percent": 0.1}],
     ["trading_hours", {"type": "daily_loss_limit"}],
     [
         {"type": "trading_hours", "priority": 1},
@@ -231,6 +231,8 @@ async def test_boot_and_reload_carry_the_old_merge_everywhere() -> None:
     default = ("TradingHoursRule", True)
     for mode in TradingMode:
         assert [r[:2] for r in reloaded["kis-domestic", mode, 1]] == [default]
+        other = [r[:2] for r in reloaded["kis-domestic", mode, 4]]
+        assert other == [default, ("PositionSizeRule", True)]
 
 
 def test_main_exemption_equals_the_old_judgement_everywhere() -> None:
