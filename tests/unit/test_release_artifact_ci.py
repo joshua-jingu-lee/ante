@@ -1,12 +1,13 @@
-"""휠과 이미지의 검사의 배선을 모든 PR에서 잠근다 (#3785).
+"""e2e의 조각과 휠과 이미지의 검사의 배선을 모든 PR에서 잠근다 (#3785, #3815).
 
-``ci.yml``의 두 작업의 단계와 조건과 집계, 그리고 ``scripts/check_image.sh``의 판정과
+``ci.yml``의 네 작업의 단계와 조건과 집계, 그리고 ``scripts/check_image.sh``의 판정과
 정리다. 스크립트는 가짜 ``docker``로만 돈다.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,35 +26,184 @@ SCRIPT = REPO_ROOT / "scripts" / "check_image.sh"
 ON_RELEASE = "${{ startsWith(github.head_ref, 'release/') }}"
 OFF_RELEASE = "${{ !startsWith(github.head_ref, 'release/') }}"
 
-WHEEL_JOB: dict[str, Any] = {
+CHECKOUT = {"uses": "actions/checkout"}
+PYTHON = {
+    "uses": "actions/setup-python",
+    "with": {"python-version": "3.13", "cache": "pip"},
+}
+INSTALL = {"name": "Install dependencies", "run": 'pip install -e ".[dev]"'}
+COUNT = {
+    "id": "count",
+    "run": 'echo "shards=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"',
+}
+EMPTY_LIST = "Upload an empty shard list"
+SHARD_LIST = "Upload the shard list"
+RUN_SHARD = (
+    "pytest tests/e2e/ -x --tb=short -q -rA --durations=0"
+    " --shard=${{ matrix.shard }}/${{ strategy.job-total }}"
+    " --shard-manifest=test-shard-${{ matrix.shard }}.txt"
+    " --shard-durations=durations-shard-${{ matrix.shard }}.json"
+)
+
+
+def _shard_job(artifact: str, *steps: dict[str, Any]) -> dict[str, Any]:
+    """e2e의 조각을 도는 작업. 빈 목록을 먼저 올리고 ``steps``를 돈다."""
+    return {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "strategy": {"fail-fast": False, "matrix": {"shard": [1, 2]}},
+        "outputs": {"shards": "${{ steps.count.outputs.shards }}"},
+        "steps": [
+            {
+                "name": "Create an empty shard list",
+                "run": 'touch "$RUNNER_TEMP/test-shard-${{ matrix.shard }}.txt"',
+            },
+            {
+                "name": EMPTY_LIST,
+                "uses": "actions/upload-artifact",
+                "with": {
+                    "name": artifact,
+                    "path": "${{ runner.temp }}/test-shard-${{ matrix.shard }}.txt",
+                    "if-no-files-found": "error",
+                    "overwrite": True,
+                    "retention-days": 3,
+                },
+            },
+            CHECKOUT,
+            PYTHON,
+            *steps,
+        ],
+    }
+
+
+def _shard_list(artifact: str) -> dict[str, Any]:
+    """통과한 조각만 빈 목록을 덮는 단계. 조건을 두지 않는다."""
+    return {
+        "name": SHARD_LIST,
+        "uses": "actions/upload-artifact",
+        "with": {
+            "name": artifact,
+            "path": (
+                "test-shard-${{ matrix.shard }}.txt\n"
+                "durations-shard-${{ matrix.shard }}.json\n"
+            ),
+            "if-no-files-found": "error",
+            "overwrite": True,
+            "retention-days": 3,
+        },
+    }
+
+
+E2E_SHARD_JOB = _shard_job(
+    "e2e-shard-${{ matrix.shard }}",
+    INSTALL,
+    COUNT,
+    {
+        "name": "Run e2e scenarios",
+        "timeout-minutes": 10,
+        "env": {harness.RECORD_DIR_ENV: "${{ runner.temp }}/e2e-records"},
+        "run": RUN_SHARD,
+    },
+    _shard_list("e2e-shard-${{ matrix.shard }}"),
+    {
+        "name": "Summarize e2e records",
+        "if": "${{ !cancelled() }}",
+        "continue-on-error": True,
+        "run": (
+            'python scripts/render_e2e_records.py "$RUNNER_TEMP/e2e-records"'
+            ' >> "$GITHUB_STEP_SUMMARY"'
+        ),
+    },
+    {
+        "uses": "actions/upload-artifact",
+        "if": "${{ !cancelled() }}",
+        "with": {
+            "name": "e2e-records-${{ matrix.shard }}",
+            "path": "${{ runner.temp }}/e2e-records/",
+            "if-no-files-found": "ignore",
+            "overwrite": True,
+            "retention-days": 3,
+        },
+    },
+)
+
+WHEEL_JOB = _shard_job(
+    "wheel-e2e-shard-${{ matrix.shard }}",
+    INSTALL | {"name": "Install test environment"},
+    COUNT,
+    {
+        "name": "Build package",
+        "run": "pip install build\npython -m build\n",
+    },
+    {
+        "name": "Install wheel into a clean environment",
+        "run": (
+            'python -m venv "$RUNNER_TEMP/wheel-env"\n'
+            '"$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl\n'
+        ),
+    },
+    {
+        "name": "Run e2e scenarios on the installed wheel",
+        "timeout-minutes": 10,
+        "env": {harness.INSTALLED_BIN_ENV: "${{ runner.temp }}/wheel-env/bin"},
+        "run": RUN_SHARD,
+    },
+    _shard_list("wheel-e2e-shard-${{ matrix.shard }}"),
+)
+
+
+def _download(pattern: str, path: str) -> dict[str, Any]:
+    return {
+        "uses": "actions/download-artifact",
+        "with": {"pattern": pattern, "merge-multiple": True, "path": path},
+    }
+
+
+E2E_JOB: dict[str, Any] = {
     "runs-on": "ubuntu-latest",
-    "timeout-minutes": 20,
+    "timeout-minutes": 10,
+    "needs": ["e2e-shard", "wheel-e2e"],
     "steps": [
-        {"uses": "actions/checkout"},
+        CHECKOUT,
+        PYTHON,
+        INSTALL,
+        _download("e2e-records-*", "${{ runner.temp }}/e2e-records"),
+        _download("e2e-shard-*", "e2e-shard-artifacts"),
+        _download("wheel-e2e-shard-*", "wheel-e2e-shard-artifacts"),
         {
-            "uses": "actions/setup-python",
-            "with": {"python-version": "3.13", "cache": "pip"},
-        },
-        {
-            "name": "Install test environment",
-            "run": 'pip install -e ".[dev]"',
-        },
-        {
-            "name": "Build package",
-            "run": "pip install build\npython -m build\n",
-        },
-        {
-            "name": "Install wheel into a clean environment",
+            "name": "Check shards partition the e2e scenarios",
+            "env": {"SHARDS": "${{ needs.e2e-shard.outputs.shards }}"},
             "run": (
-                'python -m venv "$RUNNER_TEMP/wheel-env"\n'
-                '"$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl\n'
+                "pytest tests/e2e/ --collect-only -q -p no:xdist > collect-e2e.txt\n"
+                "python scripts/check_test_shards.py --suite e2e"
+                ' --shards "$SHARDS" \\\n'
+                "  --collected collect-e2e.txt --manifest-dir e2e-shard-artifacts\n"
             ),
         },
         {
-            "name": "Run e2e scenarios on the installed wheel",
-            "timeout-minutes": 10,
-            "env": {harness.INSTALLED_BIN_ENV: "${{ runner.temp }}/wheel-env/bin"},
-            "run": "pytest tests/e2e/ -x --tb=short -q -rA",
+            "name": "Check shards partition the e2e scenarios on the wheel",
+            "env": {"SHARDS": "${{ needs.wheel-e2e.outputs.shards }}"},
+            "run": (
+                "python scripts/check_test_shards.py --suite e2e"
+                ' --shards "$SHARDS" \\\n'
+                "  --collected collect-e2e.txt"
+                " --manifest-dir wheel-e2e-shard-artifacts\n"
+            ),
+        },
+        {
+            "name": "E2e command map check",
+            "run": 'python scripts/check_e2e_commands.py "$RUNNER_TEMP/e2e-records"',
+        },
+        {
+            "uses": "actions/upload-artifact",
+            "if": "${{ !cancelled() }}",
+            "with": {
+                "name": "e2e-records",
+                "path": "${{ runner.temp }}/e2e-records/",
+                "if-no-files-found": "ignore",
+                "overwrite": True,
+                "retention-days": 3,
+            },
         },
     ],
 }
@@ -81,7 +231,7 @@ DOCKER_JOB: dict[str, Any] = {
     ],
 }
 
-GATED = ["lint", "test", "docker-build", "wheel-e2e"]
+GATED = ["lint", "test", "docker-build", "e2e-shard", "wheel-e2e", "e2e"]
 GATE_JOB: dict[str, Any] = {
     "name": "ci",
     "runs-on": "ubuntu-latest",
@@ -115,7 +265,13 @@ def _without_action_versions(job: dict[str, Any]) -> dict[str, Any]:
 def _altered_jobs(workflow: str) -> list[str]:
     """기대값과 다른 작업의 이름."""
     jobs = yaml.safe_load(workflow)["jobs"]
-    expected = {"wheel-e2e": WHEEL_JOB, "docker-build": DOCKER_JOB, "ci": GATE_JOB}
+    expected = {
+        "e2e-shard": E2E_SHARD_JOB,
+        "wheel-e2e": WHEEL_JOB,
+        "e2e": E2E_JOB,
+        "docker-build": DOCKER_JOB,
+        "ci": GATE_JOB,
+    }
     return [
         name
         for name, job in expected.items()
@@ -123,11 +279,17 @@ def _altered_jobs(workflow: str) -> list[str]:
     ]
 
 
-def _step(name: str) -> str:
+def _step(name: str, text: str) -> str:
     """작업의 글에서 단계 하나(다음 빈 줄까지)."""
-    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    start = workflow.index(f"      - name: {name}\n")
-    return workflow[start : workflow.index("\n\n", start) + 1]
+    start = text.index(f"      - name: {name}\n")
+    return text[start : text.index("\n\n", start) + 1]
+
+
+def _job(name: str, workflow: str) -> str:
+    """작업 하나의 글(두 칸 들여쓴 다음 줄의 앞까지)."""
+    found = re.search(rf"^  {name}:\n(?:(?!  \S).*\n)*", workflow, re.MULTILINE)
+    assert found is not None
+    return found.group()
 
 
 def test_jobs_are_as_expected() -> None:
@@ -147,7 +309,7 @@ def test_top_level_keys_are_as_expected() -> None:
     assert changed == set(), (
         f"ci.yml의 최상위 키가 달라졌다: {changed}. defaults나 env는 모든 작업의 단계에"
         " 걸려, 실패를 삼키는 셸이나 틀의 변수를 단계의 글이 그대로인 채로 넣을 수"
-        " 있다. 휠과 이미지의 두 작업의 판정이 그대로인지 확인한 뒤 이 파일의"
+        " 있다. e2e와 이미지의 작업의 판정이 그대로인지 확인한 뒤 이 파일의"
         " TOP_LEVEL_KEYS를 고친다."
     )
 
@@ -169,7 +331,7 @@ Alter = Callable[[str], str]
 
 def _in_step(name: str, old: str, new: str) -> Alter:
     def _alter(workflow: str) -> str:
-        step = _step(name)
+        step = _step(name, workflow)
         assert step.count(old) == 1
         return workflow.replace(step, step.replace(old, new))
 
@@ -186,17 +348,37 @@ def _in_text(old: str, new: str) -> Alter:
 
 def _swap(first: str, second: str) -> Alter:
     def _alter(workflow: str) -> str:
-        a, b = _step(first), _step(second)
+        a, b = _step(first, workflow), _step(second, workflow)
         return workflow.replace(a, "@@").replace(b, a).replace("@@", b)
 
     return _alter
 
 
 def _remove(name: str) -> Alter:
-    return lambda workflow: workflow.replace(_step(name), "")
+    return lambda workflow: workflow.replace(_step(name, workflow), "")
 
 
-ALTERED = [
+def _in_job(job: str, alter: Alter) -> Alter:
+    """작업 하나의 글 안에서만 바꾼다."""
+
+    def _alter(workflow: str) -> str:
+        block = _job(job, workflow)
+        assert workflow.count(block) == 1
+        return workflow.replace(block, alter(block))
+
+    return _alter
+
+
+def _in_job_text(job: str, old: str, new: str) -> Alter:
+    return _in_job(job, _in_text(old, new))
+
+
+def _job_key(job: str, line: str) -> Alter:
+    """작업 수준의 키 하나를 더한다."""
+    return _in_text(f"  {job}:\n", f"  {job}:\n    {line}\n")
+
+
+ALTERED: list[Any] = [
     pytest.param(_remove(E2E), "wheel-e2e", id="wheel-no-e2e"),
     pytest.param(_remove(IMAGE), "docker-build", id="image-no-check"),
     pytest.param(_swap("Build package", WHEEL), "wheel-e2e", id="wheel-order"),
@@ -272,6 +454,88 @@ ALTERED = [
         _in_text(' "${{ needs.wheel-e2e.result }}"', ""), "ci", id="gate-loop-no-wheel"
     ),
     pytest.param(_in_text("    if: always()\n", ""), "ci", id="gate-no-always"),
+]
+
+SHARD_ARG = "          --shard=${{ matrix.shard }}/${{ strategy.job-total }}\n"
+SHARD_RUNS = {"e2e-shard": "Run e2e scenarios", "wheel-e2e": E2E}
+NOT_CANCELLED = "if: ${{ !cancelled() }}"
+WITH = "        with:\n"
+
+
+def _shard_cases(job: str, run: str) -> list[Any]:
+    """조각의 실패가 초록으로 보이게 하는 변형. 두 실행에 같이 건다."""
+    alters = {
+        "no-shard": _in_step(run, SHARD_ARG, ""),
+        "list-not-cancelled": _in_step(
+            SHARD_LIST, WITH, f"        {NOT_CANCELLED}\n{WITH}"
+        ),
+        "list-always": _in_step(SHARD_LIST, WITH, f"        if: always()\n{WITH}"),
+        "no-empty-list": _remove(EMPTY_LIST),
+        "empty-list-after-run": _swap(EMPTY_LIST, run),
+        "empty-list-other-name": _in_step(
+            EMPTY_LIST, "-shard-${{ matrix.shard }}\n", "-empty-${{ matrix.shard }}\n"
+        ),
+        "no-overwrite": _in_step(SHARD_LIST, "          overwrite: true\n", ""),
+        "one-shard": _in_text("shard: [1, 2]", "shard: [1]"),
+        "step-continue": _in_step(
+            run, E2E_LIMIT, E2E_LIMIT + "        continue-on-error: true\n"
+        ),
+    }
+    return [
+        *(
+            pytest.param(_in_job(job, alter), job, id=f"{job}-{name}")
+            for name, alter in alters.items()
+        ),
+        pytest.param(
+            _job_key(job, "continue-on-error: true"), job, id=f"{job}-job-continue"
+        ),
+    ]
+
+
+ALTERED += [case for job, run in SHARD_RUNS.items() for case in _shard_cases(job, run)]
+ALTERED += [
+    pytest.param(_job_key("e2e", NOT_CANCELLED), "e2e", id="e2e-job-not-cancelled"),
+    pytest.param(_job_key("e2e", "if: always()"), "e2e", id="e2e-job-always"),
+    pytest.param(
+        _job_key("e2e", "continue-on-error: true"), "e2e", id="e2e-job-continue"
+    ),
+    pytest.param(
+        _in_text("needs: [e2e-shard, wheel-e2e]", "needs: [wheel-e2e]"),
+        "e2e",
+        id="e2e-needs-no-shard",
+    ),
+    pytest.param(
+        _in_text("needs: [e2e-shard, wheel-e2e]", "needs: [e2e-shard]"),
+        "e2e",
+        id="e2e-needs-no-wheel",
+    ),
+    pytest.param(
+        _remove("Check shards partition the e2e scenarios"), "e2e", id="e2e-no-check"
+    ),
+    pytest.param(
+        _remove("Check shards partition the e2e scenarios on the wheel"),
+        "e2e",
+        id="e2e-no-wheel-check",
+    ),
+    pytest.param(
+        _in_job_text(
+            "e2e", "--manifest-dir wheel-e2e-shard", "--manifest-dir e2e-shard"
+        ),
+        "e2e",
+        id="e2e-wheel-check-reads-editable",
+    ),
+    *(
+        pytest.param(_in_text(f"      - {job}\n", ""), "ci", id=f"gate-no-{job}")
+        for job in ("e2e-shard", "e2e")
+    ),
+    *(
+        pytest.param(
+            _in_text(f' "${{{{ needs.{job}.result }}}}"', ""),
+            "ci",
+            id=f"gate-loop-no-{job}",
+        )
+        for job in ("e2e-shard", "e2e")
+    ),
 ]
 
 

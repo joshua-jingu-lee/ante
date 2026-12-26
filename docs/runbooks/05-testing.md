@@ -177,6 +177,14 @@ PYTHONPATH=$PWD/src .venv/bin/python -m pytest tests/unit/test_eventbus.py -v
 PYTHONPATH=$PWD/src .venv/bin/python -m pytest tests/unit/test_eventbus.py::test_publish_subscribe -v
 ```
 
+CI는 단위 테스트를 `test-shard`에서, e2e를 `e2e-shard`(편집 설치)와 `wheel-e2e`(설치한 휠)에서 파일 단위의 조각으로 나눠 돌린다. 조각의 수는 `.github/workflows/ci.yml`의 matrix가 정하고, 나누는 기준은 `tests/shard_durations.json`의 파일별 소요 시간이다.
+e2e의 조각 하나가 6분을 넘으면 CI run의 산출물로 e2e의 행을 갱신한다.
+
+```bash
+gh run download <run-id> -p 'e2e-shard-*' -D <새-디렉터리>
+PYTHONPATH=$PWD/src .venv/bin/python scripts/update_test_shard_durations.py <새-디렉터리> --suite e2e
+```
+
 ## 7. 배포 이미지 시뮬레이션 테스트
 
 기존 repo-local QA 체계는 1.0 테스트 계약에서 제외한다.
