@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
+from ante.broker.base import sent_quantity, sent_symbol
 from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
@@ -143,12 +144,12 @@ def _stop_differs(seen: float, order: OrderTrackerRecord) -> bool:
 
 
 def _same_content(row: HistoryRow, order: OrderTrackerRecord) -> bool:
-    """영업일·종목·방향·수량이 같고 조건 가격이 같거나 비었는지."""
+    """영업일·종목·방향·수량이 보낸 값과 같고 조건 가격이 같거나 비었는지."""
     return (
         row.date == order.submitted_date
-        and row.symbol == order.symbol
+        and sent_symbol(row.symbol) == sent_symbol(order.symbol)
         and row.side == order.side
-        and row.quantity == order.ordered_qty
+        and sent_quantity(row.quantity) == sent_quantity(order.ordered_qty)
         and (row.stop_price is None or not _stop_differs(row.stop_price, order))
     )
 

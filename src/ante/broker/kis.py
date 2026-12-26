@@ -17,6 +17,7 @@ from ante.broker.base import (
     ensure_order_side,
     ensure_order_type,
     ensure_stop_limit_prices,
+    sent_quantity,
 )
 from ante.broker.circuit_breaker import CircuitBreaker, cb_exempt
 from ante.broker.error_codes import (
@@ -1174,7 +1175,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             "ACNT_PRDT_CD": self.account_no[8:10],
             "PDNO": self.normalize_symbol(symbol),
             "ORD_DVSN": ord_dvsn,
-            "ORD_QTY": str(int(quantity)),
+            "ORD_QTY": str(sent_quantity(quantity)),
             "ORD_UNPR": "0",
             "EXCG_ID_DVSN_CD": DEFAULT_EXCG_ID_DVSN_CD,
         }

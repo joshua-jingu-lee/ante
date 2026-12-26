@@ -37,6 +37,16 @@ def ensure_stop_limit_prices(
     return prices
 
 
+def sent_symbol(symbol: str) -> str:
+    """증권사로 보내는 종목코드. 숫자뿐이면 여섯 자리로 채운다."""
+    return symbol.zfill(6) if symbol.isdigit() else symbol
+
+
+def sent_quantity(quantity: float) -> int:
+    """증권사로 보내는 수량. 정수로 자른다."""
+    return int(quantity)
+
+
 class BrokerAdapter(ABC):
     """증권사 API 어댑터 추상 기본 클래스."""
 
@@ -218,7 +228,7 @@ class BrokerAdapter(ABC):
 
     def normalize_symbol(self, symbol: str) -> str:
         """종목코드 표준화 (예: '5930' → '005930')."""
-        return symbol.zfill(6) if symbol.isdigit() else symbol
+        return sent_symbol(symbol)
 
     async def health_check(self) -> bool:
         """API 연결 상태 확인 — ``get_account_balance()``가 예외면 False."""

@@ -145,7 +145,7 @@ def test_the_watch_only_reads() -> None:
         "self._stop_limit_watch.remember",
         "self._eventbus.publish",
     }
-    assert imported(_sources(), WATCH) == {"ante.eventbus.events"}
+    assert imported(_sources(), WATCH) == {"ante.broker.base", "ante.eventbus.events"}
     waits = [
         node
         for _, node in _nodes({WATCH: _sources()[WATCH]})

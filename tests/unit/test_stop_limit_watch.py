@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from ante.trade.order_tracker import OrderStatus
+from tests.unit._kis_wire import Wire, adapter
 from tests.unit._stop_limit_bench import (
     ENDED,
     MISSING,
@@ -141,6 +142,39 @@ async def test_the_table(bench: Bench, name: str) -> None:
 
 
 # ── 가 ──
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        pytest.param({"ordered_qty": 10.6}, id="fraction"),
+        pytest.param({"symbol": "5930"}, id="short-symbol"),
+        pytest.param({"ordered_qty": 10.6, "symbol": "5930"}, id="both"),
+    ],
+)
+async def test_a2_the_row_is_compared_with_what_the_adapter_sent(
+    bench: Bench, over: Raw
+) -> None:
+    """국내 어댑터가 낸 본문의 종목과 수량과 조건 가격이 행으로 돌아온다."""
+    await bench.order(**over)
+    order = await bench.tracker.get("ord-1")
+    assert order is not None
+    body = adapter(Wire())._build_order_data(
+        order.symbol,
+        order.side,
+        order.ordered_qty,
+        order.order_type,
+        order.order_price,
+        order.stop_price,
+    )
+    assert (body["PDNO"], body["ORD_QTY"], body["CNDT_PRIC"]) == ("005930", "10", "900")
+    sent = {
+        "pdno": body["PDNO"],
+        "ord_qty": body["ORD_QTY"],
+        "stpm_cndt_pric": body["CNDT_PRIC"],
+    }
+    assert await bench.poll(own(**sent), stranger(**sent)) == NONE
+    assert await bench.poll(own(**sent), stranger(**sent)) == A
 
 
 @pytest.mark.parametrize("ended", [None, OrderStatus.CANCELLED])
