@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-24 (KST)
+> 마지막 생성 시점: 2026-12-26 (KST)
 
 ## 최상위 구조
 
@@ -462,6 +462,7 @@ docs/
 │   ├── D-020-tool-neutral-contribution-governance.md
 │   ├── D-021-trust-pyramid-governance.md
 │   ├── D-022-bot-lifecycle-single-ownership.md
+│   ├── D-023-account-is-a-bankbook.md
 │   └── README.md                     # 설계 결정 인덱스
 ├── references/                       # 외부 참조 문서
 │   └── external-apis/
