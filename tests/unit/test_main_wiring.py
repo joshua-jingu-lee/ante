@@ -1743,6 +1743,33 @@ async def test_shutdown_stops_stop_order_manager_between_ipc_gate_and_bots(
     assert order == ["stop_accepting", "stop", "stop_all"]
 
 
+async def test_shutdown_closes_rule_engines_between_bots_and_brokers(
+    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """종료 때 규칙 엔진의 정리는 봇 전체 중지 뒤, 증권사 연결 해제 앞이다."""
+    asm = await assemble([_kis_account("live-a")])
+    s = asm.s
+    order: list[str] = []
+
+    def _track(obj: Any, name: str) -> None:
+        real = getattr(obj, name)
+
+        async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            order.append(name)
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(obj, name, _wrapped)
+
+    [broker] = asm.brokers["live-a"].built
+    _track(broker, "disconnect")
+    _track(s.rule_engine_manager, "aclose")
+    _track(s.bot_manager, "stop_all")
+
+    await _shutdown_in_test(asm)
+
+    assert order == ["stop_all", "aclose", "disconnect"]
+
+
 async def test_shutdown_disconnects_only_already_connected_brokers(
     assemble: AssembleFn,
 ) -> None:
