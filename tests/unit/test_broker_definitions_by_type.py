@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 
+from ante import main as main_module
 from ante.account.errors import (
     AccountReconcileNotApplicableError,
     InvalidBrokerTypeError,
@@ -35,13 +36,25 @@ from ante.account.service import AccountService
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
-from ante.eventbus.events import BalanceSyncedEvent
+from ante.eventbus.events import BalanceSyncedEvent, ConfigChangedEvent
+from ante.rule.base import Rule
+from ante.rule.config_update import account_rules_config_key
 from ante.rule.defaults import resolve_effective_rules
 from ante.rule.engine import RULE_REGISTRY, build_rules
+from ante.rule.manager import RuleEngineManager
 from ante.treasury.treasury import Treasury
 
 REGISTERED = ("kis-domestic", "test", "mock")
-UNREGISTERED = ("kis", "kis-overseas", "no-such-broker-3894", "", "KIS-Domestic")
+UNREGISTERED = (
+    "kis",
+    "kis-overseas",
+    "no-such-broker-3894",
+    "",
+    "KIS-Domestic",
+    " test",
+    "kis-domestic ",
+    "mock-3894",
+)
 TYPES = (*REGISTERED, *UNREGISTERED)
 
 STORED: tuple[Any, ...] = (
@@ -114,7 +127,7 @@ def _account(
 
 def test_exemption_equals_the_old_judgement_everywhere() -> None:
     cells = list(itertools.product(ALL_FLAGS, TYPES, TradingMode))
-    assert len(cells) == 64
+    assert len(cells) == 88
     different = [
         (flag, broker_type, mode)
         for flag, broker_type, mode in cells
@@ -127,7 +140,7 @@ def test_exemption_equals_the_old_judgement_everywhere() -> None:
 def test_trading_readiness_equals_the_old_judgement_everywhere() -> None:
     marks = list(itertools.product((False, True), repeat=len(ALL_FLAGS)))
     cells = list(itertools.product(marks, TYPES, TradingMode))
-    assert len(cells) == 256
+    assert len(cells) == 352
     different = []
     for ready, broker_type, mode in cells:
         registry = RuntimeReadinessRegistry()
@@ -158,7 +171,7 @@ def test_trading_readiness_equals_the_old_judgement_everywhere() -> None:
 
 def test_effective_rules_equal_the_old_merge_everywhere() -> None:
     cells = list(itertools.product(TYPES, TradingMode, range(len(STORED))))
-    assert len(cells) == 112
+    assert len(cells) == 154
     different = []
     for broker_type, mode, index in cells:
         account, stored = _account(broker_type, mode=mode), STORED[index]
@@ -167,6 +180,132 @@ def test_effective_rules_equal_the_old_merge_everywhere() -> None:
         if new != old:
             different.append((broker_type, mode, stored, new, old))
     assert different == []
+
+
+type _Shape = list[tuple[str, bool, str]]
+
+
+def _shape(rules: list[Rule]) -> _Shape:
+    return [(type(r).__name__, r.enabled, json.dumps(r.config)) for r in rules]
+
+
+def _old_shape(account: Account, stored: Any) -> _Shape | None:
+    """옛 병합으로 만든 룰. 만들지 못하는 저장값이면 ``None``."""
+    try:
+        return _shape(build_rules(_old_resolve_effective_rules(account, stored)))
+    except Exception:
+        return None
+
+
+async def test_boot_and_reload_carry_the_old_merge_everywhere() -> None:
+    """기동과 재적재가 엔진에 남기는 룰. 만들지 못하면 기동은 막고 재적재는 지킨다."""
+    key = account_rules_config_key("acc-3894")
+    before = [{"type": "trading_hours", "enabled": False}]
+    cells = list(itertools.product(TYPES, TradingMode, range(len(STORED))))
+    assert len(cells) == 154
+    different = []
+    reloaded = {}
+    for broker_type, mode, index in cells:
+        account, stored = _account(broker_type, mode=mode), STORED[index]
+        built = _old_shape(account, stored)
+
+        booted = RuleEngineManager(EventBus(), AsyncMock())
+        await booted.initialize_all([account], config={key: stored} if stored else {})
+        engine = booted.get(account.account_id)
+        boot = None if engine.rules_unavailable else _shape(engine._account_rules)
+
+        bus = EventBus()
+        running = RuleEngineManager(bus, AsyncMock())
+        await running.initialize_all([account], config={key: before})
+        await bus.publish(
+            ConfigChangedEvent(category="rule", key=key, new_value=json.dumps(stored))
+        )
+        reload = _shape(running.get(account.account_id)._account_rules)
+        reloaded[broker_type, mode, index] = reload
+        kept = built is None or stored is None
+        expected = _old_shape(account, before) if kept else built
+
+        if (boot, reload) != (built, expected):
+            different.append((broker_type, mode, stored, boot, reload))
+    assert different == []
+    default = ("TradingHoursRule", True)
+    for mode in TradingMode:
+        assert [r[:2] for r in reloaded["kis-domestic", mode, 1]] == [default]
+
+
+def test_main_exemption_equals_the_old_judgement_everywhere() -> None:
+    cells = list(itertools.product(ALL_FLAGS, TYPES, TradingMode))
+    different = [
+        (flag, broker_type, mode)
+        for flag, broker_type, mode in cells
+        if main_module._flag_exempt_for_account(flag, _account(broker_type, mode=mode))
+        is not _old_is_flag_exempt(flag, broker_type=broker_type, trading_mode=mode)
+    ]
+    assert different == []
+
+
+@pytest.mark.parametrize("mode", list(TradingMode))
+@pytest.mark.parametrize("broker_type", TYPES)
+@pytest.mark.parametrize(
+    "missing",
+    [ReadinessFlag.BROKER, ReadinessFlag.FILL_RECONCILE, ReadinessFlag.RECONCILE],
+)
+async def test_self_healing_attempts_what_the_old_judgement_required(
+    monkeypatch: pytest.MonkeyPatch,
+    missing: ReadinessFlag,
+    broker_type: str,
+    mode: TradingMode,
+) -> None:
+    """플래그 하나만 준비되지 않은 계좌의 회복. 면제가 아니면 그 일을 시도한다."""
+    account = _account(broker_type, mode=mode)
+    registry = RuntimeReadinessRegistry()
+    for flag in ALL_FLAGS:
+        if flag is not missing:
+            registry.mark_ready(account.account_id, flag)
+    services: Any = SimpleNamespace(
+        runtime_readiness=registry,
+        account_service=AsyncMock(),
+        fill_applier=object(),
+        order_tracker=object(),
+        trade_service=object(),
+        config=None,
+    )
+    fill, reconcile, notified = AsyncMock(), AsyncMock(), AsyncMock()
+    prefix = "ante.main."
+    monkeypatch.setattr(prefix + "_register_fill_scheduler_for_account", fill)
+    monkeypatch.setattr(prefix + "_register_reconcile_scheduler_for_account", reconcile)
+    monkeypatch.setattr(prefix + "_init_treasury_sync", AsyncMock())
+    monkeypatch.setattr(prefix + "_notify_readiness_recovered", notified)
+    monkeypatch.setattr(prefix + "_build_reconciler", lambda _s: object())
+
+    ready = await main_module._self_healing_recover_account(services, account)
+
+    attempts = {
+        ReadinessFlag.BROKER: services.account_service.get_broker,
+        ReadinessFlag.FILL_RECONCILE: fill,
+        ReadinessFlag.RECONCILE: reconcile,
+    }
+    exempt = _old_is_flag_exempt(missing, broker_type=broker_type, trading_mode=mode)
+    assert attempts[missing].await_count == (0 if exempt else 1)
+    if exempt:
+        assert ready is True
+        notified.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("broker_type", "symbol"), [("test", "000001"), ("mock", "1")])
+async def test_virtual_only_adapters_ignore_the_history_period(
+    broker_type: str, symbol: str
+) -> None:
+    adapter = BROKER_REGISTRY[broker_type]({})
+    await adapter.connect()
+    try:
+        order_id = await adapter.place_order(symbol, "buy", 1)
+        everything = await adapter.get_order_history()
+        assert [row["order_id"] for row in everything] == [order_id]
+        for period in (("19000101", "19000102"), ("29990101", "29990102")):
+            assert await adapter.get_order_history(*period) == everything
+    finally:
+        await adapter.disconnect()
 
 
 # ── 조회용 종목 ──────────────────────────────────────────
