@@ -31,7 +31,7 @@
 - `trading_hours_start`: "09:00" (현지 시간, HH:MM)
 - `trading_hours_end`: "15:30" (현지 시간, HH:MM)
 - `trading_mode`: VIRTUAL / LIVE
-- `broker_type`: "kis-domestic", "test", "mock" (kis-overseas는 1.1)
+- `broker_type`: 등록된 브로커 타입([`BROKER_PRESETS`](#broker_presets)의 표)
 - `credentials`: 인증 정보 (암호화 저장)
 - `broker_config`: 브로커 동작 설정
 - `buy_commission_rate`: 매수 수수료율
@@ -94,11 +94,6 @@
 
 프리셋 수수료는 어댑터 config와 Treasury에만 쓰인다. 가상 계좌의 체결 수수료는 `VirtualExecutor`의 기본값이다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
-> **향후 지원**: `kis-overseas` 는 1.0 단계에서 BROKER_REGISTRY 가 미지원이므로
-> BROKER_PRESETS 에 정의하지 않는다. KISOverseasAdapter 구현, `BROKER_REGISTRY`
-> 등록, 그리고 그에 맞는 `market_order_reserve_buffer_rate` 결정은 1.1 이후로
-> 미룬다. 향후 `ib` (Interactive Brokers) 등 프리셋 추가로 대응.
-
 ### BROKER_REGISTRY
 
 정의: `ante.account.service._BROKER_REGISTRY` (코드가 정본이다).
@@ -108,7 +103,7 @@
 `BROKER_PRESETS`, 이 `_BROKER_REGISTRY`, CLI의 `--broker-type` 검증에 쓰는
 `ante.broker.registry.BROKER_REGISTRY`([broker-adapter/05-broker-registry.md](../broker-adapter/05-broker-registry.md))
 세 곳의 keys 가 일치해야 신규 계좌 생성이 preset 기본값과 어댑터 클래스를 동시에
-찾는다. 세 곳 모두 `{"test", "kis-domestic", "mock"}` 만 노출한다.
+찾는다. 세 곳의 키는 위 프리셋 표와 같다.
 `mock`과 `test`는 가상 전용이다. `(mock, live)`와 `(test, live)` 조합은 계좌 생성과 어댑터 조립에서
 `InvalidBrokerTypeError`로 거부한다([broker-adapter/12-test-broker-adapter.md](../broker-adapter/12-test-broker-adapter.md#가상-전용)).
 

@@ -20,11 +20,8 @@ ALTER 와 backfill 을 적용한다.
 - `ALTER TABLE accounts`: 1) 컬럼 추가 (default 0.005). 이미 있으면 OperationalError 로 무시.
 - `UPDATE accounts`: 2) broker_type 별 backfill — ALTER 가 실제 성공한 1 회성 마이그레이션 경로에서만 실행한다. 2 회 이상 실행되면 운영자가 CLI 로 직접 지정한 ``test`` 계좌의 buffer 값을 0 으로 덮어쓰는 idempotency 위반이 된다.
 
-`broker_type='kis-domestic'` row 는 DDL default(0.005) 를 그대로 두며,
-`broker_type='kis-overseas'` 같은 1.0 미지원 broker_type 의 legacy row 도
-default 를 유지한다 — 1.1 에서 KISOverseasAdapter 와 함께 적합 값으로
-backfill 한다. NULL/unknown broker_type 도 보수적으로 default 0.005 를
-유지한다.
+`test`가 아닌 행은 브로커 타입과 무관하게(등록되지 않은 값 포함) DDL default(0.005)를 그대로 둔다.
+`kis-overseas`의 옛 행은 1.1에서 KISOverseasAdapter와 함께 적합 값으로 backfill 한다.
 
 ### credentials 암호화
 

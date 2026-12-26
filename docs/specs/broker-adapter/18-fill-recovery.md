@@ -231,9 +231,8 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
 - **event-gated**: `OrderTracker.get_open_orders(account_id)`가 비고 늦은 체결
   감시 대상(§6.3)과 fallback 검증 항목(§11.4)도 없으면 폴하지 않고 idle(0콜).
   그 밖에는 `get_order_history`를 **사이클당 1콜** 호출.
-- cadence **≥60s**. KIS rate budget(paper 5/min·live 20/min, 주문제출·가격
-  fallback·잔고 reconcile·fill poll이 동일 큐 공유)을 보호한다. 주문 제출이
-  starve되지 않도록 가격 fallback 루프와 우선순위/상호배타를 둔다.
+- cadence **≥60s**. KIS rate budget(paper 5/min·live 20/min, 주문제출·잔고
+  reconcile·fill poll이 동일 큐 공유)을 보호한다.
 - `get_order_history` window는 **EOD 만료 전** 추적 open 주문의 가장 이른
   `submitted_date` 이후를 덮도록 잡고 pagination·당일 필터를 처리한다
   (추적 기록이 적히기 전에 본 체결은 무시되고 다음 폴이 멱등 흡수한다).

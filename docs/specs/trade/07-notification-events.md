@@ -72,10 +72,7 @@ Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](ht
 
 Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한다. 스케줄러는 계좌마다 하나이며, 생성 시 그 계좌의 Account 정보를 주입받아 계산한다. 지금 일일 보고는 그 시각을 KST로 읽는다.
 
-| 프리셋 | `trading_hours_end` | timezone | 실행 시각 |
-|--------|--------------------|-----------|-----------|
-| kis-domestic | 15:30 | Asia/Seoul | 16:00 KST |
-| test·mock | 23:59 | Asia/Seoul | 다음 날 00:29 KST |
+마감 시각의 기본값은 [프리셋 표](../account/03-data-model.md#broker_presets)를 따른다. 예: 15:30 마감은 16:00 KST, 23:59 마감은 다음 날 00:29 KST.
 
 > 알려진 한계: 지금 일일 보고는 계좌의 `timezone`을 읽지 않는다 — `trading_hours_end`를 계좌의 시간대가 아니라 KST로 읽는다. 하루의 기준은 계좌의 시간대로 정했으나 아직 구현하지 않았다([03-04 「날짜의 시간대」](03-04-performance-tracker.md#날짜의-시간대)).
 
