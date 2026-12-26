@@ -773,10 +773,12 @@ async def test_a_database_error_in_any_read_gives_back_nothing(
         return await call(sql, *args)
 
     setattr(stack.db, name, broken)
-    with pytest.raises((UnreadableFillsError, DatabaseError)):
+    of_a_fill = read in (READS["the fills"], READS["the settled keys"])
+    with pytest.raises(UnreadableFillsError if of_a_fill else DatabaseError):
         await stack.treasury.release_budget(BOT)
-    with pytest.raises(BotStateConflict):
+    with pytest.raises(BotStateConflict) as refused:
         await within(manager.delete_bot(BOT))
+    assert ("체결의 기록을 읽지 못해" in str(refused.value)) == of_a_fill
     setattr(stack.db, name, call)
     assert seen == 2
     assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
