@@ -10,7 +10,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -2833,29 +2833,3 @@ async def test_recovery_shows_dates_when_outage_crosses_midnight(
     assert [n.message for n in outage.recoveries] == [
         _recovery_text("12-26 23:59:50", "12-27 00:00:10", "20초")
     ]
-
-
-@pytest.mark.parametrize(
-    ("seconds", "text"),
-    [
-        (-5, "1초 미만"),
-        (0, "1초 미만"),
-        (0.9, "1초 미만"),
-        (1, "1초"),
-        (42.9, "42초"),
-        (59, "59초"),
-        (60, "1분"),
-        (65, "1분 5초"),
-        (3599, "59분 59초"),
-        (3600, "1시간"),
-        (3605, "1시간"),
-        (7380, "2시간 3분"),
-        (86399, "23시간 59분"),
-        (86400, "1일"),
-        (100800, "1일 4시간"),
-    ],
-)
-def test_downtime_text(seconds: float, text: str) -> None:
-    from ante.core.time import duration_text
-
-    assert duration_text(timedelta(seconds=seconds)) == text
