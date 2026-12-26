@@ -126,12 +126,13 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
 | 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
-| Treasury 잔고 동기화 실패 (기동·브로커 연결 회복 시) | core (main) | ERROR | system |
+| Treasury 잔고 동기화 실패 (기동이나 자가 회복에서 동기화를 시작하지 못할 때마다) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 실시간 시세 끊김 (끊김의 한 구간에 한 번 — 다시 연결돼 60초 유지될 때까지가 한 구간) | gateway (StreamIntegration) | WARNING | system |
 | 삭제 중이거나 삭제된 봇의 주문을 내지 않음 (스탑 등록 포함) | gateway (APIGateway) | WARNING | trade |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
 | 실시간 시세 복구 (끊김이나 기동 때의 연결 실패를 알린 뒤 다시 연결돼 60초 유지됐을 때 한 번) | gateway (StreamIntegration) | INFO | system |
+| 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |
 | 결재 처리 완료 | approval (ApprovalService) | INFO | approval |
