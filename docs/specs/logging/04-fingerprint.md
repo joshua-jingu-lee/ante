@@ -23,7 +23,7 @@
 
 | 조건 | Fingerprint |
 |---|---|
-| `ante.broker.kis_stream.handle_reconnect` 내부에서 `ConnectionError` | `ConnectionError@ante.broker.kis_stream:handle_reconnect` |
+| `ante.broker.kis._send_http` 내부에서 `ConnectionError` | `ConnectionError@ante.broker.kis:_send_http` |
 | `ante.bot.manager.start` 내부에서 `ValueError` | `ValueError@ante.bot.manager:start` |
 | 스택에 `ante.*` 프레임이 없음 (로거만 호출) | `{exception class}@{logger 이름}` (폴백) |
 
@@ -32,7 +32,7 @@
 다음 프레임은 `ante.*` 탐색 대상에서 제외한다.
 
 - 표준 라이브러리 (`asyncio.*`, `threading.*`, `logging.*` 등)
-- 외부 라이브러리 (`httpx.*`, `aiosqlite.*`, `websockets.*` 등)
+- 외부 라이브러리 (`httpx.*`, `aiosqlite.*`, `aiohttp.*` 등)
 - 테스트 프레임워크 (`pytest.*`, `_pytest.*`)
 
 모듈 이름이 `ante.`로 시작하지 않으면 자동으로 제외된다.

@@ -378,3 +378,25 @@ async def test_another_write_commits_between_batches(
         await asyncio.wait_for(asyncio.gather(*writers), 30.0)
 
     assert len(left) == 1 and left[0] > 0
+
+
+async def test_row_of_a_removed_event_type_is_still_readable(db, store):
+    """코드에서 사라진 종류의 옛 행은 이름의 글로 조회된다(#3870)."""
+    await db.execute(
+        "INSERT INTO event_log (event_id, event_type, timestamp, payload)"
+        " VALUES (?, ?, ?, ?)",
+        (
+            "old-1",
+            "StreamDisconnectedEvent",
+            "2026-12-24T03:00:00+00:00",
+            '{"account_id": "acc-live", "broker": "kis", "reason": "closed"}',
+        ),
+    )
+
+    [row] = await store.query(event_type="StreamDisconnectedEvent")
+    assert row["payload"] == {
+        "account_id": "acc-live",
+        "broker": "kis",
+        "reason": "closed",
+    }
+    assert await store.count(event_type="StreamDisconnectedEvent") == 1

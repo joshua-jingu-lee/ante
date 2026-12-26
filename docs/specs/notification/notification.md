@@ -129,17 +129,14 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 스톱지정가가 증권사에서 거부되거나 취소됨 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (KISAdapter) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
-| 실시간 시세 연결 실패 (기동 시 — 증권사 미준비로 시작하지 못한 계좌 포함, 계좌당 한 번) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동이나 자가 회복에서 동기화를 시작하지 못할 때마다) | core (main) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
-| 실시간 시세 끊김 (끊김의 한 구간에 한 번 — 다시 연결돼 60초 유지될 때까지가 한 구간) | gateway (StreamIntegration) | WARNING | system |
 | 삭제 중이거나 삭제된 봇의 주문을 내지 않음 | gateway (APIGateway) | WARNING | trade |
 | 스톱지정가를 내지 못함 — 직접 확인 필요 (제출 실패. 계좌의 정지나 확인 실패나 준비 안 됨, 삭제 중인 봇, 접수 여부 미상이 까닭이면 그 알림만. 봇·전략·종목·방향·오류 코드마다, 마지막 발행에서 6시간이 지나야 다시) | gateway (APIGateway) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 추적 기록이 없음 — 직접 확인 필요 (접수된 주문마다 한 번) | gateway (APIGateway) | ERROR | trade |
 | 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요 (같은 간격) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 서킷 브레이커 복구 | broker (KISAdapter) | INFO | broker |
-| 실시간 시세 복구 (끊김이나 기동 때의 연결 실패를 알린 뒤 다시 연결돼 60초 유지됐을 때 한 번) | gateway (StreamIntegration) | INFO | system |
 | 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |

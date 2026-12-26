@@ -1,4 +1,4 @@
-"""토큰·접속키 발급의 본문을 읽거나 해석하지 못하면 같은 발급 실패다 (#3486).
+"""토큰 발급의 본문을 읽거나 해석하지 못하면 같은 발급 실패다 (#3486).
 
 가짜 응답은 aiohttp의 실제 본문 읽기를 빌린다(``test_kis_undecodable_body``의
 ``_Resp``). 세션은 모두 가짜라 외부 주소에 닿지 않는다. 각 칸은 예외의 종류·
@@ -23,8 +23,6 @@ from tests.unit.test_kis_undecodable_body import (
     JSON_CT,
     MARKER,
     UTF_NOT_JSON,
-    _approval,
-    _approval_call,
     _assert_clean,
     _assert_log_clean,
     _jb,
@@ -117,34 +115,6 @@ class TestTokenNon200:
         assert got.signature == want.signature
 
 
-class TestApproval:
-    @pytest.mark.parametrize("status", [503, 200])
-    @pytest.mark.parametrize(("case", "body", "ctype"), _UNREADABLE, ids=_IDS)
-    async def test_unreadable_body_is_one_approval_error(
-        self,
-        case: str,
-        body: bytes,
-        ctype: str,
-        status: int,
-        monkeypatch: pytest.MonkeyPatch,
-        kis_stream_external_guard: Any,
-        _log: pytest.LogCaptureFixture,
-    ) -> None:
-        got = await _approval(
-            monkeypatch, kis_stream_external_guard, status, body, ctype
-        )
-        exc = got.exc
-        assert type(exc) is RuntimeError, repr(exc)
-        assert str(exc) == f"WebSocket 접속키 발급 실패: HTTP {status}: {OMITTED}"
-        assert got.sends == 1
-        _assert_no_trace(exc, _log)
-        want = await _approval(
-            monkeypatch, kis_stream_external_guard, status, UTF_NOT_JSON, JSON_CT
-        )
-        assert str(exc) == str(want.exc)
-        assert got.signature == want.signature
-
-
 _READ_ERRORS = [
     aiohttp.ClientPayloadError("fake cut"),
     TimeoutError(),
@@ -157,25 +127,6 @@ class TestReadFailurePropagates:
     @pytest.mark.parametrize("error", _READ_ERRORS, ids=_READ_IDS)
     async def test_token_non_200(self, error: BaseException) -> None:
         got, sends = await _token_call(_StatusReadFails(503, error))
-        assert got is error
-        assert sends == 1
-
-    @pytest.mark.parametrize("status", [503, 200])
-    @pytest.mark.parametrize("error", _READ_ERRORS, ids=_READ_IDS)
-    async def test_approval(
-        self,
-        error: BaseException,
-        status: int,
-        monkeypatch: pytest.MonkeyPatch,
-        kis_stream_external_guard: Any,
-    ) -> None:
-        resp = _StatusReadFails(status, error)
-        if isinstance(error, asyncio.CancelledError):
-            with pytest.raises(asyncio.CancelledError) as ei:
-                await _approval_call(monkeypatch, kis_stream_external_guard, resp)
-            assert ei.value is error
-            return
-        got, sends = await _approval_call(monkeypatch, kis_stream_external_guard, resp)
         assert got is error
         assert sends == 1
 
@@ -229,26 +180,6 @@ class TestUnchanged:
         assert got.sends == 1
 
     @pytest.mark.parametrize(
-        ("case", "status", "body", "ctype", "summary"), _PARSED, ids=_PARSED_IDS
-    )
-    async def test_approval_parsed_body(
-        self,
-        case: str,
-        status: int,
-        body: bytes,
-        ctype: str,
-        summary: str,
-        monkeypatch: pytest.MonkeyPatch,
-        kis_stream_external_guard: Any,
-    ) -> None:
-        got = await _approval(
-            monkeypatch, kis_stream_external_guard, status, body, ctype
-        )
-        assert type(got.exc) is RuntimeError
-        assert str(got.exc) == f"WebSocket 접속키 발급 실패: HTTP {status}: {summary}"
-        assert got.sends == 1
-
-    @pytest.mark.parametrize(
         "ctype", [JSON_CT, f"{JSON_CT}; charset=euc-kr"], ids=["plain", "euc_kr"]
     )
     async def test_token_rate_limit_still_detected(self, ctype: str) -> None:
@@ -261,14 +192,4 @@ class TestUnchanged:
         body = _jb({"access_token": "TESTTOKENFAKE3486", "echo": MARKER})
         got, sends = await _token_call(_Resp(200, body, JSON_CT))
         assert got[0] == "TESTTOKENFAKE3486"
-        assert sends == 1
-
-    async def test_approval_success(
-        self, monkeypatch: pytest.MonkeyPatch, kis_stream_external_guard: Any
-    ) -> None:
-        body = _jb({"approval_key": "TESTKEYFAKE3486", "echo": MARKER})
-        got, sends = await _approval_call(
-            monkeypatch, kis_stream_external_guard, _Resp(200, body, JSON_CT)
-        )
-        assert got == "TESTKEYFAKE3486"
         assert sends == 1

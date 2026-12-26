@@ -29,8 +29,6 @@ from pathlib import Path
 import aiohttp
 import pydantic
 import pytest
-from websockets.exceptions import ConnectionClosed
-from websockets.frames import Close
 from yarl import URL
 
 import ante
@@ -138,10 +136,6 @@ def third_party_instances() -> list[tuple[str, BaseException]]:
             "aiohttp.ClientResponseError",
             aiohttp.ClientResponseError(info, (), status=500, message="boom"),
         ),
-        (
-            "websockets.ConnectionClosed",
-            ConnectionClosed(Close(1006, "gone"), None),
-        ),
     ]
 
 
@@ -199,7 +193,6 @@ def test_third_party_survey_table() -> None:
         "pydantic.ValidationError": ("EXECUTION_ERROR", "EXECUTION_ERROR", True),
         "TimeoutError": ("EXECUTION_ERROR", "EXECUTION_ERROR", True),
         "aiohttp.ClientResponseError": (500, "EXECUTION_ERROR", True),
-        "websockets.ConnectionClosed": (1006, "EXECUTION_ERROR", True),
     }
     assert rows["sqlite3.OperationalError"].new_message == "database is locked"
 

@@ -65,7 +65,7 @@ StrategyContext에 주입되는 인터페이스. 라이브/백테스트/모의�
 
 ```
 OrderSubmittedEvent → OrderTracker.open() (DB INSERT + open 캐시 upsert)
-체결 관측(스트림/폴) → FillApplier 트랜잭션 (record_fill CAS)
+체결 관측(폴) → FillApplier 트랜잭션 (record_fill CAS)
                     → commit 직후 OrderTracker.mirror_fill_to_cache() (확정값 미러, filled면 evict)
 terminal(취소/거부/실패) → OrderTracker.mark_terminal() (DB UPDATE + 캐시 evict)
 EOD 만료 → OrderTracker.expire_stale() (DB UPDATE + 캐시 evict)

@@ -148,7 +148,6 @@ class TestRepository:
             k for k in checker.measure(REPO_ROOT) if k.startswith("kis_response.py:")
         ]
         assert keys == [
-            "kis_response.py:KISApprovalResponse.from_payload",
             "kis_response.py:KISBalanceSummary.from_body",
             "kis_response.py:KISBuyable.from_body",
             "kis_response.py:KISFillRow.from_row",
@@ -188,8 +187,3 @@ class TestRepository:
     def test_the_fold_reads_only_its_own_dict(self) -> None:
         measured = checker.measure(REPO_ROOT)
         assert measured["kis.py:KISDomesticAdapter._fold_order_history"] == 1
-
-    def test_the_approval_key_function_reads_no_dict(self) -> None:
-        path = REPO_ROOT / "src" / "ante" / "broker" / "kis_stream.py"
-        counts = checker.count_reads(path.read_text(encoding="utf-8"), path.name)
-        assert "kis_stream.py:KISStreamClient._get_approval_key" not in counts

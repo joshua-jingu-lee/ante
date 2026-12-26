@@ -109,46 +109,6 @@ class FillApplier:
                 account_id=validated,
             )
 
-    async def apply_stream_increment(
-        self,
-        *,
-        account_id: str,
-        broker_order_id: str,
-        increment: float,
-        avg_price: float,
-        submitted_date: str,
-    ) -> float:
-        """스트림(빠른 경로)의 per-execution 증분을 누적으로 환산해 적용.
-
-        실시간 체결 통보(``H0STCNI0``)는 누적이 아닌 per-execution 증분을 준다.
-        Lock 안에서 추적 주문의 현재 ``recorded_filled_qty`` 를 읽어
-        ``observed_cumulative = recorded + increment`` 로 환산한 뒤 백스톱과 동일한
-        누적 멱등 모델(``apply_cumulative`` 코어)로 수렴시킨다.
-        """
-        validated = require_account_id(
-            account_id, context="fill_applier.apply_stream_increment"
-        )
-        if increment <= 0:
-            return 0.0
-        async with self._lock:
-            order_id = await self._tracker.lookup_order_id(
-                validated, broker_order_id, submitted_date
-            )
-            if order_id is None:
-                return 0.0
-            record = await self._tracker.get(order_id)
-            if record is None:
-                return 0.0
-            observed_cumulative = record.recorded_filled_qty + increment
-            return await self._apply_locked(
-                record=record,
-                order_id=order_id,
-                broker_order_id=broker_order_id,
-                observed_cumulative=observed_cumulative,
-                avg_price=avg_price,
-                account_id=validated,
-            )
-
     async def _apply_locked(
         self,
         *,

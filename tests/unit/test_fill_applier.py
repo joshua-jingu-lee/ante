@@ -1,7 +1,7 @@
 """FillApplier 단위·통합 테스트 (#1946).
 
 - unknown odno 무시, delta>0 1회 발행, ≤0 no-op, 단일 txn(crash rollback).
-- 스트림+폴 이중경로 → 포지션 1회만 적용.
+- 같은 누적을 두 번 관측해도 포지션 1회만 적용.
 - R5 락: TradeRecorder ↔ FillApplier 이중 position update 없음.
 """
 
@@ -182,40 +182,8 @@ async def test_incremental_cumulative_deltas(applier, tracker, position_history)
     assert pos["quantity"] == 100.0
 
 
-# ── 스트림 + 폴 이중경로 멱등 ────────────────────────
-
-
-async def test_stream_then_poll_position_once(
-    applier, tracker, position_history, eventbus
-):
-    """스트림 증분 적용 후 폴이 같은 누적 관측 → 포지션 1회만 (delta 0)."""
-    events = _collect_filled(eventbus)
-    await _seed(tracker)
-    # 스트림: per-execution 증분 40.
-    s = await applier.apply_stream_increment(
-        account_id=ACCT,
-        broker_order_id="0001",
-        increment=40.0,
-        avg_price=1000.0,
-        submitted_date=DATE,
-    )
-    # 백스톱 폴: 누적 40 관측 → 이미 반영됨 → no-op.
-    p = await applier.apply_cumulative(
-        account_id=ACCT,
-        broker_order_id="0001",
-        observed_cumulative=40.0,
-        avg_price=1000.0,
-        submitted_date=DATE,
-    )
-    assert s == 40.0
-    assert p == 0.0
-    assert len(events) == 1
-    pos = await position_history.get_current("bot-1", "005930", account_id=ACCT)
-    assert pos["quantity"] == 40.0
-
-
 async def test_poll_alone_recovers(applier, tracker, position_history, eventbus):
-    """스트림 없이 폴 단독으로 체결 복구 → OrderFilledEvent + 포지션."""
+    """폴 단독으로 체결 복구 → OrderFilledEvent + 포지션."""
     events = _collect_filled(eventbus)
     await _seed(tracker)
     delta = await applier.apply_cumulative(
@@ -435,41 +403,25 @@ async def _bounded(awaitable):
     return await asyncio.wait_for(awaitable, timeout=HANG_GUARD_SECONDS)
 
 
-async def _apply(applier, kind: str, amount: float) -> float:
-    if kind == "cumulative":
-        return await applier.apply_cumulative(
-            account_id=ACCT,
-            broker_order_id="0001",
-            observed_cumulative=amount,
-            avg_price=1000.0,
-            submitted_date=DATE,
-        )
-    return await applier.apply_stream_increment(
+async def _apply(applier, cumulative: float) -> float:
+    return await applier.apply_cumulative(
         account_id=ACCT,
         broker_order_id="0001",
-        increment=amount,
+        observed_cumulative=cumulative,
         avg_price=1000.0,
         submitted_date=DATE,
     )
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "second_amount", "expected_second_delta"),
-    [
-        ("cumulative", "cumulative", 60.0, 20.0),
-        ("cumulative", "stream", 30.0, 30.0),
-        ("stream", "cumulative", 60.0, 20.0),
-        ("stream", "stream", 30.0, 30.0),
-    ],
+    ("second", "expected_second_delta"), [(40.0, 0.0), (60.0, 20.0), (70.0, 30.0)]
 )
 async def test_second_apply_waits_for_first_transaction_before_reading(
     applier,
     tracker,
     position_history,
     monkeypatch,
-    first,
     second,
-    second_amount,
     expected_second_delta,
 ):
     """첫 적용이 트랜잭션 안에서 멈춘 동안 둘째 적용은 추적 주문을 읽지 못한다."""
@@ -497,9 +449,9 @@ async def test_second_apply_waits_for_first_transaction_before_reading(
     monkeypatch.setattr(position_history, "on_trade", _paused_on_trade)
     monkeypatch.setattr(tracker, "lookup_order_id", _spy_lookup)
 
-    t1 = asyncio.create_task(_apply(applier, first, 40.0))
+    t1 = asyncio.create_task(_apply(applier, 40.0))
     await _bounded(entered.wait())
-    t2 = asyncio.create_task(_apply(applier, second, second_amount))
+    t2 = asyncio.create_task(_apply(applier, second))
     await _yield_loop()
     assert lookups == ["0001"]
     assert not t2.done()
@@ -512,11 +464,10 @@ async def test_second_apply_waits_for_first_transaction_before_reading(
     assert pos["quantity"] == 40.0 + expected_second_delta
 
 
-@pytest.mark.parametrize("first", ["cumulative", "stream"])
 async def test_lock_holds_from_read_through_transaction(
-    applier, tracker, position_history, monkeypatch, first
+    applier, tracker, position_history, monkeypatch
 ):
-    """첫 적용이 주문을 읽는 중이면 둘째 스트림 증분은 그 적용이 끝난 뒤에 읽는다."""
+    """첫 적용이 주문을 읽는 중이면 둘째 누적은 그 적용이 끝난 뒤에 읽는다."""
     await _seed(tracker)
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -533,9 +484,9 @@ async def test_lock_holds_from_read_through_transaction(
 
     monkeypatch.setattr(tracker, "get", _paused_get)
 
-    t1 = asyncio.create_task(_apply(applier, first, 40.0))
+    t1 = asyncio.create_task(_apply(applier, 40.0))
     await _bounded(entered.wait())
-    t2 = asyncio.create_task(_apply(applier, "stream", 30.0))
+    t2 = asyncio.create_task(_apply(applier, 70.0))
     await _yield_loop()
     assert not t2.done()
 
@@ -748,9 +699,8 @@ async def _tracker_row(db):
 
 
 @pytest.mark.parametrize("status", ["cancelled", "expired", "rejected"])
-@pytest.mark.parametrize("path", ["cumulative", "stream"])
 async def test_late_fill_on_same_day_terminal_order_is_applied(
-    db, tracker, position_history, eventbus, status, path
+    db, tracker, position_history, eventbus, status
 ):
     """같은 날짜의 종결 행에 관측된 체결은 반영되고, 상태·종결 시각은 그대로다."""
     applier, _outbox = await _applier_with_outbox(
@@ -759,22 +709,13 @@ async def test_late_fill_on_same_day_terminal_order_is_applied(
     await _seed(tracker, qty=10.0)
     await _terminate(tracker, status)
     before = await _tracker_row(db)
-    if path == "cumulative":
-        delta = await applier.apply_cumulative(
-            account_id=ACCT,
-            broker_order_id="0001",
-            observed_cumulative=4.0,
-            avg_price=10_000.0,
-            submitted_date=DATE,
-        )
-    else:
-        delta = await applier.apply_stream_increment(
-            account_id=ACCT,
-            broker_order_id="0001",
-            increment=4.0,
-            avg_price=10_000.0,
-            submitted_date=DATE,
-        )
+    delta = await applier.apply_cumulative(
+        account_id=ACCT,
+        broker_order_id="0001",
+        observed_cumulative=4.0,
+        avg_price=10_000.0,
+        submitted_date=DATE,
+    )
     assert delta == 4.0
     after = await _tracker_row(db)
     assert (after["status"], after["terminal_at"]) == (
@@ -807,13 +748,6 @@ async def test_late_fill_on_other_day_terminal_order_is_ignored(
         avg_price=10_000.0,
         submitted_date="20260530",
     )
-    increment = await applier.apply_stream_increment(
-        account_id=ACCT,
-        broker_order_id="0001",
-        increment=4.0,
-        avg_price=10_000.0,
-        submitted_date="20260530",
-    )
-    assert (delta, increment) == (0.0, 0.0)
+    assert delta == 0.0
     assert (await _tracker_row(db))["recorded_filled_qty"] == 0.0
     assert await db.fetch_all("SELECT * FROM trades", ()) == []

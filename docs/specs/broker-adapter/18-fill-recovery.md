@@ -21,16 +21,15 @@ ante가 제출한 주문은 (모의투자·실전투자, 스트림 유무와 무
 
 체결 반영은 **여러 경로를 가진 단일 멱등 수렴 모델**이다.
 
-- **빠른 경로 (fast path)**: 실시간 체결 통보 스트림 (`H0STCNI0`). 저지연. 선택적.
-  현재 구독하지 않는다 — `StreamIntegration.start`는 `H0STCNI0`를 구독하지 않고
-  처리기도 등록하지 않는다. 다시 여는 조건(파싱·증분과 누적의 멱등)은 #2561.
 - **백스톱 경로 (backstop)**: REST `get_order_history` 폴. **체결기준 원장이
-  당일 반영되는 환경에서 정합성 보증.** 항상.
+  당일 반영되는 환경에서 정합성 보증.** 항상. 열린 주문이나 늦은 체결의 감시 대상이
+  있는 동안 기본 60초 간격으로 조회하고, 증권사의 일시 오류가 이어지면 간격이 480초까지
+  는다(6.2절).
 - **잔고-역도출 fallback (position-derived bounded fallback)**: 백스톱이 당일
   0건을 줄 때만, 잔고(`get_positions`, 체결기준 즉시반영) 증분에서 self-submitted
   체결을 보수적으로 역도출. **KIS paper 한정 기본 활성**, bounded. 상세는 §11.
 
-세 경로는 모두 **단일 멱등 choke point(`FillApplier`)** 로 수렴한다. 어느
+두 경로는 모두 **단일 멱등 choke point(`FillApplier`)** 로 수렴한다. 어느
 경로로 같은 체결을 몇 번 관측하든 포지션은 **정확히 한 번** 반영된다.
 
 ### 2.1 백스톱 보증의 모의 당일 예외 (#2314)
@@ -70,9 +69,8 @@ position-derived fallback(§11)은 **buy-only**(§11/§11.3 명시 한정)이고
 OrderApproved → submit_order → place_order(broker_order_id)
   → OrderSubmittedEvent → OrderTracker.open(order_id, broker_order_id, …)
 
-빠른경로 : H0STCNI0 → StreamIntegration._on_execution ─┐ (현재 꺼짐)
-백스톱   : FillReconcileScheduler (open·감시 대상 있을 때만, ├→ FillApplier.apply_cumulative(
-           get_order_history 1콜/사이클)              ─┘     account_id, broker_order_id,
+백스톱   : FillReconcileScheduler (open·감시 대상 있을 때만,  → FillApplier.apply_cumulative(
+           get_order_history 1콜/사이클)                      account_id, broker_order_id,
                                                               observed_cumulative, avg_price,
                                                               submitted_date)
 
@@ -319,8 +317,8 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
   8)`. 즉 첫 실패 후 ×2, 이후 ×4, ×8(cap).
 - **cap 근거**: 기본 `poll_interval` 60s 기준 상한 480s(=60×8). 이는 CB
   `recovery_timeout`(60s)·reconciler 주기(1800s)보다 짧아 복구 관측을 놓치지
-  않으면서 OPEN 을 60s 주기로 갱신·연장하지 않는다. fill 반영 지연 상한도 480s 로
-  bounded.
+  않으면서 OPEN 을 60s 주기로 갱신·연장하지 않는다. 480s 는 폴 사이의 간격의
+  상한이다.
 - **reset**: `_poll_and_apply`가 예외 없이 정상 완료되면 연속 실패 카운터를 0 으로
   리셋해 `poll_interval` 고정 주기로 복귀한다(성공 경로 주기 불변).
 - **실패 집계 범위**: broker-transient 예외(`TimeoutError`·`CircuitOpenError`·
@@ -375,11 +373,6 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
 - 모의 계좌의 당일 지연 반영(§2.1)은 당일의 감시가 덮는다. 실전 `TTTC0081R`의
   당일 반영과, 실전 이력이 취소된 원주문의 체결 누적을 돌려주는지는 확인하지
   못했다(§11.6). 돌려주지 않으면 그 경로에서는 효과가 없을 뿐이다.
-- 실시간 체결 통보(§2 빠른 경로, 현재 꺼짐)가 다시 켜지면 같은 조회를 지나므로 종결된 행에 닿는다.
-  이 처리기는 체결 여부를 거르지 않고 필드 위치를 가정한다. 켜지더라도
-  구독에 HTS ID가 없고(§9) 통보 본문을 복호화하지 않아, 통보가 체결로
-  반영되는 경로가 확인되지 않았다. 그래서 「스트림에서 복구된다」를 근거로
-  삼지 않는다.
 - 재조정과의 이중 가산: 브로커 잔고에 늦은 체결이 보이는데 ante가 아직 반영하기
   전(≤ 폴 주기)에 재조정이 돌면, 단일 봇 계좌에서 「외부 매수」로 포지션을 맞춘 뒤
   늦은 체결이 한 번 더 더해질 수 있다. 다음 재조정이 「외부 매도」로 되맞춘다.
@@ -478,8 +471,7 @@ hard barrier**다.
 - tracker에 없는 broker 포지션(DB wipe·기능 배포 이전 주문)은 본 복구 대상이
   아니다 → reconciler 영역.
 - 전략 `ctx.get_open_orders()`(live) 백엔드 연결은 별도 후속 이슈(유저스토리 #2).
-- 스트림 `H0STCNI0` HTS ID 복원은 선택적 지연 최적화 — **체결기준 원장이 당일
-  반영되는 환경에서** 정합성은 REST 백스톱이 보장한다. **단 KIS 모의투자
+- **체결기준 원장이 당일 반영되는 환경에서** 정합성은 REST 백스톱이 보장한다. **단 KIS 모의투자
   (`is_paper=true`) 당일 체결은 예외**다: 백스톱(`get_order_history`)이 일별
   결제기준이라 당일 주문내역 지연 가능성이 KIS 공식 근거로
   잔존하므로(POSTMAN v1.6 + attention_23 — tr_id 세대 무관), 백스톱만으로
@@ -559,7 +551,7 @@ outbox가 없는 구성에만 있다.
 ## 11. position-derived bounded fallback (모의 당일 체결, #2314)
 
 §2.1에서 본 모의 당일 gap(백스톱 `get_order_history`가 0건, 잔고는 즉시반영)을
-닫는 **세 번째 입력 경로**다. 백스톱이 당일 체결을 주지 못할 때, 잔고
+닫는 **두 번째 입력 경로**다. 백스톱이 당일 체결을 주지 못할 때, 잔고
 (`get_positions`, 체결기준 즉시반영) 증분에서 self-submitted 체결을 **보수적으로
 역도출**해 `FillApplier.apply_cumulative`로 멱등 수렴한다. fallback은 **새 권위자를
 만들지 않으며**, §5 FillApplier 단일 멱등 choke point를 그대로 재사용한다.

@@ -39,4 +39,4 @@ initial_cash = 100000000
 tick_interval = 1.0
 ```
 
-`__init__.py`에서 `BrokerAdapter`, `KISBaseAdapter`, `KISDomesticAdapter`, `KISStreamClient`, `CircuitBreaker`, `CircuitState`, `CommissionInfo`, `OrderRegistry`, `MockBrokerAdapter`, `TestBrokerAdapter`, `BROKER_REGISTRY` 및 예외 클래스(`BrokerError`, `AuthenticationError`, `APIError`, `OrderNotFoundError`, `RateLimitError`, `CircuitOpenError`)를 export한다.
+`__init__.py`에서 `BrokerAdapter`, `KISBaseAdapter`, `KISDomesticAdapter`, `CircuitBreaker`, `CircuitState`, `CommissionInfo`, `OrderRegistry`, `MockBrokerAdapter`, `TestBrokerAdapter`, `BROKER_REGISTRY` 및 예외 클래스(`BrokerError`, `AuthenticationError`, `APIError`, `OrderNotFoundError`, `RateLimitError`, `CircuitOpenError`)를 export한다.

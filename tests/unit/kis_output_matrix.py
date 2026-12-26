@@ -1,14 +1,12 @@
-"""KIS 신규 주문의 출력·연속 조회·토큰·접속키의 입력 표·실행기·고정 자료 도우미 (#3560).
+"""KIS 신규 주문의 출력·연속 조회·토큰의 입력 표·실행기·고정 자료 도우미 (#3560).
 
-네 자리(``place_order``·``_request_paginated``·``_authenticate``·
-``_get_approval_key``)를 가짜 세션으로 태워 결과를 기록한다. 값은 모두 가짜다.
+세 자리(``place_order``·``_request_paginated``·``_authenticate``)를 가짜 세션으로
+태워 결과를 기록한다. 값은 모두 가짜다.
 고정 자료는 고치기 전의 코드에서 한 번 뽑고, 그 뒤에는 다시 뽑지 않는다::
 
     PYTHONPATH=src:. python -m tests.unit.kis_output_matrix --write
 
 고정 파일이 이미 있으면 ``--write``는 거부하고 ``--force``가 있어야 덮어쓴다.
-접속키의 원래 함수는 인자로 받는다 — pytest 안에서는 conftest의 차단을 피해
-``kis_stream_external_guard.original_get_approval_key``를 넘긴다.
 """
 
 from __future__ import annotations
@@ -22,13 +20,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
-
-import aiohttp
 
 import ante.broker.kis as kis_module
 from ante.broker.kis import KISDomesticAdapter
-from ante.broker.kis_stream import KISStreamClient
 from tests.unit.kis_response_matrix import _error_record, _TrackedSession, dump
 
 FIXTURE = (
@@ -46,8 +40,6 @@ APP_KEY = "fake-key"
 URL = "https://example.invalid/uapi/domestic-stock/v1/trading/inquire-balance"
 BASE_PARAMS = {"CTX_AREA_FK100": "", "CTX_AREA_NK100": "", "FAKE": "1"}
 MAX_PAGES = kis_module.DEFAULT_MAX_PAGINATION_PAGES
-
-ApprovalFn = Callable[[KISStreamClient], Awaitable[str]]
 
 _ABSENT = object()
 DEEP = object()
@@ -144,39 +136,6 @@ TOKEN_OK_FORMS: list[tuple[str, bytes, str]] = [
     ("not_json", f"<html>{MARKER}</html>".encode(), JSON_CT),
     ("html", _VALID_TOKEN, HTML_CT),
 ]
-
-APPROVAL_STATUSES = (400, 500)
-APPROVAL_ERROR_BODIES: list[tuple[str, bytes]] = [
-    ("not_json", f"<html>{MARKER}</html>".encode()),
-    ("array", json.dumps([MARKER]).encode()),
-    ("null", b"null"),
-    ("empty", b""),
-    ("string", json.dumps(MARKER).encode()),
-    (
-        "object",
-        json.dumps(
-            {"msg_cd": "FAKE3560", "msg1": "가짜 접속키 거부", "echo": MARKER},
-            ensure_ascii=False,
-        ).encode(),
-    ),
-]
-APPROVAL_KEY: list[tuple[str, Any]] = [
-    ("absent", _ABSENT),
-    ("null", None),
-    ("empty", ""),
-    ("text", "FAKE-APPROVAL-3560"),
-    ("int", 3560),
-    ("list", ["FAKE-APPROVAL-3560"]),
-]
-_VALID_APPROVAL = json.dumps({"approval_key": "FAKE-APPROVAL-3560"}).encode()
-APPROVAL_OK_FORMS: list[tuple[str, bytes, str]] = [
-    ("array", json.dumps([{"approval_key": "FAKE-APPROVAL-3560"}]).encode(), JSON_CT),
-    ("string", json.dumps("FAKE-APPROVAL-3560").encode(), JSON_CT),
-    ("null", b"null", JSON_CT),
-    ("not_json", f"<html>{MARKER}</html>".encode(), JSON_CT),
-    ("html", _VALID_APPROVAL, HTML_CT),
-]
-
 
 PageSpec = tuple[str, str, str, str]
 
@@ -296,37 +255,9 @@ def _token_cells() -> list[Cell]:
     return table
 
 
-def _approval_cells() -> list[Cell]:
-    table = [
-        Cell(f"approval_{status}_{name}", "approval", status=status, body=body)
-        for status in APPROVAL_STATUSES
-        for name, body in APPROVAL_ERROR_BODIES
-    ]
-    table += [
-        Cell(
-            f"approval_200_key_{k}",
-            "approval",
-            body=_jb(_obj(approval_key=kv, echo=MARKER)),
-        )
-        for k, kv in APPROVAL_KEY
-    ]
-    table += [
-        Cell(f"approval_200_form_{name}", "approval", body=body, content_type=ct)
-        for name, body, ct in APPROVAL_OK_FORMS
-    ]
-    table.append(
-        Cell(
-            "approval_200_no_key_msg1_marker",
-            "approval",
-            body=_jb({"msg_cd": "FAKE3560", "msg1": f"가짜 {MARKER}"}),
-        )
-    )
-    return table
-
-
 def cells() -> list[Cell]:
     """입력의 표 전부(칸 이름은 유일하다)."""
-    table = _order_cells() + _page_cells() + _token_cells() + _approval_cells()
+    table = _order_cells() + _page_cells() + _token_cells()
     names = [c.name for c in table]
     if len(names) != len(set(names)):
         raise ValueError("칸 이름이 겹친다")
@@ -488,36 +419,6 @@ async def run_token(
         kis_module._reset_token_cache()
 
 
-async def run_approval(
-    get_approval_key: ApprovalFn, status: int, body: bytes, content_type: str = JSON_CT
-) -> Run:
-    """접속키의 원래 함수를 ``aiohttp.ClientSession``을 바꿔 끼운 채 태운다."""
-    sessions: list[_TrackedSession] = []
-
-    def _factory(*args: Any, **kwargs: Any) -> _TrackedSession:
-        session = _TrackedSession(status, body, content_type)
-        sessions.append(session)
-        return session
-
-    client = KISStreamClient(
-        websocket_url="ws://ops.koreainvestment.com:31000",
-        app_key="fake-key",
-        app_secret="fake-secret",
-        eventbus=MagicMock(),
-    )
-    original = aiohttp.ClientSession
-    aiohttp.ClientSession = _factory  # type: ignore[assignment,misc]
-    value: Any = None
-    exc: BaseException | None = None
-    try:
-        value = await get_approval_key(client)
-    except Exception as error:
-        exc = error
-    finally:
-        aiohttp.ClientSession = original  # type: ignore[misc]
-    return Run(value, exc, sum(s.sends for s in sessions))
-
-
 def _record(run: Run, ok_key: str) -> dict[str, Any]:
     record: dict[str, Any]
     if run.exc is None:
@@ -529,7 +430,7 @@ def _record(run: Run, ok_key: str) -> dict[str, Any]:
     return record
 
 
-async def run_cell(cell: Cell, get_approval_key: ApprovalFn) -> dict[str, Any]:
+async def run_cell(cell: Cell) -> dict[str, Any]:
     """한 칸을 가짜 세션으로 태워 결과를 기록한다(외부 연결 없음)."""
     if cell.kind == "order":
         run = await _with_warnings(lambda: run_order(cell.side, cell.body))
@@ -538,22 +439,15 @@ async def run_cell(cell: Cell, get_approval_key: ApprovalFn) -> dict[str, Any]:
         pages = _spec_pages(cell.pages)
         run = await _with_warnings(lambda: run_pages(pages))
         return _record(run, "rows")
-    if cell.kind == "token":
-        run = await _with_warnings(
-            lambda: run_token(
-                cell.status, cell.body, cell.content_type, cooled=cell.cooled
-            )
-        )
-        return _record(run, "access_token")
-    run = await run_approval(
-        get_approval_key, cell.status, cell.body, cell.content_type
+    run = await _with_warnings(
+        lambda: run_token(cell.status, cell.body, cell.content_type, cooled=cell.cooled)
     )
-    return _record(run, "approval_key")
+    return _record(run, "access_token")
 
 
-async def run_all(get_approval_key: ApprovalFn) -> dict[str, dict[str, Any]]:
+async def run_all() -> dict[str, dict[str, Any]]:
     """표의 모든 칸의 결과."""
-    return {cell.name: await run_cell(cell, get_approval_key) for cell in cells()}
+    return {cell.name: await run_cell(cell) for cell in cells()}
 
 
 def main(argv: list[str] | None = None, path: Path = FIXTURE) -> int:
@@ -568,7 +462,7 @@ def main(argv: list[str] | None = None, path: Path = FIXTURE) -> int:
     if path.exists() and not args.force:
         print(f"{path.name}가 이미 있다 — 덮어쓰려면 --force", file=sys.stderr)
         return 1
-    results = asyncio.run(run_all(KISStreamClient._get_approval_key))
+    results = asyncio.run(run_all())
     path.write_text(dump(results), encoding="utf-8")
     print(f"{path.name}: {len(cells())}칸")
     return 0

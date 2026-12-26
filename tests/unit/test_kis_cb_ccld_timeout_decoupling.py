@@ -219,3 +219,55 @@ async def test_ccld_non_timeout_retryable_failure_still_records() -> None:
             continue
     assert opened, "ccld 비-Timeout retryable 실패는 회계에 기록되어 OPEN 되어야 한다"
     assert adapter.circuit_breaker.state == CircuitState.OPEN
+
+
+# ── 시세 조회의 성공과 실패는 차단기에 기록된다 (#3870) ─────────────
+
+
+async def test_price_lookup_failures_and_success_are_recorded() -> None:
+    """시세 조회의 실패는 전송마다 기록되고, 성공은 그 횟수를 지운다. 실패가 임계에
+    닿아 열린 뒤의 시세 조회는 HTTP를 내지 않는다."""
+    adapter = _make_adapter()
+    breaker = adapter.circuit_breaker
+    down = True
+    sends = 0
+
+    async def fake_send_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        params: dict[str, str] | None,
+        json_data: dict[str, Any] | None,
+        timeout: float,
+    ) -> tuple[dict[str, Any], str]:
+        nonlocal sends
+        assert "inquire-price" in url, url
+        sends += 1
+        if down:
+            raise APIError("server busy", retryable=True, status_code=503)
+        return {"output": {"stck_prpr": "71000"}}, ""
+
+    adapter._send_http = fake_send_http  # type: ignore[method-assign]
+
+    with pytest.raises(APIError):
+        await adapter.get_current_price("005930")
+    assert 0 < sends < 5
+    assert breaker.failure_count == sends
+
+    down = False
+    assert await adapter.get_current_price("005930") == 71000.0
+    assert breaker.failure_count == 0
+
+    down = True
+    before = sends
+    while breaker.state == CircuitState.CLOSED:
+        assert sends - before < 10
+        with pytest.raises(APIError):
+            await adapter.get_current_price("005930")
+    assert breaker.state == CircuitState.OPEN
+    assert breaker.failure_count == sends - before
+
+    before = sends
+    with pytest.raises(CircuitOpenError):
+        await adapter.get_current_price("005930")
+    assert sends == before

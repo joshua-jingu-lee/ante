@@ -19,7 +19,7 @@ from ante.broker.base import (
     ensure_stop_limit_prices,
     sent_quantity,
 )
-from ante.broker.circuit_breaker import CircuitBreaker, cb_exempt
+from ante.broker.circuit_breaker import CircuitBreaker
 from ante.broker.error_codes import (
     PERMANENT_MSG_CODES,
     TOKEN_RATE_LIMIT_MSG_CODE,
@@ -388,10 +388,8 @@ class KISBaseAdapter(BrokerAdapter):
 
         if self.is_paper:
             self.base_url = "https://openapivts.koreainvestment.com:29443"
-            self.websocket_url = "ws://ops.koreainvestment.com:31000"
         else:
             self.base_url = "https://openapi.koreainvestment.com:9443"
-            self.websocket_url = "ws://ops.koreainvestment.com:21000"
 
         self.access_token: str | None = None
         self.token_expires_at: datetime | None = None
@@ -733,7 +731,6 @@ class KISBaseAdapter(BrokerAdapter):
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
-        exempt = cb_exempt.get()
 
         for attempt in range(call.retries_used, max_retries + 1):
             call.retries_used = attempt
@@ -745,8 +742,7 @@ class KISBaseAdapter(BrokerAdapter):
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
-                if not exempt:
-                    self._circuit_breaker.record_success()
+                self._circuit_breaker.record_success()
                 return result
             except Exception as e:
                 if call.refused(e):
@@ -758,7 +754,6 @@ class KISBaseAdapter(BrokerAdapter):
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
                 if (
                     record_failure
-                    and not exempt
                     and not call.past_breaker
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
                 ):

@@ -1,6 +1,6 @@
 """KIS 응답 본문의 필드를 한 입구에서 읽는 모델.
 
-공통 필드·신규 주문·연속 조회·토큰·접속키·잔고·보유·매수 가능·현재가·주문·체결."""
+공통 필드·신규 주문·연속 조회·토큰·잔고·보유·매수 가능·현재가·주문·체결."""
 
 from __future__ import annotations
 
@@ -248,27 +248,6 @@ class KISTokenResponse:
     def code(self) -> str:
         """문자열인 ``msg_cd``, 비면 문자열인 ``error_code``, 아니면 빈 문자열."""
         return text_or_empty(self.msg_cd) or text_or_empty(self.error_code)
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class KISApprovalResponse:
-    """웹소켓 접속키 발급 응답의 접속키의 원값(본문이 객체가 아니면 ``None``)."""
-
-    approval_key: Any
-
-    @classmethod
-    def from_payload(cls, raw: object) -> KISApprovalResponse:
-        """해석한 본문에서 ``approval_key``를 읽는다."""
-        if not isinstance(raw, dict):
-            return cls(approval_key=None)
-        return cls(approval_key=raw.get("approval_key"))
-
-    @property
-    def key(self) -> str | None:
-        """비어 있지 않은 문자열인 접속키, 아니면 ``None``."""
-        if isinstance(self.approval_key, str) and self.approval_key:
-            return self.approval_key
-        return None
 
 
 @dataclass(frozen=True, slots=True, eq=False)

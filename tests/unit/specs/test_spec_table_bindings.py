@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -61,7 +61,6 @@ from ante.eventbus.events import Event
 from ante.feed.pipeline import dart_collector
 from ante.feed.sources import dart
 from ante.gateway.gateway import APIGateway
-from ante.gateway.stream_integration import StreamIntegration
 from ante.main import _subscribe_order_tracker
 from ante.rule.base import RuleAction, RuleResult
 from ante.rule.engine import RULE_REGISTRY, RuleEngine
@@ -733,23 +732,6 @@ def _order_tracker_bus() -> _RecordingBus:
     return bus
 
 
-def _stream_integration_bus() -> _RecordingBus:
-    """``StreamIntegration.start`` 를 스트림과 동기화 루프를 가짜로 두고 부른다."""
-    bus = _RecordingBus()
-    integration = object.__new__(StreamIntegration)
-    integration._eventbus = bus  # type: ignore[assignment]
-    integration._stream = MagicMock(connect=AsyncMock())
-    integration._running = False
-    integration._account_id = "spec-3645"
-
-    async def idle() -> None:
-        return None
-
-    integration._subscription_sync_loop = idle  # type: ignore[method-assign]
-    asyncio.run(integration.start())
-    return bus
-
-
 def _signal_channel_statuses() -> set[Hashable]:
     """``SignalChannel._on_order_update`` 가 ``status`` 에 넣는 글자."""
     tree = ast.parse((_SRC / "bot/signal_channel.py").read_text(encoding="utf-8"))
@@ -859,12 +841,6 @@ WIRINGS: tuple[Wiring, ...] = (
         "bot/providers/virtual.py:VirtualExecutor.subscribe", _EVENTBUS, True, _NO_TABLE
     ),
     Wiring(
-        "gateway/stream_integration.py:StreamIntegration.start",
-        _EVENTBUS,
-        True,
-        _NO_TABLE,
-    ),
-    Wiring(
         "main.py:_init_core",
         "s.eventbus.subscribe",
         True,
@@ -879,12 +855,6 @@ WIRINGS: tuple[Wiring, ...] = (
     ),
     Wiring(
         "report/draft.py:ReportDraftGenerator.initialize", _EVENTBUS, True, _NO_TABLE
-    ),
-    Wiring(
-        "gateway/stream_integration.py:StreamIntegration._sync_subscriptions",
-        "self._stream.subscribe",
-        False,
-        "시세 스트림의 종목 구독이다",
     ),
     Wiring(
         "main.py:_init_trading",
@@ -1509,7 +1479,6 @@ _PRIORITY_BUSES: dict[str, Callable[[], _RecordingBus]] = {
     "BotManager": lambda: _bot_bus()[0],
     "RuleEngine": _rule_engine_bus,
     "SignalChannel": _signal_channel_bus,
-    "StreamIntegration": _stream_integration_bus,
     "TradeRecorder": _trade_bus,
     "Treasury": _treasury_bus,
     "VirtualExecutor": _virtual_executor_bus,

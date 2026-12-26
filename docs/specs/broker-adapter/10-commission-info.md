@@ -40,8 +40,8 @@ API 장애 시 연쇄 호출을 방지하는 서킷 브레이커. CLOSED → OPE
 OPEN 시켜 무관한 treasury 잔고/포지션 동기화·주문 경로까지 broker-wide 로 차단하는
 cross-concern 결합을 끊기 위함이다. 이 문단의 회계 제외는 **`get_order_history` 경로의
 `TimeoutError` 에 한정**되며, HTTP 5xx/`APIError` 등 다른 실패는 기존대로 기록한다
-(실제 KIS 서버 장애 보호 유지). 끊긴 동안의 REST 폴링의 시세 조회는 따로 성공과 실패를
-모두 기록하지 않는다([api-gateway.md](../api-gateway/api-gateway.md)의 「실시간 시세 연동」). 차단기 상태 머신·에러 분류(`KISErrorClassifier`)
+(실제 KIS 서버 장애 보호 유지).
+차단기 상태 머신·에러 분류(`KISErrorClassifier`)
 자체는 무변경이고, `check()` 통과는 그대로라 다른 concern 이 연 차단기에는 종속한다.
 체결 폴 루프의 steady-state cooldown 은 [18-fill-recovery.md](18-fill-recovery.md)
 참조.
@@ -83,7 +83,3 @@ KISBaseAdapter는 지수 백오프 방식의 재시도 로직을 내장한다. �
 - 신규 `stop_limit`과 시장가와 지정가의 주문과 취소는 차단기를 본다. 대가: 증권사가 답하지 않으면 `stop_limit`의 취소마다 끝까지 기다려 정지의 결과의 알림이 늦다.
 
 **오퍼레이션별 기본값**: `src/ante/broker/kis.py`의 `DEFAULT_MAX_RETRIES_*`·`DEFAULT_BACKOFF_BASE`·`DEFAULT_TIMEOUT_*`·`DEFAULT_CB_*` 상수와 `KISBaseAdapter.__init__`이 읽는 `broker_config` 키(`retry.*`·`timeout.*`·`circuit_breaker.*`, 시간은 초).
-
-### ~~실시간 스트리밍 — KISStreamClient~~ (스펙 아웃)
-
-> **스펙 아웃**: 오픈 시점에는 실시간 WebSocket 스트리밍을 포함하지 않는다. `KISStreamClient` 및 관련 코드는 별도 스펙으로 재설계 시 반영한다.

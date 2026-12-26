@@ -12,7 +12,7 @@ RuleEngine이 OrderRequestEvent와 Account 상태를 조합하여 생성하는 �
 
 필드의 뜻:
 
-- `current_price`: 평가에 쓰는 현재가. 시장가 매수는 주입된 시세 조회의 값이다(게이트웨이 캐시·실시간 틱의 값이라 최대 5초 낡을 수 있다, [07 #3097](07-rule-engine-core.md)). 그 밖의 주문은 주문 가격이다(지정가·`stop_limit`은 지정가). 가격이 없는 주문(시장가 매도)은 `0.0`이다. 주문 정정 평가에서는 정정 가격이다.
+- `current_price`: 평가에 쓰는 현재가. 시장가 매수는 주입된 시세 조회의 값이다(게이트웨이 캐시의 값이라 최대 5초 낡을 수 있다, [07 #3097](07-rule-engine-core.md)). 그 밖의 주문은 주문 가격이다(지정가·`stop_limit`은 지정가). 가격이 없는 주문(시장가 매도)은 `0.0`이다. 주문 정정 평가에서는 정정 가격이다.
 - `current_position`: 주문 종목의 봇 보유 수량. 미실현 손익 계산과 같은 `TradeService.get_positions` 결과에서 채운다. TradeService가 주입되지 않았거나 조회가 실패하면 `0.0`(실패 시 매수는 [07 #3047](07-rule-engine-core.md)에 따라 거부). 주문 정정 평가에서는 채우지 않는다.
 - `unrealized_pnl`: 봇의 미실현 손익. UnrealizedLossLimitRule의 분자. 켜진 UnrealizedLossLimitRule이 있는 계층(계좌 룰 또는 그 전략의 룰)의 매수이고 봇 할당 예산이 0보다 크면, 봇의 모든 보유 종목을 Treasury의 동기화 시세로 평가한 `Σ 보유 수량 × (시세 − 평단)`이다(시장가 매수의 주문 종목만 `current_price`, [07 #3102](07-rule-engine-core.md)). 그 밖의 주문은 주문 종목의 보유만 `current_price`로 평가하고 다른 종목은 0이다. 주문 정정 평가에서는 정정 가격으로 주문 종목만 평가한다. 엔진이 방향을 채운 뒤의 방향이 매수인 정정은 UnrealizedLossLimitRule을 빼고 평가하므로 이 값을 읽지 않는다([07 #3117](07-rule-engine-core.md)). 방향을 알 수 없는 정정은 이 룰이 원래 거부하지 않는다.
 - `metadata`: 추가 메타데이터. 엔진이 싣는 키는 `recent_trade_count`(그 계층에 켜진 TradeFrequencyRule이 있을 때, 매수 평가에만 — [06-rule-catalog.md](06-rule-catalog.md) 「용어 산식」의 최근 체결 주문 수)다. `current_time`은 TradingHoursRule의 테스트용 주입점이다.

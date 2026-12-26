@@ -51,7 +51,7 @@
 
 ### 매수 부분체결 비례 정산 (#1947)
 
-스트림/폴 fill-recovery 경로(`FillApplier`)는 **체결 delta마다** `OrderFilledEvent`를
+폴 fill-recovery 경로(`FillApplier`)는 **체결 delta마다** `OrderFilledEvent`를
 발행한다. 따라서 한 주문이 여러 번에 나눠 체결되면 Treasury는 fill마다 그 delta의
 실비용만큼만 예약을 차감하고, **주문이 terminal(전량 체결/취소/실패)에 도달한
 경우에만** 잔여 예약을 회수한다. 첫 partial 체결이 전체 예약을 통째로 해제하지 않는다.

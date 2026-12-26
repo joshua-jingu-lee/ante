@@ -1,11 +1,10 @@
 """증권사 어댑터의 오류 메시지가 응답 본문의 원문을 싣지 않는다 (#2782).
 
-HTTP 응답으로 오류를 만드는 네 자리를 가짜 본문으로 태운다.
+HTTP 응답으로 오류를 만드는 세 자리를 가짜 본문으로 태운다.
 
 - A: ``KISBaseAdapter._raise_token_error`` — 200이 아닌 토큰 응답
 - B: 같은 함수 — 200인데 ``access_token``이 없는 토큰 응답
 - C: ``KISBaseAdapter._handle_response``의 대체 분기
-- D: ``KISStreamClient._get_approval_key`` — 200이 아닌 접속키 응답
 
 어디서든 본문의 표식 문자열이 나가지 않고 상태 코드는 남는지, 오류의 클래스·
 속성·재시도 판정이 그대로인지 본다. 세 표면(``broker status``의 직접 연결 분기·
@@ -29,7 +28,6 @@ from click.testing import CliRunner
 from ante.broker import error_codes
 from ante.broker.exceptions import APIError, AuthenticationError
 from ante.broker.kis import KISAdapter, KISErrorClassifier, KISRetryHandler
-from ante.broker.kis_stream import KISStreamClient
 from ante.contracts.helpers import ipc_error_payload
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.member.models import Member
@@ -158,25 +156,6 @@ async def _response_error(status: int, text: str | bytes) -> APIError:
     return ei.value
 
 
-async def _approval_error(
-    monkeypatch: pytest.MonkeyPatch,
-    guard: Any,
-    status: int,
-    body: dict[str, Any] | str,
-) -> RuntimeError:
-    sessions = _patch_client_session(monkeypatch, _FakeResponse(status, body))
-    client = KISStreamClient(
-        websocket_url="ws://ops.koreainvestment.com:31000",
-        app_key="TESTAPPKEYFAKE",
-        app_secret="TESTAPPSECRETFAKE",
-        eventbus=MagicMock(),
-    )
-    with pytest.raises(RuntimeError) as ei:
-        await guard.original_get_approval_key(client)
-    assert [len(s.posted) for s in sessions] == [1]
-    return ei.value
-
-
 # ── 도우미 ─────────────────────────────────────────────────────────────
 
 
@@ -267,24 +246,6 @@ class TestHandleResponseFallback:
         assert str(exc) == "KIS API Error [APBK0013]: 가짜 사업 오류"
         assert exc.error_code == "APBK0013"
         assert exc.retryable is False
-
-
-# ── D: 접속키 발급 ────────────────────────────────────────────────────
-
-
-class TestApprovalKeyError:
-    @pytest.mark.parametrize("case", sorted(ALL_BODIES))
-    async def test_non_200(
-        self,
-        case: str,
-        monkeypatch: pytest.MonkeyPatch,
-        kis_stream_external_guard: Any,
-    ) -> None:
-        body, summary = ALL_BODIES[case]
-        exc = await _approval_error(monkeypatch, kis_stream_external_guard, 403, body)
-        _assert_clean(exc)
-        assert str(exc) == f"WebSocket 접속키 발급 실패: HTTP 403: {summary}"
-        assert type(exc) is RuntimeError
 
 
 # ── 표면: broker status·IPC·로그 ──────────────────────────────────────
@@ -420,17 +381,11 @@ class TestSurfaces:
         assert MARKER not in caplog.text
 
     @pytest.mark.parametrize("case", sorted(ALL_BODIES))
-    async def test_ipc_payload_of_each_site(
-        self,
-        case: str,
-        monkeypatch: pytest.MonkeyPatch,
-        kis_stream_external_guard: Any,
-    ) -> None:
+    async def test_ipc_payload_of_each_site(self, case: str) -> None:
         body, _ = ALL_BODIES[case]
         errors: list[BaseException] = [
             await _token_error(401, body),
             await _response_error(500, _raw(body)),
-            await _approval_error(monkeypatch, kis_stream_external_guard, 403, body),
         ]
         if isinstance(body, dict):
             errors.append(await _token_error(200, body))
@@ -547,11 +502,11 @@ async def _handle_response(self, response):
         text = await response.text()
         raise APIError(f"HTTP {response.status}: {text}")
 
-async def _get_approval_key(self):
+async def _issue_key(self):
     async with session.post(url) as resp:
         if resp.status != 200:
             text = await resp.text()
-            raise RuntimeError(f"WebSocket 접속키 발급 실패: {text}")
+            raise RuntimeError(f"발급 실패: {text}")
 
 async def _logged(self, resp):
     body: str = await resp.json()
@@ -563,18 +518,15 @@ class TestAstInvariant:
     def test_pre_fix_shapes_are_caught(self) -> None:
         assert _violations(_PRE_FIX_SHAPES, "s.py") == {
             ("s.py", "_handle_response"),
-            ("s.py", "_get_approval_key"),
+            ("s.py", "_issue_key"),
             ("s.py", "_logged"),
         }
 
-    def test_scanned_functions_include_the_two_sites(self) -> None:
+    def test_scanned_functions_include_the_response_site(self) -> None:
         readers: set[tuple[str, str]] = set()
         for name, source in _broker_sources():
             readers |= _readers(source, name)
-        assert {
-            ("kis.py", "_handle_response"),
-            ("kis_stream.py", "_get_approval_key"),
-        } <= readers
+        assert ("kis.py", "_handle_response") in readers
 
     def test_no_body_name_reaches_raise_log_or_dump(self) -> None:
         found: set[tuple[str, str]] = set()
@@ -585,7 +537,6 @@ class TestAstInvariant:
     def test_the_two_sites_use_the_helper(self) -> None:
         for name, fn_name in (
             ("kis.py", "_handle_response"),
-            ("kis_stream.py", "_get_approval_key"),
             ("kis.py", "_raise_token_error"),
         ):
             tree = ast.parse((BROKER_DIR / name).read_text())
