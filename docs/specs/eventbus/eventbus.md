@@ -65,10 +65,6 @@ override하면, `Event.__post_init__` 이 다음을 수행한다:
   로 invalid fallback 을 차단한다.
 - 계좌/잔고/리포트: `AccountSuspendedEvent`, `AccountActivatedEvent`,
   `BalanceSyncedEvent`, `DailyReportEvent`
-- 실시간 스트림 (#1242 SPLIT-3): `StreamConnectedEvent`,
-  `StreamDisconnectedEvent` — KIS multi-account 환경에서 각 계좌마다 별도의
-  ``KISStreamClient`` 인스턴스가 발행하므로 `account_id` 가 명시 전달되어야
-  한다 (한 계좌 disconnect 가 다른 계좌의 fallback 을 켜지 않도록 격리).
 - 외부 시그널 (#2146): `ExternalSignalEvent` — 외부 AI Agent 시그널은
   대상 봇 계좌(`bot.config.account_id`)에 귀속된다. `SignalChannel` 이 봇
   계좌를 명시 전달하며, multi-account 환경에서 시그널을 account 기준으로
@@ -315,13 +311,5 @@ Bot._publish_signals()
 >
 > 추후 `"manual_cancel"` 등 다른 reason 도입은 별도 이슈로 분리한다 (현재
 > `cancel()` 은 expired event 를 발행하지 않음).
-
-#### 실시간 스트림 (Stream)
-
-> #1242 SPLIT-3: KIS multi-account 환경에서 각 계좌마다 별도의
-> `KISStreamClient` 인스턴스가 만들어지고, 발행자는 자신의 `account_id` 를
-> 명시 전달해야 한다. `StreamIntegration` 은 `event.account_id ==
-> self._account_id` 일 때만 fallback toggle 을 변경하므로, 한 계좌의
-> disconnect 가 다른 계좌의 stream 을 fallback 으로 끌고 가지 않는다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조

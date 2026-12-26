@@ -44,9 +44,9 @@ JSONL 파일에 기록되는 한 줄의 구조를 정의한다. stdout 평문 �
 {
   "exc": {
     "type": "ConnectionError",
-    "message": "WebSocket closed unexpectedly",
+    "message": "Connection closed unexpectedly",
     "traceback": "Traceback (most recent call last):\n  ...",
-    "fingerprint": "ConnectionError@ante.broker.kis_stream:handle_reconnect"
+    "fingerprint": "ConnectionError@ante.broker.kis:_send_http"
   }
 }
 ```
