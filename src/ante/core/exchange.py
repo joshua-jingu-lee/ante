@@ -30,6 +30,14 @@ def is_strategy_allowed(value: str) -> bool:
     return value in STRATEGY_EXCHANGES
 
 
+def bar_exchange(account_exchange: str) -> str:
+    """그 거래소의 계좌의 봇이 읽는 봉의 거래소. ``TEST`` 만 ``KRX`` 다.
+
+    나머지는 어휘를 검사하지 않고 그대로 돌려준다(저장된 옛 값의 읽기를 막지 않는다).
+    """
+    return "KRX" if account_exchange == "TEST" else account_exchange
+
+
 def normalize_exchange(value: str) -> str:
     """exact-literal passthrough — **변환하지 않는다**.
 
