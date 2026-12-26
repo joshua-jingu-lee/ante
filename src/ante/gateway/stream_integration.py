@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from ante.broker.circuit_breaker import cb_exempt
+from ante.core import clock
 from ante.core.price import is_valid_price
 from ante.eventbus.events import NotificationEvent
 
@@ -24,6 +25,23 @@ logger = logging.getLogger(__name__)
 DEFAULT_FALLBACK_POLL_INTERVAL = 5.0
 
 DEFAULT_SYNC_INTERVAL = 10.0
+
+RECOVERY_HOLD_SECONDS = 60.0
+
+_KST = timezone(timedelta(hours=9))
+
+
+def _downtime_text(downtime: timedelta) -> str:
+    """끊겨 있던 시간을 큰 단위부터 둘까지 적는다(0인 둘째 단위는 뺀다)."""
+    rest = int(downtime.total_seconds())
+    if rest < 1:
+        return "1초 미만"
+    counts = []
+    for unit, size in (("일", 86400), ("시간", 3600), ("분", 60), ("초", 1)):
+        count, rest = divmod(rest, size)
+        counts.append((count, unit))
+    first = next(i for i, (count, _) in enumerate(counts) if count)
+    return " ".join(f"{n}{unit}" for n, unit in counts[first : first + 2] if n)
 
 
 class StreamIntegration:
@@ -47,7 +65,9 @@ class StreamIntegration:
         fill_applier: FillApplier | None = None,
         fallback_poll_interval: float = DEFAULT_FALLBACK_POLL_INTERVAL,
         sync_interval: float = DEFAULT_SYNC_INTERVAL,
+        down_since: datetime | None = None,
     ) -> None:
+        """``down_since``는 연동이 서기 전에 「연결 실패」를 알린 시각이다."""
         from ante.account.scoping import require_account_id
 
         require_account_id(account_id, context="stream_integration.__init__")
@@ -70,6 +90,10 @@ class StreamIntegration:
         self._fallback_active = False
         self._invalid_price_warned = False
         self._outage_notified = False
+        self._outage_since = down_since
+        self._down_since = down_since
+        self._downtime = timedelta()
+        self._reconnected: tuple[datetime, float] | None = None
         self._inflight_updates: set[asyncio.Task[None]] = set()
 
     @property
@@ -278,7 +302,11 @@ class StreamIntegration:
         event_account_id = getattr(event, "account_id", "")
         if event_account_id != self._account_id:
             return
-        self._outage_notified = False
+        if self._down_since is not None:
+            now = clock.now(_KST)
+            self._downtime += now - self._down_since
+            self._down_since = None
+            self._reconnected = (now, clock.monotonic())
         was_active = self._fallback_active
         await self._stop_fallback()
         if was_active:
@@ -295,6 +323,12 @@ class StreamIntegration:
         event_account_id = getattr(event, "account_id", "")
         if event_account_id != self._account_id:
             return
+        self._reconnected = None
+        now = clock.now(_KST)
+        if self._down_since is None:
+            self._down_since = now
+        if self._outage_since is None:
+            self._outage_since = now
         was_active = self._fallback_active
         await self._start_fallback()
         if was_active:
@@ -311,14 +345,16 @@ class StreamIntegration:
                 "재연결까지 스탑 주문 시세 없음 (account=%s)",
                 self._account_id,
             )
-        await self._notify_outage()
+        await self._notify_outage(now)
 
-    async def _notify_outage(self) -> None:
+    async def _notify_outage(self, at: datetime) -> None:
         """끊김의 한 구간에 한 번 「실시간 시세 끊김」 알림을 낸다."""
         if self._outage_notified:
             return
         self._outage_notified = True
-        lead = f"계좌 {self._account_id}의 실시간 시세 연결이 끊겼습니다."
+        lead = (
+            f"계좌 {self._account_id}의 실시간 시세 연결이 {at:%H:%M:%S}에 끊겼습니다."
+        )
         if self._gateway is None:
             impact = "다시 연결될 때까지 이 계좌의 스탑 주문은 발동하지 않습니다."
         else:
@@ -330,7 +366,43 @@ class StreamIntegration:
             NotificationEvent(
                 level="warning",
                 title="실시간 시세 끊김",
-                message=f"{lead} {impact}",
+                message=(
+                    f"{lead} {impact} 다시 연결돼 1분 이상 유지되면 복구를 알립니다."
+                ),
+                category="system",
+            )
+        )
+
+    def _take_recovery(self) -> str | None:
+        """다시 연결된 접속이 60초 유지됐으면 구간을 비우고 복구의 본문을 돌려준다."""
+        if not self._running or self._outage_since is None or self._reconnected is None:
+            return None
+        up, held_from = self._reconnected
+        if clock.monotonic() - held_from < RECOVERY_HOLD_SECONDS:
+            return None
+        down = self._outage_since.astimezone(_KST)
+        form = "%H:%M:%S" if down.date() == up.date() else "%m-%d %H:%M:%S"
+        downtime = _downtime_text(self._downtime)
+        self._outage_notified = False
+        self._outage_since = None
+        self._downtime = timedelta()
+        self._reconnected = None
+        return (
+            f"계좌 {self._account_id}의 실시간 시세가 {down:{form}}에 끊긴 뒤 "
+            f"{up:{form}}에 다시 연결돼 1분 이상 유지되고 있습니다. "
+            f"끊겨 있던 시간은 모두 {downtime}입니다."
+        )
+
+    async def _notify_recovery(self) -> None:
+        """복구로 판정되면 「실시간 시세 복구」 알림을 낸다."""
+        message = self._take_recovery()
+        if message is None:
+            return
+        await self._eventbus.publish(
+            NotificationEvent(
+                level="info",
+                title="실시간 시세 복구",
+                message=message,
                 category="system",
             )
         )
@@ -449,10 +521,11 @@ class StreamIntegration:
             )
 
     async def _subscription_sync_loop(self) -> None:
-        """주기적으로 활성 스탑 주문 종목과 스트림 구독 동기화."""
+        """주기마다 복구를 판정하고, 활성 스탑 주문 종목과 스트림 구독을 맞춘다."""
         while self._running:
             try:
                 await asyncio.sleep(self._sync_interval)
+                await self._notify_recovery()
                 await self._sync_subscriptions()
             except asyncio.CancelledError:
                 raise

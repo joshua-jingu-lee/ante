@@ -61,6 +61,7 @@ from ante.eventbus.events import (
     OrderValidatedEvent,
     StopOrderExpiredEvent,
     StopOrderTriggeredEvent,
+    StreamConnectedEvent,
     StreamDisconnectedEvent,
 )
 from ante.ipc.client import IPCClient
@@ -2473,6 +2474,112 @@ async def test_stream_failure_alert_is_sent_once_per_account_with_stop_impact(
         assert "스탑 주문은 발동하지 않" in message
     assert "1분마다 다시 시도" in by_account["live-a"][0]
     assert "증권사 연결이 회복된 뒤 1분마다 다시 시도" in by_account["live-b"][0]
+
+
+def _recovery_notes(notes: list[NotificationEvent]) -> list[NotificationEvent]:
+    return [n for n in notes if n.title == "실시간 시세 복구"]
+
+
+def _stream_event(kind: type[Any], account_id: str = "live-a") -> Any:
+    extra = {"reason": "t"} if kind is StreamDisconnectedEvent else {"url": "ws://t"}
+    return kind(account_id=account_id, broker="kis", **extra)
+
+
+@pytest.mark.parametrize("broker_down", [False, True])
+async def test_stream_failed_at_startup_reports_recovery_after_60s_hold(
+    manual_clock: ManualClock,
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+    broker_down: bool,
+) -> None:
+    """「연결 실패」를 알린 계좌는 등록이나 연결만으로는 복구를 알리지 않고, 연결이
+    60초 유지되면 한 번 알린다. 끊긴 때는 「연결 실패」의 시각이다."""
+    notes: list[NotificationEvent] = []
+    retry_stream.fail = not broker_down
+    asm = await assemble(
+        [_kis_account("live-a")],
+        static=_HEAL_FAST,
+        connect_errors=(
+            {"live-a": RuntimeError("connect refused")} if broker_down else {}
+        ),
+        before_gateway=_collect_notes(notes),
+    )
+    s = asm.s
+    assert len(_stream_notes(notes)) == 1
+    assert s.stream_integrations == {}
+
+    manual_clock.advance(100)
+    retry_stream.fail = False
+    asm.brokers["live-a"].connect_error = None
+    assert await _became(lambda: "live-a" in s.stream_integrations)
+    integration = s.stream_integrations["live-a"]
+    manual_clock.advance(25)
+    await integration._notify_recovery()
+    assert _recovery_notes(notes) == []
+
+    await s.eventbus.publish(_stream_event(StreamConnectedEvent))
+    await integration._notify_recovery()
+    manual_clock.advance(59)
+    await integration._notify_recovery()
+    assert _recovery_notes(notes) == []
+
+    manual_clock.advance(1)
+    await integration._notify_recovery()
+    await integration._notify_recovery()
+
+    assert [n.message for n in _recovery_notes(notes)] == [
+        "계좌 live-a의 실시간 시세가 12:00:00에 끊긴 뒤 12:02:05에 다시 연결돼 "
+        "1분 이상 유지되고 있습니다. 끊겨 있던 시간은 모두 2분 5초입니다."
+    ]
+    assert _outage_notes(notes) == []
+
+
+async def test_rebuilt_stream_failing_first_reports_outage_then_recovery(
+    manual_clock: ManualClock,
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+) -> None:
+    """다시 세운 연동의 첫 접속이 실패하면 끊김은 그 시각으로 한 번 알리고, 뒤의
+    복구는 「연결 실패」의 시각부터 센다."""
+    notes: list[NotificationEvent] = []
+    retry_stream.fail = True
+    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
+    s = asm.s
+    retry_stream.fail = False
+    assert await _became(lambda: "live-a" in s.stream_integrations)
+    integration = s.stream_integrations["live-a"]
+
+    manual_clock.advance(90)
+    await s.eventbus.publish(_stream_event(StreamDisconnectedEvent))
+    manual_clock.advance(30)
+    await s.eventbus.publish(_stream_event(StreamDisconnectedEvent))
+    await s.eventbus.publish(_stream_event(StreamConnectedEvent))
+    manual_clock.advance(60)
+    await integration._notify_recovery()
+
+    [outage] = _outage_notes(notes)
+    assert outage.message.startswith(
+        "계좌 live-a의 실시간 시세 연결이 12:01:30에 끊겼습니다."
+    )
+    [recovery] = _recovery_notes(notes)
+    assert "12:00:00에 끊긴 뒤 12:02:00에 다시 연결돼" in recovery.message
+    assert "모두 2분입니다." in recovery.message
+
+
+async def test_stream_started_at_boot_sends_no_recovery_for_first_connection(
+    manual_clock: ManualClock,
+    assemble: AssembleFn,
+    retry_stream: type[_RetryStreamClient],
+) -> None:
+    """정상 기동한 계좌의 첫 연결은 60초 유지돼도 복구를 알리지 않는다."""
+    notes: list[NotificationEvent] = []
+    asm = await assemble([_kis_account("live-a")], before_gateway=_collect_notes(notes))
+    integration = asm.s.stream_integrations["live-a"]
+    await asm.s.eventbus.publish(_stream_event(StreamConnectedEvent))
+    manual_clock.advance(60)
+    await integration._notify_recovery()
+
+    assert _recovery_notes(notes) == []
 
 
 async def test_registered_stream_is_not_rebuilt_by_retry(

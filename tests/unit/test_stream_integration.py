@@ -9,7 +9,8 @@ import inspect
 import logging
 import re
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -2044,12 +2045,15 @@ class _BlockingConnectClient(FakeStreamClient):
         await asyncio.Event().wait()
 
 
-def _bare_integration(client: FakeStreamClient, eventbus: EventBus) -> Any:
+def _bare_integration(
+    client: FakeStreamClient, eventbus: EventBus, **options: Any
+) -> Any:
     return StreamIntegration(
         stream_client=client,  # type: ignore[arg-type]
         cache=ResponseCache(),
         eventbus=eventbus,
         account_id="acc-001",
+        **options,
     )
 
 
@@ -2119,14 +2123,17 @@ async def test_started_integration_holds_one_handler_per_event_and_stop_frees_th
 # ── 끊긴 동안의 가격 공급: 알림·확인된 거래일·폴링의 대상·발동의 보호 (#3400) ──
 
 _PAPER_DISCONNECT = (
-    "계좌 acc-001의 실시간 시세 연결이 끊겼습니다. "
-    "다시 연결될 때까지 이 계좌의 스탑 주문은 발동하지 않습니다."
+    "계좌 acc-001의 실시간 시세 연결이 {at}에 끊겼습니다. "
+    "다시 연결될 때까지 이 계좌의 스탑 주문은 발동하지 않습니다. "
+    "다시 연결돼 1분 이상 유지되면 복구를 알립니다."
 )
 _LIVE_DISCONNECT = (
-    "계좌 acc-001의 실시간 시세 연결이 끊겼습니다. "
+    "계좌 acc-001의 실시간 시세 연결이 {at}에 끊겼습니다. "
     "다시 연결될 때까지, 오늘 거래가 확인된 세션에서는 REST 조회로 "
-    "스탑 주문의 가격을 확인합니다."
+    "스탑 주문의 가격을 확인합니다. "
+    "다시 연결돼 1분 이상 유지되면 복구를 알립니다."
 )
+_OUTAGE_AT = datetime(2026, 11, 27, 1, 15, 3, tzinfo=UTC)
 _WEEKDAY_SESSION = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
 _WEEKEND_SESSION = datetime(2026, 11, 28, 1, 0, tzinfo=UTC)
 _WEEKDAY_NIGHT = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -2178,22 +2185,28 @@ def _triggered(eventbus: EventBus) -> list[Any]:
     return seen
 
 
-async def test_paper_disconnect_alert_once_per_outage(eventbus: EventBus) -> None:
+@pytest.mark.parametrize("manual_clock", [_OUTAGE_AT], indirect=True)
+async def test_paper_disconnect_alert_once_per_outage(
+    manual_clock: ManualClock, eventbus: EventBus
+) -> None:
     """게이트웨이 없는 연동은 끊김의 한 구간에 「실시간 시세 끊김」을 한 번 낸다."""
     notes = _disconnect_notes(eventbus)
     integration = _bare_integration(FakeStreamClient(), eventbus)
     await integration.start()
     try:
-        for event in (_disconnected(), _disconnected(), _connected(), _disconnected()):
+        for event in (_disconnected(), _disconnected(), _connected()):
             await eventbus.publish(event)
+        manual_clock.advance(61)
+        await integration._notify_recovery()
+        await eventbus.publish(_disconnected())
     finally:
         await integration.stop()
 
     assert len(notes) == 2
-    for note in notes:
+    for note, at in zip(notes, ("10:15:03", "10:16:04"), strict=True):
         assert note.level == "warning"
         assert note.category == "system"
-        assert note.message == _PAPER_DISCONNECT
+        assert note.message == _PAPER_DISCONNECT.format(at=at)
     assert integration.is_fallback_active is False
 
 
@@ -2214,19 +2227,26 @@ async def test_other_account_events_neither_alert_nor_rearm(eventbus: EventBus) 
     assert len(notes) == 1
 
 
+@pytest.mark.parametrize("manual_clock", [_OUTAGE_AT], indirect=True)
 async def test_live_disconnect_alert_once_per_outage(
-    integration: StreamIntegration, eventbus: EventBus
+    manual_clock: ManualClock, integration: StreamIntegration, eventbus: EventBus
 ) -> None:
     """게이트웨이가 있는 연동도 끊김의 한 구간에 한 번, 실전의 문구로 알린다."""
     notes = _disconnect_notes(eventbus)
     await integration.start()
     try:
-        for event in (_disconnected(), _disconnected(), _connected(), _disconnected()):
+        for event in (_disconnected(), _disconnected(), _connected()):
             await eventbus.publish(event)
+        manual_clock.advance(61)
+        await integration._notify_recovery()
+        await eventbus.publish(_disconnected())
     finally:
         await integration.stop()
 
-    assert [n.message for n in notes] == [_LIVE_DISCONNECT, _LIVE_DISCONNECT]
+    assert [n.message for n in notes] == [
+        _LIVE_DISCONNECT.format(at="10:15:03"),
+        _LIVE_DISCONNECT.format(at="10:16:04"),
+    ]
     assert {n.level for n in notes} == {"warning"}
     assert {n.category for n in notes} == {"system"}
 
@@ -2496,3 +2516,346 @@ async def test_stop_waits_for_order_triggered_by_poll(
     await asyncio.wait_for(stopping, timeout=5.0)
 
     assert submitted == ["005930"]
+
+
+# ── 다시 연결돼 60초 유지되면 복구를 한 번 알린다 (#3814) ─────────────────────
+
+
+class _RecordingAdapter:
+    """보낸 알림의 제목을 차례로 적는 가짜 어댑터(외부 접속 없음)."""
+
+    def __init__(self) -> None:
+        self.titles: list[str] = []
+
+    async def send_rich(
+        self, level: Any, title: str, body: str, metadata: Any = None
+    ) -> bool:
+        self.titles.append(title)
+        return True
+
+
+@dataclass
+class _Outage:
+    """시작된 연동 하나와 그 연동이 낸 알림, 그리고 손으로 옮기는 시계."""
+
+    integration: Any
+    eventbus: EventBus
+    time: ManualClock
+    notes: list[Any]
+
+    async def down(self, account_id: str = "acc-001") -> None:
+        await self.eventbus.publish(_disconnected(account_id))
+
+    async def up(self, account_id: str = "acc-001") -> None:
+        await self.eventbus.publish(_connected(account_id))
+
+    async def after(self, seconds: float) -> None:
+        """시계를 옮긴 뒤 복구를 판정한다."""
+        self.time.advance(seconds)
+        await self.integration._notify_recovery()
+
+    def of(self, title: str) -> list[Any]:
+        return [n for n in self.notes if n.title == title]
+
+    @property
+    def recoveries(self) -> list[Any]:
+        return self.of("실시간 시세 복구")
+
+
+def _record_notes(eventbus: EventBus) -> list[Any]:
+    from ante.eventbus.events import NotificationEvent
+
+    notes: list[Any] = []
+    eventbus.subscribe(NotificationEvent, notes.append)
+    return notes
+
+
+def _recovery_text(down: str, up: str, downtime: str) -> str:
+    return (
+        f"계좌 acc-001의 실시간 시세가 {down}에 끊긴 뒤 {up}에 다시 연결돼 "
+        f"1분 이상 유지되고 있습니다. 끊겨 있던 시간은 모두 {downtime}입니다."
+    )
+
+
+@pytest.fixture
+async def outage(
+    manual_clock: ManualClock, eventbus: EventBus
+) -> AsyncIterator[_Outage]:
+    notes = _record_notes(eventbus)
+    integration = _bare_integration(FakeStreamClient(), eventbus)
+    await integration.start()
+    try:
+        yield _Outage(integration, eventbus, manual_clock, notes)
+    finally:
+        await integration.stop()
+
+
+_at_outage = pytest.mark.parametrize("manual_clock", [_OUTAGE_AT], indirect=True)
+
+
+@_at_outage
+async def test_recovery_is_sent_once_after_connection_holds_60s(
+    outage: _Outage,
+) -> None:
+    """연결 뒤 59초에는 복구가 없고 60초에 한 건이며, 더 판정해도 늘지 않는다."""
+    await outage.down()
+    outage.time.advance(65)
+    await outage.up()
+    await outage.after(0)
+    await outage.after(59)
+    assert outage.recoveries == []
+
+    await outage.after(1)
+    await outage.after(0)
+    await outage.after(600)
+
+    [note] = outage.recoveries
+    assert note.level == "info"
+    assert note.category == "system"
+    assert note.message == _recovery_text("10:15:03", "10:16:08", "1분 5초")
+    assert [n.title for n in outage.notes] == ["실시간 시세 끊김", "실시간 시세 복구"]
+
+
+@_at_outage
+async def test_flapping_is_one_outage_until_connection_holds(outage: _Outage) -> None:
+    """60초 안의 되풀이는 끊김 한 건이고, 복구는 끊겨 있던 조각의 합을 적는다."""
+    for down_seconds, up_seconds in ((10, 30), (5, 59), (20, 1)):
+        await outage.down()
+        await outage.after(down_seconds / 2)
+        await outage.down()
+        await outage.after(down_seconds / 2)
+        await outage.up()
+        await outage.after(up_seconds)
+    assert [n.title for n in outage.notes] == ["실시간 시세 끊김"]
+
+    await outage.after(59)
+
+    assert [n.title for n in outage.notes] == ["실시간 시세 끊김", "실시간 시세 복구"]
+    assert outage.recoveries[0].message == _recovery_text(
+        "10:15:03", "10:17:07", "35초"
+    )
+
+
+async def test_next_outage_counts_from_zero(outage: _Outage) -> None:
+    """복구를 알린 뒤의 새 끊김은 시작과 시간을 처음부터 센다."""
+    for down_seconds in (40, 3):
+        await outage.down()
+        outage.time.advance(down_seconds)
+        await outage.up()
+        await outage.after(60)
+
+    assert [n.message for n in outage.recoveries] == [
+        _recovery_text("12:00:00", "12:00:40", "40초"),
+        _recovery_text("12:01:40", "12:01:43", "3초"),
+    ]
+
+
+async def test_no_recovery_while_disconnected_again(outage: _Outage) -> None:
+    """이미 다시 끊긴 뒤에는 60초가 지나도 복구가 나가지 않는다."""
+    await outage.down()
+    await outage.up()
+    await outage.after(59)
+    await outage.down()
+    await outage.after(1)
+    await outage.after(600)
+
+    assert [n.title for n in outage.notes] == ["실시간 시세 끊김"]
+
+
+@_at_outage
+async def test_disconnect_handler_updates_state_before_it_waits(
+    outage: _Outage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """끊김 처리기가 기다리는 동안의 판정은 복구를 내지 않고, 끊김의 시각은 그대로다."""
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def _blocked() -> None:
+        entered.set()
+        await gate.wait()
+
+    monkeypatch.setattr(outage.integration, "_start_fallback", _blocked)
+
+    async def _down_while(seconds: float) -> None:
+        gate.clear()
+        entered.clear()
+        handling = asyncio.create_task(outage.down())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5.0)
+            await outage.after(seconds)
+        finally:
+            gate.set()
+            await asyncio.wait_for(handling, timeout=5.0)
+
+    await _down_while(7)
+    [note] = outage.notes
+    assert note.message == _PAPER_DISCONNECT.format(at="10:15:03")
+
+    await outage.up()
+    outage.time.advance(60)
+    await _down_while(0)
+    assert outage.recoveries == []
+
+
+def test_recovery_judgement_has_no_suspension_point() -> None:
+    """판정부터 상태 비우기까지는 동기 함수 하나라 끊김이 끼지 않는다."""
+    assert not inspect.iscoroutinefunction(StreamIntegration._take_recovery)
+
+
+@pytest.mark.parametrize("defer", [False, True])
+async def test_last_sent_alert_is_the_new_outage(
+    manual_clock: ManualClock, eventbus: EventBus, defer: bool
+) -> None:
+    """끊김, 복구, 새 끊김이 중복 억제에 걸리지 않고 모두 전송된다.
+
+    ``defer`` 는 전송이 밀려 두 끊김이 억제의 창 안에서 함께 나가는 경우다.
+    """
+    from ante.notification.service import NotificationService
+
+    adapter = _RecordingAdapter()
+    service = NotificationService(
+        adapter=adapter,  # type: ignore[arg-type]
+        eventbus=eventbus,
+        dedup_window=60.0,
+    )
+    service.subscribe(defer=defer)
+    integration = _bare_integration(FakeStreamClient(), eventbus)
+    await integration.start()
+
+    async def _drained() -> None:
+        if service._drain_task is not None:
+            await asyncio.wait_for(asyncio.shield(service._drain_task), timeout=5.0)
+
+    try:
+        await eventbus.publish(_disconnected())
+        await _drained()
+        await eventbus.publish(_connected())
+        manual_clock.advance(60)
+        await integration._notify_recovery()
+        await _drained()
+        await eventbus.publish(_disconnected())
+        if defer:
+            assert adapter.titles == []
+            service.release()
+        await _drained()
+    finally:
+        await integration.stop()
+        await service.stop()
+
+    assert adapter.titles == [
+        "실시간 시세 끊김",
+        "실시간 시세 복구",
+        "실시간 시세 끊김",
+    ]
+
+
+async def test_first_connection_sends_no_recovery(outage: _Outage) -> None:
+    """끊김을 알린 적 없는 첫 연결은 60초 유지돼도 복구를 내지 않는다."""
+    await outage.up()
+    await outage.after(60)
+    await outage.after(600)
+
+    assert outage.notes == []
+
+
+async def test_other_account_connection_sends_no_recovery(outage: _Outage) -> None:
+    """다른 계좌의 연결은 이 계좌의 복구로 치지 않는다."""
+    await outage.down()
+    await outage.up("acc-002")
+    await outage.after(60)
+
+    assert outage.recoveries == []
+
+
+async def test_other_account_disconnect_keeps_hold_time(outage: _Outage) -> None:
+    """다른 계좌의 끊김은 이 계좌의 유지 시간을 되돌리지 않는다."""
+    await outage.down()
+    await outage.up()
+    await outage.after(30)
+    await outage.down("acc-002")
+    await outage.after(30)
+
+    assert len(outage.recoveries) == 1
+
+
+async def test_stopped_integration_sends_no_recovery(outage: _Outage) -> None:
+    """유지를 기다리다 멈춘 연동은 멈춘 뒤에 판정해도 복구를 내지 않는다."""
+    await outage.down()
+    await outage.up()
+    await outage.integration.stop()
+    await outage.after(60)
+
+    assert outage.recoveries == []
+
+
+async def test_sync_loop_sends_recovery_even_if_sync_keeps_failing(
+    manual_clock: ManualClock, eventbus: EventBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """구독 동기화가 늘 실패해도 그 주기의 루프가 복구를 낸다."""
+    notes = _record_notes(eventbus)
+    integration = _bare_integration(FakeStreamClient(), eventbus, sync_interval=0.005)
+    monkeypatch.setattr(
+        integration, "_sync_subscriptions", AsyncMock(side_effect=RuntimeError("t"))
+    )
+    recovered = asyncio.Event()
+
+    def _seen(event: Any) -> None:
+        if event.title == "실시간 시세 복구":
+            recovered.set()
+
+    from ante.eventbus.events import NotificationEvent
+
+    eventbus.subscribe(NotificationEvent, _seen)
+    await integration.start()
+    try:
+        await eventbus.publish(_disconnected())
+        await eventbus.publish(_connected())
+        manual_clock.advance(60)
+        await asyncio.wait_for(recovered.wait(), timeout=3.0)
+    finally:
+        await integration.stop()
+
+    assert [n.title for n in notes] == ["실시간 시세 끊김", "실시간 시세 복구"]
+
+
+@pytest.mark.parametrize(
+    "manual_clock", [datetime(2026, 12, 26, 14, 59, 50, tzinfo=UTC)], indirect=True
+)
+async def test_recovery_shows_dates_when_outage_crosses_midnight(
+    outage: _Outage,
+) -> None:
+    """끊긴 날과 다시 연결된 날이 다르면 두 시각에 날짜를 붙인다."""
+    await outage.down()
+    outage.time.advance(20)
+    await outage.up()
+    await outage.after(60)
+
+    assert [n.message for n in outage.recoveries] == [
+        _recovery_text("12-26 23:59:50", "12-27 00:00:10", "20초")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (-5, "1초 미만"),
+        (0, "1초 미만"),
+        (0.9, "1초 미만"),
+        (1, "1초"),
+        (42.9, "42초"),
+        (59, "59초"),
+        (60, "1분"),
+        (65, "1분 5초"),
+        (3599, "59분 59초"),
+        (3600, "1시간"),
+        (3605, "1시간"),
+        (7380, "2시간 3분"),
+        (86399, "23시간 59분"),
+        (86400, "1일"),
+        (100800, "1일 4시간"),
+    ],
+)
+def test_downtime_text(seconds: float, text: str) -> None:
+    from ante.gateway.stream_integration import _downtime_text
+
+    assert _downtime_text(timedelta(seconds=seconds)) == text

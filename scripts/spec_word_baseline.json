@@ -1,7 +1,7 @@
 {
   "README.md": 320,
   "account": 11333,
-  "api-gateway": 3893,
+  "api-gateway": 3998,
   "approval": 5402,
   "audit": 972,
   "backtest": 1517,
@@ -18,7 +18,7 @@
   "ipc": 3434,
   "logging": 2736,
   "member": 4087,
-  "notification": 2876,
+  "notification": 2910,
   "report-store": 389,
   "rule-engine": 6377,
   "strategy": 7322,
