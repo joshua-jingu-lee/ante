@@ -130,7 +130,7 @@ def _snapshots(daemon: DaemonHarness, around: date) -> list[tuple[str, int]]:
         (around + 3 * DAY).isoformat(),
         "--account",
         "test",
-    )["data"]
+    )["data"]["snapshots"]
     return [(str(r["snapshot_date"]), round(r["total_asset"])) for r in rows]
 
 
