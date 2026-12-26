@@ -14,9 +14,10 @@ CLI 경계 단일 검증 (#1603 backtest run / #1605 data validate 블록 1:1
 검증 precedence: ① timeframe → ② KRX symbol shape
 (이슈 #1606 Implementation Plan 고정 — #1603/#1605 동형).
 
-`feed inject`는 --exchange 옵션 없는 KRX-domain이므로 symbol은
-is_krx_symbol을 직접 적용한다 (core.md `### KRX symbol shape` 정합,
-비-KRX 경로 부재). `--symbol`은 required이므로 None 케이스가 없다.
+여기서는 `--exchange`를 주지 않는다. 기본값이 KRX라 symbol에 여섯 자리의
+검사가 걸린다 (core.md `### KRX symbol shape`). 다른 거래소의 표는
+`test_feed_inject_exchange.py`에 있다. `--symbol`은 required이므로 None
+케이스가 없다.
 """
 
 from __future__ import annotations
