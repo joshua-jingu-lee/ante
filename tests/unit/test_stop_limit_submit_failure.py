@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ BLOCKED = "주문 차단: account not_ready"
 DELETED = "삭제 중이거나 삭제된 봇의 주문을 내지 않음"
 UNKNOWN = "주문 접수 여부 미상"
 HOURS = 3600.0
+KST = timezone(timedelta(hours=9))
 
 
 class Refusing:
@@ -248,6 +250,23 @@ async def test_the_same_failure_is_told_again_after_six_hours(
         await send(chain)
         assert titles(chain) == [TITLE] * told
     assert len(chain.seen[OrderFailedEvent]) == 4
+
+
+async def test_failures_only_at_night_are_all_told_at_night(
+    chain: Chain, manual_clock: ManualClock
+) -> None:
+    """한계: 게이트웨이는 무음을 보지 않는다. 밤에만 실패하면 낮의 발행은 0이다"""
+    await _broken(chain)
+    at: list[int] = []
+    chain.bus.subscribe(
+        NotificationEvent, lambda _: at.append(manual_clock.now(KST).hour)
+    )
+    manual_clock.advance(14 * HOURS)
+    for _ in range(5):
+        await send(chain)
+        await send(chain)
+        manual_clock.advance(24 * HOURS)
+    assert at == [2] * 5
 
 
 @pytest.mark.parametrize(
