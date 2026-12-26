@@ -23,13 +23,24 @@ from ante.eventbus import EventBus
 from ante.eventbus.events import (
     BotStopEvent,
     OrderFailedEvent,
+    OrderRequestEvent,
     OrderSubmittedEvent,
     OrderValidatedEvent,
 )
+from ante.main import _shutdown
+from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
 from ante.treasury import Treasury
 from tests.unit._bot_supervisor_fakes import stop_all_waiting
-from tests.unit._budget_overlap_rig import ALLOCATED, VIRTUAL, Stack, within
+from tests.unit._budget_overlap_rig import (
+    ACCOUNT,
+    ALLOCATED,
+    LIVE,
+    SYMBOL,
+    VIRTUAL,
+    Stack,
+    within,
+)
 from tests.unit.test_bot_delete_pending_submit import (
     BUDGET,
     BuyOnFill,
@@ -40,6 +51,8 @@ from tests.unit.test_bot_delete_pending_submit import (
     _external,
     _signal,
 )
+from tests.unit.test_bot_delete_refund_stall import BALANCE
+from tests.unit.test_bot_entries_supervised import ZERO
 from tests.unit.test_bot_gateway_refusal import QUICK, WAIT, Hold
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -66,6 +79,13 @@ class BuyOnSignal(Relay):
 
     async def on_data(self, data: dict[str, Any]) -> list[Signal]:
         return [_signal("buy")]
+
+
+class BuyAtMarket(Idle):
+    """체결에 시장가 매수로 답한다."""
+
+    async def on_fill(self, _fill: Any) -> list[Signal]:
+        return [Signal(symbol="005930", side="buy", quantity=1.0)]
 
 
 class FailsWhenTold(BuyOnFill):
@@ -95,6 +115,19 @@ class SlowStore:
             await self._hold.pass_by()
         async with self._db.transaction():
             yield
+
+
+class DownStore:
+    """트랜잭션을 열면 저장소 오류를 낸다."""
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+    def transaction(self) -> Any:
+        raise RuntimeError("저장소 오류")
 
 
 class StopRig(SubmitRig):
@@ -220,6 +253,52 @@ async def test_a_stop_keeps_the_reservation_of_a_buy_in_submission(
     await rig.settled({order_id: RESERVED})
 
 
+async def test_a_market_buy_in_submission_is_kept(rig: StopRig) -> None:
+    async def quote(_symbol: str) -> float:
+        return 1_000.0
+
+    rig.treasury.set_order_reserve_price_resolver(quote)
+    (rules,) = (
+        owner
+        for _, handler in rig.bus.get_handlers(OrderRequestEvent)
+        if isinstance(owner := getattr(handler, "__self__", None), RuleEngine)
+    )
+    rules.set_market_price_resolver(quote)
+    await rig.running(BuyAtMarket)
+    order_id = await rig.buying()
+    assert rig.broker.placed[0]["order_type"] == "market"
+    await rig.stop()
+    assert rig.reclaimed == [BOT]
+    await rig.settled({order_id: RESERVED})
+    await rig.let_go()
+    assert await rig.left() == [order_id]
+    await rig.settled({order_id: RESERVED})
+
+
+async def test_the_answer_of_the_stop_does_not_count_the_buy(rig: StopRig) -> None:
+    await rig.running(BuyOnFill)
+    order_id = await rig.buying()
+    reply = await rig.send("bot.stop", bot_id=BOT)
+    assert reply["status"] == "ok"
+    assert reply["result"]["cleanup"] == ZERO
+    await rig.settled({order_id: RESERVED})
+
+
+async def test_the_stop_cancels_the_open_order_and_not_the_buy_in_submission(
+    rig: StopRig,
+) -> None:
+    await rig.running(BuyOnFill)
+    order_id = await rig.buying()
+    await rig.seed("open")
+    reply = await rig.send("bot.stop", bot_id=BOT)
+    assert reply["result"]["cleanup"] == {**ZERO, "cancelled": 1}
+    assert rig.cancel_seen == ["open"]
+    assert rig.broker.cancelled == ["bk-open"]
+    await rig.settled({order_id: RESERVED})
+    await rig.let_go()
+    assert await rig.left() == [order_id]
+
+
 async def test_a_buy_of_an_external_signal_is_kept(rig: StopRig) -> None:
     await rig.running(BuyOnSignal)
     await rig.treasury.reserve_for_order(BOT, "closed", 3_000.0)
@@ -315,7 +394,22 @@ async def _cut_before_the_submit(rig: StopRig) -> str:
     return order_id
 
 
-LEFT_BEHIND = [_untracked, _cut_before_the_submit]
+async def _unreleased(rig: StopRig) -> str:
+    """정지가 지난 뒤 거절됐지만 예약의 해제의 저장이 실패한 매수."""
+    await rig.running(BuyOnFill)
+    order_id = await rig.buying()
+    rig.broker.fails = RuntimeError("거절")
+    await rig.stop()
+    db = rig.treasury._db
+    rig.treasury._db = DownStore(db)  # type: ignore[assignment]
+    await rig.let_go()
+    rig.treasury._db = db
+    assert [e.order_id for e in rig.of(OrderFailedEvent)] == [order_id]
+    rig.broker.fails = None
+    return order_id
+
+
+LEFT_BEHIND = [_untracked, _cut_before_the_submit, _unreleased]
 
 
 @pytest.mark.parametrize("left", LEFT_BEHIND)
@@ -325,7 +419,6 @@ async def test_a_reservation_left_behind_is_freed_later(
 ) -> None:
     order_id = await left(rig)
     assert await rig.left() == []
-    assert rig.of(OrderFailedEvent) == []
     await rig.settled({order_id: RESERVED})
     if freed_by == "delete":
         await rig.delete()
@@ -342,8 +435,34 @@ async def test_a_reservation_left_behind_is_freed_later(
     ]
 
 
-async def test_a_resting_stop_and_a_new_boot_do_not_free_it(rig: StopRig) -> None:
+@pytest.mark.parametrize("freed_by", ["stop", "shutdown", "delete"])
+async def test_freeing_does_not_ask_the_broker_about_an_untracked_order(
+    rig: StopRig, freed_by: str
+) -> None:
+    """살아 있는 주문의 예약이 풀리면 그 금액이 다시 쓸 수 있는 돈으로 보인다."""
     order_id = await _untracked(rig)
+    await rig.settled({order_id: RESERVED})
+    if freed_by == "delete":
+        await rig.delete()
+        assert rig.treasury.unallocated == pytest.approx(BALANCE - SPENT)
+    else:
+        await rig.start()
+        if freed_by == "stop":
+            await rig.stop()
+        else:
+            await stop_all_waiting(rig.manager, rig.clock)
+        assert rig.treasury.get_available(BOT) == pytest.approx(FREE)
+    assert len(rig.broker.placed) == 1
+    assert rig.broker.cancelled == []
+
+
+@pytest.mark.parametrize("left", LEFT_BEHIND)
+async def test_an_expiry_a_resting_stop_and_a_new_boot_do_not_free_it(
+    rig: StopRig, left: Callable[[StopRig], Awaitable[str]]
+) -> None:
+    order_id = await left(rig)
+    await rig.treasury._release_expired_reservations()
+    await rig.settled({order_id: RESERVED})
     await rig.stop()
     await rig.settled({order_id: RESERVED})
     again = Treasury(rig.db, EventBus(), account_id=ACCT, order_tracker=rig.tracker)
@@ -368,6 +487,70 @@ async def test_a_buy_of_the_run_ended_by_the_stop_is_freed(
     assert rig.reclaimed == [BOT]
     assert rig.treasury.get_reservations(BOT) == {}
     assert rig.treasury.get_available(BOT) == pytest.approx(BUDGET)
+
+
+@pytest.mark.parametrize("answer", ["accepted", "refused"])
+async def test_a_submit_that_ends_after_the_shutdown_is_restored_by_the_boot(
+    tmp_path: Path, answer: str
+) -> None:
+    """서버의 종료가 DB를 닫은 뒤에 끝난 제출의 예약은 다음 기동에 남아 있다."""
+    path = tmp_path / "ledger.db"
+    first = await Stack(path, LIVE).open(fund=True)
+    after: Stack | None = None
+    placing = Hold()
+    placing.close()
+    place = first.broker.place_order
+
+    async def slow(**kw: Any) -> str:
+        await placing.pass_by()
+        if answer == "refused":
+            raise RuntimeError("거절")
+        return await place(**kw)
+
+    first.broker.place_order = slow  # type: ignore[method-assign]
+    order = OrderRequestEvent(
+        bot_id=BOT,
+        account_id=ACCOUNT,
+        strategy_id="s1",
+        symbol=SYMBOL,
+        side="buy",
+        quantity=1.0,
+        order_type="limit",
+        price=VIRTUAL_PRICE,
+        reason="test",
+        exchange="KRX",
+    )
+    try:
+        await first.manage()
+        buying = asyncio.ensure_future(first.bus.publish(order))
+        try:
+            await until(lambda: placing.seen, WAIT)
+            await within(_shutdown(first.services()))
+            assert not buying.done()
+            assert first.db._writer is None
+        finally:
+            placing.open()
+            await within(buying)
+        after = await Stack(path, LIVE).open()
+        kept = after.treasury.get_reservations(BOT)
+        assert list(kept.values()) == pytest.approx([VIRTUAL_COST])
+        assert after.treasury.get_available(BOT) == pytest.approx(
+            ALLOCATED - VIRTUAL_COST
+        )
+        assert await after.tracker.get_open_orders(ACCOUNT) == []
+        manager = await after.manage()
+        await within(manager.stop_bot(BOT))
+        assert after.treasury.get_reservations(BOT) == {}
+        assert after.treasury.get_available(BOT) == pytest.approx(ALLOCATED)
+    finally:
+        for stack in (after, first):
+            if stack is None:
+                continue
+            try:
+                if stack.manager is not None and stack.db._writer is not None:
+                    await within(stack.manager.stop_all())
+            finally:
+                await stack.close()
 
 
 # ── 길마다: 응답 대기, 실전 ──
