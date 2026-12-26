@@ -81,7 +81,7 @@
 | `slippage` | `float` | — | `abs(체결가 - 봉의 가격) * 수량`. |
 | `reason` | `str` | `""` | 시그널의 `reason`. |
 | `exchange` | `str` | `"KRX"` |  |
-| `order_type` | `str` | `"market"` | 체결된 주문의 유형 `"market"` / `"limit"` — 스톱은 라이브의 스톱 변환과 같은 규칙(`stop` → `"market"`, `stop_limit` → `"limit"`). |
+| `order_type` | `str` | `"market"` | 체결된 주문의 유형 `"market"` / `"limit"` — `stop_limit`은 `"limit"`이다. |
 
 ## BacktestResult
 
@@ -251,9 +251,9 @@
 | `symbol` | `str` | — |  |
 | `side` | `str` | — | `"buy"` 또는 `"sell"`. 그 밖의 값은 주문이 되지 않는다. |
 | `quantity` | `float` | — |  |
-| `order_type` | `str` | `"market"` | `"market"`·`"limit"`·`"stop"`·`"stop_limit"` 가운데 하나. 그 밖의 값은 체결되지 않는다. |
+| `order_type` | `str` | `"market"` | `"market"`·`"limit"`·`"stop_limit"` 가운데 계좌가 받는 유형. 그 밖의 값은 체결되지 않는다. |
 | `price` | `float \| None` | `None` | `limit`·`stop_limit`의 지정가. 없으면 그 주문은 체결되지 않는다. |
-| `stop_price` | `float \| None` | `None` | `stop`·`stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다. |
+| `stop_price` | `float \| None` | `None` | `stop_limit`의 트리거 가격. 없으면 그 주문은 체결되지 않는다. |
 | `reason` | `str` | `""` |  |
 | `trading_session` | `str` | `"regular"` | 봇은 이 값을 주문 요청에 옮기지 않는다. |
 

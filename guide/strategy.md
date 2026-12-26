@@ -54,10 +54,27 @@ class MyStrategy(Strategy):
 | `symbol` | O | — | 종목 코드 |
 | `side` | O | — | `"buy"` 또는 `"sell"` |
 | `quantity` | O | — | 수량 |
-| `order_type` | - | `"market"` | `"market"`, `"limit"`, `"stop"`, `"stop_limit"` |
+| `order_type` | - | `"market"` | `"market"`, `"limit"`, `"stop_limit"`. 계좌마다 받는 유형이 다르다(아래) |
 | `price` | - | `None` | 지정가 (limit/stop_limit) |
-| `stop_price` | - | `None` | 트리거 가격 (stop/stop_limit) |
+| `stop_price` | - | `None` | 트리거 가격 (stop_limit) |
 | `reason` | - | `""` | 매매 사유 (로깅·리포트용) |
+
+**계좌가 받는 주문 유형:**
+
+| 계좌 | 받는 유형 |
+|------|-----------|
+| 실전 모드의 `kis-domestic`, 실전투자(`is_paper=false`) | `market`, `limit`, `stop_limit` |
+| 실전 모드의 `kis-domestic`, 모의투자 | `market`, `limit` |
+| 가상 모드의 계좌 | `market`, `limit` |
+
+받지 않는 유형의 주문은 예산을 잡기 전에 거부됩니다. 전략은 `on_order_update`의 `rejected`로 알고, 사람에게는 「받지 않는 주문 유형 — 주문을 내지 않음」 알림을 냅니다. 같은 주문은 6시간이 지나야 다시 알립니다. 무음 시간대 등으로 보내지 못한 알림도 그때까지 다시 가지 않고, 거부가 늘 무음 시간대 안에서만 나면(예: 하루에 한 번 밤에만 도는 봇) 다시 낸 알림도 매번 버려질 수 있습니다.
+
+일반 스탑(`"stop"`)은 없습니다. 손절은 둘 가운데 하나로 냅니다.
+
+- **`stop_limit`**: `price`(지정가)와 `stop_price`(조건 가격)가 모두 있어야 합니다. 전략의 스텝 사이에도 시세로 발동합니다. 급락해서 가격이 지정가 아래로 지나가면 체결되지 않을 수 있습니다. 봇이 멈추거나 장이 끝나면 만료되므로 다시 내야 합니다.
+- **스텝에서 가격을 보고 시장가를 내기**: 어느 계좌에서나 됩니다. 봇이 멈춰 있으면 이것도 듣지 않습니다.
+
+백테스트의 `stop_limit`은 시그널을 낸 봉의 가격으로 한 번만 판정합니다. 걸어 두고 뒤의 시세로 발동하는 실전투자와 결과가 다릅니다. 가상 모드로도 미리 볼 수 없습니다.
 
 ### 전략에서 사용할 수 있는 API
 

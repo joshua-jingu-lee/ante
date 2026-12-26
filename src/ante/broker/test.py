@@ -6,11 +6,12 @@ import logging
 import math
 import random
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from ante.broker.base import BrokerAdapter, ensure_order_side
+from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
 from ante.broker.exceptions import BrokerError, OrderNotFoundError
 from ante.broker.models import CommissionInfo
 from ante.core import clock
@@ -217,6 +218,11 @@ class TestBrokerAdapter(BrokerAdapter):
             sell_commission_rate=config.get("sell_commission_rate", 0.0),
         )
 
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """시장가와 지정가. 가격의 조건을 흉내 내지 않는다."""
+        return frozenset({"market", "limit"})
+
     async def connect(self) -> None:
         """Test 브로커 연결 (항상 성공). 멱등: 이미 연결됐으면 no-op."""
         if self.is_connected:
@@ -307,6 +313,7 @@ class TestBrokerAdapter(BrokerAdapter):
         대량 주문 시 부분 체결 확률 적용.
         """
         ensure_order_side(side)
+        ensure_order_type(order_type, self.accepted_order_types(self.config))
         if symbol not in self._simulator.symbols:
             msg = f"등록되지 않은 종목: {symbol}"
             raise BrokerError(msg)

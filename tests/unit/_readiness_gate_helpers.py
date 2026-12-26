@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.readiness import (
@@ -23,8 +24,12 @@ def make_account(
     broker_type: str = "kis-domestic",
     trading_mode: TradingMode = TradingMode.LIVE,
     status: AccountStatus = AccountStatus.ACTIVE,
+    broker_config: dict[str, Any] | None = None,
 ) -> Account:
-    """gate 테스트용 최소 Account 빌더."""
+    """gate 테스트용 최소 Account 빌더.
+
+    ``broker_config`` 를 주지 않은 실전 국내 계좌는 모의투자로 읽힌다(#3853).
+    """
     return Account(
         account_id=account_id,
         name=account_id,
@@ -32,6 +37,7 @@ def make_account(
         currency="KRW",
         trading_mode=trading_mode,
         broker_type=broker_type,
+        broker_config=dict(broker_config or {}),
         buy_commission_rate=Decimal("0"),
         sell_commission_rate=Decimal("0"),
         status=status,

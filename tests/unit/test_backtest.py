@@ -4166,145 +4166,67 @@ class TestBacktestOrderTypeGate:
 
     # ── stop ──────────────────────────────────────────
 
-    async def test_stop_buy_not_triggered_below(self, store):
-        """stop buy stop_price=200, 현재가 100 → 미충족(현재가 < stop) → 미체결."""
-        _, result = await self._run_single_signal(
-            store,
-            Signal(
-                symbol="005930",
-                side="buy",
-                quantity=10,
-                order_type="stop",
-                stop_price=200.0,
-            ),
-            current_close=100.0,
+    @pytest.mark.parametrize("stop_price", [None, 80.0, 200.0])
+    @pytest.mark.parametrize("side", ["buy", "sell"])
+    async def test_stop_is_an_unknown_type_and_never_fills(
+        self, store, caplog, side, stop_price
+    ):
+        """stop은 조건이 맞아도 체결되지 않고 모르는 유형의 경고 하나가 남는다."""
+        import logging
+
+        with caplog.at_level(logging.WARNING, logger="ante.backtest.executor"):
+            _, result = await self._run_buy_then_sell(
+                store,
+                Signal(
+                    symbol="005930",
+                    side=side,
+                    quantity=10,
+                    order_type="stop",
+                    stop_price=stop_price,
+                ),
+                closes=[100.0, 100.0],
+            )
+
+        assert [t.order_type for t in result.trades] == ["market"]
+        (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert "unknown type='stop'" in warning.getMessage()
+
+    async def test_the_result_is_computed_as_if_there_were_no_stop(self, store):
+        """stop으로 낸 손절은 결과에 표시 없이 빠지고, 수익률은 손절 없는 값과 같다."""
+        closes = [100.0, 70.0, 40.0]
+        ignored = Signal(symbol="005930", side="hold", quantity=1)
+        stop = Signal(
+            symbol="005930",
+            side="sell",
+            quantity=10,
+            order_type="stop",
+            stop_price=80.0,
         )
-        assert len(result.trades) == 0
+        _, with_stop = await self._run_buy_then_sell(store, stop, closes=closes)
+        _, without = await self._run_buy_then_sell(store, ignored, closes=closes)
 
-    async def test_stop_buy_triggered_above(self, store):
-        """stop buy stop_price=200, 현재가 210 → 체결(트리거→시장가)."""
-        _, result = await self._run_single_signal(
-            store,
-            Signal(
-                symbol="005930",
-                side="buy",
-                quantity=10,
-                order_type="stop",
-                stop_price=200.0,
-            ),
-            current_close=210.0,
+        assert with_stop == without
+        assert with_stop.final_balance == without.initial_balance - 600.0
+
+    async def test_stop_limit_is_judged_once_at_its_own_bar(self, store):
+        """조건이 뒤의 봉에서 맞아도 stop_limit은 체결되지 않는다(실전과 다르다)."""
+        stop_limit = Signal(
+            symbol="005930",
+            side="sell",
+            quantity=10,
+            order_type="stop_limit",
+            stop_price=90.0,
+            price=80.0,
         )
-        assert len(result.trades) == 1
-        assert result.trades[0].side == "buy"
-
-    async def test_stop_sell_not_triggered_above(self, store):
-        """stop sell stop_price=80, 현재가 100 → 미충족(현재가 > stop) → 미체결."""
-        _, result = await self._run_single_signal(
-            store,
-            Signal(
-                symbol="005930",
-                side="sell",
-                quantity=10,
-                order_type="stop",
-                stop_price=80.0,
-            ),
-            current_close=100.0,
+        _, late = await self._run_buy_then_sell(
+            store, stop_limit, closes=[100.0, 100.0, 85.0]
         )
-        assert len(result.trades) == 0
-
-    async def test_stop_sell_triggered_below(self, store):
-        """stop sell stop_price=80, 현재가 70(보유 후) → 체결(트리거→시장가)."""
-        df = _make_ohlcv_df_with_closes([70.0, 70.0])
-        store.write("005930", "1d", df)
-        provider = BacktestDataProvider(
-            store=store, start_date="2026-01-01", end_date="2026-12-31"
+        _, now = await self._run_buy_then_sell(
+            store, stop_limit, closes=[100.0, 85.0, 85.0]
         )
-        provider.load("005930", "1d")
 
-        class BuyThenStopSell(Strategy):
-            meta = StrategyMeta(name="buy_stop_sell", version="1.0", description="t")
-
-            def __init__(self, ctx: Any) -> None:
-                super().__init__(ctx)
-                self._step = 0
-
-            async def on_step(self, context: dict[str, Any]) -> list[Signal]:
-                self._step += 1
-                if self._step == 1:
-                    return [Signal(symbol="005930", side="buy", quantity=10)]
-                if self._step == 2:
-                    return [
-                        Signal(
-                            symbol="005930",
-                            side="sell",
-                            quantity=10,
-                            order_type="stop",
-                            stop_price=80.0,
-                        )
-                    ]
-                return []
-
-        executor = BacktestExecutor(
-            strategy_cls=BuyThenStopSell,
-            data_provider=provider,
-            initial_balance=10_000_000,
-            buy_commission_rate=0.0,
-            sell_commission_rate=0.0,
-            slippage_rate=0.0,
-        )
-        result = await executor.run()
-        sells = [t for t in result.trades if t.side == "sell"]
-        assert len(sells) == 1
-
-    async def test_stop_buy_triggered_applies_slippage_no_cap(self, store):
-        """stop buy(S=200, slip>0), 현재가 210 → 체결 + exec = price*(1+slip)(cap 없음).
-
-        stop은 트리거되면 시장가로 변환되어 limit cap 대상이 아니다. 슬리피지가 그대로
-        불리하게(매수가 상승) 반영된다(stop_limit buy의 ``min(.,L)`` cap과 대조).
-        현재가 210, slippage 0.01 → exec_price = 210*1.01 = 212.1.
-        """
-        _, result = await self._run_single_signal(
-            store,
-            Signal(
-                symbol="005930",
-                side="buy",
-                quantity=10,
-                order_type="stop",
-                stop_price=200.0,
-            ),
-            current_close=210.0,
-            slippage_rate=0.01,
-        )
-        assert len(result.trades) == 1
-        assert result.trades[0].side == "buy"
-        # stop은 트리거→시장가, cap 없음 → 210*(1+0.01) = 212.1 그대로.
-        assert result.trades[0].price == pytest.approx(212.1)
-
-    async def test_stop_sell_triggered_applies_slippage_no_cap(self, store):
-        """stop sell(S=80, slip>0), 현재가 70(보유) → exec = price*(1-slip)(cap 없음).
-
-        stop sell은 트리거되면 시장가로 변환되어 limit cap 대상이 아니다. 슬리피지가
-        그대로 불리하게(매도가 하락) 반영된다(stop_limit sell의 ``max(.,L)`` cap과
-        대조). step 2 현재가 70, slippage 0.01 → sell exec_price = 70*(1-0.01) = 69.3.
-        """
-        _, result = await self._run_buy_then_sell(
-            store,
-            Signal(
-                symbol="005930",
-                side="sell",
-                quantity=10,
-                order_type="stop",
-                stop_price=80.0,
-            ),
-            closes=[70.0, 70.0],
-            slippage_rate=0.01,
-        )
-        sells = [t for t in result.trades if t.side == "sell"]
-        assert len(sells) == 1
-        # stop은 트리거→시장가, cap 없음 → 70*(1-0.01) = 69.3 그대로.
-        assert sells[0].price == pytest.approx(69.3)
-
-    # ── stop_limit (단일-봉 conjunction 근사) ──────────
+        assert [t.side for t in late.trades] == ["buy"]
+        assert [t.side for t in now.trades] == ["buy", "sell"]
 
     async def test_stop_limit_buy_triggered_within_band(self, store):
         """stop_limit buy(S=150,L=160), 현재가 155 → 체결(stop 트리거+limit 충족)."""
@@ -4607,20 +4529,6 @@ class TestBacktestOrderTypeGate:
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("limit" in r.getMessage() for r in warnings)
 
-    async def test_stop_missing_stop_price_skipped_with_warning(self, store, caplog):
-        """stop + stop_price=None → 미체결 skip + warning."""
-        import logging
-
-        with caplog.at_level(logging.WARNING, logger="ante.backtest.executor"):
-            _, result = await self._run_single_signal(
-                store,
-                Signal(symbol="005930", side="buy", quantity=10, order_type="stop"),
-                current_close=100.0,
-            )
-        assert len(result.trades) == 0
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("stop" in r.getMessage() for r in warnings)
-
     async def test_stop_limit_missing_field_skipped_with_warning(self, store, caplog):
         """stop_limit + 한쪽 필드 누락(stop_price만, price=None) → 미체결 skip."""
         import logging
@@ -4661,8 +4569,8 @@ class TestBacktestOrderTypeGate:
 class TestBacktestTradeOrderType:
     """체결 기록·거래 이력·결과 JSON이 체결된 주문의 유형을 적는다(#2633).
 
-    스톱은 라이브의 스톱 변환과 같은 규칙으로 적는다(stop → market,
-    stop_limit → limit). 네 유형 모두 매수로, 종가 100 단일 봉에서 체결된다.
+    스톱지정가는 지정가로 체결되므로 limit으로 적는다. 세 유형 모두 매수로, 종가 100
+    단일 봉에서 체결된다.
     """
 
     @pytest.mark.parametrize(
@@ -4670,13 +4578,12 @@ class TestBacktestTradeOrderType:
         [
             ({"order_type": "market"}, "market"),
             ({"order_type": "limit", "price": 101.0}, "limit"),
-            ({"order_type": "stop", "stop_price": 99.0}, "market"),
             (
                 {"order_type": "stop_limit", "stop_price": 99.0, "price": 101.0},
                 "limit",
             ),
         ],
-        ids=["market", "limit", "stop", "stop_limit"],
+        ids=["market", "limit", "stop_limit"],
     )
     async def test_filled_order_type_recorded(self, store, signal_kwargs, expected):
         df = _make_ohlcv_df_with_closes([100.0])

@@ -51,6 +51,8 @@ from ante.bot.manager import BotManager
 from ante.bot.providers.virtual import VirtualExecutor
 from ante.bot.signal_channel import SignalChannel
 from ante.broker import error_codes
+from ante.broker.kis import _ORD_DVSN
+from ante.broker.order_types import account_order_types
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core.log.formatter import JsonFormatter
 from ante.data.normalizer import _REPRT_CODE_MAP
@@ -211,6 +213,25 @@ def _local_dict(path: str, func: str, name: str) -> dict[object, object]:
         ):
             return ast.literal_eval(node.value)
     raise AssertionError(f"{path}:{func} 에 지역 사전 {name} 이 없다")
+
+
+def _accepted_order_types() -> set[Hashable]:
+    """04의 표의 계좌마다 ``account_order_types`` 의 답."""
+    real, paper = {"is_paper": False}, {"is_paper": True}
+    accounts: dict[str, list[tuple[str, dict[str, bool], TradingMode]]] = {
+        "가상 계좌(증권사와 무관)": [
+            (kind, real, TradingMode.VIRTUAL) for kind in (*BROKER_REGISTRY, "nobody")
+        ],
+        "kis-domestic, 실전투자": [("kis-domestic", real, TradingMode.LIVE)],
+        "kis-domestic, 모의투자": [("kis-domestic", paper, TradingMode.LIVE)],
+        "mock, test": [(kind, {}, TradingMode.LIVE) for kind in ("mock", "test")],
+        "정의가 없는 어댑터의 실전 계좌": [("nobody", real, TradingMode.LIVE)],
+    }
+    return {
+        (label, account_order_types(*cell))
+        for label, cells in accounts.items()
+        for cell in cells
+    }
 
 
 def _returned_dict_keys(path: str, func: str) -> set[str]:
@@ -1071,9 +1092,17 @@ BINDINGS: tuple[Binding, ...] = (
         section="### KIS 주문 유형 매핑",
         header=("order_type", "ORD_DVSN", "설명"),
         row_values=_pair("order_type", "ORD_DVSN"),
-        code_values=lambda: set(
-            _local_dict("broker/kis.py", "_map_order_type", "mapping").items()
-        ),
+        code_values=lambda: set(_ORD_DVSN.items()),
+    ),
+    Binding(
+        id="accepted-order-types",
+        spec="broker-adapter/04-broker-adapter-interface.md",
+        section="#### 받는 주문 유형",
+        header=("계좌", "받는 유형"),
+        row_values=lambda row: [
+            (row["계좌"].replace("`", "").strip(), frozenset(_ticked(row["받는 유형"])))
+        ],
+        code_values=_accepted_order_types,
     ),
     Binding(
         id="kis-order-status",

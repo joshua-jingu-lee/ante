@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import BrokerError
@@ -19,6 +20,12 @@ def ensure_order_side(side: object) -> None:
         raise BrokerError(f"지원하지 않는 주문 side: {side!r}")
 
 
+def ensure_order_type(order_type: object, accepted: frozenset[str]) -> None:
+    """``order_type``이 ``accepted``의 문자열이 아니면 ``BrokerError``를 낸다."""
+    if not isinstance(order_type, str) or order_type not in accepted:
+        raise BrokerError(f"지원하지 않는 주문 유형: {order_type!r}")
+
+
 class BrokerAdapter(ABC):
     """증권사 API 어댑터 추상 기본 클래스."""
 
@@ -32,6 +39,11 @@ class BrokerAdapter(ABC):
         self.is_connected: bool = False
         self.exchange: str = config.get("exchange", "KRX")
         self.currency: str = config.get("currency", "KRW")
+
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """이 설정의 계좌가 받는 주문 유형. 정의하지 않은 어댑터는 빈 집합이다."""
+        return frozenset()
 
     @abstractmethod
     async def connect(self) -> None:
@@ -99,8 +111,8 @@ class BrokerAdapter(ABC):
 
         Args:
             side: "buy" | "sell"
-            order_type: "market" | "limit"
-            stop_price: stop 주문 가격 (브로커가 지원하는 경우)
+            order_type: ``accepted_order_types()``가 답하는 유형
+            stop_price: 스톱지정가의 조건 가격
 
         Returns:
             증권사 주문번호 (broker_order_id)

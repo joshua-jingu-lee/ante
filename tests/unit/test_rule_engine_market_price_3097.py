@@ -149,15 +149,17 @@ def _account() -> Account:
         name=ACCOUNT,
         exchange="KRX",
         currency="KRW",
-        broker_type="test",
-        trading_mode=TradingMode.VIRTUAL,
+        broker_type="kis-domestic",
+        broker_config={"is_paper": False},
+        trading_mode=TradingMode.LIVE,
         status=AccountStatus.ACTIVE,
     )
 
 
 def _ready_registry() -> RuntimeReadinessRegistry:
     reg = RuntimeReadinessRegistry()
-    reg.mark_ready(ACCOUNT, ReadinessFlag.TREASURY_SYNC)
+    for flag in ReadinessFlag:
+        reg.mark_ready(ACCOUNT, flag)
     return reg
 
 
@@ -322,9 +324,6 @@ NO_QUOTE_ORDERS = [
         id="stop-limit-buy",
     ),
     pytest.param(_order("sell", order_type="market"), id="market-sell"),
-    pytest.param(
-        _order("buy", order_type="stop", stop_price=9_000.0), id="stop-buy-register"
-    ),
 ]
 
 
@@ -339,6 +338,18 @@ class TestNoQuoteForOtherOrders:
 
         assert resolver.calls == []
         assert len(cap.validated) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_plain_stop_is_rejected_without_a_quote(self) -> None:
+        """받지 않는 유형의 매수는 시세를 묻기 전에 거부된다."""
+        resolver = CountingResolver(QUOTE)
+        bus, _, cap = _build(resolver=resolver)
+
+        await _publish(bus, _order("buy", order_type="stop", stop_price=9_000.0))
+
+        assert resolver.calls == []
+        assert cap.validated == []
+        assert len(cap.rejected) == 1
 
     @pytest.mark.asyncio
     async def test_modify_does_not_call_resolver(self) -> None:

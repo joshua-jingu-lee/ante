@@ -1,9 +1,7 @@
-"""VirtualExecutor stop / stop_limit guard 회귀 테스트 (#1337).
+"""VirtualExecutor가 받지 않는 주문 유형을 실패로 끝내는지 본다 (#1337, #3853).
 
-정책 (사용자 승인, 2026-05-08):
-- 등록 단계의 stop / stop_limit OrderApprovedEvent는 가상 체결되지 않는다.
-- StopOrderManager가 trigger 시 발행하는 변환된 일반 주문(market/limit)은
-  기존 OrderApprovedEvent 경로를 통해 정상 체결된다.
+가상 계좌의 스탑은 규칙 엔진이 앞에서 거부한다. 여기서는 승인 이벤트를 실행기에 바로
+흘려 뒷받침의 거부를 보고, 시장가와 지정가가 그대로 체결되는지 함께 본다.
 """
 
 from __future__ import annotations
@@ -99,84 +97,13 @@ async def ledger(tmp_path, eventbus):
 
 
 class TestVirtualProviderStopGuard:
-    async def test_virtual_provider_skips_stop_orders(self, eventbus, ledger):
-        """Virtual 계좌의 buy stop OrderApprovedEvent는 즉시 체결되지 않는다."""
-        executor = VirtualExecutor(
-            eventbus=eventbus,
-            commission_rate=0.00015,
-            fill_applier=ledger.applier,
-            **_gate_kwargs(),
-        )
-        executor.register_bot("virtual1")
-        executor.subscribe()
-
-        filled: list[OrderFilledEvent] = []
-        eventbus.subscribe(OrderFilledEvent, lambda e: filled.append(e))
-
-        await eventbus.publish(
-            OrderApprovedEvent(
-                order_id="ord-stop-1",
-                account_id="acct1",
-                bot_id="virtual1",
-                strategy_id="A7",
-                symbol="069500",
-                side="buy",
-                quantity=1.0,
-                order_type="stop",
-                price=None,
-                stop_price=1000.0,
-                reserved_amount=0.0,
-            )
-        )
-
-        assert len(filled) == 0, (
-            "등록 단계의 stop은 trigger 전이므로 가상 체결되어선 안 된다 (#1337)."
-        )
-        # 포지션·잔고에도 영향 없음
-        assert ledger.positions() == {}
-        budget = ledger.treasury.get_budget_sync("virtual1")
-        assert budget is not None
-        assert budget.reserved == 0.0
-
-    async def test_virtual_provider_skips_stop_limit_orders(self, eventbus, ledger):
-        """stop_limit도 동일하게 등록 단계에서 가상 체결되지 않는다."""
-        executor = VirtualExecutor(
-            eventbus=eventbus,
-            commission_rate=0.00015,
-            fill_applier=ledger.applier,
-            **_gate_kwargs(),
-        )
-        executor.register_bot("virtual1")
-        executor.subscribe()
-
-        filled: list[OrderFilledEvent] = []
-        eventbus.subscribe(OrderFilledEvent, lambda e: filled.append(e))
-
-        await eventbus.publish(
-            OrderApprovedEvent(
-                order_id="ord-stoplim-1",
-                account_id="acct1",
-                bot_id="virtual1",
-                strategy_id="A7",
-                symbol="069500",
-                side="buy",
-                quantity=1.0,
-                order_type="stop_limit",
-                price=1050.0,
-                stop_price=1000.0,
-                reserved_amount=0.0,
-            )
-        )
-
-        assert len(filled) == 0
-        assert ledger.positions() == {}
-
-    @pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
+    @pytest.mark.parametrize("order_type", ["stop", "stop_limit", "LIMIT", []])
+    @pytest.mark.parametrize("side", ["buy", "sell"])
     @pytest.mark.parametrize("price", [None, 1050.0])
-    async def test_virtual_provider_leaves_stop_orders_untouched(
-        self, eventbus, ledger, order_type, price
+    async def test_a_type_the_virtual_account_does_not_take_fails(
+        self, eventbus, ledger, order_type, side, price
     ):
-        """등록 단계 stop / stop_limit 은 체결도 실패 종결도 하지 않고 그대로 둔다."""
+        """받지 않는 유형의 승인은 체결 없이 실패 하나로 끝나고 예산이 그대로다."""
         from ante.eventbus.events import OrderFailedEvent
 
         executor = VirtualExecutor(
@@ -195,12 +122,12 @@ class TestVirtualProviderStopGuard:
 
         await eventbus.publish(
             OrderApprovedEvent(
-                order_id="ord-stop-untouched",
+                order_id="ord-stop-refused",
                 account_id="acct1",
                 bot_id="virtual1",
                 strategy_id="A7",
                 symbol="069500",
-                side="buy",
+                side=side,
                 quantity=1.0,
                 order_type=order_type,
                 price=price,
@@ -210,11 +137,13 @@ class TestVirtualProviderStopGuard:
         )
 
         assert filled == []
-        assert failed == []
+        (event,) = failed
+        assert (event.order_id, event.order_type) == ("ord-stop-refused", order_type)
+        assert event.error_message == "virtual_order_type_not_accepted"
         assert ledger.positions() == {}
         budget = ledger.treasury.get_budget_sync("virtual1")
         assert budget is not None
-        assert budget.available == 10_000_000.0
+        assert (budget.available, budget.reserved) == (10_000_000.0, 0.0)
 
         # 같은 executor 가 일반 limit 주문은 체결한다(구독이 살아 있다는 대조군).
         await eventbus.publish(
