@@ -1,0 +1,483 @@
+[
+ {
+  "cells": [
+   "new/buy/plain/pass",
+   "new/buy/account_fields/pass"
+  ],
+  "trace": [
+   "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
+   "OrderApprovedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reserved_amount=10001.5 exchange='KRX'",
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 order_type='limit' price=1000.0 exchange='KRX'",
+   "전략: status='submitted' symbol='005930' side='buy'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/plain/warn",
+   "new/buy/account_fields/warn"
+  ],
+  "trace": [
+   "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
+   "OrderApprovedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reserved_amount=10001.5 exchange='KRX'",
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 order_type='limit' price=1000.0 exchange='KRX'",
+   "NotificationEvent: level='warning' title='Rule warning: scripted warn' category='system'",
+   "전략: status='submitted' symbol='005930' side='buy'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/plain/reject",
+   "new/buy/account_fields/reject"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='scripted reject' exchange='KRX'",
+   "NotificationEvent: level='error' message='Rule violation for bot bot-a: 005930'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='scripted reject'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/plain/block",
+   "new/buy/account_fields/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='scripted block' exchange='KRX'",
+   "BotStopEvent: account_id='acc' bot_id='bot-a' reason='Rule violation'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='scripted block'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/suspended/pass",
+   "new/buy/suspended/warn",
+   "new/buy/suspended/reject",
+   "new/buy/suspended/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='account_suspended'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/status_unreadable/pass",
+   "new/buy/status_unreadable/warn",
+   "new/buy/status_unreadable/reject",
+   "new/buy/status_unreadable/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='account_status_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/rules_unavailable/pass",
+   "new/buy/rules_unavailable/warn",
+   "new/buy/rules_unavailable/reject",
+   "new/buy/rules_unavailable/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='account_not_ready: rules_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready: rules_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='account_not_ready: rules_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/bad_price/pass",
+   "new/buy/bad_price/warn",
+   "new/buy/bad_price/reject",
+   "new/buy/bad_price/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=-1.0 order_type='limit' reason='Negative price: -1.0 (price must be positive)' exchange='KRX'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='Negative price: -1.0 (price must be positive)'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/get_summary/pass",
+   "new/buy/get_summary/warn",
+   "new/buy/get_summary/reject",
+   "new/buy/get_summary/block",
+   "new/buy/get_budget/pass",
+   "new/buy/get_budget/warn",
+   "new/buy/get_budget/reject",
+   "new/buy/get_budget/block",
+   "new/buy/get_prev_day_snapshot/pass",
+   "new/buy/get_prev_day_snapshot/warn",
+   "new/buy/get_prev_day_snapshot/reject",
+   "new/buy/get_prev_day_snapshot/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='account_not_ready: treasury_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready: treasury_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='account_not_ready: treasury_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/get_positions/pass",
+   "new/buy/get_positions/warn",
+   "new/buy/get_positions/reject",
+   "new/buy/get_positions/block",
+   "new/buy/get_realized_pnl/pass",
+   "new/buy/get_realized_pnl/warn",
+   "new/buy/get_realized_pnl/reject",
+   "new/buy/get_realized_pnl/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='account_not_ready: positions_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready: positions_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='account_not_ready: positions_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/plain/pass",
+   "new/sell/get_summary/pass",
+   "new/sell/get_budget/pass",
+   "new/sell/get_prev_day_snapshot/pass",
+   "new/sell/get_positions/pass",
+   "new/sell/get_realized_pnl/pass",
+   "new/sell/account_fields/pass"
+  ],
+  "trace": [
+   "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
+   "OrderApprovedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reserved_amount=0.0 exchange='KRX'",
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 order_type='limit' price=1000.0 exchange='KRX'",
+   "전략: status='submitted' symbol='005930' side='sell'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/plain/warn",
+   "new/sell/get_summary/warn",
+   "new/sell/get_budget/warn",
+   "new/sell/get_prev_day_snapshot/warn",
+   "new/sell/get_positions/warn",
+   "new/sell/get_realized_pnl/warn",
+   "new/sell/account_fields/warn"
+  ],
+  "trace": [
+   "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
+   "OrderApprovedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reserved_amount=0.0 exchange='KRX'",
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 order_type='limit' price=1000.0 exchange='KRX'",
+   "NotificationEvent: level='warning' title='Rule warning: scripted warn' category='system'",
+   "전략: status='submitted' symbol='005930' side='sell'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/plain/reject",
+   "new/sell/get_summary/reject",
+   "new/sell/get_budget/reject",
+   "new/sell/get_prev_day_snapshot/reject",
+   "new/sell/get_positions/reject",
+   "new/sell/get_realized_pnl/reject",
+   "new/sell/account_fields/reject"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='scripted reject' exchange='KRX'",
+   "NotificationEvent: level='error' message='Rule violation for bot bot-a: 005930'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='scripted reject'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/plain/block",
+   "new/sell/get_summary/block",
+   "new/sell/get_budget/block",
+   "new/sell/get_prev_day_snapshot/block",
+   "new/sell/get_positions/block",
+   "new/sell/get_realized_pnl/block",
+   "new/sell/account_fields/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='scripted block' exchange='KRX'",
+   "BotStopEvent: account_id='acc' bot_id='bot-a' reason='Rule violation'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='scripted block'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/suspended/pass",
+   "new/sell/suspended/warn",
+   "new/sell/suspended/reject",
+   "new/sell/suspended/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='account_suspended'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/status_unreadable/pass",
+   "new/sell/status_unreadable/warn",
+   "new/sell/status_unreadable/reject",
+   "new/sell/status_unreadable/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='account_status_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/rules_unavailable/pass",
+   "new/sell/rules_unavailable/warn",
+   "new/sell/rules_unavailable/reject",
+   "new/sell/rules_unavailable/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='account_not_ready: rules_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready: rules_unavailable)' category='system'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='account_not_ready: rules_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/bad_price/pass",
+   "new/sell/bad_price/warn",
+   "new/sell/bad_price/reject",
+   "new/sell/bad_price/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=-1.0 order_type='limit' reason='Negative price: -1.0 (price must be positive)' exchange='KRX'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='Negative price: -1.0 (price must be positive)'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/plain/pass",
+   "modify/buy/plain/warn",
+   "modify/buy/get_summary/pass",
+   "modify/buy/get_summary/warn",
+   "modify/buy/get_budget/pass",
+   "modify/buy/get_budget/warn",
+   "modify/buy/get_prev_day_snapshot/pass",
+   "modify/buy/get_prev_day_snapshot/warn",
+   "modify/buy/get_positions/pass",
+   "modify/buy/get_positions/warn",
+   "modify/buy/get_realized_pnl/pass",
+   "modify/buy/get_realized_pnl/warn",
+   "modify/buy/account_fields/pass",
+   "modify/buy/account_fields/warn"
+  ],
+  "trace": [
+   "OrderModifyExecutedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=990.0 reason='test' exchange='KRX'",
+   "전략: status='modified' symbol='005930' side='buy' quantity=10.0 reason='test'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/plain/reject",
+   "modify/buy/get_summary/reject",
+   "modify/buy/get_budget/reject",
+   "modify/buy/get_prev_day_snapshot/reject",
+   "modify/buy/get_positions/reject",
+   "modify/buy/get_realized_pnl/reject",
+   "modify/buy/account_fields/reject"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='scripted reject'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='scripted reject'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/plain/block",
+   "modify/buy/get_summary/block",
+   "modify/buy/get_budget/block",
+   "modify/buy/get_prev_day_snapshot/block",
+   "modify/buy/get_positions/block",
+   "modify/buy/get_realized_pnl/block",
+   "modify/buy/account_fields/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='scripted block'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='scripted block'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/suspended/pass",
+   "modify/buy/suspended/warn",
+   "modify/buy/suspended/reject",
+   "modify/buy/suspended/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='account_suspended'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='account_suspended'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/status_unreadable/pass",
+   "modify/buy/status_unreadable/warn",
+   "modify/buy/status_unreadable/reject",
+   "modify/buy/status_unreadable/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='account_status_unavailable'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='account_status_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/rules_unavailable/pass",
+   "modify/buy/rules_unavailable/warn",
+   "modify/buy/rules_unavailable/reject",
+   "modify/buy/rules_unavailable/block",
+   "modify/sell/rules_unavailable/pass",
+   "modify/sell/rules_unavailable/warn",
+   "modify/sell/rules_unavailable/reject",
+   "modify/sell/rules_unavailable/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' quantity=0.0 price=990.0 reason='account_not_ready: rules_unavailable'",
+   "전략: status='modify_rejected' reason='account_not_ready: rules_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/bad_price/pass",
+   "modify/buy/bad_price/warn",
+   "modify/buy/bad_price/reject",
+   "modify/buy/bad_price/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=-1.0 reason='modify_invalid_args'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='modify_invalid_args'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/plain/pass",
+   "modify/sell/plain/warn",
+   "modify/sell/get_summary/pass",
+   "modify/sell/get_summary/warn",
+   "modify/sell/get_budget/pass",
+   "modify/sell/get_budget/warn",
+   "modify/sell/get_prev_day_snapshot/pass",
+   "modify/sell/get_prev_day_snapshot/warn",
+   "modify/sell/get_positions/pass",
+   "modify/sell/get_positions/warn",
+   "modify/sell/get_realized_pnl/pass",
+   "modify/sell/get_realized_pnl/warn",
+   "modify/sell/account_fields/pass",
+   "modify/sell/account_fields/warn"
+  ],
+  "trace": [
+   "OrderModifyExecutedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=990.0 reason='test' exchange='KRX'",
+   "전략: status='modified' symbol='005930' side='sell' quantity=10.0 reason='test'",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/plain/reject",
+   "modify/sell/get_summary/reject",
+   "modify/sell/get_budget/reject",
+   "modify/sell/get_prev_day_snapshot/reject",
+   "modify/sell/get_positions/reject",
+   "modify/sell/get_realized_pnl/reject",
+   "modify/sell/account_fields/reject"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='scripted reject'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='scripted reject'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/plain/block",
+   "modify/sell/get_summary/block",
+   "modify/sell/get_budget/block",
+   "modify/sell/get_prev_day_snapshot/block",
+   "modify/sell/get_positions/block",
+   "modify/sell/get_realized_pnl/block",
+   "modify/sell/account_fields/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='scripted block'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='scripted block'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/suspended/pass",
+   "modify/sell/suspended/warn",
+   "modify/sell/suspended/reject",
+   "modify/sell/suspended/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='account_suspended'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='account_suspended'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/status_unreadable/pass",
+   "modify/sell/status_unreadable/warn",
+   "modify/sell/status_unreadable/reject",
+   "modify/sell/status_unreadable/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='account_status_unavailable'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='account_status_unavailable'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/bad_price/pass",
+   "modify/sell/bad_price/warn",
+   "modify/sell/bad_price/reject",
+   "modify/sell/bad_price/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=-1.0 reason='modify_invalid_args'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='modify_invalid_args'",
+   "증권사: 0"
+  ]
+ }
+]
