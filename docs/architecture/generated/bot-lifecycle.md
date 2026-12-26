@@ -59,12 +59,12 @@
 
 | 사유 | 단계 |
 | --- | --- |
-| `command` | `END_RUN`, `EXPIRE_STOPS`, `CANCEL_ORDERS`, `RECLAIM` |
-| `approval` | `END_RUN`, `EXPIRE_STOPS`, `CANCEL_ORDERS`, `RECLAIM` |
-| `telegram` | `END_RUN`, `EXPIRE_STOPS`, `CANCEL_ORDERS`, `RECLAIM` |
-| `rule_engine` | `END_RUN`, `EXPIRE_STOPS`, `CANCEL_ORDERS`, `RECLAIM` |
-| `account_suspended` | `END_RUN`, `EXPIRE_STOPS`, `RECLAIM` |
-| `restart_exhausted` | `EXPIRE_STOPS`, `CANCEL_ORDERS`, `RECLAIM` |
+| `command` | `END_RUN`, `DROP_ACTIONS`, `CANCEL_ORDERS`, `RECLAIM` |
+| `approval` | `END_RUN`, `DROP_ACTIONS`, `CANCEL_ORDERS`, `RECLAIM` |
+| `telegram` | `END_RUN`, `DROP_ACTIONS`, `CANCEL_ORDERS`, `RECLAIM` |
+| `rule_engine` | `END_RUN`, `DROP_ACTIONS`, `CANCEL_ORDERS`, `RECLAIM` |
+| `account_suspended` | `END_RUN`, `DROP_ACTIONS`, `RECLAIM` |
+| `restart_exhausted` | `DROP_ACTIONS`, `CANCEL_ORDERS`, `RECLAIM` |
 | `shutdown` | `END_RUN`, `RECLAIM` |
 
 정지의 단계가 없는 사유: `server_restart`.
@@ -75,7 +75,7 @@
 
 | 단계 | 멈춤 단계 |
 | --- | --- |
-| `EXPIRE_STOPS` | 아니오 |
+| `DROP_ACTIONS` | 아니오 |
 | `CANCEL_ORDERS` | 아니오 |
 | `DETACH` | 아니오 |
 | `SAVE` | 예 |
@@ -87,10 +87,10 @@
 | 단계 | 효과 | 기한 |
 | --- | --- | --- |
 | `StopStep.END_RUN` | `CloseGate`, `CancelRun` | 실행의 시간 제한(서버 종료 때는 `SHUTDOWN_RUN_DEADLINE_SECONDS` 5초) |
-| `StopStep.EXPIRE_STOPS` | `ExpireStops` | 30초 |
+| `StopStep.DROP_ACTIONS` | `DropActions` | 30초 |
 | `StopStep.CANCEL_ORDERS` | `CancelOpenOrders` | 30초 |
 | `StopStep.RECLAIM` | `ReclaimReservations` | 30초 |
-| `DeleteStep.EXPIRE_STOPS` | `ExpireStops` | 30초 |
+| `DeleteStep.DROP_ACTIONS` | `DropActions` | 30초 |
 | `DeleteStep.CANCEL_ORDERS` | `CancelOpenOrders` | 30초 |
 | `DeleteStep.DETACH` | `Unsubscribe`, `ReleaseVirtualExecutor`, `RevokeSignalKey`, `ClearSnapshot` | 30초 |
 | `DeleteStep.SAVE` | `RefundBudget`, `SaveDeleted` | 30초 |
@@ -116,8 +116,8 @@
 | 정지 중, 시작을 기다림 | 정지 중에서 `Intent(RUN, COMMAND, "w")` | `STOPPING` · `StopStep.END_RUN` | `stopping` | `null` | 4걸음, `RUNNING` · `running`, 기다리던 호출 성공 |
 | 정지 중, 삭제로 감 | 실행 중에서 `Intent(DELETE, COMMAND, None)` | `STOPPING` · `StopStep.END_RUN` | `stopping` | `null` | 8걸음, `DELETED` · `deleted` |
 | 재시작 대기 | 실행 중에서 `RunEnded(1, EXCEPTION)` | `RESTART_WAIT` | `error` | `null` | 밟을 단계 없음 |
-| 한도 소진의 정지 중 | 실행 중에서 `RunEnded(1, EXCEPTION)`, 정책 `Policy(1, False)` | `STOPPING` · `StopStep.EXPIRE_STOPS` | `stopping` | `restart_exhausted` | 3걸음, `IDLE` · `stopped` |
-| 삭제 중 | 생성됨에서 `Intent(DELETE, COMMAND, None)` | `DELETING` · `DeleteStep.EXPIRE_STOPS` | `created` | `null` | 4걸음, `DELETED` · `deleted` |
+| 한도 소진의 정지 중 | 실행 중에서 `RunEnded(1, EXCEPTION)`, 정책 `Policy(1, False)` | `STOPPING` · `StopStep.DROP_ACTIONS` | `stopping` | `restart_exhausted` | 3걸음, `IDLE` · `stopped` |
+| 삭제 중 | 생성됨에서 `Intent(DELETE, COMMAND, None)` | `DELETING` · `DeleteStep.DROP_ACTIONS` | `created` | `null` | 4걸음, `DELETED` · `deleted` |
 | 삭제 멈춤 | `restore(Saved(DELETE, COMMAND, False, SAVE))`에서 `StepEnded(SAVE, 1, FAILED, Tally())` | `DELETE_STALLED` · `DeleteStep.SAVE` | `stopped` | `null` | 밟을 단계 없음 |
 | 삭제됨 | `restore(Saved(DELETE, COMMAND, False, SAVE))`에서 `StepEnded(SAVE, 1, OK, Tally())` | `DELETED` | `deleted` | `null` | 밟을 단계 없음 |
 | 계좌 정지 중의 쉼 | 정지됨에서 `AccountSuspended()` | `IDLE` | `stopped` | `command` | 밟을 단계 없음 |
@@ -136,20 +136,20 @@
 
 | 대표 상태 | 실행 | 실행의 효과 | 정지 | 삭제 | 계좌 정지 | 종료 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 생성됨 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
-| 정지됨 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
+| 생성됨 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
+| 정지됨 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
 | 실행 중 | `RUNNING`, 성공 | 발행과 알림 없음, 횟수 0에서 0 | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 4걸음, `IDLE` · `stopped`, 성공, 집계 | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 8걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.END_RUN` | `STOPPING` · `StopStep.END_RUN` |
 | 정지 중 | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 4걸음, `RUNNING` · `running`, 성공 | 정리 뒤 발행과 알림 있음, 횟수 0에서 0 | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 4걸음, `IDLE` · `stopped`, 성공, 집계 | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 8걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.END_RUN` | `STOPPING` · `StopStep.END_RUN` |
 | 정지 중, 시작을 기다림 | `STOPPING` · `StopStep.END_RUN`, 새 호출 기다림, 기다리던 호출 기다림; 끝까지 밟으면 4걸음, `RUNNING` · `running`, 새 호출 성공, 기다리던 호출 성공 | 정리 뒤 발행과 알림 있음, 횟수 0에서 0 | `STOPPING` · `StopStep.END_RUN`, 새 호출 기다림, 기다리던 호출 `BOT_STATE_CONFLICT`; 끝까지 밟으면 4걸음, `IDLE` · `stopped`, 새 호출 성공, 집계 | `STOPPING` · `StopStep.END_RUN`, 새 호출 기다림, 기다리던 호출 `BOT_NOT_FOUND`; 끝까지 밟으면 8걸음, `DELETED` · `deleted`, 새 호출 성공, 집계 | `STOPPING` · `StopStep.END_RUN`, 기다리던 호출 `ACCOUNT_SUSPENDED` | `STOPPING` · `StopStep.END_RUN`, 기다리던 호출 `SERVICE_UNAVAILABLE` |
 | 정지 중, 삭제로 감 | `STOPPING` · `StopStep.END_RUN`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `STOPPING` · `StopStep.END_RUN`, `BOT_NOT_FOUND` | `STOPPING` · `StopStep.END_RUN`, 기다림; 끝까지 밟으면 8걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.END_RUN` | `STOPPING` · `StopStep.END_RUN` |
-| 재시작 대기 | `RUNNING`, 성공 | 발행과 알림 없음, 횟수 1에서 0 | `STOPPING` · `StopStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 3걸음, `IDLE` · `stopped`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.EXPIRE_STOPS` | `IDLE` |
-| 한도 소진의 정지 중 | `STOPPING` · `StopStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 3걸음, `RUNNING` · `running`, 성공 | 정리 뒤 발행과 알림 있음, 횟수 0에서 0 | `STOPPING` · `StopStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 3걸음, `IDLE` · `stopped`, 성공, 집계 | `STOPPING` · `StopStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 7걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.EXPIRE_STOPS` | `STOPPING` · `StopStep.EXPIRE_STOPS` |
-| 삭제 중 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, `BOT_NOT_FOUND` | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS` | `DELETING` · `DeleteStep.EXPIRE_STOPS` |
-| 삭제 멈춤 | `DELETE_STALLED` · `DeleteStep.SAVE`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETE_STALLED` · `DeleteStep.SAVE`, `BOT_NOT_FOUND` | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `DELETE_STALLED` · `DeleteStep.SAVE` | `DELETE_STALLED` · `DeleteStep.SAVE` |
+| 재시작 대기 | `RUNNING`, 성공 | 발행과 알림 없음, 횟수 1에서 0 | `STOPPING` · `StopStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 3걸음, `IDLE` · `stopped`, 성공, 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.DROP_ACTIONS` | `IDLE` |
+| 한도 소진의 정지 중 | `STOPPING` · `StopStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 3걸음, `RUNNING` · `running`, 성공 | 정리 뒤 발행과 알림 있음, 횟수 0에서 0 | `STOPPING` · `StopStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 3걸음, `IDLE` · `stopped`, 성공, 집계 | `STOPPING` · `StopStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 7걸음, `DELETED` · `deleted`, 성공, 집계 | `STOPPING` · `StopStep.DROP_ACTIONS` | `STOPPING` · `StopStep.DROP_ACTIONS` |
+| 삭제 중 | `DELETING` · `DeleteStep.DROP_ACTIONS`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETING` · `DeleteStep.DROP_ACTIONS`, `BOT_NOT_FOUND` | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS` | `DELETING` · `DeleteStep.DROP_ACTIONS` |
+| 삭제 멈춤 | `DELETE_STALLED` · `DeleteStep.SAVE`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETE_STALLED` · `DeleteStep.SAVE`, `BOT_NOT_FOUND` | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `DELETE_STALLED` · `DeleteStep.SAVE` | `DELETE_STALLED` · `DeleteStep.SAVE` |
 | 삭제됨 | `DELETED`, `BOT_NOT_FOUND` | 거부, 효과 없음 | `DELETED`, `BOT_NOT_FOUND` | `DELETED`, `BOT_NOT_FOUND` | `DELETED` | `DELETED` |
-| 계좌 정지 중의 쉼 | `IDLE`, `ACCOUNT_SUSPENDED` | 거부, 효과 없음 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
-| 종료 중의 쉼 | `IDLE`, `SERVICE_UNAVAILABLE` | 거부, 효과 없음 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
-| 서버 재시작 뒤 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.EXPIRE_STOPS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
+| 계좌 정지 중의 쉼 | `IDLE`, `ACCOUNT_SUSPENDED` | 거부, 효과 없음 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
+| 종료 중의 쉼 | `IDLE`, `SERVICE_UNAVAILABLE` | 거부, 효과 없음 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
+| 서버 재시작 뒤 | `RUNNING`, 성공 | 발행과 알림 있음, 횟수 0에서 0 | `IDLE`, 성공, 빈 집계 | `DELETING` · `DeleteStep.DROP_ACTIONS`, 기다림; 끝까지 밟으면 4걸음, `DELETED` · `deleted`, 성공, 집계 | `IDLE` | `IDLE` |
 
 ## 8. 실행의 실패
 
@@ -158,7 +158,7 @@
 | 정책 | 새 단계 | 낸 효과 | 정리의 단계 |
 | --- | --- | --- | --- |
 | `Policy(1, True)` | `RESTART_WAIT` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `SetTimer` | 없음 |
-| `Policy(1, False)` | `STOPPING` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `ShowStatus`, `Publish`, `Notify`, `ExpireStops`, `SetTimer`, `SaveDesired` | `StopStep.EXPIRE_STOPS`, `StopStep.CANCEL_ORDERS`, `StopStep.RECLAIM` |
+| `Policy(1, False)` | `STOPPING` | `CloseGate`, `CallOnStop`, `CancelTimer`, `CloseSignalChannel`, `ShowStatus`, `Publish`, `Notify`, `ShowStatus`, `Publish`, `Notify`, `DropActions`, `SetTimer`, `SaveDesired` | `StopStep.DROP_ACTIONS`, `StopStep.CANCEL_ORDERS`, `StopStep.RECLAIM` |
 
 ## 9. 멈춘 사유
 

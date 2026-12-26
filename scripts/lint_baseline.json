@@ -31,9 +31,6 @@
     "src/ante/backtest/service.py": {
       "C901": 1
     },
-    "src/ante/bot/bot.py": {
-      "C901": 1
-    },
     "src/ante/bot/manager.py": {
       "C901": 2
     },

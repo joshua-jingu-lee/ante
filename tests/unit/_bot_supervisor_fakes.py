@@ -2,7 +2,8 @@
 
 실제 시간을 쓰지 않는다. 타이머는 가짜 sleep이 테스트의 발화를 기다리고, 단계는
 테스트가 future를 풀어 끝낸다. ``drain`` 은 큐가 빌 때까지 차례를 넘긴다.
-관리자의 틀이 쓰는 멈춘 시계(``ParkedClock``)와 정리(``stop_all_waiting``)도 둔다.
+관리자의 틀이 쓰는 멈춘 시계(``ParkedClock``)와 정리(``stop_all_waiting``), 대기 액션의
+버림을 붙들거나 깨는 손잡이(``hold_drop``, ``break_drop``)도 둔다.
 """
 
 from __future__ import annotations
@@ -87,9 +88,6 @@ class FakeExecutor:
     async def fail_closed(self) -> str:
         self.fail_closed_calls += 1
         return self.code
-
-    def details(self) -> tuple[Any, ...]:
-        return ()
 
     def pending_steps(self) -> list[FakeStep]:
         return [s for s in self.steps if not s.result.done()]
@@ -227,6 +225,31 @@ async def shut(rig: Rig) -> None:
     await settle(rig)
 
 
+def hold_drop(effects: BotEffects, wait: Callable[[], Awaitable[Any]]) -> None:
+    """대기 액션의 버림을 붙든다: 진짜로 버린 뒤에 ``wait`` 를 기다린다."""
+    real = effects._drop_actions
+
+    async def held() -> None:
+        await real()
+        await wait()
+
+    effects._drop_actions = held  # type: ignore[method-assign]
+
+
+def break_drop(effects: BotEffects) -> None:
+    """대기 액션의 버림이 아무것도 버리지 않고 예외를 내게 한다."""
+
+    async def broken() -> None:
+        raise RuntimeError("drop boom")
+
+    effects._drop_actions = broken  # type: ignore[method-assign]
+
+
+def restore_drop(effects: BotEffects) -> None:
+    """``hold_drop`` 과 ``break_drop`` 을 되돌린다."""
+    del effects._drop_actions
+
+
 class Sleep(enum.Enum):
     """관리자에 주입한 잠: 종료의 상한, 단계와 저장의 기한, 그 밖(리셋, 재시작)."""
 
@@ -246,7 +269,6 @@ _EDIT = BotSupervisor._edit.__qualname__
 _FIRE = BotSupervisor._fire.__qualname__
 _WAITERS = {
     BotEffects.close.__qualname__: Sleep.CAP,
-    BotEffects._expire_now.__qualname__: Sleep.STEP,
     BotEffects._clean_once.__qualname__: Sleep.STEP,
     BotEffects._bounded.__qualname__: Sleep.STEP,
     BotEffects._save_desired.__qualname__: Sleep.SAVE,
@@ -262,8 +284,8 @@ def classify(frame: FrameType) -> Sleep:
     """주입한 ``sleep`` 을 부른 프레임으로 그 잠을 가른다. 초의 값은 보지 않는다.
 
     기대는 ``src/`` 의 이름: ``BotManager._stop_all_supervised`` (상한),
-    ``BotEffects._wait`` 와 그것을 부른 ``close`` (상한), ``_expire_now``,
-    ``_clean_once``, ``_bounded`` (단계의 기한), ``_save_desired`` (저장의 기한),
+    ``BotEffects._wait`` 와 그것을 부른 ``close`` (상한), ``_clean_once``,
+    ``_bounded`` (단계의 기한), ``_save_desired`` (저장의 기한),
     ``BotSupervisor._edit`` (단계의 기한),
     ``BotSupervisor._fire`` 와 그 지역 변수 ``item`` 의 ``timer`` (``DEADLINE`` 은
     단계의 기한, ``RESET`` 과 ``RESTART`` 는 그 밖). 이름은 함수의 ``__qualname__`` 에서

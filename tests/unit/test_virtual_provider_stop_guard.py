@@ -162,10 +162,8 @@ class TestVirtualProviderStopGuard:
         )
         assert [e.order_id for e in filled] == ["ord-limit-control"]
 
-    async def test_virtual_provider_processes_trigger_converted_market(
-        self, eventbus, ledger
-    ):
-        """StopOrderManager가 trigger 시 발행하는 변환 market 주문은 정상 체결된다."""
+    async def test_virtual_provider_fills_an_approved_market(self, eventbus, ledger):
+        """승인된 market 주문은 정상 체결된다."""
         executor = VirtualExecutor(
             eventbus=eventbus,
             commission_rate=0.00015,
@@ -178,10 +176,9 @@ class TestVirtualProviderStopGuard:
         filled: list[OrderFilledEvent] = []
         eventbus.subscribe(OrderFilledEvent, lambda e: filled.append(e))
 
-        # trigger 변환 후의 일반 market 주문 (일반 reserve 절차 통과 가정).
         await eventbus.publish(
             OrderApprovedEvent(
-                order_id="ord-trig-mkt-1",
+                order_id="ord-mkt-1",
                 account_id="acct1",
                 bot_id="virtual1",
                 strategy_id="A7",
@@ -202,10 +199,8 @@ class TestVirtualProviderStopGuard:
         assert evt.price == 1000.0
         assert ledger.positions() == {"069500": 1.0}
 
-    async def test_virtual_provider_processes_trigger_converted_limit(
-        self, eventbus, ledger
-    ):
-        """stop_limit trigger 변환 limit 주문도 정상 체결된다."""
+    async def test_virtual_provider_fills_an_approved_limit(self, eventbus, ledger):
+        """승인된 limit 주문도 정상 체결된다."""
         executor = VirtualExecutor(
             eventbus=eventbus,
             commission_rate=0.00015,
@@ -220,7 +215,7 @@ class TestVirtualProviderStopGuard:
 
         await eventbus.publish(
             OrderApprovedEvent(
-                order_id="ord-trig-lim-1",
+                order_id="ord-lim-1",
                 account_id="acct1",
                 bot_id="virtual1",
                 strategy_id="A7",

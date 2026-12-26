@@ -46,7 +46,6 @@ from ante.bot.lifecycle import (
     Desired,
     Effect,
     Event,
-    ExpireStops,
     Intent,
     IntentReason,
     Lifecycle,
@@ -128,7 +127,7 @@ NULLARY: tuple[Event, ...] = (
 BUSY = (Stage.STOPPING, Stage.DELETING)
 ROW_INTENT = (
     StopStep.END_RUN,
-    StopStep.EXPIRE_STOPS,
+    StopStep.DROP_ACTIONS,
     StopStep.CANCEL_ORDERS,
     StopStep.RECLAIM,
 )
@@ -139,18 +138,18 @@ EXPECTED_STOP_PLAN: dict[Reason, tuple[StopStep, ...]] = {
     Reason.RULE_ENGINE: ROW_INTENT,
     Reason.ACCOUNT_SUSPENDED: (
         StopStep.END_RUN,
-        StopStep.EXPIRE_STOPS,
+        StopStep.DROP_ACTIONS,
         StopStep.RECLAIM,
     ),
     Reason.SHUTDOWN: (StopStep.END_RUN, StopStep.RECLAIM),
     Reason.RESTART_EXHAUSTED: (
-        StopStep.EXPIRE_STOPS,
+        StopStep.DROP_ACTIONS,
         StopStep.CANCEL_ORDERS,
         StopStep.RECLAIM,
     ),
 }
 EXPECTED_DELETE_PLAN = (
-    DeleteStep.EXPIRE_STOPS,
+    DeleteStep.DROP_ACTIONS,
     DeleteStep.CANCEL_ORDERS,
     DeleteStep.DETACH,
     DeleteStep.SAVE,
@@ -398,8 +397,6 @@ def expected_step_effects(s: Lifecycle) -> list[Effect]:
     for kind in STEP_EFFECTS[s.step]:
         if kind in (CloseGate, CancelRun):
             made.append(kind(s.run))  # type: ignore[call-arg]
-        elif kind is ExpireStops:
-            made.append(ExpireStops(s.reason))
         else:
             made.append(kind())  # type: ignore[call-arg]
     return made

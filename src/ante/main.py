@@ -253,8 +253,6 @@ class Services:
     approval_expire_task: asyncio.Task | None = None  # type: ignore[type-arg]
     audit_cleanup_task: asyncio.Task | None = None  # type: ignore[type-arg]
     event_log_cleanup_task: asyncio.Task | None = None  # type: ignore[type-arg]
-    stop_session_expiry_task: asyncio.Task | None = None  # type: ignore[type-arg]
-    stop_order_manager: Any = None
     _cleanup_tasks: list[str] = field(default_factory=list)
 
 
@@ -801,19 +799,6 @@ async def _init_gateway(s: Services) -> None:
     assert s.eventbus is not None
 
     from ante.gateway import APIGateway
-    from ante.gateway.stop_order import StopOrderManager
-
-    stop_order_manager = StopOrderManager(eventbus=s.eventbus)
-    stop_order_manager.start()
-
-    s.stop_order_manager = stop_order_manager
-    if s.bot_manager is not None:
-        s.bot_manager.set_stop_order_manager(stop_order_manager)
-    s.stop_session_expiry_task = asyncio.create_task(
-        _stop_session_expiry_loop(stop_order_manager),
-        name="stop-session-expiry",
-    )
-    logger.info("스탑 주문 세션 만료 스케줄러 시작 (주기: 60초)")
 
     s.api_gateway = APIGateway(
         account_service=s.account_service,
@@ -1753,21 +1738,6 @@ async def _approval_expire_loop(
             logger.exception("결재 만료 스케줄러 오류")
 
 
-async def _stop_session_expiry_loop(
-    stop_order_manager: Any,
-    interval: float = 60.0,
-) -> None:
-    """거래 세션 종료 시 미트리거 스탑 주문을 주기적으로 만료 처리."""
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            await stop_order_manager.check_session_expiry()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("스탑 주문 세션 만료 스케줄러 오류")
-
-
 async def _init_notification_service(s: Services) -> None:
     """NotificationService를 만들어 쌓기 모드로 구독한다(시크릿 누락·공란이면 skip)."""
     assert s.eventbus is not None
@@ -2118,21 +2088,9 @@ async def _shutdown(s: Services) -> None:
             pass
         logger.info("결재 만료 스케줄러 종료")
 
-    if s.stop_session_expiry_task is not None and not s.stop_session_expiry_task.done():
-        s.stop_session_expiry_task.cancel()
-        try:
-            await s.stop_session_expiry_task
-        except asyncio.CancelledError:
-            pass
-        logger.info("스탑 주문 세션 만료 스케줄러 종료")
-
     if s.ipc_server:
         await s.ipc_server.stop_accepting()
         logger.info("IPCServer 새 연결 수락 중지")
-
-    if s.stop_order_manager is not None:
-        await s.stop_order_manager.stop()
-        logger.info("StopOrderManager 종료 — 활성 스탑 주문 manager_stopped 정리")
 
     if s.signal_channel_registry:
         s.signal_channel_registry.freeze()

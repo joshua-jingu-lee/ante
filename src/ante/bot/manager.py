@@ -97,7 +97,6 @@ if TYPE_CHECKING:
     from ante.bot.signal_key import SignalKeyManager
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
-    from ante.gateway.stop_order import StopOrder, StopOrderManager
     from ante.strategy.context import StrategyContext
     from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
@@ -219,7 +218,6 @@ class StopCleanup:
 
     cancelled: int = 0
     failed: int = 0
-    stop_orders: tuple[StopOrder, ...] = ()
     lookup_failed: bool = False
     skipped: int = 0
     incomplete: int = 0
@@ -241,11 +239,6 @@ class StopCleanup:
             )
         if self.lookup_failed:
             lines.append("열린 주문 조회 실패 — 직접 확인 필요")
-        lines.append(f"스탑 주문 만료: {len(self.stop_orders)}건")
-        lines.extend(
-            f"- {o.symbol} {o.side} stop {_format_price(o.stop_price)}"
-            for o in self.stop_orders
-        )
         return lines
 
     def payload(self) -> dict[str, Any]:
@@ -259,11 +252,6 @@ class StopCleanup:
         }
 
 
-def _format_price(price: float) -> str:
-    """천 단위 구분 가격(소수는 끝의 0을 지운다, 지수 표기 없음)."""
-    return f"{price:,.4f}".rstrip("0").rstrip(".")
-
-
 def _tally(cleanup: StopCleanup, outcome: str) -> StopCleanup:
     """취소 요청 하나의 결과(cancelled·failed·skipped·closed)를 더한다."""
     if outcome == "cancelled":
@@ -275,12 +263,11 @@ def _tally(cleanup: StopCleanup, outcome: str) -> StopCleanup:
     return cleanup
 
 
-def _cleanup_of(tally: Tally, stops: tuple[StopOrder, ...]) -> StopCleanup:
-    """감독자의 집계와 만료한 스탑 주문을 정지의 정리 결과로 옮긴다."""
+def _cleanup_of(tally: Tally) -> StopCleanup:
+    """감독자의 집계를 정지의 정리 결과로 옮긴다."""
     return StopCleanup(
         cancelled=tally.cancelled,
         failed=tally.failed + tally.steps_failed,
-        stop_orders=stops,
         lookup_failed=tally.lookup_failed > 0,
         skipped=tally.skipped,
         incomplete=tally.incomplete,
@@ -288,9 +275,9 @@ def _cleanup_of(tally: Tally, stops: tuple[StopOrder, ...]) -> StopCleanup:
     )
 
 
-def _stop_lines(tally: Tally, stops: tuple[StopOrder, ...]) -> list[str]:
+def _stop_lines(tally: Tally) -> list[str]:
     """새 길의 정지 알림에 붙일 정리의 줄."""
-    return _cleanup_of(tally, stops).summary_lines()
+    return _cleanup_of(tally).summary_lines()
 
 
 class BotManager:
@@ -322,12 +309,11 @@ class BotManager:
         self._bot_signal_locks: dict[str, asyncio.Lock] = {}
         self._creating_bot_ids: set[str] = set()
         self._order_tracker = order_tracker
-        self._stop_order_manager: StopOrderManager | None = None
         self._pending_submits: Callable[[str], Sequence[str]] | None = None
         self._shutting_down = False
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
-        self._suspension_rerun: dict[str, list[StopOrder]] = {}
+        self._suspension_rerun: set[str] = set()
         self._sleep = sleep
         self._supervisors: dict[str, BotSupervisor] = {}
         self._executors: dict[str, BotEffects] = {}
@@ -335,12 +321,7 @@ class BotManager:
         self._closing: set[asyncio.Task[None]] = set()
         self._closes: dict[BotSupervisor | BotEffects, asyncio.Task[Any]] = {}
         self._settling: set[asyncio.Task[None]] = set()
-        self._left_stops: dict[str, list[StopOrder]] = {}
         self._desired = DesiredStore(db)
-
-    def set_stop_order_manager(self, manager: StopOrderManager) -> None:
-        """봇 정지 때 스탑 주문을 만료시킬 ``StopOrderManager`` 를 주입한다."""
-        self._stop_order_manager = manager
 
     def set_pending_submits(self, reader: Callable[[str], Sequence[str]]) -> None:
         """그 봇의 제출 중인 주문을 읽는 게이트웨이의 함수를 주입한다."""
@@ -998,41 +979,37 @@ class BotManager:
             return False
         return True
 
-    def _schedule_suspension_cleanup(
-        self, account_id: str, expired: list[StopOrder]
-    ) -> None:
+    def _schedule_suspension_cleanup(self, account_id: str) -> None:
         """계좌의 정리 태스크를 띄운다(살아 있으면 끝난 뒤 한 번 더 돌게 한다)."""
         if self._shutting_down:
             return
         task = self._suspension_cleanups.get(account_id)
         if task is not None and not task.done():
-            self._suspension_rerun.setdefault(account_id, []).extend(expired)
+            self._suspension_rerun.add(account_id)
             return
         self._suspension_cleanups[account_id] = asyncio.create_task(
-            self._run_suspension_cleanup(account_id, expired),
+            self._run_suspension_cleanup(account_id),
             name=f"suspension-cleanup-{account_id}",
         )
 
-    async def _run_suspension_cleanup(
-        self, account_id: str, expired: list[StopOrder]
-    ) -> None:
+    async def _run_suspension_cleanup(self, account_id: str) -> None:
         """정리 태스크 본문: 회차마다 돌고, 그 사이 정지가 예약한 재실행만 더 돈다."""
         task = asyncio.current_task()
         try:
             while True:
-                await self._sweep_round(account_id, expired)
+                await self._sweep_round(account_id)
                 if self._shutting_down or account_id not in self._suspension_rerun:
                     return
-                expired = self._suspension_rerun.pop(account_id)
+                self._suspension_rerun.discard(account_id)
         finally:
             if self._suspension_cleanups.get(account_id) is task:
                 del self._suspension_cleanups[account_id]
-            self._suspension_rerun.pop(account_id, None)
+            self._suspension_rerun.discard(account_id)
 
-    async def _sweep_round(self, account_id: str, expired: list[StopOrder]) -> None:
+    async def _sweep_round(self, account_id: str) -> None:
         """정리 한 회차와 결과 알림. 예외는 로그와 critical 알림(취소는 다시 올린다)."""
         try:
-            cleanup = await self._sweep_account(account_id, tuple(expired))
+            cleanup = await self._sweep_account(account_id)
             await self._notify_sweep(account_id, cleanup)
         except asyncio.CancelledError:
             logger.warning("계좌 정지 — 주문 정리 취소: account=%s", account_id)
@@ -1041,11 +1018,9 @@ class BotManager:
             logger.exception("계좌 정지 — 주문 정리 실패: account=%s", account_id)
             await self._notify_cleanup_failure(account_id)
 
-    async def _sweep_account(
-        self, account_id: str, expired: tuple[StopOrder, ...]
-    ) -> StopCleanup:
+    async def _sweep_account(self, account_id: str) -> StopCleanup:
         """계좌의 열린 주문마다 취소를 요청한다(실행 중인 봇의 주문은 건너뛴다)."""
-        cleanup = StopCleanup(stop_orders=expired)
+        cleanup = StopCleanup()
         tracker = self._order_tracker
         if tracker is None:
             return cleanup
@@ -1266,9 +1241,6 @@ class BotManager:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.subscribe(OrderFilledEvent, bot.on_order_filled)
@@ -1281,9 +1253,6 @@ class BotManager:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.subscribe(event_type, bot.on_order_update)
 
@@ -1299,9 +1268,6 @@ class BotManager:
             OrderModifyRejectedEvent,
             OrderRejectedEvent,
             OrderSubmittedEvent,
-            StopOrderExpiredEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
         )
 
         self._eventbus.unsubscribe(OrderFilledEvent, bot.on_order_filled)
@@ -1314,9 +1280,6 @@ class BotManager:
             OrderCancelFailedEvent,
             OrderModifyExecutedEvent,
             OrderModifyRejectedEvent,
-            StopOrderRegisteredEvent,
-            StopOrderTriggeredEvent,
-            StopOrderExpiredEvent,
         ):
             self._eventbus.unsubscribe(event_type, bot.on_order_update)
 
@@ -1404,7 +1367,6 @@ class BotManager:
         return BotPorts(
             eventbus=self._eventbus,
             db=self._db,
-            stop_orders=self._stop_order_manager,
             tracker=self._order_tracker,
             cancel_order=lambda record, wait, stale: self._request_cancel(
                 record, "bot_stopped", lambda _: stale(), wait=wait
@@ -1416,7 +1378,6 @@ class BotManager:
             channels=self._signal_channel_registry,
             unsubscribe=lambda: self._unregister_bot_events(bot),
             forget=lambda: self._forget(bot),
-            leave_orders=self._leave_supervised,
             stop_lines=_stop_lines,
             desired=self._desired,
             pending_submits=lambda: self._read_pending_submits(bot.bot_id),
@@ -1510,7 +1471,7 @@ class BotManager:
         reply = self._answered(bot, await supervisor.ask(Desired.STOP, reason))
         if reply is None or reply.tally is None:
             return None
-        return _cleanup_of(reply.tally, reply.details)
+        return _cleanup_of(reply.tally)
 
     async def _delete_supervised(self, bot_id: str) -> StopCleanup | None:
         """새 길의 삭제: 포지션을 둔 soft 삭제의 의도와 그 정리의 결과."""
@@ -1520,7 +1481,7 @@ class BotManager:
         )
         if reply is None or reply.tally is None:
             return None
-        return _cleanup_of(reply.tally, reply.details)
+        return _cleanup_of(reply.tally)
 
     def _retire(self, bot_id: str, supervisor: BotSupervisor) -> None:
         """삭제가 끝난 감독자를 목록에서 빼고 닫기를 띄운다(실행기는 종료가 닫는다)."""
@@ -1656,7 +1617,7 @@ class BotManager:
     async def _settle_account(
         self, account_id: str, supervisors: list[BotSupervisor]
     ) -> None:
-        """봇들이 가라앉기를 함께 기다린 뒤 모은 스탑으로 계좌의 정리를 한 번 띄운다."""
+        """봇들이 가라앉기를 함께 기다린 뒤 계좌의 정리를 한 번 띄운다."""
         try:
             waits = (s.settled() for s in supervisors)
             done = await asyncio.gather(*waits, return_exceptions=True)
@@ -1668,16 +1629,10 @@ class BotManager:
                     exc_info=failures[0],
                 )
         finally:
-            left = self._left_stops.pop(account_id, [])
-            self._schedule_suspension_cleanup(account_id, left)
-
-    def _leave_supervised(self, account_id: str, expired: list[StopOrder]) -> None:
-        """만료한 스탑을 계좌마다 모은다(정리는 뒤의 태스크가 띄운다)."""
-        if expired:
-            self._left_stops.setdefault(account_id, []).extend(expired)
+            self._schedule_suspension_cleanup(account_id)
 
     async def _on_account_activated_supervised(self, event: object) -> None:
-        """감독자마다 계좌 재개를 넣는다(시작하지 않고 모은 스탑은 그대로 둔다)."""
+        """감독자마다 계좌 재개를 넣는다(시작하지 않는다)."""
         if not isinstance(event, AccountActivatedEvent):
             return
         logger.info("계좌 활성화: account=%s", event.account_id)

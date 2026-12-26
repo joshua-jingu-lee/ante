@@ -37,7 +37,6 @@ from ante.eventbus.events import (
     BotRestartExhaustedEvent,
     BotStartedEvent,
     OrderRequestEvent,
-    StopOrderExpiredEvent,
 )
 from ante.rule.base import RuleAction
 from ante.rule.engine import RuleEngine
@@ -516,20 +515,20 @@ async def test_start_runs_and_announces_while_its_save_is_held(rig: StoreRig) ->
     assert reply is not None and reply.ok
 
 
-async def test_stop_from_restart_wait_expires_stops_while_its_save_is_held(
+async def test_stop_from_restart_wait_drops_actions_while_its_save_is_held(
     rig: StoreRig,
 ) -> None:
-    """재시작 대기의 정지: 붙든 저장 동안 정지 중으로 보이고 스탑 주문이 만료된다."""
+    """재시작 대기의 정지: 붙든 저장 동안 정지 중으로 보이고 대기 액션이 버려진다."""
     rig.build(Failing, Policy(2, True))
     held = rig.with_held()
     reply = await _ask(rig, Desired.RUN, IntentReason.COMMAND)
     assert reply is not None and reply.ok
     await until(lambda: rig.sup.state.stage is Stage.RESTART_WAIT)
-    await rig.register_stop()
+    rig.pend()
     held.hold()
     asking = rig.intent(Desired.STOP)
     await until(lambda: held.entered == 2)
-    await until(lambda: len(rig.of(StopOrderExpiredEvent)) == 1)
+    await until(lambda: rig.pending() == [])
     assert rig.bot.status is BotStatus.STOPPING
     assert not asking.done()
     held.release()
@@ -537,25 +536,22 @@ async def test_stop_from_restart_wait_expires_stops_while_its_save_is_held(
     assert reply is not None and reply.ok
 
 
-async def test_restart_exhausted_expires_stops_while_its_save_is_held(
+async def test_restart_exhausted_drops_actions_while_its_save_is_held(
     rig: StoreRig,
 ) -> None:
-    """한도 소진: 붙든 저장 동안 정지 중으로 보이고 소진의 발행과 스탑 만료가 나간다."""
+    """한도 소진: 붙든 저장 동안 정지 중으로 보이고 소진의 발행과 버림을 마친다."""
     FailOnRelease.gate = asyncio.Event()
     try:
         rig.build(FailOnRelease, Policy(0, True))
         held = rig.with_held()
         await rig.running()
         await until(lambda: held.entered == 1)
-        await rig.register_stop()
+        rig.pend()
         held.hold()
         FailOnRelease.gate.set()
         await until(lambda: held.entered == 2)
         await until(
-            lambda: (
-                len(rig.of(StopOrderExpiredEvent)) == 1
-                and len(rig.of(BotRestartExhaustedEvent)) == 1
-            )
+            lambda: rig.pending() == [] and len(rig.of(BotRestartExhaustedEvent)) == 1
         )
         assert rig.bot.status is BotStatus.STOPPING
         held.release()
@@ -567,15 +563,15 @@ async def test_restart_exhausted_expires_stops_while_its_save_is_held(
 async def test_idle_delete_runs_its_first_step_while_its_save_is_held(
     rig: StoreRig,
 ) -> None:
-    """쉬는 봇의 삭제: 붙든 저장 동안 첫 단계(스탑 만료)가 돈다."""
+    """쉬는 봇의 삭제: 붙든 저장 동안 첫 단계(액션 버림)가 돈다."""
     rig.build()
     held = rig.with_held()
     await _insert_bot(rig)
-    await rig.register_stop()
+    rig.pend()
     held.hold()
     asking = rig.intent(Desired.DELETE)
     await until(lambda: held.entered == 1)
-    await until(lambda: len(rig.of(StopOrderExpiredEvent)) == 1)
+    await until(lambda: rig.pending() == [])
     assert not asking.done()
     held.release()
     reply = await asyncio.wait_for(asking, QUICK)

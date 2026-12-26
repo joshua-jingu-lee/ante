@@ -254,4 +254,3 @@ async def test_the_trigger_and_the_expiry_are_silent(hands: Hands) -> None:
     await desk.poll()
     assert await desk.status(kept) == "expired"
     assert desk.script.statuses() == ["submitted", "submitted"]
-    assert desk.registered() == 0

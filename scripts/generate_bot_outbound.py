@@ -65,8 +65,7 @@ PHASE_NOTES = {
     "OPEN": "그 밖",
 }
 DEPARTURE_LABELS = {
-    "SUBMIT": "새 주문의 제출(발동된 스탑의 주문 포함)",
-    "REGISTER_STOP": "스탑의 등록",
+    "SUBMIT": "새 주문의 제출",
     "MODIFY": "정정의 제출",
     "CANCEL": "취소의 제출",
 }
@@ -174,15 +173,15 @@ def render(m: ModuleType) -> str:
         "같은 막힘에서 취소가 묶음의 앞이면 대기 액션에 남고 도중이면 나간다.",
         "- 정리가 그때까지 쌓인 대기 액션을 버리는 것: 정리의 계획(`src/ante/bot/"
         "lifecycle.py`의 `STOP_PLAN`, `DELETE_PLAN`, `STEP_EFFECTS`)의 "
-        "스탑 만료 단계가 정한다.",
+        "액션 버림 단계가 정한다.",
         "- 범위 밖의 액션: `on_step`, `on_start`, `on_data`, 콜백이 띄운 태스크가 넣은 "
         "취소와 정정은 넣을 때는 판정을 지나지 않고 두며 발행 직전에 지난다.",
         "",
         "## 4. 게이트웨이의 관문",
         "",
-        "위의 판정을 지나 발행된 것도 증권사로 나가거나 스탑으로 등록되기 직전에 "
+        "위의 판정을 지나 발행된 것도 증권사로 나가기 직전에 "
         "게이트웨이(`src/ante/gateway/gateway.py`)가 봇 관리자의 목록에서 본 그 봇의 "
-        "처지를 다시 묻는다. 「버린다」는 주문과 스탑이면 `OrderFailedEvent`와 알림, "
+        "처지를 다시 묻는다. 「버린다」는 주문이면 `OrderFailedEvent`와 알림, "
         "정정이면 `OrderModifyRejectedEvent`로 끝나고 사유는 `bot_deleted`다. "
         "취소는 묻지 않고 낸다.",
         "",

@@ -29,9 +29,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderCancelEvent,
     OrderRequestEvent,
-    StopOrderExpiredEvent,
 )
-from ante.gateway.stop_order import StopOrder
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
 from ante.strategy.registry import StrategyRegistry
 from ante.treasury import Treasury
@@ -113,14 +111,14 @@ async def make_bot(
     return await rig.manager.create_bot(config, strategy, ctx)
 
 
-def spy_cleanups(manager: BotManager) -> list[tuple[str, list[StopOrder]]]:
-    """계좌 정리를 띄우는 호출을 기록하고 그대로 넘긴다."""
-    calls: list[tuple[str, list[StopOrder]]] = []
+def spy_cleanups(manager: BotManager) -> list[str]:
+    """계좌 정리를 띄우는 호출의 계좌를 기록하고 그대로 넘긴다."""
+    calls: list[str] = []
     real = manager._schedule_suspension_cleanup
 
-    def schedule(account_id: str, expired: list[StopOrder]) -> None:
-        calls.append((account_id, list(expired)))
-        real(account_id, expired)
+    def schedule(account_id: str) -> None:
+        calls.append(account_id)
+        real(account_id)
 
     manager._schedule_suspension_cleanup = schedule  # type: ignore[method-assign]
     return calls
@@ -348,7 +346,6 @@ async def test_d5_account_sweep_starts_once_after_all_bots_settle(rig: Rig) -> N
     for bot_id in (BOT, OTHER):
         await rig.start(bot_id)
     await rig.seed("ord-1")
-    stop = await rig.register_stop()
     await _publish(rig, _suspended())
     await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and rig.clock.live(LATER) == 1)
     rig.clock.fire(RUN_TIMEOUT)
@@ -363,7 +360,7 @@ async def test_d5_account_sweep_starts_once_after_all_bots_settle(rig: Rig) -> N
     await until(lambda: rig.cancel_seen != [])
     await until(lambda: rig.manager._suspension_cleanups == {})
     assert rig.cancel_seen == ["ord-1"]
-    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert calls == [ACCT]
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
@@ -534,7 +531,7 @@ async def test_restore_on_a_suspended_account_flags_and_sweeps_once(
     await asyncio.wait_for(supervisor.join(), 5)
     await until(lambda: restored._settling == set())
     await until(lambda: restored._suspension_cleanups == {})
-    assert calls == [(ACCT, [])]
+    assert calls == [ACCT]
     assert arig.cancel_seen == ["ord-1"]
     assert supervisor.state.stage is Stage.IDLE
     await asyncio.wait_for(restored.stop_all(), 5)
@@ -604,32 +601,32 @@ async def test_d6_suspension_after_stop_all_starts_no_settle(rig: Rig) -> None:
     assert rig.manager._suspension_cleanups == {}
 
 
-# ── #3653: 계좌 정지의 정리에 모은 스탑, 등록 때의 칸, 재개의 로그 ──
+# ── #3653: 계좌 정지의 정리에 닿는 주문, 등록 때의 칸, 재개의 로그 ──
 
 
-async def test_stop_expired_after_the_run_ends_reaches_the_sweep(rig: Rig) -> None:
+async def test_order_opened_while_the_run_ends_reaches_the_sweep(rig: Rig) -> None:
     calls = spy_cleanups(rig.manager)
     await make_bot(rig, Swallow)
     await rig.start()
     await _publish(rig, _suspended())
     await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1)
-    stop = await rig.register_stop()
+    await rig.seed("ord-1")
     rig.clock.fire(RUN_TIMEOUT)
     await until(lambda: calls != [])
     await until(lambda: rig.manager._suspension_cleanups == {})
-    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert calls == [ACCT]
+    assert rig.cancel_seen == ["ord-1"]
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
-async def test_resume_while_the_sweep_waits_keeps_the_collected_stops(
-    rig: Rig,
-) -> None:
+async def test_resume_while_the_sweep_waits_keeps_the_sweep(rig: Rig) -> None:
+    """정리가 봇들을 기다리는 동안의 재개가 그 정리를 없애지 않는다."""
     calls = spy_cleanups(rig.manager)
     await make_bot(rig, Swallow, BOT)
     await make_bot(rig, Swallow, OTHER, run_timeout=LATER)
     for bot_id in (BOT, OTHER):
         await rig.start(bot_id)
-    stop = await rig.register_stop()
+    await rig.seed("ord-1")
     await _publish(rig, _suspended())
     await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and rig.clock.live(LATER) == 1)
     rig.clock.fire(RUN_TIMEOUT)
@@ -640,11 +637,12 @@ async def test_resume_while_the_sweep_waits_keeps_the_collected_stops(
     rig.clock.fire(LATER)
     await until(lambda: calls != [])
     await until(lambda: rig.manager._suspension_cleanups == {})
-    assert [(a, [o.stop_order_id for o in e]) for a, e in calls] == [(ACCT, [stop])]
+    assert calls == [ACCT]
+    assert rig.cancel_seen == ["ord-1"]
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
 
-async def test_bot_registered_on_a_suspended_account_leaves_no_empty_entry(
+async def test_bot_registered_on_a_suspended_account_logs_the_resume(
     arig: AccountRig, caplog: pytest.LogCaptureFixture
 ) -> None:
     arig.gated.prefix = "INSERT INTO bots"
@@ -658,7 +656,6 @@ async def test_bot_registered_on_a_suspended_account_leaves_no_empty_entry(
     await asyncio.wait_for(creating, 5)
     await until(lambda: arig.sup().state.account_suspended)
     await asyncio.wait_for(arig.sup().join(), 5)
-    assert arig.manager._left_stops == {}
     caplog.set_level(logging.INFO, logger="ante.bot.manager")
     await _publish(arig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
     assert f"계좌 활성화: account={ACCT}" in caplog.messages
@@ -727,11 +724,11 @@ def spy_rounds(manager: BotManager) -> list[asyncio.Task[Any]]:
     rounds: list[asyncio.Task[Any]] = []
     real = manager._sweep_round
 
-    async def counted(account_id: str, expired: list[StopOrder]) -> None:
+    async def counted(account_id: str) -> None:
         task = asyncio.current_task()
         assert task is not None
         rounds.append(task)
-        await real(account_id, expired)
+        await real(account_id)
 
     manager._sweep_round = counted  # type: ignore[method-assign]
     return rounds
@@ -743,7 +740,7 @@ def break_sweep(
     """계좌의 정리를 예외로 끝낸다(``hold`` 가 있으면 첫 회차를 그것에 붙잡는다)."""
     entered: list[str] = []
 
-    async def broken(account_id: str, expired: tuple[StopOrder, ...]) -> Any:
+    async def broken(account_id: str) -> Any:
         entered.append(account_id)
         if hold is not None and len(entered) == 1:
             await hold.wait()
@@ -823,7 +820,7 @@ async def test_overlapping_suspensions_rerun_the_sweep_once_in_the_same_task(
         rig.cancel_gate.set()
     await until(lambda: rig.manager._suspension_cleanups == {})
     assert len(rounds) == 2 and rounds[0] is rounds[1]
-    assert rig.manager._suspension_rerun == {}
+    assert rig.manager._suspension_rerun == set()
     assert rig.cancel_seen == ["ord-1"]
     assert len(rig.notes(SWEEP_TITLE)) == 1
 
@@ -848,7 +845,7 @@ async def test_failed_rounds_run_only_what_suspensions_booked(
     await until(lambda: rig.manager._suspension_cleanups == {})
     assert len(rounds) == 1 + booked and len(set(rounds)) == 1
     assert len(rig.notes(FAILURE_TITLE)) == 1 + booked
-    assert rig.manager._suspension_rerun == {}
+    assert rig.manager._suspension_rerun == set()
 
 
 async def test_restart_during_the_sweep_recheck_skips_the_order(
@@ -903,46 +900,30 @@ async def test_suspension_sweeps_every_bot_and_orphan_only_in_its_account(
     for bot_id in ("bot-err", "bot-far"):
         await asyncio.wait_for(arig.manager.start_bot(bot_id), 5)
     await until(lambda: arig.clock.live(COOLDOWN) == 2)
-    stops = []
     for bot_id in ("bot-run", "bot-stp", "bot-new", "bot-err"):
         await arig.seed(f"ord-{bot_id}", bot_id=bot_id)
-        stops.append(await arig.register_stop(bot_id))
+        arig.manager._bots[bot_id]._ctx.modify_order("ord-held", price=1.0)
     await arig.seed("ord-ghost", bot_id="ghost")
     await seed_in(arig, "ord-far", "bot-far", ACCT2)
-    far_stop = await arig.stops.register(
-        order_id="req-bot-far",
-        bot_id="bot-far",
-        strategy_id="s-bot-far",
-        symbol="005930",
-        side="sell",
-        quantity=5.0,
-        order_type="stop",
-        stop_price=9_000.0,
-        account_id=ACCT2,
-    )
+    arig.manager._bots["bot-far"]._ctx.modify_order("ord-held", price=1.0)
     await _publish(arig, _suspended())
     await until(lambda: arig.notes(SWEEP_TITLE) != [])
     await until(lambda: arig.manager._suspension_cleanups == {})
     assert sorted(arig.cancel_seen) == sorted(
         ["ord-bot-run", "ord-bot-stp", "ord-bot-new", "ord-bot-err", "ord-ghost"]
     )
-    expired = arig.of(StopOrderExpiredEvent)
-    assert sorted(e.stop_order_id for e in expired) == sorted(stops)
-    assert {e.reason for e in expired} == {"account_suspended"}
+    held = {b: len(bot._ctx._pending_actions) for b, bot in arig.manager._bots.items()}
+    assert {b for b, count in held.items() if count} == {"bot-far"}
+    assert len(held) == 5
     assert [r.order_id for r in await arig.tracker.get_open_orders(ACCT2)] == [
         "ord-far"
     ]
-    assert [o.stop_order_id for o in arig.stops.active_orders] == [far_stop]
     assert arig.sup("bot-far").state.stage is Stage.RESTART_WAIT
     assert arig.manager.get_bot("bot-far").status is BotStatus.ERROR
     assert len(arig.notes(SWEEP_TITLE)) == 1
     [note] = arig.notes(SWEEP_TITLE)
     assert (note.category, note.level) == ("system", "info")
-    lines = note.message.split("\n")
-    assert f"계좌 `{ACCT}`" in lines
-    assert "미체결 주문 취소: 5건 (실패 0건)" in lines
-    assert "스탑 주문 만료: 4건" in lines
-    assert not any(line.startswith("취소하지 않고 남긴") for line in lines)
+    assert note.message == f"계좌 `{ACCT}`\n미체결 주문 취소: 5건 (실패 0건)"
 
 
 async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
@@ -969,100 +950,7 @@ async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
     assert rig.notes(FAILURE_TITLE) == []
 
 
-# ── #3720: 버려진 정리 단계의 늦은 스탑 만료, 정리의 기한 ──
-
-LATE_STOP_LOG = f"버린 단계의 늦은 스탑 만료 1건 — 계좌에 넘기지 않는다: {BOT}"
-
-
-class HeldExpiry:
-    """무장한 뒤의 스탑 만료는 만료한 뒤 ``gate`` 가 열릴 때까지 돌려주지 않는다."""
-
-    def __init__(self, rig: Rig) -> None:
-        self.gate = asyncio.Event()
-        self.armed = False
-        self.calls = 0
-        self.entered = 0
-        real = rig.stops.expire_for_bot
-
-        async def held(bot_id: str, reason: str) -> list[StopOrder]:
-            expired = await real(bot_id, reason)
-            self.calls += 1
-            if self.armed:
-                self.entered += 1
-                await self.gate.wait()
-            return expired
-
-        rig.stops.expire_for_bot = held  # type: ignore[method-assign]
-
-
-@pytest.mark.deadline_fact("step", "계좌 정지의 스탑 만료 단계를 기한으로 버린다")
-@pytest.mark.parametrize("late", ["before_resume", "after_resume", "next_sweep"])
-async def test_late_stop_expiry_of_an_abandoned_step_stays_out_of_the_next_sweep(
-    rig: Rig, caplog: pytest.LogCaptureFixture, late: str
-) -> None:
-    """표 3행: 계좌 정지의 정리 단계가 기한에 버려진 뒤 늦게 낸 스탑 만료는 재개 앞,
-    재개 뒤, 다음 정지의 정리가 기다리는 동안의 어디에 닿아도 다음 정지의 결과 알림에
-    들지 않고 경고 로그만 남긴다.
-
-    ``next_sweep`` 의 차례: 첫 정리가 끝난 뒤에도 그 단계의 만료를 붙든 채 재개하고
-    다시 정지한다. 새 정지의 스탑 만료도 같은 관문에 붙들려 그 정리가 기다리는 동안
-    관문을 놓는다 — 늦은 만료가 새 정리의 모음에 닿는 자리다.
-    """
-    caplog.set_level(logging.WARNING, logger="ante.bot")
-    held = HeldExpiry(rig)
-    manager = rig.manager
-
-    def landed() -> bool:
-        return bool(manager._left_stops.get(ACCT)) or LATE_STOP_LOG in caplog.messages
-
-    try:
-        await make_bot(rig, Swallow)
-        await rig.start()
-        await rig.seed("ord-1")
-        await _publish(rig, _suspended())
-        await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1 and held.calls == 1)
-        await rig.register_stop()
-        held.armed = True
-        rig.clock.fire(RUN_TIMEOUT)
-        await until(
-            lambda: held.entered == 1 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
-        )
-        rig.clock.fire(STEP_DEADLINE_SECONDS)
-        await until(
-            lambda: (
-                len(rig.notes(SWEEP_TITLE)) == 1
-                and manager._settling == set()
-                and manager._suspension_cleanups == {}
-            )
-        )
-        if late == "before_resume":
-            held.gate.set()
-            await until(landed)
-        await _publish(rig, AccountActivatedEvent(account_id=ACCT, activated_by="test"))
-        await until(lambda: not rig.sup().state.account_suspended)
-        if late == "after_resume":
-            held.gate.set()
-            await until(landed)
-        await rig.seed("ord-2")
-        await _publish(rig, _suspended())
-        if late == "next_sweep":
-            await until(lambda: held.entered == 2 and len(manager._settling) == 1)
-            held.gate.set()
-            await until(landed)
-        await until(
-            lambda: (
-                len(rig.notes(SWEEP_TITLE)) == 2
-                and manager._settling == set()
-                and manager._suspension_cleanups == {}
-            )
-        )
-    finally:
-        held.gate.set()
-    first, second = rig.notes(SWEEP_TITLE)
-    assert "스탑 주문 만료: 0건" in first.message
-    assert "스탑 주문 만료: 0건" in second.message
-    assert rig.cancel_seen == ["ord-1", "ord-2"]
-    assert LATE_STOP_LOG in caplog.messages
+# ── #3720: 정리의 기한 ──
 
 
 async def test_the_account_sweep_has_no_deadline_and_reports_after_the_broker(

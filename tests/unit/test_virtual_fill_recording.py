@@ -579,7 +579,7 @@ async def test_sell_above_holdings_fails_and_keeps_position(stack: _Stack) -> No
 
 @pytest.mark.parametrize(
     ("order_type", "reason"),
-    [("market", "stop_triggered: stop-1"), ("limit", "liquidation: bot stop")],
+    [("market", "stop loss"), ("limit", "liquidation: bot stop")],
 )
 async def test_stop_and_liquidation_sells_above_holdings_fail_alike(
     stack: _Stack, order_type: str, reason: str

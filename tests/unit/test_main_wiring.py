@@ -63,7 +63,6 @@ from ante.eventbus.events import (
     OrderRequestEvent,
     OrderSubmittedEvent,
     OrderValidatedEvent,
-    StopOrderExpiredEvent,
 )
 from ante.ipc.client import IPCClient
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -380,7 +379,6 @@ async def _force_close(s: main_module.Services) -> None:
     """
     for task in (
         s.readiness_self_healing_task,
-        s.stop_session_expiry_task,
         s.audit_cleanup_task,
         s.event_log_cleanup_task,
         s.approval_expire_task,
@@ -397,8 +395,6 @@ async def _force_close(s: main_module.Services) -> None:
     if s.treasury_manager is not None:
         for treasury in s.treasury_manager.list_all():
             await _best_effort(treasury.stop_sync)
-    if s.stop_order_manager is not None:
-        await _best_effort(s.stop_order_manager.stop)
     if s.ipc_server is not None:
         await _best_effort(s.ipc_server.stop_accepting)
         await _best_effort(lambda: s.ipc_server.drain_connections(timeout=1.0))
@@ -492,23 +488,6 @@ def _approved_stop_limit_sell(account_id: str) -> OrderApprovedEvent:
     )
 
 
-async def _register_stop(
-    s: main_module.Services, *, side: str = "sell", stop_price: float = 95.0
-) -> None:
-    """스탑 관리자에 직접 등록한다. 조립에는 등록하는 자리가 없다(#3867)."""
-    await s.stop_order_manager.register(
-        order_id="stop-1",
-        bot_id="bot-1",
-        strategy_id="strategy-1",
-        symbol="005930",
-        side=side,
-        quantity=1.0,
-        order_type="stop",
-        stop_price=stop_price,
-        account_id="live-a",
-    )
-
-
 async def _wait_for(predicate: Callable[[], bool], *, guard: float = 10.0) -> None:
     """``predicate`` 가 참이 될 때까지 이벤트 루프에 양보한다(행 방지 상한만 둔다)."""
 
@@ -549,7 +528,7 @@ async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
     assemble: AssembleFn,
 ) -> None:
     """조립된 게이트웨이는 관리자의 목록에 없는 봇의 주문과 스톱지정가를 내지 않고,
-    있는 봇의 것은 낸다(봇의 관문의 배선). 스탑 관리자에는 아무것도 가지 않는다."""
+    있는 봇의 것은 낸다(봇의 관문의 배선)."""
     asm = await assemble([_kis_account("live-a")])
     s = asm.s
     await _fund(s, "live-a", "bot-1")
@@ -560,7 +539,6 @@ async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
 
     assert [e.error_code for e in cap.of(OrderFailedEvent)] == ["bot_deleted"] * 2
     assert [b for b in asm.brokers["live-a"].built if b.placed] == []
-    assert s.stop_order_manager.active_orders == []
     treasury = s.treasury_manager.get("live-a")
     assert treasury.get_reservations("bot-1") == {}
 
@@ -571,7 +549,6 @@ async def test_assembled_gateway_refuses_the_order_of_an_unlisted_bot(
     assert len(cap.of(OrderFailedEvent)) == 2
     kinds = [(e.order_type, e.stop_price) for e in cap.of(OrderSubmittedEvent)]
     assert kinds == [("limit", None), ("stop_limit", 95.0)]
-    assert s.stop_order_manager.active_orders == []
 
 
 async def test_assembled_delete_stalls_while_an_order_is_being_submitted(
@@ -1008,44 +985,6 @@ async def _signal_connect(asm: _Assembly, key: str = "signal-key") -> dict[str, 
         }
     )
     return response
-
-
-async def test_registered_stop_expires_in_session_expiry_loop(
-    assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """관리자에 등록된 스탑 주문이 세션 만료 루프의 sweep 에서 만료된다."""
-    from ante.gateway.stop_order import StopOrderManager
-
-    session_open = {"value": True}
-    monkeypatch.setattr(
-        StopOrderManager,
-        "_is_session_type_active_now",
-        lambda self, session_type, now: session_open["value"],
-    )
-    real_loop = main_module._stop_session_expiry_loop
-    sweeps: list[Any] = []
-
-    async def _loop_without_wait(manager: Any, interval: float = 60.0) -> None:
-        sweeps.append(manager)
-        await real_loop(manager, interval=0.0)
-
-    monkeypatch.setattr(main_module, "_stop_session_expiry_loop", _loop_without_wait)
-    asm = await assemble([_kis_account("live-a")])
-    s = asm.s
-    await _own_bot(asm, "live-a")
-    cap = _capture(s, StopOrderExpiredEvent)
-
-    await _register_stop(s, side="buy", stop_price=200.0)
-    await s.stop_order_manager.on_price_update(
-        "005930", 100.0, account_id="live-a", is_exchange_tick=True
-    )
-    assert cap.of(StopOrderExpiredEvent) == []
-    session_open["value"] = False
-    await _wait_for(lambda: bool(cap.of(StopOrderExpiredEvent)), guard=5.0)
-
-    assert len(sweeps) == 1
-    expired = cap.of(StopOrderExpiredEvent)
-    assert [(e.account_id, e.reason) for e in expired] == [("live-a", "session_ended")]
 
 
 async def test_market_buy_reserve_uses_price_of_own_account(
@@ -1628,10 +1567,10 @@ async def test_reconcile_disabled_lets_orders_through_on_every_account(
 # ── _shutdown 의 정리 순서 ────────────────────────────────────────────────────
 
 
-async def test_shutdown_stops_stop_order_manager_between_ipc_gate_and_bots(
+async def test_shutdown_refuses_new_connections_before_stopping_the_bots(
     assemble: AssembleFn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """종료 때 StopOrderManager.stop() 은 IPC 새 연결 차단 뒤, 봇 전체 중지 앞이다."""
+    """종료 때 IPC 의 새 연결 차단은 봇 전체 중지 앞이다."""
     asm = await assemble([])
     s = asm.s
     order: list[str] = []
@@ -1646,12 +1585,11 @@ async def test_shutdown_stops_stop_order_manager_between_ipc_gate_and_bots(
         monkeypatch.setattr(obj, name, _wrapped)
 
     _track(s.ipc_server, "stop_accepting")
-    _track(s.stop_order_manager, "stop")
     _track(s.bot_manager, "stop_all")
 
     await _shutdown_in_test(asm)
 
-    assert order == ["stop_accepting", "stop", "stop_all"]
+    assert order == ["stop_accepting", "stop_all"]
 
 
 async def test_shutdown_closes_rule_engines_between_bots_and_brokers(
@@ -2540,7 +2478,7 @@ async def test_boot_starts_no_market_stream_and_announces_none(
         before_gateway=recovery.before_gateway,
     )
     tasks = asyncio.all_tasks()
-    assert recovery.s.stop_session_expiry_task in tasks
+    assert recovery.s.event_log_cleanup_task in tasks
     assert [t.get_name() for t in tasks if t.get_name().startswith("stream-")] == []
 
     recovery.broker_returns()

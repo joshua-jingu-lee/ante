@@ -40,7 +40,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, Strategy, StrategyMeta
-from tests.unit._bot_supervisor_fakes import wait_closing
+from tests.unit._bot_supervisor_fakes import hold_drop, wait_closing
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -68,11 +68,11 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "end_run_suspension": (NONE, SENT, NONE, NONE, NONE),
     "end_run_shutdown": (NONE, SENT, NONE, NONE, NONE),
     "end_run_deleting": _ALL_NONE,
-    "expire_command": _CLOSED,
-    "expire_suspension": _CLOSED,
-    "expire_exhausted": _CLOSED,
-    "expire_wait_stop": _CLOSED,
-    "expire_deleting": _ALL_NONE,
+    "drop_command": _CLOSED,
+    "drop_suspension": _CLOSED,
+    "drop_exhausted": _CLOSED,
+    "drop_wait_stop": _CLOSED,
+    "drop_deleting": _ALL_NONE,
     "cancel_command": _CLOSED,
     "cancel_exhausted": _CLOSED,
     "cancel_wait_stop": _CLOSED,
@@ -86,7 +86,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "stopped": _CLOSED,
     "restart_wait": _CLOSED,
     "start_failed": _CLOSED,
-    "delete_expire": _ALL_NONE,
+    "delete_drop": _ALL_NONE,
     "delete_cancel": _ALL_NONE,
     "delete_detach": _ALL_NONE,
     "delete_save": _ALL_NONE,
@@ -110,12 +110,12 @@ ROWS: dict[str, tuple[str, ...]] = {
         "end_run_shutdown",
         "end_run_deleting",
     ),
-    "정지 정리: 스탑 만료와 버림": (
-        "expire_command",
-        "expire_suspension",
-        "expire_exhausted",
-        "expire_wait_stop",
-        "expire_deleting",
+    "정지 정리: 액션 버림": (
+        "drop_command",
+        "drop_suspension",
+        "drop_exhausted",
+        "drop_wait_stop",
+        "drop_deleting",
     ),
     "정지 정리: 열린 주문 취소": (
         "cancel_command",
@@ -134,7 +134,7 @@ ROWS: dict[str, tuple[str, ...]] = {
     "정지 뒤(쉼)": ("stopped",),
     "재시작 대기": ("restart_wait",),
     "시작에 실패해 쉼": ("start_failed",),
-    "삭제 정리: 스탑 만료": ("delete_expire",),
+    "삭제 정리: 액션 버림": ("delete_drop",),
     "삭제 정리: 열린 주문 취소": ("delete_cancel",),
     "삭제 정리: 떼어내기": ("delete_detach",),
     "삭제 정리: 저장과 환수": ("delete_save",),
@@ -333,17 +333,14 @@ class Drive:
         SCRIPT.data_gate.set()
         await asyncio.wait_for(self.rig.bus.publish(_signal("sig-fresh")), 5.0)
 
-    def hold_expire(self, step: StopStep | DeleteStep) -> None:
-        real = self.rig.stops.expire_for_bot
-
-        async def held(bot_id: str, reason: str) -> Any:
+    def hold_drop(self, step: StopStep | DeleteStep) -> None:
+        async def held() -> None:
             supervisor = self.rig.manager._supervisors.get(BOT)
             if supervisor is not None and supervisor.state.step is step:
                 SCRIPT.held.set()
                 await SCRIPT.hold.wait()
-            return await real(bot_id, reason)
 
-        self.monkeypatch.setattr(self.rig.stops, "expire_for_bot", held)
+        hold_drop(self.rig.manager._executors[BOT], held)
 
     def hold_reclaim(self) -> None:
         real = self.rig.treasury.reclaim_bot_reservations
@@ -520,8 +517,8 @@ async def _in_stop_step(d: Drive, step: StopStep, how: str) -> None:
         await d.step()
         armed.append(await d.arm_data())
     armed.append(await d.arm_fill())
-    if step is StopStep.EXPIRE_STOPS:
-        d.hold_expire(step)
+    if step is StopStep.DROP_ACTIONS:
+        d.hold_drop(step)
     elif step is StopStep.CANCEL_ORDERS:
         await d.hold_cancel()
     else:
@@ -592,8 +589,8 @@ async def _stopped_and_armed(d: Drive) -> list[asyncio.Future[Any]]:
 
 async def _in_delete_step(d: Drive, step: DeleteStep) -> None:
     armed = await _stopped_and_armed(d)
-    if step is DeleteStep.EXPIRE_STOPS:
-        d.hold_expire(step)
+    if step is DeleteStep.DROP_ACTIONS:
+        d.hold_drop(step)
     elif step is DeleteStep.CANCEL_ORDERS:
         await d.hold_cancel()
     elif step is DeleteStep.DETACH:
@@ -669,7 +666,7 @@ CASES: dict[str, Callable[[Drive], Awaitable[None]]] = {
     "stopped": _stopped,
     "restart_wait": _restart_wait,
     "start_failed": _start_failed,
-    "delete_expire": lambda d: _in_delete_step(d, DeleteStep.EXPIRE_STOPS),
+    "delete_drop": lambda d: _in_delete_step(d, DeleteStep.DROP_ACTIONS),
     "delete_cancel": lambda d: _in_delete_step(d, DeleteStep.CANCEL_ORDERS),
     "delete_detach": lambda d: _in_delete_step(d, DeleteStep.DETACH),
     "delete_save": lambda d: _in_delete_step(d, DeleteStep.SAVE),
@@ -680,7 +677,7 @@ CASES: dict[str, Callable[[Drive], Awaitable[None]]] = {
 for _how in ("command", "suspension", "shutdown", "deleting"):
     CASES[f"end_run_{_how}"] = lambda d, how=_how: _end_run(d, how)
 _STEPS = {
-    "expire": StopStep.EXPIRE_STOPS,
+    "drop": StopStep.DROP_ACTIONS,
     "cancel": StopStep.CANCEL_ORDERS,
     "reclaim": StopStep.RECLAIM,
 }
@@ -813,9 +810,9 @@ async def test_a_follow_up_with_a_pending_stop_during_a_delete_logs_the_stop(
     caplog.set_level(logging.WARNING, logger="ante.bot.bot")
     drive = Drive(rig, monkeypatch)
     armed = await _stopped_and_armed(drive)
-    drive.hold_expire(DeleteStep.EXPIRE_STOPS)
+    drive.hold_drop(DeleteStep.DROP_ACTIONS)
     drive.delete()
-    await drive.wait_held(DeleteStep.EXPIRE_STOPS)
+    await drive.wait_held(DeleteStep.DROP_ACTIONS)
     SCRIPT.hook = _blocking_hook(drive)
     await drive.release(*armed)
     SCRIPT.hook = lambda: None

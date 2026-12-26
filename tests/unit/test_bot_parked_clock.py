@@ -40,7 +40,6 @@ def _item(timer: TimerKind | None) -> Any:
     [
         (_frame(BotManager._stop_all_supervised), Sleep.CAP),
         (_frame(BotEffects._wait, _frame(BotEffects.close)), Sleep.CAP),
-        (_frame(BotEffects._wait, _frame(BotEffects._expire_now)), Sleep.STEP),
         (_frame(BotEffects._wait, _frame(BotEffects._clean_once)), Sleep.STEP),
         (_frame(BotEffects._wait, _frame(BotEffects._bounded)), Sleep.STEP),
         (_frame(BotSupervisor._edit), Sleep.STEP),

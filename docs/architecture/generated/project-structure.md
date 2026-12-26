@@ -246,8 +246,7 @@ src/ante/
 │   ├── data_provider.py              # GatewayDataProvider — 시세 조회 래퍼
 │   ├── gateway.py                    # APIGateway — rate limit, 캐시, 이벤트 기반 주문
 │   ├── queue.py                      # OrderQueue — 주문 큐 관리
-│   ├── rate_limiter.py               # RateLimiter — 호출 빈도 제한
-│   └── stop_order.py                 # StopOrderManager — 스탑 주문 에뮬레이션 (KRX 대응)
+│   └── rate_limiter.py               # RateLimiter — 호출 빈도 제한
 ├── instrument/
 │   ├── __init__.py
 │   ├── models.py                     # Instrument — 종목 메타데이터 (frozen dataclass)

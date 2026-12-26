@@ -159,7 +159,7 @@ def direct_submits(sources: _Sources) -> set[_Site]:
 
 
 def stop_registrations(sources: _Sources) -> set[_Site]:
-    """``StopOrderManager.register`` 를 부르는 자리.
+    """스탑을 등록하는 자리.
 
     ``register`` 는 전략, 멤버, 명령의 등록에도 쓰는 이름이라, 부르는 쪽의 이름에
     ``stop`` 이 들거나 ``stop_price`` 를 넘기는 것만 센다.
