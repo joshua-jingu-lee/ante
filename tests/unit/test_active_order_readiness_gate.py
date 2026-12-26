@@ -1916,6 +1916,43 @@ class TestVirtualRoutingMarkerP2:
         assert cap.failed == []  # non-LIVE terminal 중복 없음(finding 1).
         assert cap.submitted == []
 
+    @pytest.mark.parametrize("order_type", ["limit", "market", "stop_limit"])
+    @pytest.mark.parametrize("gateway_first", [False, True])
+    @pytest.mark.parametrize("unknown", ["lookup-failed", "mode-missing"])
+    async def test_an_order_the_executor_ended_is_not_submitted(
+        self, unknown: str, gateway_first: bool, order_type: str
+    ) -> None:
+        """실행기만 계좌를 확인하지 못하고 게이트웨이는 실전으로 읽어도 실패 하나,
+        알림 하나, 증권사의 요청 0이다(#3867)."""
+        bus = EventBus()
+        cap = _capture(bus)
+        broker = self._broker()
+        live = make_account(ACCOUNT, trading_mode=TradingMode.LIVE)
+        _, gw, vexec_svc = self._wire(
+            bus,
+            account=live,
+            registry=ready_registry(ACCOUNT),
+            broker=broker,
+            gateway_first=gateway_first,
+        )
+        if unknown == "lookup-failed":
+            vexec_svc.get = AsyncMock(side_effect=RuntimeError("meta boom"))
+            code = "account_status_unavailable"
+        else:
+            blank = make_account(ACCOUNT, trading_mode=TradingMode.LIVE)
+            blank.trading_mode = None  # type: ignore[assignment]
+            vexec_svc.get = AsyncMock(return_value=blank)
+            code = "account_not_ready"
+        event = self._approved_of(order_type)
+
+        await bus.publish(event)
+
+        assert getattr(event, "_virtual_handled", False) is True
+        assert [e.error_code for e in cap.failed] == [code]
+        assert _notif_count(cap) == 1
+        broker.place_order.assert_not_called()
+        assert cap.submitted == cap.filled == []
+
     @staticmethod
     def _recording_fill_applier() -> MagicMock:
         class _InsufficientError(Exception):

@@ -1,9 +1,7 @@
-"""Treasury 매수 stop / stop_limit no-reserve 정책 회귀 테스트 (#1337).
+"""규칙 엔진을 거치지 않고 온 매수 스탑과, 매도와 시장가와 지정가의 예약 (#3867).
 
-정책 (사용자 승인, 2026-05-08):
-- 매수 stop / stop_limit 주문은 등록 시점에 자금 잠금하지 않는다.
-- 트리거 발동 시 변환된 일반 매수 주문이 정상 reserve 절차를 거친다.
-- 매도 stop, market buy, limit buy 동작에는 영향이 없다.
+매수 ``stop_limit`` 의 예약은 ``test_stop_limit_reservation.py`` 가 본다. ``stop`` 은
+규칙 엔진이 앞에서 거부한다. 그래도 닿으면 예약할 가격이 없으므로 거부로 끝난다.
 """
 
 from __future__ import annotations
@@ -61,88 +59,14 @@ async def treasury(db, eventbus):
     return t
 
 
-class TestBuyStopNoReserve:
-    async def test_buy_stop_approved_without_reserve(self, treasury, eventbus):
-        """side=buy, order_type=stop, price=None이어도 reserve 없이 승인된다."""
+class TestReserveByType:
+    async def test_a_buy_stop_without_a_price_is_refused(self, treasury, eventbus):
+        """예약 없이 승인되지 않고, 예산도 바뀌지 않는다."""
         await treasury.allocate("bot1", 1_000_000.0)
-
         approved: list[OrderApprovedEvent] = []
         rejected: list[OrderRejectedEvent] = []
         eventbus.subscribe(OrderApprovedEvent, lambda e: approved.append(e))
         eventbus.subscribe(OrderRejectedEvent, lambda e: rejected.append(e))
-
-        await eventbus.publish(
-            OrderValidatedEvent(
-                order_id="ord-stop-1",
-                bot_id="bot1",
-                strategy_id="A7",
-                symbol="069500",
-                side="buy",
-                quantity=1.0,
-                price=None,
-                order_type="stop",
-                stop_price=1000.0,
-                account_id=ACCOUNT_ID,
-            )
-        )
-
-        assert len(rejected) == 0, (
-            "매수 stop은 reserve_amount_invalid 등으로 거부되어선 안 된다 (#1337)."
-        )
-        assert len(approved) == 1
-        evt = approved[0]
-        assert evt.order_id == "ord-stop-1"
-        assert evt.order_type == "stop"
-        assert evt.side == "buy"
-        assert evt.reserved_amount == 0.0
-        assert evt.stop_price == 1000.0
-        assert evt.account_id == ACCOUNT_ID
-
-    async def test_buy_stop_limit_approved_without_reserve(self, treasury, eventbus):
-        """stop_limit (price/stop_price 모두 있음) → reserve 없이 승인."""
-        await treasury.allocate("bot1", 1_000_000.0)
-
-        approved: list[OrderApprovedEvent] = []
-        rejected: list[OrderRejectedEvent] = []
-        eventbus.subscribe(OrderApprovedEvent, lambda e: approved.append(e))
-        eventbus.subscribe(OrderRejectedEvent, lambda e: rejected.append(e))
-
-        await eventbus.publish(
-            OrderValidatedEvent(
-                order_id="ord-stoplim-1",
-                bot_id="bot1",
-                strategy_id="A7",
-                symbol="069500",
-                side="buy",
-                quantity=2.0,
-                price=1050.0,
-                order_type="stop_limit",
-                stop_price=1000.0,
-                account_id=ACCOUNT_ID,
-            )
-        )
-
-        assert len(rejected) == 0
-        assert len(approved) == 1
-        evt = approved[0]
-        assert evt.order_type == "stop_limit"
-        assert evt.reserved_amount == 0.0
-        assert evt.price == 1050.0
-        assert evt.stop_price == 1000.0
-
-    async def test_buy_stop_does_not_alter_unallocated(self, treasury, eventbus):
-        """매수 stop 처리 후 잔액 invariant가 유지된다.
-
-        unallocated, budget.available, budget.reserved 모두 변하지 않아야
-        reserve가 호출되지 않았음을 보장한다.
-        """
-        await treasury.allocate("bot1", 1_000_000.0)
-
-        unalloc_before = treasury.unallocated
-        budget_before = treasury.get_budget("bot1")
-        assert budget_before is not None
-        available_before = budget_before.available
-        reserved_before = budget_before.reserved
 
         await eventbus.publish(
             OrderValidatedEvent(
@@ -159,11 +83,9 @@ class TestBuyStopNoReserve:
             )
         )
 
-        assert treasury.unallocated == unalloc_before
-        budget_after = treasury.get_budget("bot1")
-        assert budget_after is not None
-        assert budget_after.available == available_before
-        assert budget_after.reserved == reserved_before
+        assert approved == []
+        assert [e.reason.split(":")[0] for e in rejected] == ["reserve_amount_invalid"]
+        assert treasury.get_available("bot1") == 1_000_000.0
         assert treasury.get_reservations("bot1") == {}
 
     async def test_sell_stop_unaffected(self, treasury, eventbus):
