@@ -133,9 +133,12 @@ def _violations(modules: dict[str, ast.Module]) -> tuple[Counter[str], list[str]
 
 @pytest.fixture(scope="module")
 def modules() -> dict[str, ast.Module]:
+    """이벤트나 빌더의 이름이 글자로 나오는 모듈만 읽는다(나머지에는 볼 것이 없다)."""
+    names = (*_CHAIN, _BUILDER)
     parsed = {
         path.relative_to(_REPO_ROOT).as_posix(): _parse_module(path)
         for path in _iter_python_files(_SRC_ROOT)
+        if any(name in path.read_text(encoding="utf-8") for name in names)
     }
     assert None not in parsed.values()
     return {path: module for path, module in parsed.items() if module is not None}
