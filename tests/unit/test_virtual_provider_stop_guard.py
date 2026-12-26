@@ -97,7 +97,7 @@ async def ledger(tmp_path, eventbus):
 
 
 class TestVirtualProviderStopGuard:
-    @pytest.mark.parametrize("order_type", ["stop", "stop_limit", "LIMIT"])
+    @pytest.mark.parametrize("order_type", ["stop", "stop_limit", "LIMIT", []])
     @pytest.mark.parametrize("side", ["buy", "sell"])
     @pytest.mark.parametrize("price", [None, 1050.0])
     async def test_a_type_the_virtual_account_does_not_take_fails(

@@ -83,13 +83,37 @@ def _named(node: ast.AST) -> str:
     return str(getattr(node, "attr", getattr(node, "id", "")))
 
 
+def _renamed(nodes: list[tuple[_Site, ast.AST]], suffix: str) -> set[tuple[_Site, str]]:
+    """이름이 ``suffix`` 로 끝나는 값을 옮겨 담은 (자리, 새 이름)."""
+    found: set[tuple[_Site, str]] = set()
+    for site, node in nodes:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if _named(value).endswith(suffix):
+            found |= {(site, t.id) for t in targets if isinstance(t, ast.Name)}
+    return found
+
+
 def stop_sites(sources: _Sources) -> set[_Site]:
-    """유형을 ``"stop"`` 과 견주거나, ``"stop"`` 이 든 유형의 모음을 둔 자리."""
+    """유형을 ``"stop"`` 과 견주거나, ``"stop"`` 이 든 유형의 모음을 둔 자리.
+
+    유형은 이름이 ``order_type`` 으로 끝나는 값과, 같은 함수에서 그것을 옮겨 담은
+    이름이다. 함수의 밖으로 넘긴 값은 보지 않는다(그 동작은 전수 표가 본다).
+    """
     found: set[_Site] = set()
-    for site, node in _nodes(sources):
+    nodes = list(_nodes(sources))
+    renamed = _renamed(nodes, "order_type")
+    for site, node in nodes:
         if isinstance(node, ast.Compare):
             sides = [node.left, *node.comparators]
-            typed = any(_named(side).endswith("order_type") for side in sides)
+            typed = any(
+                _named(side).endswith("order_type") or (site, _named(side)) in renamed
+                for side in sides
+            )
             if typed and any("stop" in _texts(side) for side in sides):
                 found.add(site)
         elif isinstance(node, ast.Match) and _named(node.subject) == "order_type":
@@ -112,10 +136,50 @@ def undefined(registry: Mapping[str, type]) -> set[str]:
 
 
 def builders(sources: _Sources, event: str) -> set[_Site]:
+    """이벤트를 만드는 자리. 같은 파일에서 별명으로 들여오거나 옮겨 담은 것도 센다."""
+    nodes = list(_nodes(sources))
+    names = {(site[0], name) for site, name in _renamed(nodes, event)}
+    for site, node in nodes:
+        if isinstance(node, ast.ImportFrom):
+            names |= {
+                (site[0], a.asname or a.name) for a in node.names if a.name == event
+            }
+    return {
+        site
+        for site, node in nodes
+        if isinstance(node, ast.Call)
+        and (_named(node.func) == event or (site[0], _named(node.func)) in names)
+    }
+
+
+def direct_submits(sources: _Sources) -> set[_Site]:
+    """규칙과 자금을 지나지 않는 ``APIGateway.submit_order`` 를 꺼내 쓰는 자리.
+
+    그 이름의 메서드는 이것뿐이라 속성의 이름만 본다.
+    """
     return {
         site
         for site, node in _nodes(sources)
-        if isinstance(node, ast.Call) and _named(node.func) == event
+        if isinstance(node, ast.Attribute) and node.attr == "submit_order"
+    }
+
+
+def stop_registrations(sources: _Sources) -> set[_Site]:
+    """``StopOrderManager.register`` 를 부르는 자리.
+
+    ``register`` 는 전략, 멤버, 명령의 등록에도 쓰는 이름이라, 부르는 쪽의 이름에
+    ``stop`` 이 들거나 ``stop_price`` 를 넘기는 것만 센다.
+    """
+    return {
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "register"
+        and (
+            "stop" in _named(node.func.value)
+            or any(k.arg == "stop_price" for k in node.keywords)
+        )
     }
 
 
@@ -175,6 +239,14 @@ def test_an_order_is_validated_and_approved_only_behind_the_check() -> None:
     assert not validated_before_the_check(sources)
 
 
+def test_no_order_goes_around_the_rules_and_the_budget() -> None:
+    sources = _sources()
+    assert direct_submits(sources) == set()
+    assert stop_registrations(sources) == {
+        ("gateway/gateway.py", "APIGateway._register_stop")
+    }
+
+
 def test_paper_is_read_in_one_place() -> None:
     assert paper_reads(_sources()) == {("broker/kis.py", "reads_paper")}
 
@@ -217,6 +289,61 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
 def test_a_revived_stop_is_found(path: str, old: str, new: str) -> None:
     extra = stop_sites(_changed(path, old, new)) - STOP_SITES
     assert {site[0] for site in extra} == {path}
+
+
+@pytest.mark.parametrize("line", ["kind = event.order_type", "kind: str = order_type"])
+def test_a_stop_compared_under_another_name_is_found(line: str) -> None:
+    source = f"def f(event, order_type):\n    {line}\n    return kind == 'stop'\n"
+    other = "def f(command):\n    kind = command.name\n    return kind == 'stop'\n"
+    assert stop_sites({"a.py": source, "b.py": other}) == {("a.py", "f")}
+
+
+_LIVE = "bot/providers/live.py"
+
+
+def _with_function(body: str) -> dict[str, str]:
+    """실전 봇의 모듈 끝에 우회로 하나를 더한 사본."""
+    return {
+        **_sources(),
+        _LIVE: _sources()[_LIVE] + f"\n\nasync def _sneak(x):\n{body}",
+    }
+
+
+@pytest.mark.parametrize("event", ["OrderApprovedEvent", "OrderValidatedEvent"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    from ante.eventbus.events import {0}\n    await x.publish({0}())\n",
+        "    from ante.eventbus.events import {0} as Aka\n    await x.publish(Aka())\n",
+        "    from ante.eventbus import events\n    await x.publish(events.{0}())\n",
+        "    from ante.eventbus import events\n    made = events.{0}\n    made()\n",
+    ],
+    ids=["plain", "alias", "module", "assigned"],
+)
+def test_a_new_place_that_makes_the_event_is_found(event: str, body: str) -> None:
+    extra = builders(_with_function(body.format(event)), event)
+    assert extra - builders(_sources(), event) == {(_LIVE, "_sneak")}
+
+
+@pytest.mark.parametrize(
+    "body", ["    await x.submit_order()\n", "    f = x.submit_order\n"]
+)
+def test_a_direct_submit_is_found(body: str) -> None:
+    assert direct_submits(_with_function(body)) == {(_LIVE, "_sneak")}
+
+
+@pytest.mark.parametrize(
+    ("body", "seen"),
+    [
+        ("    await x.stops.register(1)\n", True),
+        ("    await x._stop_order_manager.register(1)\n", True),
+        ("    await x.manager.register(stop_price=1)\n", True),
+        ("    await x.registry.register(1)\n", False),
+    ],
+)
+def test_a_direct_stop_registration_is_found(body: str, seen: bool) -> None:
+    extra = stop_registrations(_with_function(body)) - stop_registrations(_sources())
+    assert extra == ({(_LIVE, "_sneak")} if seen else set())
 
 
 def test_a_second_definition_is_found() -> None:

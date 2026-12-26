@@ -388,6 +388,25 @@ async def test_the_notice_names_the_order(
     ]
 
 
+@pytest.mark.parametrize("kind", ["", " ", "market ", "Market"])
+@pytest.mark.parametrize("name", ["virtual-kis", "kis-real"])
+async def test_a_blank_or_padded_type_is_not_read_as_market(
+    build: Build, name: str, kind: str
+) -> None:
+    chain = await build(ACCOUNTS[name][0])
+    await chain.ask(kind)
+    assert chain.counts() == REFUSED
+
+
+async def test_the_notice_keeps_its_shape_with_odd_values(virtual: Chain) -> None:
+    """긴 값은 줄이고 백틱은 지워, 전송의 길이 제한과 서식을 깨지 않는다."""
+    await virtual.ask("st`op" + "x" * 5000, symbol="0`05930")
+
+    (note,) = virtual.seen[NotificationEvent]
+    line = note.message.splitlines()[1]
+    assert line == f"매도 `005930` · 유형 `{('stop' + 'x' * 5000)[:200]}…`"
+
+
 @pytest.mark.parametrize("kind", ["stop", None, [], {"a": 1}])
 async def test_the_same_order_is_told_once_and_rejected_every_time(
     virtual: Chain, kind: Any
@@ -758,7 +777,10 @@ async def test_a_failed_lookup_leaves_a_stop_limit_to_the_gateway(
 async def test_a_failed_lookup_still_fails_the_other_types(
     build: Build, kind: str
 ) -> None:
-    """시장가와 지정가의 조회 실패는 전과 같이 실행기의 실패로 끝난다."""
+    """시장가와 지정가의 조회 실패는 전과 같이 실행기의 실패로 끝난다.
+
+    게이트웨이의 제출도 함께 나간다. 전부터 있던 동작이고 옳다고 정한 것이 아니다.
+    """
     chain = await _executor_without_account(build)
 
     await chain.bus.publish(approved(kind))
