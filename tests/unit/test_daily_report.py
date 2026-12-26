@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 
 from ante.core import clock
+from ante.core.database import Database
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import DailyReportEvent, NotificationEvent
 from ante.trade.daily_report import (
@@ -20,6 +21,7 @@ from ante.trade.daily_report import (
     format_currency,
 )
 from ante.trade.models import PositionSnapshot, TradeRecord, TradeStatus
+from ante.treasury import Treasury
 
 KST = timezone(timedelta(hours=9))
 
@@ -308,6 +310,42 @@ class TestPerformanceMetrics:
         await scheduler.run_once(target_date=date(2026, 3, 19))
 
         assert report_events[0].daily_return == 0.0
+
+    @pytest.mark.parametrize("traded", [True, False])
+    async def test_daily_pnl_zero_when_no_prev_snapshot(
+        self, scheduler, trade_recorder, eventbus, treasury, traded
+    ):
+        """daily_pnl = 0 when no yesterday snapshot, with or without trades (#3822)."""
+        trade_recorder.get_trades.return_value = [_make_trade("buy")] if traded else []
+        treasury.get_daily_snapshot.return_value = None
+
+        report_events: list[DailyReportEvent] = []
+        eventbus.subscribe(DailyReportEvent, lambda e: report_events.append(e))
+
+        await scheduler.run_once(target_date=date(2026, 3, 19))
+
+        (event,) = report_events
+        assert (event.daily_pnl, event.daily_return) == (0.0, 0.0)
+        assert event.net_trade_amount == (500_000.0 if traded else 0.0)
+        assert event.unrealized_pnl == pytest.approx(500_000.0)
+
+    async def test_daily_pnl_uses_the_formula_when_yesterday_held_nothing(
+        self, scheduler, trade_recorder, eventbus, treasury
+    ):
+        """A yesterday row whose evaluation is 0 still goes through the formula."""
+        trade_recorder.get_trades.return_value = [
+            _make_trade("buy", price=990_000.0, quantity=10.0)
+        ]
+        treasury.get_daily_snapshot.return_value = {"ante_eval_amount": 0.0}
+
+        report_events: list[DailyReportEvent] = []
+        eventbus.subscribe(DailyReportEvent, lambda e: report_events.append(e))
+
+        await scheduler.run_once(target_date=date(2026, 3, 19))
+
+        (event,) = report_events
+        assert event.daily_pnl == pytest.approx(100_000.0)
+        assert event.daily_return == 0.0
 
     async def test_unrealized_pnl(self, scheduler, trade_recorder, eventbus, treasury):
         """unrealized_pnl = ante_eval - ante_purchase."""
@@ -856,6 +894,119 @@ class TestLoopDate:
         assert [e.report_date for e in events] == ["2026-11-24"]
         treasury.get_daily_snapshot.assert_awaited_once_with("2026-11-23")
         treasury.save_daily_snapshot.assert_awaited_once_with("2026-11-24")
+
+
+# ── a day whose run time passed while the server was down (#3822) ──
+
+
+class TestMissedRunTime:
+    """실행 시각에 서버가 꺼져 있던 날은 보고도 스냅샷도 없고, 다시 띄워도 채우지
+    않는다. 그 다음 날의 손익은 0이다 — 실제 루프, 실제 Treasury, 실제 DB."""
+
+    @pytest.fixture
+    async def db(self, tmp_path):
+        database = Database(str(tmp_path / "report.db"))
+        await database.connect()
+        try:
+            yield database
+        finally:
+            await database.close()
+
+    async def _restart_after_run_time(
+        self,
+        monkeypatch,
+        manual_clock,
+        db,
+        performance_tracker,
+        trade_recorder,
+        position_history,
+    ):
+        """1월 1일의 행만 있는 채로, 1월 2일의 실행 시각이 지난 뒤에 띄워 두 번 돈다."""
+        bus = EventBus()
+        treasury = Treasury(db=db, eventbus=bus, account_id="acc-1", currency="KRW")
+        await treasury.initialize()
+        treasury._eval_amount = 9_000_000.0
+        await treasury.save_daily_snapshot("2026-01-01")
+        treasury._eval_amount = 10_000_000.0
+        manual_clock.advance(5 * 3600.0)
+        assert clock.now(KST) == datetime(2026, 1, 2, 17, 0, tzinfo=KST)
+        reports: list[DailyReportEvent] = []
+        bus.subscribe(DailyReportEvent, lambda e: reports.append(e))
+        sleeps: list[float] = []
+
+        async def passes(delay, *args, **kwargs):
+            if len(sleeps) == 2:
+                raise asyncio.CancelledError
+            sleeps.append(delay)
+            manual_clock.advance(delay)
+            if len(sleeps) == 2:
+                treasury._eval_amount = 10_300_000.0
+
+        monkeypatch.setattr("ante.trade.daily_report.asyncio.sleep", passes)
+        sched = DailyReportScheduler(
+            performance_tracker=performance_tracker,
+            trade_recorder=trade_recorder,
+            position_history=position_history,
+            eventbus=bus,
+            account_id="acc-1",
+            report_time=compute_report_time("15:30"),
+            treasury=treasury,
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await sched._loop()
+        assert sleeps == [23 * 3600.0, 24 * 3600.0]
+        rows = await treasury.get_snapshots("2026-01-01", "2026-01-31")
+        return reports, rows
+
+    async def test_missed_day_is_neither_reported_nor_filled(
+        self,
+        monkeypatch,
+        manual_clock,
+        db,
+        performance_tracker,
+        trade_recorder,
+        position_history,
+    ):
+        reports, rows = await self._restart_after_run_time(
+            monkeypatch,
+            manual_clock,
+            db,
+            performance_tracker,
+            trade_recorder,
+            position_history,
+        )
+
+        assert [e.report_date for e in reports] == ["2026-01-03", "2026-01-04"]
+        assert [r["snapshot_date"] for r in rows] == [
+            "2026-01-01",
+            "2026-01-03",
+            "2026-01-04",
+        ]
+
+    async def test_missed_gain_stays_out_of_the_next_daily_pnl(
+        self,
+        monkeypatch,
+        manual_clock,
+        db,
+        performance_tracker,
+        trade_recorder,
+        position_history,
+    ):
+        """빠진 날을 사이에 둔 100만원의 평가 차이는 다음 날의 손익에 들지 않는다."""
+        _, rows = await self._restart_after_run_time(
+            monkeypatch,
+            manual_clock,
+            db,
+            performance_tracker,
+            trade_recorder,
+            position_history,
+        )
+
+        stored = {r["snapshot_date"]: r for r in rows}
+        assert stored["2026-01-03"]["daily_pnl"] == 0.0
+        assert stored["2026-01-03"]["daily_return"] == 0.0
+        assert stored["2026-01-04"]["daily_pnl"] == pytest.approx(300_000.0)
+        assert stored["2026-01-04"]["daily_return"] == pytest.approx(0.03)
 
 
 # ── log lines carry the account (#3280) ──────────────

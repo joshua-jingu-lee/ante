@@ -9,7 +9,7 @@ pending ──→ approved ──→ (자동 실행 성공)
    │            │
    │            └──→ execution_failed (실행 실패)
    │                    │
-   │                    ├──→ approved (재승인 → 재실행)
+   │                    ├──→ approved (재승인 → 재실행, 기한 안에서만)
    │                    ├──→ abandoned (거절 — 종결)
    │                    ├──→ on_hold (보류)
    │                    └──→ cancelled (철회)
