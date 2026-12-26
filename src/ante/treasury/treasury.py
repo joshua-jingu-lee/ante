@@ -20,7 +20,11 @@ from ante.core.database import DatabaseError
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import OrderValidatedEvent
-from ante.treasury.exceptions import BotNotStoppedError, DuplicateReservationError
+from ante.treasury.exceptions import (
+    BotNotStoppedError,
+    DuplicateReservationError,
+    UnreadableFillsError,
+)
 from ante.treasury.models import BotBudget
 
 if TYPE_CHECKING:
@@ -863,7 +867,7 @@ class Treasury:
                 total += await self._awaiting_cost(order_id)
             except _UNREADABLE as exc:
                 key = ", ".join(getattr(exc, "__notes__", [])) or order_id
-                raise RuntimeError(
+                raise UnreadableFillsError(
                     "정산을 기다리는 체결을 읽지 못해 예산을 환수하지 않는다: "
                     f"{bot_id} — {key}"
                 ) from exc

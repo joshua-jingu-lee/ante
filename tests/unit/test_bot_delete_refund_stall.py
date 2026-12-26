@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 import ante.bot.lifecycle as lifecycle
+from ante.account.models import TradingMode
 from ante.approval.handlers import build_validators
 from ante.bot import BotStatus
 from ante.bot.exceptions import BotStateConflict
@@ -37,6 +38,7 @@ from ante.core import Database
 from ante.eventbus import EventBus
 from ante.main import _wire_bot_status_checkers
 from ante.strategy import StrategyContext
+from ante.trade.fill_outbox import FillOutbox
 from ante.treasury import Treasury
 from tests.unit.test_bot_entries_supervised import EntryRig
 from tests.unit.test_bot_manager_supervised import (
@@ -373,6 +375,33 @@ async def test_h_ipc_remove_answers_state_conflict_and_again_removes(
     again = await rig.send("bot.remove", bot_id=BOT)
     assert again["status"] == "ok"
     assert rig.treasury.unallocated == pytest.approx(BALANCE)
+
+
+async def test_h_ipc_remove_says_that_a_fill_could_not_be_read(rig: StallRig) -> None:
+    """읽지 못하는 체결이 막은 삭제의 답에만 까닭이 붙고, 코드와 답의 모양은 같다."""
+    await _funded(rig)
+    rig.treasury._gate_trading_mode = TradingMode.LIVE
+    outbox = rig.tracker._outbox = FillOutbox(rig.db)
+    await outbox.initialize()
+    await rig.seed("ord-1")
+    await rig.tracker.mark_terminal("ord-1", "cancelled")
+    await outbox.enqueue(fill_dedup_key="ord-1:1.0", payload={})
+    cause = "정산을 기다리는 체결의 기록을 읽지 못해 삭제하지 못했습니다"
+    unread = await rig.send("bot.remove", bot_id=BOT)
+    assert rig.code(unread) == "BOT_STATE_CONFLICT"
+    assert cause in unread["error"]["message"]
+    assert "서버 로그의 오류를 확인하세요" in unread["error"]["message"]
+    assert await _row(rig.db) == pytest.approx(BUDGET)
+    await outbox.mark_key_published("ord-1:1.0")
+    down = RefundDown(rig.db)
+    try:
+        other = await rig.send("bot.remove", bot_id=BOT)
+    finally:
+        down.restore()
+    assert cause not in other["error"]["message"]
+    assert unread["error"].keys() == other["error"].keys()
+    assert unread["error"]["code"] == other["error"]["code"]
+    assert (await rig.send("bot.remove", bot_id=BOT))["status"] == "ok"
 
 
 async def test_k_approval_delete_of_a_stalled_bot_validates_and_finishes(

@@ -7,6 +7,10 @@ class TreasuryError(Exception):
     pass
 
 
+class UnreadableFillsError(RuntimeError):
+    """정산을 기다리는 체결의 기록을 읽지 못해 예산을 환수하지 않음."""
+
+
 class InsufficientFundsError(TreasuryError):
     """자금 부족."""
 
