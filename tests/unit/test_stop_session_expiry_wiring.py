@@ -33,15 +33,15 @@ async def test_init_gateway_creates_session_expiry_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """_init_gateway 후 stop_session_expiry_task 가 생성되고 manager 참조가
-    api_gateway 와 **동일 인스턴스**로 보관된다.
+    보관된다. 게이트웨이에는 넘기지 않는다(#3867).
 
     배선 부재 회귀 락 — 수정 전에는 task 가 None 이었다.
     """
     captured: dict[str, Any] = {}
 
     class _FakeAPIGateway:
-        def __init__(self, *, stop_order_manager: Any, **kwargs: Any) -> None:
-            captured["gateway_manager"] = stop_order_manager
+        def __init__(self, **kwargs: Any) -> None:
+            captured["gateway"] = set(kwargs)
 
         def start(self) -> None:
             captured["started"] = True
@@ -72,8 +72,8 @@ async def test_init_gateway_creates_session_expiry_task(
     # task 가 생성되었고 살아 있다(배선 부재였다면 None).
     assert s.stop_session_expiry_task is not None
     assert not s.stop_session_expiry_task.done()
-    # manager 참조가 APIGateway 에 주입된 것과 동일 인스턴스.
-    assert s.stop_order_manager is captured["gateway_manager"]
+    assert s.stop_order_manager is not None
+    assert "stop_order_manager" not in captured["gateway"]
 
     # 정리: task cancel.
     s.stop_session_expiry_task.cancel()

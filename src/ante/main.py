@@ -826,7 +826,6 @@ async def _init_gateway(s: Services) -> None:
     s.api_gateway = APIGateway(
         account_service=s.account_service,
         eventbus=s.eventbus,
-        stop_order_manager=stop_order_manager,
         order_tracker=s.order_tracker,
         runtime_readiness=s.runtime_readiness,
         bot_gate=s.bot_manager,

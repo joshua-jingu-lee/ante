@@ -1110,26 +1110,27 @@ class TestVirtualRouting:
         # 메타 기반 라우팅이므로 _get_account(=svc.get) 를 단일 호출한다.
         svc.get.assert_awaited_once()
 
-    async def test_virtual_stop_preserves_stop_manager(self) -> None:
-        """virtual + stop → StopOrderManager 등록 보존(skip 통째 금지)."""
+    @pytest.mark.parametrize("order_type", ["stop", "stop_limit"])
+    async def test_a_virtual_stop_never_reaches_the_broker(
+        self, order_type: str
+    ) -> None:
+        """가상 계좌의 스탑은 게이트웨이만 부를 때도 나가지 않고 이벤트도 없다."""
         bus = EventBus()
+        cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
-        stop_mgr = MagicMock()
-        stop_mgr.register = AsyncMock(return_value="stop-1")
         virtual_acc = make_account(ACCOUNT, trading_mode=TradingMode.VIRTUAL)
         svc = _account_service(virtual_acc)
         svc.get_broker = AsyncMock(return_value=broker)
         gw = APIGateway(
             account_service=svc,
             eventbus=bus,
-            stop_order_manager=stop_mgr,
             runtime_readiness=ready_registry(ACCOUNT, trading_mode=TradingMode.VIRTUAL),
         )
-        await gw._on_order_approved(_approved(order_type="stop"))
+        await gw._on_order_approved(_approved(order_type=order_type))
 
-        stop_mgr.register.assert_called_once()
         broker.place_order.assert_not_called()
+        assert cap.failed == cap.submitted == []
 
     async def test_g8_virtual_market_price_failure_no_zero_fill(self) -> None:
         """G8: virtual 시장가 가격 조회 실패 → 0원 OrderFilledEvent 없음 +

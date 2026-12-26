@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
+from ante.account.gate import ACCOUNT_NOT_READY_REASON
 from ante.account.models import TradingMode
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
@@ -125,7 +126,6 @@ class VirtualExecutor:
     ) -> str | None:
         """G9 + G7 backstop — virtual 경로 최종 차단 사유 토큰(fail-closed)."""
         from ante.account.gate import (
-            ACCOUNT_NOT_READY_REASON,
             account_status_block_reason,
             active_trading_blocked,
             derive_account_status,
@@ -158,7 +158,6 @@ class VirtualExecutor:
     async def _fail_order(self, event: Any, *, error_message: str) -> None:
         """virtual 주문을 OrderFailedEvent 로 종결한다(fill 금지)."""
         from ante.account.gate import (
-            ACCOUNT_NOT_READY_REASON,
             ACCOUNT_STATUS_UNAVAILABLE_REASON,
             ACCOUNT_SUSPENDED_REASON,
             build_not_ready_notification,
@@ -222,16 +221,6 @@ class VirtualExecutor:
             )
             return
 
-        if fetch_failed and event.order_type == "stop_limit":
-            logger.warning(
-                "VirtualExecutor: 계좌 조회 실패 — stop_limit은 게이트웨이에 맡긴다 "
-                "(account=%s, bot=%s, order_id=%s)",
-                event.account_id,
-                event.bot_id,
-                event.order_id,
-            )
-            return
-
         object.__setattr__(event, "_virtual_handled", True)
 
         order_id = event.order_id
@@ -241,7 +230,9 @@ class VirtualExecutor:
         quantity = event.quantity
         order_type = event.order_type
 
-        if not isinstance(order_type, str) or order_type not in VIRTUAL_ORDER_TYPES:
+        known = getattr(fetched, "trading_mode", None) == TradingMode.VIRTUAL
+        accepted = isinstance(order_type, str) and order_type in VIRTUAL_ORDER_TYPES
+        if known and not accepted:
             await self._fail_order(
                 event, error_message="virtual_order_type_not_accepted"
             )
@@ -250,6 +241,8 @@ class VirtualExecutor:
         blocked_reason = await self._gate_blocked_reason(
             account_id, fetched, fetch_failed=fetch_failed
         )
+        if blocked_reason is None and not known:
+            blocked_reason = ACCOUNT_NOT_READY_REASON
         if blocked_reason is not None:
             await self._fail_order(event, error_message=blocked_reason)
             return

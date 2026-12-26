@@ -50,7 +50,7 @@
   "src/ante/feed/pipeline/data_go_kr_collector.py": 1,
   "src/ante/feed/pipeline/indicator_calculator.py": 1,
   "src/ante/gateway/data_provider.py": 1,
-  "src/ante/gateway/gateway.py": 6,
+  "src/ante/gateway/gateway.py": 5,
   "src/ante/gateway/stream_integration.py": 6,
   "src/ante/ipc/client.py": 1,
   "src/ante/ipc/registry.py": 2,

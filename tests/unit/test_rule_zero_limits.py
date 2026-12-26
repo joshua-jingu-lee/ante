@@ -27,7 +27,6 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.gateway import APIGateway, RateLimitConfig
-from ante.gateway.stop_order import StopOrderManager
 from ante.rule.base import RuleContext, RuleResult
 from ante.rule.config_update import update_account_rule_config
 from ante.rule.engine import RULE_REGISTRY, RuleEngine
@@ -297,19 +296,16 @@ ZERO = [name for name in SHAPES if name.endswith("-0") or "-0-" in name]
 
 
 class Road(_M):
-    """규칙 엔진에서 증권사의 호출까지의 길. 스탑 관리자를 더 잇는다."""
+    """규칙 엔진에서 증권사의 호출까지의 길."""
 
     def __init__(self, db: Database, clk: _Clock) -> None:
         super().__init__(db, clk, live=True)
-        self.stops = StopOrderManager(self.bus)
-        self.stops._is_in_session = lambda *_a: True  # type: ignore[method-assign]
         self.broker.place_order = AsyncMock(return_value="bk-new")
         self.broker.cancel_order = AsyncMock(return_value=True)
         self.gateway = APIGateway(
             account_service=self.gateway._account_service,
             eventbus=self.bus,
             rate_config=RateLimitConfig(max_requests=1000, window_seconds=60),
-            stop_order_manager=self.stops,
             order_tracker=self.tracker,
             runtime_readiness=ready_registry(ACCT),
         )
@@ -317,7 +313,6 @@ class Road(_M):
 
     async def start(self, budget: float | None = BUDGET) -> None:
         await super().start(budget)
-        self.stops.start()
         self.treasury.set_order_reserve_price_resolver(self._market)
         self.bus.subscribe(OrderCancelFailedEvent, self.cancel_failed.append)
 
@@ -352,14 +347,10 @@ class Road(_M):
             )
         )
 
-    async def tick(self) -> None:
-        await self.stops.on_price_update(A, PRICE, account_id=ACCT)
-
     def went(self) -> int:
-        """증권사의 호출과 등록된 스탑의 수."""
+        """증권사의 호출의 수."""
         calls = self.broker.place_order, self.broker.modify_order
-        sent = sum(c.await_count for c in (*calls, self.broker.cancel_order))
-        return sent + len(self.stops.active_orders)
+        return sum(c.await_count for c in (*calls, self.broker.cancel_order))
 
     def refused(self) -> list[str]:
         events = [*self.rejected, *self.modify_rejected]
@@ -393,7 +384,6 @@ async def road(db: Database, clk: _Clock) -> AsyncIterator[Road]:
     try:
         yield made
     finally:
-        await made.stops.stop()
         await made.engine.aclose()
 
 
@@ -407,14 +397,6 @@ async def _open_buy(road: Road) -> None:
 
 async def _open_sell(road: Road) -> None:
     await road.open_order("o-1", A, side="sell", price=PRICE)
-
-
-def _registered(side: str, kind: str) -> Callable[[Road], Awaitable[None]]:
-    async def prepare(road: Road) -> None:
-        await road.ask(side, kind)
-        assert len(road.stops.active_orders) == 1
-
-    return prepare
 
 
 def _ask(side: str, kind: str, **kw: Any) -> Callable[[Road], Awaitable[None]]:
@@ -432,8 +414,8 @@ ROWS: dict[str, tuple[Step | None, Step, str]] = {
     "added-buy": (_hold, _ask("buy", "limit"), HELD),
     "market-buy": (None, _ask("buy", "market"), SMALL),
     "added-market-buy": (_hold, _ask("buy", "market"), HELD),
-    "stop-limit-buy-registers": (None, _ask("buy", "stop_limit"), SMALL),
-    "stop-limit-buy-fires": (_registered("buy", "stop_limit"), Road.tick, SMALL),
+    "stop-limit-buy": (None, _ask("buy", "stop_limit"), SMALL),
+    "added-stop-limit-buy": (_hold, _ask("buy", "stop_limit"), HELD),
     "buy-modify": (_open_buy, _modify(1.0), SMALL),
     "buy-modify-without-quantity": (_open_buy, _modify(0.0), PASSES),
     "sell": (_hold, _ask("sell", "limit"), PASSES),
@@ -443,8 +425,7 @@ ROWS: dict[str, tuple[Step | None, Step, str]] = {
         _ask("sell", "market", reason="liquidation: t"),
         PASSES,
     ),
-    "stop-limit-sell-registers": (_hold, _ask("sell", "stop_limit"), PASSES),
-    "stop-limit-sell-fires": (_registered("sell", "stop_limit"), Road.tick, PASSES),
+    "stop-limit-sell": (_hold, _ask("sell", "stop_limit"), PASSES),
     "sell-modify": (_open_sell, _modify(1.0), PASSES),
     "sell-modify-without-quantity": (_open_sell, _modify(0.0), PASSES),
     "buy-cancel": (_open_buy, lambda road: road.cancel("o-1"), PASSES),
@@ -558,7 +539,6 @@ async def test_without_a_budget_only_the_zero_rejects(
         await made.ask("sell", "market")
         assert made.went() == 1
     finally:
-        await made.stops.stop()
         await made.engine.aclose()
 
 

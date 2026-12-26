@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, time, timedelta, timezone, tzinfo
 from types import SimpleNamespace
@@ -94,21 +93,20 @@ def approved(order_type: str, side: str = "sell") -> OrderApprovedEvent:
 async def test_the_virtual_executor_leaves_a_live_stop_limit_alone(
     build: Build, registered: bool
 ) -> None:
-    """실전의 stop_limit은 실행기가 실패로 끝내지 않고 게이트웨이가 한 번 등록한다."""
+    """실전의 stop_limit은 실행기가 실패로 끝내지 않고 게이트웨이가 한 번 낸다."""
     chain = await build(account("kis-domestic", LIVE, is_paper=False))
     if registered:
         chain.executor.register_bot(BOT)
 
     await chain.bus.publish(approved("stop_limit"))
 
-    assert chain.counts() == {"등록": 1, "등록 통보": 1}
+    assert chain.counts() == {"제출": 1}
 
 
 TYPES: tuple[Any, ...] = ("market", "limit", "stop", "stop_limit", "LIMIT", None, [])
 
 FILLED = {"검증": 1, "체결": 1}
 PLACED = {"검증": 1, "제출": 1}
-REGISTERED = {"검증": 1, "등록": 1, "등록 통보": 1}
 REFUSED = {"거부": 1, "알림": 1}
 
 ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
@@ -126,7 +124,7 @@ ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
     ),
     "kis-real": (
         account("kis-domestic", LIVE, is_paper=False),
-        [PLACED, PLACED, REFUSED, REGISTERED, REFUSED, REFUSED, REFUSED],
+        [PLACED, PLACED, REFUSED, PLACED, REFUSED, REFUSED, REFUSED],
     ),
     "kis-paper": (
         account("kis-domestic", LIVE, is_paper=True),
@@ -138,7 +136,7 @@ ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
     ),
     "live-mock": (
         account("mock", LIVE),
-        [PLACED, PLACED, REFUSED, REGISTERED, REFUSED, REFUSED, REFUSED],
+        [PLACED, PLACED, REFUSED, PLACED, REFUSED, REFUSED, REFUSED],
     ),
     "live-test": (
         account("test", LIVE),
@@ -164,7 +162,8 @@ async def test_every_type_on_every_account(
 ) -> None:
     """받는 유형은 제 길의 끝까지 가고, 받지 않는 유형은 거부 하나와 알림 하나뿐이다.
 
-    거부된 칸에는 예약, 등록, 체결, 제출이 없다. 매수의 예약은 체결과 제출의 칸뿐이다.
+    거부된 칸에는 예약, 체결, 제출이 없다. 매수의 예약은 체결과 제출의 칸뿐이다. 스탑의
+    등록은 어느 칸에도 없고, 조건 가격은 stop_limit의 제출에만 실린다.
     """
     chain = await build(acct)
 
@@ -172,6 +171,9 @@ async def test_every_type_on_every_account(
 
     reserves = side == "buy" and outcome in (FILLED, PLACED)
     assert chain.counts() == {**outcome, **({"예약": 1} if reserves else {})}
+    for placed in chain.broker.placed:
+        carried = {"stop_price": PRICE} if kind == "stop_limit" else {}
+        assert {k: v for k, v in placed.items() if k == "stop_price"} == carried
 
 
 # ── 계좌의 답 ──
@@ -295,23 +297,7 @@ async def test_the_engine_reads_the_config_of_a_fetched_account(build: Build) ->
 
     await chain.ask("stop_limit")
 
-    assert chain.counts() == REGISTERED
-
-
-async def test_a_registered_stop_limit_fires_at_a_later_price(build: Build) -> None:
-    """실전투자의 stop_limit은 낼 때의 가격과 무관하게 뒤의 시세로 발동한다."""
-    chain = await build(account("kis-domestic", LIVE, is_paper=False))
-    chain.stops._is_in_session = lambda *_: True  # type: ignore[method-assign]
-    await chain.ask("stop_limit", stop_price=900.0, price=890.0)
-
-    await chain.stops.on_price_update(SYMBOL, 1000.0, account_id=ACCT)
-    assert chain.broker.placed == []
-    await chain.stops.on_price_update(SYMBOL, 900.0, account_id=ACCT)
-
-    (placed,) = chain.broker.placed
-    assert (placed["order_type"], placed["price"]) == ("limit", 890.0)
-    assert chain.stops.active_orders == []
-    assert chain.seen[NotificationEvent] == chain.seen[OrderRejectedEvent] == []
+    assert chain.counts() == PLACED
 
 
 # ── 거부의 사유와 알림 ──
@@ -797,36 +783,27 @@ async def _executor_without_account(build: Build) -> Chain:
     return chain
 
 
-async def test_a_failed_lookup_leaves_a_stop_limit_to_the_gateway(
-    build: Build, caplog: pytest.LogCaptureFixture
-) -> None:
-    """실패의 통보 없이 등록 하나로 끝나, 전략이 손절을 다시 내지 않는다."""
-    chain = await _executor_without_account(build)
-
-    with caplog.at_level(logging.WARNING, logger="ante.bot.providers.virtual"):
-        await chain.bus.publish(approved("stop_limit"))
-
-    assert chain.counts() == {"등록": 1, "등록 통보": 1}
-    (record,) = [r for r in caplog.records if r.name == "ante.bot.providers.virtual"]
-    assert record.levelno == logging.WARNING
-    assert "ord-1" in record.getMessage()
-
-
-@pytest.mark.parametrize("kind", ["market", "limit"])
-async def test_a_failed_lookup_still_fails_the_other_types(
+@pytest.mark.parametrize("kind", ["market", "limit", "stop_limit"])
+async def test_a_failed_lookup_ends_every_type_at_the_account_gate(
     build: Build, kind: str
 ) -> None:
-    """시장가와 지정가의 조회 실패는 전과 같이 실행기의 실패로 끝난다.
-
-    게이트웨이의 제출도 함께 나간다. 전부터 있던 동작이고 옳다고 정한 것이 아니다.
-    """
+    """실행기의 실패 하나와 계좌 관문의 알림 하나이고, 게이트웨이는 내지 않는다."""
     chain = await _executor_without_account(build)
 
     await chain.bus.publish(approved(kind))
 
-    assert chain.counts() == {"실패": 1, "알림": 1, "제출": 1}
+    assert chain.counts() == {"실패": 1, "알림": 1}
     (failed,) = chain.seen[OrderFailedEvent]
     assert failed.error_code == "account_status_unavailable"
+
+
+async def test_a_confirmed_virtual_account_refuses_the_type(build: Build) -> None:
+    """가상으로 확인한 계좌에서는 유형의 사유로 끝나고 알림이 없다."""
+    chain = await build(account("kis-domestic", VIRTUAL))
+    await chain.bus.publish(approved("stop_limit"))
+    assert chain.counts() == {"실패": 1}
+    (failed,) = chain.seen[OrderFailedEvent]
+    assert failed.error_message == "virtual_order_type_not_accepted"
 
 
 async def test_the_test_broker_ignores_the_terms_of_a_cancel() -> None:

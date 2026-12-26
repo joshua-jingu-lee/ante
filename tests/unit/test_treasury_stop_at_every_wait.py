@@ -94,9 +94,12 @@ class Pass:
         return len(probe.sites)
 
 
-async def _pass(folder: Path, mode: str, end: str, at: int) -> tuple[int, list[str]]:
+async def _pass(
+    folder: Path, mode: str, end: str, at: int, kind: str = "limit"
+) -> tuple[int, list[str]]:
     folder.mkdir()
     stack = await Stack(folder / "ledger.db", mode).open(fund=True)
+    stack.kind = kind
     try:
         one = Pass(stack, end, at)
         sites = await one.run()
@@ -106,16 +109,22 @@ async def _pass(folder: Path, mode: str, end: str, at: int) -> tuple[int, list[s
 
 
 @pytest.mark.parametrize(
-    ("mode", "end"),
-    [(LIVE, "accepted"), (LIVE, "refused"), (VIRTUAL, "filled")],
+    ("mode", "end", "kind"),
+    [
+        (LIVE, "accepted", "limit"),
+        (LIVE, "refused", "limit"),
+        (VIRTUAL, "filled", "limit"),
+        (LIVE, "accepted", "stop_limit"),
+        (LIVE, "refused", "stop_limit"),
+    ],
 )
 async def test_a_reclaim_at_any_wait_of_the_submit_adds_up(
-    tmp_path: Path, mode: str, end: str
+    tmp_path: Path, mode: str, end: str, kind: str
 ) -> None:
-    sites, found = await _pass(tmp_path / "0", mode, end, 0)
+    sites, found = await _pass(tmp_path / "0", mode, end, 0, kind)
     assert sites > 5
     for at in range(1, sites + 1):
-        found += (await _pass(tmp_path / str(at), mode, end, at))[1]
+        found += (await _pass(tmp_path / str(at), mode, end, at, kind))[1]
     assert found == []
 
 
@@ -249,10 +258,13 @@ class Between:
         return len(self.probe.sites)
 
 
-async def _fills_pass(folder: Path, by: str, at: int) -> tuple[int, list[str]]:
+async def _fills_pass(
+    folder: Path, by: str, at: int, kind: str = "limit"
+) -> tuple[int, list[str]]:
     """체결 둘의 기록부터 드레인까지에 취소나 회수를 띄운다."""
     folder.mkdir()
     stack = await Stack(folder / "ledger.db", LIVE).open(fund=True)
+    stack.kind = kind
     try:
         placed = await stack.order("buy", PRICE, LOT)
         [order_id] = stack.treasury.get_reservations(BOT)
@@ -290,14 +302,17 @@ async def _fills_pass(folder: Path, by: str, at: int) -> tuple[int, list[str]]:
         await stack.close()
 
 
-@pytest.mark.parametrize("by", ["cancel", "reclaim"])
+@pytest.mark.parametrize(
+    ("by", "kind"),
+    [("cancel", "limit"), ("reclaim", "limit"), ("cancel", "stop_limit")],
+)
 async def test_two_fills_of_one_order_add_up_at_any_wait(
-    tmp_path: Path, by: str
+    tmp_path: Path, by: str, kind: str
 ) -> None:
-    sites, found = await _fills_pass(tmp_path / "0", by, 0)
+    sites, found = await _fills_pass(tmp_path / "0", by, 0, kind)
     assert sites > 20
     for at in range(1, sites + 1):
-        found += (await _fills_pass(tmp_path / str(at), by, at))[1]
+        found += (await _fills_pass(tmp_path / str(at), by, at, kind))[1]
     assert found == []
 
 
