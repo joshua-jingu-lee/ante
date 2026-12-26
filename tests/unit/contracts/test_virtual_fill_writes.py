@@ -47,6 +47,7 @@ AWAITED = frozenset(
     {
         "self._db.execute_fetch_one",
         "self._save_budget",
+        "self._awaiting_cost",
         "self._persist_reservation",
         "self._persist_fill_settlement",
         "self._order_tracker.get",
@@ -56,6 +57,7 @@ AWAITED = frozenset(
     }
 )
 "끝까지 도는 저장이 트랜잭션 안에서 기다리는 것. 모두 DB의 호출이다."
+"``_awaiting_cost`` 가 기다리는 것은 ``test_treasury_settlement_share.py`` 가 본다."
 
 _OUTSIDE = frozenset(
     {

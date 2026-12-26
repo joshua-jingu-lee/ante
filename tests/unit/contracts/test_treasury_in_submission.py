@@ -12,7 +12,8 @@
 읽는 자리는 ``_order_still_open`` 의 첫 문장이다(추적기를 읽는 기다림의 앞).
 
 **예약의 표**: 표를 바꾸는 함수는 ``EXPECTED_WRITES`` 의 것뿐이고, 예약을 만들거나 푸는
-함수를 부르는 자리는 ``EXPECTED_CALLS`` 의 것뿐이다. 조립한 버스의 구독자는
+함수를 부르는 자리는 ``EXPECTED_CALLS`` 의 것뿐이다. 항목을 지우는 함수와 「해제가 몫만
+남겼다」는 표지를 지우는 함수는 같다 (#3847). 조립한 버스의 구독자는
 ``test_main_wiring.py`` 가 본다.
 
 알려진 한계: 이름으로 본다. 다른 클래스의 메서드 안은 ``ROOTS`` 에 적은 것만 본다.
@@ -69,6 +70,11 @@ EXPECTED_WRITES = {
         "load_from_db",
     )
 }
+EXPECTED_DROPS = EXPECTED_WRITES - {
+    (_TREASURY, f"Treasury.{name}")
+    for name in ("__init__", "_load_from_db", "_reserve")
+}
+"항목을 지우고 그 표지도 지우는 함수. 나머지 셋은 항목을 만들기만 한다."
 EXPECTED_CALLS = [
     (_EXECUTOR, "BotEffects._reclaim", "reclaim_bot_reservations"),
     (_EXECUTOR, "BotEffects._refund", "release_budget"),
@@ -246,6 +252,20 @@ def table_writes(sources: dict[str, str]) -> set[tuple[str, str]]:
     return found
 
 
+def drops(sources: dict[str, str], table: str) -> set[tuple[str, str]]:
+    """그 표에서 항목을 지우는 (파일, 함수)."""
+    return {
+        (path, owner)
+        for path, source in sources.items()
+        if table in source
+        for node, owner in _walk(ast.parse(source))
+        if _called(node) in ("pop", "discard", "remove", "clear")
+        and isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and ast.unparse(node.func.value) == f"self.{table}"
+    }
+
+
 def reservation_calls(sources: dict[str, str]) -> list[tuple[str, str, str]]:
     """예약을 만들거나 푸는 함수의 이름이 나오는 (파일, 함수, 이름)."""
     names = {name for *_, name in EXPECTED_CALLS}
@@ -295,7 +315,31 @@ def test_the_table_is_changed_and_released_only_here() -> None:
     assert reservation_calls(_sources()) == EXPECTED_CALLS
 
 
+def test_the_released_mark_is_dropped_wherever_an_entry_is() -> None:
+    assert drops(_sources(), "_reservations") == EXPECTED_DROPS
+    assert drops(_sources(), "_released") == EXPECTED_DROPS
+
+
 # ── 대조군 ──
+
+
+@pytest.mark.parametrize(
+    ("old", "name"),
+    [
+        ("            self._released.discard(oid)\n", "_release_budget"),
+        (
+            "                    self._released.discard(order_id)\n",
+            "_release_bot_reservations",
+        ),
+        ("        self._released.discard(event.order_id)\n", "_settle_buy_full_fill"),
+        ("        self._released.clear()\n", "load_from_db"),
+    ],
+)
+def test_control_an_entry_dropped_without_its_mark_is_caught(
+    old: str, name: str
+) -> None:
+    left = drops(_changed(_TREASURY, old, ""), "_released")
+    assert EXPECTED_DROPS - left == {(_TREASURY, f"Treasury.{name}")}
 
 
 @pytest.mark.parametrize(
