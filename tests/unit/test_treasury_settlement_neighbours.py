@@ -31,6 +31,7 @@ from tests.unit._budget_overlap_rig import (
     VIRTUAL,
     Stack,
     copy_files,
+    count,
     ledger_problems,
     until,
     within,
@@ -404,6 +405,17 @@ async def test_a_broken_row_stops_only_the_release_of_its_own_order(
     await cancelled(stack, order_id)
     assert set(stack.treasury.get_reservations(BOT)) == {broken}
     assert funds(stack)[1] == round(LOT * 1_000.0 * 1.00015, 4)
+
+
+async def test_a_reservation_without_a_budget_is_dropped_whole(boot: Boot) -> None:
+    """예산이 없는 봇의 체결은 정산되지 않으므로, 그 항목은 몫을 남기지 않고 지운다."""
+    stack = await boot(fund=True)
+    order_id, _, _ = await partly_filled(stack)
+    del stack.treasury._budgets[BOT]
+    await cancelled(stack, order_id)
+    assert stack.treasury.get_reservations(BOT) == {}
+    assert stack.treasury._released == set()
+    assert count(stack.path, "treasury_reservations") == 0
 
 
 # ── 발행이나 정산이나 저장이 실패하면 ──
