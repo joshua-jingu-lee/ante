@@ -261,6 +261,7 @@ class TestTradeRecorder:
         rows = await db.fetch_all("SELECT * FROM trades WHERE status = 'rejected'")
         assert len(rows) == 1
         assert rows[0]["reason"] == "rule violation"
+        assert rows[0]["order_id"] == "ord1"
 
     async def test_on_failed_records(self, recorder, db):
         """OrderFailedEvent → 실패 기록."""
@@ -283,6 +284,7 @@ class TestTradeRecorder:
         rows = await db.fetch_all("SELECT * FROM trades WHERE status = 'failed'")
         assert len(rows) == 1
         assert rows[0]["reason"] == "broker error"
+        assert rows[0]["order_id"] == "ord1"
 
     async def test_on_cancelled_records(self, recorder, db):
         """OrderCancelledEvent → 취소 기록."""
