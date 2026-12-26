@@ -92,9 +92,6 @@ from datetime import time, timedelta, timezone
 
 from ante.strategy.base import Signal, Strategy, StrategyMeta
 
-KST = timezone(timedelta(hours=9))
-STOPS = {"005930": (57000, 56500)}  # 종목: (조건 가격, 지정가). 호가 단위에 맞춘다
-
 
 class DailyStopLoss(Strategy):
     meta = StrategyMeta(
@@ -103,6 +100,8 @@ class DailyStopLoss(Strategy):
         description="보유 종목에 날마다 손절을 건다",
         symbols=["005930"],
     )
+    kst = timezone(timedelta(hours=9))
+    stops = {"005930": (57000, 56500)}  # 종목: (조건 가격, 지정가). 호가 단위에 맞춘다
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -110,7 +109,7 @@ class DailyStopLoss(Strategy):
         self.refused = {}
 
     async def on_step(self, context):
-        now = context["timestamp"].astimezone(KST)
+        now = context["timestamp"].astimezone(self.kst)
         self.today = now.strftime("%Y%m%d")
         if not time(8, 30) <= now.time() < time(15, 30):
             return []
@@ -122,7 +121,7 @@ class DailyStopLoss(Strategy):
             and order["submitted_date"] == self.today
         }
         signals = []
-        for symbol, (stop, limit) in STOPS.items():
+        for symbol, (stop, limit) in self.stops.items():
             quantity = self.ctx.get_positions().get(symbol, {}).get("quantity", 0)
             if quantity <= 0 or symbol in placed:
                 continue
