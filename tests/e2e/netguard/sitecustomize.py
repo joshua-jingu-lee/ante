@@ -15,6 +15,7 @@ MARKER_ENV = "ANTE_E2E_NETGUARD_MARKER"
 ORIGIN_LOG_ENV = "ANTE_E2E_ORIGIN_LOG"
 MOCK_LIVE_ENV = "ANTE_E2E_ALLOW_MOCK_LIVE"
 CANCEL_GATE_ENV = "ANTE_E2E_CANCEL_GATE_DIR"
+ORDER_GATE_ENV = "ANTE_E2E_ORDER_GATE_DIR"
 KILL_GATE_ENV = "ANTE_E2E_KILL_GATE_DIR"
 CLOCK_SHIFT_ENV = "ANTE_E2E_CLOCK_SHIFT_SECONDS"
 
@@ -90,7 +91,7 @@ if os.environ.get(ORIGIN_LOG_ENV):
 if os.environ.get(MOCK_LIVE_ENV) == "1":
     import mock_live  # noqa: F401
 
-if os.environ.get(CANCEL_GATE_ENV):
+if os.environ.get(CANCEL_GATE_ENV) or os.environ.get(ORDER_GATE_ENV):
     import cancel_gate  # noqa: F401
 
 if os.environ.get(KILL_GATE_ENV):
