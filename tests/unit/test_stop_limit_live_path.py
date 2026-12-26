@@ -122,6 +122,34 @@ async def test_a_type_nobody_takes_is_refused_before_the_budget(
     assert row.status is TradeStatus.REJECTED
 
 
+@pytest.mark.parametrize("kind", ["market", "limit", "stop_limit"])
+async def test_a_submitted_order_is_told_apart_by_the_open_orders(
+    desk: Desk, kind: str
+) -> None:
+    """안내의 옮기는 법: 접수의 통보에는 유형이 없고 그때의 조회에 있다(#3871)."""
+    strategy: Any = desk.bot.strategy
+    hear, seen = strategy.on_order_update, []
+
+    async def look(update: dict[str, Any]) -> None:
+        seen.append((update, strategy.ctx.get_open_orders()))
+        await hear(update)
+
+    strategy.on_order_update = look
+    stop = STOP if kind == "stop_limit" else None
+    await desk.give(signal(kind, "sell", stop_price=stop))
+
+    [(update, [order])] = seen
+    assert update == {
+        "order_id": order["order_id"],
+        "status": "submitted",
+        "symbol": SYMBOL,
+        "side": "sell",
+    }
+    assert (order["order_type"], order["stop_price"]) == (kind, stop)
+    assert (order["ordered_qty"], order["submitted_date"]) == (10.0, "20261229")
+    assert not {"price", "order_price", "limit_price"} & set(order)
+
+
 # ── 승인된 뒤의 끝 ──
 
 

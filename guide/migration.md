@@ -100,7 +100,7 @@ v0.12.0에서 바로 올려도 해당합니다.
 옮기는 법:
 
 1. 전략과 `signal connect`를 듣는 프로그램에서 `stop_registered`, `stop_triggered`, `stop_expired`를 찾아 그 분기를 없앱니다. 세 상태는 없어졌고, 기다리는 코드는 오류 없이 아무것도 받지 못합니다.
-   - `stop_registered`는 `submitted`로 바꿉니다.
+   - `stop_registered`가 하던 일은 `submitted`가 그대로 잇지 않습니다. `submitted`는 모든 주문 유형에 오고, 유형, 수량, 조건 가격, 지정가가 없습니다. 손절이 걸렸는지는 그 `order_id`를 열린 주문의 조회에서 찾아 `order_type`, `stop_price`, `submitted_date`로 확인합니다. 수량은 `ordered_qty`이고, 지정가는 조회에도 없습니다. 옛 스탑 ID(`stop_order_id`)는 없어졌습니다.
    - `stop_triggered`는 짝이 없습니다. 열린 주문과 체결로 압니다.
    - `stop_expired`는 짝이 없습니다. 열린 주문의 `submitted_date`로 압니다.
 
