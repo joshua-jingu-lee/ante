@@ -1477,6 +1477,7 @@ async def test_create_seed_account_accepts_seed_kis_domestic(service):
     preset = BROKER_PRESETS["kis-domestic"]
     account = _make_account(
         account_id=preset.default_account_id,
+        exchange=preset.exchange,
         broker_type="kis-domestic",
         credentials={k: "test" for k in preset.required_credentials},
     )

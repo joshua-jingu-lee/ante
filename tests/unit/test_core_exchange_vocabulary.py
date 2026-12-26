@@ -22,11 +22,11 @@ from ante.core.exchange import (
 
 
 class TestCanonicalSet:
-    """canonical 5종 집합 불변식 (core.md ``### Canonical set``)."""
+    """어휘의 집합 불변식 (core.md ``### Canonical set``)."""
 
     def test_canonical_exchanges_exact_value(self):
         assert CANONICAL_EXCHANGES == frozenset(
-            {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"}
+            {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US"}
         )
 
     def test_canonical_exchanges_is_frozenset(self):
@@ -47,7 +47,7 @@ class TestStrategyExchanges:
     def test_strategy_exchanges_exact_value(self):
         assert STRATEGY_EXCHANGES == CANONICAL_EXCHANGES | {"*"}
         assert STRATEGY_EXCHANGES == frozenset(
-            {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "*"}
+            {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US", "*"}
         )
 
     def test_strategy_exchanges_is_frozenset(self):
@@ -61,7 +61,7 @@ class TestStrategyExchanges:
 class TestIsCanonical:
     """``is_canonical`` — exact-literal, 대소문자/별칭 정규화 없음."""
 
-    @pytest.mark.parametrize("value", ["KRX", "NYSE", "NASDAQ", "AMEX", "TEST"])
+    @pytest.mark.parametrize("value", ["KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US"])
     def test_canonical_values_true(self, value):
         assert is_canonical(value) is True
 
@@ -78,7 +78,9 @@ class TestIsCanonical:
 class TestIsStrategyAllowed:
     """``is_strategy_allowed`` — canonical ∪ {`*`}, exact-literal."""
 
-    @pytest.mark.parametrize("value", ["KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "*"])
+    @pytest.mark.parametrize(
+        "value", ["KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US", "*"]
+    )
     def test_allowed_values_true(self, value):
         assert is_strategy_allowed(value) is True
 
@@ -110,7 +112,7 @@ class TestStrategyValidatorDelegation:
 
         # 이름 그대로 유지 + 값은 SSOT(STRATEGY_EXCHANGES)와 동치.
         assert VALID_EXCHANGES == set(STRATEGY_EXCHANGES)
-        assert VALID_EXCHANGES == {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "*"}
+        assert VALID_EXCHANGES == {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US", "*"}
 
     def test_valid_exchanges_type_preserved(self):
         from ante.strategy.validator import VALID_EXCHANGES
@@ -127,6 +129,7 @@ class TestStrategyValidatorDelegation:
             "NASDAQ",
             "AMEX",
             "TEST",
+            "US",
             "*",
         }
 
@@ -173,4 +176,6 @@ class TestDataStoreDelegation:
         from ante.data.store import _KNOWN_EXCHANGES
 
         assert _KNOWN_EXCHANGES is CANONICAL_EXCHANGES
-        assert _KNOWN_EXCHANGES == frozenset({"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"})
+        assert _KNOWN_EXCHANGES == frozenset(
+            {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US"}
+        )

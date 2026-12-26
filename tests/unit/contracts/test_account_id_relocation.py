@@ -23,6 +23,7 @@ ACCOUNT_ERROR_SUBCLASSES = [
     "AccountActivateAllFailedError",
     "AccountAlreadyExistsError",
     "AccountAlreadySuspendedError",
+    "AccountBrokerMismatchError",
     "AccountDeletedError",
     "AccountHasActiveBotsError",
     "AccountImmutableFieldError",
