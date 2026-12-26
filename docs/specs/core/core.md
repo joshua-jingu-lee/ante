@@ -122,7 +122,7 @@ canonical-known(=검증 vocabulary)과 1.0 시점 account preset이 실제 제�
 | exchange | canonical-known | 1.0 account preset 제공 | 비고 |
 |----------|-----------------|-------------------------|------|
 | `KRX` | O | O | `kis-domestic` preset (`docs/specs/account/03-data-model.md`의 `BROKER_PRESETS` `kis-domestic` 항목, `exchange="KRX"`) |
-| `TEST` | O | O | `test` preset (`docs/specs/account/03-data-model.md`의 `BROKER_PRESETS` `test` 항목, `exchange="TEST"`) |
+| `TEST` | O | O | `test`, `mock` preset (`docs/specs/account/03-data-model.md`의 `BROKER_PRESETS` `test`, `mock` 항목, `exchange="TEST"`) |
 | `NYSE` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `NASDAQ` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `AMEX` | O | X | canonical-known이나 1.0 account preset 미제공 |

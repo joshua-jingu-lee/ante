@@ -29,3 +29,21 @@
 | [17-notification-events.md](17-notification-events.md) | 알림 이벤트 정의 (Notification Events) |
 | [18-fill-recovery.md](18-fill-recovery.md) | 체결 반영 경로 (Fill Recovery) — REST(백스톱), OrderTracker/FillApplier 멱등 |
 | [19-scope-out.md](19-scope-out.md) | 스펙 아웃 (Scope-out) |
+
+## 브로커 타입을 하나 더할 때 고칠 문서
+
+| 더하는 것 | 문서 |
+|---|---|
+| 프리셋의 행 | [account/03](../account/03-data-model.md#broker_presets)의 `BROKER_PRESETS` 표 |
+| 두 레지스트리의 키(프리셋과 같은 집합) | [05](05-broker-registry.md) |
+| 가상 전용인지 | [12 「가상 전용」](12-test-broker-adapter.md#가상-전용), [account/02](../account/02-design-decisions.md), [account/03](../account/03-data-model.md#broker_registry), [account/04](../account/04-account-service.md#가상-전용-브로커-타입) |
+| 어댑터의 API, 인증, 호출 한도 | 새 어댑터 문서와 이 README의 목록 |
+| 받는 주문 유형 | [04 「받는 주문 유형」](04-broker-adapter-interface.md#받는-주문-유형)의 표, [strategy/03-02 「주문 유형과 계좌」](../strategy/03-02-signal-fields.md#주문-유형과-계좌) |
+| `stop_limit`을 받으면 주문 내역의 칸 넷과 감시의 기준(장의 끝, 보낸 값의 꼴) | [04](04-broker-adapter-interface.md)의 스톱지정가의 칸의 표, [18 6.4절](18-fill-recovery.md#64-스톱지정가의-감시-3858) |
+| 당일 주문이 아닌 `stop_limit` | [18 8절](18-fill-recovery.md#8-eod-만료), [strategy/03-01](../strategy/03-01-strategy-interface.md), [03-02](../strategy/03-02-signal-fields.md), [03-04](../strategy/03-04-provider-and-views.md), [treasury/04](../treasury/04-treasury-interface.md), [bot/03](../bot/03-design-decisions.md), [api-gateway](../api-gateway/api-gateway.md) |
+| 실전 타입의 잔고 키 `cash_d2` | [04 「`cash_d2` 키」](04-broker-adapter-interface.md) |
+| 주문 이력의 `timestamp` 어휘와 기간 인자를 쓰는지 | [cli/03](../cli/03-commands.md)의 `broker order-history`(도움말도 함께) |
+| 준비 면제의 행 | [account/02](../account/02-design-decisions.md)의 D-ACC-09 매트릭스, [15](15-reconciliation.md) |
+| 자동으로 붙일 기본 룰 | [rule-engine/09](../rule-engine/09-rule-management.md#stored-rules-vs-effective-rules) |
+| 프리셋이 제공하는 거래소 | [core](../core/core.md#canonical-known-vs-10-runtimeaccount-supported)의 제공 여부의 표 |
+| 마감 시각(실행 시각이 자정을 넘는지) | [trade/07 「일별 성과 산식」](../trade/07-notification-events.md#일별-성과-산식)의 한계의 문장 |
