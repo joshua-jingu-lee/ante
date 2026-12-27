@@ -22,7 +22,12 @@ from ante.cli._validators import (
     validate_positive_finite_amount,
 )
 from ante.cli.db_context import open_cli_db
-from ante.cli.formatter import CommandResult, format_option, table_lines
+from ante.cli.formatter import (
+    CommandResult,
+    currency_table_lines,
+    format_option,
+    table_lines,
+)
 from ante.cli.main import get_formatter
 from ante.cli.middleware import get_member_id as _get_member_id
 from ante.cli.middleware import require_auth, require_scope
@@ -528,6 +533,7 @@ def portfolio_value(ctx: click.Context, account_id: str | None) -> CommandResult
                             "unrealized_pnl": snapshot["unrealized_pnl"],
                             "snapshot_date": snapshot["snapshot_date"],
                             "updated_at": snapshot["created_at"],
+                            "currency": treasury_obj.currency,
                         }
                     )
                 else:
@@ -540,8 +546,20 @@ def portfolio_value(ctx: click.Context, account_id: str | None) -> CommandResult
                             "daily_return": 0.0,
                             "unrealized_pnl": 0.0,
                             "updated_at": clock.now(UTC).isoformat(),
+                            "currency": treasury_obj.currency,
                         }
                     )
+            currencies = {v["currency"] for v in values} or {"KRW"}
+            if len(currencies) > 1:
+                return {
+                    "total_value": None,
+                    "daily_pnl": None,
+                    "daily_return": None,
+                    "unrealized_pnl": None,
+                    "accounts": values,
+                    "updated_at": clock.now(UTC).isoformat(),
+                    "currency": None,
+                }
             total_value = sum(float(v["total_value"]) for v in values)
             daily_pnl = sum(float(v["daily_pnl"]) for v in values)
             unrealized_pnl = sum(float(v["unrealized_pnl"]) for v in values)
@@ -553,6 +571,7 @@ def portfolio_value(ctx: click.Context, account_id: str | None) -> CommandResult
                 "unrealized_pnl": unrealized_pnl,
                 "accounts": values,
                 "updated_at": clock.now(UTC).isoformat(),
+                "currency": currencies.pop(),
             }
 
         if account_id is not None:
@@ -562,14 +581,20 @@ def portfolio_value(ctx: click.Context, account_id: str | None) -> CommandResult
             return await _collect_values(manager.list_all())
 
     result = _run(_run_value())
+    currency = result["currency"]
+    if currency is None:
+        return CommandResult(data=result, text=tuple(_mixed_value_lines(result)))
+
+    def shown(name: str) -> str:
+        return plain_money(result[name], currency)
 
     return CommandResult(
         data=result,
         text=(
-            f"  총 자산        : {result['total_value']:>15,.0f}",
-            f"  당일 손익      : {result['daily_pnl']:>15,.0f}",
+            f"  총 자산        : {shown('total_value'):>15}",
+            f"  당일 손익      : {shown('daily_pnl'):>15}",
             f"  수익률         : {result['daily_return']:>15.4f}",
-            f"  미실현 손익    : {result['unrealized_pnl']:>15,.0f}",
+            f"  미실현 손익    : {shown('unrealized_pnl'):>15}",
         ),
     )
 
@@ -616,17 +641,18 @@ def portfolio_history(
             db: Database, treasuries: list[Treasury]
         ) -> dict[str, Any]:
             start_date, end_date = await _period(db, treasuries)
-            by_date: dict[str, dict[str, float | str]] = {}
+            rows: dict[tuple[str, str], dict[str, float | str]] = {}
             for treasury_obj in treasuries:
                 for snapshot in await treasury_obj.get_snapshots(start_date, end_date):
-                    row = by_date.setdefault(
-                        snapshot["snapshot_date"],
+                    row = rows.setdefault(
+                        (snapshot["snapshot_date"], treasury_obj.currency),
                         {
                             "date": snapshot["snapshot_date"],
                             "total_asset": 0.0,
                             "daily_pnl": 0.0,
                             "daily_return": 0.0,
                             "unrealized_pnl": 0.0,
+                            "currency": treasury_obj.currency,
                         },
                     )
                     row["total_asset"] = float(row["total_asset"]) + float(
@@ -639,7 +665,7 @@ def portfolio_history(
                         snapshot["unrealized_pnl"]
                     )
             data = []
-            for row in sorted(by_date.values(), key=lambda x: str(x["date"])):
+            for _, row in sorted(rows.items()):
                 total_asset = float(row["total_asset"])
                 daily_pnl = float(row["daily_pnl"])
                 row["daily_return"] = daily_pnl / total_asset if total_asset else 0.0
@@ -655,7 +681,22 @@ def portfolio_history(
     result = _run(_run_history())
 
     columns = ["date", "total_asset", "daily_pnl", "daily_return"]
-    return CommandResult(data=result, text=tuple(table_lines(result["data"], columns)))
+    return CommandResult(
+        data=result, text=tuple(currency_table_lines(result["data"], columns))
+    )
+
+
+def _mixed_value_lines(result: dict[str, Any]) -> list[str]:
+    """통화가 섞인 계좌들의 자산 가치의 텍스트 줄. 합은 내지 않는다."""
+    amounts = ["total_value", "daily_pnl", "unrealized_pnl"]
+    rows = [
+        {**row, **{name: money(row[name], row["currency"]) for name in amounts}}
+        for row in result["accounts"]
+    ]
+    return [
+        "통화가 다른 계좌가 있어 합을 내지 않습니다.",
+        *table_lines(rows, ["account_id", "currency", *amounts]),
+    ]
 
 
 def _snapshot_lines(s: dict[str, Any], currency: str) -> list[str]:

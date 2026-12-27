@@ -19,6 +19,7 @@ from ante.cli._validators import reject_invalid_account_id
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import (
     CommandResult,
+    currency_table_lines,
     format_option,
     table_lines,
     with_cli_details,
@@ -554,7 +555,7 @@ def strategy_summary(
     지표는 ``realized_pnl``/``trade_count``/``win_rate`` 의 **기간별 절대
     집계**다. ``strategy performance`` (계좌별 portfolio-relative) 와 달리
     기본이 모든 계좌이고 ``--account`` 로 한 계좌로 좁힌다. 모든 계좌로
-    낸 요약은 통화가 섞일 수 있다 (``realized_pnl`` 의 통화가 혼합된다).
+    낸 요약은 통화마다 따로 센다.
     """
     if account_id is not None:
         account_id = reject_invalid_account_id(
@@ -618,7 +619,7 @@ def strategy_summary(
         ],
         "monthly": ["year", "month", "realized_pnl", "trade_count", "win_rate"],
     }[period]
-    return CommandResult(data=result, text=tuple(table_lines(rows, columns)))
+    return CommandResult(data=result, text=tuple(currency_table_lines(rows, columns)))
 
 
 async def _load_allocated_budgets(db: Database, account_id: str) -> dict[str, float]:
