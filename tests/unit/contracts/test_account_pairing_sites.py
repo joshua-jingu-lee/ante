@@ -36,7 +36,7 @@ _TIMEZONE = "src/ante/account/timezone.py"
 COMPARE = "_broker_mismatches"
 REJECT = "_reject_broker_mismatch"
 
-DAY = "day_zone"
+DAY = "day_zone_of"
 REAL = "is_real_market"
 "실제 시장의 타입인가를 답하는 하나뿐인 함수."
 
@@ -345,7 +345,7 @@ def test_control_a_copied_vocabulary() -> None:
             'preset is None or preset.exchange == "TEST"',
         ),
         (_TIMEZONE, "is_real_market(preset)", 'preset and "TEST" != preset.exchange'),
-        (_TIMEZONE, "is_real_market(preset)", 'account.broker_type == "kis-domestic"'),
+        (_TIMEZONE, "is_real_market(preset)", 'broker_type == "kis-domestic"'),
     ],
     ids=["pairing-again", "day-again", "day-by-name"],
 )

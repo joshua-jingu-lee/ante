@@ -2,7 +2,8 @@
 
 - 공유 읽기 연결에 닿는 함수가 ``READER_USERS`` 뿐이고, 조회하는 것은 ``_read`` 하나다.
 - 읽기 도우미의 기다림은 하나이고, 읽기 하나가 읽기 스레드에 맡기는 일도 하나다.
-- 그 일은 기다릴 수 없는 함수이고 커서를 ``finally`` 에서 닫는다.
+- 그 일은 기다릴 수 없는 함수이고 커서를 ``finally`` 에서 닫는다. 질의와 함께 받은
+  함수를 등록하는 일이 그것을 한 번 감싸고, 등록도 ``finally`` 에서 뗀다.
 - 두 읽기 도우미에 넘기는 SQL은 조회뿐이다. 글자로 넘기는 자리는 첫 낱말로 보고,
   이름이나 식으로 넘기는 자리는 ``NAMED_SQL`` 로 잠그고 그 값의 첫 낱말도 본다.
 
@@ -225,6 +226,29 @@ def closes_in_finally(source: str) -> bool:
     return False
 
 
+def removes_in_finally(source: str) -> bool:
+    """감싼 일이 등록과 조회 하나뿐이고 등록을 ``finally`` 에서 떼는가."""
+    function = _function(source, "_read_rows_with")
+    if not isinstance(function, ast.FunctionDef):
+        return False
+    match function.body[1:]:
+        case [ast.Try(handlers=[], orelse=[], body=[ast.For(), ast.Return()]) as made]:
+            loop, returned = made.body
+            [removed] = made.finalbody
+            reads = [n for n in ast.walk(function) if ast.unparse(n) == "_read_rows"]
+            return (
+                ast.unparse(returned)
+                == "return _read_rows(conn, sql, params, first_only)"
+                and len(reads) == 1
+                and ast.unparse(loop.body[0])
+                == "conn.create_function(name, count, function)"
+                and isinstance(removed, ast.For)
+                and ast.unparse(removed.body[0])
+                == "conn.create_function(name, count, None)"
+            )
+    return False
+
+
 def test_only_the_listed_functions_touch_the_shared_reader() -> None:
     sources = _sources()
     assert name_sites(sources, "_reader", "_get_reader") == READER_USERS
@@ -239,13 +263,14 @@ def test_a_read_waits_once(function: str) -> None:
 def test_the_work_of_the_reader_thread_closes_its_cursor() -> None:
     source = _sources()[_DATABASE]
     assert closes_in_finally(source)
+    assert removes_in_finally(source)
     [waited] = [
         node.value
         for node in ast.walk(_function(source, "Database._read"))
         if isinstance(node, ast.Await)
     ]
     assert isinstance(waited, ast.Call)
-    assert ast.unparse(waited.args[0]) == "_read_rows"
+    assert ast.unparse(waited.args[0]) == "_read_rows_with"
 
 
 def test_the_read_helpers_are_given_only_queries() -> None:
@@ -337,7 +362,8 @@ def test_control_another_connection_is_caught() -> None:
         ),
         (
             "Database.fetch_all",
-            "        return await self._read(sql, params, first_only=False)\n",
+            "        return await self._read("
+            "sql, params, first_only=False, functions=functions)\n",
             "        async with self._get_reader().execute(sql, params) as cursor:\n"
             "            return [dict(row) for row in await cursor.fetchall()]\n",
         ),
@@ -360,6 +386,11 @@ def test_control_another_wait_is_caught(function: str, old: str, new: str) -> No
 )
 def test_control_a_cursor_left_open_is_caught(old: str, new: str) -> None:
     assert not closes_in_finally(_with(old, new)[_DATABASE])
+
+
+def test_control_a_function_left_registered_is_caught() -> None:
+    old = "            conn.create_function(name, count, None)\n"
+    assert not removes_in_finally(_with(old, "            pass\n")[_DATABASE])
 
 
 @pytest.mark.parametrize(
