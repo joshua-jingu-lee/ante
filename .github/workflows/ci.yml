@@ -117,7 +117,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     outputs:
@@ -132,11 +132,16 @@ jobs:
       - name: Install dependencies
         run: pip install -e ".[dev]"
 
+      - name: Install py-spy (진단 브랜치에서만)
+        run: pip install py-spy
+
       - name: Run unit tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
         timeout-minutes: 33
         env:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.data
+        # 진단: 아래 명령을 감시 스크립트가 돌린다. 출력이 300초 멈추면 스택을 뜬다.
+        shell: bash scripts/ci_hang_probe.sh bash -e {0}
         run: >-
           pytest tests/unit/ -x -n auto --tb=short -q
           --max-worker-restart=0 --durations=10
@@ -144,6 +149,15 @@ jobs:
           --shard-manifest=test-shard-${{ matrix.shard }}.txt
           --shard-durations=durations-shard-${{ matrix.shard }}.json
           --cov=src/ante --cov-report= --cov-fail-under=0
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hang-dump-${{ matrix.shard }}
+          path: hang-dump.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
 
       - id: count
         run: echo "shards=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"

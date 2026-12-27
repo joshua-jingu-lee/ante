@@ -402,6 +402,7 @@ scripts/
 ├── check_spec_links.py
 ├── check_spec_word_budget.py
 ├── check_test_shards.py
+├── ci_hang_probe.sh
 ├── collect_autopilot_queue.py
 ├── comment_baseline.json
 ├── e2e_command_baseline.json
