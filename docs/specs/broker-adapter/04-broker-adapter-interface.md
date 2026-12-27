@@ -18,16 +18,16 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 #### 받는 주문 유형
 
-어댑터는 증권사가 받는 주문 유형만 받는다([D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 어댑터의 답은 클래스 메서드 `accepted_order_types(broker_config)`이고, 정의가 없으면 빈 집합이다. 계좌의 답은 `src/ante/broker/order_types.py`의 `account_order_types`이며 증권사에 연결하지 않는다. 알려진 한계: 모의 여부(`is_paper`)가 인증정보에만 저장된 계좌는 모의투자로 읽는다. 지금의 명령은 그 키를 인증정보에 쓰지 않는다. 받지 않는 유형은 규칙 엔진이 예산을 잡기 전에 거부한다([rule-engine/07](../rule-engine/07-rule-engine-core.md#받지-않는-주문-유형)).
+어댑터는 증권사가 받는 주문 유형만 받는다([D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 어댑터의 답은 클래스 메서드 `accepted_order_types(broker_config)`이고, 정의가 없으면 빈 집합이다. 계좌의 답은 `src/ante/broker/order_types.py`의 `account_order_types`이며 증권사에 연결하지 않는다. 가상 계좌는 같은 타입의 실전 계좌가 받는 유형 가운데 시장가와 지정가만 받는다. 알려진 한계: 모의 여부(`is_paper`)가 인증정보에만 저장된 계좌는 모의투자로 읽는다. 지금의 명령은 그 키를 인증정보에 쓰지 않는다. 받지 않는 유형은 규칙 엔진이 예산을 잡기 전에 거부한다([rule-engine/07](../rule-engine/07-rule-engine-core.md#받지-않는-주문-유형)).
 
 | 계좌 | 받는 유형 |
 |---|---|
-| 가상 계좌(증권사와 무관) | `market`, `limit` |
+| 가상 계좌(`kis-domestic`, `mock`, `test`) | `market`, `limit` |
 | `kis-domestic`, 실전투자 | `market`, `limit`, `stop_limit` |
 | `kis-domestic`, 모의투자 | `market`, `limit` |
 | `mock` | `market`, `limit`, `stop_limit` |
 | `test` | `market`, `limit` |
-| 정의가 없는 어댑터의 실전 계좌 | 없음 — 모든 주문을 거부한다 |
+| 정의가 없는 어댑터의 계좌(실전과 가상) | 없음 — 모든 주문을 거부한다 |
 
 `mock`과 `test` 어댑터의 `place_order()`는 받지 않는 유형을 `BrokerError`로 거부한다. 실전투자의 국내 어댑터와 `mock`의 `place_order()`는 `stop_limit`을 받는다([08](08-kis-domestic-adapter.md#스톱지정가의-요청과-취소-3856), [12](12-test-broker-adapter.md#스톱지정가의-대기-주문-3856)). 게이트웨이는 `stop_limit`일 때만 조건 가격을 `stop_price`로 함께 넘긴다([11](11-order-flow.md), #3867).
 
