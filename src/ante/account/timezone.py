@@ -18,10 +18,15 @@ def day_zone(account: Account | None) -> tzinfo:
     """
     if account is None:
         return account_zone("Asia/Seoul")
-    preset = BROKER_PRESETS.get(account.broker_type)
+    return day_zone_of(account.broker_type, account.timezone)
+
+
+def day_zone_of(broker_type: str, stored: str) -> tzinfo:
+    """증권사 타입과 저장된 시간대가 정하는 하루의 시간대. ``day_zone`` 의 몸이다."""
+    preset = BROKER_PRESETS.get(broker_type)
     if is_real_market(preset):
         return account_zone(preset.timezone)
-    return account_zone(account.timezone)
+    return account_zone(stored)
 
 
 def validate_iana_timezone(value: str) -> str:
@@ -40,4 +45,4 @@ def validate_iana_timezone(value: str) -> str:
     return value
 
 
-__all__ = ["day_zone", "validate_iana_timezone"]
+__all__ = ["day_zone", "day_zone_of", "validate_iana_timezone"]
