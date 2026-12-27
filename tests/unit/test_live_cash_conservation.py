@@ -42,9 +42,11 @@ from tests.unit._live_cash_rig import TOLERANCE, Bank, CashRig, Fill, overseas
 from tests.unit._snapshot_rig import DAY, PROFITS, YESTERDAY, next_day, wipe, write
 from tests.unit._stop_limit_rig import ACCOUNT, Desk, Hands, hands
 from tests.unit._treasury_amounts_rig import BOT, OTHER
+from tests.unit.kis_overseas_replies import holding_row
 from tests.unit.kis_overseas_wallet import Wallet
 from tests.unit.kis_overseas_wire import Reply
 from tests.unit.test_kis_overseas_balance_consumers import (
+    CASH,
     lot,
     money,
     opened,
@@ -914,31 +916,47 @@ async def test_a_stopped_overseas_sync_is_told_and_the_list_recovers_alone(
         assert await loop.turn() == [RECOVERED]
 
 
-@pytest.mark.parametrize(
-    ("at", "said", "changed"),
-    [
-        (1, "받은 보유로 평가만 고침", False),
-        (6, "받은 보유로 평가만 고침", True),
-        (3, "이전 값 유지", False),
-    ],
-)
-async def test_the_log_of_an_unfinished_balance_names_a_valuation_not_made(
-    paced: tuple[Paced, Wallet],
-    caplog: pytest.LogCaptureFixture,
-    at: int,
-    said: str,
-    changed: bool,
+PART = rows()[:2]
+CUT_SHAPES: dict[str, Reply] = {
+    "no key": CUT,
+    "a key without a mark": Reply.of(
+        {"rt_cd": "0", "output1": PART, "ctx_area_nk200": "n"}
+    ),
+    "a full page": Reply.of(
+        {"rt_cd": "0", "output1": [*PART, *[holding_row(ovrs_cblc_qty="0")] * 98]}
+    ),
+    "no place": Reply.of({"rt_cd": "0"}, tr_cont="D"),
+    "a null place": Reply.of({"rt_cd": "0", "output1": None}, tr_cont="D"),
+    "an empty object": Reply.of({"rt_cd": "0", "output1": {}}, tr_cont="D"),
+    "only a success": Reply.of({"rt_cd": "0"}),
+}
+"보유가 끝까지 오지 않은 응답 가운데 받은 행을 평가에 쓸 수 있는 일곱 꼴."
+
+
+async def test_the_log_of_an_unfinished_list_says_only_what_was_valued(
+    paced: tuple[Paced, Wallet], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """broker-adapter/09의 한계. 잔고에서 끊긴 회의 로그는 고치지 않은 것을 적는다."""
+    """잔고에서 끊기면 고친 값이 없고, 잔고 뒤의 보유에서 끊기면 평가만 고친다."""
     loop, wallet = paced
-    before = money(loop.desk)
-    wallet.again()
-    wallet.failures = {at: REFUSED if at == 3 else CUT}
-    await loop.turn()
-    assert f"잔고 동기화 실패 -- {said} (account={ACCOUNT})" in caplog.text
-    after = money(loop.desk)
-    assert after["balance"] == before["balance"]
-    assert (loop.desk.treasury._whole_sync[-1] is not None) is changed  # type: ignore[index]
+    wrong = []
+    failed = "잔고 동기화 실패 -- "
+    for (name, reply), (at, said) in itertools.product(
+        CUT_SHAPES.items(), ((1, "이전 값 유지"), (6, "받은 보유로 평가만 고침"))
+    ):
+        wallet.failures = {}
+        await loop.turn()
+        wallet.output["ovrs_ord_psbl_amt"] = f"{CASH - at}"
+        before = money(loop.desk)
+        wallet.again()
+        wallet.failures = {at: reply}
+        caplog.clear()
+        await loop.turn()
+        logs = [r for r in caplog.records if failed in r.getMessage()]
+        lines = [(r.levelname, r.getMessage()) for r in logs]
+        if lines != [("WARNING", f"{failed}{said} (account={ACCOUNT})")]:
+            wrong.append((name, at, lines))
+        assert (money(loop.desk) == before) is (at == 1), name
+    assert wrong == []
 
 
 # ── V5. 표가 기대는 사실 ─────────────────────────────────────────────────────
