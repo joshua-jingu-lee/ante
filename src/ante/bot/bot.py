@@ -438,7 +438,7 @@ class Bot:
                 "side": event.side,
                 "reason": event.error_message,
             }
-        elif isinstance(event, OrderCancelFailedEvent):
+        elif isinstance(event, OrderCancelFailedEvent) and not event.retry:
             update = {
                 "order_id": event.order_id,
                 "status": "cancel_failed",

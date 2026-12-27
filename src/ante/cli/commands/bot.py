@@ -18,6 +18,7 @@ from ante.bot.desired_store import (
     DesiredStore,
     joined_row,
     shown,
+    stamp,
 )
 from ante.bot.exceptions import BotNotFoundError
 from ante.bot.lifecycle import Desired, Reason
@@ -40,6 +41,7 @@ from ante.contracts.cli_errors import (
 )
 from ante.contracts.ipc_client_errors import IPCRemoteError, IPCServerNotRunningError
 from ante.contracts.request_errors import RequestValidationError
+from ante.core import clock
 from ante.core.database import OperationalError, is_missing_table
 
 if TYPE_CHECKING:
@@ -132,7 +134,10 @@ async def _run_bot_remove_cold_path(
         if row is None:
             raise BotNotFoundError(bot_id)
         require_account_id(row.get("account_id"), context="_run_bot_remove_cold_path")
-        await DesiredStore(db).save(bot_id, Desired.DELETE, Reason.COMMAND, ran=False)
+        at = stamp(clock.now(UTC))
+        await DesiredStore(db).save(
+            bot_id, Desired.DELETE, Reason.COMMAND, ran=False, at=at
+        )
     return {
         "bot_id": bot_id,
         "removed": True,

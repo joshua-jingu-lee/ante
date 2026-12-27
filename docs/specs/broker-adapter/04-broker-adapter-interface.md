@@ -33,6 +33,8 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`cancel_order()`의 `stop_limit` 인자 (#3856)**: 원주문이 스톱지정가이면 그 지정가와 조건 가격(`StopLimitTerms`)을 키워드 `stop_limit`으로 넘긴다. 기본은 없음이다. 국내 어댑터만 그 값을 쓰고, `mock`과 `test`는 받고 쓰지 않는다.
 
+**`cancel_order()`의 `once` 인자 (#3957)**: 참이면 한 번만 보내고 실패를 차단기에 적지 않는다([10](10-commission-info.md#에러-처리-및-재시도)). 기본은 거짓이고, 게이트웨이는 멈춘 봇의 남은 주문을 다시 취소할 때만 넘긴다. 국내 어댑터만 그 값을 쓰고, `mock`과 `test`는 받고 쓰지 않는다.
+
 **`place_order()`의 `side` 거부 (#3056)**: `side`가 `"buy"`·`"sell"`이 아니면 어댑터는 체결 시뮬레이션·증권사 요청 전에 `BrokerError`로 거부한다. 대소문자를 바꿔 받지 않는다. 게이트웨이는 다른 `place_order` 실패와 같이 `OrderFailedEvent`로 끝낸다. 정상 경로에서는 규칙 엔진 preflight가 먼저 거부한다(방어 보강).
 
 **시장가 주문과 reserve estimate 의 분리 (#1333)**: `place_order(order_type="market", price=None)` 은 가격을 지정하지 않는 시장가 주문을 의미하며, BrokerAdapter 는 broker 의 시장가 주문 계약을 그대로 사용한다. Treasury 가 시장가 매수 reserve estimate 를 위해 별도로 `get_current_price` 를 호출해 잠금 금액을 산정하지만, 그 quote 는 reserve 산정 입력이지 주문 가격이 아니다. BrokerAdapter 에 새 quote-estimate API 는 추가하지 않는다 — 기본 resolver 경로는 APIGateway / `BrokerAdapter.get_current_price` 다.

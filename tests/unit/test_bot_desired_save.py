@@ -242,9 +242,9 @@ async def _ask(rig: StoreRig, desired: Desired, reason: IntentReason) -> Any:
 async def test_store_keeps_the_larger_ran_and_stamps_the_time(rig: StoreRig) -> None:
     store = DesiredStore(rig.db)
     assert await store.load(BOT) is None
-    await store.save(BOT, Desired.RUN, Reason.COMMAND, ran=True)
-    await store.save(BOT, Desired.STOP, Reason.RULE_ENGINE, ran=False)
-    await store.save("bot-new", Desired.DELETE, Reason.APPROVAL, ran=False)
+    await store.save(BOT, Desired.RUN, Reason.COMMAND, ran=True, at="t1")
+    await store.save(BOT, Desired.STOP, Reason.RULE_ENGINE, ran=False, at="t2")
+    await store.save("bot-new", Desired.DELETE, Reason.APPROVAL, ran=False, at="")
     row = await store.load(BOT)
     assert row is not None
     assert (row.bot_id, row.desired, row.reason, row.ran) == (
@@ -253,7 +253,7 @@ async def test_store_keeps_the_larger_ran_and_stamps_the_time(rig: StoreRig) -> 
         Reason.RULE_ENGINE,
         True,
     )
-    assert row.updated_at
+    assert row.updated_at == "t2"
     fresh = await store.load("bot-new")
     assert fresh is not None
     assert (fresh.desired, fresh.reason, fresh.ran) == (

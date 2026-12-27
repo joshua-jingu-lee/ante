@@ -79,6 +79,14 @@ class Stage(Enum):
     DELETED = "deleted"
 
 
+class Leftover(Enum):
+    """멈춘 봇의 열린 주문 가운데 다시 취소할 것."""
+
+    NONE = "none"
+    BEFORE_STOP = "before_stop"
+    ALL = "all"
+
+
 class RunEnd(Enum):
     """실행이 끝난 종류."""
 
@@ -555,6 +563,31 @@ def stop_reason(state: Lifecycle) -> Reason | None:
     if state.desired is Desired.STOP or state.reason is Reason.SHUTDOWN:
         return state.reason
     return None
+
+
+def leftover_scope(state: Lifecycle, *, closed: bool = False) -> Leftover:
+    """그 상태의 봇의 열린 주문 가운데 정지가 취소하기로 한 것. ``closed`` 는 결함."""
+    if closed or state.stage is Stage.DELETE_STALLED:
+        return Leftover.ALL
+    if state.stage is not Stage.IDLE:
+        return Leftover.NONE
+    if state.account_suspended:
+        return Leftover.ALL
+    reason = stop_reason(state)
+    if reason is None:
+        return Leftover.NONE
+    cancels = StopStep.CANCEL_ORDERS in STOP_PLAN.get(reason, ())
+    if cancels or reason is Reason.ACCOUNT_SUSPENDED:
+        return Leftover.BEFORE_STOP
+    return Leftover.NONE
+
+
+def unlisted(saved: Saved, *, account_suspended: bool) -> Lifecycle:
+    """목록에 없는 봇의 저장된 값이 뜻하는 상태. 잇는 이가 없는 삭제는 멈춘 것이다."""
+    state = replace(restore(saved)[0], account_suspended=account_suspended)
+    if state.stage is Stage.DELETING:
+        return replace(state, stage=Stage.DELETE_STALLED)
+    return state
 
 
 def step_deadline(step_: Step, run_timeout: float) -> float:

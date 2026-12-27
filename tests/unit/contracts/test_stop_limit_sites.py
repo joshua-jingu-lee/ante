@@ -31,6 +31,8 @@ KIS, TRACKER = "broker/kis.py", "trade/order_tracker.py"
 ORDER_BODY = (KIS, "KISDomesticAdapter._build_order_data")
 CANCEL_BODY = (KIS, "KISDomesticAdapter._cancel_stop_limit")
 CANCEL = (KIS, "KISDomesticAdapter.cancel_order")
+CANCEL_ONCE = (KIS, "KISDomesticAdapter._cancel_once")
+"멈춘 봇의 남은 주문의 취소: 유형과 관계없이 한 번만 보내고 실패를 적지 않는다."
 PLACE = (KIS, "KISDomesticAdapter.place_order")
 RECORDS = {
     (TRACKER, "OrderTrackerRecord.from_row"),
@@ -117,12 +119,16 @@ def test_the_condition_price_is_written_in_two_bodies() -> None:
 
 
 def test_only_a_stop_limit_turns_the_refusal_rule_on() -> None:
-    assert refusal_keyword_sites(_sources()) == {PLACE: 1, CANCEL_BODY: 2}
+    assert refusal_keyword_sites(_sources()) == {
+        PLACE: 1,
+        CANCEL_BODY: 2,
+        CANCEL_ONCE: 1,
+    }
 
 
 def test_only_the_stop_limit_cancel_passes_the_breaker() -> None:
     assert past_breaker_sites(_sources()) == {CANCEL_BODY: 1}
-    assert stop_limit_cancel_sites(_sources()) == {CANCEL: 1}
+    assert stop_limit_cancel_sites(_sources()) == {CANCEL: 1, CANCEL_ONCE: 1}
 
 
 def test_the_broker_cancel_is_called_in_one_place() -> None:
