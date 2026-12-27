@@ -109,6 +109,56 @@ async def test_overlapping_symbols_are_not_answered(
     assert [await _outcome(listing, DEFAULTS[code]) for code in CODES] == list(CODES)
 
 
+@pytest.mark.parametrize("code", ["NAS", "AMS"])
+@pytest.mark.parametrize(
+    ("kind", "currency", "expected"),
+    [
+        ("", "USD", OVERLAP),
+        ("9", "USD", OVERLAP),
+        ("2", "", OVERLAP),
+        ("3", "", OVERLAP),
+        ("1", "USD", "NYS"),
+        ("4", "USD", "NYS"),
+        ("1", "", "NYS"),
+        ("4", "", "NYS"),
+        ("2", "HKD", "NYS"),
+        ("3", "HKD", "NYS"),
+    ],
+)
+async def test_a_row_of_unknown_meaning_elsewhere_makes_an_overlap(
+    code: str, kind: str, currency: str, expected: str
+) -> None:
+    """모르는 유형과 빈 통화는 겹침이고, 무엇인지 아는 행은 겹침이 아니다."""
+    rows = {
+        "NYS": [row("NYS", "TWIN")],
+        code: [row(code, "OTHER"), row(code, "TWIN", kind=kind, currency=currency)],
+    }
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "TWIN") == expected
+
+
+@pytest.mark.parametrize(("kind", "currency"), [("9", "USD"), ("2", "")])
+async def test_a_row_of_unknown_meaning_in_the_same_file_is_no_overlap(
+    kind: str, currency: str
+) -> None:
+    """거래소도 원문도 같으므로 답이 갈리지 않는다."""
+    twin = row("NYS", "TWIN", kind=kind, currency=currency)
+    rows = {"NYS": [twin, row("NYS", "TWIN")]}
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "TWIN") == "NYS"
+
+
+@pytest.mark.parametrize("mixed", ["A.B/C", "A/B.C", "A.B.C"])
+@pytest.mark.parametrize("code", ["NYS", "NAS"], ids=["same-file", "other-file"])
+async def test_a_mixed_original_is_compared_after_conversion(
+    code: str, mixed: str
+) -> None:
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", "A/B/C")]}
+    rows.setdefault(code, [row(code, "AAPL")]).append(row(code, mixed))
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "A.B.C") == OVERLAP
+
+
 # ── 파일의 꼴 ───────────────────────────────────────────────────────────────
 
 
