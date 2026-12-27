@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.broker.exceptions import IncompleteListError
 from ante.core import clock
+from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
 from ante.core.money import money, plain_money
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
@@ -186,10 +187,14 @@ def _fill_cost(event: OrderFilledEvent) -> float:
     return event.quantity * event.price + event.commission
 
 
+def _sums(budget: BotBudget) -> tuple[float, float, float]:
+    """봇의 가용을 셈하는 누적(할당, 지출, 회수)."""
+    return budget.allocated, budget.spent, budget.returned
+
+
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 _EXPIRED_ORDER_STATUS = "expired"
 BOT_DELETING_STATUS: Final = "deleting"
-_ROUNDING = 1e-6
 _UNREADABLE = (DatabaseError, InvalidAccountIdError, TypeError, ValueError)
 
 
@@ -248,6 +253,7 @@ class Treasury:
         self._unallocated: float = 0.0
         self._reservations: dict[str, tuple[str, float]] = {}
         self._released: set[str] = set()
+        self._drifted: set[tuple[str, str]] = set()
         self._in_submission: list[str] = []
         self._sync_task: asyncio.Task[None] | None = None
         self._sync_interval_seconds: object = None
@@ -354,8 +360,47 @@ class Treasury:
         if self._is_live():
             self._unallocated = self._account_balance - self._held_by_bots()
         else:
-            total_allocated = sum(b.allocated for b in self._budgets.values())
+            total_allocated = math.fsum(b.allocated for b in self._budgets.values())
             self._unallocated = self._account_balance - total_allocated
+
+    def _recount_unallocated(self) -> None:
+        """가상의 미할당을 더하고 뺀 뒤에 산식으로 다시 센다(실전은 그대로)."""
+        if not self._is_live():
+            self._recalculate_unallocated()
+
+    def _counted(self, budget: BotBudget) -> tuple[float, float] | None:
+        """할당과 지출과 회수와 남은 예약에서 센 가용과 예약(셀 수 없으면 None)."""
+        items = self.get_reservations(budget.bot_id).values()
+        try:
+            reserved = math.fsum(items)
+            available = math.fsum(
+                (budget.allocated, -budget.spent, budget.returned, *(-i for i in items))
+            )
+        except (OverflowError, ValueError):
+            return None
+        if not (math.isfinite(available) and math.isfinite(reserved)):
+            return None
+        if abs(available) <= slack(available, reserved, *_sums(budget)):
+            available = 0.0
+        return available, reserved
+
+    def _recount(self, budget: BotBudget) -> None:
+        """맞는 봇의 가용과 예약을 센 값으로 바꾼다. 어긋난 채 적재된 값은 둔다."""
+        counted = self._counted(budget)
+        if counted is None:
+            return
+        if (budget.bot_id, "available") not in self._drifted:
+            budget.available = counted[0]
+        if (budget.bot_id, "reserved") not in self._drifted:
+            budget.reserved = counted[1]
+
+    def _mark_drifted(self, budget: BotBudget) -> None:
+        """적재한 가용과 예약이 센 값과 허용 오차보다 다르면 어긋난 값으로 적는다."""
+        counted = self._counted(budget) or (math.nan, math.nan)
+        for name, value in zip(("available", "reserved"), counted, strict=True):
+            stored = getattr(budget, name)
+            if not abs(stored - value) <= slack(stored, value, *_sums(budget)):
+                self._drifted.add((budget.bot_id, name))
 
     @property
     def account_balance(self) -> float:
@@ -527,7 +572,8 @@ class Treasury:
         if not math.isfinite(amount) or amount <= 0:
             raise TreasuryInvalidAmountError(amount, operation="allocate")
         async with self._db.transaction():
-            if self._unallocated < amount:
+            moved = movable(amount, self._unallocated, self._account_balance)
+            if moved is None:
                 raise TreasuryInsufficientUnallocatedError(
                     bot_id, amount, self._unallocated, currency=self._currency
                 )
@@ -535,23 +581,23 @@ class Treasury:
                 bot_id=bot_id, account_id=self._account_id
             )
             now = clock.now(UTC)
-            await self._save_budget(
-                replace(
-                    budget,
-                    allocated=budget.allocated + amount,
-                    available=budget.available + amount,
-                    last_updated=now,
-                )
+            saved = replace(
+                budget,
+                allocated=budget.allocated + moved,
+                available=budget.available + moved,
+                last_updated=now,
             )
-            await self._log_transaction(bot_id, "allocate", amount)
-        budget.allocated += amount
-        budget.available += amount
+            self._recount(saved)
+            await self._save_budget(saved)
+            await self._log_transaction(bot_id, "allocate", moved)
+        budget.allocated += moved
+        budget.available += moved
         budget.last_updated = now
         self._budgets[bot_id] = budget
-        self._unallocated -= amount
-        logger.info(
-            "예산 할당: %s -> %s (account=%s)", bot_id, amount, self._account_id
-        )
+        self._recount(budget)
+        self._unallocated -= moved
+        self._recount_unallocated()
+        logger.info("예산 할당: %s -> %s (account=%s)", bot_id, moved, self._account_id)
 
     async def deallocate(self, bot_id: str, amount: float) -> None:
         """봇에서 예산 회수. 가용 예산 범위 내에서만 가능.
@@ -583,35 +629,43 @@ class Treasury:
         if budget is None:
             raise TreasuryBudgetNotFoundError(bot_id)
         changes: tuple[BotBudget, BotBudget] | None = None
+        idle = (0.0, 0.0, 0.0)
 
         def undo() -> None:
             if changes is not None:
                 self._revert_budget(budget, *changes)
-                self._unallocated -= amount
+                self._recount(budget)
+                old, new, taken = idle
+                current = self._unallocated
+                self._unallocated = old if current == new else current - taken
+                self._recount_unallocated()
 
         async with self._saving(undo):
-            if budget.available < amount:
+            moved = movable(amount, budget.available, *_sums(budget))
+            if moved is None:
                 raise TreasuryDeallocateExceedsAvailableError(
                     bot_id, amount, budget.available, currency=self._currency
                 )
             before = replace(budget)
-            budget.allocated -= amount
-            budget.available -= amount
+            budget.allocated -= moved
+            budget.available -= moved
             budget.last_updated = clock.now(UTC)
-            self._unallocated += amount
+            self._recount(budget)
+            old = self._unallocated
+            self._unallocated += moved
+            self._recount_unallocated()
+            idle = (old, self._unallocated, moved)
             changes = (before, replace(budget))
             await self._save_budget(budget)
-            await self._log_transaction(bot_id, "deallocate", amount)
-        logger.info(
-            "예산 회수: %s <- %s (account=%s)", bot_id, amount, self._account_id
-        )
+            await self._log_transaction(bot_id, "deallocate", moved)
+        logger.info("예산 회수: %s <- %s (account=%s)", bot_id, moved, self._account_id)
 
     async def release_budget(self, bot_id: str) -> float:
         """봇 예산을 환수하고 budget 레코드를 삭제한다.
 
-        미할당에는 가상은 할당액, 실전은 가용과 예약의 합에서 정산을 기다리는 매수의
-        금액을 뺀 값을 커밋 뒤에 더한다. 봇을 멈춘 뒤의 삭제가 부르므로 상태를
-        확인하지 않고, 같은 봇의 환수·할당·회수와 차례로 처리된다.
+        커밋 뒤에 가상은 미할당을 산식으로 다시 세고, 실전은 가용과 예약의 합에서
+        정산을 기다리는 매수의 금액을 뺀 값을 미할당에 더한다. 봇을 멈춘 뒤의 삭제가
+        부르므로 상태를 확인하지 않고, 같은 봇의 환수·할당·회수와 차례로 처리된다.
 
         Returns:
             그 봇의 할당액(``allocated``). budget이 없으면 0.0.
@@ -663,6 +717,8 @@ class Treasury:
         for oid in pending_orders:
             self._reservations.pop(oid, None)
             self._released.discard(oid)
+        self._drifted -= {(bot_id, "available"), (bot_id, "reserved")}
+        self._recount_unallocated()
 
         await self._save_state()
         await self._log_transaction(
@@ -678,7 +734,7 @@ class Treasury:
         return released
 
     async def update_budget(self, bot_id: str, target_amount: float) -> None:
-        """봇의 예산을 목표 금액으로 변경.
+        """봇의 예산을 목표 금액으로 변경. 허용 오차 안에서 같으면 변경이 0이다.
 
         같은 봇의 환수·할당·회수와 차례로 처리되고, 할당액은 차례 안에서 읽는다.
 
@@ -695,12 +751,12 @@ class Treasury:
             raise TreasuryInvalidAmountError(target_amount, operation="update_budget")
         if target_amount < 0:
             raise ValueError(f"목표 금액은 0 이상이어야 합니다: {target_amount}")
-        if target_amount != self._allocated_of(bot_id):
+        if self._budget_gap(bot_id, target_amount) != 0:
             self._check_bot_stopped(bot_id)
         async with self._bot_line(bot_id):
             self._refuse_deleting(bot_id)
             current = self._allocated_of(bot_id)
-            diff = target_amount - current
+            diff = self._budget_gap(bot_id, target_amount)
             if diff == 0:
                 return
             self._check_bot_stopped(bot_id)
@@ -720,6 +776,12 @@ class Treasury:
         budget = self._budgets.get(bot_id)
         return budget.allocated if budget else 0.0
 
+    def _budget_gap(self, bot_id: str, target: float) -> float:
+        """목표와 지금의 할당액의 차이(허용 오차 안에서 같으면 0)."""
+        current = self._allocated_of(bot_id)
+        gap = target - current
+        return 0.0 if abs(gap) <= slack(target, current) else gap
+
     async def _apply_budget_diff(self, bot_id: str, diff: float) -> None:
         """봇의 줄 안에서 차이만큼 할당하거나 회수한다(부족은 InsufficientFunds)."""
         from ante.treasury.exceptions import (
@@ -729,7 +791,7 @@ class Treasury:
         )
 
         if diff > 0:
-            if self._unallocated < diff:
+            if movable(diff, self._unallocated, self._account_balance) is None:
                 raise InsufficientFundsError(
                     f"미할당 잔액 부족: 필요 {plain_money(diff, self._currency)}, "
                     f"가용 {plain_money(self._unallocated, self._currency)}"
@@ -766,16 +828,20 @@ class Treasury:
             raise DuplicateReservationError(order_id)
 
         budget = self._budgets.get(bot_id)
-        if not budget or budget.available < amount:
+        if not budget:
+            return False
+        moved = movable(amount, budget.available, *_sums(budget))
+        if moved is None:
             return False
 
         before = replace(budget)
         previous = self._reservations.get(order_id)
-        budget.available -= amount
-        budget.reserved += amount
+        budget.available -= moved
+        budget.reserved += moved
         budget.last_updated = clock.now(UTC)
+        self._reservations[order_id] = (bot_id, moved)
+        self._recount(budget)
         after = replace(budget)
-        self._reservations[order_id] = (bot_id, amount)
 
         try:
             async with self._db.transaction():
@@ -784,9 +850,10 @@ class Treasury:
                 await self._save_budget(budget)
                 await self._persist_reservation(order_id)
         except BaseException:
-            if self._entry_kept(order_id, previous, (bot_id, amount)):
+            if self._entry_kept(order_id, previous, (bot_id, moved)):
                 self._revert_budget(budget, before, after)
                 self._restore_reservation(order_id, previous, False)
+                self._recount(budget)
             raise
         return True
 
@@ -821,6 +888,7 @@ class Treasury:
                     budget.reserved = max(0.0, budget.reserved - freed)
                     budget.available += freed
                     budget.last_updated = clock.now(UTC)
+                    self._recount(budget)
                 after = replace(budget) if budget is not None else None
 
                 def undo() -> None:
@@ -828,6 +896,8 @@ class Treasury:
                         if budget and before and after:
                             self._revert_budget(budget, before, after)
                         self._restore_reservation(order_id, entry, marked)
+                        if budget:
+                            self._recount(budget)
 
                 if budget is not None and freed > 0:
                     await self._save_budget(budget)
@@ -1397,6 +1467,7 @@ class Treasury:
             ):
                 self._revert_budget(budget, before, after)
                 self._restore_reservation(order_id, reservation_snapshot, marked)
+                self._recount(budget)
             raise
 
     async def _others_cost(self, order_id: str) -> float:
@@ -1433,6 +1504,7 @@ class Treasury:
             budget.returned += actual_proceeds
             budget.available += actual_proceeds
 
+        self._recount(budget)
         budget.last_updated = clock.now(UTC)
         return fill_value
 
@@ -1485,7 +1557,7 @@ class Treasury:
 
         shortfall = actual_cost - covered
         budget.available -= shortfall
-        if shortfall > _ROUNDING:
+        if shortfall > slack(actual_cost, covered, *_sums(budget)):
             logger.warning(
                 "market_order_reserve_shortfall: bot=%s order=%s "
                 "shortfall=%s actual=%s (available may be negative)",
@@ -1521,16 +1593,17 @@ class Treasury:
         elif surplus < 0:
             extra_cost = -surplus
             budget.available -= extra_cost
-            logger.warning(
-                "market_order_reserve_shortfall: bot=%s order=%s "
-                "extra_cost=%s reserved=%s actual=%s "
-                "(available may be negative)",
-                event.bot_id,
-                event.order_id,
-                f"{extra_cost:,.2f}",
-                f"{reserved_amount:,.2f}",
-                f"{actual_cost:,.2f}",
-            )
+            if extra_cost > slack(actual_cost, reserved_amount, *_sums(budget)):
+                logger.warning(
+                    "market_order_reserve_shortfall: bot=%s order=%s "
+                    "extra_cost=%s reserved=%s actual=%s "
+                    "(available may be negative)",
+                    event.bot_id,
+                    event.order_id,
+                    f"{extra_cost:,.2f}",
+                    f"{reserved_amount:,.2f}",
+                    f"{actual_cost:,.2f}",
+                )
 
     async def _on_order_cancelled(self, event: object) -> None:
         """주문 취소 시 예약 해제."""
@@ -1664,11 +1737,12 @@ class Treasury:
                     self._released.discard(order_id)
                 budget = self._budgets.get(bot_id)
                 if budget and freed:
-                    total = sum(freed.values())
+                    total = math.fsum(freed.values())
                     before = replace(budget)
                     budget.reserved = max(0.0, budget.reserved - total)
                     budget.available += total
                     budget.last_updated = clock.now(UTC)
+                    self._recount(budget)
                     changes = (before, replace(budget))
                     await self._save_budget(budget)
                 for order_id in freed:
@@ -1683,6 +1757,8 @@ class Treasury:
                 self._revert_budget(budget, *self._kept_share(changes, freed, kept))
             for oid in kept:
                 self._restore_reservation(oid, (bot_id, freed[oid]), oid in marked)
+            if budget:
+                self._recount(budget)
             raise
         return freed
 
@@ -2091,6 +2167,7 @@ class Treasury:
         self._budgets.clear()
         self._reservations.clear()
         self._released.clear()
+        self._drifted.clear()
         await self._load_from_db()
 
     async def _load_from_db(self) -> None:
@@ -2137,20 +2214,32 @@ class Treasury:
         )
         for r in rows:
             self._reservations[r["order_id"]] = (r["bot_id"], float(r["remaining"]))
+        for budget in self._budgets.values():
+            self._mark_drifted(budget)
+            self._recount(budget)
         self._warn_unattributed_reserved()
 
         self._recalculate_unallocated()
 
     def _warn_unattributed_reserved(self) -> None:
-        """봇의 ``reserved``와 그 봇 잔여 예약 합의 차이를 경고만 한다(값은 그대로)."""
+        """어긋난 채 적재된 ``reserved``나 ``available``을 경고만 한다(값은 그대로)."""
         for bot_id, budget in self._budgets.items():
-            gap = budget.reserved - sum(self.get_reservations(bot_id).values())
-            if abs(gap) > 1e-6:
+            held = math.fsum(self.get_reservations(bot_id).values())
+            gap = budget.reserved - held
+            if (bot_id, "reserved") in self._drifted:
                 logger.warning(
                     "unattributed_reserved: bot=%s account=%s gap=%s",
                     bot_id,
                     self._account_id,
                     f"{gap:,.2f}",
+                )
+            elif (bot_id, "available") in self._drifted:
+                counted = self._counted(budget) or (math.nan, math.nan)
+                logger.warning(
+                    "drifted_available: bot=%s account=%s gap=%s",
+                    bot_id,
+                    self._account_id,
+                    budget.available - counted[0],
                 )
 
     async def _save_state(self) -> None:
