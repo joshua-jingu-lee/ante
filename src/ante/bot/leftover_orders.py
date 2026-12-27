@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 INTERVAL_SECONDS = 60.0
+_SHOWN = 5
 _DRIFT_SECONDS = 1.0
 "대상을 본 때는 회차의 시작보다 이만큼까지 늦을 수 있다. 모자란 만큼 기다린다."
 
@@ -94,6 +95,11 @@ class LeftoverOrders:
         if self._loop is not None:
             self._loop.cancel()
         return [t for t in (self._loop, *self._tasks.values()) if t is not None]
+
+    def unlisted_orders(self) -> list[str]:
+        """다시 취소하던 주문 가운데 관리자의 목록에 없는 봇의 것."""
+        watches, get = self._watches.items(), self._manager.get_bot
+        return [o for bot_id, w in watches if get(bot_id) is None for o in w.orders]
 
     def renew(self, account_id: str) -> None:
         """계좌가 다시 정지됐다: 그 계좌의 봇을 새로 대상이 된 것으로 센다."""
@@ -242,5 +248,21 @@ def _still_left(bot_id: str, left: list[str]) -> NotificationEvent:
         level="warning",
         title="멈춘 봇의 주문을 다시 취소하는 중 — 직접 확인 필요",
         message=f"봇 `{bot_id}`\n취소되지 않은 주문 {len(left)}건: {ids}",
+        category="bot",
+    )
+
+
+def left_at_shutdown(left: list[str]) -> NotificationEvent:
+    """종료가 취소를 확인하지 못하고 남긴 주문의 알림."""
+    ids = ", ".join(f"`{order_id}`" for order_id in left[:_SHOWN])
+    more = f" 외 {len(left) - _SHOWN}건" if len(left) > _SHOWN else ""
+    return NotificationEvent(
+        level="warning",
+        title="서버를 끄는데 취소를 확인하지 못한 주문이 남음 — 직접 확인 필요",
+        message=(
+            f"멈춘 봇의 주문 {len(left)}건: {ids}{more}\n"
+            "서버를 다시 띄우면 이어서 취소합니다. 그동안 체결될 수 있고, 멈춘 뒤에 "
+            "주문을 낸 봇의 것은 이어지지 않으니 증권사에서 확인하세요."
+        ),
         category="bot",
     )

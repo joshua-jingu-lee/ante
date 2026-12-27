@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -41,7 +42,7 @@ from ante.bot.exceptions import (
     SignalKeyManagerNotConfigured,
 )
 from ante.bot.executor import BotEffects, BotPorts, steps_failed_lines
-from ante.bot.leftover_orders import LeftoverOrders, Owed
+from ante.bot.leftover_orders import LeftoverOrders, Owed, left_at_shutdown
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
     ALIVE_SHOWN,
@@ -291,6 +292,8 @@ type _Handed = tuple[
     OrderTrackerRecord, str, Callable[[OrderTrackerRecord], bool] | None
 ]
 _SUSPENDED = "account_suspended"
+LAST_WORD_SECONDS = SHUTDOWN_TOTAL_DEADLINE_SECONDS / 2
+"종료의 정리가 이만큼 끝나지 않으면 먼저 알린다. 전송의 몫을 상한 안에 남긴다."
 
 
 class BotManager:
@@ -1782,6 +1785,8 @@ class BotManager:
         for task in (*settles, *cleanups):
             task.cancel()
         leftovers = [] if self._leftovers is None else self._leftovers.cancel()
+        ended = asyncio.Event()
+        last_word = asyncio.ensure_future(self._tell_unconfirmed(ended))
         pairs = [(s, self._executors[b]) for b, s in self._supervisors.items()]
         supervisors = [s for s, _ in pairs]
         for supervisor in supervisors:
@@ -1798,11 +1803,41 @@ class BotManager:
             ending = [*closing, *settles, *cleanups, *leftovers]
             if not await _within(deadline, ending, keep=True):
                 logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
+            ended.set()
+            await _within(deadline, [last_word])
         finally:
             deadline.cancel()
-            for task in leftovers:
+            for task in (last_word, *leftovers):
                 task.cancel()
         logger.info("전체 봇 중지 완료")
+
+    def _unconfirmed(self) -> list[str]:
+        """종료를 시작할 때 정지가 취소하기로 한 열린 주문. 도는 봇의 것은 없다."""
+        tracker, works = self._order_tracker, self._leftovers
+        if tracker is None or works is None:
+            return []
+        found = works.unlisted_orders()
+        for bot_id, bot in self._bots.items():
+            state, owed = self._supervisors[bot_id].state, self._owed_now(bot_id)
+            if owed is None and state.stage in (Stage.STOPPING, Stage.DELETING):
+                every = state.account_suspended or is_deleting(state)
+                owed = Owed(self._executors[bot_id].mark, every, "")
+            account_id = bot.config.account_id
+            for r in tracker.get_open_orders_for_bot_sync(account_id, bot_id):
+                if owed and owed.covers(r) and not tracker.is_past_day(r):
+                    found.append(r.order_id)
+        return found
+
+    async def _tell_unconfirmed(self, ended: asyncio.Event) -> None:
+        """정리가 끝나거나 잠시 뒤에, 그때도 열린 주문이 있으면 한 번 알린다."""
+        try:
+            asked = self._unconfirmed()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ended.wait(), LAST_WORD_SECONDS)
+            if left := [o for o in asked if await self._still_open(o)]:
+                await self._eventbus.publish(left_at_shutdown(left))
+        except Exception:
+            logger.exception("봇 종료 — 남은 주문을 알리지 못함")
 
     def _close_bot(
         self, supervisor: BotSupervisor | None, executor: BotEffects

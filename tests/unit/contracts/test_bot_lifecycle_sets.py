@@ -334,6 +334,12 @@ EXPECTED_OUTSIDE_READS = [
     (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
     (_MANAGER, "BotManager._cleaning", "supervisor.state", _LEFTOVER),
     (_MANAGER, "BotManager._owed_now", "supervisor.state", _LEFTOVER),
+    (
+        _MANAGER,
+        "BotManager._unconfirmed",
+        "self._supervisors[bot_id].state",
+        "종료의 알림에 적을 주문을 고른다 — 수명주기를 바꾸지 않는다",
+    ),
 ]
 
 EXPECTED_OUTSIDE_INTENTS = [
@@ -408,6 +414,7 @@ OTHER_COROUTINES = {
     "recancel": _LEFTOVER,
     "owed_of": _LEFTOVER,
     "_saved_mark": _LEFTOVER,
+    "_tell_unconfirmed": _LEFTOVER,
     "_still_open": _SWEEP,
     "_cancel_outcome": _SWEEP,
 }
