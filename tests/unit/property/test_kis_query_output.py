@@ -19,6 +19,7 @@ from typing import Any
 from hypothesis import find, given
 from hypothesis import strategies as st
 
+from ante.broker.exceptions import IncompleteListError
 from tests.unit import kis_output_matrix as output_matrix
 from tests.unit import kis_query_matrix as matrix
 
@@ -94,6 +95,11 @@ _pages = st.lists(
 ).map(tuple)
 
 
+def _rows_read(pages: tuple[tuple[bytes, str], ...]) -> bool:
+    """받은 쪽의 행이 모두 읽히는지. 표시만 끝 쪽으로 바꾼 한 쪽씩의 결과로 본다."""
+    return all(_run("positions", ((body, "D"),)).exc is None for body, _ in pages)
+
+
 @given(kind=st.sampled_from(matrix.KINDS), pages=_pages)
 def test_query_ends_in_success_or_the_parse_error(
     kind: str, pages: tuple[tuple[bytes, str], ...]
@@ -101,9 +107,14 @@ def test_query_ends_in_success_or_the_parse_error(
     run = _run(kind, pages)
     limit = output_matrix.MAX_PAGES if kind == "positions" else 1
     assert 1 <= run.sends <= limit
-    if run.exc is not None:
+    last, tr_cont = pages[min(run.sends, len(pages)) - 1]
+    stuck = kind == "positions" and tr_cont in ("F", "M")
+    if stuck and isinstance(json.loads(last).get("output1") or [], list):
+        assert type(run.exc) in {IncompleteListError, json.JSONDecodeError}
+        assert (type(run.exc) is IncompleteListError) == _rows_read(pages[: run.sends])
+    elif run.exc is not None:
         assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
-        assert MARKER not in str(run.exc)
+    assert MARKER not in str(run.exc)
     assert not any(MARKER in line for line in run.extra["warnings"])
 
 

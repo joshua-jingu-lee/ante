@@ -561,8 +561,7 @@ class APIGateway:
         broker_order_id(증권사 주문번호, KIS ``odno`` 등)를 요구한다.
         OrderTracker 로 ``order_id → broker_order_id`` 를 변환한 뒤 broker 에
         전달한다. 변환 불가/검증 실패 시 **fail-closed** 로 ``False`` 를 반환하고
-        broker 를 호출하지 않는다 (내부 order_id 를 broker 로 passthrough 하지
-        않는다 — P1 재발 방지).
+        broker 를 호출하지 않는다. 지난 날의 주문이면 보내지 않고 ``APIError`` 다.
         """
         from ante.account.scoping import require_account_id
 
@@ -596,6 +595,20 @@ class APIGateway:
                 account_id,
             )
             return False
+
+        if self._order_tracker.is_past_day(record):
+            logger.warning(
+                "지난 날의 주문의 취소를 증권사에 보내지 않음 "
+                "(order_id=%s, account=%s, submitted_date=%s)",
+                order_id,
+                account_id,
+                record.submitted_date,
+            )
+            raise _api_error(
+                "지난 날의 주문이라 증권사에 보내지 않았다 "
+                f"(제출일 {record.submitted_date})",
+                "",
+            )
 
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()

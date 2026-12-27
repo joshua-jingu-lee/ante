@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ante.broker.exceptions import BrokerError
+from ante.broker.exceptions import BrokerError, IncompleteListError
 from ante.broker.models import CommissionInfo, StopLimitTerms
+
+if TYPE_CHECKING:
+    from ante.eventbus.bus import EventBus
 
 ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
@@ -65,6 +68,14 @@ class BrokerAdapter(ABC):
     def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
         """이 설정의 계좌가 받는 주문 유형. 정의하지 않은 어댑터는 빈 집합이다."""
         return frozenset()
+
+    def bind_account(self, account_id: str, eventbus: EventBus) -> None:
+        """어댑터가 맡은 계좌와 알림을 낼 버스를 묶는다. 기본은 하지 않는다."""
+        return None
+
+    async def tell_incomplete_list(self, error: IncompleteListError) -> None:
+        """끝까지 오지 않은 목록을 바로 알린다. 기본은 하지 않는다."""
+        return None
 
     @abstractmethod
     async def connect(self) -> None:

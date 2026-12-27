@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from ante.broker.exceptions import APIError, CircuitOpenError
+from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
 from ante.broker.stop_limit_watch import (
     HistoryRow,
     StopLimitWatch,
@@ -84,15 +84,15 @@ class CatchUpResult:
 
     ``succeeded`` 는 startup 폴이 **명시적으로 끝났는지**(정상 0건/open-없음/체결
     적용 포함)를 뜻한다. CB/rate/network 로 폴 자체가 실패하면 ``succeeded=False``
-    다 — 이 경우를 "0건 성공" 과 반드시 구분해야, main barrier 가 reconcile
-    external-buy 분류를 건너뛰어 미복구 체결을 "외부 매수" 로 오분류하지 않는다.
-
-    Attributes:
-        applied: 적용된 체결(delta>0) 건수.
+    다 — "0건 성공" 과 구분해야 main barrier 가 미복구 체결을 "외부 매수" 로 오분류하지
+    않는다. ``list_incomplete`` 는 이력이나 보유가 끝까지 오지 않은 실패다. 받은 체결은
+    반영했고 준비 상태를 막지 않는다(spec 18 §6.1). ``applied`` 는 적용된 체결
+    (delta>0) 건수이고 실패면 0이다.
     """
 
     succeeded: bool
     applied: int
+    list_incomplete: bool = False
 
 
 class FillReconcileScheduler:
@@ -148,14 +148,23 @@ class FillReconcileScheduler:
         명시적 **성공**(``succeeded=True``)으로 본다.
 
         폴 자체가 CB/rate/network 로 실패하면 **bounded backoff 로 재시도**하고,
-        그래도 실패하면 ``succeeded=False`` 를 반환한다. 주기 루프(``_loop``)와
-        달리 startup 폴 실패를 "0건 성공" 으로 삼키지 않는다 — main barrier 가
-        이 결과로 reconcile external-buy 분류를 건너뛸지 결정하기 때문이다.
+        그래도 실패하면 ``succeeded=False`` 를 반환한다 — main barrier 가 이 결과로
+        reconcile external-buy 분류를 건너뛸지 정한다. 목록이 끝까지 오지 않은 실패는
+        재시도하지 않고 바로 알린다.
         """
         last_exc: Exception | None = None
         for attempt in range(1, CATCH_UP_MAX_ATTEMPTS + 1):
             try:
                 applied = await self._poll_and_apply()
+            except IncompleteListError as exc:
+                logger.warning(
+                    "기동 카치업의 목록이 끝까지 오지 않음 (account=%s) — 받은 "
+                    "체결만 반영했다. 주기 폴이 다시 묻는다: %s",
+                    self._account_id,
+                    exc,
+                )
+                await self._broker.tell_incomplete_list(exc)
+                return CatchUpResult(succeeded=False, applied=0, list_incomplete=True)
             except Exception as exc:
                 last_exc = exc
                 if attempt < CATCH_UP_MAX_ATTEMPTS:
@@ -226,6 +235,14 @@ class FillReconcileScheduler:
                 await self._poll_and_apply()
             except asyncio.CancelledError:
                 raise
+            except IncompleteListError as exc:
+                consecutive_transient_failures = 0
+                logger.warning(
+                    "FillReconcileScheduler 의 목록이 끝까지 오지 않음 (account=%s) — "
+                    "받은 체결만 반영했다. 다음 사이클 재시도: %s",
+                    self._account_id,
+                    exc,
+                )
             except _LOOP_BACKOFF_EXCEPTIONS:
                 consecutive_transient_failures += 1
                 logger.warning(
@@ -269,20 +286,24 @@ class FillReconcileScheduler:
         from_date = min(candidate_dates)
         to_date = today
 
-        history = await self._broker.get_order_history(
-            from_date=from_date, to_date=to_date
-        )
+        incomplete: IncompleteListError | None = None
+        try:
+            history = await self._broker.get_order_history(
+                from_date=from_date, to_date=to_date
+            )
+        except IncompleteListError as exc:
+            incomplete = exc
+            history = exc.received
+        history_complete = incomplete is None
 
         applied = 0
         filled: list[tuple[str, str]] = []
         for item in history:
             broker_order_id = str(item.get("order_id", ""))
-            if not broker_order_id:
+            cumulative = float(item.get("filled_quantity") or 0.0)
+            if not broker_order_id or cumulative <= 0:
                 continue
-            cumulative = float(item.get("filled_quantity", 0.0) or 0.0)
-            if cumulative <= 0:
-                continue
-            avg_price = float(item.get("price", 0.0) or 0.0)
+            avg_price = float(item.get("price") or 0.0)
             item_date = (
                 _normalize_history_date(str(item.get("timestamp", "")), zone) or to_date
             )
@@ -302,11 +323,16 @@ class FillReconcileScheduler:
                 applied += 1
                 filled.append((broker_order_id, item_date))
 
-        applied += await self._apply_position_fallback()
+        if incomplete is None:
+            try:
+                applied += await self._apply_position_fallback()
+            except IncompleteListError as exc:
+                incomplete = exc
 
-        await self._tracker.expire_stale(self._account_id, before_date=today)
-        self._expire_stale_fallback_verify(before_date=today)
-        self._last_success_poll_date = today
+        if incomplete is None:
+            await self._tracker.expire_stale(self._account_id, before_date=today)
+            self._expire_stale_fallback_verify(before_date=today)
+            self._last_success_poll_date = today
         await self._watch_stop_limits(
             history,
             open_orders,
@@ -315,7 +341,10 @@ class FillReconcileScheduler:
             from_date=from_date,
             today=today,
             zone=zone,
+            complete=history_complete,
         )
+        if incomplete is not None:
+            raise incomplete
         return applied
 
     @contextmanager
@@ -336,6 +365,7 @@ class FillReconcileScheduler:
         from_date: str,
         today: str,
         zone: tzinfo,
+        complete: bool,
     ) -> None:
         """스톱지정가의 감시를 판정하고 알린다(spec 18 §6.4)."""
         with self._logging_watch_failure():
@@ -359,6 +389,7 @@ class FillReconcileScheduler:
                     )
                     for item in (history if opened or late else [])
                 ],
+                complete=complete,
             )
             unknown = [
                 row

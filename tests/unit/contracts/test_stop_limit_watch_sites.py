@@ -232,8 +232,8 @@ def test_a_row_without_a_column_is_found() -> None:
 
 
 def test_an_earlier_or_second_watch_is_found() -> None:
-    old = "        applied += await self._apply_position_fallback()\n"
-    again = "        await self._watch_stop_limits([], [], [])\n"
+    old = "                applied += await self._apply_position_fallback()\n"
+    again = "                await self._watch_stop_limits([], [], [])\n"
     assert not watched_last(_changed(POLLER, old, again + old))
     call = "        await self._watch_stop_limits(\n            history,"
     moved = _changed(POLLER, call, "        await self._skip(\n            history,")

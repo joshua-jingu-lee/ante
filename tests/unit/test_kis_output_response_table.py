@@ -25,6 +25,7 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     AuthenticationError,
+    IncompleteListError,
     TokenRateLimitError,
 )
 from tests.unit import kis_output_matrix as matrix
@@ -143,6 +144,7 @@ async def test_token_rate_limit_iff_rate_code_iff_cooldown(
 
 
 async def test_pagination_ends_in_the_closed_exception_set() -> None:
+    """행이 깨지면 해석 오류, 행은 읽히는데 이어 받지 못하면 ``IncompleteListError``."""
     raised: set[type[BaseException]] = set()
     specs = [
         (r, tc, k, k)
@@ -154,16 +156,27 @@ async def test_pagination_ends_in_the_closed_exception_set() -> None:
     for spec in specs:
         run = await matrix.run_pages(matrix._spec_pages((spec,)))
         assert run.sends <= matrix.MAX_PAGES
+        rows, tr_cont, fk, nk = spec
+        bad_rows = rows in {"string", "object", "int"}
+        stuck = tr_cont in {"F", "M"} and not (
+            "text" in (fk, nk) and not {"int", "deep"} & {fk, nk}
+        )
+        expected = (
+            json.JSONDecodeError
+            if bad_rows
+            else (IncompleteListError if stuck else type(None))
+        )
+        assert type(run.exc) is expected, spec
         if run.exc is not None:
             raised.add(type(run.exc))
-    assert raised == {json.JSONDecodeError}
+    assert raised == {json.JSONDecodeError, IncompleteListError}
 
 
 async def test_pagination_stops_at_the_page_limit() -> None:
     run = await matrix.run_pages(
         matrix._spec_pages((("rows", "F", "text", "text"),) * (matrix.MAX_PAGES + 5))
     )
-    assert run.exc is None
+    assert type(run.exc) is IncompleteListError
     assert run.sends == matrix.MAX_PAGES
 
 

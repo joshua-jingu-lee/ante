@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
-from ante.broker.exceptions import APIError
+from ante.broker import exceptions
 from ante.broker.kis import KISBaseAdapter, KISDomesticAdapter
 from ante.core.clock import use_clock
 from tests.unit.test_kis_undecodable_body import _Resp
@@ -212,6 +212,8 @@ async def run_core(
         return reply
 
     adapter._request_with_cont = fake  # type: ignore[method-assign]
+    if hasattr(adapter, "_unfinished_lists"):
+        adapter._unfinished_lists = type(adapter._unfinished_lists)()
     base = dict(BASE_PARAMS if base_params is None else base_params)
     kept = list(base.items())
     value: Any = None
@@ -259,6 +261,22 @@ def _bodies(
     ]
 
 
+def could_not_finish(outcome: Outcome, replies: list[Reply]) -> bool:
+    """사본이 경고를 남겼거나 연속 키의 해석 오류로 끝난 칸인지."""
+    if outcome.logs or outcome.error is None:
+        return bool(outcome.logs)
+    last = replies[len(outcome.calls) - 1]
+    if isinstance(last, Exception):
+        return False
+    body, tr_cont = last
+    keys = [body.get(FK), body.get(NK)]
+    return (
+        isinstance(body.get(ROW_KEY) or [], list)
+        and tr_cont in ("F", "M")
+        and any(key and not isinstance(key, str) for key in keys)
+    )
+
+
 async def compare_options(
     adapters: tuple[KISBaseAdapter, KISBaseAdapter],
     replies: list[Reply],
@@ -268,13 +286,15 @@ async def compare_options(
 ) -> tuple[Outcome, Outcome, list[str]]:
     """새 인자를 준 제품의 결과와, 사본의 결과에서 얻은 기대를 견준다.
 
-    ``adapters``는 (앞, 뒤)다. ``200``의 칸은 이름을 되돌려 견주고, 엄격한 칸은
-    사본이 경고를 남긴 때에만 오류를 기대한다. 어긋난 까닭의 목록을 함께 준다.
+    ``adapters``는 (앞, 뒤)다. ``200``의 칸은 이름을 되돌려 견준다. 사본이 끝까지 받지
+    못한 칸은 ``IncompleteListError``이고(#3933) 나머지는 사본과 같다. 어긋난 까닭의
+    목록을 함께 준다.
     """
     before, after = adapters
     base = dict(BASE_PARAMS if base_params is None else base_params)
     readable = _bodies(replies, _one_row) if options.get("object_row") else replies
-    expected = await run_core(before, readable, base_params=base)
+    shared = {k: v for k, v in options.items() if k == "cb_exempt_timeout"}
+    expected = await run_core(before, readable, base_params=base, options=shared)
     overseas = options.get("cursor_suffix") == "200"
     actual = await run_core(
         after,
@@ -290,9 +310,14 @@ async def compare_options(
         calls = calls.replace("_FK200", "_FK100").replace("_NK200", "_NK100")
     if calls != repr(expected.calls):
         problems.append("요청이 다르다")
-    if options.get("strict") and expected.logs:
-        exc = actual.exc
-        if type(exc) is not APIError or exc.retryable or exc.error_code:
+    if could_not_finish(expected, readable):
+        exc: Any = actual.exc
+        if (
+            type(exc).__name__ != "IncompleteListError"
+            or not isinstance(exc, exceptions.APIError)
+            or exc.retryable
+            or exc.error_code
+        ):
             problems.append("재시도하지 않는 오류가 아니다")
         if actual.value is not None or actual.logs:
             problems.append("값이나 로그가 남았다")

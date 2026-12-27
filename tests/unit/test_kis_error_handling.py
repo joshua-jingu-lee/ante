@@ -382,6 +382,7 @@ class TestGatewayCancelFailed:
 
         # #2134: cancel_order broker_order_id 변환을 통과시키는 OrderTracker mock.
         mock_tracker = AsyncMock()
+        mock_tracker.is_past_day = MagicMock(return_value=False)
         record = MagicMock()
         record.order_id = "ord1"
         record.broker_order_id = "brk-ord1"
