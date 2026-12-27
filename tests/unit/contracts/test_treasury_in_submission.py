@@ -41,6 +41,7 @@ from tests.unit.contracts.test_broker_departures import (
 _TREASURY = "src/ante/treasury/treasury.py"
 _VIRTUAL = "src/ante/bot/providers/virtual.py"
 _BUS = "src/ante/eventbus/bus.py"
+_ENDING = "src/ante/eventbus/ending.py"
 _TRACKER = "src/ante/trade/order_tracker.py"
 _EXECUTOR = "src/ante/bot/executor.py"
 
@@ -92,7 +93,11 @@ READS = frozenset({"get", "items", "keys", "values"})
 ROOTS = [
     (_TREASURY, "Treasury", "_on_order_validated"),
     (_GATEWAY, "APIGateway", "_on_order_approved"),
+    (_GATEWAY, "APIGateway", "_refuse_order"),
     (_VIRTUAL, "VirtualExecutor", "_on_order_approved"),
+    (_ENDING, "Ending", "tell"),
+    (_ENDING, "<module>", "always_ends"),
+    (_ENDING, "<module>", "_close"),
     (_BUS, "EventBus", "publish"),
     (_TRACKER, "OrderTracker", "open_submitted"),
     (_MAIN, "<module>", "_subscribe_order_tracker"),
@@ -116,7 +121,7 @@ DETACHERS = frozenset(
         "Task",
     }
 )
-AWAITED = frozenset({"publish", "open_submitted", "open"})
+AWAITED = frozenset({"publish", "open_submitted", "open", "tell", "_close"})
 
 
 def named(sources: dict[str, str], name: str) -> list[tuple[str, str]]:
@@ -401,13 +406,23 @@ def test_control_another_subscriber_is_caught() -> None:
     [
         (
             _GATEWAY,
-            "                await self._publish_submitted(submitted)\n",
+            "                await self._publish_submitted(submitted, ending)\n",
             "                asyncio.create_task(self._publish_submitted(submitted))\n",
         ),
         (
             _GATEWAY,
-            "            await self._eventbus.publish(submitted)\n",
-            "            asyncio.ensure_future(self._eventbus.publish(submitted))\n",
+            "            await ending.tell(submitted)\n",
+            "            asyncio.ensure_future(ending.tell(submitted))\n",
+        ),
+        (
+            _GATEWAY,
+            "        await self._fail_order(event, ending, code, reason)\n",
+            "        self._fail_order(event, ending, code, reason)\n",
+        ),
+        (
+            _ENDING,
+            "        await self._eventbus.publish(end)\n",
+            "        asyncio.ensure_future(self._eventbus.publish(end))\n",
         ),
         (
             _VIRTUAL,
@@ -430,7 +445,16 @@ def test_control_another_subscriber_is_caught() -> None:
             "                result = asyncio.ensure_future(handler(event))\n",
         ),
     ],
-    ids=["submit", "submitted", "fill", "tracking", "record", "publish"],
+    ids=[
+        "submit",
+        "submitted",
+        "refusal",
+        "told",
+        "fill",
+        "tracking",
+        "record",
+        "publish",
+    ],
 )
 def test_control_a_detached_step_is_caught(path: str, old: str, new: str) -> None:
     assert detached(_changed(path, old, new)) != []

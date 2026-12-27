@@ -27,6 +27,7 @@ from ante.rule.engine import RuleEngine
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 _ENGINE = "rule/engine.py"
 _GATEWAY = "gateway/gateway.py"
+_ENDING = "eventbus/ending.py"
 _GUARD = "_fails_closed"
 
 VERDICTS = {
@@ -158,9 +159,13 @@ NAMED_RESULTS = {
 
 FORWARDS = {
     (_GATEWAY, "_publish_submitted", "submitted: OrderSubmittedEvent"),
+    (_ENDING, "tell", "end: Event"),
     ("trade/fill_applier.py", "publish_direct", "event: OrderFilledEvent"),
 }
-"""받은 이벤트를 발행하는 함수와 그 매개변수. 부르는 쪽이 갓 만든 다른 이벤트를 낸다."""
+"""받은 이벤트를 발행하는 함수와 그 매개변수. 부르는 쪽이 갓 만든 다른 이벤트를 낸다.
+
+``Ending.tell`` 은 끝 이벤트만 받는다(``test_order_endings`` 가 잠근다).
+"""
 
 type _Sources = Mapping[str, str]
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -395,7 +400,10 @@ def republishers(sources: _Sources) -> set[tuple[str, str, str]]:
         found |= {
             (path, node.name, given[_name(arg)])
             for call in inside
-            if isinstance(call, ast.Call) and _name(call.func) == "publish"
+            if isinstance(call, ast.Call)
+            and (
+                _name(call.func) == "publish" or ast.unparse(call.func) == "ending.tell"
+            )
             for arg in (*call.args, *(k.value for k in call.keywords))
             if _name(arg) in given
         }
@@ -426,10 +434,11 @@ def disorders(sources: _Sources) -> list[str]:
     plain = [
         s for s in asked if not isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef)
     ]
-    kind, refused, account, approved, used = plain[:5]
-    if [ast.unparse(s) for s in (kind, refused, account, used)] != [
-        "if not isinstance(event, OrderModifyEvent):\n    return",
-        "if getattr(event, '_consumed', False):\n    return",
+    refused, account, approved, used = plain[:4]
+    [guard] = _function(sources, _GATEWAY, "_on_order_modify").decorator_list
+    if [ast.unparse(guard), *(ast.unparse(s) for s in (refused, account, used))] != [
+        "always_ends(OrderModifyEvent, _refuse_modify)",
+        "if getattr(event, '_consumed', False):\n    ending.leave()\n    return",
         "account_id = event.account_id",
         "object.__setattr__(event, '_approved', False)",
     ] or not (
@@ -496,7 +505,7 @@ def test_the_modify_event_is_named_only_by_its_sender_and_receivers() -> None:
         if isinstance(node, ast.Name | ast.Attribute | ast.alias)
         and "OrderModifyEvent" in (_name(node), getattr(node, "name", ""))
     }
-    assert named == {"bot/bot.py", _GATEWAY, _ENGINE}
+    assert named == {"bot/bot.py", _ENDING, _GATEWAY, _ENGINE}
 
 
 def test_a_refused_modify_stays_refused() -> None:
@@ -535,7 +544,7 @@ def test_a_modify_is_made_in_one_place_and_published_there() -> None:
 
 
 def test_no_received_event_is_published_again() -> None:
-    """받은 정정을 다시 발행하는 함수가 없다. 받은 것을 내는 둘은 다른 이벤트다."""
+    """받은 정정을 다시 발행하는 함수가 없다. 받은 것을 내는 셋은 다른 이벤트다."""
     assert republishers(_sources()) == FORWARDS
 
 
@@ -649,7 +658,10 @@ def test_a_guard_out_of_order_is_found(change: Callable[[str], str]) -> None:
 
 
 def test_a_gateway_out_of_order_is_found() -> None:
-    line = 'if getattr(event, "_consumed", False):\n            return\n'
+    line = (
+        'if getattr(event, "_consumed", False):\n'
+        "            ending.leave()\n            return\n"
+    )
     assert len(disorders(_changed(_GATEWAY, line, "pass\n"))) == 1
 
 
@@ -756,5 +768,5 @@ def test_another_maker_of_a_modify_is_found(body: str, direct: bool) -> None:
 def test_a_received_modify_published_again_is_found(line: str) -> None:
     changed = _changed(_GATEWAY, _USED, f"{_USED}        {line}\n")
     assert republishers(changed) - FORWARDS == {
-        (_GATEWAY, "_on_order_modify", "event: object")
+        (_GATEWAY, "_on_order_modify", "event: OrderModifyEvent")
     }
