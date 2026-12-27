@@ -55,6 +55,7 @@ from ante.strategy.exceptions import (
 from ante.strategy.loader import StrategyLoader
 from ante.strategy.registry import StrategyRegistry
 from ante.strategy.snapshot import StrategySnapshot
+from tests.unit._async_test_utils import until
 
 _SOURCE = """
 from ante.strategy import Signal, Strategy, StrategyMeta
@@ -203,19 +204,6 @@ class _Clock:
         return sum(1 for s, f in self.sleepers if s == seconds and not f.done())
 
 
-async def _until(condition, what: str, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 기한(초)을 넘기면 기다린 것을 적는다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    try:
-        await asyncio.wait_for(spin(), seconds)
-    except TimeoutError:
-        pytest.fail(f"{seconds:g}초 안에 오지 않음: {what}")
-
-
 @pytest.fixture
 def clock():
     return _Clock()
@@ -298,7 +286,7 @@ async def _create(manager, ctx, db, strategy_id: str):
 
 
 async def _next_order(orders: list, count: int) -> OrderRequestEvent:
-    await _until(lambda: len(orders) > count, f"주문 요청 {count + 1}번째")
+    await until(lambda: len(orders) > count, f"주문 요청 {count + 1}번째")
     return orders[count]
 
 
@@ -659,7 +647,7 @@ class TestRollbackRacingStart:
             else:
                 await manager.update_bot("bot1", strategy_id=b, budget=1000)
         monkeypatch.undo()
-        await _until(lambda: bot.status == BotStatus.RUNNING, "편집 뒤에 줄 선 시작")
+        await until(lambda: bot.status == BotStatus.RUNNING, "편집 뒤에 줄 선 시작")
 
         assert asked == ["bot1"]
         assert len(started) == 1
@@ -704,7 +692,7 @@ class TestStoppingRefusesSwitch:
         await manager.start_bot("bot1")
         stopping = asyncio.create_task(manager.stop_bot("bot1"))
         try:
-            await _until(
+            await until(
                 lambda: probe.swallowed == 1 and bot.status == BotStatus.STOPPING,
                 "정지의 취소를 삼킨 실행과 정지 중",
             )
@@ -778,7 +766,7 @@ class TestSwitchRacingDelete:
         generation = bot._run.number
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         await asyncio.gather(manager.assign_strategy("bot1", b), return_exceptions=True)
-        await _until(lambda: bot.status == BotStatus.DELETED, "편집 뒤에 줄 선 삭제")
+        await until(lambda: bot.status == BotStatus.DELETED, "편집 뒤에 줄 선 삭제")
 
         assert saved == [b]
         assert started == []
@@ -821,7 +809,7 @@ class TestStartRacingDelete:
             f = await _register(db, tmp_path, _FAIL_SOURCE, "f")
             bot = await _create(manager, ctx, db, f)
             await manager.start_bot("bot1")
-            await _until(lambda: clock.live(60) == 1, "실패 뒤의 재시작 대기")
+            await until(lambda: clock.live(60) == 1, "실패 뒤의 재시작 대기")
             assert bot.status == BotStatus.ERROR
         count = manager.get_restart_count("bot1")
         started = _started_events(eventbus)
@@ -829,7 +817,7 @@ class TestStartRacingDelete:
         entered, gate = _hold_delete_save(db, monkeypatch, held)
         deleting = asyncio.create_task(manager.delete_bot("bot1"))
         try:
-            await _until(entered.is_set, "삭제의 저장이 관문에 닿음")
+            await until(entered.is_set, "삭제의 저장이 관문에 닿음")
             with pytest.raises(BotNotFoundError):
                 await asyncio.wait_for(getattr(manager, path)("bot1"), 5.0)
             assert manager.get_restart_count("bot1") == count
@@ -1022,7 +1010,7 @@ class TestUnfinishedDeleteAcceptsOnlyDelete:
 
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         await asyncio.gather(manager.assign_strategy("bot1", b), return_exceptions=True)
-        await _until(
+        await until(
             lambda: any(STALLED_LINE in n.message for n in notes),
             "편집 뒤에 줄 선 삭제의 멈춤",
         )
@@ -1122,7 +1110,7 @@ class TestAssignRacingStop:
         )
         assign = asyncio.create_task(manager.assign_strategy("bot1", b))
         try:
-            await _until(entered.is_set, "다시 시작 앞의 계좌 조회")
+            await until(entered.is_set, "다시 시작 앞의 계좌 조회")
             assert bot.status == BotStatus.STOPPED
             started = _started_events(eventbus)
             handled = manager._supervisors["bot1"].handled
@@ -1177,14 +1165,14 @@ class TestAssignRacingStop:
         assign = asyncio.create_task(manager.assign_strategy("bot1", b))
         supervisor = manager._supervisors["bot1"]
         try:
-            await _until(entered.is_set, "다시 시작 앞의 계좌 조회")
+            await until(entered.is_set, "다시 시작 앞의 계좌 조회")
             assert bot.status == BotStatus.STOPPED
             started = _started_events(eventbus)
             handled = supervisor.handled
             reply = await telegram._execute("stop", ["bot1"], 1, None)
             assert reply == already
             assert telegram._pending_confirm == {}
-            await _until(lambda: supervisor.handled == handled + 1, "텔레그램의 정지")
+            await until(lambda: supervisor.handled == handled + 1, "텔레그램의 정지")
         finally:
             gate.set()
         await asyncio.wait_for(assign, 5.0)
@@ -1215,10 +1203,10 @@ class TestAssignRacingStop:
         monkeypatch.setattr(manager, "_save_bot_config", _held_save)
         assign = asyncio.create_task(manager.assign_strategy("bot1", b))
         try:
-            await _until(entered.is_set, "편집의 저장")
+            await until(entered.is_set, "편집의 저장")
             stopping = asyncio.create_task(manager.stop_bot("bot1"))
             supervisor = manager._supervisors["bot1"]
-            await _until(lambda: supervisor._queue.qsize() == 1, "줄 선 정지")
+            await until(lambda: supervisor._queue.qsize() == 1, "줄 선 정지")
             suspended = await account_service.get("acc-test")
             suspended.status = AccountStatus.SUSPENDED
 
@@ -1698,7 +1686,7 @@ class TestSwitchToReceiverRevokesStaleKey:
         monkeypatch.setattr(signal_keys, "revoke", _paused_revoke)
         deleting = asyncio.create_task(manager.delete_bot("bot1"))
         try:
-            await _until(entered.is_set, "삭제의 키 폐기가 관문에 닿음")
+            await until(entered.is_set, "삭제의 키 폐기가 관문에 닿음")
             with pytest.raises(BotStateConflict):
                 await asyncio.wait_for(_switch(manager, path, s), 5.0)
             assert calls == ["bot1"] * (1 + revokes)

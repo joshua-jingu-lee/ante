@@ -36,11 +36,10 @@ from ante.bot.lifecycle import (
 )
 from ante.bot.manager import BotManager
 from ante.bot.supervisor import BotSupervisor
+from tests.unit._async_test_utils import NotReachedError, until
 
 FAIL_CODE = "FAKE_FAIL_CLOSED"
 _STEPPING = (Stage.STOPPING, Stage.DELETING)
-# 읽을 때 묶는다 — 테스트가 asyncio.sleep을 가짜로 바꿔도 실제로 쉰다.
-_real_sleep = asyncio.sleep
 
 
 @dataclass
@@ -428,14 +427,9 @@ async def wait_closing(
     않으면 원래의 실패를 사슬(``__cause__``)에 두고 실패한다.
     """
 
-    async def drive() -> None:
-        while not closing.done():
-            clock.wake_others()
-            await _real_sleep(0.001)
-
     try:
-        await asyncio.wait_for(drive(), seconds)
-    except TimeoutError:
+        await until(closing.done, seconds=seconds, each=clock.wake_others)
+    except NotReachedError:
         failure = AssertionError(
             f"{seconds}초 안에 닫기가 끝나지 않았다 — 남은 잠: {clock.describe()}"
         )
@@ -467,14 +461,9 @@ async def wait_steps_ended(
             if sup._step is not None or sup.state.stage in _STEPPING
         ]
 
-    async def drive() -> None:
-        while busy():
-            clock.wake_others()
-            await _real_sleep(0.001)
-
     try:
-        await asyncio.wait_for(drive(), seconds)
-    except TimeoutError:
+        await until(lambda: not busy(), seconds=seconds, each=clock.wake_others)
+    except NotReachedError:
         raise AssertionError(
             f"{seconds}초 안에 단계가 끝나지 않았다: {busy()} — 남은 잠: "
             f"{clock.describe()}"

@@ -42,6 +42,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 from tests.unit.test_bot_restore import _ContextFactory, _register
 
@@ -209,16 +210,6 @@ async def open_new_path(eventbus: EventBus, tmp_path: Any) -> AsyncIterator[NewP
 async def new_path(eventbus, tmp_path) -> AsyncIterator[NewPath]:
     async with open_new_path(eventbus, tmp_path) as made:
         yield made
-
-
-async def _until_true(predicate: Any, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간 ``seconds`` 를 넘으면 실패."""
-
-    async def poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(poll(), timeout=seconds)
 
 
 def _filled(bot_id: str, strategy_id: str, dedup_key: str | None = None) -> Any:
@@ -412,7 +403,7 @@ class TestBot:
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
         await new_path.run(config, BuyStrategy, ctx)
-        await _until_true(lambda: received)
+        await until(lambda: received)
         await new_path.stop()
 
         assert len(received) >= 1
@@ -619,7 +610,7 @@ class TestBot:
             account_id="acc-test",
         )
         await new_path.run(config, CancelStrategy, ctx)
-        await _until_true(lambda: received)
+        await until(lambda: received)
         await new_path.stop()
 
         assert len(received) >= 1
@@ -903,7 +894,7 @@ class TestBotSignalLock:
         await shared.acquire()
         try:
             await asyncio.wait_for(new_path.manager.start_bot("bot1"), 5)
-            await _until_true(lambda: shared._waiters)
+            await until(lambda: shared._waiters)
             assert _LockProbeStrategy.steps == []
         finally:
             shared.release()
@@ -1109,7 +1100,7 @@ class TestBotManager:
             )
         )
 
-        await _until(lambda: manager.get_bot("bot1").status == BotStatus.STOPPED)
+        await until(lambda: manager.get_bot("bot1").status == BotStatus.STOPPED)
         assert manager.get_bot("bot2").status == BotStatus.RUNNING
 
     async def test_not_found_raises(self, manager):
@@ -1275,7 +1266,7 @@ class TestBotManager:
         eventbus.subscribe(OrderRequestEvent, lambda e: received.append(e))
 
         await new_path.run(config, BuyStrategy, ctx)
-        await _until_true(lambda: received)
+        await until(lambda: received)
         await new_path.stop()
 
         assert len(received) >= 1
@@ -1449,7 +1440,7 @@ class TestBotManager:
         eventbus.subscribe(OrderCancelEvent, lambda e: received.append(e))
 
         await new_path.run(config, CancelStrategy, ctx)
-        await _until_true(lambda: received)
+        await until(lambda: received)
         await new_path.stop()
 
         assert len(received) >= 1
@@ -2156,7 +2147,7 @@ class TestBotSignalAcrossStopAndRestart:
             ),
             timeout=5.0,
         )
-        await _until(lambda: bot.status == BotStatus.STOPPED)
+        await until(lambda: bot.status == BotStatus.STOPPED)
 
         strategy_cls.hold_data["sig-A"].set()
         await asyncio.wait_for(publisher_a, timeout=5.0)
@@ -2229,22 +2220,22 @@ class TestBotSignalAcrossStopAndRestart:
         if outcome in ("before_lock", "mid_publish"):
             await asyncio.wait_for(gate.held.wait(), timeout=5.0)
         elif outcome == "timeout_at_limit":
-            await _until(lambda: gate.calls == 1 and bool(gate.sleeping))
+            await until(lambda: gate.calls == 1 and bool(gate.sleeping))
             first = next(iter(gate.sleeping))
             gate.wake(first)
-            await _until(lambda: gate.calls == 2 and first in gate.sleeping)
+            await until(lambda: gate.calls == 2 and first in gate.sleeping)
             bot.config.step_timeout_seconds = 7
             gate.wake(first)
-            await _until(lambda: len(strategy_cls.steps) == 1)
+            await until(lambda: len(strategy_cls.steps) == 1)
         else:
-            await _until(lambda: len(strategy_cls.steps) == 1)
+            await until(lambda: len(strategy_cls.steps) == 1)
         old_loop = strategy_cls.steps[0][1]
         assert isinstance(old_loop, asyncio.Task)
         pending.append(old_loop)
 
         stopping = asyncio.create_task(manager.stop_bot("bot1"))
         pending.append(stopping)
-        await _until(lambda: manager.clock.live(7) == 1)
+        await until(lambda: manager.clock.live(7) == 1)
         manager.clock.fire(7)
         await asyncio.wait_for(stopping, timeout=5.0)
         executor = manager._executors["bot1"]
@@ -2269,7 +2260,7 @@ class TestBotSignalAcrossStopAndRestart:
 
             async def release_while_starting(event: object) -> None:
                 release_old()
-                await _until(old_loop.done)
+                await until(old_loop.done)
 
             eventbus.subscribe(BotStartedEvent, release_while_starting, priority=1000)
         await asyncio.wait_for(manager.resume_bot("bot1"), timeout=5.0)
@@ -2277,7 +2268,7 @@ class TestBotSignalAcrossStopAndRestart:
             await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
         if outcome != "during_started":
             release_old()
-        await _until(lambda: old_loop.done() and old_loop not in executor.orphans)
+        await until(lambda: old_loop.done() and old_loop not in executor.orphans)
         if outcome == "stopped_again":
             await asyncio.wait_for(manager._supervisors["bot1"].join(), timeout=5.0)
             assert [t for _, t in strategy_cls.steps if t is old_loop] == [old_loop]
@@ -2287,7 +2278,7 @@ class TestBotSignalAcrossStopAndRestart:
             assert manager.get_restart_count("bot1") == 0
             assert bot._run.number == 2
             return
-        await _until(
+        await until(
             lambda: (
                 len(strategy_cls.steps) >= 2
                 and strategy_cls.steps[1][1] in gate.sleeping
@@ -2316,7 +2307,7 @@ class TestBotSignalAcrossStopAndRestart:
 
         if new_cancels() != ["ord-new"]:
             gate.wake(new_loop)
-        await _until(lambda: new_cancels() == ["ord-new"] and new_loop in gate.sleeping)
+        await until(lambda: new_cancels() == ["ord-new"] and new_loop in gate.sleeping)
         assert bot.status == BotStatus.RUNNING
         requested = [e.reason for e, _ in seen if isinstance(e, OrderRequestEvent)]
         assert requested == (["first"] if outcome == "mid_publish" else [])
@@ -2362,7 +2353,7 @@ class TestBotSignalAcrossStopAndRestart:
             new_loop = strategy_cls.steps[1][1]
             assert isinstance(old_loop, asyncio.Task)
             pending.append(old_loop)
-            await _until(lambda: old_loop.done() and old_loop not in executor.orphans)
+            await until(lambda: old_loop.done() and old_loop not in executor.orphans)
             await asyncio.wait_for(manager._supervisors["bot1"].join(), timeout=5.0)
             await gate.wait_sleeping(new_loop)
 
@@ -2580,14 +2571,6 @@ def _cancel_to_signals(
             "status_at_return": [],
         },
     )
-
-
-async def _until(predicate: Any) -> None:
-    async def poll() -> None:
-        while not predicate():
-            await _real_sleep(0)
-
-    await asyncio.wait_for(poll(), timeout=5.0)
 
 
 class _RaisingStrategy(Strategy):
@@ -2855,7 +2838,7 @@ class TestBotOrderGateAfterStop:
 
         portfolio.raise_for = loop
         gate.wake(loop)
-        await _until(lambda: manager.clock.live(60) == 1)
+        await until(lambda: manager.clock.live(60) == 1)
         assert bot.status == BotStatus.ERROR
 
         strategy_cls.hold_data["sig-A"].set()
@@ -2899,7 +2882,7 @@ class TestBotOrderGateAfterStop:
         with caplog.at_level("WARNING", logger="ante.bot.bot"):
             await manager.start_bot("bot1")
             await strategy_cls.wait_steps(1)
-            await _until(lambda: bot.status == BotStatus.STOPPED)
+            await until(lambda: bot.status == BotStatus.STOPPED)
 
         assert bot.status == BotStatus.STOPPED
         assert [e.reason for e, _ in orders] == ["stop"]
@@ -2973,7 +2956,7 @@ class TestBotOrderGateAfterStop:
 
         portfolio.raise_for = loop
         gate.wake(loop)
-        await _until(lambda: bot.status == BotStatus.STOPPED)
+        await until(lambda: bot.status == BotStatus.STOPPED)
         assert loop.done()
 
         strategy_cls.hold_data["sig-A"].set()
@@ -3108,7 +3091,7 @@ class TestBotOrderGateAfterStop:
             _gen_config(auto_restart=True), _RaisingStrategy, ctx
         )
         await manager.start_bot("bot1")
-        await _until(lambda: manager.clock.live(60) == 1)
+        await until(lambda: manager.clock.live(60) == 1)
 
         assert bot.status == BotStatus.ERROR
         assert bot.error_message == "실행 중 예외"
@@ -3129,9 +3112,9 @@ class TestBotOrderGateAfterStop:
         await manager.start_bot("bot1")
         loop = bot._run.task
         assert loop is not None
-        await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+        await until(lambda: gate.calls == 1 and loop in gate.sleeping)
         gate.wake(loop)
-        await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+        await until(lambda: gate.calls == 2 and loop in gate.sleeping)
         bot.config.step_timeout_seconds = 30
         gate.wake(loop)
         await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
@@ -3250,11 +3233,11 @@ class TestBotOrderGateAfterStop:
             await manager.start_bot("bot1")
             loop = bot._run.task
             assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: manager.clock.live(60) == 1)
+            await until(lambda: manager.clock.live(60) == 1)
 
         assert bot.status == BotStatus.ERROR
         assert bot.error_message == "연속 타임아웃 한도 초과 (3/3)"
@@ -3369,9 +3352,9 @@ class TestBotOrderGateAfterStop:
             await manager.start_bot("bot1")
             loop = bot._run.task
             assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
             await asyncio.wait_for(strategy_cls.entered.wait(), timeout=5.0)
             restarts_before = manager.get_restart_count("bot1")
@@ -3445,13 +3428,13 @@ class TestBotOrderGateAfterStop:
             await manager.start_bot("bot1")
             loop = bot._run.task
             assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert bot.status == BotStatus.RUNNING
             assert bot._run.consecutive_failures == 1
             gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: manager.clock.live(60) == 1)
+            await until(lambda: manager.clock.live(60) == 1)
 
         assert gate.calls == 2
         assert bot.status == BotStatus.ERROR
@@ -3478,7 +3461,7 @@ class TestBotOrderGateAfterStop:
         await manager.start_bot("bot2")
         loop = bot._run.task
         assert loop is not None
-        await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
+        await until(lambda: gate.calls == 3 and loop in gate.sleeping)
         assert bot.status == BotStatus.RUNNING
         assert [(e.result, e.message) for e, _ in lifecycle] == [
             ("success", "signals=1")
@@ -3514,12 +3497,12 @@ class TestBotOrderGateAfterStop:
             await manager.start_bot("bot1")
             loop = bot._run.task
             assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 1 and loop in gate.sleeping)
             assert _timeline(timeline) == [("step", "timeout")]
             assert [a.order_id for a in ctx._pending_actions] == ["ord-t1", "ord-t2"]
 
             gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 2 and loop in gate.sleeping)
             assert _timeline(timeline) == [
                 ("step", "timeout"),
                 ("cancel", "ord-t1"),
@@ -3530,7 +3513,7 @@ class TestBotOrderGateAfterStop:
 
             timeline.clear()
             gate.wake(loop)
-            await _until(lambda: gate.calls == 3 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 3 and loop in gate.sleeping)
 
         assert _timeline(timeline) == [("step", "success")]
         assert _overflow_discard_logs(caplog) == [
@@ -3557,11 +3540,11 @@ class TestBotOrderGateAfterStop:
             await manager.start_bot("bot1")
             loop = bot._run.task
             assert loop is not None
-            await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 1 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: gate.calls == 2 and loop in gate.sleeping)
+            await until(lambda: gate.calls == 2 and loop in gate.sleeping)
             gate.wake(loop)
-            await _until(lambda: bot.status == BotStatus.STOPPED)
+            await until(lambda: bot.status == BotStatus.STOPPED)
 
         overflow = [("step", "signal_overflow")]
         assert _timeline(timeline) == [
@@ -3667,7 +3650,7 @@ class TestBotOrderGateAfterStop:
         await manager.start_bot("bot1")
         loop = bot._run.task
         assert loop is not None
-        await _until(lambda: gate.calls == 1 and loop in gate.sleeping)
+        await until(lambda: gate.calls == 1 and loop in gate.sleeping)
 
         assert [e.result for e, _ in steps] == ["signal_overflow"]
         assert broker_calls_at_step == [1]

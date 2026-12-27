@@ -31,6 +31,7 @@ from ante.strategy import (
     StrategyMeta,
 )
 from ante.strategy.registry import StrategyRegistry, StrategyStatus
+from tests.unit._async_test_utils import until
 
 GHOST = "ghost_v9.9.9"
 REGISTERED = "registered_only_v1.0.0"
@@ -269,20 +270,10 @@ async def _restart_wait_bot1(env: _Env, monkeypatch) -> None:
     monkeypatch.setattr(_SimpleStrategy, "on_step", boom)
     await env.manager.start_bot("bot1")
     bot = env.manager.get_bot("bot1")
-    await _until(lambda: bot.status == BotStatus.ERROR)
+    await until(lambda: bot.status == BotStatus.ERROR)
 
 
 _RUNNING_REJECT = "봇이 running 상태 (created/stopped/error 필요)"
-
-
-async def _until(condition, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(spin(), seconds)
 
 
 async def test_change_strategy_accepts_created_bot(env):

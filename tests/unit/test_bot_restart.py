@@ -16,6 +16,7 @@ from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import BotRestartExhaustedEvent, BotStartedEvent
 from ante.strategy import Strategy, StrategyMeta
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 
@@ -33,22 +34,6 @@ def eventbus():
 
 
 COOLDOWN = 20
-
-
-async def _until(condition, what: str, seen=None, seconds: float = 5.0) -> None:
-    """조건이 설 때까지 차례를 넘긴다. 기한에 걸리면 기다린 것과 관측값을 보인다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    try:
-        await asyncio.wait_for(spin(), seconds)
-    except TimeoutError:
-        observed = "" if seen is None else f" — 관측: {seen()!r}"
-        raise AssertionError(
-            f"{seconds}초 안에 서지 않았다: {what}{observed}"
-        ) from None
 
 
 class _SaveGate:
@@ -166,17 +151,27 @@ class TestBotConfigRestartPolicy:
 
 
 async def _cooldown(parked: ParkedClock) -> None:
-    await _until(
+    await until(
         lambda: parked.live(COOLDOWN) == 1,
         "재시작 대기의 쿨다운 하나",
-        lambda: [s for s, _ in parked.sleepers],
+        seen=lambda: [s for s, _ in parked.sleepers],
     )
 
 
 async def _stage(bot, status: BotStatus) -> None:
-    await _until(
-        lambda: bot.status == status, f"표시 {status.value}", lambda: bot.status
+    await until(
+        lambda: bot.status == status, f"표시 {status.value}", seen=lambda: bot.status
     )
+
+
+async def _passing_running(bot) -> None:
+    """다음 실패 앞에 잠깐 서는 RUNNING을 본다. 쉬면 지나치므로 차례만 넘긴다."""
+
+    async def spin() -> None:
+        while bot.status != BotStatus.RUNNING:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), 5.0)
 
 
 class TestBotAutoRestart:
@@ -205,7 +200,7 @@ class TestBotAutoRestart:
             assert bot.status == BotStatus.ERROR
             assert manager.get_restart_count("bot-1") == expected
             parked.fire(COOLDOWN)
-            await _stage(bot, BotStatus.RUNNING)
+            await _passing_running(bot)
             assert manager.get_restart_count("bot-1") == expected
         assert bot.error_message == "boom 2"
 
@@ -214,10 +209,10 @@ class TestBotAutoRestart:
 
 
 async def _reset_timer(parked: ParkedClock) -> None:
-    await _until(
+    await until(
         lambda: parked.live(COOLDOWN * 3) == 1,
         "안정 구간의 리셋 타이머 하나",
-        lambda: [s for s, _ in parked.sleepers],
+        seen=lambda: [s for s, _ in parked.sleepers],
     )
 
 
@@ -232,10 +227,10 @@ class TestRestartCounterReset:
         await _reset_timer(parked)
 
         parked.fire(COOLDOWN * 3)
-        await _until(
+        await until(
             lambda: manager.get_restart_count("bot-1") == 0,
             "재시작 횟수 0",
-            lambda: manager.get_restart_count("bot-1"),
+            seen=lambda: manager.get_restart_count("bot-1"),
         )
 
         assert bot.status == BotStatus.RUNNING
@@ -281,7 +276,7 @@ class TestDeleteStopsRestart:
         gate.hold = asyncio.Event()
 
         deleting = asyncio.ensure_future(manager.delete_bot("bot-1"))
-        await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
+        await until(lambda: gate.saving == 1, "삭제의 저장", seen=lambda: gate.saving)
 
         assert parked.live(COOLDOWN) == 0
         gate.hold.set()

@@ -16,6 +16,7 @@ from ante.eventbus.events import NotificationEvent
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from ante.notification.telegram import LEVEL_EMOJI, TelegramAdapter
+from tests.unit._async_test_utils import until
 
 
 def _kst(hour: int, minute: int) -> datetime:
@@ -711,17 +712,9 @@ def _event(title: str, level: str = "info") -> NotificationEvent:
     return NotificationEvent(level=level, title=title, message=f"{title} 본문")
 
 
-async def _until(predicate, *, guard: float = 5.0) -> None:
-    async def _poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout=guard)
-
-
 async def _drained(svc: NotificationService) -> None:
     """두 줄이 비고 작업자가 끝날 때까지 기다린다."""
-    await _until(
+    await until(
         lambda: (
             not svc._critical
             and not svc._queue
@@ -749,7 +742,7 @@ class TestDeferredDelivery:
         assert adapter.started == []
 
         svc.release()
-        await _until(lambda: len(adapter.delivered) == 3)
+        await until(lambda: len(adapter.delivered) == 3)
 
         assert adapter.delivered == ["K", "A", "B"]
 
@@ -761,12 +754,12 @@ class TestDeferredDelivery:
         await bus.publish(_event("B"))
 
         svc.release()
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("C", level="error"))
         assert adapter.started == ["A"]
 
         adapter.gate.set()
-        await _until(lambda: len(adapter.delivered) == 3)
+        await until(lambda: len(adapter.delivered) == 3)
         assert adapter.delivered == ["A", "B", "C"]
 
     async def test_published_while_last_item_sending_goes_after_it(self):
@@ -776,12 +769,12 @@ class TestDeferredDelivery:
         await bus.publish(_event("A"))
 
         svc.release()
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("C"))
         assert adapter.started == ["A"]
 
         adapter.gate.set()
-        await _until(lambda: len(adapter.delivered) == 2)
+        await until(lambda: len(adapter.delivered) == 2)
         assert adapter.delivered == ["A", "C"]
 
     async def test_critical_during_drain_goes_after_sending_item_before_queue(self):
@@ -792,12 +785,12 @@ class TestDeferredDelivery:
         await bus.publish(_event("B"))
 
         svc.release()
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("K", level="critical"))
         assert adapter.started == ["A"]
 
         adapter.gate.set()
-        await _until(lambda: len(adapter.delivered) == 3)
+        await until(lambda: len(adapter.delivered) == 3)
         assert adapter.delivered == ["A", "K", "B"]
 
     async def test_after_drain_next_event_is_sent(self):
@@ -806,7 +799,7 @@ class TestDeferredDelivery:
         svc, bus = _deferred(adapter)
         await bus.publish(_event("A"))
         svc.release()
-        await _until(lambda: adapter.delivered == ["A"])
+        await until(lambda: adapter.delivered == ["A"])
 
         await bus.publish(_event("B"))
         await _drained(svc)
@@ -834,7 +827,7 @@ class TestDeferredDelivery:
         )
 
         svc.release()
-        await _until(lambda: svc._drain_task is not None and svc._drain_task.done())
+        await until(lambda: svc._drain_task is not None and svc._drain_task.done())
 
         assert adapter.delivered == ["W", "D"]
 
@@ -849,7 +842,7 @@ class TestDeferredDelivery:
 
         with caplog.at_level(logging.ERROR, logger="ante.notification.service"):
             svc.release()
-            await _until(lambda: svc._drain_task.done())
+            await until(lambda: svc._drain_task.done())
 
         assert adapter.delivered == ["A"]
         assert any("알림 전송 실패" in r.message for r in caplog.records)
@@ -861,7 +854,7 @@ class TestDeferredDelivery:
         await bus.publish(_event("A"))
         await bus.publish(_event("B"))
         svc.release()
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
 
         asyncio.get_running_loop().call_later(0.05, adapter.gate.set)
         await svc.stop(grace=5.0)
@@ -877,7 +870,7 @@ class TestDeferredDelivery:
         await bus.publish(_event("A"))
         await bus.publish(_event("B"))
         svc.release()
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
 
         loop = asyncio.get_running_loop()
         started = loop.time()
@@ -919,7 +912,7 @@ class TestAlwaysQueue:
         svc, bus = _released(adapter)
 
         await asyncio.wait_for(bus.publish(_event("A")), timeout=1.0)
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await asyncio.wait_for(bus.publish(_event("K", level="critical")), timeout=1.0)
         assert adapter.delivered == []
 
@@ -933,7 +926,7 @@ class TestAlwaysQueue:
         svc, bus = _released(adapter)
 
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("B"))
         await bus.publish(_event("K1", level="critical"))
         await bus.publish(_event("C", level="warning"))
@@ -950,7 +943,7 @@ class TestAlwaysQueue:
         svc, bus = _released(adapter)
 
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("K", level="critical"))
 
         adapter.gate.set()
@@ -1005,7 +998,7 @@ class TestAlwaysQueue:
         adapter = GatedAdapter(blocked={"A"})
         svc, bus = _released(adapter)
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("B"))
         await bus.publish(_event("K", level="critical"))
 
@@ -1046,14 +1039,14 @@ class TestAlwaysQueue:
         svc = NotificationService(adapter=adapter, eventbus=bus)
         svc.subscribe()
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
 
         with caplog.at_level(logging.WARNING, logger="ante.notification.service"):
             stopping = asyncio.create_task(svc.stop(grace=5.0))
             await asyncio.sleep(0)
             adapter.gate.set()
             await stopping
-            await _until(lambda: "B" in adapter.delivered)
+            await until(lambda: "B" in adapter.delivered)
 
         assert adapter.delivered == ["A", "B"]
         assert not any("버림" in r.message for r in caplog.records)
@@ -1067,7 +1060,7 @@ class TestAlwaysQueue:
         adapter = GatedAdapter(blocked={"A"})
         svc, bus = _released(adapter)
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("B"))
 
         stopping = asyncio.create_task(svc.stop(grace=5.0))
@@ -1090,7 +1083,7 @@ class TestAlwaysQueue:
         adapter = GatedAdapter(blocked={"A"})
         svc, bus = _released(adapter)
         await bus.publish(_event("A"))
-        await _until(lambda: adapter.started == ["A"])
+        await until(lambda: adapter.started == ["A"])
         await bus.publish(_event("B"))
 
         with caplog.at_level(logging.WARNING, logger="ante.notification.service"):

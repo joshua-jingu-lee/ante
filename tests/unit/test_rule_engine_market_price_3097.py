@@ -39,6 +39,7 @@ from ante.rule import RuleEngine, RuleEngineManager
 from ante.rule.global_rules import TotalExposureLimitRule
 from ante.rule.strategy_rules import PositionSizeRule, UnrealizedLossLimitRule
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit._rule_engine_helpers import StubTreasury, StubTreasuryManager
 
 ACCOUNT = "domestic"
@@ -234,14 +235,6 @@ def _order(
 
 async def _publish(bus: EventBus, event: Any, guard: float = 5.0) -> None:
     await asyncio.wait_for(bus.publish(event), guard)
-
-
-async def _until(predicate: Callable[[], bool], guard: float = 2.0) -> None:
-    async def _spin() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_spin(), guard)
 
 
 # ── (a) 재현: 시장가 노출·포지션 ────────────────────────────────────────
@@ -655,7 +648,7 @@ class TestInflightLookup:
         bus, engine, cap = _build(resolver=resolver)
 
         waiting = asyncio.create_task(bus.publish(_order("buy")))
-        await _until(lambda: resolver.calls > 0)
+        await until(lambda: resolver.calls > 0)
         await asyncio.wait_for(engine.aclose(), 1.0)
         await asyncio.wait_for(waiting, 1.0)
 
@@ -678,7 +671,7 @@ class TestInflightLookup:
             manager.set_market_price_resolver("missing", resolver)
 
         waiting = asyncio.create_task(bus.publish(_order("buy")))
-        await _until(lambda: resolver.calls > 0)
+        await until(lambda: resolver.calls > 0)
         await asyncio.wait_for(manager.aclose(), 1.0)
         await asyncio.wait_for(waiting, 1.0)
 

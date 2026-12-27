@@ -24,6 +24,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._async_test_utils import until
 
 # ── Fake 구현체 ──────────────────────────────────
 
@@ -238,16 +239,6 @@ class _Clock:
                 future.set_result(None)
 
 
-async def _until(condition, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(spin(), seconds)
-
-
 async def _active_account(account_service, account_id: str) -> None:
     await account_service.create(
         Account(
@@ -289,17 +280,17 @@ async def test_suspension_keeps_the_restart_wait_of_another_account(
                 config, FailWhileFlagged, ctx=_mock_ctx()
             )
             await manager.start_bot(bot_id)
-        await _until(lambda: clock.live(cooldown) == 2)
+        await until(lambda: clock.live(cooldown) == 2)
 
         await account_service.suspend("acc-a", reason="test", suspended_by="test")
-        await _until(lambda: bots["bot-1"].status == BotStatus.STOPPED)
+        await until(lambda: bots["bot-1"].status == BotStatus.STOPPED)
 
         assert clock.live(cooldown) == 1
         assert bots["bot-2"].status == BotStatus.ERROR
 
         FailWhileFlagged.failing = False
         clock.fire(cooldown)
-        await _until(lambda: bots["bot-2"].status == BotStatus.RUNNING)
+        await until(lambda: bots["bot-2"].status == BotStatus.RUNNING)
 
         assert manager.get_restart_count("bot-2") == 1
         assert bots["bot-1"].status == BotStatus.STOPPED
