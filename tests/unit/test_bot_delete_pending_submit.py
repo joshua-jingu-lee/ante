@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable
@@ -575,7 +576,7 @@ async def test_two_submits_of_one_order_id_have_two_entries(rig: SubmitRig) -> N
     )
     rig.spawn(rig.gateway._on_order_approved(event))
     await until(lambda: first.seen, WAIT)
-    rig.spawn(rig.gateway._on_order_approved(event))
+    rig.spawn(rig.gateway._on_order_approved(dataclasses.replace(event)))
     await until(lambda: second.seen, WAIT)
     assert rig.pending() == ["same", "same"]
     first.open()

@@ -409,7 +409,17 @@ async def _unreleased(rig: StopRig) -> str:
     return order_id
 
 
-LEFT_BEHIND = [_untracked, _cut_before_the_submit, _unreleased]
+LEFT_BEHIND = [_untracked, _unreleased]
+
+
+async def test_a_buy_cut_before_the_submit_is_freed_at_once(rig: StopRig) -> None:
+    """정지가 지난 뒤에 끊겨도 실패의 끝이 예약을 푼다."""
+    order_id = await _cut_before_the_submit(rig)
+    [failed] = rig.of(OrderFailedEvent)
+    assert (failed.order_id, failed.error_code) == (order_id, "")
+    assert await rig.left() == []
+    await rig.settled({})
+    assert await rig.released() == []
 
 
 @pytest.mark.parametrize("left", LEFT_BEHIND)
@@ -483,7 +493,7 @@ async def test_a_buy_of_the_run_ended_by_the_stop_is_freed(
     await until(lambda: hold.seen, WAIT)
     assert len(rig.treasury.get_reservations(BOT)) == 1
     await rig.stop()
-    assert len(rig.of(OrderFailedEvent)) == int(place == "response")
+    assert len(rig.of(OrderFailedEvent)) == 1
     assert rig.reclaimed == [BOT]
     assert rig.treasury.get_reservations(BOT) == {}
     assert rig.treasury.get_available(BOT) == pytest.approx(BUDGET)

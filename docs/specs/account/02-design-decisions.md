@@ -216,7 +216,7 @@ active-trading 차단 효과는 **일관**한다(둘 중 하나라도 막으면 
 
 **SUSPENDED kill-switch 적용 지점 (normative, #2398 attempt4-b / attempt5)**: SUSPENDED는 **계층1 primary + final backstop(in-flight)** 로 적용한다(단일 chokepoint 금지·"둘 중 하나라도 막으면 거부" defense-in-depth와 정합). 계층1(`RuleEngine`)이 1차로 차단하지만, 계층1 통과 후 Treasury(계층2) reserve·rate-limit·broker 획득(또는 VirtualExecutor 가상 체결) await 중 user가 `account suspend`를 실행하면 그 in-flight 주문은 계층1 시점 status를 이미 통과한 상태다.
 
-**final backstop은 경로별로 비대칭이다(attempt5 P2)**: APIGateway는 virtual(`trading_mode != LIVE`) 주문의 `broker.place_order`를 **silent skip**하므로([api-gateway.md](../api-gateway/api-gateway.md) "Virtual 주문 라우팅"), 계층3(`gateway`)의 SUSPENDED 재확인은 **virtual 주문에 도달하지 않는다**. 따라서 in-flight SUSPENDED 차단의 **최종 backstop은 경로별로 다르다**:
+**final backstop은 경로별로 비대칭이다(attempt5 P2)**: APIGateway는 virtual(`trading_mode != LIVE`) 주문을 증권사에 제출하지 않으므로([api-gateway.md](../api-gateway/api-gateway.md) "Virtual 주문 라우팅"), 계층3(`gateway`)의 SUSPENDED 재확인은 **virtual 주문에 도달하지 않는다**. 따라서 in-flight SUSPENDED 차단의 **최종 backstop은 경로별로 다르다**:
 
 - **LIVE 경로 = 계층3 `gateway`**: `gateway.submit_order` → `broker.place_order` **직전** 단일 재확인 지점에서 **readiness AND status(SUSPENDED)** 를 함께 재평가해 in-flight suspend를 잡는다.
 - **virtual 경로 = `VirtualExecutor`**: gateway가 virtual을 skip하므로 VirtualExecutor가 virtual 경로의 **유일한 최종 backstop**이다. `FillApplier.apply_direct_fill`/`OrderFilledEvent` **직전**, 기존 G9 readiness 차단과 **동일 지점·동일 단일 fetch**에서 **status(SUSPENDED)도 함께** 재확인한다(LIVE 경로 `account_suspended` 차단과 대칭).
