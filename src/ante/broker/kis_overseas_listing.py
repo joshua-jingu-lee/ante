@@ -168,7 +168,7 @@ class OverseasListing:
 
     def __init__(self, fetch: Fetch) -> None:
         self._fetch = fetch
-        self._lock = asyncio.Lock()
+        self._loading: asyncio.Task[None] | None = None
         self._listing: Listing | None = None
         self._loaded_at = 0.0
         self._next_load_at = float("-inf")
@@ -198,12 +198,23 @@ class OverseasListing:
     async def _current(self, symbol: str | None) -> Listing:
         """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""
         if self._due(symbol):
-            async with self._lock:
-                if self._due(symbol):
-                    await self._reload()
+            if self._loading is None:
+                self._loading = asyncio.create_task(self._reload())
+                self._loading.add_done_callback(self._loaded)
+            await asyncio.shield(self._loading)
         if self._listing is None:
             raise BrokerError(self._failure)
         return self._listing
+
+    def _loaded(self, task: asyncio.Task[None]) -> None:
+        """끝난 받기를 비우고, 받기가 낸 다른 예외를 거둬 오류 로그로 남긴다."""
+        self._loading = None
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(
+                "미국 종목 마스터를 받다가 예외가 났습니다: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
 
     def _due(self, symbol: str | None) -> bool:
         """지금 다시 받아야 하는가. ``None`` 은 전체를 묻는 것이다."""

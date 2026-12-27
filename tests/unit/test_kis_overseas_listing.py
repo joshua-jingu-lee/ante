@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import importlib.util
 import io
 import logging
@@ -14,7 +15,7 @@ import struct
 import sys
 import zipfile
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 import polars as pl
@@ -761,18 +762,39 @@ async def test_all_follows_the_rules_of_find(manual_clock: ManualClock) -> None:
 
 
 class GatedServer(FakeServer):
-    """``gate`` 가 열릴 때까지 답하지 않는 받기."""
+    """``gate`` 가 열릴 때까지 답하지 않는 받기. ``late`` 는 열린 뒤에 낼 예외다."""
 
     def __init__(self, files: Mapping[str, bytes]) -> None:
         super().__init__(files)
         self.entered = asyncio.Event()
         self.gate = asyncio.Event()
+        self.late: Exception | None = None
 
     async def __call__(self, url: str) -> bytes:
         answer = await super().__call__(url)
         self.entered.set()
         await self.gate.wait()
+        if self.late is not None:
+            raise self.late
         return answer
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    """조건이 참이 될 때까지 기다린다. 10초가 지나면 실패다."""
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.001)
+
+
+@pytest.fixture
+async def loop_errors() -> AsyncIterator[list[str]]:
+    """이벤트 루프가 「거두지 않은 예외」로 알린 글들."""
+    loop = asyncio.get_running_loop()
+    found: list[str] = []
+    loop.set_exception_handler(lambda _, context: found.append(context["message"]))
+    yield found
+    gc.collect()
+    loop.set_exception_handler(None)
 
 
 async def test_questions_together_load_once() -> None:
@@ -790,7 +812,8 @@ async def test_questions_together_load_once() -> None:
     assert len(server.calls) == len(set(server.calls)) == 3
 
 
-async def test_a_cancelled_load_lets_the_next_question_load() -> None:
+async def test_a_cancelled_question_leaves_the_load_to_the_others() -> None:
+    """먼저 물은 쪽이 취소돼도 받던 것을 이어 받는다. 주소마다 한 번이다."""
     server = GatedServer(OLD)
     listing = OverseasListing(server)
     first = asyncio.create_task(listing.find("MOVE"))
@@ -805,7 +828,143 @@ async def test_a_cancelled_load_lets_the_next_question_load() -> None:
     finally:
         first.cancel()
         second.cancel()
+    assert len(server.calls) == len(set(server.calls)) == 3
+
+
+async def test_short_deadlines_do_not_restart_the_load() -> None:
+    """기한이 받기보다 짧은 물음이 되풀이돼도 받기는 한 번이고 끝까지 간다."""
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    for _ in range(10):
+        asked = asyncio.create_task(listing.find("MOVE"))
+        await asyncio.wait_for(server.entered.wait(), 10)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asked, 0.001)
+    assert len(server.calls) == 1
+    server.gate.set()
+    assert await asyncio.wait_for(_outcome(listing, "MOVE"), 10) == "NAS"
+    assert len(server.calls) == len(set(server.calls)) == 3
+
+
+async def _abandoned(server: GatedServer, listing: OverseasListing) -> None:
+    """물음 셋이 기다리다 모두 취소되고, 그 뒤에 받기가 끝난다."""
+    asked = [asyncio.create_task(listing.find("MOVE")) for _ in range(3)]
+    await asyncio.wait_for(server.entered.wait(), 10)
+    await asyncio.sleep(0)
+    for task in asked:
+        task.cancel()
+    await asyncio.gather(*asked, return_exceptions=True)
+    assert all(task.cancelled() for task in asked)
+    server.gate.set()
+    await _until(lambda: listing._loading is None)
+
+
+async def test_an_abandoned_load_that_succeeds_answers_the_next_question(
+    loop_errors: list[str],
+) -> None:
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    await _abandoned(server, listing)
+    assert len(server.calls) == 3
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert len(server.calls) == 3
+    assert loop_errors == []
+
+
+async def test_an_abandoned_load_that_fails_keeps_the_interval(
+    loop_errors: list[str],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = GatedServer(OLD)
+    server.late = APIError("서버가 멈췄다")
+    listing = OverseasListing(server)
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await _abandoned(server, listing)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    server.late = None
+    assert await _outcome(listing, "MOVE") == NOT_LOADED
+    manual_clock.advance(59)
+    assert await _outcome(listing, "MOVE") == NOT_LOADED
+    assert len(server.calls) == 1
+    manual_clock.advance(1)
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert loop_errors == []
+
+
+async def test_an_abandoned_load_with_another_exception_is_logged_once(
+    loop_errors: list[str],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """예외는 오류 로그 한 번으로 남고, 간격 없이 다음 물음이 다시 받는다."""
+    server = GatedServer(OLD)
+    server.late = TimeoutError("늦다")
+    listing = OverseasListing(server)
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await _abandoned(server, listing)
+    assert [(item.levelname, item.getMessage()) for item in caplog.records] == [
+        ("ERROR", "미국 종목 마스터를 받다가 예외가 났습니다: TimeoutError")
+    ]
+    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].exc_info[1] is server.late
+    server.late = None
+    assert await _outcome(listing, "MOVE") == "NAS"
     assert len(server.calls) == 4
+    gc.collect()
+    await asyncio.sleep(0)
+    assert loop_errors == []
+
+
+async def test_questions_together_get_the_same_other_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = GatedServer(OLD)
+    server.late = TimeoutError("늦다")
+    listing = OverseasListing(server)
+    asked = [asyncio.create_task(listing.find("MOVE")) for _ in range(5)]
+    try:
+        await asyncio.wait_for(server.entered.wait(), 10)
+        await asyncio.sleep(0)
+        with caplog.at_level(logging.ERROR, LOGGER):
+            server.gate.set()
+            raised = await asyncio.wait_for(
+                asyncio.gather(*asked, return_exceptions=True), 10
+            )
+    finally:
+        for task in asked:
+            task.cancel()
+    assert all(item is server.late for item in raised)
+    assert len(server.calls) == len(caplog.records) == 1
+
+
+def test_a_running_load_ends_with_the_event_loop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """받는 도중에 이벤트 루프가 끝나면 작업도 취소로 끝나고 로그가 없다."""
+    ended: list[str] = []
+
+    class Endless(FakeServer):
+        async def __call__(self, url: str) -> bytes:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.append(url)
+            raise AssertionError(url)
+
+    async def main() -> OverseasListing:
+        listing = OverseasListing(Endless(OLD))
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(listing.find("MOVE"), 0.01)
+        assert ended == []
+        return listing
+
+    with caplog.at_level(logging.WARNING):
+        listing = asyncio.run(main())
+        gc.collect()
+    assert len(ended) == 1
+    assert listing._loading is None
+    assert caplog.records == []
 
 
 async def test_a_known_symbol_does_not_wait_for_a_load(
