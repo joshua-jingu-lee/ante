@@ -538,12 +538,12 @@ class AccountService:
 
     def day_zone(self, account_id: str) -> tzinfo:
         """읽은 계좌(삭제된 것 포함)의 하루의 시간대. 모르면 예외다."""
-        place = self._place(account_id)
+        place = self._facts(account_id)
         return day_zone_of(place.broker_type, place.timezone)
 
     def market(self, account_id: str) -> Market:
         """읽은 계좌(삭제된 것 포함)의 시장. 모르면 예외다."""
-        place = self._place(account_id)
+        place = self._facts(account_id)
         return market_of(place.broker_type, place.exchange, place.currency)
 
     def _remember(self, account: Account) -> Account:
@@ -553,7 +553,7 @@ class AccountService:
         )
         return account
 
-    def _place(self, account_id: str) -> _Place:
+    def _facts(self, account_id: str) -> _Place:
         """메모리의 계좌를 먼저 보고, 없으면 기억을 쓴다."""
         account = self._accounts.get(account_id)
         if account is not None:
