@@ -184,7 +184,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 
 매수의 주문 평가는 `total_exposure`와 `total_asset`을 `get_exposure_inputs`에서만 읽는다. 식과 기한은 [treasury/04](../treasury/04-treasury-interface.md#자산-평가-동기화-계약) 「온전한 짝과 총 노출의 입력」이 정한다.
 
-- **판정할 수 없음**: 까닭이 `RuleContext.exposure_unavailable`에 실리고 `TotalExposureLimitRule`이 총 자산을 보기 전에 거부한다. 조치는 `LOG`라 주문마다의 알림이 없고, Treasury의 이어진 실패의 알림이 까닭을 말한다. 거부가 그 알림보다 먼저일 수 있다. 켜진 `TotalExposureLimitRule`이 없는 매수는 이 까닭으로 막히지 않는다.
+- **판정할 수 없음**: 까닭이 `RuleContext.exposure_unavailable`에 실리고 `TotalExposureLimitRule`이 총 자산을 보기 전에 거부한다. 조치는 `LOG`라 주문마다의 알림이 없고, Treasury의 기한을 넘긴 동기화의 알림이 까닭을 말한다. 거부가 그 알림보다 먼저일 수 있다. 켜진 `TotalExposureLimitRule`이 없는 매수는 이 까닭으로 막히지 않는다.
 - **매도와 정정**: 전처럼 `get_summary`의 값으로 평가하고 기한이 없다.
 - **재시작 직후**: 저장된 값의 때를 믿지 않는다. 총 노출 한도를 켠 실전 계좌나 전략의 매수는 첫 온전한 동기화까지 거부된다.
 - **예외**: `get_exposure_inputs`가 예외를 내면 preflight 오류의 거부(`OrderRequest preflight error (see logs)`)가 된다.

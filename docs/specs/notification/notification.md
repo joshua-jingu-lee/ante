@@ -131,7 +131,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요 (같은 조회가 세 번 이어서, 기동 카치업이면 한 번에. 이어지는 동안 6시간마다 다시) | broker (UnfinishedLists) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동이나 자가 회복에서 동기화를 시작하지 못할 때마다) | core (main) | ERROR | system |
-| 잔고 동기화가 이어서 실패 — 직접 확인 필요 (실전 계좌에서 온전한 동기화가 주기의 두 배 넘게 없을 때. 이어지는 동안 6시간마다 다시) | treasury (Treasury) | ERROR | system |
+| 잔고 동기화가 기한을 넘김 — 직접 확인 필요 (실전 계좌에서 온전한 동기화가 주기의 두 배 넘게 없을 때. 계좌마다 마지막 발행에서 6시간이 지나야 다시) | treasury (Treasury) | ERROR | system |
 | 인증 실패 반복 | member (AuthService) | WARNING | member |
 | 삭제 중이거나 삭제된 봇의 주문을 내지 않음 | gateway (APIGateway) | WARNING | trade |
 | 스톱지정가를 내지 못함 — 직접 확인 필요 (제출 실패. 계좌의 정지나 확인 실패나 준비 안 됨, 삭제 중인 봇, 접수 여부 미상이 까닭이면 그 알림만. 봇·전략·종목·방향·오류 코드마다, 마지막 발행에서 6시간이 지나야 다시) | gateway (APIGateway) | 매도 ERROR, 매수 WARNING | trade |
@@ -141,7 +141,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 서킷 브레이커 복구 | broker (CircuitBreaker) | INFO | broker |
 | 증권사의 목록 조회 회복 (알린 뒤 처음 끝까지 왔을 때 한 번) | broker (UnfinishedLists) | INFO | broker |
 | 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |
-| 잔고 동기화 회복 (알린 뒤 처음 온전한 동기화가 왔을 때 한 번. 알린 기억은 메모리에만 있어 서버를 다시 띄우면 내지 않는다) | treasury (Treasury) | INFO | system |
+| 잔고 동기화 회복 (알린 뒤 온전한 동기화가 기한 안에 돌아왔을 때 한 번. 알린 기억은 메모리에만 있어 서버를 다시 띄우면 내지 않는다) | treasury (Treasury) | INFO | system |
 | 체결 완료 (매수/매도) | trade (TradeRecorder) | INFO | trade |
 | 결재 요청 생성 | approval (ApprovalService) | INFO | approval |
 | 결재 처리 완료 | approval (ApprovalService) | INFO | approval |

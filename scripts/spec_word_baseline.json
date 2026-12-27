@@ -18,10 +18,10 @@
   "ipc": 3434,
   "logging": 2736,
   "member": 4087,
-  "notification": 3250,
+  "notification": 3253,
   "report-store": 389,
-  "rule-engine": 6887,
+  "rule-engine": 6888,
   "strategy": 7242,
   "trade": 6497,
-  "treasury": 6349
+  "treasury": 6427
 }
