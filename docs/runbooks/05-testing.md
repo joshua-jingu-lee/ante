@@ -43,7 +43,7 @@ tests/
 ### 3.1 단위 테스트
 
 - 모듈 하나의 로직을 격리하여 테스트
-- 외부 의존성(DB, API, 파일)은 mock/fixture로 대체
+- 외부 의존성(DB, API, 파일)은 mock/fixture로 대체한다. loopback과 유닉스 소켓 밖의 연결과 이름 풀이, `pip install`은 `tests/conftest.py`의 격리 장치가 막고, 예외가 삼켜져도 그 테스트를 실패시킨다. 끄는 표시는 없다
 - 각 모듈 구현 시 함께 작성
 
 ```python
@@ -70,7 +70,7 @@ async def test_publish_subscribe():
 ### 3.2 통합 테스트
 
 - 복수 모듈이 EventBus를 통해 협력하는 흐름 검증
-- 실제 SQLite(임시 DB) 사용, 외부 API는 mock
+- 실제 SQLite(임시 DB) 사용, 외부 API는 mock(3.1의 장치가 `tests/` 전부에 선다). 새로 띄운 하위 프로세스의 안은 보지 않으므로, 밖에 닿을 수 있는 명령을 띄우는 시나리오는 자기 가드가 있는 e2e 하네스로 쓴다
 
 ```python
 # tests/integration/ 통합 흐름 예시
