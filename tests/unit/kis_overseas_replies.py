@@ -1,9 +1,9 @@
-"""해외 조회의 고정 자료를 읽는 하나뿐인 자리 (#3932, #3937).
+"""해외 조회의 고정 자료를 읽는 하나뿐인 자리 (#3932, #3937, #3943).
 
 ``tests/fixtures/kis_overseas`` 의 ``spec`` 은 개발자 포털의 명세의 예시이고
-``observed`` 는 실제 응답이다. 지금은 ``spec`` 만 있다. 한 파일은 조회 도구의 기록
-하나와 같은 꼴(``request`` 의 ``name`` 과 ``params``, ``response`` 의 ``body``)이고,
-파일을 넣으면 같은 테스트가 그것도 돌린다.
+``synthetic`` 은 만든 자료, ``observed`` 는 실제 응답이다. ``observed`` 는 아직 없다.
+한 파일은 조회 도구의 기록 하나와 같은 꼴(``request`` 의 ``name`` 과 ``params``,
+``response`` 의 ``body``)이고, 파일을 넣으면 같은 테스트가 그것도 돌린다.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ KOREA = ZoneInfo("Asia/Seoul")
 def records(name: str) -> dict[str, dict[str, Any]]:
     """그 이름의 조회의 기록들. 열쇠는 폴더와 파일의 이름이다."""
     found = {}
-    for folder in ("spec", "observed"):
+    for folder in ("spec", "synthetic", "observed"):
         for path in sorted((ROOT / folder).glob("*.json")):
             record = json.loads(path.read_text(encoding="utf-8"))
             if record["request"]["name"] == name:
@@ -39,6 +39,24 @@ def price_body(**output: Any) -> dict[str, Any]:
     body = copy.deepcopy(records("price")["spec/price"]["response"]["body"])
     body["output"].update(output)
     return dict(body)
+
+
+def holding_row(symbol: str = "TSLA", **cells: Any) -> dict[str, Any]:
+    """명세의 예시의 보유의 첫 행에서 종목과 칸을 바꾼 것."""
+    body = records("balance")["spec/balance"]["response"]["body"]
+    return {**body["output1"][0], "ovrs_pdno": symbol, **cells}
+
+
+def empty_row(**cells: Any) -> dict[str, Any]:
+    """명세의 예시의 수량이 0인 행."""
+    body = records("balance")["spec/balance"]["response"]["body"]
+    return {**body["output1"][1], **cells}
+
+
+def buyable_output(**cells: Any) -> dict[str, Any]:
+    """만든 자료의 매수 가능 금액의 ``output`` 에서 칸을 바꾼 것."""
+    body = records("buyable")["synthetic/buyable"]["response"]["body"]
+    return {**body["output"], **cells}
 
 
 def bars_body(name: str, rows: list[Any], **output1: Any) -> dict[str, Any]:

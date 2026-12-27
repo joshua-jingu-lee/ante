@@ -168,6 +168,8 @@ class TestRepository:
             "kis_response.py:KISOrderRow.from_row",
             "kis_response.py:KISOverseasBar.from_row",
             "kis_response.py:KISOverseasBars.from_body",
+            "kis_response.py:KISOverseasBuyable.from_body",
+            "kis_response.py:KISOverseasHolding.from_row",
             "kis_response.py:KISOverseasPrice.from_body",
             "kis_response.py:KISPage.from_body",
             "kis_response.py:KISPrice.from_body",

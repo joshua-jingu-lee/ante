@@ -14,7 +14,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 공개 메서드: `src/ante/broker/base.py`의 `BrokerAdapter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-**`get_account_balance()`의 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
+**`get_account_balance()`의 국내 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. 해외 어댑터는 `substitute_amount`가 없고 금액의 통화 `currency`를 더한다([09](09-kis-overseas-adapter.md#잔고와-보유)). `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
 
 #### 받는 주문 유형
 
@@ -65,10 +65,11 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 **`get_account_balance()` vs `get_buyable()` 분리 (#2384)**: `purchasable_amount`(주문가능액)의 SSOT는 `get_buyable()`이 반환하는 `order_buyable_amount`(KIS `inquire-psbl-order`의 `nrcvb_buy_amt` — 미수 미사용 매수가능금액, 보수값)다. 무인자 `get_account_balance()`(`inquire-balance`)는 종목 컨텍스트가 없어 주문가능액을 산출할 수 없고, `inquire-balance`의 `psbl_sbst_amt`(예수금 대용가능금액=대용증권 평가 기반)는 현금-only 계좌에서 정상적으로 0이므로 주문가능액과 의미가 다르다(#2384 근본원인). 따라서 `psbl_sbst_amt`는 `get_account_balance()`의 `substitute_amount` 키로 보존하고 `purchasable_amount`로 덮어쓰지 않으며, `get_account_balance()` 반환 dict에서 `purchasable_amount` 키는 **제거**한다(무인자 메서드가 못 구하므로 '없는 게 진실'; CLI/Treasury는 `.get()`/별도 주입으로 처리). 주문가능액은 종목/단가/주문구분을 입력으로 받는 별도 `@abstractmethod` `get_buyable()`로 조회한다. 모의 rate-limit을 위해 두 호출은 분리되어 호출처가 빈도를 독립 제어한다. **결제일(T+2) 반영 매수가능금액은 본 계약 범위 밖이다**(`account/11-scope-out.md:11` 연기 유지 — 결제일 미반영 단순 주문가능액만).
 
 **`cash_d2` 키 (#3092)**: `get_account_balance()`는 체결이 곧바로 반영되는 현금을 `cash_d2` 키로 더 낸다. 기존 `cash`의 뜻·타입은 그대로다. 실전 Treasury의 잔고 동기화는 계좌 잔고를 이 키로 읽는다([treasury/03 「미할당의 산식」](../treasury/03-treasury-model.md#미할당의-산식-3092)).
-- **KIS 어댑터**: output2의 `prvs_rcdl_excc_amt`(D+2 예수금)를 넣는다. 필드가 없거나 빈 값·숫자가 아님·유한하지 않음이면 키를 뺀다(예외를 내지 않는다 — 판단 불가는 Treasury가 다룬다). 숫자면 0과 음수도 그대로 넣는다.
+- **국내 KIS 어댑터**: output2의 `prvs_rcdl_excc_amt`(D+2 예수금)를 넣는다. 필드가 없거나 빈 값·숫자가 아님·유한하지 않음이면 키를 뺀다(예외를 내지 않는다 — 판단 불가는 Treasury가 다룬다). 숫자면 0과 음수도 그대로 넣는다.
+- **해외 KIS 어댑터**: 외화의 주문 가능 금액을 넣는다. 읽지 못하면 키를 빼지 않고 오류다([09](09-kis-overseas-adapter.md#잔고와-보유)).
 - **가상 어댑터**(`MockBrokerAdapter`/`TestBrokerAdapter`): `cash`와 같은 값을 넣는다. 두 어댑터의 현금은 체결 때 곧바로 바뀌어 D+2의 뜻과 같다.
 
 **`get_buyable()` 어댑터별 반환 정책 (#2384)**: `get_buyable()`는 `BrokerAdapter` ABC의 `@abstractmethod`이므로 모든 어댑터가 구현해야 한다(미구현 시 인스턴스화 불가). 계좌 대표 매수가능액을 물을 때의 대표 종목은 어댑터의 `purchasable_probe_symbol`이 정하고, 기반 클래스(`BrokerAdapter`, `KISBaseAdapter`)에는 값이 없다. 어댑터별 규약은 다음과 같다.
 - **KIS 어댑터**(`KISBaseAdapter` `@abstractmethod` → `KISDomesticAdapter` impl, `get_account_balance`과 동형 레이어): `inquire-psbl-order`를 호출해 위 키를 채운다(08-kis-domestic-adapter §inquire-psbl-order 참조).
 - **가상 어댑터**(`MockBrokerAdapter`/`TestBrokerAdapter`): 브로커 호출 없이 보유 현금(`cash`) 기반으로 산정한다 — `order_buyable_amount = order_cash = cash`, `max_buyable_amount = cash`, `order_buyable_qty = max_buyable_qty = floor(cash / 단가)`(시장가/`price=None`이면 내부 현재가로 단가 대체, 단가 0이면 수량 0.0). 이 가상 구현으로 ABC 인스턴스화·테스트 경로가 깨지지 않으며 Virtual 모드에서 합리적 값을 반환한다.
-- **KISOverseasAdapter**: 매수 가능 조회가 아직 없어 `BrokerError`다([09](09-kis-overseas-adapter.md)).
+- **KISOverseasAdapter**: 금액 셋은 외화의 주문 가능 금액, 수량 둘은 외화의 주문 가능 수량이다([09](09-kis-overseas-adapter.md#잔고와-보유)).

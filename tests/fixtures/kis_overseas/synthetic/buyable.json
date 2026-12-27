@@ -1,0 +1,38 @@
+{
+  "source": {
+    "document": "v1_해외주식-014",
+    "modified": "2025-04-30",
+    "note": "만든 자료다. 명세의 예시는 홍콩달러이고 값의 일부가 가려져 있어 쓰지 않았다. 칸의 이름은 명세의 것이다"
+  },
+  "request": {
+    "name": "buyable",
+    "params": {
+      "CANO": "12345678",
+      "ACNT_PRDT_CD": "01",
+      "OVRS_EXCG_CD": "NASD",
+      "OVRS_ORD_UNPR": "1091.26",
+      "ITEM_CD": "TSLA"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "output": {
+        "tr_crcy_cd": "USD",
+        "ord_psbl_frcr_amt": "9999.52",
+        "sll_ruse_psbl_amt": "0.00",
+        "ovrs_ord_psbl_amt": "9921.35",
+        "max_ord_psbl_qty": "9",
+        "echm_af_ord_psbl_amt": "0.00",
+        "echm_af_ord_psbl_qty": "0",
+        "ord_psbl_qty": "9",
+        "exrt": "1450.5000000000",
+        "frcr_ord_psbl_amt1": "19551.12",
+        "ovrs_max_ord_psbl_qty": "17"
+      },
+      "rt_cd": "0",
+      "msg_cd": "KIOK0510",
+      "msg1": "조회가 완료되었습니다"
+    }
+  }
+}
