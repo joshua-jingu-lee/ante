@@ -147,6 +147,10 @@ class Inputs:
             "ante_eval_amount": 13.0,
         }
 
+    def get_exposure_inputs(self) -> tuple[float, float, str]:
+        summary = self.get_summary()
+        return summary["ante_eval_amount"], summary["total_evaluation"], ""
+
     def get_budget(self, bot_id: str) -> _Budget:
         self._asked(BUDGET)
         return _Budget(1_000_000.0)
