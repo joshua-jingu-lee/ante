@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import itertools
+import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -28,6 +30,7 @@ from ante.eventbus.events import (
     OrderFilledEvent,
 )
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
+from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import RECORDING, Stack, count
 from tests.unit._first_cancels import HALTS
 from tests.unit._leftover_rig import launch, refused_stop
@@ -41,7 +44,6 @@ from tests.unit._stop_limit_rig import (
     desk,
     hands,
     signal,
-    until,
     within,
 )
 from tests.unit.contracts.test_leftover_order_sites import calls
@@ -337,6 +339,48 @@ async def test_a_row_cut_every_time_stays_and_the_others_go(
     assert await _left(outbox) == ["bad"]
 
 
+async def test_a_row_cut_every_time_waits_for_the_next_interval(
+    outbox: FillOutbox, publisher: FillOutboxPublisher
+) -> None:
+    """매번 취소로 끝나는 행만 남으면 드레인마다 한 번 시도하고 간격만큼 쉰다."""
+    loop = asyncio.get_running_loop()
+    tried: list[float] = []
+
+    async def subscriber(_: Any) -> None:
+        tried.append(loop.time())
+        await cut_short()
+
+    publisher._eventbus.subscribe(OrderFilledEvent, subscriber)
+    publisher._drain_interval = 0.1
+    await put(outbox, "bad")
+    await publisher.start()
+    await until(lambda: len(tried) >= 4, "네 번의 시도", seconds=10)
+    gaps = [after - before for before, after in itertools.pairwise(tried[:4])]
+    assert min(gaps) >= 0.09, gaps
+
+
+async def test_a_row_left_by_a_cut_hook_is_logged(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def subscriber(event: Any) -> None:
+        if event.order_id == "bad":
+            await cut_short()
+
+    publisher._eventbus.subscribe(OrderFilledEvent, subscriber)
+    await put(outbox, "bad", "good")
+    [row, _] = await outbox.fetch_unpublished()
+    with caplog.at_level(logging.WARNING, logger="ante.trade.fill_outbox"):
+        assert await within(publisher.catch_up_once()) == 1
+    logs = [r for r in caplog.records if r.name == "ante.trade.fill_outbox"]
+    assert {r.levelno for r in logs} == {logging.WARNING}
+    assert {r.getMessage() for r in logs} == {
+        f"체결의 구독자가 취소로 끝남 (id={row['id']}, key=bad) — 재전달 대기"
+    }
+    assert all(r.exc_info for r in logs)
+
+
 async def test_more_rows_than_one_look_all_go_out(
     outbox: FillOutbox, publisher: FillOutboxPublisher
 ) -> None:
@@ -527,6 +571,21 @@ async def test_a_refused_cancel_with_a_cut_hook_is_counted_as_failed(
     assert (reply.cancelled, reply.failed, reply.incomplete) == (1, 1, 0)
     statuses = [await desk.status(order) for order in asked]
     assert sorted(statuses) == ["cancelled", "open"]
+
+
+async def test_a_cancel_request_with_a_cut_hook_is_logged(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    hooks = Hooks(update=once(cut_short))
+    hooks.put_on(desk.bot)
+    await desk.give(signal("limit"), signal("limit", "sell"))
+    with caplog.at_level(logging.WARNING, logger="ante.bot.manager"):
+        await _halted(desk, "stop")
+    [log] = [r for r in caplog.records if "취소 요청의 구독자" in r.getMessage()]
+    first = hooks.updates[-2][0]
+    assert (log.name, log.levelno) == ("ante.bot.manager", logging.WARNING)
+    assert log.getMessage().endswith(f"추적기의 상태로 센다: {first}")
+    assert log.exc_info
 
 
 async def test_a_handed_cancel_goes_out_after_a_cut_hook(
