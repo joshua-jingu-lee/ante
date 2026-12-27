@@ -199,10 +199,19 @@ async def hang(desk: Desk, kind: str) -> list[str]:
     return await desk.give(signal("limit"), signal("limit", "sell"))
 
 
-async def first_cancels(hands: Hands, halt: str, answer: str, kind: str) -> Tape:
+async def first_cancels(
+    hands: Hands,
+    halt: str,
+    answer: str,
+    kind: str,
+    *,
+    desk: Desk | None = None,
+    asked: list[str] | None = None,
+) -> Tape:
     """한 칸을 돌리고, 처음의 취소까지 뜬 것을 ``first`` 에 둔다."""
-    desk = await hands.boot()
-    asked = await hang(desk, kind)
+    if desk is None or asked is None:
+        desk = await hands.boot()
+        asked = await hang(desk, kind)
     ticking(desk, hands)
     script(desk, answer)
     tape = Tape(desk, hands)

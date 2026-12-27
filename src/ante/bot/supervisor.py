@@ -221,6 +221,11 @@ class BotSupervisor:
         return self._blocking > 0 or self._closed
 
     @property
+    def closed(self) -> bool:
+        """감독자가 닫혔다(죽음이나 ``close``)."""
+        return self._closed
+
+    @property
     def handled(self) -> int:
         """전이 함수에 넘긴 의도의 수."""
         return self._handled

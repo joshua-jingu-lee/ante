@@ -25,6 +25,7 @@ from ante.bot.desired_store import (
     DESIRED_SCHEMA,
     DesiredRow,
     DesiredStore,
+    StopMark,
     mark_of,
     saved_of,
     shown,
@@ -40,6 +41,7 @@ from ante.bot.exceptions import (
     SignalKeyManagerNotConfigured,
 )
 from ante.bot.executor import BotEffects, BotPorts, steps_failed_lines
+from ante.bot.leftover_orders import LeftoverOrders, Owed
 from ante.bot.lifecycle import (
     ACCOUNT_SUSPENDED,
     ALIVE_SHOWN,
@@ -55,6 +57,7 @@ from ante.bot.lifecycle import (
     Event,
     Intent,
     IntentReason,
+    Leftover,
     Lifecycle,
     Policy,
     Reason,
@@ -67,9 +70,11 @@ from ante.bot.lifecycle import (
     TimerKind,
     Transition,
     is_deleting,
+    leftover_scope,
     step,
     step_deadline,
     stop_reason,
+    unlisted,
 )
 from ante.bot.outbound import Departure, Standing, departs
 from ante.bot.supervisor import (
@@ -282,6 +287,9 @@ def _stop_lines(tally: Tally) -> list[str]:
     return _cleanup_of(tally).summary_lines()
 
 
+type _Handed = tuple[str, Callable[[OrderTrackerRecord], bool] | None]
+
+
 class BotManager:
     """봇들의 생명주기를 중앙 관리."""
 
@@ -314,6 +322,7 @@ class BotManager:
         self._pending_submits: Callable[[str], Sequence[str]] | None = None
         self._shutting_down = False
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
+        self._handed: dict[str, list[_Handed]] = {}
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
         self._suspension_rerun: set[str] = set()
         self._sleep = sleep
@@ -324,6 +333,7 @@ class BotManager:
         self._closes: dict[BotSupervisor | BotEffects, asyncio.Task[Any]] = {}
         self._settling: set[asyncio.Task[None]] = set()
         self._desired = DesiredStore(db)
+        self._leftovers: LeftoverOrders | None = None
 
     def set_pending_submits(self, reader: Callable[[str], Sequence[str]]) -> None:
         """그 봇의 제출 중인 주문을 읽는 게이트웨이의 함수를 주입한다."""
@@ -386,6 +396,17 @@ class BotManager:
                 account_id = account.account_id
                 self._settle_later(account_id, self._account_supervisors(account_id))
         return restored
+
+    def start_leftover_orders(self) -> None:
+        """멈춘 봇의 남은 주문을 다시 취소하는 작업을 띄운다(복원한 뒤 한 번)."""
+        tracker, accounts = self._order_tracker, self._account_service
+        if tracker is None or accounts is None or self._shutting_down:
+            return
+        if self._leftovers is None:
+            self._leftovers = LeftoverOrders(
+                self, tracker, self._eventbus, accounts, self._sleep
+            )
+        self._leftovers.start()
 
     async def _restore_bot(self, row: Any, factory: StrategyContextFactory) -> None:
         """``bots`` 행 하나를 저장된 바라는 상태로 등록한다(실패하면 흔적 없음)."""
@@ -1092,6 +1113,7 @@ class BotManager:
         skip: Callable[[OrderTrackerRecord], bool] | None = None,
         *,
         wait: bool = False,
+        retry: bool = False,
     ) -> str:
         """취소 요청의 유일한 출구: 진행 중(wait면 한 번 기다린 뒤)·skip이면 skipped."""
         order_id = record.order_id
@@ -1100,6 +1122,8 @@ class BotManager:
             await in_flight.wait()
             in_flight = self._cancelling_order_ids.get(order_id)
         if in_flight is not None:
+            if (handed := self._handed.get(order_id)) is not None:
+                handed.append((reason, skip))
             return "skipped"
         done = asyncio.Event()
         self._cancelling_order_ids[order_id] = done
@@ -1115,12 +1139,84 @@ class BotManager:
                     strategy_id=record.strategy_id,
                     order_id=order_id,
                     reason=reason,
+                    retry=retry,
                 )
             )
             return await self._cancel_outcome(order_id)
         finally:
             self._cancelling_order_ids.pop(order_id, None)
             done.set()
+
+    async def recancel(
+        self,
+        record: OrderTrackerRecord,
+        reason: str,
+        skip: Callable[[OrderTrackerRecord], bool],
+    ) -> str:
+        """남은 주문을 한 번 다시 취소하고, 끝나지 않았으면 맡은 취소를 곧바로 낸다."""
+        order_id = record.order_id
+        if order_id in self._cancelling_order_ids:
+            return "skipped"
+        handed = self._handed[order_id] = []
+        try:
+            outcome = await self._request_cancel(record, reason, skip, retry=True)
+        except Exception:
+            logger.exception("남은 주문의 다시 취소 실패: %s", order_id)
+            outcome = "failed"
+        finally:
+            del self._handed[order_id]
+        valid = [(why, no) for why, no in handed if no is None or not no(record)]
+        if outcome in ("cancelled", "closed") or not valid:
+            return outcome
+        return await self._request_cancel(
+            record,
+            valid[0][0],
+            lambda r: all(no is not None and no(r) for _, no in valid),
+        )
+
+    def is_cleaning(self, account_id: str) -> bool:
+        """그 계좌에 정지·삭제 중인 봇이 있거나 계좌의 정리가 돌고 있다."""
+        task = self._suspension_cleanups.get(account_id)
+        if task is not None and not task.done():
+            return True
+        return any(
+            not supervisor.closed
+            and supervisor.state.stage in (Stage.STOPPING, Stage.DELETING)
+            for supervisor in self._account_supervisors(account_id)
+        )
+
+    def _owed_now(self, bot_id: str) -> Owed | None:
+        """목록에 있는 봇의 지금의 상태에서 다시 취소할 것."""
+        supervisor = self._supervisors[bot_id]
+        mark = self._executors[bot_id].mark
+        return _owed(supervisor.state, mark, closed=supervisor.closed)
+
+    def still_owed(self, bot_id: str, owed: Owed) -> bool:
+        """``owed_of`` 의 답이 지금도 그대로인지(보내기 직전에 기다림 없이 본다)."""
+        if bot_id not in self._bots:
+            return not owed.listed
+        return owed.listed and self._owed_now(bot_id) == owed
+
+    async def owed_of(self, bot_id: str, account_id: str) -> Owed | None:
+        """그 봇의 열린 주문 가운데 다시 취소할 것. 목록에 없으면 저장된 행을 읽는다."""
+        if bot_id in self._bots:
+            owed = self._owed_now(bot_id)
+        else:
+            row = await self._desired.load(bot_id)
+            suspended = False
+            if self._account_service is not None:
+                account = await self._account_service.get(account_id)
+                suspended = account.status == AccountStatus.SUSPENDED
+            state = unlisted(saved_of(row), account_suspended=suspended)
+            owed = _owed(state, mark_of(row), listed=False)
+        if owed is None or owed.every:
+            return owed
+        at = owed.mark.at if owed.mark.restored else None
+        if at is None:
+            return owed
+        assert self._order_tracker is not None
+        later = await self._order_tracker.placed_since(account_id, bot_id, at)
+        return None if later else owed
 
     async def _still_open(self, order_id: str) -> bool:
         """추적기의 열린 주문 정의로 다시 확인한다(조회가 실패하면 열린 것으로 본다)."""
@@ -1605,6 +1701,8 @@ class BotManager:
         supervisors = self._account_supervisors(account_id)
         for supervisor in supervisors:
             supervisor.put(AccountSuspended())
+        if self._leftovers is not None:
+            self._leftovers.renew(account_id)
         self._settle_later(account_id, supervisors)
 
     def _settle_later(self, account_id: str, supervisors: list[BotSupervisor]) -> None:
@@ -1657,6 +1755,8 @@ class BotManager:
         cleanups = list(self._suspension_cleanups.values())
         for task in (*settles, *cleanups):
             task.cancel()
+        if self._leftovers is not None:
+            cleanups.extend(self._leftovers.cancel())
         pairs = [(s, self._executors[b]) for b, s in self._supervisors.items()]
         supervisors = [s for s, _ in pairs]
         for supervisor in supervisors:
@@ -1722,6 +1822,17 @@ def require_budget_target(
             "다른 계좌의 예산을 변경할 수 없습니다."
         )
     return manager.is_bot_deleting(bot_id)
+
+
+def _owed(
+    state: Lifecycle, mark: StopMark, *, closed: bool = False, listed: bool = True
+) -> Owed | None:
+    """그 상태에서 다시 취소할 것(없으면 ``None``)과 취소에 적을 사유."""
+    scope = leftover_scope(state, closed=closed)
+    if scope is Leftover.NONE:
+        return None
+    reason = "account_suspended" if state.account_suspended else "bot_stopped"
+    return Owed(mark, scope is Leftover.ALL, reason, listed)
 
 
 def _policy(bot: Bot) -> Policy:

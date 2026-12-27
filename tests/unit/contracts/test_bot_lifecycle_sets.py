@@ -261,6 +261,11 @@ EXPECTED_SAME_BOT = [
     ),
 ]
 
+_LEFTOVER = (
+    "남은 주문의 다시 취소의 조회 — 목록에 있으면 감독자의 상태를, 없으면 저장된 행을"
+    " 읽는다. 수명주기를 바꾸지 않는다"
+)
+
 EXPECTED_ID_LOOKUPS = [
     (
         _MANAGER,
@@ -293,6 +298,8 @@ EXPECTED_ID_LOOKUPS = [
         "(bot := self._bots.get(bot_id)) is not None",
         "계좌의 봇 고르기",
     ),
+    (_MANAGER, "BotManager.still_owed", "bot_id not in self._bots", _LEFTOVER),
+    (_MANAGER, "BotManager.owed_of", "bot_id in self._bots", _LEFTOVER),
 ]
 
 _SHOWN = "표시 — 수명주기를 바꾸지 않는다"
@@ -325,6 +332,8 @@ EXPECTED_OUTSIDE_READS = [
     ),
     (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
     (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
+    (_MANAGER, "BotManager.is_cleaning", "supervisor.state", _LEFTOVER),
+    (_MANAGER, "BotManager._owed_now", "supervisor.state", _LEFTOVER),
 ]
 
 EXPECTED_OUTSIDE_INTENTS = [
@@ -396,6 +405,8 @@ OTHER_COROUTINES = {
     "_sweep_account": _SWEEP,
     "_notify_sweep": _SWEEP,
     "_request_cancel": _SWEEP,
+    "recancel": _LEFTOVER,
+    "owed_of": _LEFTOVER,
     "_still_open": _SWEEP,
     "_cancel_outcome": _SWEEP,
 }
