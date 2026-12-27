@@ -28,6 +28,7 @@ from ante.account.errors import (
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import _broker_mismatches
 from ante.account.timezone import day_zone
+from ante.broker.registry import BROKER_REGISTRY
 from ante.core import clock
 from ante.core import time as day_module
 from ante.core.database import Database
@@ -907,6 +908,8 @@ class TestStoredMismatch:
                 required_credentials=[],
             ),
         )
+        # 레지스트리에 없는 타입의 가상 계좌는 어떤 유형도 받지 않아 룰까지 못 간다
+        monkeypatch.setitem(BROKER_REGISTRY, "temp-us", BROKER_REGISTRY["test"])
         given = account("temp-us", SEOUL, close="20:00")
         manual = ManualClock(utc("2026-07-15T17:00"))
         with clock.use_clock(manual):
