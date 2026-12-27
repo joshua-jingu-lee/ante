@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ante.treasury.treasury import SYNCED_PRICE_MISSING
+from ante.treasury.treasury import SYNCED_PRICE_MISSING, ExposureInputs
 
 TREASURY_QUERIES = (
     "get_summary",
@@ -66,6 +66,13 @@ class StubTreasury:
     def get_summary(self) -> dict[str, float]:
         self._maybe_fail("get_summary")
         return dict(self._summary)
+
+    def get_exposure_inputs(self) -> ExposureInputs:
+        """요약의 값 그대로이고 판정할 수 있다(#3955)."""
+        return ExposureInputs(
+            self._summary.get("ante_eval_amount", 0.0),
+            self._summary.get("total_evaluation", 0.0),
+        )
 
     def get_budget(self, bot_id: str) -> StubBudget | None:
         self._maybe_fail("get_budget")

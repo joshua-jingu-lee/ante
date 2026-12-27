@@ -179,3 +179,14 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 - **사유**: `account_not_ready:` 토큰이 아니고 `market_buy_quote_unavailable`과도 다르다. 거부되면 `OrderValidatedEvent`가 나가지 않으므로 사유는 전략에 한 번만 보인다.
 - **평단으로 치는 창**: 마지막으로 성공한 동기화가 내부 포지션을 읽은 뒤에 처음 생긴 포지션은 다음 성공한 동기화가 그 종목을 다룰 때까지 평단이다. 동기화가 실패하면 직전 성공의 진입에서 `2 × 동기화 주기`까지다. 보유가 끝까지 오지 않은 동기화([treasury/04](../treasury/04-treasury-interface.md) 「끝까지 오지 않은 보유」)는 실패로 끝나지만 시세와 범위를 고치므로 이 창을 닫는다 — 받은 종목은 그 시세로 평가되고 받지 못한 종목은 거부된다.
 - **재시작 직후**: 성공한 동기화가 없으므로, 첫 동기화가 성공할 때까지(보유가 끝까지 오지 않은 동기화가 시세를 준 종목은 그때까지) 이 판정을 타는 매수는 동기화 시세가 필요한 보유 종목(시장가 매수의 주문 종목을 뺀 보유)이 하나라도 있으면 거부된다.
+
+### 총 노출의 입력 (#3955)
+
+> 소스: `RuleEngine._on_order_request` (`src/ante/rule/engine.py`), `Treasury.get_exposure_inputs` (`src/ante/treasury/treasury.py`)
+
+매수의 주문 평가는 `total_exposure`와 `total_asset`을 `get_exposure_inputs`에서만 읽는다. 식과 기한은 [treasury/04](../treasury/04-treasury-interface.md#자산-평가-동기화-계약) 「온전한 짝과 총 노출의 입력」이 정한다.
+
+- **판정할 수 없음**: 까닭이 `RuleContext.exposure_unavailable`에 실리고 `TotalExposureLimitRule`이 총 자산을 보기 전에 거부한다. 조치는 `LOG`라 주문마다의 알림이 없고, Treasury의 기한을 넘긴 동기화의 알림이 까닭을 말한다. 거부가 그 알림보다 먼저일 수 있다. 켜진 `TotalExposureLimitRule`이 없는 매수는 이 까닭으로 막히지 않는다.
+- **매도와 정정**: 전처럼 `get_summary`의 값으로 평가하고 기한이 없다.
+- **재시작 직후**: 저장된 값의 때를 믿지 않는다. 총 노출 한도를 켠 실전 계좌나 전략의 매수는 첫 온전한 동기화까지 거부된다.
+- **예외**: `get_exposure_inputs`가 예외를 내면 preflight 오류의 거부(`OrderRequest preflight error (see logs)`)가 된다.

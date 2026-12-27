@@ -107,9 +107,14 @@ class RuleContext:
     prev_day_total_asset: float = 0.0
     """계좌의 오늘보다 앞선 가장 최근 일별 스냅샷의 `total_asset`."""
     total_asset: float = 0.0
-    """Treasury 요약의 총 평가 자산(`total_evaluation`)."""
+    """총 평가 자산. 매수의 주문 평가는 Treasury의 `get_exposure_inputs`의 값,
+    매도와 정정의 평가는 요약의 `total_evaluation`이다."""
     total_exposure: float = 0.0
-    """Treasury 요약의 Ante 평가 금액(`ante_eval_amount`)."""
+    """총 노출. 매수의 주문 평가는 Treasury의 `get_exposure_inputs`의 값,
+    매도와 정정의 평가는 요약의 `ante_eval_amount`다."""
+    exposure_unavailable: str = ""
+    """총 노출을 판정할 수 없는 까닭. 비면 판정할 수 있다. 엔진은 매수의 주문
+    평가에서만 채운다."""
 
     trading_hours_start: str = "09:00"
     """계좌의 거래 시작 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다

@@ -137,6 +137,19 @@ class TotalExposureLimitRule(Rule):
                 message="Sell order is always allowed for position liquidation",
             )
 
+        if context.exposure_unavailable:
+            return RuleEvaluation(
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                result=RuleResult.REJECT,
+                action=RuleAction.LOG,
+                message=(
+                    f"Total exposure cannot be judged: {context.exposure_unavailable}. "
+                    f"Buy orders blocked. Sell orders are still allowed."
+                ),
+                metadata={"exposure_unavailable": context.exposure_unavailable},
+            )
+
         max_exposure_percent = self.config.get("max_exposure_percent", 0.20)
         max_exposure_amount = self.config.get("max_exposure_amount", float("inf"))
 
