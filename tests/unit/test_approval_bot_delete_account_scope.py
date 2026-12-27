@@ -215,7 +215,11 @@ async def _approval_services_with_accounts(  # noqa: ANN202
         bot_status=BotStatus.STOPPED,
         positions_by_account={},
     )
-    treasury = SimpleNamespace(update_budget=AsyncMock(), unallocated=1_000_000.0)
+    treasury = SimpleNamespace(
+        update_budget=AsyncMock(),
+        unallocated=1_000_000.0,
+        account_balance=1_000_000.0,
+    )
     s.treasury_manager = MagicMock()
     s.treasury_manager.get = MagicMock(return_value=treasury)
     engine = MagicMock()

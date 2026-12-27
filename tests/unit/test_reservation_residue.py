@@ -1,7 +1,7 @@
-"""수수료가 든 예약을 차례로 풀 때 남는 부동소수의 잔여 (#3918).
+"""수수료가 든 예약을 차례로 풀면 부동소수의 잔여가 남지 않는다 (#3918, #3944).
 
-한 봇의 주문이 둘이면 푼 뒤의 ``reserved`` 가 정확히 0이 아닐 수 있다. 제품에는 그 값을
-0과 견주는 자리가 없고, 정지와 삭제가 보는 것은 주문마다의 예약의 행이다.
+푼 뒤의 ``reserved`` 는 어느 차례로 풀어도 정확히 0이다. 제품에는 그 값을 0과 견주는
+자리가 없고, 정지와 삭제가 보는 것은 주문마다의 예약의 행이다.
 """
 
 from __future__ import annotations
@@ -20,8 +20,6 @@ from tests.unit._virtual_fee_rig import Book, account
 AMOUNTS = (60_000.0, 24_200.0)
 "실전 꼴의 e2e의 정지하는 봇이 함께 거는 두 주문의 금액."
 FEE = 1.00015
-RESIDUE = {"ab": 3.637978807091713e-12, "ba": 0.0}
-"푸는 차례마다 ``reserved`` 에 남는 값."
 FUNDS = {"available", "reserved"}
 
 
@@ -54,8 +52,7 @@ async def test_releasing_two_orders_in_turn(book: Book, sequence: str) -> None:
     for name in sequence:
         await book.treasury.release_reservation(book.bot, name)
 
-    assert book.funds["reserved"] == RESIDUE[sequence]
-    assert book.funds["reserved"] == pytest.approx(0, abs=1e-6)
+    assert book.funds["reserved"] == 0
     assert book.funds["available"] == 500_000.0
     assert book.treasury.get_reservations(book.bot) == {}
     rows = await book.db.fetch_all("SELECT * FROM treasury_reservations")
