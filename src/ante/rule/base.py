@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, assert_never
 
 
 class RuleResult(StrEnum):
@@ -15,6 +15,17 @@ class RuleResult(StrEnum):
     WARN = "warn"
     BLOCK = "block"
     REJECT = "reject"
+
+
+def refuses(result: RuleResult) -> bool:
+    """그 결과가 주문이나 정정을 막는지. 그 글이 열거의 값이 아니면 예외다."""
+    match RuleResult(str.__str__(result)):
+        case RuleResult.PASS | RuleResult.WARN:
+            return False
+        case RuleResult.BLOCK | RuleResult.REJECT:
+            return True
+        case known:
+            assert_never(known)
 
 
 class RuleAction(StrEnum):

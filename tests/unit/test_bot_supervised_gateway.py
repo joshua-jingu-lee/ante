@@ -40,6 +40,7 @@ from ante.eventbus.events import (
 )
 from ante.gateway import APIGateway, RateLimitConfig
 from ante.main import _subscribe_order_tracker
+from ante.rule import RuleEngine
 from ante.strategy import Signal
 from ante.treasury import Treasury
 from tests.unit.test_bot_manager_supervised import (
@@ -127,6 +128,17 @@ class GatewayRig(AccountRig):
         self.gateway.start()
         for kind in (OrderCancelledEvent, OrderCancelFailedEvent, OrderModifyEvent):
             self.bus.subscribe(kind, self._record)
+
+    def judged(self) -> None:
+        """정정을 판정하는 실제 규칙 엔진을 붙인다(#3911)."""
+        RuleEngine(
+            self.bus,
+            account_id=ACCT,
+            account_service=SimpleNamespace(  # type: ignore[arg-type]
+                get=self._active_account
+            ),
+            order_tracker=self.tracker,
+        ).start()
 
     async def _broker(self, account_id: str) -> FakeBroker:
         return self.broker
@@ -659,6 +671,7 @@ async def test_overflow_step_sends_cancels_to_the_broker_and_drops_modifies(
         at_step.append((event.result, list(grig.broker.completed), modifies))
 
     grig.bus.subscribe(BotStepCompletedEvent, seen)
+    grig.judged()
     for n in range(1, 5):
         await grig.seed(f"ord-{n}")
     bot = await grig.create(Scripted, max_signals_per_step=1, interval_seconds=INTERVAL)

@@ -145,7 +145,8 @@ def engine(account_service: AsyncMock, eventbus: EventBus) -> RuleEngine:
     return eng
 
 
-def _make_modify_event(**overrides: object) -> OrderModifyEvent:
+def _unjudged_modify_event(**overrides: object) -> OrderModifyEvent:
+    """규칙의 판정을 아직 지나지 않은 정정."""
     defaults: dict[str, object] = {
         "account_id": "domestic",
         "bot_id": "bot1",
@@ -159,6 +160,13 @@ def _make_modify_event(**overrides: object) -> OrderModifyEvent:
     }
     defaults.update(overrides)
     return OrderModifyEvent(**defaults)  # type: ignore[arg-type]
+
+
+def _make_modify_event(**overrides: object) -> OrderModifyEvent:
+    """규칙이 승인한 정정. 게이트웨이는 승인이 없으면 거부한다(#3911)."""
+    event = _unjudged_modify_event(**overrides)
+    object.__setattr__(event, "_approved", True)
+    return event
 
 
 # ── Gateway 단독 — _consumed 보존 ─────────────────────────
@@ -597,7 +605,7 @@ async def test_rule_block_then_gateway_only_one_terminal(
     eventbus.subscribe(OrderModifyRejectedEvent, lambda e: received.append(e))
 
     engine.add_account_rule(_BlockingRule("blocker", {"type": "test"}))
-    event = _make_modify_event()
+    event = _unjudged_modify_event()
 
     await engine._on_order_modify(event)
     await gateway._on_order_modify(event)
@@ -615,7 +623,7 @@ async def test_rule_exception_then_gateway_only_one_terminal(
     eventbus.subscribe(OrderModifyRejectedEvent, lambda e: received.append(e))
 
     engine.add_account_rule(_ExplodingRule("boom", {"type": "test"}))
-    event = _make_modify_event()
+    event = _unjudged_modify_event()
 
     await engine._on_order_modify(event)
     await gateway._on_order_modify(event)
@@ -637,7 +645,7 @@ async def test_rule_pass_then_gateway_executes(
     eventbus.subscribe(OrderModifyExecutedEvent, lambda e: executed.append(e))
     eventbus.subscribe(OrderModifyRejectedEvent, lambda e: rejected.append(e))
 
-    event = _make_modify_event(quantity=0.0, price=45000.0)
+    event = _unjudged_modify_event(quantity=0.0, price=45000.0)
 
     await engine._on_order_modify(event)
     await gateway._on_order_modify(event)

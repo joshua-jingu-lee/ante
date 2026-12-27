@@ -246,11 +246,13 @@ async def test_modify_is_rejected_and_consumed(db) -> None:
     assert len(cap.modify_rejected) == 1
     assert "rules_unavailable" in cap.modify_rejected[0].reason
     assert getattr(blocked, "_consumed", False) is True
+    assert not hasattr(blocked, "_approved")
 
     normal = _modify("acc2")
     await world.bus.publish(normal)
     assert all(e.account_id != "acc2" for e in cap.modify_rejected)
     assert getattr(normal, "_consumed", False) is False
+    assert getattr(normal, "_approved", None) is True
 
 
 async def test_absent_row_keeps_defaults(db) -> None:
@@ -500,6 +502,7 @@ async def test_broken_item_blocks_only_that_account_at_startup(
     assert len(cap.modify_rejected) == 1
     assert "rules_unavailable" in cap.modify_rejected[0].reason
     assert getattr(blocked, "_consumed", False) is True
+    assert not hasattr(blocked, "_approved")
 
     await world.bus.publish(_request("acc2"))
     assert cap.rules_rejections("acc2") == []
