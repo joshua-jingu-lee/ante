@@ -95,9 +95,21 @@ _pages = st.lists(
 ).map(tuple)
 
 
+def _unsaid(body: dict[str, Any], tr_cont: str) -> bool:
+    """행이 읽히는 쪽이 온전하다고 밝히지 않았는지(최대 건수는 넘지 않는다)."""
+    rows = body.get("output1")
+    if tr_cont in ("F", "M"):
+        return not rows
+    back = body.get("ctx_area_nk100")
+    if not tr_cont and (back.strip() if isinstance(back, str) else back):
+        return True
+    return not isinstance(rows, list)
+
+
 def _rows_read(pages: tuple[tuple[bytes, str], ...]) -> bool:
     """받은 쪽의 행이 모두 읽히는지. 표시만 끝 쪽으로 바꾼 한 쪽씩의 결과로 본다."""
-    return all(_run("positions", ((body, "D"),)).exc is None for body, _ in pages)
+    runs = [_run("positions", ((body, "D"),)) for body, _ in pages]
+    return not any(type(run.exc) is json.JSONDecodeError for run in runs)
 
 
 @given(kind=st.sampled_from(matrix.KINDS), pages=_pages)
@@ -108,7 +120,10 @@ def test_query_ends_in_success_or_the_parse_error(
     limit = output_matrix.MAX_PAGES if kind == "positions" else 1
     assert 1 <= run.sends <= limit
     last, tr_cont = pages[min(run.sends, len(pages)) - 1]
-    stuck = kind == "positions" and tr_cont in ("F", "M")
+    seen = [(json.loads(body), mark) for body, mark in pages[: run.sends]]
+    stuck = kind == "positions" and (
+        tr_cont in ("F", "M") or any(_unsaid(*page) for page in seen)
+    )
     if stuck and isinstance(json.loads(last).get("output1") or [], list):
         assert type(run.exc) in {IncompleteListError, json.JSONDecodeError}
         assert (type(run.exc) is IncompleteListError) == _rows_read(pages[: run.sends])
