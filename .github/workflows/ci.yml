@@ -107,14 +107,15 @@ jobs:
   # 각 샤드는 그 기록을 다시 만들 재료 durations-shard-<i>.json을 산출물에 싣는다.
   # 샤드 수는 아래 matrix 목록 한 곳에서 정해지고, 샤드는 strategy.job-total로,
   # test 잡은 이 잡의 출력 shards로 읽는다.
-  # 샤드는 열둘이다. 여덟 샤드의 시간의 합은 130분에서 145분이었다(2026-12-26, 최근
-  # 열네 번의 실행). 열둘로 나누면 샤드의 평균이 약 11분에서 12분 반, 가장 긴 샤드가
-  # 약 12분에서 14분(어림)으로 제한의 60%(15분) 아래다. 고르게 나눠도 러너의 편차는
-  # 남는다: 가장 긴 샤드가 평균의 1.03배에서 1.20배였고, 느린 러너를 만난 실행은
-  # 1.41배 이상이었다(#3863).
+  # 샤드는 열둘이다(#3863). 가장 긴 샤드의 잡은 16분에서 20분이다(2026-12-27, 최근의
+  # 성공한 실행 일곱). 고르게 나눠도 러너의 편차는 남는다: 가장 긴 샤드가 평균의
+  # 1.03배에서 1.20배였고, 느린 러너를 만난 실행은 1.41배 이상이었다(#3863).
+  # 테스트 하나의 시간 제한(600초, pyproject.toml)이 가장 긴 샤드의 끝에서도 먼저
+  # 발동하도록 테스트 단계의 제한은 33분이고, 단계가 잡보다 먼저 끊겨 「취소」가 아니라
+  # 「실패」로 끝나도록 잡의 제한은 35분이다 (#3970).
   test-shard:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: true
       matrix:
@@ -132,11 +133,13 @@ jobs:
         run: pip install -e ".[dev]"
 
       - name: Run unit tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+        timeout-minutes: 33
         env:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.data
         run: >-
           pytest tests/unit/ -x -n auto --tb=short -q
+          --max-worker-restart=0 --durations=10
           --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --shard-manifest=test-shard-${{ matrix.shard }}.txt
           --shard-durations=durations-shard-${{ matrix.shard }}.json
@@ -145,7 +148,9 @@ jobs:
       - id: count
         run: echo "shards=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
 
+      # 실패한 샤드도 그때까지 돌린 테스트의 목록을 올린다 (#3970).
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: shard-${{ matrix.shard }}
           path: |
@@ -191,10 +196,10 @@ jobs:
           coverage report --fail-under=80
 
       - name: Run integration tests
-        timeout-minutes: 5
+        timeout-minutes: 15
         env:
           ANTE_DB_ENCRYPTION_KEY: "sm4fkbGXHVNKjw2OvQIrQX5g9qdRGqNKST8pFixdNPk="
-        run: pytest tests/integration/ -x --tb=short -q
+        run: pytest tests/integration/ -x --tb=short -v
 
   # e2e 시나리오를 파일 단위로 나눠 러너 둘에서 돌린다 (#3815). 조각은 둘이다. 한 줄로
   # 돌면 편집 설치가 약 410초, 휠이 약 450초로 단계의 제한 10분에 가깝고, 가장 긴
