@@ -130,6 +130,9 @@ READS: dict[str, Counter[Site]] = {
             (AUTO, "_should_auto_approve_budget_change", "found.currency"): 1,
         }
     ),
+    "해외 어댑터가 응답에서 확인한 통화": Counter(
+        {("broker/kis_overseas.py", "get_account_balance", "cash.currency"): 1}
+    ),
     "읽는 코드가 없는 어댑터의 속성": Counter(
         {("broker/base.py", "__init__", "config.get('currency', 'KRW')"): 1}
     ),
