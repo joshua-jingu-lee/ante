@@ -1,4 +1,4 @@
-"""한국투자증권 해외(미국) 주식 어댑터. 현재가와 종목 목록만 답한다."""
+"""한국투자증권 해외(미국) 주식 어댑터. 현재가와 봉과 종목 목록만 답한다."""
 
 from __future__ import annotations
 
@@ -7,14 +7,22 @@ from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISBaseAdapter
-from ante.broker.kis_overseas_listing import OverseasListing, download
-from ante.broker.kis_response import KISOverseasPrice
+from ante.broker.kis_overseas_listing import ListedSymbol, OverseasListing, download
+from ante.broker.kis_response import (
+    KISOverseasBar,
+    KISOverseasBars,
+    KISOverseasPrice,
+    require_one_bar_each,
+)
 from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.core.market_data_vocab import CANONICAL_TIMEFRAMES
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
 
 US = "US"
+DAY_MINUTES = 24 * 60
+MAX_BAR_PAGES = 100
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,22 @@ PRICE = OverseasQuery(
     live_tr_id="HHDFS00000300",
     paper_tr_id="HHDFS00000300",
 )
+
+
+DAILY = OverseasQuery(
+    name="daily",
+    path="/uapi/overseas-price/v1/quotations/dailyprice",
+    live_tr_id="HHDFS76240000",
+    paper_tr_id="HHDFS76240000",
+)
+MINUTES = OverseasQuery(
+    name="minutes",
+    path="/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice",
+    live_tr_id="HHDFS76950200",
+    paper_tr_id=None,
+)
+DAILY_ROWS = 100
+MINUTE_ROWS = 120
 
 
 class KISOverseasAdapter(KISBaseAdapter):
@@ -63,10 +87,57 @@ class KISOverseasAdapter(KISBaseAdapter):
         """현재가 조회. 목록이 답하지 않는 종목은 증권사에 묻지 않는다."""
         self._ensure_connected()
         row = await self._listing.find(symbol)
-        exchange = row.exchange.quote_code
-        params = {"AUTH": "", "EXCD": exchange, "SYMB": row.broker_symbol}
-        body = await self._get(PRICE, params)
-        return KISOverseasPrice.from_body(body, f"{exchange}{row.broker_symbol}").price
+        body = await self._get(PRICE, _quote_params(row))
+        return KISOverseasPrice.from_body(body, _listed(row)).price
+
+    async def get_ohlcv(
+        self, symbol: str, timeframe: str = "1d", limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """최신의 봉을 ``limit`` 건까지 오름차순으로 낸다. 도중에 실패하면 오류다.
+
+        일봉의 시각은 현지 날짜의 00:00 UTC, 분봉의 시각은 봉의 시작의 UTC다. 마지막
+        봉은 끝나지 않았을 수 있다. 어휘 밖의 주기와 닿을 수 없는 건수는 묻지 않는다.
+        """
+        self._ensure_connected()
+        minutes = _bar_minutes(timeframe)
+        _check_count(limit, DAILY_ROWS if minutes == DAY_MINUTES else MINUTE_ROWS)
+        row = await self._listing.find(symbol)
+        found = await self._bars(row, minutes, limit)
+        require_one_bar_each(found, minutes)
+        return [
+            {
+                "timestamp": bar.timestamp,
+                "open": bar.open,
+                "high": bar.high,
+                "low": bar.low,
+                "close": bar.close,
+                "volume": bar.volume,
+            }
+            for bar in found[-limit:]
+        ]
+
+    async def _bars(
+        self, row: ListedSymbol, minutes: int, limit: int
+    ) -> list[KISOverseasBar]:
+        """가장 오래된 행을 다시 물으며 ``limit`` 건이 차거나 끝날 때까지 받는다."""
+        intraday = minutes != DAY_MINUTES
+        query = MINUTES if intraday else DAILY
+        found: list[KISOverseasBar] = []
+        oldest: KISOverseasBar | None = None
+        for _ in range(MAX_BAR_PAGES):
+            base = "" if oldest is None else oldest.cursor
+            body = await self._get(query, _bar_params(row, minutes, base))
+            page = KISOverseasBars.from_body(body, _listed(row), minutes=intraday)
+            older = page.before(oldest, again=intraday)
+            if not older:
+                return found
+            oldest = older[0]
+            found = [bar for bar in older if bar.is_bar] + found
+            if len(found) >= limit:
+                return found
+        raise BrokerError(
+            f"봉을 {MAX_BAR_PAGES}쪽까지 받고도 요청한 건수에 못 미칩니다: {limit}"
+        )
 
     async def get_instruments(self, exchange: str = US) -> list[dict[str, Any]]:
         """미국 종목의 목록 전부. ``US`` 가 아닌 거래소는 묻지 않고 거부한다."""
@@ -180,6 +251,56 @@ class KISOverseasAdapter(KISBaseAdapter):
         """연결 전이거나 끊은 뒤면 ``BrokerError``."""
         if not self.is_connected:
             raise BrokerError("해외 어댑터가 증권사에 연결되지 않았습니다")
+
+
+def _listed(row: ListedSymbol) -> str:
+    """응답의 종목(``rsym``)과 견줄 글."""
+    return f"{row.exchange.quote_code}{row.broker_symbol}"
+
+
+def _quote_params(row: ListedSymbol) -> dict[str, str]:
+    """시세의 조회마다 같은 인자. 거래소와 표기는 목록의 행에서만 온다."""
+    return {"AUTH": "", "EXCD": row.exchange.quote_code, "SYMB": row.broker_symbol}
+
+
+def _bar_minutes(timeframe: str) -> int:
+    """주기의 분. 어휘 밖의 주기는 ``BrokerError``."""
+    match timeframe:
+        case "1m":
+            return 1
+        case "5m":
+            return 5
+        case "15m":
+            return 15
+        case "1h":
+            return 60
+        case "1d":
+            return DAY_MINUTES
+    known = ", ".join(CANONICAL_TIMEFRAMES)
+    raise BrokerError(f"봉의 주기는 {known} 가운데 하나입니다: {timeframe!r}")
+
+
+def _check_count(limit: int, rows: int) -> None:
+    """겹침을 빼고 정한 쪽의 수로 닿을 수 있는 건수인지 본다."""
+    reach = rows + (rows - 1) * (MAX_BAR_PAGES - 1)
+    if type(limit) is not int or not 1 <= limit <= reach:
+        raise BrokerError(f"봉의 건수는 1부터 {reach}까지의 정수입니다: {limit!r}")
+
+
+def _bar_params(row: ListedSymbol, minutes: int, base: str) -> dict[str, str]:
+    """봉의 조회의 인자. ``base`` 는 다시 물을 봉의 글이고 첫 쪽이면 비어 있다."""
+    asked = _quote_params(row)
+    if minutes == DAY_MINUTES:
+        return {**asked, "GUBN": "0", "BYMD": base, "MODP": "1"}
+    return {
+        **asked,
+        "NMIN": str(minutes),
+        "PINC": "1",
+        "NEXT": "1" if base else "",
+        "NREC": str(MINUTE_ROWS),
+        "FILL": "",
+        "KEYB": base,
+    }
 
 
 def _refused(what: str) -> BrokerError:
