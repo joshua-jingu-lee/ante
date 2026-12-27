@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from dataclasses import replace
@@ -14,17 +15,27 @@ from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
 from ante.broker.order_types import account_order_types
 from ante.core import clock
+from ante.eventbus.ending import Ending, always_ends
+from ante.eventbus.events import (
+    OrderApprovedEvent,
+    OrderFailedEvent,
+    OrderFilledEvent,
+)
 from ante.strategy.base import OrderView
 
 if TYPE_CHECKING:
     from ante.account.readiness import RuntimeReadinessRegistry
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
-    from ante.eventbus.events import OrderFilledEvent
     from ante.gateway.gateway import APIGateway
     from ante.trade.fill_applier import FillApplier
 
 logger = logging.getLogger(__name__)
+
+_INSUFFICIENT_HOLDINGS_REASON = "virtual_insufficient_holdings"
+_RECORD_FAILED_REASON = "virtual_fill_record_failed"
+_EXECUTION_FAILED_REASON = "virtual_execution_failed"
+_EXECUTION_CUT_REASON = "virtual_execution_interrupted"
 
 
 def _is_valid_market_price(x: object) -> bool:
@@ -108,8 +119,6 @@ class VirtualExecutor:
         높게 둔다 — 구독 삽입 순서와 무관하게 gateway 보다 먼저 실행돼
         ``_virtual_handled`` 마커를 set 한다(위 invariant 주석 참조).
         """
-        from ante.eventbus.events import OrderApprovedEvent
-
         self._eventbus.subscribe(
             OrderApprovedEvent,
             self._on_order_approved,
@@ -160,7 +169,9 @@ class VirtualExecutor:
             return ACCOUNT_NOT_READY_REASON
         return None
 
-    async def _fail_order(self, event: Any, *, error_message: str) -> None:
+    async def _fail_order(
+        self, event: OrderApprovedEvent, ending: Ending, *, error_message: str
+    ) -> None:
         """virtual 주문을 OrderFailedEvent 로 종결한다(fill 금지)."""
         from ante.account.gate import (
             ACCOUNT_STATUS_UNAVAILABLE_REASON,
@@ -168,7 +179,6 @@ class VirtualExecutor:
             build_not_ready_notification,
             is_liquidation_reason,
         )
-        from ante.eventbus.events import OrderFailedEvent
 
         gate_reasons = (
             ACCOUNT_NOT_READY_REASON,
@@ -176,7 +186,7 @@ class VirtualExecutor:
             ACCOUNT_STATUS_UNAVAILABLE_REASON,
         )
         is_gate_block = error_message in gate_reasons
-        await self._eventbus.publish(
+        told = await ending.tell(
             OrderFailedEvent(
                 account_id=event.account_id,
                 order_id=event.order_id,
@@ -192,7 +202,7 @@ class VirtualExecutor:
                 exchange=event.exchange,
             )
         )
-        if is_gate_block:
+        if told and is_gate_block:
             await self._eventbus.publish(
                 build_not_ready_notification(
                     account_id=event.account_id,
@@ -202,17 +212,22 @@ class VirtualExecutor:
                 )
             )
 
-    async def _on_order_approved(self, event: object) -> None:
+    async def _refuse_order(
+        self, event: OrderApprovedEvent, ending: Ending, error: BaseException
+    ) -> None:
+        """끝 없이 나온 주문을 끝낸다 — 기록이 실패한 뒤 끊겼으면 그 실패의 사유다."""
+        reason = _EXECUTION_FAILED_REASON
+        if isinstance(error, asyncio.CancelledError):
+            reason = ending.work or _EXECUTION_CUT_REASON
+        await self._fail_order(event, ending, error_message=reason)
+
+    @always_ends(OrderApprovedEvent, _refuse_order)
+    async def _on_order_approved(
+        self, event: OrderApprovedEvent, ending: Ending
+    ) -> None:
         """OrderApprovedEvent 처리. virtual 계좌 봇의 주문만 처리."""
-        from ante.eventbus.events import (
-            OrderApprovedEvent,
-            OrderFilledEvent,
-        )
-
-        if not isinstance(event, OrderApprovedEvent):
-            return
-
         if event.bot_id not in self._bot_ids:
+            ending.leave()
             return
 
         fetched, fetch_failed = await self._fetch_account(event.account_id)
@@ -224,6 +239,7 @@ class VirtualExecutor:
                 event.bot_id,
                 event.order_id,
             )
+            ending.leave()
             return
 
         object.__setattr__(event, "_virtual_handled", True)
@@ -256,7 +272,7 @@ class VirtualExecutor:
             isinstance(order_type, str) and order_type in accepted
         ):
             await self._fail_order(
-                event, error_message="virtual_order_type_not_accepted"
+                event, ending, error_message="virtual_order_type_not_accepted"
             )
             return
 
@@ -266,7 +282,7 @@ class VirtualExecutor:
         if blocked_reason is None and accepted is None:
             blocked_reason = ACCOUNT_NOT_READY_REASON
         if blocked_reason is not None:
-            await self._fail_order(event, error_message=blocked_reason)
+            await self._fail_order(event, ending, error_message=blocked_reason)
             return
 
         fees = _account_fees(fetched)
@@ -280,7 +296,7 @@ class VirtualExecutor:
                 getattr(fetched, "sell_commission_rate", None),
             )
             await self._fail_order(
-                event, error_message="virtual_commission_rate_invalid"
+                event, ending, error_message="virtual_commission_rate_invalid"
             )
             return
 
@@ -307,7 +323,7 @@ class VirtualExecutor:
                     symbol,
                 )
                 await self._fail_order(
-                    event, error_message="virtual_market_price_unavailable"
+                    event, ending, error_message="virtual_market_price_unavailable"
                 )
                 return
 
@@ -342,8 +358,8 @@ class VirtualExecutor:
                 "기록하지 않는다 (order_id=%s)",
                 order_id,
             )
-            await self._eventbus.publish(filled)
-        elif not await self._deliver(self._fill_applier, event, filled):
+            await ending.tell(filled)
+        elif not await self._deliver(self._fill_applier, event, filled, ending):
             return
         logger.info(
             "Virtual 체결: %s %s %s qty=%s price=%s commission=%s",
@@ -356,7 +372,11 @@ class VirtualExecutor:
         )
 
     async def _deliver(
-        self, applier: FillApplier, event: Any, filled: OrderFilledEvent
+        self,
+        applier: FillApplier,
+        event: OrderApprovedEvent,
+        filled: OrderFilledEvent,
+        ending: Ending,
     ) -> bool:
         """체결을 기록하고 그 자리에서 발행한다. 기록하지 못하면 종결하고 거짓."""
         order_id = filled.order_id
@@ -381,7 +401,7 @@ class VirtualExecutor:
                     "Virtual 매도 보유 초과 — 주문 실패 종결 (order_id=%s)", order_id
                 )
                 await self._fail_order(
-                    event, error_message="virtual_insufficient_holdings"
+                    event, ending, error_message=_INSUFFICIENT_HOLDINGS_REASON
                 )
                 return False
             except Exception:
@@ -389,9 +409,18 @@ class VirtualExecutor:
                     "Virtual 체결 기록 실패 — 주문 실패 종결 (order_id=%s)", order_id
                 )
                 await self._fail_order(
-                    event, error_message="virtual_fill_record_failed"
+                    event, ending, error_message=_RECORD_FAILED_REASON
                 )
                 return False
+            except asyncio.CancelledError as cut:
+                if cut.__cause__ is None:
+                    ending.settled()
+                elif isinstance(cut.__cause__, applier.InsufficientHoldingsError):
+                    ending.work = _INSUFFICIENT_HOLDINGS_REASON
+                else:
+                    ending.work = _RECORD_FAILED_REASON
+                raise
+            ending.settled()
             if not recorded:
                 logger.warning(
                     "Virtual 체결 중복 — 발행 생략 (order_id=%s)",

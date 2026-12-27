@@ -1,9 +1,10 @@
 """받은 요청의 끝의 속성 테스트 (#3905).
 
-임의의 처리기(끝을 냄, 두 번 냄, 놓음, 기다림, 예외, 취소, 짝이 아닌 이벤트를 냄의
-임의의 차례)와 임의의 ``refuse`` (끊기거나 예외를 냄)에 대해, 요청을 놓았으면 끝이
-없고 아니면 하나다. 처리의 취소는 늘 올라가고 예외는 올라가지 않는다. 먼저 맡은
-처리기 하나만 요청을 끝낸다.
+임의의 처리기(끝을 냄, 두 번 냄, 기록된 끝을 적음, 놓음, 기다림, 예외, 취소, 짝이 아닌
+이벤트를 냄의 임의의 차례)와 임의의 ``refuse`` (끊기거나 예외를 냄)에 대해, 요청을
+놓았으면 끝이 없고 아니면 하나다. 기록된 끝을 적은 요청에는 처리기가 끝을 더하지
+않는다. 처리의 취소는 늘 올라가고 예외는 올라가지 않는다. 먼저 맡은 처리기 하나만
+요청을 끝낸다.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from ante.eventbus.bus import EventBus
 from ante.eventbus.ending import ENDS, SHARED, Ending, always_ends
 from ante.eventbus.events import Event
 
-STEPS = ("tell", "leave", "wait", "raise", "cut", "other", "stop")
+STEPS = ("tell", "settle", "leave", "wait", "raise", "cut", "other", "stop")
 KINDS = tuple(ENDS)
 
 steps = st.lists(st.sampled_from(STEPS), max_size=6)
@@ -34,7 +35,7 @@ def _receiver(
     bus: EventBus, kind: type[Event], plan: list[str], refusal: str, told: list[Any]
 ) -> Any:
     """``plan`` 대로 도는 처리기 하나."""
-    done, failed = ENDS[kind]
+    done, *_, failed = ENDS[kind]
 
     async def refuse(_: Any, __: Any, ending: Ending, ___: BaseException) -> None:
         told.append(await ending.tell(_made(failed)))
@@ -48,6 +49,8 @@ def _receiver(
         for step in plan:
             if step == "tell":
                 told.append(await ending.tell(_made(done)))
+            elif step == "settle":
+                ending.settled()
             elif step == "leave":
                 ending.leave()
                 return
@@ -68,17 +71,19 @@ def _receiver(
 
 def _expected(plan: list[str]) -> tuple[int, bool, bool]:
     """(끝의 수, 놓았는가, 처리기가 취소로 나가는가)."""
-    told = False
+    told = settled = False
     for step in plan:
         if step == "tell":
-            told = True
+            told = told or not settled
+        elif step == "settle":
+            settled = True
         elif step == "leave":
             return int(told), True, False
         elif step == "cut":
-            return 1, False, True
+            return int(told or not settled), False, True
         elif step in ("raise", "other", "stop"):
-            return 1, False, False
-    return 1, False, False
+            break
+    return int(told or not settled), False, False
 
 
 def _ends(bus: EventBus, kind: type[Event]) -> int:
@@ -154,4 +159,4 @@ def test_the_first_receiver_that_keeps_a_shared_request_ends_it(
     assert first.count(True) == count
     if not left:
         assert second == []
-        assert _ends(bus, kind) == 1
+        assert _ends(bus, kind) == count

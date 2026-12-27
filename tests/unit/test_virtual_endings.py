@@ -15,15 +15,26 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ante.account.models import TradingMode
+from ante.eventbus.events import OrderFailedEvent, OrderFilledEvent
+from ante.strategy import Signal
+from tests.unit._budget_overlap_rig import (
+    SYMBOL,
+    VIRTUAL,
+    Stack,
+    ledger_problems,
+    within,
+)
 from tests.unit._virtual_ending_rig import (
     BOT,
     EXECUTOR,
     KINDS,
+    PRICE,
     RECORDER,
     SIDES,
     SITUATIONS,
@@ -32,6 +43,7 @@ from tests.unit._virtual_ending_rig import (
     VirtualEnds,
     virtual_ends,
 )
+from tests.unit.test_virtual_fill_overlap import stopping_by
 
 FAILED = "virtual_execution_failed"
 CUT = "virtual_execution_interrupted"
@@ -43,6 +55,14 @@ AFTER_COMMIT = ("apply_direct_fill: logger.info(",)
 
 실행기는 기록의 실패로 읽어 실패를 내고, 저장된 체결은 발행자가 다시 낸다. 고치기
 전과 같다(``FillApplier`` 는 이 이슈가 바꾸지 않는다).
+"""
+
+UNREAL = (" _deliver: ending.settled(",)
+UNREAL_CUTS = (*UNREAL, " _deliver: applier.apply_direct_fill(")
+"""표지만 낼 수 있는 자리.
+
+끝을 적는 것은 값 하나를 쓰는 것이라 예외를 내지 않고, 기록의 호출에서 올라오는 취소는
+기록을 마친 뒤의 것뿐이다. 뒤의 것은 ``contracts/test_order_endings`` 가 잠근다.
 """
 
 
@@ -92,7 +112,8 @@ async def _calls(
     for turn, site in enumerate(path):
         if site.function.startswith("_refuse_"):
             break
-        if turn in aside:
+        unreal = UNREAL_CUTS if error is asyncio.CancelledError else UNREAL
+        if turn in aside or any(part in f" {site}" for part in unreal):
             continue
         seen = await once(turn)
         assert made.marks.fired, site
@@ -163,21 +184,36 @@ async def test_a_fault_at_any_call_of_the_executor_ends_the_order_once(
     assert made.stack.problems() == []
 
 
-@pytest.mark.parametrize("error", [InjectedError, asyncio.CancelledError])
 @pytest.mark.parametrize("side", SIDES)
 async def test_a_fault_at_any_call_of_the_recorder_ends_the_order_once(
-    made: VirtualEnds, side: str, error: type[BaseException]
+    made: VirtualEnds, side: str
 ) -> None:
     made.mark(RECORDER)
     cells = []
     for name in ("ok", "oversold"):
-        cells += await _calls(made, "limit", side, name, error)
-    cut = error is asyncio.CancelledError
-    known = [c for c in cells if not cut and any(x in c.where for x in AFTER_COMMIT)]
+        cells += await _calls(made, "limit", side, name, InjectedError)
+    known = [c for c in cells if any(part in c.where for part in AFTER_COMMIT)]
     assert _wrong([c for c in cells if c not in known]) == []
-    assert len(known) == int(not cut)
-    for cell in known:
-        assert [f.error_message for f in cell.seen.failures] == [UNRECORDED]
+    assert len(known) == 1
+    assert [f.error_message for f in known[0].seen.failures] == [UNRECORDED]
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_cancelled_record_leaves_the_order_as_before(
+    made: VirtualEnds, monkeypatch: pytest.MonkeyPatch, side: str
+) -> None:
+    """이벤트 루프가 닫히며 기록의 태스크까지 취소되면 끝이 없다(고치기 전과 같다)."""
+
+    async def cancelled(trade: Any) -> bool:
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    event = made.ready("limit", side)
+    monkeypatch.setattr(made.applier, "_record_direct", cancelled)
+    seen = await made.publish(event)
+    assert (seen.ends, seen.rows, seen.cancelled) == (0, [], True)
+    await made.stack.treasury.reclaim_bot_reservations(BOT)
+    assert made.stack.treasury.get_reservations(BOT) == {}
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -373,3 +409,52 @@ async def test_a_fault_in_the_executor_never_fails_a_submitted_order(
         assert _named(seen) == [CUT if cut else FAILED]
         assert (seen.sent, seen.cancelled, seen.reserved) == (0, cut, 0.0)
     await made.clear()
+
+
+# ── 정지와 종료 ──
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("how", ["stop", "suspend", "delete", "shutdown"])
+async def test_a_stop_while_the_quote_is_awaited_ends_the_order(
+    tmp_path: Path, how: str, side: str
+) -> None:
+    """시세를 기다리던 시장가를 정지의 길이 끊으면 실패 하나이고 예약이 풀린다."""
+    path = tmp_path / "ledger.db"
+    stack = await Stack(path, VIRTUAL).open(fund=True)
+    stack.kind = "market"
+    asked = asyncio.Event()
+
+    async def price(symbol: str) -> float:
+        return PRICE
+
+    async def quote(symbol: str, *, account_id: str) -> float:
+        asked.set()
+        await asyncio.Event().wait()
+        return PRICE
+
+    stack.treasury.set_order_reserve_price_resolver(price)
+    stack.virtual._gateway = SimpleNamespace(  # type: ignore[assignment]
+        get_current_price=quote
+    )
+    ends: list[Any] = []
+    for kind in (OrderFailedEvent, OrderFilledEvent):
+        stack.bus.subscribe(kind, ends.append, priority=1)
+    try:
+        await stack.manage()
+        stack.desk.signals = [Signal(SYMBOL, side, 1.0, order_type="market")]
+        stack.desk.gate.set()
+        await within(asked.wait())
+        assert len(stack.treasury.get_reservations(BOT)) == int(side == "buy")
+        await within(stopping_by(stack, how))
+        assert [getattr(e, "error_message", "") for e in ends] == [CUT]
+        if how != "shutdown":
+            assert stack.treasury.get_reservations(BOT) == {}
+            assert stack.problems() == []
+    finally:
+        try:
+            if stack.manager is not None and stack.db._writer is not None:
+                await within(stack.manager.stop_all())
+        finally:
+            await stack.close()
+    assert ledger_problems(path) == []
