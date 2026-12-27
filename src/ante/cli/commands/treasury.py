@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
+from ante.account.presets import account_market
 from ante.account.timezone import StoredDayZones, day_zone
 from ante.cli._validators import (
     reject_invalid_account_id,
@@ -92,7 +93,7 @@ async def _create_treasury(
             db,
             eventbus,
             account_id=account.account_id,
-            currency=account.currency,
+            currency=account_market(account).currency,
             buy_commission_rate=float(account.buy_commission_rate),
             sell_commission_rate=float(account.sell_commission_rate),
             trading_mode=account.trading_mode,
