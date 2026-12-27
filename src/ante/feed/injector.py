@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from ante.core.market_data_vocab import symbol_fits, symbol_shape
 from ante.feed.transform.validate import validate_business, validate_schema
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ _OHLCV_REQUIRED_FIELDS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
 class InjectSymbolError(ValueError):
-    """주입할 수 없는 종목. 저장소의 경로가 되지 않거나 앞뒤 공백 등이 섞였다."""
+    """주입할 수 없는 종목. 꼴이 다르거나 저장소의 경로가 되지 않는다."""
 
     code = "FEED_INJECT_INVALID_SYMBOL"
 
@@ -119,9 +120,14 @@ class FeedInjector:
         return len(df)
 
     def _check_symbol(self, symbol: str, timeframe: str, exchange: str) -> None:
-        """``KRX`` 가 아닌 종목이 저장소의 경로가 되는 이름인지 본다."""
+        """``KRX`` 가 아닌 종목의 꼴과, 저장소의 경로가 되는 이름인지를 본다."""
         if exchange == "KRX":
             return
+        if not symbol_fits(exchange, symbol):
+            raise InjectSymbolError(
+                f"유효하지 않은 종목 코드: {symbol!r} "
+                f"({exchange} {symbol_shape(exchange)})"
+            )
         if symbol != symbol.strip() or not symbol.isprintable():
             raise InjectSymbolError(
                 f"유효하지 않은 종목 코드: {symbol!r} "

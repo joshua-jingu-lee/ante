@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ante.core.exchange import STRATEGY_EXCHANGES
-from ante.core.market_data_vocab import is_krx_symbol
+from ante.core.market_data_vocab import symbol_fits
 
 VALID_EXCHANGES: set[str] = set(STRATEGY_EXCHANGES)
 
@@ -218,16 +218,16 @@ class StrategyValidator:
                     f"Valid values: {sorted(VALID_EXCHANGES)}"
                 )
 
-            if exchange_value == "KRX":
+            if exchange_value is not None:
                 symbols = self._extract_meta_symbols(
                     strategy_classes[0].node, module_consts
                 )
                 if symbols is not None:
                     for symbol in symbols:
-                        if not is_krx_symbol(symbol):
+                        if not symbol_fits(exchange_value, symbol):
                             warnings.append(
-                                f"Symbol '{symbol}' does not match KRX symbol "
-                                f"format (exchange=KRX)"
+                                f"Symbol '{symbol}' does not match {exchange_value} "
+                                f"symbol format (exchange={exchange_value})"
                             )
 
             if self._check_meta_format and self._meta_is_strategy_meta_call(

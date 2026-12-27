@@ -175,7 +175,7 @@ surface 운영/소스/핸들러 디테일은 후속 이슈 정렬 사안으로 �
 | 표면 | canonical | `*` | non-canonical 신규 입력 거부 계약 | 비고 |
 |------|-----------|-----|-----------------------------------|------|
 | Instrument CLI `list`/`import` | 허용 | 거부 | non-zero exit + 구조화 error payload (`{status:"error", code, message}`) | #1577 완료 (`INSTRUMENT_INVALID_EXCHANGE`). **주 신규 입력 표면** (거부 코드는 `INSTRUMENT_INVALID_EXCHANGE`) |
-| Instrument CLI `sync` | 허용 (vocabulary 측면은 동일: 어휘의 값만 유효, non-canonical 거부) | 거부 | non-zero exit + 구조화 error payload | **source-bound 표면.** `sync`는 KIS API(KRX 도메인)에서만 마스터를 가져와 전달 `exchange`를 저장 라벨로 쓴다(`src/ante/cli/commands/instrument.py`의 `sync`→`KISAdapter.fetch_public_instruments`, `docs/specs/instrument/` source 계약). 따라서 canonical이지만 source 미지원 exchange(`NYSE/NASDAQ/AMEX/US` 등 비-KRX)에 대한 sync 동작·에러 계약은 **source-supported-exchange 정렬 사안으로 #1577 외부의 별도 잔여 사안**(backtest `--exchange`처럼 spec-vs-implementation gap). 본 SSOT는 "sync는 source-bound이며 source 미지원 canonical 값 처리 계약은 #1577" 까지만 명시하고 완전 명세하지 않는다 |
+| Instrument CLI `sync` | 허용 (vocabulary 측면은 동일: 어휘의 값만 유효, non-canonical 거부) | 거부 | non-zero exit + 구조화 error payload | **source-bound 표면.** 받는 거래소는 `KRX`와 `US`다. 어휘의 나머지 값은 `INSTRUMENT_SYNC_SOURCE_UNSUPPORTED`로 거부한다 |
 | Account CLI preset (`account create` 등) | 어휘의 값은 invalid-exchange로 거부되지 않음 (축 A); preset 미제공 canonical 값은 축 B 제약 | 거부 | non-zero exit | 축 A: `*`/non-canonical은 거부. 축 B: canonical이지만 1.0 preset 미제공 값(`NYSE/NASDAQ/AMEX/US`)은 **preset/broker 가용성 제약**이지 invalid-exchange 거부가 아니다(별개 차원). 구체적 preset wiring(어떤 preset이 어떤 exchange를 자동 구성하는가)은 축 B canonical-known 표·축 B 정의를 상위 기준으로 삼아 **#1578에서 정렬**한다 — 본 행은 vocabulary 계약(축 A 비거부 / `*`·non-canonical 거부)만 명시한다 |
 | AccountService (생성/검증) | 어휘의 값 허용 (축 A). 실제 시장에 붙는 증권사 타입은 프리셋의 거래소만 (축 B) | 거부 | 서비스 검증 에러 | `exchange`는 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」). 어휘의 값은 어휘의 오류로 거부되지 않는다. 증권사 타입과 맞지 않는 거래소는 **축 B 제약**이며 `ACCOUNT_BROKER_MISMATCH`로 거부한다([정본](../account/04-account-service.md#증권사-타입과의-짝)) |
 | Account CLI — `account create` (cold-path 계좌 생성) | — | — | **cold-path 차단 계층은 409** (계좌 생성은 cold-path 전용, `exchange` 포함 입력 무관) | 진입 가드의 구체 동작은 #1578에서 정렬한다 |
@@ -195,9 +195,8 @@ surface 운영/소스/핸들러 디테일은 후속 이슈 정렬 사안으로 �
   경로가 될 수 없고, 기존 경로 read 호환은 "Legacy out-of-vocabulary 호환 정책"이 규율한다.
 - 시나리오 2(`SAMPLE_INVALID_EXCHANGE`가 신규 입력에서 거부되어야 하는가): Instrument CLI
   `list`/`import`(및 vocabulary 측면에서 동일한 `sync`) 행에 따라 non-canonical 신규 입력은
-  non-zero exit + 구조화 error payload로 거부되어야 한다(enforcement는 #1577 완료). `sync`의
-  source 미지원 canonical 값(`NYSE/NASDAQ/AMEX/US` 등 비-KRX) 처리 계약은 source-bound 표면
-  사안으로 #1577 외부의 별도 잔여 사안이다 — 본 SSOT 단독으로는 vocabulary 거부(non-canonical)만 판정한다.
+  non-zero exit + 구조화 error payload로 거부되어야 한다(enforcement는 #1577 완료). `sync`가
+  받는 거래소는 `KRX`와 `US`이고 어휘의 나머지 값은 `INSTRUMENT_SYNC_SOURCE_UNSUPPORTED`로 거부한다.
 - 시나리오 3(`KOSPI`는 exchange인가): "exchange vs market vs source vs broker_type" 절에 따라
   `KOSPI`는 exchange가 아니라 KRX 내부 market/category다.
 
@@ -260,18 +259,16 @@ CanonicalTimeframe = [1m, 5m, 15m, 1h, 1d]
 - KRX symbol shape(`^[0-9]{6}$`)는 **resolved exchange == `KRX`인 신규 입력
   경계에만** 적용된다. 즉 신규 입력 symbol이 KRX exchange에 귀속될 때만 6자리
   ASCII digit(`^[0-9]{6}$`) 형태 계약을 적용한다.
-- 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`/`US` 등 D-016 canonical exchange)의
-  symbol format은 **1.0 비목표이며 본 SSOT가 제약하지 않는다** — 예:
+- `US`의 종목의 꼴은 영문 대문자와 숫자의 토막을 점 하나로 이은 글(`^[A-Z0-9]+(\.[A-Z0-9]+)*$`)이다.
+  [해외 종목 목록](../broker-adapter/09-kis-overseas-adapter.md#거래소와-종목)이 받는 증권사의
+  표기에서 `/`를 점으로 바꾼 것과 같은 집합이다. 입력의 글자를 고치지 않는다.
+- `NYSE`/`NASDAQ`/`AMEX`/`TEST`의 symbol format은 **본 SSOT가 제약하지 않는다** — 예:
   `exchange=NYSE`의 `AAPL`은 본 계약의 symbol-shape 사유로 거부되지 않는다.
-  (resolved exchange가 KRX가 아니면 symbol shape 검증을 적용하지 않는다.)
-- 1.0은 KRX-exchange symbol shape만 계약화한다. 다른 exchange의 symbol
-  vocabulary 도입은 별도 후속(1.0 비목표)이며 본 절의 범위가 아니다.
 - D-016 관계: `exchange` 자체의 canonical vocabulary는
   [`## Canonical Exchange Vocabulary`](#canonical-exchange-vocabulary)(D-016)가
-  SSOT이고, 본 절은 그 중 **exchange == KRX인 경우의 symbol shape**만 계약한다
-  (exchange vocabulary는 D-016, KRX symbol shape는 본 절·exchange=KRX 한정).
+  SSOT이고, 본 절은 그 중 **exchange가 `KRX`나 `US`인 경우의 symbol shape**만 계약한다.
 - 코드 레벨 SSOT(`_KRX_SYMBOL_PATTERN`/`_KRX_NUMERIC_SYMBOL_PATTERN` 등 산재 regex
-  정렬)는 #1613의 범위다. 본 절은 (exchange=KRX 한정) 신규 입력 형태 계약만 고정한다.
+  정렬)는 #1613의 범위다. 본 절은 신규 입력 형태 계약만 고정한다.
 
 ### symbol/timeframe 축 구분
 
@@ -297,8 +294,8 @@ symbol shape 신규 입력 형태)만 SSOT로 소유한다. 나머지 축은 각
 검증은 **표면별로 분리**된다. 같은 vocabulary라도 어느 경계에서 어떤 에러 계약으로
 거부되는지는 표면마다 다르다.
 
-**범위 불변식**: 본 절은 OHLCV bar timeframe·KRX symbol vocabulary 유효성 계약
-(canonical set·고정 순서·exact-literal / KRX 6자리 / legacy read 호환)을 정의한다.
+**범위 불변식**: 본 절은 OHLCV bar timeframe·`KRX`와 `US`의 symbol vocabulary 유효성 계약
+(canonical set·고정 순서·exact-literal / 종목의 꼴 / legacy read 호환)을 정의한다.
 surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이슈에 위임되며 본 절에서
 완전 명세하지 않는다. 후속 이슈 구현자는 본 절의 vocabulary 계약을 상위 기준으로
 삼고 surface 동작을 그 아래에서 정렬한다. 따라서 아래 표의 각 행은 vocabulary 계약과
@@ -307,12 +304,12 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 
 | 표면 | OHLCV timeframe 허용 | non-canonical 거부 계약 | 비고 |
 |------|----------------------|--------------------------|------|
-| Backtest run CLI | `{1m,5m,15m,1h,1d}` | non-zero exit + 구조화 error payload | enforcement·에러코드는 **#1603 정렬 사안**. 본 행은 vocabulary 계약만 명시 |
-| Backtest programmatic API | `{1m,5m,15m,1h,1d}` | 검증 에러 | enforcement·에러 계층은 **#1604 정렬 사안** |
+| Backtest run CLI | `{1m,5m,15m,1h,1d}` | non-zero exit + 구조화 error payload | enforcement·에러코드는 **#1603 정렬 사안**. 본 행은 vocabulary 계약만 명시. `KRX`와 `US`의 종목의 꼴은 `--symbols`와 전략이 적은 종목에 모두 건다 |
+| Backtest programmatic API | `{1m,5m,15m,1h,1d}` | 검증 에러 | enforcement·에러 계층은 **#1604 정렬 사안**. 종목의 꼴은 위와 같다 |
 | `data validate` CLI | `{1m,5m,15m,1h,1d}` | non-zero exit + 구조화 error payload | enforcement·에러코드는 **#1605 정렬 사안** |
 | `feed inject` | `{1m,5m,15m,1h,1d}` | 거부 (구조화 error) | enforcement·에러 계층은 **#1606 정렬 사안** |
-| Instrument import KRX symbol | **exchange=KRX일 때** `^[0-9]{6}$` (축 E 신규 입력); 비-KRX exchange(`NYSE`/`NASDAQ`/`AMEX`/`TEST`/`US`)는 symbol-shape 미적용(1.0 비목표) | non-zero exit + 구조화 error payload (exchange=KRX 행에 한함) | symbol shape enforcement는 **#1611 정렬 사안**. ingress = `src/ante/cli/commands/instrument.py` import handler |
-| `feed inject` 종목 | **exchange=KRX일 때** `^[0-9]{6}$`; 비-KRX exchange는 symbol-shape 미적용 | non-zero exit + 구조화 error payload | 거부 코드는 `FEED_INJECT_INVALID_SYMBOL`. 비-KRX exchange에서 거부하는 값은 [`feed inject`](../data-feed/06-cli.md)가 정한다 |
+| Instrument import 종목 | **exchange=KRX일 때** `^[0-9]{6}$`, **exchange=US일 때** `US`의 꼴 (축 E 신규 입력); `NYSE`/`NASDAQ`/`AMEX`/`TEST`는 symbol-shape 미적용 | non-zero exit + 구조화 error payload | symbol shape enforcement는 **#1611 정렬 사안**. ingress = `src/ante/cli/commands/instrument.py` import handler |
+| `feed inject` 종목 | **exchange=KRX일 때** `^[0-9]{6}$`, **exchange=US일 때** `US`의 꼴; 나머지 exchange는 symbol-shape 미적용 | non-zero exit + 구조화 error payload | 거부 코드는 `FEED_INJECT_INVALID_SYMBOL`. 비-KRX exchange에서 거부하는 값은 [`feed inject`](../data-feed/06-cli.md)가 정한다 |
 | Data dataset `timeframe` filter | `{1m,5m,15m,1h,1d}` | `data list`가 `DATA_INVALID_FILTER`로 거부 | `symbol`은 별개 축 — datasets 조회는 `symbol`을 별도 vocabulary 거부하지 않고 **exact-match 필터로만** 처리한다(매칭 데이터 미존재 시 **빈 목록**, legacy out-of-vocab symbol dir(`ohlcv/<tf>/KRX/<sym>`)이 저장돼 있으면 그 dataset을 반환 — 아래 "Legacy out-of-vocabulary 호환 정책"과 정합). `symbol` vocabulary 거부 자체는 **#1594 아님**, exchange-aware symbol SSOT 후속(#1613 코드 SSOT 체인) **정렬 사안** |
 | Live DataCollector write·경로 생성 | **OHLCV `{1m,5m,15m,1h}`만** (`1d`는 write-ownership상 DataFeed 소유라 제외, `tick`은 별도 data_type라 제외) | enforcement 구현 (#1614 완료, `src/ante/data/collector.py:_is_valid_ingress`) | ingress enforcement는 `_is_valid_ingress`가 `is_valid_timeframe`(#1613), `timeframe != "1d"` write-ownership guard, `is_krx_symbol`(#1613) 검사로 구현 (#1614 완료, #1613 derive). 본 행은 "Collector write vocabulary는 OHLCV `{1m,5m,15m,1h}`로 한정(축 D상 `1d`·축 C상 `tick` 제외)" 경계만 명시 |
 
