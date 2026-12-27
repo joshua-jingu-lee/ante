@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ante.account.scoping import require_account_id
+from ante.account.timezone import day_zone
 from ante.core import clock
-from ante.core.time import business_date_kst
+from ante.core.time import business_date
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -199,10 +201,20 @@ class OrderTracker:
     캐시는 **commit 된 DB 상태의 미러**일 뿐 진리원이 아니다(DB 가 SSOT).
     """
 
-    def __init__(self, db: Database, outbox: FillOutbox | None = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        outbox: FillOutbox | None = None,
+        day_zone: Callable[[str], tzinfo] = lambda _: day_zone(None),
+    ) -> None:
         self._db = db
         self._outbox = outbox
+        self._day_zone = day_zone
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
+
+    def day_zone(self, account_id: str) -> tzinfo:
+        """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
+        return self._day_zone(account_id)
 
     async def initialize(self) -> None:
         """스키마 생성 + open 캐시 warm.
@@ -344,7 +356,9 @@ class OrderTracker:
             side=event.side,
             order_type=event.order_type,
             ordered_qty=event.quantity,
-            submitted_date=business_date_kst(event.timestamp),
+            submitted_date=business_date(
+                event.timestamp, self.day_zone(event.account_id)
+            ),
             submitted_at=event.timestamp.isoformat() if event.timestamp else None,
             order_price=event.price,
             exchange=event.exchange,
