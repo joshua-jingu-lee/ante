@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-import lzma
 import re
 import zipfile
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import BrokerError
 from ante.core import clock
+
+if TYPE_CHECKING:
+    import aiohttp
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,11 @@ type Fetch = Callable[[str], Awaitable[bytes]]
 MAX_AGE = 24 * 60 * 60.0
 UNKNOWN_INTERVAL = 10 * 60.0
 FAILURE_INTERVAL = 60.0
+
+DOWNLOAD_TIMEOUT = 10.0
+MAX_DOWNLOAD = 8 * 1024 * 1024
+MAX_UNPACKED = 32 * 1024 * 1024
+_CHUNK = 64 * 1024
 
 _MASTER_ROOT = "https://new.real.download.dws.co.kr/common/master/"
 _COLUMN_COUNT = 24
@@ -44,10 +52,10 @@ _OTHER_KIND = "지수나 워런트"
 _OTHER_CURRENCY = "달러가 아닌 통화"
 _UNDERSTOOD = frozenset({_OTHER_KIND, _OTHER_CURRENCY})
 
+_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 _ARCHIVE_ERRORS = (
     zipfile.BadZipFile,
     zlib.error,
-    lzma.LZMAError,
     EOFError,
     OSError,
     RuntimeError,
@@ -144,6 +152,44 @@ def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
     )
 
 
+async def download(session: aiohttp.ClientSession, url: str) -> bytes:
+    """주소의 바이트를 받는다. 받지 못했거나 상한을 넘으면 ``BrokerError`` 다.
+
+    리다이렉트를 따라가지 않고 인증의 머리말을 싣지 않는다. 밖에서 요청한 취소는
+    바꾸지 않고, 세션이 닫히며 생긴 취소는 받지 못한 것이다.
+    """
+    import aiohttp
+
+    name = url.rsplit("/", 1)[-1]
+    if session.closed:
+        raise BrokerError(f"{name}: 세션이 닫혔습니다")
+    received = bytearray()
+    try:
+        async with (
+            asyncio.timeout(DOWNLOAD_TIMEOUT),
+            session.get(url, allow_redirects=False) as response,
+        ):
+            if response.status != 200:
+                raise BrokerError(f"{name}: 응답의 상태가 {response.status}입니다")
+            async for chunk in response.content.iter_chunked(_CHUNK):
+                received += chunk
+                if len(received) > MAX_DOWNLOAD:
+                    raise BrokerError(f"{name}: 받은 크기가 상한을 넘습니다")
+    except (aiohttp.ClientError, TimeoutError, OSError) as exc:
+        raise BrokerError(f"{name}: 받지 못했습니다({type(exc).__name__})") from exc
+    except asyncio.CancelledError as exc:
+        if not session.closed or _cancel_requested():
+            raise
+        raise BrokerError(f"{name}: 받는 도중에 세션이 닫혔습니다") from exc
+    return bytes(received)
+
+
+def _cancel_requested() -> bool:
+    """지금의 작업을 밖에서 취소했는가. 안쪽의 기다림만 취소된 것은 거짓이다."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
 async def load_listing(fetch: Fetch) -> Listing:
     """세 파일을 ``fetch`` 로 받아 해석하고, 겹친 종목과 뺀 행의 수를 경고로 남긴다.
 
@@ -168,7 +214,7 @@ class OverseasListing:
 
     def __init__(self, fetch: Fetch) -> None:
         self._fetch = fetch
-        self._lock = asyncio.Lock()
+        self._loading: asyncio.Task[None] | None = None
         self._listing: Listing | None = None
         self._loaded_at = 0.0
         self._next_load_at = float("-inf")
@@ -198,12 +244,23 @@ class OverseasListing:
     async def _current(self, symbol: str | None) -> Listing:
         """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""
         if self._due(symbol):
-            async with self._lock:
-                if self._due(symbol):
-                    await self._reload()
+            if self._loading is None:
+                self._loading = asyncio.create_task(self._reload())
+                self._loading.add_done_callback(self._loaded)
+            await asyncio.shield(self._loading)
         if self._listing is None:
             raise BrokerError(self._failure)
         return self._listing
+
+    def _loaded(self, task: asyncio.Task[None]) -> None:
+        """끝난 받기를 비우고, 받기가 낸 다른 예외를 거둬 오류 로그로 남긴다."""
+        self._loading = None
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(
+                "미국 종목 마스터를 받다가 예외가 났습니다: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
 
     def _due(self, symbol: str | None) -> bool:
         """지금 다시 받아야 하는가. ``None`` 은 전체를 묻는 것이다."""
@@ -252,7 +309,8 @@ def _rows(exchange: USExchange, data: bytes) -> Iterator[list[str]]:
 
 
 def _text(exchange: USExchange, data: bytes) -> str:
-    """압축 속의 마스터 파일의 글."""
+    """압축 속의 마스터 파일의 글. 푼 크기는 상한보다 하나 더 읽어 센다."""
+    content = b""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as packed:
             members = [
@@ -260,12 +318,19 @@ def _text(exchange: USExchange, data: bytes) -> str:
                 for info in packed.infolist()
                 if info.filename.lower() == exchange.master_name
             ]
-            content = packed.read(members[0]) if len(members) == 1 else None
+            method = members[0].compress_type if len(members) == 1 else None
+            if method in _METHODS:
+                with packed.open(members[0]) as unpacked:
+                    content = unpacked.read(MAX_UNPACKED + 1)
     except _ARCHIVE_ERRORS as exc:
         reason = f"압축을 풀지 못했습니다({type(exc).__name__})"
         raise _broken(exchange, reason) from exc
-    if content is None:
+    if method is None:
         raise _broken(exchange, f"이름이 맞는 파일이 {len(members)}개입니다")
+    if method not in _METHODS:
+        raise _broken(exchange, f"받지 않는 압축의 방식입니다({method})")
+    if len(content) > MAX_UNPACKED:
+        raise _broken(exchange, "푼 크기가 상한을 넘습니다")
     try:
         return content.decode("cp949")
     except UnicodeDecodeError as exc:

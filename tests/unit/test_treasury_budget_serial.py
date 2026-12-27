@@ -20,7 +20,11 @@ from typing import Any
 
 import pytest
 
-from ante.approval.auto_approve import AutoApproveConfig, AutoApproveEvaluator
+from ante.approval.auto_approve import (
+    AutoApproveConfig,
+    AutoApproveEvaluator,
+    BudgetAllocation,
+)
 from ante.approval.handlers import build_executors, build_validators
 from ante.approval.models import ApprovalStatus, ApprovalValidationError
 from ante.approval.service import ApprovalService
@@ -674,9 +678,10 @@ async def _approvals(
 ) -> ApprovalService:
     """실제 검증기와 실행기의 결재 서비스(``checked`` 가 거짓이면 검증 없이 저장)."""
 
-    async def allocated(account_id: str, bot_id: str) -> float | None:
-        budget = rig.treasuries.get(account_id).get_budget(bot_id)
-        return budget.allocated if budget else 0.0
+    async def allocated(account_id: str, bot_id: str) -> BudgetAllocation | None:
+        treasury = rig.treasuries.get(account_id)
+        budget = treasury.get_budget(bot_id)
+        return BudgetAllocation(budget.allocated if budget else 0.0, treasury.currency)
 
     evaluator = AutoApproveEvaluator(
         config=AutoApproveConfig(enabled=auto, budget_change_max=5_000_000),

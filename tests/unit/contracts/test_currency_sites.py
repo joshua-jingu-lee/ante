@@ -32,6 +32,7 @@ RECORDER, APPLIER = "trade/recorder.py", "trade/fill_applier.py"
 MANAGER, TREASURY = "treasury/manager.py", "treasury/treasury.py"
 IPC, APPROVAL = "ipc/registry.py", "approval/handlers.py"
 TELEGRAM = "notification/telegram_receiver.py"
+AUTO = "approval/auto_approve.py"
 
 DEFINED = "account_market(account).currency"
 ROW = "market_or_default(self._market, {}).currency"
@@ -92,7 +93,8 @@ READS: dict[str, Counter[Site]] = {
             ("cli/commands/trade.py", "_run_list", "t.currency"): 1,
         }
     ),
-    "정의에서 받은 값": Counter(
+    # 자금이 정의에서 받은 값을 읽는 자리는 아래의 둘로 가른다
+    "표시": Counter(
         {
             ("bot/bot.py", "get_info", "self.currency"): 1,
             (MANAGER, "get_total_summary", "treasury.currency"): 1,
@@ -118,6 +120,13 @@ READS: dict[str, Counter[Site]] = {
             (TREASURY_CLI, "set_balance", "result.pop('currency', 'KRW')"): 1,
             (STRATEGY_CLI, "strategy_performance", "result.pop('currency')"): 1,
             ("cli/formatter.py", "currency_table_lines", "row['currency']"): 1,
+        }
+    ),
+    # 셈이 아니다. 전결의 한도는 원화의 금액이라 통화가 정확히 KRW인 계좌만 견준다
+    "같음의 판정": Counter(
+        {
+            (MAIN, "_resolve_auto_approve_allocation", "treasury.currency"): 1,
+            (AUTO, "_should_auto_approve_budget_change", "found.currency"): 1,
         }
     ),
     "읽는 코드가 없는 어댑터의 속성": Counter(
@@ -284,6 +293,37 @@ def reads(sources: dict[str, str]) -> Counter[Site]:
     )
 
 
+def arithmetic(sources: dict[str, str]) -> list[Site]:
+    """통화를 피연산자의 안에 둔 셈. 글을 만드는 규칙의 호출의 안만 뺀다."""
+
+    def touches(node: ast.AST) -> bool:
+        if _called(node) in ("money", "plain_money"):
+            return False
+        return (
+            (isinstance(node, ast.Name) and node.id == "currency")
+            or (isinstance(node, ast.Attribute) and node.attr.strip("_") == "currency")
+            or (isinstance(node, ast.Constant) and node.value == "currency")
+            or any(touches(child) for child in ast.iter_child_nodes(node))
+        )
+
+    return [
+        (path, scope, ast.unparse(node))
+        for path, source in sources.items()
+        if "currency" in source
+        for scope, node in _nodes(source)
+        if isinstance(node, ast.BinOp | ast.AugAssign | ast.UnaryOp) and touches(node)
+    ]
+
+
+def judgements(sources: dict[str, str]) -> list[Site]:
+    """전결의 파일에서 통화를 견주는 식."""
+    return [
+        (AUTO, scope, ast.unparse(node))
+        for scope, node in _nodes(sources[AUTO])
+        if isinstance(node, ast.Compare) and "currency" in ast.unparse(node)
+    ]
+
+
 def _arg(node: ast.AST, at: int) -> ast.AST | None:
     assert isinstance(node, ast.Call)
     return node.args[at] if len(node.args) > at else None
@@ -394,6 +434,14 @@ def test_every_read_of_a_currency_is_listed() -> None:
     assert reads(_sources()) == _all(READS)
 
 
+def test_no_currency_takes_part_in_arithmetic() -> None:
+    """통화는 글의 단위를 정하거나 같은지를 볼 뿐이고 금액의 셈에 들지 않는다."""
+    assert arithmetic(_sources()) == []
+    assert judgements(_sources()) == [
+        (AUTO, "_should_auto_approve_budget_change", "found.currency == 'KRW'")
+    ]
+
+
 def test_every_call_of_the_rule_is_listed_and_shown() -> None:
     assert calls(_sources()) == CALLS
     assert {(path, scope) for path, scope, _ in CALLS} == set(SHOWN)
@@ -487,3 +535,16 @@ def test_control_a_raw_amount_is_caught() -> None:
     code = "def _p(amount):\n    return f'{amount}'"
     source = _added(TREASURY, code)[TREASURY]
     assert raw_amounts(source) - _all(RAW) == {("_p", "amount"): 1}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "amount * (1300 if self._treasury.currency == 'USD' else 1)",
+        "amount * RATES[currency]",
+        "amount + rate(summary.get('currency'))",
+    ],
+)
+def test_control_a_currency_in_arithmetic_is_caught(line: str) -> None:
+    changed = _added(TREASURY, f"def _p(self, amount, currency):\n    return {line}")
+    assert [site[:2] for site in arithmetic(changed)] == [(TREASURY, "_p")]

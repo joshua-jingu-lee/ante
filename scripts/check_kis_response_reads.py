@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fail when the dict reads of the KIS adapter differ from the baseline.
+"""Fail when the dict reads of the KIS adapters differ from the baseline.
 
-Targets: ``src/ante/broker/kis.py`` and ``src/ante/broker/kis_response.py``.
-A missing target is an error.
+Targets: ``kis.py``, ``kis_overseas.py`` and ``kis_response.py`` in
+``src/ante/broker``. A missing target is an error.
 
 The key of a read is ``<file name>:<function>``. The function is
 ``Class.method`` for methods and ``name`` for module functions; a nested
@@ -12,11 +12,11 @@ function count toward ``<module>``.
 A read is
 
 - a ``.get(...)`` call without keyword arguments whose first argument is a
-  string literal, a name or an attribute, unless the receiver is a name or an
-  attribute whose identifier ends with ``session`` (``session.get`` and
+  string literal, an f-string, a name or an attribute, unless the receiver is a
+  name or an attribute whose identifier ends with ``session`` (``session.get`` and
   ``self._session.get`` send requests);
-- a loading subscript ``x[...]`` whose key is a string literal, a name or an
-  attribute, unless it sits in a type annotation (argument and return
+- a loading subscript ``x[...]`` whose key is a string literal, an f-string, a
+  name or an attribute, unless it sits in a type annotation (argument and return
   annotations, the annotation of an annotated assignment).
 
 The ``from_payload``, ``from_body`` and ``from_row`` class methods of the
@@ -46,7 +46,11 @@ EXIT_OK = 0
 EXIT_DIFF = 1
 EXIT_ERROR = 2
 
-TARGETS = ("src/ante/broker/kis.py", "src/ante/broker/kis_response.py")
+TARGETS = (
+    "src/ante/broker/kis.py",
+    "src/ante/broker/kis_overseas.py",
+    "src/ante/broker/kis_response.py",
+)
 BASELINE = "scripts/kis_response_reads_baseline.json"
 MODULE_SCOPE = "<module>"
 
@@ -58,7 +62,7 @@ class CheckError(Exception):
 def _is_key(node: ast.expr) -> bool:
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
-    return isinstance(node, (ast.Name, ast.Attribute))
+    return isinstance(node, (ast.Name, ast.Attribute, ast.JoinedStr))
 
 
 def _is_session(node: ast.expr) -> bool:

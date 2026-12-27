@@ -4,7 +4,7 @@
   있다. ``NYSE`` 와 ``AMEX`` 는 거래소 어휘의 파일에도 있다. 이어 붙여 만든 글은 보지
   못한다.
 - ``/`` 를 점으로 바꾸는 ``replace`` 도 새 모듈에만 있다. 다른 꼴의 변환은 보지 못한다.
-- 새 모듈의 이름은 다른 소스에 나오지 않는다. 국내의 길은 앞으로도 더하지 못한다.
+- 새 모듈의 이름은 해외 어댑터에만 나온다. 국내의 길은 앞으로도 더하지 못한다.
 - 새 모듈이 가져오는 Ante의 이름은 예외와 ``ante.core`` 뿐이다.
 
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -35,8 +35,8 @@ WORDS = {
 }
 "낱말과 그것이 있는 파일의 전부."
 
-IMPORTERS: set[str] = set()
-"새 모듈을 쓰는 제품의 파일. 해외 어댑터가 생기면 이름으로 더한다."
+IMPORTERS = {"src/ante/broker/kis_overseas.py"}
+"새 모듈을 쓰는 제품의 파일."
 
 NEVER = {DOMESTIC, "src/ante/broker/registry.py", "src/ante/broker/__init__.py"}
 "국내의 길이라 ``IMPORTERS`` 에 더하지 못하는 파일."
@@ -102,7 +102,7 @@ def test_control_conversion_in_the_domestic_adapter_is_seen() -> None:
     assert _converters(sources) == {MODULE, DOMESTIC}
 
 
-def test_no_product_code_uses_the_listing_yet() -> None:
+def test_only_the_overseas_adapter_uses_the_listing() -> None:
     assert _importers(_sources()) == IMPORTERS
 
 
