@@ -42,6 +42,7 @@ def _account(account_id: str, broker_type: str, mode: str) -> Account:
         name=account_id,
         exchange=preset.exchange,
         currency=preset.currency,
+        timezone=preset.timezone,
         broker_type=broker_type,
         trading_mode=TradingMode(mode),
         credentials=dict(_CREDENTIALS),
@@ -52,6 +53,7 @@ _MATRIX = [
     pytest.param("test", "virtual", True, id="test-virtual"),
     pytest.param("mock", "virtual", True, id="mock-virtual"),
     pytest.param("kis-domestic", "virtual", True, id="kis-virtual"),
+    pytest.param("kis-overseas", "virtual", True, id="overseas-virtual"),
     pytest.param("kis-domestic", "live", False, id="kis-live"),
 ]
 
@@ -165,7 +167,9 @@ def _offline_reconcile(
     return result, build, adapter
 
 
-@pytest.mark.parametrize("broker_type", ["test", "mock", "kis-domestic"])
+@pytest.mark.parametrize(
+    "broker_type", ["test", "mock", "kis-domestic", "kis-overseas"]
+)
 def test_offline_reconcile_of_a_virtual_account_is_rejected(
     tmp_path: Path, broker_type: str
 ) -> None:

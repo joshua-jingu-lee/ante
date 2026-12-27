@@ -63,7 +63,7 @@ from tests.unit._account_day import (
 )
 from tests.unit._account_day_orders import Wire, live
 from tests.unit._account_day_totals import ante, config_dir
-from tests.unit._budget_overlap_rig import until, within
+from tests.unit._budget_overlap_rig import WAIT_SECONDS, until, within
 from tests.unit._us_account import (
     BOT,
     BUY_RATE,
@@ -329,6 +329,18 @@ async def test_the_symbol_and_the_whole_quantity(us: Server, side: str) -> None:
         assert us.of(NotificationEvent) == [], "꼴과 수량의 거부에는 알림이 없다"
         after = await us.rows("trades")
         assert [r["status"] for r in after[len(filled) :]] == ["rejected"]
+
+
+async def test_a_quantity_near_a_whole_number_is_not_whole(us: Server) -> None:
+    """정수로 보는 여유는 0이다. 1의 바로 옆의 수도 거부하고, 큰 정수는 받는다."""
+    near = (math.nextafter(1.0, 2.0), math.nextafter(1.0, 0.0), 1.0000001, 1.000001)
+    for quantity in near:
+        for side in ("buy", "sell"):
+            end = await us.order(side=side, quantity=quantity, price=0.01)
+            assert end.startswith(f"Fractional quantity: {quantity} "), quantity
+            assert us.held() == (0.0, 0.0)
+    for whole in (1.0, float(10**7 + 1)):
+        assert await us.order(quantity=whole, price=0.01) == "filled"
 
 
 @pytest.mark.parametrize(
@@ -947,8 +959,9 @@ async def test_limit_a_republished_fill_waits_for_the_hook_and_holds_the_others(
                 rows = await outbox.fetch_unpublished(limit=100)
                 return {json.loads(row["payload"])["account_id"] for row in rows}
 
-            while "home" not in await within(waiting()):
-                await asyncio.sleep(0.001)
+            async with asyncio.timeout(WAIT_SECONDS):
+                while "home" not in await waiting():
+                    await asyncio.sleep(0.001)
             assert publisher._drain_lock.locked()
             assert await waiting() == {US, "home"}
             assert [e.account_id for e in made.of(OrderFilledEvent)] == []

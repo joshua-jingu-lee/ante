@@ -4,8 +4,9 @@
   그 줄 하나를 고치고 이 파일의 기대를 함께 고친다.
 - 그 집합을 읽는 함수는 하나이고, 그 함수를 부르는 자리는 만들기와 조립의 둘이며,
   둘 다 검사가 행의 저장과 어댑터의 만들기보다 앞이다.
-- 증권사 어댑터를 만드는 자리는 하나이고, 어댑터의 클래스를 얻는 이름을 읽는 자리는
-  닫힌 목록이다.
+- 레지스트리를 거쳐 어댑터를 만드는 자리는 하나다. 어댑터의 클래스를 이름으로 바로
+  만드는 자리는 ``cli/commands/broker.py`` 의 둘(국내와 mock)뿐이고, 해외의 클래스를
+  가리키는 자리는 두 레지스트리를 채우는 함수뿐이다.
 - 해외 어댑터를 가리키는 제품의 파일이 두 레지스트리뿐이라는 것은
   ``test_overseas_adapter_sites.py`` 가 잠근다.
 
@@ -141,7 +142,7 @@ CLASSES = (
 )
 "증권사 어댑터의 클래스를 얻는 이름."
 CLASS_SITES = {
-    # 어댑터를 만드는 하나뿐인 자리
+    # 레지스트리를 거쳐 어댑터를 만드는 하나뿐인 자리
     (SERVICE, BUILT),
     # 표를 채운다
     (SERVICE, "_register_brokers"),
@@ -153,6 +154,59 @@ CLASS_SITES = {
     ("cli/commands/account.py", "_get_selectable_broker_types"),
 }
 "클래스를 얻는 이름을 읽는 자리의 닫힌 목록."
+
+
+ADAPTERS = {
+    "KISAdapter",
+    "KISDomesticAdapter",
+    "KISOverseasAdapter",
+    "MockBrokerAdapter",
+    "TestBrokerAdapter",
+}
+CLI = "cli/commands/broker.py"
+DIRECT = {(CLI, "_get_broker", "KISAdapter"), (CLI, "_get_broker", "MockBrokerAdapter")}
+"클래스의 이름을 바로 불러 어댑터를 만드는 자리. 계좌 ID 없이 부를 때의 갈래다."
+OVERSEAS = {(SERVICE, "_register_brokers"), ("broker/registry.py", "_build_registry")}
+"해외의 어댑터의 클래스를 읽거나 가져오는 자리."
+
+
+class _Named(ast.NodeVisitor):
+    """어댑터의 클래스를 부르거나 가져오는 자리를 감싼 정의의 이름과 함께 적는다."""
+
+    def __init__(self) -> None:
+        self.scope = ""
+        self.made: set[tuple[str, str]] = set()
+        self.taken: set[tuple[str, str]] = set()
+
+    def visit(self, node: ast.AST) -> None:
+        outer = self.scope
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            self.scope = node.name
+        elif isinstance(node, ast.Call):
+            name = ast.unparse(node.func).rpartition(".")[2]
+            if name in ADAPTERS:
+                self.made.add((self.scope, name))
+        elif isinstance(node, ast.alias | ast.Name | ast.Attribute):
+            name = ast.unparse(node).partition(" as ")[0].rpartition(".")[2]
+            if name in ADAPTERS:
+                self.taken.add((self.scope, name))
+        self.generic_visit(node)
+        self.scope = outer
+
+
+def _named(sources: dict[str, str]) -> tuple[set[Any], set[Any]]:
+    """바로 만드는 자리와, 해외의 클래스를 가리키는 자리."""
+    made, overseas = set(), set()
+    for path, source in sources.items():
+        if not any(name in source for name in ADAPTERS):
+            continue
+        seen = _Named()
+        seen.visit(ast.parse(source))
+        made |= {(path, *site) for site in seen.made}
+        overseas |= {
+            (path, scope) for scope, name in seen.taken if name == "KISOverseasAdapter"
+        }
+    return made, overseas
 
 
 def _built(sources: dict[str, str]) -> list[tuple[str, str]]:
@@ -187,6 +241,11 @@ def _problems(sources: dict[str, str]) -> list[str]:
         found.append("클래스를 얻는 자리")
     if _built(sources) != [(SERVICE, BUILT)]:
         found.append("어댑터를 만드는 자리")
+    direct, overseas = _named(sources)
+    if direct != DIRECT:
+        found.append("클래스를 바로 만드는 자리")
+    if overseas != OVERSEAS:
+        found.append("해외의 클래스를 가리키는 자리")
     if _readers(sources, SET) != [(SERVICE, CHECK)]:
         found.append("집합을 읽는 자리")
     if _readers(sources, CHECK) != [(SERVICE, BUILT), (SERVICE, CREATED)]:
@@ -263,7 +322,19 @@ def test_control_a_changed_source_is_seen(
             "def _spare(config: dict[str, Any]) -> Any:\n"
             "    from ante.broker.kis_overseas import KISOverseasAdapter\n"
             "    return KISOverseasAdapter(config)\n",
-            {"클래스를 얻는 자리", "어댑터를 만드는 자리"},
+            {
+                "클래스를 얻는 자리",
+                "어댑터를 만드는 자리",
+                "클래스를 바로 만드는 자리",
+                "해외의 클래스를 가리키는 자리",
+            },
+        ),
+        (
+            SERVICE,
+            "def _spare(config: dict[str, Any]) -> Any:\n"
+            "    from ante.broker.kis import KISAdapter\n"
+            "    return KISAdapter(config)\n",
+            {"클래스를 바로 만드는 자리"},
         ),
         (
             "gateway/gateway.py",
@@ -272,7 +343,7 @@ def test_control_a_changed_source_is_seen(
             {"클래스를 얻는 자리"},
         ),
     ],
-    ids=["from-the-table", "by-name", "elsewhere"],
+    ids=["from-the-table", "overseas-by-name", "domestic-by-name", "elsewhere"],
 )
 def test_control_another_assembly_is_seen(
     path: str, body: str, expected: set[str]
@@ -280,6 +351,17 @@ def test_control_another_assembly_is_seen(
     sources = _sources()
     sources[path] += f"\n\n{body}"
     assert set(_problems(sources)) == expected
+
+
+def test_control_the_overseas_class_in_the_command_is_seen() -> None:
+    sources = _sources()
+    for name in ("import KISAdapter", "= KISAdapter("):
+        assert sources[CLI].count(name) == 1
+        changed = name.replace("KISAdapter", "KISOverseasAdapter")
+        sources[CLI] = sources[CLI].replace(name, changed)
+    assert {"클래스를 바로 만드는 자리", "해외의 클래스를 가리키는 자리"} <= set(
+        _problems(sources)
+    )
 
 
 def test_control_a_check_after_the_save_is_seen() -> None:
