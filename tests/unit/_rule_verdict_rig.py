@@ -3,9 +3,9 @@
 봇, 규칙 엔진, 자금, 게이트웨이, 추적기와 이벤트 버스가 실제이고 증권사의 HTTP와
 시계만 가짜다. 엔진이 읽는 자금과 거래의 조회만 0이 아닌 고정 값으로 바꾼다.
 
-``instrument`` 는 ``rule/engine.py`` 의 호출마다 표지를 단 사본을 만든다. 표지는
-부른 자리를 적고, 고른 자리에서 예외를 낸다. 그래서 호출의 자리의 목록은 손으로
-적지 않고 소스에서 나온다.
+``marked_module`` 은 소스의 호출마다 표지를 단 사본을 만든다(``instrument`` 는
+``rule/engine.py`` 의 것). 표지는 부른 자리를 적고, 고른 자리에서 예외를 낸다. 그래서
+호출의 자리의 목록은 손으로 적지 않고 소스에서 나온다.
 """
 
 from __future__ import annotations
@@ -399,7 +399,7 @@ async def bench(path: Path) -> AsyncIterator[Bench]:
 
 @dataclass(frozen=True)
 class Site:
-    """``rule/engine.py`` 의 호출 하나. ``number`` 는 같은 함수의 같은 글의 차례다."""
+    """표지를 단 소스의 호출 하나. ``number`` 는 같은 함수의 같은 글의 차례다."""
 
     function: str
     call: str
@@ -496,21 +496,27 @@ class Marks:
 
 
 @functools.cache
-def _marked_code() -> tuple[types.CodeType, tuple[Site, ...]]:
+def _marked_code(source: Path) -> tuple[types.CodeType, tuple[Site, ...]]:
     marker = _Marker()
-    tree = marker.visit(ast.parse(ENGINE_SOURCE.read_text(encoding="utf-8")))
-    code = compile(ast.fix_missing_locations(tree), str(ENGINE_SOURCE), "exec")
+    tree = marker.visit(ast.parse(source.read_text(encoding="utf-8")))
+    code = compile(ast.fix_missing_locations(tree), str(source), "exec")
     return code, tuple(marker.sites)
+
+
+def marked_module(source: Path, name: str) -> tuple[types.ModuleType, Marks]:
+    """``source`` 의 호출마다 표지를 단 사본의 모듈과 그 표지."""
+    code, sites = _marked_code(source)
+    marks = Marks(sites)
+    module = types.ModuleType(name)
+    module.__dict__["__at__"] = marks.at
+    sys.modules[module.__name__] = module
+    exec(code, module.__dict__)  # noqa: S102
+    return module, marks
 
 
 def instrument(made: Bench) -> Marks:
     """그 엔진을 표지를 단 사본의 것으로 바꾸고 구독을 새로 건다."""
-    code, sites = _marked_code()
-    marks = Marks(sites)
-    module = types.ModuleType("rule_engine_marked")
-    module.__dict__["__at__"] = marks.at
-    sys.modules[module.__name__] = module
-    exec(code, module.__dict__)  # noqa: S102
+    module, marks = marked_module(ENGINE_SOURCE, "rule_engine_marked")
     engine, bus = made.engine, made.desk.bus
     for kind, handler in (
         (OrderRequestEvent, engine._on_order_request),
@@ -534,4 +540,5 @@ __all__ = [
     "Site",
     "bench",
     "instrument",
+    "marked_module",
 ]

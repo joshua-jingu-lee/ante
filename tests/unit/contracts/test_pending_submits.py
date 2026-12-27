@@ -66,8 +66,8 @@ EXPECTED_SUBSCRIPTIONS = [
     (_TREASURY, "Treasury._subscribe_events", "OrderFailedEvent", "80"),
 ]
 EXPECTED_TOLD = [
-    "await self._eventbus.publish(failed)",
-    "await self._publish_submitted",
+    "await self._publish_submitted(submitted, ending)",
+    "if not await ending.tell(failed):\n    return",
 ]
 EXPECTED_COVER = {
     "APIGateway._on_order_approved": ("_place", True),
@@ -144,10 +144,10 @@ def _constants(source: str) -> dict[str, str]:
 
 def told_then_published(source: str) -> list[str]:
     """``submit.told`` 에 적은 문장의 바로 다음 문장."""
-    func = _function(source, "APIGateway._on_order_approved")
     return [
-        ast.unparse(after).split("(submitted)")[0]
-        for block in _blocks(func)
+        ast.unparse(after)
+        for name in ("_on_order_approved", "_fail_order")
+        for block in _blocks(_function(source, f"APIGateway.{name}"))
         for stmt, after in zip(block, block[1:], strict=False)
         if isinstance(stmt, ast.Assign)
         and ast.unparse(stmt.targets[0]) == "submit.told"
@@ -194,7 +194,7 @@ def closed_after_the_failure(source: str) -> bool:
     return (
         ast.unparse(last.items[0]) == "ExitStack() as ledger"
         and isinstance(inner, ast.Try)
-        and "_publish_failed" in {_called(n) for n in ast.walk(inner.handlers[-1])}
+        and "_fail_order" in {_called(n) for n in ast.walk(inner.handlers[-1])}
     )
 
 
@@ -308,7 +308,7 @@ def test_control_a_clear_outside_finally_is_caught() -> None:
     ("place", "bare", "slow"),
     [
         (
-            "        with self._submitting(_Submit(bot_id)):\n",
+            "        with self._submitting(submit):\n",
             "        if True:\n",
             "            await asyncio.sleep(0)\n",
         ),
