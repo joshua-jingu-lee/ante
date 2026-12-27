@@ -234,6 +234,7 @@ def test_every_class_that_answers_buyable_has_a_symbol() -> None:
     in_tests = buyable_classes(_test_sources())
     assert {name for _, name, _ in in_source} == {
         "KISDomesticAdapter",
+        "KISOverseasAdapter",
         "MockBrokerAdapter",
         "TestBrokerAdapter",
     }

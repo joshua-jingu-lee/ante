@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fail when the dict reads of the KIS adapter differ from the baseline.
+"""Fail when the dict reads of the KIS adapters differ from the baseline.
 
-Targets: ``src/ante/broker/kis.py`` and ``src/ante/broker/kis_response.py``.
-A missing target is an error.
+Targets: ``kis.py``, ``kis_overseas.py`` and ``kis_response.py`` in
+``src/ante/broker``. A missing target is an error.
 
 The key of a read is ``<file name>:<function>``. The function is
 ``Class.method`` for methods and ``name`` for module functions; a nested
@@ -46,7 +46,11 @@ EXIT_OK = 0
 EXIT_DIFF = 1
 EXIT_ERROR = 2
 
-TARGETS = ("src/ante/broker/kis.py", "src/ante/broker/kis_response.py")
+TARGETS = (
+    "src/ante/broker/kis.py",
+    "src/ante/broker/kis_overseas.py",
+    "src/ante/broker/kis_response.py",
+)
 BASELINE = "scripts/kis_response_reads_baseline.json"
 MODULE_SCOPE = "<module>"
 

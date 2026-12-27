@@ -64,6 +64,7 @@ def _tree(tmp_path: Path, kis: str = _KIS, response: str = _RESPONSE) -> Path:
     broker = tmp_path / "src" / "ante" / "broker"
     broker.mkdir(parents=True)
     (broker / "kis.py").write_text(kis, encoding="utf-8")
+    (broker / "kis_overseas.py").write_text("", encoding="utf-8")
     (broker / "kis_response.py").write_text(response, encoding="utf-8")
     (tmp_path / "scripts").mkdir()
     return tmp_path
@@ -165,11 +166,20 @@ class TestRepository:
             "kis_response.py:KISHolding.from_row",
             "kis_response.py:KISOrderOutput.from_body",
             "kis_response.py:KISOrderRow.from_row",
+            "kis_response.py:KISOverseasPrice.from_body",
             "kis_response.py:KISPage.from_body",
             "kis_response.py:KISPrice.from_body",
             "kis_response.py:KISResponse.from_payload",
             "kis_response.py:KISTokenResponse.from_payload",
         ]
+
+    def test_the_overseas_adapter_reads_only_its_rates(self) -> None:
+        keys = {
+            k: n
+            for k, n in checker.measure(REPO_ROOT).items()
+            if k.startswith("kis_overseas.py:")
+        }
+        assert keys == {"kis_overseas.py:KISOverseasAdapter.__init__": 2}
 
     def test_handle_response_reads_no_dict(self) -> None:
         assert "kis.py:KISBaseAdapter._handle_response" not in checker.measure(
