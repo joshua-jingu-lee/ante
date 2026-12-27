@@ -203,7 +203,7 @@ crash하면 이벤트가 유실된다. 체결(`OrderFilledEvent`)은 Treasury �
 같은 이벤트를 후속 `APIGateway._on_order_modify`(priority=50)가 다시 처리하면
 동일 정정 요청에 대해 terminal 이벤트가 두 번(룰 거부 사유 + Gateway의 broker
 위임 결과) 발행되어 audit trail이 깨진다. 이를 막기 위해 RuleEngine은 거부/예외
-경로(룰 거부, 룰 평가 예외, #2391 v1 가격 preflight `modify_invalid_args`)에서
+경로(룰 거부, 판정의 길의 예외, #2391 v1 가격 preflight `modify_invalid_args`)에서
 다음 marker를 set한다.
 
 ```python

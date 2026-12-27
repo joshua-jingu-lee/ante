@@ -515,7 +515,8 @@ async def test_a_modify_whose_lookup_failed_once_leaves_the_cancel_open(
     finally:
         road.tracker.get = lookup  # type: ignore[method-assign]
     assert failed.await_count == 1
-    assert len(road.refused()) == 1 and road.went() == 0
+    assert [e.reason for e in road.modify_rejected] == ["Rule evaluation error"]
+    assert road.went() == 0
 
     await road.cancel("o-1")
 

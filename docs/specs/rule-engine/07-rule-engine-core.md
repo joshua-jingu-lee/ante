@@ -39,7 +39,7 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 - **평가 흐름**: RuleContext 생성 → 계좌 룰 평가 → 전략별 룰 평가 → 결과 통합 → 이벤트 발행
 - **결과 발행**: PASS/WARN → `OrderValidatedEvent` 발행 (WARN 시 `NotificationEvent` 추가), BLOCK/REJECT → `OrderRejectedEvent` 발행 + 조치 실행
 - **조치 실행**: `NOTIFY` → NotificationEvent, `STOP_BOT` → BotStopEvent, `HALT_ACCOUNT` → `AccountService.suspend(account_id)` 호출
-- **에러 처리**: 평가 중 예외 발생 시 안전하게 `OrderRejectedEvent` 발행 (fail-closed)
+- **에러 처리**: 판정의 길(입력의 수집과 룰 평가)의 예외는 새 주문과 정정 모두 거부로 끝난다(fail-closed). 새 주문은 `OrderRejectedEvent`(사유 `OrderRequest preflight error (see logs)`), 정정은 `OrderModifyRejectedEvent`(사유 `Rule evaluation error`) + `_consumed`다. 정정의 주문 기록 조회의 실패도 이 거부다. 계좌가 정지됐거나 그 상태를 읽지 못할 때 이 조회도 실패하면 정정은 이 거부 하나로 끝나고, 계좌 상태의 사유와 운영자 알림은 나가지 않는다(한계). 실패를 다른 사유로 거부하거나 값으로 채우게 따로 정한 조회(아래의 절들과 `RuleContext`의 필드 설명)는 그 정함을 따른다. 태스크의 취소는 거부가 아니라 중단이다 — 판정 중에 취소된 주문과 정정은 다음 단계로 가지 않는다
 
 ### Account readiness gate (계층 1, #2396)
 

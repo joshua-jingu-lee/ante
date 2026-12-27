@@ -354,10 +354,8 @@ def test_an_inherited_definition_is_found() -> None:
 
 
 def test_a_validation_before_the_check_is_found() -> None:
-    line = "            accepted = account_order_types("
-    changed = _changed(
-        "rule/engine.py", line, f"            OrderValidatedEvent()\n{line}"
-    )
+    line = "        accepted = account_order_types("
+    changed = _changed("rule/engine.py", line, f"        OrderValidatedEvent()\n{line}")
     assert validated_before_the_check(changed)
 
 
