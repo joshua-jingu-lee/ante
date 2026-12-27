@@ -250,8 +250,13 @@ def test_a_swallowed_attempt_in_a_thread_is_recorded(config_isolation_guard) -> 
 
 @pytest.mark.parametrize(
     "argv",
-    [["python", *PIP_ARGS], ["pip3", *PIP_ARGS[2:]], ["pip", *PIP_ARGS[2:]]],
-    ids=["module", "pip3", "pip"],
+    [
+        ["python", *PIP_ARGS],
+        ["pip", *PIP_ARGS[2:]],
+        ["pip3", *PIP_ARGS[2:]],
+        ["pip3.13", *PIP_ARGS[2:]],
+    ],
+    ids=["module", "pip", "pip3", "pip3.13"],
 )
 def test_pip_install_is_blocked_before_it_starts(
     config_isolation_guard, tmp_path: Path, argv: list[str]
@@ -268,7 +273,7 @@ def test_pip_install_is_blocked_before_it_starts(
 
 
 @pytest.mark.parametrize(
-    "argv", [["python", "-m", "pip", "freeze"], ["pip3", "freeze"], ["make", "install"]]
+    "argv", [["python", "-m", "pip", "freeze"], ["pip3", "freeze"], ["pipx", "install"]]
 )
 def test_other_commands_pass_the_guard(
     config_isolation_guard, tmp_path: Path, argv: list[str]

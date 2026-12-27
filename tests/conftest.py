@@ -459,10 +459,15 @@ def _is_pip_install(executable: object, argv: object) -> bool:
         return True
     programs = [executable, *words[:1]]
     return "install" in words and any(
-        os.path.basename(os.fsdecode(program)) in ("pip", "pip3")
+        _is_pip_name(os.path.basename(os.fsdecode(program)))
         for program in programs
         if isinstance(program, (str, bytes, os.PathLike))
     )
+
+
+def _is_pip_name(name: str) -> bool:
+    """``pip`` 이거나 그 뒤가 숫자와 점뿐이면(``pip3``, ``pip3.13``) 참이다."""
+    return name.startswith("pip") and not name[3:].strip("0123456789.")
 
 
 def _describe_attempt() -> str:
