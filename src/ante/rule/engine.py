@@ -33,6 +33,7 @@ from ante.rule.base import (
     RuleContext,
     RuleEvaluation,
     RuleResult,
+    refuses,
 )
 from ante.rule.config_update import (
     account_rules_config_key,
@@ -638,12 +639,10 @@ class RuleEngine:
             if rule.is_applicable(context):
                 evaluation = rule.evaluate(context)
                 all_evaluations.append(evaluation)
-                if evaluation.result in (RuleResult.BLOCK, RuleResult.REJECT):
+                if refuses(evaluation.result):
                     break
 
-        if not any(
-            e.result in (RuleResult.BLOCK, RuleResult.REJECT) for e in all_evaluations
-        ):
+        if not any(refuses(e.result) for e in all_evaluations):
             strategy_rules = self._strategy_rules.get(context.strategy_id, [])
             for rule in strategy_rules:
                 if isinstance(rule, skip):
@@ -651,10 +650,7 @@ class RuleEngine:
                 if rule.is_applicable(tier_context):
                     evaluation = rule.evaluate(tier_context)
                     all_evaluations.append(evaluation)
-                    if evaluation.result in (
-                        RuleResult.BLOCK,
-                        RuleResult.REJECT,
-                    ):
+                    if refuses(evaluation.result):
                         break
 
         overall, reason, actions = self._aggregate_results(all_evaluations)
@@ -676,23 +672,14 @@ class RuleEngine:
         actions: list[RuleAction] = []
 
         for evaluation in evaluations:
-            if evaluation.result == RuleResult.BLOCK:
-                overall = RuleResult.BLOCK
-                reason = evaluation.message
-                if evaluation.action != RuleAction.LOG:
-                    actions.append(evaluation.action)
-                break
-            elif evaluation.result == RuleResult.REJECT:
-                overall = RuleResult.REJECT
-                reason = evaluation.message
-                if evaluation.action != RuleAction.LOG:
-                    actions.append(evaluation.action)
-                break
-            elif evaluation.result == RuleResult.WARN and overall == RuleResult.PASS:
-                overall = RuleResult.WARN
-
             if evaluation.action != RuleAction.LOG:
                 actions.append(evaluation.action)
+            if refuses(evaluation.result):
+                overall = evaluation.result
+                reason = evaluation.message
+                break
+            if evaluation.result == RuleResult.WARN:
+                overall = RuleResult.WARN
 
         return overall, reason, actions
 
@@ -1478,7 +1465,7 @@ class RuleEngine:
 
         result = self.evaluate(context, strategy_context)
 
-        if result.overall_result in (RuleResult.PASS, RuleResult.WARN):
+        if not refuses(result.overall_result):
             await self._eventbus.publish(
                 OrderValidatedEvent(
                     account_id=self._account_id,
@@ -1713,10 +1700,7 @@ class RuleEngine:
         )
         result = self.evaluate(context, skip=skip)
 
-        if result.overall_result in (
-            RuleResult.BLOCK,
-            RuleResult.REJECT,
-        ):
+        if refuses(result.overall_result):
             logger.warning(
                 "주문 정정 거부: order=%s bot=%s — %s",
                 event.order_id,
