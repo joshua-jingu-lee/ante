@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ante.account.models import TradingMode
 from ante.approval.params import (
@@ -21,7 +21,14 @@ logger = logging.getLogger(__name__)
 
 EXCLUDED_TYPES: frozenset[str] = frozenset({"strategy_adopt", "strategy_retire"})
 AccountResolver = Callable[[str], Awaitable["Account | None"]]
-AllocationResolver = Callable[[str, str], Awaitable["float | None"]]
+AllocationResolver = Callable[[str, str], Awaitable["BudgetAllocation | None"]]
+
+
+class BudgetAllocation(NamedTuple):
+    """봇의 할당과 그 통화. 둘은 같은 Treasury에서 읽는다."""
+
+    allocated: float
+    currency: str
 
 
 @dataclass(frozen=True)
@@ -29,6 +36,7 @@ class AutoApproveConfig:
     """전결 설정.
 
     system.toml의 [approval.auto_approve] 섹션에 대응한다.
+    budget_change_max는 원화의 금액이다.
     """
 
     enabled: bool = False
@@ -111,7 +119,7 @@ class AutoApproveEvaluator:
         bot_id = parsed.bot_id
         amount = float(parsed.amount)
         try:
-            allocated = await self.allocation_resolver(account_id, bot_id)
+            found = await self.allocation_resolver(account_id, bot_id)
         except Exception:
             logger.warning(
                 "전결 판단용 할당 조회 실패: account_id=%s bot_id=%s",
@@ -120,9 +128,12 @@ class AutoApproveEvaluator:
                 exc_info=True,
             )
             return False
-        if allocated is None:
+        if found is None:
             return False
-        return abs(amount - allocated) <= self.config.budget_change_max
+        return (
+            found.currency == "KRW"
+            and abs(amount - found.allocated) <= self.config.budget_change_max
+        )
 
     async def _should_auto_approve_bot_create(self, params: dict[str, Any]) -> bool:
         """Account.trading_mode 기반 bot_create 자동승인 판단."""

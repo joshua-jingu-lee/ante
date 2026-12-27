@@ -13,6 +13,7 @@ from ante.approval.auto_approve import (
     EXCLUDED_TYPES,
     AutoApproveConfig,
     AutoApproveEvaluator,
+    BudgetAllocation,
 )
 from ante.approval.models import ApprovalStatus
 from ante.approval.service import ApprovalService
@@ -596,12 +597,12 @@ _LIMIT = 5_000_000
 
 
 def _allocation_resolver(allocated: float | None, calls: list | None = None):
-    async def resolve(account_id: str, bot_id: str) -> float | None:
+    async def resolve(account_id: str, bot_id: str) -> BudgetAllocation | None:
         if calls is not None:
             calls.append((account_id, bot_id))
         if (account_id, bot_id) != (_ACC, _BOT):
             return None
-        return allocated
+        return None if allocated is None else BudgetAllocation(allocated, "KRW")
 
     return resolve
 
@@ -955,8 +956,8 @@ class TestBudgetChangeServiceActualAllocation:
     async def test_wired_evaluator_reads_actual_allocation(self, funded_enabled):
         """기동이 주입한 할당 읽기는 그 계좌의 그 봇의 할당을 돌려준다."""
         ev = funded_enabled.s.approval_service._auto_approve
-        assert await ev.allocation_resolver(_ACC, _BOT) == _ALLOCATED
-        assert await ev.allocation_resolver(_ACC, "bot-new") == 0.0
+        assert await ev.allocation_resolver(_ACC, _BOT) == (_ALLOCATED, "KRW")
+        assert await ev.allocation_resolver(_ACC, "bot-new") == (0.0, "KRW")
         assert await ev.allocation_resolver("acc-none", _BOT) is None
 
 
