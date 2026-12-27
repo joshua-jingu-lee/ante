@@ -14,11 +14,10 @@ import json
 import logging
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, NamedTuple
 
 from ante.core import clock
@@ -110,12 +109,13 @@ class Ledger(CutExchange):
         return super().get(url, headers, params)
 
 
-async def sync(
+@contextmanager
+def faults(
     desk: Desk,
     outcome: str,
     midway: Callable[[], Awaitable[None]] | None = None,
-) -> None:
-    """실전의 동기화 한 번을 그 결과로 끝낸다. ``midway`` 는 보유를 묻기 직전에 돈다."""
+) -> Iterator[None]:
+    """블록 안의 동기화가 그 결과로 끝난다. ``midway`` 는 보유를 묻기 직전에 돈다."""
     treasury: Any = desk.treasury
     exchange: Any = desk.exchange
     broker: Any = desk.broker
@@ -151,15 +151,26 @@ async def sync(
     treasury._save_state, broker.get_positions = saving, asking
     treasury._eventbus.publish = publishing
     desk.positions.get_all_positions = reading  # type: ignore[method-assign]
-    failed = False
     try:
-        await treasury._do_sync(broker, desk.positions)
-    except Exception:
-        failed = True
+        yield
     finally:
         del treasury._save_state, broker.get_positions
         del treasury._eventbus.publish, desk.positions.get_all_positions
         exchange.refuse, exchange.cut = "", {}
+
+
+async def sync(
+    desk: Desk,
+    outcome: str,
+    midway: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    """실전의 동기화 한 번을 그 결과로 끝낸다."""
+    failed = False
+    with faults(desk, outcome, midway):
+        try:
+            await desk.treasury._do_sync(desk.broker, desk.positions)
+        except Exception:
+            failed = True
     assert failed is (outcome != WHOLE), outcome
 
 
@@ -303,6 +314,10 @@ async def judge(desk: Desk, order: str = LIMIT_BUY, quantity: float = 1.0) -> Ve
     return Verdict(not refusals, "".join(refusals), notices)
 
 
+_NOISY = ("ante.treasury.treasury", "ante.rule.engine", "ante.broker.kis")
+"칸마다 경고를 남기는 로거. 격자가 도는 동안 오류만 남긴다."
+
+
 @asynccontextmanager
 async def opened(path: Path, hand: Any = None) -> AsyncIterator[Desk]:
     """실전투자 계좌와 봇 하나. 끝에 봇과 DB를 닫는다."""
@@ -312,19 +327,25 @@ async def opened(path: Path, hand: Any = None) -> AsyncIterator[Desk]:
     exchange = Ledger()
     hands.exchange = exchange
     hands.broker = adapter(exchange)  # type: ignore[arg-type]
-    logging.disable(logging.CRITICAL)
+    levels = {logging.getLogger(name): 0 for name in _NOISY}
+    for logger in levels:
+        levels[logger] = logger.level
+        logger.setLevel(logging.ERROR)
     with clock.use_clock(hands.clock):
         try:
             desk = await hands.boot()
             await desk.hold()
             exchange.holding = None
             desk.hand = hands.clock  # type: ignore[attr-defined]
+            desk.hands = hands  # type: ignore[attr-defined]
             desk.treasury._sync_interval_seconds = INTERVAL
             yield desk
         finally:
-            logging.disable(logging.NOTSET)
+            for logger, level in levels.items():
+                logger.setLevel(level)
             for made in hands.opened:
-                await made.shut()
+                if made.db._writer is not None:
+                    await made.shut()
 
 
 async def show(
@@ -423,16 +444,21 @@ def written(table: Path, name: str) -> list[str]:
     return " ".join(json.loads(table.read_text(encoding="utf-8"))[name]).split()
 
 
+def fingerprint(table: Path, name: str) -> str:
+    """고치기 전의 표의 지문(사유와 알림까지)."""
+    return str(json.loads(table.read_text(encoding="utf-8"))[name])
+
+
 async def judge_before(
     desk: Desk, order: str = LIMIT_BUY, quantity: float = 1.0
 ) -> Verdict:
     """고치기 전의 판정: 총 노출과 총 자산을 자금의 요약에서 그대로 읽는다."""
     treasury: Any = desk.treasury
     summary = treasury.get_summary()
-    treasury.get_exposure_inputs = lambda: SimpleNamespace(
-        total_exposure=summary["ante_eval_amount"],
-        total_asset=summary["total_evaluation"],
-        unavailable="",
+    treasury.get_exposure_inputs = lambda: (
+        summary["ante_eval_amount"],
+        summary["total_evaluation"],
+        "",
     )
     try:
         return await judge(desk, order, quantity)
