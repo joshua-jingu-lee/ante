@@ -153,12 +153,17 @@ class BrokerAdapter(ABC):
 
     @abstractmethod
     async def cancel_order(
-        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+        self,
+        order_id: str,
+        *,
+        stop_limit: StopLimitTerms | None = None,
+        once: bool = False,
     ) -> bool:
         """주문 취소.
 
         Args:
             stop_limit: 원주문이 스톱지정가이면 그 지정가와 조건 가격
+            once: 한 번만 보내고 실패를 차단기에 적지 않는다
 
         Returns:
             성공 여부

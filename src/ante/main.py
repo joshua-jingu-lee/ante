@@ -1597,6 +1597,7 @@ async def _restore_bots(s: Services) -> None:
     if s.bot_manager is None:
         return
     await s.bot_manager.restore_bots()
+    s.bot_manager.start_leftover_orders()
 
 
 async def _init_feed(s: Services) -> None:

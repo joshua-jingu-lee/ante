@@ -318,7 +318,7 @@ class SignalChannel:
         elif isinstance(event, OrderFailedEvent):
             status = "failed"
             reason = event.error_message
-        elif isinstance(event, OrderCancelFailedEvent):
+        elif isinstance(event, OrderCancelFailedEvent) and not event.retry:
             status = "cancel_failed"
             reason = event.error_message
         elif isinstance(event, OrderModifyExecutedEvent):
