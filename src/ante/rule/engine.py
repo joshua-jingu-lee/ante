@@ -297,6 +297,11 @@ def _consume(event: object) -> bool:
     return decided
 
 
+def _approve(event: object) -> None:
+    """정정의 승인을 적는다. 판정을 끝까지 마친 처리기의 마지막 문장만 부른다."""
+    object.__setattr__(event, "_approved", True)
+
+
 RULE_REGISTRY: dict[str, type[Rule]] = {
     "daily_loss_limit": DailyLossLimitRule,
     "total_exposure_limit": TotalExposureLimitRule,
@@ -1719,6 +1724,9 @@ class RuleEngine:
                 result.rejection_reason,
             )
             await self._reject_modify(event, result.rejection_reason)
+            return
+
+        _approve(event)
 
     def _release_rules_unavailable(self, category: str) -> None:
         """``rule`` category 재로드가 성공했으면 룰 로드 실패 상태를 푼다."""

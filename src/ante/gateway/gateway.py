@@ -907,6 +907,16 @@ class APIGateway:
                 )
             )
 
+        if getattr(event, "_approved", False) is not True:
+            logger.error(
+                "주문 정정 거부(규칙의 승인 없음): %s (account=%s)",
+                event.order_id,
+                account_id,
+            )
+            await _reject("modify_not_approved")
+            return
+        object.__setattr__(event, "_approved", False)
+
         new_price = event.price
         if new_price is None or not _is_finite_number(new_price) or new_price <= 0:
             logger.warning(
