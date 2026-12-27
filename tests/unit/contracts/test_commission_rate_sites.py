@@ -47,6 +47,8 @@ ACCOUNTS = Counter(
         (SERVICE, FROM_ROW): 1,
         # 규칙의 조회에만 쓰고 저장하지 않는 계좌
         (RULE_CLI, UNSET): 1,
+        # 조회에만 쓰고 저장하지 않는 계좌: 통화를 묻는다
+        ("cli/commands/strategy.py", UNSET): 1,
     }
 )
 WRITES = Counter(
