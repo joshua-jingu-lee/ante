@@ -32,7 +32,8 @@ ante = "ante.cli.main:cli"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    # faulthandler_exit_on_timeout이 9.0부터 있다 (#3970)
+    "pytest>=9.0",
     "pytest-asyncio>=0.24",
     "pytest-cov>=6.0",
     "pytest-xdist>=3.5",
@@ -50,6 +51,10 @@ packages = ["src/ante"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = ["--import-mode=importlib"]
+# 테스트 하나(준비와 본문과 정리의 합)의 시간 제한(초). 넘으면 스택을 표준 오류에 남기고
+# 그 프로세스를 끝낸다. 정의는 여기 한 곳이고 명령줄에 되풀이하지 않는다 (#3970).
+faulthandler_timeout = 600
+faulthandler_exit_on_timeout = true
 # pandas-ta 0.4.71b0 import 시점의 mode.copy_on_write deprecation
 # (pandas 3.0+에서 항상 enabled, pandas 4.0에서 제거 예정).
 # 메시지 정규식 + DeprecationWarning 결합으로 pandas 2.x 환경에서도
