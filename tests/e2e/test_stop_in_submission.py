@@ -5,7 +5,7 @@
 간다. 놓은 뒤에는 계좌의 체결 모드대로 접수되거나 거절된다.
 
 기대의 근거는 스펙 treasury 03의 「취소/실패」다: 정지는 열린 주문과 제출 중인 매수의
-예약을 남기고, 제출이 실패하면 실패의 처리가 푼다. mock 계좌의 매수 수수료율은 0이다.
+예약을 남기고, 제출이 실패하면 실패의 처리가 푼다. 예약에는 계좌의 매수 수수료가 든다.
 
 접수의 칸은 열린 매수를 남긴 채 끝낸다. 공통 판정이 그 매수의 예약을 본다. 값은 모두
 모아 두고 데몬을 멈춘 뒤에 단언한다 — 어긋나도 공통 판정이 돌게 하기 위해서다.
@@ -38,7 +38,7 @@ PRICE = 10_000
 QUANTITY = 3
 INITIAL_CASH = 1_000_000
 ALLOCATION = 500_000
-COST = PRICE * QUANTITY
+COST = round(PRICE * QUANTITY * 1.00015, 6)
 DELAY_POLLS = 1000
 BALANCE_SYNC_SECONDS = 20.0
 SUBMIT_SECONDS = 30.0
@@ -66,7 +66,7 @@ class Answer:
 
     broker_config: tuple[str, ...]
     orders: tuple[int, list[str]]
-    funds: tuple[int, int]
+    funds: tuple[float, float]
 
 
 ACCEPTED = Answer(
@@ -172,7 +172,7 @@ def _funds(daemon: DaemonHarness) -> tuple[float, float]:
     """봇의 (예약, 가용)."""
     budgets = daemon.cli("treasury", "budgets", "--account", ACCOUNT_ID)["data"]
     (budget,) = [b for b in budgets["budgets"] if b["bot_id"] == BOT_ID]
-    return float(budget["reserved"]), float(budget["available"])
+    return round(float(budget["reserved"]), 6), round(float(budget["available"]), 6)
 
 
 def _released_by_the_stop(daemon: DaemonHarness) -> int:
