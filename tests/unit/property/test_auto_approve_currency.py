@@ -20,11 +20,13 @@ from ante.approval.auto_approve import AutoApproveEvaluator
 from tests.unit import test_auto_approve_currency as fixed
 
 _NEAR = ["KRW", "krw", "Krw", "KRW ", " KRW", "KRW\n", "KRW\x00", "KRWT", "USD", ""]
-_currencies = st.sampled_from(_NEAR) | st.text(max_size=5) | st.none()
+_other = st.sampled_from(_NEAR) | st.text(max_size=5) | st.none()
+_currencies = st.booleans().flatmap(lambda krw: st.just("KRW") if krw else _other)
 _amounts = st.integers(min_value=0, max_value=10**9) | st.floats(
     min_value=0, max_value=1e9
 )
-_near_limit = st.integers(min_value=-fixed.LIMIT - 1, max_value=fixed.LIMIT + 1)
+_deltas = st.sampled_from([0, 1, -1, fixed.LIMIT, -fixed.LIMIT, fixed.LIMIT + 1])
+_near = (_deltas | st.integers(-fixed.LIMIT, fixed.LIMIT)).map(lambda d: ("near", d))
 
 Wired = tuple[AutoApproveEvaluator, fixed.FakeTreasuries]
 
@@ -42,9 +44,9 @@ def wired() -> Wired:
 @given(
     currency=_currencies,
     allocated=st.none() | _amounts,
-    asked=_amounts | _near_limit.map(lambda delta: ("near", delta)),
+    asked=_near | _near | _amounts,
     enabled=st.sampled_from([True, True, True, False]),
-    limit=st.sampled_from([0, 1, fixed.LIMIT, 10**12]),
+    limit=st.sampled_from([fixed.LIMIT, fixed.LIMIT, 10**12, 1, 0]),
 )
 def test_auto_approval_implies_krw(
     wired: Wired,
