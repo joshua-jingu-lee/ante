@@ -22,8 +22,32 @@ _MIN_FILES = 500
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _WAITS = (ast.Await, ast.AsyncFor, ast.AsyncWith)
 
-# (파일, 함수) -> 그대로 두는 까닭. 조건을 기다리는 자리는 여기에 넣지 않는다.
-_EXCEPTIONS: dict[tuple[str, str], str] = {}
+# (파일, 함수) -> 그대로 두는 까닭. 쉬어도 되는 조건 대기는 여기에 넣지 않는다.
+_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("tests/unit/kis_overseas_wire.py", "_Response.iter_chunked"): (
+        "기다림이 아니라 조각마다 차례를 한 번 넘기는 가짜 응답이다"
+    ),
+    (
+        "tests/unit/test_bot_restart.py",
+        "_passing_running.spin",
+    ): "다음 실패 앞에 잠깐 서는 RUNNING을 본다",
+    (
+        "tests/unit/test_bot_supervised_gateway.py",
+        "test_cancelled_sweep_leaves_no_registry_entry",
+    ): "등록부에 정리가 잠깐 있는 때를 본다",
+    (
+        "tests/unit/test_notification_rate_limit_wait.py",
+        "_until",
+    ): "작업자의 대기가 끝나기 전의 차례에 다음 알림을 넣는다",
+    (
+        "tests/unit/test_treasury_reservation_restart.py",
+        "test_failed_reclaim_keeps_sync_and_retries_next_round",
+    ): "다음 바퀴가 예약을 풀기 전의 상태를 본다",
+    (
+        "tests/unit/test_unfinished_lists_unchanged.py",
+        "test_ten_minutes_after_a_boot_send_the_same_requests.order_meanwhile",
+    ): "폴의 몇 번째 요청 바로 뒤에 주문을 세운다 — 쉬면 폴이 먼저 끝나기도 한다",
+}
 
 
 def _own_nodes(node: ast.AST) -> Iterator[ast.AST]:
