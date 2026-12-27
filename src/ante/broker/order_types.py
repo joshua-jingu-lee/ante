@@ -10,6 +10,10 @@ from ante.broker.registry import BROKER_REGISTRY
 _VIRTUAL_FILLABLE: frozenset[str] = frozenset({"market", "limit"})
 
 
+class OrderTypesUnknownError(Exception):
+    """받는 주문 유형의 정의가 예외를 냈거나 집합이 아닌 값을 답했다."""
+
+
 def account_order_types(
     broker_type: str, broker_config: object, trading_mode: str
 ) -> frozenset[str]:
