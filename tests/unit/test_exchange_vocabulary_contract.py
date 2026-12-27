@@ -51,6 +51,7 @@ from ante.data.store import ParquetStore
 from ante.eventbus.bus import EventBus
 from ante.member.models import Member, MemberRole, MemberType
 from ante.strategy.validator import StrategyValidator
+from tests.unit.kis_overseas_wire import RefusingSession
 
 # 의도된 단일 상수만 리터럴로 둔다(canonical 집합은 SSOT import).
 #  - SAMPLE: #1561 시그니처(어떤 신규 입력 경계에서도 거부).
@@ -105,6 +106,9 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (``fetch_public_instruments``)가 ``RuntimeError`` 로 실패하게 한다 —
     실 네트워크/broker 호출 0(canonical-sync 는 "invalid 로 분류되지
     않음"만 단언하므로 stub 으로 충분 — 테스트 의미 불변).
+
+    미국의 종목 마스터는 어댑터 없이 받으므로 ``aiohttp.ClientSession`` 자체를 모든
+    요청이 실패하는 가짜로 바꾼다(#3938).
     """
     cfg_dir = tmp_path / "cli_config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -130,6 +134,7 @@ def _isolated_cli_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             raise RuntimeError("contract 테스트는 실제 종목 마스터를 내려받지 않는다.")
 
     monkeypatch.setattr("ante.broker.kis.KISAdapter", _StubKISAdapter)
+    monkeypatch.setattr("aiohttp.ClientSession", RefusingSession)
     yield
 
 

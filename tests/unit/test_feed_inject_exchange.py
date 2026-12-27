@@ -259,37 +259,49 @@ BAD_SYMBOLS = {
 
 @pytest.mark.parametrize("name", ["bars", "empty"])
 @pytest.mark.parametrize("symbol", BAD_SYMBOLS.values(), ids=BAD_SYMBOLS)
+@pytest.mark.parametrize("exchange", ["US", "NYSE"])
 def test_unusable_symbol_is_refused_before_the_file_is_read(
-    request: pytest.FixtureRequest, data: Path, symbol: str, name: str
+    request: pytest.FixtureRequest, data: Path, exchange: str, symbol: str, name: str
 ) -> None:
+    """``US`` 는 꼴이 먼저 거부한다. ``NYSE`` 의 칸이 경로와 공백의 검사를 잠근다."""
     csv = request.getfixturevalue(name)
     with patch("polars.read_csv", side_effect=AssertionError("파일을 읽었다")):
-        result = _inject(csv, data, symbol, "--exchange", "US", fmt="json")
+        result = _inject(csv, data, symbol, "--exchange", exchange, fmt="json")
     _assert_refused(result, data, "FEED_INJECT_INVALID_SYMBOL")
     assert sorted(p.name for p in data.parent.iterdir() if p.suffix == ".csv") == [
         csv.name
     ]
 
 
-@pytest.mark.parametrize("symbol", ["A" * 255, "가" * 85], ids=["ascii", "korean"])
+@pytest.mark.parametrize(
+    ("symbol", "exchange"),
+    [("A" * 255, "US"), ("가" * 85, "NYSE")],
+    ids=["ascii", "korean"],
+)
 async def test_the_longest_directory_name_is_accepted(
-    bars: Path, data: Path, symbol: str
+    bars: Path, data: Path, symbol: str, exchange: str
 ) -> None:
     """종목은 디렉터리의 이름이고 한도는 255바이트다. 확장자가 붙지 않는다."""
     assert len(os.fsencode(symbol)) == 255
-    result = _inject(bars, data, symbol, "--exchange", "US", fmt="json")
+    result = _inject(bars, data, symbol, "--exchange", exchange, fmt="json")
     assert result.exit_code == 0, result.output
-    assert _files(data) == [f"ohlcv/1d/US/{symbol}/2026-01.parquet"]
-    assert await _bot_closes(data, "US", symbol) == [105.0, 110.0]
+    assert _files(data) == [f"ohlcv/1d/{exchange}/{symbol}/2026-01.parquet"]
+    assert await _bot_closes(data, exchange, symbol) == [105.0, 110.0]
 
 
 @pytest.mark.parametrize("symbol", ["BRK.B", "BF-B", "A B", "애플"])
 def test_other_symbols_are_left_to_the_symbol_contract(
     bars: Path, data: Path, symbol: str
 ) -> None:
-    """형식은 여기서 정하지 않는다. 경로가 되는 이름은 받는다."""
-    assert _inject(bars, data, symbol, "--exchange", "US").exit_code == 0
-    assert _files(data) == [f"ohlcv/1d/US/{symbol}/2026-01.parquet"]
+    """``US`` 의 꼴은 core가 정한다. 꼴이 없는 거래소는 경로가 되는 이름을 받는다."""
+    result = _inject(bars, data, symbol, "--exchange", "US", fmt="json")
+    if symbol == "BRK.B":
+        assert result.exit_code == 0, result.output
+        assert _files(data) == [f"ohlcv/1d/US/{symbol}/2026-01.parquet"]
+        return
+    _assert_refused(result, data, "FEED_INJECT_INVALID_SYMBOL")
+    assert _inject(bars, data, symbol, "--exchange", "NYSE").exit_code == 0
+    assert _files(data) == [f"ohlcv/1d/NYSE/{symbol}/2026-01.parquet"]
 
 
 @pytest.mark.parametrize(
@@ -323,15 +335,20 @@ def _frame() -> pl.DataFrame:
 @pytest.mark.parametrize(
     ("symbol", "exchange"),
     [("AAPL", "LSE"), ("AAPL", "../x"), ("../x", "KRX")]
-    + [(symbol, "US") for symbol in BAD_SYMBOLS.values()],
-    ids=["unknown-exchange", "exchange-path", "krx-path", *BAD_SYMBOLS],
+    + [(symbol, "US") for symbol in BAD_SYMBOLS.values()]
+    + [(symbol, "NYSE") for symbol in BAD_SYMBOLS.values()],
+    ids=[
+        *("unknown-exchange", "exchange-path", "krx-path"),
+        *BAD_SYMBOLS,
+        *(f"{name}-no-shape" for name in BAD_SYMBOLS),
+    ],
 )
 def test_injecting_a_frame_refuses_the_same_values(
     data: Path, symbol: str, exchange: str
 ) -> None:
     with pytest.raises(ValueError) as caught:
         _injector(data).inject_dataframe(_frame(), symbol, exchange=exchange)
-    if exchange == "US":
+    if exchange in {"US", "NYSE"}:
         assert isinstance(caught.value, InjectSymbolError)
         assert caught.value.code == "FEED_INJECT_INVALID_SYMBOL"
     assert not data.exists()

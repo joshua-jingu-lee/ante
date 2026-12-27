@@ -1831,7 +1831,7 @@ ante instrument sync [OPTIONS]
 
 | 옵션 | 필수 | 타입 | 기본값 | 설명 |
 |------|------|------|--------|------|
-| `--exchange` | - | TEXT | KRX | 거래소 (기본: KRX) |
+| `--exchange` | - | TEXT | KRX | 거래소 (KRX 또는 US, 기본: KRX) |
 | `--db-path` | - | TEXT | — | DB 경로 (미지정 시 config_dir 기반) |
 
 
