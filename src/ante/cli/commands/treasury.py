@@ -44,7 +44,7 @@ _KST = timezone(timedelta(hours=9))
 
 
 def _today_kst() -> date:
-    """스냅샷 키와 같은 기준(KST)의 오늘 날짜."""
+    """KST의 오늘. 하루가 한국 시각인 계좌에서는 스냅샷의 날짜와 같은 기준이다."""
     return clock.now(_KST).date()
 
 
