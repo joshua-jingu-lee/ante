@@ -32,15 +32,17 @@ from tests.unit._readiness_gate_helpers import make_account
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, until
 from tests.unit._unfinished_rig import (
     ACCOUNT,
+    CUTS,
     HISTORY,
     HOLDINGS,
     KEY_NOT_TEXT,
     LAST_PAGE,
     LOT,
+    NEXT_KEY_NOT_TEXT,
     NO_KEYS,
     NOTICE,
     RECOVERED,
-    SHAPES,
+    UNSAID,
     CutExchange,
     bind,
     books,
@@ -105,7 +107,7 @@ async def _straight(
 # ── 대사 ──
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("actual", [LOT, 7.0, 0.0])
 async def test_a_reconcile_without_the_whole_holdings_corrects_nothing(
     tmp_path: Path, hands: Hands, shape: str, actual: float
@@ -158,7 +160,7 @@ async def _synced(hands: Hands, shape: str) -> tuple[Desk, CutExchange, Any]:
     return desk, exchange, first
 
 
-@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID, NEXT_KEY_NOT_TEXT])
 async def test_the_received_rows_value_the_account_and_end_nothing(
     tmp_path: Path, hands: Hands, shape: str
 ) -> None:
@@ -264,7 +266,7 @@ COMMANDS: dict[str, tuple[str, dict[str, Any], str]] = {
 }
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("command", COMMANDS)
 async def test_the_ipc_commands_end_in_the_error(
     hands: Hands, command: str, shape: str

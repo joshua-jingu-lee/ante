@@ -98,7 +98,8 @@ class CutExchange(Exchange):
     ``hidden`` 의 주문은 받지 못한 쪽에 있다. ``failures`` 의 예외는 조회마다 하나씩
     먼저 난다. ``positions`` 는 종목마다의 보유 수량이고 ``prices`` 는 그 시세다.
     ``partly`` 의 주문은 받은 쪽에 그만큼 체결된 행이 있고 나머지는 받지 못한 쪽의
-    행에 있다. ``slotless`` 에 적은 목록은 행이 없으면 행의 자리도 없이 그 코드로 온다.
+    행에 있다. ``slotless`` 에 적은 목록은 행이 없으면 행의 자리도 없이 그 코드로
+    온다. ``short`` 는 꽉 찬 쪽에서 모자란 행의 수다.
     """
 
     def __init__(self) -> None:
@@ -110,6 +111,7 @@ class CutExchange(Exchange):
         self.prices: dict[str, float] = {}
         self.partly: dict[str, float] = {}
         self.slotless: dict[str, str] = {}
+        self.short = 0
         self.asked: list[str] = []
 
     def _rows(self, name: str) -> list[dict[str, Any]]:
@@ -126,7 +128,7 @@ class CutExchange(Exchange):
                 for symbol, quantity in self.positions.items()
                 if not (name in self.cut and symbol in self.hidden)
             ]
-        if name not in self.cut:
+        if name not in self.cut and name not in self.slotless:
             return [order.row for order in self.orders.values()]
         return [
             {
@@ -166,7 +168,7 @@ class CutExchange(Exchange):
             first,
             self._rows(name),
             _FILLER[name],
-            _FULL[name, paper],
+            _FULL[name, paper] - self.short,
         )
         body = {"rt_cd": "0", **paged, "output2": [self._totals()]}
         if name in self.slotless and not paged.get("output1"):
