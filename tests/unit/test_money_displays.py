@@ -418,6 +418,24 @@ async def test_a_notice_in_won_has_the_warning_of_its_row(
     )
 
 
+async def test_a_fill_of_an_unknown_account_warns_for_the_row_and_the_notice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """메모리에 없는 계좌는 계좌 서비스가 물을 때마다 스스로 경고한다: 두 줄이다."""
+    ghost = "ghost"
+    async with daemon(tmp_path / "a.db", monkeypatch, WON) as made:
+        with caplog.at_level(logging.WARNING, logger="ante.account.service"):
+            caplog.clear()
+            assert await virtual_fill(made, ghost, "KRX")
+            text = f"모르는 계좌의 거래를 KRX와 KRW로 적는다: account={ghost}"
+            assert [m for m in caplog.messages if ghost in m] == [text]
+            await made.services.fill_outbox_publisher.catch_up_once()
+            assert [m for m in caplog.messages if "모르는 계좌의" in m] == [text] * 2
+
+
 # ── 섞인 합 ──
 
 
