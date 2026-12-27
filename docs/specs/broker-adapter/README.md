@@ -18,7 +18,7 @@
 | [06-broker-presets.md](06-broker-presets.md) | BROKER_PRESETS — 브로커 기본값 프리셋 |
 | [07-kis-base-adapter.md](07-kis-base-adapter.md) | KISBaseAdapter — KIS 공통 레이어 |
 | [08-kis-domestic-adapter.md](08-kis-domestic-adapter.md) | KISDomesticAdapter — 국내주식 전용 |
-| [09-kis-overseas-adapter.md](09-kis-overseas-adapter.md) | KISOverseasAdapter — 해외주식 전용 (1.1 범위) |
+| [09-kis-overseas-adapter.md](09-kis-overseas-adapter.md) | KISOverseasAdapter — 해외주식 전용 |
 | [10-commission-info.md](10-commission-info.md) | CommissionInfo |
 | [11-order-flow.md](11-order-flow.md) | 주문 처리 흐름 |
 | [12-test-broker-adapter.md](12-test-broker-adapter.md) | TestBrokerAdapter — 개발/검증용 테스트 브로커 |

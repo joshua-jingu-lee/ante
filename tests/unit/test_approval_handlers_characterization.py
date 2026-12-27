@@ -175,6 +175,8 @@ class _BotManager:
 
 
 class _Treasury:
+    currency = "KRW"
+
     def __init__(self, log: _Log, unallocated: float) -> None:
         self._log = log
         self.unallocated = unallocated

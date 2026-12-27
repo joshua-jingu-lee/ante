@@ -6,26 +6,36 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import gzip
 import importlib.util
 import io
 import logging
-import lzma
 import struct
 import sys
 import zipfile
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from functools import partial
 from pathlib import Path
+from typing import Any
 
+import aiohttp
 import polars as pl
 import pytest
+from aiohttp import StreamReader
+from aiohttp.abc import AbstractResolver
+from aiohttp.base_protocol import BaseProtocol
+from aiohttp.http_parser import DeflateBuffer
 
+from ante.broker import kis_overseas_listing
 from ante.broker.exceptions import APIError, BrokerError
 from ante.broker.kis_overseas_listing import (
     US_EXCHANGES,
     Listing,
     OverseasListing,
     ante_symbol,
+    download,
     load_listing,
     parse_listing,
 )
@@ -43,6 +53,7 @@ from tests.unit.kis_overseas_master import (
     row,
     text,
 )
+from tests.unit.kis_overseas_wire import FakeWire, Reply
 
 DAY = 86_400
 LOGGER = "ante.broker.kis_overseas_listing"
@@ -352,11 +363,8 @@ def _bad_offset() -> bytes:
 
 PLAIN = master("NYS", [row("NYS", "KO")])
 ARCHIVE_FAULTS: dict[str, tuple[bytes, type[Exception]]] = {
-    "unknown-method": (_patched(PLAIN, 8, 10, 99), NotImplementedError),
     "encrypted": (_patched(PLAIN, 6, 8, 1), RuntimeError),
     "bad-deflate": (_payload_broken(zipfile.ZIP_DEFLATED), zlib.error),
-    "bad-bzip2": (_patched(PLAIN, 8, 10, zipfile.ZIP_BZIP2), OSError),
-    "bad-lzma": (_payload_broken(zipfile.ZIP_LZMA), lzma.LZMAError),
     "bad-checksum": (_payload_broken(zipfile.ZIP_STORED), zipfile.BadZipFile),
     "bad-name": (_bad_name(), UnicodeDecodeError),
     "bad-offset": (_bad_offset(), zipfile.BadZipFile),
@@ -372,6 +380,99 @@ async def test_archive_faults_become_broker_errors(fault: str) -> None:
     with pytest.raises(BrokerError, match="NYS .*압축을 풀지 못했습니다") as caught:
         _parse(masters() | {"NYS": data})
     assert isinstance(caught.value.__cause__, raised)
+
+
+def _with_method(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as packed:
+        packed.writestr(member("NYS"), text([row("NYS", "KO")] * 200).encode("cp949"))
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _patched(PLAIN, 8, 10, 99),
+        _patched(PLAIN, 8, 10, zipfile.ZIP_BZIP2),
+        _payload_broken(zipfile.ZIP_LZMA),
+        _with_method(zipfile.ZIP_BZIP2),
+        _with_method(zipfile.ZIP_LZMA),
+    ],
+    ids=["unknown", "bad-bzip2", "bad-lzma", "whole-bzip2", "whole-lzma"],
+)
+def test_other_methods_are_refused_before_unpacking(data: bytes) -> None:
+    """온전한 압축이어도 저장과 deflate가 아니면 풀지 않는다."""
+    with pytest.raises(BrokerError, match="받지 않는 압축의 방식") as caught:
+        _parse(masters() | {"NYS": data})
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_stored_and_deflated_archives_are_read(method: int) -> None:
+    assert "KO" in _parse(masters() | {"NYS": _with_method(method)}).symbols
+
+
+def _claiming(size: int) -> bytes:
+    """압축을 푼 크기의 칸을 ``size`` 로 바꾼 파일."""
+    changed = bytearray(PLAIN)
+    start = PLAIN.index(b"PK\x01\x02")
+    changed[start + 24 : start + 28] = struct.pack("<I", size)
+    return bytes(changed)
+
+
+UNPACKED = len(text([row("NYS", "KO")]).encode("cp949"))
+SIZES: dict[str, tuple[bytes, int, str]] = {
+    "same": (PLAIN, UNPACKED, ""),
+    "one-over": (PLAIN, UNPACKED - 1, "푼 크기가 상한"),
+    "claims-more": (_claiming(UNPACKED * 100), UNPACKED, ""),
+    "claims-more-and-is-over": (
+        _claiming(UNPACKED * 100),
+        UNPACKED - 1,
+        "푼 크기가 상한",
+    ),
+    "claims-less": (_claiming(1), UNPACKED, "압축을 풀지 못했습니다"),
+    "claims-less-and-is-over": (
+        _claiming(1),
+        UNPACKED - 1,
+        "압축을 풀지 못했습니다",
+    ),
+}
+
+
+@pytest.mark.parametrize("cell", SIZES)
+def test_the_unpacked_size_is_counted_not_believed(
+    cell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """크게 적은 머리는 실제가 상한의 안이면 읽는다. 작게 적은 머리는 틀린 압축이다."""
+    data, limit, reason = SIZES[cell]
+    monkeypatch.setattr(kis_overseas_listing, "MAX_UNPACKED", limit)
+    exchange = US_EXCHANGES[1]
+    if not reason:
+        assert len(kis_overseas_listing._text(exchange, data).encode("cp949")) == (
+            UNPACKED
+        )
+        return
+    with pytest.raises(BrokerError, match=f"NYS .*{reason}"):
+        kis_overseas_listing._text(exchange, data)
+
+
+@pytest.mark.parametrize(
+    "data", [PLAIN, _claiming(UNPACKED * 100)], ids=["true", "claims-more"]
+)
+def test_unpacking_asks_for_one_byte_over_the_limit(
+    data: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """읽기는 한 번이고, 머리의 값이 아니라 상한보다 하나 큰 크기로 불린다."""
+    asked: list[int] = []
+    original = zipfile.ZipExtFile.read
+
+    def recorded(self: zipfile.ZipExtFile, n: int = -1) -> bytes:
+        asked.append(n)
+        return original(self, n)
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", recorded)
+    kis_overseas_listing._text(US_EXCHANGES[1], data)
+    assert asked == [32 * 1024 * 1024 + 1]
 
 
 # ── 행의 거름과 표기 ────────────────────────────────────────────────────────
@@ -761,18 +862,39 @@ async def test_all_follows_the_rules_of_find(manual_clock: ManualClock) -> None:
 
 
 class GatedServer(FakeServer):
-    """``gate`` 가 열릴 때까지 답하지 않는 받기."""
+    """``gate`` 가 열릴 때까지 답하지 않는 받기. ``late`` 는 열린 뒤에 낼 예외다."""
 
     def __init__(self, files: Mapping[str, bytes]) -> None:
         super().__init__(files)
         self.entered = asyncio.Event()
         self.gate = asyncio.Event()
+        self.late: Exception | None = None
 
     async def __call__(self, url: str) -> bytes:
         answer = await super().__call__(url)
         self.entered.set()
         await self.gate.wait()
+        if self.late is not None:
+            raise self.late
         return answer
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    """조건이 참이 될 때까지 기다린다. 10초가 지나면 실패다."""
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.001)
+
+
+@pytest.fixture
+async def loop_errors() -> AsyncIterator[list[str]]:
+    """이벤트 루프가 「거두지 않은 예외」로 알린 글들."""
+    loop = asyncio.get_running_loop()
+    found: list[str] = []
+    loop.set_exception_handler(lambda _, context: found.append(context["message"]))
+    yield found
+    gc.collect()
+    loop.set_exception_handler(None)
 
 
 async def test_questions_together_load_once() -> None:
@@ -790,7 +912,8 @@ async def test_questions_together_load_once() -> None:
     assert len(server.calls) == len(set(server.calls)) == 3
 
 
-async def test_a_cancelled_load_lets_the_next_question_load() -> None:
+async def test_a_cancelled_question_leaves_the_load_to_the_others() -> None:
+    """먼저 물은 쪽이 취소돼도 받던 것을 이어 받는다. 주소마다 한 번이다."""
     server = GatedServer(OLD)
     listing = OverseasListing(server)
     first = asyncio.create_task(listing.find("MOVE"))
@@ -805,7 +928,143 @@ async def test_a_cancelled_load_lets_the_next_question_load() -> None:
     finally:
         first.cancel()
         second.cancel()
+    assert len(server.calls) == len(set(server.calls)) == 3
+
+
+async def test_short_deadlines_do_not_restart_the_load() -> None:
+    """기한이 받기보다 짧은 물음이 되풀이돼도 받기는 한 번이고 끝까지 간다."""
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    for _ in range(10):
+        asked = asyncio.create_task(listing.find("MOVE"))
+        await asyncio.wait_for(server.entered.wait(), 10)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asked, 0.001)
+    assert len(server.calls) == 1
+    server.gate.set()
+    assert await asyncio.wait_for(_outcome(listing, "MOVE"), 10) == "NAS"
+    assert len(server.calls) == len(set(server.calls)) == 3
+
+
+async def _abandoned(server: GatedServer, listing: OverseasListing) -> None:
+    """물음 셋이 기다리다 모두 취소되고, 그 뒤에 받기가 끝난다."""
+    asked = [asyncio.create_task(listing.find("MOVE")) for _ in range(3)]
+    await asyncio.wait_for(server.entered.wait(), 10)
+    await asyncio.sleep(0)
+    for task in asked:
+        task.cancel()
+    await asyncio.gather(*asked, return_exceptions=True)
+    assert all(task.cancelled() for task in asked)
+    server.gate.set()
+    await _until(lambda: listing._loading is None)
+
+
+async def test_an_abandoned_load_that_succeeds_answers_the_next_question(
+    loop_errors: list[str],
+) -> None:
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    await _abandoned(server, listing)
+    assert len(server.calls) == 3
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert len(server.calls) == 3
+    assert loop_errors == []
+
+
+async def test_an_abandoned_load_that_fails_keeps_the_interval(
+    loop_errors: list[str],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = GatedServer(OLD)
+    server.late = APIError("서버가 멈췄다")
+    listing = OverseasListing(server)
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await _abandoned(server, listing)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    server.late = None
+    assert await _outcome(listing, "MOVE") == NOT_LOADED
+    manual_clock.advance(59)
+    assert await _outcome(listing, "MOVE") == NOT_LOADED
+    assert len(server.calls) == 1
+    manual_clock.advance(1)
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert loop_errors == []
+
+
+async def test_an_abandoned_load_with_another_exception_is_logged_once(
+    loop_errors: list[str],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """예외는 오류 로그 한 번으로 남고, 간격 없이 다음 물음이 다시 받는다."""
+    server = GatedServer(OLD)
+    server.late = TimeoutError("늦다")
+    listing = OverseasListing(server)
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await _abandoned(server, listing)
+    assert [(item.levelname, item.getMessage()) for item in caplog.records] == [
+        ("ERROR", "미국 종목 마스터를 받다가 예외가 났습니다: TimeoutError")
+    ]
+    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].exc_info[1] is server.late
+    server.late = None
+    assert await _outcome(listing, "MOVE") == "NAS"
     assert len(server.calls) == 4
+    gc.collect()
+    await asyncio.sleep(0)
+    assert loop_errors == []
+
+
+async def test_questions_together_get_the_same_other_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = GatedServer(OLD)
+    server.late = TimeoutError("늦다")
+    listing = OverseasListing(server)
+    asked = [asyncio.create_task(listing.find("MOVE")) for _ in range(5)]
+    try:
+        await asyncio.wait_for(server.entered.wait(), 10)
+        await asyncio.sleep(0)
+        with caplog.at_level(logging.ERROR, LOGGER):
+            server.gate.set()
+            raised = await asyncio.wait_for(
+                asyncio.gather(*asked, return_exceptions=True), 10
+            )
+    finally:
+        for task in asked:
+            task.cancel()
+    assert all(item is server.late for item in raised)
+    assert len(server.calls) == len(caplog.records) == 1
+
+
+def test_a_running_load_ends_with_the_event_loop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """받는 도중에 이벤트 루프가 끝나면 작업도 취소로 끝나고 로그가 없다."""
+    ended: list[str] = []
+
+    class Endless(FakeServer):
+        async def __call__(self, url: str) -> bytes:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.append(url)
+            raise AssertionError(url)
+
+    async def main() -> OverseasListing:
+        listing = OverseasListing(Endless(OLD))
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(listing.find("MOVE"), 0.01)
+        assert ended == []
+        return listing
+
+    with caplog.at_level(logging.WARNING):
+        listing = asyncio.run(main())
+        gc.collect()
+    assert len(ended) == 1
+    assert listing._loading is None
+    assert caplog.records == []
 
 
 async def test_a_known_symbol_does_not_wait_for_a_load(
@@ -846,3 +1105,238 @@ async def test_other_exceptions_of_fetch_pass_through(
     server.error = None
     server.files = dict(NEW)
     assert await asyncio.wait_for(_outcome(listing, "MOVE"), 10) == "NYS"
+
+
+# ── 내려받기 ────────────────────────────────────────────────────────────────
+
+ROOT = "https://new.real.download.dws.co.kr/common/master"
+URL = f"{ROOT}/nysmst.cod.zip"
+
+
+def _wire(reply: Reply) -> Any:
+    return FakeWire({URL: reply})
+
+
+@pytest.mark.parametrize("chunks", [(b"0123456789",), (b"01234", b"56789"), (b"",)])
+async def test_download_gives_the_bytes_and_sends_nothing_else(
+    chunks: tuple[bytes, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """상한과 같은 크기까지 받는다. 머리말을 싣지 않고 리다이렉트를 끈다."""
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 10)
+    wire = _wire(Reply(chunks=chunks))
+    assert await download(wire, URL) == b"".join(chunks)
+    assert wire.calls == [("GET", URL, {"allow_redirects": False})]
+    assert wire.open == 0
+
+
+DOWNLOADS: dict[str, tuple[Reply, str]] = {
+    "over": (Reply(chunks=(b"0123456789", b"x")), "상한"),
+    "over-in-one-piece": (Reply(chunks=(b"0123456789x",)), "상한"),
+    "over-with-a-length": (
+        Reply(chunks=(b"0123456789x",), headers={"Content-Length": "11"}),
+        "상한",
+    ),
+    "over-with-a-false-length": (
+        Reply(chunks=(b"0123456789x",), headers={"Content-Length": "1"}),
+        "상한",
+    ),
+    "never-ending": (Reply(chunks=(b"x",), repeat=True), "상한"),
+    "301": (Reply(status=301, location=f"{ROOT}/elsewhere"), "상태가 301"),
+    "302": (Reply(status=302, location="http://other.example/file"), "상태가 302"),
+    "304": (Reply(status=304), "상태가 304"),
+    "404": (Reply(status=404), "상태가 404"),
+    "500": (Reply(status=500), "상태가 500"),
+    "204": (Reply(status=204), "상태가 204"),
+    "no-answer": (Reply(hang="get"), "TimeoutError"),
+    "stops-halfway": (Reply(chunks=(b"01",), hang="body"), "TimeoutError"),
+    "refused": (
+        Reply(error=aiohttp.ClientConnectionError("거부")),
+        "ClientConnectionError",
+    ),
+    "cut": (
+        Reply(chunks=(b"01",), body_error=aiohttp.ClientPayloadError("끊김")),
+        "ClientPayloadError",
+    ),
+    "os-error": (Reply(error=ConnectionResetError("끊김")), "ConnectionResetError"),
+    "closed-meanwhile": (Reply(chunks=(b"01",), close_before_body=True), "Client"),
+}
+
+
+@pytest.mark.parametrize("cell", DOWNLOADS)
+async def test_download_failures_are_broker_errors(
+    cell: str, monkeypatch: pytest.MonkeyPatch, manual_clock: ManualClock
+) -> None:
+    """실패는 ``BrokerError`` 이고, 목록은 이어서 60초 동안 다시 받지 않는다."""
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 10)
+    monkeypatch.setattr(kis_overseas_listing, "DOWNLOAD_TIMEOUT", 0.05)
+    reply, reason = DOWNLOADS[cell]
+    wire = _wire(reply)
+    with pytest.raises(BrokerError, match=reason) as caught:
+        await asyncio.wait_for(download(wire, URL), 10)
+    assert "nysmst.cod.zip" in str(caught.value)
+    assert [call[1] for call in wire.calls] == [URL]
+    assert wire.open == 0
+
+    wire = FakeWire({item.master_url: reply for item in US_EXCHANGES})
+    listing = OverseasListing(partial(download, wire))
+    for _ in range(3):
+        assert await asyncio.wait_for(_outcome(listing, "KO"), 10) == NOT_LOADED
+    manual_clock.advance(59)
+    assert await _outcome(listing, "KO") == NOT_LOADED
+    assert len(wire.calls) == 1
+
+
+async def test_a_closed_session_is_a_broker_error(manual_clock: ManualClock) -> None:
+    """실제 세션은 닫힌 뒤에 ``RuntimeError`` 를 내므로 먼저 본다."""
+    session = aiohttp.ClientSession()
+    await session.close()
+    with pytest.raises(BrokerError, match="세션이 닫혔습니다"):
+        await download(session, URL)
+    listing = OverseasListing(partial(download, session))
+    assert await _outcome(listing, "KO") == NOT_LOADED
+
+
+async def test_the_received_size_is_counted_after_transfer_decoding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """실제 ``aiohttp`` 의 해석기에 gzip으로 보낸 본문을 먹인다. 소켓은 없다."""
+    protocol = BaseProtocol(asyncio.get_running_loop())
+    body = StreamReader(protocol, 2**16, loop=asyncio.get_running_loop())
+    packed = gzip.compress(b"0" * 1000)
+    decoder = DeflateBuffer(body, "gzip")
+    decoder.feed_data(packed, len(packed))
+    decoder.feed_eof()
+    assert len(packed) < 100
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 999)
+    wire = _wire(Reply(content=body))
+    with pytest.raises(BrokerError, match="받은 크기가 상한"):
+        await download(wire, URL)
+
+
+class StuckResolver(AbstractResolver):
+    """이름을 묻는 데서 멈추는 가짜 풀이. 실제 풀이도 연결도 하지 않는다."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def resolve(self, host: str, port: int = 0, family: Any = 0) -> list[Any]:
+        self.asked.append(host)
+        await asyncio.Event().wait()
+        raise AssertionError(host)
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.fixture
+async def stuck() -> AsyncIterator[tuple[aiohttp.ClientSession, StuckResolver]]:
+    """실제 세션. 연결은 한 번에 하나라 둘째 받기는 자리를 기다린다."""
+    resolver = StuckResolver()
+    connector = aiohttp.TCPConnector(resolver=resolver, limit=1)
+    session = aiohttp.ClientSession(connector=connector)
+    yield session, resolver
+    await session.close()
+
+
+async def test_closing_a_real_session_during_the_lookup_is_a_broker_error(
+    stuck: tuple[aiohttp.ClientSession, StuckResolver],
+) -> None:
+    """이름을 푸는 받기와 연결의 자리를 기다리는 받기가 모두 ``BrokerError`` 다."""
+    session, resolver = stuck
+    assert isinstance(session.connector, aiohttp.TCPConnector)
+    looking = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(resolver.asked))
+    waiting = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(session.connector._waiters))
+    await session.close()
+    ended = await asyncio.wait_for(
+        asyncio.gather(looking, waiting, return_exceptions=True), 10
+    )
+    assert [type(item) for item in ended] == [BrokerError, BrokerError]
+    assert resolver.asked == ["new.real.download.dws.co.kr"]
+
+
+async def test_closing_a_real_session_fails_every_waiting_question(
+    stuck: tuple[aiohttp.ClientSession, StuckResolver],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """취소가 아니라 실패다. 경고 한 번과 60초의 간격이 남는다."""
+    session, resolver = stuck
+    listing = OverseasListing(partial(download, session))
+    asked = [asyncio.create_task(listing.find("KO")) for _ in range(3)]
+    await _until(lambda: bool(resolver.asked))
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await session.close()
+        ended = await asyncio.wait_for(
+            asyncio.gather(*asked, return_exceptions=True), 10
+        )
+    assert [type(item) for item in ended] == [BrokerError] * 3
+    assert all(NOT_LOADED in str(item) for item in ended)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    server = FakeServer(OLD)
+    listing._fetch = server
+    manual_clock.advance(59)
+    assert await _outcome(listing, "KO") == NOT_LOADED
+    assert server.calls == []
+    manual_clock.advance(1)
+    assert await _outcome(listing, "KO") == "NYS"
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+async def test_a_requested_cancellation_is_never_swallowed(
+    closed: bool, stuck: tuple[aiohttp.ClientSession, StuckResolver]
+) -> None:
+    """받는 작업이 밖에서 취소되면 세션이 닫혔어도 취소가 그대로 나간다."""
+    session, resolver = stuck
+    task = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(resolver.asked))
+    closing = asyncio.create_task(session.close()) if closed else None
+    seen: list[bool] = []
+    task.add_done_callback(lambda _: seen.append(session.closed))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert task.cancelled()
+    assert seen == [closed]
+    if closing is not None:
+        await closing
+
+
+async def test_cancelling_a_download_stays_a_cancellation() -> None:
+    wire = _wire(Reply(hang="get"))
+    task = asyncio.create_task(download(wire, URL))
+    await _until(lambda: bool(wire.calls))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_other_exceptions_of_a_download_are_not_hidden() -> None:
+    wire = _wire(Reply(error=ZeroDivisionError("버그")))
+    with pytest.raises(ZeroDivisionError):
+        await download(wire, URL)
+
+
+async def test_the_listing_loads_through_the_download() -> None:
+    wire = FakeWire(
+        {
+            item.master_url: Reply(chunks=(OLD[item.quote_code],))
+            for item in US_EXCHANGES
+        }
+    )
+    listing = OverseasListing(partial(download, wire))
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert [call[1] for call in wire.calls] == [
+        f"{ROOT}/nasmst.cod.zip",
+        f"{ROOT}/nysmst.cod.zip",
+        f"{ROOT}/amsmst.cod.zip",
+    ]
+
+
+def test_the_limits() -> None:
+    assert (
+        kis_overseas_listing.DOWNLOAD_TIMEOUT,
+        kis_overseas_listing.MAX_DOWNLOAD,
+        kis_overseas_listing.MAX_UNPACKED,
+    ) == (10.0, 8 * 1024 * 1024, 32 * 1024 * 1024)

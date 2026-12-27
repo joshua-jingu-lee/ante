@@ -100,6 +100,7 @@ src/ante/
 │   ├── exceptions.py
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
+│   ├── kis_overseas.py
 │   ├── kis_overseas_listing.py
 │   ├── kis_response.py
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
@@ -342,6 +343,8 @@ tests/
 │   ├── netguard/
 │   └── strategies/
 ├── fixtures/
+│   ├── kis_overseas/
+│   │   └── spec/
 │   └── upgrade/
 │       └── v0_12_0/
 ├── integration/
