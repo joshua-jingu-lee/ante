@@ -14,6 +14,7 @@ from ante.account.errors import (
     AccountSuspendAllFailedError,
 )
 from ante.core import clock
+from ante.core.money import money
 from ante.notification.telegram import (
     TELEGRAM_REQUEST_TIMEOUT,
     TELEGRAM_SECRET_ATTR,
@@ -652,6 +653,7 @@ class TelegramCommandReceiver:
     @staticmethod
     def _render_account_balance(summary: dict[str, Any]) -> str:
         """단일 계좌 자금 현황 본문 렌더링 (타이틀 제외)."""
+        currency = summary.get("currency", "KRW")
         balance = summary.get("account_balance", 0)
         purchasable = summary.get("purchasable_amount", 0)
         ante_purchase = summary.get("ante_purchase_amount", 0)
@@ -672,21 +674,22 @@ class TelegramCommandReceiver:
             pl_emoji = "➖"
 
         lines = [
-            f"계좌 예수금: {balance:,.0f}원",
-            f"매수 가능: {purchasable:,.0f}원",
+            f"계좌 예수금: {money(balance, currency)}",
+            f"매수 가능: {money(purchasable, currency)}",
         ]
 
         if ante_purchase > 0:
             lines.append("")
             lines.append(
                 f"{pl_emoji} Ante 관리 종목\n"
-                f"  매입: {ante_purchase:,.0f}원 → "
-                f"평가: {ante_eval:,.0f}원 ({pl_sign}{ante_pl:,.0f}원)"
+                f"  매입: {money(ante_purchase, currency)} → "
+                f"평가: {money(ante_eval, currency)} "
+                f"({pl_sign}{money(ante_pl, currency)})"
             )
 
         lines.append("")
-        lines.append(f"봇 할당: {allocated:,.0f}원 ({bot_count}개)")
-        lines.append(f"미할당: {unallocated:,.0f}원")
+        lines.append(f"봇 할당: {money(allocated, currency)} ({bot_count}개)")
+        lines.append(f"미할당: {money(unallocated, currency)}")
 
         return "\n".join(lines)
 

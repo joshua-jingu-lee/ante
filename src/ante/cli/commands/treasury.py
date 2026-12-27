@@ -34,6 +34,7 @@ from ante.contracts.cli_errors import (
 )
 from ante.core import clock
 from ante.core.database import is_missing_table
+from ante.core.money import money, plain_money
 from ante.core.time import local_date
 
 if TYPE_CHECKING:
@@ -145,16 +146,19 @@ def status(ctx: click.Context, account_id: str) -> CommandResult:
 
     result = _run(_run_status())
 
+    def shown(name: str) -> str:
+        return plain_money(result[name], result["currency"])
+
     return CommandResult(
         data=result,
         text=(
-            f"  계좌 잔고      : {result['account_balance']:>15,.0f}",
-            f"  매수 가능      : {result['purchasable_amount']:>15,.0f}",
-            f"  총 평가액      : {result['total_evaluation']:>15,.0f}",
-            f"  총 손익        : {result['total_profit_loss']:>15,.0f}",
-            f"  총 할당        : {result['total_allocated']:>15,.0f}",
-            f"  총 예약        : {result['total_reserved']:>15,.0f}",
-            f"  미할당         : {result['unallocated']:>15,.0f}",
+            f"  계좌 잔고      : {shown('account_balance'):>15}",
+            f"  매수 가능      : {shown('purchasable_amount'):>15}",
+            f"  총 평가액      : {shown('total_evaluation'):>15}",
+            f"  총 손익        : {shown('total_profit_loss'):>15}",
+            f"  총 할당        : {shown('total_allocated'):>15}",
+            f"  총 예약        : {shown('total_reserved'):>15}",
+            f"  미할당         : {shown('unallocated'):>15}",
             f"  봇 수          : {result['bot_count']:>15d}",
         ),
     )
@@ -320,13 +324,15 @@ def set_balance(ctx: click.Context, amount: float, account_id: str) -> CommandRe
             return {
                 "account_id": account_id,
                 "total_balance": t.account_balance,
+                "currency": t.currency,
                 "updated_at": clock.now(UTC).isoformat(),
             }
 
     result = _run(_run_set_balance())
+    shown = plain_money(amount, result.pop("currency", "KRW"))
 
     return CommandResult(
-        data=result, text=(f"계좌 잔고 설정 완료: {account_id} {amount:,.0f}",)
+        data=result, text=(f"계좌 잔고 설정 완료: {account_id} {shown}",)
     )
 
 
@@ -358,14 +364,15 @@ def allocate(
         )
 
     result = _run(_run_allocate())
+    shown = money(amount, result.get("currency", "KRW"))
 
     if result.get("success"):
         return CommandResult(
             data={"bot_id": bot_id, "amount": amount, "account_id": account_id},
-            message=f"예산 할당 완료: {bot_id} <- {amount:,.0f}원",
+            message=f"예산 할당 완료: {bot_id} <- {shown}",
         )
     raise TreasuryAllocateFailedError(
-        f"예산 할당 실패: 미할당 자금 부족 또는 금액 오류 (요청: {amount:,.0f}원)"
+        f"예산 할당 실패: 미할당 자금 부족 또는 금액 오류 (요청: {shown})"
     )
 
 
@@ -397,14 +404,15 @@ def deallocate(
         )
 
     result = _run(_run_deallocate())
+    shown = money(amount, result.get("currency", "KRW"))
 
     if result.get("success"):
         return CommandResult(
             data={"bot_id": bot_id, "amount": amount, "account_id": account_id},
-            message=f"예산 회수 완료: {bot_id} -> {amount:,.0f}원",
+            message=f"예산 회수 완료: {bot_id} -> {shown}",
         )
     raise TreasuryDeallocateFailedError(
-        f"예산 회수 실패: 가용 예산 부족 (요청: {amount:,.0f}원)"
+        f"예산 회수 실패: 가용 예산 부족 (요청: {shown})"
     )
 
 
@@ -456,8 +464,12 @@ def snapshot(
     from_label = "시작일" if from_date else "기본 시작일"
     reject_inverted_date_range(start, to_date, fmt, from_label=from_label)
 
+    currency = "KRW"
+
     async def _run_snapshot() -> dict[str, Any] | list[dict[str, Any]] | None:
+        nonlocal currency
         async with _create_treasury(account_id, ctx=ctx) as (t, db):
+            currency = t.currency
             if date_str:
                 return await t.get_daily_snapshot(date_str)
             if not (from_date or to_date):
@@ -476,8 +488,10 @@ def snapshot(
         raise SnapshotNotFoundError("저장된 스냅샷이 없습니다.")
 
     if isinstance(result, list):
-        return CommandResult(data=result, text=tuple(_snapshot_list_lines(result)))
-    return CommandResult(data=result, text=tuple(_snapshot_lines(result)))
+        return CommandResult(
+            data=result, text=tuple(_snapshot_list_lines(result, currency))
+        )
+    return CommandResult(data=result, text=tuple(_snapshot_lines(result, currency)))
 
 
 @treasury.group("portfolio")
@@ -644,24 +658,27 @@ def portfolio_history(
     return CommandResult(data=result, text=tuple(table_lines(result["data"], columns)))
 
 
-def _snapshot_lines(s: dict[str, Any]) -> list[str]:
+def _snapshot_lines(s: dict[str, Any], currency: str) -> list[str]:
     """단일 스냅샷의 텍스트 줄."""
     daily_pnl = s.get("daily_pnl", 0.0)
     daily_return = s.get("daily_return", 0.0)
     sign = "+" if daily_pnl >= 0 else ""
-    purchase = s["ante_purchase_amount"]
+    purchase = money(s["ante_purchase_amount"], currency)
+    unrealized = money(s.get("unrealized_pnl", 0.0), currency, signed=True)
     return [
         f"일별 자산 스냅샷 ({s['snapshot_date']})",
-        f"  총 자산:      {s['total_asset']:>15,.0f}원",
-        f"  Ante 관리:    {s['ante_eval_amount']:>15,.0f}원 (매입: {purchase:,.0f}원)",
-        f"  미할당:       {s['unallocated']:>15,.0f}원",
-        f"  당일 손익:    {sign}{daily_pnl:>14,.0f}원 ({sign}{daily_return:.2f}%)",
-        f"  미실현 손익:  {s.get('unrealized_pnl', 0.0):>+15,.0f}원",
+        f"  총 자산:      {money(s['total_asset'], currency):>16}",
+        f"  Ante 관리:    {money(s['ante_eval_amount'], currency):>16}"
+        f" (매입: {purchase})",
+        f"  미할당:       {money(s['unallocated'], currency):>16}",
+        f"  당일 손익:    {sign}{money(daily_pnl, currency):>15}"
+        f" ({sign}{daily_return:.2f}%)",
+        f"  미실현 손익:  {unrealized:>16}",
         f"  보유 종목:    {s.get('bot_count', 0)}개 봇",
     ]
 
 
-def _snapshot_list_lines(snapshots: list[dict[str, Any]]) -> list[str]:
+def _snapshot_list_lines(snapshots: list[dict[str, Any]], currency: str) -> list[str]:
     """스냅샷 목록의 표 줄."""
     if not snapshots:
         return ["(스냅샷 없음)"]
@@ -679,8 +696,8 @@ def _snapshot_list_lines(snapshots: list[dict[str, Any]]) -> list[str]:
         sign = "+" if pnl >= 0 else ""
         lines.append(
             f"  {s['snapshot_date']:>12}"
-            f" {s['total_asset']:>15,.0f}"
-            f" {sign}{pnl:>14,.0f}"
+            f" {plain_money(s['total_asset'], currency):>15}"
+            f" {sign}{plain_money(pnl, currency):>14}"
             f" {sign}{ret:>9.2f}%"
         )
     return lines
