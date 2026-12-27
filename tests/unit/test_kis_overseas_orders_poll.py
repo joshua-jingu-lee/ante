@@ -248,6 +248,18 @@ async def test_a_mismatched_order_does_not_stop_the_others(
     assert "체결 내역의 맞지 않는 주문 · 이어서 3번" in desk.alerts[0].message
 
 
+async def test_the_period_does_not_move_past_a_mismatched_order(desk: Desk) -> None:
+    """만료가 쉬는 동안 시작일도 그대로라 그 행이 스스로 기간을 벗어나지 않는다."""
+    bad = await desk.limit(SECOND)
+    desk.orders.book = [ALIEN]
+    for _ in range(12):
+        assert isinstance(await desk.ask(24 * 60 * 60.0), IncompleteListError)
+    asked = [params for _, params in desk.orders.asked]
+    assert [params["ORD_STRT_DT"] for params in asked] == [TODAY] * 12
+    assert asked[-1]["ORD_END_DT"] == "20270109"
+    assert await desk.states() == {bad: ("open", 0.0)}
+
+
 async def test_the_order_that_comes_right_is_applied_and_the_recovery_is_told(
     desk: Desk,
 ) -> None:

@@ -626,7 +626,7 @@ async def test_only_the_mismatched_order_is_left_out() -> None:
             history = name == HISTORY
             assert found.received == (alone if history else []), cell
             if end != WHOLE:
-                path = "inquire-ccnl" if history or is_paper else "inquire-nccs"
+                path = "inquire-ccnl" if history else "inquire-nccs"
                 assert found.query == path, cell
                 assert "연속 조회를 끝까지 받지 못했다" in text, cell
                 continue
@@ -718,7 +718,8 @@ async def test_an_unfinished_list_is_never_a_value() -> None:
             orders = Orders(cut(shape, limit, *lots), is_paper=is_paper)
             found = await ask(orders, name)
             assert isinstance(found, IncompleteListError), (shape, name)
-            assert found.query in ("inquire-ccnl", "inquire-nccs")
+            query = "inquire-ccnl" if name == HISTORY else "inquire-nccs"
+            assert found.query == query, (shape, name, is_paper)
             assert found.received == (whole if name == HISTORY else []), (shape, name)
 
 
@@ -901,8 +902,8 @@ async def test_the_alert_of_an_unfinished_list_has_its_name() -> None:
         (HISTORY, "체결 내역", "지난 날의 주문이 열린 것으로 남을 수 있습니다."),
         (PENDING, "미체결", "증권사 앱에서 미체결 주문을 확인하세요."),
     ]
-    for name, shown, effect in cells:
-        orders = Orders(cut(NO_KEYS, 20, [fill_row(FIRST)]))
+    for (name, shown, effect), is_paper in itertools.product(cells, (False, True)):
+        orders = Orders(cut(NO_KEYS, 20, [fill_row(FIRST)]), is_paper=is_paper)
         for _ in range(3):
             await ask(orders, name)
         [told] = orders.alerts

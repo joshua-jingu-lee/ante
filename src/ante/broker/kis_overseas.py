@@ -120,6 +120,7 @@ HISTORY_MISMATCH = "order-history-mismatch"
 OPEN_ORDERS_MISMATCH = "open-orders-mismatch"
 SHOWN_ORDERS = 3
 _SHOWABLE_NUMBER = re.compile("[A-Za-z0-9]{1,20}")
+OPEN_ORDERS_LIST = OPEN_ORDERS.path.rsplit("/", 1)[-1]
 BALANCE_LIST = BALANCE.path.rsplit("/", 1)[-1]
 DAILY_ROWS = 100
 MINUTE_ROWS = 120
@@ -372,7 +373,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             if self.is_paper:
                 today = self._today().strftime("%Y%m%d")
                 period = (today, today)
-                rows = await self._fills(today, today)
+                rows = await self._fills(today, today, counted_as=OPEN_ORDERS_LIST)
             else:
                 params = {
                     **self._account(),
@@ -391,7 +392,12 @@ class KISOverseasAdapter(KISBaseAdapter):
         return [row for row in kept if row.remaining_quantity > 0 and not row.cancels]
 
     async def _fills(
-        self, start: str, end: str, *, cb_exempt_timeout: bool = False
+        self,
+        start: str,
+        end: str,
+        *,
+        cb_exempt_timeout: bool = False,
+        counted_as: str = "",
     ) -> list[dict[str, Any]]:
         """그 기간의 체결 내역의 원래 행. 모의투자는 종목과 거래소로 거를 수 없다."""
         params = {
@@ -410,7 +416,11 @@ class KISOverseasAdapter(KISBaseAdapter):
             "CTX_AREA_FK200": "",
         }
         return await self._get_all(
-            FILLS, params, "output", cb_exempt_timeout=cb_exempt_timeout
+            FILLS,
+            params,
+            "output",
+            cb_exempt_timeout=cb_exempt_timeout,
+            counted_as=counted_as,
         )
 
     async def _matched(
@@ -538,6 +548,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         row_key: str,
         *,
         cb_exempt_timeout: bool = False,
+        counted_as: str = "",
     ) -> list[dict[str, Any]]:
         """표의 조회 하나를 끝까지 이어 받는다. 최대 건수가 없으면 보내지 않는다."""
         tr_id = self._tr_id(query)
@@ -554,6 +565,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             cb_exempt_timeout=cb_exempt_timeout,
             cursor_suffix="200",
             object_row=True,
+            counted_as=counted_as,
         )
 
     async def _fetch(self, url: str) -> bytes:

@@ -661,7 +661,15 @@ KIS = "broker/kis.py"
 OVERSEAS = "broker/kis_overseas.py"
 RESPONSE = "broker/kis_response.py"
 FETCH = "_request_paginated"
-NEW_OPTIONS = {"cursor_suffix", "object_row"}
+NEW_OPTIONS = {"cursor_suffix", "object_row", "counted_as"}
+COUNT_NAMES = Counter(
+    {
+        (OVERSEAS, "KISOverseasAdapter._open_orders", "OPEN_ORDERS_LIST"): 1,
+        (OVERSEAS, "KISOverseasAdapter._fills", "counted_as"): 1,
+        (OVERSEAS, "KISOverseasAdapter._get_all", "counted_as"): 1,
+    }
+)
+"셈의 이름을 넘기는 자리와 그 식. 정하는 자리는 모의투자의 미체결 하나다."
 PAGE_MENTIONS = 7
 "``KISPage`` 를 가리키는 자리의 수(정의, 가져오기, 만들기, 판정과 글의 형)."
 
@@ -675,7 +683,14 @@ SITES: dict[tuple[str, str], frozenset[str]] = {
         {"row_key", "page_limit", "cb_exempt_timeout"}
     ),
     (OVERSEAS, "KISOverseasAdapter._get_all"): frozenset(
-        {"row_key", "page_limit", "cb_exempt_timeout", "cursor_suffix", "object_row"}
+        {
+            "row_key",
+            "page_limit",
+            "cb_exempt_timeout",
+            "cursor_suffix",
+            "object_row",
+            "counted_as",
+        }
     ),
 }
 OVERSEAS_VALUES = {
@@ -684,6 +699,7 @@ OVERSEAS_VALUES = {
     "cb_exempt_timeout": "cb_exempt_timeout",
     "cursor_suffix": "'200'",
     "object_row": "True",
+    "counted_as": "counted_as",
 }
 OVERSEAS_LIMIT = (
     "limit = query.paper_page_limit if self.is_paper else query.live_page_limit"
@@ -709,6 +725,7 @@ FETCH_ARGUMENTS = [
     "cb_exempt_timeout",
     "cursor_suffix",
     "object_row",
+    "counted_as",
 ]
 "연속 조회의 인자의 닫힌 목록. 온전함의 판정을 끄는 것이 없다."
 
@@ -809,6 +826,18 @@ def _slot_reads(path: str, tree: ast.Module) -> list[str]:
     ]
 
 
+def _count_names(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
+    """셈의 이름을 이름 붙은 인자로 넘기는 (파일, 함수, 식)."""
+    return Counter(
+        (path, where, ast.unparse(keyword.value))
+        for path, source in sources.items()
+        if "counted_as" in source
+        for where, function in _functions(ast.parse(source)).items()
+        for keyword in ast.walk(function)
+        if isinstance(keyword, ast.keyword) and keyword.arg == "counted_as"
+    )
+
+
 def _violations(sources: dict[str, str]) -> list[str]:
     """연속 조회의 자리와 인자의 규칙을 어긴 것."""
     found: list[str] = []
@@ -854,6 +883,8 @@ def _violations(sources: dict[str, str]) -> list[str]:
                     found.append("최대 건수를 빠뜨릴 수 있다")
             if where in (f"KISBaseAdapter.{FETCH}", "KISPage.from_body"):
                 found += [f"{where}: 박힌 글자 {t}" for t in _literals(function)]
+    if _count_names(sources) != COUNT_NAMES:
+        found.append("셈의 이름을 넘기는 자리가 다르다")
     if seen != Counter(dict.fromkeys(SITES, 1)):
         found.append("부르는 자리가 표와 다르다")
     if mentions != 1 + len(SITES):
@@ -886,6 +917,7 @@ def test_the_defaults_are_the_domestic_behavior_and_live_in_one_place() -> None:
     assert {name: (fetch[name].default, fetch[name].kind) for name in NEW_OPTIONS} == {
         "cursor_suffix": ("100", inspect.Parameter.KEYWORD_ONLY),
         "object_row": (False, inspect.Parameter.KEYWORD_ONLY),
+        "counted_as": ("", inspect.Parameter.KEYWORD_ONLY),
     }
     assert list(fetch) == FETCH_ARGUMENTS
     limit = fetch["page_limit"]
@@ -984,6 +1016,21 @@ _CONTROLS: dict[str, tuple[str, str, str]] = {
         OVERSEAS,
         "query.paper_page_limit if self.is_paper else query.live_page_limit",
         "query.live_page_limit if self.is_paper else query.paper_page_limit",
+    ),
+    "국내의 자리가 셈의 이름을 넘긴다": (
+        KIS,
+        _HOLDINGS_CALL,
+        f'{_HOLDINGS_CALL}, counted_as="inquire-balance"',
+    ),
+    "모의투자의 미체결이 셈의 이름을 넘기지 않는다": (
+        OVERSEAS,
+        ", counted_as=OPEN_ORDERS_LIST",
+        "",
+    ),
+    "체결 내역이 셈의 이름을 넘긴다": (
+        OVERSEAS,
+        "self._fills(start, end, ",
+        "self._fills(start, end, counted_as=OPEN_ORDERS_LIST, ",
     ),
     "객체의 선택을 넘기지 않는다": (KIS, ", object_row=object_row", ""),
 }

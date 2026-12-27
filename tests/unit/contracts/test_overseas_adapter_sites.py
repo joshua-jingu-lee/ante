@@ -681,6 +681,8 @@ ONE_WAY = {
     "BALANCE": {"_holdings"},
     "_merged": {"_holdings"},
     "from_row": {"_merged", "_matched"},
+    "KISOverseasHolding.from_row": {"_merged"},
+    "KISOverseasOrderRow.from_row": {"_matched"},
     "merged": {"_merged"},
     "_holdings": {"get_account_balance", "get_positions", "get_account_positions"},
 }
@@ -692,8 +694,9 @@ def _uses(source: str, table: Mapping[str, set[str]] = ONE_WAY) -> dict[str, set
     for where, function in _functions(ast.parse(source)).items():
         for node in ast.walk(function):
             name = getattr(node, "attr", None) or getattr(node, "id", None)
-            if name in found:
-                found[str(name)].add(where.split(".")[-1])
+            whole = ast.unparse(node) if isinstance(node, ast.Attribute) else name
+            for used in {name, whole} & found.keys():
+                found[str(used)].add(where.split(".")[-1])
     return found
 
 
@@ -708,6 +711,11 @@ def test_every_holding_goes_through_the_merge() -> None:
     assert _uses(_replaced(source, raw, extra + raw)) != ONE_WAY
     changed = _replaced(source, "KISOverseasHolding.merged(rows)", "rows[0]")
     assert _uses(changed) != ONE_WAY
+    for ours, other in (
+        ("KISOverseasOrderRow.from_row", "KISOverseasHolding.from_row"),
+        ("KISOverseasHolding.from_row", "KISOverseasOrderRow.from_row"),
+    ):
+        assert _uses(_replaced(source, ours, other)) != ONE_WAY
 
 
 ORDERS_ONE_WAY = {
