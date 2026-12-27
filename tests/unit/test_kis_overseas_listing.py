@@ -10,23 +10,27 @@ import gc
 import importlib.util
 import io
 import logging
-import lzma
 import struct
 import sys
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Callable, Mapping
+from functools import partial
 from pathlib import Path
+from typing import Any
 
+import aiohttp
 import polars as pl
 import pytest
 
+from ante.broker import kis_overseas_listing
 from ante.broker.exceptions import APIError, BrokerError
 from ante.broker.kis_overseas_listing import (
     US_EXCHANGES,
     Listing,
     OverseasListing,
     ante_symbol,
+    download,
     load_listing,
     parse_listing,
 )
@@ -44,6 +48,7 @@ from tests.unit.kis_overseas_master import (
     row,
     text,
 )
+from tests.unit.kis_overseas_wire import FakeWire, Reply
 
 DAY = 86_400
 LOGGER = "ante.broker.kis_overseas_listing"
@@ -353,11 +358,8 @@ def _bad_offset() -> bytes:
 
 PLAIN = master("NYS", [row("NYS", "KO")])
 ARCHIVE_FAULTS: dict[str, tuple[bytes, type[Exception]]] = {
-    "unknown-method": (_patched(PLAIN, 8, 10, 99), NotImplementedError),
     "encrypted": (_patched(PLAIN, 6, 8, 1), RuntimeError),
     "bad-deflate": (_payload_broken(zipfile.ZIP_DEFLATED), zlib.error),
-    "bad-bzip2": (_patched(PLAIN, 8, 10, zipfile.ZIP_BZIP2), OSError),
-    "bad-lzma": (_payload_broken(zipfile.ZIP_LZMA), lzma.LZMAError),
     "bad-checksum": (_payload_broken(zipfile.ZIP_STORED), zipfile.BadZipFile),
     "bad-name": (_bad_name(), UnicodeDecodeError),
     "bad-offset": (_bad_offset(), zipfile.BadZipFile),
@@ -373,6 +375,99 @@ async def test_archive_faults_become_broker_errors(fault: str) -> None:
     with pytest.raises(BrokerError, match="NYS .*압축을 풀지 못했습니다") as caught:
         _parse(masters() | {"NYS": data})
     assert isinstance(caught.value.__cause__, raised)
+
+
+def _with_method(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as packed:
+        packed.writestr(member("NYS"), text([row("NYS", "KO")] * 200).encode("cp949"))
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _patched(PLAIN, 8, 10, 99),
+        _patched(PLAIN, 8, 10, zipfile.ZIP_BZIP2),
+        _payload_broken(zipfile.ZIP_LZMA),
+        _with_method(zipfile.ZIP_BZIP2),
+        _with_method(zipfile.ZIP_LZMA),
+    ],
+    ids=["unknown", "bad-bzip2", "bad-lzma", "whole-bzip2", "whole-lzma"],
+)
+def test_other_methods_are_refused_before_unpacking(data: bytes) -> None:
+    """온전한 압축이어도 저장과 deflate가 아니면 풀지 않는다."""
+    with pytest.raises(BrokerError, match="받지 않는 압축의 방식") as caught:
+        _parse(masters() | {"NYS": data})
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_stored_and_deflated_archives_are_read(method: int) -> None:
+    assert "KO" in _parse(masters() | {"NYS": _with_method(method)}).symbols
+
+
+def _claiming(size: int) -> bytes:
+    """압축을 푼 크기의 칸을 ``size`` 로 바꾼 파일."""
+    changed = bytearray(PLAIN)
+    start = PLAIN.index(b"PK\x01\x02")
+    changed[start + 24 : start + 28] = struct.pack("<I", size)
+    return bytes(changed)
+
+
+UNPACKED = len(text([row("NYS", "KO")]).encode("cp949"))
+SIZES: dict[str, tuple[bytes, int, str]] = {
+    "same": (PLAIN, UNPACKED, ""),
+    "one-over": (PLAIN, UNPACKED - 1, "푼 크기가 상한"),
+    "claims-more": (_claiming(UNPACKED * 100), UNPACKED, ""),
+    "claims-more-and-is-over": (
+        _claiming(UNPACKED * 100),
+        UNPACKED - 1,
+        "푼 크기가 상한",
+    ),
+    "claims-less": (_claiming(1), UNPACKED, "압축을 풀지 못했습니다"),
+    "claims-less-and-is-over": (
+        _claiming(1),
+        UNPACKED - 1,
+        "압축을 풀지 못했습니다",
+    ),
+}
+
+
+@pytest.mark.parametrize("cell", SIZES)
+def test_the_unpacked_size_is_counted_not_believed(
+    cell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """크게 적은 머리는 실제가 상한의 안이면 읽는다. 작게 적은 머리는 틀린 압축이다."""
+    data, limit, reason = SIZES[cell]
+    monkeypatch.setattr(kis_overseas_listing, "MAX_UNPACKED", limit)
+    exchange = US_EXCHANGES[1]
+    if not reason:
+        assert len(kis_overseas_listing._text(exchange, data).encode("cp949")) == (
+            UNPACKED
+        )
+        return
+    with pytest.raises(BrokerError, match=f"NYS .*{reason}"):
+        kis_overseas_listing._text(exchange, data)
+
+
+@pytest.mark.parametrize(
+    "data", [PLAIN, _claiming(UNPACKED * 100)], ids=["true", "claims-more"]
+)
+def test_unpacking_asks_for_one_byte_over_the_limit(
+    data: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """읽기는 한 번이고, 머리의 값이 아니라 상한보다 하나 큰 크기로 불린다."""
+    asked: list[int] = []
+    original = zipfile.ZipExtFile.read
+
+    def recorded(self: zipfile.ZipExtFile, n: int = -1) -> bytes:
+        asked.append(n)
+        return original(self, n)
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", recorded)
+    kis_overseas_listing._text(US_EXCHANGES[1], data)
+    assert asked == [32 * 1024 * 1024 + 1]
 
 
 # ── 행의 거름과 표기 ────────────────────────────────────────────────────────
@@ -1005,3 +1100,131 @@ async def test_other_exceptions_of_fetch_pass_through(
     server.error = None
     server.files = dict(NEW)
     assert await asyncio.wait_for(_outcome(listing, "MOVE"), 10) == "NYS"
+
+
+# ── 내려받기 ────────────────────────────────────────────────────────────────
+
+ROOT = "https://new.real.download.dws.co.kr/common/master"
+URL = f"{ROOT}/nysmst.cod.zip"
+
+
+def _wire(reply: Reply) -> Any:
+    return FakeWire({URL: reply})
+
+
+@pytest.mark.parametrize("chunks", [(b"0123456789",), (b"01234", b"56789"), (b"",)])
+async def test_download_gives_the_bytes_and_sends_nothing_else(
+    chunks: tuple[bytes, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """상한과 같은 크기까지 받는다. 머리말을 싣지 않고 리다이렉트를 끈다."""
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 10)
+    wire = _wire(Reply(chunks=chunks))
+    assert await download(wire, URL) == b"".join(chunks)
+    assert wire.calls == [("GET", URL, {"allow_redirects": False})]
+    assert wire.open == 0
+
+
+DOWNLOADS: dict[str, tuple[Reply, str]] = {
+    "over": (Reply(chunks=(b"0123456789", b"x")), "상한"),
+    "over-in-one-piece": (Reply(chunks=(b"0123456789x",)), "상한"),
+    "over-with-a-length": (
+        Reply(chunks=(b"0123456789x",), headers={"Content-Length": "11"}),
+        "상한",
+    ),
+    "over-with-a-false-length": (
+        Reply(chunks=(b"0123456789x",), headers={"Content-Length": "1"}),
+        "상한",
+    ),
+    "never-ending": (Reply(chunks=(b"x",), repeat=True), "상한"),
+    "301": (Reply(status=301, location=f"{ROOT}/elsewhere"), "상태가 301"),
+    "302": (Reply(status=302, location="http://other.example/file"), "상태가 302"),
+    "304": (Reply(status=304), "상태가 304"),
+    "404": (Reply(status=404), "상태가 404"),
+    "500": (Reply(status=500), "상태가 500"),
+    "204": (Reply(status=204), "상태가 204"),
+    "no-answer": (Reply(hang="get"), "TimeoutError"),
+    "stops-halfway": (Reply(chunks=(b"01",), hang="body"), "TimeoutError"),
+    "refused": (
+        Reply(error=aiohttp.ClientConnectionError("거부")),
+        "ClientConnectionError",
+    ),
+    "cut": (
+        Reply(chunks=(b"01",), body_error=aiohttp.ClientPayloadError("끊김")),
+        "ClientPayloadError",
+    ),
+    "os-error": (Reply(error=ConnectionResetError("끊김")), "ConnectionResetError"),
+    "closed-meanwhile": (Reply(chunks=(b"01",), close_before_body=True), "Client"),
+}
+
+
+@pytest.mark.parametrize("cell", DOWNLOADS)
+async def test_download_failures_are_broker_errors(
+    cell: str, monkeypatch: pytest.MonkeyPatch, manual_clock: ManualClock
+) -> None:
+    """실패는 ``BrokerError`` 이고, 목록은 이어서 60초 동안 다시 받지 않는다."""
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 10)
+    monkeypatch.setattr(kis_overseas_listing, "DOWNLOAD_TIMEOUT", 0.05)
+    reply, reason = DOWNLOADS[cell]
+    wire = _wire(reply)
+    with pytest.raises(BrokerError, match=reason) as caught:
+        await asyncio.wait_for(download(wire, URL), 10)
+    assert "nysmst.cod.zip" in str(caught.value)
+    assert [call[1] for call in wire.calls] == [URL]
+    assert wire.open == 0
+
+    wire = FakeWire({item.master_url: reply for item in US_EXCHANGES})
+    listing = OverseasListing(partial(download, wire))
+    for _ in range(3):
+        assert await asyncio.wait_for(_outcome(listing, "KO"), 10) == NOT_LOADED
+    manual_clock.advance(59)
+    assert await _outcome(listing, "KO") == NOT_LOADED
+    assert len(wire.calls) == 1
+
+
+async def test_a_closed_session_is_a_broker_error(manual_clock: ManualClock) -> None:
+    """실제 세션은 닫힌 뒤에 ``RuntimeError`` 를 내므로 먼저 본다."""
+    session = aiohttp.ClientSession()
+    await session.close()
+    with pytest.raises(BrokerError, match="세션이 닫혔습니다"):
+        await download(session, URL)
+    listing = OverseasListing(partial(download, session))
+    assert await _outcome(listing, "KO") == NOT_LOADED
+
+
+async def test_cancelling_a_download_stays_a_cancellation() -> None:
+    wire = _wire(Reply(hang="get"))
+    task = asyncio.create_task(download(wire, URL))
+    await _until(lambda: bool(wire.calls))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_other_exceptions_of_a_download_are_not_hidden() -> None:
+    wire = _wire(Reply(error=ZeroDivisionError("버그")))
+    with pytest.raises(ZeroDivisionError):
+        await download(wire, URL)
+
+
+async def test_the_listing_loads_through_the_download() -> None:
+    wire = FakeWire(
+        {
+            item.master_url: Reply(chunks=(OLD[item.quote_code],))
+            for item in US_EXCHANGES
+        }
+    )
+    listing = OverseasListing(partial(download, wire))
+    assert await _outcome(listing, "MOVE") == "NAS"
+    assert [call[1] for call in wire.calls] == [
+        f"{ROOT}/nasmst.cod.zip",
+        f"{ROOT}/nysmst.cod.zip",
+        f"{ROOT}/amsmst.cod.zip",
+    ]
+
+
+def test_the_limits() -> None:
+    assert (
+        kis_overseas_listing.DOWNLOAD_TIMEOUT,
+        kis_overseas_listing.MAX_DOWNLOAD,
+        kis_overseas_listing.MAX_UNPACKED,
+    ) == (10.0, 8 * 1024 * 1024, 32 * 1024 * 1024)
