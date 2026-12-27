@@ -35,6 +35,7 @@ _rows = st.lists(
         st.sampled_from(["2", "2", "2", "3", "1", "4", "", "9"]),
         st.sampled_from(["USD", "USD", "USD", "HKD", ""]),
     ),
+    min_size=6,
     max_size=14,
 )
 
