@@ -1,0 +1,806 @@
+"""연속 조회의 공통부를 넓혀도 국내의 요청과 결과가 그대로다 (#3921).
+
+「앞」은 고치기 전의 함수의 사본(``kis_pagination_before``)이고 「뒤」는 제품이다. 같은
+가짜 응답으로 태워 돌려준 값, 오류, 요청마다의 인자, 로그를 견준다. 칸은 매개변수로
+펴지 않고 표마다 한 테스트 안에서 돈다.
+
+새 인자의 기대는 따로 적지 않고 「앞」의 결과에서 얻는다. 끝의 구조 테스트는 연속 조회를
+가리키는 자리와 넘기는 인자의 이름을 닫는다 — 새 조회는 ``SITES``에 제 자리를 더한다.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import itertools
+import json
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.broker.exceptions import APIError, CircuitOpenError
+from ante.broker.kis import KISBaseAdapter, KISDomesticAdapter
+from ante.broker.kis_response import KISPage
+from tests.unit.kis_pagination_before import (
+    ABSENT,
+    ACCOUNT_NO,
+    BASE_PARAMS,
+    FK,
+    NK,
+    PARAM_FK,
+    PARAM_NK,
+    ROW_KEY,
+    TR_ID,
+    URL,
+    AdapterBefore,
+    Outcome,
+    Reply,
+    Wire,
+    compare_options,
+    make_adapter,
+    page,
+    run_core,
+    run_wire,
+)
+
+ROWS: dict[str, Any] = {
+    "absent": ABSENT,
+    "null": None,
+    "empty_list": [],
+    "two_rows": [{"id": "a"}, {"id": "b"}],
+    "text": "row",
+    "object": {"id": "o", "qty": "1"},
+    "empty_object": {},
+    "zero": 0,
+    "int": 7,
+}
+TR_CONT = ("D", "E", "F", "M", "", "X", "N", "FM", " F", "F ", "f", "m")
+FRONT_KEYS: dict[str, Any] = {
+    "absent": ABSENT,
+    "empty": "",
+    "blank": "   ",
+    "text": " FRONT-1 ",
+    "int": 11,
+    "list": ["FRONT-1"],
+}
+BACK_KEYS: dict[str, Any] = {
+    "absent": ABSENT,
+    "empty": "",
+    "blank": "   ",
+    "text": " BACK-2 ",
+    "int": 22,
+    "list": ["BACK-2"],
+}
+BASES: dict[str, dict[str, str]] = {
+    "full": BASE_PARAMS,
+    "empty": {},
+    "no_cursor": {"FAKE": "1"},
+    "back_only": {PARAM_NK: "", "FAKE": "1"},
+    "filled": {PARAM_FK: "OLD-F", PARAM_NK: "OLD-N"},
+}
+
+Cell = tuple[Any, list[Reply]]
+
+
+def _more(number: int, tr_cont: str = "F") -> tuple[dict[str, Any], str]:
+    """다음 쪽이 있는 ``number``쪽째."""
+    return page([{"id": number}], tr_cont, f"F-{number}", f"N-{number}")
+
+
+def shape_cells() -> Iterator[Cell]:
+    """한 쪽의 모양의 모든 짝을 첫 쪽과 둘째 쪽에 둔다."""
+    for rows, tr_cont, front, back in itertools.product(
+        ROWS, TR_CONT, FRONT_KEYS, BACK_KEYS
+    ):
+        one = page(ROWS[rows], tr_cont, FRONT_KEYS[front], BACK_KEYS[back])
+        yield (1, rows, tr_cont, front, back), [one]
+        yield (2, rows, tr_cont, front, back), [_more(1), one]
+
+
+ENDINGS: dict[str, tuple[str, Any, Any]] = {
+    "last": ("D", "F-Z", "N-Z"),
+    "last_without_keys": ("E", ABSENT, ABSENT),
+    "more": ("F", "F-Z", "N-Z"),
+    "more_m": ("M", "F-Z", "N-Z"),
+    "front_only": ("F", "F-Z", ABSENT),
+    "back_only": ("M", "", "N-Z"),
+    "no_keys": ("F", ABSENT, ABSENT),
+    "blank_keys": ("M", " ", ""),
+    "front_list": ("F", ["F-Z"], "N-Z"),
+    "back_list": ("M", "F-Z", ["N-Z"]),
+    "list_on_last": ("D", ["F-Z"], ["N-Z"]),
+    "header_absent": ("", "F-Z", "N-Z"),
+    "header_spaced": (" F", "F-Z", "N-Z"),
+}
+
+
+def count_cells() -> Iterator[Cell]:
+    """쪽의 수와 마지막으로 준비한 쪽의 끝나는 꼴."""
+    for count, name in itertools.product((1, 2, 3, 99, 100, 101), ENDINGS):
+        tr_cont, front, back = ENDINGS[name]
+        pages: list[Reply] = [
+            _more(number, "F" if number % 2 else "M") for number in range(1, count)
+        ]
+        yield (count, name), [*pages, page([{"id": "last"}], tr_cont, front, back)]
+
+
+FAILURES: dict[str, Callable[[], Exception]] = {
+    "api": lambda: APIError("가짜 거부", error_code="FAKE0001", status_code=500),
+    "api_retryable": lambda: APIError("가짜 일시 오류", retryable=True),
+    "timeout": lambda: TimeoutError("가짜 시간 초과"),
+    "circuit_open": lambda: CircuitOpenError("가짜 차단"),
+    "malformed": lambda: json.JSONDecodeError("가짜 해석 오류", "", 0),
+}
+
+
+def failure_cells() -> Iterator[Cell]:
+    """요청이 오류로 끝나는 쪽의 자리."""
+    for at, name in itertools.product((1, 2, 3, 50, 100), FAILURES):
+        yield (at, name), [*[_more(n) for n in range(1, at)], FAILURES[name]()]
+
+
+async def _differences(
+    cells: Iterator[Cell],
+    bases: tuple[str, ...] = ("full",),
+) -> tuple[int, list[Any]]:
+    before = make_adapter(AdapterBefore)
+    after = make_adapter(KISDomesticAdapter)
+    count = 0
+    different: list[Any] = []
+    for name, replies in cells:
+        for base in bases:
+            for options in ({}, {"cb_exempt_timeout": True}):
+                count += 1
+                results = [
+                    await run_core(
+                        adapter, replies, base_params=BASES[base], options=options
+                    )
+                    for adapter in (before, after)
+                ]
+                if results[0].seen() != results[1].seen():
+                    different.append((name, base, options))
+    return count, different
+
+
+async def test_every_page_shape_is_the_same_as_before() -> None:
+    """행의 자리, 다음 쪽의 표시, 두 연속 키의 모든 짝에서 달라진 칸이 0이다."""
+    count, different = await _differences(shape_cells())
+
+    assert count == 9 * 12 * 6 * 6 * 2 * 2
+    assert different == []
+
+
+async def test_every_page_count_and_ending_is_the_same_as_before() -> None:
+    """1쪽부터 101쪽까지, 첫 요청의 인자의 다섯 꼴에서 달라진 칸이 0이다."""
+    count, different = await _differences(count_cells(), tuple(BASES))
+
+    assert count == 6 * len(ENDINGS) * len(BASES) * 2
+    assert different == []
+
+
+async def test_every_failed_page_is_the_same_as_before() -> None:
+    """어느 쪽의 요청이 실패해도 같은 예외가 나가고 그 뒤의 요청이 없다."""
+    count, different = await _differences(failure_cells())
+    assert count == 5 * len(FAILURES) * 2
+    assert different == []
+
+    after = make_adapter(KISDomesticAdapter)
+    for (at, _), replies in failure_cells():
+        outcome = await run_core(after, replies)
+        assert outcome.extra["same_exception"]
+        assert len(outcome.calls) == at
+
+
+async def test_a_query_reads_at_most_a_hundred_pages_and_sends_the_keys_back() -> None:
+    """스펙의 값을 그대로 단언한다: ``F``와 ``M``, 두 키, 머리말 ``N``, 100쪽."""
+    after = make_adapter(KISDomesticAdapter)
+    outcome = await run_core(after, [_more(n) for n in range(1, 150)])
+
+    assert len(outcome.calls) == len(outcome.value) == 100
+    sent = [dict(kwargs) for _, kwargs in outcome.calls]
+    assert [call["cont_header"] for call in sent] == ["", *["N"] * 99]
+    assert [call["params"][PARAM_FK] for call in sent[1:]] == [
+        f"F-{n}" for n in range(1, 100)
+    ]
+    assert [call["params"][PARAM_NK] for call in sent[1:]] == [
+        f"N-{n}" for n in range(1, 100)
+    ]
+    continued = {
+        mark
+        for mark in TR_CONT
+        if len((await run_core(after, [_more(1, mark)])).calls) == 2
+    }
+    assert continued == {"F", "M"}
+
+
+# ── 공개 메서드, 세션의 층 ─────────────────────────────────────
+
+METHODS: dict[str, tuple[str, Callable[[Any], Any]]] = {
+    "positions": ("output1", lambda a: a.get_positions()),
+    "account_positions": ("output1", lambda a: a.get_account_positions()),
+    "pending": ("output", lambda a: a.get_pending_orders()),
+    "status": ("output", lambda a: a.get_order_status("0002")),
+    "history": ("output1", lambda a: a.get_order_history()),
+    "history_before": (
+        "output1",
+        lambda a: a.get_order_history("20250101", "20250131"),
+    ),
+}
+
+
+def _wire_row(number: int) -> dict[str, Any]:
+    return {
+        "pdno": f"{number:06d}",
+        "prdt_name": "가짜종목",
+        "hldg_qty": "10",
+        "pchs_avg_pric": "48000",
+        "odno": f"{number:04d}",
+        "ord_dt": "20260528",
+        "sll_buy_dvsn_cd": "02",
+        "ord_qty": "10",
+        "tot_ccld_qty": "4",
+        "tot_ccld_amt": "192000",
+        "rmn_qty": "6",
+        "ord_unpr": "48000",
+        "ord_stat_cd": "20",
+    }
+
+
+def _wire_page(row_key: str, number: int, tr_cont: str | None, **body: Any) -> Wire:
+    return Wire(
+        {
+            "rt_cd": "0",
+            row_key: [_wire_row(number)],
+            FK: f"F-{number} ",
+            NK: f"N-{number} ",
+            **body,
+        },
+        tr_cont,
+    )
+
+
+Script = Callable[[str, int], Wire | Exception]
+
+_REJECTED = {"rt_cd": "1", "msg_cd": "FAKE0001", "msg1": "가짜 거부"}
+
+
+def _then(*steps: Callable[[str, int], Wire | Exception]) -> Script:
+    return lambda key, number: steps[min(number, len(steps)) - 1](key, number)
+
+
+def _ok(tr_cont: str | None, **body: Any) -> Script:
+    return lambda key, number: _wire_page(key, number, tr_cont, **body)
+
+
+def _rows(rows: Any) -> Script:
+    return lambda key, number: _wire_page(key, number, "D", **{key: rows})
+
+
+def _no_rows(key: str, number: int) -> Wire:
+    return Wire({"rt_cd": "0"}, None)
+
+
+def _timeout(key: str, number: int) -> Exception:
+    return TimeoutError()
+
+
+WIRE_SCRIPTS: dict[str, Script] = {
+    "one_page": _ok("D"),
+    "two_pages": _then(_ok("F"), _ok("D")),
+    "three_pages": _then(_ok("F"), _ok("M"), _ok("E")),
+    "no_rows": _rows([]),
+    "no_row_key": _no_rows,
+    "null_rows": _rows(None),
+    "object_row": _rows(_wire_row(2)),
+    "header_absent": _ok(None),
+    "header_spaced": _ok(" F"),
+    "keys_absent": _ok("F", **{FK: "", NK: ""}),
+    "front_only": _then(_ok("F", **{NK: ""}), _ok("D")),
+    "back_only": _then(_ok("M", **{FK: ""}), _ok("D")),
+    "key_is_a_list": _ok("F", **{FK: ["F-1"]}),
+    "keys_absent_on_second": _then(_ok("F"), _ok("M", **{FK: "", NK: ""})),
+    "http_403": lambda key, number: Wire({}, None, 403),
+    "http_500": lambda key, number: Wire({}, None, 500),
+    "http_500_on_second_then_ok": _then(
+        _ok("F"), lambda key, number: Wire({}, None, 500), _ok("D")
+    ),
+    "rejected_on_second": _then(_ok("F"), lambda key, number: Wire(_REJECTED)),
+    "timeout": _timeout,
+    "timeout_on_second": _then(_ok("F"), _timeout),
+    "timeout_once": _then(_timeout, _ok("D")),
+    "max_pages": _ok("F"),
+}
+
+
+async def test_public_queries_send_and_return_the_same_as_before() -> None:
+    """공개 메서드 다섯이 세션에 보내는 것과 돌려주는 것이 실전과 모의에서 같다."""
+    different: list[Any] = []
+    logged = 0
+    for method, script, is_paper, threshold in itertools.product(
+        METHODS, WIRE_SCRIPTS, (True, False), (5, 2)
+    ):
+        if script == "max_pages" and threshold == 2:
+            continue
+        row_key, call = METHODS[method]
+        reply = WIRE_SCRIPTS[script]
+
+        def replies(
+            number: int, reply: Script = reply, row_key: str = row_key
+        ) -> Wire | Exception:
+            return reply(row_key, number)
+
+        config = {"circuit_breaker.failure_threshold": threshold}
+        before, after = [
+            await run_wire(cls, replies, call, is_paper=is_paper, **config)
+            for cls in (AdapterBefore, KISDomesticAdapter)
+        ]
+        assert before.calls
+        assert before.extra["rate_limit_waits"] == len(before.calls)
+        logged += bool(before.logs)
+        if before.seen() != after.seen():
+            different.append((method, script, is_paper, threshold))
+
+    assert logged
+    assert different == []
+
+
+async def test_the_scripts_of_the_session_layer_reach_what_they_name() -> None:
+    """세션의 층의 칸이 이름대로 이어 받고, 최대 쪽에 닿고, 차단기를 연다."""
+
+    async def run(name: str, method: str = "positions", **config: Any) -> Outcome:
+        row_key, call = METHODS[method]
+        return await run_wire(
+            KISDomesticAdapter,
+            lambda number: WIRE_SCRIPTS[name](row_key, number),
+            call,
+            is_paper=True,
+            **config,
+        )
+
+    assert [row["symbol"] for row in (await run("three_pages")).value] == [
+        "000001",
+        "000002",
+        "000003",
+    ]
+    assert len((await run("max_pages")).calls) == 100
+    assert (await run("timeout")).extra["failures"] == 3
+    assert (await run("timeout", "history")).extra["failures"] == 0
+    opened = await run("timeout", **{"circuit_breaker.failure_threshold": 2})
+    assert opened.extra["breaker"] != (await run("one_page")).extra["breaker"]
+
+
+# ── 새 인자 ────────────────────────────────────────────────────
+
+
+def _adapters() -> tuple[KISDomesticAdapter, KISDomesticAdapter]:
+    return make_adapter(AdapterBefore), make_adapter(KISDomesticAdapter)
+
+
+def _all_cells() -> Iterator[Cell]:
+    return itertools.chain(shape_cells(), count_cells(), failure_cells())
+
+
+async def test_the_overseas_key_names_page_like_the_domestic_ones() -> None:
+    """``200``의 이름으로 태운 결과는 이름을 되돌리면 ``100``의 결과와 같다."""
+    adapters = _adapters()
+    wrong = [
+        (name, problems)
+        for name, replies in _all_cells()
+        if (
+            problems := (
+                await compare_options(adapters, replies, {"cursor_suffix": "200"})
+            )[2]
+        )
+    ]
+    assert wrong == []
+
+
+async def test_a_response_with_the_other_key_names_has_no_keys() -> None:
+    """부른 접미사와 다른 이름의 키만 온 응답은 키가 없는 응답과 같다."""
+    before, after = _adapters()
+    expected = await run_core(before, [page([{"id": 1}], "F", ABSENT, ABSENT)])
+    assert expected.logs
+    body = {"rt_cd": "0", ROW_KEY: [{"id": 1}]}
+    for suffix, other in (("200", "100"), ("100", "200")):
+        crossed = {**body, f"ctx_area_fk{other}": "F", f"ctx_area_nk{other}": "N"}
+        actual = await run_core(
+            after, [(crossed, "F")], options={"cursor_suffix": suffix}
+        )
+        assert actual.seen() == expected.seen()
+
+
+async def test_the_second_overseas_request_carries_the_overseas_keys() -> None:
+    """둘째 쪽의 요청에 첫 쪽의 ``200``의 키의 값이 실리고 ``100``의 키는 없다."""
+    first = {
+        "rt_cd": "0",
+        "output1": [{"id": 1}],
+        "ctx_area_fk200": " FRONT-1 ",
+        "ctx_area_nk200": "BACK-1  ",
+    }
+    second = {"rt_cd": "0", "output1": [{"id": 2}]}
+    outcome = await run_core(
+        make_adapter(KISDomesticAdapter),
+        [(first, "F"), (second, "D")],
+        base_params={"FAKE": "1", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""},
+        options={"cursor_suffix": "200"},
+    )
+
+    assert outcome.value == [{"id": 1}, {"id": 2}]
+    sent = [dict(kwargs) for _, kwargs in outcome.calls]
+    assert [(call["params"], call["cont_header"]) for call in sent] == [
+        ({"FAKE": "1", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""}, ""),
+        (
+            {"FAKE": "1", "CTX_AREA_FK200": "FRONT-1", "CTX_AREA_NK200": "BACK-1"},
+            "N",
+        ),
+    ]
+    assert outcome.logs == []
+
+
+async def test_the_wrong_suffix_stops_after_one_page() -> None:
+    """``200``으로 불렀는데 ``100``의 키만 오면 기본은 경고와 한 쪽, 엄격하면 오류다."""
+    body = {
+        "rt_cd": "0",
+        "output1": [{"id": 1}],
+        "ctx_area_fk100": "FRONT-1",
+        "ctx_area_nk100": "BACK-1",
+    }
+    after = make_adapter(KISDomesticAdapter)
+    loose = await run_core(after, [(body, "F")], options={"cursor_suffix": "200"})
+    assert loose.value == [{"id": 1}]
+    assert len(loose.calls) == 1
+    assert [level for _, level, _ in loose.logs] == ["WARNING"]
+    assert "cursor 누락" in loose.logs[0][2]
+
+    strict = await run_core(
+        after, [(body, "F")], options={"cursor_suffix": "200", "strict": True}
+    )
+    assert type(strict.exc) is APIError
+    assert strict.value is None
+    assert len(strict.calls) == 1
+    assert strict.logs == []
+
+
+async def test_a_strict_query_never_returns_a_list_it_could_not_finish() -> None:
+    """기본이 경고를 남기던 칸은 모두 오류이고, 나머지는 결과가 같다.
+
+    응답이 ``F``나 ``M``으로 다음 쪽이 있다고 밝혔는데 이어 받지 못한 칸 가운데 값이
+    나가는 것이 0이다. 요청의 수는 모든 칸에서 기본과 같다.
+    """
+    adapters = _adapters()
+    wrong: list[Any] = []
+    leaked: list[Any] = []
+    stopped = finished = 0
+    for name, replies in _all_cells():
+        _, actual, problems = await compare_options(adapters, replies, {"strict": True})
+        if problems:
+            wrong.append((name, problems))
+        if actual.exc is not None:
+            stopped += 1
+            continue
+        finished += 1
+        last = replies[len(actual.calls) - 1 : len(actual.calls)]
+        if last and not isinstance(last[0], Exception) and last[0][1] in ("F", "M"):
+            leaked.append(name)
+
+    assert stopped and finished
+    assert wrong == []
+    assert leaked == []
+
+
+async def test_a_strict_query_with_no_rows_at_all_still_ends_in_an_error() -> None:
+    """100쪽이 모두 0행이고 100쪽째에도 다음 쪽이 있으면 빈 목록이 아니라 오류다."""
+    after = make_adapter(KISDomesticAdapter)
+    empty: list[Reply] = [page([], "F", f"F-{n}", f"N-{n}") for n in range(1, 101)]
+    outcome = await run_core(after, empty, options={"strict": True})
+
+    assert type(outcome.exc) is APIError
+    assert outcome.value is None
+    assert len(outcome.calls) == 100
+    assert (await run_core(after, empty)).value == []
+
+
+@pytest.mark.parametrize("strict", [False, True])
+async def test_a_key_that_is_not_text_on_the_last_page_is_a_parse_error(
+    strict: bool,
+) -> None:
+    """100쪽째의 연속 키가 문자열이 아닌 참인 값이면 엄격해도 해석 오류다."""
+    after = make_adapter(KISDomesticAdapter)
+    before_last: list[Reply] = [_more(n) for n in range(1, 100)]
+    for front, back in ((["F"], "N"), ("F", 7), ("", {"k": "v"})):
+        outcome = await run_core(
+            after,
+            [*before_last, page([{"id": 100}], "F", front, back)],
+            options={"strict": strict},
+        )
+        assert type(outcome.exc) is json.JSONDecodeError
+        assert outcome.value is None
+        assert len(outcome.calls) == 100
+        assert outcome.logs == []
+
+
+async def test_a_strict_query_cannot_see_what_the_response_does_not_say() -> None:
+    """다음 쪽의 표시가 없거나 모르는 글자이거나 행의 자리가 비면 값이 나간다."""
+    after = make_adapter(KISDomesticAdapter)
+    for mark in ("", "X", " F", "F ", "f", "m"):
+        outcome = await run_core(
+            after, [_more(1, mark), _more(2, "D")], options={"strict": True}
+        )
+        assert outcome.value == [{"id": 1}]
+        assert len(outcome.calls) == 1
+    for rows in (ABSENT, None):
+        outcome = await run_core(
+            after, [page(rows, "D", ABSENT, ABSENT)], options={"strict": True}
+        )
+        assert outcome.value == []
+
+
+async def test_the_error_of_a_strict_query_names_no_key_and_is_not_retried() -> None:
+    """오류의 글에 연속 키와 계좌번호가 없고, 재시도와 차단기의 기록이 없다."""
+    marker = "SECRET-KEY"
+    keys = {FK: f"{marker}{ACCOUNT_NO}", NK: f"{marker}{ACCOUNT_NO}"}
+    scripts: dict[str, tuple[Script, int]] = {
+        "연속 키가 없다": (_then(_ok("F", **keys), _ok("M", **{FK: "", NK: " "})), 2),
+        "최대 쪽": (_ok("F", **keys), 100),
+    }
+    for reason, (script, pages) in scripts.items():
+        outcome = await run_wire(
+            KISDomesticAdapter,
+            lambda number, script=script: script(ROW_KEY, number),
+            lambda adapter: adapter._request_paginated(
+                "GET", URL, TR_ID, adapter._balance_params(), ROW_KEY, strict=True
+            ),
+            is_paper=True,
+        )
+        exc = outcome.exc
+        assert type(exc) is APIError
+        assert exc.code == "BROKER_API_ERROR"
+        assert (exc.retryable, exc.error_code, exc.status_code) == (False, "", 0)
+        text = str(exc)
+        assert reason in text and TR_ID in text and str(pages) in text
+        assert marker not in text and ACCOUNT_NO[:8] not in text
+        assert len(outcome.calls) == outcome.extra["rate_limit_waits"] == pages
+        assert outcome.extra["failures"] == 0
+        assert outcome.logs == []
+
+
+async def test_only_a_filled_object_becomes_one_row() -> None:
+    """``object_row``에서 채워진 객체만 한 행이고 나머지 모양은 기본과 같다."""
+    adapters = _adapters()
+    wrong = [
+        (name, problems)
+        for name, replies in shape_cells()
+        if (
+            problems := (
+                await compare_options(adapters, replies, {"object_row": True})
+            )[2]
+        )
+    ]
+    assert wrong == []
+
+    after = adapters[1]
+    row = {"id": "o"}
+    pages: list[Reply] = [page(row, "F", "F-1", "N-1"), page(row, "D", "", "")]
+    assert (await run_core(after, pages, options={"object_row": True})).value == [
+        row,
+        row,
+    ]
+    empty: list[Reply] = [page({}, "D", "", "")]
+    assert (await run_core(after, empty, options={"object_row": True})).value == []
+    assert (await run_core(after, pages)).error is not None
+
+
+async def test_the_options_do_not_change_each_other() -> None:
+    """세 인자의 여덟 짝이 첫 요청의 인자의 다섯 꼴에서 모두 기대와 같다."""
+    adapters = _adapters()
+    wrong: list[Any] = []
+    cells = [cell for cell in count_cells() if cell[0][0] in (1, 2, 100)]
+    for (name, replies), base, suffix, strict, object_row in itertools.product(
+        [*cells, ((0, "object"), [page({"id": 1}, "M", ABSENT, ABSENT)])],
+        BASES,
+        ("100", "200"),
+        (False, True),
+        (False, True),
+    ):
+        options = {
+            "cursor_suffix": suffix,
+            "strict": strict,
+            "object_row": object_row,
+        }
+        problems = (
+            await compare_options(adapters, replies, options, base_params=BASES[base])
+        )[2]
+        if problems:
+            wrong.append((name, base, options, problems))
+    assert wrong == []
+
+
+# ── 구조 ───────────────────────────────────────────────────────
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
+KIS = "broker/kis.py"
+RESPONSE = "broker/kis_response.py"
+FETCH = "_request_paginated"
+NEW_OPTIONS = {"cursor_suffix", "strict", "object_row"}
+
+SITES: dict[tuple[str, str], frozenset[str]] = {
+    (KIS, "KISDomesticAdapter._holdings"): frozenset({"row_key"}),
+    (KIS, "KISDomesticAdapter.get_order_status"): frozenset({"row_key"}),
+    (KIS, "KISDomesticAdapter.get_pending_orders"): frozenset({"row_key"}),
+    (KIS, "KISDomesticAdapter.get_order_history"): frozenset(
+        {"row_key", "cb_exempt_timeout"}
+    ),
+}
+
+
+def _sources() -> dict[str, str]:
+    return {
+        path.relative_to(SRC).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(SRC.rglob("*.py"))
+    }
+
+
+def _functions(tree: ast.Module) -> dict[str, ast.AST]:
+    """모듈의 함수와 클래스의 메서드(안쪽의 함수는 바깥의 것에 든다)."""
+    found: dict[str, ast.AST] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found[f"{node.name}.{item.name}"] = item
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found[node.name] = node
+    return found
+
+
+def _mentions(tree: ast.AST, name: str) -> int:
+    """이름을 가리키는 자리의 수(정의, 속성, 이름, 가져오기, 글자)."""
+    return sum(
+        getattr(node, "attr", None) == name
+        or getattr(node, "id", None) == name
+        or (isinstance(node, ast.alias) and name in (node.name, node.asname))
+        or (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == name
+        )
+        or (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and name in node.value
+        )
+        for node in ast.walk(tree)
+    )
+
+
+def _calls(tree: ast.AST, *names: str) -> list[ast.Call]:
+    """``….<이름들>(…)`` 꼴의 호출."""
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).split(".")[-len(names) :] == list(names)
+    ]
+
+
+def _literals(function: ast.AST) -> list[str]:
+    """접미사까지 박힌 연속 키의 글자(독스트링은 뺀다)."""
+    doc = ast.get_docstring(function, clean=False)  # type: ignore[arg-type]
+    return [
+        node.value
+        for node in ast.walk(function)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value != doc
+        and re.search(r"ctx_area_[fn]k\d", node.value, re.IGNORECASE)
+    ]
+
+
+def _violations(sources: dict[str, str]) -> list[str]:
+    """연속 조회의 자리와 인자의 규칙을 어긴 것."""
+    found: list[str] = []
+    seen: Counter[tuple[str, str]] = Counter()
+    mentions = pages = 0
+    readers: list[tuple[str, ast.Call]] = []
+    for path, source in sources.items():
+        if FETCH not in source and "KISPage" not in source:
+            continue
+        tree = ast.parse(source)
+        mentions += _mentions(tree, FETCH)
+        pages += _mentions(tree, "KISPage")
+        for where, function in _functions(tree).items():
+            for call in _calls(function, FETCH):
+                site = (path, where)
+                seen[site] += 1
+                names = {keyword.arg for keyword in call.keywords}
+                if None in names or any(isinstance(a, ast.Starred) for a in call.args):
+                    found.append(f"{site}: 인자를 풀어 넘긴다")
+                elif names != SITES.get(site):
+                    found.append(f"{site}: 인자의 이름이 다르다")
+            readers += [(where, c) for c in _calls(function, "KISPage", "from_body")]
+            if where in (f"KISBaseAdapter.{FETCH}", "KISPage.from_body"):
+                found += [f"{where}: 박힌 글자 {t}" for t in _literals(function)]
+    if seen != Counter(dict.fromkeys(SITES, 1)):
+        found.append("부르는 자리가 표와 다르다")
+    if mentions != 1 + len(SITES):
+        found.append("정의와 표의 호출이 아닌 자리가 이 이름을 가리킨다")
+    if [where for where, _ in readers] != [f"KISBaseAdapter.{FETCH}"]:
+        found.append("쪽의 모델을 만드는 자리가 다르다")
+    elif {k.arg for k in readers[0][1].keywords} != {"cursor_suffix", "object_row"}:
+        found.append("쪽의 모델에 넘기는 인자가 다르다")
+    if pages != 4:
+        found.append("쪽의 모델을 가리키는 자리의 수가 다르다")
+    return found
+
+
+def test_the_queries_that_page_are_a_closed_list_without_the_new_options() -> None:
+    """국내의 네 자리뿐이고, 새 인자를 넘기지 않고, 풀어 넘기는 호출이 없다."""
+    assert not any(names & NEW_OPTIONS for names in SITES.values())
+    assert _violations(_sources()) == []
+
+
+def test_the_defaults_are_the_domestic_behavior_and_live_in_one_place() -> None:
+    """기본값은 연속 조회 한 곳에만 있고 쪽의 모델은 두 인자를 요구한다."""
+    fetch = inspect.signature(KISBaseAdapter._request_paginated).parameters
+    assert {name: (fetch[name].default, fetch[name].kind) for name in NEW_OPTIONS} == {
+        "cursor_suffix": ("100", inspect.Parameter.KEYWORD_ONLY),
+        "strict": (False, inspect.Parameter.KEYWORD_ONLY),
+        "object_row": (False, inspect.Parameter.KEYWORD_ONLY),
+    }
+    read = inspect.signature(KISPage.from_body).parameters
+    for name in ("cursor_suffix", "object_row"):
+        assert read[name].default is inspect.Parameter.empty
+        assert read[name].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+_HOLDINGS_CALL = 'self._balance_params(), row_key="output1"'
+_CONTROLS: dict[str, tuple[str, str, str]] = {
+    "국내의 자리가 새 인자를 넘긴다": (
+        KIS,
+        _HOLDINGS_CALL,
+        f"{_HOLDINGS_CALL}, strict=True",
+    ),
+    "인자를 풀어 넘긴다": (KIS, _HOLDINGS_CALL, f"{_HOLDINGS_CALL}, **options"),
+    "부르지 않고 가리킨다": (
+        KIS,
+        "    async def _holdings(self)",
+        "    fetch = KISBaseAdapter._request_paginated\n\n"
+        "    async def _holdings(self)",
+    ),
+    "글자로 가리킨다": (
+        KIS,
+        "    async def _holdings(self)",
+        '    fetch = "_request_paginated"\n\n    async def _holdings(self)',
+    ),
+    "새 자리가 부른다": (
+        KIS,
+        "    async def _holdings(self)",
+        "    async def _more(self) -> object:\n"
+        '        return await self._request_paginated("", "", "", {}, row_key="")\n\n'
+        "    async def _holdings(self)",
+    ),
+    "요청의 이름을 박는다": (
+        KIS,
+        'params[f"CTX_AREA_FK{cursor_suffix}"]',
+        'params["CTX_AREA_FK100"]',
+    ),
+    "응답의 이름을 박는다": (
+        RESPONSE,
+        'f"ctx_area_nk{cursor_suffix}"',
+        '"ctx_area_nk100"',
+    ),
+    "객체의 선택을 넘기지 않는다": (KIS, ", object_row=object_row", ""),
+}
+
+
+@pytest.mark.parametrize("name", _CONTROLS)
+def test_control_a_broken_source_is_caught(name: str) -> None:
+    """소스의 사본을 한 자리만 고치면 구조 테스트가 잡는다."""
+    path, old, new = _CONTROLS[name]
+    sources = _sources()
+    assert sources[path].count(old) == 1
+    sources[path] = sources[path].replace(old, new)
+    assert _violations(sources)
