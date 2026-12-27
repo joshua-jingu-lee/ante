@@ -345,7 +345,11 @@ async def test_11_suspending_the_account_cancels_only_the_live_order(
 
 
 def test_the_readers_of_open_orders_are_the_ones_listed_here() -> None:
-    """남은 주문을 읽는 자리가 위의 칸(과 폴 자신)뿐이다."""
+    """남은 주문을 읽는 자리가 위의 칸(과 폴 자신)뿐이다.
+
+    멈춘 봇의 남은 주문을 다시 취소하는 작업(#3957)이 날을 넘긴 주문을 빼는 것은
+    ``test_leftover_orders_live.py`` 의 ``test_a_fill_and_an_expiry_end_it`` 이 본다.
+    """
     src = Path(inspect.getfile(main_module)).parent
     found: dict[str, int] = {}
     for path in sorted(src.rglob("*.py")):
@@ -364,6 +368,7 @@ def test_the_readers_of_open_orders_are_the_ones_listed_here() -> None:
             found[name] = count
     assert found == {
         "bot/executor.py": 2,
+        "bot/leftover_orders.py": 2,
         "bot/manager.py": 1,
         "bot/providers/live.py": 1,
         "broker/fill_scheduler.py": 2,

@@ -410,6 +410,77 @@ async def test_a_run_whose_save_failed_before_a_restart(
     assert [await again.status(o) for o in new] == ["open"] * len(new)
 
 
+async def test_a_stop_whose_save_failed_is_not_carried_over_a_restart(
+    hands: Hands,
+) -> None:
+    """정지의 의도를 저장하지 못했으면 다시 뜬 뒤에는 재기동으로 쉬는 봇이다."""
+    desk = await hands.boot()
+    manager = desk.manager
+    assert manager is not None
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise OSError("가짜 저장 실패")
+
+    manager._desired.save = broken  # type: ignore[method-assign]
+    [old] = await refused_stop(desk, hands)
+    await _left_alone(await relisted(hands), hands, old)
+
+
+async def test_an_order_not_yet_on_its_way_at_the_stop_is_left(
+    desk: Desk, hands: Hands
+) -> None:
+    """증권사로 보내기 시작하지 않은 주문이 정지 뒤에 나가면 다시 취소하지 않는다."""
+    prepare, waiting, go = (
+        desk.gateway._prepare_submit,
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    async def held(*args: Any, **options: Any) -> Any:
+        waiting.set()
+        await go.wait()
+        return await prepare(*args, **options)
+
+    desk.gateway._prepare_submit = held  # type: ignore[method-assign]
+    late = asyncio.ensure_future(desk.enter("fill", stop_limit()))
+    try:
+        await within(waiting.wait())
+        await desk.stop()
+        hands.clock.advance(1)
+    finally:
+        go.set()
+    await within(late)
+    [order] = await desk.open_orders()
+    await _left_alone(desk, hands, order.order_id)
+
+
+async def test_a_submit_in_flight_at_the_stop_is_left_after_a_restart(
+    hands: Hands,
+) -> None:
+    desk = await hands.boot()
+    desk.exchange.gate.clear()
+    late = asyncio.ensure_future(desk.enter("fill", stop_limit()))
+    await until(lambda: desk.exchange.waiting == 1, "제출의 답을 기다림")
+    await desk.stop()
+    hands.clock.advance(2)
+    desk.exchange.gate.set()
+    await within(late)
+    [order] = await desk.open_orders()
+    await _left_alone(await relisted(hands), hands, order.order_id)
+
+
+async def test_the_notice_starts_over_after_a_restart(hands: Hands) -> None:
+    """알린 기억은 메모리에만 있다."""
+    desk = await hands.boot()
+    await refused_stop(desk, hands)
+    hands.exchange._cancel = lambda _: NO  # type: ignore[method-assign]
+    await rounds(desk, hands, 2)
+    assert len(notes(desk, STILL)) == 1
+    again = await relisted(hands)
+    await rounds(again, hands, 2)
+    assert len(notes(again, STILL)) == 1
+
+
 # ── 재기동 뒤 ──
 
 
