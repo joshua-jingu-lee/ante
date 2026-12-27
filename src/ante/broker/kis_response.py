@@ -511,7 +511,8 @@ def _dollars(value: object) -> str:
 class KISOverseasHolding:
     """해외 잔고 조회의 보유의 행 하나, 또는 한 종목의 행을 합친 것.
 
-    ``broker_symbol``은 증권사의 원문이고 ``loan``은 대출의 유형과 실행일과 만기일이다.
+    ``broker_symbol``은 증권사의 원문이고 ``loan``은 대출의 유형과 실행일과
+    만기일(두 날짜는 앞뒤 공백을 걷은 글)이다.
     행이 객체가 아니거나, 달러가 아니거나, 받지 않는 대출이거나, 칸이 없거나
     읽히지 않거나, 손익과 손익률이 아닌 수가 음수면 해석 오류
     (``json.JSONDecodeError``)다.
@@ -548,7 +549,11 @@ class KISOverseasHolding:
         return cls(
             broker_symbol=_text(row.get("ovrs_pdno")),
             exchange=exchange,
-            loan=(loan_type, _text(row.get("loan_dt")), _text(row.get("expd_dt"))),
+            loan=(
+                loan_type,
+                _text(row.get("loan_dt")).strip(),
+                _text(row.get("expd_dt")).strip(),
+            ),
             name=text_or_empty(row.get("ovrs_item_name")),
             quantity=quantity,
             avg_price=_amount_from_zero(row.get("pchs_avg_pric")),
