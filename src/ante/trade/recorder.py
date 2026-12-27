@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ante.account.errors import InvalidAccountIdError
+from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.account.timezone import StoredDayZones, day_zone
 from ante.core import clock
 from ante.core.time import day_first, day_last
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
+from ante.trade.market import market_or_default
 from ante.trade.models import TradeRecord, TradeStatus, TradeType
 
 if TYPE_CHECKING:
@@ -123,10 +126,13 @@ class TradeRecorder:
         db: Database,
         position_history: PositionHistory,
         instrument_service: InstrumentService | None = None,
+        *,
+        market: Callable[[str], Market] = lambda _: account_market(None),
     ) -> None:
         self._db = db
         self._position_history = position_history
         self._instrument_service = instrument_service
+        self._market = market
         self._eventbus: EventBus | None = None
         self._fill_dedup_guard = FillDedupGuard()
 
@@ -227,6 +233,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -252,6 +259,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -277,6 +285,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -302,6 +311,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -357,7 +367,7 @@ class TradeRecorder:
         )
 
     async def save(self, record: TradeRecord) -> None:
-        """거래 기록 저장 (public). Reconciler용."""
+        """거래 기록을 그대로 저장. 통화와 거래소도 받은 값을 바꾸지 않는다."""
         await self._save(record)
 
     async def save_adjustment(
@@ -376,12 +386,14 @@ class TradeRecorder:
         account_id = require_account_id(
             account_id, context="trade_recorder.save_adjustment"
         )
+        market = market_or_default(self._market, account_id)
         timestamp = clock.now(UTC).isoformat()
         await self._db.execute(
             """INSERT INTO trades
                (trade_id, bot_id, strategy_id, symbol, side, quantity, price,
-                status, order_type, reason, timestamp, account_id)
-               VALUES (?, ?, '', ?, ?, ?, 0.0, ?, '', ?, ?, ?)""",
+                status, order_type, reason, timestamp, account_id,
+                currency, exchange)
+               VALUES (?, ?, '', ?, ?, ?, 0.0, ?, '', ?, ?, ?, ?, ?)""",
             (
                 str(uuid4()),
                 bot_id,
@@ -392,6 +404,8 @@ class TradeRecorder:
                 reason,
                 timestamp,
                 account_id,
+                market.currency,
+                market.exchange,
             ),
         )
 

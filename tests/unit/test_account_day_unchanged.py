@@ -571,7 +571,8 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "price": 1000.0,\n'
             '        "status": "filled",\n'
             '        "timestamp": "2026-11-27 15:00:00+00:00",\n'
-            '        "account_id": "other"\n'
+            '        "account_id": "other",\n'
+            '        "currency": "KRW"\n'
             "      },\n"
             "      {\n"
             '        "trade_id": "00000000-0000-4000-9000-000000000001",\n'
@@ -583,7 +584,8 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "price": 1000.0,\n'
             '        "status": "filled",\n'
             '        "timestamp": "2026-11-27 14:59:59.999000+00:00",\n'
-            '        "account_id": "seoul"\n'
+            '        "account_id": "seoul",\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ]\n"
             "  }\n"
@@ -619,7 +621,8 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "price": 1000.0,\n'
             '        "status": "filled",\n'
             '        "timestamp": "2026-12-31 15:00:00",\n'
-            '        "account_id": "seoul"\n'
+            '        "account_id": "seoul",\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ]\n"
             "  }\n"

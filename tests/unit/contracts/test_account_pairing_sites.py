@@ -37,6 +37,7 @@ COMPARE = "_broker_mismatches"
 REJECT = "_reject_broker_mismatch"
 
 DAY = "day_zone_of"
+MARKET = "account_market"
 REAL = "is_real_market"
 "실제 시장의 타입인가를 답하는 하나뿐인 함수."
 
@@ -234,10 +235,11 @@ def test_the_real_market_is_told_by_the_exchange_of_the_preset() -> None:
 
 
 def test_the_pairing_and_the_day_ask_the_same_question() -> None:
-    """둘 다 그 함수를 부르고, 같은 조건을 다시 적은 자리는 없다."""
+    """짝과 하루와 시장이 모두 그 함수를 부르고, 같은 조건을 다시 적은 자리는 없다."""
     assert real_market_callers(_sources()) == {
         (_SERVICE, COMPARE): 1,
         (_TIMEZONE, DAY): 1,
+        (_PRESETS, MARKET): 1,
     }
     assert exchange_comparisons(_sources()) == {
         (_PRESETS, REAL): 1,

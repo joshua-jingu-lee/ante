@@ -10,7 +10,7 @@ from abc import abstractmethod
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 from ante.broker.base import (
     BrokerAdapter,
@@ -215,6 +215,11 @@ def _ccld_three_month_cutoff(today_kst: str) -> str:
     last_day = calendar.monthrange(target_year, target_month)[1]
     target_day = min(day, last_day)
     return f"{target_year:04d}{target_month:02d}{target_day:02d}"
+
+
+def _unfinished_pages(tr_id: str, page: int, reason: str) -> APIError:
+    """다음 쪽을 이어 받지 못한 엄격한 연속 조회의 오류(연속 키의 값은 싣지 않는다)."""
+    return APIError(f"연속 조회를 끝까지 받지 못했다 [{tr_id}] {page}쪽: {reason}")
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -806,8 +811,11 @@ class KISBaseAdapter(BrokerAdapter):
         row_key: str,
         *,
         cb_exempt_timeout: bool = False,
+        cursor_suffix: Literal["100", "200"] = "100",
+        strict: bool = False,
+        object_row: bool = False,
     ) -> list[dict[str, Any]]:
-        """연속조회로 ``row_key`` 행 누적(cursor 누락·최대 페이지면 경고 후 중단)."""
+        """``row_key`` 행 누적(다 못 받으면 경고 후 중단, ``strict``면 오류)."""
         rows: list[dict[str, Any]] = []
         params = dict(base_params)
         cont_header = ""
@@ -821,7 +829,9 @@ class KISBaseAdapter(BrokerAdapter):
                 cont_header=cont_header,
                 cb_exempt_timeout=cb_exempt_timeout,
             )
-            page_body = KISPage.from_body(body, row_key)
+            page_body = KISPage.from_body(
+                body, row_key, cursor_suffix=cursor_suffix, object_row=object_row
+            )
             rows.extend(page_body.rows)
 
             if tr_cont not in _TR_CONT_HAS_NEXT:
@@ -830,6 +840,8 @@ class KISBaseAdapter(BrokerAdapter):
             next_fk = page_body.next_fk
             next_nk = page_body.next_nk
             if not next_fk and not next_nk:
+                if strict:
+                    raise _unfinished_pages(tr_id, page, "연속 키가 없다")
                 logger.warning(
                     "KIS 연속조회 cursor 누락 [%s] tr_cont=%s page=%d "
                     "(잔여 페이지 누락 가능)",
@@ -839,10 +851,14 @@ class KISBaseAdapter(BrokerAdapter):
                 )
                 break
 
-            params["CTX_AREA_FK100"] = next_fk
-            params["CTX_AREA_NK100"] = next_nk
+            params[f"CTX_AREA_FK{cursor_suffix}"] = next_fk
+            params[f"CTX_AREA_NK{cursor_suffix}"] = next_nk
             cont_header = "N"
         else:
+            if strict:
+                raise _unfinished_pages(
+                    tr_id, DEFAULT_MAX_PAGINATION_PAGES, "최대 쪽에 닿았다"
+                )
             logger.warning(
                 "KIS 연속조회 최대 페이지(%d) 도달 [%s] (잔여 페이지 누락 가능)",
                 DEFAULT_MAX_PAGINATION_PAGES,

@@ -134,6 +134,7 @@ def trade_list(
                     "status": t.status,
                     "timestamp": str(t.timestamp) if t.timestamp else "",
                     "account_id": t.account_id,
+                    "currency": t.currency,
                 }
                 for t in trades
             ]

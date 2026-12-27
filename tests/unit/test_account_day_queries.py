@@ -662,7 +662,8 @@ TRADES = """{
         "price": 1000.0,
         "status": "filled",
         "timestamp": "2026-11-26 15:00:00+00:00",
-        "account_id": "lost"
+        "account_id": "lost",
+        "currency": "KRW"
       }
     ]
   }

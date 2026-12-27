@@ -67,6 +67,7 @@
   "src/ante/strategy/store.py": 1,
   "src/ante/trade/daily_report.py": 1,
   "src/ante/trade/fill_outbox.py": 3,
+  "src/ante/trade/market.py": 1,
   "src/ante/trade/reconciler.py": 2,
   "src/ante/treasury/treasury.py": 17,
   "src/ante/update/checker.py": 4

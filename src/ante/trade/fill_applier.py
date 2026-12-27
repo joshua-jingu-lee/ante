@@ -6,16 +6,18 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 from uuid import uuid4
 
+from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.uncancelled import run_to_end
 from ante.trade.fill_outbox import make_fill_dedup_key
+from ante.trade.market import market_or_default
 from ante.trade.models import TradeRecord, TradeStatus
 
 if TYPE_CHECKING:
@@ -53,6 +55,7 @@ class FillApplier:
         eventbus: EventBus,
         outbox: FillOutbox | None = None,
         publisher: FillOutboxPublisher | None = None,
+        market: Callable[[str], Market] = lambda _: account_market(None),
     ) -> None:
         self._db = db
         self._tracker = order_tracker
@@ -60,6 +63,7 @@ class FillApplier:
         self._eventbus = eventbus
         self._outbox = outbox
         self._publisher = publisher
+        self._market = market
         self._lock = asyncio.Lock()
 
     async def apply_cumulative(
@@ -124,6 +128,7 @@ class FillApplier:
 
         assert isinstance(record, OrderTrackerRecord)
         fill_dedup_key = ""
+        currency = market_or_default(self._market, account_id).currency
         with self._position_history.defer_cache():
             async with self._db.transaction():
                 result = await self._tracker.record_fill(
@@ -146,6 +151,7 @@ class FillApplier:
                     order_id=order_id,
                     account_id=account_id,
                     exchange=record.exchange or "KRX",
+                    currency=currency,
                 )
                 await self._save_trade(trade)
                 await self._position_history.on_trade(trade)
@@ -308,6 +314,7 @@ class FillApplier:
             order_id=order_id,
             account_id=validated,
             exchange=exchange or "KRX",
+            currency=market_or_default(self._market, validated).currency,
         )
         if not await run_to_end(self._record_direct(trade)):
             return False

@@ -398,7 +398,7 @@ exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략
 기본이 모든 계좌이고 `--account`로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화가 섞일 수
 있다(다중 통화 운용 시 `realized_pnl`은 통화가 혼합된다). 없는 계좌는 빈 결과이고, 형식이 틀린 계좌 값은
 `VALIDATION_ERROR`로 거부한다. `--bot`(`report performance`는 `--bot-id`)과 함께 주면 둘 다 맞는
-거래만 센다. `trade list`의 JSON 행은 맨 끝에 `account_id`를 낸다. 응답에는 단일 `bot_id`가
+거래만 센다. `trade list`의 JSON 행은 맨 끝에 `account_id`와 `currency`를 낸다. 응답에는 단일 `bot_id`가
 포함되지 않는다(전략 전체 집계라 첫 봇만 가리키는 필드는 의미가 없다).
 일별·주별(월요일 시작)·월별 묶음은 거래마다 그 계좌의 하루 기준이다(`trade/03-04-performance-tracker.md`).
 
