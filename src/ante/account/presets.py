@@ -5,6 +5,10 @@ from typing import NamedTuple, TypeGuard
 
 from ante.account.models import Account, BrokerPreset
 
+DOMESTIC_BUY_COMMISSION_RATE = Decimal("0.00015")
+DOMESTIC_SELL_COMMISSION_RATE = Decimal("0.00195")
+"""국내 매도의 수수료율. 세금을 포함한다. 가짜 증권사의 프리셋도 이 두 율을 쓴다."""
+
 BROKER_PRESETS: dict[str, BrokerPreset] = {
     "test": BrokerPreset(
         exchange="TEST",
@@ -12,8 +16,8 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         timezone="Asia/Seoul",
         trading_hours_start="00:00",
         trading_hours_end="23:59",
-        buy_commission_rate=Decimal("0"),
-        sell_commission_rate=Decimal("0"),
+        buy_commission_rate=DOMESTIC_BUY_COMMISSION_RATE,
+        sell_commission_rate=DOMESTIC_SELL_COMMISSION_RATE,
         market_order_reserve_buffer_rate=Decimal("0"),
         default_account_id="test",
         default_name="테스트",
@@ -26,8 +30,8 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         timezone="Asia/Seoul",
         trading_hours_start="09:00",
         trading_hours_end="15:30",
-        buy_commission_rate=Decimal("0.00015"),
-        sell_commission_rate=Decimal("0.00195"),
+        buy_commission_rate=DOMESTIC_BUY_COMMISSION_RATE,
+        sell_commission_rate=DOMESTIC_SELL_COMMISSION_RATE,
         market_order_reserve_buffer_rate=Decimal("0.005"),
         default_account_id="domestic",
         default_name="국내 주식",
@@ -40,8 +44,8 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         timezone="Asia/Seoul",
         trading_hours_start="00:00",
         trading_hours_end="23:59",
-        buy_commission_rate=Decimal("0"),
-        sell_commission_rate=Decimal("0"),
+        buy_commission_rate=DOMESTIC_BUY_COMMISSION_RATE,
+        sell_commission_rate=DOMESTIC_SELL_COMMISSION_RATE,
         market_order_reserve_buffer_rate=Decimal("0"),
         default_account_id="mock",
         default_name="모의",

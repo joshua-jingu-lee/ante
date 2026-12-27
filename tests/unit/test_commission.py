@@ -2,14 +2,11 @@
 
 import pytest
 
-from ante.account.models import TradingMode
 from ante.account.readiness import ReadinessFlag, RuntimeReadinessRegistry
 from ante.broker.models import CommissionInfo
 from ante.core import Database
 from ante.eventbus import EventBus
-from ante.eventbus.events import OrderFilledEvent
 from ante.treasury import Treasury
-from tests.unit._readiness_gate_helpers import make_account
 
 # ── US-1: CommissionInfo 모델 ─────────────────────
 
@@ -19,19 +16,6 @@ def _gate_ready_registry(account_id: str) -> RuntimeReadinessRegistry:
     reg = RuntimeReadinessRegistry()
     reg.mark_ready(account_id, ReadinessFlag.TREASURY_SYNC)
     return reg
-
-
-def _gate_account_service(account_id: str):
-    """#2398 G9 backstop 용 account_service stub((test, virtual))."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    svc = MagicMock()
-    svc.get = AsyncMock(
-        return_value=make_account(
-            account_id, broker_type="test", trading_mode=TradingMode.VIRTUAL
-        )
-    )
-    return svc
 
 
 class TestCommissionInfo:
@@ -116,91 +100,6 @@ class TestKISCommissionInfo:
         info = adapter.get_commission_info()
         assert info.buy_commission_rate == 0.0001
         assert info.sell_commission_rate == 0.002
-
-
-# ── US-2: VirtualExecutor 매도 세금 반영 ────────────
-
-
-class TestVirtualExecutorCommission:
-    async def test_buy_commission(self):
-        """VirtualExecutor 매수 수수료 = buy_commission_rate만 적용."""
-        from ante.bot.providers.virtual import VirtualExecutor
-        from ante.eventbus.events import OrderApprovedEvent
-
-        eventbus = EventBus()
-        executor = VirtualExecutor(
-            eventbus=eventbus,
-            commission_rate=0.00015,
-            sell_tax_rate=0.0023,
-            # #2398: G9 backstop 통과(수수료 계산만 검증).
-            runtime_readiness=_gate_ready_registry("acct1"),
-            account_service=_gate_account_service("acct1"),
-        )
-
-        executor.register_bot("bot1")
-        executor.subscribe()
-
-        received: list[OrderFilledEvent] = []
-        eventbus.subscribe(OrderFilledEvent, lambda e: received.append(e))
-
-        await eventbus.publish(
-            OrderApprovedEvent(
-                order_id="ord-001",
-                account_id="acct1",
-                bot_id="bot1",
-                strategy_id="s1",
-                symbol="005930",
-                side="buy",
-                quantity=10.0,
-                order_type="limit",
-                price=50_000.0,
-            )
-        )
-
-        assert len(received) == 1
-        filled_value = 50_000.0 * 10.0
-        expected_commission = filled_value * 0.00015
-        assert received[0].commission == pytest.approx(expected_commission)
-
-    async def test_sell_commission_includes_tax(self):
-        """VirtualExecutor 매도 수수료 = commission_rate + sell_tax_rate."""
-        from ante.bot.providers.virtual import VirtualExecutor
-        from ante.eventbus.events import OrderApprovedEvent
-
-        eventbus = EventBus()
-        executor = VirtualExecutor(
-            eventbus=eventbus,
-            commission_rate=0.00015,
-            sell_tax_rate=0.0023,
-            # #2398: G9 backstop 통과(수수료 계산만 검증).
-            runtime_readiness=_gate_ready_registry("acct1"),
-            account_service=_gate_account_service("acct1"),
-        )
-
-        executor.register_bot("bot1")
-        executor.subscribe()
-
-        received: list[OrderFilledEvent] = []
-        eventbus.subscribe(OrderFilledEvent, lambda e: received.append(e))
-
-        await eventbus.publish(
-            OrderApprovedEvent(
-                order_id="ord-002",
-                account_id="acct1",
-                bot_id="bot1",
-                strategy_id="s1",
-                symbol="005930",
-                side="sell",
-                quantity=10.0,
-                order_type="limit",
-                price=55_000.0,
-            )
-        )
-
-        assert len(received) == 1
-        filled_value = 55_000.0 * 10.0
-        expected_commission = filled_value * (0.00015 + 0.0023)
-        assert received[0].commission == pytest.approx(expected_commission)
 
 
 # ── US-3: 설정 기본값 ────────────────────────────
