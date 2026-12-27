@@ -21,7 +21,12 @@ from typing import Any
 import pytest
 
 from ante.account.models import TradingMode
-from ante.eventbus.events import OrderFailedEvent, OrderFilledEvent
+from ante.eventbus.ending import Ending
+from ante.eventbus.events import (
+    OrderApprovedEvent,
+    OrderFailedEvent,
+    OrderFilledEvent,
+)
 from ante.strategy import Signal
 from tests.unit._budget_overlap_rig import (
     SYMBOL,
@@ -298,6 +303,16 @@ async def test_a_fault_after_the_record_adds_no_failure(
     await made.stack.publisher.catch_up_once()
     await made.clear()
     assert made.stack.problems() == []
+
+
+async def test_a_refusal_after_the_end_tells_nothing(made: VirtualEnds) -> None:
+    """이미 끝이 정해진 주문의 실패는 이벤트도 계좌 관문의 알림도 내지 않는다."""
+    event = made.ready()
+    ending = Ending(made.stack.bus, event, OrderApprovedEvent)
+    ending.settled()
+    made.events.clear()
+    await made.executor._fail_order(event, ending, error_message="account_suspended")
+    assert made.events == []
 
 
 async def test_the_same_order_again_ends_with_its_first_fill(
