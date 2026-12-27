@@ -331,6 +331,7 @@ class TestValidPeriodOptionCombosRegression:
                         "realized_pnl": 12000.0,
                         "trade_count": 2,
                         "win_rate": 0.5,
+                        "currency": "KRW",
                     }
                 ]
             )
@@ -361,6 +362,7 @@ class TestValidPeriodOptionCombosRegression:
                         "realized_pnl": 50000.0,
                         "trade_count": 10,
                         "win_rate": 0.7,
+                        "currency": "KRW",
                     }
                 ]
             )
@@ -392,6 +394,7 @@ class TestValidPeriodOptionCombosRegression:
                         "realized_pnl": 3000.0,
                         "trade_count": 1,
                         "win_rate": 1.0,
+                        "currency": "KRW",
                     }
                 ]
             )

@@ -339,8 +339,8 @@ def _summary(v: float) -> dict[str, Any]:
 
 def _errors(v: float) -> str:
     return (
-        f"{TreasuryInsufficientUnallocatedError('b', v, v)}\n"
-        f"{TreasuryDeallocateExceedsAvailableError('b', v, v)}"
+        f"{TreasuryInsufficientUnallocatedError('b', v, v, currency='KRW')}\n"
+        f"{TreasuryDeallocateExceedsAvailableError('b', v, v, currency='KRW')}"
     )
 
 
@@ -398,9 +398,9 @@ async def _new_text(name: str, v: float) -> str:
         case "telegram":
             return TelegramCommandReceiver._render_account_balance(_summary(v))
         case "snapshot":
-            return "\n".join(_snapshot_lines(_snap(v)))
+            return "\n".join(_snapshot_lines(_snap(v), "KRW"))
         case "snapshot row":
-            return _snapshot_list_lines([_snap(v)])[-1]
+            return _snapshot_list_lines([_snap(v)], "KRW")[-1]
     assert name == "errors"
     return _errors(v)
 

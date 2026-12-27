@@ -52,6 +52,7 @@ def _make_service_registry(*, bot_present: bool) -> ServiceRegistry:
         bot_manager.get_bot = MagicMock(return_value=None)
 
     treasury = MagicMock()
+    treasury.currency = "KRW"
     treasury.allocate = AsyncMock(return_value=True)
     treasury.deallocate = AsyncMock(return_value=True)
     treasury_manager = MagicMock()
