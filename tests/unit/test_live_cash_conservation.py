@@ -1,9 +1,10 @@
 """실전의 자금의 동기화에서 체결의 앞뒤의 미할당 (#3971).
 
 불변식: 증권사의 현금과 봇의 예산이 모두 반영한 체결은 다음의 판단할 수 있는 동기화에서
-미할당을 적힌 비용에서 실제 비용을 뺀 만큼만 움직인다. 한쪽만 반영한 동안의 어긋남은
-반영된 쪽의 몫까지다. 현금을 판단할 수 없는 동기화는 미할당을 바꾸지 않고, 어느
-동기화도 봇의 가용과 예약을 바꾸지 않는다.
+미할당을 적힌 비용과 금액이 실제와 다른 만큼만 움직인다. 그 몫은 쌓인 채 남는다. 한쪽만
+반영한 동안의 어긋남은 반영된 쪽의 몫까지다. 현금을 판단할 수 없는 동기화는 미할당을
+바꾸지 않고, 동기화 한 번은 봇의 가용과 예약을 바꾸지 않는다. 만료된 예약을 푸는 것은
+동기화의 루프가 따로 하는 일이다.
 
 기대는 손으로 적은 식과 값이다. 제품의 지금의 동작과 스펙 treasury/03 「실전 미할당의
 알려진 한계」의 문장을 잠근다. 해외의 계좌는 실전 꼴로 조립한 시험이다.
@@ -403,6 +404,52 @@ async def test_a_cost_booked_as_zero_piles_up_and_leaves_the_bot_too_much(
             assert near(rig.treasury.unallocated + rig.held, rig.bank.cash)
 
 
+@pytest.mark.parametrize(
+    ("side", "prices", "off"),
+    [
+        (BUY, (900.0, 1_000.0), -50.0),
+        (BUY, (1_000.0, 900.0), 50.0),
+        (SOLD, (900.0, 1_000.0), 50.0),
+        (SOLD, (1_000.0, 900.0), -50.0),
+        (BUY, (900.0, 900.0), 0.0),
+        (SOLD, (900.0, 900.0), 0.0),
+    ],
+)
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_an_order_filled_at_two_prices_stays_off_by_the_booked_amount(
+    db: Database, currency: str, side: str, prices: tuple[float, float], off: float
+) -> None:
+    """한계 3. 1주씩 두 번 체결되고 비용은 양쪽 다 0이다. 뒤의 체결분은 평균으로 적힌다.
+
+    실제 ``FillApplier`` 가 적은 체결을 자금이 정산한다. 두 쪽이 모두 반영한 뒤에도
+    남고, 재시작과 수동 잔고 설정에서도 남으며, 그 봇을 지우면 끝난다.
+    """
+    rig = await funded(db, currency)
+    start, own = rig.treasury.unallocated, rig.available
+    if side == BUY:
+        assert await rig.order("o", 2, max(prices), 0.0)
+    else:
+        await rig.track("o", 2.0, side=side)
+    signed, paid = (-1 if side == BUY else 1), 0.0
+    for total, price in enumerate(prices, 1):
+        paid += price
+        rig.bank.cash += signed * Fraction(price)
+        rig.bank.open.clear()
+        await rig.polled("o", total, paid / total)
+        await rig.sync()
+        assert near(rig.treasury.unallocated, start + (off if total == 2 else 0.0))
+    for _ in range(3):
+        await rig.sync()
+        assert near(rig.treasury.unallocated, start + off)
+    assert rig.reserved == 0
+    assert near(rig.available, own + signed * paid - off)
+    await rig.restart()
+    await rig.treasury.set_account_balance(float(rig.bank.cash))
+    assert near(rig.treasury.unallocated, start + off)
+    await rig.treasury.release_budget(BOT)
+    assert near(rig.treasury.unallocated, rig.bank.cash - rig.held)
+
+
 @pytest.mark.parametrize("side", [BUY, SOLD])
 @pytest.mark.parametrize("currency", CURRENCIES)
 async def test_a_fill_whose_settlement_failed_stays_off_until_the_bot_is_deleted(
@@ -697,6 +744,41 @@ async def test_an_account_whose_cash_is_really_zero_keeps_an_old_unallocated(
         row = await treasury.get_daily_snapshot(DAY)
         assert row is not None
         assert (row["total_asset"], row["unallocated"]) == (-3_000.0, -3_000.0)
+
+
+@pytest.mark.parametrize("currency", CURRENCIES)
+@pytest.mark.parametrize("before", ["negative cash", "a buy the bank alone saw"])
+async def test_a_really_zero_cash_may_keep_a_smaller_unallocated(
+    db: Database, currency: str, before: str
+) -> None:
+    """한계 6의 작아지는 쪽. 참값은 봇들의 몫의 합을 0에서 뺀 값이다."""
+    rig = await funded(db, currency)
+    fill = a_fill(currency, BUY)
+    if before == "negative cash":
+        rig.bank.cash = Fraction(-40)
+        await rig.sync()
+        off = Fraction(-40)
+    else:
+        await ordered(rig, fill)
+        rig.bank.cash = 10 - fill.paid
+        rig.bank_sees(fill)
+        await rig.sync()
+        assert rig.treasury.account_balance == 10.0
+        off = 10 + fill.settled
+    rig.bank.cash = Fraction(0)
+    await rig.sync()
+    if before != "negative cash":
+        assert near(rig.treasury.unallocated, 10 - rig.held)
+        await rig.bot_sees(fill)
+    for _ in range(3):
+        await rig.sync()
+        assert near(rig.treasury.unallocated, off - rig.held)
+    assert off < 0
+    await rig.restart()
+    assert near(rig.treasury.unallocated, off - rig.held)
+    rig.bank.cash = Fraction(7)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, 7 - rig.held)
 
 
 # ── N5. 다음 거래일의 일일 손실 한도의 분모 ─────────────────────────────────

@@ -16,8 +16,11 @@ from ante.account.models import TradingMode
 from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
-from ante.trade.fill_outbox import FillOutbox
+from ante.trade.fill_applier import FillApplier
+from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from ante.trade.order_tracker import OrderTracker
+from ante.trade.position import PositionHistory
+from ante.trade.recorder import TradeRecorder
 from ante.treasury import Treasury
 from tests.unit._treasury_amounts_rig import BOT, Rig
 from tests.unit.kis_overseas_wallet import Wallet
@@ -215,6 +218,28 @@ class CashRig(Rig):
         event = OrderFilledEvent(**self._event(fill, total))
         await self.bus.publish(event)
         await self.outbox.mark_key_published(event.fill_dedup_key)
+
+    async def polled(self, order: str, total: int, average: float) -> None:
+        """폴러가 본 누적과 그 평균을 실제 ``FillApplier`` 와 발행기로 반영한다."""
+        positions = PositionHistory(self.db)
+        await TradeRecorder(self.db, positions).initialize()
+        await positions.initialize()
+        applier = FillApplier(
+            db=self.db,
+            order_tracker=self.tracker,
+            position_history=positions,
+            eventbus=self.bus,
+            outbox=self.outbox,
+        )
+        await applier.apply_cumulative(
+            account_id=self.account,
+            broker_order_id=f"bk-{order}",
+            observed_cumulative=float(total),
+            avg_price=average,
+            submitted_date="2026-12-27",
+        )
+        publisher = FillOutboxPublisher(outbox=self.outbox, eventbus=self.bus)
+        assert await publisher.catch_up_once() == 1
 
     async def bot_sees(self, fill: Fill, total: int = 0) -> None:
         """봇의 예산이 체결을 반영한다. ``total`` 은 그 주문의 누적 수량이다."""

@@ -127,7 +127,9 @@ class Rig:
         ]
         return rows, memory, self.treasury.unallocated, await self.logged()
 
-    async def track(self, order: str, quantity: float, bot: str = BOT) -> None:
+    async def track(
+        self, order: str, quantity: float, bot: str = BOT, side: str = "buy"
+    ) -> None:
         await self.tracker.open(
             order_id=order,
             account_id=self.account,
@@ -135,7 +137,7 @@ class Rig:
             strategy_id="s1",
             broker_order_id=f"bk-{order}",
             symbol="005930",
-            side="buy",
+            side=side,
             order_type="limit",
             ordered_qty=quantity,
             submitted_date="2026-12-27",
