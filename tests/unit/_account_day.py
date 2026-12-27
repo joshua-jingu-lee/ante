@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -417,11 +418,11 @@ async def store(db: Database, given: Account) -> None:
     await db.execute(
         "INSERT INTO accounts (account_id, name, exchange, currency, timezone, "
         "trading_hours_start, trading_hours_end, trading_mode, broker_type, "
-        "credentials, status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+        "credentials, broker_config, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
         (
-            ACCT,
-            ACCT,
+            given.account_id,
+            given.account_id,
             given.exchange,
             given.currency,
             given.timezone,
@@ -430,6 +431,7 @@ async def store(db: Database, given: Account) -> None:
             given.trading_mode.value,
             given.broker_type,
             encrypt_credentials({}),
+            json.dumps(given.broker_config),
             "2026-01-01T00:00:00+00:00",
             "2026-01-01T00:00:00+00:00",
         ),
