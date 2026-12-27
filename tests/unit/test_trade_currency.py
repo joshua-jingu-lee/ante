@@ -498,6 +498,57 @@ async def test_a_fill_is_applied_while_the_accounts_cannot_be_read(
     assert (got["tracked"], len(got["waiting"])) == ([4.0], 2)
 
 
+async def money_and_rows(path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """실전 주문의 체결, 가상 체결, 거부, 보정 뒤의 장부와 행마다의 시장."""
+    given = live(ACCT, "mock")
+    given.exchange, given.currency = "US", "USD"
+    async with daemon(path, monkeypatch, given) as made:
+        order = await made.submit()
+        services = made.services
+        await services.fill_applier.apply_cumulative(
+            account_id=ACCT,
+            broker_order_id=order.broker_order_id,
+            observed_cumulative=4.0,
+            avg_price=100.0,
+            submitted_date=order.submitted_date,
+        )
+        assert await virtual_fill(made, ACCT, "US")
+        await services.fill_outbox_publisher.catch_up_once()
+        await publish(made, "rejected", ACCT, "US")
+        await write(made, "adjustment", ACCT, "US")
+        rows = await services.db.fetch_all(
+            "SELECT status, exchange, currency FROM trades ORDER BY rowid"
+        )
+        return await made.books(), [tuple(dict(row).values()) for row in rows]
+
+
+async def test_everything_is_recorded_while_the_market_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """시장을 읽는 호출이 예외를 낸다. 장부는 같고 행은 대체의 통화와 경고 한 줄이다."""
+
+    def broken(_: Any, account_id: str) -> Any:
+        raise RuntimeError("market cannot be read")
+
+    # 틀의 실전 주문은 거래소를 싣지 않아 이벤트의 기본값이다
+    carried = [("filled", "KRX"), ("filled", "US"), ("rejected", "US")]
+    with clock.use_clock(ManualClock(NOW)):
+        books, rows = await money_and_rows(tmp_path / "a.db", monkeypatch)
+        assert rows == [
+            *((*row, "USD") for row in carried),
+            ("adjusted", "US", "USD"),
+        ]
+        assert books["budget"][2] == 4.0 * 100.0 + 3.0 * 200.0 + 0.5
+        monkeypatch.setattr(service_module.AccountService, "market", broken)
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            found, rows = await money_and_rows(tmp_path / "b.db", monkeypatch)
+    assert found == books
+    assert rows == [*((*row, "KRW") for row in carried), ("adjusted", "KRX", "KRW")]
+    warned = [r.getMessage() for r in caplog.records if "KRW" in r.getMessage()]
+    assert len(warned) == len(rows) and all(ACCT in message for message in warned)
+
+
 PAYLOAD = set(
     "account_id order_id broker_order_id bot_id strategy_id symbol side quantity price "
     "order_type fill_dedup_key exchange".split()
