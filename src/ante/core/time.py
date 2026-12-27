@@ -137,15 +137,8 @@ def day_last(day: date, zone: tzinfo) -> datetime:
     return day_first(day + timedelta(days=1), zone) - timedelta(microseconds=1)
 
 
-def default_order_history_range(now: datetime) -> tuple[date, date]:
-    """``now``의 KST 날짜 기준 주문 이력 기본 구간 ``(오늘 - 7일, 오늘)``.
-
-    시계를 읽지 않는다. ``now``는 tz-aware여야 하며 naive이면 ``ValueError``.
-    """
-    if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
-        msg = f"default_order_history_range는 tz-aware datetime만 받는다. got {now!r}"
-        raise ValueError(msg)
-    today = now.astimezone(_KST).date()
+def default_order_history_range(today: date) -> tuple[date, date]:
+    """주문 이력의 기본 구간 ``(오늘 - 7일, 오늘)``. 오늘은 부르는 쪽이 정한다."""
     return today - timedelta(days=7), today
 
 

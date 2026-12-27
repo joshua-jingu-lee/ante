@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -46,8 +46,11 @@ class TradeService:
         to_date: datetime | None = None,
         limit: int = 100,
         offset: int = 0,
+        *,
+        from_day: date | None = None,
+        to_day: date | None = None,
     ) -> list[TradeRecord]:
-        """거래 기록 조회."""
+        """거래 기록 조회. from_day·to_day는 거래마다 그 계좌의 하루의 날짜다."""
         return await self._recorder.get_trades(
             account_id=account_id,
             bot_id=bot_id,
@@ -58,6 +61,8 @@ class TradeService:
             to_date=to_date,
             limit=limit,
             offset=offset,
+            from_day=from_day,
+            to_day=to_day,
         )
 
     async def get_positions(

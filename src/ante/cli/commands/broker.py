@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC
 from typing import Any, cast
@@ -11,6 +11,7 @@ from typing import Any, cast
 import click
 
 from ante.account.errors import AccountNotFoundError
+from ante.account.timezone import day_zone
 from ante.cli._validators import reject_inverted_date_range, validate_iso_date
 from ante.cli.formatter import CommandResult, table_lines
 from ante.cli.main import get_formatter
@@ -21,7 +22,7 @@ from ante.contracts.order_history import (
     public_order_history,
 )
 from ante.core import clock
-from ante.core.time import default_order_history_range
+from ante.core.time import default_order_history_range, local_date
 
 
 @click.group()
@@ -52,14 +53,22 @@ async def _create_account_service() -> tuple[Any, Any]:
 
 
 async def _get_broker(
-    account_id: str | None = None, *, reconcile: bool = False
+    account_id: str | None = None,
+    *,
+    reconcile: bool = False,
+    before_connect: Callable[[Any], None] | None = None,
 ) -> tuple[Any, Any]:
-    """브로커 어댑터와 db(Config 기반이면 None) 획득. 받은 db는 호출자가 close."""
+    """브로커 어댑터와 db(Config 기반이면 None) 획득. 받은 db는 호출자가 close.
+
+    ``before_connect`` 는 계좌를 읽은 뒤 증권사에 연결하기 전에 계좌 서비스를 받는다.
+    """
     if account_id:
         account_service, db = await _create_account_service()
         try:
             if reconcile:
                 await account_service.ensure_reconcile_applicable(account_id)
+            if before_connect is not None:
+                before_connect(account_service)
             adapter = await account_service.get_broker(account_id)
             await adapter.connect()
         except Exception:
@@ -95,11 +104,16 @@ async def _get_broker(
 
 @asynccontextmanager
 async def _direct_broker(
-    account_id: str, *, reconcile: bool = False
+    account_id: str,
+    *,
+    reconcile: bool = False,
+    before_connect: Callable[[Any], None] | None = None,
 ) -> AsyncIterator[tuple[Any, Any]]:
     """직접 연결 어댑터와 db를 주고, 연결 해제가 실패해도 db를 닫는다."""
     if reconcile:
         adapter, db = await _get_broker(account_id, reconcile=True)
+    elif before_connect is not None:
+        adapter, db = await _get_broker(account_id, before_connect=before_connect)
     else:
         adapter, db = await _get_broker(account_id)
     try:
@@ -314,13 +328,26 @@ def order_history(
         account_id, fmt, context="cli.broker.order-history"
     )
 
-    default_start, default_end = default_order_history_range(clock.now(UTC))
     reject_inverted_date_range(
-        from_date or default_start.isoformat(),
-        to_date or default_end.isoformat(),
-        fmt,
-        from_label="조회 시작일" if from_date else "기본 조회 시작일",
-        to_label="조회 종료일" if to_date else "기본 조회 종료일",
+        from_date, to_date, fmt, from_label="조회 시작일", to_label="조회 종료일"
+    )
+
+    def _reject_inverted_by_default(account_service: Any) -> None:
+        zone = day_zone(account_service.get_sync(validated_account_id))
+        default_start, default_end = default_order_history_range(
+            local_date(clock.now(UTC), zone)
+        )
+        reject_inverted_date_range(
+            from_date or default_start.isoformat(),
+            to_date or default_end.isoformat(),
+            fmt,
+            from_label="조회 시작일" if from_date else "기본 조회 시작일",
+            to_label="조회 종료일" if to_date else "기본 조회 종료일",
+        )
+
+    one_sided = (from_date is None) != (to_date is None)
+    check: dict[str, Any] = (
+        {"before_connect": _reject_inverted_by_default} if one_sided else {}
     )
 
     extra: dict[str, Any] = {}
@@ -342,7 +369,7 @@ def order_history(
         async def _run_order_history() -> list[dict[str, Any]]:
             from ante.core.time import iso_to_kis_date
 
-            async with _direct_broker(validated_account_id) as (adapter, _):
+            async with _direct_broker(validated_account_id, **check) as (adapter, _):
                 rows = await adapter.get_order_history(
                     iso_to_kis_date(from_date),
                     iso_to_kis_date(to_date),

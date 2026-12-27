@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ante.account.errors import InvalidAccountIdError
 from ante.account.scoping import require_account_id
+from ante.account.timezone import StoredDayZones, day_zone
 from ante.core import clock
+from ante.core.time import day_first, day_last
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
 from ante.trade.models import TradeRecord, TradeStatus, TradeType
 
@@ -27,6 +29,49 @@ def _stored_form(value: datetime) -> str:
     if value.tzinfo is None:
         return value.isoformat()
     return value.astimezone(UTC).isoformat()
+
+
+def _day_edges(
+    from_day: date | None, to_day: date | None, zone: tzinfo
+) -> tuple[tuple[str, str], ...]:
+    """``zone`` 의 하루로 본 (조건, 저장값과 견줄 글)."""
+    edges = []
+    if from_day:
+        edges.append(("timestamp >= ?", day_first(from_day, zone).isoformat()))
+    if to_day:
+        edges.append(("timestamp <= ?", day_last(to_day, zone).isoformat()))
+    return tuple(edges)
+
+
+def _day_conditions(
+    zones: StoredDayZones,
+    account_id: str | None,
+    from_day: date | None,
+    to_day: date | None,
+) -> tuple[list[str], list[str]]:
+    """날짜의 조건과 인자. 경계가 한국 시각과 다른 계좌는 계좌마다 따로 거른다."""
+    if account_id in zones.known:
+        edges = _day_edges(from_day, to_day, zones.of(account_id))
+        return [text for text, _ in edges], [value for _, value in edges]
+    common = _day_edges(from_day, to_day, day_zone(None))
+    groups: dict[tuple[tuple[str, str], ...], list[str]] = {}
+    for known in zones.known if account_id is None else []:
+        edges = _day_edges(from_day, to_day, zones.of(known))
+        if edges != common:
+            groups.setdefault(edges, []).append(known)
+    if not groups:
+        return [text for text, _ in common], [value for _, value in common]
+    apart = [name for names in groups.values() for name in names]
+    parts, params = [], []
+    for negation, names, edges in (
+        ("NOT ", apart, common),
+        *(("", names, edges) for edges, names in groups.items()),
+    ):
+        slots = ", ".join("?" for _ in names)
+        texts = " AND ".join(text for text, _ in edges)
+        parts.append(f"(account_id {negation}IN ({slots}) AND {texts})")
+        params += [*names, *(value for _, value in edges)]
+    return [f"({' OR '.join(parts)})"], params
 
 
 TRADE_SCHEMA = """
@@ -348,11 +393,15 @@ class TradeRecorder:
         to_date: datetime | None = None,
         limit: int = 100,
         offset: int = 0,
+        *,
+        from_day: date | None = None,
+        to_day: date | None = None,
     ) -> list[TradeRecord]:
         """거래 기록 조회.
 
         from_date·to_date는 양끝 포함이고, 시간대가 있으면 UTC로 바꿔, 없으면
-        그대로 저장값과 비교한다.
+        그대로 저장값과 비교한다. from_day·to_day도 양끝 포함이고, 거래마다 그
+        계좌의 하루의 날짜다.
         """
         from ante.account.scoping import INVALID_RUNTIME_ACCOUNT_IDS
 
@@ -393,6 +442,14 @@ class TradeRecorder:
         if to_date:
             conditions.append("timestamp <= ?")
             params.append(_stored_form(to_date))
+        zones: StoredDayZones | None = None
+        if from_day or to_day:
+            zones = await StoredDayZones.read(self._db)
+            texts, values = _day_conditions(
+                zones, validated_account_id, from_day, to_day
+            )
+            conditions += texts
+            params += values
 
         where = " AND ".join(conditions)
         query = f"""SELECT * FROM trades
@@ -402,6 +459,10 @@ class TradeRecorder:
         params.extend([limit, offset])
 
         rows = await self._db.fetch_all(query, tuple(params))
+        if zones is not None:
+            for row in rows:
+                zones.of(row["account_id"])
+            zones.warn_missing()
         return self._rows_to_records(rows, context="get_trades")
 
     @classmethod
