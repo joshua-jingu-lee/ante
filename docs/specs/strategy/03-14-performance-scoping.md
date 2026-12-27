@@ -12,4 +12,4 @@ ante strategy performance momentum_breakout --account-id domestic
 # → domestic 계좌에서의 성과만 (해당 계좌에서 이 전략을 사용한 모든 봇 집계)
 ```
 
-`strategy performance` 는 단일 계좌다. 기간 요약(`report performance`·`strategy summary`)과 거래 목록(`trade list`)은 기본이 모든 계좌이고 `--account` 로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화가 섞일 수 있다. 여러 계좌의 성과를 비교하려면 호출자가 계좌마다 명령을 반복 호출한다.
+`strategy performance` 는 단일 계좌다. 기간 요약(`report performance`·`strategy summary`)과 거래 목록(`trade list`)은 기본이 모든 계좌이고 `--account` 로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화마다 행을 가른다. 여러 계좌의 성과를 비교하려면 호출자가 계좌마다 명령을 반복 호출한다.

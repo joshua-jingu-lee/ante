@@ -1,5 +1,7 @@
 """Treasury 모듈 예외."""
 
+from ante.core.money import plain_money
+
 
 class TreasuryError(Exception):
     """Treasury 기본 예외."""
@@ -73,13 +75,16 @@ class TreasuryInsufficientUnallocatedError(TreasuryError):
         bot_id: str,
         amount: float,
         unallocated: float,
+        *,
+        currency: str,
     ) -> None:
         self.bot_id = bot_id
         self.amount = amount
         self.unallocated = unallocated
         super().__init__(
             f"treasury.allocate: 미할당 잔액 부족 "
-            f"(요청={amount:,.0f}, 가용={unallocated:,.0f}, bot_id={bot_id})"
+            f"(요청={plain_money(amount, currency)}, "
+            f"가용={plain_money(unallocated, currency)}, bot_id={bot_id})"
         )
 
 
@@ -106,13 +111,16 @@ class TreasuryDeallocateExceedsAvailableError(TreasuryError):
 
     code = "TREASURY_DEALLOCATE_EXCEEDS_AVAILABLE"
 
-    def __init__(self, bot_id: str, amount: float, available: float) -> None:
+    def __init__(
+        self, bot_id: str, amount: float, available: float, *, currency: str
+    ) -> None:
         self.bot_id = bot_id
         self.amount = amount
         self.available = available
         super().__init__(
             f"treasury.deallocate: 가용 예산 초과 "
-            f"(요청={amount:,.0f}, 가용={available:,.0f}, bot_id={bot_id})"
+            f"(요청={plain_money(amount, currency)}, "
+            f"가용={plain_money(available, currency)}, bot_id={bot_id})"
         )
 
 

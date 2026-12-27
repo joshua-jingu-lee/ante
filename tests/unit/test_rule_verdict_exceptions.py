@@ -410,7 +410,8 @@ async def test_missing_account_fields_keep_their_defaults_and_the_rules_judge(
     account: Account = made.desk.account
     account.currency, account.timezone = "USD", "America/New_York"
     account.trading_hours_start, account.trading_hours_end = "09:30", "16:00"
-    own = ("USD", "09:30", "16:00", "America/New_York", "active")
+    # 달러로 저장된 국내 계좌의 통화는 원화다 (#3920)
+    own = ("KRW", "09:30", "16:00", "America/New_York", "active")
     default = ("KRW", "09:00", "15:30", "Asia/Seoul", "active")
     for fail_from, fields in ((0, own), (2, default)):
         for result, outcome in (
@@ -429,6 +430,28 @@ async def test_missing_account_fields_keep_their_defaults_and_the_rules_judge(
                 c.timezone,
                 c.account_status,
             )
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("lane", [NEW, MODIFY])
+async def test_the_currency_of_a_fake_account_is_read_or_falls_back_to_won(
+    made: Bench, lane: str, side: str
+) -> None:
+    """가짜 증권사의 달러 계좌는 저장된 통화가 문맥에 닿고, 읽지 못하면 원화다."""
+    event = await _event(made, lane, side)
+    account: Account = made.desk.account
+    account.broker_type, account.exchange, account.currency = "mock", "US", "USD"
+    for fail_from, currency in ((0, "USD"), (2, "KRW")):
+        for result, outcome in (
+            (RuleResult.PASS, _sent_on(lane)),
+            (RuleResult.REJECT, (0, 0, ["scripted reject"])),
+        ):
+            made.reset()
+            made.accounts.fail_from = fail_from
+            rule = made.rule(result)
+            assert (await made.publish(event())).outcome == outcome
+            [context] = rule.seen
+            assert context.currency == currency
 
 
 # ── 처리기의 밖에서 막거나 정한 결과가 있는 조회 ──

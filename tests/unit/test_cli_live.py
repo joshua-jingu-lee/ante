@@ -397,6 +397,7 @@ class TestTreasuryCommands:
     def test_treasury_status(self, runner):
         mock_treasury = MagicMock()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 10000000.0,
             "purchasable_amount": 8000000.0,
             "total_evaluation": 12000000.0,
@@ -419,6 +420,7 @@ class TestTreasuryCommands:
     def test_treasury_status_json(self, runner):
         mock_treasury = MagicMock()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 10000000.0,
             "purchasable_amount": 8000000.0,
             "total_evaluation": 12000000.0,

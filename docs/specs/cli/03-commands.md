@@ -395,8 +395,8 @@ exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략
 `realized_pnl`/`trade_count`/`win_rate`의 **기간별 절대(absolute) 집계**다.
 `strategy performance`(계좌별 portfolio-relative, `--account-id` semantic-required)는
 단일 계좌다. 기간 요약(`report performance`·`strategy summary`)과 거래 목록(`trade list`)은
-기본이 모든 계좌이고 `--account`로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화가 섞일 수
-있다(다중 통화 운용 시 `realized_pnl`은 통화가 혼합된다). 없는 계좌는 빈 결과이고, 형식이 틀린 계좌 값은
+기본이 모든 계좌이고 `--account`로 한 계좌로 좁힌다. 모든 계좌로 낸 요약은 통화마다
+행을 가르고 행마다 `currency`를 낸다. 없는 계좌는 빈 결과이고, 형식이 틀린 계좌 값은
 `VALIDATION_ERROR`로 거부한다. `--bot`(`report performance`는 `--bot-id`)과 함께 주면 둘 다 맞는
 거래만 센다. `trade list`의 JSON 행은 맨 끝에 `account_id`와 `currency`를 낸다. 응답에는 단일 `bot_id`가
 포함되지 않는다(전략 전체 집계라 첫 봇만 가리키는 필드는 의미가 없다).
@@ -430,6 +430,9 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 오늘은 [계좌의 하루](../core/core.md#계좌의-하루)의 오늘이고, 여러 계좌를 묶는 history는 그 계좌들의 오늘 가운데
 가장 늦은 날이다. 오늘이 필요한 구간은 DB를 열고 계좌를 읽은 뒤에 검사하므로 없는 계좌는
 `ACCOUNT_NOT_FOUND`로 먼저 거부된다. 오늘이 필요 없는 구간은 DB를 열기 전에 검사한다.
+
+`portfolio value`는 계좌들의 통화가 섞이면 합의 칸과 맨 위의 `currency`를 `null`로 두고 `accounts`의 행이 계좌마다의
+통화와 값을 준다. `portfolio history`는 통화마다 행을 가른다.
 
 > 스냅샷 스펙: [treasury/08-daily-asset-snapshots.md — 일별 자산 스냅샷](../treasury/08-daily-asset-snapshots.md)
 

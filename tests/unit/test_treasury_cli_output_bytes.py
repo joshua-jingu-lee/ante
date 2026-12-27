@@ -161,6 +161,7 @@ class _FakeTreasury:
         snapshots: list[dict[str, Any]] | None = None,
     ) -> None:
         self.account_id = account_id
+        self.currency = "KRW"
         self.account_balance = 10_000_000.0
         self._summary = summary or _summary()
         self._budgets = budgets or []
@@ -861,10 +862,12 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "daily_return": -1.98,\n'
         '        "unrealized_pnl": 250000.0,\n'
         '        "snapshot_date": "2026-01-03",\n'
-        '        "updated_at": "2026-01-03 15:40:00"\n'
+        '        "updated_at": "2026-01-03 15:40:00",\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ],\n"
-        '    "updated_at": "2026-01-05T09:30:00+00:00"\n'
+        '    "updated_at": "2026-01-05T09:30:00+00:00",\n'
+        '    "currency": "KRW"\n'
         "  }\n"
         "}\n"
     ),
@@ -891,7 +894,8 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "daily_return": -1.98,\n'
         '        "unrealized_pnl": 250000.0,\n'
         '        "snapshot_date": "2026-01-03",\n'
-        '        "updated_at": "2026-01-03 15:40:00"\n'
+        '        "updated_at": "2026-01-03 15:40:00",\n'
+        '        "currency": "KRW"\n'
         "      },\n"
         "      {\n"
         '        "account_id": "acc-2",\n'
@@ -899,10 +903,12 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "daily_pnl": 0.0,\n'
         '        "daily_return": 0.0,\n'
         '        "unrealized_pnl": 0.0,\n'
-        '        "updated_at": "2026-01-05T09:30:00+00:00"\n'
+        '        "updated_at": "2026-01-05T09:30:00+00:00",\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ],\n"
-        '    "updated_at": "2026-01-05T09:30:00+00:00"\n'
+        '    "updated_at": "2026-01-05T09:30:00+00:00",\n'
+        '    "currency": "KRW"\n'
         "  }\n"
         "}\n"
     ),
@@ -922,7 +928,8 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '    "daily_return": 0.0,\n'
         '    "unrealized_pnl": 0,\n'
         '    "accounts": [],\n'
-        '    "updated_at": "2026-01-05T09:30:00+00:00"\n'
+        '    "updated_at": "2026-01-05T09:30:00+00:00",\n'
+        '    "currency": "KRW"\n'
         "  }\n"
         "}\n"
     ),
@@ -943,14 +950,16 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "total_asset": 12500000.0,\n'
         '        "daily_pnl": 0.0,\n'
         '        "daily_return": 0.0,\n'
-        '        "unrealized_pnl": 400000.0\n'
+        '        "unrealized_pnl": 400000.0,\n'
+        '        "currency": "KRW"\n'
         "      },\n"
         "      {\n"
         '        "date": "2026-01-02",\n'
         '        "total_asset": 12650000.0,\n'
         '        "daily_pnl": 150000.0,\n'
         '        "daily_return": 0.011857707509881422,\n'
-        '        "unrealized_pnl": 500000.0\n'
+        '        "unrealized_pnl": 500000.0,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ],\n"
         '    "start_date": "2026-01-01",\n'
@@ -975,14 +984,16 @@ _TREASURY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "total_asset": 12500000.0,\n'
         '        "daily_pnl": 0.0,\n'
         '        "daily_return": 0.0,\n'
-        '        "unrealized_pnl": 400000.0\n'
+        '        "unrealized_pnl": 400000.0,\n'
+        '        "currency": "KRW"\n'
         "      },\n"
         "      {\n"
         '        "date": "2026-01-02",\n'
         '        "total_asset": 15650000.0,\n'
         '        "daily_pnl": 120000.0,\n'
         '        "daily_return": 0.0076677316293929714,\n'
-        '        "unrealized_pnl": 490000.0\n'
+        '        "unrealized_pnl": 490000.0,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ],\n"
         '    "start_date": "2025-12-06",\n'
@@ -1037,6 +1048,8 @@ def test_status_never_prints_account_credentials(mode: str) -> None:
 
     account = SimpleNamespace(
         account_id="acc-1",
+        broker_type="test",
+        exchange="KRX",
         currency="KRW",
         buy_commission_rate=Decimal("0"),
         sell_commission_rate=Decimal("0"),

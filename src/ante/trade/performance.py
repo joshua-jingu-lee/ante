@@ -51,6 +51,7 @@ def _day_functions(zones: StoredDayZones) -> SqlFunctions:
 
 
 _DAY = "trade_day(t.timestamp, t.account_id)"
+_CURRENCY = "COALESCE(t.currency, 'KRW')"
 _COND_STATUS_FILLED = "t.status = ?"
 _COND_SIDE_SELL = "t.side = 'sell'"
 _COND_BOT_ID = "t.bot_id = ?"
@@ -190,12 +191,13 @@ class PerformanceTracker:
                 {_DAY} AS trade_date,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
-                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
+                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count,
+                {_CURRENCY} AS pnl_currency
             FROM trades t
             {_JOIN_POSITION_HISTORY}
             WHERE {where}
-            GROUP BY trade_date
-            ORDER BY trade_date ASC
+            GROUP BY trade_date, pnl_currency
+            ORDER BY trade_date ASC, pnl_currency ASC
         """
 
         zones = await StoredDayZones.read(self._db)
@@ -218,6 +220,7 @@ class PerformanceTracker:
                     if int(row["trade_count"]) > 0
                     else 0.0
                 ),
+                currency=row["pnl_currency"],
             )
             for row in rows
         ]
@@ -315,12 +318,13 @@ class PerformanceTracker:
                 date({_DAY}, 'weekday 0') AS week_end,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
-                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
+                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count,
+                {_CURRENCY} AS pnl_currency
             FROM trades t
             {_JOIN_POSITION_HISTORY}
             WHERE {where}
-            GROUP BY week_start
-            ORDER BY week_start ASC
+            GROUP BY week_start, pnl_currency
+            ORDER BY week_start ASC, pnl_currency ASC
         """
 
         zones = await StoredDayZones.read(self._db)
@@ -344,6 +348,7 @@ class PerformanceTracker:
                     if int(row["trade_count"]) > 0
                     else 0.0
                 ),
+                currency=row["pnl_currency"],
             )
             for row in rows
         ]
@@ -392,12 +397,13 @@ class PerformanceTracker:
                 CAST(strftime('%m', {_DAY}) AS INTEGER) AS mo,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
-                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
+                SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count,
+                {_CURRENCY} AS pnl_currency
             FROM trades t
             {_JOIN_POSITION_HISTORY}
             WHERE {where}
-            GROUP BY yr, mo
-            ORDER BY yr ASC, mo ASC
+            GROUP BY yr, mo, pnl_currency
+            ORDER BY yr ASC, mo ASC, pnl_currency ASC
         """
 
         zones = await StoredDayZones.read(self._db)
@@ -421,6 +427,7 @@ class PerformanceTracker:
                     if int(row["trade_count"]) > 0
                     else 0.0
                 ),
+                currency=row["pnl_currency"],
             )
             for row in rows
         ]

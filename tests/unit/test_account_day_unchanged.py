@@ -469,19 +469,22 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "date": "2026-11-27",\n'
             '        "realized_pnl": 10.5,\n'
             '        "trade_count": 1,\n'
-            '        "win_rate": 1.0\n'
+            '        "win_rate": 1.0,\n'
+            '        "currency": "KRW"\n'
             "      },\n"
             "      {\n"
             '        "date": "2026-11-28",\n'
             '        "realized_pnl": -3.25,\n'
             '        "trade_count": 1,\n'
-            '        "win_rate": 0.0\n'
+            '        "win_rate": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      },\n"
             "      {\n"
             '        "date": "2027-01-01",\n'
             '        "realized_pnl": 0.0,\n'
             '        "trade_count": 1,\n'
-            '        "win_rate": 0.0\n'
+            '        "win_rate": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ]\n"
             "  }\n"
@@ -507,13 +510,15 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "date": "2026-11-28",\n'
             '        "realized_pnl": -3.25,\n'
             '        "trade_count": 1,\n'
-            '        "win_rate": 0.0\n'
+            '        "win_rate": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      },\n"
             "      {\n"
             '        "date": "2027-01-01",\n'
             '        "realized_pnl": 0.0,\n'
             '        "trade_count": 1,\n'
-            '        "win_rate": 0.0\n'
+            '        "win_rate": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ]\n"
             "  }\n"
@@ -539,7 +544,8 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "month": 11,\n'
             '        "realized_pnl": 7.25,\n'
             '        "trade_count": 2,\n'
-            '        "win_rate": 0.5\n'
+            '        "win_rate": 0.5,\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ]\n"
             "  }\n"
@@ -684,7 +690,8 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "total_asset": 2054.0,\n'
             '        "daily_pnl": 20.0,\n'
             '        "daily_return": 0.009737098344693282,\n'
-            '        "unrealized_pnl": 0.0\n'
+            '        "unrealized_pnl": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ],\n"
             '    "start_date": "2026-11-27",\n'
@@ -710,14 +717,16 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
             '        "total_asset": 1026.0,\n'
             '        "daily_pnl": 10.0,\n'
             '        "daily_return": 0.009746588693957114,\n'
-            '        "unrealized_pnl": 0.0\n'
+            '        "unrealized_pnl": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      },\n"
             "      {\n"
             '        "date": "2026-11-27",\n'
             '        "total_asset": 1027.0,\n'
             '        "daily_pnl": 10.0,\n'
             '        "daily_return": 0.009737098344693282,\n'
-            '        "unrealized_pnl": 0.0\n'
+            '        "unrealized_pnl": 0.0,\n'
+            '        "currency": "KRW"\n'
             "      }\n"
             "    ],\n"
             '    "start_date": "2026-10-28",\n'
@@ -733,7 +742,7 @@ OUTPUT: dict[tuple[str, ...], tuple[str, str]] = {
         ),
     ),
 }
-"고치기 전의 코드에서 얻은 (JSON, text)."
+"고치기 전의 코드에서 얻은 (JSON, text). 행의 ``currency`` 는 #3920이 더했다."
 
 
 @pytest.mark.parametrize("args", OUTPUT, ids=" ".join)

@@ -18,6 +18,7 @@ from ante.account.timezone import day_zone
 from ante.contracts.cli_errors import ConfigUnsupportedKeyError, InvalidDateRangeError
 from ante.contracts.order_history import public_order_history
 from ante.core import clock
+from ante.core.money import plain_money
 from ante.ipc.requests import (
     AccountActivateRequest,
     AccountSuspendRequest,
@@ -656,7 +657,12 @@ async def _handle_treasury_allocate(
     )
     treasury = svc.treasury_manager.get(account_id)
     await treasury.allocate(bot_id, amount)
-    return {"account_id": account_id, "bot_id": bot_id, "success": True}
+    return {
+        "account_id": account_id,
+        "bot_id": bot_id,
+        "success": True,
+        "currency": treasury.currency,
+    }
 
 
 async def _handle_treasury_deallocate(
@@ -672,7 +678,12 @@ async def _handle_treasury_deallocate(
     )
     treasury = svc.treasury_manager.get(account_id)
     await treasury.deallocate(bot_id, amount)
-    return {"account_id": account_id, "bot_id": bot_id, "success": True}
+    return {
+        "account_id": account_id,
+        "bot_id": bot_id,
+        "success": True,
+        "currency": treasury.currency,
+    }
 
 
 async def _handle_treasury_set_balance(
@@ -689,10 +700,11 @@ async def _handle_treasury_set_balance(
     return {
         "account_id": account_id,
         "total_balance": treasury.account_balance,
+        "currency": treasury.currency,
         "updated_at": clock.now(UTC).isoformat(),
         "_audit_detail": {
             "resource": f"treasury:{account_id}",
-            "detail": f"balance={balance:,.0f}",
+            "detail": f"balance={plain_money(balance, treasury.currency)}",
             "ip": "",
         },
     }
