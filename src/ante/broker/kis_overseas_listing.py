@@ -10,7 +10,7 @@ import re
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -66,7 +66,7 @@ _ARCHIVE_ERRORS = (
 
 @dataclass(frozen=True)
 class USExchange:
-    """미국 거래소 하나의 증권사 코드. 주문용 코드는 증권사에 보내는 요청에만 쓴다."""
+    """미국 거래소 하나의 증권사 코드. 주문용 코드는 증권사와 주고받을 때만 쓴다."""
 
     quote_code: str
     order_code: str
@@ -87,6 +87,9 @@ US_EXCHANGES = (
     USExchange("NYS", "NYSE"),
     USExchange("AMS", "AMEX"),
 )
+US_ORDER_CODES = frozenset(item.order_code for item in US_EXCHANGES)
+US_WIDE_ORDER_CODE = "NASD"
+"""실전의 계좌 조회에서 미국 전체를 묻는 주문용 코드."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,11 @@ class Listing:
 def ante_symbol(broker_symbol: str) -> str:
     """증권사의 종목 표기를 Ante의 표기로 바꾼다."""
     return broker_symbol.replace("/", ".")
+
+
+def _joined(symbol: str) -> str:
+    """구분 글자를 뺀 글. 표기가 어긋났는지 견줄 때만 쓴다."""
+    return symbol.replace("/", "").replace(".", "")
 
 
 def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
@@ -255,6 +263,26 @@ class OverseasListing:
     async def all(self) -> tuple[ListedSymbol, ...]:
         """겹친 종목을 뺀 전부. 낡음과 실패의 규칙은 ``find`` 와 같다."""
         return tuple((await self._current(None)).symbols.values())
+
+    async def unlisted(self, originals: Collection[str]) -> frozenset[str]:
+        """증권사가 응답에 적은 원문 가운데 이 목록이 답하지 않는 종목(Ante의 표기).
+
+        겹친 종목과 목록에 없는 종목이다. 표기의 꼴이 아니거나, 목록에 없는데 구분
+        글자만 다른 종목이 있으면 ``BrokerError`` 다. 모르는 원문으로 다시 받지 않는다.
+        """
+        listing = await self._current(None)
+        for original in originals:
+            if not _BROKER_SYMBOL.fullmatch(original):
+                raise BrokerError(f"보유 종목의 표기를 모릅니다: {original!r}")
+        held = {ante_symbol(original) for original in originals}
+        unknown = held - listing.symbols.keys() - listing.overlapping
+        if unknown:
+            known = {_joined(s) for s in (*listing.symbols, *listing.overlapping)}
+            if misspelled := sorted(s for s in unknown if _joined(s) in known):
+                raise BrokerError(
+                    f"보유 종목의 표기가 미국 종목 마스터와 다릅니다: {misspelled}"
+                )
+        return unknown | (held & listing.overlapping)
 
     async def _current(self, symbol: str | None) -> Listing:
         """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""

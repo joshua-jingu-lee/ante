@@ -88,11 +88,12 @@ class BrokerAdapter(ABC):
         ...
 
     @abstractmethod
-    async def get_account_balance(self) -> dict[str, float]:
+    async def get_account_balance(self) -> dict[str, Any]:
         """계좌 잔고 조회.
 
         Returns:
             {"cash": float, "total_assets": float, ...}
+            금액이 원화가 아닌 실제 증권사의 어댑터는 ``currency`` 를 싣는다.
         """
         ...
 

@@ -938,7 +938,7 @@ class KISBaseAdapter(BrokerAdapter):
         raise error
 
     @abstractmethod
-    async def get_account_balance(self) -> dict[str, float]:
+    async def get_account_balance(self) -> dict[str, Any]:
         """계좌 잔고 조회."""
         ...
 
