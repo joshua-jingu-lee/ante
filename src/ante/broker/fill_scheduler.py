@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import APIError, CircuitOpenError
@@ -20,6 +20,7 @@ from ante.broker.stop_limit_watch import (
 )
 from ante.core import clock
 from ante.core.account_id import require_account_id
+from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
 
 if TYPE_CHECKING:
@@ -31,8 +32,6 @@ if TYPE_CHECKING:
     from ante.trade.service import TradeService
 
 logger = logging.getLogger(__name__)
-
-_KST = timezone(timedelta(hours=9))
 
 MIN_POLL_INTERVAL = 60.0
 DEFAULT_POLL_INTERVAL = 60.0
@@ -51,8 +50,8 @@ _LOOP_BACKOFF_EXCEPTIONS: tuple[type[Exception], ...] = (
 )
 
 
-def _normalize_history_date(raw: str) -> str:
-    """``get_order_history`` 의 ``timestamp`` 를 KST 영업일 ``YYYYMMDD`` 로 정규화."""
+def _normalize_history_date(raw: str, zone: tzinfo) -> str:
+    """이력의 ``timestamp`` 를 ``YYYYMMDD`` 로. 여덟 자리는 그대로, 시각은 옮긴다."""
     if re.fullmatch(r"\d{8}", raw):
         return raw
     try:
@@ -61,7 +60,7 @@ def _normalize_history_date(raw: str) -> str:
         return ""
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return business_date_kst(dt)
+    return business_date(dt, zone)
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,11 +252,12 @@ class FillReconcileScheduler:
 
     async def _poll_and_apply(self) -> int:
         """open·감시(만료 전) → history 1콜 → fallback → 만료 → 스톱지정가의 감시."""
-        today = business_date_kst()
+        zone = self._tracker.day_zone(self._account_id)
+        today = business_date(clock.now(UTC), zone)
 
         open_orders = await self._tracker.get_open_orders(self._account_id)
         watch = await self._tracker.get_late_fill_watch(
-            self._account_id, self._late_fill_watch_since(today)
+            self._account_id, self._late_fill_watch_since(today, zone)
         )
         if not open_orders and not self._fallback_verify and not watch:
             await self._tell_stop_limits()
@@ -284,7 +284,7 @@ class FillReconcileScheduler:
                 continue
             avg_price = float(item.get("price", 0.0) or 0.0)
             item_date = (
-                _normalize_history_date(str(item.get("timestamp", ""))) or to_date
+                _normalize_history_date(str(item.get("timestamp", "")), zone) or to_date
             )
             await self._verify_fallback_against_ccld(
                 broker_order_id=broker_order_id,
@@ -308,7 +308,13 @@ class FillReconcileScheduler:
         self._expire_stale_fallback_verify(before_date=today)
         self._last_success_poll_date = today
         await self._watch_stop_limits(
-            history, open_orders, watch, filled, from_date=from_date, today=today
+            history,
+            open_orders,
+            watch,
+            filled,
+            from_date=from_date,
+            today=today,
+            zone=zone,
         )
         return applied
 
@@ -329,6 +335,7 @@ class FillReconcileScheduler:
         *,
         from_date: str,
         today: str,
+        zone: tzinfo,
     ) -> None:
         """스톱지정가의 감시를 판정하고 알린다(spec 18 §6.4)."""
         with self._logging_watch_failure():
@@ -347,7 +354,7 @@ class FillReconcileScheduler:
                 rows=[
                     HistoryRow.from_item(
                         item,
-                        _normalize_history_date(str(item.get("timestamp", "")))
+                        _normalize_history_date(str(item.get("timestamp", "")), zone)
                         or today,
                     )
                     for item in (history if opened or late else [])
@@ -393,11 +400,12 @@ class FillReconcileScheduler:
             return f"`{symbol}`"
         return self._instrument_service.format_label(symbol, markdown=True)
 
-    def _late_fill_watch_since(self, today: str) -> str:
-        """감시 창의 시작(오늘 첫 성공 폴 전이면 어제의 KST 자정)을 UTC 문자열로."""
-        start = datetime.strptime(today, "%Y%m%d").replace(tzinfo=_KST)
+    def _late_fill_watch_since(self, today: str, zone: tzinfo) -> str:
+        """감시 창의 시작(오늘 첫 성공 폴 전이면 어제의 자정)을 UTC 문자열로."""
+        day = date.fromisoformat(today)
         if self._last_success_poll_date != today:
-            start -= timedelta(days=1)
+            day -= timedelta(days=1)
+        start, _ = day_bounds(day, zone)
         return start.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
     def _expire_stale_fallback_verify(self, *, before_date: str) -> None:

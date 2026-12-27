@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -16,10 +17,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ante.bot import BotStatus
-from ante.broker import business_date_kst
-from ante.broker import fill_scheduler as fill_scheduler_module
 from ante.broker.exceptions import APIError
-from ante.core import Database
+from ante.broker.fill_scheduler import FillReconcileScheduler
+from ante.core import Database, clock
 from ante.core import time as core_time
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import (
@@ -36,9 +36,9 @@ from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from ante.strategy import Strategy, StrategyMeta
 from ante.strategy.base import Signal
-from ante.trade import order_tracker as order_tracker_module
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
+from tests.conftest import ManualClock
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_bot_stop_cancels_orders import ACCT, BOT, Rig
 from tests.unit.test_treasury import _gate_ready_registry
@@ -789,8 +789,34 @@ async def test_bot_stop_after_response_cancels_tracked_order(
     assert orders == []
 
 
-def test_tracker_business_date_is_core_function() -> None:
-    """추적 기록의 제출일과 증권사 모듈의 KST 영업일은 같은 함수 하나다."""
-    assert order_tracker_module.business_date_kst is core_time.business_date_kst
-    assert fill_scheduler_module.business_date_kst is core_time.business_date_kst
-    assert business_date_kst is core_time.business_date_kst
+@pytest.mark.parametrize(
+    ("zone", "day"), [("Asia/Seoul", "20260115"), ("America/New_York", "20260114")]
+)
+async def test_the_submitted_date_is_the_day_the_scheduler_asks_for(
+    tmp_path: Path, zone: str, day: str
+) -> None:
+    """추적기가 적은 제출일과 스케줄러가 증권사에 물은 오늘이 같다."""
+    broker = MagicMock(is_paper=False)
+    broker.get_order_history = AsyncMock(return_value=[])
+    db = Database(str(tmp_path / "day.db"))
+    await db.connect()
+    try:
+        tracker = OrderTracker(db, day_zone=lambda _: core_time.account_zone(zone))
+        await tracker.initialize()
+        with clock.use_clock(ManualClock(datetime(2026, 1, 14, 15, 1, tzinfo=UTC))):
+            await tracker.open_submitted(
+                OrderSubmittedEvent(
+                    account_id=ACCT, order_id="o-1", bot_id=BOT, broker_order_id="1"
+                )
+            )
+            await FillReconcileScheduler(
+                broker=broker,
+                order_tracker=tracker,
+                fill_applier=AsyncMock(),
+                account_id=ACCT,
+            ).catch_up_once()
+        record = await tracker.get("o-1")
+        assert record is not None and record.submitted_date == day
+        broker.get_order_history.assert_awaited_once_with(from_date=day, to_date=day)
+    finally:
+        await db.close()

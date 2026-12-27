@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -44,7 +44,7 @@ from ante.account.presets import (
 )
 from ante.account.readiness import ReadinessFlag, is_flag_exempt
 from ante.account.scoping import require_account_id, validate_new_account_id
-from ante.account.timezone import validate_iana_timezone
+from ante.account.timezone import day_zone, validate_iana_timezone
 from ante.core import clock
 from ante.core.database import (
     OperationalError,
@@ -499,6 +499,15 @@ class AccountService:
         ContextFactory 등 동기 컨텍스트에서 사용한다.
         """
         return self._accounts.get(account_id)
+
+    def day_zone(self, account_id: str) -> tzinfo:
+        """메모리의 계좌의 하루의 시간대. 없는 계좌면 경고하고 한국 시각이다."""
+        account = self._accounts.get(account_id)
+        if account is None:
+            logger.warning(
+                "모르는 계좌의 하루를 한국 시각으로 센다: account=%s", account_id
+            )
+        return day_zone(account)
 
     async def list(self, status: AccountStatus | None = None) -> list[Account]:
         """계좌 목록 조회. DELETED 제외가 기본."""
@@ -1117,6 +1126,7 @@ class AccountService:
             "sell_commission_rate": float(account.sell_commission_rate),
             **account.credentials,
             **account.broker_config,
+            "day_zone": day_zone(account),
         }
 
         broker = broker_cls(config)

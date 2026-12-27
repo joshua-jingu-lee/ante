@@ -312,7 +312,10 @@ def test_control_another_order_is_caught(function: str, old: str, new: str) -> N
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("OrderTracker(db=s.db, outbox=s.fill_outbox)", "OrderTracker(db=s.db)"),
+        (
+            "        db=s.db,\n        outbox=s.fill_outbox,\n        day_zone=",
+            "        db=s.db,\n        day_zone=",
+        ),
         (
             "        outbox=s.fill_outbox,\n        publisher=",
             "        outbox=FillOutbox(db=s.db),\n        publisher=",
