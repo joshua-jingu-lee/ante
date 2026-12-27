@@ -35,6 +35,7 @@ PUBLIC_DATA = "국내 공공데이터"
 PEOPLE = "사람의 시각"
 DEFAULT = "기본값"
 OLD_VALUE = "옛 저장값"
+BROKER_CLOCK = "증권사가 준 한국 시각"
 NAMES = "거래 시간의 룰과 이름의 검사"
 
 Site = tuple[str, str, str]
@@ -107,6 +108,9 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     # 옛 저장값: 시간대 없이 저장된 검토 시각
     ("report/store.py", "", NINE): (1, OLD_VALUE),
     ("report/store.py", "_read_reviewed_at", KST): (1, OLD_VALUE),
+    # 증권사가 준 한국 시각: 해외 분봉의 시각을 UTC로 바꾼다
+    ("broker/kis_response.py", "", NINE): (1, BROKER_CLOCK),
+    ("broker/kis_response.py", "from_row", KST): (1, BROKER_CLOCK),
     # 거래 시간의 룰과 이름의 검사
     ("account/timezone.py", "validate_iana_timezone", ZONE): (1, NAMES),
     ("rule/global_rules.py", "__init__", SEOUL): (1, NAMES),

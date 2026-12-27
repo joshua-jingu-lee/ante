@@ -32,7 +32,7 @@ from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit.kis_overseas_adapter_kit import LIVE, master_replies, overseas
 from tests.unit.kis_overseas_master import masters
-from tests.unit.kis_overseas_replies import price_body
+from tests.unit.kis_overseas_replies import bars_body, price_body
 from tests.unit.kis_overseas_wire import Reply
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -158,6 +158,7 @@ def test_control_a_registration_is_seen() -> None:
 
 ANSWERS = {
     "get_current_price",
+    "get_ohlcv",
     "get_instruments",
     "get_commission_info",
     "normalize_symbol",
@@ -415,21 +416,24 @@ def _table() -> list[OverseasQuery]:
 
 
 def test_the_table_matches_the_probe_tool() -> None:
-    assert [row.name for row in _table()] == ["price"]
+    assert [row.name for row in _table()] == ["price", "daily", "minutes"]
     assert _differences(_table()) == []
 
 
+@pytest.mark.parametrize("name", ["price", "daily", "minutes"])
 @pytest.mark.parametrize(
     "change",
     [
         {"path": "/uapi/overseas-price/v1/quotations/prices"},
         {"live_tr_id": "HHDFS00000301"},
-        {"paper_tr_id": None},
+        {"paper_tr_id": "other"},
         {"name": "prices"},
     ],
 )
-def test_control_a_changed_row_is_seen(change: dict[str, Any]) -> None:
-    [row] = _table()
+def test_control_a_changed_row_is_seen(name: str, change: dict[str, Any]) -> None:
+    [row] = [row for row in _table() if row.name == name]
+    if "paper_tr_id" in change:
+        change = {"paper_tr_id": None if row.paper_tr_id else "HHDFS00000301"}
     changed = replace(row, **change)
     assert _differences([changed]) == [changed.name]
 
@@ -448,3 +452,55 @@ async def test_the_price_parameters_match_the_probe_tool() -> None:
         name: value.format(exchange="NYS", symbol="KO")
         for name, value in row.params.items()
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "timeframe", "differs"),
+    [("daily", "1d", {"MODP": "1"}), ("minutes", "5m", {})],
+)
+async def test_the_bar_parameters_match_the_probe_tool(
+    name: str, timeframe: str, differs: dict[str, str]
+) -> None:
+    """일봉만 다르다: 도구는 공개 자료와 견주려고 수정주가 미반영으로 묻는다."""
+    [row] = [query for query in _probe().QUERIES if query.name == name]
+    adapter, wire = overseas(
+        {
+            **master_replies(masters()),
+            f"{LIVE}{row.path}": Reply.of(bars_body(name, [])),
+        }
+    )
+    assert await adapter.get_ohlcv("KO", timeframe) == []
+    asked = {
+        key: value.format(exchange="NYS", symbol="KO")
+        for key, value in row.params.items()
+    }
+    assert wire.calls[-1][2]["params"] == {**asked, **differs}
+
+
+_BUILDERS = {"tests/unit/kis_overseas_replies.py"}
+"해외 조회의 고정 자료를 읽는 자리. 응답의 꼴이 바뀌면 여기만 고친다."
+
+
+def test_the_recorded_replies_are_read_in_one_place() -> None:
+    word = '"kis_' + 'overseas"'
+    found = {
+        str(path.relative_to(_REPO_ROOT))
+        for path in sorted((_REPO_ROOT / "tests").rglob("*.py"))
+        if word in path.read_text(encoding="utf-8")
+    }
+    assert found == _BUILDERS
+
+
+def _literal_codes(source: str) -> set[str]:
+    """어댑터의 파일에 글자로 적힌 거래소 코드."""
+    codes = {"NAS", "NYS", "AMS", "BAQ", "BAY", "BAA", "NASD", "NYSE", "AMEX"}
+    return {word for word in _words(ast.parse(source)) if word in codes}
+
+
+def test_exchange_codes_come_only_from_the_listing() -> None:
+    source = _sources()[MODULE]
+    assert _literal_codes(source) == set()
+    assert (
+        source.count('"EXCD"') == source.count('"EXCD": row.exchange.quote_code') == 1
+    )
+    assert _literal_codes(_replaced(source, '"US"', '"NAS"')) == {"NAS"}
