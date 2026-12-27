@@ -152,6 +152,7 @@ def _services(
         return cached.get(account_id)
 
     account_service = AsyncMock()
+    account_service.day_zone = MagicMock()
     account_service.get_broker = AsyncMock(side_effect=_get_broker)
     account_service.get_cached_broker = AsyncMock(side_effect=_get_cached_broker)
     s.account_service = account_service  # type: ignore[assignment]
@@ -487,6 +488,7 @@ async def test_self_healing_retries_indefinitely_until_recover() -> None:
         return broker
 
     account_service = AsyncMock()
+    account_service.day_zone = MagicMock()
     account_service.get_broker = AsyncMock(side_effect=_get_broker)
     s.account_service = account_service  # type: ignore[assignment]
 

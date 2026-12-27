@@ -513,13 +513,14 @@ async def test_an_unreadable_account_stops_alone_and_comes_back(
                 )
                 assert titles(made, "away").count(title) == (1 if on else attempt)
             (zones / NEW_YORK).write_bytes(WHOLE[NEW_YORK])
+            kept = []
             for _ in range(2):
                 assert await main_module._self_healing_recover_account(
                     s, s.account_service.get_sync("away")
                 )
                 assert set(s.daily_report_schedulers) == {"home", "away"}
-                kept = s.daily_report_schedulers["away"]
-            assert s.daily_report_schedulers["away"] is kept
+                kept.append(s.daily_report_schedulers["away"])
+            assert kept[0] is kept[1]
             assert await order(made, 3, "away") == []
 
 
