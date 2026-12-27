@@ -45,7 +45,7 @@ from ante.broker.stop_limit_watch import (
 )
 from ante.config import Config, DynamicConfigService
 from ante.core import clock
-from ante.core.database import Database
+from ante.core.database import Database, OperationalError
 from ante.core.time import (
     UnreadableTimezoneError,
     account_zone,
@@ -537,6 +537,45 @@ def test_which_broken_files_are_warned_when_the_day_is_asked(
             account_zone(LONDON)
     warned = {"denied", "cut in the second header", "cut before the footer"}
     assert len(caplog.records) == (form in warned)
+
+
+async def test_limit_a_directory_that_cannot_be_seen_is_told_to_be_repaired(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """옳은 이름이지만 볼 수 없어 모르는 이름과 가르지 못한다. 전과 같은 권고다."""
+    given = stored("acc-1", "mock")
+    given.timezone = LONDON
+    closed = tmp_path / "zones" / "Europe"
+    with zone_files(tmp_path / "zones", {}):
+        (tmp_path / "zones" / "UTC").write_bytes(WHOLE[LONDON])
+        closed.chmod(0)
+        try:
+            assert zone_data_is_broken(LONDON) is False
+            said = await _boot_warning(tmp_path / "a.db", given, caplog)
+        finally:
+            closed.chmod(0o755)
+    assert "repair-timezone acc-1" in said and "tzdata" not in said
+
+
+@pytest.mark.parametrize("status", ["active", "deleted"])
+@pytest.mark.parametrize("column", ["timezone", "exchange", "currency", "broker_type"])
+async def test_limit_a_row_that_is_not_utf8_stops_the_boot(
+    tmp_path: Path, column: str, status: str
+) -> None:
+    """손상된 DB의 한계다. 삭제된 행도 살아 있는 행과 같이 선다."""
+    db = Database(str(tmp_path / "a.db"))
+    await db.connect()
+    try:
+        await load(db)
+        await store(db, stored("acc-1", "test"))
+        await db.execute(
+            f"UPDATE accounts SET status = ?, {column} = CAST(X'FF41' AS TEXT)",
+            (status,),
+        )
+        with pytest.raises(OperationalError, match="UTF-8"):
+            await load(db)
+    finally:
+        await db.close()
 
 
 async def test_a_host_without_any_data_blames_the_data(
