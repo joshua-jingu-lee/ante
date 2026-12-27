@@ -69,4 +69,4 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 **`get_buyable()` 어댑터별 반환 정책 (#2384)**: `get_buyable()`는 `BrokerAdapter` ABC의 `@abstractmethod`이므로 모든 어댑터가 구현해야 한다(미구현 시 인스턴스화 불가). 계좌 대표 매수가능액을 물을 때의 대표 종목은 어댑터의 `purchasable_probe_symbol`이 정하고, 기반 클래스(`BrokerAdapter`, `KISBaseAdapter`)에는 값이 없다. 어댑터별 규약은 다음과 같다.
 - **KIS 어댑터**(`KISBaseAdapter` `@abstractmethod` → `KISDomesticAdapter` impl, `get_account_balance`과 동형 레이어): `inquire-psbl-order`를 호출해 위 키를 채운다(08-kis-domestic-adapter §inquire-psbl-order 참조).
 - **가상 어댑터**(`MockBrokerAdapter`/`TestBrokerAdapter`): 브로커 호출 없이 보유 현금(`cash`) 기반으로 산정한다 — `order_buyable_amount = order_cash = cash`, `max_buyable_amount = cash`, `order_buyable_qty = max_buyable_qty = floor(cash / 단가)`(시장가/`price=None`이면 내부 현재가로 단가 대체, 단가 0이면 수량 0.0). 이 가상 구현으로 ABC 인스턴스화·테스트 경로가 깨지지 않으며 Virtual 모드에서 합리적 값을 반환한다.
-- **KISOverseasAdapter**: 1.1 범위(구현체 미존재)로 본 계약의 대상이 아니다(`account/11-scope-out.md:7`).
+- **KISOverseasAdapter**: 매수 가능 조회가 아직 없어 `BrokerError`다([09](09-kis-overseas-adapter.md)).

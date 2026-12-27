@@ -81,7 +81,7 @@
 - `BROKER_PRESETS["test"].market_order_reserve_buffer_rate`: #1333: 결정적 거동.
 - `BROKER_PRESETS["kis-domestic"].market_order_reserve_buffer_rate`: #1333: 0.5%.
 - `BROKER_PRESETS["mock"].required_credentials`: 가상 전용
-- `BROKER_PRESETS`: kis-overseas 프리셋은 1.0 BROKER_REGISTRY 가 미지원이므로 본 1.0 stage 에서는 정의하지 않는다 (#1333). 1.1 KISOverseasAdapter 도입 시 함께 추가하며, ``market_order_reserve_buffer_rate`` 는 그때 시장 사례에 맞춰 결정한다. legacy DB 의 ``broker_type='kis-overseas'`` row 는 ``accounts.market_order_reserve_buffer_rate`` DDL default(0.005) 를 그대로 유지한다.
+- `BROKER_PRESETS`: kis-overseas 프리셋은 1.0 BROKER_REGISTRY 가 미지원이므로 본 1.0 stage 에서는 정의하지 않는다 (#1333). KISOverseasAdapter를 등록할 때 추가하며, ``market_order_reserve_buffer_rate`` 는 그때 시장 사례에 맞춰 결정한다. legacy DB 의 ``broker_type='kis-overseas'`` row 는 ``accounts.market_order_reserve_buffer_rate`` DDL default(0.005) 를 그대로 유지한다.
 
 | broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
 |-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|--------------------|
