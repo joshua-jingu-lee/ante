@@ -783,10 +783,11 @@ async def test_the_days_around_a_clock_change(
     with clock.use_clock(manual):
         async with daemon(tmp_path / "a.db", monkeypatch, new_york()) as made:
             made.broker().rows = []
-            gone, seen, left = [await made.submit() for _ in range(3)]
+            gone, left = [await made.submit() for _ in range(2)]
             at(manual, start - SECOND)
             await made.cancel(gone)
             at(manual, start)
+            seen = await made.submit()
             await made.cancel(seen)
             since = watch_asked(made, monkeypatch)
             today = await made.submit()

@@ -27,6 +27,7 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     AuthenticationError,
+    IncompleteListError,
     TokenRateLimitError,
 )
 from tests.unit import kis_output_matrix as matrix
@@ -185,10 +186,19 @@ _pages = st.lists(
 def test_pagination_ends_in_the_closed_exception_set(
     pages: list[tuple[dict[str, Any], str]],
 ) -> None:
+    """마지막에 읽은 쪽의 행이 읽히는지와 다음 쪽의 표시가 끝을 정한다."""
     run = _run(matrix.run_pages(pages))
     assert run.sends <= matrix.MAX_PAGES
-    if run.exc is not None:
+    if run.sends > len(pages):
+        assert run.exc is None, repr(run.exc)
+        return
+    body, tr_cont = pages[run.sends - 1]
+    if not isinstance(body[matrix.ROW_KEY] or [], list):
         assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
+    elif tr_cont in ("F", "M"):
+        assert type(run.exc) is IncompleteListError, repr(run.exc)
+    else:
+        assert run.exc is None, repr(run.exc)
 
 
 def test_generator_reaches_nested_values() -> None:

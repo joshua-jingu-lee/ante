@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ante.broker.exceptions import IncompleteListError
 from ante.broker.kis import DEFAULT_MAX_PAGINATION_PAGES
 from ante.broker.mock import FillMode, MockBrokerAdapter
 from ante.broker.stop_limit_watch import HELD_MAX, StopLimitWatch
@@ -24,6 +25,7 @@ from tests.unit._stop_limit_bench import (
     TODAY,
     UNKNOWN,
     YESTERDAY,
+    Alerts,
     Bench,
     Raw,
     bench,
@@ -521,8 +523,17 @@ async def test_limit_3_a_new_poller_does_not_hold_the_failed_alert(
     assert (bus.tries, bus.sent) == (1, [])
 
 
-async def test_limit_4_a_cut_history_looks_like_a_missing_order(bench: Bench) -> None:
-    """이력이 실제 연속 조회의 쪽수 한도에서 잘려 자기 행이 오지 않는다."""
+async def test_an_unfinished_history_does_not_look_like_a_missing_order(
+    bench: Bench,
+) -> None:
+    """이력이 쪽수의 한도까지 끝나지 않아 자기 행이 오지 않아도 없다고 하지 않는다."""
+
+    async def poll() -> Alerts:
+        before = len(bench.alerts)
+        with pytest.raises(IncompleteListError):
+            await bench.poll()
+        return told(bench.alerts[before:])
+
     await bench.order()
     broker = adapter(Wire())
     bench.broker = broker
@@ -534,13 +545,13 @@ async def test_limit_4_a_cut_history_looks_like_a_missing_order(bench: Bench) ->
     cut = {**page, "output1": [own("0000000500")]}
     endless = AsyncMock(return_value=(cut, "M"))
     broker._request_with_cont = endless  # type: ignore[method-assign]
-    assert [await bench.poll() for _ in range(4)] == [[]] * 4
+    assert [await poll() for _ in range(4)] == [[]] * 4
     assert endless.await_count == 4 * DEFAULT_MAX_PAGINATION_PAGES
 
     bench.scheduler = bench.new_scheduler()
-    assert [await bench.poll() for _ in range(3)] == [[], [], [(MISSING, ("1",))]]
+    assert [await poll() for _ in range(4)] == [[]] * 4
     bench.scheduler = known
-    assert await bench.poll() == []
+    assert await poll() == []
 
 
 async def test_limit_a_history_later_than_three_polls_is_a_false_alarm(

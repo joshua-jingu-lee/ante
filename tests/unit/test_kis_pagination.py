@@ -7,8 +7,8 @@ KISDomesticAdapter 조회 메서드가 2페이지 이후 잔고·미체결·체�
 검증 축:
     (a) 단일 페이지(tr_cont="D") → 1회 호출.
     (b) 2페이지(F→D) → cursor 가 다음 요청 params 로 전달 + 2회 호출 + 전행 누적.
-    (c) tr_cont="F"/"M" 인데 cursor 비어 있음 → warning + 중단.
-    (d) max-page 안전 상한 도달 → warning + 중단.
+    (c) tr_cont="F"/"M" 인데 cursor 비어 있음 → IncompleteListError.
+    (d) max-page 안전 상한 도달 → IncompleteListError.
     (e) 5개 메서드 각각 다중 페이지 누적.
     (f) 비페이지 _request 호출자(주문 등) 회귀 — body-only 보존.
 """
@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ante.broker.exceptions import IncompleteListError
 from ante.broker.kis import (
     DEFAULT_EXCG_ID_DVSN_CD,
     DEFAULT_MAX_PAGINATION_PAGES,
@@ -161,16 +162,14 @@ async def test_last_page_marker_stops_even_when_cursor_is_present(last: str) -> 
     assert rows == [{"id": "a"}]
 
 
-async def test_has_next_but_empty_cursor_warns_and_stops(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """tr_cont="F"/"M" 인데 cursor 비어 있음 → warning + 중단(무한루프 방지)."""
+async def test_has_next_but_empty_cursor_is_an_error() -> None:
+    """tr_cont="F"/"M" 인데 cursor 비어 있음 → 한 번 묻고 오류(무한루프 방지)."""
     adapter = _make_adapter()
     body = _page([{"id": "a"}], "output1", fk="", nk="")
     adapter._request_with_cont = AsyncMock(return_value=(body, "F"))  # type: ignore[method-assign]
 
-    with caplog.at_level("WARNING"):
-        rows = await adapter._request_paginated(
+    with pytest.raises(IncompleteListError) as caught:
+        await adapter._request_paginated(
             "GET",
             "url",
             "TR",
@@ -178,23 +177,20 @@ async def test_has_next_but_empty_cursor_warns_and_stops(
             row_key="output1",
         )
 
-    assert rows == [{"id": "a"}]
+    assert caught.value.received == [{"id": "a"}]
     assert adapter._request_with_cont.call_count == 1
-    assert any("cursor 누락" in r.message for r in caplog.records)
 
 
-async def test_max_page_cap_warns_and_stops(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """매 페이지 tr_cont="F" + cursor 유효 → max-page 상한 도달 시 warning + 중단."""
+async def test_max_page_cap_is_an_error() -> None:
+    """매 페이지 tr_cont="F" + cursor 유효 → max-page 상한에서 묻기를 멈추고 오류."""
     adapter = _make_adapter()
     # 항상 다음 페이지가 있다고 응답 (cursor 도 항상 유효) → 상한이 유일한 종료조건.
     adapter._request_with_cont = AsyncMock(  # type: ignore[method-assign]
         return_value=(_page([{"id": "x"}], "output1", fk="F", nk="N"), "F")
     )
 
-    with caplog.at_level("WARNING"):
-        rows = await adapter._request_paginated(
+    with pytest.raises(IncompleteListError) as caught:
+        await adapter._request_paginated(
             "GET",
             "url",
             "TR",
@@ -203,8 +199,7 @@ async def test_max_page_cap_warns_and_stops(
         )
 
     assert adapter._request_with_cont.call_count == DEFAULT_MAX_PAGINATION_PAGES
-    assert len(rows) == DEFAULT_MAX_PAGINATION_PAGES
-    assert any("최대 페이지" in r.message for r in caplog.records)
+    assert len(caught.value.received) == DEFAULT_MAX_PAGINATION_PAGES
 
 
 async def test_only_row_key_accumulated_not_output2() -> None:

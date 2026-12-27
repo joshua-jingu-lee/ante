@@ -1159,6 +1159,7 @@ class AccountService:
         }
 
         broker = broker_cls(config)
+        broker.bind_account(account_id, self._eventbus)
         logger.info(
             "브로커 인스턴스 생성: %s (type=%s)",
             account_id,

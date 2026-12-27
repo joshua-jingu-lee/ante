@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from ante.broker.exceptions import IncompleteListError
 from tests.unit import kis_output_matrix as output_matrix
 from tests.unit import kis_query_matrix as matrix
 
@@ -24,9 +25,16 @@ MARKER = matrix.MARKER
 _CELLS = matrix.cells()
 
 
-def _check_closed(run: output_matrix.Run, pages: int) -> None:
+INCOMPLETE = frozenset({"positions__pages__key_int_F", "positions__pages__key_list_F"})
+"목록을 끝까지 받지 못해 ``IncompleteListError`` 로 끝나야 하는 칸(#3933)."
+
+
+def _check_closed(run: output_matrix.Run, pages: int, name: str = "") -> None:
     assert 1 <= run.sends <= pages
-    if run.exc is not None:
+    if name in INCOMPLETE:
+        assert type(run.exc) is IncompleteListError, repr(run.exc)
+        assert MARKER not in str(run.exc)
+    elif run.exc is not None:
         assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
         assert MARKER not in str(run.exc)
     assert not any(MARKER in line for line in run.extra.get("warnings", []))
@@ -37,8 +45,12 @@ async def test_query_ends_in_success_or_the_parse_error(cell: matrix.Cell) -> No
     run = await output_matrix._with_warnings(
         lambda: matrix.run_query(cell.kind, cell.pages)
     )
-    _check_closed(run, len(cell.pages))
+    _check_closed(run, len(cell.pages), cell.name)
     assert run.extra["breaker"] == 0
+
+
+def test_the_unfinished_cells_are_in_the_table() -> None:
+    assert INCOMPLETE <= {cell.name for cell in _CELLS}
 
 
 def _body(**fields: Any) -> tuple[tuple[bytes, str], ...]:

@@ -119,6 +119,7 @@
     "trade->core",
     "trade->eventbus",
     "treasury->account",
+    "treasury->broker",
     "treasury->core",
     "treasury->eventbus"
   ],
