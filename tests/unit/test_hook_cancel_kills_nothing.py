@@ -138,8 +138,8 @@ async def published(stack: Any) -> None:
         await until(
             lambda: not publisher._wakeup.is_set() or publisher._task.done(), "깨어남"
         )
-        async with publisher._drain_lock:
-            pass
+        await asyncio.wait_for(publisher._drain_lock.acquire(), 5)
+        publisher._drain_lock.release()
         assert not publisher._task.done(), "발행기가 끝났다"
     assert not publisher._task.done(), "발행기가 끝났다"
     assert count(stack.path, "fill_outbox WHERE published = 0") == 0
@@ -235,6 +235,51 @@ async def test_a_cut_update_of_a_follow_up_does_not_end_the_publisher(
     assert hooks.updates.count((follow.order_id, "submitted")) == 1
     assert len(desk.exchange.placed) == 2
     _settled(desk, 2)
+
+
+@pytest.mark.parametrize("cut", ["none", "hook", "before-settlement"])
+async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
+    desk: Desk, cut: str
+) -> None:
+    """끊긴 체결은 같은 주문의 뒤 체결보다 늦게 닿고, 예산과 포지션의 끝값은 같다.
+
+    폴이 넘기는 가격은 누적의 평균이라 둘째 체결의 가격은 두 가격의 평균이다.
+    """
+    hooks = Hooks(fill=once(cut_short) if cut == "hook" else None)
+    hooks.put_on(desk.bot)
+    first = once(cut_short)
+
+    async def early(_: Any) -> None:
+        if cut == "before-settlement":
+            await first()
+
+    settling: list[str] = []
+    last: list[str] = []
+    desk.bus.subscribe(OrderFilledEvent, early, 1000)
+    desk.bus.subscribe(
+        OrderFilledEvent, lambda e: settling.append(e.fill_dedup_key), 999
+    )
+    desk.bus.subscribe(OrderFilledEvent, lambda e: last.append(e.fill_dedup_key), -10)
+    [asked] = await desk.give(signal("limit", quantity=2.0))
+    for price in (LIMIT - 100, LIMIT):
+        desk.exchange.fill(1.0, price)
+        await within(desk.poller._poll_and_apply())
+    one, two = f"{asked}:1.0", f"{asked}:2.0"
+
+    await published(desk)
+
+    assert last == ([one, two] if cut == "none" else [two, one])
+    if cut == "before-settlement":
+        assert settling == [two, one]
+    average = LIMIT - 50
+    spent = (LIMIT - 100) + average
+    budget = desk.treasury.get_budget(BOT)
+    assert budget is not None
+    assert (budget.spent, budget.reserved) == pytest.approx((spent, 0.0))
+    assert budget.available == pytest.approx(budget.allocated - spent)
+    assert desk.reserved() == {}
+    [held] = desk.positions.get_positions_sync(BOT)
+    assert (held.quantity, held.avg_entry_price) == pytest.approx((2.0, spent / 2))
 
 
 # ── 거듭 취소로 끝나는 행 ──

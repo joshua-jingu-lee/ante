@@ -268,7 +268,8 @@ class FillOutboxPublisher:
         """미발행 outbox row 를 한 번 드레인. 발행한 건수를 반환 (기동 재전달용).
 
         main 기동에서 await 하면 commit-후-crash 로 미발행된 체결 이벤트가 소비자
-        구독 이후 재전달된다. 발행 순서는 id 오름차순으로 보존된다.
+        구독 이후 재전달된다. 발행 순서는 id 오름차순이다. 다만 구독자가
+        취소로 끝나 미발행으로 남은 행은 뒤의 행보다 늦게 다시 나간다.
         """
         return await self._drain()
 
