@@ -192,12 +192,14 @@ def first_waits(source: str) -> dict[str, list[str]]:
 def device_faults(source: str) -> list[str]:
     """장치가 기대는 꼴 가운데 서지 않는 것."""
     found = []
-    tell = [ast.unparse(s) for s in _function(source, "Ending.tell").body[-3:]]
-    if tell != [
-        "self.told = end",
-        "await self._eventbus.publish(end)",
-        "return True",
-    ]:
+    told, sending, done = _function(source, "Ending.tell").body[-3:]
+    if (
+        [ast.unparse(s) for s in (told, done)] != ["self.told = end", "return True"]
+        or not isinstance(sending, ast.Try)
+        or [ast.unparse(s) for s in sending.body]
+        != ["await self._eventbus.publish(end)"]
+        or [ast.unparse(h.body[-1]) for h in sending.handlers] != ["raise"]
+    ):
         found.append("적기가 발행의 바로 앞이 아니다")
     tree = ast.parse(source)
     ended = _function(source, "always_ends.decorate.ended")
@@ -212,7 +214,7 @@ def device_faults(source: str) -> list[str]:
         if isinstance(n, ast.Try)
         for h in n.handlers
     ]
-    if sorted(kinds) != ["Exception", "Exception", "asyncio.CancelledError"]:
+    if sorted(kinds) != ["Exception"] * 3 + ["asyncio.CancelledError"]:
         found.append(f"받는 예외: {kinds}")
     for node in ast.walk(tree):
         if isinstance(node, ast.Try) and _awaits(*node.finalbody):
@@ -371,8 +373,10 @@ def test_control_another_leave_is_caught() -> None:
     ("old", "new"),
     [
         (
-            "        self.told = end\n        await self._eventbus.publish(end)\n",
-            "        await self._eventbus.publish(end)\n        self.told = end\n",
+            "        self.told = end\n        try:\n"
+            "            await self._eventbus.publish(end)\n",
+            "        try:\n            await self._eventbus.publish(end)\n"
+            "            self.told = end\n",
         ),
         (
             "                object.__setattr__(event, _CLAIMED, True)\n",

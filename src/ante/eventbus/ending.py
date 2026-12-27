@@ -63,7 +63,10 @@ class Ending:
         return self._left or self.told is not None
 
     async def tell(self, end: Event) -> bool:
-        """끝을 적고 발행한다. 이미 끝났으면 내지 않고 거짓이다."""
+        """끝을 적고 발행한다. 이미 끝났으면 내지 않고 거짓이다.
+
+        발행이 예외로 끝나도 다시 내지 않는다. 오류 로그를 남기고 올린다.
+        """
         if type(end) not in self._kinds:
             raise TypeError(f"이 요청의 끝이 아니다: {type(end).__name__}")
         if self.over:
@@ -74,7 +77,15 @@ class Ending:
             )
             return False
         self.told = end
-        await self._eventbus.publish(end)
+        try:
+            await self._eventbus.publish(end)
+        except Exception:
+            logger.exception(
+                "요청을 끝내지 못함 — 끝의 발행이 실패: %s (event_id=%s)",
+                type(end).__name__,
+                self._request.event_id,
+            )
+            raise
         return True
 
     def leave(self) -> None:
@@ -87,13 +98,16 @@ class _Publishes(Protocol):
     _eventbus: EventBus
 
 
-async def _close(refusal: Awaitable[None], event: Event) -> None:
+async def _close(refusal: Awaitable[None], event: Event, ending: Ending) -> None:
     """``refuse`` 를 끝까지 기다린다. 그 예외는 로그로만 남긴다."""
     try:
         await refusal
     except Exception:
         logger.exception(
-            "요청을 끝내지 못함: %s (event_id=%s)", type(event).__name__, event.event_id
+            "%s: %s (event_id=%s)",
+            "끝을 적은 뒤의 예외" if ending.over else "요청을 끝내지 못함",
+            type(event).__name__,
+            event.event_id,
         )
 
 
@@ -133,7 +147,7 @@ def always_ends[S: _Publishes, R: Event](
                     type(ending.told).__name__ if ending.told else "없음",
                 )
                 if not ending.over:
-                    await _close(refuse(self, event, ending, error), event)
+                    await _close(refuse(self, event, ending, error), event, ending)
             except asyncio.CancelledError as cut:
                 if not ending.over:
                     logger.warning(
@@ -143,7 +157,7 @@ def always_ends[S: _Publishes, R: Event](
                         event.event_id,
                     )
                     with contextlib.suppress(asyncio.CancelledError):
-                        await _close(refuse(self, event, ending, cut), event)
+                        await _close(refuse(self, event, ending, cut), event, ending)
                 raise
 
         return ended

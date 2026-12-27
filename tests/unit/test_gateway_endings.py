@@ -316,6 +316,81 @@ async def test_an_end_that_cannot_be_made_is_logged(
         assert made.desk.reserved() == {}
 
 
+type Left = tuple[int, bool, str]
+"""(끝의 수, 매수의 예약이 남았는가, 추적의 상태)."""
+
+UNSENT_ENDS: dict[tuple[str, str, str], tuple[Left, Left, Left]] = {
+    (NEW, "ok", "before"): ((1, False, ""), (0, True, ""), (0, True, "")),
+    (NEW, "ok", "after"): (
+        (2, False, "failed"),
+        (2, False, "failed"),
+        (1, True, "open"),
+    ),
+    (NEW, "lost", "before"): ((0, True, ""), (0, True, ""), (0, True, "")),
+    (NEW, "lost", "after"): ((1, False, ""), (1, False, ""), (1, False, "")),
+    (CANCEL, "ok", "before"): ((1, True, "open"), (0, True, "open"), (0, True, "open")),
+    (CANCEL, "ok", "after"): (
+        (2, False, "cancelled"),
+        (2, False, "cancelled"),
+        (1, False, "cancelled"),
+    ),
+    (CANCEL, "lost", "before"): ((0, True, "open"),) * 3,
+    (CANCEL, "lost", "after"): ((1, True, "open"),) * 3,
+    (MODIFY, "ok", "before"): ((0, True, "open"),) * 3,
+    (MODIFY, "ok", "after"): ((1, True, "open"),) * 3,
+    (MODIFY, "lost", "before"): ((0, True, "open"),) * 3,
+    (MODIFY, "lost", "after"): ((1, True, "open"),) * 3,
+}
+"""끝의 발행이 버스에 닿기 앞(before)이나 뒤(after)에 예외를 낸 칸.
+
+값은 고치기 전의 (한 번만, 늘)과 지금(둘이 같다)이다.
+"""
+ACCEPTED_BUT_UNTOLD = {(NEW, "ok", "before"), (CANCEL, "ok", "before")}
+"""끝이 1에서 0으로 준 칸. 전의 끝은 증권사가 받아들인 일을 알리는 틀린 실패였다."""
+
+
+def test_only_the_named_cells_lost_an_end() -> None:
+    lost = {
+        cell
+        for cell, (once, always, now) in UNSENT_ENDS.items()
+        if now[0] < min(1, max(once[0], always[0]))
+    }
+    assert lost == ACCEPTED_BUT_UNTOLD
+
+
+@pytest.mark.parametrize("always", [False, True], ids=["once", "always"])
+@pytest.mark.parametrize(("lane", "name", "when"), list(UNSENT_ENDS))
+async def test_an_end_the_bus_did_not_take_is_logged_and_not_told_again(
+    made: Ends,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    lane: str,
+    name: str,
+    when: str,
+    always: bool,
+) -> None:
+    """실제의 버스는 구독자의 예외를 올리지 않으므로 발행을 바꿔 낸다."""
+    event = await made.ready(lane)
+    await SITUATIONS[lane][name](made)
+    real, failed = made.desk.bus.publish, []
+
+    async def publish(given: Any) -> None:
+        if isinstance(given, (DONE[lane], REFUSED[lane])) and (always or not failed):
+            failed.append(given)
+            if when == "after":
+                await real(given)
+            raise InjectedError("끝의 발행")
+        await real(given)
+
+    monkeypatch.setattr(made.desk.bus, "publish", publish)
+    seen = await made.publish(lane, event)
+    assert len(failed) == 1
+    assert not seen.cancelled
+    now = UNSENT_ENDS[lane, name, when][-1]
+    assert (len(seen.ends), seen.reserved == COST, seen.tracked) == now
+    assert caplog.text.count("요청을 끝내지 못함") == 1
+
+
 # ── 취소의 앞의 조회 ──
 
 
@@ -484,6 +559,7 @@ async def test_an_unmarked_order_of_a_virtual_account_ends_as_a_failure(
     [end] = seen.refusals
     assert (end.error_message, end.error_code) == ("virtual_order_not_handled", "")
     assert (seen.sent, seen.reserved, seen.rows) == (0, 0.0, ["failed"])
+    assert seen.titles == []
 
 
 @pytest.mark.parametrize("registered", [True, False])

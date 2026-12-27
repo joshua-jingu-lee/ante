@@ -41,7 +41,7 @@
   "src/ante/data/store.py": 6,
   "src/ante/db/migrations.py": 1,
   "src/ante/eventbus/bus.py": 2,
-  "src/ante/eventbus/ending.py": 2,
+  "src/ante/eventbus/ending.py": 3,
   "src/ante/feed/cli_scheduler.py": 2,
   "src/ante/feed/config.py": 1,
   "src/ante/feed/pipeline/backfill_runner.py": 3,

@@ -686,6 +686,8 @@ class APIGateway:
         """제 알림이 없는 실패의 스톱지정가를 알린다. 같은 것은 간격마다 한 번."""
         if event.order_type != "stop_limit" or error_code in _TOLD_REASONS:
             return
+        if reason == _VIRTUAL_NOT_HANDLED_REASON:
+            return
         key = (event.bot_id, event.strategy_id, event.symbol, event.side, error_code)
         with self._stop_failures_told.claim(key) as due:
             if due:
