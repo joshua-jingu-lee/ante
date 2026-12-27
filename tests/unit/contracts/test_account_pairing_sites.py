@@ -30,11 +30,17 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SRC = _REPO_ROOT / "src" / "ante"
 _SERVICE = "src/ante/account/service.py"
 _VOCABULARY = "src/ante/core/exchange.py"
+_PRESETS = "src/ante/account/presets.py"
+_TIMEZONE = "src/ante/account/timezone.py"
 
 COMPARE = "_broker_mismatches"
 REJECT = "_reject_broker_mismatch"
 
-READS = {"BROKER_PRESETS", "getattr"}
+DAY = "day_zone"
+REAL = "is_real_market"
+"실제 시장의 타입인가를 답하는 하나뿐인 함수."
+
+READS = {"BROKER_PRESETS", "getattr", REAL}
 "짝을 견주는 함수가 읽는, 자기 것이 아닌 이름."
 
 WRITERS = Counter(
@@ -181,8 +187,63 @@ def _changed(old: str, new: str, name: str = _SERVICE) -> dict[str, str]:
 def test_the_comparison_reads_only_the_presets() -> None:
     source = _sources()[_SERVICE]
     assert outside_reads(source) <= READS
-    assert "BROKER_PRESETS" in outside_reads(source)
+    assert {"BROKER_PRESETS", REAL} <= outside_reads(source)
     assert named_types(source) == set()
+
+
+def real_market_reads(source: str) -> tuple[set[str], set[str], set[object]]:
+    """``is_real_market`` 이 읽는 (인자가 아닌 이름과 호출, 속성, 값)."""
+    function = _function(source, REAL)
+    assert isinstance(function, ast.FunctionDef)
+    own = {a.arg for a in function.args.args}
+    nodes = [n for part in function.body[1:] for n in ast.walk(part)]
+    return (
+        {n.id for n in nodes if isinstance(n, ast.Name)} - own,
+        {n.attr for n in nodes if isinstance(n, ast.Attribute)},
+        {n.value for n in nodes if isinstance(n, ast.Constant)},
+    )
+
+
+def exchange_comparisons(sources: dict[str, str]) -> Counter[tuple[str, str]]:
+    """``"TEST"`` 와 견주는 식의 (파일, 함수)와 그 수."""
+    return Counter(
+        (name, scope)
+        for name, source in sources.items()
+        for scope, node in _walk(ast.parse(source))
+        if isinstance(node, ast.Compare)
+        and any(
+            isinstance(n, ast.Constant) and n.value == "TEST" for n in ast.walk(node)
+        )
+    )
+
+
+def real_market_callers(sources: dict[str, str]) -> Counter[tuple[str, str]]:
+    return Counter(
+        (name, scope)
+        for name, source in sources.items()
+        for scope, node in _walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == REAL
+    )
+
+
+def test_the_real_market_is_told_by_the_exchange_of_the_preset() -> None:
+    source = _sources()[_PRESETS]
+    assert real_market_reads(source) == (set(), {"exchange"}, {None, "TEST"})
+
+
+def test_the_pairing_and_the_day_ask_the_same_question() -> None:
+    """둘 다 그 함수를 부르고, 같은 조건을 다시 적은 자리는 없다."""
+    assert real_market_callers(_sources()) == {
+        (_SERVICE, COMPARE): 1,
+        (_TIMEZONE, DAY): 1,
+    }
+    assert exchange_comparisons(_sources()) == {
+        (_PRESETS, REAL): 1,
+        # 계좌에 저장된 거래소의 봉의 자리. 타입을 묻지 않는다
+        (_VOCABULARY, "bar_exchange"): 1,
+    }
 
 
 def test_only_create_and_update_write_the_three_columns() -> None:
@@ -200,7 +261,9 @@ def test_the_vocabulary_is_not_copied() -> None:
     assert copied_vocabularies(_sources()) == []
 
 
-_PRESET_LINE = "    preset = BROKER_PRESETS.get(broker_type)\n    if preset is None or"
+_PRESET_LINE = (
+    "    preset = BROKER_PRESETS.get(broker_type)\n    if not is_real_market("
+)
 
 
 @pytest.mark.parametrize(
@@ -271,3 +334,38 @@ def test_control_a_copied_vocabulary() -> None:
         name: source + '\n_OLD = {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"}\n',
     }
     assert [n for n, _ in copied_vocabularies(sources)] == [name]
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        (
+            _SERVICE,
+            "not is_real_market(preset)",
+            'preset is None or preset.exchange == "TEST"',
+        ),
+        (_TIMEZONE, "is_real_market(preset)", 'preset and "TEST" != preset.exchange'),
+        (_TIMEZONE, "is_real_market(preset)", 'account.broker_type == "kis-domestic"'),
+    ],
+    ids=["pairing-again", "day-again", "day-by-name"],
+)
+def test_control_a_condition_written_again(name: str, old: str, new: str) -> None:
+    changed = _changed(old, new, name)
+    assert real_market_callers(changed) != real_market_callers(_sources())
+    if "TEST" in new:
+        assert set(
+            exchange_comparisons(changed) - exchange_comparisons(_sources())
+        ) == {(name, COMPARE if name == _SERVICE else DAY)}
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "preset is not None and preset.default_name not in VIRTUAL_ONLY_BROKER_TYPES",
+        'preset is not None and preset.default_account_id == "domestic"',
+    ],
+)
+def test_control_the_real_market_told_by_something_else(new: str) -> None:
+    old = 'preset is not None and preset.exchange != "TEST"'
+    source = _changed(old, new, _PRESETS)[_PRESETS]
+    assert real_market_reads(source) != (set(), {"exchange"}, {None, "TEST"})

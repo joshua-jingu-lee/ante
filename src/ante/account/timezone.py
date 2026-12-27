@@ -6,7 +6,7 @@ from datetime import tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ante.account.models import Account
-from ante.account.presets import BROKER_PRESETS
+from ante.account.presets import BROKER_PRESETS, is_real_market
 from ante.core.time import account_zone
 
 
@@ -19,9 +19,9 @@ def day_zone(account: Account | None) -> tzinfo:
     if account is None:
         return account_zone("Asia/Seoul")
     preset = BROKER_PRESETS.get(account.broker_type)
-    if preset is None or preset.exchange == "TEST":
-        return account_zone(account.timezone)
-    return account_zone(preset.timezone)
+    if is_real_market(preset):
+        return account_zone(preset.timezone)
+    return account_zone(account.timezone)
 
 
 def validate_iana_timezone(value: str) -> str:

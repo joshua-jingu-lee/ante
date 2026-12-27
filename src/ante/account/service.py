@@ -37,7 +37,11 @@ from ante.account.models import (
     TradingMode,
     missing_required_credentials,
 )
-from ante.account.presets import BROKER_PRESETS, VIRTUAL_ONLY_BROKER_TYPES
+from ante.account.presets import (
+    BROKER_PRESETS,
+    VIRTUAL_ONLY_BROKER_TYPES,
+    is_real_market,
+)
 from ante.account.readiness import ReadinessFlag, is_flag_exempt
 from ante.account.scoping import require_account_id, validate_new_account_id
 from ante.account.timezone import validate_iana_timezone
@@ -112,7 +116,7 @@ def _register_brokers() -> None:
 def _broker_mismatches(broker_type: str, values: Mapping[str, Any]) -> dict[str, Any]:
     """프리셋과 글자가 다른 칸마다 필요한 값을 돌려준다."""
     preset = BROKER_PRESETS.get(broker_type)
-    if preset is None or preset.exchange == "TEST":
+    if not is_real_market(preset):
         return {}
     required = {field: getattr(preset, field) for field in values}
     return {f: value for f, value in required.items() if values[f] != value}

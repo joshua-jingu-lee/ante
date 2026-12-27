@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import itertools
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,10 @@ import pytest
 
 import ante.main as main_module
 import ante.rule.engine as engine_module
-from ante.account.errors import AccountStructuralChangeRequiresStoppedServerError
+from ante.account.errors import (
+    AccountBrokerMismatchError,
+    AccountStructuralChangeRequiresStoppedServerError,
+)
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import _broker_mismatches
 from ante.account.timezone import day_zone
@@ -887,6 +891,51 @@ class TestStoredMismatch:
         paired = bool(_broker_mismatches(broker_type, {"timezone": NEW_YORK}))
         assert paired is (broker_type == "kis-domestic")
         assert str(day_zone(given)) == (SEOUL if paired else NEW_YORK)
+
+    async def test_a_new_real_market_type_uses_its_own_preset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """임시로 끼운 미국 시장의 타입. 한국 시각으로 저장된 계좌도 뉴욕의 하루다."""
+        monkeypatch.setitem(
+            BROKER_PRESETS,
+            "temp-us",
+            dataclasses.replace(
+                BROKER_PRESETS["kis-domestic"],
+                exchange="US",
+                currency="USD",
+                timezone=NEW_YORK,
+                required_credentials=[],
+            ),
+        )
+        given = account("temp-us", SEOUL, close="20:00")
+        manual = ManualClock(utc("2026-07-15T17:00"))
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", given) as made:
+                assert made.account.timezone == SEOUL
+                made.treasury._eval_amount = 1_000_000.0
+                waits = Waits(monkeypatch, manual)
+                await waits.loop(made.scheduler, 1)
+                assert waits.woke == [utc("2026-07-16T00:30")]
+                [row] = await made.rows()
+                assert row["snapshot_date"] == "2026-07-15"
+                # 한국의 오늘(07-17)이면 분모로 고를 행이다
+                await made.snapshot("2026-07-16", 5.0)
+                # 뉴욕의 어제, 뉴욕의 오늘이자 한국의 어제, 둘 다 오늘
+                await made.lose(40_000.0, utc("2026-07-16T02:00"))
+                await made.lose(20_000.0, utc("2026-07-16T14:00"))
+                await made.lose(10_000.0, utc("2026-07-16T16:30"))
+                manual.advance(16.5 * 3600.0)
+                for lane in ORDERS:
+                    context = await made.judge(lane)
+                    assert context.daily_pnl == -30_000.0
+                    assert context.prev_day_total_asset == row["total_asset"] > 5.0
+
+                fresh = account("temp-us", SEOUL)
+                fresh.account_id, fresh.exchange, fresh.currency = "acc-2", "US", "USD"
+                with pytest.raises(AccountBrokerMismatchError, match="timezone"):
+                    await made.accounts.create(fresh)
+                fresh.timezone = NEW_YORK
+                await made.accounts.create(fresh)
 
 
 # ── 시간대를 고친 계좌 ──
