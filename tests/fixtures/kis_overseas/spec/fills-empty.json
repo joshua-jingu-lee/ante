@@ -1,0 +1,70 @@
+{
+  "source": {
+    "document": "v1_해외주식-007",
+    "modified": "2026-06-11",
+    "note": "개발자 포털의 명세의 요청과 응답의 예시다. 실제 응답이 아니다"
+  },
+  "request": {
+    "name": "fills",
+    "params": {
+      "CANO": "810XXXXX",
+      "ACNT_PRDT_CD": "01",
+      "PDNO": "%",
+      "ORD_STRT_DT": "20211027",
+      "ORD_END_DT": "20211027",
+      "SLL_BUY_DVSN": "00",
+      "CCLD_NCCS_DVSN": "00",
+      "OVRS_EXCG_CD": "%",
+      "SORT_SQN": "DS",
+      "ORD_DT": "",
+      "ORD_GNO_BRNO": "02111",
+      "ODNO": "",
+      "CTX_AREA_NK200": "",
+      "CTX_AREA_FK200": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ctx_area_nk200": "                                                                                                                                                                                                        ",
+      "ctx_area_fk200": "12345678^01^^20211027^20211027^00^00^NASD^^                                                                                                                                                             ",
+      "output": {
+        "ord_dt": "",
+        "ord_gno_brno": "",
+        "odno": "",
+        "orgn_odno": "",
+        "sll_buy_dvsn_cd": "",
+        "sll_buy_dvsn_cd_name": "",
+        "rvse_cncl_dvsn": "",
+        "rvse_cncl_dvsn_name": "",
+        "pdno": "",
+        "prdt_name": "",
+        "ft_ord_qty": "0",
+        "ft_ord_unpr3": "0.00000000",
+        "ft_ccld_qty": "0",
+        "ft_ccld_unpr3": "0.00000000",
+        "ft_ccld_amt3": "0.00000",
+        "nccs_qty": "0",
+        "prcs_stat_name": "",
+        "rjct_rson": "",
+        "rjct_rson_name": "",
+        "ord_tmd": "",
+        "tr_mket_name": "",
+        "tr_natn": "",
+        "tr_natn_name": "",
+        "ovrs_excg_cd": "",
+        "tr_crcy_cd": "",
+        "dmst_ord_dt": "",
+        "thco_ord_tmd": "",
+        "loan_type_cd": "",
+        "loan_dt": "",
+        "mdia_dvsn_name": "OpenAPI",
+        "usa_amk_exts_rqst_yn": "N",
+        "splt_buy_attr_name": "00:00~04:00"
+      },
+      "rt_cd": "0",
+      "msg_cd": "KIOK0560",
+      "msg1": "조회할 내용이 없습니다                                                          "
+    }
+  }
+}

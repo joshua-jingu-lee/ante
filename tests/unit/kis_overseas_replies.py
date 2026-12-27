@@ -1,4 +1,4 @@
-"""해외 조회의 고정 자료를 읽는 하나뿐인 자리 (#3932, #3937, #3943).
+"""해외 조회의 고정 자료를 읽는 하나뿐인 자리 (#3932, #3937, #3942, #3943).
 
 ``tests/fixtures/kis_overseas`` 의 ``spec`` 은 개발자 포털의 명세의 예시이고
 ``synthetic`` 은 만든 자료, ``observed`` 는 실제 응답이다. ``observed`` 는 아직 없다.
@@ -56,6 +56,18 @@ def empty_row(**cells: Any) -> dict[str, Any]:
 def buyable_output(**cells: Any) -> dict[str, Any]:
     """만든 자료의 매수 가능 금액의 ``output`` 에서 칸을 바꾼 것."""
     body = records("buyable")["synthetic/buyable"]["response"]["body"]
+    return {**body["output"], **cells}
+
+
+def open_order_row(**cells: Any) -> dict[str, Any]:
+    """명세의 예시의 미체결의 첫 행에서 칸을 바꾼 것."""
+    body = records("open-orders")["spec/open-orders"]["response"]["body"]
+    return {**body["output"][0], **cells}
+
+
+def blank_order_row(**cells: Any) -> dict[str, Any]:
+    """명세의 예시의 체결 내역의 빈 틀에서 칸을 바꾼 것."""
+    body = records("fills")["spec/fills-empty"]["response"]["body"]
     return {**body["output"], **cells}
 
 
