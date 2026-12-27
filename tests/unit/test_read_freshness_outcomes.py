@@ -236,7 +236,9 @@ async def test_a_budget_is_refunded_once(
         given = [await treasury.release_budget(BOT) for _ in range(2)]
     extra = 400.0 if old else 0.0
     assert given == [400.0, extra]
-    assert treasury.unallocated == 1_000.0 + extra
+    # 가상의 미할당은 산식이라 두 번의 환수가 값을 부풀리지 않는다 (#3944).
+    credited = extra if mode is TradingMode.LIVE else 0.0
+    assert treasury.unallocated == 1_000.0 + credited
 
 
 async def test_the_delete_again_refunds_nothing_more(

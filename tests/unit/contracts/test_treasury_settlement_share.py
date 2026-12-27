@@ -66,6 +66,7 @@ CHANGES = {
     "self._reservations.pop",
     "self._released.discard",
     "self._apply_fill_settlement",
+    "self._recount",
 }
 ENTRIES = {
     "self._reservations.pop",

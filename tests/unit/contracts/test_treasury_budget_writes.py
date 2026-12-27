@@ -360,13 +360,15 @@ def end_of_a_deleted_budget(text: str, name: str) -> list[str]:
 
 
 def deallocation_does_not_yield_from_the_check_to_the_save(text: str) -> bool:
-    """회수의 확인이 트랜잭션의 첫 문장이고 첫 양보는 차감 뒤의 예산의 저장이다."""
+    """회수의 확인이 트랜잭션의 첫 두 문장이고 첫 양보는 차감 뒤의 예산의 저장이다."""
     block, after = _block(_function(text, "_deallocate"))
     first = next(i for i, s in enumerate(block.body) if _yields(s))
     head = block.body[:first]
     return (
-        isinstance(head[0], ast.If)
-        and ast.unparse(head[0].test) == "budget.available < amount"
+        ast.unparse(head[0])
+        == "moved = movable(amount, budget.available, *_sums(budget))"
+        and isinstance(head[1], ast.If)
+        and ast.unparse(head[1].test) == "moved is None"
         and {"budget.allocated", "budget.available", "self._unallocated"}
         <= set().union(*(_stores(s) for s in head))
         and ast.unparse(block.body[first]) == "await self._save_budget(budget)"
@@ -486,9 +488,9 @@ def test_the_account_state_has_no_budget_or_unallocated_column() -> None:
 
 # ── 대조군 ──
 
-_AFTER_COMMIT = '            await self._log_transaction(bot_id, "allocate", amount)\n'
+_AFTER_COMMIT = '            await self._log_transaction(bot_id, "allocate", moved)\n'
 _CHECKED = (
-    "            before = replace(budget)\n            budget.allocated -= amount\n"
+    "            before = replace(budget)\n            budget.allocated -= moved\n"
 )
 
 
