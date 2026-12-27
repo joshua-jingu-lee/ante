@@ -379,23 +379,7 @@ def test_only_a_limit_order_is_accepted(is_paper: bool | None) -> None:
     assert KISOverseasAdapter.accepted_order_types(config) == {"limit"}
 
 
-# ── 아직 없는 조회 ──────────────────────────────────────────────────────────
-
-MISSING = {
-    "get_order_status": (("1",), "주문의 상태"),
-    "get_pending_orders": ((), "미체결"),
-    "get_order_history": (("20260101", "20260102"), "주문 이력"),
-}
-
-
-@pytest.mark.parametrize("name", MISSING)
-async def test_missing_queries_say_what_is_missing(name: str) -> None:
-    adapter, wire = overseas()
-    args, what = MISSING[name]
-    with pytest.raises(BrokerError) as caught:
-        await getattr(adapter, name)(*args)
-    assert str(caught.value) == f"해외 어댑터에 아직 없는 조회입니다: {what}"
-    assert wire.calls == []
+# ── 연결 전 ───────────────────────────────────────────────────────────────────
 
 
 async def test_health_is_false_without_a_request_before_connecting() -> None:

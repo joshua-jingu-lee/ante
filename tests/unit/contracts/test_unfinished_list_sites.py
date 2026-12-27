@@ -1,8 +1,9 @@
 """끝까지 오지 않은 목록이 조용히 값이 되는 길이 없는지 소스에서 본다 (#3933).
 
 - 연속 조회에 느슨한 선택(``strict``)도, 경고만 남기고 끝나는 갈래도 없다.
-- 오류가 나르는 받은 행을 읽는 자리는 다섯이다. 어댑터의 셋은 옮겨 담기만 하고
-  돌려주지 않는다. 자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
+- 오류가 나르는 받은 행을 읽는 자리는 여섯이다. 어댑터의 넷은 옮겨 담기만 하고
+  돌려주지 않는다. 해외의 미체결은 읽지 않고 비우기만 한다.
+  자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
 - 따라잡기의 결과의 두 칸을 읽는 자리는 폴러를 등록하는 함수 하나다.
 - 어댑터를 만드는 자리가 계좌와 버스를 묶는다.
 
@@ -29,6 +30,8 @@ FETCH = (KIS, "KISBaseAdapter._request_paginated")
 HOLDINGS = (KIS, "KISDomesticAdapter._holdings")
 HISTORY = (KIS, "KISDomesticAdapter.get_order_history")
 OVERSEAS_HOLDINGS = (OVERSEAS, "KISOverseasAdapter._holdings")
+OVERSEAS_HISTORY = (OVERSEAS, "KISOverseasAdapter.get_order_history")
+OVERSEAS_OPEN = (OVERSEAS, "KISOverseasAdapter._open_orders")
 POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
 SYNC = ("treasury/treasury.py", "Treasury._do_sync")
@@ -122,18 +125,49 @@ def test_a_query_that_pages_has_no_quiet_way_out() -> None:
     assert loose(_sources()) == []
 
 
-def test_the_received_rows_are_read_in_five_places_and_never_returned() -> None:
+def test_the_received_rows_are_read_in_six_places_and_never_returned() -> None:
     assert readers(_sources(), "received") == {
         HOLDINGS,
         HISTORY,
         OVERSEAS_HOLDINGS,
+        OVERSEAS_HISTORY,
         POLL,
         SYNC,
     }
     assert catchers(_sources()) == sorted(
-        [HOLDINGS, HISTORY, OVERSEAS_HOLDINGS, CATCH_UP, LOOP, POLL, POLL, SYNC]
+        [
+            HOLDINGS,
+            HISTORY,
+            OVERSEAS_HOLDINGS,
+            OVERSEAS_HISTORY,
+            OVERSEAS_OPEN,
+            CATCH_UP,
+            LOOP,
+            POLL,
+            POLL,
+            SYNC,
+        ]
     )
     assert returned_after_reading(_sources()) == []
+
+
+def emptied(sources: _Sources) -> set[_Site]:
+    """받은 행을 빈 목록으로 바꾸는 자리."""
+    return {
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.value) == "[]"
+        and any(ast.unparse(t).endswith(".received") for t in node.targets)
+    }
+
+
+def test_the_overseas_open_orders_only_empty_the_received_rows() -> None:
+    assert emptied(_sources()) == {OVERSEAS_OPEN}
+    line = "            exc.received = []\n"
+    read = _changed(OVERSEAS, line, "            rows = exc.received\n")
+    assert OVERSEAS_OPEN in readers(read, "received")
+    assert emptied(read) == set()
 
 
 VALUED = {
