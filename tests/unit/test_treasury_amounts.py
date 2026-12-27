@@ -791,3 +791,33 @@ async def test_a_stored_drift_is_kept_only_when_it_is_beyond_the_slack(
     await rig.fill("sale", 1.0, 7_000.0, side="sell", commission=13.65)
     await rig.treasury.release_reservation(BOT, "open")
     same_size(floor=True)
+
+
+@pytest.mark.parametrize(("times", "kept"), [(4, False), (12, True)])
+async def test_the_slack_of_a_large_budget_is_eight_steps_of_its_sums(
+    db: Database, times: int, kept: bool
+) -> None:
+    """누적이 크면 100만 분의 1을 넘는 끝자리도 다시 센다."""
+    large = 100_000_000_000.0
+    rig = await Rig(db).open(large, large)
+    drift = times * math.ulp(large)
+    assert drift > 10 * SLACK
+    await db.execute("UPDATE bot_budgets SET available = available - ?", (drift,))
+    await rig.boot()
+    assert rig.available == (large - drift if kept else large)
+
+
+async def test_a_bot_made_again_after_a_drift_is_counted(db: Database) -> None:
+    rig = await Rig(db, currency="USD").open(1_000.0, 1_000.0)
+    await db.execute(
+        "UPDATE bot_budgets SET available = available - 500, reserved = 500"
+    )
+    await rig.boot()
+    assert rig.five() == (1_000.0, 500.0, 500.0, 0, 0)
+    await rig.treasury.release_budget(BOT)
+    await rig.treasury.allocate(BOT, 1_000.0)
+    for name, amount in (("a", 178.106), ("b", 276.7582)):
+        assert await rig.treasury.reserve_for_order(BOT, name, with_fee(amount, USD[1]))
+    for name in "ab":
+        await rig.treasury.release_reservation(BOT, name)
+    assert rig.five() == (1_000.0, 1_000.0, 0, 0, 0)
