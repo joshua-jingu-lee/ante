@@ -214,6 +214,12 @@ ORIGINS = Counter(
             "open_submitted",
             "business_date <- self.day_zone(event.account_id)",
         ): 1,
+        (TRACKER, "is_past_day", "self.day_zone(record.account_id)"): 1,
+        (
+            TRACKER,
+            "is_past_day",
+            "business_date <- self.day_zone(record.account_id)",
+        ): 1,
         (TIME, "business_date", "local_date <- zone"): 1,
         # 체결 스케줄러: 폴마다 추적기에게 한 번 묻고 그것을 넘긴다
         (POLLER, "_poll_and_apply", ASKED): 1,
@@ -475,7 +481,7 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
         if (found := callers(sources, name, "business_date"))
     }
     assert dated == {
-        TRACKER: {"open_submitted": 1},
+        TRACKER: {"open_submitted": 1, "is_past_day": 1},
         POLLER: {"_poll_and_apply": 1, "_normalize_history_date": 1},
         FAKE: {"_expire_stop_limits": 2},
     }
@@ -741,7 +747,7 @@ def test_control_the_korean_date_of_a_submit_is_found() -> None:
     sources = _changed(TRACKER, "submitted_date=business_date(", "submitted_date=(")
     sources[TRACKER] += "\n\ndef f(e):\n    return business_date_kst(e.timestamp)\n"
     assert set(day_sites(sources) - _allowed()) == {(TRACKER, "f", BUSINESS)}
-    assert callers(sources, TRACKER, "business_date") == {}
+    assert callers(sources, TRACKER, "business_date") == {"is_past_day": 1}
     assert callers(sources, TRACKER, "business_date_kst") == {"f": 1}
 
 

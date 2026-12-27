@@ -178,6 +178,8 @@ INHERITED = {
     "disconnect",
     "health_check",
     "circuit_breaker",
+    "bind_account",
+    "tell_incomplete_list",
     "accepted_order_types",
 }
 LABELS = {

@@ -2,6 +2,8 @@
 
 - 받는 유형을 적은 자리는 어댑터 셋과 가상 계좌의 정의뿐이고, 등록된 어댑터마다
   자기 정의가 있다.
+- 계좌의 답을 읽는 자리는 규칙 엔진과 가상 실행기뿐이고, 가상 계좌의 집합은 그
+  답을 셈하는 함수만 읽는다(#3925).
 - 유형을 ``"stop"`` 과 견주는 자리는 없다(#3867).
 - 검증 이벤트는 규칙 엔진이 유형을 본 뒤에만 내고, 승인 이벤트는 자금만 낸다.
 
@@ -18,8 +20,11 @@ from pathlib import Path
 import pytest
 
 from ante.account import service as account_service
+from ante.account.models import TradingMode
+from ante.account.presets import BROKER_PRESETS
 from ante.broker.base import BrokerAdapter
 from ante.broker.kis import _ORD_DVSN, KISBaseAdapter, KISDomesticAdapter
+from ante.broker.order_types import account_order_types
 from ante.broker.registry import BROKER_REGISTRY
 
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
@@ -31,6 +36,20 @@ DEFINITION_SITES = {
     ("broker/mock.py", "MockBrokerAdapter.accepted_order_types"),
     ("broker/order_types.py", ""),
     ("broker/test.py", "TestBrokerAdapter.accepted_order_types"),
+}
+
+_ENGINE = ("rule/engine.py", "RuleEngine._on_order_request")
+_EXECUTOR = ("bot/providers/virtual.py", "VirtualExecutor._on_order_approved")
+_ANSWER = ("broker/order_types.py", "account_order_types")
+READERS = {
+    "accepted_order_types": {
+        _ANSWER,
+        ("broker/kis.py", "KISDomesticAdapter._build_order_data"),
+        ("broker/mock.py", "MockBrokerAdapter.place_order"),
+        ("broker/test.py", "TestBrokerAdapter.place_order"),
+    },
+    "account_order_types": {(_ENGINE[0], ""), _ENGINE, (_EXECUTOR[0], ""), _EXECUTOR},
+    "_VIRTUAL_FILLABLE": {_ANSWER},
 }
 
 type _Sources = Mapping[str, str]
@@ -121,6 +140,31 @@ def definition_sites(sources: _Sources) -> set[_Site]:
     """시장가와 지정가를 함께 담은 유형의 모음을 둔 자리."""
     return {
         site for site, node in _nodes(sources) if {"market", "limit"} <= _texts(node)
+    }
+
+
+def readers(sources: _Sources, name: str) -> set[_Site]:
+    """``name`` 을 읽거나 들여오는 자리. 별명의 들여오기, 속성, 글자 그대로도 센다."""
+    return {
+        site
+        for site, node in _nodes(sources)
+        if (isinstance(node, ast.Name | ast.Attribute) and _read(node) == name)
+        or (isinstance(node, ast.ImportFrom) and name in {a.name for a in node.names})
+        or name in _texts(node)
+    }
+
+
+def _read(node: ast.Name | ast.Attribute) -> str:
+    return _named(node) if isinstance(node.ctx, ast.Load) else ""
+
+
+def without_limit() -> set[str]:
+    """등록됐거나 프리셋이 있는데 실전이나 가상의 답에 지정가가 없는 타입."""
+    return {
+        name
+        for name in {*BROKER_REGISTRY, *BROKER_PRESETS}
+        for mode in TradingMode
+        if "limit" not in account_order_types(name, {}, mode)
     }
 
 
@@ -216,6 +260,15 @@ def test_the_definition_and_the_broker_codes_have_the_same_types() -> None:
 
 def test_the_accepted_types_are_written_only_in_the_definitions() -> None:
     assert definition_sites(_sources()) == DEFINITION_SITES
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_the_answer_has_one_source_and_two_readers(name: str) -> None:
+    assert readers(_sources(), name) == READERS[name]
+
+
+def test_every_type_takes_a_limit_order() -> None:
+    assert without_limit() == set()
 
 
 def test_stop_is_compared_nowhere() -> None:
@@ -344,6 +397,60 @@ def test_a_second_definition_is_found() -> None:
         '_NOTIFY_VALUE_MAX = 200\n_TYPES = frozenset({"market", "limit"})\n',
     )
     assert definition_sites(changed) - DEFINITION_SITES == {("rule/engine.py", "")}
+
+
+def test_a_set_written_again_in_the_executor_is_found() -> None:
+    changed = _changed(
+        _EXECUTOR[0],
+        "        if accepted is not None and not (",
+        '        accepted = frozenset({"market", "limit"})\n'
+        "        if accepted is not None and not (",
+    )
+    assert definition_sites(changed) - DEFINITION_SITES == {_EXECUTOR}
+
+
+@pytest.mark.parametrize(
+    ("line", "place"),
+    [
+        ("from ante.broker.order_types import _VIRTUAL_FILLABLE\n", ""),
+        ("from ante.broker.order_types import _VIRTUAL_FILLABLE as TYPES\n", ""),
+        (
+            "\n\ndef _sneak(order_types):\n    return order_types._VIRTUAL_FILLABLE\n",
+            "_sneak",
+        ),
+        (
+            "\n\ndef _sneak(m):\n    return getattr(m, '_VIRTUAL_FILLABLE')\n",
+            "_sneak",
+        ),
+    ],
+    ids=["import", "alias", "attribute", "getattr"],
+)
+def test_the_virtual_set_read_outside_is_found(line: str, place: str) -> None:
+    path = _EXECUTOR[0]
+    changed = {**_sources(), path: _sources()[path] + line}
+    extra = readers(changed, "_VIRTUAL_FILLABLE") - READERS["_VIRTUAL_FILLABLE"]
+    assert extra == {(path, place)}
+
+
+def test_the_engine_reading_the_adapter_is_found() -> None:
+    changed = _changed(
+        _ENGINE[0],
+        "accepted = account_order_types(broker_type, broker_config, trading_mode)",
+        "accepted = get_broker_class(broker_type).accepted_order_types(broker_config)",
+    )
+    assert readers(changed, _DEFINITION) - READERS[_DEFINITION] == {_ENGINE}
+    assert _ENGINE not in readers(changed, "account_order_types")
+
+
+@pytest.mark.parametrize("place", ["registry", "preset"])
+def test_a_type_that_takes_nothing_is_found(
+    monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    if place == "registry":
+        monkeypatch.setitem(BROKER_REGISTRY, "empty", BrokerAdapter)
+    else:
+        monkeypatch.setitem(BROKER_PRESETS, "empty", BROKER_PRESETS["test"])
+    assert without_limit() == {"empty"}
 
 
 def test_an_inherited_definition_is_found() -> None:

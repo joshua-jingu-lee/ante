@@ -3646,6 +3646,7 @@ class TestBotOrderGateAfterStop:
         record.ordered_qty = 1.0
         record.order_price = 1000.0
         tracker = AsyncMock()
+        tracker.is_past_day = MagicMock(return_value=False)
         tracker.get = AsyncMock(return_value=record)
         APIGateway(
             account_service=accounts, eventbus=eventbus, order_tracker=tracker

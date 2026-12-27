@@ -85,7 +85,7 @@ class WatchedPoll:
     """폴 하나의 재료. 주문은 ``stop_limit``뿐이다.
 
     ``open_orders``는 폴이 시작할 때 열려 있던 주문과, 그 뒤에 적혀 이 폴에서 체결이
-    반영된 주문이다.
+    반영된 주문이다. ``complete``가 거짓이면 이력이 끝까지 오지 않았다.
     """
 
     at: datetime
@@ -93,6 +93,7 @@ class WatchedPoll:
     open_orders: list[OrderTrackerRecord]
     late_orders: list[OrderTrackerRecord]
     rows: list[HistoryRow]
+    complete: bool
 
     @property
     def targets(self) -> list[OrderTrackerRecord]:
@@ -136,6 +137,20 @@ class _Seen:
     told_missing: bool = False
     told_ended: bool = False
     warned: bool = False
+
+    def count_cancel(self, seen: bool, complete: bool) -> None:
+        """취소의 행이 이어진 폴. 끝까지 오지 않은 폴은 없다고 0으로 하지 않는다."""
+        if seen:
+            self.cancelled_polls += 1
+        elif complete:
+            self.cancelled_polls = 0
+
+    def count_missing(self, seen: bool, complete: bool) -> None:
+        """자기 행이 없던 폴. 끝까지 오지 않은 폴은 없다고 세지 않는다."""
+        if seen:
+            self.missing_polls = 0
+        elif complete:
+            self.missing_polls += 1
 
 
 def _stop_differs(seen: float, order: OrderTrackerRecord) -> bool:
@@ -196,7 +211,8 @@ class StopLimitWatch:
         """폴 하나를 판정해 알릴 일을 ``held``에 더한다.
 
         ``unknown``은 추적기가 모르는 ``suspects``의 행이다. 전부터 들고 있던 것이
-        ``HELD_MAX``를 넘으면 오래된 것부터 버린다.
+        ``HELD_MAX``를 넘으면 오래된 것부터 버린다. 끝까지 오지 않은 폴에서는 행이
+        없다는 것으로 셈을 올리지도 지우지도 않는다.
         """
         if dropped := self._held[:-HELD_MAX]:
             self._held = self._held[-HELD_MAX:]
@@ -245,7 +261,8 @@ class StopLimitWatch:
         self, poll: WatchedPoll, unknown: Collection[HistoryRow]
     ) -> Iterator[Finding]:
         """모르는 번호의 체결(가)."""
-        before, self._row_polls = self._row_polls, {}
+        before = self._row_polls
+        self._row_polls = {} if poll.complete else dict(before)
         for row in unknown:
             orders, linked = self._matches(poll, row)
             polls = before.get(row.key, 0) + 1
@@ -266,7 +283,7 @@ class StopLimitWatch:
             return
 
         cancel = next((r for r in poll.rows if _cancels(r, order)), None)
-        seen.cancelled_polls = 0 if cancel is None else seen.cancelled_polls + 1
+        seen.count_cancel(cancel is not None, poll.complete)
         if (
             seen.cancelled_polls >= _REPEATED_POLLS
             and not ended
@@ -276,8 +293,10 @@ class StopLimitWatch:
 
         if seen.confirmed or not held.isdisjoint(_CONFIRMING):
             return
-        seen.missing_polls = seen.missing_polls + 1 if row is None else 0
+        seen.count_missing(row is not None, poll.complete)
         if row is None:
+            if not poll.complete:
+                return
             told = seen.told_missing or FindingKind.MISSING in held
             if seen.missing_polls >= _MISSING_POLLS and not told:
                 yield Finding(FindingKind.MISSING, (order,))

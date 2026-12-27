@@ -333,17 +333,17 @@ async def test_a_stop_after_the_close_counts_the_refused_cancel(
 
 
 @pytest.mark.parametrize("halt", ["stop", "account"])
-async def test_an_order_of_yesterday_is_asked_and_its_refusal_is_told(
+async def test_an_order_of_yesterday_is_not_asked_and_that_is_told(
     desk: Desk, hands: Hands, halt: str
 ) -> None:
-    """만료로 적기 전이면 어제의 주문에도 취소를 내고, 그 거부가 알림에 든다."""
+    """만료로 적기 전의 어제의 주문은 취소를 보내지 않고, 그 실패가 알림에 든다."""
     [order_id] = await desk.give(stop_limit())
     desk.exchange.close()
     hands.clock.advance(24 * 3600)
 
     await HALTS[halt](desk)
 
-    assert bodies(desk) == [("1", "22"), ("1", "01")]
+    assert bodies(desk) == []
     assert await desk.status(order_id) == "open"
     title = SWEEP if halt == "account" else CLEANUP
     [note] = [n for n in desk.seen[NotificationEvent] if n.title == title]

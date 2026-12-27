@@ -218,14 +218,16 @@ def _accepted_order_types() -> set[Hashable]:
     """04의 표의 계좌마다 ``account_order_types`` 의 답."""
     real, paper = {"is_paper": False}, {"is_paper": True}
     accounts: dict[str, list[tuple[str, dict[str, bool], TradingMode]]] = {
-        "가상 계좌(증권사와 무관)": [
-            (kind, real, TradingMode.VIRTUAL) for kind in (*BROKER_REGISTRY, "nobody")
+        "가상 계좌(kis-domestic, mock, test)": [
+            (kind, real, TradingMode.VIRTUAL) for kind in BROKER_REGISTRY
         ],
         "kis-domestic, 실전투자": [("kis-domestic", real, TradingMode.LIVE)],
         "kis-domestic, 모의투자": [("kis-domestic", paper, TradingMode.LIVE)],
         "mock": [("mock", {}, TradingMode.LIVE)],
         "test": [("test", {}, TradingMode.LIVE)],
-        "정의가 없는 어댑터의 실전 계좌": [("nobody", real, TradingMode.LIVE)],
+        "정의가 없는 어댑터의 계좌(실전과 가상)": [
+            ("nobody", real, mode) for mode in TradingMode
+        ],
     }
     return {
         (label, account_order_types(*cell))

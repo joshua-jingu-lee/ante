@@ -34,6 +34,7 @@ from ante.broker.exceptions import (
     APIError,
     AuthenticationError,
     CircuitOpenError,
+    IncompleteListError,
     ModifyOrgnoUnavailableError,
     OrderNotFoundError,
     RateLimitError,
@@ -41,6 +42,8 @@ from ante.broker.exceptions import (
 )
 from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.kis_response import (
+    CURSOR_NOT_TEXT,
+    CURSOR_PRESENT,
     KISBalanceSummary,
     KISBuyable,
     KISFillRow,
@@ -53,6 +56,7 @@ from ante.broker.kis_response import (
     KISTokenResponse,
 )
 from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.unfinished_lists import UnfinishedLists
 from ante.core import clock
 from ante.core.time import default_order_history_range
 
@@ -217,9 +221,15 @@ def _ccld_three_month_cutoff(today_kst: str) -> str:
     return f"{target_year:04d}{target_month:02d}{target_day:02d}"
 
 
-def _unfinished_pages(tr_id: str, page: int, reason: str) -> APIError:
-    """다음 쪽을 이어 받지 못한 엄격한 연속 조회의 오류(연속 키의 값은 싣지 않는다)."""
-    return APIError(f"연속 조회를 끝까지 받지 못했다 [{tr_id}] {page}쪽: {reason}")
+def _why_stuck(page: int, cursors: tuple[str, str]) -> str | None:
+    """다음 쪽이 있다는 응답에서 이어 받지 못하는 까닭(이어 받을 수 있으면 없다)."""
+    if CURSOR_NOT_TEXT in cursors:
+        return "연속 키가 문자열이 아니다"
+    if CURSOR_PRESENT not in cursors:
+        return "연속 키가 없다"
+    if page == DEFAULT_MAX_PAGINATION_PAGES:
+        return "최대 쪽에 닿았다"
+    return None
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -436,6 +446,15 @@ class KISBaseAdapter(BrokerAdapter):
         )
 
         self._retry_handler = KISRetryHandler(backoff_base=self._backoff_base)
+        self._unfinished_lists = UnfinishedLists()
+
+    def bind_account(self, account_id: str, eventbus: EventBus) -> None:
+        """목록 조회의 알림에 적을 계좌와 알림을 낼 버스를 묶는다."""
+        self._unfinished_lists.bind(account_id, eventbus)
+
+    async def tell_incomplete_list(self, error: IncompleteListError) -> None:
+        """끝까지 오지 않은 목록을 횟수를 기다리지 않고 알린다."""
+        await self._unfinished_lists.tell(error)
 
     @property
     def circuit_breaker(self) -> CircuitBreaker:
@@ -812,10 +831,10 @@ class KISBaseAdapter(BrokerAdapter):
         *,
         cb_exempt_timeout: bool = False,
         cursor_suffix: Literal["100", "200"] = "100",
-        strict: bool = False,
         object_row: bool = False,
     ) -> list[dict[str, Any]]:
-        """``row_key`` 행 누적(다 못 받으면 경고 후 중단, ``strict``면 오류)."""
+        """``row_key`` 행 누적(끝까지 못 받으면 ``IncompleteListError``)."""
+        query = url.rsplit("/", 1)[-1]
         rows: list[dict[str, Any]] = []
         params = dict(base_params)
         cont_header = ""
@@ -837,34 +856,23 @@ class KISBaseAdapter(BrokerAdapter):
             if tr_cont not in _TR_CONT_HAS_NEXT:
                 break
 
-            next_fk = page_body.next_fk
-            next_nk = page_body.next_nk
-            if not next_fk and not next_nk:
-                if strict:
-                    raise _unfinished_pages(tr_id, page, "연속 키가 없다")
-                logger.warning(
-                    "KIS 연속조회 cursor 누락 [%s] tr_cont=%s page=%d "
-                    "(잔여 페이지 누락 가능)",
-                    tr_id,
-                    tr_cont,
-                    page,
+            cursors = page_body.cursor_states
+            if reason := _why_stuck(page, cursors):
+                error = IncompleteListError(
+                    f"연속 조회를 끝까지 받지 못했다 [{tr_id}] {page}쪽: {reason} "
+                    f"(tr_cont={tr_cont}, 앞의 키 {cursors[0]}, 뒤의 키 {cursors[1]})",
+                    query=query,
+                    received=rows,
+                    cursor_broken=CURSOR_NOT_TEXT in cursors,
                 )
-                break
+                await self._unfinished_lists.unfinished(error)
+                raise error
 
-            params[f"CTX_AREA_FK{cursor_suffix}"] = next_fk
-            params[f"CTX_AREA_NK{cursor_suffix}"] = next_nk
+            params[f"CTX_AREA_FK{cursor_suffix}"] = page_body.next_fk
+            params[f"CTX_AREA_NK{cursor_suffix}"] = page_body.next_nk
             cont_header = "N"
-        else:
-            if strict:
-                raise _unfinished_pages(
-                    tr_id, DEFAULT_MAX_PAGINATION_PAGES, "최대 쪽에 닿았다"
-                )
-            logger.warning(
-                "KIS 연속조회 최대 페이지(%d) 도달 [%s] (잔여 페이지 누락 가능)",
-                DEFAULT_MAX_PAGINATION_PAGES,
-                tr_id,
-            )
 
+        await self._unfinished_lists.finished(query)
         return rows
 
     @abstractmethod
@@ -1033,31 +1041,43 @@ class KISDomesticAdapter(KISBaseAdapter):
             "substitute_amount": summary.substitute_amount,
         }
 
-    async def _holdings(self) -> list[KISHolding]:
-        """보유 종목의 행을 연속조회로 모아 읽는다(수량이 0 이하인 행은 뺀다)."""
-        tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
-        url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
-        rows = await self._request_paginated(
-            "GET", url, tr_id, self._balance_params(), row_key="output1"
-        )
+    @staticmethod
+    def _read_holdings(rows: list[dict[str, Any]]) -> list[KISHolding]:
+        """보유의 행을 읽는다(수량이 0 이하면 뺀다)."""
         holdings = [KISHolding.from_row(row) for row in rows]
         return [h for h in holdings if h is not None]
 
+    @staticmethod
+    def _position_record(h: KISHolding) -> dict[str, Any]:
+        """보유 하나의 반환 dict."""
+        return {
+            "symbol": h.symbol,
+            "name": h.name,
+            "quantity": h.quantity,
+            "avg_price": h.avg_price,
+            "current_price": h.current_price,
+            "eval_amount": h.eval_amount,
+            "profit_loss": h.profit_loss,
+            "profit_loss_rate": h.profit_loss_rate,
+        }
+
+    async def _holdings(self) -> list[KISHolding]:
+        """보유를 모두 모은다. 끝까지 못 받으면 오류가 받은 보유를 나른다."""
+        tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
+        url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
+        try:
+            rows = await self._request_paginated(
+                "GET", url, tr_id, self._balance_params(), row_key="output1"
+            )
+        except IncompleteListError as exc:
+            received = self._read_holdings(exc.received)
+            exc.received = [self._position_record(h) for h in received]
+            raise
+        return self._read_holdings(rows)
+
     async def get_positions(self) -> list[dict[str, Any]]:
         """보유 포지션 조회 (CTX_AREA 연속조회로 전 페이지 누적)."""
-        return [
-            {
-                "symbol": h.symbol,
-                "name": h.name,
-                "quantity": h.quantity,
-                "avg_price": h.avg_price,
-                "current_price": h.current_price,
-                "eval_amount": h.eval_amount,
-                "profit_loss": h.profit_loss,
-                "profit_loss_rate": h.profit_loss_rate,
-            }
-            for h in await self._holdings()
-        ]
+        return [self._position_record(h) for h in await self._holdings()]
 
     async def get_current_price(self, symbol: str) -> float:
         """현재가 조회."""
@@ -1593,9 +1613,13 @@ class KISDomesticAdapter(KISBaseAdapter):
             "CTX_AREA_NK100": "",
         }
 
-        rows = await self._request_paginated(
-            "GET", url, tr_id, params, row_key="output1", cb_exempt_timeout=True
-        )
+        try:
+            rows = await self._request_paginated(
+                "GET", url, tr_id, params, row_key="output1", cb_exempt_timeout=True
+            )
+        except IncompleteListError as exc:
+            exc.received = self._fold_order_history(exc.received)
+            raise
         return self._fold_order_history(rows)
 
     @staticmethod

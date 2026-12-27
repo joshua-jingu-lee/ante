@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 
 from ante.account.scoping import InvalidAccountIdError, require_account_id
+from ante.broker.exceptions import IncompleteListError
 from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
@@ -1861,9 +1862,13 @@ class Treasury:
                         await self._do_sync(broker, position_history)
                 except asyncio.CancelledError:
                     raise
-                except Exception:
+                except Exception as exc:
+                    valued = (
+                        isinstance(exc, IncompleteListError) and not exc.cursor_broken
+                    )
                     logger.warning(
-                        "잔고 동기화 실패 -- 이전 값 유지 (account=%s)",
+                        "잔고 동기화 실패 -- %s (account=%s)",
+                        "받은 보유로 평가만 고침" if valued else "이전 값 유지",
                         self._account_id,
                         exc_info=True,
                     )
@@ -1923,7 +1928,7 @@ class Treasury:
         broker: BrokerAdapter,
         position_history: PositionHistory,
     ) -> None:
-        """한 번의 잔고 동기화 수행 (Live 모드)."""
+        """실전의 동기화 한 번. 보유가 다 오지 않으면 평가의 입력만 고치고 실패한다."""
         from ante.eventbus.events import BalanceSyncedEvent
 
         entered = (clock.monotonic(), clock.now(UTC))
@@ -1935,7 +1940,14 @@ class Treasury:
             "order_buyable_amount", self._purchasable_amount
         )
 
-        broker_positions = await broker.get_positions()
+        incomplete: IncompleteListError | None = None
+        try:
+            broker_positions = await broker.get_positions()
+        except IncompleteListError as exc:
+            if exc.cursor_broken:
+                raise
+            incomplete = exc
+            broker_positions = exc.received
         handled_symbols: set[str] = set()
         for pos in broker_positions:
             handled_symbols.add(pos["symbol"])
@@ -1956,21 +1968,25 @@ class Treasury:
 
         self._external_purchase_amount = external_purchase
         self._external_eval_amount = external_eval
-        self._last_synced_at = clock.now(UTC)
+        if incomplete is None:
+            self._last_synced_at = clock.now(UTC)
         await self._save_state()
 
-        await self._eventbus.publish(
-            BalanceSyncedEvent(
-                account_id=self._account_id,
-                account_balance=self._account_balance,
-                purchasable_amount=self._purchasable_amount,
-                total_evaluation=self._total_evaluation,
-                external_purchase_amount=self._external_purchase_amount,
-                external_eval_amount=self._external_eval_amount,
+        if incomplete is None:
+            await self._eventbus.publish(
+                BalanceSyncedEvent(
+                    account_id=self._account_id,
+                    account_balance=self._account_balance,
+                    purchasable_amount=self._purchasable_amount,
+                    total_evaluation=self._total_evaluation,
+                    external_purchase_amount=self._external_purchase_amount,
+                    external_eval_amount=self._external_eval_amount,
+                )
             )
-        )
         self._prune_synced_prices(handled_symbols)
         self._sync_coverage = (*entered, frozenset(handled_symbols | internal_symbols))
+        if incomplete is not None:
+            raise incomplete
         logger.info(
             "잔고 동기화 완료: 예수금=%s, 매수가능=%s, 외부종목=%d건 (account=%s)",
             f"{self._account_balance:,.0f}",
