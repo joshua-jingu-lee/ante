@@ -811,6 +811,30 @@ async def test_a_really_zero_cash_may_keep_a_smaller_unallocated(
     assert near(rig.treasury.unallocated, 7 - rig.held)
 
 
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_bot_deleted_at_zero_cash_takes_its_waiting_buy_off_the_sum(
+    db: Database, currency: str
+) -> None:
+    """한계 6. 정산을 기다리는 매수가 있는 봇을 지우면 합이 그 금액만큼 더 작다."""
+    rig = await funded(db, currency)
+    fill, cash = a_fill(currency, BUY), rig.bank.cash
+    await ordered(rig, fill)
+    rig.bank.cash = Fraction(0)
+    await rig.sync()
+    assert near(rig.treasury.unallocated + rig.held, cash)
+    await rig.record(fill, fill.quantity)
+    assert near(rig.treasury.unallocated + rig.held, cash)
+    await rig.treasury.release_budget(BOT)
+    assert near(rig.treasury.unallocated + rig.held, cash + fill.settled)
+    await rig.settle(fill, fill.quantity)
+    for _ in range(3):
+        await rig.sync()
+        assert near(rig.treasury.unallocated, cash + fill.settled - rig.held)
+    rig.bank.cash = Fraction(7)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, 7 - rig.held)
+
+
 # ── N5. 다음 거래일의 일일 손실 한도의 분모 ─────────────────────────────────
 
 
