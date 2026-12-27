@@ -129,7 +129,11 @@ def test_only_this_work_cancels_again() -> None:
 def test_the_moment_is_read_once_and_handed_to_the_save() -> None:
     sources = _sources()
     assert saves(sources) == {SAVE: 1, REMOVE: 1}
-    assert marks(sources) == {(EXECUTOR, "BotEffects.__init__"): 1, SAVE: 1}
+    assert marks(sources) == {
+        (EXECUTOR, "BotEffects.__init__"): 1,
+        (EXECUTOR, "BotEffects._mark_stop"): 1,
+    }
+    assert calls(sources, "_mark_stop") == {SAVE: 1}
     assert clocks(sources, SAVE) == 1
     assert "'now'" not in sources[STORE]
     assert calls({STORE: sources[STORE]}, "now") == {}
@@ -138,6 +142,10 @@ def test_the_moment_is_read_once_and_handed_to_the_save() -> None:
 def test_the_definition_is_asked_in_one_place() -> None:
     assert calls(_sources(), "leftover_scope") == {(MANAGER, "_owed"): 1}
     assert judged_by_hand(_sources()) == []
+    assert calls(_sources(), "_saved_mark") == {
+        (MANAGER, "BotManager._restore_bot"): 1,
+        (MANAGER, "BotManager.owed_of"): 1,
+    }
 
 
 def test_main_starts_it_after_the_restore_and_the_shutdown_ends_it() -> None:

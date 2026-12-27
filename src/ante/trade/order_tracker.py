@@ -176,14 +176,6 @@ class OrderTrackerRecord:
             stop_price=float(raw_stop) if raw_stop is not None else None,
         )
 
-    def placed_before(self, at: datetime) -> bool:
-        """``at`` 보다 먼저 낸 주문인지. 제출의 때를 읽지 못하면 거짓이다."""
-        try:
-            moment = datetime.fromisoformat(self.submitted_at or "")
-        except ValueError:
-            return False
-        return moment.utcoffset() is not None and moment < at
-
     def to_open_order_dict(self) -> dict[str, object]:
         """통일 OpenOrder dict 스키마로 매핑.
 
@@ -232,6 +224,7 @@ class OrderTracker:
         self._outbox = outbox
         self._day_zone = day_zone
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
+        self._last = (0, "")
 
     def day_zone(self, account_id: str) -> tzinfo:
         """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
@@ -254,6 +247,11 @@ class OrderTracker:
             record.submitted_date < today
         )
 
+    @property
+    def last_order_id(self) -> str:
+        """추적에 마지막으로 적힌 주문의 ID(없으면 빈 글)."""
+        return self._last[1]
+
     async def initialize(self) -> None:
         """스키마 생성 + open 캐시 warm.
 
@@ -263,6 +261,12 @@ class OrderTracker:
         """
         await self._db.execute_script(ORDER_TRACKER_SCHEMA)
         await self._warm_open_cache()
+        last = await self._db.fetch_one(
+            "SELECT rowid AS row, order_id FROM order_tracker"
+            " ORDER BY rowid DESC LIMIT 1"
+        )
+        if last is not None:
+            self._last = (last["row"], last["order_id"])
         logger.info("OrderTracker 초기화 완료 (open 캐시 %d건)", len(self._open_cache))
 
     async def _warm_open_cache(self) -> None:
@@ -323,7 +327,7 @@ class OrderTracker:
                     submitted_at, submitted_date)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)
                ON CONFLICT DO NOTHING
-               RETURNING order_id""",
+               RETURNING rowid AS row""",
             (
                 order_id,
                 validated,
@@ -343,6 +347,7 @@ class OrderTracker:
             ),
         )
         if inserted is not None:
+            self._last = max(self._last, (inserted["row"], order_id))
             record = OrderTrackerRecord(
                 order_id=order_id,
                 account_id=validated,
@@ -708,13 +713,22 @@ class OrderTracker:
         )
         return OrderTrackerRecord.from_row(row) if row else None
 
-    async def placed_since(self, account_id: str, bot_id: str, at: datetime) -> bool:
-        """그 봇의 주문(끝난 것도) 가운데 ``at`` 보다 먼저 낸 것이 아닌 것이 있는지."""
+    async def open_through(
+        self, account_id: str, bot_id: str, last: str
+    ) -> frozenset[str]:
+        """``last`` 까지 적힌 그 봇의 열린 주문의 ID. 견주는 것은 적힌 차례다.
+
+        그 뒤에 적힌 그 봇의 주문(끝난 것도)이 있거나 ``last`` 를 모르면 없다.
+        """
         rows = await self._db.fetch_all(
-            "SELECT * FROM order_tracker WHERE account_id = ? AND bot_id = ?",
-            (account_id, bot_id),
+            """SELECT order_id, status, rowid <=
+                      (SELECT rowid FROM order_tracker WHERE order_id = ?) AS through
+                 FROM order_tracker WHERE account_id = ? AND bot_id = ?""",
+            (last, account_id, bot_id),
         )
-        return any(not OrderTrackerRecord.from_row(r).placed_before(at) for r in rows)
+        if not all(row["through"] for row in rows):
+            return frozenset()
+        return frozenset(r["order_id"] for r in rows if r["status"] in OPEN_STATUSES)
 
     async def awaiting_settlement(self) -> frozenset[str]:
         """체결이 기록됐고 그 이벤트의 발행이 끝나지 않은 주문(outbox가 없으면 없다)."""

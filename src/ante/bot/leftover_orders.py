@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ante.core import clock
 from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import NotificationEvent
 
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 INTERVAL_SECONDS = 60.0
+_DRIFT_SECONDS = 1.0
+"대상을 본 때는 회차의 시작보다 이만큼까지 늦을 수 있다. 모자란 만큼 기다린다."
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +40,7 @@ class Owed:
 
     def covers(self, record: OrderTrackerRecord) -> bool:
         """그 주문이 여기에 드는지."""
-        return self.every or self.mark.covers(record)
+        return self.every or record.order_id in self.mark.orders
 
 
 @dataclass(slots=True)
@@ -70,7 +73,7 @@ class LeftoverOrders:
         self._accounts = accounts
         self._sleep = sleep
         self._round = 0
-        self._since: dict[tuple[str, str], tuple[Owed, int]] = {}
+        self._since: dict[tuple[str, str], tuple[Owed, int, float]] = {}
         self._watches: dict[str, _Watch] = {}
         self._loop: asyncio.Task[None] | None = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -81,11 +84,16 @@ class LeftoverOrders:
             self._loop = asyncio.create_task(self._run(), name="leftover-orders")
 
     def cancel(self) -> list[asyncio.Task[None]]:
-        """되풀이와 도는 회차를 취소하고, 끝나기를 기다릴 태스크들을 낸다."""
-        tasks = [t for t in (self._loop, *self._tasks.values()) if t is not None]
-        for task in tasks:
-            task.cancel()
-        return tasks
+        """되풀이와 회차를 취소하고 끝나기를 기다릴 태스크들을 낸다.
+
+        다른 정리의 취소를 맡았거나 맡을 수 있는 회차는 끊지 않는다.
+        """
+        for account_id, task in self._tasks.items():
+            if not self._manager.may_hand(account_id):
+                task.cancel()
+        if self._loop is not None:
+            self._loop.cancel()
+        return [t for t in (self._loop, *self._tasks.values()) if t is not None]
 
     def renew(self, account_id: str) -> None:
         """계좌가 다시 정지됐다: 그 계좌의 봇을 새로 대상이 된 것으로 센다."""
@@ -151,14 +159,19 @@ class LeftoverOrders:
         seen.add(key)
         known = self._since.get(key)
         if known is None or known[0] != owed:
-            self._since[key] = known = (owed, number)
+            self._since[key] = known = (owed, number, clock.monotonic())
         if known[1] == number:
             return False
+        left = known[2] + INTERVAL_SECONDS - clock.monotonic()
+        if left > _DRIFT_SECONDS:
+            return False
+        if left > 0:
+            await self._sleep(left)
 
         def skip(_: OrderTrackerRecord) -> bool:
             if manager.is_cleaning(record.account_id):
                 return True
-            return not manager.still_owed(bot_id, owed)
+            return not manager.still_owed(bot_id, record.account_id, owed)
 
         if await manager.recancel(record, owed.reason, skip) in ("skipped", "closed"):
             return False
@@ -195,17 +208,18 @@ class LeftoverOrders:
     async def _sort_out(
         self, bot_id: str, watch: _Watch
     ) -> tuple[list[str], Counter[str]]:
-        """다시 취소하던 주문을 (남은 것, 끝난 종류의 수)로 가른다."""
-        owed = await self._manager.owed_of(bot_id, watch.account_id)
+        """다시 취소하던 주문을 (남은 것, 끝난 종류의 수)로 가른다. 봇은 끝에 읽는다."""
         opened = {
             r.order_id: r for r in await self._tracker.get_open_orders(watch.account_id)
         }
+        gone = {o: await self._tracker.get(o) for o in watch.orders if o not in opened}
+        owed = await self._manager.owed_of(bot_id, watch.account_id)
         left: list[str] = []
         ends: Counter[str] = Counter()
         for order_id in sorted(watch.orders):
             record = opened.get(order_id)
             if record is None:
-                ended = await self._tracker.get(order_id)
+                ended = gone[order_id]
                 cancelled = ended is not None and ended.status == "cancelled"
                 ends["cancelled" if cancelled else "ended"] += 1
             elif owed is None or not owed.covers(record):

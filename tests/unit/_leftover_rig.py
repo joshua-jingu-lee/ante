@@ -104,6 +104,7 @@ async def relisted(hands: Hands) -> Desk:
     desk = await restored(hands)
     manager = desk.manager
     assert manager is not None
+    row = await manager._desired.load(BOT)
     desk.bot = manager._register_new_bot(
         BotConfig(bot_id=BOT, strategy_id="s1", account_id=ACCOUNT, auto_restart=False),
         desk.script.strategy(),
@@ -114,7 +115,8 @@ async def relisted(hands: Hands) -> Desk:
             order_view=LiveOrderView(desk.tracker, ACCOUNT),
         ),
         desk.account,
-        await manager._desired.load(BOT),
+        row,
+        await manager._saved_mark(BOT, ACCOUNT, row),
     )
     desk._pace()
     await within(manager._supervisors[BOT].join())

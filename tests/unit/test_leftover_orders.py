@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
-from ante.bot.desired_store import DesiredRow, StopMark, mark_of, stamp, stamped
+from ante.bot.desired_store import DesiredRow, StopMark, last_order, stamp
 from ante.bot.lifecycle import (
     DELETE_PLAN,
     STOP_PLAN,
@@ -30,7 +30,8 @@ from ante.bot.lifecycle import (
     step,
     unlisted,
 )
-from ante.trade.order_tracker import OrderTrackerRecord
+from ante.core import Database
+from ante.trade.order_tracker import OrderTracker
 from tests.unit._bot_lifecycle_helpers import BOOT_SAVED, alphabet, normalize
 
 T = datetime(2026, 12, 29, 1, 2, 3, 400_000, tzinfo=UTC)
@@ -55,15 +56,6 @@ def expected(state: Lifecycle) -> Leftover:
     if state.never_ran or state.desired is not Desired.STOP:
         return Leftover.NONE
     return Leftover.BEFORE_STOP if state.reason in ASKED else Leftover.NONE
-
-
-def record(at: str | None, order_id: str = "o") -> OrderTrackerRecord:
-    row: dict[str, Any] = dict.fromkeys(
-        ("strategy_id", "broker_order_id", "symbol", "side"), "x"
-    )
-    row |= {"order_id": order_id, "account_id": "acc", "bot_id": "b"}
-    row |= {"status": "open", "submitted_at": at, "submitted_date": "20261229"}
-    return OrderTrackerRecord.from_row(row)
 
 
 def reachable(policy: Policy) -> list[Lifecycle]:
@@ -127,47 +119,80 @@ def test_an_unlisted_bot_is_read_from_its_saved_row(
 
 
 @pytest.mark.parametrize("at", [T, T.replace(microsecond=0)])
-def test_a_moment_is_read_back_to_the_letter(at: datetime) -> None:
-    assert stamped(stamp(at)) == at
-    assert stamp(stamped(stamp(at))) == stamp(at)
+@pytest.mark.parametrize("last", ["", "ord-1", "a|b"])
+def test_the_last_order_is_read_back_to_the_letter(at: datetime, last: str) -> None:
+    text = stamp(at, last)
+    assert text.startswith(at.isoformat())
+    assert last_order(row(text)) == last
 
 
 @pytest.mark.parametrize(
-    "text",
-    [
-        "",
-        " ",
-        "어제",
-        "2026-12-29 01:02:03",
-        "2026-12-29T01:02:03+00:00",
-        "2026-12-29T01:02:03.400000",
-        None,
-        3,
-    ],
+    "text", ["", " ", "어제", "2026-12-29 01:02:03", "2026-12-29T01:02:03+00:00"]
 )
-def test_a_moment_of_another_shape_is_unknown(text: Any) -> None:
-    assert stamped(text) is None
-    row = DesiredRow("b", Desired.STOP, Reason.COMMAND, True, text)
-    assert mark_of(row) == StopMark(None, restored=True)
-    assert not mark_of(row).covers(record(stamp(T)))
+def test_a_row_without_a_last_order_is_unknown(text: str) -> None:
+    assert last_order(row(text)) == ""
+    assert last_order(None) == ""
+    assert stamp(None, "ord-1") == ""
 
 
-@pytest.mark.parametrize(
-    ("at", "covered"),
-    [
-        (stamp(T - timedelta(microseconds=1)), True),
-        ((T - timedelta(seconds=1)).isoformat(), True),
-        (stamp((T - timedelta(1)).astimezone(timezone(timedelta(hours=9)))), True),
-        (stamp(T), False),
-        (stamp(T + timedelta(microseconds=1)), False),
-        (None, False),
-        ("", False),
-        ("2026-12-28T01:02:03", False),
-    ],
-)
-def test_only_an_order_known_to_be_earlier_is_covered(
-    at: str | None, covered: bool
+def row(text: str) -> DesiredRow:
+    return DesiredRow("b", Desired.STOP, Reason.COMMAND, True, text)
+
+
+def test_marks_are_told_apart_by_the_stop_and_not_by_the_orders() -> None:
+    assert StopMark("t1", frozenset({"o"})) == StopMark("t1")
+    assert StopMark("t1") != StopMark("t2")
+
+
+@pytest.fixture
+async def tracker(tmp_path: Path) -> AsyncIterator[OrderTracker]:
+    db = Database(str(tmp_path / "orders.db"))
+    await db.connect()
+    try:
+        made = OrderTracker(db)
+        await made.initialize()
+        yield made
+    finally:
+        await db.close()
+
+
+async def _placed(tracker: OrderTracker, order_id: str, bot_id: str = "b") -> None:
+    await tracker.open(
+        order_id=order_id,
+        account_id="acc",
+        bot_id=bot_id,
+        strategy_id="s",
+        broker_order_id=f"bk-{order_id}",
+        symbol="005930",
+        side="buy",
+        order_type="limit",
+        ordered_qty=1.0,
+        submitted_date="20261229",
+        submitted_at="1999-01-01",
+    )
+
+
+async def test_the_written_order_decides_and_not_the_clock(
+    tracker: OrderTracker,
 ) -> None:
-    mark = StopMark(T)
-    assert mark.covers(record(at)) is covered
-    assert replace(mark, in_flight=frozenset({"o"})).covers(record(at))
+    """적힌 차례로만 가르고, 뒤에 적힌 그 봇의 주문이 있거나 모르면 없다."""
+    assert tracker.last_order_id == ""
+    for order_id in ("z", "y"):
+        await _placed(tracker, order_id)
+    await tracker.mark_terminal("z", "cancelled")
+    assert tracker.last_order_id == "y"
+    assert await tracker.open_through("acc", "b", "y") == {"y"}
+    assert await tracker.open_through("acc", "b", "") == frozenset()
+    assert await tracker.open_through("acc", "b", "?") == frozenset()
+    await _placed(tracker, "other", bot_id="c")
+    assert await tracker.open_through("acc", "b", "y") == {"y"}
+    await _placed(tracker, "a")
+    await tracker.mark_terminal("a", "filled")
+    assert await tracker.open_through("acc", "b", "y") == frozenset()
+    assert await tracker.open_through("acc", "b", "a") == {"y"}
+    await _placed(tracker, "y")
+    assert tracker.last_order_id == "a"
+
+    fresh = OrderTracker(tracker._db)
+    await fresh.initialize()
+    assert fresh.last_order_id == "a"

@@ -8,7 +8,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
 
 from ante.bot.config import BotStatus
@@ -164,7 +164,7 @@ class BotEffects:
 
     @property
     def mark(self) -> StopMark:
-        """마지막으로 바라는 상태를 적은 때와 그때 제출 중이던 주문."""
+        """마지막으로 바라는 상태를 적을 때 열렸거나 제출 중이던 주문."""
         return self._mark
 
     @property
@@ -542,18 +542,38 @@ class BotEffects:
             self._ports.forget()
         logger.info("봇 삭제 (soft delete): %s", self._bot.bot_id)
 
+    def _mark_stop(self, at: datetime | None) -> str:
+        """지금 열렸거나 제출 중인 주문을 메모리에 두고 저장할 글을 낸다."""
+        ports, bot = self._ports, self._bot
+        orders: set[str] = set()
+        last = ""
+        try:
+            if ports.tracker is not None:
+                last = ports.tracker.last_order_id
+                opened = ports.tracker.get_open_orders_for_bot_sync(
+                    bot.config.account_id, bot.bot_id
+                )
+                orders.update(record.order_id for record in opened)
+            if ports.pending_submits is not None:
+                orders.update(ports.pending_submits())
+        except Exception:
+            logger.exception("정지 때의 주문을 읽지 못함: %s", bot.bot_id)
+            orders, last = set(), ""
+        text = stamp(at, last)
+        self._mark = StopMark(text, frozenset(orders))
+        return text
+
     async def _save_desired(self, effect: SaveDesired, state: Lifecycle) -> None:
         """기한 안에서 바라는 상태를 쓴다. 기한을 넘긴 쓰기는 끊지 않고 쥔다."""
         at = None if state.shutting_down else clock.now(UTC)
-        pending = self._ports.pending_submits
-        self._mark = StopMark(at, frozenset(pending() if pending is not None else ()))
+        stamped = self._mark_stop(at)
         store = self._ports.desired
         if store is None:
             return
         bot_id = self._bot.bot_id
         ran = not state.never_ran
         write = asyncio.ensure_future(
-            store.save(bot_id, effect.desired, effect.reason, ran=ran, at=stamp(at))
+            store.save(bot_id, effect.desired, effect.reason, ran=ran, at=stamped)
         )
         try:
             late = await self._wait({write}, SAVE_DEADLINE_SECONDS)

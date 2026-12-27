@@ -18,7 +18,6 @@ import pytest
 
 from ante.account.models import AccountStatus
 from ante.bot import BotManager
-from ante.bot.exceptions import BotStateConflict
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
 from ante.bot.leftover_orders import LeftoverOrders
 from ante.bot.lifecycle import AccountSuspended
@@ -494,15 +493,17 @@ async def test_the_stop_goes_on_after_a_restart(hands: Hands) -> None:
     assert await again.status(old) == "cancelled"
 
 
-@pytest.mark.parametrize("stamp", ["", "?", "2026-12-29 01:00:59", None])
+@pytest.mark.parametrize(
+    "stamp", ["", "?", "2026-12-29 01:00:59", "2026-12-29T01:00:01+00:00|?"]
+)
 async def test_an_unreadable_moment_is_left_unless_the_account_is_suspended(
-    hands: Hands, stamp: str | None
+    hands: Hands, stamp: str
 ) -> None:
     """때를 모르면 정지로 쉬는 봇은 대상이 아니고, 정지된 계좌의 봇은 때를 안 본다."""
     desk = await hands.boot()
     [old] = await refused_stop(desk, hands)
     hands.clock.advance(120)
-    await desk.db.execute("UPDATE bot_desired SET updated_at = ?", (stamp or " ",))
+    await desk.db.execute("UPDATE bot_desired SET updated_at = ?", (stamp,))
     again = await relisted(hands)
     await _left_alone(again, hands, old)
     await _suspended_without_a_sweep(again)
@@ -518,16 +519,16 @@ async def _suspended_without_a_sweep(desk: Desk) -> None:
     await within(supervisor.join())
 
 
-async def test_an_unreadable_order_time_is_taken_as_placed_after(hands: Hands) -> None:
+async def test_the_time_of_an_order_is_not_asked(hands: Hands) -> None:
+    """주문의 때를 읽지 못해도 추적에 적힌 차례로 가른다."""
     desk = await hands.boot()
     old, other = await refused_stop(desk, hands, stop_limit(), stop_limit())
     await desk.db.execute(
-        "UPDATE order_tracker SET submitted_at = NULL, status = 'filled'"
-        " WHERE order_id = ?",
-        (other,),
+        "UPDATE order_tracker SET submitted_at = NULL WHERE order_id = ?", (other,)
     )
     again = await relisted(hands)
-    await _left_alone(again, hands, old)
+    await rounds(again, hands, 2)
+    assert [await again.status(o) for o in (old, other)] == ["cancelled"] * 2
 
 
 async def test_a_suspended_account_keeps_cancelling_and_activation_ends_it(
@@ -737,29 +738,6 @@ async def test_a_delete_waits_for_the_retry_once_and_sends_its_own(
     await within(task)
     await within(deleting)
     assert await desk.status(asked) == "cancelled"
-    assert manager.get_bot(BOT) is None
-
-
-async def test_a_delete_skipped_for_a_handed_cancel_is_carried_on(
-    desk: Desk, hands: Hands
-) -> None:
-    """계좌의 정리와 삭제가 함께 만나 삭제가 멈춰도 다음 회차가 그 주문을 잇는다."""
-    task, [asked] = await _held_retry(desk, hands, signal("limit"))
-    manager = desk.manager
-    assert manager is not None
-    await _suspend_now(desk)
-    deleting = asyncio.ensure_future(manager.delete_bot(BOT))
-    done = manager._cancelling_order_ids[asked]
-    await until(lambda: done._waiters, "삭제가 나가 있던 취소를 기다림")
-    desk.exchange.cancels = [NO] * 2
-    desk.exchange.gate.set()
-    await within(task)
-    with pytest.raises(BotStateConflict):
-        await within(deleting)
-    assert await desk.status(asked) == "open"
-    await rounds(desk, hands, 2)
-    assert await desk.status(asked) == "cancelled"
-    await within(manager.delete_bot(BOT))
     assert manager.get_bot(BOT) is None
 
 

@@ -12,6 +12,7 @@ import asyncio
 import tempfile
 from collections import Counter
 from collections.abc import Coroutine
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ from tests.unit._leftover_rig import launch, relisted, rounds
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
+    KST,
     LOT,
     NO,
     Desk,
@@ -309,6 +311,25 @@ class LeftoverMachine(RuleBasedStateMachine):
         self.run(rounds(self.desk, self.hands, times))
         self.model.tick()
         self.answers("ok")
+
+    @rule(times=st.integers(1, 3))
+    def hurry(self, times: int) -> None:
+        """느린 회차의 뒤처럼 회차가 1초 만에 잇달아 온다."""
+        for _ in range(times):
+            self.hands.clock.advance(1)
+            self.run(self._launched())
+        self.model.tick()
+
+    async def _launched(self) -> None:
+        for task in await launch(self.desk):
+            await within(task)
+
+    @rule(seconds=st.sampled_from([-3600, -1, 3600]))
+    def move_the_clock(self, seconds: int) -> None:
+        """벽시계만 옮긴다(날은 바뀌지 않는 만큼)."""
+        at = self.hands.clock._at + timedelta(seconds=seconds)
+        if at.astimezone(KST).date() == self.hands.clock._at.astimezone(KST).date():
+            self.hands.clock._at = at
 
     @precondition(lambda self: not self.model.gone and not self.model.suspended)
     @precondition(lambda self: bool(self.model.owed(self.today())))
