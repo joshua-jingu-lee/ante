@@ -74,6 +74,6 @@
   "src/ante/trade/market.py": 1,
   "src/ante/trade/order_tracker.py": 1,
   "src/ante/trade/reconciler.py": 2,
-  "src/ante/treasury/treasury.py": 17,
+  "src/ante/treasury/treasury.py": 18,
   "src/ante/update/checker.py": 4
 }

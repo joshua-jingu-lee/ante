@@ -200,8 +200,9 @@
 | `daily_pnl` | `float` | `0.0` | 계좌의 하루(오늘)의 실현 손익의 합. |
 | `total_pnl` | `float` | `0.0` | Treasury 요약의 총 손익(`total_profit_loss`). |
 | `prev_day_total_asset` | `float` | `0.0` | 계좌의 오늘보다 앞선 가장 최근 일별 스냅샷의 `total_asset`. |
-| `total_asset` | `float` | `0.0` | Treasury 요약의 총 평가 자산(`total_evaluation`). |
-| `total_exposure` | `float` | `0.0` | Treasury 요약의 Ante 평가 금액(`ante_eval_amount`). |
+| `total_asset` | `float` | `0.0` | 총 평가 자산. 매수의 주문 평가는 Treasury의 `get_exposure_inputs`의 값, 매도와 정정의 평가는 요약의 `total_evaluation`이다. |
+| `total_exposure` | `float` | `0.0` | 총 노출. 매수의 주문 평가는 Treasury의 `get_exposure_inputs`의 값, 매도와 정정의 평가는 요약의 `ante_eval_amount`다. |
+| `exposure_unavailable` | `str` | `""` | 총 노출을 판정할 수 없는 까닭. 비면 판정할 수 있다. 엔진은 매수의 주문 평가에서만 채운다. |
 | `trading_hours_start` | `str` | `"09:00"` | 계좌의 거래 시작 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
 | `trading_hours_end` | `str` | `"15:30"` | 계좌의 거래 종료 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
 | `timezone` | `str` | `"Asia/Seoul"` | 계좌의 거래소 시간대(IANA 이름). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |

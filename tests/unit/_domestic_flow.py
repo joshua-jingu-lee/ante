@@ -74,6 +74,7 @@ class Tape:
         self.lines: list[str] = []
         self._ids: dict[str, str] = {}
         self.rule = Recorded()
+        self.live = ACCT in made.services.fill_schedulers
         made.services.rule_engine_manager.get(ACCT).add_account_rule(self.rule)
         for kind in vars(events_module).values():
             if isinstance(kind, type) and issubclass(kind, Event):
@@ -97,9 +98,16 @@ class Tape:
             del given["retry"]  # 고정한 뒤에 생긴 칸(#3957) — 참이면 줄에 남아 드러난다
         self.say(type(event).__name__, json.dumps(given, default=str, sort_keys=True))
 
-    def contexts(self) -> None:
-        """룰이 받은 문맥 가운데 계좌에서 온 칸과 손익의 칸."""
+    def contexts(self, *, modify: bool = False) -> None:
+        """룰이 받은 문맥 가운데 계좌에서 온 칸과 손익의 칸.
+
+        표를 뜬 뒤에 생긴 칸(``LATER``)은 줄에 적지 않고 값을 여기서 본다.
+        """
         for seen in self.rule.contexts:
+            judged = self.live and seen.side == "buy" and not modify
+            assert {name: getattr(seen, name) for name in LATER} == {
+                "exposure_unavailable": NO_SYNC_YET if judged else ""
+            }
             self.say("문맥", *(getattr(seen, name) for name in CONTEXT))
         self.rule.contexts.clear()
 
@@ -111,10 +119,15 @@ class Tape:
             self.say(name, json.dumps(kept, ensure_ascii=False, sort_keys=True))
 
 
+# 고정 표는 고치기 전의 소스가 낸 글이라 뒤에 생긴 칸을 담을 수 없다 (#3955).
+LATER = ("exposure_unavailable",)
+NO_SYNC_YET = "no complete balance sync since startup"
+"이 흐름은 잔고 동기화를 돌리지 않는다. 실전의 새 매수는 판정할 수 없는 때다."
+
 CONTEXT = tuple(
     f.name
     for f in dataclasses.fields(RuleContext)
-    if f.name not in ("bot_id", "account_id", "strategy_id", "metadata")
+    if f.name not in ("bot_id", "account_id", "strategy_id", "metadata", *LATER)
 )
 
 
@@ -171,7 +184,7 @@ async def flow(made: Daemon, manual: Any) -> list[str]:
                 price=90.0,
             )
         )
-        tape.contexts()
+        tape.contexts(modify=True)
 
     async def cancel(order_id: str) -> None:
         tape.say("── 취소")

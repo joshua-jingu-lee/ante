@@ -22,7 +22,7 @@ Rule Engine이 발행하는 `NotificationEvent` 목록 (category: `"rule"`).
 
 ### 총 노출 한도 초과
 
-**트리거**: `TotalExposureLimitRule`에서 총 노출률이 한도를 초과하여 매수 주문이 거부될 때
+**트리거**: `TotalExposureLimitRule`에서 총 노출률이 한도를 초과하여 매수 주문이 거부될 때. 총 노출을 판정할 수 없어 거부할 때는 이 알림이 없다
 **데이터 수집**: 계좌 ID, 봇 ID, 종목, 현재 노출액, 한도, 총 자산
 
 ```

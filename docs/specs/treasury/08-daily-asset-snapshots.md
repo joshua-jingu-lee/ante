@@ -14,8 +14,8 @@
 
 - `treasury_daily_snapshots.snapshot_date`: ISO 날짜 (YYYY-MM-DD, [계좌의 하루](../core/core.md#계좌의-하루)의 날짜)
 - `treasury_daily_snapshots.total_asset`: ante_eval_amount + unallocated
-- `treasury_daily_snapshots.ante_eval_amount`: Ante 관리 종목 평가액
-- `treasury_daily_snapshots.ante_purchase_amount`: Ante 관리 종목 매입액
+- `treasury_daily_snapshots.ante_eval_amount`: Ante 관리 종목 평가액. 실전은 아래 「실전의 평가액」이 고른 값
+- `treasury_daily_snapshots.ante_purchase_amount`: Ante 관리 종목 매입액. 고른 평가액과 같은 쪽의 값
 - `treasury_daily_snapshots.unallocated`: 미할당 현금([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092) — 실전은 계좌 잔고에서 봇들의 가용·예약의 합을 뺀 값)
 - `treasury_daily_snapshots.account_balance`: 계좌 예수금(실전은 증권사의 계좌 잔고, 판단 불가인 동안은 Treasury가 맞춘 값)
 - `treasury_daily_snapshots.total_allocated`: 봇 할당 합계
@@ -24,6 +24,26 @@
 - `treasury_daily_snapshots.daily_return`: 당일 수익률
 - `treasury_daily_snapshots.net_trade_amount`: 당일 순매수금액
 - `treasury_daily_snapshots.unrealized_pnl`: 미실현 손익
+
+### 실전의 평가액 (#3955)
+
+실전 계좌의 스냅샷은 `ante_eval_amount`의 후보마다 지금의 `unallocated`를 더해, 그 합이 가장 작은 양수인 쪽을 고른다. 가상 계좌는 지금의 값을 그대로 적는다. 짝은 [04 「온전한 짝과 총 노출의 입력」](04-treasury-interface.md#자산-평가-동기화-계약)이 정한다.
+
+| 후보 | 있는 때 |
+|---|---|
+| 지금의 보유 평가액에서 외부 평가액을 뺀 값 | 늘 |
+| 짝의 보유 평가액에서 외부 평가액을 뺀 값 | 짝이 있을 때 |
+| Ante의 포지션만의 평가액 | 짝이 끝까지 오지 않은 보유의 것일 때 |
+
+- Ante의 포지션만의 평가액은 종목마다 한 번 센다. 받은 종목은 그 종목의 받은 행의 평가액을 모두 더하고, 받지 못한 종목은 모든 봇의 내부 수량의 합에 마지막으로 받은 동기화 시세(없으면 평단)를 곱한다. 그 시세는 종목을 가진 동안 남기고, 포지션이 없어지면 다음 동기화가 지운다. 메모리에만 있어 서버를 다시 띄우면 다시 받을 때까지 평단이다. 매입액도 같은 단위로 센다.
+- 짝이 있는데 양수인 후보가 없으면 지금의 값을 적는다.
+- 이 프로세스에 짝이 없으면 후보는 지금의 값 하나이고, 합이 양수가 아니면 그날의 행을 쓰지 않고 경고 로그를 남긴다. 그날은 이력에 없고, 그날의 성과 필드는 남지 않는다.
+- 낡은 값에 기한을 두지 않는다. 잔고의 요청이 이어서 실패한 날의 행은 마지막으로 받은 값이다.
+- 다음 날의 일일 손실 한도는 고른 `total_asset`을 분모로 쓴다. 매수의 정정에도 같다.
+- 성과 필드는 일일 보고가 요약에서 셈한 값 그대로라, 고른 값이 요약과 다른 날에는 같은 행의 평가액과 맞지 않을 수 있다.
+- 알려진 한계: 서버를 띄운 뒤 짝이 없는 채 스냅샷의 시각이 오고 합이 양수이면, 저장돼 있던 값이 서로 다른 동기화의 것이거나 끝까지 오지 않은 보유의 것이어도 그대로 적는다.
+- 알려진 한계: 보유가 끝까지 오지 않았고 Ante의 포지션만의 평가액과 `unallocated`의 합이 양수가 아니면, 받지 못한 외부 보유가 든 값이 `total_asset`에 남을 수 있다.
+- 알려진 한계: 보유가 끝까지 오지 않은 날이나 보유의 요청이 실패한 날이 이어지면, 거래가 없어도 요약의 평가액과 고른 평가액의 차이가 이어지는 날마다 `daily_pnl`에 되풀이해 적힐 수 있다. `daily_return`도 그 값에서 셈한다.
 
 ### 스냅샷 생성 시점
 
@@ -82,7 +102,7 @@ DailyReportScheduler (Trade, account.trading_hours_end + 30min)
 ### 설계 결정
 
 - 이벤트 타입 → **`DailyReportEvent` 신설**. Trade 스펙 참조.
-- 비거래일 처리 → **비거래일에도 기록**. 비거래일에는 전일과 동일한 값이 기록됨. 스냅샷 시각에 서버가 꺼져 있던 날은 행이 없으며, 그 한계와 다음 날의 `daily_pnl`은 [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각)을 따른다.
+- 비거래일 처리 → **비거래일에도 기록**. 비거래일에는 전일과 동일한 값이 기록됨. 예외로 실전 계좌에서 행을 쓰지 않는 때가 있다(위 「실전의 평가액」). 스냅샷 시각에 서버가 꺼져 있던 날은 행이 없으며, 그 한계와 다음 날의 `daily_pnl`은 [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각)을 따른다.
 - 운영 조회 실시간성 → **실시간 조회 없음**. 가장 최근 스냅샷 기준으로 표시. `get_summary()` 실시간 호출 불필요.
 - 보존 정책 → **최대 5년**. 연간 ~365행 × 5년 = ~1,825행. 5년 초과 데이터는 자동 삭제.
 
