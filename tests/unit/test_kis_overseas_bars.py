@@ -459,6 +459,32 @@ async def test_blank_rows_are_dropped_and_other_shapes_are_not(name: str) -> Non
         assert await _one(name, good, bad, limit=1) == "malformed"
 
 
+@pytest.mark.parametrize("name", NAMES)
+async def test_a_high_below_the_low_is_given_as_it_is(name: str) -> None:
+    [bar] = await _one(name, _changed(name, high="1", low="9"), limit=1)
+    assert (bar["high"], bar["low"]) == (1.0, 9.0)
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize(
+    ("volume", "good"),
+    [
+        ("9223372036854774784", True),
+        ("9223372036854775808", False),
+        (2**63, False),
+        ("1e300", False),
+    ],
+)
+async def test_a_volume_fits_in_64_bits(name: str, volume: Any, good: bool) -> None:
+    """첫 칸은 2의 63제곱보다 작은 가장 큰 ``float`` 다."""
+    answer = await _one(name, _changed(name, volume=volume), limit=1)
+    if good:
+        assert [bar["volume"] for bar in answer] == [int(volume)]
+        assert pl.DataFrame(answer).schema["volume"] == pl.Int64
+    else:
+        assert answer == "malformed"
+
+
 async def test_a_quiet_day_keeps_its_zeros() -> None:
     """한계: 거래가 없던 날의 시가와 고가와 저가는 0일 수 있다."""
     [bar] = await _one("daily", _changed("daily", **ZERO, volume="0"), limit=1)
@@ -748,8 +774,30 @@ async def test_a_later_zero_row_in_the_next_page_is_an_error(name: str) -> None:
     """기준보다 뒤의 시각은 거래가 없는 행을 빼기 전에 본다."""
     rows = _rows(name, 10)
     late = {**rows[9], **ALL_ZERO[name]}
-    answer, _ = _pages(name, rows[5:9], [*rows[:6], late])
+    answer, sent = _pages(name, rows[5:9], [*rows[:6], late])
     assert await _asked(name, answer, 500) == "malformed"
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("name", NAMES)
+async def test_a_full_page_of_only_the_base_is_an_error(name: str) -> None:
+    """기준의 봉만 되풀이한 꽉 찬 쪽을 끝으로 읽어 조용히 덜 주지 않는다."""
+    rows = _rows(name, SIZE[name])
+    answer, sent = _pages(name, rows, [rows[0]] * SIZE[name])
+    assert await _asked(name, answer, 250) == "malformed"
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("older", [0, 3])
+async def test_two_rows_at_the_base_are_an_error(name: str, older: int) -> None:
+    """기준과 같은 시각에 값이 다른 봉이 둘 오면 하나를 말없이 버리지 않는다."""
+    rows = _rows(name, 10)
+    other = {**rows[5], "open": "7.5"}
+    second = [*rows[5 - older : 5], rows[5], other]
+    answer, sent = _pages(name, rows[5:], second)
+    assert await _asked(name, answer, 500) == "malformed"
+    assert len(sent) == 2
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -761,6 +809,16 @@ async def test_one_new_bar_a_page_stops_at_a_hundred_pages(name: str) -> None:
     assert len(server.asked) == 100
     enough = BarServer(name, _rows(name, 300), sizes=(2,) * 200)
     assert len(_closes(await _asked(name, enough, 101))) == 101
+
+
+async def test_the_end_on_the_hundredth_page_is_not_known() -> None:
+    """한계: 100쪽째에 가진 봉이 다 와도 끝을 확인하지 못해 오류다."""
+    server = BarServer("daily", _rows("daily", 9_900))
+    adapter, _ = _attached("daily", server)
+    with pytest.raises(BrokerError, match="100쪽"):
+        await adapter.get_ohlcv("AAPL", "1d", 9_901)
+    assert len(server.asked) == 100
+    assert len(await adapter.get_ohlcv("AAPL", "1d", 9_900)) == 9_900
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -863,6 +921,8 @@ async def test_a_failure_on_the_way_gives_no_bars(
 @pytest.mark.parametrize("name", NAMES)
 async def test_two_bars_at_one_time_are_an_error(name: str) -> None:
     first, second = _rows(name, 2)
+    zero = {**second, **ALL_ZERO[name]}
+    assert await _one(name, first, second, zero, limit=1) == "malformed"
     assert await _one(name, first, second, dict(second), limit=1) == "malformed"
 
 
@@ -885,6 +945,15 @@ async def test_the_interval_of_the_bars(
     rows = [minute_row(local) for local in _minutes(count, step)]
     answer = await _asked("minutes", Reply.of(bars_body("minutes", rows)), 1, timeframe)
     assert (len(answer) == 1) if good else (answer == "malformed")
+
+
+async def test_an_early_bar_in_the_opening_hour_is_an_error() -> None:
+    """한계: ``1h`` 에서 정규장 밖의 봉과 09:30의 봉이 같은 시간에 들면 오류다."""
+    early, opening = datetime(2026, 3, 9, 9), datetime(2026, 3, 9, 9, 30)
+    for at, good in (([early], True), ([opening], True), ([early, opening], False)):
+        body = bars_body("minutes", [minute_row(local) for local in at])
+        bars = await _asked("minutes", Reply.of(body), 1, "1h")
+        assert (len(bars) == 1) if good else (bars == "malformed")
 
 
 async def test_hours_may_start_at_the_opening() -> None:
