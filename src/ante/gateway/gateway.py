@@ -716,11 +716,7 @@ class APIGateway:
         *,
         lane: str = "",
     ) -> None:
-        """실패로 끝내고, 접수 여부 미상과 봇의 거부와 스톱지정가면 알림도 낸다.
-
-        ``lane`` 은 끊김과 뜻밖의 예외를 가른다. 그 알림의 간격은 따로 재므로 뒤의
-        다른 실패의 알림을 막지 않는다.
-        """
+        """실패로 끝내고 까닭의 알림을 낸다. 알림의 간격은 ``lane`` 마다 잰다."""
         failed = OrderFailedEvent(
             account_id=event.account_id,
             order_id=event.order_id,
