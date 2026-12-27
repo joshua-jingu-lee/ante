@@ -22,7 +22,3 @@
 Bot/Strategy → RuleEngine → BrokerAdapter 경로를 우회할 수 있으므로, 별도
 maintenance/test 스펙에서 승인, 감사 로그, virtual/live 운용 보호 장치, 권한 scope를 정한
 뒤에만 도입한다.
-
-### KISOverseasAdapter 구현
-
-1.1 범위. 이 문서에서는 KISBaseAdapter의 확장 포인트와 국내/해외 분리 요약만 정의한다. `BROKER_REGISTRY`에 `kis-overseas`를 등록하지 않으며, 구현체는 1.1에서 작성한다.

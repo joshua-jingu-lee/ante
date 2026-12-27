@@ -1,0 +1,32 @@
+{
+  "source": {
+    "document": "v1_해외주식-009",
+    "modified": "2026-06-08",
+    "note": "개발자 포털의 명세의 요청과 응답의 예시다. 실제 응답이 아니다"
+  },
+  "request": {
+    "name": "price",
+    "params": {"AUTH": "", "EXCD": "NAS", "SYMB": "TSLA"}
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "output": {
+        "rsym": "DNASTSLA",
+        "zdiv": "4",
+        "base": "1091.2600",
+        "pvol": "26691673",
+        "last": "1091.2600",
+        "sign": "0",
+        "diff": "0.0000",
+        "rate": " 0.00",
+        "tvol": "0",
+        "tamt": "0",
+        "ordy": "매도불가"
+      },
+      "rt_cd": "0",
+      "msg_cd": "MCA00000",
+      "msg1": "정상처리 되었습니다."
+    }
+  }
+}
