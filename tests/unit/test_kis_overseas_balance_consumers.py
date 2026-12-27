@@ -403,12 +403,17 @@ class Told:
         self.said.append(event.message)
 
     async def ask(self, step: str) -> Exception | None:
-        """``W`` 는 모두 온전하고, ``C2`` 와 ``X2`` 는 둘째가 끊기거나 실패한다."""
+        """``W`` 는 모두 온전하고, ``C2`` 와 ``X2`` 는 둘째가 끊기거나 실패한다.
+
+        ``B`` 는 셋 다 끝까지 왔지만 한 행을 읽지 못한다.
+        """
         kind, at = step[0], int(step[1:] or 0)
         cut = Reply.of({"rt_cd": "0", "output1": []}, tr_cont="F")
         reply = {"C": cut, "X": Reply(error=TimeoutError())}.get(kind)
         self.wallet.again()
         self.wallet.failures = {at: reply} if reply else {}
+        broken = holding_row(ovrs_cblc_qty="", ovrs_excg_cd="NYSE")
+        self.wallet.rows = [broken] if kind == "B" else []
         try:
             await self.wallet.adapter.get_account_positions()
         except ERRORS as exc:
@@ -417,9 +422,12 @@ class Told:
 
 
 async def test_only_three_whole_exchanges_end_a_run_of_failures() -> None:
-    """다섯 가지 끝의 길이 4의 모든 열. 앞의 거래소의 성공은 셈을 지우지 않는다."""
+    """여섯 가지 끝의 길이 4의 모든 열. 앞의 거래소의 성공은 셈을 지우지 않는다.
+
+    끝까지 온 목록은 행이 깨져 해석 오류로 끝나도 셈을 지운다(스펙 17).
+    """
     wrong = []
-    for steps in itertools.product(("W", "C1", "C2", "C3", "X2"), repeat=4):
+    for steps in itertools.product(("W", "B", "C1", "C2", "C3", "X2"), repeat=4):
         told = Told()
         count, noticed = 0, False
         expected: list[str] = []
@@ -431,7 +439,7 @@ async def test_only_three_whole_exchanges_end_a_run_of_failures() -> None:
                 if count >= 3 and not noticed:
                     noticed = True
                     expected.append(NOTICE)
-            elif step == "W":
+            elif step in ("W", "B"):
                 expected += [RECOVERED] if noticed else []
                 count, noticed = 0, False
         if told.titles != expected:

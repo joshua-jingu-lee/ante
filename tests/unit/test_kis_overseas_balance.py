@@ -373,10 +373,8 @@ async def test_a_row_that_is_not_an_object_is_malformed() -> None:
             assert await told(wallet, name) == MALFORMED, broken
 
 
-HELD_LOANS = (
-    "00 01 03 05 06 10 11 12 13 14 15 16 31 41 42 43 44 81 82 91 92 93 94".split()
-)
-"명세의 코드표에서 대주 둘(07, 09)을 뺀 것."
+HELD_LOANS = "00 01 03 05 06 10 11 12 13 14 15 16 31 41 42 43 44 82 91 92 93".split()
+"명세의 코드표에서 대주 둘(07, 09)과 뜻을 확인하지 못한 둘(81, 94)을 뺀 것."
 
 
 async def test_short_positions_and_unknown_loans_are_not_holdings() -> None:
@@ -389,11 +387,12 @@ async def test_short_positions_and_unknown_loans_are_not_holdings() -> None:
         kept.append(code)
         assert [p["quantity"] for p in found] == [744.0]
     assert kept == HELD_LOANS
-    for code in ("07", "09", "08", ""):
+    for code in ("07", "09", "81", "94", "08", ""):
         assert await told(Wallet([empty_row(loan_type_cd=code)]), "positions") == []
-        for name in LISTS:
-            wallet = Wallet([holding_row(loan_type_cd=code)])
-            assert await told(wallet, name) == MALFORMED
+        other = holding_row(loan_type_cd=code)
+        for rows in ([other], [holding_row(), other], [other, holding_row()]):
+            for name in LISTS:
+                assert await told(Wallet(rows), name) == MALFORMED, (code, name)
 
 
 # ── 합치기 ──────────────────────────────────────────────────────────────────
