@@ -42,7 +42,7 @@ Member (owner, agent-01, ...)         ← 여러 Account에 연결
 │   ├── Rule Engine (MDD 15%, 일일 손실 5%)
 │   ├── Bot [...]
 │   └── Instrument (KRX 종목)
-└── Account "us-stock"              ← 향후 지원 (1.1)
+└── Account "us-stock"              ← 가상 모드만
     ├── BrokerAdapter (KISOverseas)
     ├── Treasury (USD)
     ├── Rule Engine (MDD 10%, 일일 손실 3%)

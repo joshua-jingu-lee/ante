@@ -109,12 +109,14 @@ def _register_brokers() -> None:
         return
 
     from ante.broker.kis import KISAdapter
+    from ante.broker.kis_overseas import KISOverseasAdapter
     from ante.broker.mock import MockBrokerAdapter
     from ante.broker.test import TestBrokerAdapter
 
     _BROKER_REGISTRY["test"] = TestBrokerAdapter
     _BROKER_REGISTRY["kis-domestic"] = KISAdapter
     _BROKER_REGISTRY["mock"] = MockBrokerAdapter
+    _BROKER_REGISTRY["kis-overseas"] = KISOverseasAdapter
 
 
 def _broker_mismatches(broker_type: str, values: Mapping[str, Any]) -> dict[str, Any]:

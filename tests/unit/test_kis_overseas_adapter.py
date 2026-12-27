@@ -374,36 +374,16 @@ async def test_no_order_is_ever_sent(is_paper: bool, connected: bool) -> None:
 
 
 @pytest.mark.parametrize("is_paper", [False, True, None])
-def test_no_order_type_is_accepted(is_paper: bool | None) -> None:
+def test_only_a_limit_order_is_accepted(is_paper: bool | None) -> None:
     config = {} if is_paper is None else {"is_paper": is_paper}
-    assert KISOverseasAdapter.accepted_order_types(config) == frozenset()
+    assert KISOverseasAdapter.accepted_order_types(config) == {"limit"}
 
 
-# ── 아직 없는 조회 ──────────────────────────────────────────────────────────
-
-MISSING = {
-    "get_account_balance": ((), "잔고"),
-    "get_positions": ((), "보유"),
-    "get_account_positions": ((), "대사용 보유"),
-    "get_buyable": (("AAPL", 10.0, "limit"), "매수 가능 금액"),
-    "get_order_status": (("1",), "주문의 상태"),
-    "get_pending_orders": ((), "미체결"),
-    "get_order_history": (("20260101", "20260102"), "주문 이력"),
-}
+# ── 연결 전 ───────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", MISSING)
-async def test_missing_queries_say_what_is_missing(name: str) -> None:
-    adapter, wire = overseas()
-    args, what = MISSING[name]
-    with pytest.raises(BrokerError) as caught:
-        await getattr(adapter, name)(*args)
-    assert str(caught.value) == f"해외 어댑터에 아직 없는 조회입니다: {what}"
-    assert wire.calls == []
-
-
-async def test_health_is_false_without_a_request() -> None:
-    adapter, wire = overseas()
+async def test_health_is_false_without_a_request_before_connecting() -> None:
+    adapter, wire = overseas(connected=False)
     assert await adapter.health_check() is False
     assert wire.calls == []
 

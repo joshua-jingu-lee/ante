@@ -168,6 +168,9 @@ class TestRepository:
             "kis_response.py:KISOrderRow.from_row",
             "kis_response.py:KISOverseasBar.from_row",
             "kis_response.py:KISOverseasBars.from_body",
+            "kis_response.py:KISOverseasBuyable.from_body",
+            "kis_response.py:KISOverseasHolding.from_row",
+            "kis_response.py:KISOverseasOrderRow.from_row",
             "kis_response.py:KISOverseasPrice.from_body",
             "kis_response.py:KISPage.from_body",
             "kis_response.py:KISPrice.from_body",
@@ -181,7 +184,7 @@ class TestRepository:
             for k, n in checker.measure(REPO_ROOT).items()
             if k.startswith("kis_overseas.py:")
         }
-        assert keys == {"kis_overseas.py:KISOverseasAdapter.__init__": 2}
+        assert keys == {"kis_overseas.py:KISOverseasAdapter.__init__": 3}
 
     def test_handle_response_reads_no_dict(self) -> None:
         assert "kis.py:KISBaseAdapter._handle_response" not in checker.measure(

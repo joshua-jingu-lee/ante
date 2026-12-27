@@ -1,10 +1,11 @@
-"""해외 어댑터를 만드는 제품의 길이 없고, 보내는 것이 조회의 표뿐임을 잠근다 (#3932).
+"""해외 어댑터를 가리키는 제품의 파일과 보내는 것이 닫힌 표뿐임을 잠근다 (#3932).
 
-- 해외 어댑터의 모듈이나 클래스를 가리키는 ``src/ante`` 의 파일이 0이다. 가져오기, 이름,
-  속성, 독스트링이 아닌 글을 본다. 이어 붙여 만든 이름은 보지 못한다.
-- 두 레지스트리와 프리셋에 이 클래스와 ``kis-overseas`` 가 없다.
+- 해외 어댑터의 모듈이나 클래스를 가리키는 ``src/ante`` 의 파일은 두 레지스트리뿐이다
+  (#3954). 가져오기, 이름, 속성, 독스트링이 아닌 글을 본다. 이어 붙여 만든 이름은 보지
+  못한다.
+- 두 레지스트리와 프리셋에서 이 클래스와 ``kis-overseas`` 의 자리는 하나씩이다.
 - 어댑터의 공개 이름은 닫힌 표다. 기반 클래스에 공개 메서드가 늘어도 붉다.
-- 증권사로 보내는 자리는 한 함수이고 GET이다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다.
+- 증권사로 보내는 자리는 두 함수이고 GET이다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다.
 - 조회의 표의 행은 조회 도구(``scripts/probe_kis_overseas.py``)의 같은 이름의 행과 같다.
 
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -25,14 +26,22 @@ import pytest
 
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import _BROKER_REGISTRY, _register_brokers
-from ante.broker import kis_overseas
+from ante.broker import kis_overseas, unfinished_lists
 from ante.broker.base import BrokerAdapter
+from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit.kis_overseas_adapter_kit import LIVE, master_replies, overseas
 from tests.unit.kis_overseas_master import masters
-from tests.unit.kis_overseas_replies import bars_body, price_body
+from tests.unit.kis_overseas_orders import Orders
+from tests.unit.kis_overseas_replies import (
+    bars_body,
+    empty_row,
+    holding_row,
+    price_body,
+)
+from tests.unit.kis_overseas_wallet import Wallet
 from tests.unit.kis_overseas_wire import Reply
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -42,8 +51,8 @@ REGISTRY = "src/ante/broker/registry.py"
 SERVICE = "src/ante/account/service.py"
 CLASS = "KISOverseasAdapter"
 
-USERS: set[str] = set()
-"해외 어댑터를 가리키는 제품의 파일. 등록하는 이슈가 두 레지스트리를 이름으로 더한다."
+USERS = {REGISTRY, SERVICE}
+"해외 어댑터를 가리키는 제품의 파일."
 
 
 def _sources() -> dict[str, str]:
@@ -102,14 +111,16 @@ def _replaced(source: str, old: str, new: str) -> str:
 # ── 만드는 길 ───────────────────────────────────────────────────────────────
 
 
-def test_no_product_code_reaches_the_adapter() -> None:
+def test_only_the_two_registries_reach_the_adapter() -> None:
     sources = _sources()
     assert MODULE in sources
-    assert {REGISTRY, SERVICE} <= set(sources)
     assert _users(sources) == USERS
 
 
-@pytest.mark.parametrize("path", [REGISTRY, SERVICE, "src/ante/broker/__init__.py"])
+@pytest.mark.parametrize(
+    "path",
+    ["src/ante/main.py", "src/ante/gateway/gateway.py", "src/ante/broker/__init__.py"],
+)
 @pytest.mark.parametrize(
     "line",
     [
@@ -140,39 +151,40 @@ def _registered(*tables: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def test_the_adapter_is_not_registered() -> None:
+def test_the_adapter_is_registered_under_one_name() -> None:
     _register_brokers()
-    tables = (BROKER_REGISTRY, _BROKER_REGISTRY, BROKER_PRESETS)
-    assert all(tables)
-    assert _registered(*tables) == []
+    for table in (BROKER_REGISTRY, _BROKER_REGISTRY, BROKER_PRESETS):
+        assert _registered(table) == ["kis-overseas"]
 
 
 def test_control_a_registration_is_seen() -> None:
     child = type("Child", (KISOverseasAdapter,), {})
-    assert _registered({**BROKER_REGISTRY, "other": child}) == ["other"]
+    assert _registered({**BROKER_REGISTRY, "other": child}) == ["kis-overseas", "other"]
     preset = next(iter(BROKER_PRESETS.values()))
-    assert _registered({**BROKER_PRESETS, "kis-overseas": preset}) == ["kis-overseas"]
+    assert _registered({**BROKER_PRESETS, "overseas-2": preset}) == [
+        "kis-overseas",
+        "overseas-2",
+    ]
 
 
 # ── 공개 이름 ───────────────────────────────────────────────────────────────
 
 ANSWERS = {
+    "get_account_balance",
+    "get_positions",
+    "get_account_positions",
+    "get_buyable",
     "get_current_price",
     "get_ohlcv",
     "get_instruments",
     "get_commission_info",
     "normalize_symbol",
-}
-REFUSES = {"place_order", "cancel_order", "modify_order"}
-MISSING = {
-    "get_account_balance",
-    "get_positions",
-    "get_account_positions",
-    "get_buyable",
+    "accepted_order_types",
     "get_order_status",
     "get_pending_orders",
     "get_order_history",
 }
+REFUSES = {"place_order", "cancel_order", "modify_order"}
 INHERITED = {
     "connect",
     "disconnect",
@@ -180,7 +192,6 @@ INHERITED = {
     "circuit_breaker",
     "bind_account",
     "tell_incomplete_list",
-    "accepted_order_types",
 }
 LABELS = {
     "broker_id",
@@ -195,14 +206,14 @@ def _public(cls: type) -> set[str]:
 
 
 def test_the_public_names_are_a_closed_table() -> None:
-    own = ANSWERS | REFUSES | MISSING | LABELS
+    own = ANSWERS | REFUSES | LABELS
     assert _public(KISOverseasAdapter) == own | INHERITED
     assert {name for name in vars(KISOverseasAdapter) if name[0] != "_"} == own
 
 
 def test_control_a_new_base_method_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(BrokerAdapter, "amend", lambda self: None, raising=False)
-    assert _public(KISOverseasAdapter) - ANSWERS - REFUSES - MISSING - LABELS == (
+    assert _public(KISOverseasAdapter) - ANSWERS - REFUSES - LABELS == (
         INHERITED | {"amend"}
     )
 
@@ -213,7 +224,11 @@ def test_nothing_comes_from_the_domestic_adapter() -> None:
 
 # ── 보내는 자리 ─────────────────────────────────────────────────────────────
 
-SEND = f"{CLASS}._get"
+SENDS = {
+    f"{CLASS}._get": "self._request",
+    f"{CLASS}._get_all": "self._request_paginated",
+}
+"보내는 함수와, 그것이 한 번 부르는 공통부의 요청."
 FETCH = f"{CLASS}._fetch"
 _TR_ID = re.compile(r"[A-Z]{3,5}\d{4,}[A-Z]?")
 _FORBIDDEN = {
@@ -265,13 +280,20 @@ def _violations(source: str) -> list[str]:
     found: list[str] = []
     sends = [
         node
-        for node in ast.walk(functions[SEND])
-        if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._request"
+        for where, name in SENDS.items()
+        for node in ast.walk(functions[where])
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == name
     ]
-    if len(sends) != 1 or len(_attributes(tree, "_request.*")) != 1:
+    if len(sends) != len(SENDS) or len(_attributes(tree, "_request.*")) != len(SENDS):
         found.append("요청의 함수를 가리키는 자리가 다르다")
-    elif ast.unparse(sends[0].args[0]) != "'GET'":
+    elif any(ast.unparse(send.args[0]) != "'GET'" for send in sends):
         found.append("요청의 방법이 글자 GET이 아니다")
+    elif any(
+        "{self.base_url}{query.path}" not in ast.unparse(functions[where])
+        or "self._tr_id(query)" not in ast.unparse(functions[where])
+        for where in SENDS
+    ):
+        found.append("조회의 표의 행을 보내지 않는다")
     sessions = [
         ast.unparse(node)
         for node in ast.walk(functions[FETCH])
@@ -326,6 +348,12 @@ _METHOD = "    def get_commission_info(self)"
         ),
         ('"GET"', '"POST"', "글자 GET"),
         ('"GET"', "query.name", "글자 GET"),
+        ('            "GET",\n', '            "POST",\n', "글자 GET"),
+        (
+            '            f"{self.base_url}{query.path}",\n',
+            '            f"{self.base_url}{PRICE.path}",\n',
+            "조회의 표의 행",
+        ),
         (
             _METHOD,
             "    def x(self):\n        return self._session\n\n" + _METHOD,
@@ -364,6 +392,8 @@ _METHOD = "    def get_commission_info(self)"
         "send-as-value",
         "post",
         "method-variable",
+        "second-post",
+        "second-path",
         "session-elsewhere",
         "not-the-session",
         "other-session",
@@ -394,6 +424,18 @@ def _probe() -> Any:
     return probe
 
 
+NAMES = [
+    "price",
+    "daily",
+    "minutes",
+    "balance",
+    "buyable",
+    "fills",
+    "open-orders",
+]
+"조회의 표의 행. 도구의 행과 이름이 같다."
+
+
 def _differences(rows: list[OverseasQuery]) -> list[str]:
     known = {query.name: query for query in _probe().QUERIES}
     return [
@@ -416,11 +458,11 @@ def _table() -> list[OverseasQuery]:
 
 
 def test_the_table_matches_the_probe_tool() -> None:
-    assert [row.name for row in _table()] == ["price", "daily", "minutes"]
+    assert [row.name for row in _table()] == NAMES
     assert _differences(_table()) == []
 
 
-@pytest.mark.parametrize("name", ["price", "daily", "minutes"])
+@pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize(
     "change",
     [
@@ -475,6 +517,302 @@ async def test_the_bar_parameters_match_the_probe_tool(
         for key, value in row.params.items()
     }
     assert wire.calls[-1][2]["params"] == {**asked, **differs}
+
+
+@pytest.mark.parametrize("is_paper", [False, True], ids=["live", "paper"])
+async def test_the_account_parameters_match_the_probe_tool(is_paper: bool) -> None:
+    """보유는 도구의 거래소와 같은 첫 요청이고, 매수 가능 금액은 채운 자리가 같다."""
+    rows = {query.name: query for query in _probe().QUERIES}
+    wallet = Wallet(is_paper=is_paper)
+    await wallet.adapter.get_account_balance()
+    given = {
+        "account_no": "12345678",
+        "product_code": "01",
+        "account_exchange": "NASD",
+        "symbol": "AAPL",
+        "last": "250",
+    }
+    asked = {name: params for name, params in reversed(wallet.asked)}
+    for name in ("balance", "buyable"):
+        template = rows[name].params
+        assert list(asked[name]) == list(template)
+        for key, value in template.items():
+            if key not in ("CANO", "ACNT_PRDT_CD"):
+                assert asked[name][key] == value.format(**given), key
+
+
+@pytest.mark.parametrize("is_paper", [False, True], ids=["live", "paper"])
+async def test_the_order_parameters_match_the_probe_tool(is_paper: bool) -> None:
+    rows = {query.name: query for query in _probe().QUERIES}
+    orders = Orders(is_paper=is_paper)
+    await orders.adapter.get_order_history("20261201", "20261228")
+    await orders.adapter.get_pending_orders()
+    given = {
+        "cano": "12345678",
+        "product": "01",
+        "from_date": "20261201",
+        "to_date": "20261228",
+    }
+    fills = rows["fills"]
+    expected = fills.paper_params if is_paper else fills.params
+    [(_, history), (last, opened)] = orders.asked
+    assert history == {k: v.format(**given) for k, v in expected.items()}
+    if is_paper:
+        days = {"ORD_STRT_DT", "ORD_END_DT"}
+        assert last == "inquire-ccnl"
+        assert {k: v for k, v in opened.items() if k not in days} == {
+            k: v for k, v in history.items() if k not in days
+        }
+    else:
+        template = rows["open-orders"].params
+        assert opened == {k: v.format(**given) for k, v in template.items()}
+
+
+# ── 이어 받는 조회의 최대 건수 ──────────────────────────────────────────────
+
+PAGE_LIMITS = {
+    "balance": (100, 20),
+    "fills": (20, 15),
+    "open-orders": (40, None),
+}
+"이어 받는 행마다 한 쪽의 최대 건수(실전, 모의투자). 스펙 broker-adapter/09의 표다."
+
+
+def _page_limits(rows: list[OverseasQuery]) -> dict[str, tuple[int | None, int | None]]:
+    return {
+        row.name: (row.live_page_limit, row.paper_page_limit)
+        for row in rows
+        if (row.live_page_limit, row.paper_page_limit) != (None, None)
+    }
+
+
+def test_the_paged_rows_have_the_limits_of_the_spec() -> None:
+    assert _page_limits(_table()) == PAGE_LIMITS
+    for row in _table():
+        if row.name in PAGE_LIMITS:
+            assert (row.paper_tr_id is None) is (row.paper_page_limit is None)
+
+
+@pytest.mark.parametrize("name", PAGE_LIMITS)
+def test_control_a_changed_limit_is_seen(name: str) -> None:
+    """한쪽을 빼거나 두 환경의 값을 바꾼 행."""
+    [row] = [row for row in _table() if row.name == name]
+    live, paper = PAGE_LIMITS[name]
+    assert _page_limits([row]) == {name: (live, paper)}
+    for given in ((None, paper), (paper, live), (live, None if paper else 1)):
+        changed = replace(row, live_page_limit=given[0], paper_page_limit=given[1])
+        assert _page_limits([changed]) != {name: (live, paper)}
+
+
+async def test_a_row_without_a_limit_is_not_sent() -> None:
+    adapter, wire = overseas()
+    with pytest.raises(BrokerError, match="이어 받는 조회가 아닙니다"):
+        await adapter._get_all(kis_overseas.PRICE, {}, "output1")
+    assert wire.calls == []
+
+
+# ── 읽는 칸 ─────────────────────────────────────────────────────────────────
+
+RESPONSE = "src/ante/broker/kis_response.py"
+MODELS = {
+    "KISOverseasHolding": ("balance",),
+    "KISOverseasBuyable": ("buyable",),
+    "KISOverseasOrderRow": ("fills", "open-orders"),
+}
+UNREAD = (
+    "frcr_ord_psbl_amt1",
+    "ovrs_max_ord_psbl_qty",
+    "echm_af_ord_psbl_amt",
+    "echm_af_ord_psbl_qty",
+    "ord_psbl_frcr_amt",
+    "exrt",
+)
+"통합과 환전 뒤와 환율과 뜻의 설명이 없는 칸. 제품의 어디에도 이름이 없다."
+
+
+def _read_fields(source: str, model: str) -> set[str]:
+    """그 모델이 ``get`` 으로 읽는 칸의 이름."""
+    [body] = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == model
+    ]
+    return {
+        node.args[0].value
+        for node in ast.walk(body)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and isinstance(node.args[0], ast.Constant)
+    }
+
+
+def _unknown_fields(source: str) -> set[str]:
+    known = _probe().RESPONSE_FIELDS
+    return {
+        field
+        for model, names in MODELS.items()
+        for field in _read_fields(source, model)
+        - frozenset().union(*(known[name] for name in names))
+    }
+
+
+def test_the_models_read_only_the_fields_of_the_spec() -> None:
+    source = _sources()[RESPONSE]
+    assert len(_read_fields(source, "KISOverseasHolding")) == 14
+    assert len(_read_fields(source, "KISOverseasBuyable")) == 4
+    assert len(_read_fields(source, "KISOverseasOrderRow")) == 16
+    assert _unknown_fields(source) == set()
+    changed = _replaced(source, '"ovrs_ord_psbl_amt"', '"ovrs_ord_psbl_amt1"')
+    assert _unknown_fields(changed) == {"ovrs_ord_psbl_amt1"}
+
+
+def _unread_users(sources: Mapping[str, str]) -> set[str]:
+    pattern = re.compile(rf"\b(?:{'|'.join(UNREAD)})\b")
+    return {path for path, source in sources.items() if pattern.search(source)}
+
+
+def test_no_product_code_names_an_unread_field() -> None:
+    sources = _sources()
+    assert _unread_users(sources) == set()
+    for field in UNREAD:
+        changed = _replaced(sources[RESPONSE], '"ovrs_ord_psbl_amt"', f'"{field}"')
+        assert _unread_users({**sources, RESPONSE: changed}) == {RESPONSE}
+
+
+# ── 합치는 자리 ─────────────────────────────────────────────────────────────
+
+ONE_WAY = {
+    "BALANCE": {"_holdings"},
+    "_merged": {"_holdings"},
+    "from_row": {"_merged", "_matched"},
+    "KISOverseasHolding.from_row": {"_merged"},
+    "KISOverseasOrderRow.from_row": {"_matched"},
+    "merged": {"_merged"},
+    "_holdings": {"get_account_balance", "get_positions", "get_account_positions"},
+}
+"이름과 그것을 쓰는 메서드의 전부. 보유는 합치는 함수를 지나서만 나간다."
+
+
+def _uses(source: str, table: Mapping[str, set[str]] = ONE_WAY) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {name: set() for name in table}
+    for where, function in _functions(ast.parse(source)).items():
+        for node in ast.walk(function):
+            name = getattr(node, "attr", None) or getattr(node, "id", None)
+            whole = ast.unparse(node) if isinstance(node, ast.Attribute) else name
+            for used in {name, whole} & found.keys():
+                found[str(used)].add(where.split(".")[-1])
+    return found
+
+
+def test_every_holding_goes_through_the_merge() -> None:
+    source = _sources()[MODULE]
+    assert _uses(source) == ONE_WAY
+    raw = '    async def get_positions(self) -> list[dict[str, Any]]:\n        """'
+    extra = (
+        "    async def _raw(self) -> object:\n"
+        '        return await self._get_all(BALANCE, {}, "output1")\n\n'
+    )
+    assert _uses(_replaced(source, raw, extra + raw)) != ONE_WAY
+    changed = _replaced(source, "KISOverseasHolding.merged(rows)", "rows[0]")
+    assert _uses(changed) != ONE_WAY
+    for ours, other in (
+        ("KISOverseasOrderRow.from_row", "KISOverseasHolding.from_row"),
+        ("KISOverseasHolding.from_row", "KISOverseasOrderRow.from_row"),
+    ):
+        assert _uses(_replaced(source, ours, other)) != ONE_WAY
+
+
+ORDERS_ONE_WAY = {
+    "FILLS": {"_fills"},
+    "OPEN_ORDERS": {"_open_orders"},
+    "_fills": {"get_order_history", "_open_orders"},
+    "_matched": {"get_order_history", "_open_orders"},
+    "_sorted_out": {"_matched"},
+    "_folded": {"_sorted_out"},
+    "_row_flaw": {"_folded"},
+    "_open_orders": {"get_order_status", "get_pending_orders"},
+    "unfinished": {"_matched"},
+    "finished": {"_matched"},
+    "HISTORY_MISMATCH": {"get_order_history"},
+    "OPEN_ORDERS_MISMATCH": {"_open_orders"},
+}
+"""두 조회의 행은 접고 가르는 한 함수를 지나서만 나가고, 셈도 거기서만 한다.
+
+셈의 열쇠는 이름을 적은 둘이다."""
+
+
+def test_every_order_goes_through_the_fold_and_the_count() -> None:
+    source = _sources()[MODULE]
+    assert _uses(source, ORDERS_ONE_WAY) == ORDERS_ONE_WAY
+    raw = "    async def get_pending_orders(self)"
+    extra = (
+        "    async def _raw(self) -> object:\n"
+        '        return await self._fills("", "")\n\n'
+    )
+    count = (
+        "    async def _clear(self) -> None:\n"
+        '        await self._unfinished_lists.finished("inquire-ccnl")\n\n'
+    )
+    for more in (extra, count):
+        changed = _replaced(source, raw, more + raw)
+        assert _uses(changed, ORDERS_ONE_WAY) != ORDERS_ONE_WAY
+
+
+def test_the_two_counts_have_a_name_in_the_alert() -> None:
+    keys = {
+        value
+        for name, value in vars(kis_overseas).items()
+        if name.endswith("_MISMATCH")
+    }
+    assert keys == {"order-history-mismatch", "open-orders-mismatch"}
+    paths = {row.path.rsplit("/", 1)[-1] for row in _table() if row.name in PAGE_LIMITS}
+    assert keys | paths <= unfinished_lists._QUERIES.keys()
+    without = {
+        name: row
+        for name, row in unfinished_lists._QUERIES.items()
+        if name != "order-history-mismatch"
+    }
+    assert not keys <= without.keys()
+
+
+# ── 잔고의 통화 ─────────────────────────────────────────────────────────────
+
+
+def _balances_without_currency(source: str) -> list[str]:
+    """잔고의 메서드가 돌려주는 식 가운데 확인한 통화를 싣지 않는 것."""
+    method = _functions(ast.parse(source))[f"{CLASS}.get_account_balance"]
+    returned = [node for node in ast.walk(method) if isinstance(node, ast.Return)]
+    assert returned
+    return [
+        ast.unparse(node)
+        for node in returned
+        if not isinstance(node.value, ast.Dict)
+        or ("'currency'", "cash.currency")
+        not in [
+            (ast.unparse(key), ast.unparse(value))
+            for key, value in zip(node.value.keys, node.value.values, strict=True)
+            if key is not None
+        ]
+    ]
+
+
+async def test_every_overseas_balance_carries_its_currency() -> None:
+    """통화가 빠지면 ``broker balance`` 가 달러를 원화로 보인다."""
+    source = _sources()[MODULE]
+    assert _balances_without_currency(source) == []
+    line = '            "currency": cash.currency,\n'
+    assert _balances_without_currency(_replaced(source, line, ""))
+    start = "        held = (await self._holdings()).values()\n"
+    early = "        if not self.config:\n            return {}\n"
+    assert _balances_without_currency(_replaced(source, start, early + start))
+    for is_paper in (False, True):
+        for rows in ([], [empty_row()], [holding_row()]):
+            for cash in ("0", "-5", "1000.00"):
+                wallet = Wallet(rows, is_paper=is_paper)
+                wallet.output["ovrs_ord_psbl_amt"] = cash
+                balance = await wallet.adapter.get_account_balance()
+                assert balance["currency"] == "USD"
 
 
 _BUILDERS = {"tests/unit/kis_overseas_replies.py"}

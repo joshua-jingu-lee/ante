@@ -865,11 +865,12 @@ class KISBaseAdapter(BrokerAdapter):
         cb_exempt_timeout: bool = False,
         cursor_suffix: Literal["100", "200"] = "100",
         object_row: bool = False,
+        counted_as: str = "",
     ) -> list[dict[str, Any]]:
         """``row_key`` 행 누적(온전한 목록이 아니면 ``IncompleteListError``)."""
         if page_limit < 1:
             raise ValueError(f"page_limit은 1 이상이어야 한다: {page_limit}")
-        query = url.rsplit("/", 1)[-1]
+        query = counted_as or url.rsplit("/", 1)[-1]
         flawed: KISPage | None = None
         said = ""
         rows: list[dict[str, Any]] = []
@@ -939,7 +940,7 @@ class KISBaseAdapter(BrokerAdapter):
         raise error
 
     @abstractmethod
-    async def get_account_balance(self) -> dict[str, float]:
+    async def get_account_balance(self) -> dict[str, Any]:
         """계좌 잔고 조회."""
         ...
 

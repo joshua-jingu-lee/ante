@@ -17,7 +17,7 @@
 
 ### 주문 유형과 계좌
 
-계좌마다 받는 유형이 다르다([broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)). `stop`은 없는 유형이고 모든 계좌에서 거부된다. 가상 계좌와 모의투자 계좌는 `stop_limit`도 거부하므로 실전투자의 스탑을 미리 볼 수 없다.
+계좌마다 받는 유형이 다르다([broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)). `stop`은 없는 유형이고 모든 계좌에서 거부된다. 가상 계좌와 모의투자 계좌는 `stop_limit`도 거부하므로 실전투자의 스탑을 미리 볼 수 없다. `kis-overseas` 계좌는 `limit`만 받는다. 유형을 적지 않은 시그널은 시장가라 이 계좌에서 모두 거부된다.
 
 백테스트는 `market`, `limit`, `stop_limit`을 받는다.
 

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.broker.kis_overseas_listing import US_EXCHANGES
@@ -20,12 +21,17 @@ PAPER = "https://openapivts.koreainvestment.com:29443"
 PRICE_PATH = "/uapi/overseas-price/v1/quotations/price"
 DAILY_PATH = "/uapi/overseas-price/v1/quotations/dailyprice"
 MINUTES_PATH = "/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice"
+BALANCE_PATH = "/uapi/overseas-stock/v1/trading/inquire-balance"
+BUYABLE_PATH = "/uapi/overseas-stock/v1/trading/inquire-psamount"
+FILLS_PATH = "/uapi/overseas-stock/v1/trading/inquire-ccnl"
+OPEN_ORDERS_PATH = "/uapi/overseas-stock/v1/trading/inquire-nccs"
 CONFIG: dict[str, Any] = {
     "app_key": "fake-key",
     "app_secret": "fake-secret",
     "account_no": "1234567801",
     "buy_commission_rate": 0.001,
     "sell_commission_rate": 0.002,
+    "day_zone": ZoneInfo("America/New_York"),
 }
 
 

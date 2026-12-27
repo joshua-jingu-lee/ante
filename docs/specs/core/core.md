@@ -126,18 +126,18 @@ canonical-known(=검증 vocabulary)과 1.0 시점 account preset이 실제 제�
 | `NYSE` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `NASDAQ` | O | X | canonical-known이나 1.0 account preset 미제공 |
 | `AMEX` | O | X | canonical-known이나 1.0 account preset 미제공 |
-| `US` | O | X | 미국 시장 전체를 이르는 값. 1.0 account preset 미제공 |
+| `US` | O | O | 미국 시장 전체를 이르는 값. `kis-overseas` preset(가상 모드만) |
 
 canonical-known은 신규 입력이 거부되지 않아야 하는 vocabulary이고, account preset 제공 여부는
-"1.0에서 실제 계좌를 만들 수 있는가"와 별개 차원이다. `NYSE/NASDAQ/AMEX/US`는 canonical vocabulary
-이지만 1.0 account preset은 `KRX`,`TEST`만 제공한다. 전략과 계좌의 `exchange`는 글자까지 같아야 하므로
+"1.0에서 실제 계좌를 만들 수 있는가"와 별개 차원이다. `NYSE/NASDAQ/AMEX`는 canonical vocabulary
+이지만 account preset은 `KRX`,`TEST`,`US`만 제공한다. 전략과 계좌의 `exchange`는 글자까지 같아야 하므로
 `NYSE`와 `NASDAQ`과 `AMEX`를 적은 전략은 `US` 계좌에 붙지 않는다.
 
 이 둘은 **별개의 두 축**이다:
 - **축 A — exchange-vocabulary 유효성**: 신규 입력 값이 어휘(`{KRX, NYSE, NASDAQ, AMEX, TEST, US}`)
   안인지로 판정한다. 어휘의 값은 어떤 표면에서도 "invalid exchange"로 거부되지 않는다.
   오직 non-canonical(예: `SAMPLE_INVALID_EXCHANGE`)만 invalid-exchange 거부 대상이다.
-- **축 B — 1.0 운영/preset 가용성**: 1.0 account preset은 `KRX`,`TEST`만 제공한다. 실제 시장에
+- **축 B — 1.0 운영/preset 가용성**: account preset은 `KRX`,`TEST`,`US`만 제공한다. 실제 시장에
   붙는 증권사 타입의 계좌를 프리셋과 다른 거래소(예: `kis-domestic`에 `NYSE`)로 만들면
   `ACCOUNT_BROKER_MISMATCH`로 거부하며([정본](../account/04-account-service.md#증권사-타입과의-짝)),
   이는 invalid-exchange 거부가 **아니다**.
@@ -176,7 +176,7 @@ surface 운영/소스/핸들러 디테일은 후속 이슈 정렬 사안으로 �
 |------|-----------|-----|-----------------------------------|------|
 | Instrument CLI `list`/`import` | 허용 | 거부 | non-zero exit + 구조화 error payload (`{status:"error", code, message}`) | #1577 완료 (`INSTRUMENT_INVALID_EXCHANGE`). **주 신규 입력 표면** (거부 코드는 `INSTRUMENT_INVALID_EXCHANGE`) |
 | Instrument CLI `sync` | 허용 (vocabulary 측면은 동일: 어휘의 값만 유효, non-canonical 거부) | 거부 | non-zero exit + 구조화 error payload | **source-bound 표면.** 받는 거래소는 `KRX`와 `US`다. 어휘의 나머지 값은 `INSTRUMENT_SYNC_SOURCE_UNSUPPORTED`로 거부한다 |
-| Account CLI preset (`account create` 등) | 어휘의 값은 invalid-exchange로 거부되지 않음 (축 A); preset 미제공 canonical 값은 축 B 제약 | 거부 | non-zero exit | 축 A: `*`/non-canonical은 거부. 축 B: canonical이지만 1.0 preset 미제공 값(`NYSE/NASDAQ/AMEX/US`)은 **preset/broker 가용성 제약**이지 invalid-exchange 거부가 아니다(별개 차원). 구체적 preset wiring(어떤 preset이 어떤 exchange를 자동 구성하는가)은 축 B canonical-known 표·축 B 정의를 상위 기준으로 삼아 **#1578에서 정렬**한다 — 본 행은 vocabulary 계약(축 A 비거부 / `*`·non-canonical 거부)만 명시한다 |
+| Account CLI preset (`account create` 등) | 어휘의 값은 invalid-exchange로 거부되지 않음 (축 A); preset 미제공 canonical 값은 축 B 제약 | 거부 | non-zero exit | 축 A: `*`/non-canonical은 거부. 축 B: canonical이지만 1.0 preset 미제공 값(`NYSE/NASDAQ/AMEX`)은 **preset/broker 가용성 제약**이지 invalid-exchange 거부가 아니다(별개 차원). 구체적 preset wiring(어떤 preset이 어떤 exchange를 자동 구성하는가)은 축 B canonical-known 표·축 B 정의를 상위 기준으로 삼아 **#1578에서 정렬**한다 — 본 행은 vocabulary 계약(축 A 비거부 / `*`·non-canonical 거부)만 명시한다 |
 | AccountService (생성/검증) | 어휘의 값 허용 (축 A). 실제 시장에 붙는 증권사 타입은 프리셋의 거래소만 (축 B) | 거부 | 서비스 검증 에러 | `exchange`는 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」). 어휘의 값은 어휘의 오류로 거부되지 않는다. 증권사 타입과 맞지 않는 거래소는 **축 B 제약**이며 `ACCOUNT_BROKER_MISMATCH`로 거부한다([정본](../account/04-account-service.md#증권사-타입과의-짝)) |
 | Account CLI — `account create` (cold-path 계좌 생성) | — | — | **cold-path 차단 계층은 409** (계좌 생성은 cold-path 전용, `exchange` 포함 입력 무관) | 진입 가드의 구체 동작은 #1578에서 정렬한다 |
 | Account CLI/IPC — structural/identity 변경 (`exchange` 등) | — | — | **structural/identity 변경 차단 계층은 409** | `exchange`는 생성 후 수정 불가 identity 필드(`docs/specs/account/03-data-model.md`의 「불변 필드 정책 (D-ACC-06)」)이므로 런타임 변경 시도는 cold-path 계층(409)에서 차단된다. structural 필드 집합·가드 구현은 #1578에서 정렬한다 |
@@ -394,9 +394,10 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 
 - 원화는 정수 뒤에 `원`을 붙이고, 달러는 앞에 `$`를 붙여 소수 둘째 자리까지 보인다. 둘 다 천 단위의 쉼표가 있고, 달러의 음의 부호는 `$`의 앞이다. 그 밖의 통화는 정수 뒤에 코드를 붙인다.
 - `plain_money`를 지나는 자리에서 단위가 없으면 원화다. 원화가 아니면 `money`와 같은 글이다.
+- `broker balance`의 text는 응답의 `currency`를 따르고, 그 키가 없으면 원화로 읽는다.
 - 글의 금액은 반올림한 값이다. 1달러가 안 되는 가격도 둘째 자리까지다. JSON의 숫자는 이 규칙으로 반올림하지 않는다.
 - 여러 계좌를 묶는 조회는 통화가 다른 금액을 더하지 않는다. 예외: 통화가 원화가 아닌데 거래가 `KRW`로 적힌 옛 행(가짜 증권사와 프리셋에 없는 옛 타입의 계좌)은 일, 주, 월의 요약에서 원화의 행에 든다.
-- 이 규칙 밖의 자리: 백테스트의 글, `broker balance`의 text, 스톱지정가의 감시 알림, 룰의 거부 사유, `reserve_amount_invalid`의 사유, `trade list`의 text, `treasury budgets`와 `treasury transactions`와 `treasury portfolio history`와 기간 요약(`report performance`, `strategy summary`)의 표, `test` 증권사의 자금 부족의 글.
+- 이 규칙 밖의 자리: 백테스트의 글, 스톱지정가의 감시 알림, 룰의 거부 사유, `reserve_amount_invalid`의 사유, `trade list`의 text, `treasury budgets`와 `treasury transactions`와 `treasury portfolio history`와 기간 요약(`report performance`, `strategy summary`)의 표, `test` 증권사의 자금 부족의 글.
 
 ## Logging 연계
 

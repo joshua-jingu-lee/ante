@@ -7,20 +7,24 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from ante.core.price import is_valid_price
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Iterable
 
 MALFORMED_OUTPUT = "응답의 출력을 해석하지 못했다"
 _KST = timezone(timedelta(hours=9))
 _KOREA_AHEAD = (timedelta(hours=13), timedelta(hours=14))
 _STAMP = re.compile(r"[0-9]{14}")
 _VOLUME_END = 2**63
+_LOANS = frozenset(
+    "00 01 03 05 06 10 11 12 13 14 15 16 31 41 42 43 44 82 91 92 93".split()
+)
+"""해외 잔고의 대출의 유형. 대주(07, 09)와 뜻을 모르는 81과 94는 없다."""
 
 CURSOR_PRESENT = "있음"
 CURSOR_ABSENT = "없음"
@@ -64,6 +68,22 @@ def _amount_or_zero(value: Any) -> float:
     return 0.0 if amount is None else amount
 
 
+def _amount_from_zero(value: Any) -> float:
+    """음수가 아닌 유한한 수(아니면 해석 오류)."""
+    amount = _required_amount(value)
+    if amount < 0:
+        raise _malformed()
+    return amount
+
+
+def finite_total(amounts: Iterable[float]) -> float:
+    """유한한 합(차례와 무관하다). 유한하지 않으면 해석 오류다."""
+    try:
+        return _required_amount(math.fsum(amounts))
+    except (OverflowError, ValueError):
+        raise _malformed() from None
+
+
 def _amount_or_none(value: Any) -> float | None:
     """유한한 수로 읽히면 그 값, 아니면(타입이 다른 값 포함) ``None``."""
     if isinstance(value, (bool, list, dict)):
@@ -77,6 +97,23 @@ def _amount_blank_zero(value: Any) -> float:
         return 0.0
     amount = _required_amount(value)
     return 0.0 if amount == 0 and not isinstance(value, str) else amount
+
+
+def _any_amount(value: Any) -> float:
+    """음수와 유한하지 않은 수까지 읽은 값(수로 읽히지 않으면 해석 오류)."""
+    if isinstance(value, (bool, list, dict)):
+        raise _malformed()
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf
+    except (TypeError, ValueError):
+        raise _malformed() from None
+
+
+def _any_amount_or_zero(value: Any) -> float:
+    """없거나 null이거나 빈 글이면 0.0, 그 밖은 ``_any_amount``."""
+    return 0.0 if value is None or value == "" else _any_amount(value)
 
 
 def _cancelled(flag: Any, *quantities: Any) -> bool | None:
@@ -478,6 +515,215 @@ class KISOverseasPrice:
         if not is_valid_price(price):
             raise _malformed()
         return cls(price=price)
+
+
+def _dollars(value: object) -> str:
+    """``USD`` 인 통화의 코드(아니면 해석 오류)."""
+    if value != "USD":
+        raise _malformed()
+    return "USD"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasHolding:
+    """해외 잔고 조회의 보유의 행 하나, 또는 한 종목의 행을 합친 것.
+
+    ``broker_symbol``은 증권사의 원문이고 ``loan``은 대출의 유형과 실행일과
+    만기일(두 날짜는 앞뒤 공백을 걷은 글)이다.
+    행이 객체가 아니거나, 달러가 아니거나, 받지 않는 대출이거나, 칸이 없거나
+    읽히지 않거나, 손익과 손익률이 아닌 수가 음수면 해석 오류
+    (``json.JSONDecodeError``)다.
+    """
+
+    broker_symbol: str
+    exchange: str
+    loan: tuple[str, str, str]
+    name: str
+    quantity: float
+    avg_price: float
+    current_price: float
+    purchase_amount: float
+    eval_amount: float
+    profit_loss: float
+    profit_loss_rate: float
+
+    @classmethod
+    def from_row(cls, row: object, asked: Collection[str]) -> KISOverseasHolding | None:
+        """행 하나를 읽는다(수량이 0이면 다른 필드를 읽지 않고 ``None``).
+
+        거래소가 물은 거래소(``asked``)의 하나가 아니면 해석 오류다.
+        """
+        if not isinstance(row, dict):
+            raise _malformed()
+        quantity = _amount_from_zero(row.get("ovrs_cblc_qty"))
+        if quantity == 0:
+            return None
+        _dollars(row.get("tr_crcy_cd"))
+        exchange = _text(row.get("ovrs_excg_cd"))
+        loan_type = _text(row.get("loan_type_cd"))
+        if exchange not in asked or loan_type not in _LOANS:
+            raise _malformed()
+        return cls(
+            broker_symbol=_text(row.get("ovrs_pdno")),
+            exchange=exchange,
+            loan=(
+                loan_type,
+                _text(row.get("loan_dt")).strip(),
+                _text(row.get("expd_dt")).strip(),
+            ),
+            name=text_or_empty(row.get("ovrs_item_name")),
+            quantity=quantity,
+            avg_price=_amount_from_zero(row.get("pchs_avg_pric")),
+            current_price=_amount_from_zero(row.get("now_pric2")),
+            purchase_amount=_amount_from_zero(row.get("frcr_pchs_amt1")),
+            eval_amount=_amount_from_zero(row.get("ovrs_stck_evlu_amt")),
+            profit_loss=_required_amount(row.get("frcr_evlu_pfls_amt")),
+            profit_loss_rate=_required_amount(row.get("evlu_pfls_rt")),
+        )
+
+    @classmethod
+    def merged(cls, rows: list[KISOverseasHolding]) -> KISOverseasHolding:
+        """Ante의 표기가 같은 행들을 한 행으로 합친다(하나면 그대로다).
+
+        원문이나 거래소가 다른 행이 섞였거나 대출의 세 칸까지 같은 행이 둘이면 해석
+        오류다. 이름과 현재가와 대출은 뒤에 온 행의 것이다.
+        """
+        places = {(row.broker_symbol, row.exchange) for row in rows}
+        if len(places) != 1 or len({row.loan for row in rows}) != len(rows):
+            raise _malformed()
+        last = rows[-1]
+        if len(rows) == 1:
+            return last
+        quantity = finite_total(row.quantity for row in rows)
+        cost = finite_total(row.quantity * row.avg_price for row in rows)
+        bought = finite_total(row.purchase_amount for row in rows)
+        gained = finite_total(row.profit_loss for row in rows)
+        return replace(
+            last,
+            quantity=quantity,
+            avg_price=_required_amount(cost / quantity),
+            purchase_amount=bought,
+            eval_amount=finite_total(row.eval_amount for row in rows),
+            profit_loss=gained,
+            profit_loss_rate=_required_amount(gained / bought * 100) if bought else 0.0,
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasBuyable:
+    """해외 매수 가능 금액 조회의 ``output``의 외화의 금액과 수량과 확인한 통화.
+
+    자리가 객체가 아니거나, 통화가 ``USD``가 아니거나, 둘이 유한한 수로 읽히지 않으면
+    해석 오류(``json.JSONDecodeError``)다. 0과 음수는 그대로다.
+    """
+
+    currency: str
+    amount: float
+    quantity: float
+
+    @classmethod
+    def from_body(cls, body: dict[str, Any]) -> KISOverseasBuyable:
+        """응답 본문의 ``output``에서 통화와 외화의 주문 가능 금액과 수량을 읽는다."""
+        output = body.get("output")
+        if not isinstance(output, dict):
+            raise _malformed()
+        return cls(
+            currency=_dollars(output.get("tr_crcy_cd")),
+            amount=_required_amount(output.get("ovrs_ord_psbl_amt")),
+            quantity=_required_amount(output.get("max_ord_psbl_qty")),
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasOrderRow:
+    """해외 체결 내역이나 미체결의 ``output``의 행 하나.
+
+    ``order_date``는 현지 주문일이고 ``dollars``는 통화가 비었거나 ``USD``인지다.
+    주문번호와 종목과 ``order_time``은 증권사의 원문이고 종목은 앞뒤 공백을 걷는다.
+    음수와 유한하지 않은 수도 값으로 읽는다. 행이 객체가 아니거나, 주문번호가
+    비었거나, 날짜가 없는 날이거나, 있어야 하는 칸이 없거나, 읽는 칸의 형이 다르면
+    해석 오류(``json.JSONDecodeError``)다.
+    """
+
+    order_id: str
+    order_date: str
+    order_time: str
+    original_order_id: str
+    broker_symbol: str
+    exchange: str
+    dollars: bool
+    side_code: str
+    cancels: bool
+    quantity: float
+    filled_quantity: float
+    remaining_quantity: float
+    filled_amount: float
+    fill_price: float
+    order_price: float
+
+    @classmethod
+    def from_row(cls, row: object) -> KISOverseasOrderRow | None:
+        """행 하나를 읽는다(식별 칸이 모두 비고 수량이 비었거나 0이면 ``None``)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        order_id = _text(row.get("odno"))
+        order_date = _text(row.get("ord_dt"))
+        symbol = _text(row.get("pdno")).strip()
+        side_code = _text(row.get("sll_buy_dvsn_cd"))
+        counts = [row.get("ft_ord_qty"), row.get("ft_ccld_qty"), row.get("nccs_qty")]
+        if not order_id.strip():
+            named = order_date.strip() or symbol or side_code.strip()
+            if named or any(c != "" and _any_amount(c) != 0 for c in counts):
+                raise _malformed()
+            return None
+        _stamp(order_date, "000000")
+        quantity, filled, remaining = map(_any_amount, counts)
+        kinds = (row.get("rvse_cncl_dvsn", ""), row.get("rvse_cncl_dvsn_cd", ""))
+        return cls(
+            order_id=order_id,
+            order_date=order_date,
+            order_time=_text(row.get("ord_tmd", "")),
+            original_order_id=_text(row.get("orgn_odno", "")),
+            broker_symbol=symbol,
+            exchange=_text(row.get("ovrs_excg_cd", "")).strip(),
+            dollars=_text(row.get("tr_crcy_cd", "")).strip() in ("", "USD"),
+            side_code=side_code,
+            cancels="02" in [_text(kind).strip() for kind in kinds],
+            quantity=quantity,
+            filled_quantity=filled,
+            remaining_quantity=remaining,
+            filled_amount=_any_amount_or_zero(row.get("ft_ccld_amt3")),
+            fill_price=_any_amount_or_zero(row.get("ft_ccld_unpr3")),
+            order_price=_any_amount_or_zero(row.get("ft_ord_unpr3")),
+        )
+
+    @property
+    def price(self) -> float:
+        """체결이 있으면 금액을 수량으로 나눈 값이나 체결 단가, 없으면 주문가."""
+        if not self.filled_quantity > 0:
+            return self.order_price
+        if self.filled_amount == 0:
+            return self.fill_price
+        return self.filled_amount / self.filled_quantity
+
+    @property
+    def is_countable(self) -> bool:
+        """수가 모두(셈한 체결가까지) 음수가 아니고 유한한지."""
+        numbers = (
+            self.quantity,
+            self.filled_quantity,
+            self.remaining_quantity,
+            self.filled_amount,
+            self.fill_price,
+            self.order_price,
+            self.price,
+        )
+        return all(math.isfinite(number) and number >= 0 for number in numbers)
+
+    @property
+    def adds_up(self) -> bool:
+        """체결과 미체결의 합이 주문 수량인지."""
+        return self.filled_quantity + self.remaining_quantity == self.quantity
 
 
 @dataclass(frozen=True, slots=True, eq=False)

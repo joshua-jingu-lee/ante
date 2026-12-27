@@ -14,7 +14,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 공개 메서드: `src/ante/broker/base.py`의 `BrokerAdapter`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-**`get_account_balance()`의 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
+**`get_account_balance()`의 국내 KIS 반환 키**: `cash`(예수금총금액), `cash_d2`(값이 있을 때만), `total_assets`, `purchase_amount`, `eval_amount`, `total_profit_loss`, `substitute_amount`. 해외 어댑터는 `substitute_amount`가 없고 금액의 통화 `currency`를 더한다([09](09-kis-overseas-adapter.md#잔고와-보유)). `purchasable_amount`는 들어 있지 않다(`get_buyable()` 참조).
 
 #### 받는 주문 유형
 
@@ -27,6 +27,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 | `kis-domestic`, 모의투자 | `market`, `limit` |
 | `mock` | `market`, `limit`, `stop_limit` |
 | `test` | `market`, `limit` |
+| `kis-overseas`(실전과 가상 모두) | `limit` |
 | 정의가 없는 어댑터의 계좌(실전과 가상) | 없음 — 모든 주문을 거부한다 |
 
 `mock`과 `test` 어댑터의 `place_order()`는 받지 않는 유형을 `BrokerError`로 거부한다. 실전투자의 국내 어댑터와 `mock`의 `place_order()`는 `stop_limit`을 받는다([08](08-kis-domestic-adapter.md#스톱지정가의-요청과-취소-3856), [12](12-test-broker-adapter.md#스톱지정가의-대기-주문-3856)). 게이트웨이는 `stop_limit`일 때만 조건 가격을 `stop_price`로 함께 넘긴다([11](11-order-flow.md), #3867).
@@ -43,7 +44,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`get_order_history()` 반환 형식**: `[{"order_id": "...", "symbol": "005930", "side": "buy", "quantity": 100, "filled_quantity": 100, "price": 1000.0, "status": "filled", "timestamp": "..."}, ...]`
 
-**`get_order_history()`의 스톱지정가의 칸 (#3858)**: 국내 어댑터와 `mock`의 행에는 네 칸이 더 있다. 감시([18 §6.4](18-fill-recovery.md#64-스톱지정가의-감시-3858))가 읽고, CLI와 IPC의 출력에는 나오지 않는다([14](14-cli.md)). 국내 어댑터에서 네 칸을 읽지 못한 것은 해석 오류가 아니다.
+**`get_order_history()`의 스톱지정가의 칸 (#3858)**: 국내 어댑터와 `mock`의 행에는 네 칸이 더 있다. 감시([18 §6.4](18-fill-recovery.md#64-스톱지정가의-감시-3858))가 읽고, CLI와 IPC의 출력에는 나오지 않는다([14](14-cli.md)). 국내 어댑터에서 네 칸을 읽지 못한 것은 해석 오류가 아니다. 해외 어댑터의 행에는 `original_order_id`만 있다.
 
 | 칸 | 국내 어댑터의 원천(`inquire-daily-ccld`의 `output1`) | 값 |
 |---|---|---|
@@ -60,15 +61,16 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 | 원문끼리 다르다 | 취소확인수량의 이름이 포털의 명세와 응답 예시에서는 `cncl_cfrm_qty`이고 공식 샘플에서는 `cnc_cfrm_qty`다. 그래서 둘 다 읽는다 |
 | 확인하지 못했다 | 두 이름 가운데 실제로 오는 것, `cncl_yn`이 취소가 아닐 때의 값, 발동한 주문과 자동으로 취소된 주문이 이력에 보이는 꼴, 실전의 당일 이력이 얼마나 늦게 보이는지 |
 
-**`get_order_history()` 날짜 인자 어휘 (#2412)**: `from_date`/`to_date`는 **압축 `YYYYMMDD`**(예: `"20260701"`) 문자열이며, 이것이 어댑터 계약의 단일 어휘다 — 어댑터는 ISO `YYYY-MM-DD`를 해석하지 않는다(새 어댑터도 자체 ISO 파싱을 추가하지 않는다). 이 두 날짜와, 이력의 행이 여덟 자리로 준 날짜는 [계좌의 하루](../core/core.md#계좌의-하루)의 날짜다. 시각으로 준 행은 체결 스케줄러가 그 날짜로 옮긴다. 공개 표면(CLI `ante broker order-history --from/--to`, IPC `broker.order_history` args)의 어휘는 ISO `YYYY-MM-DD`이고, 압축형으로의 변환은 **어댑터 호출 직전 모든 경로**(IPC 핸들러 / CLI 직접 연결 폴백)가 공유 헬퍼 하나 `ante.core.time.iso_to_kis_date`(`src/ante/core/time.py`)를 통과해 수행한다. `None`은 "미지정"이며 어댑터가 기본 구간을 산출한다. KIS 어댑터의 기본 구간(오늘−7일 ~ 오늘)은 오늘의 날짜를 받는 순수 함수 `ante.core.time.default_order_history_range` 하나로 정하고, IPC 핸들러와 CLI는 같은 함수로 빈 쪽을 채운 실효 구간의 역전을 브로커 호출 전에 `INVALID_DATE_RANGE`로 거부한다(#3057). 국내 어댑터는 한국 시각의 오늘을, 검사는 계좌의 하루의 오늘을 넘긴다. 이때도 어댑터에는 받은 값(`None` 포함)을 그대로 넘긴다. 어댑터가 ISO를 받을 수 있다고 가정하면 KIS 구현의 3개월 경계 판정 같은 **문자열 사전순 비교**가 예외도 경고도 없이 조용히 어긋난다(`08-kis-domestic-adapter.md` · `14-cli.md` · `docs/specs/cli/03-commands.md` `broker order-history` 절 참조).
+**`get_order_history()` 날짜 인자 어휘 (#2412)**: `from_date`/`to_date`는 **압축 `YYYYMMDD`**(예: `"20260701"`) 문자열이며, 이것이 어댑터 계약의 단일 어휘다 — 어댑터는 ISO `YYYY-MM-DD`를 해석하지 않는다(새 어댑터도 자체 ISO 파싱을 추가하지 않는다). 이 두 날짜와, 이력의 행이 여덟 자리로 준 날짜는 [계좌의 하루](../core/core.md#계좌의-하루)의 날짜다. 시각으로 준 행은 체결 스케줄러가 그 날짜로 옮긴다. 공개 표면(CLI `ante broker order-history --from/--to`, IPC `broker.order_history` args)의 어휘는 ISO `YYYY-MM-DD`이고, 압축형으로의 변환은 **어댑터 호출 직전 모든 경로**(IPC 핸들러 / CLI 직접 연결 폴백)가 공유 헬퍼 하나 `ante.core.time.iso_to_kis_date`(`src/ante/core/time.py`)를 통과해 수행한다. `None`은 "미지정"이며 어댑터가 기본 구간을 산출한다. KIS 어댑터의 기본 구간(오늘−7일 ~ 오늘)은 오늘의 날짜를 받는 순수 함수 `ante.core.time.default_order_history_range` 하나로 정하고, IPC 핸들러와 CLI는 같은 함수로 빈 쪽을 채운 실효 구간의 역전을 브로커 호출 전에 `INVALID_DATE_RANGE`로 거부한다(#3057). 국내 어댑터는 한국 시각의 오늘을, 해외 어댑터와 검사는 계좌의 하루의 오늘을 넘긴다. 이때도 어댑터에는 받은 값(`None` 포함)을 그대로 넘긴다. 어댑터가 ISO를 받을 수 있다고 가정하면 KIS 구현의 3개월 경계 판정 같은 **문자열 사전순 비교**가 예외도 경고도 없이 조용히 어긋난다(`08-kis-domestic-adapter.md` · `14-cli.md` · `docs/specs/cli/03-commands.md` `broker order-history` 절 참조).
 
 **`get_account_balance()` vs `get_buyable()` 분리 (#2384)**: `purchasable_amount`(주문가능액)의 SSOT는 `get_buyable()`이 반환하는 `order_buyable_amount`(KIS `inquire-psbl-order`의 `nrcvb_buy_amt` — 미수 미사용 매수가능금액, 보수값)다. 무인자 `get_account_balance()`(`inquire-balance`)는 종목 컨텍스트가 없어 주문가능액을 산출할 수 없고, `inquire-balance`의 `psbl_sbst_amt`(예수금 대용가능금액=대용증권 평가 기반)는 현금-only 계좌에서 정상적으로 0이므로 주문가능액과 의미가 다르다(#2384 근본원인). 따라서 `psbl_sbst_amt`는 `get_account_balance()`의 `substitute_amount` 키로 보존하고 `purchasable_amount`로 덮어쓰지 않으며, `get_account_balance()` 반환 dict에서 `purchasable_amount` 키는 **제거**한다(무인자 메서드가 못 구하므로 '없는 게 진실'; CLI/Treasury는 `.get()`/별도 주입으로 처리). 주문가능액은 종목/단가/주문구분을 입력으로 받는 별도 `@abstractmethod` `get_buyable()`로 조회한다. 모의 rate-limit을 위해 두 호출은 분리되어 호출처가 빈도를 독립 제어한다. **결제일(T+2) 반영 매수가능금액은 본 계약 범위 밖이다**(`account/11-scope-out.md:11` 연기 유지 — 결제일 미반영 단순 주문가능액만).
 
 **`cash_d2` 키 (#3092)**: `get_account_balance()`는 체결이 곧바로 반영되는 현금을 `cash_d2` 키로 더 낸다. 기존 `cash`의 뜻·타입은 그대로다. 실전 Treasury의 잔고 동기화는 계좌 잔고를 이 키로 읽는다([treasury/03 「미할당의 산식」](../treasury/03-treasury-model.md#미할당의-산식-3092)).
-- **KIS 어댑터**: output2의 `prvs_rcdl_excc_amt`(D+2 예수금)를 넣는다. 필드가 없거나 빈 값·숫자가 아님·유한하지 않음이면 키를 뺀다(예외를 내지 않는다 — 판단 불가는 Treasury가 다룬다). 숫자면 0과 음수도 그대로 넣는다.
+- **국내 KIS 어댑터**: output2의 `prvs_rcdl_excc_amt`(D+2 예수금)를 넣는다. 필드가 없거나 빈 값·숫자가 아님·유한하지 않음이면 키를 뺀다(예외를 내지 않는다 — 판단 불가는 Treasury가 다룬다). 숫자면 0과 음수도 그대로 넣는다.
+- **해외 KIS 어댑터**: 외화의 주문 가능 금액을 넣는다. 읽지 못하면 키를 빼지 않고 오류다([09](09-kis-overseas-adapter.md#잔고와-보유)).
 - **가상 어댑터**(`MockBrokerAdapter`/`TestBrokerAdapter`): `cash`와 같은 값을 넣는다. 두 어댑터의 현금은 체결 때 곧바로 바뀌어 D+2의 뜻과 같다.
 
 **`get_buyable()` 어댑터별 반환 정책 (#2384)**: `get_buyable()`는 `BrokerAdapter` ABC의 `@abstractmethod`이므로 모든 어댑터가 구현해야 한다(미구현 시 인스턴스화 불가). 계좌 대표 매수가능액을 물을 때의 대표 종목은 어댑터의 `purchasable_probe_symbol`이 정하고, 기반 클래스(`BrokerAdapter`, `KISBaseAdapter`)에는 값이 없다. 어댑터별 규약은 다음과 같다.
 - **KIS 어댑터**(`KISBaseAdapter` `@abstractmethod` → `KISDomesticAdapter` impl, `get_account_balance`과 동형 레이어): `inquire-psbl-order`를 호출해 위 키를 채운다(08-kis-domestic-adapter §inquire-psbl-order 참조).
 - **가상 어댑터**(`MockBrokerAdapter`/`TestBrokerAdapter`): 브로커 호출 없이 보유 현금(`cash`) 기반으로 산정한다 — `order_buyable_amount = order_cash = cash`, `max_buyable_amount = cash`, `order_buyable_qty = max_buyable_qty = floor(cash / 단가)`(시장가/`price=None`이면 내부 현재가로 단가 대체, 단가 0이면 수량 0.0). 이 가상 구현으로 ABC 인스턴스화·테스트 경로가 깨지지 않으며 Virtual 모드에서 합리적 값을 반환한다.
-- **KISOverseasAdapter**: 매수 가능 조회가 아직 없어 `BrokerError`다([09](09-kis-overseas-adapter.md)).
+- **KISOverseasAdapter**: 금액 셋은 외화의 주문 가능 금액, 수량 둘은 외화의 주문 가능 수량이다([09](09-kis-overseas-adapter.md#잔고와-보유)).

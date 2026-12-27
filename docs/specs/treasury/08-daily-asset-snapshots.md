@@ -16,8 +16,8 @@
 - `treasury_daily_snapshots.total_asset`: ante_eval_amount + unallocated
 - `treasury_daily_snapshots.ante_eval_amount`: Ante 관리 종목 평가액. 실전은 아래 「실전의 평가액」이 고른 값
 - `treasury_daily_snapshots.ante_purchase_amount`: Ante 관리 종목 매입액. 고른 평가액과 같은 쪽의 값
-- `treasury_daily_snapshots.unallocated`: 미할당 현금([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092) — 실전은 D+2 예수금에서 봇들의 가용·예약의 합을 뺀 값)
-- `treasury_daily_snapshots.account_balance`: 계좌 예수금(실전은 D+2 예수금 기준, 판단 불가인 동안은 Treasury가 맞춘 값)
+- `treasury_daily_snapshots.unallocated`: 미할당 현금([03 「미할당의 산식」](03-treasury-model.md#미할당의-산식-3092) — 실전은 계좌 잔고에서 봇들의 가용·예약의 합을 뺀 값)
+- `treasury_daily_snapshots.account_balance`: 계좌 예수금(실전은 증권사의 계좌 잔고, 판단 불가인 동안은 Treasury가 맞춘 값)
 - `treasury_daily_snapshots.total_allocated`: 봇 할당 합계
 - `treasury_daily_snapshots.bot_count`: 활성 봇 수
 - `treasury_daily_snapshots.daily_pnl`: 당일 손익

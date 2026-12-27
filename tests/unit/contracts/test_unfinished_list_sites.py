@@ -1,8 +1,9 @@
 """끝까지 오지 않은 목록이 조용히 값이 되는 길이 없는지 소스에서 본다 (#3933).
 
 - 연속 조회에 느슨한 선택(``strict``)도, 경고만 남기고 끝나는 갈래도 없다.
-- 오류가 나르는 받은 행을 읽는 자리는 넷이다. 어댑터의 둘은 옮겨 담기만 하고
-  돌려주지 않는다. 자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
+- 오류가 나르는 받은 행을 읽는 자리는 여섯이다. 어댑터의 넷은 옮겨 담기만 하고
+  돌려주지 않는다. 해외의 미체결은 읽지 않고 비우기만 한다.
+  자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
 - 따라잡기의 결과의 두 칸을 읽는 자리는 폴러를 등록하는 함수 하나다.
 - 어댑터를 만드는 자리가 계좌와 버스를 묶는다.
 
@@ -24,9 +25,13 @@ from tests.unit.contracts.test_order_type_definitions import (
 )
 
 KIS, POLLER = "broker/kis.py", "broker/fill_scheduler.py"
+OVERSEAS = "broker/kis_overseas.py"
 FETCH = (KIS, "KISBaseAdapter._request_paginated")
 HOLDINGS = (KIS, "KISDomesticAdapter._holdings")
 HISTORY = (KIS, "KISDomesticAdapter.get_order_history")
+OVERSEAS_HOLDINGS = (OVERSEAS, "KISOverseasAdapter._holdings")
+OVERSEAS_HISTORY = (OVERSEAS, "KISOverseasAdapter.get_order_history")
+OVERSEAS_OPEN = (OVERSEAS, "KISOverseasAdapter._open_orders")
 POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
 SYNC = ("treasury/treasury.py", "Treasury._do_sync")
@@ -99,7 +104,7 @@ def returned_after_reading(sources: _Sources) -> list[_Site]:
     """이 오류를 잡은 갈래 가운데 값을 돌려주는 어댑터의 자리."""
     return [
         site
-        for site, node in _nodes({KIS: sources[KIS]})
+        for site, node in _nodes({path: sources[path] for path in (KIS, OVERSEAS)})
         if isinstance(node, ast.ExceptHandler)
         and node.type is not None
         and ERROR in ast.unparse(node.type)
@@ -120,12 +125,49 @@ def test_a_query_that_pages_has_no_quiet_way_out() -> None:
     assert loose(_sources()) == []
 
 
-def test_the_received_rows_are_read_in_four_places_and_never_returned() -> None:
-    assert readers(_sources(), "received") == {HOLDINGS, HISTORY, POLL, SYNC}
+def test_the_received_rows_are_read_in_six_places_and_never_returned() -> None:
+    assert readers(_sources(), "received") == {
+        HOLDINGS,
+        HISTORY,
+        OVERSEAS_HOLDINGS,
+        OVERSEAS_HISTORY,
+        POLL,
+        SYNC,
+    }
     assert catchers(_sources()) == sorted(
-        [HOLDINGS, HISTORY, CATCH_UP, LOOP, POLL, POLL, SYNC]
+        [
+            HOLDINGS,
+            HISTORY,
+            OVERSEAS_HOLDINGS,
+            OVERSEAS_HISTORY,
+            OVERSEAS_OPEN,
+            CATCH_UP,
+            LOOP,
+            POLL,
+            POLL,
+            SYNC,
+        ]
     )
     assert returned_after_reading(_sources()) == []
+
+
+def emptied(sources: _Sources) -> set[_Site]:
+    """받은 행을 빈 목록으로 바꾸는 자리."""
+    return {
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.value) == "[]"
+        and any(ast.unparse(t).endswith(".received") for t in node.targets)
+    }
+
+
+def test_the_overseas_open_orders_only_empty_the_received_rows() -> None:
+    assert emptied(_sources()) == {OVERSEAS_OPEN}
+    line = "            exc.received = []\n"
+    read = _changed(OVERSEAS, line, "            rows = exc.received\n")
+    assert OVERSEAS_OPEN in readers(read, "received")
+    assert emptied(read) == set()
 
 
 VALUED = {
@@ -217,6 +259,12 @@ def test_control_a_quiet_way_out_is_found(old: str, new: str | None) -> None:
 def test_control_received_holdings_that_are_returned_are_found() -> None:
     changed = _changed(KIS, _HOLD, _HOLD.replace("raise\n", "rows = exc.received\n"))
     assert returned_after_reading(changed) == [HOLDINGS]
+
+
+def test_control_received_overseas_holdings_that_are_returned_are_found() -> None:
+    line = "for symbol, h in held.items()]\n            raise\n"
+    changed = _changed(OVERSEAS, line, line.replace("raise\n", "return held\n"))
+    assert returned_after_reading(changed) == [OVERSEAS_HOLDINGS]
 
 
 def test_control_an_unbound_adapter_is_found() -> None:

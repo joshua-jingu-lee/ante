@@ -31,6 +31,7 @@ BOTS, MAIN, ENGINE = "bot/manager.py", "main.py", "rule/engine.py"
 RECORDER, APPLIER = "trade/recorder.py", "trade/fill_applier.py"
 MANAGER, TREASURY = "treasury/manager.py", "treasury/treasury.py"
 IPC, APPROVAL = "ipc/registry.py", "approval/handlers.py"
+BROKER_CLI = "cli/commands/broker.py"
 TELEGRAM = "notification/telegram_receiver.py"
 AUTO = "approval/auto_approve.py"
 
@@ -120,6 +121,7 @@ READS: dict[str, Counter[Site]] = {
             (TREASURY_CLI, "deallocate", "result.get('currency', 'KRW')"): 1,
             (TREASURY_CLI, "set_balance", "result.pop('currency', 'KRW')"): 1,
             (STRATEGY_CLI, "strategy_performance", "result.pop('currency')"): 1,
+            (BROKER_CLI, "balance", "result.get('currency', 'KRW')"): 1,
             ("cli/formatter.py", "currency_table_lines", "row['currency']"): 1,
         }
     ),
@@ -129,6 +131,9 @@ READS: dict[str, Counter[Site]] = {
             (MAIN, "_resolve_auto_approve_allocation", "treasury.currency"): 1,
             (AUTO, "_should_auto_approve_budget_change", "found.currency"): 1,
         }
+    ),
+    "해외 어댑터가 응답에서 확인한 통화": Counter(
+        {("broker/kis_overseas.py", "get_account_balance", "cash.currency"): 1}
     ),
     "읽는 코드가 없는 어댑터의 속성": Counter(
         {("broker/base.py", "__init__", "config.get('currency', 'KRW')"): 1}
@@ -159,6 +164,7 @@ CALLS: Counter[Site] = Counter(
         (TREASURY_CLI, "deallocate", "money result.get('currency', 'KRW')"): 1,
         (TREASURY_CLI, "set_balance", "plain_money result.pop('currency', 'KRW')"): 1,
         (STRATEGY_CLI, "shown", "plain_money currency"): 1,
+        (BROKER_CLI, "balance", "plain_money result.get('currency', 'KRW')"): 1,
     }
 )
 "규칙을 부르는 (파일, 함수, 함수의 이름과 통화의 식)."
@@ -183,8 +189,12 @@ SHOWN: dict[tuple[str, str], tuple[str, ...]] = {
     (TREASURY_CLI, "deallocate"): ("deallocate", "deallocate refused"),
     (TREASURY_CLI, "set_balance"): ("set balance", "set balance off"),
     (STRATEGY_CLI, "shown"): ("performance",),
+    (BROKER_CLI, "balance"): (),
 }
-"자리마다 ``test_money_displays`` 가 달러로 보는 글의 이름."
+"""자리마다 ``test_money_displays`` 가 달러로 보는 글의 이름.
+
+``broker balance`` 의 글은 응답의 통화를 따른다. ``cli/test_broker_balance_money`` 가
+본다."""
 
 FORMATS: dict[str, Counter[tuple[str, str]]] = {
     "로그에만 남는 금액": Counter(
@@ -212,7 +222,6 @@ FORMATS: dict[str, Counter[tuple[str, str]]] = {
             ("cli/commands/backtest.py", "_run_text_lines"): 1,
         }
     ),
-    "잔고의 원문": Counter({("cli/commands/broker.py", "balance"): 1}),
     "스톱지정가의 감시": Counter({("broker/stop_limit_watch.py", "_won"): 1}),
     "금액이 아닌 수량": Counter(
         {

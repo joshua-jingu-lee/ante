@@ -62,7 +62,7 @@
 > 계좌 생성과 structural/identity 필드 변경(`exchange` 등)은 cold-path 가드가
 > 입력 무관 409(invariant I1, 422 아님)다.
 > mutable-only 필드(`name`/`timezone`/`trading_hours_start`/`trading_hours_end`)는
-> 런타임 허용이며 409가 아니다. 1.0 preset은 `KRX`,`TEST`만 제공한다
+> 런타임 허용이며 409가 아니다. 프리셋은 `KRX`,`TEST`,`US`만 제공한다
 > (어휘의 값과 별개). 표면별 정렬은 #1578에서 다룬다.
 
 ### BrokerPreset
@@ -81,13 +81,13 @@
 - `BROKER_PRESETS["test"].market_order_reserve_buffer_rate`: #1333: 결정적 거동.
 - `BROKER_PRESETS["kis-domestic"].market_order_reserve_buffer_rate`: #1333: 0.5%.
 - `BROKER_PRESETS["mock"].required_credentials`: 가상 전용
-- `BROKER_PRESETS`: kis-overseas 프리셋은 1.0 BROKER_REGISTRY 가 미지원이므로 본 1.0 stage 에서는 정의하지 않는다 (#1333). KISOverseasAdapter를 등록할 때 추가하며, ``market_order_reserve_buffer_rate`` 는 그때 시장 사례에 맞춰 결정한다. legacy DB 의 ``broker_type='kis-overseas'`` row 는 ``accounts.market_order_reserve_buffer_rate`` DDL default(0.005) 를 그대로 유지한다.
 
 | broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
 |-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|--------------------|
 | `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
 | `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.015% | 0.195% | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
 | `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
+| `kis-overseas` | `US` | `USD` | `America/New_York` | 04:00–18:00 | 0.25% | 0.25206% | 0.5% | `us-stock` | `미국 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
 
 가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
@@ -95,13 +95,11 @@
 
 정의: `ante.account.service._BROKER_REGISTRY` (코드가 정본이다).
 
-- `_BROKER_REGISTRY`: "kis-overseas": KISOverseasAdapter,  ← 1.1 에서 등록
-
 `BROKER_PRESETS`, 이 `_BROKER_REGISTRY`, CLI의 `--broker-type` 검증에 쓰는
 `ante.broker.registry.BROKER_REGISTRY`([broker-adapter/05-broker-registry.md](../broker-adapter/05-broker-registry.md))
 세 곳의 keys 가 일치해야 신규 계좌 생성이 preset 기본값과 어댑터 클래스를 동시에
 찾는다. 세 곳의 키는 위 프리셋 표와 같다.
-`mock`과 `test`는 가상 전용이다. `(mock, live)`와 `(test, live)` 조합은 계좌 생성과 어댑터 조립에서
+`mock`과 `test`와 `kis-overseas`는 가상 전용이다. 이 타입들의 `live` 조합은 계좌 생성과 어댑터 조립에서
 `InvalidBrokerTypeError`로 거부한다([broker-adapter/12-test-broker-adapter.md](../broker-adapter/12-test-broker-adapter.md#가상-전용)).
 
 `AccountService.get_broker()`가 `broker_type`으로 이 레지스트리에서 어댑터 클래스를 조회한다. 등록되지 않은 `broker_type`으로 브로커 생성을 시도하면 `InvalidBrokerTypeError`가 발생한다.

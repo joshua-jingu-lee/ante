@@ -20,7 +20,6 @@ VOCABULARY = "src/ante/core/market_data_vocab.py"
 LISTING = "src/ante/broker/kis_overseas_listing.py"
 
 KRX_ONLY = {
-    "src/ante/rule/engine.py::_on_order_request": "주문의 판정은 #3938의 범위 밖이다",
     "src/ante/data/collector.py::_is_valid_ingress": "수집기는 KRX 하나다",
     "src/ante/cli/commands/data.py::validate": "KRX의 데이터만 본다",
     "src/ante/feed/pipeline/data_go_kr_collector.py::_filter_invalid_symbols": (
@@ -36,6 +35,7 @@ FITS = {
     "src/ante/cli/commands/backtest.py::run",
     "src/ante/backtest/service.py::_validate_symbols_vocab",
     "src/ante/strategy/validator.py::_validate",
+    "src/ante/rule/engine.py::_on_order_request",
 }
 "``symbol_fits`` 를 부르는 자리."
 
