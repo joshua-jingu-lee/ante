@@ -350,6 +350,9 @@ UTC 그대로이고, 읽을 때 경계만 UTC로 바꾼 값이다). `--account`�
 날짜 필터와 같지만, 그 세 명령의 날짜는 UTC 하루로 해석된다. `treasury snapshot`·`treasury portfolio history`·`broker order-history`의
 날짜도 계좌의 하루다. 출력의 `timestamp`는 저장값(UTC) 표기 그대로다.
 
+날짜를 준 `trade list`, `report performance`·`strategy summary`·`strategy performance`, 오늘이 필요한 `treasury snapshot`·`treasury portfolio history`는
+거기에 드는 계좌의 시간대의 자료를 읽지 못하면 `ACCOUNT_TIMEZONE_UNREADABLE` 에러 코드와 exit code 1로 끝난다.
+
 대사 보정(`adjustment`) 행을 포함한 모든 거래 행은 `timestamp`를 UTC-aware
 ISO 8601 isoformat(`YYYY-MM-DDTHH:MM:SS[.ffffff]+00:00`) 단일 포맷으로 저장하므로
 (`trades.timestamp` invariant — [trade/03-05-sqlite-schema.md](../trade/03-05-sqlite-schema.md)),
