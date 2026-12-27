@@ -1,0 +1,844 @@
+"""체결의 발행기는 끝나면 다시 뜨고, 훅의 어떤 끝에도 공용의 길이 멎지 않는다 (#3983).
+
+칸마다 전략의 훅과 버스의 맨 구독자(전략의 훅이 아닌 처리기)의 짝을 둔다. ``ENDS`` 의
+이름은 훅이 끝나는 꼴의 번호일 뿐이다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from ante.bot.lifecycle import STEP_DEADLINE_SECONDS
+from ante.bot.manager import StopCleanup
+from ante.core.notice_interval import NOTICE_INTERVAL
+from ante.eventbus import EventBus
+from ante.eventbus.events import (
+    NotificationEvent,
+    OrderCancelledEvent,
+    OrderFilledEvent,
+)
+from ante.main import _shutdown
+from ante.trade.fill_outbox import (
+    LOOP_BACKOFF_MULTIPLIER_CAP,
+    FillOutbox,
+    FillOutboxPublisher,
+)
+from tests.unit._async_test_utils import until
+from tests.unit._budget_overlap_rig import LIVE, count
+from tests.unit._first_cancels import HALTS
+from tests.unit._leftover_rig import refused_stop
+from tests.unit._stop_limit_rig import (
+    ACCOUNT,
+    BOT,
+    Desk,
+    Hands,
+    desk,
+    hands,
+    signal,
+    within,
+)
+from tests.unit.contracts.test_leftover_order_sites import calls
+from tests.unit.contracts.test_order_type_definitions import _changed, _sources
+from tests.unit.test_hook_cancel_kills_nothing import (
+    DRAIN,
+    Hooks,
+    _asks,
+    _buy,
+    _left,
+    _round,
+    _settled,
+    cut_short,
+    delivered,
+    once,
+    outbox,
+    put,
+)
+from tests.unit.test_virtual_fill_overlap import Boot, boot
+
+__all__ = ["boot", "desk", "hands", "outbox"]
+
+TITLE = "체결의 발행기가 끝나 다시 띄움"
+NAME = "fill-outbox-publisher"
+WHO = ["hook", "bare"]
+SOON = 0.02
+LONG = 100.0
+
+type End = Callable[[], Awaitable[None]]
+
+_kept: list[Any] = []
+
+
+@pytest.fixture(autouse=True)
+async def _let_go() -> AsyncIterator[None]:
+    """테스트가 남긴 것을 닫는다."""
+    yield
+    while _kept:
+        with contextlib.suppress(BaseException):
+            await _kept.pop().aclose()
+
+
+class Odd(BaseException):
+    """예외도 취소도 아닌 끝."""
+
+
+def _me() -> asyncio.Task[Any]:
+    task = asyncio.current_task()
+    assert task is not None
+    return task
+
+
+async def _direct() -> None:
+    _me().cancel()
+    await asyncio.sleep(0)
+
+
+async def _direct_return() -> None:
+    _me().cancel()
+
+
+async def _direct_kept() -> None:
+    _me().cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.sleep(0)
+
+
+async def _by_child() -> None:
+    parent = _me()
+
+    async def child() -> None:
+        parent.cancel()
+
+    _task = asyncio.ensure_future(child())
+    await asyncio.sleep(3600)
+
+
+async def _by_timer() -> None:
+    asyncio.get_running_loop().call_later(0.002, _me().cancel)
+
+
+async def _limited() -> AsyncIterator[int]:
+    async with asyncio.timeout(0.004):
+        while True:
+            yield 1
+
+
+async def _grouped() -> AsyncIterator[int]:
+    async def bad() -> None:
+        await asyncio.sleep(0.004)
+        raise ValueError
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(bad())
+        while True:
+            yield 1
+
+
+async def _open_limited() -> None:
+    made = _limited()
+    _kept.append(made)
+    await anext(made)
+
+
+async def _open_grouped() -> None:
+    made = _grouped()
+    _kept.append(made)
+    await anext(made)
+
+
+async def _open_limit() -> None:
+    await asyncio.timeout(0.004).__aenter__()
+
+
+async def _odd() -> None:
+    raise Odd
+
+
+async def _odd_group() -> None:
+    async def bad() -> None:
+        raise Odd
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(bad())
+
+
+async def _closed() -> None:
+    raise GeneratorExit
+
+
+OUTSIDE: dict[str, End] = {"b1": _odd, "b2": _odd_group}
+"예외도 취소도 아닌 것으로 끝나는 꼴."
+ENDS: dict[str, End] = {
+    "a1": _direct,
+    "a2": _direct_return,
+    "a3": _direct_kept,
+    "a4": _by_child,
+    "a5": _by_timer,
+    "a6": _open_limited,
+    "a7": _open_grouped,
+    "a8": _open_limit,
+    "b3": _closed,
+    **OUTSIDE,
+}
+
+
+def _in_turn(*ends: End) -> End:
+    """부를 때마다 다음 꼴로 끝나고, 다 쓰면 그냥 돌아온다."""
+    left = list(ends)
+
+    async def ended() -> None:
+        if left:
+            await left.pop(0)()
+
+    return ended
+
+
+def _live() -> list[asyncio.Task[Any]]:
+    return [t for t in asyncio.all_tasks() if t.get_name() == NAME and not t.done()]
+
+
+def _nothing_left(publisher: FillOutboxPublisher) -> None:
+    """발행기의 태스크와 예약이 하나도 남지 않았다."""
+    assert _live() == []
+    loop: Any = asyncio.get_running_loop()
+    mine = [
+        handle
+        for handle in loop._scheduled
+        if not handle.cancelled()
+        and getattr(handle._callback, "__self__", None) is publisher
+    ]
+    assert mine == []
+
+
+async def _tick(seconds: float = 0.0) -> None:
+    """실제로 조금 쉰다."""
+    await asyncio.sleep(seconds or 0.005)
+
+
+def _end_fills_with(desk: Desk, who: str, end: End) -> Hooks:
+    """체결의 훅이나, 훅의 뒤에서 도는 맨 구독자가 ``end`` 로 끝난다."""
+    hooks = Hooks(fill=end if who == "hook" else None)
+    hooks.put_on(desk.bot)
+    if who == "bare":
+        seen: set[str] = set()
+
+        async def bare(event: Any) -> None:
+            if event.bot_id == BOT and event.fill_dedup_key not in seen:
+                seen.add(event.fill_dedup_key)
+                await end()
+
+        desk.bus.subscribe(OrderFilledEvent, bare, -10)
+    return hooks
+
+
+def _end_cancels_with(desk: Desk, who: str, end: End) -> Hooks:
+    """주문 갱신의 훅이나 맨 구독자가 취소됨에서 ``end`` 로 끝난다."""
+    hooks = Hooks(update=end if who == "hook" else None)
+    hooks.put_on(desk.bot)
+    if who == "bare":
+
+        async def bare(_: Any) -> None:
+            await end()
+
+        desk.bus.subscribe(OrderCancelledEvent, bare, -10)
+    return hooks
+
+
+@pytest.fixture
+async def publisher(outbox: FillOutbox) -> AsyncIterator[FillOutboxPublisher]:
+    made = FillOutboxPublisher(outbox=outbox, eventbus=EventBus(), drain_interval=LONG)
+    try:
+        yield made
+    finally:
+        made._running = False
+        for task in _live():
+            task.cancel()
+        if tasks := _live():
+            await asyncio.wait(tasks, timeout=5)
+
+
+# ── 다시 뜬다 ──
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ENDS)
+async def test_the_fills_go_on_whatever_ends_the_publisher(
+    desk: Desk, end: str, who: str
+) -> None:
+    """뒤의 체결과 미발행으로 남은 행이 나가고 훅과 정산은 한 번이다."""
+    hooks = _end_fills_with(desk, who, _in_turn(ENDS[end], cut_short))
+    crowd: list[int] = []
+    desk.bus.subscribe(OrderFilledEvent, lambda _: crowd.append(len(_live())), 2000)
+    seen = delivered(desk.bus)
+    mine = await _buy(desk, 3)
+    publisher = desk.publisher
+    publisher._drain_interval = SOON
+    await publisher.start()
+
+    def empty() -> bool:
+        return count(desk.path, "fill_outbox WHERE published = 0") == 0
+
+    await until(empty, "앞의 행", seconds=10)
+    await _tick(0.01)
+    await put(desk.outbox, "late")
+    publisher.notify()
+    await until(empty, "뒤의 행", seconds=10)
+
+    assert hooks.fills == mine
+    assert set(seen) == {*mine, "other-0", "other-1", "other-2", "late"}
+    assert set(crowd) == {1}
+    _settled(desk, 3)
+    await within(publisher.stop())
+    _nothing_left(publisher)
+
+
+async def test_an_end_inside_the_drain_or_a_stray_cancel_is_revived(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    publisher._drain_interval = SOON
+    seen = delivered(publisher._eventbus)
+    fetch, broken = outbox.fetch_unpublished, [Odd()]
+
+    async def fetching(limit: int = 100) -> list[dict[str, Any]]:
+        if broken:
+            raise broken.pop()
+        return await fetch(limit)
+
+    monkeypatch.setattr(outbox, "fetch_unpublished", fetching)
+    await put(outbox, "one")
+    await publisher.start()
+    await until(lambda: seen == ["one"], "첫 행", seconds=10)
+    [task] = _live()
+    task.cancel()
+    await until(task.done, "밖에서 끊긴 태스크의 끝", seconds=10)
+    await put(outbox, "two")
+    await until(lambda: seen == ["one", "two"], "둘째 행", seconds=10)
+    assert _live() != [task]
+
+
+# ── 예외의 밖의 끝에도 드레인은 다음 행으로 간다 ──
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ["cut", *OUTSIDE])
+async def test_the_drain_goes_on_in_the_same_task(
+    desk: Desk, end: str, who: str
+) -> None:
+    """다시 뜨는 것에 기대지 않는다: 태스크가 그대로다."""
+    ending = {"cut": cut_short, **OUTSIDE}[end]
+    hooks = _end_fills_with(desk, who, ending)
+    mine = await _buy(desk, 3)
+    publisher = desk.publisher
+    publisher._drain_interval = SOON
+    await publisher.start()
+    task = publisher._task
+    await until(
+        lambda: (
+            count(desk.path, "fill_outbox WHERE published = 0") == 0
+            or (task is not None and task.done())
+        ),
+        "모든 행",
+        seconds=10,
+    )
+    assert publisher._task is task
+    assert task is not None and not task.done()
+    assert hooks.fills == mine
+    _settled(desk, 3)
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ["cut", *OUTSIDE])
+@pytest.mark.parametrize("halt", ["stop", "delete", "fault", "account", "retry"])
+async def test_the_other_orders_are_cancelled_whatever_the_end(
+    desk: Desk, hands: Hands, halt: str, end: str, who: str
+) -> None:
+    """첫 주문의 구독자가 어떻게 끝나도 나머지의 취소가 나가고 집계가 맞다."""
+    ending = {"cut": cut_short, **OUTSIDE}[end]
+    _end_cancels_with(desk, who, once(ending))
+    orders = (signal("limit"), signal("limit"), signal("limit", "sell"))
+    reply: Any = None
+    if halt == "retry":
+        asked = await refused_stop(desk, hands, *orders)
+        await _round(desk, hands)
+        asks = _asks(desk)
+        await _round(desk, hands)
+    else:
+        asked = await desk.give(*orders)
+        asks = _asks(desk)
+        halting = asyncio.ensure_future(HALTS[halt](desk))
+        await asyncio.wait({halting}, timeout=8)
+        if not halting.done():
+            desk.parked.fire(STEP_DEADLINE_SECONDS)
+        reply = await within(halting)
+
+    assert sorted(order for order, _ in asks) == sorted(asked)
+    assert [await desk.status(order) for order in asked] == ["cancelled"] * 3
+    if halt in ("stop", "delete"):
+        assert isinstance(reply, StopCleanup)
+        assert (reply.cancelled, reply.failed, reply.incomplete) == (3, 0, 0)
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ["a1", "b3"])
+async def test_a_cleanup_that_was_ended_is_carried_on_by_the_rounds(
+    desk: Desk, hands: Hands, end: str, who: str
+) -> None:
+    """그 회차가 끊긴 계좌의 정리는 남은 주문의 다시 취소가 잇는다."""
+    _end_cancels_with(desk, who, once(ENDS[end]))
+    asked = await desk.give(signal("limit"), signal("limit", "sell"))
+    await desk.suspend()
+    assert sorted([await desk.status(o) for o in asked]) == ["cancelled", "open"]
+    for _ in range(2):
+        await _round(desk, hands)
+    assert [await desk.status(order) for order in asked] == ["cancelled"] * 2
+
+
+@pytest.mark.parametrize("who", WHO)
+async def test_a_cleanup_cancelled_from_outside_still_ends(
+    desk: Desk, who: str
+) -> None:
+    """밖에서 온 취소를 다른 것으로 바꿔 올려도 정리는 거기서 끝난다."""
+    manager = desk.manager
+    assert manager is not None
+    inside = asyncio.Event()
+
+    async def swapped() -> None:
+        inside.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise Odd from None
+
+    _end_cancels_with(desk, who, swapped)
+    asked = await desk.give(signal("limit"), signal("limit", "sell"))
+    asks = _asks(desk)
+    suspending = asyncio.ensure_future(desk.suspend())
+    await within(inside.wait())
+    task = manager._suspension_cleanups[ACCOUNT]
+    task.cancel()
+    await asyncio.wait({task}, timeout=5)
+    assert task.done()
+    assert isinstance(task.exception(), Odd)
+    await within(suspending)
+    assert len(asks) == 1
+    assert sorted([await desk.status(o) for o in asked]) == ["cancelled", "open"]
+
+
+# ── 그대로 올라가는 것 ──
+
+
+class Rows:
+    """기다림이 없는 outbox. 코루틴을 손으로 돌릴 때 쓴다."""
+
+    def __init__(self, *keys: str) -> None:
+        self.left = list(keys)
+
+    async def fetch_unpublished(self, limit: int = 100) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": number,
+                "fill_dedup_key": key,
+                "payload": json.dumps(
+                    {
+                        "account_id": "other",
+                        "order_id": key,
+                        "bot_id": "z",
+                        "fill_dedup_key": key,
+                    }
+                ),
+            }
+            for number, key in enumerate(self.left)
+        ]
+
+    def is_held(self, _: str) -> bool:
+        return False
+
+    async def mark_published(self, _: int) -> None:
+        self.left.pop(0)
+
+
+def _by_hand(
+    path: str, desk: Desk, handler: Any, record: Any
+) -> Coroutine[Any, Any, Any]:
+    """두 길 가운데 하나의 코루틴. 구독자에 닿을 때까지 기다림이 없다."""
+    bus = EventBus()
+    if path == "drain":
+        bus.subscribe(OrderFilledEvent, handler)
+        rows: Any = Rows("one")
+        return FillOutboxPublisher(outbox=rows, eventbus=bus)._drain()
+    manager = desk.manager
+    assert manager is not None
+    from ante.eventbus.events import OrderCancelEvent
+
+    bus.subscribe(OrderCancelEvent, handler)
+    manager._eventbus = bus
+    manager._still_open = _yes  # type: ignore[method-assign]
+    return manager._request_cancel(record, "test")
+
+
+async def _yes(_: str) -> bool:
+    return True
+
+
+RECORD = SimpleNamespace(account_id=ACCOUNT, bot_id=BOT, strategy_id="s1", order_id="o")
+
+
+@pytest.mark.parametrize("path", ["drain", "exit"])
+@pytest.mark.parametrize("end", [KeyboardInterrupt, SystemExit, GeneratorExit])
+async def test_what_ends_the_process_goes_up(
+    desk: Desk, path: str, end: type[BaseException]
+) -> None:
+    async def handler(_: Any) -> None:
+        raise end
+
+    bus = desk.bus
+    work = _by_hand(path, desk, handler, RECORD)
+    try:
+        with pytest.raises(end):
+            work.send(None)
+    finally:
+        assert desk.manager is not None
+        desk.manager._eventbus = bus
+
+
+@pytest.mark.parametrize("path", ["drain", "exit"])
+async def test_a_closed_coroutine_closes(desk: Desk, path: str) -> None:
+    """구독자를 기다리던 코루틴을 닫으면 거기서 끝난다."""
+
+    async def handler(_: Any) -> None:
+        await asyncio.get_running_loop().create_future()
+
+    bus = desk.bus
+    work = _by_hand(path, desk, handler, RECORD)
+    try:
+        work.send(None)
+        work.close()
+    finally:
+        assert desk.manager is not None
+        desk.manager._eventbus = bus
+
+
+# ── 간격과 알림 ──
+
+
+class LoopTime:
+    """루프의 시각을 손으로 앞당긴다."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self._real = self.loop.time
+        self._ahead = 0.0
+        self.loop.time = lambda: self._real() + self._ahead  # type: ignore[method-assign]
+
+    def advance(self, seconds: float) -> None:
+        self._ahead += seconds
+
+    def restore(self) -> None:
+        self.loop.time = self._real  # type: ignore[method-assign]
+
+
+@pytest.fixture
+async def loop_time() -> AsyncIterator[LoopTime]:
+    made = LoopTime()
+    try:
+        yield made
+    finally:
+        made.restore()
+
+
+@pytest.fixture
+def notices(publisher: FillOutboxPublisher) -> list[NotificationEvent]:
+    told: list[NotificationEvent] = []
+    publisher._eventbus.subscribe(NotificationEvent, told.append)
+    return told
+
+
+@pytest.fixture
+def broken(outbox: FillOutbox, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """``on`` 인 동안 드레인이 뜻밖의 것으로 끝난다. ``tried`` 는 시도의 수다."""
+    state = SimpleNamespace(on=True, tried=0)
+    fetch = outbox.fetch_unpublished
+
+    async def fetching(limit: int = 100) -> list[dict[str, Any]]:
+        state.tried += 1
+        if state.on:
+            raise Odd
+        return await fetch(limit)
+
+    monkeypatch.setattr(outbox, "fetch_unpublished", fetching)
+    yield state
+
+
+async def _ended(publisher: FillOutboxPublisher) -> float:
+    """예약이 서기를 기다려 남은 초를 낸다."""
+    await until(
+        lambda: publisher._revival is not None and not _live(),
+        "다시 띄우기의 예약",
+        seconds=5,
+    )
+    assert _live() == []
+    assert publisher._revival is not None
+    return publisher._revival.when() - asyncio.get_running_loop().time()
+
+
+async def test_the_gaps_grow_to_a_cap_and_it_never_gives_up(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    notices: list[NotificationEvent],
+    broken: Any,
+    manual_clock: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """끝나자마자 다시 끝나도 간격만큼 쉰다. 행이 발행되면 처음의 간격부터다."""
+    await publisher.start()
+    publisher.notify()
+    gaps: list[float] = []
+    with caplog.at_level(logging.ERROR, logger="ante.trade.fill_outbox"):
+        for turn in range(1, 21):
+            left = await _ended(publisher)
+            gaps.append(round(left / LONG))
+            loop_time.advance(left - 5)
+            await _tick()
+            assert broken.tried == turn
+            broken.on = turn != 20
+            loop_time.advance(6)
+            await until(lambda t=turn: broken.tried > t, "다음 시도", seconds=5)
+    assert gaps == [1, 2, 4, *[LOOP_BACKOFF_MULTIPLIER_CAP] * 17]
+    logs = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(logs) == 20
+    assert all("Odd" in r.getMessage() and r.exc_info for r in logs)
+
+    [told] = notices
+    assert (told.title, told.level, told.category) == (TITLE, "error", "system")
+    for part in ("Odd", "미발행", "서버 로그"):
+        assert part in told.message
+
+    await put(outbox, "one")
+    publisher.notify()
+    await until(lambda: broken.tried >= 23, "발행한 드레인", seconds=5)
+    assert await _left(outbox) == []
+    broken.on = True
+    publisher.notify()
+    assert round(await _ended(publisher) / LONG) == 1
+
+
+async def test_the_notice_comes_again_after_the_interval(
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    notices: list[NotificationEvent],
+    broken: Any,
+    manual_clock: Any,
+) -> None:
+    await publisher.start()
+    publisher.notify()
+    told: list[int] = []
+    for hours in (0, 0, NOTICE_INTERVAL.total_seconds(), 0):
+        loop_time.advance(await _ended(publisher) + 1)
+        manual_clock.advance(hours)
+        tried = broken.tried
+        await until(lambda n=tried: broken.tried > n, "다음 시도", seconds=5)
+        told.append(len(notices))
+    assert told == [1, 1, 2, 2]
+
+
+@pytest.mark.parametrize("end", ["publish", "cut", "odd"])
+async def test_a_failed_notice_does_not_hold_the_fills(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    broken: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    end: str,
+) -> None:
+    """알림이 실패해도 발행은 이어지고, 다음에 끝날 때 다시 알린다."""
+    publisher._drain_interval = SOON
+    seen = delivered(publisher._eventbus)
+    publish, tries = publisher._eventbus.publish, []
+
+    async def publishing(event: Any) -> None:
+        if isinstance(event, NotificationEvent):
+            tries.append(event.title)
+            if end == "publish":
+                raise RuntimeError("가짜 실패")
+            await (cut_short() if end == "cut" else _odd())
+        await publish(event)
+
+    monkeypatch.setattr(publisher._eventbus, "publish", publishing)
+    await put(outbox, "one")
+    await publisher.start()
+    await until(lambda: len(tries) >= 2, "두 번의 알림", seconds=10)
+    broken.on = False
+    await until(lambda: seen == ["one"], "행", seconds=10)
+    assert set(tries) == {TITLE}
+
+
+# ── 종료 ──
+
+
+async def test_a_stop_while_waiting_to_revive_leaves_nothing(
+    publisher: FillOutboxPublisher, loop_time: LoopTime, broken: Any
+) -> None:
+    await publisher.start()
+    publisher.notify()
+    await _ended(publisher)
+    await within(publisher.stop())
+    _nothing_left(publisher)
+    loop_time.advance(LONG * 100)
+    await _tick()
+    assert (broken.tried, _live()) == (1, [])
+
+
+@pytest.mark.parametrize("when", ["launched", "telling", "draining"])
+async def test_a_stop_just_after_the_revival_leaves_nothing(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    broken: Any,
+    when: str,
+) -> None:
+    """다시 뜬 바로 뒤, 알림을 내는 중, 다시 뜬 뒤의 드레인 중."""
+    inside = asyncio.Event()
+
+    async def held(_: Any) -> None:
+        inside.set()
+        await asyncio.Event().wait()
+
+    if when != "launched":
+        kind = NotificationEvent if when == "telling" else OrderFilledEvent
+        publisher._eventbus.subscribe(kind, held)
+    await put(outbox, "one")
+    await publisher.start()
+    publisher.notify()
+    left = await _ended(publisher)
+    broken.on = False
+    if when == "launched":
+        publisher._launch("Odd")
+        assert len(_live()) == 1
+    else:
+        loop_time.advance(left + 1)
+        await within(inside.wait())
+    await within(publisher.stop())
+    _nothing_left(publisher)
+    loop_time.advance(LONG * 100)
+    await _tick()
+    assert _live() == []
+    assert await _left(outbox) == ["one"]
+
+
+async def test_a_stop_in_the_same_turn_as_the_end_leaves_nothing(
+    publisher: FillOutboxPublisher, broken: Any
+) -> None:
+    """태스크가 끝났고 끝의 콜백은 아직인 때. 곧바로 다시 시작해도 하나만 돈다."""
+    await publisher.start()
+    task = publisher._task
+    assert task is not None
+    again: list[bool] = []
+
+    def stop_and_start(_: Any) -> None:
+        broken.on = False
+        for work in (publisher.stop(), publisher.start()):
+            with pytest.raises(StopIteration):
+                work.send(None)
+        again.append(publisher._task is not task)
+
+    task.remove_done_callback(publisher._ended)
+    task.add_done_callback(stop_and_start)
+    task.add_done_callback(publisher._ended)
+    publisher.notify()
+    await until(lambda: again and broken.tried == 2, "새 태스크의 드레인", seconds=5)
+    assert again == [True]
+    assert publisher._revival is None
+    assert len(_live()) == 1
+    await within(publisher.stop())
+    _nothing_left(publisher)
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ["b1", "b2", "b3"])
+async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
+    desk: Desk, end: str, who: str
+) -> None:
+    """멈춤이 끊은 구독자가 다른 것으로 끝나도 멈춤의 예외가 되지 않는다."""
+    inside = asyncio.Event()
+
+    async def swapped() -> None:
+        inside.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await ENDS[end]()
+
+    _end_fills_with(desk, who, swapped)
+    await _buy(desk, 1)
+    publisher = desk.publisher
+    await publisher.start()
+    publisher.notify()
+    await within(inside.wait())
+    await within(publisher.stop())
+    _nothing_left(publisher)
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("end", ["b1", "b3"])
+async def test_the_shutdown_reaches_the_bots(boot: Boot, end: str, who: str) -> None:
+    """서버의 종료가 발행기를 지나 봇의 정지까지 간다."""
+    stack = await boot(LIVE, fund=True)
+    manager = await stack.manage()
+    inside = asyncio.Event()
+
+    async def swapped() -> None:
+        inside.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await ENDS[end]()
+
+    _end_fills_with(
+        SimpleNamespace(bot=manager.get_bot(BOT), bus=stack.bus),  # type: ignore[arg-type]
+        who,
+        swapped,
+    )
+    await stack.publisher.start()
+    await stack.order("buy", 70_000.0)
+    await stack.fill_open()
+    await within(inside.wait())
+    run = stack.run_task()
+
+    await within(_shutdown(stack.services()))
+
+    assert run.done()
+    _nothing_left(stack.publisher)
+
+
+# ── 자리의 표 ──
+
+
+def test_the_publisher_is_launched_in_one_place_that_watches_its_end() -> None:
+    path = DRAIN[0]
+    source = {path: _sources()[path]}
+    launch = (path, "FillOutboxPublisher._launch")
+    assert calls(source, "create_task") == {launch: 1}
+    assert calls(source, "add_done_callback") == {launch: 1}
+    assert calls(source, "_launch") == {
+        (path, "FillOutboxPublisher.start"): 1,
+    }
+    assert calls(source, "call_later") == {(path, "FillOutboxPublisher._ended"): 1}
+    assert calls(source, "ensure_future") == calls(source, "TaskGroup") == {}
+
+
+def test_control_another_launch_is_found() -> None:
+    line = "    async def _publish_row(self, row: dict[str, Any]) -> None:\n"
+    more = (
+        "    def _other(self) -> None:\n        asyncio.create_task(self._loop())\n\n"
+    )
+    changed = _changed(DRAIN[0], line, more + line)
+    assert calls(changed, "create_task")[(DRAIN[0], "FillOutboxPublisher._other")] == 1
