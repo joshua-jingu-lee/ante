@@ -197,6 +197,37 @@ async def test_the_order_ends_when_the_whole_history_comes(
     assert await desk.status(second.order_id) == "expired"
 
 
+@pytest.mark.parametrize(
+    ("day", "placed", "asked"),
+    [
+        ("Asia/Seoul", (14, 59, 59), (15, 0, 1)),
+        ("America/New_York", (4, 59, 59), (5, 0, 1)),
+    ],
+)
+async def test_limit_an_order_that_outlives_the_day_is_not_asked(
+    hands: Hands,
+    day: str,
+    placed: tuple[int, int, int],
+    asked: tuple[int, int, int],
+) -> None:
+    """증권사에 살아 있어도 계좌의 자정(UTC로 적은 때)을 넘으면 지난 날의 주문이다."""
+    exchange = cut_hands(hands)
+    desk = await hands.boot()
+    desk.tracker._day_zone = lambda _: ZoneInfo(day)
+    first = datetime(2026, 12, 30, *placed, tzinfo=UTC)
+    hands.clock.advance((first - clock.now(UTC)).total_seconds())
+    await desk.give(signal("limit"))
+    (order,) = await desk.open_orders()
+    (live,) = exchange.orders.values()
+    then = datetime(2026, 12, 30, *asked, tzinfo=UTC)
+    hands.clock.advance((then - clock.now(UTC)).total_seconds())
+    cleanup = await desk.stop()
+    assert (cleanup.order_failed, exchange.cancel_bodies, live.open) == (1, [], True)
+    assert "주문 취소 실패" in desk.titles()
+    await poll_through(desk)
+    assert await desk.status(order.order_id) == "expired"
+
+
 # ── 판정의 경계 ──
 
 SEOUL, NEW_YORK = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
