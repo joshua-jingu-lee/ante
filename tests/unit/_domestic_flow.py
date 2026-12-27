@@ -33,7 +33,7 @@ from ante.eventbus.events import (
 from ante.rule.base import RuleContext
 from tests.unit._account_day import ACCT, BOT, SEOUL, STRATEGY, Recorded, utc
 from tests.unit._account_day_orders import Daemon, at, live, row
-from tests.unit._budget_overlap_rig import until
+from tests.unit._async_test_utils import until
 
 LONDON = "Europe/London"
 OPENING = utc("2026-07-15T01:00")

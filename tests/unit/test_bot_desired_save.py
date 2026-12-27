@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,7 @@ from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
 from tests.unit import test_bot_entries_supervised as entries
 from tests.unit import test_bot_manager_supervised as managed
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_executor import (
     ACCT,
     BOT,
@@ -152,16 +153,6 @@ class StoreRig(Rig):
         return (
             None if found is None else (found["desired"], found["reason"], found["ran"])
         )
-
-
-async def until(condition: Callable[[], object], seconds: float = QUICK) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 상한을 넘으면 실패."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + seconds
-    while not condition():
-        if loop.time() > end:
-            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
-        await asyncio.sleep(0)
 
 
 @pytest.fixture(autouse=True)

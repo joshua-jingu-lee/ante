@@ -39,6 +39,7 @@ from ante.strategy.base import Signal
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_bot_stop_cancels_orders import ACCT, BOT, Rig
 from tests.unit.test_treasury import _gate_ready_registry
@@ -178,12 +179,7 @@ async def _until(flag: asyncio.Event) -> None:
 
 async def _one_waiter(lock: asyncio.Lock) -> None:
     """쓰기 잠금의 대기자가 생길 때까지 기한을 두고 기다린 뒤 정확히 하나인지 본다."""
-
-    async def queued() -> None:
-        while not lock._waiters:
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(queued(), timeout=5.0)
+    await until(lambda: lock._waiters, "쓰기 잠금의 대기자", seconds=5.0)
     assert len(lock._waiters or ()) == 1
 
 

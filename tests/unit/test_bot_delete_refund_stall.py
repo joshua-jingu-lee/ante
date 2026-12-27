@@ -39,6 +39,7 @@ from ante.main import _wire_bot_status_checkers
 from ante.strategy import StrategyContext
 from ante.trade.fill_outbox import FillOutbox
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_entries_supervised import EntryRig
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -49,7 +50,6 @@ from tests.unit.test_bot_manager_supervised import (
     FakePortfolioView,
     Idle,
     Swallow,
-    until,
 )
 from tests.unit.test_treasury_budget_serial import (
     HeldTransaction,

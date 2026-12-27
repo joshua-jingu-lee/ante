@@ -30,6 +30,7 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
 )
 from ante.strategy import Signal, StrategyMeta
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_delete_refund_stall import (
     BALANCE,
     BUDGET,
@@ -54,7 +55,6 @@ from tests.unit.test_bot_manager_supervised import (
     Failing,
     Idle,
     fill,
-    until,
 )
 
 AGAIN = "다시 삭제하세요"
@@ -201,7 +201,7 @@ class SubmitRig(GateRig, StallRig):
         """그 일이 낸 주문을 증권사의 응답 앞에서 붙든다."""
         self.broker.placing.close()
         self.spawn(work)
-        await until(lambda: self.broker.placing.seen, WAIT)
+        await until(lambda: self.broker.placing.seen, seconds=WAIT)
 
     async def answer(self) -> None:
         """증권사가 답하고 그 주문의 일이 모두 끝난다."""
@@ -307,7 +307,7 @@ async def test_path_stopping(rig: SubmitRig, side: str) -> None:
     await rig.held_in_cancel(rig.manager.stop_bot(BOT), Stage.STOPPING)
     deleting = asyncio.ensure_future(rig.delete())
     try:
-        await until(lambda: len(rig.sup().state.waiters) == 2, WAIT)
+        await until(lambda: len(rig.sup().state.waiters) == 2, seconds=WAIT)
         assert rig.sup().state.stage is Stage.STOPPING
         rig.broker.cancelling.open()
         with pytest.raises(BotStateConflict, match=AGAIN):
@@ -324,7 +324,7 @@ async def test_path_restart_wait(rig: SubmitRig, side: str) -> None:
     await rig.create(FAILING[side])
     await rig.treasury.allocate(BOT, BUDGET)
     await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
-    await until(lambda: rig.sup().state.stage is Stage.RESTART_WAIT, WAIT)
+    await until(lambda: rig.sup().state.stage is Stage.RESTART_WAIT, seconds=WAIT)
     await rig.in_flight(rig.bus.publish(fill()))
     await rig.refused_delete()
     rig.assert_stalled()
@@ -425,7 +425,7 @@ async def test_a_submit_ended_by_the_stop_as_unknown_does_not_stall(
     await rig.treasury.allocate(BOT, BUDGET)
     rig.broker.placing.close()
     await rig.start()
-    await until(lambda: rig.broker.placing.seen, WAIT)
+    await until(lambda: rig.broker.placing.seen, seconds=WAIT)
     await rig.delete()
     (failed,) = rig.of(OrderFailedEvent)
     assert (failed.error_code, failed.side) == (UNKNOWN_CODE, side)
@@ -478,13 +478,13 @@ async def test_the_entry_stays_until_the_order_is_tracked(
 
     rig.tracker.open_submitted = slow  # type: ignore[method-assign]
     rig.spawn(rig.ask())
-    await until(lambda: recording.seen == 1, WAIT)
+    await until(lambda: recording.seen == 1, seconds=WAIT)
     (order_id,) = rig.pending()
     assert await rig.left() == []
     (task,) = rig.tasks
     if cancelled:
         task.cancel()
-        await until(lambda: recording.seen == 2, WAIT)
+        await until(lambda: recording.seen == 2, seconds=WAIT)
         assert rig.pending() == [order_id]
     await rig.refused_delete()
     rig.assert_stalled()
@@ -511,12 +511,12 @@ async def test_the_entry_covers_the_failure_but_not_a_refusal(
         await rig.in_flight(rig.ask())
         await rig.refused_delete()
         rig.spawn(rig.ask())
-        await until(lambda: failing.seen, WAIT)
+        await until(lambda: failing.seen, seconds=WAIT)
         assert len(rig.broker.placed) == 1
         assert len(rig.pending()) == 1
         return
     rig.spawn(rig.ask())
-    await until(lambda: failing.seen, WAIT)
+    await until(lambda: failing.seen, seconds=WAIT)
     assert len(rig.pending()) == 1
     await rig.refused_delete()
     failing.open()
@@ -575,9 +575,9 @@ async def test_two_submits_of_one_order_id_have_two_entries(rig: SubmitRig) -> N
         order_type="market",
     )
     rig.spawn(rig.gateway._on_order_approved(event))
-    await until(lambda: first.seen, WAIT)
+    await until(lambda: first.seen, seconds=WAIT)
     rig.spawn(rig.gateway._on_order_approved(dataclasses.replace(event)))
-    await until(lambda: second.seen, WAIT)
+    await until(lambda: second.seen, seconds=WAIT)
     assert rig.pending() == ["same", "same"]
     first.open()
     await asyncio.wait_for(rig.tasks[0], QUICK)
@@ -607,7 +607,7 @@ async def test_a_strategy_stuck_on_the_submit_notice_can_be_deleted(
     else:
         await rig.running(StuckRelay)
         rig.spawn(rig.bus.publish(_external()))
-    await until(lambda: told.seen, WAIT)
+    await until(lambda: told.seen, seconds=WAIT)
     assert len(await rig.left()) == 1
     await rig.delete()
     await rig.assert_deleted()
@@ -621,7 +621,7 @@ async def test_a_strategy_stuck_on_the_failure_notice_can_be_deleted(
     await rig.rested(StuckOnFailure)
     rig.broker.fails = RuntimeError("결함")
     rig.spawn(rig.bus.publish(fill()))
-    await until(lambda: told.seen, WAIT)
+    await until(lambda: told.seen, seconds=WAIT)
     await rig.delete()
     await rig.assert_deleted()
     assert rig.broker.cancelled == []
@@ -650,7 +650,7 @@ async def test_the_reservation_is_freed_before_the_entry_ends(rig: SubmitRig) ->
     rig.bus.subscribe(OrderFailedEvent, lambda _event: freeing.pass_by(), priority=2)
     rig.broker.fails = RuntimeError("결함")
     rig.spawn(rig.ask(side="buy"))
-    await until(lambda: freeing.seen, WAIT)
+    await until(lambda: freeing.seen, seconds=WAIT)
     assert rig.treasury.get_reservations(BOT) == {}
     assert len(rig.pending()) == 1
     freeing.open()
@@ -713,7 +713,7 @@ class Turns:
         await self.settled(side)
 
     async def settled(self, side: str) -> None:
-        await until(lambda: side in self.at or self.tasks[side].done(), WAIT)
+        await until(lambda: side in self.at or self.tasks[side].done(), seconds=WAIT)
 
     def release(self) -> None:
         self.free = True

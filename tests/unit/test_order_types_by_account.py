@@ -39,6 +39,7 @@ from ante.eventbus.events import (
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from ante.rule import engine as engine_module
+from tests.unit._async_test_utils import until
 from tests.unit._order_type_chain import ACCT, BOT, PRICE, SYMBOL, Chain
 from tests.unit._readiness_gate_helpers import make_account
 
@@ -912,11 +913,12 @@ class Telegram(NotificationAdapter):
 async def until_idle(service: NotificationService) -> None:
     """줄에 넣은 알림을 작업자가 모두 처리할 때까지 기다린다."""
 
-    async def poll() -> None:
-        while service._queue or service._critical or not _rested(service._drain_task):
-            await asyncio.sleep(0)
+    def idle() -> bool:
+        return not (service._queue or service._critical) and _rested(
+            service._drain_task
+        )
 
-    await asyncio.wait_for(poll(), 5)
+    await until(idle, "알림 줄의 끝", seconds=5)
 
 
 def _rested(task: asyncio.Task[None] | None) -> bool:

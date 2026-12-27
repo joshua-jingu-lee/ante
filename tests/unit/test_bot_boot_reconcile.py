@@ -49,6 +49,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
 from tests.unit import test_bot_manager_supervised as managed
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, hold_drop, stop_all_waiting
 from tests.unit.test_account_suspend_all_blocks_first import _buy, _rule_engine
 from tests.unit.test_bot_desired_save import HeldDb
@@ -261,15 +262,13 @@ class Server:
         if closing is None:
             closing = asyncio.ensure_future(self.manager.stop_all())
 
-        async def drive() -> None:
-            while not closing.done():
-                self.clock.wake_others()
-                if any(kind == "cap" for _, kind in self.clock.describe()):
-                    fire()
-                await asyncio.sleep(0)
+        def wake() -> None:
+            self.clock.wake_others()
+            if any(kind == "cap" for _, kind in self.clock.describe()):
+                fire()
 
         try:
-            await asyncio.wait_for(drive(), QUICK)
+            await until(closing.done, "닫기의 끝", seconds=QUICK, each=wake)
             closing.result()
         finally:
             await self._finish()
@@ -297,16 +296,6 @@ class Server:
 
 async def _noop() -> None:
     """앞선 사건을 다 넘긴 뒤 쉼임을 알리는 빈 편집."""
-
-
-async def until(condition: Callable[[], object], seconds: float = QUICK) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 상한을 넘으면 실패."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + seconds
-    while not condition():
-        if loop.time() > end:
-            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
-        await asyncio.sleep(0)
 
 
 class Boots:

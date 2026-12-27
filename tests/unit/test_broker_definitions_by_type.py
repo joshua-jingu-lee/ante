@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import itertools
 import json
@@ -43,6 +42,7 @@ from ante.rule.defaults import resolve_effective_rules
 from ante.rule.engine import RULE_REGISTRY, build_rules
 from ante.rule.manager import RuleEngineManager
 from ante.treasury.treasury import Treasury
+from tests.unit._async_test_utils import until
 
 REGISTERED = ("kis-domestic", "test", "mock")
 UNREGISTERED = (
@@ -387,9 +387,7 @@ async def test_an_adapter_without_a_symbol_keeps_the_previous_amount(
     treasury._purchasable_amount = 7_777.0
 
     treasury.start_sync(adapter, _history(), interval_seconds=0)
-    async with asyncio.timeout(5):
-        while adapter.get_account_balance.await_count < 2:
-            await asyncio.sleep(0)
+    await until(lambda: adapter.get_account_balance.await_count >= 2, seconds=5)
     await treasury.stop_sync()
 
     failures = [r for r in caplog.records if "잔고 동기화 실패" in r.getMessage()]

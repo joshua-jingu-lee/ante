@@ -80,6 +80,7 @@ from ante.strategy.snapshot import StrategySnapshot
 from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import break_drop, restore_drop
 
 ACCT = "acc-test"
@@ -405,16 +406,6 @@ async def turn(times: int = 3) -> None:
             await asyncio.sleep(0)
 
 
-async def until(condition: Callable[[], object], seconds: float = 30.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 넉넉한 상한을 넘으면 실패."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + seconds
-    while not condition():
-        if loop.time() > end:
-            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
-        await asyncio.sleep(0)
-
-
 @pytest.fixture(autouse=True)
 def _reset_calls() -> None:
     Calls.starts = 0
@@ -437,7 +428,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         for gate in made.gated.gates:
             gate.set()
         if hasattr(made, "sup"):
-            await until(lambda: made.sup._step is None, 5.0)
+            await until(lambda: made.sup._step is None, seconds=5.0)
             await made.sup.close()
             closing = asyncio.ensure_future(made.executor.close(0.0))
             await until(lambda: closing.done() or made.exec_clock.live(0.0) > 0)
@@ -821,7 +812,7 @@ async def test_a_suspension_goes_on_after_its_drop_raises(
     rig.sup.put(AccountSuspended())
     await until(
         lambda: not rig.sup.blocking and rig.sup.state.stage is Stage.IDLE,
-        5,
+        seconds=5,
     )
     assert rig.sup.state.account_suspended
     assert _drop_failures(caplog) == ["ERROR"]
@@ -1009,7 +1000,7 @@ async def test_new_run_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> No
     await rig.bot._signal_lock.acquire()
     try:
         task = asyncio.ensure_future(rig.bot._supervised_step(run, []))
-        await until(lambda: rig.bot._signal_lock._waiters, 5)
+        await until(lambda: rig.bot._signal_lock._waiters, seconds=5)
         new = rig.bot.begin_run(run.number + 1)
     finally:
         rig.bot._signal_lock.release()
@@ -1017,7 +1008,7 @@ async def test_new_run_while_waiting_for_the_lock_skips_the_step(rig: Rig) -> No
         assert await asyncio.wait_for(task, 5) is False
         fresh = rig.bot.strategy
         assert isinstance(fresh, Counted) and fresh is not old
-        await until(lambda: fresh.steps == 1, 5)
+        await until(lambda: fresh.steps == 1, seconds=5)
         assert not run.orders_closed
         assert old.steps == 0
         assert [e.result for e in rig.of(BotStepCompletedEvent)] == ["success"]

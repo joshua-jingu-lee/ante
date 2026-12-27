@@ -82,6 +82,7 @@ from ante.strategy.registry import StrategyRegistry
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting, wait_closing
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
@@ -418,16 +419,6 @@ async def turn(times: int = 3) -> None:
             await asyncio.sleep(0)
 
 
-async def until(condition: Callable[[], object], seconds: float = 30.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 실제 시간의 넉넉한 상한을 넘으면 실패."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + seconds
-    while not condition():
-        if loop.time() > end:
-            raise AssertionError(f"{seconds}초 안에 조건이 서지 않았다")
-        await asyncio.sleep(0)
-
-
 def fill(bot_id: str = BOT) -> OrderFilledEvent:
     return OrderFilledEvent(
         order_id="o1",
@@ -539,7 +530,7 @@ async def test_1_start_and_stop_after_delete_are_not_found(rig: Rig) -> None:
     assert BOT not in rig.manager._supervisors
     assert BOT not in rig.manager._executors
     task = supervisor._task
-    await until(lambda: task is not None and task.done(), 5)
+    await until(lambda: task is not None and task.done(), seconds=5)
     with pytest.raises(BotAlreadyExistsError):
         await rig.create()
 
@@ -1859,7 +1850,7 @@ async def test_table_start_after_a_stalled_delete_is_not_found(rig: Rig) -> None
     executor = rig.manager._executors[BOT]
     gate.set()
     await until(lambda: executor.orphans == frozenset())
-    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
     assert BOT not in rig.manager._executors
     assert executor in rig.manager._retired
 
@@ -1901,7 +1892,7 @@ async def test_3683_late_save_after_a_stall_ends_the_delete_with_one_alert(
         await _stall_the_save(rig, gate)
         assert len(rig.notes(CLEANUP_TITLE)) == 1
         gate.set()
-        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
         assert supervisor.state.stage is Stage.DELETED
         assert bot.status is BotStatus.DELETED
         assert len(rig.notes(CLEANUP_TITLE)) == 1
@@ -1925,14 +1916,14 @@ async def test_3683_cancelled_delete_caller_still_retires_the_bot(rig: Rig) -> N
         deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         await until(lambda: rig.gated.saving != [])
         deleting.cancel()
-        await until(deleting.done, 5)
+        await until(deleting.done, seconds=5)
         assert deleting.cancelled()
         gate.set()
-        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
         assert BOT not in rig.manager._executors
         assert executor in rig.manager._retired
         task = supervisor._task
-        await until(lambda: task is not None and task.done(), 5)
+        await until(lambda: task is not None and task.done(), seconds=5)
         assert supervisor.blocking
         assert supervisor.state.stage is Stage.DELETED
         assert bot.status is BotStatus.DELETED
@@ -1957,7 +1948,9 @@ async def test_3683_request_holding_the_supervisor_after_the_hook_is_not_found(
     monkeypatch.setattr(rig.manager, "_retire", retire_then_ask)
     cleanup = await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
     assert cleanup is not None
-    await until(lambda: late != [] and late[0] is not None and late[0].done(), 5)
+    await until(
+        lambda: late != [] and late[0] is not None and late[0].done(), seconds=5
+    )
     with pytest.raises(BotNotFoundError):
         rig.manager._answered(bot, late[0].result())
 
@@ -1991,10 +1984,12 @@ async def test_3683_late_save_during_the_shutdown_closes_the_bot_once(
     try:
         await _stall_the_save(rig, gate)
         closing = asyncio.ensure_future(rig.manager.stop_all())
-        await until(lambda: rig.clock.live(SHUTDOWN_RUN_DEADLINE_SECONDS) == 1, 5)
+        await until(
+            lambda: rig.clock.live(SHUTDOWN_RUN_DEADLINE_SECONDS) == 1, seconds=5
+        )
         assert not closing.done()
         gate.set()
-        await until(lambda: BOT not in rig.manager._supervisors, 5)
+        await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
         await _drive(rig, closing)
         assert closes == {"supervisor": 1, "executor": 1}
         assert supervisor.state.stage is Stage.DELETED
@@ -2307,10 +2302,10 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
     )
     tasks = [first]
     try:
-        await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1, 5)
+        await until(lambda: rig.clock.live(RUN_TIMEOUT) == 1, seconds=5)
         starting = asyncio.ensure_future(rig.manager.start_bot(BOT))
         tasks.append(starting)
-        await until(lambda: len(rig.sup().state.waiters) == 2, 5)
+        await until(lambda: len(rig.sup().state.waiters) == 2, seconds=5)
         stops = [first]
         if not telegram_first:
             second = asyncio.ensure_future(
@@ -2318,7 +2313,7 @@ async def test_overlap_with_telegram_stop_sets_the_stop_alert(
             )
             tasks.append(second)
             stops.append(second)
-            await until(starting.done, 5)
+            await until(starting.done, seconds=5)
         assert not first.done()
         rig.clock.fire(RUN_TIMEOUT)
         cleanups = await asyncio.wait_for(asyncio.gather(*stops), 5)
@@ -2378,9 +2373,9 @@ async def test_consecutive_timeouts_end_the_run(rig: Rig, case: str) -> None:
     try:
         await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
         if case == "limit":
-            await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+            await until(lambda: rig.clock.live(COOLDOWN) == 1, seconds=5)
         else:
-            await until(lambda: Calls.steps >= Slow.hang + 2, 5)
+            await until(lambda: Calls.steps >= Slow.hang + 2, seconds=5)
     finally:
         Slow.hang = 3
     steps = [
@@ -2441,8 +2436,8 @@ async def test_late_edit_does_not_restore_after_a_start(
     executor = rig.manager._executors[BOT]
     try:
         editing = asyncio.ensure_future(rig.manager.change_strategy(BOT, "s-next"))
-        await until(lambda: saving == ["s-next"], 5)
-        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1, 5)
+        await until(lambda: saving == ["s-next"], seconds=5)
+        await until(lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1, seconds=5)
         rig.clock.fire(STEP_DEADLINE_SECONDS)
         with pytest.raises(BotStateConflict) as refused:
             await asyncio.wait_for(editing, 5)
@@ -2451,7 +2446,7 @@ async def test_late_edit_does_not_restore_after_a_start(
         [late] = executor.orphans
     finally:
         gate.set()
-    await until(lambda: executor.orphans == frozenset(), 5)
+    await until(lambda: executor.orphans == frozenset(), seconds=5)
     error = late.exception()
     assert isinstance(error, RuntimeError) and str(error) == "save failed"
     assert bot.status is BotStatus.RUNNING

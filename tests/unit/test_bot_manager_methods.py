@@ -21,6 +21,7 @@ from ante.strategy import (
     StrategyMeta,
 )
 from ante.strategy.registry import StrategyRegistry
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_restore import _ContextFactory, _register
 
 # ── Fake 구현체 ──────────────────────────────────
@@ -72,16 +73,6 @@ class FailingStrategy(Strategy):
         return []
 
 
-async def _until(condition, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(spin(), seconds)
-
-
 async def _restart_wait_bot(manager, ctx):
     """실제 실패로 재시작 대기(표시 ERROR)에 둔 봇."""
     config = BotConfig(
@@ -90,7 +81,7 @@ async def _restart_wait_bot(manager, ctx):
     FailingStrategy.failed = False
     bot = await manager.create_bot(config, FailingStrategy, ctx)
     await manager.start_bot("bot1")
-    await _until(lambda: bot.status == BotStatus.ERROR)
+    await until(lambda: bot.status == BotStatus.ERROR)
     return bot
 
 

@@ -14,6 +14,7 @@ import pytest
 
 from ante.bot.exceptions import BotSignalChannelBusy, SignalChannelRegistryFrozen
 from ante.bot.signal_channel_registry import ChannelHandle, SignalChannelRegistry
+from tests.unit._async_test_utils import until
 
 pytestmark = pytest.mark.asyncio
 
@@ -282,16 +283,6 @@ def _external_strategy_cls():
     return ExternalStrategy
 
 
-async def _until(condition, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(spin(), seconds)
-
-
 @pytest.fixture
 async def lifecycle(tmp_path):
     """registry·SignalKeyManager 를 주입한 BotManager 와 등록된 placeholder 핸들."""
@@ -402,7 +393,7 @@ async def test_run_failure_closes_channel_as_bot_stopped(
 
     monkeypatch.setattr(bot._strategy_cls, "on_step", lambda self, c: boom(c))
     await manager.start_bot("bot-1")
-    await _until(
+    await until(
         lambda: (
             handle.closed and [n.title for n in lifecycle["notifications"]] == titles
         )

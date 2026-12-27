@@ -25,6 +25,7 @@ import ante.gateway.gateway as gateway_module
 from ante.account.models import TradingMode
 from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
+from tests.unit._async_test_utils import until
 from tests.unit._ending_rig import (
     CANCEL,
     COST,
@@ -43,7 +44,7 @@ from tests.unit._ending_rig import (
     ends,
 )
 from tests.unit._readiness_gate_helpers import ready_registry
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, LOST, UNKNOWN, until, within
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, LOST, UNKNOWN, within
 
 NOT_SENT = "증권사로 보내기 전에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
 CUT_CANCEL = (

@@ -35,14 +35,9 @@ from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotNotAcceptingSignals, BotNotFoundError
 from ante.bot.executor import SAVE_DEADLINE_SECONDS
 from ante.core import Database
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_edit_delete_overlap import Gate, OverlapRig, Receiving
-from tests.unit.test_bot_manager_supervised import (
-    BOT,
-    Calls,
-    Idle,
-    Swallow,
-    until,
-)
+from tests.unit.test_bot_manager_supervised import BOT, Calls, Idle, Swallow
 
 ORDER = "ord-1"
 OLD_ID = f"s-{BOT}"

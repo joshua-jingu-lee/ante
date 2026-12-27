@@ -20,6 +20,7 @@ from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
 from ante.broker.kis_response import KISOverseasPrice
 from ante.broker.models import StopLimitTerms
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 from tests.unit.kis_overseas_adapter_kit import (
     CONFIG,
     LIVE,
@@ -305,8 +306,7 @@ async def test_disconnecting_during_a_load_is_a_broker_error() -> None:
     adapter, wire = overseas(replies)
     asked = asyncio.create_task(adapter.get_current_price("AAPL"))
     async with asyncio.timeout(10):
-        while not wire.open:
-            await asyncio.sleep(0)
+        await until(lambda: wire.open)
         await adapter.disconnect()
         with pytest.raises(BrokerError, match="받지 못했습니다"):
             await asked

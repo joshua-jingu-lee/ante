@@ -12,6 +12,7 @@ from ante.eventbus.bus import EventBus
 from ante.eventbus.events import NotificationEvent
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
+from tests.unit._async_test_utils import until
 
 
 @pytest.fixture
@@ -196,16 +197,8 @@ def _alert(level: str = "error", **kwargs) -> NotificationEvent:
     return NotificationEvent(level=level, title=TITLE, message=BODY, **kwargs)
 
 
-async def _until(predicate, *, guard: float = 5.0) -> None:
-    async def _poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout=guard)
-
-
 async def _drained(svc: NotificationService) -> None:
-    await _until(
+    await until(
         lambda: (
             not svc._critical
             and not svc._queue
@@ -273,7 +266,7 @@ class TestFailedSendDoesNotCountAsSent:
         svc, bus = _live(adapter)
 
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
-        await _until(lambda: adapter.started == 1)
+        await until(lambda: adapter.started == 1)
         task = svc._drain_task
         await svc.stop(grace=0.05)
         assert task is not None and task.cancelled()
@@ -290,7 +283,7 @@ class TestFailedSendDoesNotCountAsSent:
         await svc.stop()
 
         first = asyncio.create_task(bus.publish(_alert()))
-        await _until(lambda: adapter.started == 1)
+        await until(lambda: adapter.started == 1)
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
         assert adapter.started == 1
 
@@ -312,7 +305,7 @@ class TestFailedSendDoesNotCountAsSent:
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
         manual_clock.advance(61)
         resend = asyncio.create_task(bus.publish(_alert()))
-        await _until(lambda: adapter.started == 2)
+        await until(lambda: adapter.started == 2)
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
         assert adapter.started == 2
 
@@ -346,7 +339,7 @@ class TestFailedSendDoesNotCountAsSent:
         await svc.stop()
 
         first = asyncio.create_task(bus.publish(_alert()))
-        await _until(lambda: adapter.started == 1)
+        await until(lambda: adapter.started == 1)
         manual_clock.advance(61)
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
         gate.set()
@@ -377,7 +370,7 @@ class TestFailedSendDoesNotCountAsSent:
         for _ in range(3):
             await asyncio.wait_for(bus.publish(_alert()), timeout=0.5)
             manual_clock.advance(10)
-        await _until(lambda: adapter.started == 1)
+        await until(lambda: adapter.started == 1)
         assert len(svc._queue) == 3
 
         gate.set()
@@ -410,7 +403,7 @@ class TestOnlyRecordingCallsAreUndone:
         await svc.stop()
 
         first = asyncio.create_task(bus.publish(_alert()))
-        await _until(lambda: adapter.started == 1)
+        await until(lambda: adapter.started == 1)
         await asyncio.wait_for(bus.publish(_alert()), timeout=1.0)
         gate.set()
         await asyncio.wait_for(first, timeout=1.0)

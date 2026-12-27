@@ -16,6 +16,7 @@ from ante.bot.exceptions import BotStateConflict
 from ante.bot.leftover_orders import INTERVAL_SECONDS
 from ante.core import clock
 from ante.eventbus.events import AccountSuspendedEvent, OrderCancelEvent
+from tests.unit._async_test_utils import until
 from tests.unit._first_cancels import ticking
 from tests.unit._leftover_rig import (
     launch,
@@ -36,7 +37,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 from tests.unit.test_leftover_orders_live import (

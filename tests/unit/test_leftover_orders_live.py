@@ -32,6 +32,7 @@ from ante.eventbus.events import (
     OrderCancelFailedEvent,
 )
 from ante.main import _restore_bots
+from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import VIRTUAL, Stack
 from tests.unit._first_cancels import ANSWERS, HALTS, KINDS, fault, first_cancels, hang
 from tests.unit._kis_wire import adapter
@@ -56,7 +57,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 from tests.unit.test_bot_desired_save import HeldDb
