@@ -463,6 +463,8 @@ async def applied(made: Daemon, name: str) -> dict[str, Any]:
 async def test_a_fill_of_an_unknown_account_is_applied_with_a_warning(
     everyone: Daemon, caplog: pytest.LogCaptureFixture
 ) -> None:
+    assert everyone.services.account_service.market(GHOST) == ("KRX", "KRW")
+    caplog.clear()
     with caplog.at_level(logging.WARNING, logger="ante.account.service"):
         assert await broker_fill(everyone, GHOST, "KRX") == 4.0
         warned = [r.getMessage() for r in caplog.records if GHOST in r.getMessage()]
