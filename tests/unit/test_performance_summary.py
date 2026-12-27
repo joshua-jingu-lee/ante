@@ -58,19 +58,22 @@ class TestGetDailySummary:
     async def test_daily_summary_basic(self):
         db = AsyncMock()
         db.fetch_all = AsyncMock(
-            return_value=[
-                {
-                    "trade_date": "2026-03-10",
-                    "realized_pnl": 15000.0,
-                    "trade_count": 3,
-                    "win_count": 2,
-                },
-                {
-                    "trade_date": "2026-03-11",
-                    "realized_pnl": -5000.0,
-                    "trade_count": 2,
-                    "win_count": 0,
-                },
+            side_effect=[
+                [],
+                [
+                    {
+                        "trade_date": "2026-03-10",
+                        "realized_pnl": 15000.0,
+                        "trade_count": 3,
+                        "win_count": 2,
+                    },
+                    {
+                        "trade_date": "2026-03-11",
+                        "realized_pnl": -5000.0,
+                        "trade_count": 2,
+                        "win_count": 0,
+                    },
+                ],
             ]
         )
 
@@ -111,8 +114,8 @@ class TestGetDailySummary:
         call_args = db.fetch_all.call_args
         query = call_args[0][0]
         params = call_args[0][1]
-        assert "date(t.timestamp, '+9 hours') >= ?" in query
-        assert "date(t.timestamp, '+9 hours') <= ?" in query
+        assert "trade_day(t.timestamp, t.account_id) >= ?" in query
+        assert "trade_day(t.timestamp, t.account_id) <= ?" in query
         assert "2026-03-01" in params
         assert "2026-03-31" in params
 
@@ -134,21 +137,24 @@ class TestGetWeeklySummary:
 
         db = AsyncMock()
         db.fetch_all = AsyncMock(
-            return_value=[
-                {
-                    "week_start": "2026-03-09",
-                    "week_end": "2026-03-15",
-                    "realized_pnl": 30000.0,
-                    "trade_count": 5,
-                    "win_count": 3,
-                },
-                {
-                    "week_start": "2026-03-16",
-                    "week_end": "2026-03-22",
-                    "realized_pnl": -10000.0,
-                    "trade_count": 4,
-                    "win_count": 1,
-                },
+            side_effect=[
+                [],
+                [
+                    {
+                        "week_start": "2026-03-09",
+                        "week_end": "2026-03-15",
+                        "realized_pnl": 30000.0,
+                        "trade_count": 5,
+                        "win_count": 3,
+                    },
+                    {
+                        "week_start": "2026-03-16",
+                        "week_end": "2026-03-22",
+                        "realized_pnl": -10000.0,
+                        "trade_count": 4,
+                        "win_count": 1,
+                    },
+                ],
             ]
         )
 
@@ -209,21 +215,24 @@ class TestGetMonthlySummary:
     async def test_monthly_summary_basic(self):
         db = AsyncMock()
         db.fetch_all = AsyncMock(
-            return_value=[
-                {
-                    "yr": 2026,
-                    "mo": 1,
-                    "realized_pnl": 50000.0,
-                    "trade_count": 10,
-                    "win_count": 7,
-                },
-                {
-                    "yr": 2026,
-                    "mo": 2,
-                    "realized_pnl": -20000.0,
-                    "trade_count": 8,
-                    "win_count": 3,
-                },
+            side_effect=[
+                [],
+                [
+                    {
+                        "yr": 2026,
+                        "mo": 1,
+                        "realized_pnl": 50000.0,
+                        "trade_count": 10,
+                        "win_count": 7,
+                    },
+                    {
+                        "yr": 2026,
+                        "mo": 2,
+                        "realized_pnl": -20000.0,
+                        "trade_count": 8,
+                        "win_count": 3,
+                    },
+                ],
             ]
         )
 
@@ -249,7 +258,7 @@ class TestGetMonthlySummary:
         call_args = db.fetch_all.call_args
         query = call_args[0][0]
         params = call_args[0][1]
-        assert "strftime('%Y', t.timestamp, '+9 hours') = ?" in query
+        assert "strftime('%Y', trade_day(t.timestamp, t.account_id)) = ?" in query
         assert "2026" in params
 
     @pytest.mark.asyncio
@@ -441,7 +450,7 @@ class TestSummaryStrategyIdFilter:
         await tracker.get_monthly_summary(year=2026, strategy_id="strat-1")
 
         query, params = db.fetch_all.call_args[0]
-        assert "strftime('%Y', t.timestamp, '+9 hours') = ?" in query
+        assert "strftime('%Y', trade_day(t.timestamp, t.account_id)) = ?" in query
         assert "t.strategy_id = ?" in query
         assert "2026" in params
         assert "strat-1" in params

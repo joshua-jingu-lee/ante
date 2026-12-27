@@ -425,7 +425,8 @@ def _snapshot_treasury(**methods: Any) -> Any:
     treasury_obj = MagicMock()
     for name, mock in methods.items():
         setattr(treasury_obj, name, mock)
-    return patch(_TREASURY_CM, new=_yielding_cm((treasury_obj, MagicMock())))
+    db = MagicMock(fetch_all=AsyncMock(return_value=[]))
+    return patch(_TREASURY_CM, new=_yielding_cm((treasury_obj, db)))
 
 
 @pytest.mark.parametrize("mode", _MODES)

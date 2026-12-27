@@ -135,37 +135,18 @@ def test_iso_to_kis_date_output_has_no_separator() -> None:
 
 
 @pytest.mark.parametrize(
-    ("now", "expected"),
+    ("today", "expected"),
     [
         pytest.param(
-            datetime(2026, 6, 11, 3, 0, tzinfo=UTC),
-            (date(2026, 6, 4), date(2026, 6, 11)),
-            id="kst-noon",
+            date(2026, 6, 11), (date(2026, 6, 4), date(2026, 6, 11)), id="week"
         ),
         pytest.param(
-            datetime(2026, 6, 11, 14, 59, 59, tzinfo=UTC),
-            (date(2026, 6, 4), date(2026, 6, 11)),
-            id="just-before-kst-midnight",
-        ),
-        pytest.param(
-            datetime(2026, 6, 11, 15, 0, tzinfo=UTC),
-            (date(2026, 6, 5), date(2026, 6, 12)),
-            id="kst-midnight",
-        ),
-        pytest.param(
-            datetime(2026, 3, 3, 9, 0, tzinfo=timezone(timedelta(hours=9))),
-            (date(2026, 2, 24), date(2026, 3, 3)),
-            id="across-month",
+            date(2026, 3, 3), (date(2026, 2, 24), date(2026, 3, 3)), id="across-month"
         ),
     ],
 )
-def test_default_order_history_range_is_the_kst_week_ending_today(
-    now: datetime, expected: tuple[date, date]
+def test_default_order_history_range_is_the_week_ending_today(
+    today: date, expected: tuple[date, date]
 ) -> None:
-    """#3057: 기본 구간은 「지금」의 KST 날짜와 그 달력 7일 전이다."""
-    assert default_order_history_range(now) == expected
-
-
-def test_default_order_history_range_rejects_naive_datetime() -> None:
-    with pytest.raises(ValueError, match="tz-aware"):
-        default_order_history_range(datetime(2026, 6, 11, 12, 0))
+    """#3057, #3916: 기본 구간은 받은 오늘과 그 달력 7일 전이다."""
+    assert default_order_history_range(today) == expected

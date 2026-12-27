@@ -319,7 +319,7 @@
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `date` | `str` | — | KST의 날짜(`YYYY-MM-DD`). |
+| `date` | `str` | — | 계좌의 하루의 날짜(`YYYY-MM-DD`). |
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
@@ -330,8 +330,8 @@
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `week_start` | `str` | — | 그 주의 월요일의 KST 날짜(`YYYY-MM-DD`). |
-| `week_end` | `str` | — | 그 주의 일요일의 KST 날짜(`YYYY-MM-DD`). |
+| `week_start` | `str` | — | 그 주의 월요일의 날짜(`YYYY-MM-DD`). |
+| `week_end` | `str` | — | 그 주의 일요일의 날짜(`YYYY-MM-DD`). |
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
@@ -342,8 +342,8 @@
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `year` | `int` | — | KST 기준의 연도. |
-| `month` | `int` | — | KST 기준의 월(1~12). |
+| `year` | `int` | — | 계좌의 하루의 연도. |
+| `month` | `int` | — | 계좌의 하루의 월(1~12). |
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
@@ -369,7 +369,7 @@
 | `sharpe_ratio` | `float \| None` | `None` | 샤프 비율 — 백테스트와 같은 정의(일간 수익률, `√252` 연환산, 무위험 이자율 0). 값을 내지 않는 경우는 성과 추적 스펙의 「샤프 비율」. |
 | `first_trade_at` | `datetime \| None` | `None` |  |
 | `last_trade_at` | `datetime \| None` | `None` |  |
-| `active_days` | `int` | `0` | 체결 거래(매수 포함)가 있는 KST 날짜의 수. |
+| `active_days` | `int` | `0` | 체결 거래(매수 포함)가 있는 계좌의 하루의 수. |
 
 ## BotBudget
 
