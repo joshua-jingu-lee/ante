@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ante.account.errors import InvalidAccountIdError
+from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
@@ -65,10 +67,13 @@ class TradeRecorder:
         db: Database,
         position_history: PositionHistory,
         instrument_service: InstrumentService | None = None,
+        *,
+        market: Callable[[str], Market] = lambda _: account_market(None),
     ) -> None:
         self._db = db
         self._position_history = position_history
         self._instrument_service = instrument_service
+        self._market = market
         self._eventbus: EventBus | None = None
         self._fill_dedup_guard = FillDedupGuard()
 

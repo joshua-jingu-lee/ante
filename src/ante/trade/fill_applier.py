@@ -6,12 +6,13 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 from uuid import uuid4
 
+from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.uncancelled import run_to_end
@@ -53,6 +54,7 @@ class FillApplier:
         eventbus: EventBus,
         outbox: FillOutbox | None = None,
         publisher: FillOutboxPublisher | None = None,
+        market: Callable[[str], Market] = lambda _: account_market(None),
     ) -> None:
         self._db = db
         self._tracker = order_tracker
@@ -60,6 +62,7 @@ class FillApplier:
         self._eventbus = eventbus
         self._outbox = outbox
         self._publisher = publisher
+        self._market = market
         self._lock = asyncio.Lock()
 
     async def apply_cumulative(
