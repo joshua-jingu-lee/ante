@@ -1445,7 +1445,7 @@ class BotManager:
         ctx: StrategyContext,
         account: Any,
         row: DesiredRow | None,
-        mark: StopMark,
+        mark: StopMark = StopMark(),
     ) -> Bot:
         """새 길의 등록: 봇과 실행기와 감독자를 만들어 잇고 감독자를 띄운다."""
         bot_id = config.bot_id

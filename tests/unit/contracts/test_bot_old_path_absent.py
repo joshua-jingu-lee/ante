@@ -171,7 +171,7 @@ EXPECTED_STATUS_COMPARISONS = [
     ),
     (
         _MANAGER,
-        "BotManager.owed_of",
+        "BotManager._is_suspended",
         "account.status == AccountStatus.SUSPENDED",
         "목록에 없는 봇의 남은 주문을 가를 때 계좌의 상태를 읽는다 — 봇의 상태를"
         " 견주거나 바꾸지 않으므로 옛 길을 되살리지 않는다",

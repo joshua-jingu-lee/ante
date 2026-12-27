@@ -298,7 +298,7 @@ EXPECTED_ID_LOOKUPS = [
         "(bot := self._bots.get(bot_id)) is not None",
         "계좌의 봇 고르기",
     ),
-    (_MANAGER, "BotManager.still_owed", "bot_id not in self._bots", _LEFTOVER),
+    (_MANAGER, "BotManager.still_owed", "bot_id in self._bots", _LEFTOVER),
     (_MANAGER, "BotManager.owed_of", "bot_id in self._bots", _LEFTOVER),
 ]
 
@@ -332,7 +332,7 @@ EXPECTED_OUTSIDE_READS = [
     ),
     (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
     (_MANAGER, "BotManager._assign_supervised", "supervisor.handled", _PREFILTER),
-    (_MANAGER, "BotManager.is_cleaning", "supervisor.state", _LEFTOVER),
+    (_MANAGER, "BotManager._cleaning", "supervisor.state", _LEFTOVER),
     (_MANAGER, "BotManager._owed_now", "supervisor.state", _LEFTOVER),
 ]
 
@@ -407,6 +407,7 @@ OTHER_COROUTINES = {
     "_request_cancel": _SWEEP,
     "recancel": _LEFTOVER,
     "owed_of": _LEFTOVER,
+    "_saved_mark": _LEFTOVER,
     "_still_open": _SWEEP,
     "_cancel_outcome": _SWEEP,
 }

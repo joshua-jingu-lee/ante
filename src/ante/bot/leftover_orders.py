@@ -157,16 +157,8 @@ class LeftoverOrders:
             return False
         key = (record.account_id, bot_id)
         seen.add(key)
-        known = self._since.get(key)
-        if known is None or known[0] != owed:
-            self._since[key] = known = (owed, number, clock.monotonic())
-        if known[1] == number:
+        if not await self._waited(key, owed, number):
             return False
-        left = known[2] + INTERVAL_SECONDS - clock.monotonic()
-        if left > _DRIFT_SECONDS:
-            return False
-        if left > 0:
-            await self._sleep(left)
 
         def skip(_: OrderTrackerRecord) -> bool:
             if manager.is_cleaning(record.account_id):
@@ -177,6 +169,19 @@ class LeftoverOrders:
             return False
         watch = self._watches.setdefault(bot_id, _Watch(record.account_id))
         watch.orders.add(record.order_id)
+        return True
+
+    async def _waited(self, key: tuple[str, str], owed: Owed, number: int) -> bool:
+        """앞의 회차에 같은 까닭의 대상으로 적힌 뒤 한 간격이 지났는지."""
+        known = self._since.get(key)
+        if known is None or known[0] != owed:
+            self._since[key] = (owed, number, clock.monotonic())
+            return False
+        left = known[2] + INTERVAL_SECONDS - clock.monotonic()
+        if known[1] == number or left > _DRIFT_SECONDS:
+            return False
+        if left > 0:
+            await self._sleep(left)
         return True
 
     async def _tell(self, account_id: str, asked: set[str]) -> None:

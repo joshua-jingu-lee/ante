@@ -141,6 +141,33 @@ async def test_a_delete_that_still_stalls_is_carried_on(
     assert manager.get_bot(BOT) is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "answers", "mine"),
+    [
+        ("limit", [NO], 1),
+        ("limit", [TimeoutError], 10),
+        ("stop_limit", [NO, NO], 2),
+        ("stop_limit", [NO, TimeoutError], 11),
+        ("stop_limit", [TimeoutError], 10),
+    ],
+)
+async def test_a_halt_that_meets_the_retry_is_late_by_that_request_only(
+    desk: Desk, hands: Hands, kind: str, answers: list[Any], mine: float
+) -> None:
+    """계좌 정지와 겹쳐도 주문이 거둬지는 때는 나가 있던 요청의 몫만 늦다."""
+    order = signal("limit") if kind == "limit" else stop_limit()
+    task, [asked] = await _held_retry(desk, hands, order)
+    ticking(desk, hands)
+    started = hands.clock.monotonic()
+    await _suspend_now(desk)
+    assert hands.clock.monotonic() == started
+    desk.exchange.cancels = list(answers)
+    desk.exchange.gate.set()
+    await within(task)
+    assert await desk.status(asked) == "cancelled"
+    assert hands.clock.monotonic() - started == mine + 1
+
+
 # ── 종료 ──
 
 
@@ -362,6 +389,27 @@ async def test_a_stop_that_ends_in_a_slow_round_still_gets_its_minute(
     assert sent
     assert min(sent) >= INTERVAL_SECONDS
     assert [await desk.status(o) for o in asked] == ["cancelled"] * 2
+
+
+async def test_a_round_a_little_early_waits_for_the_rest_of_the_minute(
+    desk: Desk, hands: Hands
+) -> None:
+    """대상을 회차의 시작보다 조금 늦게 봤으면 다음 회차는 모자란 만큼 기다린다."""
+    [asked] = await refused_stop(desk, hands)
+    works = leftovers(desk)
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        hands.clock.advance(seconds)
+
+    works._sleep = sleep
+    for wait in (0, INTERVAL_SECONDS - 0.25):
+        hands.clock.advance(wait)
+        for running in await launch(desk):
+            await within(running)
+    assert waited == [pytest.approx(0.25)]
+    assert await desk.status(asked) == "cancelled"
 
 
 async def test_the_loop_outlives_an_exception(desk: Desk, hands: Hands) -> None:
