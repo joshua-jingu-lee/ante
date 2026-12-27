@@ -1,0 +1,318 @@
+"""목록이 끝까지 오지 않는 동안의 동작 열하나를 사실대로 잠근다 (#3933).
+
+받아들인 동작의 닫힌 목록이다. 칸마다 그동안 알림이 났는지와, 끝까지 온 다음 회에
+풀리는지를 함께 본다.
+"""
+
+from __future__ import annotations
+
+import inspect
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import ante.main as main_module
+from ante.bot.exceptions import BotStateConflict
+from ante.bot.providers.live import LiveOrderView
+from ante.broker.exceptions import APIError
+from ante.core.price import SYNCED_PRICE_STALE
+from ante.eventbus.events import NotificationEvent, OrderRejectedEvent
+from tests.unit._stop_limit_rig import BOT, SYMBOL, Desk, Hands, hands, signal
+from tests.unit._unfinished_rig import (
+    ACCOUNT,
+    HISTORY,
+    HOLDINGS,
+    LAST_PAGE,
+    LOT,
+    NO_KEYS,
+    NOTICE,
+    RECOVERED,
+    SHAPES,
+    CutExchange,
+    bind,
+    books,
+    cut_hands,
+    poll_through,
+    register,
+    services,
+)
+from tests.unit.test_unfinished_lists_consumers import holding, reconciler, reconciling
+
+__all__ = ["hands"]
+
+DAY = 24 * 60 * 60.0
+STALE_ORDER = "지난 날의 주문이 열린 것으로 남을 수 있습니다"
+
+
+async def left_behind(
+    hands: Hands, shape: str = NO_KEYS, *, side: str = "buy"
+) -> tuple[Desk, CutExchange, str]:
+    """어제 증권사에서 사라졌는데, 이력이 끝까지 오지 않아 열린 것으로 남은 주문."""
+    exchange = cut_hands(hands)
+    desk = await hands.boot()
+    bind(desk)
+    if side == "sell":
+        await desk.hold()
+        exchange.holding = None
+    await desk.give(signal("limit", side=side))
+    (order,) = await desk.open_orders()
+    exchange.close()
+    hands.clock.advance(DAY)
+    exchange.cut = {HISTORY: shape}
+    for number in range(3):
+        assert desk.titles() == [], number
+        assert await poll_through(desk) is not None
+    assert desk.titles() == [NOTICE]
+    assert STALE_ORDER in desk.seen[NotificationEvent][-1].message
+    exchange.sent.clear()
+    return desk, exchange, order.order_id
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_1_the_order_of_a_past_day_stays_open_with_its_reservation(
+    hands: Hands, shape: str
+) -> None:
+    desk, exchange, order_id = await left_behind(hands, shape)
+    assert await desk.status(order_id) == "open"
+    assert list(desk.reserved()) == [order_id]
+    await desk.treasury._release_expired_reservations()
+    assert list(desk.reserved()) == [order_id]
+    view = LiveOrderView(desk.tracker, ACCOUNT)
+    assert [o["order_id"] for o in view.get_open_orders(desk.bot.bot_id)] == [order_id]
+
+    exchange.cut = {}
+    assert await poll_through(desk) is None
+    await desk.treasury._release_expired_reservations()
+    assert await desk.status(order_id) == "expired"
+    assert desk.reserved() == {}
+    assert view.get_open_orders(desk.bot.bot_id) == []
+    assert desk.titles() == [NOTICE, RECOVERED]
+
+
+async def test_2_a_new_buy_of_the_same_symbol_is_refused(hands: Hands) -> None:
+    desk, exchange, _ = await left_behind(hands)
+    await desk.give(signal("limit", quantity=1.0))
+    assert exchange.placed == []
+    (refused,) = desk.seen[OrderRejectedEvent]
+    assert "Unrecovered buy guard" in refused.reason
+
+    exchange.cut = {}
+    await poll_through(desk)
+    await desk.give(signal("limit", quantity=1.0))
+    assert len(exchange.placed) == 1
+
+
+async def test_3_stopping_the_bot_cancels_the_order_that_is_gone(hands: Hands) -> None:
+    """취소를 보내고 실패로 센다. 살아 있는 주문의 취소는 그대로 나간다."""
+    desk, exchange, _ = await left_behind(hands, side="sell")
+    await desk.give(signal("limit", side="sell", quantity=1.0))
+    sent = len(exchange.sent)
+    cleanup = await desk.stop()
+    assert len(exchange.sent) > sent
+    assert (cleanup.cancelled, cleanup.order_failed) == (1, 1)
+    live = list(exchange.orders.values())[-1]
+    assert live.open is False
+
+
+async def test_4_a_reconcile_takes_the_order_as_the_reason_of_a_difference(
+    hands: Hands,
+) -> None:
+    desk, exchange, _ = await left_behind(hands, side="sell")
+    exchange.positions = {SYMBOL: 6.0}
+    before = await books(desk)
+    scheduler = reconciling(desk)
+    await scheduler.run_once()
+    assert (await books(desk))["positions"] == before["positions"]
+
+    exchange.cut = {}
+    await poll_through(desk)
+    await scheduler.run_once()
+    (position,) = (await books(desk))["positions"]
+    assert position["quantity"] == 6.0
+
+
+async def test_5_the_first_reconcile_after_a_boot_puts_off_an_outside_buy(
+    hands: Hands,
+) -> None:
+    desk, exchange = await holding(hands, LOT + 2)
+    await desk.give(signal("limit", side="sell", quantity=1.0))
+    exchange.hidden = set()
+    exchange.cut = {HISTORY: NO_KEYS}
+    made = services(desk)
+    made.bot_manager = desk.manager
+    assert await register(desk, made) is False
+    assert desk.titles() == [NOTICE]
+
+    await main_module._register_reconcile_scheduler_for_account(
+        made, desk.account, reconciler(desk), 1800
+    )
+    scheduler = made.reconcile_schedulers[ACCOUNT]
+    try:
+
+        async def held() -> float:
+            rows = (await books(desk))["positions"]
+            return sum(row["quantity"] for row in rows)
+
+        assert await held() == LOT
+        await scheduler.run_once()
+        assert await held() == LOT + 2
+    finally:
+        await scheduler.stop()
+
+
+async def test_6_and_7_holdings_that_do_not_come_stop_reconciling_and_grow_stale(
+    hands: Hands,
+) -> None:
+    """대사는 쉬고, 두 주기가 지난 시세는 낡음으로 읽힌다. 다음 온전한 회에 풀린다."""
+    desk, exchange = await holding(hands, 7.0)
+    treasury = desk.treasury
+    treasury._sync_interval_seconds = 300
+    await treasury._do_sync(desk.broker, desk.positions)
+    evaluated = treasury._external_eval_amount
+    exchange.cut = {HOLDINGS: NO_KEYS}
+    scheduler = reconciling(desk)
+    before = await books(desk)
+    for number in range(3):
+        hands.clock.advance(300)
+        stale = number == 2
+        with pytest.raises(APIError):
+            await treasury._do_sync(desk.broker, desk.positions)
+        expected = (None, SYNCED_PRICE_STALE) if stale else (1000.0, None)
+        assert treasury.get_synced_price(SYMBOL) == expected
+        assert await scheduler.run_once() == []
+    assert treasury._external_eval_amount == evaluated
+    assert await books(desk) == before
+    assert desk.titles() == [NOTICE]
+
+    exchange.cut = {}
+    await treasury._do_sync(desk.broker, desk.positions)
+    assert treasury.get_synced_price(SYMBOL) == (1000.0, None)
+    assert await scheduler.run_once()
+
+
+@pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
+async def test_8_the_paper_fallback_waits_for_a_whole_poll(
+    hands: Hands, name: str
+) -> None:
+    exchange = cut_hands(hands, is_paper=True)
+    desk = await hands.boot()
+    bind(desk)
+    await desk.give(signal("limit"))
+    (order,) = await desk.open_orders()
+    exchange.positions = {SYMBOL: LOT}
+    exchange.cut = {name: NO_KEYS}
+    for _ in range(3):
+        await poll_through(desk)
+    assert await desk.status(order.order_id) == "open"
+    assert desk.titles() == [NOTICE]
+    exchange.cut = {}
+    await poll_through(desk)
+    assert await desk.status(order.order_id) == "filled"
+
+
+async def test_9_the_commands_end_in_the_error_and_the_third_is_told(
+    hands: Hands,
+) -> None:
+    """명령의 오류의 모양은 ``test_unfinished_lists_consumers`` 가 본다."""
+    desk, exchange = await holding(hands)
+    exchange.cut = {HISTORY: NO_KEYS, HOLDINGS: NO_KEYS}
+    broker: Any = desk.broker
+    for ask in (broker.get_positions, broker.get_order_history) * 3:
+        with pytest.raises(APIError):
+            await ask()
+    assert desk.titles() == [NOTICE] * 2
+
+
+@pytest.mark.parametrize(("shape", "pages"), [(NO_KEYS, 1), (LAST_PAGE, 100)])
+async def test_10_the_polls_go_on_from_the_day_of_the_order(
+    hands: Hands, shape: str, pages: int
+) -> None:
+    """날이 바뀐 뒤에도 폴마다 묻고, 조회의 시작은 주문의 날에 머문다."""
+    desk, exchange, order_id = await left_behind(hands, shape)
+    record = await desk.tracker.get(order_id)
+    assert record is not None
+    starts: list[str] = []
+    original = exchange.get
+
+    def get(url: str, headers: Any, params: Any = None) -> Any:
+        starts.append(params["INQR_STRT_DT"])
+        return original(url, headers, params)
+
+    exchange.get = get  # type: ignore[method-assign]
+    for _ in range(10):
+        hands.clock.advance(60)
+        assert await poll_through(desk) is not None
+    assert starts == [record.submitted_date] * 10 * pages
+
+    exchange.cut = {}
+    await poll_through(desk)
+    starts.clear()
+    hands.clock.advance(2 * DAY)
+    await poll_through(desk)
+    assert starts == []
+
+
+async def test_11_deleting_the_bot_keeps_the_budget_until_the_order_ends(
+    hands: Hands,
+) -> None:
+    desk, exchange, _ = await left_behind(hands)
+    assert desk.manager is not None
+    with pytest.raises(BotStateConflict):
+        await desk.manager.delete_bot(BOT)
+    budget = desk.treasury.get_budget(BOT)
+    assert budget is not None
+    assert budget.allocated > 0
+    assert len(exchange.cancel_bodies) >= 1
+
+    exchange.cut = {}
+    hands.clock.advance(120)
+    assert await poll_through(desk) is None
+    await desk.manager.delete_bot(BOT)
+    budget = desk.treasury.get_budget(BOT)
+    assert budget is None or budget.allocated == 0
+
+
+async def test_11_suspending_the_account_cancels_the_order_that_is_gone_too(
+    hands: Hands,
+) -> None:
+    """차례는 낸 차례다. 남은 주문의 취소가 거부된 뒤 살아 있는 주문이 취소된다."""
+    desk, exchange, _ = await left_behind(hands, side="sell")
+    gone = list(exchange.orders)[-1]
+    await desk.give(signal("limit", side="sell", quantity=1.0))
+    live = list(exchange.orders)[-1]
+    exchange.sent.clear()
+    await desk.suspend()
+    order = [body["ORGN_ODNO"] for body in exchange.cancel_bodies]
+    assert set(order) == {gone, live}
+    assert exchange.orders[live].open is False
+
+
+def test_the_readers_of_open_orders_are_the_ones_listed_here() -> None:
+    """남은 주문을 읽는 자리가 위의 칸(과 폴 자신)뿐이다."""
+    src = Path(inspect.getfile(main_module)).parent
+    found: dict[str, int] = {}
+    for path in sorted(src.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        name = path.relative_to(src).as_posix()
+        count = len(
+            re.findall(
+                r"\.get_open_orders(?:_for|_for_bot_sync)?\($",
+                text,
+                re.MULTILINE,
+            )
+        ) + len(
+            re.findall(r"\.get_open_orders(?:_for|_for_bot_sync)?\((?!\))[^\n]", text)
+        )
+        if count:
+            found[name] = count
+    assert found == {
+        "bot/executor.py": 2,
+        "bot/manager.py": 1,
+        "bot/providers/live.py": 1,
+        "broker/fill_scheduler.py": 2,
+        "rule/engine.py": 1,
+        "strategy/context.py": 1,
+        "trade/reconciler.py": 2,
+    }

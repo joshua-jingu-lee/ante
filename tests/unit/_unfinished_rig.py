@@ -22,6 +22,7 @@ from tests.unit._stop_limit_rig import (
     Exchange,
     Hands,
     _Answer,
+    ok,
     signal,
 )
 from tests.unit.test_kis_order_outcome_unknown import _Resp
@@ -43,7 +44,8 @@ class CutExchange(Exchange):
     """``cut`` 에 적은 목록을 그 꼴로 끝까지 주지 않는 증권사.
 
     ``hidden`` 의 주문은 받지 못한 쪽에 있다. ``failures`` 의 예외는 조회마다 하나씩
-    먼저 난다. ``positions`` 는 종목마다의 보유 수량이다.
+    먼저 난다. ``positions`` 는 종목마다의 보유 수량이다. ``partly`` 의 주문은 받은
+    쪽에 그만큼 체결된 행이 있고 나머지는 받지 못한 쪽의 행에 있다.
     """
 
     def __init__(self) -> None:
@@ -52,6 +54,7 @@ class CutExchange(Exchange):
         self.hidden: set[str] = set()
         self.failures: list[Exception] = []
         self.positions: dict[str, float] = {}
+        self.partly: dict[str, float] = {}
         self.asked: list[str] = []
 
     def _rows(self, name: str) -> list[dict[str, Any]]:
@@ -68,14 +71,26 @@ class CutExchange(Exchange):
                 for symbol, quantity in self.positions.items()
                 if not (name in self.cut and symbol in self.hidden)
             ]
+        if name not in self.cut:
+            return [order.row for order in self.orders.values()]
         return [
-            order.row
+            {
+                **order.row,
+                "tot_ccld_qty": f"{self.partly[odno]:g}",
+                "tot_ccld_amt": f"{self.partly[odno] * 1000:g}",
+            }
+            if odno in self.partly
+            else order.row
             for odno, order in self.orders.items()
-            if not (name in self.cut and odno in self.hidden)
+            if odno not in self.hidden
         ]
 
     def get(self, url: str, headers: Mapping[str, str], params: Any = None) -> Any:
         """이력과 보유의 조회에 답한다. 첫 쪽에만 행이 있다."""
+        if url.endswith("inquire-psbl-order"):
+            return _Answer(self, ok(ord_psbl_cash="1", nrcvb_buy_amt="1"))
+        if url.endswith("inquire-price"):
+            return _Answer(self, ok(stck_prpr="1000"))
         name = _LISTS[url.rsplit("/", 1)[-1]]
         self.asked.append(name)
         self.queries += 1
@@ -136,6 +151,47 @@ async def register(desk: Desk, made: main_module.Services) -> bool:
             await scheduler.stop()
 
 
+NOTICE = "증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요"
+RECOVERED = "증권사의 목록 조회 회복"
+
+
+def bind(desk: Desk) -> None:
+    """계좌 서비스가 하는 것처럼 어댑터에 계좌와 버스를 묶는다."""
+    desk.broker.bind_account(ACCOUNT, desk.bus)
+
+
+async def books(desk: Desk) -> dict[str, Any]:
+    """주문, 포지션, 거래의 합계, 자금."""
+    orders = await desk.db.fetch_all(
+        "SELECT broker_order_id, status, recorded_filled_qty, avg_fill_price"
+        " FROM order_tracker ORDER BY broker_order_id"
+    )
+    positions = await desk.db.fetch_all(
+        "SELECT symbol, quantity, avg_entry_price FROM positions ORDER BY symbol"
+    )
+    traded = await desk.db.fetch_all(
+        "SELECT order_id, SUM(quantity) AS quantity, SUM(quantity * price) AS amount"
+        " FROM trades WHERE status = 'filled' GROUP BY order_id ORDER BY 2, 3"
+    )
+    budget = desk.treasury.get_budget(desk.bot.bot_id)
+    assert budget is not None
+    return {
+        "orders": [dict(row) for row in orders],
+        "positions": [dict(row) for row in positions],
+        "traded": [(row["quantity"], row["amount"]) for row in traded],
+        "money": [
+            round(value, 4)
+            for value in (
+                budget.available,
+                budget.reserved,
+                budget.spent,
+                budget.returned,
+            )
+        ],
+        "reserved": sorted(desk.reserved().values()),
+    }
+
+
 async def sells(desk: Desk) -> bool:
     """봇이 낸 지정가 매도가 규칙과 자금과 게이트웨이를 지나 증권사에 닿는지."""
     before = len(desk.exchange.placed)
@@ -161,9 +217,13 @@ __all__ = [
     "KEY_NOT_TEXT",
     "LAST_PAGE",
     "LOT",
+    "NOTICE",
     "NO_KEYS",
+    "RECOVERED",
     "SHAPES",
     "CutExchange",
+    "bind",
+    "books",
     "cut_hands",
     "poll_through",
     "register",

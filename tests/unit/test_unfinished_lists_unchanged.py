@@ -52,7 +52,7 @@ from tests.unit._unfinished_rig import (
 
 __all__ = ["bench", "hands"]
 
-KEY_NOT_TEXT_IS_READY = False
+KEY_NOT_TEXT_IS_READY = True
 "문자열이 아닌 연속 키로 끝난 기동이 준비되는지. #3933이 거짓에서 참으로 바꾼다."
 
 LONGEST_WAIT = {
