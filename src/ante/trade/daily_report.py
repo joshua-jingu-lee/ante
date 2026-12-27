@@ -94,10 +94,10 @@ class DailyReportScheduler:
         eventbus: EventBus,
         *,
         account_id: str,
+        account_timezone: str,
         report_time: time = DEFAULT_REPORT_TIME,
         currency: str = "KRW",
         treasury: Treasury | None = None,
-        account_timezone: str = "Asia/Seoul",
     ) -> None:
         from ante.account.scoping import require_account_id
 

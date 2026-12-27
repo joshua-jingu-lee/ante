@@ -98,7 +98,6 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     (ENGINE, "_on_order_request", SEOUL): (1, DEFAULT),
     (ENGINE, "_on_order_modify", SEOUL): (1, DEFAULT),
     ("rule/base.py", "", SEOUL): (1, DEFAULT),
-    (REPORT, "__init__", SEOUL): (1, DEFAULT),
     # 옛 저장값: 시간대 없이 저장된 검토 시각
     ("report/store.py", "", NINE): (1, OLD_VALUE),
     ("report/store.py", "_read_reviewed_at", KST): (1, OLD_VALUE),

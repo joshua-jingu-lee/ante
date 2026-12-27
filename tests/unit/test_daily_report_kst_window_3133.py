@@ -69,6 +69,7 @@ class _Stack:
             position_history=self.positions,
             eventbus=self.bus,
             account_id=ACCT,
+            account_timezone="Asia/Seoul",
             report_time=time(0, 29),
         )
         self.reports: list[DailyReportEvent] = []

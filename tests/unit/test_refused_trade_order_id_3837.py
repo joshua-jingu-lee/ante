@@ -356,7 +356,12 @@ async def _read(path: Path, at: datetime) -> dict[str, Any]:
         bus.subscribe(DailyReportEvent, reports.append)
         bus.subscribe(NotificationEvent, notes.append)
         await DailyReportScheduler(
-            performance, recorder, positions, bus, account_id="acc-1"
+            performance,
+            recorder,
+            positions,
+            bus,
+            account_id="acc-1",
+            account_timezone="Asia/Seoul",
         ).run_once(at.astimezone(KST).date())
         since = at - timedelta(hours=1)
         summary = await service.get_summary("bot-1", "acc-1")

@@ -59,13 +59,14 @@ def every_day() -> list[date]:
 
 
 def quiet_scheduler(**options: Any) -> DailyReportScheduler:
-    """조회가 빈 스케줄러."""
+    """조회가 빈 국내 계좌의 스케줄러."""
     return DailyReportScheduler(
         performance_tracker=AsyncMock(),
         trade_recorder=AsyncMock(),
         position_history=AsyncMock(),
         eventbus=EventBus(),
         account_id=ACCT,
+        account_timezone=SEOUL,
         **options,
     )
 
@@ -296,6 +297,13 @@ def test_which_errors_mean_the_korean_day(
         return
     zone = day_module.account_zone(NEW_YORK)
     assert zone.utcoffset(None) == timedelta(hours=9)
+
+
+def test_a_scheduler_without_a_timezone_is_not_made() -> None:
+    with pytest.raises(TypeError, match="account_timezone"):
+        DailyReportScheduler(  # type: ignore[call-arg]
+            AsyncMock(), AsyncMock(), AsyncMock(), EventBus(), account_id=ACCT
+        )
 
 
 def test_a_time_without_a_zone_has_no_day() -> None:

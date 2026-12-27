@@ -77,6 +77,7 @@ def scheduler(
         position_history=position_history,
         eventbus=eventbus,
         account_id="acc-1",
+        account_timezone="Asia/Seoul",
         currency="KRW",
         treasury=treasury,
     )
@@ -453,6 +454,7 @@ class TestNotificationEvent:
                 position_history=position_history,
                 eventbus=eventbus,
                 account_id=account_id,
+                account_timezone="Asia/Seoul",
             ).run_once(target_date=date(2026, 3, 19))
         await notifier.stop()
 
@@ -539,6 +541,7 @@ class TestCurrencyAwareNotification:
             position_history=position_history,
             eventbus=eventbus,
             account_id="acc-us",
+            account_timezone="Asia/Seoul",
             currency="USD",
             treasury=treasury,
         )
@@ -604,6 +607,7 @@ class TestConfiguration:
             position_history=position_history,
             eventbus=eventbus,
             account_id="acc-test",
+            account_timezone="Asia/Seoul",
         )
         assert sched._report_time == DEFAULT_REPORT_TIME
         assert DEFAULT_REPORT_TIME == time(16, 0)
@@ -620,6 +624,7 @@ class TestConfiguration:
             eventbus=eventbus,
             report_time=custom_time,
             account_id="acc-test",
+            account_timezone="Asia/Seoul",
         )
         assert sched._report_time == custom_time
 
@@ -633,6 +638,7 @@ class TestConfiguration:
             position_history=position_history,
             eventbus=eventbus,
             account_id="acc-1",
+            account_timezone="Asia/Seoul",
             currency="USD",
         )
         assert sched._account_id == "acc-1"
@@ -657,6 +663,7 @@ class TestNoTreasuryFallback:
             position_history=position_history,
             eventbus=eventbus,
             account_id="acc-test",
+            account_timezone="Asia/Seoul",
         )
 
         trade_recorder.get_trades.return_value = []
@@ -777,6 +784,7 @@ class TestLoopDate:
                 position_history=position_history,
                 eventbus=eventbus,
                 account_id="acc-1",
+                account_timezone="Asia/Seoul",
                 report_time=report_time,
                 currency="KRW",
                 treasury=treasury,
@@ -949,6 +957,7 @@ class TestMissedRunTime:
             position_history=position_history,
             eventbus=bus,
             account_id="acc-1",
+            account_timezone="Asia/Seoul",
             report_time=compute_report_time("15:30"),
             treasury=treasury,
         )
@@ -1024,6 +1033,7 @@ class TestLogsCarryAccount:
             position_history=AsyncMock(get_all_positions=AsyncMock(return_value=[])),
             eventbus=eventbus,
             account_id=account_id,
+            account_timezone="Asia/Seoul",
             report_time=time(16, 0),
             currency="KRW",
             treasury=treasury,
