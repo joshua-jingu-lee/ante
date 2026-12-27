@@ -63,7 +63,8 @@ from tests.unit._account_day import (
 )
 from tests.unit._account_day_orders import Wire, live
 from tests.unit._account_day_totals import ante, config_dir
-from tests.unit._budget_overlap_rig import WAIT_SECONDS, until, within
+from tests.unit._async_test_utils import until
+from tests.unit._budget_overlap_rig import WAIT_SECONDS, within
 from tests.unit._us_account import (
     BOT,
     BUY_RATE,
