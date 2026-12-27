@@ -15,6 +15,7 @@ import asyncio
 import itertools
 import logging
 import math
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,10 +36,10 @@ from tests.unit._treasury_amounts_rig import (
     Rig,
     with_fee,
 )
-from tests.unit.test_bot_manager_supervised import ACCT
+from tests.unit.test_bot_manager_supervised import ACCT, until
 from tests.unit.test_bot_manager_supervised import BOT as RUNNER
 from tests.unit.test_treasury_budget_serial import BudgetRig, _approvals, _request
-from tests.unit.test_treasury_save_failure import STATEMENTS, Fault
+from tests.unit.test_treasury_save_failure import STATEMENTS, Fault, HeldSave
 
 
 @pytest.fixture
@@ -654,6 +655,55 @@ async def test_a_change_whose_save_fails_leaves_every_amount_as_it_was(
     assert await rig.state() == before
 
 
+@pytest.mark.parametrize("statement", STATEMENTS)
+async def test_a_failed_deallocation_puts_the_live_unallocated_back_exactly(
+    db: Database, statement: str
+) -> None:
+    rig = await Rig(db, TradingMode.LIVE, "USD").open(100.1, 33.3333)
+    await rig.fill("sale", 1.0, 5_000.0, side="sell")
+    idle, moved = rig.treasury.unallocated, 3_000.3
+    assert (idle + moved) - moved != idle
+    fault = Fault(db, statement)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            await rig.treasury.deallocate(BOT, moved)
+    finally:
+        fault.restore()
+    assert fault.hits == 1
+    assert rig.treasury.unallocated == idle
+
+
+@pytest.mark.parametrize("late", [12.3457, 77.7003, 210.0909, 301.4567])
+async def test_a_failed_stop_overlapped_by_an_order_leaves_the_counted_funds(
+    db: Database, late: float
+) -> None:
+    """정지의 저장을 붙든 사이에 건 예약은 남고, 되돌린 가용은 셈한 값이다."""
+    rig = await Rig(db, currency="USD").open(1_000.0, 1_000.0)
+    first = {"a": with_fee(178.106, USD[1]), "b": with_fee(276.7582, USD[1])}
+    for name, amount in first.items():
+        assert await rig.treasury.reserve_for_order(BOT, name, amount)
+    held = HeldSave(db, fail=True)
+    tasks: list[asyncio.Task[Any]] = []
+    try:
+        stop = asyncio.ensure_future(rig.treasury.reclaim_bot_reservations(BOT))
+        tasks.append(stop)
+        await until(held.entered.is_set)
+        order = asyncio.ensure_future(rig.treasury.reserve_for_order(BOT, "c", late))
+        tasks.append(order)
+        await until(lambda: "c" in rig.treasury.get_reservations(BOT))
+        held.gate.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await asyncio.wait_for(stop, 5)
+        assert await asyncio.wait_for(order, 5)
+    finally:
+        held.restore()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert rig.treasury.get_reservations(BOT) == {**first, "c": late}
+    assert rig.available == counted(rig)
+    assert rig.reserved == math.fsum([*first.values(), late])
+    assert await rig.row() == rig.five()
+
+
 # ── 누적의 끝자리 ──
 
 TRIPS = [with_fee(1.0 + (n * 7_919 % 9_000_000) / 10_000, 0.0025) for n in range(1_000)]
@@ -757,6 +807,12 @@ async def test_a_stored_drift_is_kept_only_when_it_is_beyond_the_slack(
     assert (rig.available, rig.reserved) == kept
     warned = [r for r in caplog.records if "unattributed_reserved" in r.getMessage()]
     assert len(warned) == far[1]
+    alone = [r.getMessage() for r in caplog.records if r not in warned]
+    if far == (True, False):
+        gap = f"{drift.available:,.6f}"
+        assert alone == [f"drifted_available: bot=bot-a account=domestic gap={gap}"]
+    else:
+        assert alone == []
     assert await rig.row() == stored
 
     def gaps() -> tuple[float, float]:

@@ -2206,7 +2206,7 @@ class Treasury:
         self._recalculate_unallocated()
 
     def _warn_unattributed_reserved(self) -> None:
-        """봇의 ``reserved``와 그 봇 잔여 예약 합의 차이를 경고만 한다(값은 그대로)."""
+        """어긋난 채 적재된 ``reserved``나 ``available``을 경고만 한다(값은 그대로)."""
         for bot_id, budget in self._budgets.items():
             held = math.fsum(self.get_reservations(bot_id).values())
             gap = budget.reserved - held
@@ -2216,6 +2216,14 @@ class Treasury:
                     bot_id,
                     self._account_id,
                     f"{gap:,.2f}",
+                )
+            elif (bot_id, "available") in self._drifted:
+                counted = self._counted(budget) or (math.nan, math.nan)
+                logger.warning(
+                    "drifted_available: bot=%s account=%s gap=%s",
+                    bot_id,
+                    self._account_id,
+                    f"{budget.available - counted[0]:,.6f}",
                 )
 
     async def _save_state(self) -> None:
