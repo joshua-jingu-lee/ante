@@ -1,0 +1,235 @@
+"""가상 체결의 요율이 계좌에서만 온다는 것을 닫힌 목록으로 잠근다 (#3918).
+
+- 가상 실행기의 소스에는 0이 아닌 실수가 없고, 받는 율은 미끄러짐뿐이다. 수수료의 두
+  율은 계좌의 두 칸이다.
+- 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는 없다.
+- 계좌의 두 율을 정하는 자리는 프리셋을 넘기는 둘과 저장된 행을 읽는 하나뿐이고, DB에
+  쓰는 문장은 계좌 서비스와 마이그레이션의 것뿐이다. 저장된 0은 옛 프리셋의 것이다.
+- 세 프리셋이 같은 두 상수를 가리킨다.
+
+보지 않는 것: ``dataclasses.replace`` 와 이름을 이어 붙인 ``setattr``.
+뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from ante.account.service import STRUCTURAL_FIELDS
+
+_SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
+
+VIRTUAL, PRESETS = "bot/providers/virtual.py", "account/presets.py"
+SERVICE, ACCOUNT_CLI = "account/service.py", "cli/commands/account.py"
+RULE_CLI, TREASURY_CLI = "cli/commands/rule.py", "cli/commands/treasury.py"
+MANAGER = "treasury/manager.py"
+MIGRATION = "db/versions/v009_fake_broker_commission_rates.py"
+
+RATES = ("buy_commission_rate", "sell_commission_rate")
+FROM_PRESET = tuple(f"preset.{rate}" for rate in RATES)
+FROM_ACCOUNT = tuple(f"float(account.{rate})" for rate in RATES)
+FROM_ROW = tuple(f"Decimal(str(row['{rate}']))" for rate in RATES)
+UNSET = ("", "")
+
+FEES = Counter({(VIRTUAL, FROM_ACCOUNT): 1})
+TREASURIES = Counter({(MANAGER, FROM_ACCOUNT): 1, (TREASURY_CLI, FROM_ACCOUNT): 1})
+ACCOUNTS = Counter(
+    {
+        (ACCOUNT_CLI, FROM_PRESET): 1,
+        (SERVICE, FROM_PRESET): 1,
+        (SERVICE, FROM_ROW): 1,
+        # 규칙의 조회에만 쓰고 저장하지 않는 계좌
+        (RULE_CLI, UNSET): 1,
+    }
+)
+WRITES = Counter(
+    {(SERVICE, "INSERT"): 1, (SERVICE, "UPDATE"): 1, (MIGRATION, "UPDATE"): 1}
+)
+DOMESTIC = ("DOMESTIC_BUY_COMMISSION_RATE", "DOMESTIC_SELL_COMMISSION_RATE")
+
+WRITE = re.compile(r"\b(INSERT|UPDATE)\s+(?:INTO\s+)?accounts\b")
+
+type Sources = dict[str, str]
+
+
+@pytest.fixture(scope="module")
+def sources() -> Sources:
+    return {
+        path.relative_to(_SRC).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(_SRC.rglob("*.py"))
+    }
+
+
+def calls(text: str) -> Iterator[tuple[str, dict[str | None, str]]]:
+    """부르는 이름의 끝과 이름 붙은 인자의 식."""
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Call):
+            name = ast.unparse(node.func).rpartition(".")[2]
+            yield name, {k.arg: ast.unparse(k.value) for k in node.keywords}
+
+
+def made(sources: Sources, kind: str) -> Counter[tuple[str, tuple[str, str]]]:
+    """``kind`` 를 만드는 자리마다의 두 율의 식."""
+    return Counter(
+        (path, (given.get(RATES[0], ""), given.get(RATES[1], "")))
+        for path, text in sources.items()
+        if f"{kind}(" in text
+        for name, given in calls(text)
+        if name == kind
+    )
+
+
+def later_changes(sources: Sources) -> list[tuple[str, str]]:
+    """만든 뒤에 율을 바꾸는 호출과 대입."""
+    found = []
+    for path, text in sources.items():
+        if not any(rate in text for rate in (*RATES, "update_commission_rates")):
+            continue
+        for name, given in calls(text):
+            if name == "update_commission_rates":
+                found.append((path, name))
+            if name in ("update", "replace", "setattr") and given.keys() & set(RATES):
+                found.append((path, name))
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Assign):
+                found += [
+                    (path, "=")
+                    for target in node.targets
+                    if isinstance(target, ast.Attribute) and target.attr in RATES
+                ]
+    return found
+
+
+def writes(sources: Sources) -> Counter[tuple[str, str]]:
+    """``accounts`` 의 율을 쓰는 SQL."""
+    return Counter(
+        (path, verb)
+        for path, text in sources.items()
+        if RATES[0] in text
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        if any(rate in node.value for rate in RATES)
+        for verb in re.findall(
+            r"\b(INSERT|UPDATE)\s+(?:INTO\s+)?accounts\b", node.value
+        )
+    )
+
+
+def constants(text: str) -> list[float]:
+    """0이 아닌 실수의 리터럴."""
+    return [
+        node.value
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, float)
+        and node.value != 0
+    ]
+
+
+def rate_arguments(text: str) -> set[str]:
+    """실행기의 생성자가 받는 율."""
+    (cls,) = [
+        node
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.ClassDef) and node.name == "VirtualExecutor"
+    ]
+    (init,) = [
+        node
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+    ]
+    arguments = [*init.args.args, *init.args.kwonlyargs]
+    return {a.arg for a in arguments if re.search("rate|fee|commission|tax", a.arg)}
+
+
+def test_the_executor_has_no_rate_of_its_own(sources: Sources) -> None:
+    assert constants(sources[VIRTUAL]) == []
+    assert rate_arguments(sources[VIRTUAL]) == {"slippage_rate"}
+    fees = made({VIRTUAL: sources[VIRTUAL]}, "CommissionInfo")
+    assert fees == FEES
+
+
+def test_the_treasury_takes_both_rates_from_the_account(sources: Sources) -> None:
+    assert made(sources, "Treasury") == TREASURIES
+    assert later_changes(sources) == []
+
+
+def test_only_the_presets_decide_the_stored_rates(sources: Sources) -> None:
+    assert made(sources, "Account") == ACCOUNTS
+    assert writes(sources) == WRITES
+
+
+def test_the_rates_cannot_change_while_the_server_runs() -> None:
+    assert set(RATES) <= STRUCTURAL_FIELDS
+
+
+def test_the_three_presets_point_at_the_same_rates(sources: Sources) -> None:
+    assert made(sources, "BrokerPreset") == Counter({(PRESETS, DOMESTIC): 3})
+
+
+# ── 대조군 ───────────────────────────────────────────────
+
+
+def swap(sources: Sources, path: str, old: str, new: str) -> Sources:
+    assert old in sources[path], (path, old)
+    return {**sources, path: sources[path].replace(old, new, 1)}
+
+
+def test_the_old_defaults_are_seen(sources: Sources) -> None:
+    changed = swap(
+        sources,
+        VIRTUAL,
+        "slippage_rate: float = 0.0,",
+        "slippage_rate: float = 0.0, commission_rate: float = 0.00015,",
+    )[VIRTUAL]
+    assert constants(changed) == [0.00015]
+    assert rate_arguments(changed) == {"slippage_rate", "commission_rate"}
+
+
+def test_a_swapped_or_literal_fee_is_seen(sources: Sources) -> None:
+    buy, sell = FROM_ACCOUNT
+    for old, new in ((sell, buy), (buy, "RATE")):
+        changed = swap(sources, VIRTUAL, old, new)
+        assert made({VIRTUAL: changed[VIRTUAL]}, "CommissionInfo") != FEES
+
+
+def test_a_treasury_without_the_account_rate_is_seen(sources: Sources) -> None:
+    changed = swap(sources, MANAGER, "sell_commission_rate=", "ignored=")
+    assert made(changed, "Treasury") != TREASURIES
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "treasury.update_commission_rates(0.0, 0.0)",
+        "service.update('a', buy_commission_rate=0)",
+        "replace(account, sell_commission_rate=0)",
+        "account.buy_commission_rate = 0",
+    ],
+)
+def test_a_later_change_is_seen(sources: Sources, line: str) -> None:
+    changed = {**sources, SERVICE: f"{sources[SERVICE]}\n{line}\n"}
+    assert len(later_changes(changed)) == 1
+
+
+def test_a_literal_or_unset_account_rate_is_seen(sources: Sources) -> None:
+    old = "buy_commission_rate=preset.buy_commission_rate"
+    for new in ("buy_commission_rate=Decimal('0')", "ignored=0"):
+        assert made(swap(sources, ACCOUNT_CLI, old, new), "Account") != ACCOUNTS
+
+
+def test_another_statement_is_seen(sources: Sources) -> None:
+    line = 'SQL = "UPDATE accounts SET buy_commission_rate = 0"'
+    changed = {**sources, "main.py": f"{sources['main.py']}\n{line}\n"}
+    assert writes(changed) - WRITES == Counter({("main.py", "UPDATE"): 1})
+
+
+def test_a_preset_with_its_own_rate_is_seen(sources: Sources) -> None:
+    changed = swap(sources, PRESETS, f"={DOMESTIC[0]}", "=Decimal('0')")
+    assert made(changed, "BrokerPreset") != Counter({(PRESETS, DOMESTIC): 3})
