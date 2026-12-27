@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ante.account.errors import InvalidAccountIdError
+from ante.account.timezone import StoredDayZones
 from ante.core.database import OperationalError, is_missing_table
 from ante.core.sharpe import daily_sharpe_ratio
-from ante.trade.daily_report import KST
+from ante.core.time import stored_date
 from ante.trade.models import (
     DailySummary,
     MonthlySummary,
@@ -22,7 +23,7 @@ from ante.trade.models import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ante.core.database import Database
+    from ante.core.database import Database, SqlFunctions
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +35,22 @@ def _stored_form(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
-def kst_date(ts: datetime) -> date:
-    """체결 시각의 KST 달력 날짜. 시간대 없는 값은 UTC로 본다."""
-    aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
-    return aware.astimezone(KST).date()
+def _day_functions(zones: StoredDayZones) -> SqlFunctions:
+    """저장된 시각의 그 계좌의 날짜를 주는 ``trade_day``. 읽을 수 없으면 NULL이다."""
+
+    def trade_day(stored: str | None, account_id: str) -> str | None:
+        zone = zones.of(account_id)
+        if stored is None:
+            return None
+        try:
+            return stored_date(datetime.fromisoformat(stored), zone).isoformat()
+        except (ValueError, OverflowError):
+            return None
+
+    return {"trade_day": (2, trade_day)}
 
 
-_KST_DATE = "date(t.timestamp, '+9 hours')"
+_DAY = "trade_day(t.timestamp, t.account_id)"
 _COND_STATUS_FILLED = "t.status = ?"
 _COND_SIDE_SELL = "t.side = 'sell'"
 _COND_BOT_ID = "t.bot_id = ?"
@@ -104,6 +114,9 @@ class PerformanceTracker:
         max_drawdown, max_drawdown_amount = self._calculate_mdd(
             pnl_list, starting_capital
         )
+        zones = await StoredDayZones.read(self._db)
+        zone = zones.of(account_id)
+        zones.warn_missing()
 
         return PerformanceMetrics(
             total_trades=total_trades,
@@ -121,11 +134,13 @@ class PerformanceTracker:
             max_drawdown=max_drawdown,
             max_drawdown_amount=max_drawdown_amount,
             sharpe_ratio=self._calculate_sharpe(
-                sell_trades, pnl_list, trades, starting_capital
+                sell_trades, pnl_list, trades, starting_capital, zone
             ),
             first_trade_at=trades[0].timestamp,
             last_trade_at=trades[-1].timestamp,
-            active_days=len({kst_date(t.timestamp) for t in trades if t.timestamp}),
+            active_days=len(
+                {stored_date(t.timestamp, zone) for t in trades if t.timestamp}
+            ),
         )
 
     async def get_daily_summary(
@@ -163,16 +178,16 @@ class PerformanceTracker:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
         if start_date:
-            conditions.append(f"{_KST_DATE} >= ?")
+            conditions.append(f"{_DAY} >= ?")
             params.append(start_date)
         if end_date:
-            conditions.append(f"{_KST_DATE} <= ?")
+            conditions.append(f"{_DAY} <= ?")
             params.append(end_date)
 
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                {_KST_DATE} AS trade_date,
+                {_DAY} AS trade_date,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
@@ -183,12 +198,16 @@ class PerformanceTracker:
             ORDER BY trade_date ASC
         """
 
+        zones = await StoredDayZones.read(self._db)
         try:
-            rows = await self._db.fetch_all(query, tuple(params))
+            rows = await self._db.fetch_all(
+                query, tuple(params), functions=_day_functions(zones)
+            )
         except OperationalError as exc:
             if not is_missing_table(exc):
                 raise
             return []
+        zones.warn_missing()
         return [
             DailySummary(
                 date=row["trade_date"],
@@ -292,8 +311,8 @@ class PerformanceTracker:
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                date(t.timestamp, '+9 hours', 'weekday 0', '-6 days') AS week_start,
-                date(t.timestamp, '+9 hours', 'weekday 0') AS week_end,
+                date({_DAY}, 'weekday 0', '-6 days') AS week_start,
+                date({_DAY}, 'weekday 0') AS week_end,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
@@ -304,12 +323,16 @@ class PerformanceTracker:
             ORDER BY week_start ASC
         """
 
+        zones = await StoredDayZones.read(self._db)
         try:
-            rows = await self._db.fetch_all(query, tuple(params))
+            rows = await self._db.fetch_all(
+                query, tuple(params), functions=_day_functions(zones)
+            )
         except OperationalError as exc:
             if not is_missing_table(exc):
                 raise
             return []
+        zones.warn_missing()
         return [
             WeeklySummary(
                 week_start=row["week_start"],
@@ -359,14 +382,14 @@ class PerformanceTracker:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
         if year:
-            conditions.append("strftime('%Y', t.timestamp, '+9 hours') = ?")
+            conditions.append(f"strftime('%Y', {_DAY}) = ?")
             params.append(str(year))
 
         where = " AND ".join(conditions)
         query = f"""
             SELECT
-                CAST(strftime('%Y', t.timestamp, '+9 hours') AS INTEGER) AS yr,
-                CAST(strftime('%m', t.timestamp, '+9 hours') AS INTEGER) AS mo,
+                CAST(strftime('%Y', {_DAY}) AS INTEGER) AS yr,
+                CAST(strftime('%m', {_DAY}) AS INTEGER) AS mo,
                 COALESCE(SUM(ph.pnl), 0.0) AS realized_pnl,
                 COUNT(*) AS trade_count,
                 SUM(CASE WHEN ph.pnl > 0 THEN 1 ELSE 0 END) AS win_count
@@ -377,12 +400,16 @@ class PerformanceTracker:
             ORDER BY yr ASC, mo ASC
         """
 
+        zones = await StoredDayZones.read(self._db)
         try:
-            rows = await self._db.fetch_all(query, tuple(params))
+            rows = await self._db.fetch_all(
+                query, tuple(params), functions=_day_functions(zones)
+            )
         except OperationalError as exc:
             if not is_missing_table(exc):
                 raise
             return []
+        zones.warn_missing()
         return [
             MonthlySummary(
                 year=int(row["yr"]),
@@ -444,8 +471,9 @@ class PerformanceTracker:
         pnl_list: list[float],
         trades: list[TradeRecord],
         starting_capital: float | None,
+        zone: tzinfo,
     ) -> float | None:
-        """시작 자본에서 출발한 KST 일별 실현 손익 곡선의 샤프 비율."""
+        """시작 자본에서 출발한 일별(``zone`` 의 하루) 실현 손익 곡선의 샤프 비율."""
         if len(pnl_list) < 30 or starting_capital is None:
             return None
 
@@ -453,10 +481,10 @@ class PerformanceTracker:
         for trade, pnl in zip(sell_trades, pnl_list, strict=True):
             if trade.timestamp is None:
                 return None
-            day = kst_date(trade.timestamp)
+            day = stored_date(trade.timestamp, zone)
             pnl_by_day[day] = pnl_by_day.get(day, 0.0) + pnl
 
-        trade_days = {kst_date(t.timestamp) for t in trades if t.timestamp}
+        trade_days = {stored_date(t.timestamp, zone) for t in trades if t.timestamp}
         equities = [starting_capital]
         cumulative = 0.0
         day, last_day = min(trade_days), max(trade_days)

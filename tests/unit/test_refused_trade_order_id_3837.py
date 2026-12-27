@@ -13,7 +13,7 @@ import shutil
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,7 +40,7 @@ from ante.eventbus.events import (
 from ante.eventbus.history import EventHistoryStore
 from ante.member.models import Member
 from ante.report.feedback import PerformanceFeedback
-from ante.trade.daily_report import KST, DailyReportScheduler
+from ante.trade.daily_report import DailyReportScheduler
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, make_fill_dedup_key
 from ante.trade.order_tracker import OrderTracker
@@ -68,6 +68,7 @@ _COMMON: dict[str, Any] = {
     "quantity": 1.0,
 }
 _REFUSED = ("failed", "rejected")
+KST = timezone(timedelta(hours=9))
 _MASTER = Member(
     member_id="test-master",
     type="human",
@@ -382,7 +383,7 @@ async def _read(path: Path, at: datetime) -> dict[str, Any]:
                 for r in reports
             ],
             "report_note": [n.message for n in notes],
-            "equity": await feedback.get_equity_curve("bot-1", 1000.0),
+            "equity": await feedback.get_equity_curve("bot-1", 1000.0, zone=KST),
             "feedback_history": await feedback.get_trade_history("bot-1"),
             "strategy_history": await LiveTradeHistoryView(
                 recorder, "acc-1"

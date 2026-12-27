@@ -1762,9 +1762,9 @@ ante report performance [OPTIONS]
 | `--period` | - | daily / monthly | daily | 집계 기간 (daily 또는 monthly) |
 | `--bot-id` | - | TEXT | — | 봇 ID 필터 |
 | `--account` | - | TEXT | — | 계좌 ID 필터 |
-| `--start` | - | TEXT | — | 시작일 (YYYY-MM-DD, KST, daily 전용) |
-| `--end` | - | TEXT | — | 종료일 (YYYY-MM-DD, KST, daily 전용) |
-| `--year` | - | INTEGER | — | 연도 필터 (KST, monthly 전용) |
+| `--start` | - | TEXT | — | 시작일 (YYYY-MM-DD, 계좌의 시간대, daily 전용) |
+| `--end` | - | TEXT | — | 종료일 (YYYY-MM-DD, 계좌의 시간대, daily 전용) |
+| `--year` | - | INTEGER | — | 연도 필터 (계좌의 시간대, monthly 전용) |
 
 
 ### ante report view
@@ -2394,8 +2394,8 @@ ante trade list [OPTIONS]
 | `--bot` | - | TEXT | — | 봇 ID 필터 |
 | `--strategy` | - | TEXT | — | 전략 ID 필터 |
 | `--account` | - | TEXT | — | 계좌 ID 필터 |
-| `--from` | - | TEXT | — | 시작일 (YYYY-MM-DD, KST) |
-| `--to` | - | TEXT | — | 종료일 (YYYY-MM-DD, KST) |
+| `--from` | - | TEXT | — | 시작일 (YYYY-MM-DD, 계좌의 시간대) |
+| `--to` | - | TEXT | — | 종료일 (YYYY-MM-DD, 계좌의 시간대) |
 | `--limit` | - | INT (1~) | 50 | 최대 조회 수 |
 | `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
 

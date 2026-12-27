@@ -36,12 +36,13 @@ import asyncio
 import inspect
 import json
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
+from ante.account.crypto import encrypt_credentials
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import clock
@@ -795,29 +796,81 @@ class TestTradeListToEndOfDayBoundary:
         )
 
 
-_FIXED_TODAY = date(2026, 6, 15)
+class _FixedClock:
+    def __init__(self, at: datetime) -> None:
+        self._at = at
+
+    def now(self, tz: tzinfo | None) -> datetime:
+        return self._at.astimezone(tz or UTC)
+
+    def monotonic(self) -> float:
+        return 1000.0
+
+
+_NOON_0615 = datetime(2026, 6, 15, 12, tzinfo=timezone(timedelta(hours=9)))
+
+
+async def _seed_account(db_path: str) -> None:
+    """한국 시각의 계좌 하나와 스냅샷 하나."""
+    from ante.account.service import _CREATE_TABLE_SQL
+    from ante.core.database import Database
+    from ante.eventbus import EventBus
+    from ante.treasury.treasury import Treasury
+
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.execute_script(_CREATE_TABLE_SQL)
+        await db.execute(
+            "INSERT INTO accounts (account_id, name, exchange, currency, broker_type,"
+            " credentials) VALUES ('sample-paper', 's', 'TEST', 'KRW', 'test', ?)",
+            (encrypt_credentials({}),),
+        )
+        await Treasury(db, EventBus(), account_id="sample-paper").initialize()
+        await db.execute(
+            "INSERT INTO treasury_daily_snapshots (account_id, snapshot_date)"
+            " VALUES ('sample-paper', '2026-06-14')"
+        )
+    finally:
+        await db.close()
+
+
+@pytest.fixture
+def _account_db(tmp_path, _seed_db_path):
+    asyncio.run(_seed_account(_seed_db_path))
+    return tmp_path
 
 
 class TestEffectiveRangeAfterDefaults:
-    """#2875: 기본값을 채운 뒤의 실효 구간이 뒤집히면 INVALID_DATE_RANGE."""
+    """#2875: 기본값을 채운 뒤의 실효 구간이 뒤집히면 INVALID_DATE_RANGE.
+
+    #3916: 오늘은 그 계좌의 하루라 실제 DB와 실제 Treasury 위에서 시계만 고정한다.
+    """
 
     @pytest.fixture(autouse=True)
-    def _fixed_today(self):
-        with patch(
-            "ante.cli.commands.treasury._today_kst", return_value=_FIXED_TODAY
-        ) as mock_today:
-            yield mock_today
+    def _fixed_noon(self):
+        with clock.use_clock(_FixedClock(_NOON_0615)):
+            yield
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        """읽은 기간. 실제로 읽는다."""
+        from ante.treasury.treasury import Treasury
+
+        periods = []
+        real = Treasury.get_snapshots
+
+        async def get_snapshots(self, start, end):
+            periods.append((start, end))
+            return await real(self, start, end)
+
+        monkeypatch.setattr(Treasury, "get_snapshots", get_snapshots)
+        return periods
 
     @staticmethod
-    def _invoke(runner, args):
-        with patch("ante.cli.commands.treasury._run") as mock_run:
-            mock_run.side_effect = asyncio_run_returning(
-                {"data": [], "start_date": "", "end_date": ""}
-                if "portfolio" in args
-                else []
-            )
-            result = runner.invoke(cli, ["--format", "json", *args])
-        return result, mock_run
+    def _invoke(runner, where, args):
+        options = ["--config-dir", str(where), "--format", "json"]
+        return runner.invoke(cli, [*options, *args, "--account", "sample-paper"])
 
     @pytest.mark.parametrize(
         "args",
@@ -828,82 +881,74 @@ class TestEffectiveRangeAfterDefaults:
             ["treasury", "portfolio", "history", "--to", "2026-05-15"],
         ],
     )
-    def test_one_sided_inverted_rejected(self, runner, args):
-        result, mock_run = self._invoke(runner, [*args, "--account", "sample-paper"])
+    def test_one_sided_inverted_rejected(self, runner, _account_db, asked, args):
+        """오늘이 필요 없는 ``snapshot --to`` 는 실행 앞에서 거부한다."""
+        from ante.cli.commands import treasury
+
+        with patch.object(treasury, "_run", side_effect=treasury._run) as mock_run:
+            result = self._invoke(runner, _account_db, args)
         _assert_invalid_date_range_json(result)
-        mock_run.assert_not_called()
+        assert asked == []
+        assert mock_run.call_count == (0 if "1999-12-31" in args else 1)
 
     @pytest.mark.parametrize(
-        "args",
+        ("args", "period"),
         [
-            ["treasury", "snapshot", "--from", "2026-06-15"],
-            ["treasury", "snapshot", "--to", "2000-01-01"],
-            ["treasury", "portfolio", "history", "--from", "2026-06-15"],
-            ["treasury", "portfolio", "history", "--to", "2026-05-16"],
+            (
+                ["treasury", "snapshot", "--from", "2026-06-15"],
+                ("2026-06-15", "2026-06-15"),
+            ),
+            (
+                ["treasury", "snapshot", "--to", "2000-01-01"],
+                ("2000-01-01", "2000-01-01"),
+            ),
+            (
+                ["treasury", "portfolio", "history", "--from", "2026-06-15"],
+                ("2026-06-15", "2026-06-15"),
+            ),
+            (
+                ["treasury", "portfolio", "history", "--to", "2026-05-16"],
+                ("2026-05-16", "2026-05-16"),
+            ),
         ],
     )
-    def test_one_sided_boundary_passes(self, runner, args):
-        result, mock_run = self._invoke(runner, [*args, "--account", "sample-paper"])
+    def test_one_sided_boundary_passes(self, runner, _account_db, asked, args, period):
+        result = self._invoke(runner, _account_db, args)
         assert result.exit_code == 0, _stdout(result)
-        mock_run.assert_called_once()
+        assert asked == [period]
 
-    def test_message_labels_defaulted_side(self, runner):
-        result, _ = self._invoke(
-            runner,
-            ["treasury", "snapshot", "--to", "1999-12-31", "--account", "sample-paper"],
+    def test_message_labels_defaulted_side(self, runner, _account_db):
+        result = self._invoke(
+            runner, _account_db, ["treasury", "snapshot", "--to", "1999-12-31"]
         )
         payload = json.loads(_stdout(result))
         assert payload["message"] == (
             "기본 시작일(2000-01-01)이(가) 종료일(1999-12-31) 이후입니다."
         )
 
-    def test_snapshot_without_dates_skips_effective_check(self, runner, _fixed_today):
-        result, mock_run = self._invoke(
-            runner, ["treasury", "snapshot", "--account", "sample-paper"]
-        )
+    def test_snapshot_without_dates_skips_effective_check(
+        self, runner, _account_db, asked
+    ):
+        with patch("ante.cli.commands.treasury._latest_today") as mock_today:
+            result = self._invoke(runner, _account_db, ["treasury", "snapshot"])
         assert result.exit_code == 0, _stdout(result)
-        mock_run.assert_called_once()
-        _fixed_today.assert_not_called()
+        assert json.loads(_stdout(result))["data"]["snapshot_date"] == "2026-06-14"
+        assert asked == []
+        mock_today.assert_not_called()
 
-    def test_snapshot_query_uses_checked_today(self, runner, _fixed_today):
+    def test_snapshot_query_uses_checked_today(self, runner, _account_db, asked):
         """검사와 조회가 같은 「오늘」 값 하나를 쓴다."""
-        treasury_obj = MagicMock()
-        treasury_obj.get_snapshots = AsyncMock(return_value=[])
+        from ante.cli.commands import treasury
 
-        @asynccontextmanager
-        async def _fake_treasury(*_a, **_k):
-            yield treasury_obj, None
-
-        with patch(
-            "ante.cli.commands.treasury._create_treasury", side_effect=_fake_treasury
-        ):
-            result = runner.invoke(
-                cli,
-                [
-                    "--format",
-                    "json",
-                    "treasury",
-                    "snapshot",
-                    "--from",
-                    "2026-06-01",
-                    "--account",
-                    "sample-paper",
-                ],
+        with patch.object(
+            treasury, "_latest_today", side_effect=treasury._latest_today
+        ) as mock_today:
+            result = self._invoke(
+                runner, _account_db, ["treasury", "snapshot", "--from", "2026-06-01"]
             )
         assert result.exit_code == 0, _stdout(result)
-        treasury_obj.get_snapshots.assert_awaited_once_with("2026-06-01", "2026-06-15")
-        assert _fixed_today.call_count == 1
-
-
-class _FixedClock:
-    def __init__(self, at: datetime) -> None:
-        self._at = at
-
-    def now(self, tz: tzinfo | None) -> datetime:
-        return self._at.astimezone(tz or UTC)
-
-    def monotonic(self) -> float:
-        return 1000.0
+        assert asked == [("2026-06-01", "2026-06-15")]
+        assert mock_today.call_count == 1
 
 
 _BROKER_HISTORY = ["broker", "order-history", "--account", "sample-paper"]
@@ -935,12 +980,21 @@ class TestBrokerOrderHistoryEffectiveRange:
             ),
         ],
     )
-    def test_one_sided_inverted_rejected_before_ipc(self, runner, args, message):
-        with patch("ante.cli.commands.broker._run") as mock_run:
+    def test_one_sided_inverted_rejected_by_the_server(self, runner, args, message):
+        """#3916: 계좌를 쥔 서버가 거부한다. 출력은 CLI가 거부하던 때와 같다."""
+        from tests.unit.ipc.test_broker_commands import _Harness
+
+        harness = _Harness()
+
+        async def send(_client, command, sent, actor):
+            return await harness.send(command, sent, actor=actor)
+
+        with patch("ante.cli.commands.ipc_helpers.IPCClient.send", new=send):
             result = runner.invoke(cli, ["--format", "json", *_BROKER_HISTORY, *args])
-        _assert_invalid_date_range_json(result)
-        assert json.loads(_stdout(result))["message"] == message
-        mock_run.assert_not_called()
+        said = {"status": "error", "code": "INVALID_DATE_RANGE", "message": message}
+        assert result.exit_code == 1
+        assert _stdout(result) == json.dumps(said) + "\n"
+        harness.account.get_broker.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "args",
@@ -949,18 +1003,23 @@ class TestBrokerOrderHistoryEffectiveRange:
             pytest.param(["--to", "2026-06-03"], id="to-only-before-default-start"),
         ],
     )
-    def test_one_sided_inverted_rejected_before_direct_fallback(self, runner, args):
+    def test_one_sided_inverted_rejected_before_direct_fallback(
+        self, runner, _account_db, args
+    ):
+        """#3916: 계좌를 읽은 뒤, 증권사에 연결하기 전에 거부한다."""
         with (
             patch(
                 "ante.cli.commands.broker._ipc_broker_command",
                 new=AsyncMock(side_effect=IPCServerNotRunningError("down")),
-            ) as mock_ipc,
-            patch("ante.cli.commands.broker._direct_broker") as mock_direct,
+            ),
+            patch(
+                "ante.account.service.AccountService.get_broker", new=AsyncMock()
+            ) as mock_get_broker,
         ):
-            result = runner.invoke(cli, ["--format", "json", *_BROKER_HISTORY, *args])
+            options = ["--config-dir", str(_account_db), "--format", "json"]
+            result = runner.invoke(cli, [*options, *_BROKER_HISTORY, *args])
         _assert_invalid_date_range_json(result)
-        mock_ipc.assert_not_called()
-        mock_direct.assert_not_called()
+        mock_get_broker.assert_not_awaited()
 
     @pytest.mark.parametrize(
         ("args", "extra"),
