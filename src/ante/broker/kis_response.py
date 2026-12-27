@@ -99,6 +99,23 @@ def _amount_blank_zero(value: Any) -> float:
     return 0.0 if amount == 0 and not isinstance(value, str) else amount
 
 
+def _any_amount(value: Any) -> float:
+    """음수와 유한하지 않은 수까지 읽은 값(수로 읽히지 않으면 해석 오류)."""
+    if isinstance(value, (bool, list, dict)):
+        raise _malformed()
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf
+    except (TypeError, ValueError):
+        raise _malformed() from None
+
+
+def _any_amount_or_zero(value: Any) -> float:
+    """없거나 null이거나 빈 글이면 0.0, 그 밖은 ``_any_amount``."""
+    return 0.0 if value is None or value == "" else _any_amount(value)
+
+
 def _cancelled(flag: Any, *quantities: Any) -> bool | None:
     """취소의 표시. 참의 근거가 없고 세 칸을 모두 읽지 못하면 ``None``(모름)."""
     mark = text_or_empty(flag).strip()
@@ -615,6 +632,98 @@ class KISOverseasBuyable:
             amount=_required_amount(output.get("ovrs_ord_psbl_amt")),
             quantity=_required_amount(output.get("max_ord_psbl_qty")),
         )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasOrderRow:
+    """해외 체결 내역이나 미체결의 ``output``의 행 하나.
+
+    ``order_date``는 현지 주문일이고 ``dollars``는 통화가 비었거나 ``USD``인지다.
+    주문번호와 종목과 ``order_time``은 증권사의 원문이고 종목은 앞뒤 공백을 걷는다.
+    음수와 유한하지 않은 수도 값으로 읽는다. 행이 객체가 아니거나, 주문번호가
+    비었거나, 날짜가 없는 날이거나, 있어야 하는 칸이 없거나, 읽는 칸의 형이 다르면
+    해석 오류(``json.JSONDecodeError``)다.
+    """
+
+    order_id: str
+    order_date: str
+    order_time: str
+    original_order_id: str
+    broker_symbol: str
+    exchange: str
+    dollars: bool
+    side_code: str
+    cancels: bool
+    quantity: float
+    filled_quantity: float
+    remaining_quantity: float
+    filled_amount: float
+    fill_price: float
+    order_price: float
+
+    @classmethod
+    def from_row(cls, row: object) -> KISOverseasOrderRow | None:
+        """행 하나를 읽는다(식별 칸이 모두 비고 수량이 비었거나 0이면 ``None``)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        order_id = _text(row.get("odno"))
+        order_date = _text(row.get("ord_dt"))
+        symbol = _text(row.get("pdno")).strip()
+        side_code = _text(row.get("sll_buy_dvsn_cd"))
+        counts = [row.get("ft_ord_qty"), row.get("ft_ccld_qty"), row.get("nccs_qty")]
+        if not order_id.strip():
+            named = order_date.strip() or symbol or side_code.strip()
+            if named or any(c != "" and _any_amount(c) != 0 for c in counts):
+                raise _malformed()
+            return None
+        _stamp(order_date, "000000")
+        quantity, filled, remaining = map(_any_amount, counts)
+        kinds = (row.get("rvse_cncl_dvsn", ""), row.get("rvse_cncl_dvsn_cd", ""))
+        return cls(
+            order_id=order_id,
+            order_date=order_date,
+            order_time=_text(row.get("ord_tmd", "")),
+            original_order_id=_text(row.get("orgn_odno", "")),
+            broker_symbol=symbol,
+            exchange=_text(row.get("ovrs_excg_cd", "")).strip(),
+            dollars=_text(row.get("tr_crcy_cd", "")).strip() in ("", "USD"),
+            side_code=side_code,
+            cancels="02" in [_text(kind).strip() for kind in kinds],
+            quantity=quantity,
+            filled_quantity=filled,
+            remaining_quantity=remaining,
+            filled_amount=_any_amount_or_zero(row.get("ft_ccld_amt3")),
+            fill_price=_any_amount_or_zero(row.get("ft_ccld_unpr3")),
+            order_price=_any_amount_or_zero(row.get("ft_ord_unpr3")),
+        )
+
+    @property
+    def price(self) -> float:
+        """체결이 있으면 금액을 수량으로 나눈 값이나 체결 단가, 없으면 주문가."""
+        if not self.filled_quantity > 0:
+            return self.order_price
+        if self.filled_amount == 0:
+            return self.fill_price
+        return self.filled_amount / self.filled_quantity
+
+    @property
+    def is_countable(self) -> bool:
+        """수가 모두(셈한 체결가까지) 음수가 아니고 유한한지."""
+        numbers = (
+            self.quantity,
+            self.filled_quantity,
+            self.remaining_quantity,
+            self.filled_amount,
+            self.fill_price,
+            self.order_price,
+            self.price,
+        )
+        return all(math.isfinite(number) and number >= 0 for number in numbers)
+
+    @property
+    def adds_up(self) -> bool:
+        """체결과 미체결의 합이 주문 수량인지."""
+        return self.filled_quantity + self.remaining_quantity == self.quantity
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import logging
+import re
+from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-from ante.broker.exceptions import BrokerError, IncompleteListError
+from ante.broker.exceptions import (
+    BrokerError,
+    IncompleteListError,
+    OrderNotFoundError,
+)
 from ante.broker.kis import KISBaseAdapter
 from ante.broker.kis_overseas_listing import (
     US_EXCHANGES,
@@ -22,15 +29,20 @@ from ante.broker.kis_response import (
     KISOverseasBars,
     KISOverseasBuyable,
     KISOverseasHolding,
+    KISOverseasOrderRow,
     KISOverseasPrice,
     finite_total,
     require_one_bar_each,
 )
 from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.core import clock
 from ante.core.market_data_vocab import CANONICAL_TIMEFRAMES
 from ante.core.price import is_valid_price
+from ante.core.time import default_order_history_range, local_date
 
 if TYPE_CHECKING:
+    from datetime import date, tzinfo
+
     from ante.eventbus.bus import EventBus
 
 logger = logging.getLogger(__name__)
@@ -89,6 +101,25 @@ BUYABLE = OverseasQuery(
     live_tr_id="TTTS3007R",
     paper_tr_id="VTTS3007R",
 )
+FILLS = OverseasQuery(
+    name="fills",
+    path="/uapi/overseas-stock/v1/trading/inquire-ccnl",
+    live_tr_id="TTTS3035R",
+    paper_tr_id="VTTS3035R",
+    live_page_limit=20,
+    paper_page_limit=15,
+)
+OPEN_ORDERS = OverseasQuery(
+    name="open-orders",
+    path="/uapi/overseas-stock/v1/trading/inquire-nccs",
+    live_tr_id="TTTS3018R",
+    paper_tr_id=None,
+    live_page_limit=40,
+)
+HISTORY_MISMATCH = "order-history-mismatch"
+OPEN_ORDERS_MISMATCH = "open-orders-mismatch"
+SHOWN_ORDERS = 3
+_SHOWABLE_NUMBER = re.compile("[A-Za-z0-9]{1,20}")
 BALANCE_LIST = BALANCE.path.rsplit("/", 1)[-1]
 DAILY_ROWS = 100
 MINUTE_ROWS = 120
@@ -98,7 +129,8 @@ class KISOverseasAdapter(KISBaseAdapter):
     """한국투자증권 해외주식(미국) 전용 어댑터.
 
     증권사에 보내는 조회는 이 파일의 ``OverseasQuery`` 의 행뿐이다. 주문과 정정과
-    취소, 아직 없는 조회는 아무것도 보내지 않고 ``BrokerError`` 로 거부한다.
+    취소는 아무것도 보내지 않고 ``BrokerError`` 로 거부한다. 설정의 ``day_zone`` 은
+    계좌의 하루의 시간대이고 없으면 만들지 못한다.
     """
 
     broker_id: str = "kis-overseas"
@@ -116,6 +148,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             buy_commission_rate=config["buy_commission_rate"],
             sell_commission_rate=config["sell_commission_rate"],
         )
+        self._day_zone: tzinfo = config["day_zone"]
         self._listing = OverseasListing(self._fetch)
         self._unlisted: frozenset[str] = frozenset()
         self._unfinished_lists.ask_in_parts(BALANCE_LIST)
@@ -289,20 +322,131 @@ class KISOverseasAdapter(KISBaseAdapter):
         }
 
     async def get_order_status(self, order_id: str) -> dict[str, Any]:
-        """아직 없다."""
-        raise _missing("주문의 상태")
+        """미체결 가운데 주문번호의 글자가 같은 것. 없으면 ``OrderNotFoundError``."""
+        for row in await self._open_orders():
+            if row.order_id == order_id:
+                filled = row.filled_quantity > 0
+                return {
+                    **_open_order(row),
+                    "price": row.order_price or None,
+                    "avg_fill_price": (row.price or None) if filled else None,
+                }
+        raise OrderNotFoundError(f"Order {order_id} not found")
 
     async def get_pending_orders(self) -> list[dict[str, Any]]:
-        """아직 없다."""
-        raise _missing("미체결")
+        """미체결 주문. 모의투자는 계좌의 오늘 하루의 체결 내역에서 고른다."""
+        return [_open_order(row) for row in await self._open_orders()]
 
     async def get_order_history(
         self,
         from_date: str | None = None,
         to_date: str | None = None,
     ) -> list[dict[str, Any]]:
-        """아직 없다."""
-        raise _missing("주문 이력")
+        """(주문번호, 현지 주문일)마다 한 행인 이력. 체결 수량은 누적이다.
+
+        끝까지 받지 못했거나 맞지 않는 주문이 있으면 ``IncompleteListError`` 이고 맞는
+        주문의 행만 싣는다. 기간의 기본은 계좌의 오늘에서 7일 전부터 오늘까지다.
+        """
+        first, last = default_order_history_range(self._today())
+        start = from_date or first.strftime("%Y%m%d")
+        end = to_date or last.strftime("%Y%m%d")
+        try:
+            rows = await self._fills(start, end, cb_exempt_timeout=True)
+        except IncompleteListError as exc:
+            kept, _ = await self._matched(
+                HISTORY_MISMATCH, exc.received, (start, end), whole=False
+            )
+            exc.received = [_history_record(row) for row in kept]
+            raise
+        kept, mismatch = await self._matched(HISTORY_MISMATCH, rows, (start, end))
+        found = [_history_record(row) for row in kept]
+        if mismatch is not None:
+            mismatch.received = found
+            raise mismatch
+        return found
+
+    async def _open_orders(self) -> list[KISOverseasOrderRow]:
+        """접은 미체결의 행. 온전하지 않으면 받은 행을 비운 오류다."""
+        period = None
+        try:
+            if self.is_paper:
+                today = self._today().strftime("%Y%m%d")
+                period = (today, today)
+                rows = await self._fills(today, today)
+            else:
+                params = {
+                    **self._account(),
+                    "OVRS_EXCG_CD": US_WIDE_ORDER_CODE,
+                    "SORT_SQN": "DS",
+                    "CTX_AREA_FK200": "",
+                    "CTX_AREA_NK200": "",
+                }
+                rows = await self._get_all(OPEN_ORDERS, params, "output")
+        except IncompleteListError as exc:
+            exc.received = []
+            raise
+        kept, mismatch = await self._matched(OPEN_ORDERS_MISMATCH, rows, period)
+        if mismatch is not None:
+            raise mismatch
+        return [row for row in kept if row.remaining_quantity > 0 and not row.cancels]
+
+    async def _fills(
+        self, start: str, end: str, *, cb_exempt_timeout: bool = False
+    ) -> list[dict[str, Any]]:
+        """그 기간의 체결 내역의 원래 행. 모의투자는 종목과 거래소로 거를 수 없다."""
+        params = {
+            **self._account(),
+            "PDNO": "" if self.is_paper else "%",
+            "ORD_STRT_DT": start,
+            "ORD_END_DT": end,
+            "SLL_BUY_DVSN": "00",
+            "CCLD_NCCS_DVSN": "00",
+            "OVRS_EXCG_CD": "" if self.is_paper else US_WIDE_ORDER_CODE,
+            "SORT_SQN": "" if self.is_paper else "DS",
+            "ORD_DT": "",
+            "ORD_GNO_BRNO": "",
+            "ODNO": "",
+            "CTX_AREA_NK200": "",
+            "CTX_AREA_FK200": "",
+        }
+        return await self._get_all(
+            FILLS, params, "output", cb_exempt_timeout=cb_exempt_timeout
+        )
+
+    async def _matched(
+        self,
+        query: str,
+        rows: list[dict[str, Any]],
+        period: tuple[str, str] | None,
+        *,
+        whole: bool = True,
+    ) -> tuple[list[KISOverseasOrderRow], IncompleteListError | None]:
+        """맞는 주문의 접은 행과, 맞지 않는 주문이 있을 때의 오류. 셈도 여기서 한다."""
+        read = [KISOverseasOrderRow.from_row(row) for row in rows]
+        found = [row for row in read if row is not None]
+        if period is not None:
+            start, end = period
+            outside = sum(not start <= row.order_date <= end for row in found)
+            if outside:
+                logger.warning(
+                    "물은 기간(%s~%s) 밖의 날짜의 주문의 행: %d건", start, end, outside
+                )
+        kept, dropped = _sorted_out(found)
+        if dropped:
+            error = IncompleteListError(
+                _dropped_text(dropped), query=query, received=[]
+            )
+            if not whole:
+                logger.warning("끝까지 받지 못한 목록에서도 %s", error)
+            await self._unfinished_lists.unfinished(error)
+            return kept, error
+        if whole:
+            await self._unfinished_lists.finished(query)
+        return kept, None
+
+    def _today(self) -> date:
+        """계좌의 하루의 오늘."""
+        return local_date(clock.now(UTC), self._day_zone)
 
     async def _holdings(self) -> dict[str, KISOverseasHolding]:
         """Ante의 표기마다의 보유. 끝까지 못 받으면 오류가 합친 보유를 나른다."""
@@ -388,7 +532,12 @@ class KISOverseasAdapter(KISBaseAdapter):
         return await self._request("GET", url, tr_id, params=params)
 
     async def _get_all(
-        self, query: OverseasQuery, params: dict[str, str], row_key: str
+        self,
+        query: OverseasQuery,
+        params: dict[str, str],
+        row_key: str,
+        *,
+        cb_exempt_timeout: bool = False,
     ) -> list[dict[str, Any]]:
         """표의 조회 하나를 끝까지 이어 받는다. 최대 건수가 없으면 보내지 않는다."""
         tr_id = self._tr_id(query)
@@ -402,6 +551,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             params,
             row_key=row_key,
             page_limit=limit,
+            cb_exempt_timeout=cb_exempt_timeout,
             cursor_suffix="200",
             object_row=True,
         )
@@ -426,6 +576,102 @@ def price_text(price: float) -> str:
     if text == "0":
         raise BrokerError(f"요청에 실을 수 없는 단가입니다: {price!r}")
     return text
+
+
+def _row_flaw(row: KISOverseasOrderRow) -> str | None:
+    """행 하나가 맞지 않는 까닭(맞으면 없다)."""
+    if not row.is_countable:
+        return "음수이거나 유한하지 않은 수가 있다"
+    if row.filled_quantity > row.quantity:
+        return "체결이 주문보다 많다"
+    if row.side_code not in ("01", "02"):
+        return "방향을 모른다"
+    if not row.broker_symbol:
+        return "종목이 비었다"
+    if row.exchange and row.exchange not in US_ORDER_CODES:
+        return "거래소가 미국이 아니다"
+    if not row.dollars:
+        return "통화가 달러가 아니다"
+    return None
+
+
+def _folded(
+    rows: list[KISOverseasOrderRow],
+) -> tuple[KISOverseasOrderRow, str | None]:
+    """번호와 날짜가 같은 행들을 접은 하나와, 맞지 않는 까닭(맞으면 없다)."""
+    last = rows[-1]
+    flaws = [flaw for flaw in map(_row_flaw, rows) if flaw is not None]
+    if flaws or len(rows) == 1:
+        return last, flaws[0] if flaws else None
+    if len({(row.quantity, row.broker_symbol, row.side_code) for row in rows}) != 1:
+        return last, "행끼리 수량이나 종목이나 방향이 다르다"
+    most = max(row.filled_quantity for row in rows)
+    if most == 0:
+        return last, None
+    if not all(row.adds_up for row in rows):
+        return last, "체결과 미체결의 합이 주문과 다르다"
+    return [row for row in rows if row.filled_quantity == most][-1], None
+
+
+def _sorted_out(
+    rows: list[KISOverseasOrderRow],
+) -> tuple[list[KISOverseasOrderRow], dict[tuple[str, str], str]]:
+    """맞는 주문의 접은 행과, 뺀 (주문번호, 날짜)마다의 까닭."""
+    lots: dict[tuple[str, str], list[KISOverseasOrderRow]] = {}
+    for row in rows:
+        lots.setdefault((row.order_id, row.order_date), []).append(row)
+    folded = {key: _folded(lot) for key, lot in lots.items()}
+    numbers = {number for (number, _), (_, flaw) in folded.items() if flaw}
+    kept = [row for (number, _), (row, _) in folded.items() if number not in numbers]
+    dropped = {
+        key: flaw or "같은 번호"
+        for key, (_, flaw) in folded.items()
+        if key[0] in numbers
+    }
+    return kept, dropped
+
+
+def _dropped_text(dropped: dict[tuple[str, str], str]) -> str:
+    """뺀 주문의 수와 까닭과, 적을 수 있는 주문번호와 날짜 앞의 셋."""
+    causes = ", ".join(f"{why} {n}건" for why, n in Counter(dropped.values()).items())
+    shown = [
+        f"{number} {day}({why})"
+        for (number, day), why in dropped.items()
+        if _SHOWABLE_NUMBER.fullmatch(number)
+    ][:SHOWN_ORDERS]
+    orders = f". 주문: {', '.join(shown)}" if shown else ""
+    return f"맞지 않는 주문 {len(dropped)}건을 뺐다 — {causes}{orders}"
+
+
+def _order(row: KISOverseasOrderRow) -> dict[str, Any]:
+    """이력과 미체결이 함께 쓰는 다섯 칸."""
+    return {
+        "order_id": row.order_id,
+        "symbol": ante_symbol(row.broker_symbol),
+        "side": "buy" if row.side_code == "02" else "sell",
+        "quantity": row.quantity,
+        "filled_quantity": row.filled_quantity,
+    }
+
+
+def _open_order(row: KISOverseasOrderRow) -> dict[str, Any]:
+    """미체결 하나의 반환 dict."""
+    return {
+        **_order(row),
+        "remaining_quantity": row.remaining_quantity,
+        "status": "partial_filled" if row.filled_quantity > 0 else "pending",
+    }
+
+
+def _history_record(row: KISOverseasOrderRow) -> dict[str, Any]:
+    """이력의 한 행의 반환 dict."""
+    return {
+        **_order(row),
+        "price": row.price,
+        "status": "filled" if row.filled_quantity > 0 else "pending",
+        "timestamp": row.order_date,
+        "original_order_id": row.original_order_id,
+    }
 
 
 def _position(symbol: str, holding: KISOverseasHolding) -> dict[str, Any]:
@@ -495,8 +741,3 @@ def _bar_params(row: ListedSymbol, minutes: int, base: str) -> dict[str, str]:
 def _refused(what: str) -> BrokerError:
     """주문의 거부. 받는 주문 유형이 없는 동안의 답이다."""
     return BrokerError(f"해외 어댑터는 주문을 받지 않습니다: {what}")
-
-
-def _missing(what: str) -> BrokerError:
-    """아직 만들지 않은 조회의 오류."""
-    return BrokerError(f"해외 어댑터에 아직 없는 조회입니다: {what}")
