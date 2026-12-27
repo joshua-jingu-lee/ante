@@ -22,7 +22,7 @@ from ante.broker.exceptions import BrokerError, OrderNotFoundError
 from ante.broker.models import CommissionInfo, StopLimitTerms
 from ante.core import clock
 from ante.core.price import is_valid_price
-from ante.core.time import business_date_kst
+from ante.core.time import account_zone, business_date
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +157,7 @@ class MockBrokerAdapter(BrokerAdapter):
         self._partial_fill_ratio: float = config.get("partial_fill_ratio", 0.5)
         self._delay_polls = _valid_delay_polls(config.get("delay_polls", 2))
         self._polls_left: dict[str, int] = {}
+        self._day_zone = config.get("day_zone", account_zone("Asia/Seoul"))
 
         self._cash: float = config.get("initial_cash", 100_000_000.0)
         self._positions: dict[str, MockPosition] = {}
@@ -439,13 +440,13 @@ class MockBrokerAdapter(BrokerAdapter):
         self._fill_mode = mode
 
     def _expire_stop_limits(self) -> None:
-        """접수일(한국 날짜)이 지난 스톱지정가의 남은 수량을 취소로 끝낸다."""
-        today = business_date_kst()
+        """접수일(계좌의 하루)이 지난 스톱지정가의 남은 수량을 취소로 끝낸다."""
+        today = business_date(clock.now(UTC), self._day_zone)
         for order in self._orders.values():
             if (
                 order.order_type == "stop_limit"
                 and order.status in ("pending", "partially_filled")
-                and business_date_kst(order.created_at) < today
+                and business_date(order.created_at, self._day_zone) < today
             ):
                 order.status = "cancelled"
                 self._polls_left.pop(order.order_id, None)
