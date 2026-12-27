@@ -148,7 +148,10 @@ def recorded_with_the_row(text: str) -> bool:
 
 
 def fills_put_on_the_bus(text: str) -> list[str]:
-    """가상 실행기가 체결의 이벤트를 버스에 직접 내는 자리의 둘러싼 조건."""
+    """가상 실행기가 체결의 이벤트를 직접 내는 자리의 둘러싼 조건.
+
+    끝을 내는 ``ending.tell`` 도 버스에 직접 내는 것이다(#3905).
+    """
     tree = ast.parse(text)
     guarded = {
         id(inner): ast.unparse(branch.test)
@@ -161,7 +164,7 @@ def fills_put_on_the_bus(text: str) -> list[str]:
         guarded.get(id(node), "")
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and ast.unparse(node.func) == "self._eventbus.publish"
+        and ast.unparse(node.func) in ("self._eventbus.publish", "ending.tell")
         and _name(getattr(node.args[0], "func", node.args[0]))
         not in ("OrderFailedEvent", "build_not_ready_notification")
     ]
