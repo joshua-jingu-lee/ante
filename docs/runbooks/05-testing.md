@@ -43,7 +43,7 @@ tests/
 ### 3.1 단위 테스트
 
 - 모듈 하나의 로직을 격리하여 테스트
-- 외부 의존성(DB, API, 파일)은 mock/fixture로 대체한다. loopback과 유닉스 소켓 밖의 연결과 이름 풀이, `pip install`은 `tests/conftest.py`의 격리 장치가 막고, 예외가 삼켜져도 그 테스트를 실패시킨다. 끄는 표시는 없다
+- 외부 의존성(DB, API, 파일)은 mock/fixture로 대체한다. loopback과 유닉스 소켓 밖의 연결과 이름 풀이, `pip`의 `install`과 `download`와 `wheel`은 `tests/conftest.py`의 격리 장치가 막고, 예외가 삼켜져도 그 테스트를 실패시킨다. 끄는 표시는 없다
 - 각 모듈 구현 시 함께 작성
 
 ```python
