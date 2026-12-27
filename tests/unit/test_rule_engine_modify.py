@@ -113,6 +113,7 @@ async def test_modify_block_marks_consumed(engine: RuleEngine) -> None:
     assert received[0].order_id == "ord-1331"
     # transient marker는 dataclass 필드가 아니므로 ``getattr`` default로 확인.
     assert getattr(event, "_consumed", False) is True
+    assert not hasattr(event, "_approved")
 
 
 async def test_modify_reject_marks_consumed(engine: RuleEngine) -> None:
@@ -127,6 +128,7 @@ async def test_modify_reject_marks_consumed(engine: RuleEngine) -> None:
     assert len(received) == 1
     assert received[0].reason == "modify rejected for test"
     assert getattr(event, "_consumed", False) is True
+    assert not hasattr(event, "_approved")
 
 
 async def test_modify_rule_exception_marks_consumed(engine: RuleEngine) -> None:
@@ -141,10 +143,11 @@ async def test_modify_rule_exception_marks_consumed(engine: RuleEngine) -> None:
     assert len(received) == 1
     assert received[0].reason == "Rule evaluation error"
     assert getattr(event, "_consumed", False) is True
+    assert not hasattr(event, "_approved")
 
 
 async def test_modify_pass_does_not_mark_consumed(engine: RuleEngine) -> None:
-    """룰 통과 시 marker는 set되지 않아 Gateway pass-through가 가능해야 한다."""
+    """룰 통과 시 거부의 marker는 set되지 않고 승인이 적힌다(#3911)."""
     received: list[OrderModifyRejectedEvent] = []
     engine._eventbus.subscribe(OrderModifyRejectedEvent, lambda e: received.append(e))
 
@@ -154,6 +157,7 @@ async def test_modify_pass_does_not_mark_consumed(engine: RuleEngine) -> None:
     assert len(received) == 0
     # 룰 거부가 없었으므로 marker는 미세팅 (False default).
     assert getattr(event, "_consumed", False) is False
+    assert getattr(event, "_approved", None) is True
 
 
 @pytest.mark.parametrize(
@@ -174,3 +178,4 @@ async def test_modify_invalid_price_rejected_before_gateway(
     assert [e.reason for e in received] == ["modify_invalid_args"]
     assert received[0].order_id == "ord-1331"
     assert getattr(event, "_consumed", False) is True
+    assert not hasattr(event, "_approved")

@@ -12,7 +12,8 @@
 - ``ACCOUNT_FIELDS``: ``RuleContext`` 의 필드 설명이 기본값을 정한 계좌의 필드.
 - ``OWN_REASON``: 실패의 사유를 스펙이 따로 정한 조회.
 - ``WORDING``: 사유의 글을 만드는 변환. 대신하는 글이 들어갈 뿐 판정은 같다.
-- ``CLAIM``: 정정의 거부를 확정하는 문장과 그것을 부르는 자리.
+- ``DEVICE``: 예외를 거부로 끝내는 장치 자체의 호출. 이것이 실패한 정정은 승인이
+  없으므로 게이트웨이가 ``modify_not_approved`` 하나로 거부한다(#3911).
 - ``UNSAID``: 거부의 사유를 만들고 내는 자리. 그 정정은 나가지 않지만 전략이 사유를
   받지 못한다(실제 버스의 발행은 예외를 올리지 않는다).
 - ``Marks.aside``: 시세 조회의 태스크가 끝난 뒤의 정리. 판정은 결과를 따로 읽는다.
@@ -95,7 +96,7 @@ WORDING: set[Call] = {
     ("_safe_repr", "render("),
     ("_safe_order_id", "str("),
 }
-CLAIM: set[Call] = {
+DEVICE: set[Call] = {
     ("_consume", ""),
     ("_refuse_failed_modify", "_consume("),
     ("guarded", "refuse("),
@@ -203,6 +204,9 @@ def _problem(
     refused = (0, 0, [error])
     if cell.decided:
         return _after_the_verdict(cell, site, error)
+    if cell.exploded and lane == MODIFY and _listed(site, DEVICE):
+        wanted = (0, 0, ["modify_not_approved"])
+        return None if outcome == wanted else f"장치의 실패: {outcome}"
     if site.function in ("guarded", "_refuse_failed_request", "_refuse_failed_modify"):
         return None if outcome in (refused, (0, 0, [])) else f"거부의 뒤: {outcome}"
     if cell.exploded and outcome == (0, 0, []):
@@ -261,8 +265,6 @@ async def test_an_exception_at_any_call_ends_in_a_refusal(
     problems = []
     for turn, mark in enumerate(path):
         site = marks.sites[mark]
-        if _listed(site, CLAIM):
-            continue
         cell = await _Cell(scenario, made, marks).run(turn)
         problem = _problem(cell, site, base, aside=turn in aside)
         if problem is not None:
@@ -277,7 +279,7 @@ async def test_a_call_that_always_fails_never_opens_the_way(
     """같은 호출이 부를 때마다 실패해도 승인도 요청도 없다."""
     marks = instrument(made)
     path = await _walk(made, marks, scenario)
-    passable = [WORDING, CLAIM, ACCOUNT_FIELDS, FILLED, {("_await_or_nan", "")}]
+    passable = [WORDING, ACCOUNT_FIELDS, FILLED, {("_await_or_nan", "")}]
     opened = []
     aside = {path[turn] for turn in marks.aside}
     for mark in dict.fromkeys(path):
