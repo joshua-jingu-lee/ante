@@ -108,6 +108,23 @@ QUERIES: tuple[Query, ...] = (
         note="수정주가 미반영, 최대 100건을 한 번만 받는다",
     ),
     Query(
+        name="minutes",
+        label="분봉",
+        path="/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice",
+        live_tr_id="HHDFS76950200",
+        paper_tr_id=None,
+        params={
+            **_QUOTE,
+            "NMIN": "5",
+            "PINC": "1",
+            "NEXT": "",
+            "NREC": "120",
+            "FILL": "",
+            "KEYB": "",
+        },
+        note="5분봉, 최대 120건을 한 번만 받는다",
+    ),
+    Query(
         name="balance",
         label="잔고",
         path="/uapi/overseas-stock/v1/trading/inquire-balance",
