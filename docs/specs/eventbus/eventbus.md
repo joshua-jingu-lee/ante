@@ -213,7 +213,9 @@ object.__setattr__(event, "_consumed", True)
 - **거부가 이긴다.** `APIGateway._on_order_modify`(priority=50)는 `_consumed`가 서
   있으면 승인이 있어도 추가 terminal 이벤트 없이 끝낸다. 그다음 `_approved`가 `True`가
   아니면 사유 `modify_not_approved`로 거부한다.
-- **승인은 한 번만 쓴다.** Gateway는 승인을 확인하면 `_approved`를 거짓으로 되돌린다.
+- **Gateway가 확인한 그 객체의 승인은 한 번만 쓴다.** 확인하면 `_approved`를 거짓으로
+  되돌린다. `copy`로 뜬 사본에는 표지가 옮겨 가므로 `src/ante`는 `copy`를 가져오지
+  않는다(구조 테스트가 잠근다).
 - **다른 subscriber는 표지의 영향을 받지 않는다.** `EventBus.publish`는 표지를 인식하지
   않으므로, 새로운 실행성 subscriber는 표지를 직접 확인하도록 설계한다.
 - **인메모리 history 노출 가능성.** `EventBus._history`는 같은 객체 참조를

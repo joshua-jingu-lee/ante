@@ -18,14 +18,14 @@ class RuleResult(StrEnum):
 
 
 def refuses(result: RuleResult) -> bool:
-    """그 결과가 주문이나 정정을 막는지. 모르는 결과는 예외다."""
-    match result:
+    """그 결과가 주문이나 정정을 막는지. 그 글이 열거의 값이 아니면 예외다."""
+    match RuleResult(str.__str__(result)):
         case RuleResult.PASS | RuleResult.WARN:
             return False
         case RuleResult.BLOCK | RuleResult.REJECT:
             return True
-        case _:
-            assert_never(result)
+        case known:
+            assert_never(known)
 
 
 class RuleAction(StrEnum):

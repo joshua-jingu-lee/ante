@@ -309,7 +309,48 @@ class _Odd(Rule):
         return RuleEvaluation("odd", "odd", self.result, RuleAction.STOP_BOT, "odd")
 
 
-UNKNOWN: dict[str, Any] = {"word": "maybe", "none": None, "object": object()}
+class _Equal:
+    """무엇과 견주어도 같다고 답하는 결과."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+class _EqualToPass:
+    """``PASS`` 와만 같다고 답하는 결과."""
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, str) and str(other) == "pass"
+
+    def __hash__(self) -> int:
+        return hash("pass")
+
+
+class _NotComparable:
+    """견주면 예외를 내는 결과."""
+
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("견줄 수 없다")
+
+
+class _EqualWord(str):
+    """모르는 글이면서 무엇과 견주어도 같다고 답하는 결과."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    __hash__ = str.__hash__
+
+
+UNKNOWN: dict[str, Any] = {
+    "word": "maybe",
+    "none": None,
+    "object": object(),
+    "equal": _Equal(),
+    "equal_to_pass": _EqualToPass(),
+    "not_comparable": _NotComparable(),
+    "equal_word": _EqualWord("maybe"),
+}
 NEIGHBOURS = ("alone", "after_a_pass", "before_a_pass")
 
 
@@ -357,8 +398,15 @@ def test_every_result_has_its_meaning_written() -> None:
 
 @pytest.mark.parametrize("kind", UNKNOWN)
 def test_the_meaning_of_an_unknown_result_is_an_error(kind: str) -> None:
-    with pytest.raises(AssertionError):
+    with pytest.raises((TypeError, ValueError)):
         base.refuses(UNKNOWN[kind])
+
+
+@pytest.mark.parametrize("result", list(RuleResult))
+def test_the_plain_word_of_a_result_has_the_same_meaning(result: RuleResult) -> None:
+    word: Any = str(result.value)
+    assert type(word) is str
+    assert base.refuses(word) is REFUSES[result]
 
 
 @pytest.mark.parametrize("tier", ["account", "strategy"])
