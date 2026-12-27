@@ -1,0 +1,848 @@
+"""미국 종목의 거래소와 표기의 목록 (#3923).
+
+파일은 모두 만든 자료이고(``kis_overseas_master``) 받기는 가짜다. 기대는 글자로 적는다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import io
+import logging
+import lzma
+import struct
+import sys
+import zipfile
+import zlib
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from ante.broker.exceptions import APIError, BrokerError
+from ante.broker.kis_overseas_listing import (
+    US_EXCHANGES,
+    Listing,
+    OverseasListing,
+    ante_symbol,
+    load_listing,
+    parse_listing,
+)
+from ante.data.store import ParquetStore
+from tests.conftest import ManualClock
+from tests.unit.kis_overseas_master import (
+    CODES,
+    DEFAULTS,
+    HEADER,
+    FakeServer,
+    archive,
+    master,
+    masters,
+    member,
+    row,
+    text,
+)
+
+DAY = 86_400
+LOGGER = "ante.broker.kis_overseas_listing"
+UNKNOWN = "모르는 종목"
+OVERLAP = "겹친 종목"
+NOT_LOADED = "받지 못했습니다"
+
+
+def _parse(files: Mapping[str, bytes]) -> Listing:
+    return parse_listing({item: files[item.quote_code] for item in US_EXCHANGES})
+
+
+async def _outcome(listing: OverseasListing, symbol: str) -> str:
+    """답의 거래소의 코드이거나 오류의 까닭."""
+    try:
+        return (await listing.find(symbol)).exchange.quote_code
+    except BrokerError as exc:
+        found = [why for why in (UNKNOWN, OVERLAP, NOT_LOADED) if why in str(exc)]
+        return found[0] if found else str(exc)
+
+
+# ── 겹침 ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("dotted", ["NYS", "NAS"], ids=["same-file", "other-file"])
+async def test_dotted_original_makes_the_symbol_ambiguous(dotted: str) -> None:
+    """원문 ``BRK.B`` 와 ``BRK/B`` 가 함께 있으면 ``BRK.B`` 에 답하지 않는다."""
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", "BRK/B")]}
+    rows.setdefault(dotted, [row(dotted, "AAPL")]).append(row(dotted, "BRK.B"))
+    listing = OverseasListing(FakeServer(masters(rows)))
+    with pytest.raises(BrokerError, match=OVERLAP):
+        await listing.find("BRK.B")
+
+
+async def test_dotted_original_alone_is_unknown() -> None:
+    listing = OverseasListing(FakeServer(masters({"NYS": [row("NYS", "KO")] * 2})))
+    assert await _outcome(listing, "BRK.B") == UNKNOWN
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", "BRK.B")]}
+    assert await _outcome(OverseasListing(FakeServer(masters(rows))), "BRK.B") == (
+        UNKNOWN
+    )
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([("NAS", "2"), ("NYS", "2")], OVERLAP),
+        ([("NYS", "2"), ("AMS", "3")], OVERLAP),
+        ([("NAS", "2"), ("NYS", "2"), ("AMS", "2")], OVERLAP),
+        ([("NYS", "2"), ("NYS", "2")], "NYS"),
+        ([("NAS", "1"), ("NYS", "2")], "NYS"),
+        ([("NYS", "2"), ("AMS", "1")], "NYS"),
+    ],
+    ids=["two", "last-two", "three", "same-file", "index-first", "index-last"],
+)
+async def test_overlapping_symbols_are_not_answered(
+    rows: list[tuple[str, str]], expected: str
+) -> None:
+    content = {code: [row(code, DEFAULTS[code])] for code in CODES}
+    for code, kind in rows:
+        content[code].append(row(code, "DUP", kind=kind))
+    listing = OverseasListing(FakeServer(masters(content)))
+    assert await _outcome(listing, "DUP") == expected
+    assert [await _outcome(listing, DEFAULTS[code]) for code in CODES] == list(CODES)
+
+
+@pytest.mark.parametrize("code", ["NAS", "AMS"])
+@pytest.mark.parametrize(
+    ("kind", "currency", "expected"),
+    [
+        ("", "USD", OVERLAP),
+        ("9", "USD", OVERLAP),
+        ("2", "", OVERLAP),
+        ("3", "", OVERLAP),
+        ("1", "USD", "NYS"),
+        ("4", "USD", "NYS"),
+        ("1", "", "NYS"),
+        ("4", "", "NYS"),
+        ("2", "HKD", "NYS"),
+        ("3", "HKD", "NYS"),
+    ],
+)
+async def test_a_row_of_unknown_meaning_elsewhere_makes_an_overlap(
+    code: str, kind: str, currency: str, expected: str
+) -> None:
+    """모르는 유형과 빈 통화는 겹침이고, 무엇인지 아는 행은 겹침이 아니다."""
+    rows = {
+        "NYS": [row("NYS", "TWIN")],
+        code: [row(code, "OTHER"), row(code, "TWIN", kind=kind, currency=currency)],
+    }
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "TWIN") == expected
+
+
+@pytest.mark.parametrize(("kind", "currency"), [("9", "USD"), ("2", "")])
+async def test_a_row_of_unknown_meaning_in_the_same_file_is_no_overlap(
+    kind: str, currency: str
+) -> None:
+    """거래소도 원문도 같으므로 답이 갈리지 않는다."""
+    twin = row("NYS", "TWIN", kind=kind, currency=currency)
+    rows = {"NYS": [twin, row("NYS", "TWIN")]}
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "TWIN") == "NYS"
+
+
+@pytest.mark.parametrize("mixed", ["A.B/C", "A/B.C", "A.B.C"])
+@pytest.mark.parametrize("code", ["NYS", "NAS"], ids=["same-file", "other-file"])
+async def test_a_mixed_original_is_compared_after_conversion(
+    code: str, mixed: str
+) -> None:
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", "A/B/C")]}
+    rows.setdefault(code, [row(code, "AAPL")]).append(row(code, mixed))
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "A.B.C") == OVERLAP
+
+
+# ── 파일의 꼴 ───────────────────────────────────────────────────────────────
+
+
+def _packed(content: str, name: str) -> Callable[[str], bytes]:
+    return lambda code: archive(content.format(code=code), name.format(code=code))
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("tail", ["", "end", "blank"])
+@pytest.mark.parametrize("header", [False, True])
+@pytest.mark.parametrize("upper", [False, True])
+def test_every_accepted_shape_gives_the_same_listing(
+    newline: str, tail: str, header: bool, upper: bool
+) -> None:
+    ending = {"": "", "end": newline, "blank": newline * 3}[tail]
+    files = {}
+    for code in CODES:
+        rows = [row(code, DEFAULTS[code]), row(code, f"{code}/A", division="001")]
+        content = text([HEADER] * header + rows, newline=newline, tail=ending)
+        name = member(code).upper() if upper else member(code)
+        files[code] = archive(content, name)
+    listing = _parse(files)
+    assert [
+        (item.symbol, item.broker_symbol, item.exchange.quote_code, item.name)
+        for item in listing.symbols.values()
+    ] == [
+        ("AAPL", "AAPL", "NAS", "한글 AAPL"),
+        ("NAS.A", "NAS/A", "NAS", "한글 NAS/A"),
+        ("KO", "KO", "NYS", "한글 KO"),
+        ("NYS.A", "NYS/A", "NYS", "한글 NYS/A"),
+        ("SPY", "SPY", "AMS", "한글 SPY"),
+        ("AMS.A", "AMS/A", "AMS", "한글 AMS/A"),
+    ]
+    assert listing.symbols["KO"].name_en == "ENGLISH KO"
+    assert (listing.overlapping, listing.dropped) == (frozenset(), {})
+
+
+def _other(code: str) -> str:
+    return "NYS" if code != "NYS" else "NAS"
+
+
+BROKEN: dict[str, tuple[Callable[[str], bytes], str]] = {
+    "empty": (lambda code: b"", "압축을 풀지 못했습니다"),
+    "not-an-archive": (lambda code: b"<html>", "압축을 풀지 못했습니다"),
+    "cut": (
+        lambda code: master(code, [row(code, "AA")] * 50)[:150],
+        "압축을 풀지 못했습니다",
+    ),
+    "no-member": (
+        lambda code: archive(text([row(code, "AA")]), member(_other(code))),
+        "이름이 맞는 파일이 0개",
+    ),
+    "two-members": (
+        lambda code: archive(
+            text([row(code, "AA")]), member(code), member(code).upper()
+        ),
+        "이름이 맞는 파일이 2개",
+    ),
+    "no-row": (lambda code: archive("", member(code)), "1번째 줄의 열이 1개"),
+    "23-columns": (
+        lambda code: master(code, [row(code, "AA"), row(code, "BB")[:-1]]),
+        "2번째 줄의 열이 23개",
+    ),
+    "25-columns": (
+        lambda code: master(code, [row(code, "AA"), [*row(code, "BB"), ""]]),
+        "2번째 줄의 열이 25개",
+    ),
+    "other-code": (
+        lambda code: master(code, [row(code, "AA"), row(_other(code), "BB")]),
+        "2번째 줄의 거래소 코드가 다릅니다",
+    ),
+    "not-cp949": (
+        lambda code: archive(
+            text([row(code, "AA")]).encode("cp949").replace(b"ENGLISH", b"\xff\xff"),
+            member(code),
+        ),
+        "cp949로 읽지 못했습니다",
+    ),
+}
+
+
+@pytest.mark.parametrize("code", CODES)
+@pytest.mark.parametrize("fault", BROKEN)
+async def test_one_broken_file_rejects_the_whole_listing(code: str, fault: str) -> None:
+    build, reason = BROKEN[fault]
+    listing = OverseasListing(FakeServer(masters() | {code: build(code)}))
+    with pytest.raises(BrokerError) as caught:
+        await listing.find(DEFAULTS[_other(code)])
+    assert NOT_LOADED in str(caught.value)
+    assert f"{code} 종목 마스터가 틀렸습니다: {reason}" in str(caught.value)
+
+
+MORE_FAULTS: dict[str, Callable[[str], bytes]] = {
+    "title-only": lambda code: master(code, [HEADER]),
+    "title-second": lambda code: master(code, [row(code, "AA"), HEADER]),
+    "title-twice": lambda code: master(code, [HEADER, HEADER, row(code, "AA")]),
+    "first-row-other-code": lambda code: master(
+        code, [row(_other(code), "BB"), row(code, "AA")]
+    ),
+    "lower-code": lambda code: master(code, [row(code.lower(), "AA")]),
+    "order-code": lambda code: master(code, [row("NASD", "AA")]),
+    "blank-line-inside": lambda code: archive(
+        text([row(code, "AA")], tail="\n\n") + text([row(code, "BB")]), member(code)
+    ),
+    "carriage-return-only": lambda code: archive(
+        text([row(code, "AA"), row(code, "BB")], newline="\r"), member(code)
+    ),
+    "nothing-to-list": lambda code: master(code, [row(code, "AA", kind="1")]),
+    "member-in-a-directory": lambda code: archive(
+        text([row(code, "AA")]), f"master/{member(code)}"
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", MORE_FAULTS)
+def test_other_wrong_shapes_reject_the_whole_listing(fault: str) -> None:
+    with pytest.raises(BrokerError, match="NYS 종목 마스터가 틀렸습니다"):
+        _parse(masters() | {"NYS": MORE_FAULTS[fault]("NYS")})
+
+
+@pytest.mark.parametrize(
+    ("rows", "counts"),
+    [
+        (
+            [("AA", "1", "USD"), ("BB", "4", ""), ("CC", "2", "HKD")],
+            "지수나 워런트 2건, 달러가 아닌 통화 1건",
+        ),
+        (
+            [("AA", "", "USD"), ("BB", "2", ""), ("CC", "3", ""), ("d", "2", "USD")],
+            "모르는 유형 1건, 빈 통화 2건, 종목의 글자 1건",
+        ),
+        ([], "뺀 행 없음"),
+    ],
+)
+def test_a_file_with_nothing_to_list_says_why(
+    rows: list[tuple[str, str, str]], counts: str
+) -> None:
+    lines = [row("NYS", name, kind=kind, currency=money) for name, kind, money in rows]
+    with pytest.raises(BrokerError) as caught:
+        _parse(masters() | {"NYS": master("NYS", [HEADER, *lines])})
+    assert str(caught.value) == (
+        f"NYS 종목 마스터가 틀렸습니다: 목록에 넣을 행이 없습니다({counts})"
+    )
+
+
+def test_the_error_does_not_carry_the_line() -> None:
+    files = masters() | {"NYS": master("NYS", [row("NAS", "SECRET")])}
+    with pytest.raises(BrokerError) as caught:
+        _parse(files)
+    assert "SECRET" not in str(caught.value)
+
+
+def test_a_missing_file_rejects_the_whole_listing() -> None:
+    files = {item: masters()[item.quote_code] for item in US_EXCHANGES[:2]}
+    with pytest.raises(BrokerError, match="AMS 종목 마스터가 틀렸습니다"):
+        parse_listing(files)
+
+
+# ── 압축의 오류 ─────────────────────────────────────────────────────────────
+
+
+def _patched(data: bytes, local: int, central: int, value: int) -> bytes:
+    """압축의 두 머리의 두 바이트 칸 하나를 바꾼다."""
+    changed = bytearray(data)
+    start = data.index(b"PK\x01\x02")
+    changed[local : local + 2] = struct.pack("<H", value)
+    changed[start + central : start + central + 2] = struct.pack("<H", value)
+    return bytes(changed)
+
+
+def _payload_broken(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as packed:
+        packed.writestr(member("NYS"), text([row("NYS", "KO")] * 200).encode("cp949"))
+    data = bytearray(buffer.getvalue())
+    start = 30 + len(member("NYS")) + 9
+    data[start : start + 40] = b"\xff" * 40
+    return bytes(data)
+
+
+def _bad_name() -> bytes:
+    data = _patched(master("NYS", [row("NYS", "KO")]), 6, 8, 0x800)
+    return data.replace(b"nysmst.cod", b"\xff\xfesmst.cod")
+
+
+def _bad_offset() -> bytes:
+    data = master("NYS", [row("NYS", "KO")])
+    end = data.index(b"PK\x05\x06")
+    return data[: end + 12] + struct.pack("<I", 0xFFFFFF) + data[end + 16 :]
+
+
+PLAIN = master("NYS", [row("NYS", "KO")])
+ARCHIVE_FAULTS: dict[str, tuple[bytes, type[Exception]]] = {
+    "unknown-method": (_patched(PLAIN, 8, 10, 99), NotImplementedError),
+    "encrypted": (_patched(PLAIN, 6, 8, 1), RuntimeError),
+    "bad-deflate": (_payload_broken(zipfile.ZIP_DEFLATED), zlib.error),
+    "bad-bzip2": (_patched(PLAIN, 8, 10, zipfile.ZIP_BZIP2), OSError),
+    "bad-lzma": (_payload_broken(zipfile.ZIP_LZMA), lzma.LZMAError),
+    "bad-checksum": (_payload_broken(zipfile.ZIP_STORED), zipfile.BadZipFile),
+    "bad-name": (_bad_name(), UnicodeDecodeError),
+    "bad-offset": (_bad_offset(), zipfile.BadZipFile),
+}
+
+
+@pytest.mark.parametrize("fault", ARCHIVE_FAULTS)
+async def test_archive_faults_become_broker_errors(fault: str) -> None:
+    """표준 라이브러리가 내는 예외를 먼저 확인하고, 그것이 ``BrokerError`` 가 된다."""
+    data, raised = ARCHIVE_FAULTS[fault]
+    with pytest.raises(raised), zipfile.ZipFile(io.BytesIO(data)) as packed:
+        packed.read(packed.infolist()[0])
+    with pytest.raises(BrokerError, match="NYS .*압축을 풀지 못했습니다") as caught:
+        _parse(masters() | {"NYS": data})
+    assert isinstance(caught.value.__cause__, raised)
+
+
+# ── 행의 거름과 표기 ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("currency", ["USD", "", "HKD", "usd"])
+@pytest.mark.parametrize("kind", ["1", "2", "3", "4", "", "9", "주식"])
+async def test_only_dollar_stocks_and_products_are_listed(
+    kind: str, currency: str
+) -> None:
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", "XX", kind=kind, currency=currency)]}
+    listed = (kind, currency) in {("2", "USD"), ("3", "USD")}
+    listing = OverseasListing(FakeServer(masters(rows)))
+    assert await _outcome(listing, "XX") == ("NYS" if listed else UNKNOWN)
+    dropped = dict(_parse(masters(rows)).dropped)
+    if kind in {"", "9", "주식"}:
+        assert dropped == {"모르는 유형": 1}
+    elif kind in {"2", "3"} and currency == "":
+        assert dropped == {"빈 통화": 1}
+    else:
+        assert dropped == {}
+
+
+@pytest.mark.parametrize(
+    ("division", "product"),
+    [
+        ("001", "etf"),
+        ("002", "etn"),
+        ("003", "etf"),
+        ("004", "etf"),
+        ("005", "etf"),
+        ("006", "etn"),
+        ("", "etf"),
+    ],
+)
+def test_instrument_types(division: str, product: str) -> None:
+    rows = [
+        row("NYS", "SS", kind="2", division=division),
+        row("NYS", "PP", kind="3", division=division),
+    ]
+    symbols = _parse(masters({"NYS": rows})).symbols
+    assert symbols["SS"].instrument_type == "stock"
+    assert symbols["PP"].instrument_type == product
+
+
+@pytest.mark.parametrize(
+    ("original", "symbol"),
+    [("MSFT", "MSFT"), ("BRK/B", "BRK.B"), ("A/B/C", "A.B.C"), ("  T1  ", "T1")],
+)
+async def test_listed_spellings(original: str, symbol: str) -> None:
+    rows = {"NYS": [row("NYS", original)]}
+    found = await OverseasListing(FakeServer(masters(rows))).find(symbol)
+    assert (found.symbol, found.broker_symbol) == (symbol, original.strip())
+    assert found.exchange.order_code == "NYSE"
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "BRK.B",
+        "BF-B",
+        "A B",
+        "/",
+        "//",
+        "/A",
+        "A/",
+        "A//B",
+        "",
+        "aapl",
+        "BRK/b",
+        "애플",
+        "\uff21\uff22",
+        "\uff11",
+        "A\x0bB",
+        "\u3000AB",
+        "A\\B",
+    ],
+)
+async def test_other_spellings_are_dropped_and_counted(
+    original: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    rows = {"NYS": [row("NYS", "KO"), row("NYS", original)]}
+    listing = OverseasListing(FakeServer(masters(rows)))
+    with caplog.at_level(logging.WARNING, LOGGER):
+        for asked in {original, original.strip(), ante_symbol(original)}:
+            assert await _outcome(listing, asked) == UNKNOWN
+    assert [record.getMessage() for record in caplog.records] == [
+        "미국 종목 마스터에서 뺀 행 1건: 종목의 글자"
+    ]
+
+
+async def test_counts_are_logged_once_per_load(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rows = {
+        "NAS": [row("NAS", "AAPL"), row("NAS", "DUP"), row("NAS", "a"), row("NAS", "")],
+        "NYS": [
+            row("NYS", "DUP"),
+            row("NYS", "KO"),
+            row("NYS", "X", kind="7"),
+            row("NYS", "Y", currency=""),
+        ],
+    }
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await load_listing(FakeServer(masters(rows)))
+    assert sorted(record.getMessage() for record in caplog.records) == [
+        "미국 종목 마스터에서 뺀 행 1건: 모르는 유형",
+        "미국 종목 마스터에서 뺀 행 1건: 빈 통화",
+        "미국 종목 마스터에서 뺀 행 2건: 종목의 글자",
+        "미국 종목 마스터의 겹친 종목 1건: 답하지 않는다",
+    ]
+
+
+@pytest.mark.parametrize("asked", ["BRK/B", "brk.b", "BRK.B ", " BRK.B", "BRKB", ""])
+async def test_the_question_is_never_rewritten(asked: str) -> None:
+    listing = OverseasListing(FakeServer(masters({"NYS": [row("NYS", "BRK/B")]})))
+    assert await _outcome(listing, "BRK.B") == "NYS"
+    assert await _outcome(listing, asked) == UNKNOWN
+
+
+async def test_the_store_keeps_bars_under_the_converted_spelling(
+    tmp_path: Path,
+) -> None:
+    listing = OverseasListing(FakeServer(masters({"NYS": [row("NYS", "BRK/B")]})))
+    [symbol] = [
+        item.symbol for item in await listing.all() if item.broker_symbol == "BRK/B"
+    ]
+    bars = pl.DataFrame(
+        {
+            "timestamp": ["2026-01-02T00:00:00+00:00"],
+            "open": [1.0],
+            "high": [2.0],
+            "low": [0.5],
+            "close": [1.5],
+            "volume": [10],
+        }
+    ).with_columns(pl.col("timestamp").str.to_datetime(time_zone="UTC"))
+    store = ParquetStore(tmp_path)
+    store.write(symbol, "1d", bars, exchange="US")
+    assert store.read(symbol, "1d", exchange="US")["close"].to_list() == [1.5]
+
+
+# ── 코드표 ──────────────────────────────────────────────────────────────────
+
+
+def test_the_code_table() -> None:
+    assert [(item.quote_code, item.order_code) for item in US_EXCHANGES] == [
+        ("NAS", "NASD"),
+        ("NYS", "NYSE"),
+        ("AMS", "AMEX"),
+    ]
+
+
+def test_the_code_table_matches_the_probe_tool() -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts" / "probe_kis_overseas.py"
+    spec = importlib.util.spec_from_file_location("_probe_for_listing", script)
+    assert spec is not None and spec.loader is not None
+    probe = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = probe
+    try:
+        spec.loader.exec_module(probe)
+    finally:
+        del sys.modules[spec.name]
+    assert probe.EXCHANGES == {
+        item.quote_code: item.order_code for item in US_EXCHANGES
+    }
+
+
+async def test_the_three_files_are_asked_once_each() -> None:
+    server = FakeServer(masters())
+    await load_listing(server)
+    root = "https://new.real.download.dws.co.kr/common/master"
+    assert server.calls == [
+        f"{root}/nasmst.cod.zip",
+        f"{root}/nysmst.cod.zip",
+        f"{root}/amsmst.cod.zip",
+    ]
+
+
+# ── 갱신 ────────────────────────────────────────────────────────────────────
+
+OLD = masters(
+    {
+        "NAS": [row("NAS", "MOVE"), row("NAS", "DUP")],
+        "NYS": [row("NYS", "KO"), row("NYS", "DUP")],
+    }
+)
+NEW = masters(
+    {
+        "NAS": [row("NAS", "AAPL"), row("NAS", "DUP"), row("NAS", "KO")],
+        "NYS": [row("NYS", "MOVE"), row("NYS", "DUP"), row("NYS", "KO")],
+        "AMS": [row("AMS", "FRESH")],
+    }
+)
+ASKED = {"known": "MOVE", "unknown": "NOPE", "overlap": "DUP"}
+
+REFRESH = {
+    ("none", "known", "due", "ok"): (3, "NYS"),
+    ("none", "known", "due", "fail"): (1, NOT_LOADED),
+    ("none", "known", "early", "ok"): (0, NOT_LOADED),
+    ("none", "known", "early", "fail"): (0, NOT_LOADED),
+    ("none", "unknown", "due", "ok"): (3, UNKNOWN),
+    ("none", "unknown", "due", "fail"): (1, NOT_LOADED),
+    ("none", "unknown", "early", "ok"): (0, NOT_LOADED),
+    ("none", "unknown", "early", "fail"): (0, NOT_LOADED),
+    ("none", "overlap", "due", "ok"): (3, OVERLAP),
+    ("none", "overlap", "due", "fail"): (1, NOT_LOADED),
+    ("none", "overlap", "early", "ok"): (0, NOT_LOADED),
+    ("none", "overlap", "early", "fail"): (0, NOT_LOADED),
+    ("fresh", "known", "due", "ok"): (0, "NAS"),
+    ("fresh", "known", "due", "fail"): (0, "NAS"),
+    ("fresh", "known", "early", "ok"): (0, "NAS"),
+    ("fresh", "known", "early", "fail"): (0, "NAS"),
+    ("fresh", "unknown", "due", "ok"): (3, UNKNOWN),
+    ("fresh", "unknown", "due", "fail"): (1, UNKNOWN),
+    ("fresh", "unknown", "early", "ok"): (0, UNKNOWN),
+    ("fresh", "unknown", "early", "fail"): (0, UNKNOWN),
+    ("fresh", "overlap", "due", "ok"): (0, OVERLAP),
+    ("fresh", "overlap", "due", "fail"): (0, OVERLAP),
+    ("fresh", "overlap", "early", "ok"): (0, OVERLAP),
+    ("fresh", "overlap", "early", "fail"): (0, OVERLAP),
+    ("stale", "known", "due", "ok"): (3, "NYS"),
+    ("stale", "known", "due", "fail"): (1, "NAS"),
+    ("stale", "known", "early", "ok"): (0, "NAS"),
+    ("stale", "known", "early", "fail"): (0, "NAS"),
+    ("stale", "unknown", "due", "ok"): (3, UNKNOWN),
+    ("stale", "unknown", "due", "fail"): (1, UNKNOWN),
+    ("stale", "unknown", "early", "ok"): (0, UNKNOWN),
+    ("stale", "unknown", "early", "fail"): (0, UNKNOWN),
+    ("stale", "overlap", "due", "ok"): (3, OVERLAP),
+    ("stale", "overlap", "due", "fail"): (1, OVERLAP),
+    ("stale", "overlap", "early", "ok"): (0, OVERLAP),
+    ("stale", "overlap", "early", "fail"): (0, OVERLAP),
+}
+
+
+async def _failed_load(server: FakeServer, listing: OverseasListing) -> None:
+    server.error = APIError("서버가 멈췄다")
+    await _outcome(listing, "KO")
+    server.error = None
+
+
+async def _prepared(
+    state: str, when: str, clock: ManualClock
+) -> tuple[FakeServer, OverseasListing]:
+    """그 상태와 때에 놓인 목록. 파일은 새것으로 바뀌고 부른 기록은 비어 있다."""
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    if state == "none":
+        await _failed_load(server, listing)
+        clock.advance(60 if when == "due" else 59)
+    else:
+        assert await _outcome(listing, "MOVE") == "NAS"
+        if state == "fresh":
+            clock.advance(600 if when == "due" else 599)
+        elif when == "due":
+            clock.advance(DAY)
+        else:
+            clock.advance(DAY)
+            await _failed_load(server, listing)
+            clock.advance(59)
+    server.files = dict(NEW)
+    server.calls.clear()
+    return server, listing
+
+
+@pytest.mark.parametrize("cell", REFRESH, ids="-".join)
+async def test_refresh_table(
+    cell: tuple[str, str, str, str], manual_clock: ManualClock
+) -> None:
+    state, asked, when, result = cell
+    server, listing = await _prepared(state, when, manual_clock)
+    if result == "fail":
+        server.error = APIError("서버가 멈췄다")
+    answer = await _outcome(listing, ASKED[asked])
+    assert (len(server.calls), answer) == REFRESH[cell]
+
+
+def test_the_refresh_table_is_complete() -> None:
+    assert len(REFRESH) == 3 * 3 * 2 * 2
+
+
+async def test_the_new_listing_replaces_the_old_answers(
+    manual_clock: ManualClock,
+) -> None:
+    """거래소가 바뀐 종목, 빠진 종목, 새로 겹친 종목, 새로 상장한 종목."""
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    before = [await _outcome(listing, name) for name in ("MOVE", "SPY", "KO", "FRESH")]
+    server.files = dict(NEW)
+    manual_clock.advance(599)
+    waiting = await _outcome(listing, "FRESH")
+    manual_clock.advance(1)
+    fresh = await _outcome(listing, "FRESH")
+    after = [await _outcome(listing, name) for name in ("MOVE", "SPY", "KO")]
+    assert before == ["NAS", "AMS", "NYS", UNKNOWN]
+    assert (waiting, fresh) == (UNKNOWN, "AMS")
+    assert after == ["NYS", UNKNOWN, OVERLAP]
+
+
+async def test_a_day_old_listing_is_the_limit(manual_clock: ManualClock) -> None:
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    await listing.find("MOVE")
+    server.files = dict(NEW)
+    manual_clock.advance(DAY - 1)
+    assert await _outcome(listing, "MOVE") == "NAS"
+    manual_clock.advance(1)
+    assert await _outcome(listing, "MOVE") == "NYS"
+
+
+async def test_a_failed_first_load_repeats_its_reason(
+    manual_clock: ManualClock,
+) -> None:
+    server = FakeServer(OLD)
+    server.error = APIError("서버가 멈췄다")
+    listing = OverseasListing(server)
+    reasons = []
+    for _ in range(2):
+        with pytest.raises(BrokerError) as caught:
+            await listing.find("KO")
+        reasons.append(str(caught.value))
+        manual_clock.advance(59)
+    assert reasons == ["미국 종목 마스터를 받지 못했습니다: 서버가 멈췄다"] * 2
+    assert len(server.calls) == 1
+
+
+async def test_old_answers_have_no_age_limit_and_warn_once_per_failure(
+    manual_clock: ManualClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    await listing.find("MOVE")
+    server.error = APIError("서버가 멈췄다")
+    manual_clock.advance(DAY)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, LOGGER):
+        assert await _outcome(listing, "MOVE") == "NAS"
+        assert await _outcome(listing, "MOVE") == "NAS"
+        assert len(caplog.records) == 1
+        manual_clock.advance(365 * DAY)
+        assert await _outcome(listing, "MOVE") == "NAS"
+    assert [record.getMessage() for record in caplog.records] == [
+        "미국 종목 마스터를 받지 못했습니다: 서버가 멈췄다"
+    ] * 2
+
+
+async def test_a_broken_new_file_keeps_the_whole_old_listing(
+    manual_clock: ManualClock,
+) -> None:
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    await listing.find("MOVE")
+    server.files = NEW | {"AMS": b""}
+    manual_clock.advance(DAY)
+    answers = [await _outcome(listing, name) for name in ("MOVE", "SPY", "FRESH")]
+    assert answers == ["NAS", "AMS", UNKNOWN]
+
+
+async def test_all_follows_the_rules_of_find(manual_clock: ManualClock) -> None:
+    """겹친 종목은 들지 않고, 낡음과 실패의 규칙은 ``find`` 와 같다."""
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    server.error = APIError("서버가 멈췄다")
+    with pytest.raises(BrokerError, match=NOT_LOADED):
+        await listing.all()
+    server.error = None
+    manual_clock.advance(60)
+
+    async def names() -> list[str]:
+        return [item.symbol for item in await listing.all()]
+
+    assert await names() == ["MOVE", "KO", "SPY"]
+    server.files = dict(NEW)
+    manual_clock.advance(DAY - 1)
+    assert await names() == ["MOVE", "KO", "SPY"]
+    assert len(server.calls) == 4
+    manual_clock.advance(1)
+    server.error = APIError("서버가 멈췄다")
+    assert await names() == ["MOVE", "KO", "SPY"]
+    server.error = None
+    manual_clock.advance(60)
+    assert await names() == ["AAPL", "MOVE", "FRESH"]
+
+
+# ── 동시성 ──────────────────────────────────────────────────────────────────
+
+
+class GatedServer(FakeServer):
+    """``gate`` 가 열릴 때까지 답하지 않는 받기."""
+
+    def __init__(self, files: Mapping[str, bytes]) -> None:
+        super().__init__(files)
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def __call__(self, url: str) -> bytes:
+        answer = await super().__call__(url)
+        self.entered.set()
+        await self.gate.wait()
+        return answer
+
+
+async def test_questions_together_load_once() -> None:
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    asked = [asyncio.create_task(_outcome(listing, "MOVE")) for _ in range(20)]
+    try:
+        await asyncio.wait_for(server.entered.wait(), 10)
+        server.gate.set()
+        answers = await asyncio.wait_for(asyncio.gather(*asked), 10)
+    finally:
+        for task in asked:
+            task.cancel()
+    assert answers == ["NAS"] * 20
+    assert len(server.calls) == len(set(server.calls)) == 3
+
+
+async def test_a_cancelled_load_lets_the_next_question_load() -> None:
+    server = GatedServer(OLD)
+    listing = OverseasListing(server)
+    first = asyncio.create_task(listing.find("MOVE"))
+    second = asyncio.create_task(_outcome(listing, "MOVE"))
+    try:
+        await asyncio.wait_for(server.entered.wait(), 10)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        server.gate.set()
+        assert await asyncio.wait_for(second, 10) == "NAS"
+    finally:
+        first.cancel()
+        second.cancel()
+    assert len(server.calls) == 4
+
+
+async def test_a_known_symbol_does_not_wait_for_a_load(
+    manual_clock: ManualClock,
+) -> None:
+    server = GatedServer(OLD)
+    server.gate.set()
+    listing = OverseasListing(server)
+    await listing.find("MOVE")
+    server.gate.clear()
+    server.entered.clear()
+    manual_clock.advance(600)
+    loading = asyncio.create_task(_outcome(listing, "NOPE"))
+    try:
+        await asyncio.wait_for(server.entered.wait(), 10)
+        assert await asyncio.wait_for(_outcome(listing, "MOVE"), 2) == "NAS"
+        assert await asyncio.wait_for(_outcome(listing, "DUP"), 2) == OVERLAP
+        assert not loading.done()
+        server.gate.set()
+        assert await asyncio.wait_for(loading, 10) == UNKNOWN
+    finally:
+        loading.cancel()
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+async def test_other_exceptions_of_fetch_pass_through(
+    loaded: bool, manual_clock: ManualClock
+) -> None:
+    """``BrokerError`` 가 아닌 예외는 그대로 나가고 잠금과 다음 때를 남기지 않는다."""
+    server = FakeServer(OLD)
+    listing = OverseasListing(server)
+    if loaded:
+        await listing.find("MOVE")
+        manual_clock.advance(DAY)
+    server.error = TimeoutError("늦다")
+    with pytest.raises(TimeoutError):
+        await listing.find("MOVE")
+    server.error = None
+    server.files = dict(NEW)
+    assert await asyncio.wait_for(_outcome(listing, "MOVE"), 10) == "NYS"
