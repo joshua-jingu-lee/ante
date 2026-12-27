@@ -26,15 +26,8 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, StrategyMeta
-from tests.unit.test_bot_manager_supervised import (
-    ACCT,
-    BOT,
-    OTHER,
-    Calls,
-    Idle,
-    Rig,
-    until,
-)
+from tests.unit._async_test_utils import until
+from tests.unit.test_bot_manager_supervised import ACCT, BOT, OTHER, Calls, Idle, Rig
 
 DROPPED = "주문 요청 버림"
 CODES = ["005930", "000660", "035720"]
@@ -396,16 +389,18 @@ async def test_on_data_held_across_a_halt_sends_no_order(
         inside.append(feeding.done())
 
     try:
-        await until(lambda: Holder.data_calls == ["sig"], 5)
+        await until(lambda: Holder.data_calls == ["sig"], seconds=5)
         if case == "stopped_event":
             rig.bus.subscribe(BotStoppedEvent, let_go)
         if case == "restart":
             rig.bus.subscribe(BotStartedEvent, let_go)
         await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
-        await until(lambda: _settled(rig) and bot.status is BotStatus.STOPPED, 5)
+        await until(
+            lambda: _settled(rig) and bot.status is BotStatus.STOPPED, seconds=5
+        )
         if case in ("restart", "restart_on_start_fails"):
             await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
-            await until(lambda: _settled(rig) and Calls.starts == 2, 5)
+            await until(lambda: _settled(rig) and Calls.starts == 2, seconds=5)
         if case in ("stopped_event", "restart"):
             assert inside == [True]
         release.set()

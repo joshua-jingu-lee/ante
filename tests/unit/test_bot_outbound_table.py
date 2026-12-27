@@ -40,16 +40,9 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, Strategy, StrategyMeta
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import hold_drop, wait_closing
-from tests.unit.test_bot_manager_supervised import (
-    ACCT,
-    BOT,
-    COOLDOWN,
-    Keys,
-    Rig,
-    fill,
-    until,
-)
+from tests.unit.test_bot_manager_supervised import ACCT, BOT, COOLDOWN, Keys, Rig, fill
 
 SENT, NEXT, NONE = "낸다", "다음 스텝", "없음"
 KINDS = ("새 주문", "후속 주문", "콜백의 취소", "콜백의 정정", "on_stop의 것")
@@ -309,16 +302,16 @@ class Drive:
         """한 스텝을 성공으로 끝내고 그 이벤트를 기다린다."""
         done = _successes(self.rig)
         SCRIPT.steps.put_nowait(signals or [])
-        await until(lambda: _successes(self.rig) > done, 10.0)
+        await until(lambda: _successes(self.rig) > done, seconds=10.0)
 
     async def arm_fill(self) -> asyncio.Future[Any]:
         task = self.spawn(self.rig.bus.publish(fill()))
-        await until(SCRIPT.fill_entered.is_set, 10.0)
+        await until(SCRIPT.fill_entered.is_set, seconds=10.0)
         return task
 
     async def arm_data(self) -> asyncio.Future[Any]:
         task = self.spawn(self.rig.bus.publish(_signal()))
-        await until(SCRIPT.data_entered.is_set, 10.0)
+        await until(SCRIPT.data_entered.is_set, seconds=10.0)
         return task
 
     async def release(self, *armed: asyncio.Future[Any]) -> None:
@@ -358,10 +351,10 @@ class Drive:
 
     async def wait_held(self, step: StopStep | DeleteStep) -> None:
         if step in (StopStep.CANCEL_ORDERS, DeleteStep.CANCEL_ORDERS):
-            await until(lambda: "ord-1" in self.rig.cancel_seen, 10.0)
+            await until(lambda: "ord-1" in self.rig.cancel_seen, seconds=10.0)
         else:
-            await until(SCRIPT.held.is_set, 10.0)
-        await until(self._handled, 10.0)
+            await until(SCRIPT.held.is_set, seconds=10.0)
+        await until(self._handled, seconds=10.0)
         assert self.rig.sup().state.step is step
 
     def _handled(self) -> bool:
@@ -403,7 +396,7 @@ class Drive:
             return
         if self.closing is not None:
             await asyncio.wait_for(asyncio.shield(self.closing), 10.0)
-        await until(self._settled, 10.0)
+        await until(self._settled, seconds=10.0)
 
     def _settled(self) -> bool:
         supervisor = self.rig.manager._supervisors.get(BOT)
@@ -417,10 +410,14 @@ class Drive:
         if how == "resume_account":
             event = AccountActivatedEvent(account_id=ACCT, activated_by="test")
             await asyncio.wait_for(self.rig.bus.publish(event), 5.0)
-            await until(lambda: not self.rig.sup().state.account_suspended, 10.0)
+            await until(
+                lambda: not self.rig.sup().state.account_suspended, seconds=10.0
+            )
         if how == "restart":
             self.rig.clock.fire(COOLDOWN)
-            await until(lambda: self.rig.sup().state.stage is Stage.RUNNING, 10.0)
+            await until(
+                lambda: self.rig.sup().state.stage is Stage.RUNNING, seconds=10.0
+            )
         else:
             await self.rig.start()
         await self.step()
@@ -429,7 +426,7 @@ class Drive:
         """지금의 실행을 스텝의 예외로 끝낸다(재시작 대기 또는 한도 소진)."""
         SCRIPT.steps.put_nowait(RuntimeError("boom"))
         if wait:
-            await until(lambda: self.rig.clock.live(COOLDOWN) == 1, 10.0)
+            await until(lambda: self.rig.clock.live(COOLDOWN) == 1, seconds=10.0)
             assert self.rig.sup().state.stage is Stage.RESTART_WAIT
 
     def outcomes(self) -> tuple[str, ...]:
@@ -492,11 +489,11 @@ async def _end_run(d: Drive, how: str) -> None:
     await d.create()
     await d.rig.start()
     SCRIPT.swallow = True
-    await until(SCRIPT.in_step.is_set, 10.0)
+    await until(SCRIPT.in_step.is_set, seconds=10.0)
     filled = await d.arm_fill()
     await d.close_by(how)
-    await until(lambda: d.rig.sup().state.step is StopStep.END_RUN, 10.0)
-    await until(d._handled, 10.0)
+    await until(lambda: d.rig.sup().state.step is StopStep.END_RUN, seconds=10.0)
+    await until(d._handled, seconds=10.0)
     await d.release(filled)
     SCRIPT.steps.put_nowait(
         [Signal(symbol="005930", side="buy", quantity=1.0, reason="new")]
@@ -570,7 +567,7 @@ async def _start_failed(d: Drive) -> None:
     await d.finish()
     SCRIPT.start_fails = True
     await asyncio.wait_for(d.rig.manager.start_bot(BOT), 5.0)
-    await until(lambda: d.rig.sup().state.stage is Stage.IDLE, 10.0)
+    await until(lambda: d.rig.sup().state.stage is Stage.IDLE, seconds=10.0)
     await d.finish()
     await d.release(data, filled)
     SCRIPT.start_fails = False
@@ -599,7 +596,7 @@ async def _in_delete_step(d: Drive, step: DeleteStep) -> None:
         d.rig.gated.gates.append(SCRIPT.hold)
     d.delete()
     if step is DeleteStep.SAVE:
-        await until(lambda: d.rig.gated.saving != [], 10.0)
+        await until(lambda: d.rig.gated.saving != [], seconds=10.0)
         assert d.rig.sup().state.step is step
     else:
         await d.wait_held(step)
@@ -616,7 +613,7 @@ async def _delete_stalled(d: Drive) -> None:
         lambda: (
             d.rig.gated.saving != [] and d.rig.clock.live(STEP_DEADLINE_SECONDS) == 1
         ),
-        10.0,
+        seconds=10.0,
     )
     d.rig.clock.fire(STEP_DEADLINE_SECONDS)
     assert d.closing is not None
@@ -627,14 +624,14 @@ async def _delete_stalled(d: Drive) -> None:
     assert d.rig.sup().state.stage is Stage.DELETE_STALLED
     await d.release(*armed)
     d.unhold()
-    await until(lambda: BOT not in d.rig.manager._supervisors, 10.0)
+    await until(lambda: BOT not in d.rig.manager._supervisors, seconds=10.0)
 
 
 async def _deleted(d: Drive) -> None:
     armed = await _stopped_and_armed(d)
     d.delete()
     await d.finish()
-    await until(lambda: BOT not in d.rig.manager._supervisors, 10.0)
+    await until(lambda: BOT not in d.rig.manager._supervisors, seconds=10.0)
     await d.release(*armed)
 
 
@@ -650,9 +647,9 @@ async def _deleted_unsubscribe_failed(d: Drive) -> None:
     await d.finish()
     d.delete()
     await d.finish()
-    await until(lambda: BOT not in d.rig.manager._supervisors, 10.0)
+    await until(lambda: BOT not in d.rig.manager._supervisors, seconds=10.0)
     filled = d.spawn(d.rig.bus.publish(fill()))
-    await until(SCRIPT.fill_entered.is_set, 10.0)
+    await until(SCRIPT.fill_entered.is_set, seconds=10.0)
     await d.release(filled)
     await d.fresh_data()
 
@@ -832,7 +829,7 @@ async def test_deleting_answers_for_the_bot_object_not_the_name(rig: Rig) -> Non
     bot = await rig.create(Probe)
     assert bot.deleting is False
     await asyncio.wait_for(rig.manager.delete_bot(BOT), 5.0)
-    await until(lambda: BOT not in rig.manager._supervisors, 10.0)
+    await until(lambda: BOT not in rig.manager._supervisors, seconds=10.0)
     assert rig.manager.get_bot(BOT) is None
     assert bot.deleting is True
     assert bot._phase(bot._run) is Phase.DELETING
@@ -1019,15 +1016,17 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
         supervisor = rig.sup()
         await until(
             lambda: supervisor.blocking or supervisor.state.stage is not Stage.RUNNING,
-            10.0,
+            seconds=10.0,
         )
 
     rig.bus.subscribe(OrderCancelEvent, enter)
     try:
         bot = await rig.create(Batch)
         await asyncio.wait_for(rig.manager.start_bot(BOT), 5.0)
-        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), 10.0)
-        await until(lambda: bot._run.task is not None and bot._run.task.done(), 10.0)
+        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), seconds=10.0)
+        await until(
+            lambda: bot._run.task is not None and bot._run.task.done(), seconds=10.0
+        )
         assert fired == [True]
         assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
         assert _batch(rig, OrderModifyEvent) == []
@@ -1067,7 +1066,8 @@ async def test_a_run_still_alive_after_the_intent_is_handled_sends_the_drawn_can
         await drive.close_by(how)
         supervisor = rig.sup()
         await until(
-            lambda: not supervisor.blocking and bot._phase(bot._run) is phase, 10.0
+            lambda: not supervisor.blocking and bot._phase(bot._run) is phase,
+            seconds=10.0,
         )
         seen.append(bot._phase(bot._run))
 
@@ -1075,8 +1075,10 @@ async def test_a_run_still_alive_after_the_intent_is_handled_sends_the_drawn_can
     try:
         bot = await rig.create(Batch)
         await asyncio.wait_for(rig.manager.start_bot(BOT), 5.0)
-        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), 10.0)
-        await until(lambda: bot._run.task is not None and bot._run.task.done(), 10.0)
+        await until(lambda: "c-2" in _batch(rig, OrderCancelEvent), seconds=10.0)
+        await until(
+            lambda: bot._run.task is not None and bot._run.task.done(), seconds=10.0
+        )
         assert seen == [phase]
         assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
         assert _batch(rig, OrderModifyEvent) == []

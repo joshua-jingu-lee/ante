@@ -62,7 +62,7 @@ from ante.trade.fill_outbox import FillOutbox
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury.exceptions import DuplicateReservationError, TreasuryError
 from ante.treasury.treasury import Treasury
-from tests.unit.test_bot_manager_supervised import until
+from tests.unit._async_test_utils import until
 from tests.unit.test_treasury_budget_serial import HeldTransaction, settled
 
 T = TypeVar("T")

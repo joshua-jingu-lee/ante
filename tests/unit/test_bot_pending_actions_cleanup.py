@@ -34,6 +34,7 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderModifyEvent,
 )
+from tests.unit._async_test_utils import until
 from tests.unit.test_account_suspend_all_blocks_first import _make_account
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -45,7 +46,6 @@ from tests.unit.test_bot_manager_supervised import (
     Rig,
     fill,
     turn,
-    until,
 )
 
 CLAIMS = ("held", "ending", "order", "next")
@@ -154,14 +154,14 @@ class World:
         self.bot = await self.rig.create(Queues, **config)
         await self.rig.seed(ORDER)
         await asyncio.wait_for(self.rig.manager.start_bot(BOT), 5)
-        await until(SCRIPT.queued.is_set, 5)
+        await until(SCRIPT.queued.is_set, seconds=5)
         if not fails:
             assert self.pending() == HELD
 
     async def waiting(self) -> None:
         """재시작을 기다리는 봇에 콜백의 취소까지 넣는다."""
         await self.running(fails=True)
-        await until(lambda: self.rig.clock.live(COOLDOWN) == 1, 5)
+        await until(lambda: self.rig.clock.live(COOLDOWN) == 1, seconds=5)
         assert self.rig.sup().state.stage is Stage.RESTART_WAIT
         await self.fill()
         assert self.pending() == [*HELD, FILL]
@@ -182,7 +182,7 @@ class World:
 
     async def end(self) -> None:
         """끝나는 중인 실행에 콜백의 취소를 넣고, 스텝이 둘을 더 넣으며 끝나게 한다."""
-        await until(SCRIPT.ending.is_set, 5)
+        await until(SCRIPT.ending.is_set, seconds=5)
         await until(lambda: self.bot._run is not None and self.bot._run.orders_closed)
         await self.fill()
         SCRIPT.leave.set()
@@ -194,9 +194,11 @@ class World:
             lambda: (
                 self.rig.sup().state.stage is Stage.IDLE and not self.rig.sup().blocking
             ),
-            5,
+            seconds=5,
         )
-        await until(lambda: not (manager._settling or manager._suspension_cleanups), 5)
+        await until(
+            lambda: not (manager._settling or manager._suspension_cleanups), seconds=5
+        )
 
     async def next_run(self) -> None:
         """계좌를 열고 다음 실행의 첫 스텝을 성공으로 끝낸다."""
@@ -210,7 +212,7 @@ class World:
             lambda: any(
                 e.result == "success" for e in self.rig.of(BotStepCompletedEvent)
             ),
-            5,
+            seconds=5,
         )
 
 
@@ -288,7 +290,7 @@ async def _halt_running(world: World, halt: Callable[[World], Awaitable[None]]) 
     """계좌의 정지는 실행이 끝나기를 기다리지 않고 그때까지의 것을 곧바로 버린다."""
     await world.running()
     await halt(world)
-    await until(lambda: world.pending() == [], 5)
+    await until(lambda: world.pending() == [], seconds=5)
     assert not SCRIPT.leave.is_set()
     await world.end()
 
@@ -322,7 +324,7 @@ async def _in_the_cancels(world: World) -> asyncio.Future[Any]:
     world.rig.cancel_gate = asyncio.Event()
     stopping = asyncio.ensure_future(world.rig.manager.stop_bot(BOT))
     SCRIPT.leave.set()
-    await until(lambda: world.rig.cancel_seen == [ORDER], 5)
+    await until(lambda: world.rig.cancel_seen == [ORDER], seconds=5)
     assert world.pending() == []
     await world.fill()
     assert world.pending() == [FILL]
@@ -335,7 +337,7 @@ async def _halt_stopping(world: World) -> None:
     assert gate is not None
     try:
         await _suspend(world)
-        await until(lambda: world.pending() == [], 5)
+        await until(lambda: world.pending() == [], seconds=5)
         assert not stopping.done()
     finally:
         gate.set()
@@ -355,7 +357,9 @@ async def _fail_closed(world: World) -> None:
     world.rig.manager.request_stop(BOT)
     await world.end()
     executor = world.rig.manager._executors[BOT]
-    await until(lambda: world.rig.notes(CLOSED_TITLE) != [] and not executor.orphans, 5)
+    await until(
+        lambda: world.rig.notes(CLOSED_TITLE) != [] and not executor.orphans, seconds=5
+    )
 
 
 PATHS: dict[str, Callable[[World], Awaitable[None]]] = {

@@ -24,12 +24,12 @@ from ante.config import Config
 from ante.core import Database
 from ante.strategy import StrategyContext
 from ante.treasury.exceptions import BotNotStoppedError
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     FakeDataProvider,
     FakeOrderView,
     FakePortfolioView,
     Idle,
-    until,
 )
 
 ACCOUNTS = ("acc-first", "acc-second")
@@ -135,7 +135,7 @@ async def test_every_assembled_treasury_refuses_the_budget_of_a_deleting_bot(
         for bot_id in bots.values()
     ]
     try:
-        await until(lambda: sorted(held.held) == sorted(bots.values()), 10.0)
+        await until(lambda: sorted(held.held) == sorted(bots.values()), seconds=10.0)
         accepted = []
         for treasury in treasuries:
             bot_id = bots[treasury.account_id]

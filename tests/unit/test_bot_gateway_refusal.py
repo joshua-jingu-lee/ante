@@ -38,6 +38,7 @@ from ante.gateway import APIGateway, RateLimitConfig
 from ante.main import _subscribe_order_tracker
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
+from tests.unit._async_test_utils import until
 from tests.unit._readiness_gate_helpers import ready_registry
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -48,7 +49,6 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     Rig,
     fill,
-    until,
 )
 
 WAIT = 10.0
@@ -228,7 +228,7 @@ class GateRig(Rig):
         """그 일의 열린 주문의 취소를 붙들어 봇을 그 단계에 세운다."""
         self.broker.cancelling.close()
         self.spawn(work)
-        await until(lambda: self.broker.cancelling.seen, WAIT)
+        await until(lambda: self.broker.cancelling.seen, seconds=WAIT)
         assert self.sup().state.stage is stage
 
     async def let_cancel_go(self) -> None:
@@ -297,7 +297,8 @@ class GateRig(Rig):
         await asyncio.wait_for(self.bus.publish(event), QUICK)
         manager = self.manager
         await until(
-            lambda: not manager._settling and manager._suspension_cleanups == {}, WAIT
+            lambda: not manager._settling and manager._suspension_cleanups == {},
+            seconds=WAIT,
         )
 
     def assert_nothing_left(self) -> None:
@@ -447,7 +448,7 @@ async def test_a_stopping_or_waiting_bot_is_not_refused(
     else:
         await rig.create(Failing)
         await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
-        await until(lambda: rig.sup().state.stage is stage, WAIT)
+        await until(lambda: rig.sup().state.stage is stage, seconds=WAIT)
         await rig.seed(ORDER)
     await rig.ask()
     await rig.ask_stop()
@@ -510,7 +511,7 @@ async def test_a_late_stop_of_a_deleted_bot_is_not_submitted(rig: GateRig) -> No
     await rig.rested(StopOnFill)
     rig.lookup.close()
     rig.spawn(rig.bus.publish(fill()))
-    await until(lambda: rig.lookup.seen, WAIT)
+    await until(lambda: rig.lookup.seen, seconds=WAIT)
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
@@ -524,10 +525,10 @@ async def test_a_stop_waiting_for_its_submit_is_not_submitted(
     await rig.rested(StopOnFill)
     rig.approved.close()
     rig.spawn(rig.bus.publish(fill()))
-    await until(lambda: rig.approved.seen, WAIT)
+    await until(lambda: rig.approved.seen, seconds=WAIT)
     rig.lookup.close()
     rig.approved.open()
-    await until(lambda: rig.lookup.seen, WAIT)
+    await until(lambda: rig.lookup.seen, seconds=WAIT)
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
@@ -541,7 +542,7 @@ async def test_a_requested_sell_of_a_deleted_bot_is_not_submitted(
     await rig.rested(SellOnFill)
     rig.lookup.close()
     rig.spawn(rig.bus.publish(fill()))
-    await until(lambda: rig.lookup.seen, WAIT)
+    await until(lambda: rig.lookup.seen, seconds=WAIT)
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
@@ -557,7 +558,7 @@ async def test_an_approved_order_of_a_deleted_bot_is_not_submitted(
     await rig.rested()
     rig.connect.close()
     rig.spawn(rig.ask(side=side))
-    await until(lambda: rig.connect.seen, WAIT)
+    await until(lambda: rig.connect.seen, seconds=WAIT)
     assert len(rig.treasury.get_reservations(BOT)) == int(side == "buy")
     await rig.deleted()
     rig.connect.open()
@@ -585,10 +586,10 @@ async def test_a_waiting_modify_of_a_deleted_bot_is_not_sent(rig: GateRig) -> No
     await rig.seed(ORDER)
     rig.approved.close()
     rig.spawn(rig.ask_modify())
-    await until(lambda: rig.approved.seen, WAIT)
+    await until(lambda: rig.approved.seen, seconds=WAIT)
     rig.lookup.close()
     rig.approved.open()
-    await until(lambda: rig.lookup.seen, WAIT)
+    await until(lambda: rig.lookup.seen, seconds=WAIT)
     await rig.deleted()
     rig.lookup.open()
     await rig.drain()
@@ -676,7 +677,7 @@ async def test_the_notice_names_the_order_and_the_remaining_position(
     if state == "deleted":
         rig.approved.close()
         rig.spawn(work)
-        await until(lambda: rig.approved.seen, WAIT)
+        await until(lambda: rig.approved.seen, seconds=WAIT)
         await rig.deleted()
         rig.approved.open()
         await rig.drain()
@@ -728,7 +729,7 @@ async def test_a_suspended_account_keeps_no_stop(rig: GateRig, running: bool) ->
     assert len(await rig.tracker.get_open_orders(ACCT)) == 1
     rig.approved.close()
     rig.spawn(rig.bus.publish(fill()))
-    await until(lambda: rig.approved.seen, WAIT)
+    await until(lambda: rig.approved.seen, seconds=WAIT)
     await rig.suspend()
     rig.approved.open()
     await rig.drain()
@@ -754,7 +755,7 @@ async def test_an_unreadable_account_refuses_the_stop(rig: GateRig) -> None:
     await rig.rested()
     rig.approved.close()
     rig.spawn(rig.ask_stop())
-    await until(lambda: rig.approved.seen, WAIT)
+    await until(lambda: rig.approved.seen, seconds=WAIT)
     rig.lookup_down = True
     rig.approved.open()
     await rig.drain()

@@ -39,6 +39,7 @@ from ante.main import _treasury_bot_status, _wire_bot_status_checkers
 from ante.strategy import StrategyContext
 from ante.treasury import Treasury
 from ante.treasury.exceptions import BotNotStoppedError
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_entries_supervised import EntryRig
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -51,7 +52,6 @@ from tests.unit.test_bot_manager_supervised import (
     FakePortfolioView,
     Idle,
     Swallow,
-    until,
 )
 
 ACCOUNT = "domestic"
@@ -503,7 +503,7 @@ async def test_stalled_delete_refuses_ipc_allocate_and_deallocate(
     finally:
         gate.set()
         await until(lambda: executor.orphans == frozenset())
-    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
     assert executor in rig.manager._retired
     assert rig.treasury.get_budget(BOT) is None
     assert await _row(rig.db, BOT) is None
@@ -581,7 +581,7 @@ async def test_budget_change_of_a_stalled_delete_is_refused_before_any_early_end
     finally:
         gate.set()
         await until(lambda: executor.orphans == frozenset())
-    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
     assert executor in rig.manager._retired
     assert await _row(rig.db, BOT) is None
 

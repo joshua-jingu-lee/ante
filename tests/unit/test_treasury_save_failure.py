@@ -25,7 +25,8 @@ from ante.core import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
 from ante.treasury import Treasury
-from tests.unit.test_bot_manager_supervised import ACCT, BOT, Calls, Swallow, until
+from tests.unit._async_test_utils import until
+from tests.unit.test_bot_manager_supervised import ACCT, BOT, Calls, Swallow
 from tests.unit.test_treasury_budget_serial import (
     BUDGET,
     BudgetRig,
@@ -434,12 +435,12 @@ async def test_funds_stay_consistent_when_another_operation_overlaps_the_save(
     tasks: list[asyncio.Task[Any]] = []
     try:
         tasks.append(asyncio.ensure_future(getattr(treasury, op)(A, CHANGE)))
-        await until(lambda: held.entered.is_set() or tasks[0].done(), 5)
+        await until(lambda: held.entered.is_set() or tasks[0].done(), seconds=5)
         assert held.entered.is_set()
         # 할당은 저장되기 전에 가용에 보이지 않고, 회수는 저장되기 전에 가용에서 빠진다.
         assert budget.available == (360 if op == "allocate" else 160)
         tasks.append(asyncio.ensure_future(OVERLAPS[overlap](treasury, op)))
-        await until(lambda: tasks[1].done() or bool(db._write_lock._waiters), 5)
+        await until(lambda: tasks[1].done() or bool(db._write_lock._waiters), seconds=5)
         held.gate.set()
         done, _ = await asyncio.wait(tasks, timeout=5)
         assert len(done) == 2

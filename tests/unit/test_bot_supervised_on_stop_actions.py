@@ -21,6 +21,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -31,7 +32,6 @@ from tests.unit.test_bot_manager_supervised import (
     Raiser,
     Rig,
     fill,
-    until,
 )
 
 ON_STOP_DROP = "옛 전략 인스턴스 버림 — on_stop 대기 액션"

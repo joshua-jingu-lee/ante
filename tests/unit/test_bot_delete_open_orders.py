@@ -31,6 +31,7 @@ from ante.core import Database
 from ante.eventbus.events import AccountSuspendedEvent, OrderCancelEvent
 from ante.strategy import StrategyContext
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import hold_drop, restore_drop
 from tests.unit.test_bot_delete_refund_stall import BALANCE, BUDGET, CLEANUP, StallRig
 from tests.unit.test_bot_manager_supervised import (
@@ -46,7 +47,6 @@ from tests.unit.test_bot_manager_supervised import (
     FakePortfolioView,
     Swallow,
     turn,
-    until,
 )
 
 ORDER = "ord-1"
@@ -172,7 +172,7 @@ class OrderRig(StallRig):
                 self.notes(SWEEP_TITLE) != []
                 and self.manager._suspension_cleanups == {}
             ),
-            WAIT,
+            seconds=WAIT,
         )
         return self.notes(SWEEP_TITLE)[-1].message
 
@@ -234,7 +234,7 @@ async def _cancel_step_overruns(rig: OrderRig) -> asyncio.Future[Any]:
             and ORDER in rig.manager._cancelling_order_ids
             and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
         ),
-        WAIT,
+        seconds=WAIT,
     )
     rig.clock.fire(STEP_DEADLINE_SECONDS)
     return deleting
@@ -499,7 +499,7 @@ async def test_an_unfinished_cancel_keeps_the_budget_until_the_order_closes(
             ORDER in rig.manager._cancelling_order_ids
             and rig.clock.live(STEP_DEADLINE_SECONDS) == 1
         ),
-        WAIT,
+        seconds=WAIT,
     )
     if sweep == "before":
         said.append(await rig.sweep())
@@ -573,14 +573,14 @@ async def test_f_a_stalled_delete_keeps_the_budget_over_a_restart(
     assert rig.cancel_seen == [] and await rig.left() == [ORDER]
     rig.accepts = False
     await _boot(rig)
-    await until(lambda: rig.sup().state.stage is Stage.DELETE_STALLED, WAIT)
+    await until(lambda: rig.sup().state.stage is Stage.DELETE_STALLED, seconds=WAIT)
     await rig.assert_stalled()
     assert rig.cancel_seen == [ORDER]
     assert len(rig.stalled_notes()) == 2
     await rig.shut()
     rig.accepts = True
     await _boot(rig)
-    await until(lambda: rig.manager.get_bot(BOT) is None, WAIT)
+    await until(lambda: rig.manager.get_bot(BOT) is None, seconds=WAIT)
     await rig.assert_deleted()
     assert rig.cancel_seen == [ORDER, ORDER]
 
@@ -621,9 +621,9 @@ async def test_path_a_delete_that_joins_a_stop_keeps_the_budget(
     rig.cancel_gate = asyncio.Event()
     stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
     rig.asked.append(stopping)
-    await until(lambda: rig.cancel_seen == [ORDER], WAIT)
+    await until(lambda: rig.cancel_seen == [ORDER], seconds=WAIT)
     deleting = rig.ask_delete()
-    await until(lambda: len(rig.sup().state.waiters) == 2, WAIT)
+    await until(lambda: len(rig.sup().state.waiters) == 2, seconds=WAIT)
     assert rig.sup().state.stage is Stage.STOPPING
     rig.cancel_gate.set()
     with pytest.raises(BotStateConflict, match=AGAIN):
@@ -643,7 +643,7 @@ async def test_path_a_delete_while_waiting_to_restart_keeps_the_budget(
     await rig.treasury.allocate(BOT, BUDGET)
     await rig.seed(ORDER)
     await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
-    await until(lambda: rig.clock.live(COOLDOWN) == 1, WAIT)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1, seconds=WAIT)
     assert rig.sup().state.stage is Stage.RESTART_WAIT
     rig.accepts = False
     await rig.refused_delete()
@@ -663,7 +663,7 @@ async def test_path_a_boot_delete_with_a_broken_config_keeps_the_budget(
     await rig.shut()
     await rig.db.execute("UPDATE bots SET config_json = 'not json'")
     await _boot(rig)
-    await until(lambda: rig.sup().state.stage is Stage.DELETE_STALLED, WAIT)
+    await until(lambda: rig.sup().state.stage is Stage.DELETE_STALLED, seconds=WAIT)
     await rig.assert_stalled()
     assert rig.cancel_seen == [ORDER, ORDER] and await rig.left() == [ORDER]
     rig.accepts = True
@@ -690,7 +690,8 @@ async def test_path_a_late_end_of_the_save_step_keeps_the_budget(
     rig.tracker.get_open_orders = second_waits  # type: ignore[method-assign]
     deleting = rig.ask_delete()
     await until(
-        lambda: len(calls) == 2 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1, WAIT
+        lambda: len(calls) == 2 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1,
+        seconds=WAIT,
     )
     assert rig.sup().state.step is DeleteStep.SAVE
     rig.clock.fire(STEP_DEADLINE_SECONDS)
@@ -743,7 +744,8 @@ async def _stop_with_drop_overrun(
     stopping = asyncio.ensure_future(rig.manager.stop_bot(BOT))
     rig.asked.append(stopping)
     await until(
-        lambda: len(gates) == 1 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1, WAIT
+        lambda: len(gates) == 1 and rig.clock.live(STEP_DEADLINE_SECONDS) == 1,
+        seconds=WAIT,
     )
     assert rig.sup().state.step is StopStep.DROP_ACTIONS
     rig.clock.fire(STEP_DEADLINE_SECONDS)
@@ -760,7 +762,7 @@ async def test_h_a_late_step_is_not_in_the_next_stop(rig: OrderRig) -> None:
     await rig.start()
     second = asyncio.ensure_future(rig.manager.stop_bot(BOT))
     rig.asked.append(second)
-    await until(lambda: len(gates) == 2, WAIT)
+    await until(lambda: len(gates) == 2, seconds=WAIT)
     late = await rig.abandoned()
     gates[0].set()
     await _finish(late)
@@ -779,7 +781,7 @@ async def test_i_a_late_step_adds_nothing_to_its_own_stop(rig: OrderRig) -> None
     rig.cancel_gate = asyncio.Event()
     gates = _hold_drops(rig)
     stopping = await _stop_with_drop_overrun(rig, gates)
-    await until(lambda: rig.cancel_seen == [ORDER], WAIT)
+    await until(lambda: rig.cancel_seen == [ORDER], seconds=WAIT)
     late = await rig.abandoned()
     gates[0].set()
     await _finish(late)

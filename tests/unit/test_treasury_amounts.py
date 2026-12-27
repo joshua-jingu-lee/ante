@@ -34,6 +34,7 @@ from ante.treasury.exceptions import (
     TreasuryError,
     TreasuryInsufficientUnallocatedError,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._treasury_amounts_rig import (
     BOT,
     KRW,
@@ -43,7 +44,7 @@ from tests.unit._treasury_amounts_rig import (
     Rig,
     with_fee,
 )
-from tests.unit.test_bot_manager_supervised import ACCT, until
+from tests.unit.test_bot_manager_supervised import ACCT
 from tests.unit.test_bot_manager_supervised import BOT as RUNNER
 from tests.unit.test_treasury_budget_serial import BudgetRig, _approvals, _request
 from tests.unit.test_treasury_save_failure import STATEMENTS, Fault, HeldSave

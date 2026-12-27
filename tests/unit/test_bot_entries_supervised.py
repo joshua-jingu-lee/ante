@@ -45,6 +45,7 @@ from ante.notification.telegram_receiver import TelegramCommandReceiver
 from ante.strategy import Strategy
 from ante.strategy.registry import StrategyStatus
 from ante.trade.order_tracker import OrderTrackerRecord
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -56,7 +57,6 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     Rig,
     Swallow,
-    until,
 )
 
 ZERO = {
@@ -412,7 +412,7 @@ async def test_ipc_start_after_a_stalled_delete_is_not_found(rig: EntryRig) -> N
     assert status["result"]["bot"]["stop_reason"] is None
     gate.set()
     await until(lambda: executor.orphans == frozenset())
-    await until(lambda: BOT not in rig.manager._supervisors, 5)
+    await until(lambda: BOT not in rig.manager._supervisors, seconds=5)
     assert executor in rig.manager._retired
 
 
