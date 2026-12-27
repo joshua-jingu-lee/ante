@@ -1,0 +1,88 @@
+{
+  "source": {
+    "document": "v1_해외주식-005",
+    "modified": "2025-04-30",
+    "note": "개발자 포털의 명세의 요청과 응답의 예시다. 실제 응답이 아니다. 연속 키의 계좌번호는 가짜로 바꿨다"
+  },
+  "request": {
+    "name": "open-orders",
+    "params": {
+      "CANO": "810XXXXX",
+      "ACNT_PRDT_CD": "01",
+      "OVRS_EXCG_CD": "NYSE",
+      "SORT_SQN": "DS",
+      "CTX_AREA_FK200": "",
+      "CTX_AREA_NK200": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ctx_area_fk200": "12345678^01^NYSE^DS^                                                                                                                                                                                    ",
+      "ctx_area_nk200": "                                                                                                                                                                                                        ",
+      "output": [
+        {
+          "ord_dt": "20220112",
+          "ord_gno_brno": "01790",
+          "odno": "0030138112",
+          "orgn_odno": "",
+          "pdno": "BA",
+          "prdt_name": "보잉",
+          "sll_buy_dvsn_cd": "02",
+          "sll_buy_dvsn_cd_name": "매수",
+          "rvse_cncl_dvsn_cd": "00",
+          "rvse_cncl_dvsn_cd_name": "",
+          "rjct_rson": "",
+          "rjct_rson_name": "",
+          "ord_tmd": "163209",
+          "tr_mket_name": "뉴욕거래소",
+          "tr_crcy_cd": "USD",
+          "natn_cd": "840",
+          "natn_kor_name": "미국",
+          "ft_ord_qty": "1",
+          "ft_ccld_qty": "0",
+          "nccs_qty": "1",
+          "ft_ord_unpr3": "200.00000000",
+          "ft_ccld_unpr3": "0.00000000",
+          "ft_ccld_amt3": "0.00000",
+          "ovrs_excg_cd": "NYSE",
+          "prcs_stat_name": "",
+          "loan_type_cd": "10",
+          "loan_dt": ""
+        },
+        {
+          "ord_dt": "20220112",
+          "ord_gno_brno": "01790",
+          "odno": "0030138113",
+          "orgn_odno": "",
+          "pdno": "BA",
+          "prdt_name": "보잉",
+          "sll_buy_dvsn_cd": "02",
+          "sll_buy_dvsn_cd_name": "매수",
+          "rvse_cncl_dvsn_cd": "00",
+          "rvse_cncl_dvsn_cd_name": "",
+          "rjct_rson": "",
+          "rjct_rson_name": "",
+          "ord_tmd": "163211",
+          "tr_mket_name": "뉴욕거래소",
+          "tr_crcy_cd": "USD",
+          "natn_cd": "840",
+          "natn_kor_name": "미국",
+          "ft_ord_qty": "1",
+          "ft_ccld_qty": "0",
+          "nccs_qty": "1",
+          "ft_ord_unpr3": "200.00000000",
+          "ft_ccld_unpr3": "0.00000000",
+          "ft_ccld_amt3": "0.00000",
+          "ovrs_excg_cd": "NYSE",
+          "prcs_stat_name": "",
+          "loan_type_cd": "10",
+          "loan_dt": ""
+        }
+      ],
+      "rt_cd": "0",
+      "msg_cd": "KIOK0510",
+      "msg1": "조회가 완료되었습니다                                                           "
+    }
+  }
+}
