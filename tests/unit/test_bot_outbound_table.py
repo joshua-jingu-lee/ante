@@ -1007,6 +1007,7 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
     monkeypatch.setattr(BotRun, "request_cancel", lambda run: held.append(run))
     drive = Drive(rig, monkeypatch)
     fired: list[bool] = []
+    judged: list[Phase] = []
 
     async def enter(event: OrderCancelEvent) -> None:
         if event.order_id != "c-1" or fired:
@@ -1014,10 +1015,13 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
         fired.append(True)
         await drive.close_by(how)
         supervisor = rig.sup()
-        await until(
-            lambda: supervisor.blocking or supervisor.state.stage is not Stage.RUNNING,
-            seconds=10.0,
-        )
+        # 막힘은 감독자가 의도를 처리하기 전의 잠깐이다 — 쉬면 지나치므로 차례만 넘긴다.
+        async with asyncio.timeout(10.0):
+            while not (
+                supervisor.blocking or supervisor.state.stage is not Stage.RUNNING
+            ):
+                await asyncio.sleep(0)
+        judged.append(bot._phase(bot._run))
 
     rig.bus.subscribe(OrderCancelEvent, enter)
     try:
@@ -1028,6 +1032,7 @@ async def test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel(
             lambda: bot._run.task is not None and bot._run.task.done(), seconds=10.0
         )
         assert fired == [True]
+        assert judged == [Phase.BLOCKED]
         assert _batch(rig, OrderCancelEvent) == ["c-1", "c-2"]
         assert _batch(rig, OrderModifyEvent) == []
         await drive.finish()

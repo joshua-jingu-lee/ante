@@ -5,7 +5,8 @@
 굶길 수 있다. 조건 대기는 ``tests.unit._async_test_utils.until`` 을 쓴다. 0초의 쉼은
 부르는 이름이 아니라 인자로 알아본다(별명도 센다).
 
-알려진 한계: 0을 담은 변수로 쉬는 것과, 0초만 쉬는 함수를 부르는 것은 잡지 못한다.
+알려진 한계: 0을 담은 변수로 쉬는 것, 0초만 쉬는 함수를 거쳐 부르는 것, 끝없는
+``for`` (``itertools.count()``)로 도는 것은 잡지 못한다.
 """
 
 from __future__ import annotations
@@ -27,6 +28,10 @@ _EXCEPTIONS: dict[tuple[str, str], str] = {
     ("tests/unit/kis_overseas_wire.py", "_Response.iter_chunked"): (
         "기다림이 아니라 조각마다 차례를 한 번 넘기는 가짜 응답이다"
     ),
+    (
+        "tests/unit/test_bot_outbound_table.py",
+        "test_an_entrance_in_the_middle_of_the_batch_sends_every_drawn_cancel.enter",
+    ): "막는 수가 오른 직후, 감독자가 의도를 처리하기 전의 막힘을 본다",
     (
         "tests/unit/test_bot_restart.py",
         "_passing_running.spin",
