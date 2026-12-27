@@ -159,6 +159,16 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 
 > 출처: [KIS open-trading-api `inquire_daily_ccld.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_daily_ccld/inquire_daily_ccld.py)(공식 예제가 inner/before별 4코드와 조건부 `EXCG_ID_DVSN_CD` append를 정의) + #2314 근본원인 조사 + #2317 라이브 측정.
 
+### 목록 조회의 한 쪽의 최대 건수
+
+[07 「연속 조회」](07-kis-base-adapter.md#연속-조회)의 판정에 넘기는 값이다. 응답이 끝을 밝히지 않았을 때만 쓴다.
+
+| 조회 | 실전 | 모의투자 | 확인 수준 |
+|---|---|---|---|
+| `inquire-balance` | 50 | 20 | 증권사의 공개 예제의 글. 포털의 원문은 읽지 못했다 |
+| `inquire-daily-ccld`(3개월 이내와 이전) | 100 | 15 | 포털의 명세의 개요. 두 기간을 가르지 않고 적는다 |
+| `inquire-psbl-rvsecncl` | 50 | 50 | 포털의 명세의 개요. 모의투자의 값은 명세에 없어 같은 값을 쓴다 |
+
 ### inquire-psbl-order TR ID·바디·응답 계약 (#2384)
 
 매수가능 조회(`inquire-psbl-order`, `get_buyable`)는 `is_paper` 조합으로 아래 KIS 공식 현행 TR ID를 전송한다. **inquire-psbl-order 한정**이며, order-cash·취소·inquire-balance·현재가 등 다른 엔드포인트 TR ID는 이 표의 범위 밖이다. 본 계약은 **구현 #2384 merge 후 실행 가능**하다.

@@ -49,7 +49,7 @@ ReconcileScheduler는 `PositionReconciler`(Trade 모듈), `BrokerAdapter`(실제
 
 `start()`는 시작 즉시 1회 대사(`run_once(skip_external_buy=self._skip_initial_external_buy)`)를 수행한 뒤 `interval_seconds` 주기로 대사 루프를 돈다. 불일치 감지 시 로그 경고와 함께 `NotificationEvent`를 발행한다.
 
-보유를 끝까지 받지 못한 회(`IncompleteListError`)는 판정도 보정도 하지 않는다. 수동 대사는 그 오류로 끝난다. 한계: 대사가 쉬는 동안 포지션의 수량은 그 앞의 값이다. 수량을 쓰는 판정은 막는 쪽으로도 여는 쪽으로도 갈릴 수 있다. 받은 행으로 하는 대사는 뒤의 이슈가 닫는다.
+보유를 끝까지 받지 못한 회(`IncompleteListError`, [07 「연속 조회」](07-kis-base-adapter.md#연속-조회))는 판정도 보정도 하지 않는다. 수동 대사는 그 오류로 끝난다. 한계: 대사가 쉬는 동안 포지션의 수량은 그 앞의 값이다. 수량을 쓰는 판정은 막는 쪽으로도 여는 쪽으로도 갈릴 수 있다. 받은 행으로 하는 대사는 뒤의 이슈가 닫는다.
 
 **`run_once()` 라우팅 (`bot_count==1` vs `2+`, normative):** `run_once()`는 자기
 `broker_account_id` 계좌의 broker 총합을 1회 조회한 뒤, **봇 귀속 ambiguity(status 무관 봇
