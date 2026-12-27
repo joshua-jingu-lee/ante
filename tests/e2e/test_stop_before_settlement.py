@@ -11,9 +11,9 @@
   정지는 열린 주문을 취소하고 미체결분만 돌려준다.
 
 기대의 근거는 스펙 treasury 03의 「취소/실패」다: 봇 정지의 회수는 정산의 발행을
-기다리는 매수의 예약을, 취소의 반영은 정산을 기다리는 체결분의 예약을 남긴다. 계좌들의
-매수 수수료율은 0이라 예약은 주문 금액이고, 가상 체결은 ``VirtualExecutor``의 기본
-요율의 수수료를 함께 쓴다.
+기다리는 매수의 예약을, 취소의 반영은 정산을 기다리는 체결분의 예약을 남긴다. 예약은
+주문 금액에 계좌의 매수 수수료율을 더한 값이다. 가상 체결은 그대로 쓰고, 증권사를 거친
+체결은 수수료 없이 주문 금액만 쓴다.
 
 붙든 채 서버까지 멈추는 칸은 가상만 있고 「재시작 뒤의 예약」을 본다: 예약은 DB에 남고
 다음 기동의 재전달이 지출로 옮긴다. 멈춘 DB에 공통 판정의 등식을 바로 물어, 정산을
@@ -56,7 +56,9 @@ SETTLE_SECONDS = 15.0
 REDELIVERY = "기동 outbox 재전달"
 UPDATE_CHECKER_MODULE = "ante.update.checker"
 
-RESERVED = (PRICE, ALLOCATION - PRICE, 0)
+COST = round(PRICE * 1.00015, 6)
+"수수료까지 더한 매수의 예약."
+RESERVED = (COST, ALLOCATION - COST, 0)
 "예약이 남은 (예약, 가용, 지출)."
 RELEASED = (0, ALLOCATION, 0)
 "예약이 풀리고 정산되지 않은 (예약, 가용, 지출)."
@@ -94,8 +96,9 @@ class Cell:
         return (self.entries[1], False, 0)
 
 
-VIRTUAL = Cell("test", False, PRICE * 1.00015, (1, 2), 30.0)
+VIRTUAL = Cell("test", False, COST, (1, 2), 30.0)
 LOT_AMOUNT = 4 * PRICE
+LOT_COST = round(LOT_AMOUNT * 1.00015, 6)
 PARTIAL = Cell(
     "livepart",
     True,
@@ -260,7 +263,7 @@ def _settle_the_partial(daemon: DaemonHarness, cell: Cell) -> dict[str, Any]:
 
 def _partial_outcome(cell: Cell) -> tuple[dict[str, Any], dict[str, Any]]:
     """부분 체결의 봇의 기대와, 칸마다의 어긋난 값."""
-    whole = (LOT_AMOUNT, ALLOCATION - LOT_AMOUNT, 0)
+    whole = (LOT_COST, ALLOCATION - LOT_COST, 0)
     kept = (cell.spent, ALLOCATION - cell.spent, 0)
     expected = {
         "partial held: trades": ["filled"],

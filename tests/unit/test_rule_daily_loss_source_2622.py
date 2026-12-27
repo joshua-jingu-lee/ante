@@ -12,7 +12,9 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -90,13 +92,14 @@ class _Recorder(Rule):
         )
 
 
-def _account_service() -> Any:
+def _account_service(sell_rate: Decimal) -> Any:
     from unittest.mock import AsyncMock, MagicMock
 
     svc = MagicMock()
     svc.get = AsyncMock(
-        return_value=make_account(
-            ACCT, broker_type="test", trading_mode=TradingMode.VIRTUAL
+        return_value=replace(
+            make_account(ACCT, broker_type="test", trading_mode=TradingMode.VIRTUAL),
+            sell_commission_rate=sell_rate,
         )
     )
     return svc
@@ -405,7 +408,7 @@ async def test_t6_virtual_fills_end_to_end_reject_buy(stack: _Stack) -> None:
     executor = VirtualExecutor(
         eventbus=stack.bus,
         runtime_readiness=stack.registry,
-        account_service=_account_service(),
+        account_service=_account_service(Decimal("0.00195")),
         fill_applier=stack.applier,
     )
     executor.register_bot(BOT)
@@ -422,7 +425,7 @@ async def test_t6_virtual_fills_end_to_end_reject_buy(stack: _Stack) -> None:
         "SELECT pnl FROM position_history WHERE action = 'sell'"
     )
     assert sell is not None
-    assert sell["pnl"] < -100_000.0
+    assert sell["pnl"] == pytest.approx(-100_000.0 - 600_000.0 * 0.00195)
 
     await stack.bus.publish(_order("buy", 10_000.0))
 
