@@ -1124,7 +1124,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         }
 
     async def _holdings(self) -> list[KISHolding]:
-        """보유를 모두 모은다. 끝까지 못 받으면 오류가 받은 보유를 나른다."""
+        """보유를 종목별로 모두 모은다. 끝까지 못 받으면 오류가 받은 보유를 나른다."""
         tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         try:
@@ -1132,7 +1132,7 @@ class KISDomesticAdapter(KISBaseAdapter):
                 "GET",
                 url,
                 tr_id,
-                self._balance_params(),
+                self._balance_params() | {"INQR_DVSN": "02"},
                 row_key="output1",
                 page_limit=_BALANCE_PAGE_LIMIT_PAPER
                 if self.is_paper
