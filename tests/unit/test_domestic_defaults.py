@@ -41,7 +41,12 @@ from ante.core import clock
 from ante.core.database import Database
 from ante.core.time import UnreadableTimezoneError, market_zone, read_zone
 from ante.eventbus import EventBus
-from ante.eventbus.events import ExternalSignalEvent, NotificationEvent
+from ante.eventbus.events import (
+    ExternalSignalEvent,
+    NotificationEvent,
+    OrderCancelEvent,
+    OrderCancelFailedEvent,
+)
 from ante.instrument import InstrumentService
 from ante.rule.base import RuleResult
 from tests.conftest import ManualClock
@@ -850,6 +855,16 @@ async def test_the_first_poll_after_the_recovery_fills_before_it_expires(
                 s = made.services
                 assert not s.runtime_readiness.is_ready(ACCT, ReadinessFlag.BROKER)
                 assert (await made.read(filled.order_id)).status == "open"
+                failed: list[Any] = []
+                made.bus.subscribe(OrderCancelFailedEvent, failed.append)
+                await made.bus.publish(
+                    OrderCancelEvent(
+                        account_id=ACCT, order_id=resting.order_id, bot_id=BOT
+                    )
+                )
+                # 취소도 회복까지 미뤄진다. 주문은 열린 채다
+                assert [e.order_id for e in failed] == [resting.order_id]
+                assert (await made.read(resting.order_id)).status == "open"
                 (zones / NEW_YORK).write_bytes(WHOLE[NEW_YORK])
                 assert await main_module._self_healing_recover_account(
                     s, s.account_service.get_sync(ACCT)
