@@ -120,7 +120,6 @@ EXCEPTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
 """예외를 받는 자리마다 받는 종류(소스의 차례)와 까닭."""
 
 APPROVALS = [
-    (_ENGINE, "_approve", "object.__setattr__(event, '_approved', True)"),
     (
         _GATEWAY,
         "APIGateway._on_order_modify",
@@ -131,6 +130,7 @@ APPROVALS = [
         "APIGateway._on_order_modify",
         "object.__setattr__(event, '_approved', False)",
     ),
+    (_ENGINE, "_approve", "object.__setattr__(event, '_approved', True)"),
 ]
 """정정의 승인의 표지를 다루는 자리 전부."""
 
