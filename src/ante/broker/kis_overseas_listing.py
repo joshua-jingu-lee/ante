@@ -1,0 +1,294 @@
+"""미국 종목의 거래소 코드와 표기, 종목 마스터의 해석과 목록."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import lzma
+import re
+import zipfile
+import zlib
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass
+
+from ante.broker.exceptions import BrokerError
+from ante.core import clock
+
+logger = logging.getLogger(__name__)
+
+type Fetch = Callable[[str], Awaitable[bytes]]
+
+MAX_AGE = 24 * 60 * 60.0
+UNKNOWN_INTERVAL = 10 * 60.0
+FAILURE_INTERVAL = 60.0
+
+_MASTER_ROOT = "https://new.real.download.dws.co.kr/common/master/"
+_COLUMN_COUNT = 24
+_EXCHANGE = 2
+_SYMBOL = 4
+_NAME = 6
+_NAME_EN = 7
+_KIND = 8
+_CURRENCY = 9
+_DIVISION = 22
+
+_KINDS = frozenset({"1", "2", "3", "4"})
+_STOCK = "2"
+_ETP = "3"
+_ETN_DIVISIONS = frozenset({"002", "006"})
+_BROKER_SYMBOL = re.compile(r"[A-Z0-9]+(/[A-Z0-9]+)*")
+
+_BAD_SPELLING = "종목의 글자"
+_OUT_OF_SCOPE = "다루지 않는 유형이나 통화"
+
+_ARCHIVE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    OSError,
+    RuntimeError,
+    ValueError,
+)
+
+
+@dataclass(frozen=True)
+class USExchange:
+    """미국 거래소 하나의 증권사 코드. 주문용 코드는 증권사에 보내는 요청에만 쓴다."""
+
+    quote_code: str
+    order_code: str
+
+    @property
+    def master_name(self) -> str:
+        """압축 속의 마스터 파일의 이름(소문자)."""
+        return f"{self.quote_code.lower()}mst.cod"
+
+    @property
+    def master_url(self) -> str:
+        """마스터 파일의 압축의 주소."""
+        return f"{_MASTER_ROOT}{self.master_name}.zip"
+
+
+US_EXCHANGES = (
+    USExchange("NAS", "NASD"),
+    USExchange("NYS", "NYSE"),
+    USExchange("AMS", "AMEX"),
+)
+
+
+@dataclass(frozen=True)
+class ListedSymbol:
+    """목록의 한 종목. ``broker_symbol`` 은 증권사에 보낼 원문이다."""
+
+    symbol: str
+    broker_symbol: str
+    exchange: USExchange
+    name: str
+    name_en: str
+    instrument_type: str
+
+
+@dataclass(frozen=True)
+class Listing:
+    """해석한 세 파일. ``overlapping`` 의 종목은 ``symbols`` 에 없다."""
+
+    symbols: Mapping[str, ListedSymbol]
+    overlapping: frozenset[str]
+    dropped: Mapping[str, int]
+
+
+def ante_symbol(broker_symbol: str) -> str:
+    """증권사의 종목 표기를 Ante의 표기로 바꾼다."""
+    return broker_symbol.replace("/", ".")
+
+
+def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
+    """세 거래소의 마스터 파일의 압축을 해석한다.
+
+    하나라도 없거나 꼴이 다르면 ``BrokerError`` 다. 두 거래소에 있는 종목과, 글자
+    때문에 뺀 행의 원문이 Ante의 표기와 같은 종목은 ``overlapping`` 에 둔다.
+    """
+    found: dict[str, ListedSymbol] = {}
+    overlapping: set[str] = set()
+    misspelled: set[str] = set()
+    dropped: Counter[str] = Counter()
+    for exchange in US_EXCHANGES:
+        if exchange not in files:
+            raise _broken(exchange, "파일이 없습니다")
+        listed = 0
+        for cells in _rows(exchange, files[exchange]):
+            refusal = _refusal(cells)
+            if refusal is None:
+                listed += 1
+                row = _listed(exchange, cells)
+                if found.setdefault(row.symbol, row).exchange != exchange:
+                    overlapping.add(row.symbol)
+                continue
+            dropped[refusal] += 1
+            if refusal == _BAD_SPELLING:
+                misspelled.add(cells[_SYMBOL])
+        if not listed:
+            raise _broken(exchange, "목록에 넣을 행이 없습니다")
+    del dropped[_OUT_OF_SCOPE]
+    overlapping |= misspelled & found.keys()
+    symbols = {key: row for key, row in found.items() if key not in overlapping}
+    return Listing(symbols, frozenset(overlapping), dict(dropped))
+
+
+async def load_listing(fetch: Fetch) -> Listing:
+    """세 파일을 ``fetch`` 로 받아 해석하고, 겹친 종목과 뺀 행의 수를 경고로 남긴다.
+
+    ``fetch`` 는 주소를 받아 바이트를 답하고 실패를 ``BrokerError`` 로 낸다.
+    """
+    files = {exchange: await fetch(exchange.master_url) for exchange in US_EXCHANGES}
+    listing = parse_listing(files)
+    if listing.overlapping:
+        logger.warning(
+            "미국 종목 마스터의 겹친 종목 %d건: 답하지 않는다", len(listing.overlapping)
+        )
+    for reason, count in listing.dropped.items():
+        logger.warning("미국 종목 마스터에서 뺀 행 %d건: %s", count, reason)
+    return listing
+
+
+class OverseasListing:
+    """종목을 물으면 거래소와 증권사의 표기를 답하는 목록.
+
+    처음 물을 때 받고, 하루가 지났거나 모르는 종목이면 간격을 지켜 다시 받는다.
+    """
+
+    def __init__(self, fetch: Fetch) -> None:
+        self._fetch = fetch
+        self._lock = asyncio.Lock()
+        self._listing: Listing | None = None
+        self._loaded_at = 0.0
+        self._next_load_at = float("-inf")
+        self._failure = ""
+
+    async def find(self, symbol: str) -> ListedSymbol:
+        """Ante의 표기로 종목을 찾는다. 물음의 글자는 고치지 않는다.
+
+        모르는 종목, 겹친 종목, 받지 못한 목록은 글이 다른 ``BrokerError`` 다.
+        ``fetch`` 가 낸 다른 예외는 그대로 나간다.
+        """
+        listing = await self._current(symbol)
+        if symbol in listing.overlapping:
+            raise BrokerError(f"미국 종목 마스터에서 겹친 종목입니다: {symbol!r}")
+        row = listing.symbols.get(symbol)
+        if row is None:
+            raise BrokerError(
+                f"미국 종목 마스터에 없는 모르는 종목입니다: {symbol!r}"
+                + (f" ({self._failure})" if self._failure else "")
+            )
+        return row
+
+    async def all(self) -> tuple[ListedSymbol, ...]:
+        """겹친 종목을 뺀 전부. 낡음과 실패의 규칙은 ``find`` 와 같다."""
+        return tuple((await self._current(None)).symbols.values())
+
+    async def _current(self, symbol: str | None) -> Listing:
+        """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""
+        if self._due(symbol):
+            async with self._lock:
+                if self._due(symbol):
+                    await self._reload()
+        if self._listing is None:
+            raise BrokerError(self._failure)
+        return self._listing
+
+    def _due(self, symbol: str | None) -> bool:
+        """지금 다시 받아야 하는가. ``None`` 은 전체를 묻는 것이다."""
+        now = clock.monotonic()
+        if now < self._next_load_at:
+            return False
+        if self._listing is None or now - self._loaded_at >= MAX_AGE:
+            return True
+        return (
+            symbol is not None
+            and symbol not in self._listing.symbols
+            and symbol not in self._listing.overlapping
+        )
+
+    async def _reload(self) -> None:
+        """목록을 바꾼다. 받지 못하면 앞의 목록을 두고 까닭과 다음 때를 적는다."""
+        try:
+            listing = await load_listing(self._fetch)
+        except BrokerError as exc:
+            self._failure = f"미국 종목 마스터를 받지 못했습니다: {exc}"
+            self._next_load_at = clock.monotonic() + FAILURE_INTERVAL
+            logger.warning("%s", self._failure)
+            return
+        self._listing = listing
+        self._failure = ""
+        self._loaded_at = clock.monotonic()
+        self._next_load_at = self._loaded_at + UNKNOWN_INTERVAL
+
+
+def _broken(exchange: USExchange, reason: str) -> BrokerError:
+    """어느 거래소의 파일이 왜 틀렸는지 말하는 오류. 줄의 원문은 싣지 않는다."""
+    return BrokerError(f"{exchange.quote_code} 종목 마스터가 틀렸습니다: {reason}")
+
+
+def _rows(exchange: USExchange, data: bytes) -> Iterator[list[str]]:
+    """제목 줄을 뺀 행의 칸들. 열의 수와 거래소 코드가 다르면 ``BrokerError``."""
+    lines = _text(exchange, data).rstrip("\r\n").split("\n")
+    for number, line in enumerate(lines, start=1):
+        cells = [cell.strip(" ") for cell in line.removesuffix("\r").split("\t")]
+        if len(cells) != _COLUMN_COUNT:
+            raise _broken(exchange, f"{number}번째 줄의 열이 {len(cells)}개입니다")
+        if cells[_EXCHANGE] == exchange.quote_code:
+            yield cells
+        elif number > 1 or cells[_KIND].isdigit():
+            raise _broken(exchange, f"{number}번째 줄의 거래소 코드가 다릅니다")
+
+
+def _text(exchange: USExchange, data: bytes) -> str:
+    """압축 속의 마스터 파일의 글."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as packed:
+            members = [
+                info
+                for info in packed.infolist()
+                if info.filename.lower() == exchange.master_name
+            ]
+            content = packed.read(members[0]) if len(members) == 1 else None
+    except _ARCHIVE_ERRORS as exc:
+        reason = f"압축을 풀지 못했습니다({type(exc).__name__})"
+        raise _broken(exchange, reason) from exc
+    if content is None:
+        raise _broken(exchange, f"이름이 맞는 파일이 {len(members)}개입니다")
+    try:
+        return content.decode("cp949")
+    except UnicodeDecodeError as exc:
+        raise _broken(exchange, "cp949로 읽지 못했습니다") from exc
+
+
+def _refusal(cells: list[str]) -> str | None:
+    """행을 목록에 넣지 않는 까닭. 넣는 행이면 ``None``."""
+    if not _BROKER_SYMBOL.fullmatch(cells[_SYMBOL]):
+        return _BAD_SPELLING
+    if cells[_KIND] not in _KINDS:
+        return "모르는 유형"
+    if cells[_KIND] not in (_STOCK, _ETP):
+        return _OUT_OF_SCOPE
+    if not cells[_CURRENCY]:
+        return "빈 통화"
+    return None if cells[_CURRENCY] == "USD" else _OUT_OF_SCOPE
+
+
+def _listed(exchange: USExchange, cells: list[str]) -> ListedSymbol:
+    """거름을 지난 행의 종목."""
+    instrument_type = "stock"
+    if cells[_KIND] == _ETP:
+        instrument_type = "etn" if cells[_DIVISION] in _ETN_DIVISIONS else "etf"
+    return ListedSymbol(
+        symbol=ante_symbol(cells[_SYMBOL]),
+        broker_symbol=cells[_SYMBOL],
+        exchange=exchange,
+        name=cells[_NAME],
+        name_en=cells[_NAME_EN],
+        instrument_type=instrument_type,
+    )
