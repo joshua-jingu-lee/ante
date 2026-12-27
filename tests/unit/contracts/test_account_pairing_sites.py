@@ -37,7 +37,7 @@ COMPARE = "_broker_mismatches"
 REJECT = "_reject_broker_mismatch"
 
 DAY = "day_zone_of"
-MARKET = "account_market"
+MARKET = "market_of"
 REAL = "is_real_market"
 "실제 시장의 타입인가를 답하는 하나뿐인 함수."
 

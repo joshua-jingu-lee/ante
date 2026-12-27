@@ -86,7 +86,7 @@ class RuleContext:
     exchange: str = "KRX"
     """엔진은 이 필드를 넘기지 않는다(직접 만들 때의 기본값만 남는다)."""
     currency: str = "KRW"
-    """계좌의 통화 코드. 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다."""
+    """계좌의 통화 코드. 엔진은 읽은 계좌의 값을 채운다(못 읽으면 거부한다)."""
 
     current_price: float = 0.0
     current_position: float = 0.0
@@ -98,8 +98,8 @@ class RuleContext:
     unrealized_pnl: float = 0.0
 
     account_status: str = "active"
-    """계좌 상태(`Account.status`의 값). 계좌 서비스가 없거나 조회가 실패하면
-    기본값이 남는다."""
+    """계좌 상태(`Account.status`의 값). 엔진은 읽은 계좌의 값을 채운다
+    (못 읽으면 거부한다)."""
     daily_pnl: float = 0.0
     """계좌의 하루(오늘)의 실현 손익의 합."""
     total_pnl: float = 0.0
@@ -112,14 +112,14 @@ class RuleContext:
     """Treasury 요약의 Ante 평가 금액(`ante_eval_amount`)."""
 
     trading_hours_start: str = "09:00"
-    """계좌의 거래 시작 시각(현지 시간, `HH:MM`). 계좌 서비스가 없거나 조회가
-    실패하면 기본값이 남는다."""
+    """계좌의 거래 시작 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다
+    (못 읽으면 거부한다)."""
     trading_hours_end: str = "15:30"
-    """계좌의 거래 종료 시각(현지 시간, `HH:MM`). 계좌 서비스가 없거나 조회가
-    실패하면 기본값이 남는다."""
+    """계좌의 거래 종료 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다
+    (못 읽으면 거부한다)."""
     timezone: str = "Asia/Seoul"
-    """계좌의 거래소 시간대(IANA 이름). 계좌 서비스가 없거나 조회가 실패하면
-    기본값이 남는다."""
+    """계좌의 거래소 시간대(IANA 이름). 엔진은 읽은 계좌의 값을 채운다
+    (못 읽으면 거부한다)."""
 
     metadata: dict[str, Any] = field(default_factory=dict)
 

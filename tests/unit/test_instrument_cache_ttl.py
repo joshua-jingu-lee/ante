@@ -52,7 +52,7 @@ class TestCacheTTL:
         assert db.fetch_all.call_count == 1
 
         # get() 호출 — TTL 내이므로 재로드 안 함
-        result = await svc.get("005930")
+        result = await svc.get("005930", "KRX")
         assert result is not None
         assert result.symbol == "005930"
         assert db.fetch_all.call_count == 1
@@ -73,7 +73,7 @@ class TestCacheTTL:
         time_mod.sleep(0.15)
 
         # get() 호출 — TTL 만료로 재로드
-        await svc.get("005930")
+        await svc.get("005930", "KRX")
         assert db.fetch_all.call_count == 2
 
     @pytest.mark.asyncio
@@ -92,13 +92,13 @@ class TestCacheTTL:
         svc = InstrumentService(db, cache_ttl_seconds=0.1)
         await svc.initialize()
 
-        result = await svc.get("005930")
+        result = await svc.get("005930", "KRX")
         assert result is not None
         assert result.name == "삼성전자(구)"
 
         time_mod.sleep(0.15)
 
-        result = await svc.get("005930")
+        result = await svc.get("005930", "KRX")
         assert result is not None
         assert result.name == "삼성전자(신)"
 
@@ -124,6 +124,6 @@ class TestCacheTTL:
         await svc.bulk_upsert([inst])
 
         # 캐시에 직접 추가됨
-        result = await svc.get("005930")
+        result = await svc.get("005930", "KRX")
         assert result is not None
         assert result.symbol == "005930"

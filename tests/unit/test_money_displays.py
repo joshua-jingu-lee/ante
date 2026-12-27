@@ -399,7 +399,7 @@ async def test_a_notice_in_won_has_the_warning_of_its_row(
     manual_clock: ManualClock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """통화를 읽지 못한 체결의 알림은 원화이고, 경고는 거래의 행의 것 하나다."""
+    """통화를 읽지 못한 체결의 알림은 ``XXX`` 이고, 로그는 거래의 행의 것 하나다."""
 
     def broken(*_: Any) -> Any:
         raise RuntimeError("market cannot be read")
@@ -413,31 +413,34 @@ async def test_a_notice_in_won_has_the_warning_of_its_row(
             assert await virtual_fill(made, ACCT, "US")
             await made.services.fill_outbox_publisher.catch_up_once()
         [row] = await made.services.db.fetch_all("SELECT currency FROM trades")
-    assert row["currency"] == "KRW"
+    assert row["currency"] == "XXX"
     [notice] = [e.message for e in seen if e.title.startswith("체결 완료")]
-    assert "매수 3.0주 @ 200원" in notice and "$" not in notice
+    assert "매수 3.0주 @ 200XXX" in notice
+    assert "$" not in notice and "원" not in notice
     [warned] = [r.getMessage() for r in caplog.records if "시장" in r.getMessage()]
     assert warned == (
-        f"계좌의 시장을 읽지 못해 거래를 KRX와 KRW로 적는다: account={ACCT}"
+        f"계좌의 시장을 읽지 못해 거래를 XXXX와 XXX로 적는다: account={ACCT}"
     )
 
 
-async def test_a_fill_of_an_unknown_account_warns_for_the_row_and_the_notice(
+async def test_a_fill_of_an_unknown_account_is_said_once_by_the_row(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     manual_clock: ManualClock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """메모리에 없는 계좌는 계좌 서비스가 물을 때마다 스스로 경고한다: 두 줄이다."""
+    """로그는 거래의 행의 것 하나다. 알림은 되풀이하지 않는다."""
     ghost = "ghost"
     async with daemon(tmp_path / "a.db", monkeypatch, WON) as made:
-        with caplog.at_level(logging.WARNING, logger="ante.account.service"):
+        with caplog.at_level(logging.WARNING, logger="ante.trade.market"):
             caplog.clear()
             assert await virtual_fill(made, ghost, "KRX")
-            text = f"모르는 계좌의 거래를 KRX와 KRW로 적는다: account={ghost}"
+            text = (
+                f"계좌의 시장을 읽지 못해 거래를 XXXX와 XXX로 적는다: account={ghost}"
+            )
             assert [m for m in caplog.messages if ghost in m] == [text]
             await made.services.fill_outbox_publisher.catch_up_once()
-            assert [m for m in caplog.messages if "모르는 계좌의" in m] == [text] * 2
+            assert [m for m in caplog.messages if "계좌의 시장" in m] == [text]
 
 
 # ── 섞인 합 ──
