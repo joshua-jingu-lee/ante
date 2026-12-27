@@ -261,33 +261,45 @@ async def test_7_before_the_first_whole_holdings_a_buy_is_refused_at_once(
     await _whole_again(desk, exchange)
 
 
+@pytest.mark.parametrize("bought_after", [False, True])
 @pytest.mark.parametrize("received", [True, False])
-async def test_7_a_symbol_bought_after_the_last_whole_sync_is_refused_after_two(
-    hands: Hands, received: bool
+@pytest.mark.parametrize("failure", ["unfinished", "request"])
+async def test_7_an_unfinished_sync_is_judged_like_a_failed_one(
+    hands: Hands, bought_after: bool, received: bool, failure: str
 ) -> None:
-    """두 주기까지는 평단으로 평가해 매수가 나가고, 지나면 시세가 없어 거부된다.
+    """0, 1, 2주기에는 매수가 나가고 3주기에는 거부된다. 요청이 실패한 때와 같다.
 
-    포지션의 시각은 SQLite의 시계가 찍는다. 가짜 시계의 때로 맞춰 둔다.
+    가진 종목은 직전의 온전한 동기화의 시세로, 그 뒤에 산 종목은 평단으로 평가한다.
+    포지션의 시각은 SQLite의 시계가 찍으므로 가짜 시계의 때로 맞춰 둔다.
     """
     desk, exchange = await _limited(hands)
     await desk.treasury._do_sync(desk.broker, desk.positions)
     hands.clock.advance(10)
-    await desk.give(_limit(OTHER))
-    exchange.fill(1.0)
-    await desk.poll()
-    await desk.db.execute(
-        "UPDATE positions SET updated_at = ? WHERE symbol = ?",
-        (clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S"), OTHER),
-    )
-    exchange.positions[OTHER] = 1.0
-    exchange.hidden = set() if received else {OTHER}
-    exchange.cut = {HOLDINGS: NO_KEYS}
+    symbol, detail = SYMBOL, SYNCED_PRICE_STALE
+    if bought_after:
+        symbol, detail = OTHER, SYNCED_PRICE_MISSING
+        await desk.give(_limit(OTHER))
+        exchange.fill(1.0)
+        await desk.poll()
+        await desk.db.execute(
+            "UPDATE positions SET updated_at = ? WHERE symbol = ?",
+            (clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S"), OTHER),
+        )
+        exchange.positions[OTHER] = 1.0
+    if failure == "unfinished":
+        exchange.cut = {HOLDINGS: NO_KEYS}
+        exchange.hidden = set() if received else {symbol}
+    else:
+        balance_then_holdings: list[Any] = [None, APIError("가짜 거부")]
+        exchange.failures = balance_then_holdings * 3
     desk.forget()
-    refused = f"holding_quote_unavailable: {OTHER}: {SYNCED_PRICE_MISSING}"
     verdicts = await _verdicts(desk, hands, [0, 290, 300, 300])
+    refused = f"holding_quote_unavailable: {symbol}: {detail}"
     assert verdicts == [*["bought"] * 3, refused]
-    assert desk.titles() == [NOTICE]
-    await _whole_again(desk, exchange)
+    assert exchange.failures == []
+    if failure == "unfinished":
+        assert desk.titles() == [NOTICE]
+        await _whole_again(desk, exchange)
 
 
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
