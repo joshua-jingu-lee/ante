@@ -172,8 +172,8 @@
       "S608": 1
     },
     "src/ante/rule/engine.py": {
-      "BLE001": 13,
-      "C901": 2
+      "BLE001": 11,
+      "C901": 1
     },
     "src/ante/rule/manager.py": {
       "BLE001": 1
