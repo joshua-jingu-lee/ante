@@ -5,7 +5,8 @@
 칸마다 끝 이벤트의 수, 증권사로 나간 요청, 추적과 예약, 전략의 통보를 본다.
 
 끝이 난 뒤에 끊긴 칸은 끝의 수만 본다. 그 발행의 뒤의 구독자는 받지 못할 수 있고
-다시 내지 않는다. ``refuse`` 가 부르는 호출에는 이미 난 예외가 있으므로 넣지 않는다.
+다시 내지 않는다. ``refuse`` 가 부르는 호출에는 이미 난 예외가 있으므로 넣지 않고,
+그 둘째 예외의 칸은 ``test_an_end_that_cannot_be_made_is_logged`` 가 따로 본다.
 """
 
 from __future__ import annotations
@@ -15,10 +16,12 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import ante.gateway.gateway as gateway_module
 from ante.account.models import TradingMode
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from tests.unit._ending_rig import (
@@ -270,6 +273,45 @@ async def test_nothing_is_left_after_a_second_cut_and_a_stop(made: Ends) -> None
             seen = await made.publish(NEW, event)
         assert len(seen.ends) == 1
         assert seen.tracked == ""
+        await made.desk.treasury.reclaim_bot_reservations(BOT)
+        assert made.desk.reserved() == {}
+
+
+@pytest.mark.parametrize("first", ["broker", "cut", "early"])
+@pytest.mark.parametrize("lane", LANES)
+async def test_an_end_that_cannot_be_made_is_logged(
+    made: Ends,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    lane: str,
+    first: str,
+) -> None:
+    """실패의 끝을 만드는 자리까지 예외를 내면 끝이 없다(스펙의 알려진 한계).
+
+    예외는 처리기의 밖으로 나가지 않고 취소는 올라간다. 고치기 전에도 끝이 없었다.
+    """
+
+    def broken(**_: Any) -> None:
+        raise InjectedError("끝을 만들지 못함")
+
+    async def early(_: Any) -> Any:
+        raise InjectedError("앞의 조회")
+
+    event = await made.ready(lane)
+    if first == "broker":
+        await SITUATIONS[lane]["lost"](made)
+    elif first == "early" and lane == NEW:
+        monkeypatch.setattr(made.gateway, "_skips_broker_submit", early)
+    elif first == "early":
+        made.gateway._order_tracker = SimpleNamespace(get=early)
+    monkeypatch.setattr(gateway_module, REFUSED[lane].__name__, broken)
+    with made.cuts.cutting(*((1,) if first == "cut" else ())):
+        seen = await made.publish(lane, event)
+    assert (seen.ends, seen.statuses) == ([], [])
+    assert seen.cancelled is (first == "cut")
+    assert caplog.text.count("요청을 끝내지 못함") == 1
+    assert seen.reserved == COST
+    if lane == NEW:
         await made.desk.treasury.reclaim_bot_reservations(BOT)
         assert made.desk.reserved() == {}
 

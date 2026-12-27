@@ -129,6 +129,8 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | `OrderCancelEvent` | `OrderCancelledEvent`, `OrderCancelFailedEvent` | 없다 |
 | `OrderModifyEvent` | `OrderModifyExecutedEvent`, `OrderModifyRejectedEvent` | 규칙 엔진이 거부한 표지(`_consumed`)가 선 정정 |
 
+증권사가 답한 뒤 끝을 내기 전에 난 예외와, 주문번호가 글이 아니거나 빈 답은 접수 여부 미상의 실패로 끝난다. 취소와 정정은 어댑터의 답이 참(`True`)이 아니면 실패나 거부로 끝난다. 알려진 한계: 승인 이벤트가 처리기에 닿기 전에 버스에서 끊긴 주문은 끝이 없고, 매수의 예약은 봇 정지의 회수가 푼다. 실패나 거부의 끝을 만드는 자리까지 예외를 내면 끝이 없고 오류 로그가 남는다.
+
 **구독하는 이벤트**:
 
 | 이벤트 | 설명 |
