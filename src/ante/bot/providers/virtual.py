@@ -12,7 +12,7 @@ from ante.account.gate import ACCOUNT_NOT_READY_REASON
 from ante.account.models import TradingMode, is_usable_rate
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
-from ante.broker.order_types import account_order_types
+from ante.broker.order_types import OrderTypesUnknownError, account_order_types
 from ante.core import clock
 from ante.strategy.base import OrderView
 
@@ -239,11 +239,19 @@ class VirtualExecutor:
         virtual = getattr(fetched, "trading_mode", None) == TradingMode.VIRTUAL
         accepted: frozenset[str] | None = None
         if virtual and isinstance(broker_type, str):
-            accepted = account_order_types(
-                broker_type,
-                getattr(fetched, "broker_config", None),
-                TradingMode.VIRTUAL,
-            )
+            try:
+                accepted = account_order_types(
+                    broker_type,
+                    getattr(fetched, "broker_config", None),
+                    TradingMode.VIRTUAL,
+                )
+            except OrderTypesUnknownError:
+                logger.exception(
+                    "Virtual 받는 주문 유형 미상 — 주문 실패 종결 "
+                    "(account=%s, order_id=%s)",
+                    account_id,
+                    order_id,
+                )
         if accepted is not None and not (
             isinstance(order_type, str) and order_type in accepted
         ):
