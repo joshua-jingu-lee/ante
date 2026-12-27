@@ -1009,7 +1009,7 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
     await scheduler.start()
     s.fill_schedulers[account_id] = scheduler
 
-    if result.succeeded:
+    if result.succeeded or result.list_incomplete:
         _mark_runtime_ready(s, account_id, ReadinessFlag.FILL_RECONCILE)
     else:
         _mark_runtime_not_ready(
