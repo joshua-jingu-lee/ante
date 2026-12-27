@@ -66,12 +66,14 @@ class TestGetDailySummary:
                         "realized_pnl": 15000.0,
                         "trade_count": 3,
                         "win_count": 2,
+                        "pnl_currency": "KRW",
                     },
                     {
                         "trade_date": "2026-03-11",
                         "realized_pnl": -5000.0,
                         "trade_count": 2,
                         "win_count": 0,
+                        "pnl_currency": "KRW",
                     },
                 ],
             ]
@@ -146,6 +148,7 @@ class TestGetWeeklySummary:
                         "realized_pnl": 30000.0,
                         "trade_count": 5,
                         "win_count": 3,
+                        "pnl_currency": "KRW",
                     },
                     {
                         "week_start": "2026-03-16",
@@ -153,6 +156,7 @@ class TestGetWeeklySummary:
                         "realized_pnl": -10000.0,
                         "trade_count": 4,
                         "win_count": 1,
+                        "pnl_currency": "KRW",
                     },
                 ],
             ]
@@ -224,6 +228,7 @@ class TestGetMonthlySummary:
                         "realized_pnl": 50000.0,
                         "trade_count": 10,
                         "win_count": 7,
+                        "pnl_currency": "KRW",
                     },
                     {
                         "yr": 2026,
@@ -231,6 +236,7 @@ class TestGetMonthlySummary:
                         "realized_pnl": -20000.0,
                         "trade_count": 8,
                         "win_count": 3,
+                        "pnl_currency": "KRW",
                     },
                 ],
             ]
@@ -296,6 +302,7 @@ class TestReportPerformanceCLI:
                         "realized_pnl": 15000.0,
                         "trade_count": 3,
                         "win_rate": 0.67,
+                        "currency": "KRW",
                     }
                 ]
             )
@@ -313,6 +320,7 @@ class TestReportPerformanceCLI:
                         "realized_pnl": 50000.0,
                         "trade_count": 10,
                         "win_rate": 0.7,
+                        "currency": "KRW",
                     }
                 ]
             )
@@ -342,6 +350,7 @@ class TestReportPerformanceCLI:
                         "realized_pnl": 5000.0,
                         "trade_count": 1,
                         "win_rate": 1.0,
+                        "currency": "KRW",
                     }
                 ]
             )
@@ -361,6 +370,7 @@ class TestReportPerformanceCLI:
                         "realized_pnl": 100000.0,
                         "trade_count": 20,
                         "win_rate": 0.6,
+                        "currency": "KRW",
                     }
                 ]
             )

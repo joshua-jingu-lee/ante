@@ -1424,6 +1424,7 @@ def _set_balance_services() -> dict[str, Any]:
     treasury = MagicMock()
     treasury.set_account_balance = AsyncMock(return_value=None)
     treasury.account_balance = 1234567.0
+    treasury.currency = "KRW"
     treasury_manager = MagicMock()
     treasury_manager.get = MagicMock(return_value=treasury)
     return {"treasury_manager": treasury_manager}

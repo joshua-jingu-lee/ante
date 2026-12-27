@@ -106,6 +106,13 @@ def table_lines(rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
     return lines
 
 
+def currency_table_lines(rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
+    """통화가 있는 행의 표. 원화가 아닌 행이 있을 때만 ``currency`` 칸을 더한다."""
+    if any(row["currency"] != "KRW" for row in rows):
+        columns = [*columns, "currency"]
+    return table_lines(rows, columns)
+
+
 def _detail_item(item: object) -> str:
     if isinstance(item, dict):
         return ", ".join(f"{k}={v}" for k, v in item.items())

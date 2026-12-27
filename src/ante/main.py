@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from ante.account.errors import AccountAlreadyExistsError
 from ante.account.models import TradingMode
+from ante.account.presets import account_market
 from ante.account.readiness import (
     ReadinessFlag,
     RuntimeReadinessRegistry,
@@ -1335,6 +1336,7 @@ async def _init_daily_report_scheduler(s: Services) -> None:
     accounts = await s.account_service.list() if s.account_service else []
     for account in accounts:
         account_id = account.account_id
+        currency = account_market(account).currency
         treasury = None
         if s.treasury_manager:
             try:
@@ -1349,7 +1351,7 @@ async def _init_daily_report_scheduler(s: Services) -> None:
                 eventbus=s.eventbus,
                 account_id=account_id,
                 report_time=compute_report_time(account.trading_hours_end),
-                currency=account.currency,
+                currency=currency,
                 treasury=treasury,
                 zone=day_zone(account),
             )
@@ -1365,7 +1367,7 @@ async def _init_daily_report_scheduler(s: Services) -> None:
         logger.info(
             "DailyReportScheduler 시작 완료 (account=%s, currency=%s)",
             account_id,
-            account.currency,
+            currency,
         )
 
 

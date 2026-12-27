@@ -16,7 +16,13 @@ from ante.cli._validators import (
     validate_iso_date,
 )
 from ante.cli.db_context import open_cli_db
-from ante.cli.formatter import CommandResult, detail_lines, format_option, table_lines
+from ante.cli.formatter import (
+    CommandResult,
+    currency_table_lines,
+    detail_lines,
+    format_option,
+    table_lines,
+)
 from ante.cli.main import get_formatter
 from ante.cli.middleware import require_auth, require_scope
 from ante.contracts.cli_errors import (
@@ -350,7 +356,7 @@ def report_performance(
         columns = ["year", "month", "realized_pnl", "trade_count", "win_rate"]
     return CommandResult(
         data={"period": period, "summaries": result},
-        text=lambda: tuple(table_lines(result, columns)),
+        text=lambda: tuple(currency_table_lines(result, columns)),
     )
 
 
