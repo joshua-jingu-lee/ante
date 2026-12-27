@@ -24,6 +24,8 @@ FRESH = ("333330", "333340", "333350", "333360", "333370")
 PERIODS = (0, 1, 2, 3, 5)
 "매수와 매도를 내는 때(동기화의 주기로 센다). 그 사이의 주기마다 동기화한다."
 
+"""``size`` 는 모두 거부되고 ``size_wide`` 는 모두 나간다 — 두 쪽의 바뀜을 본다."""
+
 RULES: dict[str, dict[str, Any]] = {
     "unrealized": {
         "type": "unrealized_loss_limit",
@@ -35,6 +37,7 @@ RULES: dict[str, dict[str, Any]] = {
         "max_exposure_amount": 15_000.0,
     },
     "size": {"type": "position_size", "max_position_percent": 0.001095},
+    "size_wide": {"type": "position_size", "max_position_percent": 0.0115},
 }
 type Cell = tuple[bool, bool, bool, str, float]
 CELLS: list[Cell] = list(

@@ -44,10 +44,10 @@ async def test_no_verdict_changed(
     assert different == []
 
 
-def test_the_table_before_is_whole_and_refuses_something() -> None:
+def test_the_table_before_is_whole_and_can_show_both_changes() -> None:
     assert set(BEFORE) == {(r, s) for r in RULES for s in (WHOLE, *SHAPES)}
-    for row in BEFORE.values():
+    for (rule, _), row in BEFORE.items():
         cells = row.split()
         assert len(cells) == len(CELLS)
         assert {len(cell) for cell in cells} == {len(PERIODS)}
-        assert "x" in row
+        assert ("x" in row, "o" in row) == (rule != "size_wide", rule != "size")

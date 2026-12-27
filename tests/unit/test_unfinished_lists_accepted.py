@@ -176,6 +176,34 @@ async def test_6_holdings_that_do_not_come_stop_reconciling(hands: Hands) -> Non
     assert await scheduler.run_once()
 
 
+@pytest.mark.parametrize("actual", [LOT + 5, LOT - 3])
+async def test_6_the_quantity_stays_what_it_was_even_for_a_received_row(
+    hands: Hands, actual: float
+) -> None:
+    """받은 행의 수량이 장부보다 많거나 적어도 고치지 않는다. 지금의 한계다.
+
+    받은 행으로 하는 대사를 들이는 뒤의 이슈가 이 단언을 뒤집는다.
+    """
+    desk, exchange = await holding(hands, actual)
+    exchange.hidden = set()
+    exchange.cut = {HOLDINGS: NO_KEYS}
+    scheduler = reconciling(desk)
+
+    async def held() -> float:
+        rows = (await books(desk))["positions"]
+        return sum(row["quantity"] for row in rows)
+
+    for _ in range(3):
+        assert await scheduler.run_once() == []
+        with pytest.raises(APIError):
+            await desk.treasury._do_sync(desk.broker, desk.positions)
+        assert await held() == LOT
+
+    exchange.cut = {}
+    await scheduler.run_once()
+    assert await held() == actual
+
+
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
 async def test_8_the_paper_fallback_waits_for_a_whole_poll(
     hands: Hands, name: str

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -22,13 +23,13 @@ from ante.broker.exceptions import APIError
 from ante.broker.kis import KISDomesticAdapter
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
-from ante.core import Database
+from ante.core import Database, clock
 from ante.core.price import SYNCED_PRICE_MISSING
 from ante.eventbus import EventBus
 from ante.eventbus.events import BalanceSyncedEvent
 from ante.trade.reconciler import PositionReconciler
 from tests.unit._readiness_gate_helpers import make_account
-from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands
+from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, until
 from tests.unit._unfinished_rig import (
     ACCOUNT,
     HISTORY,
@@ -185,6 +186,9 @@ async def test_the_received_rows_value_the_account_and_end_nothing(
             await desk.treasury._do_sync(desk.broker, desk.positions)
         await desk.treasury._release_expired_reservations()
     assert _valuation(desk) == expected
+    coverage = desk.treasury.get_last_sync_coverage()
+    assert coverage is not None
+    assert coverage[0] == clock.now(UTC)
     assert expected["prices"] == {
         SYMBOL: (None, SYNCED_PRICE_MISSING),
         OTHER: (500.0, None),
@@ -200,6 +204,45 @@ async def test_the_received_rows_value_the_account_and_end_nothing(
     assert desk.treasury.get_synced_price(SYMBOL) == (800.0, None)
     assert len(heard) == 1
     assert desk.titles() == [NOTICE, RECOVERED]
+
+
+async def test_the_valuation_of_the_received_rows_survives_a_restart(
+    hands: Hands,
+) -> None:
+    """서버를 다시 띄우면 DB에서 고친 외부 평가액과 매입 금액과 합계를 읽는다."""
+    desk, _, (first, _) = await _synced(hands, NO_KEYS)
+    with pytest.raises(APIError):
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+    valued = _valuation(desk)
+    assert valued["outside"] == (500.0, 1000.0) != first["outside"]
+
+    again = _valuation(await hands.reboot())
+    assert (again["outside"], again["total"]) == (valued["outside"], valued["total"])
+
+
+@pytest.mark.parametrize(
+    ("shape", "said"),
+    [
+        (NO_KEYS, "받은 보유로 평가만 고침"),
+        (KEY_NOT_TEXT, "이전 값 유지"),
+        ("request", "이전 값 유지"),
+    ],
+)
+async def test_the_log_of_a_failed_sync_says_what_it_did(
+    hands: Hands, caplog: pytest.LogCaptureFixture, shape: str, said: str
+) -> None:
+    desk, exchange, _ = await _synced(hands, "" if shape == "request" else shape)
+    if shape == "request":
+        exchange.failures = [APIError("가짜 거부")]
+    loop = asyncio.create_task(
+        desk.treasury._sync_loop(desk.broker, desk.positions, 3600)
+    )
+    try:
+        await until(lambda: "잔고 동기화 실패 -- " in caplog.text, "실패의 로그")
+    finally:
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+    assert f"잔고 동기화 실패 -- {said} (account={ACCOUNT})" in caplog.text
 
 
 async def test_a_response_with_a_broken_key_values_nothing(hands: Hands) -> None:
