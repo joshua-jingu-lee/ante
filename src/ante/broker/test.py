@@ -411,7 +411,11 @@ class TestBrokerAdapter(BrokerAdapter):
         return order_id
 
     async def cancel_order(
-        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+        self,
+        order_id: str,
+        *,
+        stop_limit: StopLimitTerms | None = None,
+        once: bool = False,
     ) -> bool:
         """미체결 주문 취소."""
         order = self._orders.get(order_id)

@@ -554,8 +554,10 @@ class APIGateway:
         await self._readiness_gate(account_id, side=side)
         return broker
 
-    async def cancel_order(self, order_id: str, *, account_id: str) -> bool:
-        """주문 취소. account_id로 브로커 라우팅.
+    async def cancel_order(
+        self, order_id: str, *, account_id: str, retry: bool = False
+    ) -> bool:
+        """주문 취소. account_id로 브로커 라우팅. ``retry``면 한 번만 보내게 한다.
 
         취소 대상은 **내부 order_id** 로 들어오지만 BrokerAdapter 는
         broker_order_id(증권사 주문번호, KIS ``odno`` 등)를 요구한다.
@@ -613,7 +615,7 @@ class APIGateway:
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
-        terms: dict[str, StopLimitTerms] = {}
+        terms: dict[str, Any] = {"once": True} if retry else {}
         if record.order_type == "stop_limit":
             terms["stop_limit"] = StopLimitTerms(record.order_price, record.stop_price)
         return await broker.cancel_order(record.broker_order_id, **terms)
@@ -826,7 +828,9 @@ class APIGateway:
                 exch = record.exchange or "KRX"
 
         try:
-            ok = await self.cancel_order(event.order_id, account_id=event.account_id)
+            ok = await self.cancel_order(
+                event.order_id, account_id=event.account_id, retry=event.retry
+            )
             if not ok:
                 logger.warning("주문 취소 실패(broker False 반환): %s", event.order_id)
                 await self._eventbus.publish(
@@ -838,6 +842,7 @@ class APIGateway:
                         symbol=sym,
                         side=sd,
                         error_message="브로커가 취소 실패(False)를 반환함",
+                        retry=event.retry,
                     )
                 )
                 return
@@ -866,6 +871,7 @@ class APIGateway:
                     symbol=sym,
                     side=sd,
                     error_message=str(e),
+                    retry=event.retry,
                 )
             )
 

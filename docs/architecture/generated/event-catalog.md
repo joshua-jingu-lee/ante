@@ -40,7 +40,7 @@
 
 ## OrderCancelEvent
 
-주문 취소 요청.
+주문 취소 요청. ``retry`` 는 멈춘 봇의 남은 주문을 다시 취소하는 것이다.
 
 - 만드는 곳: `ante.bot.bot`, `ante.bot.manager`
 
@@ -51,6 +51,7 @@
 | `strategy_id` | `str` | `""` |  |
 | `order_id` | `str` | `""` |  |
 | `reason` | `str` | `""` |  |
+| `retry` | `bool` | `False` |  |
 
 ## OrderModifyEvent
 
@@ -373,7 +374,7 @@
 
 알림 발송 트리거.
 
-- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.broker.unfinished_lists`, `ante.gateway.gateway`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`
+- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.leftover_orders`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.broker.unfinished_lists`, `ante.gateway.gateway`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -636,6 +637,7 @@ KIS API circuit breaker 상태 변경.
 | `symbol` | `str` | `""` |  |
 | `side` | `str` | `""` |  |
 | `error_message` | `str` | `""` |  |
+| `retry` | `bool` | `False` |  |
 
 ## AccountSuspendedEvent
 

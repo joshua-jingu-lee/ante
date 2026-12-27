@@ -318,10 +318,10 @@ class TradeRecorder:
         await self._save(record)
 
     async def _on_cancel_failed(self, event: object) -> None:
-        """주문 취소 실패 알림 발행."""
+        """주문 취소 실패 알림 발행(다시 낸 취소의 실패는 알리지 않는다)."""
         from ante.eventbus.events import NotificationEvent, OrderCancelFailedEvent
 
-        if not isinstance(event, OrderCancelFailedEvent):
+        if not isinstance(event, OrderCancelFailedEvent) or event.retry:
             return
 
         if self._eventbus:

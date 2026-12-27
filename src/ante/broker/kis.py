@@ -33,6 +33,7 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     AuthenticationError,
+    BrokerError,
     CircuitOpenError,
     IncompleteListError,
     ModifyOrgnoUnavailableError,
@@ -915,7 +916,11 @@ class KISBaseAdapter(BrokerAdapter):
 
     @abstractmethod
     async def cancel_order(
-        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+        self,
+        order_id: str,
+        *,
+        stop_limit: StopLimitTerms | None = None,
+        once: bool = False,
     ) -> bool:
         """주문 취소."""
         ...
@@ -1239,7 +1244,11 @@ class KISDomesticAdapter(KISBaseAdapter):
         return mapping.get(status_code, "unknown")
 
     async def cancel_order(
-        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+        self,
+        order_id: str,
+        *,
+        stop_limit: StopLimitTerms | None = None,
+        once: bool = False,
     ) -> bool:
         """주문 취소.
 
@@ -1249,6 +1258,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         않는다. 캐시 miss 또는 제출 영업일 불일치(odno 재사용 등) 시에는 필드를
         생략한다(기존 동작 유지).
         ``stop_limit``의 두 값을 쓸 수 있으면 그 값을 실은 body 를 먼저 보낸다.
+        ``once``면 body 마다 한 번만 보내고 실패를 차단기에 적지 않는다.
         """
         tr_id = "VTTC0013U" if self.is_paper else "TTTC0013U"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/order-rvsecncl"
@@ -1272,21 +1282,50 @@ class KISDomesticAdapter(KISBaseAdapter):
                 order_id,
                 "miss" if cached is None else "stale-date",
             )
-        if stop_limit is None:
+        if once:
+            await self._cancel_once(url, tr_id, cancel_data, stop_limit)
+        elif stop_limit is None:
             await self._request("POST", url, tr_id, json_data=cancel_data)
         else:
             await self._cancel_stop_limit(url, tr_id, cancel_data, stop_limit)
         logger.info("주문 취소 성공: %s", order_id)
         return True
 
+    async def _cancel_once(
+        self,
+        url: str,
+        tr_id: str,
+        plain: dict[str, str],
+        terms: StopLimitTerms | None,
+    ) -> None:
+        """바디마다 한 번 보낸다. 실패는 적지 않고 글이 있는 ``APIError``로 올린다."""
+        try:
+            if terms is not None:
+                await self._cancel_stop_limit(url, tr_id, plain, terms, once=True)
+                return
+            call = _StopLimitCall(lambda _: True)
+            await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
+        except BrokerError:
+            raise
+        except Exception as e:
+            cause = str(KISErrorClassifier.to_api_error(e, self._timeout_order))
+            raise APIError(cause or type(e).__name__, retryable=True) from e
+
     async def _cancel_stop_limit(
-        self, url: str, tr_id: str, plain: dict[str, str], terms: StopLimitTerms
+        self,
+        url: str,
+        tr_id: str,
+        plain: dict[str, str],
+        terms: StopLimitTerms,
+        *,
+        once: bool = False,
     ) -> None:
         """차단기 없이 취소한다. ``terms``의 바디가 거부되면 ``plain``을 보낸다."""
-        call = _StopLimitCall(lambda _: False, past_breaker=True)
+        call = _StopLimitCall(lambda _: once, past_breaker=True)
         prices = terms.truncated()
         if prices is not None:
-            call.refused = _cancel_refused
+            if not once:
+                call.refused = _cancel_refused
             body = plain | {
                 "ORD_DVSN": _ORD_DVSN["stop_limit"],
                 "ORD_UNPR": str(prices[0]),
@@ -1296,14 +1335,15 @@ class KISDomesticAdapter(KISBaseAdapter):
                 await self._request("POST", url, tr_id, json_data=body, stop_limit=call)
                 return
             except APIError as e:
-                if not call.refused(e):
+                if not _cancel_refused(e):
                     raise
                 logger.warning(
                     "스톱지정가의 값을 실은 취소가 거부돼 옛 바디로 보낸다: %s — %s",
                     plain["ORGN_ODNO"],
                     e,
                 )
-            call.refused = _clearly_refused
+            if not once:
+                call.refused = _clearly_refused
         await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
 
     async def modify_order(

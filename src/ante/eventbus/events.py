@@ -60,7 +60,7 @@ class OrderRequestEvent(Event):
 
 @dataclass(frozen=True)
 class OrderCancelEvent(Event):
-    """주문 취소 요청."""
+    """주문 취소 요청. ``retry`` 는 멈춘 봇의 남은 주문을 다시 취소하는 것이다."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -69,6 +69,7 @@ class OrderCancelEvent(Event):
     strategy_id: str = ""
     order_id: str = ""
     reason: str = ""
+    retry: bool = False
 
 
 @dataclass(frozen=True)
@@ -639,6 +640,7 @@ class OrderCancelFailedEvent(Event):
     필수 키 ``symbol``/``side`` 를 채우기 위해 ``OrderCancelledEvent`` 와
     동형으로 필드를 보유한다. default 빈값으로 하위호환을 유지하며,
     Gateway 핸들러가 OrderTracker record 에서 채운다.
+    ``retry`` 가 참이면 멈춘 봇의 남은 주문을 다시 낸 취소의 실패다.
     """
 
     _requires_account_id: ClassVar[bool] = True
@@ -650,6 +652,7 @@ class OrderCancelFailedEvent(Event):
     symbol: str = ""
     side: str = ""
     error_message: str = ""
+    retry: bool = False
 
 
 @dataclass(frozen=True)
