@@ -279,6 +279,31 @@ def test_other_wrong_shapes_reject_the_whole_listing(fault: str) -> None:
         _parse(masters() | {"NYS": MORE_FAULTS[fault]("NYS")})
 
 
+@pytest.mark.parametrize(
+    ("rows", "counts"),
+    [
+        (
+            [("AA", "1", "USD"), ("BB", "4", ""), ("CC", "2", "HKD")],
+            "지수나 워런트 2건, 달러가 아닌 통화 1건",
+        ),
+        (
+            [("AA", "", "USD"), ("BB", "2", ""), ("CC", "3", ""), ("d", "2", "USD")],
+            "모르는 유형 1건, 빈 통화 2건, 종목의 글자 1건",
+        ),
+        ([], "뺀 행 없음"),
+    ],
+)
+def test_a_file_with_nothing_to_list_says_why(
+    rows: list[tuple[str, str, str]], counts: str
+) -> None:
+    lines = [row("NYS", name, kind=kind, currency=money) for name, kind, money in rows]
+    with pytest.raises(BrokerError) as caught:
+        _parse(masters() | {"NYS": master("NYS", [HEADER, *lines])})
+    assert str(caught.value) == (
+        f"NYS 종목 마스터가 틀렸습니다: 목록에 넣을 행이 없습니다({counts})"
+    )
+
+
 def test_the_error_does_not_carry_the_line() -> None:
     files = masters() | {"NYS": master("NYS", [row("NAS", "SECRET")])}
     with pytest.raises(BrokerError) as caught:

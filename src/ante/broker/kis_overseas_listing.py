@@ -9,7 +9,7 @@ import lzma
 import re
 import zipfile
 import zlib
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 
@@ -40,8 +40,9 @@ _ETP = "3"
 _ETN_DIVISIONS = frozenset({"002", "006"})
 _BROKER_SYMBOL = re.compile(r"[A-Z0-9]+(/[A-Z0-9]+)*")
 
-_BAD_SPELLING = "종목의 글자"
-_OUT_OF_SCOPE = "다루지 않는 유형이나 통화"
+_OTHER_KIND = "지수나 워런트"
+_OTHER_CURRENCY = "달러가 아닌 통화"
+_UNDERSTOOD = frozenset({_OTHER_KIND, _OTHER_CURRENCY})
 
 _ARCHIVE_ERRORS = (
     zipfile.BadZipFile,
@@ -108,34 +109,39 @@ def ante_symbol(broker_symbol: str) -> str:
 def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
     """세 거래소의 마스터 파일의 압축을 해석한다.
 
-    하나라도 없거나 꼴이 다르면 ``BrokerError`` 다. 두 거래소에 있는 종목과, 글자
-    때문에 뺀 행의 원문이 Ante의 표기와 같은 종목은 ``overlapping`` 에 둔다.
+    하나라도 없거나 꼴이 다르면 ``BrokerError`` 다. 넣는 행과 뜻을 모르고 뺀 행
+    가운데 Ante의 표기가 같은데 거래소나 원문이 다른 것이 있으면 ``overlapping`` 이다.
     """
     found: dict[str, ListedSymbol] = {}
-    overlapping: set[str] = set()
-    misspelled: set[str] = set()
+    origins: defaultdict[str, set[tuple[USExchange, str]]] = defaultdict(set)
     dropped: Counter[str] = Counter()
     for exchange in US_EXCHANGES:
         if exchange not in files:
             raise _broken(exchange, "파일이 없습니다")
+        refused: Counter[str] = Counter()
         listed = 0
         for cells in _rows(exchange, files[exchange]):
+            row = _listed(exchange, cells)
             refusal = _refusal(cells)
             if refusal is None:
                 listed += 1
-                row = _listed(exchange, cells)
-                if found.setdefault(row.symbol, row).exchange != exchange:
-                    overlapping.add(row.symbol)
-                continue
-            dropped[refusal] += 1
-            if refusal == _BAD_SPELLING:
-                misspelled.add(cells[_SYMBOL])
+                found.setdefault(row.symbol, row)
+            else:
+                refused[refusal] += 1
+            if refusal not in _UNDERSTOOD:
+                origins[row.symbol].add((exchange, row.broker_symbol))
         if not listed:
-            raise _broken(exchange, "목록에 넣을 행이 없습니다")
-    del dropped[_OUT_OF_SCOPE]
-    overlapping |= misspelled & found.keys()
-    symbols = {key: row for key, row in found.items() if key not in overlapping}
-    return Listing(symbols, frozenset(overlapping), dict(dropped))
+            counts = ", ".join(f"{why} {count}건" for why, count in refused.items())
+            raise _broken(
+                exchange, f"목록에 넣을 행이 없습니다({counts or '뺀 행 없음'})"
+            )
+        dropped += refused
+    overlapping = frozenset(key for key in found if len(origins[key]) > 1)
+    return Listing(
+        symbols={key: row for key, row in found.items() if key not in overlapping},
+        overlapping=overlapping,
+        dropped={why: n for why, n in dropped.items() if why not in _UNDERSTOOD},
+    )
 
 
 async def load_listing(fetch: Fetch) -> Listing:
@@ -269,18 +275,18 @@ def _text(exchange: USExchange, data: bytes) -> str:
 def _refusal(cells: list[str]) -> str | None:
     """행을 목록에 넣지 않는 까닭. 넣는 행이면 ``None``."""
     if not _BROKER_SYMBOL.fullmatch(cells[_SYMBOL]):
-        return _BAD_SPELLING
+        return "종목의 글자"
     if cells[_KIND] not in _KINDS:
         return "모르는 유형"
     if cells[_KIND] not in (_STOCK, _ETP):
-        return _OUT_OF_SCOPE
+        return _OTHER_KIND
     if not cells[_CURRENCY]:
         return "빈 통화"
-    return None if cells[_CURRENCY] == "USD" else _OUT_OF_SCOPE
+    return None if cells[_CURRENCY] == "USD" else _OTHER_CURRENCY
 
 
 def _listed(exchange: USExchange, cells: list[str]) -> ListedSymbol:
-    """거름을 지난 행의 종목."""
+    """행의 종목. 목록에 넣을지는 ``_refusal`` 이 정한다."""
     instrument_type = "stock"
     if cells[_KIND] == _ETP:
         instrument_type = "etn" if cells[_DIVISION] in _ETN_DIVISIONS else "etf"
