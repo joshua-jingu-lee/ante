@@ -371,3 +371,85 @@ async def test_usd_budget_change_waits_for_the_user(
     approved = await rig.service.approve(request.id, "user")
     assert approved.status == ApprovalStatus.APPROVED
     assert rig.allocated("usd", bot_id) == amount
+
+
+async def _untouched(rig: Rig, request_id: str, account_id: str, allocated: float):
+    """요청이 대기로 저장돼 있고, 승인된 적이 없고, 할당이 그대로다."""
+    stored = await rig.service.get(request_id)
+    assert stored is not None
+    assert stored.status == ApprovalStatus.PENDING
+    assert stored.resolved_by == ""
+    assert "approved" not in [h["action"] for h in stored.history]
+    assert rig.allocated(account_id, f"{account_id}-old") == allocated
+
+
+@pytest.mark.parametrize("currency", ["", "krw", "KRW "])
+async def test_real_treasury_keeps_the_currency_as_stored(
+    rig: Rig, currency: str
+) -> None:
+    """실제 자금은 계좌의 통화를 글자 그대로 갖고, ``KRW`` 가 아니면 결재로 간다."""
+    made = await rig.treasuries.create_treasury(mock_account("odd", currency))
+    await made.set_account_balance(100_000_000)
+    await made.allocate("odd-old", BASE)
+    assert made.currency == currency
+    request = await rig.request("odd", "odd-old", BASE + 1)
+    assert request.status == ApprovalStatus.PENDING
+    await _untouched(rig, request.id, "odd", BASE)
+
+
+@pytest.mark.parametrize(
+    ("account_id", "other", "status"),
+    [
+        ("usd", "krw", ApprovalStatus.PENDING),
+        ("krw", "usd", ApprovalStatus.APPROVED),
+    ],
+)
+async def test_judgement_reads_the_account_the_execution_changes(
+    rig: Rig, account_id: str, other: str, status: ApprovalStatus
+) -> None:
+    """판정은 실행이 바꾸는 계좌의 자금을 본다. 요청의 다른 칸의 계좌는 보지 않는다."""
+    amount = BASE - LIMIT
+    request = await rig.service.create(
+        type="budget_change",
+        requester="agent:dev",
+        title="예산 변경",
+        params={
+            "account_id": account_id,
+            "bot_id": f"{account_id}-old",
+            "amount": amount,
+            "config": {"account_id": other},
+        },
+    )
+    assert request.status == status
+    if status == ApprovalStatus.PENDING:
+        await _untouched(rig, request.id, account_id, BASE)
+    else:
+        assert rig.allocated(account_id, f"{account_id}-old") == amount
+    assert rig.allocated(other, f"{other}-old") == BASE
+
+
+@pytest.mark.parametrize("account_id", ["krw", "usd"])
+async def test_zero_amount_is_judged_like_any_other(rig: Rig, account_id: str) -> None:
+    """금액 0의 요청도 변경분으로 판정한다. 한도를 넘거나 원화가 아니면 결재로 간다."""
+    request = await rig.request(account_id, f"{account_id}-old", 0)
+    assert request.status == ApprovalStatus.PENDING
+    await _untouched(rig, request.id, account_id, BASE)
+
+
+@pytest.mark.parametrize("account_id", ["krw", "usd"])
+async def test_reopened_and_resumed_requests_stay_pending(
+    rig: Rig, account_id: str
+) -> None:
+    """재상신과 보류의 해제는 대기로 저장된다. 한도 안의 금액으로 고쳐도 같다."""
+    bot_id = f"{account_id}-old"
+    request = await rig.request(account_id, bot_id, BASE + LIMIT + 1)
+    await rig.service.reject(request.id, "user", "가짜 사유")
+    within = {"account_id": account_id, "bot_id": bot_id, "amount": BASE + 1}
+    reopened = await rig.service.reopen(request.id, "agent:dev", params=within)
+    assert reopened.status == ApprovalStatus.PENDING
+    await _untouched(rig, request.id, account_id, BASE)
+
+    await rig.service.hold(request.id)
+    resumed = await rig.service.resume(request.id)
+    assert resumed.status == ApprovalStatus.PENDING
+    await _untouched(rig, request.id, account_id, BASE)

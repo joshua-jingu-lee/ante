@@ -7,7 +7,7 @@
   통화가 글자 ``KRW`` 와 같은가다. 견주는 할당도 같은 결과의 것이다.
 - 금액과 통화를 짝으로 만드는 자리는 하나이고, 둘은 같은 자금에서 나온다.
 - 자금을 만드는 자리는 모두 통화를 넘기고, 그 식에 글자로 적은 통화가 없다. 자금의
-  통화는 생성자에서만 정해진다.
+  통화는 생성자에서만, 받은 값 그대로 정해진다.
 - 전결의 판정을 부르는 자리는 하나다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -275,6 +275,13 @@ def test_every_treasury_is_given_its_currency() -> None:
     assert Counter(site for site, _ in calls(sources, "Treasury")) == TREASURY_SITES
     assert currency_faults(sources) == []
     assert currency_writes(sources) == CURRENCY_WRITES
+    init = _function(sources[_TREASURY], "Treasury.__init__")
+    stored = [
+        ast.unparse(node)
+        for node in ast.walk(init)
+        if isinstance(node, ast.Assign) and "self._currency" in ast.unparse(node)
+    ]
+    assert stored == ["self._currency = currency"]
     getter = _function(sources[_TREASURY], "Treasury.currency")
     returns = [n for n in ast.walk(getter) if isinstance(n, ast.Return)]
     assert [ast.unparse(n) for n in returns] == ["return self._currency"]
@@ -342,7 +349,12 @@ def test_control_pair(old: str, new: str) -> None:
     "new", ["", 'currency="KRW",', 'currency=account.currency or "KRW",']
 )
 def test_control_treasury_currency(name: str, new: str) -> None:
-    changed = _changed(name, "currency=account.currency,", new)
+    source = _sources()[name]
+    [call] = [node for _, node in calls({name: source}, "Treasury")]
+    [passed] = [k for k in call.keywords if k.arg == "currency"]
+    old = ast.get_source_segment(source, passed)
+    assert old is not None
+    changed = _changed(name, f"{old},", new)
     assert [site[0] for site in currency_faults(changed)] == [name]
 
 
