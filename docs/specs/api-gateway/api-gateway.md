@@ -102,10 +102,11 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 - **`_on_order_approved`는 `trading_mode != LIVE`이면 직접 `broker.place_order` 실행만 deterministic하게 skip한다**(account_service에서 trading_mode 조회). EventBus 동일 priority(=50) 구독순서에 의존하는 'VirtualExecutor consume' 방식은 **금지**(APIGateway가 먼저 등록되면 consume marker 전에 `place_order` 호출되는 race로 가상 계좌의 주문이 증권사로 나간다). 가상 실행기가 끝낸 표지(`_virtual_handled`)가 있는 주문은 계좌의 모드와 무관하게, 유형을 가리지 않고 내지 않는다(#3867). 표지가 없으면 아래의 표대로 끝낸다. 표지를 세우는 쪽이 먼저 도는 것은 구독의 우선순위(60과 50)가 정한다. 가상 계좌의 `stop`과 `stop_limit`은 규칙 엔진이 앞에서 거부하므로 승인되지 않는다([broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)).
 - **`VirtualExecutor`의 처리 기준**: 봇 ID가 `register_bot`으로 등록된 주문만 본다 — 그 밖의 주문은 계좌를 조회하지 않고 돌아간다. 본 주문은 `account_service`가 주입돼 있으면 그 계좌를 한 번 조회해, `trading_mode`가 LIVE로 확인되면 처리하지 않는다: 경고 로그(계좌·봇·주문 ID)만 남기고 `_virtual_handled`를 세우지 않으므로 그 주문은 APIGateway의 제출 경로로 간다(계층3 gateway 재확인을 지나면 제출 — 등록이 잘못 남은 봇 ID여도 실전 주문이 가상으로 체결되지 않는다). 그 밖(가상 계좌, 조회 예외, `trading_mode` 미상, `broker_type` 미상, `account_service` 미주입)은 `_virtual_handled`를 세우고 처리한다. 가상 계좌로 확인하지 못했으면(`broker_type` 미상도 같다) 유형을 보기 전에 계좌 관문으로 끝낸다: `OrderFailedEvent` 하나와 계좌 관문의 알림 하나이고 가상 체결하지 않는다(#3867). 받는 유형을 답할 수 없을 때(정의의 예외, 집합이 아닌 답)도 같은 끝이고 매수의 예약이 풀린다(#3925). 이 조회는 아래 SUSPENDED backstop이 쓰는 같은 한 번이다. 가상 계좌로 확인된 주문의 유형을 그 계좌가 받지 않으면(규칙 엔진과 같은 `account_order_types`의 답) `OrderFailedEvent(error_message="virtual_order_type_not_accepted")`로, 두 수수료율 가운데 하나라도 유한한 0 이상의 수가 아니면 `OrderFailedEvent(error_message="virtual_commission_rate_invalid")`로 끝낸다.
-- 가상 실행기가 돌려준 가상 계좌의 주문의 끝(#3905):
+- 새 주문은 먼저 맡은 처리기 하나만 끝내고, 제 것이 아님을 확인한 처리기는 돌려줘 다음 처리기가 맡는다. 두 처리기가 도는 차례가 뒤집혀도 끝은 하나다. 가상 계좌의 주문의 끝(#3905):
 
   | 계좌와 봇 | 끝내는 처리기 | 끝 |
   |---|---|---|
+  | 가상, 등록된 봇 | `VirtualExecutor` | 체결이나 `OrderFailedEvent`. 체결을 기록하기 전에 예외가 나면 사유가 `virtual_execution_failed`, 처리가 취소되면 `virtual_execution_interrupted`다. 기록이 실패하는 것과 취소가 겹치면 그 실패의 사유다 |
   | 가상, 등록되지 않은 봇 | APIGateway | `OrderFailedEvent(error_message="virtual_order_not_handled")` |
 
 - 이 라우팅 덕분에 runtime readiness 면제 매트릭스([account/02-design-decisions.md — D-ACC-09](../account/02-design-decisions.md#d-acc-09-runtime-readiness-축은-accountstatus와-직교한다))에서 virtual의 broker / fill / reconcile 면제가 정합적이다 — 가상 체결은 broker backstop이 불요하다.
@@ -121,15 +122,15 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 
 ### 이벤트 연동
 
-**요청의 끝 (#3905)**: 게이트웨이의 처리기가 받은 주문과 취소와 정정의 요청은 아래의 끝 이벤트 가운데 정확히 하나로 끝난다. 처리기의 어느 자리에서 예외가 나거나 처리가 취소돼도 같고, 취소는 끝을 낸 뒤 다시 올린다.
+**요청의 끝 (#3905)**: 게이트웨이와 가상 실행기의 처리기가 받은 주문과 취소와 정정의 요청은 아래의 끝 이벤트 가운데 정확히 하나로 끝난다. 처리기의 어느 자리에서 예외가 나거나 처리가 취소돼도 같고, 취소는 끝을 낸 뒤 다시 올린다.
 
 | 요청 | 끝 이벤트 | 끝 없이 놓는 요청 |
 |------|-----------|-------------------|
-| `OrderApprovedEvent` | `OrderSubmittedEvent`, `OrderFailedEvent` | 가상 실행기의 표지(`_virtual_handled`)가 선 주문 |
+| `OrderApprovedEvent` | `OrderSubmittedEvent`, `OrderFilledEvent`, `OrderFailedEvent` | 게이트웨이: 가상 실행기의 표지(`_virtual_handled`)가 선 주문. 가상 실행기: 등록되지 않은 봇의 주문, 실전으로 확인된 계좌의 주문 |
 | `OrderCancelEvent` | `OrderCancelledEvent`, `OrderCancelFailedEvent` | 없다 |
 | `OrderModifyEvent` | `OrderModifyExecutedEvent`, `OrderModifyRejectedEvent` | 규칙 엔진이 거부한 표지(`_consumed`)가 선 정정 |
 
-증권사가 답한 뒤 끝을 내기 전에 난 예외와, 주문번호가 글이 아니거나 빈 답은 접수 여부 미상의 실패로 끝난다. 취소와 정정은 어댑터의 답이 참(`True`)이 아니면 실패나 거부로 끝난다. 알려진 한계: 승인 이벤트가 처리기에 닿기 전에 버스에서 끊긴 주문은 끝이 없고, 매수의 예약은 봇 정지의 회수가 푼다. 실패나 거부의 끝을 만드는 자리까지 예외를 내면 끝이 없고 오류 로그가 남는다. 끝의 발행이 버스에 닿기 전에 실패하면 그 요청은 끝 없이 오류 로그로 남는다. 증권사가 받아들인 새 주문이면 접수 여부를 모르는 주문처럼 추적 기록이 없고, 그 주문을 찾는 일은 보내기 전에 제출을 적는 것(#2998)과 그 대조(#3945)가 맡는다.
+새 주문의 `OrderFilledEvent`는 가상 체결의 끝이다. 증권사가 답한 뒤 끝을 내기 전에 난 예외와, 주문번호가 글이 아니거나 빈 답은 접수 여부 미상의 실패로 끝난다. 취소와 정정은 어댑터의 답이 참(`True`)이 아니면 실패나 거부로 끝난다. 알려진 한계: 승인 이벤트가 처리기에 닿기 전에 버스에서 끊긴 주문은 끝이 없고, 매수의 예약은 봇 정지의 회수가 푼다. 실패나 거부의 끝을 만드는 자리까지 예외를 내면 끝이 없고 오류 로그가 남는다. 끝의 발행이 버스에 닿기 전에 실패하면 그 요청은 끝 없이 오류 로그로 남는다. 증권사가 받아들인 새 주문이면 접수 여부를 모르는 주문처럼 추적 기록이 없고, 그 주문을 찾는 일은 보내기 전에 제출을 적는 것(#2998)과 그 대조(#3945)가 맡는다.
 
 **구독하는 이벤트**:
 
