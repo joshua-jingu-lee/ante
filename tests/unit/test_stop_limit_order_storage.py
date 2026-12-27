@@ -314,18 +314,18 @@ async def seventh(tmp_path: Path) -> AsyncIterator[Database]:
 
 
 def test_the_eighth_migration_is_registered() -> None:
-    ((seq, version, _),) = [m for m in MIGRATIONS if m[0] > 7]
+    ((seq, version, _),) = [m for m in MIGRATIONS if m[0] == 8]
     assert (seq, version) == (8, "0.14.0")
 
 
 async def test_an_old_database_is_upgraded(seventh: Database, tmp_path: Path) -> None:
     assert "stop_price" not in await columns(seventh)
 
-    assert await run_migrations(seventh) == ["008_0.14.0"]
+    assert await run_migrations(seventh) == ["008_0.14.0", "009_0.15.0"]
     assert await run_migrations(seventh) == []
 
     assert (await columns(seventh)).count("stop_price") == 1
-    assert max(await get_applied_seqs(seventh)) == 8
+    assert max(await get_applied_seqs(seventh)) == 9
     assert (tmp_path / "seventh.db.bak.v0.14.0").is_file()
     upgraded = OrderTracker(seventh)
     await upgraded.initialize()

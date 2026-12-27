@@ -108,7 +108,6 @@ class TestVirtualProviderStopGuard:
 
         executor = VirtualExecutor(
             eventbus=eventbus,
-            commission_rate=0.00015,
             fill_applier=ledger.applier,
             **_gate_kwargs(),
         )
@@ -166,7 +165,6 @@ class TestVirtualProviderStopGuard:
         """승인된 market 주문은 정상 체결된다."""
         executor = VirtualExecutor(
             eventbus=eventbus,
-            commission_rate=0.00015,
             fill_applier=ledger.applier,
             **_gate_kwargs(),
         )
@@ -203,7 +201,6 @@ class TestVirtualProviderStopGuard:
         """승인된 limit 주문도 정상 체결된다."""
         executor = VirtualExecutor(
             eventbus=eventbus,
-            commission_rate=0.00015,
             fill_applier=ledger.applier,
             **_gate_kwargs(),
         )
@@ -244,7 +241,6 @@ class TestVirtualProviderFillDedupKeyPolicy:
     async def test_virtual_fill_carries_the_deterministic_key(self, eventbus, ledger):
         executor = VirtualExecutor(
             eventbus=eventbus,
-            commission_rate=0.00015,
             fill_applier=ledger.applier,
             **_gate_kwargs(),
         )
