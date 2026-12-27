@@ -40,6 +40,8 @@ from ante.account.models import (
 from ante.account.presets import (
     BROKER_PRESETS,
     VIRTUAL_ONLY_BROKER_TYPES,
+    Market,
+    account_market,
     is_real_market,
 )
 from ante.account.readiness import ReadinessFlag, is_flag_exempt
@@ -508,6 +510,15 @@ class AccountService:
                 "모르는 계좌의 하루를 한국 시각으로 센다: account=%s", account_id
             )
         return day_zone(account)
+
+    def market(self, account_id: str) -> Market:
+        """메모리의 계좌의 시장. 없는 계좌면 경고하고 ``KRX`` 와 ``KRW`` 다."""
+        account = self._accounts.get(account_id)
+        if account is None:
+            logger.warning(
+                "모르는 계좌의 거래를 KRX와 KRW로 적는다: account=%s", account_id
+            )
+        return account_market(account)
 
     async def list(self, status: AccountStatus | None = None) -> list[Account]:
         """계좌 목록 조회. DELETED 제외가 기본."""

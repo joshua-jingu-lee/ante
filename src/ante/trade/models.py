@@ -80,8 +80,12 @@ class TradeRecord:
     """내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. v0.13.0까지 저장된
     거부·실패의 행은 None이고, 대사 보정의 행은 None일 수 있다."""
     exchange: str = "KRX"
+    """거부·실패·취소·정정의 행은 그 이벤트의 거래소, 체결의 행은 그 주문의 거래소,
+    대사 보정의 행은 계좌의 시장의 거래소."""
     account_id: str = ""
     currency: str = "KRW"
+    """`price`와 `commission`의 통화. 실제 시장의 증권사 타입이면 프리셋의 통화, 그
+    밖이면 계좌에 저장된 통화다."""
 
     def __post_init__(self) -> None:
         self.account_id = require_account_id(

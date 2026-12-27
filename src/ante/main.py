@@ -626,6 +626,7 @@ async def _init_trading(s: Services) -> None:
         db=s.db,
         position_history=s.position_history,
         instrument_service=s.instrument_service,
+        market=s.account_service.market,
     )
     await s.trade_recorder.initialize()
     s.trade_recorder.subscribe(s.eventbus)
@@ -656,6 +657,7 @@ async def _init_trading(s: Services) -> None:
         eventbus=s.eventbus,
         outbox=s.fill_outbox,
         publisher=s.fill_outbox_publisher,
+        market=s.account_service.market,
     )
     _subscribe_order_tracker(s.eventbus, s.order_tracker)
     logger.info("OrderTracker / FillApplier / FillOutbox 초기화 완료")
