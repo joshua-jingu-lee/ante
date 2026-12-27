@@ -4,7 +4,7 @@
 
 # 알림 이벤트 정의 (Notification Events)
 
-Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](https://github.com/joshua-jingu-lee/ante/issues/489))에 따라 TradeRecorder가 직접 발행한다. 체결 완료와 일일 성과 요약의 금액의 글은 [금액의 표시](../core/core.md#금액의-표시)를 따른다.
+Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](https://github.com/joshua-jingu-lee/ante/issues/489))에 따라 TradeRecorder가 직접 발행한다. 체결 완료와 일일 성과 요약의 금액의 글은 [금액의 표시](../core/core.md#금액의-표시)를 따른다. 체결 완료는 계좌의 통화를 읽지 못하면 경고 없이 원화로 보인다(그 경고는 [거래 행](03-01-trade-record.md#traderecord-필드)을 적을 때의 것이다).
 
 ### 체결 완료 — 매수
 
