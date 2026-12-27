@@ -23,9 +23,10 @@ from tests.unit.kis_overseas_master import CODES, DEFAULTS, FakeServer, masters,
 _SHAPE = re.compile(r"[A-Z0-9]+(/[A-Z0-9]+)*")
 _parts = st.text("ABCXYZ0189", min_size=1, max_size=4)
 _originals = st.lists(_parts, min_size=1, max_size=4).map("/".join)
-_close = st.text("AB/.", min_size=1, max_size=3) | st.sampled_from(
-    ["a", "가", "\uff21"]
+_close = st.sampled_from(
+    ["A", "B", "AB", "A/B", "A.B", "A/B/A", "A.B/A", "A.B.A", "A//B", "/", ".", "a"]
 )
+"서로 겹치기 쉬운 원문. 넓게 고르면 겹침이 거의 나오지 않는다."
 _rows = st.lists(
     st.tuples(
         st.sampled_from(CODES),
