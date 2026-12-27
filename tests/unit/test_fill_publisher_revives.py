@@ -316,7 +316,8 @@ async def test_an_end_inside_the_drain_or_a_stray_cancel_is_revived(
     monkeypatch.setattr(outbox, "fetch_unpublished", fetching)
     await put(outbox, "one")
     await publisher.start()
-    await until(lambda: seen == ["one"], "첫 행", seconds=10)
+    busy = publisher._drain_lock.locked
+    await until(lambda: seen == ["one"] and not busy(), "첫 행", seconds=10)
     [task] = _live()
     task.cancel()
     await until(task.done, "밖에서 끊긴 태스크의 끝", seconds=10)
@@ -353,6 +354,23 @@ async def test_the_drain_goes_on_in_the_same_task(
     assert task is not None and not task.done()
     assert hooks.fills == mine
     _settled(desk, 3)
+
+
+@pytest.mark.parametrize("end", OUTSIDE)
+async def test_one_drain_sends_the_rows_behind_an_ended_one(
+    outbox: FillOutbox, publisher: FillOutboxPublisher, end: str
+) -> None:
+    seen = delivered(publisher._eventbus)
+
+    async def bare(event: Any) -> None:
+        if event.order_id == "bad":
+            await OUTSIDE[end]()
+
+    publisher._eventbus.subscribe(OrderFilledEvent, bare)
+    await put(outbox, "bad", "one", "two")
+    assert await within(publisher.catch_up_once()) == 2
+    assert seen == ["bad", "one", "two", "bad"]
+    assert await _left(outbox) == ["bad"]
 
 
 @pytest.mark.parametrize("who", WHO)
@@ -473,7 +491,7 @@ def _by_hand(
     bus = EventBus()
     if path == "drain":
         bus.subscribe(OrderFilledEvent, handler)
-        rows: Any = Rows("one")
+        rows: Any = Rows("one", "two")
         return FillOutboxPublisher(outbox=rows, eventbus=bus)._drain()
     manager = desk.manager
     assert manager is not None
@@ -734,6 +752,29 @@ async def test_a_stop_just_after_the_revival_leaves_nothing(
     assert await _left(outbox) == ["one"]
 
 
+async def test_a_cancel_while_telling_ends_the_task(
+    publisher: FillOutboxPublisher, loop_time: LoopTime, broken: Any
+) -> None:
+    """알림을 내는 중에 밖에서 온 취소를 알림의 실패로 삼키지 않는다."""
+    inside = asyncio.Event()
+
+    async def held(_: Any) -> None:
+        inside.set()
+        await asyncio.Event().wait()
+
+    publisher._eventbus.subscribe(NotificationEvent, held)
+    await publisher.start()
+    publisher.notify()
+    loop_time.advance(await _ended(publisher) + 1)
+    await within(inside.wait())
+    [task] = _live()
+    task.cancel()
+    await asyncio.wait({task}, timeout=5)
+    assert task.cancelled()
+    await within(publisher.stop())
+    _nothing_left(publisher)
+
+
 async def test_a_stop_in_the_same_turn_as_the_end_leaves_nothing(
     publisher: FillOutboxPublisher, broken: Any
 ) -> None:
@@ -765,9 +806,9 @@ async def test_a_stop_in_the_same_turn_as_the_end_leaves_nothing(
 @pytest.mark.parametrize("who", WHO)
 @pytest.mark.parametrize("end", ["b1", "b2", "b3"])
 async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
-    desk: Desk, end: str, who: str
+    desk: Desk, end: str, who: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """멈춤이 끊은 구독자가 다른 것으로 끝나도 멈춤의 예외가 되지 않는다."""
+    """멈춤이 끊은 구독자가 다른 것으로 끝나도 멈춤의 예외가 되지 않고 로그만 남는다."""
     inside = asyncio.Event()
 
     async def swapped() -> None:
@@ -784,6 +825,8 @@ async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
     publisher.notify()
     await within(inside.wait())
     await within(publisher.stop())
+    [log] = [r for r in caplog.records if "멈춘 체결의 발행기" in r.getMessage()]
+    assert (log.levelno, bool(log.exc_info)) == (logging.WARNING, True)
     _nothing_left(publisher)
 
 
