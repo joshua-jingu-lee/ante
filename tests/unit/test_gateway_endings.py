@@ -278,6 +278,47 @@ async def test_nothing_is_left_after_a_second_cut_and_a_stop(made: Ends) -> None
         assert made.desk.reserved() == {}
 
 
+@pytest.mark.parametrize("lane", LANES)
+async def test_a_cut_while_an_exception_is_ended_goes_up(
+    made: Ends, monkeypatch: pytest.MonkeyPatch, lane: str
+) -> None:
+    """뜻밖의 예외를 끝내는 도중에 온 취소는 끝 하나를 남기고 다시 올라온다."""
+
+    async def early(_: Any) -> Any:
+        raise InjectedError("앞의 조회")
+
+    def broken(*_: Any) -> Any:
+        raise InjectedError("조회를 감싸는 자리")
+
+    async def once(turn: int) -> Seen:
+        event = await made.ready(lane)
+        with monkeypatch.context() as patch:
+            if lane == NEW:
+                patch.setattr(made.gateway, "_skips_broker_submit", early)
+            elif lane == CANCEL:
+                patch.setattr(gateway_module, "_logging_failure", broken)
+            else:
+                patch.setattr(made._tracker, "get", early)
+            with made.cuts.cutting(turn):
+                task = asyncio.ensure_future(made.desk.bus.publish(event))
+                made.events.clear()
+                await asyncio.wait({task}, timeout=10.0)
+        assert task.done()
+        return await made.seen(lane, event, 0, task.cancelled())
+
+    async def slow(_: Any) -> None:
+        await asyncio.sleep(0)
+
+    made.desk.bus.subscribe(REFUSED[lane], slow, priority=90)
+    seen = await once(0)
+    assert (len(seen.refusals), len(seen.ends), seen.cancelled) == (1, 1, False)
+    waits = made.cuts.count
+    assert waits
+    for turn in range(1, waits + 1):
+        seen = await once(turn)
+        assert (len(seen.ends), seen.cancelled) == (1, True), turn
+
+
 @pytest.mark.parametrize("first", ["broker", "cut", "early"])
 @pytest.mark.parametrize("lane", LANES)
 async def test_an_end_that_cannot_be_made_is_logged(

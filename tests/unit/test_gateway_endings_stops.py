@@ -23,9 +23,10 @@ from ante.eventbus.events import (
     OrderFailedEvent,
     OrderSubmittedEvent,
 )
+from ante.main import _shutdown
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
-from tests.unit._bot_supervisor_fakes import Sleep, stop_all_waiting
+from tests.unit._bot_supervisor_fakes import Sleep, stop_all_waiting, wait_closing
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -182,10 +183,12 @@ async def test_a_cut_stop_limit_is_told_after_another_failure(
 
 
 class Sender(NotificationAdapter):
-    """보낸 알림의 제목을 적는다."""
+    """보낸 알림의 제목을 적는다. ``slow`` 의 제목은 ``gate`` 가 열려야 끝난다."""
 
-    def __init__(self) -> None:
+    def __init__(self, slow: str = "") -> None:
         self.titles: list[str] = []
+        self.slow, self.sending = slow, False
+        self.gate = asyncio.Event()
 
     async def send(self, level: NotificationLevel, message: str) -> bool:
         return True
@@ -197,6 +200,9 @@ class Sender(NotificationAdapter):
         body: str,
         metadata: dict[str, Any] | None = None,
     ) -> bool:
+        if title == self.slow:
+            self.sending = True
+            await self.gate.wait()
         self.titles.append(title)
         return True
 
@@ -276,6 +282,66 @@ async def test_a_shutdown_does_not_wait_past_its_cap_for_the_notices(
     finally:
         sent.set()
     assert len(desk.bus.get_history(OrderCancelFailedEvent)) == 1
+
+
+@pytest.mark.parametrize("cut", [_cancel_in_flight, _sweeping])
+async def test_a_slow_notice_of_a_cut_request_delays_only_the_shutdown(
+    desk: Desk, cut: Callable[[Desk], Awaitable[Any]]
+) -> None:
+    """종료는 끊긴 끝의 알림의 전송을 기다리고, 보내지면 상한에 닿지 않고 끝난다."""
+    await cut(desk)
+    sender = Sender(NOT_CANCELLED)
+    services = desk.services()
+    services.notification_service = NotificationService(sender, desk.bus)
+    services.notification_service.subscribe()
+    closing = asyncio.ensure_future(_shutdown(services))
+
+    def sending() -> bool:
+        desk.parked.wake_others()
+        return sender.sending
+
+    try:
+        await until(sending, "끊긴 취소의 알림의 전송")
+        for _ in range(50):
+            desk.parked.wake_others()
+            await asyncio.sleep(0)
+        assert not closing.done()
+    finally:
+        sender.gate.set()
+        await wait_closing(closing, desk.parked)
+    assert sender.titles.count(NOT_CANCELLED) == 1
+    assert desk.db._writer is None
+
+
+@pytest.mark.parametrize("how", ["bot", "account", "delete"])
+async def test_a_slow_notice_does_not_delay_the_cancels_of_a_stop(
+    desk: Desk, how: str
+) -> None:
+    """앞의 알림이 전송되는 동안 뒤이은 취소가 나가고 정지가 끝난다."""
+    await _cancel_in_flight(desk)
+    sender = Sender(NOT_CANCELLED)
+    service = NotificationService(sender, desk.bus)
+    service.subscribe()
+    assert desk.manager is not None
+    acts: dict[str, Callable[[], Awaitable[Any]]] = {
+        "bot": desk.stop,
+        "account": desk.suspend,
+        "delete": lambda: within(desk.manager.delete_bot(BOT)),  # type: ignore[union-attr]
+    }
+    stopping = asyncio.ensure_future(acts[how]())
+    try:
+        await until(
+            lambda: sender.sending and len(desk.exchange.cancel_bodies) == 2,
+            "전송하는 동안 나간 취소",
+        )
+        desk.exchange.gate.set()
+        await within(stopping)
+        assert NOT_CANCELLED not in sender.titles
+        assert await desk.open_orders() == []
+    finally:
+        desk.exchange.gate.set()
+        sender.gate.set()
+        await within(service.stop())
 
 
 async def test_a_buy_cut_after_the_shutdown_is_kept_for_the_next_boot(
