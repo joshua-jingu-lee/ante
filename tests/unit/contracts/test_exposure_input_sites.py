@@ -5,6 +5,7 @@
 - 새 주문의 문맥의 총 노출과 총 자산은 ``_exposure_inputs`` 에서만 오고, 그 함수가
   매수에 주는 것은 ``get_exposure_inputs`` 뿐이다.
 - 기한의 식은 ``_sync_overdue`` 하나에만 있다.
+- 동기화는 계좌마다 루프 하나에서만 돌아 겹치지 않는다.
 - 스냅샷의 두 저장이 ``_snapshot_assets`` 의 값을 적는다.
 
 뒤쪽 대조군은 자리 하나를 바꾼 소스에서 검사가 실패하는지 본다.
@@ -122,6 +123,34 @@ def check_deadline(source: str) -> None:
     }
 
 
+def check_no_overlap(source: str) -> None:
+    """계좌의 동기화는 루프 하나에서만 돌고, 도는 루프가 있으면 새로 띄우지 않는다."""
+    functions = _functions(source)
+
+    def callers(name: str) -> set[str]:
+        return {where for where, f in functions.items() if name in _calls(f)}
+
+    assert callers("_do_sync") == {"_sync_loop"}
+    assert callers("_sync_loop") == {"start_sync"}
+    assert callers("sync_balance") == {"_do_sync"}
+    guard = functions["start_sync"].body[1]
+    assert isinstance(guard, ast.If)
+    assert ast.unparse(guard.test) == "self._sync_task and (not self._sync_task.done())"
+    assert isinstance(guard.body[-1], ast.Return)
+
+
+def test_no_other_module_runs_a_sync() -> None:
+    inside = ("_do_sync", "_sync_loop", "sync_balance")
+    outside = {
+        (path.relative_to(_SRC).as_posix(), name)
+        for path in _SRC.rglob("*.py")
+        if path != _SRC / TREASURY
+        for name in inside
+        if name in _calls(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    assert outside == set()
+
+
 def check_snapshot(source: str) -> None:
     functions = _functions(source)
     for name in ("save_daily_snapshot", "take_snapshot"):
@@ -185,6 +214,7 @@ CHECKS: tuple[tuple[Check, str], ...] = (
     (check_pair, TREASURY),
     (check_deadline, TREASURY),
     (check_snapshot, TREASURY),
+    (check_no_overlap, TREASURY),
     (check_context, ENGINE),
 )
 
@@ -210,6 +240,13 @@ CONTROLS: tuple[tuple[Check, str, str, str], ...] = (
         "    def _record_synced_price(",
         "    def _other(self) -> float:\n        return 2 * 1.0\n\n"
         "    def _record_synced_price(",
+    ),
+    (
+        check_no_overlap,
+        TREASURY,
+        "        if self._sync_task and not self._sync_task.done():\n"
+        "            logger",
+        "        if self._sync_task is None:\n            logger",
     ),
     (
         check_snapshot,

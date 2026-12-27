@@ -252,6 +252,43 @@ async def test_the_kept_price_goes_with_the_position(desk: Desk) -> None:
         if value is not None:
             row = await saved(desk)
             assert row is not None and row["ante_eval_amount"] == value
+            assert row["ante_purchase_amount"] == 10_000.0
+
+
+async def test_a_restart_forgets_the_kept_price(desk: Desk) -> None:
+    """남긴 시세는 메모리에만 있다. 다시 띄우면 다시 받을 때까지 평단이다."""
+    exchange: Any = desk.exchange
+    await show(desk, 4, 700.0, 10.0, 10_000_000.0)
+    await sync(desk, WHOLE)
+    exchange.hidden = {SYMBOL, OUTSIDE}
+    again: Desk = await desk.hands.reboot()  # type: ignore[attr-defined]
+    again.hand = desk.hand  # type: ignore[attr-defined]
+    again.treasury._sync_interval_seconds = INTERVAL
+    for hidden, value in (
+        ({SYMBOL, OUTSIDE}, 10_000.0),
+        ({OUTSIDE}, 7_000.0),
+        ({SYMBOL, OUTSIDE}, 7_000.0),
+    ):
+        exchange.hidden = hidden
+        await sync(again, UNFINISHED)
+        again.treasury._unallocated = 0.0
+        row = await saved(again)
+        assert row is not None and row["ante_eval_amount"] == value
+
+
+async def test_our_own_value_still_counts_after_the_totals_moved(desk: Desk) -> None:
+    """끝까지 오지 않은 짝의 뒤에 합계만 새로 와도 우리 포지션만의 값을 견준다."""
+    exchange: Any = desk.exchange
+    await show(desk, 4, 1000.0, 10.0, 10_000_000.0)
+    exchange.hidden = {OUTSIDE}
+    await sync(desk, UNFINISHED)
+    await show(desk, 4, 1500.0, 10.0, 11_000_000.0)
+    await sync(desk, NO_HOLDINGS)
+    desk.treasury._unallocated = 0.0
+    was = await outcome(desk, saved_before)
+    row = await saved(desk)
+    assert was.row is not None and was.row["total_asset"] == 19_000.0
+    assert row is not None and row["total_asset"] == 10_000.0
 
 
 async def test_a_smaller_total_can_refuse_a_modify_the_next_day(desk: Desk) -> None:
@@ -396,6 +433,24 @@ async def test_unfinished_days_in_a_row_repeat_the_same_profit(desk: Desk) -> No
             assert row is not None and row["ante_eval_amount"] == 10 * price
             profits.append(row["daily_pnl"])
         assert profits == [4 * 1000.0] * 3
+
+
+async def test_failed_days_in_a_row_repeat_the_same_profit(desk: Desk) -> None:
+    """한계: 보유의 요청이 실패한 날이 이어져도 같은 손익이 날마다 적힌다."""
+    await desk.db.execute("DELETE FROM trades")
+    await show(desk, 4, 1000.0, 10.0, 10_000_000.0)
+    await sync(desk, WHOLE)
+    await _scheduler(desk).run_once(TODAY)
+    await show(desk, 4, 1500.0, 10.0, 10_000_000.0)
+    profits = []
+    for number, result in enumerate((*[NO_HOLDINGS] * 3, WHOLE), 1):
+        await sync(desk, result)
+        day = TODAY + timedelta(days=number)
+        await _scheduler(desk).run_once(day)
+        row = await desk.treasury.get_daily_snapshot(day.isoformat())
+        assert row is not None
+        profits.append(row["daily_pnl"])
+    assert profits == [5_000.0] * 4
 
 
 async def test_a_day_without_a_row(

@@ -1,4 +1,4 @@
-"""실전의 잔고 동기화가 이어서 실패하면 알리고, 온전히 돌아오면 회복을 알린다 (#3955).
+"""온전한 잔고 동기화가 기한을 넘겨 매수가 막히면 알리고, 풀리면 회복을 알린다 (#3955).
 
 실제 동기화 루프를 띄우고 루프의 쉼만 손으로 놓는다. 시계는 가짜다.
 """
@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 import ante.treasury.treasury as treasury_module
+from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import NotificationEvent
 from tests.unit._exposure_rig import (
     INTERVAL,
@@ -30,9 +31,10 @@ from tests.unit._exposure_rig import (
 from tests.unit._stop_limit_rig import ACCOUNT, Desk
 from tests.unit._unfinished_rig import NOTICE, bind
 
-FAILING = "잔고 동기화가 이어서 실패 — 직접 확인 필요"
+OVERDUE = "잔고 동기화가 기한을 넘김 — 직접 확인 필요"
 RECOVERED = "잔고 동기화 회복"
 SIX_HOURS = 6 * 3600
+DAY_SECONDS = 24 * 3600
 
 
 class Loop:
@@ -42,6 +44,8 @@ class Loop:
         self.desk = desk
         self.treasury: Any = desk.treasury
         self.outcome = WHOLE
+        self.took = 0.0
+        self.refused = 0
         self._resting, self._go = asyncio.Event(), asyncio.Event()
 
     def __getattr__(self, name: str) -> Any:
@@ -60,8 +64,12 @@ class Loop:
         """루프를 띄우고 첫 동기화가 끝나 쉴 때까지 기다린다."""
         real = type(self.treasury)._do_sync
 
+        async def slow() -> None:
+            self.desk.hand.advance(self.took)  # type: ignore[attr-defined]
+            self.refused += not (await judge(self.desk)).passed
+
         async def scripted(broker: Any, positions: Any) -> None:
-            with faults(self.desk, self.outcome):
+            with faults(self.desk, self.outcome, slow):
                 await real(self.treasury, broker, positions)
 
         self.treasury._do_sync = scripted
@@ -106,15 +114,15 @@ async def test_it_tells_after_two_intervals_and_recovers_once(loop: Loop) -> Non
         await loop.turn(NO_HOLDINGS)
         assert loop.told() == []
     await loop.turn(NO_BUYABLE)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     notice = loop.last
     assert notice is not None and notice.level == "error"
-    for text in (f"`{ACCOUNT}`", "2026-12-29T01:00:00+00:00", "매수가 거부됩니다"):
+    for text in (f"`{ACCOUNT}`", "2026-12-29T01:00:00+00:00", "매수는 거부되고"):
         assert text in notice.message
     await loop.turn(NO_BALANCE)
     assert loop.told() == []
     await loop.turn(NO_BALANCE, SIX_HOURS)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     await loop.turn(WHOLE)
     assert loop.told() == [RECOVERED]
     assert loop.last is not None and loop.last.level == "info"
@@ -122,22 +130,97 @@ async def test_it_tells_after_two_intervals_and_recovers_once(loop: Loop) -> Non
     assert loop.told() == []
 
 
-async def test_a_new_failure_after_a_recovery_is_told_within_six_hours(
-    loop: Loop,
-) -> None:
+async def test_a_block_within_six_hours_of_the_last_notice_waits(loop: Loop) -> None:
+    """한계: 회복을 알린 뒤 다시 막혀도 앞의 알림에서 6시간까지는 알리지 않는다."""
     await loop.start(WHOLE)
     for outcome in (NO_HOLDINGS, NO_HOLDINGS, NO_HOLDINGS, WHOLE):
         await loop.turn(outcome)
-    assert loop.told() == [FAILING, RECOVERED]
+    assert loop.told() == [OVERDUE, RECOVERED]
     for _ in range(3):
         await loop.turn(NO_HOLDINGS)
-    assert loop.told() == [FAILING]
+    assert loop.told() == []
+    await loop.turn(NO_HOLDINGS, SIX_HOURS)
+    assert loop.told() == [OVERDUE]
+    await loop.turn(WHOLE)
+    assert loop.told() == [RECOVERED]
+
+
+SLOW = {
+    0.0: (0, 0),
+    149.0: (0, 0),
+    151.0: (4, 4),
+    300.0: (4, 4),
+    590.0: (4, 4),
+    610.0: (4, 0),
+}
+"성공하는 동기화 한 번의 초마다 하루의 (기한을 넘김, 회복)의 수."
+
+
+async def test_slow_successes_that_block_are_told_every_six_hours(
+    loop: Loop,
+) -> None:
+    """성공이 이어져도 막히면 알리고, 막히지 않으면 알리지 않는다."""
+    use_rule(loop.desk.engine, "account")
+    counted = {}
+    for took in SLOW:
+        loop.treasury._overdue_told = NoticeInterval()
+        loop.treasury._overdue_notified = False
+        loop.treasury._whole_sync, loop.took = None, took
+        await loop.start(WHOLE)
+        loop.refused = 0
+        for _ in range(int(DAY_SECONDS // (INTERVAL + took))):
+            await loop.turn(WHOLE)
+        titles = loop.told()
+        counted[took] = titles.count(OVERDUE), titles.count(RECOVERED)
+        assert bool(loop.refused) is bool(titles), took
+        await loop.treasury.stop_sync()
+        del loop.treasury._do_sync
+    assert counted == SLOW
+
+
+async def test_a_block_during_the_rest_is_told_before_the_next_sync(
+    loop: Loop,
+) -> None:
+    """쉬는 동안 기한이 지났으면 다음 동기화가 끝나기를 기다리지 않는다."""
+    loop.took = 400.0
+    await loop.start(WHOLE)
+    middle: list[str] = []
+    ask = loop.desk.broker.get_account_balance
+
+    async def asking() -> Any:
+        middle.extend(loop.told())
+        return await ask()
+
+    loop.desk.broker.get_account_balance = asking
+    try:
+        await loop.turn(WHOLE)
+    finally:
+        del loop.desk.broker.get_account_balance
+    assert (middle, loop.told()) == ([OVERDUE], [RECOVERED])
+
+
+async def test_a_flapping_day_is_told_every_six_hours(loop: Loop) -> None:
+    """실패 둘과 성공 하나가 하루 되풀이되면 알림과 그 회복이 네 쌍이다."""
+    await loop.start(WHOLE)
+    for _ in range(DAY_SECONDS // (3 * INTERVAL)):
+        for outcome in (NO_HOLDINGS, NO_HOLDINGS, WHOLE):
+            await loop.turn(outcome)
+    assert loop.told() == [OVERDUE, RECOVERED] * 4
+
+
+async def test_one_failure_is_told_when_the_next_sync_blocks(loop: Loop) -> None:
+    """실패 하나라도 다음 동기화가 도는 동안 막히면 알린다."""
+    await loop.start(WHOLE)
+    await loop.turn(NO_BALANCE)
+    loop.took = 3.0
+    await loop.turn(WHOLE)
+    assert loop.told() == [OVERDUE, RECOVERED]
 
 
 async def test_short_failures_say_nothing(loop: Loop) -> None:
     """알리지 않았으면 회복도 없다."""
     await loop.start(WHOLE)
-    for outcome in (NO_HOLDINGS, NO_BALANCE, WHOLE, NO_HOLDINGS, WHOLE):
+    for outcome in (NO_HOLDINGS, WHOLE, NO_BALANCE, WHOLE):
         await loop.turn(outcome)
     assert loop.told() == []
 
@@ -149,7 +232,7 @@ async def test_a_fresh_start_is_measured_from_the_loop(loop: Loop) -> None:
     await loop.turn(NO_BALANCE)
     assert loop.told() == []
     await loop.turn(NO_BALANCE, 1)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     assert loop.last is not None and "서버를 띄운 뒤 없음" in loop.last.message
 
 
@@ -166,7 +249,7 @@ async def test_a_restarted_loop_waits_again_but_the_buys_do_not(loop: Loop) -> N
         await loop.turn(NO_BALANCE)
     assert loop.told() == []
     await loop.turn(NO_BALANCE)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     await loop.treasury.stop_sync()
     await loop.start(NO_BALANCE)
     assert loop.told() == []
@@ -179,7 +262,7 @@ async def test_a_restarted_server_does_not_tell_the_recovery(loop: Loop) -> None
     await loop.start(WHOLE)
     for _ in range(3):
         await loop.turn(NO_BALANCE)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     await loop.treasury.stop_sync()
     again: Desk = await loop.desk.hands.reboot()  # type: ignore[attr-defined]
     again.hand = loop.desk.hand  # type: ignore[attr-defined]
@@ -211,7 +294,7 @@ async def test_a_failing_bus_does_not_end_the_loop(loop: Loop) -> None:
     assert loop.told() == []
     loop.treasury._eventbus = bus
     await loop.turn(NO_BALANCE)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     loop.treasury._eventbus = _Broken()
     await loop.turn(WHOLE)
     assert loop.told() == []
@@ -245,7 +328,7 @@ async def test_a_pair_already_past_the_deadline_is_not_a_recovery(loop: Loop) ->
     await loop.start(WHOLE)
     for _ in range(3):
         await loop.turn(NO_BALANCE)
-    assert loop.told() == [FAILING]
+    assert loop.told() == [OVERDUE]
     positions = loop.desk.broker.get_positions
     slow = 2 * INTERVAL + 1
 

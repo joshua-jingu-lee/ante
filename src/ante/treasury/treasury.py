@@ -1893,25 +1893,31 @@ class Treasury:
                         exc_info=True,
                     )
                 if trading_mode != "virtual":
-                    await self._tell_sync_health(
-                        started, renewed=self._whole_sync is not whole
-                    )
+                    await self._tell_sync_health(started, whole)
                 await self._release_expired_reservations()
                 await asyncio.sleep(interval_seconds)
+                if trading_mode != "virtual":
+                    await self._tell_sync_health(started, self._whole_sync)
         except asyncio.CancelledError:
             raise
 
-    async def _tell_sync_health(self, started: float, *, renewed: bool) -> None:
-        """이어진 실패와, 알린 뒤 새 짝이 온 회복을 알린다. 실패는 로그로만 남긴다."""
-        whole = self._whole_sync
-        since = started if whole is None else max(started, whole[0])
+    async def _tell_sync_health(
+        self, started: float, before: _WholeSync | None
+    ) -> None:
+        """기한을 넘겨 매수가 막힌 것과, 그것을 알린 뒤 풀린 것을 알린다."""
+        since = started if before is None else max(started, before[0])
         try:
             if self._sync_overdue(since):
                 with self._overdue_told.claim((self._account_id,)) as due:
                     if due:
-                        await self._eventbus.publish(self._overdue_notice(whole))
+                        await self._eventbus.publish(self._overdue_notice(before))
                         self._overdue_notified = True
-            elif renewed and self._overdue_notified:
+            whole = self._whole_sync
+            if (
+                self._overdue_notified
+                and whole is not None
+                and self._sync_overdue(whole[0]) is False
+            ):
                 await self._eventbus.publish(
                     NotificationEvent(
                         level="info",
@@ -1921,12 +1927,11 @@ class Treasury:
                     )
                 )
                 self._overdue_notified = False
-                self._overdue_told = NoticeInterval()
         except Exception:
             logger.exception("잔고 동기화의 알림 실패: account=%s", self._account_id)
 
     def _overdue_notice(self, whole: _WholeSync | None) -> NotificationEvent:
-        """온전한 동기화가 기한 넘게 없다는 알림."""
+        """온전한 동기화가 기한을 넘겼다는 알림."""
         last = (
             "서버를 띄운 뒤 없음"
             if whole is None
@@ -1934,12 +1939,14 @@ class Treasury:
         )
         return NotificationEvent(
             level="error",
-            title="잔고 동기화가 이어서 실패 — 직접 확인 필요",
+            title="잔고 동기화가 기한을 넘김 — 직접 확인 필요",
             message=(
                 f"계좌 `{self._account_id}`\n"
-                f"마지막 온전한 동기화: {last}\n"
-                "총 노출 한도나 미실현 손실 한도를 켠 봇의 매수가 거부됩니다. "
-                "매도는 나갑니다. 증권사 앱에서 계좌를 확인하세요."
+                f"기한을 넘긴 온전한 동기화: {last}\n"
+                "동기화가 이어서 실패했거나 한 번에 오래 걸립니다. 그동안 총 노출 "
+                "한도를 켠 봇의 매수는 거부되고, 미실현 손실 한도를 켠 봇의 매수도 "
+                "거부될 수 있습니다. 매도는 나갑니다. 서버의 로그와 증권사 앱에서 "
+                "계좌를 확인하세요."
             ),
             category="system",
         )
