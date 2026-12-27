@@ -1203,7 +1203,8 @@ class BotManager:
 
     def _owed_now(self, bot_id: str) -> Owed | None:
         """목록에 있는 봇의 상태와 계좌의 지금 상태에서 다시 취소할 것."""
-        supervisor, state = self._supervisors[bot_id], self._supervisors[bot_id].state
+        supervisor = self._supervisors[bot_id]
+        state = supervisor.state
         if state.account_suspended and self._account_service is not None:
             halted = self._is_suspended(self._bots[bot_id].config.account_id)
             state = dataclasses.replace(state, account_suspended=halted)
