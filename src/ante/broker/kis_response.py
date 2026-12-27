@@ -20,6 +20,7 @@ MALFORMED_OUTPUT = "응답의 출력을 해석하지 못했다"
 _KST = timezone(timedelta(hours=9))
 _KOREA_AHEAD = (timedelta(hours=13), timedelta(hours=14))
 _STAMP = re.compile(r"[0-9]{14}")
+_VOLUME_END = 2**63
 
 
 def text_or_empty(value: object) -> str:
@@ -480,7 +481,8 @@ class KISOverseasBar:
         least = min(opened, high, low, close)
         traded = close > 0 and (least > 0 or (volume == 0 and least == 0))
         empty = opened == high == low == close == volume == 0
-        if volume < 0 or not volume.is_integer() or not (traded or empty):
+        counted = 0 <= volume < _VOLUME_END and volume.is_integer()
+        if not counted or not (traded or empty):
             raise _malformed()
         return cls(
             timestamp=timestamp,
@@ -503,7 +505,8 @@ class KISOverseasBars:
     """해외 일봉이나 분봉의 한 쪽. 시각이 있는 행 전부의 오름차순이다.
 
     ``output2``가 배열이 아니거나(없음 포함), 행이 있는데 ``output1``이 객체가
-    아니거나 다른 종목의 것이면 해석 오류(``json.JSONDecodeError``)다.
+    아니거나 다른 종목의 것이거나, 시각이 같은 행이 둘이면 해석 오류
+    (``json.JSONDecodeError``)다.
     """
 
     rows: list[KISOverseasBar]
@@ -524,6 +527,8 @@ class KISOverseasBars:
         _require_listed(head.get("rsym", ""), listed)
         read = [KISOverseasBar.from_row(row, minutes=minutes) for row in rows]
         known = [bar for bar in read if bar is not None]
+        if len({bar.timestamp for bar in known}) != len(known):
+            raise _malformed()
         return cls(rows=sorted(known, key=lambda bar: bar.timestamp))
 
     def before(
