@@ -1202,10 +1202,13 @@ class BotManager:
         )
 
     def _owed_now(self, bot_id: str) -> Owed | None:
-        """목록에 있는 봇의 지금의 상태에서 다시 취소할 것."""
-        supervisor = self._supervisors[bot_id]
+        """목록에 있는 봇의 상태와 계좌의 지금 상태에서 다시 취소할 것."""
+        supervisor, state = self._supervisors[bot_id], self._supervisors[bot_id].state
+        if state.account_suspended and self._account_service is not None:
+            halted = self._is_suspended(self._bots[bot_id].config.account_id)
+            state = dataclasses.replace(state, account_suspended=halted)
         mark = self._executors[bot_id].mark
-        return _owed(supervisor.state, mark, closed=supervisor.closed)
+        return _owed(state, mark, closed=supervisor.closed)
 
     def still_owed(self, bot_id: str, account_id: str, owed: Owed) -> bool:
         """``owed_of`` 의 답이 지금도 그대로인지(보내기 직전에 기다림 없이 본다)."""
@@ -1229,7 +1232,7 @@ class BotManager:
         if row is None or tracker is None or not last:
             return StopMark()
         orders = await tracker.open_through(account_id, bot_id, last)
-        return StopMark(row.updated_at, orders)
+        return StopMark(row.updated_at, orders, last)
 
     async def owed_of(self, bot_id: str, account_id: str) -> Owed | None:
         """그 봇의 열린 주문 가운데 다시 취소할 것. 목록에 없으면 저장된 행을 읽는다."""

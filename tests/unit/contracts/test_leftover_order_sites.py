@@ -17,6 +17,8 @@ from __future__ import annotations
 import ast
 from collections import Counter
 
+import pytest
+
 from tests.unit.contracts.test_order_type_definitions import (
     _changed,
     _nodes,
@@ -131,7 +133,7 @@ def test_the_moment_is_read_once_and_handed_to_the_save() -> None:
     assert saves(sources) == {SAVE: 1, REMOVE: 1}
     assert marks(sources) == {
         (EXECUTOR, "BotEffects.__init__"): 1,
-        (EXECUTOR, "BotEffects._mark_stop"): 1,
+        (EXECUTOR, "BotEffects._mark_stop"): 3,
     }
     assert calls(sources, "_mark_stop") == {SAVE: 1}
     assert clocks(sources, SAVE) == 1
@@ -146,6 +148,46 @@ def test_the_definition_is_asked_in_one_place() -> None:
         (MANAGER, "BotManager._restore_bot"): 1,
         (MANAGER, "BotManager.owed_of"): 1,
     }
+
+
+def rewrites(sources: _Sources) -> list[tuple[str, str]]:
+    """추적의 행을 지우거나 갈아 끼우거나 번호를 다시 매기는 문장이 든 자리."""
+    found = []
+    for site, node in _nodes(sources):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        text = " ".join(node.value.split()).upper()
+        table = "ORDER_TRACKER" in text
+        if text.startswith("VACUUM") or (
+            table
+            and any(
+                word in text
+                for word in ("DELETE FROM", "OR REPLACE", "REPLACE INTO", "DROP TABLE")
+            )
+        ):
+            found.append(site)
+    return found
+
+
+def test_the_tracked_rows_keep_the_order_they_were_written_in() -> None:
+    """재기동 뒤의 대상은 추적에 적힌 차례에 기댄다. 마이그레이션도 ``src`` 에 있다."""
+    assert rewrites(_sources()) == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM order_tracker WHERE status = 'filled'",
+        "INSERT OR REPLACE INTO order_tracker (order_id) VALUES (?)",
+        "DROP TABLE order_tracker",
+        "VACUUM",
+    ],
+)
+def test_control_a_rewritten_row_is_found(sql: str) -> None:
+    path = "trade/order_tracker.py"
+    more = f'\n\nasync def _other(db):\n    await db.execute("""{sql}""")\n'
+    changed = {**_sources(), path: _sources()[path] + more}
+    assert rewrites(changed) == [(path, "_other")]
 
 
 def test_main_starts_it_after_the_restore_and_the_shutdown_ends_it() -> None:
@@ -188,7 +230,7 @@ def test_control_an_added_site_is_found() -> None:
 
 
 def test_control_a_wait_in_a_halting_path_is_found() -> None:
-    line = "        at = None if state.shutting_down else clock.now(UTC)\n"
+    line = "        stamped = self._mark_stop(clock.now(UTC), state)\n"
     changed = _changed(EXECUTOR, line, "        await self._sleep(0)\n" + line)
     assert awaits(changed)[SAVE] == AWAITS[SAVE] + 1
     twice = _changed(EXECUTOR, line, line + "        clock.now(UTC)\n")

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
 
@@ -150,6 +150,7 @@ class BotEffects:
     ) -> None:
         self._bot = bot
         self._mark = mark
+        self._marked_run = 0
         self._ports = ports
         self._sleep = sleep
         self._sup: Supervised | None = None
@@ -164,7 +165,7 @@ class BotEffects:
 
     @property
     def mark(self) -> StopMark:
-        """마지막으로 바라는 상태를 적을 때 열렸거나 제출 중이던 주문."""
+        """마지막 실행을 멈춘 정지가 취소하기로 한 주문."""
         return self._mark
 
     @property
@@ -542,8 +543,23 @@ class BotEffects:
             self._ports.forget()
         logger.info("봇 삭제 (soft delete): %s", self._bot.bot_id)
 
-    def _mark_stop(self, at: datetime | None) -> str:
-        """지금 열렸거나 제출 중인 주문을 메모리에 두고 저장할 글을 낸다."""
+    def _mark_stop(self, at: datetime, state: Lifecycle) -> str:
+        """저장할 글. 취소할 주문은 봇이 다시 돈 뒤의 첫 정지에서만 새로 적는다."""
+        if state.desired is Desired.RUN:
+            return stamp(at)
+        if state.run == self._marked_run:
+            self._mark = replace(self._mark, at=stamp(at, self._mark.last))
+            return self._mark.at
+        self._marked_run = state.run
+        if state.shutting_down:
+            self._mark = StopMark()
+        else:
+            orders, last = self._orders_now()
+            self._mark = StopMark(stamp(at, last), frozenset(orders), last)
+        return self._mark.at
+
+    def _orders_now(self) -> tuple[Collection[str], str]:
+        """지금 열렸거나 제출 중인 주문과 추적의 마지막 주문. 읽지 못하면 없다."""
         ports, bot = self._ports, self._bot
         orders: set[str] = set()
         last = ""
@@ -558,15 +574,12 @@ class BotEffects:
                 orders.update(ports.pending_submits())
         except Exception:
             logger.exception("정지 때의 주문을 읽지 못함: %s", bot.bot_id)
-            orders, last = set(), ""
-        text = stamp(at, last)
-        self._mark = StopMark(text, frozenset(orders))
-        return text
+            return (), ""
+        return orders, last
 
     async def _save_desired(self, effect: SaveDesired, state: Lifecycle) -> None:
         """기한 안에서 바라는 상태를 쓴다. 기한을 넘긴 쓰기는 끊지 않고 쥔다."""
-        at = None if state.shutting_down else clock.now(UTC)
-        stamped = self._mark_stop(at)
+        stamped = self._mark_stop(clock.now(UTC), state)
         store = self._ports.desired
         if store is None:
             return

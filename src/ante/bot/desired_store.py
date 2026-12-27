@@ -58,9 +58,9 @@ class DesiredRow:
     updated_at: str
 
 
-def stamp(at: datetime | None, last: str = "") -> str:
-    """정지의 때와 그때까지 추적에 적힌 마지막 주문의 글. 때가 없으면 빈 글이다."""
-    return "" if at is None else f"{at.isoformat()}{_LAST}{last}"
+def stamp(at: datetime, last: str = "") -> str:
+    """정지의 때와 그때까지 추적에 적힌 마지막 주문의 글."""
+    return f"{at.isoformat()}{_LAST}{last}"
 
 
 def last_order(row: DesiredRow | None) -> str:
@@ -74,6 +74,7 @@ class StopMark:
 
     at: str = ""
     orders: frozenset[str] = field(default=frozenset(), compare=False)
+    last: str = ""
 
 
 class DesiredStore:

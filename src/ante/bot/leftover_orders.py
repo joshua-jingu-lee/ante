@@ -213,24 +213,25 @@ class LeftoverOrders:
     async def _sort_out(
         self, bot_id: str, watch: _Watch
     ) -> tuple[list[str], Counter[str]]:
-        """다시 취소하던 주문을 (남은 것, 끝난 종류의 수)로 가른다. 봇은 끝에 읽는다."""
+        """(그 봇의 대상인 열린 주문, 다시 취소하던 것의 끝의 수). 봇은 끝에 읽는다."""
         opened = {
             r.order_id: r for r in await self._tracker.get_open_orders(watch.account_id)
         }
         gone = {o: await self._tracker.get(o) for o in watch.orders if o not in opened}
         owed = await self._manager.owed_of(bot_id, watch.account_id)
-        left: list[str] = []
+        left = [
+            r.order_id
+            for r in opened.values()
+            if r.bot_id == bot_id and owed is not None and owed.covers(r)
+        ]
         ends: Counter[str] = Counter()
-        for order_id in sorted(watch.orders):
-            record = opened.get(order_id)
-            if record is None:
-                ended = gone[order_id]
-                cancelled = ended is not None and ended.status == "cancelled"
-                ends["cancelled" if cancelled else "ended"] += 1
-            elif owed is None or not owed.covers(record):
+        for order_id in watch.orders.difference(left):
+            if order_id in opened:
                 ends["dropped"] += 1
-            else:
-                left.append(order_id)
+                continue
+            ended = gone[order_id]
+            cancelled = ended is not None and ended.status == "cancelled"
+            ends["cancelled" if cancelled else "ended"] += 1
         return left, ends
 
 

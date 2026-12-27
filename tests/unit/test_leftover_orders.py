@@ -18,11 +18,13 @@ from ante.bot.lifecycle import (
     STOP_PLAN,
     DeleteStep,
     Desired,
+    Effect,
     Leftover,
     Lifecycle,
     Policy,
     Reason,
     Saved,
+    SaveDesired,
     Stage,
     StopStep,
     leftover_scope,
@@ -58,14 +60,37 @@ def expected(state: Lifecycle) -> Leftover:
     return Leftover.BEFORE_STOP if state.reason in ASKED else Leftover.NONE
 
 
+def _marks_a_new_cleanup(
+    before: Lifecycle, after: Lifecycle, effects: tuple[Effect, ...]
+) -> bool:
+    """정리에 새로 드는 걸음은 정지나 삭제의 의도를 저장한다(종료의 정지만 아니다)."""
+    if before.stage in _CLEANING or after.stage not in _CLEANING:
+        return True
+    saved = [e for e in effects if isinstance(e, SaveDesired)]
+    return after.shutting_down or [e.desired is not Desired.RUN for e in saved] == [
+        True
+    ]
+
+
+_CLEANING = (Stage.STOPPING, Stage.DELETING)
+
+
 def reachable(policy: Policy) -> list[Lifecycle]:
-    """기동의 출발점에서 모든 사건으로 닿는 상태(전수 탐색과 같은 출발점과 사건)."""
+    """기동의 출발점에서 모든 사건으로 닿는 상태(전수 탐색과 같은 출발점과 사건).
+
+    정리 중에는 실행의 번호가 바뀌지 않고, 정리에 새로 들 때마다 의도가 저장되는지도
+    본다. 정지의 목록을 실행의 번호로 가르는 것이 이 둘에 기댄다.
+    """
     seen = dict.fromkeys(normalize(restore(saved)[0]) for saved in BOOT_SAVED)
     queue = list(seen)
     while queue:
         state = queue.pop()
         for event in alphabet(state):
-            after = normalize(step(state, event, policy)[0])
+            raw, effects = step(state, event, policy)
+            assert _marks_a_new_cleanup(state, raw, effects), (state, event)
+            if raw.stage in _CLEANING:
+                assert raw.run == state.run
+            after = normalize(raw)
             if after not in seen:
                 seen[after] = None
                 queue.append(after)
@@ -132,7 +157,6 @@ def test_the_last_order_is_read_back_to_the_letter(at: datetime, last: str) -> N
 def test_a_row_without_a_last_order_is_unknown(text: str) -> None:
     assert last_order(row(text)) == ""
     assert last_order(None) == ""
-    assert stamp(None, "ord-1") == ""
 
 
 def row(text: str) -> DesiredRow:
