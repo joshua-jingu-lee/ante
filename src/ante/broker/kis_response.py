@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from ante.core.price import is_valid_price
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
@@ -407,6 +409,32 @@ class KISPrice:
         if not isinstance(output, dict):
             raise _malformed()
         return cls(price=_required_amount(output.get("stck_prpr")))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasPrice:
+    """해외 현재가 조회의 ``output``의 현재가.
+
+    자리가 객체가 아니거나 ``last``가 유한한 양수로 읽히지 않으면 해석 오류
+    (``json.JSONDecodeError``)다. ``rsym``이 채워져 있는데 첫 글자를 뺀 나머지가
+    물은 종목(거래소 코드와 증권사의 원문을 이은 글)이 아니거나, 글이 아니어도 같다.
+    """
+
+    price: float
+
+    @classmethod
+    def from_body(cls, body: dict[str, Any], listed: str) -> KISOverseasPrice:
+        """응답 본문의 ``output``에서 ``rsym``과 ``last``를 읽는다."""
+        output = body.get("output")
+        if not isinstance(output, dict):
+            raise _malformed()
+        answered = _text(output.get("rsym", "")).strip()
+        if answered and answered[1:] != listed:
+            raise _malformed()
+        price = _required_amount(output.get("last"))
+        if not is_valid_price(price):
+            raise _malformed()
+        return cls(price=price)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

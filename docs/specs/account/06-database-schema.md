@@ -21,7 +21,7 @@ ALTER 와 backfill 을 적용한다.
 - `UPDATE accounts`: 2) broker_type 별 backfill — ALTER 가 실제 성공한 1 회성 마이그레이션 경로에서만 실행한다. 2 회 이상 실행되면 운영자가 CLI 로 직접 지정한 ``test`` 계좌의 buffer 값을 0 으로 덮어쓰는 idempotency 위반이 된다.
 
 `test`가 아닌 행은 브로커 타입과 무관하게(등록되지 않은 값 포함) DDL default(0.005)를 그대로 둔다.
-`kis-overseas`의 옛 행은 1.1에서 KISOverseasAdapter와 함께 적합 값으로 backfill 한다.
+`kis-overseas`의 옛 행은 KISOverseasAdapter를 등록할 때 적합 값으로 backfill 한다.
 
 ### credentials 암호화
 

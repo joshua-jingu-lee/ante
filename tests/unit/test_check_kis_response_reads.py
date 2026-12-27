@@ -64,6 +64,7 @@ def _tree(tmp_path: Path, kis: str = _KIS, response: str = _RESPONSE) -> Path:
     broker = tmp_path / "src" / "ante" / "broker"
     broker.mkdir(parents=True)
     (broker / "kis.py").write_text(kis, encoding="utf-8")
+    (broker / "kis_overseas.py").write_text("", encoding="utf-8")
     (broker / "kis_response.py").write_text(response, encoding="utf-8")
     (tmp_path / "scripts").mkdir()
     return tmp_path
@@ -80,6 +81,17 @@ class TestCounting:
             "kis.py:A.f": 5,
             "kis_response.py:KISResponse.from_payload": 3,
         }
+
+    def test_formatted_keys_are_reads(self) -> None:
+        """서식 문자열의 열쇠도 읽기다. 쓰기와 세션의 요청은 아니다."""
+        source = (
+            "def f(self, body, n):\n"
+            '    a = body[f"output{n}"], body.get(f"last{n}"), body[f"plain"]\n'
+            '    body[f"output{n}"] = 1\n'
+            '    self._session.get(f"https://{n}")\n'
+            "    return a\n"
+        )
+        assert checker.count_reads(source, "x.py") == {"x.py:f": 3}
 
     def test_same_source_measures_the_same_twice(self, tmp_path: Path) -> None:
         root = _tree(tmp_path)
@@ -154,11 +166,20 @@ class TestRepository:
             "kis_response.py:KISHolding.from_row",
             "kis_response.py:KISOrderOutput.from_body",
             "kis_response.py:KISOrderRow.from_row",
+            "kis_response.py:KISOverseasPrice.from_body",
             "kis_response.py:KISPage.from_body",
             "kis_response.py:KISPrice.from_body",
             "kis_response.py:KISResponse.from_payload",
             "kis_response.py:KISTokenResponse.from_payload",
         ]
+
+    def test_the_overseas_adapter_reads_only_its_rates(self) -> None:
+        keys = {
+            k: n
+            for k, n in checker.measure(REPO_ROOT).items()
+            if k.startswith("kis_overseas.py:")
+        }
+        assert keys == {"kis_overseas.py:KISOverseasAdapter.__init__": 2}
 
     def test_handle_response_reads_no_dict(self) -> None:
         assert "kis.py:KISBaseAdapter._handle_response" not in checker.measure(
