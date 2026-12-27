@@ -278,8 +278,7 @@ async def test_the_next_report_counts_from_the_written_value(desk: Desk) -> None
 async def test_a_day_without_a_row(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """온전한 동기화가 없고 셈한 값이 양수가 아니면 그날의 행이 없다."""
-    await desk.db.execute("DELETE FROM trades")
+    """온전한 동기화가 없고 셈한 값이 양수가 아니면 행이 없고, 보고는 그대로 나간다."""
     await show(desk, 40, 1000.0, 10.0, 10_000_000.0)
     await sync(desk, WHOLE)
     await show(desk, 0, 1000.0, 10.0, 10_000_000.0)
@@ -290,7 +289,8 @@ async def test_a_day_without_a_row(
     await write(desk, old, total_asset=1.0)
     await write(desk, YESTERDAY, total_asset=9_000.0, ante_eval_amount=9_000.0)
     caplog.set_level(logging.WARNING, logger="ante.treasury.treasury")
-    assert await _scheduler(desk).run_once(TODAY) is False
+    assert await _scheduler(desk).run_once(TODAY) is True
+    assert desk.titles() == [f"일일 성과 요약 ({DAY})"]
     assert "일별 스냅샷을 쓰지 않음" in caplog.text
     assert await desk.treasury.take_snapshot(report()) is None
     rows = await desk.treasury.get_snapshots("2021-01-01", DAY)

@@ -174,6 +174,23 @@ async def test_a_restarted_loop_waits_again_but_the_buys_do_not(loop: Loop) -> N
     assert loop.told() == [RECOVERED]
 
 
+async def test_a_restarted_server_does_not_tell_the_recovery(loop: Loop) -> None:
+    """한계: 알린 기억은 메모리에만 있다."""
+    await loop.start(WHOLE)
+    for _ in range(3):
+        await loop.turn(NO_BALANCE)
+    assert loop.told() == [FAILING]
+    await loop.treasury.stop_sync()
+    again: Desk = await loop.desk.hands.reboot()  # type: ignore[attr-defined]
+    again.hand = loop.desk.hand  # type: ignore[attr-defined]
+    loop.desk, loop.treasury = again, again.treasury
+    try:
+        await loop.start(WHOLE)
+        assert loop.told() == []
+    finally:
+        await loop.treasury.stop_sync()
+
+
 async def test_a_failing_bus_does_not_end_the_loop(loop: Loop) -> None:
     """발행이 예외를 내도 루프가 돌고, 다음 동기화에서 다시 알린다."""
     bus: Any = loop.treasury._eventbus
