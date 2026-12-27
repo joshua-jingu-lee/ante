@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import logging
 import math
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -56,6 +57,45 @@ async def db(tmp_path: Path) -> AsyncIterator[Database]:
         yield database
     finally:
         await database.close()
+
+
+def folded(
+    **axes: Iterable[Any],
+) -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
+    """축의 모든 조합을 테스트 하나에서 차례로 돈다. 칸마다 새 DB다.
+
+    async 테스트마다 끝에 붙는 정리가 CI에서 1초쯤이라 칸을 테스트로 펴지 않는다.
+    실패하면 그 칸을 예외의 글에 붙인다.
+    """
+    cells = [
+        dict(zip(axes, values, strict=True))
+        for values in itertools.product(*map(list, axes.values()))
+    ]
+    assert cells
+
+    def fold(
+        run: Callable[..., Awaitable[None]],
+    ) -> Callable[..., Awaitable[None]]:
+        logs = "caplog" in inspect.signature(run).parameters
+
+        async def test(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+            for number, cell in enumerate(cells):
+                caplog.clear()
+                database = Database(str(tmp_path / f"{number}.db"))
+                await database.connect()
+                try:
+                    await run(database, **cell, **({"caplog": caplog} if logs else {}))
+                except Exception as exc:
+                    exc.add_note(f"칸: {cell}")
+                    raise
+                finally:
+                    await database.close()
+
+        test.__name__ = run.__name__
+        test.__doc__ = run.__doc__
+        return test
+
+    return fold
 
 
 # ── 허용 오차의 밖: 원화의 정수 ──
@@ -221,12 +261,11 @@ REFUSED: dict[str, tuple[Attempt, tuple[str, str, str] | None]] = {
 }
 
 
-@pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize(("currency", "short"), WANT)
-@pytest.mark.parametrize("site", REFUSED)
+@folded(mode=MODES, wanted=WANT, site=REFUSED)
 async def test_a_request_short_by_more_than_the_slack_is_refused_as_before(
-    db: Database, mode: TradingMode, currency: str, short: float, site: str
+    db: Database, mode: TradingMode, wanted: tuple[str, float], site: str
 ) -> None:
+    currency, short = wanted
     rig = await Rig(db, mode, currency).open(250_000.0, 150_000.0)
     assert await rig.treasury.reserve_for_order(BOT, "held", 50_000.0)
     assert rig.available == rig.treasury.unallocated == HAVE
@@ -338,18 +377,11 @@ async def test_the_whole_budget_is_taken_after_two_orders_are_released(
     await _take_all(rig, how)
 
 
-@pytest.mark.parametrize("how", ["deallocate", "order", "target_zero"])
-@pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize(("currency", "budget", "amounts", "sequence"), SEQUENCES)
+@folded(how=["deallocate", "order", "target_zero"], mode=MODES, orders=SEQUENCES)
 async def test_released_orders_leave_nothing_behind(
-    db: Database,
-    mode: TradingMode,
-    currency: tuple[str, float],
-    budget: float,
-    amounts: tuple[float, ...],
-    sequence: tuple[int, ...],
-    how: str,
+    db: Database, how: str, mode: TradingMode, orders: Any
 ) -> None:
+    currency, budget, amounts, sequence = orders
     code, rate = currency
     rig = await Rig(db, mode, code).open(budget, budget)
     for name, amount in enumerate(amounts):
@@ -442,10 +474,12 @@ async def _short_rig(db: Database, mode: TradingMode, currency: str) -> Rig:
     return rig
 
 
-@pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("currency", ["KRW", "USD"])
-@pytest.mark.parametrize("short", [math.ulp(HAVE), *INSIDE])
-@pytest.mark.parametrize("site", REFUSED)
+@folded(
+    mode=MODES,
+    currency=["KRW", "USD"],
+    short=[math.ulp(HAVE), *INSIDE],
+    site=REFUSED,
+)
 async def test_a_request_short_within_the_slack_moves_what_there_is(
     db: Database, mode: TradingMode, currency: str, short: float, site: str
 ) -> None:
@@ -669,11 +703,11 @@ FAILURES = [
 "연산과, 그 트랜잭션이 지나는 문장."
 
 
-@pytest.mark.parametrize(("change", "statement"), FAILURES)
-@pytest.mark.parametrize("mode", MODES)
+@folded(mode=MODES, failure=FAILURES)
 async def test_a_change_whose_save_fails_leaves_every_amount_as_it_was(
-    db: Database, mode: TradingMode, change: str, statement: str
+    db: Database, mode: TradingMode, failure: tuple[str, str]
 ) -> None:
+    change, statement = failure
     rig = await Rig(db, mode, "USD").open(1_234.5678, 1_000.0001)
     for name, amount in (("a", 178.106), ("b", 276.7582), ("c", 1.201)):
         assert await rig.treasury.reserve_for_order(BOT, name, with_fee(amount, USD[1]))
@@ -900,7 +934,7 @@ DRIFTS = [
 OPEN = with_fee(70_000.0, KRW[1])
 
 
-@pytest.mark.parametrize("drift", DRIFTS, ids=str)
+@folded(drift=DRIFTS)
 async def test_a_stored_drift_is_kept_only_when_it_is_beyond_the_slack(
     db: Database, caplog: pytest.LogCaptureFixture, drift: Drift
 ) -> None:
