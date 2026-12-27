@@ -155,7 +155,8 @@ def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
 async def download(session: aiohttp.ClientSession, url: str) -> bytes:
     """주소의 바이트를 받는다. 받지 못했거나 상한을 넘으면 ``BrokerError`` 다.
 
-    리다이렉트를 따라가지 않고 인증의 머리말을 싣지 않는다. 취소는 바꾸지 않는다.
+    리다이렉트를 따라가지 않고 인증의 머리말을 싣지 않는다. 밖에서 요청한 취소는
+    바꾸지 않고, 세션이 닫히며 생긴 취소는 받지 못한 것이다.
     """
     import aiohttp
 
@@ -176,7 +177,17 @@ async def download(session: aiohttp.ClientSession, url: str) -> bytes:
                     raise BrokerError(f"{name}: 받은 크기가 상한을 넘습니다")
     except (aiohttp.ClientError, TimeoutError, OSError) as exc:
         raise BrokerError(f"{name}: 받지 못했습니다({type(exc).__name__})") from exc
+    except asyncio.CancelledError as exc:
+        if not session.closed or _cancel_requested():
+            raise
+        raise BrokerError(f"{name}: 받는 도중에 세션이 닫혔습니다") from exc
     return bytes(received)
+
+
+def _cancel_requested() -> bool:
+    """지금의 작업을 밖에서 취소했는가. 안쪽의 기다림만 취소된 것은 거짓이다."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 async def load_listing(fetch: Fetch) -> Listing:
