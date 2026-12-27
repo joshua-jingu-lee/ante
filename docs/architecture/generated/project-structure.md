@@ -347,7 +347,8 @@ tests/
 │   └── strategies/
 ├── fixtures/
 │   ├── kis_overseas/
-│   │   └── spec/
+│   │   ├── spec/
+│   │   └── synthetic/
 │   └── upgrade/
 │       └── v0_12_0/
 ├── integration/
