@@ -220,3 +220,12 @@ async def test_the_written_order_decides_and_not_the_clock(
     fresh = OrderTracker(tracker._db)
     await fresh.initialize()
     assert fresh.last_order_id == "a"
+
+
+async def test_a_record_that_returns_late_does_not_turn_the_last_order_back(
+    tracker: OrderTracker,
+) -> None:
+    """먼저 적힌 주문의 기록이 나중에 돌아와도 마지막 주문은 뒤로 가지 않는다."""
+    tracker._last = (1_000, "written-after")
+    await _placed(tracker, "written-before")
+    assert tracker.last_order_id == "written-after"
