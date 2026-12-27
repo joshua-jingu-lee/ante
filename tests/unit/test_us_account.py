@@ -37,7 +37,10 @@ from ante.core.time import day_bounds
 from ante.eventbus.events import (
     ExternalSignalEvent,
     NotificationEvent,
+    OrderFailedEvent,
     OrderFilledEvent,
+    OrderRejectedEvent,
+    OrderSubmittedEvent,
 )
 from ante.ipc import registry as ipc_registry
 from ante.ipc import requests as ipc_requests
@@ -246,6 +249,31 @@ async def test_only_a_limit_order_is_filled(us: Server, side: str) -> None:
         assert us.held() == before
         [notice] = us.of(NotificationEvent)
         assert "받지 않는 주문 유형" in notice.title
+    assert (us.net.sent, us.net.built) == ([], 0)
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["executor-knows", "unknown-bot"])
+async def test_every_order_ends_once(us: Server, known: bool) -> None:
+    """실행기의 체결이나 앞의 거부로 한 번만 끝난다. 실행기가 모르는 봇의 지정가는
+    게이트웨이의 실패로 끝나고 예약이 풀린다."""
+    if not known:
+        us.services.virtual_executor.unregister_bot(BOT)
+    endings = (
+        OrderFilledEvent,
+        OrderRejectedEvent,
+        OrderFailedEvent,
+        OrderSubmittedEvent,
+    )
+    for kind, side in itertools.product(KINDS, ("buy", "sell")):
+        stop = 100.0 if kind in ("stop", "stop_limit") else None
+        end = await us.order(side=side, order_type=kind, stop_price=stop)
+        if kind != "limit":
+            assert "(accepted: limit)" in end
+        else:
+            assert end == ("filled" if known else "virtual_order_not_handled")
+        seen = [type(e).__name__ for e in us.seen if isinstance(e, endings)]
+        assert len(seen) == 1, (kind, side, seen)
+        assert us.held()[0] == 0.0
     assert (us.net.sent, us.net.built) == ([], 0)
 
 
