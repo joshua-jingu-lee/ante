@@ -123,6 +123,8 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 
 이 구조로 cross-account / paper·live / 일자 재사용 충돌이 **구조적으로 불가**하다.
 
+해외의 이력의 날짜도 계좌의 하루이며, 해외의 접기의 규칙은 [09](09-kis-overseas-adapter.md#체결-내역과-미체결)에 있다.
+
 ### 4.2 컬럼
 
 테이블 정의: [`order_tracker`](../../architecture/generated/db-schema.md#order_tracker) (코드의 DDL에서 생성된다).
