@@ -235,7 +235,7 @@ async def test_equity_curve_dates_are_kst(host_tz: str) -> None:
     ]
     feedback = PerformanceFeedback(_Trades(records), _Bots())  # type: ignore[arg-type]
 
-    curve = await feedback.get_equity_curve(BOT, initial_balance=0.0)
+    curve = await feedback.get_equity_curve(BOT, initial_balance=0.0, zone=KST)
 
     assert curve == [{"date": "2026-11-27", "value": 3000.0}]
 

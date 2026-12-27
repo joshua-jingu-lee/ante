@@ -100,6 +100,12 @@ def local_date(moment: datetime, zone: tzinfo) -> date:
     return moment.astimezone(zone).date()
 
 
+def stored_date(moment: datetime, zone: tzinfo) -> date:
+    """저장된 시각의 ``zone`` 의 달력 날짜. 시간대 없는 시각은 UTC로 본다."""
+    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    return local_date(aware, zone)
+
+
 def business_date(moment: datetime, zone: tzinfo) -> str:
     """``local_date`` 를 ``YYYYMMDD`` 로 적은 날짜. 주문의 제출일과 폴의 오늘이다."""
     return local_date(moment, zone).strftime("%Y%m%d")
@@ -116,15 +122,23 @@ def day_bounds(day: date, zone: tzinfo) -> tuple[datetime, datetime]:
     return start, end
 
 
-def default_order_history_range(now: datetime) -> tuple[date, date]:
-    """``now``의 KST 날짜 기준 주문 이력 기본 구간 ``(오늘 - 7일, 오늘)``.
+def day_first(day: date, zone: tzinfo) -> datetime:
+    """``day`` 의 첫 순간(포함)의 UTC 시각. 다음 날을 만들지 않는다."""
+    return datetime.combine(day, time(), tzinfo=zone).astimezone(UTC)
 
-    시계를 읽지 않는다. ``now``는 tz-aware여야 하며 naive이면 ``ValueError``.
+
+def day_last(day: date, zone: tzinfo) -> datetime:
+    """``day`` 의 마지막 순간(포함)의 UTC 시각 — 다음 날의 첫 순간의 1마이크로초 앞.
+
+    다음 날이 없는 ``9999-12-31`` 이면 표현할 수 있는 가장 늦은 시각이다.
     """
-    if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
-        msg = f"default_order_history_range는 tz-aware datetime만 받는다. got {now!r}"
-        raise ValueError(msg)
-    today = now.astimezone(_KST).date()
+    if day == date.max:
+        return datetime.max.replace(tzinfo=UTC)
+    return day_first(day + timedelta(days=1), zone) - timedelta(microseconds=1)
+
+
+def default_order_history_range(today: date) -> tuple[date, date]:
+    """주문 이력의 기본 구간 ``(오늘 - 7일, 오늘)``. 오늘은 부르는 쪽이 정한다."""
     return today - timedelta(days=7), today
 
 
@@ -163,10 +177,13 @@ __all__ = [
     "business_date",
     "business_date_kst",
     "day_bounds",
+    "day_first",
+    "day_last",
     "default_order_history_range",
     "duration_text",
     "format_utc",
     "iso_to_kis_date",
     "kst_clock_texts",
     "local_date",
+    "stored_date",
 ]

@@ -340,13 +340,15 @@ ante trade info <trade_id>         # 거래 상세
 exit code 1로 거부한다(빈 결과 반환 금지). 한쪽만 지정·둘 다 미지정·동일
 날짜는 정상 처리한다.
 
-`--from`/`--to`는 KST 달력 날짜다. `--from`은 시작일 KST `00:00:00`부터, `--to`는
-종료일 KST 당일 끝(end-of-day, `23:59:59.999999` 포함)까지를 경계로 조회한다(저장은
-UTC 그대로이고, 읽을 때 경계만 KST 하루를 UTC로 바꾼 값이다). 따라서 `--from 2026-06-12
---to 2026-06-12`처럼 같은 날짜를 지정하면 그 날(KST) 발생한 거래가 모두 포함된다.
+`--from`/`--to`는 [계좌의 하루](../core/core.md#계좌의-하루)의 날짜다. `--from`은 시작일의 현지 자정부터,
+`--to`는 종료일의 마지막 마이크로초(다음 날의 현지 자정의 앞)까지를 경계로 조회한다(저장은
+UTC 그대로이고, 읽을 때 경계만 UTC로 바꾼 값이다). `--account`를 주지 않으면 거래마다 그 계좌의
+경계로 거른다. 따라서 `--from 2026-06-12 --to 2026-06-12`처럼 같은 날짜를 지정하면 그 계좌의 그 날 발생한 거래가
+모두 포함된다(시간대 없이 저장된 옛 행의 한계는
+[trade/03-04-performance-tracker.md](../trade/03-04-performance-tracker.md#날짜의-시간대)).
 포함 규칙(시작일의 첫 순간과 종료일의 마지막 순간을 포함)은 `treasury transactions`·`bot logs`·`audit list`의
 날짜 필터와 같지만, 그 세 명령의 날짜는 UTC 하루로 해석된다. `treasury snapshot`·`treasury portfolio history`·`broker order-history`의
-날짜는 이미 KST다. 출력의 `timestamp`는 저장값(UTC) 표기 그대로다.
+날짜도 계좌의 하루다. 출력의 `timestamp`는 저장값(UTC) 표기 그대로다.
 
 대사 보정(`adjustment`) 행을 포함한 모든 거래 행은 `timestamp`를 UTC-aware
 ISO 8601 isoformat(`YYYY-MM-DDTHH:MM:SS[.ffffff]+00:00`) 단일 포맷으로 저장하므로
@@ -398,7 +400,7 @@ exit code 1로 거부한다(전략이 없으면 `STRATEGY_NOT_FOUND`) — 전략
 `VALIDATION_ERROR`로 거부한다. `--bot`(`report performance`는 `--bot-id`)과 함께 주면 둘 다 맞는
 거래만 센다. `trade list`의 JSON 행은 맨 끝에 `account_id`와 `currency`를 낸다. 응답에는 단일 `bot_id`가
 포함되지 않는다(전략 전체 집계라 첫 봇만 가리키는 필드는 의미가 없다).
-일별·주별(월요일 시작)·월별 묶음은 KST 달력 날짜 기준이다(`trade/03-04-performance-tracker.md`).
+일별·주별(월요일 시작)·월별 묶음은 거래마다 그 계좌의 하루 기준이다(`trade/03-04-performance-tracker.md`).
 
 ### `ante treasury` — 자금 관리
 
@@ -421,10 +423,13 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 ```
 
 `treasury snapshot`(`--from`/`--to` 중 하나 이상 지정 시)과 `treasury portfolio history`는 빈 쪽을
-기본값(snapshot 시작 `2000-01-01`·끝 KST 오늘, history 시작 KST 오늘−30일·끝 KST 오늘)으로
-채운 실효 구간의 시작일이 종료일 이후이면(inverted date range), 서비스 호출 이전에
+기본값(snapshot 시작 `2000-01-01`·끝 오늘, history 시작 오늘−30일·끝 오늘)으로
+채운 실효 구간의 시작일이 종료일 이후이면(inverted date range), 스냅샷을 읽기 전에
 `INVALID_DATE_RANGE` 에러 코드와 exit code 1로 거부한다(빈 결과 반환 금지; snapshot은
 `--date`/`--from`/`--to` 배타 검증(`CLI_OPTION_CONFLICT`) 직후). 동일 날짜는 정상 처리한다.
+오늘은 [계좌의 하루](../core/core.md#계좌의-하루)의 오늘이고, 여러 계좌를 묶는 history는 그 계좌들의 오늘 가운데
+가장 늦은 날이다. 오늘이 필요한 구간은 DB를 열고 계좌를 읽은 뒤에 검사하므로 없는 계좌는
+`ACCOUNT_NOT_FOUND`로 먼저 거부된다. 오늘이 필요 없는 구간은 DB를 열기 전에 검사한다.
 
 > 스냅샷 스펙: [treasury/08-daily-asset-snapshots.md — 일별 자산 스냅샷](../treasury/08-daily-asset-snapshots.md)
 
@@ -486,13 +491,16 @@ strict zero-padded 검증). 어댑터 경계가 요구하는 압축 `YYYYMMDD`�
 어긋나므로, 변환 지점은 단일 chokepoint로 고정한다. 두 옵션 모두 생략 가능하며
 생략 시 어댑터 기본 구간(최근 7일)을 따른다.
 
-빈 쪽을 기본 구간(시작 KST 오늘−7일·끝 KST 오늘, `ante.core.time.default_order_history_range`)으로
-채운 실효 구간의 시작일이 종료일 이후이면(inverted date range) 서비스/IPC 호출 이전에
-`INVALID_DATE_RANGE` 에러 코드와 exit code 1로 거부한다(빈 결과 반환 금지). 채운 쪽의 메시지
+빈 쪽을 기본 구간(시작 오늘−7일·끝 오늘, `ante.core.time.default_order_history_range`)으로
+채운 실효 구간의 시작일이 종료일 이후이면(inverted date range) 증권사를 부르기 전에
+`INVALID_DATE_RANGE` 에러 코드와 exit code 1로 거부한다(빈 결과 반환 금지). 오늘은
+[계좌의 하루](../core/core.md#계좌의-하루)의 오늘이다. 두 값을 다 준 구간은 CLI가 IPC 호출 이전에 검사하고,
+한쪽만 준 구간은 어댑터를 부르는 쪽이 검사한다(서버, 꺼져 있으면 DB를 열고 계좌를 읽은 CLI가
+증권사에 연결하기 전에). 채운 쪽의 메시지
 라벨은 `기본 조회 시작일`·`기본 조회 종료일`이다. 둘 다 미지정·동일 날짜는 정상 처리한다. 채운
 값은 이 검사에만 쓰고 어댑터에는 사용자가 준 값(미지정은 `None`)을 그대로 넘긴다. 두 값을 다
 준 경우는 `audit list`/`trade list`/`report performance`와 같은 계약이지만, 그 셋은 한쪽 미지정을
-열린 구간으로 두고 기본값을 채우지 않는다. 검사와 어댑터가 시계를 따로 읽으므로 KST 자정을
+열린 구간으로 두고 기본값을 채우지 않는다. 검사와 어댑터가 시계를 따로 읽으므로 자정을
 사이에 두면 둘의 「오늘」이 하루 어긋날 수 있다(조회 전용 known-limitation).
 
 폴백 경계는 형제 명령과 같다. `IPC_SERVER_NOT_RUNNING`에서만 직접 연결로 내려가고,
@@ -605,7 +613,7 @@ ante report performance [--period daily|monthly] [--bot-id <봇ID>] [--account <
 `--period daily --year 0`/`--year -1`은 여전히 `CLI_OPTION_CONFLICT`로 거부되며
 (`--year`는 monthly 전용) `REPORT_VALIDATION_ERROR`에 도달하지 않는다.
 
-`--start`/`--end`와 일별 `date`, `--year`와 월별 `year`/`month`는 KST 달력 기준이다
+`--start`/`--end`와 일별 `date`, `--year`와 월별 `year`/`month`는 거래마다 그 계좌의 하루 기준이다
 (`trade/03-04-performance-tracker.md`).
 
 ### `ante feed` — 데이터 피드 (DataFeed)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -27,6 +28,8 @@ from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.trade.service import TradeService
+
+SEOUL = ZoneInfo("Asia/Seoul")
 
 # ── Fixtures ─────────────────────────────────────────
 
@@ -1715,7 +1718,9 @@ class TestPerformanceTracker:
         """30건 미만이면 None."""
         sells = _weekday_sells(2)
         assert (
-            performance._calculate_sharpe(sells, [100.0, 200.0], sells, 1_000_000.0)
+            performance._calculate_sharpe(
+                sells, [100.0, 200.0], sells, 1_000_000.0, SEOUL
+            )
             is None
         )
 
@@ -1723,7 +1728,9 @@ class TestPerformanceTracker:
         """30건 이상이면 샤프 비율 계산."""
         sells = _weekday_sells(30)
         pnl_list = [100.0 + i * 10 for i in range(30)]
-        result = performance._calculate_sharpe(sells, pnl_list, sells, 1_000_000.0)
+        result = performance._calculate_sharpe(
+            sells, pnl_list, sells, 1_000_000.0, SEOUL
+        )
         assert result is not None
         assert isinstance(result, float)
 
@@ -1732,7 +1739,8 @@ class TestPerformanceTracker:
         sells = _weekday_sells(30)
         pnl_list = [0.0] * 30
         assert (
-            performance._calculate_sharpe(sells, pnl_list, sells, 1_000_000.0) is None
+            performance._calculate_sharpe(sells, pnl_list, sells, 1_000_000.0, SEOUL)
+            is None
         )
 
     async def test_profit_factor_no_loss(

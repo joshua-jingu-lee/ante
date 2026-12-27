@@ -9,7 +9,7 @@ import logging
 from abc import abstractmethod
 from collections import OrderedDict, deque
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 from ante.broker.base import (
@@ -1558,7 +1558,9 @@ class KISDomesticAdapter(KISBaseAdapter):
         """
         now = clock.now(UTC)
         today = business_date_kst(now)
-        default_start, default_end = default_order_history_range(now)
+        default_start, default_end = default_order_history_range(
+            date.fromisoformat(today)
+        )
         start_date = from_date or default_start.strftime("%Y%m%d")
         end_date = to_date or default_end.strftime("%Y%m%d")
 
