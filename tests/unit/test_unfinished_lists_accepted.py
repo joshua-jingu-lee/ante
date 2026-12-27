@@ -104,13 +104,13 @@ async def test_2_a_new_buy_of_the_same_symbol_is_refused(hands: Hands) -> None:
     assert len(exchange.placed) == 1
 
 
-async def test_3_stopping_the_bot_cancels_the_order_that_is_gone(hands: Hands) -> None:
-    """취소를 보내고 실패로 센다. 살아 있는 주문의 취소는 그대로 나간다."""
+async def test_3_stopping_the_bot_counts_the_order_that_is_gone(hands: Hands) -> None:
+    """남은 주문의 취소는 보내지 않고 실패로 센다. 살아 있는 주문의 것은 나간다."""
     desk, exchange, _ = await left_behind(hands, side="sell")
     await desk.give(signal("limit", side="sell", quantity=1.0))
-    sent = len(exchange.sent)
+    exchange.sent.clear()
     cleanup = await desk.stop()
-    assert len(exchange.sent) > sent
+    assert len(exchange.cancel_bodies) == 1
     assert (cleanup.cancelled, cleanup.order_failed) == (1, 1)
     live = list(exchange.orders.values())[-1]
     assert live.open is False
@@ -264,28 +264,31 @@ async def test_11_deleting_the_bot_keeps_the_budget_until_the_order_ends(
     budget = desk.treasury.get_budget(BOT)
     assert budget is not None
     assert budget.allocated > 0
-    assert len(exchange.cancel_bodies) >= 1
+    assert exchange.cancel_bodies == []
 
     exchange.cut = {}
-    hands.clock.advance(120)
     assert await poll_through(desk) is None
     await desk.manager.delete_bot(BOT)
     budget = desk.treasury.get_budget(BOT)
     assert budget is None or budget.allocated == 0
 
 
-async def test_11_suspending_the_account_cancels_the_order_that_is_gone_too(
+async def test_11_suspending_the_account_cancels_only_the_live_order(
     hands: Hands,
 ) -> None:
-    """차례는 낸 차례다. 남은 주문의 취소가 거부된 뒤 살아 있는 주문이 취소된다."""
+    """남은 주문은 실패로 알림에 들고, 증권사에는 살아 있는 주문의 취소만 간다."""
     desk, exchange, _ = await left_behind(hands, side="sell")
-    gone = list(exchange.orders)[-1]
     await desk.give(signal("limit", side="sell", quantity=1.0))
     live = list(exchange.orders)[-1]
     exchange.sent.clear()
     await desk.suspend()
-    order = [body["ORGN_ODNO"] for body in exchange.cancel_bodies]
-    assert set(order) == {gone, live}
+    assert [body["ORGN_ODNO"] for body in exchange.cancel_bodies] == [live]
+    told = [
+        event.message
+        for event in desk.seen[NotificationEvent]
+        if event.title == "계좌 정지 — 주문 정리 결과"
+    ]
+    assert ["취소: 1건 (실패 1건)" in message for message in told] == [True]
     assert exchange.orders[live].open is False
 
 

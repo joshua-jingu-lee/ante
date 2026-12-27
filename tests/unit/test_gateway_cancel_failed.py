@@ -36,6 +36,7 @@ def _order_tracker_mock(
     반환한다. ``symbol``/``side`` 는 #2044 의 취소 이벤트 채움 검증에 사용된다.
     """
     tracker = AsyncMock()
+    tracker.is_past_day = MagicMock(return_value=False)
     record = MagicMock()
     record.order_id = order_id
     record.broker_order_id = broker_order_id

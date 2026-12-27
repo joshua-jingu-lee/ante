@@ -339,6 +339,7 @@ class TestAPIGateway:
         레코드를 반환한다.
         """
         tracker = AsyncMock()
+        tracker.is_past_day = MagicMock(return_value=False)
         record = MagicMock()
         record.order_id = "ORD001"
         record.broker_order_id = "BRK-ORD001"
@@ -567,6 +568,7 @@ class TestAPIGatewayEvents:
     def order_tracker(self):
         """OrderTracker mock — order_id="ord1" → broker_order_id="BRK-ord1" (#2134)."""
         tracker = AsyncMock()
+        tracker.is_past_day = MagicMock(return_value=False)
         record = MagicMock()
         record.order_id = "ord1"
         record.broker_order_id = "BRK-ord1"
