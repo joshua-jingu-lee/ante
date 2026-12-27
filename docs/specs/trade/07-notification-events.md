@@ -70,7 +70,7 @@ Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](ht
 
 #### 실행 시각
 
-Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한다. 스케줄러는 계좌마다 하나이며, 생성 시 그 계좌의 Account 정보를 주입받아 계산한다. 그 시각은 계좌의 시간대([계좌의 하루](../core/core.md#계좌의-하루))의 현지 시각이다.
+Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한다. 스케줄러는 계좌마다 하나이며, 생성 시 그 계좌의 Account 정보를 주입받아 계산한다. 그 시각은 [계좌의 하루](../core/core.md#계좌의-하루)의 시간대의 현지 시각이다.
 
 마감 시각의 기본값은 [프리셋 표](../account/03-data-model.md#broker_presets)를 따른다. 예: 15:30 마감은 현지 16:00, 23:59 마감은 다음 날 현지 00:29.
 

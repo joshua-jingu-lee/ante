@@ -54,7 +54,7 @@
 
 #### 날짜의 시간대
 
-- 일별 요약의 `date`와 `start_date`/`end_date`, 주별 요약의 주(월요일 시작), 월별 요약의 `year`/`month`와 `year` 필터, `active_days`, 성과 피드백(`PerformanceFeedback`)의 일별 자산 곡선의 날짜는 KST 달력 날짜다. 시간대가 `Asia/Seoul`인 계좌에서는 일일 보고·일일 자산 스냅샷·일일 손실 한도의 하루([계좌의 하루](../core/core.md#계좌의-하루))와 같다.
+- 일별 요약의 `date`와 `start_date`/`end_date`, 주별 요약의 주(월요일 시작), 월별 요약의 `year`/`month`와 `year` 필터, `active_days`, 성과 피드백(`PerformanceFeedback`)의 일별 자산 곡선의 날짜는 KST 달력 날짜다. 하루의 시간대가 `Asia/Seoul`인 계좌에서는 일일 보고·일일 자산 스냅샷·일일 손실 한도의 하루([계좌의 하루](../core/core.md#계좌의-하루))와 같다.
 - 체결 시각은 UTC로 저장된 그대로이고, 날짜를 정할 때만 KST로 옮긴다. 시간대 없이 저장된 시각은 UTC로 본다(서버의 시간대에 기대지 않는다).
 - `calculate`의 `from_date`/`to_date`는 날짜가 아니라 시각이라 이 규칙 밖이다.
 - 알려진 한계: 이 절의 집계는 계좌의 `timezone`을 읽지 않는다. 계좌의 시간대의 달력 날짜를 쓰기로 정했으나([D-024](../../decisions/D-024-kis-overseas-account.md)의 3) 아직 구현하지 않았다.
