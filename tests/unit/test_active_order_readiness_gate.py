@@ -1078,10 +1078,10 @@ class TestVirtualRouting:
         executor.register_bot(BOT)
         return executor
 
-    async def test_gateway_meta_non_live_silent_skip(self) -> None:
+    async def test_gateway_meta_non_live_ends_as_not_handled(self) -> None:
         """#2398 Fix A: gateway 는 account 메타(trading_mode != LIVE)로 virtual
-        주문 broker 경로를 **결정적으로** silent skip — broker.place_order 미호출
-        + terminal 발행 없음(구독 순서 비의존)."""
+        주문을 **결정적으로** 제출하지 않는다 — broker.place_order 미호출. 표지가
+        없으면 실패 하나로 끝낸다(#3905, 구독 순서 비의존)."""
         bus = EventBus()
         cap = _capture(bus)
         broker = MagicMock()
@@ -1099,11 +1099,11 @@ class TestVirtualRouting:
             ),
         )
         ev = _approved()
-        # 마커 미설정이어도(gateway 단독 호출) 메타 기반 non-LIVE silent skip.
+        # 마커 미설정(gateway 단독 호출): 메타 기반으로 제출하지 않고 실패로 끝낸다.
         await gw._on_order_approved(ev)
 
         broker.place_order.assert_not_called()
-        assert cap.failed == []  # silent skip 은 실패가 아님(terminal 없음).
+        assert [f.error_message for f in cap.failed] == ["virtual_order_not_handled"]
         assert cap.submitted == []
         # 메타 기반 라우팅이므로 _get_account(=svc.get) 를 단일 호출한다.
         svc.get.assert_awaited_once()
@@ -1112,7 +1112,7 @@ class TestVirtualRouting:
     async def test_a_virtual_stop_never_reaches_the_broker(
         self, order_type: str
     ) -> None:
-        """가상 계좌의 스탑은 게이트웨이만 부를 때도 나가지 않고 이벤트도 없다."""
+        """가상 계좌의 스탑은 게이트웨이만 부를 때도 나가지 않고 실패로 끝난다."""
         bus = EventBus()
         cap = _capture(bus)
         broker = MagicMock()
@@ -1128,7 +1128,8 @@ class TestVirtualRouting:
         await gw._on_order_approved(_approved(order_type=order_type))
 
         broker.place_order.assert_not_called()
-        assert cap.failed == cap.submitted == []
+        assert [f.error_message for f in cap.failed] == ["virtual_order_not_handled"]
+        assert cap.submitted == []
 
     async def test_g8_virtual_market_price_failure_no_zero_fill(self) -> None:
         """G8: virtual 시장가 가격 조회 실패 → 0원 OrderFilledEvent 없음 +
@@ -2128,11 +2129,11 @@ class TestVirtualRoutingMarkerP2:
         svc.get.assert_not_awaited()
         assert cap.failed == [] and cap.filled == []
 
-    async def test_unmarked_non_live_silent_skip_and_direct_submit_blocked(
+    async def test_unmarked_non_live_ends_and_direct_submit_blocked(
         self,
     ) -> None:
         """Fix A: 마커 미설정 virtual 주문을 gateway 핸들러에 직접 전달해도 메타
-        기반 non-LIVE silent skip(terminal 없음). 단 ``submit_order`` 직접 호출은
+        기반으로 제출하지 않고 실패로 끝낸다(#3905). ``submit_order`` 직접 호출은
         ``_readiness_gate`` non-LIVE fail-closed(APIError) 로 broker 호출을 막아,
         직접 호출 경로의 virtual 주문이 실 broker 로 새지 않는다."""
         from ante.broker.exceptions import APIError
@@ -2149,11 +2150,11 @@ class TestVirtualRoutingMarkerP2:
             runtime_readiness=ready_registry(ACCOUNT, trading_mode=TradingMode.VIRTUAL),
         )
         # 마커 미설정 주문을 gateway 핸들러에 직접 전달(VirtualExecutor 미배선 edge).
-        # 메타 기반 non-LIVE silent skip → broker 미호출 + terminal 없음.
+        # 메타 기반 non-LIVE → broker 미호출 + 실패 하나.
         await gw._on_order_approved(_approved())
 
-        broker.place_order.assert_not_called()  # silent skip.
-        assert cap.failed == []  # silent skip 은 실패가 아님(terminal 없음).
+        broker.place_order.assert_not_called()
+        assert [f.error_message for f in cap.failed] == ["virtual_order_not_handled"]
         assert cap.submitted == []
 
         # submit_order 직접 호출(라우팅 우회)은 non-LIVE fail-closed(APIError) 보장.

@@ -340,10 +340,10 @@ async def _hold_account(desk: Desk, gate: asyncio.Event) -> None:
 
 @pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("hold", [_hold_rate_limit, _hold_broker, _hold_account])
-async def test_a_stop_before_the_submit_leaves_nothing_behind(
+async def test_a_stop_before_the_submit_ends_as_not_submitted(
     desk: Desk, hold: Any, side: str
 ) -> None:
-    """제출 앞의 대기에서 끊긴 주문은 이벤트도 알림도 없고 예약이 풀린다."""
+    """제출 앞의 대기에서 끊긴 주문은 실패와 알림으로 드러나고 예약이 풀린다."""
     gate = asyncio.Event()
     entered = asyncio.Event()
     place = gate.wait
@@ -364,8 +364,9 @@ async def test_a_stop_before_the_submit_leaves_nothing_behind(
     gate.set()
     assert (cleanup.cancelled, cleanup.failed, cleanup.incomplete) == (0, 0, 0)
     assert desk.exchange.sent == []
-    assert desk.seen[OrderFailedEvent] == desk.seen[OrderSubmittedEvent] == []
-    assert LOST not in desk.titles() and UNKNOWN not in desk.titles()
+    assert desk.codes() == [""]
+    assert desk.seen[OrderSubmittedEvent] == []
+    assert desk.titles().count(LOST) == 1 and UNKNOWN not in desk.titles()
     assert desk.reserved() == {}
     assert desk.problems() == []
 
