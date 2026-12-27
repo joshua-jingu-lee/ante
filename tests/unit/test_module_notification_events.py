@@ -535,6 +535,11 @@ class TestCircuitBreakerNotifications:
 # ── trade/reconciler.py (1건) ──────────────────────────
 
 
+def _domestic_accounts():
+    """어느 ID에나 ``KRX`` 의 계좌를 주는 계좌 서비스."""
+    return MagicMock(get_sync=MagicMock(return_value=MagicMock(exchange="KRX")))
+
+
 class TestReconcilerNotification:
     """PositionReconciler: 포지션 불일치."""
 
@@ -650,6 +655,7 @@ class TestReconcilerNotification:
             trade_service=trade_service,
             eventbus=eventbus,
             instrument_service=_instrument_service_with(("005930", "삼성전자")),
+            account_service=_domestic_accounts(),
         )
         await reconciler.reconcile(
             bot_id="bot-1",
@@ -758,6 +764,7 @@ class TestReconcilerNotification:
             eventbus=eventbus,
             order_tracker=order_tracker,
             instrument_service=_instrument_service_with(("005930", "삼성전자")),
+            account_service=_domestic_accounts(),
         )
         await reconciler.reconcile(
             bot_id="bot-1",

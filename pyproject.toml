@@ -23,6 +23,8 @@ dependencies = [
     "numpy",
     "pandas",
     "packaging",
+    # IANA 시간대의 자료. 시스템에 없으면 zoneinfo가 이 꾸러미를 읽는다 (#3953)
+    "tzdata",
 ]
 
 [project.scripts]

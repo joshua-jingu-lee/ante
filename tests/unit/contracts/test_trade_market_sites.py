@@ -46,7 +46,7 @@ RECORDS = Counter(
             APPLIER,
             "apply_direct_fill",
             "market_or_default(self._market, validated).currency",
-            "exchange or 'KRX'",
+            "exchange",
         ): 1,
         # 저장된 행을 읽어 만드는 자리
         (RECORDER, "_row_to_record", *STORED): 1,
@@ -66,12 +66,10 @@ INSERTS = Counter(
 
 DEFINITION = Counter(
     {
-        (ACCOUNTS, "market"): 1,
         (RECORDER, "__init__"): 1,
         (APPLIER, "__init__"): 1,
-        (READER, "market_or_default"): 1,
         # 표시와 문맥의 통화 (#3920)
-        (MAIN, "_init_daily_report_scheduler"): 1,
+        (MAIN, "_start_daily_report"): 1,
         ("treasury/manager.py", "create_treasury"): 1,
         ("cli/commands/treasury.py", "_create_treasury"): 1,
         ("bot/manager.py", "_register_supervised"): 1,
@@ -80,7 +78,10 @@ DEFINITION = Counter(
         ("cli/commands/strategy.py", "_perf"): 1,
     }
 )
-"``account_market`` 을 쓰는 자리. 부품의 둘은 기본값, ``READER`` 의 것은 못 읽은 때다."
+"``account_market`` 을 쓰는 자리. 부품의 둘은 기본값이다."
+
+BODY = {(PRESETS, "account_market"): 1, (ACCOUNTS, "market"): 1}
+"그 몸인 ``market_of`` 를 부르는 자리. 계좌 서비스는 기억한 칸으로 묻는다."
 
 QUIET = {(RECORDER, "_on_filled"): "False"}
 "못 읽어도 경고하지 않는 하나뿐인 자리. 체결의 알림이고, 경고는 거래의 행이 남긴다."
@@ -204,6 +205,16 @@ def definition_uses(sources: dict[str, str]) -> Counter[tuple[str, str]]:
     )
 
 
+def body_uses(sources: dict[str, str]) -> Counter[tuple[str, str]]:
+    return Counter(
+        (path, scope)
+        for path, source in sources.items()
+        if "market_of" in source
+        for scope, node in _nodes(source)
+        if isinstance(node, ast.Call) and _called(node) == "market_of"
+    )
+
+
 def wiring(sources: dict[str, str]) -> Counter[tuple[str, str, str, str]]:
     return Counter(
         (_called(node), path, scope, _given(node, "market"))
@@ -312,6 +323,10 @@ def test_the_definition_is_asked_by_the_service_and_the_defaults() -> None:
         [default] = [v for a, v in defaults.items() if a.arg == "market"]
         assert default is not None
         assert ast.unparse(default) == "lambda _: account_market(None)"
+
+
+def test_the_body_of_the_definition_is_reached_by_two_callers() -> None:
+    assert body_uses(_sources()) == BODY
 
 
 def test_the_daemon_wires_both_writers_to_the_account_service() -> None:

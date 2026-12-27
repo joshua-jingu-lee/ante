@@ -11,7 +11,6 @@ from typing import Any, cast
 import click
 
 from ante.account.errors import AccountNotFoundError
-from ante.account.timezone import day_zone
 from ante.cli._validators import reject_inverted_date_range, validate_iso_date
 from ante.cli.formatter import CommandResult, table_lines
 from ante.cli.main import get_formatter
@@ -330,7 +329,7 @@ def order_history(
     )
 
     def _reject_inverted_by_default(account_service: Any) -> None:
-        zone = day_zone(account_service.get_sync(validated_account_id))
+        zone = account_service.day_zone(validated_account_id)
         default_start, default_end = default_order_history_range(
             local_date(clock.now(UTC), zone)
         )

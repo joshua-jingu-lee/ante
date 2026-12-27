@@ -345,13 +345,15 @@ def _side(side: str) -> str:
     return "매수" if side == "buy" else "매도"
 
 
-def notification(finding: Finding, label: Callable[[str], str]) -> NotificationEvent:
-    """알릴 일의 알림. ``label``은 종목 코드의 표기를 준다."""
+def notification(
+    finding: Finding, label: Callable[[str, str | None], str]
+) -> NotificationEvent:
+    """알릴 일의 알림. ``label``은 종목 코드와 거래소의 표기를 준다."""
     row = finding.row
     orders = "\n".join(
         f"계좌 {_span(o.account_id)} · 봇 {_span(o.bot_id)} · "
         f"주문번호 {_span(o.broker_order_id)}\n"
-        f"{_side(o.side)} {label(o.symbol)} {o.ordered_qty:,.10g}주 · "
+        f"{_side(o.side)} {label(o.symbol, o.exchange)} {o.ordered_qty:,.10g}주 · "
         f"낸 조건 가격 {_won(o.stop_price)}"
         for o in finding.orders
     )
@@ -375,7 +377,8 @@ def notification(finding: Finding, label: Callable[[str], str]) -> NotificationE
             message=(
                 f"{orders}\n"
                 f"모르는 주문번호 {_span(row.order_id)}: {_side(row.side)} "
-                f"{label(row.symbol)} {row.quantity:,.10g}주 가운데 "
+                f"{label(row.symbol, finding.orders[0].exchange)} "
+                f"{row.quantity:,.10g}주 가운데 "
                 f"{row.filled_quantity:,.10g}주 체결, "
                 f"원주문번호 {_span(row.original_order_id or '없음')}, "
                 f"조건 가격 {_won(row.stop_price)}\n"

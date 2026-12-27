@@ -1363,8 +1363,13 @@ async def test_late_ccld_lower_cumulative_emits_reconcile_alert_via_poll(
     assert "(KODEX 200)" not in notifs[0].message
 
 
+@pytest.mark.parametrize(
+    ("exchange", "said"),
+    [("KRX", "069500 (KODEX 200)"), ("US", " 069500")],
+    ids=["krx", "us"],
+)
 async def test_late_ccld_over_attribution_alert_includes_name(
-    fallback_applier, tracker
+    fallback_applier, tracker, exchange, said
 ):
     """#2377: instrument_service 적재 시 over-attribution 알림에 종목명 plain 병기.
 
@@ -1400,6 +1405,7 @@ async def test_late_ccld_over_attribution_alert_includes_name(
         order_type="market",
         ordered_qty=2.0,
         submitted_date=DATE,
+        exchange=exchange,
     )
     broker = FallbackBroker(history=[], positions=[_pos("069500", 2.0)])
     sched = _make_fallback_sched(
@@ -1419,7 +1425,7 @@ async def test_late_ccld_over_attribution_alert_includes_name(
     await sched._poll_and_apply()
 
     assert len(notifs) == 1
-    assert "069500 (KODEX 200) 주문(odno=" in notifs[0].message
+    assert f"{said} 주문(odno=" in notifs[0].message
 
 
 async def test_late_ccld_alert_not_emitted_when_ccld_higher_or_equal_via_poll(

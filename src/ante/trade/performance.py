@@ -202,6 +202,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -329,6 +330,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -408,6 +410,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -431,6 +434,23 @@ class PerformanceTracker:
             )
             for row in rows
         ]
+
+    async def _require_sales(
+        self,
+        zones: StoredDayZones,
+        account_id: str | None,
+        bot_id: str | None,
+        strategy_id: str | None,
+    ) -> None:
+        """요약에 드는 체결된 매도의 계좌의 시간대를 읽지 못했으면 예외다."""
+        await zones.require(
+            self._db,
+            account_id=account_id,
+            bot_id=bot_id,
+            strategy_id=strategy_id,
+            status=TradeStatus.FILLED.value,
+            side="sell",
+        )
 
     @staticmethod
     def _starting_capital(

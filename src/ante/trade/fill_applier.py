@@ -292,6 +292,8 @@ class FillApplier:
         )
         if not order_id:
             raise ValueError("apply_direct_fill: order_id must not be empty")
+        if not exchange:
+            raise ValueError("apply_direct_fill: exchange must not be empty")
         if not (math.isfinite(quantity) and quantity > 0) or not (
             math.isfinite(price) and price > 0
         ):
@@ -313,7 +315,7 @@ class FillApplier:
             timestamp=timestamp,
             order_id=order_id,
             account_id=validated,
-            exchange=exchange or "KRX",
+            exchange=exchange,
             currency=market_or_default(self._market, validated).currency,
         )
         if not await run_to_end(self._record_direct(trade)):

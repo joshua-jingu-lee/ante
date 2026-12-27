@@ -161,6 +161,7 @@ class SignalChannel:
             reason=msg.get("reason", "external_signal"),
             confidence=float(msg.get("confidence", 0.0)),
             metadata=metadata,
+            exchange=self._bot.exchange,
         )
 
         self._inflight = asyncio.ensure_future(self._eventbus.publish(event))

@@ -203,7 +203,7 @@ class TestInstrumentSync:
         count = await instrument_service.bulk_upsert(instruments)
         assert count == 2
 
-        inst = await instrument_service.get("005930")
+        inst = await instrument_service.get("005930", "KRX")
         assert inst is not None
         assert inst.name == "삼성전자"
         assert inst.instrument_type == "stock"
@@ -216,7 +216,7 @@ class TestInstrumentSync:
         new = [Instrument(symbol="005930", exchange="KRX", name="삼성전자")]
         await instrument_service.bulk_upsert(new)
 
-        inst = await instrument_service.get("005930")
+        inst = await instrument_service.get("005930", "KRX")
         assert inst is not None
         assert inst.name == "삼성전자"
 
@@ -226,7 +226,7 @@ class TestInstrumentSync:
         await instrument_service.bulk_upsert(old)
 
         # 캐시에 데이터가 있음을 확인
-        inst = await instrument_service.get("005930")
+        inst = await instrument_service.get("005930", "KRX")
         assert inst is not None
         assert inst.name == "삼성전자"
 
@@ -289,12 +289,12 @@ class TestDelistingHandling:
         # 캐시 재로드
         await instrument_service._warm_cache()
 
-        inst = await instrument_service.get("999999")
+        inst = await instrument_service.get("999999", "KRX")
         assert inst is not None
         assert inst.listed is False
 
         # 삼성전자는 여전히 listed
-        samsung = await instrument_service.get("005930")
+        samsung = await instrument_service.get("005930", "KRX")
         assert samsung is not None
         assert samsung.listed is True
 

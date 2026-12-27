@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ante.account.models import TradingMode
+from ante.account.presets import UNKNOWN_MARKET
 from ante.bot.config import BotConfig
 from ante.bot.providers.live import LivePortfolioView
 from ante.bot.providers.virtual import (
@@ -136,11 +137,15 @@ class StrategyContextFactory:
         return self._live_trade_history
 
     def _bar_exchange(self, config: BotConfig) -> str:
-        """봇 계좌의 봉의 거래소. 계좌 서비스나 계좌가 없으면 ``KRX``."""
+        """봇 계좌의 봉의 거래소. 계좌가 없으면 ``XXXX`` 다."""
         if self._account_service is None:
             return "KRX"
         account = self._account_service.get_sync(config.account_id)
-        return "KRX" if account is None else bar_exchange(account.exchange)
+        return (
+            UNKNOWN_MARKET.exchange
+            if account is None
+            else bar_exchange(account.exchange)
+        )
 
     def _build_data_provider(self, config: BotConfig) -> DataProvider:
         """봇별 LiveDataProvider(게이트웨이가 없으면 공유 data_provider)."""
