@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.core import clock
 from ante.core.database import DatabaseError
+from ante.core.money import money, plain_money
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import OrderValidatedEvent
@@ -527,7 +528,7 @@ class Treasury:
         async with self._db.transaction():
             if self._unallocated < amount:
                 raise TreasuryInsufficientUnallocatedError(
-                    bot_id, amount, self._unallocated
+                    bot_id, amount, self._unallocated, currency=self._currency
                 )
             budget = self._budgets.get(bot_id) or BotBudget(
                 bot_id=bot_id, account_id=self._account_id
@@ -590,7 +591,7 @@ class Treasury:
         async with self._saving(undo):
             if budget.available < amount:
                 raise TreasuryDeallocateExceedsAvailableError(
-                    bot_id, amount, budget.available
+                    bot_id, amount, budget.available, currency=self._currency
                 )
             before = replace(budget)
             budget.allocated -= amount
@@ -729,13 +730,16 @@ class Treasury:
         if diff > 0:
             if self._unallocated < diff:
                 raise InsufficientFundsError(
-                    f"미할당 잔액 부족: 필요 {diff:,.0f}, 가용 {self._unallocated:,.0f}"
+                    f"미할당 잔액 부족: 필요 {plain_money(diff, self._currency)}, "
+                    f"가용 {plain_money(self._unallocated, self._currency)}"
                 )
             try:
                 await self._allocate(bot_id, diff)
             except TreasuryInsufficientUnallocatedError as exc:
+                won = self._currency == "KRW"
+                amount = diff if won else money(diff, self._currency)
                 raise InsufficientFundsError(
-                    f"예산 할당 실패: bot_id={bot_id}, amount={diff} ({exc})"
+                    f"예산 할당 실패: bot_id={bot_id}, amount={amount} ({exc})"
                 ) from exc
             return
         decrease = abs(diff)
@@ -743,8 +747,8 @@ class Treasury:
             await self._deallocate(bot_id, decrease)
         except TreasuryDeallocateExceedsAvailableError as exc:
             raise InsufficientFundsError(
-                f"예산 회수 실패: 회수 요청 {decrease:,.0f}, "
-                f"가용 예산 {exc.available:,.0f} ({exc})"
+                f"예산 회수 실패: 회수 요청 {plain_money(decrease, self._currency)}, "
+                f"가용 예산 {plain_money(exc.available, self._currency)} ({exc})"
             ) from exc
 
     async def reserve_for_order(
@@ -1140,7 +1144,10 @@ class Treasury:
                     event.bot_id, event.order_id, total_reserve_market_buy
                 )
                 if not success:
-                    available = self.get_available(event.bot_id)
+                    need = plain_money(total_reserve_market_buy, self._currency)
+                    available = plain_money(
+                        self.get_available(event.bot_id), self._currency
+                    )
                     await self._eventbus.publish(
                         OrderRejectedEvent(
                             order_id=event.order_id,
@@ -1154,8 +1161,7 @@ class Treasury:
                             account_id=self._account_id,
                             reason=(
                                 f"insufficient_budget: "
-                                f"need {total_reserve_market_buy:,.0f}, "
-                                f"available {available:,.0f}"
+                                f"need {need}, available {available}"
                             ),
                             exchange=event.exchange,
                         )
@@ -1240,7 +1246,10 @@ class Treasury:
                     event.bot_id, event.order_id, total_reserve
                 )
                 if not success:
-                    available = self.get_available(event.bot_id)
+                    need = plain_money(total_reserve, self._currency)
+                    available = plain_money(
+                        self.get_available(event.bot_id), self._currency
+                    )
                     await self._eventbus.publish(
                         OrderRejectedEvent(
                             order_id=event.order_id,
@@ -1253,8 +1262,8 @@ class Treasury:
                             order_type=event.order_type,
                             account_id=self._account_id,
                             reason=(
-                                f"insufficient_budget: need {total_reserve:,.0f}, "
-                                f"available {available:,.0f}"
+                                f"insufficient_budget: "
+                                f"need {need}, available {available}"
                             ),
                             exchange=event.exchange,
                         )
@@ -1438,7 +1447,8 @@ class Treasury:
             tx_type="fill",
             amount=fill_value,
             description=(
-                f"{event.side} {event.symbol} {event.quantity} @ {event.price:,.0f}"
+                f"{event.side} {event.symbol} {event.quantity} "
+                f"@ {plain_money(event.price, self._currency)}"
             ),
         )
 
@@ -1567,10 +1577,10 @@ class Treasury:
             description=f"{len(freed)}건 예약 해제, {held}건 유지(열린 주문)",
         )
         logger.info(
-            "봇 정지 예약 해제: %s -- %d건, %s원, 유지 %d건",
+            "봇 정지 예약 해제: %s -- %d건, %s, 유지 %d건",
             bot_id,
             len(freed),
-            f"{total_released:,.0f}",
+            money(total_released, self._currency),
             held,
         )
 
@@ -1628,9 +1638,9 @@ class Treasury:
             )
         if count:
             logger.info(
-                "만료 주문 예약 회수: %d건, %s원 (account=%s)",
+                "만료 주문 예약 회수: %d건, %s (account=%s)",
                 count,
-                f"{total:,.0f}",
+                money(total, self._currency),
                 self._account_id,
             )
 

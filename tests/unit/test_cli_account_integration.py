@@ -421,6 +421,7 @@ class TestTreasuryStatusAccount:
         """--account 옵션으로 계좌별 자금 현황 조회."""
         mock_treasury = MagicMock()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 10000000,
             "purchasable_amount": 8000000,
             "total_evaluation": 12000000,
@@ -451,6 +452,7 @@ class TestTreasuryStatusAccount:
         """--account 미지정 시 Click usage error (필수 옵션)."""
         mock_treasury = MagicMock()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 10000000,
             "purchasable_amount": 8000000,
             "total_evaluation": 12000000,
@@ -477,6 +479,7 @@ class TestTreasuryStatusAccount:
         """JSON 모드에서 --account 필터."""
         mock_treasury = MagicMock()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 10000000,
             "purchasable_amount": 8000000,
             "total_evaluation": 12000000,

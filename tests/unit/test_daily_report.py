@@ -19,7 +19,6 @@ from ante.trade.daily_report import (
     DEFAULT_REPORT_TIME,
     DailyReportScheduler,
     compute_report_time,
-    format_currency,
 )
 from ante.trade.models import PositionSnapshot, TradeRecord, TradeStatus
 from ante.treasury import Treasury
@@ -117,31 +116,6 @@ class TestComputeReportTime:
     def test_late_night(self):
         """23:59 + 30min wraps to 00:29."""
         assert compute_report_time("23:59") == time(0, 29)
-
-
-# ── format_currency ──────────────────────────────────
-
-
-class TestFormatCurrency:
-    def test_krw_positive(self):
-        assert format_currency(1250000.0, "KRW") == "+1,250,000원"
-
-    def test_krw_negative(self):
-        assert format_currency(-500000.0, "KRW") == "-500,000원"
-
-    def test_krw_zero(self):
-        assert format_currency(0.0, "KRW") == "+0원"
-
-    def test_usd_positive(self):
-        assert format_currency(1234.56, "USD") == "+$1,234.56"
-
-    def test_usd_negative(self):
-        assert format_currency(-99.99, "USD") == "-$99.99"
-
-    def test_unknown_currency(self):
-        """Unknown currency code is used as-is."""
-        result = format_currency(100.0, "EUR")
-        assert "EUR" in result
 
 
 # ── run_once: DailyReportEvent always published ──────

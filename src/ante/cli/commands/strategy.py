@@ -13,10 +13,13 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import click
 
 from ante.account.errors import AccountNotFoundError
+from ante.account.models import Account
+from ante.account.presets import account_market
 from ante.cli._validators import reject_invalid_account_id
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import (
     CommandResult,
+    currency_table_lines,
     format_option,
     table_lines,
     with_cli_details,
@@ -37,6 +40,7 @@ from ante.contracts.ipc_client_errors import (
     IPCServerNotRunningError,
 )
 from ante.core.database import OperationalError, is_missing_table
+from ante.core.money import plain_money
 from ante.strategy.exceptions import (
     StrategyAdoptionRequiresApprovalError,
     StrategyError,
@@ -551,7 +555,7 @@ def strategy_summary(
     지표는 ``realized_pnl``/``trade_count``/``win_rate`` 의 **기간별 절대
     집계**다. ``strategy performance`` (계좌별 portfolio-relative) 와 달리
     기본이 모든 계좌이고 ``--account`` 로 한 계좌로 좁힌다. 모든 계좌로
-    낸 요약은 통화가 섞일 수 있다 (``realized_pnl`` 의 통화가 혼합된다).
+    낸 요약은 통화마다 따로 센다.
     """
     if account_id is not None:
         account_id = reject_invalid_account_id(
@@ -615,7 +619,7 @@ def strategy_summary(
         ],
         "monthly": ["year", "month", "realized_pnl", "trade_count", "win_rate"],
     }[period]
-    return CommandResult(data=result, text=tuple(table_lines(rows, columns)))
+    return CommandResult(data=result, text=tuple(currency_table_lines(rows, columns)))
 
 
 async def _load_allocated_budgets(db: Database, account_id: str) -> dict[str, float]:
@@ -674,7 +678,8 @@ def strategy_performance(
 
             try:
                 account_row = await db.fetch_one(
-                    "SELECT 1 FROM accounts WHERE account_id = ?",
+                    "SELECT name, exchange, currency, broker_type FROM accounts "
+                    "WHERE account_id = ?",
                     (account_id,),
                 )
             except OperationalError as e:
@@ -685,6 +690,13 @@ def strategy_performance(
                 raise
             if account_row is None:
                 raise AccountNotFoundError(f"계좌를 찾을 수 없습니다: {account_id}")
+            account = Account(
+                account_id=account_id,
+                name=account_row["name"],
+                exchange=account_row["exchange"],
+                currency=account_row["currency"],
+                broker_type=account_row["broker_type"],
+            )
 
             tracker = PerformanceTracker(db)
             record = records[0]
@@ -698,6 +710,7 @@ def strategy_performance(
                 "strategy_name": record.name,
                 "strategy_id": record.strategy_id,
                 "metrics": asdict(metrics),
+                "currency": account_market(account).currency,
             }
 
     try:
@@ -716,6 +729,10 @@ def strategy_performance(
         raise StrategyNotFoundError(f"전략을 찾을 수 없습니다: {name}")
 
     metrics = result["metrics"]
+    currency = result.pop("currency")
+
+    def shown(name: str) -> str:
+        return plain_money(metrics[name], currency)
 
     sharpe = metrics["sharpe_ratio"]
     mdd = metrics["max_drawdown"]
@@ -733,16 +750,16 @@ def strategy_performance(
         f"  {'승률':15s}: {metrics['win_rate']:.1%}",
         f"  {'승리':15s}: {metrics['winning_trades']}",
         f"  {'패배':15s}: {metrics['losing_trades']}",
-        f"  {'총 손익':15s}: {metrics['total_pnl']:,.0f}",
-        f"  {'순 손익':15s}: {metrics['net_pnl']:,.0f}",
-        f"  {'총 수수료':15s}: {metrics['total_commission']:,.0f}",
-        f"  {'평균 수익':15s}: {metrics['avg_profit']:,.0f}",
-        f"  {'평균 손실':15s}: {metrics['avg_loss']:,.0f}",
+        f"  {'총 손익':15s}: {shown('total_pnl')}",
+        f"  {'순 손익':15s}: {shown('net_pnl')}",
+        f"  {'총 수수료':15s}: {shown('total_commission')}",
+        f"  {'평균 수익':15s}: {shown('avg_profit')}",
+        f"  {'평균 손실':15s}: {shown('avg_loss')}",
         f"  {'수익 팩터':15s}: {metrics['profit_factor']:.2f}",
         f"  {'MDD':15s}: {mdd:.1%}"
         if mdd is not None
         else f"  {'MDD':15s}: N/A (할당 예산 없음)",
-        f"  {'MDD 금액':15s}: {metrics['max_drawdown_amount']:,.0f}",
+        f"  {'MDD 금액':15s}: {shown('max_drawdown_amount')}",
         f"  {'샤프 비율':15s}: {sharpe_text}",
         f"  {'활성 일수':15s}: {metrics['active_days']}",
     ]

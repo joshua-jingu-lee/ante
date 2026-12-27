@@ -414,13 +414,15 @@ _REPORT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "date": "2026-01-02",\n'
         '        "realized_pnl": 1500.0,\n'
         '        "trade_count": 3,\n'
-        '        "win_rate": 66.7\n'
+        '        "win_rate": 66.7,\n'
+        '        "currency": "KRW"\n'
         "      },\n"
         "      {\n"
         '        "date": "2026-01-03",\n'
         '        "realized_pnl": -200.5,\n'
         '        "trade_count": 1,\n'
-        '        "win_rate": 0.0\n'
+        '        "win_rate": 0.0,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -443,7 +445,8 @@ _REPORT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "month": 12,\n'
         '        "realized_pnl": 9000.0,\n'
         '        "trade_count": 20,\n'
-        '        "win_rate": 55.0\n'
+        '        "win_rate": 55.0,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ]\n"
         "  }\n"

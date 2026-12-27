@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from ante.account.errors import AccountDeletedError, AccountSuspendedError
 from ante.account.models import AccountStatus, TradingMode
+from ante.account.presets import account_market
 from ante.account.scoping import require_account_id
 from ante.bot.bot import Bot
 from ante.bot.config import (
@@ -1334,7 +1335,7 @@ class BotManager:
             eventbus=self._eventbus,
             exchange=account.exchange if account else "",
             trading_mode=account.trading_mode.value if account else "",
-            currency=account.currency if account else "",
+            currency=account_market(account).currency if account else "",
             signal_lock=self._get_signal_lock(bot_id),
             blocked=lambda: self._blocking(bot_id),
             stop_reason=lambda: self._stop_reason_of(bot_id),

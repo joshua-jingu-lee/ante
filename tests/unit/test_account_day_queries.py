@@ -189,11 +189,15 @@ class TestTheLatestRowIsNotLost:
         where = seeded(tmp_path, seed_snapshots)
         shown = body(ante(where, "treasury", "portfolio", "history"))
         assert (shown["start_date"], shown["end_date"]) == ("2026-10-29", "2026-11-28")
-        assert {r["date"]: r["total_asset"] for r in shown["data"]} == {
-            "2026-10-29": 3 * 1029.0,
-            "2026-11-27": 3 * 1027.0,
-            "2026-11-28": 1028.0,
-        }
+        rows = [(r["date"], r["currency"], r["total_asset"]) for r in shown["data"]]
+        # 달러의 계좌는 뉴욕과 오클랜드의 둘이고, 28일은 오클랜드의 오늘이다
+        assert rows == [
+            ("2026-10-29", "KRW", 1029.0),
+            ("2026-10-29", "USD", 2058.0),
+            ("2026-11-27", "KRW", 1027.0),
+            ("2026-11-27", "USD", 2054.0),
+            ("2026-11-28", "USD", 1028.0),
+        ]
 
     def test_no_account_is_korean(self, tmp_path: Path, manual_clock: Any) -> None:
         async def nothing(db: Database) -> None:

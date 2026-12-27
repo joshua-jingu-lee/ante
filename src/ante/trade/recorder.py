@@ -13,6 +13,7 @@ from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.account.timezone import StoredDayZones, day_zone
 from ante.core import clock
+from ante.core.money import money
 from ante.core.time import day_first, day_last
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
 from ante.trade.market import market_or_default
@@ -184,23 +185,24 @@ class TradeRecorder:
                 if self._instrument_service is not None
                 else f"`{event.symbol}`"
             )
+            currency = market_or_default(
+                self._market, event.account_id, warn=False
+            ).currency
+            avg_price = money(position["avg_entry_price"], currency)
             base_msg = (
                 f"봇 `{event.bot_id}`\n"
                 f"종목: {symbol_label}\n"
-                f"{side_label} {event.quantity}주 @ {event.price:,.0f}원"
+                f"{side_label} {event.quantity}주 @ {money(event.price, currency)}"
             )
             if event.side == "buy":
-                base_msg += (
-                    f"\n누적 {position['quantity']:.0f}주"
-                    f" · 평단가 {position['avg_entry_price']:,.0f}원"
-                )
+                base_msg += f"\n누적 {position['quantity']:.0f}주 · 평단가 {avg_price}"
             else:
                 pnl = position["realized_pnl"]
                 pnl_sign = "+" if pnl >= 0 else ""
                 base_msg += (
                     f"\n잔여 {position['quantity']:.0f}주"
-                    f" · 평단가 {position['avg_entry_price']:,.0f}원"
-                    f"\n실현 손익 {pnl_sign}{pnl:,.0f}원"
+                    f" · 평단가 {avg_price}"
+                    f"\n실현 손익 {pnl_sign}{money(pnl, currency)}"
                 )
             await self._eventbus.publish(
                 NotificationEvent(

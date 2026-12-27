@@ -48,6 +48,7 @@ class _Harness:
         treasury.deallocate = AsyncMock(return_value=None)
         treasury.set_account_balance = AsyncMock(return_value=None)
         treasury.account_balance = 2500.0
+        treasury.currency = "KRW"
         self.treasury = treasury
         treasury_manager = MagicMock()
         treasury_manager.get = MagicMock(return_value=treasury)
@@ -128,7 +129,14 @@ async def test_budget_command_passes_the_bot_and_the_float_amount(
     response = await harness.send(
         command, {"account_id": "acct-2", "bot_id": "b-7", "amount": 1500.5}
     )
-    assert response == _ok({"account_id": "acct-2", "bot_id": "b-7", "success": True})
+    assert response == _ok(
+        {
+            "account_id": "acct-2",
+            "bot_id": "b-7",
+            "success": True,
+            "currency": "KRW",
+        }
+    )
     harness.bot_manager.get_bot.assert_called_once_with("b-7")
     harness.treasury_manager.get.assert_called_once_with("acct-2")
     service = getattr(harness.treasury, method)
@@ -197,7 +205,11 @@ async def test_set_balance_passes_the_balance_and_audits_it() -> None:
     assert response["status"] == "ok"
     result = dict(response["result"])
     assert isinstance(result.pop("updated_at"), str)
-    assert result == {"account_id": "acct-2", "total_balance": 2500.0}
+    assert result == {
+        "account_id": "acct-2",
+        "total_balance": 2500.0,
+        "currency": "KRW",
+    }
     harness.treasury_manager.get.assert_called_once_with("acct-2")
     harness.treasury.set_account_balance.assert_awaited_once_with(1234567.5)
     assert _typed(harness.treasury.set_account_balance.await_args.args[0]) == (

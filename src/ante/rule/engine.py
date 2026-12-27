@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.account.errors import AccountDeletedException
 from ante.account.gate import account_status_block_reason, build_not_ready_notification
+from ante.account.presets import account_market
 from ante.account.timezone import day_zone
 from ante.broker.order_types import account_order_types
 from ante.core import clock
@@ -1324,7 +1325,6 @@ class RuleEngine:
             return
 
         account_status = "active"
-        currency = "KRW"
         trading_hours_start = "09:00"
         trading_hours_end = "15:30"
         account_timezone = "Asia/Seoul"
@@ -1333,7 +1333,6 @@ class RuleEngine:
             try:
                 account = await self._account_service.get(self._account_id)
                 account_status = account.status.value
-                currency = account.currency
                 trading_hours_start = account.trading_hours_start
                 trading_hours_end = account.trading_hours_end
                 account_timezone = account.timezone
@@ -1343,6 +1342,7 @@ class RuleEngine:
                 )
 
         zone = day_zone(account)
+        currency = account_market(account).currency
         today = local_date(clock.now(UTC), zone)
         treasury_data, input_failure = await self._query_treasury_data(
             bot_id=event.bot_id, today=today
@@ -1634,7 +1634,6 @@ class RuleEngine:
             return
 
         account_status = "active"
-        currency = "KRW"
         trading_hours_start = "09:00"
         trading_hours_end = "15:30"
         account_timezone = "Asia/Seoul"
@@ -1643,7 +1642,6 @@ class RuleEngine:
             try:
                 account = await self._account_service.get(self._account_id)
                 account_status = account.status.value
-                currency = account.currency
                 trading_hours_start = account.trading_hours_start
                 trading_hours_end = account.trading_hours_end
                 account_timezone = account.timezone
@@ -1653,6 +1651,7 @@ class RuleEngine:
                 )
 
         zone = day_zone(account)
+        currency = account_market(account).currency
         today = local_date(clock.now(UTC), zone)
         treasury_data, _ = await self._query_treasury_data(
             bot_id=event.bot_id, today=today

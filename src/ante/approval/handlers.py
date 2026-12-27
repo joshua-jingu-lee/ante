@@ -20,6 +20,7 @@ from ante.bot.exceptions import BotNotFoundError, InvalidBotIdError
 from ante.bot.lifecycle import ALIVE_SHOWN, IntentReason
 from ante.bot.manager import require_budget_target
 from ante.core.account_id import InvalidAccountIdError
+from ante.core.money import money
 from ante.report.models import ReportStatus
 from ante.strategy.registry import StrategyStatus
 
@@ -496,8 +497,8 @@ def _validate_budget_change(
         return [
             ValidationResult(
                 "warn",
-                f"미할당 잔액({treasury.unallocated:,.0f}원) "
-                f"< 증액분({amount_diff:,.0f}원)",
+                f"미할당 잔액({money(treasury.unallocated, treasury.currency)}) "
+                f"< 증액분({money(amount_diff, treasury.currency)})",
                 "system:treasury",
             )
         ]

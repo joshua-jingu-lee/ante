@@ -6,6 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from ante.account.presets import account_market
 from ante.treasury.treasury import Treasury
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ class TreasuryManager:
             db=self._db,
             eventbus=self._eventbus,
             account_id=account.account_id,
-            currency=account.currency,
+            currency=account_market(account).currency,
             buy_commission_rate=float(account.buy_commission_rate),
             sell_commission_rate=float(account.sell_commission_rate),
             market_order_reserve_buffer_rate=account.market_order_reserve_buffer_rate,

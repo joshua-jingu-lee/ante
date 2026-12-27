@@ -299,6 +299,7 @@ class TestTreasuryStatusFormatOption:
         mock_treasury = MagicMock()
         db = _mock_db()
         mock_treasury.get_summary.return_value = {
+            "currency": "KRW",
             "account_balance": 1000000,
             "purchasable_amount": 800000,
             "total_evaluation": 1200000,

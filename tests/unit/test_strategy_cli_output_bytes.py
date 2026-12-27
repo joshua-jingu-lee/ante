@@ -307,7 +307,14 @@ def _invoke(
     registry = _registry(branch)
     tracker = _tracker(branch)
     db = AsyncMock()
-    db.fetch_one = AsyncMock(return_value={"1": 1})
+    db.fetch_one = AsyncMock(
+        return_value={
+            "name": "acc-1",
+            "exchange": "KRX",
+            "currency": "KRW",
+            "broker_type": "test",
+        }
+    )
     db.fetch_all = AsyncMock(return_value=[])
 
     @asynccontextmanager
@@ -709,13 +716,15 @@ _STRATEGY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "date": "2026-01-02",\n'
         '        "realized_pnl": 15000.0,\n'
         '        "trade_count": 3,\n'
-        '        "win_rate": 0.67\n'
+        '        "win_rate": 0.67,\n'
+        '        "currency": "KRW"\n'
         "      },\n"
         "      {\n"
         '        "date": "2026-01-03",\n'
         '        "realized_pnl": -5000.0,\n'
         '        "trade_count": 1,\n'
-        '        "win_rate": 0.0\n'
+        '        "win_rate": 0.0,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ]\n"
         "  }\n"
@@ -743,6 +752,7 @@ _STRATEGY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "realized_pnl": 42000.0,\n'
         '        "trade_count": 7,\n'
         '        "win_rate": 0.57,\n'
+        '        "currency": "KRW",\n'
         '        "week_label": "01-05 ~ 01-11"\n'
         "      }\n"
         "    ]\n"
@@ -767,7 +777,8 @@ _STRATEGY_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '        "month": 1,\n'
         '        "realized_pnl": 120000.0,\n'
         '        "trade_count": 21,\n'
-        '        "win_rate": 0.62\n'
+        '        "win_rate": 0.62,\n'
+        '        "currency": "KRW"\n'
         "      }\n"
         "    ]\n"
         "  }\n"

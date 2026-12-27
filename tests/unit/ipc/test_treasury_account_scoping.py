@@ -44,6 +44,7 @@ def _make_svc(*, bot: object | None) -> MagicMock:
     fake_bot_manager.get_bot.return_value = bot
 
     fake_treasury = MagicMock()
+    fake_treasury.currency = "KRW"
     fake_treasury.allocate = AsyncMock(return_value=True)
     fake_treasury.deallocate = AsyncMock(return_value=True)
     fake_treasury_manager = MagicMock()
@@ -145,7 +146,12 @@ async def test_allocate_passes_when_account_matches() -> None:
         "cli-user",
     )
 
-    assert result == {"account_id": "acc-a", "bot_id": "bot-1", "success": True}
+    assert result == {
+        "account_id": "acc-a",
+        "bot_id": "bot-1",
+        "success": True,
+        "currency": "KRW",
+    }
     svc.treasury_manager.get.assert_called_once_with("acc-a")
     svc.treasury_manager.get.return_value.allocate.assert_awaited_once_with(
         "bot-1", 1000.0
@@ -162,7 +168,12 @@ async def test_deallocate_passes_when_account_matches() -> None:
         "cli-user",
     )
 
-    assert result == {"account_id": "acc-a", "bot_id": "bot-1", "success": True}
+    assert result == {
+        "account_id": "acc-a",
+        "bot_id": "bot-1",
+        "success": True,
+        "currency": "KRW",
+    }
     svc.treasury_manager.get.assert_called_once_with("acc-a")
     svc.treasury_manager.get.return_value.deallocate.assert_awaited_once_with(
         "bot-1", 1000.0
@@ -222,7 +233,12 @@ async def test_allocate_legacy_none_account_id_not_blocked() -> None:
         "cli-user",
     )
 
-    assert result == {"account_id": "acc-a", "bot_id": "bot-1", "success": True}
+    assert result == {
+        "account_id": "acc-a",
+        "bot_id": "bot-1",
+        "success": True,
+        "currency": "KRW",
+    }
     svc.treasury_manager.get.return_value.allocate.assert_awaited_once_with(
         "bot-1", 1000.0
     )
@@ -238,7 +254,12 @@ async def test_deallocate_legacy_none_account_id_not_blocked() -> None:
         "cli-user",
     )
 
-    assert result == {"account_id": "acc-a", "bot_id": "bot-1", "success": True}
+    assert result == {
+        "account_id": "acc-a",
+        "bot_id": "bot-1",
+        "success": True,
+        "currency": "KRW",
+    }
     svc.treasury_manager.get.return_value.deallocate.assert_awaited_once_with(
         "bot-1", 1000.0
     )
