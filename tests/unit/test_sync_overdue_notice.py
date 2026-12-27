@@ -8,13 +8,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import ante.treasury.treasury as treasury_module
+from ante.account.models import TradingMode
 from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import NotificationEvent
+from ante.treasury.treasury import Treasury
 from tests.unit._exposure_rig import (
     INTERVAL,
     NO_BALANCE,
@@ -33,6 +36,7 @@ from tests.unit._unfinished_rig import NOTICE, bind
 
 OVERDUE = "잔고 동기화가 기한을 넘김 — 직접 확인 필요"
 RECOVERED = "잔고 동기화 회복"
+OTHER = "acc-b"
 SIX_HOURS = 6 * 3600
 DAY_SECONDS = 24 * 3600
 
@@ -206,6 +210,62 @@ async def test_a_flapping_day_is_told_every_six_hours(loop: Loop) -> None:
         for outcome in (NO_HOLDINGS, NO_HOLDINGS, WHOLE):
             await loop.turn(outcome)
     assert loop.told() == [OVERDUE, RECOVERED] * 4
+
+
+class _ByAccount:
+    """한 서버의 계좌마다의 루프에 저마다의 쉼을 준다."""
+
+    def __init__(self, loops: dict[str, Loop]) -> None:
+        self.loops = loops
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    async def sleep(self, seconds: float) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        await self.loops[task.get_name()].sleep(seconds)
+
+
+async def test_two_accounts_are_told_and_recover_on_their_own(
+    loop: Loop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """한 계좌의 알림이 6시간 안의 다른 계좌의 알림을 막지 않고, 회복도 계좌마다다."""
+    desk = loop.desk
+    second = Treasury(
+        desk.db, desk.bus, account_id=OTHER, trading_mode=TradingMode.LIVE
+    )
+    view: Any = SimpleNamespace(**{**vars(desk), "treasury": second})
+    other = Loop(view)
+    names = {
+        f"treasury-balance-sync-{ACCOUNT}": loop,
+        f"treasury-balance-sync-{OTHER}": other,
+    }
+    monkeypatch.setattr(treasury_module, "asyncio", _ByAccount(names))
+    seen = desk.seen[NotificationEvent]
+
+    def told() -> list[tuple[str, str]]:
+        found = [(e.title, e.message.splitlines()[0]) for e in seen]
+        seen.clear()
+        return found
+
+    try:
+        await loop.start(WHOLE)
+        await other.start(WHOLE)
+        for _ in range(3):
+            await loop.turn(NO_BALANCE)
+            await other.turn(WHOLE, 0)
+        assert told() == [(OVERDUE, f"계좌 `{ACCOUNT}`")]
+        for _ in range(3):
+            await other.turn(NO_BALANCE)
+            await loop.turn(NO_BALANCE, 0)
+        assert told() == [(OVERDUE, f"계좌 `{OTHER}`")]
+        await loop.turn(WHOLE)
+        assert told() == [(RECOVERED, f"계좌 `{ACCOUNT}`")]
+        await other.turn(WHOLE, 0)
+        assert told() == [(RECOVERED, f"계좌 `{OTHER}`")]
+    finally:
+        await second.stop_sync()
 
 
 async def test_one_failure_is_told_when_the_next_sync_blocks(loop: Loop) -> None:
