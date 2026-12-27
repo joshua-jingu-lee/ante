@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -26,6 +27,7 @@ from tests.unit._kis_wire import Wire, adapter
 from tests.unit._stop_limit_bench import (
     ACCT,
     BOT,
+    MISSING,
     TEN,
     TODAY,
     Bench,
@@ -33,6 +35,7 @@ from tests.unit._stop_limit_bench import (
     bench,
     own,
     stranger,
+    told,
 )
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, signal
 from tests.unit._unfinished_rig import (
@@ -348,3 +351,39 @@ def test_a_row_seen_in_an_unfinished_poll_is_seen() -> None:
     """받은 쪽에서 자기 행을 본 주문은 없다고 하지 않는다."""
     polls = [(True, []), (True, []), (False, [own()]), *[(True, [])] * 4]
     assert judged(polls) == [[]] * 7
+
+
+@pytest.mark.parametrize("kind", ["cancelled", "cancel_row", "unknown"])
+def test_an_unfinished_poll_without_the_row_does_not_break_the_streak(
+    kind: str,
+) -> None:
+    """받지 못한 쪽에 있을 수 있는 행이다. 끝까지 온 폴에 없을 때만 셈이 0이 된다."""
+    wanted, seen, unseen = KINDS[kind]
+    between = [(True, seen), (False, unseen), (True, seen)]
+    assert [wanted in told for told in judged(between)] == [False, False, True]
+    whole = [(True, seen), (True, unseen), (True, seen)]
+    assert not any(wanted in told for told in judged(whole))
+
+
+async def test_a_whole_history_is_judged_as_whole_when_the_holdings_do_not_end(
+    bench: Bench,
+) -> None:
+    """메우기의 보유가 끝까지 오지 않은 폴도 이력의 감시는 온전한 판정을 한다."""
+    await bench.order()
+    await bench.order("0000000002", side="buy", order_type="limit", stop_price=None)
+    broker = adapter(Wire(), is_paper=True)
+
+    async def reply(
+        method: str, url: str, *_: Any, **__: Any
+    ) -> tuple[dict[str, Any], str]:
+        whole = url.endswith("inquire-daily-ccld")
+        return {"rt_cd": "0", "output1": []}, "D" if whole else "F"
+
+    broker._request_with_cont = reply  # type: ignore[method-assign]
+    bench.broker = broker
+    bench.scheduler = bench.new_scheduler(trade_service=AsyncMock())
+    before = len(bench.alerts)
+    for _ in range(3):
+        with pytest.raises(APIError):
+            await bench.scheduler._poll_and_apply()
+    assert told(bench.alerts[before:]) == [(MISSING, ("1",))]
