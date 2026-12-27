@@ -31,12 +31,29 @@ _HISTORY_EFFECT = (
 )
 _PENDING_EFFECT = "증권사 앱에서 미체결 주문을 확인하세요."
 
+_MISMATCH_EFFECT = (
+    "그 주문의 체결은 반영되지 않고, 지난 날의 주문이 열린 것으로 남을 수 있습니다. "
+    "증권사 앱에서 주문과 체결을 확인하세요."
+)
+
 _OTHER = "증권사 앱에서 같은 목록을 확인하세요."
 
 _QUERIES = {
     "inquire-balance": ("잔고", _HOLDINGS_EFFECT, "positions"),
     "inquire-daily-ccld": ("체결 내역", _HISTORY_EFFECT, "order-history"),
     "inquire-psbl-rvsecncl": ("미체결", _PENDING_EFFECT, "order-history"),
+    "inquire-ccnl": ("체결 내역", _HISTORY_EFFECT, "order-history"),
+    "inquire-nccs": ("미체결", _PENDING_EFFECT, "order-history"),
+    "order-history-mismatch": (
+        "체결 내역의 맞지 않는 주문",
+        _MISMATCH_EFFECT,
+        "order-history",
+    ),
+    "open-orders-mismatch": (
+        "미체결의 맞지 않는 주문",
+        _MISMATCH_EFFECT,
+        "order-history",
+    ),
 }
 
 
