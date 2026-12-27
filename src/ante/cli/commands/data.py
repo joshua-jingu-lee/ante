@@ -95,7 +95,7 @@ def data_list(
             svc = InstrumentService(db)
             await svc.load_readonly()
             for item in items:
-                item["name"] = svc.get_name(item["symbol"])
+                item["name"] = svc.get_name(item["symbol"], "KRX")
             return items
 
     try:

@@ -827,17 +827,16 @@ class TelegramCommandReceiver:
         if self._instrument_service is None:
             return ", ".join(symbols)
 
-        exchange = "KRX"
+        account_id = bot.config.account_id
+        if not account_id or self._account_service is None:
+            return ", ".join(symbols)
         try:
-            account_id = bot.config.account_id
-            if account_id and self._account_service is not None:
-                account = await self._account_service.get(account_id)
-                exchange = account.exchange
+            exchange = (await self._account_service.get(account_id)).exchange
         except Exception:
             logger.warning(
-                "보유종목 exchange 해석 실패 — KRX 기본값 사용", exc_info=True
+                "보유종목의 거래소를 읽지 못함 — 종목 코드만 적는다", exc_info=True
             )
-            exchange = "KRX"
+            return ", ".join(symbols)
 
         return ", ".join(
             self._instrument_service.format_label(symbol, exchange, markdown=False)

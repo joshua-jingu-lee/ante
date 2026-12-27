@@ -178,6 +178,7 @@ class PerformanceTracker:
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
+        asked = f"trades t WHERE {' AND '.join(conditions)}", tuple(params)
         if start_date:
             conditions.append(f"{_DAY} >= ?")
             params.append(start_date)
@@ -202,6 +203,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await zones.require(self._db, *asked)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -312,6 +314,7 @@ class PerformanceTracker:
             params.append(strategy_id)
 
         where = " AND ".join(conditions)
+        asked = f"trades t WHERE {where}", tuple(params)
         query = f"""
             SELECT
                 date({_DAY}, 'weekday 0', '-6 days') AS week_start,
@@ -329,6 +332,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await zones.require(self._db, *asked)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -386,6 +390,7 @@ class PerformanceTracker:
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
+        asked = f"trades t WHERE {' AND '.join(conditions)}", tuple(params)
         if year:
             conditions.append(f"strftime('%Y', {_DAY}) = ?")
             params.append(str(year))
@@ -408,6 +413,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
+            await zones.require(self._db, *asked)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )

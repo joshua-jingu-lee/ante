@@ -99,18 +99,18 @@ class InstrumentService:
             await self._warm_cache()
             logger.info("캐시 재로드 완료 (%d건)", len(self._cache))
 
-    async def get(self, symbol: str, exchange: str = "KRX") -> Instrument | None:
+    async def get(self, symbol: str, exchange: str) -> Instrument | None:
         """(symbol, exchange) 조회. 캐시 TTL 체크."""
         await self._ensure_cache()
         return self._cache.get((symbol, exchange))
 
-    def get_name(self, symbol: str, exchange: str = "KRX") -> str:
+    def get_name(self, symbol: str, exchange: str) -> str:
         """종목명 동기 조회(캐시만, TTL 무시). 캐시 미스나 빈 name이면 symbol 반환."""
         inst = self._cache.get((symbol, exchange))
         return inst.name if inst and inst.name else symbol
 
     def format_label(
-        self, symbol: str, exchange: str = "KRX", *, markdown: bool = False
+        self, symbol: str, exchange: str, *, markdown: bool = False
     ) -> str:
         """알림용 ``{symbol} (종목명)`` 병기 라벨을 동기 반환한다(캐시만, TTL 무시).
 

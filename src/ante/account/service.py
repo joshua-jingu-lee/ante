@@ -8,7 +8,7 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ante.account.crypto import decrypt_credentials, encrypt_credentials
 from ante.account.errors import (
@@ -42,12 +42,12 @@ from ante.account.presets import (
     BROKER_PRESETS,
     VIRTUAL_ONLY_BROKER_TYPES,
     Market,
-    account_market,
     is_real_market,
+    market_of,
 )
 from ante.account.readiness import ReadinessFlag, is_flag_exempt
 from ante.account.scoping import require_account_id, validate_new_account_id
-from ante.account.timezone import day_zone, validate_iana_timezone
+from ante.account.timezone import day_zone, day_zone_of, validate_iana_timezone
 from ante.core import clock
 from ante.core.database import (
     OperationalError,
@@ -299,6 +299,15 @@ def _reject_missing_credentials(broker_type: str, credentials: dict[str, Any]) -
         )
 
 
+class _Place(NamedTuple):
+    """계좌의 시장과 하루를 정하는 저장된 칸."""
+
+    broker_type: str
+    exchange: str
+    currency: str
+    timezone: str
+
+
 class AccountService:
     """계좌 CRUD, 상태 관리, 브로커 인스턴스 생성."""
 
@@ -306,6 +315,7 @@ class AccountService:
         self._db = db
         self._eventbus = eventbus
         self._accounts: dict[str, Account] = {}
+        self._places: dict[str, _Place] = {}
         self._brokers: dict[str, BrokerAdapter] = {}
         self._broker_locks: dict[str, asyncio.Lock] = {}
         self._runtime_started: bool = False
@@ -354,6 +364,14 @@ class AccountService:
                 invalid_timezone_account_ids.append(account.account_id)
             _warn_stored_mismatch(account)
             self._accounts[account.account_id] = account
+        for row in await self._db.fetch_all(
+            "SELECT account_id, broker_type, exchange, currency, timezone "
+            "FROM accounts WHERE status = ?",
+            (AccountStatus.DELETED,),
+        ):
+            self._places[row["account_id"]] = _Place(
+                *(row[name] for name in _Place._fields)
+            )
         logger.info("AccountService 초기화 완료: %d개 계좌 로드", len(self._accounts))
         if invalid_timezone_account_ids:
             logger.warning(
@@ -509,7 +527,7 @@ class AccountService:
         )
         if row is None:
             raise AccountNotFoundError(f"계좌를 찾을 수 없습니다: {account_id}")
-        return _row_to_account(row)
+        return self._remember(_row_to_account(row))
 
     def get_sync(self, account_id: str) -> Account | None:
         """동기 캐시 조회. 인메모리에 있는 계좌만 반환, 없으면 None.
@@ -519,22 +537,31 @@ class AccountService:
         return self._accounts.get(account_id)
 
     def day_zone(self, account_id: str) -> tzinfo:
-        """메모리의 계좌의 하루의 시간대. 없는 계좌면 경고하고 한국 시각이다."""
-        account = self._accounts.get(account_id)
-        if account is None:
-            logger.warning(
-                "모르는 계좌의 하루를 한국 시각으로 센다: account=%s", account_id
-            )
-        return day_zone(account)
+        """읽은 계좌(삭제된 것 포함)의 하루의 시간대. 모르면 예외다."""
+        place = self._place(account_id)
+        return day_zone_of(place.broker_type, place.timezone)
 
     def market(self, account_id: str) -> Market:
-        """메모리의 계좌의 시장. 없는 계좌면 경고하고 ``KRX`` 와 ``KRW`` 다."""
+        """읽은 계좌(삭제된 것 포함)의 시장. 모르면 예외다."""
+        place = self._place(account_id)
+        return market_of(place.broker_type, place.exchange, place.currency)
+
+    def _remember(self, account: Account) -> Account:
+        """메모리에 두지 않는 계좌의 시장과 하루의 재료를 기억한다."""
+        self._places[account.account_id] = _Place(
+            *(getattr(account, name) for name in _Place._fields)
+        )
+        return account
+
+    def _place(self, account_id: str) -> _Place:
+        """메모리의 계좌를 먼저 보고, 없으면 기억을 쓴다."""
         account = self._accounts.get(account_id)
-        if account is None:
-            logger.warning(
-                "모르는 계좌의 거래를 KRX와 KRW로 적는다: account=%s", account_id
-            )
-        return account_market(account)
+        if account is not None:
+            self._remember(account)
+        place = self._places.get(account_id)
+        if place is None:
+            raise AccountNotFoundError(f"계좌를 찾을 수 없습니다: {account_id}")
+        return place
 
     async def list(self, status: AccountStatus | None = None) -> list[Account]:
         """계좌 목록 조회. DELETED 제외가 기본."""
@@ -544,7 +571,7 @@ class AccountService:
                     "SELECT * FROM accounts WHERE status = ?",
                     (AccountStatus.DELETED,),
                 )
-                return [_row_to_account(row) for row in rows]
+                return [self._remember(_row_to_account(row)) for row in rows]
             return [a for a in self._accounts.values() if a.status == status]
         return list(self._accounts.values())
 
@@ -934,6 +961,7 @@ class AccountService:
             raise
         self._unpersisted_suspensions.discard(account_id)
 
+        self._remember(account)
         self._accounts.pop(account_id, None)
         self._brokers.pop(account_id, None)
 

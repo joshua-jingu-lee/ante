@@ -44,7 +44,7 @@ class PositionReconciler:
         self._account_service = account_service
 
     def _symbol_label(self, account_id: str, symbol: str) -> str:
-        """알림용 ``\\`{symbol}\\` (종목명)`` 라벨. 계좌를 못 찾으면 ``KRX`` 의 이름."""
+        """알림용 ``\\`{symbol}\\` (종목명)`` 라벨. 계좌를 못 찾으면 코드만."""
         if self._instrument_service is None:
             return f"`{symbol}`"
         account = (
@@ -52,8 +52,10 @@ class PositionReconciler:
             if self._account_service is not None
             else None
         )
+        if account is None:
+            return f"`{symbol}`"
         return self._instrument_service.format_label(
-            symbol, "KRX" if account is None else account.exchange, markdown=True
+            symbol, account.exchange, markdown=True
         )
 
     async def reconcile(

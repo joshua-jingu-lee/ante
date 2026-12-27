@@ -14,7 +14,6 @@ from ante.account.errors import (
 )
 from ante.account.models import missing_required_credentials
 from ante.account.presets import BROKER_PRESETS
-from ante.account.timezone import day_zone
 from ante.contracts.cli_errors import ConfigUnsupportedKeyError, InvalidDateRangeError
 from ante.contracts.order_history import public_order_history
 from ante.core import clock
@@ -1173,7 +1172,7 @@ async def _handle_broker_order_history(
 
     start, end = request.from_date, request.to_date
     if (start is None) != (end is None):
-        zone = day_zone(svc.account.get_sync(request.account_id))
+        zone = svc.account.day_zone(request.account_id)
         default_start, default_end = default_order_history_range(
             local_date(clock.now(UTC), zone)
         )
