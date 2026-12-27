@@ -21,6 +21,7 @@ from ante.eventbus.events import (
     OrderCancelFailedEvent,
     OrderCancelledEvent,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -29,7 +30,6 @@ from tests.unit._stop_limit_rig import (
     Hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 from tests.unit.test_stop_limit_halt_live import _exhaust, _kill, _suspend

@@ -25,6 +25,7 @@ from ante.eventbus.events import (
 )
 from ante.main import _shutdown
 from ante.trade.fill_outbox import make_fill_dedup_key
+from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
@@ -35,7 +36,6 @@ from tests.unit._budget_overlap_rig import (
     copy_files,
     count,
     ledger_problems,
-    until,
     within,
 )
 from tests.unit.test_bot_gateway_refusal import Hold

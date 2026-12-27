@@ -50,6 +50,7 @@ from tests.e2e import test_stop_before_settlement as scenario
 from tests.e2e.harness import DaemonHarness
 from tests.e2e.judges import judge_ledger
 from tests.e2e.netguard import cancel_gate
+from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import (
     ALLOCATED,
     BOT,
@@ -57,7 +58,6 @@ from tests.unit._budget_overlap_rig import (
     VIRTUAL,
     Stack,
     signal,
-    until,
     within,
 )
 from tests.unit._readiness_gate_helpers import make_account, ready_registry

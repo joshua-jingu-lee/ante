@@ -13,6 +13,7 @@ import pytest
 from ante.bot.exceptions import BotError
 from ante.eventbus.events import OrderCancelledEvent, OrderRejectedEvent
 from ante.trade.models import TradeStatus
+from tests.unit._async_test_utils import until
 from tests.unit._stop_limit_rig import (
     BOT,
     COST,
@@ -27,7 +28,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 

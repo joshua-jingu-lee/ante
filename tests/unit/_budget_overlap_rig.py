@@ -56,8 +56,6 @@ LIVE = "live"
 ALLOCATED = 1_000_000.0
 WAIT_SECONDS = 10.0
 
-# 읽을 때 묶는다 — 테스트가 asyncio.sleep을 가짜로 바꿔도 실제로 쉰다.
-_real_sleep = asyncio.sleep
 
 RESERVING = frozenset({"bot_budgets", "treasury_reservations"})
 RECORDING = frozenset({"trades", "positions"})
@@ -65,15 +63,6 @@ SETTLING = frozenset({"bot_budgets", "treasury_transactions"})
 
 _WRITTEN = re.compile(r"\b(?:INTO|UPDATE|DELETE FROM)\s+(\w+)", re.I)
 _FIELDS = ("allocated", "available", "reserved", "spent", "returned")
-
-
-async def until(condition: Callable[[], object], what: str) -> None:
-    """조건이 설 때까지 1밀리초씩 쉰다. 기한을 넘기면 기다린 것을 적고 실패한다."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + WAIT_SECONDS
-    while not condition():
-        assert loop.time() < end, f"{WAIT_SECONDS}초 안에 서지 않았다: {what}"
-        await _real_sleep(0.001)
 
 
 async def within[T](awaitable: Awaitable[T]) -> T:
