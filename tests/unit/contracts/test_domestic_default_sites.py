@@ -186,6 +186,9 @@ SITES: dict[str, dict[Site, int]] = {
         ): 2,
     },
     "응답에 통화가 없을 때. 같은 버전의 서버와 자금은 늘 싣는다": {
+        # 국내 어댑터와 가짜 증권사의 잔고의 응답은 통화를 싣지 않는다. 그 응답은
+        # 원화다. 해외 어댑터는 늘 싣는다(``test_overseas_adapter_sites`` 가 잠근다)
+        ("cli/commands/broker.py", "balance", "KRW"): 1,
         ("cli/commands/treasury.py", "set_balance", "KRW"): 1,
         ("cli/commands/treasury.py", "allocate", "KRW"): 1,
         ("cli/commands/treasury.py", "deallocate", "KRW"): 1,

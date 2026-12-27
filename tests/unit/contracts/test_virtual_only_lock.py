@@ -359,4 +359,5 @@ async def test_a_virtual_account_sends_no_order(
             ends = await within(_pour(made))
             assert not [e for e in ends if isinstance(e, OrderSubmittedEvent)]
             assert bool([e for e in ends if isinstance(e, OrderFilledEvent)]) is known
-            assert {url.rpartition("/")[2] for url in made.net.sent} <= {"tokenP"}
+            assert made.net.orders == []
+            assert set(made.net.queries) <= {"token"}

@@ -116,6 +116,27 @@ class Net:
             f"{method} {url}" for wire in self.wires for method, url, _ in wire.calls
         ]
 
+    @property
+    def orders(self) -> list[str]:
+        """주문, 취소, 정정. 토큰의 발급 밖의 모든 ``GET`` 아닌 요청이다."""
+        return [
+            line
+            for line in self.sent
+            if not line.startswith("GET ") and _name(line) != "token"
+        ]
+
+    @property
+    def queries(self) -> list[str]:
+        """나간 조회와 토큰의 이름. 주문은 들지 않는다."""
+        return [_name(line) for line in self.sent if line not in self.orders]
+
+
+def _name(line: str) -> str:
+    """조회의 이름. 토큰과 종목 파일이 아니면 경로의 끝이다."""
+    if line.endswith("/oauth2/tokenP"):
+        return "token"
+    return "master" if ".cod.zip" in line else line.rpartition("/")[2]
+
 
 OUTCOMES = (
     OrderRejectedEvent,

@@ -6,11 +6,11 @@
   "audit": 979,
   "backtest": 1517,
   "bot": 9029,
-  "broker-adapter": 20344,
+  "broker-adapter": 21394,
   "cli": 9251,
   "config": 2671,
   "contracts": 8496,
-  "core": 4903,
+  "core": 4912,
   "data-feed": 6440,
   "data-pipeline": 2445,
   "eventbus": 1559,
@@ -23,5 +23,5 @@
   "rule-engine": 6698,
   "strategy": 7255,
   "trade": 6484,
-  "treasury": 5736
+  "treasury": 5748
 }

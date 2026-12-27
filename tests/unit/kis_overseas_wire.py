@@ -32,9 +32,11 @@ class Reply:
     content: Any = None
 
     @classmethod
-    def of(cls, payload: Any, status: int = 200) -> Reply:
-        """JSON 본문의 답."""
-        return cls(status=status, chunks=(json.dumps(payload).encode(),))
+    def of(cls, payload: Any, status: int = 200, tr_cont: str | None = None) -> Reply:
+        """JSON 본문의 답. ``tr_cont`` 를 주면 그 머리말을 싣는다."""
+        headers = {} if tr_cont is None else {"tr_cont": tr_cont}
+        body = json.dumps(payload).encode()
+        return cls(status=status, chunks=(body,), headers=headers)
 
 
 Answer = Reply | Callable[[dict[str, str]], Reply]

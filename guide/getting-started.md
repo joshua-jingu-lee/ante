@@ -204,7 +204,7 @@ ante instrument sync --exchange US
 
 - 실제 시세를 읽으려면 `is_paper=false`와 실전투자의 앱 키가 필요합니다. 적지 않으면 모의투자의 서버로 붙고, 모의투자는 분봉을 주지 않습니다. 어느 쪽이든 주문은 증권사로 나가지 않습니다.
 - 서버는 미국의 종목명을 스스로 받지 않습니다. 위의 `instrument sync`로 받은 이름은 다음 기동부터 보입니다.
-- 증권사의 잔고 조회가 아직 없어 `ante broker status`는 연결된 뒤에도 `healthy: false`를 답합니다. `ante broker balance`와 `ante broker positions`는 오류로 끝납니다.
+- `ante broker status`, `ante broker balance`, `ante broker positions`는 이 계좌의 앱 키로 증권사의 통장을 읽습니다. 잔고는 달러이고, 증권사로 나가는 것은 조회와 토큰의 발급뿐입니다. 가상 체결의 예산과 보유는 여기에 나오지 않습니다.
 
 인증정보는 이후 `ante account set-credentials <ACCOUNT_ID>`로 동일한 `--credential-env` / `--credential-file` 채널을 통해 갱신할 수 있습니다. 도메인 specialize 옵션(`--app-key-env` 등)은 제공되지 않으며, generic credential 계약만 사용합니다.
 

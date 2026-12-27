@@ -11,6 +11,7 @@ import itertools
 import json
 import math
 import sqlite3
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import closing
 from contextvars import ContextVar
@@ -42,6 +43,7 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderSubmittedEvent,
 )
+from ante.gateway.rate_limiter import RateLimitConfig
 from ante.ipc import registry as ipc_registry
 from ante.ipc import requests as ipc_requests
 from ante.rule.defaults import resolve_effective_rules
@@ -74,8 +76,15 @@ from tests.unit._us_account import (
     server,
     us_account,
 )
-from tests.unit.kis_overseas_adapter_kit import CONFIG, LIVE, master_replies
+from tests.unit.kis_overseas_adapter_kit import (
+    BALANCE_PATH,
+    BUYABLE_PATH,
+    CONFIG,
+    LIVE,
+    master_replies,
+)
 from tests.unit.kis_overseas_master import masters
+from tests.unit.kis_overseas_replies import buyable_output
 from tests.unit.kis_overseas_wire import Reply
 
 NOON = utc("2027-01-13T17:00")
@@ -609,6 +618,63 @@ async def test_nothing_is_asked_from_boot_to_suspension(
         assert accounts._brokers.keys() == ({"home"} if beside else set())
 
 
+ROUNDS = 3
+PERIODIC = {
+    "treasury-sync",
+    "readiness-self-healing",
+    f"daily-report-scheduler:{US}",
+}
+"해외의 가상 계좌 하나로 띄운 서버에서 때를 기다려 도는 것."
+
+
+@pytest.mark.parametrize("holding", [False, True], ids=["empty", "holding"])
+async def test_what_the_running_server_asks_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, noon: ManualClock, holding: bool
+) -> None:
+    """주기의 일이 모두 세 바퀴 도는 동안 스스로 나가는 조회를 이름으로 센다.
+
+    보유가 있으면 자금의 동기화가 종목마다 바퀴에 한 번 현재가를 묻는다. 잔고와 보유와
+    매수 가능 금액은 묻지 않고, 대사와 체결의 폴과 종목의 동기화는 없다.
+    """
+    path = tmp_path / "a.db"
+    if holding:
+        await _hold_and_close(path, monkeypatch)
+    rounds: Counter[str] = Counter()
+    real = asyncio.sleep
+
+    async def sleep(seconds: float) -> None:
+        if seconds >= 0.5:
+            task = asyncio.current_task()
+            assert task is not None
+            rounds[_periodic(task)] += 1
+            noon.advance(seconds)
+        await real(0)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    given = () if holding else (us_account(),)
+    async with server(path, monkeypatch, *given) as made:
+        made.services.api_gateway._default_rate_config = RateLimitConfig(1_000_000, 1)
+        await until(lambda: all(rounds[name] >= ROUNDS for name in PERIODIC), "세 바퀴")
+        await made.services.fill_outbox_publisher.catch_up_once()
+        queries = Counter(made.net.queries)
+        synced = rounds["treasury-sync"]
+        assert made.net.orders == []
+        assert set(rounds) == PERIODIC
+        assert made.services.fill_schedulers == {}
+        assert made.services.reconcile_schedulers == {}
+        if holding:
+            assert set(queries) == {"token", "master", "price"}
+            assert ROUNDS <= queries["price"] <= synced + 1
+        else:
+            assert (queries, made.net.built) == (Counter(), 0)
+
+
+def _periodic(task: asyncio.Task[Any]) -> str:
+    """때를 기다리는 태스크의 이름."""
+    sync = task.get_name() == f"treasury-balance-sync-{US}"
+    return "treasury-sync" if sync else task.get_name()
+
+
 async def _hold_and_close(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async with server(path, monkeypatch, us_account()) as made:
         await made.fund()
@@ -636,8 +702,7 @@ async def test_a_holding_is_valued_by_the_sync_alone(
                 await gateway.get_current_price("AAPL", account_id=US)
         else:
             assert await gateway.get_current_price("AAPL", account_id=US) == QUOTE
-        sent = set(made.net.sent)
-        assert {line.split()[0] for line in sent if "tokenP" not in line} <= {"GET"}
+        assert made.net.orders == []
         accounts = made.services.account_service
         await within(accounts.suspend(US, reason="시험", suspended_by="t"))
         await made.services.bot_manager.stop_all()
@@ -792,18 +857,34 @@ async def test_a_hook_that_asks_holds_back_no_stop_and_no_fill(
                 await within(pushed)
 
 
-async def test_broker_status_is_unhealthy_and_the_balance_is_an_error(
-    us: Server,
-) -> None:
+async def test_broker_status_and_balance_read_the_dollar_wallet(us: Server) -> None:
+    """가상 계좌의 두 명령은 증권사의 통장을 조회로만 읽는다."""
+    us.net.replies |= {
+        f"{LIVE}{BALANCE_PATH}": Reply.of({"rt_cd": "0", "output1": []}, tr_cont="D"),
+        f"{LIVE}{BUYABLE_PATH}": Reply.of({"rt_cd": "0", "output": buyable_output()}),
+    }
     services: Any = SimpleNamespace(account=us.services.account_service)
+    broker = await us.services.account_service.get_broker(US)
+    broker._rate_limit_wait = _no_wait
     status = await ipc_registry._handle_broker_status(
         services, ipc_requests.BrokerStatusRequest(account_id=US), "t"
     )
-    assert status == {"connected": True, "healthy": False, "exchange": "US"}
-    with pytest.raises(Exception, match="아직 없는 조회입니다: 잔고"):
-        await ipc_registry._handle_broker_balance(
-            services, ipc_requests.BrokerBalanceRequest(account_id=US), "t"
-        )
+    assert status == {"connected": True, "healthy": True, "exchange": "US"}
+    balance = await ipc_registry._handle_broker_balance(
+        services, ipc_requests.BrokerBalanceRequest(account_id=US), "t"
+    )
+    assert balance["currency"] == "USD"
+    held = await ipc_registry._handle_broker_positions(
+        services, ipc_requests.BrokerPositionsRequest(account_id=US), "t"
+    )
+    assert held == {"positions": []}
+    assert us.net.orders == []
+    asked = {"token", "master", "price", "inquire-balance", "inquire-psamount"}
+    assert set(us.net.queries) == asked
+
+
+async def _no_wait() -> None:
+    """멈춘 시계에서는 어댑터의 호출의 창이 지나지 않는다."""
 
 
 class _Slow:

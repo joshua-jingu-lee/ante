@@ -382,10 +382,6 @@ def test_only_a_limit_order_is_accepted(is_paper: bool | None) -> None:
 # ── 아직 없는 조회 ──────────────────────────────────────────────────────────
 
 MISSING = {
-    "get_account_balance": ((), "잔고"),
-    "get_positions": ((), "보유"),
-    "get_account_positions": ((), "대사용 보유"),
-    "get_buyable": (("AAPL", 10.0, "limit"), "매수 가능 금액"),
     "get_order_status": (("1",), "주문의 상태"),
     "get_pending_orders": ((), "미체결"),
     "get_order_history": (("20260101", "20260102"), "주문 이력"),
@@ -402,8 +398,8 @@ async def test_missing_queries_say_what_is_missing(name: str) -> None:
     assert wire.calls == []
 
 
-async def test_health_is_false_without_a_request() -> None:
-    adapter, wire = overseas()
+async def test_health_is_false_without_a_request_before_connecting() -> None:
+    adapter, wire = overseas(connected=False)
     assert await adapter.health_check() is False
     assert wire.calls == []
 

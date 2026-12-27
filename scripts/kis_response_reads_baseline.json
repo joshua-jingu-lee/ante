@@ -21,6 +21,8 @@
   "kis_response.py:KISOrderRow.from_row": 9,
   "kis_response.py:KISOverseasBar.from_row": 2,
   "kis_response.py:KISOverseasBars.from_body": 3,
+  "kis_response.py:KISOverseasBuyable.from_body": 4,
+  "kis_response.py:KISOverseasHolding.from_row": 14,
   "kis_response.py:KISOverseasPrice.from_body": 3,
   "kis_response.py:KISPage.from_body": 4,
   "kis_response.py:KISPrice.from_body": 2,

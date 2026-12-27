@@ -20,6 +20,8 @@ PAPER = "https://openapivts.koreainvestment.com:29443"
 PRICE_PATH = "/uapi/overseas-price/v1/quotations/price"
 DAILY_PATH = "/uapi/overseas-price/v1/quotations/dailyprice"
 MINUTES_PATH = "/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice"
+BALANCE_PATH = "/uapi/overseas-stock/v1/trading/inquire-balance"
+BUYABLE_PATH = "/uapi/overseas-stock/v1/trading/inquire-psamount"
 CONFIG: dict[str, Any] = {
     "app_key": "fake-key",
     "app_secret": "fake-secret",
