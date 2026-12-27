@@ -402,9 +402,9 @@ def test_a_second_definition_is_found() -> None:
 def test_a_set_written_again_in_the_executor_is_found() -> None:
     changed = _changed(
         _EXECUTOR[0],
-        "        if known and not accepted:",
-        '        accepted = order_type in {"market", "limit"}\n'
-        "        if known and not accepted:",
+        "        if accepted is not None and not (",
+        '        accepted = frozenset({"market", "limit"})\n'
+        "        if accepted is not None and not (",
     )
     assert definition_sites(changed) - DEFINITION_SITES == {_EXECUTOR}
 
