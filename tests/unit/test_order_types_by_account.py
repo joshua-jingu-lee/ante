@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone, tzinfo
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from ante.account.models import Account, TradingMode
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
+from ante.broker.base import BrokerAdapter
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
 from ante.broker.models import StopLimitTerms
 from ante.broker.order_types import account_order_types
+from ante.broker.registry import BROKER_REGISTRY
 from ante.broker.test import TestBrokerAdapter
 from ante.cli.commands.account import _resolve_credentials
 from ante.contracts.cli_errors import AccountUnknownCredentialKeyError
@@ -30,6 +33,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderApprovedEvent,
     OrderFailedEvent,
+    OrderFilledEvent,
     OrderRejectedEvent,
 )
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -50,8 +54,69 @@ def account(broker_type: str, mode: TradingMode, **config: Any) -> Account:
     )
 
 
+def adapter_taking(*types: str) -> type[BrokerAdapter]:
+    """정한 유형만 받는다고 답하는 가짜 어댑터. 만들지 않고 정의만 읽는다."""
+
+    class Fake(BrokerAdapter):
+        @classmethod
+        def accepted_order_types(
+            cls, broker_config: Mapping[str, Any]
+        ) -> frozenset[str]:
+            return frozenset(types)
+
+    return Fake
+
+
+class NarrowedByConfig(BrokerAdapter):
+    """설정이 좁히는 계좌는 지정가만, 그 밖에는 시장가도 받는 가짜 어댑터."""
+
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        narrowed = {"limit"} if broker_config.get("narrow") else {"market", "limit"}
+        return frozenset(narrowed)
+
+
+class Echo:
+    """집합이 아니면서 교집합에는 자기를 돌려주는 값."""
+
+    def __and__(self, other: object) -> Echo:
+        return self
+
+    __rand__ = __and__
+
+
+def adapter_answering(answer: Callable[[], Any]) -> type[BrokerAdapter]:
+    """받는 유형을 물을 때마다 ``answer`` 를 부르는 가짜 어댑터."""
+
+    class Fake(BrokerAdapter):
+        @classmethod
+        def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> Any:
+            return answer()
+
+    return Fake
+
+
+def broken_definition() -> Any:
+    raise RuntimeError("정의의 가짜 실패")
+
+
+NOT_ANSWERS: dict[str, Callable[[], Any]] = {
+    "raises": broken_definition,
+    "none": lambda: None,
+    "false": lambda: False,
+    "number": lambda: 7,
+    "list": lambda: ["market", "limit"],
+    "tuple": lambda: ("market", "limit"),
+    "text": lambda: "market,limit",
+    "dict": lambda: {"market": 1, "limit": 1},
+    "echo": Echo,
+}
+
+
 @pytest.fixture
-async def build(tmp_path: Any) -> AsyncIterator[Build]:
+async def build(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Build]:
+    monkeypatch.setitem(BROKER_REGISTRY, "limit-only", adapter_taking("limit"))
+    monkeypatch.setitem(BROKER_REGISTRY, "narrowed", NarrowedByConfig)
     opened: list[tuple[Database, Chain]] = []
 
     async def _build(acct: Account) -> Chain:
@@ -72,7 +137,7 @@ async def build(tmp_path: Any) -> AsyncIterator[Build]:
                 await db.close()
 
 
-def approved(order_type: str, side: str = "sell") -> OrderApprovedEvent:
+def approved(order_type: Any, side: str = "sell") -> OrderApprovedEvent:
     return OrderApprovedEvent(
         order_id="ord-1",
         account_id=ACCT,
@@ -144,6 +209,18 @@ ACCOUNTS: dict[str, tuple[Account, list[dict[str, int]]]] = {
     "live-undefined": (
         account("nobody", LIVE),
         [REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+    ),
+    "virtual-undefined": (
+        account("nobody", VIRTUAL),
+        [REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+    ),
+    "virtual-limit-only": (
+        account("limit-only", VIRTUAL),
+        [REFUSED, FILLED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+    ),
+    "live-limit-only": (
+        account("limit-only", LIVE),
+        [REFUSED, PLACED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
     ),
 }
 
@@ -259,6 +336,150 @@ def test_no_command_keeps_paper_in_the_credentials() -> None:
         )
 
 
+# ── 국내와 가짜 증권사의 답은 그대로다 (#3925) ──
+
+KNOWN_TYPES = ("kis-domestic", "mock", "test")
+
+
+def answer_before_3925(broker_type: str, config: object, mode: str) -> set[str]:
+    """#3925 앞의 판정. 집합과 모의 여부를 손으로 적고 제품의 정의를 읽지 않는다."""
+    if mode == "virtual" or broker_type == "test":
+        return {"market", "limit"}
+    if broker_type == "mock":
+        return {"market", "limit", "stop_limit"}
+    real = isinstance(config, dict) and not config.get("is_paper", "없으면 모의")
+    return {"market", "limit"} | ({"stop_limit"} if real else set())
+
+
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+def test_the_known_types_answer_as_before(broker_type: str, mode: TradingMode) -> None:
+    configs: list[object] = [
+        {} if value is ABSENT else {"is_paper": value} for value in PAPER_VALUES
+    ]
+    for config in [*configs, "is_paper=false"]:
+        before = answer_before_3925(broker_type, config, mode)
+        assert account_order_types(broker_type, config, mode) == before, config
+
+
+@pytest.mark.parametrize("paper", [True, False], ids=["paper", "real"])
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+async def test_the_known_types_refuse_with_the_same_reason(
+    build: Build, broker_type: str, mode: TradingMode, paper: bool
+) -> None:
+    """관문이 받는 유형에는 거부가 없고, 받지 않는 유형의 사유의 글이 그대로다."""
+    chain = await build(account(broker_type, mode, is_paper=paper))
+    takes = answer_before_3925(broker_type, {"is_paper": paper}, mode)
+    listed = "limit, market" + (", stop_limit" if "stop_limit" in takes else "")
+    refused = "Order type not accepted by this account"
+    reasons = {
+        "market": None,
+        "limit": None,
+        "stop": f"{refused}: 'stop' (accepted: {listed})",
+        "stop_limit": None
+        if "stop_limit" in takes
+        else f"{refused}: 'stop_limit' (accepted: {listed})",
+        "LIMIT": f"{refused}: 'LIMIT' (accepted: {listed})",
+        None: f"Invalid order type: None (accepted: {listed})",
+    }
+    for kind, reason in reasons.items():
+        for side in ("buy", "sell"):
+            chain.seen[OrderRejectedEvent].clear()
+            await chain.ask(kind, side)
+            told = [e.reason for e in chain.seen[OrderRejectedEvent]]
+            assert told == ([] if reason is None else [reason]), (kind, side)
+
+
+@pytest.mark.parametrize("status", [AccountStatus.ACTIVE, AccountStatus.SUSPENDED])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+async def test_the_executor_ends_the_known_types_as_before(
+    build: Build, broker_type: str, status: AccountStatus
+) -> None:
+    """실행기는 유형을 계좌의 관문보다 먼저 본다. 정지된 계좌의 스탑도 유형의 사유다."""
+    acct = account(broker_type, VIRTUAL, is_paper=False)
+    acct.status = status
+    chain = await build(acct)
+    gate = [] if status == AccountStatus.ACTIVE else ["account_suspended"]
+    for kind in TYPES:
+        for side in ("buy", "sell"):
+            chain.seen[OrderFailedEvent].clear()
+            chain.seen[OrderFilledEvent].clear()
+            await chain.bus.publish(approved(kind, side))
+            taken = kind in ("market", "limit")
+            ended = gate if taken else ["virtual_order_type_not_accepted"]
+            failed = [e.error_message for e in chain.seen[OrderFailedEvent]]
+            assert failed == ended, (kind, side)
+            assert len(chain.seen[OrderFilledEvent]) == int(not ended), (kind, side)
+
+
+# ── 가상 계좌의 답은 같은 타입의 실전 계좌의 답의 부분집합이다 (#3925) ──
+
+VIRTUAL_ANSWERS: dict[tuple[str, ...], set[str]] = {
+    (): set(),
+    ("market",): {"market"},
+    ("limit",): {"limit"},
+    ("stop_limit",): set(),
+    ("market", "limit"): {"market", "limit"},
+    ("market", "stop_limit"): {"market"},
+    ("limit", "stop_limit"): {"limit"},
+    ("market", "limit", "stop_limit"): {"market", "limit"},
+    ("limit", "stop", "loc"): {"limit"},
+    ("stop", "loc"): set(),
+}
+
+
+@pytest.mark.parametrize(
+    ("takes", "virtual_takes"),
+    VIRTUAL_ANSWERS.items(),
+    ids=["-".join(takes) or "none" for takes in VIRTUAL_ANSWERS],
+)
+def test_a_virtual_account_takes_only_what_the_live_one_takes(
+    monkeypatch: pytest.MonkeyPatch, takes: tuple[str, ...], virtual_takes: set[str]
+) -> None:
+    monkeypatch.setitem(BROKER_REGISTRY, "fake", adapter_taking(*takes))
+
+    assert account_order_types("fake", {}, LIVE) == set(takes)
+    assert account_order_types("fake", {}, VIRTUAL) == virtual_takes
+
+
+@pytest.mark.parametrize(
+    ("config", "takes"),
+    [({}, {"market", "limit"}), ({"narrow": True}, {"limit"})],
+    ids=["wide", "narrow"],
+)
+def test_a_virtual_account_reads_the_same_config(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], takes: set[str]
+) -> None:
+    monkeypatch.setitem(BROKER_REGISTRY, "fake", NarrowedByConfig)
+
+    assert account_order_types("fake", config, LIVE) == takes
+    assert account_order_types("fake", config, VIRTUAL) == takes
+
+
+@pytest.mark.parametrize("name", NOT_ANSWERS)
+def test_a_definition_that_does_not_answer_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """고정된 집합으로 메우지 않는다. 가상 계좌는 집합이 아닌 답도 오류다."""
+    monkeypatch.setitem(BROKER_REGISTRY, "fake", adapter_answering(NOT_ANSWERS[name]))
+    if name == "raises":
+        for mode in (LIVE, VIRTUAL):
+            with pytest.raises(RuntimeError, match="정의의 가짜 실패"):
+                account_order_types("fake", {}, mode)
+        return
+    with pytest.raises(TypeError, match="집합이 아님"):
+        account_order_types("fake", {}, VIRTUAL)
+
+
+@pytest.mark.parametrize("broker_type", [*BROKER_REGISTRY, "nobody"])
+def test_no_type_takes_more_in_a_virtual_account(broker_type: str) -> None:
+    for value in PAPER_VALUES:
+        config = {} if value is ABSENT else {"is_paper": value}
+        live = account_order_types(broker_type, config, LIVE)
+        assert account_order_types(broker_type, config, VIRTUAL) <= live, config
+
+
 @pytest.mark.parametrize("config", [None, "is_paper=false", [("is_paper", False)]])
 def test_a_config_that_is_not_a_mapping_is_read_as_empty(config: object) -> None:
     assert account_order_types("kis-domestic", config, LIVE) == {"market", "limit"}
@@ -347,6 +568,11 @@ async def virtual(fixed: Fixed, build: Build) -> Chain:
             account("nobody", LIVE),
             "market",
             "Order type not accepted by this account: 'market' (accepted: none)",
+        ),
+        (
+            account("limit-only", VIRTUAL),
+            "market",
+            "Order type not accepted by this account: 'market' (accepted: limit)",
         ),
         (
             account("test", VIRTUAL),
@@ -803,6 +1029,99 @@ async def test_a_confirmed_virtual_account_refuses_the_type(build: Build) -> Non
     assert chain.counts() == {"실패": 1}
     (failed,) = chain.seen[OrderFailedEvent]
     assert failed.error_message == "virtual_order_type_not_accepted"
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize(
+    ("broker_type", "kind", "outcome"),
+    [
+        ("limit-only", "market", {"실패": 1}),
+        ("limit-only", "limit", {"체결": 1}),
+        ("nobody", "market", {"실패": 1}),
+        ("nobody", "limit", {"실패": 1}),
+    ],
+)
+async def test_the_executor_refuses_what_the_account_does_not_take(
+    build: Build, broker_type: str, kind: str, side: str, outcome: dict[str, int]
+) -> None:
+    """규칙 엔진을 거치지 않은 승인도 실행기가 같은 정의로 끝낸다."""
+    chain = await build(account(broker_type, VIRTUAL))
+
+    await chain.bus.publish(approved(kind, side))
+
+    assert chain.counts() == outcome
+    assert {e.error_message for e in chain.seen[OrderFailedEvent]} <= {
+        "virtual_order_type_not_accepted"
+    }
+
+
+async def test_the_executor_reads_the_config_of_the_account(build: Build) -> None:
+    chain = await build(account("narrowed", VIRTUAL, narrow=True))
+
+    await chain.bus.publish(approved("market"))
+    assert chain.counts() == {"실패": 1}
+    await chain.bus.publish(approved("limit"))
+    assert chain.counts() == {"실패": 1, "체결": 1}
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("kind", ["market", "limit"])
+@pytest.mark.parametrize("name", NOT_ANSWERS)
+async def test_an_order_ends_when_the_executor_cannot_read_the_types(
+    build: Build, monkeypatch: pytest.MonkeyPatch, name: str, kind: str, side: str
+) -> None:
+    """규칙 엔진이 읽은 뒤에 정의가 답하지 못해도 실패와 알림이 있고 예약이 풀린다."""
+    chain = await build(account("limit-only", VIRTUAL))
+    answers = [lambda: frozenset({"market", "limit"}), NOT_ANSWERS[name]]
+    adapter = adapter_answering(lambda: answers.pop(0)())
+    monkeypatch.setitem(BROKER_REGISTRY, "limit-only", adapter)
+
+    await chain.ask(kind, side)
+
+    assert answers == []
+    reserved = {"예약": 1} if side == "buy" else {}
+    assert chain.counts() == {"검증": 1, "실패": 1, "알림": 1, **reserved}
+    (failed,) = chain.seen[OrderFailedEvent]
+    assert failed.error_code == "account_not_ready"
+    budget = chain.treasury.get_budget(BOT)
+    assert budget is not None
+    assert (budget.reserved, budget.available) == (0.0, 10_000_000.0)
+
+
+@pytest.mark.parametrize("name", NOT_ANSWERS)
+async def test_the_engine_refuses_when_it_cannot_read_the_types(
+    build: Build, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    chain = await build(account("limit-only", VIRTUAL))
+    adapter = adapter_answering(NOT_ANSWERS[name])
+    monkeypatch.setitem(BROKER_REGISTRY, "limit-only", adapter)
+
+    await chain.ask("market", "buy")
+
+    assert chain.counts() == {"거부": 1}
+    (rejected,) = chain.seen[OrderRejectedEvent]
+    assert rejected.reason == "OrderRequest preflight error (see logs)"
+
+
+@pytest.mark.parametrize("kind", TYPES, ids=repr)
+async def test_an_account_without_a_type_ends_at_the_account_gate(
+    build: Build, kind: Any
+) -> None:
+    """타입을 읽지 못한 계좌는 가상으로 확인한 것이 아니다. 유형을 보기 전에 끝낸다."""
+    chain = await build(account("test", VIRTUAL))
+    untyped: Any = replace(chain.account, broker_type=None)
+
+    async def get(_: str) -> Account:
+        return untyped
+
+    lookup: Any = SimpleNamespace(get=get)
+    chain.executor._account_service = lookup
+
+    await chain.bus.publish(approved(kind))
+
+    assert chain.counts() == {"실패": 1, "알림": 1}
+    (failed,) = chain.seen[OrderFailedEvent]
+    assert failed.error_code == "account_not_ready"
 
 
 async def test_the_test_broker_ignores_the_terms_of_a_cancel() -> None:
