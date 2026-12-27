@@ -144,6 +144,12 @@ def test_local_lookups_pass(config_isolation_guard) -> None:
         ("8.8.8.8", False),
         ("::", False),
         ("fe80::1%lo0", False),
+        ("::ffff:127.0.0.1", True),
+        ("::ffff:8.8.8.8", False),
+        # 이름은 localhost 하나만 지난다. 다른 꼴은 뜻하고 막는다.
+        ("localhost.", False),
+        ("LOCALHOST", False),
+        ("ip6-localhost", False),
         ("localhost.example.invalid", False),
         ("127.0.0.1.example.invalid", False),
     ],
@@ -255,10 +261,17 @@ def test_a_swallowed_attempt_in_a_thread_is_recorded(config_isolation_guard) -> 
         ["pip", *PIP_ARGS[2:]],
         ["pip3", *PIP_ARGS[2:]],
         ["pip3.13", *PIP_ARGS[2:]],
+        ["python", "-mpip", *PIP_ARGS[2:]],
+        ["python", "-Impip", *PIP_ARGS[2:]],
+        ["python", "-m", "pip3", *PIP_ARGS[2:]],
+        ["env", "pip3", *PIP_ARGS[2:]],
+        ["env", "/opt/bin/pip3", "--quiet", *PIP_ARGS[2:]],
+        ["pip", "download", "private-argument"],
+        ["pip", "wheel", "private-argument"],
     ],
-    ids=["module", "pip", "pip3", "pip3.13"],
+    ids=lambda argv: " ".join(argv[:-1]),  # 인자가 테스트의 이름으로 새지 않게
 )
-def test_pip_install_is_blocked_before_it_starts(
+def test_pip_downloads_are_blocked_before_they_start(
     config_isolation_guard, tmp_path: Path, argv: list[str]
 ) -> None:
     command = [str(tmp_path / argv[0]), *argv[1:]]
@@ -273,7 +286,14 @@ def test_pip_install_is_blocked_before_it_starts(
 
 
 @pytest.mark.parametrize(
-    "argv", [["python", "-m", "pip", "freeze"], ["pip3", "freeze"], ["pipx", "install"]]
+    "argv",
+    [
+        ["python", "-m", "pip", "freeze"],
+        ["python", "-mpip", "freeze"],
+        ["pip3", "freeze"],
+        ["pipx", "install"],
+        ["install", "pip"],
+    ],
 )
 def test_other_commands_pass_the_guard(
     config_isolation_guard, tmp_path: Path, argv: list[str]
@@ -496,28 +516,47 @@ def test_a_swallowed_attempt_after_the_tests_fails_the_session(
 _CONFTEST = "tests/conftest.py"
 _PATH_GUARD_TESTS = "tests/unit/test_config_dir_isolation_guard.py"
 _THIS = "tests/unit/test_network_isolation_guard.py"
+_ONLY_CONFTEST = {_CONFTEST, _THIS}  # 이 파일에는 아래의 표와 심은 짝이 있다
 SILENCING_NAMES = {
     "config_isolation_guard": {_CONFTEST, _PATH_GUARD_TESTS, _THIS},
-    "expect_blocked_network": {_CONFTEST, _THIS},
-    "take_records": {_CONFTEST, _THIS},
-    "active": {_CONFTEST, _THIS},
+    "active": _ONLY_CONFTEST,
+    "take_records": _ONLY_CONFTEST,
+    "expect_blocked_network": _ONLY_CONFTEST,
+    # 가드와 그 상태
+    "_GUARD": _ONLY_CONFTEST,
+    "_GUARD_STATE": _ONLY_CONFTEST,
+    "_COLLECTED_WORKER_VIOLATIONS": _ONLY_CONFTEST,
+    "_ConfigIsolationGuard": _ONLY_CONFTEST,
+    "_install_config_isolation": _ONLY_CONFTEST,
+    "_uninstall_config_isolation": _ONLY_CONFTEST,
+    "_isolate_config_dir": _ONLY_CONFTEST,
+    # 네트워크의 판정
+    "_NETWORK_EVENTS": _ONLY_CONFTEST,
+    "_SOCKET_EVENTS": _ONLY_CONFTEST,
+    "_LOOKUP_EVENTS": _ONLY_CONFTEST,
+    "_PIP_DOWNLOADS": _ONLY_CONFTEST,
+    "_check_network": _ONLY_CONFTEST,
+    "_outside_target": _ONLY_CONFTEST,
+    "_host_text": _ONLY_CONFTEST,
+    "_is_loopback_host": _ONLY_CONFTEST,
+    "_pip_download_command": _ONLY_CONFTEST,
+    "_is_pip_word": _ONLY_CONFTEST,
 }
 
 
-def _reaches_the_guard(source: str) -> bool:
-    """픽스처의 이름을 쓰거나 conftest의 ``_GUARD`` 를 꺼내면 참이다.
+def _takes_the_guard_object(source: str) -> bool:
+    """conftest의 ``_GUARD`` 를 들여오거나 속성이나 글로 꺼내면 참이다.
 
     같은 이름의 자기 상수를 쓰는 파일이 있어 맨이름 ``_GUARD`` 는 세지 않는다.
     """
-    if "config_isolation_guard" in source:
-        return True
     if "_GUARD" not in source:
         return False
     for node in ast.walk(ast.parse(source)):
-        if "_GUARD" in (
-            getattr(node, "attr", None),
-            getattr(node, "value", None),
-            node.name if isinstance(node, ast.alias) else None,
+        text = getattr(node, "value", None)
+        if (
+            getattr(node, "attr", None) == "_GUARD"
+            or (isinstance(node, ast.alias) and node.name == "_GUARD")
+            or (isinstance(text, str) and re.search(r"\b_GUARD\b", text))
         ):
             return True
     return False
@@ -527,11 +566,15 @@ def _silencing_users(sources: dict[str, str]) -> dict[str, set[str]]:
     """이름마다 그 이름을 쓰는 파일. 흔한 이름 ``active`` 는 가드에 닿는 파일만 센다."""
     users: dict[str, set[str]] = {name: set() for name in SILENCING_NAMES}
     for path, source in sources.items():
-        reaches = path == _CONFTEST or _reaches_the_guard(source)
+        takes = path == _CONFTEST or _takes_the_guard_object(source)
         for name in SILENCING_NAMES:
-            if name == "active" and not reaches:
-                continue
-            if re.search(rf"\b{name}\b", source):
+            if name == "_GUARD":
+                used = takes
+            elif name == "active" and not takes:
+                used = "config_isolation_guard" in source and "active" in source
+            else:
+                used = re.search(rf"\b{name}\b", source) is not None
+            if used:
                 users[name].add(path)
     return users
 
@@ -553,9 +596,24 @@ def test_the_names_that_can_silence_the_guard_are_a_closed_list() -> None:
             "    config_isolation_guard.active = False\n",
             {"config_isolation_guard", "active"},
         ),
-        ("from tests.conftest import _GUARD\n_GUARD.active = False\n", {"active"}),
-        ("import conftest\nconftest._GUARD.active = False\n", {"active"}),
-        ("getattr(conftest, '_GUARD').take_records()\n", {"take_records"}),
+        (
+            "from tests.conftest import _GUARD\n_GUARD.active = False\n",
+            {"_GUARD", "active"},
+        ),
+        ("import conftest\nconftest._GUARD.records.clear()\n", {"_GUARD"}),
+        (
+            "getattr(conftest, '_GUARD').take_records()\n",
+            {"_GUARD", "take_records"},
+        ),
+        ("monkeypatch.setattr('tests.conftest._GUARD.x', 0)\n", {"_GUARD"}),
+        (
+            "monkeypatch.setattr(conftest, '_outside_target', lambda *_: None)\n",
+            {"_outside_target"},
+        ),
+        (
+            "conftest._ConfigIsolationGuard.hook = lambda *_: None\n",
+            {"_ConfigIsolationGuard"},
+        ),
         ("_GUARD = 1.0\nactive = _GUARD\n", set()),
     ],
 )

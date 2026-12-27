@@ -207,7 +207,7 @@ def _write_shard_manifest() -> None:
 # ANTE_CONFIG_DIR)와 저장소의 config/에 닿지 못한다. 환경 변수를 임시
 # 디렉터리로 돌려 기본 해석을 막고, audit hook이 남은 접근을 기록해 실패로 만든다.
 #
-# 같은 훅이 loopback과 유닉스 소켓 밖의 연결, 이름 풀이, pip install을 막는다.
+# 같은 훅이 loopback과 유닉스 소켓 밖의 연결, 이름 풀이, pip의 받는 명령을 막는다.
 # 끄는 표시나 옵션은 없다. 막힌 테스트에는 가짜를 넣는다.
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -250,6 +250,7 @@ _LOOKUP_EVENTS = frozenset(
     }
 )
 _NETWORK_EVENTS = _SOCKET_EVENTS | _LOOKUP_EVENTS | {"subprocess.Popen"}
+_PIP_DOWNLOADS = frozenset({"install", "download", "wheel"})
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 
@@ -418,17 +419,18 @@ class _ConfigIsolationGuard:
 def _outside_target(event: str, args: tuple) -> str | None:
     """막을 상대의 이름. 지나도 되면 ``None`` 이다."""
     if event == "subprocess.Popen":
-        return "pip install" if _is_pip_install(args[0], args[1]) else None
+        command = _pip_download_command(args[0], args[1])
+        return None if command is None else f"pip {command}"
     if event in _LOOKUP_EVENTS:
         host = args[0][0] if event == "socket.getnameinfo" else args[0]
-        return None if not host or _is_loopback(host) else _host_text(host)
+        return None if not host or _is_loopback_host(host) else _host_text(host)
     family, address = args[0].family, args[1]
     # 주소가 없는 sendmsg는 이미 연결된 소켓이다.
     if family == socket.AF_UNIX or address is None:
         return None
     if family not in (socket.AF_INET, socket.AF_INET6):
         return f"family={family} {address!r}"
-    if _is_loopback(address[0]):
+    if _is_loopback_host(address[0]):
         return None
     return f"{_host_text(address[0])}:{address[1]}"
 
@@ -439,7 +441,7 @@ def _host_text(host: object) -> str:
     return str(host)
 
 
-def _is_loopback(host: object) -> bool:
+def _is_loopback_host(host: object) -> bool:
     text = _host_text(host)
     if text == "localhost":
         return True
@@ -449,24 +451,24 @@ def _is_loopback(host: object) -> bool:
         return False
 
 
-def _is_pip_install(executable: object, argv: object) -> bool:
-    words = [
-        os.fsdecode(word)
-        for word in (argv if isinstance(argv, (list, tuple)) else [argv])
-        if isinstance(word, (str, bytes, os.PathLike))
-    ]
-    if "pip" in words and "install" in words[words.index("pip") + 1 :]:
-        return True
-    programs = [executable, *words[:1]]
-    return "install" in words and any(
-        _is_pip_name(os.path.basename(os.fsdecode(program)))
-        for program in programs
-        if isinstance(program, (str, bytes, os.PathLike))
-    )
+def _pip_download_command(executable: object, argv: object) -> str | None:
+    """``pip`` 의 뒤에 오는 받는 하위 명령. 없으면 ``None`` 이다."""
+    raw = [executable, *(argv if isinstance(argv, (list, tuple)) else [argv])]
+    words = [os.fsdecode(w) for w in raw if isinstance(w, (str, bytes, os.PathLike))]
+    after_pip = False
+    for word in words:
+        if after_pip and word in _PIP_DOWNLOADS:
+            return word
+        after_pip = after_pip or _is_pip_word(word)
+    return None
 
 
-def _is_pip_name(name: str) -> bool:
-    """``pip`` 이거나 그 뒤가 숫자와 점뿐이면(``pip3``, ``pip3.13``) 참이다."""
+def _is_pip_word(word: str) -> bool:
+    """``pip`` 이거나 뒤가 숫자와 점뿐인 이름, 또는 그 이름을 붙여 쓴 ``-m`` 이다."""
+    if word.startswith("-"):
+        name = word.partition("m")[2]
+    else:
+        name = os.path.basename(word)
     return name.startswith("pip") and not name[3:].strip("0123456789.")
 
 
