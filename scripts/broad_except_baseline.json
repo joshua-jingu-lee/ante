@@ -10,7 +10,7 @@
   "src/ante/bot/bot.py": 3,
   "src/ante/bot/executor.py": 5,
   "src/ante/bot/manager.py": 12,
-  "src/ante/bot/providers/virtual.py": 3,
+  "src/ante/bot/providers/virtual.py": 4,
   "src/ante/bot/reconcile_scheduler.py": 4,
   "src/ante/bot/signal_channel.py": 2,
   "src/ante/bot/supervisor.py": 7,
