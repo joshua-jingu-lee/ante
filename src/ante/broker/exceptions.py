@@ -93,7 +93,7 @@ class APIError(BrokerError):
 
 
 class IncompleteListError(APIError):
-    """증권사가 다음 쪽이 있다고 밝힌 목록을 끝까지 받지 못함.
+    """목록을 끝까지 받지 못했거나, 받은 응답이 온전한 목록이라고 볼 수 없음.
 
     ``query``는 조회의 경로의 끝 이름이다. ``received``는 그때까지 받은 행이고 온전한
     목록이 아니다 — 행이 없다는 사실에 기대는 판정에 쓰지 않는다. ``cursor_broken``은
