@@ -4,6 +4,8 @@
   그 줄 하나를 고치고 이 파일의 기대를 함께 고친다.
 - 그 집합을 읽는 함수는 하나이고, 그 함수를 부르는 자리는 만들기와 조립의 둘이며,
   둘 다 검사가 행의 저장과 어댑터의 만들기보다 앞이다.
+- 증권사 어댑터를 만드는 자리는 하나이고, 어댑터의 클래스를 얻는 이름을 읽는 자리는
+  닫힌 목록이다.
 - 해외 어댑터를 가리키는 제품의 파일이 두 레지스트리뿐이라는 것은
   ``test_overseas_adapter_sites.py`` 가 잠근다.
 
@@ -131,8 +133,60 @@ def _late(sources: dict[str, str]) -> list[str]:
     return late
 
 
+CLASSES = (
+    "_BROKER_REGISTRY",
+    "BROKER_REGISTRY",
+    "get_broker_class",
+    "KISOverseasAdapter",
+)
+"증권사 어댑터의 클래스를 얻는 이름."
+CLASS_SITES = {
+    # 어댑터를 만드는 하나뿐인 자리
+    (SERVICE, BUILT),
+    # 표를 채운다
+    (SERVICE, "_register_brokers"),
+    ("broker/registry.py", "_build_registry"),
+    # 만들지 않고 클래스나 이름만 읽는다
+    ("broker/registry.py", "get_broker_class"),
+    ("broker/registry.py", "InvalidBrokerTypeError.__init__"),
+    ("broker/order_types.py", "account_order_types"),
+    ("cli/commands/account.py", "_get_selectable_broker_types"),
+}
+"클래스를 얻는 이름을 읽는 자리의 닫힌 목록."
+
+
+def _built(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """표에서 꺼낸 클래스나 어댑터의 이름을 부르는 자리."""
+    found = []
+    for path, scope in {site for name in CLASSES for site in _readers(sources, name)}:
+        name = scope.rpartition(".")[2]
+        for node in ast.walk(ast.parse(sources[path])):
+            if getattr(node, "name", None) != name:
+                continue
+            taken = {
+                target.id
+                for line in ast.walk(node)
+                if isinstance(line, ast.Assign)
+                and any(word in ast.unparse(line.value) for word in CLASSES)
+                for target in line.targets
+                if isinstance(target, ast.Name)
+            } | {"KISOverseasAdapter"}
+            found += [
+                (path, scope)
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in taken
+            ]
+    return found
+
+
 def _problems(sources: dict[str, str]) -> list[str]:
     found = []
+    if {s for name in CLASSES for s in _readers(sources, name)} != CLASS_SITES:
+        found.append("클래스를 얻는 자리")
+    if _built(sources) != [(SERVICE, BUILT)]:
+        found.append("어댑터를 만드는 자리")
     if _readers(sources, SET) != [(SERVICE, CHECK)]:
         found.append("집합을 읽는 자리")
     if _readers(sources, CHECK) != [(SERVICE, BUILT), (SERVICE, CREATED)]:
@@ -191,6 +245,40 @@ def test_control_a_changed_source_is_seen(
     sources = _sources()
     assert sources[path].count(old) == 1
     sources[path] = sources[path].replace(old, new)
+    assert set(_problems(sources)) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "expected"),
+    [
+        (
+            SERVICE,
+            "def _spare(kind: str, config: dict[str, Any]) -> Any:\n"
+            "    cls = _BROKER_REGISTRY[kind]\n"
+            "    return cls(config)\n",
+            {"클래스를 얻는 자리", "어댑터를 만드는 자리"},
+        ),
+        (
+            SERVICE,
+            "def _spare(config: dict[str, Any]) -> Any:\n"
+            "    from ante.broker.kis_overseas import KISOverseasAdapter\n"
+            "    return KISOverseasAdapter(config)\n",
+            {"클래스를 얻는 자리", "어댑터를 만드는 자리"},
+        ),
+        (
+            "gateway/gateway.py",
+            "def _spare(kind: str) -> Any:\n"
+            "    return registry.get_broker_class(kind)\n",
+            {"클래스를 얻는 자리"},
+        ),
+    ],
+    ids=["from-the-table", "by-name", "elsewhere"],
+)
+def test_control_another_assembly_is_seen(
+    path: str, body: str, expected: set[str]
+) -> None:
+    sources = _sources()
+    sources[path] += f"\n\n{body}"
     assert set(_problems(sources)) == expected
 
 

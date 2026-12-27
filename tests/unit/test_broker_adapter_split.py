@@ -330,7 +330,7 @@ class TestBrokerRegistry:
         assert BROKER_REGISTRY["mock"] is MockBrokerAdapter
 
     def test_registry_size(self):
-        """test, kis-domestic, mock 세 개만 등록."""
+        """test, kis-domestic, mock, kis-overseas 네 개만 등록."""
         assert set(BROKER_REGISTRY) == {
             "test",
             "kis-domestic",

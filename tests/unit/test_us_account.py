@@ -29,7 +29,8 @@ from ante.account.errors import AccountBrokerMismatchError
 from ante.account.models import TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.bot.config import BotConfig
-from ante.broker.exceptions import AuthenticationError
+from ante.broker import kis, kis_overseas_listing
+from ante.broker.exceptions import AuthenticationError, BrokerError
 from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core import clock
@@ -60,7 +61,7 @@ from tests.unit._account_day import (
     load,
     utc,
 )
-from tests.unit._account_day_orders import live
+from tests.unit._account_day_orders import Wire, live
 from tests.unit._account_day_totals import ante, config_dir
 from tests.unit._budget_overlap_rig import until, within
 from tests.unit._us_account import (
@@ -71,6 +72,7 @@ from tests.unit._us_account import (
     QUOTE,
     SELL_RATE,
     US,
+    Net,
     Server,
     replies,
     server,
@@ -81,7 +83,9 @@ from tests.unit.kis_overseas_adapter_kit import (
     BUYABLE_PATH,
     CONFIG,
     LIVE,
+    PRICE_PATH,
     master_replies,
+    overseas,
 )
 from tests.unit.kis_overseas_master import masters
 from tests.unit.kis_overseas_replies import buyable_output
@@ -722,13 +726,14 @@ class _Asks(Strategy):
         accepts_external_signals=True,
     )
     hook = ""
+    symbol = "AAPL"
     limited: ClassVar[dict[str, bool]] = {}
     answers: ClassVar[list[float]] = []
 
     async def _ask(self, name: str) -> None:
         if self.hook == name:
             self.limited[name] = _LIMITED.get()
-            self.answers.append(await self.ctx.get_current_price("AAPL"))
+            self.answers.append(await self.ctx.get_current_price(self.symbol))
 
     async def on_step(self, context: Any) -> list[Signal]:
         if "on_step" in self.limited:
@@ -738,7 +743,13 @@ class _Asks(Strategy):
             return []
         kind, price = {"on_fill": ("limit", 9.0)}.get(self.hook, ("market", None))
         return [
-            Signal(symbol="AAPL", side="buy", quantity=1, order_type=kind, price=price)
+            Signal(
+                symbol=self.symbol,
+                side="buy",
+                quantity=1,
+                order_type=kind,
+                price=price,
+            )
         ]
 
     async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
@@ -855,6 +866,141 @@ async def test_a_hook_that_asks_holds_back_no_stop_and_no_fill(
                 one.go.set()
             if pushed is not None:
                 await within(pushed)
+
+
+class _SlowWire(Wire):
+    """현재가를 놓아 줄 때까지 답하지 않는 국내의 가짜 증권사."""
+
+    go: ClassVar[asyncio.Event]
+    priced: ClassVar[list[str]] = []
+
+    async def get_current_price(self, symbol: str) -> float:
+        self.priced.append(symbol)
+        await self.go.wait()
+        return QUOTE
+
+
+@pytest.mark.parametrize("broker_type", ["kis-overseas", "kis-domestic"])
+async def test_limit_a_republished_fill_waits_for_the_hook_and_holds_the_others(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    noon: ManualClock,
+    broker_type: str,
+) -> None:
+    """한계: 끊긴 체결을 공용 발행기가 다시 발행할 때 훅이 시세를 물으면, 국내 실전의
+    체결의 발행도 그 답까지 기다린다. 답이 오면 빠짐없이 한 번 나간다.
+
+    국내의 가상 계좌에도 같은 꼴이 있다.
+    """
+    monkeypatch.setattr(_Asks, "hook", "on_fill")
+    monkeypatch.setattr(_Asks, "limited", {})
+    monkeypatch.setattr(_Asks, "answers", [])
+    meta = StrategyMeta(name="asks", version="1", description="묻는다", exchange="*")
+    monkeypatch.setattr(_Asks, "meta", meta)
+    monkeypatch.setattr(_SlowWire, "go", asyncio.Event(), raising=False)
+    monkeypatch.setattr(_SlowWire, "priced", [])
+    slow = _slow_files()
+    answers = {**replies(), **{u: Reply(content=f) for u, f in slow.items()}}
+    if broker_type == "kis-overseas":
+        given = us_account()
+    else:
+        given = live(US)
+        given.trading_mode = TradingMode.VIRTUAL
+        monkeypatch.setattr(_Asks, "symbol", "005930")
+    cut, held = asyncio.Event(), asyncio.Event()
+
+    async def stall(event: OrderFilledEvent) -> None:
+        """첫 발행만 훅의 앞에서 붙든다."""
+        if event.account_id == US and not held.is_set():
+            held.set()
+            await cut.wait()
+
+    async with server(
+        tmp_path / "a.db", monkeypatch, given, live("home"), answers=answers
+    ) as made:
+        services = made.services
+        stops: list[asyncio.Task[Any]] = []
+        try:
+            if broker_type == "kis-domestic":
+                monkeypatch.setitem(
+                    service_module._BROKER_REGISTRY, broker_type, _SlowWire
+                )
+                noon.advance(10 * 3600.0)
+            made.bus.subscribe(OrderFilledEvent, stall, priority=1)
+            await made.fund(bot="asker")
+            manager = services.bot_manager
+            await manager.create_bot(
+                BotConfig(bot_id="asker", strategy_id="asks", account_id=US), _Asks
+            )
+            await manager.start_bot("asker")
+            await until(held.is_set, "끊을 발행")
+            manager.get_bot("asker")._run.task.cancel()
+            await until(
+                lambda: _SlowWire.priced or any(f.asked for f in slow.values()),
+                "다시 발행이 부른 훅의 물음",
+            )
+            stops.append(asyncio.create_task(_home_fill(made)))
+            publisher = services.fill_outbox_publisher
+            outbox = services.fill_outbox
+
+            async def waiting() -> set[str]:
+                rows = await outbox.fetch_unpublished(limit=100)
+                return {json.loads(row["payload"])["account_id"] for row in rows}
+
+            while "home" not in await within(waiting()):
+                await asyncio.sleep(0.001)
+            assert publisher._drain_lock.locked()
+            assert await waiting() == {US, "home"}
+            assert [e.account_id for e in made.of(OrderFilledEvent)] == []
+            assert _Asks.answers == []
+        finally:
+            cut.set()
+            _SlowWire.go.set()
+            for one in slow.values():
+                one.go.set()
+            for task in stops:
+                await within(task)
+        assert _Asks.answers == [QUOTE]
+        assert [e.account_id for e in made.of(OrderFilledEvent)] == [US, "home"]
+        assert await waiting() == set()
+
+
+async def test_the_wait_of_one_question_has_a_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """물음 하나의 기본의 기한: 토큰 10초와 파일 셋 30초, 그 뒤의 현재가 18초.
+
+    토큰과 파일은 다시 시도하지 않고, 현재가는 세 번까지 1초와 2초를 쉬며 보낸다.
+    """
+    assert (kis.DEFAULT_TIMEOUT_AUTH, kis_overseas_listing.DOWNLOAD_TIMEOUT) == (10, 10)
+    late = Reply(error=TimeoutError())
+    rested: list[float] = []
+
+    async def rest(handler: Any, attempt: int, *_: Any) -> None:
+        rested.append(handler.backoff_delay(attempt))
+
+    monkeypatch.setattr(kis.KISRetryHandler, "wait_and_log", rest)
+    monkeypatch.setattr(kis.KISBaseAdapter, "_rate_limit_wait", _no_wait_of)
+    net = Net(monkeypatch, replies(token=late))
+    adapter = KISOverseasAdapter(dict(CONFIG))
+    with pytest.raises(TimeoutError):
+        await adapter.connect()
+    assert net.queries == ["token"]
+    for url in master_replies(masters()):
+        answers = {**replies(price=late), url: late}
+        broken, wire = overseas(answers)
+        with pytest.raises(BrokerError):
+            await broken.get_current_price("AAPL")
+        assert len(wire.calls) <= 3
+    asked, wire = overseas(replies(price=late))
+    with pytest.raises(BrokerError):
+        await asked.get_current_price("AAPL")
+    assert [url.endswith(PRICE_PATH) for _, url, _ in wire.calls].count(True) == 3
+    assert (rested, asked._timeout_query) == ([1.0, 2.0], 5)
+
+
+async def _no_wait_of(adapter: Any) -> None:
+    """호출의 창을 기다리지 않는다."""
 
 
 async def test_broker_status_and_balance_read_the_dollar_wallet(us: Server) -> None:
