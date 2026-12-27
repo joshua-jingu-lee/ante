@@ -868,7 +868,8 @@ def test_the_defaults_are_the_domestic_behavior_and_live_in_one_place() -> None:
 
 
 _HOLDINGS_CALL = (
-    '                self._balance_params(),\n                row_key="output1"'
+    '                self._balance_params() | {"INQR_DVSN": "02"},\n'
+    '                row_key="output1"'
 )
 _HOLDINGS_LIMIT = (
     ",\n                page_limit=_BALANCE_PAGE_LIMIT_PAPER\n"
