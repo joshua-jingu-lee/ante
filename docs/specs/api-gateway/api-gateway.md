@@ -144,7 +144,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 StrategyContext에 주입되어 전략이 데이터를 조회할 때 사용.
 내부적으로 APIGateway의 캐시를 활용하여 중복 API 호출 방지. `account_id`를 기반으로 올바른 브로커를 통해 데이터를 조회한다.
 
-공개 메서드: `src/ante/gateway/data_provider.py`의 `LiveDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다). `get_ohlcv`는 ParquetStore의 읽기가 비었을 때뿐 아니라 실패했을 때도 APIGateway로 내려간다. 두 곳에 넘기는 거래소는 [D-ACC-04](../account/02-design-decisions.md#d-acc-04-data-store와-backtest는-왜-account-밖인가)가 정한다.
+공개 메서드: `src/ante/gateway/data_provider.py`의 `LiveDataProvider`(시그니처와 설명은 소스의 독스트링이 정본이다). `get_ohlcv`는 ParquetStore의 읽기가 비었을 때뿐 아니라 실패했을 때도 APIGateway로 내려간다. 어댑터에 봉 조회가 없으면 빈 목록이고, 있는 것은 [해외 어댑터](../broker-adapter/09-kis-overseas-adapter.md#조회)다. 두 곳에 넘기는 거래소는 [D-ACC-04](../account/02-design-decisions.md#d-acc-04-data-store와-backtest는-왜-account-밖인가)가 정한다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 

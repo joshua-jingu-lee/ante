@@ -351,6 +351,7 @@ _EXPECTED_ROWS = {
     "price": (_PRICE_ROOT + "price", "HHDFS00000300", "HHDFS00000300"),
     "asking": (_PRICE_ROOT + "inquire-asking-price", "HHDFS76200100", None),
     "daily": (_PRICE_ROOT + "dailyprice", "HHDFS76240000", "HHDFS76240000"),
+    "minutes": (_PRICE_ROOT + "inquire-time-itemchartprice", "HHDFS76950200", None),
     "balance": (_TRADING_ROOT + "inquire-balance", "TTTS3012R", "VTTS3012R"),
     "present-balance": (
         _TRADING_ROOT + "inquire-present-balance",
@@ -382,6 +383,15 @@ _EXPECTED_PARAMS: dict[str, dict[str, str]] = {
     "price": _QUOTE_PARAMS,
     "asking": _QUOTE_PARAMS,
     "daily": {**_QUOTE_PARAMS, "GUBN": "0", "BYMD": "", "MODP": "0"},
+    "minutes": {
+        **_QUOTE_PARAMS,
+        "NMIN": "5",
+        "PINC": "1",
+        "NEXT": "",
+        "NREC": "120",
+        "FILL": "",
+        "KEYB": "",
+    },
     "balance": {
         **_ACCOUNT_PARAMS,
         "OVRS_EXCG_CD": "NASD",
@@ -426,16 +436,16 @@ def table_problems(rows: Any) -> list[str]:
 
 
 class TestTable:
-    def test_rows_are_exactly_the_eight_queries(self) -> None:
+    def test_rows_are_exactly_the_nine_queries(self) -> None:
         rows = {q.name: (q.path, q.live_tr_id, q.paper_tr_id) for q in probe.QUERIES}
         assert rows == _EXPECTED_ROWS
-        assert len(probe.QUERIES) == 8
+        assert len(probe.QUERIES) == 9
         assert table_problems(probe.QUERIES) == []
 
     def test_flags_and_addresses(self) -> None:
         account = {q.name for q in probe.QUERIES if q.account}
         paged = {q.name for q in probe.QUERIES if q.paged}
-        assert account == set(_EXPECTED_ROWS) - {"price", "asking", "daily"}
+        assert account == set(_EXPECTED_ROWS) - {"price", "asking", "daily", "minutes"}
         assert paged == {"balance", "fills", "open-orders"}
         assert set(probe.RESPONSE_FIELDS) == account
         assert probe.BASE_URLS == {
@@ -955,7 +965,7 @@ class TestRedaction:
             )
         result = go()
         assert result.code == 0
-        assert len(result.files) == 8
+        assert len(result.files) == 9
         assert result.logs != "", "디버그 로그가 잡히지 않으면 아래의 단언이 비어 있다"
         result.assert_clean()
         for name in ("balance", "fills"):
@@ -1017,16 +1027,22 @@ class TestRedaction:
             "output": {"last": "1.0", "new": _loaded_text(), _loaded_text(): "1"},
             "approval_key": APPROVAL_KEY,
         }
-        for name in ("price", "inquire-asking-price", "dailyprice"):
+        names = {
+            "price": "price",
+            "asking": "inquire-asking-price",
+            "daily": "dailyprice",
+            "minutes": "inquire-time-itemchartprice",
+        }
+        for name in names.values():
             broker.handlers[name] = raw_json(json.dumps(body), tr_id=TOKEN)
-        result = go("--query", "price", "--query", "asking", "--query", "daily")
+        result = go(*[part for query in names for part in ("--query", query)])
         assert result.code == 0
         result.assert_clean()
         assert result.body("price.json")["output"]["last"] == "1.0"
         watched = go("--watch-minutes", "1")
         assert watched.code == 0
         watched.assert_clean()
-        assert len(watched.files) == 5
+        assert len(watched.files) == 6
 
     @pytest.mark.parametrize(
         "number", [CANO, CANO + PRODUCT, f"{CANO}.0", "7.1839264E7"]
@@ -1350,7 +1366,7 @@ class TestPaging:
         result = go()
         assert len(result.json("balance.json")) == 5
         assert len(result.json("present-balance.json")) == 1
-        assert len(broker.queries()) == 5 + 15
+        assert len(broker.queries()) == 6 + 15
         starts = [seen.at for seen in broker.seen]
         gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
         assert min(gaps) >= 1.15 - 1e-9
@@ -1622,7 +1638,7 @@ class TestHelp:
             assert f"  {name}: " in text
             assert f"{path}\n" in text
             assert f"실전 {live}, 모의투자 {paper or '미지원'}" in text
-        assert text.count("모의투자 미지원") == 2
+        assert text.count("모의투자 미지원") == 3
         for name in _ENV_NAMES:
             assert name in text
         for words in (
