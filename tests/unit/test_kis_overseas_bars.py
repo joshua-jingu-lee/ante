@@ -1010,7 +1010,10 @@ async def test_an_indicator_is_the_same_on_both_roads(tmp_path: Path) -> None:
         await _provider(broker, kept).get_indicator("AAPL", "sma")
         for broker, kept in ((adapter, None), (object(), store))
     ]
-    assert roads[0] == roads[1] != {}
+    values = [road["sma"].tolist() for road in roads]
+    assert len(values[0]) == 500
+    assert values[0][19:] == values[1][19:]
+    assert values[0][-1] == pytest.approx(591.0)
 
 
 async def test_the_gateway_keeps_bars_but_not_errors(window: ManualClock) -> None:
