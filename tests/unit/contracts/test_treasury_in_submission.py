@@ -95,6 +95,7 @@ ROOTS = [
     (_GATEWAY, "APIGateway", "_on_order_approved"),
     (_GATEWAY, "APIGateway", "_refuse_order"),
     (_VIRTUAL, "VirtualExecutor", "_on_order_approved"),
+    (_VIRTUAL, "VirtualExecutor", "_refuse_order"),
     (_ENDING, "Ending", "tell"),
     (_ENDING, "<module>", "always_ends"),
     (_ENDING, "<module>", "_close"),

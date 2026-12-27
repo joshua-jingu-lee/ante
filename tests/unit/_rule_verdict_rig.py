@@ -261,6 +261,8 @@ def _rendered(event: Event) -> str:
         for f in dataclasses.fields(event)
         if f.name not in _IDS
     }
+    if values.get("retry") is False:
+        del values["retry"]  # 고정한 뒤에 생긴 칸(#3957) — 참이면 줄에 남아 드러난다
     return f"{type(event).__name__}: {_pairs(values)}"
 
 

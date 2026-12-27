@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from ante.bot.lifecycle import Desired, Reason, Saved, restore, stop_reason
@@ -25,13 +26,15 @@ CREATE TABLE IF NOT EXISTS bot_desired (
 
 _SAVE = """
 INSERT INTO bot_desired (bot_id, desired, reason, ran, updated_at)
-VALUES (?, ?, ?, ?, datetime('now'))
+VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(bot_id) DO UPDATE SET
     desired = excluded.desired,
     reason = excluded.reason,
     ran = MAX(bot_desired.ran, excluded.ran),
     updated_at = excluded.updated_at
 """
+
+_LAST = "|"
 
 JOINED_FROM_BOTS = (
     "d.desired AS desired, d.reason AS desired_reason, d.ran AS desired_ran"
@@ -55,6 +58,25 @@ class DesiredRow:
     updated_at: str
 
 
+def stamp(at: datetime, last: str = "") -> str:
+    """정지의 때와 그때까지 추적에 적힌 마지막 주문의 글."""
+    return f"{at.isoformat()}{_LAST}{last}"
+
+
+def last_order(row: DesiredRow | None) -> str:
+    """그 행에 적힌 마지막 주문. 행이 없거나 적히지 않았으면(옛 꼴) 빈 글이다."""
+    return "" if row is None else row.updated_at.partition(_LAST)[2]
+
+
+@dataclass(frozen=True, slots=True)
+class StopMark:
+    """정지가 취소하기로 한 주문의 ID. ``at`` 은 어느 정지인지를 가르는 글이다."""
+
+    at: str = ""
+    orders: frozenset[str] = field(default=frozenset(), compare=False)
+    last: str = ""
+
+
 class DesiredStore:
     """바라는 상태의 표를 읽고 쓴다."""
 
@@ -62,10 +84,12 @@ class DesiredStore:
         self._db = db
 
     async def save(
-        self, bot_id: str, desired: Desired, reason: Reason, *, ran: bool
+        self, bot_id: str, desired: Desired, reason: Reason, *, ran: bool, at: str
     ) -> None:
         """그 봇의 행을 쓴다. 「돈 적이 있는가」는 지금 값과 새 값 가운데 큰 쪽이다."""
-        await self._db.execute(_SAVE, (bot_id, desired.value, reason.value, int(ran)))
+        await self._db.execute(
+            _SAVE, (bot_id, desired.value, reason.value, int(ran), at)
+        )
 
     async def load(self, bot_id: str) -> DesiredRow | None:
         """그 봇의 행. 없으면 ``None`` 이다."""
