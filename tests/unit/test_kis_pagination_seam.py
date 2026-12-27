@@ -492,6 +492,37 @@ async def test_a_strict_query_never_returns_a_list_it_could_not_finish() -> None
     assert leaked == []
 
 
+async def test_a_strict_query_with_no_rows_at_all_still_ends_in_an_error() -> None:
+    """100쪽이 모두 0행이고 100쪽째에도 다음 쪽이 있으면 빈 목록이 아니라 오류다."""
+    after = make_adapter(KISDomesticAdapter)
+    empty: list[Reply] = [page([], "F", f"F-{n}", f"N-{n}") for n in range(1, 101)]
+    outcome = await run_core(after, empty, options={"strict": True})
+
+    assert type(outcome.exc) is APIError
+    assert outcome.value is None
+    assert len(outcome.calls) == 100
+    assert (await run_core(after, empty)).value == []
+
+
+@pytest.mark.parametrize("strict", [False, True])
+async def test_a_key_that_is_not_text_on_the_last_page_is_a_parse_error(
+    strict: bool,
+) -> None:
+    """100쪽째의 연속 키가 문자열이 아닌 참인 값이면 엄격해도 해석 오류다."""
+    after = make_adapter(KISDomesticAdapter)
+    before_last: list[Reply] = [_more(n) for n in range(1, 100)]
+    for front, back in ((["F"], "N"), ("F", 7), ("", {"k": "v"})):
+        outcome = await run_core(
+            after,
+            [*before_last, page([{"id": 100}], "F", front, back)],
+            options={"strict": strict},
+        )
+        assert type(outcome.exc) is json.JSONDecodeError
+        assert outcome.value is None
+        assert len(outcome.calls) == 100
+        assert outcome.logs == []
+
+
 async def test_a_strict_query_cannot_see_what_the_response_does_not_say() -> None:
     """다음 쪽의 표시가 없거나 모르는 글자이거나 행의 자리가 비면 값이 나간다."""
     after = make_adapter(KISDomesticAdapter)
