@@ -25,6 +25,7 @@ from click.testing import CliRunner
 from ante.bot.providers.live import LiveTradeHistoryView
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.time import account_zone
 from ante.db.migrations import run_migrations
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import (
@@ -361,7 +362,7 @@ async def _read(path: Path, at: datetime) -> dict[str, Any]:
             positions,
             bus,
             account_id="acc-1",
-            account_timezone="Asia/Seoul",
+            zone=account_zone("Asia/Seoul"),
         ).run_once(at.astimezone(KST).date())
         since = at - timedelta(hours=1)
         summary = await service.get_summary("bot-1", "acc-1")

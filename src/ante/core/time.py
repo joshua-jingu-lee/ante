@@ -79,9 +79,9 @@ def _warn_unreadable_zone(name: str) -> None:
 
 
 def account_zone(name: str) -> tzinfo:
-    """계좌의 ``timezone`` 이 이르는 시간대. IANA 이름이 아니면 한국 시각이다.
+    """이름이 이르는 시간대. IANA 이름이 아니면 한국 시각이다.
 
-    그 시간대의 자료를 읽지 못해도 한국 시각이고, 이때만 경고를 남긴다. IANA 이름이
+    그 시간대의 파일을 열지 못해도 한국 시각이고, 이때만 경고를 남긴다. IANA 이름이
     아니라는 경고는 계좌를 읽는 쪽이 낸다.
     """
     try:

@@ -21,10 +21,14 @@ import pytest
 import ante.main as main_module
 import ante.rule.engine as engine_module
 from ante.account.errors import AccountStructuralChangeRequiresStoppedServerError
+from ante.account.presets import BROKER_PRESETS
+from ante.account.service import _broker_mismatches
+from ante.account.timezone import day_zone
 from ante.core import clock
 from ante.core import time as day_module
 from ante.core.database import Database
 from ante.eventbus import EventBus
+from ante.rule.global_rules import TradingHoursRule
 from ante.trade.daily_report import DailyReportScheduler, compute_report_time
 from tests.conftest import ManualClock
 from tests.unit._account_day import (
@@ -66,7 +70,7 @@ def quiet_scheduler(**options: Any) -> DailyReportScheduler:
         position_history=AsyncMock(),
         eventbus=EventBus(),
         account_id=ACCT,
-        account_timezone=SEOUL,
+        zone=day_module.account_zone(SEOUL),
         **options,
     )
 
@@ -302,18 +306,20 @@ def test_which_errors_mean_the_korean_day(
 async def test_an_unreadable_zone_warns_once_for_each_name(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """자료를 읽지 못하면 한국 시각으로 세고 이름마다 한 번만 알린다."""
-    monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=PermissionError()))
+    """도는 동안 파일을 열지 못하면 한국 시각으로 세고 이름마다 한 번만 알린다."""
     caplog.set_level("WARNING", logger="ante.core.time")
-    made = Asked(account("mock", "Test/Unreadable-1"))
+    made = Asked(account("mock", "Pacific/Pitcairn"))
     moment = utc("2026-07-15T15:30")
     with clock.use_clock(ManualClock(moment)):
+        assert (await made.ask("new", "buy"))[0] == "2026-07-15"
+        assert caplog.records == []
+        monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=PermissionError()))
         for lane, side in itertools.product(ORDERS, ("buy", "sell")):
             before, *_ = await made.ask(lane, side)
             assert before == old_today(moment).isoformat() == "2026-07-16"
     day_module.account_zone("Test/Unreadable-2")
     assert [r.args for r in caplog.records] == [
-        ("Test/Unreadable-1",),
+        ("Pacific/Pitcairn",),
         ("Test/Unreadable-2",),
     ]
 
@@ -327,7 +333,7 @@ def test_a_name_that_is_not_iana_adds_no_warning(
 
 
 def test_a_scheduler_without_a_timezone_is_not_made() -> None:
-    with pytest.raises(TypeError, match="account_timezone"):
+    with pytest.raises(TypeError, match="zone"):
         DailyReportScheduler(  # type: ignore[call-arg]
             AsyncMock(), AsyncMock(), AsyncMock(), EventBus(), account_id=ACCT
         )
@@ -365,7 +371,7 @@ class TestAFailedDayRefuses:
         assert (made.treasury.before, made.trades.windows) == ([], [])
         assert getattr(event, "_consumed", False) is (lane == "modify")
 
-    @pytest.mark.parametrize("part", ["account_zone", "local_date", "day_bounds"])
+    @pytest.mark.parametrize("part", ["day_zone", "local_date", "day_bounds"])
     @pytest.mark.parametrize("side", ["buy", "sell"])
     @pytest.mark.parametrize(
         ("lane", "reason"), [("modify", MODIFY_ERROR), ("new", NEW_ERROR)]
@@ -728,6 +734,71 @@ class TestAssembly:
         async with books(tmp_path / "a.db", given) as made:
             task = made.scheduler._task
             assert task is not None and not task.done()
+
+
+# ── 어긋난 채 저장된 실제 시장의 계좌 ──
+
+
+STORED = {"fits": SEOUL, "new-york": NEW_YORK, "alias": "ROK", "broken": BROKEN}
+
+
+class TestStoredMismatch:
+    @pytest.mark.parametrize("stored", list(STORED.values()), ids=list(STORED))
+    async def test_the_day_is_the_one_of_the_broker_type(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: str
+    ) -> None:
+        """저장된 시간대와 무관하게 보고와 행과 한도의 하루가 한국 시각의 것이다."""
+        manual = ManualClock(utc("2026-07-15T00:00"))
+        given = account("kis-domestic")
+        given.timezone = stored
+        with clock.use_clock(manual):
+            async with books(tmp_path / "a.db", given) as made:
+                assert made.account.timezone == stored
+                made.treasury._eval_amount = 1_000_000.0
+                waits = Waits(monkeypatch, manual)
+                await waits.loop(made.scheduler, 1)
+                assert waits.woke == [utc("2026-07-15T07:00")]
+                assert [r["snapshot_date"] for r in await made.rows()] == ["2026-07-15"]
+                asset = (await made.rows())[0]["total_asset"]
+                # 한국의 어제와 오늘의 손실. 뉴욕으로는 둘 다 2026-07-15 의 것이다
+                await made.lose(30_000.0, utc("2026-07-15T14:00"))
+                await made.lose(20_000.0, utc("2026-07-15T16:30"))
+                manual.advance(18 * 3600.0)
+                for lane in ORDERS:
+                    context = await made.judge(lane)
+                    assert context.daily_pnl == -20_000.0
+                    assert context.prev_day_total_asset == asset > 0
+                    assert context.timezone == stored
+
+    @pytest.mark.parametrize(
+        ("stored", "refused"),
+        [(SEOUL, False), ("ROK", False), (NEW_YORK, True), (BROKEN, True)],
+        ids=["fits", "alias", "new-york", "broken"],
+    )
+    async def test_the_trading_hours_still_read_the_stored_timezone(
+        self, stored: str, refused: bool
+    ) -> None:
+        """한국의 10시, 뉴욕의 21시다."""
+        given = account("kis-domestic", close="15:30")
+        given.timezone, given.trading_hours_start = stored, "09:00"
+        made = Asked(given)
+        made.engine.add_account_rule(TradingHoursRule("hours", {}))
+        with clock.use_clock(ManualClock(utc("2026-07-15T01:00"))):
+            for lane in ORDERS:
+                made.refused.clear()
+                await made.bus.publish(ORDERS[lane]("buy"))
+                assert bool(made.refused) is refused, made.refused
+
+    @pytest.mark.parametrize("broker_type", [*BROKER_PRESETS, "kis-overseas"])
+    def test_the_real_market_types_are_those_of_the_pairing(
+        self, broker_type: str
+    ) -> None:
+        """프리셋의 하루를 쓰는 타입과, 시간대의 짝을 보는 타입이 같다."""
+        given = account("mock", NEW_YORK)
+        given.broker_type = broker_type
+        paired = bool(_broker_mismatches(broker_type, {"timezone": NEW_YORK}))
+        assert paired is (broker_type == "kis-domestic")
+        assert str(day_zone(given)) == (SEOUL if paired else NEW_YORK)
 
 
 # ── 시간대를 고친 계좌 ──

@@ -584,7 +584,7 @@ recovery key 재발급.
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `account_id` | `str` | `""` |  |
-| `report_date` | `str` | `""` | 대상 날짜(``YYYY-MM-DD``, 계좌의 시간대). |
+| `report_date` | `str` | `""` | 대상 날짜(``YYYY-MM-DD``, 계좌의 하루). |
 | `trade_count` | `int` | `0` |  |
 | `has_trades` | `bool` | `False` | ``trade_count > 0``. |
 | `daily_pnl` | `float` | `0.0` |  |

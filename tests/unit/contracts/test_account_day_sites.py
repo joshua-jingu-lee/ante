@@ -92,6 +92,7 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     # 기본값
     ("account/models.py", "", SEOUL): (1, DEFAULT),
     ("account/presets.py", "", SEOUL): (3, DEFAULT),
+    ("account/timezone.py", "day_zone", SEOUL): (1, DEFAULT),
     ("account/service.py", "", SEOUL): (1, DEFAULT),
     ("cli/commands/init.py", "", SEOUL): (1, DEFAULT),
     ("config/defaults.py", "", SEOUL): (1, DEFAULT),
@@ -135,6 +136,39 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     ("trade/performance.py", "kst_date", KST): (1, TOTALS),
 }
 "자리마다 (수, 까닭)."
+
+DEFINITION = "account/timezone.py"
+ORIGINS = Counter(
+    {
+        # 정의: 실제 시장의 타입은 프리셋, 그 밖은 저장된 값, 읽지 못했으면 한국 시각
+        (DEFINITION, "day_zone", "account_zone('Asia/Seoul')"): 1,
+        (DEFINITION, "day_zone", "account_zone(account.timezone)"): 1,
+        (DEFINITION, "day_zone", "account_zone(preset.timezone)"): 1,
+        # 엔진의 새 주문과 정정
+        **{
+            (ENGINE, handler, text): 1
+            for handler in HANDLERS
+            for text in (
+                "day_zone(account)",
+                "zone = day_zone(account)",
+                "local_date <- zone",
+            )
+        },
+        (ENGINE, "_query_daily_realized_pnl", "day_bounds <- zone"): 1,
+        # 스케줄러와 그 배선
+        ("main.py", "_init_daily_report_scheduler", "day_zone(account)"): 1,
+        (
+            "main.py",
+            "_init_daily_report_scheduler",
+            "DailyReportScheduler <- day_zone(account)",
+        ): 1,
+        (REPORT, "__init__", "zone = zone"): 1,
+        (REPORT, "run_once", "local_date <- self._zone"): 1,
+        (REPORT, "run_once", "day_bounds <- self._zone"): 1,
+        (REPORT, "_next_run", "local_date <- zone"): 2,
+    }
+)
+"하루의 시간대가 오는 자리. 뒤의 하위 이슈는 ``day_zone`` 을 부르는 행만 더한다."
 
 
 @functools.cache
@@ -241,6 +275,37 @@ def callers(sources: dict[str, str], name: str, called: str) -> Counter[str]:
     )
 
 
+def zone_origins(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
+    """하루의 시간대가 오는 자리마다 (파일, 함수, 식)과 그 수.
+
+    이름에서 시간대를 얻는 호출, 정의를 부르는 호출, 하루의 함수 둘이 받는 시간대,
+    스케줄러가 받는 시간대, ``zone`` 이라는 이름과 속성에 넣는 값을 본다.
+    """
+    found: Counter[tuple[str, str, str]] = Counter()
+    for name, source in sources.items():
+        for scope, node in _walk(ast.parse(source)):
+            for text in _origins_of(node):
+                found[name, scope, text] += 1
+    return found
+
+
+def _origins_of(node: ast.AST) -> Iterator[str]:
+    if isinstance(node, ast.Call):
+        called = _name(node.func)
+        if called in ("account_zone", "day_zone"):
+            yield ast.unparse(node)
+        elif called in ("local_date", "day_bounds"):
+            given = [*node.args[1:], *(k.value for k in node.keywords)]
+            yield f"{called} <- {', '.join(map(ast.unparse, given))}"
+        elif called == "DailyReportScheduler":
+            zones = [k.value for k in node.keywords if k.arg == "zone"]
+            yield f"{called} <- {', '.join(map(ast.unparse, zones))}"
+    elif isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if node.value and any(_name(t) in ("zone", "_zone") for t in targets):
+            yield f"zone = {ast.unparse(node.value)}"
+
+
 def timezone_updates(sources: dict[str, str]) -> Counter[tuple[str, str]]:
     """``timezone`` 을 넘기거나 ``**`` 로 풀어 무엇을 넘기는지 모르는 ``update``."""
     return Counter(
@@ -271,28 +336,14 @@ def test_the_day_is_computed_only_at_the_listed_sites() -> None:
 
 def test_the_report_and_the_engine_use_the_functions_of_the_day() -> None:
     sources = _sources()
-    assert callers(sources, ENGINE, "account_zone") == dict.fromkeys(HANDLERS, 1)
     assert callers(sources, ENGINE, "local_date") == dict.fromkeys(HANDLERS, 1)
     assert callers(sources, ENGINE, "day_bounds") == {"_query_daily_realized_pnl": 1}
-    assert callers(sources, REPORT, "account_zone") == {"__init__": 1}
     assert callers(sources, REPORT, "local_date") == {"run_once": 1, "_next_run": 2}
     assert callers(sources, REPORT, "day_bounds") == {"run_once": 1}
 
 
-def test_the_scheduler_is_built_with_the_timezone_of_its_account() -> None:
-    built = [
-        node
-        for source in _sources().values()
-        for _, node in _walk(ast.parse(source))
-        if isinstance(node, ast.Call) and _name(node.func) == "DailyReportScheduler"
-    ]
-    given = [
-        ast.unparse(k.value)
-        for call in built
-        for k in call.keywords
-        if k.arg == "account_timezone"
-    ]
-    assert (len(built), given) == (1, ["account.timezone"])
+def test_every_zone_of_a_day_comes_from_the_one_definition() -> None:
+    assert zone_origins(_sources()) == ORIGINS
 
 
 def test_only_the_repair_passes_a_timezone_to_update() -> None:
@@ -373,3 +424,34 @@ def test_control_another_update_of_the_timezone_is_found(call: str) -> None:
 def test_control_a_write_to_the_timezone_is_found() -> None:
     sources = {"new.py": "def f(account, z):\n    account.timezone = z\n"}
     assert timezone_writes(sources) == {("new.py", "f")}
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        (ENGINE, "zone = day_zone(account)", "zone = account_zone(account_timezone)"),
+        ("main.py", "zone=day_zone(account)", "zone=account_zone(account.timezone)"),
+        ("main.py", "zone=day_zone(account)", "zone=day_zone(accounts[0])"),
+        (REPORT, "self._zone = zone", "self._zone = UTC"),
+        (REPORT, "day_bounds(today, self._zone)", "day_bounds(today, UTC)"),
+        (DEFINITION, "account_zone(preset.timezone)", "account_zone(account.timezone)"),
+    ],
+)
+def test_control_another_origin_of_the_zone_is_found(
+    name: str, old: str, new: str
+) -> None:
+    sources = _sources()
+    assert old in sources[name]
+    sources[name] = sources[name].replace(old, new, 1)
+    assert zone_origins(sources) != ORIGINS
+
+
+def test_control_a_new_caller_of_the_day_is_found() -> None:
+    sources = _sources()
+    sources["new.py"] = (
+        "def f(a, m):\n    return local_date(m, account_zone(a.timezone))"
+    )
+    assert set(zone_origins(sources) - ORIGINS) == {
+        ("new.py", "f", "local_date <- account_zone(a.timezone)"),
+        ("new.py", "f", "account_zone(a.timezone)"),
+    }

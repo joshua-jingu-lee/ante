@@ -132,9 +132,9 @@ class OneAccount:
 # ── 주문 ──
 
 
-def order(side: str = "buy") -> OrderRequestEvent:
+def order(side: str = "buy", account_id: str = ACCT) -> OrderRequestEvent:
     return OrderRequestEvent(
-        account_id=ACCT,
+        account_id=account_id,
         bot_id=BOT,
         strategy_id=STRATEGY,
         symbol="000001",
@@ -145,9 +145,9 @@ def order(side: str = "buy") -> OrderRequestEvent:
     )
 
 
-def modify(side: str = "buy") -> OrderModifyEvent:
+def modify(side: str = "buy", account_id: str = ACCT) -> OrderModifyEvent:
     return OrderModifyEvent(
-        account_id=ACCT,
+        account_id=account_id,
         bot_id=BOT,
         strategy_id=STRATEGY,
         order_id="o-1",
@@ -158,7 +158,7 @@ def modify(side: str = "buy") -> OrderModifyEvent:
     )
 
 
-ORDERS: dict[str, Callable[[str], Any]] = {"new": order, "modify": modify}
+ORDERS: dict[str, Callable[..., Any]] = {"new": order, "modify": modify}
 
 
 # ── 엔진이 물은 날짜와 창 ──
@@ -191,20 +191,25 @@ class WindowTrades:
 class Asked:
     """가짜 조회 위의 실제 엔진. 주문마다 물은 날짜와 창을 적는다."""
 
-    def __init__(self, given: Account, accounts: Any = None) -> None:
-        self.bus = EventBus()
+    def __init__(
+        self, given: Account, accounts: Any = None, bus: EventBus | None = None
+    ) -> None:
+        self.bus = bus or EventBus()
+        self.account_id = given.account_id
         self.treasury, self.trades = DateTreasury(), WindowTrades()
         self.passed: list[Any] = []
         self.refused: list[str] = []
-        engine = RuleEngine(
+        engine = self.engine = RuleEngine(
             eventbus=self.bus,
-            account_id=ACCT,
+            account_id=self.account_id,
             treasury=self.treasury,  # type: ignore[arg-type]
             trade_service=self.trades,  # type: ignore[arg-type]
             account=given,
             account_service=accounts or OneAccount(given),
             runtime_readiness=ready_registry(
-                ACCT, broker_type=given.broker_type, trading_mode=given.trading_mode
+                self.account_id,
+                broker_type=given.broker_type,
+                trading_mode=given.trading_mode,
             ),
         )
         engine.start()
@@ -214,7 +219,7 @@ class Asked:
         """분모의 조회에 넘긴 날짜와 손익의 창의 양끝(질의의 글)."""
         self.treasury.before.clear()
         self.trades.windows.clear()
-        event = ORDERS[lane](side)
+        event = ORDERS[lane](side, self.account_id)
         await self.bus.publish(event)
         assert self.refused == []
         [before], [(start, end)] = self.treasury.before, self.trades.windows

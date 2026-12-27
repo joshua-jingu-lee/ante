@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.account.errors import AccountDeletedException
 from ante.account.gate import account_status_block_reason, build_not_ready_notification
+from ante.account.timezone import day_zone
 from ante.broker.order_types import account_order_types
 from ante.core import clock
 from ante.core.market_data_vocab import is_krx_symbol
@@ -23,7 +24,7 @@ from ante.core.price import (
     SYNCED_PRICE_NON_FINITE_VALUATION,
     SYNCED_PRICE_STALE,
 )
-from ante.core.time import account_zone, day_bounds, local_date
+from ante.core.time import day_bounds, local_date
 from ante.eventbus.events import NotificationEvent, OrderModifyRejectedEvent
 from ante.rule.base import (
     EvaluationResult,
@@ -1335,6 +1336,7 @@ class RuleEngine:
         trading_hours_start = "09:00"
         trading_hours_end = "15:30"
         account_timezone = "Asia/Seoul"
+        account: Account | None = None
         if self._account_service is not None:
             try:
                 account = await self._account_service.get(self._account_id)
@@ -1348,7 +1350,7 @@ class RuleEngine:
                     "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
                 )
 
-        zone = account_zone(account_timezone)
+        zone = day_zone(account)
         today = local_date(clock.now(UTC), zone)
         treasury_data, input_failure = await self._query_treasury_data(
             bot_id=event.bot_id, today=today
@@ -1644,6 +1646,7 @@ class RuleEngine:
         trading_hours_start = "09:00"
         trading_hours_end = "15:30"
         account_timezone = "Asia/Seoul"
+        account: Account | None = None
         if self._account_service is not None:
             try:
                 account = await self._account_service.get(self._account_id)
@@ -1657,7 +1660,7 @@ class RuleEngine:
                     "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
                 )
 
-        zone = account_zone(account_timezone)
+        zone = day_zone(account)
         today = local_date(clock.now(UTC), zone)
         treasury_data, _ = await self._query_treasury_data(
             bot_id=event.bot_id, today=today

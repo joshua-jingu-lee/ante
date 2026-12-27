@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING
 
 from ante.core import clock
-from ante.core.time import account_zone, day_bounds, local_date
+from ante.core.time import day_bounds, local_date
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
@@ -82,8 +82,8 @@ class DailyReportScheduler:
     2. NotificationEvent는 거래 1건 이상일 때만 발행
 
     Args:
-        report_time: 리포트 발행 시각 (계좌의 시간대). 기본 16:00.
-        account_timezone: 계좌의 ``timezone``. 하루의 기준이다.
+        report_time: 리포트 발행 시각 (``zone`` 의 현지 시각). 기본 16:00.
+        zone: 계좌의 하루의 시간대(``ante.account.timezone.day_zone``).
     """
 
     def __init__(
@@ -94,7 +94,7 @@ class DailyReportScheduler:
         eventbus: EventBus,
         *,
         account_id: str,
-        account_timezone: str,
+        zone: tzinfo,
         report_time: time = DEFAULT_REPORT_TIME,
         currency: str = "KRW",
         treasury: Treasury | None = None,
@@ -107,7 +107,7 @@ class DailyReportScheduler:
         self._positions = position_history
         self._eventbus = eventbus
         self._report_time = report_time
-        self._zone = account_zone(account_timezone)
+        self._zone = zone
         self._account_id = account_id
         self._currency = currency
         self._treasury = treasury

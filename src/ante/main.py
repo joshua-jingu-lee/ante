@@ -19,6 +19,7 @@ from ante.account.readiness import (
     RuntimeReadinessRegistry,
     is_flag_exempt,
 )
+from ante.account.timezone import day_zone
 from ante.bot.manager import require_budget_target
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
@@ -1344,7 +1345,7 @@ async def _init_daily_report_scheduler(s: Services) -> None:
                 report_time=compute_report_time(account.trading_hours_end),
                 currency=account.currency,
                 treasury=treasury,
-                account_timezone=account.timezone,
+                zone=day_zone(account),
             )
             await scheduler.start()
         except Exception:

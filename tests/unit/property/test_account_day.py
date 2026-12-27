@@ -1,8 +1,8 @@
 """계좌의 하루의 속성 테스트 (#3900).
 
 모든 시각은 꼭 한 날의 창에 들고, 스케줄러와 규칙 엔진은 같은 시각에 같은 날을 쓰고,
-보고 날짜는 빠짐과 겹침 없이 하루씩 는다. 서울과 뉴욕, 그리고 자정이 없는 날이 있는
-``America/Santiago`` 에서 본다. 견줄 때는 UTC로 바꾼다.
+보고 날짜는 빠짐과 겹침 없이 하루씩 는다. 서울과 뉴욕, 자정이 없는 날이 있는
+``America/Santiago``, 45분 단위의 ``Asia/Kathmandu`` 에서 본다. 견줄 때는 UTC로 바꾼다.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from tests.unit._account_day import (
 )
 
 DAY, TICK = timedelta(days=1), timedelta(microseconds=1)
-NAMES = (SEOUL, NEW_YORK, SANTIAGO)
+NAMES = (SEOUL, NEW_YORK, SANTIAGO, "Asia/Kathmandu")
 FIRST, LAST = datetime(2024, 1, 1), datetime(2037, 12, 31)
 
 
@@ -90,7 +90,7 @@ def _scheduler(name: str, close: str, windows: list[Any]) -> DailyReportSchedule
         eventbus=AsyncMock(),
         account_id=ACCT,
         report_time=compute_report_time(close),
-        account_timezone=name,
+        zone=account_zone(name),
     )
 
 
