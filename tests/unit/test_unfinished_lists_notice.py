@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -209,6 +210,62 @@ async def test_the_history_is_one_list_whatever_the_period(hand: ManualClock) ->
         codes.add(str(caught.value).split("[")[1].split("]")[0])
     assert codes == {"VTTC0081R", "VTSC9215R"}
     assert line.titles() == [NOTICE]
+
+
+@pytest.mark.parametrize("query", ["get_order_history", "get_positions"])
+async def test_a_list_with_a_broken_row_is_counted_by_whether_it_came_whole(
+    hand: ManualClock, query: str
+) -> None:
+    """행이 깨져 해석 오류로 끝나도, 끝까지 오지 않았으면 세고 왔으면 지운다."""
+    line = Line()
+
+    async def broken(mark: str) -> None:
+        async def reply(*_: Any, **__: Any) -> tuple[dict[str, Any], str]:
+            return {"rt_cd": "0", "output1": ["깨진 행"]}, mark
+
+        line.adapter._request_with_cont = reply  # type: ignore[method-assign]
+        with pytest.raises(json.JSONDecodeError):
+            await getattr(line.adapter, query)()
+
+    for number in range(3):
+        assert line.titles() == [], number
+        await broken("F")
+    assert line.titles() == [NOTICE]
+    await broken("D")
+    assert line.titles() == [NOTICE, RECOVERED]
+    for _ in range(2):
+        await line.ask(CUT, query)
+    assert line.titles() == [NOTICE, RECOVERED]
+    await line.ask(CUT, query)
+    assert line.titles() == [NOTICE, RECOVERED, NOTICE]
+
+
+async def test_a_short_history_asked_by_a_person_clears_the_count_of_the_polls(
+    hand: ManualClock,
+) -> None:
+    """긴 기간은 끝나지 않고 짧은 기간은 끝까지 온다. 둘은 한 조회로 센다."""
+    line = Line()
+
+    async def reply(*_: Any, params: Any, **__: Any) -> tuple[dict[str, Any], str]:
+        long = params["INQR_STRT_DT"] < "20261229"
+        return {"rt_cd": "0", "output1": []}, "F" if long else "D"
+
+    line.adapter._request_with_cont = reply  # type: ignore[method-assign]
+
+    async def poll() -> None:
+        with pytest.raises(APIError):
+            await line.adapter.get_order_history("20261228", "20261229")
+
+    for _ in range(3):
+        await poll()
+    assert line.titles() == [NOTICE]
+    assert await line.adapter.get_order_history("20261229", "20261229") == []
+    assert line.titles() == [NOTICE, RECOVERED]
+    for _ in range(2):
+        await poll()
+    assert line.titles() == [NOTICE, RECOVERED]
+    await poll()
+    assert line.titles() == [NOTICE, RECOVERED, NOTICE]
 
 
 async def test_two_accounts_are_counted_apart(hand: ManualClock) -> None:

@@ -254,6 +254,46 @@ async def test_10_the_polls_go_on_from_the_day_of_the_order(
     assert starts == []
 
 
+async def test_10_a_history_longer_than_the_limit_does_not_heal_by_itself(
+    hands: Hands,
+) -> None:
+    """사흘 동안 한 시간마다: 시작일은 그대로, 끝은 날마다 늘고, 만료는 0이다."""
+    exchange = cut_hands(hands)
+    desk = await hands.boot()
+    bind(desk)
+    await desk.give(signal("limit"))
+    (order,) = await desk.open_orders()
+    exchange.cut = {HISTORY: LAST_PAGE}
+    asked: list[tuple[str, str]] = []
+    original = exchange.get
+
+    def get(url: str, headers: Any, params: Any = None) -> Any:
+        asked.append((params["INQR_STRT_DT"], params["INQR_END_DT"]))
+        return original(url, headers, params)
+
+    exchange.get = get  # type: ignore[method-assign]
+    told: list[int] = []
+    for hour in range(3 * 24 + 1):
+        before = desk.titles().count(NOTICE)
+        if hour == 30:
+            exchange.fill(4.0)
+        assert await poll_through(desk) is not None
+        told += [hour] * (desk.titles().count(NOTICE) - before)
+        record = await desk.tracker.get(order.order_id)
+        assert record is not None
+        filled = 4.0 if hour >= 30 else 0.0
+        assert record.recorded_filled_qty == filled
+        assert record.status == ("partially_filled" if filled else "open")
+        hands.clock.advance(60 * 60)
+
+    assert len(asked) == 73 * 100
+    assert {start for start, _ in asked} == {order.submitted_date}
+    ends = sorted({end for _, end in asked})
+    assert ends == ["20261229", "20261230", "20261231", "20270101"]
+    assert told == list(range(2, 73, 6))
+    assert RECOVERED not in desk.titles()
+
+
 async def test_11_deleting_the_bot_keeps_the_budget_until_the_order_ends(
     hands: Hands,
 ) -> None:
