@@ -237,8 +237,10 @@ class CashMachine(RuleBasedStateMachine):
             self._catch_up(seen)
         if then in ("delete", "delete and restart"):
             self._delete(bot)
+            self.the_sum_is_the_basis()
         if then in ("restart", "delete and restart"):
             self._restart()
+            self.the_sum_is_the_basis()
         if then != "nothing":
             self._sync(0.0 if then == "zero" else None)
 

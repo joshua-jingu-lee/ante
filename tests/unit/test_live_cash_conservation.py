@@ -15,7 +15,7 @@ import ast
 import asyncio
 import itertools
 from collections.abc import AsyncIterator, Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -381,6 +381,28 @@ async def ordered(rig: CashRig, fill: Fill) -> None:
 
 @pytest.mark.parametrize("side", [BUY, SOLD])
 @pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_cost_booked_as_zero_piles_up_and_leaves_the_bot_too_much(
+    db: Database, currency: str, side: str
+) -> None:
+    """한계 3. 미할당은 실제 비용만큼 작고 봇의 가용은 그만큼 크다. 합은 현금이다."""
+    rig = await funded(db, currency)
+    start, own = rig.treasury.unallocated, Fraction(rig.available)
+    for number in range(1, 4):
+        order = f"o{number}"
+        fill = replace(a_fill(currency, side, order), quantity=1, recorded=0.0)
+        await ordered(rig, fill)
+        rig.bank_sees(fill)
+        await rig.bot_sees(fill)
+        own += fill.paid
+        for _ in range(2):
+            await rig.sync()
+            assert near(rig.treasury.unallocated, start - number * fill.actual)
+            assert near(rig.available, own + number * Fraction(fill.actual))
+            assert near(rig.treasury.unallocated + rig.held, rig.bank.cash)
+
+
+@pytest.mark.parametrize("side", [BUY, SOLD])
+@pytest.mark.parametrize("currency", CURRENCIES)
 async def test_a_fill_whose_settlement_failed_stays_off_until_the_bot_is_deleted(
     db: Database, currency: str, side: str
 ) -> None:
@@ -539,7 +561,7 @@ class Trace:
 async def through(
     db: Database, currency: str, state: str, series: tuple[Any, ...], name: str
 ) -> Trace:
-    """현금의 열을 지나며 사이마다 봇의 연산을 하고, 합을 「합의 기준」과 견준다."""
+    """현금의 열을 지나며 사이마다 봇의 연산을 하고 합과 계좌 잔고를 견준다."""
     rig = CashRig(db, Bank(P), currency, name)
     if currency == USD:
         overseas(rig)
@@ -547,7 +569,7 @@ async def through(
     await rig.boot()
     treasury = rig.treasury
     await treasury.set_account_balance(P)
-    basis = Fraction(P)
+    basis = saved = Fraction(P)
     if state != EMPTY:
         await treasury.allocate(bot, 2_000.0)
     if state == RESERVED:
@@ -562,6 +584,8 @@ async def through(
         trace.balance.append(treasury.account_balance)
         if not near(treasury.unallocated + rig.held, basis):
             trace.wrong.append(f"{what}: {treasury.unallocated} + {float(rig.held)}")
+        if not near(treasury.account_balance, saved):
+            trace.wrong.append(f"{what}: 계좌 잔고 {treasury.account_balance}")
 
     note("앞")
     for turn, cash in enumerate(series):
@@ -580,6 +604,7 @@ async def through(
             assert treasury.unallocated == idle
         else:
             basis = Fraction(cash)
+        saved = saved if cash == ERROR else basis
         assert [b.available for b in treasury.list_budgets()] == bots
         note(f"동기화 {turn}")
         if state == EMPTY:
