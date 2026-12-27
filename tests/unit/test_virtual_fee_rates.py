@@ -169,7 +169,7 @@ async def test_a_round_trip_of_one_share(db: Database, name: str) -> None:
         account_id=book.account.account_id, bot_id=book.bot
     )
     assert metrics.total_commission == pytest.approx(148.95)
-    assert metrics.net_pnl == pytest.approx(861.55)
+    assert metrics.net_pnl == pytest.approx(851.05)
 
 
 LOT, COST = 10.0, 70_000.0

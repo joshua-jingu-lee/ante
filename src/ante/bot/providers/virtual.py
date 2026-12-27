@@ -37,6 +37,14 @@ def _is_valid_market_price(x: object) -> bool:
         return False
 
 
+def _commission(account: Any, side: str, amount: float) -> float:
+    """체결 금액에 그 계좌의 그 방향의 수수료율을 곱한 값."""
+    return CommissionInfo(
+        buy_commission_rate=float(account.buy_commission_rate),
+        sell_commission_rate=float(account.sell_commission_rate),
+    ).calculate(side, amount)
+
+
 class VirtualPortfolioView(LivePortfolioView):
     """Virtual 계좌 봇용 PortfolioView. live 와 같이 Treasury + Trade 경유.
 
@@ -64,8 +72,6 @@ class VirtualExecutor:
         self,
         eventbus: EventBus,
         gateway: APIGateway | None = None,
-        commission_rate: float = 0.00015,
-        sell_tax_rate: float = 0.0023,
         slippage_rate: float = 0.0,
         runtime_readiness: RuntimeReadinessRegistry | None = None,
         account_service: AccountService | None = None,
@@ -73,10 +79,6 @@ class VirtualExecutor:
     ) -> None:
         self._eventbus = eventbus
         self._gateway = gateway
-        self._commission_info = CommissionInfo(
-            buy_commission_rate=commission_rate,
-            sell_commission_rate=commission_rate + sell_tax_rate,
-        )
         self._slippage_rate = slippage_rate
         self._bot_ids: set[str] = set()
         self._bot_configs: dict[str, Any] = {}
@@ -283,7 +285,7 @@ class VirtualExecutor:
                 fill_price = current_price
 
         trade_amount = fill_price * quantity
-        commission = self._commission_info.calculate(side, trade_amount)
+        commission = _commission(fetched, side, trade_amount)
         filled = OrderFilledEvent(
             order_id=order_id,
             broker_order_id=f"virtual-{order_id[:8]}",
