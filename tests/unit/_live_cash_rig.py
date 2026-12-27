@@ -13,14 +13,17 @@ from fractions import Fraction
 from typing import Any
 
 from ante.account.models import TradingMode
+from ante.broker.fill_scheduler import FillReconcileScheduler
 from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from ante.trade.order_tracker import OrderTracker
+from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from ante.trade.service import TradeService
 from ante.treasury import Treasury
 from tests.unit._treasury_amounts_rig import BOT, Rig
 from tests.unit.kis_overseas_wallet import Wallet
@@ -78,6 +81,8 @@ class Bank:
         self.share, self.early = share, early
         self.open: dict[str, Fraction] = {}
         self.worth = 0.0
+        self.holdings: list[dict[str, Any]] = []
+        self.is_paper = False
         self.answer: object = None
         self.meanwhile: Callable[[], Awaitable[None]] | None = None
 
@@ -111,6 +116,9 @@ class Bank:
         return {"order_buyable_amount": float(self.reported)}
 
     async def get_positions(self) -> list[dict[str, Any]]:
+        return self.holdings
+
+    async def get_order_history(self, *_: Any, **__: Any) -> list[dict[str, Any]]:
         return []
 
 
@@ -221,8 +229,34 @@ class CashRig(Rig):
 
     async def polled(self, order: str, total: int, average: float) -> None:
         """폴러가 본 누적과 그 평균을 실제 ``FillApplier`` 와 발행기로 반영한다."""
+        applier, _ = await self._applier()
+        await applier.apply_cumulative(
+            account_id=self.account,
+            broker_order_id=f"bk-{order}",
+            observed_cumulative=float(total),
+            avg_price=average,
+            submitted_date="2026-12-27",
+        )
+        await self._published()
+
+    async def polled_from_holdings(self) -> None:
+        """실제 폴러의 한 회. 체결의 조회가 비어 잔고의 증분과 평단으로 메운다."""
+        applier, trades = await self._applier()
+        poller = FillReconcileScheduler(
+            broker=self.broker,
+            order_tracker=self.tracker,
+            fill_applier=applier,
+            account_id=self.account,
+            trade_service=trades,
+            eventbus=self.bus,
+        )
+        await poller._poll_and_apply()
+        await self._published()
+
+    async def _applier(self) -> tuple[FillApplier, TradeService]:
         positions = PositionHistory(self.db)
-        await TradeRecorder(self.db, positions).initialize()
+        recorder = TradeRecorder(self.db, positions)
+        await recorder.initialize()
         await positions.initialize()
         applier = FillApplier(
             db=self.db,
@@ -231,13 +265,9 @@ class CashRig(Rig):
             eventbus=self.bus,
             outbox=self.outbox,
         )
-        await applier.apply_cumulative(
-            account_id=self.account,
-            broker_order_id=f"bk-{order}",
-            observed_cumulative=float(total),
-            avg_price=average,
-            submitted_date="2026-12-27",
-        )
+        return applier, TradeService(recorder, positions, PerformanceTracker(self.db))
+
+    async def _published(self) -> None:
         publisher = FillOutboxPublisher(outbox=self.outbox, eventbus=self.bus)
         assert await publisher.catch_up_once() == 1
 

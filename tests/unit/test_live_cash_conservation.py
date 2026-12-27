@@ -450,6 +450,36 @@ async def test_an_order_filled_at_two_prices_stays_off_by_the_booked_amount(
     assert near(rig.treasury.unallocated, rig.bank.cash - rig.held)
 
 
+@pytest.mark.parametrize(
+    ("price", "average", "off"), [(900.0, 950.0, 50.0), (1_100.0, 1_050.0, -50.0)]
+)
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_fill_read_from_the_holdings_stays_off_by_their_average(
+    db: Database, currency: str, price: float, average: float, off: float
+) -> None:
+    """한계 3. 1000에 산 1주가 있는 종목의 매수를 잔고의 평단으로 메운다(18 §11.4).
+
+    증권사가 모의투자일 때의 길이다. 적힌 단가는 두 주의 평단이고 실제와 50 다르다.
+    """
+    rig = await funded(db, currency, real=False)
+    start, own = rig.treasury.unallocated, rig.available
+    _, trades = await rig._applier()
+    await trades._position_history.force_update(
+        BOT, "005930", 1.0, 1_000.0, account_id=rig.account
+    )
+    assert await rig.order("o", 1, price, 0.0)
+    rig.bank.is_paper = True
+    rig.bank.cash -= Fraction(price)
+    rig.bank.open.clear()
+    rig.bank.holdings = [{"symbol": "005930", "quantity": 2.0, "avg_price": average}]
+    await rig.polled_from_holdings()
+    for _ in range(3):
+        await rig.sync()
+        assert near(rig.treasury.unallocated, start + off)
+    assert near(rig.available, own - average)
+    assert near(rig.treasury.unallocated + rig.held, rig.bank.cash)
+
+
 @pytest.mark.parametrize("side", [BUY, SOLD])
 @pytest.mark.parametrize("currency", CURRENCIES)
 async def test_a_fill_whose_settlement_failed_stays_off_until_the_bot_is_deleted(
