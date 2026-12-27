@@ -809,7 +809,8 @@ async def test_a_stored_drift_is_kept_only_when_it_is_beyond_the_slack(
     assert len(warned) == far[1]
     alone = [r.getMessage() for r in caplog.records if r not in warned]
     if far == (True, False):
-        gap = f"{drift.available:,.6f}"
+        gap = rig.available - counted(rig)
+        assert gap == pytest.approx(drift.available, abs=1e-9)
         assert alone == [f"drifted_available: bot=bot-a account=domestic gap={gap}"]
     else:
         assert alone == []

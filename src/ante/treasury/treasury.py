@@ -2223,7 +2223,7 @@ class Treasury:
                     "drifted_available: bot=%s account=%s gap=%s",
                     bot_id,
                     self._account_id,
-                    f"{budget.available - counted[0]:,.6f}",
+                    budget.available - counted[0],
                 )
 
     async def _save_state(self) -> None:
