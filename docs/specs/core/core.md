@@ -394,9 +394,10 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 
 - 원화는 정수 뒤에 `원`을 붙이고, 달러는 앞에 `$`를 붙여 소수 둘째 자리까지 보인다. 둘 다 천 단위의 쉼표가 있고, 달러의 음의 부호는 `$`의 앞이다. 그 밖의 통화는 정수 뒤에 코드를 붙인다.
 - `plain_money`를 지나는 자리에서 단위가 없으면 원화다. 원화가 아니면 `money`와 같은 글이다.
+- `broker balance`의 text는 응답의 `currency`를 따르고, 그 키가 없으면 원화로 읽는다.
 - 글의 금액은 반올림한 값이다. 1달러가 안 되는 가격도 둘째 자리까지다. JSON의 숫자는 이 규칙으로 반올림하지 않는다.
 - 여러 계좌를 묶는 조회는 통화가 다른 금액을 더하지 않는다. 예외: 통화가 원화가 아닌데 거래가 `KRW`로 적힌 옛 행(가짜 증권사와 프리셋에 없는 옛 타입의 계좌)은 일, 주, 월의 요약에서 원화의 행에 든다.
-- 이 규칙 밖의 자리: 백테스트의 글, `broker balance`의 text, 스톱지정가의 감시 알림, 룰의 거부 사유, `reserve_amount_invalid`의 사유, `trade list`의 text, `treasury budgets`와 `treasury transactions`와 `treasury portfolio history`와 기간 요약(`report performance`, `strategy summary`)의 표, `test` 증권사의 자금 부족의 글.
+- 이 규칙 밖의 자리: 백테스트의 글, 스톱지정가의 감시 알림, 룰의 거부 사유, `reserve_amount_invalid`의 사유, `trade list`의 text, `treasury budgets`와 `treasury transactions`와 `treasury portfolio history`와 기간 요약(`report performance`, `strategy summary`)의 표, `test` 증권사의 자금 부족의 글.
 
 ## Logging 연계
 

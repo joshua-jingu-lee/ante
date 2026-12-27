@@ -20,7 +20,7 @@
 미할당을 다시 계산하는 자리는 잔고 동기화(`sync_balance()`)·DB 복원(`initialize()`)·수동 잔고 설정(`set_account_balance()`)이고, 셋 모두 계좌의 거래 모드(`trading_mode`)로 산식을 고른다. 거래 모드를 받지 않은 Treasury는 가상으로 본다.
 
 - **가상**: 미할당은 계좌 잔고에서 모든 봇의 `allocated` 합을 뺀 값이다. 가상 계좌의 계좌 잔고는 자본 풀이라 체결로 바뀌지 않는다.
-- **실전**: 계좌 잔고는 증권사의 D+2 예수금(어댑터 키 `cash_d2` — [broker-adapter/08 「inquire-balance 현금 필드」](../broker-adapter/08-kis-domestic-adapter.md#inquire-balance-현금-필드))이고, 미할당은 그 계좌 잔고에서 모든 봇의 `available`과 `reserved`의 합을 뺀 값이다. 체결된 매수·매도는 D+2 예수금과 봇의 `available`·`reserved`를 같은 금액만큼 움직이므로, 수수료·세금의 차이를 빼면 체결은 미할당을 바꾸지 않는다. 미체결 매수 주문이 D+2 예수금에서 미리 빠지는지는 확인되지 않아 예약도 뺀다(더 막는 쪽).
+- **실전**: 계좌 잔고는 어댑터 키 `cash_d2`의 값(국내는 증권사의 D+2 예수금 — [broker-adapter/08 「inquire-balance 현금 필드」](../broker-adapter/08-kis-domestic-adapter.md#inquire-balance-현금-필드), 해외는 [broker-adapter/09](../broker-adapter/09-kis-overseas-adapter.md#잔고와-보유))이고, 미할당은 그 계좌 잔고에서 모든 봇의 `available`과 `reserved`의 합을 뺀 값이다. 체결된 매수·매도는 D+2 예수금과 봇의 `available`·`reserved`를 같은 금액만큼 움직이므로, 수수료·세금의 차이를 빼면 체결은 미할당을 바꾸지 않는다. 미체결 매수 주문이 D+2 예수금에서 미리 빠지는지는 확인되지 않아 예약도 뺀다(더 막는 쪽).
 - **판단 불가**: 실전 동기화의 응답에 `cash_d2`가 없거나 0이거나 유한한 수가 아니면 그 동기화는 미할당을 바꾸지 않는다. 계좌 잔고는 유지한 미할당과 모든 봇의 `available`·`reserved`의 합으로 맞춰 저장하고 경고 로그를 남긴다(알림은 내지 않는다). 그래서 판단 불가인 동안 계좌 잔고는 증권사의 값이 아니라 Treasury가 맞춘 값이다. 나머지 평가 값(`total_assets` 등)은 받은 대로 반영한다.
 - **음수**: `cash_d2`가 음수(미수)여도 그대로 받는다. 미할당이 음수가 될 수 있고, 그동안 배정·예산 증액·결재의 배정 검증은 모두 거부된다. 0으로 자르지 않는다.
 - **봇 삭제**: `release_budget()`은 가상에서 그 봇의 `allocated`를, 실전에서 그 봇의 `available`과 `reserved`의 합에서 체결이 기록되고 정산을 기다리는 매수의 금액을 뺀 값을 미할당에 더한다. 반환 값은 두 모드 모두 `allocated`다.
