@@ -178,7 +178,6 @@ class PerformanceTracker:
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
-        asked = f"trades t WHERE {' AND '.join(conditions)}", tuple(params)
         if start_date:
             conditions.append(f"{_DAY} >= ?")
             params.append(start_date)
@@ -203,7 +202,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
-            await zones.require(self._db, *asked)
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -314,7 +313,6 @@ class PerformanceTracker:
             params.append(strategy_id)
 
         where = " AND ".join(conditions)
-        asked = f"trades t WHERE {where}", tuple(params)
         query = f"""
             SELECT
                 date({_DAY}, 'weekday 0', '-6 days') AS week_start,
@@ -332,7 +330,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
-            await zones.require(self._db, *asked)
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -390,7 +388,6 @@ class PerformanceTracker:
         if strategy_id:
             conditions.append(_COND_STRATEGY_ID)
             params.append(strategy_id)
-        asked = f"trades t WHERE {' AND '.join(conditions)}", tuple(params)
         if year:
             conditions.append(f"strftime('%Y', {_DAY}) = ?")
             params.append(str(year))
@@ -413,7 +410,7 @@ class PerformanceTracker:
 
         zones = await StoredDayZones.read(self._db)
         try:
-            await zones.require(self._db, *asked)
+            await self._require_sales(zones, account_id, bot_id, strategy_id)
             rows = await self._db.fetch_all(
                 query, tuple(params), functions=_day_functions(zones)
             )
@@ -437,6 +434,23 @@ class PerformanceTracker:
             )
             for row in rows
         ]
+
+    async def _require_sales(
+        self,
+        zones: StoredDayZones,
+        account_id: str | None,
+        bot_id: str | None,
+        strategy_id: str | None,
+    ) -> None:
+        """요약에 드는 체결된 매도의 계좌의 시간대를 읽지 못했으면 예외다."""
+        await zones.require(
+            self._db,
+            account_id=account_id,
+            bot_id=bot_id,
+            strategy_id=strategy_id,
+            status=TradeStatus.FILLED.value,
+            side="sell",
+        )
 
     @staticmethod
     def _starting_capital(

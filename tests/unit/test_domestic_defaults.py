@@ -59,6 +59,7 @@ from tests.unit._account_day_totals import (
     Sale,
     add_account,
     ante,
+    opened,
     seeded,
     sell,
     snapshots,
@@ -750,6 +751,40 @@ async def test_the_zones_of_the_db_name_only_what_is_asked(tmp_path: Path) -> No
                 zones.of("usa")
     finally:
         await db.close()
+
+
+async def test_every_filter_of_the_trades_narrows_the_accounts_asked(
+    tmp_path: Path,
+) -> None:
+    """거르는 조건마다, 읽지 못하는 계좌의 거래가 걸러지면 예외가 없다."""
+    from ante.trade.models import TradeStatus
+    from ante.trade.position import PositionHistory
+    from ante.trade.recorder import TradeRecorder
+
+    day, moment = utc(AT).date(), utc(AT)
+    out: dict[str, Any] = {
+        "account_id": "seoul",
+        "bot_id": "b-seoul",
+        "strategy_id": "s1",
+        "symbol": "000002",
+        "status": TradeStatus.REJECTED,
+        "from_date": moment + timedelta(seconds=1),
+        "to_date": moment - timedelta(seconds=1),
+    }
+    where = tmp_path / "db"
+    where.mkdir()
+    async with opened(where / "ante.db") as db:
+        await _two_markets(db)
+        recorder = TradeRecorder(db, PositionHistory(db))
+        with zone_files(tmp_path / "zones", {NEW_YORK: MISSING}):
+            for name, value in out.items():
+                await recorder.get_trades(**{name: value}, from_day=day)
+            kept = {"bot_id": "b-usa", "strategy_id": "s2", "symbol": "000001"}
+            kept |= {"status": TradeStatus.FILLED, "from_date": moment}
+            kept |= {"to_date": moment, "account_id": "usa"}
+            for given in ({}, kept, *({k: v} for k, v in kept.items())):
+                with pytest.raises(UnreadableTimezoneError):
+                    await recorder.get_trades(**given, from_day=day)
 
 
 async def _two_markets_accounts(db: Database) -> None:

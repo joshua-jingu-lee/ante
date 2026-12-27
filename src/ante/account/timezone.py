@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import tzinfo
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Self
 
 from ante.account.models import Account
 from ante.account.presets import BROKER_PRESETS, is_real_market
@@ -41,6 +41,13 @@ def day_zone_of(broker_type: str, stored: str) -> tzinfo:
     if is_real_market(preset):
         return market_zone(preset.timezone)
     return account_zone(stored)
+
+
+_HOLDERS = """SELECT DISTINCT account_id FROM trades
+    WHERE (?1 IS NULL OR account_id = ?1) AND (?2 IS NULL OR bot_id = ?2)
+      AND (?3 IS NULL OR strategy_id = ?3) AND (?4 IS NULL OR symbol = ?4)
+      AND (?5 IS NULL OR status = ?5) AND (?6 IS NULL OR side = ?6)
+      AND (?7 IS NULL OR timestamp >= ?7) AND (?8 IS NULL OR timestamp <= ?8)"""
 
 
 class StoredDayZones:
@@ -88,13 +95,27 @@ class StoredDayZones:
         """행이 있고 시간대를 읽은 계좌의 ID."""
         return sorted(self._zones)
 
-    async def require(self, db: Database, rows: str, params: Sequence[Any]) -> None:
-        """``rows``(``FROM`` 의 뒤)에 드는 계좌의 시간대를 읽지 못했으면 예외다."""
+    async def require(
+        self,
+        db: Database,
+        *,
+        account_id: str | None = None,
+        bot_id: str | None = None,
+        strategy_id: str | None = None,
+        symbol: str | None = None,
+        status: str | None = None,
+        side: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> None:
+        """그 조건의 거래에 드는 계좌의 시간대를 읽지 못했으면 예외다.
+
+        빈 조건은 거르지 않는다. 읽지 못한 계좌가 없으면 묻지 않는다.
+        """
         if not self._unreadable:
             return
-        found = await db.fetch_all(
-            f"SELECT DISTINCT account_id FROM {rows}", tuple(params)
-        )
+        asked = (account_id, bot_id, strategy_id, symbol, status, side, start, end)
+        found = await db.fetch_all(_HOLDERS, tuple(value or None for value in asked))
         lost = self._unreadable & {row["account_id"] for row in found}
         if lost:
             raise self._error(*sorted(lost))
