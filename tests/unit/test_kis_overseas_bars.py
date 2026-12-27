@@ -863,7 +863,7 @@ async def test_a_failure_on_the_way_gives_no_bars(
 @pytest.mark.parametrize("name", NAMES)
 async def test_two_bars_at_one_time_are_an_error(name: str) -> None:
     first, second = _rows(name, 2)
-    assert await _one(name, first, second, dict(second)) == "malformed"
+    assert await _one(name, first, second, dict(second), limit=1) == "malformed"
 
 
 @pytest.mark.parametrize(
