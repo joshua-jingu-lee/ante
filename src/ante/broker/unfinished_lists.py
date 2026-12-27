@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 _REPEATED = 3
 
 _HOLDINGS_EFFECT = (
-    "대사와 보유의 시세가 갱신되지 않습니다. 증권사 앱에서 보유를 확인하세요."
+    "대사가 쉬고 보유의 시세와 평가가 온전하지 않습니다. "
+    "증권사 앱에서 보유를 확인하세요."
 )
 _HISTORY_EFFECT = (
     "지난 날의 주문이 열린 것으로 남을 수 있습니다. "

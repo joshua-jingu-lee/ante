@@ -863,6 +863,7 @@ class KISBaseAdapter(BrokerAdapter):
                     f"(tr_cont={tr_cont}, 앞의 키 {cursors[0]}, 뒤의 키 {cursors[1]})",
                     query=query,
                     received=rows,
+                    cursor_broken=CURSOR_NOT_TEXT in cursors,
                 )
                 await self._unfinished_lists.unfinished(error)
                 raise error
@@ -1040,8 +1041,28 @@ class KISDomesticAdapter(KISBaseAdapter):
             "substitute_amount": summary.substitute_amount,
         }
 
+    @staticmethod
+    def _read_holdings(rows: list[dict[str, Any]]) -> list[KISHolding]:
+        """보유의 행을 읽는다(수량이 0 이하면 뺀다)."""
+        holdings = [KISHolding.from_row(row) for row in rows]
+        return [h for h in holdings if h is not None]
+
+    @staticmethod
+    def _position_record(h: KISHolding) -> dict[str, Any]:
+        """보유 하나의 반환 dict."""
+        return {
+            "symbol": h.symbol,
+            "name": h.name,
+            "quantity": h.quantity,
+            "avg_price": h.avg_price,
+            "current_price": h.current_price,
+            "eval_amount": h.eval_amount,
+            "profit_loss": h.profit_loss,
+            "profit_loss_rate": h.profit_loss_rate,
+        }
+
     async def _holdings(self) -> list[KISHolding]:
-        """보유의 행(수량이 0 이하면 뺀다). 받은 행이 깨졌으면 해석 오류가 먼저다."""
+        """보유를 모두 모은다. 끝까지 못 받으면 오류가 받은 보유를 나른다."""
         tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         try:
@@ -1049,27 +1070,14 @@ class KISDomesticAdapter(KISBaseAdapter):
                 "GET", url, tr_id, self._balance_params(), row_key="output1"
             )
         except IncompleteListError as exc:
-            for row in exc.received:
-                KISHolding.from_row(row)
+            received = self._read_holdings(exc.received)
+            exc.received = [self._position_record(h) for h in received]
             raise
-        holdings = [KISHolding.from_row(row) for row in rows]
-        return [h for h in holdings if h is not None]
+        return self._read_holdings(rows)
 
     async def get_positions(self) -> list[dict[str, Any]]:
         """보유 포지션 조회 (CTX_AREA 연속조회로 전 페이지 누적)."""
-        return [
-            {
-                "symbol": h.symbol,
-                "name": h.name,
-                "quantity": h.quantity,
-                "avg_price": h.avg_price,
-                "current_price": h.current_price,
-                "eval_amount": h.eval_amount,
-                "profit_loss": h.profit_loss,
-                "profit_loss_rate": h.profit_loss_rate,
-            }
-            for h in await self._holdings()
-        ]
+        return [self._position_record(h) for h in await self._holdings()]
 
     async def get_current_price(self, symbol: str) -> float:
         """현재가 조회."""
