@@ -19,6 +19,7 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
 )
 from ante.trade.models import TradeStatus
+from tests.unit._async_test_utils import until
 from tests.unit._kis_wire import refused
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -39,7 +40,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 

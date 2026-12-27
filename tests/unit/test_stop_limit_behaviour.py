@@ -17,6 +17,7 @@ from ante.broker.mock import MockBrokerAdapter
 from ante.eventbus.events import NotificationEvent, OrderRejectedEvent
 from ante.rule.defaults import resolve_effective_rules
 from ante.trade.reconciler import PositionReconciler
+from tests.unit._async_test_utils import until
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -31,7 +32,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
 )
 
 __all__ = ["desk", "hands"]

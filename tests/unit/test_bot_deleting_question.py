@@ -28,6 +28,7 @@ from ante.bot.lifecycle import (
 from ante.bot.outbound import Phase
 from ante.core import Database
 from ante.eventbus.events import AccountSuspendedEvent
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import wait_closing
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -40,7 +41,6 @@ from tests.unit.test_bot_manager_supervised import (
     Raiser,
     Rig,
     Swallow,
-    until,
 )
 
 ORDER = "ord-1"

@@ -36,6 +36,7 @@ from ante.eventbus.events import (
     AccountSuspendedEvent,
     OrderCancelEvent,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._leftover_rig import launch, relisted, rounds
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -47,7 +48,6 @@ from tests.unit._stop_limit_rig import (
     Hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 

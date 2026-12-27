@@ -62,12 +62,11 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 
 BOT_ID = "bot-2699"
 IDLE_INTERVAL = 600
-
-_real_sleep = asyncio.sleep
 
 
 class _FakeDataProvider(DataProvider):
@@ -196,27 +195,9 @@ async def _drain(bots: list[Bot], tasks: list[asyncio.Task[None]]) -> None:
 COOLDOWN = 60  # BotConfig 기본 restart_cooldown_seconds
 
 
-async def _until(
-    condition: Any, what: str, seen: Any = None, seconds: float = 5.0
-) -> None:
-    """조건이 설 때까지 차례를 넘긴다. 기한에 걸리면 기다린 것과 관측값을 보인다."""
-
-    async def spin() -> None:
-        while not condition():
-            await _real_sleep(0)
-
-    try:
-        await asyncio.wait_for(spin(), seconds)
-    except TimeoutError:
-        observed = "" if seen is None else f" — 관측: {seen()!r}"
-        raise AssertionError(
-            f"{seconds}초 안에 서지 않았다: {what}{observed}"
-        ) from None
-
-
 async def _status(bot: Bot, status: str) -> None:
-    await _until(
-        lambda: bot.status.value == status, f"표시 {status}", lambda: bot.status
+    await until(
+        lambda: bot.status.value == status, f"표시 {status}", seen=lambda: bot.status
     )
 
 
@@ -312,10 +293,10 @@ async def _restart_wait(
     bot = await _create(manager, ctx, cls or _family(), auto_restart=True)
     await manager.start_bot(BOT_ID)
     sleep = manager._sleep.__self__  # type: ignore[attr-defined]
-    await _until(
+    await until(
         lambda: sleep.live(COOLDOWN) == 1,
         "재시작 대기의 쿨다운 하나",
-        lambda: [s for s, _ in sleep.sleepers],
+        seen=lambda: [s for s, _ in sleep.sleepers],
     )
     assert bot.status.value == "error"
     return bot
@@ -412,7 +393,7 @@ async def test_start_while_stopping_starts_after_the_stop(manager, ctx, events, 
     generation = bot._run.number
     before = len(events)
     starting = asyncio.ensure_future(getattr(manager, method)(BOT_ID))
-    await _until(lambda: _waiters(manager) == 2, "정지와 시작의 대기자 둘")
+    await until(lambda: _waiters(manager) == 2, "정지와 시작의 대기자 둘")
     assert not starting.done()
     assert bot.status.value == "stopping"
     assert old.stop_calls == 0  # type: ignore[union-attr]
@@ -440,7 +421,7 @@ async def test_stop_bot_while_stopping_gets_the_same_reply(manager, ctx, events)
     bot = await _enter(manager, ctx, "stopping")
     before = len(events)
     second = asyncio.ensure_future(manager.stop_bot(BOT_ID))
-    await _until(lambda: _waiters(manager) == 2, "두 정지의 대기자 둘")
+    await until(lambda: _waiters(manager) == 2, "두 정지의 대기자 둘")
     assert not second.done()
     first = await _release(bot)
     assert await asyncio.wait_for(second, 5) == first
@@ -461,7 +442,7 @@ async def test_delete_in_restart_wait_cancels_the_restart(
     gate.hold = asyncio.Event()
 
     deleting = asyncio.ensure_future(manager.delete_bot(BOT_ID))
-    await _until(lambda: gate.saving == 1, "삭제의 저장", lambda: gate.saving)
+    await until(lambda: gate.saving == 1, "삭제의 저장", seen=lambda: gate.saving)
     assert parked.live(COOLDOWN) == 0
     gate.hold.set()
     assert isinstance(await asyncio.wait_for(deleting, 5), StopCleanup)
@@ -584,7 +565,7 @@ async def test_delete_bot_moves_to_deleted(manager, ctx, db, prior):
 
     deleting = asyncio.ensure_future(manager.delete_bot(BOT_ID))
     if prior == "stopping":
-        await _until(lambda: _waiters(manager) == 2, "정지와 삭제의 대기자 둘")
+        await until(lambda: _waiters(manager) == 2, "정지와 삭제의 대기자 둘")
         await _release(bot)
     assert await asyncio.wait_for(deleting, 5) == StopCleanup()
 
@@ -642,10 +623,10 @@ async def test_account_suspension_stops_every_bot_when_one_on_stop_fails(
     before = len(events)
 
     await eventbus.publish(AccountSuspendedEvent(account_id="acc-test"))
-    await _until(
+    await until(
         lambda: failing.status.value == "stopped" and steady.status.value == "stopped",
         "두 봇의 정지",
-        lambda: (failing.status, steady.status),
+        seen=lambda: (failing.status, steady.status),
     )
 
     assert failing.strategy.stop_calls == 1  # type: ignore[union-attr]
@@ -792,12 +773,12 @@ def _stop_reason(bot: Bot) -> Any:
 
 
 async def _exhausted(bot: Bot) -> None:
-    await _until(
+    await until(
         lambda: (
             bot.status.value == "stopped" and _stop_reason(bot) == "restart_exhausted"
         ),
         "한도 소진의 중지",
-        lambda: (bot.status, _stop_reason(bot)),
+        seen=lambda: (bot.status, _stop_reason(bot)),
     )
 
 
@@ -811,10 +792,10 @@ async def test_resume_in_restart_wait_with_a_failing_constructor_replies_ok(
 
     await manager.resume_bot(BOT_ID)
 
-    await _until(
+    await until(
         lambda: events.count("BotErrorEvent") == 2 and parked.live(COOLDOWN) == 1,
         "생성자의 실패 뒤 재시작 대기",
-        lambda: (events, [s for s, _ in parked.sleepers]),
+        seen=lambda: (events, [s for s, _ in parked.sleepers]),
     )
     assert bot.error_message == "ctor failed"
     assert bot.strategy is old
@@ -854,10 +835,10 @@ async def test_resume_after_failed_auto_restart_keeps_single_on_stop(
     cls.ctor_fails = True
 
     parked.fire(COOLDOWN)
-    await _until(
+    await until(
         lambda: bot.error_message == "ctor failed" and parked.live(COOLDOWN) == 1,
         "생성자의 실패 뒤 재시작 대기",
-        lambda: (bot.error_message, [s for s, _ in parked.sleepers]),
+        seen=lambda: (bot.error_message, [s for s, _ in parked.sleepers]),
     )
     assert bot.strategy is old
     assert old.stop_calls == 1
@@ -882,20 +863,20 @@ async def test_start_with_a_failing_on_start_replies_ok_and_the_next_run_discard
 
     await manager.start_bot(BOT_ID)
 
-    await _until(
+    await until(
         lambda: events.count("BotErrorEvent") == 1,
         "on_start의 실패의 BotErrorEvent",
-        lambda: events,
+        seen=lambda: events,
     )
     assert bot.error_message == "on_start failed"
     assert bot.strategy is cls.instances[0]
 
     cls.start_fails = False
     if auto_restart:
-        await _until(
+        await until(
             lambda: parked.live(COOLDOWN) == 1,
             "재시작 대기의 쿨다운 하나",
-            lambda: [s for s, _ in parked.sleepers],
+            seen=lambda: [s for s, _ in parked.sleepers],
         )
         parked.fire(COOLDOWN)
         await _status(bot, "running")
@@ -973,8 +954,8 @@ async def test_on_stop_actions_are_dropped_and_earlier_actions_kept(
         bot = await _restart_wait(manager, ctx, cls)
         assert [a.order_id for a in ctx._pending_actions] == ["ord-before"]
         await manager.resume_bot(BOT_ID)
-        await _until(
-            lambda: "success" in results, "새 실행의 성공한 스텝", lambda: results
+        await until(
+            lambda: "success" in results, "새 실행의 성공한 스텝", seen=lambda: results
         )
 
     assert bot.status.value == "running"

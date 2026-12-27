@@ -70,6 +70,7 @@ from ante.strategy import Signal, Strategy, StrategyMeta
 from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_outbox import FillOutboxPublisher
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 
 _KST = timezone(timedelta(hours=9))
 _CREDS = {"app_key": "k", "app_secret": "s", "account_no": "1234567890"}
@@ -489,16 +490,6 @@ def _approved_stop_limit_sell(account_id: str) -> OrderApprovedEvent:
     )
 
 
-async def _wait_for(predicate: Callable[[], bool], *, guard: float = 10.0) -> None:
-    """``predicate`` 가 참이 될 때까지 이벤트 루프에 양보한다(행 방지 상한만 둔다)."""
-
-    async def _poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout=guard)
-
-
 # ── 같은 인스턴스 주입 ────────────────────────────────────────────────────────
 
 
@@ -785,7 +776,7 @@ async def test_fill_event_is_published_on_enqueue_without_waiting_for_drain(
     cap = _capture(asm.s, OrderFilledEvent)
 
     await _apply_fill(asm, submitted, 10.0)
-    await _wait_for(lambda: bool(cap.of(OrderFilledEvent)), guard=5.0)
+    await until(lambda: bool(cap.of(OrderFilledEvent)), seconds=5.0)
 
     assert {e.order_id for e in cap.of(OrderFilledEvent)} == {submitted.order_id}
 
@@ -802,7 +793,7 @@ async def test_partial_buy_fill_keeps_reservation_for_unfilled_quantity(
     cap = _capture(asm.s, OrderFilledEvent)
 
     await _apply_fill(asm, submitted, 4.0)
-    await _wait_for(lambda: bool(cap.of(OrderFilledEvent)), guard=5.0)
+    await until(lambda: bool(cap.of(OrderFilledEvent)), seconds=5.0)
 
     budget = treasury.get_budget("bot-1")
     assert budget is not None
@@ -813,11 +804,11 @@ async def test_partial_buy_fill_keeps_reservation_for_unfilled_quantity(
     # 발행은 at-least-once 라 같은 체결이 두 번 올 수 있으므로 누적 10주 체결의
     # 도착을 키로 기다린다.
     await _apply_fill(asm, submitted, 10.0, avg_price=90.0)
-    await _wait_for(
+    await until(
         lambda: any(
             e.fill_dedup_key.endswith(":10.0") for e in cap.of(OrderFilledEvent)
         ),
-        guard=5.0,
+        seconds=5.0,
     )
     budget = treasury.get_budget("bot-1")
     assert budget is not None
@@ -834,7 +825,7 @@ async def test_ipc_bot_positions_reports_filled_position(
     submitted = await _submit_live_buy(asm, "live-a")
     cap = _capture(asm.s, OrderFilledEvent)
     await _apply_fill(asm, submitted, 10.0)
-    await _wait_for(lambda: bool(cap.of(OrderFilledEvent)), guard=5.0)
+    await until(lambda: bool(cap.of(OrderFilledEvent)), seconds=5.0)
     bot = SimpleNamespace(config=SimpleNamespace(account_id="live-a"))
     monkeypatch.setattr(
         asm.s.bot_manager,
@@ -1510,11 +1501,11 @@ async def test_account_down_at_startup_recovers_after_broker_returns(
     down = asm.brokers["live-a"]
     connects_at_startup = down.connects
     # 내려가 있는 동안 루프가 다시 연결을 시도한다.
-    await _wait_for(lambda: down.connects > connects_at_startup)
+    await until(lambda: down.connects > connects_at_startup)
     assert not readiness.is_ready("live-a", ReadinessFlag.BROKER)
 
     down.connect_error = None
-    await _wait_for(
+    await until(
         lambda: readiness.active_trading_ready(
             "live-a", broker_type="kis-domestic", trading_mode=TradingMode.LIVE
         )
@@ -1553,7 +1544,7 @@ async def test_reconcile_disabled_lets_orders_through_on_every_account(
     # 기동의 connect 1회 뒤 self-healing 이 live-a 를 한 번 더 시도하고 backoff 에
     # 들어갈 때까지 기다린다.
     down = asm.brokers["live-a"]
-    await _wait_for(lambda: down.connects >= 2)
+    await until(lambda: down.connects >= 2)
 
     assert asm.reconcile_runs == []
     # 내려간 계좌(live-a)도 reconcile 요구는 면제된다(그 계좌 주문은 broker 로 막힌다).
@@ -1676,7 +1667,7 @@ async def test_ipc_bot_status_enriches_positions(
     submitted = await _submit_live_buy(asm, "live-a")
     cap = _capture(asm.s, OrderFilledEvent)
     await _apply_fill(asm, submitted, 10.0)
-    await _wait_for(lambda: bool(cap.of(OrderFilledEvent)), guard=5.0)
+    await until(lambda: bool(cap.of(OrderFilledEvent)), seconds=5.0)
     bot = SimpleNamespace(
         bot_id="bot-1",
         config=SimpleNamespace(account_id="live-a"),
@@ -1913,7 +1904,7 @@ async def test_startup_broker_connect_failure_reaches_telegram(
         telegram=telegram,
     )
 
-    await _wait_for(lambda: "Broker 연결 실패" in telegram.titles)
+    await until(lambda: "Broker 연결 실패" in telegram.titles)
 
 
 async def test_startup_treasury_sync_failure_reaches_telegram(
@@ -1934,7 +1925,7 @@ async def test_startup_treasury_sync_failure_reaches_telegram(
         [_kis_account("live-a")], before_gateway=_break_sync, telegram=telegram
     )
 
-    await _wait_for(lambda: "Treasury 잔고 동기화 실패" in telegram.titles)
+    await until(lambda: "Treasury 잔고 동기화 실패" in telegram.titles)
 
 
 async def test_blocked_telegram_does_not_delay_startup(
@@ -1956,7 +1947,7 @@ async def test_blocked_telegram_does_not_delay_startup(
     assert telegram.titles == []
 
     telegram.gate.set()
-    await _wait_for(lambda: "Broker 연결 실패" in telegram.titles)
+    await until(lambda: "Broker 연결 실패" in telegram.titles)
 
 
 async def test_boot_wires_every_treasury_to_check_budget_targets(
@@ -2140,7 +2131,7 @@ async def test_broker_back_with_sync_failing_once_notifies_only_after_sync_start
     run.sync_down = True
     run.broker_returns()
 
-    await _wait_for(lambda: any(recovered for _, recovered, _ in results))
+    await until(lambda: any(recovered for _, recovered, _ in results))
 
     assert became_ready == [True]
     assert [r for r in results if r[0]] == [(True, False, 0), (True, True, 1)]
@@ -2457,7 +2448,7 @@ async def test_first_sync_result_is_not_part_of_the_ready_notice(
 
     assert await recovery.attempt() is True
     before = len(recovery.notes)
-    await _wait_for(lambda: "잔고 동기화 실패 -- 이전 값 유지" in caplog.text)
+    await until(lambda: "잔고 동기화 실패 -- 이전 값 유지" in caplog.text)
 
     assert "첫 결과는 아직 확인하지 않았습니다." in recovery.bodies[0]
     assert recovery.ready("live-a")
@@ -2554,7 +2545,7 @@ async def test_reason_of_a_filled_order_is_readable_after_retention(
     if live:
         (submitted,) = cap.of(OrderSubmittedEvent)
         assert await _apply_fill(asm, submitted, 10.0) == 10.0
-        await _wait_for(lambda: bool(cap.of(OrderFilledEvent)))
+        await until(lambda: bool(cap.of(OrderFilledEvent)))
 
     (trade,) = await _trade_rows(s, "filled")
     assert trade["order_id"] == str(request.event_id)

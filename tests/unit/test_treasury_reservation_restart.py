@@ -22,6 +22,7 @@ from ante.eventbus.events import (
 from ante.trade.fill_outbox import FillOutbox
 from ante.trade.order_tracker import OPEN_STATUSES, OrderTracker
 from ante.treasury import Treasury, TreasuryDeallocateExceedsAvailableError
+from tests.unit._async_test_utils import until
 
 ACCOUNT_ID = "domestic"
 BOT = "bot-a"
@@ -989,14 +990,6 @@ class NoPositions:
         return []
 
 
-async def until(predicate, *, guard: float = 2.0) -> None:
-    async def poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(poll(), timeout=guard)
-
-
 async def sync_rounds(node: Node, broker: SyncBroker, rounds: int = 2) -> None:
     node.treasury.start_sync(broker, NoPositions(), interval_seconds=0)
     try:
@@ -1375,7 +1368,10 @@ async def test_failed_reclaim_keeps_sync_and_retries_next_round(
     ):
         node.treasury.start_sync(broker, NoPositions(), interval_seconds=0)
         try:
-            await until(lambda: len(calls) >= 1)
+            # 다음 바퀴가 예약을 풀기 전을 본다 — 쉬면 지나치므로 차례만 넘긴다.
+            async with asyncio.timeout(5):
+                while not calls:
+                    await asyncio.sleep(0)
             assert node.treasury._sync_coverage is not None
             assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
             await until(lambda: not node.treasury.get_reservations(BOT))

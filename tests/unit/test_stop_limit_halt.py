@@ -23,6 +23,7 @@ from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
 from ante.eventbus.events import AccountSuspendedEvent, OrderCancelEvent
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit.test_account_suspend_all_blocks_first import _make_account
 from tests.unit.test_bot_stop_cancels_orders import (
     ACCT,
@@ -35,7 +36,6 @@ from tests.unit.test_bot_stop_cancels_orders import (
     _drain_cleanups,
     _shut,
     _sup,
-    _until,
 )
 
 HALTS = ("stop", "exhausted", "delete", "account", "kill")
@@ -134,7 +134,7 @@ class World:
         await self.rig.manager.start_bot(BOT)
         if failing:
             cooldown = self.bot.config.restart_cooldown_seconds
-            await _until(
+            await until(
                 lambda: (
                     _sup(self.rig).state.stage is Stage.RESTART_WAIT
                     and self.rig.clock.live(cooldown) == 1
@@ -175,10 +175,10 @@ class World:
             await asyncio.wait_for(rig.manager.delete_bot(BOT), 5)
         elif halt == "exhausted":
             rig.clock.fire(self.bot.config.restart_cooldown_seconds)
-            await _until(
+            await until(
                 lambda: _sup(rig).state.stage is Stage.IDLE,
                 "소진의 정리의 끝",
-                lambda: _sup(rig).state.stage,
+                seen=lambda: _sup(rig).state.stage,
             )
         else:
             if halt == "account":
@@ -305,7 +305,7 @@ async def test_a_slow_cancel_outlives_the_deadline_and_the_rest_follow(
     world.broker.gate.clear()
     stop = asyncio.ensure_future(world.rig.manager.stop_bot(BOT))
     try:
-        await _until(
+        await until(
             lambda: (
                 world.broker.attempts() == [ORDERS[0]]
                 and world.rig.clock.live(STEP_DEADLINE_SECONDS) >= 1
@@ -319,7 +319,7 @@ async def test_a_slow_cancel_outlives_the_deadline_and_the_rest_follow(
         assert world.treasury.get_reservations(BOT) == dict.fromkeys(ORDERS, AMOUNT)
     finally:
         world.broker.gate.set()
-    await _until(lambda: not world.rig.manager._executors[BOT].orphans, "남은 취소")
+    await until(lambda: not world.rig.manager._executors[BOT].orphans, "남은 취소")
     assert world.broker.attempts() == list(ORDERS)
     assert world.treasury.get_reservations(BOT) == {}
     assert await world.statuses() == dict.fromkeys(ORDERS, "cancelled")
@@ -344,10 +344,10 @@ async def test_the_kill_switch_does_not_wait_for_a_cancel(world: World) -> None:
         )
         for account_id in (ACCT, ACCT2):
             assert (await service.get(account_id)).status is AccountStatus.SUSPENDED
-        await _until(
+        await until(
             lambda: set(world.broker.attempts()) == {ORDERS[0], "ord-9"},
             "두 계좌의 첫 취소",
-            world.broker.attempts,
+            seen=world.broker.attempts,
         )
         assert await rig.status(ORDERS[0]) == "open"
         assert world.bot.status is BotStatus.STOPPED

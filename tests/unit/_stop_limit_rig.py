@@ -41,16 +41,9 @@ from ante.trade.order_tracker import OrderTrackerRecord
 from ante.trade.performance import PerformanceTracker
 from ante.trade.service import TradeService
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
-from tests.unit._budget_overlap_rig import (
-    ACCOUNT,
-    BOT,
-    LIVE,
-    SYMBOL,
-    Stack,
-    until,
-    within,
-)
+from tests.unit._budget_overlap_rig import ACCOUNT, BOT, LIVE, SYMBOL, Stack, within
 from tests.unit._kis_wire import adapter, refused
 from tests.unit.test_bot_stop_cancels_orders import FakeDataProvider
 from tests.unit.test_kis_order_outcome_unknown import _Resp, _status
@@ -575,6 +568,5 @@ __all__ = [
     "Hands",
     "desk",
     "hands",
-    "until",
     "within",
 ]

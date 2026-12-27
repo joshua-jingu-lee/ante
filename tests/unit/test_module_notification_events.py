@@ -14,6 +14,7 @@ from ante.eventbus import EventBus
 from ante.eventbus.events import NotificationEvent
 from ante.instrument.models import Instrument
 from ante.instrument.service import InstrumentService
+from tests.unit._async_test_utils import until
 
 
 def _collect_notifications(eventbus: EventBus) -> list[NotificationEvent]:
@@ -102,14 +103,11 @@ class TestBotManagerNotifications:
     async def _until(notifications, title: str) -> NotificationEvent:
         """그 제목의 알림이 올 때까지 차례를 넘긴다. 5초를 넘으면 실패한다."""
 
-        async def spin() -> NotificationEvent:
-            while True:
-                for note in notifications:
-                    if note.title == title:
-                        return note
-                await asyncio.sleep(0)
+        def found() -> list[NotificationEvent]:
+            return [note for note in notifications if note.title == title]
 
-        return await asyncio.wait_for(spin(), 5.0)
+        await until(found, title, seconds=5.0)
+        return found()[0]
 
     async def test_bot_started_notification(self, manager, notifications):
         """봇 시작 시 NotificationEvent 발행."""

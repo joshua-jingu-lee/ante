@@ -16,6 +16,7 @@ from ante.eventbus.events import (
     OrderValidatedEvent,
 )
 from ante.treasury import BotBudget, Treasury
+from tests.unit._async_test_utils import until
 
 # -- Fixtures -------------------------------------------------
 
@@ -613,8 +614,7 @@ class TestDuplicateValidatedEvent:
 
         first = asyncio.create_task(eventbus.publish(self._validated("market", None)))
         second = asyncio.create_task(eventbus.publish(self._validated("market", None)))
-        while waiting < 2:
-            await asyncio.sleep(0)
+        await until(lambda: waiting >= 2, "시세를 기다리는 처리 둘")
         gate.set()
         await asyncio.gather(first, second)
 

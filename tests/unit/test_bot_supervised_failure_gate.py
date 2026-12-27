@@ -24,6 +24,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, StrategyContext, StrategyMeta
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -35,7 +36,6 @@ from tests.unit.test_bot_manager_supervised import (
     FakePortfolioView,
     Idle,
     Rig,
-    until,
 )
 
 INTERVAL = 777
@@ -440,7 +440,7 @@ async def test_signal_while_a_restart_publishes_started_is_sent(rig: Rig) -> Non
     bot = await _create(rig)
     await rig.start()
     await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
-    await until(lambda: bot.status is BotStatus.STOPPED, 5)
+    await until(lambda: bot.status is BotStatus.STOPPED, seconds=5)
     sent: list[bool] = []
 
     async def signal_while_starting(event: BotStartedEvent) -> None:
@@ -451,7 +451,7 @@ async def test_signal_while_a_restart_publishes_started_is_sent(rig: Rig) -> Non
 
     rig.bus.subscribe(BotStartedEvent, signal_while_starting, priority=1000)
     await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
-    await until(lambda: sent == [True], 5)
+    await until(lambda: sent == [True], seconds=5)
     assert bot._run.number == 2
     assert Probe.data_calls == ["sig"]
     assert [e.reason for e in _orders(rig, "sig")] == ["sig"]
