@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from ante.bot.lifecycle import Desired, Reason, Saved, restore, stop_reason
@@ -12,6 +13,7 @@ from ante.bot.lifecycle import Desired, Reason, Saved, restore, stop_reason
 if TYPE_CHECKING:
     from ante.bot.config import BotStatus
     from ante.core.database import Database
+    from ante.trade.order_tracker import OrderTrackerRecord
 
 DESIRED_SCHEMA = """
 CREATE TABLE IF NOT EXISTS bot_desired (
@@ -25,7 +27,7 @@ CREATE TABLE IF NOT EXISTS bot_desired (
 
 _SAVE = """
 INSERT INTO bot_desired (bot_id, desired, reason, ran, updated_at)
-VALUES (?, ?, ?, ?, datetime('now'))
+VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(bot_id) DO UPDATE SET
     desired = excluded.desired,
     reason = excluded.reason,
@@ -55,6 +57,35 @@ class DesiredRow:
     updated_at: str
 
 
+def stamp(at: datetime | None) -> str:
+    """정지의 때를 저장하는 글(초 아래까지). 없으면 빈 글이다."""
+    return "" if at is None else at.isoformat(timespec="microseconds")
+
+
+def stamped(text: str) -> datetime | None:
+    """저장된 때. ``stamp`` 의 꼴이 아니면(비었거나 초까지만 있으면) ``None`` 이다."""
+    try:
+        at = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return at if at.utcoffset() is not None and stamp(at) == text else None
+
+
+@dataclass(frozen=True, slots=True)
+class StopMark:
+    """정지의 때와 그때 제출 중이던 주문. ``restored`` 는 저장된 행에서 읽은 것이다."""
+
+    at: datetime | None = None
+    in_flight: frozenset[str] = frozenset()
+    restored: bool = False
+
+    def covers(self, record: OrderTrackerRecord) -> bool:
+        """그 정지보다 먼저 냈거나 그때 제출 중이던 주문인지. 때를 모르면 거짓이다."""
+        if record.order_id in self.in_flight:
+            return True
+        return self.at is not None and record.placed_before(self.at)
+
+
 class DesiredStore:
     """바라는 상태의 표를 읽고 쓴다."""
 
@@ -62,10 +93,12 @@ class DesiredStore:
         self._db = db
 
     async def save(
-        self, bot_id: str, desired: Desired, reason: Reason, *, ran: bool
+        self, bot_id: str, desired: Desired, reason: Reason, *, ran: bool, at: str
     ) -> None:
         """그 봇의 행을 쓴다. 「돈 적이 있는가」는 지금 값과 새 값 가운데 큰 쪽이다."""
-        await self._db.execute(_SAVE, (bot_id, desired.value, reason.value, int(ran)))
+        await self._db.execute(
+            _SAVE, (bot_id, desired.value, reason.value, int(ran), at)
+        )
 
     async def load(self, bot_id: str) -> DesiredRow | None:
         """그 봇의 행. 없으면 ``None`` 이다."""
@@ -82,6 +115,11 @@ def _row(row: dict[str, Any]) -> DesiredRow:
         ran=bool(row["ran"]),
         updated_at=row["updated_at"],
     )
+
+
+def mark_of(row: DesiredRow | None) -> StopMark:
+    """그 행의 정지의 때. 행이 없거나 때를 모르면 때가 없다."""
+    return StopMark(None if row is None else stamped(row.updated_at), restored=True)
 
 
 def saved_of(row: DesiredRow | None) -> Saved:

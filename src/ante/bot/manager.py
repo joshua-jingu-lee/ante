@@ -25,6 +25,7 @@ from ante.bot.desired_store import (
     DESIRED_SCHEMA,
     DesiredRow,
     DesiredStore,
+    mark_of,
     saved_of,
     shown,
 )
@@ -1344,7 +1345,9 @@ class BotManager:
         )
         self._register_bot_events(bot)
         self._bots[bot_id] = bot
-        executor = BotEffects(bot, self._ports(bot), sleep=self._sleep)
+        executor = BotEffects(
+            bot, self._ports(bot), sleep=self._sleep, mark=mark_of(row)
+        )
         supervisor = BotSupervisor(
             bot_id,
             saved_of(row),

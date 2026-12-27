@@ -12,6 +12,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
 
 from ante.bot.config import BotStatus
+from ante.bot.desired_store import StopMark, stamp
 from ante.bot.lifecycle import (
     BOT_STATE_CONFLICT,
     HALTING_STEPS,
@@ -145,8 +146,10 @@ class BotEffects:
         ports: BotPorts,
         *,
         sleep: Callable[[float], Awaitable[None]],
+        mark: StopMark = StopMark(),
     ) -> None:
         self._bot = bot
+        self._mark = mark
         self._ports = ports
         self._sleep = sleep
         self._sup: Supervised | None = None
@@ -158,6 +161,11 @@ class BotEffects:
     def orphans(self) -> frozenset[asyncio.Task[Any]]:
         """끊지 않고 쥐고 있는 끝나지 않은 태스크들."""
         return frozenset(self._orphans)
+
+    @property
+    def mark(self) -> StopMark:
+        """마지막으로 바라는 상태를 적은 때와 그때 제출 중이던 주문."""
+        return self._mark
 
     @property
     def unreadable_fills(self) -> bool:
@@ -536,13 +544,16 @@ class BotEffects:
 
     async def _save_desired(self, effect: SaveDesired, state: Lifecycle) -> None:
         """기한 안에서 바라는 상태를 쓴다. 기한을 넘긴 쓰기는 끊지 않고 쥔다."""
+        at = None if state.shutting_down else clock.now(UTC)
+        pending = self._ports.pending_submits
+        self._mark = StopMark(at, frozenset(pending() if pending is not None else ()))
         store = self._ports.desired
         if store is None:
             return
         bot_id = self._bot.bot_id
         ran = not state.never_ran
         write = asyncio.ensure_future(
-            store.save(bot_id, effect.desired, effect.reason, ran=ran)
+            store.save(bot_id, effect.desired, effect.reason, ran=ran, at=stamp(at))
         )
         try:
             late = await self._wait({write}, SAVE_DEADLINE_SECONDS)

@@ -176,6 +176,14 @@ class OrderTrackerRecord:
             stop_price=float(raw_stop) if raw_stop is not None else None,
         )
 
+    def placed_before(self, at: datetime) -> bool:
+        """``at`` 보다 먼저 낸 주문인지. 제출의 때를 읽지 못하면 거짓이다."""
+        try:
+            moment = datetime.fromisoformat(self.submitted_at or "")
+        except ValueError:
+            return False
+        return moment.utcoffset() is not None and moment < at
+
     def to_open_order_dict(self) -> dict[str, object]:
         """통일 OpenOrder dict 스키마로 매핑.
 
@@ -699,6 +707,14 @@ class OrderTracker:
             (validated, broker_order_id, submitted_date),
         )
         return OrderTrackerRecord.from_row(row) if row else None
+
+    async def placed_since(self, account_id: str, bot_id: str, at: datetime) -> bool:
+        """그 봇의 주문(끝난 것도) 가운데 ``at`` 보다 먼저 낸 것이 아닌 것이 있는지."""
+        rows = await self._db.fetch_all(
+            "SELECT * FROM order_tracker WHERE account_id = ? AND bot_id = ?",
+            (account_id, bot_id),
+        )
+        return any(not OrderTrackerRecord.from_row(r).placed_before(at) for r in rows)
 
     async def awaiting_settlement(self) -> frozenset[str]:
         """체결이 기록됐고 그 이벤트의 발행이 끝나지 않은 주문(outbox가 없으면 없다)."""
