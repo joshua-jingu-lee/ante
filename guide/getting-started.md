@@ -30,7 +30,7 @@ Ante를 설치하기 전에 아래 항목을 준비하면 초기 설정을 한 �
 
 Ante는 한국투자증권(KIS) Open API를 통해 실제 매매를 수행합니다.
 
-> 현재 KRX(국내주식)만 지원합니다. 해외주식 지원은 향후 계획에 포함되어 있습니다.
+> 실제 매매는 KRX(국내주식)만 지원합니다. 미국 주식은 가상 모드로만 만들 수 있고 주문이 증권사로 나가지 않습니다.
 
 - 한국투자증권 계좌 개설
 - [KIS Developers](https://apiportal.koreainvestment.com/intro)에서 APP KEY / APP SECRET 발급
@@ -186,6 +186,26 @@ ante account create \
 
 `kis-domestic` preset은 `app_key`, `app_secret`, `account_no` 세 키를 모두 필수로 요구합니다. 하나라도 누락되면 `ACCOUNT_MISSING_REQUIRED_CREDENTIAL` 에러로 실패합니다.
 
+미국 주식의 통장(`kis-overseas`)은 가상 모드로만 만들 수 있습니다.
+
+```bash
+ante account create \
+  --broker-type kis-overseas \
+  --account-id us-stock \
+  --name "미국 주식" \
+  --trading-mode virtual \
+  --credential-env app_key=ANTE_KIS_APP_KEY \
+  --credential-env app_secret=ANTE_KIS_APP_SECRET \
+  --credential-env account_no=ANTE_KIS_ACCOUNT_NO \
+  --broker-config is_paper=false
+
+ante instrument sync --exchange US
+```
+
+- 실제 시세를 읽으려면 `is_paper=false`와 실전투자의 앱 키가 필요합니다. 적지 않으면 모의투자의 서버로 붙고, 모의투자는 분봉을 주지 않습니다. 어느 쪽이든 주문은 증권사로 나가지 않습니다.
+- 서버는 미국의 종목명을 스스로 받지 않습니다. 위의 `instrument sync`로 받은 이름은 다음 기동부터 보입니다.
+- 증권사의 잔고 조회가 아직 없어 `ante broker status`는 연결된 뒤에도 `healthy: false`를 답합니다. `ante broker balance`와 `ante broker positions`는 오류로 끝납니다.
+
 인증정보는 이후 `ante account set-credentials <ACCOUNT_ID>`로 동일한 `--credential-env` / `--credential-file` 채널을 통해 갱신할 수 있습니다. 도메인 specialize 옵션(`--app-key-env` 등)은 제공되지 않으며, generic credential 계약만 사용합니다.
 
 **TradingMode**(Ante 시스템 레벨의 거래 모드)와 **is_paper**(KIS API 레벨의 모의투자 여부) 조합:
@@ -194,6 +214,7 @@ ante account create \
 |--------|-------------|----------|------|------|
 | `test` | `VIRTUAL` | — | Ante 내부 시뮬레이션 | 시스템 체험 |
 | `kis-domestic` | `VIRTUAL` | — | Ante 내부 시뮬레이션 (KIS 시세만) | 연동 확인 |
+| `kis-overseas` | `VIRTUAL` | — | Ante 내부 시뮬레이션 (KIS 시세만). `LIVE`로는 만들 수 없음 | 미국 주식의 연습 |
 | `kis-domestic` | `LIVE` | `true` | KIS 모의투자 서버 | 실전 전 검증 |
 | `kis-domestic` | `LIVE` | `false` | KIS 실전투자 서버 | **실제 매매** |
 

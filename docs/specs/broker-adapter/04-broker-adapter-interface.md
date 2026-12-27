@@ -27,6 +27,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 | `kis-domestic`, 모의투자 | `market`, `limit` |
 | `mock` | `market`, `limit`, `stop_limit` |
 | `test` | `market`, `limit` |
+| `kis-overseas`(실전과 가상 모두) | `limit` |
 | 정의가 없는 어댑터의 계좌(실전과 가상) | 없음 — 모든 주문을 거부한다 |
 
 `mock`과 `test` 어댑터의 `place_order()`는 받지 않는 유형을 `BrokerError`로 거부한다. 실전투자의 국내 어댑터와 `mock`의 `place_order()`는 `stop_limit`을 받는다([08](08-kis-domestic-adapter.md#스톱지정가의-요청과-취소-3856), [12](12-test-broker-adapter.md#스톱지정가의-대기-주문-3856)). 게이트웨이는 `stop_limit`일 때만 조건 가격을 `stop_price`로 함께 넘긴다([11](11-order-flow.md), #3867).

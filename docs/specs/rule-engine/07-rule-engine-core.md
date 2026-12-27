@@ -69,10 +69,12 @@ RuleEngine은 RuleContext 생성과 룰 평가 이전에 `OrderRequestEvent` pay
 검증 항목:
 - `side`: `"buy"` | `"sell"`만 허용 (그 외 거부)
 - `order_type`: 그 계좌가 받는 유형 외 거부 (아래 「받지 않는 주문 유형」)
-- `symbol`: KRX numeric 형식 (6자리 숫자) 검증
+- `symbol`: 주문의 거래소가 `KRX`면 6자리 숫자, `US`면 [`US`의 꼴](../core/core.md#krx-symbol-shape) 검증
 - `price`: `limit` / `stop_limit`은 finite positive (`None` / `0` / `-x` / `NaN` / `±inf` 거부). `market`은 `None` 허용
 - `stop_price`: `stop_limit`은 `None` 거부; 제공된 `stop_price`는 finite positive (`0` / 음수 / `NaN` / `±inf` / non-number 거부)
-- `quantity`: finite positive (`0` / `-x` / `NaN` / `±inf` 거부)
+- `quantity`: finite positive (`0` / `-x` / `NaN` / `±inf` 거부). 주문의 거래소가 `US`면 정수만
+
+주문의 거래소는 계좌에 저장된 값이다. `US`가 아닌 거래소로 저장된 옛 `kis-overseas` 행의 주문에는 `US`의 두 검증이 닿지 않는다.
 
 Reject payload 정규화 (`_build_safe_rejected_event`):
 - finite numeric `price` / `quantity`는 원본 부호와 값을 보존한다 (audit trail).
