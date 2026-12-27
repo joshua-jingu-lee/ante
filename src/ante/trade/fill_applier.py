@@ -318,23 +318,15 @@ class FillApplier:
             exchange=exchange,
             currency=market_or_default(self._market, validated).currency,
         )
-        if not await run_to_end(self._record_direct(trade)):
-            return False
-        logger.info(
-            "가상 체결 기록: order=%s %s %s qty=%s @ %s commission=%s",
-            order_id,
-            side,
-            symbol,
-            quantity,
-            price,
-            commission,
-        )
-        return True
+        return await run_to_end(self._record_direct(trade))
 
     async def _record_direct(self, trade: TradeRecord) -> bool:
         """거래와 보유와 outbox 행을 한 트랜잭션으로 쓴다. 새 거래면 참."""
         async with self._lock:
-            with self._position_history.defer_cache():
+            with (
+                _keeping_the_commit(trade) as committed,
+                self._position_history.defer_cache(),
+            ):
                 async with self._db.transaction():
                     inserted = await self._db.execute_fetch_one(
                         """INSERT INTO trades
@@ -383,6 +375,7 @@ class FillApplier:
                             fill_dedup_key=str(payload["fill_dedup_key"]),
                             payload=payload,
                         )
+                committed.append(True)
         return True
 
     @contextmanager
@@ -410,6 +403,28 @@ class FillApplier:
         await self._eventbus.publish(event)
         if self._outbox is not None and event.fill_dedup_key:
             await self._outbox.mark_key_published(event.fill_dedup_key)
+
+
+@contextmanager
+def _keeping_the_commit(trade: TradeRecord) -> Iterator[list[bool]]:
+    """커밋한 체결을 로그로 남긴다. 그 뒤의 예외는 체결의 실패가 아니라 오류 로그다."""
+    committed: list[bool] = []
+    try:
+        yield committed
+        if committed:
+            logger.info(
+                "가상 체결 기록: order=%s %s %s qty=%s @ %s commission=%s",
+                trade.order_id,
+                trade.side,
+                trade.symbol,
+                trade.quantity,
+                trade.price,
+                trade.commission,
+            )
+    except Exception:
+        if not committed:
+            raise
+        logger.exception("가상 체결을 저장한 뒤의 예외: order=%s", trade.order_id)
 
 
 def _direct_payload(trade: TradeRecord) -> dict[str, object]:

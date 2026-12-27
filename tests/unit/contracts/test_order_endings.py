@@ -7,7 +7,7 @@
 
 **끝**: 두 파일에서 끝 이벤트를 내는 자리는 ``Ending.tell`` 과, 기록된 체결의
 ``publish_direct`` 뿐이고 버스에 바로 내는 것은 알림뿐이다. 끝 없이 놓는 자리는
-``LEAVES`` 의 넷뿐이다.
+``LEAVES`` 와 ``EXECUTOR_LEAVES`` 의 다섯뿐이다.
 
 **기록된 체결**: ``Ending.settled`` 를 부르는 자리는 기록의 답을 받은 자리와, 취소의
 원인이 없음을 본 자리뿐이다. 원인은 기록의 호출을 감싼 처리 하나만 읽는다. 기록의
@@ -84,7 +84,12 @@ EXECUTOR_LEAVES = [
         "VirtualExecutor._on_order_approved",
         "getattr(fetched, 'trading_mode', None) == TradingMode.LIVE",
     ),
+    (
+        "VirtualExecutor._refuse_order",
+        "not getattr(event, '_virtual_handled', False)",
+    ),
 ]
+"마지막은 제 것임을 확인하기 전에 예외가 난 주문이다. 게이트웨이가 맡는다."
 _APPLIER = "src/ante/trade/fill_applier.py"
 NOTICES = {"build_not_ready_notification", "NotificationEvent"}
 FIRST_WAITS = {
@@ -331,6 +336,28 @@ def test_a_recorded_fill_is_marked_where_the_record_answers() -> None:
     ]
 
 
+def committed_right_after_the_transaction(source: str) -> bool:
+    """커밋을 적는 문장이 기록의 트랜잭션의 바로 다음이고 그 안에 다른 것이 없다."""
+    record = _function(source, "FillApplier._record_direct")
+    [block] = [
+        n
+        for n in ast.walk(record)
+        if isinstance(n, ast.With)
+        and "_keeping_the_commit(trade)" in ast.unparse(n.items[0])
+    ]
+    kinds = [type(s) for s in block.body]
+    return kinds == [ast.AsyncWith, ast.Expr] and (
+        ast.unparse(block.body[1]) == "committed.append(True)"
+    )
+
+
+def test_a_committed_fill_is_marked_right_after_the_transaction() -> None:
+    assert committed_right_after_the_transaction(_sources()[_APPLIER])
+    line = "                committed.append(True)\n"
+    late = _edited(_APPLIER, line, f"                self._warm()\n{line}")
+    assert not committed_right_after_the_transaction(late)
+
+
 def test_the_end_is_told_only_through_the_ending() -> None:
     source = _sources()[_GATEWAY]
     assert told_directly(source) == []
@@ -437,7 +464,7 @@ def test_control_a_moved_settlement_is_caught(old: str, new: str) -> None:
 
 
 def test_control_a_wait_before_the_record_is_caught() -> None:
-    line = "        if not await run_to_end(self._record_direct(trade)):\n"
+    line = "        return await run_to_end(self._record_direct(trade))\n"
     source = _edited(_APPLIER, line, f"        await self._warm()\n{line}")
     assert len(waits_before_the_record(source)) == 2
 

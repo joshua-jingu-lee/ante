@@ -78,7 +78,8 @@ quantity, price, commission, order_type, exchange, timestamp) -> bool`:
   `order_id`의 재호출은 보유와 무관하게 `False`다. 겹친 매도는 락이 직렬화해 둘째가 첫째의 커밋을 본다.
 - 트랜잭션: 같은 `asyncio.Lock` 안에서 단일 `Database.transaction()`으로 insert와
   포지션 반영과 outbox 행을 묶는다. 실패하면 rollback되고 예외가 호출자에게 전파된다.
-  기록의 도중에 온 취소는 기록이 끝난 뒤에 올라오고, 기록이 실패했으면 그 예외가 취소의 원인이다(#3905).
+  기록의 도중에 온 취소는 기록이 끝난 뒤에 올라오고, 기록이 실패했으면 그 예외가 취소의 원인이다.
+  커밋한 뒤의 예외는 오류 로그로만 남고 기록의 실패가 아니다(#3905).
 - 발행: OrderTracker CAS는 하지 않는다. 락과 트랜잭션이 풀린 뒤 호출자
   (`VirtualExecutor`)가 `publish_direct`로 발행하고 발행됨으로 적는다
   (`broker-adapter/18-fill-recovery.md` §10.5).

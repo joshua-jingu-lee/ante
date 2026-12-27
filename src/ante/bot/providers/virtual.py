@@ -215,10 +215,13 @@ class VirtualExecutor:
     async def _refuse_order(
         self, event: OrderApprovedEvent, ending: Ending, error: BaseException
     ) -> None:
-        """끝 없이 나온 주문을 끝낸다 — 기록이 실패한 뒤 끊겼으면 그 실패의 사유다."""
+        """끝 없이 나온 주문을 끝낸다 — 제 것임을 확인하기 전의 예외면 돌려준다."""
         reason = _EXECUTION_FAILED_REASON
         if isinstance(error, asyncio.CancelledError):
             reason = ending.work or _EXECUTION_CUT_REASON
+        elif not getattr(event, "_virtual_handled", False):
+            ending.leave()
+            return
         await self._fail_order(event, ending, error_message=reason)
 
     @always_ends(OrderApprovedEvent, _refuse_order)

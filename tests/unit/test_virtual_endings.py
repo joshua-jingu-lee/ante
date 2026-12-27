@@ -55,19 +55,12 @@ CUT = "virtual_execution_interrupted"
 UNRECORDED = "virtual_fill_record_failed"
 OVERSOLD = "virtual_insufficient_holdings"
 NOT_HANDLED = "virtual_order_not_handled"
-AFTER_COMMIT = ("apply_direct_fill: logger.info(",)
-"""기록이 커밋된 뒤 기록자 안에서 예외가 나는 자리.
-
-실행기는 기록의 실패로 읽어 실패를 내고, 저장된 체결은 발행자가 다시 낸다. 고치기
-전과 같다(``FillApplier`` 는 이 이슈가 바꾸지 않는다).
-"""
-
-UNREAL = (" _deliver: ending.settled(",)
+UNREAL = (" _deliver: ending.settled(", " _record_direct: committed.append(")
 UNREAL_CUTS = (*UNREAL, " _deliver: applier.apply_direct_fill(")
 """표지만 낼 수 있는 자리.
 
-끝을 적는 것은 값 하나를 쓰는 것이라 예외를 내지 않고, 기록의 호출에서 올라오는 취소는
-기록을 마친 뒤의 것뿐이다. 뒤의 것은 ``contracts/test_order_endings`` 가 잠근다.
+끝과 커밋을 적는 것은 값 하나를 쓰는 것이라 예외를 내지 않고, 기록의 호출에서 올라오는
+취소는 기록을 마친 뒤의 것뿐이다. 뒤의 것은 ``contracts/test_order_endings`` 가 잠근다.
 """
 
 
@@ -197,15 +190,38 @@ async def test_a_fault_at_any_call_of_the_recorder_ends_the_order_once(
     cells = []
     for name in ("ok", "oversold"):
         cells += await _calls(made, "limit", side, name, InjectedError)
-    known = [c for c in cells if any(part in c.where for part in AFTER_COMMIT)]
-    assert _wrong([c for c in cells if c not in known]) == []
-    assert len(known) == 1
-    assert [f.error_message for f in known[0].seen.failures] == [UNRECORDED]
+    assert _wrong(cells) == []
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["fault", "cut"])
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_fault_after_the_commit_does_not_fail_a_recorded_fill(
+    made: VirtualEnds,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    side: str,
+    cut: bool,
+) -> None:
+    """커밋의 바로 뒤에 보유의 캐시의 반영이 예외를 내도 체결 하나로 끝난다."""
+
+    def broken(*_: Any, **__: Any) -> None:
+        raise InjectedError("보유의 캐시")
+
+    event = made.ready("limit", side)
+    with monkeypatch.context() as patch, made.cuts.cutting(*((2,) if cut else ())):
+        patch.setattr(made.stack.positions, "_update_cache", broken)
+        seen = await made.publish(event)
+    assert (len(seen.fills), seen.failures, seen.rows) == (1, [], ["filled"])
+    assert (seen.reserved, seen.left, seen.cancelled) == (0.0, 0, cut)
+    assert caplog.text.count("가상 체결을 저장한 뒤의 예외") == 1
 
 
 @pytest.mark.parametrize("side", SIDES)
 async def test_a_cancelled_record_leaves_the_order_as_before(
-    made: VirtualEnds, monkeypatch: pytest.MonkeyPatch, side: str
+    made: VirtualEnds,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    side: str,
 ) -> None:
     """이벤트 루프가 닫히며 기록의 태스크까지 취소되면 끝이 없다(고치기 전과 같다)."""
 
@@ -217,6 +233,8 @@ async def test_a_cancelled_record_leaves_the_order_as_before(
     monkeypatch.setattr(made.applier, "_record_direct", cancelled)
     seen = await made.publish(event)
     assert (seen.ends, seen.rows, seen.cancelled) == (0, [], True)
+    assert event.order_id not in caplog.text
+    assert bool(seen.reserved) is (side == "buy")
     await made.stack.treasury.reclaim_bot_reservations(BOT)
     assert made.stack.treasury.get_reservations(BOT) == {}
 
@@ -396,34 +414,67 @@ async def test_one_handler_ends_each_order_whichever_runs_first(
         await made.clear()
 
 
-@pytest.mark.parametrize("reversed_", [False, True], ids=["as_wired", "reversed"])
+async def _boundary(
+    made: VirtualEnds, account: str, side: str, error: type[BaseException]
+) -> tuple[list[Cell], list[Cell]]:
+    """실행기의 호출마다 낸 칸을, 제 것임을 확인하기 전과 뒤로 가른 것."""
+
+    async def once(turn: int | None) -> tuple[Seen, bool]:
+        event = made.ready("limit", side)
+        ACCOUNTS[account](made)
+        with made.marks.raising(turn, error=error):
+            seen = await made.publish(event)
+        await made.clear()
+        return seen, getattr(event, "_virtual_handled", False)
+
+    await once(None)
+    before, after = [], []
+    for turn, site in enumerate(made.marks.path()):
+        if any(part in f" {site}" for part in UNREAL_CUTS):
+            continue
+        if "ending.leave(" in site.call:
+            continue
+        seen, mine = await once(turn)
+        cell = Cell(f"{account}/{side} {site}", seen, error is asyncio.CancelledError)
+        (after if mine else before).append(cell)
+    return before, after
+
+
+@pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("account", ACCOUNTS)
-@pytest.mark.parametrize("cut", [False, True], ids=["fault", "cut"])
-async def test_a_fault_in_the_executor_never_fails_a_submitted_order(
-    made: VirtualEnds,
-    monkeypatch: pytest.MonkeyPatch,
-    account: str,
-    cut: bool,
-    reversed_: bool,
+async def test_an_executor_fault_before_it_owns_the_order_leaves_it_to_the_gateway(
+    made: VirtualEnds, account: str, side: str
 ) -> None:
-    """실행기가 계좌를 읽다 끊기면 실행기가 끝내고 증권사로는 나가지 않는다."""
+    """확인하기 전의 예외는 게이트웨이가 맡는다. 실전의 주문은 전처럼 제출된다.
 
-    async def broken(account_id: str) -> Any:
-        await asyncio.sleep(0)
-        raise asyncio.CancelledError if cut else InjectedError("계좌")
+    계좌의 조회의 실패는 예외가 아니라 답이다. 확인하지 못한 계좌로 읽어 실행기가 계좌
+    관문의 실패로 끝낸다(#3867 — 고치기 전과 같다).
+    """
+    made.mark(EXECUTOR)
+    before, after = await _boundary(made, account, side, InjectedError)
+    assert before
+    expected = _expected(account, False, False)
+    assert [str(c) for c in before if _named(c.seen) != expected] == []
+    assert {c.seen.sent for c in before} == {int(account == "live")}
+    assert not any(c.seen.cancelled for c in before)
+    assert [str(c) for c in after if c.seen.ends != 1 or c.seen.sent] == []
+    if account == "live":
+        assert [_named(c.seen) for c in after] == [["account_status_unavailable"]]
+        assert "self._account_service.get(" in after[0].where
 
-    made.listen(40 if reversed_ else 60)
-    event = made.ready()
-    ACCOUNTS[account](made)
-    monkeypatch.setattr(made.executor, "_fetch_account", broken)
-    seen = await made.publish(event)
-    if reversed_:
-        assert _named(seen) == _expected(account, True, True)
-        assert not seen.cancelled
-    else:
-        assert _named(seen) == [CUT if cut else FAILED]
-        assert (seen.sent, seen.cancelled, seen.reserved) == (0, cut, 0.0)
-    await made.clear()
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("account", ACCOUNTS)
+async def test_a_cut_before_the_executor_owns_the_order_ends_it_unsent(
+    made: VirtualEnds, account: str, side: str
+) -> None:
+    """발행이 끊겨 게이트웨이가 불리지 않으므로 실행기가 끝낸다. 나간 요청은 0이다."""
+    made.mark(EXECUTOR)
+    before, _ = await _boundary(made, account, side, asyncio.CancelledError)
+    assert before
+    assert [str(c) for c in before if _named(c.seen) != [CUT]] == []
+    assert {(c.seen.sent, c.seen.cancelled) for c in before} == {(0, True)}
+    assert {c.seen.reserved for c in before} == {0.0}
 
 
 # ── 정지와 종료 ──
