@@ -287,4 +287,4 @@ async def test_virtual_fills_are_deterministic_across_runs(
         ("000001", "sell", 4.0, 72000),
     ]
     assert first[0][4] == pytest.approx(72000 * 10 * 0.00015)
-    assert first[1][4] == pytest.approx(72000 * 4 * (0.00015 + 0.0023))
+    assert first[1][4] == pytest.approx(72000 * 4 * 0.00195)

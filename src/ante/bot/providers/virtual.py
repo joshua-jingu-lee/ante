@@ -9,7 +9,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 from ante.account.gate import ACCOUNT_NOT_READY_REASON
-from ante.account.models import TradingMode
+from ante.account.models import TradingMode, is_usable_rate
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
 from ante.broker.order_types import VIRTUAL_ORDER_TYPES
@@ -35,6 +35,17 @@ def _is_valid_market_price(x: object) -> bool:
         return math.isfinite(x) and x > 0
     except (OverflowError, TypeError, ValueError):
         return False
+
+
+def _account_fees(account: Any) -> CommissionInfo | None:
+    """그 계좌의 두 수수료율. 하나라도 셈할 수 없는 값이면 None."""
+    for name in ("buy_commission_rate", "sell_commission_rate"):
+        if not is_usable_rate(getattr(account, name, None)):
+            return None
+    return CommissionInfo(
+        buy_commission_rate=float(account.buy_commission_rate),
+        sell_commission_rate=float(account.sell_commission_rate),
+    )
 
 
 class VirtualPortfolioView(LivePortfolioView):
@@ -64,8 +75,6 @@ class VirtualExecutor:
         self,
         eventbus: EventBus,
         gateway: APIGateway | None = None,
-        commission_rate: float = 0.00015,
-        sell_tax_rate: float = 0.0023,
         slippage_rate: float = 0.0,
         runtime_readiness: RuntimeReadinessRegistry | None = None,
         account_service: AccountService | None = None,
@@ -73,10 +82,6 @@ class VirtualExecutor:
     ) -> None:
         self._eventbus = eventbus
         self._gateway = gateway
-        self._commission_info = CommissionInfo(
-            buy_commission_rate=commission_rate,
-            sell_commission_rate=commission_rate + sell_tax_rate,
-        )
         self._slippage_rate = slippage_rate
         self._bot_ids: set[str] = set()
         self._bot_configs: dict[str, Any] = {}
@@ -247,6 +252,21 @@ class VirtualExecutor:
             await self._fail_order(event, error_message=blocked_reason)
             return
 
+        fees = _account_fees(fetched)
+        if fees is None:
+            logger.warning(
+                "Virtual 수수료율이 유한한 0 이상의 수가 아님 — 주문 실패 종결 "
+                "(account=%s, order_id=%s, buy=%r, sell=%r)",
+                account_id,
+                order_id,
+                getattr(fetched, "buy_commission_rate", None),
+                getattr(fetched, "sell_commission_rate", None),
+            )
+            await self._fail_order(
+                event, error_message="virtual_commission_rate_invalid"
+            )
+            return
+
         if order_type == "limit" and event.price is not None:
             fill_price = event.price
         else:
@@ -283,7 +303,7 @@ class VirtualExecutor:
                 fill_price = current_price
 
         trade_amount = fill_price * quantity
-        commission = self._commission_info.calculate(side, trade_amount)
+        commission = fees.calculate(side, trade_amount)
         filled = OrderFilledEvent(
             order_id=order_id,
             broker_order_id=f"virtual-{order_id[:8]}",

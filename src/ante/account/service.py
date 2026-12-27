@@ -35,6 +35,7 @@ from ante.account.models import (
     Account,
     AccountStatus,
     TradingMode,
+    is_usable_rate,
     missing_required_credentials,
 )
 from ante.account.presets import (
@@ -180,6 +181,17 @@ def _warn_stored_mismatch(account: Account) -> None:
     )
 
 
+def _reject_invalid_rates(rates: Mapping[str, Any]) -> None:
+    """유한한 0 이상 1 미만의 수가 아닌 수수료율을 저장하지 않는다."""
+    invalid = {
+        name: value
+        for name, value in rates.items()
+        if not is_usable_rate(value) or float(value) >= 1
+    }
+    if invalid:
+        raise ValueError(f"수수료율은 0 이상 1 미만의 유한한 수여야 합니다: {invalid}")
+
+
 def _reject_virtual_only_broker_in_live(account: Account) -> None:
     if (
         account.broker_type in VIRTUAL_ONLY_BROKER_TYPES
@@ -238,6 +250,8 @@ def _restore_status(
     account.status = status
     account.updated_at = updated_at
 
+
+_RATES = ("buy_commission_rate", "sell_commission_rate")
 
 STRUCTURAL_FIELDS: frozenset[str] = frozenset(
     {
@@ -428,6 +442,7 @@ class AccountService:
         _reject_invalid_mock_prices(account)
 
         _reject_missing_credentials(account.broker_type, account.credentials)
+        _reject_invalid_rates({name: getattr(account, name) for name in _RATES})
 
         now = clock.now(UTC)
         account.created_at = now
@@ -585,6 +600,8 @@ class AccountService:
             _reject_missing_credentials(
                 account.broker_type, fields["credentials"] or {}
             )
+
+        _reject_invalid_rates({k: v for k, v in fields.items() if k in _RATES})
 
         timezone_update = fields.get("timezone")
         if timezone_update is not None:
