@@ -33,7 +33,12 @@ from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit.kis_overseas_adapter_kit import LIVE, master_replies, overseas
 from tests.unit.kis_overseas_master import masters
-from tests.unit.kis_overseas_replies import bars_body, price_body
+from tests.unit.kis_overseas_replies import (
+    bars_body,
+    empty_row,
+    holding_row,
+    price_body,
+)
 from tests.unit.kis_overseas_wallet import Wallet
 from tests.unit.kis_overseas_wire import Reply
 
@@ -661,6 +666,45 @@ def test_every_holding_goes_through_the_merge() -> None:
     assert _uses(_replaced(source, raw, extra + raw)) != ONE_WAY
     changed = _replaced(source, "KISOverseasHolding.merged(rows)", "rows[0]")
     assert _uses(changed) != ONE_WAY
+
+
+# ── 잔고의 통화 ─────────────────────────────────────────────────────────────
+
+
+def _balances_without_currency(source: str) -> list[str]:
+    """잔고의 메서드가 돌려주는 식 가운데 확인한 통화를 싣지 않는 것."""
+    method = _functions(ast.parse(source))[f"{CLASS}.get_account_balance"]
+    returned = [node for node in ast.walk(method) if isinstance(node, ast.Return)]
+    assert returned
+    return [
+        ast.unparse(node)
+        for node in returned
+        if not isinstance(node.value, ast.Dict)
+        or ("'currency'", "cash.currency")
+        not in [
+            (ast.unparse(key), ast.unparse(value))
+            for key, value in zip(node.value.keys, node.value.values, strict=True)
+            if key is not None
+        ]
+    ]
+
+
+async def test_every_overseas_balance_carries_its_currency() -> None:
+    """통화가 빠지면 ``broker balance`` 가 달러를 원화로 보인다."""
+    source = _sources()[MODULE]
+    assert _balances_without_currency(source) == []
+    line = '            "currency": cash.currency,\n'
+    assert _balances_without_currency(_replaced(source, line, ""))
+    start = "        held = (await self._holdings()).values()\n"
+    early = "        if not self.config:\n            return {}\n"
+    assert _balances_without_currency(_replaced(source, start, early + start))
+    for is_paper in (False, True):
+        for rows in ([], [empty_row()], [holding_row()]):
+            for cash in ("0", "-5", "1000.00"):
+                wallet = Wallet(rows, is_paper=is_paper)
+                wallet.output["ovrs_ord_psbl_amt"] = cash
+                balance = await wallet.adapter.get_account_balance()
+                assert balance["currency"] == "USD"
 
 
 _BUILDERS = {"tests/unit/kis_overseas_replies.py"}

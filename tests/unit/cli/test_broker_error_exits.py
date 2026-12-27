@@ -145,7 +145,7 @@ _ORDER_HEADER = (
 _IPC_TEXT: dict[str, list[str]] = {
     "status": ["  연결 상태  : 연결됨", "  건강 상태  : 정상", "  거래소     : NYSE"],
     "balance": [
-        "  cash                :               5",
+        "  cash                :           $5.00",
         "  currency            : USD",
     ],
     "positions": [
