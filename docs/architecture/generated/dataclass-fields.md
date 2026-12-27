@@ -323,6 +323,7 @@
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+| `currency` | `str` | `"KRW"` | `realized_pnl`의 통화. 같은 기간이라도 통화마다 따로 센다. |
 
 ## WeeklySummary
 
@@ -335,6 +336,7 @@
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+| `currency` | `str` | `"KRW"` | `realized_pnl`의 통화. 같은 기간이라도 통화마다 따로 센다. |
 
 ## MonthlySummary
 
@@ -347,6 +349,7 @@
 | `realized_pnl` | `float` | — |  |
 | `trade_count` | `int` | — | 체결된 매도의 수. 매수는 세지 않고, 포지션 이력 행이 없는 매도도 센다. |
 | `win_rate` | `float` | — | `trade_count` 가운데 손익이 0보다 큰 매도의 비율(0~1). |
+| `currency` | `str` | `"KRW"` | `realized_pnl`의 통화. 같은 기간이라도 통화마다 따로 센다. |
 
 ## PerformanceMetrics
 
