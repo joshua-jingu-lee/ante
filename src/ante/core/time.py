@@ -100,6 +100,11 @@ def local_date(moment: datetime, zone: tzinfo) -> date:
     return moment.astimezone(zone).date()
 
 
+def business_date(moment: datetime, zone: tzinfo) -> str:
+    """``local_date`` 를 ``YYYYMMDD`` 로 적은 날짜. 주문의 제출일과 폴의 오늘이다."""
+    return local_date(moment, zone).strftime("%Y%m%d")
+
+
 def day_bounds(day: date, zone: tzinfo) -> tuple[datetime, datetime]:
     """``day`` 의 시작(포함)과 끝(제외) — 그 날과 다음 날의 ``zone`` 의 자정.
 
@@ -155,6 +160,7 @@ def kst_clock_texts(start: datetime, end: datetime) -> tuple[str, str]:
 __all__ = [
     "InvalidIsoDateError",
     "account_zone",
+    "business_date",
     "business_date_kst",
     "day_bounds",
     "default_order_history_range",
