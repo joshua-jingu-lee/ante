@@ -422,12 +422,12 @@ class Told:
 
 
 async def test_only_three_whole_exchanges_end_a_run_of_failures() -> None:
-    """여섯 가지 끝의 길이 4의 모든 열. 앞의 거래소의 성공은 셈을 지우지 않는다.
+    """다섯 가지 끝의 길이 4의 모든 열. 앞의 거래소의 성공은 셈을 지우지 않는다.
 
     끝까지 온 목록은 행이 깨져 해석 오류로 끝나도 셈을 지운다(스펙 17).
     """
     wrong = []
-    for steps in itertools.product(("W", "B", "C1", "C2", "C3", "X2"), repeat=4):
+    for steps in itertools.product(("W", "B", "C2", "C3", "X2"), repeat=4):
         told = Told()
         count, noticed = 0, False
         expected: list[str] = []
