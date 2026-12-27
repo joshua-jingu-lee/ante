@@ -168,7 +168,8 @@ crash하면 이벤트가 유실된다. 체결(`OrderFilledEvent`)은 Treasury �
 - **at-least-once 발행**: `FillOutboxPublisher` 워커가 미발행 row를 읽어
   **publish 성공 → mark published 순서**(역순 금지)로 발행하고, 기동 시 미발행분을
   재전달한다. publish↔mark 사이 micro-window에서 같은 이벤트가 **두 번 발행될 수
-  있다**(at-least-once).
+  있다**(at-least-once). 구독자가 취소로 끝난 행은 미발행으로 남아 다시 발행된다
+  ([18-fill-recovery](../broker-adapter/18-fill-recovery.md) §10.4).
 - **결정적 `fill_dedup_key`**: 모든 outbox 발행 이벤트는
   `fill_dedup_key = order_id:canonical(confirmed_cumulative)`(CAS로 확정된 누적
   체결량 기준, 가상은 수량)를 싣는다. 소비자가 at-least-once 재전달을 식별·멱등
