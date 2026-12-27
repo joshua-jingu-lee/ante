@@ -462,7 +462,7 @@ async def test_duplicate_order_id_skips_portfolio_and_publish(stack: _Stack) -> 
         exchange="TEST",
     )
     await stack.bus.publish(approved)
-    await stack.bus.publish(approved)
+    await stack.bus.publish(replace(approved))
 
     assert len(stack.of(OrderFilledEvent)) == 1
     assert await stack.count("trades") == 1

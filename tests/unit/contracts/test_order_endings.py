@@ -1,12 +1,17 @@
 """받은 요청을 끝 하나로 끝내는 장치를 소스에서 잠근다 (#3905).
 
-**분류**: 게이트웨이의 구독은 모두 요청이거나 ``NOT_REQUESTS`` 의 것이다. ``src/ante``
-에서 세 요청을 받는 처리기는 ``RECEIVERS`` 의 것뿐이고, 게이트웨이의 셋은 제 짝의
-``always_ends`` 를 맨 바깥에 쓴다. 가상 실행기의 것은 아직 쓰지 않으므로, 실행기가
-게이트웨이보다 먼저 도는 우선순위를 함께 잠근다.
+**분류**: 게이트웨이와 가상 실행기의 구독은 모두 요청이거나 ``NOT_REQUESTS`` 의 것이다.
+``src/ante`` 에서 세 요청을 받는 처리기는 ``RECEIVERS`` 의 것뿐이고, 게이트웨이의 셋과
+실행기의 하나는 제 짝의 ``always_ends`` 를 맨 바깥에 쓴다. 실행기가 게이트웨이보다 먼저
+도는 우선순위는 그 위의 둘째 잠금이다.
 
-**끝**: 게이트웨이에서 끝 이벤트를 내는 자리는 ``Ending.tell`` 뿐이고, 버스에 바로 내는
-것은 알림뿐이다. 끝 없이 놓는 자리는 ``LEAVES`` 의 둘뿐이다.
+**끝**: 두 파일에서 끝 이벤트를 내는 자리는 ``Ending.tell`` 과, 기록된 체결의
+``publish_direct`` 뿐이고 버스에 바로 내는 것은 알림뿐이다. 끝 없이 놓는 자리는
+``LEAVES`` 와 ``EXECUTOR_LEAVES`` 의 다섯뿐이다.
+
+**기록된 체결**: ``Ending.settled`` 를 부르는 자리는 기록의 답을 받은 자리와, 취소의
+원인이 없음을 본 자리뿐이다. 원인은 기록의 호출을 감싼 처리 하나만 읽는다. 기록의
+호출에서 ``run_to_end`` 앞에 기다림이 없어, 올라온 취소는 기록을 마친 뒤의 것이다.
 
 **장치**: ``tell`` 은 적은 뒤에 발행하고, 맡기는 첫 기다림의 앞이며, 받는 예외는
 ``Exception`` 과 ``CancelledError`` 뿐이다. ``refuse`` 의 첫 기다림은 ``tell`` 이다.
@@ -73,6 +78,19 @@ LEAVES = [
     ("APIGateway._on_order_approved", "getattr(event, '_virtual_handled', False)"),
     ("APIGateway._on_order_modify", "getattr(event, '_consumed', False)"),
 ]
+EXECUTOR_LEAVES = [
+    ("VirtualExecutor._on_order_approved", "event.bot_id not in self._bot_ids"),
+    (
+        "VirtualExecutor._on_order_approved",
+        "getattr(fetched, 'trading_mode', None) == TradingMode.LIVE",
+    ),
+    (
+        "VirtualExecutor._refuse_order",
+        "not getattr(event, '_virtual_handled', False)",
+    ),
+]
+"마지막은 제 것임을 확인하기 전에 예외가 난 주문이다. 게이트웨이가 맡는다."
+_APPLIER = "src/ante/trade/fill_applier.py"
 NOTICES = {"build_not_ready_notification", "NotificationEvent"}
 FIRST_WAITS = {
     "_refuse_order": ["_fail_order"],
@@ -102,15 +120,15 @@ def receivers(sources: dict[str, str]) -> set[tuple[str, str, str]]:
     return found
 
 
-def unclassified(source: str) -> set[tuple[str, str]]:
-    """분류에 없는 게이트웨이의 구독과, 제 장치를 쓰지 않는 처리기."""
+def unclassified(source: str, owner: str = "APIGateway") -> set[tuple[str, str]]:
+    """분류에 없는 그 클래스의 구독과, 제 장치를 쓰지 않는 처리기."""
     found = set()
     for event, _, handler in receivers({_GATEWAY: source}):
         if (event, handler) in NOT_REQUESTS:
             continue
         guards = [
             ast.unparse(d)
-            for d in _function(source, f"APIGateway.{handler}").decorator_list
+            for d in _function(source, f"{owner}.{handler}").decorator_list
         ]
         if event not in REQUESTS or guards != [GUARDS.get(handler)]:
             found.add((event, handler))
@@ -176,6 +194,51 @@ def claim_sites(sources: dict[str, str]) -> set[tuple[str, str]]:
         if (isinstance(node, ast.Name) and node.id == "_CLAIMED")
         or (isinstance(node, ast.Constant) and node.value == "_ending_claimed")
     }
+
+
+def settlements(source: str) -> list[tuple[str, str]]:
+    """기록의 답과 취소의 원인을 읽어 「체결로 끝남」을 적는 차례가 서지 않는 것."""
+    found = []
+    deliver = _function(source, "VirtualExecutor._deliver")
+    marks = [n for n in ast.walk(ast.parse(source)) if _called(n) == "settled"]
+    causes = [
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Attribute) and n.attr == "__cause__"
+    ]
+    [record, answered, *_] = [n for n in ast.walk(deliver) if isinstance(n, ast.With)][
+        0
+    ].body
+    if not isinstance(record, ast.Try) or [
+        _called(w.value) for w in _awaits(*record.body)
+    ] != ["apply_direct_fill"]:
+        return [("_deliver", "기록만 감싸지 않는다")]
+    if ast.unparse(answered) != "ending.settled()":
+        found.append(("_deliver", "기록의 답의 바로 뒤가 아니다"))
+    cut = record.handlers[-1]
+    inside = {ast.unparse(n) for n in ast.walk(cut) if isinstance(n, ast.If)}
+    first = cut.body[0]
+    if (
+        ast.unparse(cut.type or cut) != "asyncio.CancelledError"
+        or not isinstance(first, ast.If)
+        or ast.unparse(first.test) != "cut.__cause__ is None"
+        or [ast.unparse(s) for s in first.body] != ["ending.settled()"]
+        or ast.unparse(cut.body[-1]) != "raise"
+        or not inside
+    ):
+        found.append(("_deliver", "취소의 원인을 읽는 꼴"))
+    here = sum(
+        isinstance(n, ast.Attribute) and n.attr == "__cause__" for n in ast.walk(cut)
+    )
+    if len(marks) != 2 or len(causes) != here:
+        found.append(("module", "다른 자리에서 적거나 읽는다"))
+    return found
+
+
+def waits_before_the_record(source: str) -> list[str]:
+    """기록의 호출의 기다림 전부. 끝까지 도는 기록 하나여야 한다."""
+    record = _function(source, "FillApplier.apply_direct_fill")
+    return [ast.unparse(wait.value) for wait in _awaits(record)]
 
 
 def first_waits(source: str) -> dict[str, list[str]]:
@@ -255,16 +318,59 @@ def test_every_subscription_of_the_gateway_is_classified() -> None:
     assert unclassified(_sources()[_GATEWAY]) == set()
 
 
+def test_the_executor_uses_the_device_for_its_only_subscription() -> None:
+    source = _sources()[_VIRTUAL]
+    assert unclassified(source, "VirtualExecutor") == set()
+    assert receivers({_VIRTUAL: source}) == {
+        ("OrderApprovedEvent", _VIRTUAL, "_on_order_approved")
+    }
+
+
+def test_a_recorded_fill_is_marked_where_the_record_answers() -> None:
+    sources = _sources()
+    assert settlements(sources[_VIRTUAL]) == []
+    assert {p for p, s in sources.items() if ".settled()" in s} >= {_VIRTUAL}
+    assert ".settled()" not in sources[_GATEWAY]
+    assert waits_before_the_record(sources[_APPLIER]) == [
+        "run_to_end(self._record_direct(trade))"
+    ]
+
+
+def committed_right_after_the_transaction(source: str) -> bool:
+    """커밋을 적는 문장이 기록의 트랜잭션의 바로 다음이고 그 안에 다른 것이 없다."""
+    record = _function(source, "FillApplier._record_direct")
+    [block] = [
+        n
+        for n in ast.walk(record)
+        if isinstance(n, ast.With)
+        and "_keeping_the_commit(trade)" in ast.unparse(n.items[0])
+    ]
+    kinds = [type(s) for s in block.body]
+    return kinds == [ast.AsyncWith, ast.Expr] and (
+        ast.unparse(block.body[1]) == "committed.append(True)"
+    )
+
+
+def test_a_committed_fill_is_marked_right_after_the_transaction() -> None:
+    assert committed_right_after_the_transaction(_sources()[_APPLIER])
+    line = "                committed.append(True)\n"
+    late = _edited(_APPLIER, line, f"                self._warm()\n{line}")
+    assert not committed_right_after_the_transaction(late)
+
+
 def test_the_end_is_told_only_through_the_ending() -> None:
     source = _sources()[_GATEWAY]
     assert told_directly(source) == []
     assert loose_ends(source) == []
+    assert told_directly(_sources()[_VIRTUAL]) == []
+    assert loose_ends(_sources()[_VIRTUAL]) == []
 
 
 def test_a_request_is_left_only_at_the_named_places() -> None:
     assert leaves(_sources()[_GATEWAY]) == LEAVES
+    assert leaves(_sources()[_VIRTUAL]) == EXECUTOR_LEAVES
     users = {p for p, s in _sources().items() if ".leave()" in s}
-    assert users == {_GATEWAY}
+    assert users == {_GATEWAY, _VIRTUAL}
 
 
 def test_the_claim_is_written_only_by_the_device() -> None:
@@ -288,7 +394,7 @@ def test_an_order_is_handed_over_in_one_place() -> None:
 
 
 def test_the_executor_runs_before_the_gateway() -> None:
-    """실행기가 맡기의 규칙을 모르는 동안 끝이 겹치지 않는 까닭이다."""
+    """맡기의 규칙 위의 둘째 잠금이다. 뒤집히면 가상 주문이 체결 대신 실패한다."""
     call = "OrderApprovedEvent, self._on_order_approved, priority=50"
     assert call in " ".join(_sources()[_GATEWAY].split())
     assert VirtualExecutor._ORDER_APPROVED_PRIORITY > 50
@@ -331,6 +437,42 @@ def test_the_spec_lists_the_same_ends() -> None:
 
 
 # ── 대조군 ──
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "                if cut.__cause__ is None:\n"
+            "                    ending.settled()\n",
+            "                if cut.__cause__ is not None:\n"
+            "                    ending.settled()\n",
+        ),
+        (
+            "            ending.settled()\n            if not recorded:",
+            "            if not recorded:",
+        ),
+        (
+            "            await applier.publish_direct(",
+            "            ending.settled()\n            await applier.publish_direct(",
+        ),
+    ],
+    ids=["cause_ignored", "answer_ignored", "marked_again"],
+)
+def test_control_a_moved_settlement_is_caught(old: str, new: str) -> None:
+    assert settlements(_edited(_VIRTUAL, old, new)) != []
+
+
+def test_control_a_wait_before_the_record_is_caught() -> None:
+    line = "        return await run_to_end(self._record_direct(trade))\n"
+    source = _edited(_APPLIER, line, f"        await self._warm()\n{line}")
+    assert len(waits_before_the_record(source)) == 2
+
+
+def test_control_an_executor_without_the_device_is_caught() -> None:
+    guard = "    @always_ends(OrderApprovedEvent, _refuse_order)\n"
+    source = _edited(_VIRTUAL, guard, "")
+    assert unclassified(source, "VirtualExecutor") != set()
 
 
 def _edited(path: str, old: str, new: str) -> str:

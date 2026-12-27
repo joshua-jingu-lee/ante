@@ -16,6 +16,7 @@ from ante.eventbus.events import (
     OrderCancelFailedEvent,
     OrderCancelledEvent,
     OrderFailedEvent,
+    OrderFilledEvent,
     OrderModifyEvent,
     OrderModifyExecutedEvent,
     OrderModifyRejectedEvent,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ENDS: dict[type[Event], tuple[type[Event], ...]] = {
-    OrderApprovedEvent: (OrderSubmittedEvent, OrderFailedEvent),
+    OrderApprovedEvent: (OrderSubmittedEvent, OrderFilledEvent, OrderFailedEvent),
     OrderCancelEvent: (OrderCancelledEvent, OrderCancelFailedEvent),
     OrderModifyEvent: (OrderModifyExecutedEvent, OrderModifyRejectedEvent),
 }
@@ -52,6 +53,7 @@ class Ending:
         self._request = request
         self._kinds = ENDS[kind]
         self._left = False
+        self._settled = False
         self.told: Event | None = None
         self.symbol = ""
         self.side = ""
@@ -59,8 +61,8 @@ class Ending:
 
     @property
     def over(self) -> bool:
-        """끝을 냈거나 돌려줬으면 참이다."""
-        return self._left or self.told is not None
+        """끝을 냈거나 끝이 정해졌거나 돌려줬으면 참이다."""
+        return self._left or self._settled or self.told is not None
 
     async def tell(self, end: Event) -> bool:
         """끝을 적고 발행한다. 이미 끝났으면 내지 않고 거짓이다.
@@ -87,6 +89,10 @@ class Ending:
             )
             raise
         return True
+
+    def settled(self) -> None:
+        """기록된 체결이 끝임을 적는다. 그 발행은 기록의 발행자가 맡는다."""
+        self._settled = True
 
     def leave(self) -> None:
         """제 것이 아님을 확인한 요청을 끝 없이 돌려준다. 다음 처리기가 맡는다."""

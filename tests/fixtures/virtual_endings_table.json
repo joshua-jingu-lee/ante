@@ -1,0 +1,997 @@
+[
+ {
+  "cells": [
+   "limit/buy/ok"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100001주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/suspended"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='account_suspended' error_code='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: failed account_suspended",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/no_mode",
+   "limit/buy/no_type",
+   "limit/buy/no_registry"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/unknown_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/not_ready"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100002주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/bad_rate"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_commission_rate_invalid' exchange='KRX'",
+   "전략: failed virtual_commission_rate_invalid",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/no_quote"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100003주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/bad_quote"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100004주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_fill_record_failed' exchange='KRX'",
+   "전략: failed virtual_fill_record_failed",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/ok"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='market' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100005주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/suspended"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='account_suspended' error_code='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: failed account_suspended",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/no_mode",
+   "market/buy/no_type",
+   "market/buy/no_registry"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/unknown_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/not_ready"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='market' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100006주 · 평단가 100원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/bad_rate"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='virtual_commission_rate_invalid' exchange='KRX'",
+   "전략: failed virtual_commission_rate_invalid",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/no_quote",
+   "market/buy/bad_quote"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='virtual_market_price_unavailable' exchange='KRX'",
+   "전략: failed virtual_market_price_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=0.0 order_type='market' error_message='virtual_fill_record_failed' exchange='KRX'",
+   "전략: failed virtual_fill_record_failed",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/buy/ok",
+   "stop/buy/suspended",
+   "stop/buy/unknown_type",
+   "stop/buy/not_ready",
+   "stop/buy/no_registry",
+   "stop/buy/bad_rate",
+   "stop/buy/no_quote",
+   "stop/buy/bad_quote",
+   "stop/buy/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/buy/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/buy/no_mode",
+   "stop/buy/no_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/buy/ok",
+   "stop_limit/buy/suspended",
+   "stop_limit/buy/unknown_type",
+   "stop_limit/buy/not_ready",
+   "stop_limit/buy/no_registry",
+   "stop_limit/buy/bad_rate",
+   "stop_limit/buy/no_quote",
+   "stop_limit/buy/bad_quote",
+   "stop_limit/buy/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop_limit' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/buy/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop_limit' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/buy/no_mode",
+   "stop_limit/buy/no_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 order_type='stop_limit' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(BUY) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +100.0150",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/oversold",
+   "limit/sell/oversold"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1000000000.0 price=100.0 order_type='limit' error_message='virtual_insufficient_holdings' exchange='KRX'",
+   "전략: failed virtual_insufficient_holdings",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/again",
+   "market/buy/again"
+  ],
+  "trace": [
+   "거래: ['filled']",
+   "예약: 100.015",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/live",
+   "limit/buy/live_unregistered"
+  ],
+  "trace": [
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 order_type='limit' price=100.0 exchange='KRX'",
+   "전략: submitted ",
+   "거래: []",
+   "예약: 100.015",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/oversold",
+   "market/sell/oversold"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1000000000.0 price=0.0 order_type='market' error_message='virtual_insufficient_holdings' exchange='KRX'",
+   "전략: failed virtual_insufficient_holdings",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/buy/live",
+   "market/buy/live_unregistered"
+  ],
+  "trace": [
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 order_type='market' exchange='KRX'",
+   "전략: submitted ",
+   "거래: []",
+   "예약: 100.015",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/ok"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100007주 · 평단가 100원\\n실현 손익 -0원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/suspended"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='account_suspended' error_code='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: failed account_suspended",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/no_mode",
+   "limit/sell/no_type",
+   "limit/sell/no_registry"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/unknown_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/not_ready"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100006주 · 평단가 100원\\n실현 손익 -0원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/bad_rate"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_commission_rate_invalid' exchange='KRX'",
+   "전략: failed virtual_commission_rate_invalid",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/no_quote"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100005주 · 평단가 100원\\n실현 손익 -1원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/bad_quote"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='limit' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100004주 · 평단가 100원\\n실현 손익 -1원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='limit' error_message='virtual_fill_record_failed' exchange='KRX'",
+   "전략: failed virtual_fill_record_failed",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/ok"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='market' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100003주 · 평단가 100원\\n실현 손익 -1원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/suspended"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='account_suspended' error_code='account_suspended' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_suspended)' category='system'",
+   "전략: failed account_suspended",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/no_mode",
+   "market/sell/no_type",
+   "market/sell/no_registry"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/unknown_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/not_ready"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='market' exchange='KRX' fill_dedup_key='<주문>:1.0'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100002주 · 평단가 100원\\n실현 손익 -1원' category='trade'",
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: -1",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/bad_rate"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='virtual_commission_rate_invalid' exchange='KRX'",
+   "전략: failed virtual_commission_rate_invalid",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/no_quote",
+   "market/sell/bad_quote"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='virtual_market_price_unavailable' exchange='KRX'",
+   "전략: failed virtual_market_price_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=0.0 order_type='market' error_message='virtual_fill_record_failed' exchange='KRX'",
+   "전략: failed virtual_fill_record_failed",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/sell/ok",
+   "stop/sell/suspended",
+   "stop/sell/unknown_type",
+   "stop/sell/not_ready",
+   "stop/sell/no_registry",
+   "stop/sell/bad_rate",
+   "stop/sell/no_quote",
+   "stop/sell/bad_quote",
+   "stop/sell/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/sell/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop/sell/no_mode",
+   "stop/sell/no_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/sell/ok",
+   "stop_limit/sell/suspended",
+   "stop_limit/sell/unknown_type",
+   "stop_limit/sell/not_ready",
+   "stop_limit/sell/no_registry",
+   "stop_limit/sell/bad_rate",
+   "stop_limit/sell/no_quote",
+   "stop_limit/sell/bad_quote",
+   "stop_limit/sell/unrecorded"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop_limit' error_message='virtual_order_type_not_accepted' exchange='KRX'",
+   "전략: failed virtual_order_type_not_accepted",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/sell/unreadable"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop_limit' error_message='account_status_unavailable' error_code='account_status_unavailable' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_status_unavailable)' category='system'",
+   "전략: failed account_status_unavailable",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "stop_limit/sell/no_mode",
+   "stop_limit/sell/no_type"
+  ],
+  "trace": [
+   "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 order_type='stop_limit' error_message='account_not_ready' error_code='account_not_ready' exchange='KRX'",
+   "NotificationEvent: level='error' title='주문 차단: account not_ready' message='계좌 acc 의 active-order(SELL) 주문이 readiness not_ready 로 거부되었습니다. (사유: account_not_ready)' category='system'",
+   "전략: failed account_not_ready",
+   "거래: ['failed']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/again",
+   "market/sell/again"
+  ],
+  "trace": [
+   "거래: ['filled']",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/live",
+   "limit/sell/live_unregistered"
+  ],
+  "trace": [
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 order_type='limit' price=100.0 exchange='KRX'",
+   "전략: submitted ",
+   "거래: []",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "market/sell/live",
+   "market/sell/live_unregistered"
+  ],
+  "trace": [
+   "OrderSubmittedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 order_type='market' exchange='KRX'",
+   "전략: submitted ",
+   "거래: []",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 1"
+  ]
+ },
+ {
+  "cells": [
+   "cancel"
+  ],
+  "trace": [
+   "NotificationEvent: level='error' title='주문 취소 실패' message='봇 `bot-a` · 주문 `<주문>`\\n브로커가 취소 실패(False)를 반환함' category='trade'",
+   "전략: cancel_failed 브로커가 취소 실패(False)를 반환함",
+   "거래: ['filled']",
+   "예약: 0",
+   "미발행: 0",
+   "증권사: 8"
+  ]
+ },
+ {
+  "cells": [
+   "modify"
+  ],
+  "trace": [
+   "전략: modify_rejected modify_partial_or_terminal_unsupported",
+   "거래: ['filled']",
+   "예약: 0",
+   "미발행: 0",
+   "증권사: 8"
+  ]
+ },
+ {
+  "cells": [
+   "limit/buy/no_recorder"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.015 order_type='limit' exchange='KRX'",
+   "NotificationEvent: level='info' title='체결 완료 (매수)' message='봇 `bot-a`\\n종목: `005930`\\n매수 1.0주 @ 100원\\n누적 100002주 · 평단가 100원' category='trade'",
+   "거래: []",
+   "예약: 0",
+   "가용: +0.0000",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "limit/sell/no_recorder"
+  ],
+  "trace": [
+   "OrderFilledEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=1.0 price=100.0 requested_quantity=0.0 remaining_quantity=0.0 commission=0.245 order_type='limit' exchange='KRX'",
+   "NotificationEvent: level='info' title='체결 완료 (매도)' message='봇 `bot-a`\\n종목: `005930`\\n매도 1.0주 @ 100원\\n잔여 100002주 · 평단가 100원\\n실현 손익 -2원' category='trade'",
+   "거래: []",
+   "예약: 0",
+   "가용: +99.7550",
+   "보유: +0",
+   "미발행: 0",
+   "증권사: 0"
+  ]
+ }
+]
