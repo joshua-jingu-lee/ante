@@ -31,6 +31,7 @@ class InvalidBrokerTypeError(Exception):
 def _build_registry() -> dict[str, type[BrokerAdapter]]:
     """지연 import로 순환 의존을 방지하면서 레지스트리를 구축한다."""
     from ante.broker.kis import KISDomesticAdapter
+    from ante.broker.kis_overseas import KISOverseasAdapter
     from ante.broker.mock import MockBrokerAdapter
     from ante.broker.test import TestBrokerAdapter
 
@@ -38,6 +39,7 @@ def _build_registry() -> dict[str, type[BrokerAdapter]]:
         "test": TestBrokerAdapter,
         "kis-domestic": KISDomesticAdapter,
         "mock": MockBrokerAdapter,
+        "kis-overseas": KISOverseasAdapter,
     }
 
 

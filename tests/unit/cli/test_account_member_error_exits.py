@@ -565,7 +565,7 @@ def test_account_create_unregistered_broker_type(mode: str) -> None:
     result = _invoke(["--format", mode, *args], patch(_ACTIVE, return_value=False))
     message = (
         "CLI_MISSING_REQUIRED_INPUT: 등록되지 않은 broker_type: 'fake-broker'. "
-        "허용 값: ['kis-domestic', 'mock', 'test']"
+        "허용 값: ['kis-domestic', 'kis-overseas', 'mock', 'test']"
     )
     _assert_plain(mode, result, "CLI_MISSING_REQUIRED_INPUT", message)
 

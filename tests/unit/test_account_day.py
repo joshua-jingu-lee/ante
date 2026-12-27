@@ -41,6 +41,7 @@ from tests.unit._account_day import (
     BROKEN,
     NEW_YORK,
     ORDERS,
+    SANTIAGO,
     SEOUL,
     Asked,
     Waits,
@@ -891,16 +892,17 @@ class TestStoredMismatch:
                 await made.bus.publish(ORDERS[lane]("buy"))
                 assert bool(made.refused) is refused, made.refused
 
-    @pytest.mark.parametrize("broker_type", [*BROKER_PRESETS, "kis-overseas"])
+    @pytest.mark.parametrize("broker_type", [*BROKER_PRESETS, "no-such-type"])
     def test_the_real_market_types_are_those_of_the_pairing(
         self, broker_type: str
     ) -> None:
         """프리셋의 하루를 쓰는 타입과, 시간대의 짝을 보는 타입이 같다."""
-        given = account("mock", NEW_YORK)
+        given = account("mock", SANTIAGO)
         given.broker_type = broker_type
-        paired = bool(_broker_mismatches(broker_type, {"timezone": NEW_YORK}))
-        assert paired is (broker_type == "kis-domestic")
-        assert str(day_zone(given)) == (SEOUL if paired else NEW_YORK)
+        paired = bool(_broker_mismatches(broker_type, {"timezone": SANTIAGO}))
+        own = {"kis-domestic": SEOUL, "kis-overseas": NEW_YORK}
+        assert paired is (broker_type in own)
+        assert str(day_zone(given)) == own.get(broker_type, SANTIAGO)
 
     async def test_a_new_real_market_type_uses_its_own_preset(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

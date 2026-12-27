@@ -340,7 +340,8 @@ ACCOUNTS: dict[str, tuple[str, str, str, tuple[str, str]]] = {
     "test-won": ("test", "TEST", "KRW", ("TEST", "KRW")),
     "mock-won": ("mock", "TEST", "KRW", ("TEST", "KRW")),
     "mock-usd": ("mock", "US", "USD", ("US", "USD")),
-    "old-usd": ("kis-overseas", "NYSE", "USD", ("NYSE", "USD")),
+    "old-usd": ("no-such-type", "NYSE", "USD", ("NYSE", "USD")),
+    "us-nyse": ("kis-overseas", "NYSE", "USD", ("US", "USD")),
     "new-usd": ("temp-us", "KRX", "KRW", ("US", "USD")),
 }
 "계좌마다 (타입, 저장된 거래소, 저장된 통화, 새 행의 (거래소, 통화))."
@@ -410,7 +411,7 @@ async def test_only_the_dollar_and_unknown_accounts_differ_from_the_old_formula(
         for kind, row in (await seven(everyone, CARRIED, name)).items():
             old = ("KRX" if kind == "adjustment" else CARRIED, "KRW")
             different[name] += (row["exchange"], row["currency"]) != old
-    dollars = {"mock-usd": 7, "old-usd": 7, "new-usd": 7}
+    dollars = {"mock-usd": 7, "old-usd": 7, "us-nyse": 7, "new-usd": 7}
     # 행이 없는 계좌는 통화를 정할 수 없다고 적는다 (#3953)
     unknown = {GHOST: 7}
     # 가짜 증권사의 보정의 행은 제품에서 생기지 않는다

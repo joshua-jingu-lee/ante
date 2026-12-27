@@ -219,12 +219,19 @@ def _accepted_order_types() -> set[Hashable]:
     real, paper = {"is_paper": False}, {"is_paper": True}
     accounts: dict[str, list[tuple[str, dict[str, bool], TradingMode]]] = {
         "가상 계좌(kis-domestic, mock, test)": [
-            (kind, real, TradingMode.VIRTUAL) for kind in BROKER_REGISTRY
+            (kind, real, TradingMode.VIRTUAL)
+            for kind in BROKER_REGISTRY
+            if kind != "kis-overseas"
         ],
         "kis-domestic, 실전투자": [("kis-domestic", real, TradingMode.LIVE)],
         "kis-domestic, 모의투자": [("kis-domestic", paper, TradingMode.LIVE)],
         "mock": [("mock", {}, TradingMode.LIVE)],
         "test": [("test", {}, TradingMode.LIVE)],
+        "kis-overseas(실전과 가상 모두)": [
+            ("kis-overseas", config, mode)
+            for config in (real, paper, {})
+            for mode in TradingMode
+        ],
         "정의가 없는 어댑터의 계좌(실전과 가상)": [
             ("nobody", real, mode) for mode in TradingMode
         ],
@@ -282,13 +289,8 @@ _READINESS_COLUMNS = tuple(flag.value for flag in ALL_FLAGS)
 
 
 def _unregistered_broker_types() -> tuple[str, ...]:
-    """레지스트리 밖의 종류: 스펙이 적는 옛 종류와 등록되지 않은 임의의 문자열."""
-    text = (_SPECS / "account/03-data-model.md").read_text(encoding="utf-8")
-    legacy = re.findall(r"broker_type='([^']+)'", text)
-    assert legacy == ["kis-overseas"], (
-        f"account/03 의 옛 종류의 행이 달라졌다: {legacy!r}"
-    )
-    unregistered = (*legacy, "no-such-broker-3625")
+    """레지스트리 밖의 종류: 등록되지 않은 임의의 문자열."""
+    unregistered = ("no-such-broker-3625",)
     assert not set(unregistered) & (set(BROKER_REGISTRY) | set(BROKER_PRESETS))
     return unregistered
 
