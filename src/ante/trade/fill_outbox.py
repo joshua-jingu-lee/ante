@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ante.core import clock
 from ante.core.account_id import InvalidAccountIdError
 from ante.core.database import DatabaseError
+from ante.core.uncancelled import cancel_requested
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -283,6 +284,16 @@ class FillOutboxPublisher:
                         continue
                     try:
                         await self._publish_row(row)
+                    except asyncio.CancelledError:
+                        if cancel_requested():
+                            raise
+                        logger.warning(
+                            "체결의 구독자가 취소로 끝남 (id=%s, key=%s) — 재전달 대기",
+                            row.get("id"),
+                            row.get("fill_dedup_key"),
+                            exc_info=True,
+                        )
+                        continue
                     except Exception:
                         logger.warning(
                             "outbox 발행 실패 (id=%s, key=%s) — 재전달 대기",

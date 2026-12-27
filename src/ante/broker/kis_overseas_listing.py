@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import BrokerError
 from ante.core import clock
+from ante.core.uncancelled import cancel_requested
 
 if TYPE_CHECKING:
     import aiohttp
@@ -193,16 +194,10 @@ async def download(session: aiohttp.ClientSession, url: str) -> bytes:
     except (aiohttp.ClientError, TimeoutError, OSError) as exc:
         raise BrokerError(f"{name}: 받지 못했습니다({type(exc).__name__})") from exc
     except asyncio.CancelledError as exc:
-        if not session.closed or _cancel_requested():
+        if not session.closed or cancel_requested():
             raise
         raise BrokerError(f"{name}: 받는 도중에 세션이 닫혔습니다") from exc
     return bytes(received)
-
-
-def _cancel_requested() -> bool:
-    """지금의 작업을 밖에서 취소했는가. 안쪽의 기다림만 취소된 것은 거짓이다."""
-    task = asyncio.current_task()
-    return task is not None and task.cancelling() > 0
 
 
 async def load_listing(fetch: Fetch) -> Listing:

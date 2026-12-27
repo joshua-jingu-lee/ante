@@ -1,10 +1,16 @@
-"""취소를 끝까지 미루는 실행."""
+"""취소를 끝까지 미루는 실행과, 취소가 밖에서 왔는가의 판정."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
 from typing import Any
+
+
+def cancel_requested() -> bool:
+    """지금의 태스크를 밖에서 취소했는가. 안쪽의 기다림만 취소된 것은 거짓이다."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 async def run_to_end[T](coro: Coroutine[Any, Any, T]) -> T:
