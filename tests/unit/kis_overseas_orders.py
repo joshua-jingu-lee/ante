@@ -98,6 +98,7 @@ class Orders:
     """통장 하나의 주문의 목록과 거기에 붙은 어댑터와, 그것이 낸 알림.
 
     ``pages`` 는 두 조회가 함께 답하는 쪽들이다. 다음 쪽은 뒤의 연속 키로 찾는다.
+    ``book`` 을 두면 그 행 가운데 물은 기간의 날짜의 것만 온전하게 답한다.
     ``failure`` 를 두면 요청이 그 답으로 끝난다. ``asked`` 는 나간 요청의 끝 이름과
     인자이고 ``headers`` 는 그 머리말이다.
     """
@@ -106,6 +107,7 @@ class Orders:
         self, pages: list[Page] | None = None, *, is_paper: bool = False, **config: Any
     ) -> None:
         self.pages = pages_of([]) if pages is None else pages
+        self.book: list[dict[str, Any]] | None = None
         self.failure: Reply | None = None
         self.asked: list[tuple[str, dict[str, str]]] = []
         self.is_paper = is_paper
@@ -132,6 +134,10 @@ class Orders:
             self.asked.append((name, dict(params)))
             if self.failure is not None:
                 return self.failure
+            if self.book is not None:
+                start, end = params["ORD_STRT_DT"], params["ORD_END_DT"]
+                rows = [row for row in self.book if start <= row["ord_dt"] <= end]
+                return Reply.of({"rt_cd": "0", "output": rows}, tr_cont="D")
             cursor = params["CTX_AREA_NK200"]
             body, mark = self.pages[int(cursor[1:]) if cursor else 0]
             return Reply.of({"rt_cd": "0", **body}, tr_cont=mark)

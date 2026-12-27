@@ -25,7 +25,7 @@ import pytest
 
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import _BROKER_REGISTRY, _register_brokers
-from ante.broker import kis_overseas
+from ante.broker import kis_overseas, unfinished_lists
 from ante.broker.base import BrokerAdapter
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
@@ -33,6 +33,7 @@ from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit.kis_overseas_adapter_kit import LIVE, master_replies, overseas
 from tests.unit.kis_overseas_master import masters
+from tests.unit.kis_overseas_orders import Orders
 from tests.unit.kis_overseas_replies import (
     bars_body,
     empty_row,
@@ -173,13 +174,11 @@ ANSWERS = {
     "get_instruments",
     "get_commission_info",
     "normalize_symbol",
-}
-REFUSES = {"place_order", "cancel_order", "modify_order"}
-MISSING = {
     "get_order_status",
     "get_pending_orders",
     "get_order_history",
 }
+REFUSES = {"place_order", "cancel_order", "modify_order"}
 INHERITED = {
     "connect",
     "disconnect",
@@ -202,14 +201,14 @@ def _public(cls: type) -> set[str]:
 
 
 def test_the_public_names_are_a_closed_table() -> None:
-    own = ANSWERS | REFUSES | MISSING | LABELS
+    own = ANSWERS | REFUSES | LABELS
     assert _public(KISOverseasAdapter) == own | INHERITED
     assert {name for name in vars(KISOverseasAdapter) if name[0] != "_"} == own
 
 
 def test_control_a_new_base_method_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(BrokerAdapter, "amend", lambda self: None, raising=False)
-    assert _public(KISOverseasAdapter) - ANSWERS - REFUSES - MISSING - LABELS == (
+    assert _public(KISOverseasAdapter) - ANSWERS - REFUSES - LABELS == (
         INHERITED | {"amend"}
     )
 
@@ -420,7 +419,15 @@ def _probe() -> Any:
     return probe
 
 
-NAMES = ["price", "daily", "minutes", "balance", "buyable"]
+NAMES = [
+    "price",
+    "daily",
+    "minutes",
+    "balance",
+    "buyable",
+    "fills",
+    "open-orders",
+]
 "조회의 표의 행. 도구의 행과 이름이 같다."
 
 
@@ -529,9 +536,40 @@ async def test_the_account_parameters_match_the_probe_tool(is_paper: bool) -> No
                 assert asked[name][key] == value.format(**given), key
 
 
+@pytest.mark.parametrize("is_paper", [False, True], ids=["live", "paper"])
+async def test_the_order_parameters_match_the_probe_tool(is_paper: bool) -> None:
+    rows = {query.name: query for query in _probe().QUERIES}
+    orders = Orders(is_paper=is_paper)
+    await orders.adapter.get_order_history("20261201", "20261228")
+    await orders.adapter.get_pending_orders()
+    given = {
+        "cano": "12345678",
+        "product": "01",
+        "from_date": "20261201",
+        "to_date": "20261228",
+    }
+    fills = rows["fills"]
+    expected = fills.paper_params if is_paper else fills.params
+    [(_, history), (last, opened)] = orders.asked
+    assert history == {k: v.format(**given) for k, v in expected.items()}
+    if is_paper:
+        days = {"ORD_STRT_DT", "ORD_END_DT"}
+        assert last == "inquire-ccnl"
+        assert {k: v for k, v in opened.items() if k not in days} == {
+            k: v for k, v in history.items() if k not in days
+        }
+    else:
+        template = rows["open-orders"].params
+        assert opened == {k: v.format(**given) for k, v in template.items()}
+
+
 # ── 이어 받는 조회의 최대 건수 ──────────────────────────────────────────────
 
-PAGE_LIMITS = {"balance": (100, 20)}
+PAGE_LIMITS = {
+    "balance": (100, 20),
+    "fills": (20, 15),
+    "open-orders": (40, None),
+}
 "이어 받는 행마다 한 쪽의 최대 건수(실전, 모의투자). 스펙 broker-adapter/09의 표다."
 
 
@@ -550,17 +588,15 @@ def test_the_paged_rows_have_the_limits_of_the_spec() -> None:
             assert (row.paper_tr_id is None) is (row.paper_page_limit is None)
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"live_page_limit": None},
-        {"paper_page_limit": None},
-        {"live_page_limit": 20, "paper_page_limit": 100},
-    ],
-)
-def test_control_a_changed_limit_is_seen(change: dict[str, Any]) -> None:
-    [row] = [row for row in _table() if row.name == "balance"]
-    assert _page_limits([replace(row, **change)]) != PAGE_LIMITS
+@pytest.mark.parametrize("name", PAGE_LIMITS)
+def test_control_a_changed_limit_is_seen(name: str) -> None:
+    """한쪽을 빼거나 두 환경의 값을 바꾼 행."""
+    [row] = [row for row in _table() if row.name == name]
+    live, paper = PAGE_LIMITS[name]
+    assert _page_limits([row]) == {name: (live, paper)}
+    for given in ((None, paper), (paper, live), (live, None if paper else 1)):
+        changed = replace(row, live_page_limit=given[0], paper_page_limit=given[1])
+        assert _page_limits([changed]) != {name: (live, paper)}
 
 
 async def test_a_row_without_a_limit_is_not_sent() -> None:
@@ -573,7 +609,11 @@ async def test_a_row_without_a_limit_is_not_sent() -> None:
 # ── 읽는 칸 ─────────────────────────────────────────────────────────────────
 
 RESPONSE = "src/ante/broker/kis_response.py"
-MODELS = {"KISOverseasHolding": "balance", "KISOverseasBuyable": "buyable"}
+MODELS = {
+    "KISOverseasHolding": ("balance",),
+    "KISOverseasBuyable": ("buyable",),
+    "KISOverseasOrderRow": ("fills", "open-orders"),
+}
 UNREAD = (
     "frcr_ord_psbl_amt1",
     "ovrs_max_ord_psbl_qty",
@@ -606,8 +646,9 @@ def _unknown_fields(source: str) -> set[str]:
     known = _probe().RESPONSE_FIELDS
     return {
         field
-        for model, name in MODELS.items()
-        for field in _read_fields(source, model) - known[name]
+        for model, names in MODELS.items()
+        for field in _read_fields(source, model)
+        - frozenset().union(*(known[name] for name in names))
     }
 
 
@@ -615,6 +656,7 @@ def test_the_models_read_only_the_fields_of_the_spec() -> None:
     source = _sources()[RESPONSE]
     assert len(_read_fields(source, "KISOverseasHolding")) == 14
     assert len(_read_fields(source, "KISOverseasBuyable")) == 4
+    assert len(_read_fields(source, "KISOverseasOrderRow")) == 16
     assert _unknown_fields(source) == set()
     changed = _replaced(source, '"ovrs_ord_psbl_amt"', '"ovrs_ord_psbl_amt1"')
     assert _unknown_fields(changed) == {"ovrs_ord_psbl_amt1"}
@@ -638,15 +680,15 @@ def test_no_product_code_names_an_unread_field() -> None:
 ONE_WAY = {
     "BALANCE": {"_holdings"},
     "_merged": {"_holdings"},
-    "from_row": {"_merged"},
+    "from_row": {"_merged", "_matched"},
     "merged": {"_merged"},
     "_holdings": {"get_account_balance", "get_positions", "get_account_positions"},
 }
 "이름과 그것을 쓰는 메서드의 전부. 보유는 합치는 함수를 지나서만 나간다."
 
 
-def _uses(source: str) -> dict[str, set[str]]:
-    found: dict[str, set[str]] = {name: set() for name in ONE_WAY}
+def _uses(source: str, table: Mapping[str, set[str]] = ONE_WAY) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {name: set() for name in table}
     for where, function in _functions(ast.parse(source)).items():
         for node in ast.walk(function):
             name = getattr(node, "attr", None) or getattr(node, "id", None)
@@ -666,6 +708,59 @@ def test_every_holding_goes_through_the_merge() -> None:
     assert _uses(_replaced(source, raw, extra + raw)) != ONE_WAY
     changed = _replaced(source, "KISOverseasHolding.merged(rows)", "rows[0]")
     assert _uses(changed) != ONE_WAY
+
+
+ORDERS_ONE_WAY = {
+    "FILLS": {"_fills"},
+    "OPEN_ORDERS": {"_open_orders"},
+    "_fills": {"get_order_history", "_open_orders"},
+    "_matched": {"get_order_history", "_open_orders"},
+    "_sorted_out": {"_matched"},
+    "_folded": {"_sorted_out"},
+    "_row_flaw": {"_folded"},
+    "_open_orders": {"get_order_status", "get_pending_orders"},
+    "unfinished": {"_matched"},
+    "finished": {"_matched"},
+    "HISTORY_MISMATCH": {"get_order_history"},
+    "OPEN_ORDERS_MISMATCH": {"_open_orders"},
+}
+"""두 조회의 행은 접고 가르는 한 함수를 지나서만 나가고, 셈도 거기서만 한다.
+
+셈의 열쇠는 이름을 적은 둘이다."""
+
+
+def test_every_order_goes_through_the_fold_and_the_count() -> None:
+    source = _sources()[MODULE]
+    assert _uses(source, ORDERS_ONE_WAY) == ORDERS_ONE_WAY
+    raw = "    async def get_pending_orders(self)"
+    extra = (
+        "    async def _raw(self) -> object:\n"
+        '        return await self._fills("", "")\n\n'
+    )
+    count = (
+        "    async def _clear(self) -> None:\n"
+        '        await self._unfinished_lists.finished("inquire-ccnl")\n\n'
+    )
+    for more in (extra, count):
+        changed = _replaced(source, raw, more + raw)
+        assert _uses(changed, ORDERS_ONE_WAY) != ORDERS_ONE_WAY
+
+
+def test_the_two_counts_have_a_name_in_the_alert() -> None:
+    keys = {
+        value
+        for name, value in vars(kis_overseas).items()
+        if name.endswith("_MISMATCH")
+    }
+    assert keys == {"order-history-mismatch", "open-orders-mismatch"}
+    paths = {row.path.rsplit("/", 1)[-1] for row in _table() if row.name in PAGE_LIMITS}
+    assert keys | paths <= unfinished_lists._QUERIES.keys()
+    without = {
+        name: row
+        for name, row in unfinished_lists._QUERIES.items()
+        if name != "order-history-mismatch"
+    }
+    assert not keys <= without.keys()
 
 
 # ── 잔고의 통화 ─────────────────────────────────────────────────────────────

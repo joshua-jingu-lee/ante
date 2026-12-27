@@ -675,12 +675,13 @@ SITES: dict[tuple[str, str], frozenset[str]] = {
         {"row_key", "page_limit", "cb_exempt_timeout"}
     ),
     (OVERSEAS, "KISOverseasAdapter._get_all"): frozenset(
-        {"row_key", "page_limit", "cursor_suffix", "object_row"}
+        {"row_key", "page_limit", "cb_exempt_timeout", "cursor_suffix", "object_row"}
     ),
 }
 OVERSEAS_VALUES = {
     "row_key": "row_key",
     "page_limit": "limit",
+    "cb_exempt_timeout": "cb_exempt_timeout",
     "cursor_suffix": "'200'",
     "object_row": "True",
 }

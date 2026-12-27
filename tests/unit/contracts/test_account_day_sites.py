@@ -44,6 +44,7 @@ ENGINE, REPORT, TIME = "rule/engine.py", "trade/daily_report.py", "core/time.py"
 ACCOUNTS, KIS = "account/service.py", "broker/kis.py"
 TRACKER, POLLER = "trade/order_tracker.py", "broker/fill_scheduler.py"
 FAKE = "broker/mock.py"
+OVERSEAS = "broker/kis_overseas.py"
 TOTALS, TRADES = "trade/performance.py", "trade/recorder.py"
 CURVE, CLI = "report/feedback.py", "cli/commands/"
 HANDLERS = ("_on_order_request", "_on_order_modify")
@@ -257,6 +258,9 @@ ORIGINS = Counter(
             "zone = config.get('day_zone', account_zone('Asia/Seoul'))",
         ): 1,
         (FAKE, "_expire_stop_limits", "business_date <- self._day_zone"): 2,
+        # 해외 어댑터: 계좌 서비스가 설정에 실어 넘긴 하루다. 조회의 기본 기간의 오늘
+        (OVERSEAS, "__init__", "zone = config['day_zone']"): 1,
+        (OVERSEAS, "_today", "local_date <- self._day_zone"): 1,
     }
 )
 "하루의 시간대가 오는 자리. 새 행은 ``day_zone`` 이나 ``StoredDayZones.of`` 에서 온다."

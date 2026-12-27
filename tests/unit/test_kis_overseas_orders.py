@@ -167,7 +167,7 @@ async def test_the_default_day_is_the_day_of_the_account(hand: ManualClock) -> N
         ("2026-11-02T04:59:59", "20261101", "20261102"),
         ("2026-11-02T05:00:00", "20261102", "20261102"),
     ]
-    assert sum(local != korean for _, local, korean in cells) == 7
+    assert sum(local != korean for _, local, korean in cells) == 6
     for at, local, _ in cells:
         moment = datetime.fromisoformat(at).replace(tzinfo=UTC)
         with clock.use_clock(ManualClock(moment)):
@@ -575,7 +575,9 @@ def _placed(bad: list[Any], good: list[Any], place: str) -> tuple[list[Any], lis
     return [*good[:1], bad[0]], [*bad[1:], *good[1:]]
 
 
-def _ended(end: str, limit: int, *lots: list[Any]) -> list[Page]:
+def _ended(end: str, limit: int, *given: list[Any]) -> list[Page]:
+    """행이 없는 쪽은 보내지 않는다(다음이 있다면서 빈 쪽은 다른 꼴이다)."""
+    lots = [lot for lot in given if lot]
     if end in (NO_KEYS, NEXT_KEY):
         return cut(end, limit, *lots)
     if end == WHOLE:
