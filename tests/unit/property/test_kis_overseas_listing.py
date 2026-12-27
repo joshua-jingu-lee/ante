@@ -25,7 +25,7 @@ _SHAPE = re.compile(r"[A-Z0-9]+(/[A-Z0-9]+)*")
 _parts = st.text("ABCXYZ0189", min_size=1, max_size=4)
 _originals = st.lists(_parts, min_size=1, max_size=4).map("/".join)
 _close = st.sampled_from(
-    ["A", "B", "A/B", "A.B", "A/B/A", "A.B/A", "A.B.A", "A//B", "/", "a"]
+    ["A", "A/B", "A.B", *["A/B/A", "A.B/A"] * 3, "A.B.A", "A//B", "/", "a"]
 )
 "서로 겹치기 쉬운 원문. 넓게 고르면 겹침이 거의 나오지 않는다."
 _rows = st.lists(
