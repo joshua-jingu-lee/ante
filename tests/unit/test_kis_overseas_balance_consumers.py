@@ -160,14 +160,17 @@ async def test_a_waiting_buy_taken_from_the_cash_narrows_the_unallocated(
 
 
 async def test_zero_cash_keeps_the_unallocated(hands: Hands) -> None:
-    """현금이 0으로 읽히면 자금은 앞의 미할당을 유지한다. 음수는 그대로 받는다."""
+    """현금이 0으로 읽히면 자금은 앞의 미할당을 유지한다. 음수는 그대로 받는다.
+
+    지수 표기의 아주 작은 현금도 0으로 읽혀 같다.
+    """
     wallet = Wallet(rows())
     desk = await opened(hands, wallet)
     await sync(desk)
     held, before = desk.treasury._held_by_bots(), desk.treasury.unallocated
     assert before == CASH - held
-    wallet.output["ovrs_ord_psbl_amt"] = "0"
-    for _ in range(3):
+    for zero in ("0", "0.00", "1e-400"):
+        wallet.output["ovrs_ord_psbl_amt"] = zero
         await sync(desk)
         assert desk.treasury.unallocated == before
         assert desk.treasury.account_balance == before + held

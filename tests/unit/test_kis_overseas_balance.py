@@ -496,6 +496,48 @@ async def test_the_rows_of_one_symbol_become_one() -> None:
             assert balance["total_assets"] == 1000.0 + position["eval_amount"]
 
 
+BLANKS = (" {}", "{} ", "  {}  ", "{}\t", "\n{}")
+SAME_ROW = {
+    "ovrs_pdno": REFUSED,
+    "ovrs_excg_cd": MALFORMED,
+    "loan_type_cd": MALFORMED,
+    "loan_dt": MALFORMED,
+    "expd_dt": MALFORMED,
+}
+"""같은 행인지 가르는 다섯 칸과, 그 칸에 공백이 붙은 같은 행이 왔을 때의 끝.
+
+앞의 셋은 공백이 붙은 글 자체가 값이 아니다. 두 날짜는 공백을 걷고 견준다."""
+
+
+async def test_a_blank_does_not_make_the_same_row_another() -> None:
+    dates = {"loan_dt": "20260102", "expd_dt": "20270102"}
+    for given in (dates, {"loan_dt": "", "expd_dt": ""}):
+        row = lot("16", "8", **{**LOANED, **given})
+        for field, expected in SAME_ROW.items():
+            for blank in BLANKS:
+                again = {**row, field: blank.format(row[field])}
+                for rows in ([row, again], [again, row]):
+                    for name in LISTS:
+                        found = await told(Wallet(rows), name)
+                        assert found == expected, (field, blank, name)
+        for field in dates:
+            [one] = await told(Wallet([{**row, field: f" {row[field]} "}]), "positions")
+            assert one["quantity"] == 16.0
+    other = lot("16", "8", **{**LOANED, **dates, "expd_dt": " 20270103"})
+    [both] = await told(
+        Wallet([lot("16", "8", **{**LOANED, **dates}), other]), "positions"
+    )
+    assert both["quantity"] == 32.0
+
+
+async def test_a_number_too_small_to_hold_is_read_as_zero() -> None:
+    """한계: 지수 표기의 아주 작은 수는 0이다. 수량이면 그 보유가 빠진다."""
+    wallet = Wallet([holding_row("AAPL"), lot("1e-400", "8")])
+    wallet.output = buyable_output(ovrs_ord_psbl_amt="1e-400")
+    assert [p["symbol"] for p in await told(wallet, "positions")] == ["AAPL"]
+    assert (await told(wallet, "balance"))["cash_d2"] == 0.0
+
+
 async def test_totals_that_no_number_holds_are_malformed() -> None:
     huge = {"ovrs_stck_evlu_amt": "1e308", "frcr_evlu_pfls_amt": "1e308"}
     two = [holding_row("AAPL", **huge), holding_row("TSLA", **huge)]
