@@ -49,6 +49,11 @@ UPDATES = {
         "_execute_approved",
     )
 }
+_OTHER_COLUMNS = re.compile(
+    r"\bSET\b(?:(?!\bstatus\b|\bWHERE\b).)*\bWHERE\b", re.I | re.S
+)
+"상태를 고치지 않는 ``UPDATE`` 의 ``SET`` 절."
+
 _WRITE = re.compile(r"\b(INSERT|REPLACE|UPDATE)\b[^;]*?\bapprovals\b", re.I)
 
 
@@ -111,34 +116,40 @@ def _callee(call: ast.Call) -> str:
     return ast.unparse(call.func)
 
 
-def status_writes(sources: dict[str, str]) -> dict[tuple[str, str], list[str]]:
-    """``approvals`` 에 쓰는 문장마다 저장하는 상태가 어디서 왔는가."""
-    out: dict[tuple[str, str], list[str]] = {}
+def _origin(function: ast.AST, text: str, values: ast.expr | None) -> str:
+    """문장이 저장하는 상태의 식. 이름이면 거기에 넣는 함수의 이름이다."""
+    items = values.elts if isinstance(values, ast.Tuple) else []
+    if re.search(r"\bUPDATE approvals\s+SET status = \?,", text) and items:
+        if isinstance(items[0], ast.Name):
+            put = _values_of(function, items[0].id)
+            made = {_callee(v) if isinstance(v, ast.Call) else "?" for v in put}
+            return ",".join(sorted(made))
+    elif "(id, type, status," in text and len(items) > 2:
+        return ast.unparse(items[2])
+    return "?"
+
+
+def status_writes(sources: dict[str, str]) -> dict[tuple[str, str], set[str]]:
+    """``approvals`` 의 상태를 쓰는 문장마다 저장하는 상태가 어디서 왔는가.
+
+    호출의 첫 인자로 바로 적지 않은 문장은 ``?`` 다.
+    """
+    out: dict[tuple[str, str], set[str]] = {}
+    passed: dict[int, ast.expr | None] = {}
     for name, scope, node in _sites(sources, "approvals"):
-        if not isinstance(node, ast.Call) or not node.args:
+        if isinstance(node, ast.Call) and node.args:
+            passed[id(node.args[0])] = node.args[1] if len(node.args) > 1 else None
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
-        text = ast.unparse(node.args[0])
-        if not isinstance(node.args[0], ast.Constant | ast.JoinedStr):
+        text = node.value
+        if not _WRITE.search(text) or _OTHER_COLUMNS.search(text):
             continue
-        if not _WRITE.search(text):
-            continue
-        bound = node.args[1] if len(node.args) > 1 else None
-        items = bound.elts if isinstance(bound, ast.Tuple) else []
         origin = "?"
-        if re.search(r"UPDATE approvals\s+SET status = \?,", str(_text(node.args[0]))):
-            value = items[0] if items else None
-            if isinstance(value, ast.Name):
-                put = _values_of(_function(sources[name], scope), value.id)
-                calls_ = [_callee(v) if isinstance(v, ast.Call) else "?" for v in put]
-                origin = ",".join(calls_)
-        elif "(id, type, status," in str(_text(node.args[0])) and len(items) > 2:
-            origin = ast.unparse(items[2])
-        out.setdefault((name, scope), []).append(origin)
+        if id(node) in passed:
+            function = _function(sources[name], scope)
+            origin = _origin(function, text, passed[id(node)])
+        out.setdefault((name, scope), set()).add(origin)
     return out
-
-
-def _text(node: ast.expr) -> object:
-    return node.value if isinstance(node, ast.Constant) else None
 
 
 def test_the_approved_state_is_named_at_two_sites() -> None:
@@ -152,12 +163,11 @@ def test_creation_approves_only_by_the_judgement() -> None:
 def test_every_stored_status_comes_from_the_transition() -> None:
     writes = status_writes(_sources())
     inserted = writes.pop((_SERVICE, _INSERT))
-    assert inserted == ["request.status"]
+    assert inserted == {"request.status"}
     assert {scope for _, scope in writes} == UPDATES
     assert {name for name, _ in writes} == {_SERVICE}
-    assert {
-        key: v for key, v in writes.items() if set(v) != {"_transition_status"}
-    } == {}
+    others = {k: v for k, v in writes.items() if v != {"_transition_status"}}
+    assert others == {}
 
 
 def test_execution_is_started_at_two_sites() -> None:
@@ -169,10 +179,11 @@ def test_execution_is_started_at_two_sites() -> None:
 # ── 대조군 ───────────────────────────────────────────
 
 _AFTER = "        if auto_approved:\n            _transition_status("
-_STORE = (
-    '        won = await self._db.execute_fetch_one(\n            """UPDATE approvals\n'
+_REOPEN = (
+    "        won = await self._db.execute_fetch_one(\n"
+    '            """UPDATE approvals\n'
+    "               SET status = ?, body = ?"
 )
-_REOPEN = _STORE + "               SET status = ?, body = ?"
 
 
 @pytest.mark.parametrize(
@@ -201,15 +212,16 @@ def test_control_stored_status() -> None:
     )
     reopen = (_SERVICE, "ApprovalService.reopen")
     assert approved_sites(changed) - TWO_WAYS == Counter({reopen: 1})
-    assert status_writes(changed)[reopen] == ["_transition_status,?"]
+    assert status_writes(changed)[reopen] == {"?,_transition_status"}
 
 
 def test_control_literal_statement() -> None:
     changed = _sources()
     changed[_MODELS.replace("models", "params")] += (
         "\n\nasync def late(db):\n"
-        "    await db.execute(\"UPDATE approvals SET status = 'approved'\", ())\n"
+        "    text = \"UPDATE approvals SET status = 'approved'\"\n"
+        "    await db.execute(text)\n"
     )
     site = ("src/ante/approval/params.py", "late")
     assert approved_sites(changed) - TWO_WAYS == Counter({site: 1})
-    assert status_writes(changed)[site] == ["?"]
+    assert status_writes(changed)[site] == {"?"}
