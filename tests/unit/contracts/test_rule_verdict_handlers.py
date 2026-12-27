@@ -90,12 +90,10 @@ EXCEPTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ),
     (_ENGINE, "RuleEngine._resolve_account_meta"): ((_ANY,), "제 사유로 거부"),
     (_ENGINE, "RuleEngine._tell_refusal"): ((_ANY,), "거부를 낸 뒤의 알림"),
-    (_ENGINE, "RuleEngine._on_order_request"): ((_ANY,), "계좌의 필드의 기본값"),
     (_ENGINE, "RuleEngine._execute_actions"): (
         ("AccountDeletedException",),
         "거부를 낸 뒤의 조치",
     ),
-    (_ENGINE, "RuleEngine._on_order_modify"): ((_ANY,), "계좌의 필드의 기본값"),
     (_ENGINE, "RuleEngine._swap_account_rules"): ((_ANY,), "이전 룰을 그대로 둔다"),
     (_ENGINE, "RuleEngine._reload_strategy_rules"): (
         (_ANY,),

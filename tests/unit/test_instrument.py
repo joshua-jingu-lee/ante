@@ -98,14 +98,16 @@ class TestInstrumentServiceGet:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_get_default_exchange(self, service):
-        """exchange 기본값 KRX."""
+    async def test_the_exchange_is_required(self, service):
+        """빠뜨리면 드러난다. ``KRX`` 로 대신하지 않는다 (#3953)."""
         inst = Instrument(symbol="005930", exchange="KRX", name="삼성전자")
         await service.bulk_upsert([inst])
 
-        result = await service.get("005930")
-        assert result is not None
-        assert result.name == "삼성전자"
+        with pytest.raises(TypeError, match="exchange"):
+            await service.get("005930")
+        for ask in (service.get_name, service.format_label):
+            with pytest.raises(TypeError, match="exchange"):
+                ask("005930")
 
 
 class TestInstrumentServiceGetName:
@@ -115,12 +117,12 @@ class TestInstrumentServiceGetName:
         inst = Instrument(symbol="005930", exchange="KRX", name="삼성전자")
         await service.bulk_upsert([inst])
 
-        assert service.get_name("005930") == "삼성전자"
+        assert service.get_name("005930", "KRX") == "삼성전자"
 
     @pytest.mark.asyncio
     async def test_get_name_fallback(self, service):
         """캐시 미스 시 symbol 반환."""
-        assert service.get_name("999999") == "999999"
+        assert service.get_name("999999", "KRX") == "999999"
 
     @pytest.mark.asyncio
     async def test_get_name_empty_name(self, service):
@@ -128,7 +130,7 @@ class TestInstrumentServiceGetName:
         inst = Instrument(symbol="005930", exchange="KRX", name="")
         await service.bulk_upsert([inst])
 
-        assert service.get_name("005930") == "005930"
+        assert service.get_name("005930", "KRX") == "005930"
 
 
 class TestInstrumentServiceFormatLabel:
@@ -144,7 +146,7 @@ class TestInstrumentServiceFormatLabel:
         inst = Instrument(symbol="069500", exchange="KRX", name="KODEX 200")
         await service.bulk_upsert([inst])
 
-        assert service.format_label("069500") == "069500 (KODEX 200)"
+        assert service.format_label("069500", "KRX") == "069500 (KODEX 200)"
 
     @pytest.mark.asyncio
     async def test_format_label_markdown_loaded(self, service):
@@ -152,7 +154,10 @@ class TestInstrumentServiceFormatLabel:
         inst = Instrument(symbol="069500", exchange="KRX", name="KODEX 200")
         await service.bulk_upsert([inst])
 
-        assert service.format_label("069500", markdown=True) == "`069500` (KODEX 200)"
+        assert (
+            service.format_label("069500", "KRX", markdown=True)
+            == "`069500` (KODEX 200)"
+        )
 
     @pytest.mark.asyncio
     async def test_format_label_explicit_exchange(self, service):
@@ -169,19 +174,19 @@ class TestInstrumentServiceFormatLabel:
     def test_format_label_cold_empty_cache_plain(self, service):
         """fresh service / cold 빈 캐시 — symbol-only 폴백 (plain)."""
         # service fixture 는 initialize 만 호출(빈 instruments 테이블) → 빈 캐시.
-        assert service.format_label("069500") == "069500"
+        assert service.format_label("069500", "KRX") == "069500"
 
     def test_format_label_cold_empty_cache_markdown(self, service):
         """cold 빈 캐시 — markdown 폴백은 backtick symbol 만."""
-        assert service.format_label("069500", markdown=True) == "`069500`"
+        assert service.format_label("069500", "KRX", markdown=True) == "`069500`"
 
     def test_format_label_missing_table_normalized_cache(self, db):
         """missing-table 정규화(빈 캐시) — symbol-only 폴백."""
         # load_readonly 가 'no such table' 를 빈 캐시로 정규화한 상태와 동치.
         svc = InstrumentService(db=db)
         svc._cache = {}
-        assert svc.format_label("069500") == "069500"
-        assert svc.format_label("069500", markdown=True) == "`069500`"
+        assert svc.format_label("069500", "KRX") == "069500"
+        assert svc.format_label("069500", "KRX", markdown=True) == "`069500`"
 
     @pytest.mark.asyncio
     async def test_format_label_empty_name(self, service):
@@ -189,8 +194,8 @@ class TestInstrumentServiceFormatLabel:
         inst = Instrument(symbol="005930", exchange="KRX", name="")
         await service.bulk_upsert([inst])
 
-        assert service.format_label("005930") == "005930"
-        assert service.format_label("005930", markdown=True) == "`005930`"
+        assert service.format_label("005930", "KRX") == "005930"
+        assert service.format_label("005930", "KRX", markdown=True) == "`005930`"
 
     def test_format_label_name_equals_symbol(self, db):
         """name == symbol — 병기하지 않고 symbol-only."""
@@ -200,8 +205,8 @@ class TestInstrumentServiceFormatLabel:
                 symbol="069500", exchange="KRX", name="069500"
             )
         }
-        assert svc.format_label("069500") == "069500"
-        assert svc.format_label("069500", markdown=True) == "`069500`"
+        assert svc.format_label("069500", "KRX") == "069500"
+        assert svc.format_label("069500", "KRX", markdown=True) == "`069500`"
 
     # ── #2377 Codex P2: name Markdown escape (텔레그램 발송 실패 방지) ──
 
@@ -216,7 +221,7 @@ class TestInstrumentServiceFormatLabel:
         svc._cache = {
             ("FOO", "KRX"): Instrument(symbol="FOO", exchange="KRX", name="FOO_BAR")
         }
-        assert svc.format_label("FOO") == "FOO (FOO\\_BAR)"
+        assert svc.format_label("FOO", "KRX") == "FOO (FOO\\_BAR)"
 
     def test_format_label_escapes_underscore_markdown(self, db):
         """markdown 모드 — name 의 ``_`` escape, symbol(백틱)은 불변."""
@@ -224,7 +229,7 @@ class TestInstrumentServiceFormatLabel:
         svc._cache = {
             ("FOO", "KRX"): Instrument(symbol="FOO", exchange="KRX", name="FOO_BAR")
         }
-        assert svc.format_label("FOO", markdown=True) == "`FOO` (FOO\\_BAR)"
+        assert svc.format_label("FOO", "KRX", markdown=True) == "`FOO` (FOO\\_BAR)"
 
     def test_format_label_escapes_bracket(self, db):
         """name 의 ``[`` escape (inline link entity 시작 방지)."""
@@ -234,8 +239,8 @@ class TestInstrumentServiceFormatLabel:
                 symbol="ACME", exchange="KRX", name="ACME [ADR]"
             )
         }
-        assert svc.format_label("ACME") == "ACME (ACME \\[ADR])"
-        assert svc.format_label("ACME", markdown=True) == "`ACME` (ACME \\[ADR])"
+        assert svc.format_label("ACME", "KRX") == "ACME (ACME \\[ADR])"
+        assert svc.format_label("ACME", "KRX", markdown=True) == "`ACME` (ACME \\[ADR])"
 
     def test_format_label_escapes_all_legacy_specials(self, db):
         """``_`` ``*`` `````` ``[`` 전부 백슬래시 prefix (한 번에)."""
@@ -243,7 +248,7 @@ class TestInstrumentServiceFormatLabel:
         svc._cache = {
             ("X", "KRX"): Instrument(symbol="X", exchange="KRX", name="a_b*c`d[e")
         }
-        assert svc.format_label("X") == "X (a\\_b\\*c\\`d\\[e)"
+        assert svc.format_label("X", "KRX") == "X (a\\_b\\*c\\`d\\[e)"
 
     @pytest.mark.asyncio
     async def test_format_label_korean_name_unchanged(self, service):
@@ -251,8 +256,11 @@ class TestInstrumentServiceFormatLabel:
         inst = Instrument(symbol="005930", exchange="KRX", name="삼성전자")
         await service.bulk_upsert([inst])
 
-        assert service.format_label("005930") == "005930 (삼성전자)"
-        assert service.format_label("005930", markdown=True) == "`005930` (삼성전자)"
+        assert service.format_label("005930", "KRX") == "005930 (삼성전자)"
+        assert (
+            service.format_label("005930", "KRX", markdown=True)
+            == "`005930` (삼성전자)"
+        )
 
     def test_format_label_no_db_io(self, db):
         """no-IO 회귀 고정 — format_label 은 DB fetch / await 를 일으키지 않는다.
@@ -278,10 +286,12 @@ class TestInstrumentServiceFormatLabel:
         svc._db.fetch_all = _explode  # type: ignore[method-assign]
         svc._db.fetch_one = _explode  # type: ignore[method-assign]
 
-        assert svc.format_label("069500") == "069500 (KODEX 200)"
-        assert svc.format_label("069500", markdown=True) == "`069500` (KODEX 200)"
+        assert svc.format_label("069500", "KRX") == "069500 (KODEX 200)"
+        assert (
+            svc.format_label("069500", "KRX", markdown=True) == "`069500` (KODEX 200)"
+        )
         # 미적재 symbol 도 동기 폴백(여전히 DB 비접근).
-        assert svc.format_label("999999") == "999999"
+        assert svc.format_label("999999", "KRX") == "999999"
 
 
 class TestInstrumentServiceSearch:
@@ -340,8 +350,8 @@ class TestInstrumentServiceBulkUpsert:
         count = await service.bulk_upsert(instruments)
 
         assert count == 2
-        assert await service.get("005930") is not None
-        assert await service.get("000660") is not None
+        assert await service.get("005930", "KRX") is not None
+        assert await service.get("000660", "KRX") is not None
 
     @pytest.mark.asyncio
     async def test_bulk_upsert_update(self, service):
@@ -352,7 +362,7 @@ class TestInstrumentServiceBulkUpsert:
         inst2 = Instrument(symbol="005930", exchange="KRX", name="삼성전자")
         await service.bulk_upsert([inst2])
 
-        result = await service.get("005930")
+        result = await service.get("005930", "KRX")
         assert result is not None
         assert result.name == "삼성전자"
 
@@ -362,7 +372,7 @@ class TestInstrumentServiceBulkUpsert:
         inst = Instrument(symbol="005930", exchange="KRX", name="삼성전자")
         await service.bulk_upsert([inst])
 
-        assert service.get_name("005930") == "삼성전자"
+        assert service.get_name("005930", "KRX") == "삼성전자"
 
 
 # ── exchange 필드 기본값 ──────────────────────────

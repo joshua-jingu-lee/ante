@@ -257,7 +257,7 @@ class TestMismatchedDomesticAccountsAreTheOldOnes:
                 ),
             }
 
-    @pytest.mark.parametrize("account_id", [*NAMES, "nowhere"])
+    @pytest.mark.parametrize("account_id", NAMES)
     @pytest.mark.parametrize("manual_clock", [MIDNIGHT], indirect=True)
     def test_the_check_of_the_order_history(
         self, tmp_path: Path, manual_clock: Any, account_id: str

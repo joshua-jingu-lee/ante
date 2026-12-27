@@ -393,7 +393,7 @@ def test_control_a_new_default_is_found(name: str, old: str, new: str) -> None:
 
 
 def test_control_a_new_answer_for_nobody_is_found() -> None:
-    old = "        place = self._place(account_id)\n        return day_zone_of("
+    old = "        place = self._facts(account_id)\n        return day_zone_of("
     new = "        day_zone(None)\n" + old
     assert _nobody(_changed("account/service.py", old, new)) != NOBODY
 

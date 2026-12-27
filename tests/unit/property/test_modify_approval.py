@@ -32,6 +32,9 @@ from ante.rule.base import (
 from ante.rule.engine import RuleEngine
 
 ACCT = "acct"
+ACCOUNT = Account(
+    account_id=ACCT, name="계좌", exchange="KRX", currency="KRW", broker_type="test"
+)
 GATE = 50
 ALL = frozenset(range(7))
 PASSES: dict[str, Any] = {"pass": RuleResult.PASS, "warn": RuleResult.WARN}
@@ -77,7 +80,7 @@ class Receiver:
         if self.kind == "raises":
             return lambda event: _raise()
         account = "other" if self.kind == "other_account" else ACCT
-        engine = RuleEngine(bus, account_id=account)
+        engine = RuleEngine(bus, account_id=account, account=ACCOUNT)
         if self.kind == "unavailable":
             engine.mark_rules_unavailable("read_error")
         elif self.kind not in ("no_rules", "other_account"):
@@ -119,16 +122,9 @@ class Gate:
             order_price=100.0,
             exchange="KRX",
         )
-        account = Account(
-            account_id=ACCT,
-            name="계좌",
-            exchange="KRX",
-            currency="KRW",
-            broker_type="test",
-        )
         gateway = APIGateway(
             account_service=SimpleNamespace(  # type: ignore[arg-type]
-                get_broker=_gives(self), get=_gives(account)
+                get_broker=_gives(self), get=_gives(ACCOUNT)
             ),
             eventbus=bus,
             rate_config=RateLimitConfig(100_000, 60),

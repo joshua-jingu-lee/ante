@@ -1,8 +1,7 @@
 [
  {
   "cells": [
-   "new/buy/plain/pass",
-   "new/buy/account_fields/pass"
+   "new/buy/plain/pass"
   ],
   "trace": [
    "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
@@ -14,8 +13,7 @@
  },
  {
   "cells": [
-   "new/buy/plain/warn",
-   "new/buy/account_fields/warn"
+   "new/buy/plain/warn"
   ],
   "trace": [
    "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
@@ -28,8 +26,7 @@
  },
  {
   "cells": [
-   "new/buy/plain/reject",
-   "new/buy/account_fields/reject"
+   "new/buy/plain/reject"
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='scripted reject' exchange='KRX'",
@@ -40,8 +37,7 @@
  },
  {
   "cells": [
-   "new/buy/plain/block",
-   "new/buy/account_fields/block"
+   "new/buy/plain/block"
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='scripted block' exchange='KRX'",
@@ -152,8 +148,7 @@
    "new/sell/get_budget/pass",
    "new/sell/get_prev_day_snapshot/pass",
    "new/sell/get_positions/pass",
-   "new/sell/get_realized_pnl/pass",
-   "new/sell/account_fields/pass"
+   "new/sell/get_realized_pnl/pass"
   ],
   "trace": [
    "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
@@ -170,8 +165,7 @@
    "new/sell/get_budget/warn",
    "new/sell/get_prev_day_snapshot/warn",
    "new/sell/get_positions/warn",
-   "new/sell/get_realized_pnl/warn",
-   "new/sell/account_fields/warn"
+   "new/sell/get_realized_pnl/warn"
   ],
   "trace": [
    "OrderValidatedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='test' exchange='KRX'",
@@ -189,8 +183,7 @@
    "new/sell/get_budget/reject",
    "new/sell/get_prev_day_snapshot/reject",
    "new/sell/get_positions/reject",
-   "new/sell/get_realized_pnl/reject",
-   "new/sell/account_fields/reject"
+   "new/sell/get_realized_pnl/reject"
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='scripted reject' exchange='KRX'",
@@ -206,8 +199,7 @@
    "new/sell/get_budget/block",
    "new/sell/get_prev_day_snapshot/block",
    "new/sell/get_positions/block",
-   "new/sell/get_realized_pnl/block",
-   "new/sell/account_fields/block"
+   "new/sell/get_realized_pnl/block"
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='scripted block' exchange='KRX'",
@@ -284,9 +276,7 @@
    "modify/buy/get_positions/pass",
    "modify/buy/get_positions/warn",
    "modify/buy/get_realized_pnl/pass",
-   "modify/buy/get_realized_pnl/warn",
-   "modify/buy/account_fields/pass",
-   "modify/buy/account_fields/warn"
+   "modify/buy/get_realized_pnl/warn"
   ],
   "trace": [
    "OrderModifyExecutedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=990.0 reason='test' exchange='KRX'",
@@ -301,8 +291,7 @@
    "modify/buy/get_budget/reject",
    "modify/buy/get_prev_day_snapshot/reject",
    "modify/buy/get_positions/reject",
-   "modify/buy/get_realized_pnl/reject",
-   "modify/buy/account_fields/reject"
+   "modify/buy/get_realized_pnl/reject"
   ],
   "trace": [
    "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='scripted reject'",
@@ -317,8 +306,7 @@
    "modify/buy/get_budget/block",
    "modify/buy/get_prev_day_snapshot/block",
    "modify/buy/get_positions/block",
-   "modify/buy/get_realized_pnl/block",
-   "modify/buy/account_fields/block"
+   "modify/buy/get_realized_pnl/block"
   ],
   "trace": [
    "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='scripted block'",
@@ -397,9 +385,7 @@
    "modify/sell/get_positions/pass",
    "modify/sell/get_positions/warn",
    "modify/sell/get_realized_pnl/pass",
-   "modify/sell/get_realized_pnl/warn",
-   "modify/sell/account_fields/pass",
-   "modify/sell/account_fields/warn"
+   "modify/sell/get_realized_pnl/warn"
   ],
   "trace": [
    "OrderModifyExecutedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=990.0 reason='test' exchange='KRX'",
@@ -414,8 +400,7 @@
    "modify/sell/get_budget/reject",
    "modify/sell/get_prev_day_snapshot/reject",
    "modify/sell/get_positions/reject",
-   "modify/sell/get_realized_pnl/reject",
-   "modify/sell/account_fields/reject"
+   "modify/sell/get_realized_pnl/reject"
   ],
   "trace": [
    "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='scripted reject'",
@@ -430,8 +415,7 @@
    "modify/sell/get_budget/block",
    "modify/sell/get_prev_day_snapshot/block",
    "modify/sell/get_positions/block",
-   "modify/sell/get_realized_pnl/block",
-   "modify/sell/account_fields/block"
+   "modify/sell/get_realized_pnl/block"
   ],
   "trace": [
    "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='scripted block'",
@@ -477,6 +461,58 @@
   "trace": [
    "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=-1.0 reason='modify_invalid_args'",
    "전략: status='modify_rejected' symbol='005930' side='sell' reason='modify_invalid_args'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/buy/account_fields/pass",
+   "new/buy/account_fields/warn",
+   "new/buy/account_fields/reject",
+   "new/buy/account_fields/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' reason='OrderRequest preflight error (see logs)' exchange='KRX'",
+   "전략: status='rejected' symbol='005930' side='buy' reason='OrderRequest preflight error (see logs)'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "new/sell/account_fields/pass",
+   "new/sell/account_fields/warn",
+   "new/sell/account_fields/reject",
+   "new/sell/account_fields/block"
+  ],
+  "trace": [
+   "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='OrderRequest preflight error (see logs)' exchange='KRX'",
+   "전략: status='rejected' symbol='005930' side='sell' reason='OrderRequest preflight error (see logs)'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/buy/account_fields/pass",
+   "modify/buy/account_fields/warn",
+   "modify/buy/account_fields/reject",
+   "modify/buy/account_fields/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='Rule evaluation error'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='Rule evaluation error'",
+   "증권사: 0"
+  ]
+ },
+ {
+  "cells": [
+   "modify/sell/account_fields/pass",
+   "modify/sell/account_fields/warn",
+   "modify/sell/account_fields/reject",
+   "modify/sell/account_fields/block"
+  ],
+  "trace": [
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='Rule evaluation error'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='Rule evaluation error'",
    "증권사: 0"
   ]
  }

@@ -297,7 +297,11 @@ def test_the_new_functions_equal_the_old_formula_on_every_day(name: str) -> None
 def test_which_errors_mean_the_korean_day(
     monkeypatch: pytest.MonkeyPatch, error: Exception, caught: bool
 ) -> None:
-    """찾지 못함, 값의 오류, 파일을 여는 오류만 한국 시각이 된다. 그 밖은 올린다."""
+    """찾지 못함, 값의 오류, 파일을 여는 오류는 한국 시각이 된다. 그 밖은 올린다.
+
+    실제 시장의 시간대는 같은 때 예외다.
+    """
+    monkeypatch.setattr(day_module, "_zones", {})
     monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=error))
     if not caught:
         with pytest.raises(type(error)):
@@ -305,12 +309,14 @@ def test_which_errors_mean_the_korean_day(
         return
     zone = day_module.account_zone(NEW_YORK)
     assert zone.utcoffset(None) == timedelta(hours=9)
+    with pytest.raises(day_module.UnreadableTimezoneError):
+        day_module.market_zone(NEW_YORK)
 
 
 async def test_an_unreadable_zone_warns_once_for_each_name(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """도는 동안 파일을 열지 못하면 한국 시각으로 세고 이름마다 한 번만 알린다."""
+    """파일을 열지 못하면 한국 시각으로 세고 이름마다 한 번만 알린다."""
     caplog.set_level("WARNING", logger="ante.core.time")
     made = Asked(account("mock", "Pacific/Pitcairn"))
     moment = utc("2026-07-15T15:30")
@@ -318,6 +324,9 @@ async def test_an_unreadable_zone_warns_once_for_each_name(
         assert (await made.ask("new", "buy"))[0] == "2026-07-15"
         assert caplog.records == []
         monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=PermissionError()))
+        assert (await made.ask("new", "buy"))[0] == "2026-07-15"
+        # 읽은 시간대는 프로세스가 기억한다. 기억이 없는 채로 읽지 못하는 때다
+        monkeypatch.setattr(day_module, "_zones", {})
         for lane, side in itertools.product(ORDERS, ("buy", "sell")):
             before, *_ = await made.ask(lane, side)
             assert before == old_today(moment).isoformat() == "2026-07-16"

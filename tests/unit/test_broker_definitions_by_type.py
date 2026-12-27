@@ -271,6 +271,7 @@ async def test_self_healing_attempts_what_the_old_judgement_required(
         order_tracker=object(),
         trade_service=object(),
         config=None,
+        performance_tracker=None,
     )
     fill, reconcile, notified = AsyncMock(), AsyncMock(), AsyncMock()
     prefix = "ante.main."
