@@ -76,6 +76,13 @@ def check_pair(source: str) -> None:
         "_load_from_db",
     }
     assert _setters(functions, PAIR) == {"__init__", "_do_sync"}
+    kept = {
+        where
+        for where, function in functions.items()
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute) and node.attr == "_own_prices"
+    }
+    assert kept == {"__init__", "_do_sync"}
     body = functions["_do_sync"].body
     [at] = [n for n, statement in enumerate(body) if _sets(statement, EXTERNAL)]
     assert _sets(body[at + 1], PAIR)

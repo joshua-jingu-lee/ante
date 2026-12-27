@@ -23,6 +23,8 @@ from ante.eventbus.events import DailyReportEvent
 from ante.rule.global_rules import DailyLossLimitRule
 from tests.unit._exposure_rig import (
     INTERVAL,
+    LIMIT_BUY,
+    MODIFY,
     NO_BALANCE,
     NO_HOLDINGS,
     OUTSIDE,
@@ -256,19 +258,33 @@ async def outcome(desk: Desk, saving: Saving = saved) -> Outcome:
     """지금의 자금으로 그날의 행을 적고 다음 날의 매수를 판정한다."""
     await wipe(desk)
     row = await saving(desk)
+    return Outcome(row, await _tomorrow(desk, row, LIMIT_BUY))
+
+
+async def modifies(desk: Desk, row: dict[str, Any] | None) -> tuple[Verdict, ...]:
+    """그날의 행이 그것일 때, 앞의 날의 행마다의 다음 날의 매수의 정정."""
+    await wipe(desk)
+    if row is not None:
+        await write(desk, DAY, **row)
+    return await _tomorrow(desk, row, MODIFY)
+
+
+async def _tomorrow(
+    desk: Desk, row: dict[str, Any] | None, order: str
+) -> tuple[Verdict, ...]:
     verdicts = []
     async with next_day(desk):
         for earlier in EARLIER if row is None else EARLIER[:1]:
             if earlier is not None:
                 await write(desk, YESTERDAY, total_asset=earlier)
-            verdicts.append(await judge(desk))
+            verdicts.append(await judge(desk, order))
             await desk.db.execute(
                 "DELETE FROM treasury_daily_snapshots WHERE snapshot_date = ?",
                 (YESTERDAY,),
             )
     if row is not None:
         verdicts *= len(EARLIER)
-    return Outcome(row, tuple(verdicts))
+    return tuple(verdicts)
 
 
 def digest(outcomes: list[Outcome]) -> str:

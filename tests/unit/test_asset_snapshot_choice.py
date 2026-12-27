@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,14 +22,17 @@ from ante.trade.performance import PerformanceTracker
 from ante.treasury.treasury import Treasury
 from tests.unit._exposure_rig import (
     INTERVAL,
+    MODIFY,
     NO_BALANCE,
     NO_HOLDINGS,
     OUTSIDE,
     OUTSIDE_TOO,
     OWN_TOO,
+    SELL,
     UNFINISHED,
     WHOLE,
     fingerprint,
+    judge,
     opened,
     show,
     sync,
@@ -48,6 +52,8 @@ from tests.unit._snapshot_rig import (
     digest,
     forget_pair,
     hold,
+    modifies,
+    next_day,
     outcome,
     reach,
     report,
@@ -116,6 +122,7 @@ CHANGED = Counter(
 
 async def test_the_next_day_never_opens(desk: Desk) -> None:
     before, counted = [], Counter[tuple[str, str]]()
+    modified = Counter[tuple[str, str]]()
     for state in STATES:
         await reach(desk, state)
         was = await outcome(desk, saved_before)
@@ -125,9 +132,18 @@ async def test_the_next_day_never_opens(desk: Desk) -> None:
         for old, new in zip(was.verdicts, now.verdicts, strict=True):
             assert old.passed or not new.passed, state
             counted[what, "막힘" if old.passed and not new.passed else "같음"] += 1
+        if not what:
+            continue
+        pairs = zip(
+            await modifies(desk, was.row), await modifies(desk, now.row), strict=True
+        )
+        for old, new in pairs:
+            assert old.passed or not new.passed, state
+            modified[what, "막힘" if old.passed and not new.passed else "같음"] += 1
     assert [o.letters for o in before] == written(TABLE, "verdicts")
     assert digest(before) == fingerprint(TABLE, "digest")
     assert counted == CHANGED
+    assert modified == {key: n for key, n in CHANGED.items() if key[0]}
 
 
 # ── 끝까지 오지 않은 보유의 단위 ──
@@ -171,6 +187,91 @@ async def test_every_received_row_of_a_symbol_is_added(desk: Desk) -> None:
     row = await _own_only(desk, {OUTSIDE}, rows)
     assert row["ante_eval_amount"] == 14 * 900.0
     assert row["ante_purchase_amount"] == 14 * 1000.0
+
+
+REPEATS = tuple(
+    itertools.product(
+        (700.0, 1600.0),
+        (850.0, 1300.0),
+        [p for n in (1, 2, 3) for p in itertools.product((True, False), repeat=n)],
+        ("none", "more", "new"),
+        (0.0, 3_000.0),
+    )
+)
+"처음의 시세, 뒤의 시세, 회마다 첫 종목을 받지 못했는가, 그 사이의 체결, 미할당."
+
+
+async def test_the_last_received_price_is_kept_while_we_hold_it(desk: Desk) -> None:
+    """이어지는 회에서도 받지 못한 종목은 마지막으로 받은 시세로 센다."""
+    exchange: Any = desk.exchange
+    for cell in REPEATS:
+        first, later, pattern, traded, unallocated = cell
+        second = 0.0 if traded == "new" else 3.0
+        exchange.hidden = set()
+        exchange.positions = {SYMBOL: 10.0, OWN_TOO: second, OUTSIDE: 4.0}
+        exchange.prices, exchange.total = {SYMBOL: first, OWN_TOO: first}, None
+        await hold(desk, BOT, SYMBOL, 10.0)
+        await hold(desk, BOT, OWN_TOO, second)
+        desk.hand.advance(INTERVAL)  # type: ignore[attr-defined]
+        await sync(desk, WHOLE)
+        quantity = 14.0 if traded == "more" else 10.0
+        await hold(desk, BOT, SYMBOL, quantity)
+        await hold(desk, BOT, OWN_TOO, 3.0)
+        exchange.positions = {SYMBOL: quantity, OWN_TOO: 3.0, OUTSIDE: 4.0}
+        exchange.prices = {SYMBOL: later, OWN_TOO: later}
+        known = first
+        for missed in pattern:
+            exchange.hidden = {OWN_TOO, OUTSIDE} | ({SYMBOL} if missed else set())
+            desk.hand.advance(INTERVAL)  # type: ignore[attr-defined]
+            await sync(desk, UNFINISHED)
+            known = known if missed else later
+        desk.treasury._unallocated = unallocated
+        own = quantity * known + 3.0 * (1000.0 if traded == "new" else first)
+        was = await outcome(desk, saved_before)
+        now = await outcome(desk)
+        assert was.row is not None and now.row is not None
+        assert now.row["total_asset"] == min(
+            was.row["total_asset"], own + unallocated
+        ), cell
+        for old, new in zip(was.verdicts, now.verdicts, strict=True):
+            assert old.passed or not new.passed, cell
+
+
+async def test_the_kept_price_goes_with_the_position(desk: Desk) -> None:
+    """포지션이 없어지면 남긴 시세도 지운다. 다시 사면 평단으로 센다."""
+    exchange: Any = desk.exchange
+    await show(desk, 4, 700.0, 10.0, 10_000_000.0)
+    await sync(desk, WHOLE)
+    exchange.hidden = {SYMBOL, OUTSIDE}
+    await sync(desk, UNFINISHED)
+    for quantity, value in ((10.0, 7_000.0), (0.0, None), (10.0, 10_000.0)):
+        await hold(desk, BOT, SYMBOL, quantity)
+        exchange.prices = {SYMBOL: 1600.0}
+        await sync(desk, UNFINISHED)
+        desk.treasury._unallocated = 0.0
+        if value is not None:
+            row = await saved(desk)
+            assert row is not None and row["ante_eval_amount"] == value
+
+
+async def test_a_smaller_total_can_refuse_a_modify_the_next_day(desk: Desk) -> None:
+    """다음 날의 일일 손실 한도는 매수의 정정도 새로 적힌 분모로 판정한다."""
+    await show(desk, 4, 1000.0, 10.0, 10_000_000.0)
+    await sync(desk, WHOLE)
+    await show(desk, 9, 1000.0, 10.0, 10_000_000.0)
+    await sync(desk, NO_HOLDINGS)
+    desk.treasury._unallocated = 0.0
+    await wipe(desk)
+    was, now = await saved_before(desk), None
+    await wipe(desk)
+    now = await saved(desk)
+    async with next_day(desk, 600.0):
+        for row, passed in ((was, True), (now, False)):
+            assert row is not None
+            await wipe(desk)
+            await write(desk, DAY, **row)
+            assert (await judge(desk, MODIFY)).passed is passed
+            assert (await judge(desk, SELL)).passed
 
 
 async def test_an_unreceived_symbol_without_a_price_uses_its_cost(desk: Desk) -> None:
@@ -273,6 +374,28 @@ async def test_the_next_report_counts_from_the_written_value(desk: Desk) -> None
     await _scheduler(desk).run_once(date(2026, 12, 30))
     after = await desk.treasury.get_daily_snapshot("2026-12-30")
     assert after is not None and after["daily_pnl"] == 10_000.0 - chosen
+
+
+async def test_unfinished_days_in_a_row_repeat_the_same_profit(desk: Desk) -> None:
+    """한계: 받지 못한 외부 보유만큼의 손익이 거래 없이 이어지는 날마다 적힌다."""
+    exchange: Any = desk.exchange
+    await desk.db.execute("DELETE FROM trades")
+    for price in (1000.0, 700.0):
+        await wipe(desk)
+        exchange.hidden = set()
+        await show(desk, 4, price, 10.0, 10_000_000.0)
+        await sync(desk, WHOLE)
+        await _scheduler(desk).run_once(TODAY)
+        exchange.hidden = {SYMBOL, OUTSIDE}
+        profits = []
+        for number in (1, 2, 3):
+            await sync(desk, UNFINISHED)
+            day = TODAY + timedelta(days=number)
+            await _scheduler(desk).run_once(day)
+            row = await desk.treasury.get_daily_snapshot(day.isoformat())
+            assert row is not None and row["ante_eval_amount"] == 10 * price
+            profits.append(row["daily_pnl"])
+        assert profits == [4 * 1000.0] * 3
 
 
 async def test_a_day_without_a_row(

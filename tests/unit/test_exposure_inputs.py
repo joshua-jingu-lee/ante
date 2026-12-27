@@ -262,6 +262,38 @@ async def test_a_sync_near_half_the_interval_can_pass_the_deadline(desk: Desk) -
     assert (await judge(desk)).passed
 
 
+async def test_one_failed_request_can_block_until_the_next_sync_ends(
+    desk: Desk,
+) -> None:
+    """한계: 요청 하나의 실패도 다음 동기화가 끝날 때까지 매수를 막을 수 있다."""
+    await _whole_then(desk, NO_HOLDINGS)
+    assert (await judge(desk)).passed
+    desk.hand.advance(INTERVAL)  # type: ignore[attr-defined]
+    middle: list[Verdict] = []
+
+    async def slow() -> None:
+        desk.hand.advance(5)  # type: ignore[attr-defined]
+        middle.append(await judge(desk))
+
+    await sync(desk, WHOLE, slow)
+    assert [v.passed for v in middle] == [False]
+    assert (await judge(desk)).passed
+
+
+async def test_a_buy_modify_skips_on_no_total_even_when_it_cannot_be_judged(
+    desk: Desk,
+) -> None:
+    """판정할 수 없는 실전 계좌의 매수의 정정은 요약의 값으로 평가한다."""
+    for total, passed in ((0.0, True), (-1.0, True), (10_000_000.0, False)):
+        await _whole_then(desk, quantity=20.0, total=total)
+        await sync(desk, WHOLE)
+        desk.hand.advance(2 * INTERVAL + 1)  # type: ignore[attr-defined]
+        assert (await judge(desk)).reason.startswith(REASON)
+        found = await judge(desk, MODIFY)
+        assert found.passed is passed
+        assert found == await judge_before(desk, MODIFY)
+
+
 async def test_both_sides_moving_can_hide_exposure_until_the_deadline(
     desk: Desk,
 ) -> None:
