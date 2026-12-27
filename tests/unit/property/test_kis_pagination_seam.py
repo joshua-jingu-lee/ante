@@ -1,7 +1,7 @@
 """연속 조회의 공통부의 속성 테스트 (#3921).
 
-임의의 쪽의 열에서, 기본의 선택의 결과는 고치기 전의 함수의 사본과 같고, 새 인자를 준
-결과는 사본의 결과에서 얻은 기대와 같다. 고정된 칸의 표는
+임의의 쪽의 열에서, 새 인자의 결과는 사본의 결과에서 얻은 기대와 같다. 사본이 끝까지
+받지 못한 열은 ``IncompleteListError``이고(#3933) 나머지는 사본과 같다. 고정된 칸의 표는
 ``tests/unit/test_kis_pagination_seam.py``에 있다. 증권사의 응답은 모두 가짜다.
 """
 
@@ -13,12 +13,15 @@ from typing import Any
 from hypothesis import find, given
 from hypothesis import strategies as st
 
+from ante.broker.exceptions import IncompleteListError
 from ante.broker.kis import KISDomesticAdapter
 from tests.unit.kis_pagination_before import (
     ABSENT,
     AdapterBefore,
+    Outcome,
     Reply,
     compare_options,
+    could_not_finish,
     make_adapter,
     page,
     run_core,
@@ -53,7 +56,6 @@ _options = st.fixed_dictionaries(
     {},
     optional={
         "cursor_suffix": st.sampled_from(["100", "200"]),
-        "strict": st.booleans(),
         "object_row": st.booleans(),
     },
 )
@@ -63,20 +65,22 @@ _options = st.fixed_dictionaries(
 def test_the_default_options_answer_like_the_copy(
     pages: list[Reply], exempt: bool
 ) -> None:
-    """기본의 선택에서 값, 오류, 요청마다의 인자, 로그가 사본과 같다."""
+    """끝까지 받은 열의 값, 오류, 요청마다의 인자, 로그가 사본과 글자까지 같다."""
 
-    async def run() -> list[str]:
+    async def run() -> list[Outcome]:
         return [
-            (
-                await run_core(
-                    make_adapter(cls), pages, options={"cb_exempt_timeout": exempt}
-                )
-            ).seen()
+            await run_core(
+                make_adapter(cls), pages, options={"cb_exempt_timeout": exempt}
+            )
             for cls in (AdapterBefore, KISDomesticAdapter)
         ]
 
     before, after = asyncio.run(run())
-    assert after == before
+    if could_not_finish(before, pages):
+        assert type(after.exc) is IncompleteListError
+        assert repr(after.calls) == repr(before.calls)
+    else:
+        assert after.seen() == before.seen()
 
 
 @given(pages=_pages, options=_options)

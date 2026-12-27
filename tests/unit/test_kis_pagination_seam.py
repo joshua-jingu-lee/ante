@@ -1,8 +1,9 @@
-"""연속 조회의 공통부를 넓혀도 국내의 요청과 결과가 그대로다 (#3921).
+"""연속 조회의 요청과, 끝까지 받은 결과가 전과 같다 (#3921, #3933).
 
 「앞」은 고치기 전의 함수의 사본(``kis_pagination_before``)이고 「뒤」는 제품이다. 같은
-가짜 응답으로 태워 돌려준 값, 오류, 요청마다의 인자, 로그를 견준다. 칸은 매개변수로
-펴지 않고 표마다 한 테스트 안에서 돈다.
+가짜 응답으로 태워 돌려준 값, 오류, 요청마다의 인자, 로그를 견준다. 사본이 끝까지 받지
+못한 칸(경고를 남겼거나 연속 키의 해석 오류)만 ``IncompleteListError``로 바뀐다. 칸은
+매개변수로 펴지 않고 표마다 한 테스트 안에서 돈다.
 
 새 인자의 기대는 따로 적지 않고 「앞」의 결과에서 얻는다. 끝의 구조 테스트는 연속 조회를
 가리키는 자리와 넘기는 인자의 이름을 닫는다 — 새 조회는 ``SITES``에 제 자리를 더한다.
@@ -22,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from ante.broker.exceptions import APIError, CircuitOpenError
+from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
 from ante.broker.kis import KISBaseAdapter, KISDomesticAdapter
 from ante.broker.kis_response import KISPage
 from tests.unit.kis_pagination_before import (
@@ -41,6 +42,7 @@ from tests.unit.kis_pagination_before import (
     Reply,
     Wire,
     compare_options,
+    could_not_finish,
     make_adapter,
     page,
     run_core,
@@ -146,46 +148,50 @@ def failure_cells() -> Iterator[Cell]:
 async def _differences(
     cells: Iterator[Cell],
     bases: tuple[str, ...] = ("full",),
-) -> tuple[int, list[Any]]:
+) -> tuple[int, int, list[Any]]:
+    """견준 칸의 수, 그 가운데 끝까지 받지 못한 칸의 수, 어긋난 칸."""
     before = make_adapter(AdapterBefore)
     after = make_adapter(KISDomesticAdapter)
-    count = 0
+    count = stopped = 0
     different: list[Any] = []
     for name, replies in cells:
         for base in bases:
             for options in ({}, {"cb_exempt_timeout": True}):
                 count += 1
-                results = [
-                    await run_core(
-                        adapter, replies, base_params=BASES[base], options=options
-                    )
-                    for adapter in (before, after)
-                ]
-                if results[0].seen() != results[1].seen():
-                    different.append((name, base, options))
-    return count, different
+                expected, _, problems = await compare_options(
+                    (before, after), replies, options, base_params=BASES[base]
+                )
+                stopped += could_not_finish(expected, replies)
+                if problems:
+                    different.append((name, base, options, problems))
+    return count, stopped, different
 
 
-async def test_every_page_shape_is_the_same_as_before() -> None:
-    """행의 자리, 다음 쪽의 표시, 두 연속 키의 모든 짝에서 달라진 칸이 0이다."""
-    count, different = await _differences(shape_cells())
+async def test_every_page_shape_answers_as_expected() -> None:
+    """행의 자리, 다음 쪽의 표시, 두 연속 키의 모든 짝에서 어긋난 칸이 0이다."""
+    count, stopped, different = await _differences(shape_cells())
 
     assert count == 9 * 12 * 6 * 6 * 2 * 2
+    readable_rows, no_keys, a_key_not_text = 6, 3 * 3, 6 * 6 - 4 * 4
+    assert stopped == readable_rows * 2 * (no_keys + a_key_not_text) * 2 * 2
     assert different == []
 
 
-async def test_every_page_count_and_ending_is_the_same_as_before() -> None:
-    """1쪽부터 101쪽까지, 첫 요청의 인자의 다섯 꼴에서 달라진 칸이 0이다."""
-    count, different = await _differences(count_cells(), tuple(BASES))
+async def test_every_page_count_and_ending_answers_as_expected() -> None:
+    """1쪽부터 101쪽까지, 첫 요청의 인자의 다섯 꼴에서 어긋난 칸이 0이다."""
+    count, stopped, different = await _differences(count_cells(), tuple(BASES))
 
     assert count == 6 * len(ENDINGS) * len(BASES) * 2
+    stuck, going_at_100, all_at_101 = 5 * 4, 4, len(ENDINGS)
+    assert stopped == (stuck + going_at_100 + all_at_101) * len(BASES) * 2
     assert different == []
 
 
 async def test_every_failed_page_is_the_same_as_before() -> None:
     """어느 쪽의 요청이 실패해도 같은 예외가 나가고 그 뒤의 요청이 없다."""
-    count, different = await _differences(failure_cells())
+    count, stopped, different = await _differences(failure_cells())
     assert count == 5 * len(FAILURES) * 2
+    assert stopped == 0
     assert different == []
 
     after = make_adapter(KISDomesticAdapter)
@@ -200,7 +206,8 @@ async def test_a_query_reads_at_most_a_hundred_pages_and_sends_the_keys_back() -
     after = make_adapter(KISDomesticAdapter)
     outcome = await run_core(after, [_more(n) for n in range(1, 150)])
 
-    assert len(outcome.calls) == len(outcome.value) == 100
+    assert type(outcome.exc) is IncompleteListError
+    assert len(outcome.calls) == len(outcome.exc.received) == 100
     sent = [dict(kwargs) for _, kwargs in outcome.calls]
     assert [call["cont_header"] for call in sent] == ["", *["N"] * 99]
     assert [call["params"][PARAM_FK] for call in sent[1:]] == [
@@ -316,10 +323,19 @@ WIRE_SCRIPTS: dict[str, Script] = {
 }
 
 
+UNFINISHED_SCRIPTS = {
+    "keys_absent",
+    "key_is_a_list",
+    "keys_absent_on_second",
+    "max_pages",
+}
+"끝까지 받지 못하는 각본."
+
+
 async def test_public_queries_send_and_return_the_same_as_before() -> None:
-    """공개 메서드 다섯이 세션에 보내는 것과 돌려주는 것이 실전과 모의에서 같다."""
+    """공개 메서드 다섯의 요청과, 끝까지 받은 결과가 실전과 모의에서 전과 같다."""
     different: list[Any] = []
-    logged = 0
+    logged = stopped = 0
     for method, script, is_paper, threshold in itertools.product(
         METHODS, WIRE_SCRIPTS, (True, False), (5, 2)
     ):
@@ -341,10 +357,21 @@ async def test_public_queries_send_and_return_the_same_as_before() -> None:
         assert before.calls
         assert before.extra["rate_limit_waits"] == len(before.calls)
         logged += bool(before.logs)
-        if before.seen() != after.seen():
+        if script not in UNFINISHED_SCRIPTS:
+            if before.seen() != after.seen():
+                different.append((method, script, is_paper, threshold))
+            continue
+        stopped += 1
+        if (
+            type(after.exc) is not IncompleteListError
+            or after.value is not None
+            or after.logs
+            or repr((after.calls, after.extra)) != repr((before.calls, before.extra))
+        ):
             different.append((method, script, is_paper, threshold))
 
     assert logged
+    assert stopped == len(METHODS) * (3 * 4 + 2)
     assert different == []
 
 
@@ -401,9 +428,9 @@ async def test_the_overseas_key_names_page_like_the_domestic_ones() -> None:
 
 async def test_a_response_with_the_other_key_names_has_no_keys() -> None:
     """부른 접미사와 다른 이름의 키만 온 응답은 키가 없는 응답과 같다."""
-    before, after = _adapters()
-    expected = await run_core(before, [page([{"id": 1}], "F", ABSENT, ABSENT)])
-    assert expected.logs
+    after = make_adapter(KISDomesticAdapter)
+    expected = await run_core(after, [page([{"id": 1}], "F", ABSENT, ABSENT)])
+    assert type(expected.exc) is IncompleteListError
     body = {"rt_cd": "0", ROW_KEY: [{"id": 1}]}
     for suffix, other in (("200", "100"), ("100", "200")):
         crossed = {**body, f"ctx_area_fk{other}": "F", f"ctx_area_nk{other}": "N"}
@@ -442,7 +469,7 @@ async def test_the_second_overseas_request_carries_the_overseas_keys() -> None:
 
 
 async def test_the_wrong_suffix_stops_after_one_page() -> None:
-    """``200``으로 불렀는데 ``100``의 키만 오면 기본은 경고와 한 쪽, 엄격하면 오류다."""
+    """``200``으로 불렀는데 ``100``의 키만 오면 한 쪽 뒤에 오류다."""
     body = {
         "rt_cd": "0",
         "output1": [{"id": 1}],
@@ -450,33 +477,25 @@ async def test_the_wrong_suffix_stops_after_one_page() -> None:
         "ctx_area_nk100": "BACK-1",
     }
     after = make_adapter(KISDomesticAdapter)
-    loose = await run_core(after, [(body, "F")], options={"cursor_suffix": "200"})
-    assert loose.value == [{"id": 1}]
-    assert len(loose.calls) == 1
-    assert [level for _, level, _ in loose.logs] == ["WARNING"]
-    assert "cursor 누락" in loose.logs[0][2]
-
-    strict = await run_core(
-        after, [(body, "F")], options={"cursor_suffix": "200", "strict": True}
-    )
-    assert type(strict.exc) is APIError
-    assert strict.value is None
-    assert len(strict.calls) == 1
-    assert strict.logs == []
+    outcome = await run_core(after, [(body, "F")], options={"cursor_suffix": "200"})
+    assert type(outcome.exc) is IncompleteListError
+    assert outcome.value is None
+    assert len(outcome.calls) == 1
+    assert outcome.logs == []
 
 
-async def test_a_strict_query_never_returns_a_list_it_could_not_finish() -> None:
-    """기본이 경고를 남기던 칸은 모두 오류이고, 나머지는 결과가 같다.
+async def test_a_query_never_returns_a_list_it_could_not_finish() -> None:
+    """사본이 끝까지 받지 못한 칸은 모두 오류이고, 나머지는 결과가 같다.
 
     응답이 ``F``나 ``M``으로 다음 쪽이 있다고 밝혔는데 이어 받지 못한 칸 가운데 값이
-    나가는 것이 0이다. 요청의 수는 모든 칸에서 기본과 같다.
+    나가는 것이 0이다. 요청의 수는 모든 칸에서 사본과 같다.
     """
     adapters = _adapters()
     wrong: list[Any] = []
     leaked: list[Any] = []
     stopped = finished = 0
     for name, replies in _all_cells():
-        _, actual, problems = await compare_options(adapters, replies, {"strict": True})
+        _, actual, problems = await compare_options(adapters, replies, {})
         if problems:
             wrong.append((name, problems))
         if actual.exc is not None:
@@ -492,54 +511,46 @@ async def test_a_strict_query_never_returns_a_list_it_could_not_finish() -> None
     assert leaked == []
 
 
-async def test_a_strict_query_with_no_rows_at_all_still_ends_in_an_error() -> None:
+async def test_a_query_with_no_rows_at_all_still_ends_in_an_error() -> None:
     """100쪽이 모두 0행이고 100쪽째에도 다음 쪽이 있으면 빈 목록이 아니라 오류다."""
     after = make_adapter(KISDomesticAdapter)
     empty: list[Reply] = [page([], "F", f"F-{n}", f"N-{n}") for n in range(1, 101)]
-    outcome = await run_core(after, empty, options={"strict": True})
+    outcome = await run_core(after, empty)
 
-    assert type(outcome.exc) is APIError
+    assert type(outcome.exc) is IncompleteListError
     assert outcome.value is None
     assert len(outcome.calls) == 100
-    assert (await run_core(after, empty)).value == []
 
 
-@pytest.mark.parametrize("strict", [False, True])
-async def test_a_key_that_is_not_text_on_the_last_page_is_a_parse_error(
-    strict: bool,
-) -> None:
-    """100쪽째의 연속 키가 문자열이 아닌 참인 값이면 엄격해도 해석 오류다."""
+async def test_a_key_that_is_not_text_on_the_last_page_says_so() -> None:
+    """100쪽째의 연속 키가 문자열이 아닌 참인 값이면 까닭은 최대 쪽이 아니라 키다."""
     after = make_adapter(KISDomesticAdapter)
     before_last: list[Reply] = [_more(n) for n in range(1, 100)]
     for front, back in ((["F"], "N"), ("F", 7), ("", {"k": "v"})):
         outcome = await run_core(
             after,
             [*before_last, page([{"id": 100}], "F", front, back)],
-            options={"strict": strict},
         )
-        assert type(outcome.exc) is json.JSONDecodeError
+        assert type(outcome.exc) is IncompleteListError
+        assert "연속 키가 문자열이 아니다" in str(outcome.exc)
         assert outcome.value is None
         assert len(outcome.calls) == 100
         assert outcome.logs == []
 
 
-async def test_a_strict_query_cannot_see_what_the_response_does_not_say() -> None:
+async def test_a_query_cannot_see_what_the_response_does_not_say() -> None:
     """다음 쪽의 표시가 없거나 모르는 글자이거나 행의 자리가 비면 값이 나간다."""
     after = make_adapter(KISDomesticAdapter)
     for mark in ("", "X", " F", "F ", "f", "m"):
-        outcome = await run_core(
-            after, [_more(1, mark), _more(2, "D")], options={"strict": True}
-        )
+        outcome = await run_core(after, [_more(1, mark), _more(2, "D")])
         assert outcome.value == [{"id": 1}]
         assert len(outcome.calls) == 1
     for rows in (ABSENT, None):
-        outcome = await run_core(
-            after, [page(rows, "D", ABSENT, ABSENT)], options={"strict": True}
-        )
+        outcome = await run_core(after, [page(rows, "D", ABSENT, ABSENT)])
         assert outcome.value == []
 
 
-async def test_the_error_of_a_strict_query_names_no_key_and_is_not_retried() -> None:
+async def test_the_error_names_no_key_and_is_not_retried() -> None:
     """오류의 글에 연속 키와 계좌번호가 없고, 재시도와 차단기의 기록이 없다."""
     marker = "SECRET-KEY"
     keys = {FK: f"{marker}{ACCOUNT_NO}", NK: f"{marker}{ACCOUNT_NO}"}
@@ -552,12 +563,12 @@ async def test_the_error_of_a_strict_query_names_no_key_and_is_not_retried() -> 
             KISDomesticAdapter,
             lambda number, script=script: script(ROW_KEY, number),
             lambda adapter: adapter._request_paginated(
-                "GET", URL, TR_ID, adapter._balance_params(), ROW_KEY, strict=True
+                "GET", URL, TR_ID, adapter._balance_params(), ROW_KEY
             ),
             is_paper=True,
         )
         exc = outcome.exc
-        assert type(exc) is APIError
+        assert type(exc) is IncompleteListError
         assert exc.code == "BROKER_API_ERROR"
         assert (exc.retryable, exc.error_code, exc.status_code) == (False, "", 0)
         text = str(exc)
@@ -595,20 +606,18 @@ async def test_only_a_filled_object_becomes_one_row() -> None:
 
 
 async def test_the_options_do_not_change_each_other() -> None:
-    """세 인자의 여덟 짝이 첫 요청의 인자의 다섯 꼴에서 모두 기대와 같다."""
+    """두 인자의 네 짝이 첫 요청의 인자의 다섯 꼴에서 모두 기대와 같다."""
     adapters = _adapters()
     wrong: list[Any] = []
     cells = [cell for cell in count_cells() if cell[0][0] in (1, 2, 100)]
-    for (name, replies), base, suffix, strict, object_row in itertools.product(
+    for (name, replies), base, suffix, object_row in itertools.product(
         [*cells, ((0, "object"), [page({"id": 1}, "M", ABSENT, ABSENT)])],
         BASES,
         ("100", "200"),
         (False, True),
-        (False, True),
     ):
         options = {
             "cursor_suffix": suffix,
-            "strict": strict,
             "object_row": object_row,
         }
         problems = (
@@ -625,7 +634,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
 KIS = "broker/kis.py"
 RESPONSE = "broker/kis_response.py"
 FETCH = "_request_paginated"
-NEW_OPTIONS = {"cursor_suffix", "strict", "object_row"}
+NEW_OPTIONS = {"cursor_suffix", "object_row"}
 
 SITES: dict[tuple[str, str], frozenset[str]] = {
     (KIS, "KISDomesticAdapter._holdings"): frozenset({"row_key"}),
@@ -747,7 +756,6 @@ def test_the_defaults_are_the_domestic_behavior_and_live_in_one_place() -> None:
     fetch = inspect.signature(KISBaseAdapter._request_paginated).parameters
     assert {name: (fetch[name].default, fetch[name].kind) for name in NEW_OPTIONS} == {
         "cursor_suffix": ("100", inspect.Parameter.KEYWORD_ONLY),
-        "strict": (False, inspect.Parameter.KEYWORD_ONLY),
         "object_row": (False, inspect.Parameter.KEYWORD_ONLY),
     }
     read = inspect.signature(KISPage.from_body).parameters
@@ -761,7 +769,7 @@ _CONTROLS: dict[str, tuple[str, str, str]] = {
     "국내의 자리가 새 인자를 넘긴다": (
         KIS,
         _HOLDINGS_CALL,
-        f"{_HOLDINGS_CALL}, strict=True",
+        f"{_HOLDINGS_CALL}, object_row=True",
     ),
     "인자를 풀어 넘긴다": (KIS, _HOLDINGS_CALL, f"{_HOLDINGS_CALL}, **options"),
     "부르지 않고 가리킨다": (

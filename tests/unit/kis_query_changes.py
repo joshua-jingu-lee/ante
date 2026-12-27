@@ -11,6 +11,8 @@
 - 매수 가능의 ``output``과 보유 종목의 행의 자리의 거짓인 값(없음·null·빈 문자열·
   빈 배열·빈 객체·0·false)은 그대로다.
 - 신규 주문의 조직번호가 참이고 문자열이 아니면 캐시하지 않는다(#3568).
+- 다음 쪽이 있다는데 두 연속 키가 비었거나, 문자열이 아니거나, 최대 쪽이면
+  ``IncompleteListError``다(#3933). 경고와 값이던 칸과 연속 키의 해석 오류이던 칸이다.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ TEXT = frozenset(
 )
 
 _E = "E"
+_I = "I"
 _SAME = None
 
 _BALANCE_GOOD_FORMS = frozenset({"valid", "first_empty_object", "valid_then_text"})
@@ -69,8 +72,9 @@ def _positions(place: str, value_class: str) -> str | None:
     if place == "row":
         return _E if value_class in _BAD_ROWS else _SAME
     if place == "pages":
-        bad = {"second_bad_row", "key_int_F", "key_list_F"}
-        return _E if value_class in bad else _SAME
+        if value_class in {"key_int_F", "key_list_F"}:
+            return _I
+        return _E if value_class == "second_bad_row" else _SAME
     return _SAME
 
 
@@ -87,7 +91,7 @@ def _price(place: str, value_class: str) -> str | None:
 
 
 def query_rule(name: str) -> str | None:
-    """조회 칸의 뒤: ``None``(그대로), ``"E"``, 또는 같은 자리의 형제 부류의 이름."""
+    """조회 칸의 뒤: ``None``, ``"E"``, ``"I"``, 또는 같은 자리의 형제의 이름."""
     kind, place, value_class = name.split("__")
     if kind == "balance":
         return _balance(place, value_class)
@@ -116,6 +120,32 @@ def _error(sends: int, **extra: Any) -> dict[str, Any]:
     }
 
 
+_NO_KEYS, _LAST_PAGE, _NOT_TEXT = (
+    "연속 키가 없다",
+    "최대 쪽에 닿았다",
+    "연속 키가 문자열이 아니다",
+)
+_KEY_STATES = {"text": "있음", "int": "문자열 아님", "deep": "문자열 아님"}
+
+
+def _incomplete(
+    page: int, reason: str, tr_cont: str, front: str, back: str, **extra: Any
+) -> dict[str, Any]:
+    """목록을 끝까지 받지 못한 칸의 뒤. 키는 상태만 적힌다."""
+    return {
+        **_error(page),
+        "type": "IncompleteListError",
+        "error_code": "",
+        "status_code": 0,
+        "retryable": False,
+        "message": (
+            f"연속 조회를 끝까지 받지 못했다 [VTTC8434R] {page}쪽: {reason} "
+            f"(tr_cont={tr_cont}, 앞의 키 {front}, 뒤의 키 {back})"
+        ),
+        **extra,
+    }
+
+
 def _query_sends(name: str) -> int:
     return 2 if name == "positions__pages__second_bad_row" else 1
 
@@ -129,6 +159,8 @@ def query_after(
         return None
     if rule == _E:
         return _error(_query_sends(name), breaker=0)
+    if rule == _I:
+        return _incomplete(1, _NOT_TEXT, "F", "문자열 아님", "없음", breaker=0)
     kind, place, _ = name.split("__")
     return baseline[f"{kind}__{place}__{rule}"]
 
@@ -150,21 +182,39 @@ def _page_spec(name: str) -> tuple[str, str, str, str] | None:
 
 
 def page_rule(name: str) -> bool:
-    """#3560의 연속 조회의 칸이 E로 바뀌는지(한 쪽짜리 칸만 — 여러 쪽은 그대로)."""
+    """#3560의 연속 조회의 칸이 해석 오류로 바뀌는지(#3563, 한 쪽짜리 칸만)."""
     spec = _page_spec(name)
-    if spec is None:
-        return False
-    rows, tr_cont, fk, nk = spec
-    if rows in _ROWS_BAD:
-        return True
-    return tr_cont in _HAS_NEXT and (fk in _KEY_BAD or nk in _KEY_BAD)
+    return spec is not None and spec[0] in _ROWS_BAD
+
+
+_LATER = {
+    "page_second_page_key_missing": (2, _NO_KEYS, "M", "없음", "없음"),
+    "page_max_pages": (output_matrix.MAX_PAGES, _LAST_PAGE, "F", "있음", "있음"),
+}
+
+
+def _stuck(name: str) -> tuple[int, str, str, str, str] | None:
+    """끝까지 받지 못하는 칸의 쪽, 까닭, 표시, 두 키의 상태(#3933)."""
+    spec = _page_spec(name)
+    if spec is None or spec[0] in _ROWS_BAD:
+        return _LATER.get(name)
+    _, tr_cont, fk, nk = spec
+    states = [_KEY_STATES.get(key, "없음") for key in (fk, nk)]
+    if tr_cont not in _HAS_NEXT:
+        return None
+    if fk in _KEY_BAD or nk in _KEY_BAD:
+        return (1, _NOT_TEXT, tr_cont, *states)
+    return None if "있음" in states else (1, _NO_KEYS, tr_cont, *states)
 
 
 def page_after(name: str, baseline_record: dict[str, Any]) -> dict[str, Any] | None:
     """#3560의 칸의 뒤의 기대(그대로인 칸은 ``None``)."""
-    if not page_rule(name):
-        return None
-    return _error(1, calls=baseline_record["calls"][:1])
+    if page_rule(name):
+        return _error(1, calls=baseline_record["calls"][:1])
+    if stuck := _stuck(name):
+        page = stuck[0]
+        return _incomplete(*stuck, calls=baseline_record["calls"][:page])
+    return None
 
 
 _ORGNO_VALUES = dict([*output_matrix.ORGNO, *output_matrix.ORGNO_EXTRA])
