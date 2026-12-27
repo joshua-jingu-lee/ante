@@ -168,7 +168,7 @@ FILES = {
     "NAS": [row("NAS", "AAPL"), row("NAS", "TWIN"), row("NAS", "NEW", kind="9")],
     "NYS": [
         *(row("NYS", "KO"), row("NYS", "BRK/B"), row("NYS", "TWIN")),
-        *(row("NYS", "bad"), row("NYS", "IDX", kind="1")),
+        *(row("NYS", "NEW2", kind=""), row("NYS", "IDX", kind="1")),
     ],
     "AMS": [
         *(row("AMS", "NOCUR", currency=""), row("AMS", "HK", currency="HKD")),
@@ -239,7 +239,7 @@ def test_warnings_go_to_the_error_stream(
     _serve_rows(monkeypatch, FILES)
     result = _sync(db)
     assert _done(result)["dropped"] == 3
-    for line in ("겹친 종목 1건", "뺀 행 1건: 종목의 글자", "뺀 행 1건: 빈 통화"):
+    for line in ("겹친 종목 1건", "뺀 행 2건: 모르는 유형", "뺀 행 1건: 빈 통화"):
         assert line in result.stderr
 
 
