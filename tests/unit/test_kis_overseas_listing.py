@@ -22,6 +22,7 @@ from typing import Any
 import aiohttp
 import polars as pl
 import pytest
+from aiohttp.abc import AbstractResolver
 
 from ante.broker import kis_overseas_listing
 from ante.broker.exceptions import APIError, BrokerError
@@ -1189,6 +1190,96 @@ async def test_a_closed_session_is_a_broker_error(manual_clock: ManualClock) -> 
         await download(session, URL)
     listing = OverseasListing(partial(download, session))
     assert await _outcome(listing, "KO") == NOT_LOADED
+
+
+class StuckResolver(AbstractResolver):
+    """이름을 묻는 데서 멈추는 가짜 풀이. 실제 풀이도 연결도 하지 않는다."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def resolve(self, host: str, port: int = 0, family: Any = 0) -> list[Any]:
+        self.asked.append(host)
+        await asyncio.Event().wait()
+        raise AssertionError(host)
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.fixture
+async def stuck() -> AsyncIterator[tuple[aiohttp.ClientSession, StuckResolver]]:
+    """실제 세션. 연결은 한 번에 하나라 둘째 받기는 자리를 기다린다."""
+    resolver = StuckResolver()
+    connector = aiohttp.TCPConnector(resolver=resolver, limit=1)
+    session = aiohttp.ClientSession(connector=connector)
+    yield session, resolver
+    await session.close()
+
+
+async def test_closing_a_real_session_during_the_lookup_is_a_broker_error(
+    stuck: tuple[aiohttp.ClientSession, StuckResolver],
+) -> None:
+    """이름을 푸는 받기와 연결의 자리를 기다리는 받기가 모두 ``BrokerError`` 다."""
+    session, resolver = stuck
+    assert isinstance(session.connector, aiohttp.TCPConnector)
+    looking = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(resolver.asked))
+    waiting = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(session.connector._waiters))
+    await session.close()
+    ended = await asyncio.wait_for(
+        asyncio.gather(looking, waiting, return_exceptions=True), 10
+    )
+    assert [type(item) for item in ended] == [BrokerError, BrokerError]
+    assert resolver.asked == ["new.real.download.dws.co.kr"]
+
+
+async def test_closing_a_real_session_fails_every_waiting_question(
+    stuck: tuple[aiohttp.ClientSession, StuckResolver],
+    manual_clock: ManualClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """취소가 아니라 실패다. 경고 한 번과 60초의 간격이 남는다."""
+    session, resolver = stuck
+    listing = OverseasListing(partial(download, session))
+    asked = [asyncio.create_task(listing.find("KO")) for _ in range(3)]
+    await _until(lambda: bool(resolver.asked))
+    with caplog.at_level(logging.WARNING, LOGGER):
+        await session.close()
+        ended = await asyncio.wait_for(
+            asyncio.gather(*asked, return_exceptions=True), 10
+        )
+    assert [type(item) for item in ended] == [BrokerError] * 3
+    assert all(NOT_LOADED in str(item) for item in ended)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    server = FakeServer(OLD)
+    listing._fetch = server
+    manual_clock.advance(59)
+    assert await _outcome(listing, "KO") == NOT_LOADED
+    assert server.calls == []
+    manual_clock.advance(1)
+    assert await _outcome(listing, "KO") == "NYS"
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+async def test_a_requested_cancellation_is_never_swallowed(
+    closed: bool, stuck: tuple[aiohttp.ClientSession, StuckResolver]
+) -> None:
+    """받는 작업이 밖에서 취소되면 세션이 닫혔어도 취소가 그대로 나간다."""
+    session, resolver = stuck
+    task = asyncio.create_task(download(session, URL))
+    await _until(lambda: bool(resolver.asked))
+    closing = asyncio.create_task(session.close()) if closed else None
+    seen: list[bool] = []
+    task.add_done_callback(lambda _: seen.append(session.closed))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert task.cancelled()
+    assert seen == [closed]
+    if closing is not None:
+        await closing
 
 
 async def test_cancelling_a_download_stays_a_cancellation() -> None:
