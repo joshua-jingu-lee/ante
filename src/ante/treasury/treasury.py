@@ -272,6 +272,7 @@ class Treasury:
         self._sync_task: asyncio.Task[None] | None = None
         self._sync_interval_seconds: object = None
         self._synced_prices: dict[str, tuple[float, float]] = {}
+        self._own_prices: dict[str, float] = {}
         self._sync_coverage: tuple[float, datetime, frozenset[str]] | None = None
         self._whole_sync: _WholeSync | None = None
         self._overdue_told = NoticeInterval()
@@ -2061,6 +2062,10 @@ class Treasury:
             account_id=self._account_id
         )
         internal_symbols = {p.symbol for p in internal_positions}
+        latest = self._own_prices | {
+            symbol: self._synced_prices[symbol][0] for symbol in self._synced_prices
+        }
+        self._own_prices = {s: latest[s] for s in internal_symbols if s in latest}
 
         external_purchase = 0.0
         external_eval = 0.0
@@ -2080,8 +2085,8 @@ class Treasury:
         unreceived = [p for p in internal_positions if p.symbol not in handled_symbols]
         for held in unreceived:
             cost = held.avg_entry_price
-            known = held.symbol in self._synced_prices
-            price = self._synced_prices[held.symbol][0] if known else cost
+            known = held.symbol in self._own_prices
+            price = self._own_prices[held.symbol] if known else cost
             own_purchase += cost * held.quantity
             own_eval += price * held.quantity
 
