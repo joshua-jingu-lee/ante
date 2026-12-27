@@ -97,6 +97,10 @@ class Accounts:
     def __init__(self, *accounts: Account) -> None:
         self._known = {acct.account_id: acct for acct in accounts}
 
+    def store(self, name: str, acct: Any) -> None:
+        """뒤의 조회가 돌려줄 계좌를 바꾼다."""
+        self._known[name] = acct
+
     async def get(self, account_id: str) -> Account:
         return self._known[account_id]
 
@@ -182,10 +186,14 @@ class Book:
         manager.set_order_reserve_price_resolver(self.account.account_id, quote)
         await self.treasury.set_account_balance(1e9)
         await self.treasury.allocate(self.bot, available)
-        executor(self.bus, self.account, fill_applier=self.applier)
+        self.executor = executor(self.bus, self.account, fill_applier=self.applier)
         for kind in WATCHED:
             self.bus.subscribe(kind, self.seen.append, priority=-1000)
         return self
+
+    def store(self, acct: Any) -> None:
+        """실행기가 다음 주문부터 읽을 계좌를 바꾼다. 자금 관리는 그대로다."""
+        self.executor._account_service.store(self.account.account_id, acct)  # type: ignore[union-attr]
 
     async def send(self, side: str, quantity: float, price: float | None) -> str:
         """규칙을 지난 주문을 낸다. 그 주문의 ID를 준다."""

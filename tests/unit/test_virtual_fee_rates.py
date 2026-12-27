@@ -2,6 +2,7 @@
 
 - 체결: 계좌 여섯, 방향 둘, 주문 유형 둘의 모든 조합.
 - 예약: 같은 계좌로 만든 자금 관리의 예약과 체결의 지출이 같다.
+- 셈할 수 없는 율: 체결하지 않고 실패로 끝내며 예약을 푼다.
 - 일일 손실: 고치기 전의 산식과 견줘 답이 바뀐 칸을 센다.
 """
 
@@ -9,7 +10,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -25,6 +30,7 @@ from ante.eventbus.events import (
 from tests.unit._virtual_fee_rig import (
     PRESET_TYPES,
     QUOTE,
+    SYMBOL,
     Book,
     account,
     executor,
@@ -151,6 +157,107 @@ async def test_the_amount_alone_is_enough_only_without_a_rate(
         assert reasons == []
         assert len(book.of(OrderFilledEvent)) == 1
         assert book.funds["available"] == 0
+
+
+async def test_the_rate_is_read_for_every_order(db: Database) -> None:
+    """같은 봇의 뒤 주문은 그때 읽은 계좌의 율로 셈한다."""
+    book = await Book(db, ACCOUNTS["test"][0]).open(1_000_000.0)
+
+    await book.send("buy", 1.0, 70_000.0)
+    book.store(replace(book.account, sell_commission_rate=Decimal("0.0031")))
+    await book.send("sell", 1.0, 71_000.0)
+
+    assert await book.commissions() == pytest.approx([10.5, 71_000.0 * 0.0031])
+
+
+@pytest.mark.parametrize(("side", "slipped"), [("buy", 1.01), ("sell", 0.99)])
+async def test_the_fee_is_of_the_slipped_price(side: str, slipped: float) -> None:
+    bus = EventBus()
+    filled: list[OrderFilledEvent] = []
+    acct = ACCOUNTS["won"][0]
+    executor(bus, acct, slippage_rate=0.01)
+    bus.subscribe(OrderFilledEvent, filled.append)  # type: ignore[arg-type]
+
+    await bus.publish(order(OrderApprovedEvent, acct, side, 3.0, None))
+
+    (event,) = filled
+    assert event.price == pytest.approx(QUOTE * slipped)
+    assert event.commission == pytest.approx(event.price * 3.0 * rate("won", side))
+
+
+UNUSABLE: dict[str, Any] = {
+    "below-zero": Decimal("-0.001"),
+    "infinite": Decimal("Infinity"),
+    "minus-infinite": float("-inf"),
+    "nan": Decimal("NaN"),
+    "signaling-nan": Decimal("sNaN"),
+    "too-big": 10**400,
+    "none": None,
+    "text": "0.0015",
+    "bool": True,
+}
+FIELDS = ("buy_commission_rate", "sell_commission_rate")
+
+
+@pytest.mark.parametrize("value", UNUSABLE.values(), ids=UNUSABLE)
+@pytest.mark.parametrize("field", FIELDS)
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("price", [None, 64_000.0], ids=["market", "limit"])
+async def test_an_order_with_an_unusable_rate_fails_and_frees_its_money(
+    db: Database,
+    caplog: pytest.LogCaptureFixture,
+    value: Any,
+    field: str,
+    side: str,
+    price: float | None,
+) -> None:
+    """어느 방향의 율이 틀려도 체결 없이 실패 하나로 끝나고, 자금과 보유가 그대로다."""
+    book = await Book(db, ACCOUNTS["kis-domestic"][0]).open(1_000_000.0)
+    await book.send("buy", 10.0, 70_000.0)
+    before, realized = book.funds, await book.realized()
+    book.seen.clear()
+    book.store(replace(book.account, **{field: value}))
+    caplog.set_level(logging.WARNING, logger="ante.bot.providers.virtual")
+
+    order_id = await book.send(side, 1.0, price)
+
+    (failed,) = book.of(OrderFailedEvent)
+    assert (failed.order_id, failed.error_message) == (
+        order_id,
+        "virtual_commission_rate_invalid",
+    )
+    assert book.of(OrderFilledEvent) == []
+    trades = await db.fetch_all("SELECT status FROM trades ORDER BY rowid")
+    assert [row["status"] for row in trades] == ["filled", "failed"]
+    held = await book.positions.get_current(
+        book.bot, SYMBOL, account_id=book.account.account_id
+    )
+    assert held["quantity"] == 10.0
+    assert book.funds == pytest.approx(before)
+    assert book.treasury.get_reservations(book.bot) == {}
+    assert await book.realized() == realized
+    (said,) = [r.getMessage() for r in caplog.records]
+    assert book.account.account_id in said and repr(value) in said
+
+
+async def test_an_account_without_the_rates_fails_the_order(db: Database) -> None:
+    acct = ACCOUNTS["test"][0]
+    book = await Book(db, acct).open(1_000_000.0)
+    known = {k: v for k, v in vars(acct).items() if k not in FIELDS}
+    book.store(SimpleNamespace(**known))
+
+    await book.send("buy", 1.0, 70_000.0)
+
+    (failed,) = book.of(OrderFailedEvent)
+    assert failed.error_message == "virtual_commission_rate_invalid"
+    assert book.funds["available"] == 1_000_000.0
+
+
+@pytest.mark.parametrize("value", [0, 0.0, -0.0, Decimal("0"), 0.5, 1])
+async def test_a_usable_rate_fills(value: Any) -> None:
+    acct = replace(ACCOUNTS["test"][0], sell_commission_rate=value)
+
+    assert await fees((acct, "sell", 1.0, 1_000.0)) == [1_000.0 * float(value)]
 
 
 @pytest.mark.parametrize("name", PRESET_TYPES)

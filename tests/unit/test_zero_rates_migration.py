@@ -1,7 +1,8 @@
-"""가짜 증권사의 계좌에 저장된 0의 율을 한 번 옮기는 마이그레이션 (#3918).
+"""두 율이 0으로 저장된 계좌를 한 번 옮기는 마이그레이션 (#3918).
 
-옮기는 행은 타입이 ``test`` 나 ``mock`` 이고 두 율이 모두 0인 것뿐이다. 표는 타입 넷,
-율의 짝 다섯, 거래 모드 둘, 상태 셋의 모든 조합이다.
+옮기는 행은 두 율이 모두 정확히 0이고, 타입이 ``test`` 나 ``mock`` 이거나 가상 모드의
+``kis-domestic`` 인 것뿐이다. 표는 타입 넷, 율의 짝 일곱, 거래 모드 둘, 상태 셋의
+모든 조합이다.
 """
 
 from __future__ import annotations
@@ -26,19 +27,29 @@ from ante.db.migrations import (
     run_migrations,
 )
 from ante.eventbus import EventBus
+from ante.eventbus.events import OrderApprovedEvent
 from tests.unit._virtual_fee_rig import Book, account
 
 SEQ, VERSION = 9, "0.15.0"
 NEW = (0.00015, 0.00195)
 TYPES = ("test", "mock", "kis-domestic", "kis-overseas")
-PAIRS = ((0.0, 0.0), (0.0, 0.0031), (0.0004, 0.0), NEW, (0.0004, 0.0031))
+PAIRS = (
+    (0.0, 0.0),
+    (0.0, 0.0031),
+    (0.0004, 0.0),
+    NEW,
+    (0.0004, 0.0031),
+    (-0.0004, -0.0031),
+    (1e-12, 1e-12),
+)
 CELLS = tuple(
     product(TYPES, PAIRS, ("virtual", "live"), ("active", "suspended", "deleted"))
 )
 MOVED = {
     f"a{index}"
-    for index, (kind, pair, _, _) in enumerate(CELLS)
-    if kind in ("test", "mock") and pair == (0.0, 0.0)
+    for index, (kind, pair, mode, _) in enumerate(CELLS)
+    if pair == (0.0, 0.0)
+    and (kind in ("test", "mock") or (kind, mode) == ("kis-domestic", "virtual"))
 }
 RATES = ("buy_commission_rate", "sell_commission_rate")
 STAMP = "2026-12-23T14:11:31.482711+00:00"
@@ -110,7 +121,7 @@ def test_the_ninth_migration_is_registered() -> None:
 
 async def test_only_the_inherited_zeros_move(db: Database) -> None:
     before = await rows(db)
-    assert (len(before), len(MOVED)) == (120, 12)
+    assert (len(before), len(MOVED)) == (168, 15)
 
     assert await run_migrations(db) == [f"{SEQ:03d}_{VERSION}"]
 
@@ -168,7 +179,7 @@ async def test_a_database_without_accounts(tmp_path: Path, table: bool) -> None:
 @pytest.mark.parametrize(
     "trigger",
     [
-        "BEFORE UPDATE ON accounts WHEN NEW.account_id = 'a30'",
+        "BEFORE UPDATE ON accounts WHEN NEW.account_id = 'a42'",
         "BEFORE INSERT ON schema_version",
     ],
     ids=["mid-update", "after-update"],
@@ -176,7 +187,7 @@ async def test_a_database_without_accounts(tmp_path: Path, table: bool) -> None:
 async def test_a_failure_rolls_back_the_rates_and_the_record(
     db: Database, trigger: str
 ) -> None:
-    assert "a30" in MOVED
+    assert "a42" in MOVED
     before = await rows(db)
     await db.execute(
         f"CREATE TRIGGER stop {trigger} BEGIN SELECT RAISE(ABORT, 'stop'); END"
@@ -222,31 +233,52 @@ async def test_an_account_made_by_an_old_version_afterwards_is_not_moved(
     assert before["late"]["buy_commission_rate"] == "0.0"
 
 
-async def test_a_domestic_virtual_account_with_zeros_pays_no_fee(
+async def test_a_moved_domestic_virtual_account_pays_the_domestic_fee(
     db: Database, tmp_path: Path
 ) -> None:
-    """이행 안내: 두 율이 0인 국내 가상 계좌는 옮기지 않아 수수료가 0이다."""
+    """이행 안내: 두 율이 0이던 국내 가상 계좌는 옮긴 율로 예약하고 체결한다."""
     await run_migrations(db)
+    book = await reopened(db, tmp_path, "virtual")
+    try:
+        await book.send("buy", 1.0, 70_000.0)
+        await book.send("sell", 1.0, 71_000.0)
+        (approved, _) = book.of(OrderApprovedEvent)
+        assert approved.reserved_amount == 70_010.5
+        assert await book.commissions() == pytest.approx([10.5, 138.45])
+    finally:
+        await book.db.close()
+
+
+async def test_a_live_domestic_account_with_zeros_reserves_as_before(
+    db: Database, tmp_path: Path
+) -> None:
+    """이행 안내: 실전 모드의 국내 계좌는 옮기지 않아 예약이 그대로다."""
+    await run_migrations(db)
+    book = await reopened(db, tmp_path, "live")
+    try:
+        await book.send("buy", 1.0, 70_000.0)
+        (approved,) = book.of(OrderApprovedEvent)
+        assert approved.reserved_amount == 70_000.0
+    finally:
+        await book.db.close()
+
+
+async def reopened(db: Database, tmp_path: Path, mode: str) -> Book:
+    """두 율이 0이던 국내 계좌를 옮긴 DB에서 다시 읽어 연 장부."""
     service = AccountService(db, EventBus())
     await service.initialize()
-    name = f"a{CELLS.index(('kis-domestic', (0.0, 0.0), 'virtual', 'active'))}"
+    name = f"a{CELLS.index(('kis-domestic', (0.0, 0.0), mode, 'active'))}"
     stored = await service.get(name)
     made = Database(str(tmp_path / "book.db"))
     await made.connect()
-    try:
-        acct = account(
-            "domestic",
-            stored.broker_type,
-            stored.buy_commission_rate,
-            stored.sell_commission_rate,
-            mode=stored.trading_mode,
-        )
-        book = await Book(made, acct).open(1_000_000.0)
-        await book.send("buy", 1.0, 70_000.0)
-        await book.send("sell", 1.0, 71_000.0)
-        assert await book.commissions() == [0.0, 0.0]
-    finally:
-        await made.close()
+    acct = account(
+        "domestic",
+        stored.broker_type,
+        stored.buy_commission_rate,
+        stored.sell_commission_rate,
+        mode=stored.trading_mode,
+    )
+    return await Book(made, acct).open(1_000_000.0)
 
 
 async def test_the_default_test_account_is_made_with_the_new_rates(

@@ -2651,3 +2651,45 @@ async def test_mock_account_without_credentials_creates_and_updates(service):
     updated = await service.update("mock1", broker_config={"x": 1})
 
     assert updated.credentials == {}
+
+
+# ── 수수료율의 범위 (#3918) ──────────────────────────────
+
+_BAD_RATES = {
+    "below-zero": Decimal("-0.0001"),
+    "one": Decimal("1"),
+    "infinite": Decimal("Infinity"),
+    "nan": float("nan"),
+    "none": None,
+    "text": "0.001",
+}
+
+
+@pytest.mark.parametrize("value", _BAD_RATES.values(), ids=_BAD_RATES)
+@pytest.mark.parametrize("field", ["buy_commission_rate", "sell_commission_rate"])
+@pytest.mark.asyncio
+async def test_a_rate_out_of_range_is_not_stored(service, field, value):
+    """만들 때도 고칠 때도 거부하고, 있던 계좌와 저장된 행은 그대로다."""
+    made = _make_account(account_id="fresh")
+    setattr(made, field, value)
+    with pytest.raises(ValueError, match="수수료율"):
+        await service.create(made)
+    assert await service._db.fetch_all("SELECT * FROM accounts") == []
+
+    await service.create(_make_account())
+    before = await service._db.fetch_all("SELECT * FROM accounts")
+    kept = getattr(await service.get("main"), field)
+    with pytest.raises(ValueError, match="수수료율"):
+        await service.update("main", name="다른 이름", **{field: value})
+    assert await service._db.fetch_all("SELECT * FROM accounts") == before
+    assert getattr(await service.get("main"), field) == kept
+    assert (await service.get("main")).name != "다른 이름"
+
+
+@pytest.mark.parametrize("value", [Decimal("0"), 0, 0.9999])
+@pytest.mark.asyncio
+async def test_a_rate_in_range_is_stored(service, value):
+    await service.create(_make_account())
+    await service.update("main", buy_commission_rate=value, sell_commission_rate=value)
+    (row,) = await service._db.fetch_all("SELECT * FROM accounts")
+    assert (row["buy_commission_rate"], row["sell_commission_rate"]) == (value, value)

@@ -5,6 +5,7 @@
 - 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는 없다.
 - 계좌의 두 율을 정하는 자리는 프리셋을 넘기는 둘과 저장된 행을 읽는 하나뿐이고, DB에
   쓰는 문장은 계좌 서비스와 마이그레이션의 것뿐이다. 저장된 0은 옛 프리셋의 것이다.
+- 율을 DB에 쓰는 계좌 서비스의 두 메서드는 율의 범위를 검사한다.
 - 세 프리셋이 같은 두 상수를 가리킨다.
 
 보지 않는 것: ``dataclasses.replace`` 와 이름을 이어 붙인 ``setattr``.
@@ -29,7 +30,7 @@ VIRTUAL, PRESETS = "bot/providers/virtual.py", "account/presets.py"
 SERVICE, ACCOUNT_CLI = "account/service.py", "cli/commands/account.py"
 RULE_CLI, TREASURY_CLI = "cli/commands/rule.py", "cli/commands/treasury.py"
 MANAGER = "treasury/manager.py"
-MIGRATION = "db/versions/v009_fake_broker_commission_rates.py"
+MIGRATION = "db/versions/v009_zero_commission_rates.py"
 
 RATES = ("buy_commission_rate", "sell_commission_rate")
 FROM_PRESET = tuple(f"preset.{rate}" for rate in RATES)
@@ -53,6 +54,7 @@ WRITES = Counter(
 )
 DOMESTIC = ("DOMESTIC_BUY_COMMISSION_RATE", "DOMESTIC_SELL_COMMISSION_RATE")
 
+CHECK = "_reject_invalid_rates"
 WRITE = re.compile(r"\b(INSERT|UPDATE)\s+(?:INTO\s+)?accounts\b")
 
 type Sources = dict[str, str]
@@ -165,6 +167,36 @@ def test_only_the_presets_decide_the_stored_rates(sources: Sources) -> None:
     assert writes(sources) == WRITES
 
 
+def unchecked(text: str) -> list[str]:
+    """율을 쓰는 SQL이 있는데 범위의 검사가 그 앞에 없는 함수."""
+    missing = []
+    for node in ast.walk(ast.parse(text)):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        wrote = [
+            n.lineno
+            for n in ast.walk(node)
+            if isinstance(n, ast.Constant)
+            and isinstance(n.value, str)
+            and RATES[0] in n.value
+            and WRITE.search(n.value)
+        ]
+        checked = [
+            n.lineno
+            for n in node.body
+            if isinstance(n, ast.Expr)
+            and isinstance(n.value, ast.Call)
+            and ast.unparse(n.value.func) == CHECK
+        ]
+        if wrote and not (checked and min(checked) < min(wrote)):
+            missing.append(node.name)
+    return missing
+
+
+def test_every_stored_rate_is_checked_first(sources: Sources) -> None:
+    assert unchecked(sources[SERVICE]) == []
+
+
 def test_the_rates_cannot_change_while_the_server_runs() -> None:
     assert set(RATES) <= STRUCTURAL_FIELDS
 
@@ -228,6 +260,25 @@ def test_another_statement_is_seen(sources: Sources) -> None:
     line = 'SQL = "UPDATE accounts SET buy_commission_rate = 0"'
     changed = {**sources, "main.py": f"{sources['main.py']}\n{line}\n"}
     assert writes(changed) - WRITES == Counter({("main.py", "UPDATE"): 1})
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        (
+            "_reject_invalid_rates({name: getattr(account, name) for name in _RATES})",
+            "_persist_account",
+        ),
+        (
+            "_reject_invalid_rates({k: v for k, v in fields.items() if k in _RATES})",
+            "update",
+        ),
+    ],
+)
+def test_a_store_without_the_check_is_seen(
+    sources: Sources, line: str, name: str
+) -> None:
+    assert unchecked(swap(sources, SERVICE, line, "pass")[SERVICE]) == [name]
 
 
 def test_a_preset_with_its_own_rate_is_seen(sources: Sources) -> None:
