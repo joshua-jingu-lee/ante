@@ -15,7 +15,12 @@ from ante.core import clock
 from tests.conftest import ManualClock
 from tests.unit._holdings_verdicts import CELLS, PERIODS, RULES, WHOLE, table
 from tests.unit._stop_limit_rig import TEN
-from tests.unit._unfinished_rig import SHAPES
+from tests.unit._unfinished_rig import (
+    NEXT_KEY_NOT_TEXT,
+    NO_KEYS,
+    SHAPES,
+    UNSAID,
+)
 from tests.unit.unfinished_holdings_before import BEFORE
 
 
@@ -27,19 +32,24 @@ def hand() -> Iterator[ManualClock]:
 
 
 @pytest.mark.parametrize("rule", RULES)
-@pytest.mark.parametrize("shape", [WHOLE, *SHAPES])
+@pytest.mark.parametrize("shape", [WHOLE, *SHAPES, *UNSAID, NEXT_KEY_NOT_TEXT])
 async def test_no_verdict_changed(
     tmp_path: Path, hand: ManualClock, rule: str, shape: str
 ) -> None:
-    """매수의 판정이 칸마다 같고 매도는 모든 칸에서 나간다."""
+    """매수의 판정이 칸마다 같고 매도는 모든 칸에서 나간다.
+
+    응답이 온전하지 않다고 밝히지 않는 꼴(#3939)을 고치기 전의 소스(``b6718a10``)에서
+    뜬 표는 연속 키가 없는 꼴의 표와 글자까지 같았다.
+    """
+    before = NO_KEYS if shape in (*UNSAID, NEXT_KEY_NOT_TEXT) else shape
     row, every_sell_left = await table(rule, shape, tmp_path, hand)
     assert every_sell_left
     different = [
-        (cell, before, after)
-        for cell, before, after in zip(
-            CELLS, BEFORE[rule, shape].split(), row.split(), strict=True
+        (cell, was, after)
+        for cell, was, after in zip(
+            CELLS, BEFORE[rule, before].split(), row.split(), strict=True
         )
-        if before != after
+        if was != after
     ]
     assert different == []
 

@@ -8,11 +8,13 @@
 - 매수 가능의 유한하지 않은 값과 큰 수는 같은 필드의 「못 읽음」(``alpha``)과 같다.
 - ``cash_d2``의 불리언은 같은 필드의 배열(키 생략)과 같다.
 - 잔고의 합계의 자리는 원소가 있고 첫 원소가 객체인 배열만 그대로다(#3568).
-- 매수 가능의 ``output``과 보유 종목의 행의 자리의 거짓인 값(없음·null·빈 문자열·
-  빈 배열·빈 객체·0·false)은 그대로다.
+- 매수 가능의 ``output``의 거짓인 값(없음·null·빈 문자열·빈 배열·빈 객체·0·false)과
+  보유 종목의 행의 자리의 빈 배열은 그대로다.
 - 신규 주문의 조직번호가 참이고 문자열이 아니면 캐시하지 않는다(#3568).
 - 다음 쪽이 있다는데 두 연속 키가 비었거나, 문자열이 아니거나, 최대 쪽이면
   ``IncompleteListError``다(#3933). 경고와 값이던 칸과 연속 키의 해석 오류이던 칸이다.
+- 다음 쪽이 있다는데 행이 없거나, 끝을 밝히지 않았는데 뒤의 키가 있거나, 행의 자리가
+  배열이 아닌 거짓이면 같은 오류다(#3939). 값이던 칸이고 요청의 수는 그대로다.
 """
 
 from __future__ import annotations
@@ -34,10 +36,14 @@ TEXT = frozenset(
 
 _E = "E"
 _I = "I"
+_U = "U"
 _SAME = None
 
 _BALANCE_GOOD_FORMS = frozenset({"valid", "first_empty_object", "valid_then_text"})
 _ROWS_BAD_FORMS = frozenset({"true", "number", "text", "object"})
+_ROWS_NO_SLOT = frozenset(
+    {"absent", "null", "empty_str", "empty_object", "zero", "false"}
+)
 _BAD_ROWS = frozenset({"null", "text", "number", "list"})
 _BUYABLE_BAD_FORMS = frozenset({"true", "number", "text", "list"})
 
@@ -68,6 +74,8 @@ def _positions(place: str, value_class: str) -> str | None:
     if place == "pdno":
         return _SAME if value_class in TEXT else _E
     if place == "output1":
+        if value_class in _ROWS_NO_SLOT:
+            return _U
         return _E if value_class in _ROWS_BAD_FORMS else _SAME
     if place == "row":
         return _E if value_class in _BAD_ROWS else _SAME
@@ -91,7 +99,7 @@ def _price(place: str, value_class: str) -> str | None:
 
 
 def query_rule(name: str) -> str | None:
-    """조회 칸의 뒤: ``None``, ``"E"``, ``"I"``, 또는 같은 자리의 형제의 이름."""
+    """조회 칸의 뒤: ``None``, ``"E"``, ``"I"``, ``"U"``나 같은 자리의 형제."""
     kind, place, value_class = name.split("__")
     if kind == "balance":
         return _balance(place, value_class)
@@ -125,6 +133,11 @@ _NO_KEYS, _LAST_PAGE, _NOT_TEXT = (
     "최대 쪽에 닿았다",
     "연속 키가 문자열이 아니다",
 )
+_EMPTY, _NEXT, _NO_SLOT = (
+    "다음 쪽이 있다는데 행이 없다",
+    "끝을 밝히지 않았는데 다음 키가 있다",
+    "행의 자리도 조회할 내용이 없다는 코드도 없다",
+)
 _KEY_STATES = {"text": "있음", "int": "문자열 아님", "deep": "문자열 아님"}
 
 
@@ -146,6 +159,20 @@ def _incomplete(
     }
 
 
+def _not_whole(
+    reason: str,
+    tr_cont: str,
+    states: tuple[str, str],
+    counts: tuple[int, int],
+    code: str = "없음",
+    **extra: Any,
+) -> dict[str, Any]:
+    """온전하지 않은 한 쪽의 뒤(#3939). ``counts``는 행의 수와 최대 건수다."""
+    made = _incomplete(1, reason, tr_cont or "없음", *states, **extra)
+    more = f", 행 {counts[0]}건, 최대 {counts[1]}건, msg_cd={code})"
+    return {**made, "message": made["message"][:-1] + more}
+
+
 def _query_sends(name: str) -> int:
     return 2 if name == "positions__pages__second_bad_row" else 1
 
@@ -161,6 +188,10 @@ def query_after(
         return _error(_query_sends(name), breaker=0)
     if rule == _I:
         return _incomplete(1, _NOT_TEXT, "F", "문자열 아님", "없음", breaker=0)
+    if rule == _U:
+        return _not_whole(
+            _NO_SLOT, "", ("없음", "없음"), (0, 20), "FAKE0000", breaker=0
+        )
     kind, place, _ = name.split("__")
     return baseline[f"{kind}__{place}__{rule}"]
 
@@ -207,6 +238,27 @@ def _stuck(name: str) -> tuple[int, str, str, str, str] | None:
     return None if "있음" in states else (1, _NO_KEYS, tr_cont, *states)
 
 
+_ROW_COUNT = {"rows": 2}
+_LISTED = frozenset({"empty", "rows"})
+
+
+def page_unsaid(name: str) -> tuple[str, str, tuple[str, str], int] | None:
+    """온전하다고 밝히지 않은 칸의 까닭, 표시, 두 키의 상태, 행의 수(#3939)."""
+    spec = _page_spec(name)
+    if spec is None or spec[0] in _ROWS_BAD or _stuck(name):
+        return None
+    rows, tr_cont, fk, nk = spec
+    states = (_KEY_STATES.get(fk, "없음"), _KEY_STATES.get(nk, "없음"))
+    count = _ROW_COUNT.get(rows, 0)
+    if tr_cont in _HAS_NEXT:
+        reason = None if count else _EMPTY
+    elif not tr_cont and states[1] != "없음":
+        reason = _NEXT
+    else:
+        reason = None if rows in _LISTED else _NO_SLOT
+    return None if reason is None else (reason, tr_cont, states, count)
+
+
 def page_after(name: str, baseline_record: dict[str, Any]) -> dict[str, Any] | None:
     """#3560의 칸의 뒤의 기대(그대로인 칸은 ``None``)."""
     if page_rule(name):
@@ -214,6 +266,13 @@ def page_after(name: str, baseline_record: dict[str, Any]) -> dict[str, Any] | N
     if stuck := _stuck(name):
         page = stuck[0]
         return _incomplete(*stuck, calls=baseline_record["calls"][:page])
+    if unsaid := page_unsaid(name):
+        reason, tr_cont, states, count = unsaid
+        calls = baseline_record["calls"]
+        made = _not_whole(
+            reason, tr_cont, states, (count, output_matrix.PAGE_LIMIT), calls=calls
+        )
+        return {**made, "sends": len(calls)}
     return None
 
 

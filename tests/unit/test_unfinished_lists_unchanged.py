@@ -1,4 +1,4 @@
-"""목록이 끝까지 오지 않아도 달라지지 않는 것 셋 (#3933).
+"""목록이 끝까지 오지 않아도 달라지지 않는 것 셋 (#3933, #3939).
 
 이 표는 고치기 전의 코드에서 먼저 초록이었다: 계좌의 준비 상태와 매도, 받은 행이
 말하는 스톱지정가의 알림 넷, 받은 체결의 반영. 이름을 적은 예외는 하나다 —
@@ -35,13 +35,18 @@ from tests.unit._stop_limit_bench import (
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, signal
 from tests.unit._unfinished_rig import (
     ACCOUNT,
+    CUTS,
+    EMPTY_FIRST,
+    FULL_PAGE,
     HISTORY,
     HOLDINGS,
     KEY_NOT_TEXT,
     LAST_PAGE,
     LOT,
+    NEXT_KEY,
     NO_KEYS,
-    SHAPES,
+    NO_SLOT,
+    UNSAID,
     CutExchange,
     cut_hands,
     poll_through,
@@ -95,7 +100,7 @@ def _ready(desk: Desk) -> bool:
 
 
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("start", ["boot", "after_another_error", "self_healing"])
 async def test_the_account_trades_after_a_boot_with_an_unfinished_list(
     hands: Hands, name: str, shape: str, start: str
@@ -141,7 +146,7 @@ async def test_any_other_error_still_stops_the_account(
     assert ACCOUNT in made.fill_catch_up_failed_accounts
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
 async def test_a_broken_row_in_an_unfinished_list_still_stops_the_account(
     hands: Hands, name: str, shape: str
@@ -194,18 +199,25 @@ EVIDENCE: dict[str, tuple[list[Raw], list[Alerts]]] = {
 
 def answer(bench: Bench, rows: list[Raw], shape: str) -> None:
     """다음 폴의 이력. ``shape`` 가 비면 끝까지 온다."""
-    first: dict[str, Any] = {"rt_cd": "0", "output1": rows}
-    keys = {
-        NO_KEYS: {},
-        LAST_PAGE: {"ctx_area_fk100": "front"},
-        KEY_NOT_TEXT: {"ctx_area_fk100": ["front"]},
-    }
-    first |= keys.get(shape, {})
-    rest = {**first, "output1": []}
-    mark = "F" if shape else "D"
+    front = {"ctx_area_fk100": "front"}
+    given: dict[str, Any] = {"rt_cd": "0", "output1": rows}
+    empty = {**given, "output1": []}
+    first, rest = {
+        _WHOLE: ((given, "D"), None),
+        NO_KEYS: ((given, "F"), None),
+        LAST_PAGE: ((given | front, "F"), (empty | front, "F")),
+        KEY_NOT_TEXT: ((given | {"ctx_area_fk100": ["front"]}, "F"), None),
+        EMPTY_FIRST: ((empty | front, "F"), (given, "D")),
+        NEXT_KEY: ((given | {"ctx_area_nk100": "back"}, ""), None),
+        FULL_PAGE: ((given | {"output1": [*rows, *[{"odno": ""}] * 100]}, ""), None),
+        NO_SLOT: ((given | front, "F"), ({"rt_cd": "0"}, "D")),
+    }[shape]
 
     async def reply(*_: Any, params: Any, **__: Any) -> tuple[dict[str, Any], str]:
-        return (rest if params["CTX_AREA_FK100"] else first), mark
+        if not params["CTX_AREA_FK100"]:
+            return first
+        assert rest is not None
+        return rest
 
     bench.broker._request_with_cont = reply
 
@@ -222,7 +234,7 @@ async def told_by_a_poll(bench: Bench) -> Alerts:
 
 
 @pytest.mark.parametrize("evidence", EVIDENCE)
-@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID])
 async def test_received_rows_tell_the_same_alerts(
     bench: Bench, evidence: str, shape: str
 ) -> None:
@@ -243,7 +255,7 @@ async def test_received_rows_tell_the_same_alerts(
     assert wrong == []
 
 
-@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID])
 async def test_an_alert_that_could_not_be_published_is_told_by_the_next_unfinished_poll(
     bench: Bench, shape: str
 ) -> None:
@@ -261,7 +273,7 @@ async def test_an_alert_that_could_not_be_published_is_told_by_the_next_unfinish
 # ── 받은 체결 ──
 
 
-@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID])
 @pytest.mark.parametrize(
     ("quantity", "reserved"), [(0.0, 10_001.5), (4.0, 6_001.5), (LOT, 0.0)]
 )

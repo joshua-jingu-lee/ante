@@ -40,6 +40,7 @@ APP_KEY = "fake-key"
 URL = "https://example.invalid/uapi/domestic-stock/v1/trading/inquire-balance"
 BASE_PARAMS = {"CTX_AREA_FK100": "", "CTX_AREA_NK100": "", "FAKE": "1"}
 MAX_PAGES = kis_module.DEFAULT_MAX_PAGINATION_PAGES
+PAGE_LIMIT = 1000
 
 _ABSENT = object()
 DEEP = object()
@@ -378,7 +379,7 @@ async def run_pages(pages: list[tuple[dict[str, Any], str]]) -> Run:
     exc: BaseException | None = None
     try:
         value = await adapter._request_paginated(
-            "GET", URL, "VTTC8434R", dict(BASE_PARAMS), ROW_KEY
+            "GET", URL, "VTTC8434R", dict(BASE_PARAMS), ROW_KEY, page_limit=PAGE_LIMIT
         )
     except Exception as error:
         exc = error

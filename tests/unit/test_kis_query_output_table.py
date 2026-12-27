@@ -25,8 +25,14 @@ MARKER = matrix.MARKER
 _CELLS = matrix.cells()
 
 
-INCOMPLETE = frozenset({"positions__pages__key_int_F", "positions__pages__key_list_F"})
-"목록을 끝까지 받지 못해 ``IncompleteListError`` 로 끝나야 하는 칸(#3933)."
+INCOMPLETE = frozenset(
+    {"positions__pages__key_int_F", "positions__pages__key_list_F"}
+    | {
+        f"positions__output1__{slot}"
+        for slot in ("absent", "null", "empty_str", "empty_object", "zero", "false")
+    }
+)
+"끝까지 받지 못한 목록의 오류로 끝나야 하는 칸(#3933)과 행의 자리가 없는 칸(#3939)."
 
 
 def _check_closed(run: output_matrix.Run, pages: int, name: str = "") -> None:
@@ -132,6 +138,10 @@ async def test_marker_is_not_echoed(
 ) -> None:
     pages = _body(**fields)
     run = await output_matrix._with_warnings(lambda: matrix.run_query(kind, pages))
+    if kind == "positions" and "output1" not in fields:
+        assert type(run.exc) is IncompleteListError
+        assert MARKER not in str(run.exc)
+        return
     _check_closed(run, 1)
 
 
