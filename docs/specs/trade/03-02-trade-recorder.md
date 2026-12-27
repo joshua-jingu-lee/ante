@@ -22,7 +22,8 @@
 
 `save_adjustment`는 `timestamp`를 `datetime.now(UTC).isoformat()`(UTC-aware ISO 8601)
 으로 저장한다 — `save`/`_save`와 동일 포맷이며 `trades.timestamp` 단일 포맷
-invariant([03-05-sqlite-schema.md](03-05-sqlite-schema.md))를 따른다.
+invariant([03-05-sqlite-schema.md](03-05-sqlite-schema.md))를 따른다. 거래소와 통화는
+[거래 행의 통화](03-01-trade-record.md#traderecord-필드)와 같은 정의에서 적는다.
 
 **설계 근거**:
 

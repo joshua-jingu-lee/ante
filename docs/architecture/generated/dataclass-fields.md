@@ -294,9 +294,9 @@
 | `commission` | `float` | `0.0` | 체결의 수수료. 기록하는 길은 가상 체결의 행뿐이다. |
 | `timestamp` | `datetime \| None` | `None` | 증권사 체결의 행은 체결을 적용한 시각, 가상 체결의 행은 가상 체결의 시각, 거부·실패·취소·정정의 행은 그 이벤트를 만든 시각, 대사 보정의 행은 보정을 기록한 시각. |
 | `order_id` | `str \| None` | `None` | 내부 주문 ID. 증권사 주문 번호는 저장되지 않는다. v0.13.0까지 저장된 거부·실패의 행은 None이고, 대사 보정의 행은 None일 수 있다. |
-| `exchange` | `str` | `"KRX"` |  |
+| `exchange` | `str` | `"KRX"` | 거부·실패·취소·정정의 행은 그 이벤트의 거래소, 체결의 행은 그 주문의 거래소, 대사 보정의 행은 계좌의 시장의 거래소. |
 | `account_id` | `str` | `""` |  |
-| `currency` | `str` | `"KRW"` |  |
+| `currency` | `str` | `"KRW"` | `price`와 `commission`의 통화. 실제 시장의 증권사 타입이면 프리셋의 통화, 그 밖이면 계좌에 저장된 통화다. |
 
 ## PositionSnapshot
 

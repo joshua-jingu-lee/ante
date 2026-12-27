@@ -11,6 +11,7 @@
 - `trades.side`: 'buy' | 'sell'
 - `trades.status`: `TradeStatus` 값(`src/ante/trade/models.py`의 `TradeStatus`)
 - `trades.order_id`: 내부 주문 ID
+- `trades.currency`: 금액의 통화([TradeRecord](03-01-trade-record.md#traderecord-필드))
 
 `trades.account_id`는 fresh schema에서 필수값이며 `DEFAULT 'default'` 같은
 fallback을 두지 않는다. `TradeRecorder`는 저장 직전과 명시 account 조회

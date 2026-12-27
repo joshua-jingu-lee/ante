@@ -47,6 +47,7 @@ _ROW_KEYS = [
     "status",
     "timestamp",
     "account_id",
+    "currency",
 ]
 
 _SELLS: list[tuple[str, str, str, float, str]] = [
@@ -207,7 +208,7 @@ class TestReportPerformance:
 
 
 class TestTradeList:
-    def test_no_option_lists_every_account_with_account_key_last(
+    def test_no_option_lists_every_account_and_new_keys_follow_the_old(
         self, invoke: Any
     ) -> None:
         data = _trades(invoke)

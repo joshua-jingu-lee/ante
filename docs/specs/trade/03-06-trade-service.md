@@ -14,4 +14,4 @@
 - 파사드 패턴 — 외부에서는 TradeService만 사용, 내부 구현(Recorder/History/Tracker) 은닉
 - CLI와 내부 서비스가 동일한 인터페이스로 접근
 - `get_summary()`: 봇 상세 요약 조회 시 한 번의 호출로 필요 데이터 수집
-- `correct_position()`, `insert_adjustment()`: Reconciler 전용 보정 API — 보정 이력을 기록하여 감사 추적 가능
+- `correct_position()`: Reconciler 전용 보정 API — 보정 이력을 기록하여 감사 추적 가능
