@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from ante.core.notice_interval import NoticeInterval
@@ -67,16 +69,13 @@ class UnfinishedLists:
         """횟수를 보지 않고 알린다. 간격 안에 알린 조회면 알리지 않는다."""
         query = error.query
         interval = self._intervals.setdefault(query, NoticeInterval())
-        try:
-            with interval.claim((query,)) as due:
-                if due:
-                    notice = self._problem(error)
-                    logger.error("%s\n%s", notice.title, notice.message)
-                    if self._eventbus is not None:
-                        await self._eventbus.publish(notice)
-                    self._told.add(query)
-        except Exception:
-            logger.exception("목록 조회의 알림 실패: account=%s", self._account_id)
+        with self._logging_failure(), interval.claim((query,)) as due:
+            if due:
+                notice = self._problem(error)
+                logger.error("%s\n%s", notice.title, notice.message)
+                if self._eventbus is not None:
+                    await self._eventbus.publish(notice)
+                self._told.add(query)
 
     async def finished(self, query: str) -> None:
         """끝까지 온 조회의 셈을 지우고, 알린 조회였으면 회복을 알린다."""
@@ -87,16 +86,23 @@ class UnfinishedLists:
         self._told.discard(query)
         published = False
         try:
-            notice = self._recovery(query)
-            logger.info("%s\n%s", notice.title, notice.message)
-            if self._eventbus is not None:
-                await self._eventbus.publish(notice)
-            published = True
-        except Exception:
-            logger.exception("목록 조회의 회복 알림 실패: account=%s", self._account_id)
+            with self._logging_failure():
+                notice = self._recovery(query)
+                logger.info("%s\n%s", notice.title, notice.message)
+                if self._eventbus is not None:
+                    await self._eventbus.publish(notice)
+                published = True
         finally:
             if not published:
                 self._told.add(query)
+
+    @contextmanager
+    def _logging_failure(self) -> Iterator[None]:
+        """알림의 실패를 로그로만 남긴다. 조회의 결과를 바꾸지 않는다."""
+        try:
+            yield
+        except Exception:
+            logger.exception("목록 조회의 알림 실패: account=%s", self._account_id)
 
     def _problem(self, error: IncompleteListError) -> NotificationEvent:
         name, effect, command = _described(error.query)

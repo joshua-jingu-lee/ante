@@ -229,6 +229,23 @@ class OrderTracker:
         """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
         return self._day_zone(account_id)
 
+    def is_past_day(self, record: OrderTrackerRecord) -> bool:
+        """제출일이 그 계좌의 오늘보다 앞인지. 판정할 수 없으면 거짓이다."""
+        try:
+            datetime.strptime(record.submitted_date, "%Y%m%d")
+            today = business_date(clock.now(UTC), self.day_zone(record.account_id))
+        except Exception:
+            logger.warning(
+                "주문이 지난 날의 것인지 판정하지 못함: order=%s submitted_date=%r",
+                record.order_id,
+                record.submitted_date,
+                exc_info=True,
+            )
+            return False
+        return len(record.submitted_date) == len(today) and (
+            record.submitted_date < today
+        )
+
     async def initialize(self) -> None:
         """스키마 생성 + open 캐시 warm.
 
