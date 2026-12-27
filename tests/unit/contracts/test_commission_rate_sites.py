@@ -6,7 +6,7 @@
 - 계좌의 두 율을 정하는 자리는 프리셋을 넘기는 둘과 저장된 행을 읽는 하나뿐이고, DB에
   쓰는 문장은 계좌 서비스와 마이그레이션의 것뿐이다.
 - 율을 DB에 쓰는 계좌 서비스의 두 메서드는 율의 범위를 검사한다.
-- 세 프리셋이 같은 두 상수를 가리킨다.
+- 국내와 가짜의 세 프리셋은 같은 두 상수를, 해외의 프리셋은 자기 두 상수를 가리킨다.
 
 보지 않는 것: ``dataclasses.replace`` 와 이름을 이어 붙인 ``setattr``.
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -55,6 +55,8 @@ WRITES = Counter(
     {(SERVICE, "INSERT"): 1, (SERVICE, "UPDATE"): 1, (MIGRATION, "UPDATE"): 1}
 )
 DOMESTIC = ("DOMESTIC_BUY_COMMISSION_RATE", "DOMESTIC_SELL_COMMISSION_RATE")
+OVERSEAS = ("OVERSEAS_BUY_COMMISSION_RATE", "OVERSEAS_SELL_COMMISSION_RATE")
+PRESET_RATES = Counter({(PRESETS, DOMESTIC): 3, (PRESETS, OVERSEAS): 1})
 
 CHECK = "_reject_invalid_rates"
 WRITE = re.compile(r"\b(INSERT|UPDATE)\s+(?:INTO\s+)?accounts\b")
@@ -203,8 +205,8 @@ def test_the_rates_cannot_change_while_the_server_runs() -> None:
     assert set(RATES) <= STRUCTURAL_FIELDS
 
 
-def test_the_three_presets_point_at_the_same_rates(sources: Sources) -> None:
-    assert made(sources, "BrokerPreset") == Counter({(PRESETS, DOMESTIC): 3})
+def test_every_preset_points_at_its_rates(sources: Sources) -> None:
+    assert made(sources, "BrokerPreset") == PRESET_RATES
 
 
 # ── 대조군 ───────────────────────────────────────────────
@@ -285,4 +287,4 @@ def test_a_store_without_the_check_is_seen(
 
 def test_a_preset_with_its_own_rate_is_seen(sources: Sources) -> None:
     changed = swap(sources, PRESETS, f"={DOMESTIC[0]}", "=Decimal('0')")
-    assert made(changed, "BrokerPreset") != Counter({(PRESETS, DOMESTIC): 3})
+    assert made(changed, "BrokerPreset") != PRESET_RATES

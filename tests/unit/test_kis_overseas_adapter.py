@@ -374,9 +374,9 @@ async def test_no_order_is_ever_sent(is_paper: bool, connected: bool) -> None:
 
 
 @pytest.mark.parametrize("is_paper", [False, True, None])
-def test_no_order_type_is_accepted(is_paper: bool | None) -> None:
+def test_only_a_limit_order_is_accepted(is_paper: bool | None) -> None:
     config = {} if is_paper is None else {"is_paper": is_paper}
-    assert KISOverseasAdapter.accepted_order_types(config) == frozenset()
+    assert KISOverseasAdapter.accepted_order_types(config) == {"limit"}
 
 
 # ── 아직 없는 조회 ──────────────────────────────────────────────────────────

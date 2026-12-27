@@ -176,8 +176,11 @@ async def test_the_other_adapters_have_no_bars(name: str) -> None:
     assert wire.calls == []
 
 
-def test_the_registry_is_these_three() -> None:
-    assert set(BROKER_REGISTRY) == {"kis-domestic", "test", "mock"}
+def test_only_the_overseas_adapter_has_bars() -> None:
+    assert {
+        name for name, cls in BROKER_REGISTRY.items() if hasattr(cls, "get_ohlcv")
+    } == {"kis-overseas"}
+    assert len(BROKER_REGISTRY) == 4
 
 
 # ── 요청 ────────────────────────────────────────────────────────────────────
