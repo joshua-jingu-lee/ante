@@ -23,6 +23,7 @@ import pytest
 
 import ante.gateway.gateway as gateway_module
 from ante.account.models import TradingMode
+from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from tests.unit._ending_rig import (
     CANCEL,
@@ -534,6 +535,42 @@ async def test_an_order_cut_at_the_broker_is_pending_until_its_failure_is_handle
     assert (held, seen.pending, seen.cancelled) == ([[ORDER]], [], True)
 
 
+@pytest.mark.parametrize("side", SIDES)
+async def test_an_unforeseen_failure_does_not_hide_the_next_one(
+    made: Ends, monkeypatch: pytest.MonkeyPatch, side: str
+) -> None:
+    """처리의 앞의 예외로 끝난 스톱지정가의 알림이 코드 없는 뒤의 실패를 막지 않는다."""
+    told = NoticeInterval()
+
+    async def early(_: Any) -> bool:
+        raise InjectedError("앞의 조회")
+
+    titles = []
+    for name in ("early", "early", "tripped", "tripped"):
+        event = await made.ready(NEW, "stop_limit", side)
+        made.gateway._stop_failures_told = told
+        with monkeypatch.context() as patch:
+            if name == "early":
+                patch.setattr(made.gateway, "_skips_broker_submit", early)
+            else:
+                await SITUATIONS[NEW][name](made)
+            seen = await made.publish(NEW, event)
+        assert [end.error_code for end in seen.refusals] == [""]
+        titles.append(seen.titles)
+    assert titles == [[LOST], [], [LOST], []]
+
+
+@pytest.mark.parametrize("kind", ["market", "limit"])
+async def test_a_cut_order_without_a_notice_takes_no_interval(
+    made: Ends, kind: str
+) -> None:
+    event = await made.ready(NEW, kind)
+    with made.cuts.cutting(1):
+        seen = await made.publish(NEW, event)
+    assert (len(seen.refusals), seen.titles) == (1, [])
+    assert len(made.gateway._stop_failures_told) == 0
+
+
 # ── 놓는 요청과 남이 맡은 요청 ──
 
 
@@ -560,6 +597,7 @@ async def test_an_unmarked_order_of_a_virtual_account_ends_as_a_failure(
     assert (end.error_message, end.error_code) == ("virtual_order_not_handled", "")
     assert (seen.sent, seen.reserved, seen.rows) == (0, 0.0, ["failed"])
     assert seen.titles == []
+    assert len(made.gateway._stop_failures_told) == 0
 
 
 @pytest.mark.parametrize("registered", [True, False])

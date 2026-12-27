@@ -681,14 +681,21 @@ class APIGateway:
             )
 
     async def _tell_stop_limit_failed(
-        self, event: OrderApprovedEvent, error_code: str, reason: str
+        self, event: OrderApprovedEvent, error_code: str, reason: str, *, lane: str
     ) -> None:
         """제 알림이 없는 실패의 스톱지정가를 알린다. 같은 것은 간격마다 한 번."""
         if event.order_type != "stop_limit" or error_code in _TOLD_REASONS:
             return
         if reason == _VIRTUAL_NOT_HANDLED_REASON:
             return
-        key = (event.bot_id, event.strategy_id, event.symbol, event.side, error_code)
+        key = (
+            event.bot_id,
+            event.strategy_id,
+            event.symbol,
+            event.side,
+            error_code,
+            lane,
+        )
         with self._stop_failures_told.claim(key) as due:
             if due:
                 await self._eventbus.publish(
@@ -701,9 +708,19 @@ class APIGateway:
                 )
 
     async def _fail_order(
-        self, event: OrderApprovedEvent, ending: Ending, error_code: str, reason: str
+        self,
+        event: OrderApprovedEvent,
+        ending: Ending,
+        error_code: str,
+        reason: str,
+        *,
+        lane: str = "",
     ) -> None:
-        """실패로 끝내고, 접수 여부 미상과 봇의 거부와 스톱지정가면 알림도 낸다."""
+        """실패로 끝내고, 접수 여부 미상과 봇의 거부와 스톱지정가면 알림도 낸다.
+
+        ``lane`` 은 끊김과 뜻밖의 예외를 가른다. 그 알림의 간격은 따로 재므로 뒤의
+        다른 실패의 알림을 막지 않는다.
+        """
         failed = OrderFailedEvent(
             account_id=event.account_id,
             order_id=event.order_id,
@@ -740,18 +757,19 @@ class APIGateway:
                     category="trade",
                 )
             )
-        await self._tell_stop_limit_failed(event, error_code, reason)
+        await self._tell_stop_limit_failed(event, error_code, reason, lane=lane)
 
     async def _refuse_order(
         self, event: OrderApprovedEvent, ending: Ending, error: BaseException
     ) -> None:
         """끝 없이 나온 새 주문을 끝낸다 — 증권사에 넘겼으면 접수 여부 미상이다."""
         handed = ending.work is not None and ending.work.handed
-        reason = str(error)
+        reason, lane = str(error), "unforeseen"
         if isinstance(error, asyncio.CancelledError):
+            lane = "cut"
             reason = _SUBMIT_CANCELLED_REASON if handed else _UNSENT_CANCELLED_REASON
         code = ORDER_OUTCOME_UNKNOWN if handed else _error_code(error)
-        await self._fail_order(event, ending, code, reason)
+        await self._fail_order(event, ending, code, reason, lane=lane)
 
     @always_ends(OrderApprovedEvent, _refuse_order)
     async def _on_order_approved(

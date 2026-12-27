@@ -23,11 +23,15 @@ from ante.eventbus.events import (
     OrderFailedEvent,
     OrderSubmittedEvent,
 )
+from ante.notification.base import NotificationAdapter, NotificationLevel
+from ante.notification.service import NotificationService
 from tests.unit._bot_supervisor_fakes import Sleep, stop_all_waiting
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
+    BOT,
     COST,
     LIMIT,
+    LOST,
     LOT,
     Desk,
     Hands,
@@ -101,6 +105,121 @@ async def test_the_stop_cancels_again_what_it_cut(
         assert await desk.status(order_id) == "cancelled"
         assert desk.reserved() == {}
     assert desk.problems() == []
+
+
+async def _cut_stop_limit(desk: Desk, side: str) -> None:
+    """정지가 보내기 전의 스톱지정가를 끊고, 봇을 다시 시작한다."""
+    entered = asyncio.Event()
+
+    async def held(account_id: str) -> Any:
+        entered.set()
+        await asyncio.Event().wait()
+
+    real, desk.accounts.get_broker = desk.accounts.get_broker, held
+    desk.script.signals = [stop_limit(side)]
+    desk.script.step.set()
+    try:
+        await within(entered.wait())
+        await desk.stop()
+    finally:
+        desk.accounts.get_broker = real
+    desk.script.step.clear()
+    assert desk.manager is not None
+    await desk.manager.start_bot(BOT)
+
+
+async def _disconnected(desk: Desk) -> None:
+    async def get_broker(account_id: str) -> Any:
+        raise ConnectionError("연결 없음")
+
+    desk.accounts.get_broker = get_broker
+
+
+async def _breaker_open(desk: Desk) -> None:
+    breaker = desk.broker.circuit_breaker
+    for _ in range(breaker._failure_threshold):
+        breaker.record_failure()
+
+
+CAUSES = [_disconnected, _breaker_open]
+"오류 코드가 없는 실패."
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("cause", CAUSES)
+@pytest.mark.parametrize("cuts", [1, 2])
+async def test_a_cut_stop_limit_does_not_hide_the_next_failure(
+    desk: Desk, cause: Callable[[Desk], Awaitable[None]], side: str, cuts: int
+) -> None:
+    """끊긴 것의 알림은 이어져도 6시간에 하나이고, 뒤의 실패는 제 알림을 낸다."""
+    sender = Sender()
+    service = NotificationService(sender, desk.bus)
+    service.subscribe()
+    try:
+        for _ in range(cuts):
+            await _cut_stop_limit(desk, side)
+        assert desk.titles().count(LOST) == 1
+        await cause(desk)
+        for _ in range(2):
+            await desk.give(stop_limit(side))
+        assert desk.codes() == [""] * (cuts + 2)
+        assert desk.titles().count(LOST) == 2
+        await until(lambda: sender.titles.count(LOST) == 2, "두 알림의 전송")
+    finally:
+        await within(service.stop())
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+async def test_a_cut_stop_limit_is_told_after_another_failure(
+    desk: Desk, side: str
+) -> None:
+    real = desk.accounts.get_broker
+    await _disconnected(desk)
+    await desk.give(stop_limit(side))
+    desk.accounts.get_broker = real
+    await _cut_stop_limit(desk, side)
+    assert desk.titles().count(LOST) == 2
+
+
+class Sender(NotificationAdapter):
+    """보낸 알림의 제목을 적는다."""
+
+    def __init__(self) -> None:
+        self.titles: list[str] = []
+
+    async def send(self, level: NotificationLevel, message: str) -> bool:
+        return True
+
+    async def send_rich(
+        self,
+        level: NotificationLevel,
+        title: str,
+        body: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        self.titles.append(title)
+        return True
+
+
+async def test_the_failure_after_a_cut_cancel_is_sent_too(desk: Desk) -> None:
+    """같은 주문의 끊긴 취소와 뒤의 취소의 실패는 글이 달라 전송에서 합쳐지지 않는다."""
+    sender = Sender()
+    service = NotificationService(sender, desk.bus)
+    service.subscribe()
+    try:
+        await _cancel_in_flight(desk)
+        [placed] = desk.exchange.orders.values()
+        placed.open = False
+        stopping = asyncio.ensure_future(desk.stop())
+        try:
+            await until(lambda: NOT_CANCELLED in desk.titles(), "끊긴 취소의 알림")
+        finally:
+            desk.exchange.gate.set()
+            await within(stopping)
+        assert desk.titles().count(NOT_CANCELLED) == 2
+        await until(lambda: sender.titles.count(NOT_CANCELLED) == 2, "두 알림의 전송")
+    finally:
+        await within(service.stop())
 
 
 async def _sweeping(desk: Desk) -> list[str]:

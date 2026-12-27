@@ -416,8 +416,8 @@ def test_control_another_subscriber_is_caught() -> None:
         ),
         (
             _GATEWAY,
-            "        await self._fail_order(event, ending, code, reason)\n",
-            "        self._fail_order(event, ending, code, reason)\n",
+            "        await self._fail_order(event, ending, code, reason, lane=lane)\n",
+            "        self._fail_order(event, ending, code, reason, lane=lane)\n",
         ),
         (
             _ENDING,
