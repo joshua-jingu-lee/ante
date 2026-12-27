@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import logging
 import re
@@ -102,11 +103,15 @@ class ListedSymbol:
 
 @dataclass(frozen=True)
 class Listing:
-    """해석한 세 파일. ``overlapping`` 의 종목은 ``symbols`` 에 없다."""
+    """해석한 세 파일. ``overlapping`` 의 종목은 ``symbols`` 에 없다.
+
+    ``unclear`` 는 겹친 종목과, 뜻을 모르고 뺀 행에만 있는 종목이다.
+    """
 
     symbols: Mapping[str, ListedSymbol]
     overlapping: frozenset[str]
     dropped: Mapping[str, int]
+    unclear: frozenset[str]
 
 
 def ante_symbol(broker_symbol: str) -> str:
@@ -145,10 +150,12 @@ def parse_listing(files: Mapping[USExchange, bytes]) -> Listing:
             )
         dropped += refused
     overlapping = frozenset(key for key in found if len(origins[key]) > 1)
+    symbols = {key: row for key, row in found.items() if key not in overlapping}
     return Listing(
-        symbols={key: row for key, row in found.items() if key not in overlapping},
+        symbols=symbols,
         overlapping=overlapping,
         dropped={why: n for why, n in dropped.items() if why not in _UNDERSTOOD},
+        unclear=frozenset(origins.keys() - symbols.keys()),
     )
 
 
@@ -204,6 +211,14 @@ async def load_listing(fetch: Fetch) -> Listing:
     for reason, count in listing.dropped.items():
         logger.warning("미국 종목 마스터에서 뺀 행 %d건: %s", count, reason)
     return listing
+
+
+async def fetch_public_listing() -> Listing:
+    """계좌와 인증 없이 세션을 열어 목록을 한 번 받고 닫는다."""
+    import aiohttp
+
+    async with aiohttp.ClientSession() as session:
+        return await load_listing(functools.partial(download, session))
 
 
 class OverseasListing:

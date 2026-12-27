@@ -22,11 +22,11 @@ Instrument 모듈은 **종목 마스터 데이터를 중앙 관리하는 모듈*
 
 ### TTL 기반 메모리 캐시
 
-한국 상장 종목 ~2,500개는 전체를 메모리에 적재해도 합리적인 수준이다.
+한국 상장 종목 ~2,500개는 전체를 메모리에 적재해도 합리적인 수준이다. 미국을 동기화하면 어림으로 1만 건쯤이 더해진다.
 `initialize()` 시 전체 로드 후 `bulk_upsert()` 시 캐시도 즉시 갱신한다(`delisted`로 상폐 표시한 종목은 제외).
 `get_name()`은 동기 메서드로 제공하여 알림 핸들러 등에서 `await` 없이 호출 가능하다.
 
-캐시는 `cache_ttl_seconds` (기본 3600초) 경과 후 자동 만료되며, 다음 조회 시 DB에서 재로드된다.
+캐시는 `cache_ttl_seconds` (기본 3600초) 경과 후 자동 만료되며, 다음 `get` 호출 때 DB에서 재로드된다. 도는 서버의 이름(`get_name`·`format_label`)은 명령으로 받은 것을 다음 기동에 읽는다.
 `time.monotonic()` 기반으로 캐시 로드 시각을 추적한다.
 
 ### exchange 기본값 "KRX"
@@ -94,14 +94,16 @@ ante instrument search <keyword> [--limit 20] [--listed-only] [--db-path <경로
 ### `ante instrument sync`
 
 ```
-ante instrument sync [--exchange KRX] [--db-path <경로>]
+ante instrument sync [--exchange KRX|US] [--db-path <경로>]
 ```
 
-증권사의 공개 종목 마스터 파일(코스피·코스닥)에서 종목 마스터 데이터를 받아 DB에 동기화한다.
+증권사의 공개 종목 마스터 파일(`KRX`는 코스피·코스닥, `US`는 미국의 세 거래소)에서 종목 마스터 데이터를 받아 DB에 동기화한다.
 
 증권사의 공개 종목 마스터 파일을 인증(토큰 발급) 없이 내려받으며, 설정 파일의 `[broker]` 절과 계좌의 인증값을 쓰지 않는다. 받은 목록이 비면 `INSTRUMENT_SYNC_FAILED`다. 코스피·코스닥 중 한 시장이라도 받지 못하면(그 시장이 0건인 경우 포함) 받은 목록 전체를 버리고 같은 `INSTRUMENT_SYNC_FAILED`(종료 1)로 끝나며, 상폐 표시와 등록·갱신을 하지 않는다(서버 기동의 종목 적재는 받은 시장만 적재한다).
 
-이번 목록에 없는 상장 종목의 상폐 표시와 목록의 등록·갱신은 한 트랜잭션이라, 쓰는 도중에 실패하면 이 동기화의 상폐 표시와 등록·갱신은 어느 것도 반영되지 않는다.
+이번 목록에 없는 상장 종목의 상폐 표시와 목록의 등록·갱신은 한 트랜잭션이라, 쓰는 도중에 실패하면 이 동기화의 상폐 표시와 등록·갱신은 어느 것도 반영되지 않는다. 서버가 도는 동안 실행하면 이 명령의 쓰기가 끝날 때까지 서버의 쓰기가 기다린다. 기다림이 5초를 넘기면 서버의 그 쓰기가 실패한다. 잰 값(개발 기기, 1만 3천 행)은 보통의 동기화가 0.3~0.8초, 전량 교체가 1.2초다.
+
+`US`는 세 파일 가운데 하나라도 받지 못하거나 꼴이 다르면 `INSTRUMENT_SYNC_FAILED`(종료 1)로 끝나고 아무것도 쓰지 않는다. 뜻을 모르는 종목([겹친 종목](../broker-adapter/09-kis-overseas-adapter.md#거래소와-종목)과, 글자나 유형이나 통화를 몰라 뺀 행에만 있는 종목)은 저장하지 않고, 이미 저장된 행은 이름도 상장 표시도 그대로 둔다. 출력의 `overlapping`은 겹친 종목의 수이고 `dropped`는 뜻을 모르고 뺀 행의 수다. `dropped`는 지수와 워런트와 달러가 아닌 행을 세지 않는다.
 
 ### `ante instrument import <filepath>`
 
@@ -111,7 +113,7 @@ ante instrument import <filepath> [--dry-run] [--db-path <경로>]
 
 CSV/JSON 파일에서 종목 데이터를 일괄 등록/갱신한다. 파일 확장자로 형식을 자동 감지한다. `--dry-run` 옵션으로 실제 반영 없이 미리 확인 가능.
 
-DB에 접근하기 전에(`--dry-run`에서도) 모든 행을 검사해, 거부할 행이 있으면 아무것도 쓰지 않고 실패한다. 첫 행에 `symbol`·`exchange` 키가 없는 경우, 객체가 아닌 행, KRX가 아닌 정본 거래소의 행에 `symbol` 값이 없는 경우(키 없음·`null`·CSV의 빠진 칸)의 거부 코드는 `INSTRUMENT_MISSING_COLUMNS`이고, 거부할 행이 여럿이면 그 가운데 하나만 보고한다. 쓰기는 한 트랜잭션이라, 쓰는 도중에 실패하면 이 가져오기의 어떤 행도 반영되지 않는다.
+DB에 접근하기 전에(`--dry-run`에서도) 모든 행을 검사해, 거부할 행이 있으면 아무것도 쓰지 않고 실패한다. 첫 행에 `symbol`·`exchange` 키가 없는 경우, 객체가 아닌 행, KRX가 아닌 정본 거래소의 행에 `symbol` 값이 없는 경우(키 없음·`null`·CSV의 빠진 칸)의 거부 코드는 `INSTRUMENT_MISSING_COLUMNS`이고, `KRX`와 `US`의 행의 종목이 [꼴](../core/core.md#krx-symbol-shape)과 다르면 `INSTRUMENT_INVALID_SYMBOL`이다. 거부할 행이 여럿이면 그 가운데 하나만 보고한다. 쓰기는 한 트랜잭션이라, 쓰는 도중에 실패하면 이 가져오기의 어떤 행도 반영되지 않는다.
 
 > 파일 구조: [docs/architecture/generated/project-structure.md](../../architecture/generated/project-structure.md) 참조
 

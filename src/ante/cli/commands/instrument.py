@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import click
 
+from ante.broker.exceptions import BrokerError
+from ante.broker.kis_overseas_listing import fetch_public_listing
 from ante.cli.db_context import open_cli_db
 from ante.cli.formatter import CommandResult, table_lines
 from ante.cli.middleware import require_auth, require_scope
@@ -22,9 +26,59 @@ from ante.contracts.cli_errors import (
     InstrumentSyncSourceUnsupportedError,
 )
 from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
-from ante.core.market_data_vocab import is_krx_symbol
+from ante.core.market_data_vocab import symbol_fits, symbol_shape
 
-_SYNC_SUPPORTED_EXCHANGES: frozenset[str] = frozenset({"KRX"})
+
+@dataclass(frozen=True)
+class _Received:
+    """받은 종목. ``unclear`` 는 상폐로 적지 않고, ``counts`` 는 출력에 더 싣는다."""
+
+    items: list[dict[str, Any]]
+    unclear: frozenset[str] = frozenset()
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+async def _receive_krx() -> _Received:
+    """국내의 공개 종목 마스터."""
+    from ante.broker.kis import KISAdapter
+
+    raw = await KISAdapter.fetch_public_instruments()
+    if not raw:
+        raise InstrumentSyncFailedError("종목 데이터를 가져오지 못했습니다.")
+    return _Received(raw)
+
+
+async def _receive_us() -> _Received:
+    """미국의 공개 종목 마스터. 뜻을 모르는 종목은 저장할 것에 들지 않는다."""
+    try:
+        listing = await fetch_public_listing()
+    except BrokerError as exc:
+        raise InstrumentSyncFailedError(str(exc)) from exc
+    if not listing.symbols:
+        raise InstrumentSyncFailedError(
+            f"저장할 종목이 없습니다(겹친 종목 {len(listing.overlapping)}건)"
+        )
+    items = [
+        {
+            "symbol": row.symbol,
+            "name": row.name,
+            "name_en": row.name_en,
+            "instrument_type": row.instrument_type,
+        }
+        for row in listing.symbols.values()
+    ]
+    counts = {
+        "overlapping": len(listing.overlapping),
+        "dropped": sum(listing.dropped.values()),
+    }
+    return _Received(items, listing.unclear, counts)
+
+
+_SYNC_SOURCES: dict[str, Callable[[], Awaitable[_Received]]] = {
+    "KRX": _receive_krx,
+    "US": _receive_us,
+}
+_COUNT_LABELS = {"overlapping": "겹침", "dropped": "뺀 행"}
 
 
 def _allowed_exchanges_hint() -> str:
@@ -100,7 +154,7 @@ def instrument_list(
 
 
 @instrument.command()
-@click.option("--exchange", default="KRX", help="거래소 (기본: KRX)")
+@click.option("--exchange", default="KRX", help="거래소 (KRX 또는 US, 기본: KRX)")
 @click.option("--db-path", default=None, help="DB 경로 (미지정 시 config_dir 기반)")
 @click.pass_context
 @require_auth
@@ -111,7 +165,6 @@ def sync(
     db_path: str | None,
 ) -> CommandResult:
     """증권사의 공개 종목 마스터 파일로 종목 마스터 데이터를 동기화."""
-    from ante.broker.kis import KISAdapter
     from ante.instrument.models import Instrument
     from ante.instrument.service import InstrumentService
 
@@ -120,10 +173,10 @@ def sync(
             f"유효하지 않은 거래소: {exchange!r}. 허용 값: {_allowed_exchanges_hint()}"
         )
 
-    if exchange not in _SYNC_SUPPORTED_EXCHANGES:
-        supported = ", ".join(sorted(_SYNC_SUPPORTED_EXCHANGES))
+    if exchange not in _SYNC_SOURCES:
+        supported = ", ".join(sorted(_SYNC_SOURCES))
         raise InstrumentSyncSourceUnsupportedError(
-            "canonical 거래소이나 현재 sync source(KIS domestic/KRX)가 "
+            "canonical 거래소이나 현재 sync source가 "
             f"미지원합니다: {exchange!r} — invalid exchange 아님. "
             f"sync 지원 거래소: {supported}"
         )
@@ -140,12 +193,8 @@ def sync(
             old_symbols = {r["symbol"] for r in old_rows}
             old_listed = {r["symbol"] for r in old_rows if r["listed"]}
 
-            raw = await KISAdapter.fetch_public_instruments()
-
-            if not raw:
-                return {"error": "종목 데이터를 가져오지 못했습니다."}
-
-            new_symbols = {item["symbol"] for item in raw}
+            received = await _SYNC_SOURCES[exchange]()
+            new_symbols = {item["symbol"] for item in received.items}
 
             instruments = [
                 Instrument(
@@ -156,10 +205,10 @@ def sync(
                     instrument_type=item.get("instrument_type", ""),
                     listed=item.get("listed", True),
                 )
-                for item in raw
+                for item in received.items
             ]
 
-            delisted = old_listed - new_symbols
+            delisted = old_listed - new_symbols - received.unclear
             count = await svc.bulk_upsert(
                 instruments, delisted=[(sym, exchange) for sym in delisted]
             )
@@ -171,12 +220,10 @@ def sync(
                 "new": new_count,
                 "updated": updated_count,
                 "delisted": len(delisted),
+                **received.counts,
             }
 
     result = asyncio.run(_run())
-
-    if "error" in result:
-        raise InstrumentSyncFailedError(result["error"])
 
     message = (
         f"동기화 완료: "
@@ -184,6 +231,9 @@ def sync(
         f"갱신 {result['updated']}건, "
         f"상폐 {result['delisted']}건"
     )
+    for key, label in _COUNT_LABELS.items():
+        if key in result:
+            message += f", {label} {result[key]}건"
     payload = {"sync_result": result, "message": message}
     return CommandResult(data=payload, text=(message,))
 
@@ -233,6 +283,19 @@ def search(
 
     columns = ["symbol", "exchange", "name", "name_en", "type"]
     return CommandResult(data=results, text=tuple(table_lines(results, columns)))
+
+
+def _refuse_shape(idx: int, row: dict[str, Any], exchange: str) -> None:
+    """꼴이 다른 종목을 거부한다. ``KRX`` 밖의 없는 값은 뒤의 검사가 거부한다."""
+    symbol = row.get("symbol", "")
+    if exchange != "KRX" and row.get("symbol") is None:
+        return
+    if not symbol_fits(exchange, symbol):
+        raise InstrumentInvalidSymbolError(
+            f"유효하지 않은 종목 코드: {symbol!r} "
+            f"(행 {idx + 1}, exchange={exchange!r}, "
+            f"{exchange} {symbol_shape(exchange)})."
+        )
 
 
 @instrument.command("import")
@@ -302,14 +365,7 @@ def instrument_import(
                 f"허용 값: {_allowed_exchanges_hint()}"
             )
 
-        if isinstance(row_exchange, str) and row_exchange == "KRX":
-            row_symbol = r.get("symbol", "")
-            if not is_krx_symbol(row_symbol):
-                raise InstrumentInvalidSymbolError(
-                    f"유효하지 않은 종목 코드: {row_symbol!r} "
-                    f"(행 {idx + 1}, exchange={row_exchange!r}, "
-                    f"KRX 6자리 숫자)."
-                )
+        _refuse_shape(idx, r, row_exchange)
 
     for idx, r in enumerate(records):
         if r.get("symbol") is None:

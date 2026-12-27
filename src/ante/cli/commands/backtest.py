@@ -80,8 +80,9 @@ def run(
     from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
     from ante.core.market_data_vocab import (
         CANONICAL_TIMEFRAMES,
-        is_krx_symbol,
         is_valid_timeframe,
+        symbol_fits,
+        symbol_shape,
     )
 
     data_path = resolve_data_path(ctx, data_path)
@@ -120,13 +121,12 @@ def run(
                 f"유효하지 않은 종목 코드: {symbols!r}. "
                 "빈 종목 코드를 포함할 수 없습니다."
             )
-        if exchange == "KRX":
-            for seg in parsed:
-                if not is_krx_symbol(seg):
-                    raise BacktestInvalidSymbolError(
-                        f"유효하지 않은 종목 코드: {seg!r}. "
-                        "KRX 종목 코드는 6자리 숫자여야 합니다."
-                    )
+        for seg in parsed:
+            if not symbol_fits(exchange, seg):
+                raise BacktestInvalidSymbolError(
+                    f"유효하지 않은 종목 코드: {seg!r}. "
+                    f"{exchange} 종목 코드는 {symbol_shape(exchange)}여야 합니다."
+                )
 
     config = {
         "strategy_path": strategy_path,
