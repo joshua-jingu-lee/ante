@@ -382,6 +382,46 @@ async def test_an_unknown_result_is_not_a_pass(
     assert seen.of(BotStopEvent) == []
 
 
+class _Says(str):
+    """담긴 글과 다른 글로 보이는 결과."""
+
+    shown: str
+
+    def __str__(self) -> str:
+        return self.shown
+
+
+def _says(word: str, shown: str) -> Any:
+    made = _Says(word)
+    made.shown = shown
+    assert (str.__str__(made), str(made)) == (word, shown)
+    return made
+
+
+@pytest.mark.parametrize("tier", ["account", "strategy"])
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("lane", [NEW, MODIFY])
+@pytest.mark.parametrize(
+    ("word", "shown"), [("reject", "pass"), ("block", "pass"), ("pass", "reject")]
+)
+async def test_the_word_a_result_holds_is_its_meaning(
+    made: Bench, word: str, shown: str, lane: str, side: str, tier: str
+) -> None:
+    """보이는 글이 아니라 담긴 글로 판정한다."""
+    if lane == MODIFY:
+        await made.rest(side)
+    made.reset()
+    rule = _Odd(_says(word, shown))
+    if tier == "account":
+        made.engine.add_account_rule(rule)
+    else:
+        made.engine.add_strategy_rule(STRATEGY, rule)
+    seen = await made.publish(made.request(side) if lane == NEW else made.modify())
+    seen.assert_addressed()
+    passed = (int(lane == NEW), 1, [])
+    assert seen.outcome == (passed if word == "pass" else (0, 0, ["odd"]))
+
+
 REFUSES = {
     RuleResult.PASS: False,
     RuleResult.WARN: False,
