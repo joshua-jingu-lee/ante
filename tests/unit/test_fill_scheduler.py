@@ -16,7 +16,6 @@ import pytest
 from ante.broker import fill_scheduler as fill_scheduler_module
 from ante.broker.exceptions import APIError, CircuitOpenError
 from ante.broker.fill_scheduler import (
-    _KST,
     LOOP_BACKOFF_MULTIPLIER_CAP,
     MIN_POLL_INTERVAL,
     CatchUpResult,
@@ -26,6 +25,7 @@ from ante.broker.fill_scheduler import (
 )
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.time import account_zone
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
 from ante.trade.fill_applier import FillApplier
@@ -38,6 +38,7 @@ ACCT = "acct-A"
 # 이 파일의 어떤 날짜 리터럴과도 겹치지 않는 날의 KST 정오 (#3329).
 FIXED_NOW = datetime(2026, 3, 4, 3, 0, 0, tzinfo=UTC)
 DATE = business_date_kst(FIXED_NOW)
+SEOUL = account_zone("Asia/Seoul")
 
 
 @pytest.fixture(autouse=True)
@@ -765,35 +766,35 @@ def test_business_date_kst_crosses_utc_midnight():
 
 def test_normalize_history_date_yyyymmdd_passthrough():
     """YYYYMMDD(KIS ord_dt)는 그대로 통과한다 (회귀 방지)."""
-    assert _normalize_history_date("20260102") == "20260102"
+    assert _normalize_history_date("20260102", SEOUL) == "20260102"
 
 
 def test_normalize_history_date_iso_tzaware_to_kst_business_date():
     """tz-aware ISO timestamp → KST 영업일 YYYYMMDD (Test/Mock 어댑터 형식)."""
     # 2026-01-02 09:01 UTC == 2026-01-02 18:01 KST.
-    assert _normalize_history_date("2026-01-02T09:01:00+00:00") == "20260102"
+    assert _normalize_history_date("2026-01-02T09:01:00+00:00", SEOUL) == "20260102"
 
 
 def test_normalize_history_date_iso_tzaware_crosses_kst_midnight():
     """UTC 자정 직전 tz-aware ISO → KST 익일 영업일로 환산."""
     # 2026-01-02 23:30 UTC == 2026-01-03 08:30 KST.
-    assert _normalize_history_date("2026-01-02T23:30:00+00:00") == "20260103"
+    assert _normalize_history_date("2026-01-02T23:30:00+00:00", SEOUL) == "20260103"
 
 
 def test_normalize_history_date_naive_iso_assumes_utc():
     """tzinfo 없는 naive ISO 는 UTC 로 가정 후 KST 영업일로 환산."""
     # naive 2026-01-02 09:01 → UTC 가정 == 2026-01-02 18:01 KST.
-    assert _normalize_history_date("2026-01-02T09:01:00") == "20260102"
+    assert _normalize_history_date("2026-01-02T09:01:00", SEOUL) == "20260102"
 
 
 def test_normalize_history_date_empty_returns_empty():
     """빈 문자열은 빈 문자열 → 호출부 to_date fallback."""
-    assert _normalize_history_date("") == ""
+    assert _normalize_history_date("", SEOUL) == ""
 
 
 def test_normalize_history_date_unparseable_returns_empty():
     """파싱 불가 문자열은 빈 문자열 → 호출부 to_date fallback."""
-    assert _normalize_history_date("not-a-date") == ""
+    assert _normalize_history_date("not-a-date", SEOUL) == ""
 
 
 class _SpyApplier:
@@ -933,7 +934,7 @@ async def test_catch_up_recovers_iso_timestamp_end_to_end(tracker, applier):
     # 같은 영업일을 보장한다 (#2277: UTC 저녁이면 hour=3 UTC 구성이 KST 익일로
     # 넘어가 business_date_kst != DATE 가 되는 wall-clock flaky 제거).
     ref = datetime.strptime(DATE, "%Y%m%d").replace(
-        hour=12, minute=0, second=0, tzinfo=_KST
+        hour=12, minute=0, second=0, tzinfo=SEOUL
     )
     iso_ts = ref.isoformat()
     assert business_date_kst(datetime.fromisoformat(iso_ts)) == DATE
@@ -1798,17 +1799,24 @@ FIXED_DAY = "20260529"
 
 
 @pytest.fixture
-def fixed_business_day(monkeypatch):
-    """fill_scheduler 의 오늘 영업일을 FIXED_DAY 로 고정한다."""
-    import ante.broker.fill_scheduler as fill_scheduler_module
+def fixed_business_day():
+    """시계를 FIXED_DAY 의 한국 정오에 둔다."""
+    noon = datetime.strptime(FIXED_DAY, "%Y%m%d").replace(hour=12, tzinfo=SEOUL)
+    with clock.use_clock(ManualClock(noon)):
+        yield FIXED_DAY
 
-    real = fill_scheduler_module.business_date_kst
 
-    def _fixed(when=None):
-        return FIXED_DAY if when is None else real(when)
-
-    monkeypatch.setattr(fill_scheduler_module, "business_date_kst", _fixed)
-    return FIXED_DAY
+async def test_fixed_business_day_is_the_day_of_the_poll(
+    tracker, applier, fixed_business_day
+):
+    """픽스처가 헛돌지 않는다: 폴의 오늘이 그 날이고 전날의 주문만 만료된다."""
+    for number, day in (("0001", "20260528"), ("0002", FIXED_DAY)):
+        await _seed_on(tracker, day, order_id=number, broker_order_id=number)
+    broker = FakeBroker(history=[])
+    await _late_sched(broker, tracker, applier[0]).catch_up_once()
+    assert broker.last_args == ("20260528", FIXED_DAY)
+    assert (await tracker.get("0001")).status == "expired"
+    assert (await tracker.get("0002")).status == "open"
 
 
 async def test_fallback_skipped_when_excess_exceeds_ordered(

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ante.account.scoping import require_account_id
+from ante.account.timezone import day_zone
 from ante.core import clock
-from ante.core.time import business_date_kst
+from ante.core.time import business_date
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -24,6 +26,19 @@ logger = logging.getLogger(__name__)
 def _utc_now_text() -> str:
     """시계의 현재 UTC 시각을 ``YYYY-MM-DD HH:MM:SS`` 로."""
     return clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _submitted_moment(event: OrderSubmittedEvent) -> datetime:
+    """제출의 시각. 이벤트의 시각이 없거나 시간대가 없으면 경고하고 지금이다."""
+    stamp = event.timestamp
+    if isinstance(stamp, datetime) and stamp.utcoffset() is not None:
+        return stamp
+    logger.warning(
+        "제출 이벤트의 시각을 읽지 못해 지금으로 적는다: order_id=%s timestamp=%r",
+        event.order_id,
+        stamp,
+    )
+    return clock.now(UTC)
 
 
 class OrderStatus(StrEnum):
@@ -199,10 +214,20 @@ class OrderTracker:
     캐시는 **commit 된 DB 상태의 미러**일 뿐 진리원이 아니다(DB 가 SSOT).
     """
 
-    def __init__(self, db: Database, outbox: FillOutbox | None = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        outbox: FillOutbox | None = None,
+        day_zone: Callable[[str], tzinfo] = lambda _: day_zone(None),
+    ) -> None:
         self._db = db
         self._outbox = outbox
+        self._day_zone = day_zone
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
+
+    def day_zone(self, account_id: str) -> tzinfo:
+        """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
+        return self._day_zone(account_id)
 
     async def initialize(self) -> None:
         """스키마 생성 + open 캐시 warm.
@@ -334,6 +359,7 @@ class OrderTracker:
                 event.broker_order_id,
             )
             return
+        moment = _submitted_moment(event)
         await self.open(
             order_id=event.order_id,
             account_id=event.account_id,
@@ -344,8 +370,8 @@ class OrderTracker:
             side=event.side,
             order_type=event.order_type,
             ordered_qty=event.quantity,
-            submitted_date=business_date_kst(event.timestamp),
-            submitted_at=event.timestamp.isoformat() if event.timestamp else None,
+            submitted_date=business_date(moment, self.day_zone(event.account_id)),
+            submitted_at=moment.isoformat(),
             order_price=event.price,
             exchange=event.exchange,
             stop_price=event.stop_price,
