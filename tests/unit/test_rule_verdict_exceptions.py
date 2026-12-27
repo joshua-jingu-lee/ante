@@ -9,7 +9,6 @@
 
 - ``FILLED``: ``rule-engine/07`` 이 매도와 정정에 ``0.0`` 의 채움을 정한 조회. 매수는
   제 사유로 거부한다.
-- ``ACCOUNT_FIELDS``: ``RuleContext`` 의 필드 설명이 기본값을 정한 계좌의 필드.
 - ``OWN_REASON``: 실패의 사유를 스펙이 따로 정한 조회.
 - ``WORDING``: 사유의 글을 만드는 변환. 대신하는 글이 들어갈 뿐 판정은 같다.
 - ``DEVICE``: 예외를 거부로 끝내는 장치 자체의 호출. 이것이 실패한 정정은 승인이
@@ -77,10 +76,6 @@ FILLED: dict[Call, str] = {
         "service.get_realized_pnl(",
     ): "positions_unavailable",
 }
-ACCOUNT_FIELDS: set[Call] = {
-    ("_on_order_request", "self._account_service.get("),
-    ("_on_order_modify", "self._account_service.get("),
-}
 OWN_REASON: dict[Call, str] = {
     (
         "_resolve_account_meta",
@@ -115,6 +110,7 @@ UNREACHED: dict[Call, str] = {
     ("_exception_detail", "type("): "글이 빈 예외의 글",
     ("_order_type_refusal_reason", "_safe_repr("): "문자열이 아닌 유형의 글",
     ("_join_market_price", "entry[0].done("): "같은 종목의 시세를 함께 묻는 때",
+    ("_read_account", "LookupError("): "계좌 서비스도 받은 계좌도 없는 조립",
     ("_tell_refusal", "logger.exception("): "거부를 낸 뒤의 알림의 실패",
     ("_tell_refusal", "_safe_str(event.bot_id)"): "거부를 낸 뒤의 알림의 실패",
     ("guarded", "logger.exception("): "거부를 부르다 난 예외",
@@ -184,8 +180,8 @@ class _Cell:
 
     @property
     def exploded(self) -> bool:
-        """룰이 이미 예외를 내, 거부를 부르는 장치의 안에서 또 예외가 나는 칸이다."""
-        return self.scenario.name == "exploded"
+        """이미 예외가 나, 거부를 부르는 장치의 안에서 또 예외가 나는 칸이다."""
+        return self.scenario.name in ("exploded", "no-fields")
 
     @property
     def evaluated(self) -> int:
@@ -215,9 +211,7 @@ def _problem(
         same = (*outcome[:2], len(outcome[2])) == (*base[0][:2], len(base[0][2]))
         return None if same else f"글의 변환: {outcome}"
     filled = _listed(site, FILLED)
-    if _listed(site, ACCOUNT_FIELDS) or (
-        filled and (lane == MODIFY or cell.side == "sell")
-    ):
+    if filled and (lane == MODIFY or cell.side == "sell"):
         same = (outcome, cell.evaluated) == base
         return None if same else f"채운 값의 판정: {outcome} {cell.evaluated}"
     if site.function == "_await_or_nan":
@@ -279,7 +273,7 @@ async def test_a_call_that_always_fails_never_opens_the_way(
     """같은 호출이 부를 때마다 실패해도 승인도 요청도 없다."""
     marks = instrument(made)
     path = await _walk(made, marks, scenario)
-    passable = [WORDING, ACCOUNT_FIELDS, FILLED, {("_await_or_nan", "")}]
+    passable = [WORDING, FILLED, {("_await_or_nan", "")}]
     opened = []
     aside = {path[turn] for turn in marks.aside}
     for mark in dict.fromkeys(path):
@@ -398,60 +392,62 @@ async def test_a_failed_input_is_filled_and_the_rules_still_judge(
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
 @pytest.mark.parametrize("lane", [NEW, MODIFY])
-async def test_missing_account_fields_keep_their_defaults_and_the_rules_judge(
+async def test_missing_account_fields_are_refused_and_no_rule_judges(
     made: Bench, lane: str, side: str
 ) -> None:
-    """상태를 확인한 뒤의 계좌 조회만 실패하면 필드의 기본값으로 판정한다.
-
-    매수에도 걸린다. 통화와 거래 시간이 기본값과 다른 계좌를 열기 전에 다시 볼
-    한계다(에픽 #3848).
-    """
+    """상태를 확인한 뒤의 계좌 조회만 실패하면 거부 하나이고 룰의 평가는 0이다."""
     event = await _event(made, lane, side)
     account: Account = made.desk.account
     account.currency, account.timezone = "USD", "America/New_York"
     account.trading_hours_start, account.trading_hours_end = "09:30", "16:00"
     # 달러로 저장된 국내 계좌의 통화는 원화다 (#3920)
     own = ("KRW", "09:30", "16:00", "America/New_York", "active")
-    default = ("KRW", "09:00", "15:30", "Asia/Seoul", "active")
-    for fail_from, fields in ((0, own), (2, default)):
-        for result, outcome in (
-            (RuleResult.PASS, _sent_on(lane)),
-            (RuleResult.REJECT, (0, 0, ["scripted reject"])),
-        ):
-            made.reset()
-            made.accounts.fail_from = fail_from
-            rule = made.rule(result)
-            assert (await made.publish(event())).outcome == outcome
-            [c] = rule.seen
-            assert fields == (
-                c.currency,
-                c.trading_hours_start,
-                c.trading_hours_end,
-                c.timezone,
-                c.account_status,
-            )
+    error = NEW_ERROR if lane == NEW else MODIFY_ERROR
+    for result, outcome in (
+        (RuleResult.PASS, _sent_on(lane)),
+        (RuleResult.REJECT, (0, 0, ["scripted reject"])),
+    ):
+        made.reset()
+        rule = made.rule(result)
+        assert (await made.publish(event())).outcome == outcome
+        [c] = rule.seen
+        assert own == (
+            c.currency,
+            c.trading_hours_start,
+            c.trading_hours_end,
+            c.timezone,
+            c.account_status,
+        )
+        made.reset()
+        made.accounts.fail_from = 2
+        rule = made.rule(result)
+        assert (await made.publish(event())).outcome == (0, 0, [error])
+        assert rule.seen == []
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
 @pytest.mark.parametrize("lane", [NEW, MODIFY])
-async def test_the_currency_of_a_fake_account_is_read_or_falls_back_to_won(
+async def test_the_currency_of_a_fake_account_is_read_or_the_order_is_refused(
     made: Bench, lane: str, side: str
 ) -> None:
-    """가짜 증권사의 달러 계좌는 저장된 통화가 문맥에 닿고, 읽지 못하면 원화다."""
+    """가짜 증권사의 달러 계좌는 저장된 통화가 문맥에 닿고, 읽지 못하면 거부다."""
     event = await _event(made, lane, side)
     account: Account = made.desk.account
     account.broker_type, account.exchange, account.currency = "mock", "US", "USD"
-    for fail_from, currency in ((0, "USD"), (2, "KRW")):
-        for result, outcome in (
-            (RuleResult.PASS, _sent_on(lane)),
-            (RuleResult.REJECT, (0, 0, ["scripted reject"])),
-        ):
-            made.reset()
-            made.accounts.fail_from = fail_from
-            rule = made.rule(result)
-            assert (await made.publish(event())).outcome == outcome
-            [context] = rule.seen
-            assert context.currency == currency
+    error = NEW_ERROR if lane == NEW else MODIFY_ERROR
+    for result, outcome in (
+        (RuleResult.PASS, _sent_on(lane)),
+        (RuleResult.REJECT, (0, 0, ["scripted reject"])),
+    ):
+        made.reset()
+        rule = made.rule(result)
+        assert (await made.publish(event())).outcome == outcome
+        assert [context.currency for context in rule.seen] == ["USD"]
+        made.reset()
+        made.accounts.fail_from = 2
+        rule = made.rule(result)
+        assert (await made.publish(event())).outcome == (0, 0, [error])
+        assert rule.seen == []
 
 
 # ── 처리기의 밖에서 막거나 정한 결과가 있는 조회 ──

@@ -425,11 +425,13 @@ class FillReconcileScheduler:
         ids = {o.order_id for o in read}
         return [r for r in records if r is not None and r.order_id not in ids]
 
-    def _symbol_label(self, symbol: str) -> str:
+    def _symbol_label(self, symbol: str, exchange: str | None) -> str:
         """알림에 적는 종목의 표기."""
         if self._instrument_service is None:
             return f"`{symbol}`"
-        return self._instrument_service.format_label(symbol, markdown=True)
+        return self._instrument_service.format_label(
+            symbol, exchange or "KRX", markdown=True
+        )
 
     def _late_fill_watch_since(self, today: str, zone: tzinfo) -> str:
         """감시 창의 시작(오늘 첫 성공 폴 전이면 어제의 자정)을 UTC 문자열로."""
@@ -525,7 +527,9 @@ class FillReconcileScheduler:
             )
         )
         symbol_label = (
-            self._instrument_service.format_label(record.symbol)
+            self._instrument_service.format_label(
+                record.symbol, record.exchange or "KRX"
+            )
             if self._instrument_service is not None
             else record.symbol
         )

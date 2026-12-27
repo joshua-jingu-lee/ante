@@ -6,12 +6,16 @@ import logging
 from collections.abc import Mapping
 from datetime import tzinfo
 from typing import TYPE_CHECKING, Self
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ante.account.models import Account
 from ante.account.presets import BROKER_PRESETS, is_real_market
 from ante.core.database import OperationalError, is_missing_table
-from ante.core.time import account_zone
+from ante.core.time import (
+    UnreadableTimezoneError,
+    account_zone,
+    market_zone,
+    read_zone,
+)
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -23,7 +27,8 @@ def day_zone(account: Account | None) -> tzinfo:
     """계좌의 하루를 세는 시간대. 하루의 시간대는 모두 여기서 온다.
 
     실제 시장의 증권사 타입이면 프리셋의 시간대, 그 밖(가짜 증권사, 프리셋에 없는
-    옛 타입)이면 계좌에 저장된 시간대다. 계좌를 읽지 못했으면(``None``) 한국 시각이다.
+    옛 타입)이면 계좌에 저장된 시간대다. 계좌가 없으면(``None``) 한국 시각이다. 실제
+    시장의 시간대의 자료를 읽지 못하면 ``UnreadableTimezoneError`` 다.
     """
     if account is None:
         return account_zone("Asia/Seoul")
@@ -34,15 +39,18 @@ def day_zone_of(broker_type: str, stored: str) -> tzinfo:
     """증권사 타입과 저장된 시간대가 정하는 하루의 시간대. ``day_zone`` 의 몸이다."""
     preset = BROKER_PRESETS.get(broker_type)
     if is_real_market(preset):
-        return account_zone(preset.timezone)
+        return market_zone(preset.timezone)
     return account_zone(stored)
 
 
 class StoredDayZones:
     """저장된 계좌마다의 하루의 시간대. 삭제한 계좌도 담는다."""
 
-    def __init__(self, zones: Mapping[str, tzinfo]) -> None:
+    def __init__(
+        self, zones: Mapping[str, tzinfo], unreadable: frozenset[str] = frozenset()
+    ) -> None:
         self._zones = zones
+        self._unreadable = unreadable
         self._missing: set[str] = set()
 
     @classmethod
@@ -64,20 +72,70 @@ class StoredDayZones:
             if not is_missing_table(exc):
                 raise
             rows = []
-        return cls(
-            {
-                row["account_id"]: day_zone_of(row["broker_type"], row["timezone"])
-                for row in rows
-            }
-        )
+        zones: dict[str, tzinfo] = {}
+        unreadable = set()
+        for row in rows:
+            try:
+                zone = day_zone_of(row["broker_type"], row["timezone"])
+            except UnreadableTimezoneError:
+                unreadable.add(row["account_id"])
+            else:
+                zones[row["account_id"]] = zone
+        return cls(zones, frozenset(unreadable))
 
     @property
     def known(self) -> list[str]:
-        """행이 있는 계좌의 ID."""
+        """행이 있고 시간대를 읽은 계좌의 ID."""
         return sorted(self._zones)
 
+    async def require(
+        self,
+        db: Database,
+        *,
+        account_id: str | None = None,
+        bot_id: str | None = None,
+        strategy_id: str | None = None,
+        symbol: str | None = None,
+        status: str | None = None,
+        side: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> None:
+        """그 조건의 거래에 드는 계좌의 시간대를 읽지 못했으면 예외다.
+
+        빈 조건은 거르지 않는다. 읽지 못한 계좌가 없으면 묻지 않는다.
+        """
+        if not self._unreadable:
+            return
+        asked = (account_id, bot_id, strategy_id, symbol, status, side, start, end)
+        found = await db.fetch_all(
+            """SELECT DISTINCT account_id FROM trades
+               WHERE (?1 IS NULL OR account_id = ?1) AND (?2 IS NULL OR bot_id = ?2)
+                 AND (?3 IS NULL OR strategy_id = ?3) AND (?4 IS NULL OR symbol = ?4)
+                 AND (?5 IS NULL OR status = ?5) AND (?6 IS NULL OR side = ?6)
+                 AND (?7 IS NULL OR timestamp >= ?7)
+                 AND (?8 IS NULL OR timestamp <= ?8)""",
+            tuple(value or None for value in asked),
+        )
+        lost = self._unreadable & {row["account_id"] for row in found}
+        if lost:
+            raise self._error(*sorted(lost))
+
+    @staticmethod
+    def _error(*account_ids: str) -> UnreadableTimezoneError:
+        """계좌의 이름을 적은 예외."""
+        return UnreadableTimezoneError(
+            "계좌의 시간대의 자료를 읽지 못해 하루를 셀 수 없습니다: "
+            + ", ".join(account_ids)
+        )
+
     def of(self, account_id: str) -> tzinfo:
-        """그 계좌의 하루의 시간대. 행이 없으면 그 ID를 모으고 한국 시각을 준다."""
+        """그 계좌의 하루의 시간대. 읽지 못했으면 예외다.
+
+        행이 없으면 그 ID를 모으고 한국 시각을 준다.
+        """
+        if account_id in self._unreadable:
+            raise self._error(account_id)
         if account_id not in self._zones:
             self._missing.add(repr(account_id))
             return day_zone(None)
@@ -103,8 +161,8 @@ def validate_iana_timezone(value: str) -> str:
     로 거부된다).
     """
     try:
-        ZoneInfo(value)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+        read_zone(value)
+    except UnreadableTimezoneError as exc:
         raise ValueError(f"invalid IANA timezone: {value!r}") from exc
     return value
 

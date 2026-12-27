@@ -5,7 +5,10 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import struct
+import zoneinfo
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ante.core import clock
@@ -78,18 +81,77 @@ def _warn_unreadable_zone(name: str) -> None:
     logger.warning("시간대의 자료를 읽지 못해 한국 시각으로 센다: timezone=%r", name)
 
 
+class UnreadableTimezoneError(Exception):
+    """시간대의 자료를 읽지 못함."""
+
+    code = "ACCOUNT_TIMEZONE_UNREADABLE"
+
+
+_UNREADABLE = (
+    LookupError,
+    ValueError,
+    TypeError,
+    ArithmeticError,
+    AssertionError,
+    OSError,
+    MemoryError,
+    struct.error,
+)
+
+_zones: dict[str, ZoneInfo] = {}
+
+
+def read_zone(name: str) -> ZoneInfo:
+    """이름의 시간대. 읽은 것은 기억하고, 어떤 까닭이든 읽지 못하면 예외다."""
+    if name not in _zones:
+        try:
+            _zones[name] = ZoneInfo(name)
+        except _UNREADABLE as exc:
+            raise UnreadableTimezoneError(
+                f"시간대의 자료를 읽지 못했습니다: {name!r}"
+            ) from exc
+    return _zones[name]
+
+
+def zone_data_is_broken(name: str) -> bool:
+    """읽지 못한 까닭이 이름이 아니라 이 호스트의 자료인지. 로그의 글만 정한다.
+
+    예외를 올리지 않는다. 볼 수 없는 자리나 이름이 될 수 없는 글이면 거짓이다.
+    """
+    try:
+        read_zone("UTC")
+    except UnreadableTimezoneError:
+        return True
+    try:
+        if not name or ".." in name.split("/"):
+            return False
+        return any(Path(root, name).is_file() for root in zoneinfo.TZPATH)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def market_zone(name: str) -> tzinfo:
+    """실제 시장의 시간대. 읽지 못하면 예외고, 한국만 고정된 시각으로 답한다."""
+    try:
+        return read_zone(name)
+    except UnreadableTimezoneError:
+        if name != "Asia/Seoul":
+            raise
+        _warn_unreadable_zone(name)
+        return _KST
+
+
 def account_zone(name: str) -> tzinfo:
     """이름이 이르는 시간대. IANA 이름이 아니면 한국 시각이다.
 
-    그 시간대의 파일을 열지 못해도 한국 시각이고, 이때만 경고를 남긴다. IANA 이름이
-    아니라는 경고는 계좌를 읽는 쪽이 낸다.
+    그 시간대의 자료를 읽지 못해도 한국 시각이다. 이름을 찾지 못했거나 값의 오류인
+    때의 경고는 계좌를 읽는 쪽이 내고, 그 밖의 때에만 여기서 남긴다.
     """
     try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return _KST
-    except OSError:
-        _warn_unreadable_zone(name)
+        return read_zone(name)
+    except UnreadableTimezoneError as exc:
+        if not isinstance(exc.__cause__, (ZoneInfoNotFoundError, ValueError)):
+            _warn_unreadable_zone(name)
         return _KST
 
 
@@ -173,6 +235,7 @@ def kst_clock_texts(start: datetime, end: datetime) -> tuple[str, str]:
 
 __all__ = [
     "InvalidIsoDateError",
+    "UnreadableTimezoneError",
     "account_zone",
     "business_date",
     "business_date_kst",
@@ -185,5 +248,8 @@ __all__ = [
     "iso_to_kis_date",
     "kst_clock_texts",
     "local_date",
+    "market_zone",
+    "read_zone",
     "stored_date",
+    "zone_data_is_broken",
 ]

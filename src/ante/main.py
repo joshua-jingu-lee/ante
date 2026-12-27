@@ -1261,6 +1261,8 @@ async def _self_healing_recover_account(s: Services, account: Any) -> bool:
         trading_mode=account.trading_mode,
     )
     if ready:
+        if s.performance_tracker and s.trade_recorder and s.position_history:
+            await _start_daily_report(s, account)
         await _notify_readiness_recovered(s, account_id)
     return ready
 
@@ -1327,48 +1329,55 @@ async def _readiness_self_healing_loop(s: Services, targets: list[Any]) -> None:
 
 async def _init_daily_report_scheduler(s: Services) -> None:
     """삭제되지 않은 계좌마다 DailyReportScheduler를 만들어 시작한다."""
+    accounts = await s.account_service.list() if s.account_service else []
+    for account in accounts:
+        await _start_daily_report(s, account)
+
+
+async def _start_daily_report(s: Services, account: Any) -> None:
+    """계좌의 일일 보고의 스케줄러가 없으면 만들어 시작한다. 실패는 로그로 끝낸다."""
     from ante.trade.daily_report import (
         DailyReportScheduler,
         compute_report_time,
     )
 
+    account_id = account.account_id
+    if account_id in s.daily_report_schedulers:
+        return
     assert s.eventbus is not None
-    accounts = await s.account_service.list() if s.account_service else []
-    for account in accounts:
-        account_id = account.account_id
-        currency = account_market(account).currency
-        treasury = None
-        if s.treasury_manager:
-            try:
-                treasury = s.treasury_manager.get(account_id)
-            except KeyError:
-                logger.warning("Treasury not found for account_id=%s", account_id)
+    currency = account_market(account).currency
+    treasury = None
+    if s.treasury_manager:
         try:
-            scheduler = DailyReportScheduler(
-                performance_tracker=s.performance_tracker,
-                trade_recorder=s.trade_recorder,
-                position_history=s.position_history,
-                eventbus=s.eventbus,
-                account_id=account_id,
-                report_time=compute_report_time(account.trading_hours_end),
-                currency=currency,
-                treasury=treasury,
-                zone=day_zone(account),
-            )
-            await scheduler.start()
-        except Exception:
-            logger.exception(
-                "DailyReportScheduler 시작 실패 — 이 계좌의 일일 보고를 건너뛴다: "
-                "account=%s",
-                account_id,
-            )
-            continue
-        s.daily_report_schedulers[account_id] = scheduler
-        logger.info(
-            "DailyReportScheduler 시작 완료 (account=%s, currency=%s)",
-            account_id,
-            currency,
+            treasury = s.treasury_manager.get(account_id)
+        except KeyError:
+            logger.warning("Treasury not found for account_id=%s", account_id)
+    try:
+        s.daily_report_schedulers[account_id] = scheduler = DailyReportScheduler(
+            performance_tracker=s.performance_tracker,
+            trade_recorder=s.trade_recorder,
+            position_history=s.position_history,
+            eventbus=s.eventbus,
+            account_id=account_id,
+            report_time=compute_report_time(account.trading_hours_end),
+            currency=currency,
+            treasury=treasury,
+            zone=day_zone(account),
         )
+        await scheduler.start()
+    except Exception:
+        s.daily_report_schedulers.pop(account_id, None)
+        logger.exception(
+            "DailyReportScheduler 시작 실패 — 이 계좌의 일일 보고를 건너뛴다: "
+            "account=%s",
+            account_id,
+        )
+        return
+    logger.info(
+        "DailyReportScheduler 시작 완료 (account=%s, currency=%s)",
+        account_id,
+        currency,
+    )
 
 
 async def _sync_instruments(s: Services, accounts: list[Any]) -> None:
@@ -1489,6 +1498,7 @@ async def _init_treasury_sync(s: Services, accounts: list[Any]) -> None:
 
     for account in accounts:
         try:
+            s.account_service.day_zone(account.account_id)
             treasury = s.treasury_manager.get(account.account_id)
             await treasury.stop_sync()
             trading_mode = getattr(account, "trading_mode", TradingMode.VIRTUAL)
@@ -2117,6 +2127,17 @@ async def _shutdown(s: Services) -> None:
         await s.signal_channel_registry.close_all("draining")
         logger.info("SignalChannelRegistry sweep 완료 — 모든 시그널 채널 종료")
 
+    if (
+        s.readiness_self_healing_task is not None
+        and not s.readiness_self_healing_task.done()
+    ):
+        s.readiness_self_healing_task.cancel()
+        try:
+            await s.readiness_self_healing_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("Readiness self-healing loop 종료")
+
     for report_account_id, report_scheduler in list(s.daily_report_schedulers.items()):
         try:
             await report_scheduler.stop()
@@ -2128,17 +2149,6 @@ async def _shutdown(s: Services) -> None:
                 exc_info=True,
             )
     s.daily_report_schedulers.clear()
-
-    if (
-        s.readiness_self_healing_task is not None
-        and not s.readiness_self_healing_task.done()
-    ):
-        s.readiness_self_healing_task.cancel()
-        try:
-            await s.readiness_self_healing_task
-        except asyncio.CancelledError:
-            pass
-        logger.info("Readiness self-healing loop 종료")
 
     for sched_account_id, scheduler in list(s.reconcile_schedulers.items()):
         try:

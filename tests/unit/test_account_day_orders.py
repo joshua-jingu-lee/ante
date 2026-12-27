@@ -426,8 +426,8 @@ class TestStoredMismatch:
     ) -> None:
         """대조군: 정의가 저장된 값을 답하면 뉴욕과 런던의 칸만 달라진다."""
         monkeypatch.setattr(
-            "ante.account.service.day_zone",
-            lambda given: day_module.account_zone(given.timezone),
+            "ante.account.service.day_zone_of",
+            lambda _, stored: day_module.account_zone(stored),
         )
         different, _ = await different_cells(tmp_path / "a.db", monkeypatch)
         assert {name for name, *_ in different} == {"new-york", "london"}
@@ -931,13 +931,14 @@ class TestAssembly:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
+        """하루를 얻지 못한 주문은 UTC의 날짜로 남는다. 한국은 이미 15일이다."""
         with clock.use_clock(ManualClock(utc("2026-01-14T15:01"))):
             async with daemon(tmp_path / "a.db", monkeypatch, live()) as made:
                 caplog.clear()
                 await made.bus.publish(submitted("ghost", "g-1", "1"))
-                assert (await made.read("g-1")).submitted_date == "20260115"
-        [line] = [r for r in caplog.records if r.name == "ante.account.service"]
-        assert (line.levelname, line.args) == ("WARNING", ("ghost",))
+                assert (await made.read("g-1")).submitted_date == "20260114"
+        [line] = [r for r in caplog.records if r.name == "ante.trade.order_tracker"]
+        assert (line.levelname, line.args) == ("ERROR", ("g-1", "ghost"))
 
 
 # ── 시간대를 고친 계좌 ──

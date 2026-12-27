@@ -272,7 +272,7 @@ class Broker:
         harness.account.get_broker = AsyncMock(side_effect=self._handler_broker)
         self._harness = harness
         async with opened(self.where / "db" / "ante.db") as db:
-            harness.account.get_sync = (await load(db)).get_sync
+            harness.account.day_zone = (await load(db)).day_zone
             return await harness.send(command, args, actor=actor)
 
     async def _handler_broker(self, account_id: str) -> Any:
@@ -330,18 +330,17 @@ class Broker:
 
 
 @pytest.mark.parametrize("at", [NOON, EARLY], ids=["noon", "early"])
-@pytest.mark.parametrize("name", ZONES)
+@pytest.mark.parametrize("name", [name for name in ZONES if name != "nowhere"])
 @pytest.mark.parametrize("server", ["on", "down"])
 def test_the_check_of_the_orders_uses_the_day_of_the_account(
     where: Path, server: str, name: str, at: datetime
 ) -> None:
     """서버의 핸들러와, 꺼졌을 때의 직접 연결. 거부할 때 증권사를 얻지 않는다.
 
-    메모리에 없는 계좌(없는 것, 삭제한 것)는 한국 시각이다.
+    삭제한 계좌도 자기 하루다. 있는 계좌의 거부의 코드는 언제나 같다(``late``).
     """
     broker = Broker(where, server)
-    zone = SEOUL if name.endswith("gone") else ZONES[name]
-    today = at.astimezone(ZoneInfo(zone)).date()
+    today = today_of(name, at)
     first = today - timedelta(days=7)
     after, before = today + timedelta(days=1), first - timedelta(days=1)
     with clock.use_clock(ManualClock(at)):
@@ -441,7 +440,7 @@ class TestWhatChangesInKorea:
 
     @pytest.mark.parametrize("mode", ["json", "text"])
     @pytest.mark.parametrize("server", ["on", "down"])
-    @pytest.mark.parametrize("name", ["seoul", "nowhere", "gone"])
+    @pytest.mark.parametrize("name", ["seoul", "gone"])
     @pytest.mark.parametrize(
         ("args", "message"),
         [
@@ -481,6 +480,20 @@ class TestWhatChangesInKorea:
         assert broker.taken == []
         assert broker.opened == broker.closed == 1
 
+    @pytest.mark.parametrize("server", ["on", "down"])
+    @pytest.mark.parametrize("args", [("--from", "2026-11-28"), ("--to", "2026-11-19")])
+    def test_one_sided_orders_of_a_missing_account_are_not_found(
+        self, where: Path, manual_clock: Any, server: str, args: tuple[str, ...]
+    ) -> None:
+        """전에는 한국의 오늘로 채운 ``INVALID_DATE_RANGE`` 였다 (#3953)."""
+        broker = Broker(where, server)
+        message = "계좌를 찾을 수 없습니다: nowhere"
+        assert error(broker.ask("nowhere", *args)) == ("ACCOUNT_NOT_FOUND", message)
+        shown = broker.ask("nowhere", *args, mode="text")
+        assert (shown.exit_code, shown.stdout) == (1, "")
+        assert shown.stderr == f"Error: ACCOUNT_NOT_FOUND: {message}\n"
+        assert broker.taken == []
+
     def test_a_silent_server_is_a_timeout(self, where: Path, manual_clock: Any) -> None:
         found = Broker(where, "silent").ask("seoul", "--from", "2026-11-28")
         assert error(found) == ("IPC_TIMEOUT", "서버 응답 시간 초과")
@@ -499,7 +512,8 @@ class TestWhatChangesInKorea:
         self, tmp_path: Path, manual_clock: Any
     ) -> None:
         broker = Broker(config_dir(tmp_path), "down")
-        assert error(broker.ask("seoul", "--from", "2026-11-28"))[0] == INVALID
+        found = error(broker.ask("seoul", "--from", "2026-11-28"))
+        assert found[0] == "ACCOUNT_NOT_FOUND"
         assert "ante.db" in files(broker.where)
 
     @pytest.mark.parametrize(

@@ -265,7 +265,8 @@ async def test_an_alert_that_cannot_be_written_is_told_by_the_next_poll(
     class Names:
         calls = 0
 
-        def format_label(self, symbol: str, *, markdown: bool) -> str:
+        def format_label(self, symbol: str, exchange: str, *, markdown: bool) -> str:
+            assert exchange == "KRX"
             self.calls += 1
             if self.calls == 1:
                 raise RuntimeError("fake")

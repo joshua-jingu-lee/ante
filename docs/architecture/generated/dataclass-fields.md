@@ -190,21 +190,21 @@
 | `order_type` | `str` | `"market"` | 주문 유형. 엔진은 주문 평가에서 주문의 유형을, 정정 평가에서 `"limit"`을 채운다(기본값은 직접 만들 때만 남는다). |
 | `price` | `float \| None` | `None` | 주문 가격. 엔진이 넘기는 값은 있으면 엔진의 검사를 거친 유한한 양수다. 주문 평가에서 지정가와 `stop_limit`은 값이 있고, 시장가는 `None`일 수 있다. |
 | `exchange` | `str` | `"KRX"` | 엔진은 이 필드를 넘기지 않는다(직접 만들 때의 기본값만 남는다). |
-| `currency` | `str` | `"KRW"` | 계좌의 통화 코드. 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
+| `currency` | `str` | `"KRW"` | 계좌의 통화 코드. 엔진은 읽은 계좌의 값을 채운다(못 읽으면 거부한다). |
 | `current_price` | `float` | `0.0` |  |
 | `current_position` | `float` | `0.0` |  |
 | `available_balance` | `float` | `0.0` | 엔진은 이 필드를 넘기지 않는다(직접 만들 때의 기본값만 남는다). |
 | `bot_allocated_budget` | `float` | `0.0` | Treasury가 봇에 할당한 예산. |
 | `unrealized_pnl` | `float` | `0.0` |  |
-| `account_status` | `str` | `"active"` | 계좌 상태(`Account.status`의 값). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
+| `account_status` | `str` | `"active"` | 계좌 상태(`Account.status`의 값). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
 | `daily_pnl` | `float` | `0.0` | 계좌의 하루(오늘)의 실현 손익의 합. |
 | `total_pnl` | `float` | `0.0` | Treasury 요약의 총 손익(`total_profit_loss`). |
 | `prev_day_total_asset` | `float` | `0.0` | 계좌의 오늘보다 앞선 가장 최근 일별 스냅샷의 `total_asset`. |
 | `total_asset` | `float` | `0.0` | Treasury 요약의 총 평가 자산(`total_evaluation`). |
 | `total_exposure` | `float` | `0.0` | Treasury 요약의 Ante 평가 금액(`ante_eval_amount`). |
-| `trading_hours_start` | `str` | `"09:00"` | 계좌의 거래 시작 시각(현지 시간, `HH:MM`). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
-| `trading_hours_end` | `str` | `"15:30"` | 계좌의 거래 종료 시각(현지 시간, `HH:MM`). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
-| `timezone` | `str` | `"Asia/Seoul"` | 계좌의 거래소 시간대(IANA 이름). 계좌 서비스가 없거나 조회가 실패하면 기본값이 남는다. |
+| `trading_hours_start` | `str` | `"09:00"` | 계좌의 거래 시작 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
+| `trading_hours_end` | `str` | `"15:30"` | 계좌의 거래 종료 시각(현지 시간, `HH:MM`). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
+| `timezone` | `str` | `"Asia/Seoul"` | 계좌의 거래소 시간대(IANA 이름). 엔진은 읽은 계좌의 값을 채운다 (못 읽으면 거부한다). |
 | `metadata` | `dict[str, Any]` | `dict()` |  |
 
 ## EvaluationResult

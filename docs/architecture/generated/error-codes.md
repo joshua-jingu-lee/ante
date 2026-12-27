@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py --check`
 
-- 코드: **162**개 (예외 클래스 매핑 있음 **155** / 없음 **7**)
+- 코드: **163**개 (예외 클래스 매핑 있음 **156** / 없음 **7**)
 
 코드·분류·종료 코드·의미는 그 코드의 `ErrorSpec`의 `code`·`category`·`exit_code`·`description`에서, 예외 클래스는 `EXCEPTION_TO_SPEC`에서 그 코드를 가진 `ErrorSpec`에 연결된 클래스에서 얻습니다. 예외 클래스가 `—`인 코드는 `EXCEPTION_TO_SPEC`에 연결된 클래스가 없고, 의미가 `—`인 코드는 `description`이 비어 있습니다. 분류의 뜻과 명명 규칙은 [error-taxonomy.md](../../specs/contracts/error-taxonomy.md)에서 봅니다.
 
@@ -39,6 +39,7 @@
 | `ACCOUNT_SUSPEND_ALL_FAILED` | `internal` | 1 | `ante.account.errors.AccountSuspendAllFailedError` | 일괄 정지에서 한 계좌 이상의 정지가 실패함(나머지 계좌는 모두 시도) |
 | `ACCOUNT_TEST_CREATE_FAILED` | `internal` | 1 | `ante.contracts.cli_errors.AccountTestCreateFailedError` | — |
 | `ACCOUNT_TEST_INACTIVE` | `state_conflict` | 1 | `ante.contracts.cli_errors.AccountTestInactiveError` | — |
+| `ACCOUNT_TIMEZONE_UNREADABLE` | `service_unavailable` | 1 | `ante.core.time.UnreadableTimezoneError` | 계좌의 하루를 정하는 시간대의 자료를 이 호스트에서 읽지 못함 |
 | `ACCOUNT_UNKNOWN_CREDENTIAL_KEY` | `validation` | 1 | `ante.contracts.cli_errors.AccountUnknownCredentialKeyError` | broker preset의 `required_credentials`에 정의되지 않은 credential key 제공 |
 | `ALREADY_RUNNING` | `state_conflict` | 1 | `ante.contracts.cli_errors.AlreadyRunningError` | — |
 | `APPROVAL_INVALID_STATUS` | `validation` | 1 | `ante.contracts.cli_errors.ApprovalInvalidStatusError` | — |

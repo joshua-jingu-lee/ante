@@ -41,12 +41,13 @@ READS: dict[str, Counter[Site]] = {
     "정의": Counter(
         {
             (PRESETS, "account_market", "account.currency"): 1,
-            (PRESETS, "account_market", "preset.currency"): 1,
+            (PRESETS, "market_of", "preset.currency"): 1,
+            (ACCOUNTS, "market", "place.currency"): 1,
         }
     ),
     "정의에 묻는다": Counter(
         {
-            (MAIN, "_init_daily_report_scheduler", DEFINED): 1,
+            (MAIN, "_start_daily_report", DEFINED): 1,
             (MANAGER, "create_treasury", DEFINED): 1,
             (TREASURY_CLI, "_create_treasury", DEFINED): 1,
             (BOTS, "_register_supervised", DEFINED): 1,
@@ -83,7 +84,7 @@ READS: dict[str, Counter[Site]] = {
             (RECORDER, "_on_filled", ROW.format("event.account_id, warn=False")): 1,
             (APPLIER, "_apply_locked", ROW.format("account_id")): 1,
             (APPLIER, "apply_direct_fill", ROW.format("validated")): 1,
-            ("trade/market.py", "market_or_default", "market.currency"): 1,
+            ("trade/market.py", "market_or_default", "UNKNOWN_MARKET.currency"): 1,
             (RECORDER, "save_adjustment", "market.currency"): 1,
             (RECORDER, "_save", "record.currency"): 1,
             (APPLIER, "_save_trade", "trade.currency"): 1,
