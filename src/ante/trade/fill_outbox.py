@@ -376,7 +376,7 @@ class FillOutboxPublisher:
         delay = self._drain_interval * self._revive_factor
         self._revive_factor = min(self._revive_factor * 2, LOOP_BACKOFF_MULTIPLIER_CAP)
         logger.error(
-            "체결의 발행기가 끝남(%s), %.0f초 뒤 다시 띄움",
+            "체결의 발행기가 끝남(%s), %s초 뒤 다시 띄움",
             ended,
             delay,
             exc_info=error,
