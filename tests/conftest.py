@@ -6,9 +6,11 @@ import asyncio
 import contextlib
 import gc
 import importlib.util
+import ipaddress
 import os
 import pwd
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -199,11 +201,14 @@ def _write_shard_manifest() -> None:
         )
 
 
-# ── 설정 디렉터리 격리 (#2592) ────────────────────────────────────────────
+# ── 설정 디렉터리와 네트워크의 격리 (#2592, #3940) ────────────────────────
 #
 # 테스트는 실제 설정 디렉터리(원래 HOME과 pwd 홈의 .config/ante, 원래
 # ANTE_CONFIG_DIR)와 저장소의 config/에 닿지 못한다. 환경 변수를 임시
 # 디렉터리로 돌려 기본 해석을 막고, audit hook이 남은 접근을 기록해 실패로 만든다.
+#
+# 같은 훅이 loopback과 유닉스 소켓 밖의 연결, 이름 풀이, pip의 받는 명령을 막는다.
+# 끄는 표시나 옵션은 없다. 막힌 테스트에는 가짜를 넣는다.
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _ORIG_HOME_ENV = "ANTE_TEST_ORIG_HOME"
@@ -235,6 +240,17 @@ _PATH_EVENTS: dict[str, tuple[tuple[int, int | None], ...]] = {
     "shutil.rmtree": ((0, 1),),
     "sqlite3.connect": ((0, None),),
 }
+_SOCKET_EVENTS = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg"})
+_LOOKUP_EVENTS = frozenset(
+    {
+        "socket.getaddrinfo",
+        "socket.gethostbyname",
+        "socket.gethostbyaddr",
+        "socket.getnameinfo",
+    }
+)
+_NETWORK_EVENTS = _SOCKET_EVENTS | _LOOKUP_EVENTS | {"subprocess.Popen"}
+_PIP_DOWNLOADS = frozenset({"install", "download", "wheel"})
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 
@@ -242,6 +258,13 @@ class ConfigIsolationViolationError(RuntimeError):
     """테스트가 금지된 설정 디렉터리에 닿았다.
 
     ``OSError`` 계열이 아니어서 ``except OSError``에 삼켜지지 않는다.
+    """
+
+
+class NetworkIsolationViolationError(RuntimeError):
+    """테스트가 loopback 밖으로 나가려 했다.
+
+    ``OSError`` 계열이 아니어서 보통의 연결 실패로 다뤄지지 않는다.
     """
 
 
@@ -254,9 +277,10 @@ def _under(path: str, root: str) -> bool:
 
 
 class _ConfigIsolationGuard:
-    """audit hook으로 금지 루트 아래의 파일 접근을 막고 기록한다."""
+    """audit hook으로 금지 루트 아래의 파일 접근과 바깥 연결을 막고 기록한다."""
 
     violation_type = ConfigIsolationViolationError
+    network_violation_type = NetworkIsolationViolationError
 
     def __init__(self) -> None:
         self.active = False
@@ -264,7 +288,8 @@ class _ConfigIsolationGuard:
         # (token, 경로 형들). 훅은 튜플을 통째로 읽으므로 교체만 한다.
         self._roots: tuple[tuple[object, tuple[str, ...]], ...] = ()
         self._example_reads: frozenset[str] = frozenset()
-        # (이벤트, abspath, realpath). list.append는 스레드 사이에서 원자적이다.
+        # (이벤트, abspath, realpath), 네트워크는 (이벤트, 상대, 설명).
+        # list.append는 스레드 사이에서 원자적이다.
         self.records: list[tuple[str, str, str]] = []
         self._local = threading.local()
         self._take_lock = threading.Lock()
@@ -315,12 +340,24 @@ class _ConfigIsolationGuard:
                     kept.append(record)
             self.records.extend(kept)
 
+    @contextlib.contextmanager
+    def expect_blocked_network(self) -> Iterator[list[tuple[str, str, str]]]:
+        """연결은 그대로 막고, 이 안에서 난 네트워크의 기록만 꺼내 돌려준다."""
+        kept = self.take_records()
+        caught: list[tuple[str, str, str]] = []
+        try:
+            yield caught
+        finally:
+            for record in self.take_records():
+                (caught if record[0] in _NETWORK_EVENTS else kept).append(record)
+            self.records.extend(kept)
+
     def hook(self, event: str, args: tuple) -> None:
         # 이 본문은 audit 이벤트를 내는 호출(open, logging, id 등)을 하지 않는다.
         if not self.active:
             return
         positions = _PATH_EVENTS.get(event)
-        if positions is None:
+        if positions is None and event not in _NETWORK_EVENTS:
             return
         local = self._local
         if getattr(local, "busy", False):
@@ -335,8 +372,11 @@ class _ConfigIsolationGuard:
         self,
         event: str,
         args: tuple,
-        positions: tuple[tuple[int, int | None], ...],
+        positions: tuple[tuple[int, int | None], ...] | None,
     ) -> None:
+        if positions is None:
+            self._check_network(event, args)
+            return
         roots = self._roots
         if not roots:
             return
@@ -366,6 +406,95 @@ class _ConfigIsolationGuard:
             raise ConfigIsolationViolationError(
                 f"테스트가 금지된 설정 경로에 닿았다: {event} {forms[0]}"
             )
+
+    def _check_network(self, event: str, args: tuple) -> None:
+        target = _outside_target(event, args)
+        if target is None:
+            return
+        record = (event, target, _describe_attempt())
+        self.records.append(record)
+        raise NetworkIsolationViolationError(_format_record(record))
+
+
+def _outside_target(event: str, args: tuple) -> str | None:
+    """막을 상대의 이름. 지나도 되면 ``None`` 이다."""
+    if event == "subprocess.Popen":
+        command = _pip_download_command(args[0], args[1])
+        return None if command is None else f"pip {command}"
+    if event in _LOOKUP_EVENTS:
+        host = args[0][0] if event == "socket.getnameinfo" else args[0]
+        return None if not host or _is_loopback_host(host) else _host_text(host)
+    family, address = args[0].family, args[1]
+    # 주소가 없는 sendmsg는 이미 연결된 소켓이다.
+    if family == socket.AF_UNIX or address is None:
+        return None
+    if family not in (socket.AF_INET, socket.AF_INET6):
+        return f"family={family} {address!r}"
+    if _is_loopback_host(address[0]):
+        return None
+    return f"{_host_text(address[0])}:{address[1]}"
+
+
+def _host_text(host: object) -> str:
+    if isinstance(host, (bytes, bytearray)):
+        return host.decode("ascii", "replace")
+    return str(host)
+
+
+def _is_loopback_host(host: object) -> bool:
+    text = _host_text(host)
+    if text == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(text).is_loopback
+    except ValueError:
+        return False
+
+
+def _pip_download_command(executable: object, argv: object) -> str | None:
+    """``pip`` 의 뒤에 오는 받는 하위 명령. 없으면 ``None`` 이다."""
+    raw = [executable, *(argv if isinstance(argv, (list, tuple)) else [argv])]
+    words = [os.fsdecode(w) for w in raw if isinstance(w, (str, bytes, os.PathLike))]
+    after_pip = False
+    for word in words:
+        if after_pip and word in _PIP_DOWNLOADS:
+            return word
+        after_pip = after_pip or _is_pip_word(word)
+    return None
+
+
+def _is_pip_word(word: str) -> bool:
+    """``pip`` 이거나 뒤가 숫자와 점뿐인 이름, 또는 그 이름을 붙여 쓴 ``-m`` 이다."""
+    if word.startswith("-"):
+        name = word.partition("m")[2]
+    else:
+        name = os.path.basename(word)
+    return name.startswith("pip") and not name[3:].strip("0123456789.")
+
+
+def _describe_attempt() -> str:
+    test = os.environ.get("PYTEST_CURRENT_TEST", "없음(테스트 밖)")
+    return (
+        "테스트가 loopback 밖으로 나가려 했다. 가짜를 빠뜨렸다. "
+        f"시도한 때에 돌던 테스트: {test} "
+        "(배경의 시도이면 앞선 테스트의 것일 수 있다). "
+        f"스레드: {threading.current_thread().name}. "
+        f"부른 모듈(참고): {_caller_module()}"
+    )
+
+
+def _caller_module() -> str:
+    # 가장 가까운 ante의 모듈, 없으면 이 파일 밖의 가장 가까운 모듈.
+    nearest = ""
+    frame = sys._getframe(1)
+    while frame is not None:
+        if frame.f_globals.get("__file__") != __file__:
+            name = str(frame.f_globals.get("__name__"))
+            if name.split(".", 1)[0] == "ante":
+                return name
+            nearest = nearest or name
+        frame = frame.f_back
+    return nearest
 
 
 def _event_path(event: str, value: object) -> str | None:
@@ -518,7 +647,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     late = _GUARD.take_records()
     if late:
         sys.stderr.write(
-            "설정 디렉터리 격리 위반 (#2592, 세션 종료 뒤):\n"
+            "테스트 격리 위반 (#2592, #3940, 세션 종료 뒤):\n"
             + "".join(f"  {_format_record(r)}\n" for r in late)
         )
 
@@ -542,7 +671,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     violations = _COLLECTED_WORKER_VIOLATIONS + leftover
     if not violations:
         return
-    lines = ["", "설정 디렉터리 격리 위반 (#2592):", *(f"  {v}" for v in violations)]
+    lines = ["", "테스트 격리 위반 (#2592, #3940):", *(f"  {v}" for v in violations)]
     sys.stderr.write("\n".join(lines) + "\n")
     if session.exitstatus == 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
@@ -563,7 +692,7 @@ def _isolate_config_dir(tmp_path_factory, monkeypatch):
     records = _GUARD.take_records()
     if records:
         pytest.fail(
-            "설정 디렉터리 격리 위반 (#2592):\n"
+            "테스트 격리 위반 (#2592, #3940):\n"
             + "\n".join(f"  {_format_record(r)}" for r in records),
             pytrace=False,
         )
@@ -571,7 +700,7 @@ def _isolate_config_dir(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(scope="session")
 def config_isolation_guard() -> _ConfigIsolationGuard:
-    """설정 디렉터리 격리 가드. 가드 자체의 테스트가 쓴다."""
+    """설정 디렉터리와 네트워크의 격리 가드. 가드 자체의 테스트만 쓴다."""
     return _GUARD
 
 
