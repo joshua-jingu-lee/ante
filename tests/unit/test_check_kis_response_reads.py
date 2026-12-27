@@ -81,6 +81,17 @@ class TestCounting:
             "kis_response.py:KISResponse.from_payload": 3,
         }
 
+    def test_formatted_keys_are_reads(self) -> None:
+        """서식 문자열의 열쇠도 읽기다. 쓰기와 세션의 요청은 아니다."""
+        source = (
+            "def f(self, body, n):\n"
+            '    a = body[f"output{n}"], body.get(f"last{n}"), body[f"plain"]\n'
+            '    body[f"output{n}"] = 1\n'
+            '    self._session.get(f"https://{n}")\n'
+            "    return a\n"
+        )
+        assert checker.count_reads(source, "x.py") == {"x.py:f": 3}
+
     def test_same_source_measures_the_same_twice(self, tmp_path: Path) -> None:
         root = _tree(tmp_path)
         assert checker.measure(root) == checker.measure(root)

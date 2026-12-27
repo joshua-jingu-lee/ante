@@ -12,11 +12,11 @@ function count toward ``<module>``.
 A read is
 
 - a ``.get(...)`` call without keyword arguments whose first argument is a
-  string literal, a name or an attribute, unless the receiver is a name or an
-  attribute whose identifier ends with ``session`` (``session.get`` and
+  string literal, an f-string, a name or an attribute, unless the receiver is a
+  name or an attribute whose identifier ends with ``session`` (``session.get`` and
   ``self._session.get`` send requests);
-- a loading subscript ``x[...]`` whose key is a string literal, a name or an
-  attribute, unless it sits in a type annotation (argument and return
+- a loading subscript ``x[...]`` whose key is a string literal, an f-string, a
+  name or an attribute, unless it sits in a type annotation (argument and return
   annotations, the annotation of an annotated assignment).
 
 The ``from_payload``, ``from_body`` and ``from_row`` class methods of the
@@ -58,7 +58,7 @@ class CheckError(Exception):
 def _is_key(node: ast.expr) -> bool:
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
-    return isinstance(node, (ast.Name, ast.Attribute))
+    return isinstance(node, (ast.Name, ast.Attribute, ast.JoinedStr))
 
 
 def _is_session(node: ast.expr) -> bool:
