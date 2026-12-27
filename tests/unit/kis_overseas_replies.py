@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -46,18 +47,22 @@ def bars_body(name: str, rows: list[Any], **output1: Any) -> dict[str, Any]:
     return {**body, "output1": {"rsym": "", **output1}, "output2": rows}
 
 
+@functools.cache
+def _first(name: str) -> dict[str, Any]:
+    """명세의 예시의 봉의 첫 행. 받은 것을 고치지 않는다."""
+    return dict(records(name)[f"spec/{name}"]["response"]["body"]["output2"][0])
+
+
 def daily_row(day: date, **cells: Any) -> dict[str, Any]:
     """명세의 예시의 일봉의 첫 행을 그 날짜로 옮긴 것."""
-    first = records("daily")["spec/daily"]["response"]["body"]["output2"][0]
-    return {**first, "xymd": day.strftime("%Y%m%d"), **cells}
+    return {**_first("daily"), "xymd": day.strftime("%Y%m%d"), **cells}
 
 
 def minute_row(local: datetime, **cells: Any) -> dict[str, Any]:
     """명세의 예시의 분봉의 첫 행을 그 현지 시각으로 옮긴 것."""
-    first = records("minutes")["spec/minutes"]["response"]["body"]["output2"][0]
     korea = local.replace(tzinfo=NEW_YORK).astimezone(KOREA)
     return {
-        **first,
+        **_first("minutes"),
         "xymd": local.strftime("%Y%m%d"),
         "xhms": local.strftime("%H%M%S"),
         "kymd": korea.strftime("%Y%m%d"),
