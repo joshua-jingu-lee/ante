@@ -215,7 +215,11 @@ class KISOverseasAdapter(KISBaseAdapter):
         raise _refused("신규")
 
     async def cancel_order(
-        self, order_id: str, *, stop_limit: StopLimitTerms | None = None
+        self,
+        order_id: str,
+        *,
+        stop_limit: StopLimitTerms | None = None,
+        once: bool = False,
     ) -> bool:
         """취소를 거부한다."""
         raise _refused("취소")
