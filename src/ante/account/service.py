@@ -171,7 +171,8 @@ def _warn_stored_mismatch(account: Account) -> None:
         )
     logger.warning(
         "ACCOUNT_BROKER_MISMATCH_STORED: 저장된 계좌가 증권사 타입의 프리셋과 "
-        "다릅니다(그대로 씁니다): account_id=%s broker_type=%s %s. %s",
+        "다릅니다(저장된 통화는 계좌의 조회에만 보이고, 금액의 단위와 판정은 "
+        "증권사 타입의 통화를 따릅니다): account_id=%s broker_type=%s %s. %s",
         account.account_id,
         account.broker_type,
         _describe_mismatches(values, required),

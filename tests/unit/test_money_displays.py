@@ -538,7 +538,9 @@ def test_the_text_of_two_currencies(tmp_path: Path, manual_clock: ManualClock) -
         "       usd-a |          USD | $1,234,567.89 |      -$99.99 |       $12.34\n",
     )
     for name, args in LISTS.items():
-        lines = ante(where, *args, mode="text").stdout.splitlines()
+        shown = ante(where, *args, mode="text").stdout
+        assert "$" not in shown and "원" not in shown, name
+        lines = shown.splitlines()
         assert lines[0].split(" | ")[-1].strip() == "currency", name
         assert [line.split(" | ")[-1].strip() for line in lines[2:]] == ["KRW", "USD"]
 
@@ -599,6 +601,43 @@ def test_old_rows_and_deleted_accounts_keep_their_currency(
     assert [(r["currency"], r["realized_pnl"], r["trade_count"]) for r in rows] == [
         ("KRW", 12.0, 2),
         ("USD", 1.5, 1),
+    ]
+
+
+def test_a_blank_currency_is_not_counted_as_won(
+    tmp_path: Path, manual_clock: ManualClock
+) -> None:
+    """원화로 세는 것은 ``NULL`` 뿐이다. 빈 글은 제 행이다."""
+    at = f"{DAY}T01:00:00+00:00"
+
+    async def seed(db: Database) -> None:
+        await store(db, WONS[0])
+        await sell(db, [Sale(at, "won-a", 5.0), Sale(at, "won-a", 7.0)])
+        await db.execute("UPDATE trades SET currency = '' WHERE rowid = 1")
+
+    where = seeded(tmp_path, seed)
+    for name in ("report daily", "report monthly"):
+        found = [(r["currency"], r["realized_pnl"]) for r in _rows(where, name)]
+        assert found == [("", 5.0), ("KRW", 7.0)], name
+
+
+def test_an_old_trade_of_a_dollar_account_stays_in_the_won_row(
+    tmp_path: Path, manual_clock: ManualClock
+) -> None:
+    """거래에 ``KRW`` 로 적힌 옛 행은 계좌가 달러여도 원화의 행에 든다."""
+    at = f"{DAY}T01:00:00+00:00"
+
+    async def seed(db: Database) -> None:
+        for one in (WONS[0], DOLLARS[0]):
+            await store(db, one)
+        await sell(db, [Sale(at, "won-a", 5.0), Sale(at, "usd-a", 1.5)])
+        await sell(db, [Sale(at, "usd-a", 2.5)])
+        await db.execute("UPDATE trades SET currency = 'USD' WHERE rowid = 3")
+
+    rows = _rows(seeded(tmp_path, seed), "report daily")
+    assert [(r["currency"], r["realized_pnl"]) for r in rows] == [
+        ("KRW", 6.5),
+        ("USD", 2.5),
     ]
 
 
