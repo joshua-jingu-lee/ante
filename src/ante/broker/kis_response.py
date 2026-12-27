@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -184,8 +184,9 @@ class KISPage:
 
     ``rows``는 행의 원값이 거짓이면 ``[]``이고, 연속 키는 키가 없으면 ``""``이다.
     행의 원값이 배열이 아닌 참인 값이면 ``from_body``가 해석 오류
-    (``json.JSONDecodeError``)를 낸다. 연속 키의 판정은 ``next_fk``·``next_nk``를
-    읽을 때 한다 — 문자열이 아닌 참인 값은 해석 오류다.
+    (``json.JSONDecodeError``)를 낸다 — ``object_row``가 참이면 객체는 한 행이다.
+    연속 키의 판정은 ``next_fk``·``next_nk``를 읽을 때 한다 — 문자열이 아닌 참인
+    값은 해석 오류다.
     """
 
     rows: list[Any]
@@ -193,25 +194,36 @@ class KISPage:
     nk: Any
 
     @classmethod
-    def from_body(cls, body: dict[str, Any], row_key: str) -> KISPage:
-        """응답 본문에서 ``row_key``의 행과 두 연속 키를 읽는다."""
+    def from_body(
+        cls,
+        body: dict[str, Any],
+        row_key: str,
+        *,
+        cursor_suffix: Literal["100", "200"],
+        object_row: bool,
+    ) -> KISPage:
+        """응답 본문에서 ``row_key``의 행과 접미사가 붙은 두 연속 키를 읽는다."""
+        fk_key = f"ctx_area_fk{cursor_suffix}"
+        nk_key = f"ctx_area_nk{cursor_suffix}"
         rows = body.get(row_key) or []
+        if object_row and isinstance(rows, dict):
+            rows = [rows]
         if not isinstance(rows, list):
             raise _malformed()
         return cls(
             rows=rows,
-            fk=body.get("ctx_area_fk100", ""),
-            nk=body.get("ctx_area_nk100", ""),
+            fk=body.get(fk_key, ""),
+            nk=body.get(nk_key, ""),
         )
 
     @property
     def next_fk(self) -> str:
-        """``ctx_area_fk100``의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
+        """앞의 연속 키의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
         return _cursor(self.fk)
 
     @property
     def next_nk(self) -> str:
-        """``ctx_area_nk100``의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
+        """뒤의 연속 키의 앞뒤 공백을 걷은 값(거짓이면 ``""``)."""
         return _cursor(self.nk)
 
 
