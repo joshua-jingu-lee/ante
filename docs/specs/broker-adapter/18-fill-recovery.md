@@ -563,7 +563,7 @@ direct 진입점(`apply_direct_fill`)으로 적용한다. OrderTracker(CAS)는 �
 outbox가 없는 구성에만 있다.
 
 기록된 가상 체결은 그 뒤에 처리가 끊겨도 실패로 끝나지 않고, 기록되지 않은 주문은 실패로
-끝난다(#3905).
+끝난다(#3905). 예외는 [api-gateway](../api-gateway/api-gateway.md#이벤트-연동)의 「요청의 끝」의 한계다.
 
 정지가 발행을 끊은 매수의 예약은 봇 정지의 회수가 풀지 않고, 재전달의 정산이 지출로 옮긴다
 ([treasury/03-treasury-model.md](../treasury/03-treasury-model.md) 「취소/실패」).

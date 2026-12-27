@@ -29,6 +29,7 @@ from ante.eventbus.events import (
 )
 from ante.strategy import Signal
 from tests.unit._budget_overlap_rig import (
+    RECORDING,
     SYMBOL,
     VIRTUAL,
     Stack,
@@ -202,7 +203,10 @@ async def test_a_fault_after_the_commit_does_not_fail_a_recorded_fill(
     side: str,
     cut: bool,
 ) -> None:
-    """커밋의 바로 뒤에 보유의 캐시의 반영이 예외를 내도 체결 하나로 끝난다."""
+    """커밋의 바로 뒤에 보유의 캐시의 반영이 예외를 내도 체결 하나로 끝난다.
+
+    끊기지 않았으면 재전달을 돌리기 전에 실행기가 그 자리에서 낸다.
+    """
 
     def broken(*_: Any, **__: Any) -> None:
         raise InjectedError("보유의 캐시")
@@ -210,7 +214,7 @@ async def test_a_fault_after_the_commit_does_not_fail_a_recorded_fill(
     event = made.ready("limit", side)
     with monkeypatch.context() as patch, made.cuts.cutting(*((2,) if cut else ())):
         patch.setattr(made.stack.positions, "_update_cache", broken)
-        seen = await made.publish(event)
+        seen = await made.publish(event, settle=cut)
     assert (len(seen.fills), seen.failures, seen.rows) == (1, [], ["filled"])
     assert (seen.reserved, seen.left, seen.cancelled) == (0.0, 0, cut)
     assert caplog.text.count("가상 체결을 저장한 뒤의 예외") == 1
@@ -237,6 +241,85 @@ async def test_a_cancelled_record_leaves_the_order_as_before(
     assert bool(seen.reserved) is (side == "buy")
     await made.stack.treasury.reclaim_bot_reservations(BOT)
     assert made.stack.treasury.get_reservations(BOT) == {}
+
+
+def _commit_then(made: VirtualEnds, error: BaseException) -> None:
+    """체결을 저장하는 커밋이 디스크에 닿은 뒤 그 호출이 ``error`` 로 답한다(한 번)."""
+    watch, conn = made.stack.watch, made.stack.db._get_writer()
+    execute, raised = conn.execute, []
+
+    async def committed(sql: str, params: Any = ()) -> Any:
+        done = await execute(sql, params)
+        if sql == "COMMIT" and watch.tables >= RECORDING and not raised:
+            raised.append(sql)
+            raise error
+        return done
+
+    def answered(sql: str, params: Any = ()) -> Any:
+        return committed(sql, params) if sql == "COMMIT" else execute(sql, params)
+
+    conn.execute = answered  # type: ignore[method-assign, assignment]
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_commit_that_answers_with_a_fault_ends_the_order_twice(
+    made: VirtualEnds, side: str
+) -> None:
+    """저장됐는데 커밋의 호출이 예외로 답하면 실패와 체결이 함께 난다(알려진 한계).
+
+    기록자가 저장이 끝났음을 알지 못한다. 고치기 전과 같다.
+    """
+    event = made.ready("limit", side)
+    _commit_then(made, InjectedError("커밋의 답"))
+    seen = await made.publish(event)
+    assert (len(seen.fills), len(seen.failures)) == (1, 1)
+    assert seen.failures[0].error_message == UNRECORDED
+    assert sorted(seen.rows) == ["failed", "filled"]
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_record_cancelled_after_it_was_saved_ends_with_the_fill(
+    made: VirtualEnds, side: str
+) -> None:
+    """기록의 태스크가 저장된 뒤에 취소되면 저장된 체결을 발행자가 낸다."""
+    event = made.ready("limit", side)
+    _commit_then(made, asyncio.CancelledError())
+    seen = await made.publish(event)
+    assert (len(seen.fills), seen.failures, seen.rows) == (1, [], ["filled"])
+    assert (seen.cancelled, seen.reserved, seen.left) == (True, 0.0, 0)
+
+
+async def test_the_reservation_of_a_cancelled_record_waits_for_a_stop(
+    tmp_path: Path,
+) -> None:
+    """저장되기 전에 취소된 매수의 예약은 다시 기동해도 남고 봇의 정지가 푼다."""
+    path = tmp_path / "ledger.db"
+
+    async def cancelled(trade: Any) -> bool:
+        raise asyncio.CancelledError
+
+    first = await Stack(path, VIRTUAL).open(fund=True)
+    try:
+        first.applier._record_direct = cancelled  # type: ignore[method-assign]
+        buying = asyncio.ensure_future(
+            first.bus.publish(first.validated("o1", "buy", PRICE))
+        )
+        await asyncio.wait({buying}, timeout=10.0)
+        assert buying.cancelled()
+    finally:
+        await first.close()
+    again = await Stack(path, VIRTUAL).open()
+    try:
+        assert list(again.treasury.get_reservations(BOT)) == ["o1"]
+        manager = await again.manage()
+        await within(manager.stop_bot(BOT))
+        assert again.treasury.get_reservations(BOT) == {}
+    finally:
+        try:
+            if again.manager is not None:
+                await within(again.manager.stop_all())
+        finally:
+            await again.close()
 
 
 @pytest.mark.parametrize("side", SIDES)
