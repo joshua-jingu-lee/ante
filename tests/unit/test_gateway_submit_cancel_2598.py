@@ -45,6 +45,7 @@ from tests.unit.test_treasury import _gate_ready_registry
 
 TITLE = "주문 접수 여부 미상"
 CANCEL_REASON = "증권사 주문 제출 도중에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
+NOT_SENT_REASON = "증권사로 보내기 전에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
 BUDGET = 1_000_000.0
 PRICE = 50_000.0
 QTY = 10.0
@@ -245,7 +246,7 @@ async def test_cancel_during_submit_reports_unknown_once(chain: Chain) -> None:
     assert chain.treasury.get_reservations(BOT) == {}
 
 
-async def test_cancel_before_submit_call_emits_nothing(db: Database) -> None:
+async def test_cancel_before_submit_call_ends_as_a_plain_failure(db: Database) -> None:
     c = Chain(db)
     await c.setup()
     limiter = HeldLimiter()
@@ -257,9 +258,11 @@ async def test_cancel_before_submit_call_emits_nothing(db: Database) -> None:
     await _cancelled(task)
 
     assert c.broker.calls == []
-    assert c.seen.failed == []
+    [failed] = c.seen.failed
+    assert (failed.order_id, failed.error_code) == ("ord-1", "")
+    assert failed.error_message == NOT_SENT_REASON
     assert c.seen.notes == []
-    assert c.budget()[1] > 0
+    assert c.budget() == (BUDGET, 0.0)
 
     await c.stopped()
 
