@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from ante.account.models import Account, TradingMode
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
 from ante.broker.exceptions import BrokerError
@@ -30,6 +30,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderApprovedEvent,
     OrderFailedEvent,
+    OrderFilledEvent,
     OrderRejectedEvent,
 )
 from ante.notification.base import NotificationAdapter, NotificationLevel
@@ -72,7 +73,7 @@ async def build(tmp_path: Any) -> AsyncIterator[Build]:
                 await db.close()
 
 
-def approved(order_type: str, side: str = "sell") -> OrderApprovedEvent:
+def approved(order_type: Any, side: str = "sell") -> OrderApprovedEvent:
     return OrderApprovedEvent(
         order_id="ord-1",
         account_id=ACCT,
@@ -257,6 +258,83 @@ def test_no_command_keeps_paper_in_the_credentials() -> None:
             env_pairs=(),
             file_pairs=(),
         )
+
+
+# ── 국내와 가짜 증권사의 답은 그대로다 (#3925) ──
+
+KNOWN_TYPES = ("kis-domestic", "mock", "test")
+
+
+def answer_before_3925(broker_type: str, config: object, mode: str) -> set[str]:
+    """#3925 앞의 판정. 집합과 모의 여부를 손으로 적고 제품의 정의를 읽지 않는다."""
+    if mode == "virtual" or broker_type == "test":
+        return {"market", "limit"}
+    if broker_type == "mock":
+        return {"market", "limit", "stop_limit"}
+    real = isinstance(config, dict) and not config.get("is_paper", "없으면 모의")
+    return {"market", "limit"} | ({"stop_limit"} if real else set())
+
+
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+def test_the_known_types_answer_as_before(broker_type: str, mode: TradingMode) -> None:
+    configs: list[object] = [
+        {} if value is ABSENT else {"is_paper": value} for value in PAPER_VALUES
+    ]
+    for config in [*configs, "is_paper=false"]:
+        before = answer_before_3925(broker_type, config, mode)
+        assert account_order_types(broker_type, config, mode) == before, config
+
+
+@pytest.mark.parametrize("paper", [True, False], ids=["paper", "real"])
+@pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+async def test_the_known_types_refuse_with_the_same_reason(
+    build: Build, broker_type: str, mode: TradingMode, paper: bool
+) -> None:
+    """관문이 받는 유형에는 거부가 없고, 받지 않는 유형의 사유의 글이 그대로다."""
+    chain = await build(account(broker_type, mode, is_paper=paper))
+    takes = answer_before_3925(broker_type, {"is_paper": paper}, mode)
+    listed = "limit, market" + (", stop_limit" if "stop_limit" in takes else "")
+    refused = "Order type not accepted by this account"
+    reasons = {
+        "market": None,
+        "limit": None,
+        "stop": f"{refused}: 'stop' (accepted: {listed})",
+        "stop_limit": None
+        if "stop_limit" in takes
+        else f"{refused}: 'stop_limit' (accepted: {listed})",
+        "LIMIT": f"{refused}: 'LIMIT' (accepted: {listed})",
+        None: f"Invalid order type: None (accepted: {listed})",
+    }
+    for kind, reason in reasons.items():
+        for side in ("buy", "sell"):
+            chain.seen[OrderRejectedEvent].clear()
+            await chain.ask(kind, side)
+            told = [e.reason for e in chain.seen[OrderRejectedEvent]]
+            assert told == ([] if reason is None else [reason]), (kind, side)
+
+
+@pytest.mark.parametrize("status", [AccountStatus.ACTIVE, AccountStatus.SUSPENDED])
+@pytest.mark.parametrize("broker_type", KNOWN_TYPES)
+async def test_the_executor_ends_the_known_types_as_before(
+    build: Build, broker_type: str, status: AccountStatus
+) -> None:
+    """실행기는 유형을 계좌의 관문보다 먼저 본다. 정지된 계좌의 스탑도 유형의 사유다."""
+    acct = account(broker_type, VIRTUAL, is_paper=False)
+    acct.status = status
+    chain = await build(acct)
+    gate = [] if status == AccountStatus.ACTIVE else ["account_suspended"]
+    for kind in TYPES:
+        for side in ("buy", "sell"):
+            chain.seen[OrderFailedEvent].clear()
+            chain.seen[OrderFilledEvent].clear()
+            await chain.bus.publish(approved(kind, side))
+            taken = kind in ("market", "limit")
+            ended = gate if taken else ["virtual_order_type_not_accepted"]
+            failed = [e.error_message for e in chain.seen[OrderFailedEvent]]
+            assert failed == ended, (kind, side)
+            assert len(chain.seen[OrderFilledEvent]) == int(not ended), (kind, side)
 
 
 @pytest.mark.parametrize("config", [None, "is_paper=false", [("is_paper", False)]])
