@@ -120,7 +120,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | 이벤트 | 설명 |
 |--------|------|
 | `OrderApprovedEvent` | Treasury 자금 확보 후 주문 실행. `event.account_id`로 브로커 라우팅 |
-| `OrderCancelEvent` | 주문 취소 요청 — 위 「취소/정정 설계 근거」 |
+| `OrderCancelEvent` | 주문 취소 요청 — 위 「취소/정정 설계 근거」. `retry`가 참이면(멈춘 봇의 남은 주문을 다시 낸 취소) 어댑터에 한 번만 보내게 하고, 실패의 이벤트에 같은 값을 싣는다 |
 | `OrderModifyEvent` | 주문 정정 요청 — 위 「취소/정정 설계 근거」 |
 | `OrderFilledEvent` | 체결 시 해당 `account_id` 범위 내 캐시 무효화 (`{account_id}:balance`, `{account_id}:positions`, `{account_id}:price:{symbol}`) |
 | `OrderSubmittedEvent` | priority=1. 추적 기록 뒤, 봇에 알리기 앞에 자기가 낸 제출을 제출 중에서 뺀다 |
@@ -133,7 +133,7 @@ TTL 기반 응답 캐시. 동일 시세 조회 등 중복 API 호출을 방지�
 | `OrderSubmittedEvent` | 증권사에 주문 전송 완료 (원주문 지정가 단가 `price?` 포함 — OrderTracker `order_price` seed, #2391. 주문 유형이 `stop_limit`이면 조건 가격 `stop_price`도 포함한다 — OrderTracker `stop_price` seed, #3856). 이 발행 도중에 처리가 취소되면 같은 이벤트로 OrderTracker 기록을 직접 마친 뒤(이미 있으면 그대로 둔다) 취소를 다시 올린다 — 뒤의 구독자는 부르지 않는다(#3406, [10-commission-info.md](../broker-adapter/10-commission-info.md) 「신규 주문의 재송신 금지」) |
 | `OrderFailedEvent` | 주문 제출 실패. 봇의 관문이 막으면 `error_code="bot_deleted"`이고 `NotificationEvent`(WARNING, category `trade`)도 한 번 발행한다. 계좌의 정지나 확인 실패나 준비 안 됨이 막으면 계좌 관문의 알림을 낸다. 그 밖의 까닭(값의 검사, 증권사의 거부, 연결 없음)으로 `stop_limit`의 제출이 실패하면 `NotificationEvent`(매도 ERROR, 매수 WARNING, category `trade`, 「스톱지정가를 내지 못함 — 직접 확인 필요」)를 낸다. 같은 봇, 전략, 종목, 방향, 오류 코드는 마지막 발행에서 6시간이 지나야 다시 내고, 발행이 실패하면 다음 실패에서 다시 낸다. 알려진 한계: 무음 시간대 등으로 전달되지 않은 알림은 다음 발행(6시간 뒤의 실패)까지 다시 오지 않는다 — 게이트웨이는 알림이 전달됐는지 알지 못한다. 브로커가 `error_code="order_outcome_unknown"`(접수 여부 미상)으로 끝낸 제출은 `NotificationEvent`(ERROR, category `trade`, 「주문 접수 여부 미상」)도 한 번 발행한다. `stop_limit`이면 본문에 「접수됐으면 장이 끝날 때까지 발동할 수 있습니다」를 더한다. 증권사 제출 호출(`broker.place_order`) 도중에 처리가 취소된 제출도 같은 `error_code`로 이 이벤트와 알림을 낸 뒤 취소를 다시 올린다(#2598, [10-commission-info.md](../broker-adapter/10-commission-info.md) 「신규 주문의 재송신 금지」) |
 | `OrderCancelledEvent` | 주문 취소 완료 |
-| `OrderCancelFailedEvent` | 주문 취소 실패 |
+| `OrderCancelFailedEvent` | 주문 취소 실패. `retry`는 요청의 값이다 |
 | `OrderModifyExecutedEvent` | 주문 정정 완료 (v1=price-only, broker 위임 성공, #2391) |
 | `OrderModifyRejectedEvent` | 주문 정정 거부 (v1 fail-closed 사유별, #2391) |
 

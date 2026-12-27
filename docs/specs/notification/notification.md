@@ -146,8 +146,10 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 전략 채택 (REGISTERED→ADOPTED) | approval (executor) | INFO | strategy |
 | 전략 폐기 (→ARCHIVED) | approval (executor) | INFO | strategy |
 | 봇 정리 미완 — 직접 확인 필요 | bot (감독자의 실행기) | WARNING | bot |
+| 멈춘 봇의 주문을 다시 취소하는 중 — 직접 확인 필요 (봇마다 한 번, 이어지면 6시간마다) | bot (LeftoverOrders) | WARNING | bot |
 | 봇 시작 | bot (감독자의 실행기) | INFO | bot |
 | 봇 중지 | bot (감독자의 실행기) | INFO | bot |
+| 멈춘 봇의 남은 주문 정리 끝 (봇마다 한 번) | bot (LeftoverOrders) | INFO | bot |
 | 일일 성과 요약 | trade (스케줄 트리거) | INFO | trade |
 | 시스템 시작 | core (main) | INFO | system |
 | 시스템 종료 | core (main) | INFO | system |
