@@ -156,6 +156,12 @@ NAMED_RESULTS = {
 }
 """엔진이 ``RuleResult`` 의 값을 직접 쓰는 자리의 수와 까닭."""
 
+FORWARDS = {
+    (_GATEWAY, "_publish_submitted", "submitted: OrderSubmittedEvent"),
+    ("trade/fill_applier.py", "publish_direct", "event: OrderFilledEvent"),
+}
+"""받은 이벤트를 발행하는 함수와 그 매개변수. 부르는 쪽이 갓 만든 다른 이벤트를 낸다."""
+
 type _Sources = Mapping[str, str]
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -358,6 +364,44 @@ def copiers(sources: _Sources) -> set[str]:
     }
 
 
+def modify_makers(sources: _Sources) -> list[tuple[str, str, bool]]:
+    """정정의 이벤트를 만드는 자리마다, 만든 값을 그 자리에서 바로 발행하는지."""
+    found, sent = [], set()
+    for path, owner, node in _nodes(sources):
+        if not isinstance(node, ast.Call):
+            continue
+        if _name(node.func) == "publish":
+            sent |= {id(arg) for arg in node.args}
+        elif _name(node.func) == "OrderModifyEvent":
+            found.append((path, owner, id(node) in sent))
+    return found
+
+
+def republishers(sources: _Sources) -> set[tuple[str, str, str]]:
+    """매개변수(다른 이름에 옮긴 것도)를 그대로 발행하는 함수와 그 매개변수."""
+    found = set()
+    for path, _, node in _nodes(sources):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        inside = list(ast.walk(node))
+        given = {a.arg: ast.unparse(a) for a in inside if isinstance(a, ast.arg)}
+        for statement in sorted(
+            (s for s in inside if isinstance(s, ast.Assign | ast.AnnAssign)),
+            key=lambda s: s.lineno,
+        ):
+            if _name(statement.value) in given:
+                targets = getattr(statement, "targets", None) or [statement.target]
+                given |= {_name(x): given[_name(statement.value)] for x in targets}
+        found |= {
+            (path, node.name, given[_name(arg)])
+            for call in inside
+            if isinstance(call, ast.Call) and _name(call.func) == "publish"
+            for arg in (*call.args, *(k.value for k in call.keywords))
+            if _name(arg) in given
+        }
+    return found
+
+
 def disorders(sources: _Sources) -> list[str]:
     """장치가 기대는 차례 가운데 서지 않는 것."""
     found = []
@@ -483,6 +527,16 @@ def test_a_refused_modify_goes_no_further() -> None:
 
 def test_nothing_in_the_source_copies_an_object() -> None:
     assert copiers(_sources()) == set()
+
+
+def test_a_modify_is_made_in_one_place_and_published_there() -> None:
+    """정정의 이벤트는 한 자리에서 만들고, 만든 그 자리에서 한 번 발행한다."""
+    assert modify_makers(_sources()) == [("bot/bot.py", "Bot._publish_actions", True)]
+
+
+def test_no_received_event_is_published_again() -> None:
+    """받은 정정을 다시 발행하는 함수가 없다. 받은 것을 내는 둘은 다른 이벤트다."""
+    assert republishers(_sources()) == FORWARDS
 
 
 def test_the_meaning_of_a_result_is_asked_in_one_function() -> None:
@@ -666,3 +720,41 @@ def test_a_copy_is_found(line: str) -> None:
     text = _sources()["rule/manager.py"]
     changed = {**_sources(), "rule/manager.py": f"{text}\n{line}\n"}
     assert copiers(changed) == {"rule/manager.py"}
+
+
+_BOT = "bot/bot.py"
+_INFO = "    def get_info(self) -> dict[str, Any]:\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "direct"),
+    [
+        ("await self._eventbus.publish(OrderModifyEvent())", True),
+        (
+            "made = OrderModifyEvent()\n"
+            "        await self._eventbus.publish(made)\n"
+            "        await self._eventbus.publish(made)",
+            False,
+        ),
+    ],
+    ids=["second_maker", "published_twice"],
+)
+def test_another_maker_of_a_modify_is_found(body: str, direct: bool) -> None:
+    extra = f"    async def _more(self) -> None:\n        {body}\n\n"
+    found = modify_makers(_changed(_BOT, _INFO, extra + _INFO))
+    assert set(found) - set(modify_makers(_sources())) == {(_BOT, "Bot._more", direct)}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "await self._eventbus.publish(event)",
+        "again = event\n        await self._eventbus.publish(again)",
+    ],
+    ids=["as_it_is", "renamed"],
+)
+def test_a_received_modify_published_again_is_found(line: str) -> None:
+    changed = _changed(_GATEWAY, _USED, f"{_USED}        {line}\n")
+    assert republishers(changed) - FORWARDS == {
+        (_GATEWAY, "_on_order_modify", "event: object")
+    }
