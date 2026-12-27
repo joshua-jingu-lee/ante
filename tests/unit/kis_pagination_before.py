@@ -16,10 +16,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
+from ante.broker.exceptions import APIError
 from ante.broker.kis import KISBaseAdapter, KISDomesticAdapter
 from ante.core.clock import use_clock
 from tests.unit.test_kis_undecodable_body import _Resp
 
+ABSENT = object()
 ROW_KEY = "output1"
 URL = "https://example.invalid/uapi/domestic-stock/v1/trading/inquire-balance"
 TR_ID = "VTTC8434R"
@@ -29,6 +31,16 @@ PARAM_FK, PARAM_NK = "CTX_AREA_FK100", "CTX_AREA_NK100"
 BASE_PARAMS = {"FAKE": "1", PARAM_FK: "", PARAM_NK: "", "LAST": "2"}
 
 Reply = tuple[dict[str, Any], str] | Exception
+
+
+def page(rows: Any, tr_cont: str, front: Any, back: Any) -> tuple[dict[str, Any], str]:
+    """한 쪽의 본문과 다음 쪽의 표시(``ABSENT``는 키 없음)."""
+    body: dict[str, Any] = {"rt_cd": "0"}
+    for key, value in ((ROW_KEY, rows), (FK, front), (NK, back)):
+        if value is not ABSENT:
+            body[key] = value
+    return body, tr_cont
+
 
 _logger_before = logging.getLogger("ante.broker.kis")
 
@@ -222,6 +234,75 @@ async def run_core(
         },
         caught,
     )
+
+
+def _overseas(names: dict[str, Any]) -> dict[str, Any]:
+    """연속 키의 이름의 접미사만 ``200``으로 바꾼 사본."""
+    return {
+        f"{key[:-3]}200" if key in (FK, NK, PARAM_FK, PARAM_NK) else key: value
+        for key, value in names.items()
+    }
+
+
+def _one_row(body: dict[str, Any]) -> dict[str, Any]:
+    """행의 자리의 채워진 객체를 행 하나인 배열로 바꾼 사본."""
+    rows = body.get(ROW_KEY)
+    return {**body, ROW_KEY: [rows]} if isinstance(rows, dict) and rows else body
+
+
+def _bodies(
+    replies: list[Reply], change: Callable[[dict[str, Any]], dict[str, Any]]
+) -> list[Reply]:
+    return [
+        reply if isinstance(reply, Exception) else (change(reply[0]), reply[1])
+        for reply in replies
+    ]
+
+
+async def compare_options(
+    adapters: tuple[KISBaseAdapter, KISBaseAdapter],
+    replies: list[Reply],
+    options: dict[str, Any],
+    *,
+    base_params: dict[str, str] | None = None,
+) -> tuple[Outcome, Outcome, list[str]]:
+    """새 인자를 준 제품의 결과와, 사본의 결과에서 얻은 기대를 견준다.
+
+    ``adapters``는 (앞, 뒤)다. ``200``의 칸은 이름을 되돌려 견주고, 엄격한 칸은
+    사본이 경고를 남긴 때에만 오류를 기대한다. 어긋난 까닭의 목록을 함께 준다.
+    """
+    before, after = adapters
+    base = dict(BASE_PARAMS if base_params is None else base_params)
+    readable = _bodies(replies, _one_row) if options.get("object_row") else replies
+    expected = await run_core(before, readable, base_params=base)
+    overseas = options.get("cursor_suffix") == "200"
+    actual = await run_core(
+        after,
+        _bodies(replies, _overseas) if overseas else replies,
+        base_params=_overseas(base) if overseas else base,
+        options=options,
+    )
+    problems: list[str] = []
+    calls = repr(actual.calls)
+    if overseas:
+        if "_FK100" in calls or "_NK100" in calls:
+            problems.append("국내의 이름을 실었다")
+        calls = calls.replace("_FK200", "_FK100").replace("_NK200", "_NK100")
+    if calls != repr(expected.calls):
+        problems.append("요청이 다르다")
+    if options.get("strict") and expected.logs:
+        exc = actual.exc
+        if type(exc) is not APIError or exc.retryable or exc.error_code:
+            problems.append("재시도하지 않는 오류가 아니다")
+        if actual.value is not None or actual.logs:
+            problems.append("값이나 로그가 남았다")
+    elif repr((actual.value, actual.error, actual.logs)) != repr(
+        (expected.value, expected.error, expected.logs)
+    ):
+        problems.append("결과가 다르다")
+    if not actual.extra["base_params_kept"]:
+        problems.append("넘긴 인자를 고쳤다")
+    return expected, actual, problems
 
 
 class FixedClock:
