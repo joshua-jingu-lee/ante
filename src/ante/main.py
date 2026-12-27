@@ -1633,7 +1633,11 @@ async def _init_approval(s: Services) -> None:
     assert s.eventbus is not None
 
     from ante.approval import ApprovalService
-    from ante.approval.auto_approve import AutoApproveConfig, AutoApproveEvaluator
+    from ante.approval.auto_approve import (
+        AutoApproveConfig,
+        AutoApproveEvaluator,
+        BudgetAllocation,
+    )
     from ante.approval.handlers import build_executors, build_validators
 
     approval_executors = build_executors(s)
@@ -1657,8 +1661,8 @@ async def _init_approval(s: Services) -> None:
 
     async def _resolve_auto_approve_allocation(
         account_id: str, bot_id: str
-    ) -> float | None:
-        """전결 판단용 봇 할당 조회. 그 계좌의 Treasury가 없으면 None."""
+    ) -> BudgetAllocation | None:
+        """전결 판단용 봇 할당과 통화 조회. 그 계좌의 Treasury가 없으면 None."""
         if s.treasury_manager is None:
             return None
         try:
@@ -1666,7 +1670,10 @@ async def _init_approval(s: Services) -> None:
         except KeyError:
             return None
         budget = treasury.get_budget(bot_id)
-        return float(budget.allocated) if budget is not None else 0.0
+        return BudgetAllocation(
+            allocated=float(budget.allocated) if budget is not None else 0.0,
+            currency=treasury.currency,
+        )
 
     auto_approve_evaluator = AutoApproveEvaluator(
         config=auto_approve_config,
