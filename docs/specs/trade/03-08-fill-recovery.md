@@ -24,6 +24,9 @@ DB 트랜잭션으로 수행한다. 백스톱 경로(REST
 - **PK = 내부 `order_id`** (`OrderSubmittedEvent`의 ante `uuid4` — 생성상 전역
   유일). CAS는 `WHERE order_id=:oid` 단일 행이라 모호성 없음.
 - `(account_id, broker_order_id, submitted_date)` = UNIQUE 인덱스 + 조회 키.
+  `submitted_date`는 [계좌의 하루](../core/core.md#계좌의-하루)의 날짜다.
+  제출 이벤트의 시각을 읽지 못하면 지금의 시각으로 제출일을 셈하고 경고를 남긴다.
+  주문은 추적에 든다.
   KIS `odno`(broker_order_id)가 계좌 간/paper·live/영업일 재사용으로 충돌할 수
   있어 broker_order_id 단독 키는 쓰지 않는다. 조회는 「열린 행이면서
   `submitted_date <= 관측일`」 또는 「상태와 무관하게 `submitted_date == 관측일`」인

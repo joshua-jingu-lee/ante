@@ -420,7 +420,7 @@ def test_control_a_tracked_order_that_leaves_its_bot_is_caught(sql: str) -> None
 @pytest.mark.parametrize(
     ("path", "old"),
     [
-        (_MAIN, "OrderTracker(db=s.db, outbox=s.fill_outbox)"),
+        (_MAIN, "OrderTracker(\n        db=s.db,"),
         (_MAIN, "FillOutbox(db=s.db)"),
         (
             _TREASURIES,
