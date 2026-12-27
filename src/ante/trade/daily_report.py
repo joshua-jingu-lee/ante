@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
 from ante.core import clock
+from ante.core.money import money
 from ante.core.time import day_bounds, local_date
 
 if TYPE_CHECKING:
@@ -22,11 +23,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_REPORT_TIME = time(16, 0)
 _REPORT_DELAY = timedelta(minutes=30)
 
-_CURRENCY_SYMBOLS: dict[str, str] = {
-    "KRW": "원",
-    "USD": "$",
-}
-
 
 def compute_report_time(trading_hours_end: str) -> time:
     """trading_hours_end(HH:MM) + 30분을 report_time으로 변환.
@@ -40,27 +36,6 @@ def compute_report_time(trading_hours_end: str) -> time:
     h, m = trading_hours_end.split(":")
     dt = datetime(2000, 1, 1, int(h), int(m)) + _REPORT_DELAY
     return dt.time()
-
-
-def format_currency(value: float, currency: str) -> str:
-    """통화 단위를 적용하여 금액 포맷팅.
-
-    Args:
-        value: 금액.
-        currency: 통화 코드 (KRW, USD 등).
-
-    Returns:
-        포맷된 문자열.
-    """
-    symbol = _CURRENCY_SYMBOLS.get(currency, currency)
-    if value >= 0:
-        sign = "+"
-    else:
-        sign = "-"
-        value = abs(value)
-    if currency == "USD":
-        return f"{sign}{symbol}{value:,.2f}"
-    return f"{sign}{value:,.0f}{symbol}"
 
 
 def _next_run(now: datetime, report_time: time, zone: tzinfo) -> tuple[float, date]:
@@ -236,11 +211,12 @@ class DailyReportScheduler:
         )
         position_count = len(all_positions)
 
-        pnl_formatted = format_currency(realized_pnl, self._currency)
+        pnl_sign = "+" if realized_pnl >= 0 else "-"
+        pnl = realized_pnl if realized_pnl >= 0 else abs(realized_pnl)
         message = (
             f"계좌 `{self._account_id}`\n"
             f"거래: {total_count}건 (매수 {buy_count} / 매도 {sell_count})\n"
-            f"실현 손익: {pnl_formatted}\n"
+            f"실현 손익: {pnl_sign}{money(pnl, self._currency)}\n"
             f"보유 포지션: {position_count}종목"
         )
 

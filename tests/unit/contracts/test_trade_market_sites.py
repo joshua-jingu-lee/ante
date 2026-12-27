@@ -70,9 +70,20 @@ DEFINITION = Counter(
         (RECORDER, "__init__"): 1,
         (APPLIER, "__init__"): 1,
         (READER, "market_or_default"): 1,
+        # 표시와 문맥의 통화 (#3920)
+        (MAIN, "_init_daily_report_scheduler"): 1,
+        ("treasury/manager.py", "create_treasury"): 1,
+        ("cli/commands/treasury.py", "_create_treasury"): 1,
+        ("bot/manager.py", "_register_supervised"): 1,
+        ("rule/engine.py", "_on_order_request"): 1,
+        ("rule/engine.py", "_on_order_modify"): 1,
+        ("cli/commands/strategy.py", "_perf"): 1,
     }
 )
-"``account_market`` 을 쓰는 자리. 부품의 둘은 기본값, 마지막은 못 읽은 때다."
+"``account_market`` 을 쓰는 자리. 부품의 둘은 기본값, ``READER`` 의 것은 못 읽은 때다."
+
+QUIET = {(RECORDER, "_on_filled"): "False"}
+"못 읽어도 경고하지 않는 하나뿐인 자리. 체결의 알림이고, 경고는 거래의 행이 남긴다."
 
 READ = "market_or_default"
 "받은 함수를 부르는 하나뿐인 자리. 예외를 대체로 바꾼다."
@@ -223,9 +234,31 @@ def bare_reads(sources: dict[str, str]) -> list[tuple[str, str]]:
     return out
 
 
+def definition_arguments(sources: dict[str, str]) -> set[str]:
+    """``account_market`` 에 넘기는 식."""
+    return {
+        ast.unparse(node.args[0])
+        for source in sources.values()
+        if "account_market" in source
+        for _, node in _nodes(source)
+        if isinstance(node, ast.Call) and _called(node) == "account_market"
+    }
+
+
+def quiet_reads(sources: dict[str, str]) -> dict[tuple[str, str], str]:
+    """경고를 끄거나 고르는 ``READ`` 의 호출과 그 값."""
+    return {
+        (path, scope): _given(node, "warn")
+        for path, source in sources.items()
+        if READ in source
+        for scope, node in _nodes(source)
+        if _called(node) == READ and _given(node, "warn")
+    }
+
+
 def renamed(sources: dict[str, str]) -> list[tuple[str, str]]:
     """다른 이름으로 가져와 위의 목록이 보지 못하는 자리."""
-    names = {"TradeRecord", "TradeRecorder", "FillApplier", "account_market"}
+    names = {"TradeRecord", "TradeRecorder", "FillApplier", "account_market", READ}
     return [
         (path, alias.name)
         for path, source in sources.items()
@@ -272,6 +305,7 @@ def test_every_insert_names_both_columns() -> None:
 
 def test_the_definition_is_asked_by_the_service_and_the_defaults() -> None:
     assert definition_uses(_sources()) == DEFINITION
+    assert definition_arguments(_sources()) == {"account", "None"}
     for path in (RECORDER, APPLIER):
         args = _named(_sources()[path], "__init__").args
         defaults = dict(zip(args.kwonlyargs, args.kw_defaults, strict=True))
@@ -302,6 +336,10 @@ def test_the_market_is_read_without_waiting_and_before_the_transaction() -> None
 
 def test_both_writers_read_the_market_through_the_fallback() -> None:
     assert bare_reads(_sources()) == []
+
+
+def test_only_the_fill_notice_reads_without_a_warning() -> None:
+    assert quiet_reads(_sources()) == QUIET
 
 
 # ── 대조군 ──
@@ -381,3 +419,9 @@ def test_control_a_read_without_the_fallback_is_caught() -> None:
         "market_or_default(self._market, account_id)", "self._market(account_id)"
     )
     assert bare_reads(_changed(APPLIER, _LOCAL, bare)) == [(APPLIER, "_apply_locked")]
+
+
+def test_control_another_quiet_read_is_caught() -> None:
+    quiet = _LOCAL.replace("account_id)", "account_id, warn=False)")
+    found = quiet_reads(_changed(APPLIER, _LOCAL, quiet))
+    assert found == {**QUIET, (APPLIER, "_apply_locked"): "False"}

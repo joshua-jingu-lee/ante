@@ -214,7 +214,7 @@ class TestTreasuryInsufficientBalanceEquivalence:
 
     def test_ipc_envelope_insufficient_balance(self) -> None:
         exc = TreasuryInsufficientUnallocatedError(
-            bot_id="bot-1", amount=1_000_000.0, unallocated=500_000.0
+            bot_id="bot-1", amount=1_000_000.0, unallocated=500_000.0, currency="KRW"
         )
         assert _ipc_envelope_code(exc) == "TREASURY_INSUFFICIENT_BALANCE"
 
@@ -314,7 +314,7 @@ class TestTreasuryDeallocateExceedsAvailableEquivalence:
 
     def test_ipc_envelope_deallocate_exceeds_available(self) -> None:
         exc = TreasuryDeallocateExceedsAvailableError(
-            bot_id="bot-1", amount=1_000_000.0, available=500_000.0
+            bot_id="bot-1", amount=1_000_000.0, available=500_000.0, currency="KRW"
         )
         assert _ipc_envelope_code(exc) == "TREASURY_DEALLOCATE_EXCEEDS_AVAILABLE"
 

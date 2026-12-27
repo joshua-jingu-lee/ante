@@ -615,7 +615,8 @@ class TestStoredRows:
                 await service.list(AccountStatus.DELETED)
         assert _warnings(caplog) == [
             "ACCOUNT_BROKER_MISMATCH_STORED: 저장된 계좌가 증권사 타입의 프리셋과 "
-            "다릅니다(그대로 씁니다): account_id=acc broker_type=kis-domestic "
+            "다릅니다(저장된 통화는 계좌의 조회에만 보이고, 금액의 단위와 판정은 "
+            "증권사 타입의 통화를 따릅니다): account_id=acc broker_type=kis-domestic "
             "exchange 'NYSE'(필요한 값 'KRX'), currency 'USD'(필요한 값 'KRW'), "
             "timezone 'ROK'(필요한 값 'Asia/Seoul'). "
             "시간대는 서버를 끈 상태에서 `ante account repair-timezone acc "

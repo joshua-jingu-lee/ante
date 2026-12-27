@@ -50,7 +50,7 @@
 
 공개 메서드: `src/ante/trade/performance.py`의 `PerformanceTracker`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-기간 요약 함수 셋(`get_daily_summary`·`get_weekly_summary`·`get_monthly_summary`)은 행의 계좌 ID가 유효한지는 거르지 않는다 — 계좌 ID가 비었거나 `default`이거나 형식이 틀린 행이 있으면 `account_id` 없이 낸 요약은 그 행도 세고, 거래 목록(`TradeRecorder.get_trades`)은 그 행을 뺀다.
+기간 요약 함수 셋(`get_daily_summary`·`get_weekly_summary`·`get_monthly_summary`)은 행의 계좌 ID가 유효한지는 거르지 않는다 — 계좌 ID가 비었거나 `default`이거나 형식이 틀린 행이 있으면 `account_id` 없이 낸 요약은 그 행도 세고, 거래 목록(`TradeRecorder.get_trades`)은 그 행을 뺀다. 세 함수는 기간과 거래 행의 통화로 묶고, 통화가 `NULL`인 행은 원화로 센다.
 
 #### 날짜의 시간대
 

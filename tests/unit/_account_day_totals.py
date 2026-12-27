@@ -105,12 +105,13 @@ async def old_summary(db: Database, kind: str, **given: Any) -> list[tuple[str, 
 
 
 async def new_summary(db: Database, kind: str, **given: Any) -> list[tuple[str, ...]]:
-    """지금의 요약의 행을 같은 꼴로."""
+    """지금의 요약의 행을 같은 꼴로. 옛 SQL에 없던 통화는 뺀다."""
     tracker = PerformanceTracker(db)
     rows = await getattr(tracker, f"get_{kind}_summary")(**given)
     out = []
     for row in rows:
         values = dataclasses.asdict(row)
+        values.pop("currency", None)
         tail = [values.pop(k) for k in ("realized_pnl", "trade_count", "win_rate")]
         out.append(tuple(map(repr, (*values.values(), *tail))))
     return out

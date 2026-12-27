@@ -181,6 +181,7 @@ def _make_mock_treasury(summary=None, snapshot=None):
 
 
 _SAMPLE_SUMMARY = {
+    "currency": "KRW",
     "account_balance": 1_000_000.0,
     "purchasable_amount": 800_000.0,
     "total_evaluation": 1_200_000.0,

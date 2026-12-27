@@ -95,6 +95,7 @@ def _build_deps(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, dict]
 
     treasury = MagicMock()
     treasury.unallocated = 100_000_000
+    treasury.currency = "KRW"
     treasury.update_budget = AsyncMock()
     treasury_manager = MagicMock()
     treasury_manager.get = MagicMock(return_value=treasury)

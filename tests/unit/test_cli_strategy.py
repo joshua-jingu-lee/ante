@@ -451,6 +451,14 @@ class TestStrategyInfoOddStrategyFile:
         assert [r for r in caplog.records if r.name == _LOADER_LOGGER] == []
 
 
+_ACCOUNT_ROW = {
+    "name": "acc",
+    "exchange": "KRX",
+    "currency": "KRW",
+    "broker_type": "test",
+}
+
+
 class TestStrategyPerformance:
     def test_perf_not_found(self, runner):
         """존재하지 않는 전략."""
@@ -467,6 +475,7 @@ class TestStrategyPerformance:
             "strategy_name": "momentum",
             "strategy_id": "momentum_v1.0",
             "metrics": asdict(_SAMPLE_METRICS),
+            "currency": "KRW",
         }
 
         with patch(
@@ -487,6 +496,7 @@ class TestStrategyPerformance:
             "strategy_name": "momentum",
             "strategy_id": "momentum_v1.0",
             "metrics": asdict(_SAMPLE_METRICS),
+            "currency": "KRW",
         }
 
         with patch(
@@ -518,6 +528,7 @@ class TestStrategyPerformance:
             "strategy_name": "momentum",
             "strategy_id": "momentum_v1.0",
             "metrics": asdict(empty),
+            "currency": "KRW",
         }
 
         with patch(
@@ -575,6 +586,7 @@ class TestStrategyPerformance:
             "strategy_name": "momentum",
             "strategy_id": "momentum_v1.0",
             "metrics": asdict(_SAMPLE_METRICS),
+            "currency": "KRW",
         }
         # 실제 _perf 코루틴 실행을 차단하기 위해 asyncio.run 결과만 mock한다.
         # 실패 분기(account-id 누락)는 별도 테스트가 책임지며, 본 테스트는
@@ -703,7 +715,7 @@ class TestStrategyPerformance:
         """regression guard: 실재 account → exit 0 + metrics 유지 (#1563)."""
         p_db, p_path, p_reg, p_track, _db, tracker = self._patch_perf_internals(
             records=[_SAMPLE_RECORD],
-            account_row={"1": 1},
+            account_row=_ACCOUNT_ROW,
         )
         with p_db, p_path, p_reg, p_track:
             result = runner.invoke(
@@ -746,7 +758,7 @@ class TestStrategyPerformance:
         )
         p_db, p_path, p_reg, p_track, _db, tracker = self._patch_perf_internals(
             records=[_SAMPLE_RECORD],
-            account_row={"1": 1},
+            account_row=_ACCOUNT_ROW,
             metrics=nonzero,
         )
         with p_db, p_path, p_reg, p_track:
@@ -782,7 +794,7 @@ class TestStrategyPerformance:
 
     def _invoke_perf_json(self, runner, **kwargs):
         p_db, p_path, p_reg, p_track, db, tracker = self._patch_perf_internals(
-            records=[_SAMPLE_RECORD], account_row={"1": 1}, **kwargs
+            records=[_SAMPLE_RECORD], account_row=_ACCOUNT_ROW, **kwargs
         )
         with p_db, p_path, p_reg, p_track:
             result = runner.invoke(
@@ -1044,7 +1056,7 @@ class TestStrategyPerformance:
         """
         p_db, p_path, p_reg, p_track, _db, tracker = self._patch_perf_internals(
             records=[_SAMPLE_RECORD],
-            account_row={"1": 1},
+            account_row=_ACCOUNT_ROW,
         )
         with p_db, p_path, p_reg, p_track:
             result = runner.invoke(
@@ -1353,7 +1365,7 @@ class TestStrategyDbErrorNotNormalized:
         p_db, p_path, p_reg, p_track, db, tracker = (
             TestStrategyPerformance._patch_perf_internals(
                 records=[_SAMPLE_RECORD],
-                account_row={"1": 1},
+                account_row=_ACCOUNT_ROW,
                 fetch_one_side_effect=(
                     self._locked() if raise_at == "account_lookup" else None
                 ),
