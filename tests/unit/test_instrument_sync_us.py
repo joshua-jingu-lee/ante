@@ -22,7 +22,7 @@ from click.testing import CliRunner, Result
 
 from ante.broker.kis_overseas_listing import US_EXCHANGES
 from ante.cli.main import cli
-from ante.core.database import Database
+from ante.core.database import Database, OperationalError
 from ante.instrument.models import Instrument
 from ante.instrument.service import InstrumentService
 from ante.member.models import Member, MemberRole, MemberType
@@ -375,6 +375,19 @@ def test_a_symbol_that_moved_exchanges_is_one_row(
         ]
 
 
+def test_delisting_in_us_leaves_the_same_symbol_elsewhere(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(db, [("GONE", exchange, "이름", 1) for exchange in ("US", "KRX", "NASDAQ")])
+    before = _table(db)
+    _serve_rows(monkeypatch, {})
+    assert _done(_sync(db))["delisted"] == 1
+    after = _table(db)
+    assert after["GONE", "US"]["listed"] == 0
+    for exchange in ("KRX", "NASDAQ"):
+        assert after["GONE", exchange] == before["GONE", exchange]
+
+
 def test_the_domestic_sync_does_not_touch_us(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -532,6 +545,48 @@ async def test_another_writer_waits_and_then_succeeds(db: Path) -> None:
             mine.resume.set()
             await asyncio.gather(*tasks)
         assert await other.fetch_one("SELECT count FROM seen") == {"count": 20}
+    finally:
+        mine.resume.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await other.close()
+        await mine.close()
+
+
+async def test_a_writer_waits_at_most_five_seconds(db: Path) -> None:
+    database = Database(str(db))
+    await database.connect()
+    try:
+        found = await database.execute_fetch_one("PRAGMA busy_timeout")
+        assert found is not None
+        assert list(found.values()) == [5000]
+    finally:
+        await database.close()
+
+
+async def test_a_writer_past_its_limit_fails_and_the_sync_stays(db: Path) -> None:
+    """기한을 짧게 바꿔 본다. 제품의 기한은 위의 테스트가 잠근다."""
+    mine, other = _PausingDatabase(str(db)), Database(str(db))
+    rows = [Instrument(symbol=f"S{n}", exchange="US") for n in range(20)]
+    tasks: list[asyncio.Task[Any]] = []
+    count = "SELECT count(*) AS n FROM instruments"
+    try:
+        await mine.connect()
+        await other.connect()
+        service = InstrumentService(mine)
+        await service.initialize()
+        await other.execute("CREATE TABLE seen (count INTEGER)")
+        await other.execute_fetch_one("PRAGMA busy_timeout=50")
+        tasks.append(asyncio.create_task(service.bulk_upsert(rows)))
+        async with asyncio.timeout(20):
+            await mine.writing.wait()
+            with pytest.raises(OperationalError, match="database is locked"):
+                await other.execute("INSERT INTO seen VALUES (1)")
+            assert not tasks[0].done()
+            mine.resume.set()
+            await asyncio.gather(*tasks)
+        assert await other.fetch_one(count) == {"n": 20}
+        assert await other.fetch_all("SELECT * FROM seen") == []
+        await other.execute("INSERT INTO seen VALUES (2)")
     finally:
         mine.resume.set()
         await asyncio.gather(*tasks, return_exceptions=True)
