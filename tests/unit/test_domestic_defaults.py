@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -36,10 +37,22 @@ from ante.account.timezone import StoredDayZones, day_zone, validate_iana_timezo
 from ante.bot.config import BotConfig
 from ante.bot.context_factory import StrategyContextFactory
 from ante.broker.registry import BROKER_REGISTRY
+from ante.broker.stop_limit_watch import (
+    Finding,
+    FindingKind,
+    HistoryRow,
+    notification,
+)
 from ante.config import Config, DynamicConfigService
 from ante.core import clock
 from ante.core.database import Database
-from ante.core.time import UnreadableTimezoneError, market_zone, read_zone
+from ante.core.time import (
+    UnreadableTimezoneError,
+    account_zone,
+    market_zone,
+    read_zone,
+    zone_data_is_broken,
+)
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     ExternalSignalEvent,
@@ -260,6 +273,37 @@ async def test_an_order_without_a_day_is_tracked_with_the_utc_date(
         assert bool(errors) == (name == "ghost")
 
 
+async def test_an_order_of_an_unreadable_market_is_tracked_with_the_utc_date(
+    restarted: Daemon, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """뉴욕은 아직 앞날이다. 하루를 읽지 못해도 추적 기록은 남는다."""
+    moment = utc("2026-07-15T02:00")
+    with zone_files(tmp_path / "zones", {NEW_YORK: MISSING}):
+        await restarted.bus.publish(
+            submitted("temp-us-here", "u-1", "77", timestamp=moment)
+        )
+    assert (await restarted.read("u-1")).submitted_date == "20260715"
+    assert [r.levelno for r in caplog.records if "제출일" in r.getMessage()] == [
+        logging.ERROR
+    ]
+
+
+async def test_an_account_is_remembered_when_it_is_deleted(tmp_path: Path) -> None:
+    """지우기 전에 하루도 시장도 묻지 않았다."""
+    db = Database(str(tmp_path / "a.db"))
+    await db.connect()
+    try:
+        await load(db)
+        await store(db, stored("usa-1", "temp-us"))
+        await db.execute_script("CREATE TABLE IF NOT EXISTS bots (account_id, status)")
+        accounts = await load(db)
+        await accounts.delete("usa-1", deleted_by="t")
+        assert accounts.market("usa-1") == ("US", "USD")
+        assert str(accounts.day_zone("usa-1")) == NEW_YORK
+    finally:
+        await db.close()
+
+
 async def test_a_virtual_fill_without_an_exchange_is_refused(
     restarted: Daemon,
 ) -> None:
@@ -430,6 +474,69 @@ async def test_an_unknown_name_is_told_to_be_repaired(
     given.timezone = name
     said = await _boot_warning(tmp_path / "a.db", given, caplog)
     assert "repair-timezone acc-1" in said and "tzdata" not in said
+
+
+ODD = {
+    "empty": "",
+    "nul": "x\0y",
+    "long": "a" * 300,
+    "long inside": "Asia/" + "b" * 300,
+    "very long": "a/" * 5000,
+    "absolute": "/etc/passwd",
+    "parent": "../x",
+    "directory": "Europe",
+    "under a file": "Europe/London/x",
+    "blank": " Asia/Seoul",
+    "korean": "한국",
+    "unreadable directory": LONDON,
+    "bytes": b"\xff/\x00",
+}
+"저장될 수 있는 글. 마지막은 손댄 DB의 것이다."
+BOOTED = ("mock", "kis-domestic", "an-old-type")
+
+
+@pytest.mark.parametrize("host", ["system", "denied", "all denied", "no utc"])
+@pytest.mark.parametrize("odd", list(ODD))
+async def test_no_stored_timezone_stops_the_boot(
+    tmp_path: Path, odd: str, host: str
+) -> None:
+    """어떤 글이 저장돼 있어도 서버는 계좌를 읽고 하루를 답한다."""
+    zones = tmp_path / "zones"
+    closed = {"denied": zones / "Europe", "all denied": zones}.get(host)
+    with contextlib.ExitStack() as held:
+        if host != "system":
+            held.enter_context(zone_files(zones, {}))
+            (zones / "UTC").write_bytes(b"" if host == "no utc" else WHOLE[LONDON])
+        if closed is not None:
+            held.callback(closed.chmod, 0o755)
+            closed.chmod(0)
+        assert zone_data_is_broken(ODD[odd]) in (True, False)
+        db = Database(str(tmp_path / "a.db"))
+        await db.connect()
+        try:
+            await load(db)
+            for kind in BOOTED:
+                given = stored(kind, kind)
+                given.timezone = ODD[odd]
+                await store(db, given)
+            accounts = await load(db)
+            for kind in BOOTED:
+                assert accounts.get_sync(kind) is not None
+                assert MOMENTS[0].astimezone(accounts.day_zone(kind))
+        finally:
+            await db.close()
+
+
+@pytest.mark.parametrize("form", list(BROKEN_FORMS))
+def test_which_broken_files_are_warned_when_the_day_is_asked(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, form: str
+) -> None:
+    """나머지 꼴의 경고는 계좌를 읽을 때의 것뿐이다."""
+    with zone_files(tmp_path, {LONDON: BROKEN_FORMS[form]}):
+        for _ in range(2):
+            account_zone(LONDON)
+    warned = {"denied", "cut in the second header", "cut before the footer"}
+    assert len(caplog.records) == (form in warned)
 
 
 async def test_a_host_without_any_data_blames_the_data(
@@ -993,6 +1100,51 @@ async def test_an_external_signal_carries_the_exchange_of_its_bot() -> None:
     channel = SignalChannel(bot, bus, SimpleNamespace(), sink=lambda _: None)  # type: ignore[arg-type]
     await channel._handle_signal({"symbol": "AAPL", "side": "buy"})
     assert [event.exchange for event in seen] == ["US"]
+
+
+@pytest.mark.parametrize("kind", [FindingKind.MISSING, FindingKind.UNKNOWN_FILL])
+def test_the_watch_names_a_symbol_in_the_exchange_of_its_order(
+    kind: FindingKind,
+) -> None:
+    """알림의 종목의 자리마다 주문의 거래소를 넘긴다."""
+    order = SimpleNamespace(
+        account_id=ACCT,
+        bot_id=BOT,
+        broker_order_id="1",
+        side="buy",
+        symbol="000001",
+        ordered_qty=1.0,
+        stop_price=1.0,
+        exchange="US",
+    )
+    history = HistoryRow.from_item(
+        {"order_id": "2", "symbol": "000001", "side": "buy"}, "20260715"
+    )
+    asked: list[Any] = []
+
+    def label(symbol: str, exchange: str | None) -> str:
+        asked.append((symbol, exchange))
+        return symbol
+
+    notification(Finding(kind, (order,), history), label)  # type: ignore[arg-type]
+    places = 2 if kind is FindingKind.UNKNOWN_FILL else 1
+    assert asked == [("000001", "US")] * places
+
+
+async def test_the_poll_names_a_symbol_in_the_given_exchange(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """같은 코드의 국내의 이름이 있어도 붙지 않는다. 옛 행의 빈 거래소는 국내다."""
+    from ante.instrument.models import Instrument
+
+    with clock.use_clock(ManualClock(OPENING)):
+        async with daemon(tmp_path / "a.db", monkeypatch, live()) as made:
+            await made.services.instrument_service.bulk_upsert(
+                [Instrument(symbol="000001", exchange="KRX", name="국내")]
+            )
+            say = made.scheduler()._symbol_label
+            assert say("000001", "US") == "`000001`"
+            assert say("000001", "KRX") == say("000001", None) == "`000001` (국내)"
 
 
 async def test_the_product_names_the_domestic_symbols_as_before(

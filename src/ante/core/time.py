@@ -114,14 +114,20 @@ def read_zone(name: str) -> ZoneInfo:
 
 
 def zone_data_is_broken(name: str) -> bool:
-    """읽지 못한 까닭이 이름이 아니라 이 호스트의 자료인지. 로그의 글만 정한다."""
+    """읽지 못한 까닭이 이름이 아니라 이 호스트의 자료인지. 로그의 글만 정한다.
+
+    예외를 올리지 않는다. 볼 수 없는 자리나 이름이 될 수 없는 글이면 거짓이다.
+    """
     try:
         read_zone("UTC")
     except UnreadableTimezoneError:
         return True
-    if not name or ".." in name.split("/"):
+    try:
+        if not name or ".." in name.split("/"):
+            return False
+        return any(Path(root, name).is_file() for root in zoneinfo.TZPATH)
+    except (OSError, ValueError, TypeError):
         return False
-    return any(Path(root, name).is_file() for root in zoneinfo.TZPATH)
 
 
 def market_zone(name: str) -> tzinfo:
@@ -138,8 +144,8 @@ def market_zone(name: str) -> tzinfo:
 def account_zone(name: str) -> tzinfo:
     """이름이 이르는 시간대. IANA 이름이 아니면 한국 시각이다.
 
-    그 시간대의 파일을 열지 못해도 한국 시각이고, 이때만 경고를 남긴다. IANA 이름이
-    아니라는 경고는 계좌를 읽는 쪽이 낸다.
+    그 시간대의 자료를 읽지 못해도 한국 시각이다. 이름을 찾지 못했거나 값의 오류인
+    때의 경고는 계좌를 읽는 쪽이 내고, 그 밖의 때에만 여기서 남긴다.
     """
     try:
         return read_zone(name)

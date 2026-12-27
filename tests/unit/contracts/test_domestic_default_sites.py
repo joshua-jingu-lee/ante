@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import re
+import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -351,6 +352,13 @@ def test_nothing_waits_between_the_look_and_the_note_of_a_report() -> None:
 def test_every_domestic_value_is_listed_with_its_reason() -> None:
     assert _literals(_sources()) == _listed()
     assert sum(map(len, SITES.values())) == len(_listed()), "두 까닭에 든 자리"
+
+
+def test_the_zone_data_comes_with_the_install() -> None:
+    """꾸러미가 없는 자리에서도 건너뛰지 않고 의존성을 본다."""
+    text = (_SRC.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    needed = tomllib.loads(text)["project"]["dependencies"]
+    assert [one for one in needed if re.match(r"tzdata\b", one)] == ["tzdata"]
 
 
 def test_nobody_is_korean_only_at_the_listed_places() -> None:
