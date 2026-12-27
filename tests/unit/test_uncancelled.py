@@ -1,4 +1,4 @@
-"""``ante.core.uncancelled.run_to_end`` (#3781)."""
+"""``ante.core.uncancelled`` 의 실행(#3781)과 취소의 판정(#3983)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from ante.core.uncancelled import run_to_end
+from ante.core.uncancelled import cancel_requested, run_to_end
 
 
 class Work:
@@ -141,3 +141,27 @@ async def test_a_timeout_around_it_waits_for_the_work() -> None:
     await finished(task)
     assert isinstance(task.exception(), TimeoutError)
     assert work.ended == 1
+
+
+@pytest.mark.parametrize("times", [0, 1, 2])
+async def test_asking_where_a_cancel_came_from_changes_nothing(times: int) -> None:
+    """판정은 읽기만 한다. 거듭 물어도 답과 밖에서 온 취소의 수가 그대로다."""
+    inner: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    seen: list[tuple[bool, int]] = []
+
+    async def body() -> None:
+        try:
+            await inner
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            assert task is not None
+            for _ in range(3):
+                seen.append((cancel_requested(), task.cancelling()))
+
+    task = asyncio.create_task(body())
+    await spin()
+    for _ in range(times):
+        task.cancel()
+    inner.cancel()
+    await finished(task)
+    assert seen == [(times > 0, times)] * 3

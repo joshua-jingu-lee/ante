@@ -85,6 +85,7 @@ from ante.bot.supervisor import (
     in_supervisor,
 )
 from ante.core.account_id import AccountError, InvalidAccountIdError
+from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import (
     AccountActivatedEvent,
     AccountSuspendedEvent,
@@ -1141,16 +1142,24 @@ class BotManager:
                 return "closed"
             if skip is not None and skip(record):
                 return "skipped"
-            await self._eventbus.publish(
-                OrderCancelEvent(
-                    account_id=record.account_id,
-                    bot_id=record.bot_id,
-                    strategy_id=record.strategy_id,
-                    order_id=order_id,
-                    reason=reason,
-                    retry=retry,
-                )
+            event = OrderCancelEvent(
+                account_id=record.account_id,
+                bot_id=record.bot_id,
+                strategy_id=record.strategy_id,
+                order_id=order_id,
+                reason=reason,
+                retry=retry,
             )
+            try:
+                await self._eventbus.publish(event)
+            except asyncio.CancelledError:
+                if cancel_requested():
+                    raise
+                logger.warning(
+                    "취소 요청의 구독자가 취소로 끝남 — 추적기의 상태로 센다: %s",
+                    order_id,
+                    exc_info=True,
+                )
             return await self._cancel_outcome(order_id)
         finally:
             self._cancelling_order_ids.pop(order_id, None)
