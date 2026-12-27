@@ -313,7 +313,7 @@ class TestMockBrokerAdapterUpdate:
 
 
 class TestBrokerRegistry:
-    """BROKER_REGISTRY에 test, kis-domestic, mock만 등록되어 있다."""
+    """BROKER_REGISTRY에 test, kis-domestic, mock, kis-overseas만 등록되어 있다."""
 
     def test_registry_contains_test(self):
         """test 타입이 등록되어 있다."""
@@ -330,8 +330,13 @@ class TestBrokerRegistry:
         assert BROKER_REGISTRY["mock"] is MockBrokerAdapter
 
     def test_registry_size(self):
-        """test, kis-domestic, mock 세 개만 등록."""
-        assert set(BROKER_REGISTRY) == {"test", "kis-domestic", "mock"}
+        """test, kis-domestic, mock, kis-overseas 네 개만 등록."""
+        assert set(BROKER_REGISTRY) == {
+            "test",
+            "kis-domestic",
+            "mock",
+            "kis-overseas",
+        }
 
     def test_get_broker_class_test(self):
         """get_broker_class로 test 어댑터 조회."""

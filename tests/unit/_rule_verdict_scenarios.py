@@ -270,6 +270,8 @@ NEW_SCENARIOS = [
     Scenario(NEW, "bad-side", _order("hold")),
     Scenario(NEW, "bad-type", _order(order_type="stop")),
     Scenario(NEW, "bad-symbol", _order(symbol="ABC")),
+    Scenario(NEW, "bad-us-symbol", _order(symbol="aapl", exchange="US")),
+    Scenario(NEW, "part-us-share", _order(symbol="A", exchange="US", quantity=0.5)),
     Scenario(NEW, "no-price", _order(price=None)),
     Scenario(NEW, "stop-without-price", _order(order_type="stop_limit", price=None)),
     Scenario(NEW, "no-stop-price", _order(order_type="stop_limit")),

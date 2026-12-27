@@ -9,6 +9,12 @@ DOMESTIC_BUY_COMMISSION_RATE = Decimal("0.00015")
 DOMESTIC_SELL_COMMISSION_RATE = Decimal("0.00195")
 """국내 매도의 수수료율. 세금을 포함한다. 가짜 증권사의 프리셋도 이 두 율을 쓴다."""
 
+OVERSEAS_BUY_COMMISSION_RATE = Decimal("0.0025")
+OVERSEAS_SELL_COMMISSION_RATE = Decimal("0.0025206")
+"""미국 주식의 수수료율. 매도는 매수의 율에 제비용 0.00206%를 더한 값이다.
+
+2026-12-27에 읽은 증권사의 수수료 안내의 온라인 요율이다. 계좌의 우대는 담지 않는다."""
+
 BROKER_PRESETS: dict[str, BrokerPreset] = {
     "test": BrokerPreset(
         exchange="TEST",
@@ -52,6 +58,20 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         required_credentials=[],
         default_rule_types=(),
     ),
+    "kis-overseas": BrokerPreset(
+        exchange="US",
+        currency="USD",
+        timezone="America/New_York",
+        trading_hours_start="04:00",
+        trading_hours_end="18:00",
+        buy_commission_rate=OVERSEAS_BUY_COMMISSION_RATE,
+        sell_commission_rate=OVERSEAS_SELL_COMMISSION_RATE,
+        market_order_reserve_buffer_rate=Decimal("0.005"),
+        default_account_id="us-stock",
+        default_name="미국 주식",
+        required_credentials=["app_key", "app_secret", "account_no"],
+        default_rule_types=("trading_hours",),
+    ),
 }
 
 
@@ -91,4 +111,5 @@ def market_of(broker_type: str, exchange: str, currency: str) -> Market:
     return Market(exchange, currency)
 
 
-VIRTUAL_ONLY_BROKER_TYPES: frozenset[str] = frozenset({"mock", "test"})
+VIRTUAL_ONLY_BROKER_TYPES: frozenset[str] = frozenset({"mock", "test", "kis-overseas"})
+"""가상 모드로만 만들고 여는 타입. ``kis-overseas`` 는 실제 계좌의 점검의 앞이다."""
