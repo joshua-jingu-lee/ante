@@ -658,6 +658,7 @@ async def test_the_options_do_not_change_each_other() -> None:
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
 KIS = "broker/kis.py"
+OVERSEAS = "broker/kis_overseas.py"
 RESPONSE = "broker/kis_response.py"
 FETCH = "_request_paginated"
 NEW_OPTIONS = {"cursor_suffix", "object_row"}
@@ -673,7 +674,22 @@ SITES: dict[tuple[str, str], frozenset[str]] = {
     (KIS, "KISDomesticAdapter.get_order_history"): frozenset(
         {"row_key", "page_limit", "cb_exempt_timeout"}
     ),
+    (OVERSEAS, "KISOverseasAdapter._get_all"): frozenset(
+        {"row_key", "page_limit", "cursor_suffix", "object_row"}
+    ),
 }
+OVERSEAS_VALUES = {
+    "row_key": "row_key",
+    "page_limit": "limit",
+    "cursor_suffix": "'200'",
+    "object_row": "True",
+}
+OVERSEAS_LIMIT = (
+    "limit = query.paper_page_limit if self.is_paper else query.live_page_limit"
+)
+"""해외의 자리가 넘기는 값의 식. 최대 건수는 조회의 표의 행에서만 온다.
+
+행마다의 수는 ``contracts/test_overseas_adapter_sites`` 가 견준다."""
 PAGE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     (KIS, "KISDomesticAdapter._holdings"): (50, 20),
     (KIS, "KISDomesticAdapter.get_order_status"): (50, 50),
@@ -815,6 +831,16 @@ def _violations(sources: dict[str, str]) -> list[str]:
                     found.append(f"{site}: 인자를 풀어 넘긴다")
                 elif names != SITES.get(site):
                     found.append(f"{site}: 인자의 이름이 다르다")
+                elif site not in PAGE_LIMITS:
+                    given = {k.arg: ast.unparse(k.value) for k in call.keywords}
+                    limits = [
+                        ast.unparse(node)
+                        for node in ast.walk(function)
+                        if isinstance(node, ast.Assign)
+                        and ast.unparse(node.targets[0]) == "limit"
+                    ]
+                    if given != OVERSEAS_VALUES or limits != [OVERSEAS_LIMIT]:
+                        found.append(f"{site}: 해외의 인자의 값이 다르다")
                 elif _limits(tree, call) != PAGE_LIMITS[site]:
                     found.append(f"{site}: 한 쪽의 최대 건수가 다르다")
             readers += [(where, c) for c in _calls(function, "KISPage", "from_body")]
@@ -842,9 +868,14 @@ def _violations(sources: dict[str, str]) -> list[str]:
     return found
 
 
-def test_the_queries_that_page_are_a_closed_list_without_the_new_options() -> None:
-    """국내의 네 자리뿐이고, 새 인자를 넘기지 않고, 풀어 넘기는 호출이 없다."""
-    assert not any(names & NEW_OPTIONS for names in SITES.values())
+def test_the_queries_that_page_are_a_closed_list() -> None:
+    """국내의 네 자리와 해외의 하나다. 새 인자는 해외만 넘기고, 풀어 넘기지 않는다."""
+    assert [path for (path, _), names in SITES.items() if names & NEW_OPTIONS] == [
+        OVERSEAS
+    ]
+    assert SITES.keys() - PAGE_LIMITS.keys() == {
+        (OVERSEAS, "KISOverseasAdapter._get_all")
+    }
     assert _violations(_sources()) == []
 
 
@@ -931,6 +962,26 @@ _CONTROLS: dict[str, tuple[str, str, str]] = {
         KIS,
         "        return self._read_holdings(rows)\n",
         '        return self._read_holdings(self._last.get("output1") or [])\n',
+    ),
+    "해외의 접미사를 바꾼다": (
+        OVERSEAS,
+        'cursor_suffix="200"',
+        'cursor_suffix="100"',
+    ),
+    "해외가 객체를 행으로 받지 않는다": (
+        OVERSEAS,
+        "object_row=True",
+        "object_row=False",
+    ),
+    "해외가 최대 건수를 수로 넘긴다": (
+        OVERSEAS,
+        "page_limit=limit",
+        "page_limit=100",
+    ),
+    "해외의 최대 건수가 환경을 바꿔 고른다": (
+        OVERSEAS,
+        "query.paper_page_limit if self.is_paper else query.live_page_limit",
+        "query.live_page_limit if self.is_paper else query.paper_page_limit",
     ),
     "객체의 선택을 넘기지 않는다": (KIS, ", object_row=object_row", ""),
 }

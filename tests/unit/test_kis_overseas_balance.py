@@ -43,6 +43,7 @@ REFUSED = "broker error"
 UNFINISHED = "unfinished"
 LISTS = ("balance", "positions", "account_positions")
 ENVIRONMENTS = (False, True)
+LOGGER = kis_overseas.logger.name
 CODES = {"NASD", "NYSE", "AMEX"}
 
 
@@ -273,6 +274,7 @@ UNREAD = (
 
 async def test_the_unread_fields_change_nothing() -> None:
     expected = [await told(Wallet([holding_row()]), name) for name in METHODS]
+    assert not any(isinstance(answer, str) for answer in expected)
     for field in UNREAD:
         for value in (ABSENT, "99999999", "글", None):
             wallet = Wallet([holding_row()])
@@ -533,9 +535,9 @@ async def test_the_symbol_of_a_holding_is_checked_against_the_listing(
     for original, expected in SYMBOLS.items():
         wallet = Wallet([holding_row(original, ovrs_excg_cd="NYSE")])
         caplog.clear()
-        with caplog.at_level(logging.WARNING, "ante.broker.kis_overseas"):
+        with caplog.at_level(logging.WARNING, LOGGER):
             found = await told(wallet, "positions")
-        warned = [r for r in caplog.records if r.name == "ante.broker.kis_overseas"]
+        warned = [r for r in caplog.records if r.name == LOGGER]
         if isinstance(expected, str):
             assert found == expected, original
             assert warned == []
@@ -571,14 +573,14 @@ async def test_the_warning_comes_when_the_symbols_change(
         for name, count in (("positions", expected), ("balance", 0)):
             caplog.clear()
             await METHODS[name](wallet.adapter)
-            warned = [r for r in caplog.records if r.name.endswith("kis_overseas")]
+            warned = [r for r in caplog.records if r.name == LOGGER]
             assert len(warned) == count, (at, name)
     wallet.pages = lambda exchange, key: ({"output1": [gone]}, None if key else "F")
     caplog.clear()
     assert await told(wallet, "positions") == UNFINISHED
     wallet.pages = None
     await wallet.adapter.get_positions()
-    assert [r for r in caplog.records if r.name.endswith("kis_overseas")] == []
+    assert [r for r in caplog.records if r.name == LOGGER] == []
 
 
 async def test_an_unlisted_holding_never_asks_for_the_listing_again(
