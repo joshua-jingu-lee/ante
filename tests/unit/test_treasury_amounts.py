@@ -821,3 +821,21 @@ async def test_a_bot_made_again_after_a_drift_is_counted(db: Database) -> None:
     for name in "ab":
         await rig.treasury.release_reservation(BOT, name)
     assert rig.five() == (1_000.0, 1_000.0, 0, 0, 0)
+
+
+async def test_a_budget_made_over_a_leftover_reservation_counts_it(
+    db: Database,
+) -> None:
+    """예산의 행 없이 남은 예약은 새 예산의 가용에서 빠지고, 풀면 할당액이 된다."""
+    rig = await Rig(db).open(HAVE)
+    await db.execute(
+        "INSERT INTO treasury_reservations (order_id, bot_id, account_id, remaining) "
+        "VALUES ('left', ?, ?, 1000)",
+        (BOT, rig.treasury.account_id),
+    )
+    await rig.boot()
+    await rig.treasury.allocate(BOT, 50_000.0)
+    assert rig.five() == (50_000.0, 49_000.0, 1_000.0, 0, 0)
+    assert await rig.row() == rig.five()
+    await rig.treasury.release_reservation(BOT, "left")
+    assert rig.five() == (50_000.0, 50_000.0, 0, 0, 0)

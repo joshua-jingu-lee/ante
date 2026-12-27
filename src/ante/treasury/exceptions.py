@@ -64,7 +64,7 @@ class TreasuryInvalidAmountError(TreasuryError):
 class TreasuryInsufficientUnallocatedError(TreasuryError):
     """``allocate`` 시 미할당 잔액 부족.
 
-    ``self._unallocated < amount`` 일 때 raise. CLI/IPC 는
+    미할당이 ``amount`` 보다 허용 오차를 넘게 모자라거나 없을 때 raise. CLI/IPC 는
     ``TREASURY_INSUFFICIENT_BALANCE`` 코드로 surface.
     """
 
@@ -104,9 +104,9 @@ class TreasuryBudgetNotFoundError(TreasuryError):
 
 
 class TreasuryDeallocateExceedsAvailableError(TreasuryError):
-    """``deallocate`` 시 요청 amount 가 budget.available 초과.
+    """``deallocate`` 시 요청 amount 가 가용 예산을 초과.
 
-    over-deallocate 시 raise.
+    가용이 ``amount`` 보다 허용 오차를 넘게 모자라거나 없을 때 raise.
     """
 
     code = "TREASURY_DEALLOCATE_EXCEEDS_AVAILABLE"
