@@ -1001,8 +1001,13 @@ async def test_the_shutdown_reaches_the_bots_past_its_deadline(
             took[0] = loop.time() - began
 
     publisher.stop = stopping  # type: ignore[method-assign]
+    ending_all = asyncio.ensure_future(
+        asyncio.wait_for(_shutdown(stack.services()), DEADLINE)
+    )
+    await asyncio.wait({ending_all}, timeout=5)
+    assert ending_all.done(), "종료가 끝나지 않았다"
     with contextlib.suppress(TimeoutError):
-        await within(asyncio.wait_for(_shutdown(stack.services()), DEADLINE))
+        ending_all.result()
 
     assert took[0] >= DEADLINE * 0.9, "기한이 멈춤 안에서 닿지 않았다"
     assert run.done()
