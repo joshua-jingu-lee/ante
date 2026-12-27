@@ -8,7 +8,14 @@ CANONICAL_TIMEFRAMES: tuple[str, ...] = ("1m", "5m", "15m", "1h", "1d")
 
 TIMEFRAME_SET: frozenset[str] = frozenset(CANONICAL_TIMEFRAMES)
 
-_KRX_SYMBOL_REGEX: re.Pattern[str] = re.compile(r"\A[0-9]{6}\Z")
+_SYMBOL_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
+    "KRX": (re.compile(r"\A[0-9]{6}\Z"), "6자리 숫자"),
+    "US": (
+        re.compile(r"\A[A-Z0-9]+(\.[A-Z0-9]+)*\Z"),
+        "점으로 이을 수 있는 영문 대문자와 숫자",
+    ),
+}
+"거래소에서 종목의 꼴과 그 설명으로. 여기 없는 거래소의 꼴은 정하지 않았다."
 
 
 def is_valid_timeframe(value: str) -> bool:
@@ -23,4 +30,17 @@ def is_valid_timeframe(value: str) -> bool:
 
 def is_krx_symbol(value: str) -> bool:
     r"""``value`` 가 신규 입력 KRX symbol shape(`^[0-9]{6}$`)인지."""
-    return isinstance(value, str) and _KRX_SYMBOL_REGEX.fullmatch(value) is not None
+    return symbol_fits("KRX", value)
+
+
+def symbol_fits(exchange: str, value: object) -> bool:
+    """``value`` 가 그 거래소의 종목의 꼴인지. 꼴을 정하지 않은 거래소면 참이다."""
+    if exchange not in _SYMBOL_SHAPES:
+        return True
+    pattern, _ = _SYMBOL_SHAPES[exchange]
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def symbol_shape(exchange: str) -> str:
+    """꼴을 정한 거래소의 종목의 꼴을 설명하는 글."""
+    return _SYMBOL_SHAPES[exchange][1]

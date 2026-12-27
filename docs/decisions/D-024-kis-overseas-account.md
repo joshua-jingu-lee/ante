@@ -3,7 +3,7 @@
 > Ante 설계 결정 기록.
 > 인덱스: [README.md](README.md)
 > 상태: **확정** (유지관리자의 결정)
-> 관계: Account의 정의는 [D-023](D-023-account-is-a-bankbook.md)이 정한다. [D-016](D-016-canonical-exchange-vocabulary.md)의 어휘에 값을 하나 더하기로 하되, 어휘의 계약 본문은 이 기록이 고치지 않는다. [D-017](D-017-canonical-symbol-timeframe-vocabulary.md)의 종목 형식은 바꾸지 않는다. 스탑은 [#3844](https://github.com/joshua-jingu-lee/ante/issues/3844)가 정한다. 이행의 단계와 차례는 에픽 [#3848](https://github.com/joshua-jingu-lee/ante/issues/3848)이 정본이고, 조사와 논의는 [Discussion #3803](https://github.com/joshua-jingu-lee/ante/discussions/3803)에 있다.
+> 관계: Account의 정의는 [D-023](D-023-account-is-a-bankbook.md)이 정한다. [D-016](D-016-canonical-exchange-vocabulary.md)의 어휘에 값을 하나 더하기로 하되, 어휘의 계약 본문은 이 기록이 고치지 않는다. [D-017](D-017-canonical-symbol-timeframe-vocabulary.md)이 비워 둔 미국 종목의 형식은 [core.md](../specs/core/core.md#krx-symbol-shape)가 정한다. 스탑은 [#3844](https://github.com/joshua-jingu-lee/ante/issues/3844)가 정한다. 이행의 단계와 차례는 에픽 [#3848](https://github.com/joshua-jingu-lee/ante/issues/3848)이 정본이고, 조사와 논의는 [Discussion #3803](https://github.com/joshua-jingu-lee/ante/discussions/3803)에 있다.
 
 **결정**: 한국투자증권의 해외 주식 통장(미국)을 Ante의 계좌로 지원할 때 아래의 일곱을 따른다.
 
@@ -55,7 +55,7 @@
 | 물음 | 정하는 곳 |
 |---|---|
 | 미국 시장 전체를 이르는 값의 이름, 기존의 `NYSE`와 `NASDAQ`과 `AMEX`를 어떻게 둘지, 그 셋을 적은 전략을 이 통장에 붙일 수 있는지 | 정했다(에픽 #3848의 2단계, #3895). 이름은 `US`다. 기존의 셋은 어휘에 그대로 두고, 그 셋을 적은 전략은 `US` 계좌에 붙지 않는다. 계약은 [core.md](../specs/core/core.md#canonical-exchange-vocabulary)에 있다 |
-| 미국 종목의 형식(D-017) | 구분 글자의 표기는 정했다(에픽 #3848의 3단계, #3923). 증권사의 `BRK/B`를 `BRK.B`로 적는다. 계약은 [해외 어댑터의 스펙](../specs/broker-adapter/09-kis-overseas-adapter.md#거래소와-종목)에 있다. 형식의 검사는 에픽의 4단계 |
+| 미국 종목의 형식(D-017) | 구분 글자의 표기는 정했다(에픽 #3848의 3단계, #3923). 증권사의 `BRK/B`를 `BRK.B`로 적는다. 계약은 [해외 어댑터의 스펙](../specs/broker-adapter/09-kis-overseas-adapter.md#거래소와-종목)에 있다. 형식도 정했다(4단계, #3938). 영문 대문자와 숫자의 토막을 점 하나로 이은 글이다. 계약은 [core.md](../specs/core/core.md#krx-symbol-shape)에 있다 |
 | 계좌의 거래 시간 한 쌍(현지 시각)에 서머타임의 마지막 한 시간을 어떻게 담는가(증권사의 끝이 한국 시각으로 고정이라 현지의 끝이 철마다 다르다) | 에픽 #3848의 4단계(프리셋) |
 | 현지 자정을 넘는 거래(미국 주간거래)를 넣을 때의 하루의 기준 | 그 거래를 넣기로 할 때. 논의의 방향은 거래일의 기준으로 넓히는 것이다(Discussion #3803의 4절 3번) |
 | 휴장일(지금은 국내도 보지 않는다) | Discussion #3803의 4절 5번 |

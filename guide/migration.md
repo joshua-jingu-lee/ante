@@ -31,7 +31,7 @@ v0.12.0이나 v0.13.0이나 v0.14.0에서 올리는 운영자는 이 문서에�
 |----|----|----|
 | `kis-domestic` 계좌에 `Asia/Seoul`이 아닌 IANA 이름을 주는 `account repair-timezone` | 저장됐다 | `ACCOUNT_BROKER_MISMATCH`(종료 코드 1)로 거부되고 저장된 값은 그대로다. `Asia/Seoul`로 고치는 것은 그대로 된다 |
 | 거래소나 통화나 시간대가 증권사 타입의 프리셋과 다른 채 저장된 `kis-domestic` 계좌 | 아무 말이 없었다. IANA 이름이 아닌 시간대만 경고 로그(`ACCOUNT_INVALID_TIMEZONE_LEGACY`)가 났다 | 계좌는 그대로 동작하고(거래소가 어긋난 계좌의 봇이 읽는 봉은 `KRX`의 것에서 저장된 거래소의 것으로 바뀐다. `TEST`면 전처럼 `KRX`의 봉이다), 서버를 띄울 때와 `account list`·`account info`·`system status` 같은 CLI 명령에서 경고 로그(`ACCOUNT_BROKER_MISMATCH_STORED`)가 계좌마다 한 줄 남는다(`rule list`처럼 남기지 않는 명령도 있다). IANA 이름이 아닌 시간대는 전의 경고로만 알린다. 시간대는 `ante account repair-timezone`으로 고친다. 거래소와 통화는 고칠 수 없으므로 새 계좌를 만든다 |
-| 거래소를 받는 자리(전략의 `exchange`, `instrument list`·`import`, `backtest run --exchange`)의 `US` | 모르는 거래소로 거부됐다 | 받는다. 미국 시장 전체를 이르는 값이다. `instrument sync`는 `INSTRUMENT_SYNC_SOURCE_UNSUPPORTED`로 거부한다 |
+| 거래소를 받는 자리(전략의 `exchange`, `instrument list`·`import`, `backtest run --exchange`)의 `US` | 모르는 거래소로 거부됐다 | 받는다. 미국 시장 전체를 이르는 값이다. `instrument sync --exchange US`는 미국의 종목을 받아 저장한다. 서버가 도는 동안 돌려도 되지만 그 쓰기가 끝날 때까지 서버의 쓰기가 기다리고, 5초를 넘기면 서버의 그 쓰기가 실패한다. 종목이 영문 대문자와 숫자의 토막을 점 하나로 이은 글(`BRK.B`)이 아니면 `instrument import`와 `feed inject`와 `backtest run`(전략이 적은 종목도)은 거부하고, 전략의 검증과 제출은 경고만 낸다 |
 | 모르는 거래소의 오류 문구의 허용 값 | 다섯 | `US`가 는다. 오류 코드와 종료 코드는 그대로다. 문구를 글자로 견주는 스크립트는 고친다 |
 | 규칙 엔진이 주문 기록을 읽지 못한 정정 | 종목과 방향이 빈 채로 룰을 평가했다 | 거부된다. 전략에 `modify_rejected`(사유 `Rule evaluation error`)가 온다. 원주문은 그대로다 |
 | 시간대가 한국 시각과 다른 IANA 이름으로 저장된 가짜 증권사(`test`, `mock`)와 프리셋에 없는 옛 타입의 계좌의 일일 보고 시각과 일일 손실 한도의 하루, 성과의 집계와 날짜를 받는 조회의 하루 | 한국 시각이었다 | 저장된 시간대의 현지 시각이다. 마감 시각에 30분을 더한 현지 시각에 보고하고, 현지의 자정에 한도의 하루가 바뀐다. 일, 주, 월의 요약과 `active_days`, `trade list`의 `--from`과 `--to`도 현지의 날짜로 센다. `kis-domestic` 계좌는 시간대가 어긋난 채 저장돼 있어도 전처럼 한국 시각의 하루다. 거래 시간의 룰은 전처럼 저장된 시간대로 판정하므로, 어긋난 계좌는 서버를 끄고 `ante account repair-timezone`으로 `Asia/Seoul`로 고친다 |
@@ -277,7 +277,7 @@ python3 -c "import sqlite3, sys; c = sqlite3.connect('file:' + sys.argv[1] + '?m
 | `audit list` | 빈 결과 | `"감사 로그가 없습니다."` |
 | `report performance` | 빈 결과 | `"집계 데이터가 없습니다."` |
 | `rule list` | 빈 결과 | `"등록된 룰이 없습니다."` |
-| `instrument sync` | 늘 | `"동기화 완료: 신규 N건, 갱신 N건, 상폐 N건"` |
+| `instrument sync` | 늘. `US`의 `.data.message`에는 뒤에 `, 겹침 N건, 뺀 행 N건`이 붙는다 | `"동기화 완료: 신규 N건, 갱신 N건, 상폐 N건"` |
 
 ### 최상위 `.data`가 배열이던 명령
 
