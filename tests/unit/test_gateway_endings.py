@@ -39,7 +39,7 @@ from tests.unit._ending_rig import (
     ends,
 )
 from tests.unit._readiness_gate_helpers import ready_registry
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, LOST, UNKNOWN
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, LOST, UNKNOWN, until, within
 
 NOT_SENT = "증권사로 보내기 전에 처리가 취소되었습니다(봇 정지·서버 종료 등)"
 CUT_CANCEL = (
@@ -377,17 +377,44 @@ async def test_a_failure_after_the_submitted_event_adds_nothing(
         raise InjectedError("추적의 확인")
 
     monkeypatch.setattr(made.gateway, "_check_tracked", boom)
-    told: list[Any] = []
+    submits: list[Any] = []
 
     def _told(_: Any) -> None:
-        told.extend(submit.told for submit in made.gateway._submits)
+        submits.extend(made.gateway._submits)
 
     made.desk.bus.subscribe(OrderSubmittedEvent, _told, 7)
     seen = await made.publish(NEW, await made.ready(NEW, kind))
     assert [type(e) for e in seen.ends] == [OrderSubmittedEvent]
-    assert told == seen.ends
+    assert [submit.told for submit in submits] == seen.ends
     assert seen.titles == []
     assert (seen.tracked, seen.reserved, seen.pending) == ("open", COST, [])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_order_cut_at_the_broker_is_pending_until_its_failure_is_handled(
+    made: Ends, kind: str
+) -> None:
+    """증권사의 답을 기다리다 끊긴 주문은 실패의 처리가 끝날 때까지 제출 중이다."""
+    held: list[list[str]] = []
+    made.desk.bus.subscribe(
+        OrderFailedEvent, lambda _: held.append(made.gateway.pending_submits(BOT)), 7
+    )
+    event = await made.ready(NEW, kind)
+    made.desk.exchange.gate.clear()
+    task = asyncio.ensure_future(made.publish(NEW, event))
+    try:
+        await until(lambda: made.desk.exchange.waiting == 1, "증권사의 답을 기다림")
+        assert made.gateway.pending_submits(BOT) == [ORDER]
+        [publishing] = [
+            t for t in asyncio.all_tasks() if "EventBus.publish" in repr(t.get_coro())
+        ]
+        publishing.cancel()
+        seen = await within(task)
+    finally:
+        made.desk.exchange.gate.set()
+    [end] = seen.refusals
+    assert end.error_code == "order_outcome_unknown"
+    assert (held, seen.pending, seen.cancelled) == ([[ORDER]], [], True)
 
 
 # ── 놓는 요청과 남이 맡은 요청 ──
