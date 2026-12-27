@@ -89,7 +89,7 @@
   결과적으로 `available` 이 음수가 될 수 있다. 음수는 정상 운영 상태가 아니지만
   시장가 매수의 가격 변동을 정확히 정산하기 위해 허용한다. 다음 매수 reserve 가
   거부되는 것은 자연스러운 결과 (insufficient funds) 다.
-- shortfall 발생 시 `logger.warning("market_order_reserve_shortfall: ...")` 가
+- shortfall이 허용 오차([03 「BotBudget 필드」](03-treasury-model.md#botbudget-필드))를 넘으면 `logger.warning("market_order_reserve_shortfall: ...")` 가
   남고, 별도 EventBus 이벤트는 신설하지 않는다 (Stop Condition 명시).
 
 ### 자산 평가 동기화 계약
