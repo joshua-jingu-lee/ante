@@ -19,6 +19,7 @@ import pytest
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS
 from ante.bot.manager import StopCleanup
 from ante.core.notice_interval import NOTICE_INTERVAL
+from ante.core.uncancelled import run_to_end
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -73,16 +74,16 @@ LONG = 100.0
 
 type End = Callable[[], Awaitable[None]]
 
-_kept: list[Any] = []
+_things: list[Any] = []
 
 
 @pytest.fixture(autouse=True)
 async def _let_go() -> AsyncIterator[None]:
     """테스트가 남긴 것을 닫는다."""
     yield
-    while _kept:
+    while _things:
         with contextlib.suppress(BaseException):
-            await _kept.pop().aclose()
+            await _things.pop().aclose()
 
 
 class Odd(BaseException):
@@ -95,22 +96,22 @@ def _me() -> asyncio.Task[Any]:
     return task
 
 
-async def _direct() -> None:
+async def _shape_a1() -> None:
     _me().cancel()
     await asyncio.sleep(0)
 
 
-async def _direct_return() -> None:
+async def _shape_a2() -> None:
     _me().cancel()
 
 
-async def _direct_kept() -> None:
+async def _shape_a3() -> None:
     _me().cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await asyncio.sleep(0)
 
 
-async def _by_child() -> None:
+async def _shape_a4() -> None:
     parent = _me()
 
     async def child() -> None:
@@ -120,17 +121,17 @@ async def _by_child() -> None:
     await asyncio.sleep(3600)
 
 
-async def _by_timer() -> None:
+async def _shape_a5() -> None:
     asyncio.get_running_loop().call_later(0.002, _me().cancel)
 
 
-async def _limited() -> AsyncIterator[int]:
+async def _part_a6() -> AsyncIterator[int]:
     async with asyncio.timeout(0.004):
         while True:
             yield 1
 
 
-async def _grouped() -> AsyncIterator[int]:
+async def _part_a7() -> AsyncIterator[int]:
     async def bad() -> None:
         await asyncio.sleep(0.004)
         raise ValueError
@@ -141,27 +142,27 @@ async def _grouped() -> AsyncIterator[int]:
             yield 1
 
 
-async def _open_limited() -> None:
-    made = _limited()
-    _kept.append(made)
+async def _shape_a6() -> None:
+    made = _part_a6()
+    _things.append(made)
     await anext(made)
 
 
-async def _open_grouped() -> None:
-    made = _grouped()
-    _kept.append(made)
+async def _shape_a7() -> None:
+    made = _part_a7()
+    _things.append(made)
     await anext(made)
 
 
-async def _open_limit() -> None:
+async def _shape_a8() -> None:
     await asyncio.timeout(0.004).__aenter__()
 
 
-async def _odd() -> None:
+async def _shape_b1() -> None:
     raise Odd
 
 
-async def _odd_group() -> None:
+async def _shape_b2() -> None:
     async def bad() -> None:
         raise Odd
 
@@ -169,22 +170,22 @@ async def _odd_group() -> None:
         group.create_task(bad())
 
 
-async def _closed() -> None:
+async def _shape_b3() -> None:
     raise GeneratorExit
 
 
-OUTSIDE: dict[str, End] = {"b1": _odd, "b2": _odd_group}
+OUTSIDE: dict[str, End] = {"b1": _shape_b1, "b2": _shape_b2}
 "예외도 취소도 아닌 것으로 끝나는 꼴."
 ENDS: dict[str, End] = {
-    "a1": _direct,
-    "a2": _direct_return,
-    "a3": _direct_kept,
-    "a4": _by_child,
-    "a5": _by_timer,
-    "a6": _open_limited,
-    "a7": _open_grouped,
-    "a8": _open_limit,
-    "b3": _closed,
+    "a1": _shape_a1,
+    "a2": _shape_a2,
+    "a3": _shape_a3,
+    "a4": _shape_a4,
+    "a5": _shape_a5,
+    "a6": _shape_a6,
+    "a7": _shape_a7,
+    "a8": _shape_a8,
+    "b3": _shape_b3,
     **OUTSIDE,
 }
 
@@ -258,10 +259,10 @@ async def publisher(outbox: FillOutbox) -> AsyncIterator[FillOutboxPublisher]:
         yield made
     finally:
         made._running = False
-        for task in _live():
-            task.cancel()
-        if tasks := _live():
-            await asyncio.wait(tasks, timeout=5)
+        for _ in range(10):
+            for task in _live():
+                task.cancel()
+            await _tick()
 
 
 # ── 다시 뜬다 ──
@@ -424,19 +425,19 @@ async def test_a_cleanup_that_was_ended_is_carried_on_by_the_rounds(
 async def test_a_cleanup_cancelled_from_outside_still_ends(
     desk: Desk, who: str
 ) -> None:
-    """밖에서 온 취소를 다른 것으로 바꿔 올려도 정리는 거기서 끝난다."""
+    """구독자가 어떻게 끝나도 밖에서 취소한 정리는 거기서 끝난다."""
     manager = desk.manager
     assert manager is not None
     inside = asyncio.Event()
 
-    async def swapped() -> None:
+    async def ending() -> None:
         inside.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             raise Odd from None
 
-    _end_cancels_with(desk, who, swapped)
+    _end_cancels_with(desk, who, ending)
     asked = await desk.give(signal("limit"), signal("limit", "sell"))
     asks = _asks(desk)
     suspending = asyncio.ensure_future(desk.suspend())
@@ -650,6 +651,55 @@ async def test_the_gaps_grow_to_a_cap_and_it_never_gives_up(
     assert round(await _ended(publisher) / LONG) == 1
 
 
+async def test_the_gaps_grow_when_a_look_sends_nothing(
+    outbox: FillOutbox, publisher: FillOutboxPublisher, loop_time: LoopTime
+) -> None:
+    """행을 읽었어도 발행하지 못하고 끝나면 간격은 상한까지 는다."""
+    tried = delivered(publisher._eventbus)
+    publisher._eventbus.subscribe(OrderFilledEvent, lambda _: _shape_b3())
+    await put(outbox, "bad")
+    await publisher.start()
+    publisher.notify()
+    gaps: list[int] = []
+    for turn in range(1, 7):
+        left = await _ended(publisher)
+        gaps.append(round(left / LONG))
+        assert len(tried) == turn
+        loop_time.advance(left + 1)
+        await until(lambda n=turn: len(tried) > n, "다음 시도", seconds=5)
+    assert gaps == [1, 2, 4, 8, 8, 8]
+
+
+async def test_a_publisher_that_sends_a_row_and_ends_comes_back_every_interval(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """알려진 한계: 행을 내고 끝나기를 되풀이하면 간격이 늘지 않는다."""
+    fetch = outbox.fetch_unpublished
+
+    async def fetching(limit: int = 100) -> list[dict[str, Any]]:
+        if rows := await fetch(limit):
+            return rows
+        raise Odd
+
+    monkeypatch.setattr(outbox, "fetch_unpublished", fetching)
+    seen = delivered(publisher._eventbus)
+    await put(outbox, "k0")
+    await publisher.start()
+    publisher.notify()
+    gaps: list[int] = []
+    for turn in range(1, 7):
+        left = await _ended(publisher)
+        gaps.append(round(left / LONG))
+        await put(outbox, f"k{turn}")
+        loop_time.advance(left + 1)
+        await until(lambda n=turn: len(seen) > n, "다음 행", seconds=5)
+    assert gaps == [1] * 6
+    assert seen == [f"k{turn}" for turn in range(7)]
+
+
 async def test_the_notice_comes_again_after_the_interval(
     publisher: FillOutboxPublisher,
     loop_time: LoopTime,
@@ -687,7 +737,7 @@ async def test_a_failed_notice_does_not_hold_the_fills(
             tries.append(event.title)
             if end == "publish":
                 raise RuntimeError("가짜 실패")
-            await (cut_short() if end == "cut" else _odd())
+            await (cut_short() if end == "cut" else _shape_b1())
         await publish(event)
 
     monkeypatch.setattr(publisher._eventbus, "publish", publishing)
@@ -811,14 +861,14 @@ async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
     """멈춤이 끊은 구독자가 다른 것으로 끝나도 멈춤의 예외가 되지 않고 로그만 남는다."""
     inside = asyncio.Event()
 
-    async def swapped() -> None:
+    async def ending() -> None:
         inside.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             await ENDS[end]()
 
-    _end_fills_with(desk, who, swapped)
+    _end_fills_with(desk, who, ending)
     await _buy(desk, 1)
     publisher = desk.publisher
     await publisher.start()
@@ -838,7 +888,7 @@ async def test_the_shutdown_reaches_the_bots(boot: Boot, end: str, who: str) -> 
     manager = await stack.manage()
     inside = asyncio.Event()
 
-    async def swapped() -> None:
+    async def ending() -> None:
         inside.set()
         try:
             await asyncio.Event().wait()
@@ -848,7 +898,7 @@ async def test_the_shutdown_reaches_the_bots(boot: Boot, end: str, who: str) -> 
     _end_fills_with(
         SimpleNamespace(bot=manager.get_bot(BOT), bus=stack.bus),  # type: ignore[arg-type]
         who,
-        swapped,
+        ending,
     )
     await stack.publisher.start()
     await stack.order("buy", 70_000.0)
@@ -860,6 +910,153 @@ async def test_the_shutdown_reaches_the_bots(boot: Boot, end: str, who: str) -> 
 
     assert run.done()
     _nothing_left(stack.publisher)
+
+
+# ── 멈춤의 도중에 닿은 종료의 기한 ──
+
+
+async def _wait() -> None:
+    await asyncio.Event().wait()
+
+
+async def _late_c1() -> None:
+    try:
+        await _wait()
+    except asyncio.CancelledError:
+        await _wait()
+
+
+async def _late_c2() -> None:
+    try:
+        await _wait()
+    except asyncio.CancelledError:
+        await run_to_end(asyncio.sleep(LATE))
+        raise
+
+
+async def _late_c3() -> None:
+    try:
+        await _wait()
+    finally:
+        await asyncio.sleep(LATE)
+
+
+async def _late_c4() -> None:
+    """증권사로 보내는 중인 일: 답이 올 때까지 끊기지 않는다."""
+    await run_to_end(asyncio.sleep(DEADLINE + LATE))
+
+
+async def _late_c5() -> None:
+    try:
+        await _wait()
+    except asyncio.CancelledError:
+        await run_to_end(asyncio.sleep(LATE))
+        raise Odd from None
+
+
+DEADLINE, LATE = 0.05, 0.15
+LATES: dict[str, End] = {
+    "c1": _late_c1,
+    "c2": _late_c2,
+    "c3": _late_c3,
+    "c4": _late_c4,
+    "c5": _late_c5,
+}
+"멈춤이 끊은 뒤 종료의 기한보다 늦게 끝나는 구독자."
+
+
+@pytest.mark.parametrize("who", WHO)
+@pytest.mark.parametrize("late", LATES)
+async def test_the_shutdown_reaches_the_bots_past_its_deadline(
+    boot: Boot, late: str, who: str
+) -> None:
+    """종료의 기한이 발행기의 멈춤 안에서 닿아도 봇의 정지까지 간다."""
+    stack = await boot(LIVE, fund=True)
+    manager = await stack.manage()
+    publisher = stack.publisher
+    inside = asyncio.Event()
+
+    async def ending() -> None:
+        inside.set()
+        await LATES[late]()
+
+    _end_fills_with(
+        SimpleNamespace(bot=manager.get_bot(BOT), bus=stack.bus),  # type: ignore[arg-type]
+        who,
+        ending,
+    )
+    await publisher.start()
+    await stack.order("buy", 70_000.0)
+    await stack.fill_open()
+    await within(inside.wait())
+    run = stack.run_task()
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    stop, took = publisher.stop, [0.0]
+
+    async def stopping() -> None:
+        try:
+            await stop()
+        finally:
+            took[0] = loop.time() - began
+
+    publisher.stop = stopping  # type: ignore[method-assign]
+    with contextlib.suppress(TimeoutError):
+        await within(asyncio.wait_for(_shutdown(stack.services()), DEADLINE))
+
+    assert took[0] >= DEADLINE * 0.9, "기한이 멈춤 안에서 닿지 않았다"
+    assert run.done()
+    _nothing_left(publisher)
+
+
+@pytest.mark.parametrize("times", [1, 2, 3])
+@pytest.mark.parametrize("kind", [OrderFilledEvent, NotificationEvent])
+async def test_a_stop_cancelled_from_outside_waits_for_the_end(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    broken: Any,
+    kind: type[Any],
+    times: int,
+) -> None:
+    """거듭 취소돼도 태스크를 다시 끊고 끝을 기다린 뒤 보통으로 돌아온다."""
+    cuts: list[int] = []
+    inside = asyncio.Event()
+
+    async def stubborn(_: Any) -> None:
+        while len(cuts) <= times:
+            inside.set()
+            try:
+                await _wait()
+            except asyncio.CancelledError:
+                cuts.append(1)
+
+    publisher._eventbus.subscribe(kind, stubborn)
+    broken.on = kind is NotificationEvent
+    await put(outbox, "one", "two")
+    await publisher.start()
+    publisher.notify()
+    if broken.on:
+        left = await _ended(publisher)
+        broken.on = False
+        loop_time.advance(left + 1)
+    await within(inside.wait())
+    stopping = asyncio.create_task(publisher.stop())
+    await until(lambda: len(cuts) == 1, "멈춤의 취소", seconds=5)
+    for turn in range(2, times + 2):
+        assert not stopping.done()
+        stopping.cancel()
+        await until(
+            lambda n=turn: len(cuts) == n or stopping.done(), "다시 끊음", seconds=5
+        )
+    await asyncio.wait({stopping}, timeout=5)
+
+    assert stopping.done() and not stopping.cancelled()
+    assert len(cuts) == times + 1
+    _nothing_left(publisher)
+    loop_time.advance(LONG * 100)
+    await _tick()
+    assert _live() == []
 
 
 # ── 자리의 표 ──

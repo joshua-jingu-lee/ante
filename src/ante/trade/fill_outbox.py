@@ -7,7 +7,7 @@ import json
 import logging
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
@@ -345,14 +345,18 @@ class FillOutboxPublisher:
         )
 
     async def stop(self) -> None:
-        """루프 중지 (graceful). 루프가 무엇으로 끝나든 예외로 내지 않는다."""
+        """루프 중지 (graceful). 루프가 무엇으로 끝나든 예외로 내지 않는다.
+
+        이 호출이 취소되면 루프를 다시 끊고, 끝나기를 기다린 뒤 보통으로 돌아온다.
+        """
         self._running = False
         self._wakeup.set()
         if self._revival is not None:
             self._revival.cancel()
-        if self._task and not self._task.done():
+        while self._task and not self._task.done():
             self._task.cancel()
-            await asyncio.wait({self._task})
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({self._task})
         self._task = None
 
     def _launch(self, ended: str = "") -> None:
