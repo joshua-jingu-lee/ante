@@ -157,7 +157,7 @@ per-account 4개 플래그를 둔다. 디폴트 초기값은 `not_ready`이며, 
 |---|---|---|
 | `broker_ready` | `_init_gateway` connect 성공 시점 mark | get_cached_broker live-poll 아님([must_fix F]) |
 | `treasury_sync_ready` | `_init_treasury_sync`가 해당 계좌 `treasury.start_sync` 성공 | VIRTUAL은 broker 없이 Trade-DB sync 시작 가능 |
-| `fill_reconcile_ready` | `id in s.fill_schedulers` (catch_up_once + start 성공) | 등록 시점 registry mark |
+| `fill_reconcile_ready` | `id in s.fill_schedulers` (catch_up_once + start 성공). 이력이나 보유를 끝까지 받지 못한 catch_up_once도 ready다([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §6.1) | 등록 시점 registry mark |
 | `reconcile_ready` | `id in s.reconcile_schedulers` (start 성공) | 등록 시점 registry mark |
 
 `active_trading_ready(id)`는 **필요 플래그 전부의 AND**를 계산하는 단일 derive 함수로 정의하며, reader는 이 함수만 호출한다. 4 readiness(broker / treasury_sync / fill_reconcile / reconcile)는 전부 active-trading 전제이므로, 면제 매트릭스로 면제된 플래그를 `true`로 취급한 뒤 AND한다.

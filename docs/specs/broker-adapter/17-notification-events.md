@@ -78,3 +78,42 @@ category: broker
 브로커 `{broker_name}`
 {old_state} → *{new_state}* ({reason})
 ```
+
+### 4. 목록 조회가 끝까지 오지 않음
+
+> 소스: `src/ante/broker/unfinished_lists.py` — UnfinishedLists
+
+**트리거**: 같은 계좌의 같은 조회(잔고, 체결 내역, 미체결)가 `IncompleteListError`([07](07-kis-base-adapter.md)의 「연속 조회」)로 세 번 이어서 끝날 때. 이어지는 동안 6시간마다 다시 낸다. 기동 카치업([18](18-fill-recovery.md) §6.1)에서는 한 번에 낸다. 다른 종류의 실패는 셈을 바꾸지 않고, 끝까지 온 조회만 지운다. 발행이 실패하면 다음 실패에서 다시 내고, 조회의 결과는 바뀌지 않는다.
+
+**발행 메시지**:
+
+```
+level: error
+title: 증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요
+category: broker
+
+계좌 `{account_id}` · {조회의 이름} · 이어서 {count}번
+{오류의 글}
+{조회마다의 영향과 증권사 앱에서 확인할 것}
+확인: `{명령}`
+```
+
+체결 내역이면 지난 날의 주문이 열린 것으로 남을 수 있음을, 잔고면 대사와 보유의 시세가 갱신되지 않음을 적는다.
+
+### 5. 목록 조회 회복
+
+> 소스: `src/ante/broker/unfinished_lists.py` — UnfinishedLists
+
+**트리거**: 4를 알린 조회가 다시 끝까지 왔을 때 한 번
+
+**발행 메시지**:
+
+```
+level: info
+title: 증권사의 목록 조회 회복
+category: broker
+
+계좌 `{account_id}` · {조회의 이름}
+```
+
+한계: 셈과 알린 기억은 메모리에만 있다. 서버를 다시 띄우면 사라지고, 그 뒤에 끝까지 오면 회복을 알리지 않는다.

@@ -49,6 +49,8 @@ ReconcileScheduler는 `PositionReconciler`(Trade 모듈), `BrokerAdapter`(실제
 
 `start()`는 시작 즉시 1회 대사(`run_once(skip_external_buy=self._skip_initial_external_buy)`)를 수행한 뒤 `interval_seconds` 주기로 대사 루프를 돈다. 불일치 감지 시 로그 경고와 함께 `NotificationEvent`를 발행한다.
 
+보유를 끝까지 받지 못한 회(`IncompleteListError`)는 판정도 보정도 하지 않는다. 수동 대사는 그 오류로 끝난다.
+
 **`run_once()` 라우팅 (`bot_count==1` vs `2+`, normative):** `run_once()`는 자기
 `broker_account_id` 계좌의 broker 총합을 1회 조회한 뒤, **봇 귀속 ambiguity(status 무관 봇
 count)** 와 **correction 실행 범위(running 봇)** 를 분리해 분기한다(#2118/#2119/#2270). 과거
@@ -66,7 +68,7 @@ ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도
 동일한 count 분기를 쓰되, user-initiated 라 봇 상태와 무관하게 단일봇 귀속이 자명하므로
 `dry_run = not fix` 로 동작한다([../ipc/ipc.md](../ipc/ipc.md) Broker 절).
 
-**#1946 fill 복구 barrier**: 서버 기동 시(`src/ante/main.py`) 각 계좌의 `FillReconcileScheduler.catch_up_once()`가 await 완료된 뒤에야 `ReconcileScheduler.start()`가 호출된다. fill 복구가 position 대사에 선행해야 미복구 ante 체결이 "외부 매수"로 오분류되지 않기 때문이다. fill 카치업에 **실패한** 계좌(`s.fill_catch_up_failed_accounts`)는 `skip_initial_external_buy=True`로 생성되어, 그 계좌의 기동 즉시 1회 대사에서만 external-buy 분류 보정을 건너뛴다.
+**#1946 fill 복구 barrier**: 서버 기동 시(`src/ante/main.py`) 각 계좌의 `FillReconcileScheduler.catch_up_once()`가 await 완료된 뒤에야 `ReconcileScheduler.start()`가 호출된다. fill 복구가 position 대사에 선행해야 미복구 ante 체결이 "외부 매수"로 오분류되지 않기 때문이다. fill 카치업에 **실패한** 계좌(이력이나 fallback의 보유가 끝까지 오지 않은 계좌를 포함한다, `s.fill_catch_up_failed_accounts`)는 `skip_initial_external_buy=True`로 생성되어, 그 계좌의 기동 즉시 1회 대사에서만 external-buy 분류 보정을 건너뛴다.
 
 ### 대사 실행 시점
 
