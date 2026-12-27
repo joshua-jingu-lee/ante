@@ -464,7 +464,7 @@ class PositionHistory:
         timestamp: object | None,
         *,
         account_id: str,
-        exchange: str = "KRX",
+        exchange: str,
         trade_id: str | None = None,
     ) -> None:
         """포지션 변동 이력 저장."""

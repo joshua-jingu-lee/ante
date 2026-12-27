@@ -15,9 +15,9 @@ import logging
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import click
 import pytest
@@ -85,11 +85,7 @@ class _Harness:
         account = MagicMock()
         account.get_broker = AsyncMock(return_value=broker)
         account.ensure_reconcile_applicable = AsyncMock(return_value=None)
-        account.get_sync = MagicMock(
-            return_value=SimpleNamespace(
-                broker_type="kis-domestic", timezone="Asia/Seoul"
-            )
-        )
+        account.day_zone = MagicMock(return_value=ZoneInfo("Asia/Seoul"))
         self.account = account
         reconciler = MagicMock()
         reconciler.reconcile = AsyncMock(return_value=list(ADJUSTMENTS))

@@ -652,6 +652,7 @@ async def test_cli_cold_treasury_restores_with_account_trading_mode(
     account = SimpleNamespace(
         account_id=ACCOUNT,
         broker_type="kis-domestic",
+        exchange="KRX",
         currency="KRW",
         buy_commission_rate=BUY_RATE,
         sell_commission_rate=SELL_RATE,

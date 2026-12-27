@@ -266,7 +266,10 @@ async def test_a_refusal_wins_over_an_approval(
     await made.rest(side)
     made.reset()
     second = RuleEngine(
-        made.desk.bus, account_id=ACCOUNT, order_tracker=made.desk.tracker
+        made.desk.bus,
+        account_id=ACCOUNT,
+        account=made.desk.account,
+        order_tracker=made.desk.tracker,
     )
     results = (RuleResult.REJECT, RuleResult.PASS)
     if order == "approved_first":

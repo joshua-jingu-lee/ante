@@ -67,6 +67,10 @@ class Market(NamedTuple):
     currency: str
 
 
+UNKNOWN_MARKET = Market("XXXX", "XXX")
+"""읽지 못한 시장. ISO 10383의 시장 없음과 ISO 4217의 통화를 정할 수 없음이다."""
+
+
 def account_market(account: Account | None) -> Market:
     """계좌의 시장. 거래의 행에 적는 통화와 거래소는 여기서 온다.
 
@@ -76,10 +80,15 @@ def account_market(account: Account | None) -> Market:
     """
     if account is None:
         return Market("KRX", "KRW")
-    preset = BROKER_PRESETS.get(account.broker_type)
+    return market_of(account.broker_type, account.exchange, account.currency)
+
+
+def market_of(broker_type: str, exchange: str, currency: str) -> Market:
+    """증권사 타입과 저장된 두 값이 정하는 시장. ``account_market`` 의 몸이다."""
+    preset = BROKER_PRESETS.get(broker_type)
     if is_real_market(preset):
         return Market(preset.exchange, preset.currency)
-    return Market(account.exchange, account.currency)
+    return Market(exchange, currency)
 
 
 VIRTUAL_ONLY_BROKER_TYPES: frozenset[str] = frozenset({"mock", "test"})
