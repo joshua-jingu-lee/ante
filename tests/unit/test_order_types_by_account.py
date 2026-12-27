@@ -20,7 +20,7 @@ from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.broker.mock import MockBrokerAdapter
 from ante.broker.models import StopLimitTerms
-from ante.broker.order_types import OrderTypesUnknownError, account_order_types
+from ante.broker.order_types import account_order_types
 from ante.broker.registry import BROKER_REGISTRY
 from ante.broker.test import TestBrokerAdapter
 from ante.cli.commands.account import _resolve_credentials
@@ -463,11 +463,13 @@ def test_a_definition_that_does_not_answer_is_an_error(
 ) -> None:
     """고정된 집합으로 메우지 않는다. 가상 계좌는 집합이 아닌 답도 오류다."""
     monkeypatch.setitem(BROKER_REGISTRY, "fake", adapter_answering(NOT_ANSWERS[name]))
-    modes = [LIVE, VIRTUAL] if name == "raises" else [VIRTUAL]
-
-    for mode in modes:
-        with pytest.raises(OrderTypesUnknownError):
-            account_order_types("fake", {}, mode)
+    if name == "raises":
+        for mode in (LIVE, VIRTUAL):
+            with pytest.raises(RuntimeError, match="정의의 가짜 실패"):
+                account_order_types("fake", {}, mode)
+        return
+    with pytest.raises(TypeError, match="집합이 아님"):
+        account_order_types("fake", {}, VIRTUAL)
 
 
 @pytest.mark.parametrize("broker_type", [*BROKER_REGISTRY, "nobody"])
