@@ -20,12 +20,16 @@ from click.testing import CliRunner, Result
 
 from ante.backtest.exceptions import BacktestConfigError
 from ante.backtest.service import BacktestService
+from ante.broker.kis_overseas_listing import US_EXCHANGES, parse_listing
 from ante.cli.main import cli
+from ante.core import market_data_vocab
+from ante.core.exchange import CANONICAL_EXCHANGES
 from ante.data.normalizer import DataNormalizer
 from ante.data.store import ParquetStore
 from ante.feed.injector import FeedInjector, InjectSymbolError
 from ante.member.models import Member, MemberRole, MemberType
 from ante.strategy.validator import StrategyValidator
+from tests.unit.kis_overseas_master import masters, row
 
 GOOD = ("A", "AAPL", "BRK.B", "A.B.C", "005930")
 BLANK = ("", " ")
@@ -215,6 +219,55 @@ def _answers(site: str, tmp_path: Path, exchange: str) -> dict[str, str]:
     return found
 
 
+# ── 꼴의 표 ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("value", GOOD)
+def test_a_us_symbol_fits(value: str) -> None:
+    assert market_data_vocab.symbol_fits("US", value)
+
+
+@pytest.mark.parametrize(
+    "value", [*BAD, "BRK\\B", "A\tB", "A\n", None, 5930, b"AAPL", ["A"]]
+)
+def test_anything_else_does_not_fit_us(value: object) -> None:
+    assert not market_data_vocab.symbol_fits("US", value)
+
+
+@pytest.mark.parametrize("exchange", sorted(CANONICAL_EXCHANGES - {"US"}))
+def test_the_table_agrees_with_the_old_condition(exchange: str) -> None:
+    """옛 조건: 거래소가 ``KRX`` 이고 여섯 자리 숫자가 아니면 거부한다."""
+    for value in (*GOOD, *BAD, "12345", "1234567", "００５９３０", "005930\n"):
+        refused = exchange == "KRX" and re.fullmatch("[0-9]{6}", value) is None
+        assert market_data_vocab.symbol_fits(exchange, value) is not refused, value
+
+
+@pytest.mark.parametrize("exchange", ["KRX", "US"])
+def test_the_shape_is_described(exchange: str) -> None:
+    assert market_data_vocab.symbol_shape(exchange) == SHAPES[exchange]
+
+
+@pytest.mark.parametrize(("original", "listed"), [("A/B", True), ("A.B", False)])
+def test_only_the_slash_spelling_is_listed(original: str, listed: bool) -> None:
+    """바꾼 글은 같지만 목록은 원문을 본다. 정규식 둘을 합치지 않는 까닭이다."""
+    files = masters({"NYS": [row("NYS", "KO"), row("NYS", original)]})
+    listing = parse_listing({item: files[item.quote_code] for item in US_EXCHANGES})
+    assert ("A.B" in listing.symbols) == listed
+    assert market_data_vocab.symbol_fits("US", "A.B")
+
+
+# ── 미국의 거부 ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_us_takes_only_the_shape(site: str, tmp_path: Path) -> None:
+    for value, answer in _answers(site, tmp_path, "US").items():
+        if value in GOOD:
+            assert answer == "", value
+        else:
+            assert answer == (_blank(site, value) or _message(site, "US", value))
+
+
 # ── 국내와 꼴을 정하지 않은 거래소는 고치기 전과 같다 ──────────────────────
 
 
@@ -279,6 +332,14 @@ def test_import_without_a_symbol_elsewhere_is_as_before(
     assert code == "INSTRUMENT_MISSING_COLUMNS"
 
 
+@pytest.mark.parametrize("name", ["empty", "number"])
+def test_import_of_a_wrong_value_in_us_is_a_shape_error(
+    tmp_path: Path, name: str
+) -> None:
+    code = _import_code(tmp_path, name, "US", "AAPL")
+    assert code == "INSTRUMENT_INVALID_SYMBOL"
+
+
 # ── 전략이 적은 종목 ────────────────────────────────────────────────────────
 
 
@@ -297,3 +358,10 @@ def test_a_krx_strategy_symbol_of_another_shape_is_refused(tmp_path: Path) -> No
     body = json.loads(result.stdout)
     assert (result.exit_code, body["code"]) == (1, "BACKTEST_ERROR")
     assert "Invalid KRX symbol: 'AAPL'" in body["message"]
+
+
+def test_a_us_strategy_symbol_of_another_shape_is_refused(tmp_path: Path) -> None:
+    result = _run_strategy(tmp_path, "US", "BRK/B")
+    body = json.loads(result.stdout)
+    assert (result.exit_code, body["code"]) == (1, "BACKTEST_ERROR")
+    assert "Invalid US symbol: 'BRK/B'" in body["message"]
