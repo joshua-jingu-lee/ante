@@ -212,6 +212,7 @@ src/ante/
 ├── eventbus/
 │   ├── __init__.py
 │   ├── bus.py                        # EventBus — asyncio.Queue 기반 발행/구독
+│   ├── ending.py
 │   ├── events.py                     # 전체 이벤트 dataclass 정의
 │   ├── fill_dedup_guard.py
 │   └── history.py                    # EventHistory — 이벤트 이력 추적
