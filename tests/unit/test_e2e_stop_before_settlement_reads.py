@@ -173,7 +173,12 @@ class FakeDaemon:
             publisher=publisher,
         )
         if not cell.live:
-            account = make_account(cell.account_id, **_kind(cell))
+            preset = BROKER_PRESETS[_kind(cell)["broker_type"]]
+            account = dataclasses.replace(
+                make_account(cell.account_id, **_kind(cell)),
+                buy_commission_rate=preset.buy_commission_rate,
+                sell_commission_rate=preset.sell_commission_rate,
+            )
             accounts: Any = SimpleNamespace(
                 get=AsyncMock(return_value=account),
                 peek_status=lambda _: account.status,
@@ -261,8 +266,11 @@ class FakeDaemon:
         order = {**fields, "account_id": cell.account_id}
         if cell.live:
             price = float(scenario.PRICE)
+            amount = price * order["quantity"]
             assert await s.treasury.reserve_for_order(
-                cell.bot_id, order["order_id"], price * order["quantity"]
+                cell.bot_id,
+                order["order_id"],
+                amount + amount * s.treasury.buy_commission_rate,
             )
             await s.bus.publish(OrderSubmittedEvent(**order, broker_order_id="B1"))
             applied = await s.applier.apply_cumulative(

@@ -38,6 +38,9 @@ def test_only_the_stopped_case_hangs_a_stop_limit() -> None:
     assert [c.stop_quantity for c in scenario.CASES] == [0, 0, 0, 0, 2]
     amounts = [c.order_amount for c in scenario.CASES]
     assert amounts == [20_000.0, 40_000.0, 30_000.0, 50_000.0, 84_200.0]
+    assert [c.reserved for c in scenario.CASES] == pytest.approx(
+        [20_003.0, 40_006.0, 30_004.5, 50_007.5, 84_212.63]
+    )
 
 
 async def test_the_stopped_bot_reserves_both_and_cancels_both(
@@ -53,10 +56,9 @@ async def test_the_stopped_bot_reserves_both_and_cancels_both(
         }
     )
     desk = await hands.boot(StrategyLoader.load(source(case, tmp_path)))
-    desk.treasury.update_commission_rates(0.0, 0.0)
     await desk.step()
 
-    assert sum(desk.reserved().values()) == case.order_amount
+    assert sum(desk.reserved().values()) == pytest.approx(case.reserved)
     assert scenario._open_orders(hands.path, BOT) == [
         ("limit", None),
         ("stop_limit", float(scenario.STOP_PRICE)),
@@ -67,6 +69,9 @@ async def test_the_stopped_bot_reserves_both_and_cancels_both(
     assert (cleanup.payload()["cancelled"], cleanup.payload()["failed"]) == (2, 0)
     assert scenario._open_orders(hands.path, BOT) == []
     assert desk.reserved() == {}
+    budget = desk.treasury.get_budget(BOT)
+    assert budget is not None
+    assert budget.reserved == scenario.NOTHING
     trades = await desk.trades.get_trades(account_id=ACCOUNT, bot_id=BOT)
     assert [str(t.status) for t in trades] == ["cancelled"] * 2
     for _ in range(3):
