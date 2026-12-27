@@ -769,8 +769,9 @@ def feed_inject(
     from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
     from ante.core.market_data_vocab import (
         CANONICAL_TIMEFRAMES,
-        is_krx_symbol,
         is_valid_timeframe,
+        symbol_fits,
+        symbol_shape,
     )
     from ante.data.normalizer import DataNormalizer
     from ante.data.store import ParquetStore
@@ -792,9 +793,9 @@ def feed_inject(
             f"허용 값: {', '.join(sorted(CANONICAL_EXCHANGES))}"
         )
 
-    if exchange == "KRX" and not is_krx_symbol(symbol):
+    if not symbol_fits(exchange, symbol):
         raise FeedInjectInvalidSymbolError(
-            f"유효하지 않은 종목 코드: {symbol!r} (KRX 6자리 숫자)"
+            f"유효하지 않은 종목 코드: {symbol!r} ({exchange} {symbol_shape(exchange)})"
         )
 
     store = ParquetStore(base_path=_Path(data_path))

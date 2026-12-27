@@ -7,9 +7,8 @@
 ### 데이터 스키마 (정규화된 형태)
 
 > 신규 입력 `symbol` 검증 계약 SSOT는 [core.md `## Canonical Symbol/Timeframe Vocabulary`
-> `### KRX symbol shape`](../core/core.md#canonical-symboltimeframe-vocabulary)(resolved
-> exchange == KRX 한정)이다. 비-KRX exchange의 symbol format은 1.0 비목표이며 본 SSOT가
-> 제약하지 않는다. 스키마는 저장 형태이며 신규 입력 검증 계약을 재정의하지 않는다.
+> `### KRX symbol shape`](../core/core.md#canonical-symboltimeframe-vocabulary)이다.
+> `KRX`와 `US`가 아닌 거래소의 symbol format은 본 SSOT가 제약하지 않는다. 스키마는 저장 형태이며 신규 입력 검증 계약을 재정의하지 않는다.
 
 스키마: `src/ante/data/schemas.py`의 `OHLCV_SCHEMA`·`TICK_SCHEMA`·`FUNDAMENTAL_SCHEMA`(소스가 정본이다). OHLCV의 `timestamp`는 정규화(`ante.data.normalizer`)가 UTC로 맞춘다. FUNDAMENTAL의 `shares_outstanding`·`foreign_ratio`·`foreign_shares`·`div_yield`·`dps`를 채우는 수집기는 없다. `available_date`는 [data-feed 05-data-sources.md](../data-feed/05-data-sources.md)가 소유한다.
 

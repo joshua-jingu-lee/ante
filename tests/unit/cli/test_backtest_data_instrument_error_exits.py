@@ -527,8 +527,8 @@ class TestDataValidate:
 
 _INST_EXCHANGE = f"유효하지 않은 거래소: 'KOSPI'. 허용 값: {_EXCHANGES}"
 _SYNC_UNSUPPORTED = (
-    "canonical 거래소이나 현재 sync source(KIS domestic/KRX)가 미지원합니다: "
-    "'NYSE' — invalid exchange 아님. sync 지원 거래소: KRX"
+    "canonical 거래소이나 현재 sync source가 미지원합니다: "
+    "'NYSE' — invalid exchange 아님. sync 지원 거래소: KRX, US"
 )
 
 

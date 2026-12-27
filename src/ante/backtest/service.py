@@ -21,8 +21,9 @@ from ante.backtest.result import BacktestResult
 from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
 from ante.core.market_data_vocab import (
     CANONICAL_TIMEFRAMES,
-    is_krx_symbol,
     is_valid_timeframe,
+    symbol_fits,
+    symbol_shape,
 )
 from ante.data.store import ParquetStore
 from ante.strategy.loader import StrategyLoader
@@ -279,7 +280,7 @@ class BacktestService:
         *,
         raw: object | None = None,
     ) -> None:
-        """symbols 구조/빈/KRX-shape 검증 (공유 helper)."""
+        """symbols의 구조와 빈 값과 거래소의 꼴을 검증한다(공유 helper)."""
         shown = symbols if raw is None else raw
         if not isinstance(symbols, list) or not all(
             isinstance(s, str) for s in symbols
@@ -289,14 +290,15 @@ class BacktestService:
         if any(not s.strip() for s in symbols):
             msg = f"Invalid symbols (empty/blank segment): {shown!r}"
             raise BacktestConfigError(msg)
-        if exchange == "KRX":
-            for s in symbols:
-                if not is_krx_symbol(s):
-                    msg = (
-                        f"Invalid KRX symbol: {s!r}. "
-                        "Expected 6-digit canonical KRX symbol shape."
-                    )
-                    raise BacktestConfigError(msg)
+        for s in symbols:
+            if not symbol_fits(exchange, s):
+                shape = (
+                    "6-digit canonical KRX symbol shape."
+                    if exchange == "KRX"
+                    else symbol_shape(exchange)
+                )
+                msg = f"Invalid {exchange} symbol: {s!r}. Expected {shape}"
+                raise BacktestConfigError(msg)
 
     def _validate_config(self, config: dict[str, Any]) -> BacktestConfig:
         """설정 검증 후 BacktestConfig를 반환."""

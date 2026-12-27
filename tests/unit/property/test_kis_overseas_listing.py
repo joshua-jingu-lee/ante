@@ -5,6 +5,8 @@
 - 임의의 가짜 마스터에서 답하는 종목은 한 거래소의 원문 하나다. 넣는 행과 뜻을 모르고
   뺀 행 가운데 바꾼 표기가 같은데 거래소나 원문이 다른 것이 있으면 답하지 않고,
   그 밖의 넣는 종목은 모두 답한다.
+- 목록이 받는 원문을 바꾼 글의 집합은 ``US`` 의 종목의 꼴과 같다 (#3938).
+- ``unclear`` 는 뜻을 모르고 뺀 행의 종목과 겹친 종목이고, 답하는 종목은 들지 않는다.
 """
 
 from __future__ import annotations
@@ -17,7 +19,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ante.broker.exceptions import BrokerError
-from ante.broker.kis_overseas_listing import OverseasListing, ante_symbol
+from ante.broker.kis_overseas_listing import (
+    US_EXCHANGES,
+    Listing,
+    OverseasListing,
+    ante_symbol,
+    parse_listing,
+)
+from ante.core import market_data_vocab
+from ante.core.exchange import CANONICAL_EXCHANGES
 from ante.data.store import _is_safe_path_segment
 from tests.unit.kis_overseas_master import CODES, DEFAULTS, FakeServer, masters, row
 
@@ -83,3 +93,55 @@ def test_every_answer_is_one_original_of_one_exchange(
             assert {place} == origins[asked]
 
     asyncio.run(check())
+
+
+def _parsed(content: dict[str, list[list[str]]]) -> Listing:
+    files = masters(content)
+    return parse_listing({item: files[item.quote_code] for item in US_EXCHANGES})
+
+
+def _is_listed(original: str) -> bool:
+    content = {"NYS": [row("NYS", "KO"), row("NYS", original)]}
+    return original in {
+        item.broker_symbol for item in _parsed(content).symbols.values()
+    } - {"KO"}
+
+
+_loose = st.text("AZ09/.a- 가", max_size=6) | _originals
+"목록이 받는 것과 받지 않는 것이 섞인 원문. 칸을 나누는 탭과 줄바꿈은 넣지 않는다."
+
+
+@given(_loose.map(lambda text: text.strip(" ")))
+def test_a_listed_original_becomes_a_fitting_symbol(original: str) -> None:
+    if _is_listed(original):
+        assert market_data_vocab.symbol_fits("US", ante_symbol(original))
+
+
+@given(_loose | _originals.map(ante_symbol) | st.text(max_size=6))
+def test_a_fitting_symbol_goes_back_to_a_listed_original(symbol: str) -> None:
+    if market_data_vocab.symbol_fits("US", symbol):
+        assert symbol == "KO" or _is_listed(symbol.replace(".", "/"))
+        assert _is_safe_path_segment(symbol)
+
+
+@given(st.text(max_size=8))
+def test_exchanges_without_a_shape_stop_nothing(symbol: str) -> None:
+    for exchange in CANONICAL_EXCHANGES - {"KRX", "US"}:
+        assert market_data_vocab.symbol_fits(exchange, symbol)
+
+
+@given(_rows)
+def test_unclear_holds_what_was_dropped_without_a_meaning(
+    rows: list[tuple[str, str, str, str]],
+) -> None:
+    content = {code: [row(code, DEFAULTS[code])] for code in CODES}
+    dropped: set[str] = set()
+    for code, original, kind, currency in rows:
+        content[code].append(row(code, original, kind=kind, currency=currency))
+        shaped = _SHAPE.fullmatch(original) is not None
+        if not shaped or kind in {"", "9"} or (kind in {"2", "3"} and not currency):
+            dropped.add(original.replace("/", "."))
+    listing = _parsed(content)
+    assert listing.overlapping <= listing.unclear
+    assert not listing.unclear & set(listing.symbols)
+    assert listing.unclear == (dropped - set(listing.symbols)) | listing.overlapping
