@@ -44,8 +44,9 @@ class CutExchange(Exchange):
     """``cut`` 에 적은 목록을 그 꼴로 끝까지 주지 않는 증권사.
 
     ``hidden`` 의 주문은 받지 못한 쪽에 있다. ``failures`` 의 예외는 조회마다 하나씩
-    먼저 난다. ``positions`` 는 종목마다의 보유 수량이다. ``partly`` 의 주문은 받은
-    쪽에 그만큼 체결된 행이 있고 나머지는 받지 못한 쪽의 행에 있다.
+    먼저 난다. ``positions`` 는 종목마다의 보유 수량이고 ``prices`` 는 그 시세다.
+    ``partly`` 의 주문은 받은 쪽에 그만큼 체결된 행이 있고 나머지는 받지 못한 쪽의
+    행에 있다.
     """
 
     def __init__(self) -> None:
@@ -54,6 +55,7 @@ class CutExchange(Exchange):
         self.hidden: set[str] = set()
         self.failures: list[Exception] = []
         self.positions: dict[str, float] = {}
+        self.prices: dict[str, float] = {}
         self.partly: dict[str, float] = {}
         self.asked: list[str] = []
 
@@ -65,8 +67,8 @@ class CutExchange(Exchange):
                     "prdt_name": "fake",
                     "hldg_qty": f"{quantity:g}",
                     "pchs_avg_pric": "1000",
-                    "prpr": "1000",
-                    "evlu_amt": f"{quantity * 1000:g}",
+                    "prpr": f"{self.prices.get(symbol, 1000.0):g}",
+                    "evlu_amt": f"{quantity * self.prices.get(symbol, 1000.0):g}",
                 }
                 for symbol, quantity in self.positions.items()
                 if not (name in self.cut and symbol in self.hidden)
@@ -85,6 +87,15 @@ class CutExchange(Exchange):
             if odno not in self.hidden
         ]
 
+    def _totals(self) -> dict[str, str]:
+        """잔고의 합계. 받은 쪽과 무관하게 모든 보유의 것이다."""
+        value = sum(q * self.prices.get(s, 1000.0) for s, q in self.positions.items())
+        return {
+            "dnca_tot_amt": "10000000",
+            "tot_evlu_amt": f"{10_000_000 + value:g}",
+            "evlu_amt_smtl_amt": f"{value:g}",
+        }
+
     def get(self, url: str, headers: Mapping[str, str], params: Any = None) -> Any:
         """이력과 보유의 조회에 답한다. 첫 쪽에만 행이 있다."""
         if url.endswith("inquire-psbl-order"):
@@ -99,7 +110,7 @@ class CutExchange(Exchange):
         body: dict[str, Any] = {
             "rt_cd": "0",
             "output1": self._rows(name) if first else [],
-            "output2": [{"dnca_tot_amt": "10000000", "tot_evlu_amt": "10000000"}],
+            "output2": [self._totals()],
         }
         mark = "D"
         if shape := self.cut.get(name):

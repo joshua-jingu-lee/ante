@@ -1,8 +1,8 @@
 """끝까지 오지 않은 목록이 조용히 값이 되는 길이 없는지 소스에서 본다 (#3933).
 
 - 연속 조회에 느슨한 선택(``strict``)도, 경고만 남기고 끝나는 갈래도 없다.
-- 오류가 나르는 받은 행을 읽는 자리는 셋이다. 보유는 행이 깨졌는지만 보고 돌려주지
-  않는다.
+- 오류가 나르는 받은 행을 읽는 자리는 넷이다. 어댑터의 둘은 옮겨 담기만 하고
+  돌려주지 않는다. 자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
 - 따라잡기의 결과의 두 칸을 읽는 자리는 폴러를 등록하는 함수 하나다.
 - 어댑터를 만드는 자리가 계좌와 버스를 묶는다.
 
@@ -29,6 +29,7 @@ HOLDINGS = (KIS, "KISDomesticAdapter._holdings")
 HISTORY = (KIS, "KISDomesticAdapter.get_order_history")
 POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
+SYNC = ("treasury/treasury.py", "Treasury._do_sync")
 LOOP = (POLLER, "FillReconcileScheduler._loop")
 REGISTER = ("main.py", "_register_fill_scheduler_for_account")
 BUILD = ("account/service.py", "AccountService._build_broker_adapter")
@@ -119,12 +120,62 @@ def test_a_query_that_pages_has_no_quiet_way_out() -> None:
     assert loose(_sources()) == []
 
 
-def test_the_received_rows_are_read_in_three_places_and_never_returned() -> None:
-    assert readers(_sources(), "received") == {HOLDINGS, HISTORY, POLL}
+def test_the_received_rows_are_read_in_four_places_and_never_returned() -> None:
+    assert readers(_sources(), "received") == {HOLDINGS, HISTORY, POLL, SYNC}
     assert catchers(_sources()) == sorted(
-        [HOLDINGS, HISTORY, CATCH_UP, LOOP, POLL, POLL]
+        [HOLDINGS, HISTORY, CATCH_UP, LOOP, POLL, POLL, SYNC]
     )
     assert returned_after_reading(_sources()) == []
+
+
+VALUED = {
+    "broker.get_account_balance",
+    "broker.get_buyable",
+    "broker.get_positions",
+    "buyable.get",
+    "clock.monotonic",
+    "clock.now",
+    "float",
+    "frozenset",
+    "handled_symbols.add",
+    "logger.info",
+    "pos.get",
+    "position_history.get_all_positions",
+    "self._eventbus.publish",
+    "self._prune_synced_prices",
+    "self._record_synced_price",
+    "self._save_state",
+    "self.sync_balance",
+    "set",
+    "sum",
+    "BalanceSyncedEvent",
+}
+"동기화가 부르는 모든 것. 포지션과 예약과 주문을 고치는 함수가 없다."
+
+
+def called_by_the_sync(sources: _Sources) -> set[str]:
+    return {
+        ast.unparse(node.func)
+        for site, node in _nodes({SYNC[0]: sources[SYNC[0]]})
+        if site == SYNC and isinstance(node, ast.Call)
+    }
+
+
+def test_the_sync_uses_the_received_rows_only_to_value() -> None:
+    assert called_by_the_sync(_sources()) == VALUED
+    ends = [
+        ast.unparse(node)
+        for site, node in _nodes({SYNC[0]: _sources()[SYNC[0]]})
+        if site == SYNC and isinstance(node, ast.Raise)
+    ]
+    assert ends == ["raise", "raise incomplete"]
+
+
+def test_control_a_sync_that_corrects_is_found() -> None:
+    line = "        self._external_eval_amount = external_eval\n"
+    extra = "        await self.reclaim_bot_reservations('b')\n"
+    changed = _changed(SYNC[0], line, extra + line)
+    assert called_by_the_sync(changed) - VALUED == {"self.reclaim_bot_reservations"}
 
 
 def test_the_result_of_the_catch_up_is_read_in_one_place() -> None:
@@ -139,7 +190,7 @@ def test_the_adapter_is_bound_where_it_is_built() -> None:
 # ── 대조군 ──
 
 _REASON = "            if reason := _why_stuck(page, cursors):\n"
-_HOLD = "                KISHolding.from_row(row)\n            raise\n"
+_HOLD = "for h in received]\n            raise\n"
 _BIND = "        broker.bind_account(account_id, self._eventbus)\n"
 _READY = "    if result.succeeded or result.list_incomplete:\n"
 

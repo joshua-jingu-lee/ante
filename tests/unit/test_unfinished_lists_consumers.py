@@ -23,7 +23,9 @@ from ante.broker.kis import KISDomesticAdapter
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
 from ante.core import Database
+from ante.core.price import SYNCED_PRICE_MISSING
 from ante.eventbus import EventBus
+from ante.eventbus.events import BalanceSyncedEvent
 from ante.trade.reconciler import PositionReconciler
 from tests.unit._readiness_gate_helpers import make_account
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands
@@ -31,7 +33,10 @@ from tests.unit._unfinished_rig import (
     ACCOUNT,
     HISTORY,
     HOLDINGS,
+    KEY_NOT_TEXT,
+    LAST_PAGE,
     LOT,
+    NO_KEYS,
     NOTICE,
     RECOVERED,
     SHAPES,
@@ -127,34 +132,83 @@ async def test_a_reconcile_without_the_whole_holdings_corrects_nothing(
 # ── 잔고의 동기화 ──
 
 
-@pytest.mark.parametrize("shape", SHAPES)
-async def test_a_sync_without_the_whole_holdings_keeps_what_holdings_gave(
-    hands: Hands, shape: str
-) -> None:
-    desk, exchange = await holding(hands)
+def _valuation(desk: Desk) -> dict[str, Any]:
+    """규칙이 읽는 평가의 입력: 종목의 시세, 다룬 종목, 외부 보유, 합계."""
     treasury = desk.treasury
-    treasury._sync_interval_seconds = 300
-    await treasury._do_sync(desk.broker, desk.positions)
-    synced = treasury._external_eval_amount, treasury._external_purchase_amount
-    assert synced == (3000.0, 3000.0)
-    assert treasury.get_synced_price(SYMBOL) == (1000.0, None)
+    coverage = treasury.get_last_sync_coverage()
+    return {
+        "prices": {s: treasury.get_synced_price(s) for s in (SYMBOL, OTHER)},
+        "covered": None if coverage is None else coverage[1],
+        "outside": (treasury._external_eval_amount, treasury._external_purchase_amount),
+        "total": treasury._eval_amount,
+    }
 
-    exchange.cut = {HOLDINGS: shape}
-    exchange.positions[OTHER] = 5.0
+
+async def _synced(hands: Hands, shape: str) -> tuple[Desk, CutExchange, Any]:
+    """온전한 동기화 뒤에 외부 보유가 줄고 시세가 내린 계좌."""
+    desk, exchange = await holding(hands)
+    desk.treasury._sync_interval_seconds = 300
+    await desk.treasury._do_sync(desk.broker, desk.positions)
+    first = _valuation(desk), desk.treasury.last_synced_at
+    hands.clock.advance(300)
+    exchange.positions[OTHER] = 1.0
+    exchange.prices = {OTHER: 500.0, SYMBOL: 800.0}
+    exchange.cut = {HOLDINGS: shape} if shape else {}
+    return desk, exchange, first
+
+
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+async def test_the_received_rows_value_the_account_and_end_nothing(
+    tmp_path: Path, hands: Hands, shape: str
+) -> None:
+    """평가의 입력은 받은 행이 보유의 전부인 것과 같고, 장부는 그대로다."""
+    twin = Hands(tmp_path / "twin.db")
+    twin.clock = hands.clock
+    try:
+        desk, exchange, _ = await _synced(twin, "")
+        whole = exchange._rows
+        exchange._rows = lambda name: [  # type: ignore[method-assign]
+            row for row in whole(name) if row.get("pdno") != SYMBOL
+        ]
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+        expected = _valuation(desk)
+    finally:
+        for opened in twin.opened:
+            await opened.shut()
+
+    desk, exchange, (_, synced_at) = await _synced(hands, shape)
+    heard: list[Any] = []
+    desk.bus.subscribe(BalanceSyncedEvent, heard.append)
+    before = await books(desk)
     for _ in range(3):
         with pytest.raises(APIError):
-            await treasury._do_sync(desk.broker, desk.positions)
-    assert (
-        treasury._external_eval_amount,
-        treasury._external_purchase_amount,
-    ) == synced
-    assert treasury.get_synced_price(SYMBOL) == (1000.0, None)
+            await desk.treasury._do_sync(desk.broker, desk.positions)
+        await desk.treasury._release_expired_reservations()
+    assert _valuation(desk) == expected
+    assert expected["prices"] == {
+        SYMBOL: (None, SYNCED_PRICE_MISSING),
+        OTHER: (500.0, None),
+    }
+    assert expected["outside"] == (500.0, 1000.0)
+    assert await books(desk) == before
+    assert desk.treasury.last_synced_at == synced_at
+    assert heard == []
     assert desk.titles() == [NOTICE]
 
     exchange.cut = {}
-    await treasury._do_sync(desk.broker, desk.positions)
-    assert treasury._external_eval_amount == 5000.0
+    await desk.treasury._do_sync(desk.broker, desk.positions)
+    assert desk.treasury.get_synced_price(SYMBOL) == (800.0, None)
+    assert len(heard) == 1
     assert desk.titles() == [NOTICE, RECOVERED]
+
+
+async def test_a_response_with_a_broken_key_values_nothing(hands: Hands) -> None:
+    """다음 쪽을 가리키는 값이 깨진 응답은 전처럼 실패한 동기화다. 합계만 새 값이다."""
+    desk, _, (first, synced_at) = await _synced(hands, KEY_NOT_TEXT)
+    with pytest.raises(APIError):
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+    assert _valuation(desk) == {**first, "total": LOT * 800.0 + 500.0}
+    assert desk.treasury.last_synced_at == synced_at
 
 
 # ── IPC ──

@@ -1,4 +1,4 @@
-"""목록이 끝까지 오지 않는 동안의 동작 열하나를 사실대로 잠근다 (#3933).
+"""목록이 끝까지 오지 않는 동안의 동작 열을 사실대로 잠근다 (#3933).
 
 받아들인 동작의 닫힌 목록이다. 칸마다 그동안 알림이 났는지와, 끝까지 온 다음 회에
 풀리는지를 함께 본다.
@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import inspect
 import re
-from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +17,7 @@ import ante.main as main_module
 from ante.bot.exceptions import BotStateConflict
 from ante.bot.providers.live import LiveOrderView
 from ante.broker.exceptions import APIError
-from ante.core import clock
-from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE
 from ante.eventbus.events import NotificationEvent, OrderRejectedEvent
-from ante.strategy import Signal
 from tests.unit._stop_limit_rig import BOT, SYMBOL, Desk, Hands, hands, signal
 from tests.unit._unfinished_rig import (
     ACCOUNT,
@@ -165,141 +161,19 @@ async def test_5_the_first_reconcile_after_a_boot_puts_off_an_outside_buy(
         await scheduler.stop()
 
 
-async def test_6_and_7_holdings_that_do_not_come_stop_reconciling_and_grow_stale(
-    hands: Hands,
-) -> None:
-    """대사는 쉬고, 두 주기가 지난 시세는 낡음으로 읽힌다. 다음 온전한 회에 풀린다."""
+async def test_6_holdings_that_do_not_come_stop_reconciling(hands: Hands) -> None:
+    """7은 없다. 평가의 입력은 전과 같다(``test_unfinished_holdings_verdicts``)."""
     desk, exchange = await holding(hands, 7.0)
-    treasury = desk.treasury
-    treasury._sync_interval_seconds = 300
-    await treasury._do_sync(desk.broker, desk.positions)
-    evaluated = treasury._external_eval_amount
     exchange.cut = {HOLDINGS: NO_KEYS}
     scheduler = reconciling(desk)
     before = await books(desk)
-    for number in range(3):
-        hands.clock.advance(300)
-        stale = number == 2
-        with pytest.raises(APIError):
-            await treasury._do_sync(desk.broker, desk.positions)
-        expected = (None, SYNCED_PRICE_STALE) if stale else (1000.0, None)
-        assert treasury.get_synced_price(SYMBOL) == expected
+    for _ in range(3):
         assert await scheduler.run_once() == []
-    assert treasury._external_eval_amount == evaluated
     assert await books(desk) == before
     assert desk.titles() == [NOTICE]
 
     exchange.cut = {}
-    await treasury._do_sync(desk.broker, desk.positions)
-    assert treasury.get_synced_price(SYMBOL) == (1000.0, None)
     assert await scheduler.run_once()
-
-
-async def _verdicts(desk: Desk, hands: Hands, waits: list[float]) -> list[str]:
-    """그만큼씩 기다려 동기화하고 새 종목을 산 결과. 매도는 언제나 나가야 한다."""
-    exchange: Any = desk.exchange
-    seen = []
-    for number, wait in enumerate(waits):
-        if wait:
-            hands.clock.advance(wait)
-            with pytest.raises(APIError):
-                await desk.treasury._do_sync(desk.broker, desk.positions)
-        before = len(exchange.placed)
-        await desk.give(_limit(FRESH[number]))
-        if len(exchange.placed) > before:
-            seen.append("bought")
-        else:
-            seen.append(desk.seen[OrderRejectedEvent][-1].reason)
-        before = len(exchange.placed)
-        await desk.give(_limit(SYMBOL, "sell"))
-        assert len(exchange.placed) == before + 1
-    return seen
-
-
-OTHER = "000660"
-FRESH = ("035420", "035720", "051910", "005380", "068270")
-UNREALIZED = {"type": "unrealized_loss_limit", "enabled": True}
-
-
-def _limit(symbol: str, side: str = "buy") -> Signal:
-    return Signal(symbol, side, 1.0, order_type="limit", price=1000.0)
-
-
-async def _limited(hands: Hands) -> tuple[Desk, CutExchange]:
-    """미실현 손실 한도를 켠 봇이 한 종목을 갖고 있다. 동기화의 주기는 300초다."""
-    exchange = cut_hands(hands)
-    desk = await hands.boot()
-    bind(desk)
-    await desk.hold()
-    exchange.holding = None
-    exchange.positions = {SYMBOL: LOT}
-    desk.engine.load_rules_from_config([UNREALIZED])
-    desk.treasury._sync_interval_seconds = 300
-    return desk, exchange
-
-
-async def _whole_again(desk: Desk, exchange: CutExchange) -> None:
-    exchange.cut = {}
-    await desk.treasury._do_sync(desk.broker, desk.positions)
-    before = len(exchange.placed)
-    await desk.give(_limit(FRESH[-1]))
-    assert len(exchange.placed) == before + 1
-    assert desk.titles() == [NOTICE, RECOVERED]
-
-
-async def test_7_before_the_first_whole_holdings_a_buy_is_refused_at_once(
-    hands: Hands,
-) -> None:
-    """기동 뒤다. 거부가 알림보다 먼저다."""
-    desk, exchange = await _limited(hands)
-    exchange.cut = {HOLDINGS: NO_KEYS}
-    refused = f"holding_quote_unavailable: {SYMBOL}: {SYNCED_PRICE_MISSING}"
-    assert await _verdicts(desk, hands, [0, 300, 300]) == [refused] * 3
-    assert desk.titles() == []
-    assert await _verdicts(desk, hands, [300]) == [refused]
-    assert desk.titles() == [NOTICE]
-    await _whole_again(desk, exchange)
-
-
-@pytest.mark.parametrize("bought_after", [False, True])
-@pytest.mark.parametrize("received", [True, False])
-@pytest.mark.parametrize("failure", ["unfinished", "request"])
-async def test_7_an_unfinished_sync_is_judged_like_a_failed_one(
-    hands: Hands, bought_after: bool, received: bool, failure: str
-) -> None:
-    """0, 1, 2주기에는 매수가 나가고 3주기에는 거부된다. 요청이 실패한 때와 같다.
-
-    가진 종목은 직전의 온전한 동기화의 시세로, 그 뒤에 산 종목은 평단으로 평가한다.
-    포지션의 시각은 SQLite의 시계가 찍으므로 가짜 시계의 때로 맞춰 둔다.
-    """
-    desk, exchange = await _limited(hands)
-    await desk.treasury._do_sync(desk.broker, desk.positions)
-    hands.clock.advance(10)
-    symbol, detail = SYMBOL, SYNCED_PRICE_STALE
-    if bought_after:
-        symbol, detail = OTHER, SYNCED_PRICE_MISSING
-        await desk.give(_limit(OTHER))
-        exchange.fill(1.0)
-        await desk.poll()
-        await desk.db.execute(
-            "UPDATE positions SET updated_at = ? WHERE symbol = ?",
-            (clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S"), OTHER),
-        )
-        exchange.positions[OTHER] = 1.0
-    if failure == "unfinished":
-        exchange.cut = {HOLDINGS: NO_KEYS}
-        exchange.hidden = set() if received else {symbol}
-    else:
-        balance_then_holdings: list[Any] = [None, APIError("가짜 거부")]
-        exchange.failures = balance_then_holdings * 3
-    desk.forget()
-    verdicts = await _verdicts(desk, hands, [0, 290, 300, 300])
-    refused = f"holding_quote_unavailable: {symbol}: {detail}"
-    assert verdicts == [*["bought"] * 3, refused]
-    assert exchange.failures == []
-    if failure == "unfinished":
-        assert desk.titles() == [NOTICE]
-        await _whole_again(desk, exchange)
 
 
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])

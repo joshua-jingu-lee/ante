@@ -151,7 +151,8 @@ async def test_it_is_told_again_every_six_hours_while_it_goes_on(
             "get_positions",
             "잔고",
             "positions",
-            "대사와 보유의 시세가 갱신되지 않습니다. 증권사 앱에서 보유를 확인하세요.",
+            "대사가 쉬고 보유의 시세와 평가가 온전하지 않습니다. "
+            "증권사 앱에서 보유를 확인하세요.",
         ),
         (
             "get_pending_orders",
