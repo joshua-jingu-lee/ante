@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 from ante.trade.models import (
     PerformanceMetrics,
@@ -194,31 +193,3 @@ class TradeService:
             "new_avg_price": avg_price if avg_price else old_avg,
             "reason": reason,
         }
-
-    async def insert_adjustment(
-        self,
-        bot_id: str,
-        strategy_id: str,
-        fill: dict[str, Any],
-        *,
-        account_id: str,
-        reason: str = "reconciliation",
-    ) -> None:
-        """누락된 체결 기록을 보정 추가(``TradeStatus.ADJUSTED``). Reconciler가 호출."""
-        record = TradeRecord(
-            trade_id=uuid4(),
-            bot_id=bot_id,
-            strategy_id=strategy_id,
-            symbol=fill["symbol"],
-            side=fill["side"],
-            quantity=fill["quantity"],
-            price=fill["price"],
-            status=TradeStatus.ADJUSTED,
-            order_type=fill.get("order_type", ""),
-            reason=reason,
-            commission=fill.get("commission", 0.0),
-            timestamp=fill.get("timestamp"),
-            order_id=fill.get("order_id"),
-            account_id=account_id,
-        )
-        await self._recorder.save(record)
