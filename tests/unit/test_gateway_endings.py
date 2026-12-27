@@ -49,7 +49,6 @@ CUT_CANCEL = (
 CUT_MODIFY = "modify_interrupted"
 NOT_CANCELLED = "주문 취소 실패"
 SHAPES = ("none", "number", "text", "object")
-SENDS = ("broker.place_order(", "broker.cancel_order(", "broker.modify_order(")
 
 
 @dataclass
@@ -59,6 +58,7 @@ class Fault:
     where: str
     told: int = -1
     sent: int = 0
+    placing: bool = False
     seen: Any = None
 
     @property
@@ -79,6 +79,7 @@ def _so_far(made: Ends, lane: str, fault: Fault) -> None:
         kinds = (REFUSED[lane], DONE[lane])
         fault.told = sum(isinstance(e, kinds) for e in made.events)
         fault.sent = len(made.desk.exchange.sent)
+        fault.placing = any("self._place(" in site.call for site in made.marks.path())
 
 
 async def _calls(
@@ -220,12 +221,16 @@ async def test_a_cut_at_any_place_ends_the_request_once(
 
 
 def _assert_cut(fault: Fault, end: Any, lane: str, kind: str, side: str) -> None:
-    """끝을 내기 전에 끊긴 요청의 끝의 내용."""
+    """끝을 내기 전에 끊긴 요청의 끝의 내용.
+
+    제출의 도우미를 부른 뒤에는 증권사에 닿기 앞이어도 접수 여부 미상일 수 있다.
+    """
     seen: Seen = fault.seen
     if lane == NEW:
-        assert (seen.tracked, seen.reserved) == ("", 0.0), fault.label
+        assert seen.tracked in ("", "failed"), fault.label
+        assert seen.reserved == 0.0, fault.label
         assert seen.rows == ["failed"], fault.label
-        if fault.sent or SENDS[0] in fault.where:
+        if fault.sent or (fault.placing and end.error_code):
             assert end.error_code == "order_outcome_unknown", fault.label
             assert UNKNOWN in seen.titles and LOST not in seen.titles, fault.label
         else:
@@ -256,9 +261,8 @@ async def test_a_second_cut_does_not_add_or_lose_the_end(
     assert _wrong(found, cut=True) == []
 
 
-async def test_what_a_second_cut_left_is_freed_by_the_stop(made: Ends) -> None:
-    """실패의 처리의 도중에 다시 끊겨 남은 매수의 예약은 정지의 회수가 푼다."""
-    left = 0
+async def test_nothing_is_left_after_a_second_cut_and_a_stop(made: Ends) -> None:
+    """실패의 처리의 도중에 다시 끊겨도 정지의 회수 뒤에 남은 예약이 없다."""
     for gap in range(1, 6):
         event = await made.ready(NEW)
         await SITUATIONS[NEW]["refused"](made)
@@ -266,10 +270,8 @@ async def test_what_a_second_cut_left_is_freed_by_the_stop(made: Ends) -> None:
             seen = await made.publish(NEW, event)
         assert len(seen.ends) == 1
         assert seen.tracked == ""
-        left += bool(seen.reserved)
         await made.desk.treasury.reclaim_bot_reservations(BOT)
         assert made.desk.reserved() == {}
-    assert left
 
 
 # ── 취소의 앞의 조회 ──

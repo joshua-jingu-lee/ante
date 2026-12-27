@@ -1,0 +1,416 @@
+"""받은 요청을 끝 하나로 끝내는 장치를 소스에서 잠근다 (#3905).
+
+**분류**: 게이트웨이의 구독은 모두 요청이거나 ``NOT_REQUESTS`` 의 것이다. ``src/ante``
+에서 세 요청을 받는 처리기는 ``RECEIVERS`` 의 것뿐이고, 게이트웨이의 셋은 제 짝의
+``always_ends`` 를 맨 바깥에 쓴다. 가상 실행기의 것은 아직 쓰지 않으므로, 실행기가
+게이트웨이보다 먼저 도는 우선순위를 함께 잠근다.
+
+**끝**: 게이트웨이에서 끝 이벤트를 내는 자리는 ``Ending.tell`` 뿐이고, 버스에 바로 내는
+것은 알림뿐이다. 끝 없이 놓는 자리는 ``LEAVES`` 의 둘뿐이다.
+
+**장치**: ``tell`` 은 적은 뒤에 발행하고, 맡기는 첫 기다림의 앞이며, 받는 예외는
+``Exception`` 과 ``CancelledError`` 뿐이다. ``refuse`` 의 첫 기다림은 ``tell`` 이다.
+
+**넘겼다의 표지**: 세우는 자리는 ``_place`` 하나다. 그 바로 다음이 증권사의 호출인 것은
+``test_broker_departures`` 가 본다.
+
+알려진 한계: 이름으로 본다. 뒤쪽 대조군은 실제 소스를 고쳐 판정이 달라지는지 본다.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+import ante.gateway.gateway as gateway_module
+from ante.bot.providers.virtual import VirtualExecutor
+from ante.eventbus import EventBus
+from ante.eventbus.ending import ENDS, SHARED, Ending
+from ante.eventbus.events import (
+    NotificationEvent,
+    OrderApprovedEvent,
+    OrderModifyEvent,
+)
+from tests.unit.contracts.test_broker_departures import (
+    _GATEWAY,
+    _awaits,
+    _called,
+    _changed,
+    _Func,
+    _function,
+    _sources,
+    _walk,
+)
+
+_ENDING = "src/ante/eventbus/ending.py"
+_VIRTUAL = "src/ante/bot/providers/virtual.py"
+_ENGINE = "src/ante/rule/engine.py"
+_SPEC = "docs/specs/api-gateway/api-gateway.md"
+
+REQUESTS = {kind.__name__ for kind in ENDS}
+END_NAMES = {end.__name__ for ends in ENDS.values() for end in ends}
+GUARDS = {
+    "_on_order_approved": "always_ends(OrderApprovedEvent, _refuse_order)",
+    "_on_order_cancel": "always_ends(OrderCancelEvent, _refuse_cancel)",
+    "_on_order_modify": "always_ends(OrderModifyEvent, _refuse_modify)",
+}
+NOT_REQUESTS = {
+    ("OrderFilledEvent", "_on_order_filled"): "캐시를 비운다",
+    ("OrderSubmittedEvent", "_on_submit_told"): "제출의 장부에서 뺀다",
+    ("OrderFailedEvent", "_on_submit_told"): "제출의 장부에서 뺀다",
+}
+RECEIVERS = {
+    ("OrderApprovedEvent", _GATEWAY, "_on_order_approved"),
+    ("OrderApprovedEvent", _VIRTUAL, "_on_order_approved"),
+    ("OrderCancelEvent", _GATEWAY, "_on_order_cancel"),
+    ("OrderModifyEvent", _GATEWAY, "_on_order_modify"),
+    ("OrderModifyEvent", _ENGINE, "_on_order_modify"),
+}
+"규칙 엔진의 정정은 판정만 한다. 거부의 끝은 규칙이 낸다."
+LEAVES = [
+    ("APIGateway._on_order_approved", "getattr(event, '_virtual_handled', False)"),
+    ("APIGateway._on_order_modify", "getattr(event, '_consumed', False)"),
+]
+NOTICES = {"build_not_ready_notification", "NotificationEvent"}
+FIRST_WAITS = {
+    "_refuse_order": ["_fail_order"],
+    "_refuse_cancel": ["_fail_cancel"],
+    "_refuse_modify": ["_fail_modify"],
+    "_fail_order": ["tell"],
+    "_fail_cancel": ["tell"],
+    "_fail_modify": ["tell"],
+}
+
+
+def receivers(sources: dict[str, str]) -> set[tuple[str, str, str]]:
+    """구독하는 (이벤트, 파일, 처리기의 이름)."""
+    found = set()
+    for path, source in sources.items():
+        if "subscribe" not in source:
+            continue
+        for node, _ in _walk(ast.parse(source)):
+            if (
+                isinstance(node, ast.Call)
+                and _called(node) == "subscribe"
+                and len(node.args) > 1
+            ):
+                event = ast.unparse(node.args[0]).split(".")[-1]
+                handler = ast.unparse(node.args[1]).split(".")[-1]
+                found.add((event, path, handler))
+    return found
+
+
+def unclassified(source: str) -> set[tuple[str, str]]:
+    """분류에 없는 게이트웨이의 구독과, 제 장치를 쓰지 않는 처리기."""
+    found = set()
+    for event, _, handler in receivers({_GATEWAY: source}):
+        if (event, handler) in NOT_REQUESTS:
+            continue
+        guards = [
+            ast.unparse(d)
+            for d in _function(source, f"APIGateway.{handler}").decorator_list
+        ]
+        if event not in REQUESTS or guards != [GUARDS.get(handler)]:
+            found.add((event, handler))
+    return found
+
+
+def told_directly(source: str) -> list[tuple[str, str]]:
+    """버스에 바로 내는 것 가운데 알림이 아닌 (함수, 글)."""
+    found = []
+    for node, owner in _walk(ast.parse(source)):
+        if not isinstance(node, ast.Call) or _called(node) != "publish":
+            continue
+        [given] = node.args
+        name = _called(given)
+        if name not in NOTICES and ast.unparse(given) != "notification":
+            found.append((owner, ast.unparse(given)))
+    return found
+
+
+def loose_ends(source: str) -> list[tuple[str, str]]:
+    """``tell`` 에 넘기지 않는 끝 이벤트를 만드는 (함수, 이름)."""
+    tree = ast.parse(source)
+    told = {
+        ast.unparse(node.args[0]) if isinstance(node.args[0], ast.Name) else id(arg)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and _called(node) == "tell"
+        for arg in node.args
+    }
+    parents = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    found = []
+    for node, owner in _walk(tree):
+        if _called(node) not in END_NAMES or id(node) in told:
+            continue
+        up = parents[node]
+        named = isinstance(up, ast.Assign) and ast.unparse(up.targets[0]) in told
+        if not named:
+            found.append((owner, _called(node)))
+    return found
+
+
+def leaves(source: str) -> list[tuple[str, str]]:
+    """끝 없이 놓는 (함수, 그 까닭의 조건)."""
+    tree = ast.parse(source)
+    parents = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    found = []
+    for node, owner in _walk(tree):
+        if not isinstance(node, ast.Attribute) or node.attr != "leave":
+            continue
+        up: ast.AST = node
+        while not isinstance(up, ast.If | _Func):
+            up = parents[up]
+        found.append((owner, ast.unparse(up.test) if isinstance(up, ast.If) else ""))
+    return sorted(found)
+
+
+def claim_sites(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """「맡았다」의 표지의 이름이 나오는 (파일, 함수)."""
+    return {
+        (path, owner)
+        for path, source in sources.items()
+        if "_CLAIMED" in source or "_ending_claimed" in source
+        for node, owner in _walk(ast.parse(source))
+        if (isinstance(node, ast.Name) and node.id == "_CLAIMED")
+        or (isinstance(node, ast.Constant) and node.value == "_ending_claimed")
+    }
+
+
+def first_waits(source: str) -> dict[str, list[str]]:
+    """``refuse`` 들의 첫 기다림."""
+    return {
+        name: [
+            _called(wait.value)
+            for wait in _awaits(_function(source, f"APIGateway.{name}"))[:1]
+        ]
+        for name in FIRST_WAITS
+    }
+
+
+def device_faults(source: str) -> list[str]:
+    """장치가 기대는 꼴 가운데 서지 않는 것."""
+    found = []
+    tell = [ast.unparse(s) for s in _function(source, "Ending.tell").body[-3:]]
+    if tell != [
+        "self.told = end",
+        "await self._eventbus.publish(end)",
+        "return True",
+    ]:
+        found.append("적기가 발행의 바로 앞이 아니다")
+    tree = ast.parse(source)
+    ended = _function(source, "always_ends.decorate.ended")
+    tries = [n for n in ended.body if isinstance(n, ast.Try)]
+    before = ended.body[: ended.body.index(tries[0])] if tries else ended.body
+    claimed = "object.__setattr__(event, _CLAIMED, True)"
+    if _awaits(*before) or claimed not in " ".join(map(ast.unparse, before)):
+        found.append("맡기가 첫 기다림의 앞이 아니다")
+    kinds = [
+        ast.unparse(h.type) if h.type else ""
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Try)
+        for h in n.handlers
+    ]
+    if sorted(kinds) != ["Exception", "Exception", "asyncio.CancelledError"]:
+        found.append(f"받는 예외: {kinds}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and _awaits(*node.finalbody):
+            found.append("finally에 기다림이 있다")
+    cut = [
+        h
+        for t in tries
+        for h in t.handlers
+        if ast.unparse(h.type or ended) == "asyncio.CancelledError"
+    ]
+    if not cut or ast.unparse(cut[0].body[-1]) != "raise":
+        found.append("취소를 다시 올리지 않는다")
+    return found
+
+
+def handed_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """「증권사에 넘겼다」의 표지를 쓰는 (파일, 함수)."""
+    return [
+        (path, owner)
+        for path, source in sources.items()
+        if ".handed" in source
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "handed"
+        and not isinstance(node.ctx, ast.Load)
+    ]
+
+
+# ── 지금의 소스 ──
+
+
+def test_every_request_has_one_known_set_of_receivers() -> None:
+    found = {r for r in receivers(_sources()) if r[0] in REQUESTS}
+    assert found == RECEIVERS
+
+
+def test_every_subscription_of_the_gateway_is_classified() -> None:
+    assert unclassified(_sources()[_GATEWAY]) == set()
+
+
+def test_the_end_is_told_only_through_the_ending() -> None:
+    source = _sources()[_GATEWAY]
+    assert told_directly(source) == []
+    assert loose_ends(source) == []
+
+
+def test_a_request_is_left_only_at_the_named_places() -> None:
+    assert leaves(_sources()[_GATEWAY]) == LEAVES
+    users = {p for p, s in _sources().items() if ".leave()" in s}
+    assert users == {_GATEWAY}
+
+
+def test_the_claim_is_written_only_by_the_device() -> None:
+    assert claim_sites(_sources()) == {
+        (_ENDING, "<module>"),
+        (_ENDING, "Ending.leave"),
+        (_ENDING, "always_ends.decorate.ended"),
+    }
+
+
+def test_the_device_keeps_its_shape() -> None:
+    assert device_faults(_sources()[_ENDING]) == []
+
+
+def test_a_refusal_waits_first_for_the_end() -> None:
+    assert first_waits(_sources()[_GATEWAY]) == FIRST_WAITS
+
+
+def test_an_order_is_handed_over_in_one_place() -> None:
+    assert handed_sites(_sources()) == [(_GATEWAY, "APIGateway._place")]
+
+
+def test_the_executor_runs_before_the_gateway() -> None:
+    """실행기가 맡기의 규칙을 모르는 동안 끝이 겹치지 않는 까닭이다."""
+    call = "OrderApprovedEvent, self._on_order_approved, priority=50"
+    assert call in " ".join(_sources()[_GATEWAY].split())
+    assert VirtualExecutor._ORDER_APPROVED_PRIORITY > 50
+    assert "priority=self._ORDER_APPROVED_PRIORITY" in _sources()[_VIRTUAL]
+    assert SHARED == {OrderApprovedEvent}
+
+
+def test_the_handlers_keep_their_names() -> None:
+    for name in GUARDS:
+        method = getattr(gateway_module.APIGateway, name)
+        assert method.__qualname__ == f"APIGateway.{name}"
+        assert method.__doc__
+
+
+async def test_only_an_end_of_the_request_can_be_told() -> None:
+    event = OrderModifyEvent(account_id="acc", order_id="o")
+    bus = EventBus()
+    ending = Ending(bus, event, OrderModifyEvent)
+    for other in (event, NotificationEvent(level="info", title="t", message="m")):
+        with pytest.raises(TypeError):
+            await ending.tell(other)
+    assert bus.get_history() == []
+    assert not ending.over
+
+
+def test_the_spec_lists_the_same_ends() -> None:
+    text = (Path(__file__).resolve().parents[3] / _SPEC).read_text(encoding="utf-8")
+    [start] = [
+        n for n, x in enumerate(text.splitlines()) if x.startswith("| 요청 | 끝")
+    ]
+    rows = text.splitlines()[start + 2 : start + 2 + len(ENDS)]
+    written = {
+        request.strip(" `"): tuple(e.strip(" `") for e in ends.split(","))
+        for _, request, ends, *_ in (row.split("|") for row in rows)
+    }
+    assert written == {
+        request.__name__: tuple(e.__name__ for e in ends)
+        for request, ends in ENDS.items()
+    }
+
+
+# ── 대조군 ──
+
+
+def _edited(path: str, old: str, new: str) -> str:
+    return _changed(path, old, new)[path]
+
+
+@pytest.mark.parametrize("handler", sorted(GUARDS))
+def test_control_a_handler_without_the_device_is_caught(handler: str) -> None:
+    source = _edited(_GATEWAY, f"    @{GUARDS[handler]}\n", "")
+    assert {name for _, name in unclassified(source)} == {handler}
+
+
+def test_control_a_new_subscription_is_caught() -> None:
+    line = '        self._running = True\n        logger.info("APIGateway 시작")\n'
+    more = "        self._eventbus.subscribe(OrderCancelEvent, self._on_order_filled)\n"
+    source = _edited(_GATEWAY, line, more + line)
+    assert unclassified(source) == {("OrderCancelEvent", "_on_order_filled")}
+
+
+def test_control_an_end_put_straight_on_the_bus_is_caught() -> None:
+    line = "            await ending.tell(submitted)\n"
+    source = _edited(
+        _GATEWAY, line, "            await self._eventbus.publish(submitted)\n"
+    )
+    assert told_directly(source) == [("APIGateway._publish_submitted", "submitted")]
+    line = "            await self._fail_cancel(event, ending, str(e))\n"
+    source = _edited(_GATEWAY, line, "            OrderCancelFailedEvent()\n")
+    assert loose_ends(source) == [
+        ("APIGateway._on_order_cancel", "OrderCancelFailedEvent")
+    ]
+
+
+def test_control_another_leave_is_caught() -> None:
+    line = '        exch = "KRX"\n'
+    source = _edited(_GATEWAY, line, f"        ending.leave()\n{line}")
+    assert leaves(source) != LEAVES
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "        self.told = end\n        await self._eventbus.publish(end)\n",
+            "        await self._eventbus.publish(end)\n        self.told = end\n",
+        ),
+        (
+            "                object.__setattr__(event, _CLAIMED, True)\n",
+            "                await asyncio.sleep(0)\n"
+            "                object.__setattr__(event, _CLAIMED, True)\n",
+        ),
+        (
+            "            except Exception as error:\n",
+            "            except BaseException as error:\n",
+        ),
+        (
+            "                raise\n\n        return ended\n",
+            "                return\n\n        return ended\n",
+        ),
+        (
+            "                raise\n\n        return ended\n",
+            "                raise\n            finally:\n"
+            "                await asyncio.sleep(0)\n\n        return ended\n",
+        ),
+    ],
+    ids=["told_late", "claimed_late", "base_exception", "swallowed", "finally"],
+)
+def test_control_a_changed_device_is_caught(old: str, new: str) -> None:
+    assert len(device_faults(_edited(_ENDING, old, new))) == 1
+
+
+def test_control_a_refusal_that_looks_something_up_is_caught() -> None:
+    line = (
+        "        cut = isinstance(error, asyncio.CancelledError)\n"
+        "        await self._fail_cancel("
+    )
+    source = _edited(
+        _GATEWAY, line, f"        await self._order_tracker.get('o')\n{line}"
+    )
+    assert first_waits(source) != FIRST_WAITS
+
+
+def test_control_another_mark_of_the_handover_is_caught() -> None:
+    line = "                submit.answered = True\n"
+    changed = _changed(_GATEWAY, line, f"{line}                submit.handed = False\n")
+    assert len(handed_sites(changed)) == 2
