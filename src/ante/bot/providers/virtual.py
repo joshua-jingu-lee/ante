@@ -12,7 +12,7 @@ from ante.account.gate import ACCOUNT_NOT_READY_REASON
 from ante.account.models import TradingMode, is_usable_rate
 from ante.bot.providers.live import LivePortfolioView
 from ante.broker.models import CommissionInfo
-from ante.broker.order_types import VIRTUAL_ORDER_TYPES
+from ante.broker.order_types import account_order_types
 from ante.core import clock
 from ante.strategy.base import OrderView
 
@@ -235,9 +235,26 @@ class VirtualExecutor:
         quantity = event.quantity
         order_type = event.order_type
 
-        known = getattr(fetched, "trading_mode", None) == TradingMode.VIRTUAL
-        accepted = isinstance(order_type, str) and order_type in VIRTUAL_ORDER_TYPES
-        if known and not accepted:
+        broker_type = getattr(fetched, "broker_type", None)
+        virtual = getattr(fetched, "trading_mode", None) == TradingMode.VIRTUAL
+        accepted: frozenset[str] | None = None
+        if virtual and isinstance(broker_type, str):
+            try:
+                accepted = account_order_types(
+                    broker_type,
+                    getattr(fetched, "broker_config", None),
+                    TradingMode.VIRTUAL,
+                )
+            except Exception:
+                logger.exception(
+                    "Virtual 받는 주문 유형 미상 — 주문 실패 종결 "
+                    "(account=%s, order_id=%s)",
+                    account_id,
+                    order_id,
+                )
+        if accepted is not None and not (
+            isinstance(order_type, str) and order_type in accepted
+        ):
             await self._fail_order(
                 event, error_message="virtual_order_type_not_accepted"
             )
@@ -246,7 +263,7 @@ class VirtualExecutor:
         blocked_reason = await self._gate_blocked_reason(
             account_id, fetched, fetch_failed=fetch_failed
         )
-        if blocked_reason is None and not known:
+        if blocked_reason is None and accepted is None:
             blocked_reason = ACCOUNT_NOT_READY_REASON
         if blocked_reason is not None:
             await self._fail_order(event, error_message=blocked_reason)

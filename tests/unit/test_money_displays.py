@@ -21,6 +21,7 @@ from ante.account.models import Account
 from ante.account.presets import BROKER_PRESETS
 from ante.bot.config import BotConfig
 from ante.bot.manager import BotManager
+from ante.broker.registry import BROKER_REGISTRY
 from ante.core.database import Database
 from ante.eventbus import EventBus
 from ante.eventbus.events import NotificationEvent
@@ -326,6 +327,9 @@ def temporary(monkeypatch: pytest.MonkeyPatch) -> None:
             BROKER_PRESETS["kis-domestic"], exchange="US", currency="USD"
         ),
     )
+    # 레지스트리에 없는 타입의 가상 계좌는 어떤 유형도 받지 않아 룰까지 못 간다
+    for name in (TEMPORARY, ACCOUNTS["old type"][0].broker_type):
+        monkeypatch.setitem(BROKER_REGISTRY, name, BROKER_REGISTRY["test"])
 
 
 @pytest.mark.parametrize("name", ACCOUNTS)
