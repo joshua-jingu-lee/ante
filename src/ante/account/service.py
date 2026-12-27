@@ -56,6 +56,7 @@ from ante.core.database import (
 )
 from ante.core.exchange import CANONICAL_EXCHANGES, is_canonical
 from ante.core.price import is_valid_price
+from ante.core.time import zone_data_is_broken
 
 if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
@@ -273,6 +274,16 @@ def _load_persisted_timezone(stored_tz: str, account_id: str) -> tuple[str, bool
     try:
         validate_iana_timezone(stored_tz)
     except ValueError as e:
+        presets = {preset.timezone for preset in BROKER_PRESETS.values()}
+        if stored_tz in presets or zone_data_is_broken(stored_tz):
+            logger.warning(
+                "ACCOUNT_INVALID_TIMEZONE_LEGACY: 시간대의 자료를 읽지 못함: "
+                "account_id=%s stored=%r. 저장된 시간대를 고치지 말고 이 호스트의 "
+                "시간대 자료(`tzdata`)를 확인하세요.",
+                account_id,
+                stored_tz,
+            )
+            return stored_tz, True
         logger.warning(
             "ACCOUNT_INVALID_TIMEZONE_LEGACY: invalid timezone in stored "
             "account row (legacy migration 필요): account_id=%s stored=%r — %s. "

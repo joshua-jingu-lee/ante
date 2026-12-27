@@ -406,6 +406,59 @@ def test_a_read_zone_is_kept_and_a_failure_is_not(tmp_path: Path) -> None:
         assert market_zone(NEW_YORK) is kept
 
 
+@pytest.mark.parametrize("kind", ["mock", "kis-domestic", "temp-us"])
+@pytest.mark.parametrize("form", list(BROKEN_FORMS))
+async def test_a_good_name_with_broken_data_is_not_told_to_be_repaired(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, form: str, kind: str
+) -> None:
+    given = stored("acc-1", kind)
+    if kind == "mock":
+        given.timezone = LONDON
+    # 자료가 있는 호스트에서 파일만 없는 이름은 프리셋의 것만 옳은 이름으로 안다
+    known = kind != "mock" or form != MISSING
+    with zone_files(tmp_path / "zones", {given.timezone: BROKEN_FORMS[form]}):
+        (tmp_path / "zones" / "UTC").write_bytes(WHOLE[LONDON])
+        said = await _boot_warning(tmp_path / "a.db", given, caplog)
+    assert ("tzdata" in said, "repair-timezone" in said) == (known, not known)
+
+
+@pytest.mark.parametrize("name", ["Mars/Olympus", "../etc/passwd", "zones"])
+async def test_an_unknown_name_is_told_to_be_repaired(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    given = stored("acc-1", "mock")
+    given.timezone = name
+    said = await _boot_warning(tmp_path / "a.db", given, caplog)
+    assert "repair-timezone acc-1" in said and "tzdata" not in said
+
+
+async def test_a_host_without_any_data_blames_the_data(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    given = stored("acc-1", "mock")
+    given.timezone = LONDON
+    with zone_files(tmp_path / "zones", dict.fromkeys(WHOLE, MISSING)):
+        said = await _boot_warning(tmp_path / "a.db", given, caplog)
+    assert "tzdata" in said and "repair-timezone" not in said
+
+
+async def _boot_warning(
+    path: Path, given: Account, caplog: pytest.LogCaptureFixture
+) -> str:
+    """그 계좌를 읽으며 남긴 시간대의 경고 한 줄."""
+    db = Database(str(path))
+    await db.connect()
+    try:
+        await load(db)
+        await store(db, given)
+        caplog.clear()
+        assert (await load(db)).get_sync("acc-1").timezone_invalid
+    finally:
+        await db.close()
+    [said] = [m for m in caplog.messages if "LEGACY: " in m]
+    return said
+
+
 # ── P4: 읽지 못하는 계좌만 멈춘다 ──
 
 
@@ -585,6 +638,38 @@ async def test_a_recovery_during_the_shutdown_leaves_no_report_behind(
                         await one.stop()
 
 
+async def test_the_boot_and_the_recovery_together_make_one_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ante.trade.daily_report import DailyReportScheduler
+
+    started: list[Any] = []
+    real = DailyReportScheduler.start
+
+    async def slow_start(self: Any) -> None:
+        started.append(self)
+        await asyncio.sleep(0)
+        await real(self)
+
+    with clock.use_clock(ManualClock(OPENING)):
+        path = tmp_path / "a.db"
+        async with server(path, monkeypatch, stored("home", "test")) as made:
+            s = made.services
+            await s.daily_report_schedulers.pop("home").stop()
+            monkeypatch.setattr(DailyReportScheduler, "start", slow_start)
+            given = s.account_service.get_sync("home")
+            try:
+                await asyncio.gather(
+                    main_module._start_daily_report(s, given),
+                    main_module._init_daily_report_scheduler(s),
+                    main_module._start_daily_report(s, given),
+                )
+                assert started == [s.daily_report_schedulers["home"]]
+            finally:
+                for one in started:
+                    await one.stop()
+
+
 async def test_a_report_that_cannot_start_is_not_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -681,7 +766,9 @@ WITH_USA = [
     (*LISTS["trade list"], "--account", "usa"),
     LISTS["report daily"],
     LISTS["report monthly"],
+    # 그 기간에 거래가 없어도 드는 계좌다. 날짜를 뺀 조건으로 정한다
     (*LISTS["report daily"], "--start", "2030-01-01"),
+    ("trade", "list", "--from", "2030-01-01", "--account", "usa"),
     ("strategy", "summary", "s2", "--period", "weekly"),
     ("strategy", "performance", "s2", "--account-id", "usa"),
     ("treasury", "portfolio", "history", "--account", "usa"),

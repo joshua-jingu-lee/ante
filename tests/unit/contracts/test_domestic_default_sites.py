@@ -316,6 +316,38 @@ def _listed() -> Counter[Site]:
     return sum((Counter(rows) for rows in SITES.values()), Counter())
 
 
+def _pauses(sources: dict[str, str]) -> list[str]:
+    """보고의 스케줄러가 있는지 본 뒤 목록에 적기까지의 기다림."""
+    [function] = [
+        node
+        for node in ast.walk(ast.parse(sources["main.py"]))
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_start_daily_report"
+    ]
+    nodes = [node for node in ast.walk(function) if hasattr(node, "lineno")]
+    held = "s.daily_report_schedulers"
+    [seen] = [
+        node.lineno
+        for node in nodes
+        if isinstance(node, ast.Compare) and ast.unparse(node).endswith(f" in {held}")
+    ]
+    [written] = [
+        node.end_lineno
+        for node in nodes
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]).startswith(f"{held}[")
+    ]
+    waits = ast.Await | ast.AsyncFor | ast.AsyncWith
+    return [
+        ast.unparse(node)
+        for node in nodes
+        if isinstance(node, waits) and seen <= node.lineno <= (written or 0)
+    ]
+
+
+def test_nothing_waits_between_the_look_and_the_note_of_a_report() -> None:
+    assert _pauses(_sources()) == []
+
+
 def test_every_domestic_value_is_listed_with_its_reason() -> None:
     assert _literals(_sources()) == _listed()
     assert sum(map(len, SITES.values())) == len(_listed()), "두 까닭에 든 자리"
@@ -406,6 +438,12 @@ def test_control_a_silent_event_is_found() -> None:
         ("bot/signal_channel.py", "ExternalSignalEvent"),
         *PAYLOAD,
     ]
+
+
+def test_control_a_wait_before_the_note_of_a_report_is_found() -> None:
+    old = "    currency = account_market(account).currency\n    treasury = None\n"
+    changed = _changed("main.py", old, "    await asyncio.sleep(0)\n" + old)
+    assert _pauses(changed) == ["await asyncio.sleep(0)"]
 
 
 def test_control_a_removed_account_is_found() -> None:

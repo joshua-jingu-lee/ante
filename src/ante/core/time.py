@@ -6,7 +6,9 @@ import functools
 import logging
 import re
 import struct
+import zoneinfo
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ante.core import clock
@@ -109,6 +111,17 @@ def read_zone(name: str) -> ZoneInfo:
                 f"시간대의 자료를 읽지 못했습니다: {name!r}"
             ) from exc
     return _zones[name]
+
+
+def zone_data_is_broken(name: str) -> bool:
+    """읽지 못한 까닭이 이름이 아니라 이 호스트의 자료인지. 로그의 글만 정한다."""
+    try:
+        read_zone("UTC")
+    except UnreadableTimezoneError:
+        return True
+    if not name or ".." in name.split("/"):
+        return False
+    return any(Path(root, name).is_file() for root in zoneinfo.TZPATH)
 
 
 def market_zone(name: str) -> tzinfo:
@@ -232,4 +245,5 @@ __all__ = [
     "market_zone",
     "read_zone",
     "stored_date",
+    "zone_data_is_broken",
 ]
