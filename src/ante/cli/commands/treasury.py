@@ -7,11 +7,12 @@ import logging
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from datetime import UTC, date, timedelta, timezone
+from datetime import UTC, date, timedelta
 from typing import TYPE_CHECKING, Any
 
 import click
 
+from ante.account.timezone import StoredDayZones, day_zone
 from ante.cli._validators import (
     reject_invalid_account_id,
     reject_inverted_date_range,
@@ -32,6 +33,7 @@ from ante.contracts.cli_errors import (
 )
 from ante.core import clock
 from ante.core.database import is_missing_table
+from ante.core.time import local_date
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -40,12 +42,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_KST = timezone(timedelta(hours=9))
 
-
-def _today_kst() -> date:
-    """KST의 오늘. 하루가 한국 시각인 계좌에서는 스냅샷의 날짜와 같은 기준이다."""
-    return clock.now(_KST).date()
+async def _latest_today(db: Database, treasuries: list[Treasury]) -> date:
+    """드는 계좌들의 오늘 가운데 가장 늦은 날. 계좌가 없으면 한국 시각의 오늘이다."""
+    zones = await StoredDayZones.read(db)
+    now = clock.now(UTC)
+    return max(
+        (local_date(now, zones.of(t.account_id)) for t in treasuries),
+        default=local_date(now, day_zone(None)),
+    )
 
 
 @click.group()
@@ -446,26 +451,21 @@ def snapshot(
             "--date와 --from/--to 옵션은 동시에 사용할 수 없습니다."
         )
 
-    start: str | None = None
-    end: str | None = None
-    if from_date or to_date:
-        start = from_date or "2000-01-01"
-        end = to_date or _today_kst().isoformat()
-        reject_inverted_date_range(
-            start,
-            end,
-            fmt,
-            from_label="시작일" if from_date else "기본 시작일",
-            to_label="종료일" if to_date else "기본 종료일",
-        )
+    start = from_date or "2000-01-01"
+    from_label = "시작일" if from_date else "기본 시작일"
+    reject_inverted_date_range(start, to_date, fmt, from_label=from_label)
 
     async def _run_snapshot() -> dict[str, Any] | list[dict[str, Any]] | None:
-        async with _create_treasury(account_id, ctx=ctx) as (t, _):
+        async with _create_treasury(account_id, ctx=ctx) as (t, db):
             if date_str:
                 return await t.get_daily_snapshot(date_str)
-            if start is not None and end is not None:
-                return await t.get_snapshots(start, end)
-            return await t.get_latest_snapshot()
+            if not (from_date or to_date):
+                return await t.get_latest_snapshot()
+            end = to_date
+            if end is None:
+                end = (await _latest_today(db, [t])).isoformat()
+                reject_inverted_date_range(start, end, fmt, to_label="기본 종료일")
+            return await t.get_snapshots(start, end)
 
     result = _run(_run_snapshot())
 
@@ -579,19 +579,28 @@ def portfolio_history(
         account_id = reject_invalid_account_id(
             account_id, fmt, context="cli.treasury.portfolio.history"
         )
-    today = _today_kst()
-    end_date = to_date or today.isoformat()
-    start_date = from_date or (today - timedelta(days=30)).isoformat()
-    reject_inverted_date_range(
-        start_date,
-        end_date,
-        fmt,
-        from_label="시작일" if from_date else "기본 시작일",
-        to_label="종료일" if to_date else "기본 종료일",
-    )
+    reject_inverted_date_range(from_date, to_date, fmt)
 
     async def _run_history() -> dict[str, Any]:
-        async def _collect_history(treasuries: list[Treasury]) -> dict[str, Any]:
+        async def _period(db: Database, treasuries: list[Treasury]) -> tuple[str, str]:
+            if from_date and to_date:
+                return from_date, to_date
+            today = await _latest_today(db, treasuries)
+            start = from_date or (today - timedelta(days=30)).isoformat()
+            end = to_date or today.isoformat()
+            reject_inverted_date_range(
+                start,
+                end,
+                fmt,
+                from_label="시작일" if from_date else "기본 시작일",
+                to_label="종료일" if to_date else "기본 종료일",
+            )
+            return start, end
+
+        async def _collect_history(
+            db: Database, treasuries: list[Treasury]
+        ) -> dict[str, Any]:
+            start_date, end_date = await _period(db, treasuries)
             by_date: dict[str, dict[str, float | str]] = {}
             for treasury_obj in treasuries:
                 for snapshot in await treasury_obj.get_snapshots(start_date, end_date):
@@ -623,10 +632,10 @@ def portfolio_history(
             return {"data": data, "start_date": start_date, "end_date": end_date}
 
         if account_id is not None:
-            async with _create_treasury(account_id, ctx=ctx) as (t, _):
-                return await _collect_history([t])
-        async with _create_treasury_manager(ctx=ctx) as (manager, _):
-            return await _collect_history(manager.list_all())
+            async with _create_treasury(account_id, ctx=ctx) as (t, db):
+                return await _collect_history(db, [t])
+        async with _create_treasury_manager(ctx=ctx) as (manager, db):
+            return await _collect_history(db, manager.list_all())
 
     result = _run(_run_history())
 

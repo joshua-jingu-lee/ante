@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sqlite3
 import urllib.request
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 OperationalError = sqlite3.OperationalError
 DatabaseError = sqlite3.DatabaseError
+
+SqlFunctions = Mapping[str, tuple[int, Callable[..., Any]]]
+"질의 하나에 함께 넘기는 SQL 함수. 이름마다 (인자의 수, 함수)."
 
 _RO_IMMUTABLE_FALLBACK_SIGNATURES: tuple[str, ...] = (
     "attempt to write a readonly database",
@@ -52,6 +55,23 @@ def _read_rows(
         return cursor.fetchmany(1) if first_only else cursor.fetchall()
     finally:
         cursor.close()
+
+
+def _read_rows_with(
+    conn: sqlite3.Connection,
+    functions: SqlFunctions,
+    sql: str,
+    params: tuple[Any, ...],
+    first_only: bool,
+) -> list[sqlite3.Row]:
+    """함수를 등록하고 조회한 뒤 실패해도 뗀다."""
+    try:
+        for name, (count, function) in functions.items():
+            conn.create_function(name, count, function)
+        return _read_rows(conn, sql, params, first_only)
+    finally:
+        for name, (count, _) in functions.items():
+            conn.create_function(name, count, None)
 
 
 class ReadOnlyDatabaseError(RuntimeError):
@@ -261,12 +281,19 @@ class Database:
                 raise
 
     async def _read(
-        self, sql: str, params: tuple[Any, ...], *, first_only: bool
+        self,
+        sql: str,
+        params: tuple[Any, ...],
+        *,
+        first_only: bool,
+        functions: SqlFunctions | None = None,
     ) -> list[dict[str, Any]]:
         """조회 하나를 읽기 스레드의 호출 한 번으로 끝낸다."""
         conn = self._get_reader()
         call: Callable[..., Awaitable[list[sqlite3.Row]]] = conn._execute
-        rows = await call(_read_rows, conn._conn, sql, params, first_only)
+        rows = await call(
+            _read_rows_with, conn._conn, functions or {}, sql, params, first_only
+        )
         return [dict(row) for row in rows]
 
     async def fetch_one(
@@ -333,10 +360,18 @@ class Database:
         return result
 
     async def fetch_all(
-        self, sql: str, params: tuple[Any, ...] = ()
+        self,
+        sql: str,
+        params: tuple[Any, ...] = (),
+        *,
+        functions: SqlFunctions | None = None,
     ) -> list[dict[str, Any]]:
-        """다중 행 조회."""
-        return await self._read(sql, params, first_only=False)
+        """다중 행 조회. ``functions`` 는 이 조회의 SQL에서만 부를 수 있다.
+
+        연결을 연 뒤 성공한 조회가 하나도 없으면 ``functions`` 를 떼지 못해
+        ``OperationalError`` 다 — 여는 길의 PRAGMA의 커서가 그때까지 열려 있다.
+        """
+        return await self._read(sql, params, first_only=False, functions=functions)
 
     async def execute_script(self, sql: str) -> None:
         """DDL 스크립트 실행 (schema/lifecycle 전용 — 테이블 생성 등).

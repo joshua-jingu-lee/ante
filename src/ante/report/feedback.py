@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import tzinfo
 from typing import TYPE_CHECKING, Any
 
-from ante.trade.performance import kst_date
+from ante.core.time import stored_date
 
 if TYPE_CHECKING:
     from ante.bot.manager import BotManager
@@ -116,8 +117,10 @@ class PerformanceFeedback:
         self,
         bot_id: str,
         initial_balance: float = 0.0,
+        *,
+        zone: tzinfo,
     ) -> list[dict[str, Any]]:
-        """봇의 자산 곡선 데이터 생성.
+        """봇의 자산 곡선 데이터 생성. ``zone`` 은 봇의 계좌의 하루의 시간대다.
 
         Returns:
             ``[{"date": "2025-01-01", "value": 10000000}, ...]`` 형식.
@@ -146,7 +149,7 @@ class PerformanceFeedback:
         for t in trades:
             if not t.timestamp:
                 continue
-            date_str = kst_date(t.timestamp).isoformat()
+            date_str = stored_date(t.timestamp, zone).isoformat()
             pnl = t.quantity * t.price * (1 if t.side == "sell" else -1)
             pnl -= t.commission
             daily_pnl[date_str] = daily_pnl.get(date_str, 0.0) + pnl

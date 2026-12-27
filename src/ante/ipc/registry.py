@@ -14,6 +14,7 @@ from ante.account.errors import (
 )
 from ante.account.models import missing_required_credentials
 from ante.account.presets import BROKER_PRESETS
+from ante.account.timezone import day_zone
 from ante.contracts.cli_errors import ConfigUnsupportedKeyError, InvalidDateRangeError
 from ante.contracts.order_history import public_order_history
 from ante.core import clock
@@ -1152,12 +1153,21 @@ async def _handle_broker_order_history(
     svc: ServiceRegistry, request: BrokerOrderHistoryRequest, actor: str
 ) -> dict[str, Any]:
     """``broker.order_history`` — 주문/체결 이력 read-only 조회."""
-    from ante.core.time import default_order_history_range, iso_to_kis_date
+    from ante.core.time import (
+        default_order_history_range,
+        iso_to_kis_date,
+        local_date,
+    )
 
-    default_start, default_end = default_order_history_range(clock.now(UTC))
-    start = request.from_date or default_start.isoformat()
-    end = request.to_date or default_end.isoformat()
-    if date.fromisoformat(start) > date.fromisoformat(end):
+    start, end = request.from_date, request.to_date
+    if (start is None) != (end is None):
+        zone = day_zone(svc.account.get_sync(request.account_id))
+        default_start, default_end = default_order_history_range(
+            local_date(clock.now(UTC), zone)
+        )
+        start = start or default_start.isoformat()
+        end = end or default_end.isoformat()
+    if start and end and date.fromisoformat(start) > date.fromisoformat(end):
         start_label = "조회 시작일" if request.from_date else "기본 조회 시작일"
         end_label = "조회 종료일" if request.to_date else "기본 조회 종료일"
         raise InvalidDateRangeError(

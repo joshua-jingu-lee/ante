@@ -1,6 +1,7 @@
 """자산 곡선(equity curve) 기능 테스트."""
 
 import json
+from datetime import UTC
 
 from ante.report.draft import ReportDraftGenerator, _standardize_equity_curve
 from ante.report.models import StrategyReport
@@ -180,7 +181,7 @@ async def test_feedback_get_equity_curve():
     mock_bots.get_bot = MagicMock(return_value=mock_bot)
 
     fb = PerformanceFeedback(trade_service=mock_trade, bot_manager=mock_bots)
-    curve = await fb.get_equity_curve("bot1", initial_balance=10000000)
+    curve = await fb.get_equity_curve("bot1", initial_balance=10000000, zone=UTC)
 
     assert len(curve) == 2
     # 1/10: buy 10 × 50000 = -500000
@@ -205,7 +206,7 @@ async def test_feedback_get_equity_curve_no_trades():
     mock_bots.get_bot = MagicMock(return_value=mock_bot)
 
     fb = PerformanceFeedback(trade_service=mock_trade, bot_manager=mock_bots)
-    curve = await fb.get_equity_curve("bot1")
+    curve = await fb.get_equity_curve("bot1", zone=UTC)
 
     assert curve == []
 
