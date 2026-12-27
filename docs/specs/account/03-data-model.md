@@ -85,11 +85,11 @@
 
 | broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
 |-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|--------------------|
-| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
+| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
 | `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.015% | 0.195% | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
-| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | 0 | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
+| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
 
-프리셋 수수료는 어댑터 config와 Treasury에만 쓰인다. 가상 계좌의 체결 수수료는 `VirtualExecutor`의 기본값이다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
+가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
 ### BROKER_REGISTRY
 
