@@ -24,6 +24,7 @@ from click.testing import CliRunner
 
 import ante.account.presets as presets
 import ante.account.service as service_module
+from ante.account.errors import AccountNotFoundError
 from ante.account.models import Account
 from ante.account.timezone import day_zone
 from ante.broker.registry import BROKER_REGISTRY
@@ -326,7 +327,7 @@ async def test_every_domestic_row_is_word_for_word_the_old_one(
 LONDON, CARRIED = "Europe/London", "AMEX"
 "모든 계좌에 저장된 시간대, 이벤트와 추적 기록이 싣는 거래소. 어느 프리셋과도 다르다."
 GHOST = "ghost"
-"메모리에 없는 계좌."
+"행이 없는 계좌."
 
 ACCOUNTS: dict[str, tuple[str, str, str, tuple[str, str]]] = {
     "kis": ("kis-domestic", "KRX", "KRW", ("KRX", "KRW")),
@@ -382,7 +383,7 @@ async def everyone(
 
 
 def expected_cell(name: str, kind: str) -> tuple[str, str]:
-    exchange, currency = ACCOUNTS[name][3] if name in ACCOUNTS else ("KRX", "KRW")
+    exchange, currency = ACCOUNTS[name][3] if name in ACCOUNTS else ("XXXX", "XXX")
     return (exchange if kind == "adjustment" else CARRIED), currency
 
 
@@ -400,7 +401,7 @@ async def test_the_rows_of_every_account_carry_its_market(
     assert got == {name: expected_cell(name, kind) for name in got}
 
 
-async def test_only_the_dollar_accounts_differ_from_the_old_formula(
+async def test_only_the_dollar_and_unknown_accounts_differ_from_the_old_formula(
     everyone: Daemon,
 ) -> None:
     """옛 산식은 언제나 ``KRW`` 이고 보정의 거래소는 언제나 ``KRX`` 다."""
@@ -410,9 +411,11 @@ async def test_only_the_dollar_accounts_differ_from_the_old_formula(
             old = ("KRX" if kind == "adjustment" else CARRIED, "KRW")
             different[name] += (row["exchange"], row["currency"]) != old
     dollars = {"mock-usd": 7, "old-usd": 7, "new-usd": 7}
+    # 행이 없는 계좌는 통화를 정할 수 없다고 적는다 (#3953)
+    unknown = {GHOST: 7}
     # 가짜 증권사의 보정의 행은 제품에서 생기지 않는다
     fakes = {"test-won": 1, "mock-won": 1}
-    assert +different == {**dollars, **fakes}
+    assert +different == {**dollars, **unknown, **fakes}
 
 
 @pytest.mark.parametrize("name", [*ACCOUNTS, None])
@@ -460,21 +463,22 @@ async def applied(made: Daemon, name: str) -> dict[str, Any]:
     }
 
 
-async def test_a_fill_of_an_unknown_account_is_applied_with_a_warning(
+async def test_a_fill_of_an_unknown_account_is_applied_with_an_error(
     everyone: Daemon, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert everyone.services.account_service.market(GHOST) == ("KRX", "KRW")
+    with pytest.raises(AccountNotFoundError):
+        everyone.services.account_service.market(GHOST)
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="ante.account.service"):
+    with caplog.at_level(logging.ERROR, logger="ante.trade.market"):
         assert await broker_fill(everyone, GHOST, "KRX") == 4.0
         warned = [r.getMessage() for r in caplog.records if GHOST in r.getMessage()]
-        assert any("KRW" in message for message in warned), warned
+        assert any("XXX" in message for message in warned), warned
         caplog.clear()
         assert await virtual_fill(everyone, GHOST, "KRX")
         warned = [r.getMessage() for r in caplog.records if GHOST in r.getMessage()]
-        assert any("KRW" in message for message in warned), warned
+        assert any("XXX" in message for message in warned), warned
     got = await applied(everyone, GHOST)
-    assert got["trades"] == [(4.0, "KRW"), (3.0, "KRW")]
+    assert got["trades"] == [(4.0, "XXX"), (3.0, "XXX")]
     assert got["held"] == [("000001", 4.0), ("000002", 3.0)]
     assert got["tracked"] == [4.0]
     assert [p["quantity"] for p in got["waiting"]] == [4.0, 3.0]
@@ -550,7 +554,7 @@ async def test_everything_is_recorded_while_the_market_cannot_be_read(
     caplog: pytest.LogCaptureFixture,
     answer: str,
 ) -> None:
-    """예외도 꼴이 틀린 답도 같다. 장부는 같고 행은 대체의 통화와 경고 한 줄이다."""
+    """예외도 꼴이 틀린 답도 같다. 장부는 같고 행은 ``XXX`` 와 오류 한 줄이다."""
 
     def broken(_: Any, account_id: str) -> Any:
         given = UNREADABLE[answer]
@@ -574,8 +578,8 @@ async def test_everything_is_recorded_while_the_market_cannot_be_read(
             caplog.clear()
             found, rows = await money_and_rows(tmp_path / "b.db", monkeypatch)
     assert found == books
-    assert rows == [*((*row, "KRW") for row in carried), ("adjusted", "KRX", "KRW")]
-    warned = [r.getMessage() for r in caplog.records if "KRW" in r.getMessage()]
+    assert rows == [*((*row, "XXX") for row in carried), ("adjusted", "XXXX", "XXX")]
+    warned = [r.getMessage() for r in caplog.records if "XXX" in r.getMessage()]
     assert len(warned) == len(rows) and all(ACCT in message for message in warned)
 
 

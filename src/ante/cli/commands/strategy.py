@@ -41,6 +41,7 @@ from ante.contracts.ipc_client_errors import (
 )
 from ante.core.database import OperationalError, is_missing_table
 from ante.core.money import plain_money
+from ante.core.time import UnreadableTimezoneError
 from ante.strategy.exceptions import (
     StrategyAdoptionRequiresApprovalError,
     StrategyError,
@@ -598,6 +599,8 @@ def strategy_summary(
 
     try:
         result = _run(_summary())
+    except UnreadableTimezoneError:
+        raise
     except Exception as e:
         raise CliStrategyError(str(e)) from e
 
@@ -715,7 +718,7 @@ def strategy_performance(
 
     try:
         result = _run(_perf())
-    except AccountNotFoundError:
+    except (AccountNotFoundError, UnreadableTimezoneError):
         raise
     except OperationalError as e:
         if is_missing_table(e):

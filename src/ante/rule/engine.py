@@ -1000,6 +1000,14 @@ class RuleEngine:
         _ = TradingMode
         return broker_type, trading_mode, getattr(fetched, "broker_config", None)
 
+    async def _read_account(self) -> Account:
+        """판정에 쓰는 계좌. 계좌 서비스가 없으면 받은 계좌고, 못 읽으면 예외다."""
+        if self._account_service is not None:
+            return await self._account_service.get(self._account_id)
+        if self._account is None:
+            raise LookupError(f"판정할 계좌를 읽지 못함: {self._account_id}")
+        return self._account
+
     async def _resolve_account_status(self) -> Any | None:
         """G7 — live ``AccountStatus`` 3-state 조회(``resolve_account_status`` 위임)."""
         from ante.account.gate import resolve_account_status
@@ -1324,23 +1332,7 @@ class RuleEngine:
             )
             return
 
-        account_status = "active"
-        trading_hours_start = "09:00"
-        trading_hours_end = "15:30"
-        account_timezone = "Asia/Seoul"
-        account: Account | None = None
-        if self._account_service is not None:
-            try:
-                account = await self._account_service.get(self._account_id)
-                account_status = account.status.value
-                trading_hours_start = account.trading_hours_start
-                trading_hours_end = account.trading_hours_end
-                account_timezone = account.timezone
-            except Exception:
-                logger.warning(
-                    "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
-                )
-
+        account = await self._read_account()
         zone = day_zone(account)
         currency = account_market(account).currency
         today = local_date(clock.now(UTC), zone)
@@ -1443,7 +1435,7 @@ class RuleEngine:
             price=event.price,
             current_price=current_price,
             current_position=current_position,
-            account_status=account_status,
+            account_status=account.status.value,
             currency=currency,
             unrealized_pnl=unrealized_pnl,
             daily_pnl=daily_pnl,
@@ -1452,9 +1444,9 @@ class RuleEngine:
             total_asset=treasury_data["total_asset"],
             total_exposure=treasury_data["total_exposure"],
             bot_allocated_budget=treasury_data["bot_allocated_budget"],
-            trading_hours_start=trading_hours_start,
-            trading_hours_end=trading_hours_end,
-            timezone=account_timezone,
+            trading_hours_start=account.trading_hours_start,
+            trading_hours_end=account.trading_hours_end,
+            timezone=account.timezone,
             metadata=dict(account_meta or {}),
         )
         strategy_context = (
@@ -1633,23 +1625,7 @@ class RuleEngine:
             await self._reject_modify(event, "modify_invalid_args")
             return
 
-        account_status = "active"
-        trading_hours_start = "09:00"
-        trading_hours_end = "15:30"
-        account_timezone = "Asia/Seoul"
-        account: Account | None = None
-        if self._account_service is not None:
-            try:
-                account = await self._account_service.get(self._account_id)
-                account_status = account.status.value
-                trading_hours_start = account.trading_hours_start
-                trading_hours_end = account.trading_hours_end
-                account_timezone = account.timezone
-            except Exception:
-                logger.warning(
-                    "계좌 상태 조회 실패: %s — 기본값 사용", self._account_id
-                )
-
+        account = await self._read_account()
         zone = day_zone(account)
         currency = account_market(account).currency
         today = local_date(clock.now(UTC), zone)
@@ -1678,7 +1654,7 @@ class RuleEngine:
             order_type="limit",
             price=event.price,
             current_price=modify_price,
-            account_status=account_status,
+            account_status=account.status.value,
             currency=currency,
             unrealized_pnl=unrealized_pnl,
             daily_pnl=daily_pnl,
@@ -1687,9 +1663,9 @@ class RuleEngine:
             total_asset=treasury_data["total_asset"],
             total_exposure=treasury_data["total_exposure"],
             bot_allocated_budget=treasury_data["bot_allocated_budget"],
-            trading_hours_start=trading_hours_start,
-            trading_hours_end=trading_hours_end,
-            timezone=account_timezone,
+            trading_hours_start=account.trading_hours_start,
+            trading_hours_end=account.trading_hours_end,
+            timezone=account.timezone,
         )
 
         skip: tuple[type[Rule], ...] = (

@@ -157,7 +157,7 @@ from ante.contracts.ipc_client_errors import (
 )
 from ante.contracts.request_errors import RequestValidationError
 from ante.core.database import ReadOnlyDatabaseError
-from ante.core.time import InvalidIsoDateError
+from ante.core.time import InvalidIsoDateError, UnreadableTimezoneError
 from ante.member.errors import (
     MemberAlreadyExistsError,
     MemberInvalidEmojiError,
@@ -235,6 +235,12 @@ _ACCOUNT_ALREADY_EXISTS_SPEC: Final[ErrorSpec] = ErrorSpec(
 _ACCOUNT_INVALID_BROKER_TYPE_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="ACCOUNT_INVALID_BROKER_TYPE",
     category="validation",
+)
+
+_ACCOUNT_TIMEZONE_UNREADABLE_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="ACCOUNT_TIMEZONE_UNREADABLE",
+    category="service_unavailable",
+    description="계좌의 하루를 정하는 시간대의 자료를 이 호스트에서 읽지 못함",
 )
 
 _ACCOUNT_BROKER_MISMATCH_SPEC: Final[ErrorSpec] = ErrorSpec(
@@ -1135,6 +1141,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     AccountNotFoundError: _ACCOUNT_NOT_FOUND_SPEC,
     AccountAlreadyExistsError: _ACCOUNT_ALREADY_EXISTS_SPEC,
     InvalidBrokerTypeError: _ACCOUNT_INVALID_BROKER_TYPE_SPEC,
+    UnreadableTimezoneError: _ACCOUNT_TIMEZONE_UNREADABLE_SPEC,
     AccountBrokerMismatchError: _ACCOUNT_BROKER_MISMATCH_SPEC,
     InvalidExchangeError: _ACCOUNT_INVALID_EXCHANGE_SPEC,
     InvalidBrokerConfigError: _ACCOUNT_INVALID_BROKER_CONFIG_SPEC,

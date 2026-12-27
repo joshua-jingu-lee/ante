@@ -476,6 +476,17 @@ class TradeRecorder:
             conditions.append("timestamp <= ?")
             params.append(_stored_form(to_date))
         zones = await self._zones_of_days(from_day, to_day)
+        if zones is not None:
+            await zones.require(
+                self._db,
+                account_id=validated_account_id,
+                bot_id=bot_id,
+                strategy_id=strategy_id,
+                symbol=symbol,
+                status=status.value if status else None,
+                start=_stored_form(from_date) if from_date else None,
+                end=_stored_form(to_date) if to_date else None,
+            )
         texts, values = _day_conditions(zones, validated_account_id, from_day, to_day)
         conditions += texts
         params += values

@@ -51,8 +51,10 @@ HANDLERS = ("_on_order_request", "_on_order_modify")
 ALLOWED: dict[Site, tuple[int, str]] = {
     # 하루의 정의
     ("core/time.py", "", NINE): (1, THE_DAY),
-    ("core/time.py", "account_zone", ZONE): (1, THE_DAY),
-    ("core/time.py", "account_zone", KST): (2, THE_DAY),
+    ("core/time.py", "read_zone", ZONE): (1, THE_DAY),
+    ("core/time.py", "account_zone", KST): (1, THE_DAY),
+    ("core/time.py", "market_zone", SEOUL): (1, THE_DAY),
+    ("core/time.py", "market_zone", KST): (1, THE_DAY),
     ("core/time.py", "local_date", DATE): (1, THE_DAY),
     # 국내 어댑터
     ("broker/kis.py", "_cache_krx_fwdg_orgno", BUSINESS): (1, DOMESTIC),
@@ -102,8 +104,6 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     (FAKE, "__init__", SEOUL): (1, DEFAULT),
     ("cli/commands/init.py", "", SEOUL): (1, DEFAULT),
     ("config/defaults.py", "", SEOUL): (1, DEFAULT),
-    (ENGINE, "_on_order_request", SEOUL): (1, DEFAULT),
-    (ENGINE, "_on_order_modify", SEOUL): (1, DEFAULT),
     ("rule/base.py", "", SEOUL): (1, DEFAULT),
     # 옛 저장값: 시간대 없이 저장된 검토 시각
     ("report/store.py", "", NINE): (1, OLD_VALUE),
@@ -112,7 +112,6 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     ("broker/kis_response.py", "", NINE): (1, BROKER_CLOCK),
     ("broker/kis_response.py", "from_row", KST): (1, BROKER_CLOCK),
     # 거래 시간의 룰과 이름의 검사
-    ("account/timezone.py", "validate_iana_timezone", ZONE): (1, NAMES),
     ("rule/global_rules.py", "__init__", SEOUL): (1, NAMES),
     ("rule/global_rules.py", "validate_config", SEOUL): (1, NAMES),
     ("rule/global_rules.py", "evaluate", ZONE): (1, NAMES),
@@ -123,17 +122,19 @@ DEFINITION = "account/timezone.py"
 ASKED = "self._tracker.day_zone(self._account_id)"
 OF_ACCOUNT = "account.broker_type, account.timezone"
 OF_ROW = "row['broker_type'], row['timezone']"
-OF_DIRECT = "day_zone(account_service.get_sync(validated_account_id))"
-OF_SERVER = "day_zone(svc.account.get_sync(request.account_id))"
+OF_DIRECT = "account_service.day_zone(validated_account_id)"
+OF_SERVER = "svc.account.day_zone(request.account_id)"
 ORIGINS = Counter(
     {
-        # 정의: 실제 시장의 타입은 프리셋, 그 밖은 저장된 값, 읽지 못했으면 한국 시각
+        # 정의: 실제 시장의 타입은 프리셋(``market_zone``), 그 밖은 저장된 값, 계좌가
+        # 없으면 한국 시각
         (DEFINITION, "day_zone", "account_zone('Asia/Seoul')"): 1,
         (DEFINITION, "day_zone", f"day_zone_of({OF_ACCOUNT})"): 1,
         (DEFINITION, "day_zone_of", "account_zone(stored)"): 1,
-        (DEFINITION, "day_zone_of", "account_zone(preset.timezone)"): 1,
-        # 저장된 행: 같은 정의로 풀고, 행이 없으면 계좌를 읽지 못한 것과 같다
+        (DEFINITION, "day_zone_of", "market_zone(preset.timezone)"): 1,
+        # 저장된 행: 같은 정의로 풀고, 행이 없으면 계좌가 없는 것과 같다
         (DEFINITION, "read", f"day_zone_of({OF_ROW})"): 1,
+        (DEFINITION, "read", f"zone = day_zone_of({OF_ROW})"): 1,
         (DEFINITION, "of", "day_zone(None)"): 1,
         # 집계
         **{
@@ -189,18 +190,28 @@ ORIGINS = Counter(
         },
         (ENGINE, "_query_daily_realized_pnl", "day_bounds <- zone"): 1,
         # 스케줄러와 그 배선
-        ("main.py", "_init_daily_report_scheduler", "day_zone(account)"): 1,
+        ("main.py", "_start_daily_report", "day_zone(account)"): 1,
         (
             "main.py",
-            "_init_daily_report_scheduler",
+            "_start_daily_report",
             "DailyReportScheduler <- day_zone(account)",
         ): 1,
         (REPORT, "__init__", "zone = zone"): 1,
         (REPORT, "run_once", "local_date <- self._zone"): 1,
         (REPORT, "run_once", "day_bounds <- self._zone"): 1,
         (REPORT, "_next_run", "local_date <- zone"): 2,
-        # 계좌 서비스: 메모리의 계좌의 하루, 어댑터의 설정의 마지막 칸
-        (ACCOUNTS, "day_zone", "day_zone(account)"): 1,
+        # 자금의 동기화의 앞에서 하루를 먼저 묻는다
+        (
+            "main.py",
+            "_init_treasury_sync",
+            "s.account_service.day_zone(account.account_id)",
+        ): 1,
+        # 계좌 서비스: 읽은 계좌의 하루, 어댑터의 설정의 마지막 칸
+        (
+            ACCOUNTS,
+            "day_zone",
+            "day_zone_of(place.broker_type, place.timezone)",
+        ): 1,
         (ACCOUNTS, "_build_broker_adapter", "day_zone(account)"): 1,
         (ACCOUNTS, "_build_broker_adapter", "day_zone: day_zone(account)"): 1,
         # 추적기: 제품의 배선은 하나이고 기본값은 계좌를 읽지 못한 것과 같다
@@ -208,12 +219,14 @@ ORIGINS = Counter(
         (TRACKER, "__init__", "day_zone(None)"): 1,
         (TRACKER, "__init__", "zone = day_zone"): 1,
         (TRACKER, "day_zone", "self._day_zone(account_id)"): 1,
-        (TRACKER, "open_submitted", "self.day_zone(event.account_id)"): 1,
+        (TRACKER, "_submitted_date", "self.day_zone(event.account_id)"): 1,
         (
             TRACKER,
-            "open_submitted",
+            "_submitted_date",
             "business_date <- self.day_zone(event.account_id)",
         ): 1,
+        # 하루를 얻지 못한 주문의 제출일
+        (TRACKER, "_submitted_date", "business_date <- UTC"): 1,
         (TRACKER, "is_past_day", "self.day_zone(record.account_id)"): 1,
         (
             TRACKER,
@@ -392,7 +405,14 @@ BY_KEYWORD = {
 def _origins_of(node: ast.AST) -> Iterator[str]:
     if isinstance(node, ast.Call):
         called = _name(node.func)
-        if called in ("account_zone", "day_zone", "_day_zone", "day_zone_of", "of"):
+        if called in (
+            "account_zone",
+            "market_zone",
+            "day_zone",
+            "_day_zone",
+            "day_zone_of",
+            "of",
+        ):
             yield ast.unparse(node)
         elif called in BY_POSITION:
             given = [*node.args[1:], *(k.value for k in node.keywords)]
@@ -481,7 +501,7 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
         if (found := callers(sources, name, "business_date"))
     }
     assert dated == {
-        TRACKER: {"open_submitted": 1, "is_past_day": 1},
+        TRACKER: {"_submitted_date": 2, "is_past_day": 1},
         POLLER: {"_poll_and_apply": 1, "_normalize_history_date": 1},
         FAKE: {"_expire_stop_limits": 2},
     }
@@ -538,18 +558,26 @@ def bare_times(source: str) -> list[str]:
     ]
 
 
-def test_the_definition_is_reached_by_two_callers() -> None:
+def test_the_definition_is_reached_by_three_callers() -> None:
     sources = _sources()
     found = {
         (name, scope): count
         for name in sources
         for scope, count in callers(sources, name, "day_zone_of").items()
     }
-    assert found == {(DEFINITION, "day_zone"): 1, (DEFINITION, "read"): 1}
+    assert found == {
+        (DEFINITION, "day_zone"): 1,
+        (DEFINITION, "read"): 1,
+        (ACCOUNTS, "day_zone"): 1,
+    }
 
 
 def test_the_stored_timezone_is_selected_only_for_the_definition() -> None:
-    assert stored_zone_reads(_sources()) == {(DEFINITION, "read"): 1}
+    assert stored_zone_reads(_sources()) == {
+        (DEFINITION, "read"): 1,
+        # 삭제된 계좌의 시장과 하루의 재료
+        (ACCOUNTS, "initialize"): 1,
+    }
 
 
 def test_the_summaries_read_the_time_only_through_the_day() -> None:
@@ -670,7 +698,7 @@ def test_control_a_write_to_the_timezone_is_found() -> None:
         ("main.py", "zone=day_zone(account)", "zone=day_zone(accounts[0])"),
         (REPORT, "self._zone = zone", "self._zone = UTC"),
         (REPORT, "day_bounds(today, self._zone)", "day_bounds(today, UTC)"),
-        (DEFINITION, "account_zone(preset.timezone)", "account_zone(stored)"),
+        (DEFINITION, "market_zone(preset.timezone)", "account_zone(stored)"),
         (
             DEFINITION,
             'day_zone_of(row["broker_type"], row["timezone"])',
@@ -693,8 +721,8 @@ def test_control_a_write_to_the_timezone_is_found() -> None:
         ),
         (
             ACCOUNTS,
-            "return day_zone(account)",
-            "return account_zone(account.timezone)",
+            "return day_zone_of(place.broker_type, place.timezone)",
+            "return account_zone(place.timezone)",
         ),
         (POLLER, ASKED, "account_zone('Asia/Seoul')"),
         (POLLER, "today=today,\n            zone=zone", "today=today, zone=UTC"),
@@ -744,10 +772,15 @@ def test_control_a_summary_that_reads_the_time_is_found() -> None:
 
 
 def test_control_the_korean_date_of_a_submit_is_found() -> None:
-    sources = _changed(TRACKER, "submitted_date=business_date(", "submitted_date=(")
+    sources = _changed(
+        TRACKER, "return business_date(moment, self", "return (moment, self"
+    )
     sources[TRACKER] += "\n\ndef f(e):\n    return business_date_kst(e.timestamp)\n"
     assert set(day_sites(sources) - _allowed()) == {(TRACKER, "f", BUSINESS)}
-    assert callers(sources, TRACKER, "business_date") == {"is_past_day": 1}
+    assert callers(sources, TRACKER, "business_date") == {
+        "_submitted_date": 1,
+        "is_past_day": 1,
+    }
     assert callers(sources, TRACKER, "business_date_kst") == {"f": 1}
 
 

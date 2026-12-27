@@ -1630,6 +1630,9 @@ class TestAccountLevelDetection:
             eventbus=eventbus,
             order_tracker=order_tracker,
             instrument_service=instrument_service,
+            account_service=MagicMock(
+                get_sync=MagicMock(return_value=MagicMock(exchange="KRX"))
+            ),
         )
         await _set_position(position_history, "bot-1", "005930", 30, 50000)
         await _set_position(position_history, "bot-2", "005930", 50, 50000)
@@ -1758,9 +1761,13 @@ def _notices(events):
 class TestNoticeSymbolName:
     """대사 알림 셋의 종목명은 계좌에 저장된 거래소로 찾는다."""
 
-    async def test_without_an_account_service_the_text_is_as_before(self):
+    async def test_without_an_account_service_only_the_code_is_said(self):
+        """제품의 배선은 늘 계좌 서비스를 넘긴다 (#3953)."""
         events, corrections = await _three_notices()
-        assert _notices(events) == _account_texts("한국 이름")
+        assert _notices(events) == [
+            (title, text.replace(" (한국 이름)", ""))
+            for title, text in _account_texts("한국 이름")
+        ]
         assert [type(e) for e in events] == [
             PositionMismatchEvent,
             NotificationEvent,
@@ -1780,16 +1787,16 @@ class TestNoticeSymbolName:
 
     @pytest.mark.parametrize(
         ("exchange", "name"),
-        [("KRX", "한국 이름"), ("US", "미국 이름"), (None, "한국 이름")],
-        ids=["krx", "us", "not-found"],
+        [("KRX", "한국 이름"), ("US", "미국 이름")],
+        ids=["krx", "us"],
     )
     async def test_the_name_is_looked_up_in_the_stored_exchange(self, exchange, name):
         events, _ = await _three_notices(account_service=self._accounts(exchange))
         assert _notices(events) == _account_texts(name)
 
-    @pytest.mark.parametrize("exchange", ["TEST", "NYSE"])
+    @pytest.mark.parametrize("exchange", ["TEST", "NYSE", None])
     async def test_a_name_missing_in_that_exchange_leaves_the_code(self, exchange):
-        """``TEST`` 도 저장된 값 그대로 찾는다. 봉의 규칙을 쓰지 않는다."""
+        """``TEST`` 도 저장된 값 그대로 찾는다. 계좌를 찾지 못해도 코드만이다."""
         events, _ = await _three_notices(account_service=self._accounts(exchange))
         assert [
             text.replace(" (한국 이름)", "") for _, text in _account_texts("한국 이름")

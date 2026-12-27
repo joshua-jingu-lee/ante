@@ -501,10 +501,10 @@ class TestCommands:
         # 괄호 종목명 병기가 붙지 않아야 한다 (오표기 금지).
         assert "000001 (" not in result
 
-    async def test_stop_bot_label_exchange_lookup_failure_falls_back_to_krx(
+    async def test_stop_bot_label_exchange_lookup_failure_leaves_the_code(
         self, receiver, bot_manager, account_service, instrument_service
     ):
-        """#2385: account 조회 실패 → KRX 폴백, stop 성공이 reply 실패로 번지지 않음."""
+        """#2385: account 조회 실패 → 종목 코드만, stop 성공은 그대로다."""
         account_service.get.side_effect = RuntimeError("account lookup down")
         bot = _make_running_bot(
             positions={
@@ -515,9 +515,9 @@ class TestCommands:
         # 예외 없이 응답을 구성해야 한다.
         result = await receiver._cmd_stop(["bot-1"])
         assert "봇 중지" in result
-        # KRX 폴백으로 종목명 병기 성공.
-        assert "005930 (삼성전자)" in result
-        instrument_service.format_label.assert_any_call("005930", "KRX", markdown=False)
+        # 다른 시장의 이름을 붙이지 않는다 (#3953).
+        assert result.endswith("보유: 005930")
+        instrument_service.format_label.assert_not_called()
 
     async def test_stop_bot_label_no_instrument_service_fallback(
         self, receiver, bot_manager

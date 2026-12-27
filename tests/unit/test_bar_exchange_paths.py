@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 
+from ante.account.errors import AccountNotFoundError
 from ante.account.models import Account, TradingMode
 from ante.account.presets import BROKER_PRESETS
 from ante.bot.config import BotConfig
@@ -313,13 +314,25 @@ async def test_accounts_reading_the_same_exchange_share_the_cache(
         assert _closes(frame) == _marked("KRX")
 
 
-@pytest.mark.parametrize("service", [False, True], ids=["no-service", "not-found"])
-async def test_without_an_account_the_bars_are_krx(
-    world: _World, service: bool
-) -> None:
+async def test_without_an_account_service_the_bars_are_krx(world: _World) -> None:
+    """제품의 배선에는 없는 조립이다."""
     world.store.put(*CLOSES)
-    context = world.context("acc", service=service)
+    context = world.context("acc", service=False)
     assert _closes(await context.get_ohlcv(SYMBOL, "1d", LIMIT)) == _marked("KRX")
+
+
+async def test_the_bars_of_an_unknown_account_are_refused(world: _World) -> None:
+    """저장된 어느 시장의 봉도 읽지 않고, 이어지는 조회가 계좌의 오류로 끝난다."""
+
+    async def unknown(account_id: str) -> Any:
+        raise AccountNotFoundError(account_id)
+
+    world.store.put(*CLOSES)
+    world.service.get_broker = unknown
+    context = world.context("acc", service=True)
+    with pytest.raises(AccountNotFoundError):
+        await context.get_ohlcv(SYMBOL, "1d", LIMIT)
+    assert world.store.asked == ["XXXX"]
 
 
 @pytest.mark.parametrize(

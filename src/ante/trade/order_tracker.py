@@ -10,10 +10,11 @@ from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from ante.account.errors import AccountNotFoundError
 from ante.account.scoping import require_account_id
 from ante.account.timezone import day_zone
 from ante.core import clock
-from ante.core.time import business_date
+from ante.core.time import UnreadableTimezoneError, business_date
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -400,12 +401,26 @@ class OrderTracker:
             side=event.side,
             order_type=event.order_type,
             ordered_qty=event.quantity,
-            submitted_date=business_date(moment, self.day_zone(event.account_id)),
+            submitted_date=self._submitted_date(moment, event),
             submitted_at=moment.isoformat(),
             order_price=event.price,
             exchange=event.exchange,
             stop_price=event.stop_price,
         )
+
+    def _submitted_date(self, moment: datetime, event: OrderSubmittedEvent) -> str:
+        """그 계좌의 하루의 제출일. 하루를 얻지 못하면 UTC의 날짜로 남긴다."""
+        try:
+            return business_date(moment, self.day_zone(event.account_id))
+        except (AccountNotFoundError, UnreadableTimezoneError):
+            logger.error(
+                "계좌의 하루를 읽지 못해 주문의 제출일을 UTC의 날짜로 남긴다: "
+                "order=%s account=%s",
+                event.order_id,
+                event.account_id,
+                exc_info=True,
+            )
+            return business_date(moment, UTC)
 
     async def record_fill(
         self,
