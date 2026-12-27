@@ -733,10 +733,9 @@ class Treasury:
         return released
 
     async def update_budget(self, bot_id: str, target_amount: float) -> None:
-        """봇의 예산을 목표 금액으로 변경.
+        """봇의 예산을 목표 금액으로 변경. 허용 오차 안에서 같으면 변경이 0이다.
 
         같은 봇의 환수·할당·회수와 차례로 처리되고, 할당액은 차례 안에서 읽는다.
-        지금의 할당액과 허용 오차 안에서 같은 목표는 변경이 0이라 그대로 끝난다.
 
         Raises:
             TreasuryInvalidAmountError: 목표 금액이 NaN/±Inf.
