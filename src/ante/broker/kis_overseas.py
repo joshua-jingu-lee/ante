@@ -1,7 +1,8 @@
-"""한국투자증권 해외(미국) 주식 어댑터. 현재가와 봉과 종목 목록만 답한다."""
+"""한국투자증권 해외(미국) 주식 어댑터. 가상 계좌가 현재가와 봉과 종목 목록을 읽는다."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -82,6 +83,11 @@ class KISOverseasAdapter(KISBaseAdapter):
             sell_commission_rate=config["sell_commission_rate"],
         )
         self._listing = OverseasListing(self._fetch)
+
+    @classmethod
+    def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
+        """설정과 무관하게 지정가 하나."""
+        return frozenset({"limit"})
 
     async def get_current_price(self, symbol: str) -> float:
         """현재가 조회. 목록이 답하지 않는 종목은 증권사에 묻지 않는다."""
@@ -304,7 +310,7 @@ def _bar_params(row: ListedSymbol, minutes: int, base: str) -> dict[str, str]:
 
 
 def _refused(what: str) -> BrokerError:
-    """주문의 거부. 받는 주문 유형이 없는 동안의 답이다."""
+    """주문의 거부. 주문을 보내는 길이 아직 없다."""
     return BrokerError(f"해외 어댑터는 주문을 받지 않습니다: {what}")
 
 
