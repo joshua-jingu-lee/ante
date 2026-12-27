@@ -619,6 +619,15 @@ async def test_the_reason_of_a_rule_has_no_unit(
     assert "$" not in reason and "원" not in reason
 
 
+def test_the_text_of_the_trades_has_no_unit(
+    tmp_path: Path, manual_clock: ManualClock
+) -> None:
+    where = _mixed(tmp_path, "dollar", DOLLARS[0])
+    assert {t["currency"] for t in _read(where, "trade", "list")["trades"]} == {"USD"}
+    shown = ante(where, "trade", "list", mode="text").stdout
+    assert "1000.0" in shown and "$" not in shown and "원" not in shown
+
+
 def test_the_tables_of_the_treasury_have_no_unit(
     tmp_path: Path, manual_clock: ManualClock
 ) -> None:

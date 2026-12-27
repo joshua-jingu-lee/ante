@@ -45,7 +45,7 @@ v0.12.0이나 v0.13.0이나 v0.14.0에서 올리는 운영자는 이 문서에�
 | `trade list`의 JSON 행 | `currency`가 없었다 | 맨 끝에 `currency`(그 행의 금액의 통화)가 는다. text 출력은 그대로다 |
 | 통화가 `KRW`가 아닌 가짜 증권사(`test`, `mock`)와 프리셋에 없는 옛 타입의 계좌에 새로 남는 거래의 `currency` | `KRW`였다 | 계좌에 저장된 통화다. `kis-domestic` 계좌는 통화가 어긋난 채 저장돼 있어도 전처럼 `KRW`다. 이미 저장된 거래는 바뀌지 않는다 |
 | `treasury portfolio value`의 JSON | `currency`가 없었다. 통화가 다른 계좌도 더했다 | `.data`와 `.data.accounts`의 행마다 `currency`가 는다. 원화 계좌만 있으면 `KRW`이고 다른 값은 그대로다. 통화가 섞이면 `total_value`, `daily_pnl`, `daily_return`, `unrealized_pnl`, `currency`가 `null`이고 계좌마다의 값은 `accounts`에 있다. 그때 text는 계좌마다의 표다 |
-| `treasury portfolio history`, `report performance`, `strategy summary`의 JSON의 행 | `currency`가 없었다. 통화가 다른 금액도 더했다 | 행마다 `currency`가 는다. 원화만 있으면 `KRW`이고 행의 수는 그대로다. 통화가 섞이면 같은 날짜나 주나 달이 통화마다 한 행이다. text의 표는 원화가 아닌 행이 있을 때만 `currency` 칸이 는다 |
+| `treasury portfolio history`, `report performance`, `strategy summary`의 JSON의 행 | `currency`가 없었다. 통화가 다른 금액도 더했다 | 행마다 `currency`가 는다. 원화만 있으면 `KRW`이고 행의 수는 그대로다. 통화가 섞이면 같은 날짜나 주나 달이 통화마다 한 행이다. 저장된 통화가 원화가 아닌 가짜 증권사와 옛 타입의 계좌도 올리기 전의 거래는 `KRW`로 적혀 있어 기간 요약에서 원화의 행에 든다. text의 표는 원화가 아닌 행이 있을 때만 `currency` 칸이 는다 |
 | 통화가 `KRW`가 아닌 가짜 증권사(`test`, `mock`)와 프리셋에 없는 옛 타입의 계좌의 금액의 글(체결 알림, 텔레그램의 자금 현황, 예산 부족의 사유, `treasury`와 `strategy performance`의 text 등) | 「원」이 붙거나 단위 없는 정수였다 | 저장된 통화의 글이다. 달러면 `$12.34`처럼 소수 둘째 자리까지 보인다 |
 | 통화가 어긋난 채 저장된 `kis-domestic` 계좌의 일일 성과 요약의 손익, `treasury status`와 봇 정보의 `currency` | 저장된 통화였다 | 원화의 글과 `KRW`다. `account list`와 `account info`는 전처럼 저장된 통화를 보인다 |
 
