@@ -127,6 +127,7 @@ class FillApplier:
 
         assert isinstance(record, OrderTrackerRecord)
         fill_dedup_key = ""
+        currency = self._market(account_id).currency
         with self._position_history.defer_cache():
             async with self._db.transaction():
                 result = await self._tracker.record_fill(
@@ -149,6 +150,7 @@ class FillApplier:
                     order_id=order_id,
                     account_id=account_id,
                     exchange=record.exchange or "KRX",
+                    currency=currency,
                 )
                 await self._save_trade(trade)
                 await self._position_history.on_trade(trade)
@@ -311,6 +313,7 @@ class FillApplier:
             order_id=order_id,
             account_id=validated,
             exchange=exchange or "KRX",
+            currency=self._market(validated).currency,
         )
         if not await run_to_end(self._record_direct(trade)):
             return False
