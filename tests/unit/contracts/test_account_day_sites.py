@@ -1,9 +1,9 @@
-"""하루를 셈하는 자리를 닫힌 목록으로 잠그는 구조 테스트 (#3900).
+"""하루를 셈하는 자리를 닫힌 목록으로 잠그는 구조 테스트 (#3900, #3915).
 
 스펙: ``docs/specs/core/core.md`` 「계좌의 하루」. ``src/ante`` 의 AST에서 하루를 셈하는
 데 쓰는 것을 세어 ``ALLOWED`` 와 견준다. 목록에 없는 자리도, 쓰이지 않는 행도, 수가
-다른 행도 실패다. 독스트링은 뺀다. 까닭이 ``ORDERS`` 나 ``TOTALS`` 인 행은 에픽 #3848의
-2단계의 뒤의 하위 이슈가 고치면서 지운다.
+다른 행도 실패다. 독스트링은 뺀다. 까닭이 ``TOTALS`` 인 행은 에픽 #3848의 2단계의
+뒤의 하위 이슈가 고치면서 지운다.
 
 보지 않는 것: 초나 분으로 적은 차이(``timedelta(seconds=32400)``), 문자열을 잘라 얻은
 날짜, ``strftime``, ``import ... as`` 로 바꾼 뒤의 이름의 참조(가져오기 자체는 센다).
@@ -36,12 +36,14 @@ PEOPLE = "사람의 시각"
 DEFAULT = "기본값"
 OLD_VALUE = "옛 저장값"
 NAMES = "거래 시간의 룰과 이름의 검사"
-ORDERS = "아직 안 옮김: 주문의 하루"
 TOTALS = "아직 안 옮김: 집계와 조회의 하루"
 
 Site = tuple[str, str, str]
 
 ENGINE, REPORT, TIME = "rule/engine.py", "trade/daily_report.py", "core/time.py"
+ACCOUNTS, KIS = "account/service.py", "broker/kis.py"
+TRACKER, POLLER = "trade/order_tracker.py", "broker/fill_scheduler.py"
+FAKE = "broker/mock.py"
 HANDLERS = ("_on_order_request", "_on_order_modify")
 
 ALLOWED: dict[Site, tuple[int, str]] = {
@@ -57,6 +59,7 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     ("broker/kis.py", "get_order_history", BUSINESS): (1, DOMESTIC),
     ("broker/stop_limit_watch.py", "", NINE): (1, DOMESTIC),
     ("broker/stop_limit_watch.py", "_regular_close", KST): (1, DOMESTIC),
+    ("core/time.py", "business_date_kst", KST): (1, DOMESTIC),
     # 국내 공공데이터
     ("feed/cli_scheduler.py", "", NINE): (1, PUBLIC_DATA),
     ("feed/cli_scheduler.py", "run_scheduler_loop", KST): (1, PUBLIC_DATA),
@@ -94,6 +97,7 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     ("account/presets.py", "", SEOUL): (3, DEFAULT),
     ("account/timezone.py", "day_zone", SEOUL): (1, DEFAULT),
     ("account/service.py", "", SEOUL): (1, DEFAULT),
+    (FAKE, "__init__", SEOUL): (1, DEFAULT),
     ("cli/commands/init.py", "", SEOUL): (1, DEFAULT),
     ("config/defaults.py", "", SEOUL): (1, DEFAULT),
     (ENGINE, "_on_order_request", SEOUL): (1, DEFAULT),
@@ -107,14 +111,6 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     ("rule/global_rules.py", "__init__", SEOUL): (1, NAMES),
     ("rule/global_rules.py", "validate_config", SEOUL): (1, NAMES),
     ("rule/global_rules.py", "evaluate", ZONE): (1, NAMES),
-    # 아직 안 옮김: 주문의 제출일, 체결의 폴링, 만료
-    ("broker/fill_scheduler.py", "", NINE): (1, ORDERS),
-    ("broker/fill_scheduler.py", "_late_fill_watch_since", KST): (1, ORDERS),
-    ("broker/fill_scheduler.py", "_normalize_history_date", BUSINESS): (1, ORDERS),
-    ("broker/fill_scheduler.py", "_poll_and_apply", BUSINESS): (1, ORDERS),
-    ("broker/mock.py", "_expire_stop_limits", BUSINESS): (2, ORDERS),
-    ("core/time.py", "business_date_kst", KST): (1, ORDERS),
-    ("trade/order_tracker.py", "open_submitted", BUSINESS): (1, ORDERS),
     # 아직 안 옮김: 성과의 집계, 거래와 자산과 주문 이력의 조회
     ("cli/commands/trade.py", "", KST): (1, TOTALS),
     ("cli/commands/trade.py", "_run_list", KST): (2, TOTALS),
@@ -138,6 +134,7 @@ ALLOWED: dict[Site, tuple[int, str]] = {
 "자리마다 (수, 까닭)."
 
 DEFINITION = "account/timezone.py"
+ASKED = "self._tracker.day_zone(self._account_id)"
 ORIGINS = Counter(
     {
         # 정의: 실제 시장의 타입은 프리셋, 그 밖은 저장된 값, 읽지 못했으면 한국 시각
@@ -166,6 +163,45 @@ ORIGINS = Counter(
         (REPORT, "run_once", "local_date <- self._zone"): 1,
         (REPORT, "run_once", "day_bounds <- self._zone"): 1,
         (REPORT, "_next_run", "local_date <- zone"): 2,
+        # 계좌 서비스: 메모리의 계좌의 하루, 어댑터의 설정의 마지막 칸
+        (ACCOUNTS, "day_zone", "day_zone(account)"): 1,
+        (ACCOUNTS, "_build_broker_adapter", "day_zone(account)"): 1,
+        (ACCOUNTS, "_build_broker_adapter", "day_zone: day_zone(account)"): 1,
+        # 추적기: 제품의 배선은 하나이고 기본값은 계좌를 읽지 못한 것과 같다
+        ("main.py", "_init_trading", "OrderTracker <- s.account_service.day_zone"): 1,
+        (TRACKER, "__init__", "day_zone(None)"): 1,
+        (TRACKER, "__init__", "zone = day_zone"): 1,
+        (TRACKER, "day_zone", "self._day_zone(account_id)"): 1,
+        (TRACKER, "open_submitted", "self.day_zone(event.account_id)"): 1,
+        (
+            TRACKER,
+            "open_submitted",
+            "business_date <- self.day_zone(event.account_id)",
+        ): 1,
+        (TIME, "business_date", "local_date <- zone"): 1,
+        # 체결 스케줄러: 폴마다 추적기에게 한 번 묻고 그것을 넘긴다
+        (POLLER, "_poll_and_apply", ASKED): 1,
+        (POLLER, "_poll_and_apply", f"zone = {ASKED}"): 1,
+        **{
+            (POLLER, "_poll_and_apply", f"{called} <- zone"): 1
+            for called in (
+                "business_date",
+                "_late_fill_watch_since",
+                "_normalize_history_date",
+                "_watch_stop_limits",
+            )
+        },
+        (POLLER, "_watch_stop_limits", "_normalize_history_date <- zone"): 1,
+        (POLLER, "_normalize_history_date", "business_date <- zone"): 1,
+        (POLLER, "_late_fill_watch_since", "day_bounds <- zone"): 1,
+        # 가짜 증권사: 설정만으로 만든 어댑터의 기본값
+        (FAKE, "__init__", "account_zone('Asia/Seoul')"): 1,
+        (
+            FAKE,
+            "__init__",
+            "zone = config.get('day_zone', account_zone('Asia/Seoul'))",
+        ): 1,
+        (FAKE, "_expire_stop_limits", "business_date <- self._day_zone"): 2,
     }
 )
 "하루의 시간대가 오는 자리. 뒤의 하위 이슈는 ``day_zone`` 을 부르는 행만 더한다."
@@ -278,8 +314,9 @@ def callers(sources: dict[str, str], name: str, called: str) -> Counter[str]:
 def zone_origins(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
     """하루의 시간대가 오는 자리마다 (파일, 함수, 식)과 그 수.
 
-    이름에서 시간대를 얻는 호출, 정의를 부르는 호출, 하루의 함수 둘이 받는 시간대,
-    스케줄러가 받는 시간대, ``zone`` 이라는 이름과 속성에 넣는 값을 본다.
+    이름에서 시간대를 얻는 호출, 정의를 부르는 호출, 하루의 함수들이 받는 시간대,
+    두 스케줄러와 추적기가 받는 시간대, 설정의 ``day_zone`` 칸, ``ZONES`` 의 이름과
+    속성에 넣는 값을 본다.
     """
     found: Counter[tuple[str, str, str]] = Counter()
     for name, source in sources.items():
@@ -289,21 +326,69 @@ def zone_origins(sources: dict[str, str]) -> Counter[tuple[str, str, str]]:
     return found
 
 
+ZONES = ("zone", "_zone", "_day_zone")
+BY_POSITION = {
+    "local_date",
+    "day_bounds",
+    "business_date",
+    "_normalize_history_date",
+    "_late_fill_watch_since",
+}
+"둘째 인자부터 시간대인 함수."
+BY_KEYWORD = {
+    "DailyReportScheduler": "zone",
+    "_watch_stop_limits": "zone",
+    "OrderTracker": "day_zone",
+}
+"시간대를 받는 이름 있는 인자."
+
+
 def _origins_of(node: ast.AST) -> Iterator[str]:
     if isinstance(node, ast.Call):
         called = _name(node.func)
-        if called in ("account_zone", "day_zone"):
+        if called in ("account_zone", "day_zone", "_day_zone"):
             yield ast.unparse(node)
-        elif called in ("local_date", "day_bounds"):
+        elif called in BY_POSITION:
             given = [*node.args[1:], *(k.value for k in node.keywords)]
             yield f"{called} <- {', '.join(map(ast.unparse, given))}"
-        elif called == "DailyReportScheduler":
-            zones = [k.value for k in node.keywords if k.arg == "zone"]
+        elif called in BY_KEYWORD:
+            zones = [k.value for k in node.keywords if k.arg == BY_KEYWORD[called]]
             yield f"{called} <- {', '.join(map(ast.unparse, zones))}"
+    elif isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values, strict=True):
+            if isinstance(key, ast.Constant) and key.value == "day_zone":
+                yield f"day_zone: {ast.unparse(value)}"
     elif isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if node.value and any(_name(t) in ("zone", "_zone") for t in targets):
+        if node.value and any(_name(t) in ZONES for t in targets):
             yield f"zone = {ast.unparse(node.value)}"
+
+
+def made_with(
+    sources: dict[str, str], called: str
+) -> dict[tuple[str, str], list[str | None]]:
+    """``called`` 를 부르는 자리마다 넘긴 이름 있는 인자. 위치 인자가 있으면 센다."""
+    return {
+        (name, scope): [*("*" for _ in node.args), *(k.arg for k in node.keywords)]
+        for name, source in sources.items()
+        for scope, node in _walk(ast.parse(source))
+        if isinstance(node, ast.Call) and _name(node.func) == called
+    }
+
+
+def adapter_config(sources: dict[str, str]) -> list[str]:
+    """어댑터의 설정의 칸을 적힌 차례로. ``**`` 로 푼 것은 그 식이다."""
+    [config] = [
+        node.value
+        for scope, node in _walk(ast.parse(sources[ACCOUNTS]))
+        if scope == "_build_broker_adapter"
+        and isinstance(node, ast.AnnAssign)
+        and isinstance(node.value, ast.Dict)
+    ]
+    return [
+        ast.literal_eval(key) if key is not None else f"**{ast.unparse(value)}"
+        for key, value in zip(config.keys, config.values, strict=True)
+    ]
 
 
 def timezone_updates(sources: dict[str, str]) -> Counter[tuple[str, str]]:
@@ -340,6 +425,56 @@ def test_the_report_and_the_engine_use_the_functions_of_the_day() -> None:
     assert callers(sources, ENGINE, "day_bounds") == {"_query_daily_realized_pnl": 1}
     assert callers(sources, REPORT, "local_date") == {"run_once": 1, "_next_run": 2}
     assert callers(sources, REPORT, "day_bounds") == {"run_once": 1}
+
+
+def test_the_orders_use_the_functions_of_the_day() -> None:
+    sources = _sources()
+    dated = {
+        name: found
+        for name in sources
+        if (found := callers(sources, name, "business_date"))
+    }
+    assert dated == {
+        TRACKER: {"open_submitted": 1},
+        POLLER: {"_poll_and_apply": 1, "_normalize_history_date": 1},
+        FAKE: {"_expire_stop_limits": 2},
+    }
+    assert callers(sources, POLLER, "_normalize_history_date") == {
+        "_poll_and_apply": 1,
+        "_watch_stop_limits": 1,
+    }
+    assert callers(sources, POLLER, "day_zone") == {"_poll_and_apply": 1}
+    assert callers(sources, POLLER, "account_zone") == {}
+
+
+def test_the_korean_business_date_is_called_only_by_the_domestic_adapter() -> None:
+    sources = _sources()
+    found = {
+        name: count
+        for name in sources
+        if (count := callers(sources, name, "business_date_kst").total())
+    }
+    assert found == {KIS: 4}
+
+
+def test_the_tracker_is_made_once_with_the_day_of_the_account_service() -> None:
+    assert made_with(_sources(), "OrderTracker") == {
+        ("main.py", "_init_trading"): ["db", "outbox", "day_zone"]
+    }
+
+
+def test_only_the_gateway_makes_the_submitted_event_and_the_clock_dates_it() -> None:
+    """시각을 넘기지 않으므로 늘 시간대가 있는 시각이다."""
+    [(where, given)] = made_with(_sources(), "OrderSubmittedEvent").items()
+    assert where == ("gateway/gateway.py", "_on_order_approved")
+    assert not {"timestamp", None, "*"} & set(given)
+
+
+def test_the_day_is_the_last_field_of_the_adapter_config() -> None:
+    """``broker_config`` 의 같은 이름의 칸이 덮지 못한다."""
+    fields = adapter_config(_sources())
+    assert fields[-2:] == ["**account.broker_config", "day_zone"]
+    assert "timezone" not in fields
 
 
 def test_every_zone_of_a_day_comes_from_the_one_definition() -> None:
@@ -435,6 +570,26 @@ def test_control_a_write_to_the_timezone_is_found() -> None:
         (REPORT, "self._zone = zone", "self._zone = UTC"),
         (REPORT, "day_bounds(today, self._zone)", "day_bounds(today, UTC)"),
         (DEFINITION, "account_zone(preset.timezone)", "account_zone(account.timezone)"),
+        (
+            "main.py",
+            "day_zone=s.account_service.day_zone",
+            "day_zone=lambda _: account_zone(s.timezone)",
+        ),
+        ("main.py", "            day_zone=s.account_service.day_zone,\n", ""),
+        (
+            ACCOUNTS,
+            '"day_zone": day_zone(account)',
+            '"day_zone": account_zone(account.timezone)',
+        ),
+        (
+            ACCOUNTS,
+            "return day_zone(account)",
+            "return account_zone(account.timezone)",
+        ),
+        (POLLER, ASKED, "account_zone('Asia/Seoul')"),
+        (POLLER, "today=today,\n            zone=zone", "today=today, zone=UTC"),
+        (TRACKER, "self._day_zone = day_zone", "self._day_zone = lambda _: UTC"),
+        (FAKE, "order.created_at, self._day_zone", "order.created_at, UTC"),
     ],
 )
 def test_control_another_origin_of_the_zone_is_found(
@@ -444,6 +599,52 @@ def test_control_another_origin_of_the_zone_is_found(
     assert old in sources[name]
     sources[name] = sources[name].replace(old, new, 1)
     assert zone_origins(sources) != ORIGINS
+
+
+def _changed(name: str, old: str, new: str) -> dict[str, str]:
+    sources = _sources()
+    assert old in sources[name]
+    sources[name] = sources[name].replace(old, new, 1)
+    return sources
+
+
+def test_control_the_korean_date_of_a_submit_is_found() -> None:
+    sources = _changed(TRACKER, "submitted_date=business_date(", "submitted_date=(")
+    sources[TRACKER] += "\n\ndef f(e):\n    return business_date_kst(e.timestamp)\n"
+    assert set(day_sites(sources) - _allowed()) == {(TRACKER, "f", BUSINESS)}
+    assert callers(sources, TRACKER, "business_date") == {}
+    assert callers(sources, TRACKER, "business_date_kst") == {"f": 1}
+
+
+def test_control_the_watch_that_reads_another_zone_is_found() -> None:
+    """스톱지정가의 감시의 둘째 호출만 바꾼다."""
+    sources = _sources()
+    head, tail = sources[POLLER].split("async def _watch_stop_limits", 1)
+    old = '_normalize_history_date(str(item.get("timestamp", "")), zone)'
+    assert tail.count(old) == 1
+    for new in (old.replace("zone", "UTC"), old.replace(", zone", "")):
+        sources[POLLER] = f"{head}async def _watch_stop_limits{tail.replace(old, new)}"
+        assert set(ORIGINS - zone_origins(sources)) == {
+            (POLLER, "_watch_stop_limits", "_normalize_history_date <- zone")
+        }
+
+
+def test_control_the_order_of_the_adapter_config_is_found() -> None:
+    line = '            "day_zone": day_zone(account),\n'
+    spread = "            **account.broker_config,\n"
+    sources = _changed(ACCOUNTS, spread + line, line + spread)
+    assert adapter_config(sources)[-1] == "**account.broker_config"
+    assert zone_origins(sources) == ORIGINS
+
+
+def test_control_another_tracker_or_a_dated_event_is_found() -> None:
+    sources = _sources()
+    sources["new.py"] = (
+        "def f(db, t):\n    OrderSubmittedEvent(timestamp=t)\n"
+        "    return OrderTracker(db)\n"
+    )
+    assert made_with(sources, "OrderTracker")["new.py", "f"] == ["*"]
+    assert made_with(sources, "OrderSubmittedEvent")["new.py", "f"] == ["timestamp"]
 
 
 def test_control_a_new_caller_of_the_day_is_found() -> None:

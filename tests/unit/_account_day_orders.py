@@ -15,7 +15,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, ClassVar
 
 import pytest
 
@@ -34,6 +35,7 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderFailedEvent,
     OrderRejectedEvent,
+    OrderSubmittedEvent,
     OrderValidatedEvent,
 )
 from ante.gateway import APIGateway
@@ -108,11 +110,13 @@ class Wire(MockBrokerAdapter):
 
 
 class Scripted(Wire):
-    """이력을 처음부터 목록으로 주는 증권사."""
+    """이력을 처음부터 목록으로 주는 증권사. 기동의 폴은 ``started_with`` 를 받는다."""
+
+    started_with: ClassVar[list[dict[str, Any]]] = []
 
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config)
-        self.rows = []
+        self.rows = list(self.started_with)
 
 
 def row(
@@ -300,6 +304,8 @@ async def daemon(
         )
         gateway.start()
         made = Daemon(services, gateway)
+        for left in await db.fetch_all("SELECT account_id FROM order_tracker"):
+            made.count[left["account_id"]] += 1
         for one in accounts:
             for flag in ALL_FLAGS:
                 services.runtime_readiness.mark_ready(one.account_id, flag)
@@ -320,6 +326,100 @@ async def daemon(
         if services.bot_manager is not None:
             await services.bot_manager.stop_all()
         await db.close()
+
+
+# ── DB 없이 도는 폴 ──
+
+
+def submitted(
+    account_id: str, order_id: str, number: str, **more: Any
+) -> OrderSubmittedEvent:
+    return OrderSubmittedEvent(
+        account_id=account_id,
+        order_id=order_id,
+        bot_id=BOT,
+        strategy_id="s1",
+        broker_order_id=number,
+        symbol="000001",
+        side="buy",
+        quantity=10.0,
+        order_type="limit",
+        price=100.0,
+        **more,
+    )
+
+
+class NoRows(OrderTracker):
+    """DB 없이 넘겨받은 날짜만 적는 추적기. 열린 스톱지정가 하나를 늘 답한다."""
+
+    open_date = "20240101"
+
+    def __init__(self, **day: Any) -> None:
+        super().__init__(None, **day)  # type: ignore[arg-type]
+        self.dates: list[str] = []
+        self.since: list[str] = []
+        self.before: list[str] = []
+
+    async def open(self, *, submitted_date: str, **_: Any) -> None:
+        self.dates.append(submitted_date)
+
+    async def get_open_orders(self, account_id: str) -> Any:
+        return [
+            SimpleNamespace(
+                order_id="o",
+                broker_order_id="7",
+                submitted_date=self.open_date,
+                order_type="stop_limit",
+            )
+        ]
+
+    async def get_late_fill_watch(self, account_id: str, terminal_since: str) -> Any:
+        self.since.append(terminal_since)
+        return []
+
+    async def expire_stale(self, account_id: str, before_date: str) -> int:
+        self.before.append(before_date)
+        return 0
+
+
+class Polled:
+    """이력의 행마다 체결의 반영과 스톱지정가의 감시가 받은 날짜를 적는 폴."""
+
+    def __init__(self, tracker: NoRows) -> None:
+        self.tracker = tracker
+        self.asked: list[Any] = []
+        self.applied: list[str] = []
+        self.watched: list[str] = []
+        self.rows: list[dict[str, Any]] = []
+        self.scheduler = self.fresh()
+
+    def fresh(self) -> FillReconcileScheduler:
+        """성공한 폴이 아직 없는 스케줄러."""
+        made = FillReconcileScheduler(
+            broker=self,  # type: ignore[arg-type]
+            order_tracker=self.tracker,
+            fill_applier=self,  # type: ignore[arg-type]
+            account_id=ACCT,
+        )
+        made._stop_limit_watch = self  # type: ignore[assignment]
+        return made
+
+    held: tuple[Any, ...] = ()
+
+    async def get_order_history(self, from_date: str, to_date: str) -> Any:
+        self.asked.append((from_date, to_date))
+        return self.rows
+
+    async def apply_cumulative(self, *, submitted_date: str, **_: Any) -> float:
+        self.applied.append(submitted_date)
+        return 0.0
+
+    def suspects(self, poll: Any) -> list[Any]:
+        self.watched.extend(r.date for r in poll.rows)
+        return []
+
+    def judge(self, poll: Any, unknown: Any) -> None:
+        """판정하지 않는다."""
 
 
 def at(manual: Any, moment: datetime) -> None:
