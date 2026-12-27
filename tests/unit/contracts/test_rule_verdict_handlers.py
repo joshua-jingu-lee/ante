@@ -6,6 +6,8 @@
 - 판정의 길의 파일에서 예외를 받는 자리는 종류와 무관하게 까닭과 함께 적은 목록과
   같다.
 - 장치가 기대는 사실과 차례가 지켜진다.
+- 정정의 승인을 세우고, 되돌리고, 읽는 자리가 하나씩이고 승인은 판정의 마지막 문장이다
+  (#3911). 룰의 결과가 주문을 막는지는 ``refuses`` 하나로 정한다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 붉어지는지 본다.
 """
@@ -116,6 +118,43 @@ EXCEPTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     (_GATE, "active_trading_blocked"): ((_ANY,), "읽지 못한 준비는 막는다"),
 }
 """예외를 받는 자리마다 받는 종류(소스의 차례)와 까닭."""
+
+APPROVALS = [
+    (_ENGINE, "_approve", "object.__setattr__(event, '_approved', True)"),
+    (
+        _GATEWAY,
+        "APIGateway._on_order_modify",
+        "getattr(event, '_approved', False)",
+    ),
+    (
+        _GATEWAY,
+        "APIGateway._on_order_modify",
+        "object.__setattr__(event, '_approved', False)",
+    ),
+]
+"""정정의 승인의 표지를 다루는 자리 전부."""
+
+APPROVERS = [
+    ("cli/commands/approval.py", "approve"),
+    (_ENGINE, "RuleEngine._on_order_modify"),
+    ("treasury/treasury.py", "Treasury._on_order_validated"),
+]
+"""``_approve`` 라는 이름을 쓰는 자리. 엔진의 것 말고는 이름만 같다(결재, 자금)."""
+
+JUDGES = {
+    "RuleEngine.evaluate": 3,
+    "RuleEngine._aggregate_results": 1,
+    "RuleEngine._on_order_request": 1,
+    "RuleEngine._on_order_modify": 1,
+}
+"""엔진에서 룰의 결과가 주문을 막는지를 ``refuses`` 에 묻는 자리의 수."""
+
+NAMED_RESULTS = {
+    ("RuleEngine._aggregate_results", "PASS"): (1, "종합의 처음 값"),
+    ("RuleEngine._aggregate_results", "WARN"): (2, "막지 않는 결과에서 경고를 고른다"),
+    ("RuleEngine._on_order_request", "WARN"): (2, "승인한 뒤의 경고의 알림"),
+}
+"""엔진이 ``RuleResult`` 의 값을 직접 쓰는 자리의 수와 까닭."""
 
 type _Sources = Mapping[str, str]
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -251,6 +290,74 @@ def claims(sources: _Sources) -> set[tuple[str, str, str]]:
     }
 
 
+def approvals(sources: _Sources) -> list[tuple[str, str, str]]:
+    """정정의 승인의 표지의 이름이 나오는 자리마다 그 호출(호출이 아니면 그 글)."""
+    found, within = [], set()
+    for path, owner, node in _nodes(sources):
+        if isinstance(node, ast.Call):
+            named = [a for a in node.args if _is_approval(a)]
+            within |= {id(a) for a in named}
+            found += [(path, owner, ast.unparse(node)) for _ in named]
+        elif _is_approval(node) and id(node) not in within:
+            found.append((path, owner, ast.unparse(node)))
+    return sorted(found)
+
+
+def _is_approval(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return bool(node.value == "_approved")
+    return _name(node) == "_approved"
+
+
+def approvers(sources: _Sources) -> list[tuple[str, str]]:
+    """``_approve`` 를 부르거나 꺼내는 자리."""
+    return sorted(
+        (path, owner)
+        for path, owner, node in _nodes(sources)
+        if isinstance(node, ast.Name | ast.Attribute | ast.alias)
+        and "_approve" in (_name(node), getattr(node, "name", ""))
+    )
+
+
+def judges(sources: _Sources) -> Counter[str]:
+    """엔진에서 ``refuses`` 를 부르는 자리."""
+    return Counter(
+        owner
+        for _, owner, node in _nodes(sources, _ENGINE)
+        if isinstance(node, ast.Call) and _name(node.func) == "refuses"
+    )
+
+
+def named_results(sources: _Sources) -> Counter[tuple[str, str]]:
+    """엔진에서 ``RuleResult`` 의 값을 직접 쓰는 자리."""
+    return Counter(
+        (owner, node.attr)
+        for _, owner, node in _nodes(sources, _ENGINE)
+        if isinstance(node, ast.Attribute) and _name(node.value) == "RuleResult"
+    )
+
+
+def unreturned(sources: _Sources) -> list[int]:
+    """정정의 판정에서 거부를 낸 뒤 돌아가지 않는 갈래."""
+    return [
+        node.lineno
+        for node in ast.walk(_function(sources, _ENGINE, "_on_order_modify"))
+        if isinstance(node, ast.If)
+        and any("_reject_modify" in ast.unparse(s) for s in node.body)
+        and not isinstance(node.body[-1], ast.Return)
+    ]
+
+
+def copiers(sources: _Sources) -> set[str]:
+    """``copy`` 를 가져오는 파일. 사본에는 표지가 옮겨 갈 수 있다."""
+    return {
+        path
+        for path, _, node in _nodes(sources)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        and "copy" in (getattr(node, "module", ""), *(a.name for a in node.names))
+    }
+
+
 def disorders(sources: _Sources) -> list[str]:
     """장치가 기대는 차례 가운데 서지 않는 것."""
     found = []
@@ -272,12 +379,26 @@ def disorders(sources: _Sources) -> list[str]:
     ]:
         found.append("장치의 차례")
     asked = _body(_function(sources, _GATEWAY, "_on_order_modify"))
-    before = [s for s in asked if not isinstance(s, ast.FunctionDef)][:2]
-    if [ast.unparse(s) for s in before] != [
+    plain = [
+        s for s in asked if not isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef)
+    ]
+    kind, refused, account, approved, used = plain[:5]
+    if [ast.unparse(s) for s in (kind, refused, account, used)] != [
         "if not isinstance(event, OrderModifyEvent):\n    return",
         "if getattr(event, '_consumed', False):\n    return",
-    ]:
+        "account_id = event.account_id",
+        "object.__setattr__(event, '_approved', False)",
+    ] or not (
+        isinstance(approved, ast.If)
+        and ast.unparse(approved.test)
+        == "getattr(event, '_approved', False) is not True"
+        and isinstance(approved.body[-1], ast.Return)
+        and not approved.orelse
+    ):
         found.append("게이트웨이의 차례")
+    last = _body(_function(sources, _ENGINE, "_on_order_modify"))[-1]
+    if ast.unparse(last) != "_approve(event)":
+        found.append("승인이 판정의 마지막 문장이 아니다")
     return found
 
 
@@ -344,6 +465,35 @@ def test_a_refused_modify_stays_refused() -> None:
             "APIGateway._on_order_modify",
             "getattr(event, '_consumed', False)",
         ),
+    }
+
+
+def test_the_approval_of_a_modify_is_handled_only_at_the_listed_places() -> None:
+    """승인을 세우고, 되돌리고, 읽는 자리가 하나씩이다."""
+    assert approvals(_sources()) == APPROVALS
+
+
+def test_the_approval_is_given_in_one_place() -> None:
+    assert approvers(_sources()) == APPROVERS
+
+
+def test_a_refused_modify_goes_no_further() -> None:
+    assert unreturned(_sources()) == []
+
+
+def test_nothing_in_the_source_copies_an_object() -> None:
+    assert copiers(_sources()) == set()
+
+
+def test_the_meaning_of_a_result_is_asked_in_one_function() -> None:
+    """룰의 결과가 주문을 막는지는 ``refuses`` 에만 묻는다.
+
+    승인의 이벤트를 만드는 자리와 ``submit_order`` 를 부르는 자리의 수는
+    ``test_order_type_definitions`` 가 잠근다.
+    """
+    assert judges(_sources()) == JUDGES
+    assert named_results(_sources()) == {
+        site: count for site, (count, _) in NAMED_RESULTS.items()
     }
 
 
@@ -447,3 +597,72 @@ def test_a_guard_out_of_order_is_found(change: Callable[[str], str]) -> None:
 def test_a_gateway_out_of_order_is_found() -> None:
     line = 'if getattr(event, "_consumed", False):\n            return\n'
     assert len(disorders(_changed(_GATEWAY, line, "pass\n"))) == 1
+
+
+_USED = '        object.__setattr__(event, "_approved", False)\n'
+_GIVEN = "        _approve(event)\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        (_GATEWAY, _USED, ""),
+        (_GATEWAY, _USED, f"        await self._warm()\n{_USED}"),
+        (_GATEWAY, '"_approved", False) is not True', '"_approved", True) is not True'),
+        (_ENGINE, _GIVEN, ""),
+        (_ENGINE, _GIVEN, f"{_GIVEN}        self._told()\n"),
+    ],
+    ids=["kept", "waited", "granted", "never", "not_last"],
+)
+def test_an_approval_out_of_order_is_found(path: str, old: str, new: str) -> None:
+    assert len(disorders(_changed(path, old, new))) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'object.__setattr__(event, "_approved", True)',
+        "event._approved = True",
+        'NAME = "_approved"',
+        "print(event._approved)",
+    ],
+)
+def test_another_place_for_the_approval_is_found(line: str) -> None:
+    text = _sources()["rule/manager.py"]
+    changed = {
+        **_sources(),
+        "rule/manager.py": f"{text}\n\ndef _f(event):\n    {line}\n",
+    }
+    assert len(approvals(changed)) == len(APPROVALS) + 1
+
+
+@pytest.mark.parametrize(
+    "line", ["from ante.rule.engine import _approve", "engine._approve(event)"]
+)
+def test_another_approver_is_found(line: str) -> None:
+    text = _sources()["rule/manager.py"]
+    changed = {
+        **_sources(),
+        "rule/manager.py": f"{text}\n\ndef _f(event):\n    {line}\n",
+    }
+    assert len(approvers(changed)) == len(APPROVERS) + 1
+
+
+def test_a_refusal_without_a_return_is_found() -> None:
+    line = "            await self._reject_modify(event, result.rejection_reason)\n"
+    changed = _changed(_ENGINE, f"{line}            return\n", line)
+    assert len(unreturned(changed)) == 1
+
+
+def test_a_result_compared_directly_is_found() -> None:
+    old = "if refuses(result.overall_result):"
+    changed = _changed(_ENGINE, old, "if result.overall_result is RuleResult.BLOCK:")
+    assert judges(changed) != JUDGES
+    assert named_results(changed) != named_results(_sources())
+
+
+@pytest.mark.parametrize("line", ["import copy", "from copy import copy as twin"])
+def test_a_copy_is_found(line: str) -> None:
+    text = _sources()["rule/manager.py"]
+    changed = {**_sources(), "rule/manager.py": f"{text}\n{line}\n"}
+    assert copiers(changed) == {"rule/manager.py"}

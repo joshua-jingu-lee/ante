@@ -2,20 +2,46 @@
 
 - 규칙이 승인한 정정의 결과는 ``fixtures/rule_verdict_table.json`` 의 글과 같다. 그
   표(``test_rule_verdict_unchanged``)가 보지 않는 승인의 길을 여기서 본다.
+- 승인이 없는 정정은 ``modify_not_approved`` 하나로 끝난다. 승인은 한 번만 쓰고, 거부가
+  승인을 이긴다.
+- 룰의 결과가 ``RuleResult`` 의 값이 아니면 새 주문과 정정 모두 거부로 끝난다.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ante.account.models import TradingMode
-from ante.rule.base import RuleResult
-from tests.unit._rule_verdict_rig import ACCOUNT, STRATEGY, Bench, ScriptedRule, bench
+from ante.eventbus.events import (
+    BotStopEvent,
+    OrderModifyEvent,
+    OrderModifyRejectedEvent,
+)
+from ante.eventbus.history import _event_to_dict
+from ante.rule import base
+from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
+from ante.rule.engine import RuleEngine
+from tests.unit._rule_verdict_rig import (
+    ACCOUNT,
+    LOT,
+    MODIFY,
+    MODIFY_ERROR,
+    MODIFY_PRICE,
+    NEW,
+    NEW_ERROR,
+    STRATEGY,
+    Bench,
+    ScriptedRule,
+    bench,
+)
 from tests.unit.test_rule_verdict_unchanged import _written
 
+NOT_APPROVED = "modify_not_approved"
 SIDES = ("buy", "sell")
 
 
@@ -80,3 +106,276 @@ async def test_an_approved_modify_ends_as_written(
         seen.assert_addressed()
         assert seen.outcome == (0, 1, [])
         assert "\n".join(seen.trace()) == _written()[f"modify/{side}/plain/pass"]
+
+
+# ── 승인이 없는 정정 ──
+
+
+def _gateway_only(made: Bench) -> None:
+    """엔진의 정정의 구독을 푼다."""
+    made.desk.bus.unsubscribe(OrderModifyEvent, made.engine._on_order_modify)
+    assert [p for p, _ in made.desk.bus.get_handlers(OrderModifyEvent)] == [50]
+
+
+def _stands_in(made: Bench, handler: Callable[..., Any], priority: int) -> None:
+    _gateway_only(made)
+    made.desk.bus.subscribe(OrderModifyEvent, handler, priority=priority)
+
+
+def _other_account(made: Bench) -> None:
+    _gateway_only(made)
+    RuleEngine(made.desk.bus, account_id="other").start()
+
+
+def _silent(made: Bench) -> None:
+    async def quiet(event: Any) -> None:
+        """아무 표지도 남기지 않는다."""
+
+    _stands_in(made, quiet, 100)
+
+
+def _engine_last(made: Bench) -> None:
+    """룰이 통과를 내는 엔진이 게이트웨이의 뒤에 받는다."""
+    _stands_in(made, made.engine._on_order_modify, 10)
+
+
+UNAPPROVED: dict[str, Callable[[Bench], None]] = {
+    "no_engine": _gateway_only,
+    "other_accounts_engine": _other_account,
+    "silent_handler": _silent,
+    "passing_engine_after_the_gateway": _engine_last,
+}
+
+
+async def _refused(made: Bench, side: str, event: Any = None) -> None:
+    """요청 없이 거부 하나와 전략의 통보 하나로 끝나고 원주문은 그대로다."""
+    before = await made.desk.tracker.get(made.order_id)
+    seen = await made.publish(event or made.modify())
+    seen.assert_addressed()
+    assert seen.outcome == (0, 0, [NOT_APPROVED])
+    [refused] = seen.of(OrderModifyRejectedEvent)
+    assert (refused.account_id, refused.price) == (ACCOUNT, MODIFY_PRICE)
+    assert [(u["status"], u["reason"]) for u in seen.updates] == [
+        ("modify_rejected", NOT_APPROVED)
+    ]
+    after = await made.desk.tracker.get(made.order_id)
+    assert before == after
+    assert after is not None
+    assert (after.status, after.side) == ("open", side)
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("case", UNAPPROVED)
+async def test_a_modify_without_an_approval_is_refused(
+    made: Bench, case: str, side: str
+) -> None:
+    await made.rest(side)
+    made.reset()
+    made.rule(RuleResult.PASS)
+    UNAPPROVED[case](made)
+    event = made.modify()
+    await _refused(made, side, event)
+    assert bool(made.scripted and made.scripted.seen) is (
+        case == "passing_engine_after_the_gateway"
+    )
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_the_approval_follows_the_subscription_of_the_engine(
+    made: Bench, side: str
+) -> None:
+    """등록의 앞과 푼 뒤의 정정은 거부되고, 등록된 동안의 정정은 나간다."""
+    await made.rest(side)
+    made.reset()
+    made.rule(RuleResult.PASS)
+    _gateway_only(made)
+    await _refused(made, side)
+    made.desk.bus.subscribe(
+        OrderModifyEvent, made.engine._on_order_modify, priority=100
+    )
+    assert (await made.publish(made.modify())).outcome == (0, 1, [])
+    _gateway_only(made)
+    await _refused(made, side)
+
+
+async def test_a_modify_without_an_approval_leaves_an_error_log(
+    made: Bench, caplog: pytest.LogCaptureFixture
+) -> None:
+    await made.rest("sell")
+    _gateway_only(made)
+    with caplog.at_level("ERROR", logger="ante.gateway.gateway"):
+        await _refused(made, "sell")
+    [record] = caplog.records
+    assert made.order_id in record.getMessage()
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_an_approval_is_used_once(made: Bench, side: str) -> None:
+    """나간 정정의 객체를 다시 내면 새 판정이 없는 한 거부된다."""
+    await made.rest(side)
+    made.reset()
+    rule = made.rule(RuleResult.PASS)
+    event = made.modify()
+    assert (await made.publish(event)).outcome == (0, 1, [])
+    assert (await made.publish(event)).outcome == (0, 1, [])
+    assert len(rule.seen) == 2
+    _gateway_only(made)
+    await _refused(made, side, event)
+    assert len(rule.seen) == 2
+
+
+async def test_an_approval_is_used_even_if_the_request_does_not_go_out(
+    made: Bench,
+) -> None:
+    """승인된 뒤 게이트웨이의 확인에 걸린 정정도 승인을 쓴 것이다."""
+    await made.rest("sell")
+    made.reset()
+    event = made.modify(quantity=LOT + 1)
+    seen = await made.publish(event)
+    assert seen.outcome == (0, 0, ["modify_qty_change_unsupported"])
+    _gateway_only(made)
+    await _refused(made, "sell", event)
+
+
+async def test_a_copy_of_an_approved_modify_is_not_approved(made: Bench) -> None:
+    """새로 만든 이벤트는 승인을 물려받지 않는다."""
+    await made.rest("sell")
+    made.reset()
+    event = made.modify()
+    await made.engine._on_order_modify(event)
+    assert getattr(event, "_approved", None) is True
+    _gateway_only(made)
+    await _refused(made, "sell", dataclasses.replace(event))
+
+
+@pytest.mark.parametrize("mark", [1, "True", None, False])
+async def test_only_true_is_an_approval(made: Bench, mark: object) -> None:
+    await made.rest("sell")
+    _gateway_only(made)
+    event = made.modify()
+    object.__setattr__(event, "_approved", mark)
+    await _refused(made, "sell", event)
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("order", ["refused_first", "approved_first"])
+async def test_a_refusal_wins_over_an_approval(
+    made: Bench, order: str, side: str
+) -> None:
+    """한 계좌를 엔진 둘이 판정하면 하나의 거부로 나가지 않는다."""
+    await made.rest(side)
+    made.reset()
+    second = RuleEngine(
+        made.desk.bus, account_id=ACCOUNT, order_tracker=made.desk.tracker
+    )
+    results = (RuleResult.REJECT, RuleResult.PASS)
+    if order == "approved_first":
+        results = (RuleResult.PASS, RuleResult.REJECT)
+    made.rule(results[0])
+    second.add_account_rule(ScriptedRule(results[1]))
+    made.desk.bus.subscribe(OrderModifyEvent, second._on_order_modify, priority=90)
+    event = made.modify()
+    assert (await made.publish(event)).outcome == (0, 0, ["scripted reject"])
+    assert getattr(event, "_approved", None) is True
+    assert getattr(event, "_consumed", None) is True
+
+
+async def test_the_marks_are_not_stored(made: Bench) -> None:
+    """표지는 저장되는 글에 실리지 않는다."""
+    await made.rest("sell")
+    made.reset()
+    plain = made.modify()
+    before = _event_to_dict(plain)
+    await made.engine._on_order_modify(plain)
+    assert getattr(plain, "_approved", None) is True
+    written = {**_event_to_dict(plain), "symbol": "", "side": ""}
+    assert written == before
+    assert not {"_approved", "_consumed"} & {
+        f.name for f in dataclasses.fields(OrderModifyEvent)
+    }
+
+
+# ── 모르는 결과 ──
+
+
+class _Odd(Rule):
+    """``RuleResult`` 의 값이 아닌 결과를 내는 룰."""
+
+    def __init__(self, result: Any) -> None:
+        super().__init__("odd", {"type": "test"})
+        self.result = result
+
+    def evaluate(self, context: RuleContext) -> RuleEvaluation:
+        return RuleEvaluation("odd", "odd", self.result, RuleAction.STOP_BOT, "odd")
+
+
+UNKNOWN: dict[str, Any] = {"word": "maybe", "none": None, "object": object()}
+NEIGHBOURS = ("alone", "after_a_pass", "before_a_pass")
+
+
+@pytest.mark.parametrize("neighbour", NEIGHBOURS)
+@pytest.mark.parametrize("tier", ["account", "strategy"])
+@pytest.mark.parametrize("kind", UNKNOWN)
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("lane", [NEW, MODIFY])
+async def test_an_unknown_result_is_not_a_pass(
+    made: Bench, lane: str, side: str, kind: str, tier: str, neighbour: str
+) -> None:
+    """모르는 결과는 룰의 조치 없이 거부 하나로 끝난다."""
+    if lane == MODIFY:
+        await made.rest(side)
+    made.reset()
+    rules: list[Rule] = [_Odd(UNKNOWN[kind])]
+    if neighbour == "after_a_pass":
+        rules.insert(0, ScriptedRule(RuleResult.PASS))
+    elif neighbour == "before_a_pass":
+        rules.append(ScriptedRule(RuleResult.PASS))
+    for rule in rules:
+        if tier == "account":
+            made.engine.add_account_rule(rule)
+        else:
+            made.engine.add_strategy_rule(STRATEGY, rule)
+    seen = await made.publish(made.request(side) if lane == NEW else made.modify())
+    seen.assert_addressed()
+    assert seen.outcome == (0, 0, [NEW_ERROR if lane == NEW else MODIFY_ERROR])
+    assert seen.of(BotStopEvent) == []
+
+
+REFUSES = {
+    RuleResult.PASS: False,
+    RuleResult.WARN: False,
+    RuleResult.BLOCK: True,
+    RuleResult.REJECT: True,
+}
+"""룰의 결과마다 주문을 막는지. 열거에 값을 더하면 여기에 처리를 적는다."""
+
+
+def test_every_result_has_its_meaning_written() -> None:
+    assert set(REFUSES) == set(RuleResult)
+    assert {result: base.refuses(result) for result in RuleResult} == REFUSES
+
+
+@pytest.mark.parametrize("kind", UNKNOWN)
+def test_the_meaning_of_an_unknown_result_is_an_error(kind: str) -> None:
+    with pytest.raises(AssertionError):
+        base.refuses(UNKNOWN[kind])
+
+
+@pytest.mark.parametrize("tier", ["account", "strategy"])
+@pytest.mark.parametrize("lane", [NEW, MODIFY])
+@pytest.mark.parametrize("result", list(RuleResult))
+async def test_both_lanes_follow_the_written_meaning(
+    made: Bench, result: RuleResult, lane: str, tier: str
+) -> None:
+    if lane == MODIFY:
+        await made.rest("sell")
+    made.reset()
+    rule = ScriptedRule(result)
+    if tier == "account":
+        made.engine.add_account_rule(rule)
+    else:
+        made.engine.add_strategy_rule(STRATEGY, rule)
+    seen = await made.publish(made.request("sell") if lane == NEW else made.modify())
+    passed = (int(lane == NEW), 1, [])
+    refused = (0, 0, [f"scripted {result.value}"])
+    assert seen.outcome == (refused if REFUSES[result] else passed)
