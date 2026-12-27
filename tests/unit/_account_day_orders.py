@@ -153,6 +153,9 @@ def live(
     return given
 
 
+UNCOMPARED = {"trade_id", "currency", "exchange", "created_at", "updated_at"}
+
+
 class Daemon:
     def __init__(self, services: Any, gateway: APIGateway) -> None:
         self.services, self.gateway = services, gateway
@@ -230,7 +233,7 @@ class Daemon:
         return asked[before:]
 
     async def books(self, account_id: str = ACCT) -> dict[str, Any]:
-        """주문의 행과 체결과 보유와 예산. 계좌 ID와 주문 ID의 앞은 뺀다."""
+        """주문의 행과 체결과 보유와 예산. 계좌의 이름과 DB의 시계의 칸은 뺀다."""
         db, budget = self.services.db, self.treasury(account_id).get_budget(BOT)
         rows = {}
         for table, by in (
@@ -242,7 +245,7 @@ class Daemon:
                 {
                     k: v.replace(account_id, "") if isinstance(v, str) else v
                     for k, v in dict(r).items()
-                    if k not in ("trade_id", "currency", "exchange")
+                    if k not in UNCOMPARED
                 }
                 for r in await db.fetch_all(
                     f"SELECT * FROM {table} WHERE account_id = ? ORDER BY {by}",
