@@ -595,8 +595,15 @@ class TestNewYork:
                 ["2026-11-01T05:30", "2026-11-02T06:30", "2026-11-03T06:30"],
                 ["2026-11-01", "2026-11-02", "2026-11-03"],
             ),
+            # 두 번째 01:10 에 뜬다. 그 날의 첫 01:30 은 지났다
+            (
+                "01:00",
+                "2026-11-01T06:10",
+                ["2026-11-02T06:30", "2026-11-03T06:30"],
+                ["2026-11-02", "2026-11-03"],
+            ),
         ],
-        ids=["after-midnight", "missing-time", "repeated-time"],
+        ids=["after-midnight", "missing-time", "repeated-time", "second-pass"],
     )
     async def test_the_run_of_unusual_closes(
         self,
@@ -734,6 +741,87 @@ class TestAssembly:
         async with books(tmp_path / "a.db", given) as made:
             task = made.scheduler._task
             assert task is not None and not task.done()
+
+    @pytest.mark.parametrize(
+        ("zone", "day", "start", "end"),
+        [
+            ("Asia/Kolkata", "2026-07-15", "2026-07-14T18:30", "2026-07-15T18:30"),
+            ("Asia/Kathmandu", "2026-07-15", "2026-07-14T18:15", "2026-07-15T18:15"),
+        ],
+    )
+    async def test_a_zone_that_is_not_on_the_hour(
+        self, zone: str, day: str, start: str, end: str
+    ) -> None:
+        """30분과 45분 단위의 시간대의 하루의 경계."""
+        made = Asked(account("mock", zone))
+        for moment, inside in (
+            (utc(start) - TICK, False),
+            (utc(start), True),
+            (utc(end) - TICK, True),
+            (utc(end), False),
+        ):
+            for lane in ORDERS:
+                with clock.use_clock(ManualClock(moment)):
+                    got = await made.ask(lane, "buy")
+                assert (got == (day, asked(utc(start)), asked(utc(end)))) is inside
+
+    @pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["seoul", "new-york"])
+    async def test_two_accounts_keep_their_own_day(
+        self, monkeypatch: pytest.MonkeyPatch, order: tuple[int, int]
+    ) -> None:
+        """한 조립의 두 계좌가 제 시간대와 제 마감의 보고와 제 한도의 하루를 쓴다."""
+        seoul = account("test", SEOUL, close="15:30")
+        york = account("mock", NEW_YORK, close="20:00")
+        seoul.account_id, york.account_id = "in-seoul", "in-york"
+        both = [(seoul, york)[n] for n in order]
+        reported: list[str] = []
+        services = main_module.Services(
+            eventbus=SimpleNamespace(publish=_recording(reported)),  # type: ignore[arg-type]
+            account_service=SimpleNamespace(list=AsyncMock(return_value=both)),
+            trade_recorder=AsyncMock(get_trades=AsyncMock(return_value=[])),
+        )
+        await main_module._init_daily_report_scheduler(services)
+        schedulers = services.daily_report_schedulers
+        try:
+            got = {}
+            for account_id, scheduler in schedulers.items():
+                manual = ManualClock(utc("2026-07-15T03:00"))
+                waits = Waits(monkeypatch, manual)
+                with clock.use_clock(manual):
+                    await waits.loop(scheduler, 2)
+                got[account_id] = (waits.woke, reported[-2:])
+        finally:
+            for scheduler in schedulers.values():
+                await scheduler.stop()
+        assert got == {
+            "in-seoul": (
+                [utc("2026-07-15T07:00"), utc("2026-07-16T07:00")],
+                ["2026-07-15", "2026-07-16"],
+            ),
+            "in-york": (
+                [utc("2026-07-16T00:30"), utc("2026-07-17T00:30")],
+                ["2026-07-15", "2026-07-16"],
+            ),
+        }
+
+        bus = EventBus()
+        engines = [Asked(given, bus=bus) for given in both]
+        days = {}
+        with clock.use_clock(ManualClock(utc("2026-07-15T15:30"))):
+            for made in engines:
+                for lane in ORDERS:
+                    days[made.account_id, lane] = await made.ask(lane, "buy")
+        for lane in ORDERS:
+            assert days["in-seoul", lane] == (
+                "2026-07-16",
+                "2026-07-15T15:00:00+00:00",
+                "2026-07-16T15:00:00+00:00",
+            )
+            assert days["in-york", lane] == (
+                "2026-07-15",
+                "2026-07-15T04:00:00+00:00",
+                "2026-07-16T04:00:00+00:00",
+            )
 
 
 # ── 어긋난 채 저장된 실제 시장의 계좌 ──
