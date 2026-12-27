@@ -501,7 +501,7 @@ class TestBrokerAdapter(BrokerAdapter):
         ]
 
     def get_commission_info(self) -> CommissionInfo:
-        """수수료율 정보 (KIS 동일: 0.015%, 매도세 0.23%)."""
+        """설정이 준 수수료율."""
         return self._commission
 
     def _apply_slippage(self, price: float, side: str) -> float:

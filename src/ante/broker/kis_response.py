@@ -1,12 +1,14 @@
 """KIS 응답 본문의 필드를 한 입구에서 읽는 모델.
 
-공통 필드·신규 주문·연속 조회·토큰·잔고·보유·매수 가능·현재가·주문·체결."""
+공통 필드·신규 주문·연속 조회·토큰·잔고·보유·매수 가능·현재가·봉·주문·체결."""
 
 from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from ante.core.price import is_valid_price
@@ -15,6 +17,10 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
 MALFORMED_OUTPUT = "응답의 출력을 해석하지 못했다"
+_KST = timezone(timedelta(hours=9))
+_KOREA_AHEAD = (timedelta(hours=13), timedelta(hours=14))
+_STAMP = re.compile(r"[0-9]{14}")
+_VOLUME_END = 2**63
 
 
 def text_or_empty(value: object) -> str:
@@ -90,6 +96,24 @@ def _cursor(value: Any) -> str:
     if not isinstance(value, str):
         raise _malformed()
     return value.strip()
+
+
+def _require_listed(answered: object, listed: str) -> None:
+    """``rsym``이 채워져 있으면 첫 글자를 뺀 나머지가 물은 종목이어야 한다."""
+    symbol = _text(answered).strip()
+    if symbol and symbol[1:] != listed:
+        raise _malformed()
+
+
+def _stamp(day: object, time: object) -> datetime:
+    """8자리의 날짜와 6자리의 시각(다른 글이거나 없는 날이면 해석 오류)."""
+    text = _text(day) + _text(time)
+    if len(_text(day)) != 8 or not _STAMP.fullmatch(text):
+        raise _malformed()
+    try:
+        return datetime.strptime(text, "%Y%m%d%H%M%S")
+    except ValueError:
+        raise _malformed() from None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -412,13 +436,124 @@ class KISOverseasPrice:
         output = body.get("output")
         if not isinstance(output, dict):
             raise _malformed()
-        answered = _text(output.get("rsym", "")).strip()
-        if answered and answered[1:] != listed:
-            raise _malformed()
+        _require_listed(output.get("rsym", ""), listed)
         price = _required_amount(output.get("last"))
         if not is_valid_price(price):
             raise _malformed()
         return cls(price=price)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasBar:
+    """해외 봉의 행 하나. 시각은 일봉이면 현지 날짜의 00:00 UTC, 분봉이면 시작의 UTC.
+
+    ``cursor``는 이 봉을 기준으로 다시 물을 때의 글(일봉은 날짜, 분봉은 현지 날짜와
+    시각)이다. 행의 꼴과 값이 규칙을 어기면 해석 오류(``json.JSONDecodeError``)다.
+    """
+
+    timestamp: datetime
+    cursor: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+
+    @classmethod
+    def from_row(cls, row: object, *, minutes: bool) -> KISOverseasBar | None:
+        """행 하나를 읽는다(쓰는 칸이 모두 빈 글이면 ``None``)."""
+        if not isinstance(row, dict):
+            raise _malformed()
+        clock = ("xymd", "xhms", "kymd", "khms") if minutes else ("xymd",)
+        last = ("last", "evol") if minutes else ("clos", "tvol")
+        moments = [row.get(key) for key in clock]
+        amounts = [row.get(key) for key in ("open", "high", "low", *last)]
+        if all(value == "" for value in moments + amounts):
+            return None
+        if minutes:
+            local, korea = _stamp(*moments[:2]), _stamp(*moments[2:])
+            if korea - local not in _KOREA_AHEAD:
+                raise _malformed()
+            timestamp = korea.replace(tzinfo=_KST).astimezone(UTC)
+        else:
+            timestamp = _stamp(moments[0], "000000").replace(tzinfo=UTC)
+        opened, high, low, close, volume = map(_required_amount, amounts)
+        least = min(opened, high, low, close)
+        traded = close > 0 and (least > 0 or (volume == 0 and least == 0))
+        empty = opened == high == low == close == volume == 0
+        counted = 0 <= volume < _VOLUME_END and volume.is_integer()
+        if not counted or not (traded or empty):
+            raise _malformed()
+        return cls(
+            timestamp=timestamp,
+            cursor="".join(map(_text, moments[:2])),
+            open=opened,
+            high=high,
+            low=low,
+            close=close,
+            volume=int(volume),
+        )
+
+    @property
+    def is_bar(self) -> bool:
+        """거래량과 네 가격이 모두 0인 행이 아닌지."""
+        return self.close > 0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class KISOverseasBars:
+    """해외 일봉이나 분봉의 한 쪽. 시각이 있는 행 전부의 오름차순이다.
+
+    ``output2``가 배열이 아니거나(없음 포함), 행이 있는데 ``output1``이 객체가
+    아니거나 다른 종목의 것이거나, 시각이 같은 행이 둘이면 해석 오류
+    (``json.JSONDecodeError``)다.
+    """
+
+    rows: list[KISOverseasBar]
+
+    @classmethod
+    def from_body(
+        cls, body: dict[str, Any], listed: str, *, minutes: bool
+    ) -> KISOverseasBars:
+        """응답 본문의 ``output1``의 종목과 ``output2``의 행을 읽는다."""
+        rows = body.get("output2")
+        if not isinstance(rows, list):
+            raise _malformed()
+        if not rows:
+            return cls(rows=[])
+        head = body.get("output1")
+        if not isinstance(head, dict):
+            raise _malformed()
+        _require_listed(head.get("rsym", ""), listed)
+        read = [KISOverseasBar.from_row(row, minutes=minutes) for row in rows]
+        known = [bar for bar in read if bar is not None]
+        if len({bar.timestamp for bar in known}) != len(known):
+            raise _malformed()
+        return cls(rows=sorted(known, key=lambda bar: bar.timestamp))
+
+    def before(
+        self, asked: KISOverseasBar | None, *, again: bool
+    ) -> list[KISOverseasBar]:
+        """물은 기준보다 앞의 행. 기준이 없으면(첫 쪽) 전부다.
+
+        기준보다 뒤의 행이 있으면 기준이 먹지 않은 것이고, ``again``인데 기준의 행이
+        다시 오지 않으면 이어지지 않은 것이다. 둘 다 해석 오류다.
+        """
+        if asked is None:
+            return self.rows
+        times = {bar.timestamp for bar in self.rows}
+        if any(at > asked.timestamp for at in times):
+            raise _malformed()
+        if again and asked.timestamp not in times:
+            raise _malformed()
+        return [bar for bar in self.rows if bar.timestamp < asked.timestamp]
+
+
+def require_one_bar_each(bars: list[KISOverseasBar], minutes: int) -> None:
+    """같은 구간(UTC 시각을 주기로 나눈 몫)의 봉이 둘이면 해석 오류."""
+    spans = {int(bar.timestamp.timestamp()) // (minutes * 60) for bar in bars}
+    if len(spans) != len(bars):
+        raise _malformed()
 
 
 @dataclass(frozen=True, slots=True, eq=False)

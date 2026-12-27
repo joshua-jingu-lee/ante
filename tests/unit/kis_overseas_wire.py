@@ -1,14 +1,15 @@
-"""해외 어댑터와 종목 마스터의 내려받기가 쓰는 가짜 HTTP 세션 (#3932).
+"""해외 어댑터와 종목 마스터의 내려받기가 쓰는 가짜 HTTP 세션 (#3932, #3937).
 
 소켓을 열지 않는다. ``aiohttp`` 의 세션에서 제품이 쓰는 것만 흉내 낸다. 요청의 방법과
-주소와 인자를 그대로 적고, 리다이렉트는 끄지 않으면 실제처럼 따라간다.
+주소와 인자를 그대로 적고, 리다이렉트는 끄지 않으면 실제처럼 따라간다. 한 주소의 답은
+``Reply`` 이거나 요청의 인자를 받아 답을 만드는 함수다.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +35,9 @@ class Reply:
     def of(cls, payload: Any, status: int = 200) -> Reply:
         """JSON 본문의 답."""
         return cls(status=status, chunks=(json.dumps(payload).encode(),))
+
+
+Answer = Reply | Callable[[dict[str, str]], Reply]
 
 
 class _Response:
@@ -72,15 +76,20 @@ class _Response:
 
 
 class _Context:
-    def __init__(self, wire: FakeWire, url: str, follow: bool) -> None:
+    def __init__(
+        self, wire: FakeWire, url: str, follow: bool, params: dict[str, str]
+    ) -> None:
         self._wire = wire
         self._url = url
         self._follow = follow
+        self._params = params
 
     async def __aenter__(self) -> _Response:
         reply = self._wire.replies.get(self._url)
         if reply is None:
             raise AssertionError(f"준비하지 않은 주소로 보냈다: {self._url}")
+        if not isinstance(reply, Reply):
+            reply = reply(self._params)
         if reply.hang == "get":
             await asyncio.Event().wait()
         if reply.error is not None:
@@ -97,8 +106,8 @@ class _Context:
 class FakeWire:
     """주소마다의 답을 가진 세션. ``calls`` 는 방법과 주소와 나머지 인자다."""
 
-    def __init__(self, replies: Mapping[str, Reply]) -> None:
-        self.replies = dict(replies)
+    def __init__(self, replies: Mapping[str, Answer]) -> None:
+        self.replies: dict[str, Answer] = dict(replies)
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.closed = False
         self.open = 0
@@ -107,7 +116,8 @@ class FakeWire:
         self.calls.append((method, url, options))
         if self.closed:
             raise RuntimeError("Session is closed")
-        return _Context(self, url, options.get("allow_redirects", True))
+        follow = options.get("allow_redirects", True)
+        return _Context(self, url, follow, options.get("params") or {})
 
     def get(self, url: str, **options: Any) -> _Context:
         return self._sent("GET", url, options)

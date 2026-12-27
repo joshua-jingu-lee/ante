@@ -99,6 +99,8 @@ POLL_SETTLE_SECONDS = 10.0
 DELAY_POLLS = 2
 BALANCE_SYNC_DEADLINE_SECONDS = 20.0
 UPDATE_CHECKER_MODULE = "ante.update.checker"
+NOTHING = pytest.approx(0, abs=1e-6)
+"예약 둘을 차례로 푼 뒤의 0. 부동소수의 끝자리가 남을 수 있다."
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,11 @@ class LiveCase:
     def order_amount(self) -> float:
         """낸 주문의 금액. 스톱지정가는 조건 가격이 아니라 지정가로 센다."""
         return float(PRICE * self.quantity + STOP_LIMIT * self.stop_quantity)
+
+    @property
+    def reserved(self) -> float:
+        """수수료까지 더한 매수의 예약."""
+        return self.order_amount * 1.00015
 
 
 IMMEDIATE = LiveCase("liveimm", "immediate", 2, 3_000_000)
@@ -330,11 +337,11 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     for case in OPEN_CASES:
         budget = wait_until(
             lambda case=case: _budget(daemon, case),
-            lambda b, case=case: b["reserved"] == case.order_amount,
+            lambda b, case=case: b["reserved"] == pytest.approx(case.reserved),
             seconds=SUBMIT_DEADLINE_SECONDS,
         )
         observed_at[case.account_id] = time.monotonic()
-        assert budget["reserved"] == pytest.approx(case.order_amount), budget
+        assert budget["reserved"] == pytest.approx(case.reserved), budget
         assert _fills(daemon, case)["total"] == 0
 
     tracked = wait_until(
@@ -360,7 +367,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert daemon.tracked_orders(STOPPED.bot_id) == 0
     stopped_trades = _trades(daemon, STOPPED)
     assert [t["status"] for t in stopped_trades] == ["cancelled"] * 2, stopped_trades
-    assert _budget(daemon, STOPPED)["reserved"] == 0
+    assert _budget(daemon, STOPPED)["reserved"] == NOTHING
 
     rejected_trades = wait_until(
         lambda: _trades(daemon, REJECT),
@@ -396,11 +403,12 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     time.sleep(POLL_SETTLE_SECONDS)
     assert _fills(daemon, DELAYED)["total"] == 0
     budget = _budget(daemon, DELAYED)
-    assert budget["reserved"] == pytest.approx(DELAYED.order_amount), budget
+    assert budget["reserved"] == pytest.approx(DELAYED.reserved), budget
     assert _trades(daemon, DELAYED) == []
     assert _position_quantity(daemon, DELAYED) == 0
 
     half = PARTIAL.quantity / 2
+    left = PARTIAL.reserved - half * PRICE
     fills = wait_until(
         lambda: _fills(daemon, PARTIAL),
         lambda f: f["total"] >= 1,
@@ -408,7 +416,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     )
     assert fills["total"] == 1, fills
     budget = _budget(daemon, PARTIAL)
-    assert budget["reserved"] == pytest.approx(half * PRICE), budget
+    assert budget["reserved"] == pytest.approx(left), budget
     assert budget["spent"] == pytest.approx(half * PRICE), budget
     trades_partial = _trades(daemon, PARTIAL)
     assert [(t["status"], t["quantity"]) for t in trades_partial] == [
@@ -442,13 +450,13 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert _fills(daemon, PARTIAL)["total"] == 1
     assert _trades(daemon, PARTIAL) == trades_partial
     budget = _budget(daemon, PARTIAL)
-    assert budget["reserved"] == pytest.approx(half * PRICE), budget
+    assert budget["reserved"] == pytest.approx(left), budget
     assert _position_quantity(daemon, PARTIAL) == half
     assert _fills(daemon, STOPPED)["total"] == 0
     assert _trades(daemon, STOPPED) == stopped_trades
     assert _position_quantity(daemon, STOPPED) == 0
     budget = _budget(daemon, STOPPED)
-    assert budget["reserved"] == 0, budget
+    assert budget["reserved"] == NOTHING, budget
     assert budget["spent"] == 0, budget
 
     for case in (IMMEDIATE, PARTIAL, REJECT, DELAYED):
