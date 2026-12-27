@@ -1786,9 +1786,13 @@ class Treasury:
                         await self._do_sync(broker, position_history)
                 except asyncio.CancelledError:
                     raise
-                except Exception:
+                except Exception as exc:
+                    valued = (
+                        isinstance(exc, IncompleteListError) and not exc.cursor_broken
+                    )
                     logger.warning(
-                        "잔고 동기화 실패 -- 이전 값 유지 (account=%s)",
+                        "잔고 동기화 실패 -- %s (account=%s)",
+                        "받은 보유로 평가만 고침" if valued else "이전 값 유지",
                         self._account_id,
                         exc_info=True,
                     )
