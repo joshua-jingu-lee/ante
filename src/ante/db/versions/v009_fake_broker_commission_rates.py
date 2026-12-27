@@ -10,11 +10,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_INHERITED = (
-    "broker_type IN ('test', 'mock') "
-    "AND buy_commission_rate = 0 AND sell_commission_rate = 0"
-)
-
 
 async def migrate(db: Database) -> None:
     """두 율이 모두 0인 ``test`` 와 ``mock`` 계좌를 0.015%와 0.195%로 옮긴다.
@@ -28,14 +23,17 @@ async def migrate(db: Database) -> None:
         return
 
     rows = await db.fetch_all(
-        f"SELECT account_id FROM accounts WHERE {_INHERITED} ORDER BY account_id"
+        "SELECT account_id FROM accounts WHERE broker_type IN ('test', 'mock') "
+        "AND buy_commission_rate = 0 AND sell_commission_rate = 0 "
+        "ORDER BY account_id"
     )
     if not rows:
         return
 
     await db.execute(
         "UPDATE accounts SET buy_commission_rate = 0.00015, "
-        f"sell_commission_rate = 0.00195 WHERE {_INHERITED}"
+        "sell_commission_rate = 0.00195 WHERE broker_type IN ('test', 'mock') "
+        "AND buy_commission_rate = 0 AND sell_commission_rate = 0"
     )
     logger.info(
         "가짜 증권사 계좌의 수수료율을 옮겼다: %s",
