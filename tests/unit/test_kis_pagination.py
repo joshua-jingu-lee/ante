@@ -69,6 +69,7 @@ async def test_single_page_stops_after_one_call() -> None:
         "TR",
         {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
         row_key="output1",
+        page_limit=100,
     )
 
     assert rows == [{"id": "a"}]
@@ -118,6 +119,7 @@ async def test_two_pages_passes_cursor_and_accumulates() -> None:
         "TR",
         {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
         row_key="output1",
+        page_limit=100,
     )
 
     assert rows == [{"id": "a"}, {"id": "b"}]
@@ -138,7 +140,9 @@ async def test_first_page_params_not_mutated() -> None:
     )
     base = {"CTX_AREA_FK100": "", "CTX_AREA_NK100": "", "X": "1"}
 
-    await adapter._request_paginated("GET", "url", "TR", base, row_key="output")
+    await adapter._request_paginated(
+        "GET", "url", "TR", base, row_key="output", page_limit=100
+    )
 
     assert base == {"CTX_AREA_FK100": "", "CTX_AREA_NK100": "", "X": "1"}
 
@@ -156,6 +160,7 @@ async def test_last_page_marker_stops_even_when_cursor_is_present(last: str) -> 
         "TR",
         {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
         row_key="output1",
+        page_limit=100,
     )
 
     assert adapter._request_with_cont.await_count == 1
@@ -175,6 +180,7 @@ async def test_has_next_but_empty_cursor_is_an_error() -> None:
             "TR",
             {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
             row_key="output1",
+            page_limit=100,
         )
 
     assert caught.value.received == [{"id": "a"}]
@@ -196,6 +202,7 @@ async def test_max_page_cap_is_an_error() -> None:
             "TR",
             {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
             row_key="output1",
+            page_limit=100,
         )
 
     assert adapter._request_with_cont.call_count == DEFAULT_MAX_PAGINATION_PAGES
@@ -220,19 +227,36 @@ async def test_only_row_key_accumulated_not_output2() -> None:
         "TR",
         {"CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
         row_key="output1",
+        page_limit=100,
     )
 
     assert rows == [{"id": "a"}]
     assert all("summary" not in r for r in rows)
 
 
-async def test_missing_row_key_yields_empty() -> None:
-    """row_key 자체가 없거나 None 이면 빈 누적으로 안전 처리."""
+@pytest.mark.parametrize("body", [{"output1": None}, {}])
+async def test_missing_row_key_is_not_an_empty_list(body: dict[str, Any]) -> None:
+    """행의 자리가 없거나 null 이면 온전한 빈 목록이 아니다."""
     adapter = _make_adapter()
-    body = {"rt_cd": "0", "output1": None, "ctx_area_fk100": "", "ctx_area_nk100": ""}
-    adapter._request_with_cont = AsyncMock(return_value=(body, "D"))  # type: ignore[method-assign]
+    answer = ({"rt_cd": "0", **body}, "D")
+    adapter._request_with_cont = AsyncMock(return_value=answer)  # type: ignore[method-assign]
 
-    rows = await adapter._request_paginated("GET", "url", "TR", {}, row_key="output1")
+    with pytest.raises(IncompleteListError) as caught:
+        await adapter._request_paginated(
+            "GET", "url", "TR", {}, row_key="output1", page_limit=100
+        )
+
+    assert caught.value.received == []
+
+
+async def test_an_empty_array_is_an_empty_list() -> None:
+    adapter = _make_adapter()
+    answer = (_page([], "output1"), "D")
+    adapter._request_with_cont = AsyncMock(return_value=answer)  # type: ignore[method-assign]
+
+    rows = await adapter._request_paginated(
+        "GET", "url", "TR", {}, row_key="output1", page_limit=100
+    )
 
     assert rows == []
 
@@ -550,7 +574,14 @@ def _capture_ccld_call(
     captured: dict[str, Any] = {}
 
     async def fake_paginated(  # type: ignore[no-untyped-def]
-        method, url, tr_id, params, row_key="output1", *, cb_exempt_timeout=False
+        method,
+        url,
+        tr_id,
+        params,
+        row_key="output1",
+        *,
+        page_limit,
+        cb_exempt_timeout=False,
     ):
         captured["tr_id"] = tr_id
         captured["params"] = dict(params)
@@ -704,7 +735,14 @@ async def test_get_order_history_crossing_window_uses_single_before_query(
     calls: list[tuple[str, dict[str, Any]]] = []
 
     async def fake_paginated(  # type: ignore[no-untyped-def]
-        method, url, tr_id, params, row_key="output1", *, cb_exempt_timeout=False
+        method,
+        url,
+        tr_id,
+        params,
+        row_key="output1",
+        *,
+        page_limit,
+        cb_exempt_timeout=False,
     ):
         calls.append((tr_id, dict(params)))
         return []
