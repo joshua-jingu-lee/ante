@@ -421,7 +421,7 @@ write/execute 경로 fallback 제거 + Event marker 패턴 (lifecycle 영향
 | `BotBudget` | `account_id: str` (required field) | bot_budgets 테이블 write |
 | `DailyReportScheduler.__init__` | `account_id: str` (kw-only) + `require_account_id` | 일일 리포트 발행 |
 | `PositionReconciler.reconcile` | `account_id: str` (kw-only) | 포지션 보정 |
-| `TradeService.correct_position/insert_adjustment` | `account_id: str` (kw-only) | trade 보정 |
+| `TradeService.correct_position` | `account_id: str` (kw-only) | trade 보정 |
 | `TradeRecorder.save_adjustment` | `account_id: str` (kw-only) + `require_account_id` | adjustment write |
 | `PositionHistory.force_update/_update_position/_update_cache` | `account_id: str` (kw-only) | 포지션 강제 갱신 |
 | IPC handlers (`broker.status/balance/positions/reconcile`) | 요청 모델의 계좌 ID 필드 (#2683) | IPC routing (account-scoped command payload) |
