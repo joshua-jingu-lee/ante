@@ -54,11 +54,16 @@ class UnfinishedLists:
         self._failures: Counter[str] = Counter()
         self._intervals: dict[str, NoticeInterval] = {}
         self._told: set[str] = set()
+        self._in_parts: set[str] = set()
 
     def bind(self, account_id: str, eventbus: EventBus) -> None:
         """알림에 적을 계좌와 알림을 낼 버스를 정한다. 없으면 로그만 남긴다."""
         self._account_id = account_id
         self._eventbus = eventbus
+
+    def ask_in_parts(self, query: str) -> None:
+        """여러 번 나누어 묻는 조회. 한 부분이 끝까지 온 것은 회복이 아니다."""
+        self._in_parts.add(query)
 
     async def unfinished(self, error: IncompleteListError) -> None:
         """끝까지 오지 않은 조회를 세고, 세 번 이어졌으면 알린다."""
@@ -79,7 +84,12 @@ class UnfinishedLists:
                 self._told.add(query)
 
     async def finished(self, query: str) -> None:
-        """끝까지 온 조회의 셈을 지우고, 알린 조회였으면 회복을 알린다."""
+        """끝까지 온 조회. 나누어 묻는 조회면 하지 않는다."""
+        if query not in self._in_parts:
+            await self.all_finished(query)
+
+    async def all_finished(self, query: str) -> None:
+        """모두 끝까지 온 조회의 셈을 지우고, 알린 조회였으면 회복을 알린다."""
         self._failures.pop(query, None)
         self._intervals.pop(query, None)
         if query not in self._told:

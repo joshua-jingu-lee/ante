@@ -21,6 +21,7 @@ from ante.contracts.order_history import (
     public_order_history,
 )
 from ante.core import clock
+from ante.core.money import plain_money
 from ante.core.time import default_order_history_range, local_date
 
 
@@ -217,7 +218,7 @@ def balance(ctx: click.Context, account_id: str) -> CommandResult:
         result = _run(_run_balance())
 
     lines = [
-        f"  {key:20s}: {value:>15,.0f}"
+        f"  {key:20s}: {plain_money(value, result.get('currency', 'KRW')):>15}"
         if isinstance(value, float)
         else f"  {key:20s}: {value}"
         for key, value in result.items()
