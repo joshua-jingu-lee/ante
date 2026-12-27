@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import gzip
 import importlib.util
 import io
 import logging
@@ -22,7 +23,10 @@ from typing import Any
 import aiohttp
 import polars as pl
 import pytest
+from aiohttp import StreamReader
 from aiohttp.abc import AbstractResolver
+from aiohttp.base_protocol import BaseProtocol
+from aiohttp.http_parser import DeflateBuffer
 
 from ante.broker import kis_overseas_listing
 from ante.broker.exceptions import APIError, BrokerError
@@ -1190,6 +1194,23 @@ async def test_a_closed_session_is_a_broker_error(manual_clock: ManualClock) -> 
         await download(session, URL)
     listing = OverseasListing(partial(download, session))
     assert await _outcome(listing, "KO") == NOT_LOADED
+
+
+async def test_the_received_size_is_counted_after_transfer_decoding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """실제 ``aiohttp`` 의 해석기에 gzip으로 보낸 본문을 먹인다. 소켓은 없다."""
+    protocol = BaseProtocol(asyncio.get_running_loop())
+    body = StreamReader(protocol, 2**16, loop=asyncio.get_running_loop())
+    packed = gzip.compress(b"0" * 1000)
+    decoder = DeflateBuffer(body, "gzip")
+    decoder.feed_data(packed, len(packed))
+    decoder.feed_eof()
+    assert len(packed) < 100
+    monkeypatch.setattr(kis_overseas_listing, "MAX_DOWNLOAD", 999)
+    wire = _wire(Reply(content=body))
+    with pytest.raises(BrokerError, match="받은 크기가 상한"):
+        await download(wire, URL)
 
 
 class StuckResolver(AbstractResolver):

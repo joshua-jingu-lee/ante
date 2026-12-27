@@ -28,6 +28,7 @@ class Reply:
     error: Exception | None = None
     body_error: Exception | None = None
     close_before_body: bool = False
+    content: Any = None
 
     @classmethod
     def of(cls, payload: Any, status: int = 200) -> Reply:
@@ -41,7 +42,7 @@ class _Response:
         self._reply = reply
         self.status = reply.status
         self.headers = dict(reply.headers)
-        self.content = self
+        self.content = self if reply.content is None else reply.content
 
     async def iter_chunked(self, size: int) -> AsyncIterator[bytes]:
         if self._reply.close_before_body:
