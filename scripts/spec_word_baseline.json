@@ -1,7 +1,7 @@
 {
   "README.md": 320,
   "account": 11527,
-  "api-gateway": 1746,
+  "api-gateway": 1741,
   "approval": 5459,
   "audit": 979,
   "backtest": 1517,
@@ -13,7 +13,7 @@
   "core": 4614,
   "data-feed": 6435,
   "data-pipeline": 2450,
-  "eventbus": 1634,
+  "eventbus": 1545,
   "instrument": 737,
   "ipc": 3434,
   "logging": 2736,
