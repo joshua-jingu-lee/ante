@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING
 
 from ante.core import clock
+from ante.core.time import day_bounds, local_date
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
@@ -63,6 +64,16 @@ def format_currency(value: float, currency: str) -> str:
     return f"{sign}{value:,.0f}{symbol}"
 
 
+def _next_run(now: datetime, report_time: time, zone: tzinfo) -> tuple[float, date]:
+    """``now`` (UTC)부터 다음 실행까지의 초와 그때의 보고 날짜."""
+    today = local_date(now, zone)
+    run = datetime.combine(today, report_time, tzinfo=zone)
+    if now >= run.astimezone(UTC):
+        run = datetime.combine(today + timedelta(days=1), report_time, tzinfo=zone)
+    delay = (run.astimezone(UTC) - now).total_seconds()
+    return delay, local_date(run - _REPORT_DELAY, zone)
+
+
 class DailyReportScheduler:
     """Account 기반 일일 성과 리포트 스케줄러.
 
@@ -71,7 +82,8 @@ class DailyReportScheduler:
     2. NotificationEvent는 거래 1건 이상일 때만 발행
 
     Args:
-        report_time: 리포트 발행 시각 (KST). 기본 16:00.
+        report_time: 리포트 발행 시각 (``zone`` 의 현지 시각). 기본 16:00.
+        zone: 계좌의 하루의 시간대(``ante.account.timezone.day_zone``).
     """
 
     def __init__(
@@ -82,6 +94,7 @@ class DailyReportScheduler:
         eventbus: EventBus,
         *,
         account_id: str,
+        zone: tzinfo,
         report_time: time = DEFAULT_REPORT_TIME,
         currency: str = "KRW",
         treasury: Treasury | None = None,
@@ -94,6 +107,7 @@ class DailyReportScheduler:
         self._positions = position_history
         self._eventbus = eventbus
         self._report_time = report_time
+        self._zone = zone
         self._account_id = account_id
         self._currency = currency
         self._treasury = treasury
@@ -108,9 +122,10 @@ class DailyReportScheduler:
             return
 
         logger.info(
-            "DailyReportScheduler start (account: %s, report_time: %s KST)",
+            "DailyReportScheduler start (account: %s, report_time: %s %s)",
             self._account_id,
             self._report_time.strftime("%H:%M"),
+            self._zone,
         )
         self._task = asyncio.create_task(
             self._loop(),
@@ -138,7 +153,8 @@ class DailyReportScheduler:
             True if there were trades (NotificationEvent published),
             False if no trades (only DailyReportEvent published).
         """
-        today = target_date or clock.now(KST).date()
+        today = target_date or local_date(clock.now(UTC), self._zone)
+        day_start, day_end = day_bounds(today, self._zone)
         today_str = today.isoformat()
         yesterday = today - timedelta(days=1)
         yesterday_str = yesterday.isoformat()
@@ -148,8 +164,8 @@ class DailyReportScheduler:
         trades = await self._recorder.get_trades(
             account_id=self._account_id,
             status=TradeStatus.FILLED,
-            from_date=datetime.combine(today, time.min, tzinfo=KST),
-            to_date=datetime.combine(today, time.max, tzinfo=KST),
+            from_date=day_start,
+            to_date=day_end.astimezone(UTC) - timedelta(microseconds=1),
             limit=10000,
         )
 
@@ -210,11 +226,10 @@ class DailyReportScheduler:
             )
             return False
 
-        day_start = datetime.combine(today, time.min, tzinfo=KST)
         realized_pnl = await self._performance.get_realized_pnl(
             account_id=self._account_id,
             start=day_start,
-            end=day_start + timedelta(days=1),
+            end=day_end,
         )
 
         all_positions = await self._positions.get_all_positions(
@@ -252,12 +267,9 @@ class DailyReportScheduler:
     async def _loop(self) -> None:
         """Execute run_once() daily at report_time."""
         while True:
-            now = clock.now(KST)
-            target = datetime.combine(now.date(), self._report_time, tzinfo=KST)
-            if now >= target:
-                target += timedelta(days=1)
-
-            delay = (target - now).total_seconds()
+            delay, report_date = _next_run(
+                clock.now(UTC), self._report_time, self._zone
+            )
             logger.debug(
                 "DailyReportScheduler next run in %.0f seconds (account=%s)",
                 delay,
@@ -266,7 +278,7 @@ class DailyReportScheduler:
             await asyncio.sleep(delay)
 
             try:
-                await self.run_once(target_date=(target - _REPORT_DELAY).date())
+                await self.run_once(target_date=report_date)
             except asyncio.CancelledError:
                 raise
             except Exception:

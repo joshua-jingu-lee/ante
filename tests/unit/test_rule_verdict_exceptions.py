@@ -65,7 +65,7 @@ FILLED: dict[Call, str] = {
         "_query_treasury_data",
         "self._treasury.get_prev_day_snapshot(",
     ): "treasury_unavailable",
-    ("_query_treasury_data", "day.isoformat("): "treasury_unavailable",
+    ("_query_treasury_data", "today.isoformat("): "treasury_unavailable",
     (
         "_query_order_symbol_position",
         "self._trade_service.get_positions(",
@@ -75,7 +75,6 @@ FILLED: dict[Call, str] = {
         "_query_daily_realized_pnl",
         "service.get_realized_pnl(",
     ): "positions_unavailable",
-    ("_query_daily_realized_pnl", "timedelta("): "positions_unavailable",
 }
 ACCOUNT_FIELDS: set[Call] = {
     ("_on_order_request", "self._account_service.get("),
@@ -115,8 +114,6 @@ UNREACHED: dict[Call, str] = {
     ("_exception_detail", "type("): "글이 빈 예외의 글",
     ("_order_type_refusal_reason", "_safe_repr("): "문자열이 아닌 유형의 글",
     ("_join_market_price", "entry[0].done("): "같은 종목의 시세를 함께 묻는 때",
-    ("_query_treasury_data", "clock.now("): "두 처리기는 늘 오늘을 넘긴다",
-    ("_query_daily_realized_pnl", "clock.now("): "두 처리기는 늘 오늘을 넘긴다",
     ("_tell_refusal", "logger.exception("): "거부를 낸 뒤의 알림의 실패",
     ("_tell_refusal", "_safe_str(event.bot_id)"): "거부를 낸 뒤의 알림의 실패",
     ("guarded", "logger.exception("): "거부를 부르다 난 예외",

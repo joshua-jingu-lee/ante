@@ -21,6 +21,7 @@ from click.testing import CliRunner
 from ante.cli.main import cli
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.time import account_zone
 from ante.eventbus import EventBus
 from ante.eventbus.events import DailyReportEvent, NotificationEvent
 from ante.member.models import Member, MemberRole, MemberType
@@ -69,6 +70,7 @@ class _Stack:
             position_history=self.positions,
             eventbus=self.bus,
             account_id=ACCT,
+            zone=account_zone("Asia/Seoul"),
             report_time=time(0, 29),
         )
         self.reports: list[DailyReportEvent] = []

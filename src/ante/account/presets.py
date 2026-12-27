@@ -1,6 +1,7 @@
 """브로커 프리셋 정의."""
 
 from decimal import Decimal
+from typing import TypeGuard
 
 from ante.account.models import BrokerPreset
 
@@ -48,5 +49,11 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
         default_rule_types=(),
     ),
 }
+
+
+def is_real_market(preset: BrokerPreset | None) -> TypeGuard[BrokerPreset]:
+    """실제 시장에 붙는 증권사 타입의 프리셋인가. 모르는 타입(``None``)은 아니다."""
+    return preset is not None and preset.exchange != "TEST"
+
 
 VIRTUAL_ONLY_BROKER_TYPES: frozenset[str] = frozenset({"mock", "test"})

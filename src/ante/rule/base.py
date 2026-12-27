@@ -90,11 +90,11 @@ class RuleContext:
     """계좌 상태(`Account.status`의 값). 계좌 서비스가 없거나 조회가 실패하면
     기본값이 남는다."""
     daily_pnl: float = 0.0
-    """계좌의 당일(KST) 실현 손익의 합."""
+    """계좌의 하루(오늘)의 실현 손익의 합."""
     total_pnl: float = 0.0
     """Treasury 요약의 총 손익(`total_profit_loss`)."""
     prev_day_total_asset: float = 0.0
-    """KST 오늘보다 앞선 가장 최근 일별 스냅샷의 `total_asset`."""
+    """계좌의 오늘보다 앞선 가장 최근 일별 스냅샷의 `total_asset`."""
     total_asset: float = 0.0
     """Treasury 요약의 총 평가 자산(`total_evaluation`)."""
     total_exposure: float = 0.0

@@ -1,8 +1,27 @@
-"""Account timezone IANA 검증 헬퍼."""
+"""계좌의 하루의 시간대와 timezone IANA 검증 헬퍼."""
 
 from __future__ import annotations
 
+from datetime import tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from ante.account.models import Account
+from ante.account.presets import BROKER_PRESETS, is_real_market
+from ante.core.time import account_zone
+
+
+def day_zone(account: Account | None) -> tzinfo:
+    """계좌의 하루를 세는 시간대. 하루의 시간대는 모두 여기서 온다.
+
+    실제 시장의 증권사 타입이면 프리셋의 시간대, 그 밖(가짜 증권사, 프리셋에 없는
+    옛 타입)이면 계좌에 저장된 시간대다. 계좌를 읽지 못했으면(``None``) 한국 시각이다.
+    """
+    if account is None:
+        return account_zone("Asia/Seoul")
+    preset = BROKER_PRESETS.get(account.broker_type)
+    if is_real_market(preset):
+        return account_zone(preset.timezone)
+    return account_zone(account.timezone)
 
 
 def validate_iana_timezone(value: str) -> str:
@@ -21,4 +40,4 @@ def validate_iana_timezone(value: str) -> str:
     return value
 
 
-__all__ = ["validate_iana_timezone"]
+__all__ = ["day_zone", "validate_iana_timezone"]

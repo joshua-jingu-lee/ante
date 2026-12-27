@@ -12,7 +12,7 @@
 
 테이블 정의: [`treasury_daily_snapshots`](../../architecture/generated/db-schema.md#treasury_daily_snapshots) (코드의 DDL에서 생성된다).
 
-- `treasury_daily_snapshots.snapshot_date`: ISO 날짜 (YYYY-MM-DD, KST 기준)
+- `treasury_daily_snapshots.snapshot_date`: ISO 날짜 (YYYY-MM-DD, [계좌의 하루](../core/core.md#계좌의-하루)의 날짜)
 - `treasury_daily_snapshots.total_asset`: ante_eval_amount + unallocated
 - `treasury_daily_snapshots.ante_eval_amount`: Ante 관리 종목 평가액
 - `treasury_daily_snapshots.ante_purchase_amount`: Ante 관리 종목 매입액
@@ -29,7 +29,7 @@
 
 Account 모듈의 `trading_hours_end` + 여유 시간(30분)을 기준으로 한다.
 
-스냅샷 시각, 그 시각을 KST로 읽는 것과 그 한계, 그 시각에 서버가 꺼져 있던 날의 한계는 일일 보고와 같다 — [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각).
+스냅샷 시각, 그 시각에 서버가 꺼져 있던 날의 한계는 일일 보고와 같다 — [trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각).
 
 `snapshot_date`는 보고 날짜, 곧 마감 시각의 날짜다. 스냅샷 시각이 자정을 넘어도 전날 행에 쓴다.
 

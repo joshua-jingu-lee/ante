@@ -48,10 +48,10 @@ Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](ht
 ### 일일 성과 요약 (NotificationEvent)
 
 **트리거**: 계좌마다(`DailyReportScheduler`는 삭제되지 않은 계좌마다 하나) 그 계좌의 스케줄러 실행 시, 그 계좌의 당일 거래가 **1건 이상**일 때만 발행. 거래 0건이면 발행하지 않음 (기존 동작 유지).
-보고의 거래 수·순매수 금액·실현 손익은 보고 날짜의 KST 00:00 이상 다음 날 KST 00:00 미만에 체결된 거래로 센다.
+보고의 거래 수·순매수 금액·실현 손익은 보고 날짜의 하루([계좌의 하루](../core/core.md#계좌의-하루))에 체결된 거래로 센다.
 **데이터 수집**:
-- `TradeRecorder.get_trades(account_id=<계좌>, status=FILLED, from_date=보고 날짜 KST 00:00, to_date=보고 날짜 KST 23:59:59.999999)` — 그 계좌의 당일 체결(거래 수·매수/매도 수·순매수 금액)
-- `PerformanceTracker.get_realized_pnl(account_id=<계좌>, start=보고 날짜 KST 00:00, end=다음 날 KST 00:00)` — 그 계좌의 당일 실현 손익
+- `TradeRecorder.get_trades(account_id=<계좌>, status=FILLED, from_date=그 하루의 시작, to_date=그 하루의 끝의 1마이크로초 앞)` — 그 계좌의 당일 체결(거래 수·매수/매도 수·순매수 금액)
+- `PerformanceTracker.get_realized_pnl(account_id=<계좌>, start=그 하루의 시작, end=그 하루의 끝)` — 그 계좌의 당일 실현 손익
 - `PositionHistory.get_all_positions(account_id=<계좌>)` — 그 계좌의 보유 포지션 현황
 
 ```
@@ -70,11 +70,9 @@ Trade 모듈이 발행하는 `NotificationEvent` 목록. 분산 구조([#489](ht
 
 #### 실행 시각
 
-Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한다. 스케줄러는 계좌마다 하나이며, 생성 시 그 계좌의 Account 정보를 주입받아 계산한다. 지금 일일 보고는 그 시각을 KST로 읽는다.
+Account 모듈의 `trading_hours_end` + 30분을 실행 시각으로 사용한다. 스케줄러는 계좌마다 하나이며, 생성 시 그 계좌의 Account 정보를 주입받아 계산한다. 그 시각은 [계좌의 하루](../core/core.md#계좌의-하루)의 시간대의 현지 시각이다.
 
-마감 시각의 기본값은 [프리셋 표](../account/03-data-model.md#broker_presets)를 따른다. 예: 15:30 마감은 16:00 KST, 23:59 마감은 다음 날 00:29 KST.
-
-> 알려진 한계: 지금 일일 보고는 계좌의 `timezone`을 읽지 않는다 — `trading_hours_end`를 계좌의 시간대가 아니라 KST로 읽는다. 하루의 기준은 계좌의 시간대로 정했으나 아직 구현하지 않았다([03-04 「날짜의 시간대」](03-04-performance-tracker.md#날짜의-시간대)).
+마감 시각의 기본값은 [프리셋 표](../account/03-data-model.md#broker_presets)를 따른다. 예: 15:30 마감은 현지 16:00, 23:59 마감은 다음 날 현지 00:29.
 
 보고 날짜(`report_date`, 조회하는 하루, 알림 제목의 날짜)는 마감 시각(`trading_hours_end`)의 날짜다. 실행 시각이 자정을 넘으면(예: 23:59 마감 → 다음 날 00:29) 전날을 보고한다.
 
