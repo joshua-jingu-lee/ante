@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
@@ -847,6 +848,37 @@ async def test_the_two_counts_do_not_clear_each_other() -> None:
                 streaks[name] = 0
         for name, shown in names.items():
             assert _told(orders, shown) == expected[name], sequence
+
+
+async def test_each_query_of_both_accounts_is_counted_on_its_own() -> None:
+    """두 조회의 온전함과 끊김의 길이 6의 모든 열. 실전과 모의투자가 같다.
+
+    모의투자의 미체결은 체결 내역의 조회로 묻지만 셈은 미체결의 것이다.
+    """
+    whole, broken = pages_of([]), cut(NO_KEYS, 15, [])
+    moves = list(itertools.product((HISTORY, PENDING), (True, False)))
+    names = {HISTORY: "체결 내역", PENDING: "미체결"}
+    wrong: Counter[bool] = Counter()
+    for is_paper, sequence in itertools.product(
+        (False, True), itertools.product(moves, repeat=6)
+    ):
+        orders = Orders(is_paper=is_paper)
+        expected: dict[str, list[str]] = {HISTORY: [], PENDING: []}
+        streaks = {HISTORY: 0, PENDING: 0}
+        for name, came in sequence:
+            orders.pages = whole if came else broken
+            assert isinstance(await ask(orders, name), list) is came
+            if came and streaks[name] >= 3:
+                expected[name].append(RECOVERED)
+            streaks[name] = 0 if came else streaks[name] + 1
+            if streaks[name] == 3:
+                expected[name].append(PROBLEM)
+        told = {
+            name: [e.title for e in orders.alerts if f"` · {shown}" in e.message]
+            for name, shown in names.items()
+        }
+        wrong[is_paper] += told != expected
+    assert wrong == {False: 0, True: 0}
 
 
 async def test_the_alert_names_the_mismatch_and_what_to_check() -> None:
