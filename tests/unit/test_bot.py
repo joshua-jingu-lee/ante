@@ -3654,6 +3654,7 @@ class TestBotOrderGateAfterStop:
             ("overflow", [("cancel", "ord-1"), ("modify", "ord-1")]),
         )
         steps = _collect(eventbus, BotStepCompletedEvent)
+        modifies = _collect(eventbus, OrderModifyEvent)
         broker_calls_at_step: list[int] = []
         eventbus.subscribe(
             BotStepCompletedEvent,
@@ -3672,4 +3673,5 @@ class TestBotOrderGateAfterStop:
         assert broker.cancel_order.await_count == 1
         assert broker.cancel_order.await_args.args[0] == "brk-1"
         assert broker.modify_order.await_count == 0
+        assert modifies == []
         await asyncio.wait_for(manager.stop_bot("bot1"), timeout=5.0)
