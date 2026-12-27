@@ -282,7 +282,7 @@ class OverseasListing:
                 raise BrokerError(
                     f"보유 종목의 표기가 미국 종목 마스터와 다릅니다: {misspelled}"
                 )
-        return unknown | (held & listing.overlapping)
+        return frozenset(unknown | (held & listing.overlapping))
 
     async def _current(self, symbol: str | None) -> Listing:
         """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""
