@@ -26,6 +26,8 @@ CURSOR_PRESENT = "있음"
 CURSOR_ABSENT = "없음"
 CURSOR_NOT_TEXT = "문자열 아님"
 
+_NOTHING_CODES = frozenset({"KIOK0560", "70070000"})
+
 
 def text_or_empty(value: object) -> str:
     """응답의 코드·메시지 필드가 문자열이면 그 값, 아니면 빈 문자열."""
@@ -217,18 +219,20 @@ class KISOrderOutput:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class KISPage:
-    """연속 조회의 한 쪽의 행과 연속 키의 원값.
+    """연속 조회의 한 쪽의 행과 연속 키와 ``msg_cd``의 원값.
 
-    ``rows``는 행의 원값이 거짓이면 ``[]``이고, 연속 키는 키가 없으면 ``""``이다.
-    행의 원값이 배열이 아닌 참인 값이면 ``from_body``가 해석 오류
-    (``json.JSONDecodeError``)를 낸다 — ``object_row``가 참이면 객체는 한 행이다.
-    연속 키의 판정은 ``next_fk``·``next_nk``를 읽을 때 한다 — 문자열이 아닌 참인
-    값은 해석 오류다. ``cursor_states``로 먼저 가른다.
+    ``rows``는 행의 원값이 거짓이면 ``[]``이고 ``listed``는 행의 자리가 있었는지다.
+    연속 키는 키가 없으면 ``""``이다. 행의 원값이 배열이 아닌 참인 값이면 해석 오류
+    (``json.JSONDecodeError``)다 — ``object_row``가 참이면 객체는 한 행이다.
+    ``next_fk``·``next_nk``는 문자열이 아닌 참인 값이면 읽을 때 해석 오류다.
+    ``cursor_states``로 먼저 가른다.
     """
 
     rows: list[Any]
+    listed: bool
     fk: Any
     nk: Any
+    msg_cd: Any
 
     @classmethod
     def from_body(
@@ -242,16 +246,33 @@ class KISPage:
         """응답 본문에서 ``row_key``의 행과 접미사가 붙은 두 연속 키를 읽는다."""
         fk_key = f"ctx_area_fk{cursor_suffix}"
         nk_key = f"ctx_area_nk{cursor_suffix}"
-        rows = body.get(row_key) or []
+        raw = body.get(row_key)
+        rows = raw or []
         if object_row and isinstance(rows, dict):
             rows = [rows]
         if not isinstance(rows, list):
             raise _malformed()
         return cls(
             rows=rows,
+            listed=bool(rows) or isinstance(raw, list),
             fk=body.get(fk_key, ""),
             nk=body.get(nk_key, ""),
+            msg_cd=body.get("msg_cd"),
         )
+
+    @property
+    def unlisted(self) -> bool:
+        """행의 자리가 없고 조회할 내용이 없다는 코드도 없는지."""
+        code = text_or_empty(self.msg_cd)
+        return not self.listed and code not in _NOTHING_CODES
+
+    @property
+    def shown_code(self) -> str:
+        """오류의 글에 실을 ``msg_cd``(영문 대문자와 숫자가 아니면 싣지 않는다)."""
+        if self.msg_cd is None:
+            return "없음"
+        code = text_or_empty(self.msg_cd)
+        return code if re.fullmatch("[A-Z0-9]+", code) else "읽지 못함"
 
     @property
     def cursor_states(self) -> tuple[str, str]:

@@ -2,7 +2,8 @@
 
 임의의 연산 순서에서 매 걸음 뒤에 아래 불변식을 본다. 식은 ``treasury.py``에서 읽었다.
 
-- F1: ``available == allocated - reserved - spent + returned`` (봇마다)
+- F1: ``available == allocated - Σ 주문별 잔여 예약 - spent + returned`` (봇마다). 합은
+  ``fsum`` 이고, 0과 허용 오차 안에서 같으면 0이다(#3944)
 - F2: ``unallocated == account_balance - Σ allocated``
 - F3: ``reserved == Σ 주문별 잔여 예약``, 잔여 >= 0, ``reserved >= 0``.
   예산 레코드가 없는 봇은 예약도 없다
@@ -589,14 +590,18 @@ class TreasuryMachine(RuleBasedStateMachine):
     @invariant()
     def f1_budget_identity(self) -> None:
         for b in self.treasury.list_budgets():
-            expected = b.allocated - b.reserved - b.spent + b.returned
-            assert _close(b.available, expected), f"F1: {b}"
+            table = self.treasury.get_reservations(b.bot_id)
+            sums = (b.allocated, -b.spent, b.returned)
+            expected = math.fsum([*sums, *(-left for left in table.values())])
+            if abs(expected) <= max(1e-6, *(8 * math.ulp(s) for s in sums)):
+                expected = 0.0
+            assert b.available == expected, f"F1: {b}"
 
     @invariant()
     def f2_unallocated(self) -> None:
         t = self.treasury
-        total = sum(b.allocated for b in t.list_budgets())
-        assert _close(t.unallocated, t.account_balance - total), (
+        total = math.fsum(b.allocated for b in t.list_budgets())
+        assert t.unallocated == t.account_balance - total, (
             f"F2: unallocated={t.unallocated} balance={t.account_balance} "
             f"allocated={total}"
         )
@@ -612,7 +617,7 @@ class TreasuryMachine(RuleBasedStateMachine):
                 continue
             assert all(v >= 0 for v in table.values()), f"F3: {bot} {table}"
             assert budget.reserved >= 0, f"F3: {budget}"
-            assert _close(budget.reserved, sum(table.values())), (
+            assert budget.reserved == math.fsum(table.values()), (
                 f"F3: {bot} reserved={budget.reserved} table={table}"
             )
 
@@ -692,10 +697,8 @@ class TreasuryRestartMachine(TreasuryMachine):
         self._start()
         self.last_restart = self.steps
         after = self._budget_values()
-        assert after.keys() == before.keys(), "F5: 봇 집합"
-        for bot, values in before.items():
-            assert all(map(_close, after[bot], values)), f"F5: {bot}"
-        assert _close(self.treasury.unallocated, unallocated), "F5: unallocated"
+        assert after == before, "F5: 봇의 다섯 값"
+        assert self.treasury.unallocated == unallocated, "F5: unallocated"
         assert self.treasury.account_balance == balance, "F5: account_balance"
         assert self._reservation_table() == table, "F5: 주문별 예약 표"
 

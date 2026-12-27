@@ -180,6 +180,7 @@ class _Treasury:
     def __init__(self, log: _Log, unallocated: float) -> None:
         self._log = log
         self.unallocated = unallocated
+        self.account_balance = unallocated
 
     async def update_budget(self, bot_id: Any, amount: Any) -> None:
         self._log.add("treasury.update_budget", bot_id, amount)

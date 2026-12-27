@@ -90,7 +90,7 @@
   결과적으로 `available` 이 음수가 될 수 있다. 음수는 정상 운영 상태가 아니지만
   시장가 매수의 가격 변동을 정확히 정산하기 위해 허용한다. 다음 매수 reserve 가
   거부되는 것은 자연스러운 결과 (insufficient funds) 다.
-- shortfall 발생 시 `logger.warning("market_order_reserve_shortfall: ...")` 가
+- shortfall이 허용 오차([03 「BotBudget 필드」](03-treasury-model.md#botbudget-필드))를 넘으면 `logger.warning("market_order_reserve_shortfall: ...")` 가
   남고, 별도 EventBus 이벤트는 신설하지 않는다 (Stop Condition 명시).
 
 ### 자산 평가 동기화 계약
@@ -144,7 +144,7 @@ external_*      = 0
 
 - 평가의 입력: 받은 종목의 시세, 동기화가 다룬 종목의 범위(아래), 외부 보유의 평가액과 매입 금액. 받은 행이 보유의 전부인 것처럼 고친다. 그래서 받지 못한 종목은 시세가 없고(미실현 손실 한도를 켠 봇의 매수는 거부된다), 받지 못한 외부 보유는 빠져 총 노출이 크게 셈된다.
 - 하지 않는 것: 이 동기화는 포지션, 주문, 예약을 고치지 않는다. 대사는 그 회를 쉰다. 마지막으로 성공한 동기화의 시각을 바꾸지 않고 `BalanceSyncedEvent`를 내지 않으며, 그 회는 `IncompleteListError`로 끝난다.
-- 다음 쪽을 가리키는 값이 문자열이 아닌 응답의 행은 평가에도 쓰지 않는다. 요청이 실패한 동기화와 같다.
+- 다음 쪽이 있다고 밝힌(`tr_cont`가 `F`나 `M`) 응답의 연속 키가 문자열이 아니어서 이어 받지 못하면 받은 행을 평가에도 쓰지 않는다. 요청이 실패한 동기화와 같다. 끝을 밝히지 않은 응답은 뒤의 키가 문자열이 아니어도 받은 행으로 평가를 고친다.
 
 **성공한 동기화의 범위 (#3102)**: 동기화는 진입할 때 단조 시각(`clock.monotonic()`)과 벽시계 시각(`clock.now(UTC)`)을 잡고, 위 정리 바로 뒤에 그 둘과 다룬 종목의 집합을 메모리에 보관한다. `get_last_sync_coverage`가 이것을 내주고, 규칙 엔진이 방금 바뀐 보유 종목을 가르는 데 쓴다([rule-engine/07](../rule-engine/07-rule-engine-core.md) 「보유 종목 시세 (#3102)」).
 

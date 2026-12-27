@@ -20,6 +20,7 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 | API 경로 | `/uapi/domestic-stock/v1/` |
 | 주문 파라미터 | `ORD_DVSN`, `PDNO` (6자리 종목코드), `EXCG_ID_DVSN_CD` (`KRX`) |
 | 잔고 조회 | 원화 단일 (`TTTC8434R`) |
+| 보유 조회 | `get_positions()`와 `get_account_positions()`는 `inquire-balance`에 종목별(`INQR_DVSN` `02`)로 묻는다. 값의 뜻은 증권사의 공개 예제의 독스트링에서, 실전과 모의투자에 같은 값을 보내는 것은 다른 공개 구현의 코드에서 읽었다(2026-12-27). 종목별 조회에서는 한 종목이 한 행이라고 보지만 실제 계좌의 응답으로는 확인하지 못했다. 온전한 목록에 같은 종목이 두 행으로 오면 대사와 동기화가 그 종목의 수량이나 금액을 틀리게 읽을 수 있고, 행이 겹쳤다는 오류도 로그도 없다. 겹친 행의 판정은 [#3958](https://github.com/joshua-jingu-lee/ante/issues/3958)의 둘째 PR이 온전한 목록에도 건다. 끝까지 오지 않은 목록에서는 받은 행이 그 종목의 전부인지 알 수 없다 |
 | 시세 조회 | `fid_cond_mrkt_div_code: "J"` |
 | 심볼 정규화 | 6자리 숫자 (`005930`) |
 | 호가 단위 | 가격대별 (100/500/1000원) |
@@ -158,6 +159,16 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 - **신 tr_id 효과 (모의 한정)**: 레거시 `VTTC8001R`은 모의 당일 체결을 반환하지 못하나(0행), 신 `VTTC0081R`은 **모의** 당일 체결을 반환함이 모의 라이브(#2317 A/B + #2353 측정)로 확인됐다 — **모의 한정 관측이며 KIS 공식 보증이 아니다**. 실전 `TTTC0081R`의 당일 반영은 **미검증**이며, KIS 공식 일별 원장 지연 경고는 tr_id 세대 무관 잔존한다(`docs/specs/broker-adapter/18-fill-recovery.md` §2.1/§11.6/§11.7).
 
 > 출처: [KIS open-trading-api `inquire_daily_ccld.py`](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_daily_ccld/inquire_daily_ccld.py)(공식 예제가 inner/before별 4코드와 조건부 `EXCG_ID_DVSN_CD` append를 정의) + #2314 근본원인 조사 + #2317 라이브 측정.
+
+### 목록 조회의 한 쪽의 최대 건수
+
+[07 「연속 조회」](07-kis-base-adapter.md#연속-조회)의 판정에 넘기는 값이다. 응답이 끝을 밝히지 않았을 때만 쓴다.
+
+| 조회 | 실전 | 모의투자 | 확인 수준 |
+|---|---|---|---|
+| `inquire-balance` | 50 | 20 | 증권사의 공개 예제의 글. 포털의 원문은 읽지 못했다 |
+| `inquire-daily-ccld`(3개월 이내와 이전) | 100 | 15 | 포털의 명세의 개요. 두 기간을 가르지 않고 적는다 |
+| `inquire-psbl-rvsecncl` | 50 | 50 | 포털의 명세의 개요. 모의투자의 값은 명세에 없어 같은 값을 쓴다 |
 
 ### inquire-psbl-order TR ID·바디·응답 계약 (#2384)
 
