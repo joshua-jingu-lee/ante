@@ -1,19 +1,44 @@
 """봇의 예산의 셈과 금액의 견줌 (#3944).
 
 - 허용 오차의 밖: 원화의 정수의 셈과, 분명히 모자란 요청의 거부. 이 이슈의 앞과 같다.
+- 불변식: 예약과 해제를 어떤 차례로 되풀이해도 열린 예약이 없는 봇의 가용은 할당과
+  지출과 회수에서 셈한 값과 정확히 같고, 그 금액을 모두 쓰거나 거둘 수 있다.
+- 허용 오차의 안: 요청한 금액이 아니라 가진 금액을 옮기고, 메모리와 DB와
+  거래 기록이 같다.
+- 누적의 끝자리: 할당과 회수와 삭제의 왕복이 남기는 것의 상한.
+- 복원: 허용 오차보다 크게 어긋난 채 저장된 값은 그대로 두고 어긋남의 크기가 남는다.
 """
 
 from __future__ import annotations
 
+import asyncio
+import itertools
+import logging
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ante.account.models import TradingMode
+from ante.approval.models import ApprovalStatus
 from ante.core.database import Database
 from ante.treasury.exceptions import BotNotStoppedError, TreasuryError
-from tests.unit._treasury_amounts_rig import BOT, KRW, MODES, OTHER, USD, Rig
+from tests.unit._treasury_amounts_rig import (
+    BOT,
+    KRW,
+    MODES,
+    OTHER,
+    USD,
+    Rig,
+    with_fee,
+)
+from tests.unit.test_bot_manager_supervised import ACCT
+from tests.unit.test_bot_manager_supervised import BOT as RUNNER
+from tests.unit.test_treasury_budget_serial import BudgetRig, _approvals, _request
+from tests.unit.test_treasury_save_failure import STATEMENTS, Fault
 
 
 @pytest.fixture
@@ -237,3 +262,532 @@ async def test_the_exact_amount_is_taken_as_before(db: Database, currency: str) 
     await rig.treasury.deallocate(BOT, 250_000.0)
     assert rig.five() == (0, 0, 0, 0, 0)
     assert rig.treasury.unallocated == 250_000.0
+
+
+# ── 불변식: 예약과 해제의 되풀이 ──
+
+SLACK = 1e-6
+INSIDE = (5e-7, 9.9e-7)
+"모자란 금액. 허용 오차의 안과 바로 안이다."
+SHORT_ORDERS: list[tuple[tuple[str, float], float, tuple[float, ...]]] = [
+    (KRW, 100_000.0, (44_700.0, 6_100.0)),
+    (KRW, 500_000.0, (13_000.0, 49_800.0)),
+    (KRW, 100_000.0, (19_600.0, 19_400.0, 3_700.0)),
+    (USD, 1_000.0, (178.106, 276.7582)),
+    (USD, 5_000.0, (206.5754, 98.1616)),
+    (USD, 1_000.0, (1.201, 296.8588, 133.3301)),
+]
+"고치기 전에 어느 한 차례로 풀면 가용이 할당보다 끝자리만큼 작아지는 금액."
+SEQUENCES = [
+    (currency, budget, amounts, sequence)
+    for currency, budget, amounts in SHORT_ORDERS
+    for sequence in itertools.permutations(range(len(amounts)))
+]
+
+
+def counted(rig: Rig) -> float:
+    """할당과 지출과 회수와 남은 예약에서 따로 센 가용(0의 맞춤은 하지 않는다)."""
+    allocated, _, _, spent, returned = rig.five()
+    items = rig.treasury.get_reservations(BOT).values()
+    return math.fsum([allocated, -spent, returned, *(-amount for amount in items)])
+
+
+async def _take_all(rig: Rig, how: str) -> None:
+    """가용 전부를 거두거나 주문한다."""
+    whole = rig.five()[0]
+    if how == "deallocate":
+        await rig.treasury.deallocate(BOT, whole)
+        assert rig.five() == (0, 0, 0, 0, 0)
+    elif how == "target_zero":
+        await rig.treasury.update_budget(BOT, 0.0)
+        assert rig.five() == (0, 0, 0, 0, 0)
+    else:
+        assert await rig.treasury.reserve_for_order(BOT, "whole", whole)
+        assert rig.five() == (whole, 0, whole, 0, 0)
+        assert rig.treasury.get_reservations(BOT) == {"whole": whole}
+
+
+@pytest.mark.parametrize("how", ["deallocate", "order", "target_zero"])
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("currency", "budget", "orders"),
+    [(KRW, 100_000.0, (44_700.0, 6_100.0)), (USD, 1_000.0, (178.106, 276.7582))],
+)
+async def test_the_whole_budget_is_taken_after_two_orders_are_released(
+    db: Database,
+    mode: TradingMode,
+    currency: tuple[str, float],
+    budget: float,
+    orders: tuple[float, float],
+    how: str,
+) -> None:
+    """고치기 전에는 가용이 끝자리만큼 모자라 거부된다."""
+    rig = await Rig(db, mode, currency[0]).open(budget, budget)
+    for amount in orders:
+        order = with_fee(amount, currency[1])
+        assert await rig.treasury.reserve_for_order(BOT, str(amount), order)
+    for amount in orders:
+        await rig.treasury.release_reservation(BOT, str(amount))
+    await _take_all(rig, how)
+
+
+@pytest.mark.parametrize("how", ["deallocate", "order", "target_zero"])
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(("currency", "budget", "amounts", "sequence"), SEQUENCES)
+async def test_released_orders_leave_nothing_behind(
+    db: Database,
+    mode: TradingMode,
+    currency: tuple[str, float],
+    budget: float,
+    amounts: tuple[float, ...],
+    sequence: tuple[int, ...],
+    how: str,
+) -> None:
+    code, rate = currency
+    rig = await Rig(db, mode, code).open(budget, budget)
+    for name, amount in enumerate(amounts):
+        assert await rig.treasury.reserve_for_order(
+            BOT, str(name), with_fee(amount, rate)
+        )
+    for name in sequence:
+        await rig.treasury.release_reservation(BOT, str(name))
+        assert rig.available == counted(rig)
+    assert rig.five() == (budget, budget, 0, 0, 0)
+    assert await rig.row() == rig.five()
+    await _take_all(rig, how)
+    assert await rig.row() == rig.five()
+
+
+@pytest.mark.parametrize(
+    ("currency", "budget", "first", "second"),
+    [
+        ("USD", 1_000.0, 763.2471, 236.7529),
+        ("USD", 5_000.0, 4_725.4629, 274.5371),
+        ("KRW", 100_115.015, 70_080.5105, 30_034.5045),
+    ],
+)
+async def test_the_second_of_two_orders_that_split_the_funds_is_taken(
+    db: Database, currency: str, budget: float, first: float, second: float
+) -> None:
+    rig = await Rig(db, currency=currency).open(budget, budget)
+    assert await rig.treasury.reserve_for_order(BOT, "first", first)
+    had = rig.available
+    assert had < second
+    assert await rig.treasury.reserve_for_order(BOT, "second", second)
+    assert rig.available == 0
+    assert rig.treasury.get_reservations(BOT) == {"first": first, "second": had}
+    assert rig.reserved == math.fsum([first, had])
+    assert await rig.row() == rig.five()
+
+
+@pytest.mark.parametrize("budget", [100_000_000_000.0, 1_000_000_000_000.0])
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_large_budget_drained_to_a_small_order_is_still_counted(
+    db: Database, mode: TradingMode, budget: float
+) -> None:
+    """할당의 반올림이 가용에 남아도 셈한 값 그대로이고, 재시작 뒤에도 다시 센다."""
+    rig = await Rig(db, mode).open(budget, budget)
+    held = with_fee(10_001.0, KRW[1])
+    assert await rig.treasury.reserve_for_order(BOT, "held", held)
+    await rig.treasury.deallocate(BOT, rig.available)
+    assert rig.available == counted(rig)
+    assert abs(rig.available) <= math.ulp(budget)
+
+    await rig.restart()
+    assert rig.treasury._drifted == set()
+    await rig.treasury.release_reservation(BOT, "held")
+    assert rig.available == counted(rig) == rig.five()[0]
+    for amount in (3_333.0, 1_111.0):
+        assert await rig.treasury.reserve_for_order(
+            BOT, str(amount), with_fee(amount, KRW[1])
+        )
+    for amount in (3_333.0, 1_111.0):
+        await rig.treasury.release_reservation(BOT, str(amount))
+    assert rig.available == counted(rig) == rig.five()[0]
+    await rig.treasury.deallocate(BOT, rig.available)
+    assert rig.five() == (0, 0, 0, 0, 0)
+
+
+async def test_a_thousand_orders_and_releases_leave_the_same_funds(
+    db: Database,
+) -> None:
+    rig = await Rig(db, currency="USD").open(1_000.0, 1_000.0)
+    amounts = [
+        with_fee(1.0 + (step * 7_919 % 3_300_000) / 10_000, USD[1])
+        for step in range(1_000)
+    ]
+    for step, amount in enumerate(amounts):
+        assert await rig.treasury.reserve_for_order(BOT, str(step), amount)
+        if step:
+            await rig.treasury.release_reservation(BOT, str(step - 1))
+    await rig.treasury.release_reservation(BOT, "999")
+    assert rig.five() == (1_000.0, 1_000.0, 0, 0, 0)
+    assert await rig.row() == rig.five()
+
+
+# ── 허용 오차의 안 ──
+
+
+async def _short_rig(db: Database, mode: TradingMode, currency: str) -> Rig:
+    """가용과 미할당이 모두 ``HAVE`` 인 틀."""
+    rig = await Rig(db, mode, currency).open(250_000.0, 150_000.0)
+    assert await rig.treasury.reserve_for_order(BOT, "held", 50_000.0)
+    return rig
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("currency", ["KRW", "USD"])
+@pytest.mark.parametrize("short", [math.ulp(HAVE), *INSIDE])
+@pytest.mark.parametrize("site", REFUSED)
+async def test_a_request_short_within_the_slack_moves_what_there_is(
+    db: Database, mode: TradingMode, currency: str, short: float, site: str
+) -> None:
+    rig = await _short_rig(db, mode, currency)
+    logged = await rig.logged()
+    attempt, _ = REFUSED[site]
+    assert await attempt(rig, HAVE + short) is not False
+
+    if site == "reserve":
+        assert rig.five() == (150_000.0, 0, 150_000.0, 0, 0)
+        assert rig.treasury.get_reservations(BOT) == {"held": 50_000.0, "ord": HAVE}
+        assert await rig.logged() == logged
+        idle = HAVE
+    elif site in ("deallocate", "decrease"):
+        assert rig.five() == (50_000.0, 0, 50_000.0, 0, 0)
+        assert await rig.logged() == [*logged, ("deallocate", HAVE)]
+        idle = 2 * HAVE
+    else:
+        into = OTHER if site == "increase" else BOT
+        assert await rig.logged() == [*logged, ("allocate", HAVE)]
+        if into == OTHER:
+            assert rig.five(OTHER) == (HAVE, HAVE, 0, 0, 0)
+            assert await rig.row(OTHER) == rig.five(OTHER)
+        else:
+            assert rig.five() == (250_000.0, 200_000.0, 50_000.0, 0, 0)
+        idle = 0
+    assert rig.treasury.unallocated == idle
+    assert await rig.row() == rig.five()
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("gap", [0.0, *INSIDE, *(-gap for gap in INSIDE)])
+async def test_the_same_target_within_the_slack_changes_nothing(
+    db: Database, mode: TradingMode, gap: float
+) -> None:
+    """운용 중인 봇도 같고, 미할당이 없어도 거부되지 않는다. 삭제 중은 거부된다."""
+    rig = await Rig(db, mode).open(HAVE, HAVE)
+    before = await rig.state()
+    for status in ("stopped", "running"):
+        rig.status = status
+        await rig.treasury.update_budget(BOT, HAVE + gap)
+        assert await rig.state() == before
+    rig.status = "deleting"
+    with pytest.raises(BotNotStoppedError):
+        await rig.treasury.update_budget(BOT, HAVE + gap)
+    assert await rig.state() == before
+
+
+@pytest.fixture
+async def desk(tmp_path: Path) -> AsyncIterator[BudgetRig]:
+    """실제 결재의 검증기와 실행기를 잇는 틀. 봇 하나가 있다."""
+    database = Database(str(tmp_path / "desk.db"))
+    await database.connect()
+    made = BudgetRig(database, tmp_path)
+    try:
+        await made.setup()
+        made.wire()
+        await made.create()
+        yield made
+    finally:
+        await made.close()
+
+
+@pytest.mark.parametrize("short", [*INSIDE, 1.1e-6, 1.0])
+async def test_an_approved_budget_change_takes_the_unallocated_within_the_slack(
+    desk: BudgetRig, short: float
+) -> None:
+    amount = 100_000
+    had = amount - short
+    await desk.treasury.set_account_balance(had)
+    service = await _approvals(desk)
+    params = {"bot_id": RUNNER, "account_id": ACCT, "amount": amount}
+    asked = await _request(service, params)
+    done = await asyncio.wait_for(service.approve(asked.id), 5)
+    [review] = asked.reviews
+    if short < SLACK:
+        assert review["result"] == "pass"
+        assert done.status == ApprovalStatus.APPROVED
+        assert desk.treasury._allocated_of(RUNNER) == had
+        assert desk.treasury.unallocated == 0
+        return
+    assert (review["result"], review["detail"]) == (
+        "warn",
+        f"미할당 잔액({had:,.0f}원) < 증액분(100,000원)",
+    )
+    assert done.status == ApprovalStatus.EXECUTION_FAILED
+    assert desk.treasury.get_budget(RUNNER) is None
+    assert desk.treasury.unallocated == had
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+@pytest.mark.parametrize("mode", MODES)
+async def test_an_order_for_all_the_funds_fills_without_a_warning(
+    db: Database, caplog: pytest.LogCaptureFixture, mode: TradingMode, tracked: bool
+) -> None:
+    """모자람은 식에 남아 매도 대금에서 빠진다."""
+    rig = await Rig(db, mode).open(HAVE, HAVE)
+    want = HAVE + INSIDE[0]
+    assert await rig.treasury.reserve_for_order(BOT, "buy", want)
+    if tracked:
+        await rig.track("buy", 1.0)
+    with caplog.at_level(logging.WARNING, logger="ante.treasury.treasury"):
+        await rig.fill("buy", 1.0, want, total=1.0 if tracked else None)
+    assert caplog.records == []
+    assert rig.five() == (HAVE, 0, 0, want, 0)
+
+    await rig.fill("sell", 1.0, 1_000.0, side="sell")
+    assert rig.available == math.fsum([HAVE, -want, 1_000.0]) < 1_000.0
+    assert await rig.row() == rig.five()
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+@pytest.mark.parametrize("over", [1.1e-6, 1.0])
+async def test_an_order_short_by_more_than_the_slack_still_warns(
+    db: Database, caplog: pytest.LogCaptureFixture, over: float, tracked: bool
+) -> None:
+    rig = await Rig(db).open(HAVE, HAVE)
+    assert await rig.treasury.reserve_for_order(BOT, "buy", HAVE)
+    if tracked:
+        await rig.track("buy", 1.0)
+    with caplog.at_level(logging.WARNING, logger="ante.treasury.treasury"):
+        await rig.fill("buy", 1.0, HAVE + over, total=1.0 if tracked else None)
+    [warned] = caplog.records
+    assert "market_order_reserve_shortfall" in warned.getMessage()
+    assert rig.available == math.fsum([HAVE, -(HAVE + over)]) < 0
+
+
+async def test_deleting_a_live_bot_whose_funds_were_fitted_to_zero(
+    db: Database,
+) -> None:
+    """0으로 본 가용은 미할당에 0으로 더해진다. 그 폭은 허용 오차 이하다."""
+    rig = await Rig(db, TradingMode.LIVE).open(2 * HAVE, HAVE)
+    want = HAVE + INSIDE[1]
+    assert await rig.treasury.reserve_for_order(BOT, "buy", want)
+    await rig.fill("buy", 1.0, want)
+    raw = counted(rig) + rig.treasury.unallocated
+    assert rig.available == 0
+    assert await rig.treasury.release_budget(BOT) == HAVE
+    assert 0 < abs(rig.treasury.unallocated - raw) <= SLACK
+    await rig.treasury.sync_balance({"cash_d2": raw})
+    assert rig.treasury.unallocated == raw
+
+
+# ── 저장의 실패 ──
+
+type Change = Callable[[Rig], Awaitable[object]]
+
+
+async def _sell(rig: Rig) -> None:
+    await rig.treasury._settle_fill(_event(rig, "sale", "sell", 33.3333))
+
+
+async def _buy(rig: Rig) -> None:
+    await rig.treasury._settle_fill(_event(rig, "a", "buy", 99.4321))
+
+
+def _event(rig: Rig, order: str, side: str, price: float) -> Any:
+    from ante.eventbus.events import OrderFilledEvent
+
+    return OrderFilledEvent(
+        account_id=rig.treasury.account_id,
+        order_id=order,
+        bot_id=BOT,
+        side=side,
+        symbol="005930",
+        quantity=1.0,
+        price=price,
+        fill_dedup_key=f"{order}:1",
+    )
+
+
+CHANGES: dict[str, Change] = {
+    "deallocate": lambda rig: rig.treasury.deallocate(BOT, rig.available + INSIDE[0]),
+    "allocate": lambda rig: rig.treasury.allocate(
+        BOT, rig.treasury.unallocated + INSIDE[0]
+    ),
+    "reserve": lambda rig: rig.treasury.reserve_for_order(
+        BOT, "new", rig.available + INSIDE[0]
+    ),
+    "release": lambda rig: rig.treasury.release_reservation(BOT, "a"),
+    "stop": lambda rig: rig.treasury.reclaim_bot_reservations(BOT),
+    "buy": _buy,
+    "sell": _sell,
+}
+
+
+FAILURES = [
+    (change, statement)
+    for change in CHANGES
+    for statement in STATEMENTS
+    if statement != "INSERT INTO treasury_transactions"
+    or change not in ("reserve", "release", "stop")
+]
+"연산과, 그 트랜잭션이 지나는 문장."
+
+
+@pytest.mark.parametrize(("change", "statement"), FAILURES)
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_change_whose_save_fails_leaves_every_amount_as_it_was(
+    db: Database, mode: TradingMode, change: str, statement: str
+) -> None:
+    rig = await Rig(db, mode, "USD").open(1_234.5678, 1_000.0001)
+    for name, amount in (("a", 178.106), ("b", 276.7582), ("c", 1.201)):
+        assert await rig.treasury.reserve_for_order(BOT, name, with_fee(amount, USD[1]))
+    before = await rig.state()
+    fault = Fault(db, statement)
+    try:
+        with pytest.raises(Exception, match="disk I/O error"):
+            await CHANGES[change](rig)
+    finally:
+        fault.restore()
+    assert fault.hits == 1
+    assert await rig.state() == before
+
+
+# ── 누적의 끝자리 ──
+
+TRIPS = [with_fee(1.0 + (n * 7_919 % 9_000_000) / 10_000, 0.0025) for n in range(1_000)]
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_thousand_round_trips_of_an_allocation(
+    db: Database, mode: TradingMode
+) -> None:
+    """가상은 처음과 같다. 실전은 한 번에 눈금 하나 이하이고 동기화가 지운다."""
+    rig = await Rig(db, mode, "USD").open(1_000.1)
+    start = rig.treasury.unallocated
+    room = 0.0
+    for amount in TRIPS:
+        for change in (rig.treasury.allocate, rig.treasury.deallocate):
+            before = rig.treasury.unallocated
+            await change(BOT, amount)
+            room += math.ulp(max(before, rig.treasury.unallocated))
+    if mode is TradingMode.VIRTUAL:
+        assert rig.treasury.unallocated == start
+        return
+    assert abs(rig.treasury.unallocated - start) <= room
+    await rig.treasury.sync_balance({"cash_d2": 1_000.1})
+    assert rig.treasury.unallocated == start
+
+
+async def test_many_round_trips_of_a_live_bot(db: Database) -> None:
+    """삭제는 봇의 돈과 미할당의 앞뒤 값 가운데 큰 것의 눈금 둘 이하다."""
+    rig = await Rig(db, TradingMode.LIVE, "USD").open(1_000.1)
+    start = rig.treasury.unallocated
+    room = 0.0
+    for amount in TRIPS[:300]:
+        first = rig.treasury.unallocated
+        await rig.treasury.allocate(BOT, amount)
+        room += math.ulp(first)
+        assert await rig.treasury.reserve_for_order(BOT, str(amount), amount / 3)
+        held = rig.available + rig.reserved
+        before = rig.treasury.unallocated
+        await rig.treasury.release_budget(BOT)
+        room += 2 * math.ulp(max(held, before, rig.treasury.unallocated))
+        assert abs(rig.treasury.unallocated - start) <= room
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_deleting_a_budget_that_is_only_in_the_store(
+    db: Database, mode: TradingMode
+) -> None:
+    """가상은 산식의 값 그대로다. 실전은 전처럼 그 봇의 가용과 예약을 더한다."""
+    rig = await Rig(db, mode).open(HAVE, 30_000.0)
+    await db.execute(
+        "INSERT INTO bot_budgets (bot_id, account_id, allocated, available, reserved, "
+        "last_updated) SELECT ?, account_id, 5000, 4000, 1000, last_updated "
+        "FROM bot_budgets",
+        (OTHER,),
+    )
+    assert await rig.treasury.release_budget(OTHER) == 5_000.0
+    added = 5_000.0 if mode is TradingMode.LIVE else 0.0
+    assert rig.treasury.unallocated == 70_000.0 + added
+    assert await rig.row(OTHER) is None
+
+
+# ── 복원 ──
+
+
+@dataclass(frozen=True)
+class Drift:
+    """저장된 가용과 예약에 더한 어긋남."""
+
+    available: float
+    reserved: float
+
+
+NEAR = [0.0, 1e-11, -1e-11, 9e-7, -9e-7]
+FAR = [1.1e-6, -1.1e-6, 500.0, -500.0]
+DRIFTS = [
+    Drift(gap if which != "reserved" else 0.0, gap if which != "available" else 0.0)
+    for gap in (*NEAR, *FAR)
+    for which in ("available", "reserved", "both")
+]
+OPEN = with_fee(70_000.0, KRW[1])
+
+
+@pytest.mark.parametrize("drift", DRIFTS, ids=str)
+async def test_a_stored_drift_is_kept_only_when_it_is_beyond_the_slack(
+    db: Database, caplog: pytest.LogCaptureFixture, drift: Drift
+) -> None:
+    rig = await Rig(db).open(1_000_000.0, 500_000.0)
+    assert await rig.treasury.reserve_for_order(BOT, "open", OPEN)
+    await db.execute(
+        "UPDATE bot_budgets SET available = available + ?, reserved = reserved + ?",
+        (drift.available, drift.reserved),
+    )
+    stored = await rig.row()
+    assert stored is not None
+    with caplog.at_level(logging.WARNING, logger="ante.treasury.treasury"):
+        await rig.boot()
+
+    far = (abs(drift.available) > SLACK, abs(drift.reserved) > SLACK)
+    exact = (counted(rig), OPEN)
+    kept = tuple(stored[at + 1] if far[at] else exact[at] for at in (0, 1))
+    assert (rig.available, rig.reserved) == kept
+    warned = [r for r in caplog.records if "unattributed_reserved" in r.getMessage()]
+    assert len(warned) == far[1]
+    assert await rig.row() == stored
+
+    def gaps() -> tuple[float, float]:
+        items = math.fsum(rig.treasury.get_reservations(BOT).values())
+        return rig.available - counted(rig), rig.reserved - items
+
+    def same_size(floor: bool = False) -> None:
+        for at, gap in enumerate(gaps()):
+            if not far[at]:
+                assert gap == 0
+            elif at == 1 and floor and drift.reserved < 0:
+                assert gap <= 0
+            else:
+                wanted = (drift.available, drift.reserved)[at]
+                assert gap == pytest.approx(wanted, abs=1e-9)
+
+    same_size()
+    for amount in (44_700.0, 6_100.0):
+        assert await rig.treasury.reserve_for_order(
+            BOT, str(amount), with_fee(amount, KRW[1])
+        )
+        same_size()
+    await rig.treasury.release_reservation(BOT, str(44_700.0))
+    same_size()
+    await rig.fill(str(6_100.0), 1.0, 6_099.0, commission=0.91485)
+    same_size()
+    await rig.restart()
+    same_size()
+    await rig.treasury.allocate(BOT, 1_000.0)
+    await rig.treasury.deallocate(BOT, 2_000.0)
+    same_size()
+    await rig.fill("sale", 1.0, 7_000.0, side="sell", commission=13.65)
+    await rig.treasury.release_reservation(BOT, "open")
+    same_size(floor=True)
