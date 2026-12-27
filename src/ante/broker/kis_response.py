@@ -14,6 +14,10 @@ if TYPE_CHECKING:
 
 MALFORMED_OUTPUT = "응답의 출력을 해석하지 못했다"
 
+CURSOR_PRESENT = "있음"
+CURSOR_ABSENT = "없음"
+CURSOR_NOT_TEXT = "문자열 아님"
+
 
 def text_or_empty(value: object) -> str:
     """응답의 코드·메시지 필드가 문자열이면 그 값, 아니면 빈 문자열."""
@@ -88,6 +92,13 @@ def _cursor(value: Any) -> str:
     if not isinstance(value, str):
         raise _malformed()
     return value.strip()
+
+
+def _cursor_state(value: Any) -> str:
+    """연속 키의 상태(값은 싣지 않는다)."""
+    if value and not isinstance(value, str):
+        return CURSOR_NOT_TEXT
+    return CURSOR_PRESENT if _cursor(value) else CURSOR_ABSENT
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -186,7 +197,7 @@ class KISPage:
     행의 원값이 배열이 아닌 참인 값이면 ``from_body``가 해석 오류
     (``json.JSONDecodeError``)를 낸다 — ``object_row``가 참이면 객체는 한 행이다.
     연속 키의 판정은 ``next_fk``·``next_nk``를 읽을 때 한다 — 문자열이 아닌 참인
-    값은 해석 오류다.
+    값은 해석 오류다. ``cursor_states``로 먼저 가른다.
     """
 
     rows: list[Any]
@@ -215,6 +226,11 @@ class KISPage:
             fk=body.get(fk_key, ""),
             nk=body.get(nk_key, ""),
         )
+
+    @property
+    def cursor_states(self) -> tuple[str, str]:
+        """두 연속 키가 저마다 있음인지, 없음인지, 문자열 아님인지."""
+        return _cursor_state(self.fk), _cursor_state(self.nk)
 
     @property
     def next_fk(self) -> str:

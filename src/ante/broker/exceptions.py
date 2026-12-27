@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from typing import Any
 
 
 ORDER_OUTCOME_UNKNOWN = "order_outcome_unknown"
@@ -89,6 +90,23 @@ class APIError(BrokerError):
         self.status_code = status_code
         self.error_code = error_code
         self.retryable = retryable
+
+
+class IncompleteListError(APIError):
+    """증권사가 다음 쪽이 있다고 밝힌 목록을 끝까지 받지 못함.
+
+    ``query``는 조회의 경로의 끝 이름이다. ``received``는 그때까지 받은 행이고 온전한
+    목록이 아니다 — 행이 없다는 사실에 기대는 판정에 쓰지 않는다.
+    """
+
+    code: str = "BROKER_API_ERROR"
+
+    def __init__(
+        self, message: str, *, query: str, received: list[dict[str, Any]]
+    ) -> None:
+        super().__init__(message)
+        self.query = query
+        self.received = received
 
 
 class OrderNotFoundError(BrokerError):
