@@ -746,7 +746,9 @@ async def test_boot_does_not_wait_for_a_resumed_delete(boots: Boots) -> None:
     """기동은 이어 가는 삭제의 끝을 기다리지 않는다 — 감독자의 태스크에 맡긴다."""
     server = await boots.first()
     await server.create(managed.Idle, await boots.register("s1"))
-    await DesiredStore(boots.db).save(BOT, Desired.DELETE, Reason.COMMAND, ran=False)
+    await DesiredStore(boots.db).save(
+        BOT, Desired.DELETE, Reason.COMMAND, ran=False, at="t"
+    )
     await server.seed("ord-1")
     await server.close()
     gate = asyncio.Event()

@@ -93,6 +93,8 @@ class Tape:
             for f in dataclasses.fields(event)
             if f.name not in ("event_id", "timestamp")
         }
+        if given.get("retry") is False:
+            del given["retry"]  # 고정한 뒤에 생긴 칸(#3957) — 참이면 줄에 남아 드러난다
         self.say(type(event).__name__, json.dumps(given, default=str, sort_keys=True))
 
     def contexts(self) -> None:

@@ -211,6 +211,7 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_in_submission(
     seen: dict[str, Any] = {"held: funds": _funds(daemon)}
 
     stopped = daemon.cli("bot", "stop", BOT_ID)["data"]
+    stopped_at = time.monotonic()
     seen["stopped: status"] = stopped["bot"]["status"]
     seen["stopped: cleanup"] = stopped["cleanup"]
     seen["stopped: channel closed"] = _closed(stream)
@@ -228,6 +229,10 @@ def test_stopping_a_bot_keeps_the_reservation_of_a_buy_in_submission(
     )
     seen["answered: released by the stop"] = _released_by_the_stop(daemon)
     seen["daemon stop"] = daemon.stop()
+    print(
+        "STOP-IN-SUBMISSION | 정지의 답부터 데몬이 멈출 때까지 "
+        f"{time.monotonic() - stopped_at:.1f}초(남은 주문의 첫 취소는 60초 뒤)"
+    )
 
     expected = {
         "held: funds": RESERVED,
