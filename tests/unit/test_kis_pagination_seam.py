@@ -413,6 +413,58 @@ async def test_a_response_with_the_other_key_names_has_no_keys() -> None:
         assert actual.seen() == expected.seen()
 
 
+async def test_the_second_overseas_request_carries_the_overseas_keys() -> None:
+    """둘째 쪽의 요청에 첫 쪽의 ``200``의 키의 값이 실리고 ``100``의 키는 없다."""
+    first = {
+        "rt_cd": "0",
+        "output1": [{"id": 1}],
+        "ctx_area_fk200": " FRONT-1 ",
+        "ctx_area_nk200": "BACK-1  ",
+    }
+    second = {"rt_cd": "0", "output1": [{"id": 2}]}
+    outcome = await run_core(
+        make_adapter(KISDomesticAdapter),
+        [(first, "F"), (second, "D")],
+        base_params={"FAKE": "1", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""},
+        options={"cursor_suffix": "200"},
+    )
+
+    assert outcome.value == [{"id": 1}, {"id": 2}]
+    sent = [dict(kwargs) for _, kwargs in outcome.calls]
+    assert [(call["params"], call["cont_header"]) for call in sent] == [
+        ({"FAKE": "1", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""}, ""),
+        (
+            {"FAKE": "1", "CTX_AREA_FK200": "FRONT-1", "CTX_AREA_NK200": "BACK-1"},
+            "N",
+        ),
+    ]
+    assert outcome.logs == []
+
+
+async def test_the_wrong_suffix_stops_after_one_page() -> None:
+    """``200``으로 불렀는데 ``100``의 키만 오면 기본은 경고와 한 쪽, 엄격하면 오류다."""
+    body = {
+        "rt_cd": "0",
+        "output1": [{"id": 1}],
+        "ctx_area_fk100": "FRONT-1",
+        "ctx_area_nk100": "BACK-1",
+    }
+    after = make_adapter(KISDomesticAdapter)
+    loose = await run_core(after, [(body, "F")], options={"cursor_suffix": "200"})
+    assert loose.value == [{"id": 1}]
+    assert len(loose.calls) == 1
+    assert [level for _, level, _ in loose.logs] == ["WARNING"]
+    assert "cursor 누락" in loose.logs[0][2]
+
+    strict = await run_core(
+        after, [(body, "F")], options={"cursor_suffix": "200", "strict": True}
+    )
+    assert type(strict.exc) is APIError
+    assert strict.value is None
+    assert len(strict.calls) == 1
+    assert strict.logs == []
+
+
 async def test_a_strict_query_never_returns_a_list_it_could_not_finish() -> None:
     """기본이 경고를 남기던 칸은 모두 오류이고, 나머지는 결과가 같다.
 
