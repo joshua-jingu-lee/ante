@@ -519,7 +519,10 @@ async def money_and_rows(path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         rows = await services.db.fetch_all(
             "SELECT status, exchange, currency FROM trades ORDER BY rowid"
         )
-        return await made.books(), [tuple(dict(row).values()) for row in rows]
+        books = await made.books()
+        # 가짜 증권사가 주문마다 임의로 만드는 번호
+        assert books["order_tracker"][0].pop("broker_order_id")
+        return books, [tuple(dict(row).values()) for row in rows]
 
 
 async def test_everything_is_recorded_while_the_market_cannot_be_read(

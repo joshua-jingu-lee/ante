@@ -13,6 +13,7 @@ from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
+from ante.trade.market import market_or_default
 from ante.trade.models import TradeRecord, TradeStatus, TradeType
 
 if TYPE_CHECKING:
@@ -174,7 +175,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
-            currency=self._market(event.account_id).currency,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -200,7 +201,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
-            currency=self._market(event.account_id).currency,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -226,7 +227,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
-            currency=self._market(event.account_id).currency,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -252,7 +253,7 @@ class TradeRecorder:
             order_id=event.order_id,
             account_id=event.account_id,
             exchange=event.exchange,
-            currency=self._market(event.account_id).currency,
+            currency=market_or_default(self._market, event.account_id).currency,
         )
         await self._save(record)
 
@@ -327,7 +328,7 @@ class TradeRecorder:
         account_id = require_account_id(
             account_id, context="trade_recorder.save_adjustment"
         )
-        market = self._market(account_id)
+        market = market_or_default(self._market, account_id)
         timestamp = clock.now(UTC).isoformat()
         await self._db.execute(
             """INSERT INTO trades

@@ -23,10 +23,11 @@ _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 
 PRESETS, ACCOUNTS = "account/presets.py", "account/service.py"
 RECORDER, APPLIER = "trade/recorder.py", "trade/fill_applier.py"
+READER = "trade/market.py"
 PERFORMANCE, MAIN = "trade/performance.py", "main.py"
 TRADE_CLI, BOT_CLI = "cli/commands/trade.py", "cli/commands/bot.py"
 
-EVENT = ("self._market(event.account_id).currency", "event.exchange")
+EVENT = ("market_or_default(self._market, event.account_id).currency", "event.exchange")
 STORED = ("row.get('currency', 'KRW')", "row.get('exchange') or 'KRX'")
 
 RECORDS = Counter(
@@ -38,13 +39,13 @@ RECORDS = Counter(
         (
             APPLIER,
             "_apply_locked",
-            "self._market(account_id).currency",
+            "market_or_default(self._market, account_id).currency",
             "record.exchange or 'KRX'",
         ): 1,
         (
             APPLIER,
             "apply_direct_fill",
-            "self._market(validated).currency",
+            "market_or_default(self._market, validated).currency",
             "exchange or 'KRX'",
         ): 1,
         # 저장된 행을 읽어 만드는 자리
@@ -68,9 +69,13 @@ DEFINITION = Counter(
         (ACCOUNTS, "market"): 1,
         (RECORDER, "__init__"): 1,
         (APPLIER, "__init__"): 1,
+        (READER, "market_or_default"): 1,
     }
 )
-"``account_market`` 을 쓰는 자리. 부품의 둘은 인자의 기본값이다."
+"``account_market`` 을 쓰는 자리. 부품의 둘은 기본값, 마지막은 못 읽은 때다."
+
+READ = "market_or_default"
+"받은 함수를 부르는 하나뿐인 자리. 예외를 대체로 바꾼다."
 
 WIRED = "s.account_service.market"
 WIRING = Counter(
@@ -198,6 +203,26 @@ def wiring(sources: dict[str, str]) -> Counter[tuple[str, str, str, str]]:
     )
 
 
+def bare_reads(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """``self._market`` 을 ``READ`` 의 첫 인자가 아닌 데서 읽는 자리."""
+    out = []
+    for path in (RECORDER, APPLIER):
+        passed = {
+            id(node.args[0])
+            for _, node in _nodes(sources[path])
+            if isinstance(node, ast.Call) and _called(node) == READ
+        }
+        out += [
+            (path, scope)
+            for scope, node in _nodes(sources[path])
+            if isinstance(node, ast.Attribute)
+            and node.attr == "_market"
+            and isinstance(node.ctx, ast.Load)
+            and id(node) not in passed
+        ]
+    return out
+
+
 def renamed(sources: dict[str, str]) -> list[tuple[str, str]]:
     """다른 이름으로 가져와 위의 목록이 보지 못하는 자리."""
     names = {"TradeRecord", "TradeRecorder", "FillApplier", "account_market"}
@@ -221,9 +246,7 @@ def reads_before_the_transaction(source: str) -> list[bool]:
         for inner in ast.walk(node)
     }
     return [
-        id(node) not in inside
-        for node in ast.walk(function)
-        if _called(node) == "_market"
+        id(node) not in inside for node in ast.walk(function) if _called(node) == READ
     ]
 
 
@@ -247,7 +270,7 @@ def test_every_insert_names_both_columns() -> None:
     assert all(all(named) for named in found.values())
 
 
-def test_the_definition_is_asked_by_the_service_and_two_defaults() -> None:
+def test_the_definition_is_asked_by_the_service_and_the_defaults() -> None:
     assert definition_uses(_sources()) == DEFINITION
     for path in (RECORDER, APPLIER):
         args = _named(_sources()[path], "__init__").args
@@ -277,13 +300,19 @@ def test_the_market_is_read_without_waiting_and_before_the_transaction() -> None
     assert reads_before_the_transaction(_sources()[APPLIER]) == [True]
 
 
+def test_both_writers_read_the_market_through_the_fallback() -> None:
+    assert bare_reads(_sources()) == []
+
+
 # ── 대조군 ──
 
 _REJECTED = (
     "            price=event.price or 0.0,\n            status=TradeStatus.REJECTED"
 )
-_CURRENCY = "            currency=self._market(event.account_id).currency,\n"
-_LOCAL = "        currency = self._market(account_id).currency\n"
+_CURRENCY = (
+    "            currency=market_or_default(self._market, event.account_id).currency,\n"
+)
+_LOCAL = "        currency = market_or_default(self._market, account_id).currency\n"
 
 
 def _handler(new: str) -> dict[str, str]:
@@ -345,3 +374,10 @@ def test_control_a_definition_asked_elsewhere_is_caught() -> None:
     sources = _sources()
     sources[RECORDER] += "\n\ndef _p(account):\n    return account_market(account)\n"
     assert definition_uses(sources) - DEFINITION == {(RECORDER, "_p"): 1}
+
+
+def test_control_a_read_without_the_fallback_is_caught() -> None:
+    bare = _LOCAL.replace(
+        "market_or_default(self._market, account_id)", "self._market(account_id)"
+    )
+    assert bare_reads(_changed(APPLIER, _LOCAL, bare)) == [(APPLIER, "_apply_locked")]
