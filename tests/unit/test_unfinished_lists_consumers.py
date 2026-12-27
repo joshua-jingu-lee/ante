@@ -19,7 +19,7 @@ from click.testing import CliRunner
 
 from ante.account.service import AccountService
 from ante.bot.reconcile_scheduler import ReconcileScheduler
-from ante.broker.exceptions import APIError
+from ante.broker.exceptions import APIError, IncompleteListError
 from ante.broker.kis import KISDomesticAdapter
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
@@ -248,11 +248,26 @@ async def test_the_log_of_a_failed_sync_says_what_it_did(
 
 
 async def test_a_response_with_a_broken_key_values_nothing(hands: Hands) -> None:
-    """다음 쪽을 가리키는 값이 깨진 응답은 전처럼 실패한 동기화다. 합계만 새 값이다."""
+    """다음 쪽이 있다는데 키가 깨진 응답은 전처럼 실패한 동기화다. 합계만 새 값이다."""
     desk, _, (first, synced_at) = await _synced(hands, KEY_NOT_TEXT)
     with pytest.raises(APIError):
         await desk.treasury._do_sync(desk.broker, desk.positions)
     assert _valuation(desk) == {**first, "total": LOT * 800.0 + 500.0}
+    assert desk.treasury.last_synced_at == synced_at
+
+
+async def test_a_broken_key_on_an_unmarked_page_still_values_the_received_rows(
+    hands: Hands,
+) -> None:
+    """끝을 밝히지 않은 응답은 뒤의 키가 문자열이 아니어도 평가를 고친다."""
+    desk, _, (first, synced_at) = await _synced(hands, NEXT_KEY_NOT_TEXT)
+    with pytest.raises(IncompleteListError) as caught:
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+    assert "tr_cont=없음, 앞의 키 없음, 뒤의 키 문자열 아님" in str(caught.value)
+    assert caught.value.cursor_broken is False
+    valued = _valuation(desk)
+    assert valued["prices"][OTHER] == (500.0, None) != first["prices"][OTHER]
+    assert valued["outside"] == (500.0, 1000.0) != first["outside"]
     assert desk.treasury.last_synced_at == synced_at
 
 
