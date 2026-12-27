@@ -48,7 +48,7 @@ ALLOWED: dict[Site, tuple[int, str]] = {
     # 하루의 정의
     ("core/time.py", "", NINE): (1, THE_DAY),
     ("core/time.py", "account_zone", ZONE): (1, THE_DAY),
-    ("core/time.py", "account_zone", KST): (1, THE_DAY),
+    ("core/time.py", "account_zone", KST): (2, THE_DAY),
     ("core/time.py", "local_date", DATE): (1, THE_DAY),
     # 국내 어댑터
     ("broker/kis.py", "_cache_krx_fwdg_orgno", BUSINESS): (1, DOMESTIC),

@@ -299,6 +299,33 @@ def test_which_errors_mean_the_korean_day(
     assert zone.utcoffset(None) == timedelta(hours=9)
 
 
+async def test_an_unreadable_zone_warns_once_for_each_name(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """자료를 읽지 못하면 한국 시각으로 세고 이름마다 한 번만 알린다."""
+    monkeypatch.setattr(day_module, "ZoneInfo", Mock(side_effect=PermissionError()))
+    caplog.set_level("WARNING", logger="ante.core.time")
+    made = Asked(account("mock", "Test/Unreadable-1"))
+    moment = utc("2026-07-15T15:30")
+    with clock.use_clock(ManualClock(moment)):
+        for lane, side in itertools.product(ORDERS, ("buy", "sell")):
+            before, *_ = await made.ask(lane, side)
+            assert before == old_today(moment).isoformat() == "2026-07-16"
+    day_module.account_zone("Test/Unreadable-2")
+    assert [r.args for r in caplog.records] == [
+        ("Test/Unreadable-1",),
+        ("Test/Unreadable-2",),
+    ]
+
+
+@pytest.mark.parametrize("name", [BROKEN, "", "../etc/passwd"])
+def test_a_name_that_is_not_iana_adds_no_warning(
+    caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    day_module.account_zone(name)
+    assert caplog.records == []
+
+
 def test_a_scheduler_without_a_timezone_is_not_made() -> None:
     with pytest.raises(TypeError, match="account_timezone"):
         DailyReportScheduler(  # type: ignore[call-arg]
@@ -752,6 +779,31 @@ async def test_repairing_the_timezone_keeps_the_stored_days(
             )
             for lane in ORDERS:
                 assert (await made.judge(lane)).prev_day_total_asset == 2_000.0
+
+
+async def test_the_first_report_after_a_repair_mixes_the_fills_between_two_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """어제의 행과 새 하루의 시작 사이의 체결이 ``daily_pnl`` 에 섞인다."""
+    path = tmp_path / "a.db"
+    manual = ManualClock(utc("2026-01-06T00:00"))
+    with clock.use_clock(manual):
+        async with books(path, account("test", SEOUL, close="23:59")) as made:
+            made.treasury._eval_amount = 1_000.0
+            await Waits(monkeypatch, manual).loop(made.scheduler, 1)
+            # 한국의 2026-01-07 이자 뉴욕의 2026-01-06 이다. 값이 그대로인 매수다
+            await made.fill("buy", utc("2026-01-06T20:00"), 100.0, 3.0)
+            await made.accounts.repair_timezone(ACCT, NEW_YORK)
+
+        manual.advance(24 * 3600.0)
+        async with books(path, None) as made:
+            made.treasury._eval_amount = 1_300.0
+            await Waits(monkeypatch, manual).loop(made.scheduler, 1)
+            [report] = made.reports
+            assert (report.report_date, report.trade_count) == ("2026-01-07", 0)
+            assert (report.net_trade_amount, report.daily_pnl) == (0.0, 300.0)
+            for lane in ORDERS:
+                assert (await made.judge(lane)).daily_pnl == 0.0
 
 
 async def test_the_timezone_stays_while_the_server_runs(tmp_path: Path) -> None:
