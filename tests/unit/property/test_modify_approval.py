@@ -1,8 +1,9 @@
 """정정의 승인의 속성 테스트 (#3911).
 
 임의의 순위와 차례로 구독한 처리기들(판정의 결과가 저마다 다른 엔진, 다른 계좌의 엔진,
-아무것도 남기지 않는 처리기, 예외를 내는 처리기) 위에서 정정을 새로 내거나 다시 낸다.
-게이트웨이의 앞에서 규칙이 승인했고 거부한 규칙이 없을 때만 증권사에 요청이 간다.
+아무것도 남기지 않는 처리기, 예외를 내는 처리기) 위에서 정정을 새로 내거나 다시 내고,
+그 사이에 처리기의 구독을 푼다. 규칙이 승인했고 거부한 규칙이 없을 때만 승인마다 한 번
+증권사에 요청이 간다.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from ante.rule.engine import RuleEngine
 
 ACCT = "acct"
 GATE = 50
+ALL = frozenset(range(7))
 PASSES: dict[str, Any] = {"pass": RuleResult.PASS, "warn": RuleResult.WARN}
 REFUSALS: dict[str, Any] = {
     "reject": RuleResult.REJECT,
@@ -73,7 +75,7 @@ class Receiver:
         if self.kind == "silent":
             return lambda event: None
         if self.kind == "raises":
-            return _raises
+            return lambda event: _raise()
         account = "other" if self.kind == "other_account" else ACCT
         engine = RuleEngine(bus, account_id=account)
         if self.kind == "unavailable":
@@ -87,7 +89,7 @@ class Receiver:
         return engine._on_order_modify
 
 
-def _raises(event: Any) -> None:
+def _raise() -> None:
     raise RuntimeError("처리기의 예외")
 
 
@@ -147,58 +149,78 @@ def _gives(value: Any) -> Callable[..., Any]:
     return give
 
 
+@dataclass(frozen=True)
+class Step:
+    """정정 한 번. 새 이벤트이거나 앞의 것을 다시 내며, 먼저 구독 몇을 푼다."""
+
+    again: bool
+    gone: frozenset[int]
+
+
+steps = st.builds(
+    Step, st.booleans(), st.frozensets(st.integers(0, 6), max_size=3) | st.just(ALL)
+)
+
+
 @given(
     ahead=st.lists(receivers, max_size=4),
     behind=st.lists(receivers, max_size=3),
-    again=st.lists(st.booleans(), min_size=1, max_size=4),
+    plan=st.lists(steps, min_size=1, max_size=4),
     side=st.sampled_from(["buy", "sell"]),
 )
 def test_a_modify_goes_out_only_with_an_approval(
-    ahead: list[Receiver], behind: list[Receiver], again: list[bool], side: str
+    ahead: list[Receiver], behind: list[Receiver], plan: list[Step], side: str
 ) -> None:
-    """요청의 수가 승인만으로 센 수와 같고, 승인이 없으면 거부가 적어도 하나다."""
+    """요청의 수가 승인과 거부로 센 수와 같고, 판정이 없으면 게이트웨이가 거부한다."""
 
     async def run() -> None:
         bus = EventBus()
         gate = Gate(bus, side)
+        live: dict[int, tuple[Receiver, bool, Callable[[Any], Any]]] = {}
+
+        def join(receiver: Receiver, *, first: bool) -> None:
+            handler = receiver.handler(bus)
+            bus.subscribe(OrderModifyEvent, handler, priority=receiver.priority)
+            early = receiver.priority >= GATE if first else receiver.priority > GATE
+            live[len(live)] = (receiver, early, handler)
+
         for receiver in ahead:
-            bus.subscribe(
-                OrderModifyEvent, receiver.handler(bus), priority=receiver.priority
-            )
+            join(receiver, first=True)
         bus.subscribe(OrderModifyEvent, gate.handler, priority=GATE)
         for receiver in behind:
-            bus.subscribe(
-                OrderModifyEvent, receiver.handler(bus), priority=receiver.priority
-            )
-        before = [r for r in ahead if r.priority >= GATE]
-        before += [r for r in behind if r.priority > GATE]
-        after = [r for r in ahead if r.priority < GATE]
-        after += [r for r in behind if r.priority <= GATE]
+            join(receiver, first=False)
+
         event: OrderModifyEvent | None = None
         approved = refused = False
-        for repeated in again:
-            if event is None or not repeated:
-                event = OrderModifyEvent(
-                    account_id=ACCT,
-                    bot_id="b1",
-                    strategy_id="s1",
-                    order_id="o1",
-                    symbol="005930",
-                    side=side,
-                    price=90.0,
-                )
+        for step in plan:
+            for number in step.gone & live.keys():
+                bus.unsubscribe(OrderModifyEvent, live.pop(number)[2])
+            if event is None or not step.again:
+                event = _modify(side)
                 approved = refused = False
             asked, told = gate.asked, len(gate.reasons)
             await bus.publish(event)
+            before = [r for r, early, _ in live.values() if early]
+            after = [r for r, early, _ in live.values() if not early]
             approved |= any(r.approves for r in before)
             refused |= any(r.refuses for r in before)
-            goes = approved and not refused
-            assert gate.asked - asked == int(goes)
-            if not (approved or refused):
-                assert "modify_not_approved" in gate.reasons[told:]
-            if not refused:
-                approved = False
-            approved |= any(r.approves for r in after)
+            assert gate.asked - asked == int(approved and not refused)
+            assert ("modify_not_approved" in gate.reasons[told:]) is (
+                not approved and not refused
+            )
+            approved = any(r.approves for r in after)
             refused |= any(r.refuses for r in after)
 
     asyncio.run(run())
+
+
+def _modify(side: str) -> OrderModifyEvent:
+    return OrderModifyEvent(
+        account_id=ACCT,
+        bot_id="b1",
+        strategy_id="s1",
+        order_id="o1",
+        symbol="005930",
+        side=side,
+        price=90.0,
+    )
