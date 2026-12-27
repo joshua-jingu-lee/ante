@@ -39,6 +39,8 @@ from ante.bot.supervisor import BotSupervisor
 
 FAIL_CODE = "FAKE_FAIL_CLOSED"
 _STEPPING = (Stage.STOPPING, Stage.DELETING)
+# 읽을 때 묶는다 — 테스트가 asyncio.sleep을 가짜로 바꿔도 실제로 쉰다.
+_real_sleep = asyncio.sleep
 
 
 @dataclass
@@ -429,7 +431,7 @@ async def wait_closing(
     async def drive() -> None:
         while not closing.done():
             clock.wake_others()
-            await asyncio.sleep(0)
+            await _real_sleep(0.001)
 
     try:
         await asyncio.wait_for(drive(), seconds)
@@ -468,7 +470,7 @@ async def wait_steps_ended(
     async def drive() -> None:
         while busy():
             clock.wake_others()
-            await asyncio.sleep(0)
+            await _real_sleep(0.001)
 
     try:
         await asyncio.wait_for(drive(), seconds)
