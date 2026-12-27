@@ -18,6 +18,7 @@ import math
 import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,13 @@ import pytest
 
 from ante.account.models import TradingMode
 from ante.approval.models import ApprovalStatus
+from ante.core.amounts import slack
 from ante.core.database import Database
-from ante.treasury.exceptions import BotNotStoppedError, TreasuryError
+from ante.treasury.exceptions import (
+    BotNotStoppedError,
+    TreasuryError,
+    TreasuryInsufficientUnallocatedError,
+)
 from tests.unit._treasury_amounts_rig import (
     BOT,
     KRW,
@@ -470,6 +476,33 @@ async def test_a_request_short_within_the_slack_moves_what_there_is(
     assert await rig.row() == rig.five()
 
 
+@pytest.mark.parametrize("site", ["reserve", "deallocate", "allocate"])
+async def test_the_sums_and_the_balance_widen_what_is_taken(
+    db: Database, site: str
+) -> None:
+    """누적과 잔고가 1조면 100만 분의 1을 넘는 모자람도 허용 오차의 안이다."""
+    large = 1e12
+    rig = await Rig(db).open(large, large - HAVE)
+    await db.execute(
+        "UPDATE bot_budgets SET spent = ?, available = ?", (large - 2 * HAVE, HAVE)
+    )
+    await rig.boot()
+    assert rig.available == rig.treasury.unallocated == HAVE
+    short = 1e-5
+    assert slack(HAVE) < short < slack(large)
+    attempt, _ = REFUSED[site]
+    assert await attempt(rig, HAVE + short) is not False
+    if site == "allocate":
+        assert rig.treasury.unallocated == 0
+        assert (await rig.logged())[-1] == ("allocate", HAVE)
+        return
+    assert rig.available == 0
+    if site == "reserve":
+        assert rig.treasury.get_reservations(BOT) == {"ord": HAVE}
+    else:
+        assert (await rig.logged())[-1] == ("deallocate", HAVE)
+
+
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("gap", [0.0, *INSIDE, *(-gap for gap in INSIDE)])
 async def test_the_same_target_within_the_slack_changes_nothing(
@@ -763,6 +796,87 @@ async def test_deleting_a_budget_that_is_only_in_the_store(
     added = 5_000.0 if mode is TradingMode.LIVE else 0.0
     assert rig.treasury.unallocated == 70_000.0 + added
     assert await rig.row(OTHER) is None
+
+
+def _money(rig: Rig) -> Fraction:
+    """봇의 돈과 미할당의 합."""
+    treasury = rig.treasury
+    held = [
+        Fraction(b.available) + Fraction(b.reserved) for b in treasury._budgets.values()
+    ]
+    return sum(held, Fraction(treasury.unallocated))
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("sums", [10_000_000_000.0, 1_000_000_000_000.0])
+async def test_the_rounding_of_the_sums_grows_with_the_fills_within_its_bound(
+    db: Database, mode: TradingMode, sums: float
+) -> None:
+    """같은 금액의 왕복은 누적의 반올림이 늘 같은 쪽이라 끝자리가 자란다."""
+    rig = await Rig(db, mode, "USD").open(20_000.0, 10_000.0)
+    await db.execute("UPDATE bot_budgets SET spent = ?, returned = ?", (sums, sums))
+    await rig.boot()
+    price, fee = 187.4137, 3 * 187.4137 * USD[1]
+    book, room = _money(rig), Fraction(0)
+    gaps = []
+    for step in range(400):
+        for side in ("buy", "sell"):
+            before = rig.five()
+            await rig.fill(f"{side}-{step}", 3.0, price, side=side, commission=fee)
+            if side == "buy":
+                at, moved = 3, -Fraction(3.0 * price + fee)
+            else:
+                at, moved = 4, Fraction(3.0 * price - fee)
+            book += moved
+            room += Fraction(math.ulp(max(before[at], rig.five()[at])))
+            gaps.append(abs(_money(rig) - book))
+            assert gaps[-1] <= room
+    assert rig.treasury._drifted == set()
+    assert rig.available == counted(rig)
+    assert gaps[-1] > 4 * gaps[len(gaps) // 8] > 0
+    assert gaps[-1] > 8 * math.ulp(sums)
+
+
+async def test_the_fit_to_zero_grows_with_the_deletions_within_its_bound(
+    db: Database,
+) -> None:
+    """허용 오차만큼 모자란 봇의 삭제는 그 모자람을 미할당에서 빼지 않는다."""
+    trips, budget = 100, 1_000.0
+    rig = await Rig(db, TradingMode.LIVE).open(trips * budget)
+    want = budget + INSIDE[1]
+    book, room = _money(rig), Fraction(0)
+    for step in range(trips):
+        first = rig.treasury.unallocated
+        await rig.treasury.allocate(BOT, budget)
+        assert await rig.treasury.reserve_for_order(BOT, str(step), want)
+        await rig.fill(str(step), 1.0, want)
+        book -= Fraction(want)
+        fitted = slack(*rig.five())
+        await rig.treasury.release_budget(BOT)
+        room += Fraction(fitted) + 2 * Fraction(math.ulp(first))
+        assert 0 < _money(rig) - book <= room
+    assert _money(rig) - book > trips * Fraction(INSIDE[0])
+
+
+async def test_the_true_unallocated_may_be_refused_beside_large_sums(
+    db: Database,
+) -> None:
+    """실전의 견줌은 봇의 누적을 모른다. 자금이 돌려준 값 그대로는 통과한다."""
+    rig = await Rig(db, TradingMode.LIVE).open(10_000_000.0, 5_000_000.0)
+    await db.execute("UPDATE bot_budgets SET spent = 1e11, returned = 1e11")
+    await rig.boot()
+    await rig.fill("buy", 1.0, 66_884.5601)
+    await rig.fill("sell", 1.0, 66_215.7145, side="sell")
+    await rig.treasury.deallocate(BOT, rig.available)
+    true, shown = 9_999_331.1544, rig.treasury.unallocated
+    assert SLACK < true - shown <= 2 * math.ulp(1e11)
+    before = await rig.state()
+    with pytest.raises(TreasuryInsufficientUnallocatedError):
+        await rig.treasury.allocate(OTHER, true)
+    assert await rig.state() == before
+    await rig.treasury.allocate(OTHER, shown)
+    assert rig.five(OTHER) == (shown, shown, 0, 0, 0)
+    assert rig.treasury.unallocated == 0
 
 
 # ── 복원 ──
