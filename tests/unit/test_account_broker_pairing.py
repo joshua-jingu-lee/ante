@@ -57,13 +57,18 @@ from tests.fixtures.upgrade import MANIFEST, restore
 MISMATCH = "ACCOUNT_BROKER_MISMATCH"
 STORED = "ACCOUNT_BROKER_MISMATCH_STORED"
 
-TYPES = ("kis-domestic", "test", "mock")
+TYPES = ("kis-domestic", "test", "mock", "kis-overseas")
 EXCHANGES = ("KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US")
 CURRENCIES = ("KRW", "USD")
 TIMEZONES = ("Asia/Seoul", "America/New_York", "ROK")
 GRID = list(itertools.product(TYPES, EXCHANGES, CURRENCIES, TIMEZONES))
 
 DOMESTIC = ("KRX", "KRW", "Asia/Seoul")
+REQUIRED = {
+    "kis-domestic": DOMESTIC,
+    "kis-overseas": ("US", "USD", "America/New_York"),
+}
+"실제 시장의 타입마다 필요한 세 칸."
 FIELDS = ("exchange", "currency", "timezone")
 CREDENTIALS = {"app_key": "k", "app_secret": "s", "account_no": "1"}
 
@@ -154,8 +159,8 @@ async def _verdicts(db: Database, service: AccountService) -> dict[tuple, str]:
             out[cell] = exc.code
             assert service.get_sync(account_id) is None, cell
             assert await _row(db, account_id) is None, cell
-            if cell[0] == "kis-domestic" and exc.code == MISMATCH:
-                _assert_names_every_field(str(exc), cell[1:])
+            if exc.code == MISMATCH:
+                _assert_names_every_field(str(exc), cell[1:], REQUIRED[cell[0]])
         else:
             out[cell] = "created"
             row = await _row(db, account_id)
@@ -164,15 +169,17 @@ async def _verdicts(db: Database, service: AccountService) -> dict[tuple, str]:
     return out
 
 
-def _assert_names_every_field(message: str, values: tuple[str, ...]) -> None:
-    for field, value, required in zip(FIELDS, values, DOMESTIC, strict=True):
+def _assert_names_every_field(
+    message: str, values: tuple[str, ...], pair: tuple[str, ...]
+) -> None:
+    for field, value, required in zip(FIELDS, values, pair, strict=True):
         wrong = f"{field} {value!r}(필요한 값 {required!r})"
         assert (wrong in message) is (value != required), (field, message)
         assert (f"{field} " in message) is (value != required), (field, message)
 
 
 def _expected(cell: tuple[str, str, str, str]) -> str:
-    if cell[0] != "kis-domestic" or cell[1:] == DOMESTIC:
+    if cell[1:] == REQUIRED.get(cell[0], cell[1:]):
         return "created"
     return MISMATCH
 
@@ -181,7 +188,8 @@ def _accepted_before(cell: tuple[str, str, str, str]) -> bool:
     """짝의 검사가 없던 때의 판정: 어휘의 다섯과 등록된 타입."""
     broker_type, exchange, _, _ = cell
     return (
-        exchange in {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"} and broker_type in TYPES
+        exchange in {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST"}
+        and broker_type != "kis-overseas"
     )
 
 
@@ -194,19 +202,19 @@ class TestCreate:
         monkeypatch: pytest.MonkeyPatch,
         opened: bool,
     ) -> None:
-        """108칸. e2e 하네스가 가상 전용의 집합에서 ``mock`` 을 빼도 답이 같다."""
+        """144칸. e2e 하네스가 가상 전용의 집합에서 ``mock`` 을 빼도 답이 같다."""
         if opened:
             monkeypatch.setattr(
                 service_module, "VIRTUAL_ONLY_BROKER_TYPES", frozenset({"test"})
             )
         verdicts = await _verdicts(db, service)
-        assert len(verdicts) == 108
+        assert len(verdicts) == 144
         assert verdicts == {cell: _expected(cell) for cell in GRID}
         counts = {
             t: sum(v == "created" for c, v in verdicts.items() if c[0] == t)
             for t in TYPES
         }
-        assert counts == {"kis-domestic": 1, "test": 36, "mock": 36}
+        assert counts == {"kis-domestic": 1, "test": 36, "mock": 36, "kis-overseas": 1}
 
         now_refused = [
             c for c in GRID if _accepted_before(c) and verdicts[c] != "created"
@@ -216,8 +224,12 @@ class TestCreate:
         ]
         assert len(now_refused) == 29
         assert {c[0] for c in now_refused} == {"kis-domestic"}
-        assert len(now_created) == 12
-        assert {(c[0], c[1]) for c in now_created} == {("test", "US"), ("mock", "US")}
+        assert len(now_created) == 13
+        assert {(c[0], c[1]) for c in now_created} == {
+            ("test", "US"),
+            ("mock", "US"),
+            ("kis-overseas", "US"),
+        }
 
     @pytest.mark.parametrize(
         ("currency", "timezone"),
@@ -320,7 +332,7 @@ class TestCreate:
     ) -> None:
         with pytest.raises(InvalidBrokerTypeError):
             await service.create(
-                _account("over", "kis-overseas", "US", "USD", "America/New_York")
+                _account("over", "no-such-type", "US", "USD", "America/New_York")
             )
 
     async def test_mismatch_is_reported_before_credentials(
@@ -418,9 +430,9 @@ class TestTimezoneRepair:
     async def test_every_type_and_timezone(
         self, db: Database, broker_type: str, new: str, stored: str, via: str
     ) -> None:
-        exchange = "KRX" if broker_type == "kis-domestic" else "TEST"
+        exchange, currency, zone = REQUIRED.get(broker_type, ("TEST", "KRW", new))
         await _seed_table(db)
-        await _store(db, "acc", broker_type, exchange, "KRW", stored)
+        await _store(db, "acc", broker_type, exchange, currency, stored)
         service = await _boot(db)
         before = await _snapshot(db, service, "acc")
         assert before[0].timezone_invalid is (stored == "Not/AZone")
@@ -430,7 +442,7 @@ class TestTimezoneRepair:
                 return await service.update("acc", timezone=new)
             return await service.repair_timezone("acc", new)
 
-        if broker_type == "kis-domestic" and new != "Asia/Seoul":
+        if new != zone:
             with pytest.raises(AccountError) as caught:
                 await change()
             assert caught.value.code == MISMATCH
@@ -526,7 +538,12 @@ ROWS: dict[str, tuple[tuple[str, str, str, str], str, tuple[str, ...]]] = {
     ),
     "fake-test": (("test", "NYSE", "USD", "America/New_York"), "active", ()),
     "fake-mock": (("mock", "KRX", "USD", "ROK"), "active", ()),
-    "old-type": (("kis-overseas", "NYSE", "USD", "America/New_York"), "active", ()),
+    "old-type": (("no-such-type", "NYSE", "USD", "America/New_York"), "active", ()),
+    "old-us": (
+        ("kis-overseas", "NYSE", "USD", "America/New_York"),
+        "active",
+        ("exchange",),
+    ),
     "deleted": (("kis-domestic", "NYSE", "USD", "ROK"), "deleted", ()),
 }
 "행마다 (타입, 세 칸), 상태, 경고가 이르는 칸."
@@ -539,6 +556,7 @@ KEPT = (
     "all-three",
     "broken-tz",
     "old-type",
+    "old-us",
 )
 "어긋난 채 저장돼도 전과 같이 쓰는 계좌의 ``ROWS`` 의 열쇠."
 
@@ -578,13 +596,18 @@ class TestStoredRows:
             mine = [line for line in lines if f"account_id={account_id} " in line]
             assert len(mine) == (1 if fields else 0), (account_id, mine)
             if fields:
-                self._assert_line(mine[0], cell[1:], fields)
+                self._assert_line(mine[0], cell[1:], fields, REQUIRED[cell[0]])
         assert len(lines) == sum(bool(fields) for _, _, fields in ROWS.values())
         assert {a: await _row(db, a) for a in ROWS} == rows
 
     @staticmethod
-    def _assert_line(line: str, cell: tuple[str, ...], fields: tuple[str, ...]) -> None:
-        for field, value, required in zip(FIELDS, cell, DOMESTIC, strict=True):
+    def _assert_line(
+        line: str,
+        cell: tuple[str, ...],
+        fields: tuple[str, ...],
+        pair: tuple[str, ...],
+    ) -> None:
+        for field, value, required in zip(FIELDS, cell, pair, strict=True):
             told = f"{field} {value!r}(필요한 값 {required!r})" in line
             assert told is (field in fields), (field, line)
         assert ("ante account repair-timezone" in line) is ("timezone" in fields)

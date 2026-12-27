@@ -47,7 +47,6 @@ from ante.treasury.treasury import Treasury
 REGISTERED = ("kis-domestic", "test", "mock")
 UNREGISTERED = (
     "kis",
-    "kis-overseas",
     "no-such-broker-3894",
     "",
     "KIS-Domestic",
@@ -127,7 +126,7 @@ def _account(
 
 def test_exemption_equals_the_old_judgement_everywhere() -> None:
     cells = list(itertools.product(ALL_FLAGS, TYPES, TradingMode))
-    assert len(cells) == 88
+    assert len(cells) == 80
     different = [
         (flag, broker_type, mode)
         for flag, broker_type, mode in cells
@@ -140,7 +139,7 @@ def test_exemption_equals_the_old_judgement_everywhere() -> None:
 def test_trading_readiness_equals_the_old_judgement_everywhere() -> None:
     marks = list(itertools.product((False, True), repeat=len(ALL_FLAGS)))
     cells = list(itertools.product(marks, TYPES, TradingMode))
-    assert len(cells) == 352
+    assert len(cells) == 320
     different = []
     for ready, broker_type, mode in cells:
         registry = RuntimeReadinessRegistry()
@@ -171,7 +170,7 @@ def test_trading_readiness_equals_the_old_judgement_everywhere() -> None:
 
 def test_effective_rules_equal_the_old_merge_everywhere() -> None:
     cells = list(itertools.product(TYPES, TradingMode, range(len(STORED))))
-    assert len(cells) == 154
+    assert len(cells) == 140
     different = []
     for broker_type, mode, index in cells:
         account, stored = _account(broker_type, mode=mode), STORED[index]
@@ -202,7 +201,7 @@ async def test_boot_and_reload_carry_the_old_merge_everywhere() -> None:
     key = account_rules_config_key("acc-3894")
     before = [{"type": "trading_hours", "enabled": False}]
     cells = list(itertools.product(TYPES, TradingMode, range(len(STORED))))
-    assert len(cells) == 154
+    assert len(cells) == 140
     different = []
     reloaded = {}
     for broker_type, mode, index in cells:

@@ -44,7 +44,7 @@
 
 #### 가상 전용 브로커 타입
 
-`mock`과 `test`는 가상 전용 브로커 타입이다. `(mock, live)`와 `(test, live)` 조합은 두 곳에서 `InvalidBrokerTypeError`(`ACCOUNT_INVALID_BROKER_TYPE`)로 거부한다. 메시지는 타입이 틀린 것이 아니라 `trading_mode`와의 조합이 허용되지 않는다는 것을 밝힌다.
+`mock`과 `test`와 `kis-overseas`는 가상 전용 브로커 타입이다. 이 타입들의 `live` 조합은 두 곳에서 `InvalidBrokerTypeError`(`ACCOUNT_INVALID_BROKER_TYPE`)로 거부한다. 메시지는 타입이 틀린 것이 아니라 `trading_mode`와의 조합이 허용되지 않는다는 것을 밝힌다.
 
 - **계좌 생성**: `_persist_account`(`create`와 seed가 공유하는 단일 지점)에서 거부한다. `trading_mode`와 `broker_type`은 불변 필드라 수정 경로는 따로 막지 않는다.
 - **어댑터 조립**: `_build_broker_adapter`가 같은 조합이면 같은 오류를 낸다. DB를 직접 고친 행에 대한 방어다.

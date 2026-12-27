@@ -1,8 +1,9 @@
-"""해외 어댑터를 만드는 제품의 길이 없고, 보내는 것이 조회의 표뿐임을 잠근다 (#3932).
+"""해외 어댑터를 가리키는 제품의 파일과 보내는 것이 닫힌 표뿐임을 잠근다 (#3932).
 
-- 해외 어댑터의 모듈이나 클래스를 가리키는 ``src/ante`` 의 파일이 0이다. 가져오기, 이름,
-  속성, 독스트링이 아닌 글을 본다. 이어 붙여 만든 이름은 보지 못한다.
-- 두 레지스트리와 프리셋에 이 클래스와 ``kis-overseas`` 가 없다.
+- 해외 어댑터의 모듈이나 클래스를 가리키는 ``src/ante`` 의 파일은 두 레지스트리뿐이다
+  (#3954). 가져오기, 이름, 속성, 독스트링이 아닌 글을 본다. 이어 붙여 만든 이름은 보지
+  못한다.
+- 두 레지스트리와 프리셋에서 이 클래스와 ``kis-overseas`` 의 자리는 하나씩이다.
 - 어댑터의 공개 이름은 닫힌 표다. 기반 클래스에 공개 메서드가 늘어도 붉다.
 - 증권사로 보내는 자리는 두 함수이고 GET이다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다.
 - 조회의 표의 행은 조회 도구(``scripts/probe_kis_overseas.py``)의 같은 이름의 행과 같다.
@@ -50,8 +51,8 @@ REGISTRY = "src/ante/broker/registry.py"
 SERVICE = "src/ante/account/service.py"
 CLASS = "KISOverseasAdapter"
 
-USERS: set[str] = set()
-"해외 어댑터를 가리키는 제품의 파일. 등록하는 이슈가 두 레지스트리를 이름으로 더한다."
+USERS = {REGISTRY, SERVICE}
+"해외 어댑터를 가리키는 제품의 파일."
 
 
 def _sources() -> dict[str, str]:
@@ -110,14 +111,16 @@ def _replaced(source: str, old: str, new: str) -> str:
 # ── 만드는 길 ───────────────────────────────────────────────────────────────
 
 
-def test_no_product_code_reaches_the_adapter() -> None:
+def test_only_the_two_registries_reach_the_adapter() -> None:
     sources = _sources()
     assert MODULE in sources
-    assert {REGISTRY, SERVICE} <= set(sources)
     assert _users(sources) == USERS
 
 
-@pytest.mark.parametrize("path", [REGISTRY, SERVICE, "src/ante/broker/__init__.py"])
+@pytest.mark.parametrize(
+    "path",
+    ["src/ante/main.py", "src/ante/gateway/gateway.py", "src/ante/broker/__init__.py"],
+)
 @pytest.mark.parametrize(
     "line",
     [
@@ -148,18 +151,20 @@ def _registered(*tables: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def test_the_adapter_is_not_registered() -> None:
+def test_the_adapter_is_registered_under_one_name() -> None:
     _register_brokers()
-    tables = (BROKER_REGISTRY, _BROKER_REGISTRY, BROKER_PRESETS)
-    assert all(tables)
-    assert _registered(*tables) == []
+    for table in (BROKER_REGISTRY, _BROKER_REGISTRY, BROKER_PRESETS):
+        assert _registered(table) == ["kis-overseas"]
 
 
 def test_control_a_registration_is_seen() -> None:
     child = type("Child", (KISOverseasAdapter,), {})
-    assert _registered({**BROKER_REGISTRY, "other": child}) == ["other"]
+    assert _registered({**BROKER_REGISTRY, "other": child}) == ["kis-overseas", "other"]
     preset = next(iter(BROKER_PRESETS.values()))
-    assert _registered({**BROKER_PRESETS, "kis-overseas": preset}) == ["kis-overseas"]
+    assert _registered({**BROKER_PRESETS, "overseas-2": preset}) == [
+        "kis-overseas",
+        "overseas-2",
+    ]
 
 
 # ── 공개 이름 ───────────────────────────────────────────────────────────────
@@ -174,6 +179,7 @@ ANSWERS = {
     "get_instruments",
     "get_commission_info",
     "normalize_symbol",
+    "accepted_order_types",
     "get_order_status",
     "get_pending_orders",
     "get_order_history",
@@ -186,7 +192,6 @@ INHERITED = {
     "circuit_breaker",
     "bind_account",
     "tell_incomplete_list",
-    "accepted_order_types",
 }
 LABELS = {
     "broker_id",

@@ -18,7 +18,7 @@ from ante.account.presets import account_market
 from ante.account.timezone import day_zone
 from ante.broker.order_types import account_order_types
 from ante.core import clock
-from ante.core.market_data_vocab import is_krx_symbol
+from ante.core.market_data_vocab import quantity_fits, symbol_fits, symbol_shape
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
 from ante.core.price import (
     SYNCED_PRICE_MISSING,
@@ -978,8 +978,6 @@ class RuleEngine:
 
     async def _resolve_account_meta(self) -> tuple[str, Any, Any] | None:
         """``(broker_type, trading_mode, broker_config)`` 취득 — fail-closed."""
-        from ante.account.models import TradingMode
-
         account = self._account
         if account is not None:
             broker_type = getattr(account, "broker_type", None)
@@ -997,7 +995,6 @@ class RuleEngine:
         trading_mode = getattr(fetched, "trading_mode", None)
         if not isinstance(broker_type, str) or trading_mode is None:
             return None
-        _ = TradingMode
         return broker_type, trading_mode, getattr(fetched, "broker_config", None)
 
     async def _read_account(self) -> Account:
@@ -1214,12 +1211,18 @@ class RuleEngine:
         if await self._refuses_order_type(event, accepted):
             return
 
-        if event.exchange == "KRX" and not is_krx_symbol(event.symbol):
-            reason = (
-                f"Invalid KRX numeric symbol: {_safe_repr(event.symbol)} "
-                f"(expected 6-digit numeric per current Ante "
-                f"KIS-domestic contract)"
-            )
+        if not symbol_fits(event.exchange, event.symbol):
+            if event.exchange == "KRX":
+                reason = (
+                    f"Invalid KRX numeric symbol: {_safe_repr(event.symbol)} "
+                    f"(expected 6-digit numeric per current Ante "
+                    f"KIS-domestic contract)"
+                )
+            else:
+                reason = (
+                    f"Invalid {event.exchange} symbol: {_safe_repr(event.symbol)} "
+                    f"({symbol_shape(event.exchange)})"
+                )
             await self._eventbus.publish(
                 _build_safe_rejected_event(
                     account_id=self._account_id,
@@ -1312,6 +1315,20 @@ class RuleEngine:
 
         if event.quantity == 0:
             reason = f"Zero quantity: {event.quantity} (quantity must be positive)"
+            await self._eventbus.publish(
+                _build_safe_rejected_event(
+                    account_id=self._account_id,
+                    event=event,
+                    reason=reason,
+                )
+            )
+            return
+
+        if not quantity_fits(event.exchange, event.quantity):
+            reason = (
+                f"Fractional quantity: {event.quantity} "
+                f"({event.exchange} orders take whole shares)"
+            )
             await self._eventbus.publish(
                 _build_safe_rejected_event(
                     account_id=self._account_id,
