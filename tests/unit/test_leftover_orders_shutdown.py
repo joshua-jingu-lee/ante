@@ -8,9 +8,16 @@ from typing import Any
 
 import pytest
 
+from ante.account.models import AccountStatus
 from ante.bot import manager as manager_module
 from ante.eventbus.events import NotificationEvent
-from tests.unit._leftover_rig import leftovers, refused_stop, relisted, rounds
+from tests.unit._leftover_rig import (
+    leftovers,
+    refused_stop,
+    relisted,
+    restored,
+    rounds,
+)
 from tests.unit._stop_limit_rig import (
     BOT,
     NO,
@@ -159,6 +166,48 @@ async def test_many_orders_are_shown_as_a_few_and_a_number(
     assert "7건" in note.message
     assert "외 2건" in note.message
     assert sum(order in note.message for order in asked) == 5
+
+
+# ── 목록에 없는 봇 ──
+
+
+async def test_the_retried_order_of_an_unlisted_bot_is_told(hands: Hands) -> None:
+    """복원이 건너뛰어진 봇도, 다시 취소하던 주문이 열린 채 꺼지면 경고에 든다."""
+    [asked] = await refused_stop(await hands.boot(), hands)
+    again = await restored(hands)
+    again.exchange._cancel = lambda _: NO  # type: ignore[method-assign]
+    await rounds(again, hands, 2)
+    await _ended(again)
+    [note] = notes(again, LEFT)
+    assert "1건" in note.message
+    assert asked in note.message
+
+
+async def test_an_unlisted_order_not_retried_yet_is_a_known_silence(
+    hands: Hands,
+) -> None:
+    """알려진 한계: 기동 뒤 아직 다시 취소하지 않은 그 봇의 주문은 세지 않는다."""
+    await refused_stop(await hands.boot(), hands)
+    again = await restored(hands)
+    await rounds(again, hands, 1)
+    await _ended(again)
+    assert len(await again.open_orders()) == 1
+    assert notes(again, LEFT) == []
+
+
+async def test_an_unlisted_order_just_let_go_is_a_known_false_warning(
+    hands: Hands,
+) -> None:
+    """알려진 한계: 계좌가 활성화돼 대상에서 빠진 직후의 종료는 그 주문도 센다."""
+    [guard] = await (await hands.boot()).give(stop_limit("sell"))
+    again = await restored(hands)
+    again.account.status = AccountStatus.SUSPENDED
+    again.exchange._cancel = lambda _: NO  # type: ignore[method-assign]
+    await rounds(again, hands, 2)
+    again.account.status = AccountStatus.ACTIVE
+    await _ended(again)
+    [note] = notes(again, LEFT)
+    assert guard in note.message
 
 
 async def test_the_second_order_after_a_delete_overlap_is_not_silent(
