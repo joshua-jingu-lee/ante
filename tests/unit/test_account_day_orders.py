@@ -723,28 +723,34 @@ class TestNewYork:
         season: str,
         config: dict[str, Any],
     ) -> None:
-        """같은 폴에서 추적기도 만료한다. ``broker_config`` 는 덮지 못한다."""
+        """한국의 자정 앞뒤에 낸 둘이 같은 폴에서 끝난다. 설정은 덮지 못한다."""
         nights = NIGHTS[season]
         manual = ManualClock(utc(nights.before))
         given = new_york(default_price=50.0, **config)
         with clock.use_clock(manual):
             async with daemon(tmp_path / "a.db", monkeypatch, given) as made:
-                record = await made.submit(order_type="stop_limit", stop_price=99.0)
+                orders = [await made.submit(order_type="stop_limit", stop_price=99.0)]
+                at(manual, utc(nights.after))
+                orders.append(await made.submit(order_type="stop_limit", stop_price=98))
 
-                async def states() -> tuple[str, str]:
-                    number = record.broker_order_id
-                    seen = await MockBrokerAdapter.get_order_status(
-                        made.broker(), number
-                    )
-                    return seen["status"], (await made.read(record.order_id)).status
+                async def states() -> set[tuple[str, str]]:
+                    return {
+                        (
+                            (await made.broker().get_order_status(o.broker_order_id))[
+                                "status"
+                            ],
+                            (await made.read(o.order_id)).status,
+                        )
+                        for o in orders
+                    }
 
                 for moment in (utc(nights.after), utc(nights.midnight) - SECOND):
                     at(manual, moment)
                     await made.poll()
-                    assert await states() == ("pending", "open")
+                    assert await states() == {("pending", "open")}
                 at(manual, utc(nights.midnight))
                 await made.poll()
-                assert await states() == ("cancelled", "expired")
+                assert await states() == {("cancelled", "expired")}
                 assert made.notices == []
 
 
