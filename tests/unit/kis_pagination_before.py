@@ -1,4 +1,4 @@
-"""연속 조회의 고치기 전의 함수의 사본과 전후 비교의 실행기 (#3921).
+"""연속 조회의 고치기 전의 함수의 사본과 전후 비교의 실행기 (#3921, #3933, #3939).
 
 사본은 제품의 상수와 도우미를 가져오지 않는다 — 다음 쪽의 표시, 최대 쪽의 수,
 연속 키의 판정, 해석 오류를 값으로 옮겼다. 제품을 고칠 때 사본을 따라 고치지 않는다.
@@ -31,6 +31,9 @@ PARAM_FK, PARAM_NK = "CTX_AREA_FK100", "CTX_AREA_NK100"
 BASE_PARAMS = {"FAKE": "1", PARAM_FK: "", PARAM_NK: "", "LAST": "2"}
 
 Reply = tuple[dict[str, Any], str] | Exception
+
+WIDE = 1000
+"어느 칸도 닿지 않는 한 쪽의 최대 건수."
 
 
 def page(rows: Any, tr_cont: str, front: Any, back: Any) -> tuple[dict[str, Any], str]:
@@ -119,7 +122,11 @@ async def request_paginated_before(
 class AdapterBefore(KISDomesticAdapter):
     """연속 조회만 고치기 전의 사본으로 덮은 국내 어댑터."""
 
-    _request_paginated = request_paginated_before  # type: ignore[assignment]
+    async def _request_paginated(  # type: ignore[override]
+        self, *args: Any, page_limit: int = 0, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        """사본은 한 쪽의 최대 건수(#3939)를 모른다."""
+        return await request_paginated_before(self, *args, **kwargs)
 
 
 def make_adapter(
@@ -221,7 +228,12 @@ async def run_core(
     with captured_logs() as logs:
         try:
             value = await adapter._request_paginated(
-                "GET", URL, TR_ID, base, ROW_KEY, **(options or {})
+                "GET",
+                URL,
+                TR_ID,
+                base,
+                ROW_KEY,
+                **{"page_limit": WIDE, **(options or {})},
             )
         except Exception as exc:
             caught = exc
@@ -277,6 +289,28 @@ def could_not_finish(outcome: Outcome, replies: list[Reply]) -> bool:
     )
 
 
+def left_unsaid(outcome: Outcome, replies: list[Reply]) -> bool:
+    """사본이 값을 냈는데 받은 쪽 가운데 온전하다고 볼 수 없는 것이 있는지(#3939).
+
+    칸의 본문에는 ``msg_cd`` 가 없고 행의 수는 ``WIDE`` 보다 적다.
+    """
+    if outcome.error is not None or outcome.logs:
+        return False
+    for reply in replies[: len(outcome.calls)]:
+        assert not isinstance(reply, Exception)
+        body, tr_cont = reply
+        rows, back = body.get(ROW_KEY), body.get(NK)
+        if tr_cont in ("F", "M"):
+            if not rows:
+                return True
+        elif not isinstance(rows, list):
+            return True
+        elif tr_cont not in ("D", "E"):
+            if back.strip() if isinstance(back, str) else back:
+                return True
+    return False
+
+
 async def compare_options(
     adapters: tuple[KISBaseAdapter, KISBaseAdapter],
     replies: list[Reply],
@@ -287,8 +321,8 @@ async def compare_options(
     """새 인자를 준 제품의 결과와, 사본의 결과에서 얻은 기대를 견준다.
 
     ``adapters``는 (앞, 뒤)다. ``200``의 칸은 이름을 되돌려 견준다. 사본이 끝까지 받지
-    못한 칸은 ``IncompleteListError``이고(#3933) 나머지는 사본과 같다. 어긋난 까닭의
-    목록을 함께 준다.
+    못한 칸(#3933)과 온전하지 않은 쪽을 값으로 낸 칸(#3939)은 ``IncompleteListError``
+    이고 나머지는 사본과 같다. 어긋난 까닭의 목록을 함께 준다.
     """
     before, after = adapters
     base = dict(BASE_PARAMS if base_params is None else base_params)
@@ -310,7 +344,7 @@ async def compare_options(
         calls = calls.replace("_FK200", "_FK100").replace("_NK200", "_NK100")
     if calls != repr(expected.calls):
         problems.append("요청이 다르다")
-    if could_not_finish(expected, readable):
+    if could_not_finish(expected, readable) or left_unsaid(expected, readable):
         exc: Any = actual.exc
         if (
             type(exc).__name__ != "IncompleteListError"
@@ -321,6 +355,8 @@ async def compare_options(
             problems.append("재시도하지 않는 오류가 아니다")
         if actual.value is not None or actual.logs:
             problems.append("값이나 로그가 남았다")
+        if left_unsaid(expected, readable) and exc.received != expected.value:
+            problems.append("받은 행을 버렸다")
     elif repr((actual.value, actual.error, actual.logs)) != repr(
         (expected.value, expected.error, expected.logs)
     ):

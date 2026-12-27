@@ -27,13 +27,13 @@ from tests.conftest import ManualClock
 from tests.unit._stop_limit_rig import Hands, hands, signal
 from tests.unit._unfinished_rig import (
     ACCOUNT,
+    CUTS,
     HISTORY,
     HOLDINGS,
-    LAST_PAGE,
     NO_KEYS,
     NOTICE,
+    PAGES,
     RECOVERED,
-    SHAPES,
     CutExchange,
     bind,
     cut_hands,
@@ -339,7 +339,7 @@ async def test_a_new_adapter_remembers_nothing(hand: ManualClock) -> None:
 # ── 기동 ──
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
 async def test_a_boot_tells_at_once_and_the_polls_after_it_do_not_repeat(
     hands: Hands, shape: str, name: str
@@ -354,8 +354,7 @@ async def test_a_boot_tells_at_once_and_the_polls_after_it_do_not_repeat(
     asked = exchange.queries
 
     assert await register(desk, made) is False
-    pages = 100 if shape == LAST_PAGE else 1
-    assert exchange.queries - asked == pages + (name == HOLDINGS)
+    assert exchange.queries - asked == PAGES.get(shape, 1) + (name == HOLDINGS)
     assert ACCOUNT in made.fill_catch_up_failed_accounts
     assert desk.titles() == [NOTICE]
     assert "이어서 1번" in desk.seen[NotificationEvent][-1].message

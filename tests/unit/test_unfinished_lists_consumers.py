@@ -19,7 +19,7 @@ from click.testing import CliRunner
 
 from ante.account.service import AccountService
 from ante.bot.reconcile_scheduler import ReconcileScheduler
-from ante.broker.exceptions import APIError
+from ante.broker.exceptions import APIError, IncompleteListError
 from ante.broker.kis import KISDomesticAdapter
 from ante.cli.main import cli
 from ante.contracts.ipc_client_errors import IPCServerNotRunningError
@@ -32,15 +32,17 @@ from tests.unit._readiness_gate_helpers import make_account
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, until
 from tests.unit._unfinished_rig import (
     ACCOUNT,
+    CUTS,
     HISTORY,
     HOLDINGS,
     KEY_NOT_TEXT,
     LAST_PAGE,
     LOT,
+    NEXT_KEY_NOT_TEXT,
     NO_KEYS,
     NOTICE,
     RECOVERED,
-    SHAPES,
+    UNSAID,
     CutExchange,
     bind,
     books,
@@ -105,7 +107,7 @@ async def _straight(
 # ── 대사 ──
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("actual", [LOT, 7.0, 0.0])
 async def test_a_reconcile_without_the_whole_holdings_corrects_nothing(
     tmp_path: Path, hands: Hands, shape: str, actual: float
@@ -158,7 +160,7 @@ async def _synced(hands: Hands, shape: str) -> tuple[Desk, CutExchange, Any]:
     return desk, exchange, first
 
 
-@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE])
+@pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID, NEXT_KEY_NOT_TEXT])
 async def test_the_received_rows_value_the_account_and_end_nothing(
     tmp_path: Path, hands: Hands, shape: str
 ) -> None:
@@ -246,11 +248,26 @@ async def test_the_log_of_a_failed_sync_says_what_it_did(
 
 
 async def test_a_response_with_a_broken_key_values_nothing(hands: Hands) -> None:
-    """다음 쪽을 가리키는 값이 깨진 응답은 전처럼 실패한 동기화다. 합계만 새 값이다."""
+    """다음 쪽이 있다는데 키가 깨진 응답은 전처럼 실패한 동기화다. 합계만 새 값이다."""
     desk, _, (first, synced_at) = await _synced(hands, KEY_NOT_TEXT)
     with pytest.raises(APIError):
         await desk.treasury._do_sync(desk.broker, desk.positions)
     assert _valuation(desk) == {**first, "total": LOT * 800.0 + 500.0}
+    assert desk.treasury.last_synced_at == synced_at
+
+
+async def test_a_broken_key_on_an_unmarked_page_still_values_the_received_rows(
+    hands: Hands,
+) -> None:
+    """끝을 밝히지 않은 응답은 뒤의 키가 문자열이 아니어도 평가를 고친다."""
+    desk, _, (first, synced_at) = await _synced(hands, NEXT_KEY_NOT_TEXT)
+    with pytest.raises(IncompleteListError) as caught:
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+    assert "tr_cont=없음, 앞의 키 없음, 뒤의 키 문자열 아님" in str(caught.value)
+    assert caught.value.cursor_broken is False
+    valued = _valuation(desk)
+    assert valued["prices"][OTHER] == (500.0, None) != first["prices"][OTHER]
+    assert valued["outside"] == (500.0, 1000.0) != first["outside"]
     assert desk.treasury.last_synced_at == synced_at
 
 
@@ -264,7 +281,7 @@ COMMANDS: dict[str, tuple[str, dict[str, Any], str]] = {
 }
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("command", COMMANDS)
 async def test_the_ipc_commands_end_in_the_error(
     hands: Hands, command: str, shape: str

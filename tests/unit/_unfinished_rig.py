@@ -1,4 +1,4 @@
-"""끝까지 오지 않는 목록을 주는 가짜 증권사와, 기동의 따라잡기를 태우는 틀 (#3933).
+"""끝까지 오지 않는 목록을 주는 가짜 증권사와, 기동을 태우는 틀 (#3933, #3939).
 
 스톱지정가의 틀(``_stop_limit_rig``)의 증권사에 연속 조회의 머리말과 키를 더한다.
 어댑터, 폴러, 추적기, 자금, 규칙, 게이트웨이, DB가 실제이고 HTTP만 가짜다.
@@ -28,8 +28,27 @@ from tests.unit._stop_limit_rig import (
 from tests.unit.test_kis_order_outcome_unknown import _Resp
 
 NO_KEYS, LAST_PAGE, KEY_NOT_TEXT = "no_keys", "last_page", "key_not_text"
-SHAPES = (NO_KEYS, LAST_PAGE, KEY_NOT_TEXT)
-"끝까지 받지 못하는 세 꼴."
+SHAPES: tuple[str, ...] = (NO_KEYS, LAST_PAGE, KEY_NOT_TEXT)
+"다음 쪽이 있다고 밝혔는데 이어 받지 못하는 세 꼴."
+
+EMPTY_FIRST, NEXT_KEY, FULL_PAGE, NO_SLOT = (
+    "empty_first",
+    "next_key",
+    "full_page",
+    "no_slot",
+)
+NEXT_KEY_NOT_TEXT = "next_key_not_text"
+UNSAID = (EMPTY_FIRST, NEXT_KEY, FULL_PAGE, NO_SLOT)
+"""응답이 온전하지 않다고 밝히지 않는 네 꼴 (#3939).
+
+다음이 있다면서 빈 첫 쪽, 끝을 밝히지 않고 뒤의 키가 있는 쪽, 끝을 밝히지 않고 꽉 찬 쪽,
+행의 자리가 없는 둘째 쪽이다. 받은 행은 네 꼴에서 같다."""
+
+CUTS = (*SHAPES, *UNSAID)
+"끝까지 받지 못한 목록이 되는 모든 꼴."
+
+PAGES = {LAST_PAGE: 100, EMPTY_FIRST: 2, NO_SLOT: 2}
+"꼴마다 한 조회의 요청의 수(없으면 1)."
 
 HISTORY, HOLDINGS = "history", "holdings"
 _LISTS = {"inquire-daily-ccld": HISTORY, "inquire-balance": HOLDINGS}
@@ -38,6 +57,39 @@ _ENDINGS: dict[str, tuple[Any, Any]] = {
     LAST_PAGE: ("front", "back"),
     KEY_NOT_TEXT: (["front"], "back"),
 }
+_FULL = {
+    (HISTORY, "V"): 15,
+    (HISTORY, ""): 100,
+    (HOLDINGS, "V"): 20,
+    (HOLDINGS, ""): 50,
+}
+_FILLER = {HISTORY: {"odno": ""}, HOLDINGS: {"hldg_qty": "0"}}
+"어댑터가 읽고 버리는 행. 쪽을 채우는 데만 쓴다."
+UNKNOWN_CODE = "KIOK0510"
+
+
+def _paged(
+    shape: str | None, first: bool, rows: list[Any], filler: dict[str, str], full: int
+) -> tuple[dict[str, Any], str | None]:
+    """꼴대로 나눈 한 쪽의 본문과 다음 쪽의 표시(``None`` 은 머리말 없음)."""
+    keys = {"ctx_area_fk100": "front", "ctx_area_nk100": "back"}
+    if shape in _ENDINGS:
+        front, back = _ENDINGS[shape]
+        body = {"output1": rows if first else []}
+        return {**body, "ctx_area_fk100": front, "ctx_area_nk100": back}, "F"
+    if shape == EMPTY_FIRST:
+        return ({"output1": [], **keys}, "F") if first else ({"output1": rows}, "D")
+    if shape == NO_SLOT:
+        if first:
+            return {"output1": [*rows, filler], **keys}, "F"
+        return {"msg_cd": UNKNOWN_CODE}, "D"
+    if shape == NEXT_KEY:
+        return {"output1": rows, **keys}, None
+    if shape == NEXT_KEY_NOT_TEXT:
+        return {"output1": rows, "ctx_area_nk100": ["back"]}, None
+    if shape == FULL_PAGE:
+        return {"output1": [*rows, *[filler] * (full - len(rows))]}, None
+    return {"output1": rows if first else []}, "D"
 
 
 class CutExchange(Exchange):
@@ -46,7 +98,8 @@ class CutExchange(Exchange):
     ``hidden`` 의 주문은 받지 못한 쪽에 있다. ``failures`` 의 예외는 조회마다 하나씩
     먼저 난다. ``positions`` 는 종목마다의 보유 수량이고 ``prices`` 는 그 시세다.
     ``partly`` 의 주문은 받은 쪽에 그만큼 체결된 행이 있고 나머지는 받지 못한 쪽의
-    행에 있다.
+    행에 있다. ``slotless`` 에 적은 목록은 행이 없으면 행의 자리도 없이 그 코드로
+    온다. ``short`` 는 꽉 찬 쪽에서 모자란 행의 수다.
     """
 
     def __init__(self) -> None:
@@ -57,6 +110,8 @@ class CutExchange(Exchange):
         self.positions: dict[str, float] = {}
         self.prices: dict[str, float] = {}
         self.partly: dict[str, float] = {}
+        self.slotless: dict[str, str] = {}
+        self.short = 0
         self.asked: list[str] = []
 
     def _rows(self, name: str) -> list[dict[str, Any]]:
@@ -73,7 +128,7 @@ class CutExchange(Exchange):
                 for symbol, quantity in self.positions.items()
                 if not (name in self.cut and symbol in self.hidden)
             ]
-        if name not in self.cut:
+        if name not in self.cut and name not in self.slotless:
             return [order.row for order in self.orders.values()]
         return [
             {
@@ -107,21 +162,24 @@ class CutExchange(Exchange):
         self.queries += 1
         failure = self.failures.pop(0) if self.failures else None
         first = not (params["CTX_AREA_FK100"] or params["CTX_AREA_NK100"])
-        body: dict[str, Any] = {
-            "rt_cd": "0",
-            "output1": self._rows(name) if first else [],
-            "output2": [self._totals()],
-        }
-        mark = "D"
-        if shape := self.cut.get(name):
-            mark = "F"
-            body["ctx_area_fk100"], body["ctx_area_nk100"] = _ENDINGS[shape]
+        paper = "V" if headers["tr_id"].startswith("V") else ""
+        paged, mark = _paged(
+            self.cut.get(name),
+            first,
+            self._rows(name),
+            _FILLER[name],
+            _FULL[name, paper] - self.short,
+        )
+        body = {"rt_cd": "0", **paged, "output2": [self._totals()]}
+        if name in self.slotless and not paged.get("output1"):
+            del body["output1"]
+            body["msg_cd"] = self.slotless[name]
 
         def answer() -> Any:
             if failure is not None:
                 return failure
             made = _Resp(200, json.dumps(body))
-            made.headers = {"tr_cont": mark}
+            made.headers = {} if mark is None else {"tr_cont": mark}
             return made
 
         return _Answer(self, answer)
@@ -223,15 +281,24 @@ async def poll_through(desk: Desk) -> Exception | None:
 
 __all__ = [
     "ACCOUNT",
+    "CUTS",
+    "EMPTY_FIRST",
+    "FULL_PAGE",
     "HISTORY",
     "HOLDINGS",
     "KEY_NOT_TEXT",
     "LAST_PAGE",
     "LOT",
+    "NEXT_KEY",
+    "NEXT_KEY_NOT_TEXT",
     "NOTICE",
     "NO_KEYS",
+    "NO_SLOT",
+    "PAGES",
     "RECOVERED",
     "SHAPES",
+    "UNKNOWN_CODE",
+    "UNSAID",
     "CutExchange",
     "bind",
     "books",
